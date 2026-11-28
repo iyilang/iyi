@@ -14,16 +14,13 @@ import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind,
 import compiler/native/obj/macho::{write_object}
 import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass}
 import compiler/native/mir_clean::{fold_result_copies, elide_fallthrough}
-import compiler/native/aarch64/regs::{reg_name}
-import compiler/native/target::{op_name, TargetDesc}
+import compiler/native/target::{op_name, register_name, TargetDesc}
+import compiler/native/targets::{target_desc, select_mir, encode_mir}
 import compiler/native/jump_table::{declare_jump_tables, place_jump_tables, jump_table_section_name}
-import compiler/native/aarch64/isel::{select_function, IselError}
-import compiler/native/aarch64/encode::{encode_function, EncodedFunction, EncodeError}
 import compiler/native/regalloc::{allocate}
 import compiler/native/frame::{lay_out}
-import compiler/native/emit::{SectionWriter, to_bytes, write_initializer, data_section_name}
+import compiler/native/emit::{SectionWriter, to_bytes, write_initializer, data_section_name, EncodedFunction, EncodeError}
 import compiler/native/thread_locals::{place_thread_locals}
-import compiler/native/aarch64/abi::{aarch64_target}
 import std/slice::{Slice, Bytes}
 import compiler/native/link/link::{link, LinkOptions, LinkedImage, LinkError}
 
@@ -119,10 +116,10 @@ end
 
 # The MIR of one function after allocation and frame layout: what the encoder receives.
 pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), darwin : Bool, target : TargetDesc? = nil) : MFunction | String
-  desc = target || aarch64_target(darwin)
-  selected = select_function(mod, fn, syms, darwin, desc)
-  if selected.is_a?(IselError)
-    return selected.as(IselError).message
+  desc = target || target_desc(mod, darwin)
+  selected = select_mir(desc, mod, fn, syms, darwin)
+  if selected.is_a?(String)
+    return selected.as(String)
   end
   mf = selected.as(MFunction)
   fold_result_copies(mf)
@@ -141,7 +138,7 @@ end
 # Compiles the whole module. The object is returned, or the reason compilation stopped.
 pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   target = mod.target
-  desc = aarch64_target(darwin)
+  desc = target_desc(mod, darwin)
   obj = ObjectFile.new(desc.object_format, target, "iyi-native")
   if desc.darwin
     obj.build_version = BuildVersion.new(1, 0x000E0400, 0x000E0400)
@@ -157,10 +154,10 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     mf = function_mir(mod, fn, syms, darwin, desc)
     return mf if mf.is_a?(String)
     declare_jump_tables(obj, mf.as(MFunction))
-    encoded = encode_function(mf.as(MFunction))
+    encoded = encode_mir(mf.as(MFunction))
     return "#{fn.name}: #{encoded.as(EncodeError).message}" if encoded.is_a?(EncodeError)
     enc = encoded.as(EncodedFunction)
-    text.pad_to(4_i64)
+    text.pad_to(desc.code_align)
     base = text.append(enc.bytes, enc.relocs)
     index = syms[fn.name]
     place_jump_tables(obj, mf.as(MFunction), index, enc.block_offsets, jump_tables)
@@ -196,7 +193,7 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     obj.symbols[index].value = base
     obj.symbols[index].size = layout.store_size(g.value_type)
   end
-  obj.sections << Section.new(".text", SectionKind::Text, 4, to_bytes(text.bytes), text.bytes.size.to_i64, text.relocs)
+  obj.sections << Section.new(".text", SectionKind::Text, desc.code_align.to_i32, to_bytes(text.bytes), text.bytes.size.to_i64, text.relocs)
   obj.sections << Section.new(".rodata", SectionKind::ReadOnly, 8, to_bytes(rodata.bytes), rodata.bytes.size.to_i64, rodata.relocs)
   obj.sections << Section.new(".data", SectionKind::Data, 8, to_bytes(data.bytes), data.bytes.size.to_i64, data.relocs)
   obj.sections << Section.new(".bss", SectionKind::ZeroFill, 8, to_bytes([] of UInt8), bss_size, [] of Reloc)
@@ -277,23 +274,23 @@ pub def dump_mfunction(mf : MFunction) : String
   acc
 end
 
-def dump_operand(op : Operand) : String
+def dump_operand(isa : Int32, op : Operand) : String
   if op.kind == OperandKind::Virtual
     return "v#{op.reg}"
   end
   if op.kind == OperandKind::FrameSlot
     return "slot#{op.reg}+#{op.imm}"
   end
-  reg_name(op.reg)
+  register_name(isa, op.reg)
 end
 
 def dump_inst(isa : Int32, inst : MInst) : String
   parts = [] of String
   inst.defs.each do |d|
-    parts << dump_operand(d)
+    parts << dump_operand(isa, d)
   end
   inst.uses.each do |u|
-    parts << dump_operand(u)
+    parts << dump_operand(isa, u)
   end
   text = "#{op_name(isa, inst.opcode)}/#{inst.size}"
   text = text + "f" if inst.fp
@@ -306,7 +303,7 @@ def dump_inst(isa : Int32, inst : MInst) : String
   unless inst.clobbers.empty?
     names = [] of String
     inst.clobbers.each do |r|
-      names << reg_name(r)
+      names << register_name(isa, r)
     end
     text = text + " clobbers=" + names.join(",")
   end

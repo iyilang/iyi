@@ -24,9 +24,9 @@ module compiler/native/amd64/abi
 #   - a result that is not 1, 2, 4 or 8 bytes comes back through an sret pointer in rcx (returned in rax)
 #   - callee-saved: rbx, rbp, rdi, rsi, r12..r15, and xmm6..xmm15 (their low 128 bits)
 
-import compiler/native/target::{TargetDesc, TlsForm}
+import compiler/native/target::{TargetDesc, TlsForm, isa_amd64}
 import compiler/native/obj/object::{ObjFormat}
-import compiler/native/amd64/regs::{rax, rcx, rdx, rbx, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, xmm}
+import compiler/native/amd64/regs::{rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, xmm}
 
 # An eightbyte's class. NONE is the class of an eightbyte with no scalar in it; MEMORY marks an aggregate passed or
 # returned in memory (the result of `sysv_classify` is then the single entry MEMORY).
@@ -93,17 +93,35 @@ pub def scratch_gprs : Array(Int32)
   return [r10, r11]
 end
 
+# The registers that carry a result. The C rule is rax then rdx, and xmm0 then xmm1 (psABI 3.2.3); Win64 returns in
+# rax or xmm0 alone. The internal convention (lower.iyi) returns one leaf per register and takes as many result
+# registers of a class as the convention has argument registers of it, so System V lists six and eight: the C
+# registers first, then caller-saved registers in a fixed order.
+pub def sysv_integer_results : Array(Int32)
+  return [rax, rdx, rcx, rsi, rdi, r8]
+end
+
+pub def sysv_sse_results : Array(Int32)
+  return [xmm(0), xmm(1), xmm(2), xmm(3), xmm(4), xmm(5), xmm(6), xmm(7)]
+end
+
+# Never allocated and not spill scratch: the stack pointer and the frame pointer.
+pub def reserved_regs : Array(Int32)
+  return [rsp, rbp]
+end
+
 # The description of one x86_64 platform. Linux uses ELF and the %fs local-exec thread pointer. Windows uses COFF
 # and the TEB's thread-local index (TlsForm::WindowsTlsIndex). Neither has a link register: the return address is
-# on the stack.
+# on the stack. An sret pointer takes the first integer argument register; the address of an internal result that
+# travels in memory takes rax, which carries no argument.
 pub def x86_64_target(windows : Bool) : TargetDesc
   name = windows ? "x86_64-windows-msvc" : "x86_64-linux-gnu"
   format = windows ? ObjFormat::Coff : ObjFormat::Elf
   tls = windows ? TlsForm::WindowsTlsIndex : TlsForm::LocalExec
   if windows
-    return TargetDesc.new(name, false, format, 64, 16_i64, win64_integer_args, win64_sse_args, rcx, 8_i64, 0, false, win64_callee_saved, win64_caller_saved, scratch_gprs, win64_scratch_fprs, rbp, -1, tls)
+    return TargetDesc.new(name, false, format, 64, 16_i64, win64_integer_args, win64_sse_args, rcx, 8_i64, 0, false, win64_callee_saved, win64_caller_saved, scratch_gprs, win64_scratch_fprs, rbp, -1, tls, isa_amd64, [rax], [xmm(0)], rax, reserved_regs, 16_i64)
   end
-  TargetDesc.new(name, false, format, 64, 16_i64, sysv_integer_args, sysv_sse_args, rdi, 16_i64, 0, false, sysv_callee_saved, sysv_caller_saved, scratch_gprs, sysv_scratch_fprs, rbp, -1, tls)
+  TargetDesc.new(name, false, format, 64, 16_i64, sysv_integer_args, sysv_sse_args, rdi, 16_i64, 0, false, sysv_callee_saved, sysv_caller_saved, scratch_gprs, sysv_scratch_fprs, rbp, -1, tls, isa_amd64, sysv_integer_results, sysv_sse_results, rax, reserved_regs, 16_i64)
 end
 
 # One scalar leaf of an aggregate: its byte offset and whether it is floating-point.

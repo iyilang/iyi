@@ -1,0 +1,38 @@
+module compiler/native/targets
+
+# The targets the native backend compiles for, and the three places the driver enters one: its description, its
+# selector and its encoder. The driver imports this module and no target's own. (target.iyi holds the description's
+# type and the hooks the shared passes call; it cannot hold these entry points, because every selector imports it.)
+#
+#   aarch64  darwin and Linux: compiler/native/aarch64/{abi,isel,encode}.iyi
+
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/native/mir::{MFunction}
+import compiler/native/emit::{EncodedFunction, EncodeError}
+import compiler/native/target::{TargetDesc, isa_aarch64}
+import compiler/native/aarch64/abi::{aarch64_target}
+import compiler/native/aarch64/isel::{select_function, IselError}
+import compiler/native/aarch64/encode::{encode_function}
+
+# The description a module is compiled with. `darwin` is the caller's choice between the two aarch64 platforms.
+pub def target_desc(mod : Module, darwin : Bool) : TargetDesc
+  aarch64_target(darwin)
+end
+
+# Selects the MIR of one function for the description's target. Returns the reason when a construct is not lowered.
+pub def select_mir(desc : TargetDesc, mod : Module, fn : Function, syms : Hash(String, Int32), darwin : Bool) : MFunction | String
+  selected = select_function(mod, fn, syms, darwin, desc)
+  if selected.is_a?(IselError)
+    return selected.as(IselError).message
+  end
+  selected.as(MFunction)
+end
+
+# Encodes one function, after allocation and frame layout, with the encoder of its isa.
+pub def encode_mir(mf : MFunction) : EncodedFunction | EncodeError
+  if mf.isa == isa_aarch64
+    return encode_function(mf)
+  end
+  EncodeError.new("no encoder for isa #{mf.isa}")
+end

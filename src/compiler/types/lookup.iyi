@@ -120,7 +120,7 @@ pub class TypeLookup
       if found = curr
         curr = program.imported_over_shell(found, name)
       else
-        curr = program.current_imports[name]?
+        curr = program.imported_type?(name)
       end
       if curr.nil?
         if ns = root.namespace

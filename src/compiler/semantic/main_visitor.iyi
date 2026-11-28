@@ -5511,6 +5511,52 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # A call-site splat (`f(*tuple)`): the hosted Splat takes its expression's type
+  # (main_visitor.cr:2177 `end_visit(Splat)`) and a tuple's element types are the call's
+  # argument types (call.cr:175-204 `lookup_matches_with_splat`). The call is resolved
+  # with one `exp[i]` argument per element, the arguments hosted cleanup leaves
+  # (call.cr:1004-1022 `replace_splats`, cleanup_transformer.cr:799); `visit(Call)` puts
+  # the written arguments back, so the typed tree keeps the Splat, as hosted's does
+  # before cleanup, and records the resolved ones for lowering in `call_arguments`.
+  # False when the splat refuses the call.
+  def expand_call_splats(node : Call) : Bool
+    return true unless node.args.any? { |arg| arg.is_a?(Splat) }
+    expanded = [] of ASTNode
+    node.args.each do |arg|
+      unless arg.is_a?(Splat)
+        expanded << arg
+        next
+      end
+      exp = arg.as(Splat).exp
+      exp.accept(self)
+      splat_type = child_type(exp)
+      if splat_type.nil?
+        untyped(node, "the splat argument was not typed")
+        return false
+      end
+      set_type(arg, splat_type.as(Type))
+      if splat_type.is_a?(TupleInstanceType)
+        index = 0
+        splat_type.as(TupleInstanceType).tuple_types.each do |element|
+          num = NumberLiteral.new(index.to_s)
+          set_type(num, @program.int32_type)
+          expanded << Call.new(exp, "[]", num).at(arg)
+          index += 1
+        end
+      elsif splat_type.is_a?(UnionType)
+        refuse_call(node, "splatting a union #{splat_type.full_name} is not yet supported")
+        return false
+      else
+        refuse_call(node, "argument to splat must be a tuple, not #{splat_type.full_name}")
+        return false
+      end
+    end
+    node.args = expanded
+    true
+  end
+
+  # The call being resolved, for `collect_scope_defs`: two imports supplying its name are
+  # told apart by its arguments (`resolve_import_clash`).
   def visit(node : Call) : Bool
     saved = @clash_call
     @clash_call = node
@@ -5576,6 +5622,7 @@ pub class MainVisitor < TypeNodeHost
     else
       rec_type = @scope || @current_type
     end
+    return false unless expand_call_splats(node)
     node.args.each do |arg|
       arg.accept(self)
     end

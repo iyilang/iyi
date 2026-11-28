@@ -95,23 +95,25 @@ pub class DefaultArguments
         if default.is_a?(MagicConstant)
           new_args << arg.clone
         elsif default
-          body << Assign.new(Var.new(arg.name), default.clone)
+          body << Assign.new(Var.new(arg.name).at(arg), default.clone).at(arg)
         end
       end
       k += 1
     end
+    # Hosted default_arguments.cr:203-210: the temporaries are at the def, the tuple and
+    # its assignment at the splat parameter.
     splat = rec_def.args[index]
     unless splat.external_name.empty?
       elements = [] of ASTNode
-      names.each { |name| elements << Var.new(name) }
-      body << Assign.new(Var.new(splat.name), TupleLiteral.new(elements))
+      names.each { |name| elements << Var.new(name).at(rec_def) }
+      body << Assign.new(Var.new(splat.name).at(splat), TupleLiteral.new(elements).at(splat)).at(splat)
     end
     original = rec_def.body
     expanded_body : ASTNode = if original.is_a?(Primitive)
       original.clone
     else
       body << original.clone
-      Expressions.new(body)
+      Expressions.new(body).at(original)
     end
     wrapper = Def.new(new_name, new_args, expanded_body, copy_node(rec_def.receiver), copy_arg(rec_def.block_arg), copy_node(rec_def.return_type), rec_def.macro_def, rec_def.abstract, nil, nil, copy_free_vars(rec_def.free_vars), rec_def.uses_block_arg)
     wrapper.calls_super = rec_def.calls_super

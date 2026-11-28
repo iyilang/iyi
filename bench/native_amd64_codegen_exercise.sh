@@ -335,6 +335,36 @@ else
   fail "an input that used to panic was not refused by name with no object"
 fi
 
+# check_segment_refusals DRV: an access through a segment the selector does not lower is refused by name, with one
+# line, no object and exit 1: a load and a store through %gs (address space 256) and a store through %fs (257).
+# Before the hosted thread-local forms were lowered the segment was ignored, and each of these was an access of the
+# pointer's bits as a plain address. Returns 0 when all three are refused so and 1 otherwise.
+check_segment_refusals() {
+  local drv=$1 name want status bad=0
+  while IFS='|' read -r name want; do
+    rm -f "$WORK/$name.o"
+    "$drv" obj "$(native_path "$XFIX/$name.ir")" "$(native_path "$WORK/$name.o")" >"$WORK/$name.log" 2>&1
+    status=$?
+    printf '%s: exit %s: %s\n' "$name" "$status" "$(head -n 1 "$WORK/$name.log" | tr -d '\r' | sed -e 's/^native_cg: //')"
+    if [ "$status" -ne 1 ] || [ -e "$WORK/$name.o" ] || [ "$(wc -l <"$WORK/$name.log" | tr -d ' ')" != 1 ] \
+        || [ "$(tr -d '\r' <"$WORK/$name.log")" != "native_cg: $want" ]; then
+      bad=1
+    fi
+  done <<REFUSALS
+seg_gs_load|through_gs: a load through a pointer in address space 256 is not lowered for x86_64: 257, which is %fs, is the one that is
+seg_gs_store|through_gs: a store through a pointer in address space 256 is not lowered for x86_64
+seg_fs_store|through_fs: a store through a pointer in address space 257 is not lowered for x86_64
+REFUSALS
+  return "$bad"
+}
+echo "== 2f. a load or a store through %gs and a store through %fs are refused by name"
+if check_segment_refusals "$DRV" >"$WORK/segment_refusals.check.log" 2>&1; then
+  sed -e 's/^/  /' "$WORK/segment_refusals.check.log"
+else
+  cat "$WORK/segment_refusals.check.log"
+  fail "an access through a segment that is not lowered was not refused by name with no object"
+fi
+
 # The start code and the freestanding runtime of the ELF executable link.
 START="$WORK/start_x86_64.o"
 RTFREE="$WORK/rt_freestanding.o"
@@ -636,6 +666,25 @@ elf_equal() {
   same_run "$WORK/t.$name.elf" "$reference"
 }
 check_wide_init() { check_twin "$1" wide_init "$WORK/wide_init_twin" && elf_equal wide_init "$WORK/wide_init_twin"; }
+# check_tls_hosted DRV: the thread-local forms the hosted front end writes for x86_64 Linux (the asm `@TPOFF` read
+# and the loads through %fs) print what the C twin prints, through cc and through the ELF executable linker; and the
+# object does not carry the function the module declares and never uses as an undefined symbol, which a link with
+# no libc could not resolve.
+check_tls_hosted() {
+  local drv=$1
+  rm -f "$WORK/t.tls_hosted.sym.o"
+  if ! "$drv" obj "$(native_path "$XFIX/tls_hosted.ir")" "$(native_path "$WORK/t.tls_hosted.sym.o")" >"$WORK/t.tls_hosted.sym.log" 2>&1 || [ ! -s "$WORK/t.tls_hosted.sym.o" ]; then
+    cat "$WORK/t.tls_hosted.sym.log"
+    return 124
+  fi
+  readelf -sW "$WORK/t.tls_hosted.sym.o" >"$WORK/t.tls_hosted.symbols" 2>&1 || return 124
+  grep -q ' main$' "$WORK/t.tls_hosted.symbols" || return 124
+  if grep ' never_called$' "$WORK/t.tls_hosted.symbols"; then
+    echo "tls_hosted: the object carries never_called, which nothing in it uses, as an undefined symbol"
+    return 1
+  fi
+  check_twin "$drv" tls_hosted "$WORK/tls_hosted_twin" && elf_equal tls_hosted "$WORK/tls_hosted_twin"
+}
 # The alignment an executable's PT_TLS segment states.
 tls_segment_align() { readelf -lW "$1" 2>/dev/null | awk '$1 == "TLS" { print $NF }'; }
 # check_tls_align DRV: tls_align and tls_data print what their C twins print, through cc and through the ELF
@@ -785,6 +834,22 @@ if [ "$runs" -eq 1 ]; then
       fail "check_link_align under $allocator"
     fi
   done
+
+  echo "== 7d. the hosted front end's thread-local forms: the @TPOFF asm read and the loads through %fs"
+  if cc -O2 "$XFIX/tls_hosted_twin.c" -o "$WORK/tls_hosted_twin.bin" >"$WORK/tls_hosted_twin.log" 2>&1 \
+      && run_program "$WORK/tls_hosted_twin.bin" "$WORK/tls_hosted_twin" && [ "$(cat "$WORK/tls_hosted_twin.status")" = 0 ]; then
+    for allocator in linear pin; do
+      if IYI_NATIVE_REGALLOC=$allocator check_tls_hosted "$DRV" >"$WORK/check_tls_hosted.$allocator.log" 2>&1; then
+        echo "check_tls_hosted under $allocator: $(wc -l <"$WORK/tls_hosted_twin.out" | tr -d ' ') lines equal to the C twin through cc and through the ELF executable linker, and no unused undefined symbol"
+      else
+        cat "$WORK/check_tls_hosted.$allocator.log"
+        fail "check_tls_hosted under $allocator"
+      fi
+    done
+  else
+    cat "$WORK/tls_hosted_twin.log" 2>/dev/null
+    fail "the tls_hosted twin does not build and run"
+  fi
 
   echo "== 8. no instruction addresses memory below rsp: the red zone is never used"
   disassembler=${LLVM_OBJDUMP:-}
@@ -1271,12 +1336,32 @@ prove_mutation "sections: .bss states a word's alignment whatever its globals as
   '      bss_align = align if states_alignment && align > bss_align # bss-section-alignment' \
   '      bss_align = align if false # bss-section-alignment' \
   check_link_align
+prove_mutation "hosted thread-locals: a load through %fs reads at the pointer, without the thread pointer" "$ISEL" \
+  '    vop(tied(XOp::Add, tp, first_leaf(pointer))) # fs-relative-load-base' \
+  '    vop(first_leaf(pointer)) # fs-relative-load-base' \
+  check_tls_hosted
+prove_mutation "hosted thread-locals: the @TPOFF read is based on the thread pointer, not on zero" "$ISEL" \
+  '    m.uses << vop(const_gpr(0_i64))' \
+  '    m.uses << vop(thread_pointer)' \
+  check_tls_hosted
+prove_mutation "objects: an undefined symbol that no relocation names stays in an x86_64 object" src/compiler/native/driver.iyi \
+  '(every || (runtime_helper?(sym.name)' \
+  '((every && false) || (runtime_helper?(sym.name)' \
+  check_tls_hosted
+prove_mutation "segments: a load through %gs is a load of the plain address" "$ISEL" \
+  '    return memory_base(pointer) if space == 0' \
+  '    return memory_base(pointer) if space == 0 || space == 256' \
+  check_segment_refusals
+prove_mutation "segments: a store through any segment is a store to the plain address" "$ISEL" \
+  '    unless i.args[1].type.address_space == 0' \
+  '    unless true' \
+  check_segment_refusals
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 76 ] || fail "the mutation inventory is not 76"
+[ "$mutation_total" -eq 81 ] || fail "the mutation inventory is not 81"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 76 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 81 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 76 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 81 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

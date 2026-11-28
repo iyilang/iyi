@@ -319,6 +319,7 @@ Each is refused by name, with the function, and no object is written.
 | an asm constraint or clobber that names no x86_64 register | `clobber 'x19' is not an x86_64 register the native backend maps` |
 | an asm operand over 64 bits, or in the other register file from its value | `the asm output '=x' is in the other register file from its value` |
 | the Intel asm dialect; asm that may unwind | `the Intel asm dialect is not lowered for x86_64 yet` |
+| a load or a store through `%gs` (address space 256), a store through `%fs` (257) | `a store through a pointer in address space 257 is not lowered for x86_64` |
 | an intrinsic outside the overflow family, trap, expect, assume, donothing, memcpy, memmove, memset, sqrt, fabs, copysign and the ten above (aarch64 lowers the same list) | `intrinsic ctpop is not lowered for x86_64 yet` |
 | `frem`, which aarch64 does not lower either | `FRem is not lowered for x86_64` |
 | a C result over 16 bytes without an sret parameter | `a result over 16 bytes is returned through sret` |
@@ -442,6 +443,15 @@ x86_64:
   (`line 9: column 12: 0x1122 is a hexadecimal constant, ...`; `operand
   $1234605616436508552 has no register`): both used to end the driver in a
   panic.
-- 76 mutations of the selector, the encoder, the frame, the System V walk,
-  the target choice, the object's sections and the ELF executable linker
-  (whose mutants are built as `link_elf`), each caught.
+- `tls_hosted.ir` against its C twin, through both links: the thread-local
+  forms the hosted front end writes for x86_64 Linux, which are the asm
+  statement `movq $sym@TPOFF, %reg` for a variable's offset and a load
+  through `%fs` (address space 257) for the thread pointer or for the
+  variable itself. Its object must not carry the function the module
+  declares and never calls as an undefined symbol.
+- `seg_gs_load.ir`, `seg_gs_store.ir` and `seg_fs_store.ir`, each refused
+  by name with no object: before the `%fs` loads were lowered a segment was
+  ignored, and such an access read or wrote at the pointer's bits.
+- 81 mutations of the selector, the encoder, the frame, the System V walk,
+  the target choice, the object's sections and symbols and the ELF
+  executable linker (whose mutants are built as `link_elf`), each caught.

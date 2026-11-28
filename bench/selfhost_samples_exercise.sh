@@ -8,6 +8,10 @@
 #
 # A same row must remain same. A refusal becoming same, or changing its first
 # diagnostic, needs an explicit floor raise; differences are always failures.
+#
+# Stage one builds natively on macOS arm64 and on Linux x86_64. A plain row is
+# darwin's verdict and a path@linux-x86_64 row is Linux x86_64's; a host reads
+# and writes only its own rows, under the same rules.
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)" || exit 1
@@ -31,6 +35,8 @@ FLOOR_FILE="$REPO/bench/selfhost_samples.floor"
 RAISE="${SAMPLES_RAISE:-0}"
 RESULTS="$WORK/results.tsv"
 case "$RAISE" in 0|1) ;; *) echo 'SAMPLES_RAISE must be 0 or 1' >&2; exit 1 ;; esac
+FLOOR_SUFFIX=""
+[ "$HOST_ID" = linux-x86_64 ] && FLOOR_SUFFIX="@linux-x86_64"
 export IYI_PATH="$REPO_NATIVE/src"
 export IYI_CACHE_DIR="$WORK_NATIVE/cache"
 export LC_ALL=C
@@ -44,24 +50,9 @@ if ! "$IYI" build -o "$STAGE1_NATIVE" "$REPO_NATIVE/src/compiler/stage1.iyi" > "
   exit 1
 fi
 
-# Stage one builds natively on macOS arm64 and on Linux x86_64. This gate's floor holds darwin's verdicts only: on
-# Linux x86_64 stage one must build and run hello, and the per-sample floor for that host is not written yet.
-if [ "$HOST_ID" = linux-x86_64 ]; then
-  if "$STAGE1" build -o "$WORK_NATIVE/linux-hello$EXE" "$REPO_NATIVE/samples/iyi/hello.iyi" > "$WORK/linux-hello.log" 2>&1 \
-      && "$IYI" build -o "$WORK_NATIVE/linux-hello.hosted$EXE" "$REPO_NATIVE/samples/iyi/hello.iyi" > "$WORK/linux-hello.hosted.log" 2>&1 \
-      && "$WORK/linux-hello$EXE" > "$WORK/linux-hello.out" 2>&1 && "$WORK/linux-hello.hosted$EXE" > "$WORK/linux-hello.hosted.out" 2>&1 \
-      && cmp -s "$WORK/linux-hello.out" "$WORK/linux-hello.hosted.out"; then
-    host_limited 'sample floors and the mutation proof are measured on macOS arm64; Linux x86_64 has no per-sample floor yet'
-    echo '  stage one built hello on Linux x86_64 and it prints what the hosted build prints'
-    exit 0
-  fi
-  cat "$WORK/linux-hello.log"
-  echo 'FAIL: stage one does not build and run hello on Linux x86_64'
-  exit 1
-fi
-# The stage-one command refuses native builds on every other host.
+# The stage-one command refuses native builds on every host but macOS arm64 and Linux x86_64.
 # Verify that real refusal rather than presenting an unrun corpus as a pass.
-if [ "$HOST_ID" != darwin-arm64 ]; then
+if [ "$HOST_ID" != darwin-arm64 ] && [ "$HOST_ID" != linux-x86_64 ]; then
   rc=0
   "$STAGE1" build -o "$WORK_NATIVE/unsupported$EXE" "$REPO_NATIVE/samples/iyi/hello.iyi" > "$WORK/unsupported.log" 2>&1 || rc=$?
   if [ "$rc" -ne 1 ] || ! grep -Fq 'the native backend builds and runs aarch64-apple-darwin and x86_64-unknown-linux-gnu programs, and this host is not one' "$WORK/unsupported.log"; then
@@ -69,7 +60,7 @@ if [ "$HOST_ID" != darwin-arm64 ]; then
     cat "$WORK/unsupported.log"
     exit 1
   fi
-  host_limited 'sample build, execution, floors, and mutation proof require the stage-one Darwin arm64 native backend'
+  host_limited 'sample build, execution, floors, and mutation proof require a host stage one builds for: macOS arm64 or Linux x86_64'
   echo '  stage one refused this unsupported host as expected; sample parity was not measured'
   exit 0
 fi
@@ -166,26 +157,35 @@ measure_sample() {
 
 # The same checker serves the real floor, its temporary controls and the
 # source-mutation proof. A raise never permits a regression or a difference.
+# check_floor FLOOR RESULTS RAISE NEXT [SUFFIX]: SUFFIX marks this host's rows in FLOOR ("" for darwin's plain rows).
+# Rows of another host are not read, and are written to NEXT as they are.
 check_floor() {
-  "$PY" - "$1" "$2" "$3" "$4" <<'PY'
+  "$PY" - "$1" "$2" "$3" "$4" "${5-$FLOOR_SUFFIX}" <<'PY'
 import sys
-floor_path, results_path, raise_mode, next_path = sys.argv[1:]
+floor_path, results_path, raise_mode, next_path, suffix = sys.argv[1:]
 
 def read_floor(path):
     rows = {}
+    others = []
+    seen = set()
     with open(path, encoding='utf-8') as f:
         for number, line in enumerate(f, 1):
             line = line.rstrip('\r\n')
             if not line or line.startswith('#'):
                 continue
             fields = line.split('\t')
-            if (len(fields) not in (2, 3) or fields[0] in rows or
+            if (len(fields) not in (2, 3) or fields[0] in seen or
                 fields[1] not in ('same', 'refused') or
                 (fields[1] == 'same' and len(fields) != 2) or
                 (fields[1] == 'refused' and (len(fields) != 3 or not fields[2]))):
                 raise ValueError('invalid or duplicate floor row %s:%s' % (path, number))
-            rows[fields[0]] = (fields[1], fields[2] if len(fields) == 3 else '')
-    return rows
+            seen.add(fields[0])
+            sample, at, host = fields[0].partition('@')
+            if at + host != suffix:
+                others.append((at + host, fields[0], line))
+                continue
+            rows[sample] = (fields[1], fields[2] if len(fields) == 3 else '')
+    return rows, others
 
 def read_results(path):
     rows = {}
@@ -198,7 +198,7 @@ def read_results(path):
     return rows
 
 try:
-    floor, results = read_floor(floor_path), read_results(results_path)
+    (floor, others), results = read_floor(floor_path), read_results(results_path)
 except (OSError, ValueError) as exc:
     print('FAIL: ' + str(exc))
     sys.exit(1)
@@ -233,10 +233,14 @@ for sample, (actual, note) in sorted(results.items()):
 if failed:
     sys.exit(1)
 with open(next_path, 'w', encoding='utf-8', newline='\n') as f:
-    f.write('# Stage-one sample floors: path<TAB>same, or path<TAB>refused<TAB>first diagnostic line.\n')
+    f.write('# Stage-one sample floors: path<TAB>same, or path<TAB>refused<TAB>first diagnostic line. A plain path is\n')
+    f.write("# darwin's row and path@linux-x86_64 is Linux x86_64's; a host reads and writes only its own rows.\n")
     f.write('# Raise with SAMPLES_RAISE=1 bash bench/selfhost_samples_exercise.sh; a same row never falls.\n')
-    for sample, (state, note) in sorted(candidate.items()):
-        f.write(sample + '\t' + state + ('\t' + note if state == 'refused' else '') + '\n')
+    lines = list(others)
+    for sample, (state, note) in candidate.items():
+        lines.append((suffix, sample + suffix, sample + suffix + '\t' + state + ('\t' + note if state == 'refused' else '')))
+    for _, _, line in sorted(lines):
+        f.write(line + '\n')
 PY
 }
 
@@ -265,6 +269,10 @@ echo
 echo '== 3. Checking the floor'
 status=0
 if ! check_floor "$FLOOR_FILE" "$RESULTS" "$RAISE" "$WORK/floor.new"; then status=1; fi
+# The floor the mutation proofs are held to: the committed one, or in a raise the one this run writes. A host's
+# first raise has no committed rows yet, and a proof needs hello's row to fall from.
+PROOF_FLOOR="$FLOOR_FILE"
+if [ "$RAISE" = 1 ] && [ "$status" -eq 0 ]; then PROOF_FLOOR="$WORK/floor.new"; fi
 
 # Exercise the real floor comparison on temporary floors and measured rows.
 echo
@@ -272,9 +280,9 @@ echo '== 4. Temporary floor controls'
 floor_control() {
   local label="$1" floor_state="$2" floor_note="$3" actual="$4" actual_note="$5" expected="$6" mode="$7"
   if [ "$floor_state" = same ]; then
-    printf 'samples/iyi/proof.iyi\tsame\n' > "$WORK/control.floor"
+    printf 'samples/iyi/proof.iyi%s\tsame\n' "$FLOOR_SUFFIX" > "$WORK/control.floor"
   else
-    printf 'samples/iyi/proof.iyi\trefused\t%s\n' "$floor_note" > "$WORK/control.floor"
+    printf 'samples/iyi/proof.iyi%s\trefused\t%s\n' "$FLOOR_SUFFIX" "$floor_note" > "$WORK/control.floor"
   fi
   printf 'samples/iyi/proof.iyi\t%s\t%s\t0\n' "$actual" "$actual_note" > "$WORK/control.results"
   if check_floor "$WORK/control.floor" "$WORK/control.results" "$mode" "$WORK/control.new" > "$WORK/control.log" 2>&1; then
@@ -294,21 +302,25 @@ floor_control 'refused becomes same without a raise' refused 'Error: refusal' sa
 floor_control 'refusal diagnostic changes without a raise' refused 'Error: before' refused 'Error: after' 'REFUSAL CHANGED:' 0 || status=1
 floor_control 'different output is never allowed' same '' different 'exit/stdout/stderr differ' 'DIFFERENT:' 1 || status=1
 
-# A raise must actually record either an improvement or a changed refusal.
+# A raise must actually record either an improvement or a changed refusal, and
+# must leave another host's row as it is: that row says same for a sample this
+# host refuses, and it is neither read nor rewritten.
 raise_control() {
   local state="$1" note="$2" expected="$3"
-  printf 'samples/iyi/proof.iyi\trefused\tError: before\n' > "$WORK/control.floor"
+  printf 'samples/iyi/proof.iyi%s\trefused\tError: before\n' "$FLOOR_SUFFIX" > "$WORK/control.floor"
+  printf 'samples/iyi/proof.iyi@another-host\tsame\n' >> "$WORK/control.floor"
   printf 'samples/iyi/proof.iyi\t%s\t%s\t0\n' "$state" "$note" > "$WORK/control.results"
   if ! check_floor "$WORK/control.floor" "$WORK/control.results" 1 "$WORK/control.new" > "$WORK/control.log" 2>&1 ||
-     ! grep -Fxq "$expected" "$WORK/control.new"; then
-    echo "  FAIL: raise mode did not record $state"
+     ! grep -Fxq "$expected" "$WORK/control.new" ||
+     ! grep -Fxq $'samples/iyi/proof.iyi@another-host\tsame' "$WORK/control.new"; then
+    echo "  FAIL: raise mode did not record $state, or did not keep another host's row"
     cat "$WORK/control.log"
     return 1
   fi
-  echo "  passed: raise mode records $state"
+  echo "  passed: raise mode records $state and keeps another host's row"
 }
-raise_control same '' $'samples/iyi/proof.iyi\tsame' || status=1
-raise_control refused 'Error: after' $'samples/iyi/proof.iyi\trefused\tError: after' || status=1
+raise_control same '' "samples/iyi/proof.iyi$FLOOR_SUFFIX"$'\tsame' || status=1
+raise_control refused 'Error: after' "samples/iyi/proof.iyi$FLOOR_SUFFIX"$'\trefused\tError: after' || status=1
 
 # Mutate a scratch copy of the entry point, not the checkout. The mutant must
 # compile, refuse hello in the intended way, and be rejected by the real floor.
@@ -330,7 +342,7 @@ mutation_regresses() {
   esac
   awk -F '\t' '$1 != "samples/iyi/hello.iyi"' "$RESULTS" > "$WORK/mutant.results"
   printf '%s\n' "$line" >> "$WORK/mutant.results"
-  if check_floor "$FLOOR_FILE" "$WORK/mutant.results" 0 "$WORK/mutant.floor" > "$WORK/mutant-check.log" 2>&1; then
+  if check_floor "$PROOF_FLOOR" "$WORK/mutant.results" 0 "$WORK/mutant.floor" > "$WORK/mutant-check.log" 2>&1; then
     echo 'mutant passed the real floor'
     return 0
   fi
@@ -367,7 +379,7 @@ mutation_miscompiles() {
   awk -F '\t' '$1 != "samples/iyi/hello.iyi"' "$RESULTS" > "$WORK/miscompile.results"
   printf '%s\n' "$line" >> "$WORK/miscompile.results"
   for mode in 0 1; do
-    if check_floor "$FLOOR_FILE" "$WORK/miscompile.results" "$mode" "$WORK/miscompile.floor" > "$WORK/miscompile-check.log" 2>&1; then
+    if check_floor "$PROOF_FLOOR" "$WORK/miscompile.results" "$mode" "$WORK/miscompile.floor" > "$WORK/miscompile-check.log" 2>&1; then
       echo "miscompiling mutant passed the real floor (raise mode $mode)"
       return 0
     fi
@@ -383,6 +395,53 @@ if ! prove_mutation 'stage-one miscompilation of a same sample' "$REPO/src/compi
   'low.last = low.builder.const_int(ir, node.value.to_i64)' \
   'low.last = low.builder.const_int(ir, node.value == "42" ? 43_i64 : node.value.to_i64)' -- mutation_miscompiles; then
   status=1
+fi
+
+# x86_64 Linux only: the two places the lowering treats that target apart. A mutant stage one must refuse hello with
+# the diagnostic the mutation predicts, and the real floor must reject that.
+mutation_refuses_hello() {
+  local want="$1" mutant="$WORK/target-stage1$EXE" line
+  if ! "$IYI" build -o "$(native_path "$mutant")" "$REPO_NATIVE/src/compiler/stage1.iyi" > "$WORK/target-build.log" 2>&1; then
+    echo 'mutant did not compile; this proves nothing'
+    cat "$WORK/target-build.log"
+    return 2
+  fi
+  line="$(measure_sample "$mutant" samples/iyi/hello.iyi target-hello)"
+  if [ "$line" != $'samples/iyi/hello.iyi\trefused\t'"$want"$'\t0' ]; then
+    echo "mutant did not produce the intended refusal: $line"
+    return 2
+  fi
+  awk -F '\t' '$1 != "samples/iyi/hello.iyi"' "$RESULTS" > "$WORK/target.results"
+  printf '%s\n' "$line" >> "$WORK/target.results"
+  if check_floor "$PROOF_FLOOR" "$WORK/target.results" 0 "$WORK/target.floor" > "$WORK/target-check.log" 2>&1; then
+    echo 'mutant passed the real floor'
+    return 0
+  fi
+  if grep -Fq "BELOW FLOOR: samples/iyi/hello.iyi: same -> refused: $want" "$WORK/target-check.log"; then
+    echo "decisive: hello refused by the mutated stage one ($want), rejected by the real floor"
+    return 1
+  fi
+  cat "$WORK/target-check.log"
+  return 2
+}
+if [ "$HOST_ID" != linux-x86_64 ]; then
+  host_limited 'mutation: IyiThread.program_calls_c? answers yes: its detector builds an x86_64 Linux program'
+  host_limited 'mutation: a thread-local class variable on x86_64 Linux is refused as on other Linux targets: its detector builds an x86_64 Linux program'
+else
+  if ! prove_mutation 'IyiThread.program_calls_c? answers yes, so the runtime calls libc for its threads' "$REPO/src/compiler/lower/lower.iyi" \
+    '    # count of C calls outside the prelude (Program#iyi_calls_c?) is not ported, and nothing here needs it.
+    codegen_node(low, else_node)' \
+    '    # count of C calls outside the prelude (Program#iyi_calls_c?) is not ported, and nothing here needs it.
+    codegen_node(low, then_node)' \
+    -- mutation_refuses_hello 'Error: link: undefined symbol pthread_attr_init, referenced from object 1'; then
+    status=1
+  fi
+  if ! prove_mutation 'a thread-local class variable on x86_64 Linux is refused as on other Linux targets' "$REPO/src/compiler/lower/class_var.iyi" \
+    '  if low.module.target.linux? && low.module.target.architecture != "x86_64"' \
+    '  if low.module.target.linux?' \
+    -- mutation_refuses_hello 'iyi: panic: lower: thread-local class variable @@cache on Linux reads the thread pointer (hosted get_global, codegen.cr:1648), not ported yet'; then
+    status=1
+  fi
 fi
 
 if [ "$status" -eq 0 ] && [ "$RAISE" = 1 ]; then

@@ -104,7 +104,11 @@ src/compiler/native/aarch64/isel.iyi 4
 src/compiler/native/aarch64/opcodes.iyi 2
 src/compiler/native/aarch64/regs.iyi 4
 src/compiler/native/amd64/abi.iyi 2
+src/compiler/native/amd64/asm.iyi 3
 src/compiler/native/amd64/encode.iyi 5
+src/compiler/native/amd64/encode_fn.iyi 3
+src/compiler/native/amd64/isel.iyi 2
+src/compiler/native/amd64/opcodes.iyi 2
 src/compiler/native/amd64/regs.iyi 4
 src/compiler/native/asm/constraints.iyi 7
 src/compiler/native/asm/inventory.iyi 9
@@ -120,7 +124,7 @@ src/compiler/native/link/imports.iyi 5
 src/compiler/native/link/link.iyi 6
 src/compiler/native/link/macho_exe.iyi 9
 src/compiler/native/lower.iyi 5
-src/compiler/native/mir.iyi 13
+src/compiler/native/mir.iyi 14
 src/compiler/native/mir_clean.iyi 1
 src/compiler/native/obj/elf.iyi 5
 src/compiler/native/obj/macho.iyi 6
@@ -130,6 +134,7 @@ src/compiler/native/regalloc_linear.iyi 2
 src/compiler/native/rt/builtins_text.iyi 4
 src/compiler/native/rt/start_wasm32_text.iyi 4
 src/compiler/native/target.iyi 3
+src/compiler/native/targets.iyi 1
 src/compiler/native/thread_locals.iyi 1
 src/compiler/native/wasm/codegen.iyi 3
 src/compiler/native/wasm/leb.iyi 5

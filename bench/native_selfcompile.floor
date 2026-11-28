@@ -104,7 +104,11 @@ src/compiler/native/aarch64/isel.iyi parse
 src/compiler/native/aarch64/opcodes.iyi parse
 src/compiler/native/aarch64/regs.iyi semantic
 src/compiler/native/amd64/abi.iyi parse
+src/compiler/native/amd64/asm.iyi parse
 src/compiler/native/amd64/encode.iyi parse
+src/compiler/native/amd64/encode_fn.iyi parse
+src/compiler/native/amd64/isel.iyi parse
+src/compiler/native/amd64/opcodes.iyi parse
 src/compiler/native/amd64/regs.iyi semantic
 src/compiler/native/asm/constraints.iyi semantic
 src/compiler/native/asm/inventory.iyi parse
@@ -130,6 +134,7 @@ src/compiler/native/regalloc_linear.iyi parse
 src/compiler/native/rt/builtins_text.iyi semantic
 src/compiler/native/rt/start_wasm32_text.iyi semantic
 src/compiler/native/target.iyi parse
+src/compiler/native/targets.iyi parse
 src/compiler/native/thread_locals.iyi parse
 src/compiler/native/wasm/codegen.iyi parse
 src/compiler/native/wasm/leb.iyi semantic

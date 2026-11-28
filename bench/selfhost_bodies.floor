@@ -13,6 +13,7 @@ bench/fixtures/sem_bodies_block_nil_value.iyi 8
 bench/fixtures/sem_bodies_block_output.iyi 9
 bench/fixtures/sem_bodies_block_parameter_shadow.iyi 16
 bench/fixtures/sem_bodies_block_writer_type.iyi 12
+bench/fixtures/sem_bodies_call_splat.iyi 17
 bench/fixtures/sem_bodies_capture_free_output.iyi 11
 bench/fixtures/sem_bodies_capture_none.iyi 23
 bench/fixtures/sem_bodies_class_method_constant.iyi 14

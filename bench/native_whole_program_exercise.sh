@@ -24,6 +24,12 @@
 # 4. The tripwire log is empty.
 # 5. Mutation proofs on the pieces a whole program needs that no small fixture did.
 #
+# On Linux x86_64 every step also runs for the host's own target, x86_64-unknown-linux-gnu, the second one the
+# native back end links: the hosted build for the host, the import, `iyi-compile-native --target`, a static ELF
+# that loads nothing, both executables run and compared. Those rows are "<program>@linux-x86_64 <phase>" in the
+# same floor, exact like darwin's, and each host writes only its own rows. The darwin-target object checks every
+# other host makes still run there.
+#
 #   bench/native_whole_program_exercise.sh
 #
 # The native-darwin job runs it through bench/native_gates.sh. Needs a built compiler (`make`) and LLVM for iyi-ir.
@@ -201,6 +207,60 @@ phase_of() {
   fi
 }
 
+# x86_64 Linux, on a Linux x86_64 host: the program built for the host's own target and run.
+LINUX_TARGET=x86_64-unknown-linux-gnu
+LINUX_HOST=linux-x86_64
+runs_linux=0
+[ "$HOST_ID" = "$LINUX_HOST" ] && runs_linux=1
+
+# linux_hosted_of SRC DIR: the hosted executable for this host, DIR/hosted, and its IR DIR/hosted.ll, with its run
+# recorded.
+linux_hosted_of() {
+  mkdir -p "$2"
+  "$iyi" build --no-debug --emit llvm-ir -o "$(native_path "$2/hosted")" "$(native_path "$REPO/$1")" >"$2/hosted.log" 2>&1 || return 1
+  [ -f "$2/hosted.ll" ] || return 1
+  run_bounded "$2/hosted" "$2/h.out" "$2/h.err" >"$2/h.status"
+}
+
+# linux_static_ok EXE: an x86_64 ELF executable with no interpreter and no dynamic section: it loads nothing.
+linux_static_ok() {
+  readelf -hlW "$1" >"$1.readelf" 2>&1 || return 1
+  grep -q 'Machine: *Advanced Micro Devices X86-64' "$1.readelf" || return 1
+  ! grep -Eq '^ *(INTERP|DYNAMIC) ' "$1.readelf"
+}
+
+# linux_phase_of TOOLS DIR: phase_of for the x86_64 Linux build of DIR/hosted.ll.
+linux_phase_of() {
+  local tools="$1" dir="$2" native_rc ns
+  if ! "$tools/iyi-ir$EXE" import "$(native_path "$dir/hosted.ll")" >"$dir/p.ir" 2>"$dir/import.err"; then
+    printf 'import\t%s\n' "$(import_refusal "$dir/import.err" "$dir/p.ir")"
+    return
+  fi
+  rm -f "$dir/p.ir.imports" "$dir/native"
+  PATH="$TRIPWIRE_PATH:$PATH" "$tools/compile_native$EXE" "$(native_path "$dir/p.ir")" -o "$(native_path "$dir/native")" --target "$LINUX_TARGET" >"$dir/native.out" 2>"$dir/native.err"
+  native_rc=$?
+  cat "$dir/native.out" "$dir/native.err" >"$dir/native.log"
+  printf '%s\n' "$native_rc" >"$dir/native.rc"
+  if [ "$native_rc" -ne 0 ]; then
+    printf 'native\t%s\n' "$(head -n 1 "$dir/native.log")"
+    return
+  fi
+  if ! linux_static_ok "$dir/native"; then
+    printf 'native\tthe executable is not an x86_64 ELF that loads nothing\n'
+    return
+  fi
+  ns=$(run_bounded "$dir/native" "$dir/n.out" "$dir/n.err")
+  printf '%s\n' "$ns" >"$dir/n.status"
+  case "$ns:$(cat "$dir/h.status")" in
+    *[!0-9:]*|:*) printf 'invalid\tabnormal executable termination: native %s, hosted %s\n' "$ns" "$(cat "$dir/h.status")"; return ;;
+  esac
+  if [ "$ns" = "$(cat "$dir/h.status")" ] && cmp -s "$dir/h.out" "$dir/n.out"; then
+    printf 'run-equal\t\n'
+  else
+    printf 'run\tstatus %s against the hosted %s; first differing line of stdout: %s\n' "$ns" "$(cat "$dir/h.status")" "$(diff "$dir/h.out" "$dir/n.out" | head -n 2 | tail -n 1)"
+  fi
+}
+
 echo "== 1. build iyi-compile-native and the bridge from source"
 tools="$work/tools"
 if ! build_tools "$tools"; then
@@ -231,6 +291,8 @@ measured="$work/measured.floor"
 total=0
 equal=0
 objects=0
+linux_total=0
+linux_equal=0
 for src in samples/iyi/*.iyi "$FIX"/*.iyi src/compiler/tools/parse.iyi; do
   [ -f "$src" ] || continue
   n=$(basename "$src" .iyi)
@@ -251,12 +313,31 @@ for src in samples/iyi/*.iyi "$FIX"/*.iyi src/compiler/tools/parse.iyi; do
   [ "$phase" = "object" ] && objects=$((objects + 1))
   printf '  %-44s %-10s %s\n' "$src" "$phase" "$(printf '%s' "$why" | cut -c1-160)" >>"$table"
   printf '%s %s\n' "$src" "$phase" >>"$measured"
+  [ "$runs_linux" -eq 1 ] || continue
+  if ! linux_hosted_of "$src" "$dir/linux"; then
+    printf '  %-44s HOSTED    the hosted compiler does not build it for this host, or wrote no IR\n' "$src@$LINUX_HOST" >>"$table"
+    continue
+  fi
+  linux_total=$((linux_total + 1))
+  result=$(linux_phase_of "$tools" "$dir/linux")
+  phase=${result%%$'\t'*}
+  why=${result#*$'\t'}
+  if [ "$phase" = run-equal ]; then
+    linux_equal=$((linux_equal + 1))
+    cp "$dir/linux/n.err" "$dir/linux/baseline-n.err"
+    cp "$dir/linux/n.status" "$dir/linux/baseline-n.status"
+  fi
+  printf '  %-44s %-10s %s\n' "$src@$LINUX_HOST" "$phase" "$(printf '%s' "$why" | cut -c1-160)" >>"$table"
+  printf '%s %s\n' "$src@$LINUX_HOST" "$phase" >>"$measured"
 done
 cat "$table"
 if [ "$HOST_ID" = darwin-arm64 ]; then
   echo "   $equal of $total programs run equal to the hosted executable"
 else
   echo "   $objects of $total Darwin-target objects emitted and inspected; runtime comparisons are host-limited"
+fi
+if [ "$runs_linux" -eq 1 ]; then
+  echo "   $linux_equal of $linux_total programs built for $LINUX_TARGET run equal to the hosted executable"
 fi
 
 echo "== 2c. parser and AST exercise over the source corpus"
@@ -285,59 +366,126 @@ else
     done
   fi
 fi
+if [ "$runs_linux" -eq 1 ]; then
+  if ! awk -v key="src/compiler/tools/parse.iyi@$LINUX_HOST" '$1 == key && $2 == "run-equal" { found = 1 } END { exit !found }' "$measured"; then
+    fail "the parser built for $LINUX_TARGET did not run equal"
+  elif ! linux_hosted_of bench/selfhost_parser_exercise.iyi "$exercise/linux"; then
+    fail "hosted parser exercise build for this host failed"
+  else
+    result=$(linux_phase_of "$tools" "$exercise/linux")
+    if [ "${result%%$'\t'*}" != run-equal ]; then
+      fail "parser exercise built for $LINUX_TARGET did not run equal: $result"
+    else
+      for pair in "$parser/linux" "$exercise/linux"; do
+        if ! bash bench/lib/parse_corpus_diff.sh "$pair/hosted" "$pair/native" >"$pair/corpus.log" 2>&1; then
+          grep -E '^(differ |summary:)' "$pair/corpus.log"
+          fail "corpus differs for $pair"
+        else
+          echo "   $LINUX_TARGET: $(tail -n 1 "$pair/corpus.log")"
+        fi
+      done
+    fi
+  fi
+fi
 
 echo "== 2a. the floor"
-below=0
-if [ "${NATIVE_WHOLE_PROGRAM_RAISE:-0}" = "1" ] && [ "$HOST_ID" != darwin-arm64 ]; then
-  fail "whole-program floors can only be raised on macOS arm64"
+# A row "<program>" is darwin's verdict and a row "<program>@linux-x86_64" is x86_64 Linux's. A host owns the rows
+# it measures a phase for: it holds them exactly and is the only one that writes them. Every other host holds a
+# plain row to an inspected object and does not read another host's rows.
+row_is_ours() {
+  case "$1" in
+    *@"$HOST_ID") return 0 ;;
+    *@*) return 1 ;;
+    *) [ "$HOST_ID" = darwin-arm64 ] ;;
+  esac
+}
+# floor_problems FLOOR MEASURED: one line for each measured program that is off its row, and for each row of this
+# host's that was not measured.
+floor_problems() {
+  local program phase floor
+  while read -r program phase; do
+    floor=$(awk -v p="$program" '$1 == p { print $2 }' "$1" 2>/dev/null)
+    if [ -z "$floor" ]; then
+      echo "   NO FLOOR: $program reached $phase and has no row in $FLOOR"
+    elif ! row_is_ours "$program"; then
+      [ "$phase" = object ] || echo "   BELOW OBJECT: $program reached $phase"
+    elif [ "$(rank_of "$phase")" -lt "$(rank_of "$floor")" ]; then
+      echo "   BELOW: $program reached $phase, its floor is $floor"
+    elif [ "$(rank_of "$phase")" -gt "$(rank_of "$floor")" ]; then
+      echo "   RAISE THE FLOOR: $program reached $phase, its floor is $floor"
+    fi
+  done <"$2"
+  [ -f "$1" ] || return 0
+  while read -r program phase; do
+    case "$program" in '#'* | '') continue ;; esac
+    case "$program" in *@*) row_is_ours "$program" || continue ;; esac
+    if ! awk -v p="$program" '$1 == p { found = 1 } END { exit !found }' "$2"; then
+      echo "   GONE: $program has a floor row and was not measured"
+    fi
+  done <"$1"
+}
+owns_rows=0
+if [ "$HOST_ID" = darwin-arm64 ] || [ "$runs_linux" -eq 1 ]; then owns_rows=1; fi
+if [ "${NATIVE_WHOLE_PROGRAM_RAISE:-0}" = "1" ] && [ "$owns_rows" -ne 1 ]; then
+  fail "whole-program floors can only be raised on macOS arm64 and on Linux x86_64"
 elif [ "${NATIVE_WHOLE_PROGRAM_RAISE:-0}" = "1" ]; then
+  # This host's rows from this run, keeping the higher phase; the other host's rows as they are.
+  while read -r program phase; do
+    case "$program" in '#'* | '') continue ;; esac
+    row_is_ours "$program" || printf '%s %s\n' "$program" "$phase"
+  done <"$FLOOR" >"$work/kept.rows"
+  while read -r program phase; do
+    row_is_ours "$program" || continue
+    old=$(awk -v p="$program" '$1 == p { print $2 }' "$FLOOR" 2>/dev/null)
+    if [ -n "$old" ] && [ "$(rank_of "$old")" -gt "$(rank_of "$phase")" ]; then phase=$old; fi
+    printf '%s %s\n' "$program" "$phase"
+  done <"$measured" >"$work/ours.rows"
   {
-    echo "# whole programs through the native back end: <program> <phase reached>. A phase may only rise."
+    echo "# whole programs through the native back end: <program> <phase reached>, and <program>@linux-x86_64 <phase reached>"
+    echo "# for the same program built for x86_64 Linux on that host. A phase may only rise."
     echo "# Raise with NATIVE_WHOLE_PROGRAM_RAISE=1 bash bench/native_whole_program_exercise.sh (keeps the higher phase)."
-    while read -r program phase; do
-      old=$(awk -v p="$program" '$1 == p { print $2 }' "$FLOOR" 2>/dev/null)
-      if [ -n "$old" ] && [ "$(rank_of "$old")" -gt "$(rank_of "$phase")" ]; then phase=$old; fi
-      printf '%s %s\n' "$program" "$phase"
-    done <"$measured"
+    if [ "$HOST_ID" = darwin-arm64 ]; then
+      cat "$work/ours.rows" "$work/kept.rows"
+    else
+      cat "$work/kept.rows" "$work/ours.rows"
+    fi
   } >"$work/new.floor"
   cp "$work/new.floor" "$FLOOR"
   echo "   wrote $FLOOR"
 fi
-while read -r program phase; do
-  floor=$(awk -v p="$program" '$1 == p { print $2 }' "$FLOOR" 2>/dev/null)
-  if [ -z "$floor" ]; then
-    echo "   NO FLOOR: $program reached $phase and has no row in $FLOOR"
-    below=$((below + 1))
-  elif [ "$HOST_ID" != darwin-arm64 ]; then
-    if [ "$phase" != object ]; then
-      echo "   BELOW OBJECT: $program reached $phase"
-      below=$((below + 1))
-    fi
-  elif [ "$(rank_of "$phase")" -lt "$(rank_of "$floor")" ]; then
-    echo "   BELOW: $program reached $phase, its floor is $floor"
-    below=$((below + 1))
-  elif [ "$(rank_of "$phase")" -gt "$(rank_of "$floor")" ]; then
-    echo "   RAISE THE FLOOR: $program reached $phase, its floor is $floor"
-    below=$((below + 1))
-  fi
-done <"$measured"
-if [ -f "$FLOOR" ]; then
-  while read -r program phase; do
-    case "$program" in '#'* | '') continue ;; esac
-    if ! awk -v p="$program" '$1 == p { found = 1 } END { exit !found }' "$measured"; then
-      echo "   GONE: $program has a floor row and was not measured"
-      below=$((below + 1))
-    fi
-  done <"$FLOOR"
-fi
+floor_problems "$FLOOR" "$measured" >"$work/floor.problems"
+below=$(awk 'END { print NR }' "$work/floor.problems")
+cat "$work/floor.problems"
 if [ "$below" -eq 0 ]; then
   if [ "$HOST_ID" = darwin-arm64 ]; then
     echo "   every program is at its floor"
   else
-    host_limited "whole-program: floor rows reached inspected objects; run-equal floors require macOS arm64"
+    [ "$runs_linux" -eq 1 ] && echo "   every program built for $LINUX_TARGET is at its floor"
+    host_limited "whole-program: darwin's floor rows reached inspected objects; their run-equal floors require macOS arm64"
   fi
 else
   fail "$below program(s) are off their floor"
+fi
+# The floor's own check, on copies: a row of this host's lowered, a program measured below its row, and a row taken
+# out must each be reported for that program.
+if [ "$owns_rows" -eq 1 ]; then
+  control_key=$(while read -r program phase; do
+    if row_is_ours "$program" && [ "$phase" = run-equal ]; then printf '%s\n' "$program"; break; fi
+  done <"$measured")
+  if [ -z "$control_key" ]; then
+    fail "no program of this host's ran equal, so the floor's check has nothing to be tried on"
+  else
+    awk -v p="$control_key" '$1 == p { $2 = "native" } { print }' "$FLOOR" >"$work/control.lowered.floor"
+    awk -v p="$control_key" '$1 == p { $2 = "native" } { print }' "$measured" >"$work/control.below.measured"
+    awk -v p="$control_key" '$1 != p { print }' "$FLOOR" >"$work/control.gone.floor"
+    if floor_problems "$work/control.lowered.floor" "$measured" | grep -Fxq "   RAISE THE FLOOR: $control_key reached run-equal, its floor is native" \
+        && floor_problems "$FLOOR" "$work/control.below.measured" | grep -Fxq "   BELOW: $control_key reached native, its floor is run-equal" \
+        && floor_problems "$work/control.gone.floor" "$measured" | grep -Fq "   NO FLOOR: $control_key reached run-equal"; then
+      echo "   caught on copies: a lowered row, a program below its row and a missing row, for $control_key"
+    else
+      fail "the floor check does not report a lowered row, a program below its row or a missing row for $control_key"
+    fi
+  fi
 fi
 
 echo "== 2b. a library the native floor does not provide is refused by name"
@@ -357,6 +505,51 @@ elif [ -f "$hello_p/p.ir" ]; then
   fi
 else
   fail "hello has no imported IR to try an unknown library on"
+fi
+linux_hello="$hello_p/linux"
+if [ "$runs_linux" -eq 1 ]; then
+  if [ -f "$linux_hello/p.ir" ]; then
+    mkdir -p "$work/lib-linux"
+    cp "$linux_hello/p.ir" "$work/lib-linux/p.ir"
+    printf 'Bogus\n' >"$work/lib-linux/p.ir.imports"
+    if "$tools/compile_native$EXE" "$(native_path "$work/lib-linux/p.ir")" -o "$(native_path "$work/lib-linux/exe")" --target "$LINUX_TARGET" >"$work/lib-linux/log" 2>&1; then
+      fail "a program for $LINUX_TARGET whose sidecar names the library Bogus was built"
+    elif grep -q 'the program links the library Bogus, and an x86_64 Linux program links none' "$work/lib-linux/log" && [ ! -e "$work/lib-linux/exe" ]; then
+      echo "   refused for $LINUX_TARGET: $(head -n 1 "$work/lib-linux/log" | sed 's/^.*p\.ir: //')"
+    else
+      fail "the refusal for $LINUX_TARGET does not name the library: $(head -n 1 "$work/lib-linux/log")"
+    fi
+  else
+    fail "hello has no imported IR for $LINUX_TARGET to try a library on"
+  fi
+fi
+
+echo "== 2d. a program that calls a C function is refused for $LINUX_TARGET by the symbol's name"
+# An x86_64 Linux program is a static executable with no libc (SPEC III.9: the prelude issues raw system calls), so
+# a C function has nothing to resolve to. The refusal is the link's, and nothing is written.
+if [ "$runs_linux" -ne 1 ]; then
+  host_limited "whole-program: the x86_64 Linux link is run on Linux x86_64 only"
+else
+  mkdir -p "$work/calls_c"
+  cat >"$work/calls_c/calls_c.iyi" <<'IYI'
+@[Unsafe("calls getpid in libc, which an x86_64 Linux program does not link")]
+lib LibC
+  fun getpid : Int32
+end
+puts LibC.getpid > 0
+IYI
+  if ! "$iyi" build --no-debug --emit llvm-ir -o "$(native_path "$work/calls_c/hosted")" "$(native_path "$work/calls_c/calls_c.iyi")" >"$work/calls_c/hosted.log" 2>&1 || [ ! -f "$work/calls_c/hosted.ll" ]; then
+    cat "$work/calls_c/hosted.log"
+    fail "the hosted compiler does not build the program that calls C"
+  elif ! "$tools/iyi-ir$EXE" import "$(native_path "$work/calls_c/hosted.ll")" >"$work/calls_c/p.ir" 2>"$work/calls_c/import.err"; then
+    fail "the program that calls C is refused by the import: $(import_refusal "$work/calls_c/import.err" "$work/calls_c/p.ir")"
+  elif "$tools/compile_native$EXE" "$(native_path "$work/calls_c/p.ir")" -o "$(native_path "$work/calls_c/exe")" --target "$LINUX_TARGET" >"$work/calls_c/log" 2>&1; then
+    fail "a program that calls getpid was built for $LINUX_TARGET"
+  elif [ "$(cat "$work/calls_c/log")" = "iyi-compile-native: $(native_path "$work/calls_c/p.ir"): undefined symbol getpid, referenced from object 1" ] && [ ! -e "$work/calls_c/exe" ]; then
+    echo "   refused: undefined symbol getpid, referenced from object 1"
+  else
+    fail "the refusal does not name the C function: $(head -n 1 "$work/calls_c/log")"
+  fi
 fi
 
 echo "== 3. the compiler builds itself in the back half"
@@ -415,10 +608,15 @@ else
     fail "hello's IR is missing, so cn2 was not exercised"
   fi
 fi
+if [ "$runs_linux" -eq 1 ]; then
+  # The tool declares C functions in a lib block of its own, so its IR for this host is refused at the link like
+  # the program of step 2d (by pthread_attr_init, measured by hand; the import alone takes ten minutes).
+  host_limited "whole-program: the tool is not built for $LINUX_TARGET by itself; it calls C, and an x86_64 Linux program links no libc"
+fi
 
 echo "== 4. the tripwire"
-if [ "$HOST_ID" != darwin-arm64 ]; then
-  host_limited "whole-program tripwire: Mach-O linking was not run; POSIX shims do not intercept native Windows launches"
+if [ "$HOST_ID" != darwin-arm64 ] && [ "$runs_linux" -ne 1 ]; then
+  host_limited "whole-program tripwire: no native link was run; POSIX shims do not intercept native Windows launches"
 elif tripwire_fired "$work/tripwire.log"; then
   fail "a host tool was run during a native build: $(head -n 3 "$work/tripwire.log")"
 else
@@ -651,6 +849,102 @@ else
   prove_whole_mutation "the signed 128-bit helper saturates one exponent late" src/compiler/native/rt/builtins_text.iyi \
     '%past = icmp uge i64 %exp, 1150' '%past = icmp uge i64 %exp, 1151' -- still_runs native "$FIX/float_to_int.iyi" || status=1
   [ "$status" -eq 0 ] || fail "a mutation was not caught"
+fi
+
+# x86_64 Linux: what the program build adds to the darwin one. Each mutant tool builds hello's IR for the target.
+# linux_mutant_hello [LIBRARY]: rebuilds iyi-compile-native from the tree as it is now and builds hello with it,
+# with LIBRARY named beside the IR when given. Leaves the status, the log and the executable in $work/mut-linux.
+linux_mutant_hello() {
+  local t="$work/mut-linux"
+  rm -rf "$t"
+  mkdir -p "$t"
+  "$iyi" build -o "$(native_path "$t/compile_native$EXE")" "$REPO_NATIVE/$TOOL_SRC" >"$t/build.log" 2>&1 || { echo "INVALID: the mutant tool did not build"; cat "$t/build.log"; return 2; }
+  cp "$linux_hello/p.ir" "$t/p.ir"
+  [ -z "${1:-}" ] || printf '%s\n' "$1" >"$t/p.ir.imports"
+  PATH="$TRIPWIRE_PATH:$PATH" "$t/compile_native$EXE" "$(native_path "$t/p.ir")" -o "$(native_path "$t/exe")" --target "$LINUX_TARGET" >"$t/log" 2>&1
+  printf '%s\n' "$?" >"$t/rc"
+}
+# linux_mutant_runs_equal: the executable linux_mutant_hello left runs as the hosted hello does.
+linux_mutant_runs_equal() {
+  local t="$work/mut-linux" ns
+  [ "$(cat "$t/rc")" = 0 ] && [ -x "$t/exe" ] && linux_static_ok "$t/exe" || return 1
+  ns=$(run_bounded "$t/exe" "$t/n.out" "$t/n.err")
+  [ "$ns" = "$(cat "$linux_hello/h.status")" ] && cmp -s "$linux_hello/h.out" "$t/n.out"
+}
+# check_linux_refusal REASON: 0 when hello still builds and runs equal, 1 when the build is refused with exactly
+# REASON and writes nothing.
+check_linux_refusal() {
+  local t="$work/mut-linux"
+  linux_mutant_hello || return 2
+  if linux_mutant_runs_equal; then return 0; fi
+  if [ "$(cat "$t/rc")" = 1 ] && [ ! -e "$t/exe" ] && [ "$(cat "$t/log")" = "iyi-compile-native: $(native_path "$t/p.ir"): $1" ]; then
+    echo "decisive: hello for $LINUX_TARGET is refused: $1"
+    return 1
+  fi
+  echo "INVALID: unexpected result for hello"; cat "$t/log"; return 2
+}
+# check_linux_entry: 0 when the executable's entry is _start and it runs equal, 1 when the entry is main, which
+# runs with no thread pointer and no relocation applied.
+check_linux_entry() {
+  local t="$work/mut-linux" entry start main
+  linux_mutant_hello || return 2
+  [ "$(cat "$t/rc")" = 0 ] && [ -x "$t/exe" ] || { echo "INVALID: hello was not built"; cat "$t/log"; return 2; }
+  entry=$(readelf -hW "$t/exe" | awk '/Entry point address:/ { print $NF }')
+  start=$(readelf -sW "$t/exe" | awk '$NF == "_start" { print $2; exit }')
+  main=$(readelf -sW "$t/exe" | awk '$NF == "main" { print $2; exit }')
+  [ -n "$entry" ] && [ -n "$start" ] && [ -n "$main" ] || { echo "INVALID: the executable's entry, _start or main is not readable"; return 2; }
+  if [ "$((entry))" -eq "$((16#$start))" ]; then
+    linux_mutant_runs_equal && return 0
+    echo "INVALID: hello enters at _start and does not run equal"; return 2
+  fi
+  if [ "$((entry))" -eq "$((16#$main))" ]; then
+    echo "decisive: the executable's entry $entry is main, not _start"
+    return 1
+  fi
+  echo "INVALID: the executable's entry $entry is neither _start nor main"; return 2
+}
+# check_linux_library: 0 when hello with the library Bogus named beside it is refused by that name, 1 when it is
+# built.
+check_linux_library() {
+  local t="$work/mut-linux"
+  linux_mutant_hello Bogus || return 2
+  if [ "$(cat "$t/rc")" = 1 ] && [ ! -e "$t/exe" ] && grep -q 'the program links the library Bogus, and an x86_64 Linux program links none' "$t/log"; then
+    return 0
+  fi
+  if [ "$(cat "$t/rc")" = 0 ] && [ -x "$t/exe" ]; then
+    echo "decisive: a program whose sidecar names the library Bogus was built for $LINUX_TARGET"
+    return 1
+  fi
+  echo "INVALID: unexpected result for hello with a library"; cat "$t/log"; return 2
+}
+if [ "$runs_linux" -ne 1 ]; then
+  while IFS= read -r mutation; do
+    mut_limited=$((mut_limited + 1))
+    host_limited "whole-program mutation: $mutation requires an x86_64 Linux link and run"
+  done <<'LIMITED'
+the runtime is compiled under its own target lines, not the program's
+the executable's entry is main, not the start code
+a library named beside an x86_64 Linux program is not refused
+the linker's own symbols are not declared for asm templates
+LIMITED
+elif ! awk -v key="samples/iyi/hello.iyi@$LINUX_HOST" '$1 == key && $2 == "run-equal" { found = 1 } END { exit !found }' "$measured"; then
+  fail "hello did not run equal for $LINUX_TARGET on the unmutated tree, so no x86_64 Linux mutation was run"
+else
+  status=0
+  prove_whole_mutation "the runtime is compiled under its own target lines, not the program's" src/compiler/native/driver.iyi \
+    '  return builtins_ir unless elf_program?(mod)
+  text_for_target_of(builtins_ir, mod)' '  builtins_ir' -- check_linux_refusal 'objects for aarch64 and x86_64 cannot link together' || status=1
+  prove_whole_mutation "the executable's entry is main, not the start code" src/compiler/native/driver.iyi \
+    'LinkOptions.new(identifier, "_start", [] of String)' 'LinkOptions.new(identifier, "main", [] of String)' -- check_linux_entry || status=1
+  prove_whole_mutation "a library named beside an x86_64 Linux program is not refused" src/compiler/native/driver.iyi \
+    '    unless libraries.empty?
+      return "the program links the library #{libraries[0]}, and an x86_64 Linux' '    unless true
+      return "the program links the library #{libraries[0]}, and an x86_64 Linux' -- check_linux_library || status=1
+  prove_whole_mutation "the linker's own symbols are not declared for asm templates" src/compiler/native/driver.iyi \
+    '  if mod.target.architecture == "x86_64" && mod.target.linux?
+    exe_link_names.each do |name|' '  if false
+    exe_link_names.each do |name|' -- check_linux_refusal "*IyiTlsImage::ehdr_start:UInt64: the asm symbol __ehdr_start is not in the module's symbol table" || status=1
+  [ "$status" -eq 0 ] || fail "an x86_64 Linux mutation was not caught"
 fi
 echo "mutation summary: $mut_caught/$mut_checked attempted caught; $mut_limited host-limited"
 

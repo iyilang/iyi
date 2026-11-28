@@ -192,7 +192,7 @@ __asm__(".text\n"
 long fixture_clone(void *stack, void *thread_pointer);
 
 static char thread_stack[65536] __attribute__((aligned(16)));
-static char thread_tls[8192];
+static char thread_tls[8192] __attribute__((aligned(64)));
 
 int64_t __fixture_run_on_thread(int64_t (*fn)(int64_t), int64_t arg) {
   uint64_t memsz = 0, align = 1;
@@ -208,11 +208,10 @@ int64_t __fixture_run_on_thread(int64_t (*fn)(int64_t), int64_t arg) {
   if (align == 0)
     align = 1;
   uint64_t size = (memsz + align - 1) & ~(align - 1);
-  /* The block starts at a multiple of the segment's alignment, found here: where the static buffer lies is the
-   * linker's business, as a mapping's address is the kernel's for the runtime. */
-  char *block = (char *)(((uint64_t)thread_tls + align - 1) & ~(align - 1));
-  if (align > 4096 || (uint64_t)(block - thread_tls) + size + 64 > sizeof thread_tls)
+  /* The block is the buffer, which the linker places at the alignment it is declared with here. */
+  if (align > 64 || size + 64 > sizeof thread_tls)
     return -1;
+  char *block = thread_tls;
   char *tp = block + size;
   uint64_t filled = (uint64_t)(__iyi_tdata_end - __iyi_tdata_start);
   for (uint64_t i = 0; i < size; i++)

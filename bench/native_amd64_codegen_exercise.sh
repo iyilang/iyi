@@ -176,43 +176,6 @@ else
   fail "a module for a triple with no native target was not refused by name with no object"
 fi
 
-# check_named_refusals DRV: two inputs that used to end the driver in a panic are refused by name, for x86_64 Linux
-# and for aarch64 darwin alike: a hexadecimal constant of an integer type (by line and column) and an asm operand
-# reference whose index no integer holds. One line, no object, exit 1. Returns 0 when all four are so.
-check_named_refusals() {
-  local drv=$1 source want target status bad=0
-  while IFS='|' read -r source want; do
-    for target in x86_64 aarch64; do
-      if [ "$target" = x86_64 ]; then
-        retarget "$source" "$WORK/named_refusal.ir"
-      else
-        sed -e 's/^target triple = .*/target triple = "aarch64-apple-darwin"/' \
-          -e 's/^target datalayout = .*/target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"/' \
-          "$source" >"$WORK/named_refusal.ir"
-      fi
-      rm -f "$WORK/named_refusal.o"
-      "$drv" obj "$(native_path "$WORK/named_refusal.ir")" "$(native_path "$WORK/named_refusal.o")" >"$WORK/named_refusal.log" 2>&1
-      status=$?
-      printf '%s for %s: exit %s: %s\n' "$(basename "$source")" "$target" "$status" "$(head -n 1 "$WORK/named_refusal.log" | tr -d '\r' | sed -e 's/^native_cg: [^ ]*: //')"
-      if [ "$status" -ne 1 ] || [ -e "$WORK/named_refusal.o" ] || [ "$(wc -l <"$WORK/named_refusal.log" | tr -d ' ')" != 1 ] \
-          || ! grep -qF -- "$want" "$WORK/named_refusal.log"; then
-        bad=1
-      fi
-    done
-  done <<REFUSALS
-$REPO/bench/fixtures/ir/reject/hex_integer.ir|line 9: column 12: 0x1122 is a hexadecimal constant, which is the bits of a floating-point value, and i128 is not a floating-point type
-$XFIX/asm_huge_index.ir|operand \$1234605616436508552 has no register; there are 2 operands
-REFUSALS
-  return "$bad"
-}
-echo "== 2c. a hexadecimal integer constant and an asm operand index past any integer are refused by name on both targets"
-if check_named_refusals "$DRV" >"$WORK/named_refusals.check.log" 2>&1; then
-  sed -e 's/^/  /' "$WORK/named_refusals.check.log"
-else
-  cat "$WORK/named_refusals.check.log"
-  fail "an input that used to panic was not refused by name with no object"
-fi
-
 # check_switch_forms DRV: each switch of the jump fixtures takes on x86_64 the form it takes on aarch64. The rule
 # is jump_table.iyi's and both selectors read it: seven tables, each with the entry count and the lowest case
 # aarch64's has, and two compare chains. The MIR dump names each table. Returns 0 when they agree and 1 otherwise.
@@ -333,6 +296,43 @@ print("  %d inline asm expressions for x86_64 Linux: %d assembled" % (len(rows),
 sys.exit(1 if bad or assembled == 0 else 0)
 PY
   [ "$?" -eq 0 ] || fail "an inline asm expression of the tree is not assembled for x86_64 Linux"
+fi
+
+# check_named_refusals DRV: two inputs that used to end the driver in a panic are refused by name, for x86_64 Linux
+# and for aarch64 darwin alike: a hexadecimal constant of an integer type (by line and column) and an asm operand
+# reference whose index no integer holds. One line, no object, exit 1. Returns 0 when all four are so.
+check_named_refusals() {
+  local drv=$1 source want target status bad=0
+  while IFS='|' read -r source want; do
+    for target in x86_64 aarch64; do
+      if [ "$target" = x86_64 ]; then
+        retarget "$source" "$WORK/named_refusal.ir"
+      else
+        sed -e 's/^target triple = .*/target triple = "aarch64-apple-darwin"/' \
+          -e 's/^target datalayout = .*/target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"/' \
+          "$source" >"$WORK/named_refusal.ir"
+      fi
+      rm -f "$WORK/named_refusal.o"
+      "$drv" obj "$(native_path "$WORK/named_refusal.ir")" "$(native_path "$WORK/named_refusal.o")" >"$WORK/named_refusal.log" 2>&1
+      status=$?
+      printf '%s for %s: exit %s: %s\n' "$(basename "$source")" "$target" "$status" "$(head -n 1 "$WORK/named_refusal.log" | tr -d '\r' | sed -e 's/^native_cg: [^ ]*: //')"
+      if [ "$status" -ne 1 ] || [ -e "$WORK/named_refusal.o" ] || [ "$(wc -l <"$WORK/named_refusal.log" | tr -d ' ')" != 1 ] \
+          || ! grep -qF -- "$want" "$WORK/named_refusal.log"; then
+        bad=1
+      fi
+    done
+  done <<REFUSALS
+$REPO/bench/fixtures/ir/reject/hex_integer.ir|line 9: column 12: 0x1122 is a hexadecimal constant, which is the bits of a floating-point value, and i128 is not a floating-point type
+$XFIX/asm_huge_index.ir|operand \$1234605616436508552 has no register; there are 2 operands
+REFUSALS
+  return "$bad"
+}
+echo "== 2e. a hexadecimal integer constant and an asm operand index past any integer are refused by name on both targets"
+if check_named_refusals "$DRV" >"$WORK/named_refusals.check.log" 2>&1; then
+  sed -e 's/^/  /' "$WORK/named_refusals.check.log"
+else
+  cat "$WORK/named_refusals.check.log"
+  fail "an input that used to panic was not refused by name with no object"
 fi
 
 # The start code and the freestanding runtime of the ELF executable link.
@@ -660,6 +660,46 @@ check_tls_align() {
     fi
   done
 }
+# check_link_align DRV: link_align_a.ir and link_align_b.ir, compiled by DRV and linked by the ELF executable linker
+# ($LINKER) with the native start code: a byte and then a word aligned to 64 in each of .data, .rodata, .bss,
+# .tdata and .tbss. The program exits 0 when it finds its five words on their boundaries, and the executable's
+# symbol table and PT_TLS segment say the same. Returns as a detector does.
+check_link_align() {
+  local drv=$1 part name value tls bad=0 seen=0
+  [ -s "$START" ] || return 124
+  for part in a b; do
+    rm -f "$WORK/link_align_$part.o"
+    if ! "$drv" obj "$(native_path "$XFIX/link_align_$part.ir")" "$(native_path "$WORK/link_align_$part.o")" >"$WORK/link_align_$part.log" 2>&1 \
+        || [ ! -s "$WORK/link_align_$part.o" ]; then
+      cat "$WORK/link_align_$part.log"
+      return 124
+    fi
+  done
+  rm -f "$WORK/link_align.elf"
+  if ! "$LINKER" link "$(native_path "$WORK/link_align.elf")" _start "$(native_path "$START")" "$(native_path "$WORK/link_align_a.o")" \
+      "$(native_path "$WORK/link_align_b.o")" >"$WORK/link_align.link.log" 2>&1; then
+    cat "$WORK/link_align.link.log"
+    return 124
+  fi
+  chmod +x "$WORK/link_align.elf"
+  readelf -sW "$WORK/link_align.elf" >"$WORK/link_align.symbols" 2>/dev/null || return 124
+  tls=$(readelf -lW "$WORK/link_align.elf" 2>/dev/null | awk '$1 == "TLS" { print $3 }')
+  [ -n "$tls" ] || return 124
+  printf 'PT_TLS at %s\n' "$tls"
+  [ $((tls % 64)) -eq 0 ] || bad=1
+  for name in b_data b_ro b_bss b_tdata b_tbss; do
+    value=$(awk -v name="$name" '$8 == name { print $2 }' "$WORK/link_align.symbols")
+    [ -n "$value" ] || return 124
+    seen=$((seen + 1))
+    printf '%s at 0x%s\n' "$name" "$value"
+    [ $((16#$value % 64)) -eq 0 ] || bad=1
+  done
+  run_program "$WORK/link_align.elf" "$WORK/link_align"
+  [ "$?" -ne 2 ] || return 124
+  printf 'the program exits %s\n' "$(cat "$WORK/link_align.status")"
+  [ "$(cat "$WORK/link_align.status")" = 0 ] || bad=1
+  return "$bad"
+}
 check_x86_asm_explicit() { check_fixture "$1" x86_asm_explicit; }
 check_x86_narrow_asm() { check_fixture "$1" x86_narrow_asm; }
 check_x86_asm_clobber() { check_fixture "$1" x86_asm_clobber; }
@@ -736,6 +776,16 @@ if [ "$runs" -eq 1 ]; then
     fail "the data twins do not build and run"
   fi
 
+  echo "== 7c. a section aligned past its group's start lies on its boundary: the objects state it and the linker places it"
+  for allocator in linear pin; do
+    if IYI_NATIVE_REGALLOC=$allocator check_link_align "$DRV" >"$WORK/check_link_align.$allocator.log" 2>&1; then
+      echo "check_link_align under $allocator: $(grep -c ' at 0x' "$WORK/check_link_align.$allocator.log") addresses on a 64-byte boundary, and the program exits 0"
+    else
+      cat "$WORK/check_link_align.$allocator.log"
+      fail "check_link_align under $allocator"
+    fi
+  done
+
   echo "== 8. no instruction addresses memory below rsp: the red zone is never used"
   disassembler=${LLVM_OBJDUMP:-}
   [ -n "$disassembler" ] && command -v "$disassembler" >/dev/null 2>&1 || disassembler=$(command -v llvm-objdump || command -v objdump || true)
@@ -803,13 +853,15 @@ else
   host_limited "the libc-free program, the System V fixtures, the red zone scan and the differential run need Linux x86_64"
 fi
 
-# A detector returns 0 for a match, 1 for a real mismatch and 124 for an invalid setup.
+# A detector returns 0 for a match, 1 for a real mismatch and 124 for an invalid setup. prove_mutation's sixth
+# argument is the tool the mutated file is part of: native_cg, whose mutant the detector is given as its driver,
+# or link_elf, whose mutant stands in as $LINKER while the detector runs with the pristine driver.
 mutation_total=0
 mutation_caught=0
 mutation_limited=0
 prove_mutation() {
-  local name=$1 file="$REPO/$2" old=$3 new=$4 check=$5
-  local backup mut patch_status check_status
+  local name=$1 file="$REPO/$2" old=$3 new=$4 check=$5 tool=${6:-native_cg}
+  local backup mut patch_status check_status pristine_linker=$LINKER
   mutation_total=$((mutation_total + 1))
   if [ "$runs" -ne 1 ]; then
     host_limited "mutation $name: its detector runs an x86_64 Linux program"
@@ -849,12 +901,19 @@ PY
   mut="$WORK/mutant.$mutation_total.$RANDOM$EXE"
   if [ "$patch_status" -ne 0 ]; then
     fail "mutation $name: INVALID patch (status $patch_status)"
-  elif ! build_tool "$mut" native_cg; then
+  elif ! build_tool "$mut" "$tool"; then
     tail -n 20 "$WORK/build.$(basename "$mut").log"
-    fail "mutation $name: INVALID mutant driver build"
+    fail "mutation $name: INVALID mutant $tool build"
   else
-    "$check" "$mut" >"$WORK/mutation-check.log" 2>&1
-    check_status=$?
+    if [ "$tool" = link_elf ]; then
+      LINKER=$mut
+      "$check" "$DRV" >"$WORK/mutation-check.log" 2>&1
+      check_status=$?
+      LINKER=$pristine_linker
+    else
+      "$check" "$mut" >"$WORK/mutation-check.log" 2>&1
+      check_status=$?
+    fi
     case "$check_status" in
       0) fail "mutation $name: NOT caught" ;;
       1)
@@ -1183,12 +1242,41 @@ prove_mutation "inline asm: a fixed operand register is chosen without reading t
   '      taken << att_any_register(name.as(String)) if name.is_a?(String)' \
   '      taken << att_any_register(name.as(String)) if false' \
   check_asm_rt
+LINK=src/compiler/native/link/elf_exe.iyi
+prove_mutation "linker: .bss starts on a 16-byte boundary whatever its sections ask for" "$LINK" \
+  'bss = exe_align(@rela_end, base_align(ExeConst::G_BSS, 16_i64)) # bss-group-base' \
+  'bss = exe_align(@rela_end, 16_i64) # bss-group-base' \
+  check_link_align link_elf
+prove_mutation "linker: .data starts on a 16-byte boundary whatever its sections ask for" "$LINK" \
+  'base_align(ExeConst::G_DATA, 16_i64)) # data-group-base' \
+  '16_i64) # data-group-base' \
+  check_link_align link_elf
+prove_mutation "linker: an input .bss section is placed where the one before it ended, not at its alignment" "$LINK" \
+  '          off = exe_align(@gsize[(gi).to_i32], sec.align.to_i64)' \
+  '          off = g == ExeConst::G_BSS ? @gsize[(gi).to_i32] : exe_align(@gsize[(gi).to_i32], sec.align.to_i64)' \
+  check_link_align link_elf
+prove_mutation "linker: .tbss starts where .tdata ends, not at its alignment" "$LINK" \
+  '    @tbss_base = exe_align(@gsize[ExeConst::G_TDATA.to_i32], @galign[ExeConst::G_TBSS.to_i32])' \
+  '    @tbss_base = @gsize[ExeConst::G_TDATA.to_i32]' \
+  check_tls_align link_elf
+prove_mutation "sections: .data states a word's alignment whatever its globals ask for" src/compiler/native/driver.iyi \
+  '      data_align = align if align > data_align # data-section-alignment' \
+  '      data_align = align if false # data-section-alignment' \
+  check_link_align
+prove_mutation "sections: .rodata states a word's alignment whatever its globals ask for" src/compiler/native/driver.iyi \
+  '      rodata_align = align if align > rodata_align # rodata-section-alignment' \
+  '      rodata_align = align if false # rodata-section-alignment' \
+  check_link_align
+prove_mutation "sections: .bss states a word's alignment whatever its globals ask for" src/compiler/native/driver.iyi \
+  '      bss_align = align if states_alignment && align > bss_align # bss-section-alignment' \
+  '      bss_align = align if false # bss-section-alignment' \
+  check_link_align
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 69 ] || fail "the mutation inventory is not 69"
+[ "$mutation_total" -eq 76 ] || fail "the mutation inventory is not 76"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 69 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 76 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 69 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 76 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

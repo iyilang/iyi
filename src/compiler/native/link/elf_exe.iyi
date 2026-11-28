@@ -540,25 +540,34 @@ class ElfExe
     @gsize[ExeConst::G_RELA.to_i32] = @rel_count * 8_i64
   end
 
+  # The alignment of a group's first byte: the largest alignment among its input sections, and at least `least`.
+  # A section's offset in its group is a multiple of its own alignment, so its address is one only when the group
+  # starts on the largest of them.
+  def base_align(group : Int64, least : Int64) : Int64
+    align = @galign[group.to_i32]
+    align > least ? align : least
+  end
+
   # Assigns every group its address, and the linker symbols that depend on those addresses.
   def layout : Nil
     @nph = @tls_total > 0_i64 ? 7_i64 : 6_i64
     hdr = ExeConst::EHDR_SIZE + ExeConst::PHDR_SIZE * @nph
-    text = exe_align(hdr, 16_i64)
+    text = exe_align(hdr, base_align(ExeConst::G_TEXT, 16_i64))
     seg1_end = text + @gsize[ExeConst::G_TEXT.to_i32]
-    rodata = exe_align(seg1_end, @page)
-    ehframe = exe_align(rodata + @gsize[ExeConst::G_RODATA.to_i32], 8_i64)
+    rodata = exe_align(seg1_end, base_align(ExeConst::G_RODATA, @page))
+    ehframe = exe_align(rodata + @gsize[ExeConst::G_RODATA.to_i32], base_align(ExeConst::G_EHFRAME, 8_i64))
     seg2_end = ehframe + @gsize[ExeConst::G_EHFRAME.to_i32]
-    seg3 = exe_align(seg2_end, @page)
+    seg3 = exe_align(seg2_end, base_align(ExeConst::G_RELRO, @page))
     got = exe_align(seg3 + @gsize[ExeConst::G_RELRO.to_i32], 8_i64)
     @relro_end = exe_align(got + @gsize[ExeConst::G_GOT.to_i32], @page)
     tdata = exe_align(@relro_end, @tls_align)
-    data = exe_align(tdata + @gsize[ExeConst::G_TDATA.to_i32], 16_i64)
+    data = exe_align(tdata + @gsize[ExeConst::G_TDATA.to_i32], base_align(ExeConst::G_DATA, 16_i64)) # data-group-base
     @rela_addr = exe_align(data + @gsize[ExeConst::G_DATA.to_i32], 8_i64)
     @rela_end = @rela_addr + @rel_count * 8_i64
-    bss = exe_align(@rela_end, 16_i64)
+    bss = exe_align(@rela_end, base_align(ExeConst::G_BSS, 16_i64)) # bss-group-base
     @bss_end = bss + @gsize[ExeConst::G_BSS.to_i32]
-    tbss = exe_align(tdata + @gsize[ExeConst::G_TDATA.to_i32], 16_i64)
+    # .tbss takes no room in the image: its address is where the block's layout puts it after .tdata.
+    tbss = tdata + @tbss_base
     @gaddr[ExeConst::G_TEXT.to_i32] = text
     @gaddr[ExeConst::G_RODATA.to_i32] = rodata
     @gaddr[ExeConst::G_EHFRAME.to_i32] = ehframe
@@ -859,15 +868,15 @@ class ElfExe
       k = k + 1
     end
     exe_shdr(image, shoff, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64)
-    exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_TEXT, shn[1], ExeConst::SHT_PROGBITS, ExeConst::SHF_ALLOC + ExeConst::SHF_EXECINSTR, @gaddr[ExeConst::G_TEXT.to_i32], @gaddr[ExeConst::G_TEXT.to_i32], @gsize[ExeConst::G_TEXT.to_i32], 0_i64, 0_i64, 16_i64, 0_i64)
+    exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_TEXT, shn[1], ExeConst::SHT_PROGBITS, ExeConst::SHF_ALLOC + ExeConst::SHF_EXECINSTR, @gaddr[ExeConst::G_TEXT.to_i32], @gaddr[ExeConst::G_TEXT.to_i32], @gsize[ExeConst::G_TEXT.to_i32], 0_i64, 0_i64, base_align(ExeConst::G_TEXT, 16_i64), 0_i64)
     exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_RODATA, shn[2], ExeConst::SHT_PROGBITS, ExeConst::SHF_ALLOC, @gaddr[ExeConst::G_RODATA.to_i32], @gaddr[ExeConst::G_RODATA.to_i32], @gsize[ExeConst::G_RODATA.to_i32], 0_i64, 0_i64, @galign[ExeConst::G_RODATA.to_i32], 0_i64)
-    exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_EHFRAME, shn[3], ExeConst::SHT_PROGBITS, ExeConst::SHF_ALLOC, @gaddr[ExeConst::G_EHFRAME.to_i32], @gaddr[ExeConst::G_EHFRAME.to_i32], @gsize[ExeConst::G_EHFRAME.to_i32], 0_i64, 0_i64, 8_i64, 0_i64)
+    exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_EHFRAME, shn[3], ExeConst::SHT_PROGBITS, ExeConst::SHF_ALLOC, @gaddr[ExeConst::G_EHFRAME.to_i32], @gaddr[ExeConst::G_EHFRAME.to_i32], @gsize[ExeConst::G_EHFRAME.to_i32], 0_i64, 0_i64, base_align(ExeConst::G_EHFRAME, 8_i64), 0_i64)
     exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_RELRO, shn[4], ExeConst::SHT_PROGBITS, ExeConst::SHF_ALLOC + ExeConst::SHF_WRITE, @gaddr[ExeConst::G_RELRO.to_i32], @gaddr[ExeConst::G_RELRO.to_i32], @gsize[ExeConst::G_RELRO.to_i32], 0_i64, 0_i64, 8_i64, 0_i64)
     exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_GOT, shn[5], ExeConst::SHT_PROGBITS, ExeConst::SHF_ALLOC + ExeConst::SHF_WRITE, @gaddr[ExeConst::G_GOT.to_i32], @gaddr[ExeConst::G_GOT.to_i32], @gsize[ExeConst::G_GOT.to_i32], 0_i64, 0_i64, 8_i64, 0_i64)
     exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_TDATA, shn[6], ExeConst::SHT_PROGBITS, ExeConst::SHF_ALLOC + ExeConst::SHF_WRITE + ExeConst::SHF_TLS, @gaddr[ExeConst::G_TDATA.to_i32], @gaddr[ExeConst::G_TDATA.to_i32], @gsize[ExeConst::G_TDATA.to_i32], 0_i64, 0_i64, @tls_align, 0_i64)
-    exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_DATA, shn[7], ExeConst::SHT_PROGBITS, ExeConst::SHF_ALLOC + ExeConst::SHF_WRITE, @gaddr[ExeConst::G_DATA.to_i32], @gaddr[ExeConst::G_DATA.to_i32], @gsize[ExeConst::G_DATA.to_i32], 0_i64, 0_i64, 16_i64, 0_i64)
+    exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_DATA, shn[7], ExeConst::SHT_PROGBITS, ExeConst::SHF_ALLOC + ExeConst::SHF_WRITE, @gaddr[ExeConst::G_DATA.to_i32], @gaddr[ExeConst::G_DATA.to_i32], @gsize[ExeConst::G_DATA.to_i32], 0_i64, 0_i64, base_align(ExeConst::G_DATA, 16_i64), 0_i64)
     exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_RELA, shn[8], ExeConst::SHT_PROGBITS, ExeConst::SHF_ALLOC, @rela_addr, @rela_addr, @rel_count * 8_i64, 0_i64, 0_i64, 8_i64, 0_i64)
-    exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_BSS, shn[9], ExeConst::SHT_NOBITS, ExeConst::SHF_ALLOC + ExeConst::SHF_WRITE, @gaddr[ExeConst::G_BSS.to_i32], @rela_end, @gsize[ExeConst::G_BSS.to_i32], 0_i64, 0_i64, 16_i64, 0_i64)
+    exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_BSS, shn[9], ExeConst::SHT_NOBITS, ExeConst::SHF_ALLOC + ExeConst::SHF_WRITE, @gaddr[ExeConst::G_BSS.to_i32], @rela_end, @gsize[ExeConst::G_BSS.to_i32], 0_i64, 0_i64, base_align(ExeConst::G_BSS, 16_i64), 0_i64)
     exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_TBSS, shn[10], ExeConst::SHT_NOBITS, ExeConst::SHF_ALLOC + ExeConst::SHF_WRITE + ExeConst::SHF_TLS, @gaddr[ExeConst::G_TBSS.to_i32], @rela_end, @gsize[ExeConst::G_TBSS.to_i32], 0_i64, 0_i64, @galign[ExeConst::G_TBSS.to_i32], 0_i64)
     exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_SYMTAB, shn[11], ExeConst::SHT_SYMTAB, 0_i64, 0_i64, symtab_off, symtab_size, ExeConst::SH_STRTAB, nlocal, 8_i64, ExeConst::SYM_SIZE)
     exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_STRTAB, shn[12], ExeConst::SHT_STRTAB, 0_i64, 0_i64, strtab_off, names.size.to_i64, 0_i64, 0_i64, 1_i64, 0_i64)

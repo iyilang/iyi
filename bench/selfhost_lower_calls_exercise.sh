@@ -123,7 +123,7 @@ normalize_splat_formals() {
     /^define / {
       for (key in names) delete names[key]
       count = 0; rest = $0
-      if (index($0, "#in?<") > 0) {
+      if (index($0, "#in?<") > 0 || index($0, ".23.in.3F..3C.") > 0) {
         while (match(rest, /%__temp_[0-9a-f]+_[0-9]+/)) {
           name = substr(rest, RSTART, RLENGTH)
           following = substr(rest, RSTART + RLENGTH, 1)
@@ -168,6 +168,10 @@ fi
 echo "  driver built"
 if ! "$WORK/port$EXE" triple; then
   echo "  FAIL: target triple frame-pointer classification"
+  status=1
+fi
+if ! "$WORK/port$EXE" spelling; then
+  echo "  FAIL: a name's spelling for its target, or a file's for its host"
   status=1
 fi
 
@@ -240,6 +244,18 @@ echo "  fixtures: $passed passed, $waiting waiting (named), $diverged diverged o
 if [ "$diverged" -gt 0 ] || [ "$passed" -eq 0 ]; then
   status=1
 fi
+
+echo
+echo "== 2w. The fixtures that passed, lowered for $CROSS_TARGET (held on every host)"
+# The hosted module the calls comparison reads, from the module the hosted compiler wrote at $1.
+cross_calls_text() {
+  awk "$CALL_TYPES" "$1" | normalize_switches > "$1.pre" && normalize_splat_formals < "$1.pre"
+}
+cross_names="$e2e"
+# The mutation proofs of section 4 rebuild the driver and compare these few.
+cross_few="$(printf '%s\n' $cross_names | awk 'NR <= 12' | tr '\n' ' ')"
+# shellcheck disable=SC2086
+cross_target_fixtures "$WORK/port$EXE" cross_calls_text 1 $cross_names || status=1
 
 printf '%s\n' 'import no_such_cycle_unit::{Missing}' > "$WORK/missing_import.iyi"
 if "$WORK/port$EXE" lower "$WORK_NATIVE/missing_import.iyi" "$WORK_NATIVE/lowcall_empty_body.oracle.ll" > "$WORK/missing_import.out" 2> "$WORK/missing_import.err" ||
@@ -996,6 +1012,40 @@ prove_mutation "a generated new evaluates defaults before allocating" "$REPO/src
 prove_mutation "a forwarded initialize loses its definition location" "$REPO/src/compiler/semantic/new.iyi" \
   '    init.at(anchor)' '    anchor' -- lower_calls_check || status=1
 
+# The spelling rules. A target's rule is proved through the cross-target comparison of section 2w, which a Linux or
+# macOS run makes too; a host's through the driver's `spelling` mode, which gives the host as an argument.
+cross_calls_check() {
+  if ! "$IYI" build -o "$WORK_NATIVE/cross_mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/cross_mut.build.log" 2>&1; then
+    invalid_mutation "$WORK/cross_mut.build.log"
+    return $?
+  fi
+  # shellcheck disable=SC2086
+  cross_target_fixtures "$WORK/cross_mut$EXE" cross_calls_text 1 $cross_few
+}
+spelling_check() {
+  local message="$1" result=0
+  if ! "$IYI" build -o "$WORK_NATIVE/cross_mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/cross_mut.build.log" 2>&1; then
+    invalid_mutation "$WORK/cross_mut.build.log"
+    return $?
+  fi
+  "$WORK/cross_mut$EXE" spelling > "$WORK/spelling.mut.out" 2>&1 || result=$?
+  if [ "$result" -eq 0 ]; then return 0; fi
+  if [ "$result" -eq 1 ] && grep -Fq "iyi: panic: $message" "$WORK/spelling.mut.out"; then return 1; fi
+  echo "INVALID: the spelling check did not reach its expected assertion"
+  cat "$WORK/spelling.mut.out"
+  return 2
+}
+prove_mutation "an MSVC target's symbols are not escaped" "$REPO/src/compiler/lower/fun.iyi" \
+  '  return name unless target.msvc?' '  return name if target.msvc? || true' -- cross_calls_check || status=1
+prove_mutation "an MSVC target's program entry carries no personality" "$REPO/src/compiler/lower/lower.iyi" \
+  'fn.personality = windows_personality_fun(low) if m.target.msvc?' 'fn.personality = windows_personality_fun(low) if m.target.darwin?' -- cross_calls_check || status=1
+prove_mutation "a Windows target's functions carry probe-stack" "$REPO/src/compiler/lower/fun.iyi" \
+  '!(triple.includes?("windows") || triple.includes?("win32") || triple.starts_with?("wasm32"))' '!triple.starts_with?("wasm32")' -- cross_calls_check || status=1
+prove_mutation "a Windows host keeps / in a file's name" "$REPO/src/compiler/lower/helpers.iyi" \
+  '  return filename unless windows && filename.includes?("/")' '  return filename if windows || true' -- spelling_check "Windows host spells a file C:/w/iyi/bench/fixtures/a.iyi" || status=1
+prove_mutation "a Windows host does not take \\ as a separator" "$REPO/src/compiler/lower/proc.iyi" \
+  ' || (windows && rest.starts_with?("\\"))' '' -- spelling_check "Windows host's relative file is C:\\w\\iyi\\bench\\fixtures\\a.iyi" || status=1
+
 overload_dispatch_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/overload.check.tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/overload.check.build.log" 2>&1; then
     invalid_mutation "$WORK/overload.check.build.log"
@@ -1627,7 +1677,7 @@ prove_mutation "a stored struct receiver is passed by value instead of address" 
 prove_mutation "an empty (Nop) body is not inlined" "$REPO/src/compiler/lower/call.iyi" \
   'body.is_a?(Nop) || body.is_a?(NilLiteral)' 'body.is_a?(NilLiteral)' -- lower_calls_check || status=1
 prove_mutation "a def is emitted with the C calling convention (a struct result is then refused)" "$REPO/src/compiler/lower/fun.iyi" \
-  'return CallConv::Iyi if name.starts_with?("*")' 'return CallConv::C if name.starts_with?("*")' -- lower_calls_check || status=1
+  'return CallConv::Iyi if name.starts_with?(safe_mangling(target, "*"))' 'return CallConv::C if name.starts_with?(safe_mangling(target, "*"))' -- lower_calls_check || status=1
 prove_mutation "a struct call result is returned as the aggregate, not its spill address (hosted call.cr:707-713)" "$REPO/src/compiler/lower/call.iyi" \
   '        low.last = temp' '        low.last = inst' -- lower_calls_check || status=1
 cat > "$WORK/build-filter-probe.iyi" <<'IYI'

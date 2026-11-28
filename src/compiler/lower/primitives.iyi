@@ -44,7 +44,7 @@ import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer, LowerVar}
 import compiler/lower/fun::{visit_node}
 import compiler/lower/helpers::{abi_name, int1, llvm_nil, raise_overflow_name}
-import compiler/lower/helpers::{build_string_constant}
+import compiler/lower/helpers::{build_string_constant, host_location_text, windows_host?}
 import compiler/lower/pending::{pending_visit_node}
 import compiler/lower/typer::{primitive_kind, primitive_bytes}
 import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, Type}
@@ -1387,7 +1387,7 @@ pub def raise_cast_failed(low : Lowerer, type_id : Value, target : Type, node : 
   to_name = build_string_constant(low, cast_type_name(target), "str")
   location : Value = low.builder.const_null(low.module.types.ptr(0))
   if loc = node.location
-    location = build_string_constant(low, loc.to_s, "str")
+    location = build_string_constant(low, host_location_text(loc.filename, loc.line_number, loc.column_number, windows_host?), "str")
   end
   raise_fn = fn.as(Function)
   # iyi has no rescue state; like raise_overflow, emit call after oracle unwind normalization.

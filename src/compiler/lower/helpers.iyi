@@ -9,9 +9,9 @@ module compiler/lower/helpers
 # Helpers the core does not call yet (the call and cast families, the string and
 # symbol constants) are not here: each is ported by the slice that reads it.
 
-import compiler/ir/inst::{Block, Inst}
+import compiler/ir/inst::{Block, CallConv, Inst}
 import compiler/ir/values::{Value}
-import compiler/ir/function::{Global, Linkage}
+import compiler/ir/function::{Function, Global, Linkage}
 import compiler/lower/pending::{refuse_port}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{Lowerer}
@@ -30,6 +30,48 @@ pub def abi_name(low : Lowerer, suffix : String) : String
     return "__crystal_#{suffix}"
   end
   "__iyi_#{suffix}"
+end
+
+# Whether this compiler runs on Windows, where the hosted compiler spells a file's name with `\`.
+pub def windows_host? : Bool
+  {% if flag?(:win32) %}
+    true
+  {% else %}
+    false
+  {% end %}
+end
+
+# A source file's name as the hosted compiler holds it, for the places a name leaves the compiler in a symbol or a
+# string. The hosted driver expands every source name (`File.expand_path`, command.cr:1395), which on a Windows
+# host writes each separator `\`; the port's front end keeps `/` throughout (loader.iyi clean_path). The rule is the
+# host's, not the target's: a Windows host spells `bench\fixtures\x.iyi` whatever it compiles for.
+pub def host_filename(filename : String, windows : Bool) : String
+  return filename unless windows && filename.includes?("/")
+  String.build do |str|
+    filename.each_char do |char|
+      if char == '/'
+        str << "\\"
+      else
+        str << char.to_s
+      end
+    end
+  end
+end
+
+# The hosted `Location#to_s` (location.cr:117) of a place, its file spelled as the host spells it.
+pub def host_location_text(filename : String, line : Int32, column : Int32, windows : Bool) : String
+  return "#{line}:#{column}" if filename.empty?
+  "#{host_filename(filename, windows)}:#{line}:#{column}"
+end
+
+# The hosted `windows_personality_fun` (exception.cr:402): `declare i32 @__CxxFrameHandler3(...)`, declared where
+# it is first asked for. An MSVC target's program entry carries it as its personality from the start
+# (codegen.cr:323), and so does every function with an exception handler (exception.cr:65).
+pub def windows_personality_fun(low : Lowerer) : Function
+  if declared = low.module.get_function?("__CxxFrameHandler3")
+    return declared
+  end
+  low.module.add_function("__CxxFrameHandler3", low.module.types.func([] of IrType, low.module.types.int32, true), CallConv::C)
 end
 
 # The hosted `int1(n)`: an i1 constant of `value` (0 or 1).

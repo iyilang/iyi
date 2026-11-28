@@ -304,7 +304,7 @@ else
       if pe_c_object "$root/$fixtures/argv_probe.c" "$probe.obj" &&
          link_one "$work/bin/link_pe$EXE" "$probe.obj" "$work/exe/argv_probe.exe" &&
          inspect "$(native_path "$work/exe/argv_probe.exe")" --expect-tls --table "$(native_path "$root/$table")" >"$probe.check" 2>&1 &&
-         link_reference "$probe.obj" "$work/reference/argv_probe.exe" kernel32.lib; then
+         link_reference "$probe.obj" "$work/reference/argv_probe.exe" msvcrt.lib ucrt.lib vcruntime.lib kernel32.lib; then
         run_image "$work/exe/argv_probe.exe" "$probe.native" "$root/$fixtures/command_tails.txt"
         run_image "$work/reference/argv_probe.exe" "$probe.reference" "$root/$fixtures/command_tails.txt"
         if same_run argv_probe "$probe.native" "$probe.reference"; then

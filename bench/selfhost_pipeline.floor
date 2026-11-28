@@ -371,4 +371,4 @@ bench/fixtures/lowprim_tuple_narrowed.iyi run-equal
 bench/fixtures/lowprim_virtual_class_identity.iyi declarations
 samples/iyi/hello.iyi run-equal
 src/compiler/tools/compile_native.iyi run-equal
-src/compiler/tools/parse.iyi declarations
+src/compiler/tools/parse.iyi run-equal

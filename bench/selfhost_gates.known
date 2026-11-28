@@ -2,11 +2,8 @@
 # gate that fails on its host is reported with its gap and does not fail the run, and a listed gate that exits 0 fails
 # it until its row is removed. Only gates #219 added are listed; none ever went green on that host in CI, and no gate
 # master runs there may be listed. src/compiler/lower/NEEDS.md ("Self-host gates on Windows") has each gap in full.
-windows-x86_64 selfhost_codegen_exercise the hosted oracle spells functions MSVC-escaped (`.2A.Counter.23.increment...`) where the port writes quoted LLVM names, so every IR comparison and mutation baseline differs
 windows-x86_64 selfhost_lower_calls_exercise proc-literal names carry the hosted compiler's relative backslash path (`bench\\fixtures\\...`) where the port writes the absolute forward-slash one
 windows-x86_64 selfhost_lower_closure_exercise the lower_defer_closure module differs: for an MSVC target the hosted compiler leaves a handler's catch slot (`%0 = alloca ptr`) in the def and the C++ type descriptors (`??_R0PEAX@8`, `_TI1PEAX`, `_CxxThrowException`) in the module, and the port's lower/ensure.iyi lowers only a handler's normal exits
 windows-x86_64 selfhost_lower_core_exercise proc-literal names carry the hosted compiler's relative backslash path where the port writes the absolute forward-slash one
 windows-x86_64 selfhost_pipeline_exercise hosted empty-prelude fixture builds do not link under MSVC: six call `getpid`, which the link does not resolve (LNK2019), and lowprim_float_to_int_checked needs compiler-rt's `__fixsfti`, `__fixunssfti`, `__fixdfti` and `__fixunsdfti`
 windows-x86_64 selfhost_semantic_inline_macros_exercise five files measure under their plain rows on Windows, whose platform arms are other code (tssh: command/daemon.iyi 96 of 133, iyi/thread.iyi 88 of 93, std/signal.iyi 26 of 31, std/system.iyi 13 of 14, std/term.iyi 42 of 63); a row only rises, so the plain rows stay
-windows-x86_64 selfhost_lower_primitives_exercise the required-unit oracle links with unresolved externals under MSVC (LNK1120), and type-id constants differ in the module
-windows-x86_64 native_source_exercise the port-with-LLVM compile_arith baseline and the compare_run self-check do not run equal on Windows, so the mutation proofs have no baseline

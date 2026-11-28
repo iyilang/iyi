@@ -541,6 +541,7 @@ check_hazards() { check_twin "$1" hazards "$WORK/hazards_twin"; }
 check_wide_abi() { check_twin "$1" wide_abi "$WORK/wide_abi_twin" "$XFIX/wide_abi_c.c"; }
 check_atomic() { check_twin "$1" atomic "$WORK/atomic_twin" "$XFIX/atomic_c.c" -lpthread; }
 check_tls_abi() { check_twin "$1" tls_abi "$WORK/tls_abi_twin" "$XFIX/tls_abi_c.c" -lpthread; }
+check_wide_ops() { check_twin "$1" wide_ops "$WORK/wide_ops_twin" "$XFIX/wide_ops_c.c" "$FIX/rt_stub.c" -lpthread; }
 # check_atomic_shape DRV: the disassembly of atomic.ir, compiled by DRV, has the instructions its text asks for:
 # a lock cmpxchg for each cmpxchg and each atomicrmw with no instruction of its own, a lock xadd for each add and
 # sub, an xchg for each exchange and each seq_cst store, an mfence for each seq_cst fence, and no cmpxchg or xadd
@@ -681,6 +682,8 @@ if [ "$runs" -eq 1 ]; then
       && run_program "$WORK/atomic_twin.bin" "$WORK/atomic_twin" && [ "$(cat "$WORK/atomic_twin.status")" = 0 ] \
       && cc -O2 "$XFIX/tls_abi_twin.c" "$XFIX/tls_abi_c.c" -lpthread -o "$WORK/tls_abi_twin.bin" >"$WORK/tls_abi_twin.log" 2>&1 \
       && run_program "$WORK/tls_abi_twin.bin" "$WORK/tls_abi_twin" && [ "$(cat "$WORK/tls_abi_twin.status")" = 0 ] \
+      && cc -O2 "$XFIX/wide_ops_twin.c" "$XFIX/wide_ops_c.c" "$FIX/rt_stub.c" -lpthread -o "$WORK/wide_ops_twin.bin" >"$WORK/wide_ops_twin.log" 2>&1 \
+      && run_program "$WORK/wide_ops_twin.bin" "$WORK/wide_ops_twin" && [ "$(cat "$WORK/wide_ops_twin.status")" = 0 ] \
       && cc -O1 "$XFIX/asm_rt_twin.c" -o "$WORK/asm_rt_twin.bin" >"$WORK/asm_rt_twin.log" 2>&1 \
       && run_program "$WORK/asm_rt_twin.bin" "$WORK/asm_rt_twin" && [ "$(cat "$WORK/asm_rt_twin.status")" = 0 ] \
       && cc -O2 "$XFIX/fpint_twin.c" -lm -o "$WORK/fpint_twin.bin" >"$WORK/fpint_twin.log" 2>&1 \
@@ -688,7 +691,7 @@ if [ "$runs" -eq 1 ]; then
       && cc -O1 -fwrapv "$XFIX/hazards_twin.c" -o "$WORK/hazards_twin.bin" >"$WORK/hazards_twin.log" 2>&1 \
       && run_program "$WORK/hazards_twin.bin" "$WORK/hazards_twin" && [ "$(cat "$WORK/hazards_twin.status")" = 0 ]; then
     for allocator in linear pin; do
-      for check in check_abi check_wide_abi check_atomic check_tls_abi check_asm_rt check_fpint check_hazards; do
+      for check in check_abi check_wide_abi check_wide_ops check_atomic check_tls_abi check_asm_rt check_fpint check_hazards; do
         if IYI_NATIVE_REGALLOC=$allocator "$check" "$DRV" >"$WORK/$check.$allocator.log" 2>&1; then
           echo "$check under $allocator: $(wc -l <"$WORK/${check#check_}_twin.out" | tr -d ' ') lines equal"
         else
@@ -698,7 +701,7 @@ if [ "$runs" -eq 1 ]; then
       done
     done
   else
-    cat "$WORK/abi_twin.log" "$WORK/wide_abi_twin.log" "$WORK/atomic_twin.log" "$WORK/tls_abi_twin.log" "$WORK/hazards_twin.log" 2>/dev/null
+    cat "$WORK/abi_twin.log" "$WORK/wide_abi_twin.log" "$WORK/wide_ops_twin.log" "$WORK/atomic_twin.log" "$WORK/tls_abi_twin.log" "$WORK/hazards_twin.log" 2>/dev/null
     fail "the C twins do not build and run"
   fi
 
@@ -1122,12 +1125,42 @@ prove_mutation "thread-locals: .tbss states a word's alignment whatever its glob
   '      tbss_align = align if align > tbss_align # tbss-section-alignment' \
   '      tbss_align = align if false # tbss-section-alignment' \
   check_tls_align
+prove_mutation "i128 extension: a zero extension of a narrow value keeps its sign in the low word" "$ISEL" \
+  '      words = [op == Op::ZExt ? zext(src, src_type) : signed_value(src, src_type)] of Int32' \
+  '      words = [signed_value(src, src_type)] of Int32' \
+  check_wide_ops
+prove_mutation "i128 truncation: a narrow result is the low word as it is, not normalised" "$ISEL" \
+  '    if op == Op::Trunc
+      bind_result(i, [canon(src, t)])' \
+  '    if op == Op::Trunc
+      bind_result(i, [i128?(src_type) ? src : canon(src, t)])' \
+  check_wide_ops
+prove_mutation "i128 division: udiv calls the signed helper" "$ISEL" \
+  '      name = "__iyi_native_udivti3"' \
+  '      name = "__iyi_native_divti3"' \
+  check_wide_ops
+prove_mutation "i128 division: urem calls the signed helper" "$ISEL" \
+  '      name = "__iyi_native_umodti3"' \
+  '      name = "__iyi_native_modti3"' \
+  check_wide_ops
+prove_mutation "i128 conversion: fptosi calls the unsigned helper and fptoui the signed one" "$ISEL" \
+  'call_wide_helper(signed ? "__iyi_native_fptosi_sat_i128" : "__iyi_native_fptoui_sat_i128", [] of Int32, value)' \
+  'call_wide_helper(signed ? "__iyi_native_fptoui_sat_i128" : "__iyi_native_fptosi_sat_i128", [] of Int32, value)' \
+  check_wide_ops
+prove_mutation "i128 conversion: a float goes to the helper as it is, not as a double" "$ISEL" \
+  '    value = src_bits == 32 ? convert(XOp::CvtF2F, src, 64, true) : src' \
+  '    value = src' \
+  check_wide_ops
+prove_mutation "i128 signed multiply: an overflow of the magnitudes' cross terms is not one" "$ISEL" \
+  '    [lo, hi, tied(XOp::Or, mag[2], bad)]' \
+  '    [lo, hi, bad]' \
+  check_wide_ops
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 58 ] || fail "the mutation inventory is not 58"
+[ "$mutation_total" -eq 65 ] || fail "the mutation inventory is not 65"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 58 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 65 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 58 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 65 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

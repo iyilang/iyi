@@ -51,7 +51,11 @@
   The gate also runs i128, atomics, thread-locals and the runtime's asm
   forms against cc-compiled C, four threads at once on one atomic cell,
   reads the lock prefixes from the disassembly, holds each switch to the
-  form aarch64 gives it, and proves 55 mutations. The rounding intrinsics,
+  form aarch64 gives it, and proves 58 mutations. An i128 initializer is
+  written with its high word and a thread-local section states its
+  globals' alignment (both in shared code: aarch64 had the same two
+  defects for an i128 global whose high word is not its low word's sign
+  and for a thread-local aligned past 8 bytes). The rounding intrinsics,
   `minnum`, `maxnum` and the saturating conversions, which aarch64 lowers
   to one instruction each, are SSE2 sequences here, held to libm's results.
 

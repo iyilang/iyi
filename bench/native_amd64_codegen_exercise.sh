@@ -589,6 +589,30 @@ elf_equal() {
   same_run "$WORK/t.$name.elf" "$reference"
 }
 check_wide_init() { check_twin "$1" wide_init "$WORK/wide_init_twin" && elf_equal wide_init "$WORK/wide_init_twin"; }
+# The alignment an executable's PT_TLS segment states.
+tls_segment_align() { readelf -lW "$1" 2>/dev/null | awk '$1 == "TLS" { print $NF }'; }
+# check_tls_align DRV: tls_align and tls_data print what their C twins print, through cc and through the ELF
+# executable linker, on the first thread and on started ones, and each executable states the PT_TLS alignment cc's
+# states for the twin: the block of every thread is aligned by that field.
+check_tls_align() {
+  local drv=$1 name status want
+  for name in tls_align tls_data; do
+    check_twin "$drv" "$name" "$WORK/${name}_twin" "$FIX/rt_stub.c" -lpthread
+    status=$?
+    [ "$status" -eq 0 ] || return "$status"
+    elf_equal "$name" "$WORK/${name}_twin"
+    status=$?
+    [ "$status" -eq 0 ] || return "$status"
+    want=$(tls_segment_align "$WORK/${name}_twin.bin")
+    [ -n "$want" ] || return 124
+    printf '%s: PT_TLS alignment %s by cc, %s for the twin\n' "$name" "$(tls_segment_align "$WORK/t.$name.bin")" "$want"
+    [ "$(tls_segment_align "$WORK/t.$name.bin")" = "$want" ] || return 1
+    if [ "$have_elf_link" -eq 1 ]; then
+      printf '%s: PT_TLS alignment %s by the ELF executable linker\n' "$name" "$(tls_segment_align "$WORK/t.$name.elf")"
+      [ "$(tls_segment_align "$WORK/t.$name.elf")" = "$want" ] || return 1
+    fi
+  done
+}
 check_x86_asm_explicit() { check_fixture "$1" x86_asm_explicit; }
 check_x86_narrow_asm() { check_fixture "$1" x86_narrow_asm; }
 check_x86_asm_clobber() { check_fixture "$1" x86_asm_clobber; }
@@ -641,11 +665,15 @@ if [ "$runs" -eq 1 ]; then
     fail "the C twins do not build and run"
   fi
 
-  echo "== 7b. data against cc, through both links: i128 initializers"
+  echo "== 7b. data against cc, through both links: i128 initializers and thread-local alignment"
   if cc -O2 "$XFIX/wide_init_twin.c" -o "$WORK/wide_init_twin.bin" >"$WORK/wide_init_twin.log" 2>&1 \
-      && run_program "$WORK/wide_init_twin.bin" "$WORK/wide_init_twin" && [ "$(cat "$WORK/wide_init_twin.status")" = 0 ]; then
+      && run_program "$WORK/wide_init_twin.bin" "$WORK/wide_init_twin" && [ "$(cat "$WORK/wide_init_twin.status")" = 0 ] \
+      && cc -O2 "$XFIX/tls_align_twin.c" "$FIX/rt_stub.c" -lpthread -o "$WORK/tls_align_twin.bin" >"$WORK/tls_align_twin.log" 2>&1 \
+      && run_program "$WORK/tls_align_twin.bin" "$WORK/tls_align_twin" && [ "$(cat "$WORK/tls_align_twin.status")" = 0 ] \
+      && cc -O2 "$XFIX/tls_data_twin.c" "$FIX/rt_stub.c" -lpthread -o "$WORK/tls_data_twin.bin" >"$WORK/tls_data_twin.log" 2>&1 \
+      && run_program "$WORK/tls_data_twin.bin" "$WORK/tls_data_twin" && [ "$(cat "$WORK/tls_data_twin.status")" = 0 ]; then
     for allocator in linear pin; do
-      for check in check_wide_init; do
+      for check in check_wide_init check_tls_align; do
         if IYI_NATIVE_REGALLOC=$allocator "$check" "$DRV" >"$WORK/$check.$allocator.log" 2>&1; then
           echo "$check under $allocator: equal to the C twin through cc and through the ELF executable linker"
         else
@@ -655,7 +683,7 @@ if [ "$runs" -eq 1 ]; then
       done
     done
   else
-    cat "$WORK/wide_init_twin.log" 2>/dev/null
+    cat "$WORK/wide_init_twin.log" "$WORK/tls_align_twin.log" "$WORK/tls_data_twin.log" 2>/dev/null
     fail "the data twins do not build and run"
   fi
 
@@ -1047,12 +1075,22 @@ prove_mutation "i128 initializer: the high word is the sign of the low one, not 
   '      i.int_words(t.bits).each do |word| # wide-initializer-words' \
   '      [i.aux_int, (i.aux_int < 0_i64 ? -1_i64 : 0_i64)].each do |word| # wide-initializer-words' \
   check_wide_init
+prove_mutation "thread-locals: .tdata states a word's alignment whatever its globals ask for" \
+  src/compiler/native/thread_locals.iyi \
+  '      tdata_align = align if align > tdata_align # tdata-section-alignment' \
+  '      tdata_align = align if false # tdata-section-alignment' \
+  check_tls_align
+prove_mutation "thread-locals: .tbss states a word's alignment whatever its globals ask for" \
+  src/compiler/native/thread_locals.iyi \
+  '      tbss_align = align if align > tbss_align # tbss-section-alignment' \
+  '      tbss_align = align if false # tbss-section-alignment' \
+  check_tls_align
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 56 ] || fail "the mutation inventory is not 56"
+[ "$mutation_total" -eq 58 ] || fail "the mutation inventory is not 58"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 56 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 58 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 56 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 58 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

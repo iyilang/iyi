@@ -395,5 +395,14 @@ x86_64:
 - each switch of the jump fixtures takes the form aarch64's takes: seven
   tables with the same entry counts and lowest cases, and two compare
   chains.
-- 56 mutations of the selector, the encoder, the frame, the System V walk
+- `tls_align.ir` and `tls_data.ir` against their C twins, through both links:
+  thread-locals aligned to 16, 32 and 64 bytes in `.tdata` and `.tbss`, on
+  the first thread and on started ones, and the PT_TLS alignment each
+  executable states against the one cc states for the twin. `.tdata` and
+  `.tbss` are as aligned as their most aligned global (`thread_locals.iyi`,
+  shared with aarch64): they used to state 8, so the segment did too, and
+  every thread's block, which the start code and the runtime's
+  `IyiTlsImage` place by that field, could lie off an over-aligned
+  global's boundary.
+- 58 mutations of the selector, the encoder, the frame, the System V walk
   and the target choice, each caught.

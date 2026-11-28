@@ -37,6 +37,10 @@ pub def place_thread_locals(mod : Module, obj : ObjectFile, syms : Hash(String, 
   layout = mod.layout
   tdata = SectionWriter.new
   tbss_size = 0_i64
+  # Each section is as aligned as its most aligned global, and at least to a word: the linker aligns the thread's
+  # block, and the offset of every global in it, by what the sections state.
+  tdata_align = 8_i64
+  tbss_align = 8_i64
   tlv = SectionWriter.new
   boot = -1
   if darwin
@@ -66,9 +70,11 @@ pub def place_thread_locals(mod : Module, obj : ObjectFile, syms : Hash(String, 
       storage_section = base + 1
       storage_value = tbss_size
       tbss_size = tbss_size + size
+      tbss_align = align if align > tbss_align # tbss-section-alignment
     else
       tdata.pad_to(align)
       storage_value = tdata.append(w.bytes, w.relocs)
+      tdata_align = align if align > tdata_align # tdata-section-alignment
     end
     sym = obj.symbols[index]
     if darwin
@@ -90,8 +96,8 @@ pub def place_thread_locals(mod : Module, obj : ObjectFile, syms : Hash(String, 
       sym.size = size
     end
   end
-  sections << Section.new(".tdata", SectionKind::TlsData, 8, to_bytes(tdata.bytes), tdata.bytes.size.to_i64, tdata.relocs)
-  sections << Section.new(".tbss", SectionKind::TlsZeroFill, 8, to_bytes([] of UInt8), tbss_size)
+  sections << Section.new(".tdata", SectionKind::TlsData, tdata_align.to_i32, to_bytes(tdata.bytes), tdata.bytes.size.to_i64, tdata.relocs)
+  sections << Section.new(".tbss", SectionKind::TlsZeroFill, tbss_align.to_i32, to_bytes([] of UInt8), tbss_size)
   if darwin
     sections << Section.new(".tlv", SectionKind::TlsVars, 8, to_bytes(tlv.bytes), tlv.bytes.size.to_i64, tlv.relocs)
   end

@@ -176,6 +176,43 @@ else
   fail "a module for a triple with no native target was not refused by name with no object"
 fi
 
+# check_named_refusals DRV: two inputs that used to end the driver in a panic are refused by name, for x86_64 Linux
+# and for aarch64 darwin alike: a hexadecimal constant of an integer type (by line and column) and an asm operand
+# reference whose index no integer holds. One line, no object, exit 1. Returns 0 when all four are so.
+check_named_refusals() {
+  local drv=$1 source want target status bad=0
+  while IFS='|' read -r source want; do
+    for target in x86_64 aarch64; do
+      if [ "$target" = x86_64 ]; then
+        retarget "$source" "$WORK/named_refusal.ir"
+      else
+        sed -e 's/^target triple = .*/target triple = "aarch64-apple-darwin"/' \
+          -e 's/^target datalayout = .*/target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"/' \
+          "$source" >"$WORK/named_refusal.ir"
+      fi
+      rm -f "$WORK/named_refusal.o"
+      "$drv" obj "$(native_path "$WORK/named_refusal.ir")" "$(native_path "$WORK/named_refusal.o")" >"$WORK/named_refusal.log" 2>&1
+      status=$?
+      printf '%s for %s: exit %s: %s\n' "$(basename "$source")" "$target" "$status" "$(head -n 1 "$WORK/named_refusal.log" | tr -d '\r' | sed -e 's/^native_cg: [^ ]*: //')"
+      if [ "$status" -ne 1 ] || [ -e "$WORK/named_refusal.o" ] || [ "$(wc -l <"$WORK/named_refusal.log" | tr -d ' ')" != 1 ] \
+          || ! grep -qF -- "$want" "$WORK/named_refusal.log"; then
+        bad=1
+      fi
+    done
+  done <<REFUSALS
+$REPO/bench/fixtures/ir/reject/hex_integer.ir|line 9: column 12: 0x1122 is a hexadecimal constant, which is the bits of a floating-point value, and i128 is not a floating-point type
+$XFIX/asm_huge_index.ir|operand \$1234605616436508552 has no register; there are 2 operands
+REFUSALS
+  return "$bad"
+}
+echo "== 2c. a hexadecimal integer constant and an asm operand index past any integer are refused by name on both targets"
+if check_named_refusals "$DRV" >"$WORK/named_refusals.check.log" 2>&1; then
+  sed -e 's/^/  /' "$WORK/named_refusals.check.log"
+else
+  cat "$WORK/named_refusals.check.log"
+  fail "an input that used to panic was not refused by name with no object"
+fi
+
 # check_switch_forms DRV: each switch of the jump fixtures takes on x86_64 the form it takes on aarch64. The rule
 # is jump_table.iyi's and both selectors read it: seven tables, each with the entry count and the lowest case
 # aarch64's has, and two compare chains. The MIR dump names each table. Returns 0 when they agree and 1 otherwise.

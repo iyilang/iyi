@@ -181,7 +181,12 @@ pub def expand_template(template : String, registers : Array(String)) : String |
       if j < n && template.byte_at(j).to_i32 == 58
         return ConstraintError.new("operand modifier '$N:' is not supported")
       end
-      index = template[i + 1, j - i - 1].to_i
+      # Nine digits fit an Int32; a longer index names no operand, and is not converted.
+      digits = template[i + 1, j - i - 1]
+      if digits.bytesize > 9
+        return ConstraintError.new("operand $#{digits} has no register; there are #{registers.size} operands")
+      end
+      index = digits.to_i
       if index >= registers.size
         return ConstraintError.new("operand $#{index} has no register; there are #{registers.size} operands")
       end

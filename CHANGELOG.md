@@ -42,10 +42,12 @@
   context switch, the system calls and the stack pointer read. The encoder
   writes the lock prefix where LLVM's assembler does.
   The gate's floor has 60 rows: the 49 `native_cg` fixtures and 11 x86_64
-  twins of the ones whose templates are aarch64's. 46 run equal to their
+  twins of the ones whose templates are aarch64's. 47 run equal to their
   hosted twins through cc and through the ELF executable linker with the
-  native start code, 3 through cc and libc only (two print `%g` and one
-  starts a thread), and 11 are refused by name: the aarch64 templates.
+  native start code (one of them starts a thread with `clone`, on a block
+  of thread-local storage built from the image's PT_TLS), 2 through cc and
+  libc only (they print `%g`), and 11 are refused by name: the aarch64
+  templates.
   The gate also runs i128, atomics, thread-locals and the runtime's asm
   forms against cc-compiled C, four threads at once on one atomic cell,
   reads the lock prefixes from the disassembly, holds each switch to the

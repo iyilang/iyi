@@ -45,7 +45,7 @@ rmw run-equal
 structs run-equal
 tls_init run-equal
 tls_loop run-equal
-tls_threads run-equal-libc
+tls_threads run-equal
 tls_two run-equal
 tls_zero run-equal
 unsigned_conditions run-equal

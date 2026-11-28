@@ -197,8 +197,10 @@ undefined symbol of a thread-local another object defines as `STT_TLS`, which
 an ELF linker requires. `link/elf_exe.iyi` lays out PT_TLS, and
 `rt/start_linux_x86_64.ir` maps the first thread's block, copies the
 initialised part and sets %fs with `arch_prctl`. A thread started later
-needs a block of its own: with libc, `pthread_create` makes it, which is how
-the runtime starts threads today (`src/iyi/thread.iyi`).
+needs a block of its own. On Linux the runtime starts a thread with `clone`
+and builds the block itself from the executable's PT_TLS (`IyiTlsImage`,
+`src/iyi/thread.iyi`); the gate's stand-in runtime does the same for the
+`tls_threads` fixture, so a second thread reads the layout this linker wrote.
 
 ## Switches
 

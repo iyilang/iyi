@@ -5,23 +5,34 @@ module compiler/native/targets
 # type and the hooks the shared passes call; it cannot hold these entry points, because every selector imports it.)
 #
 #   aarch64  darwin and Linux: compiler/native/aarch64/{abi,isel,encode}.iyi
+#   x86_64   Linux (System V): compiler/native/amd64/{abi,isel,encode_fn}.iyi
 
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/native/mir::{MFunction}
 import compiler/native/emit::{EncodedFunction, EncodeError}
-import compiler/native/target::{TargetDesc, isa_aarch64}
+import compiler/native/target::{TargetDesc, isa_aarch64, isa_amd64}
 import compiler/native/aarch64/abi::{aarch64_target}
 import compiler/native/aarch64/isel::{select_function, IselError}
 import compiler/native/aarch64/encode::{encode_function}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/isel::{amd64_select_function}
+import compiler/native/amd64/encode_fn::{amd64_encode_function}
 
-# The description a module is compiled with. `darwin` is the caller's choice between the two aarch64 platforms.
+# The description a module is compiled with. A module whose triple names x86_64 Linux takes the System V
+# description; any other takes aarch64, where `darwin` is the caller's choice between its two platforms.
 pub def target_desc(mod : Module, darwin : Bool) : TargetDesc
+  if mod.target.architecture == "x86_64" && mod.target.linux?
+    return x86_64_target(false)
+  end
   aarch64_target(darwin)
 end
 
 # Selects the MIR of one function for the description's target. Returns the reason when a construct is not lowered.
 pub def select_mir(desc : TargetDesc, mod : Module, fn : Function, syms : Hash(String, Int32), darwin : Bool) : MFunction | String
+  if desc.isa == isa_amd64
+    return amd64_select_function(mod, fn, syms, desc)
+  end
   selected = select_function(mod, fn, syms, darwin, desc)
   if selected.is_a?(IselError)
     return selected.as(IselError).message
@@ -33,6 +44,9 @@ end
 pub def encode_mir(mf : MFunction) : EncodedFunction | EncodeError
   if mf.isa == isa_aarch64
     return encode_function(mf)
+  end
+  if mf.isa == isa_amd64
+    return amd64_encode_function(mf)
   end
   EncodeError.new("no encoder for isa #{mf.isa}")
 end

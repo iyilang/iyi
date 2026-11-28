@@ -27,6 +27,9 @@ module compiler/native/amd64/abi
 import compiler/native/target::{TargetDesc, TlsForm, isa_amd64}
 import compiler/native/obj/object::{ObjFormat}
 import compiler/native/amd64/regs::{rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, xmm}
+import compiler/ir/types::{IrType}
+import compiler/ir/layout::{DataLayout}
+import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, aggregate?}
 
 # An eightbyte's class. NONE is the class of an eightbyte with no scalar in it; MEMORY marks an aggregate passed or
 # returned in memory (the result of `sysv_classify` is then the single entry MEMORY).
@@ -223,4 +226,139 @@ pub def win64_slot(index : Int32, is_float : Bool) : Int32
     return win64_sse_args[index]
   end
   win64_integer_args[index]
+end
+
+# ---- the System V C-convention walk ------------------------------------------------------------------------
+
+# The kinds of a LeafLoc this walk adds to lower.iyi's 0 (a leaf in a gpr), 1 (in an xmm) and 2 (in an 8-byte
+# stack slot). An aggregate passed or returned by its eightbytes has one loc per eightbyte: `offset` is the
+# eightbyte's byte offset in the aggregate and `leaf_type` the aggregate's type. A MEMORY aggregate, and a byval
+# argument, has one loc: `offset` is where its bytes start in the outgoing argument area.
+pub def loc_eightbyte_gpr : Int32
+  3
+end
+
+pub def loc_eightbyte_sse : Int32
+  4
+end
+
+pub def loc_memory : Int32
+  5
+end
+
+def round_up8(n : Int64) : Int64
+  ((n + 7_i64) // 8_i64) * 8_i64
+end
+
+# The eightbyte classes of an aggregate type (psABI 3.2.3), from its scalar leaves.
+pub def sysv_classes(layout : DataLayout, t : IrType) : Array(Int32)
+  leaves = [] of Leaf
+  flatten_leaves(layout, t).each do |l|
+    leaves << Leaf.new(l[0], l[1].float?)
+  end
+  sysv_classify(layout.alloc_size(t), leaves)
+end
+
+# Assigns every argument of a C call under System V. `fixed` is the count of named parameters. `sret_first` says
+# parameter 0 is the indirect result pointer, which takes rdi. `byval[i]` is the byte size of the object a byval
+# argument i names and `byval_align[i]` its alignment, or zero for any other argument.
+#   - an integer or a pointer takes the next of rdi rsi rdx rcx r8 r9, a float or double the next of xmm0..xmm7,
+#     and one that finds its registers full takes an 8-byte stack slot, in argument order
+#   - an aggregate of at most 16 bytes is classed per eightbyte and takes one register per eightbyte, all of them
+#     or none; an aggregate that does not fit, a MEMORY aggregate and a byval object lie in the stack area, at an
+#     8-byte boundary (a 16-byte one when the type's alignment asks for it)
+#   - a variadic argument is passed as a named one is; the caller sets al (amd64/isel.iyi)
+# i128 is refused by name.
+pub def sysv_assign_call(layout : DataLayout, desc : TargetDesc, params : Array(IrType), fixed : Int32, sret_first : Bool, byval : Array(Int64), byval_align : Array(Int64)) : CallAssignment | String
+  gpr_next = 0
+  fpr_next = 0
+  stack = 0_i64
+  args = [] of Array(LeafLoc)
+  indirect = false
+  i = 0
+  while i < params.size
+    t = params[i]
+    if i == 0 && sret_first
+      indirect = true
+      args << [LeafLoc.new(0, desc.indirect_result, -1_i64, 64, false, t)]
+      gpr_next = 1
+      i = i + 1
+      next
+    end
+    if i < byval.size && byval[i] > 0_i64
+      stack = ((stack + 15_i64) // 16_i64) * 16_i64 if byval_align[i] > 8_i64
+      args << [LeafLoc.new(loc_memory, -1, stack, 0, false, t)]
+      stack = stack + round_up8(byval[i])
+    elsif t.float?
+      if fpr_next < desc.fp_args.size
+        args << [LeafLoc.new(1, desc.fp_args[fpr_next], -1_i64, t.bits, true, t)]
+        fpr_next = fpr_next + 1
+      else
+        args << [LeafLoc.new(2, -1, stack, t.bits, true, t)]
+        stack = stack + 8_i64
+      end
+    elsif t.int? && t.bits > 64
+      return "an #{t} argument is not lowered for x86_64 yet"
+    elsif t.int? || t.pointer?
+      bits = t.int? ? t.bits : 64
+      if gpr_next < desc.integer_args.size
+        args << [LeafLoc.new(0, desc.integer_args[gpr_next], -1_i64, bits, false, t)]
+        gpr_next = gpr_next + 1
+      else
+        args << [LeafLoc.new(2, -1, stack, bits, false, t)]
+        stack = stack + 8_i64
+      end
+    elsif aggregate?(t)
+      classes = sysv_classes(layout, t)
+      if sysv_fits(classes, desc.integer_args.size - gpr_next, desc.fp_args.size - fpr_next)
+        locs = [] of LeafLoc
+        k = 0
+        while k < classes.size
+          if classes[k] == class_integer
+            locs << LeafLoc.new(loc_eightbyte_gpr, desc.integer_args[gpr_next], k.to_i64 * 8_i64, 64, false, t)
+            gpr_next = gpr_next + 1
+          else
+            locs << LeafLoc.new(loc_eightbyte_sse, desc.fp_args[fpr_next], k.to_i64 * 8_i64, 64, true, t)
+            fpr_next = fpr_next + 1
+          end
+          k = k + 1
+        end
+        args << locs
+      else
+        stack = ((stack + 15_i64) // 16_i64) * 16_i64 if layout.abi_align(t) > 8
+        args << [LeafLoc.new(loc_memory, -1, stack, 0, false, t)]
+        stack = stack + round_up8(layout.alloc_size(t))
+      end
+    else
+      return "an argument of type #{t} is not lowered for x86_64"
+    end
+    i = i + 1
+  end
+  CallAssignment.new(args, stack, indirect)
+end
+
+# The return convention of a C result under System V: rax or xmm0 for a scalar, and for an aggregate of at most 16
+# bytes one register per eightbyte, rax then rdx and xmm0 then xmm1 by class. A MEMORY result is returned through
+# sret, which the IR states with an sret parameter; asking for its registers is a refusal.
+pub def sysv_assign_return(layout : DataLayout, desc : TargetDesc, t : IrType) : Array(LeafLoc) | String
+  return [] of LeafLoc if t.void?
+  if t.float?
+    return [LeafLoc.new(1, desc.fp_results[0], -1_i64, t.bits, true, t)]
+  end
+  return "an #{t} result is not lowered for x86_64 yet" if t.int? && t.bits > 64
+  if t.int? || t.pointer?
+    return [LeafLoc.new(0, desc.integer_results[0], -1_i64, t.int? ? t.bits : 64, false, t)]
+  end
+  return "a result of type #{t} is not lowered for x86_64" unless aggregate?(t)
+  classes = sysv_classes(layout, t)
+  regs = sysv_return_regs(classes)
+  return "a result over #{desc.aggregate_reg_bytes} bytes is returned through sret" if regs.empty?
+  acc = [] of LeafLoc
+  k = 0
+  while k < classes.size
+    sse = classes[k] != class_integer
+    acc << LeafLoc.new(sse ? loc_eightbyte_sse : loc_eightbyte_gpr, regs[k], k.to_i64 * 8_i64, 64, sse, t)
+    k = k + 1
+  end
+  acc
 end

@@ -4,7 +4,7 @@ module compiler/native/amd64/encode
 # produces is an XForm: one instruction shape with its opcode, prefixes and
 # operands fixed. The constructors below hold the opcode map (the Intel SDM,
 # volume 2, names each opcode). `encode_form` lays every shape out the same
-# way: lock, segment, mandatory or operand-size prefix, REX, opcode, ModRM, SIB,
+# way: segment, mandatory or operand-size prefix, lock, REX, opcode, ModRM, SIB,
 # displacement, immediate. A field that names a symbol is written as zero and
 # recorded as a relocation, with the object model's addend:
 #   - a pc-relative field (PcRel32, X86Branch32, X86GotPcRel) has addend
@@ -65,6 +65,11 @@ end
 
 pub def mem_abs_sym(seg : Int32, kind : RelocKind, sym : Int32, disp : Int64) : XMem
   XMem.new(-1, -1, 1, disp, false, seg, true, kind, sym)
+end
+
+# [base + sym's relocated 32-bit offset + disp]: how a local-exec thread-local is reached from the thread pointer.
+pub def mem_base_sym(base : Int32, kind : RelocKind, sym : Int32, disp : Int64) : XMem
+  XMem.new(base, -1, 1, disp, false, 0, true, kind, sym)
 end
 
 # One instruction shape. Fields not set by a constructor are zero or false.
@@ -630,9 +635,6 @@ end
 pub def encode_form(f : XForm) : EncodedForm
   w = XWriter.new
   m = f.mem
-  if f.lock
-    w.byte(0xF0_i64)
-  end
   if f.has_mem && m.seg == 1
     w.byte(0x64_i64)
   end
@@ -641,6 +643,10 @@ pub def encode_form(f : XForm) : EncodedForm
   end
   if f.pfx != 0
     w.byte(f.pfx.to_i64)
+  end
+  # The lock prefix follows the operand-size prefix, where LLVM's assembler writes it.
+  if f.lock
+    w.byte(0xF0_i64)
   end
   reg_hw = hw(f.reg)
   rm_hw = hw(f.rm)

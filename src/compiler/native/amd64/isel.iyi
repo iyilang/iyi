@@ -29,14 +29,14 @@ module compiler/native/amd64/isel
 
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param}
-import compiler/ir/inst::{Op, Inst, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, AsmAux, AsmDialect}
+import compiler/ir/inst::{Op, Inst, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, AsmBody}
-import compiler/native/target::{TargetDesc, isa_amd64}
+import compiler/native/target::{TargetDesc, TlsForm, isa_amd64}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, icmp_unsigned?}
 import compiler/native/amd64/opcodes::{XOp}
 import compiler/native/amd64/regs::{rax, rcx, rdx, cc_o, cc_b, cc_ae, cc_e, cc_ne, cc_be, cc_a, cc_s, cc_p, cc_np, cc_l, cc_ge, cc_le, cc_g}
@@ -566,10 +566,9 @@ class X64Isel
     end
     if v.is_a?(Global)
       g = v.as(Global)
-      if g.tls != TlsModel::None
-        fail("thread-local #{g.name} is not lowered for x86_64 yet")
-        return [gpr]
-      end
+      # A thread-local global written as an operand, which is how the hosted compiler's module names one: each
+      # use computes the address afresh, as on aarch64.
+      return [thread_local_address(g)] if g.tls != TlsModel::None
       return [symbol_address(g.name, g.initializer.nil? && g.linkage == Linkage::External && preemptible?(g.visibility, g.dso_local))]
     end
     if v.is_a?(Function)
@@ -971,8 +970,10 @@ class X64Isel
       lower_cmpxchg(i)
     elsif op == Op::AtomicRmw
       lower_atomicrmw(i)
-    elsif op == Op::ThreadLocalAddr || op == Op::ThreadPointer
-      fail("#{op} is not lowered for x86_64 yet: thread-locals are a later slice")
+    elsif op == Op::ThreadLocalAddr
+      lower_thread_local_addr(i)
+    elsif op == Op::ThreadPointer
+      lower_thread_pointer(i)
     elsif op == Op::LandingPad || op == Op::Resume || op == Op::CatchSwitch || op == Op::CatchPad || op == Op::CatchRet || op == Op::CleanupPad || op == Op::CleanupRet
       fail("a reachable exception pad (#{op}) is a named error: iyi emits no exception tables")
     else
@@ -1059,6 +1060,60 @@ class X64Isel
     d = add_imm(dyn, gep.const_off)
     @mf.mark_pointer(d)
     bind_result(i, [d])
+  end
+
+  # ---- thread-locals: the local-exec model (ELF TLS ABI, variant II) -------------------------------
+
+  # The thread pointer: `mov r64, %fs:0`. The TCB's first word holds the thread pointer itself (psABI 3.4.6), and
+  # the thread's block ends there.
+  def thread_pointer : Int32
+    tp = gpr
+    m = xop(XOp::LoadTp)
+    m.defs << vop(tp)
+    emit(m)
+    tp
+  end
+
+  # The address of a thread-local global for the running thread: the thread pointer plus the global's offset from
+  # it, which is negative and which the linker writes (R_X86_64_TPOFF32). This is what LLVM emits for the
+  # local-exec model: `movq %fs:0, %rax; leaq sym@TPOFF(%rax), %rax`. The address is computed at each use, so
+  # none outlives a call that may have moved the fiber to another thread.
+  def thread_local_address(g : Global) : Int32
+    unless @desc.tls == TlsForm::LocalExec && g.tls == TlsModel::LocalExec
+      fail("thread-local #{g.name} has the #{g.tls} model; x86_64 Linux lowers only the local-exec model")
+      return gpr
+    end
+    d = gpr
+    @mf.mark_pointer(d)
+    m = xop(XOp::LeaTpOff)
+    m.sym = symbol_index(g.name)
+    m.defs << vop(d)
+    m.uses << vop(thread_pointer)
+    emit(m)
+    d
+  end
+
+  def lower_thread_local_addr(i : Inst) : Nil
+    target = i.args[0]
+    unless target.is_a?(Global)
+      fail("threadlocaladdr names a value that is not a global")
+      return
+    end
+    g = target.as(Global)
+    if g.tls == TlsModel::None
+      fail("threadlocaladdr names #{g.name}, which is not a thread-local global")
+      return
+    end
+    bind_result(i, [thread_local_address(g)])
+  end
+
+  # threadpointer. x86_64 Linux reads %fs; every other kind names another target's register and is refused.
+  def lower_thread_pointer(i : Inst) : Nil
+    unless i.aux_int == ThreadPointerKind::Fs.value.to_i64
+      fail("threadpointer #{i.aux_int} is not read on this target: x86_64 Linux reads %fs")
+      return
+    end
+    bind_result(i, [thread_pointer])
   end
 
   # A fence. x86_64 keeps every pair of accesses in order but a store followed by a load of another location, so

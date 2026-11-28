@@ -46,6 +46,10 @@ pub enum XOp
   LeaSym
   # gpr <- contents of the GOT entry of sym (mov, rip-relative)
   LoadGot
+  # gpr <- the thread pointer: mov r64, %fs:0 (the TCB's first word holds the thread pointer itself)
+  LoadTp
+  # gpr <- uses[0] + the local-exec offset of sym (lea with the TPOFF32 relocation)
+  LeaTpOff
   # dst <- [uses[0] + imm]; size bits; signed extends into 64, else zero-extends; fp loads movss or movsd
   Load
   # [uses[1] + imm] <- uses[0]; size bits
@@ -202,6 +206,8 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::Xor if v == XOp::Xor.value.to_i32
   return XOp::Imul if v == XOp::Imul.value.to_i32
   return XOp::Adc if v == XOp::Adc.value.to_i32
+  return XOp::LoadTp if v == XOp::LoadTp.value.to_i32
+  return XOp::LeaTpOff if v == XOp::LeaTpOff.value.to_i32
   return XOp::Sbb if v == XOp::Sbb.value.to_i32
   return XOp::AddImm if v == XOp::AddImm.value.to_i32
   return XOp::SubImm if v == XOp::SubImm.value.to_i32

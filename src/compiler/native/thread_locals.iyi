@@ -10,13 +10,19 @@ module compiler/native/thread_locals
 # oracle's object takes for a probe program (see the report): the descriptor carries the global's name, the storage is
 # a local symbol named NAME$tlv$init, and the descriptor and storage symbols are local.
 #
-# Linux: the storage alone, in .tdata or .tbss. An access adds the local-exec offset, so there is no descriptor. The
-# ELF writer is a later slice; the sections here are the object model's.
+# Linux: the storage alone, in .tdata or .tbss. An access adds the local-exec offset, so there is no descriptor. A
+# thread-local another object defines keeps its undefined symbol, typed as a thread-local: an ELF linker refuses
+# a thread-local definition that an untyped reference names.
 
 import compiler/ir/function::{Global, TlsModel, Linkage}
 import compiler/ir/module::{Module}
 import compiler/native/obj/object::{ObjectFile, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, RelocKind}
 import compiler/native/emit::{SectionWriter, to_bytes, write_initializer}
+
+# The `desc` of an ELF symbol whose type is stated (obj/elf.iyi writes the type it holds): STT_TLS.
+def elf_tls_symbol : Int64
+  0x10000_i64 | (6_i64 << 8)
+end
 
 # The thread-local sections, in the order the driver appends them after .bss: .tdata at `base`, .tbss at base + 1,
 # and on darwin .tlv (__DATA,__thread_vars) at base + 2. Returns those sections, or the reason a global's initializer
@@ -40,7 +46,10 @@ pub def place_thread_locals(mod : Module, obj : ObjectFile, syms : Hash(String, 
   mod.globals.each do |g|
     next if g.tls == TlsModel::None
     index = syms[g.name]
-    next if g.initializer.nil? && g.linkage == Linkage::External
+    if g.initializer.nil? && g.linkage == Linkage::External
+      obj.symbols[index].desc = elf_tls_symbol unless darwin
+      next
+    end
     w = SectionWriter.new
     message = write_initializer(layout, w, syms, g.value_type, g.initializer, 0_i64)
     return "#{g.name}: #{message}" if message

@@ -28,7 +28,7 @@ normalised (`Movsx`, or `AndImm 1` for i1).
 | Group | Opcodes |
 |---|---|
 | copies and constants | `Mov` `MovF` `MovToF` `MovFromF` `MovImm` |
-| addresses | `Lea` `LeaFrame` `LeaOutgoing` `LeaSym` `LoadGot` |
+| addresses | `Lea` `LeaFrame` `LeaOutgoing` `LeaSym` `LoadGot` `LoadTp` `LeaTpOff` |
 | memory | `Load` `Store` `LoadFrame` `StoreFrame` `StoreOutgoing` |
 | frame | `PushFp` `MovFp` `SpAdjust` `ProbeSp` `SpStore` `SpLoad` `PopFp` |
 | tied integer | `Add` `Sub` `And` `Or` `Xor` `Imul` `Adc` `Sbb`, the `Imm` forms, `Shl` `Shr` `Sar` and their `Imm` forms, `Shld` `Shrd`, `Neg` `Not` |
@@ -175,6 +175,31 @@ Operands are integers and pointers of 8, 16, 32 and 64 bits; the instruction
 takes the operand's width, and the old value is normalised to the register
 form afterwards.
 
+## Thread-locals
+
+The model is local-exec, variant II of the ELF TLS ABI: a thread's block ends
+at its thread pointer, the TCB's first word holds the thread pointer itself,
+and %fs is based there. The address of a thread-local is what LLVM emits for
+the model:
+
+```
+mov  r, %fs:0                  LoadTp
+lea  d, [r + sym@TPOFF]        LeaTpOff, R_X86_64_TPOFF32
+```
+
+The offset is negative and the linker writes it. The address is computed at
+each use, as on aarch64, so none outlives a call that may have moved a fiber
+to another thread; a thread-local global written as an operand takes the same
+two instructions. `threadpointer` of kind `Fs` is the first instruction alone.
+
+`thread_locals.iyi` places the storage in `.tdata` and `.tbss`, and types the
+undefined symbol of a thread-local another object defines as `STT_TLS`, which
+an ELF linker requires. `link/elf_exe.iyi` lays out PT_TLS, and
+`rt/start_linux_x86_64.ir` maps the first thread's block, copies the
+initialised part and sets %fs with `arch_prctl`. A thread started later
+needs a block of its own: with libc, `pthread_create` makes it, which is how
+the runtime starts threads today (`src/iyi/thread.iyi`).
+
 ## Not supported yet
 
 Each is refused by name, with the function, and no object is written.
@@ -185,7 +210,8 @@ Each is refused by name, with the function, and no object is written.
 | i128: an integer-to-float conversion, a cast other than an extension or a truncation, a switch, an atomic access | `SIToFP on an i128 is not lowered for x86_64` |
 | an atomic operand that is not an integer or a pointer of 8, 16, 32 or 64 bits | `atomicrmw of float is not lowered for x86_64: an atomic operand is an integer or a pointer of 8, 16, 32 or 64 bits` |
 | `atomicrmw` with a floating-point operation | `atomicrmw fadd is not lowered for x86_64` |
-| thread-locals, the thread pointer | `ThreadLocalAddr is not lowered for x86_64 yet: thread-locals are a later slice` |
+| a thread-local whose model is not local-exec | `thread-local tv has the InitialExec model; x86_64 Linux lowers only the local-exec model` |
+| `threadpointer` of another target's register | `threadpointer 1 is not read on this target: x86_64 Linux reads %fs` |
 | a load or store of a width that is not 8, 16, 32 or 64 bits | `a load of i24 is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits` |
 | inline asm with an `r` or `x` operand | `the asm input 'r' is not lowered for x86_64 yet: only named registers and tied operands are` |
 | an asm statement outside `amd64/asm.iyi`'s list | `inline asm statement '...' is not assembled for x86_64 yet` |
@@ -249,6 +275,9 @@ x86_64:
   an `xchg` and an `mfence` for each operation that asks for one, and no
   `cmpxchg` or `xadd` without the prefix. A lost update cannot be made to
   happen on demand, so the prefix is read.
+- `tls_abi.ir` against cc-compiled C: each side reads and writes a
+  thread-local the other defines, and three threads started by the C side
+  each find the initial values.
 - `hazards.ir` against its C twin: the two-address, fixed-register, flag,
   width, immediate and rip-relative cases above.
 - a scan of every object for an operand below rsp.
@@ -256,5 +285,5 @@ x86_64:
   under both allocators, at 8, 16, 32, 64 and 128 bits.
 - a module for a triple no native target compiles for (x86_64 Windows,
   wasm32, x86_64 FreeBSD) is refused by its triple, with no object.
-- 25 mutations of the selector, the encoder, the frame, the System V walk
+- 35 mutations of the selector, the encoder, the frame, the System V walk
   and the target choice, each caught.

@@ -43,11 +43,11 @@ narrow_switch run-equal
 ovf run-equal
 rmw run-equal
 structs run-equal
-tls_init refused main: ThreadLocalAddr is not lowered for x86_64 yet: thread-locals are a later slice
-tls_loop refused bump: ThreadLocalAddr is not lowered for x86_64 yet: thread-locals are a later slice
-tls_threads refused worker: ThreadLocalAddr is not lowered for x86_64 yet: thread-locals are a later slice
-tls_two refused main: ThreadLocalAddr is not lowered for x86_64 yet: thread-locals are a later slice
-tls_zero refused main: ThreadLocalAddr is not lowered for x86_64 yet: thread-locals are a later slice
+tls_init run-equal
+tls_loop run-equal
+tls_threads run-equal-libc
+tls_two run-equal
+tls_zero run-equal
 unsigned_conditions run-equal
 walk run-equal
 wide run-equal

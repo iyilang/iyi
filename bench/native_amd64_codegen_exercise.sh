@@ -377,6 +377,7 @@ check_abi() { check_twin "$1" abi "$WORK/abi_twin" "$XFIX/abi_c.c"; }
 check_hazards() { check_twin "$1" hazards "$WORK/hazards_twin"; }
 check_wide_abi() { check_twin "$1" wide_abi "$WORK/wide_abi_twin" "$XFIX/wide_abi_c.c"; }
 check_atomic() { check_twin "$1" atomic "$WORK/atomic_twin" "$XFIX/atomic_c.c" -lpthread; }
+check_tls_abi() { check_twin "$1" tls_abi "$WORK/tls_abi_twin" "$XFIX/tls_abi_c.c" -lpthread; }
 # check_atomic_shape DRV: the disassembly of atomic.ir, compiled by DRV, has the instructions its text asks for:
 # a lock cmpxchg for each cmpxchg and each atomicrmw with no instruction of its own, a lock xadd for each add and
 # sub, an xchg for each exchange and each seq_cst store, an mfence for each seq_cst fence, and no cmpxchg or xadd
@@ -441,6 +442,7 @@ check_narrow_call() { check_fixture "$1" narrow_call; }
 check_iyiresult() { check_fixture "$1" iyiresult; }
 check_wide() { check_fixture "$1" wide; }
 check_atomics() { check_fixture "$1" atomics; }
+check_tls_two() { check_fixture "$1" tls_two; }
 
 if [ "$runs" -eq 1 ]; then
   echo "== 6. a program with no libc: native start code, native program, the ELF executable linker"
@@ -467,10 +469,12 @@ if [ "$runs" -eq 1 ]; then
       && run_program "$WORK/wide_abi_twin.bin" "$WORK/wide_abi_twin" && [ "$(cat "$WORK/wide_abi_twin.status")" = 0 ] \
       && cc -O2 "$XFIX/atomic_twin.c" "$XFIX/atomic_c.c" -lpthread -o "$WORK/atomic_twin.bin" >"$WORK/atomic_twin.log" 2>&1 \
       && run_program "$WORK/atomic_twin.bin" "$WORK/atomic_twin" && [ "$(cat "$WORK/atomic_twin.status")" = 0 ] \
+      && cc -O2 "$XFIX/tls_abi_twin.c" "$XFIX/tls_abi_c.c" -lpthread -o "$WORK/tls_abi_twin.bin" >"$WORK/tls_abi_twin.log" 2>&1 \
+      && run_program "$WORK/tls_abi_twin.bin" "$WORK/tls_abi_twin" && [ "$(cat "$WORK/tls_abi_twin.status")" = 0 ] \
       && cc -O1 -fwrapv "$XFIX/hazards_twin.c" -o "$WORK/hazards_twin.bin" >"$WORK/hazards_twin.log" 2>&1 \
       && run_program "$WORK/hazards_twin.bin" "$WORK/hazards_twin" && [ "$(cat "$WORK/hazards_twin.status")" = 0 ]; then
     for allocator in linear pin; do
-      for check in check_abi check_wide_abi check_atomic check_hazards; do
+      for check in check_abi check_wide_abi check_atomic check_tls_abi check_hazards; do
         if IYI_NATIVE_REGALLOC=$allocator "$check" "$DRV" >"$WORK/$check.$allocator.log" 2>&1; then
           echo "$check under $allocator: $(wc -l <"$WORK/${check#check_}_twin.out" | tr -d ' ') lines equal"
         else
@@ -480,7 +484,7 @@ if [ "$runs" -eq 1 ]; then
       done
     done
   else
-    cat "$WORK/abi_twin.log" "$WORK/wide_abi_twin.log" "$WORK/atomic_twin.log" "$WORK/hazards_twin.log" 2>/dev/null
+    cat "$WORK/abi_twin.log" "$WORK/wide_abi_twin.log" "$WORK/atomic_twin.log" "$WORK/tls_abi_twin.log" "$WORK/hazards_twin.log" 2>/dev/null
     fail "the C twins do not build and run"
   fi
 
@@ -762,12 +766,24 @@ prove_mutation "atomics: atomicrmw sub adds its operand" "$ISEL" \
   '      d = rmw == "sub" ? tied_imm(XOp::Neg, value, 0_i64) : copy_reg(value) # rmw-sub-negates' \
   '      d = copy_reg(value) # rmw-sub-negates' \
   check_atomic
+prove_mutation "thread-locals: the thread pointer is read from %gs" "$ENCODE" \
+  'mem_abs(1, 0_i64))) # thread-pointer-from-fs' \
+  'mem_abs(2, 0_i64))) # thread-pointer-from-fs' \
+  check_tls_two
+prove_mutation "thread-locals: the address is the thread pointer, without the variable's offset" "$ENCODE" \
+  'mem_base_sym(reg(inst.uses[0]), RelocKind::X86TpOff32, inst.sym, 0_i64))) # tpoff-relocation' \
+  'mem_base(reg(inst.uses[0]), 0_i64))) # tpoff-relocation' \
+  check_tls_two
+prove_mutation "thread-locals: the offset from the thread pointer is 8 bytes high" "$ENCODE" \
+  'mem_base_sym(reg(inst.uses[0]), RelocKind::X86TpOff32, inst.sym, 0_i64))) # tpoff-relocation' \
+  'mem_base_sym(reg(inst.uses[0]), RelocKind::X86TpOff32, inst.sym, 8_i64))) # tpoff-relocation' \
+  check_tls_abi
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 32 ] || fail "the mutation inventory is not 32"
+[ "$mutation_total" -eq 35 ] || fail "the mutation inventory is not 35"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 32 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 35 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 32 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 35 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

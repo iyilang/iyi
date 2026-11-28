@@ -7,7 +7,7 @@
 
 @[Unsafe("declares the C library exit to set the process status; the tool handles no raw memory")]
 module compiler/tools/native_amd64
-import compiler/native/amd64/encode::{XForm, EncodedForm, encode_form, mem_base, mem_base_seg, mem_index, mem_rip_sym, mem_abs, mem_abs_sym, with_mem, with_reloc, locked, alu, alu_load, alu_imm, alu_imm_mem, test_rr, test_imm, test_imm_mem, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shift_one, shld_cl, shrd_cl, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc8, jcc32, jcc_sym, jmp8, jmp_sym, jmp_ind, call_ind, call_sym, ret, push, pop, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, xorps}
+import compiler/native/amd64/encode::{XForm, EncodedForm, encode_form, mem_base, mem_base_seg, mem_base_sym, mem_index, mem_rip_sym, mem_abs, mem_abs_sym, with_mem, with_reloc, locked, alu, alu_load, alu_imm, alu_imm_mem, test_rr, test_imm, test_imm_mem, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shift_one, shld_cl, shrd_cl, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc8, jcc32, jcc_sym, jmp8, jmp_sym, jmp_ind, call_ind, call_sym, ret, push, pop, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, xorps}
 import compiler/native/amd64/regs::{xmm, rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r15, cc_e, cc_g, cc_b, cc_ne, cc_le, cc_l}
 import compiler/native/obj/object::{RelocKind}
 import compiler/native/amd64/abi::{Leaf, class_integer, class_sse, class_memory, class_none, sysv_classify, sysv_fits, sysv_return_regs, win64_by_value, win64_slot, x86_64_target, sysv_integer_args, sysv_sse_args, win64_integer_args, win64_sse_args, sysv_callee_saved, win64_callee_saved}
@@ -143,6 +143,8 @@ def forms : Array(Form)
   put(acc, "xchgb %sil, (%r12)", with_mem(xchg(8, rsi, 0), mem_base(r12, 0_i64)))
   put(acc, "mfence", mfence)
   put(acc, "movq %fs:sym@tpoff, %rax", with_mem(mov_load(64, rax, 0), mem_abs_sym(1, RelocKind::X86TpOff32, 0, 0_i64)))
+  put(acc, "movq %fs:0, %rax", with_mem(mov_load(64, rax, 0), mem_abs(1, 0_i64)))
+  put(acc, "leaq sym@tpoff(%rax), %rcx", with_mem(lea(rcx, 0), mem_base_sym(rax, RelocKind::X86TpOff32, 0, 0_i64)))
   put(acc, "movq %gs:0x28, %rax", with_mem(mov_load(64, rax, 0), mem_abs(2, 40_i64)))
   put(acc, "movq %fs:(%rax), %rcx", with_mem(mov_load(64, rcx, 0), mem_base_seg(1, rax, 0_i64)))
   put(acc, "movsd (%rax), %xmm0", with_mem(sse_load(true, xmm(0), 0), mem_base(rax, 0_i64)))

@@ -136,8 +136,8 @@ with open(f"{work}/forms.s", "w", encoding="utf-8", newline="\n") as f:
     for text, _, _ in rows:
         f.write(text + "\n")
 
-if len(rows) != 319 or sum(len(relocs) for _, _, relocs in rows) != 11:
-    print(f"expected 319 forms with 11 relocations, got {len(rows)} forms with "
+if len(rows) != 324 or sum(len(relocs) for _, _, relocs in rows) != 12:
+    print(f"expected 324 forms with 12 relocations, got {len(rows)} forms with "
           f"{sum(len(relocs) for _, _, relocs in rows)} relocations")
     sys.exit(1)
 

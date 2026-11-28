@@ -171,7 +171,8 @@ def all_digits?(text : String) : Bool
   true
 end
 
-# A decimal or 0x hexadecimal integer with an optional sign, or nil.
+# A decimal or 0x hexadecimal integer with an optional sign, or nil: also for one that does not fit 64 bits (16
+# hexadecimal digits, or a decimal value over the largest signed one).
 def att_integer(text : String) : Int64?
   return nil if text.bytesize == 0
   k = 0
@@ -186,6 +187,7 @@ def att_integer(text : String) : Int64?
     k = k + 2
   end
   return nil if k >= text.bytesize
+  return nil if hex && text.bytesize - k > 16
   value = 0_i64
   while k < text.bytesize
     b = text.byte_at(k).to_i32
@@ -198,10 +200,17 @@ def att_integer(text : String) : Int64?
       digit = b - 55
     end
     return nil if digit < 0
-    value = value &* (hex ? 16_i64 : 10_i64) &+ digit.to_i64
+    if hex
+      value = value.unsafe_shl(4_i64) | digit.to_i64
+    else
+      return nil if value > (9223372036854775807_i64 - digit.to_i64) // 10_i64
+      value = value * 10_i64 + digit.to_i64
+    end
     k = k + 1
   end
-  negative ? 0_i64 &- value : value
+  return value unless negative
+  return nil if value == (1_i64 << 63)
+  0_i64 - value
 end
 
 # One operand of a statement. `kind` is one of the constants below; `reg` is the register of a register operand

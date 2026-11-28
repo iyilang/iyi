@@ -166,7 +166,8 @@ src/compiler/native/regalloc.iyi 14
 src/compiler/native/regalloc_linear.iyi 83
 src/compiler/native/rt/builtins_text.iyi 4
 src/compiler/native/rt/start_wasm32_text.iyi 4
-src/compiler/native/target.iyi 60
+# file shrank: the file holds 59 nodes and every one matches; this row was 60 while the file held more
+src/compiler/native/target.iyi 59
 src/compiler/native/targets.iyi 28
 src/compiler/native/thread_locals.iyi 12
 src/compiler/native/wasm/codegen.iyi 94

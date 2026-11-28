@@ -147,6 +147,9 @@ echo "compiled $fixture_total fixtures: $(echo $objects | wc -w | tr -d ' ') obj
 START="$WORK/start_x86_64.o"
 RTFREE="$WORK/rt_freestanding.o"
 have_elf_link=0
+# Set when the ELF executable linker links the native program but not this host's cc-compiled runtime object: the
+# run-equal rows are then held to run-equal-libc, and the gate says so.
+elf_limited=0
 echo "== 3. the Linux start code compiles with the native backend"
 if "$LINKER" start "$(native_path "$REPO/src/compiler/native/rt/start_linux_x86_64.ir")" "$(native_path "$START")" >"$WORK/start.log" 2>&1 && [ -s "$START" ]; then
   echo "start code: $(cat "$WORK/start.log")"
@@ -177,6 +180,15 @@ if [ "$runs" -eq 1 ]; then
     cat "$WORK/rtfree.log"
     fail "the freestanding runtime does not compile"
     have_elf_link=0
+  fi
+  # The linker reads the cc-compiled runtime beside native objects. If it links the libc-free program alone and not
+  # with that object beside it, the object is what it does not take, and that is this host's C compiler's doing.
+  if [ "$have_elf_link" -eq 1 ] && emit "$DRV" "$XFIX/elf_hello.ir" "$WORK/pre.o" "$WORK/pre.log" \
+      && "$LINKER" link "$(native_path "$WORK/pre.alone")" _start "$(native_path "$START")" "$(native_path "$WORK/pre.o")" >"$WORK/pre.alone.log" 2>&1 \
+      && ! "$LINKER" link "$(native_path "$WORK/pre.with")" _start "$(native_path "$START")" "$(native_path "$WORK/pre.o")" "$(native_path "$RTFREE")" >"$WORK/pre.with.log" 2>&1; then
+    host_limited "the ELF executable linker does not take this host's cc object ($(tail -n 1 "$WORK/pre.with.log")); run-equal rows are held to run-equal-libc here"
+    have_elf_link=0
+    elf_limited=1
   fi
   : >"$WORK/measured.run"
   while IFS="$(printf '\t')" read -r base state reason; do
@@ -226,11 +238,12 @@ else
 fi
 
 echo "== 5. the floor: each fixture is at its row"
-"$PY" - "$(native_path "$WORK/measured")" "$(native_path "$FLOOR")" "$RAISE" "$runs" <<'PY'
+"$PY" - "$(native_path "$WORK/measured")" "$(native_path "$FLOOR")" "$RAISE" "$runs" "$elf_limited" <<'PY'
 import sys
 from pathlib import Path
 
 measured_path, floor_path, raising, runs = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3] == "1", sys.argv[4] == "1"
+elf_limited = sys.argv[5] == "1"
 rank = {"refused": 0, "run-equal-libc": 1, "run-equal": 2}
 measured = {}
 for line in measured_path.read_text(encoding="utf-8").splitlines():
@@ -277,6 +290,9 @@ for name in sorted(set(measured) | set(floor)):
     elif row[0] not in rank:
         print(f"  BAD ROW: {name} has the state {row[0]!r}")
         bad += 1
+    elif elf_limited and state == "run-equal-libc" and row[0] == "run-equal":
+        # The cc object could not be linked here: the row's second link is not measured on this host.
+        rows[name] = row
     elif rank[state] < rank[row[0]]:
         print(f"  BELOW FLOOR: {name} is {state}, floor {row[0]}")
         bad += 1

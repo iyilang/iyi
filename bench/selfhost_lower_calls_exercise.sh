@@ -1381,7 +1381,7 @@ fi
 triple_check() {
   "$IYI" build -o "$WORK_NATIVE/triple-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/triple-mut.build.log" 2>&1 || { invalid_mutation "$WORK/triple-mut.build.log"; return 2; }
   "$WORK/triple-mut$EXE" triple > "$WORK/triple-mut.out" 2>&1
-  driver_assertion_result "$WORK/triple-mut.out" "$?" 'macOS target lacks frame pointers' 35
+  driver_assertion_result "$WORK/triple-mut.out" "$?" 'macOS target lacks frame pointers' 39
 }
 
 free_dispatch_check() {
@@ -1732,7 +1732,7 @@ noreturn_phi_check() {
     return $?
   fi
   "$WORK/noreturn_phi$EXE" noreturn-phi > "$WORK/noreturn_phi.out" 2>&1
-  driver_assertion_result "$WORK/noreturn_phi.out" "$?" 'NoReturn body left an open block' 64
+  driver_assertion_result "$WORK/noreturn_phi.out" "$?" 'NoReturn body left an open block' 99
 }
 if noreturn_phi_check; then
   prove_mutation "a NoReturn body leaves an open block" "$REPO/src/compiler/lower/call.iyi" \
@@ -1778,7 +1778,7 @@ nil_phi_check() {
     return $?
   fi
   "$WORK/nil_phi$EXE" nil-phi > "$WORK/nil_phi.out" 2>&1
-  driver_assertion_result "$WORK/nil_phi.out" "$?" 'nil phi collected a value' 47
+  driver_assertion_result "$WORK/nil_phi.out" "$?" 'nil phi collected a value' 82
 }
 if nil_phi_check; then
   prove_mutation "a nil block call collects its body value" "$REPO/src/compiler/lower/phi.iyi" \
@@ -1924,7 +1924,7 @@ generic_frame_owner_check() {
     return $?
   fi
   "$WORK/frame_owner$EXE" generic-frame "$REPO_NATIVE/bench/fixtures/lowcall_generic_self_new.iyi" > "$WORK/frame_owner.out" 2>&1
-  driver_assertion_result "$WORK/frame_owner.out" "$?" 'generic owner lost its metaclass context' 89
+  driver_assertion_result "$WORK/frame_owner.out" "$?" 'generic owner lost its metaclass context' 124
 }
 if ! generic_frame_owner_check; then
   echo "  baseline: generic owner lost its metaclass context"

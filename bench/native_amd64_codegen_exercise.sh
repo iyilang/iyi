@@ -542,6 +542,15 @@ check_wide_abi() { check_twin "$1" wide_abi "$WORK/wide_abi_twin" "$XFIX/wide_ab
 check_atomic() { check_twin "$1" atomic "$WORK/atomic_twin" "$XFIX/atomic_c.c" -lpthread; }
 check_tls_abi() { check_twin "$1" tls_abi "$WORK/tls_abi_twin" "$XFIX/tls_abi_c.c" -lpthread; }
 check_wide_ops() { check_twin "$1" wide_ops "$WORK/wide_ops_twin" "$XFIX/wide_ops_c.c" "$FIX/rt_stub.c" -lpthread; }
+# check_atomic_contended DRV: check_atomic, for a mutation only a lost exchange shows. atomic.ir's min and max races
+# lose one when another thread writes the cell between the read and the exchange, which takes a second processor.
+check_atomic_contended() {
+  if [ "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)" -lt 2 ]; then
+    echo "one processor: no exchange of the min and max races is lost, so this detector cannot measure"
+    return 124
+  fi
+  check_atomic "$1"
+}
 # check_atomic_shape DRV: the disassembly of atomic.ir, compiled by DRV, has the instructions its text asks for:
 # a lock cmpxchg for each cmpxchg and each atomicrmw with no instruction of its own, a lock xadd for each add and
 # sub, an xchg for each exchange and each seq_cst store, an mfence for each seq_cst fence, and no cmpxchg or xadd
@@ -1155,12 +1164,27 @@ prove_mutation "i128 signed multiply: an overflow of the magnitudes' cross terms
   '    [lo, hi, tied(XOp::Or, mag[2], bad)]' \
   '    [lo, hi, bad]' \
   check_wide_ops
+prove_mutation "atomics: an 8-bit min or max compares the value a lost exchange found without extending it" "$ISEL" \
+  '      lhs = signed ? canon(old, t) : zext(old, t)' \
+  '      lhs = signed ? (bits == 8 ? old : canon(old, t)) : zext(old, t)' \
+  check_atomic_contended
+prove_mutation "atomics: a 16-bit min or max compares the value a lost exchange found without extending it" "$ISEL" \
+  '      lhs = signed ? canon(old, t) : zext(old, t)' \
+  '      lhs = signed ? (bits == 16 ? old : canon(old, t)) : zext(old, t)' \
+  check_atomic_contended
+prove_mutation "atomics: the success flag of a cmpxchg is read after the value found is normalised" "$ISEL" \
+  '    won = set_flag(cc_e) # cmpxchg-success-from-zf
+    bind_result(i, [canon(found, t), won])' \
+  '    value = canon(found, t)
+    won = set_flag(cc_e) # cmpxchg-success-from-zf
+    bind_result(i, [value, won])' \
+  check_atomic
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 65 ] || fail "the mutation inventory is not 65"
+[ "$mutation_total" -eq 68 ] || fail "the mutation inventory is not 68"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 65 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 68 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 65 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 68 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

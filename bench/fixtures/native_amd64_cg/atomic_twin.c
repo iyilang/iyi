@@ -215,6 +215,50 @@ static void n_race_loop(int64_t *cell, int64_t n) {
   }
 }
 
+/* The min and max races: every exchange takes the value it found out of the tally and puts the one it stored in. */
+static int64_t tally[65536];
+#define RACE_MINMAX(NAME, T, A, B, C, D)                                                                         \
+  static void NAME(int64_t *cell, int64_t n) {                                                                   \
+    T *p = (T *)cell;                                                                                            \
+    for (int64_t i = 0; i < n; i++) {                                                                            \
+      T v = (T)(i * A + B);                                                                                      \
+      T old = __atomic_load_n(p, __ATOMIC_SEQ_CST);                                                              \
+      while (!__atomic_compare_exchange_n(p, &old, old > v ? old : v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) { \
+      }                                                                                                          \
+      __atomic_fetch_sub(&tally[(int64_t)old + 32768], 1, __ATOMIC_SEQ_CST);                                     \
+      __atomic_fetch_add(&tally[(int64_t)(old > v ? old : v) + 32768], 1, __ATOMIC_SEQ_CST);                     \
+      T w = (T)(i * C + D);                                                                                      \
+      old = __atomic_load_n(p, __ATOMIC_SEQ_CST);                                                                \
+      while (!__atomic_compare_exchange_n(p, &old, old < w ? old : w, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) { \
+      }                                                                                                          \
+      __atomic_fetch_sub(&tally[(int64_t)old + 32768], 1, __ATOMIC_SEQ_CST);                                     \
+      __atomic_fetch_add(&tally[(int64_t)(old < w ? old : w) + 32768], 1, __ATOMIC_SEQ_CST);                     \
+    }                                                                                                            \
+  }
+RACE_MINMAX(n_race_minmax8, int8_t, 37, 11, 91, 5)
+RACE_MINMAX(n_race_minmax16, int16_t, 40503, 977, 25173, 13849)
+static int64_t n_tally_left(int64_t first, int64_t last) {
+  int64_t left = 0;
+  tally[first + 32768] += 1;
+  tally[last + 32768] -= 1;
+  for (int k = 0; k < 65536; k++) {
+    left += tally[k] != 0;
+    tally[k] = 0;
+  }
+  return left;
+}
+
+/* A compare-and-exchange of a flag, won and then lost. */
+static _Bool flag = 1;
+static int64_t n_flag(void) {
+  _Bool exp = 1;
+  int won = __atomic_compare_exchange_n(&flag, &exp, (_Bool)0, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+  int64_t found = exp;
+  _Bool exp2 = 1;
+  int won2 = __atomic_compare_exchange_n(&flag, &exp2, (_Bool)0, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+  return found | (int64_t)won << 1 | (int64_t)exp2 << 2 | (int64_t)won2 << 3;
+}
+
 int main(void) {
   printf("%ld\n", n_ops());
   printf("%ld\n", (int64_t)g8);
@@ -226,5 +270,8 @@ int main(void) {
   printf("%ld\n", c_race(n_race_sub, 7, 200000));
   printf("%ld\n", c_race(n_race_cas, 7, 100000));
   printf("%ld\n", c_race(n_race_loop, 7, 50001));
+  printf("%ld\n", n_tally_left(7, (int8_t)c_race(n_race_minmax8, 7, 200000)));
+  printf("%ld\n", n_tally_left(7, (int16_t)c_race(n_race_minmax16, 7, 200000)));
+  printf("%ld\n", n_flag());
   return 0;
 }

@@ -17,6 +17,8 @@ declare external i64 @c_race(ptr, i64, i64)
 @g32 = internal global i32 -5, align 4
 @g64 = internal global i64 10, align 8
 @slot = internal global ptr null, align 8
+@flag = internal global i1 true, align 1
+@tally = internal global [65536 x i64] zeroinitializer, align 8
 
 define i64 @n_ops() {
 entry:
@@ -886,6 +888,142 @@ done:
   ret void
 }
 
+; A min and a max of 8 and of 16 bits under contention, which is the only way the loop's second round is reached:
+; after a lost exchange the value found sits under the upper bits of the value expected, and the compare has to
+; extend it again. Each exchange takes the value it found out of @tally and puts the value it stored in, so when
+; the threads have ended every value stored was found by the next exchange: all of @tally is zero but for the
+; first value, found and never stored, and the last, stored and never found. An exchange that stored anything but
+; the smaller or the larger leaves a count behind.
+define void @n_race_minmax8(ptr %cell, i64 %n) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, label %entry ], [ %i2, label %loop ]
+  %x = mul i64 %i, 37
+  %x1 = add i64 %x, 11
+  %v = trunc i64 %x1 to i8
+  %old = atomicrmw max ptr %cell, i8 %v, align 1 seq_cst
+  %keep = icmp sgt i8 %old, %v
+  %new = select i1 %keep, i8 %old, i8 %v
+  %oi = sext i8 %old to i64
+  %ob = add i64 %oi, 32768
+  %op = getelementptr [65536 x i64], ptr @tally, i64 0, i64 %ob
+  %t1 = atomicrmw sub ptr %op, i64 1, align 8 seq_cst
+  %ni = sext i8 %new to i64
+  %nb = add i64 %ni, 32768
+  %np = getelementptr [65536 x i64], ptr @tally, i64 0, i64 %nb
+  %t2 = atomicrmw add ptr %np, i64 1, align 8 seq_cst
+  %y = mul i64 %i, 91
+  %y1 = add i64 %y, 5
+  %w = trunc i64 %y1 to i8
+  %old2 = atomicrmw min ptr %cell, i8 %w, align 1 seq_cst
+  %keep2 = icmp slt i8 %old2, %w
+  %new2 = select i1 %keep2, i8 %old2, i8 %w
+  %oi2 = sext i8 %old2 to i64
+  %ob2 = add i64 %oi2, 32768
+  %op2 = getelementptr [65536 x i64], ptr @tally, i64 0, i64 %ob2
+  %t3 = atomicrmw sub ptr %op2, i64 1, align 8 seq_cst
+  %ni2 = sext i8 %new2 to i64
+  %nb2 = add i64 %ni2, 32768
+  %np2 = getelementptr [65536 x i64], ptr @tally, i64 0, i64 %nb2
+  %t4 = atomicrmw add ptr %np2, i64 1, align 8 seq_cst
+  %i2 = add i64 %i, 1
+  %more = icmp slt i64 %i2, %n
+  br i1 %more, label %loop, label %done
+done:
+  ret void
+}
+
+define void @n_race_minmax16(ptr %cell, i64 %n) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, label %entry ], [ %i2, label %loop ]
+  %x = mul i64 %i, 40503
+  %x1 = add i64 %x, 977
+  %v = trunc i64 %x1 to i16
+  %old = atomicrmw max ptr %cell, i16 %v, align 2 seq_cst
+  %keep = icmp sgt i16 %old, %v
+  %new = select i1 %keep, i16 %old, i16 %v
+  %oi = sext i16 %old to i64
+  %ob = add i64 %oi, 32768
+  %op = getelementptr [65536 x i64], ptr @tally, i64 0, i64 %ob
+  %t1 = atomicrmw sub ptr %op, i64 1, align 8 seq_cst
+  %ni = sext i16 %new to i64
+  %nb = add i64 %ni, 32768
+  %np = getelementptr [65536 x i64], ptr @tally, i64 0, i64 %nb
+  %t2 = atomicrmw add ptr %np, i64 1, align 8 seq_cst
+  %y = mul i64 %i, 25173
+  %y1 = add i64 %y, 13849
+  %w = trunc i64 %y1 to i16
+  %old2 = atomicrmw min ptr %cell, i16 %w, align 2 seq_cst
+  %keep2 = icmp slt i16 %old2, %w
+  %new2 = select i1 %keep2, i16 %old2, i16 %w
+  %oi2 = sext i16 %old2 to i64
+  %ob2 = add i64 %oi2, 32768
+  %op2 = getelementptr [65536 x i64], ptr @tally, i64 0, i64 %ob2
+  %t3 = atomicrmw sub ptr %op2, i64 1, align 8 seq_cst
+  %ni2 = sext i16 %new2 to i64
+  %nb2 = add i64 %ni2, 32768
+  %np2 = getelementptr [65536 x i64], ptr @tally, i64 0, i64 %nb2
+  %t4 = atomicrmw add ptr %np2, i64 1, align 8 seq_cst
+  %i2 = add i64 %i, 1
+  %more = icmp slt i64 %i2, %n
+  br i1 %more, label %loop, label %done
+done:
+  ret void
+}
+
+; The counts @tally still holds once the first value is put in and the last taken out: 0 when every exchange
+; stored what it should. @tally is left all zero for the next race.
+define i64 @n_tally_left(i64 %first, i64 %last) {
+entry:
+  %fb = add i64 %first, 32768
+  %fp = getelementptr [65536 x i64], ptr @tally, i64 0, i64 %fb
+  %f1 = atomicrmw add ptr %fp, i64 1, align 8 seq_cst
+  %lb = add i64 %last, 32768
+  %lp = getelementptr [65536 x i64], ptr @tally, i64 0, i64 %lb
+  %l1 = atomicrmw sub ptr %lp, i64 1, align 8 seq_cst
+  br label %loop
+loop:
+  %k = phi i64 [ 0, label %entry ], [ %k2, label %loop ]
+  %left = phi i64 [ 0, label %entry ], [ %left2, label %loop ]
+  %p = getelementptr [65536 x i64], ptr @tally, i64 0, i64 %k
+  %c = load i64, ptr %p, align 8
+  store i64 0, ptr %p, align 8
+  %nz = icmp ne i64 %c, 0
+  %z = zext i1 %nz to i64
+  %left2 = add i64 %left, %z
+  %k2 = add i64 %k, 1
+  %more = icmp slt i64 %k2, 65536
+  br i1 %more, label %loop, label %done
+done:
+  ret i64 %left2
+}
+
+; A compare-and-exchange of an i1, won and then lost. The value found is normalised with an and, which writes the
+; flags, so the success flag has to be taken first. The result is 0b0011: found true and won, found false and lost.
+define i64 @n_flag() {
+entry:
+  %pair = cmpxchg ptr @flag, i1 true, i1 false, align 1 seq_cst seq_cst
+  %found = extractvalue { i1, i1 } %pair, 0
+  %won = extractvalue { i1, i1 } %pair, 1
+  %pair2 = cmpxchg ptr @flag, i1 true, i1 false, align 1 seq_cst seq_cst
+  %found2 = extractvalue { i1, i1 } %pair2, 0
+  %won2 = extractvalue { i1, i1 } %pair2, 1
+  %a = zext i1 %found to i64
+  %b = zext i1 %won to i64
+  %b2 = shl i64 %b, 1
+  %c = zext i1 %found2 to i64
+  %c4 = shl i64 %c, 2
+  %d = zext i1 %won2 to i64
+  %d8 = shl i64 %d, 3
+  %ab = or i64 %a, %b2
+  %abc = or i64 %ab, %c4
+  %r = or i64 %abc, %d8
+  ret i64 %r
+}
+
 define i32 @main() {
 entry:
   %ops = call i64 () @n_ops()
@@ -911,5 +1049,17 @@ entry:
   %p4 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r3)
   %r4 = call i64 (ptr, i64, i64) @c_race(ptr @n_race_loop, i64 7, i64 50001)
   %p5 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r4)
+  %r5 = call i64 (ptr, i64, i64) @c_race(ptr @n_race_minmax8, i64 7, i64 200000)
+  %n5 = trunc i64 %r5 to i8
+  %e5 = sext i8 %n5 to i64
+  %l5 = call i64 (i64, i64) @n_tally_left(i64 7, i64 %e5)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %l5)
+  %r6 = call i64 (ptr, i64, i64) @c_race(ptr @n_race_minmax16, i64 7, i64 200000)
+  %n6 = trunc i64 %r6 to i16
+  %e6 = sext i16 %n6 to i64
+  %l6 = call i64 (i64, i64) @n_tally_left(i64 7, i64 %e6)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %l6)
+  %fl = call i64 () @n_flag()
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %fl)
   ret i32 0
 }

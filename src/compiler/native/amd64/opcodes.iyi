@@ -143,6 +143,11 @@ pub enum XOp
   CallInd
   # branch through uses[0]
   JmpInd
+  # gpr <- address of jump table `table` (lea, rip-relative, against the table's symbol)
+  LeaTable
+  # jmp [uses[0] + uses[1] * 8]: through entry uses[1] of jump table `table`, whose address is uses[0]; the
+  # successors are the table's entries
+  JmpTable
   Ret
   # trap
   Ud2
@@ -240,6 +245,8 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::Call if v == XOp::Call.value.to_i32
   return XOp::CallInd if v == XOp::CallInd.value.to_i32
   return XOp::JmpInd if v == XOp::JmpInd.value.to_i32
+  return XOp::LeaTable if v == XOp::LeaTable.value.to_i32
+  return XOp::JmpTable if v == XOp::JmpTable.value.to_i32
   return XOp::Ret if v == XOp::Ret.value.to_i32
   return XOp::Ud2 if v == XOp::Ud2.value.to_i32
   return XOp::FAdd if v == XOp::FAdd.value.to_i32
@@ -266,6 +273,7 @@ pub def amd64_role(op : XOp) : Role
   return Role::Branch if op == XOp::Jmp
   return Role::CondBranch if op == XOp::Jcc
   return Role::IndirectBranch if op == XOp::JmpInd
+  return Role::TableBranch if op == XOp::JmpTable
   return Role::Return if op == XOp::Ret
   return Role::Trap if op == XOp::Ud2
   return Role::PushRecord if op == XOp::PushFp

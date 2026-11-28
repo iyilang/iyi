@@ -14,9 +14,9 @@ import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind,
 import compiler/native/obj/macho::{write_object}
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass}
 import compiler/native/mir_clean::{fold_result_copies, elide_fallthrough}
-import compiler/native/target::{op_name, register_name, condition_shown?, TargetDesc}
+import compiler/native/target::{op_name, register_name, condition_shown?, TargetDesc, isa_amd64}
 import compiler/native/targets::{target_desc, select_mir, encode_mir}
-import compiler/native/jump_table::{declare_jump_tables, place_jump_tables, jump_table_section_name}
+import compiler/native/jump_table::{declare_jump_tables, place_jump_tables, jump_table_section_name, jump_table_elf_section_name}
 import compiler/native/regalloc::{allocate}
 import compiler/native/frame::{lay_out}
 import compiler/native/emit::{SectionWriter, to_bytes, write_initializer, data_section_name, EncodedFunction, EncodeError}
@@ -202,7 +202,12 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   obj.sections << Section.new(".data", SectionKind::Data, 8, to_bytes(data.bytes), data.bytes.size.to_i64, data.relocs)
   obj.sections << Section.new(".bss", SectionKind::ZeroFill, 8, to_bytes([] of UInt8), bss_size, [] of Reloc)
   if jump_tables.bytes.size > 0
-    obj.sections << Section.new(jump_table_section_name, SectionKind::ReadOnly, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)
+    if desc.isa == isa_amd64
+      # ELF: the entries are relocated addresses, so the section is writable until the loader has slid them.
+      obj.sections << Section.new(jump_table_elf_section_name, SectionKind::Data, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)
+    else
+      obj.sections << Section.new(jump_table_section_name, SectionKind::ReadOnly, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)
+    end
   end
   # The thread-local sections follow whatever is already there: the jump tables' section holds index 4 when a
   # function has one, so the base is counted rather than assumed.

@@ -17,7 +17,7 @@ import compiler/native/obj/object::{Reloc, RelocKind}
 import compiler/native/emit::{EncodedFunction, EncodeError}
 import compiler/native/amd64/opcodes::{XOp, amd64_op}
 import compiler/native/amd64/regs::{rsp, rbp}
-import compiler/native/amd64/encode::{XForm, XMem, EncodedForm, encode_form, mem_base, mem_base_sym, mem_abs, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps}
+import compiler/native/amd64/encode::{XForm, XMem, EncodedForm, encode_form, mem_base, mem_base_sym, mem_index, mem_abs, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps}
 import compiler/native/amd64/asm::{assemble_att}
 
 # A rel32 field the encoder must write once the target block is placed.
@@ -39,12 +39,14 @@ pub class FnEncoder
   getter fixups : Array(BranchFixup)
   property frame : FrameInfo
   property failure : String?
+  property table_syms : Array(Int32) # the symbol of each jump table of the function, by table index
 
   def initialize(@frame : FrameInfo)
     @bytes = [] of UInt8
     @relocs = [] of Reloc
     @fixups = [] of BranchFixup
     @failure = nil
+    @table_syms = [] of Int32
   end
 
   def here : Int64
@@ -279,6 +281,14 @@ pub class FnEncoder
       put(call_ind(reg(inst.uses[0])))
     elsif op == XOp::JmpInd
       put(jmp_ind(reg(inst.uses[0])))
+    elsif op == XOp::LeaTable
+      if inst.table < 0 || inst.table >= @table_syms.size || @table_syms[inst.table] < 0
+        refuse("a jump table has no symbol: the driver declares it before the function is encoded")
+        return
+      end
+      put(with_mem(lea(reg(inst.defs[0]), 0), mem_rip_sym(RelocKind::PcRel32, @table_syms[inst.table], 0_i64)))
+    elsif op == XOp::JmpTable
+      put(with_mem(jmp_ind(0), mem_index(reg(inst.uses[0]), reg(inst.uses[1]), 8, 0_i64))) # table-entry-scale
     elsif op == XOp::Ret
       put(ret)
     elsif op == XOp::Ud2
@@ -375,6 +385,9 @@ end
 # Encodes a whole function. Each block is placed in order; branches are fixed up at the end.
 pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
   enc = FnEncoder.new(fn.frame)
+  fn.jump_tables.each do |t|
+    enc.table_syms << t.sym
+  end
   offsets = [] of Int64
   fn.blocks.each do |b|
     offsets << enc.here

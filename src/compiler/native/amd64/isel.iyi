@@ -35,12 +35,13 @@ import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
-import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, AsmBody}
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody}
 import compiler/native/target::{TargetDesc, TlsForm, isa_amd64}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, icmp_unsigned?}
 import compiler/native/amd64/opcodes::{XOp}
 import compiler/native/amd64/regs::{rax, rcx, rdx, cc_o, cc_b, cc_ae, cc_e, cc_ne, cc_be, cc_a, cc_s, cc_p, cc_np, cc_l, cc_ge, cc_le, cc_g}
 import compiler/native/amd64/abi::{sysv_assign_call, sysv_assign_return, loc_eightbyte_gpr, loc_eightbyte_sse, loc_memory}
+import compiler/native/jump_table::{SwitchTable, switch_table_plan}
 import compiler/native/amd64/asm::{assemble_att, att_gpr}
 import compiler/native/asm/constraints::{parse_operand, parse_clobber, ConstraintClass, ConstraintError, OperandConstraint}
 
@@ -1881,19 +1882,72 @@ class X64Isel
     emit(branch(f_dest))
   end
 
-  # A switch is a compare chain: each case compares the value and branches, and the default follows. (Jump tables
-  # are a later slice on x86_64.)
+  # A switch is a jump table when switch_table_plan takes it (jump_table.iyi, the rule aarch64 reads too).
+  # Otherwise it is a compare chain: each case compares the value and branches, and the default follows.
   def lower_switch(i : Inst) : Nil
     t = i.args[0].type
+    keys = [] of Int64
+    i.cases.each do |c|
+      keys << wrap_const(c, t)
+    end
+    plan = switch_table_plan(keys)
+    unless plan.nil?
+      lower_jump_table(i, plan.as(SwitchTable), keys)
+      return
+    end
     v = first_leaf(i.args[0])
     k = 0
     while k < i.cases.size
       dest = edge_block(@cur_ir_name, i.targets[k + 1].name, true)
-      compare_const(v, wrap_const(i.cases[k], t))
+      compare_const(v, keys[k])
       branch_if(cc_e, dest)
       k = k + 1
     end
     emit_edge_branch(i.targets[0].name)
+  end
+
+  # A switch as a jump table: the value less the lowest case indexes a table of 8-byte block addresses, which the
+  # driver writes with the function's symbol and each block's offset. The unsigned compare sends a value outside
+  # the table to the default, and a hole in the range is an entry for the default. Each entry is an edge of the
+  # switch, so phi copies land on the path that takes it.
+  #   lea  base, [rip + table]
+  #   jmp  [base + index * 8]
+  def lower_jump_table(i : Inst, plan : SwitchTable, keys : Array(Int64)) : Nil
+    v = first_leaf(i.args[0])
+    default_dest = edge_block(@cur_ir_name, i.targets[0].name, true)
+    entries = [] of Int32
+    filled = [] of Bool
+    k = 0
+    while k < plan.span
+      entries << default_dest
+      filled << false
+      k = k + 1
+    end
+    k = 0
+    while k < i.cases.size
+      slot = (keys[k] - plan.low).to_i32
+      unless filled[slot]
+        filled[slot] = true
+        entries[slot] = edge_block(@cur_ir_name, i.targets[k + 1].name, true)
+      end
+      k = k + 1
+    end
+    index = alu_const(XOp::Sub, XOp::SubImm, v, plan.low) # table-index-from-low
+    compare_const(index, plan.span - 1_i64)
+    branch_if(cc_a, default_dest) # table-range-check
+    table = @mf.jump_tables.size
+    @mf.jump_tables << JumpTable.new(plan.low, entries)
+    base = gpr
+    addr = xop(XOp::LeaTable)
+    addr.defs << vop(base)
+    addr.table = table
+    emit(addr)
+    jump = xop(XOp::JmpTable)
+    jump.uses << vop(base)
+    jump.uses << vop(index)
+    jump.table = table
+    jump.terminator = true
+    emit(jump)
   end
 
   def lower_ret(i : Inst) : Nil

@@ -35,7 +35,7 @@ normalised (`Movsx`, or `AndImm 1` for i1).
 | fixed-register | `Cqo` `Idiv` `Div` `Mul1` |
 | widths | `Movsx` `Movzx` |
 | flags | `Cmp` `CmpImm` `Test` `Ucomi`, read by `Setcc` `Cmov` `Jcc` |
-| control | `Jmp` `Jcc` `Call` `CallInd` `JmpInd` `Ret` `Ud2` |
+| control | `Jmp` `Jcc` `Call` `CallInd` `JmpInd` `LeaTable` `JmpTable` `Ret` `Ud2` |
 | SSE2 scalar | `FAdd` `FSub` `FMul` `FDiv` `FSqrt` `CvtI2F` `CvtF2I` `CvtF2F` |
 | atomics | `LockCmpxchg` `LockXadd` `Xchg` `Mfence` |
 | inline asm | `InlineAsm` |
@@ -219,7 +219,25 @@ Each is refused by name, with the function, and no object is written.
 | a C result over 16 bytes without an sret parameter | `a result over 16 bytes is returned through sret` |
 | exception pads | `a reachable exception pad (...) is a named error: iyi emits no exception tables` |
 
-A switch is a compare chain; jump tables are a later slice.
+## Switches
+
+`jump_table.iyi` decides the form, for this selector and for aarch64's: a
+switch with at least four cases, of which at least 40 percent of the values
+from the lowest to the highest are cases, indexes a table. Every other switch
+is a compare chain. The table form:
+
+```
+sub  index, low                the value less the lowest case
+cmp  index, span - 1
+ja   default                   unsigned: below the lowest case is above
+lea  base, [rip + table]       LeaTable
+jmp  [base + index * 8]        JmpTable
+```
+
+The entries are the 8-byte block addresses the shared driver writes (the
+function's symbol plus the block's offset), in `.data.rel.ro`: they are
+relocated addresses, so the section is writable until the loader, or the
+start code, has slid them. A hole in the range is an entry for the default.
 
 `sdiv` and `srem` of the smallest integer by -1 trap on x86_64 (`idiv` raises
 #DE) where aarch64 returns the smallest integer. Both are legal: the IR calls
@@ -285,5 +303,8 @@ x86_64:
   under both allocators, at 8, 16, 32, 64 and 128 bits.
 - a module for a triple no native target compiles for (x86_64 Windows,
   wasm32, x86_64 FreeBSD) is refused by its triple, with no object.
-- 35 mutations of the selector, the encoder, the frame, the System V walk
+- each switch of the jump fixtures takes the form aarch64's takes: seven
+  tables with the same entry counts and lowest cases, and two compare
+  chains.
+- 40 mutations of the selector, the encoder, the frame, the System V walk
   and the target choice, each caught.

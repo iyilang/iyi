@@ -174,6 +174,48 @@ else
   fail "a module for a triple with no native target was not refused by name with no object"
 fi
 
+# check_switch_forms DRV: each switch of the jump fixtures takes on x86_64 the form it takes on aarch64. The rule
+# is jump_table.iyi's and both selectors read it: seven tables, each with the entry count and the lowest case
+# aarch64's has, and two compare chains. The MIR dump names each table. Returns 0 when they agree and 1 otherwise.
+check_switch_forms() {
+  local drv=$1 pair base fn a x bad=0 tables=0 chains=0
+  for pair in jump_dense:dense jump_holes:holes jump_widths:neg8 jump_widths:neg16 jump_widths:far64 jump_widths:neg32 \
+      jump_loop:run jump_sparse:sparse jump_sparse:none; do
+    base=${pair%%:*}
+    fn=${pair##*:}
+    if ! "$drv" mir "$(native_path "$FIX/$base.ir")" "$fn" >"$WORK/forms.a.mir" 2>&1 \
+        || ! "$drv" mir "$(native_path "$WORK/x/$base.ir")" "$fn" >"$WORK/forms.x.mir" 2>&1; then
+      printf '%s/%s: the MIR dump failed\n' "$base" "$fn"
+      bad=1
+      continue
+    fi
+    a=$(grep '^jump table' "$WORK/forms.a.mir" | sed -e 's/ targets=.*//')
+    x=$(grep '^jump table' "$WORK/forms.x.mir" | sed -e 's/ targets=.*//')
+    if [ "$a" != "$x" ]; then
+      printf '%s/%s: aarch64 has "%s" and x86_64 has "%s"\n' "$base" "$fn" "${a:-a compare chain}" "${x:-a compare chain}"
+      bad=1
+    elif [ -n "$x" ] && grep -q 'JmpTable' "$WORK/forms.x.mir"; then
+      tables=$((tables + 1))
+      printf '%s/%s: %s, as on aarch64\n' "$base" "$fn" "$x"
+    elif [ -z "$x" ] && ! grep -q 'JmpTable' "$WORK/forms.x.mir"; then
+      chains=$((chains + 1))
+      printf '%s/%s: a compare chain, as on aarch64\n' "$base" "$fn"
+    else
+      printf '%s/%s: the table and the branch through it do not agree\n' "$base" "$fn"
+      bad=1
+    fi
+  done
+  [ "$tables" -eq 7 ] && [ "$chains" -eq 2 ] || bad=1
+  return "$bad"
+}
+echo "== 2c. each switch takes the form aarch64 gives it: seven jump tables and two compare chains"
+if check_switch_forms "$DRV" >"$WORK/forms.check.log" 2>&1; then
+  sed -e 's/^/  /' "$WORK/forms.check.log"
+else
+  cat "$WORK/forms.check.log"
+  fail "a switch takes another form on x86_64 than on aarch64"
+fi
+
 # The start code and the freestanding runtime of the ELF executable link.
 START="$WORK/start_x86_64.o"
 RTFREE="$WORK/rt_freestanding.o"
@@ -443,6 +485,8 @@ check_iyiresult() { check_fixture "$1" iyiresult; }
 check_wide() { check_fixture "$1" wide; }
 check_atomics() { check_fixture "$1" atomics; }
 check_tls_two() { check_fixture "$1" tls_two; }
+check_jump_dense() { check_fixture "$1" jump_dense; }
+check_jump_widths() { check_fixture "$1" jump_widths; }
 
 if [ "$runs" -eq 1 ]; then
   echo "== 6. a program with no libc: native start code, native program, the ELF executable linker"
@@ -778,12 +822,34 @@ prove_mutation "thread-locals: the offset from the thread pointer is 8 bytes hig
   'mem_base_sym(reg(inst.uses[0]), RelocKind::X86TpOff32, inst.sym, 0_i64))) # tpoff-relocation' \
   'mem_base_sym(reg(inst.uses[0]), RelocKind::X86TpOff32, inst.sym, 8_i64))) # tpoff-relocation' \
   check_tls_abi
+prove_mutation "jump table: a value outside the table is not sent to the default" "$ISEL" \
+  '    branch_if(cc_a, default_dest) # table-range-check' \
+  '    branch_if(cc_a, default_dest) if false # table-range-check' \
+  check_jump_dense
+prove_mutation "jump table: the range check is signed, so a value below the lowest case indexes the table" "$ISEL" \
+  '    branch_if(cc_a, default_dest) # table-range-check' \
+  '    branch_if(cc_g, default_dest) # table-range-check' \
+  check_jump_widths
+prove_mutation "jump table: the index is the value, not the value less the lowest case" "$ISEL" \
+  '    index = alu_const(XOp::Sub, XOp::SubImm, v, plan.low) # table-index-from-low' \
+  '    index = v # table-index-from-low' \
+  check_jump_widths
+prove_mutation "jump table: the entries are read four bytes apart" "$ENCODE" \
+  'mem_index(reg(inst.uses[0]), reg(inst.uses[1]), 8, 0_i64))) # table-entry-scale' \
+  'mem_index(reg(inst.uses[0]), reg(inst.uses[1]), 4, 0_i64))) # table-entry-scale' \
+  check_jump_dense
+prove_mutation "jump table: the density rule is not read, so every switch is a compare chain" "$ISEL" \
+  '    unless plan.nil?
+      lower_jump_table(i, plan.as(SwitchTable), keys)' \
+  '    unless plan.nil? || true
+      lower_jump_table(i, plan.as(SwitchTable), keys)' \
+  check_switch_forms
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 35 ] || fail "the mutation inventory is not 35"
+[ "$mutation_total" -eq 40 ] || fail "the mutation inventory is not 40"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 35 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 40 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 35 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 40 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

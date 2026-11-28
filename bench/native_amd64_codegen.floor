@@ -23,6 +23,7 @@ fp run-equal
 frame64k run-equal
 globals run-equal
 iyiagg run-equal
+iyiresult run-equal
 iyiwide refused show: an i128 value is not lowered for x86_64 yet: integers over 64 bits are a later slice
 jump_dense run-equal
 jump_holes run-equal

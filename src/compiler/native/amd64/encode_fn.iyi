@@ -14,7 +14,7 @@ module compiler/native/amd64/encode_fn
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, FrameInfo}
 import compiler/native/obj/object::{Reloc, RelocKind}
-import compiler/native/aarch64/encode::{EncodedFunction, EncodeError}
+import compiler/native/emit::{EncodedFunction, EncodeError}
 import compiler/native/amd64/opcodes::{XOp, amd64_op}
 import compiler/native/amd64/regs::{rsp, rbp}
 import compiler/native/amd64/encode::{XForm, XMem, EncodedForm, encode_form, mem_base, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, imul_rm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps}

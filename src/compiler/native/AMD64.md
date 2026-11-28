@@ -142,3 +142,29 @@ Each is refused by name, with the function, and no object is written.
 A switch is a compare chain; jump tables are a later slice. A load of any
 ordering and a store weaker than seq_cst are plain moves, which x86's ordering
 allows.
+
+`backend/native.iyi` and the `build` and `run` commands do not take this
+target yet: `native_cg obj` and `link_elf` are how a module is compiled and
+linked for it.
+
+## What holds it
+
+`bench/native_amd64_codegen_exercise.sh`, on every host and in full on Linux
+x86_64:
+
+- `bench/native_amd64_codegen.floor`, exact: each `native_cg` fixture,
+  retargeted, is `run-equal` (equal to its hosted twin linked by cc, and
+  through the ELF executable linker with the natively compiled start code),
+  `run-equal-libc` (cc only: the two that print `%g`), or `refused` with the
+  refusal's text. A fixture above or below its row fails.
+- `bench/fixtures/native_amd64_cg/abi.ir` against cc-compiled C in both
+  directions: arguments past the register limits, every eightbyte class
+  passed and returned, sret, byval, variadic al, stack alignment, and the
+  callee-saved registers, which a C caller fills with sentinels.
+- `hazards.ir` against its C twin: the two-address, fixed-register, flag,
+  width, immediate and rip-relative cases above.
+- a scan of every object for an operand below rsp.
+- 24 seeds of `bench/native_amd64_gen.py` against its Python reference,
+  under both allocators.
+- 16 mutations of the selector, the encoder, the frame and the System V
+  walk, each caught.

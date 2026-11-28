@@ -45,6 +45,9 @@ import compiler/ir/inst::{Block, Inst, IntPredicate, RealPredicate}
 import compiler/ir/module::{Module}
 import compiler/ir/builder::{Builder}
 import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/lower/fun::{safe_mangling}
+import compiler/lower/helpers::{host_filename, windows_host?}
+import compiler/lower/proc::{relative_to}
 
 pub def register_primitive_operators(prog : SemanticProgram) : Nil
   int_names = ["Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128"]
@@ -386,7 +389,7 @@ def refuse_at(location : Location, caret_len : Int32, message : String) : NoRetu
   carets = "^" + ("-" * (caret_len - 1))
   STDERR.puts "Showing last frame. Use --error-trace for full trace."
   STDERR.puts ""
-  STDERR.puts "In #{location.filename}:#{location.line_number}:#{location.column_number}"
+  STDERR.puts "In #{host_filename(location.filename, windows_host?)}:#{location.line_number}:#{location.column_number}"
   STDERR.puts ""
   STDERR.puts "#{gutter}#{text[indent, text.bytesize - indent]}"
   STDERR.puts "#{pad}#{carets}"
@@ -768,8 +771,20 @@ pub class CodeGenVisitor < Visitor
     global
   end
 
+  # A def's name as the module carries it: the hosted `Iyi.safe_mangling`, which escapes it for an MSVC target.
+  def sym(name : String) : String
+    safe_mangling(@mod.target, name)
+  end
+
   def relative_filename : String
     fn = @filename
+    # The hosted rule (util.cr:4) takes the working directory off the name as the host spells both. A Windows
+    # host spells the directory with `\`, so a name given with `/` is under none and keeps its whole path.
+    if windows_host?
+      cwd = Program.cwd
+      return fn unless cwd.is_a?(String)
+      return relative_to(fn, cwd.as(String), true)
+    end
     if idx = fn.index("bench/fixtures/")
       fn[idx, fn.bytesize - idx]
     elsif fn.starts_with?("./")
@@ -2085,7 +2100,7 @@ pub class CodeGenVisitor < Visitor
     loc = node.location
     line_no = loc ? loc.line_number : 1
     rel_file = relative_filename
-    proc_fn_name = "~proc#{symbol_text(proc_type_str)}^#{symbol_text(rel_file)}:#{line_no}"
+    proc_fn_name = sym("~proc#{symbol_text(proc_type_str)}^#{symbol_text(rel_file)}:#{line_no}")
     count = (@proc_counts[proc_fn_name]? || 0) + 1
     @proc_counts[proc_fn_name] = count
     if count > 1
@@ -2278,7 +2293,7 @@ pub class CodeGenVisitor < Visitor
                   else
                     "*#{info.name}::new:#{info.name}"
                   end
-      if ctor_fn = @mod.get_function?(ctor_name)
+      if ctor_fn = @mod.get_function?(sym(ctor_name))
         call_args = [] of Value
         if info.generic_name
           tid_class_global_name = "#{info.name}.class:type_id"
@@ -2521,12 +2536,12 @@ pub class CodeGenVisitor < Visitor
 
   def ensure_match_function(cname : String) : Function
     fn_name = "~match<#{cname}+>"
-    if fn = @mod.get_function?(fn_name)
+    if fn = @mod.get_function?(sym(fn_name))
       return fn
     end
     info = @custom_types[cname]
     fn_ty = @types.func([@types.int32], @types.int1, false)
-    m_match = @mod.define_function(fn_name, fn_ty)
+    m_match = @mod.define_function(sym(fn_name), fn_ty)
     m_match.linkage = Linkage::Internal
     m_ent = m_match.append_basic_block("entry")
     m_b = Builder.new(@mod)
@@ -2841,7 +2856,7 @@ pub class CodeGenVisitor < Visitor
                            end
                          end
 
-        if method_fn = @mod.get_function?(method_fn_name)
+        if method_fn = @mod.get_function?(sym(method_fn_name))
           if cur_self = @current_self
             call_args = [cur_self] of Value
             arg_vals.each { |av| call_args << av }
@@ -2942,7 +2957,7 @@ pub class CodeGenVisitor < Visitor
                              else
                                "*#{tinfo.name}##{node.name}<#{arg_type_names.join(", ")}>:#{ret_tname}"
                              end
-            if method_fn = @mod.get_function?(method_fn_name)
+            if method_fn = @mod.get_function?(sym(method_fn_name))
               call_args = [@builder.const_null_pointer] of Value
               arg_vals.each { |av| call_args << av }
               call_ret_ty = llvm_type_from_name(ret_tname)
@@ -3015,7 +3030,7 @@ pub class CodeGenVisitor < Visitor
                           end
                         end
 
-            if ctor_fn = @mod.get_function?(ctor_name)
+            if ctor_fn = @mod.get_function?(sym(ctor_name))
               call_ret_ty = info.is_struct ? @llvm_struct_types[info.name] : @types.pointer
               call_args = if info.generic_name
                             tid_class_global_name = "#{info.name}.class:type_id"
@@ -3374,7 +3389,7 @@ pub class CodeGenVisitor < Visitor
                       else
                         "*#{r_info.name}##{node.name}<#{r_expected.join(", ")}>:#{r_ret}"
                       end
-          if r_fn = @mod.get_function?(r_fn_name)
+          if r_fn = @mod.get_function?(sym(r_fn_name))
             obj.accept(self)
             if recv_val = @last
               r_args = [recv_val] of Value
@@ -3446,7 +3461,7 @@ pub class CodeGenVisitor < Visitor
                                  else
                                    "*#{base_info.name}##{node.name}<#{arg_type_names.join(", ")}>:#{ret_tname}"
                                  end
-                if method_fn = @mod.get_function?(method_fn_name)
+                if method_fn = @mod.get_function?(sym(method_fn_name))
                   ptr = get_ptr_val(vname)
                   call_args = [ptr] of Value
                   arg_vals.each { |av| call_args << av }
@@ -3528,7 +3543,7 @@ pub class CodeGenVisitor < Visitor
                               else
                                 "*#{sub_name}##{node.name}<#{arg_type_names.join(", ")}>:#{ret_tname}"
                               end
-                  if m_fn = @mod.get_function?(m_fn_name)
+                  if m_fn = @mod.get_function?(sym(m_fn_name))
                     call_args = [ptr] of Value
                     arg_vals.each { |av| call_args << av }
                     m_param_tys = call_args.map(&.type)
@@ -3546,7 +3561,7 @@ pub class CodeGenVisitor < Visitor
                 unreach_bb = fn.append_basic_block("next_def")
 
                 match_fn_name = "~match<#{base_info.name}+>"
-                if match_fn = @mod.get_function?(match_fn_name)
+                if match_fn = @mod.get_function?(sym(match_fn_name))
                   match_fn_ty = @types.func([@types.int32], @types.int1, false)
                   matched = @builder.call(match_fn_ty, match_fn.to_value, [tid_val])
                   @builder.cond_br(matched, cur_def_base_bb, unreach_bb)
@@ -3557,7 +3572,7 @@ pub class CodeGenVisitor < Visitor
                                  else
                                    "*#{base_info.name}+^#{base_info.name}##{node.name}<#{arg_type_names.join(", ")}>:#{ret_tname}"
                                  end
-                  if b_fn = @mod.get_function?(base_fn_name)
+                  if b_fn = @mod.get_function?(sym(base_fn_name))
                     call_args = [ptr] of Value
                     arg_vals.each { |av| call_args << av }
                     b_param_tys = call_args.map(&.type)
@@ -3659,7 +3674,7 @@ pub class CodeGenVisitor < Visitor
               if arg_val = @last
                 ftype = info.field_types[fname]
                 setter_name = "*#{info.name}##{fname}=<#{ftype}>:#{ftype}"
-                if setter_fn = @mod.get_function?(setter_name)
+                if setter_fn = @mod.get_function?(sym(setter_name))
                   setter_fn_ty = @types.func([@types.pointer, llvm_type_from_name(ftype)], llvm_type_from_name(ftype), false)
                   ptr = info.is_struct ? (@vars[vname]? || get_ptr_val(vname)) : get_ptr_val(vname)
                   @last = @builder.call(setter_fn_ty, setter_fn.to_value, [ptr, arg_val])
@@ -3710,7 +3725,7 @@ pub class CodeGenVisitor < Visitor
                                end
                              end
 
-            method_fn = @mod.get_function?(method_fn_name)
+            method_fn = @mod.get_function?(sym(method_fn_name))
             if method_fn.nil?
               alt_name = if gname = info.generic_name
                            if arg_type_names.empty?
@@ -3725,13 +3740,13 @@ pub class CodeGenVisitor < Visitor
                              "*#{info.name}##{node.name}<#{arg_type_names.join(", ")}>:#{ret_tname}"
                            end
                          end
-              method_fn = @mod.get_function?(alt_name)
+              method_fn = @mod.get_function?(sym(alt_name))
             end
             if method_fn.nil?
               call_args_tys = [@types.pointer] of IrType
               expected_arg_types.each { |eat| call_args_tys << llvm_type_from_name(eat) }
               method_fn_ty = @types.func(call_args_tys, llvm_type_from_name(ret_tname), false)
-              method_fn = @mod.add_function(method_fn_name, method_fn_ty)
+              method_fn = @mod.add_function(sym(method_fn_name), method_fn_ty)
               method_fn.linkage = Linkage::External
             end
 
@@ -3820,14 +3835,14 @@ pub class CodeGenVisitor < Visitor
                                  end
                                end
 
-              method_fn = @mod.get_function?(method_fn_name)
+              method_fn = @mod.get_function?(sym(method_fn_name))
               if method_fn.nil? && info.generic_name
                 alt_name = if expected_arg_types.empty?
                              "*#{info.name}##{node.name}:#{ret_tname}"
                            else
                              "*#{info.name}##{node.name}<#{expected_arg_types.join(", ")}>:#{ret_tname}"
                            end
-                method_fn = @mod.get_function?(alt_name)
+                method_fn = @mod.get_function?(sym(alt_name))
               end
               if method_fn
                 call_args = [ptr] of Value
@@ -3902,7 +3917,7 @@ pub class CodeGenVisitor < Visitor
         when "+", "&+"
           if lhs.type.pointer? && rhs.type.pointer?
             str_add_name = "*String#+<String>:String"
-            if str_add_fn = @mod.get_function?(str_add_name)
+            if str_add_fn = @mod.get_function?(sym(str_add_name))
               str_add_ty = @types.func([@types.pointer, @types.pointer], @types.pointer, false)
               @last = @builder.call(str_add_ty, str_add_fn.to_value, [lhs, rhs])
             else
@@ -4105,8 +4120,8 @@ def emit_custom_types_code(cg : CodeGenVisitor) : Nil
                        "*#{info.name}##{mname}<#{arg_type_names.join(", ")}>:#{ret_tname}"
                      end
                    end
-      unless mod.get_function?(fn_mangled)
-        decl = mod.define_function(fn_mangled, m_fn_ty)
+      unless mod.get_function?(cg.sym(fn_mangled))
+        decl = mod.define_function(cg.sym(fn_mangled), m_fn_ty)
         decl.linkage = Linkage::Internal
       end
     end
@@ -4137,7 +4152,7 @@ def emit_custom_types_code(cg : CodeGenVisitor) : Nil
                        "*#{info.name}#initialize<#{arg_type_names.join(", ")}>:#{init_ret_tname}"
                      end
 
-      init_fn = mod.define_function(init_fn_name, init_fn_ty)
+      init_fn = mod.define_function(cg.sym(init_fn_name), init_fn_ty)
       init_fn.linkage = Linkage::Internal
 
       self_param = init_fn.param(0)
@@ -4296,7 +4311,7 @@ def emit_custom_types_code(cg : CodeGenVisitor) : Nil
                     end
                   end
 
-      ctor_fn = mod.define_function(ctor_name, ctor_fn_ty)
+      ctor_fn = mod.define_function(cg.sym(ctor_name), ctor_fn_ty)
       ctor_fn.linkage = Linkage::Internal
       if info.generic_name
         ctor_fn.name_param(ctor_fn.param(0), "self")
@@ -4411,7 +4426,7 @@ def emit_custom_types_code(cg : CodeGenVisitor) : Nil
       ftype = info.field_types[fname]
       setter_name = "*#{info.name}##{fname}=<#{ftype}>:#{ftype}"
       setter_fn_ty = mod.types.func([mod.types.pointer, cg.llvm_type_from_name(ftype)], cg.llvm_type_from_name(ftype), false)
-      s_fn = mod.define_function(setter_name, setter_fn_ty)
+      s_fn = mod.define_function(cg.sym(setter_name), setter_fn_ty)
       s_fn.linkage = Linkage::Internal
 
       s_entry = s_fn.append_basic_block("entry")
@@ -4437,9 +4452,9 @@ def emit_custom_types_code(cg : CodeGenVisitor) : Nil
     end
     if !info.is_struct && has_any_override
       fn_name = "~match<#{info.name}+>"
-      unless mod.get_function?(fn_name)
+      unless mod.get_function?(cg.sym(fn_name))
         fn_ty = mod.types.func([mod.types.int32], mod.types.int1, false)
-        m_match_fn = mod.define_function(fn_name, fn_ty)
+        m_match_fn = mod.define_function(cg.sym(fn_name), fn_ty)
         m_match_fn.linkage = Linkage::Internal
         entry_bb = m_match_fn.append_basic_block("entry")
         builder.position_at_end(entry_bb)
@@ -4504,10 +4519,10 @@ def emit_custom_types_code(cg : CodeGenVisitor) : Nil
                        "*#{info.name}##{mname}<#{arg_type_names.join(", ")}>:#{ret_tname}"
                      end
                    end
-      m_fn = if existing = mod.get_function?(fn_mangled)
+      m_fn = if existing = mod.get_function?(cg.sym(fn_mangled))
                existing
              else
-               mod.define_function(fn_mangled, m_fn_ty)
+               mod.define_function(cg.sym(fn_mangled), m_fn_ty)
              end
       m_fn.linkage = Linkage::Internal
 

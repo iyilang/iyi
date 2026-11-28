@@ -19,13 +19,19 @@ import compiler/native/amd64/abi::{x86_64_target}
 import compiler/native/amd64/isel::{amd64_select_function}
 import compiler/native/amd64/encode_fn::{amd64_encode_function}
 
-# The description a module is compiled with. A module whose triple names x86_64 Linux takes the System V
-# description; any other takes aarch64, where `darwin` is the caller's choice between its two platforms.
-pub def target_desc(mod : Module, darwin : Bool) : TargetDesc
-  if mod.target.architecture == "x86_64" && mod.target.linux?
+# The description a module is compiled with, or the refusal of a triple no target here compiles for. A module whose
+# triple names x86_64 Linux takes the System V description, and one that names aarch64 darwin or Linux takes
+# aarch64's, where `darwin` is the caller's choice between its two platforms. No other triple falls back to either:
+# an x86_64 Windows or FreeBSD module compiled as something else would be a wrong object with a clean exit.
+pub def target_desc(mod : Module, darwin : Bool) : TargetDesc | String
+  arch = mod.target.architecture
+  if arch == "x86_64" && mod.target.linux? # x86_64-linux-only
     return x86_64_target(false)
   end
-  aarch64_target(darwin)
+  if arch == "aarch64" && (mod.target.darwin? || mod.target.linux?)
+    return aarch64_target(darwin)
+  end
+  "no native target for #{mod.target.original_triple}" # refuse-unknown-triple
 end
 
 # Selects the MIR of one function for the description's target. Returns the reason when a construct is not lowered.

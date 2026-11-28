@@ -36,7 +36,6 @@ pub class TargetDesc
   getter aggregate_reg_bytes : Int64 # an aggregate up to this many bytes may be passed in registers
   getter fp_aggregate_max : Int32    # a homogeneous floating-point aggregate up to this many elements is in fp registers
   getter variadic_on_stack : Bool    # every variadic argument goes on the stack (darwin)
-  getter callee_saved : RegList
   getter caller_saved : RegList
   getter scratch_gprs : RegList
   getter scratch_fprs : RegList
@@ -53,7 +52,6 @@ pub class TargetDesc
   def initialize(@name : String, @darwin : Bool, @object_format : ObjFormat, @pointer_bits : Int32, @stack_align : Int64, integer_args : Array(Int32), fp_args : Array(Int32), @indirect_result : Int32, @aggregate_reg_bytes : Int64, @fp_aggregate_max : Int32, @variadic_on_stack : Bool, callee_saved : Array(Int32), caller_saved : Array(Int32), scratch_gprs : Array(Int32), scratch_fprs : Array(Int32), @frame_pointer : Int32, @link_register : Int32, @tls : TlsForm, @isa : Int32, integer_results : Array(Int32), fp_results : Array(Int32), @internal_result : Int32, reserved : Array(Int32), @code_align : Int64)
     @integer_args = RegList.new(integer_args)
     @fp_args = RegList.new(fp_args)
-    @callee_saved = RegList.new(callee_saved)
     @caller_saved = RegList.new(caller_saved)
     @scratch_gprs = RegList.new(scratch_gprs)
     @scratch_fprs = RegList.new(scratch_fprs)

@@ -1,0 +1,12 @@
+; iyi-ir 1
+module "no_target"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; bench/native_amd64_codegen_exercise.sh rewrites the two lines above to a triple no native target compiles for
+; (x86_64 Windows, x86_64 FreeBSD, wasm32) and requires the driver to refuse the module by its triple, write no
+; object and exit nonzero. Compiled as it stands it is an ordinary x86_64 Linux module.
+define i64 @add(i64 %a, i64 %b) {
+entry:
+  %s = add i64 %a, %b
+  ret i64 %s
+}

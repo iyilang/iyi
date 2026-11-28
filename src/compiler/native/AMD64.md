@@ -14,7 +14,9 @@ backend's; they reach a target through `target.iyi` and `targets.iyi`.
 | the description, the selector, the encoder | `targets.iyi`: `target_desc`, `select_mir`, `encode_mir` |
 
 `target_desc` gives a module whose triple names x86_64 Linux the System V
-description (`amd64/abi.iyi`); every other module takes aarch64 as before.
+description (`amd64/abi.iyi`) and one that names aarch64 darwin or Linux
+aarch64's. Any other triple is refused by name (`no native target for
+x86_64-pc-windows-msvc`): nothing falls back to another target's code.
 
 ## The MIR opcodes (`amd64/opcodes.iyi`, `XOp`)
 
@@ -143,9 +145,33 @@ A switch is a compare chain; jump tables are a later slice. A load of any
 ordering and a store weaker than seq_cst are plain moves, which x86's ordering
 allows.
 
+`sdiv` and `srem` of the smallest integer by -1 trap on x86_64 (`idiv` raises
+#DE) where aarch64 returns the smallest integer. Both are legal: the IR calls
+that overflow poison, as it does a division by zero. Only a 64-bit operation
+can reach it, because a narrower one divides canonical 64-bit values.
+
 `backend/native.iyi` and the `build` and `run` commands do not take this
 target yet: `native_cg obj` and `link_elf` are how a module is compiled and
 linked for it.
+
+## Win64, not selectable yet
+
+`amd64/abi.iyi` carries the Win64 tables (`x86_64_target(true)`,
+`win64_by_value`, `win64_slot`, the callee-saved list), and `target_desc`
+refuses an x86_64 Windows triple. Two things are missing, and whoever makes
+the target selectable has to do both in the same change:
+
+- **There is no Win64 argument walk.** `win64_by_value` and `win64_slot` say
+  where one argument goes; nothing assigns a call with them. The selector
+  calls `sysv_assign_call` and `sysv_assign_return` for every C call, which
+  is wrong for Win64's positional slots, shadow space and by-reference
+  aggregates.
+- **A callee-saved xmm register is saved as 8 bytes.** `frame.iyi` marks a
+  callee-saved floating-point register's save and restore (`m.fp`), and
+  `encode_fn.iyi`'s `store` and `load` write them with `movsd`. System V has
+  no callee-saved xmm register, so this is never reached there. Win64 keeps
+  the low 128 bits of xmm6..xmm15 across a call: the save slot must be 16
+  bytes, 16-byte aligned, and written with `movaps` or `movups`.
 
 ## What holds it
 
@@ -166,5 +192,7 @@ x86_64:
 - a scan of every object for an operand below rsp.
 - 24 seeds of `bench/native_amd64_gen.py` against its Python reference,
   under both allocators.
-- 16 mutations of the selector, the encoder, the frame and the System V
-  walk, each caught.
+- a module for a triple no native target compiles for (x86_64 Windows,
+  wasm32, x86_64 FreeBSD) is refused by its triple, with no object.
+- 19 mutations of the selector, the encoder, the frame, the System V walk
+  and the target choice, each caught.

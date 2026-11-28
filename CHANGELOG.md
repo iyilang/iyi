@@ -18,12 +18,14 @@
   `start_linux_x86_64.ir` now compiles with the native backend, so an
   x86_64 Linux executable is written with no LLVM and no libc.
   `bench/native_amd64_codegen_exercise.sh` holds the target to an exact
-  floor: of the 48 `native_cg` fixtures, 27 run equal to their hosted
-  twins on Linux x86_64 (25 of them through the ELF executable linker
+  floor: of the 49 `native_cg` fixtures, 28 run equal to their hosted
+  twins on Linux x86_64 (26 of them through the ELF executable linker
   too) and 21 are refused by name (inline asm written for aarch64,
   thread-locals, atomics, i128). The gate also runs native code against
   cc-compiled C in both directions under System V, a differential run of
-  generated programs against a Python reference, and 16 mutation proofs.
+  generated programs against a Python reference, and 19 mutation proofs.
+  A module for a triple no native target compiles for is refused by name
+  rather than compiled as aarch64.
   `backend/native.iyi` and the `build` and `run` commands still take
   aarch64-apple-darwin only. `src/compiler/native/AMD64.md` has the design
   and the list of what is refused.

@@ -495,7 +495,7 @@ module NativeCg
       obj = result.as(ObjectFile)
       if darwin
         File.write(args[2], String.new(macho_bytes(obj)))
-      elsif mod.target.architecture == "x86_64"
+      elsif mod.target.architecture == "x86_64" && mod.target.linux?
         File.write(args[2], String.new(write_object(obj)))
       else
         STDOUT.puts "linux: #{obj.sections.size} sections, #{obj.symbols.size} symbols, not written: the ELF writer is a later slice"
@@ -513,7 +513,7 @@ module NativeCg
       end
       if command == "mir"
         STDOUT.print(dump_mfunction(mf.as(MFunction)))
-      elsif mod.target.architecture == "x86_64"
+      elsif mod.target.architecture == "x86_64" && mod.target.linux?
         fail("conditions lists aarch64 condition codes; read an x86_64 function's with mir")
       else
         mf.as(MFunction).blocks.each do |block|

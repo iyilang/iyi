@@ -377,6 +377,7 @@ bench/fixtures/native_cg/control.iyi
 bench/fixtures/native_cg/fp.iyi
 bench/fixtures/native_cg/globals.iyi
 bench/fixtures/native_cg/iyiagg.iyi
+bench/fixtures/native_cg/iyiresult.iyi
 bench/fixtures/native_cg/iyiwide.iyi
 bench/fixtures/native_cg/loop.iyi
 bench/fixtures/native_cg/mem.iyi

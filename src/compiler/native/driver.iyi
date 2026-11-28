@@ -116,7 +116,9 @@ end
 
 # The MIR of one function after allocation and frame layout: what the encoder receives.
 pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), darwin : Bool, target : TargetDesc? = nil) : MFunction | String
-  desc = target || target_desc(mod, darwin)
+  chosen = target || target_desc(mod, darwin)
+  return chosen.as(String) if chosen.is_a?(String)
+  desc = chosen.as(TargetDesc)
   selected = select_mir(desc, mod, fn, syms, darwin)
   if selected.is_a?(String)
     return selected.as(String)
@@ -138,7 +140,9 @@ end
 # Compiles the whole module. The object is returned, or the reason compilation stopped.
 pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   target = mod.target
-  desc = target_desc(mod, darwin)
+  chosen = target_desc(mod, darwin)
+  return chosen.as(String) if chosen.is_a?(String)
+  desc = chosen.as(TargetDesc)
   obj = ObjectFile.new(desc.object_format, target, "iyi-native")
   if desc.darwin
     obj.build_version = BuildVersion.new(1, 0x000E0400, 0x000E0400)

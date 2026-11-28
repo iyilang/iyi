@@ -1082,6 +1082,23 @@
   the floor lists all 176, and the 11 files that stopped differing leave
   the ceiling, which lists 23.
 
+- **The formatter port writes the wrapping operators.** The formatter in
+  iyi (`src/compiler/tools/formatter.iyi`, #195) did not count `&+`, `&-`,
+  `&*` and `&**` among the binary operators, so it stopped at the first one
+  in a file: `expecting ., not &+`. They are written like `+` now. Of the
+  1,682 files that select the self-host jobs, 130 were refused for a
+  wrapping operator and nothing else: 127 now format as the hosted
+  formatter does, and 3 reach a difference the ceiling already describes
+  (a nested tuple literal, a multiline declaration and a multiline
+  condition, each collapsed). With
+  `bench/fixtures/formatter_wrapping_operators.iyi`, which joins the short
+  corpus, 1,210 of 1,683 files match (1,082 of 1,682 before), 41 differ
+  (38) and 432 are refused (562). The fixture and the 127 join
+  `bench/selfhost_formatter_parity.floor` (1,077 files become 1,205), the 3
+  join `bench/selfhost_formatter_differs.ceiling` (38 become 41), and
+  `bench/selfhost_formatter_exercise.sh` holds one more broken copy to
+  failing, 26 in all.
+
 - **Vector unions use the heap's eight-byte alignment (#202).** A mixed
   union represents its payload as wide integers, so treating only visible
   LLVM vectors as eight-aligned left nil stores, closure captures and copies

@@ -1,0 +1,51 @@
+/* The command-line probe of the native PE gate (bench/native_pe_run.sh). It prints each argument `main` was
+ * handed, one per line between brackets, and returns a status computed from its thread-local, a weak function
+ * and argc. Linked by the own linker, the arguments are the ones the start code
+ * (src/compiler/native/rt/start_windows_x86_64.ir) splits from the command line; linked by the platform linker,
+ * they are the C runtime's. The gate starts both with the same command lines, quotes and backslashes among
+ * them, and requires the same lines and the same status.
+ *
+ * It includes nothing and calls kernel32 alone, once through `__imp_` slots and once through a thunk. Its frame
+ * is larger than a page, so its prologue calls `__chkstk`, and it uses floating point, so the object names
+ * `_fltused`: the three names the start code defines for a program with no C runtime. */
+
+typedef void *HANDLE;
+typedef unsigned long DWORD;
+typedef int BOOL;
+
+__declspec(dllimport) HANDLE __stdcall GetStdHandle(DWORD);
+__declspec(dllimport) BOOL __stdcall WriteFile(HANDLE, const void *, DWORD, DWORD *, void *);
+DWORD __stdcall GetCurrentProcessId(void);
+
+static __declspec(thread) int probe_calls = 40;
+
+__attribute__((weak)) int probe_bonus(void) { return 2; }
+
+static void put(HANDLE out, const char *text, DWORD count) {
+  DWORD written;
+  WriteFile(out, text, count, &written, 0);
+}
+
+static DWORD length(const char *text) {
+  DWORD count = 0;
+  while (text[count]) {
+    count++;
+  }
+  return count;
+}
+
+int main(int argc, char **argv) {
+  volatile char frame[3 * 4096];
+  volatile double half = 0.5;
+  HANDLE out = GetStdHandle((DWORD)-11);
+  frame[0] = '[';
+  frame[sizeof frame - 1] = ']';
+  for (int i = 1; i < argc; i++) {
+    put(out, (const char *)&frame[0], 1);
+    put(out, argv[i], length(argv[i]));
+    put(out, (const char *)&frame[sizeof frame - 1], 1);
+    put(out, "\n", 1);
+  }
+  probe_calls += probe_bonus();
+  return (int)(probe_calls * half) + argc + (GetCurrentProcessId() == 0);
+}

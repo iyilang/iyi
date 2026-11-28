@@ -4,8 +4,8 @@
 #                      writer to OUT, reads that back, and requires the two reads to be equal. It prints one line per
 #                      relocation kind the format covers with the count seen in IN, zero included.
 #   obj_coff list IN   prints the reader's view of IN in the file's own numbers: one line per section, symbol and
-#                      relocation, with the value each relocation's field stores. The gate compares it with what
-#                      llvm-readobj reports for the same file (bench/fixtures/native_coff/listing.py).
+#                      relocation, with each relocation's addend. The gate compares it with what llvm-readobj
+#                      reports for the same file (bench/fixtures/native_coff/listing.py).
 #   obj_coff stub OUT  writes a hand-assembled object, built in the model and encoded by the amd64 encoder: a program
 #                      with no start code that writes one line through kernel32 and exits with status 7.
 #
@@ -14,7 +14,7 @@
 module compiler/tools/obj_coff
 
 import compiler/native/obj/object::{ObjectFile, ObjFormat, ObjError, Section, Symbol, SymbolKind, SymbolBinding, Reloc, RelocKind, SectionKind}
-import compiler/native/obj/coff::{read_object, write_object, coff_raw_indexes, coff_type_of, coff_type_name, coff_field_bias, CoffConst}
+import compiler/native/obj/coff::{read_object, write_object, coff_raw_indexes, coff_type_of, coff_type_name, CoffConst}
 import compiler/native/amd64/encode::{XForm, encode_form, mem_base, mem_rip_sym, with_mem, alu_imm, mov, mov_imm, mov_reg_imm, lea, call_sym}
 import compiler/native/amd64/regs::{rax, rcx, rdx, rsp, r8, r9}
 import compiler/platform/target::{Target}
@@ -148,7 +148,8 @@ module ObjCoffTool
     s = 0
     while s < obj.sections.size
       sec = obj.sections[s]
-      print "section #{s + 1} #{sec.name} size #{sec.size} relocs #{sec.relocs.size} characteristics #{sec.flags & CoffConst::WORD_MASK}\n"
+      count = sec.relocs.size.to_i64 >= CoffConst::RELOC_OVERFLOW ? CoffConst::RELOC_OVERFLOW : sec.relocs.size.to_i64
+      print "section #{s + 1} #{sec.name} size #{sec.size} relocs #{count} characteristics #{sec.flags & CoffConst::WORD_MASK}\n"
       s = s + 1
     end
     m = 0
@@ -161,7 +162,9 @@ module ObjCoffTool
       if cls == CoffConst::CLASS_FILE
         detail = " file #{obj.files[sym.size.to_i32]}"
       elsif sym.kind == SymbolKind::Section
-        detail = " length #{sym.size & CoffConst::WORD_MASK} relocs #{obj.sections[sym.section].relocs.size} checksum #{word} number #{sym.size.unsafe_shr(CoffConst::SIZE_NUMBER_SHIFT) & 0xffff_i64} selection #{sym.size.unsafe_shr(CoffConst::SIZE_SELECT_SHIFT) & 0xff_i64}"
+        held = obj.sections[sym.section].relocs.size.to_i64
+        held = CoffConst::RELOC_OVERFLOW if held >= CoffConst::RELOC_OVERFLOW
+        detail = " length #{sym.size & CoffConst::WORD_MASK} relocs #{held} checksum #{word} number #{sym.size.unsafe_shr(CoffConst::SIZE_NUMBER_SHIFT) & 0xffff_i64} selection #{sym.size.unsafe_shr(CoffConst::SIZE_SELECT_SHIFT) & 0xff_i64}"
       elsif sym.kind == SymbolKind::Undefined && sym.binding == SymbolBinding::Weak
         detail = " linked #{obj.symbols[sym.size.to_i32].name} (#{raw[sym.size.to_i32]}) search #{word}"
       end
@@ -172,7 +175,7 @@ module ObjCoffTool
     while s < obj.sections.size
       sec = obj.sections[s]
       sec.relocs.each do |reloc|
-        print "reloc #{s + 1} #{sec.name} #{reloc.offset} #{coff_type_name(coff_type_of(reloc.kind))} #{obj.symbols[reloc.symbol].name} (#{raw[reloc.symbol]}) stored #{reloc.addend + coff_field_bias(reloc.kind)}\n"
+        print "reloc #{s + 1} #{sec.name} #{reloc.offset} #{coff_type_name(coff_type_of(reloc.kind))} #{obj.symbols[reloc.symbol].name} (#{raw[reloc.symbol]}) addend #{reloc.addend}\n"
       end
       s = s + 1
     end

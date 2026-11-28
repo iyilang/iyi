@@ -1,0 +1,12 @@
+# Reads the command line and the environment the way a program does: Program.args, which on Windows splits the line
+# kernel32 keeps, and ENV, which reads kernel32's block. The native PE gate (bench/native_pe_run.sh) starts this
+# program and its platform-linked twin with the same command lines and with IYI_PE_ENV_PROBE set, and compares what
+# they print. The start code hands a program neither, so an executable whose imports of the two were bound to the
+# wrong slots, or whose start left the process in a state kernel32 cannot answer from, prints what its twin does not.
+module fixtures/native_pe/args_env_probe
+
+import std/env::{ENV}
+
+puts "args: #{Program.args.inspect}"
+puts "probe: #{ENV["IYI_PE_ENV_PROBE"]?.inspect}"
+puts "entries: #{ENV.size > 0}"

@@ -849,7 +849,10 @@
   master, the nightly run); a change to a sample alone does not select
   them, like a prelude or std change. On a host other than macOS arm64 the
   gate requires stage one to name the missing back end and is host-limited
-  from there.
+  from there. Two broken copies of stage one are held to failing: one that
+  refuses every build, and one that lowers the literal 42 as 43, so that
+  `hello` builds and prints something else; the gate must measure that as
+  `different` and the floor must reject it with and without a raise.
 
 - **The AArch64 codegen gate bounds every program it runs.**
   `bench/native_codegen_exercise.sh` ran its native fixtures, their hosted

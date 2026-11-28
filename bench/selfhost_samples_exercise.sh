@@ -332,6 +332,44 @@ if ! prove_mutation 'stage-one refusal of a same sample' "$WORK/mutant/src/compi
   status=1
 fi
 
+# A stage one that builds a sample into a program that prints something else
+# must be measured as different, and the real floor must reject it with and
+# without a raise. The broken copy lowers the literal 42 as 43 (hello prints
+# "BEEP 42"); it is the checkout's lowering that is mutated and restored,
+# because stage one imports it from there.
+mutation_miscompiles() {
+  local mutant="$WORK/miscompile-stage1$EXE" line mode
+  if ! "$IYI" build -o "$(native_path "$mutant")" "$REPO_NATIVE/src/compiler/stage1.iyi" > "$WORK/miscompile-build.log" 2>&1; then
+    echo 'mutant did not compile; this proves nothing'
+    cat "$WORK/miscompile-build.log"
+    return 2
+  fi
+  line="$(measure_sample "$mutant" samples/iyi/hello.iyi miscompile-hello)"
+  case "$line" in
+    $'samples/iyi/hello.iyi\tdifferent\texit/stdout/stderr differ (hosted exit 0, stage1 exit 0)\t1') ;;
+    *) echo "mutant did not produce the intended difference: $line"; return 2 ;;
+  esac
+  awk -F '\t' '$1 != "samples/iyi/hello.iyi"' "$RESULTS" > "$WORK/miscompile.results"
+  printf '%s\n' "$line" >> "$WORK/miscompile.results"
+  for mode in 0 1; do
+    if check_floor "$FLOOR_FILE" "$WORK/miscompile.results" "$mode" "$WORK/miscompile.floor" > "$WORK/miscompile-check.log" 2>&1; then
+      echo "miscompiling mutant passed the real floor (raise mode $mode)"
+      return 0
+    fi
+    if ! grep -Fq 'DIFFERENT: samples/iyi/hello.iyi: exit/stdout/stderr differ' "$WORK/miscompile-check.log"; then
+      cat "$WORK/miscompile-check.log"
+      return 2
+    fi
+  done
+  echo 'decisive: hello built by the miscompiling stage one prints something else, rejected by the real floor with and without a raise'
+  return 1
+}
+if ! prove_mutation 'stage-one miscompilation of a same sample' "$REPO/src/compiler/lower/lower.iyi" \
+  'low.last = low.builder.const_int(ir, node.value.to_i64)' \
+  'low.last = low.builder.const_int(ir, node.value == "42" ? 43_i64 : node.value.to_i64)' -- mutation_miscompiles; then
+  status=1
+fi
+
 if [ "$status" -eq 0 ] && [ "$RAISE" = 1 ]; then
   cp "$WORK/floor.new" "$FLOOR_FILE"
   echo '  wrote raised sample floor'

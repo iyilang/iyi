@@ -70,6 +70,11 @@
   min and max after a lost exchange (four threads, 8 and 16 bits), a
   `cmpxchg` of an i1, the asm fixed-register pool against a clobber, and
   the linker's and the object writer's alignments.
+  The same alignment defect is fixed for aarch64: a Mach-O object's
+  `__const`, `__data` and `__bss` state their most aligned global's
+  alignment, as LLVM's object does, where they stated 8 (a word aligned to
+  32 was linked 16 bytes off its boundary). Only an object with a global
+  aligned past 8 bytes changes.
 
 - **The self-hosted compiler builds and runs a program natively (#219).**
   The iyi frontend, semantic pipeline, typed lowering and the AArch64

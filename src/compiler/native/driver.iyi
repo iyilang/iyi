@@ -189,9 +189,7 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   end
   layout = mod.layout
   # .rodata, .data and .bss each state the largest alignment among their globals, and at least 8: a linker places
-  # a section by the alignment it states, and a global's offset inside it is a multiple of the global's own. On
-  # aarch64 the three still state 8 whatever they hold, as they always have, so that its objects stay as they are.
-  states_alignment = desc.isa == isa_amd64
+  # a section by the alignment it states, and a global's offset inside it is a multiple of the global's own.
   rodata_align = 8_i64
   data_align = 8_i64
   bss_align = 8_i64
@@ -201,7 +199,7 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     next if g.initializer.nil? && g.linkage == Linkage::External
     align = g.alignment > 0 ? g.alignment.to_i64 : layout.abi_align(g.value_type).to_i64
     if g.initializer.nil?
-      bss_align = align if states_alignment && align > bss_align # bss-section-alignment
+      bss_align = align if align > bss_align # bss-section-alignment
       bss_size = ((bss_size + align - 1_i64) // align) * align
       obj.symbols[index].section = 3
       obj.symbols[index].value = bss_size
@@ -217,9 +215,9 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     # .data, which is correct and unprotected.
     read_only = g.constant && w.relocs.size == 0
     target_writer = read_only ? rodata : data
-    if states_alignment && read_only
+    if read_only
       rodata_align = align if align > rodata_align # rodata-section-alignment
-    elsif states_alignment
+    else
       data_align = align if align > data_align # data-section-alignment
     end
     target_writer.pad_to(align)

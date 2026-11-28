@@ -1333,7 +1333,7 @@ prove_mutation "sections: .rodata states a word's alignment whatever its globals
   '      rodata_align = align if false # rodata-section-alignment' \
   check_link_align
 prove_mutation "sections: .bss states a word's alignment whatever its globals ask for" src/compiler/native/driver.iyi \
-  '      bss_align = align if states_alignment && align > bss_align # bss-section-alignment' \
+  '      bss_align = align if align > bss_align # bss-section-alignment' \
   '      bss_align = align if false # bss-section-alignment' \
   check_link_align
 prove_mutation "hosted thread-locals: a load through %fs reads at the pointer, without the thread pointer" "$ISEL" \

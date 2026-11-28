@@ -1,0 +1,84 @@
+; iyi-ir 1
+module "sect_align_b"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; The second object of the section alignment link (bench/native_codegen_exercise.sh, step 4e): in each of .data,
+; .rodata and .bss a word aligned to 16, one to 32 and one to 64, each after a byte so that none lies on its
+; boundary by chance, and all after sect_align_a.ir's byte in the same output section. The object must state 64
+; for each of the three sections, as LLVM's does: a linker places a section by the alignment it states. main exits
+; 0 when every one of the nine addresses is a multiple of its alignment and every value is the one written here, 1
+; when an address is off its boundary, and 2 when a value is wrong. The gate reads the same addresses from the
+; object's and the executable's symbol tables.
+declare external i64 @a_sum()
+@pad_data16 = global i8 1, align 1
+@b_data16 = global i64 1, align 16
+@pad_data32 = global i8 1, align 1
+@b_data32 = global i64 2, align 32
+@pad_data64 = global i8 1, align 1
+@b_data64 = global i64 3, align 64
+@pad_ro16 = constant i8 1, align 1
+@b_ro16 = constant i64 4, align 16
+@pad_ro32 = constant i8 1, align 1
+@b_ro32 = constant i64 5, align 32
+@pad_ro64 = constant i8 1, align 1
+@b_ro64 = constant i64 6, align 64
+@pad_bss16 = internal global i8, align 1
+@b_bss16 = internal global i64, align 16
+@pad_bss32 = internal global i8, align 1
+@b_bss32 = internal global i64, align 32
+@pad_bss64 = internal global i8, align 1
+@b_bss64 = internal global i64, align 64
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %d16 = ptrtoint ptr @b_data16 to i64
+  %r16 = ptrtoint ptr @b_ro16 to i64
+  %z16 = ptrtoint ptr @b_bss16 to i64
+  %d32 = ptrtoint ptr @b_data32 to i64
+  %r32 = ptrtoint ptr @b_ro32 to i64
+  %z32 = ptrtoint ptr @b_bss32 to i64
+  %d64 = ptrtoint ptr @b_data64 to i64
+  %r64 = ptrtoint ptr @b_ro64 to i64
+  %z64 = ptrtoint ptr @b_bss64 to i64
+  %a16 = or i64 %d16, %r16
+  %b16 = or i64 %a16, %z16
+  %m16 = and i64 %b16, 15
+  %a32 = or i64 %d32, %r32
+  %b32 = or i64 %a32, %z32
+  %m32 = and i64 %b32, 31
+  %a64 = or i64 %d64, %r64
+  %b64 = or i64 %a64, %z64
+  %m64 = and i64 %b64, 63
+  %o1 = or i64 %m16, %m32
+  %off = or i64 %o1, %m64
+  %misplaced = icmp ne i64 %off, 0
+  br i1 %misplaced, label %bad_address, label %values
+values:
+  %v1 = load i64, ptr @b_data16, align 16
+  %v2 = load i64, ptr @b_data32, align 32
+  %v3 = load i64, ptr @b_data64, align 64
+  %v4 = load i64, ptr @b_ro16, align 16
+  %v5 = load i64, ptr @b_ro32, align 32
+  %v6 = load i64, ptr @b_ro64, align 64
+  %v7 = load i64, ptr @b_bss16, align 16
+  %v8 = load i64, ptr @b_bss32, align 32
+  %v9 = load i64, ptr @b_bss64, align 64
+  %a = call i64 () @a_sum()
+  %s1 = add i64 %v1, %v2
+  %s2 = add i64 %s1, %v3
+  %s3 = add i64 %s2, %v4
+  %s4 = add i64 %s3, %v5
+  %s5 = add i64 %s4, %v6
+  %s6 = add i64 %s5, %v7
+  %s7 = add i64 %s6, %v8
+  %s8 = add i64 %s7, %v9
+  %s9 = add i64 %s8, %a
+  %right = icmp eq i64 %s9, 24
+  br i1 %right, label %good, label %bad_value
+good:
+  ret i32 0
+bad_address:
+  ret i32 1
+bad_value:
+  ret i32 2
+}

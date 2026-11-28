@@ -221,10 +221,16 @@ on the largest alignment among its sections (`.text` and the data groups on
 at least 16, `.rodata` and `.data.rel.ro` on a page), so a section of any
 object, this backend's or cc's, lies on the boundary it asks for.
 
-On aarch64 the driver still writes the three sections with an alignment of 8
-whatever they hold: changing it changes the bytes of every Mach-O object that
-has a global aligned past 8, and those objects are held byte-identical. It is
-the same defect, and it is open.
+The driver is shared, so an aarch64 Mach-O object states the same: `__const`,
+`__data` and `__bss` used to state 8 whatever they held, and a word aligned
+to 32 in an object's `__const` was linked 16 bytes off its boundary. LLVM's
+object for the same globals states 2^6 for each of the three sections, and
+so does this one now. The Mach-O linker needed no change: `link/link.iyi`
+places each input section at its alignment and gives the output section the
+largest of them, and `link/macho_exe.iyi` starts each output section there.
+Only an object with a global aligned past 8 changes; no fixture and no
+sample has one. `bench/native_codegen_exercise.sh` step 4e holds it with
+`bench/fixtures/native_cg_align/`.
 
 ## Switches
 

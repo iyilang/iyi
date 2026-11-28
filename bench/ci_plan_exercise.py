@@ -130,6 +130,8 @@ for files, what in [
     (["bench/native_ir_exercise.sh"], "a native compiler gate"),
     (["bench/lib/host.sh"], "the shared test-host helper"),
     (["bench/fixtures/compile_stdout.iyi"], "a fixture the self-host gates read"),
+    (["samples/iyi/hello.iyi"], "a self-host sample"),
+    (["samples/iyi/calc/parser.iyi"], "a sample's imported module"),
     (["bench/selfhost_gates.sh", "src/compiler/syntax/lexer.iyi"], "a mixed change to the self-host gates and the compiler"),
     (["src/compiler/ir/builder.iyi"], "an IR compiler source"),
     (["bench/" + "native_ir" + "_exercise.sh"], "the native IR gate"),

@@ -116,7 +116,7 @@ src/compiler/lower/symbols.iyi 10
 src/compiler/lower/type_id.iyi 30
 src/compiler/lower/typer.iyi 52
 src/compiler/lower/unions.iyi 4
-src/compiler/macros/answers.iyi 9
+src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 33
 src/compiler/macros/confinement.iyi 27
 src/compiler/macros/engine.iyi 39

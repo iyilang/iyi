@@ -10,14 +10,25 @@ module compiler/native/link/pe_imports
 # it. A name that is not listed is not an import: the linker refuses it by name rather than guess a DLL.
 #
 # kernel32.dll is the process interface. ucrtbase.dll, the C runtime Windows itself ships, is listed for the three
-# names the hosted code generator still leaves to it: `fflush` at exit, and the MSVC exception personality and
-# throw. advapi32.dll, ws2_32.dll and crypt32.dll are the three a program may add (FLOOR_DLLS_PROGRAM), each
-# reached by the standard library modules floor_base.sh names. The registry functions are listed under advapi32,
-# their documented home, although kernel32 forwards them too.
+# names the hosted code generator still leaves to a C runtime: `fflush` at exit, and the MSVC exception personality
+# and throw, `__CxxFrameHandler3` and `_CxxThrowException`. The hosted link takes those two from vcruntime140.dll,
+# which is the Visual C++ redistributable's and not Windows' own; ucrtbase carries its own copies, and the own
+# linker binds to those, so an image needs nothing a Windows installation does not have. Measured on Windows
+# 10.0.26200.9974 (ucrtbase.dll 10.0.26100.9711): the export directory is RVA 0x128a20 to 0x135f2f, and
+# `_CxxThrowException` (RVA 0xae7a0), `__CxxFrameHandler3` (0xae640) and `fflush` (0x1c0a0) lie outside it, so
+# each is code in ucrtbase and none is a forwarder to another DLL. advapi32.dll, ws2_32.dll and crypt32.dll are
+# the three a program may add (FLOOR_DLLS_PROGRAM), each reached by the standard library modules floor_base.sh
+# names. The registry functions are listed under advapi32, their documented home, although kernel32 forwards
+# them too.
+#
+# A DLL may export a name as a forwarder: the loader then loads the DLL the forwarder names. The `# MAY FORWARD
+# TO` row under a DLL lists, by prefix, the DLLs its names are known to forward to. They are parts of Windows
+# beneath the floor's DLLs: ntdll, the API sets that kernelbase answers, and cryptbase.
 #
 # On a Windows host bench/fixtures/native_pe/check_imports.py reads this file and the export directory of each
-# DLL in the system directory, and requires every name to be exported by the DLL it is listed under. It reads the
-# `# DLL name` row above each list and the names from it to the list's `end`, so a row and its list stay together.
+# DLL in the system directory, prints the Windows build, and requires every name to be exported by the DLL it is
+# listed under, either implemented there or forwarded to a DLL the DLL's row allows. It reads the `# DLL name`
+# row above each list and the names from it to the list's `end`, so a row and its list stay together.
 
 # The DLLs of the floor, in the order an import directory lists the ones a program uses.
 pub def pe_floor_dlls : Array(String)
@@ -29,6 +40,7 @@ pub def pe_floor_names(dll : Int32) : Array(String)
   names = [] of String
   if dll == 0
     # DLL kernel32.dll
+    # MAY FORWARD TO ntdll api-ms-win-core-
     names << "AddVectoredExceptionHandler"
     names << "AssignProcessToJobObject"
     names << "CancelIoEx"
@@ -155,7 +167,6 @@ pub def pe_floor_names(dll : Int32) : Array(String)
     names << "WideCharToMultiByte"
     names << "WriteConsoleW"
     names << "WriteFile"
-    names << "__chkstk"
   end
   if dll == 1
     # DLL ucrtbase.dll
@@ -165,6 +176,7 @@ pub def pe_floor_names(dll : Int32) : Array(String)
   end
   if dll == 2
     # DLL advapi32.dll
+    # MAY FORWARD TO cryptbase
     names << "ConvertSidToStringSidW"
     names << "ConvertStringSecurityDescriptorToSecurityDescriptorW"
     names << "GetSecurityDescriptorDacl"

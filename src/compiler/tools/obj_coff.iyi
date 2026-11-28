@@ -7,7 +7,17 @@
 #                      relocation, with each relocation's addend. The gate compares it with what llvm-readobj
 #                      reports for the same file (bench/fixtures/native_coff/listing.py).
 #   obj_coff stub OUT  writes a hand-assembled object, built in the model and encoded by the amd64 encoder: a program
-#                      with no start code that writes one line through kernel32 and exits with status 7.
+#                      with no start code that writes one line through kernel32, flushes through ucrtbase and
+#                      exits with status 7.
+#   obj_coff comdat OUT SELECTION SIZE FILL [FILL2]
+#                      writes an object whose one COMDAT section, of SIZE bytes of the byte FILL, defines the key
+#                      `iyi_comdat_key` under the COMDAT selection numbered SELECTION; with FILL2, a second section
+#                      of eight such bytes that is associated to the first. All numbers are decimal.
+#   obj_coff probe OUT TAG ALIGN
+#                      writes an object for the linker's gate to read fields back from. TAG is one letter. It holds
+#                      a thread-local of eight bytes aligned to ALIGN with the symbol `iyi_probe_tls_TAG` four bytes
+#                      in; read-only data `iyitls_TAG` followed by that symbol's section-relative offset; and data
+#                      `iyibase_TAG` followed by the address of `__ImageBase`.
 #
 # It exits non-zero when IN does not read, when the round trip changes the object, or when OUT cannot be written.
 
@@ -200,9 +210,10 @@ module ObjCoffTool
     out
   end
 
-  # The hand-assembled program. Its symbols: 0 entry, 1 message, 2 GetStdHandle, 3 WriteFile, 4 ExitProcess.
+  # The hand-assembled program. Its symbols: 0 entry, 1 message, 2 GetStdHandle, 3 WriteFile, 4 ExitProcess, 5 fflush.
   #   sub rsp, 56; mov ecx, -11; call GetStdHandle; mov rcx, rax; lea rdx, [rip + message]; mov r8d, LENGTH;
-  #   lea r9, [rsp + 40]; mov qword [rsp + 32], 0; call WriteFile; mov ecx, 7; call ExitProcess
+  #   lea r9, [rsp + 40]; mov qword [rsp + 32], 0; call WriteFile; mov ecx, 0; call fflush; mov ecx, 7;
+  #   call ExitProcess
   def self.stub(dest : String) : Nil
     message = "hand-assembled COFF, linked by iyi\n"
     code = [] of UInt8
@@ -216,16 +227,13 @@ module ObjCoffTool
     emit(code, relocs, with_mem(lea(r9, 0), mem_base(rsp, 40_i64)))
     emit(code, relocs, with_mem(mov_imm(64, 0, 0_i64), mem_base(rsp, 32_i64)))
     emit(code, relocs, call_sym(3))
+    emit(code, relocs, mov_reg_imm(32, rcx, 0_i64))
+    emit(code, relocs, call_sym(5))
     emit(code, relocs, mov_reg_imm(32, rcx, 7_i64))
     emit(code, relocs, call_sym(4))
     code << 0xcc_u8
     text = bytes_of(code)
-    data = Slice(UInt8).new(message.bytesize)
-    i = 0
-    while i < message.bytesize
-      data[i] = message.byte_at(i)
-      i = i + 1
-    end
+    data = text_bytes(message)
     obj = ObjectFile.new(ObjFormat::Coff, target, "iyi-native")
     obj.sections << Section.new(".text", SectionKind::Text, 16, text, text.size.to_i64, relocs, 0_i64)
     obj.sections << Section.new(".rodata", SectionKind::ReadOnly, 1, data, data.size.to_i64, [] of Reloc, 0_i64)
@@ -234,8 +242,96 @@ module ObjCoffTool
     obj.symbols << Symbol.new("GetStdHandle", SymbolKind::Undefined, SymbolBinding::Global)
     obj.symbols << Symbol.new("WriteFile", SymbolKind::Undefined, SymbolBinding::Global)
     obj.symbols << Symbol.new("ExitProcess", SymbolKind::Undefined, SymbolBinding::Global)
+    obj.symbols << Symbol.new("fflush", SymbolKind::Undefined, SymbolBinding::Global)
     File.write(dest, String.new(write_object(obj)))
     print "STUB #{dest} #{text.size} bytes of code, #{relocs.size} relocations\n"
+  end
+
+  def self.text_bytes(text : String) : Bytes
+    data = Slice(UInt8).new(text.bytesize)
+    i = 0
+    while i < text.bytesize
+      data[i] = text.byte_at(i)
+      i = i + 1
+    end
+    data
+  end
+
+  def self.filled(count : Int32, fill : Int32) : Bytes
+    data = Slice(UInt8).new(count)
+    data.fill(fill.to_u8)
+    data
+  end
+
+  # A decimal number of an argument, or a refusal that names the argument.
+  def self.number(text : String, what : String) : Int32
+    value = 0
+    i = 0
+    while i < text.bytesize
+      digit = text.byte_at(i).to_i32 - 48
+      if digit < 0 || digit > 9 || value > 100000000
+        raise "#{what} is #{text}, not a decimal number"
+      end
+      value = value * 10 + digit
+      i = i + 1
+    end
+    if text.bytesize == 0
+      raise "#{what} is empty, not a decimal number"
+    end
+    value
+  end
+
+  # The section symbol of a COMDAT section, as the reader builds one: the definition's length, the number of the
+  # section it names, and its selection.
+  def self.comdat_symbol(section : Int32, length : Int64, names : Int64, selection : Int64) : Symbol
+    size = length | names.unsafe_shl(CoffConst::SIZE_NUMBER_SHIFT) | selection.unsafe_shl(CoffConst::SIZE_SELECT_SHIFT)
+    desc = CoffConst::DESC_READ | CoffConst::CLASS_STATIC.unsafe_shl(CoffConst::DESC_CLASS_SHIFT)
+    Symbol.new(".rdata", SymbolKind::Section, SymbolBinding::Local, section, 0_i64, size, nil, desc, false)
+  end
+
+  def self.comdat(dest : String, selection : Int32, count : Int32, fill : Int32, second : Int32) : Nil
+    flags = CoffConst::SCN_DATA | CoffConst::SCN_READ | CoffConst::SCN_LNK_COMDAT | CoffConst::FLAGS_READ
+    obj = ObjectFile.new(ObjFormat::Coff, target, "iyi-native")
+    obj.sections << Section.new(".rdata", SectionKind::ReadOnly, 1, filled(count, fill), count.to_i64, [] of Reloc, flags)
+    obj.symbols << comdat_symbol(0, count.to_i64, 1_i64, selection.to_i64)
+    obj.symbols << Symbol.new("iyi_comdat_key", SymbolKind::Object, SymbolBinding::Global, 0, 0_i64, count.to_i64)
+    if second >= 0
+      obj.sections << Section.new(".rdata", SectionKind::ReadOnly, 1, filled(8, second), 8_i64, [] of Reloc, flags)
+      obj.symbols << comdat_symbol(1, 8_i64, 1_i64, 5_i64)
+    end
+    File.write(dest, String.new(write_object(obj)))
+    print "COMDAT #{dest} selection #{selection}, #{count} bytes of #{fill}\n"
+  end
+
+  def self.probe(dest : String, tag : String, align : Int32) : Nil
+    unless tag.bytesize == 1
+      raise "the tag is #{tag}, not one letter"
+    end
+    thread = filled(8, tag.byte_at(0).to_i32)
+    offset = Slice(UInt8).new(12)
+    offset.fill(0_u8)
+    marker = text_bytes("iyitls_#{tag}")
+    i = 0
+    while i < marker.size
+      offset[i] = marker[i]
+      i = i + 1
+    end
+    base = Slice(UInt8).new(16)
+    base.fill(0_u8)
+    marker = text_bytes("iyibase#{tag}")
+    i = 0
+    while i < marker.size
+      base[i] = marker[i]
+      i = i + 1
+    end
+    obj = ObjectFile.new(ObjFormat::Coff, target, "iyi-native")
+    obj.sections << Section.new(".tdata", SectionKind::TlsData, align, thread, 8_i64, [] of Reloc, 0_i64)
+    obj.sections << Section.new(".rodata", SectionKind::ReadOnly, 4, offset, 12_i64, [Reloc.new(8_i64, RelocKind::CoffSecRel32, 0, 0_i64)], 0_i64)
+    obj.sections << Section.new(".data", SectionKind::Data, 8, base, 16_i64, [Reloc.new(8_i64, RelocKind::Abs64, 1, 0_i64)], 0_i64)
+    obj.symbols << Symbol.new("iyi_probe_tls_#{tag}", SymbolKind::Tls, SymbolBinding::Global, 0, 4_i64, 4_i64)
+    obj.symbols << Symbol.new("__ImageBase", SymbolKind::Undefined, SymbolBinding::Global)
+    File.write(dest, String.new(write_object(obj)))
+    print "PROBE #{dest} tag #{tag}, thread-local alignment #{align}\n"
   end
 
   def self.run : Nil
@@ -248,8 +344,17 @@ module ObjCoffTool
       stub(args[1])
       return
     end
+    if (args.size == 5 || args.size == 6) && args[0] == "comdat"
+      second = args.size == 6 ? number(args[5], "the second fill") : -1
+      comdat(args[1], number(args[2], "the selection"), number(args[3], "the size"), number(args[4], "the fill"), second)
+      return
+    end
+    if args.size == 4 && args[0] == "probe"
+      probe(args[1], args[2], number(args[3], "the alignment"))
+      return
+    end
     unless args.size == 2
-      raise "usage: obj_coff IN.obj OUT.obj | obj_coff list IN.obj | obj_coff stub OUT.obj"
+      raise "usage: obj_coff IN.obj OUT.obj | obj_coff list IN.obj | obj_coff stub OUT.obj | obj_coff comdat OUT.obj SELECTION SIZE FILL [FILL2] | obj_coff probe OUT.obj TAG ALIGN"
     end
     round_trip(args[0], args[1])
   end

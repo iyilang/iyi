@@ -21,6 +21,7 @@ import compiler/native/link/host_exports::{libsystem_exports?}
 import compiler/native/link/macho_exe::{MachOExe, Executable, ExeSection, ExeSymbol, ExeBind, ExeExport, ExeDataInCode, align_to}
 import std/slice::{Slice, Bytes}
 import compiler/native/link/elf_exe::{link_elf}
+import compiler/native/link/pe_exe::{link_pe}
 
 class LinkConst
   # A relocation's target code: a symbol (code >= 0), an import (code < 0), or a
@@ -1089,6 +1090,13 @@ pub def link(objects : Array(ObjectFile), options : LinkOptions) : LinkedImage |
       return LinkError.new(linked.as(String))
     end
     return LinkedImage.new(linked.as(Bytes), Hash(String, Bytes).new)
+  end
+  if objects.size > 0 && objects[0].format == ObjFormat::Coff
+    image = link_pe(objects, options.entry)
+    if image.is_a?(String)
+      return LinkError.new(image.as(String))
+    end
+    return LinkedImage.new(image.as(Bytes), Hash(String, Bytes).new)
   end
   Linker.new(objects, options).run
 end

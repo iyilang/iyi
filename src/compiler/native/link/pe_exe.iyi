@@ -24,8 +24,9 @@ module compiler/native/link/pe_exe
 #
 # The linker defines `__ImageBase` (RVA 0), `_tls_index` (the word the loader stores the image's TLS index in, at
 # the end of the zero-filled data) and `_tls_used` (the TLS directory). A COMDAT section whose key symbol an
-# earlier section already defined is dropped, with the sections associated to it. Debug sections (.debug$S,
-# .debug$T) and linker directives (.drectve) are dropped: the image has no debug directory, and names no library.
+# earlier section already defined is decided by its selection, as the format defines them (comdat_group), and a
+# section associated to a dropped one is dropped with it. Debug sections (.debug$S, .debug$T) and linker
+# directives (.drectve) are dropped: the image has no debug directory, and names no library.
 #
 # The image is a function of its inputs alone: the time stamp and the checksum are zero.
 
@@ -93,7 +94,11 @@ class PeConst
   PDATA_ENTRY        =          12_i64
   BASEREL_DIR64      =      0xa000_i64
   COMDAT_NODUPLICATE =           1_i64
+  COMDAT_ANY         =           2_i64
+  COMDAT_SAME_SIZE   =           3_i64
+  COMDAT_EXACT_MATCH =           4_i64
   COMDAT_ASSOCIATIVE =           5_i64
+  COMDAT_LARGEST     =           6_i64
   KEY_SHIFT          =          32_i64
 end
 
@@ -430,9 +435,76 @@ class PeExe
     end
   end
 
-  # Puts each kept input section in its group. A COMDAT section whose key an earlier one defined is dropped, and
-  # so is a section associated to a dropped one. Within a group the sections are merged in name order, which is
-  # how `.tls$` follows `.tls` and `.text$x` follows `.text`; sections of one name keep the objects' order.
+  # The object a flat section number belongs to.
+  def object_of_section(flat : Int64) : Int32
+    o = @objects.size - 1
+    while o > 0 && @sec_base[o] > flat
+      o = o - 1
+    end
+    o
+  end
+
+  def same_bytes?(a : Section, b : Section) : Bool
+    return false unless a.size == b.size && a.bytes.size == b.bytes.size
+    i = 0
+    while i < a.bytes.size
+      return false unless a.bytes[i] == b.bytes[i]
+      i = i + 1
+    end
+    true
+  end
+
+  # Decides one COMDAT section by its selection, as the format defines them. `owners` holds, per key name, the
+  # flat section that defines it so far. The first definition of a key stands. A later one is an error under
+  # NODUPLICATES, is dropped under ANY, is dropped under SAME_SIZE and EXACT_MATCH when its size (and for
+  # EXACT_MATCH its bytes) equal the first's and is an error when they do not, and under LARGEST replaces the
+  # first when it is larger. An ASSOCIATIVE section follows the section it names, in place_sections. NEWEST and
+  # any other value are refused. Returns the section's group, or -1 when it is dropped.
+  def comdat_group(o : Int32, flat : Int32, sec : Section, g : Int64, owners : Hash(String, Int64)) : Int64
+    choice = @sec_select[flat]
+    return g if choice == PeConst::COMDAT_ASSOCIATIVE
+    named = ""
+    if @sec_key[flat] >= 0_i64
+      named = " (key #{@sym_name[@sec_key[flat].to_i32]})"
+    end
+    if choice < 0_i64
+      fail("COMDAT section #{sec.name} of object #{o}#{named} has no section definition to state its selection")
+      return -1_i64
+    end
+    if choice < PeConst::COMDAT_NODUPLICATE || choice > PeConst::COMDAT_LARGEST
+      fail("COMDAT section #{sec.name} of object #{o}#{named} has selection #{choice}, which the linker does not take")
+      return -1_i64
+    end
+    return g if @sec_key[flat] < 0_i64
+    key = @objects[o].symbols[(@sec_key[flat] - @sym_base[o]).to_i32]
+    return g unless key.binding == SymbolBinding::Global
+    unless owners.has_key?(key.name)
+      owners[key.name] = flat.to_i64
+      return g
+    end
+    kept = owners[key.name]
+    first = section_of(kept)
+    first_object = object_of_section(kept)
+    if @sec_select[kept.to_i32] != choice
+      fail("symbol #{key.name} is a COMDAT key with selection #{@sec_select[kept.to_i32]} in object #{first_object} and selection #{choice} in object #{o}")
+    elsif choice == PeConst::COMDAT_NODUPLICATE
+      fail("symbol #{key.name} is defined in object #{first_object} and in object #{o}, and its COMDAT section allows one definition")
+    elsif choice == PeConst::COMDAT_SAME_SIZE && sec.size != first.size
+      fail("symbol #{key.name} is #{first.size} bytes in object #{first_object} and #{sec.size} in object #{o}, and its COMDAT section requires one size")
+    elsif choice == PeConst::COMDAT_EXACT_MATCH && !same_bytes?(sec, first)
+      fail("symbol #{key.name} holds other bytes in object #{o} than in object #{first_object}, and its COMDAT section requires the same")
+    elsif choice == PeConst::COMDAT_LARGEST && sec.size > first.size
+      @sec_group[kept.to_i32] = -1_i64
+      owners[key.name] = flat.to_i64
+      return g
+    end
+    -1_i64
+  end
+
+  # Puts each kept input section in its group. A COMDAT section an earlier definition of its key stands against
+  # is dropped (comdat_group), and so is a section associated to a dropped one. Within a group the sections are
+  # merged in name order, which is how `.tls$` follows `.tls` and `.text$x` follows `.text`; sections of one name
+  # keep the objects' order.
   def place_sections : Nil
     owners = Hash(String, Int64).new
     members = [] of Array(Int64)
@@ -449,18 +521,8 @@ class PeExe
         sec = obj.sections[s]
         flat = (@sec_base[o] + s.to_i64).to_i32
         g = pe_group_of(sec)
-        if g >= 0_i64 && comdat?(sec) && @sec_select[flat] != PeConst::COMDAT_ASSOCIATIVE && @sec_key[flat] >= 0_i64
-          key = obj.symbols[(@sec_key[flat] - @sym_base[o]).to_i32]
-          if key.binding == SymbolBinding::Global
-            if owners.has_key?(key.name)
-              if @sec_select[flat] == PeConst::COMDAT_NODUPLICATE
-                fail("symbol #{key.name} is defined in object #{@sym_obj[owners[key.name].to_i32]} and in object #{o}, and its COMDAT section allows one definition")
-              end
-              g = -1_i64
-            else
-              owners[key.name] = @sec_key[flat]
-            end
-          end
+        if g >= 0_i64 && comdat?(sec)
+          g = comdat_group(o, flat, sec, g, owners)
         end
         @sec_group[flat] = g
         s = s + 1
@@ -1188,6 +1250,27 @@ class PeExe
       k = k + 1
     end
   end
+end
+
+# A linked image, and what the linker counted while it wrote it: the names it imports and the DLLs they are in.
+pub class PeImage
+  getter bytes : Bytes
+  getter imports : Int64
+  getter dlls : Int64
+
+  def initialize(@bytes : Bytes, @imports : Int64, @dlls : Int64)
+  end
+end
+
+# Links COFF objects of x86_64 into a PE32+ console executable that starts at `entry`. Returns the image with the
+# linker's own count of its imports, or the reason the link stopped.
+pub def link_pe_image(objects : Array(ObjectFile), entry : String) : PeImage | String
+  exe = PeExe.new(objects, entry)
+  result = exe.run
+  if result.is_a?(String)
+    return result.as(String)
+  end
+  PeImage.new(result.as(Bytes), exe.import_keys.size.to_i64, exe.dll_first.size.to_i64)
 end
 
 # Links COFF objects of x86_64 into a PE32+ console executable that starts at `entry`. Returns the file bytes, or

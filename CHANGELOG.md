@@ -868,12 +868,18 @@
   lower_calls, lower_cast, lower_core and lower_primitives compare every
   fixture for the MSVC target as well, on every host, so Linux and macOS
   hold the target's rules. lower_ensure's generated prelude and the
-  `lowglob_cvar_lazy` fixtures name msvcrt for an MSVC target.
-  `bench/selfhost_gates.known` drops the rows of the gates that now exit 0
-  on a Windows host and keeps lower_closure (MSVC exception handlers are
-  not lowered), pipeline (hosted empty-prelude fixtures without `getpid`
-  or compiler-rt) and inline_macros (five files measure under their plain
-  rows there), each with its gap in `src/compiler/lower/NEEDS.md`.
+  `lowglob_cvar_lazy` fixtures name msvcrt for an MSVC target. native_source's
+  subtraction proof reads a Windows exit status whole (32 bits, not a byte),
+  and lower_calls' `call_expansion` provenance is host-limited on Windows as
+  on Linux, since a panic there names no stack frame.
+  Of the 14 gates that did not pass on a Windows host, 11 exit 0 there now
+  and leave `bench/selfhost_gates.known`: compile, prelude, codegen,
+  native_macro, native_source and lower_calls, lower_cast, lower_core,
+  lower_ensure, lower_globals, lower_primitives. Three stay listed:
+  lower_closure (MSVC exception handlers are not lowered), pipeline (hosted
+  empty-prelude fixtures without `getpid` or compiler-rt) and inline_macros
+  (five files measure under their plain rows there), each with its gap in
+  `src/compiler/lower/NEEDS.md`.
 
 - **The AArch64 codegen gate bounds every program it runs.**
   `bench/native_codegen_exercise.sh` ran its native fixtures, their hosted

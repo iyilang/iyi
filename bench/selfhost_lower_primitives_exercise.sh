@@ -155,6 +155,20 @@ if [ "$diverged" -gt 0 ] || [ "$passed" -eq 0 ]; then
 fi
 
 echo
+echo "== 2w. The fixtures that passed, lowered for $CROSS_TARGET (held on every host)"
+# The hosted module the primitives comparison reads, from the module the hosted compiler wrote at $1.
+cross_prim_text() {
+  awk "$CALL_TYPES" "$1" | normalize_switches
+}
+# lowprim_atomic_rmw is compared with `--mattr +lse`, an AArch64 feature, and is left to its own target.
+cross_names=""
+for name in $e2e; do
+  [ "$name" = lowprim_atomic_rmw ] || cross_names="$cross_names $name"
+done
+# shellcheck disable=SC2086
+cross_target_fixtures "$WORK/port$EXE" cross_prim_text 0 $cross_names || status=1
+
+echo
 echo "== 3. End to end: each fixture the port lowers identically, built natively and run"
 e2e_pass=0
 e2e_fail=0
@@ -481,7 +495,13 @@ prove_mutation "the other library upper float bound is rounded" "$REPO/src/compi
 echo
 echo "== 5. Checked arithmetic in an isolated def from a required runtime"
 required="$REPO/bench/fixtures/lower_overflow_required"
-if IYI_PATH="$(native_path "$required/prelude")" "$IYI" build --emit llvm-ir --no-debug -o "$WORK_NATIVE/required-oracle$EXE" "$(native_path "$required/main.iyi")" > "$WORK/required-oracle.log" 2>&1; then
+# Sections 5 and 6 read the module the hosted compiler writes; the executable beside it is never run. A Windows host
+# does not link it: the fixture's own prelude links no C runtime, so under MSVC the program has no entry (LNK2001
+# mainCRTStartup) and the float conversions no `__fixsfti` (LNK2019). `--cross-compile` with no target writes the
+# host's own module and stops before the linker.
+required_options=()
+if [ "$HOST_OS" = windows ]; then required_options=(--cross-compile); fi
+if IYI_PATH="$(native_path "$required/prelude")" "$IYI" build ${required_options[@]+"${required_options[@]}"} --emit llvm-ir --no-debug -o "$WORK_NATIVE/required-oracle$EXE" "$(native_path "$required/main.iyi")" > "$WORK/required-oracle.log" 2>&1 && [ -s "$WORK/required-oracle.ll" ]; then
   awk "$CALL_TYPES" "$WORK/required-oracle.ll" > "$WORK/required-oracle.normal.ll"
   "$WORK/port$EXE" oracle "$WORK_NATIVE/required-oracle.normal.ll" > "$WORK/required-host.txt" 2> "$WORK/required-host.err" || status=1
   awk '/^define .*checked_sum/{p=1; n++} p{print} p && /^}/{p=0} END {if (n != 1) exit 1}' "$WORK/required-host.txt" > "$WORK/required-host.fn" || status=1
@@ -519,7 +539,7 @@ prove_mutation "the required overflow function has the wrong name" "$REPO/src/co
 echo
 echo "== 6. Checked float conversions under the iyi prelude, in isolated defs from a required runtime"
 float_names="f32_i8 f32_i16 f32_i32 f32_i64 f32_i128 f32_u8 f32_u16 f32_u32 f32_u64 f32_u128 f64_i8 f64_i16 f64_i32 f64_i64 f64_i128 f64_u8 f64_u16 f64_u32 f64_u64 f64_u128"
-if IYI_PATH="$(native_path "$required/prelude")" "$IYI" build --emit llvm-ir --no-debug -o "$WORK_NATIVE/float-oracle$EXE" "$(native_path "$required/float_int.iyi")" > "$WORK/float-oracle.log" 2>&1; then
+if IYI_PATH="$(native_path "$required/prelude")" "$IYI" build ${required_options[@]+"${required_options[@]}"} --emit llvm-ir --no-debug -o "$WORK_NATIVE/float-oracle$EXE" "$(native_path "$required/float_int.iyi")" > "$WORK/float-oracle.log" 2>&1 && [ -s "$WORK/float-oracle.ll" ]; then
   awk "$CALL_TYPES" "$WORK/float-oracle.ll" > "$WORK/float-oracle.normal.ll"
   "$WORK/port$EXE" oracle "$WORK_NATIVE/float-oracle.normal.ll" > "$WORK/float-host.txt" 2> "$WORK/float-host.err" || status=1
 else

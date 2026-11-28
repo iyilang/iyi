@@ -4,6 +4,30 @@
 
 ### Added
 
+- **The self-hosted native backend starts its x86_64 Linux target.** The
+  shared passes (register allocation, the frame, the MIR clean-up, the
+  driver) no longer name aarch64: they reach a target through
+  `src/compiler/native/target.iyi` and `targets.iyi`, and aarch64 objects
+  are byte-identical to before. `src/compiler/native/amd64/` gains the
+  x86_64 machine IR opcodes, an instruction selector (integer arithmetic,
+  compares and branches, loads and stores, SSE2 scalar floating point, the
+  overflow family, calls and returns under System V and the internal
+  convention), a function encoder over the existing instruction encoder,
+  and the inline asm the Linux start code is written in. `native_cg obj`
+  writes an ELF object for an x86_64 Linux module, and
+  `start_linux_x86_64.ir` now compiles with the native backend, so an
+  x86_64 Linux executable is written with no LLVM and no libc.
+  `bench/native_amd64_codegen_exercise.sh` holds the target to an exact
+  floor: of the 48 `native_cg` fixtures, 27 run equal to their hosted
+  twins on Linux x86_64 (25 of them through the ELF executable linker
+  too) and 21 are refused by name (inline asm written for aarch64,
+  thread-locals, atomics, i128). The gate also runs native code against
+  cc-compiled C in both directions under System V, a differential run of
+  generated programs against a Python reference, and 16 mutation proofs.
+  `backend/native.iyi` and the `build` and `run` commands still take
+  aarch64-apple-darwin only. `src/compiler/native/AMD64.md` has the design
+  and the list of what is refused.
+
 - **The self-hosted compiler builds and runs a program natively (#219).**
   The iyi frontend, semantic pipeline, typed lowering and the AArch64
   back end are connected to the self-hosted `build` and `run` commands

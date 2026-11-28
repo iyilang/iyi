@@ -259,7 +259,7 @@ prove_mutation "a consecutive range of expected sizes is printed as a list" "$ER
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a def that yields accepts a call without a block" "$MATCH_FILE" \
-  "    if CallMatch.yields?(definition) != signature.block" \
+  "    if !block_checked && CallMatch.yields?(definition) != signature.block" \
   "    if false" \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

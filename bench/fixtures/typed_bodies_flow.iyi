@@ -45,6 +45,20 @@ def check_merge(flag : Bool, other : Bool)
   end
 end
 
+def pick_arm(value : Int32, &) : String
+  yield value
+  "block"
+end
+
+def pick_arm(value : Int32 | String) : Int32
+  7
+end
+
+def check_block_arm(value : Int32)
+  picked = pick_arm(value)
+  picked
+end
+
 item = Item.new
 choice = if true
            item
@@ -80,3 +94,4 @@ check_nested(choice, other, true)
 check_grouped(choice, other, true)
 check_negation(choice)
 check_merge(other, true)
+check_block_arm(1)

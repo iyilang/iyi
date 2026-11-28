@@ -64,6 +64,7 @@ bench/fixtures/formatter_proc_literal.iyi
 bench/fixtures/formatter_tuple_type.iyi
 bench/fixtures/formatter_wrapping_operators.iyi
 bench/fixtures/fwd_generic_probe.iyi
+bench/fixtures/glob_import/unit.iyi
 bench/fixtures/inherited_unit_name/inhname/reader.iyi
 bench/fixtures/inherited_unit_name/inhname/scanner.iyi
 bench/fixtures/inherited_unit_name/main.iyi
@@ -677,6 +678,7 @@ bench/fixtures/sem_bodies_defaults.iyi
 bench/fixtures/sem_bodies_defer.iyi
 bench/fixtures/sem_bodies_digest_reach.iyi
 bench/fixtures/sem_bodies_enum_member.iyi
+bench/fixtures/sem_bodies_float_autocast.iyi
 bench/fixtures/sem_bodies_flow.iyi
 bench/fixtures/sem_bodies_flow_assign.iyi
 bench/fixtures/sem_bodies_flow_early_exit.iyi
@@ -737,6 +739,7 @@ bench/fixtures/sem_bodies_trait_associated_union.iyi
 bench/fixtures/sem_bodies_trait_def.iyi
 bench/fixtures/sem_bodies_trait_dispatch.iyi
 bench/fixtures/sem_bodies_trait_requirement.iyi
+bench/fixtures/sem_bodies_trait_unit_name.iyi
 bench/fixtures/sem_bodies_tuple_scalar.iyi
 bench/fixtures/sem_bodies_union.iyi
 bench/fixtures/sem_bodies_union_generic.iyi
@@ -881,6 +884,7 @@ bench/fixtures/semdecl_enum_member_type.iyi
 bench/fixtures/semdecl_enum_primitives.iyi
 bench/fixtures/semdecl_enums_consts.iyi
 bench/fixtures/semdecl_import_deferred_cvar.iyi
+bench/fixtures/semdecl_import_glob.iyi
 bench/fixtures/semdecl_ivar_array_arg.iyi
 bench/fixtures/semdecl_ivar_call_declined.iyi
 bench/fixtures/semdecl_ivar_call_guess.iyi
@@ -1017,6 +1021,7 @@ bench/fixtures/t6_scope/no_imports.iyi
 bench/fixtures/t6_scope/types.iyi
 bench/fixtures/t6_scope/visitor.iyi
 bench/fixtures/total_unresolved_superclass.iyi
+bench/fixtures/trait_unit/maker.iyi
 bench/fixtures/typed_bodies_dump.iyi
 bench/fixtures/typed_bodies_flow.iyi
 bench/fixtures/typed_bodies_merge.iyi

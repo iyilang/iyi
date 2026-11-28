@@ -123,12 +123,21 @@ pub def fp_allocatable_pool(regs : RegFile) : Array(Int32)
   regs.caller_fprs.to_a
 end
 
+# The spill reload registers of each file, which the allocator never gives out and the spill rewrite draws from.
+def gpr_scratch_pool(regs : RegFile) : Array(Int32)
+  regs.scratch_gprs.to_a
+end
+
+def fpr_scratch_pool(regs : RegFile) : Array(Int32)
+  regs.scratch_fprs.to_a
+end
+
 # Refuses a pool that names a reserved register. The pools derive from the target's register sets, so this only
 # fires when a target hands the allocator a register its selector, encoder or frame still needs.
 def assert_pools(isa : Int32, regs : RegFile, gprs : Array(Int32), fprs : Array(Int32)) : Nil
   reserved = regs.reserved.to_a
-  scratch_gprs = regs.scratch_gprs.to_a
-  scratch_fprs = regs.scratch_fprs.to_a
+  scratch_gprs = gpr_scratch_pool(regs)
+  scratch_fprs = fpr_scratch_pool(regs)
   gprs.each do |r|
     if member?(reserved, r) || member?(scratch_gprs, r)
       raise "regalloc: #{register_name(isa, r)} is reserved and may not be allocated"
@@ -229,10 +238,10 @@ end
 def rewrite_block(fn : MFunction, block : MBlock, has_use : Array(Bool)) : Nil
   acc = Array(MInst).new(block.insts.size)
   regs = regs_of(fn)
-  scratch_gprs = regs.scratch_gprs.to_a
+  scratch_gprs = gpr_scratch_pool(regs)
   cache = int_row(64, -1)
   gprs = scratch_gprs
-  fprs = regs.scratch_fprs.to_a
+  fprs = fpr_scratch_pool(regs)
   fixed = fixed_live_before(block, regs)
   reloads = [] of MInst
   stores = [] of MInst

@@ -772,6 +772,7 @@ pub class CodeGenVisitor < Visitor
   end
 
   # A def's name as the module carries it: the hosted `Iyi.safe_mangling`, which escapes it for an MSVC target.
+  # A `~match<T+>` function is not a def: the hosted codegen names it as written on every target.
   def sym(name : String) : String
     safe_mangling(@mod.target, name)
   end
@@ -2536,12 +2537,12 @@ pub class CodeGenVisitor < Visitor
 
   def ensure_match_function(cname : String) : Function
     fn_name = "~match<#{cname}+>"
-    if fn = @mod.get_function?(sym(fn_name))
+    if fn = @mod.get_function?(fn_name)
       return fn
     end
     info = @custom_types[cname]
     fn_ty = @types.func([@types.int32], @types.int1, false)
-    m_match = @mod.define_function(sym(fn_name), fn_ty)
+    m_match = @mod.define_function(fn_name, fn_ty)
     m_match.linkage = Linkage::Internal
     m_ent = m_match.append_basic_block("entry")
     m_b = Builder.new(@mod)
@@ -3561,7 +3562,7 @@ pub class CodeGenVisitor < Visitor
                 unreach_bb = fn.append_basic_block("next_def")
 
                 match_fn_name = "~match<#{base_info.name}+>"
-                if match_fn = @mod.get_function?(sym(match_fn_name))
+                if match_fn = @mod.get_function?(match_fn_name)
                   match_fn_ty = @types.func([@types.int32], @types.int1, false)
                   matched = @builder.call(match_fn_ty, match_fn.to_value, [tid_val])
                   @builder.cond_br(matched, cur_def_base_bb, unreach_bb)
@@ -4452,9 +4453,9 @@ def emit_custom_types_code(cg : CodeGenVisitor) : Nil
     end
     if !info.is_struct && has_any_override
       fn_name = "~match<#{info.name}+>"
-      unless mod.get_function?(cg.sym(fn_name))
+      unless mod.get_function?(fn_name)
         fn_ty = mod.types.func([mod.types.int32], mod.types.int1, false)
-        m_match_fn = mod.define_function(cg.sym(fn_name), fn_ty)
+        m_match_fn = mod.define_function(fn_name, fn_ty)
         m_match_fn.linkage = Linkage::Internal
         entry_bb = m_match_fn.append_basic_block("entry")
         builder.position_at_end(entry_bb)

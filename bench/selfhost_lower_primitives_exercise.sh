@@ -547,9 +547,12 @@ else
   awk 'NR<=15' "$WORK/float-oracle.log"
   status=1
 fi
-# The one define of a normalised module named NAME (quoted, `@"*NAME<`); fails unless exactly one matches.
+# The one define of a normalised module named NAME (quoted, `@"*NAME<`, or as a Windows host's MSVC module
+# spells it, `@.2A.NAME.3C.`); fails unless exactly one matches.
 one_def() {
-  awk -v n="@\"*$1<" 'index($0, "define ") == 1 && index($0, n) { p = 1; c++ } p { print } p && /^}/ { p = 0 } END { exit c != 1 }' "$2"
+  local head='@"*' tail='<'
+  if [ "$HOST_OS" = windows ]; then head='@.2A.'; tail='.3C.'; fi
+  awk -v n="$head$1$tail" 'index($0, "define ") == 1 && index($0, n) { p = 1; c++ } p { print } p && /^}/ { p = 0 } END { exit c != 1 }' "$2"
 }
 float_iyi_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/float-port$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/float-build.log" 2>&1; then

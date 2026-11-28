@@ -1741,9 +1741,12 @@ pub class MainVisitor < TypeNodeHost
     @type_filters = nil
     vt = child_type(node.value)
     if vt.nil?
-      # The local is declared; its reads report why its value has no type.
+      # The local is declared; its reads report why its value has no type. The type it had before does not
+      # outlive the assignment: hosted binds the variable to the value, so where two branches merge an
+      # assignment that has no type adds nothing, and the type from before it is gone.
       if node.target.is_a?(Var)
         name = node.target.as(Var).name
+        @vars.delete(name)
         @untyped_locals[name] = "the value of '#{name}' cannot be typed"
       end
       return false
@@ -2473,7 +2476,9 @@ pub class MainVisitor < TypeNodeHost
         else
           if cond_var
             merged_vars[name] = then_var
-          elsif else_unreachable
+          elsif else_unreachable || else_untyped.has_key?(name)
+            # Unreachable, or the else branch assigns it a value that has no type there (a branch a filter
+            # emptied): hosted binds the merged variable to both assignments and the untyped one adds nothing.
             merged_vars[name] = then_var
           else
             merged_vars[name] = @program.type_merge(then_var, @program.nil_type)
@@ -2490,7 +2495,7 @@ pub class MainVisitor < TypeNodeHost
         else
           if cond_var
             merged_vars[name] = else_var
-          elsif then_unreachable
+          elsif then_unreachable || then_untyped.has_key?(name)
             merged_vars[name] = else_var
           else
             merged_vars[name] = @program.type_merge(else_var, @program.nil_type)

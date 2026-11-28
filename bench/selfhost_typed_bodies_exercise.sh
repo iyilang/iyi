@@ -345,6 +345,25 @@ prove_mutation 'revert lazy logical expansion and lose nested OR types' \
   '      tree = node.transform(@literal_expander)' \
   -- check_body_mutation 'check_nested(' 'Or (Bool | Item)' && caught=$((caught + 1)) || status=1
 mutations=$((mutations + 1))
+prove_mutation 'an assignment that has no type keeps the type the local had' \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        name = node.target.as(Var).name
+        @vars.delete(name)' \
+  '        name = node.target.as(Var).name' \
+  -- check_body_mutation 'check_dead_arm(' 'Var Leaf' && caught=$((caught + 1)) || status=1
+mutations=$((mutations + 1))
+prove_mutation 'an assignment that has no type in the then branch makes the merged local nilable' \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          elsif then_unreachable || then_untyped.has_key?(name)' \
+  '          elsif then_unreachable' \
+  -- check_body_mutation 'check_dead_then(' 'Var Item' && caught=$((caught + 1)) || status=1
+mutations=$((mutations + 1))
+prove_mutation 'an assignment that has no type in the else branch makes the merged local nilable' \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          elsif else_unreachable || else_untyped.has_key?(name)' \
+  '          elsif else_unreachable' \
+  -- check_body_mutation 'check_dead_else(' 'Var Leaf' && caught=$((caught + 1)) || status=1
+mutations=$((mutations + 1))
 prove_mutation 'revert Union generic instantiation to an ordinary class instance' \
   "$REPO/src/compiler/types/type_system.iyi" \
   '    if generic_type == @program.types["Union"]?' \
@@ -364,7 +383,7 @@ for field in entry-oracle entry-matched body-oracle body-matched; do
   mutations=$((mutations + 1))
 done
 echo "  mutations: $caught/$mutations caught"
-[ "$mutations" -eq 13 ] && [ "$caught" -eq 13 ] || status=1
+[ "$mutations" -eq 16 ] && [ "$caught" -eq 16 ] || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

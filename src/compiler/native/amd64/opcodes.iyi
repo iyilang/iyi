@@ -52,49 +52,50 @@ pub enum XOp
   And
   Or
   Xor
-  Imul          # tied: dst <- dst * uses[1] (two-operand imul; sets OF on signed 64-bit overflow)
-  Adc           # tied: dst <- dst + uses[1] + CF
-  Sbb           # tied: dst <- dst - uses[1] - CF
-  AddImm        # tied: dst <- dst + imm (imm a signed 32-bit value, as for the four below)
+  Imul   # tied: dst <- dst * uses[1] (two-operand imul; sets OF on signed 64-bit overflow)
+  Adc    # tied: dst <- dst + uses[1] + CF
+  Sbb    # tied: dst <- dst - uses[1] - CF
+  AddImm # tied: dst <- dst + imm (imm a signed 32-bit value, as for the four below)
   SubImm
   AndImm
   OrImm
   XorImm
-  Shl           # tied: dst <- dst << cl; uses[1] is rcx
-  Shr           # tied: dst <- dst >> cl, unsigned
-  Sar           # tied: dst <- dst >> cl, signed
-  ShlImm        # tied: dst <- dst << imm (imm 0..63)
+  Shl    # tied: dst <- dst << cl; uses[1] is rcx
+  Shr    # tied: dst <- dst >> cl, unsigned
+  Sar    # tied: dst <- dst >> cl, signed
+  ShlImm # tied: dst <- dst << imm (imm 0..63)
   ShrImm
   SarImm
-  Neg           # tied: dst <- -dst
-  Not           # tied: dst <- ~dst
-  Cqo           # rdx <- the sign of rax: defs rdx, uses rax
-  Idiv          # rax <- rdx:rax / uses[0], rdx <- the remainder, signed: uses[1] rax, uses[2] rdx; defs rax, rdx
-  Div           # the same, unsigned
-  Mul1          # rdx:rax <- rax * uses[0], unsigned: uses[1] rax; defs rax, rdx; CF and OF say the high half is not zero
-  Movsx         # dst <- uses[0] sign-extended from its low imm bits (imm 8, 16 or 32)
-  Movzx         # dst <- uses[0] zero-extended from its low imm bits (imm 8, 16 or 32; 32 is mov r32, r32)
-  Cmp           # flags <- uses[0] - uses[1]
-  CmpImm        # flags <- uses[0] - imm (imm a signed 32-bit value)
-  Test          # flags <- uses[0] & uses[1]
-  Setcc         # tied: the low byte of dst <- cond ? 1 : 0; the selector zeroes dst first, with MovImm
-  Cmov          # tied: dst <- cond ? uses[1] : dst
-  Jmp           # branch to block target
-  Jcc           # branch to block target when cond
-  Call          # call sym
-  CallInd       # call through uses[0]
-  JmpInd        # branch through uses[0]
+  Neg     # tied: dst <- -dst
+  Not     # tied: dst <- ~dst
+  Cqo     # rdx <- the sign of rax: defs rdx, uses rax
+  Idiv    # rax <- rdx:rax / uses[0], rdx <- the remainder, signed: uses[1] rax, uses[2] rdx; defs rax, rdx
+  Div     # the same, unsigned
+  Mul1    # rdx:rax <- rax * uses[0], unsigned: uses[1] rax; defs rax, rdx; CF and OF say the high half is not zero
+  Movsx   # dst <- uses[0] sign-extended from its low imm bits (imm 8, 16 or 32)
+  Movzx   # dst <- uses[0] zero-extended from its low imm bits (imm 8, 16 or 32; 32 is mov r32, r32)
+  Cmp     # flags <- uses[0] - uses[1]
+  CmpImm  # flags <- uses[0] - imm (imm a signed 32-bit value)
+  Test    # flags <- uses[0] & uses[1]
+  Setcc   # tied: the low byte of dst <- cond ? 1 : 0; the selector zeroes dst first, with MovImm
+  Cmov    # tied: dst <- cond ? uses[1] : dst
+  Jmp     # branch to block target
+  Jcc     # branch to block target when cond
+  Call    # call sym
+  CallInd # call through uses[0]
+  JmpInd  # branch through uses[0]
   Ret
-  Ud2           # trap
-  FAdd          # tied: dst <- dst + uses[1]; size 32 or 64
+  Ud2  # trap
+  FAdd # tied: dst <- dst + uses[1]; size 32 or 64
   FSub
   FMul
   FDiv
-  FSqrt         # dst <- sqrt(uses[0])
-  Ucomi         # flags <- uses[0] ? uses[1], unordered sets ZF, PF and CF
-  CvtI2F        # xmm <- signed 64-bit gpr; size is the destination width
-  CvtF2I        # gpr <- signed 64-bit truncation of xmm; size is the source width
-  CvtF2F        # xmm <- xmm; size is the destination width
+  FSqrt     # dst <- sqrt(uses[0])
+  Ucomi     # flags <- uses[0] ? uses[1], unordered sets ZF, PF and CF
+  CvtI2F    # xmm <- signed 64-bit gpr; size is the destination width
+  CvtF2I    # gpr <- signed 64-bit truncation of xmm; size is the source width
+  CvtF2F    # xmm <- xmm; size is the destination width
+  InlineAsm # the bytes of an inline asm template (see AsmBody and amd64/asm.iyi); its operands are named registers
 end
 
 pub def amd64_op(v : Int32) : XOp
@@ -169,6 +170,7 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::CvtI2F if v == XOp::CvtI2F.value.to_i32
   return XOp::CvtF2I if v == XOp::CvtF2I.value.to_i32
   return XOp::CvtF2F if v == XOp::CvtF2F.value.to_i32
+  return XOp::InlineAsm if v == XOp::InlineAsm.value.to_i32
   raise "amd64: opcode #{v} is not an XOp member"
 end
 

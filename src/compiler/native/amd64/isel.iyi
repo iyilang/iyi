@@ -23,23 +23,26 @@ module compiler/native/amd64/isel
 #
 # Failure. An unsupported construct records its reason with `fail` and selection stops emitting;
 # `amd64_select_function` returns the reason, which names the function and the construct. Refused by name: integers
-# over 64 bits, cmpxchg, atomicrmw, a seq_cst store and fence, thread-locals and the thread pointer, inline asm and
-# naked functions, exception pads, and the intrinsics outside the list in `lower_intrinsic`.
+# over 64 bits, cmpxchg, atomicrmw, a seq_cst store and fence, thread-locals and the thread pointer, exception
+# pads, the intrinsics outside the list in `lower_intrinsic`, and inline asm beyond named-register operands and the
+# statements amd64/asm.iyi assembles.
 
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param}
-import compiler/ir/inst::{Op, Inst, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, AsmAux}
+import compiler/ir/inst::{Op, Inst, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, AsmAux, AsmDialect}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
-import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass}
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, AsmBody}
 import compiler/native/target::{TargetDesc, isa_amd64}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, icmp_unsigned?}
 import compiler/native/amd64/opcodes::{XOp}
 import compiler/native/amd64/regs::{rax, rcx, rdx, cc_o, cc_b, cc_ae, cc_e, cc_ne, cc_be, cc_a, cc_s, cc_p, cc_np, cc_l, cc_ge, cc_le, cc_g}
 import compiler/native/amd64/abi::{sysv_assign_call, sysv_assign_return, loc_eightbyte_gpr, loc_eightbyte_sse, loc_memory}
+import compiler/native/amd64/asm::{assemble_att, att_gpr}
+import compiler/native/asm/constraints::{parse_operand, parse_clobber, ConstraintClass, ConstraintError, OperandConstraint}
 
 def vop(id : Int32) : Operand
   Operand.new(OperandKind::Virtual, id)
@@ -626,10 +629,7 @@ class X64Isel
   end
 
   def run : MFunction
-    if naked_fn?
-      fail("a naked function is not lowered for x86_64 yet")
-      return @mf
-    end
+    return run_naked if naked_fn?
     wide = first_wide_int
     if wide
       fail("an #{wide} value is not lowered for x86_64 yet: integers over 64 bits are a later slice")
@@ -1527,9 +1527,227 @@ class X64Isel
     emit(m)
   end
 
+  # ---- the naked function and inline asm ----------------------------------------------------------
+
+  # Naked bodies are only the inline asm: no compiler-generated prologue, epilogue or return may execute after the
+  # template.
+  def run_naked : MFunction
+    @mf.naked = true
+    @fn.blocks.each do |b|
+      @block_index[b.name] = @mf.blocks.size
+      new_block(b.name)
+    end
+    if @fn.blocks.size != 1
+      fail("a naked function is one block holding one inline asm call")
+      return @mf
+    end
+    @cur = @mf.blocks[0]
+    @cur_ir_name = @fn.blocks[0].name
+    @fn.blocks[0].insts.each do |i|
+      next if i.op == Op::Unreachable || i.op == Op::Ret
+      unless asm_call?(i)
+        fail("a naked function holds one inline asm call and nothing else; #{i.op} is not allowed")
+        return @mf
+      end
+      lower_asm(i, i.args[0].as(Inst).aux.as(AsmAux))
+    end
+    @mf
+  end
+
+  # The constraint items of an asm call, split at their commas. An empty constraint string has none.
+  def asm_items(text : String) : Array(String)
+    acc = [] of String
+    return acc if text.bytesize == 0
+    start = 0
+    k = 0
+    while k <= text.bytesize
+      if k == text.bytesize || text.byte_at(k).to_i32 == 44
+        acc << text[start, k - start].strip
+        start = k + 1
+      end
+      k = k + 1
+    end
+    acc
+  end
+
+  # A callee-saved register an asm body writes must be saved by a function that has a prologue.
+  def note_callee_saved(reg : Int32) : Nil
+    saved = false
+    @desc.regs.callee_gprs.each do |r|
+      saved = true if r == reg
+    end
+    return unless saved
+    @mf.frame.callee_saved << reg unless @mf.frame.callee_saved.includes?(reg)
+  end
+
+  # One inline asm call (SPEC 2.2 step 3), for the operands the x86_64 slice takes: a `{reg}` operand names a
+  # general register, into which an input is moved before the template and out of which an output is moved after;
+  # an input tied to an output takes that output's register; a register clobber is a physical definition with no
+  # value. `memory`, `cc` and the flag names add no code. An `r` or `x` operand would need its register written
+  # into the template, which amd64/asm.iyi does not do yet, so it is refused by name. The template is assembled
+  # here once, to refuse a statement the assembler does not know before any code is emitted.
+  def lower_asm(i : Inst, aux : AsmAux) : Nil
+    return if failed?
+    if aux.unwind
+      fail("inline asm that may unwind is not lowered: iyi has no exceptions, so no call unwinds")
+      return
+    end
+    if aux.dialect == AsmDialect::Intel
+      fail("the Intel asm dialect is not lowered for x86_64 yet")
+      return
+    end
+    items = asm_items(aux.constraints)
+    out_count = 0
+    items.each do |item|
+      out_count = out_count + 1 if item.starts_with?("=")
+    end
+    outs = [] of OperandConstraint
+    ins = [] of OperandConstraint
+    clobbers = [] of String
+    items.each do |item|
+      if item.starts_with?("~")
+        clobbers << item
+      else
+        parsed = parse_operand(item, item.starts_with?("="), out_count)
+        if parsed.is_a?(ConstraintError)
+          fail(parsed.as(ConstraintError).message)
+          return
+        end
+        c = parsed.as(OperandConstraint)
+        if c.output
+          outs << c
+        else
+          ins << c
+        end
+      end
+    end
+    out_types = [] of IrType
+    if i.type.struct?
+      out_types = i.type.struct_element_types
+    elsif !i.type.void?
+      out_types = [i.type]
+    end
+    if outs.size != out_types.size
+      fail("the asm call has #{outs.size} outputs and its result has #{out_types.size}")
+      return
+    end
+    if ins.size != i.args.size - 1
+      fail("the asm call has #{ins.size} inputs and #{i.args.size - 1} arguments")
+      return
+    end
+    if @mf.naked && (outs.size > 0 || ins.size > 0)
+      fail("a naked function's asm takes no operands")
+      return
+    end
+    defs = [] of Operand
+    uses = [] of Operand
+    out_phys = [] of Int32
+    k = 0
+    while k < outs.size
+      c = outs[k]
+      t = out_types[k]
+      unless c.cls == ConstraintClass::Specific && (t.pointer? || (t.int? && t.bits <= 64))
+        fail("the asm output '#{c.text}' is not lowered for x86_64 yet: an output is an integer in a named register")
+        return
+      end
+      reg = att_gpr(c.register)
+      if reg < 0
+        fail("'#{c.register}' is not an x86_64 register the native backend maps")
+        return
+      end
+      defs << phys(reg)
+      out_phys << reg
+      note_callee_saved(reg) unless @mf.naked
+      k = k + 1
+    end
+    in_regs = [] of Int32
+    in_vals = [] of Int32
+    k = 0
+    while k < ins.size
+      c = ins[k]
+      arg = i.args[k + 1]
+      unless arg.type.pointer? || (arg.type.int? && arg.type.bits <= 64)
+        fail("the asm input '#{c.text}' is not lowered for x86_64 yet: an input is an integer in a named register")
+        return
+      end
+      reg = -1
+      if c.cls == ConstraintClass::Tied
+        reg = out_phys[c.tied]
+      elsif c.cls == ConstraintClass::Specific
+        reg = att_gpr(c.register)
+        if reg < 0
+          fail("'#{c.register}' is not an x86_64 register the native backend maps")
+          return
+        end
+      else
+        fail("the asm input '#{c.text}' is not lowered for x86_64 yet: only named registers and tied operands are")
+        return
+      end
+      in_regs << reg
+      in_vals << first_leaf(arg)
+      uses << phys(reg)
+      k = k + 1
+    end
+    clobbers.each do |item|
+      name = parse_clobber(item)
+      if name.is_a?(ConstraintError)
+        fail(name.as(ConstraintError).message)
+        return
+      end
+      text = name.as(String)
+      next if text == "cc" || text == "memory" || text == "dirflag" || text == "fpsr" || text == "flags"
+      reg = att_gpr(text)
+      if reg < 0
+        fail("clobber '#{text}' is not an x86_64 register the native backend maps")
+        return
+      end
+      defs << phys(reg)
+      note_callee_saved(reg) unless @mf.naked
+    end
+    encoding = assemble_att(aux.template)
+    if msg = encoding.failure
+      fail(msg)
+      return
+    end
+    encoding.relocs.each do |r|
+      unless @syms[r.name]?
+        fail("the asm symbol #{r.name} is not in the module's symbol table")
+        return
+      end
+    end
+    return if failed?
+    k = 0
+    while k < in_regs.size
+      move(phys(in_regs[k]), vop(in_vals[k]), false)
+      k = k + 1
+    end
+    body = xop(XOp::InlineAsm)
+    body.asm = AsmBody.new(aux.template, outs.size, ins.size, @syms, false)
+    defs.each do |d|
+      body.defs << d
+    end
+    uses.each do |u|
+      body.uses << u
+    end
+    emit(body)
+    taken = [] of Int32
+    out_phys.each do |reg|
+      v = gpr
+      move(vop(v), phys(reg), false)
+      taken << v
+    end
+    regs = [] of Int32
+    k = 0
+    while k < taken.size
+      regs << canon(taken[k], out_types[k])
+      k = k + 1
+    end
+    bind_result(i, regs) unless i.type.void?
+  end
+
   def lower_call(i : Inst) : Nil
     if asm_call?(i)
-      fail("inline asm is not lowered for x86_64 yet")
+      lower_asm(i, i.args[0].as(Inst).aux.as(AsmAux))
       return
     end
     aux = i.aux

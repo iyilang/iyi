@@ -228,9 +228,10 @@ end
 
 def rewrite_block(fn : MFunction, block : MBlock, has_use : Array(Bool)) : Nil
   acc = Array(MInst).new(block.insts.size)
-  cache = int_row(64, -1)
   regs = regs_of(fn)
-  gprs = regs.scratch_gprs.to_a
+  scratch_gprs = regs.scratch_gprs.to_a
+  cache = int_row(64, -1)
+  gprs = scratch_gprs
   fprs = regs.scratch_fprs.to_a
   fixed = fixed_live_before(block, regs)
   reloads = [] of MInst

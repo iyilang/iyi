@@ -18,6 +18,7 @@ import compiler/native/emit::{EncodedFunction, EncodeError}
 import compiler/native/amd64/opcodes::{XOp, amd64_op}
 import compiler/native/amd64/regs::{rsp, rbp}
 import compiler/native/amd64/encode::{XForm, XMem, EncodedForm, encode_form, mem_base, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, imul_rm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps}
+import compiler/native/amd64/asm::{assemble_att}
 
 # A rel32 field the encoder must write once the target block is placed.
 class BranchFixup
@@ -292,8 +293,36 @@ pub class FnEncoder
       put(cvtt(inst.size == 64, 64, reg(inst.defs[0]), reg(inst.uses[0])))
     elsif op == XOp::CvtF2F
       put(cvt_fp(inst.size == 64, reg(inst.defs[0]), reg(inst.uses[0])))
+    elsif op == XOp::InlineAsm
+      emit_asm(inst)
     else
       refuse("#{op} has no encoding")
+    end
+  end
+
+  # An inline asm body: the template's bytes, and a branch relocation for each symbol it names.
+  def emit_asm(inst : MInst) : Nil
+    body = inst.asm
+    unless body
+      refuse("an inline asm instruction carries no template")
+      return
+    end
+    encoding = assemble_att(body.template)
+    if msg = encoding.failure
+      refuse(msg)
+      return
+    end
+    base = here
+    encoding.relocs.each do |r|
+      index = body.syms[r.name]?
+      unless index
+        refuse("the asm symbol #{r.name} is not in the module's symbol table")
+        return
+      end
+      @relocs << Reloc.new(base + r.offset, RelocKind::X86Branch32, index, -4_i64)
+    end
+    encoding.bytes.each do |b|
+      @bytes << b
     end
   end
 

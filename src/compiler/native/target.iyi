@@ -43,12 +43,12 @@ pub class TargetDesc
   getter frame_pointer : Int32
   getter link_register : Int32
   getter tls : TlsForm
-  getter isa : Int32                 # the opcode enum the target's MInsts carry (isa_aarch64 and the like, below)
-  getter integer_results : RegList   # physical registers that carry integer and pointer results, in order
-  getter fp_results : RegList        # physical registers that carry floating-point results, in order
-  getter internal_result : Int32     # the register that carries the address of an internal result that travels in memory
-  getter code_align : Int64          # bytes; each function starts at a multiple of this in .text
-  getter regs : RegFile              # the register sets the allocator and the frame read
+  getter isa : Int32               # the opcode enum the target's MInsts carry (isa_aarch64 and the like, below)
+  getter integer_results : RegList # physical registers that carry integer and pointer results, in order
+  getter fp_results : RegList      # physical registers that carry floating-point results, in order
+  getter internal_result : Int32   # the register that carries the address of an internal result that travels in memory
+  getter code_align : Int64        # bytes; each function starts at a multiple of this in .text
+  getter regs : RegFile            # the register sets the allocator and the frame read
 
   def initialize(@name : String, @darwin : Bool, @object_format : ObjFormat, @pointer_bits : Int32, @stack_align : Int64, integer_args : Array(Int32), fp_args : Array(Int32), @indirect_result : Int32, @aggregate_reg_bytes : Int64, @fp_aggregate_max : Int32, @variadic_on_stack : Bool, callee_saved : Array(Int32), caller_saved : Array(Int32), scratch_gprs : Array(Int32), scratch_fprs : Array(Int32), @frame_pointer : Int32, @link_register : Int32, @tls : TlsForm, @isa : Int32, integer_results : Array(Int32), fp_results : Array(Int32), @internal_result : Int32, reserved : Array(Int32), @code_align : Int64)
     @integer_args = RegList.new(integer_args)

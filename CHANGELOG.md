@@ -824,6 +824,26 @@
 
 ### Gates
 
+- **The self-hosted compiler's lowering spells an MSVC target as the hosted
+  compiler does, and more of its gates pass on Windows.** For
+  `x86_64-pc-windows-msvc` the lowering and the stage-two codegen slice
+  escape each def's name (`.2A.Counter.23.increment`), count a repeated
+  proc literal after the escaped name's first five characters, give the
+  entry and every function with a handler the `__CxxFrameHandler3`
+  personality, and mark no function `probe-stack`; on a Windows host a
+  source file is spelled with `\` in a proc literal's name, a failed cast's
+  place and a refusal. The port's own MSVC link names the C runtime the
+  hosted empty prelude names (`msvcrt`, or `libcmt` for a static build).
+  lower_calls, lower_cast, lower_core and lower_primitives compare every
+  fixture for the MSVC target as well, on every host, so Linux and macOS
+  hold the target's rules. lower_ensure's generated prelude and the
+  `lowglob_cvar_lazy` fixtures name msvcrt for an MSVC target.
+  `bench/selfhost_gates.known` drops the rows of the gates that now exit 0
+  on a Windows host and keeps lower_closure (MSVC exception handlers are
+  not lowered), pipeline (hosted empty-prelude fixtures without `getpid`
+  or compiler-rt) and inline_macros (five files measure under their plain
+  rows there), each with its gap in `src/compiler/lower/NEEDS.md`.
+
 - **The AArch64 codegen gate bounds every program it runs.**
   `bench/native_codegen_exercise.sh` ran its native fixtures, their hosted
   twins, the runtime-helper and thread-pointer programs and each broken

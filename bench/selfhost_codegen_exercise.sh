@@ -524,7 +524,7 @@ check_standalone_mutant() {
   if [ "$rc" -eq 0 ]; then
     grep -qF "ALL SELFHOST CODEGEN CHECKS PASSED SUCCESSFULLY!" "$WORK/mut_standalone.log" && return 0
   elif [ "$rc" -eq 1 ] && grep -q '^iyi: panic: unique names: ' "$WORK/mut_standalone.log" &&
-       grep -Eq 'bench/selfhost_codegen_exercise\.iyi:(172|213)' "$WORK/mut_standalone.log"; then
+       grep -Eq 'bench[/\\]selfhost_codegen_exercise\.iyi:(172|213)' "$WORK/mut_standalone.log"; then
     return 1
   fi
   echo "INVALID MUTANT: standalone probe failed unexpectedly" >&2

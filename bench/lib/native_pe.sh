@@ -57,12 +57,15 @@ pe_find_tools() {
     readobj_tool=""
     host_limited "llvm-readobj is unavailable; the comparisons with its listings are not run"
   fi
-  if [ -n "$llc_tool" ] && "$llc_tool" --version >"$work/llc.version" 2>&1; then
+  # An llc or a clang counts only when it has the x86_64 target and writes COFF: a host's own may be built without.
+  if [ -n "$llc_tool" ] && "$llc_tool" --version >"$work/llc.version" 2>&1 && grep -q 'x86-64' "$work/llc.version"; then
     printf 'llc: %s; %s\n' "$(native_path "$llc_tool")" "$(grep -m 1 -i 'version' "$work/llc.version" | tr -d '\r')"
   else
     llc_tool=""
   fi
-  if [ -n "$clang_tool" ] && "$clang_tool" --version >"$work/clang.version" 2>&1; then
+  printf 'int pe_probe;\n' >"$work/probe.c"
+  if [ -n "$clang_tool" ] && "$clang_tool" --version >"$work/clang.version" 2>&1 &&
+     "$clang_tool" -c --target=x86_64-pc-windows-msvc -o "$(native_path "$work/probe.obj")" "$(native_path "$work/probe.c")" >"$work/probe.log" 2>&1; then
     printf 'clang: %s; %s\n' "$(native_path "$clang_tool")" "$(head -n 1 "$work/clang.version" | tr -d '\r')"
   else
     clang_tool=""
@@ -93,9 +96,12 @@ pe_build_corpus() {
   done
 }
 
-# pe_readobj_listing OBJECT: llvm-readobj's sections, symbols and relocations, without the line that names the file.
+# pe_readobj_listing OBJECT: llvm-readobj's sections, symbols and relocations, without the line that names the file
+# and without the bytes of a long section name's header field, which are `/` and its offset in the string table:
+# the name is listed, and the writer's string table is laid out in its own order.
 pe_readobj_listing() {
-  "$readobj_tool" --sections --symbols --relocs "$(native_path "$1")" 2>&1 | tr -d '\r' | sed '/^File: /d'
+  "$readobj_tool" --sections --symbols --relocs "$(native_path "$1")" 2>&1 | tr -d '\r' |
+    sed -e '/^File: /d' -e 's/^\( *Name: .*\) (2F [0-9A-F ]*)$/\1/'
 }
 
 # pe_c_object SOURCE OBJECT [FLAG...]: compiles one C fixture for Windows with clang.

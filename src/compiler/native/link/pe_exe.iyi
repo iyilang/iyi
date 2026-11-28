@@ -58,13 +58,13 @@ class PeConst
   O_RELOC = 6_i64
   O_COUNT = 7_i64
   # How a symbol resolves.
-  R_NONE    = -1_i64
-  R_GROUP   =  0_i64
-  R_CONST   =  1_i64
-  R_THUNK   =  2_i64
-  R_IAT     =  3_i64
-  R_BASE    =  4_i64
-  R_DROPPED =  5_i64
+  R_NONE             =          -1_i64
+  R_GROUP            =           0_i64
+  R_CONST            =           1_i64
+  R_THUNK            =           2_i64
+  R_IAT              =           3_i64
+  R_BASE             =           4_i64
+  R_DROPPED          =           5_i64
   IMAGE_BASE         = 0x140000000_i64
   SECTION_ALIGN      =      0x1000_i64
   FILE_ALIGN         =       0x200_i64

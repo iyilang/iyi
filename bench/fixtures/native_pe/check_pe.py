@@ -396,13 +396,13 @@ def from_readobj(path):
 
 
 def read_table(path):
-    """{dll: [names]} from pe_imports.iyi: each `# DLL name` row and the quoted names up to the list's bracket."""
+    """{dll: [names]} from pe_imports.iyi: each `# DLL name` row and the quoted names up to the list's `end`."""
     table, current = {}, None
     for line in open(path, encoding="utf-8"):
         head = re.match(r"\s*# DLL (\S+)\s*$", line)
         if head:
             current = table.setdefault(head.group(1), [])
-        elif line.strip() == "]":
+        elif line.strip() == "end":
             current = None
         elif current is not None:
             current.extend(re.findall(r'"([^"]+)"', line))

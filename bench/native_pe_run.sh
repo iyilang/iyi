@@ -206,7 +206,12 @@ fi
 # A reference: the platform linker, the same object, the libraries the hosted compiler's own link line names.
 reference_linker=""
 if [ "$HOST_OS" = windows ]; then
-  reference_linker="$(pe_resolve_tool "${LLD_LINK:-}" lld-link || command -v link.exe 2>/dev/null || true)"
+  reference_linker="$(pe_resolve_tool "${LLD_LINK:-}" lld-link || true)"
+  if [ -z "$reference_linker" ] && command -v cl.exe >/dev/null 2>&1; then
+    # MSVC's linker sits beside its compiler. `link` alone, on a POSIX PATH, is another program.
+    reference_linker="$(dirname "$(command -v cl.exe)")/link.exe"
+    [ -x "$reference_linker" ] || reference_linker=""
+  fi
   if [ -z "$reference_linker" ] || [ -z "${LIB:-}" ]; then
     reference_linker=""
     host_limited "no platform linker with the MSVC libraries (lld-link or link.exe, and LIB) to link the references with"
@@ -253,7 +258,8 @@ if [ "$HOST_ID" != windows-x86_64 ]; then
 elif [ -z "$start" ]; then
   echo "   not run without the start code's object"
 else
-  mkdir -p "$work/run"
+  # An image is never named as a run's prefix plus .exe: the shell's path conversion answers for `x` with `x.exe`.
+  mkdir -p "$work/run" "$work/reference"
   if [ -f "$work/stub/stub.exe" ]; then
     run_image "$work/stub/stub.exe" "$work/run/stub"
     if [ "$(tr -d '\r' <"$work/run/stub.status")" = 7 ] && cmp -s "$work/run/stub.out" "$root/$fixtures/stub.expected" && [ ! -s "$work/run/stub.err" ]; then
@@ -266,13 +272,13 @@ else
   if [ -n "$reference_linker" ]; then
     while IFS= read -r name; do
       # shellcheck disable=SC2046
-      if ! link_reference "$work/obj/$name.obj" "$work/run/$name.reference.exe" $(reference_libs "$work/obj/$name.build"); then
-        fail "$name: the reference does not link: $(head -n 1 "$work/run/$name.reference.exe.link" | tr -d '\r')"
+      if ! link_reference "$work/obj/$name.obj" "$work/reference/$name.exe" $(reference_libs "$work/obj/$name.build"); then
+        fail "$name: the reference does not link: $(head -n 1 "$work/reference/$name.exe.link" | tr -d '\r')"
         continue
       fi
       tails=""
       [ "$name" != args_env_probe ] || tails="$root/$fixtures/command_tails.txt"
-      run_image "$work/run/$name.reference.exe" "$work/run/$name.reference" ${tails:+"$tails"}
+      run_image "$work/reference/$name.exe" "$work/run/$name.reference" ${tails:+"$tails"}
       run_image "$work/exe/$name.exe" "$work/run/$name.native" ${tails:+"$tails"}
       ran=$((ran + 1))
       if [ "$name" = addr_main ]; then
@@ -296,11 +302,11 @@ else
     if [ -n "$clang_tool" ]; then
       probe="$work/run/argv_probe"
       if pe_c_object "$root/$fixtures/argv_probe.c" "$probe.obj" &&
-         link_one "$work/bin/link_pe$EXE" "$probe.obj" "$probe.native.exe" &&
-         inspect "$(native_path "$probe.native.exe")" --expect-tls --table "$(native_path "$root/$table")" >"$probe.check" 2>&1 &&
-         link_reference "$probe.obj" "$probe.reference.exe" kernel32.lib; then
-        run_image "$probe.native.exe" "$probe.native" "$root/$fixtures/command_tails.txt"
-        run_image "$probe.reference.exe" "$probe.reference" "$root/$fixtures/command_tails.txt"
+         link_one "$work/bin/link_pe$EXE" "$probe.obj" "$work/exe/argv_probe.exe" &&
+         inspect "$(native_path "$work/exe/argv_probe.exe")" --expect-tls --table "$(native_path "$root/$table")" >"$probe.check" 2>&1 &&
+         link_reference "$probe.obj" "$work/reference/argv_probe.exe" kernel32.lib; then
+        run_image "$work/exe/argv_probe.exe" "$probe.native" "$root/$fixtures/command_tails.txt"
+        run_image "$work/reference/argv_probe.exe" "$probe.reference" "$root/$fixtures/command_tails.txt"
         if same_run argv_probe "$probe.native" "$probe.reference"; then
           if grep -qxF '[quoted "inner" text]' <(tr -d '\r' <"$probe.native.out") && grep -q '^status 24$' <(tr -d '\r' <"$probe.native.out"); then
             echo "   argv_probe: the start code's argv is the C runtime's for $(grep -c '^== command line' "$probe.native.out") command lines, and __chkstk, _fltused, the TLS block and a weak function worked"
@@ -309,7 +315,7 @@ else
           fi
         fi
       else
-        fail "argv_probe does not compile, link or pass inspection: $(cat "$probe.obj.clang" "$probe.native.exe.link" "$probe.check" "$probe.reference.exe.link" 2>/dev/null | grep -m 1 -e decisive -e panic -e rror | cut -c 1-300)"
+        fail "argv_probe does not compile, link or pass inspection: $(cat "$probe.obj.clang" "$work/exe/argv_probe.exe.link" "$probe.check" "$work/reference/argv_probe.exe.link" 2>/dev/null | grep -m 1 -e decisive -e panic -e rror | cut -c 1-300)"
       fi
     else
       host_limited "clang is unavailable; argv_probe.c, the probe of the start code's argv, is not compiled"

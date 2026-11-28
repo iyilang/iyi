@@ -17,6 +17,15 @@ __declspec(dllimport) HANDLE __stdcall GetStdHandle(DWORD);
 __declspec(dllimport) BOOL __stdcall WriteFile(HANDLE, const void *, DWORD, DWORD *, void *);
 DWORD __stdcall GetCurrentProcessId(void);
 
+/* A freestanding program supplies the memory routines its compiler may call for, as an iyi program's own object does. */
+void *memset(void *dest, int value, unsigned long long count) {
+  unsigned char *to = dest;
+  while (count--) {
+    *to++ = (unsigned char)value;
+  }
+  return dest;
+}
+
 static __declspec(thread) int probe_calls = 40;
 
 __attribute__((weak)) int probe_bonus(void) { return 2; }

@@ -75,6 +75,11 @@ done
 for gate in "$REPO"/bench/native_*_exercise.sh; do
   [ -f "$gate" ] && gates+=("$gate")
 done
+# The PE linker's gate is named for what it does on Windows, as native_elf_run.sh is for Linux. It links and
+# inspects on every host, so it is dealt with the rest rather than given a job of its own.
+for gate in "$REPO"/bench/native_pe_run.sh; do
+  [ -f "$gate" ] && gates+=("$gate")
+done
 if [ "${#gates[@]}" -eq 0 ]; then
   echo "== 0. no compiler component gates found"
   echo "SOME SELFHOST GATES FAILED"

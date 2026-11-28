@@ -20,7 +20,7 @@ import sys
 
 
 def read_table(path):
-    """[(dll, [names])] in table order: each `# DLL name` row and the quoted names from it to the list's closing bracket."""
+    """[(dll, [names])] in table order: each `# DLL name` row and the quoted names from it to the list's `end`."""
     table = []
     open_list = False
     for line in open(path, encoding="utf-8"):
@@ -29,7 +29,7 @@ def read_table(path):
             table.append((head.group(1), []))
             open_list = True
             continue
-        if line.strip() == "]":
+        if line.strip() == "end":
             open_list = False
         elif table and open_list:
             table[-1][1].extend(re.findall(r'"([^"]+)"', line))

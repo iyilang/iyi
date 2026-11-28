@@ -17,7 +17,7 @@ module compiler/native/link/pe_imports
 #
 # On a Windows host bench/fixtures/native_pe/check_imports.py reads this file and the export directory of each
 # DLL in the system directory, and requires every name to be exported by the DLL it is listed under. It reads the
-# `# DLL name` row above each list, so the rows and the lists stay together.
+# `# DLL name` row above each list and the names from it to the list's `end`, so a row and its list stay together.
 
 # The DLLs of the floor, in the order an import directory lists the ones a program uses.
 pub def pe_floor_dlls : Array(String)
@@ -26,65 +26,190 @@ end
 
 # The names listed under DLL number `dll` of pe_floor_dlls, in the order its import table lists the ones used.
 pub def pe_floor_names(dll : Int32) : Array(String)
+  names = [] of String
   if dll == 0
     # DLL kernel32.dll
-    return [
-      "AddVectoredExceptionHandler", "AssignProcessToJobObject", "CancelIoEx", "CancelSynchronousIo",
-      "CancelWaitableTimer", "CloseHandle", "CompareStringOrdinal", "ConnectNamedPipe", "CreateDirectoryW",
-      "CreateEventW", "CreateFileW", "CreateHardLinkW", "CreateIoCompletionPort", "CreateJobObjectW",
-      "CreateNamedPipeA", "CreateNamedPipeW", "CreateProcessW", "CreateSemaphoreW", "CreateSymbolicLinkW",
-      "CreateThread", "CreateWaitableTimerExW", "DeleteFileW", "DeleteProcThreadAttributeList", "DeviceIoControl",
-      "DuplicateHandle", "ExitProcess", "FindClose", "FindFirstFileW", "FindNextFileW", "FormatMessageW",
-      "FreeEnvironmentStringsW", "GetActiveProcessorCount", "GetCommandLineW", "GetComputerNameExW",
-      "GetComputerNameW", "GetConsoleMode", "GetConsoleScreenBufferInfo", "GetCurrentDirectoryW", "GetCurrentProcess",
-      "GetCurrentProcessId", "GetCurrentThread", "GetEnvironmentStringsW", "GetEnvironmentVariableW",
-      "GetExitCodeProcess", "GetFileAttributesExW", "GetFileAttributesW", "GetFileInformationByHandle",
-      "GetFileInformationByHandleEx", "GetFileSizeEx", "GetFileType", "GetFinalPathNameByHandleW", "GetFullPathNameW",
-      "GetLastError", "GetModuleFileNameW", "GetModuleHandleA", "GetModuleHandleW", "GetProcessAffinityMask",
-      "GetProcessHeap", "GetQueuedCompletionStatus", "GetStdHandle", "GetSystemInfo", "GetSystemTimeAsFileTime",
-      "GetSystemTimePreciseAsFileTime", "GetTempPathW", "GetThreadContext", "GetThreadPriority",
-      "GetTimeZoneInformation", "HeapAlloc", "HeapReAlloc", "InitializeProcThreadAttributeList", "LCMapStringEx",
-      "LocalFree", "LockFileEx", "MoveFileExW", "MultiByteToWideChar", "OpenProcessToken",
-      "PostQueuedCompletionStatus", "QueryFullProcessImageNameW", "QueryPerformanceCounter",
-      "QueryPerformanceFrequency", "ReadConsoleW", "ReadFile", "RegisterWaitForSingleObject", "ReleaseSemaphore", "RemoveDirectoryW", "ResumeThread",
-      "RtlCaptureStackBackTrace", "SetConsoleCtrlHandler", "SetConsoleMode", "SetCurrentDirectoryW", "SetEndOfFile",
-      "SetEnvironmentVariableW", "SetErrorMode", "SetEvent", "SetFileAttributesW",
-      "SetFileCompletionNotificationModes", "SetFileInformationByHandle", "SetFilePointerEx", "SetFileTime",
-      "SetInformationJobObject", "SetLastError", "SetProcessPriorityBoost", "SetThreadPriority",
-      "SetThreadPriorityBoost", "SetThreadStackGuarantee", "SetUnhandledExceptionFilter", "SetWaitableTimer", "Sleep",
-      "SuspendThread", "SwitchToThread", "TerminateJobObject", "TerminateProcess", "TlsAlloc", "TlsFree",
-      "UnlockFileEx", "UnregisterWaitEx", "UpdateProcThreadAttribute", "VirtualAlloc", "VirtualFree",
-      "VirtualProtect", "VirtualQuery", "WaitForMultipleObjects", "WaitForSingleObject", "WideCharToMultiByte",
-      "WriteConsoleW", "WriteFile", "__chkstk",
-    ]
+    names << "AddVectoredExceptionHandler"
+    names << "AssignProcessToJobObject"
+    names << "CancelIoEx"
+    names << "CancelSynchronousIo"
+    names << "CancelWaitableTimer"
+    names << "CloseHandle"
+    names << "CompareStringOrdinal"
+    names << "ConnectNamedPipe"
+    names << "CreateDirectoryW"
+    names << "CreateEventW"
+    names << "CreateFileW"
+    names << "CreateHardLinkW"
+    names << "CreateIoCompletionPort"
+    names << "CreateJobObjectW"
+    names << "CreateNamedPipeA"
+    names << "CreateNamedPipeW"
+    names << "CreateProcessW"
+    names << "CreateSemaphoreW"
+    names << "CreateSymbolicLinkW"
+    names << "CreateThread"
+    names << "CreateWaitableTimerExW"
+    names << "DeleteFileW"
+    names << "DeleteProcThreadAttributeList"
+    names << "DeviceIoControl"
+    names << "DuplicateHandle"
+    names << "ExitProcess"
+    names << "FindClose"
+    names << "FindFirstFileW"
+    names << "FindNextFileW"
+    names << "FormatMessageW"
+    names << "FreeEnvironmentStringsW"
+    names << "GetActiveProcessorCount"
+    names << "GetCommandLineW"
+    names << "GetComputerNameExW"
+    names << "GetComputerNameW"
+    names << "GetConsoleMode"
+    names << "GetConsoleScreenBufferInfo"
+    names << "GetCurrentDirectoryW"
+    names << "GetCurrentProcess"
+    names << "GetCurrentProcessId"
+    names << "GetCurrentThread"
+    names << "GetEnvironmentStringsW"
+    names << "GetEnvironmentVariableW"
+    names << "GetExitCodeProcess"
+    names << "GetFileAttributesExW"
+    names << "GetFileAttributesW"
+    names << "GetFileInformationByHandle"
+    names << "GetFileInformationByHandleEx"
+    names << "GetFileSizeEx"
+    names << "GetFileType"
+    names << "GetFinalPathNameByHandleW"
+    names << "GetFullPathNameW"
+    names << "GetLastError"
+    names << "GetModuleFileNameW"
+    names << "GetModuleHandleA"
+    names << "GetModuleHandleW"
+    names << "GetProcessAffinityMask"
+    names << "GetProcessHeap"
+    names << "GetQueuedCompletionStatus"
+    names << "GetStdHandle"
+    names << "GetSystemInfo"
+    names << "GetSystemTimeAsFileTime"
+    names << "GetSystemTimePreciseAsFileTime"
+    names << "GetTempPathW"
+    names << "GetThreadContext"
+    names << "GetThreadPriority"
+    names << "GetTimeZoneInformation"
+    names << "HeapAlloc"
+    names << "HeapReAlloc"
+    names << "InitializeProcThreadAttributeList"
+    names << "LCMapStringEx"
+    names << "LocalFree"
+    names << "LockFileEx"
+    names << "MoveFileExW"
+    names << "MultiByteToWideChar"
+    names << "OpenProcessToken"
+    names << "PostQueuedCompletionStatus"
+    names << "QueryFullProcessImageNameW"
+    names << "QueryPerformanceCounter"
+    names << "QueryPerformanceFrequency"
+    names << "ReadConsoleW"
+    names << "ReadFile"
+    names << "RegisterWaitForSingleObject"
+    names << "ReleaseSemaphore"
+    names << "RemoveDirectoryW"
+    names << "ResumeThread"
+    names << "RtlCaptureStackBackTrace"
+    names << "SetConsoleCtrlHandler"
+    names << "SetConsoleMode"
+    names << "SetCurrentDirectoryW"
+    names << "SetEndOfFile"
+    names << "SetEnvironmentVariableW"
+    names << "SetErrorMode"
+    names << "SetEvent"
+    names << "SetFileAttributesW"
+    names << "SetFileCompletionNotificationModes"
+    names << "SetFileInformationByHandle"
+    names << "SetFilePointerEx"
+    names << "SetFileTime"
+    names << "SetInformationJobObject"
+    names << "SetLastError"
+    names << "SetProcessPriorityBoost"
+    names << "SetThreadPriority"
+    names << "SetThreadPriorityBoost"
+    names << "SetThreadStackGuarantee"
+    names << "SetUnhandledExceptionFilter"
+    names << "SetWaitableTimer"
+    names << "Sleep"
+    names << "SuspendThread"
+    names << "SwitchToThread"
+    names << "TerminateJobObject"
+    names << "TerminateProcess"
+    names << "TlsAlloc"
+    names << "TlsFree"
+    names << "UnlockFileEx"
+    names << "UnregisterWaitEx"
+    names << "UpdateProcThreadAttribute"
+    names << "VirtualAlloc"
+    names << "VirtualFree"
+    names << "VirtualProtect"
+    names << "VirtualQuery"
+    names << "WaitForMultipleObjects"
+    names << "WaitForSingleObject"
+    names << "WideCharToMultiByte"
+    names << "WriteConsoleW"
+    names << "WriteFile"
+    names << "__chkstk"
   end
   if dll == 1
     # DLL ucrtbase.dll
-    return [
-      "_CxxThrowException", "__CxxFrameHandler3", "fflush",
-    ]
+    names << "_CxxThrowException"
+    names << "__CxxFrameHandler3"
+    names << "fflush"
   end
   if dll == 2
     # DLL advapi32.dll
-    return [
-      "ConvertSidToStringSidW", "ConvertStringSecurityDescriptorToSecurityDescriptorW", "GetSecurityDescriptorDacl",
-      "GetTokenInformation", "GetUserNameW", "RegCloseKey", "RegEnumKeyExW", "RegOpenKeyExW", "RegQueryValueExW",
-      "SetNamedSecurityInfoW", "SystemFunction036",
-    ]
+    names << "ConvertSidToStringSidW"
+    names << "ConvertStringSecurityDescriptorToSecurityDescriptorW"
+    names << "GetSecurityDescriptorDacl"
+    names << "GetTokenInformation"
+    names << "GetUserNameW"
+    names << "RegCloseKey"
+    names << "RegEnumKeyExW"
+    names << "RegOpenKeyExW"
+    names << "RegQueryValueExW"
+    names << "SetNamedSecurityInfoW"
+    names << "SystemFunction036"
   end
   if dll == 3
     # DLL ws2_32.dll
-    return [
-      "WSAGetLastError", "WSAGetOverlappedResult", "WSAIoctl", "WSAPoll", "WSARecvFrom", "WSASend", "WSAStartup",
-      "accept", "bind", "closesocket", "connect", "gethostname", "getpeername", "getsockname", "getsockopt",
-      "ioctlsocket", "listen", "recv", "recvfrom", "send", "sendto", "setsockopt", "shutdown", "socket",
-    ]
+    names << "WSAGetLastError"
+    names << "WSAGetOverlappedResult"
+    names << "WSAIoctl"
+    names << "WSAPoll"
+    names << "WSARecvFrom"
+    names << "WSASend"
+    names << "WSAStartup"
+    names << "accept"
+    names << "bind"
+    names << "closesocket"
+    names << "connect"
+    names << "gethostname"
+    names << "getpeername"
+    names << "getsockname"
+    names << "getsockopt"
+    names << "ioctlsocket"
+    names << "listen"
+    names << "recv"
+    names << "recvfrom"
+    names << "send"
+    names << "sendto"
+    names << "setsockopt"
+    names << "shutdown"
+    names << "socket"
   end
   if dll == 4
     # DLL crypt32.dll
-    return [
-      "CertCloseStore", "CertEnumCertificatesInStore", "CertGetEnhancedKeyUsage", "CertOpenSystemStoreW",
-    ]
+    names << "CertCloseStore"
+    names << "CertEnumCertificatesInStore"
+    names << "CertGetEnhancedKeyUsage"
+    names << "CertOpenSystemStoreW"
   end
-  [] of String
+  names
 end

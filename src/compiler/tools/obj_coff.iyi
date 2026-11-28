@@ -22,10 +22,7 @@ import std/slice::{Slice, Bytes}
 
 module ObjCoffTool
   def self.kinds : Array(RelocKind)
-    [
-      RelocKind::Abs64, RelocKind::Abs32, RelocKind::CoffAddr32Nb, RelocKind::PcRel32,
-      RelocKind::X86Branch32, RelocKind::CoffSection, RelocKind::CoffSecRel32,
-    ]
+    [RelocKind::Abs64, RelocKind::Abs32, RelocKind::CoffAddr32Nb, RelocKind::PcRel32, RelocKind::X86Branch32, RelocKind::CoffSection, RelocKind::CoffSecRel32]
   end
 
   def self.target : Target

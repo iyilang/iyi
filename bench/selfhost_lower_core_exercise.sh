@@ -979,7 +979,9 @@ prove_mutation "a return of a constant zero" "$REPO/src/compiler/lower/lower.iyi
 prove_mutation "a declared variable is read without a load" "$REPO/src/compiler/lower/lower.iyi" \
   "low.last = downcast(low, v.pointer, read_type.as(Type), v.type, v.already_loaded)" "low.last = downcast(low, v.pointer, read_type.as(Type), v.type, true)" -- lower_core_check || status=1
 prove_mutation "the alloca block is named after the entry block" "$REPO/src/compiler/lower/context.iyi" \
-  'new_blocks(["alloca", "entry"])' 'new_blocks(["entry", "alloca"])' -- lower_core_check context-assert 'CONTEXT FAILED: a function starts with blocks entry,alloca, not alloca,entry' || status=1
+  '    alloca = new_block("alloca")
+    entry = new_block("entry")' '    entry = new_block("entry")
+    alloca = new_block("alloca")' -- lower_core_check context-assert 'CONTEXT FAILED: a function starts with blocks entry,alloca, not alloca,entry' || status=1
 prove_mutation "a bool literal is false" "$REPO/src/compiler/lower/lower.iyi" \
   "return 1_i64" "return 0_i64" -- lower_core_check || status=1
 prove_mutation "a store is aligned to one byte" "$REPO/src/compiler/lower/helpers.iyi" \
@@ -1019,12 +1021,12 @@ prove_mutation "Pointer#malloc refuses a UInt64 count by inverting the size_t ch
 prove_mutation "Cast nil to Pointer emits llvm_nil instead of null pointer" "$REPO/src/compiler/lower/lower.iyi" \
   "      low.last = low.builder.const_null(low.typer.llvm_type(to_type))" "      low.last = llvm_nil(low)" -- lower_core_check || status=1
 prove_mutation "NilableCast branches swap matches and doesnt_match" "$REPO/src/compiler/lower/lower.iyi" \
-  '    doesnt_match_block = blocks[1]
+  '    doesnt_match_block = low.new_block("doesnt_match")
     low.builder.cond_br(cmp, matches_block, doesnt_match_block)
 
     low.builder.position_at_end(doesnt_match_block)
     nil_val = llvm_nil(low)' \
-  '    doesnt_match_block = blocks[1]
+  '    doesnt_match_block = low.new_block("doesnt_match")
     low.builder.cond_br(cmp, doesnt_match_block, matches_block)
 
     low.builder.position_at_end(doesnt_match_block)
@@ -1848,8 +1850,8 @@ else
   status=1
 fi
 prove_mutation "a captured block loses its ampersand" "$REPO/src/compiler/lower/fun.iyi" \
-  '      names << "&" + symbol_type(bt)' \
-  '      names << symbol_type(bt)' -- name_block_check || status=1
+  '        text << "&" << symbol_type(bt)' \
+  '        text << symbol_type(bt)' -- name_block_check || status=1
 prove_mutation "a pointer union value stores into a nilable reference union" "$REPO/src/compiler/lower/cast.iyi" \
   '    if TypeQueries.reference_like?(value_type)' \
   '    if !value_type.is_a?(UnionType) && TypeQueries.reference_like?(value_type)' -- lower_core_check lower_nilable_reference_union_assign '^lower: visit\(assign \(Waiter \| Nil\) to \(Fiber \| Waiter \| Nil\) \(union into a non-mixed target, hosted assign_distinct\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1

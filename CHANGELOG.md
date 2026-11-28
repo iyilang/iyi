@@ -824,6 +824,19 @@
 
 ### Gates
 
+- **Stage one is gated on every sample.**
+  `bench/selfhost_samples_exercise.sh` builds each of the 28 programs of
+  `samples/iyi` with the hosted compiler and with stage one, runs both and
+  compares exit status, stdout and stderr. `bench/selfhost_samples.floor`
+  holds one row per sample: `same`, or `refused` with stage one's first
+  diagnostic. A sample that is the same stays the same; a refusal that
+  becomes the same or changes its diagnostic needs a raise
+  (`SAMPLES_RAISE=1`); a sample that builds and then prints something else
+  always fails. 15 are the same and 13 are refused today. The planner
+  selects the self-host jobs for a change to a sample. On a host other
+  than macOS arm64 the gate requires stage one to name the missing back
+  end and is host-limited from there.
+
 - **The AArch64 codegen gate bounds every program it runs.**
   `bench/native_codegen_exercise.sh` ran its native fixtures, their hosted
   twins, the runtime-helper and thread-pointer programs and each broken

@@ -18,17 +18,38 @@
   `start_linux_x86_64.ir` now compiles with the native backend, so an
   x86_64 Linux executable is written with no LLVM and no libc.
   `bench/native_amd64_codegen_exercise.sh` holds the target to an exact
-  floor: of the 49 `native_cg` fixtures, 28 run equal to their hosted
-  twins on Linux x86_64 (26 of them through the ELF executable linker
-  too) and 21 are refused by name (inline asm written for aarch64,
-  thread-locals, atomics, i128). The gate also runs native code against
-  cc-compiled C in both directions under System V, a differential run of
-  generated programs against a Python reference, and 19 mutation proofs.
-  A module for a triple no native target compiles for is refused by name
-  rather than compiled as aarch64.
+  floor. A module for a triple no native target compiles for is refused by
+  name rather than compiled as aarch64.
   `backend/native.iyi` and the `build` and `run` commands still take
   aarch64-apple-darwin only. `src/compiler/native/AMD64.md` has the design
   and the list of what is refused.
+
+- **The x86_64 Linux target of the native backend lowers i128, atomics,
+  thread-locals, jump tables and inline asm.** An i128 is two registers
+  (`add`/`adc`, `mul` with the cross products, `shld`/`shrd`, `cmp`/`sbb`,
+  the overflow family, division through the runtime helpers aarch64
+  calls), and under System V two INTEGER eightbytes that are never split
+  between a register and the stack. `cmpxchg` is `lock cmpxchg`,
+  `atomicrmw` is `lock xadd`, `xchg` or a `lock cmpxchg` loop, a seq_cst
+  store is `xchg` and a seq_cst fence `mfence`, at 8, 16, 32 and 64 bits.
+  A thread-local is reached in the local-exec model, `%fs:0` plus a
+  `TPOFF32` offset, and an undefined thread-local symbol is typed
+  `STT_TLS` in an ELF object. A dense switch indexes a jump table by the
+  rule aarch64 reads (`jump_table.iyi`), with its entries in
+  `.data.rel.ro`. Inline asm takes `r`, `x`, named-register and tied
+  operands, and `amd64/asm.iyi` assembles every one of the 67 templates
+  the prelude and the runtime hold for x86_64 Linux, among them the fiber
+  context switch, the system calls and the stack pointer read. The encoder
+  writes the lock prefix where LLVM's assembler does.
+  The gate's floor has 60 rows: the 49 `native_cg` fixtures and 11 x86_64
+  twins of the ones whose templates are aarch64's. 46 run equal to their
+  hosted twins through cc and through the ELF executable linker with the
+  native start code, 3 through cc and libc only (two print `%g` and one
+  starts a thread), and 11 are refused by name: the aarch64 templates.
+  The gate also runs i128, atomics, thread-locals and the runtime's asm
+  forms against cc-compiled C, four threads at once on one atomic cell,
+  reads the lock prefixes from the disassembly, holds each switch to the
+  form aarch64 gives it, and proves 44 mutations.
 
 - **The self-hosted compiler builds and runs a program natively (#219).**
   The iyi frontend, semantic pipeline, typed lowering and the AArch64

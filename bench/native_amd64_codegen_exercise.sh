@@ -121,7 +121,9 @@ mkdir -p "$WORK/x"
 : >"$WORK/measured"
 fixture_total=0
 objects=""
-for ir in "$FIX"/*.ir; do
+# The fixtures: every native_cg one, retargeted, and the x86_64 twins of the ones whose inline asm is written for
+# aarch64 (native_amd64_cg/x86_*.ir, each with its own hosted twin).
+for ir in "$FIX"/*.ir "$XFIX"/x86_*.ir; do
   [ -f "$ir" ] || continue
   base=$(basename "$ir" .ir)
   fixture_total=$((fixture_total + 1))
@@ -216,6 +218,86 @@ else
   fail "a switch takes another form on x86_64 than on aarch64"
 fi
 
+# The tree's own inline asm. compiler/native/asm/inventory.iyi reads every asm(...) expression of the tracked iyi
+# sources under the x86_64 Linux flags; each one is given to the selector in a function of its own, with an i64
+# for an `r` or named-register operand and a double for an `x` one, naked when its template returns. Every site
+# must end as an object: a template the prelude or the runtime gains is assembled, or this fails.
+echo "== 2d. every inline asm expression the tree holds for x86_64 Linux is assembled"
+ASMTOOL="$WORK/native_asm$EXE"
+if ! build_tool "$ASMTOOL" native_asm; then
+  tail -n 20 "$WORK/build.$(basename "$ASMTOOL").log"
+  fail "the native_asm driver does not build"
+elif ! git ls-files 'src/*.iyi' 'src/**/*.iyi' | sort -u | sed -e "s/\$/$(printf '\t')scanned/" >"$WORK/asm.report.tsv" \
+    || ! "$ASMTOOL" inventory "$(native_path "$WORK/asm.report.tsv")" >"$WORK/asm.inventory.txt" 2>"$WORK/asm.inventory.err"; then
+  tail -n 3 "$WORK/asm.inventory.err"
+  fail "the inline asm inventory failed"
+else
+  mkdir -p "$WORK/sites"
+  "$PY" - "$(native_path "$WORK/asm.inventory.txt")" "$(native_path "$DRV")" "$(native_path "$WORK/sites")" <<'PY'
+import os
+import re
+import subprocess
+import sys
+
+inventory, driver, work = sys.argv[1:4]
+HEAD = ('; iyi-ir 1\nmodule "site"\ntarget triple = "x86_64-unknown-linux-gnu"\n'
+        'target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"\n')
+
+
+def constraints(field):
+    found = []
+    for item in field.split(" ; "):
+        if item.strip():
+            quoted = re.match(r'\s*"([^"]*)"', item)
+            found.append(quoted.group(1) if quoted else item.strip())
+    return found
+
+
+def kind(constraint):
+    return "double" if constraint.lstrip("=") == "x" else "i64"
+
+
+rows = []
+for line in open(inventory, encoding="utf-8"):
+    fields = line.rstrip("\n").split("\t")
+    if fields[0] == "ROW" and fields[1] == "x86_64-linux-gnu":
+        rows.append(fields)
+assembled, bad = 0, 0
+for n, fields in enumerate(rows):
+    site, outs, ins = fields[2], constraints(fields[6]), constraints(fields[7])
+    clobbers = [c.strip() for c in fields[8].split(",") if c.strip()]
+    text = fields[10].replace("\\n", "\n")
+    symbols = set(re.findall(r"([A-Za-z_.][A-Za-z0-9_.]*)\(%rip\)", text))
+    symbols |= set(re.findall(r"^\s*(?:call|callq|jmp)\s+([A-Za-z_.][A-Za-z0-9_.]*)\s*$", text, re.M))
+    out_types = [kind(c) for c in outs]
+    in_types = [out_types[int(c)] if c.isdigit() else kind(c) for c in ins]
+    result = "void" if not out_types else out_types[0] if len(out_types) == 1 else "{ " + ", ".join(out_types) + " }"
+    escaped = "".join(ch if 32 <= ord(ch) < 127 and ch not in '"\\' else "\\x%02X" % ord(ch) for ch in text)
+    args = ", ".join("%s %%a%d" % (t, k) for k, t in enumerate(in_types))
+    call = 'call %s (%s) asm sideeffect "%s", "%s"(%s)' % (
+        result, ", ".join(in_types), escaped, ",".join(outs + ins + ["~{%s}" % c for c in clobbers]), args)
+    module = HEAD + "".join("@%s = external hidden global i8\n" % s for s in sorted(symbols))
+    if not outs and not ins and re.search(r"^\s*retq?\s*$", text, re.M):
+        module += "define void @site() [naked] {\nentry:\n  %s\n  unreachable\n}\n" % call
+    elif result == "void":
+        module += "define void @site(%s) {\nentry:\n  %s\n  ret void\n}\n" % (args, call)
+    else:
+        module += "define %s @site(%s) {\nentry:\n  %%r = %s\n  ret %s %%r\n}\n" % (result, args, call, result)
+    ir, obj = os.path.join(work, "site%d.ir" % n), os.path.join(work, "site%d.o" % n)
+    with open(ir, "w", encoding="utf-8", newline="\n") as f:
+        f.write(module)
+    done = subprocess.run([driver, "obj", ir, obj], capture_output=True, text=True)
+    if done.returncode == 0 and os.path.exists(obj) and os.path.getsize(obj) > 0:
+        assembled += 1
+    else:
+        bad += 1
+        print("  NOT ASSEMBLED: %s: %s" % (site, (done.stdout + done.stderr).strip()[:300]))
+print("  %d inline asm expressions for x86_64 Linux: %d assembled" % (len(rows), assembled))
+sys.exit(1 if bad or assembled == 0 else 0)
+PY
+  [ "$?" -eq 0 ] || fail "an inline asm expression of the tree is not assembled for x86_64 Linux"
+fi
+
 # The start code and the freestanding runtime of the ELF executable link.
 START="$WORK/start_x86_64.o"
 RTFREE="$WORK/rt_freestanding.o"
@@ -270,9 +352,11 @@ if [ "$runs" -eq 1 ]; then
       continue
     fi
     state=differs
-    if [ ! -f "$FIX/$base.iyi" ]; then
+    twin="$FIX/$base.iyi"
+    [ -f "$twin" ] || twin="$XFIX/$base.iyi"
+    if [ ! -f "$twin" ]; then
       fail "$base.ir has no equivalent $base.iyi"
-    elif ! "$IYI" build "$(native_path "$FIX/$base.iyi")" -o "$(native_path "$WORK/x/$base.hosted")" >"$WORK/x/$base.hosted.log" 2>&1; then
+    elif ! "$IYI" build "$(native_path "$twin")" -o "$(native_path "$WORK/x/$base.hosted")" >"$WORK/x/$base.hosted.log" 2>&1; then
       tail -n 5 "$WORK/x/$base.hosted.log"
       fail "$base: the hosted twin does not build"
     elif ! run_program "$WORK/x/$base.hosted" "$WORK/x/$base.hosted"; then
@@ -487,6 +571,10 @@ check_atomics() { check_fixture "$1" atomics; }
 check_tls_two() { check_fixture "$1" tls_two; }
 check_jump_dense() { check_fixture "$1" jump_dense; }
 check_jump_widths() { check_fixture "$1" jump_widths; }
+check_asm_rt() { check_twin "$1" asm_rt "$WORK/asm_rt_twin"; }
+check_x86_asm_explicit() { check_fixture "$1" x86_asm_explicit; }
+check_x86_narrow_asm() { check_fixture "$1" x86_narrow_asm; }
+check_x86_asm_clobber() { check_fixture "$1" x86_asm_clobber; }
 
 if [ "$runs" -eq 1 ]; then
   echo "== 6. a program with no libc: native start code, native program, the ELF executable linker"
@@ -515,10 +603,12 @@ if [ "$runs" -eq 1 ]; then
       && run_program "$WORK/atomic_twin.bin" "$WORK/atomic_twin" && [ "$(cat "$WORK/atomic_twin.status")" = 0 ] \
       && cc -O2 "$XFIX/tls_abi_twin.c" "$XFIX/tls_abi_c.c" -lpthread -o "$WORK/tls_abi_twin.bin" >"$WORK/tls_abi_twin.log" 2>&1 \
       && run_program "$WORK/tls_abi_twin.bin" "$WORK/tls_abi_twin" && [ "$(cat "$WORK/tls_abi_twin.status")" = 0 ] \
+      && cc -O1 "$XFIX/asm_rt_twin.c" -o "$WORK/asm_rt_twin.bin" >"$WORK/asm_rt_twin.log" 2>&1 \
+      && run_program "$WORK/asm_rt_twin.bin" "$WORK/asm_rt_twin" && [ "$(cat "$WORK/asm_rt_twin.status")" = 0 ] \
       && cc -O1 -fwrapv "$XFIX/hazards_twin.c" -o "$WORK/hazards_twin.bin" >"$WORK/hazards_twin.log" 2>&1 \
       && run_program "$WORK/hazards_twin.bin" "$WORK/hazards_twin" && [ "$(cat "$WORK/hazards_twin.status")" = 0 ]; then
     for allocator in linear pin; do
-      for check in check_abi check_wide_abi check_atomic check_tls_abi check_hazards; do
+      for check in check_abi check_wide_abi check_atomic check_tls_abi check_asm_rt check_hazards; do
         if IYI_NATIVE_REGALLOC=$allocator "$check" "$DRV" >"$WORK/$check.$allocator.log" 2>&1; then
           echo "$check under $allocator: $(wc -l <"$WORK/${check#check_}_twin.out" | tr -d ' ') lines equal"
         else
@@ -561,6 +651,15 @@ if [ "$runs" -eq 1 ]; then
       fail "the atomics fixture's instructions under $allocator"
     fi
   done
+
+  echo "== 8c. inline asm: the statements a processor without FMA does not run are read from the object"
+  if "$disassembler" -d "$WORK/t.asm_rt.o" >"$WORK/asm_rt.txt" 2>/dev/null \
+      && grep -q 'vfmadd213sd' "$WORK/asm_rt.txt" && grep -q 'roundsd' "$WORK/asm_rt.txt" \
+      && grep -q 'xgetbv' "$WORK/asm_rt.txt" && grep -q 'cpuid' "$WORK/asm_rt.txt"; then
+    echo "asm_rt's object holds vfmadd213sd, roundsd, xgetbv and cpuid"
+  else
+    fail "asm_rt's object does not disassemble to the statements its templates hold"
+  fi
 
   echo "== 9. differential run: generated programs print what the Python reference computed"
   SEEDS="1 2 3 5 8 13 21 34 55 89 144 233 377 610 987 1597 2584 4181 6765 10946 17711 28657 46368 75025"
@@ -844,12 +943,30 @@ prove_mutation "jump table: the density rule is not read, so every switch is a c
   '    unless plan.nil? || true
       lower_jump_table(i, plan.as(SwitchTable), keys)' \
   check_switch_forms
+prove_mutation "inline asm: every input reference is written as the first input's register" "$ENCODE" \
+  '      names << "%#{amd64_reg_name(reg(inst.uses[k]))}" # asm-operand-register' \
+  '      names << "%#{amd64_reg_name(reg(inst.uses[0]))}" # asm-operand-register' \
+  check_asm_rt
+prove_mutation "inline asm: an input is not moved into the register its constraint names" "$ISEL" \
+  '      move(pre_dst[k], vop(pre_src[k]), @mf.vreg_classes[pre_src[k]] == RegClass::Fpr) # asm-input-into-register' \
+  '      move(pre_dst[k], vop(pre_src[k]), @mf.vreg_classes[pre_src[k]] == RegClass::Fpr) if false # asm-input-into-register' \
+  check_x86_asm_explicit
+prove_mutation "inline asm: a narrow output is not normalised" "$ISEL" \
+  '      regs << (out_types[k].float? ? out_regs[k] : canon(out_regs[k], out_types[k])) # canon-asm-output' \
+  '      regs << out_regs[k] # canon-asm-output' \
+  check_x86_narrow_asm
+prove_mutation "inline asm: a callee-saved register a template writes is not saved" "$ISEL" \
+  '    return unless saved
+    @mf.frame.callee_saved << reg unless @mf.frame.callee_saved.includes?(reg)' \
+  '    return
+    @mf.frame.callee_saved << reg unless @mf.frame.callee_saved.includes?(reg)' \
+  check_x86_asm_clobber
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 40 ] || fail "the mutation inventory is not 40"
+[ "$mutation_total" -eq 44 ] || fail "the mutation inventory is not 44"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 40 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 44 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 40 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 44 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

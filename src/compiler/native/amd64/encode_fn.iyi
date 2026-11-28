@@ -15,7 +15,7 @@ module compiler/native/amd64/encode_fn
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, FrameInfo}
 import compiler/native/obj/object::{Reloc, RelocKind}
 import compiler/native/emit::{EncodedFunction, EncodeError}
-import compiler/native/amd64/opcodes::{XOp, amd64_op}
+import compiler/native/amd64/opcodes::{XOp, amd64_op, amd64_reg_name}
 import compiler/native/amd64/regs::{rsp, rbp}
 import compiler/native/amd64/encode::{XForm, XMem, EncodedForm, encode_form, mem_base, mem_base_sym, mem_index, mem_abs, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps}
 import compiler/native/amd64/asm::{assemble_att}
@@ -326,14 +326,27 @@ pub class FnEncoder
     end
   end
 
-  # An inline asm body: the template's bytes, and a branch relocation for each symbol it names.
+  # An inline asm body: the template's bytes, with each operand reference written as the register the allocator
+  # chose, and a relocation for each symbol it names: the branch form for a call or a jump, the pc-relative one
+  # for a rip-relative operand.
   def emit_asm(inst : MInst) : Nil
     body = inst.asm
     unless body
       refuse("an inline asm instruction carries no template")
       return
     end
-    encoding = assemble_att(body.template)
+    names = [] of String
+    k = 0
+    while k < body.outputs
+      names << "%#{amd64_reg_name(reg(inst.defs[k]))}"
+      k = k + 1
+    end
+    k = 0
+    while k < body.inputs
+      names << "%#{amd64_reg_name(reg(inst.uses[k]))}" # asm-operand-register
+      k = k + 1
+    end
+    encoding = assemble_att(body.template, names)
     if msg = encoding.failure
       refuse(msg)
       return
@@ -345,7 +358,7 @@ pub class FnEncoder
         refuse("the asm symbol #{r.name} is not in the module's symbol table")
         return
       end
-      @relocs << Reloc.new(base + r.offset, RelocKind::X86Branch32, index, -4_i64)
+      @relocs << Reloc.new(base + r.offset, r.branch ? RelocKind::X86Branch32 : RelocKind::PcRel32, index, -4_i64)
     end
     encoding.bytes.each do |b|
       @bytes << b

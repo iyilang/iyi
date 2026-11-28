@@ -200,25 +200,6 @@ initialised part and sets %fs with `arch_prctl`. A thread started later
 needs a block of its own: with libc, `pthread_create` makes it, which is how
 the runtime starts threads today (`src/iyi/thread.iyi`).
 
-## Not supported yet
-
-Each is refused by name, with the function, and no object is written.
-
-| Construct | Refusal |
-|---|---|
-| an integer over 128 bits, outside the four uses above | `an i256 value is used in a way that is not lowered for x86_64: past 128 bits the native backend lowers an extension of a value of at most 64 bits, a constant, a plain load and store, and a truncation` |
-| i128: an integer-to-float conversion, a cast other than an extension or a truncation, a switch, an atomic access | `SIToFP on an i128 is not lowered for x86_64` |
-| an atomic operand that is not an integer or a pointer of 8, 16, 32 or 64 bits | `atomicrmw of float is not lowered for x86_64: an atomic operand is an integer or a pointer of 8, 16, 32 or 64 bits` |
-| `atomicrmw` with a floating-point operation | `atomicrmw fadd is not lowered for x86_64` |
-| a thread-local whose model is not local-exec | `thread-local tv has the InitialExec model; x86_64 Linux lowers only the local-exec model` |
-| `threadpointer` of another target's register | `threadpointer 1 is not read on this target: x86_64 Linux reads %fs` |
-| a load or store of a width that is not 8, 16, 32 or 64 bits | `a load of i24 is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits` |
-| inline asm with an `r` or `x` operand | `the asm input 'r' is not lowered for x86_64 yet: only named registers and tied operands are` |
-| an asm statement outside `amd64/asm.iyi`'s list | `inline asm statement '...' is not assembled for x86_64 yet` |
-| an intrinsic outside the overflow family, trap, expect, assume, donothing, memcpy, memmove, memset, sqrt, fabs, copysign | `intrinsic llvm.floor is not lowered for x86_64 yet` |
-| a C result over 16 bytes without an sret parameter | `a result over 16 bytes is returned through sret` |
-| exception pads | `a reachable exception pad (...) is a named error: iyi emits no exception tables` |
-
 ## Switches
 
 `jump_table.iyi` decides the form, for this selector and for aarch64's: a
@@ -238,6 +219,69 @@ The entries are the 8-byte block addresses the shared driver writes (the
 function's symbol plus the block's offset), in `.data.rel.ro`: they are
 relocated addresses, so the section is writable until the loader, or the
 start code, has slid them. A hole in the range is an entry for the default.
+
+## Inline asm and naked functions
+
+The dialect is AT&T. `amd64/asm.iyi` assembles the statements the tree's own
+templates are written in on x86_64 Linux, which `asm/inventory.iyi` lists
+(the system calls, the fiber context switch, the stack and thread pointer
+reads, the register spill, the signal return and thread trampolines, the
+processor tests and the SSE4.1 and FMA statements of `float.iyi`):
+
+| Statements | Operands |
+|---|---|
+| `syscall` `ret` `retq` `hlt` `ud2` `nop` `pause` `mfence` `cpuid` `xgetbv` | none |
+| `movq` | two 64-bit registers; an immediate or a register to a register or to memory; memory to a register |
+| `movb` | an immediate or a byte register to memory; memory to a byte register |
+| `leaq` | memory to a register |
+| `pushq` `popq` | a 64-bit register |
+| `addq` `subq` `andq` `orq` `xorq` `cmpq` | an immediate or a register, to a register |
+| `testq` | two registers |
+| `call` `callq` `jmp` | a symbol (rel32 with the branch relocation), or `*%reg` |
+| `jmp` and the conditional jumps | a numeric local label, `1f` or `1b`; `1:` defines one |
+| `movups` | memory to an xmm register, or an xmm register to memory |
+| `roundsd` | an immediate and two xmm registers |
+| `vfmadd213sd` `vfmadd213ss` | three xmm registers |
+
+Memory is `disp(%base)`, `symbol(%rip)` (a pc-relative relocation),
+`disp(%rip)`, `%fs:disp` or `%gs:disp`.
+
+| Operand constraint | What the selector does |
+|---|---|
+| `{reg}`, a general or an xmm register | an input is moved in before the template, an output out after it |
+| `r`, `x` | a virtual register of the instruction; the encoder writes the register the allocator chose into the template (`$N`) |
+| a number | the input is copied into that output's register first |
+| `~{reg}` | a physical definition with no value; a callee-saved one is saved by the frame |
+| `~{memory}` `~{cc}` `~{dirflag}` `~{fpsr}` `~{flags}` | nothing |
+
+A spilled `r` or `x` operand is reloaded through a scratch register, and
+there are two of each class. A template with more `r` or more `x` operands
+than that gives each one a fixed caller-saved register that no constraint
+and no clobber of the call names, so nothing is left to spill
+(`vfmadd213sd $3, $2, $0` has three). A naked function is its template and
+nothing else: no prologue, no epilogue, no operands.
+
+## Not supported yet
+
+Each is refused by name, with the function, and no object is written.
+
+| Construct | Refusal |
+|---|---|
+| an integer over 128 bits, outside the four uses above | `an i256 value is used in a way that is not lowered for x86_64: past 128 bits the native backend lowers an extension of a value of at most 64 bits, a constant, a plain load and store, and a truncation` |
+| i128: an integer-to-float conversion, a cast other than an extension or a truncation, a switch, an atomic access | `SIToFP on an i128 is not lowered for x86_64` |
+| an atomic operand that is not an integer or a pointer of 8, 16, 32 or 64 bits | `atomicrmw of float is not lowered for x86_64: an atomic operand is an integer or a pointer of 8, 16, 32 or 64 bits` |
+| `atomicrmw` with a floating-point operation | `atomicrmw fadd is not lowered for x86_64` |
+| a thread-local whose model is not local-exec | `thread-local tv has the InitialExec model; x86_64 Linux lowers only the local-exec model` |
+| `threadpointer` of another target's register | `threadpointer 1 is not read on this target: x86_64 Linux reads %fs` |
+| a load or store of a width that is not 8, 16, 32 or 64 bits | `a load of i24 is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits` |
+| an asm statement outside the list above (every aarch64 template is one) | `inline asm statement 'yield' is not assembled for x86_64` |
+| an asm operand the assembler does not read | `inline asm statement 'add x0, x0, #7' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads` |
+| an asm constraint or clobber that names no x86_64 register | `clobber 'x19' is not an x86_64 register the native backend maps` |
+| an asm operand over 64 bits, or in the other register file from its value | `the asm output '=x' is in the other register file from its value` |
+| the Intel asm dialect; asm that may unwind | `the Intel asm dialect is not lowered for x86_64 yet` |
+| an intrinsic outside the overflow family, trap, expect, assume, donothing, memcpy, memmove, memset, sqrt, fabs, copysign | `intrinsic llvm.floor is not lowered for x86_64 yet` |
+| a C result over 16 bytes without an sret parameter | `a result over 16 bytes is returned through sret` |
+| exception pads | `a reachable exception pad (...) is a named error: iyi emits no exception tables` |
 
 `sdiv` and `srem` of the smallest integer by -1 trap on x86_64 (`idiv` raises
 #DE) where aarch64 returns the smallest integer. Both are legal: the IR calls
@@ -296,6 +340,16 @@ x86_64:
 - `tls_abi.ir` against cc-compiled C: each side reads and writes a
   thread-local the other defines, and three threads started by the C side
   each find the initial values.
+- the eleven `x86_*` fixtures, the x86_64 twins of the `native_cg` fixtures
+  whose templates are aarch64's, each run equal to its hosted twin; and
+  `asm_rt.ir` against its C twin, whose templates the system assembler
+  reads: the fiber context switch on a second stack, the stack and thread
+  pointer reads, a rip-relative address, the stores, the register spill,
+  local labels, an indirect call, `cpuid`, `xgetbv`, `roundsd` and
+  `vfmadd213sd`.
+- every `asm(...)` expression the tree holds under the x86_64 Linux flags
+  (67 today), each given to the selector in a function of its own: all are
+  assembled.
 - `hazards.ir` against its C twin: the two-address, fixed-register, flag,
   width, immediate and rip-relative cases above.
 - a scan of every object for an operand below rsp.
@@ -306,5 +360,5 @@ x86_64:
 - each switch of the jump fixtures takes the form aarch64's takes: seven
   tables with the same entry counts and lowest cases, and two compare
   chains.
-- 40 mutations of the selector, the encoder, the frame, the System V walk
+- 44 mutations of the selector, the encoder, the frame, the System V walk
   and the target choice, each caught.

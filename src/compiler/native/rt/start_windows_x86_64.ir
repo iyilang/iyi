@@ -9,7 +9,9 @@ target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:
 ; imports, and built the thread-local block from the TLS directory. What is left is the C `main` contract:
 ;   - the stack is aligned to 16 bytes, with the 32 bytes a Win64 callee may write above its return address;
 ;   - argc and argv are built from the command line kernel32 keeps (GetCommandLineW), converted to UTF-8 and split
-;     by the rules of the Microsoft C runtime, in one block from VirtualAlloc that is never freed;
+;     as the prelude's Program.args splits it, in one block from VirtualAlloc that is never freed: the arguments
+;     by the rules of the Microsoft C runtime, and the program's name by the rule stated at `name` below, which
+;     differs from that runtime's where a quote follows the name's closing quote without a blank between;
 ;   - main's result is the exit status (ExitProcess).
 ; There is no `environ`: on Windows the environment is the block kernel32 hands to whoever asks
 ; (GetEnvironmentStringsW), and that is where the runtime reads it.
@@ -103,33 +105,42 @@ convert:
   store i64 1, ptr %argc, align 8
   store i32 0, ptr %inq, align 4
   br label %name
-; The program's name: a quote switches quoting and is dropped, and a blank outside quotes ends the name.
+; The program's name, by its own rule, which is the one the prelude's splitter has (Program.args): a leading quote
+; runs to the next quote, and both are dropped; any other name ends at the first blank. No backslash is special,
+; nothing is skipped before the name, and what follows a closing quote is the first argument, not more name.
 name:
   %c0 = call i8 (ptr) @iyi_cmd_peek(ptr %st)
-  %z0 = icmp eq i8 %c0, 0
-  br i1 %z0, label %name_end, label %name_char
-name_char:
   %q0 = icmp eq i8 %c0, 34
-  br i1 %q0, label %name_quote, label %name_plain
-name_quote:
-  %i0 = load i32, ptr %inq, align 4
-  %i1 = xor i32 %i0, 1
-  store i32 %i1, ptr %inq, align 4
-  br label %name_next
-name_plain:
-  %i2 = load i32, ptr %inq, align 4
-  %out0 = icmp eq i32 %i2, 0
-  %sp0 = icmp eq i8 %c0, 32
-  %tb0 = icmp eq i8 %c0, 9
-  %ws0 = or i1 %sp0, %tb0
-  %stop0 = and i1 %ws0, %out0
-  br i1 %stop0, label %name_end, label %name_copy
-name_copy:
-  call void (ptr, i8) @iyi_cmd_put(ptr %st, i8 %c0)
-  br label %name_next
-name_next:
+  br i1 %q0, label %name_open, label %name_bare
+name_open:
   call void (ptr) @iyi_cmd_skip(ptr %st)
-  br label %name
+  br label %name_quoted
+name_quoted:
+  %c3 = call i8 (ptr) @iyi_cmd_peek(ptr %st)
+  %z3 = icmp eq i8 %c3, 0
+  br i1 %z3, label %name_close, label %name_quoted_char
+name_quoted_char:
+  call void (ptr) @iyi_cmd_skip(ptr %st)
+  %q3 = icmp eq i8 %c3, 34
+  br i1 %q3, label %name_close, label %name_quoted_copy
+name_quoted_copy:
+  call void (ptr, i8) @iyi_cmd_put(ptr %st, i8 %c3)
+  br label %name_quoted
+name_close:
+  call void (ptr, i8) @iyi_cmd_put(ptr %st, i8 0)
+  br label %args
+name_bare:
+  %c4 = call i8 (ptr) @iyi_cmd_peek(ptr %st)
+  %z4 = icmp eq i8 %c4, 0
+  %sp4 = icmp eq i8 %c4, 32
+  %tb4 = icmp eq i8 %c4, 9
+  %ws4 = or i1 %sp4, %tb4
+  %stop4 = or i1 %z4, %ws4
+  br i1 %stop4, label %name_end, label %name_bare_copy
+name_bare_copy:
+  call void (ptr, i8) @iyi_cmd_put(ptr %st, i8 %c4)
+  call void (ptr) @iyi_cmd_skip(ptr %st)
+  br label %name_bare
 name_end:
   call void (ptr) @iyi_cmd_end(ptr %st)
   br label %args

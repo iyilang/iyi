@@ -157,11 +157,12 @@ check("an ordinary prelude change does not select component-only jobs",
       not {"selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
       f"{reason}: {sorted(jobs)}")
 
-# The stage-one samples gate runs wherever the self-host jobs run; a sample change alone does not select them.
+# A sample change selects the self-host jobs, where the stage-one samples gate runs, through its own rule: it is not in
+# is_selfhost, which is also the formatter gate's file set.
 for changed in ["samples/iyi/hello.iyi", "samples/iyi/calc/parser.iyi"]:
     reason, jobs = planned(changed)
-    check(f"a change to {changed} does not select component-only jobs",
-          not {"selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
+    check(f"a change to {changed} selects the self-host jobs",
+          {"selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} <= jobs,
           f"{reason}: {sorted(jobs)}")
 
 stale_jobs = {
@@ -193,6 +194,8 @@ print("== a workflow and a bench directory of this exercise's own")
 spec = importlib.util.spec_from_file_location("ci_plan_under_test", PLANNER)
 planner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(planner)
+for changed in ["samples/iyi/hello.iyi", "samples/iyi/calc/parser.iyi"]:
+    check(f"{changed} is not in the formatter gate's file set", not planner.is_selfhost(changed), changed)
 
 # Execute the workflow's result command: selected jobs must have actually run.
 actual_jobs = planner.parse_jobs((ROOT / ".github" / "workflows" / "iyi.yml").read_text(encoding="utf-8"))

@@ -845,9 +845,10 @@
   becomes the same or changes its diagnostic needs a raise
   (`SAMPLES_RAISE=1`); a sample that builds and then prints something else
   always fails. 15 are the same and 13 are refused today. The gate runs
-  wherever the self-host jobs run (a compiler or gate change, a push to
-  master, the nightly run); a change to a sample alone does not select
-  them, like a prelude or std change. On a host other than macOS arm64 the
+  wherever the self-host jobs run, and a change to a sample selects them
+  through a rule of its own (`is_stage_one_sample`), not through
+  `is_selfhost`, which is also the formatter gate's file set. On a host
+  other than macOS arm64 the
   gate requires stage one to name the missing back end and is host-limited
   from there. Two broken copies of stage one are held to failing: one that
   refuses every build, and one that lowers the literal 42 as 43, so that

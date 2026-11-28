@@ -170,12 +170,20 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     obj.symbols[index].section = 0
   end
   layout = mod.layout
+  # .rodata, .data and .bss each state the largest alignment among their globals, and at least 8: a linker places
+  # a section by the alignment it states, and a global's offset inside it is a multiple of the global's own. On
+  # aarch64 the three still state 8 whatever they hold, as they always have, so that its objects stay as they are.
+  states_alignment = desc.isa == isa_amd64
+  rodata_align = 8_i64
+  data_align = 8_i64
+  bss_align = 8_i64
   mod.globals.each do |g|
     next if g.tls != TlsModel::None
     index = syms[g.name]
     next if g.initializer.nil? && g.linkage == Linkage::External
     align = g.alignment > 0 ? g.alignment.to_i64 : layout.abi_align(g.value_type).to_i64
     if g.initializer.nil?
+      bss_align = align if states_alignment && align > bss_align # bss-section-alignment
       bss_size = ((bss_size + align - 1_i64) // align) * align
       obj.symbols[index].section = 3
       obj.symbols[index].value = bss_size
@@ -191,6 +199,11 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     # .data, which is correct and unprotected.
     read_only = g.constant && w.relocs.size == 0
     target_writer = read_only ? rodata : data
+    if states_alignment && read_only
+      rodata_align = align if align > rodata_align # rodata-section-alignment
+    elsif states_alignment
+      data_align = align if align > data_align # data-section-alignment
+    end
     target_writer.pad_to(align)
     base = target_writer.append(w.bytes, w.relocs)
     obj.symbols[index].section = read_only ? 1 : 2
@@ -198,9 +211,9 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     obj.symbols[index].size = layout.store_size(g.value_type)
   end
   obj.sections << Section.new(".text", SectionKind::Text, desc.code_align.to_i32, to_bytes(text.bytes), text.bytes.size.to_i64, text.relocs)
-  obj.sections << Section.new(".rodata", SectionKind::ReadOnly, 8, to_bytes(rodata.bytes), rodata.bytes.size.to_i64, rodata.relocs)
-  obj.sections << Section.new(".data", SectionKind::Data, 8, to_bytes(data.bytes), data.bytes.size.to_i64, data.relocs)
-  obj.sections << Section.new(".bss", SectionKind::ZeroFill, 8, to_bytes([] of UInt8), bss_size, [] of Reloc)
+  obj.sections << Section.new(".rodata", SectionKind::ReadOnly, rodata_align.to_i32, to_bytes(rodata.bytes), rodata.bytes.size.to_i64, rodata.relocs)
+  obj.sections << Section.new(".data", SectionKind::Data, data_align.to_i32, to_bytes(data.bytes), data.bytes.size.to_i64, data.relocs)
+  obj.sections << Section.new(".bss", SectionKind::ZeroFill, bss_align.to_i32, to_bytes([] of UInt8), bss_size, [] of Reloc)
   if jump_tables.bytes.size > 0
     if desc.isa == isa_amd64
       # ELF: the entries are relocated addresses, so the section is writable until the loader has slid them.

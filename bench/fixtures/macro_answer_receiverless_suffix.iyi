@@ -1,0 +1,5 @@
+macro asks
+  {{ile_exists?("x")}}
+end
+
+asks

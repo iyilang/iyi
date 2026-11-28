@@ -532,8 +532,14 @@ end
 # The hosted `get_global` for a thread-local (codegen.cr:1647-1656) on the path without the iyi prelude's thread pointer:
 # the address of the global on this thread, which the accessor hands back. The caller keeps the pointer in an alloca
 # (hosted `get_thread_local`), the accessor stores the global's address through it, and the caller loads the address.
+# On Linux the hosted compiler reads the thread pointer inline at each access and adds the variable's local-exec
+# offset (`iyi_thread_local_address`, codegen.cr:1700-1740). x86_64 Linux takes the accessor here as darwin does: the
+# accessor's body names the thread-local global, which the native back end turns into the thread pointer plus the
+# offset where the instruction stands, and the address the caller loads is an ordinary pointer. An inline
+# `threadlocaladdr` in the caller would be refused by the verifier wherever the store's own calls follow it
+# (`tls-fresh`). aarch64 Linux has no native program target and stays refused.
 pub def thread_local_address(low : Lowerer, cvar : MetaTypeVar, name : String, global : Global) : Value
-  if low.module.target.linux?
+  if low.module.target.linux? && low.module.target.architecture != "x86_64"
     refuse_port("lower: thread-local class variable #{cvar.name} on Linux reads the thread pointer (hosted get_global, codegen.cr:1648), not ported yet")
   end
   accessor = thread_local_accessor(low, name, global)

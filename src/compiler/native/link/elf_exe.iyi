@@ -91,7 +91,7 @@ class ExeConst
 end
 
 # The linker-defined symbols that are addresses, in the order their values are computed after layout.
-def exe_link_names : Array(String)
+pub def exe_link_names : Array(String)
   [
     "__ehdr_start", "__data_start", "__bss_start", "_end",
     "__iyi_rela_start", "__iyi_rela_end", "__iyi_tdata_start", "__iyi_tdata_end",

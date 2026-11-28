@@ -44,12 +44,27 @@ if ! "$IYI" build -o "$STAGE1_NATIVE" "$REPO_NATIVE/src/compiler/stage1.iyi" > "
   exit 1
 fi
 
-# The stage-one command currently refuses native builds on every other host.
+# Stage one builds natively on macOS arm64 and on Linux x86_64. This gate's floor holds darwin's verdicts only: on
+# Linux x86_64 stage one must build and run hello, and the per-sample floor for that host is not written yet.
+if [ "$HOST_ID" = linux-x86_64 ]; then
+  if "$STAGE1" build -o "$WORK_NATIVE/linux-hello$EXE" "$REPO_NATIVE/samples/iyi/hello.iyi" > "$WORK/linux-hello.log" 2>&1 \
+      && "$IYI" build -o "$WORK_NATIVE/linux-hello.hosted$EXE" "$REPO_NATIVE/samples/iyi/hello.iyi" > "$WORK/linux-hello.hosted.log" 2>&1 \
+      && "$WORK/linux-hello$EXE" > "$WORK/linux-hello.out" 2>&1 && "$WORK/linux-hello.hosted$EXE" > "$WORK/linux-hello.hosted.out" 2>&1 \
+      && cmp -s "$WORK/linux-hello.out" "$WORK/linux-hello.hosted.out"; then
+    host_limited 'sample floors and the mutation proof are measured on macOS arm64; Linux x86_64 has no per-sample floor yet'
+    echo '  stage one built hello on Linux x86_64 and it prints what the hosted build prints'
+    exit 0
+  fi
+  cat "$WORK/linux-hello.log"
+  echo 'FAIL: stage one does not build and run hello on Linux x86_64'
+  exit 1
+fi
+# The stage-one command refuses native builds on every other host.
 # Verify that real refusal rather than presenting an unrun corpus as a pass.
 if [ "$HOST_ID" != darwin-arm64 ]; then
   rc=0
   "$STAGE1" build -o "$WORK_NATIVE/unsupported$EXE" "$REPO_NATIVE/samples/iyi/hello.iyi" > "$WORK/unsupported.log" 2>&1 || rc=$?
-  if [ "$rc" -ne 1 ] || ! grep -Fq 'the native backend builds and runs aarch64-apple-darwin programs, and this host is not one' "$WORK/unsupported.log"; then
+  if [ "$rc" -ne 1 ] || ! grep -Fq 'the native backend builds and runs aarch64-apple-darwin and x86_64-unknown-linux-gnu programs, and this host is not one' "$WORK/unsupported.log"; then
     echo 'FAIL: stage one did not report its expected unsupported-host refusal'
     cat "$WORK/unsupported.log"
     exit 1

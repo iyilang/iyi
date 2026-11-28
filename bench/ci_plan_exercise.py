@@ -157,6 +157,13 @@ check("an ordinary prelude change does not select component-only jobs",
       not {"selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
       f"{reason}: {sorted(jobs)}")
 
+# The stage-one samples gate runs wherever the self-host jobs run; a sample change alone does not select them.
+for changed in ["samples/iyi/hello.iyi", "samples/iyi/calc/parser.iyi"]:
+    reason, jobs = planned(changed)
+    check(f"a change to {changed} does not select component-only jobs",
+          not {"selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
+          f"{reason}: {sorted(jobs)}")
+
 stale_jobs = {
     "iyi", "compiler-specs", "stale-rg3", "stale-callpath", "stale-equivalence", "stale-fresh",
     "stale-darwin", "stale-darwin-gates", "stale-darwin-fresh",

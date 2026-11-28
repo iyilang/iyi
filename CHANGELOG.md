@@ -526,9 +526,10 @@
   at once while nothing changed since its last run, and keeps the levels of a
   call lookup per looked-up type, walk and name until the next change.
   `enter_file_scope` normalizes a file name only when the name in the
-  location misses. On Linux (unoptimized typed dump, two runs each) the
-  front end over 113k generated lines goes from 5.7 to 2.1 s; the typed
-  dump is unchanged on 1,623 inputs. No source file reaches a shape
+  location misses. On tmac (medians of 5 interleaved runs) the front end
+  over 113k generated lines goes from 1,658 to 578 ms, its bodies phase
+  from 1,417 to 338 ms, and 1.65× the hosted front end, from 4.74×; the
+  typed dump is unchanged on 1,623 inputs. No source file reaches a shape
   change after the first main visitor, so
   `bench/selfhost_front_cache_probe.iyi` makes them through the API, and
   `bench/selfhost_semantic_new_exercise.sh` proves that dropping an

@@ -7,6 +7,7 @@
 #
 #   bash bench/native_amd64_codegen_exercise.sh
 #   NATIVE_AMD64_CODEGEN_RAISE=1 bash bench/native_amd64_codegen_exercise.sh   write the floor up to what was measured
+#   NATIVE_AMD64_CODEGEN_COMPILE_ONLY=1 bash bench/native_amd64_codegen_exercise.sh   on Linux x86_64, what any other host runs
 #
 # bench/native_amd64_codegen.floor is exact: one row per fixture, `<fixture> <state> [<refusal>]`. The states, low
 # to high, are `refused` (with the refusal's text), `run-equal-libc` (equal to the hosted twin linked by cc) and
@@ -62,9 +63,10 @@ TRIPLE='target triple = "x86_64-unknown-linux-gnu"'
 LAYOUT='target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"'
 printf 'revision: %s\n' "$(git rev-parse HEAD)"
 
-# Linux x86_64 runs what it builds. Any other host compiles, and checks objects and refusals.
+# Linux x86_64 runs what it builds. Any other host compiles, and checks objects and refusals;
+# NATIVE_AMD64_CODEGEN_COMPILE_ONLY=1 takes that path on Linux x86_64 too, to check it where it can be compared.
 runs=0
-if [ "$HOST_ID" = linux-x86_64 ]; then
+if [ "$HOST_ID" = linux-x86_64 ] && [ "${NATIVE_AMD64_CODEGEN_COMPILE_ONLY:-0}" != 1 ]; then
   if command -v cc >/dev/null 2>&1; then
     runs=1
     printf 'C compiler: %s\n' "$(cc --version | head -n 1)"

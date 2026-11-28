@@ -300,6 +300,14 @@ Each is refused by name, with the function, and no object is written.
 | a C result over 16 bytes without an sret parameter | `a result over 16 bytes is returned through sret` |
 | exception pads | `a reachable exception pad (...) is a named error: iyi emits no exception tables` |
 
+`frem` and `ctpop` are refused because aarch64 refuses them
+(`FRem is not lowered in this slice`; `ctpop` is not in its
+`lower_intrinsic`): a program must not compile for one target and be refused
+for the other for a selector's reasons, so this selector lowers what
+aarch64's lowers and nothing more. When aarch64 gains one, this target gains
+it in the same change. LLVM's baseline x86_64 target, for reference, calls
+`fmod` in libm for `frem` and writes `ctpop` inline, without `popcnt`.
+
 `sdiv` and `srem` of the smallest integer by -1 trap on x86_64 (`idiv` raises
 #DE) where aarch64 returns the smallest integer. Both are legal: the IR calls
 that overflow poison, as it does a division by zero. Only a 64-bit operation

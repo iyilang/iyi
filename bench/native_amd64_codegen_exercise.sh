@@ -572,6 +572,7 @@ check_tls_two() { check_fixture "$1" tls_two; }
 check_jump_dense() { check_fixture "$1" jump_dense; }
 check_jump_widths() { check_fixture "$1" jump_widths; }
 check_asm_rt() { check_twin "$1" asm_rt "$WORK/asm_rt_twin"; }
+check_fpint() { check_twin "$1" fpint "$WORK/fpint_twin" -lm; }
 check_x86_asm_explicit() { check_fixture "$1" x86_asm_explicit; }
 check_x86_narrow_asm() { check_fixture "$1" x86_narrow_asm; }
 check_x86_asm_clobber() { check_fixture "$1" x86_asm_clobber; }
@@ -605,10 +606,12 @@ if [ "$runs" -eq 1 ]; then
       && run_program "$WORK/tls_abi_twin.bin" "$WORK/tls_abi_twin" && [ "$(cat "$WORK/tls_abi_twin.status")" = 0 ] \
       && cc -O1 "$XFIX/asm_rt_twin.c" -o "$WORK/asm_rt_twin.bin" >"$WORK/asm_rt_twin.log" 2>&1 \
       && run_program "$WORK/asm_rt_twin.bin" "$WORK/asm_rt_twin" && [ "$(cat "$WORK/asm_rt_twin.status")" = 0 ] \
+      && cc -O2 "$XFIX/fpint_twin.c" -lm -o "$WORK/fpint_twin.bin" >"$WORK/fpint_twin.log" 2>&1 \
+      && run_program "$WORK/fpint_twin.bin" "$WORK/fpint_twin" && [ "$(cat "$WORK/fpint_twin.status")" = 0 ] \
       && cc -O1 -fwrapv "$XFIX/hazards_twin.c" -o "$WORK/hazards_twin.bin" >"$WORK/hazards_twin.log" 2>&1 \
       && run_program "$WORK/hazards_twin.bin" "$WORK/hazards_twin" && [ "$(cat "$WORK/hazards_twin.status")" = 0 ]; then
     for allocator in linear pin; do
-      for check in check_abi check_wide_abi check_atomic check_tls_abi check_asm_rt check_hazards; do
+      for check in check_abi check_wide_abi check_atomic check_tls_abi check_asm_rt check_fpint check_hazards; do
         if IYI_NATIVE_REGALLOC=$allocator "$check" "$DRV" >"$WORK/$check.$allocator.log" 2>&1; then
           echo "$check under $allocator: $(wc -l <"$WORK/${check#check_}_twin.out" | tr -d ' ') lines equal"
         else
@@ -961,12 +964,56 @@ prove_mutation "inline asm: a callee-saved register a template writes is not sav
   '    return
     @mf.frame.callee_saved << reg unless @mf.frame.callee_saved.includes?(reg)' \
   check_x86_asm_clobber
+prove_mutation "rounding: the result does not take the argument's sign, so -0.5 truncates to +0" "$ISEL" \
+  '    signed_bits = tied(XOp::Or, move_bits_to_gp(r, bits), tied(XOp::And, xbits, const_gpr(sign))) # round-keeps-sign' \
+  '    signed_bits = move_bits_to_gp(r, bits) # round-keeps-sign' \
+  check_fpint
+prove_mutation "rounding: ceil steps away from zero for a negative argument, as floor does" "$ISEL" \
+  '          away = mode == 2 ? tied_imm(XOp::XorImm, negative, 1_i64) : negative # floor-ceil-direction' \
+  '          away = negative # floor-ceil-direction' \
+  check_fpint
+prove_mutation "rounding: round does not step at exactly a half" "$ISEL" \
+  '          step = set_flag(cc_ae) # round-half-away' \
+  '          step = set_flag(cc_a) # round-half-away' \
+  check_fpint
+prove_mutation "rounding: a value of 2^52 or more goes through the integer conversion too" "$ISEL" \
+  '    bind_result(i, [move_bits_to_fp(cmov_cc(signed_bits, xbits, cc_l), bits)]) # round-only-below-whole' \
+  '    bind_result(i, [move_bits_to_fp(signed_bits, bits)]) # round-only-below-whole' \
+  check_fpint
+prove_mutation "rounding: roundeven adds 2^52 and does not take it back" "$ISEL" \
+  '      r = ftied(XOp::FSub, ftied(XOp::FAdd, a, c, bits), c, bits)' \
+  '      r = ftied(XOp::FAdd, a, c, bits)' \
+  check_fpint
+prove_mutation "maxnum: the smaller operand is taken" "$ISEL" \
+  '      ucomi(a, b, bits) # max-takes-the-larger' \
+  '      ucomi(b, a, bits) # max-takes-the-larger' \
+  check_fpint
+prove_mutation "minnum and maxnum: a NaN second operand is the result" "$ISEL" \
+  '    bind_result(i, [move_bits_to_fp(cmov_cc(abits, picked, cc_p), bits)]) # minmax-nan-second' \
+  '    bind_result(i, [move_bits_to_fp(picked, bits)]) # minmax-nan-second' \
+  check_fpint
+prove_mutation "saturating conversion: a value above the signed range is the smallest integer" "$ISEL" \
+  '    v = cmov_cc(largest, raw, cc_ae) # sat-signed-upper-bound' \
+  '    v = raw # sat-signed-upper-bound' \
+  check_fpint
+prove_mutation "saturating conversion: a NaN is not zero" "$ISEL" \
+  '    v = cmov_cc(zero, v, cc_p) # sat-nan-is-zero' \
+  '    v = copy_reg(v) # sat-nan-is-zero' \
+  check_fpint
+prove_mutation "saturating conversion: a negative value is not zero in an unsigned 64-bit result" "$ISEL" \
+  '      bind_result(i, [cmov_cc(v, zero, cc_a)]) # sat-unsigned-negative-is-zero' \
+  '      bind_result(i, [v]) # sat-unsigned-negative-is-zero' \
+  check_fpint
+prove_mutation "saturating conversion: a narrow result is not held to its upper bound" "$ISEL" \
+  '      v = cmov_cc(top, v, cc_g) # sat-narrow-upper-bound' \
+  '      v = copy_reg(v) # sat-narrow-upper-bound' \
+  check_fpint
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 44 ] || fail "the mutation inventory is not 44"
+[ "$mutation_total" -eq 55 ] || fail "the mutation inventory is not 55"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 44 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 55 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 44 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 55 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

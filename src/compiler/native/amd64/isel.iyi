@@ -2715,11 +2715,153 @@ class X64Isel
       kept = tied(XOp::And, move_bits_to_gp(first_leaf(i.args[0]), bits), const_gpr(magnitude))
       taken = tied(XOp::And, move_bits_to_gp(first_leaf(i.args[1]), bits), const_gpr(sign))
       bind_result(i, [move_bits_to_fp(tied(XOp::Or, kept, taken), bits)])
+    elsif id == IntrinsicId::Trunc
+      lower_round(i, 0)
+    elsif id == IntrinsicId::Floor
+      lower_round(i, 1)
+    elsif id == IntrinsicId::Ceil
+      lower_round(i, 2)
+    elsif id == IntrinsicId::Round
+      lower_round(i, 3)
+    elsif id == IntrinsicId::Roundeven || id == IntrinsicId::Rint
+      lower_round(i, 4)
+    elsif id == IntrinsicId::Minnum || id == IntrinsicId::Maxnum
+      lower_min_max(i, id == IntrinsicId::Maxnum)
+    elsif id == IntrinsicId::FPToSISat || id == IntrinsicId::FPToUISat
+      lower_fp_to_int_sat(i, id == IntrinsicId::FPToSISat)
     elsif !overflow_form(id).family
       fail("intrinsic #{intrinsic_stem(id)} is not lowered for x86_64 yet")
     else
       lower_overflow(i, id)
     end
+  end
+
+  # ---- rounding, minnum and maxnum, and the saturating conversions, in SSE2 alone -------------------
+  #
+  # aarch64 has an instruction for each. The x86_64 baseline has none: roundsd is SSE4.1, and the hosted compiler's
+  # baseline target calls libm, which a native program does not link. So each is a short sequence.
+
+  # trunc (0), floor (1), ceil (2), round (3) and roundeven or rint (4), which is the same under the default
+  # rounding mode. From 2^52 up (2^23 for a float) every value is an integer, and a NaN's bits compare above that
+  # too, so such a value is the result. Below it the work is on |x|: t is |x| truncated through the integer
+  # conversion, floor and ceil add one when |x| is not whole and the result lies away from zero, round adds one
+  # when the fraction is at least a half, and roundeven is (|x| + 2^52) - 2^52, which the addition rounds to even.
+  # The result takes x's sign, so a zero result keeps it.
+  def lower_round(i : Inst, mode : Int32) : Nil
+    bits = i.type.bits
+    unless i.type.float? && (bits == 32 || bits == 64)
+      fail("intrinsic #{intrinsic_stem(i.aux.as(IntrinsicAux).id)} of #{i.type} is not lowered for x86_64")
+      return
+    end
+    wide = bits == 64
+    sign = wide ? (1_i64 << 63) : 2147483648_i64
+    magnitude = wide ? 9223372036854775807_i64 : 2147483647_i64
+    one = wide ? 4607182418800017408_i64 : 1065353216_i64
+    half = wide ? 4602678819172646912_i64 : 1056964608_i64
+    whole = wide ? 4841369599423283200_i64 : 1258291200_i64
+    xbits = move_bits_to_gp(first_leaf(i.args[0]), bits)
+    abits = tied(XOp::And, xbits, const_gpr(magnitude))
+    a = move_bits_to_fp(abits, bits)
+    r = a
+    if mode == 4
+      c = move_bits_to_fp(const_gpr(whole), bits)
+      r = ftied(XOp::FSub, ftied(XOp::FAdd, a, c, bits), c, bits)
+    else
+      t = convert(XOp::CvtI2F, convert(XOp::CvtF2I, a, bits, false), bits, true)
+      r = t
+      if mode != 0
+        step = 0
+        if mode == 3
+          ucomi(ftied(XOp::FSub, a, t, bits), move_bits_to_fp(const_gpr(half), bits), bits)
+          step = set_flag(cc_ae) # round-half-away
+        else
+          negative = tied_imm(XOp::ShrImm, xbits, (bits - 1).to_i64)
+          ucomi(a, t, bits)
+          fraction = set_flag(cc_a)
+          away = mode == 2 ? tied_imm(XOp::XorImm, negative, 1_i64) : negative # floor-ceil-direction
+          step = tied(XOp::And, fraction, away)
+        end
+        zero = const_gpr(0_i64)
+        unit = const_gpr(one)
+        compare_zero(step)
+        r = ftied(XOp::FAdd, t, move_bits_to_fp(cmov_cc(unit, zero, cc_ne), bits), bits)
+      end
+    end
+    signed_bits = tied(XOp::Or, move_bits_to_gp(r, bits), tied(XOp::And, xbits, const_gpr(sign))) # round-keeps-sign
+    compare(abits, const_gpr(whole))
+    bind_result(i, [move_bits_to_fp(cmov_cc(signed_bits, xbits, cc_l), bits)]) # round-only-below-whole
+  end
+
+  # minnum and maxnum: the smaller or the larger, and the other operand when one is a NaN. ucomis answers "above"
+  # only for an ordered pair, so a NaN first operand leaves b, and a second compare of b with itself puts a back
+  # when b is the NaN.
+  def lower_min_max(i : Inst, max : Bool) : Nil
+    bits = i.type.bits
+    unless i.type.float? && (bits == 32 || bits == 64)
+      fail("intrinsic #{intrinsic_stem(i.aux.as(IntrinsicAux).id)} of #{i.type} is not lowered for x86_64")
+      return
+    end
+    a = first_leaf(i.args[0])
+    b = first_leaf(i.args[1])
+    abits = move_bits_to_gp(a, bits)
+    bbits = move_bits_to_gp(b, bits)
+    if max
+      ucomi(a, b, bits) # max-takes-the-larger
+    else
+      ucomi(b, a, bits)
+    end
+    picked = cmov_cc(abits, bbits, cc_a)
+    ucomi(b, b, bits)
+    bind_result(i, [move_bits_to_fp(cmov_cc(abits, picked, cc_p), bits)]) # minmax-nan-second
+  end
+
+  # fptosi.sat and fptoui.sat: a NaN is 0 and a value outside the type is its nearest bound. cvttsd2si gives the
+  # smallest i64 for a NaN and for anything out of range, which is right below the range and is corrected above it
+  # and for a NaN; a narrower type clamps the i64. An unsigned 64-bit result of 2^63 or more converts the value
+  # less 2^63, as fptoui does. To i128 the runtime helper saturates, as on aarch64.
+  def lower_fp_to_int_sat(i : Inst, signed : Bool) : Nil
+    src_bits = i.args[0].type.bits
+    t = i.type
+    x = first_leaf(i.args[0])
+    if i128?(t)
+      bind_result(i, fp_to_wide(x, src_bits, signed))
+      return
+    end
+    unless t.int? && t.bits <= 64 && (src_bits == 32 || src_bits == 64)
+      fail("intrinsic #{intrinsic_stem(i.aux.as(IntrinsicAux).id)} to #{t} is not lowered for x86_64")
+      return
+    end
+    two63 = move_bits_to_fp(const_gpr(src_bits == 64 ? 4890909195324358656_i64 : 1593835520_i64), src_bits)
+    raw = convert(XOp::CvtF2I, x, src_bits, false)
+    zero = const_gpr(0_i64)
+    if !signed && t.bits == 64
+      reduced = convert(XOp::CvtF2I, ftied(XOp::FSub, x, two63, src_bits), src_bits, false)
+      high = tied(XOp::Or, reduced, const_gpr(1_i64 << 63))
+      ucomi(x, two63, src_bits)
+      v = cmov_cc(high, raw, cc_ae)
+      two64 = move_bits_to_fp(const_gpr(src_bits == 64 ? 4895412794951729152_i64 : 1602224128_i64), src_bits)
+      ones = const_gpr(-1_i64)
+      ucomi(x, two64, src_bits)
+      v = cmov_cc(ones, v, cc_ae)
+      nothing = move_bits_to_fp(const_gpr(0_i64), src_bits)
+      ucomi(x, nothing, src_bits)
+      bind_result(i, [cmov_cc(v, zero, cc_a)]) # sat-unsigned-negative-is-zero
+      return
+    end
+    largest = const_gpr(9223372036854775807_i64)
+    ucomi(x, two63, src_bits)
+    v = cmov_cc(largest, raw, cc_ae) # sat-signed-upper-bound
+    ucomi(x, x, src_bits)
+    v = cmov_cc(zero, v, cc_p) # sat-nan-is-zero
+    if t.bits < 64
+      low = const_gpr(signed ? 0_i64 - (1_i64 << (t.bits - 1)) : 0_i64)
+      top = const_gpr(signed ? (1_i64 << (t.bits - 1)) - 1_i64 : (1_i64 << t.bits) - 1_i64)
+      compare(v, low)
+      v = cmov_cc(low, v, cc_l)
+      compare(v, top)
+      v = cmov_cc(top, v, cc_g) # sat-narrow-upper-bound
+    end
+    bind_result(i, [canon(v, t)])
   end
 
   # The overflow family: the value and a flag. A width under 64 bits computes in 64 bits and compares the result

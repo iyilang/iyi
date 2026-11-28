@@ -263,6 +263,20 @@ and no clobber of the call names, so nothing is left to spill
 (`vfmadd213sd $3, $2, $0` has three). A naked function is its template and
 nothing else: no prologue, no epilogue, no operands.
 
+## Rounding, minnum and maxnum, and the saturating conversions
+
+aarch64 has an instruction for each of these intrinsics. The x86_64 baseline
+has none (`roundsd` is SSE4.1, and the hosted compiler's baseline target
+calls libm, which a native program does not link), so each is a sequence of
+SSE2 and integer instructions.
+
+| Intrinsic | Sequence |
+|---|---|
+| `trunc` `floor` `ceil` `round` | a value of 2^52 or more (2^23 for a float), an infinity or a NaN is the result. Below that, \|x\| goes through `cvttsd2si` and `cvtsi2sd`; `floor` and `ceil` add one when \|x\| is not whole and the result lies away from zero, `round` when the fraction is at least a half; the result takes x's sign, so a zero keeps it |
+| `roundeven` `rint` | below 2^52, (\|x\| + 2^52) - 2^52, which the addition rounds to even, with x's sign. `rint` is the same under the default rounding mode, the only one a program runs in |
+| `minnum` `maxnum` | `ucomis` and a `cmov` on the bit patterns take the smaller or the larger; a second compare of the second operand with itself puts the first back when the second is a NaN |
+| `fptosi.sat` `fptoui.sat` | `cvttsd2si`, then the upper bound when the value is at or above it and zero for a NaN; a narrower result clamps the 64-bit one; an unsigned 64-bit result of 2^63 or more converts the value less 2^63. To i128, the runtime helper aarch64 calls |
+
 ## Not supported yet
 
 Each is refused by name, with the function, and no object is written.
@@ -281,7 +295,8 @@ Each is refused by name, with the function, and no object is written.
 | an asm constraint or clobber that names no x86_64 register | `clobber 'x19' is not an x86_64 register the native backend maps` |
 | an asm operand over 64 bits, or in the other register file from its value | `the asm output '=x' is in the other register file from its value` |
 | the Intel asm dialect; asm that may unwind | `the Intel asm dialect is not lowered for x86_64 yet` |
-| an intrinsic outside the overflow family, trap, expect, assume, donothing, memcpy, memmove, memset, sqrt, fabs, copysign | `intrinsic llvm.floor is not lowered for x86_64 yet` |
+| an intrinsic outside the overflow family, trap, expect, assume, donothing, memcpy, memmove, memset, sqrt, fabs, copysign and the ten above (aarch64 lowers the same list) | `intrinsic ctpop is not lowered for x86_64 yet` |
+| `frem`, which aarch64 does not lower either | `FRem is not lowered for x86_64` |
 | a C result over 16 bytes without an sret parameter | `a result over 16 bytes is returned through sret` |
 | exception pads | `a reachable exception pad (...) is a named error: iyi emits no exception tables` |
 
@@ -352,6 +367,10 @@ x86_64:
 - every `asm(...)` expression the tree holds under the x86_64 Linux flags
   (67 today), each given to the selector in a function of its own: all are
   assembled.
+- `fpint.ir` against its C twin over libm: 491 results of the rounding
+  intrinsics, `minnum`, `maxnum` and the saturating conversions, with zeros
+  of both signs, halves, values at and past 2^52, the bounds of each
+  integer type, infinities and NaNs.
 - `hazards.ir` against its C twin: the two-address, fixed-register, flag,
   width, immediate and rip-relative cases above.
 - a scan of every object for an operand below rsp.
@@ -362,5 +381,5 @@ x86_64:
 - each switch of the jump fixtures takes the form aarch64's takes: seven
   tables with the same entry counts and lowest cases, and two compare
   chains.
-- 44 mutations of the selector, the encoder, the frame, the System V walk
+- 55 mutations of the selector, the encoder, the frame, the System V walk
   and the target choice, each caught.

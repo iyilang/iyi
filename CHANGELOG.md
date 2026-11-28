@@ -51,7 +51,9 @@
   The gate also runs i128, atomics, thread-locals and the runtime's asm
   forms against cc-compiled C, four threads at once on one atomic cell,
   reads the lock prefixes from the disassembly, holds each switch to the
-  form aarch64 gives it, and proves 44 mutations.
+  form aarch64 gives it, and proves 55 mutations. The rounding intrinsics,
+  `minnum`, `maxnum` and the saturating conversions, which aarch64 lowers
+  to one instruction each, are SSE2 sequences here, held to libm's results.
 
 - **The self-hosted compiler builds and runs a program natively (#219).**
   The iyi frontend, semantic pipeline, typed lowering and the AArch64

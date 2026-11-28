@@ -32,8 +32,10 @@ end
 
 pub class EncodedFunction
   getter bytes : Array(UInt8)
-  getter relocs : Array(Reloc)        # offsets are from the function's first byte
-  getter block_offsets : Array(Int64) # byte offset of each block in the function
+  # Offsets are from the function's first byte.
+  getter relocs : Array(Reloc)
+  # The byte offset of each block in the function.
+  getter block_offsets : Array(Int64)
 
   def initialize(@bytes : Array(UInt8), @relocs : Array(Reloc), @block_offsets : Array(Int64))
   end

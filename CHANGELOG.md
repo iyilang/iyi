@@ -325,6 +325,45 @@
   stderr; the address fixture must change its addresses between runs); and
   catches 4 broken copies. AArch64 execution reports as host-limited on the
   current runners.
+- **COFF objects, a PE linker and Windows start code in iyi:
+  `src/compiler/native/obj/coff.iyi` and
+  `src/compiler/native/link/pe_exe.iyi`.** 938 lines of iyi read and write
+  x86-64 COFF objects (sections, the symbol table with its
+  section-definition, weak-external and file-name records, long names, and
+  the ADDR64, ADDR32, ADDR32NB, REL32, SECTION and SECREL relocations;
+  REL32_1 to REL32_5 are read), and 1,197 link them into a PE32+ console
+  executable with no platform linker and no import library: thunks and an
+  import directory, base relocations for a moved image, the sorted function
+  table, and the TLS directory. An import's DLL comes from
+  `src/compiler/native/link/pe_imports.iyi`, a table of 169 names under the
+  five DLLs of the dependency floor (kernel32, ucrtbase, advapi32, ws2_32,
+  crypt32); a name it does not list is refused. The image names no
+  vcruntime140.dll and no api-ms-win-crt DLL.
+  `src/compiler/native/rt/start_windows_x86_64.ir` (261 lines) is the start
+  code: with no C runtime, it aligns the stack, builds argc and argv from
+  `GetCommandLineW` by the Microsoft C runtime's rules, calls `main` and
+  exits with its result, and defines `__chkstk`, `_fltused` and the
+  `type_info` vtable. `src/compiler/tools/obj_coff.iyi` and
+  `src/compiler/tools/link_pe.iyi` are the drivers.
+  `bench/native_coff_exercise.sh` has the hosted compiler compile the 28
+  programs of `samples/iyi` and 4 fixtures for `x86_64-windows-msvc` on any
+  host and requires each object to read, write back and read equal, with an
+  equal `llvm-readobj` listing and a reader's listing equal to
+  `llvm-readobj`'s; does the same for two objects clang writes from C (weak
+  externals, COMDAT sections, a long section name); and catches 8 broken
+  copies. `bench/native_pe_run.sh` links 31 of the 32 objects with the start
+  code (the 32nd imports `environ`, which no DLL of the floor exports, and is
+  refused by name), inspects each image's headers, sections, imports,
+  thunks, base relocations, function table and TLS directory, compares that
+  reading with `llvm-readobj`'s, requires two links to give the same bytes,
+  and catches 8 broken copies. On Windows it also checks the import table
+  against the system DLLs' export directories and runs each image beside a
+  reference `lld-link` links from the same object (exit status, stdout and
+  stderr), two of them with command lines of quotes and backslashes. Both
+  gates run in the `selfhost`, `selfhost-darwin` and `selfhost-windows` jobs
+  through `bench/selfhost_gates.sh`. The objects still come from the hosted
+  compiler and clang: the x86-64 instruction selector does not exist yet,
+  and nothing in the hosted compiler uses the linker.
 - **A freestanding wasm32 target, `wasm32-unknown-unknown`, and its host
   loader (#199).** A program builds to a WebAssembly module with no libc and
   no WASI: `wasm-ld --no-entry` links it, and the only imports are the five

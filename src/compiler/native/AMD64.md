@@ -179,7 +179,9 @@ plain store everything short of seq_cst.
 
 Operands are integers and pointers of 8, 16, 32 and 64 bits; the instruction
 takes the operand's width, and the old value is normalised to the register
-form afterwards.
+form afterwards. An i1 is a byte in memory and takes the 8-bit forms; its
+value is normalised with an `and`, which writes the flags, so a `cmpxchg`
+takes its success flag before it normalises the value found.
 
 ## Thread-locals
 
@@ -207,6 +209,22 @@ needs a block of its own. On Linux the runtime starts a thread with `clone`
 and builds the block itself from the executable's PT_TLS (`IyiTlsImage`,
 `src/iyi/thread.iyi`); the gate's stand-in runtime does the same for the
 `tls_threads` fixture, so a second thread reads the layout this linker wrote.
+
+## Section alignment
+
+`.rodata`, `.data` and `.bss` each state the largest alignment among their
+globals, and at least 8, as `.tdata` and `.tbss` do: a global's offset in its
+section is a multiple of its own alignment, so its address is one only when
+the section starts on the largest of them. `link/elf_exe.iyi` places each
+input section at its alignment inside its output group and starts the group
+on the largest alignment among its sections (`.text` and the data groups on
+at least 16, `.rodata` and `.data.rel.ro` on a page), so a section of any
+object, this backend's or cc's, lies on the boundary it asks for.
+
+On aarch64 the driver still writes the three sections with an alignment of 8
+whatever they hold: changing it changes the bytes of every Mach-O object that
+has a global aligned past 8, and those objects are held byte-identical. It is
+the same defect, and it is open.
 
 ## Switches
 
@@ -404,5 +422,26 @@ x86_64:
   every thread's block, which the start code and the runtime's
   `IyiTlsImage` place by that field, could lie off an over-aligned
   global's boundary.
-- 58 mutations of the selector, the encoder, the frame, the System V walk
-  and the target choice, each caught.
+- `wide_ops.ir` against its C twin: an i128 extended from and truncated to
+  8, 16 and 32 bits, unsigned division and remainder, the conversions from a
+  double and a float through the runtime helpers, and a signed multiply whose
+  overflow is in the cross terms.
+- in `atomic.ir`, a min and a max of 8 and of 16 bits by four threads on one
+  cell, which is how the loop's second round is reached: every exchange moves
+  a count from the value it found to the value it stored, and no count is
+  left when each stored the smaller or the larger. It takes two processors.
+  And a `cmpxchg` of an i1, won and lost.
+- in `asm_rt.ir`, a template with four `r` operands and a clobber it writes
+  between its reads of them.
+- `link_align_a.ir` and `link_align_b.ir` through the ELF executable linker:
+  a byte and then a word aligned to 64 in each of `.data`, `.rodata`, `.bss`,
+  `.tdata` and `.tbss`. The program finds its five words on their boundaries
+  and the executable's symbol table and PT_TLS segment say the same.
+- a hexadecimal constant of an integer type and an asm operand index past
+  any integer, each refused by name for x86_64 Linux and for aarch64 darwin
+  (`line 9: column 12: 0x1122 is a hexadecimal constant, ...`; `operand
+  $1234605616436508552 has no register`): both used to end the driver in a
+  panic.
+- 76 mutations of the selector, the encoder, the frame, the System V walk,
+  the target choice, the object's sections and the ELF executable linker
+  (whose mutants are built as `link_elf`), each caught.

@@ -51,13 +51,25 @@
   The gate also runs i128, atomics, thread-locals and the runtime's asm
   forms against cc-compiled C, four threads at once on one atomic cell,
   reads the lock prefixes from the disassembly, holds each switch to the
-  form aarch64 gives it, and proves 58 mutations. An i128 initializer is
+  form aarch64 gives it, and proves 76 mutations. An i128 initializer is
   written with its high word and a thread-local section states its
   globals' alignment (both in shared code: aarch64 had the same two
   defects for an i128 global whose high word is not its low word's sign
   and for a thread-local aligned past 8 bytes). The rounding intrinsics,
   `minnum`, `maxnum` and the saturating conversions, which aarch64 lowers
   to one instruction each, are SSE2 sequences here, held to libm's results.
+  After review: a hexadecimal constant of an integer type is refused by
+  line and column, and an asm operand index past any integer by name, on
+  both targets (each used to end the driver in a panic); `.rodata`,
+  `.data` and `.bss` of an x86_64 object state their most aligned global's
+  alignment; and `link/elf_exe.iyi` starts every output group on its most
+  aligned section's boundary (a cc object's `.bss` aligned to 64 used to
+  land 32 bytes off). The mutations now cover an i128 extended from and
+  truncated to narrow widths, unsigned division, the float conversions, a
+  signed multiply overflowing in its cross terms, a narrow `atomicrmw`
+  min and max after a lost exchange (four threads, 8 and 16 bits), a
+  `cmpxchg` of an i1, the asm fixed-register pool against a clobber, and
+  the linker's and the object writer's alignments.
 
 - **The self-hosted compiler builds and runs a program natively (#219).**
   The iyi frontend, semantic pipeline, typed lowering and the AArch64

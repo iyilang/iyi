@@ -40,13 +40,15 @@ enum TokKind
   Eol
 end
 
-# One lexical token. `numeric` marks a local or global whose name is all digits; `bytes` is a c"" string.
+# One lexical token. `numeric` marks a local or global whose name is all digits; `bytes` is a c"" string. `column`
+# is where a hexadecimal token starts in its line, from 1: the one refusal that names a column is that token's.
 class Tok
   getter kind : TokKind
   getter text : String
   getter num : Int64
   getter numeric : Bool
   getter bytes : Array(Int64)
+  property column : Int32 = 0
 
   def initialize(@kind : TokKind, @text : String, @num : Int64, @numeric : Bool, @bytes : Array(Int64))
   end
@@ -126,7 +128,9 @@ def tokenize(line : String) : Array(Tok)
           value = (value &* 16_i64) &+ hex_digit_value(line.byte_at(j))
           j = j + 1
         end
-        toks << Tok.new(TokKind::Hex, line[i + 2, j - i - 2], value, false, [] of Int64)
+        hex = Tok.new(TokKind::Hex, line[i + 2, j - i - 2], value, false, [] of Int64)
+        hex.column = i + 1
+        toks << hex
         i = j
       else
         negative = b == 45_u8
@@ -1556,6 +1560,12 @@ class IrParser
       return make_const(Op::ConstInt, type, t.num)
     end
     if t.kind == TokKind::Hex
+      # A hexadecimal token is a floating-point value's bits, which is all the printer writes one for. Of any other
+      # type it is refused: read as a float constant, an integer over 64 bits would have one word of its two.
+      unless type.float?
+        c.fail("column #{t.column}: 0x#{t.text} is a hexadecimal constant, which is the bits of a floating-point value, and #{type} is not a floating-point type")
+        return dummy(type)
+      end
       # The IR writes a float as its own 32 bits (eight digits at most). LLVM writes it as the double of the
       # same value, sixteen digits: that form is read as the float it names, or refused when no float is it.
       if type.float32? && t.text.bytesize > 8

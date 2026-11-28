@@ -127,7 +127,7 @@ for files, what in [
     (["src/compiler/codegen/codegen.iyi"], "a self-host compiler source"),
     (["bench/selfhost_lexer_exercise.sh"], "a self-host gate"),
     (["bench/native_elf_run.sh"], "the native Linux ELF execution gate"),
-    (["bench/native_pe_run.sh"], "the native PE linker gate"),
+    (["bench/native_pe_exercise.sh"], "the native PE linker gate"),
     (["bench/lib/native_pe.sh"], "the helper the COFF and PE gates share"),
     (["src/compiler/native/rt/start_windows_x86_64.ir"], "the Windows start code"),
     (["bench/native_ir_exercise.sh"], "a native compiler gate"),
@@ -432,7 +432,7 @@ for line in listing.stdout.splitlines():
     if found:
         rows.append((int(found.group(1)), int(found.group(2)), found.group(3)))
 on_disk = sorted(p.name[:-3] for p in (ROOT / "bench").iterdir()
-                 if p.is_file() and re.match(r"^((selfhost|native)_.*_exercise|native_pe_run)\.sh$", p.name))
+                 if p.is_file() and re.match(r"^(selfhost|native)_.*_exercise\.sh$", p.name))
 problems = deal_problems(rows, on_disk, shards)
 check(f"the deal puts each of the {len(on_disk)} gates in exactly one of {shards} shards",
       listing.returncode == 0 and bool(rows) and not problems,

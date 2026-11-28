@@ -10,12 +10,14 @@
 #   - the same for objects clang writes from C (fixtures/native_coff/shapes.c): weak externals, COMDAT sections,
 #     a long section name;
 #   - an object whose displacement relocations are respelled as REL32_1 to REL32_5 reads as the same object;
-#   - the object the writer builds from a model alone (obj_coff stub) is one llvm-readobj lists;
-#   - a file that is not an x86_64 COFF object is refused by name.
+#   - the objects the writer builds from a model alone (obj_coff stub, comdat, probe) are ones llvm-readobj lists,
+#     COMDAT selections and a section-relative relocation among them;
+#   - a file that is not a well-formed x86_64 COFF object is refused by name: a truncated one, another machine's,
+#     a bigobj, and one copy of a small sound object per refusal the reader has (fixtures/native_coff/malformed.py).
 # The comparisons with llvm-readobj and the clang objects are said to be host-limited where the tool is missing.
-# Eight source mutations (six where there is no llvm-readobj) must each build and then be caught, and a patch
+# Ten source mutations (eight where there is no llvm-readobj) must each build and then be caught, and a patch
 # that changes nothing stops the gate.
-# The linker these objects feed has its own gate, bench/native_pe_run.sh.
+# The linker these objects feed has its own gate, bench/native_pe_exercise.sh.
 
 set -uo pipefail
 
@@ -188,6 +190,7 @@ if "$work/bin/obj_coff$EXE" stub "$(native_path "$work/stub.obj")" >"$work/stub.
   if [ -n "$readobj_tool" ]; then
     for want in 'reloc 1 .text 10 IMAGE_REL_AMD64_REL32 GetStdHandle (2) addend -4' \
                 'reloc 1 .text 20 IMAGE_REL_AMD64_REL32 iyi_stub_message (1) addend -4' \
+                'reloc 1 .text 55 IMAGE_REL_AMD64_REL32 fflush (5) addend -4' \
                 'section 2 .rdata size 35 relocs 0 characteristics 1074790464'; do
       grep -qxF "$want" "$work/stub.oracle" || fail "llvm-readobj does not list the hand-assembled object's '$want'"
     done
@@ -196,21 +199,57 @@ if "$work/bin/obj_coff$EXE" stub "$(native_path "$work/stub.obj")" >"$work/stub.
 else
   fail "the hand-assembled object is not written, or does not read back: $(cat "$work/stub.log" "$work/stub.check" 2>/dev/null | head -n 2 | tr '\n' ' ')"
 fi
-
-echo "== 6. files that are not x86_64 COFF objects are refused by name"
-refused=0
-# refuse LABEL FILE MESSAGE: the tool exits non-zero and its message names the reason.
-refuse() {
-  if "$work/bin/obj_coff$EXE" "$(native_path "$2")" "$(native_path "$work/refused.obj")" >"$work/refuse.log" 2>&1; then
-    fail "$1 was read as an object"
-  elif ! grep -qF "$3" "$work/refuse.log"; then
-    fail "$1 was refused without saying '$3': $(head -n 1 "$work/refuse.log" | cut -c 1-200)"
+# The linker gate's fixture objects: a COMDAT section with an associated one, and a thread-local with a
+# section-relative reference and an absolute one.
+if "$work/bin/obj_coff$EXE" comdat "$(native_path "$work/comdat.obj")" 6 24 178 212 >"$work/comdat.log" 2>&1 &&
+   check_object "$work/bin/obj_coff$EXE" "$work/comdat.obj" "$work/comdat" >"$work/comdat.check" 2>&1 &&
+   "$work/bin/obj_coff$EXE" probe "$(native_path "$work/probe.obj")" a 16 >"$work/probe.log" 2>&1 &&
+   check_object "$work/bin/obj_coff$EXE" "$work/probe.obj" "$work/probe" >"$work/probe.check" 2>&1; then
+  if [ -n "$readobj_tool" ]; then
+    for want in 'symbol 0 .rdata value 0 section 1 type 0 class 3 length 24 relocs 0 checksum 0 number 1 selection 6' \
+                'symbol 3 .rdata value 0 section 2 type 0 class 3 length 8 relocs 0 checksum 0 number 1 selection 5'; do
+      grep -qxF "$want" "$work/comdat.oracle" || fail "llvm-readobj does not list the COMDAT object's '$want'"
+    done
+    for want in 'section 1 .tls$ size 8 relocs 0 characteristics 3226468416' \
+                'reloc 2 .rdata 8 IMAGE_REL_AMD64_SECREL iyi_probe_tls_a (0) addend 0' \
+                'reloc 3 .data 8 IMAGE_REL_AMD64_ADDR64 __ImageBase (1) addend 0'; do
+      grep -qxF "$want" "$work/probe.oracle" || fail "llvm-readobj does not list the probe object's '$want'"
+    done
+    echo "   a COMDAT object and a probe object: selections 6 and 5, a 16-byte-aligned .tls\$, SECREL and ADDR64 as the model states them"
   else
-    refused=$((refused + 1))
+    echo "   a COMDAT object and a probe object read back equal"
+  fi
+else
+  fail "a fixture object is not written, or does not read back: $(cat "$work/comdat.log" "$work/comdat.check" "$work/probe.log" "$work/probe.check" 2>/dev/null | grep -m 1 -e decisive -e panic | cut -c 1-300)"
+fi
+
+echo "== 6. files that are not well-formed x86_64 COFF objects are refused by name"
+# refuse TOOL LABEL FILE MESSAGE: the tool exits non-zero and its message names the reason. Prints a failure.
+refuse() {
+  if "$1" "$(native_path "$3")" "$(native_path "$work/refused.obj")" >"$work/refuse.log" 2>&1; then
+    echo "decisive: $2 was read as an object"
+    return 1
+  fi
+  if ! grep -qF "$4" "$work/refuse.log"; then
+    echo "decisive: $2 was refused without saying '$4': $(grep -m 1 -e panic -e rror "$work/refuse.log" | tr -d '\r' | sed 's/^iyi: panic: //' | cut -c 1-200)"
+    return 1
   fi
 }
+# refusal_cases TOOL: every malformed file, each with the reason it must be refused for. Prints each failure and
+# the number refused.
+refusal_cases() {
+  local file what message refused=0 failed=0
+  refuse "$1" "a truncated object" "$work/truncated.obj" "runs past the end of the file" && refused=$((refused + 1)) || failed=1
+  refuse "$1" "an arm64 object" "$work/arm64.obj" "is not x86_64" && refused=$((refused + 1)) || failed=1
+  refuse "$1" "a bigobj object" "$work/bigobj.obj" "an import record or a bigobj object" && refused=$((refused + 1)) || failed=1
+  refuse "$1" "a relocation type with no kind" "$work/unknown_type.obj" "has type 13, which the reader does not take" && refused=$((refused + 1)) || failed=1
+  while IFS=$'\t' read -r file what message; do
+    refuse "$1" "$what" "$work/malformed/$file" "$message" && refused=$((refused + 1)) || failed=1
+  done <"$work/malformed/cases.tsv"
+  echo "refused $refused"
+  return "$failed"
+}
 head -c 1000 "$work/obj/hello.obj" >"$work/truncated.obj"
-refuse "a truncated object" "$work/truncated.obj" "runs past the end of the file"
 "$PY" - "$(native_path "$work/obj/hello.obj")" "$(native_path "$work")" <<'PY' || fail "the malformed objects could not be written"
 import pathlib
 import struct
@@ -227,10 +266,18 @@ reloc = struct.unpack_from("<I", unknown, 20 + 24)[0]
 struct.pack_into("<H", unknown, reloc + 8, 13)
 (out / "unknown_type.obj").write_bytes(unknown)
 PY
-refuse "an arm64 object" "$work/arm64.obj" "is not x86_64"
-refuse "a bigobj object" "$work/bigobj.obj" "an import record or a bigobj object"
-refuse "a relocation type with no kind" "$work/unknown_type.obj" "has type 13, which the reader does not take"
-echo "   $refused of 4 refused, each with its reason"
+refusals_baseline=0
+if ! "$PY" "$(native_path "$root/bench/fixtures/native_coff/malformed.py")" "$(native_path "$work/malformed")" >"$work/malformed.log" 2>&1; then
+  fail "the malformed copies could not be written: $(tail -n 1 "$work/malformed.log")"
+elif ! check_object "$work/bin/obj_coff$EXE" "$work/malformed/sound.obj" "$work/malformed/sound" >"$work/malformed.check" 2>&1; then
+  fail "the sound object the malformed copies are made from does not read: $(sed 's/^decisive: //' "$work/malformed.check" | head -n 1)"
+elif refusal_cases "$work/bin/obj_coff$EXE" >"$work/refusals.log" 2>&1; then
+  echo "   the sound object reads; $(sed -n 's/^refused //p' "$work/refusals.log") files refused, each with its reason: a truncated object, another machine's, a bigobj,"
+  echo "     an unknown relocation type, and $(wc -l <"$work/malformed/cases.tsv" | tr -d ' ') copies of the sound object with one field wrong"
+  refusals_baseline=1
+else
+  while IFS= read -r line; do fail "${line#decisive: }"; done < <(grep '^decisive: ' "$work/refusals.log")
+fi
 
 echo "== 7. mutation proofs"
 # A mutant counts only once it builds; the check then answers 1 when the mutation is seen and 0 when it is not.
@@ -253,7 +300,26 @@ mutate() {
   fi
   prove_mutation "$label" "$coff_src" "$old" "$new" -- mutant_object "$object" || fail "mutation was not caught: $label"
 }
+mutant_refusals() {
+  if ! pe_build_driver obj_coff "$obj_src" "$work/mut"; then
+    echo "INVALID MUTANT: obj_coff does not build"
+    tail -n 5 "$work/mut/obj_coff.build"
+    return 2
+  fi
+  refusal_cases "$work/mut/obj_coff$EXE" && return 0
+  return 1
+}
 mkdir -p "$work/mut"
+if [ "$refusals_baseline" = 1 ]; then
+  prove_mutation "a section's relocations are read from the start of the file when it names no place for them" "$coff_src" \
+    'if rel_count > 0_i64 && rel_ptr == 0_i64' 'if rel_count > 0_i64 && rel_ptr < 0_i64' -- mutant_refusals ||
+    fail "mutation was not caught: a zero relocation pointer"
+  prove_mutation "a section's bytes are read from the start of the file when it names no place for them" "$coff_src" \
+    'if raw_size > 0_i64 && raw_ptr == 0_i64' 'if raw_size > 0_i64 && raw_ptr < 0_i64' -- mutant_refusals ||
+    fail "mutation was not caught: a zero data pointer"
+else
+  fail "baseline refusals failed; two mutations were not run"
+fi
 mutate "the writer drops the addend it stores in a relocation's field" \
   'poke(@sec_off[k] + reloc.offset, stored, width)' 'poke(@sec_off[k] + reloc.offset, 0_i64, width)' "$work/obj/hello.obj"
 mutate "the writer numbers a relocation's symbol without counting auxiliary records" \

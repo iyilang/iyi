@@ -1,4 +1,4 @@
-# The driver for the native PE executable gate (bench/native_pe_run.sh).
+# The driver for the native PE executable gate (bench/native_pe_exercise.sh).
 #
 #   link_pe verify IR              parses and verifies one runtime IR file; prints VERIFIED IR
 #   link_pe link OUT ENTRY OBJ...  reads each x86_64 COFF object, links them through compiler/native/link/pe_exe,

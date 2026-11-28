@@ -1,0 +1,17 @@
+== command line 0: "{image}"-x y
+status 24
+<argv_probe.exe>
+[-x]
+[y]
+-- stderr
+== command line 1: "{image}""quoted" z
+status 24
+<argv_probe.exe>
+[quoted]
+[z]
+-- stderr
+== command line 2: "{image}"tail" more
+status 23
+<argv_probe.exe>
+[tail more]
+-- stderr

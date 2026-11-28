@@ -9,8 +9,10 @@ what it wrote and PREFIX.status its exit status, or `timeout` when it was
 killed at the bound.
 
 With TAILS it is started once per line of that file, the line appended to the
-image's path as the rest of the command line, byte for byte: CreateProcess
-takes one string, and the quotes and backslashes in it are the point.
+image's quoted path as the rest of the command line, byte for byte:
+CreateProcess takes one string, and the quotes and backslashes in it are the
+point. A line that holds `{image}` is the whole command line instead, with
+the image's path put there, so a line can state what touches the name.
 PREFIX.out then holds, per line, the line, the status and both streams.
 """
 import os
@@ -19,8 +21,13 @@ import sys
 
 
 def run(image, tail, directory, seconds):
-    command = f'"{image}" {tail}' if tail is not None else [image]
-    proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=directory)
+    if tail is None:
+        command = [image]
+    elif "{image}" in tail:
+        command = tail.replace("{image}", image)
+    else:
+        command = f'"{image}" {tail}'
+    proc = subprocess.Popen(command, executable=image, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=directory)
     try:
         out, err = proc.communicate(timeout=seconds)
         return str(proc.returncode), out, err

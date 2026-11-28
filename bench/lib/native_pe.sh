@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared by the native COFF object gate (bench/native_coff_exercise.sh) and the native PE linker gate
-# (bench/native_pe_run.sh): the LLVM tools either may use, the Windows object corpus, and the start code's object.
+# (bench/native_pe_exercise.sh): the LLVM tools either may use, the Windows object corpus, and the start code's object.
 #
 #   . "$root/bench/lib/host.sh"; . "$root/bench/lib/native_pe.sh"
 #

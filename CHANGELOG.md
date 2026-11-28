@@ -351,7 +351,7 @@
   equal `llvm-readobj` listing and a reader's listing equal to
   `llvm-readobj`'s; does the same for two objects clang writes from C (weak
   externals, COMDAT sections, a long section name); and catches 8 broken
-  copies. `bench/native_pe_run.sh` links 31 of the 32 objects with the start
+  copies. `bench/native_pe_exercise.sh` links 31 of the 32 objects with the start
   code (the 32nd imports `environ`, which no DLL of the floor exports, and is
   refused by name), inspects each image's headers, sections, imports,
   thunks, base relocations, function table and TLS directory, compares that

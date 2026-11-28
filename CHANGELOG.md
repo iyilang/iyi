@@ -20,8 +20,9 @@
   and report what needs a Darwin kernel as host-limited; CI deals the
   self-host gates eight ways on each host. On Windows they run too, but the
   ones `bench/selfhost_gates.known` lists do not yet agree with the hosted
-  compiler there (MSVC symbol spelling and paths, and programs linked
-  without the C runtime; `src/compiler/lower/NEEDS.md`).
+  compiler there (MSVC exception handlers, hosted fixture builds that do
+  not link, and files a Windows host measures lower;
+  `src/compiler/lower/NEEDS.md`).
 
 - **Wasm SIMD128 speeds up AES-GCM.** `UInt64x2` processes two independent
   64-bit lanes, and `--mattr +simd128` uses them for eight AES counter

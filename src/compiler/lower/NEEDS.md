@@ -166,9 +166,9 @@ Each row is held at its measured verdict in the gate's exact known list: a row t
 
 `bench/selfhost_pipeline.known` holds four files at the phase they measure, not run-equal: `src/compiler/tools/parse.iyi` stops in declarations because the bodies pass does not narrow a `(String | Nil)` value the hosted compiler narrows (`undefined method 'empty?' for Nil`). The three `bench/fixtures/lowprim_checked_wide_*.iyi` fixtures stop there because the bodies pass refuses a wide operand the hosted compiler accepts (`expected argument #1 to 'Int32#+'` or `'Int32#-'` `to be Int32, not Int64`).
 
-### lower_calls' call_expansion provenance on Linux
+### lower_calls' call_expansion provenance on Linux and Windows
 
-`bench/selfhost_lower_calls_provenance.known` holds `linux-x86_64 MainVisitor#call_expansion`. A panic on linux-x86_64 prints its message and `at <file>:<line>` with no stack frames, and the refusal is raised in `MainVisitor#refuse`, so the proof cannot show that the refusal came from `call_expansion`. darwin prints the frames and checks it.
+`bench/selfhost_lower_calls_provenance.known` holds `linux-x86_64 MainVisitor#call_expansion` and `windows-x86_64 MainVisitor#call_expansion`. A panic on either host prints its message and `at <file>:<line>` with no stack frames, and the refusal is raised in `MainVisitor#refuse`, so the proof cannot show that the refusal came from `call_expansion`. darwin prints the frames and checks it. The Windows row was added when the gate first ran its mutation proofs there (tssh, 3ed3160d4): the mutant's panic was the message and `at ...\src\compiler\semantic\main_visitor.iyi:618`, nothing else.
 
 ### inline_macros: `src/std/signal.iyi` on Linux
 

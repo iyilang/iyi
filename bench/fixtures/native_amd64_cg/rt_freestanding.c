@@ -107,6 +107,40 @@ void __iyi_native_memset(void *dst, int64_t value, int64_t n) {
     d[i] = (unsigned char)value;
 }
 
+/* The 128-bit division helpers, by shift and subtract: there is no libgcc here to divide an __int128. They have
+ * C's truncating semantics, as the IR's sdiv, udiv, srem and urem have. */
+typedef unsigned __int128 u128;
+static u128 udivmod(u128 a, u128 b, u128 *rem) {
+  u128 q = 0, r = 0;
+  for (int i = 127; i >= 0; i--) {
+    r = (r << 1) | ((a >> i) & 1);
+    if (r >= b) {
+      r -= b;
+      q |= (u128)1 << i;
+    }
+  }
+  *rem = r;
+  return q;
+}
+u128 __iyi_native_udivti3(u128 a, u128 b) {
+  u128 r;
+  return udivmod(a, b, &r);
+}
+u128 __iyi_native_umodti3(u128 a, u128 b) {
+  u128 r;
+  udivmod(a, b, &r);
+  return r;
+}
+__int128 __iyi_native_divti3(__int128 a, __int128 b) {
+  u128 r, q = udivmod(a < 0 ? 0 - (u128)a : (u128)a, b < 0 ? 0 - (u128)b : (u128)b, &r);
+  return (__int128)((a < 0) != (b < 0) ? 0 - q : q);
+}
+__int128 __iyi_native_modti3(__int128 a, __int128 b) {
+  u128 r;
+  udivmod(a < 0 ? 0 - (u128)a : (u128)a, b < 0 ? 0 - (u128)b : (u128)b, &r);
+  return (__int128)(a < 0 ? 0 - r : r);
+}
+
 int32_t __fixture_negative(void) { return -1; }
 int32_t __fixture_call_byte(int32_t (*fn)(uint8_t)) { return fn(128); }
 uint64_t __fixture_argbits(uint64_t value) { return value; }

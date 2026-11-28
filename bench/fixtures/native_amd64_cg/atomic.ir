@@ -1,0 +1,915 @@
+; iyi-ir 1
+module "atomic"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The atomics fixture of bench/native_amd64_codegen_exercise.sh. @n_ops runs every atomicrmw operation, cmpxchg
+; won and lost, and a seq_cst store, at 8, 16, 32 and 64 bits and under every ordering, and folds what each one
+; found into a hash. The n_race_ functions are run by four threads at once from cc-compiled C (atomic_c.c), on one
+; cell: a lost update changes the cell's last value. atomic_twin.c is this module in C; the two programs must
+; print the same lines. The gate also reads this module's disassembly: every cmpxchg and xadd carries the lock
+; prefix, a seq_cst store is an xchg and a seq_cst fence an mfence, in the numbers this text has.
+; Written once by a script; edit the three files together.
+declare external i32 @printf(ptr, ...)
+declare external i64 @c_race(ptr, i64, i64)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+@g8 = internal global i8 -128, align 1
+@g16 = internal global i16 1000, align 2
+@g32 = internal global i32 -5, align 4
+@g64 = internal global i64 10, align 8
+@slot = internal global ptr null, align 8
+
+define i64 @n_ops() {
+entry:
+  %o1 = atomicrmw xchg ptr @g8, i8 -1, align 1 acq_rel
+  %e1 = sext i8 %o1 to i64
+  %m1 = mul i64 0, 31
+  %h1 = add i64 %m1, %e1
+  %o2 = atomicrmw add ptr @g8, i8 -74, align 1 monotonic
+  %e2 = sext i8 %o2 to i64
+  %m2 = mul i64 %h1, 31
+  %h2 = add i64 %m2, %e2
+  %o3 = atomicrmw sub ptr @g8, i8 1, align 1 release
+  %e3 = sext i8 %o3 to i64
+  %m3 = mul i64 %h2, 31
+  %h3 = add i64 %m3, %e3
+  %o4 = atomicrmw and ptr @g8, i8 33, align 1 acquire
+  %e4 = sext i8 %o4 to i64
+  %m4 = mul i64 %h3, 31
+  %h4 = add i64 %m4, %e4
+  %o5 = atomicrmw or ptr @g8, i8 1, align 1 seq_cst
+  %e5 = sext i8 %o5 to i64
+  %m5 = mul i64 %h4, 31
+  %h5 = add i64 %m5, %e5
+  %o6 = atomicrmw xor ptr @g8, i8 -31, align 1 acq_rel
+  %e6 = sext i8 %o6 to i64
+  %m6 = mul i64 %h5, 31
+  %h6 = add i64 %m6, %e6
+  %o7 = atomicrmw nand ptr @g8, i8 3, align 1 monotonic
+  %e7 = sext i8 %o7 to i64
+  %m7 = mul i64 %h6, 31
+  %h7 = add i64 %m7, %e7
+  %o8 = atomicrmw max ptr @g8, i8 85, align 1 release
+  %e8 = sext i8 %o8 to i64
+  %m8 = mul i64 %h7, 31
+  %h8 = add i64 %m8, %e8
+  %o9 = atomicrmw min ptr @g8, i8 3, align 1 acquire
+  %e9 = sext i8 %o9 to i64
+  %m9 = mul i64 %h8, 31
+  %h9 = add i64 %m9, %e9
+  %o10 = atomicrmw umax ptr @g8, i8 61, align 1 seq_cst
+  %e10 = sext i8 %o10 to i64
+  %m10 = mul i64 %h9, 31
+  %h10 = add i64 %m10, %e10
+  %o11 = atomicrmw umin ptr @g8, i8 85, align 1 acq_rel
+  %e11 = sext i8 %o11 to i64
+  %m11 = mul i64 %h10, 31
+  %h11 = add i64 %m11, %e11
+  %p12 = cmpxchg weak ptr @g8, i8 61, i8 -74, align 1 seq_cst seq_cst
+  %o12 = extractvalue { i8, i1 } %p12, 0
+  %f12 = extractvalue { i8, i1 } %p12, 1
+  %e12 = sext i8 %o12 to i64
+  %m12 = mul i64 %h11, 31
+  %h12 = add i64 %m12, %e12
+  %z13 = zext i1 %f12 to i64
+  %m13 = mul i64 %h12, 31
+  %h13 = add i64 %m13, %z13
+  %p14 = cmpxchg ptr @g8, i8 -73, i8 72, align 1 release monotonic
+  %o14 = extractvalue { i8, i1 } %p14, 0
+  %f14 = extractvalue { i8, i1 } %p14, 1
+  %e14 = sext i8 %o14 to i64
+  %m14 = mul i64 %h13, 31
+  %h14 = add i64 %m14, %e14
+  %z15 = zext i1 %f14 to i64
+  %m15 = mul i64 %h14, 31
+  %h15 = add i64 %m15, %z15
+  store i8 102, ptr @g8, align 1 atomic seq_cst
+  fence seq_cst
+  %l16 = load i8, ptr @g8, align 1 atomic seq_cst
+  %e16 = sext i8 %l16 to i64
+  %m16 = mul i64 %h15, 31
+  %h16 = add i64 %m16, %e16
+  %o17 = atomicrmw xchg ptr @g16, i16 127, align 2 monotonic
+  %e17 = sext i16 %o17 to i64
+  %m17 = mul i64 %h16, 31
+  %h17 = add i64 %m17, %e17
+  %o18 = atomicrmw add ptr @g16, i16 1, align 2 release
+  %e18 = sext i16 %o18 to i64
+  %m18 = mul i64 %h17, 31
+  %h18 = add i64 %m18, %e18
+  %o19 = atomicrmw sub ptr @g16, i16 -1, align 2 acquire
+  %e19 = sext i16 %o19 to i64
+  %m19 = mul i64 %h18, 31
+  %h19 = add i64 %m19, %e19
+  %o20 = atomicrmw and ptr @g16, i16 127, align 2 seq_cst
+  %e20 = sext i16 %o20 to i64
+  %m20 = mul i64 %h19, 31
+  %h20 = add i64 %m20, %e20
+  %o21 = atomicrmw or ptr @g16, i16 25566, align 2 acq_rel
+  %e21 = sext i16 %o21 to i64
+  %m21 = mul i64 %h20, 31
+  %h21 = add i64 %m21, %e21
+  %o22 = atomicrmw xor ptr @g16, i16 -128, align 2 monotonic
+  %e22 = sext i16 %o22 to i64
+  %m22 = mul i64 %h21, 31
+  %h22 = add i64 %m22, %e22
+  %o23 = atomicrmw nand ptr @g16, i16 127, align 2 release
+  %e23 = sext i16 %o23 to i64
+  %m23 = mul i64 %h22, 31
+  %h23 = add i64 %m23, %e23
+  %o24 = atomicrmw max ptr @g16, i16 3, align 2 acquire
+  %e24 = sext i16 %o24 to i64
+  %m24 = mul i64 %h23, 31
+  %h24 = add i64 %m24, %e24
+  %o25 = atomicrmw min ptr @g16, i16 85, align 2 seq_cst
+  %e25 = sext i16 %o25 to i64
+  %m25 = mul i64 %h24, 31
+  %h25 = add i64 %m25, %e25
+  %o26 = atomicrmw umax ptr @g16, i16 85, align 2 acq_rel
+  %e26 = sext i16 %o26 to i64
+  %m26 = mul i64 %h25, 31
+  %h26 = add i64 %m26, %e26
+  %o27 = atomicrmw umin ptr @g16, i16 -6230, align 2 monotonic
+  %e27 = sext i16 %o27 to i64
+  %m27 = mul i64 %h26, 31
+  %h27 = add i64 %m27, %e27
+  %p28 = cmpxchg ptr @g16, i16 85, i16 -13274, align 2 seq_cst seq_cst
+  %o28 = extractvalue { i16, i1 } %p28, 0
+  %f28 = extractvalue { i16, i1 } %p28, 1
+  %e28 = sext i16 %o28 to i64
+  %m28 = mul i64 %h27, 31
+  %h28 = add i64 %m28, %e28
+  %z29 = zext i1 %f28 to i64
+  %m29 = mul i64 %h28, 31
+  %h29 = add i64 %m29, %z29
+  %p30 = cmpxchg weak ptr @g16, i16 -13273, i16 -5018, align 2 release monotonic
+  %o30 = extractvalue { i16, i1 } %p30, 0
+  %f30 = extractvalue { i16, i1 } %p30, 1
+  %e30 = sext i16 %o30 to i64
+  %m30 = mul i64 %h29, 31
+  %h30 = add i64 %m30, %e30
+  %z31 = zext i1 %f30 to i64
+  %m31 = mul i64 %h30, 31
+  %h31 = add i64 %m31, %z31
+  store i16 341, ptr @g16, align 2 atomic seq_cst
+  fence seq_cst
+  %l32 = load i16, ptr @g16, align 2 atomic seq_cst
+  %e32 = sext i16 %l32 to i64
+  %m32 = mul i64 %h31, 31
+  %h32 = add i64 %m32, %e32
+  %o33 = atomicrmw xchg ptr @g32, i32 1588852833, align 4 release
+  %e33 = sext i32 %o33 to i64
+  %m33 = mul i64 %h32, 31
+  %h33 = add i64 %m33, %e33
+  %o34 = atomicrmw add ptr @g32, i32 -429802691, align 4 acquire
+  %e34 = sext i32 %o34 to i64
+  %m34 = mul i64 %h33, 31
+  %h34 = add i64 %m34, %e34
+  %o35 = atomicrmw sub ptr @g32, i32 253055418, align 4 seq_cst
+  %e35 = sext i32 %o35 to i64
+  %m35 = mul i64 %h34, 31
+  %h35 = add i64 %m35, %e35
+  %o36 = atomicrmw and ptr @g32, i32 268012151, align 4 acq_rel
+  %e36 = sext i32 %o36 to i64
+  %m36 = mul i64 %h35, 31
+  %h36 = add i64 %m36, %e36
+  %o37 = atomicrmw or ptr @g32, i32 1, align 4 monotonic
+  %e37 = sext i32 %o37 to i64
+  %m37 = mul i64 %h36, 31
+  %h37 = add i64 %m37, %e37
+  %o38 = atomicrmw xor ptr @g32, i32 -128, align 4 release
+  %e38 = sext i32 %o38 to i64
+  %m38 = mul i64 %h37, 31
+  %h38 = add i64 %m38, %e38
+  %o39 = atomicrmw nand ptr @g32, i32 552427673, align 4 acquire
+  %e39 = sext i32 %o39 to i64
+  %m39 = mul i64 %h38, 31
+  %h39 = add i64 %m39, %e39
+  %o40 = atomicrmw max ptr @g32, i32 1, align 4 seq_cst
+  %e40 = sext i32 %o40 to i64
+  %m40 = mul i64 %h39, 31
+  %h40 = add i64 %m40, %e40
+  %o41 = atomicrmw min ptr @g32, i32 3, align 4 acq_rel
+  %e41 = sext i32 %o41 to i64
+  %m41 = mul i64 %h40, 31
+  %h41 = add i64 %m41, %e41
+  %o42 = atomicrmw umax ptr @g32, i32 -1, align 4 monotonic
+  %e42 = sext i32 %o42 to i64
+  %m42 = mul i64 %h41, 31
+  %h42 = add i64 %m42, %e42
+  %o43 = atomicrmw umin ptr @g32, i32 127, align 4 release
+  %e43 = sext i32 %o43 to i64
+  %m43 = mul i64 %h42, 31
+  %h43 = add i64 %m43, %e43
+  %p44 = cmpxchg ptr @g32, i32 127, i32 -1208158650, align 4 seq_cst seq_cst
+  %o44 = extractvalue { i32, i1 } %p44, 0
+  %f44 = extractvalue { i32, i1 } %p44, 1
+  %e44 = sext i32 %o44 to i64
+  %m44 = mul i64 %h43, 31
+  %h44 = add i64 %m44, %e44
+  %z45 = zext i1 %f44 to i64
+  %m45 = mul i64 %h44, 31
+  %h45 = add i64 %m45, %z45
+  %p46 = cmpxchg ptr @g32, i32 -1208158649, i32 -1217788533, align 4 release monotonic
+  %o46 = extractvalue { i32, i1 } %p46, 0
+  %f46 = extractvalue { i32, i1 } %p46, 1
+  %e46 = sext i32 %o46 to i64
+  %m46 = mul i64 %h45, 31
+  %h46 = add i64 %m46, %e46
+  %z47 = zext i1 %f46 to i64
+  %m47 = mul i64 %h46, 31
+  %h47 = add i64 %m47, %z47
+  store i32 357565629, ptr @g32, align 4 atomic seq_cst
+  fence seq_cst
+  %l48 = load i32, ptr @g32, align 4 atomic seq_cst
+  %e48 = sext i32 %l48 to i64
+  %m48 = mul i64 %h47, 31
+  %h48 = add i64 %m48, %e48
+  %o49 = atomicrmw xchg ptr @g64, i64 -3599687427269818252, align 8 acquire
+  %m49 = mul i64 %h48, 31
+  %h49 = add i64 %m49, %o49
+  %o50 = atomicrmw add ptr @g64, i64 -8487757895758823156, align 8 seq_cst
+  %m50 = mul i64 %h49, 31
+  %h50 = add i64 %m50, %o50
+  %o51 = atomicrmw sub ptr @g64, i64 -1, align 8 acq_rel
+  %m51 = mul i64 %h50, 31
+  %h51 = add i64 %m51, %o51
+  %o52 = atomicrmw and ptr @g64, i64 -1322563581015689057, align 8 monotonic
+  %m52 = mul i64 %h51, 31
+  %h52 = add i64 %m52, %o52
+  %o53 = atomicrmw or ptr @g64, i64 -1, align 8 release
+  %m53 = mul i64 %h52, 31
+  %h53 = add i64 %m53, %o53
+  %o54 = atomicrmw xor ptr @g64, i64 -1, align 8 acquire
+  %m54 = mul i64 %h53, 31
+  %h54 = add i64 %m54, %o54
+  %o55 = atomicrmw nand ptr @g64, i64 7483026328384047717, align 8 seq_cst
+  %m55 = mul i64 %h54, 31
+  %h55 = add i64 %m55, %o55
+  %o56 = atomicrmw max ptr @g64, i64 3, align 8 acq_rel
+  %m56 = mul i64 %h55, 31
+  %h56 = add i64 %m56, %o56
+  %o57 = atomicrmw min ptr @g64, i64 2523769268467604253, align 8 monotonic
+  %m57 = mul i64 %h56, 31
+  %h57 = add i64 %m57, %o57
+  %o58 = atomicrmw umax ptr @g64, i64 3, align 8 release
+  %m58 = mul i64 %h57, 31
+  %h58 = add i64 %m58, %o58
+  %o59 = atomicrmw umin ptr @g64, i64 85, align 8 acquire
+  %m59 = mul i64 %h58, 31
+  %h59 = add i64 %m59, %o59
+  %p60 = cmpxchg weak ptr @g64, i64 3, i64 3772543373215674500, align 8 seq_cst seq_cst
+  %o60 = extractvalue { i64, i1 } %p60, 0
+  %f60 = extractvalue { i64, i1 } %p60, 1
+  %m60 = mul i64 %h59, 31
+  %h60 = add i64 %m60, %o60
+  %z61 = zext i1 %f60 to i64
+  %m61 = mul i64 %h60, 31
+  %h61 = add i64 %m61, %z61
+  %p62 = cmpxchg ptr @g64, i64 3772543373215674501, i64 5024236901244157544, align 8 release monotonic
+  %o62 = extractvalue { i64, i1 } %p62, 0
+  %f62 = extractvalue { i64, i1 } %p62, 1
+  %m62 = mul i64 %h61, 31
+  %h62 = add i64 %m62, %o62
+  %z63 = zext i1 %f62 to i64
+  %m63 = mul i64 %h62, 31
+  %h63 = add i64 %m63, %z63
+  store i64 1323168543415803499, ptr @g64, align 8 atomic seq_cst
+  fence seq_cst
+  %l64 = load i64, ptr @g64, align 8 atomic seq_cst
+  %m64 = mul i64 %h63, 31
+  %h64 = add i64 %m64, %l64
+  %o65 = atomicrmw xchg ptr @g8, i8 -48, align 1 seq_cst
+  %e65 = sext i8 %o65 to i64
+  %m65 = mul i64 %h64, 31
+  %h65 = add i64 %m65, %e65
+  %o66 = atomicrmw add ptr @g8, i8 -128, align 1 acq_rel
+  %e66 = sext i8 %o66 to i64
+  %m66 = mul i64 %h65, 31
+  %h66 = add i64 %m66, %e66
+  %o67 = atomicrmw sub ptr @g8, i8 127, align 1 monotonic
+  %e67 = sext i8 %o67 to i64
+  %m67 = mul i64 %h66, 31
+  %h67 = add i64 %m67, %e67
+  %o68 = atomicrmw and ptr @g8, i8 -128, align 1 release
+  %e68 = sext i8 %o68 to i64
+  %m68 = mul i64 %h67, 31
+  %h68 = add i64 %m68, %e68
+  %o69 = atomicrmw or ptr @g8, i8 85, align 1 acquire
+  %e69 = sext i8 %o69 to i64
+  %m69 = mul i64 %h68, 31
+  %h69 = add i64 %m69, %e69
+  %o70 = atomicrmw xor ptr @g8, i8 3, align 1 seq_cst
+  %e70 = sext i8 %o70 to i64
+  %m70 = mul i64 %h69, 31
+  %h70 = add i64 %m70, %e70
+  %o71 = atomicrmw nand ptr @g8, i8 -128, align 1 acq_rel
+  %e71 = sext i8 %o71 to i64
+  %m71 = mul i64 %h70, 31
+  %h71 = add i64 %m71, %e71
+  %o72 = atomicrmw max ptr @g8, i8 -128, align 1 monotonic
+  %e72 = sext i8 %o72 to i64
+  %m72 = mul i64 %h71, 31
+  %h72 = add i64 %m72, %e72
+  %o73 = atomicrmw min ptr @g8, i8 -1, align 1 release
+  %e73 = sext i8 %o73 to i64
+  %m73 = mul i64 %h72, 31
+  %h73 = add i64 %m73, %e73
+  %o74 = atomicrmw umax ptr @g8, i8 85, align 1 acquire
+  %e74 = sext i8 %o74 to i64
+  %m74 = mul i64 %h73, 31
+  %h74 = add i64 %m74, %e74
+  %o75 = atomicrmw umin ptr @g8, i8 3, align 1 seq_cst
+  %e75 = sext i8 %o75 to i64
+  %m75 = mul i64 %h74, 31
+  %h75 = add i64 %m75, %e75
+  %p76 = cmpxchg ptr @g8, i8 3, i8 125, align 1 seq_cst seq_cst
+  %o76 = extractvalue { i8, i1 } %p76, 0
+  %f76 = extractvalue { i8, i1 } %p76, 1
+  %e76 = sext i8 %o76 to i64
+  %m76 = mul i64 %h75, 31
+  %h76 = add i64 %m76, %e76
+  %z77 = zext i1 %f76 to i64
+  %m77 = mul i64 %h76, 31
+  %h77 = add i64 %m77, %z77
+  %p78 = cmpxchg weak ptr @g8, i8 126, i8 -63, align 1 release monotonic
+  %o78 = extractvalue { i8, i1 } %p78, 0
+  %f78 = extractvalue { i8, i1 } %p78, 1
+  %e78 = sext i8 %o78 to i64
+  %m78 = mul i64 %h77, 31
+  %h78 = add i64 %m78, %e78
+  %z79 = zext i1 %f78 to i64
+  %m79 = mul i64 %h78, 31
+  %h79 = add i64 %m79, %z79
+  store i8 -40, ptr @g8, align 1 atomic seq_cst
+  fence seq_cst
+  %l80 = load i8, ptr @g8, align 1 atomic seq_cst
+  %e80 = sext i8 %l80 to i64
+  %m80 = mul i64 %h79, 31
+  %h80 = add i64 %m80, %e80
+  %o81 = atomicrmw xchg ptr @g16, i16 85, align 2 acq_rel
+  %e81 = sext i16 %o81 to i64
+  %m81 = mul i64 %h80, 31
+  %h81 = add i64 %m81, %e81
+  %o82 = atomicrmw add ptr @g16, i16 -1300, align 2 monotonic
+  %e82 = sext i16 %o82 to i64
+  %m82 = mul i64 %h81, 31
+  %h82 = add i64 %m82, %e82
+  %o83 = atomicrmw sub ptr @g16, i16 3, align 2 release
+  %e83 = sext i16 %o83 to i64
+  %m83 = mul i64 %h82, 31
+  %h83 = add i64 %m83, %e83
+  %o84 = atomicrmw and ptr @g16, i16 -1, align 2 acquire
+  %e84 = sext i16 %o84 to i64
+  %m84 = mul i64 %h83, 31
+  %h84 = add i64 %m84, %e84
+  %o85 = atomicrmw or ptr @g16, i16 -28184, align 2 seq_cst
+  %e85 = sext i16 %o85 to i64
+  %m85 = mul i64 %h84, 31
+  %h85 = add i64 %m85, %e85
+  %o86 = atomicrmw xor ptr @g16, i16 127, align 2 acq_rel
+  %e86 = sext i16 %o86 to i64
+  %m86 = mul i64 %h85, 31
+  %h86 = add i64 %m86, %e86
+  %o87 = atomicrmw nand ptr @g16, i16 -128, align 2 monotonic
+  %e87 = sext i16 %o87 to i64
+  %m87 = mul i64 %h86, 31
+  %h87 = add i64 %m87, %e87
+  %o88 = atomicrmw max ptr @g16, i16 -10899, align 2 release
+  %e88 = sext i16 %o88 to i64
+  %m88 = mul i64 %h87, 31
+  %h88 = add i64 %m88, %e88
+  %o89 = atomicrmw min ptr @g16, i16 127, align 2 acquire
+  %e89 = sext i16 %o89 to i64
+  %m89 = mul i64 %h88, 31
+  %h89 = add i64 %m89, %e89
+  %o90 = atomicrmw umax ptr @g16, i16 127, align 2 seq_cst
+  %e90 = sext i16 %o90 to i64
+  %m90 = mul i64 %h89, 31
+  %h90 = add i64 %m90, %e90
+  %o91 = atomicrmw umin ptr @g16, i16 85, align 2 acq_rel
+  %e91 = sext i16 %o91 to i64
+  %m91 = mul i64 %h90, 31
+  %h91 = add i64 %m91, %e91
+  %p92 = cmpxchg ptr @g16, i16 85, i16 -24030, align 2 seq_cst seq_cst
+  %o92 = extractvalue { i16, i1 } %p92, 0
+  %f92 = extractvalue { i16, i1 } %p92, 1
+  %e92 = sext i16 %o92 to i64
+  %m92 = mul i64 %h91, 31
+  %h92 = add i64 %m92, %e92
+  %z93 = zext i1 %f92 to i64
+  %m93 = mul i64 %h92, 31
+  %h93 = add i64 %m93, %z93
+  %p94 = cmpxchg ptr @g16, i16 -24029, i16 22341, align 2 release monotonic
+  %o94 = extractvalue { i16, i1 } %p94, 0
+  %f94 = extractvalue { i16, i1 } %p94, 1
+  %e94 = sext i16 %o94 to i64
+  %m94 = mul i64 %h93, 31
+  %h94 = add i64 %m94, %e94
+  %z95 = zext i1 %f94 to i64
+  %m95 = mul i64 %h94, 31
+  %h95 = add i64 %m95, %z95
+  store i16 14102, ptr @g16, align 2 atomic seq_cst
+  fence seq_cst
+  %l96 = load i16, ptr @g16, align 2 atomic seq_cst
+  %e96 = sext i16 %l96 to i64
+  %m96 = mul i64 %h95, 31
+  %h96 = add i64 %m96, %e96
+  %o97 = atomicrmw xchg ptr @g32, i32 1833533499, align 4 monotonic
+  %e97 = sext i32 %o97 to i64
+  %m97 = mul i64 %h96, 31
+  %h97 = add i64 %m97, %e97
+  %o98 = atomicrmw add ptr @g32, i32 1, align 4 release
+  %e98 = sext i32 %o98 to i64
+  %m98 = mul i64 %h97, 31
+  %h98 = add i64 %m98, %e98
+  %o99 = atomicrmw sub ptr @g32, i32 -128, align 4 acquire
+  %e99 = sext i32 %o99 to i64
+  %m99 = mul i64 %h98, 31
+  %h99 = add i64 %m99, %e99
+  %o100 = atomicrmw and ptr @g32, i32 85, align 4 seq_cst
+  %e100 = sext i32 %o100 to i64
+  %m100 = mul i64 %h99, 31
+  %h100 = add i64 %m100, %e100
+  %o101 = atomicrmw or ptr @g32, i32 1, align 4 acq_rel
+  %e101 = sext i32 %o101 to i64
+  %m101 = mul i64 %h100, 31
+  %h101 = add i64 %m101, %e101
+  %o102 = atomicrmw xor ptr @g32, i32 28967167, align 4 monotonic
+  %e102 = sext i32 %o102 to i64
+  %m102 = mul i64 %h101, 31
+  %h102 = add i64 %m102, %e102
+  %o103 = atomicrmw nand ptr @g32, i32 3, align 4 release
+  %e103 = sext i32 %o103 to i64
+  %m103 = mul i64 %h102, 31
+  %h103 = add i64 %m103, %e103
+  %o104 = atomicrmw max ptr @g32, i32 85, align 4 acquire
+  %e104 = sext i32 %o104 to i64
+  %m104 = mul i64 %h103, 31
+  %h104 = add i64 %m104, %e104
+  %o105 = atomicrmw min ptr @g32, i32 1, align 4 seq_cst
+  %e105 = sext i32 %o105 to i64
+  %m105 = mul i64 %h104, 31
+  %h105 = add i64 %m105, %e105
+  %o106 = atomicrmw umax ptr @g32, i32 -125194133, align 4 acq_rel
+  %e106 = sext i32 %o106 to i64
+  %m106 = mul i64 %h105, 31
+  %h106 = add i64 %m106, %e106
+  %o107 = atomicrmw umin ptr @g32, i32 1, align 4 monotonic
+  %e107 = sext i32 %o107 to i64
+  %m107 = mul i64 %h106, 31
+  %h107 = add i64 %m107, %e107
+  %p108 = cmpxchg weak ptr @g32, i32 1, i32 1079103938, align 4 seq_cst seq_cst
+  %o108 = extractvalue { i32, i1 } %p108, 0
+  %f108 = extractvalue { i32, i1 } %p108, 1
+  %e108 = sext i32 %o108 to i64
+  %m108 = mul i64 %h107, 31
+  %h108 = add i64 %m108, %e108
+  %z109 = zext i1 %f108 to i64
+  %m109 = mul i64 %h108, 31
+  %h109 = add i64 %m109, %z109
+  %p110 = cmpxchg ptr @g32, i32 1079103939, i32 -745863848, align 4 release monotonic
+  %o110 = extractvalue { i32, i1 } %p110, 0
+  %f110 = extractvalue { i32, i1 } %p110, 1
+  %e110 = sext i32 %o110 to i64
+  %m110 = mul i64 %h109, 31
+  %h110 = add i64 %m110, %e110
+  %z111 = zext i1 %f110 to i64
+  %m111 = mul i64 %h110, 31
+  %h111 = add i64 %m111, %z111
+  store i32 -717257886, ptr @g32, align 4 atomic seq_cst
+  fence seq_cst
+  %l112 = load i32, ptr @g32, align 4 atomic seq_cst
+  %e112 = sext i32 %l112 to i64
+  %m112 = mul i64 %h111, 31
+  %h112 = add i64 %m112, %e112
+  %o113 = atomicrmw xchg ptr @g64, i64 127, align 8 release
+  %m113 = mul i64 %h112, 31
+  %h113 = add i64 %m113, %o113
+  %o114 = atomicrmw add ptr @g64, i64 85, align 8 acquire
+  %m114 = mul i64 %h113, 31
+  %h114 = add i64 %m114, %o114
+  %o115 = atomicrmw sub ptr @g64, i64 -128, align 8 seq_cst
+  %m115 = mul i64 %h114, 31
+  %h115 = add i64 %m115, %o115
+  %o116 = atomicrmw and ptr @g64, i64 -4297936065642552814, align 8 acq_rel
+  %m116 = mul i64 %h115, 31
+  %h116 = add i64 %m116, %o116
+  %o117 = atomicrmw or ptr @g64, i64 85, align 8 monotonic
+  %m117 = mul i64 %h116, 31
+  %h117 = add i64 %m117, %o117
+  %o118 = atomicrmw xor ptr @g64, i64 85, align 8 release
+  %m118 = mul i64 %h117, 31
+  %h118 = add i64 %m118, %o118
+  %o119 = atomicrmw nand ptr @g64, i64 1, align 8 acquire
+  %m119 = mul i64 %h118, 31
+  %h119 = add i64 %m119, %o119
+  %o120 = atomicrmw max ptr @g64, i64 -4041146658944923881, align 8 seq_cst
+  %m120 = mul i64 %h119, 31
+  %h120 = add i64 %m120, %o120
+  %o121 = atomicrmw min ptr @g64, i64 127, align 8 acq_rel
+  %m121 = mul i64 %h120, 31
+  %h121 = add i64 %m121, %o121
+  %o122 = atomicrmw umax ptr @g64, i64 -1, align 8 monotonic
+  %m122 = mul i64 %h121, 31
+  %h122 = add i64 %m122, %o122
+  %o123 = atomicrmw umin ptr @g64, i64 85, align 8 release
+  %m123 = mul i64 %h122, 31
+  %h123 = add i64 %m123, %o123
+  %p124 = cmpxchg ptr @g64, i64 85, i64 -5574350921322605162, align 8 seq_cst seq_cst
+  %o124 = extractvalue { i64, i1 } %p124, 0
+  %f124 = extractvalue { i64, i1 } %p124, 1
+  %m124 = mul i64 %h123, 31
+  %h124 = add i64 %m124, %o124
+  %z125 = zext i1 %f124 to i64
+  %m125 = mul i64 %h124, 31
+  %h125 = add i64 %m125, %z125
+  %p126 = cmpxchg weak ptr @g64, i64 -5574350921322605161, i64 1718052264594495111, align 8 release monotonic
+  %o126 = extractvalue { i64, i1 } %p126, 0
+  %f126 = extractvalue { i64, i1 } %p126, 1
+  %m126 = mul i64 %h125, 31
+  %h126 = add i64 %m126, %o126
+  %z127 = zext i1 %f126 to i64
+  %m127 = mul i64 %h126, 31
+  %h127 = add i64 %m127, %z127
+  store i64 7911787613314993203, ptr @g64, align 8 atomic seq_cst
+  fence seq_cst
+  %l128 = load i64, ptr @g64, align 8 atomic seq_cst
+  %m128 = mul i64 %h127, 31
+  %h128 = add i64 %m128, %l128
+  %o129 = atomicrmw xchg ptr @g8, i8 -1, align 1 acquire
+  %e129 = sext i8 %o129 to i64
+  %m129 = mul i64 %h128, 31
+  %h129 = add i64 %m129, %e129
+  %o130 = atomicrmw add ptr @g8, i8 1, align 1 seq_cst
+  %e130 = sext i8 %o130 to i64
+  %m130 = mul i64 %h129, 31
+  %h130 = add i64 %m130, %e130
+  %o131 = atomicrmw sub ptr @g8, i8 3, align 1 acq_rel
+  %e131 = sext i8 %o131 to i64
+  %m131 = mul i64 %h130, 31
+  %h131 = add i64 %m131, %e131
+  %o132 = atomicrmw and ptr @g8, i8 3, align 1 monotonic
+  %e132 = sext i8 %o132 to i64
+  %m132 = mul i64 %h131, 31
+  %h132 = add i64 %m132, %e132
+  %o133 = atomicrmw or ptr @g8, i8 3, align 1 release
+  %e133 = sext i8 %o133 to i64
+  %m133 = mul i64 %h132, 31
+  %h133 = add i64 %m133, %e133
+  %o134 = atomicrmw xor ptr @g8, i8 127, align 1 acquire
+  %e134 = sext i8 %o134 to i64
+  %m134 = mul i64 %h133, 31
+  %h134 = add i64 %m134, %e134
+  %o135 = atomicrmw nand ptr @g8, i8 -128, align 1 seq_cst
+  %e135 = sext i8 %o135 to i64
+  %m135 = mul i64 %h134, 31
+  %h135 = add i64 %m135, %e135
+  %o136 = atomicrmw max ptr @g8, i8 -128, align 1 acq_rel
+  %e136 = sext i8 %o136 to i64
+  %m136 = mul i64 %h135, 31
+  %h136 = add i64 %m136, %e136
+  %o137 = atomicrmw min ptr @g8, i8 -128, align 1 monotonic
+  %e137 = sext i8 %o137 to i64
+  %m137 = mul i64 %h136, 31
+  %h137 = add i64 %m137, %e137
+  %o138 = atomicrmw umax ptr @g8, i8 -30, align 1 release
+  %e138 = sext i8 %o138 to i64
+  %m138 = mul i64 %h137, 31
+  %h138 = add i64 %m138, %e138
+  %o139 = atomicrmw umin ptr @g8, i8 -128, align 1 acquire
+  %e139 = sext i8 %o139 to i64
+  %m139 = mul i64 %h138, 31
+  %h139 = add i64 %m139, %e139
+  %p140 = cmpxchg ptr @g8, i8 -128, i8 -38, align 1 seq_cst seq_cst
+  %o140 = extractvalue { i8, i1 } %p140, 0
+  %f140 = extractvalue { i8, i1 } %p140, 1
+  %e140 = sext i8 %o140 to i64
+  %m140 = mul i64 %h139, 31
+  %h140 = add i64 %m140, %e140
+  %z141 = zext i1 %f140 to i64
+  %m141 = mul i64 %h140, 31
+  %h141 = add i64 %m141, %z141
+  %p142 = cmpxchg ptr @g8, i8 -37, i8 -29, align 1 release monotonic
+  %o142 = extractvalue { i8, i1 } %p142, 0
+  %f142 = extractvalue { i8, i1 } %p142, 1
+  %e142 = sext i8 %o142 to i64
+  %m142 = mul i64 %h141, 31
+  %h142 = add i64 %m142, %e142
+  %z143 = zext i1 %f142 to i64
+  %m143 = mul i64 %h142, 31
+  %h143 = add i64 %m143, %z143
+  store i8 16, ptr @g8, align 1 atomic seq_cst
+  fence seq_cst
+  %l144 = load i8, ptr @g8, align 1 atomic seq_cst
+  %e144 = sext i8 %l144 to i64
+  %m144 = mul i64 %h143, 31
+  %h144 = add i64 %m144, %e144
+  %o145 = atomicrmw xchg ptr @g16, i16 -1, align 2 seq_cst
+  %e145 = sext i16 %o145 to i64
+  %m145 = mul i64 %h144, 31
+  %h145 = add i64 %m145, %e145
+  %o146 = atomicrmw add ptr @g16, i16 1, align 2 acq_rel
+  %e146 = sext i16 %o146 to i64
+  %m146 = mul i64 %h145, 31
+  %h146 = add i64 %m146, %e146
+  %o147 = atomicrmw sub ptr @g16, i16 -1, align 2 monotonic
+  %e147 = sext i16 %o147 to i64
+  %m147 = mul i64 %h146, 31
+  %h147 = add i64 %m147, %e147
+  %o148 = atomicrmw and ptr @g16, i16 -1, align 2 release
+  %e148 = sext i16 %o148 to i64
+  %m148 = mul i64 %h147, 31
+  %h148 = add i64 %m148, %e148
+  %o149 = atomicrmw or ptr @g16, i16 127, align 2 acquire
+  %e149 = sext i16 %o149 to i64
+  %m149 = mul i64 %h148, 31
+  %h149 = add i64 %m149, %e149
+  %o150 = atomicrmw xor ptr @g16, i16 3, align 2 seq_cst
+  %e150 = sext i16 %o150 to i64
+  %m150 = mul i64 %h149, 31
+  %h150 = add i64 %m150, %e150
+  %o151 = atomicrmw nand ptr @g16, i16 3, align 2 acq_rel
+  %e151 = sext i16 %o151 to i64
+  %m151 = mul i64 %h150, 31
+  %h151 = add i64 %m151, %e151
+  %o152 = atomicrmw max ptr @g16, i16 -1, align 2 monotonic
+  %e152 = sext i16 %o152 to i64
+  %m152 = mul i64 %h151, 31
+  %h152 = add i64 %m152, %e152
+  %o153 = atomicrmw min ptr @g16, i16 -1, align 2 release
+  %e153 = sext i16 %o153 to i64
+  %m153 = mul i64 %h152, 31
+  %h153 = add i64 %m153, %e153
+  %o154 = atomicrmw umax ptr @g16, i16 127, align 2 acquire
+  %e154 = sext i16 %o154 to i64
+  %m154 = mul i64 %h153, 31
+  %h154 = add i64 %m154, %e154
+  %o155 = atomicrmw umin ptr @g16, i16 1, align 2 seq_cst
+  %e155 = sext i16 %o155 to i64
+  %m155 = mul i64 %h154, 31
+  %h155 = add i64 %m155, %e155
+  %p156 = cmpxchg weak ptr @g16, i16 1, i16 -10012, align 2 seq_cst seq_cst
+  %o156 = extractvalue { i16, i1 } %p156, 0
+  %f156 = extractvalue { i16, i1 } %p156, 1
+  %e156 = sext i16 %o156 to i64
+  %m156 = mul i64 %h155, 31
+  %h156 = add i64 %m156, %e156
+  %z157 = zext i1 %f156 to i64
+  %m157 = mul i64 %h156, 31
+  %h157 = add i64 %m157, %z157
+  %p158 = cmpxchg ptr @g16, i16 -10011, i16 -16919, align 2 release monotonic
+  %o158 = extractvalue { i16, i1 } %p158, 0
+  %f158 = extractvalue { i16, i1 } %p158, 1
+  %e158 = sext i16 %o158 to i64
+  %m158 = mul i64 %h157, 31
+  %h158 = add i64 %m158, %e158
+  %z159 = zext i1 %f158 to i64
+  %m159 = mul i64 %h158, 31
+  %h159 = add i64 %m159, %z159
+  store i16 -20799, ptr @g16, align 2 atomic seq_cst
+  fence seq_cst
+  %l160 = load i16, ptr @g16, align 2 atomic seq_cst
+  %e160 = sext i16 %l160 to i64
+  %m160 = mul i64 %h159, 31
+  %h160 = add i64 %m160, %e160
+  %o161 = atomicrmw xchg ptr @g32, i32 1623581469, align 4 acq_rel
+  %e161 = sext i32 %o161 to i64
+  %m161 = mul i64 %h160, 31
+  %h161 = add i64 %m161, %e161
+  %o162 = atomicrmw add ptr @g32, i32 127, align 4 monotonic
+  %e162 = sext i32 %o162 to i64
+  %m162 = mul i64 %h161, 31
+  %h162 = add i64 %m162, %e162
+  %o163 = atomicrmw sub ptr @g32, i32 3, align 4 release
+  %e163 = sext i32 %o163 to i64
+  %m163 = mul i64 %h162, 31
+  %h163 = add i64 %m163, %e163
+  %o164 = atomicrmw and ptr @g32, i32 -128, align 4 acquire
+  %e164 = sext i32 %o164 to i64
+  %m164 = mul i64 %h163, 31
+  %h164 = add i64 %m164, %e164
+  %o165 = atomicrmw or ptr @g32, i32 -128, align 4 seq_cst
+  %e165 = sext i32 %o165 to i64
+  %m165 = mul i64 %h164, 31
+  %h165 = add i64 %m165, %e165
+  %o166 = atomicrmw xor ptr @g32, i32 127, align 4 acq_rel
+  %e166 = sext i32 %o166 to i64
+  %m166 = mul i64 %h165, 31
+  %h166 = add i64 %m166, %e166
+  %o167 = atomicrmw nand ptr @g32, i32 -805136772, align 4 monotonic
+  %e167 = sext i32 %o167 to i64
+  %m167 = mul i64 %h166, 31
+  %h167 = add i64 %m167, %e167
+  %o168 = atomicrmw max ptr @g32, i32 -508528645, align 4 release
+  %e168 = sext i32 %o168 to i64
+  %m168 = mul i64 %h167, 31
+  %h168 = add i64 %m168, %e168
+  %o169 = atomicrmw min ptr @g32, i32 3, align 4 acquire
+  %e169 = sext i32 %o169 to i64
+  %m169 = mul i64 %h168, 31
+  %h169 = add i64 %m169, %e169
+  %o170 = atomicrmw umax ptr @g32, i32 -33948757, align 4 seq_cst
+  %e170 = sext i32 %o170 to i64
+  %m170 = mul i64 %h169, 31
+  %h170 = add i64 %m170, %e170
+  %o171 = atomicrmw umin ptr @g32, i32 3, align 4 acq_rel
+  %e171 = sext i32 %o171 to i64
+  %m171 = mul i64 %h170, 31
+  %h171 = add i64 %m171, %e171
+  %p172 = cmpxchg ptr @g32, i32 3, i32 -573078799, align 4 seq_cst seq_cst
+  %o172 = extractvalue { i32, i1 } %p172, 0
+  %f172 = extractvalue { i32, i1 } %p172, 1
+  %e172 = sext i32 %o172 to i64
+  %m172 = mul i64 %h171, 31
+  %h172 = add i64 %m172, %e172
+  %z173 = zext i1 %f172 to i64
+  %m173 = mul i64 %h172, 31
+  %h173 = add i64 %m173, %z173
+  %p174 = cmpxchg weak ptr @g32, i32 -573078798, i32 -886159781, align 4 release monotonic
+  %o174 = extractvalue { i32, i1 } %p174, 0
+  %f174 = extractvalue { i32, i1 } %p174, 1
+  %e174 = sext i32 %o174 to i64
+  %m174 = mul i64 %h173, 31
+  %h174 = add i64 %m174, %e174
+  %z175 = zext i1 %f174 to i64
+  %m175 = mul i64 %h174, 31
+  %h175 = add i64 %m175, %z175
+  store i32 1043051869, ptr @g32, align 4 atomic seq_cst
+  fence seq_cst
+  %l176 = load i32, ptr @g32, align 4 atomic seq_cst
+  %e176 = sext i32 %l176 to i64
+  %m176 = mul i64 %h175, 31
+  %h176 = add i64 %m176, %e176
+  %o177 = atomicrmw xchg ptr @g64, i64 9105506966694236861, align 8 monotonic
+  %m177 = mul i64 %h176, 31
+  %h177 = add i64 %m177, %o177
+  %o178 = atomicrmw add ptr @g64, i64 3, align 8 release
+  %m178 = mul i64 %h177, 31
+  %h178 = add i64 %m178, %o178
+  %o179 = atomicrmw sub ptr @g64, i64 4623112579190702228, align 8 acquire
+  %m179 = mul i64 %h178, 31
+  %h179 = add i64 %m179, %o179
+  %o180 = atomicrmw and ptr @g64, i64 7839581997248244542, align 8 seq_cst
+  %m180 = mul i64 %h179, 31
+  %h180 = add i64 %m180, %o180
+  %o181 = atomicrmw or ptr @g64, i64 4407775355255041868, align 8 acq_rel
+  %m181 = mul i64 %h180, 31
+  %h181 = add i64 %m181, %o181
+  %o182 = atomicrmw xor ptr @g64, i64 6290182896855599616, align 8 monotonic
+  %m182 = mul i64 %h181, 31
+  %h182 = add i64 %m182, %o182
+  %o183 = atomicrmw nand ptr @g64, i64 7611091337689730931, align 8 release
+  %m183 = mul i64 %h182, 31
+  %h183 = add i64 %m183, %o183
+  %o184 = atomicrmw max ptr @g64, i64 1, align 8 acquire
+  %m184 = mul i64 %h183, 31
+  %h184 = add i64 %m184, %o184
+  %o185 = atomicrmw min ptr @g64, i64 1, align 8 seq_cst
+  %m185 = mul i64 %h184, 31
+  %h185 = add i64 %m185, %o185
+  %o186 = atomicrmw umax ptr @g64, i64 85, align 8 acq_rel
+  %m186 = mul i64 %h185, 31
+  %h186 = add i64 %m186, %o186
+  %o187 = atomicrmw umin ptr @g64, i64 -1531936440523972864, align 8 monotonic
+  %m187 = mul i64 %h186, 31
+  %h187 = add i64 %m187, %o187
+  %p188 = cmpxchg ptr @g64, i64 85, i64 -71615230372671483, align 8 seq_cst seq_cst
+  %o188 = extractvalue { i64, i1 } %p188, 0
+  %f188 = extractvalue { i64, i1 } %p188, 1
+  %m188 = mul i64 %h187, 31
+  %h188 = add i64 %m188, %o188
+  %z189 = zext i1 %f188 to i64
+  %m189 = mul i64 %h188, 31
+  %h189 = add i64 %m189, %z189
+  %p190 = cmpxchg ptr @g64, i64 -71615230372671482, i64 -8864008210348275345, align 8 release monotonic
+  %o190 = extractvalue { i64, i1 } %p190, 0
+  %f190 = extractvalue { i64, i1 } %p190, 1
+  %m190 = mul i64 %h189, 31
+  %h190 = add i64 %m190, %o190
+  %z191 = zext i1 %f190 to i64
+  %m191 = mul i64 %h190, 31
+  %h191 = add i64 %m191, %z191
+  store i64 -1676293503363018299, ptr @g64, align 8 atomic seq_cst
+  fence seq_cst
+  %l192 = load i64, ptr @g64, align 8 atomic seq_cst
+  %m192 = mul i64 %h191, 31
+  %h192 = add i64 %m192, %l192
+  ret i64 %h192
+}
+
+; A pointer cell: exchange, then compare-and-exchange won and lost. The result is 0b111 when each found what it should.
+define i64 @n_ptr() {
+entry:
+  %first = atomicrmw xchg ptr @slot, ptr @g8, align 8 seq_cst
+  %was_null = icmp eq ptr %first, null
+  %pair = cmpxchg ptr @slot, ptr @g8, ptr @g16, align 8 seq_cst seq_cst
+  %won = extractvalue { ptr, i1 } %pair, 1
+  %lost_pair = cmpxchg ptr @slot, ptr @g8, ptr @g32, align 8 acq_rel acquire
+  %found = extractvalue { ptr, i1 } %lost_pair, 0
+  %lost = extractvalue { ptr, i1 } %lost_pair, 1
+  %kept = icmp eq ptr %found, @g16
+  %a = zext i1 %was_null to i64
+  %b = zext i1 %won to i64
+  %b2 = shl i64 %b, 1
+  %c = zext i1 %kept to i64
+  %c4 = shl i64 %c, 2
+  %d = zext i1 %lost to i64
+  %d8 = shl i64 %d, 3
+  %ab = or i64 %a, %b2
+  %abc = or i64 %ab, %c4
+  %r = or i64 %abc, %d8
+  ret i64 %r
+}
+
+; lock xadd: %n increments.
+define void @n_race_add(ptr %cell, i64 %n) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, label %entry ], [ %i2, label %loop ]
+  %old = atomicrmw add ptr %cell, i64 1, align 8 seq_cst
+  %i2 = add i64 %i, 1
+  %more = icmp slt i64 %i2, %n
+  br i1 %more, label %loop, label %done
+done:
+  ret void
+}
+
+; lock xadd of a negation: %n decrements of 3.
+define void @n_race_sub(ptr %cell, i64 %n) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, label %entry ], [ %i2, label %loop ]
+  %old = atomicrmw sub ptr %cell, i64 3, align 8 monotonic
+  %i2 = add i64 %i, 1
+  %more = icmp slt i64 %i2, %n
+  br i1 %more, label %loop, label %done
+done:
+  ret void
+}
+
+; The program's own compare-and-exchange loop: %n increments of 5.
+define void @n_race_cas(ptr %cell, i64 %n) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, label %entry ], [ %i2, label %next ]
+  br label %try
+try:
+  %seen = load i64, ptr %cell, align 8 atomic acquire
+  %want = add i64 %seen, 5
+  %pair = cmpxchg ptr %cell, i64 %seen, i64 %want, align 8 acq_rel acquire
+  %won = extractvalue { i64, i1 } %pair, 1
+  br i1 %won, label %next, label %try
+next:
+  %i2 = add i64 %i, 1
+  %more = icmp slt i64 %i2, %n
+  br i1 %more, label %loop, label %done
+done:
+  ret void
+}
+
+; The lock cmpxchg loop the backend writes for an operation with no instruction of its own: %n times, the cell's
+; low 32 bits are complemented (xor) and bit 40 is set (or).
+define void @n_race_loop(ptr %cell, i64 %n) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, label %entry ], [ %i2, label %loop ]
+  %old = atomicrmw xor ptr %cell, i64 4294967295, align 8 seq_cst
+  %old2 = atomicrmw or ptr %cell, i64 1099511627776, align 8 release
+  %i2 = add i64 %i, 1
+  %more = icmp slt i64 %i2, %n
+  br i1 %more, label %loop, label %done
+done:
+  ret void
+}
+
+define i32 @main() {
+entry:
+  %ops = call i64 () @n_ops()
+  %p0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %ops)
+  %v8 = load i8, ptr @g8, align 1
+  %v16 = load i16, ptr @g16, align 2
+  %v32 = load i32, ptr @g32, align 4
+  %v64 = load i64, ptr @g64, align 8
+  %e8 = sext i8 %v8 to i64
+  %e16 = sext i16 %v16 to i64
+  %e32 = sext i32 %v32 to i64
+  %q0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %e8)
+  %q1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %e16)
+  %q2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %e32)
+  %q3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v64)
+  %ptrs = call i64 () @n_ptr()
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %ptrs)
+  %r1 = call i64 (ptr, i64, i64) @c_race(ptr @n_race_add, i64 7, i64 200000)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r1)
+  %r2 = call i64 (ptr, i64, i64) @c_race(ptr @n_race_sub, i64 7, i64 200000)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r2)
+  %r3 = call i64 (ptr, i64, i64) @c_race(ptr @n_race_cas, i64 7, i64 100000)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r3)
+  %r4 = call i64 (ptr, i64, i64) @c_race(ptr @n_race_loop, i64 7, i64 50001)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r4)
+  ret i32 0
+}

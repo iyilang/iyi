@@ -311,6 +311,15 @@ pub def shift_imm(digit : Int32, size : Int32, rm : Int32, count : Int64) : XFor
   with_imm(op_digit(size == 8 ? 0xC0 : 0xC1, size, digit, rm), count, 1)
 end
 
+# Double-precision shifts by %cl: rm <- rm shifted, the vacated bits filled from reg (shld 0F A5, shrd 0F AD).
+pub def shld_cl(size : Int32, reg : Int32, rm : Int32) : XForm
+  two_byte(op_rr(0xA5, size, reg, rm))
+end
+
+pub def shrd_cl(size : Int32, reg : Int32, rm : Int32) : XForm
+  two_byte(op_rr(0xAD, size, reg, rm))
+end
+
 # A shift by one: the D0/D1 form, with no count byte.
 pub def shift_one(digit : Int32, size : Int32, rm : Int32) : XForm
   op_digit(size == 8 ? 0xD0 : 0xD1, size, digit, rm)
@@ -420,6 +429,11 @@ end
 
 pub def xchg(size : Int32, reg : Int32, rm : Int32) : XForm
   op_rr(size == 8 ? 0x86 : 0x87, size, reg, rm)
+end
+
+# mfence (0F AE F0).
+pub def mfence : XForm
+  two_byte(op_digit(0xAE, 32, 6, 0))
 end
 
 # ---- SSE and SSE2 scalar floating point ------------------------------------

@@ -375,6 +375,51 @@ check_twin() {
 }
 check_abi() { check_twin "$1" abi "$WORK/abi_twin" "$XFIX/abi_c.c"; }
 check_hazards() { check_twin "$1" hazards "$WORK/hazards_twin"; }
+check_wide_abi() { check_twin "$1" wide_abi "$WORK/wide_abi_twin" "$XFIX/wide_abi_c.c"; }
+check_atomic() { check_twin "$1" atomic "$WORK/atomic_twin" "$XFIX/atomic_c.c" -lpthread; }
+# check_atomic_shape DRV: the disassembly of atomic.ir, compiled by DRV, has the instructions its text asks for:
+# a lock cmpxchg for each cmpxchg and each atomicrmw with no instruction of its own, a lock xadd for each add and
+# sub, an xchg for each exchange and each seq_cst store, an mfence for each seq_cst fence, and no cmpxchg or xadd
+# without the lock prefix. A lost update cannot be made to happen on demand; the instruction can be read.
+check_atomic_shape() {
+  local drv=$1
+  [ -n "${disassembler:-}" ] || return 124
+  rm -f "$WORK/s.atomic.o"
+  if ! "$drv" obj "$(native_path "$XFIX/atomic.ir")" "$(native_path "$WORK/s.atomic.o")" >"$WORK/s.atomic.log" 2>&1 || [ ! -s "$WORK/s.atomic.o" ]; then
+    cat "$WORK/s.atomic.log"
+    return 124
+  fi
+  "$disassembler" -d "$WORK/s.atomic.o" >"$WORK/s.atomic.txt" 2>"$WORK/s.atomic.err" || return 124
+  "$PY" - "$(native_path "$XFIX/atomic.ir")" "$(native_path "$WORK/s.atomic.txt")" <<'PY'
+import re
+import sys
+
+ir = open(sys.argv[1], encoding="utf-8").read()
+asm = open(sys.argv[2], encoding="utf-8", errors="replace").read()
+# llvm-objdump prints the prefix on a line of its own: join it to the instruction it locks, as GNU objdump prints it.
+asm = re.sub(r"\block[ \t]*\n[^\n]*?\t(?=[a-z])", "lock ", asm)
+loops = len(re.findall(r"= atomicrmw (?:and|or|xor|nand|max|min|umax|umin) ", ir))
+want = {
+    "lock cmpxchg": len(re.findall(r"= cmpxchg\b", ir)) + loops,
+    "lock xadd": len(re.findall(r"= atomicrmw (?:add|sub) ", ir)),
+    "xchg": len(re.findall(r"= atomicrmw xchg ", ir)) + len(re.findall(r"^\s*store .* atomic seq_cst$", ir, re.M)),
+    "mfence": len(re.findall(r"^\s*fence seq_cst$", ir, re.M)),
+}
+got = {
+    "lock cmpxchg": len(re.findall(r"\block\s+cmpxchg", asm)),
+    "lock xadd": len(re.findall(r"\block\s+xadd", asm)),
+    "xchg": len(re.findall(r"(?<![a-z])xchg", asm)),
+    "mfence": len(re.findall(r"\bmfence\b", asm)),
+}
+unlocked = len(re.findall(r"(?<![a-z])(?:cmpxchg|xadd)", asm)) - got["lock cmpxchg"] - got["lock xadd"]
+bad = unlocked != 0 or min(want.values()) == 0
+for name in want:
+    print(f"{name}: {got[name]} in the object, {want[name]} asked for")
+    bad = bad or got[name] != want[name]
+print(f"cmpxchg or xadd without the lock prefix: {unlocked}")
+sys.exit(1 if bad else 0)
+PY
+}
 # check_fixture DRV BASE: the fixture, compiled by DRV and linked by cc, runs equal to the hosted twin of step 4.
 check_fixture() {
   local drv=$1 base=$2
@@ -394,6 +439,8 @@ check_fixture() {
 check_arith() { check_fixture "$1" arith; }
 check_narrow_call() { check_fixture "$1" narrow_call; }
 check_iyiresult() { check_fixture "$1" iyiresult; }
+check_wide() { check_fixture "$1" wide; }
+check_atomics() { check_fixture "$1" atomics; }
 
 if [ "$runs" -eq 1 ]; then
   echo "== 6. a program with no libc: native start code, native program, the ELF executable linker"
@@ -413,13 +460,17 @@ if [ "$runs" -eq 1 ]; then
     fail "elf_hello does not run linked by cc"
   fi
 
-  echo "== 7. System V against cc: the conformance fixture and the hazard fixture print what their C twins print"
+  echo "== 7. System V against cc: the conformance fixtures and the hazard fixture print what their C twins print"
   if cc -O2 "$XFIX/abi_twin.c" "$XFIX/abi_c.c" -o "$WORK/abi_twin.bin" >"$WORK/abi_twin.log" 2>&1 \
       && run_program "$WORK/abi_twin.bin" "$WORK/abi_twin" && [ "$(cat "$WORK/abi_twin.status")" = 0 ] \
+      && cc -O2 "$XFIX/wide_abi_twin.c" "$XFIX/wide_abi_c.c" -o "$WORK/wide_abi_twin.bin" >"$WORK/wide_abi_twin.log" 2>&1 \
+      && run_program "$WORK/wide_abi_twin.bin" "$WORK/wide_abi_twin" && [ "$(cat "$WORK/wide_abi_twin.status")" = 0 ] \
+      && cc -O2 "$XFIX/atomic_twin.c" "$XFIX/atomic_c.c" -lpthread -o "$WORK/atomic_twin.bin" >"$WORK/atomic_twin.log" 2>&1 \
+      && run_program "$WORK/atomic_twin.bin" "$WORK/atomic_twin" && [ "$(cat "$WORK/atomic_twin.status")" = 0 ] \
       && cc -O1 -fwrapv "$XFIX/hazards_twin.c" -o "$WORK/hazards_twin.bin" >"$WORK/hazards_twin.log" 2>&1 \
       && run_program "$WORK/hazards_twin.bin" "$WORK/hazards_twin" && [ "$(cat "$WORK/hazards_twin.status")" = 0 ]; then
     for allocator in linear pin; do
-      for check in check_abi check_hazards; do
+      for check in check_abi check_wide_abi check_atomic check_hazards; do
         if IYI_NATIVE_REGALLOC=$allocator "$check" "$DRV" >"$WORK/$check.$allocator.log" 2>&1; then
           echo "$check under $allocator: $(wc -l <"$WORK/${check#check_}_twin.out" | tr -d ' ') lines equal"
         else
@@ -429,7 +480,7 @@ if [ "$runs" -eq 1 ]; then
       done
     done
   else
-    cat "$WORK/abi_twin.log" "$WORK/hazards_twin.log" 2>/dev/null
+    cat "$WORK/abi_twin.log" "$WORK/wide_abi_twin.log" "$WORK/atomic_twin.log" "$WORK/hazards_twin.log" 2>/dev/null
     fail "the C twins do not build and run"
   fi
 
@@ -453,6 +504,16 @@ if [ "$runs" -eq 1 ]; then
     echo "scanned $scanned functions: none addresses memory below rsp"
   fi
 
+  echo "== 8b. atomics: every cmpxchg and xadd is locked, a seq_cst store is an xchg and a seq_cst fence an mfence"
+  for allocator in linear pin; do
+    if IYI_NATIVE_REGALLOC=$allocator check_atomic_shape "$DRV" >"$WORK/atomic_shape.$allocator.log" 2>&1; then
+      echo "under $allocator: $(tr '\n' ';' <"$WORK/atomic_shape.$allocator.log")"
+    else
+      cat "$WORK/atomic_shape.$allocator.log"
+      fail "the atomics fixture's instructions under $allocator"
+    fi
+  done
+
   echo "== 9. differential run: generated programs print what the Python reference computed"
   SEEDS="1 2 3 5 8 13 21 34 55 89 144 233 377 610 987 1597 2584 4181 6765 10946 17711 28657 46368 75025"
   generated=0
@@ -463,7 +524,7 @@ if [ "$runs" -eq 1 ]; then
     fi
     for allocator in linear pin; do
       if IYI_NATIVE_REGALLOC=$allocator "$DRV" obj "$(native_path "$WORK/g$seed.ir")" "$(native_path "$WORK/g$seed.o")" >"$WORK/g$seed.log" 2>&1 \
-          && cc "$WORK/g$seed.o" -o "$WORK/g$seed.bin" >"$WORK/g$seed.link.log" 2>&1 \
+          && cc "$WORK/g$seed.o" "$FIX/rt_stub.c" -o "$WORK/g$seed.bin" >"$WORK/g$seed.link.log" 2>&1 \
           && run_program "$WORK/g$seed.bin" "$WORK/g$seed" \
           && { cat "$WORK/g$seed.out"; echo "status $(cat "$WORK/g$seed.status")"; } >"$WORK/g$seed.got" \
           && cmp -s "$WORK/g$seed.got" "$WORK/g$seed.expected"; then
@@ -647,12 +708,66 @@ prove_mutation "targets: a triple with no native target falls back to aarch64" \
   '  "no native target for #{mod.target.original_triple}" # refuse-unknown-triple' \
   '  aarch64_target(darwin) # refuse-unknown-triple' \
   check_no_target
+ABI=src/compiler/native/amd64/abi.iyi
+prove_mutation "i128 add: the high halves add without the carry" "$ISEL" \
+  'tied(XOp::Adc, a[1], b[1])]) # wide-add-carry' \
+  'tied(XOp::Add, a[1], b[1])]) # wide-add-carry' \
+  check_wide
+prove_mutation "i128 shift: an amount of 64 or more is taken as the amount less 64, with no half moved" "$ISEL" \
+  '      return [cmov_cc(zero, lo, cc_ne), cmov_cc(lo, hi, cc_ne)] # wide-shift-over-63' \
+  '      return [lo, hi] # wide-shift-over-63' \
+  check_wide
+prove_mutation "i128 compare: the high halves subtract without the borrow of the low ones" "$ISEL" \
+  '    tied(XOp::Sbb, x[1], y[1]) # wide-compare-borrow' \
+  '    tied(XOp::Sub, x[1], y[1]) # wide-compare-borrow' \
+  check_wide_abi
+prove_mutation "i128 multiply: the high half of a 64 x 64 product is read from rax" "$ISEL" \
+  '    move(vop(hi), phys(rdx), false) # wide-mul-high-half' \
+  '    move(vop(hi), phys(rax), false) # wide-mul-high-half' \
+  check_wide
+prove_mutation "System V: an i128 on the stack is not aligned to 16 bytes" "$ABI" \
+  '        stack = ((stack + 15_i64) // 16_i64) * 16_i64 # i128-stack-alignment' \
+  '        stack = stack + 0_i64 # i128-stack-alignment' \
+  check_wide_abi
+prove_mutation "System V: an i128 that goes to the stack takes the last free register with it" "$ABI" \
+  '        stack = ((stack + 15_i64) // 16_i64) * 16_i64 # i128-stack-alignment' \
+  '        stack = ((stack + 15_i64) // 16_i64) * 16_i64 # i128-stack-alignment
+        gpr_next = desc.integer_args.size' \
+  check_wide_abi
+prove_mutation "atomics: cmpxchg is written without the lock prefix" "$ENCODE" \
+  'put(with_mem(locked(cmpxchg(inst.size, reg(inst.uses[1]), 0)), mem_base(reg(inst.uses[0]), 0_i64))) # lock-cmpxchg' \
+  'put(with_mem(cmpxchg(inst.size, reg(inst.uses[1]), 0), mem_base(reg(inst.uses[0]), 0_i64))) # lock-cmpxchg' \
+  check_atomic_shape
+prove_mutation "atomics: xadd is written without the lock prefix" "$ENCODE" \
+  'put(with_mem(locked(xadd(inst.size, reg(inst.defs[0]), 0)), mem_base(reg(inst.uses[1]), 0_i64))) # lock-xadd' \
+  'put(with_mem(xadd(inst.size, reg(inst.defs[0]), 0), mem_base(reg(inst.uses[1]), 0_i64))) # lock-xadd' \
+  check_atomic_shape
+prove_mutation "atomics: a seq_cst store is a plain mov" "$ISEL" \
+  '    exchange(ptr, v, bits) # seq-cst-store-xchg' \
+  '    store_leaf(v, vop(ptr), 0_i64, t) # seq-cst-store-xchg' \
+  check_atomic_shape
+prove_mutation "atomics: a seq_cst fence emits nothing" "$ISEL" \
+  '    emit(xop(XOp::Mfence)) if aux.ordering == Ordering::SeqCst' \
+  '    emit(xop(XOp::Mfence)) if false' \
+  check_atomic_shape
+prove_mutation "atomics: the expected value of a cmpxchg is not moved into rax" "$ISEL" \
+  '    move(phys(rax), vop(expected), false) # cmpxchg-expected-in-rax' \
+  '    move(phys(rax), vop(expected), false) if false # cmpxchg-expected-in-rax' \
+  check_atomics
+prove_mutation "atomics: the success flag of a cmpxchg reads the opposite of ZF" "$ISEL" \
+  '    won = set_flag(cc_e) # cmpxchg-success-from-zf' \
+  '    won = set_flag(cc_ne) # cmpxchg-success-from-zf' \
+  check_atomics
+prove_mutation "atomics: atomicrmw sub adds its operand" "$ISEL" \
+  '      d = rmw == "sub" ? tied_imm(XOp::Neg, value, 0_i64) : copy_reg(value) # rmw-sub-negates' \
+  '      d = copy_reg(value) # rmw-sub-negates' \
+  check_atomic
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 19 ] || fail "the mutation inventory is not 19"
+[ "$mutation_total" -eq 32 ] || fail "the mutation inventory is not 32"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 19 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 32 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 19 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 32 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

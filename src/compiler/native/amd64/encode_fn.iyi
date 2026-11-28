@@ -17,7 +17,7 @@ import compiler/native/obj/object::{Reloc, RelocKind}
 import compiler/native/emit::{EncodedFunction, EncodeError}
 import compiler/native/amd64/opcodes::{XOp, amd64_op}
 import compiler/native/amd64/regs::{rsp, rbp}
-import compiler/native/amd64/encode::{XForm, XMem, EncodedForm, encode_form, mem_base, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, imul_rm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps}
+import compiler/native/amd64/encode::{XForm, XMem, EncodedForm, encode_form, mem_base, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps}
 import compiler/native/amd64/asm::{assemble_att}
 
 # A rel32 field the encoder must write once the target block is placed.
@@ -211,6 +211,10 @@ pub class FnEncoder
       put(shift_cl(5, 64, reg(inst.defs[0])))
     elsif op == XOp::Sar
       put(shift_cl(7, 64, reg(inst.defs[0])))
+    elsif op == XOp::Shld
+      put(shld_cl(64, reg(inst.uses[1]), reg(inst.defs[0])))
+    elsif op == XOp::Shrd
+      put(shrd_cl(64, reg(inst.uses[1]), reg(inst.defs[0])))
     elsif op == XOp::ShlImm
       put(shift_imm(4, 64, reg(inst.defs[0]), inst.imm))
     elsif op == XOp::ShrImm
@@ -293,6 +297,14 @@ pub class FnEncoder
       put(cvtt(inst.size == 64, 64, reg(inst.defs[0]), reg(inst.uses[0])))
     elsif op == XOp::CvtF2F
       put(cvt_fp(inst.size == 64, reg(inst.defs[0]), reg(inst.uses[0])))
+    elsif op == XOp::LockCmpxchg
+      put(with_mem(locked(cmpxchg(inst.size, reg(inst.uses[1]), 0)), mem_base(reg(inst.uses[0]), 0_i64))) # lock-cmpxchg
+    elsif op == XOp::LockXadd
+      put(with_mem(locked(xadd(inst.size, reg(inst.defs[0]), 0)), mem_base(reg(inst.uses[1]), 0_i64))) # lock-xadd
+    elsif op == XOp::Xchg
+      put(with_mem(xchg(inst.size, reg(inst.defs[0]), 0), mem_base(reg(inst.uses[1]), 0_i64)))
+    elsif op == XOp::Mfence
+      put(mfence)
     elsif op == XOp::InlineAsm
       emit_asm(inst)
     else

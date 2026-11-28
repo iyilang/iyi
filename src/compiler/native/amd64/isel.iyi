@@ -496,6 +496,19 @@ class X64Isel
   # The leaves of a constant. A float constant's bits go through a gpr.
   def const_leaves(c : Inst) : Array(Int32)
     t = c.type
+    if c.op == Op::ConstInt && i128?(t)
+      return [const_gpr(c.aux_int), const_gpr(c.aux_hi)]
+    end
+    if c.op == Op::ConstInt && long_int?(t)
+      given = c.int_words(64)
+      acc = [] of Int32
+      k = 0
+      while k < t.bits // 64
+        acc << const_gpr(k < given.size ? given[k] : 0_i64)
+        k = k + 1
+      end
+      return acc
+    end
     if c.op == Op::ConstInt
       return [const_gpr(wrap_const(c.aux_int, t))]
     end
@@ -605,23 +618,56 @@ class X64Isel
 
   # ---- the function ------------------------------------------------------------------------------
 
-  def wide?(t : IrType) : Bool
-    t.int? && t.bits > 64
+  # An i128 is two registers, low then high (SPEC 2.2: i128 values are pairs).
+  def i128?(t : IrType) : Bool
+    t.int? && t.bits == 128
   end
 
-  # The first integer of more than 64 bits the function computes with, or nil. An aggregate that holds one is moved
-  # by its 64-bit words and is not refused.
+  # An integer over 64 bits that is not an i128.
+  def long_int?(t : IrType) : Bool
+    t.int? && t.bits > 64 && t.bits != 128
+  end
+
+  # An integer over 64 bits other than i128 used in a way this back end does not lower, or nil. As on aarch64, such
+  # an integer is lowered as its 64-bit words for exactly what the hosted compiler does with one: an extension of a
+  # value of at most 64 bits, a constant, a plain load and store, and a truncation back to at most 64 bits.
   def first_wide_int : IrType?
-    @fn.fn_type.param_types.each { |t| return t if wide?(t) }
+    @fn.fn_type.param_types.each { |t| return t if long_int?(t) }
     rt = @fn.fn_type.return_type
-    return rt if wide?(rt)
+    return rt if long_int?(rt)
     @fn.blocks.each do |b|
       b.insts.each do |i|
-        return i.type if wide?(i.type)
-        i.args.each { |a| return a.type if wide?(a.type) }
+        carried = long_int?(i.type) ? i.type : nil
+        i.args.each { |a| carried = a.type if long_int?(a.type) }
+        next unless carried
+        op = i.op
+        next if is_const_op?(op) && carried.bits % 64 == 0
+        next if (op == Op::ZExt || op == Op::SExt) && long_int?(i.type) && i.args[0].type.int? && i.args[0].type.bits <= 64 && i.type.bits % 64 == 0
+        next if op == Op::Trunc && long_int?(i.args[0].type) && i.args[0].type.bits % 64 == 0 && i.type.bits <= 64
+        next if op == Op::Load && i.aux.as(MemAux).ordering == Ordering::NotAtomic && i.type.bits % 64 == 0
+        next if op == Op::Store && i.aux.as(MemAux).ordering == Ordering::NotAtomic && long_int?(i.args[0].type) && i.args[0].type.bits % 64 == 0 && !long_int?(i.args[1].type)
+        return carried
       end
     end
     nil
+  end
+
+  # Operations on i128 not lowered here, as on aarch64: integer-to-float conversions, casts other than extensions
+  # and truncation, switches, and atomic accesses.
+  def wide_unsupported?(i : Inst) : Bool
+    op = i.op
+    if op == Op::SIToFP || op == Op::UIToFP
+      return i128?(i.args[0].type)
+    end
+    if op == Op::Trunc || op == Op::ZExt || op == Op::SExt || op == Op::PtrToInt || op == Op::IntToPtr || op == Op::BitCast || op == Op::AddrSpaceCast
+      return true if i128?(i.type) && op != Op::ZExt && op != Op::SExt
+      return i128?(i.args[0].type) && op != Op::Trunc
+    end
+    return i128?(i.args[0].type) if op == Op::Switch
+    return i128?(i.args[1].type) if op == Op::CmpXchg || op == Op::AtomicRmw
+    return i128?(i.type) && i.aux.as(MemAux).ordering != Ordering::NotAtomic if op == Op::Load
+    return i128?(i.args[0].type) && i.aux.as(MemAux).ordering != Ordering::NotAtomic if op == Op::Store
+    false
   end
 
   def naked_fn? : Bool
@@ -632,7 +678,7 @@ class X64Isel
     return run_naked if naked_fn?
     wide = first_wide_int
     if wide
-      fail("an #{wide} value is not lowered for x86_64 yet: integers over 64 bits are a later slice")
+      fail("an #{wide} value is used in a way that is not lowered for x86_64: past 128 bits the native backend lowers an extension of a value of at most 64 bits, a constant, a plain load and store, and a truncation")
       return @mf
     end
     # One MIR block per IR block, in order, so block indices agree with the IR's.
@@ -853,6 +899,10 @@ class X64Isel
 
   def lower_inst(i : Inst) : Nil
     return if failed?
+    if wide_unsupported?(i)
+      fail("#{i.op} on an i128 is not lowered for x86_64")
+      return
+    end
     op = i.op
     if op == Op::Alloca
       lower_alloca(i)
@@ -917,8 +967,10 @@ class X64Isel
       lower_switch(i)
     elsif op == Op::Unreachable
       emit(xop(XOp::Ud2))
-    elsif op == Op::CmpXchg || op == Op::AtomicRmw
-      fail("#{op} is not lowered for x86_64 yet: atomics are a later slice")
+    elsif op == Op::CmpXchg
+      lower_cmpxchg(i)
+    elsif op == Op::AtomicRmw
+      lower_atomicrmw(i)
     elsif op == Op::ThreadLocalAddr || op == Op::ThreadPointer
       fail("#{op} is not lowered for x86_64 yet: thread-locals are a later slice")
     elsif op == Op::LandingPad || op == Op::Resume || op == Op::CatchSwitch || op == Op::CatchPad || op == Op::CatchRet || op == Op::CleanupPad || op == Op::CleanupRet
@@ -967,11 +1019,11 @@ class X64Isel
     bind_result(i, regs)
   end
 
-  # A store. A release or weaker store is a plain mov; a seq_cst store needs xchg or mfence and is refused by name.
+  # A store. A release or weaker store is a plain mov, which x86_64's ordering allows; a seq_cst store is xchg.
   def lower_store(i : Inst) : Nil
     aux = i.aux.as(MemAux)
     if aux.ordering == Ordering::SeqCst
-      fail("a seq_cst store is not lowered for x86_64 yet: atomics are a later slice")
+      lower_seq_cst_store(i)
       return
     end
     vals = materialize(i.args[0])
@@ -1009,17 +1061,166 @@ class X64Isel
     bind_result(i, [d])
   end
 
+  # A fence. x86_64 keeps every pair of accesses in order but a store followed by a load of another location, so
+  # only a seq_cst fence emits anything: mfence.
   def lower_fence(i : Inst) : Nil
     aux = i.aux.as(MemAux)
     return if aux.single_thread
-    if aux.ordering == Ordering::SeqCst
-      fail("a seq_cst fence is not lowered for x86_64 yet: atomics are a later slice")
+    emit(xop(XOp::Mfence)) if aux.ordering == Ordering::SeqCst
+  end
+
+  # ---- atomics -----------------------------------------------------------------------------------
+  #
+  # Every ordering takes the same instructions: a locked instruction is a full barrier, which is at least what
+  # any ordering asks for (Intel SDM volume 3, 9.2.3.9). A load of any ordering is a plain mov (lower_load).
+
+  # The width in memory of an atomic operand, or a refusal when it is not an integer or a pointer of 8, 16, 32 or
+  # 64 bits.
+  def atomic_bits(t : IrType, what : String) : Int32
+    bits = (t.pointer? || t.int?) ? mem_bits(t) : 0
+    return bits if bits == 8 || bits == 16 || bits == 32 || bits == 64
+    fail("#{what} of #{t} is not lowered for x86_64: an atomic operand is an integer or a pointer of 8, 16, 32 or 64 bits")
+    0
+  end
+
+  # xchg with a memory operand: the register and the memory swap, and the processor locks without a prefix (SDM,
+  # XCHG). The register returned holds what the memory held.
+  def exchange(ptr : Int32, value : Int32, bits : Int32) : Int32
+    d = gpr
+    move(vop(d), vop(value), false)
+    m = xop(XOp::Xchg)
+    m.size = bits
+    m.defs << vop(d)
+    m.uses << vop(d)
+    m.uses << vop(ptr)
+    emit(m)
+    d
+  end
+
+  # A seq_cst store is xchg, as LLVM emits it: a plain mov would let a later load of another location run before
+  # the store is visible. A float's bits go through a general register.
+  def lower_seq_cst_store(i : Inst) : Nil
+    t = i.args[0].type
+    v = first_leaf(i.args[0])
+    bits = 0
+    if t.float? && (t.bits == 32 || t.bits == 64)
+      bits = t.bits
+      v = move_bits_to_gp(v, bits)
+    else
+      bits = atomic_bits(t, "a seq_cst store")
     end
+    return if failed?
+    ptr = first_leaf(i.args[1])
+    exchange(ptr, v, bits) # seq-cst-store-xchg
+  end
+
+  # lock cmpxchg [ptr], newv with `expected` in rax: the memory takes newv when it holds what rax does, and rax
+  # takes what the memory held either way (SDM, CMPXCHG). Returns the register that takes rax; the flags are the
+  # instruction's, and the copy out of rax leaves them alone.
+  def compare_exchange(ptr : Int32, expected : Int32, newv : Int32, bits : Int32) : Int32
+    move(phys(rax), vop(expected), false) # cmpxchg-expected-in-rax
+    m = xop(XOp::LockCmpxchg)
+    m.size = bits
+    m.uses << vop(ptr)
+    m.uses << vop(newv)
+    m.uses << phys(rax)
+    m.defs << phys(rax)
+    emit(m)
+    found = gpr
+    move(vop(found), phys(rax), false)
+    found
+  end
+
+  # cmpxchg: the value found and whether the exchange happened, which is ZF. The flag is taken before the value
+  # is normalised, because normalising may write the flags.
+  def lower_cmpxchg(i : Inst) : Nil
+    t = i.args[1].type
+    bits = atomic_bits(t, "cmpxchg")
+    return if failed?
+    ptr = first_leaf(i.args[0])
+    expected = first_leaf(i.args[1])
+    newv = first_leaf(i.args[2])
+    found = compare_exchange(ptr, expected, newv, bits)
+    won = set_flag(cc_e) # cmpxchg-success-from-zf
+    bind_result(i, [canon(found, t), won])
+  end
+
+  # atomicrmw. xchg is one instruction, and add and sub are lock xadd (a subtraction adds the negation), which
+  # leaves the old value in its register. The others are a lock cmpxchg loop, as LLVM emits: `old` is what the
+  # memory held when it was last read, and the loop ends when the memory still held it at the exchange. After a
+  # failed exchange of under 64 bits `old` is not canonical above its width; the compare of min and max extends
+  # it first, the stored bits are the low ones, and the result is normalised once the loop has ended.
+  def lower_atomicrmw(i : Inst) : Nil
+    aux = i.aux.as(MemAux)
+    t = i.args[1].type
+    bits = atomic_bits(t, "atomicrmw")
+    return if failed?
+    ptr = first_leaf(i.args[0])
+    value = first_leaf(i.args[1])
+    rmw = aux.rmw_op
+    if rmw == "xchg"
+      bind_result(i, [canon(exchange(ptr, value, bits), t)])
+      return
+    end
+    if rmw == "add" || rmw == "sub"
+      d = rmw == "sub" ? tied_imm(XOp::Neg, value, 0_i64) : copy_reg(value) # rmw-sub-negates
+      m = xop(XOp::LockXadd)
+      m.size = bits
+      m.defs << vop(d)
+      m.uses << vop(d)
+      m.uses << vop(ptr)
+      emit(m)
+      bind_result(i, [canon(d, t)])
+      return
+    end
+    unless rmw == "and" || rmw == "or" || rmw == "xor" || rmw == "nand" || rmw == "max" || rmw == "min" || rmw == "umax" || rmw == "umin"
+      fail("atomicrmw #{rmw} is not lowered for x86_64")
+      return
+    end
+    old = gpr
+    load = xop(XOp::Load)
+    load.size = bits
+    load.signed = bits < 64
+    load.defs << vop(old)
+    load.uses << vop(ptr)
+    emit(load)
+    loop_block = new_block("atomicrmw.loop")
+    done_block = new_block("atomicrmw.done")
+    emit(branch(loop_block.index))
+    @cur = loop_block
+    newv = value
+    if rmw == "and"
+      newv = tied(XOp::And, old, value)
+    elsif rmw == "or"
+      newv = tied(XOp::Or, old, value)
+    elsif rmw == "xor"
+      newv = tied(XOp::Xor, old, value)
+    elsif rmw == "nand"
+      newv = tied_imm(XOp::Not, tied(XOp::And, old, value), 0_i64)
+    else
+      signed = rmw == "max" || rmw == "min"
+      greater = rmw == "max" || rmw == "umax"
+      lhs = signed ? canon(old, t) : zext(old, t)
+      rhs = signed ? canon(value, t) : zext(value, t)
+      compare(lhs, rhs)
+      cc = signed ? (greater ? cc_g : cc_l) : (greater ? cc_a : cc_b)
+      newv = cmov_cc(old, value, cc)
+    end
+    found = compare_exchange(ptr, old, newv, bits)
+    move(vop(old), vop(found), false)
+    branch_if(cc_ne, loop_block.index) # rmw-retry-on-miss
+    emit(branch(done_block.index))
+    @cur = done_block
+    bind_result(i, [canon(old, t)])
   end
 
   def lower_int_binop(i : Inst) : Nil
     t = i.type
     op = i.op
+    if i128?(t)
+      wide_binop(i)
+      return
+    end
     a = first_leaf(i.args[0])
     constant = int_const(i.args[1])
     if op == Op::Shl || op == Op::LShr || op == Op::AShr
@@ -1075,6 +1276,230 @@ class X64Isel
     bind_result(i, [canon(tied(kind, a, b), t)])
   end
 
+  # ---- i128: two registers, low then high --------------------------------------------------------
+
+  def wide_binop(i : Inst) : Nil
+    a = materialize(i.args[0])
+    b = materialize(i.args[1])
+    op = i.op
+    if op == Op::Add
+      # add then adc: the copy `tied` makes between them is a mov, which leaves the carry alone.
+      lo = tied(XOp::Add, a[0], b[0])
+      bind_result(i, [lo, tied(XOp::Adc, a[1], b[1])]) # wide-add-carry
+    elsif op == Op::Sub
+      lo = tied(XOp::Sub, a[0], b[0])
+      bind_result(i, [lo, tied(XOp::Sbb, a[1], b[1])])
+    elsif op == Op::Mul
+      bind_result(i, wide_mul(a, b))
+    elsif op == Op::And
+      bind_result(i, [tied(XOp::And, a[0], b[0]), tied(XOp::And, a[1], b[1])])
+    elsif op == Op::Or
+      bind_result(i, [tied(XOp::Or, a[0], b[0]), tied(XOp::Or, a[1], b[1])])
+    elsif op == Op::Xor
+      bind_result(i, [tied(XOp::Xor, a[0], b[0]), tied(XOp::Xor, a[1], b[1])])
+    elsif op == Op::Shl || op == Op::LShr || op == Op::AShr
+      bind_result(i, wide_shift(op, a, b[0]))
+    else
+      bind_result(i, wide_divide(op, a, b))
+    end
+  end
+
+  # The unsigned 64 x 64 -> 128 product: [low, high]. One-operand mul takes rax and leaves rdx:rax.
+  def mul_full(a : Int32, b : Int32) : Array(Int32)
+    move(phys(rax), vop(a), false)
+    m = xop(XOp::Mul1)
+    m.uses << vop(b)
+    m.uses << phys(rax)
+    m.defs << phys(rax)
+    m.defs << phys(rdx)
+    emit(m)
+    lo = gpr
+    move(vop(lo), phys(rax), false)
+    hi = gpr
+    move(vop(hi), phys(rdx), false) # wide-mul-high-half
+    [lo, hi]
+  end
+
+  # The low 128 bits of a product: the low halves give the low word and the start of the high word, and the two
+  # cross products add into the high word. The product of the high halves lies wholly above 2^128.
+  def wide_mul(a : Array(Int32), b : Array(Int32)) : Array(Int32)
+    low = mul_full(a[0], b[0])
+    cross = tied(XOp::Add, tied(XOp::Imul, a[0], b[1]), tied(XOp::Imul, a[1], b[0]))
+    [low[0], tied(XOp::Add, low[1], cross)]
+  end
+
+  # The unsigned 128 x 128 product's low 128 bits and an overflow flag (0 or 1): [lo, hi, overflow]. It overflows
+  # when a partial product lies at or above 2^128, or a carry leaves the high word.
+  def umul_wide(a : Array(Int32), b : Array(Int32)) : Array(Int32)
+    p0 = mul_full(a[0], b[0])
+    p1 = mul_full(a[0], b[1])
+    p2 = mul_full(a[1], b[0])
+    p3 = mul_full(a[1], b[1])
+    s1 = tied(XOp::Add, p0[1], p1[0])
+    c1 = set_flag(cc_b)
+    s2 = tied(XOp::Add, s1, p2[0])
+    c2 = set_flag(cc_b)
+    above = tied(XOp::Or, tied(XOp::Or, p3[0], p3[1]), tied(XOp::Or, tied(XOp::Or, p1[1], p2[1]), tied(XOp::Or, c1, c2)))
+    compare_zero(above)
+    [p0[0], s2, set_flag(cc_ne)]
+  end
+
+  # |x| as a 128-bit magnitude, computed as (x ^ m) - m with m the sign mask: [lo, hi, m]. Both xors come before
+  # the sub, so nothing but a mov lies between the sub and the sbb that reads its borrow.
+  def abs_wide(x : Array(Int32)) : Array(Int32)
+    m = tied_imm(XOp::SarImm, x[1], 63_i64)
+    x0 = tied(XOp::Xor, x[0], m)
+    x1 = tied(XOp::Xor, x[1], m)
+    lo = tied(XOp::Sub, x0, m)
+    [lo, tied(XOp::Sbb, x1, m), m]
+  end
+
+  # Signed 128-bit multiply with overflow: [lo, hi, overflow]. The magnitudes multiply unsigned and the product is
+  # negated when the signs differ. It overflows when the magnitude product does, or when bit 127 is set and the
+  # value is not exactly -2^127.
+  def signed_mul_overflow(a : Array(Int32), b : Array(Int32)) : Array(Int32)
+    pa = abs_wide(a)
+    pb = abs_wide(b)
+    mag = umul_wide([pa[0], pa[1]], [pb[0], pb[1]])
+    neg_mask = tied(XOp::Xor, pa[2], pb[2])
+    neg = tied_imm(XOp::ShrImm, neg_mask, 63_i64)
+    r0 = tied(XOp::Xor, mag[0], neg_mask)
+    r1 = tied(XOp::Xor, mag[1], neg_mask)
+    lo = tied(XOp::Sub, r0, neg_mask)
+    hi = tied(XOp::Sbb, r1, neg_mask)
+    bit = tied_imm(XOp::ShrImm, mag[1], 63_i64)
+    min_hi = const_gpr(1_i64 << 63)
+    compare_zero(mag[0])
+    e_lo = set_flag(cc_e)
+    compare(mag[1], min_hi)
+    e_hi = set_flag(cc_e)
+    exact = tied(XOp::And, tied(XOp::And, e_lo, e_hi), neg)
+    bad = tied(XOp::And, bit, tied_imm(XOp::XorImm, exact, 1_i64))
+    [lo, hi, tied(XOp::Or, mag[2], bad)]
+  end
+
+  # shld or shrd: `a` shifted by cl, its vacated bits filled from `fill`. The processor masks the count to 0..63.
+  def double_shift(op : XOp, a : Int32, fill : Int32, count : Int32) : Int32
+    d = gpr
+    move(vop(d), vop(a), false)
+    move(phys(rcx), vop(count), false)
+    m = xop(op)
+    m.defs << vop(d)
+    m.uses << vop(d)
+    m.uses << vop(fill)
+    m.uses << phys(rcx)
+    emit(m)
+    d
+  end
+
+  # A 128-bit shift by the low half of the amount (what LLVM emits). shld or shrd and the plain shift give both
+  # halves for an amount under 64, since the processor masks the count; for 64 or more (bit 6 of the amount) the
+  # shifted half moves into the other one and zero or the sign fills the half it left.
+  def wide_shift(op : Op, a : Array(Int32), s : Int32) : Array(Int32)
+    zero = const_gpr(0_i64)
+    if op == Op::Shl
+      hi = double_shift(XOp::Shld, a[1], a[0], s)
+      lo = shift(XOp::Shl, a[0], s)
+      compare_zero(tied_imm(XOp::AndImm, s, 64_i64))
+      return [cmov_cc(zero, lo, cc_ne), cmov_cc(lo, hi, cc_ne)] # wide-shift-over-63
+    end
+    lo = double_shift(XOp::Shrd, a[0], a[1], s)
+    hi = shift(op == Op::LShr ? XOp::Shr : XOp::Sar, a[1], s)
+    fill = op == Op::LShr ? zero : tied_imm(XOp::SarImm, a[1], 63_i64)
+    compare_zero(tied_imm(XOp::AndImm, s, 64_i64))
+    [cmov_cc(hi, lo, cc_ne), cmov_cc(fill, hi, cc_ne)]
+  end
+
+  # Calls a runtime helper that returns an i128 under the C convention, in rax:rdx: [low, high]. `ints` travel in
+  # the integer argument registers, in order; `fp`, when it is a register, in xmm0.
+  def call_wide_helper(name : String, ints : Array(Int32), fp : Int32) : Array(Int32)
+    index = symbol_index(name)
+    return [gpr, gpr] if failed?
+    k = 0
+    while k < ints.size
+      move(phys(@desc.integer_args[k]), vop(ints[k]), false)
+      k = k + 1
+    end
+    move(phys(@desc.fp_args[0]), vop(fp), true) if fp >= 0
+    @mf.frame.has_calls = true
+    m = xop(XOp::Call)
+    m.sym = index
+    m.call = true
+    m.clobbers = @desc.caller_saved
+    emit(m)
+    lo = gpr
+    move(vop(lo), phys(@desc.integer_results[0]), false)
+    hi = gpr
+    move(vop(hi), phys(@desc.integer_results[1]), false)
+    [lo, hi]
+  end
+
+  # Division and remainder, as on aarch64: the runtime helpers take two i128 values (rdi:rsi and rdx:rcx) and
+  # return one.
+  def wide_divide(op : Op, a : Array(Int32), b : Array(Int32)) : Array(Int32)
+    name = "__iyi_native_divti3"
+    if op == Op::UDiv
+      name = "__iyi_native_udivti3"
+    elsif op == Op::SRem
+      name = "__iyi_native_modti3"
+    elsif op == Op::URem
+      name = "__iyi_native_umodti3"
+    end
+    call_wide_helper(name, [a[0], a[1], b[0], b[1]], -1)
+  end
+
+  # An i128 comparison. Equality compares the or of the halves' xors with zero. An ordering compares the low halves
+  # and subtracts the high halves with that borrow (cmp, sbb), so CF, SF and OF describe the whole 128-bit
+  # difference; ZF does not, so the operands swap for the predicates that would need it.
+  def lower_icmp128(i : Inst) : Nil
+    ordinal = i.aux_int
+    a = materialize(i.args[0])
+    b = materialize(i.args[1])
+    if ordinal == 0_i64 || ordinal == 1_i64
+      compare_zero(tied(XOp::Or, tied(XOp::Xor, a[0], b[0]), tied(XOp::Xor, a[1], b[1])))
+      bind_result(i, [set_flag(int_cc(ordinal))])
+      return
+    end
+    x = a
+    y = b
+    if ordinal == 2_i64 || ordinal == 5_i64 || ordinal == 6_i64 || ordinal == 9_i64
+      x = b
+      y = a
+    end
+    cc = cc_l
+    if ordinal == 2_i64 || ordinal == 4_i64
+      cc = cc_b
+    elsif ordinal == 3_i64 || ordinal == 5_i64
+      cc = cc_ae
+    elsif ordinal == 7_i64 || ordinal == 9_i64
+      cc = cc_ge
+    end
+    compare(x[0], y[0])
+    tied(XOp::Sbb, x[1], y[1]) # wide-compare-borrow
+    bind_result(i, [set_flag(cc)])
+  end
+
+  # The overflow family at 128 bits: the value's two halves and the flag. Add and subtract chain the carry or the
+  # borrow, and the flags of the high half's adc or sbb are the whole operation's: OF signed, CF unsigned.
+  def lower_overflow128(i : Inst, id : IntrinsicId) : Nil
+    form = overflow_form(id)
+    a = materialize(i.args[0])
+    b = materialize(i.args[1])
+    if form.mul
+      bind_result(i, form.signed ? signed_mul_overflow(a, b) : umul_wide(a, b))
+      return
+    end
+    lo = tied(form.sub ? XOp::Sub : XOp::Add, a[0], b[0])
+    hi = tied(form.sub ? XOp::Sbb : XOp::Adc, a[1], b[1])
+    bind_result(i, [lo, hi, set_flag(form.signed ? cc_o : cc_b)])
+  end
+
+  # A float or a double to i128, as on aarch64: the runtime helper takes a double in xmm0.
+  def fp_to_wide(src : Int32, src_bits : Int32, signed : Bool) : Array(Int32)
+    value = src_bits == 32 ? convert(XOp::CvtF2F, src, 64, true) : src
+    call_wide_helper(signed ? "__iyi_native_fptosi_sat_i128" : "__iyi_native_fptoui_sat_i128", [] of Int32, value)
+  end
+
   def lower_fp_binop(i : Inst) : Nil
     a = first_leaf(i.args[0])
     b = first_leaf(i.args[1])
@@ -1090,6 +1515,10 @@ class X64Isel
   end
 
   def lower_icmp(i : Inst) : Nil
+    if i128?(i.args[0].type)
+      lower_icmp128(i)
+      return
+    end
     ordinal = i.aux_int
     t = i.args[0].type
     a = first_leaf(i.args[0])
@@ -1192,6 +1621,17 @@ class X64Isel
     src_type = i.args[0].type
     src = first_leaf(i.args[0])
     t = i.type
+    if i128?(t) || long_int?(t)
+      # The low word, then the words above it: zero for a zero extension, the sign for a sign extension.
+      words = [op == Op::ZExt ? zext(src, src_type) : signed_value(src, src_type)] of Int32
+      k = 1
+      while k < t.bits // 64
+        words << (op == Op::ZExt ? const_gpr(0_i64) : tied_imm(XOp::SarImm, words[0], 63_i64))
+        k = k + 1
+      end
+      bind_result(i, words)
+      return
+    end
     if op == Op::Trunc
       bind_result(i, [canon(src, t)])
     elsif op == Op::ZExt
@@ -1252,6 +1692,10 @@ class X64Isel
   def lower_fp_to_int(i : Inst, signed : Bool) : Nil
     bits = i.args[0].type.bits
     src = first_leaf(i.args[0])
+    if i128?(i.type)
+      bind_result(i, fp_to_wide(src, bits, signed))
+      return
+    end
     first = convert(XOp::CvtF2I, src, bits, false)
     if signed || i.type.bits < 64
       bind_result(i, [canon(first, i.type)])
@@ -2066,6 +2510,10 @@ class X64Isel
   # CF and OF when the high half of the product is not zero.
   def lower_overflow(i : Inst, id : IntrinsicId) : Nil
     form = overflow_form(id)
+    if i128?(i.args[0].type)
+      lower_overflow128(i, id)
+      return
+    end
     t = i.args[0].type
     a = first_leaf(i.args[0])
     b = first_leaf(i.args[1])

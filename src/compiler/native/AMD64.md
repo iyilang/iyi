@@ -31,12 +31,13 @@ normalised (`Movsx`, or `AndImm 1` for i1).
 | addresses | `Lea` `LeaFrame` `LeaOutgoing` `LeaSym` `LoadGot` |
 | memory | `Load` `Store` `LoadFrame` `StoreFrame` `StoreOutgoing` |
 | frame | `PushFp` `MovFp` `SpAdjust` `ProbeSp` `SpStore` `SpLoad` `PopFp` |
-| tied integer | `Add` `Sub` `And` `Or` `Xor` `Imul` `Adc` `Sbb`, the `Imm` forms, `Shl` `Shr` `Sar` and their `Imm` forms, `Neg` `Not` |
+| tied integer | `Add` `Sub` `And` `Or` `Xor` `Imul` `Adc` `Sbb`, the `Imm` forms, `Shl` `Shr` `Sar` and their `Imm` forms, `Shld` `Shrd`, `Neg` `Not` |
 | fixed-register | `Cqo` `Idiv` `Div` `Mul1` |
 | widths | `Movsx` `Movzx` |
 | flags | `Cmp` `CmpImm` `Test` `Ucomi`, read by `Setcc` `Cmov` `Jcc` |
 | control | `Jmp` `Jcc` `Call` `CallInd` `JmpInd` `Ret` `Ud2` |
 | SSE2 scalar | `FAdd` `FSub` `FMul` `FDiv` `FSqrt` `CvtI2F` `CvtF2I` `CvtF2F` |
+| atomics | `LockCmpxchg` `LockXadd` `Xchg` `Mfence` |
 | inline asm | `InlineAsm` |
 
 `MovImm` is `mov r32, imm32` for a value of at most 32 unsigned bits (the
@@ -67,8 +68,9 @@ the second source. Nothing in the allocator knows the word "tied".
 | Operation | In | Out |
 |---|---|---|
 | `Idiv` `Div` | dividend in rax; rdx is its sign (`Cqo`) or zero | quotient rax, remainder rdx |
-| `Mul1` (unsigned 64-bit multiply with overflow) | rax | rdx:rax, CF and OF |
-| `Shl` `Shr` `Sar` by a register | count in rcx | |
+| `Mul1` (unsigned 64 x 64 multiply: the overflow form, and the partial products of an i128 multiply) | rax | rdx:rax, CF and OF |
+| `Shl` `Shr` `Sar` by a register, `Shld` `Shrd` | count in rcx | |
+| `LockCmpxchg` | the expected value in rax | the value found in rax; ZF when the exchange happened |
 | a call | the argument registers; al on a variadic call | rax, rdx, xmm0, xmm1 |
 
 The selector moves values into and out of these registers and names them as
@@ -117,6 +119,12 @@ The internal convention is `lower.iyi`'s walk with this target's registers:
 results in rax rdx rcx rsi rdi r8 and xmm0..xmm7, and the address of a result
 that travels in memory in rax.
 
+An i128 is two INTEGER eightbytes, low then high (psABI 3.2.3): two argument
+registers when two are free, else 16 bytes of the stack area at a 16-byte
+boundary, never one half in each, and a later integer argument still takes a
+register the i128 left free. It is returned in rax (low) and rdx (high). The
+internal convention passes it as its two leaves, like any other pair.
+
 Every argument is made first and the argument registers are loaded last, so no
 argument's code runs after an earlier argument's register is written.
 
@@ -124,15 +132,59 @@ Symbols are position-independent: a definition's address is `lea sym(%rip)`,
 an external declaration's is read from its GOT entry, and a direct call is
 `call sym` with the PLT-relative relocation.
 
+## Integers of 128 bits
+
+An i128 is two registers, low then high, as on aarch64. What LLVM emits is
+the reference for each sequence.
+
+| Operation | Sequence |
+|---|---|
+| `add`, `sub` | `add` then `adc`, `sub` then `sbb`. The copy `tied` makes between the two is a `mov`, which leaves the carry alone |
+| `mul` | `mul` (rdx:rax) of the low halves, then the two cross products by `imul`, added into the high half |
+| `shl`, `lshr`, `ashr` | `shld` or `shrd` with the plain shift, both by cl, which the processor masks to 0..63; then `test` of bit 6 of the amount and two `cmov`s move the shifted half across and fill with zero or the sign |
+| `icmp eq`, `ne` | the `or` of the halves' `xor`s, tested |
+| `icmp` orderings | `cmp` of the low halves then `sbb` of the high ones, read as `b` `ae` `l` `ge`; ZF is not the whole value's, so the operands swap for the other four predicates |
+| `zext`, `sext` from at most 64 bits | the value, then zero or `sar 63` of it |
+| `trunc` | the low half |
+| the overflow family | add and subtract read OF or CF of the `adc` or `sbb`; multiply takes all four partial products (unsigned), or the magnitudes' product negated (signed) |
+| `sdiv` `udiv` `srem` `urem` | a call of `__iyi_native_divti3`, `udivti3`, `modti3`, `umodti3`, as aarch64 does: two i128 arguments, an i128 result |
+| `fptosi`, `fptoui` to i128 | a call of `__iyi_native_fptosi_sat_i128` or `fptoui_sat_i128` with a double in xmm0, as aarch64 does |
+
+An integer over 128 bits is its 64-bit words for what the hosted compiler
+does with one, as on aarch64: an extension of a value of at most 64 bits, a
+constant, a plain load and store, and a truncation to at most 64 bits.
+
+## Atomics
+
+Every ordering takes the same instructions. A locked instruction is a full
+barrier (Intel SDM volume 3, 9.2.3.9), which is at least what any ordering
+asks for, and the processor's own ordering already gives a plain load and a
+plain store everything short of seq_cst.
+
+| Operation | Instruction |
+|---|---|
+| a load of any ordering; a store weaker than seq_cst | `mov` |
+| a seq_cst store | `xchg` with the memory, which locks without the prefix. A plain `mov` would let a later load of another location run before the store is visible |
+| `fence seq_cst` | `mfence`; any other fence emits nothing |
+| `cmpxchg` | the expected value into rax, `lock cmpxchg`, the value found out of rax, and the success flag from ZF, taken before the value is normalised |
+| `atomicrmw add`, `sub` | `lock xadd`, which leaves the old value in its register; a subtraction adds the negation |
+| `atomicrmw xchg` | `xchg` |
+| `atomicrmw and` `or` `xor` `nand` `max` `min` `umax` `umin` | a `lock cmpxchg` loop: compute the new value from the old one, exchange, and go round again when the memory had changed |
+
+Operands are integers and pointers of 8, 16, 32 and 64 bits; the instruction
+takes the operand's width, and the old value is normalised to the register
+form afterwards.
+
 ## Not supported yet
 
 Each is refused by name, with the function, and no object is written.
 
 | Construct | Refusal |
 |---|---|
-| integers over 64 bits | `an i128 value is not lowered for x86_64 yet: integers over 64 bits are a later slice` |
-| `cmpxchg`, `atomicrmw` | `CmpXchg is not lowered for x86_64 yet: atomics are a later slice` |
-| a seq_cst store or fence | `a seq_cst store is not lowered for x86_64 yet: atomics are a later slice` |
+| an integer over 128 bits, outside the four uses above | `an i256 value is used in a way that is not lowered for x86_64: past 128 bits the native backend lowers an extension of a value of at most 64 bits, a constant, a plain load and store, and a truncation` |
+| i128: an integer-to-float conversion, a cast other than an extension or a truncation, a switch, an atomic access | `SIToFP on an i128 is not lowered for x86_64` |
+| an atomic operand that is not an integer or a pointer of 8, 16, 32 or 64 bits | `atomicrmw of float is not lowered for x86_64: an atomic operand is an integer or a pointer of 8, 16, 32 or 64 bits` |
+| `atomicrmw` with a floating-point operation | `atomicrmw fadd is not lowered for x86_64` |
 | thread-locals, the thread pointer | `ThreadLocalAddr is not lowered for x86_64 yet: thread-locals are a later slice` |
 | a load or store of a width that is not 8, 16, 32 or 64 bits | `a load of i24 is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits` |
 | inline asm with an `r` or `x` operand | `the asm input 'r' is not lowered for x86_64 yet: only named registers and tied operands are` |
@@ -141,9 +193,7 @@ Each is refused by name, with the function, and no object is written.
 | a C result over 16 bytes without an sret parameter | `a result over 16 bytes is returned through sret` |
 | exception pads | `a reachable exception pad (...) is a named error: iyi emits no exception tables` |
 
-A switch is a compare chain; jump tables are a later slice. A load of any
-ordering and a store weaker than seq_cst are plain moves, which x86's ordering
-allows.
+A switch is a compare chain; jump tables are a later slice.
 
 `sdiv` and `srem` of the smallest integer by -1 trap on x86_64 (`idiv` raises
 #DE) where aarch64 returns the smallest integer. Both are legal: the IR calls
@@ -187,12 +237,24 @@ x86_64:
   directions: arguments past the register limits, every eightbyte class
   passed and returned, sret, byval, variadic al, stack alignment, and the
   callee-saved registers, which a C caller fills with sentinels.
+- `wide_abi.ir` against cc-compiled C in both directions: an i128 in two
+  registers, on the stack whole when one register is left, at its 16-byte
+  boundary there, and returned in rax and rdx; and every i128 predicate on
+  pairs whose high halves are equal.
+- `atomic.ir` against its C twin: every `atomicrmw` operation, `cmpxchg`
+  won and lost, and a seq_cst store, at 8, 16, 32 and 64 bits and on a
+  pointer; and four threads at once on one cell through `lock xadd`, the
+  program's own compare-and-exchange loop and the backend's.
+- the disassembly of `atomic.ir`'s object: a `lock cmpxchg`, a `lock xadd`,
+  an `xchg` and an `mfence` for each operation that asks for one, and no
+  `cmpxchg` or `xadd` without the prefix. A lost update cannot be made to
+  happen on demand, so the prefix is read.
 - `hazards.ir` against its C twin: the two-address, fixed-register, flag,
   width, immediate and rip-relative cases above.
 - a scan of every object for an operand below rsp.
 - 24 seeds of `bench/native_amd64_gen.py` against its Python reference,
-  under both allocators.
+  under both allocators, at 8, 16, 32, 64 and 128 bits.
 - a module for a triple no native target compiles for (x86_64 Windows,
   wasm32, x86_64 FreeBSD) is refused by its triple, with no object.
-- 19 mutations of the selector, the encoder, the frame, the System V walk
+- 25 mutations of the selector, the encoder, the frame, the System V walk
   and the target choice, each caught.

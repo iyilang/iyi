@@ -154,6 +154,12 @@ An integer over 128 bits is its 64-bit words for what the hosted compiler
 does with one, as on aarch64: an extension of a value of at most 64 bits, a
 constant, a plain load and store, and a truncation to at most 64 bits.
 
+An initializer of more than 64 bits is written as its words too
+(`emit.iyi`, shared with aarch64, which used to write the low word extended
+over the whole value: `i128 -2^64` was sixteen zero bytes in a Mach-O object
+as well). `wide_init.ir` reads globals, a constant, a struct, an array and
+thread-locals back against C's `__int128`.
+
 ## Atomics
 
 Every ordering takes the same instructions. A locked instruction is a full
@@ -389,5 +395,5 @@ x86_64:
 - each switch of the jump fixtures takes the form aarch64's takes: seven
   tables with the same entry counts and lowest cases, and two compare
   chains.
-- 55 mutations of the selector, the encoder, the frame, the System V walk
+- 56 mutations of the selector, the encoder, the frame, the System V walk
   and the target choice, each caught.

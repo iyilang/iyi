@@ -573,6 +573,22 @@ check_jump_dense() { check_fixture "$1" jump_dense; }
 check_jump_widths() { check_fixture "$1" jump_widths; }
 check_asm_rt() { check_twin "$1" asm_rt "$WORK/asm_rt_twin"; }
 check_fpint() { check_twin "$1" fpint "$WORK/fpint_twin" -lm; }
+# elf_equal NAME REFERENCE: the object check_twin left for NAME, linked by the ELF executable linker with the native
+# start code and the freestanding runtime, prints what the reference printed too. Returns as a detector does.
+elf_equal() {
+  local name=$1 reference=$2
+  [ "$have_elf_link" -eq 1 ] || return 0
+  if ! "$LINKER" link "$(native_path "$WORK/t.$name.elf")" _start "$(native_path "$START")" "$(native_path "$WORK/t.$name.o")" "$(native_path "$RTFREE")" >"$WORK/t.$name.elf.log" 2>&1; then
+    cat "$WORK/t.$name.elf.log"
+    return 124
+  fi
+  chmod +x "$WORK/t.$name.elf"
+  run_program "$WORK/t.$name.elf" "$WORK/t.$name.elf"
+  [ "$?" -ne 2 ] || return 124
+  diff "$WORK/t.$name.elf.out" "$reference.out" | head -n 4
+  same_run "$WORK/t.$name.elf" "$reference"
+}
+check_wide_init() { check_twin "$1" wide_init "$WORK/wide_init_twin" && elf_equal wide_init "$WORK/wide_init_twin"; }
 check_x86_asm_explicit() { check_fixture "$1" x86_asm_explicit; }
 check_x86_narrow_asm() { check_fixture "$1" x86_narrow_asm; }
 check_x86_asm_clobber() { check_fixture "$1" x86_asm_clobber; }
@@ -623,6 +639,24 @@ if [ "$runs" -eq 1 ]; then
   else
     cat "$WORK/abi_twin.log" "$WORK/wide_abi_twin.log" "$WORK/atomic_twin.log" "$WORK/tls_abi_twin.log" "$WORK/hazards_twin.log" 2>/dev/null
     fail "the C twins do not build and run"
+  fi
+
+  echo "== 7b. data against cc, through both links: i128 initializers"
+  if cc -O2 "$XFIX/wide_init_twin.c" -o "$WORK/wide_init_twin.bin" >"$WORK/wide_init_twin.log" 2>&1 \
+      && run_program "$WORK/wide_init_twin.bin" "$WORK/wide_init_twin" && [ "$(cat "$WORK/wide_init_twin.status")" = 0 ]; then
+    for allocator in linear pin; do
+      for check in check_wide_init; do
+        if IYI_NATIVE_REGALLOC=$allocator "$check" "$DRV" >"$WORK/$check.$allocator.log" 2>&1; then
+          echo "$check under $allocator: equal to the C twin through cc and through the ELF executable linker"
+        else
+          cat "$WORK/$check.$allocator.log"
+          fail "$check under $allocator"
+        fi
+      done
+    done
+  else
+    cat "$WORK/wide_init_twin.log" 2>/dev/null
+    fail "the data twins do not build and run"
   fi
 
   echo "== 8. no instruction addresses memory below rsp: the red zone is never used"
@@ -1008,12 +1042,17 @@ prove_mutation "saturating conversion: a narrow result is not held to its upper 
   '      v = cmov_cc(top, v, cc_g) # sat-narrow-upper-bound' \
   '      v = copy_reg(v) # sat-narrow-upper-bound' \
   check_fpint
+prove_mutation "i128 initializer: the high word is the sign of the low one, not the constant's" \
+  src/compiler/native/emit.iyi \
+  '      i.int_words(t.bits).each do |word| # wide-initializer-words' \
+  '      [i.aux_int, (i.aux_int < 0_i64 ? -1_i64 : 0_i64)].each do |word| # wide-initializer-words' \
+  check_wide_init
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 55 ] || fail "the mutation inventory is not 55"
+[ "$mutation_total" -eq 56 ] || fail "the mutation inventory is not 56"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 55 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 56 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 55 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 56 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

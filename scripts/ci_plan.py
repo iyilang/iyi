@@ -225,8 +225,14 @@ def is_doc(path):
 def is_selfhost(path):
     return ((path.startswith("src/compiler/") and path.endswith((".iyi", ".ir")))
             or path.startswith(("bench/selfhost_", "bench/native_", "bench/macro_", "bench/fixtures/"))
-            or (path.startswith("samples/iyi/") and path.endswith(".iyi"))
             or path == "bench/lib/host.sh")
+
+
+def is_stage_one_sample(path):
+    """A sample the stage one samples gate compiles and runs. It is kept out of
+    is_selfhost because the formatter gate compares every file that rule names,
+    and the samples are not in that comparison."""
+    return path.startswith("samples/iyi/") and path.endswith(".iyi")
 
 
 def is_stale(path):
@@ -380,7 +386,7 @@ def plan(jobs, event, ref, files, bench, ci_jobs=None):
     running = {f: reach.running_jobs(f) for f in changed_bench}
     for found in running.values():
         selected |= found
-    selfhost = any(is_selfhost(f) for f in code_files)
+    selfhost = any(is_selfhost(f) or is_stage_one_sample(f) for f in code_files)
     if selfhost:
         selected |= {name for name in SELFHOST if name in jobs}
     if len(changed_bench) == len(code_files) and all(running.values()):

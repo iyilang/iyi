@@ -1,0 +1,8 @@
+plain two three
+"two words" tail
+a\\b c\d trailing\\
+"quoted \"inner\" text" after
+"" empty-before
+"doubled ""quote"" inside" after
+back\\\\"slashes and space" \\\"literal
+x	y  spaced   out

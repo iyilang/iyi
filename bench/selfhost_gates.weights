@@ -29,6 +29,8 @@
 # seconds times 1.934. typed_parity has no Linux run, so it takes its loaded
 # darwin seconds times 1.934 as an upper bound.
 
+native_coff_exercise 107                       # local: linux 40.2, windows 107 (a workstation, not a CI runner)
+native_pe_exercise 180                         # local: linux 59.2, windows 180 (a workstation, not a CI runner)
 selfhost_ast_exercise 61                       # linux 38.6, windows 60.8
 selfhost_call_cover_exercise 30                # linux 29.7, windows 29.9
 selfhost_closures_exercise 184                 # linux 183.4, windows 181.4

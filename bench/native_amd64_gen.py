@@ -3,13 +3,15 @@
 
 Writes one random integer program in iyi IR for x86_64 Linux, and what it must print and exit with, for the
 differential run of bench/native_amd64_codegen_exercise.sh. A program is a chain of functions of eight parameters
-(two arrive on the stack). Each has straight-line arithmetic at 8, 16, 32 and 64 bits, a loop over a four-word
-array in its frame, a branch that joins in a phi, and a call to the function before it. main prints each
-function's result with printf and exits with seven bits of their xor.
+(two arrive on the stack). Each has straight-line arithmetic at 8, 16, 32 and 64 bits, conversions to double and
+back with arithmetic and compares between them, a loop over a four-word array in its frame, a branch that joins
+in a phi, and a call to the function before it. main prints each function's result with printf and exits with
+seven bits of their xor.
 
 The program is built once, as a list of nodes, and read twice: printed as IR, and evaluated here with the IR's
-wrapping semantics. Every division has a positive divisor and every shift a count under its width, so no node's
-result is undefined. The same seed always writes the same two files.
+wrapping semantics. Every division has a positive divisor and every shift a count under its width, and a double
+is converted back to an integer only where its range is known to fit, so no node's result is undefined. No double
+is infinite or a NaN. The same seed always writes the same two files.
 """
 import random
 import sys
@@ -59,6 +61,18 @@ def evaluate(op, b, args, extra=None):
         return wrap(args[0], b)
     if op == "sext":
         return wrap(signed(args[0], extra), b)
+    if op == "sitofp":
+        return float(signed(args[0], extra))
+    if op == "uitofp":
+        return float(args[0])
+    if op in ("fadd", "fsub", "fmul"):
+        x, y = args
+        return x + y if op == "fadd" else (x - y if op == "fsub" else x * y)
+    if op == "fptosi" or op == "fptoui":
+        return wrap(int(args[0]), b)
+    if op == "fcmp":
+        x, y = args
+        return int({"oeq": x == y, "one": x != y, "olt": x < y, "ole": x <= y, "ogt": x > y, "oge": x >= y}[extra])
     raise ValueError(op)
 
 
@@ -145,9 +159,32 @@ class Function:
             flag = self.add(section, 1, "icmp", [self.pick(section, pool, bits), self.pick(section, pool, bits)], (rng.choice(PREDS), bits))
             out = rng.choice([8, 16, 32, 64])
             name = self.add(section, out, "select", [flag, self.pick(section, pool, out), self.pick(section, pool, out)])
-        else:
+        elif kind < 0.92:
             name = self.add(section, bits, "const", [], rng.choice(EDGE) if rng.random() < 0.6 else rng.getrandbits(64))
+        else:
+            name = self.float_node(section, pool)
         pool.append(name)
+
+    def float_node(self, section, pool):
+        """An integer made through doubles. A double is never in the pool: it lives inside one of these shapes."""
+        rng = self.rng
+        shape = rng.random()
+        if shape < 0.4:
+            # The sum, difference or product of two 32-bit values is under 2^63 in magnitude: fptosi is defined.
+            fa = self.add(section, 0, "sitofp", [self.pick(section, pool, 32)], 32)
+            fb = self.add(section, 0, "sitofp", [self.pick(section, pool, 32)], 32)
+            f = self.add(section, 0, rng.choice(["fadd", "fsub", "fmul"]), [fa, fb])
+            return self.add(section, 64, "fptosi", [f])
+        if shape < 0.6:
+            # Half an unsigned 64-bit value is at most 2^63 as a double: fptoui is defined, and reaches its top bit.
+            one = self.add(section, 64, "const", [], 1)
+            half = self.add(section, 64, "lshr", [self.pick(section, pool, 64), one])
+            f = self.add(section, 0, "uitofp", [half], 64)
+            return self.add(section, 64, "fptoui", [f])
+        fa = self.add(section, 0, rng.choice(["sitofp", "uitofp"]), [self.pick(section, pool, 64)], 64)
+        fb = self.add(section, 0, rng.choice(["sitofp", "uitofp"]), [self.pick(section, pool, 64)], 64)
+        flag = self.add(section, 1, "fcmp", [fa, fb], rng.choice(["oeq", "one", "olt", "ole", "ogt", "oge"]))
+        return self.add(section, 64, "select", [flag, self.pick(section, pool, 64), self.pick(section, pool, 64)])
 
     def run_nodes(self, nodes, env):
         for name, bits, op, args, extra in nodes:
@@ -183,6 +220,14 @@ class Function:
                 out.append("  %s = select i1 %s, %s %s, %s %s" % (name, args[0], t, args[1], t, args[2]))
             elif op in ("trunc", "zext", "sext"):
                 out.append("  %s = %s i%d %s to %s" % (name, op, extra, args[0], t))
+            elif op in ("sitofp", "uitofp"):
+                out.append("  %s = %s i%d %s to double" % (name, op, extra, args[0]))
+            elif op in ("fadd", "fsub", "fmul"):
+                out.append("  %s = %s double %s, %s" % (name, op, args[0], args[1]))
+            elif op in ("fptosi", "fptoui"):
+                out.append("  %s = %s double %s to %s" % (name, op, args[0], t))
+            elif op == "fcmp":
+                out.append("  %s = fcmp %s double %s, %s" % (name, extra, args[0], args[1]))
             else:
                 out.append("  %s = %s %s %s, %s" % (name, op, t, args[0], args[1]))
         return out

@@ -1,0 +1,90 @@
+module compiler/native/link/pe_imports
+
+# The DLL each import of a Windows executable binds to (SPEC 2.3 and III.10).
+#
+# A PE import names its DLL, so the own linker has to know which DLL exports a name. It reads no import library,
+# because those ship with the MSVC toolchain and the SDK, which a link must not need; and it reads no system DLL,
+# because a link on another host has none to read, and the same objects must link to the same bytes on every host.
+# The table below is that knowledge, written down: the DLLs of the dependency floor (bench/floor_base.sh) in the
+# order the import directory lists them, and under each the names the runtime and the standard library import from
+# it. A name that is not listed is not an import: the linker refuses it by name rather than guess a DLL.
+#
+# kernel32.dll is the process interface. ucrtbase.dll, the C runtime Windows itself ships, is listed for the three
+# names the hosted code generator still leaves to it: `fflush` at exit, and the MSVC exception personality and
+# throw. advapi32.dll, ws2_32.dll and crypt32.dll are the three a program may add (FLOOR_DLLS_PROGRAM), each
+# reached by the standard library modules floor_base.sh names. The registry functions are listed under advapi32,
+# their documented home, although kernel32 forwards them too.
+#
+# On a Windows host bench/fixtures/native_pe/check_imports.py reads this file and the export directory of each
+# DLL in the system directory, and requires every name to be exported by the DLL it is listed under. It reads the
+# `# DLL name` row above each list, so the rows and the lists stay together.
+
+# The DLLs of the floor, in the order an import directory lists the ones a program uses.
+pub def pe_floor_dlls : Array(String)
+  ["kernel32.dll", "ucrtbase.dll", "advapi32.dll", "ws2_32.dll", "crypt32.dll"]
+end
+
+# The names listed under DLL number `dll` of pe_floor_dlls, in the order its import table lists the ones used.
+pub def pe_floor_names(dll : Int32) : Array(String)
+  if dll == 0
+    # DLL kernel32.dll
+    return [
+      "AddVectoredExceptionHandler", "AssignProcessToJobObject", "CancelIoEx", "CancelSynchronousIo",
+      "CancelWaitableTimer", "CloseHandle", "CompareStringOrdinal", "ConnectNamedPipe", "CreateDirectoryW",
+      "CreateEventW", "CreateFileW", "CreateHardLinkW", "CreateIoCompletionPort", "CreateJobObjectW",
+      "CreateNamedPipeA", "CreateNamedPipeW", "CreateProcessW", "CreateSemaphoreW", "CreateSymbolicLinkW",
+      "CreateThread", "CreateWaitableTimerExW", "DeleteFileW", "DeleteProcThreadAttributeList", "DeviceIoControl",
+      "DuplicateHandle", "ExitProcess", "FindClose", "FindFirstFileW", "FindNextFileW", "FormatMessageW",
+      "FreeEnvironmentStringsW", "GetActiveProcessorCount", "GetCommandLineW", "GetComputerNameExW",
+      "GetComputerNameW", "GetConsoleMode", "GetConsoleScreenBufferInfo", "GetCurrentDirectoryW", "GetCurrentProcess",
+      "GetCurrentProcessId", "GetCurrentThread", "GetEnvironmentStringsW", "GetEnvironmentVariableW",
+      "GetExitCodeProcess", "GetFileAttributesExW", "GetFileAttributesW", "GetFileInformationByHandle",
+      "GetFileInformationByHandleEx", "GetFileSizeEx", "GetFileType", "GetFinalPathNameByHandleW", "GetFullPathNameW",
+      "GetLastError", "GetModuleFileNameW", "GetModuleHandleA", "GetModuleHandleW", "GetProcessAffinityMask",
+      "GetProcessHeap", "GetQueuedCompletionStatus", "GetStdHandle", "GetSystemInfo", "GetSystemTimeAsFileTime",
+      "GetSystemTimePreciseAsFileTime", "GetTempPathW", "GetThreadContext", "GetThreadPriority",
+      "GetTimeZoneInformation", "HeapAlloc", "HeapReAlloc", "InitializeProcThreadAttributeList", "LCMapStringEx",
+      "LocalFree", "LockFileEx", "MoveFileExW", "MultiByteToWideChar", "OpenProcessToken",
+      "PostQueuedCompletionStatus", "QueryFullProcessImageNameW", "QueryPerformanceCounter",
+      "QueryPerformanceFrequency", "ReadConsoleW", "ReadFile", "RegisterWaitForSingleObject", "ReleaseSemaphore", "RemoveDirectoryW", "ResumeThread",
+      "RtlCaptureStackBackTrace", "SetConsoleCtrlHandler", "SetConsoleMode", "SetCurrentDirectoryW", "SetEndOfFile",
+      "SetEnvironmentVariableW", "SetErrorMode", "SetEvent", "SetFileAttributesW",
+      "SetFileCompletionNotificationModes", "SetFileInformationByHandle", "SetFilePointerEx", "SetFileTime",
+      "SetInformationJobObject", "SetLastError", "SetProcessPriorityBoost", "SetThreadPriority",
+      "SetThreadPriorityBoost", "SetThreadStackGuarantee", "SetUnhandledExceptionFilter", "SetWaitableTimer", "Sleep",
+      "SuspendThread", "SwitchToThread", "TerminateJobObject", "TerminateProcess", "TlsAlloc", "TlsFree",
+      "UnlockFileEx", "UnregisterWaitEx", "UpdateProcThreadAttribute", "VirtualAlloc", "VirtualFree",
+      "VirtualProtect", "VirtualQuery", "WaitForMultipleObjects", "WaitForSingleObject", "WideCharToMultiByte",
+      "WriteConsoleW", "WriteFile", "__chkstk",
+    ]
+  end
+  if dll == 1
+    # DLL ucrtbase.dll
+    return [
+      "_CxxThrowException", "__CxxFrameHandler3", "fflush",
+    ]
+  end
+  if dll == 2
+    # DLL advapi32.dll
+    return [
+      "ConvertSidToStringSidW", "ConvertStringSecurityDescriptorToSecurityDescriptorW", "GetSecurityDescriptorDacl",
+      "GetTokenInformation", "GetUserNameW", "RegCloseKey", "RegEnumKeyExW", "RegOpenKeyExW", "RegQueryValueExW",
+      "SetNamedSecurityInfoW", "SystemFunction036",
+    ]
+  end
+  if dll == 3
+    # DLL ws2_32.dll
+    return [
+      "WSAGetLastError", "WSAGetOverlappedResult", "WSAIoctl", "WSAPoll", "WSARecvFrom", "WSASend", "WSAStartup",
+      "accept", "bind", "closesocket", "connect", "gethostname", "getpeername", "getsockname", "getsockopt",
+      "ioctlsocket", "listen", "recv", "recvfrom", "send", "sendto", "setsockopt", "shutdown", "socket",
+    ]
+  end
+  if dll == 4
+    # DLL crypt32.dll
+    return [
+      "CertCloseStore", "CertEnumCertificatesInStore", "CertGetEnhancedKeyUsage", "CertOpenSystemStoreW",
+    ]
+  end
+  [] of String
+end

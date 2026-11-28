@@ -1,0 +1,938 @@
+module compiler/native/obj/coff
+
+# The COFF relocatable object format for x86_64 (SPEC 2.3): the reader and the writer of the objects Windows links,
+# in the object model of compiler/native/obj/object.
+#
+# Reading keeps every section as a model section under its COFF name, in file order, so a symbol's section number
+# is its model index plus one. Section#flags carries the Characteristics word in its low 32 bits and bit 32, which
+# marks the word as read from a file (a section without it takes its characteristics from its kind when written).
+# Section#align is the alignment the characteristics state, and 0 when they state none.
+#
+# Symbols keep the file's order; auxiliary records are folded into the symbol they follow, so a model index is not
+# a file index (coff_raw_indexes gives the file's). Symbol#desc carries Type in bits 0 to 15, StorageClass in bits
+# 16 to 23, bit 24, which marks them as read from a file, and one auxiliary word from bit 32 up: the CheckSum of a
+# section definition, or the Characteristics of a weak external. Symbol#size carries the rest of the record:
+#   a section symbol     the definition's Length in its low 32 bits, Number in bits 32 to 47, Selection from bit 48
+#   a weak external      the model index of the symbol it falls back to
+#   a `.file` symbol     the index of its name in ObjectFile#files
+# The relocation and line-number counts of a section definition are not kept: the writer states the section's own.
+#
+# COFF keeps a relocation's addend in the bytes it applies to. The reader folds that value into Reloc#addend and
+# zeroes the site, so a linker reads the addend from the model alone; the writer puts it back. The displacement
+# forms measure from the end of the field: REL32 reads as PcRel32 (X86Branch32 when the byte before the field is
+# the call or jmp opcode, E8 or E9) with the stored value less 4, and REL32_1 to REL32_5 as PcRel32 with the
+# stored value less 4 and less their distance. Both kinds are written as REL32, so an object that used a REL32_n
+# form reads back equal but is not written back byte for byte. A type with no kind is refused by number.
+#
+# Writing lays the file out as LLVM's COFF writer does: the header, the section table, each section's bytes
+# followed by its relocations, the symbol table, and the string table. The string table holds each long name once,
+# with no tail merging, so its bytes differ from LLVM's. The header's time stamp is written as zero. Every other
+# byte of an object LLVM wrote is written back as it was read.
+#
+# Not read: bigobj objects, import records, line numbers, common symbols, and auxiliary records other than section
+# definitions, weak externals and file names. Each is refused by name.
+
+import compiler/platform/target::{Target}
+import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, Reloc, RelocKind, ObjError}
+import std/slice::{Slice, Bytes}
+
+pub class CoffConst
+  MACHINE_AMD64       =      0x8664_i64
+  HEADER_SIZE         =          20_i64
+  SECTION_SIZE        =          40_i64
+  SYMBOL_SIZE         =          18_i64
+  RELOC_SIZE          =          10_i64
+  SCN_CODE            =        0x20_i64
+  SCN_DATA            =        0x40_i64
+  SCN_BSS             =        0x80_i64
+  SCN_LNK_INFO        =       0x200_i64
+  SCN_LNK_REMOVE      =       0x800_i64
+  SCN_LNK_COMDAT      =      0x1000_i64
+  SCN_ALIGN_MASK      =    0xf00000_i64
+  SCN_ALIGN_SHIFT     =          20_i64
+  SCN_NRELOC_OVFL     =   0x1000000_i64
+  SCN_DISCARDABLE     =   0x2000000_i64
+  SCN_EXECUTE         =  0x20000000_i64
+  SCN_READ            =  0x40000000_i64
+  SCN_WRITE           =  0x80000000_i64
+  FLAGS_READ          = 0x100000000_i64
+  WORD_MASK           =  0xffffffff_i64
+  RELOC_OVERFLOW      =      0xffff_i64
+  SYM_ABSOLUTE        =      0xffff_i64
+  SYM_DEBUG           =      0xfffe_i64
+  CLASS_EXTERNAL      =           2_i64
+  CLASS_STATIC        =           3_i64
+  CLASS_LABEL         =           6_i64
+  CLASS_FILE          =         103_i64
+  CLASS_WEAK_EXTERNAL =         105_i64
+  TYPE_FUNCTION       =        0x20_i64
+  DESC_CLASS_SHIFT    =          16_i64
+  DESC_READ           =   0x1000000_i64
+  DESC_AUX_SHIFT      =          32_i64
+  SIZE_NUMBER_SHIFT   =          32_i64
+  SIZE_SELECT_SHIFT   =          48_i64
+  REL_ADDR64          =           1_i64
+  REL_ADDR32          =           2_i64
+  REL_ADDR32NB        =           3_i64
+  REL_REL32           =           4_i64
+  REL_REL32_5         =           9_i64
+  REL_SECTION         =          10_i64
+  REL_SECREL          =          11_i64
+end
+
+# The COFF type a relocation kind is written as, or -1 when the kind has no COFF form on x86_64.
+pub def coff_type_of(kind : RelocKind) : Int64
+  return CoffConst::REL_ADDR64 if kind == RelocKind::Abs64
+  return CoffConst::REL_ADDR32 if kind == RelocKind::Abs32
+  return CoffConst::REL_ADDR32NB if kind == RelocKind::CoffAddr32Nb
+  return CoffConst::REL_REL32 if kind == RelocKind::PcRel32 || kind == RelocKind::X86Branch32
+  return CoffConst::REL_SECTION if kind == RelocKind::CoffSection
+  return CoffConst::REL_SECREL if kind == RelocKind::CoffSecRel32
+  -1_i64
+end
+
+# The name the format gives a relocation type the writer produces.
+pub def coff_type_name(type : Int64) : String
+  return "IMAGE_REL_AMD64_ADDR64" if type == CoffConst::REL_ADDR64
+  return "IMAGE_REL_AMD64_ADDR32" if type == CoffConst::REL_ADDR32
+  return "IMAGE_REL_AMD64_ADDR32NB" if type == CoffConst::REL_ADDR32NB
+  return "IMAGE_REL_AMD64_REL32" if type == CoffConst::REL_REL32
+  return "IMAGE_REL_AMD64_SECTION" if type == CoffConst::REL_SECTION
+  return "IMAGE_REL_AMD64_SECREL" if type == CoffConst::REL_SECREL
+  "IMAGE_REL_AMD64_#{type}"
+end
+
+# The bytes a relocation's field holds: 8 for an address, 2 for a section number, 4 for every other kind.
+pub def coff_field_width(kind : RelocKind) : Int32
+  return 8 if kind == RelocKind::Abs64
+  return 2 if kind == RelocKind::CoffSection
+  4
+end
+
+# What the stored value of a field exceeds the model's addend by: a displacement measures from the field's end.
+pub def coff_field_bias(kind : RelocKind) : Int64
+  return 4_i64 if kind == RelocKind::PcRel32 || kind == RelocKind::X86Branch32
+  0_i64
+end
+
+# Reads an unsigned little-endian integer of `width` bytes. The caller has checked that the bytes exist.
+def coff_le(bytes : Bytes, at : Int64, width : Int32) : Int64
+  value = 0_i64
+  i = width - 1
+  while i >= 0
+    value = value.unsafe_shl(8_i64) | bytes[(at + i.to_i64).to_i32].to_i64
+    i = i - 1
+  end
+  value
+end
+
+# The value of a `width`-byte field read as unsigned, taken as a signed number of that width.
+def coff_signed(value : Int64, width : Int32) : Int64
+  return value if width == 8
+  limit = 1_i64.unsafe_shl(width.to_i64 * 8_i64 - 1_i64)
+  return value - limit - limit if value >= limit
+  value
+end
+
+# The alignment a Characteristics word states, or 0 when it states none.
+def coff_align_of(characteristics : Int64) : Int32
+  n = (characteristics & CoffConst::SCN_ALIGN_MASK).unsafe_shr(CoffConst::SCN_ALIGN_SHIFT)
+  return 0 if n == 0_i64
+  1.unsafe_shl((n - 1_i64).to_i32)
+end
+
+# The Characteristics field that states an alignment, or -1 when the format cannot state it.
+def coff_align_bits(align : Int32) : Int64
+  return 0_i64 if align <= 0
+  n = 1_i64
+  a = 1
+  while n <= 14_i64
+    return n.unsafe_shl(CoffConst::SCN_ALIGN_SHIFT) if a == align
+    a = a * 2
+    n = n + 1_i64
+  end
+  -1_i64
+end
+
+# The auxiliary records a symbol is written with.
+def coff_aux_count(obj : ObjectFile, sym : Symbol) : Int64
+  return 1_i64 if sym.kind == SymbolKind::Section
+  return 1_i64 if sym.kind == SymbolKind::Undefined && sym.binding == SymbolBinding::Weak
+  if coff_file_symbol?(sym)
+    name = coff_file_name(obj, sym)
+    count = (name.bytesize.to_i64 + CoffConst::SYMBOL_SIZE - 1_i64) // CoffConst::SYMBOL_SIZE
+    return count < 1_i64 ? 1_i64 : count
+  end
+  0_i64
+end
+
+def coff_file_symbol?(sym : Symbol) : Bool
+  (sym.desc & CoffConst::DESC_READ) != 0_i64 && (sym.desc.unsafe_shr(CoffConst::DESC_CLASS_SHIFT) & 0xff_i64) == CoffConst::CLASS_FILE
+end
+
+def coff_file_name(obj : ObjectFile, sym : Symbol) : String
+  return "" if sym.size < 0_i64 || sym.size >= obj.files.size.to_i64
+  obj.files[sym.size.to_i32]
+end
+
+# The index each model symbol has in the file's symbol table, where auxiliary records take numbers too.
+pub def coff_raw_indexes(obj : ObjectFile) : Array(Int64)
+  out = [] of Int64
+  at = 0_i64
+  obj.symbols.each do |sym|
+    out << at
+    at = at + 1_i64 + coff_aux_count(obj, sym)
+  end
+  out
+end
+
+# One section header's reading of where its relocations are.
+class CoffRelocSpan
+  property offset : Int64
+  property count : Int64
+  property raw : Int64
+
+  def initialize(@offset : Int64, @count : Int64, @raw : Int64)
+  end
+end
+
+# Reads a COFF object for x86_64. Every problem is recorded and returned as an ObjError that names the section,
+# offset or symbol at fault; nothing raises.
+class CoffReader
+  property data : Bytes
+  property target : ::Compiler::Platform::Target::Target
+  property failure : String?
+  property nsec : Int64
+  property symoff : Int64
+  property nsym : Int64
+  property str_off : Int64
+  property str_size : Int64
+  property sections : Array(Section)
+  property spans : Array(CoffRelocSpan)
+  property symbols : Array(Symbol)
+  property files : Array(String)
+  property model_of : Array(Int64)
+  property weak_tags : Array(Int64)
+
+  def initialize(@data : Bytes, @target : ::Compiler::Platform::Target::Target)
+    @failure = nil
+    @nsec = 0_i64
+    @symoff = 0_i64
+    @nsym = 0_i64
+    @str_off = 0_i64
+    @str_size = 0_i64
+    @sections = [] of Section
+    @spans = [] of CoffRelocSpan
+    @symbols = [] of Symbol
+    @files = [] of String
+    @model_of = [] of Int64
+    @weak_tags = [] of Int64
+  end
+
+  def read : ObjectFile | ObjError
+    read_header
+    read_sections
+    read_symbols
+    read_relocs
+    if message = @failure
+      return ObjError.new(message)
+    end
+    file = ObjectFile.new(ObjFormat::Coff, @target, "llvm")
+    file.sections = @sections
+    file.symbols = @symbols
+    file.files = @files
+    file
+  end
+
+  def reject(message : String) : Nil
+    unless @failure
+      @failure = message
+    end
+  end
+
+  def size : Int64
+    @data.size.to_i64
+  end
+
+  def fits?(at : Int64, count : Int64) : Bool
+    at >= 0_i64 && count >= 0_i64 && at <= size - count
+  end
+
+  def need(at : Int64, count : Int64, what : String) : Bool
+    return true if fits?(at, count)
+    reject("#{what} runs past the end of the file (#{size} bytes)")
+    false
+  end
+
+  def word(at : Int64, width : Int32) : Int64
+    coff_le(@data, at, width)
+  end
+
+  def read_header : Nil
+    unless @target.architecture == "x86_64"
+      reject("the COFF reader reads x86_64 objects, not #{@target.architecture}")
+      return
+    end
+    unless need(0_i64, CoffConst::HEADER_SIZE, "the COFF header")
+      return
+    end
+    machine = word(0_i64, 2)
+    if machine == 0_i64 && word(2_i64, 2) == 0xffff_i64
+      reject("the file is an import record or a bigobj object, which the reader does not take")
+      return
+    end
+    unless machine == CoffConst::MACHINE_AMD64
+      reject("the object's machine #{machine} is not x86_64")
+      return
+    end
+    @nsec = word(2_i64, 2)
+    @symoff = word(8_i64, 4)
+    @nsym = word(12_i64, 4)
+    unless word(16_i64, 2) == 0_i64
+      reject("the file has an optional header, so it is an image and not an object")
+      return
+    end
+    unless need(CoffConst::HEADER_SIZE, @nsec * CoffConst::SECTION_SIZE, "the section table")
+      return
+    end
+    @str_off = @symoff + @nsym * CoffConst::SYMBOL_SIZE
+    if @symoff == 0_i64
+      unless @nsym == 0_i64
+        reject("the header counts #{@nsym} symbols but names no symbol table")
+      end
+      return
+    end
+    unless need(@symoff, @nsym * CoffConst::SYMBOL_SIZE + 4_i64, "the symbol table")
+      return
+    end
+    @str_size = word(@str_off, 4)
+    if @str_size < 4_i64
+      reject("the string table states a size of #{@str_size}, less than its own size field")
+      return
+    end
+    need(@str_off, @str_size, "the string table")
+  end
+
+  # The NUL-terminated name at `at` in the string table.
+  def string_at(at : Int64) : String
+    if at < 4_i64 || at >= @str_size
+      reject("a name lies outside the string table")
+      return ""
+    end
+    start = @str_off + at
+    limit = @str_off + @str_size
+    end_at = start
+    while end_at < limit && @data[end_at.to_i32] != 0_u8
+      end_at = end_at + 1_i64
+    end
+    if end_at >= limit
+      reject("a name is not NUL-terminated within the string table")
+      return ""
+    end
+    text(start, end_at - start)
+  end
+
+  def text(start : Int64, count : Int64) : String
+    copy = Slice(UInt8).new(count.to_i32)
+    i = 0
+    while i < copy.size
+      copy[i] = @data[(start + i.to_i64).to_i32]
+      i = i + 1
+    end
+    String.new(copy)
+  end
+
+  # The bytes of a fixed field up to its first NUL.
+  def field_text(at : Int64, width : Int64) : String
+    count = 0_i64
+    while count < width && @data[(at + count).to_i32] != 0_u8
+      count = count + 1_i64
+    end
+    text(at, count)
+  end
+
+  # A section's name: its eight bytes, or `/N`, the decimal offset of a longer name in the string table.
+  def section_name(at : Int64) : String
+    unless @data[at.to_i32] == 0x2f_u8
+      return field_text(at, 8_i64)
+    end
+    offset = 0_i64
+    i = 1_i64
+    while i < 8_i64 && @data[(at + i).to_i32] != 0_u8
+      digit = @data[(at + i).to_i32].to_i64 - 0x30_i64
+      if digit < 0_i64 || digit > 9_i64
+        reject("a section name is `/` followed by something other than a decimal offset")
+        return ""
+      end
+      offset = offset * 10_i64 + digit
+      i = i + 1_i64
+    end
+    string_at(offset)
+  end
+
+  # A symbol's name: its eight bytes, or four zero bytes and the offset of a longer name in the string table.
+  def symbol_name(at : Int64) : String
+    if word(at, 4) == 0_i64
+      return string_at(word(at + 4_i64, 4))
+    end
+    field_text(at, 8_i64)
+  end
+
+  def section_kind(name : String, ch : Int64) : SectionKind
+    return SectionKind::ZeroFill if (ch & CoffConst::SCN_BSS) != 0_i64
+    return SectionKind::Text if (ch & (CoffConst::SCN_CODE | CoffConst::SCN_EXECUTE)) != 0_i64
+    return SectionKind::Other if (ch & (CoffConst::SCN_LNK_INFO | CoffConst::SCN_LNK_REMOVE | CoffConst::SCN_DISCARDABLE)) != 0_i64
+    return SectionKind::TlsData if name == ".tls" || name.starts_with?(".tls$")
+    return SectionKind::Unwind if name == ".pdata" || name == ".xdata" || name.starts_with?(".pdata$") || name.starts_with?(".xdata$")
+    return SectionKind::Data if (ch & CoffConst::SCN_WRITE) != 0_i64
+    SectionKind::ReadOnly
+  end
+
+  def read_sections : Nil
+    return if @failure
+    i = 0_i64
+    while i < @nsec && @failure.nil?
+      at = CoffConst::HEADER_SIZE + i * CoffConst::SECTION_SIZE
+      name = section_name(at)
+      raw_size = word(at + 16_i64, 4)
+      raw_ptr = word(at + 20_i64, 4)
+      ch = word(at + 36_i64, 4)
+      if word(at + 8_i64, 4) != 0_i64 || word(at + 12_i64, 4) != 0_i64
+        reject("section #{name} states a virtual size or address, which an object does not have")
+        return
+      end
+      if word(at + 34_i64, 2) != 0_i64
+        reject("section #{name} has line numbers, which the reader does not take")
+        return
+      end
+      bytes = Slice(UInt8).new(0)
+      if (ch & CoffConst::SCN_BSS) == 0_i64
+        unless need(raw_ptr, raw_size, "section #{name}")
+          return
+        end
+        bytes = Slice(UInt8).new(raw_size.to_i32)
+        k = 0
+        while k < bytes.size
+          bytes[k] = @data[(raw_ptr + k.to_i64).to_i32]
+          k = k + 1
+        end
+      end
+      @sections << Section.new(name, section_kind(name, ch), coff_align_of(ch), bytes, raw_size, [] of Reloc, ch | CoffConst::FLAGS_READ)
+      @spans << CoffRelocSpan.new(word(at + 24_i64, 4), word(at + 32_i64, 2), raw_ptr)
+      i = i + 1_i64
+    end
+  end
+
+  def read_symbols : Nil
+    return if @failure
+    i = 0_i64
+    while i < @nsym
+      @model_of << -1_i64
+      i = i + 1_i64
+    end
+    i = 0_i64
+    while i < @nsym && @failure.nil?
+      at = @symoff + i * CoffConst::SYMBOL_SIZE
+      aux = word(at + 17_i64, 1)
+      if i + aux >= @nsym
+        reject("symbol #{i} counts #{aux} auxiliary records, past the end of the symbol table")
+        return
+      end
+      @model_of[i.to_i32] = @symbols.size.to_i64
+      read_symbol(i, at, aux)
+      i = i + 1_i64 + aux
+    end
+    return if @failure
+    k = 0
+    while k < @symbols.size
+      tag = @weak_tags[k]
+      if tag >= 0_i64
+        if tag >= @nsym || @model_of[tag.to_i32] < 0_i64
+          reject("weak symbol #{@symbols[k].name} falls back to symbol #{tag}, which is not a symbol of the object")
+          return
+        end
+        @symbols[k].size = @model_of[tag.to_i32]
+      end
+      k = k + 1
+    end
+  end
+
+  def read_symbol(index : Int64, at : Int64, aux : Int64) : Nil
+    name = symbol_name(at)
+    value = word(at + 8_i64, 4)
+    number = word(at + 12_i64, 2)
+    type = word(at + 14_i64, 2)
+    cls = word(at + 16_i64, 1)
+    aux_at = at + CoffConst::SYMBOL_SIZE
+    binding = SymbolBinding::Local
+    if cls == CoffConst::CLASS_EXTERNAL
+      binding = SymbolBinding::Global
+    elsif cls == CoffConst::CLASS_WEAK_EXTERNAL
+      binding = SymbolBinding::Weak
+    elsif cls != CoffConst::CLASS_STATIC && cls != CoffConst::CLASS_LABEL && cls != CoffConst::CLASS_FILE
+      reject("symbol #{name} has storage class #{cls}, which the reader does not take")
+      return
+    end
+    desc = type | cls.unsafe_shl(CoffConst::DESC_CLASS_SHIFT) | CoffConst::DESC_READ
+    kind = SymbolKind::Undefined
+    section = -1_i64
+    size = 0_i64
+    tag = -1_i64
+    if cls == CoffConst::CLASS_FILE
+      unless number == CoffConst::SYM_DEBUG && aux >= 1_i64
+        reject("the file symbol #{index} is not a debug symbol with its name in auxiliary records")
+        return
+      end
+      kind = SymbolKind::Absolute
+      size = @files.size.to_i64
+      @files << field_text(aux_at, aux * CoffConst::SYMBOL_SIZE)
+    elsif cls == CoffConst::CLASS_WEAK_EXTERNAL
+      unless number == 0_i64 && aux == 1_i64
+        reject("weak symbol #{name} is not an undefined symbol with one auxiliary record")
+        return
+      end
+      tag = word(aux_at, 4)
+      desc = desc | word(aux_at + 4_i64, 4).unsafe_shl(CoffConst::DESC_AUX_SHIFT)
+    elsif number == 0_i64
+      if binding == SymbolBinding::Local
+        reject("symbol #{name} is undefined and local, which the model cannot state")
+        return
+      end
+      if value != 0_i64
+        reject("symbol #{name} is a common symbol, which the reader does not take")
+        return
+      end
+    elsif number == CoffConst::SYM_ABSOLUTE
+      kind = SymbolKind::Absolute
+    elsif number > @nsec
+      reject("symbol #{name} has section number #{number}, and the object has #{@nsec} sections")
+      return
+    else
+      section = number - 1_i64
+      if cls == CoffConst::CLASS_STATIC && type == 0_i64 && aux == 1_i64
+        kind = SymbolKind::Section
+        size = word(aux_at, 4) | word(aux_at + 12_i64, 2).unsafe_shl(CoffConst::SIZE_NUMBER_SHIFT) | word(aux_at + 14_i64, 1).unsafe_shl(CoffConst::SIZE_SELECT_SHIFT)
+        desc = desc | word(aux_at + 8_i64, 4).unsafe_shl(CoffConst::DESC_AUX_SHIFT)
+      elsif (type & CoffConst::TYPE_FUNCTION) != 0_i64
+        kind = SymbolKind::Func
+      elsif @sections[section.to_i32].kind == SectionKind::TlsData
+        kind = SymbolKind::Tls
+      else
+        kind = SymbolKind::Object
+      end
+    end
+    if aux > 0_i64 && kind != SymbolKind::Section && cls != CoffConst::CLASS_FILE && cls != CoffConst::CLASS_WEAK_EXTERNAL
+      reject("symbol #{name} has #{aux} auxiliary records of a form the reader does not take")
+      return
+    end
+    @symbols << Symbol.new(name, kind, binding, section.to_i32, value, size, nil, desc, false)
+    @weak_tags << tag
+  end
+
+  def read_relocs : Nil
+    return if @failure
+    s = 0
+    while s < @sections.size && @failure.nil?
+      sec = @sections[s]
+      span = @spans[s]
+      count = span.count
+      start = span.offset
+      if (sec.flags & CoffConst::SCN_NRELOC_OVFL) != 0_i64 && count == CoffConst::RELOC_OVERFLOW
+        unless need(start, CoffConst::RELOC_SIZE, "the relocation count of #{sec.name}")
+          return
+        end
+        count = word(start, 4) - 1_i64
+        start = start + CoffConst::RELOC_SIZE
+      end
+      if count > 0_i64
+        if sec.kind == SectionKind::ZeroFill
+          reject("section #{sec.name} holds no bytes and has relocations")
+          return
+        end
+        unless need(start, count * CoffConst::RELOC_SIZE, "the relocations of #{sec.name}")
+          return
+        end
+      end
+      k = 0_i64
+      while k < count && @failure.nil?
+        read_reloc(sec, span.raw, k, start + k * CoffConst::RELOC_SIZE)
+        k = k + 1_i64
+      end
+      s = s + 1
+    end
+  end
+
+  def read_reloc(sec : Section, raw : Int64, k : Int64, at : Int64) : Nil
+    offset = word(at, 4)
+    sym = word(at + 4_i64, 4)
+    type = word(at + 8_i64, 2)
+    if sym >= @nsym || @model_of[sym.to_i32] < 0_i64
+      reject("relocation #{k} of #{sec.name} names symbol #{sym}, which is not a symbol of the object")
+      return
+    end
+    kind = RelocKind::PcRel32
+    extra = 0_i64
+    if type == CoffConst::REL_ADDR64
+      kind = RelocKind::Abs64
+    elsif type == CoffConst::REL_ADDR32
+      kind = RelocKind::Abs32
+    elsif type == CoffConst::REL_ADDR32NB
+      kind = RelocKind::CoffAddr32Nb
+    elsif type == CoffConst::REL_SECTION
+      kind = RelocKind::CoffSection
+    elsif type == CoffConst::REL_SECREL
+      kind = RelocKind::CoffSecRel32
+    elsif type == CoffConst::REL_REL32
+      if offset > 0_i64 && offset <= sec.size
+        before = @data[(raw + offset - 1_i64).to_i32]
+        if before == 0xe8_u8 || before == 0xe9_u8
+          kind = RelocKind::X86Branch32
+        end
+      end
+    elsif type > CoffConst::REL_REL32 && type <= CoffConst::REL_REL32_5
+      extra = type - CoffConst::REL_REL32
+    else
+      reject("relocation #{k} of #{sec.name} has type #{type}, which the reader does not take on x86_64")
+      return
+    end
+    width = coff_field_width(kind)
+    if offset + width.to_i64 > sec.bytes.size.to_i64
+      reject("relocation #{k} of #{sec.name} applies at offset #{offset}, past the section's #{sec.bytes.size} bytes")
+      return
+    end
+    stored = coff_signed(coff_le(sec.bytes, offset, width), width)
+    j = 0
+    while j < width
+      sec.bytes[offset.to_i32 + j] = 0_u8
+      j = j + 1
+    end
+    sec.relocs << Reloc.new(offset, kind, @model_of[sym.to_i32].to_i32, stored - coff_field_bias(kind) - extra)
+  end
+end
+
+# The COFF writer's view of one object: what each section and symbol holds in COFF numbers, and where each part
+# lands in the file.
+class CoffWriter
+  property obj : ObjectFile
+  property buf : Bytes
+  property strtab : Array(UInt8)
+  property strings : Hash(String, Int64)
+  property raw_index : Array(Int64)
+  property raw_count : Int64
+  property sec_name : Array(String)
+  property sec_char : Array(Int64)
+  property sec_size : Array(Int64)
+  property sec_off : Array(Int64)
+  property rel_off : Array(Int64)
+  property symoff : Int64
+
+  def initialize(@obj : ObjectFile)
+    @buf = Slice(UInt8).new(0)
+    @strtab = [] of UInt8
+    @strings = Hash(String, Int64).new
+    @raw_index = [] of Int64
+    @raw_count = 0_i64
+    @sec_name = [] of String
+    @sec_char = [] of Int64
+    @sec_size = [] of Int64
+    @sec_off = [] of Int64
+    @rel_off = [] of Int64
+    @symoff = 0_i64
+  end
+
+  def write : ::Std::Slice::Bytes
+    unless @obj.format == ObjFormat::Coff
+      raise "the COFF writer writes COFF objects, not another format"
+    end
+    unless @obj.target.architecture == "x86_64"
+      raise "the COFF writer writes x86_64 objects, not #{@obj.target.architecture}"
+    end
+    if @obj.sections.size > 0xfeff
+      raise "the object has #{@obj.sections.size} sections, and the COFF writer does not write bigobj objects"
+    end
+    number_symbols
+    describe_sections
+    layout
+    emit
+  end
+
+  def number_symbols : Nil
+    @raw_index = coff_raw_indexes(@obj)
+    @raw_count = 0_i64
+    if @obj.symbols.size > 0
+      last = @obj.symbols.size - 1
+      @raw_count = @raw_index[last] + 1_i64 + coff_aux_count(@obj, @obj.symbols[last])
+    end
+  end
+
+  def zero_fill?(sec : Section) : Bool
+    sec.kind == SectionKind::ZeroFill
+  end
+
+  # The name a section is written under. A section the reader did not build carries the model's canonical name.
+  def name_of(sec : Section) : String
+    return sec.name if (sec.flags & CoffConst::FLAGS_READ) != 0_i64
+    return ".rdata" if sec.name == ".rodata"
+    return ".tls$" if sec.name == ".tdata" || sec.name == ".tbss"
+    sec.name
+  end
+
+  def characteristics_of(sec : Section) : Int64
+    align = coff_align_bits(sec.align)
+    if align < 0_i64
+      raise "section #{sec.name} is aligned to #{sec.align} bytes, which COFF cannot state"
+    end
+    base = 0_i64
+    if (sec.flags & CoffConst::FLAGS_READ) != 0_i64
+      base = sec.flags & CoffConst::WORD_MASK
+      base = base - (base & CoffConst::SCN_ALIGN_MASK) - (base & CoffConst::SCN_NRELOC_OVFL)
+    elsif sec.kind == SectionKind::Text
+      base = CoffConst::SCN_CODE | CoffConst::SCN_EXECUTE | CoffConst::SCN_READ
+    elsif sec.kind == SectionKind::ZeroFill
+      base = CoffConst::SCN_BSS | CoffConst::SCN_READ | CoffConst::SCN_WRITE
+    elsif sec.kind == SectionKind::Data || sec.kind == SectionKind::TlsData || sec.kind == SectionKind::TlsZeroFill
+      base = CoffConst::SCN_DATA | CoffConst::SCN_READ | CoffConst::SCN_WRITE
+    elsif sec.kind == SectionKind::Other
+      base = CoffConst::SCN_DATA | CoffConst::SCN_READ | CoffConst::SCN_DISCARDABLE
+    else
+      base = CoffConst::SCN_DATA | CoffConst::SCN_READ
+    end
+    if sec.relocs.size.to_i64 >= CoffConst::RELOC_OVERFLOW
+      base = base | CoffConst::SCN_NRELOC_OVFL
+    end
+    base | align
+  end
+
+  def describe_sections : Nil
+    @obj.sections.each do |sec|
+      unless zero_fill?(sec) || sec.kind == SectionKind::TlsZeroFill || sec.bytes.size.to_i64 == sec.size
+        raise "section #{sec.name} holds #{sec.bytes.size} bytes but declares #{sec.size}"
+      end
+      if zero_fill?(sec) && sec.relocs.size > 0
+        raise "section #{sec.name} holds no bytes and has relocations"
+      end
+      @sec_name << name_of(sec)
+      @sec_char << characteristics_of(sec)
+      @sec_size << sec.size
+    end
+  end
+
+  def add(name : String) : Int64
+    known = @strings[name]?
+    return known.as(Int64) unless known.nil?
+    at = @strtab.size.to_i64 + 4_i64
+    @strings[name] = at
+    i = 0
+    while i < name.bytesize
+      @strtab << name.byte_at(i)
+      i = i + 1
+    end
+    @strtab << 0_u8
+    at
+  end
+
+  def layout : Nil
+    pos = CoffConst::HEADER_SIZE + @obj.sections.size.to_i64 * CoffConst::SECTION_SIZE
+    k = 0
+    while k < @obj.sections.size
+      sec = @obj.sections[k]
+      if zero_fill?(sec)
+        @sec_off << 0_i64
+      else
+        @sec_off << pos
+        pos = pos + @sec_size[k]
+      end
+      if sec.relocs.size > 0
+        @rel_off << pos
+        pos = pos + sec.relocs.size.to_i64 * CoffConst::RELOC_SIZE
+        if sec.relocs.size.to_i64 >= CoffConst::RELOC_OVERFLOW
+          pos = pos + CoffConst::RELOC_SIZE
+        end
+      else
+        @rel_off << 0_i64
+      end
+      k = k + 1
+    end
+    @symoff = pos
+    @sec_name.each do |name|
+      add(name) if name.bytesize > 8
+    end
+    @obj.symbols.each do |sym|
+      add(sym.name) if sym.name.bytesize > 8
+    end
+  end
+
+  def poke(at : Int64, value : Int64, width : Int32) : Nil
+    i = 0
+    while i < width
+      @buf[(at + i.to_i64).to_i32] = (value.unsafe_shr(i.to_i64 * 8_i64) & 0xff_i64).to_u8
+      i = i + 1
+    end
+  end
+
+  def poke_text(at : Int64, name : String) : Nil
+    i = 0
+    while i < name.bytesize
+      @buf[(at + i.to_i64).to_i32] = name.byte_at(i)
+      i = i + 1
+    end
+  end
+
+  def emit : ::Std::Slice::Bytes
+    str_off = @symoff + @raw_count * CoffConst::SYMBOL_SIZE
+    total = str_off + 4_i64 + @strtab.size.to_i64
+    @buf = Slice(UInt8).new(total.to_i32)
+    @buf.fill(0_u8)
+    poke(0_i64, CoffConst::MACHINE_AMD64, 2)
+    poke(2_i64, @obj.sections.size.to_i64, 2)
+    poke(8_i64, @symoff, 4)
+    poke(12_i64, @raw_count, 4)
+    emit_sections
+    emit_symbols
+    poke(str_off, @strtab.size.to_i64 + 4_i64, 4)
+    i = 0
+    while i < @strtab.size
+      @buf[(str_off + 4_i64 + i.to_i64).to_i32] = @strtab[i]
+      i = i + 1
+    end
+    @buf
+  end
+
+  def emit_sections : Nil
+    k = 0
+    while k < @obj.sections.size
+      sec = @obj.sections[k]
+      at = CoffConst::HEADER_SIZE + k.to_i64 * CoffConst::SECTION_SIZE
+      name = @sec_name[k]
+      if name.bytesize > 8
+        poke_text(at, "/#{add(name)}")
+      else
+        poke_text(at, name)
+      end
+      poke(at + 16_i64, @sec_size[k], 4)
+      poke(at + 20_i64, @sec_off[k], 4)
+      poke(at + 24_i64, @rel_off[k], 4)
+      count = sec.relocs.size.to_i64
+      poke(at + 32_i64, count >= CoffConst::RELOC_OVERFLOW ? CoffConst::RELOC_OVERFLOW : count, 2)
+      poke(at + 36_i64, @sec_char[k], 4)
+      i = 0
+      while i < sec.bytes.size
+        @buf[(@sec_off[k] + i.to_i64).to_i32] = sec.bytes[i]
+        i = i + 1
+      end
+      emit_relocs(sec, k)
+      k = k + 1
+    end
+  end
+
+  def emit_relocs(sec : Section, k : Int32) : Nil
+    at = @rel_off[k]
+    if sec.relocs.size.to_i64 >= CoffConst::RELOC_OVERFLOW
+      poke(at, sec.relocs.size.to_i64 + 1_i64, 4)
+      at = at + CoffConst::RELOC_SIZE
+    end
+    r = 0
+    while r < sec.relocs.size
+      reloc = sec.relocs[r]
+      type = coff_type_of(reloc.kind)
+      if type < 0_i64
+        raise "section #{sec.name} relocation #{reloc.kind} has no COFF form on x86_64"
+      end
+      if reloc.symbol < 0 || reloc.symbol >= @obj.symbols.size
+        raise "section #{sec.name} relocation names symbol #{reloc.symbol}, which the object does not define"
+      end
+      width = coff_field_width(reloc.kind)
+      if reloc.offset < 0_i64 || reloc.offset + width.to_i64 > sec.bytes.size.to_i64
+        raise "section #{sec.name} relocation at offset #{reloc.offset} lies past the section's #{sec.bytes.size} bytes"
+      end
+      stored = reloc.addend + coff_field_bias(reloc.kind)
+      unless width == 8 || coff_signed(stored & (1_i64.unsafe_shl(width.to_i64 * 8_i64) - 1_i64), width) == stored
+        raise "section #{sec.name} relocation at offset #{reloc.offset} has addend #{reloc.addend}, which its #{width}-byte field cannot hold"
+      end
+      poke(@sec_off[k] + reloc.offset, stored, width)
+      poke(at, reloc.offset, 4)
+      poke(at + 4_i64, @raw_index[reloc.symbol], 4)
+      poke(at + 8_i64, type, 2)
+      at = at + CoffConst::RELOC_SIZE
+      r = r + 1
+    end
+  end
+
+  def class_of(sym : Symbol) : Int64
+    if (sym.desc & CoffConst::DESC_READ) != 0_i64
+      return sym.desc.unsafe_shr(CoffConst::DESC_CLASS_SHIFT) & 0xff_i64
+    end
+    return CoffConst::CLASS_STATIC if sym.binding == SymbolBinding::Local
+    return CoffConst::CLASS_WEAK_EXTERNAL if sym.binding == SymbolBinding::Weak
+    CoffConst::CLASS_EXTERNAL
+  end
+
+  def type_of(sym : Symbol) : Int64
+    if (sym.desc & CoffConst::DESC_READ) != 0_i64
+      return sym.desc & 0xffff_i64
+    end
+    return CoffConst::TYPE_FUNCTION if sym.kind == SymbolKind::Func
+    0_i64
+  end
+
+  def emit_symbols : Nil
+    m = 0
+    while m < @obj.symbols.size
+      sym = @obj.symbols[m]
+      read = (sym.desc & CoffConst::DESC_READ) != 0_i64
+      at = @symoff + @raw_index[m] * CoffConst::SYMBOL_SIZE
+      aux = at + CoffConst::SYMBOL_SIZE
+      if sym.name.bytesize > 8
+        poke(at + 4_i64, add(sym.name), 4)
+      else
+        poke_text(at, sym.name)
+      end
+      number = 0_i64
+      if coff_file_symbol?(sym)
+        number = CoffConst::SYM_DEBUG
+      elsif sym.kind == SymbolKind::Absolute
+        number = CoffConst::SYM_ABSOLUTE
+      elsif sym.kind != SymbolKind::Undefined
+        if sym.section < 0 || sym.section >= @obj.sections.size
+          raise "symbol #{sym.name} names section #{sym.section}, which the object does not have"
+        end
+        number = sym.section.to_i64 + 1_i64
+      elsif sym.binding == SymbolBinding::Local
+        raise "symbol #{sym.name} is undefined and local, which COFF cannot state"
+      end
+      poke(at + 8_i64, sym.value, 4)
+      poke(at + 12_i64, number, 2)
+      poke(at + 14_i64, type_of(sym), 2)
+      poke(at + 16_i64, class_of(sym), 1)
+      poke(at + 17_i64, coff_aux_count(@obj, sym), 1)
+      if coff_file_symbol?(sym)
+        poke_text(aux, coff_file_name(@obj, sym))
+      elsif sym.kind == SymbolKind::Section
+        sec = @obj.sections[sym.section]
+        count = sec.relocs.size.to_i64
+        poke(aux, read ? sym.size & CoffConst::WORD_MASK : @sec_size[sym.section], 4)
+        poke(aux + 4_i64, count >= CoffConst::RELOC_OVERFLOW ? CoffConst::RELOC_OVERFLOW : count, 2)
+        poke(aux + 8_i64, sym.desc.unsafe_shr(CoffConst::DESC_AUX_SHIFT) & CoffConst::WORD_MASK, 4)
+        poke(aux + 12_i64, read ? sym.size.unsafe_shr(CoffConst::SIZE_NUMBER_SHIFT) & 0xffff_i64 : sym.section.to_i64 + 1_i64, 2)
+        poke(aux + 14_i64, sym.size.unsafe_shr(CoffConst::SIZE_SELECT_SHIFT) & 0xff_i64, 1)
+      elsif sym.kind == SymbolKind::Undefined && sym.binding == SymbolBinding::Weak
+        unless read && sym.size >= 0_i64 && sym.size < @obj.symbols.size.to_i64
+          raise "weak symbol #{sym.name} names no symbol to fall back to, which COFF requires"
+        end
+        poke(aux, @raw_index[sym.size.to_i32], 4)
+        poke(aux + 4_i64, sym.desc.unsafe_shr(CoffConst::DESC_AUX_SHIFT) & CoffConst::WORD_MASK, 4)
+      end
+      m = m + 1
+    end
+  end
+end
+
+# Reads a COFF object of x86_64. Returns the object, or the reason it does not read.
+pub def read_object(bytes : ::Std::Slice::Bytes, target : ::Compiler::Platform::Target::Target) : ObjectFile | ObjError
+  CoffReader.new(bytes, target).read
+end
+
+# Writes a COFF object of x86_64. A model the format cannot state raises, naming the part at fault.
+pub def write_object(obj : ObjectFile) : ::Std::Slice::Bytes
+  CoffWriter.new(obj).write
+end

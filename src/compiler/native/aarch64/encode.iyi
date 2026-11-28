@@ -15,11 +15,30 @@ module compiler/native/aarch64/encode
 
 import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, FrameInfo, AsmBody}
 import compiler/native/obj/object::{Reloc, RelocKind}
-import compiler/native/emit::{EncodedFunction, EncodeError}
 import compiler/native/aarch64/regs::{cond_invert, reg_name}
 import compiler/native/aarch64/asm::{AsmAssembler}
 import compiler/native/aarch64/opcodes::{aarch64_op}
 import compiler/native/aarch64/fold::{logical_immediate}
+
+pub class EncodeError
+  getter message : String
+
+  def initialize(@message : String)
+  end
+
+  def to_s : String
+    @message
+  end
+end
+
+pub class EncodedFunction
+  getter bytes : Array(UInt8)
+  getter relocs : Array(Reloc)        # offsets are from the function's first byte
+  getter block_offsets : Array(Int64) # byte offset of each block in the function
+
+  def initialize(@bytes : Array(UInt8), @relocs : Array(Reloc), @block_offsets : Array(Int64))
+  end
+end
 
 # A word the encoder must patch once the target block is placed.
 class BranchFixup

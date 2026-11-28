@@ -19,7 +19,8 @@ import compiler/native/targets::{target_desc, select_mir, encode_mir}
 import compiler/native/jump_table::{declare_jump_tables, place_jump_tables, jump_table_section_name}
 import compiler/native/regalloc::{allocate}
 import compiler/native/frame::{lay_out}
-import compiler/native/emit::{SectionWriter, to_bytes, write_initializer, data_section_name, EncodedFunction, EncodeError}
+import compiler/native/emit::{SectionWriter, to_bytes, write_initializer, data_section_name}
+import compiler/native/aarch64/encode::{EncodedFunction, EncodeError}
 import compiler/native/thread_locals::{place_thread_locals}
 import std/slice::{Slice, Bytes}
 import compiler/native/link/link::{link, LinkOptions, LinkedImage, LinkError}

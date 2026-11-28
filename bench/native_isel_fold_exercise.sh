@@ -78,8 +78,7 @@ cat >"$WORK/branch_bounds.iyi" <<'IYI'
 module branch_bounds
 
 import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, FrameInfo}
-import compiler/native/aarch64/encode::{Encoder, encode_function}
-import compiler/native/emit::{EncodedFunction, EncodeError}
+import compiler/native/aarch64/encode::{Encoder, EncodedFunction, EncodeError, encode_function}
 
 def check(op : MOp, delta : Int64, accepted : Bool) : Nil
   enc = Encoder.new(FrameInfo.new)

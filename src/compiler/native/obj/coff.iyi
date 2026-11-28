@@ -405,8 +405,18 @@ class CoffReader
         reject("section #{name} has line numbers, which the reader does not take")
         return
       end
+      rel_ptr = word(at + 24_i64, 4)
+      rel_count = word(at + 32_i64, 2)
+      if rel_count > 0_i64 && rel_ptr == 0_i64
+        reject("section #{name} counts #{rel_count} relocations and names no place in the file for them")
+        return
+      end
       bytes = Slice(UInt8).new(0)
       if (ch & CoffConst::SCN_BSS) == 0_i64
+        if raw_size > 0_i64 && raw_ptr == 0_i64
+          reject("section #{name} states #{raw_size} bytes and names no place in the file for them")
+          return
+        end
         unless need(raw_ptr, raw_size, "section #{name}")
           return
         end
@@ -418,7 +428,7 @@ class CoffReader
         end
       end
       @sections << Section.new(name, section_kind(name, ch), coff_align_of(ch), bytes, raw_size, [] of Reloc, ch | CoffConst::FLAGS_READ)
-      @spans << CoffRelocSpan.new(word(at + 24_i64, 4), word(at + 32_i64, 2), raw_ptr)
+      @spans << CoffRelocSpan.new(rel_ptr, rel_count, raw_ptr)
       i = i + 1_i64
     end
   end
@@ -537,11 +547,19 @@ class CoffReader
       span = @spans[s]
       count = span.count
       start = span.offset
-      if (sec.flags & CoffConst::SCN_NRELOC_OVFL) != 0_i64 && count == CoffConst::RELOC_OVERFLOW
+      if (sec.flags & CoffConst::SCN_NRELOC_OVFL) != 0_i64
+        unless count == CoffConst::RELOC_OVERFLOW
+          reject("section #{sec.name} sets the relocation-overflow flag with a count of #{count}, not 65535")
+          return
+        end
         unless need(start, CoffConst::RELOC_SIZE, "the relocation count of #{sec.name}")
           return
         end
         count = word(start, 4) - 1_i64
+        if count < CoffConst::RELOC_OVERFLOW
+          reject("section #{sec.name} sets the relocation-overflow flag and its first record counts #{count + 1_i64} records, fewer than the 65536 the flag is for")
+          return
+        end
         start = start + CoffConst::RELOC_SIZE
       end
       if count > 0_i64

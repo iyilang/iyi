@@ -8,6 +8,7 @@
 # is refused with "undefined constant LibLLVM::<Type>".
 src/compiler/backend/llvm/emit.iyi the LibLLVM lib is not declared: the macro engine does not port StringLiteral#gsub (regex)
 src/compiler/backend/llvm/import.iyi the LibLLVM lib is not declared: the macro engine does not port StringLiteral#gsub (regex)
+src/compiler/backend/llvm/llvm_backend.iyi the LibLLVM lib is not declared: the macro engine does not port StringLiteral#gsub (regex)
 src/compiler/backend/llvm/translate.iyi the LibLLVM lib is not declared: the macro engine does not port StringLiteral#gsub (regex)
 src/compiler/llvm.iyi the LibLLVM lib is not declared: the macro engine does not port StringLiteral#gsub (regex)
 src/compiler/llvm/builder.iyi the LibLLVM lib is not declared: the macro engine does not port StringLiteral#gsub (regex)
@@ -18,6 +19,7 @@ src/compiler/llvm/module.iyi the LibLLVM lib is not declared: the macro engine d
 src/compiler/llvm/pass_manager.iyi the LibLLVM lib is not declared: the macro engine does not port StringLiteral#gsub (regex)
 src/compiler/llvm/target.iyi the LibLLVM lib is not declared: the macro engine does not port StringLiteral#gsub (regex)
 src/compiler/llvm/values.iyi the LibLLVM lib is not declared: the macro engine does not port StringLiteral#gsub (regex)
+src/compiler/tools/compile.iyi the LibLLVM lib is not declared: the macro engine does not port StringLiteral#gsub (regex)
 src/compiler/tools/ir.iyi the LibLLVM lib is not declared: the macro engine does not port StringLiteral#gsub (regex)
 # A file analysed bare has no prelude. The port follows this file's import of compiler/tools/formatter and resolves
 # that unit's `Set`, a prelude type, while it declares the file; the hosted pass declares the file bare. With the

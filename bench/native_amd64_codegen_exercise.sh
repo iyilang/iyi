@@ -1179,12 +1179,16 @@ prove_mutation "atomics: the success flag of a cmpxchg is read after the value f
     won = set_flag(cc_e) # cmpxchg-success-from-zf
     bind_result(i, [value, won])' \
   check_atomic
+prove_mutation "inline asm: a fixed operand register is chosen without reading the clobbers" "$ISEL" \
+  '      taken << att_any_register(name.as(String)) if name.is_a?(String)' \
+  '      taken << att_any_register(name.as(String)) if false' \
+  check_asm_rt
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 68 ] || fail "the mutation inventory is not 68"
+[ "$mutation_total" -eq 69 ] || fail "the mutation inventory is not 69"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 68 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 69 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 68 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 69 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

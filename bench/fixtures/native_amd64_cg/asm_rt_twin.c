@@ -118,6 +118,12 @@ static int64_t n_movups(void) {
   return wide[0];
 }
 
+static int64_t n_four(int64_t a, int64_t b, int64_t c) {
+  int64_t r;
+  __asm__("movq %1, %0; movq $1000, %%rax; addq %2, %0; addq %3, %0; addq %%rax, %0" : "=&r"(r) : "r"(a), "r"(b), "r"(c) : "rax");
+  return r;
+}
+
 int main(void) {
   printf("%ld\n", n_coroutine(21));
   printf("%ld\n", n_stack_pointer());
@@ -134,5 +140,6 @@ int main(void) {
   printf("%ld\n", n_floor(-2.5));
   printf("%ld\n", n_fma(2.0, 3.0, 4.0));
   printf("%ld\n", n_movups());
+  printf("%ld\n", n_four(1, 20, 300));
   return 0;
 }

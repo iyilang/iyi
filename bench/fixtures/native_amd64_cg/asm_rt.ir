@@ -203,6 +203,15 @@ entry:
   ret i64 %v
 }
 
+; An output and three inputs in any general register, which is more than the two scratch registers a spilled
+; operand is reloaded through, so each takes a fixed register: and none of them rax, which the template writes
+; between its reads of them and names as a clobber.
+define internal i64 @n_four(i64 %a, i64 %b, i64 %c) {
+entry:
+  %r = call i64 (i64, i64, i64) asm "movq $1, $0; movq $$1000, %rax; addq $2, $0; addq $3, $0; addq %rax, $0", "=r,r,r,r,~{rax}"(i64 %a, i64 %b, i64 %c)
+  ret i64 %r
+}
+
 define i32 @main() {
 entry:
   %r1 = call i64 (i64) @n_coroutine(i64 21)
@@ -235,5 +244,7 @@ entry:
   %p14 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r14)
   %r15 = call i64 () @n_movups()
   %p15 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r15)
+  %r16 = call i64 (i64, i64, i64) @n_four(i64 1, i64 20, i64 300)
+  %p16 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r16)
   ret i32 0
 }

@@ -1,0 +1,6 @@
+macro ends(s)
+  {{s == "hello"}} {{s.nil?}}
+  {{Error}}
+end
+
+ends("hello")

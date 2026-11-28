@@ -12,9 +12,9 @@ import compiler/ir/layout::{DataLayout}
 import compiler/platform/target::{Target}
 import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, BuildVersion, Reloc, DebugFunc, FrameDesc}
 import compiler/native/obj/macho::{write_object}
-import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass}
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass}
 import compiler/native/mir_clean::{fold_result_copies, elide_fallthrough}
-import compiler/native/target::{op_name, register_name, TargetDesc}
+import compiler/native/target::{op_name, register_name, condition_shown?, TargetDesc}
 import compiler/native/targets::{target_desc, select_mir, encode_mir}
 import compiler/native/jump_table::{declare_jump_tables, place_jump_tables, jump_table_section_name}
 import compiler/native/regalloc::{allocate}
@@ -296,7 +296,7 @@ def dump_inst(isa : Int32, inst : MInst) : String
   text = text + "f" if inst.fp
   text = text + " " + parts.join(", ") unless parts.empty?
   text = text + " #imm=#{inst.imm}" if inst.imm != 0_i64
-  text = text + " cond=#{inst.cond}" if inst.opcode == MOp::Bcond.value.to_i32 # dump-branch-condition
+  text = text + " cond=#{inst.cond}" if condition_shown?(isa, inst) # dump-branch-condition
   text = text + " target=#{inst.target}" if inst.target >= 0
   text = text + " table=#{inst.table}" if inst.table >= 0
   text = text + " sym=#{inst.sym}" if inst.sym >= 0

@@ -513,6 +513,8 @@ module NativeCg
       end
       if command == "mir"
         STDOUT.print(dump_mfunction(mf.as(MFunction)))
+      elsif mod.target.architecture == "x86_64"
+        fail("conditions lists aarch64 condition codes; read an x86_64 function's with mir")
       else
         mf.as(MFunction).blocks.each do |block|
           STDOUT.puts "block\t#{block.index}\t#{block.name}"

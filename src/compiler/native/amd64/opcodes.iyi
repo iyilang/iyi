@@ -241,6 +241,12 @@ pub def amd64_invert_branch(inst : MInst) : Bool
   true
 end
 
+# Whether the instruction reads a condition code (MInst#cond): the MIR dump prints it for these.
+pub def amd64_reads_condition?(inst : MInst) : Bool
+  op = amd64_op(inst.opcode)
+  op == XOp::Jcc || op == XOp::Setcc || op == XOp::Cmov
+end
+
 # The register name as the assembler text names it. Used by the MIR dump.
 pub def amd64_reg_name(reg : Int32) : String
   if reg >= 32

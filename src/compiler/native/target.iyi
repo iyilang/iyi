@@ -12,7 +12,7 @@ import compiler/native/obj/object::{ObjFormat}
 import compiler/native/mir::{MInst, MOp, Role, RegList, RegFile, MFunction, fpr_id?}
 import compiler/native/aarch64/opcodes::{aarch64_op, aarch64_role, aarch64_new}
 import compiler/native/aarch64/regs::{cond_invert, reg_name, integer_arg_regs, fp_arg_regs, callee_saved_gprs, callee_saved_fprs, caller_saved_gprs, caller_saved_fprs, scratch_gprs, scratch_fprs, reserved_regs, fp_reg}
-import compiler/native/amd64/opcodes::{amd64_op, amd64_role, amd64_new, amd64_distinct_inputs_and_defs?, amd64_bitwise_gpr_value?, amd64_integer_literal?, amd64_typed_fpr_value?, amd64_invert_branch, amd64_reg_name}
+import compiler/native/amd64/opcodes::{amd64_op, amd64_role, amd64_new, amd64_distinct_inputs_and_defs?, amd64_bitwise_gpr_value?, amd64_integer_literal?, amd64_typed_fpr_value?, amd64_invert_branch, amd64_reads_condition?, amd64_reg_name}
 
 # How a thread-local variable is reached. Darwin goes through a TLV descriptor in __DATA,__thread_vars, bound to
 # _tlv_bootstrap, and calls the descriptor's thunk. Linux reads the thread pointer and adds a local-exec offset.
@@ -233,6 +233,18 @@ end
 
 pub def table_branch?(isa : Int32, inst : MInst) : Bool
   role_of(isa, inst) == Role::TableBranch
+end
+
+# Whether the MIR dump prints the instruction's condition code: a conditional branch on aarch64, and every
+# instruction that reads the flags on x86_64.
+pub def condition_shown?(isa : Int32, inst : MInst) : Bool
+  if isa == isa_aarch64
+    return inst.opcode == MOp::Bcond.value.to_i32
+  end
+  if isa == isa_amd64
+    return amd64_reads_condition?(inst)
+  end
+  false
 end
 
 # Inverts a conditional branch in place when the target supports it.

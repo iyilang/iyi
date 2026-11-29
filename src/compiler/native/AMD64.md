@@ -779,7 +779,8 @@ the sections above:
   general-dynamic there and takes the accessor path; `ldflags:` that names
   only import libraries (`msvcrt.lib ucrt.lib vcruntime.lib`, the prelude's
   LibC) is no link line to port, because the PE linker reads none; a
-  `StaticArray` sized by a constant written as a number (`UInt8[PIECE]`);
+  `StaticArray` sized by a constant written as a number (`UInt8[PIECE]`;
+  a negative size is refused, as the hosted instantiation refuses it);
   a proc pointer (`->__iyi_win_fault(Void*)`) is lowered as its expansion,
   which stands at the pointer; and `Crystal::IYI_UNSAFE_MODULES`, the
   program's own `@[Unsafe]` modules, which the fault handler names.

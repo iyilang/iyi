@@ -125,8 +125,10 @@
   with the iyi convention. The typed front end gained what the prelude's
   Windows arm asks: a general-dynamic thread-local class variable, a lib
   whose `ldflags:` names only import libraries, a `StaticArray` sized by a
-  constant written as a number, a proc pointer lowered as its expansion,
-  and `Crystal::IYI_UNSAFE_MODULES`. Still refused there, by name: a
+  constant written as a number (a negative size, a constant's or a
+  literal's, is refused with the hosted text), a proc pointer lowered as
+  its expansion, and `Crystal::IYI_UNSAFE_MODULES`, which the samples gate
+  holds by its value against the hosted build. Still refused there, by name: a
   program that rescues or ensures (no exception funclets), `va_start`, and
   imported data. The whole-program, stage-one, samples and pipeline gates
   hold the target with `@windows-x86_64` rows, and the whole-program gate

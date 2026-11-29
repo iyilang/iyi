@@ -710,6 +710,8 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(RespondsTo)
+    codegen_responds_to_receiver(low, node.as(RespondsTo))
+    return if block_ended?(low)
     codegen_responds_to(low, node.as(RespondsTo))
     return
   end
@@ -1263,6 +1265,17 @@ pub def codegen_or(low : Lowerer, node : Or) : Nil
   codegen_branch(low, node, node.left, node.left, node.right)
 end
 
+# Hosted cleanup keeps a `responds_to?` receiver that is not a variable ahead of the literal the
+# test becomes (cleanup_transformer.cr: transform_is_a_or_responds_to), so the receiver still runs.
+def codegen_responds_to_receiver(low : Lowerer, node : RespondsTo) : Nil
+  obj = node.obj
+  return if obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)
+  wants = low.needs_value
+  low.needs_value = false
+  codegen_node(low, obj)
+  low.needs_value = wants
+end
+
 # A folded branch still has the type of the whole expression, not just the
 # selected arm. Consumers use that joined type for calls, returns and stores.
 def codegen_folded_branch(low : Lowerer, node : ASTNode, branch : ASTNode) : Nil
@@ -1287,6 +1300,8 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
     return
   end
   if cond_node.is_a?(RespondsTo)
+    codegen_responds_to_receiver(low, cond_node.as(RespondsTo))
+    return if block_ended?(low)
     taken = responds_to_value(low, cond_node.as(RespondsTo))
     codegen_folded_branch(low, node, taken ? then_node : else_node)
     return

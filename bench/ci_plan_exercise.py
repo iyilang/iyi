@@ -127,6 +127,9 @@ for files, what in [
     (["src/compiler/codegen/codegen.iyi"], "a self-host compiler source"),
     (["bench/selfhost_lexer_exercise.sh"], "a self-host gate"),
     (["bench/native_elf_run.sh"], "the native Linux ELF execution gate"),
+    (["bench/native_pe_exercise.sh"], "the native PE linker gate"),
+    (["bench/lib/native_pe.sh"], "the helper the COFF and PE gates share"),
+    (["src/compiler/native/rt/start_windows_x86_64.ir"], "the Windows start code"),
     (["bench/native_ir_exercise.sh"], "a native compiler gate"),
     (["bench/lib/host.sh"], "the shared test-host helper"),
     (["bench/fixtures/compile_stdout.iyi"], "a fixture the self-host gates read"),
@@ -156,6 +159,13 @@ reason, jobs = planned("src/iyi/string.iyi")
 check("an ordinary prelude change does not select component-only jobs",
       not {"selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
       f"{reason}: {sorted(jobs)}")
+
+# The stage-one samples gate runs wherever the self-host jobs run; a sample change alone does not select them.
+for changed in ["samples/iyi/hello.iyi", "samples/iyi/calc/parser.iyi"]:
+    reason, jobs = planned(changed)
+    check(f"a change to {changed} does not select component-only jobs",
+          not {"selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
+          f"{reason}: {sorted(jobs)}")
 
 stale_jobs = {
     "iyi", "compiler-specs", "stale-rg3", "stale-callpath", "stale-equivalence", "stale-fresh",

@@ -226,6 +226,7 @@ bench/fixtures/lower_probe_reuse.iyi bodies
 bench/fixtures/lower_proc_class_scope.iyi run-equal
 bench/fixtures/lower_proc_implicit_self.iyi run-equal
 bench/fixtures/lower_proc_literal.iyi run-equal
+bench/fixtures/lower_proc_same_line.iyi run-equal
 bench/fixtures/lower_proc_yielded_blocks.iyi declarations
 bench/fixtures/lower_return.iyi run-equal
 bench/fixtures/lower_return_bare.iyi run-equal

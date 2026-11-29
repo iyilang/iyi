@@ -29,8 +29,13 @@ status=0
 
 # The empty-prelude ABI supplies a private main entry. The generated wrapper
 # uses that ABI, while the checked-in prelude declares only the runtime stubs.
+# An MSVC program names its C runtime as the hosted empty prelude does
+# (src/empty.cr), which is where its `mainCRTStartup`, `exit` and `putchar` are.
 mkdir -p "$WORK/prelude"
 awk '{print} END {
+  print "{% if flag?(:msvc) %}"
+  print "  @[Link(\"msvcrt\")]"
+  print "{% end %}"
   print "lib LibEntry"
   print "  fun entry = __cry" "stal_main(argc : Int32, argv : UInt8**) : Void*"
   print "end"

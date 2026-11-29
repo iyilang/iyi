@@ -316,20 +316,21 @@ def sole_slot(blocks : Array(Block), block : Block) : Int32
   count == 1 ? slot : -1
 end
 
-# Drops one predecessor from a block's list; the final relink puts every list in canonical order.
-def remove_pred(block : Block, pred : Block) : Nil
-  kept = [] of Block
-  block.preds.each { |p| kept << p unless p == pred }
-  block.preds[0, block.preds.size] = kept
-end
-
 # A test is a block whose only phi is an i1 phi, read by its conditional branch through wrappers, and that holds
 # nothing else. The phi's incoming value on an edge is known when it is an i1 constant, or when the predecessor's
 # single predecessor branched on the same value. A known edge moves to the successor the test would take on that
 # value, and the test's phi drops that incoming. Block order decides every choice; no instruction moves.
+#
+# The work is linear in the edges looked at. A test's moved incomings leave its phi and its predecessor list in one
+# pass when the test is done, a successor's phis are read once per test, and a predecessor whose own successor
+# changed is looked at again here, since it may be a test that now reaches a block with no i1 phi: a chain of `&&`
+# tests then threads in one run, not one test per round of run_cfg_simplify.
 class BoolPhiThreader
   def initialize(@fn : Function)
     @du = nil.as(DefUse?)
+    @again = [] of Block
+    @fits = Hash(Block, Bool).new
+    @slots = Hash(Block, Array(Int32)).new
   end
 
   def run : Bool
@@ -338,6 +339,12 @@ class BoolPhiThreader
     while i < @fn.blocks.size
       changed = true if thread_block(@fn.blocks[i])
       i = i + 1
+    end
+    # Each entry was pushed by an edge that left an i1 phi, and no edge ever enters one, so this ends.
+    head = 0
+    while head < @again.size
+      changed = true if thread_block(@again[head])
+      head = head + 1
     end
     return false unless changed
     remove_unreachable(@fn)
@@ -392,15 +399,21 @@ class BoolPhiThreader
     return false unless single_use?(block)
     p = block.insts[0]
     term = block.terminator
+    @fits.clear
+    @slots.clear
+    moved = [] of Bool
     changed = false
     k = 0
     while k < p.args.size
       if thread_edge(block, p, term, parity, k)
         changed = true
+        moved << true
       else
-        k = k + 1
+        moved << false
       end
+      k = k + 1
     end
+    drop_moved(block, p, moved) if changed
     changed
   end
 
@@ -441,7 +454,15 @@ class BoolPhiThreader
 
   # The successor may gain a predecessor. It has no i1 phi, so an edge only ever loses an i1 incoming and the
   # pass terminates. Each of its phis has exactly one incoming from block, which becomes the value on the new edge.
+  # The answer holds for the whole test: the edges that move in only append incomings from other blocks.
   def takes_from?(target : Block, block : Block) : Bool
+    return @fits[target] if @fits.has_key?(target)
+    fits = fits?(target, block)
+    @fits[target] = fits
+    fits
+  end
+
+  def fits?(target : Block, block : Block) : Bool
     target.insts.each do |phi|
       break unless phi.op == Op::Phi
       return false if phi.type.int? && phi.type.bits == 1
@@ -450,24 +471,41 @@ class BoolPhiThreader
     true
   end
 
-  # The edge now enters target: the predecessor lists follow, target's phis take their incoming from block as their
-  # incoming from from, and the test's phi drops its incoming from from.
+  # For each phi of target, the slot of its one incoming from block.
+  def phi_slots(target : Block, block : Block) : Array(Int32)
+    if known = @slots[target]?
+      return known
+    end
+    slots = [] of Int32
+    target.insts.each do |phi|
+      break unless phi.op == Op::Phi
+      slots << sole_slot(phi.targets, block)
+    end
+    @slots[target] = slots
+    slots
+  end
+
+  # The edge now enters target: target's predecessor list follows, and target's phis take their incoming from block
+  # as their incoming from from. thread_edge has refused a from that already reaches target, so from is a new
+  # predecessor. The test's own phi and predecessor list lose from in drop_moved, once per test.
   def retarget(block : Block, p : Inst, k : Int32, from : Block, fterm : Inst, slot : Int32, target : Block) : Nil
     du = use_table
     fterm.targets[slot] = target
-    remove_pred(block, from)
-    target.add_pred(from)
+    target.preds << from
+    slots = phi_slots(target, block)
+    n = 0
     target.insts.each do |phi|
       break unless phi.op == Op::Phi
-      j = sole_slot(phi.targets, block)
-      phi.add_incoming(phi.args[j], from)
+      phi.add_incoming(phi.args[slots[n]], from)
       du.add(phi, phi.args.size - 1)
+      n = n + 1
     end
-    drop_pair(p, k)
+    @again << from
   end
 
-  # Removes the k-th incoming pair of a phi, keeping every use count exact.
-  def drop_pair(p : Inst, k : Int32) : Nil
+  # Removes the moved incoming pairs of a test's phi and their blocks from the test's predecessor list, keeping
+  # every use count exact; the final relink puts every predecessor list in canonical order.
+  def drop_moved(block : Block, p : Inst, moved : Array(Bool)) : Nil
     du = use_table
     j = 0
     while j < p.args.size
@@ -476,9 +514,12 @@ class BoolPhiThreader
     end
     values = [] of Value
     blocks = [] of Block
+    gone = Hash(Block, Bool).new
     j = 0
     while j < p.args.size
-      if j != k
+      if moved[j]
+        gone[p.targets[j]] = true
+      else
         values << p.args[j]
         blocks << p.targets[j]
       end
@@ -491,6 +532,9 @@ class BoolPhiThreader
       du.add(p, j)
       j = j + 1
     end
+    kept = [] of Block
+    block.preds.each { |pred| kept << pred unless gone.has_key?(pred) }
+    block.preds[0, block.preds.size] = kept
   end
 end
 

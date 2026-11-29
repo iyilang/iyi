@@ -1,0 +1,68 @@
+# Multiple assignments, compared with the hosted typing node for node. They are
+# in their own file because the port formatter refuses `a, b = ...`, and
+# typed_bodies_flow.iyi is held to formatter parity.
+class Node
+  def other
+    Leaf.new
+  end
+end
+
+class Pair < Node
+end
+
+class Leaf < Node
+end
+
+def expand_pair(node : Pair)
+  Leaf.new
+end
+
+# The ordinary case: each target takes its own value's type, and a swap reads
+# both values before it writes either.
+def check_multi_typed(flag : Bool)
+  first, second = 1, flag
+  first, second = second, first
+  first
+  second
+end
+
+# In a branch the filter emptied: `node.other` has no type when `node` is a
+# Pair, so `tree` keeps the type from before the branch. `count` is assigned a
+# value that has a type, and takes it.
+def check_multi_dead(node : Node, seen : Node?)
+  tree = seen
+  count = 0
+  unless node.is_a?(Pair)
+    tree, count = node.other, true
+  end
+  tree
+  count
+end
+
+# At a merge: the two branches give each target another type.
+def check_multi_merge(node : Node, flag : Bool)
+  if flag
+    tree, count = Leaf.new, 1
+  else
+    tree, count = node, nil
+  end
+  tree
+  count
+end
+
+# At a merge where one branch is emptied: `tree` has the live branch's type
+# alone, and `count` has both branches'.
+def check_multi_dead_merge(node : Node)
+  if node.is_a?(Pair)
+    tree, count = expand_pair(node.as(Pair)), 1
+  else
+    tree, count = node.other, nil
+  end
+  tree
+  count
+end
+
+check_multi_typed(true)
+check_multi_dead(Pair.new, nil)
+check_multi_merge(Leaf.new, true)
+check_multi_dead_merge(Pair.new)

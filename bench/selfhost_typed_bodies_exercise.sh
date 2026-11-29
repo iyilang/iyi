@@ -232,6 +232,28 @@ if ! awk 'index($0,"check_nested(") && / Or \(Bool \| Item\)$/ {n++} END {exit n
   echo 'FAIL: hosted nested condition did not type both Or nodes as (Bool | Item)'
   status=1
 fi
+# Multiple assignments have their own file: the port formatter refuses them,
+# and the flow fixture is held to formatter parity.
+MULTI="$REPO_NATIVE/bench/fixtures/typed_bodies_flow_multi_assign.iyi"
+"$WORK/entry-oracle$EXE" --bare "$MULTI" > "$WORK/multi-entry.host" 2> "$WORK/multi-entry.host.err" || exit 1
+"$WORK/entry-port$EXE" $IYI_TYPED_DEFINES "$MULTI" "$REPO_NATIVE/src" > "$WORK/multi-entry.port" 2> "$WORK/multi-entry.port.err" || exit 1
+"$WORK/body-oracle$EXE" --bare "$MULTI" > "$WORK/multi-body.host" 2> "$WORK/multi-body.host.err" || exit 1
+"$WORK/body-port$EXE" $IYI_TYPED_DEFINES "$MULTI" "$REPO_NATIVE/src" > "$WORK/multi-body.port" 2> "$WORK/multi-body.port.err" || exit 1
+sort "$WORK/multi-entry.host" > "$WORK/multi-entry.host.sorted"
+sort "$WORK/multi-entry.port" > "$WORK/multi-entry.port.sorted"
+sort "$WORK/multi-body.host" > "$WORK/multi-body.host.sorted"
+sort "$WORK/multi-body.port" > "$WORK/multi-body.port.sorted"
+if [ ! -s "$WORK/multi-body.host.sorted" ] || ! diff -u "$WORK/multi-entry.host.sorted" "$WORK/multi-entry.port.sorted" || \
+   ! diff -u "$WORK/multi-body.host.sorted" "$WORK/multi-body.port.sorted"; then
+  echo 'FAIL: multiple-assignment fixture differs from hosted typed nodes'
+  status=1
+else
+  echo "  multiple-assignment fixture: $(wc -l < "$WORK/multi-entry.host.sorted" | tr -d ' ') entry and $(wc -l < "$WORK/multi-body.host.sorted" | tr -d ' ') body nodes identical"
+fi
+if ! awk '/ MultiAssign / {n++} END {exit n != 7}' "$WORK/multi-body.host"; then
+  echo 'FAIL: hosted did not type the seven multiple assignments of the fixture'
+  status=1
+fi
 "$WORK/types-oracle$EXE" "$MERGE" > "$WORK/merge.host" 2> "$WORK/merge.host.err" || exit 1
 "$WORK/types-port$EXE" "$MERGE" > "$WORK/merge.port" 2> "$WORK/merge.port.err" || exit 1
 if [ ! -s "$WORK/merge.host" ] || ! diff -u "$WORK/merge.host" "$WORK/merge.port"; then

@@ -15,11 +15,16 @@ end
 
 counter = Unit.new { 0 }
 group do |g|
-  g.spawn { 1 }                      # hosted: parallel
-  g.spawn(unit: :same) { 1 }         # hosted: stays
-  g.spawn(unit: :new) { 1 }          # hosted: own
+  g.spawn { 1 } # hosted: parallel
+
+  g.spawn(unit: :same) { 1 } # hosted: stays
+
+  g.spawn(unit: :new) { 1 } # hosted: own
+
   g.spawn(in: counter) { |n| n + 1 } # hosted: unit
-  g.spawn_count { 1 }                # hosted: none
-  g.spawner { 1 }                    # hosted: none
+
+  g.spawn_count { 1 } # hosted: none
+
+  g.spawner { 1 } # hosted: none
   nil
 end

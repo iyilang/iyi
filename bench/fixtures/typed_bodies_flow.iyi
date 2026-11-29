@@ -198,16 +198,13 @@ def check_dead_again(node : Node, seen : Node?)
   tree
 end
 
-# Through `||=` and through a multiple assignment.
+# Through `||=`.
 def check_dead_forms(node : Node, seen : Node?)
   tree = seen
-  count = 0
   unless node.is_a?(Pair)
     tree ||= node.other
-    tree, count = node.other, 2
   end
   tree
-  count
 end
 
 # The else branch assigns another local a value that has no type. `found` is still assigned by one

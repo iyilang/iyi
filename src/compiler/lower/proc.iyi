@@ -10,8 +10,8 @@ import compiler/ir/inst::{Attribute}
 import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/closure::{closure_self_type}
-import compiler/lower/fun::{codegen_fun}
-import compiler/lower/helpers::{load_aligned, store_aligned}
+import compiler/lower/fun::{codegen_fun, safe_mangling}
+import compiler/lower/helpers::{host_filename, load_aligned, store_aligned, windows_host?}
 import compiler/lower/pending::{refuse_port}
 import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, ModuleDef, ProcLiteral, Self, Var}
 import compiler/syntax/visitor::{Visitor}
@@ -38,20 +38,30 @@ pub def symbol_text(text : String) : String
 end
 
 # The hosted `Iyi.relative_filename` (util.cr:4): the file with the working directory and its separator taken
-# off the front. A file outside the directory, or one that only starts with its text, keeps its full path.
+# off the front. A file outside the directory, or one that only starts with its text, keeps its full path. Both
+# are spelled as the host spells them (`host_filename`), and the separator is one of the host's
+# (`Path::SEPARATORS`): `/`, and on a Windows host `\` as well.
 pub def relative_filename(filename : String) : String
   cwd = Program.cwd
-  return filename unless cwd.is_a?(String)
-  base = cwd.as(String)
+  windows = windows_host?
+  spelled = host_filename(filename, windows)
+  return spelled unless cwd.is_a?(String)
+  relative_to(spelled, host_filename(cwd.as(String), windows), windows)
+end
+
+# `filename` with the directory `base` and one separator taken off its front, or `filename` itself.
+pub def relative_to(filename : String, base : String, windows : Bool) : String
   return filename unless filename.starts_with?(base)
   rest = filename[base.size, filename.size - base.size]
-  return rest[1, rest.size - 1] if rest.starts_with?("/")
+  return rest[1, rest.size - 1] if rest.starts_with?("/") || (windows && rest.starts_with?("\\"))
   filename
 end
 
 # The hosted `fun_literal_name` (codegen.cr:1094-1130) for a literal of this proc type, at its place. The name
-# is `~proc` and the type's text, `^`, the place's file and `:` and its line. The second literal of one name in
-# the module is `~proc2...`, the third `~proc3...`, as the hosted proc counts give them.
+# is `~proc` and the type's text, `^`, the place's file and `:` and its line, spelled for the target
+# (`safe_mangling`). The second literal of one name in the module is `~proc2...`, the third `~proc3...`, as the
+# hosted proc counts give them: the count goes after the spelled name's first five characters, which for an MSVC
+# target are `.7E.p` (`.7E.p2rocProc...`, the hosted `fun_literal_name[0...5]` taken after the escaping).
 #
 # The count is the lowerer's, and the pipeline table lowers one module with a lowerer per probed def
 # (program.iyi lowering_table). A name the module already defines is therefore skipped, so a literal two probes
@@ -68,20 +78,21 @@ pub def proc_literal_name(low : Lowerer, node : ProcLiteral, proc_type : Type) :
   if p = previous
     count = p + 1
   end
-  name = proc_literal_symbol(count, rest)
+  name = proc_literal_symbol(low, count, rest)
   while !low.module.get_function?(name).nil?
     count = count + 1
-    name = proc_literal_symbol(count, rest)
+    name = proc_literal_symbol(low, count, rest)
   end
   low.proc_counts[rest] = count
   name
 end
 
-private def proc_literal_symbol(count : Int32, rest : String) : String
+private def proc_literal_symbol(low : Lowerer, count : Int32, rest : String) : String
+  name = safe_mangling(low.module.target, "~proc" + rest)
   if count > 1
-    return "~proc" + count.to_s + rest
+    return name[0, 5] + count.to_s + name[5, name.size - 5]
   end
-  "~proc" + rest
+  name
 end
 
 # Collect the literal's references, receiverless calls and unsupported forms.

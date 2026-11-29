@@ -206,6 +206,16 @@ if [ "$diverged" -gt 0 ] || [ "$passed" -eq 0 ]; then
 fi
 
 echo
+echo "== 2w. The fixtures that passed, lowered for $CROSS_TARGET (held on every host)"
+# The hosted module the cast comparison reads, from the module the hosted compiler wrote at $1.
+cross_cast_text() {
+  awk "$CALL_TYPES" "$1"
+}
+cross_names="$e2e"
+# shellcheck disable=SC2086
+cross_target_fixtures "$WORK/port$EXE" cross_cast_text 0 $cross_names || status=1
+
+echo
 echo "== 3. End to end: each fixture the port lowers identically, built natively and run"
 e2e_pass=0
 e2e_fail=0
@@ -400,6 +410,21 @@ checked_downcast_check() {
 checked_downcast_check || { echo "  baseline: checked cast metadata differs"; status=1; }
 prove_mutation "checked cast swaps target and location" "$REPO/src/compiler/lower/primitives.iyi" \
   '  low.builder.call(raise_fn.fn_type, raise_fn, [from_name, to_name, location] of Value, "")' '  low.builder.call(raise_fn.fn_type, raise_fn, [from_name, location, to_name] of Value, "")' -- checked_downcast_check || status=1
+cross_cast_check() {
+  cast_build -o "$WORK_NATIVE/cross_mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_cast_exercise.iyi" > "$WORK/cross_mut.build.log" 2>&1 || return 2
+  # shellcheck disable=SC2086
+  cross_target_fixtures "$WORK/cross_mut$EXE" cross_cast_text 0 $cross_names
+}
+prove_mutation "an MSVC target's symbols are not escaped" "$REPO/src/compiler/lower/fun.iyi" \
+  '  return name unless target.msvc?' '  return name if target.msvc? || true' -- cross_cast_check || status=1
+# The place a failed cast names is spelled as the host spells a file, so only a Windows host tells the rule from
+# `loc.to_s`. The rule itself is proved on every host by the calls gate's `spelling` mode.
+if [ "$HOST_OS" = windows ]; then
+  prove_mutation "a failed cast's place keeps / on a Windows host" "$REPO/src/compiler/lower/primitives.iyi" \
+    'host_location_text(loc.filename, loc.line_number, loc.column_number, windows_host?)' 'loc.to_s' -- checked_downcast_check || status=1
+else
+  host_limited "lower cast: a failed cast's place is spelled with \\ only by a Windows host; on $HOST_ID it equals loc.to_s"
+fi
 
 nilable_downcast_check() {
   cast_build -o "$WORK_NATIVE/mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_cast_exercise.iyi" > "$WORK/mut.build.log" 2>&1 || return 2

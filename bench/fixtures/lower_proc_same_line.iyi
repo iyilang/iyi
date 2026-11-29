@@ -1,0 +1,12 @@
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+# Two literals of one proc type on one line share a name, so the hosted proc count numbers the second:
+# `~proc2Proc(Int32, Int32)^...`. An MSVC target escapes the name first, and the count then lands after `.7E.p`.
+f = ->(a : Int32) { a }; g = ->(a : Int32) { a }
+LibC.exit(0)

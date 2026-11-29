@@ -278,7 +278,10 @@ echo "  Parity summary: $((fixture_count - diverged))/$fixture_count codegen fix
 # $2 the oracle's extra flags. The oracle's text is kept for check_refusal_mutant.
 refusal_check() {
   local name="$1" flags="$2" oracle_status port_status
-  local fixture="bench/fixtures/$name"
+  local fixture="bench/fixtures/$name" shown
+  # The hosted compiler spells the place as its host spells a file: with `\` on Windows.
+  shown="$fixture"
+  [ "$HOST_OS" = windows ] && shown="${fixture//\//\\}"
   (cd "$REPO" && "$IYI" build $flags -o "$WORK_NATIVE/oracle_refusal_$name$EXE" "$fixture") >"$WORK/oracle_refusal_$name.out" 2>"$WORK/oracle_refusal_$name.err"
   oracle_status=$?
   cat "$WORK/oracle_refusal_$name.out" "$WORK/oracle_refusal_$name.err" >"$WORK/oracle_refusal_$name.txt"
@@ -288,7 +291,7 @@ refusal_check() {
   if [ "$oracle_status" -eq 1 ] && [ "$port_status" -eq 1 ] &&
      cmp -s "$WORK/oracle_refusal_$name.out" "$WORK/port_refusal_$name.out" &&
      cmp -s "$WORK/oracle_refusal_$name.err" "$WORK/port_refusal_$name.err" &&
-     grep -Fq "In $fixture:" "$WORK/oracle_refusal_$name.err" &&
+     grep -Fq "In $shown:" "$WORK/oracle_refusal_$name.err" &&
      grep -q '^Error: ' "$WORK/oracle_refusal_$name.err"; then
     touch "$WORK/refusal_baseline_$name"
     echo "  $name: refused with the oracle's text and exit $port_status"
@@ -521,7 +524,7 @@ check_standalone_mutant() {
   if [ "$rc" -eq 0 ]; then
     grep -qF "ALL SELFHOST CODEGEN CHECKS PASSED SUCCESSFULLY!" "$WORK/mut_standalone.log" && return 0
   elif [ "$rc" -eq 1 ] && grep -q '^iyi: panic: unique names: ' "$WORK/mut_standalone.log" &&
-       grep -Eq 'bench/selfhost_codegen_exercise\.iyi:(172|213)' "$WORK/mut_standalone.log"; then
+       grep -Eq 'bench[/\\]selfhost_codegen_exercise\.iyi:(172|213)' "$WORK/mut_standalone.log"; then
     return 1
   fi
   echo "INVALID MUTANT: standalone probe failed unexpectedly" >&2

@@ -1435,7 +1435,7 @@ prove_mutation "sections: .text states the target's code alignment whatever its 
   '    text_align = align if false # text-section-alignment' \
   check_link_align
 prove_mutation "sections: a function that asks for an alignment starts on the target's own" src/compiler/native/driver.iyi \
-  '    text.pad_to(align) # function-alignment' \
+  '    text.pad_to(align)                       # function-alignment' \
   '    text.pad_to(desc.code_align) # function-alignment' \
   check_link_align
 prove_mutation "hosted thread-locals: a load through %fs reads at the pointer, without the thread pointer" "$ISEL" \

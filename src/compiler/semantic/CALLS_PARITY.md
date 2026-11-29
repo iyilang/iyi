@@ -88,6 +88,25 @@ bodies slice, which uses this lookup; the lookup is measured by the calls gate i
    is not a consumer this base can prove. A primitive splat with no `*T` restriction
    does become an arity-specific target; lowering then refuses the missing receiver,
    not the splat.
+9. **A local assigned only in an emptied branch** (bodies slice, `main_visitor.iyi`;
+   older than PR 274, found while reviewing it, not fixed). The branch's filter leaves
+   the value no type, so the assignment has none; the hosted pass still declares the
+   local and types its later read `Nil`, the port leaves the read untyped, and with it
+   the def's return and the call. For `pick(Leaf.new)`, where `Pair` has `other` and
+   `Leaf` does not:
+
+   ```
+   def pick(node : Leaf)
+     unless node.is_a?(Leaf)
+       found = node.other
+     end
+     found
+   end
+   ```
+
+   The hosted typed dump has `Var Nil` for the last line, `Expressions Nil` for the
+   body and `Call Nil` for the call; the port's dump has none of the three. No fixture
+   holds it, since the typed-bodies fixtures are compared exactly.
 
 
 ## Entry points

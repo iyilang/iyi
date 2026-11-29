@@ -14,8 +14,10 @@ calls_both fhelp 0
 calls_both mix 0
 calls_both main 0
 const_pressure step 0
-const_pressure churn 54
+const_pressure churn 48
 const_pressure main 0
+dead_call_hull sum_to 0
+dead_call_hull main 0
 diamond pick 0
 diamond main 0
 fixed_staging staged 0

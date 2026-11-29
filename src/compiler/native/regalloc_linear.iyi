@@ -12,9 +12,9 @@ module compiler/native/regalloc_linear
 # result up to the move that takes it, an incoming argument from function entry, and a return value up to
 # the return or branch. These reservations are the pre-coloured intervals: no virtual interval overlaps one.
 #
-# Calls. A call-crossing interval takes a callee-saved GPR or an 8-byte
-# callee-saved FPR, or lives in a frame slot. Pointer-carrying FPR intervals
-# must spill even when a callee-saved floating register is available.
+# Calls. A value live after a call or inline asm, and not defined by it, needs a callee-saved register or a frame slot.
+# Liveness rather than the interval hull decides crossing: a non-returning path inside a hull need not carry the value.
+# Pointer-carrying FPR intervals must spill even when a callee-saved floating register is available.
 #
 # Spills. A spilled interval has one 8-byte frame slot for the whole function. Each instruction reloads the
 # spilled operands it reads into scratch registers and stores the spilled value it writes from one.
@@ -79,6 +79,10 @@ end
 
 def bit_set(row : Array(UInt64), v : Int32) : Nil
   row[v >> 6] = row[v >> 6] | (1_u64 << (v & 63))
+end
+
+def bit_clear(row : Array(UInt64), v : Int32) : Nil
+  row[v >> 6] = row[v >> 6] & ((1_u64 << (v & 63)) ^ 18446744073709551615_u64)
 end
 
 def bit?(row : Array(UInt64), v : Int32) : Bool
@@ -272,24 +276,54 @@ def fixed_live_before(block : MBlock, regs : RegFile) : Array(UInt64)
   before
 end
 
-# Rewrite virtual operands, retaining spilled values in scratch registers
-# within a block. Stack slots remain current after every definition.
+# Rewrite virtual operands, retaining spilled values in scratch registers within a block.
 pub def rewrite_spills(fn : MFunction) : Nil
   fn.spill_count = spill_scratch_count(fn) if fn.spill_count < 0
-  has_use = bool_row(fn.vreg_count)
+  fn.blocks.each do |block|
+    rewrite_block(fn, block)
+  end
+  drop_dead_spill_stores(fn)
+end
+
+# Spill slots are private to the allocator. A store to one is unnecessary when no reload reads the slot.
+def drop_dead_spill_stores(fn : MFunction) : Nil
+  top = -1
+  fn.vreg_slot.each do |slot|
+    top = slot if slot > top
+  end
+  return nil if top < 0
+  spill = bool_row(top + 1)
+  fn.vreg_home.each_with_index do |home, v|
+    spill[fn.vreg_slot[v]] = true if home < 0 && fn.vreg_slot[v] >= 0
+  end
+  read = bool_row(top + 1)
   fn.blocks.each do |block|
     block.insts.each do |inst|
-      inst.uses.each do |op|
-        has_use[op.reg] = true if op.kind == OperandKind::Virtual
-      end
+      next unless is_role?(fn.isa, inst, Role::SlotLoad) && inst.uses.size > 0 && inst.uses[0].kind == OperandKind::FrameSlot
+      slot = inst.uses[0].reg
+      read[slot] = true if slot >= 0 && slot <= top
     end
   end
   fn.blocks.each do |block|
-    rewrite_block(fn, block, has_use)
+    acc = Array(MInst).new(block.insts.size)
+    block.insts.each do |inst|
+      dead = false
+      if is_role?(fn.isa, inst, Role::SlotStore) && inst.uses.size > 1 && inst.uses[1].kind == OperandKind::FrameSlot
+        slot = inst.uses[1].reg
+        dead = true if slot >= 0 && slot <= top && spill[slot] && !read[slot]
+      end
+      acc << inst unless dead
+    end
+    block.insts = acc
   end
+  nil
 end
 
-def rewrite_block(fn : MFunction, block : MBlock, has_use : Array(Bool)) : Nil
+def spilled_gpr?(fn : MFunction, v : Int32) : Bool
+  fn.vreg_home[v] < 0 && fn.vreg_classes[v] == RegClass::Gpr
+end
+
+def rewrite_block(fn : MFunction, block : MBlock) : Nil
   acc = Array(MInst).new(block.insts.size)
   regs = regs_of(fn)
   scratch_gprs = regs.scratch_gprs.to_a
@@ -314,6 +348,21 @@ def rewrite_block(fn : MFunction, block : MBlock, has_use : Array(Bool)) : Nil
       if op.kind == OperandKind::Physical && op.reg >= 0 && op.reg < 64
         blocked = blocked | (1_u64 << op.reg)
         cache[op.reg] = -1 # physical-def-invalidates-reload
+      end
+    end
+    # A fixed register and a spilled GPR can transfer directly. Reserved registers retain the ordinary path:
+    # on x86_64 rsp and rbp are below 31, but are not ordinary data registers.
+    if is_role?(fn.isa, inst, Role::Copy) && inst.size == 64 && !inst.fp && inst.defs.size == 1 && inst.uses.size == 1
+      d = inst.defs[0]
+      s = inst.uses[0]
+      if d.kind == OperandKind::Physical && d.reg >= 0 && d.reg < 31 && !member?(regs.reserved, d.reg) && s.kind == OperandKind::Virtual && spilled_gpr?(fn, s.reg)
+        acc << reload_inst(fn, s.reg, d.reg)
+        next
+      end
+      if s.kind == OperandKind::Physical && s.reg >= 0 && s.reg < 31 && !member?(regs.reserved, s.reg) && d.kind == OperandKind::Virtual && spilled_gpr?(fn, d.reg) && !fn.vreg_rematerializable[d.reg]
+        gprs.each { |r| cache[r] = -1 if cache[r] == d.reg } # fixed-store-invalidates-reload
+        acc << slot_access(fn.isa, false, s.reg, fn.vreg_slot[d.reg], false)
+        next
       end
     end
     inst.uses.each_with_index do |op, k|
@@ -351,7 +400,7 @@ def rewrite_block(fn : MFunction, block : MBlock, has_use : Array(Bool)) : Nil
         end
         cache[reg] = v
         used = used | (1_u64 << reg)
-        stores << slot_access(fn.isa, false, reg, fn.vreg_slot[v], fp) if has_use[v] # skip-unused-spill-store
+        stores << slot_access(fn.isa, false, reg, fn.vreg_slot[v], fp)
         inst.defs[k] = Operand.new(OperandKind::Physical, reg)
       end
     end
@@ -686,7 +735,6 @@ class LinearScan
   property npos : Int32
   property block_first : Array(Int32)
   property block_last : Array(Int32)
-  property call_prefix : Array(Int32)
   property succs : Array(Array(Int32))
   property live_in : Array(Array(UInt64))
   property live_out : Array(Array(UInt64))
@@ -715,7 +763,6 @@ class LinearScan
     @npos = 0
     @block_first = [] of Int32
     @block_last = [] of Int32
-    @call_prefix = [] of Int32
     @succs = [] of Array(Int32)
     @live_in = [] of Array(UInt64)
     @live_out = [] of Array(UInt64)
@@ -809,15 +856,6 @@ class LinearScan
       @block_last << (pos - 1)
     end
     @npos = pos
-    @call_prefix = int_row(pos + 1, 0)
-    p = 0
-    @fn.blocks.each do |block|
-      block.insts.each do |inst|
-        @call_prefix[p + 1] = @call_prefix[p] + (inst.call || !inst.asm.nil? ? 1 : 0) # collector-boundary
-        @call_prefix[p + 2] = @call_prefix[p + 1]
-        p = p + 2
-      end
-    end
   end
 
   def build_successors : Nil
@@ -927,19 +965,58 @@ class LinearScan
       b = b + 1
     end
     pointers = pointer_fprs
+    across = measure_crossing
     v = 0
     while v < n
       has = @starts[v] <= @ends[v]
       @has_interval << has
-      cross = false
-      # A call defines no virtual register, so a call at the start of an interval is one the value must survive.
-      if has && @ends[v] > @starts[v]
-        cross = @call_prefix[@ends[v]] - @call_prefix[@starts[v]] > 0
-      end
-      @crossing << cross
+      @crossing << (has && across[v])
       @pointer << (pointers[v] || @fn.vreg_pointer[v])
       v = v + 1
     end
+  end
+
+  # Walk each block backward from live-out. A boundary crosses exactly the values live after it,
+  # except those defined by the boundary itself.
+  def measure_crossing : Array(Bool)
+    words = (@vcount + 63) >> 6
+    across = bit_row(@vcount)
+    b = 0
+    while b < @fn.blocks.size
+      live = [] of UInt64
+      w = 0
+      while w < words
+        live << @live_out[b][w]
+        w = w + 1
+      end
+      insts = @fn.blocks[b].insts
+      i = insts.size - 1
+      while i >= 0
+        inst = insts[i]
+        inst.defs.each do |op|
+          bit_clear(live, op.reg) if op.kind == OperandKind::Virtual
+        end
+        if inst.call || !inst.asm.nil? # collector-boundary
+          w = 0
+          while w < words
+            across[w] = across[w] | live[w]
+            w = w + 1
+          end
+        end
+        inst.uses.each do |op|
+          bit_set(live, op.reg) if op.kind == OperandKind::Virtual
+        end
+        i = i - 1
+      end
+      b = b + 1
+    end
+    flags = bool_row(@vcount)
+    v = 0
+    while v < @vcount
+      flags[v] = bit?(across, v)
+      v = v + 1
+    end
+    flags
   end
 
   # A copy prefers the other operand's existing home. The earlier interval is
@@ -1356,8 +1433,125 @@ class LinearScan
   end
 end
 
+# Merge non-interfering GPR copies before the scan. Each register participates in at most one merge.
+pub def coalesce_copies(fn : MFunction) : Int32
+  n = fn.vreg_count
+  cand_dst = [] of Int32
+  cand_src = [] of Int32
+  first = int_row(n, -1)
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      next unless is_role?(fn.isa, inst, Role::Copy) && inst.size == 64 && !inst.fp && inst.asm.nil?
+      next unless inst.defs.size == 1 && inst.uses.size == 1
+      next unless inst.defs[0].kind == OperandKind::Virtual && inst.uses[0].kind == OperandKind::Virtual
+      d = inst.defs[0].reg
+      s = inst.uses[0].reg
+      next if d == s
+      next unless fn.vreg_classes[d] == RegClass::Gpr && fn.vreg_classes[s] == RegClass::Gpr
+      next unless fn.vreg_pointer[d] == fn.vreg_pointer[s]
+      next if fn.vreg_rematerializable[d] || fn.vreg_rematerializable[s]
+      next unless first[d] < 0 || first[d] == s
+      if first[d] < 0
+        first[d] = s
+        cand_dst << d
+        cand_src << s
+      end
+    end
+  end
+  kn = cand_dst.size
+  return 0 if kn == 0
+  scan = LinearScan.new(fn)
+  scan.build_successors
+  scan.solve_liveness
+  words = (n + 63) >> 6
+  conflict = bool_row(kn)
+  b = 0
+  while b < fn.blocks.size
+    insts = fn.blocks[b].insts
+    live = [] of UInt64
+    w = 0
+    while w < words
+      live << scan.live_out[b][w]
+      w = w + 1
+    end
+    i = insts.size - 1
+    while i >= 0
+      inst = insts[i]
+      # Early-clobber outputs must not be renamed to another input, even when that input dies here.
+      if distinct_inputs_and_defs?(fn.isa, inst) # coalesce-distinct-inputs
+        inst.uses.each do |op|
+          bit_set(live, op.reg) if op.kind == OperandKind::Virtual
+        end
+      end
+      k = 0
+      while k < kn
+        conflict[k] = true if bit?(live, cand_dst[k]) && bit?(live, cand_src[k])
+        k = k + 1
+      end
+      inst.defs.each do |op|
+        next unless op.kind == OperandKind::Virtual
+        k = 0
+        while k < kn
+          conflict[k] = true if op.reg == cand_dst[k] && bit?(live, cand_src[k])
+          conflict[k] = true if op.reg == cand_src[k] && bit?(live, cand_dst[k])
+          k = k + 1
+        end
+      end
+      inst.defs.each do |op|
+        bit_clear(live, op.reg) if op.kind == OperandKind::Virtual
+      end
+      inst.uses.each do |op|
+        bit_set(live, op.reg) if op.kind == OperandKind::Virtual
+      end
+      i = i - 1
+    end
+    k = 0
+    while k < kn
+      conflict[k] = true if bit?(live, cand_dst[k]) && bit?(live, cand_src[k])
+      k = k + 1
+    end
+    b = b + 1
+  end
+  taken = bool_row(n)
+  rename = int_row(n, -1)
+  merged = 0
+  k = 0
+  while k < kn
+    d = cand_dst[k]
+    s = cand_src[k]
+    unless conflict[k] || taken[d] || taken[s]
+      taken[d] = true
+      taken[s] = true
+      rename[s] = d
+      merged = merged + 1
+    end
+    k = k + 1
+  end
+  return 0 if merged == 0
+  fn.blocks.each do |block|
+    acc = Array(MInst).new(block.insts.size)
+    block.insts.each do |inst|
+      inst.uses.each_with_index do |op, j|
+        next unless op.kind == OperandKind::Virtual && rename[op.reg] >= 0
+        inst.uses[j] = Operand.new(OperandKind::Virtual, rename[op.reg])
+      end
+      inst.defs.each_with_index do |op, j|
+        next unless op.kind == OperandKind::Virtual && rename[op.reg] >= 0
+        inst.defs[j] = Operand.new(OperandKind::Virtual, rename[op.reg])
+      end
+      identity = is_role?(fn.isa, inst, Role::Copy) && inst.defs.size == 1 && inst.uses.size == 1 &&
+                 inst.defs[0].kind == OperandKind::Virtual && inst.uses[0].kind == OperandKind::Virtual &&
+                 inst.defs[0].reg == inst.uses[0].reg
+      acc << inst unless identity
+    end
+    block.insts = acc
+  end
+  merged
+end
+
 # Allocates one function by linear scan, then writes the spill code.
 pub def allocate_linear(fn : MFunction) : Nil
+  coalesce_copies(fn)
   scan = LinearScan.new(fn)
   scan.run
   rewrite_spills(fn)

@@ -3933,6 +3933,8 @@ pub class ImplDef < ASTNode
   property body : ASTNode
   property type_vars : Array(String)?
   property assoc_types : Array(AssocTypeDecl)?
+  # Hosted ast.cr:2508: the bound written after a `forall` name, `forall T : Show`.
+  property type_var_bounds : Hash(String, ASTNode)? = nil
 
   def initialize(
     @trait : Path = Path.new(""),
@@ -3953,7 +3955,7 @@ pub class ImplDef < ASTNode
     else
       cloned_assoc_types = nil
     end
-    ImplDef.new(
+    copy = ImplDef.new(
       @trait.clone.as(Path),
       @target.clone,
       @body.clone,
@@ -3961,6 +3963,12 @@ pub class ImplDef < ASTNode
       cloned_trait_args,
       cloned_assoc_types
     )
+    if bounds = @type_var_bounds
+      cloned_bounds = Hash(String, ASTNode).new
+      bounds.each { |name, bound| cloned_bounds[name] = bound.clone }
+      copy.type_var_bounds = cloned_bounds
+    end
+    copy
   end
 
   def accept_children(visitor) : Nil

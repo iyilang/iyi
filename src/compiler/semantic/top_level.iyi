@@ -6,7 +6,9 @@ import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/ast::{ASTNode, Alias, And, Annotation, Arg, Assign, AssocTypeDecl, BoolLiteral, Call, CStructOrUnionDef, ClassDef, ClassVar, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, Generic, ImplDef, Include, ImportDecl, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, ModuleDef, ModuleHeader, Nop, Not, NumberLiteral, Or, Path, Primitive, ProcNotation, Require, Self, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, TypeDef, Union, Var, Visibility, VisibilityModifier}
 import compiler/syntax/ast::{Splat, Underscore, Yield}
+import compiler/syntax/ast::{HashLiteral, MacroVerbatim, OffsetOf, ProcLiteral, ProcPointer, ReadInstanceVar, RegexLiteral, Rescue}
 import compiler/syntax/visitor::{Visitor}
+import compiler/syntax/transformer::{Transformer}
 import compiler/macros/engine::{MacroEngine}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/semantic/inline_macros::{expand_inline_macro, splice_body_node, splice_inline_sites}
@@ -2947,6 +2949,207 @@ pub class NewExpansion
   end
 end
 
+# Hosted top_level_visitor.cr:1236-1264: rewrites an impl's own type-parameter names
+# to the ones its target was declared with, so `impl Greet for Box(U) forall U` works
+# on a `Box(T)`. A body that already uses the declared name for something else is
+# refused: the rewrite would capture it. The hosted class raises at the first such
+# path; this one keeps that first message and rewrites nothing after it.
+#
+# The port's Transformer walks fewer children than the hosted one
+# (src/compiler/iyi/syntax/transformer.cr), and walks macro nodes the hosted one
+# leaves alone. Each override below restores the hosted walk for one node, so the
+# same paths are renamed.
+class TypeParamRenamer < Transformer
+  getter refusal : String? = nil
+
+  def initialize(@renames : Hash(String, String))
+    @targets = Set(String).new
+    @renames.each_value { |to| @targets.add(to) unless @renames.has_key?(to) }
+  end
+
+  def transform(node : Path) : ASTNode
+    return node unless @refusal.nil?
+    return node if node.global || node.names.size != 1
+    name = node.names[0]
+    if @targets.includes?(name)
+      @refusal = "#{name} is what this impl's target declared its type parameter as, so it can't also be used as a name here; rename the `forall` parameter to #{name}"
+      return node
+    end
+    if renamed = @renames[name]?
+      return Path.new([renamed]).at(node)
+    end
+    node
+  end
+
+  def rename_arg(arg : Arg) : Nil
+    if value = arg.default_value
+      arg.default_value = value.transform(self)
+    end
+    if restriction = arg.restriction
+      arg.restriction = restriction.transform(self)
+    end
+    nil
+  end
+
+  def transform(node : Arg) : ASTNode
+    rename_arg(node)
+    node
+  end
+
+  # Hosted 1257-1262 walks the return type first, which the base transformer skips;
+  # then transformer.cr:133-150.
+  def transform(node : Def) : ASTNode
+    if return_type = node.return_type
+      node.return_type = return_type.transform(self)
+    end
+    node.args.each { |arg| rename_arg(arg) }
+    node.body = node.body.transform(self)
+    if receiver = node.receiver
+      node.receiver = receiver.transform(self)
+    end
+    if double_splat = node.double_splat
+      rename_arg(double_splat)
+    end
+    if block_arg = node.block_arg
+      rename_arg(block_arg)
+    end
+    node
+  end
+
+  def transform(node : Macro) : ASTNode
+    node.args.each { |arg| rename_arg(arg) }
+    if double_splat = node.double_splat
+      rename_arg(double_splat)
+    end
+    if block_arg = node.block_arg
+      rename_arg(block_arg)
+    end
+    node.body = node.body.transform(self)
+    node
+  end
+
+  def transform(node : MacroExpression) : ASTNode
+    node
+  end
+
+  def transform(node : MacroFor) : ASTNode
+    node
+  end
+
+  def transform(node : MacroIf) : ASTNode
+    node
+  end
+
+  def transform(node : MacroVerbatim) : ASTNode
+    node
+  end
+
+  def transform(node : Generic) : ASTNode
+    node.name = node.name.transform(self)
+    transform_many(node.type_vars)
+    node
+  end
+
+  def transform(node : Union) : ASTNode
+    transform_many(node.types)
+    node
+  end
+
+  def transform(node : Metaclass) : ASTNode
+    node.name = node.name.transform(self)
+    node
+  end
+
+  def transform(node : ProcNotation) : ASTNode
+    if inputs = node.inputs
+      transform_many(inputs)
+    end
+    if output = node.output
+      node.output = output.transform(self)
+    end
+    node
+  end
+
+  def transform(node : ProcLiteral) : ASTNode
+    node.def.body = node.def.body.transform(self)
+    node
+  end
+
+  def transform(node : ProcPointer) : ASTNode
+    if obj = node.obj
+      node.obj = obj.transform(self)
+    end
+    node
+  end
+
+  def transform(node : HashLiteral) : ASTNode
+    i = 0
+    while i < node.entries.size
+      entry = node.entries[i]
+      node.entries[i] = HashLiteral::Entry.new(entry.key.transform(self), entry.value.transform(self))
+      i = i + 1
+    end
+    if of = node.of
+      node.of = HashLiteral::Entry.new(of.key.transform(self), of.value.transform(self))
+    end
+    node
+  end
+
+  def transform(node : Rescue) : ASTNode
+    node.body = node.body.transform(self)
+    if types = node.types
+      transform_many(types)
+    end
+    node
+  end
+
+  def transform(node : Alias) : ASTNode
+    node.value = node.value.transform(self)
+    node
+  end
+
+  def transform(node : Include) : ASTNode
+    node.name = node.name.transform(self)
+    node
+  end
+
+  def transform(node : Extend) : ASTNode
+    node.name = node.name.transform(self)
+    node
+  end
+
+  def transform(node : EnumDef) : ASTNode
+    transform_many(node.members)
+    node
+  end
+
+  def transform(node : LibDef) : ASTNode
+    node.body = node.body.transform(self)
+    node
+  end
+
+  def transform(node : CStructOrUnionDef) : ASTNode
+    node.body = node.body.transform(self)
+    node
+  end
+
+  def transform(node : OffsetOf) : ASTNode
+    node.offsetof_type = node.offsetof_type.transform(self)
+    node.offset = node.offset.transform(self)
+    node
+  end
+
+  def transform(node : ReadInstanceVar) : ASTNode
+    node.obj = node.obj.transform(self)
+    node
+  end
+
+  def transform(node : RegexLiteral) : ASTNode
+    node.value = node.value.transform(self)
+    node
+  end
+end
+
 pub class TopLevelVisitor < Visitor
   property program : SemanticProgram
   property current_type : ModuleType
@@ -3614,28 +3817,37 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
+  # Hosted top_level_visitor.cr:762-953. The trait resolves first, then the target:
+  # with `forall`, the base generic alone and the impl's names bound positionally to
+  # its parameters (resolve_generic_impl_target); without it, a generic target is refused.
   def visit(node : ImplDef) : Bool
     trait_type = @program.lookup_type_node(node.trait, @current_type)
     unless trait_type.trait?
-      message = "can't implement #{trait_type.full_name}, it's a #{trait_type.type_desc}. Only a trait can be implemented"
-      raise(message) unless @program.total_mode
-      @program.carried_refusals << message
-      return false
+      return refuse_impl("can't implement #{trait_type.full_name}, it's a #{trait_type.type_desc}. Only a trait can be implemented")
     end
 
-    target_type = @program.lookup_type_node(node.target, @current_type)
+    target_type : Type
+    if type_vars = node.type_vars
+      resolved = resolve_generic_impl_target(node, type_vars)
+      return refuse_impl(resolved.as(String)) if resolved.is_a?(String)
+      target_type = resolved.as(Type)
+    else
+      if message = check_generic_impl_without_forall(node)
+        return refuse_impl(message)
+      end
+      target_type = @program.lookup_type_node(node.target, @current_type)
+    end
     if target_type.trait?
-      message = "can't implement #{trait_type.full_name} for #{target_type.full_name}, it's a trait. A trait is implemented for a type, and a trait is not one \u{2014} to give every implementer of #{target_type.full_name} a default #{trait_type.full_name}, iyi has no blanket impls (SPEC.md II.7)"
-      raise(message) unless @program.total_mode
-      @program.carried_refusals << message
-      return false
+      return refuse_impl("can't implement #{trait_type.full_name} for #{target_type.full_name}, it's a trait. A trait is implemented for a type, and a trait is not one \u{2014} to give every implementer of #{target_type.full_name} a default #{trait_type.full_name}, iyi has no blanket impls (SPEC.md II.7)")
+    end
+
+    # Hosted top_level_visitor.cr:808-810: a module is not a type an impl can target.
+    if impl_module_target?(target_type)
+      return refuse_impl("can't implement #{trait_type.full_name} for #{impl_type_label(target_type)}, it's a module. A trait is implemented for a type, and a module is not one: every type that includes #{impl_type_label(target_type)} would get #{trait_type.full_name} with no impl of its own for R-3 to check, which is the `include` hole II.8 refuses \u{2014} implement #{trait_type.full_name} for each type instead (SPEC.md II.8)")
     end
 
     unless target_type.is_a?(ModuleType)
-      message = "can't implement a trait for #{target_type.full_name}, it's a #{target_type.type_desc}"
-      raise(message) unless @program.total_mode
-      @program.carried_refusals << message
-      return false
+      return refuse_impl("can't implement a trait for #{target_type.full_name}, it's a #{target_type.type_desc}")
     end
 
     target_mod = target_type.as(ModuleType)
@@ -3650,6 +3862,177 @@ pub class TopLevelVisitor < Visitor
     @program.resolve_impl_traits unless @program.merge_hook.nil?
 
     false
+  end
+
+  # An impl the hosted pass refuses. Strict mode raises its message; total mode
+  # carries it and leaves the impl undeclared.
+  def refuse_impl(message : String) : Bool
+    raise(message) unless @program.total_mode
+    @program.carried_refusals << message
+    false
+  end
+
+  # Hosted Type#module? (types.cr): a module or a generic module, and neither a lib nor the program.
+  def impl_module_target?(type : Type) : Bool
+    return true if type.is_a?(GenericModuleType)
+    type.is_a?(NonGenericModuleType) && !type.is_a?(LibType) && !type.is_a?(SemanticProgram)
+  end
+
+  # The name the hosted pass prints for a type an impl names: a generic is written
+  # with its parameters, the splat one with its `*` (hosted types.cr:2225-2236).
+  def impl_type_label(type : Type) : String
+    return type.full_name unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)
+    vars = type.as(ModuleType).generic_type_vars.as(Array(String))
+    splat = impl_splat_index(type)
+    parts = [] of String
+    vars.each_with_index do |name, index|
+      parts << (index == splat ? "*#{name}" : name)
+    end
+    "#{type.full_name}(#{parts.join(", ")})"
+  end
+
+  def impl_splat_index(type : Type) : Int32?
+    return type.as(GenericClassType).splat_index if type.is_a?(GenericClassType)
+    return type.as(GenericModuleType).splat_index if type.is_a?(GenericModuleType)
+    nil
+  end
+
+  # The parameters of a generic type an impl can bind (hosted GenericType#type_vars),
+  # or nil for a type that has none.
+  def impl_generic_vars(type : Type?) : Array(String)?
+    return nil if type.nil?
+    if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || type.is_a?(GenericTraitType)
+      return type.as(ModuleType).generic_type_vars
+    end
+    nil
+  end
+
+  # Hosted top_level_visitor.cr:1107-1129: `impl Greet for Box(T)` and
+  # `impl Greet for Box(Int32)`, both without `forall`. Each is refused with its own
+  # message; nil for a target that is not a generic.
+  def check_generic_impl_without_forall(node : ImplDef) : String?
+    target = node.target
+    return nil unless target.is_a?(Generic)
+    generic = target.as(Generic)
+
+    unbound = [] of String
+    generic.type_vars.each do |written|
+      arg = written
+      arg = arg.as(Splat).exp if arg.is_a?(Splat)
+      next unless arg.is_a?(Path)
+      path = arg.as(Path)
+      next if path.global || path.names.size != 1
+      unbound << path.names[0] if @program.lookup_type_path?(path, @current_type).nil?
+    end
+
+    unless unbound.empty?
+      return "#{unbound.join(", ")} #{unbound.size == 1 ? "is" : "are"} not a type here. To implement #{node.trait.to_s} for every #{generic.name.to_s}, introduce the parameters with `forall`: `impl #{node.trait.to_s} for #{generic.to_s} forall #{unbound.join(", ")}`"
+    end
+
+    "can't implement #{node.trait.to_s} for #{generic.to_s} alone: iyi has no specialised impls, so a trait is implemented for #{generic.name.to_s} once, for every instantiation. Write `#{iyi_generic_impl_spelling(node, generic)}`"
+  end
+
+  # Hosted top_level_visitor.cr:1137-1143: the impl a refusal tells the author to
+  # write, one `forall` name for each parameter the generic declares.
+  def iyi_generic_impl_spelling(node : ImplDef, target : Generic) : String
+    base = @program.lookup_type_node?(target.name, @current_type)
+    vars = impl_generic_vars(base)
+    if vars.nil? || base.nil?
+      return "impl #{node.trait.to_s} for #{target.name.to_s}(T) forall T"
+    end
+    splat = impl_splat_index(base)
+    params = [] of String
+    vars.each_with_index do |name, index|
+      params << (index == splat ? "*#{name}" : name)
+    end
+    "impl #{node.trait.to_s} for #{target.name.to_s}(#{params.join(", ")}) forall #{vars.join(", ")}"
+  end
+
+  # Hosted top_level_visitor.cr:1158-1227: the target of
+  # `impl Greet for Box(T) forall T`. The names are the impl's own and bind
+  # positionally to the target's parameters; a name that differs from the declared
+  # one is renamed in the body (TypeParamRenamer). Answers the base generic, or the
+  # message the hosted pass refuses the impl with.
+  def resolve_generic_impl_target(node : ImplDef, type_vars : Array(String)) : Type | String
+    target = node.target
+
+    if target.is_a?(Path)
+      path = target.as(Path)
+      if !path.global && path.names.size == 1 && type_vars.includes?(path.names[0])
+        return "can't implement #{node.trait.to_s} for every type. A blanket impl lets one module add methods to types it has never heard of, which is the open-class problem traits exist to remove \u{2014} implement #{node.trait.to_s} for each type instead"
+      end
+    end
+
+    if bounds = node.type_var_bounds
+      return "trait bounds on impl type parameters (`forall #{bounds.keys.join(", ")} : ...`) are not implemented yet"
+    end
+
+    unless target.is_a?(Generic)
+      return "#{target.to_s} takes no type parameters, so `forall #{type_vars.join(", ")}` has nothing to bind"
+    end
+    generic = target.as(Generic)
+
+    base = @program.lookup_type_node(generic.name, @current_type)
+    return "undefined constant #{generic.name.to_s}" if base.is_a?(UnresolvedType)
+    declared_vars = impl_generic_vars(base)
+    if declared_vars.nil?
+      return "#{base.full_name} is not a generic type"
+    end
+    declared = declared_vars.as(Array(String))
+    base_label = impl_type_label(base)
+    splat_index = impl_splat_index(base)
+    args = generic.type_vars
+
+    if args.size != declared.size
+      return "wrong number of type vars for #{base_label} (given #{args.size}, expected #{declared.size}). Write `#{iyi_generic_impl_spelling(node, generic)}`"
+    end
+
+    renames = Hash(String, String).new
+    index = 0
+    while index < args.size
+      arg = args[index]
+      if arg.is_a?(Splat)
+        unless index == splat_index
+          return "#{declared[index]} is not a splat parameter of #{base_label}, so it is bound without `*`: `#{iyi_generic_impl_spelling(node, generic)}`"
+        end
+        arg = arg.as(Splat).exp
+      end
+
+      name : String? = nil
+      if arg.is_a?(Path)
+        path = arg.as(Path)
+        if !path.global && path.names.size == 1 && type_vars.includes?(path.names[0])
+          name = path.names[0]
+        end
+      end
+      if name.nil?
+        return "expected one of the type parameters introduced by `forall` (#{type_vars.join(", ")}); iyi has no specialised impls, so a concrete type here is not a narrower impl but an error"
+      end
+      bound_name = name.as(String)
+      if renames.has_key?(bound_name)
+        return "type parameter #{bound_name} is bound twice; each of #{base_label}'s parameters needs its own"
+      end
+      renames[bound_name] = declared[index]
+      index += 1
+    end
+
+    unused = [] of String
+    type_vars.each { |var| unused << var unless renames.has_key?(var) }
+    unless unused.empty?
+      return "`forall` introduces #{unused.join(", ")}, which #{unused.size == 1 ? "is" : "are"} never used in #{target.to_s}"
+    end
+
+    renamed = false
+    renames.each { |from, to| renamed = true if from != to }
+    if renamed
+      renamer = TypeParamRenamer.new(renames)
+      node.body = node.body.transform(renamer)
+      if refusal = renamer.refusal
+        return refusal
+      end
+    end
+
+    base
   end
 
   # `@[Flags]` marks the enum that follows it: its members are bits, and it gets None and All.

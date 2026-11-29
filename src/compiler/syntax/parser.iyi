@@ -5675,16 +5675,21 @@ pub class Parser < Lexer
     skip_space
 
     type_vars : Array(String)? = nil
+    type_var_bounds : Hash(String, ASTNode)? = nil
     if @token.type == TokenKind::IDENT && @token.value == "forall"
       next_token_skip_space
       tv = [] of String
       while true
         check(TokenKind::CONST)
-        tv << @token.value
+        bound_name = @token.value
+        tv << bound_name
         next_token_skip_space
+        # Hosted parser.cr:3160-3167: the bound is kept, so the declaration pass can refuse it by name.
         if @token.type == TokenKind::OP_COLON
           next_token_skip_space_or_newline
-          parse_path(false, @token.location)
+          bounds = type_var_bounds || Hash(String, ASTNode).new
+          bounds[bound_name] = parse_generic(false, @token.location)
+          type_var_bounds = bounds
           skip_space
         end
         if @token.type == TokenKind::OP_COMMA
@@ -5716,6 +5721,7 @@ pub class Parser < Lexer
       assoc_types << decl
     end
     impl_def = ImplDef.new(trait_path, target, body, type_vars, trait_args, assoc_types.empty? ? nil : assoc_types).at(location).at_end(end_location)
+    impl_def.type_var_bounds = type_var_bounds
     impl_def
   end
 

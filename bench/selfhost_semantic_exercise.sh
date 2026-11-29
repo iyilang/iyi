@@ -611,6 +611,12 @@ prove_mutation "predefined Proc type registration is bypassed" "$SEM" \
   -- check_decl_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+prove_mutation "an impl for a generic target is accepted without forall" "$SEM" \
+  '      if message = check_generic_impl_without_forall(node)' \
+  '      if message = (node.type_vars ? check_generic_impl_without_forall(node) : nil)' \
+  -- check_decl_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "union type resolution in lookup_type_node is bypassed" "$SEM" \
   "type_merge(types)" \
   "types.first" \

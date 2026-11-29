@@ -43,6 +43,7 @@ sem_bodies_generic_alias_restriction.iyi	bare	19	19	1	1
 sem_bodies_generic_ivar.iyi	bare	26	26	26	8
 sem_bodies_generic_pointer_restriction.iyi	bare	9	9	12	12
 sem_bodies_global_fun.iyi	bare	4	4	1	0
+sem_bodies_impl_forall_rename.iyi	bare	43	42	53	31
 sem_bodies_import_later.iyi	bare	10	10	0	0
 sem_bodies_import_scope.iyi	bare	14	14	4	4
 sem_bodies_imported_generic.iyi	bare	10	10	0	0

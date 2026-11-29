@@ -37,6 +37,7 @@ Each row is a member, or a model fact, that the typer in `src/compiler/lower/typ
 - Row 1 is the one the typer depends on today. Until it is fixed, `Bool`, `Char`, `Symbol` and the integers reach the typer by name. Any builtin added to the prelude under another name needs a branch in `primitive_kind`.
 - Row 9 is in `src/compiler/ir/layout.iyi`, which this slice does not own.
 - Row 12 is the gate for every class-shaped increment: until the declarations pass runs in the drivers, no class fixture can be measured.
+- The hosted compiler, Windows only, and not a row of this port: a C `fun` that takes or returns an `Int128` or a `UInt128` is called by a convention no C compiler uses. The front end emits an IR `i128` for it (`declare i128 @f(i128)`), which LLVM lowers for `x86_64-windows-msvc` as two integer slots and a result in rax:rdx; clang compiles a C `__int128` for the target as the address of a copy and a result in xmm0. Measured by the review of the native Win64 target on Windows 10.0.26200 with clang 23.1.1: a call across the two conventions gave 2241428553812 where 6 was expected, and 0 where an i128 result of 5 was. The native backend follows clang (`src/compiler/native/AMD64.md`, "Win64"), so a program's native and hosted builds differ here, and the hosted one is the one that disagrees with C. It is recorded and not fixed: the place is `src/compiler/iyi/codegen/abi/x86_win64.cr`, which passes a type that is not a struct through `non_struct` unchanged.
 
 ## Lowering core (S2a): what the core reads and the port does not yet give
 

@@ -1352,6 +1352,36 @@
   still the BUG. In the author's measurement 404 lowering refusals of the
   compiler's own source go away; that section of the pipeline gate needs
   96 GB and runs on no CI host.
+- **Stage one converts the value of a folded branch to the type of the
+  whole expression (#281).** When a condition is settled at compile time (a
+  literal, a type test the types decide, `responds_to?`, a settled `&&` or
+  `||`, a value typed Nil), lowering emitted the kept arm alone and left
+  its value at the arm's type, while the call, return or store that reads
+  it uses the type of the whole `if`. A Nil arm of a nilable reference was
+  then stored as `store %Nil undef` where the hosted compiler writes
+  `store ptr null`: the IR verifier refused the call and return forms, and
+  the store form built and read garbage at run time. The kept arm is now
+  converted where the hosted `visit(If)` converts it (`codegen.cr`, the
+  `upcast` after `truthy?` and `falsey?`). The author's two fixtures run in
+  section 4f of the pipeline gate; four more
+  (`bench/fixtures/lower_folded_paths.iyi`, `_shapes`, `_effects`,
+  `_logic`) hold each folding condition and each joined type, their
+  modules equal to the hosted compiler's function for function on every
+  host, and `bench/fixtures/pipeline_folded_branch_paths.iyi` runs the
+  shapes whose lowering is not yet the hosted module line for line. The
+  lowering-core gate holds seven broken copies. In the author's measurement
+  the compiler's own source loses its six `%Nil` operand refusals (34
+  lowering refusal sites left); that section of the pipeline gate needs
+  96 GB and runs on no CI host.
+- **Stage one runs the receiver of a folded `responds_to?`.**
+  `maker.responds_to?(:name)` with a call as its receiver lowered to the
+  answer alone, as a condition and as a value, so the call never ran. The
+  hosted cleanup keeps a receiver that is not a variable ahead of the
+  literal the test becomes; lowering now does the same
+  (`bench/fixtures/lower_responds_receiver.iyi`). Found while reviewing
+  #281. A `responds_to?` whose receiver is a union is still folded to the
+  static answer where the hosted compiler tests the type id at run time
+  (`src/compiler/lower/NEEDS.md`).
 
 ## 0.22.0 — 2026-11-22
 

@@ -135,9 +135,10 @@ jobs:
       # Where the darwin jobs run, as their `runs-on` reads it (the darwin
       # job's comment says why): the project's Mac runners for this
       # repository's own runs, and GitHub's macos-15 for a fork's pull
-      # request, a dispatch with darwin_github_hosted, and a run in any
+      # request, a dispatch with darwin_github_hosted, every run while the
+      # repository variable DARWIN_GITHUB_HOSTED is `true`, and a run in any
       # other repository.
-      darwin_runner: ${{ (github.repository == 'iyilang/iyi' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && !inputs.darwin_github_hosted) && '["self-hosted","macOS","ARM64"]' || '"macos-15"' }}
+      darwin_runner: ${{ (github.repository == 'iyilang/iyi' && vars.DARWIN_GITHUB_HOSTED != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && !inputs.darwin_github_hosted) && '["self-hosted","macOS","ARM64"]' || '"macos-15"' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2910,9 +2911,14 @@ jobs:
     # A pull request from a fork runs on GitHub's macos-15 instead: the
     # Macs are their owner's own machines, and a fork's code does not run
     # on them. A dispatch with darwin_github_hosted does the same, and so
-    # does a run in any other repository, which has no such runners. The
-    # `plan` job's darwin_runner output is that choice, and the steps that
-    # differ are the static LLVM's two (bench/ci_darwin_llvm.sh says how).
+    # does a run in any other repository, which has no such runners. A push
+    # and the nightly run take no input, so the repository variable
+    # DARWIN_GITHUB_HOSTED, set to `true`, sends every run's darwin jobs to
+    # GitHub's macos-15 while the Macs are off: master's push run
+    # 46279215179, the first after the move, had its 17 darwin jobs waiting
+    # in the queue for a runner. The `plan` job's darwin_runner output is
+    # that choice, and the steps that differ are the static LLVM's two
+    # (bench/ci_darwin_llvm.sh says how).
     runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
     # A runner builds for its own major version, which on macos-15 is 15.0:
     # the tarball's `iyi` would refuse every Mac on 14, where 0.19.1's,
@@ -2951,9 +2957,11 @@ jobs:
       # What the runner is, in every log: the jobs' times and the gates'
       # numbers are this machine's.
       - name: Install the bootstrap toolchain
+        id: tools
         run: |
           sw_vers
           sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          echo "cores=$(sysctl -n hw.ncpu)" >> "$GITHUB_OUTPUT"
           xcodebuild -version
           python3 --version
           # Only what is missing: a formula the image has is not upgraded.
@@ -3042,8 +3050,19 @@ jobs:
 
       # III.4.13 on kqueue: the doorbell a worker rings another with is an
       # EVFILT_USER event there, and the workers are libSystem's pthreads.
+      # The gate fails a host with fewer than four cores rather than skip a
+      # proof (`need_cores`, since 01468ce632), and GitHub's macos-15 has
+      # three: a fork's pull request failed here in its first run on that
+      # runner (job 141395599706). So a runner with fewer than four leaves
+      # the gate to the repository's own runs on the project's Macs, and
+      # says so instead of passing in silence.
       - name: Tasks across cores (III.4.13)
+        if: fromJSON(steps.tools.outputs.cores) >= 4
         run: bash bench/parallel_exercise.sh
+      - name: "EXCLUDED: tasks across cores (III.4.13) needs four cores"
+        if: fromJSON(steps.tools.outputs.cores) < 4
+        run: |
+          echo "EXCLUDED: bench/parallel_exercise.sh needs 4 cores and this runner has ${{ steps.tools.outputs.cores }}"
 
       - name: Where a plain spawn runs (III.4.15)
         run: bash bench/spawn_eligible.sh

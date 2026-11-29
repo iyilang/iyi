@@ -67,14 +67,25 @@ name: iyi
 # 2026-11-04 to 11-07). Every pull request paid that, a README edit as much
 # as a compiler change, and two at once queued behind each other for hours.
 # The Team plan runs up to sixty at once, and still five on macOS, which is
-# what a full run waited on longest; every macOS job now runs on Namespace's
-# macOS 15 (namespace-profile-macos-15), a fresh VM per job.
+# what a full run waits on longest on GitHub's runners. The Linux and macOS
+# jobs ran on Namespace's from 2026-11-17 until the organisation's Namespace
+# app was removed on 2026-11-29. The Linux jobs are on GitHub's ubuntu-24.04
+# again, and the darwin jobs on the project's own Mac runners (the darwin
+# job's comment says which, and where a fork's pull request runs instead).
 on:
   push:
     branches: [master]
     tags: ["v*", "editor-v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      # Every darwin job on GitHub's macos-15 instead of the project's Mac
+      # runners: for a Mac that is off, and to exercise the path a fork's
+      # pull request takes.
+      darwin_github_hosted:
+        description: "The darwin jobs on GitHub's macos-15, not the project's Mac runners"
+        type: boolean
+        default: false
   schedule:
     # 02:17 UTC: off the hour, when every other scheduled workflow starts.
     - cron: "17 2 * * *"
@@ -111,7 +122,7 @@ jobs:
   # Which jobs this run answers for: scripts/ci_plan.py. Every other job
   # needs it and runs when its id is in the list; `result` reads them all.
   plan:
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     name: "Which jobs this run answers for"
     permissions:
@@ -121,6 +132,12 @@ jobs:
       actions: read
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
+      # Where the darwin jobs run, as their `runs-on` reads it (the darwin
+      # job's comment says why): the project's Mac runners for this
+      # repository's own runs, and GitHub's macos-15 for a fork's pull
+      # request, a dispatch with darwin_github_hosted, and a run in any
+      # other repository.
+      darwin_runner: ${{ (github.repository == 'iyilang/iyi' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && !inputs.darwin_github_hosted) && '["self-hosted","macOS","ARM64"]' || '"macos-15"' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,7 +154,7 @@ jobs:
   docs:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'docs') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     name: "The name, and the numbers the docs state"
     steps:
@@ -181,7 +198,7 @@ jobs:
   build:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'build') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     container:
       image: crystallang/crystal:1.21.0-build
@@ -210,7 +227,7 @@ jobs:
   iyi:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'iyi') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     # The stale acceptance suite shares this job; the four-target effect
     # census runs separately so its result remains a fast-tier gate.
     timeout-minutes: 90
@@ -384,7 +401,7 @@ jobs:
   stale-rg3:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-rg3') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     container:
       image: crystallang/crystal:1.21.0-build
@@ -423,7 +440,7 @@ jobs:
   stale-callpath:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-callpath') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     container:
       image: crystallang/crystal:1.21.0-build
@@ -470,7 +487,7 @@ jobs:
   stale-equivalence:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-equivalence') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     container:
       image: crystallang/crystal:1.21.0-build
@@ -510,7 +527,7 @@ jobs:
   stale-fresh:
     needs: [plan, iyi]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-fresh') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       actions: read
@@ -676,7 +693,9 @@ jobs:
   stale-darwin:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-darwin') }}
-    runs-on: namespace-profile-macos-15
+    # The project's Mac runners, or GitHub's macos-15 for a fork's pull
+    # request (the darwin job's comment says why).
+    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
     timeout-minutes: 120
     name: "Stale acceptance and receipt producer, on macOS"
     defaults:
@@ -705,19 +724,22 @@ jobs:
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
-      - name: Restore the static LLVM
+      - name: Restore the static LLVM (GitHub's runner)
+        if: runner.environment == 'github-hosted'
         id: llvm-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
-      - name: Build the static LLVM (cache miss)
-        if: steps.llvm-cache.outputs.cache-hit != 'true'
-        run: bash scripts/build-static-llvm.sh "$HOME/llvm-static"
+      - name: The static LLVM, from the cache or this machine's own copy
+        env:
+          LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
+          LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
+        run: bash bench/ci_darwin_llvm.sh
       - name: Build the compiler and `iyi`
         run: |
-          echo "LLVM_CONFIG=$HOME/llvm-static/bin/llvm-config" >> "$GITHUB_ENV"
-          make crystal iyi LLVM_CONFIG="$HOME/llvm-static/bin/llvm-config"
+          echo "LLVM_CONFIG=$LLVM_STATIC/bin/llvm-config" >> "$GITHUB_ENV"
+          make crystal iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
           echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
       - name: Stale compiler specs
         run: ./bin/crystal spec spec/compiler/stale
@@ -799,7 +821,9 @@ jobs:
   stale-darwin-gates:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-darwin-gates') }}
-    runs-on: namespace-profile-macos-15
+    # The project's Mac runners, or GitHub's macos-15 for a fork's pull
+    # request (the darwin job's comment says why).
+    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
     timeout-minutes: 180
     name: "Stale key and equivalence gates, on macOS"
     defaults:
@@ -827,19 +851,22 @@ jobs:
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
-      - name: Restore the static LLVM
+      - name: Restore the static LLVM (GitHub's runner)
+        if: runner.environment == 'github-hosted'
         id: llvm-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
-      - name: Build the static LLVM (cache miss)
-        if: steps.llvm-cache.outputs.cache-hit != 'true'
-        run: bash scripts/build-static-llvm.sh "$HOME/llvm-static"
+      - name: The static LLVM, from the cache or this machine's own copy
+        env:
+          LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
+          LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
+        run: bash bench/ci_darwin_llvm.sh
       - name: Build the compiler and `iyi`
         run: |
-          echo "LLVM_CONFIG=$HOME/llvm-static/bin/llvm-config" >> "$GITHUB_ENV"
-          make crystal iyi LLVM_CONFIG="$HOME/llvm-static/bin/llvm-config"
+          echo "LLVM_CONFIG=$LLVM_STATIC/bin/llvm-config" >> "$GITHUB_ENV"
+          make crystal iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
           echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
       - name: Link once, RG4, the reach walk, the key's phases, RG8 and RG9
         run: bash bench/stale_callpath.sh all
@@ -858,7 +885,9 @@ jobs:
   stale-darwin-fresh:
     needs: [plan, stale-darwin]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-darwin-fresh') }}
-    runs-on: namespace-profile-macos-15
+    # The project's Mac runners, or GitHub's macos-15 for a fork's pull
+    # request (the darwin job's comment says why).
+    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
     timeout-minutes: 180
     name: "Fresh runner receipt audit, on macOS"
     permissions:
@@ -890,19 +919,22 @@ jobs:
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
-      - name: Restore the static LLVM
+      - name: Restore the static LLVM (GitHub's runner)
+        if: runner.environment == 'github-hosted'
         id: llvm-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
-      - name: Build the static LLVM (cache miss)
-        if: steps.llvm-cache.outputs.cache-hit != 'true'
-        run: bash scripts/build-static-llvm.sh "$HOME/llvm-static"
+      - name: The static LLVM, from the cache or this machine's own copy
+        env:
+          LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
+          LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
+        run: bash bench/ci_darwin_llvm.sh
       - name: Build the fork's compiler
         run: |
-          echo "LLVM_CONFIG=$HOME/llvm-static/bin/llvm-config" >> "$GITHUB_ENV"
-          make crystal LLVM_CONFIG="$HOME/llvm-static/bin/llvm-config"
+          echo "LLVM_CONFIG=$LLVM_STATIC/bin/llvm-config" >> "$GITHUB_ENV"
+          make crystal LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
       - name: Download producer compiler
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1430,7 +1462,7 @@ jobs:
   compiler-specs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'compiler-specs') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     container:
       image: crystallang/crystal:1.21.0-build
@@ -1461,7 +1493,7 @@ jobs:
   stdlib-specs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stdlib-specs') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     container:
       image: crystallang/crystal:1.21.0-build
@@ -1540,7 +1572,7 @@ jobs:
   lsp-positions:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'lsp-positions') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -1569,7 +1601,7 @@ jobs:
   samples:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'samples') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     # Measured: 43 and 44 minutes on master's runs of 2026-09-29, 38 and a
     # cancellation at 45 on the next branch's - a budget the job had grown
     # into, so a slow runner ended it in whatever step it had reached. At 60
@@ -1964,7 +1996,7 @@ jobs:
   samples-surfaces:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'samples-surfaces') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 75
     container:
       image: crystallang/crystal:1.21.0-build
@@ -2317,7 +2349,7 @@ jobs:
   std:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'std') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     container:
       image: crystallang/crystal:1.21.0-build
@@ -2355,7 +2387,7 @@ jobs:
   std-platforms:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'std-platforms') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     container:
       image: crystallang/crystal:1.21.0-build
@@ -2395,7 +2427,7 @@ jobs:
   std-siblings:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'std-siblings') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     container:
       image: crystallang/crystal:1.21.0-build
@@ -2464,7 +2496,7 @@ jobs:
   heap22:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'heap22') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     container:
       image: crystallang/crystal:1.21.0-build
@@ -2506,7 +2538,7 @@ jobs:
   targets:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'targets') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     container:
       image: crystallang/crystal:1.21.0-build
@@ -2599,7 +2631,7 @@ jobs:
   cross-objects:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'cross-objects') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     container:
       image: crystallang/crystal:1.21.0-build
@@ -2742,7 +2774,7 @@ jobs:
   cross-run:
     needs: [plan, cross-objects]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'cross-run') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     name: "An iyi program, run on musl and on aarch64"
     steps:
@@ -2868,11 +2900,20 @@ jobs:
     # before then (job 124229745795). The numbers that name macos-14 in
     # these comments and the documents were measured there: a three-core
     # M1 virtual machine on macOS 14.8.9, building with Xcode 15.4.
-    # The project's Mac (three runners on one M2 Pro) ran the darwin jobs
-    # from 2026-11-17, and a fork's pull request went to GitHub's macos-15.
-    # Every darwin job now runs on Namespace's macOS 15
-    # (namespace-profile-macos-15), a fresh VM per job, a fork's included.
-    runs-on: namespace-profile-macos-15
+    # The project's Mac runners run every darwin job of this repository's
+    # own runs: three, named Uzumakis-MacBook-Pro, Uzumakis-MacBook-Pro-2
+    # and Uzumakis-MacBook-Pro-3, selected by the labels they share
+    # (self-hosted, macOS, ARM64), because `runs-on` matches labels and not
+    # names. They ran darwin, darwin-std and darwin-heap22 on 2026-11-17
+    # and 11-18; from then until 2026-11-29 every darwin job ran on
+    # Namespace's macOS 15, a fresh VM per job.
+    # A pull request from a fork runs on GitHub's macos-15 instead: the
+    # Macs are their owner's own machines, and a fork's code does not run
+    # on them. A dispatch with darwin_github_hosted does the same, and so
+    # does a run in any other repository, which has no such runners. The
+    # `plan` job's darwin_runner output is that choice, and the steps that
+    # differ are the static LLVM's two (bench/ci_darwin_llvm.sh says how).
+    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
     # A runner builds for its own major version, which on macos-15 is 15.0:
     # the tarball's `iyi` would refuse every Mac on 14, where 0.19.1's,
     # built on macos-14, says `minos` 14.0. 14.4 is iyi's floor, the
@@ -2922,14 +2963,13 @@ jobs:
           # No compiler or linker flags of the machine's: LDFLAGS naming
           # brew's LLVM 23 once put its static libraries ahead of the recipe's
           # in the link. Each job keeps its own compiler caches under its
-          # temporary directory. On the project's Mac the three darwin jobs
+          # temporary directory: on the project's Mac the three darwin jobs
           # shared one HOME, and one job's cache rotation removed a directory
           # another job's build was linking from (job 135882647898, fixed in
-          # the compiler since; bench/rebuild_reuse.py step 7). A Namespace VM
-          # per job makes that moot, but the paths stay per job in case a
-          # runner is ever reused. Crystal's cache is kept per job as well:
-          # the bootstrap compiler builds `iyi` through it, and brew's
-          # Crystal 1.22.3 rotates it with no lock at all.
+          # the compiler since; bench/rebuild_reuse.py step 7). Crystal's
+          # cache is kept per job as well: the bootstrap compiler builds
+          # `iyi` through it, and brew's Crystal 1.22.3 rotates it with no
+          # lock at all.
           echo "IYI_CACHE_DIR=$RUNNER_TEMP/iyi-cache" >> "$GITHUB_ENV"
           echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
@@ -2948,23 +2988,28 @@ jobs:
       # Now it links a static minimal LLVM, and with the collector off the
       # binaries `lib/` is empty rather than libgc alone. Built
       # on this runner because a static archive is bound to the libc++ and
-      # SDK it was compiled against; cached on the recipe's hash, the
-      # platform, the image and the deployment target, so the build is paid
-      # once per recipe or image change (28 minutes on macos-14, job
-      # 115861374075; 25 to 37 in the six darwin jobs of macos-15's first
-      # run, 41131916587). `$HOME`
+      # SDK it was compiled against. On GitHub's runner it is cached on the
+      # recipe's hash, the platform, the image and the deployment target, so
+      # the build is paid once per recipe or image change (28 minutes on
+      # macos-14, job 115861374075; 25 to 37 in the six darwin jobs of
+      # macos-15's first run, 41131916587). `$HOME`
       # rather than `/tmp`: darwin's `/tmp` is a symlink into `/private`,
       # and a cache path should not depend on how a symlink is archived.
-      - name: Restore the static LLVM
+      # The project's Mac runners keep their own copy on the machine instead,
+      # built once per recipe, SDK and deployment target
+      # (bench/ci_darwin_llvm.sh says how the two differ).
+      - name: Restore the static LLVM (GitHub's runner)
+        if: runner.environment == 'github-hosted'
         id: llvm-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
-      - name: The static LLVM, built on a cache miss
-        run: |
-          [ "${{ steps.llvm-cache.outputs.cache-hit }}" = true ] || bash scripts/build-static-llvm.sh "$HOME/llvm-static"
-          echo "LLVM_STATIC=$HOME/llvm-static" >> "$GITHUB_ENV"
+      - name: The static LLVM, from the cache or this machine's own copy
+        env:
+          LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
+          LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
+        run: bash bench/ci_darwin_llvm.sh
 
       # `iyi-tarball` builds `iyi` and its daemon in release mode, refuses an
       # unoptimised binary (`check_iyi_is_release`), and packages them — one
@@ -3274,10 +3319,11 @@ jobs:
   darwin-std-siblings:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin-std-siblings') }}
-    # Namespace's macOS 15, as every darwin job (the darwin job's comment
-    # says why). On GitHub's macos-15 (2026-11-17/18) master's push run
+    # The project's Mac runners, or GitHub's macos-15 for a fork's pull
+    # request (the darwin job's comment says why). On GitHub's macos-15
+    # for the repository's own runs (2026-11-17/18) master's push run
     # 44280407780 had shards 2 and 4 waiting 4 hours for a runner.
-    runs-on: namespace-profile-macos-15
+    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.4"
     timeout-minutes: 105
@@ -3298,22 +3344,25 @@ jobs:
           echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
-      - name: Restore the static LLVM
+      - name: Restore the static LLVM (GitHub's runner)
+        if: runner.environment == 'github-hosted'
         id: llvm-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
-      - name: The static LLVM, built on a cache miss
-        run: |
-          [ "${{ steps.llvm-cache.outputs.cache-hit }}" = true ] || bash scripts/build-static-llvm.sh "$HOME/llvm-static"
-          echo "LLVM_STATIC=$HOME/llvm-static" >> "$GITHUB_ENV"
+      - name: The static LLVM, from the cache or this machine's own copy
+        env:
+          LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
+          LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
+        run: bash bench/ci_darwin_llvm.sh
       - name: Build `iyi`
         run: make iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
       # Python 3.14, as on Linux: the oracles' modules answer as 3.14's do.
-      # actions/setup-python fails on Namespace's image (a chmod in its tool
-      # cache is not permitted), so it is brew's, in a virtual environment
-      # of the job's own (brew's Python refuses a pip install outside one).
+      # actions/setup-python failed on Namespace's image (a chmod in its tool
+      # cache was not permitted), so it is brew's, in a virtual environment
+      # of the job's own (brew's Python refuses a pip install outside one),
+      # which is the same step on GitHub's image and on the project's Macs.
       - name: Python 3.14, in the job's own virtual environment
         run: |
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
@@ -3389,9 +3438,9 @@ jobs:
   darwin-std:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin-std') }}
-    # Namespace's macOS 15, as every darwin job (the darwin job's comment
-    # says why).
-    runs-on: namespace-profile-macos-15
+    # The project's Mac runners, or GitHub's macos-15 for a fork's pull
+    # request (the darwin job's comment says why).
+    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.4"
     timeout-minutes: 120
@@ -3408,16 +3457,18 @@ jobs:
           echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
-      - name: Restore the static LLVM
+      - name: Restore the static LLVM (GitHub's runner)
+        if: runner.environment == 'github-hosted'
         id: llvm-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
-      - name: The static LLVM, built on a cache miss
-        run: |
-          [ "${{ steps.llvm-cache.outputs.cache-hit }}" = true ] || bash scripts/build-static-llvm.sh "$HOME/llvm-static"
-          echo "LLVM_STATIC=$HOME/llvm-static" >> "$GITHUB_ENV"
+      - name: The static LLVM, from the cache or this machine's own copy
+        env:
+          LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
+          LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
+        run: bash bench/ci_darwin_llvm.sh
       - name: Build `iyi`
         run: make iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
       - name: The native standard library's foundation
@@ -3432,9 +3483,9 @@ jobs:
   darwin-heap22:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin-heap22') }}
-    # Namespace's macOS 15, as every darwin job (the darwin job's comment
-    # says why).
-    runs-on: namespace-profile-macos-15
+    # The project's Mac runners, or GitHub's macos-15 for a fork's pull
+    # request (the darwin job's comment says why).
+    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.4"
     timeout-minutes: 105
@@ -3451,16 +3502,18 @@ jobs:
           echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
-      - name: Restore the static LLVM
+      - name: Restore the static LLVM (GitHub's runner)
+        if: runner.environment == 'github-hosted'
         id: llvm-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
-      - name: The static LLVM, built on a cache miss
-        run: |
-          [ "${{ steps.llvm-cache.outputs.cache-hit }}" = true ] || bash scripts/build-static-llvm.sh "$HOME/llvm-static"
-          echo "LLVM_STATIC=$HOME/llvm-static" >> "$GITHUB_ENV"
+      - name: The static LLVM, from the cache or this machine's own copy
+        env:
+          LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
+          LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
+        run: bash bench/ci_darwin_llvm.sh
       - name: Build `iyi`
         run: make iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
       - name: The partitions' plumbing, without the flag and with it
@@ -4935,7 +4988,7 @@ jobs:
   wasi-run:
     needs: [plan, cross-objects, binary]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'wasi-run') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     name: "An iyi program, run on wasm32-wasi"
     steps:
@@ -5181,7 +5234,7 @@ jobs:
   wasm32-collector:
     needs: [plan, binary]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'wasm32-collector') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     name: "The collector on wasm32-wasi"
     steps:
@@ -5238,7 +5291,7 @@ jobs:
   binary:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'binary') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
     container:
       image: ubuntu:20.04
@@ -5439,7 +5492,7 @@ jobs:
   clean-room:
     needs: [plan, binary]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'clean-room') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     name: "The tarball, on a machine with nothing on it"
     steps:
@@ -5654,7 +5707,7 @@ jobs:
   selfhost:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -5745,9 +5798,9 @@ jobs:
   selfhost-darwin:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-darwin') }}
-    # Namespace's macOS 15, as every darwin job (the darwin job's comment
-    # says why).
-    runs-on: namespace-profile-macos-15
+    # The project's Mac runners, or GitHub's macos-15 for a fork's pull
+    # request (the darwin job's comment says why).
+    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.4"
       SELFHOST_HOST: darwin-arm64
@@ -5777,28 +5830,31 @@ jobs:
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
 
-      - name: Restore the static LLVM
+      - name: Restore the static LLVM (GitHub's runner)
+        if: runner.environment == 'github-hosted'
         id: llvm-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
-      - name: Build the static LLVM (cache miss)
-        if: steps.llvm-cache.outputs.cache-hit != 'true'
-        run: bash scripts/build-static-llvm.sh "$HOME/llvm-static"
+      - name: The static LLVM, from the cache or this machine's own copy
+        env:
+          LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
+          LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
+        run: bash bench/ci_darwin_llvm.sh
 
       - name: Build `iyi`, its daemon, and the tarball
-        run: make iyi-tarball LLVM_CONFIG="$HOME/llvm-static/bin/llvm-config"
+        run: make iyi-tarball LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
 
       # The same driver and shards as the Linux job. The gates read LLVM_CONFIG
-      # from the environment before they look for llvm-config on the PATH. Each
-      # shard restores the static LLVM from the cache, and a cache miss builds it
-      # in every shard.
+      # from the environment before they look for llvm-config on the PATH. On
+      # GitHub's runner each shard restores the static LLVM from the cache, and
+      # a cache miss builds it in every shard.
       - name: The self-host gates
         env:
           SELFHOST_GATE_LOGS: ${{ runner.temp }}/selfhost-gate-logs
           SELFHOST_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: LLVM_CONFIG="$HOME/llvm-static/bin/llvm-config" LLVM_MC="$HOME/llvm-static/bin/llvm-mc" LLVM_OBJDUMP="$HOME/llvm-static/bin/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/8
+        run: LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" LLVM_MC="$LLVM_STATIC/bin/llvm-mc" LLVM_OBJDUMP="$LLVM_STATIC/bin/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/8
 
       - name: Preserve complete compiler component logs
         if: always()
@@ -5927,7 +5983,7 @@ jobs:
   vscode:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'vscode') }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     name: "The VS Code client packages, and a tag publishes it"
     # The two registry tokens are in no `env` the whole job reads: each is
@@ -6018,7 +6074,7 @@ jobs:
             npm-recipe, wasi-run, wasm32-collector, wasm-freestanding, binary, clean-room, vscode, heap22, darwin-heap22, windows-heap22,
             selfhost, selfhost-darwin, selfhost-windows, selfhost-linux-arm64]
     if: ${{ always() }}
-    runs-on: namespace-profile-default
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     name: "Every selected job passed"
     steps:

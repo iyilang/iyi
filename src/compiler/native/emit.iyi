@@ -15,8 +15,31 @@ import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
 import compiler/native/obj/object::{ObjectFile, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, Reloc, RelocKind}
-import compiler/native/aarch64/regs::{reg_name}
 import std/slice::{Slice, Bytes}
+
+# What a target's encoder returns for one function, and its refusal. Every target's encoder returns these, so the
+# driver places a function's bytes without knowing which target encoded them.
+pub class EncodeError
+  getter message : String
+
+  def initialize(@message : String)
+  end
+
+  def to_s : String
+    @message
+  end
+end
+
+pub class EncodedFunction
+  getter bytes : Array(UInt8)
+  # Offsets are from the function's first byte.
+  getter relocs : Array(Reloc)
+  # The byte offset of each block in the function.
+  getter block_offsets : Array(Int64)
+
+  def initialize(@bytes : Array(UInt8), @relocs : Array(Reloc), @block_offsets : Array(Int64))
+  end
+end
 
 pub class SectionWriter
   getter bytes : Array(UInt8)

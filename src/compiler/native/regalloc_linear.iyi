@@ -31,19 +31,8 @@ module compiler/native/regalloc_linear
 # Determinism. Intervals are processed in (start, vreg id) order and candidate registers in a fixed order.
 # No hash table decides anything.
 
-import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, Role}
-import compiler/native/target::{new_inst, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?}
-import compiler/native/aarch64/regs::{callee_saved_gprs, callee_saved_fprs, caller_saved_gprs, caller_saved_fprs, scratch_gprs, scratch_fprs, probe_reg, fp_reg, lr_reg, integer_arg_regs, fp_arg_regs}
-
-# x17: the encoder's veneer scratch. regs.iyi names it in a comment and has no accessor for it.
-def veneer_reg : Int32
-  17
-end
-
-# x18: the darwin platform register, never allocated.
-def platform_reg : Int32
-  18
-end
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, Role, RegFile}
+import compiler/native/target::{new_inst, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?, regs_of, register_name}
 
 # Where a register's first reservation starts: far past any position, so an unused vreg has no interval.
 def big_position : Int32
@@ -125,34 +114,29 @@ def block_successors(fn : MFunction, b : Int32) : Array(Int32)
 end
 
 # The gpr pool for values that do not cross a call: the caller-saved registers that are not reserved.
-pub def caller_gpr_pool : Array(Int32)
-  acc = [] of Int32
-  caller_saved_gprs.each do |r|
-    acc << r unless member?(scratch_gprs, r) || r == probe_reg || r == veneer_reg || r == platform_reg
-  end
-  acc
+pub def caller_gpr_pool(regs : RegFile) : Array(Int32)
+  regs.caller_gprs.to_a
 end
 
 # The caller-saved floating-point registers available to the allocator.
-pub def fp_allocatable_pool : Array(Int32)
-  acc = [] of Int32
-  caller_saved_fprs.each do |r|
-    acc << r unless member?(scratch_fprs, r)
-  end
-  acc
+pub def fp_allocatable_pool(regs : RegFile) : Array(Int32)
+  regs.caller_fprs.to_a
 end
 
-# Refuses a pool that names a reserved register. The pools derive from regs.iyi, so this only fires when that
-# file changes in a way that hands the allocator a register the selector, encoder or frame still needs.
-def assert_pools(gprs : Array(Int32), fprs : Array(Int32)) : Nil
+# Refuses a pool that names a reserved register. The pools derive from the target's register sets, so this only
+# fires when a target hands the allocator a register its selector, encoder or frame still needs.
+def assert_pools(isa : Int32, regs : RegFile, gprs : Array(Int32), fprs : Array(Int32)) : Nil
+  reserved = regs.reserved.to_a
+  scratch_gprs = regs.scratch_gprs.to_a
+  scratch_fprs = regs.scratch_fprs.to_a
   gprs.each do |r|
-    if r == platform_reg || r == fp_reg || r == lr_reg || r == 31 || r == probe_reg || r == veneer_reg || member?(scratch_gprs, r)
-      raise "regalloc: x#{r} is reserved and may not be allocated"
+    if member?(reserved, r) || member?(scratch_gprs, r)
+      raise "regalloc: #{register_name(isa, r)} is reserved and may not be allocated"
     end
   end
   fprs.each do |r|
     if member?(scratch_fprs, r) || r < 32
-      raise "regalloc: d#{r - 32} is reserved and may not be allocated"
+      raise "regalloc: #{register_name(isa, r)} is reserved and may not be allocated"
     end
   end
 end
@@ -192,7 +176,7 @@ end
 
 # Physical inputs may be staged several instructions before their use.
 # Keep their entire local live range unavailable to spill scratch allocation.
-def fixed_live_before(block : MBlock) : Array(UInt64)
+def fixed_live_before(block : MBlock, regs : RegFile) : Array(UInt64)
   live = 0_u64
   before = [] of UInt64
   i = 0
@@ -212,8 +196,8 @@ def fixed_live_before(block : MBlock) : Array(UInt64)
       live = live & ((1_u64 << r) ^ 18446744073709551615_u64) if r >= 0 && r < 64
     end
     if inst.call
-      integer_arg_regs.each { |r| live = live | (1_u64 << r) }
-      fp_arg_regs.each { |r| live = live | (1_u64 << r) }
+      regs.integer_args.each { |r| live = live | (1_u64 << r) }
+      regs.fp_args.each { |r| live = live | (1_u64 << r) }
     end
     inst.uses.each do |op|
       if op.kind == OperandKind::Physical && op.reg >= 0 && op.reg < 64
@@ -244,10 +228,12 @@ end
 
 def rewrite_block(fn : MFunction, block : MBlock, has_use : Array(Bool)) : Nil
   acc = Array(MInst).new(block.insts.size)
+  regs = regs_of(fn)
+  scratch_gprs = regs.scratch_gprs.to_a
   cache = int_row(64, -1)
   gprs = scratch_gprs
-  fprs = scratch_fprs
-  fixed = fixed_live_before(block)
+  fprs = regs.scratch_fprs.to_a
+  fixed = fixed_live_before(block, regs)
   reloads = [] of MInst
   stores = [] of MInst
   index = 0
@@ -663,19 +649,20 @@ class LinearScan
     end
     @homes = [] of Int32
     @active = [] of Int32
-    @caller_pool = caller_gpr_pool
-    @callee_pool = callee_saved_gprs
+    regs = regs_of(fn)
+    @caller_pool = caller_gpr_pool(regs)
+    @callee_pool = regs.callee_gprs.to_a
     @gpr_pool = @caller_pool + @callee_pool
     @occupied = 0_u64
     @hint_vreg = [] of Int32
     @hint_reg = [] of Int32
-    @callee_fpr_pool = callee_saved_fprs
-    @fpr_pool = fp_allocatable_pool + @callee_fpr_pool
+    @callee_fpr_pool = regs.callee_fprs.to_a
+    @fpr_pool = fp_allocatable_pool(regs) + @callee_fpr_pool
   end
 
   # Runs every stage and leaves the homes and the frame slots on the function.
   def run : Nil
-    assert_pools(@gpr_pool, @fpr_pool)
+    assert_pools(@fn.isa, regs_of(@fn), @gpr_pool, @fpr_pool)
     number_positions
     build_successors
     measure_weights
@@ -898,7 +885,7 @@ class LinearScan
     safe_roots = [] of Int32
     safe_root_seen = bool_row(n)
     fp_args = 0_u64
-    fp_arg_regs.each { |r| fp_args = fp_args | (1_u64 << r) }
+    regs_of(@fn).fp_args.each { |r| fp_args = fp_args | (1_u64 << r) }
     block_index = 0
     @fn.blocks.each do |block|
       typed_fixed = block_index == 0 ? fp_args : 0_u64
@@ -1056,13 +1043,13 @@ class LinearScan
         end
         terminator_reads(opened, clob, pos) if terminator?(@fn.isa, inst)
         if inst.call
-          integer_arg_regs.each do |r|
+          regs_of(@fn).integer_args.each do |r|
             if opened[r]
               reserve(r, clob[r], pos)
               opened[r] = false
             end
           end
-          fp_arg_regs.each do |r|
+          regs_of(@fn).fp_args.each do |r|
             if opened[r]
               reserve(r, clob[r], pos)
               opened[r] = false

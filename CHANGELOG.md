@@ -4,6 +4,32 @@
 
 ### Added
 
+- **The self-hosted native backend starts its x86_64 Linux target.** The
+  shared passes (register allocation, the frame, the MIR clean-up, the
+  driver) no longer name aarch64: they reach a target through
+  `src/compiler/native/target.iyi` and `targets.iyi`, and aarch64 objects
+  are byte-identical to before. `src/compiler/native/amd64/` gains the
+  x86_64 machine IR opcodes, an instruction selector (integer arithmetic,
+  compares and branches, loads and stores, SSE2 scalar floating point, the
+  overflow family, calls and returns under System V and the internal
+  convention), a function encoder over the existing instruction encoder,
+  and the inline asm the Linux start code is written in. `native_cg obj`
+  writes an ELF object for an x86_64 Linux module, and
+  `start_linux_x86_64.ir` now compiles with the native backend, so an
+  x86_64 Linux executable is written with no LLVM and no libc.
+  `bench/native_amd64_codegen_exercise.sh` holds the target to an exact
+  floor: of the 49 `native_cg` fixtures, 28 run equal to their hosted
+  twins on Linux x86_64 (26 of them through the ELF executable linker
+  too) and 21 are refused by name (inline asm written for aarch64,
+  thread-locals, atomics, i128). The gate also runs native code against
+  cc-compiled C in both directions under System V, a differential run of
+  generated programs against a Python reference, and 19 mutation proofs.
+  A module for a triple no native target compiles for is refused by name
+  rather than compiled as aarch64.
+  `backend/native.iyi` and the `build` and `run` commands still take
+  aarch64-apple-darwin only. `src/compiler/native/AMD64.md` has the design
+  and the list of what is refused.
+
 - **The self-hosted compiler builds and runs a program natively (#219).**
   The iyi frontend, semantic pipeline, typed lowering and the AArch64
   back end are connected to the self-hosted `build` and `run` commands
@@ -1121,7 +1147,7 @@
 - **Parallel clocks are information, and the mechanisms they guarded are forced.** The monitor's period, the quantum, the hand-off, cancel, give-up and speedup figures print as `measure:` lines. The hand-off call, the cancel post, the stale word after a switch and the socket move each have a forced copy that fails on its one run. The occupancy guarantee is the exception, listed above.
 - **`stats` and `is_heap_ptr` wait for the runtime lock.** The std/gc gate holds the lock on another thread and checks that each verb answers only after the holder lets go, on the real module every run. The unlocked walks are forced copies (`-Dstats_force`, `-Dis_heap_force`) that fault on their one run.
 - **The heap_codegen verifier pins one sentence per check, as heap_lend.sh does.** `c1` and `new-shared` are read at their unit's death, and every other copy at its partition's local collection (`sentence` in `bench/heap_codegen.sh`). `collect_here` in heap_codegen.iyi is a macro since cc7ba9a88, which makes the local collection the point that catches the copies pinned to it. A difference between two runs prints both runs' report lines.
-- **Darwin CI jobs run on Namespace's macOS 15 runners, each with its own compiler caches.** The Linux samples job's later gates run in a `samples-surfaces` job of their own, now on Namespace too.
+- **Darwin CI jobs run on the project's Mac runners, each with its own compiler caches.** A fork's pull request runs them on GitHub's macos-15, and the Linux jobs run on GitHub's ubuntu-24.04: both ran on Namespace's runners from 2026-11-17 to 11-29. The Linux samples job's later gates run in a `samples-surfaces` job of their own.
 - **`bench/array_tbaa.sh` holds on Windows.** Windows CI (job 137545872417)
   failed it two ways: Windows escapes a symbol's punctuation as `.XX.`
   (`*` is `.2A.`), so no `array_at`/`array_put` was recognised, and three

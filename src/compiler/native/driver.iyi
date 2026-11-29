@@ -10,7 +10,7 @@ import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
 import compiler/platform/target::{Target}
-import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, BuildVersion, Reloc, DebugFunc, FrameDesc}
+import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, BuildVersion, Reloc, RelocKind, DebugFunc, FrameDesc}
 import compiler/native/obj/macho::{write_object}
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass}
 import compiler/native/mir_clean::{fold_result_copies, elide_fallthrough}
@@ -19,6 +19,7 @@ import compiler/native/targets::{target_desc, select_mir, encode_mir}
 import compiler/native/jump_table::{declare_jump_tables, place_jump_tables, jump_table_section_name, jump_table_elf_section_name}
 import compiler/native/regalloc::{allocate}
 import compiler/native/frame::{lay_out}
+import compiler/native/amd64/win64::{win64_lay_out, win64_unwind_info}
 import compiler/native/emit::{SectionWriter, to_bytes, write_initializer, data_section_name, EncodedFunction, EncodeError}
 import compiler/native/thread_locals::{place_thread_locals}
 import std/slice::{Slice, Bytes}
@@ -130,6 +131,16 @@ pub def symbol_table(mod : Module, obj : ObjectFile) : Hash(String, Int32)
       obj.symbols << Symbol.new(name, SymbolKind::Undefined, SymbolBinding::Global)
     end
   end
+  # A Windows function with a frame of a page or more calls `__chkstk`, and a thread-local access reads
+  # `_tls_index`; the C runtime or the start code defines the first and the linker the second. An unused one is
+  # pruned.
+  if mod.target.architecture == "x86_64" && mod.target.windows?
+    ["__chkstk", "_tls_index"].each do |name|
+      next if table[name]?
+      table[name] = obj.symbols.size
+      obj.symbols << Symbol.new(name, SymbolKind::Undefined, SymbolBinding::Global)
+    end
+  end
   table
 end
 
@@ -151,7 +162,11 @@ pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), da
     end
     return mf
   end
-  lay_out(mf, desc.stack_align)
+  if desc.object_format == ObjFormat::Coff
+    win64_lay_out(mf, syms["__chkstk"]) # win64-frame
+  else
+    lay_out(mf, desc.stack_align)
+  end
   elide_fallthrough(mf)
   mf
 end
@@ -197,6 +212,9 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   data = SectionWriter.new
   jump_tables = SectionWriter.new
   bss_size = 0_i64
+  # Windows: one UNWIND_INFO per function in .xdata, and its row of the function table in .pdata.
+  xdata = SectionWriter.new
+  unwind_rows = [] of {Int32, Int64, Int64}
   # .text states the largest alignment among its functions, and at least the target's own: a function that asks
   # for more (`align 64`) starts on that boundary in the section, and a linker places the section by what it states.
   text_align = desc.code_align
@@ -217,6 +235,12 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     obj.symbols[index].value = base
     obj.symbols[index].size = enc.bytes.size.to_i64
     obj.symbols[index].section = 0
+    if desc.object_format == ObjFormat::Coff && !mf.as(MFunction).naked
+      info = win64_unwind_info(mf.as(MFunction))
+      return "#{fn.name}: #{info.as(String)}" if info.is_a?(String)
+      xdata.pad_to(4_i64)
+      unwind_rows << {index, enc.bytes.size.to_i64, xdata.append(info.as(Array(UInt8)), [] of Reloc)}
+    end
   end
   layout = mod.layout
   # .rodata, .data and .bss each state the largest alignment among their globals, and at least 8: a linker places
@@ -262,7 +286,10 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   obj.sections << Section.new(".data", SectionKind::Data, data_align.to_i32, to_bytes(data.bytes), data.bytes.size.to_i64, data.relocs)
   obj.sections << Section.new(".bss", SectionKind::ZeroFill, bss_align.to_i32, to_bytes([] of UInt8), bss_size, [] of Reloc)
   if jump_tables.bytes.size > 0
-    if desc.isa == isa_amd64
+    if desc.object_format == ObjFormat::Coff
+      # COFF: the loader slides the entries of a read-only section too, so the tables lie with the constants.
+      obj.sections << Section.new(".rdata", SectionKind::ReadOnly, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)
+    elsif desc.isa == isa_amd64
       # ELF: the entries are relocated addresses, so the section is writable until the loader has slid them.
       obj.sections << Section.new(jump_table_elf_section_name, SectionKind::Data, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)
     else
@@ -275,6 +302,23 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   return tls if tls.is_a?(String)
   tls.as(Array(Section)).each do |s|
     obj.sections << s
+  end
+  if unwind_rows.size > 0
+    # The function table: for each function its first byte, the byte after its last, and its UNWIND_INFO, each
+    # an address relative to the image's base (IMAGE_REL_AMD64_ADDR32NB). The linker merges and sorts the rows.
+    xdata_symbol = obj.symbols.size
+    obj.symbols << Symbol.new(".xdata", SymbolKind::Section, SymbolBinding::Local, obj.sections.size, 0_i64)
+    pdata = SectionWriter.new
+    unwind_rows.each do |row|
+      pdata.reloc(RelocKind::CoffAddr32Nb, row[0], 0_i64)
+      pdata.put_le(0_i64, 4)
+      pdata.reloc(RelocKind::CoffAddr32Nb, row[0], row[1]) # pdata-end-address
+      pdata.put_le(0_i64, 4)
+      pdata.reloc(RelocKind::CoffAddr32Nb, xdata_symbol, row[2])
+      pdata.put_le(0_i64, 4)
+    end
+    obj.sections << Section.new(".xdata", SectionKind::Unwind, 4, to_bytes(xdata.bytes), xdata.bytes.size.to_i64, xdata.relocs)
+    obj.sections << Section.new(".pdata", SectionKind::Unwind, 4, to_bytes(pdata.bytes), pdata.bytes.size.to_i64, pdata.relocs)
   end
   drop_unreferenced_helpers(mod, obj, desc.isa == isa_amd64)
   obj

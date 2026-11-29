@@ -1,7 +1,8 @@
 # The native backend driver used by bench/native_encode_exercise.sh and bench/native_codegen_exercise.sh.
 #
 #   native_cg obj IN.ir OUT.o   parse IN.ir, compile it for its target, write the object: Mach-O for darwin, ELF for
-#                               x86_64 Linux (an aarch64 Linux module is compiled and not written)
+#                               x86_64 Linux, COFF for x86_64 Windows (an aarch64 Linux module is compiled and not
+#                               written)
 #   native_cg mir IN.ir FUNC    print FUNC's machine IR after allocation and frame layout
 #   native_cg forms             print every encodable form as "asm<TAB>hex" (the encode gate's table)
 #   native_cg bytes OBJ         read a Mach-O object back and print each defined symbol's bytes and relocations
@@ -22,6 +23,7 @@ import compiler/native/aarch64/encode::{Encoder}
 import compiler/native/obj/object::{ObjectFile, ObjFormat, ObjError, RelocKind, SymbolKind, SectionKind}
 import compiler/native/obj/macho::{read_object}
 import compiler/native/obj/elf::{write_object}
+import compiler/native/amd64/win64::{coff_bytes}
 import std/slice::{Slice, Bytes}
 
 lib LibC
@@ -497,6 +499,8 @@ module NativeCg
         File.write(args[2], String.new(macho_bytes(obj)))
       elsif mod.target.architecture == "x86_64" && mod.target.linux?
         File.write(args[2], String.new(write_object(obj)))
+      elsif obj.format == ObjFormat::Coff
+        File.write(args[2], String.new(coff_bytes(obj))) # coff-object-written
       else
         STDOUT.puts "linux: #{obj.sections.size} sections, #{obj.symbols.size} symbols, not written: the ELF writer is a later slice"
       end
@@ -513,7 +517,7 @@ module NativeCg
       end
       if command == "mir"
         STDOUT.print(dump_mfunction(mf.as(MFunction)))
-      elsif mod.target.architecture == "x86_64" && mod.target.linux?
+      elsif mod.target.architecture == "x86_64"
         fail("conditions lists aarch64 condition codes; read an x86_64 function's with mir")
       else
         mf.as(MFunction).blocks.each do |block|

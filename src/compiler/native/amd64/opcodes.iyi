@@ -178,6 +178,15 @@ pub enum XOp
   Mfence
   # the bytes of an inline asm template (see AsmBody and amd64/asm.iyi); its operands are named registers
   InlineAsm
+  # push uses[0]: a callee-saved register, in the Win64 prologue (amd64/win64.iyi)
+  Push
+  # pop defs[0]: its restore, in the Win64 epilogue
+  Pop
+  # gpr <- gs:[imm], 64 bits: a field of the Windows thread environment block (0x58 holds the address of the
+  # thread's array of thread-local blocks)
+  LoadGs
+  # dst <- uses[0] + sym's offset in the image's thread-local template (lea, with the COFF SECREL relocation)
+  LeaSecRel
 end
 
 pub def amd64_op(v : Int32) : XOp
@@ -263,6 +272,10 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::Xchg if v == XOp::Xchg.value.to_i32
   return XOp::Mfence if v == XOp::Mfence.value.to_i32
   return XOp::InlineAsm if v == XOp::InlineAsm.value.to_i32
+  return XOp::Push if v == XOp::Push.value.to_i32
+  return XOp::Pop if v == XOp::Pop.value.to_i32
+  return XOp::LoadGs if v == XOp::LoadGs.value.to_i32
+  return XOp::LeaSecRel if v == XOp::LeaSecRel.value.to_i32
   raise "amd64: opcode #{v} is not an XOp member"
 end
 

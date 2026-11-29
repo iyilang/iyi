@@ -17,7 +17,7 @@ import compiler/native/obj/object::{Reloc, RelocKind}
 import compiler/native/emit::{EncodedFunction, EncodeError}
 import compiler/native/amd64/opcodes::{XOp, amd64_op, amd64_reg_name}
 import compiler/native/amd64/regs::{rsp, rbp}
-import compiler/native/amd64/encode::{XForm, XMem, EncodedForm, encode_form, mem_base, mem_base_sym, mem_index, mem_abs, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps}
+import compiler/native/amd64/encode::{XForm, XMem, EncodedForm, encode_form, mem_base, mem_base_sym, mem_index, mem_abs, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
 import compiler/native/amd64/asm::{assemble_att}
 
 # A rel32 field the encoder must write once the target block is placed.
@@ -88,7 +88,9 @@ pub class FnEncoder
   end
 
   def load(inst : MInst, dst : Int32, m : XMem) : Nil
-    if inst.fp
+    if inst.fp && inst.size == 128
+      put(with_mem(movups_load(dst, 0), m))
+    elsif inst.fp
       put(with_mem(sse_load(inst.size == 64, dst, 0), m))
     elsif inst.size == 64
       put(with_mem(mov_load(64, dst, 0), m))
@@ -102,7 +104,9 @@ pub class FnEncoder
   end
 
   def store(inst : MInst, src : Int32, m : XMem) : Nil
-    if inst.fp
+    if inst.fp && inst.size == 128
+      put(with_mem(movups_store(src, 0), m))
+    elsif inst.fp
       put(with_mem(sse_store(inst.size == 64, src, 0), m))
     elsif inst.size == 64 || inst.size == 32 || inst.size == 16 || inst.size == 8
       put(with_mem(mov(inst.size, src, 0), m))
@@ -168,9 +172,18 @@ pub class FnEncoder
     elsif op == XOp::StoreOutgoing
       store(inst, reg(inst.uses[0]), mem_base(rsp, inst.imm))
     elsif op == XOp::SpLoad
-      load(inst, reg(inst.defs[0]), mem_base(rsp, inst.imm))
+      if inst.fp && inst.size == 128
+        # A Win64 callee-saved xmm register's restore: the slot is 16 bytes at a 16-byte boundary.
+        put(with_mem(movaps(reg(inst.defs[0]), 0), mem_base(rsp, inst.imm)))
+      else
+        load(inst, reg(inst.defs[0]), mem_base(rsp, inst.imm))
+      end
     elsif op == XOp::SpStore
-      store(inst, reg(inst.uses[0]), mem_base(rsp, inst.imm))
+      if inst.fp && inst.size == 128
+        put(with_mem(movaps_store(reg(inst.uses[0]), 0), mem_base(rsp, inst.imm))) # xmm-save-128
+      else
+        store(inst, reg(inst.uses[0]), mem_base(rsp, inst.imm))
+      end
     elsif op == XOp::PushFp
       put(push(rbp))
     elsif op == XOp::PopFp
@@ -321,6 +334,14 @@ pub class FnEncoder
       put(mfence)
     elsif op == XOp::InlineAsm
       emit_asm(inst)
+    elsif op == XOp::Push
+      put(push(reg(inst.uses[0])))
+    elsif op == XOp::Pop
+      put(pop(reg(inst.defs[0])))
+    elsif op == XOp::LoadGs
+      put(with_mem(mov_load(64, reg(inst.defs[0]), 0), mem_abs(2, inst.imm))) # teb-from-gs
+    elsif op == XOp::LeaSecRel
+      put(with_mem(lea(reg(inst.defs[0]), 0), mem_base_sym(reg(inst.uses[0]), RelocKind::CoffSecRel32, inst.sym, 0_i64))) # secrel-relocation
     else
       refuse("#{op} has no encoding")
     end

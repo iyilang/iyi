@@ -53,8 +53,8 @@ src/compiler/ir/module.iyi 45
 src/compiler/ir/opt/analysis.iyi 85
 src/compiler/ir/opt/barrier.iyi 103
 src/compiler/ir/opt/callgraph.iyi 27
-src/compiler/ir/opt/cfg_simplify.iyi 61
-src/compiler/ir/opt/cse.iyi 85
+src/compiler/ir/opt/cfg_simplify.iyi 62
+src/compiler/ir/opt/cse.iyi 98
 src/compiler/ir/opt/dce.iyi 14
 src/compiler/ir/opt/deadfn.iyi 15
 src/compiler/ir/opt/edit.iyi 42

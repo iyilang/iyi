@@ -745,7 +745,11 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(Yield)
-    lower_yield(low, node.as(Yield))
+    if expanded = low.analysed.expansions[node]?
+      codegen_node(low, expanded)
+    else
+      lower_yield(low, node.as(Yield))
+    end
     return
   end
   if node.is_a?(ProcLiteral)

@@ -230,7 +230,7 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     enc = encoded.as(EncodedFunction)
     align = fn.alignment.to_i64 > desc.code_align ? fn.alignment.to_i64 : desc.code_align
     text_align = align if align > text_align # text-section-alignment
-    text.pad_to(align) # function-alignment
+    text.pad_to(align)                       # function-alignment
     base = text.append(enc.bytes, enc.relocs)
     index = syms[fn.name]
     place_jump_tables(obj, mf.as(MFunction), index, enc.block_offsets, jump_tables)

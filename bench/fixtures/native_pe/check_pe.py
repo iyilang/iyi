@@ -3,7 +3,7 @@
 
     python3 check_pe.py IMAGE [--expect-tls] [--stub] [--summary] [--table pe_imports.iyi] [--imports N]
                               [--input OBJECT]... [--u32-after TEXT=N]... [--u64-after TEXT=N]...
-                              [--holds BYTExCOUNT]... [--lacks BYTExCOUNT]...
+                              [--holds BYTExCOUNT]... [--lacks BYTExCOUNT]... [--entry-code HEX]
     python3 check_pe.py --from-readobj READOBJ.txt
 
 It reads the image with nothing but `struct` and requires what
@@ -44,6 +44,9 @@ src/compiler/native/link/pe_exe.iyi states about its output:
 must occur once in the image, and require the field's value; --holds and
 --lacks require a run of COUNT bytes of value BYTE to be, or not to be, in
 .rdata. The gate's fixture objects are built around these.
+
+--entry-code requires the bytes at the entry point to begin with HEX: a PE image names no symbol, so the code
+a program is entered at is told by its first instructions (the start code's `and rsp, -16; sub rsp, 32; call`).
 
 Exit 0 when all hold. Exit 1 with one `decisive:` line per failure. Exit 2
 with `CHECK NOT RUN` when the file cannot be read as a PE image at all.
@@ -413,6 +416,13 @@ class Image:
         if (run in data) != wanted:
             self.bad(f".rdata {'does not hold' if wanted else 'holds'} {count} bytes of {int(byte):#x}")
 
+    def check_entry_code(self, wanted):
+        entry = self.opt_u("<I", 16)
+        code = bytes.fromhex(wanted)
+        found = self.data[self.offset(entry):self.offset(entry) + len(code)]
+        if found != code:
+            self.bad(f"the entry point {entry:#x} begins with {found.hex()}, not {code.hex()}")
+
 
 STUB_MESSAGE = b"hand-assembled COFF, linked by iyi\n"
 STUB_CALLS = [(0x09, "GetStdHandle", "kernel32.dll"), (0x2C, "WriteFile", "kernel32.dll"),
@@ -485,7 +495,7 @@ def read_table(path):
     return table
 
 
-VALUED = ("--table", "--imports", "--input", "--u32-after", "--u64-after", "--holds", "--lacks")
+VALUED = ("--table", "--imports", "--input", "--u32-after", "--u64-after", "--holds", "--lacks", "--entry-code")
 PLAIN = ("--expect-tls", "--summary", "--stub")
 
 
@@ -543,6 +553,8 @@ def main():
             image.check_base_relocations(sites)
             image.check_function_table()
             image.check_tls("--expect-tls" in flags, set(sites), alignment)
+            for wanted in options["--entry-code"]:
+                image.check_entry_code(wanted)
             if "--stub" in flags:
                 check_stub(image, imports)
             for spec in options["--u32-after"]:

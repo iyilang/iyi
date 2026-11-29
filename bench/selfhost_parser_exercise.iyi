@@ -18,7 +18,7 @@ module BenchSelfhostParserExercise
 
   # The value quoted, with newline, return, tab, backslash and quote escaped and every byte from 0x80 up written as the
   # character of that code point (U+0080 to U+00FF). The pieces are gathered and joined once: appending a byte at a time
-  # to one string copied it whole each time, and a table literal of 40 kB (src/std/unicode.iyi) took seconds.
+  # to one string copied it whole each time, and a table literal of 48 kB (src/std/unicode.iyi) took seconds.
   def self.escape_s(s : String) : String
     parts = ["\""]
     start = 0

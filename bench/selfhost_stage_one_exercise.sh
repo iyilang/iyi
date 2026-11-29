@@ -542,13 +542,29 @@ end
 IYI
   cat "$WORK/src/safe/main.iyi" >"$WORK/main.original"
   cat "$WORK/src/safe/helper.iyi" >"$WORK/helper.original"
-  ln "$WORK/src/safe/main.iyi" "$WORK/root-hardlink"
-  ln "$WORK/src/safe/helper.iyi" "$WORK/import-hardlink"
-  ln -s "$WORK/src/safe/helper.iyi" "$WORK/import-symlink"
+  # The aliases carry an extension: an `-o` name without one gets the host's executable extension (`.exe` on Windows,
+  # as the hosted compiler does), so there an extensionless alias was never the output and the case proved nothing.
+  # Git Bash answers a plain `ln -s` with a copy, so on Windows the symlink is asked for as a native one
+  # (MSYS=winsymlinks:nativestrict fails rather than copies) and checked to be a link; where the account lacks the
+  # symlink privilege, that one alias is not tried and says so.
+  ln "$WORK/src/safe/main.iyi" "$WORK/root-hardlink.iyi"
+  ln "$WORK/src/safe/helper.iyi" "$WORK/import-hardlink.iyi"
+  local aliases=("$WORK/src/safe/main.iyi" "$WORK/root-hardlink.iyi" "$WORK/src/safe/helper.iyi" "$WORK/import-hardlink.iyi")
+  if [ "$HOST_OS" = windows ]; then
+    if MSYS=winsymlinks:nativestrict ln -s "$WORK/src/safe/helper.iyi" "$WORK/import-symlink.iyi" 2>/dev/null &&
+       [ -L "$WORK/import-symlink.iyi" ]; then
+      aliases+=("$WORK/import-symlink.iyi")
+    else
+      rm -f "$WORK/import-symlink.iyi"
+      echo "host-limited: stage-one source protection through a symlink needs the symlink privilege to make a native link"
+    fi
+  else
+    ln -s "$WORK/src/safe/helper.iyi" "$WORK/import-symlink.iyi"
+    aliases+=("$WORK/import-symlink.iyi")
+  fi
   local verb output
   for verb in build run; do
-    for output in "$WORK/src/safe/main.iyi" "$WORK/root-hardlink" \
-                  "$WORK/src/safe/helper.iyi" "$WORK/import-hardlink" "$WORK/import-symlink"; do
+    for output in "${aliases[@]}"; do
       invoke_stage1 "$verb" --prelude empty -o "$output" "$WORK/src/safe/main.iyi"
       [ "$RC" -eq 1 ] && grep -Fq 'source' "$WORK/stderr" &&
         cmp -s "$WORK/main.original" "$WORK/src/safe/main.iyi" &&

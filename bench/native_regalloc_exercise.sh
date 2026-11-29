@@ -1374,6 +1374,28 @@ else
   cat "$WORK/remat_home.pristine.log"
   fail "rematerialized home fixture"
 fi
+# Asm inputs in callee-saved registers the constraints name, on AArch64, System V and Win64, under both allocators: no
+# value's home is a register an instruction names, and the frame saves every callee-saved register the function writes.
+check_named_regs() {
+  local ignored=$1 exe="$WORK/named-regs-$RANDOM$EXE" values expected
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/named_regs.iyi")" >"$WORK/named-regs.log" 2>&1; then
+    cat "$WORK/named-regs.log"
+    return 2
+  fi
+  values=$("$exe") || return 2
+  expected=$(printf '%s\n' aarch64 sysv win64 | while read -r conv; do echo "$conv pin homes_clear=1 saved=1 linear homes_clear=1 saved=1"; done)
+  if [ "$values" != "$expected" ]; then
+    printf 'named registers: a home in a named register, or a written callee-saved register not saved:\n%s\n' "$values"
+    return 1
+  fi
+  echo "named registers: no home in a register an asm input is staged into, and every staged callee-saved register is saved"
+}
+if check_named_regs "$DRV" >"$WORK/named_regs.pristine.log" 2>&1; then
+  cat "$WORK/named_regs.pristine.log"
+else
+  cat "$WORK/named_regs.pristine.log"
+  fail "named register fixture"
+fi
 check_cross_target() {
   local ignored=$1 exe="$WORK/cross-target-$RANDOM$EXE" values expected
   if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/cross_target.iyi")" >"$WORK/cross-target.log" 2>&1; then
@@ -1587,6 +1609,14 @@ prove_mutation "rewrite: the definition of a rematerializable constant with a re
   src/compiler/native/regalloc_linear.iyi check_remat_home \
   '      if fn.vreg_home[v] < 0 && fn.vreg_rematerializable[v]' \
   '      if fn.vreg_rematerializable[v]'
+prove_mutation "pin: a parameter is pinned to a register an asm input is staged into" \
+  src/compiler/native/regalloc.iyi check_named_regs \
+  '    pool << r unless named[r] # pin-skips-named-register' \
+  '    pool << r # pin-skips-named-register'
+prove_mutation "frame: a callee-saved register an asm input is staged into is not saved (every host)" \
+  src/compiler/native/frame.iyi check_named_regs \
+  '  saves = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a' \
+  '  saves = regs_of(fn).callee_fprs.to_a'
 if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_mutation "linear: a value live into a block that starts with a call is not counted as crossing it" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \

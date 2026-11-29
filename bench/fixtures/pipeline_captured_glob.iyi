@@ -1,0 +1,15 @@
+import std/dir::{Dir}
+
+count = 0
+Dir.glob(Program.args[0]) do |path|
+  puts path
+  count = count &+ 1
+end
+puts count
+
+root_count = 0
+Dir.glob("/") do |path|
+  puts path
+  root_count = root_count &+ 1
+end
+puts root_count

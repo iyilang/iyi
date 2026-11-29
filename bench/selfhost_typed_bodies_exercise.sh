@@ -364,6 +364,20 @@ prove_mutation 'an assignment that has no type in the else branch makes the merg
   '          elsif else_unreachable' \
   -- check_body_mutation 'check_dead_else(' 'Var Leaf' && caught=$((caught + 1)) || status=1
 mutations=$((mutations + 1))
+prove_mutation 'an assignment of another local that has no type keeps this one from becoming nilable' \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          elsif else_unreachable || else_untyped.has_key?(name)' \
+  '          elsif else_unreachable || !else_untyped.empty?' \
+  -- check_body_mutation 'check_dead_other(' 'Var (Leaf | Nil)' && caught=$((caught + 1)) || status=1
+mutations=$((mutations + 1))
+prove_mutation 'a local whose assignment in a loop has no type is gone after the loop' \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        elsif bcv
+          after_while[name] = bcv
+        elsif wv' \
+  '        elsif wv' \
+  -- check_body_mutation 'check_dead_loop(' 'Var Nil' && caught=$((caught + 1)) || status=1
+mutations=$((mutations + 1))
 prove_mutation 'revert Union generic instantiation to an ordinary class instance' \
   "$REPO/src/compiler/types/type_system.iyi" \
   '    if generic_type == @program.types["Union"]?' \
@@ -390,7 +404,7 @@ for field in entry-oracle entry-matched body-oracle body-matched; do
   mutations=$((mutations + 1))
 done
 echo "  mutations: $caught/$mutations caught"
-[ "$mutations" -eq 17 ] && [ "$caught" -eq 17 ] || status=1
+[ "$mutations" -eq 19 ] && [ "$caught" -eq 19 ] || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

@@ -89,8 +89,8 @@
   sample, `native_whole` fixture and the parser from hosted IR run equal to
   the hosted executable; of the typed pipeline's 370 fixtures 63 run equal
   and 252 are refused at the link for the C function they call; stage one
-  reaches its `run` phase and builds 15 of the 28 samples the same as the
-  hosted compiler, refusing the other 13 with darwin's diagnostics. The rows
+  reaches its `run` phase and builds 16 of the 28 samples the same as the
+  hosted compiler, refusing the other 12 with darwin's diagnostics. The rows
   are `<file>@linux-x86_64` in the floors darwin's rows are in, and a host
   reads and writes only its own. The back end gained what the hosted IR of a
   real program uses on this target: the `@TPOFF` asm read, loads through

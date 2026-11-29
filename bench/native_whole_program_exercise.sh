@@ -552,6 +552,31 @@ IYI
   fi
 fi
 
+echo "== 2e. a module for another architecture's Linux is refused for $LINUX_TARGET by its target"
+# check_other_linux TOOL: other_linux.ir is an aarch64 Linux module. Asked to build it for x86_64 Linux, TOOL
+# refuses in one line that names the target and writes nothing: elf_program? takes x86_64 Linux and no other
+# Linux, so the module never reaches the x86_64 start code, runtime or linker. The tool runs on every host.
+# Returns 0 when it is refused so and 1 otherwise.
+check_other_linux() {
+  local tool=$1 d="$work/other_linux" rc
+  mkdir -p "$d"
+  rm -f "$d/exe"
+  cp "$FIX/other_linux.ir" "$d/p.ir"
+  "$tool" "$(native_path "$d/p.ir")" -o "$(native_path "$d/exe")" --target "$LINUX_TARGET" >"$d/log" 2>&1
+  rc=$?
+  if [ "$rc" -eq 1 ] && [ ! -e "$d/exe" ] && [ "$(tr -d '\r' <"$d/log")" = "iyi-compile-native: $(native_path "$d/p.ir"): the module's target is not $LINUX_TARGET" ]; then
+    return 0
+  fi
+  echo "decisive: an aarch64 Linux module was not refused by its target (exit $rc): $(head -n 1 "$d/log")"
+  return 1
+}
+if check_other_linux "$tools/compile_native$EXE" >"$work/other_linux.check.log" 2>&1; then
+  echo "   refused: the module's target is not $LINUX_TARGET"
+else
+  cat "$work/other_linux.check.log"
+  fail "an aarch64 Linux module was taken for an x86_64 Linux program"
+fi
+
 echo "== 3. the compiler builds itself in the back half"
 self="$work/self"
 mkdir -p "$self/a" "$self/b" "$self/h1" "$self/h2"
@@ -917,6 +942,18 @@ check_linux_library() {
   fi
   echo "INVALID: unexpected result for hello with a library"; cat "$t/log"; return 2
 }
+# check_other_linux_rebuilt: rebuilds iyi-compile-native from the tree as it is now and holds it to step 2e.
+check_other_linux_rebuilt() {
+  local t="$work/mut-other"
+  rm -rf "$t"
+  mkdir -p "$t"
+  "$iyi" build -o "$(native_path "$t/compile_native$EXE")" "$REPO_NATIVE/$TOOL_SRC" >"$t/build.log" 2>&1 || { echo "INVALID: the mutant tool did not build"; cat "$t/build.log"; return 2; }
+  check_other_linux "$t/compile_native$EXE"
+}
+prove_whole_mutation "any Linux module is taken for an x86_64 Linux program" src/compiler/native/driver.iyi \
+  'pub def elf_program?(mod : Module) : Bool
+  mod.target.architecture == "x86_64" && mod.target.linux?' 'pub def elf_program?(mod : Module) : Bool
+  mod.target.linux?' -- check_other_linux_rebuilt || fail "the mutation that takes any Linux module for an x86_64 Linux program was not caught"
 if [ "$runs_linux" -ne 1 ]; then
   while IFS= read -r mutation; do
     mut_limited=$((mut_limited + 1))

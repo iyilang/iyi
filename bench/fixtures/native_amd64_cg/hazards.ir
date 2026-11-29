@@ -1,0 +1,235 @@
+; iyi-ir 1
+module "hazards"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The x86_64 hazards of bench/native_amd64_codegen_exercise.sh, one function each: two-address destinations,
+; the fixed registers of division and of variable shifts, flags kept across the constants between a compare and
+; its reader, 32-bit against 8- and 16-bit zero extension, 64-bit immediates, and rip-relative data. The third
+; parameter of a function arrives in rdx and the fourth in rcx, so `d3` and `c4` are values that live in the
+; registers division and shifts take. hazards_twin.c is this module in C; the two must print the same lines.
+declare external i32 @printf(ptr, ...)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+@cells = internal global [4 x i64] zeroinitializer, align 8
+@pair = private constant { i32, i64 } { i32 77, i64 -5 }
+@mid = internal global ptr getelementptr (i64, ptr @cells, i64 2)
+@fptr = internal global ptr null, align 8
+
+define internal i64 @mix(i64 %acc, i64 %v) {
+entry:
+  %m = mul i64 %acc, 31
+  %r = add i64 %m, %v
+  ret i64 %r
+}
+
+; Subtraction in both orders, and shifts whose value or count already lies in rcx.
+define internal i64 @sub_shift(i64 %a, i64 %b, i64 %d3, i64 %c4) {
+entry:
+  %s1 = sub i64 %a, %b
+  %s2 = sub i64 %b, %a
+  %s3 = sub i64 %d3, %c4
+  %s4 = sub i64 %c4, %d3
+  %n1 = and i64 %a, 63
+  %sh1 = shl i64 %c4, %n1
+  %n2 = and i64 %c4, 63
+  %sh2 = lshr i64 %d3, %n2
+  %n3 = and i64 %d3, 63
+  %sh3 = ashr i64 %a, %n3
+  %n4 = and i64 %b, 7
+  %sh4 = shl i64 %b, %n4
+  %sh5 = ashr i64 %s2, %n2
+  %r1 = call i64 (i64, i64) @mix(i64 %s1, i64 %s2)
+  %r2 = call i64 (i64, i64) @mix(i64 %r1, i64 %s3)
+  %r3 = call i64 (i64, i64) @mix(i64 %r2, i64 %s4)
+  %r4 = call i64 (i64, i64) @mix(i64 %r3, i64 %sh1)
+  %r5 = call i64 (i64, i64) @mix(i64 %r4, i64 %sh2)
+  %r6 = call i64 (i64, i64) @mix(i64 %r5, i64 %sh3)
+  %r7 = call i64 (i64, i64) @mix(i64 %r6, i64 %sh4)
+  %r8 = call i64 (i64, i64) @mix(i64 %r7, i64 %sh5)
+  ret i64 %r8
+}
+
+; Division with the divisor arriving in rdx, the dividend arriving in rdx, and narrow widths.
+define internal i64 @divs(i64 %a, i64 %b, i64 %d3, i64 %c4) {
+entry:
+  %q1 = sdiv i64 %a, %d3
+  %m1 = srem i64 %a, %d3
+  %q2 = udiv i64 %b, %d3
+  %m2 = urem i64 %b, %d3
+  %q3 = sdiv i64 %d3, %c4
+  %m3 = urem i64 %c4, %b
+  %a32 = trunc i64 %a to i32
+  %c32 = trunc i64 %c4 to i32
+  %q4 = sdiv i32 %a32, %c32
+  %m4 = urem i32 %a32, %c32
+  %q4e = sext i32 %q4 to i64
+  %m4e = zext i32 %m4 to i64
+  %a8 = trunc i64 %a to i8
+  %c8 = trunc i64 %c4 to i8
+  %q5 = udiv i8 %a8, %c8
+  %m5 = srem i8 %a8, %c8
+  %q5e = zext i8 %q5 to i64
+  %m5e = sext i8 %m5 to i64
+  %r1 = call i64 (i64, i64) @mix(i64 %q1, i64 %m1)
+  %r2 = call i64 (i64, i64) @mix(i64 %r1, i64 %q2)
+  %r3 = call i64 (i64, i64) @mix(i64 %r2, i64 %m2)
+  %r4 = call i64 (i64, i64) @mix(i64 %r3, i64 %q3)
+  %r5 = call i64 (i64, i64) @mix(i64 %r4, i64 %m3)
+  %r6 = call i64 (i64, i64) @mix(i64 %r5, i64 %q4e)
+  %r7 = call i64 (i64, i64) @mix(i64 %r6, i64 %m4e)
+  %r8 = call i64 (i64, i64) @mix(i64 %r7, i64 %q5e)
+  %r9 = call i64 (i64, i64) @mix(i64 %r8, i64 %m5e)
+  ret i64 %r9
+}
+
+; Compares read by selects and by zero extensions, with zero constants among the operands.
+define internal i64 @flags(i64 %a, i64 %b) {
+entry:
+  %lt = icmp slt i64 %a, %b
+  %z1 = select i1 %lt, i64 0, i64 %a
+  %z2 = select i1 %lt, i64 %b, i64 0
+  %eq = icmp eq i64 %a, 0
+  %e1 = zext i1 %eq to i64
+  %ugt = icmp ugt i64 %a, %b
+  %u1 = zext i1 %ugt to i64
+  %ne = icmp ne i64 %b, 0
+  %both = and i1 %lt, %ne
+  %z3 = select i1 %both, i64 0, i64 1000
+  %sle = icmp sle i64 %a, 0
+  %z4 = select i1 %sle, i64 %z1, i64 %z2
+  %uge = icmp uge i64 %b, %a
+  %s1 = sext i1 %uge to i64
+  %r1 = call i64 (i64, i64) @mix(i64 %z1, i64 %z2)
+  %r2 = call i64 (i64, i64) @mix(i64 %r1, i64 %e1)
+  %r3 = call i64 (i64, i64) @mix(i64 %r2, i64 %u1)
+  %r4 = call i64 (i64, i64) @mix(i64 %r3, i64 %z3)
+  %r5 = call i64 (i64, i64) @mix(i64 %r4, i64 %z4)
+  %r6 = call i64 (i64, i64) @mix(i64 %r5, i64 %s1)
+  ret i64 %r6
+}
+
+; A 32-bit operation clears the upper half of its register; an 8- or 16-bit one leaves it.
+define internal i64 @widths(i64 %a) {
+entry:
+  %t32 = trunc i64 %a to i32
+  %x32 = add i32 %t32, 2147483647
+  %z32 = zext i32 %x32 to i64
+  %s32 = sext i32 %x32 to i64
+  %l32 = lshr i32 %x32, 3
+  %l32e = zext i32 %l32 to i64
+  %t16 = trunc i64 %a to i16
+  %x16 = mul i16 %t16, 257
+  %z16 = zext i16 %x16 to i64
+  %s16 = sext i16 %x16 to i64
+  %l16 = lshr i16 %x16, 3
+  %l16e = zext i16 %l16 to i64
+  %t8 = trunc i64 %a to i8
+  %x8 = mul i8 %t8, 3
+  %z8 = zext i8 %x8 to i64
+  %s8 = sext i8 %x8 to i64
+  %l8 = lshr i8 %x8, 3
+  %l8e = zext i8 %l8 to i64
+  %odd = trunc i64 %a to i1
+  %z1 = zext i1 %odd to i64
+  %s1 = sext i1 %odd to i64
+  %r1 = call i64 (i64, i64) @mix(i64 %z32, i64 %s32)
+  %r2 = call i64 (i64, i64) @mix(i64 %r1, i64 %l32e)
+  %r3 = call i64 (i64, i64) @mix(i64 %r2, i64 %z16)
+  %r4 = call i64 (i64, i64) @mix(i64 %r3, i64 %s16)
+  %r5 = call i64 (i64, i64) @mix(i64 %r4, i64 %l16e)
+  %r6 = call i64 (i64, i64) @mix(i64 %r5, i64 %z8)
+  %r7 = call i64 (i64, i64) @mix(i64 %r6, i64 %s8)
+  %r8 = call i64 (i64, i64) @mix(i64 %r7, i64 %l8e)
+  %r9 = call i64 (i64, i64) @mix(i64 %r8, i64 %z1)
+  %r10 = call i64 (i64, i64) @mix(i64 %r9, i64 %s1)
+  ret i64 %r10
+}
+
+; Immediates on each side of the 32-bit boundaries, each kept apart by its own multiplier.
+define internal i64 @consts(i64 %a) {
+entry:
+  %c1 = add i64 %a, 1311768467463790320
+  %c2 = xor i64 %c1, -1099511627776
+  %r1 = call i64 (i64, i64) @mix(i64 %c2, i64 4294967295)
+  %r2 = call i64 (i64, i64) @mix(i64 %r1, i64 2147483648)
+  %r3 = call i64 (i64, i64) @mix(i64 %r2, i64 -1)
+  %r4 = call i64 (i64, i64) @mix(i64 %r3, i64 -2147483648)
+  %r5 = call i64 (i64, i64) @mix(i64 %r4, i64 2147483647)
+  %r6 = call i64 (i64, i64) @mix(i64 %r5, i64 -9223372036854775808)
+  %r7 = call i64 (i64, i64) @mix(i64 %r6, i64 4294967296)
+  %r8 = call i64 (i64, i64) @mix(i64 %r7, i64 -2147483649)
+  %c3 = and i64 %r8, 72057594037927935
+  %c4 = or i64 %c3, 1152921504606846976
+  ret i64 %c4
+}
+
+define internal i64 @leaf(i64 %x) {
+entry:
+  %r = add i64 %x, 1000
+  ret i64 %r
+}
+
+; Globals reached rip-relative: stores and loads at offsets, a constant struct, an address held in data, and a
+; function reached through a pointer read from data.
+define internal i64 @ripdata(i64 %a) {
+entry:
+  %p0 = getelementptr [4 x i64], ptr @cells, i64 0, i64 0
+  store i64 %a, ptr %p0, align 8
+  %a1 = add i64 %a, 11
+  %p1 = getelementptr [4 x i64], ptr @cells, i64 0, i64 1
+  store i64 %a1, ptr %p1, align 8
+  %a2 = add i64 %a, 22
+  %p2 = getelementptr [4 x i64], ptr @cells, i64 0, i64 2
+  store i64 %a2, ptr %p2, align 8
+  %a3 = add i64 %a, 33
+  %p3 = getelementptr [4 x i64], ptr @cells, i64 0, i64 3
+  store i64 %a3, ptr %p3, align 8
+  %v0 = load i64, ptr %p0, align 8
+  %v3 = load i64, ptr %p3, align 8
+  %midp = load ptr, ptr @mid, align 8
+  %vm = load i64, ptr %midp, align 8
+  %f0 = getelementptr { i32, i64 }, ptr @pair, i64 0, i32 0
+  %w0 = load i32, ptr %f0, align 4
+  %w0e = sext i32 %w0 to i64
+  %f1 = getelementptr { i32, i64 }, ptr @pair, i64 0, i32 1
+  %w1 = load i64, ptr %f1, align 8
+  store ptr @leaf, ptr @fptr, align 8
+  %fn = load ptr, ptr @fptr, align 8
+  %called = call i64 (i64) %fn(i64 %v3)
+  %r1 = call i64 (i64, i64) @mix(i64 %v0, i64 %v3)
+  %r2 = call i64 (i64, i64) @mix(i64 %r1, i64 %vm)
+  %r3 = call i64 (i64, i64) @mix(i64 %r2, i64 %w0e)
+  %r4 = call i64 (i64, i64) @mix(i64 %r3, i64 %w1)
+  %r5 = call i64 (i64, i64) @mix(i64 %r4, i64 %called)
+  ret i64 %r5
+}
+
+define i32 @main() {
+entry:
+  %a1 = call i64 (i64, i64, i64, i64) @sub_shift(i64 1000, i64 7, i64 -123456789, i64 45)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a1)
+  %a2 = call i64 (i64, i64, i64, i64) @sub_shift(i64 -5, i64 9000000000, i64 77, i64 -3)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a2)
+  %b1 = call i64 (i64, i64, i64, i64) @divs(i64 1000003, i64 987654321987, i64 37, i64 5)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %b1)
+  %b2 = call i64 (i64, i64, i64, i64) @divs(i64 -1000003, i64 13, i64 -41, i64 7)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %b2)
+  %c1 = call i64 (i64, i64) @flags(i64 3, i64 9)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %c1)
+  %c2 = call i64 (i64, i64) @flags(i64 9, i64 3)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %c2)
+  %c3 = call i64 (i64, i64) @flags(i64 0, i64 0)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %c3)
+  %c4 = call i64 (i64, i64) @flags(i64 -4, i64 0)
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %c4)
+  %d1 = call i64 (i64) @widths(i64 81985529216486895)
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %d1)
+  %d2 = call i64 (i64) @widths(i64 -2)
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %d2)
+  %e1 = call i64 (i64) @consts(i64 5)
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %e1)
+  %f1 = call i64 (i64) @ripdata(i64 4000)
+  %p12 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %f1)
+  %f2 = call i64 (i64) @ripdata(i64 -8)
+  %p13 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %f2)
+  ret i32 0
+}

@@ -1,0 +1,53 @@
+# The native_cg fixtures on x86_64 Linux, exact: <fixture> <state> [<refusal>]. The states, low to high:
+# refused (with the refusal the driver prints), run-equal-libc (equal to the hosted twin linked by cc and
+# libc) and run-equal (equal through the ELF executable linker with the native start code too).
+# A state may only rise. Raise with NATIVE_AMD64_CODEGEN_RAISE=1 bash bench/native_amd64_codegen_exercise.sh
+arith run-equal
+asm_addone refused addone: the asm output '=r' is not lowered for x86_64 yet: an output is an integer in a named register
+asm_clobber refused clobbered: clobber 'x19' is not an x86_64 register the native backend maps
+asm_explicit refused addfive: the asm output '=r' is not lowered for x86_64 yet: an output is an integer in a named register
+asm_memclob refused main: the asm input 'r' is not lowered for x86_64 yet: only named registers and tied operands are
+asm_naked_addimm refused addimm: inline asm statement 'add x0, x0, #7' is not assembled for x86_64 yet
+asm_naked_const refused const42: inline asm statement 'mov x0, #42' is not assembled for x86_64 yet: mov takes two 64-bit registers
+asm_naked_pair refused pair: clobber 'x19' is not an x86_64 register the native backend maps
+asm_reloc refused main: 'x0' is not an x86_64 register the native backend maps
+asm_tied refused addthree: the asm output '=r' is not lowered for x86_64 yet: an output is an integer in a named register
+asm_yield refused spin: inline asm statement 'yield' is not assembled for x86_64 yet
+atomics refused main: AtomicRmw is not lowered for x86_64 yet: atomics are a later slice
+byval run-equal
+calls run-equal-libc
+constexpr run-equal
+constexpr_mul run-equal
+control run-equal
+fp run-equal
+frame64k run-equal
+globals run-equal
+iyiagg run-equal
+iyiresult run-equal
+iyiwide refused show: an i128 value is not lowered for x86_64 yet: integers over 64 bits are a later slice
+jump_dense run-equal
+jump_holes run-equal
+jump_loop run-equal
+jump_sparse run-equal
+jump_widths run-equal
+loop run-equal-libc
+mem run-equal
+narrow_argext run-equal
+narrow_asm refused main: the asm output '=r' is not lowered for x86_64 yet: an output is an integer in a named register
+narrow_call run-equal
+narrow_cmpxchg refused main: CmpXchg is not lowered for x86_64 yet: atomics are a later slice
+narrow_i1 run-equal
+narrow_param run-equal
+narrow_signext run-equal
+narrow_switch run-equal
+ovf run-equal
+rmw refused main: AtomicRmw is not lowered for x86_64 yet: atomics are a later slice
+structs run-equal
+tls_init refused main: ThreadLocalAddr is not lowered for x86_64 yet: thread-locals are a later slice
+tls_loop refused bump: ThreadLocalAddr is not lowered for x86_64 yet: thread-locals are a later slice
+tls_threads refused worker: ThreadLocalAddr is not lowered for x86_64 yet: thread-locals are a later slice
+tls_two refused main: ThreadLocalAddr is not lowered for x86_64 yet: thread-locals are a later slice
+tls_zero refused main: ThreadLocalAddr is not lowered for x86_64 yet: thread-locals are a later slice
+unsigned_conditions run-equal
+walk run-equal
+wide refused show: an i128 value is not lowered for x86_64 yet: integers over 64 bits are a later slice

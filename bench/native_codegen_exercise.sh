@@ -1263,7 +1263,7 @@ prove_mutation "sections: __text states the target's code alignment whatever its
   '    text_align = align if false # text-section-alignment' \
   check_sect_align
 prove_mutation "sections: a function that asks for an alignment starts on the target's own" src/compiler/native/driver.iyi \
-  '    text.pad_to(align) # function-alignment' \
+  '    text.pad_to(align)                       # function-alignment' \
   '    text.pad_to(desc.code_align) # function-alignment' \
   check_sect_align
 prove_mutation "objects: the ELF executable linker's symbols are declared in every target's object" src/compiler/native/driver.iyi \

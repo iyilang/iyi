@@ -65,6 +65,8 @@ bench/fixtures/formatter_tuple_type.iyi
 bench/fixtures/formatter_wrapping_operators.iyi
 bench/fixtures/fwd_generic_probe.iyi
 bench/fixtures/glob_import/unit.iyi
+bench/fixtures/import_clash/left.iyi
+bench/fixtures/import_clash/right.iyi
 bench/fixtures/inherited_unit_name/inhname/reader.iyi
 bench/fixtures/inherited_unit_name/inhname/scanner.iyi
 bench/fixtures/inherited_unit_name/main.iyi
@@ -642,6 +644,7 @@ bench/fixtures/sem_arms_numeric.iyi
 bench/fixtures/sem_arms_numeric_ambiguous.iyi
 bench/fixtures/sem_arms_numeric_parent.iyi
 bench/fixtures/sem_arms_numeric_union.iyi
+bench/fixtures/sem_arms_object_in.iyi
 bench/fixtures/sem_arms_order.iyi
 bench/fixtures/sem_arms_partial.iyi
 bench/fixtures/sem_arms_path_join.iyi
@@ -666,6 +669,7 @@ bench/fixtures/sem_bodies_block_nil_value.iyi
 bench/fixtures/sem_bodies_block_output.iyi
 bench/fixtures/sem_bodies_block_parameter_shadow.iyi
 bench/fixtures/sem_bodies_block_writer_type.iyi
+bench/fixtures/sem_bodies_call_splat.iyi
 bench/fixtures/sem_bodies_capture_free_output.iyi
 bench/fixtures/sem_bodies_capture_none.iyi
 bench/fixtures/sem_bodies_class_method_constant.iyi
@@ -764,6 +768,8 @@ bench/fixtures/sem_err_cvar_no_init.iyi
 bench/fixtures/sem_err_empty_enum.iyi
 bench/fixtures/sem_err_impl_non_trait.iyi
 bench/fixtures/sem_err_impl_trait_for_trait.iyi
+bench/fixtures/sem_err_import_ambiguous_call.iyi
+bench/fixtures/sem_err_import_ambiguous_type.iyi
 bench/fixtures/sem_err_include_trait.iyi
 bench/fixtures/sem_err_indirect_recursive_struct.iyi
 bench/fixtures/sem_err_ivar_type_mismatch.iyi
@@ -883,6 +889,7 @@ bench/fixtures/semdecl_enum_host_flags.iyi
 bench/fixtures/semdecl_enum_member_type.iyi
 bench/fixtures/semdecl_enum_primitives.iyi
 bench/fixtures/semdecl_enums_consts.iyi
+bench/fixtures/semdecl_import_clash_unused.iyi
 bench/fixtures/semdecl_import_deferred_cvar.iyi
 bench/fixtures/semdecl_import_glob.iyi
 bench/fixtures/semdecl_ivar_array_arg.iyi

@@ -193,7 +193,7 @@ src/compiler/semantic/instance_vars.iyi 80
 src/compiler/semantic/lib_call.iyi 39
 src/compiler/semantic/literal_expander.iyi 69
 src/compiler/semantic/macro_bindings.iyi 9
-src/compiler/semantic/main_visitor.iyi 429
+src/compiler/semantic/main_visitor.iyi 435
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 67
 src/compiler/semantic/method_lookup.iyi 32
@@ -203,7 +203,7 @@ src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 40
 src/compiler/semantic/share.iyi 43
 src/compiler/semantic/spawn_placement.iyi 141
-src/compiler/semantic/top_level.iyi 588
+src/compiler/semantic/top_level.iyi 592
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197

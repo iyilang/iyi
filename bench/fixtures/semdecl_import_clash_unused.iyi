@@ -1,0 +1,10 @@
+import import_clash/left::*
+import import_clash/right::*
+
+# Both units export Shape; nothing names it, so the program is fine.
+class ClashEntry < Square
+  @round : Circle
+
+  def initialize(@round : Circle)
+  end
+end

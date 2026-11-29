@@ -766,7 +766,11 @@
   change after the first main visitor, so
   `bench/selfhost_front_cache_probe.iyi` makes them through the API, and
   `bench/selfhost_semantic_new_exercise.sh` proves that dropping an
-  invalidation or the normal-name lookup is caught.
+  invalidation or the normal-name lookup is caught. The kept levels are
+  shared by every file and a file's imported defs are its own, so the probe
+  also calls one name from files that imported it from different units, and
+  from a file where two imports supply it; keeping an imported def's owner
+  in the shared levels is caught too.
 
 - **A freestanding wasm `--release` drops DWARF and keeps function names
   (#221).** The link adds `wasm-ld --strip-debug` when `--release` was given

@@ -3,7 +3,7 @@
 sem_bodies_alias_members.iyi	bare	25	25	17	10
 sem_bodies_array_literal_restriction.iyi	bare	8	8	10	10
 sem_bodies_array_new.iyi	bare	8	8	19	12
-sem_bodies_bare_splat.iyi	bare	18	18	8	5
+sem_bodies_bare_splat.iyi	bare	18	18	8	8
 sem_bodies_block_context.iyi	bare	14	14	19	13
 sem_bodies_block_free_body.iyi	prelude	30	30	38	29
 sem_bodies_block_free_output.iyi	bare	11	11	2	2
@@ -13,6 +13,7 @@ sem_bodies_block_nil_value.iyi	bare	8	8	2	2
 sem_bodies_block_output.iyi	bare	9	9	4	4
 sem_bodies_block_parameter_shadow.iyi	bare	16	16	2	2
 sem_bodies_block_writer_type.iyi	bare	12	12	7	7
+sem_bodies_call_splat.iyi	bare	17	17	10	10
 sem_bodies_capture_free_output.iyi	prelude	11	11	4	4
 sem_bodies_capture_none.iyi	prelude	24	23	5	5
 sem_bodies_class_method_constant.iyi	prelude	15	15	4	4
@@ -47,12 +48,12 @@ sem_bodies_import_scope.iyi	bare	14	14	4	4
 sem_bodies_imported_generic.iyi	bare	10	10	0	0
 sem_bodies_imported_restriction.iyi	prelude	19	19	6	6
 sem_bodies_instance_cache.iyi	bare	21	21	3	3
-sem_bodies_interpolation.iyi	bare	10	10	8	2
+sem_bodies_interpolation.iyi	bare	10	10	8	8
 sem_bodies_ivar_read.iyi	bare	11	11	10	3
 sem_bodies_jumps.iyi	bare	20	20	10	10
 sem_bodies_libcall.iyi	bare	17	15	0	0
 sem_bodies_macro_annotations.iyi	bare	12	12	2	0
-sem_bodies_macro_bindings.iyi	bare	44	44	38	2
+sem_bodies_macro_bindings.iyi	bare	44	44	38	14
 sem_bodies_macro_empty.iyi	bare	18	18	8	8
 sem_bodies_macro_enum_facts.iyi	bare	6	6	1	0
 sem_bodies_macro_ivars.iyi	bare	11	11	18	7
@@ -68,7 +69,7 @@ sem_bodies_nil_return.iyi	bare	14	14	3	3
 sem_bodies_noreturn_declared.iyi	bare	13	12	6	6
 sem_bodies_numeric_autocast.iyi	bare	9	8	1	1
 sem_bodies_owner_typeof.iyi	prelude	25	25	11	6
-sem_bodies_pack_splat.iyi	bare	4	4	11	2
+sem_bodies_pack_splat.iyi	bare	4	4	11	11
 sem_bodies_pointer_set.iyi	bare	26	26	8	6
 sem_bodies_primitive_add.iyi	prelude	4	4	3	3
 sem_bodies_proc_literal.iyi	bare	8	8	0	0
@@ -89,7 +90,7 @@ sem_bodies_restriction_scope.iyi	prelude	12	12	0	0
 sem_bodies_return_contract.iyi	prelude	38	37	33	32
 sem_bodies_self_return.iyi	bare	10	10	13	6
 sem_bodies_setter_value.iyi	bare	27	27	29	15
-sem_bodies_splat_restriction.iyi	bare	10	10	7	2
+sem_bodies_splat_restriction.iyi	bare	10	10	7	7
 sem_bodies_static_array_return.iyi	bare	32	32	48	48
 sem_bodies_trait_associated_generic.iyi	bare	16	16	15	6
 sem_bodies_trait_associated_union.iyi	prelude	17	17	26	17
@@ -124,6 +125,7 @@ sem_arms_nil_eq.iyi	prelude	9	9	4	4
 sem_arms_numeric.iyi	prelude	4	4	1	1
 sem_arms_numeric_parent.iyi	prelude	9	9	1	1
 sem_arms_numeric_union.iyi	prelude	8	8	6	6
+sem_arms_object_in.iyi	prelude	14	14	0	0
 sem_arms_order.iyi	prelude	10	9	12	12
 sem_arms_path_join.iyi	prelude	12	12	6	6
 sem_arms_proc_call.iyi	prelude	8	8	0	0

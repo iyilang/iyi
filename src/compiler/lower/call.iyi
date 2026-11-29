@@ -1477,12 +1477,48 @@ pub def codegen_responds_to(low : Lowerer, node : RespondsTo) : Nil
   low.last = int1(low, responds_to_value(low, node) ? 1_i64 : 0_i64)
 end
 
-# The value of a responds_to? node (the hosted expanded literal): the receiver's type, or a superclass, defines
-# the method. Used by the value path and by the `if` fold (lower.iyi codegen_branch), as the hosted folds a literal.
+# The value of a responds_to? node (the hosted expanded literal). Used by the value path and by the `if` fold
+# (lower.iyi codegen_branch). The hosted cleanup folds the test only when the filter keeps the whole receiver
+# type or none of it (cleanup_transformer.cr: transform_is_a_or_responds_to); otherwise its codegen matches the
+# receiver's type id at run time (codegen.cr: visit(RespondsTo), codegen_type_filter), which is not ported, so a
+# union or virtual receiver whose types answer differently is refused here rather than folded.
 pub def responds_to_value(low : Lowerer, node : RespondsTo) : Bool
   t = low.analysed.type_of?(node.obj)
   raise "BUG: the analysed program has no type for the receiver of responds_to? (hosted codegen: RespondsTo)" if t.nil?
-  responds_to_name?(t.as(Type), node.name)
+  answer = static_responds_to(TypeIndirection.remove_indirection(t.as(Type)), node.name)
+  if answer.nil?
+    pending_visit_node("responds_to?(:#{node.name}) on #{t.as(Type).full_name}, whose types answer differently (hosted codegen.cr: codegen_type_filter matches the type id at run time)")
+    return false
+  end
+  answer.as(Bool)
+end
+
+# The answer every run-time type of `t` gives to responds_to?, or nil when they differ (hosted
+# filter_by_responds_to: a union keeps its members that answer, a virtual type keeps itself when its base
+# answers and otherwise the subclasses that answer).
+def static_responds_to(t : Type, name : String) : Bool?
+  if t.is_a?(UnionType)
+    answer : Bool? = nil
+    t.as(UnionType).union_types.each do |member|
+      member_answer = static_responds_to(TypeIndirection.remove_indirection(member), name)
+      return nil if member_answer.nil?
+      return nil if !answer.nil? && answer != member_answer
+      answer = member_answer
+    end
+    return answer
+  end
+  if t.is_a?(VirtualType)
+    base = t.as(VirtualType).base_type
+    return true if responds_to_name?(base, name)
+    return subclass_responds_to?(base, name) ? nil : false
+  end
+  responds_to_name?(t, name)
+end
+
+# Whether any subclass of `t`, at any depth, defines a method of this name.
+def subclass_responds_to?(t : Type, name : String) : Bool
+  return false unless t.is_a?(ClassType)
+  t.as(ClassType).subclasses.any? { |sub| responds_to_name?(sub, name) || subclass_responds_to?(sub, name) }
 end
 
 # Whether a type, or a superclass of it, defines a method of this name (the hosted lookup for responds_to?).

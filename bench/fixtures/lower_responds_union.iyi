@@ -1,0 +1,82 @@
+# `responds_to?` of a union or virtual receiver whose run-time types all give the same answer is folded,
+# as the hosted cleanup folds it (cleanup_transformer.cr: transform_is_a_or_responds_to keeps a literal
+# when the filter keeps the whole receiver type or none of it). The status is the number of the first
+# check that read another value, 0 otherwise.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Node
+  def available : Bool
+    true
+  end
+end
+
+class Other
+  def available : Bool
+    false
+  end
+end
+
+class Base
+  def available : Bool
+    true
+  end
+end
+
+class Derived < Base
+end
+
+class Plain
+end
+
+class Leaf < Plain
+end
+
+def pick(flag : Bool) : Node | Other
+  flag ? Node.new : Other.new
+end
+
+def pick_base(flag : Bool) : Base
+  flag ? Base.new : Derived.new
+end
+
+def pick_plain(flag : Bool) : Plain
+  flag ? Plain.new : Leaf.new
+end
+
+def union_all(flag : Bool) : Int32
+  value = pick(flag)
+  value.responds_to?(:available) ? 1 : 2
+end
+
+def union_none(flag : Bool) : Int32
+  value = pick(flag)
+  value.responds_to?(:missing) ? 3 : 4
+end
+
+def virtual_base(flag : Bool) : Int32
+  value = pick_base(flag)
+  value.responds_to?(:available) ? 5 : 6
+end
+
+def virtual_none(flag : Bool) : Int32
+  value = pick_plain(flag)
+  value.responds_to?(:available) ? 7 : 8
+end
+
+def as_value(flag : Bool) : Bool
+  value = pick(flag)
+  value.responds_to?(:available)
+end
+
+LibC.exit(1) unless union_all(true) == 1
+LibC.exit(2) unless union_all(false) == 1
+LibC.exit(3) unless union_none(true) == 4
+LibC.exit(4) unless union_none(false) == 4
+LibC.exit(5) unless virtual_base(true) == 5
+LibC.exit(6) unless virtual_base(false) == 5
+LibC.exit(7) unless virtual_none(true) == 8
+LibC.exit(8) unless virtual_none(false) == 8
+LibC.exit(9) unless as_value(false)
+LibC.exit(0)

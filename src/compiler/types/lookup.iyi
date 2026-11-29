@@ -424,6 +424,16 @@ pub class TypeLookup
   # (MathInterpreter); a constant with any other value is not ported. Both forms meet here, so the hosted
   # instantiation's rule is kept here too (types.cr, StaticArrayType#new_generic_instance): N may be 0, never less.
   def static_array_size(scope : ModuleType, size_node : ASTNode) : Int64 | LookupError
+    written = static_array_written_size(scope, size_node)
+    return written if written.is_a?(LookupError)
+    size = written.as(Int64)
+    if size < 0 # static-array-negative-size
+      return LookupError.new("can't instantiate StaticArray(T, N) with N = #{size} (N must be positive)")
+    end
+    size
+  end
+
+  def static_array_written_size(scope : ModuleType, size_node : ASTNode) : Int64 | LookupError
     return size_node.as(NumberLiteral).value.to_i64 if size_node.is_a?(NumberLiteral)
     if size_node.is_a?(Path)
       found = find_path(instance_scope(scope), size_node.as(Path), true)

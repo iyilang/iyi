@@ -1066,6 +1066,304 @@ PY
 echo "== 5c. an exclusive store's status register is neither its value nor its address"
 check_exclusive_status "$DRV" || fail "an exclusive store shares its status register with a source"
 
+# Exercise literal motion, rematerialization, scratch-pool ordering, and scratch pinning.
+check_mir_constants() {
+  local exe expect out
+  exe="$WORK/mir_constants$EXE"
+  expect='hoist: hoisted=2 body_movimm=0 entry_movimm=4 entry_const=1
+remat: body_movimm=1 imm_ok=true const_slot=-1 wide_slot=true frame_slots=8 entry_movimm=3
+homes: 0 1 2 3 4 5 6 7 8 12 13 14 15 19
+asm: 9 10 11 12 13 14 15
+arg: hoisted=0 body_movimm=1
+scratch: initial=-1 pinned=7 limited=2 x86_hoisted=0'
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/mir_constants.iyi")" >"$WORK/mir_constants.build.log" 2>&1; then
+    cat "$WORK/mir_constants.build.log"
+    return 2
+  fi
+  if ! out=$("$exe" 2>&1); then
+    printf '%s\n' "$out"
+    echo "mir constants fixture exited nonzero"
+    return 1
+  fi
+  if [ "$out" != "$expect" ]; then
+    printf 'expected:\n%s\ngot:\n%s\n' "$expect" "$out"
+    return 1
+  fi
+  echo "mir constants: hoisting, rematerialization and target scratch pools match"
+}
+if check_mir_constants >"$WORK/mir_constants.pristine.log" 2>&1; then
+  cat "$WORK/mir_constants.pristine.log"
+else
+  cat "$WORK/mir_constants.pristine.log"
+  fail "MIR constants fixture"
+fi
+
+# The paired IR and hosted fixture checks runtime parity under both allocators. Here its MIR must also show the
+# loop modulus built once in the preheader and at least one spilled constant rebuilt at a use.
+check_const_pressure() {
+  local drv=$1 out="$WORK/const_pressure.mir"
+  [ -x "$drv" ] || return 2
+  if ! "$drv" mir "$FIX_RA/const_pressure.ir" churn >"$out" 2>&1; then
+    echo "could not emit the const pressure fixture"
+    return 2
+  fi
+  "$PY" - "$out" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+blocks = {}
+name = None
+for line in Path(sys.argv[1]).read_text().splitlines():
+    match = re.match(r"block \d+ (\S+)$", line)
+    if match:
+        name = match.group(1)
+        blocks[name] = []
+    elif name is not None:
+        blocks[name].append(line)
+if "entry" not in blocks or "body" not in blocks:
+    print("const pressure: invalid MIR for churn")
+    sys.exit(2)
+
+def moves(block, imm=None):
+    found = []
+    for line in blocks[block]:
+        match = re.match(r"\s+MovImm/64 (\S+) #imm=(-?\d+)$", line)
+        if match and (imm is None or int(match.group(2)) == imm):
+            found.append(match.group(1))
+    return found
+
+modulus = 1000000007
+if len(moves("entry", modulus)) != 1:
+    print("const pressure: the modulus is not built once in the preheader")
+    sys.exit(1)
+if moves("body", modulus):
+    print("const pressure: the modulus is rebuilt inside the loop")
+    sys.exit(1)
+scratch = {"x9", "x10", "x11", "x12", "x13", "x14", "x15"}
+if not any(reg in scratch for reg in moves("body")):
+    print("const pressure: no spilled constant is rebuilt at a use inside the loop")
+    sys.exit(1)
+print("const pressure: the modulus is hoisted and spilled constants are rebuilt")
+PY
+}
+if check_const_pressure "$DRV" >"$WORK/const_pressure.pristine.log" 2>&1; then
+  cat "$WORK/const_pressure.pristine.log"
+else
+  cat "$WORK/const_pressure.pristine.log"
+  fail "const pressure MIR"
+fi
+# The dead-call fixture: the trap's call sits inside each loop value's interval hull, but it never returns and no value
+# is live after it. The loop values take caller-saved registers, so the function saves no callee-saved register and
+# spills nothing. A save or a frame operation here means the hull decided the crossing, not liveness.
+check_dead_call_crossing() {
+  local drv=$1 out="$WORK/dead_call_hull.mir"
+  [ -x "$drv" ] || return 2
+  if ! "$drv" mir "$FIX_RA/dead_call_hull.ir" sum_to >"$out" 2>&1; then
+    echo "could not emit the dead-call fixture"
+    return 2
+  fi
+  "$PY" - "$out" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+text = Path(sys.argv[1]).read_text()
+if not text.startswith("function sum_to\n"):
+    print("invalid MIR for the dead-call fixture")
+    sys.exit(2)
+bad = re.findall(r"^  (?:SpStore|SpLoad|StrFrame|LdrFrame)/", text, re.M)
+if bad:
+    print(f"a value crosses a call that never returns: {len(bad)} callee-saved or frame operation(s)")
+    sys.exit(1)
+print("dead call crossing: loop values use caller-saved registers, with no save and no frame slot")
+PY
+}
+if check_dead_call_crossing "$DRV" >"$WORK/dead_call.pristine.log" 2>&1; then
+  cat "$WORK/dead_call.pristine.log"
+else
+  cat "$WORK/dead_call.pristine.log"
+  fail "dead-call crossing MIR fixture"
+fi
+
+# R10 copy renaming: a copy whose source dies where the destination is not live merges; the copy whose source is
+# redefined while the destination is still read stays. The fixture prints the merge count and the moves it leaves.
+check_copy_rename() {
+  local ignored=$1 exe="$WORK/copy-rename-$RANDOM$EXE" out="$WORK/copy-rename.out"
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/copy_rename.iyi")" >"$WORK/copy-rename.log" 2>&1; then
+    cat "$WORK/copy-rename.log"
+    return 2
+  fi
+  if ! "$exe" >"$out" 2>&1; then
+    echo "copy renaming fixture could not run"
+    return 2
+  fi
+  "$PY" - "$out" <<'PY'
+import sys
+from pathlib import Path
+
+lines = Path(sys.argv[1]).read_text().splitlines()
+if not lines or lines[0] != "merged 1":
+    print("copy renaming: expected exactly one merge, got " + (lines[0] if lines else "nothing"))
+    sys.exit(1)
+moves = [line for line in lines if line.startswith("  Mov/64")]
+if len(moves) != 1:
+    print(f"copy renaming: {len(moves)} moves remain, expected only the copy that shares a live range")
+    sys.exit(1)
+print("copy renaming: a copy whose source dies merges; the copy whose source is redefined stays")
+PY
+}
+
+# R10 spilled copies and dead spill stores: a copy between a spilled value and a fixed register is one load or store, a
+# copy into an unread spilled value is dropped, and a store to a slot that no reload reads is removed.
+check_spill_copies() {
+  local ignored=$1 exe="$WORK/spill-copies-$RANDOM$EXE" out="$WORK/spill-copies.out"
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_copies.iyi")" >"$WORK/spill-copies.log" 2>&1; then
+    cat "$WORK/spill-copies.log"
+    return 2
+  fi
+  if ! "$exe" >"$out" 2>&1; then
+    echo "spilled copy fixture could not run"
+    return 2
+  fi
+  "$PY" - "$out" <<'PY'
+import sys
+from pathlib import Path
+
+lines = Path(sys.argv[1]).read_text().splitlines()
+if not lines or lines[0] != "function spilled":
+    print("invalid MIR for the spilled-copy fixture")
+    sys.exit(2)
+if any(line.startswith("  Mov/") for line in lines):
+    print("spilled copies: a copy still goes through a scratch register")
+    sys.exit(1)
+for need in ("  LdrFrame/64 x1, slot0+0", "  StrFrame/64 x0, slot1+0", "  LdrFrame/64 x0, slot1+0"):
+    if need not in lines:
+        print("spilled copies: expected " + need.strip())
+        sys.exit(1)
+stores = [line for line in lines if line.startswith("  StrFrame/")]
+if len(stores) != 2 or any("slot3" in line or "slot4" in line for line in stores):
+    print(f"dead spill stores: {len(stores)} stores remain, expected only the two that are reloaded")
+    sys.exit(1)
+if any(" x2" in line for line in lines):
+    print("spilled copies: the dead copy into an unread value still reaches the dump")
+    sys.exit(1)
+print("spilled copies: each copy to or from a fixed register is one load or store; dead stores are gone")
+PY
+}
+
+# R10 stale copy: a spilled value redefined by a store from a fixed register is reloaded at its next read, because the
+# scratch register that held its old value no longer serves it. Without the reload nothing reads the slot, and the
+# dead-store pass then removes both stores, so a missing store is the same failure.
+check_stale_copy() {
+  local ignored=$1 exe="$WORK/stale-copy-$RANDOM$EXE" out="$WORK/stale-copy.out"
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/stale_copy.iyi")" >"$WORK/stale-copy.log" 2>&1; then
+    cat "$WORK/stale-copy.log"
+    return 2
+  fi
+  if ! "$exe" >"$out" 2>&1; then
+    echo "stale copy fixture could not run"
+    return 2
+  fi
+  "$PY" - "$out" <<'PY'
+import sys
+from pathlib import Path
+
+lines = Path(sys.argv[1]).read_text().splitlines()
+if not lines or lines[0] != "function stale" or not any(line.startswith("  AddImm/64 ") and line.endswith("#imm=2") for line in lines):
+    print("invalid MIR for the stale-copy fixture")
+    sys.exit(2)
+store = "  StrFrame/64 x0, slot0+0"
+if store not in lines:
+    print("stale copy: the store from x0 is gone, so no later read reloads the value it defined")
+    sys.exit(1)
+after = lines[lines.index(store) + 1:]
+if not any(line.startswith("  LdrFrame/64 ") and line.endswith(", slot0+0") for line in after):
+    print("stale copy: the read after the store from x0 takes the scratch register's old value")
+    sys.exit(1)
+print("stale copy: a value redefined from a fixed register is reloaded at its next read")
+PY
+}
+
+# A fixed operand in a spill scratch register (x10) stays out of scratch allocation from its staging to its use. The
+# copies around inline assembly are single loads now, so fixed_staging.ir no longer puts a scratch reload between the
+# two; this fixture does, with MIR written by hand.
+check_staged_scratch() {
+  local ignored=$1 exe="$WORK/staged-scratch-$RANDOM$EXE" out="$WORK/staged-scratch.out"
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/staged_scratch.iyi")" >"$WORK/staged-scratch.log" 2>&1; then
+    cat "$WORK/staged-scratch.log"
+    return 2
+  fi
+  if ! "$exe" >"$out" 2>&1; then
+    echo "staged scratch fixture could not run"
+    return 2
+  fi
+  "$PY" - "$out" <<'PY'
+import sys
+from pathlib import Path
+
+lines = Path(sys.argv[1]).read_text().splitlines()
+staging, use = "  LdrFrame/64 x10, slot1+0", "  StrFrame/64 x10, slot3+0"
+if not lines or lines[0] != "function staged" or staging not in lines or use not in lines:
+    print("invalid MIR for the staged-scratch fixture")
+    sys.exit(2)
+first, last = lines.index(staging), lines.index(use)
+if first >= last or not any(line.startswith("  LdrFrame/64 ") and line.endswith(", slot0+0") for line in lines[first + 1:last]):
+    print("invalid MIR for the staged-scratch fixture: no reload sits between the staging and the use")
+    sys.exit(2)
+for line in lines[first + 1:last]:
+    if line.split()[1].rstrip(",") == "x10" and not line.startswith("  StrFrame/"):
+        print("staged scratch: a reload took the fixed operand's register: " + line.strip())
+        sys.exit(1)
+print("staged scratch: a fixed operand in a scratch register survives a reload between its staging and its use")
+PY
+}
+if check_copy_rename "$DRV" >"$WORK/copy_rename.pristine.log" 2>&1; then
+  cat "$WORK/copy_rename.pristine.log"
+else
+  cat "$WORK/copy_rename.pristine.log"
+  fail "copy renaming fixture"
+fi
+if check_spill_copies "$DRV" >"$WORK/spill_copies.pristine.log" 2>&1; then
+  cat "$WORK/spill_copies.pristine.log"
+else
+  cat "$WORK/spill_copies.pristine.log"
+  fail "spilled copy and dead store fixture"
+fi
+if check_stale_copy "$DRV" >"$WORK/stale_copy.pristine.log" 2>&1; then
+  cat "$WORK/stale_copy.pristine.log"
+else
+  cat "$WORK/stale_copy.pristine.log"
+  fail "stale scratch copy fixture"
+fi
+if check_staged_scratch "$DRV" >"$WORK/staged_scratch.pristine.log" 2>&1; then
+  cat "$WORK/staged_scratch.pristine.log"
+else
+  cat "$WORK/staged_scratch.pristine.log"
+  fail "staged scratch fixture"
+fi
+check_cross_target() {
+  local ignored=$1 exe="$WORK/cross-target-$RANDOM$EXE" values expected
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/cross_target.iyi")" >"$WORK/cross-target.log" 2>&1; then
+    cat "$WORK/cross-target.log"
+    return 2
+  fi
+  values=$("$exe") || return 2
+  expected=$(printf 'constraints 0 0 0\ntied 0 0\nsysv 2 2 1 3 3 2\nwin64 2 2 1 3 3 2')
+  if [ "$values" != "$expected" ]; then
+    printf 'cross-target allocator invariants failed:\n%s\n' "$values"
+    return 1
+  fi
+  echo "cross-target: early-clobber and tied operands stay distinct; rsp and rbp use the normal spill path"
+}
+if ! check_cross_target "$DRV" >"$WORK/cross_target.pristine.log" 2>&1; then
+  cat "$WORK/cross_target.pristine.log"
+  fail "cross-target allocator invariants"
+else
+  cat "$WORK/cross_target.pristine.log"
+fi
+
+
 echo "== 6. mutation proofs"
 prove_mutation "floating ABI: flag typed parameters and call results" \
   src/compiler/native/regalloc_linear.iyi check_typed_abi_fprs \
@@ -1100,24 +1398,24 @@ prove_mutation "collector: trust an unknown fixed FPR source" \
   '                safe_roots << v # fixed-fpr-provenance-unknown'
 prove_mutation "collector: ignore inline asm as a collector boundary" \
   src/compiler/native/regalloc_linear.iyi check_asm_boundary \
-  '        @call_prefix[p + 1] = @call_prefix[p] + (inst.call || !inst.asm.nil? ? 1 : 0) # collector-boundary' \
-  '        @call_prefix[p + 1] = @call_prefix[p] + (inst.call ? 1 : 0) # collector-boundary'
-prove_mutation "spill: store values with no virtual uses" \
+  '        if inst.call || !inst.asm.nil? # collector-boundary' \
+  '        if inst.call # collector-boundary'
+prove_mutation "spill: a definition that nothing reads keeps its spill store" \
   src/compiler/native/regalloc_linear.iyi check_dead_spills \
-  '        stores << slot_access(fn.isa, false, reg, fn.vreg_slot[v], fp) if has_use[v] # skip-unused-spill-store' \
-  '        stores << slot_access(fn.isa, false, reg, fn.vreg_slot[v], fp) # skip-unused-spill-store'
+  '  drop_dead_spill_stores(fn)' \
+  '  nil'
 prove_mutation "reload reuse: retain scratch cache across blocks" \
   src/compiler/native/regalloc_linear.iyi check_reload_reuse \
   '  fn.blocks.each do |block|
-    rewrite_block(fn, block, has_use)' \
+    rewrite_block(fn, block)' \
   '  cache = int_row(64, -1)
   fn.blocks.each do |block|
-    rewrite_block(fn, block, has_use, cache)' \
-  'def rewrite_block(fn : MFunction, block : MBlock, has_use : Array(Bool)) : Nil' \
-  'def rewrite_block(fn : MFunction, block : MBlock, has_use : Array(Bool), cache : Array(Int32)) : Nil' \
+    rewrite_block(fn, block, cache)' \
+  'def rewrite_block(fn : MFunction, block : MBlock) : Nil' \
+  'def rewrite_block(fn : MFunction, block : MBlock, cache : Array(Int32)) : Nil' \
   '  cache = int_row(64, -1)
-  gprs = scratch_gprs' \
-  '  gprs = scratch_gprs'
+  gprs = first_of(scratch_gprs, fn.spill_count)' \
+  '  gprs = first_of(scratch_gprs, fn.spill_count)'
 prove_mutation "floating-point frame: remove one matched d9 save and restore" \
   src/compiler/native/frame.iyi check_fpr_frame \
   '    acc << m
@@ -1143,13 +1441,13 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     i = i + 1' \
     '    acc << m unless fn.name == "clobbered" && f.callee_saved[i] == 19
     i = i + 1'
-  prove_mutation "spill reload: overwrite a staged physical operand" \
-    src/compiler/native/regalloc_linear.iyi check_fixed_staging \
-    '    blocked = fixed[index] # protect-staged-physical' \
-    '    blocked = 0_u64 # protect-staged-physical'
 else
-  host_limited "runtime mutation: staged physical operands (macOS arm64)"
+  host_limited "runtime mutation: asm callee-saved registers (macOS arm64)"
 fi
+prove_mutation "spill reload: overwrite a staged physical operand" \
+  src/compiler/native/regalloc_linear.iyi check_staged_scratch \
+  '    blocked = fixed[index] # protect-staged-physical' \
+  '    blocked = 0_u64 # protect-staged-physical'
 prove_mutation "reload reuse: reload each use instead of reusing a scratch register" \
   src/compiler/native/regalloc_linear.iyi check_reload_reuse \
   '    return r if cache[r] == v && (blocked & mask) == 0_u64' \
@@ -1208,8 +1506,10 @@ prove_mutation "coalescing: keep uses live through every definition" \
   '        use_end = pos + 1'
 prove_mutation "coalescing: retain identity copies" \
   src/compiler/native/regalloc_linear.iyi check_coalescing \
-  '    acc << inst unless identity' \
-  '    acc << inst'
+  '    identity = true if dropped
+    acc << inst unless identity' \
+  '    identity = true if dropped
+    acc << inst'
 prove_mutation "exclusive store: the status register may be the value's or the address's register" \
   src/compiler/native/regalloc_linear.iyi check_exclusive_status \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \
@@ -1221,7 +1521,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     '      return reg unless reserved?(reg, @starts[iv], @ends[iv])'
   prove_mutation "rewrite: a spilled operand is read without its reload" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
-    '          reloads << slot_access(fn.isa, true, reg, fn.vreg_slot[v], fp)' \
+    '          reloads << reload_inst(fn, v, reg)' \
     '        # the reload is dropped'
   prove_mutation "linear: a value that crosses a call may take a caller-saved register" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
@@ -1254,11 +1554,67 @@ prove_mutation "collector: a flagged value may take a floating-point register ac
 if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_mutation "linear: a value live into a block that starts with a call is not counted as crossing it" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
-    '        cross = @call_prefix[@ends[v]] - @call_prefix[@starts[v]] > 0' \
-    '        cross = @call_prefix[@ends[v]] - @call_prefix[@starts[v] + 1] > 0'
+    '        if inst.call || !inst.asm.nil? # collector-boundary' \
+    '        if i > 0 && (inst.call || !inst.asm.nil?) # collector-boundary'
 else
   host_limited "runtime mutation: a value live into a call-headed block is not counted as crossing (macOS arm64)"
 fi
+prove_mutation "hoisting: a constant moves into the block that reads it, not into its preheader" \
+  src/compiler/native/mir_const.iyi check_mir_constants \
+  '    target[b] = pre[best] if best >= 0' \
+  '    target[b] = b if best >= 0'
+prove_mutation "rematerialization: a spilled constant is rebuilt with the wrong immediate" \
+  src/compiler/native/regalloc_linear.iyi check_mir_constants \
+  '  m = new_literal(fn.isa, fn.vreg_remat[v])' \
+  '  m = new_literal(fn.isa, fn.vreg_remat[v] + 1_i64)'
+prove_mutation "spill scratch: one register fewer than the largest instruction needs" \
+  src/compiler/native/regalloc_linear.iyi check_mir_constants \
+  '  largest # spill-scratch-count' \
+  '  largest - 1 # spill-scratch-count'
+prove_mutation "crossing: a value live into a block with a boundary counts as crossing it" \
+  src/compiler/native/regalloc_linear.iyi check_dead_call_crossing \
+  '        live << @live_out[b][w]' \
+  '        live << (@live_out[b][w] | @live_in[b][w])'
+prove_mutation "copy renaming: a source redefined while the destination is live does not block the merge" \
+  src/compiler/native/regalloc_linear.iyi check_copy_rename \
+  '          conflict[k] = true if op.reg == cand_src[k] && bit?(live, cand_dst[k])' \
+  '          conflict[k] = false if op.reg == cand_src[k] && bit?(live, cand_dst[k])'
+prove_mutation "spilled copy: a copy between a spilled value and a fixed register goes through scratch" \
+  src/compiler/native/regalloc_linear.iyi check_spill_copies \
+  '      if d.kind == OperandKind::Physical && d.reg >= 0 && d.reg < 31 && !member?(regs.reserved, d.reg) && s.kind == OperandKind::Virtual && spilled_gpr?(fn, s.reg)' \
+  '      if false && d.kind == OperandKind::Physical && d.reg >= 0 && d.reg < 31 && !member?(regs.reserved, d.reg) && s.kind == OperandKind::Virtual && spilled_gpr?(fn, s.reg)'
+prove_mutation "dead spill stores: a store to a slot that no reload reads is kept" \
+  src/compiler/native/regalloc_linear.iyi check_spill_copies \
+  '  drop_dead_spill_stores(fn)' \
+  '  nil'
+prove_mutation "stale copy: a store from a fixed register leaves the value's cached scratch copy standing" \
+  src/compiler/native/regalloc_linear.iyi check_stale_copy \
+  '        gprs.each { |r| cache[r] = -1 if cache[r] == d.reg } # fixed-store-invalidates-reload' \
+  '        nil # fixed-store-invalidates-reload'
+prove_mutation "coalescing: ignore early-clobber input and output overlap" \
+  src/compiler/native/regalloc_linear.iyi check_cross_target \
+  '      if distinct_inputs_and_defs?(fn.isa, inst) # coalesce-distinct-inputs' \
+  '      if false && distinct_inputs_and_defs?(fn.isa, inst) # coalesce-distinct-inputs'
+prove_mutation "coalescing: merge an x86 tied result with its other live input" \
+  src/compiler/native/regalloc_linear.iyi check_cross_target \
+  '    unless conflict[k] || taken[d] || taken[s]' \
+  '    unless (conflict[k] && fn.name != "tied") || taken[d] || taken[s]'
+prove_mutation "spilled copy: load directly into a reserved physical register" \
+  src/compiler/native/regalloc_linear.iyi check_cross_target \
+  'd.reg < 31 && !member?(regs.reserved, d.reg)' \
+  'd.reg < 31 && true'
+prove_mutation "spilled copy: store directly from a reserved physical register" \
+  src/compiler/native/regalloc_linear.iyi check_cross_target \
+  's.reg < 31 && !member?(regs.reserved, s.reg)' \
+  's.reg < 31 && true'
+prove_mutation "hoisting: a constant used only as an argument copy is hoisted anyway" \
+  src/compiler/native/mir_const.iyi check_mir_constants \
+  ' && other_use[inst.defs[0].reg]' \
+  ' && true'
+prove_mutation "hoisting: do not run the AArch64-only literal pass for x86-64" \
+  src/compiler/native/mir_const.iyi check_mir_constants \
+  '  return 0 unless hoists_literals?(fn.isa)' \
+  '  return 0 if false'
 echo "mutation totals: $mutation_caught/$mutation_total detected"
 echo "a mutation that changes nothing is refused by the proof helper:"
 [ ! -e "$NATIVE_SIGNATURE_FAILURE_FILE" ] || fail "a native executable failed signature verification"

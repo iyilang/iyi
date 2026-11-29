@@ -177,6 +177,16 @@ def forms : Array(Form)
   m.uses << reg(1)
   m.uses << reg(2)
   acc << Form.new("msub x0, x1, x2, x3", m)
+  m = mk(MOp::Madd)
+  m.defs << reg(0)
+  m.uses << reg(3)
+  m.uses << reg(1)
+  m.uses << reg(2)
+  acc << Form.new("madd x0, x1, x2, x3", m)
+  m = mk(MOp::Neg)
+  m.defs << reg(0)
+  m.uses << reg(1)
+  acc << Form.new("neg x0, x1", m)
   acc << Form.new("and x0, x1, x2", arith(MOp::And, 0, 1, 2))
   m = mk(MOp::AndImm)
   m.defs << reg(0)
@@ -320,6 +330,155 @@ def forms : Array(Form)
   m.uses << reg(2)
   m.uses << reg(3)
   acc << Form.new("ldr x1, [x2, x3, lsl #3]", m)
+  m = mk(MOp::LdrReg)
+  m.defs << reg(1)
+  m.uses << reg(2)
+  m.uses << reg(3)
+  acc << Form.new("ldr x1, [x2, x3, lsl #3]", m)
+  m = mk(MOp::LdrReg)
+  m.size = 32
+  m.defs << reg(1)
+  m.uses << reg(2)
+  m.uses << reg(3)
+  acc << Form.new("ldr w1, [x2, x3, lsl #2]", m)
+  m = mk(MOp::LdrReg)
+  m.size = 16
+  m.defs << reg(1)
+  m.uses << reg(2)
+  m.uses << reg(3)
+  acc << Form.new("ldrh w1, [x2, x3, lsl #1]", m)
+  m = mk(MOp::LdrReg)
+  m.size = 8
+  m.defs << reg(1)
+  m.uses << reg(2)
+  m.uses << reg(3)
+  acc << Form.new("ldrb w1, [x2, x3]", m)
+  m = mk(MOp::LdrReg)
+  m.size = 32
+  m.signed = true
+  m.defs << reg(1)
+  m.uses << reg(2)
+  m.uses << reg(3)
+  acc << Form.new("ldrsw x1, [x2, x3, lsl #2]", m)
+  m = mk(MOp::LdrReg)
+  m.size = 16
+  m.signed = true
+  m.defs << reg(1)
+  m.uses << reg(2)
+  m.uses << reg(3)
+  acc << Form.new("ldrsh x1, [x2, x3, lsl #1]", m)
+  m = mk(MOp::LdrReg)
+  m.size = 8
+  m.signed = true
+  m.defs << reg(1)
+  m.uses << reg(2)
+  m.uses << reg(3)
+  acc << Form.new("ldrsb x1, [x2, x3]", m)
+  m = mk(MOp::LdrReg)
+  m.size = 64
+  m.fp = true
+  m.defs << reg(33)
+  m.uses << reg(2)
+  m.uses << reg(3)
+  acc << Form.new("ldr d1, [x2, x3, lsl #3]", m)
+  m = mk(MOp::LdrReg)
+  m.size = 32
+  m.fp = true
+  m.defs << reg(33)
+  m.uses << reg(2)
+  m.uses << reg(3)
+  acc << Form.new("ldr s1, [x2, x3, lsl #2]", m)
+  m = mk(MOp::StrReg)
+  m.uses << reg(1)
+  m.uses << reg(2)
+  m.uses << reg(3)
+  acc << Form.new("str x1, [x2, x3, lsl #3]", m)
+  m = mk(MOp::StrReg)
+  m.size = 32
+  m.uses << reg(1)
+  m.uses << reg(2)
+  m.uses << reg(3)
+  acc << Form.new("str w1, [x2, x3, lsl #2]", m)
+  m = mk(MOp::StrReg)
+  m.size = 16
+  m.uses << reg(1)
+  m.uses << reg(2)
+  m.uses << reg(3)
+  acc << Form.new("strh w1, [x2, x3, lsl #1]", m)
+  m = mk(MOp::StrReg)
+  m.size = 8
+  m.uses << reg(1)
+  m.uses << reg(2)
+  m.uses << reg(3)
+  acc << Form.new("strb w1, [x2, x3]", m)
+  m = mk(MOp::StrReg)
+  m.size = 64
+  m.fp = true
+  m.uses << reg(33)
+  m.uses << reg(2)
+  m.uses << reg(3)
+  acc << Form.new("str d1, [x2, x3, lsl #3]", m)
+  m = mk(MOp::StrReg)
+  m.size = 32
+  m.fp = true
+  m.uses << reg(33)
+  m.uses << reg(2)
+  m.uses << reg(3)
+  acc << Form.new("str s1, [x2, x3, lsl #2]", m)
+  m = mk(MOp::Ldp)
+  m.imm = -16_i64
+  m.defs << reg(1)
+  m.defs << reg(3)
+  m.uses << reg(2)
+  acc << Form.new("ldp x1, x3, [x2, #-16]", m)
+  m = mk(MOp::Ldp)
+  m.size = 32
+  m.imm = 8_i64
+  m.defs << reg(1)
+  m.defs << reg(3)
+  m.uses << reg(2)
+  acc << Form.new("ldp w1, w3, [x2, #8]", m)
+  m = mk(MOp::Ldp)
+  m.fp = true
+  m.imm = 16_i64
+  m.defs << reg(33)
+  m.defs << reg(35)
+  m.uses << reg(2)
+  acc << Form.new("ldp d1, d3, [x2, #16]", m)
+  m = mk(MOp::Ldp)
+  m.fp = true
+  m.size = 32
+  m.defs << reg(33)
+  m.defs << reg(35)
+  m.uses << reg(2)
+  acc << Form.new("ldp s1, s3, [x2]", m)
+  m = mk(MOp::Stp)
+  m.imm = -16_i64
+  m.uses << reg(1)
+  m.uses << reg(3)
+  m.uses << reg(2)
+  acc << Form.new("stp x1, x3, [x2, #-16]", m)
+  m = mk(MOp::Stp)
+  m.size = 32
+  m.imm = 8_i64
+  m.uses << reg(1)
+  m.uses << reg(3)
+  m.uses << reg(2)
+  acc << Form.new("stp w1, w3, [x2, #8]", m)
+  m = mk(MOp::Stp)
+  m.fp = true
+  m.imm = 16_i64
+  m.uses << reg(33)
+  m.uses << reg(35)
+  m.uses << reg(2)
+  acc << Form.new("stp d1, d3, [x2, #16]", m)
+  m = mk(MOp::Stp)
+  m.fp = true
+  m.size = 32
+  m.uses << reg(33)
+  m.uses << reg(35)
+  m.uses << reg(2)
+  acc << Form.new("stp s1, s3, [x2]", m)
   acc << Form.new("ret", mk(MOp::Ret))
   m = mk(MOp::Brk)
   m.imm = 1_i64

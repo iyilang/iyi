@@ -2987,16 +2987,22 @@ jobs:
     # these comments and the documents were measured there: a three-core
     # M1 virtual machine on macOS 14.8.9, building with Xcode 15.4.
     # For this repository's own runs the project's Mac runners run the
-    # release compiler build, darwin and selfhost-darwin: three machines,
-    # named Uzumakis-MacBook-Pro, Uzumakis-MacBook-Pro-2 and Uzumakis-MacBook-Pro-3,
+    # release compiler's jobs: darwin-build, darwin and selfhost-darwin.
+    # There are three, named Uzumakis-MacBook-Pro, Uzumakis-MacBook-Pro-2
+    # and Uzumakis-MacBook-Pro-3, selected by the labels they share
     # (self-hosted, macOS, ARM64), because `runs-on` matches labels and not
     # names. They ran darwin, darwin-std and darwin-heap22 on 2026-11-17
     # and 11-18; from then until 2026-11-29 every darwin job ran on
     # Namespace's macOS 15, a fresh VM per job.
-    # The debug jobs default to GitHub's macos-15. The repository variable
+    # Each Mac takes one job at a time, and a full run had 19 darwin jobs
+    # for the three of them. The nine that build only a debug compiler
+    # (the three stale jobs, darwin-std, darwin-heap22 and the four
+    # darwin-std-siblings shards) go to GitHub's macos-15, which gives the
+    # organisation five more at a time. The repository variable
     # DARWIN_DEBUG_JOBS_ON_MACS, set to `true`, sends them to the project's
-    # runners too when darwin_runner selects the Macs. The stale producer and
-    # fresh consumer use the same choice.
+    # runners again wherever darwin_runner selects the Macs. The stale
+    # producer and the fresh runner that consumes its compiler always
+    # share one choice.
     # A pull request from a fork runs on GitHub's macos-15 instead: the
     # Macs are their owner's own machines, and a fork's code does not run
     # on them. A dispatch with darwin_github_hosted does the same, and so
@@ -5899,9 +5905,12 @@ jobs:
   # Linux job ran 17 of its 22 gates in 86 minutes and was cancelled at its
   # 90-minute limit. semantic_calls alone took 2,151.5 s of that: its mutation
   # proofs each rebuild the port driver. The shards are dealt by weight,
-  # heaviest first into the lightest shard, so semantic_calls runs alone in
-  # its shard. The weights file supplies each host's seconds where known;
-  # the driver assigns a default where they are not. #219's pipeline gates more than
+  # heaviest first into the lightest shard, and each host deals by its own
+  # measured seconds (the job's SELFHOST_HOST names the column of
+  # bench/selfhost_gates.weights), because a gate's cost differs by host by
+  # more than a constant factor. Dealt by one host's 24 measured weights,
+  # run 46292421629's Linux shards took 30 to 79 minutes and run
+  # 46213830745's Windows shards 29 to 134. #219's pipeline gates more than
   # tripled the set, and its own CI dealt them eight ways on Linux and Windows,
   # so every host takes eight: ci_plan_exercise holds each host to the
   # driver's one count. The limits stay until a run dealt this way has been

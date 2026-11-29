@@ -4,102 +4,107 @@
 # it at its default weight and marks it unweighted until a run measures it.
 # Rows for gates that do not exist are ignored.
 #
-# Each gate's seconds are its verdict timestamp minus the previous verdict
-# timestamp, or the shard announcement timestamp for the first gate, rounded up.
+# How the seconds were taken: every line of a job's log starts with its time,
+# and the driver prints a gate's verdict line when the gate ends. A gate's
+# seconds are its verdict line's time minus the previous verdict line's, the
+# first gate's from the start of the gates step, rounded up. The verdict line
+# carries `seconds=` now, so the next refresh reads them from a run's logs.
 #
-# Linux: run 46292421629, ubuntu-24.04, head 27bd60fbd8.
-# Shard jobs 1 to 8: 141440442512 141440442568 141440442571 141440442681
-#                    141440442591 141440442694 141440442699 141440442634
-# Windows: run 46213830745, windows-2025, head 58b3459cd3.
-# Shard jobs 1 to 8: 141255296088 141255296099 141255296182 141255296119
-#                    141255296091 141255296127 141255296123 141255296144
-# Windows failures listed in bench/selfhost_gates.known retain their seconds.
-# Darwin: run 46278638251, macos-15, merge head 3364c71ebc.
-# Shard jobs 1 to 8: 141395599913 141395599943 141395599888 141395599897
-#                    141395599930 141395599903 141395599917 141395599936
-# Darwin measurements that exited nonzero are omitted.
+# Linux: run 46292421629 (iyilang/iyi#291's pull request), GitHub's
+# ubuntu-24.04, head 27bd60fbd8. All 83 gates.
+# Windows: the same run, windows-2025, for the 43 gates of the five shards
+# that had finished when this was written; run 46213830745 (windows-2025,
+# head 58b3459cd3) for the other 40. A gate bench/selfhost_gates.known lists
+# for Windows keeps the seconds of its failing run.
+# Darwin: run 46278638251 (iyilang/iyi#288's pull request), GitHub's macos-15,
+# for 81 gates. lower_calls and lower_primitives ran every proof there and
+# exited 1 on the order they read their fixtures in, since fixed; they keep
+# their seconds. bodies and compile stopped at their first lines under bash
+# 3.2 there, so theirs are from run 46213830745 on Namespace's macOS 15, a
+# faster machine. No run on the project's own Macs had finished a self-host
+# shard when this was written; they deal by this column too.
 #
 # gate linux-x86_64 windows-x86_64 darwin-arm64
-native_amd64_codegen_exercise 108 - -
-native_asm_exercise 21 41 17
+native_amd64_codegen_exercise 108 23 5
+native_asm_exercise 21 50 17
 native_backend_select_exercise 35 37 10
 native_codegen_exercise 25 45 98
-native_coff_exercise 71 112 -
-native_copy_fill_exercise 4 7 -
-native_elf_exercise 107 132 56
+native_coff_exercise 71 143 41
+native_copy_fill_exercise 4 8 11
+native_elf_exercise 107 157 56
 native_encode_exercise 6 6 2
 native_first_light_exercise 55 64 51
 native_ir_exercise 59 96 39
-native_isel_fold_exercise 9 14 -
-native_link_exercise 36 61 32
+native_isel_fold_exercise 9 13 14
+native_link_exercise 36 71 32
 native_llvm_roundtrip_exercise 19 21 9
 native_macro_exercise 83 77 59
 native_mir_clean_exercise 23 50 60
-native_naked_source_exercise 34 42 -
-native_obj_exercise 39 59 46
+native_naked_source_exercise 34 47 12
+native_obj_exercise 39 70 46
 native_opt_exercise 453 549 200
-native_pe_exercise 92 168 59
+native_pe_exercise 92 164 59
 native_regalloc_exercise 175 173 132
 native_selfcompile_exercise 107 148 121
-native_source_exercise 159 303 -
-native_wasm_exercise 20 31 13
+native_source_exercise 159 296 92
+native_wasm_exercise 20 38 13
 native_whole_program_exercise 1010 2720 1073
-native_x86_64_exercise 27 26 13
+native_x86_64_exercise 27 32 13
 selfhost_arg_arms_exercise 256 420 95
-selfhost_ast_exercise 36 63 41
-selfhost_bodies_exercise 2737 3152 -
+selfhost_ast_exercise 36 82 41
+selfhost_bodies_exercise 2737 3152 933
 selfhost_call_cover_exercise 39 58 15
 selfhost_closures_exercise 230 185 99
-selfhost_codegen_exercise 408 595 -
-selfhost_command_exercise 87 101 61
-selfhost_compile_exercise 641 594 -
-selfhost_daemon_exercise 60 61 75
+selfhost_codegen_exercise 408 572 142
+selfhost_command_exercise 87 121 61
+selfhost_compile_exercise 641 594 64
+selfhost_daemon_exercise 60 62 75
 selfhost_default_values_exercise 25 38 10
 selfhost_diagnostic_total_exercise 8 13 3
 selfhost_enum_primitive_exercise 83 109 47
-selfhost_external_address_exercise 65 88 86
+selfhost_external_address_exercise 65 75 86
 selfhost_formatter_exercise 69 123 48
-selfhost_ir_valid_exercise 50 81 -
-selfhost_iyimod_exercise 137 137 89
+selfhost_ir_valid_exercise 50 80 11
+selfhost_iyimod_exercise 137 164 89
 selfhost_lexer_exercise 19 26 12
-selfhost_linea_corpus_exercise 222 418 345
+selfhost_linea_corpus_exercise 222 436 345
 selfhost_llvm_exercise 11 16 9
-selfhost_lower_asm_exercise 86 85 48
-selfhost_lower_calls_exercise 2107 3565 -
+selfhost_lower_asm_exercise 86 91 48
+selfhost_lower_calls_exercise 2107 3565 866
 selfhost_lower_cast_exercise 414 534 175
-selfhost_lower_closure_exercise 457 100 -
-selfhost_lower_core_exercise 1840 2275 648
+selfhost_lower_closure_exercise 457 99 148
+selfhost_lower_core_exercise 1840 2761 648
 selfhost_lower_ensure_exercise 276 267 69
-selfhost_lower_gc_barrier_exercise 53 50 32
+selfhost_lower_gc_barrier_exercise 53 57 32
 selfhost_lower_gc_table_exercise 76 97 69
 selfhost_lower_globals_exercise 402 589 252
-selfhost_lower_group_output_exercise 34 53 -
-selfhost_lower_primitives_exercise 986 1360 -
-selfhost_lower_types_exercise 640 884 590
+selfhost_lower_group_output_exercise 34 52 10
+selfhost_lower_primitives_exercise 986 1658 442
+selfhost_lower_types_exercise 640 877 590
 selfhost_lowering_census_exercise 21 16 7
 selfhost_macros_exercise 336 1371 435
-selfhost_native_process_exercise 74 76 79
-selfhost_normalizer_exercise 87 158 63
+selfhost_native_process_exercise 74 73 79
+selfhost_normalizer_exercise 87 145 63
 selfhost_parser_exercise 375 539 48
 selfhost_pipeline_exercise 443 792 260
 selfhost_platform_exercise 49 77 88
 selfhost_prelude_exercise 27 51 33
-selfhost_prelude_whole_exercise 23 36 -
-selfhost_proc_declaration_exercise 76 84 61
+selfhost_prelude_whole_exercise 23 36 9
+selfhost_proc_declaration_exercise 76 99 61
 selfhost_samples_exercise 14 22 78
-selfhost_semantic_calls_exercise 1929 2231 1877
-selfhost_semantic_declarations_exercise 1233 2162 1094
+selfhost_semantic_calls_exercise 1929 1735 1877
+selfhost_semantic_declarations_exercise 1233 1396 1094
 selfhost_semantic_exercise 462 593 250
 selfhost_semantic_inline_macros_exercise 1233 878 783
 selfhost_semantic_new_exercise 135 170 108
 selfhost_semantic_transform_exercise 493 608 238
-selfhost_semantic_type_nodes_exercise 280 360 159
-selfhost_semantic_types_exercise 264 368 -
-selfhost_spawn_share_exercise 69 62 30
+selfhost_semantic_type_nodes_exercise 280 427 159
+selfhost_semantic_types_exercise 264 464 103
+selfhost_spawn_share_exercise 69 61 30
 selfhost_stage_one_exercise 40 60 34
 selfhost_streaming_refusals_exercise 36 42 23
-selfhost_stub_refused_exercise 31 43 -
+selfhost_stub_refused_exercise 31 42 10
 selfhost_tuple_scalar_exercise 67 85 52
-selfhost_typed_bodies_exercise 324 444 293
-selfhost_typed_parity_exercise 1118 1271 1255
-selfhost_types_exercise 104 118 93
+selfhost_typed_bodies_exercise 324 533 293
+selfhost_typed_parity_exercise 1118 1661 1255
+selfhost_types_exercise 104 156 93

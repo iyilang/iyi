@@ -725,6 +725,12 @@ jobs:
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
+      # The job's own Python 3.14 (the darwin job's comment says why).
+      - name: Python 3.14, in the job's own virtual environment
+        run: |
+          brew list --versions python@3.14 >/dev/null || brew install python@3.14
+          "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
+          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
       - name: Restore the static LLVM (GitHub's runner)
         if: runner.environment == 'github-hosted'
         id: llvm-cache
@@ -852,6 +858,12 @@ jobs:
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
+      # The job's own Python 3.14 (the darwin job's comment says why).
+      - name: Python 3.14, in the job's own virtual environment
+        run: |
+          brew list --versions python@3.14 >/dev/null || brew install python@3.14
+          "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
+          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
       - name: Restore the static LLVM (GitHub's runner)
         if: runner.environment == 'github-hosted'
         id: llvm-cache
@@ -920,6 +932,12 @@ jobs:
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
+      # The job's own Python 3.14 (the darwin job's comment says why).
+      - name: Python 3.14, in the job's own virtual environment
+        run: |
+          brew list --versions python@3.14 >/dev/null || brew install python@3.14
+          "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
+          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
       - name: Restore the static LLVM (GitHub's runner)
         if: runner.environment == 'github-hosted'
         id: llvm-cache
@@ -3048,6 +3066,18 @@ jobs:
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
 
+      # Python 3.14 in a virtual environment of the job's own, in every
+      # darwin job, as the siblings shards have had it: a machine's `python3`
+      # is whatever its owner's PATH finds. On the project's Mac that was
+      # Xcode's 3.9.6, and the first job to run there stopped in
+      # bench/stale_evidence.py on `str | None`, which needs 3.10 (job
+      # 141399288248). The Linux jobs that run the oracles set up 3.14 too.
+      - name: Python 3.14, in the job's own virtual environment
+        run: |
+          brew list --versions python@3.14 >/dev/null || brew install python@3.14
+          "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
+          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
+
       # Run these compiler primitives on macOS itself; the other compiler
       # spec jobs run on Linux and Windows.
       - name: Sumdb vectors, on macOS
@@ -3558,6 +3588,12 @@ jobs:
           echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
+      # The job's own Python 3.14 (the darwin job's comment says why).
+      - name: Python 3.14, in the job's own virtual environment
+        run: |
+          brew list --versions python@3.14 >/dev/null || brew install python@3.14
+          "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
+          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
       - name: Restore the static LLVM (GitHub's runner)
         if: runner.environment == 'github-hosted'
         id: llvm-cache
@@ -3603,6 +3639,12 @@ jobs:
           echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
+      # The job's own Python 3.14 (the darwin job's comment says why).
+      - name: Python 3.14, in the job's own virtual environment
+        run: |
+          brew list --versions python@3.14 >/dev/null || brew install python@3.14
+          "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
+          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
       - name: Restore the static LLVM (GitHub's runner)
         if: runner.environment == 'github-hosted'
         id: llvm-cache
@@ -5930,6 +5972,13 @@ jobs:
           echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
+
+      # The job's own Python 3.14 (the darwin job's comment says why).
+      - name: Python 3.14, in the job's own virtual environment
+        run: |
+          brew list --versions python@3.14 >/dev/null || brew install python@3.14
+          "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
+          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
 
       - name: Restore the static LLVM (GitHub's runner)
         if: runner.environment == 'github-hosted'

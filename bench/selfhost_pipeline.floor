@@ -167,6 +167,10 @@ bench/fixtures/lower_expansion_temps.iyi run-equal
 bench/fixtures/lower_extend_hook.iyi parse
 bench/fixtures/lower_float.iyi run-equal
 bench/fixtures/lower_fold.iyi run-equal
+bench/fixtures/lower_folded_effects.iyi run-equal
+bench/fixtures/lower_folded_logic.iyi run-equal
+bench/fixtures/lower_folded_paths.iyi run-equal
+bench/fixtures/lower_folded_shapes.iyi run-equal
 bench/fixtures/lower_fun_body.iyi run-equal
 bench/fixtures/lower_fun_default_nil.iyi run-equal
 bench/fixtures/lower_fun_definition_metadata.iyi run-equal
@@ -229,6 +233,7 @@ bench/fixtures/lower_proc_implicit_self.iyi run-equal
 bench/fixtures/lower_proc_literal.iyi run-equal
 bench/fixtures/lower_proc_same_line.iyi run-equal
 bench/fixtures/lower_proc_yielded_blocks.iyi declarations
+bench/fixtures/lower_responds_receiver.iyi run-equal
 bench/fixtures/lower_return.iyi run-equal
 bench/fixtures/lower_return_bare.iyi run-equal
 bench/fixtures/lower_return_last.iyi run-equal

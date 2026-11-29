@@ -1345,6 +1345,41 @@ else
   echo "FAIL: struct casts do not match hosted modules"
   status=1
 fi
+# A folded branch (hosted codegen.cr: visit(If), truthy? and falsey?) lowers its condition for its effects and the
+# kept arm only, and converts the arm's value to the type of the whole expression. The fixtures hold each way a
+# condition folds and each type the arm is converted to; their modules are the hosted ones, function for function.
+folded_branch_check() {
+  "$IYI" build -o "$WORK_NATIVE/port-folded$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/folded.build.log" 2>&1 || { cat "$WORK/folded.build.log"; return 2; }
+  local name
+  for name in "$@"; do
+    "$WORK/port-folded$EXE" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/folded.out" 2> "$WORK/folded.err" || { cat "$WORK/folded.err"; return 2; }
+    awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/folded.out" || return 1
+  done
+}
+echo
+echo "== 2e. A folded branch gives its kept arm the type of the whole expression"
+if folded_branch_check lower_folded_paths lower_folded_shapes lower_folded_effects lower_folded_logic; then
+  echo "  lower_folded_paths, lower_folded_shapes, lower_folded_effects, lower_folded_logic: IR identical to hosted"
+  prove_mutation "a branch folded by a literal keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
+    $'    taken = cond_node.is_a?(BoolLiteral) && cond_node.as(BoolLiteral).value\n    codegen_folded_branch(low, node, taken ? then_node : else_node)' \
+    $'    taken = cond_node.is_a?(BoolLiteral) && cond_node.as(BoolLiteral).value\n    codegen_node(low, taken ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_folded_shapes || status=1
+  prove_mutation "a branch folded by a type test keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
+    $'      taken = negated ? !decided.as(Bool) : decided.as(Bool)\n      codegen_folded_branch(low, node, taken ? then_node : else_node)' \
+    $'      taken = negated ? !decided.as(Bool) : decided.as(Bool)\n      codegen_node(low, taken ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_folded_effects || status=1
+  prove_mutation "a branch folded by a settled condition keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
+    '    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node)' \
+    '    codegen_node(low, settled.as(Bool) ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_folded_logic || status=1
+  prove_mutation "the dropped arm of a settled condition is lowered ahead of the kept one" "$REPO/src/compiler/lower/lower.iyi" \
+    '    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node)' \
+    $'    codegen_node(low, settled.as(Bool) ? else_node : then_node)\n    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node)' -- folded_branch_check lower_folded_effects lower_folded_logic || status=1
+  prove_mutation "a folded type test runs its receiver twice" "$REPO/src/compiler/lower/lower.iyi" \
+    $'        codegen_node(low, folded_obj)\n' \
+    $'        codegen_node(low, folded_obj)\n        codegen_node(low, folded_obj)\n' -- folded_branch_check lower_folded_effects || status=1
+else
+  echo "FAIL: folded branches do not match the hosted modules"
+  awk 'NR<=12' "$WORK/folded.err" "$WORK/folded.out" "$WORK/folded.build.log"
+  status=1
+fi
 virtual_ivar_check() {
   local expected_mutant_refusal="${1:-}" expected_site="${2:-src/compiler/lower/pending.iyi}"
   "$IYI" build -o "$WORK_NATIVE/port-virtual-ivar$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/virtual-ivar.build.log" 2>&1 || { cat "$WORK/virtual-ivar.build.log"; return 2; }

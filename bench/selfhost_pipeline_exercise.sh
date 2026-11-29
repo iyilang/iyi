@@ -558,7 +558,7 @@ target_fixture_check() {
         echo "decisive: emptied-branch assertion failed"
         return 1
       fi ;;
-    folded_branch_value:*|folded_branch_store:*)
+    folded_branch_value:*|folded_branch_store:*|folded_branch_paths:*)
       if grep -Fq 'wrong folded-branch' "$WORK/$stem.run.out" "$WORK/$stem.run.err"; then
         echo "decisive: folded branch assertion failed"
         return 1
@@ -625,7 +625,7 @@ else
 fi
 
 echo "== 4f. Folded branch values keep their joined type"
-for name in folded_branch_value folded_branch_store; do
+for name in folded_branch_value folded_branch_store folded_branch_paths; do
   fixture="pipeline_$name"
   if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$name.hosted" 2> "$WORK/$name.hosted.err" &&
      target_fixture_check "$WORK/tool$EXE" "$fixture" "$name" &&

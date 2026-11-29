@@ -999,12 +999,12 @@ prove_mutation "isel: the subtraction's operands swap" \
 prove_mutation "frame: callee-saved registers are not saved in the prologue" \
   src/compiler/native/frame.iyi \
   '    m = new_inst(fn.isa, Role::SaveReg)' \
-  '    m = MInst.new(MOp::Label.value.to_i32)' \
+  '    m = MInst.new(Compiler::Native::Mir::MOp::Label.value.to_i32)' \
   check_recursion
 prove_mutation "frame: the stack probe is dropped" \
   src/compiler/native/frame.iyi \
   '    acc << new_inst(fn.isa, Role::Probe)' \
-  '    acc << MInst.new(MOp::Label.value.to_i32)' \
+  '    acc << MInst.new(Compiler::Native::Mir::MOp::Label.value.to_i32)' \
   check_probe
 prove_mutation "iyi convention: the second leaf of a split aggregate takes the wrong register" \
   src/compiler/native/lower.iyi \

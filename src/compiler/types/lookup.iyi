@@ -421,7 +421,8 @@ pub class TypeLookup
 
   # The size of `StaticArray(T, N)`: N is a number literal, or the path of a constant whose value is written as
   # one (`PIECE = 1024`, then `UInt8[PIECE]`). The hosted pass evaluates any constant expression there
-  # (MathInterpreter); a constant with any other value is not ported.
+  # (MathInterpreter); a constant with any other value is not ported. Both forms meet here, so the hosted
+  # instantiation's rule is kept here too (types.cr, StaticArrayType#new_generic_instance): N may be 0, never less.
   def static_array_size(scope : ModuleType, size_node : ASTNode) : Int64 | LookupError
     return size_node.as(NumberLiteral).value.to_i64 if size_node.is_a?(NumberLiteral)
     if size_node.is_a?(Path)

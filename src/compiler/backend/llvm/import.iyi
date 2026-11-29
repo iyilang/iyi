@@ -624,6 +624,10 @@ class ModuleImporter
       result = types.array_of(element, LibLLVM.get_array_length2(ref).to_i64)
     elsif kind == 9
       result = function_type(ref)
+    elsif kind == 16
+      # LLVMTokenTypeKind: the value of a catchswitch, catchpad or cleanuppad, which is how a handler is written for
+      # an MSVC target. The IR has no funclet, so a program that rescues or ensures is refused here by name.
+      refuse("a token, the value of an exception funclet's pad (catchswitch, catchpad, cleanuppad), is not an IR type: exception handling for an MSVC target is not imported")
     else
       refuse("an LLVM type of kind #{kind} is not an IR type")
     end
@@ -1395,8 +1399,12 @@ class ModuleImporter
   # body (`__crystal_main`, or `__iyi_main` under iyi's prelude) is a def in all but name: the hosted compiler
   # gives it the root expression's type as its result, aggregates included, and its one caller drops that
   # value (codegen.cr 303-308, 737), which a C-convention signature cannot carry unlowered. It is `Iyi`.
+  # For an MSVC target the hosted compiler writes every character of a def's name that is not a letter, a digit
+  # or `_` as `.XX.` (`Iyi.safe_mangling`, codegen.cr:3702), so the two leading characters are `.2A.` and `.7E.`
+  # there, and still nothing C can be named so.
   def convention_of(name : String) : CallConv
     return CallConv::Iyi if name.starts_with?("*") || name.starts_with?("~")
+    return CallConv::Iyi if @ir.target.msvc? && (name.starts_with?(".2A.") || name.starts_with?(".7E.")) # msvc-def-names
     return CallConv::Iyi if name == "__crystal_main" || name == "__iyi_main"
     CallConv::C
   end

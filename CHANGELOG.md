@@ -511,8 +511,11 @@
   runtime or the lowering takes the flag's address. A `memset` to zero of a
   constant or `sizeof` length up to 4,096 bytes is erased when the plain
   stores after it in its block overwrite every byte before any load, call
-  or other use of the pointer. `bench/native_opt_exercise.sh` gains 4
-  fixtures and 3 broken copies.
+  or other use of the pointer. A store's address is walked down its
+  getelementptrs once and remembered: the PR's first form walked the whole
+  chain per store (5.9 s of CPU for 16,000 chained stores after one
+  `memset`, now 0.95 s, master 0.87 s). `bench/native_opt_exercise.sh`
+  gains 4 fixtures and 3 broken copies.
 
 - **Twenty review fixtures for the three optimizer PRs above.** Each one
   fails against a broken copy that every fixture before it let through:

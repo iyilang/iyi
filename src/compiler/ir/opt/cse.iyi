@@ -227,6 +227,7 @@ class Cse
     @marking_derived = Hash(Inst, Bool).new
     @flag_reach = Hash(Inst, Bool).new
     @escaped = false
+    @addresses = Hash(Value, CseAddress).new
     @boundaries = Hash(Inst, Int32).new
     @last_boundary = [] of Int32
     @entry_version = [] of Int32
@@ -568,6 +569,45 @@ class Cse
     @changed = true
   end
 
+  # split_pointer, remembered for every bitcast and getelementptr on the way down: a chain of them is walked once,
+  # not once for each store through it. The answer is a function of those definitions, which this pass leaves alone.
+  def address_of(value : Value) : CseAddress
+    if known = @addresses[value]?
+      return known
+    end
+    nodes = [] of Value
+    deltas = [] of Int64
+    exacts = [] of Bool
+    current = value
+    below = nil.as(CseAddress?)
+    while below.nil?
+      if known = @addresses[current]?
+        below = known
+      elsif current.is_a?(Inst) && current.as(Inst).op == Op::BitCast && current.as(Inst).args.size == 1 && current.as(Inst).args[0].type.pointer?
+        nodes << current
+        deltas << 0_i64
+        exacts << true
+        current = current.as(Inst).args[0]
+      elsif current.is_a?(Inst) && gep_form?(current.as(Inst))
+        delta = gep_delta(@mod.layout, current.as(Inst))
+        nodes << current
+        deltas << (delta.nil? ? 0_i64 : delta.as(Int64))
+        exacts << !delta.nil?
+        current = current.as(Inst).args[0]
+      else
+        below = CseAddress.new(current, 0_i64, true)
+      end
+    end
+    result = below.as(CseAddress)
+    k = nodes.size - 1
+    while k >= 0
+      result = CseAddress.new(result.base, result.offset + deltas[k], result.exact && exacts[k])
+      @addresses[nodes[k]] = result
+      k = k - 1
+    end
+    result
+  end
+
   # A zeroing memset is dead when the stores after it in its block overwrite all of its bytes before anything reads
   # them. Codegen emits that shape for an atomic object, which the allocator does not clear. Removing it shows the
   # collector nothing new: the mark never opens atomic memory, and memory it does open is cleared at allocation
@@ -580,7 +620,7 @@ class Cse
       while index < insts.size
         length = zeroing_length(insts[index])
         if length
-          target = split_pointer(@mod.layout, insts[index].args[0])
+          target = address_of(insts[index].args[0])
           if target.exact && zeroed_then_overwritten?(insts, index, target, length.as(Int64))
             @editor.erase(insts[index])
             @changed = true
@@ -609,14 +649,14 @@ class Cse
   # pointer only as an address.
   def window_ok?(inst : Inst, base : Value) : Bool
     if inst.op == Op::Store
-      return !opaque?(inst) && split_pointer(@mod.layout, inst.args[0]).base != base
+      return !opaque?(inst) && address_of(inst.args[0]).base != base
     end
     return false if opaque?(inst) || writes_memory?(inst) || has_side_effects?(inst)
     return false if reads_memory?(inst) # mutation R2-read: a read of the zeroed object ends the window
     return true if inst.op == Op::BitCast || gep_form?(inst)
     index = 0
     while index < inst.args.size
-      if split_pointer(@mod.layout, inst.args[index]).base == base && flow_kind(inst, index) != 0
+      if address_of(inst.args[index]).base == base && flow_kind(inst, index) != 0
         return false
       end
       index = index + 1
@@ -640,7 +680,7 @@ class Cse
       inst = insts[index]
       if inst.op == Op::Store
         return false unless window_ok?(inst, target.base)
-        address = split_pointer(@mod.layout, inst.args[1])
+        address = address_of(inst.args[1])
         if address.exact && address.base == target.base && plain_scalar?(inst.args[0].type)
           first = address.offset - target.offset
           last = first + @mod.layout.store_size(inst.args[0].type)

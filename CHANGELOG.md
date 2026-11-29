@@ -20,8 +20,9 @@
   and report what needs a Darwin kernel as host-limited; CI deals the
   self-host gates eight ways on each host. On Windows they run too, but the
   ones `bench/selfhost_gates.known` lists do not yet agree with the hosted
-  compiler there (MSVC symbol spelling and paths, and programs linked
-  without the C runtime; `src/compiler/lower/NEEDS.md`).
+  compiler there (MSVC exception handlers, hosted fixture builds that do
+  not link, and files a Windows host measures lower;
+  `src/compiler/lower/NEEDS.md`).
 
 - **Wasm SIMD128 speeds up AES-GCM.** `UInt64x2` processes two independent
   64-bit lanes, and `--mattr +simd128` uses them for eight AES counter
@@ -325,6 +326,55 @@
   stderr; the address fixture must change its addresses between runs); and
   catches 4 broken copies. AArch64 execution reports as host-limited on the
   current runners.
+- **COFF objects, a PE linker and Windows start code in iyi:
+  `src/compiler/native/obj/coff.iyi` and
+  `src/compiler/native/link/pe_exe.iyi`.** The first reads and writes
+  x86-64 COFF objects (sections, the symbol table with its
+  section-definition, weak-external and file-name records, long names, and
+  the ADDR64, ADDR32, ADDR32NB, REL32, SECTION and SECREL relocations;
+  REL32_1 to REL32_5 are read), and the second links them into a PE32+
+  console executable with no platform linker and no import library: thunks
+  and an import directory, base relocations for a moved image, the sorted
+  function table, the TLS directory, and COMDAT sections kept, replaced or
+  refused by their selection. `compiler/native/link/link` takes COFF objects
+  to it. An import's DLL comes from
+  `src/compiler/native/link/pe_imports.iyi`, a table of 168 names under the
+  five DLLs of the dependency floor (kernel32, ucrtbase, advapi32, ws2_32,
+  crypt32); a name it does not list is refused. The image names no
+  vcruntime140.dll and no api-ms-win-crt DLL: the exception personality and
+  throw are bound to ucrtbase's own copies, which the table records as
+  measured. `src/compiler/native/rt/start_windows_x86_64.ir` is the start
+  code: with no C runtime, it aligns the stack, builds argc and argv from
+  `GetCommandLineW` as `Program.args` splits the line (the arguments by the
+  Microsoft C runtime's rules; the program's name ends at its closing
+  quote), calls `main` and exits with its result, and defines `__chkstk`,
+  `_fltused` and the `type_info` vtable. `src/compiler/tools/obj_coff.iyi`
+  and `src/compiler/tools/link_pe.iyi` are the drivers.
+  `bench/native_coff_exercise.sh` has the hosted compiler compile the 28
+  programs of `samples/iyi` and 4 fixtures for `x86_64-windows-msvc` on any
+  host and requires each object to read, write back and read equal, with an
+  equal `llvm-readobj` listing and a reader's listing equal to
+  `llvm-readobj`'s; does the same for two objects clang writes from C (weak
+  externals, COMDAT sections, a long section name); requires 22 malformed
+  files to be refused, each for its reason; and catches 10 broken copies.
+  `bench/native_pe_exercise.sh` links hand-assembled objects whose every
+  relocated field is known (calls bound to imports of two DLLs by name, two
+  objects' thread-locals in one template, a stored image base, eleven COMDAT
+  pairs), links 31 of the 32 objects with the start code (the 32nd imports
+  `environ`, which no DLL of the floor exports, and is refused by name),
+  inspects each image's headers, sections, imports, thunks, base
+  relocations, function table and TLS directory, compares that reading with
+  `llvm-readobj`'s, requires two links to give the same bytes, and catches
+  22 broken copies. On Windows it also checks the import table against the
+  system DLLs' export directories, telling a forwarder from an
+  implementation, runs each image beside a reference `lld-link` links from
+  the same object (exit status, stdout and stderr), starts two probes with
+  command lines of quotes and backslashes, and catches a 23rd broken copy,
+  of the start code. Both gates run in the `selfhost`, `selfhost-darwin`
+  and `selfhost-windows` jobs through `bench/selfhost_gates.sh`. The objects
+  still come from the hosted compiler and clang: the x86-64 instruction
+  selector does not exist yet, and nothing in the hosted compiler uses the
+  linker.
 - **A freestanding wasm32 target, `wasm32-unknown-unknown`, and its host
   loader (#199).** A program builds to a WebAssembly module with no libc and
   no WASI: `wasm-ld --no-entry` links it, and the only imports are the five
@@ -874,6 +924,32 @@
   refuses every build, and one that lowers the literal 42 as 43, so that
   `hello` builds and prints something else; the gate must measure that as
   `different` and the floor must reject it with and without a raise.
+
+- **The self-hosted compiler's lowering spells an MSVC target as the hosted
+  compiler does, and more of its gates pass on Windows.** For
+  `x86_64-pc-windows-msvc` the lowering and the stage-two codegen slice
+  escape each def's name (`.2A.Counter.23.increment`), count a repeated
+  proc literal after the escaped name's first five characters, give the
+  entry and every function with a handler the `__CxxFrameHandler3`
+  personality, and mark no function `probe-stack`; on a Windows host a
+  source file is spelled with `\` in a proc literal's name, a failed cast's
+  place and a refusal. The port's own MSVC link names the C runtime the
+  hosted empty prelude names (`msvcrt`, or `libcmt` for a static build).
+  lower_calls, lower_cast, lower_core and lower_primitives compare every
+  fixture for the MSVC target as well, on every host, so Linux and macOS
+  hold the target's rules. lower_ensure's generated prelude and the
+  `lowglob_cvar_lazy` fixtures name msvcrt for an MSVC target. native_source's
+  subtraction proof reads a Windows exit status whole (32 bits, not a byte),
+  and lower_calls' `call_expansion` provenance is host-limited on Windows as
+  on Linux, since a panic there names no stack frame.
+  Of the 14 gates that did not pass on a Windows host, 11 exit 0 there now
+  and leave `bench/selfhost_gates.known`: compile, prelude, codegen,
+  native_macro, native_source and lower_calls, lower_cast, lower_core,
+  lower_ensure, lower_globals, lower_primitives. Three stay listed:
+  lower_closure (MSVC exception handlers are not lowered), pipeline (hosted
+  empty-prelude fixtures without `getpid` or compiler-rt) and inline_macros
+  (five files measure under their plain rows there), each with its gap in
+  `src/compiler/lower/NEEDS.md`.
 
 - **The AArch64 codegen gate bounds every program it runs.**
   `bench/native_codegen_exercise.sh` ran its native fixtures, their hosted

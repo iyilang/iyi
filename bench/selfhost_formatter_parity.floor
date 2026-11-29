@@ -538,6 +538,7 @@ bench/fixtures/native_mir_clean/diamond.iyi
 bench/fixtures/native_mir_clean/fp_chain.iyi
 bench/fixtures/native_mir_clean/loop.iyi
 bench/fixtures/native_mir_clean/straight.iyi
+bench/fixtures/native_pe/args_env_probe.iyi
 bench/fixtures/native_process_run.iyi
 bench/fixtures/native_regalloc/active_order.iyi
 bench/fixtures/native_regalloc/arg_pins.iyi
@@ -1158,7 +1159,10 @@ src/compiler/native/link/codesign.iyi
 src/compiler/native/link/imports.iyi
 src/compiler/native/link/link.iyi
 src/compiler/native/link/macho_exe.iyi
+src/compiler/native/link/pe_exe.iyi
+src/compiler/native/link/pe_imports.iyi
 src/compiler/native/mir_clean.iyi
+src/compiler/native/obj/coff.iyi
 src/compiler/native/obj/elf.iyi
 src/compiler/native/obj/macho.iyi
 src/compiler/native/regalloc.iyi
@@ -1199,9 +1203,11 @@ src/compiler/tools/ir_core.iyi
 src/compiler/tools/ir_opt.iyi
 src/compiler/tools/link_elf.iyi
 src/compiler/tools/link_macho.iyi
+src/compiler/tools/link_pe.iyi
 src/compiler/tools/native_amd64.iyi
 src/compiler/tools/native_asm.iyi
 src/compiler/tools/native_cg.iyi
+src/compiler/tools/obj_coff.iyi
 src/compiler/tools/parse.iyi
 src/compiler/tools/typed_dump.iyi
 src/compiler/types.iyi

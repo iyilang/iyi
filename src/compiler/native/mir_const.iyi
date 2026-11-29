@@ -177,9 +177,9 @@ pub def hoist_constants(fn : MFunction) : Int32
   while b < n
     acc = [] of MInst
     fn.blocks[b].insts.each do |inst|
-      if target[b] >= 0 && integer_literal?(fn.isa, inst) && inst.defs.size == 1 && inst.uses.empty? && inst.asm.nil? &&
-         inst.defs[0].kind == OperandKind::Virtual && fn.vreg_classes[inst.defs[0].reg] == RegClass::Gpr &&
-         defs[inst.defs[0].reg] == 1 && other_use[inst.defs[0].reg]
+      literal = target[b] >= 0 && integer_literal?(fn.isa, inst) && inst.defs.size == 1 && inst.uses.empty? && inst.asm.nil?
+      gpr = literal && inst.defs[0].kind == OperandKind::Virtual && fn.vreg_classes[inst.defs[0].reg] == RegClass::Gpr
+      if gpr && defs[inst.defs[0].reg] == 1 && other_use[inst.defs[0].reg]
         v = inst.defs[0].reg
         key = "#{target[b]}:#{inst.imm}:#{fn.vreg_pointer[v]}"
         first = table[key]?

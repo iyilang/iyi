@@ -109,6 +109,12 @@ def exe_link_index(name : String) : Int64
   -1_i64
 end
 
+# The page an executable's segments are laid out by, and the largest alignment an address in it can have: a loader
+# places the image on a page boundary and no finer.
+pub def exe_page_size(x86 : Bool) : Int64
+  x86 ? ExeConst::PAGE_X86 : ExeConst::PAGE_ARM
+end
+
 def exe_align(value : Int64, align : Int64) : Int64
   if align <= 1_i64
     return value
@@ -286,7 +292,7 @@ class ElfExe
       return "the static-PIE writer links x86_64 and aarch64 objects, not #{arch}"
     end
     @x86 = arch == "x86_64"
-    @page = @x86 ? ExeConst::PAGE_X86 : ExeConst::PAGE_ARM
+    @page = exe_page_size(@x86)
     @objects.each do |obj|
       unless obj.format == ObjFormat::Elf
         return "the static-PIE writer links ELF objects only"

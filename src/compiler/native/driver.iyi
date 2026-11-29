@@ -23,7 +23,8 @@ import compiler/native/emit::{SectionWriter, to_bytes, write_initializer, data_s
 import compiler/native/thread_locals::{place_thread_locals}
 import std/slice::{Slice, Bytes}
 import compiler/native/link/link::{link, LinkOptions, LinkedImage, LinkError}
-import compiler/native/link/elf_exe::{exe_link_names}
+import compiler/native/link/elf_exe::{exe_link_names, exe_page_size}
+import compiler/native/link/macho_exe::{MachOExe}
 import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/verifier::{verify}
 import compiler/native/rt/builtins_text::{builtins_ir}
@@ -155,12 +156,37 @@ pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), da
   mf
 end
 
+# The reason a global or a function asks for an alignment no image of the target can give it, or nil. The largest
+# is the page the executable linkers lay segments out by (macho_exe's PAGE, elf_exe's page for the architecture):
+# a loader places an image on a page boundary and no finer, so no address in it is a multiple of anything larger,
+# and ld64 lowers a section's alignment to the segment's for the same reason. LLVM takes an alignment up to 2^32
+# and writes the padding; here a larger one is refused by name before any byte is written. A declaration's
+# alignment places nothing.
+def alignment_refusal(mod : Module, desc : TargetDesc) : String?
+  page = desc.darwin ? MachOExe::PAGE : exe_page_size(desc.isa == isa_amd64)
+  mod.globals.each do |g|
+    next if g.initializer.nil? && g.linkage == Linkage::External
+    if g.alignment.to_i64 > page # global-alignment-bound
+      return "#{g.name}: an alignment of #{g.alignment} bytes is more than a page of the target, which is #{page}: an image is loaded on a page boundary, and nothing in it is placed on a larger one"
+    end
+  end
+  mod.functions.each do |fn|
+    next if fn.declaration?
+    if fn.alignment.to_i64 > page # function-alignment-bound
+      return "#{fn.name}: an alignment of #{fn.alignment} bytes is more than a page of the target, which is #{page}: an image is loaded on a page boundary, and nothing in it is placed on a larger one"
+    end
+  end
+  nil
+end
+
 # Compiles the whole module. The object is returned, or the reason compilation stopped.
 pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   target = mod.target
   chosen = target_desc(mod, darwin)
   return chosen.as(String) if chosen.is_a?(String)
   desc = chosen.as(TargetDesc)
+  misaligned = alignment_refusal(mod, desc)
+  return misaligned if misaligned
   obj = ObjectFile.new(desc.object_format, target, "iyi-native")
   if desc.darwin
     obj.build_version = BuildVersion.new(1, 0x000E0400, 0x000E0400)

@@ -298,9 +298,13 @@ PY
   [ "$?" -eq 0 ] || fail "an inline asm expression of the tree is not assembled for x86_64 Linux"
 fi
 
-# check_named_refusals DRV: two inputs that used to end the driver in a panic are refused by name, for x86_64 Linux
-# and for aarch64 darwin alike: a hexadecimal constant of an integer type (by line and column) and an asm operand
-# reference whose index no integer holds. One line, no object, exit 1. Returns 0 when all four are so.
+# check_named_refusals DRV: inputs that used to end the driver in a panic, or in gigabytes of padding and then one,
+# are refused by name, for x86_64 Linux and for aarch64 darwin alike: a hexadecimal constant of an integer type (by
+# line and column); an asm operand reference and a tie constraint whose number no integer holds; an unnamed local
+# written in more digits than any function has values, and one that only starts with a digit; an alignment that
+# no Int32 holds (on a global and on a load), and one that is not a power of two; an extractvalue index past any
+# integer; and a global aligned to 2^30 and to 2^29 bytes, which no image places. One line, no object, exit 1.
+# Returns 0 when every one is so on both targets.
 check_named_refusals() {
   local drv=$1 source want target status bad=0
   while IFS='|' read -r source want; do
@@ -324,10 +328,19 @@ check_named_refusals() {
   done <<REFUSALS
 $REPO/bench/fixtures/ir/reject/hex_integer.ir|line 9: column 12: 0x1122 is a hexadecimal constant, which is the bits of a floating-point value, and i128 is not a floating-point type
 $XFIX/asm_huge_index.ir|operand \$1234605616436508552 has no register; there are 2 operands
+$XFIX/asm_huge_tie.ir|tied: '99999999999999999999': ties to output 99999999999999999999, and there are 1 outputs
+$REPO/bench/fixtures/ir/reject/unnamed_local_huge.ir|line 9: no unnamed value %99999999999999999999 in this function
+$REPO/bench/fixtures/ir/reject/unnamed_local_word.ir|line 9: no unnamed value %1abc in this function
+$REPO/bench/fixtures/ir/reject/align_huge.ir|line 7: the alignment 4294967296 is not a number from 0 to 2147483647
+$REPO/bench/fixtures/ir/reject/align_load_huge.ir|line 9: the alignment 99999999999999999999 is not a number from 0 to 2147483647
+$REPO/bench/fixtures/ir/reject/align_not_power.ir|line 7: the alignment 24 is not a power of two
+$REPO/bench/fixtures/ir/reject/extractvalue_index_huge.ir|line 9: the extractvalue index 99999999999 is not a number from 0 to 2147483647
+$XFIX/align_gigabyte.ir|big: an alignment of 1073741824 bytes is more than a page of the target, which is
+$XFIX/align_half_gigabyte.ir|half: an alignment of 536870912 bytes is more than a page of the target, which is
 REFUSALS
   return "$bad"
 }
-echo "== 2e. a hexadecimal integer constant and an asm operand index past any integer are refused by name on both targets"
+echo "== 2e. inputs that used to end in a panic are refused by name on both targets: numbers no integer holds, and alignments nothing places"
 if check_named_refusals "$DRV" >"$WORK/named_refusals.check.log" 2>&1; then
   sed -e 's/^/  /' "$WORK/named_refusals.check.log"
 else
@@ -377,6 +390,46 @@ if check_segment_refusals "$DRV" >"$WORK/segment_refusals.check.log" 2>&1; then
 else
   cat "$WORK/segment_refusals.check.log"
   fail "an access through a segment that is not lowered was not refused by name with no object"
+fi
+
+# check_page_bound DRV: the largest alignment a global, a thread-local or a function may ask for is a page of its
+# target, 4096 bytes on x86_64 Linux and 16384 on aarch64 darwin (src/compiler/native/AMD64.md, "Section alignment").
+# align_page.ir asks for 4096 in each place and an object is written for both targets; the three
+# align_over_page_*.ir ask for 32768, and each is refused by the name of what asks, with the target's page, in one
+# line, with no object and exit 1. Returns 0 when all eight are so and 1 otherwise.
+check_page_bound() {
+  local drv=$1 name target page status bad=0
+  for target in x86_64 aarch64; do
+    page=4096
+    [ "$target" = x86_64 ] || page=16384
+    for name in align_page align_over_page_global align_over_page_tls align_over_page_function; do
+      if [ "$target" = x86_64 ]; then
+        retarget "$XFIX/$name.ir" "$WORK/page_bound.ir"
+      else
+        sed -e 's/^target triple = .*/target triple = "aarch64-apple-darwin"/' \
+          -e 's/^target datalayout = .*/target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"/' \
+          "$XFIX/$name.ir" >"$WORK/page_bound.ir"
+      fi
+      rm -f "$WORK/page_bound.o"
+      "$drv" obj "$(native_path "$WORK/page_bound.ir")" "$(native_path "$WORK/page_bound.o")" >"$WORK/page_bound.log" 2>&1
+      status=$?
+      printf '%s for %s: exit %s: %s\n' "$name" "$target" "$status" "$(head -n 1 "$WORK/page_bound.log" | tr -d '\r' | sed -e 's/^native_cg: //')"
+      if [ "$name" = align_page ]; then
+        [ "$status" -eq 0 ] && [ -s "$WORK/page_bound.o" ] && [ ! -s "$WORK/page_bound.log" ] || bad=1
+      elif [ "$status" -ne 1 ] || [ -e "$WORK/page_bound.o" ] || [ "$(wc -l <"$WORK/page_bound.log" | tr -d ' ')" != 1 ] \
+          || [ "$(tr -d '\r' <"$WORK/page_bound.log")" != "native_cg: over: an alignment of 32768 bytes is more than a page of the target, which is $page: an image is loaded on a page boundary, and nothing in it is placed on a larger one" ]; then
+        bad=1
+      fi
+    done
+  done
+  return "$bad"
+}
+echo "== 2g. a global, a thread-local or a function aligned past a page of its target is refused by name; a page is placed"
+if check_page_bound "$DRV" >"$WORK/page_bound.check.log" 2>&1; then
+  sed -e 's/^/  /' "$WORK/page_bound.check.log"
+else
+  cat "$WORK/page_bound.check.log"
+  fail "an alignment past a page was not refused by name with no object, or a page's was not placed"
 fi
 
 # The start code and the freestanding runtime of the ELF executable link.
@@ -1425,12 +1478,32 @@ prove_mutation "segments: a byval argument is copied from the plain address" "$I
   '      return if byval[0][k] > 0_i64 && !plain_access?(actual[k], "the copy of a byval argument") # segment-guard-byval' \
   '      return if false # segment-guard-byval' \
   check_segment_refusals
+prove_mutation "alignment: a global asks for more than a page and is laid out" src/compiler/native/driver.iyi \
+  '    if g.alignment.to_i64 > page # global-alignment-bound' \
+  '    if false # global-alignment-bound' \
+  check_page_bound
+prove_mutation "alignment: a function asks for more than a page and is laid out" src/compiler/native/driver.iyi \
+  '    if fn.alignment.to_i64 > page # function-alignment-bound' \
+  '    if false # function-alignment-bound' \
+  check_page_bound
+prove_mutation "reader: an unnamed local of any number of digits is converted" src/compiler/ir/parser.iyi \
+  '  return -1 if text.bytesize > 9
+  i = 0' \
+  '  i = 0' \
+  check_named_refusals
+prove_mutation "inline asm: a tie constraint of any number of digits is converted" src/compiler/native/asm/constraints.iyi \
+  '    if body.bytesize > 9
+      return ConstraintError.new("'"'"'#{text}'"'"': ties to output #{body}, and there are #{count} outputs")
+    end
+    tied = body.to_i' \
+  '    tied = body.to_i' \
+  check_named_refusals
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 91 ] || fail "the mutation inventory is not 91"
+[ "$mutation_total" -eq 95 ] || fail "the mutation inventory is not 95"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 91 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 95 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 91 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 95 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

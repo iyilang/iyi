@@ -119,6 +119,10 @@ pub def parse_operand(item : String, output : Bool, count : Int32) : OperandCons
     if output
       return ConstraintError.new("'#{text}': an output cannot be tied to another output")
     end
+    # Nine digits fit an Int32; a longer number ties to no output, and is not converted.
+    if body.bytesize > 9
+      return ConstraintError.new("'#{text}': ties to output #{body}, and there are #{count} outputs")
+    end
     tied = body.to_i
     if tied >= count
       return ConstraintError.new("'#{text}': ties to output #{tied}, and there are #{count} outputs")

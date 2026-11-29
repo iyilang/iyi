@@ -361,6 +361,12 @@ pub class MFunction
   property isa : Int32                # the target whose opcode enum MInst#opcode holds (target.iyi)
   property regs : RegFile?            # the target's register sets, set by the selector (target.iyi: regs_of)
 
+  # Hoisted literals can be rebuilt at each use instead of occupying a spill slot.
+  property vreg_remat : Array(Int64)
+  property vreg_rematerializable : Array(Bool)
+  # A negative count retains every target scratch register until allocation chooses a count.
+  property spill_count : Int32
+
   def initialize(@name : String)
     @blocks = [] of MBlock
     @frame = FrameInfo.new
@@ -372,11 +378,16 @@ pub class MFunction
     @naked = false
     @isa = 0
     @regs = nil
+    @vreg_remat = [] of Int64
+    @vreg_rematerializable = [] of Bool
+    @spill_count = -1
   end
 
   def new_vreg(cls : RegClass) : Int32
     @vreg_classes << cls
     @vreg_pointer << false
+    @vreg_remat << 0_i64
+    @vreg_rematerializable << false
     @vreg_classes.size - 1
   end
 

@@ -1066,6 +1066,94 @@ PY
 echo "== 5c. an exclusive store's status register is neither its value nor its address"
 check_exclusive_status "$DRV" || fail "an exclusive store shares its status register with a source"
 
+# Exercise literal motion, rematerialization, scratch-pool ordering, and scratch pinning.
+check_mir_constants() {
+  local exe expect out
+  exe="$WORK/mir_constants$EXE"
+  expect='hoist: hoisted=2 body_movimm=0 entry_movimm=4 entry_const=1
+remat: body_movimm=1 imm_ok=true const_slot=-1 wide_slot=true frame_slots=8 entry_movimm=3
+homes: 0 1 2 3 4 5 6 7 8 12 13 14 15 19
+asm: 9 10 11 12 13 14 15
+arg: hoisted=0 body_movimm=1
+scratch: initial=-1 pinned=7 limited=2 x86_hoisted=0'
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/mir_constants.iyi")" >"$WORK/mir_constants.build.log" 2>&1; then
+    cat "$WORK/mir_constants.build.log"
+    return 2
+  fi
+  if ! out=$("$exe" 2>&1); then
+    printf '%s\n' "$out"
+    echo "mir constants fixture exited nonzero"
+    return 1
+  fi
+  if [ "$out" != "$expect" ]; then
+    printf 'expected:\n%s\ngot:\n%s\n' "$expect" "$out"
+    return 1
+  fi
+  echo "mir constants: hoisting, rematerialization and target scratch pools match"
+}
+if check_mir_constants >"$WORK/mir_constants.pristine.log" 2>&1; then
+  cat "$WORK/mir_constants.pristine.log"
+else
+  cat "$WORK/mir_constants.pristine.log"
+  fail "MIR constants fixture"
+fi
+
+# The paired IR and hosted fixture checks runtime parity under both allocators. Here its MIR must also show the
+# loop modulus built once in the preheader and at least one spilled constant rebuilt at a use.
+check_const_pressure() {
+  local drv=$1 out="$WORK/const_pressure.mir"
+  [ -x "$drv" ] || return 2
+  if ! "$drv" mir "$FIX_RA/const_pressure.ir" churn >"$out" 2>&1; then
+    echo "could not emit the const pressure fixture"
+    return 2
+  fi
+  "$PY" - "$out" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+blocks = {}
+name = None
+for line in Path(sys.argv[1]).read_text().splitlines():
+    match = re.match(r"block \d+ (\S+)$", line)
+    if match:
+        name = match.group(1)
+        blocks[name] = []
+    elif name is not None:
+        blocks[name].append(line)
+if "entry" not in blocks or "body" not in blocks:
+    print("const pressure: invalid MIR for churn")
+    sys.exit(2)
+
+def moves(block, imm=None):
+    found = []
+    for line in blocks[block]:
+        match = re.match(r"\s+MovImm/64 (\S+) #imm=(-?\d+)$", line)
+        if match and (imm is None or int(match.group(2)) == imm):
+            found.append(match.group(1))
+    return found
+
+modulus = 1000000007
+if len(moves("entry", modulus)) != 1:
+    print("const pressure: the modulus is not built once in the preheader")
+    sys.exit(1)
+if moves("body", modulus):
+    print("const pressure: the modulus is rebuilt inside the loop")
+    sys.exit(1)
+scratch = {"x9", "x10", "x11", "x12", "x13", "x14", "x15"}
+if not any(reg in scratch for reg in moves("body")):
+    print("const pressure: no spilled constant is rebuilt at a use inside the loop")
+    sys.exit(1)
+print("const pressure: the modulus is hoisted and spilled constants are rebuilt")
+PY
+}
+if check_const_pressure "$DRV" >"$WORK/const_pressure.pristine.log" 2>&1; then
+  cat "$WORK/const_pressure.pristine.log"
+else
+  cat "$WORK/const_pressure.pristine.log"
+  fail "const pressure MIR"
+fi
+
 echo "== 6. mutation proofs"
 prove_mutation "floating ABI: flag typed parameters and call results" \
   src/compiler/native/regalloc_linear.iyi check_typed_abi_fprs \
@@ -1116,8 +1204,8 @@ prove_mutation "reload reuse: retain scratch cache across blocks" \
   'def rewrite_block(fn : MFunction, block : MBlock, has_use : Array(Bool)) : Nil' \
   'def rewrite_block(fn : MFunction, block : MBlock, has_use : Array(Bool), cache : Array(Int32)) : Nil' \
   '  cache = int_row(64, -1)
-  gprs = scratch_gprs' \
-  '  gprs = scratch_gprs'
+  gprs = first_of(scratch_gprs, fn.spill_count)' \
+  '  gprs = first_of(scratch_gprs, fn.spill_count)'
 prove_mutation "floating-point frame: remove one matched d9 save and restore" \
   src/compiler/native/frame.iyi check_fpr_frame \
   '    acc << m
@@ -1221,7 +1309,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     '      return reg unless reserved?(reg, @starts[iv], @ends[iv])'
   prove_mutation "rewrite: a spilled operand is read without its reload" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
-    '          reloads << slot_access(fn.isa, true, reg, fn.vreg_slot[v], fp)' \
+    '          reloads << reload_inst(fn, v, reg)' \
     '        # the reload is dropped'
   prove_mutation "linear: a value that crosses a call may take a caller-saved register" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
@@ -1259,6 +1347,26 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
 else
   host_limited "runtime mutation: a value live into a call-headed block is not counted as crossing (macOS arm64)"
 fi
+prove_mutation "hoisting: a constant moves into the block that reads it, not into its preheader" \
+  src/compiler/native/mir_const.iyi check_mir_constants \
+  '    target[b] = pre[best] if best >= 0' \
+  '    target[b] = b if best >= 0'
+prove_mutation "rematerialization: a spilled constant is rebuilt with the wrong immediate" \
+  src/compiler/native/regalloc_linear.iyi check_mir_constants \
+  '  m = new_literal(fn.isa, fn.vreg_remat[v])' \
+  '  m = new_literal(fn.isa, fn.vreg_remat[v] + 1_i64)'
+prove_mutation "spill scratch: one register fewer than the largest instruction needs" \
+  src/compiler/native/regalloc_linear.iyi check_mir_constants \
+  '  largest # spill-scratch-count' \
+  '  largest - 1 # spill-scratch-count'
+prove_mutation "hoisting: a constant used only as an argument copy is hoisted anyway" \
+  src/compiler/native/mir_const.iyi check_mir_constants \
+  ' && other_use[inst.defs[0].reg]' \
+  ' && true'
+prove_mutation "hoisting: do not run the AArch64-only literal pass for x86-64" \
+  src/compiler/native/mir_const.iyi check_mir_constants \
+  '  return 0 unless hoists_literals?(fn.isa)' \
+  '  return 0 if false'
 echo "mutation totals: $mutation_caught/$mutation_total detected"
 echo "a mutation that changes nothing is refused by the proof helper:"
 [ ! -e "$NATIVE_SIGNATURE_FAILURE_FILE" ] || fail "a native executable failed signature verification"

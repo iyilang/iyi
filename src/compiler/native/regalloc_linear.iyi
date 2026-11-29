@@ -25,14 +25,13 @@ module compiler/native/regalloc_linear
 # selector's flags also cover. The constraint is asserted after assignment on every pointer-carrying vreg, and a
 # function that breaks it is refused.
 #
-# Never allocated: x18 (the darwin platform register), x9..x15 (spill reload scratch), x16 and x17 (encoder
-# and veneer scratch), x29 (frame pointer), x30 (link register), sp, and d16..d18 (spill scratch).
+# Never allocated: the target's reserved registers and the spill scratch registers chosen for the function.
 #
 # Determinism. Intervals are processed in (start, vreg id) order and candidate registers in a fixed order.
 # No hash table decides anything.
 
-import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, Role, RegFile}
-import compiler/native/target::{new_inst, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?, regs_of, register_name}
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, Role, RegFile, RegList}
+import compiler/native/target::{new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?, regs_of, register_name}
 
 # Where a register's first reservation starts: far past any position, so an unused vreg has no interval.
 def big_position : Int32
@@ -42,6 +41,15 @@ end
 def member?(list : Array(Int32), x : Int32) : Bool
   list.each do |y|
     return true if y == x
+  end
+  false
+end
+
+def member?(list : RegList, x : Int32) : Bool
+  i = 0
+  while i < list.size
+    return true if list[i] == x
+    i = i + 1
   end
   false
 end
@@ -89,7 +97,7 @@ end
 
 # The blocks a block can transfer control to: its branch targets, and the next block when control can fall
 # through its end.
-def block_successors(fn : MFunction, b : Int32) : Array(Int32)
+pub def block_successors(fn : MFunction, b : Int32) : Array(Int32)
   acc = [] of Int32
   block = fn.blocks[b]
   block.insts.each do |inst|
@@ -125,9 +133,8 @@ end
 
 # Refuses a pool that names a reserved register. The pools derive from the target's register sets, so this only
 # fires when a target hands the allocator a register its selector, encoder or frame still needs.
-def assert_pools(isa : Int32, regs : RegFile, gprs : Array(Int32), fprs : Array(Int32)) : Nil
+def assert_pools(isa : Int32, regs : RegFile, gprs : Array(Int32), fprs : Array(Int32), scratch_gprs : Array(Int32)) : Nil
   reserved = regs.reserved.to_a
-  scratch_gprs = regs.scratch_gprs.to_a
   scratch_fprs = regs.scratch_fprs.to_a
   gprs.each do |r|
     if member?(reserved, r) || member?(scratch_gprs, r)
@@ -174,6 +181,61 @@ def slot_access(isa : Int32, load : Bool, reg : Int32, slot : Int32, fp : Bool) 
   m
 end
 
+# Keep enough scratch registers for the largest instruction. A physical operand naming any target scratch register
+# keeps the whole set, since it may have been staged across instructions.
+pub def spill_scratch_count(fn : MFunction) : Int32
+  scratch = regs_of(fn).scratch_gprs
+  return scratch.size if scratch.size <= 3
+  largest = 0
+  pinned = false
+  seen = [] of Int32
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      seen.clear
+      inst.uses.each do |op|
+        if op.kind == OperandKind::Virtual && fn.vreg_classes[op.reg] == RegClass::Gpr && !member?(seen, op.reg)
+          seen << op.reg
+        elsif op.kind == OperandKind::Physical && member?(scratch, op.reg)
+          pinned = true
+        end
+      end
+      inst.defs.each do |op|
+        if op.kind == OperandKind::Virtual && fn.vreg_classes[op.reg] == RegClass::Gpr && !member?(seen, op.reg)
+          seen << op.reg
+        elsif op.kind == OperandKind::Physical && member?(scratch, op.reg)
+          pinned = true
+        end
+      end
+      largest = seen.size if seen.size > largest
+    end
+  end
+  return scratch.size if pinned
+  largest = 3 if largest < 3
+  return scratch.size if largest > scratch.size
+  largest # spill-scratch-count
+end
+
+# The first n registers, or every register when no scratch count has been selected.
+def first_of(list : Array(Int32), n : Int32) : Array(Int32)
+  acc = [] of Int32
+  list.each_with_index do |r, i|
+    acc << r if n < 0 || i < n
+  end
+  acc
+end
+
+# Rebuild a spilled rematerializable constant instead of loading a frame slot.
+def remat_inst(fn : MFunction, reg : Int32, v : Int32) : MInst
+  m = new_literal(fn.isa, fn.vreg_remat[v])
+  m.defs << Operand.new(OperandKind::Physical, reg)
+  m
+end
+
+def reload_inst(fn : MFunction, v : Int32, reg : Int32) : MInst
+  return remat_inst(fn, reg, v) if fn.vreg_rematerializable[v]
+  slot_access(fn.isa, true, reg, fn.vreg_slot[v], fn.vreg_classes[v] == RegClass::Fpr)
+end
+
 # Physical inputs may be staged several instructions before their use.
 # Keep their entire local live range unavailable to spill scratch allocation.
 def fixed_live_before(block : MBlock, regs : RegFile) : Array(UInt64)
@@ -213,6 +275,7 @@ end
 # Rewrite virtual operands, retaining spilled values in scratch registers
 # within a block. Stack slots remain current after every definition.
 pub def rewrite_spills(fn : MFunction) : Nil
+  fn.spill_count = spill_scratch_count(fn) if fn.spill_count < 0
   has_use = bool_row(fn.vreg_count)
   fn.blocks.each do |block|
     block.insts.each do |inst|
@@ -231,7 +294,7 @@ def rewrite_block(fn : MFunction, block : MBlock, has_use : Array(Bool)) : Nil
   regs = regs_of(fn)
   scratch_gprs = regs.scratch_gprs.to_a
   cache = int_row(64, -1)
-  gprs = scratch_gprs
+  gprs = first_of(scratch_gprs, fn.spill_count)
   fprs = regs.scratch_fprs.to_a
   fixed = fixed_live_before(block, regs)
   reloads = [] of MInst
@@ -241,6 +304,7 @@ def rewrite_block(fn : MFunction, block : MBlock, has_use : Array(Bool)) : Nil
     blocked = fixed[index] # protect-staged-physical
     index = index + 1
     used = 0_u64
+    dropped = false
     inst.uses.each do |op|
       if op.kind == OperandKind::Physical && op.reg >= 0 && op.reg < 64
         blocked = blocked | (1_u64 << op.reg)
@@ -262,7 +326,7 @@ def rewrite_block(fn : MFunction, block : MBlock, has_use : Array(Bool)) : Nil
         pool = fp ? fprs : gprs
         reg = cached_scratch(pool, cache, blocked, used, v)
         if cache[reg] != v
-          reloads << slot_access(fn.isa, true, reg, fn.vreg_slot[v], fp)
+          reloads << reload_inst(fn, v, reg)
           cache[reg] = v
         end
         used = used | (1_u64 << reg)
@@ -272,6 +336,10 @@ def rewrite_block(fn : MFunction, block : MBlock, has_use : Array(Bool)) : Nil
     inst.defs.each_with_index do |op, k|
       next unless op.kind == OperandKind::Virtual
       v = op.reg
+      if fn.vreg_home[v] < 0 && fn.vreg_rematerializable[v]
+        dropped = true
+        next
+      end
       if fn.vreg_home[v] >= 0
         inst.defs[k] = Operand.new(OperandKind::Physical, fn.vreg_home[v])
       else
@@ -296,6 +364,7 @@ def rewrite_block(fn : MFunction, block : MBlock, has_use : Array(Bool)) : Nil
     single_copy = is_role?(fn.isa, inst, Role::Copy) && inst.size == 64 && inst.defs.size == 1 && inst.uses.size == 1
     physical_copy = single_copy && inst.defs[0].kind == OperandKind::Physical && inst.uses[0].kind == OperandKind::Physical
     identity = physical_copy && inst.defs[0].reg == inst.uses[0].reg
+    identity = true if dropped
     acc << inst unless identity
     inst.clobbers.each do |reg|
       cache[reg] = -1 if reg >= 0 && reg < 64 # call-clobber-invalidates-reload
@@ -477,9 +546,21 @@ def dominator_intervals(succs : Array(Array(Int32)), order : Array(Int32), numbe
   {first, last}
 end
 
+# Loop nesting plus dominator intervals, shared with literal hoisting.
+pub class LoopNest
+  getter depth : Array(Int32)
+  getter owner : Array(Int32)
+  getter header : Array(Bool)
+  getter dom_first : Array(Int32)
+  getter dom_last : Array(Int32)
+
+  def initialize(@depth : Array(Int32), @owner : Array(Int32), @header : Array(Bool), @dom_first : Array(Int32), @dom_last : Array(Int32))
+  end
+end
+
 # Collapse natural loops from inner to outer. Dominator filtering excludes
 # irreducible retreating edges; union-find compresses the collapsed paths.
-def block_loop_depths(succs : Array(Array(Int32))) : Array(Int32)
+pub def block_loop_nest(succs : Array(Array(Int32))) : LoopNest
   n = succs.size
   depth = int_row(n, 0)
   number = int_row(n, -1)
@@ -521,7 +602,7 @@ def block_loop_depths(succs : Array(Array(Int32))) : Array(Int32)
     end
     start = start + 1
   end
-  return depth unless cyclic
+  return LoopNest.new(depth, int_row(n, -1), bool_row(n), [] of Int32, [] of Int32) unless cyclic
   dom = dominator_intervals(succs, order, number, tree_parent, component)
   back = [] of Array(Int32)
   forward = [] of Array(Int32)
@@ -568,7 +649,7 @@ def block_loop_depths(succs : Array(Array(Int32))) : Array(Int32)
       x = pending[j]
       forward[x].each do |p|
         r = loop_root(parent, p)
-        return int_row(n, 0) unless dfs_ancestor?(number, last, h, r)
+        return LoopNest.new(int_row(n, 0), int_row(n, -1), bool_row(n), dom[0], dom[1]) unless dfs_ancestor?(number, last, h, r)
         if r != h && seen[r] != h
           seen[r] = h
           pending << r
@@ -588,7 +669,11 @@ def block_loop_depths(succs : Array(Array(Int32))) : Array(Int32)
   order.each do |v|
     depth[v] = (owner[v] >= 0 ? depth[owner[v]] : 0) + (header[v] ? 1 : 0)
   end
-  depth
+  LoopNest.new(depth, owner, header, dom[0], dom[1])
+end
+
+pub def block_loop_depths(succs : Array(Array(Int32))) : Array(Int32)
+  block_loop_nest(succs).depth
 end
 
 def spill_weight_limit : Int64
@@ -623,6 +708,7 @@ class LinearScan
   property hint_reg : Array(Int32)
   property fpr_pool : Array(Int32)
   property callee_fpr_pool : Array(Int32)
+  property spill_gprs : Array(Int32)
 
   def initialize(@fn : MFunction)
     @vcount = fn.vreg_count
@@ -650,7 +736,13 @@ class LinearScan
     @homes = [] of Int32
     @active = [] of Int32
     regs = regs_of(fn)
+    fn.spill_count = spill_scratch_count(fn)
+    scratch = regs.scratch_gprs.to_a
+    @spill_gprs = first_of(scratch, fn.spill_count)
     @caller_pool = caller_gpr_pool(regs)
+    scratch.each_with_index do |r, i|
+      @caller_pool << r if i >= fn.spill_count
+    end
     @callee_pool = regs.callee_gprs.to_a
     @gpr_pool = @caller_pool + @callee_pool
     @occupied = 0_u64
@@ -662,7 +754,7 @@ class LinearScan
 
   # Runs every stage and leaves the homes and the frame slots on the function.
   def run : Nil
-    assert_pools(@fn.isa, regs_of(@fn), @gpr_pool, @fpr_pool)
+    assert_pools(@fn.isa, regs_of(@fn), @gpr_pool, @fpr_pool, @spill_gprs)
     number_positions
     build_successors
     measure_weights
@@ -701,6 +793,11 @@ class LinearScan
         end
       end
       b = b + 1
+    end
+    v = 0
+    while v < @vcount
+      @weights[v] = @weights[v] // 4_i64 if @fn.vreg_rematerializable[v]
+      v = v + 1
     end
   end
 
@@ -1146,6 +1243,7 @@ class LinearScan
       return @fpr_pool
     end
     if @crossing[iv]
+      return [] of Int32 if @fn.vreg_rematerializable[iv]
       return @callee_pool
     end
     @gpr_pool
@@ -1237,7 +1335,7 @@ class LinearScan
     slots = [] of Int32
     v = 0
     while v < @vcount
-      if @homes[v] == -1 && @has_interval[v]
+      if @homes[v] == -1 && @has_interval[v] && !@fn.vreg_rematerializable[v]
         slots << @fn.frame.add_slot(8_i64, 8)
       else
         slots << -1

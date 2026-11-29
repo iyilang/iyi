@@ -134,6 +134,35 @@ pub def frame_record_regs(isa : Int32) : Array(Int32)
   raise "target: no frame record registers for isa #{isa}"
 end
 
+# Literal hoisting and rematerialization are enabled only for targets that implement them.
+pub def hoists_literals?(isa : Int32) : Bool
+  isa == isa_aarch64
+end
+
+# The number of instructions required to build a literal on the target.
+pub def literal_cost(isa : Int32, value : Int64) : Int32
+  if isa == isa_aarch64
+    n = 0
+    shift = 0
+    while shift < 64
+      n = n + 1 if ((value >> shift) & 65535_i64) != 0_i64
+      shift = shift + 16
+    end
+    return n == 0 ? 1 : n
+  end
+  raise "target: no literal cost for isa #{isa}"
+end
+
+# A new target literal; the caller supplies its destination operand.
+pub def new_literal(isa : Int32, imm : Int64) : MInst
+  if isa == isa_aarch64
+    m = MInst.new(MOp::MovImm.value.to_i32)
+    m.imm = imm
+    return m
+  end
+  raise "target: no literal instruction for isa #{isa}"
+end
+
 # The role of an instruction's opcode in its target's enum. The shared passes ask for roles, never for opcodes.
 pub def role_of(isa : Int32, inst : MInst) : Role
   if isa == isa_aarch64

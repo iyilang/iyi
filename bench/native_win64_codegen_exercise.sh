@@ -690,16 +690,26 @@ check_probe() {
   [ "$runs" -eq 1 ] || return 0
   check_fixture "$1" frame64k
 }
-# check_unwind DRV: the unwind probe. Its object reads back as the frames it has; and on Windows the system's
-# unwinder walks them: in the image the PE executable linker writes, RtlCaptureStackBackTrace finds the return
-# addresses the frame-pointer chain holds, and linked with the C runtime, RtlVirtualUnwind restores every
-# callee-saved register on the way out and an exception passes through to its handler.
+# check_unwind DRV: the unwind probe. On Windows the system's unwinder walks its frames: in the image the PE
+# executable linker writes, RtlCaptureStackBackTrace finds the return addresses the frame-pointer chain holds, and
+# linked with the C runtime, RtlVirtualUnwind restores every callee-saved register on the way out and an
+# exception passes through to its handler. And on every host its object reads back as the frames it has: where
+# the program cannot run, that reading is the detector.
 check_unwind() {
   local drv=$1 tag="win64_unwind.${IYI_NATIVE_REGALLOC:-linear}"
-  check_shape "$drv" win64_unwind || return $?
-  [ "$runs" -eq 1 ] || return 0
+  if [ "$runs" -eq 1 ]; then
+    unwind_runs "$drv" "$tag" || return $?
+  fi
+  check_shape "$drv" win64_unwind
+}
+unwind_runs() {
+  local drv=$1 tag=$2
   [ -f "$WORK/t/win64_unwind_c.obj" ] || return 124
-  cp "$WORK/s.win64_unwind.obj" "$WORK/t/$tag.obj"
+  rm -f "$WORK/t/$tag.obj"
+  if ! "$drv" obj "$(native_path "$WORK/x/win64_unwind.ir")" "$(native_path "$WORK/t/$tag.obj")" >"$WORK/t/$tag.log" 2>&1 || [ ! -s "$WORK/t/$tag.obj" ]; then
+    cat "$WORK/t/$tag.log"
+    return 124
+  fi
   link_image "$LINKER" "$WORK/t/$tag.exe" "$WORK/t/$tag.obj" "$WORK/t/win64_unwind_c.obj" "$RT" || { cat "$WORK/t/$tag.exe.link.log"; return 124; }
   run_program "$WORK/t/$tag.exe" "$WORK/t/$tag"
   [ "$?" -ne 2 ] || return 124

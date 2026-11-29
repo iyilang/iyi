@@ -46,6 +46,7 @@ native_amd64_codegen_exercise 225              # local: linux 225 at 95 mutation
 native_coff_exercise 107                       # local: linux 40.2, windows 107 (a workstation, not a CI runner)
 native_pe_exercise 180                         # local: linux 59.2, windows 180 (a workstation, not a CI runner)
 native_whole_program_exercise 2804             # windows 2804 (CI); linux 972 on CI before its x86_64 Linux pass, 1038 local with it
+native_win64_codegen_exercise 379              # local: windows 379 with its 19 mutation proofs (a workstation, not a CI runner); linux 27, where 12 are host-limited
 selfhost_ast_exercise 61                       # linux 38.6, windows 60.8
 selfhost_call_cover_exercise 30                # linux 29.7, windows 29.9
 selfhost_closures_exercise 184                 # linux 183.4, windows 181.4

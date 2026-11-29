@@ -1379,8 +1379,9 @@
   hosted cleanup keeps a receiver that is not a variable ahead of the
   literal the test becomes; lowering now does the same
   (`bench/fixtures/lower_responds_receiver.iyi`). Found while reviewing
-  #281. A `responds_to?` whose receiver is a union is still folded to the
-  static answer where the hosted compiler tests the type id at run time
+  #281. A `responds_to?` whose receiver is a union or a virtual type is
+  still folded to the static answer where the hosted compiler tests the
+  type id at run time
   (`src/compiler/lower/NEEDS.md`).
 
 ## 0.22.0 — 2026-11-22

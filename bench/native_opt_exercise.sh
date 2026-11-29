@@ -492,6 +492,11 @@ done
 # R2: precise marking roots and the dead zeroing memset. Two fixtures change, two keep, pinned here by name.
 for name in string_literal_loads memset_dead; do fixture_check cse "$name" changed; done
 for name in marking_flag_kept memset_live; do fixture_check cse "$name" keep; done
+# R5: the marking-root rule holds only while the flag's address stays in the function naming it. In a module where the
+# address is stored to memory, held in a global's initializer or passed to a call, every load through a pointer that
+# may be the flag stays; in one where it stays put, they merge.
+for name in marking_address_stored_keep marking_address_initializer_keep marking_address_param_keep; do fixture_check cse "$name" keep; done
+fixture_check cse marking_contained changed
 
 echo '== 2b. range proof'
 for file in "$FIXTURES/prove/"*.ir; do
@@ -1337,6 +1342,26 @@ prove_mutation 'R2c: a read of the zeroed object ends the window' src/compiler/i
   '    return false if false # mutation R2-read: a read of the zeroed object ends the window' \
   -- mutation_check R2c cse memset_live || fail 'R2c was not caught'
 mutation_result R2c
+prove_mutation 'R5a: an address escaping another function is ignored' src/compiler/ir/opt/cse.iyi \
+  '    @escaped = !@contained # mutation R5-module: an address escaping any function opens every function' \
+  '    @escaped = false # mutation R5-module: an address escaping any function opens every function' \
+  -- mutation_check R5a cse marking_address_stored_keep || fail 'R5a was not caught'
+mutation_result R5a
+prove_mutation 'R5b: the module check misses a function whose address escapes' src/compiler/ir/opt/cse.iyi \
+  '    return false if flow.escaped' \
+  '    nil # mutation R5-scan: a function whose address escapes is not seen' \
+  -- mutation_check R5b cse marking_address_stored_keep || fail 'R5b was not caught'
+mutation_result R5b
+prove_mutation 'R5c: the module check misses an initializer holding the address' src/compiler/ir/opt/cse.iyi \
+  '      return false if roots.root?(init)' \
+  '      nil # mutation R5-init: an initializer holding the address is not seen' \
+  -- mutation_check R5c cse marking_address_initializer_keep || fail 'R5c was not caught'
+mutation_result R5c
+prove_mutation 'R5d: an escaped address never arrives as a parameter' src/compiler/ir/opt/cse.iyi \
+  '    return true if @escaped && pointer.is_a?(Param) # mutation R5-param: an escaped address may arrive as a parameter' \
+  '    return true if false # mutation R5-param: an escaped address may arrive as a parameter' \
+  -- mutation_check R5d cse marking_address_param_keep || fail 'R5d was not caught'
+mutation_result R5d
 prove_mutation 'M14: a fact belongs only to its own successor' src/compiler/ir/opt/prove.iyi \
   '        truth = @cfg.index(term.targets[0]) == block # mutation M14: opposite successor fact' \
   '        truth = @cfg.index(term.targets[0]) != block # mutation M14: opposite successor fact' \

@@ -63,6 +63,7 @@ sem_bodies_macro_value.iyi	bare	9	9	5	5
 sem_bodies_magic_constant.iyi	bare	4	4	2	2
 sem_bodies_match_atomics.iyi	prelude	81	81	86	68
 sem_bodies_match_import.iyi	bare	6	6	0	0
+sem_bodies_module_free_var.iyi	prelude	34	34	42	24
 sem_bodies_named_instance_cache.iyi	bare	32	32	19	7
 sem_bodies_named_recursion_fanout.iyi	bare	4	4	85	85
 sem_bodies_narrowed_block_capture.iyi	bare	15	15	80	78
@@ -93,11 +94,13 @@ sem_bodies_self_return.iyi	bare	10	10	13	6
 sem_bodies_setter_value.iyi	bare	27	27	29	15
 sem_bodies_splat_restriction.iyi	bare	10	10	7	7
 sem_bodies_static_array_return.iyi	bare	32	32	48	48
+sem_bodies_trait_associated_free.iyi	prelude	58	58	54	36
 sem_bodies_trait_associated_generic.iyi	bare	16	16	15	6
 sem_bodies_trait_associated_union.iyi	prelude	17	17	26	17
 sem_bodies_trait_def.iyi	bare	8	8	0	0
 sem_bodies_trait_dispatch.iyi	bare	22	22	28	10
 sem_bodies_trait_requirement.iyi	bare	8	8	12	3
+sem_bodies_trait_supertrait_associated.iyi	prelude	53	53	52	34
 sem_bodies_trait_unit_name.iyi	bare	9	9	0	0
 sem_bodies_tuple_scalar.iyi	prelude	31	31	54	54
 sem_bodies_union.iyi	bare	15	15	0	0

@@ -781,6 +781,49 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Hosted type_lookup.cr:176-208 (iyi_supertrait_assoc_type): `trait Sorted : Bag` with a
+  # default `def smallest : Elem`. A supertrait is a requirement and not an inclusion, so
+  # Bag's associated type is not among Sorted's names; a name the ordinary lookup misses
+  # is read through the implementing type, as the answer its impl of the supertrait gave.
+  # Asked only for a method a trait without parameters of its own defines, as the hosted
+  # root is a TraitSupertraits only then. Nil when there is no such answer.
+  def supertrait_answers(owner : Type?) : Hash(String, Type)?
+    return nil if owner.nil?
+    cd = @current_def
+    return nil if cd.nil?
+    defining = @program.def_owner(cd.as(Def))
+    return nil unless defining.is_a?(TraitType)
+    return nil if defining.is_a?(GenericTraitType)
+    answers = Hash(String, Type).new
+    collect_supertrait_answers(defining.as(TraitType), owner.as(Type), answers, Set(UInt64).new)
+    return nil if answers.empty?
+    answers
+  end
+
+  def collect_supertrait_answers(subtrait : TraitType, self_type : Type, answers : Hash(String, Type), seen : Set(UInt64)) : Nil
+    return nil if seen.includes?(subtrait.object_id)
+    seen.add(subtrait.object_id)
+    subtrait.supertraits.each do |supertrait|
+      generic = supertrait
+      generic = supertrait.as(GenericInstanceType).generic_type if supertrait.is_a?(GenericInstanceType)
+      if generic.is_a?(GenericTraitType)
+        declared = generic.as(GenericTraitType)
+        if instance = trait_instance(self_type, declared, Set(String).new)
+          declared.assoc_types.each do |name|
+            next if answers.has_key?(name)
+            if bound = instance.type_vars[name]?
+              answers[name] = bound
+            end
+          end
+        end
+      end
+      if generic.is_a?(TraitType)
+        collect_supertrait_answers(generic.as(TraitType), self_type, answers, seen)
+      end
+    end
+    nil
+  end
+
   # A method written in an included generic module binds that module's
   # parameters, even when the receiver is a different generic class.
   def included_module_instance(owner : Type, wanted : Type, seen : Set(UInt64)) : GenericModuleInstanceType?
@@ -820,6 +863,13 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  def lookup_in_defining_instance(node : ASTNode, instance : GenericInstanceType, free : Hash(String, Type)?) : Type | LookupError
+    if bound = free
+      return ArgRestriction.lookup_free(type_node_system(@program), @current_type, node, instance, bound)
+    end
+    ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance)
+  end
+
   # The type a type node names under `owner`. A generic instance binds its type
   # parameter names to its type arguments (`T` is UInt64 in Pointer(UInt64)), and a
   # generic written with those names (`Pointer(T)`) is instantiated, as the hosted
@@ -839,15 +889,25 @@ pub class MainVisitor < TypeNodeHost
         return found.as(Type) unless found.is_a?(LookupError)
       end
     end
+    # Hosted type_lookup.cr:158-166: a name is a free variable of the match first, and
+    # otherwise looked up from the root, which is the instance of the trait or module
+    # that defines the method. One signature can need both: `(& : Elem -> U) : Tuple(Elem, U)
+    # forall U` in a trait reads Elem from the impl's answer and U from the call.
+    free : Hash(String, Type)? = nil
+    if cd = @current_def
+      free = @def_free_types[cd]?
+    end
     if instance = current_trait_instance(owner)
-      found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance)
+      found = lookup_in_defining_instance(node, instance, free)
       return found.as(Type) unless found.is_a?(LookupError)
     end
-    if cd = @current_def
-      if bound = @def_free_types[cd]?
-        found = ArgRestriction.lookup_free(type_node_system(@program), @current_type, node, owner, bound)
+    if bound = free
+      if instance = current_module_instance(owner)
+        found = ArgRestriction.lookup_free(type_node_system(@program), @current_type, node, instance, bound)
         return found.as(Type) unless found.is_a?(LookupError)
       end
+      found = ArgRestriction.lookup_free(type_node_system(@program), @current_type, node, owner, bound)
+      return found.as(Type) unless found.is_a?(LookupError)
     end
     if instance = current_module_instance(owner)
       found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance)
@@ -859,6 +919,13 @@ pub class MainVisitor < TypeNodeHost
     end
     if quiet = @program.lookup_type_node?(node, @current_type)
       return TypeQueries.virtual_type(quiet)
+    end
+    if answers = supertrait_answers(owner)
+      if bound = free
+        bound.each { |name, type| answers[name] = type }
+      end
+      found = ArgRestriction.lookup_free(type_node_system(@program), @current_type, node, owner, answers)
+      return found.as(Type) unless found.is_a?(LookupError)
     end
     TypeQueries.virtual_type(@program.lookup_type_node(node, @current_type))
   end
@@ -2064,10 +2131,17 @@ pub class MainVisitor < TypeNodeHost
         end
       end
     end
-    if !node.global && node.names.size == 1
+    if !node.global
       if cd = @current_def
         if free = @def_free_types[cd]?
           if bound = free[node.names.first]?
+            # Hosted type_lookup.cr:158-164: the rest of a path that begins with a free
+            # variable (`O::Elem`) is looked up in the type the variable is bound to.
+            if node.names.size > 1
+              member = ArgRestriction.lookup_under_free(bound, node)
+              return refuse(node, member.as(LookupError).message) if member.is_a?(LookupError)
+              bound = member.as(Type)
+            end
             if @in_type_args == 0 && bound.is_a?(ModuleType)
               set_type(node, bound.as(ModuleType).metaclass)
             else
@@ -2097,6 +2171,22 @@ pub class MainVisitor < TypeNodeHost
     if !node.global && node.names.size == 1
       if trait_parent = current_trait_instance(@scope)
         if bound = trait_parent.type_vars[node.names.first]?
+          if @in_type_args == 0
+            if meta = type_node_metaclass(bound)
+              set_type(node, meta)
+            else
+              return refuse(node, "expected a type with a metaclass, not #{bound.full_name}")
+            end
+          else
+            set_type(node, bound)
+          end
+          return false
+        end
+      end
+    end
+    if !node.global && node.names.size == 1 && @program.lookup_type_path?(node, @current_type).nil?
+      if answers = supertrait_answers(@scope)
+        if bound = answers[node.names.first]?
           if @in_type_args == 0
             if meta = type_node_metaclass(bound)
               set_type(node, meta)

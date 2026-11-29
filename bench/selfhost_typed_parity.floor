@@ -131,7 +131,7 @@ src/compiler/native/aarch64/asm.iyi 73
 # file shrank: the file holds 56 nodes and every one matches; this row was 65 while the file held more
 src/compiler/native/aarch64/encode.iyi 58
 src/compiler/native/aarch64/fold.iyi 18
-src/compiler/native/aarch64/isel.iyi 208
+src/compiler/native/aarch64/isel.iyi 209
 src/compiler/native/aarch64/opcodes.iyi 8
 src/compiler/native/aarch64/regs.iyi 36
 src/compiler/native/amd64/abi.iyi 51
@@ -229,7 +229,7 @@ src/compiler/tools/link_pe.iyi 29
 src/compiler/tools/mod.iyi 8
 src/compiler/tools/native_amd64.iyi 39
 src/compiler/tools/native_asm.iyi 60
-src/compiler/tools/native_cg.iyi 51
+src/compiler/tools/native_cg.iyi 52
 src/compiler/tools/obj_coff.iyi 36
 src/compiler/tools/obj_elf.iyi 21
 src/compiler/tools/obj_macho.iyi 23

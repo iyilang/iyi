@@ -3,7 +3,7 @@ module compiler/types/restrictions
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode}
 import compiler/syntax/token
-import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, GenericModuleType, MetaclassType, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, Type, UnionType, VoidType}
+import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, Type, UnionType, VoidType}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, MixedUnionType, NamedArgumentType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, StaticArrayInstanceType, TupleInstanceType, VirtualMetaclassType, VirtualType}
 import compiler/types/unification::{TypeUnification}
 import compiler/types/intersect::{TypeIntersect}
@@ -108,7 +108,45 @@ pub class TypeRestrictions
   end
 
   def self.restrict(program : SemanticProgram, type : Type, restriction : Type) : Type?
-    TypeIntersect.common_descendent(program, type, restriction)
+    found = TypeIntersect.common_descendent(program, type, restriction)
+    return found unless found.nil?
+    # Hosted restrictions.cr:841-856, Type#restrict(Type): a type matches a restriction one
+    # of its parents is a restriction of, and an instance is a restriction of the generic
+    # type it instantiates (1152-1155): `e : Enumerable` takes a type whose impl answered
+    # the trait's associated types.
+    if restriction.is_a?(GenericModuleType) || restriction.is_a?(GenericTraitType)
+      unless type.is_a?(UnionType) || type.is_a?(VirtualType)
+        return type if parent_instantiates?(type, restriction, 0)
+      end
+    end
+    nil
+  end
+
+  def self.parent_instantiates?(type : Type, generic : Type, depth : Int32) : Bool
+    return false if depth > 64
+    parents = [] of Type
+    if type.is_a?(ModuleType)
+      parents = type.as(ModuleType).parents
+    elsif type.is_a?(GenericClassInstanceType)
+      inst = type.as(GenericClassInstanceType)
+      if sc = inst.superclass
+        parents << sc
+      end
+      inst.included_modules.each { |inc| parents << inc }
+    elsif type.is_a?(GenericInstanceType)
+      parents = type.as(GenericInstanceType).parents
+    end
+    i = 0
+    while i < parents.size
+      parent = parents[i]
+      i = i + 1
+      return true if parent.object_id == generic.object_id
+      if base = parent.generic_base
+        return true if base.object_id == generic.object_id
+      end
+      return true if parent_instantiates?(parent, generic, depth + 1)
+    end
+    false
   end
 
   def self.implements_trait?(program : SemanticProgram, type : Type, trait_type : Type) : Bool

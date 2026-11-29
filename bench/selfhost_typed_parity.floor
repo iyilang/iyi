@@ -71,7 +71,7 @@ src/compiler/ir/opt/pipeline.iyi 58
 src/compiler/ir/opt/prove.iyi 75
 src/compiler/ir/opt/simplify.iyi 54
 src/compiler/ir/opt/sroa.iyi 64
-src/compiler/ir/parser.iyi 132
+src/compiler/ir/parser.iyi 135
 src/compiler/ir/printer.iyi 60
 src/compiler/ir/types.iyi 77
 src/compiler/ir/values.iyi 39
@@ -138,20 +138,20 @@ src/compiler/native/amd64/abi.iyi 51
 src/compiler/native/amd64/asm.iyi 70
 src/compiler/native/amd64/encode.iyi 132
 src/compiler/native/amd64/encode_fn.iyi 47
-src/compiler/native/amd64/isel.iyi 200
+src/compiler/native/amd64/isel.iyi 201
 src/compiler/native/amd64/opcodes.iyi 18
 src/compiler/native/amd64/regs.iyi 39
 src/compiler/native/asm/constraints.iyi 24
 src/compiler/native/asm/inventory.iyi 75
 src/compiler/native/const_expr.iyi 21
 # file shrank: the file holds 55 nodes and every one matches; this row was 61 while the file held more
-src/compiler/native/driver.iyi 73
+src/compiler/native/driver.iyi 76
 src/compiler/native/emit.iyi 47
 # file shrank: the file holds 13 nodes and every one matches; this row was 15 while the file held more
 src/compiler/native/frame.iyi 13
 src/compiler/native/jump_table.iyi 20
 src/compiler/native/link/codesign.iyi 26
-src/compiler/native/link/elf_exe.iyi 134
+src/compiler/native/link/elf_exe.iyi 135
 src/compiler/native/link/host_exports.iyi 6
 src/compiler/native/link/imports.iyi 12
 src/compiler/native/link/link.iyi 146

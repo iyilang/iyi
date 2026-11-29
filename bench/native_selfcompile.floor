@@ -119,9 +119,12 @@ src/compiler/native/link/host_exports.iyi semantic
 src/compiler/native/link/imports.iyi semantic
 src/compiler/native/link/link.iyi parse
 src/compiler/native/link/macho_exe.iyi parse
+src/compiler/native/link/pe_exe.iyi parse
+src/compiler/native/link/pe_imports.iyi semantic
 src/compiler/native/lower.iyi parse
 src/compiler/native/mir.iyi parse
 src/compiler/native/mir_clean.iyi parse
+src/compiler/native/obj/coff.iyi parse
 src/compiler/native/obj/elf.iyi parse
 src/compiler/native/obj/macho.iyi parse
 src/compiler/native/obj/object.iyi parse
@@ -181,10 +184,12 @@ src/compiler/tools/ir_core.iyi parse
 src/compiler/tools/ir_opt.iyi parse
 src/compiler/tools/link_elf.iyi parse
 src/compiler/tools/link_macho.iyi parse
+src/compiler/tools/link_pe.iyi parse
 src/compiler/tools/mod.iyi parse
 src/compiler/tools/native_amd64.iyi parse
 src/compiler/tools/native_asm.iyi parse
 src/compiler/tools/native_cg.iyi parse
+src/compiler/tools/obj_coff.iyi parse
 src/compiler/tools/obj_elf.iyi parse
 src/compiler/tools/obj_macho.iyi parse
 src/compiler/tools/parse.iyi parse

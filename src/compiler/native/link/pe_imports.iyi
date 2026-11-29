@@ -1,0 +1,227 @@
+module compiler/native/link/pe_imports
+
+# The DLL each import of a Windows executable binds to (SPEC 2.3 and III.10).
+#
+# A PE import names its DLL, so the own linker has to know which DLL exports a name. It reads no import library,
+# because those ship with the MSVC toolchain and the SDK, which a link must not need; and it reads no system DLL,
+# because a link on another host has none to read, and the same objects must link to the same bytes on every host.
+# The table below is that knowledge, written down: the DLLs of the dependency floor (bench/floor_base.sh) in the
+# order the import directory lists them, and under each the names the runtime and the standard library import from
+# it. A name that is not listed is not an import: the linker refuses it by name rather than guess a DLL.
+#
+# kernel32.dll is the process interface. ucrtbase.dll, the C runtime Windows itself ships, is listed for the three
+# names the hosted code generator still leaves to a C runtime: `fflush` at exit, and the MSVC exception personality
+# and throw, `__CxxFrameHandler3` and `_CxxThrowException`. The hosted link takes those two from vcruntime140.dll,
+# which is the Visual C++ redistributable's and not Windows' own; ucrtbase carries its own copies, and the own
+# linker binds to those, so an image needs nothing a Windows installation does not have. Measured on Windows
+# 10.0.26200.9974 (ucrtbase.dll 10.0.26100.9711): the export directory is RVA 0x128a20 to 0x135f2f, and
+# `_CxxThrowException` (RVA 0xae7a0), `__CxxFrameHandler3` (0xae640) and `fflush` (0x1c0a0) lie outside it, so
+# each is code in ucrtbase and none is a forwarder to another DLL. advapi32.dll, ws2_32.dll and crypt32.dll are
+# the three a program may add (FLOOR_DLLS_PROGRAM), each reached by the standard library modules floor_base.sh
+# names. The registry functions are listed under advapi32, their documented home, although kernel32 forwards
+# them too.
+#
+# A DLL may export a name as a forwarder: the loader then loads the DLL the forwarder names. The `# MAY FORWARD
+# TO` row under a DLL lists, by prefix, the DLLs its names are known to forward to. They are parts of Windows
+# beneath the floor's DLLs: ntdll, the API sets that kernelbase answers, and cryptbase.
+#
+# On a Windows host bench/fixtures/native_pe/check_imports.py reads this file and the export directory of each
+# DLL in the system directory, prints the Windows build, and requires every name to be exported by the DLL it is
+# listed under, either implemented there or forwarded to a DLL the DLL's row allows. It reads the `# DLL name`
+# row above each list and the names from it to the list's `end`, so a row and its list stay together.
+
+# The DLLs of the floor, in the order an import directory lists the ones a program uses.
+pub def pe_floor_dlls : Array(String)
+  ["kernel32.dll", "ucrtbase.dll", "advapi32.dll", "ws2_32.dll", "crypt32.dll"]
+end
+
+# The names listed under DLL number `dll` of pe_floor_dlls, in the order its import table lists the ones used.
+pub def pe_floor_names(dll : Int32) : Array(String)
+  names = [] of String
+  if dll == 0
+    # DLL kernel32.dll
+    # MAY FORWARD TO ntdll api-ms-win-core-
+    names << "AddVectoredExceptionHandler"
+    names << "AssignProcessToJobObject"
+    names << "CancelIoEx"
+    names << "CancelSynchronousIo"
+    names << "CancelWaitableTimer"
+    names << "CloseHandle"
+    names << "CompareStringOrdinal"
+    names << "ConnectNamedPipe"
+    names << "CreateDirectoryW"
+    names << "CreateEventW"
+    names << "CreateFileW"
+    names << "CreateHardLinkW"
+    names << "CreateIoCompletionPort"
+    names << "CreateJobObjectW"
+    names << "CreateNamedPipeA"
+    names << "CreateNamedPipeW"
+    names << "CreateProcessW"
+    names << "CreateSemaphoreW"
+    names << "CreateSymbolicLinkW"
+    names << "CreateThread"
+    names << "CreateWaitableTimerExW"
+    names << "DeleteFileW"
+    names << "DeleteProcThreadAttributeList"
+    names << "DeviceIoControl"
+    names << "DuplicateHandle"
+    names << "ExitProcess"
+    names << "FindClose"
+    names << "FindFirstFileW"
+    names << "FindNextFileW"
+    names << "FormatMessageW"
+    names << "FreeEnvironmentStringsW"
+    names << "GetActiveProcessorCount"
+    names << "GetCommandLineW"
+    names << "GetComputerNameExW"
+    names << "GetComputerNameW"
+    names << "GetConsoleMode"
+    names << "GetConsoleScreenBufferInfo"
+    names << "GetCurrentDirectoryW"
+    names << "GetCurrentProcess"
+    names << "GetCurrentProcessId"
+    names << "GetCurrentThread"
+    names << "GetEnvironmentStringsW"
+    names << "GetEnvironmentVariableW"
+    names << "GetExitCodeProcess"
+    names << "GetFileAttributesExW"
+    names << "GetFileAttributesW"
+    names << "GetFileInformationByHandle"
+    names << "GetFileInformationByHandleEx"
+    names << "GetFileSizeEx"
+    names << "GetFileType"
+    names << "GetFinalPathNameByHandleW"
+    names << "GetFullPathNameW"
+    names << "GetLastError"
+    names << "GetModuleFileNameW"
+    names << "GetModuleHandleA"
+    names << "GetModuleHandleW"
+    names << "GetProcessAffinityMask"
+    names << "GetProcessHeap"
+    names << "GetQueuedCompletionStatus"
+    names << "GetStdHandle"
+    names << "GetSystemInfo"
+    names << "GetSystemTimeAsFileTime"
+    names << "GetSystemTimePreciseAsFileTime"
+    names << "GetTempPathW"
+    names << "GetThreadContext"
+    names << "GetThreadPriority"
+    names << "GetTimeZoneInformation"
+    names << "HeapAlloc"
+    names << "HeapReAlloc"
+    names << "InitializeProcThreadAttributeList"
+    names << "LCMapStringEx"
+    names << "LocalFree"
+    names << "LockFileEx"
+    names << "MoveFileExW"
+    names << "MultiByteToWideChar"
+    names << "OpenProcessToken"
+    names << "PostQueuedCompletionStatus"
+    names << "QueryFullProcessImageNameW"
+    names << "QueryPerformanceCounter"
+    names << "QueryPerformanceFrequency"
+    names << "ReadConsoleW"
+    names << "ReadFile"
+    names << "RegisterWaitForSingleObject"
+    names << "ReleaseSemaphore"
+    names << "RemoveDirectoryW"
+    names << "ResumeThread"
+    names << "RtlCaptureStackBackTrace"
+    names << "SetConsoleCtrlHandler"
+    names << "SetConsoleMode"
+    names << "SetCurrentDirectoryW"
+    names << "SetEndOfFile"
+    names << "SetEnvironmentVariableW"
+    names << "SetErrorMode"
+    names << "SetEvent"
+    names << "SetFileAttributesW"
+    names << "SetFileCompletionNotificationModes"
+    names << "SetFileInformationByHandle"
+    names << "SetFilePointerEx"
+    names << "SetFileTime"
+    names << "SetInformationJobObject"
+    names << "SetLastError"
+    names << "SetProcessPriorityBoost"
+    names << "SetThreadPriority"
+    names << "SetThreadPriorityBoost"
+    names << "SetThreadStackGuarantee"
+    names << "SetUnhandledExceptionFilter"
+    names << "SetWaitableTimer"
+    names << "Sleep"
+    names << "SuspendThread"
+    names << "SwitchToThread"
+    names << "TerminateJobObject"
+    names << "TerminateProcess"
+    names << "TlsAlloc"
+    names << "TlsFree"
+    names << "UnlockFileEx"
+    names << "UnregisterWaitEx"
+    names << "UpdateProcThreadAttribute"
+    names << "VirtualAlloc"
+    names << "VirtualFree"
+    names << "VirtualProtect"
+    names << "VirtualQuery"
+    names << "WaitForMultipleObjects"
+    names << "WaitForSingleObject"
+    names << "WideCharToMultiByte"
+    names << "WriteConsoleW"
+    names << "WriteFile"
+  end
+  if dll == 1
+    # DLL ucrtbase.dll
+    names << "_CxxThrowException"
+    names << "__CxxFrameHandler3"
+    names << "fflush"
+  end
+  if dll == 2
+    # DLL advapi32.dll
+    # MAY FORWARD TO cryptbase
+    names << "ConvertSidToStringSidW"
+    names << "ConvertStringSecurityDescriptorToSecurityDescriptorW"
+    names << "GetSecurityDescriptorDacl"
+    names << "GetTokenInformation"
+    names << "GetUserNameW"
+    names << "RegCloseKey"
+    names << "RegEnumKeyExW"
+    names << "RegOpenKeyExW"
+    names << "RegQueryValueExW"
+    names << "SetNamedSecurityInfoW"
+    names << "SystemFunction036"
+  end
+  if dll == 3
+    # DLL ws2_32.dll
+    names << "WSAGetLastError"
+    names << "WSAGetOverlappedResult"
+    names << "WSAIoctl"
+    names << "WSAPoll"
+    names << "WSARecvFrom"
+    names << "WSASend"
+    names << "WSAStartup"
+    names << "accept"
+    names << "bind"
+    names << "closesocket"
+    names << "connect"
+    names << "gethostname"
+    names << "getpeername"
+    names << "getsockname"
+    names << "getsockopt"
+    names << "ioctlsocket"
+    names << "listen"
+    names << "recv"
+    names << "recvfrom"
+    names << "send"
+    names << "sendto"
+    names << "setsockopt"
+    names << "shutdown"
+    names << "socket"
+  end
+  if dll == 4
+    # DLL crypt32.dll
+    names << "CertCloseStore"
+    names << "CertEnumCertificatesInStore"
+    names << "CertGetEnhancedKeyUsage"
+    names << "CertOpenSystemStoreW"
+  end
+  names
+end

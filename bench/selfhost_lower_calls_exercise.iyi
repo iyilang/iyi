@@ -8,12 +8,16 @@ module bench/selfhost_lower_calls_exercise
 #   port oracle <oracle.ll>                 the oracle module, normalised, one line each
 #   port lower <fixture.iyi> <oracle.ll>    lowers the fixture and compares it with the oracle
 #   port emit <fixture.iyi> <oracle.ll>     the port's module as text, for the native tool
+#   port spelling                           the rules a name or a place is spelled by, per target and per host
 
 import bench/lib/lower_gate::{analyse, ir_module, run_emit, run_lower, run_oracle}
-import compiler/lower/fun::{darwin_triple?, def_context_type, target_def_fun}
+import compiler/lower/fun::{darwin_triple?, def_context_type, def_convention, probe_stack_triple?, safe_mangling, target_def_fun}
+import compiler/lower/helpers::{host_filename, host_location_text}
+import compiler/lower/proc::{relative_to}
+import compiler/platform/target::{Target}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType}
 import compiler/ir/types::{IrType}
-import compiler/ir/inst::{Block}
+import compiler/ir/inst::{Block, CallConv}
 import compiler/lower/call::{finish_block_call_body}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/phi::{LowerPhi}
@@ -35,6 +39,37 @@ def run : Nil
     raise "macOS target lacks frame pointers" unless darwin_triple?("aarch64-apple-macosx28.0")
     raise "Linux target has Darwin frame pointers" if darwin_triple?("aarch64-unknown-linux-gnu")
     puts "TRIPLE OK"
+  elsif mode == "spelling"
+    # The target's rules (hosted Iyi.safe_mangling, iyi_probe_stack), on every host.
+    msvc = Target.new("x86_64-pc-windows-msvc")
+    darwin = Target.new("aarch64-apple-darwin")
+    linux = Target.new("x86_64-unknown-linux-gnu")
+    want = ".2A.Counter.23.increment.3C.Int32.2C..20.Bool.3E..3A.Int32"
+    got = safe_mangling(msvc, "*Counter#increment<Int32, Bool>:Int32")
+    raise "MSVC def name is #{got}, not #{want}" unless got == want
+    got = safe_mangling(msvc, "~procProc(Int32)^bench\\fixtures\\a_b.iyi:12")
+    want = ".7E.procProc.28.Int32.29..5E.bench.5C.fixtures.5C.a_b.2E.iyi.3A.12"
+    raise "MSVC proc name is #{got}, not #{want}" unless got == want
+    raise "a darwin name was escaped" unless safe_mangling(darwin, "*Counter#increment:Int32") == "*Counter#increment:Int32"
+    raise "a Linux name was escaped" unless safe_mangling(linux, "~procProc(Nil)^a.iyi:1") == "~procProc(Nil)^a.iyi:1"
+    raise "an MSVC def is not Iyi" unless def_convention(msvc, ".2A.f.3A.Nil") == CallConv::Iyi && def_convention(msvc, ".7E.procProc.28.Nil.29.") == CallConv::Iyi
+    raise "an MSVC fun is not C" unless def_convention(msvc, "main") == CallConv::C && def_convention(msvc, "*f") == CallConv::C
+    raise "a darwin def is not Iyi" unless def_convention(darwin, "*f:Nil") == CallConv::Iyi && def_convention(darwin, ".2A.f") == CallConv::C
+    raise "a Windows target has probe-stack" if probe_stack_triple?("x86_64-pc-windows-msvc") || probe_stack_triple?("wasm32-wasi")
+    raise "a Linux or darwin target lacks probe-stack" unless probe_stack_triple?("x86_64-unknown-linux-gnu") && probe_stack_triple?("aarch64-apple-darwin")
+    # The host's rules (hosted File.expand_path and Iyi.relative_filename), each with the host given.
+    got = host_filename("C:/w/iyi/bench/fixtures/a.iyi", true)
+    raise "Windows host spells a file #{got}" unless got == "C:\\w\\iyi\\bench\\fixtures\\a.iyi"
+    raise "a POSIX host respelled a file" unless host_filename("/w/iyi/a.iyi", false) == "/w/iyi/a.iyi"
+    got = relative_to("C:\\w\\iyi\\bench\\fixtures\\a.iyi", "C:\\w\\iyi", true)
+    raise "Windows host's relative file is #{got}" unless got == "bench\\fixtures\\a.iyi"
+    raise "a directory that is only a prefix was chopped" unless relative_to("C:\\w\\iyi-cache\\a.iyi", "C:\\w\\iyi", true) == "C:\\w\\iyi-cache\\a.iyi"
+    raise "a POSIX host chopped a backslash" unless relative_to("/w/iyi\\a.iyi", "/w/iyi", false) == "/w/iyi\\a.iyi"
+    raise "a POSIX host's relative file differs" unless relative_to("/w/iyi/bench/a.iyi", "/w/iyi", false) == "bench/a.iyi"
+    got = host_location_text("C:/w/iyi/a.iyi", 12, 3, true)
+    raise "Windows host's location is #{got}" unless got == "C:\\w\\iyi\\a.iyi:12:3"
+    raise "a POSIX host's location differs" unless host_location_text("/w/a.iyi", 12, 3, false) == "/w/a.iyi:12:3"
+    puts "SPELLING OK"
   elsif mode == "nil-phi"
     analysis = analyse("nil\n", "nil_phi_check.iyi", true)
     m = ir_module("aarch64-apple-darwin27.0.0")

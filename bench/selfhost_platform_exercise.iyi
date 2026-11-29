@@ -212,6 +212,17 @@ def run_self_checks : Nil
   end
   puts "  direct link.exe and cl.exe command shapes matched"
 
+  puts "== 7. The empty prelude's C runtime (hosted src/empty.cr)"
+  runtime = Linker.lib_flags(t3, [] of String, Linker.empty_prelude_annotations(t3))
+  assert_equal(runtime, "msvcrt.lib", "an MSVC link names the dynamic C runtime")
+  assert_equal(Linker.lib_flags(t3, [] of String, Linker.empty_prelude_annotations(t3, true)), "libcmt.lib", "a static MSVC link names libcmt")
+  entry = Linker.linker_command(t3, ["a.obj"], "a.exe", lib_flags: runtime).cmd
+  assert_true(entry.ends_with?("/INCREMENTAL:NO /STACK:0x800000 msvcrt.lib"), "the runtime follows the linker's own arguments")
+  ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-w64-windows-gnu"].each do |triple|
+    assert_true(Linker.empty_prelude_annotations(Target.new(triple)).empty?, "#{triple} names no C runtime of its own")
+  end
+  puts "  an MSVC link names its C runtime; a cc-driven link names none"
+
   puts "ALL SELFHOST PLATFORM CHECKS PASSED SUCCESSFULLY!"
 end
 

@@ -38,6 +38,11 @@ fun __iyi_once(flag : Bool*, initializer : Void*) : Nil
   end
 end
 
+# An MSVC program names its C runtime, as the hosted empty prelude does (src/empty.cr): `mainCRTStartup`, which
+# calls `main`, and `exit` are there. Every other target's linker driver adds its own.
+{% if flag?(:msvc) %}
+  @[Link("msvcrt")]
+{% end %}
 lib LibIyiMain
   fun __iyi_main(argc : Int32, argv : UInt8**)
 end

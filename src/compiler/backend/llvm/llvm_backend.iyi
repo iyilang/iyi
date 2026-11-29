@@ -69,7 +69,8 @@ pub class LlvmBackend < Backend
 
     # Link: construct platform linker command and link binary
     plat_target = PlatformTarget.new(triple)
-    link_result = Linker.linker_command(plat_target, [obj_path], request.output_filename)
+    runtime_libs = Linker.lib_flags(plat_target, [] of String, Linker.empty_prelude_annotations(plat_target))
+    link_result = Linker.linker_command(plat_target, [obj_path], request.output_filename, lib_flags: runtime_libs)
 
     cmd_template = link_result.cmd
     quoted_objs = if objs = link_result.objects

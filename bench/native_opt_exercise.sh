@@ -663,6 +663,123 @@ then
   fail 'alwaysinline growth contract failed'
 fi
 
+echo '== 4c. optimized programs run equal to the programs as written'
+# Every check above compares IR. This one runs code, on the one host whose native backend this gate can link and run
+# without the darwin toolchain: each native_cg fixture the x86_64 backend compiles and 24 generated programs
+# (bench/native_amd64_gen.py) are compiled as written and after the default and the release tier, linked by cc with
+# the fixtures' stand-in runtime, and must print the same bytes and exit with the same status.
+# optimized_runs_check DRIVER: 0 every run equal, 1 a run differs or an optimized program no longer compiles, 2 the
+# check could not run.
+CGDRV="$WORK/native_cg$EXE"
+optimized_runs_check() {
+  "$PY" - "$(native_path "$1")" "$(native_path "$CGDRV")" "$(native_path "$WORK/e2e")" \
+    "$(native_path "$REPO/bench/fixtures/native_cg")" "$(native_path "$REPO/bench/native_amd64_gen.py")" <<'PY'
+import glob, os, subprocess, sys
+opt, cg, work, fixtures, generator = sys.argv[1:]
+TRIPLE = 'target triple = "x86_64-unknown-linux-gnu"\n'
+LAYOUT = 'target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"\n'
+SEEDS = [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597, 2584, 4181, 6765, 10946, 17711, 28657, 46368, 75025]
+
+class Unavailable(Exception):
+    pass
+
+def call(command, timeout=120):
+    try:
+        return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Unavailable('%s: %s' % (os.path.basename(command[0]), exc))
+
+# What the program at `ir` prints and exits with, or None when the backend writes no object for it.
+def observed(ir, stem):
+    obj = stem + '.o'
+    if os.path.exists(obj):
+        os.remove(obj)
+    if call([cg, 'obj', ir, obj]).returncode != 0 or not os.path.exists(obj):
+        return None
+    linked = call(['cc', obj, runtime, '-o', stem + '.bin', '-lpthread'])
+    if linked.returncode != 0:
+        raise Unavailable('cc does not link %s: %s' % (os.path.basename(obj), linked.stderr.decode('utf-8', 'replace')[-300:]))
+    try:
+        ran = subprocess.run([stem + '.bin'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+    except subprocess.TimeoutExpired:
+        return (b'', 'timeout')
+    except OSError as exc:
+        raise Unavailable('%s: %s' % (os.path.basename(stem), exc))
+    return (ran.stdout, ran.returncode)
+
+try:
+    os.makedirs(work, exist_ok=True)
+    runtime = os.path.join(work, 'rt_stub.o')
+    built = call(['cc', '-c', os.path.join(fixtures, 'rt_stub.c'), '-o', runtime])
+    if built.returncode != 0:
+        raise Unavailable('cc does not compile rt_stub.c')
+    programs = []
+    for path in sorted(glob.glob(os.path.join(fixtures, '*.ir'))):
+        name = os.path.basename(path)[:-3]
+        with open(path, encoding='utf-8') as f:
+            lines = f.readlines()
+        lines = [TRIPLE if l.startswith('target triple = ') else LAYOUT if l.startswith('target datalayout = ') else l for l in lines]
+        target = os.path.join(work, name + '.ir')
+        with open(target, 'w', encoding='utf-8', newline='\n') as f:
+            f.writelines(lines)
+        programs.append((name, target, False))
+    for seed in SEEDS:
+        target = os.path.join(work, 'g%d.ir' % seed)
+        if call([sys.executable, generator, str(seed), target, os.path.join(work, 'g%d.expected' % seed)]).returncode != 0:
+            raise Unavailable('the generator failed for seed %d' % seed)
+        programs.append(('g%d' % seed, target, True))
+    runs = equal = changed = refused = 0
+    differing = []
+    for name, ir, required in programs:
+        stem = os.path.join(work, name)
+        reference = observed(ir, stem)
+        if reference is None:
+            if required:
+                raise Unavailable('the backend does not compile generated program %s' % name)
+            refused += 1
+            continue
+        printed = call([opt, 'print', ir])
+        for tier in ('default', 'release'):
+            runs += 1
+            optimized = call([opt, 'run', '--no-verify', tier, ir])
+            if optimized.returncode != 0:
+                differing.append('%s %s: the tier fails: %s' % (tier, name, optimized.stderr.decode('utf-8', 'replace')[:200].strip()))
+                continue
+            if optimized.stdout != printed.stdout:
+                changed += 1
+            with open(stem + '.' + tier + '.ir', 'wb') as f:
+                f.write(optimized.stdout)
+            got = observed(stem + '.' + tier + '.ir', stem + '.' + tier)
+            if got is None:
+                differing.append('%s %s: the backend compiles the program as written and not the optimized one' % (tier, name))
+            elif got != reference:
+                differing.append('%s %s: exits %s, as written %s%s' % (tier, name, got[1], reference[1], '' if got[0] == reference[0] else ', and prints other bytes'))
+            else:
+                equal += 1
+    for line in differing[:12]:
+        print('  differs: ' + line)
+    print('  %d optimized runs, %d equal to the program as written; the tier changed the IR of %d; %d fixtures the x86_64 backend does not compile' % (runs, equal, changed, refused))
+    if runs < 2 * len(SEEDS) or changed == 0:
+        raise Unavailable('too few programs ran, or no tier changed any of them')
+    sys.exit(1 if differing else 0)
+except Unavailable as exc:
+    print('optimized runs unavailable: %s' % exc, file=sys.stderr)
+    sys.exit(2)
+PY
+}
+runs_optimized=0
+if [ "$HOST_ID" = linux-x86_64 ] && command -v cc >/dev/null 2>&1; then
+  if ./bin/iyi build -o "$(native_path "$CGDRV")" src/compiler/tools/native_cg.iyi >"$WORK/cg.build.log" 2>&1; then
+    runs_optimized=1
+    optimized_runs_check "$DRV" || fail 'an optimized program does not run equal to the program as written'
+  else
+    cat "$WORK/cg.build.log" >&2
+    fail 'native_cg did not build'
+  fi
+else
+  host_limited 'optimized programs are run on Linux x86_64 with cc; on this host the optimizer is checked by its IR alone'
+fi
+
 echo '== 5. diamond-chain scaling'
 # One local belongs to one diamond: its stores and load do not span other
 # diamonds. A verified smaller copy checks the generator outside the timing.
@@ -1666,6 +1783,28 @@ prove_mutation 'S9R5h: a second candidate in a shared set is poisoned' src/compi
       nil # mutation S9-poison-candidate: the second candidate of a shared set stays promotable' \
   -- mutation_check S9R5h escape mixed_candidates || fail 'S9R5h was not caught'
 mutation_result S9R5h
+# The runs of section 4c catch a broken copy with no golden at all: a store counted as having no effect is deleted,
+# and the programs print other bytes.
+optimized_mutation_check() {
+  local status="$WORK/E2E.status" rc=0
+  printf '2\n' >"$status"
+  if ! build_driver "$MUTANT"; then
+    echo 'mutant E2E did not build' >&2; cat "$WORK/build.log" >&2; return 2
+  fi
+  optimized_runs_check "$MUTANT" >"$WORK/e2e-mutant.log" 2>&1 || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    cat "$WORK/e2e-mutant.log" >&2; return 2
+  fi
+  printf '%s\n' "$rc" >"$status"
+  return "$rc"
+}
+if [ "$runs_optimized" -eq 1 ]; then
+  prove_mutation 'E2E: stores without side effects, seen by running the optimized programs' src/compiler/ir/opt/effects.iyi \
+    '  return true if i.op == Op::Store # mutation M2: stores have side effects' \
+    '  return false if i.op == Op::Store # mutation M2: stores have side effects' \
+    -- optimized_mutation_check || fail 'E2E was not caught'
+  mutation_result E2E
+fi
 echo '== 8. verdict'
 if [ "$failed" -eq 0 ]; then
   echo 'ALL NATIVE OPT CHECKS PASSED!'

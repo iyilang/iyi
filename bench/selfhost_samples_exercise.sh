@@ -277,6 +277,41 @@ if ! check_floor "$FLOOR_FILE" "$RESULTS" "$RAISE" "$WORK/floor.new"; then statu
 PROOF_FLOOR="$FLOOR_FILE"
 if [ "$RAISE" = 1 ] && [ "$status" -eq 0 ]; then PROOF_FLOOR="$WORK/floor.new"; fi
 
+# Crystal::IYI_UNSAFE_MODULES is a value, not only a name: bench/fixtures/unsafe_modules is two modules marked
+# `@[Unsafe]` that print the list, and stage one's build must print what the hosted build prints (sorted, each
+# module once, by its header's path). check_unsafe_modules STAGE TAG returns 0 when they agree, and 1 with a
+# `decisive:` line when they do not.
+check_unsafe_modules() {
+  local stage="$1" tag="$2" hosted="$WORK/bin/$2-hosted$EXE" built="$WORK/bin/$2-stage1$EXE" outcome
+  local fixture="$REPO_NATIVE/bench/fixtures/unsafe_modules/main.iyi"
+  rm -f "$hosted" "$built"
+  if ! "$IYI" build -o "$(native_path "$hosted")" "$fixture" > "$WORK/$tag-hosted.build" 2>&1 || [ ! -f "$hosted" ]; then
+    echo "the hosted compiler did not build the fixture: $(first_diagnostic "$WORK/$tag-hosted.build")"
+    return 2
+  fi
+  if ! "$stage" build -o "$(native_path "$built")" "$fixture" > "$WORK/$tag-stage1.build" 2>&1 || [ ! -f "$built" ]; then
+    echo "decisive: stage one did not build the fixture: $(first_diagnostic "$WORK/$tag-stage1.build")"
+    return 1
+  fi
+  outcome="$(run_pair "$hosted" "$built" "$tag")" || outcome=$'error\truntime comparison failed'
+  case "$outcome" in
+    same*) return 0 ;;
+    different*)
+      echo "decisive: stage one's build lists [$("$built" 2>/dev/null | head -n 1 | tr -d '\r')], the hosted build [$("$hosted" 2>/dev/null | head -n 1 | tr -d '\r')]"
+      return 1 ;;
+    *) echo "the comparison did not run: ${outcome#*$'\t'}"; return 2 ;;
+  esac
+}
+echo
+echo '== 3b. Crystal::IYI_UNSAFE_MODULES against the hosted value'
+if check_unsafe_modules "$STAGE1" unsafe-modules > "$WORK/unsafe-modules.log"; then
+  echo '  same: stage one and the hosted compiler list the same unsafe modules'
+else
+  echo '  FAIL: Crystal::IYI_UNSAFE_MODULES'
+  sed 's/^/    /' "$WORK/unsafe-modules.log"
+  status=1
+fi
+
 # Exercise the real floor comparison on temporary floors and measured rows.
 echo
 echo '== 4. Temporary floor controls'
@@ -479,6 +514,26 @@ else
     -- mutation_refuses_hello 'Error: undefined constant Crystal::IYI_UNSAFE_MODULES'; then
     status=1
   fi
+fi
+
+# On every host: a list defined with the wrong value is caught by its value, not by the fault path.
+mutation_unsafe_list_differs() {
+  local mutant="$WORK/unsafe-stage1$EXE" rc=0
+  if ! "$IYI" build -o "$(native_path "$mutant")" "$REPO_NATIVE/src/compiler/stage1.iyi" > "$WORK/unsafe-build.log" 2>&1; then
+    echo 'mutant did not compile; this proves nothing'
+    cat "$WORK/unsafe-build.log"
+    return 2
+  fi
+  check_unsafe_modules "$mutant" unsafe-mutant > "$WORK/unsafe-mutant.log" || rc=$?
+  cat "$WORK/unsafe-mutant.log"
+  [ "$rc" -eq 0 ] && echo 'mutant prints the hosted list'
+  return "$rc"
+}
+if ! prove_mutation 'Crystal::IYI_UNSAFE_MODULES is defined empty' "$REPO/src/compiler/compiler.iyi" \
+  '    prog.define_unsafe_modules(unsafe_modules)' \
+  '    prog.define_unsafe_modules("")' \
+  -- mutation_unsafe_list_differs; then
+  status=1
 fi
 
 if [ "$status" -eq 0 ] && [ "$RAISE" = 1 ]; then

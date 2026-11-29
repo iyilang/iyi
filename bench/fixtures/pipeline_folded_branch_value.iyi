@@ -59,8 +59,8 @@ def record_responds(site : Leaf) : Int32
 end
 
 def record_type_tests(site : Leaf) : Int32
-  Ledger.record(site.is_a?(Leaf) ? nil : site) + Ledger.record(!site.is_a?(Leaf) ? site : nil) +
-    Ledger.record(site.is_a?(Other) ? site : nil) + Ledger.record(!site.is_a?(Other) ? nil : site)
+  same = Ledger.record(site.is_a?(Leaf) ? nil : site) + Ledger.record(!site.is_a?(Leaf) ? site : nil)
+  same + Ledger.record(site.is_a?(Other) ? site : nil) + Ledger.record(!site.is_a?(Other) ? nil : site)
 end
 
 def record_effectful_test(counter : Counter, site : Node) : Int32

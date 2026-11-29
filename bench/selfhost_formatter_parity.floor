@@ -309,6 +309,9 @@ bench/fixtures/lower_exit.iyi
 bench/fixtures/lower_expanded_array.iyi
 bench/fixtures/lower_float.iyi
 bench/fixtures/lower_fold.iyi
+bench/fixtures/lower_folded_effects.iyi
+bench/fixtures/lower_folded_logic.iyi
+bench/fixtures/lower_folded_shapes.iyi
 bench/fixtures/lower_fun_definition_metadata.iyi
 bench/fixtures/lower_generic_ivar.iyi
 bench/fixtures/lower_headed_late.iyi
@@ -352,6 +355,7 @@ bench/fixtures/lower_pointerof_proc_arg.iyi
 bench/fixtures/lower_probe_reuse.iyi
 bench/fixtures/lower_proc_class_scope.iyi
 bench/fixtures/lower_proc_implicit_self.iyi
+bench/fixtures/lower_responds_receiver.iyi
 bench/fixtures/lower_return.iyi
 bench/fixtures/lower_return_bare.iyi
 bench/fixtures/lower_return_last.iyi
@@ -587,6 +591,8 @@ bench/fixtures/norm_until.iyi
 bench/fixtures/ownty_generic_arg.iyi
 bench/fixtures/ownty_trait_union.iyi
 bench/fixtures/pipeline_emptied_branch_call.iyi
+bench/fixtures/pipeline_folded_branch_store.iyi
+bench/fixtures/pipeline_folded_branch_value.iyi
 bench/fixtures/pipeline_import_cycle.iyi
 bench/fixtures/pipeline_import_cycle_a.iyi
 bench/fixtures/pipeline_import_cycle_b.iyi

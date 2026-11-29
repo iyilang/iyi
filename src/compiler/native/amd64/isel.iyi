@@ -1094,11 +1094,12 @@ class X64Isel
   # and every instruction that reads or writes through a pointer operand asks here before it emits anything: a
   # load and a store (plain, volatile and atomic alike, seq_cst included), cmpxchg, atomicrmw, memset, memcpy and
   # memmove (each pointer), and the copy of a byval argument. The one segment access that is lowered, a load
-  # through %fs, is taken by load_base before it asks.
+  # through %fs on x86_64 Linux, is taken by load_base before it asks; on Windows no segment access is lowered,
+  # so the refusal says nothing of one that is.
   def plain_access?(pointer : Value, what : String, hint : String = "") : Bool
     space = pointer.type.address_space
     return true if space == 0
-    fail("#{what} through a pointer in address space #{space} is not lowered for x86_64#{hint}")
+    fail("#{what} through a pointer in address space #{space} is not lowered for x86_64#{win64? ? "" : hint}")
     false
   end
 

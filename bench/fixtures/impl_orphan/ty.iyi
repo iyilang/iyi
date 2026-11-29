@@ -1,0 +1,4 @@
+module impl_orphan/ty
+
+pub struct Thing
+end

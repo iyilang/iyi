@@ -1687,6 +1687,15 @@ pub abstract class TypeHook
   abstract def virtual_of(type : Type) : Type
 end
 
+# Where an impl's method was written: its impl, and the label the hosted pass prints for it.
+pub class ImplOrigin
+  getter node : ImplDef
+  getter label : String
+
+  def initialize(@node : ImplDef, @label : String)
+  end
+end
+
 pub class ImplRecord
   getter trait_type : Type
   getter target_type : Type
@@ -1823,6 +1832,10 @@ pub class SemanticProgram < NonGenericModuleType
   # names it may write are its own file's (the hosted pass keeps a scope per file).
   getter file_imports : Hash(String, Hash(String, Type)) = Hash(String, Hash(String, Type)).new
   getter file_import_defs : Hash(String, Hash(String, Array(Def))) = Hash(String, Hash(String, Array(Def))).new
+  # The impl each def written directly in an impl body came from, and the trait each impl
+  # names (hosted TopLevelVisitor @iyi_impl_defs, @iyi_impl_traits), by object id.
+  getter impl_def_origins : Hash(UInt64, ImplOrigin) = Hash(UInt64, ImplOrigin).new
+  getter impl_node_traits : Hash(UInt64, Type) = Hash(UInt64, Type).new
   # Where an import is looked for: the project root, then IYI_PATH's entries.
   property project_root : String?
   # iyi: the directory of the entry file: the first root an import is resolved from, as
@@ -3216,6 +3229,9 @@ pub class TopLevelVisitor < Visitor
   property imported_unit : Bool = false
   property defer_class_vars : Bool = false
   property defer_instance_vars : Bool = false
+  # Set for the impls this front end writes itself (definition typing's witnesses), which
+  # no hosted check has to pass: they stand for an implementer, they are not one.
+  property witness_impls : Bool = false
   @enum_flags : Bool = false
   @pending_flags : Bool = false
   # The annotations written since the last declaration (hosted process_annotations).
@@ -3916,6 +3932,15 @@ pub class TopLevelVisitor < Visitor
 
     target_mod = target_type.as(ModuleType)
 
+    if message = check_impl_coherence(node, trait_type, target_mod)
+      return refuse_impl(message)
+    end
+
+    impl_label = "impl #{impl_written_trait_label(node, trait_type)} for #{target_label}"
+    impl_body_defs(node).each do |written|
+      @program.impl_def_origins[written.object_id] = ImplOrigin.new(node, impl_label)
+    end
+
     if message = check_single_impl(trait_type, target_mod)
       return refuse_impl(message)
     end
@@ -3927,6 +3952,17 @@ pub class TopLevelVisitor < Visitor
 
     if message = check_impl_assoc_types(node, trait_type, target_mod)
       return refuse_impl(message)
+    end
+    unless @witness_impls
+      if message = check_impl_default_collision(node, impl_label, trait_type, target_mod)
+        return refuse_impl(message)
+      end
+      if message = check_impl_supertraits(trait_type, target_mod)
+        return refuse_impl(message)
+      end
+      if message = check_impl_requirements(trait_type, target_mod)
+        return refuse_impl(message)
+      end
     end
     # Hosted 931-950 looks the trait's arguments up here, as the arguments of the include
     # the impl stands for: an answer that names no type is refused at the impl.
@@ -4035,6 +4071,586 @@ pub class TopLevelVisitor < Visitor
       return "impl #{label} for #{impl_type_label(target)} does not answer #{missing.size == 1 ? "an associated type" : "associated types"} the trait declares: #{missing.join(", ")}"
     end
     nil
+  end
+
+  # Hosted top_level_visitor.cr:855: the trait as an impl's label names it, with the
+  # arguments as they were written.
+  def impl_written_trait_label(node : ImplDef, trait_type : Type) : String
+    if trait_args = node.trait_args
+      parts = [] of String
+      trait_args.each { |arg| parts << arg.to_s }
+      return "#{trait_type.full_name}(#{parts.join(", ")})"
+    end
+    impl_type_label(trait_type)
+  end
+
+  # Hosted iyi_impl_body_defs (957-964): the defs written directly in an impl's body.
+  def impl_body_defs(node : ImplDef) : Array(Def)
+    written = [] of Def
+    body = node.body
+    expressions = body.is_a?(Expressions) ? body.as(Expressions).expressions : [body] of ASTNode
+    expressions.each do |expression|
+      inner = expression
+      inner = expression.as(VisibilityModifier).exp if expression.is_a?(VisibilityModifier)
+      written << inner.as(Def) if inner.is_a?(Def)
+    end
+    written
+  end
+
+  # Hosted check_impl_coherence (1300-1318), R-3's orphan rule: an impl lives in the
+  # module that defines the trait or the one that defines the type. The top level is no
+  # module; a program with no module header is one unit and the rule says nothing there.
+  def check_impl_coherence(node : ImplDef, trait_type : Type, target : ModuleType) : String?
+    return nil if @current_type.is_a?(SemanticProgram)
+    trait_module = impl_namespace(trait_type)
+    target_module = impl_namespace(target)
+    return nil if impl_inside_module?(trait_module) || impl_inside_module?(target_module)
+    # Hosted iyi_headerless_entry_type? (1329-1343): an impl inside a type of the entry
+    # file when that file has no header. A file this pass did not reach through an import
+    # is the entry or the prelude, and the prelude holds no such impl.
+    return nil if !@imported_unit && !impl_unit_on_chain?
+
+    trait_label = impl_type_label(trait_type)
+    target_label = impl_type_label(target)
+    places = [] of String
+    places << "the module that defines the trait (#{trait_module.full_name})" unless trait_module.is_a?(SemanticProgram)
+    places << "the module that defines the type (#{target_module.full_name})" unless target_module.is_a?(SemanticProgram)
+    if places.empty?
+      return "can't implement #{trait_label} for #{target_label} in #{@current_type.full_name}: neither belongs to a module, so there is no module this impl could be at home in. Every module that can name both is free to write it, and they would disagree with no error and no complaint at link time. This is R-3, the orphan rule \u{2014} see SPEC.md IV.4"
+    end
+    "can't implement #{trait_label} for #{target_label} in #{@current_type.full_name}: an impl must live in #{places.join(" or ")}. This is R-3, the orphan rule, and it is what lets coherence be checked without a global pass \u{2014} see SPEC.md IV.4"
+  end
+
+  def impl_namespace(type : Type) : ModuleType
+    if ns = type.namespace
+      return ns
+    end
+    @program
+  end
+
+  # Hosted inside_module? and within? (1347-1349, 1424-1432).
+  def impl_inside_module?(mod : ModuleType) : Bool
+    return false if mod.is_a?(SemanticProgram)
+    scope : ModuleType? = @current_type
+    while scope
+      return true if scope.object_id == mod.object_id
+      break if scope.is_a?(SemanticProgram)
+      scope = scope.namespace
+    end
+    false
+  end
+
+  def impl_unit_on_chain? : Bool
+    scope : ModuleType? = @current_type
+    while scope
+      break if scope.is_a?(SemanticProgram)
+      return true if scope.iyi_unit
+      scope = scope.namespace
+    end
+    false
+  end
+
+  # Hosted check_impl_supertraits (1056-1070): `trait Ord : Cmp`, an impl of Ord needs
+  # an impl of Cmp for the same type first. A supertrait written with arguments does not
+  # parse in this front end, so each one is the trait as it was named.
+  def check_impl_supertraits(trait_type : Type, target : ModuleType) : String?
+    return nil unless trait_type.is_a?(TraitType)
+    missing = [] of String
+    trait_type.as(TraitType).supertraits.each do |supertrait|
+      missing << impl_type_label(supertrait) unless impl_implements?(target, supertrait)
+    end
+    return nil if missing.empty?
+    label = impl_type_label(trait_type)
+    target_label = impl_type_label(target)
+    "impl #{label} for #{target_label} needs #{missing.size == 1 ? "an impl" : "impls"} of #{missing.join(", ")} for #{target_label} first: #{label} requires its implementers to implement #{missing.size == 1 ? "it" : "them"} \u{2014} see SPEC.md II.6"
+  end
+
+  def impl_implements?(target : ModuleType, trait_type : Type) : Bool
+    if trait_type.is_a?(GenericTraitType)
+      return implements_trait_instance?(target, trait_type.as(GenericTraitType), Set(UInt64).new)
+    end
+    target.subtype_of?(trait_type)
+  end
+
+  # The defs named *name* a type answers with: its own and its ancestors' (hosted
+  # Type#lookup_defs), the abstract ones left out.
+  def impl_lookup_defs(type : Type, name : String, found : Array(Def), owners : Array(ModuleType), seen : Set(UInt64)) : Nil
+    holder = type
+    if base = type.generic_base
+      holder = base
+    end
+    return nil unless holder.is_a?(ModuleType)
+    return nil if seen.includes?(holder.object_id)
+    seen.add(holder.object_id)
+    mod = holder.as(ModuleType)
+    if list = mod.defs[name]?
+      list.each do |item|
+        unless item.abstract
+          found << item
+          owners << mod
+        end
+      end
+    end
+    mod.parents.each { |parent| impl_lookup_defs(parent, name, found, owners, seen) }
+    nil
+  end
+
+  # Hosted missing_requirements (1411-1421): the trait's abstract defs no method of the
+  # target answers by name. The hosted pass asks after the include, so the trait's own
+  # defaults count.
+  def impl_missing_requirements(trait_mod : ModuleType, target : ModuleType, prefix : String, missing : Array(String)) : Nil
+    trait_mod.defs.each do |name, list|
+      required = false
+      list.each { |item| required = true if item.abstract }
+      next unless required
+      found = [] of Def
+      owners = [] of ModuleType
+      seen = Set(UInt64).new
+      impl_lookup_defs(target, name, found, owners, seen)
+      impl_lookup_defs(trait_mod, name, found, owners, seen)
+      missing << "#{prefix}#{name}" if found.empty?
+    end
+    nil
+  end
+
+  # Hosted check_impl_requirements (1365-1380): `abstract def` in a trait is a requirement
+  # the impl has to satisfy, an instance one or a class one (`abstract def self.zero`).
+  def check_impl_requirements(trait_type : Type, target : ModuleType) : String?
+    return nil unless trait_type.is_a?(ModuleType)
+    trait_mod = trait_type.as(ModuleType)
+    missing = [] of String
+    impl_missing_requirements(trait_mod, target, "", missing)
+    if trait_meta = trait_mod.metaclass?
+      impl_missing_requirements(trait_meta, target.metaclass, "self.", missing)
+    end
+    unless missing.empty?
+      missing = missing.sorted
+      return "impl #{impl_type_label(trait_type)} for #{impl_type_label(target)} is missing #{missing.size == 1 ? "a method" : "methods"} required by the trait: #{missing.join(", ")}"
+    end
+    check_impl_answers(trait_mod, target)
+  end
+
+  # Hosted check_impl_answers (1390-1409) and AbstractDefChecker#answers?
+  # (abstract_def_checker.cr:263-275): a method of the required name answers a requirement
+  # only if it takes what the requirement takes. A trait with parameters or associated
+  # types is left to the later pass there. Where this pass cannot decide a comparison the
+  # hosted checker makes (a generic owner, a block's arity), the impl is refused by name.
+  def check_impl_answers(trait_mod : ModuleType, target : ModuleType) : String?
+    return nil if trait_mod.is_a?(GenericTraitType)
+    trait_label = impl_type_label(trait_mod)
+    target_label = impl_type_label(target)
+    result : String? = nil
+    trait_mod.defs.each do |name, list|
+      list.each do |required|
+        next unless required.abstract
+        next unless result.nil?
+        found = [] of Def
+        owners = [] of ModuleType
+        impl_lookup_defs(target, name, found, owners, Set(UInt64).new)
+        answered = false
+        unknown = false
+        found.each_with_index do |candidate, index|
+          verdict = impl_def_answers(owners[index], candidate, trait_mod, required, target)
+          answered = true if verdict == 1
+          unknown = true if verdict < 0
+        end
+        next if answered
+        if unknown
+          result = "not ported: impl #{trait_label} for #{target_label}, whether #{name} answers the trait's requirement (hosted AbstractDefChecker#answers?)"
+          next
+        end
+        names = [] of String
+        found.each_with_index { |candidate, index| names << impl_def_full_name(owners[index], candidate) }
+        result = "impl #{trait_label} for #{target_label} does not answer #{impl_def_full_name(trait_mod, required)}: #{names.join(" and ")} #{names.size == 1 ? "takes" : "take"} other parameters, so a call through #{trait_label} has no method to run. Write the method with the requirement's parameters; where it says `self`, #{target_label} will do"
+      end
+    end
+    result
+  end
+
+  # Hosted Call.def_full_name (call_error.cr:1912-1980) for a def no call has typed.
+  def impl_def_full_name(owner : ModuleType, d : Def) : String
+    head = "#{impl_type_label(owner)}##{d.name}"
+    if owner.is_a?(MetaclassType)
+      head = "#{owner.as(MetaclassType).instance_type.to_s}.#{d.name}"
+    end
+    parts = [] of String
+    d.args.each_with_index do |arg, i|
+      text = d.splat_index == i ? "*" : ""
+      if arg.external_name != arg.name
+        text = "#{text}#{arg.external_name.empty? ? "_" : arg.external_name} "
+      end
+      text = "#{text}#{arg.name}"
+      if res = arg.restriction
+        text = "#{text} : #{res.to_s}"
+      end
+      if value = arg.default_value
+        text = "#{text} = #{value.to_s}"
+      end
+      parts << text
+    end
+    if double = d.double_splat
+      parts << "**#{double.to_s}"
+    end
+    if DeclarationOrder.yields?(d)
+      if block_arg = d.block_arg
+        parts << "&#{block_arg.to_s}"
+      else
+        parts << "&"
+      end
+    end
+    text = "#{head}(#{parts.join(", ")})"
+    if free_vars = d.free_vars
+      text = "#{text} forall #{free_vars.join(", ")}"
+    end
+    text
+  end
+
+  # Whether *m1*, a def of *t1* (the target or an ancestor of it), answers the requirement
+  # *m2* of the trait *t2* (hosted AbstractDefChecker#implements?, 135-254): 1 yes, 0 no,
+  # -1 when this pass cannot tell.
+  def impl_def_answers(t1 : ModuleType, m1 : Def, t2 : ModuleType, m2 : Def, target : ModuleType) : Int32
+    return 0 if m1.abstract
+    yields1 = DeclarationOrder.yields?(m1)
+    yields2 = DeclarationOrder.yields?(m2)
+    return 0 unless yields1 == yields2
+    # Hosted compares the two blocks' arities, which this front end does not record.
+    unknown = yields1
+    plain = t1.generic_type_vars.nil? && target.generic_type_vars.nil? && m1.free_vars.nil? && m2.free_vars.nil?
+
+    m1_args = m1.splat_index || m1.args.size
+    m2_args = m2.splat_index || m2.args.size
+    i1 = 0
+    i2 = 0
+    while true
+      a1 : Arg? = nil
+      a1 = m1.args[i1] if i1 <= m1_args && i1 < m1.args.size
+      a2 : Arg? = nil
+      a2 = m2.args[i2] if i2 <= m2_args && i2 < m2.args.size
+      if a1.nil?
+        return 0 unless a2.nil?
+      elsif i1 == m1.splat_index
+        return 0 if a2 && a2.default_value
+      elsif a1.default_value.nil?
+        return 0 if a2.nil? || a2.default_value || i2 == m2.splat_index
+      end
+      if a1 && a2
+        verdict = impl_arg_answers(t1, a1, t2, a2, target, plain)
+        return 0 if verdict == 0
+        unknown = true if verdict < 0
+      end
+      done = true
+      unless i1 == m1.splat_index || a1.nil?
+        i1 += 1
+        done = false
+      end
+      unless i2 == m2.splat_index || a2.nil?
+        i2 += 1
+        done = false
+      end
+      break if done
+    end
+
+    double2 = m2.double_splat
+    double1 = m1.double_splat
+    if double2
+      return 0 if double1.nil?
+      verdict = impl_arg_answers(t1, double1, t2, double2, target, plain)
+      return 0 if verdict == 0
+      unknown = true if verdict < 0
+    end
+
+    kargs = [] of Arg
+    if splat1 = m1.splat_index
+      index = splat1 + 1
+      while index < m1.args.size
+        kargs << m1.args[index]
+        index += 1
+      end
+    end
+    if splat2 = m2.splat_index
+      index = splat2 + 1
+      while index < m2.args.size
+        required = m2.args[index]
+        index += 1
+        answer : Arg? = nil
+        at = 0
+        while at < kargs.size
+          if kargs[at].name == required.name
+            answer = kargs[at]
+            kargs.delete_at(at)
+            break
+          end
+          at += 1
+        end
+        answer = double1 if answer.nil?
+        return 0 if answer.nil?
+        verdict = impl_arg_answers(t1, answer, t2, required, target, plain)
+        return 0 if verdict == 0
+        unknown = true if verdict < 0
+      end
+    end
+    at = 0
+    while at < kargs.size
+      rest = kargs[at]
+      at += 1
+      return 0 if rest.default_value.nil?
+      if double2
+        verdict = impl_arg_answers(t1, rest, t2, double2, target, plain)
+        return 0 if verdict == 0
+        unknown = true if verdict < 0
+      end
+    end
+    unknown ? -1 : 1
+  end
+
+  # Hosted AbstractDefChecker#check_arg (323-344), with `self` in the requirement read as
+  # the implementing type (158-166).
+  def impl_arg_answers(t1 : ModuleType, a1 : Arg, t2 : ModuleType, a2 : Arg, target : ModuleType, plain : Bool) : Int32
+    if value2 = a2.default_value
+      value1 = a1.default_value
+      return 0 if value1.nil? || value1.to_s != value2.to_s
+    end
+    r1 = a1.restriction
+    r2 = a2.restriction
+    return 0 if r1 && r2.nil?
+    return 1 if r1.nil? || r2.nil?
+    if r1.to_s == r2.to_s
+      return 1 if r2.is_a?(Self) || !r2.to_s.includes?("self")
+    end
+    return -1 unless plain
+    rt1 = impl_restriction_type(r1, t1, t1)
+    rt2 = impl_restriction_type(r2, t2, target)
+    return -1 if rt1.nil? || rt2.nil?
+    rt2.implements?(rt1) ? 1 : 0
+  end
+
+  # The type a restriction names where *owner* resolves it, when it is a plain type this
+  # pass can compare: a class, struct, module or enum that is not generic. Nil otherwise.
+  def impl_restriction_type(restriction : ASTNode, owner : ModuleType, self_type : ModuleType) : Type?
+    return self_type if restriction.is_a?(Self)
+    return nil unless restriction.is_a?(Path)
+    type = @program.lookup_type_node?(restriction, owner)
+    return nil if type.nil?
+    return nil unless type.is_a?(ModuleType)
+    return nil unless type.as(ModuleType).generic_type_vars.nil?
+    type
+  end
+
+  # Hosted iyi_refuse_impl_collision (1854-1865): an impl's method that takes the place of
+  # one another impl wrote. Asked where the def is added; *replaced* is the def it replaced.
+  def impl_method_collision(node : Def, replaced : Def?, owner : ModuleType) : String?
+    return nil if replaced.nil?
+    mine = @program.impl_def_origins[node.object_id]?
+    theirs = @program.impl_def_origins[replaced.object_id]?
+    return nil if mine.nil? || theirs.nil?
+    return nil if mine.node.object_id == theirs.node.object_id
+    impl_collision_text(owner, node.name, "#{theirs.label} answers#{impl_collision_where(replaced)}", "#{mine.label} writes it again")
+  end
+
+  def impl_collision_where(d : Def) : String
+    if loc = d.location
+      return " (#{loc.filename}:#{loc.line_number})"
+    end
+    ""
+  end
+
+  # Hosted iyi_raise_collision (1967-1976).
+  def impl_collision_text(owner : ModuleType, name : String, first : String, second : String) : String
+    "#{impl_type_label(owner)}##{name} is what #{first}, and #{second}. A type has one method of a name and parameters, so the second would answer for both traits, and a call through the first would run it. Two traits that require the same method can't both be implemented for one type: rename one trait's method, or implement one of them for a type that wraps #{impl_type_label(owner)} (SPEC.md II.6)"
+  end
+
+  def impl_trait_base(type : Type) : Type
+    if base = type.generic_base
+      return base
+    end
+    type
+  end
+
+  # Hosted iyi_same_method (1983-2000) for one candidate: 1 when *other*, a def of *owner*,
+  # takes what *a_def* of *a_owner* takes, 0 when it does not, -1 when a restriction would
+  # have to be read in a generic owner's instance, which this pass does not build here.
+  def impl_same_method(other : Def, owner : ModuleType, a_def : Def, a_owner : ModuleType, self_type : ModuleType) : Int32
+    return 0 if other.abstract
+    return 0 if other.object_id == a_def.object_id && owner.object_id == a_owner.object_id && owner.generic_type_vars.nil?
+    return 0 unless DeclarationOrder.min_size(other) == DeclarationOrder.min_size(a_def) && DeclarationOrder.max_size(other) == DeclarationOrder.max_size(a_def)
+    return 0 unless other.splat_index == a_def.splat_index
+    return 0 unless DeclarationOrder.yields?(other) == DeclarationOrder.yields?(a_def)
+    return 0 unless other.double_splat.nil? == a_def.double_splat.nil?
+    return 0 unless other.args.size == a_def.args.size
+    plain = owner.generic_type_vars.nil? && a_owner.generic_type_vars.nil? && self_type.generic_type_vars.nil?
+    named_from = (other.splat_index || other.args.size - 1) + 1
+    unknown = false
+    i = 0
+    while i < other.args.size
+      arg = other.args[i]
+      mine = a_def.args[i]
+      return 0 if i >= named_from && arg.external_name != mine.external_name
+      i += 1
+      r1 = arg.restriction
+      r2 = mine.restriction
+      if r1.nil? || r2.nil?
+        return 0 unless r1.nil? && r2.nil?
+        next
+      end
+      unless plain
+        unknown = true
+        next
+      end
+      t1 = impl_restriction_type(r1, owner, self_type)
+      t2 = impl_restriction_type(r2, a_owner, self_type)
+      if t1 && t2
+        return 0 unless t1 == t2
+      elsif r1.is_a?(Path) && r2.is_a?(Path) && @program.lookup_type_node?(r1, owner).nil? && @program.lookup_type_node?(r2, a_owner).nil?
+        return 0 unless r1.to_s == r2.to_s
+      else
+        unknown = true
+      end
+    end
+    unknown ? -1 : 1
+  end
+
+  # Hosted iyi_requires? (1941-1948).
+  def impl_trait_requires?(subtrait : Type, base : Type, depth : Int32 = 0) : Bool
+    sub = impl_trait_base(subtrait)
+    return false unless sub.is_a?(TraitType)
+    return false if depth > 32
+    sub.as(TraitType).supertraits.each do |supertrait|
+      return true if impl_trait_base(supertrait).object_id == impl_trait_base(base).object_id
+      return true if impl_trait_requires?(supertrait, base, depth + 1)
+    end
+    false
+  end
+
+  # Hosted iyi_answers_requirement? (1950-1957): 1, 0, or -1 when a comparison is not decided.
+  def impl_answers_requirement(provider : ModuleType, consumer : ModuleType, met_on : String, target : ModuleType) : Int32
+    unknown = false
+    consumer.defs.each do |name, list|
+      next if name == met_on
+      candidates = provider.defs[name]?
+      next if candidates.nil?
+      list.each do |item|
+        next unless item.abstract
+        candidates.each do |candidate|
+          verdict = impl_same_method(candidate, provider, item, consumer, target)
+          return 1 if verdict == 1
+          unknown = true if verdict < 0
+        end
+      end
+    end
+    unknown ? -1 : 0
+  end
+
+  # Hosted iyi_layered? (1930-1935): two traits written one against the other.
+  def impl_layered(one : Type, other : Type, name : String, target : ModuleType) : Int32
+    a = impl_trait_base(one)
+    b = impl_trait_base(other)
+    return 0 if a.object_id == b.object_id
+    return 1 if impl_trait_requires?(a, b) || impl_trait_requires?(b, a)
+    return 0 unless a.is_a?(ModuleType) && b.is_a?(ModuleType)
+    first = impl_answers_requirement(a.as(ModuleType), b.as(ModuleType), name, target)
+    return 1 if first == 1
+    second = impl_answers_requirement(b.as(ModuleType), a.as(ModuleType), name, target)
+    return 1 if second == 1
+    first < 0 || second < 0 ? -1 : 0
+  end
+
+  def impl_collision_unported(label : String, name : String) : String
+    "not ported: #{label}, whether #{name} collides with a method another trait of the type answers (hosted iyi_refuse_default_collision)"
+  end
+
+  # Hosted iyi_refuse_default_collision (1883-1920): the collision of two impls met through
+  # a trait's default method. Asked before the include, of the defaults it brings and of
+  # the methods this impl wrote, against the traits the type already has. The hosted pass
+  # reads restrictions in the traits' instances; where that would decide the answer (a
+  # generic trait or target with a restricted parameter) the impl is refused by name.
+  def check_impl_default_collision(node : ImplDef, label : String, incoming_type : Type, target : ModuleType) : String?
+    return nil unless incoming_type.is_a?(ModuleType)
+    incoming = incoming_type.as(ModuleType)
+    @program.impl_node_traits[node.object_id] = incoming
+    earlier = [] of ModuleType
+    target.parents.each do |parent|
+      base = impl_trait_base(parent)
+      earlier << base.as(ModuleType) if base.trait? && base.is_a?(ModuleType)
+    end
+    incoming_label = impl_type_label(incoming)
+    result : String? = nil
+    incoming.defs.each do |name, list|
+      list.each do |default|
+        next if default.abstract
+        next unless result.nil?
+        brought = "#{label} answers it again with #{incoming_label}'s default"
+        if own_list = target.defs[name]?
+          own_list.each do |own|
+            next unless result.nil?
+            verdict = impl_same_method(own, target, default, incoming, target)
+            next if verdict == 0
+            theirs = @program.impl_def_origins[own.object_id]?
+            if theirs.nil? || theirs.node.object_id == node.object_id
+              break if verdict == 1
+              next
+            end
+            layered = 0
+            if their_trait = @program.impl_node_traits[theirs.node.object_id]?
+              layered = impl_layered(incoming, their_trait, name, target)
+            end
+            if layered == 1
+              break if verdict == 1
+              next
+            end
+            if verdict == 1 && layered == 0 && impl_plain_label?(incoming)
+              result = impl_collision_text(target, name, "#{theirs.label} answers#{impl_collision_where(own)}", brought)
+            else
+              result = impl_collision_unported(label, name)
+            end
+          end
+        end
+        earlier.each do |parent|
+          next unless result.nil?
+          result = impl_parent_collision(parent, default, incoming, incoming, target, name, label, brought)
+        end
+      end
+    end
+    return result unless result.nil?
+
+    impl_body_defs(node).each do |written|
+      next if written.receiver
+      next unless result.nil?
+      if previous = written.previous
+        next unless @program.impl_def_origins.has_key?(previous.object_id)
+      end
+      earlier.each do |parent|
+        next unless result.nil?
+        result = impl_parent_collision(parent, written, target, incoming, target, written.name, label, "#{label} writes it again")
+      end
+    end
+    result
+  end
+
+  # One earlier trait of the target against one method the impl brings or writes (hosted
+  # 1901-1905 and 1914-1918). Nil when the two do not collide.
+  def impl_parent_collision(parent : ModuleType, a_def : Def, a_owner : ModuleType, incoming : ModuleType, target : ModuleType, name : String, label : String, second : String) : String?
+    candidates = parent.defs[name]?
+    return nil if candidates.nil?
+    candidates.each do |other|
+      verdict = impl_same_method(other, parent, a_def, a_owner, target)
+      next if verdict == 0
+      layered = impl_layered(incoming, parent, name, target)
+      return nil if layered == 1
+      if verdict == 1 && layered == 0 && impl_plain_label?(parent) && impl_plain_label?(incoming)
+        parent_label = impl_type_label(parent)
+        first = "impl #{parent_label} for #{impl_type_label(target)} answers with #{parent_label}'s default#{impl_collision_where(other)}"
+        return impl_collision_text(target, name, first, second)
+      end
+      return impl_collision_unported(label, name)
+    end
+    nil
+  end
+
+  # Whether the hosted label of a trait a type implements is its name alone: it has no
+  # parameters whose arguments the label would print (hosted iyi_trait_label, 2012-2024).
+  def impl_plain_label?(trait_mod : ModuleType) : Bool
+    return true unless trait_mod.is_a?(GenericTraitType)
+    trait_mod.as(GenericTraitType).trait_params.empty?
   end
 
   # An impl the hosted pass refuses. Strict mode raises its message; total mode
@@ -4753,6 +5369,9 @@ pub class TopLevelVisitor < Visitor
     end
 
     target_type.add_def(node)
+    if message = impl_method_collision(node, node.previous, target_type)
+      return refuse_impl(message)
+    end
 
     # An instance `initialize` makes a `self.new` with the same arguments, added now
     # so a later `def self.new` finds it through `previous_def`. Its body is filled

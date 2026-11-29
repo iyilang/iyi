@@ -1,0 +1,9 @@
+trait Show
+  abstract def show : String
+end
+
+struct N
+end
+
+impl Show for N
+end

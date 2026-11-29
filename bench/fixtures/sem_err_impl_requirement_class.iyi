@@ -1,0 +1,9 @@
+trait Zero
+  abstract def self.zero : Int32
+end
+
+struct N
+end
+
+impl Zero for N
+end

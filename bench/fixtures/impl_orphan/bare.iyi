@@ -1,0 +1,4 @@
+module impl_orphan/bare
+
+impl Top for Int32
+end

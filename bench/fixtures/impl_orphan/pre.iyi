@@ -1,0 +1,12 @@
+module impl_orphan/pre
+
+import impl_orphan/tr::{Show}
+
+struct Mine
+end
+
+impl Show for Mine
+end
+
+impl Show for String
+end

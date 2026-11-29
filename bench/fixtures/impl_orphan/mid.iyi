@@ -1,0 +1,7 @@
+module impl_orphan/mid
+
+import impl_orphan/tr::{Show}
+import impl_orphan/ty::{Thing}
+
+impl Show for Thing
+end

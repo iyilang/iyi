@@ -246,15 +246,15 @@ check_refusals() {
       bad=1
     fi
   done <<'REFUSALS'
-refuse_threadpointer|tp: threadpointer 1 is not read on x86_64 Windows yet: a thread-local is reached through _tls_index
+refuse_threadpointer|tp: threadpointer 0 is not read on this target: x86_64 Windows reads %gs
 refuse_fs_load|through_fs: a load through a pointer in address space 257 is not lowered for x86_64 Windows: %fs is no thread pointer there
-refuse_gs_load|through_gs: a load through a pointer in address space 256 is not lowered for x86_64
+refuse_gs_store|through_gs: a store through a pointer in address space 256 is not lowered for x86_64
 refuse_tpoff|offset: an asm `@TPOFF` read is not lowered for x86_64 Windows: a thread-local is reached through _tls_index
 refuse_wide_result|pair: a result of 16 bytes is returned through sret: Win64 returns 1, 2, 4 or 8 bytes in rax
 REFUSALS
   return "$bad"
 }
-echo "== 2c. what Windows does not lower is refused by name: the thread pointer, segment loads, the @TPOFF statement, a wide C result"
+echo "== 2c. what Windows does not lower is refused by name: %fs as the thread pointer, a load through %fs, a store through %gs, the @TPOFF statement, a wide C result"
 if check_refusals "$DRV" >"$WORK/refusals.check.log" 2>&1; then
   sed -e 's/^/  /' "$WORK/refusals.check.log"
 else
@@ -306,7 +306,7 @@ else
 fi
 
 # The objects the conformance fixtures and the probe compile to, beside the floor's.
-STANDALONE="win64_abi win64_frames win64_indirect win64_naked win64_unwind"
+STANDALONE="win64_abi win64_frames win64_indirect win64_naked win64_teb win64_unwind"
 echo "== 2d. each object's function table, prologues and unwind data read back as the frame the code generator states"
 shape_total=0
 for base in $objects $STANDALONE; do
@@ -664,6 +664,7 @@ check_twin() {
 check_abi() { check_twin "$1" win64_abi; }
 check_indirect() { check_twin "$1" win64_indirect; }
 check_frames() { check_twin "$1" win64_frames; }
+check_teb() { check_twin "$1" win64_teb; }
 # check_fixture DRV BASE: the fixture, compiled by DRV and linked through the PE executable linker, runs equal to
 # the hosted twin of step 5.
 check_fixture() {
@@ -775,8 +776,8 @@ unwind_runs() {
 }
 
 if [ "$runs" -eq 1 ]; then
-  echo "== 7. Win64 conformance and indirect calls against clang-compiled C, in both directions, and the frame and naked fixtures against their C twins"
-  for name in win64_abi win64_indirect win64_frames win64_naked; do
+  echo "== 7. Win64 conformance and indirect calls against clang-compiled C, in both directions, and the frame, naked and thread-environment-block fixtures against their C twins"
+  for name in win64_abi win64_indirect win64_frames win64_naked win64_teb; do
     if ! build_reference "$name"; then
       fail "the C reference of $name does not build and run"
       continue
@@ -1031,12 +1032,20 @@ prove_mutation "targets: an x86_64 Windows module has no native target" src/comp
   '  if arch == "x86_64" && mod.target.msvc? # x86_64-windows-msvc-only' \
   '  if false && mod.target.msvc? # x86_64-windows-msvc-only' \
   check_target any
+prove_mutation "thread environment block: the block's own address is read at 0x38, not 0x30" "$ISEL" \
+  '    m.imm = 48_i64 # teb-self-offset' \
+  '    m.imm = 56_i64 # teb-self-offset' \
+  check_teb
+prove_mutation "thread environment block: a load through %gs reads at the pointer alone, without the block's address" "$ISEL" \
+  '      return vop(tied(XOp::Add, teb_self, first_leaf(pointer))) # gs-relative-load-base' \
+  '      return vop(first_leaf(pointer)) # gs-relative-load-base' \
+  check_teb
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 23 ] || fail "the mutation inventory is not 23"
+[ "$mutation_total" -eq 25 ] || fail "the mutation inventory is not 25"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 23 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 25 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 13 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 15 ] || fail "the host-limited mutation inventory is incomplete"
   [ "$mutation_caught" -eq 10 ] || fail "not every mutation whose detector reads the object was caught"
 fi
 

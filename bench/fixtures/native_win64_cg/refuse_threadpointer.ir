@@ -2,11 +2,11 @@
 module "refuse_threadpointer"
 target triple = "x86_64-pc-windows-msvc"
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-; Refused by name on x86_64 Windows (bench/native_win64_codegen_exercise.sh): no register is the thread pointer
-; there. %gs is based at the thread environment block, and a thread-local is reached through _tls_index.
+; Refused by name on x86_64 Windows (bench/native_win64_codegen_exercise.sh): %fs is x86_64 Linux's thread
+; pointer. Windows bases %gs at the thread environment block, and `threadpointer gs` reads that (win64_teb.ir).
 define i64 @tp() {
 entry:
-  %p = threadpointer gs
+  %p = threadpointer fs
   %v = ptrtoint ptr %p to i64
   ret i64 %v
 }

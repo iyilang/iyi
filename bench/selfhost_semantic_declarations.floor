@@ -129,9 +129,9 @@ src/compiler/macros/type_facts.iyi 24
 src/compiler/native/aarch64/abi.iyi 2
 src/compiler/native/aarch64/asm.iyi 78
 # file shrank: the file holds 42 declarations and every one agrees; this row was 55 while the file held more
-src/compiler/native/aarch64/encode.iyi 42
-src/compiler/native/aarch64/fold.iyi 7
-src/compiler/native/aarch64/isel.iyi 179
+src/compiler/native/aarch64/encode.iyi 44
+src/compiler/native/aarch64/fold.iyi 15
+src/compiler/native/aarch64/isel.iyi 195
 src/compiler/native/aarch64/opcodes.iyi 5
 src/compiler/native/aarch64/regs.iyi 37
 src/compiler/native/amd64/abi.iyi 38
@@ -146,7 +146,7 @@ src/compiler/native/asm/inventory.iyi 88
 src/compiler/native/const_expr.iyi 11
 src/compiler/native/driver.iyi 13
 src/compiler/native/emit.iyi 30
-src/compiler/native/frame.iyi 7
+src/compiler/native/frame.iyi 8
 src/compiler/native/jump_table.iyi 12
 src/compiler/native/link/codesign.iyi 22
 src/compiler/native/link/elf_exe.iyi 128
@@ -157,7 +157,7 @@ src/compiler/native/link/macho_exe.iyi 153
 src/compiler/native/link/pe_exe.iyi 168
 src/compiler/native/link/pe_imports.iyi 6
 src/compiler/native/lower.iyi 48
-src/compiler/native/mir.iyi 234
+src/compiler/native/mir.iyi 240
 src/compiler/native/mir_clean.iyi 4
 src/compiler/native/obj/coff.iyi 132
 src/compiler/native/obj/elf.iyi 138
@@ -169,7 +169,7 @@ src/compiler/native/regalloc_linear.iyi 78
 src/compiler/native/rt/builtins_text.iyi 5
 src/compiler/native/rt/start_wasm32_text.iyi 5
 # file shrank: the file holds 51 declarations and every one agrees; this row was 52 while the file held more
-src/compiler/native/target.iyi 51
+src/compiler/native/target.iyi 53
 src/compiler/native/targets.iyi 4
 src/compiler/native/thread_locals.iyi 2
 src/compiler/native/wasm/codegen.iyi 90

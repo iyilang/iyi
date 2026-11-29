@@ -493,11 +493,12 @@
   one test with 8,000 constant incomings and 74 s for a chain of 2,000
   tests, now 0.7 s and 1.4 s. A chain is still quadratic in the merger,
   which rewrites the shared successor's predecessor list once per merged
-  test (55 s of CPU at 16,000 tests, 1.8 s without threading). Threading
-  the back edge of a loop whose header is the test can leave a cycle with
-  two entries; `licm` and `prove` skip such a function.
-  `bench/native_opt_exercise.sh`
-  gains 11 fixtures and 10 broken copies.
+  test (55 s of CPU at 16,000 tests, 1.8 s without threading). A test that
+  is a loop header (a retreating edge enters it) is not threaded, as LLVM's
+  jump threading refuses: moving its back edge, or an entry while another
+  entry stays, would give the loop a second entry, and `licm` and `prove`
+  skip a function with an irreducible cycle. `bench/native_opt_exercise.sh`
+  gains 15 fixtures and 13 broken copies.
 
 - **`cse` follows the marking flag's address instead of every constant, and
   removes a zeroing `memset` that is overwritten (PR 280).** A load of

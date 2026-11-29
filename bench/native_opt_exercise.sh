@@ -304,6 +304,11 @@ for name in thread_shared_succ thread_two_phis thread_side_effect thread_phi_use
 # an xor with false, which is no wrapper.
 for name in thread_branch_inverted thread_value_inverted thread_succ_phi; do fixture_check cfg-simplify "$name" changed; done
 for name in thread_pred_two_preds thread_wrapper_used_elsewhere thread_xor_false; do fixture_check cfg-simplify "$name" keep; done
+# A test that is a loop header is no test. Threading its back edge, or an entry while another entry stays, gives the
+# loop a second entry, and licm and prove skip a function with an irreducible cycle: licm still hoists after cfg-simplify.
+# thread_back_edge's test is a header now; thread_self_edge keeps the self-edge refusal pinned on a test that is none.
+for name in thread_loop_header thread_loop_header_entry thread_self_edge; do fixture_check cfg-simplify "$name" keep; done
+fixture_check cfg-simplify,licm thread_loop_header_licm changed cfg-simplify
 for name in straight_line diamond loop nested_loops uninitialized_read pointer_slot i1_slot null_uninitialized unreachable_predecessor; do fixture_check mem2reg "$name" changed; done
 for name in escaping_slot volatile_slot aggregate_slot atomic_slot tls_slot stored_address unreachable_slot_use; do fixture_check mem2reg "$name" keep; done
 for name in fold_int fold_icmp_signed identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global; do fixture_check simplify "$name" changed; done
@@ -1290,8 +1295,23 @@ mutation_result R3M9
 prove_mutation 'R3M10: an edge may become a self edge' src/compiler/ir/opt/cfg_simplify.iyi \
   '    return false if target == block || target == from' \
   '    return false if target == block # mutation R3-self: a self edge is allowed' \
-  -- mutation_check R3M10 cfg-simplify thread_back_edge || fail 'R3M10 was not caught'
+  -- mutation_check R3M10 cfg-simplify thread_self_edge || fail 'R3M10 was not caught'
 mutation_result R3M10
+prove_mutation 'R3M11: a loop header is a test (back edge)' src/compiler/ir/opt/cfg_simplify.iyi \
+  '    return false if loop_header?(block) # mutation R3-header: a loop header is no test' \
+  '    nil # mutation R3-header: a loop header is no test' \
+  -- mutation_check R3M11 cfg-simplify thread_loop_header || fail 'R3M11 was not caught'
+mutation_result R3M11
+prove_mutation 'R3M12: a loop header is a test (entry edge)' src/compiler/ir/opt/cfg_simplify.iyi \
+  '    return false if loop_header?(block) # mutation R3-header: a loop header is no test' \
+  '    nil # mutation R3-header: a loop header is no test' \
+  -- mutation_check R3M12 cfg-simplify thread_loop_header_entry || fail 'R3M12 was not caught'
+mutation_result R3M12
+prove_mutation 'R3M13: a loop header is a test (licm after cfg-simplify)' src/compiler/ir/opt/cfg_simplify.iyi \
+  '    return false if loop_header?(block) # mutation R3-header: a loop header is no test' \
+  '    nil # mutation R3-header: a loop header is no test' \
+  -- mutation_check R3M13 cfg-simplify,licm thread_loop_header_licm cfg-simplify || fail 'R3M13 was not caught'
+mutation_result R3M13
 prove_mutation 'M12: stores invalidate earlier loads' src/compiler/ir/opt/cse.iyi \
   '        version = @boundaries[inst] # mutation CSE-store: invalidate loads at each store' \
   '        version = @entry_version[block] # mutation CSE-store: invalidate loads at each store' \

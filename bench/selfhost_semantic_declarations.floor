@@ -157,19 +157,20 @@ src/compiler/native/link/macho_exe.iyi 153
 src/compiler/native/link/pe_exe.iyi 168
 src/compiler/native/link/pe_imports.iyi 6
 src/compiler/native/lower.iyi 48
-src/compiler/native/mir.iyi 240
+src/compiler/native/mir.iyi 243
 src/compiler/native/mir_clean.iyi 4
+src/compiler/native/mir_const.iyi 7
 src/compiler/native/obj/coff.iyi 132
 src/compiler/native/obj/elf.iyi 138
 src/compiler/native/obj/macho.iyi 174
 src/compiler/native/obj/object.iyi 180
 src/compiler/native/regalloc.iyi 4
 # file shrank: the file holds 78 declarations and every one agrees; this row was 80 while the file held more
-src/compiler/native/regalloc_linear.iyi 78
+src/compiler/native/regalloc_linear.iyi 94
 src/compiler/native/rt/builtins_text.iyi 5
 src/compiler/native/rt/start_wasm32_text.iyi 5
 # file shrank: the file holds 51 declarations and every one agrees; this row was 52 while the file held more
-src/compiler/native/target.iyi 53
+src/compiler/native/target.iyi 56
 src/compiler/native/targets.iyi 4
 src/compiler/native/thread_locals.iyi 2
 src/compiler/native/wasm/codegen.iyi 90

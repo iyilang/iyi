@@ -144,7 +144,7 @@ src/compiler/native/asm/constraints.iyi 24
 src/compiler/native/asm/inventory.iyi 75
 src/compiler/native/const_expr.iyi 21
 # file shrank: the file holds 55 nodes and every one matches; this row was 61 while the file held more
-src/compiler/native/driver.iyi 55
+src/compiler/native/driver.iyi 57
 src/compiler/native/emit.iyi 47
 # file shrank: the file holds 13 nodes and every one matches; this row was 15 while the file held more
 src/compiler/native/frame.iyi 14
@@ -158,19 +158,20 @@ src/compiler/native/link/macho_exe.iyi 155
 src/compiler/native/link/pe_exe.iyi 177
 src/compiler/native/link/pe_imports.iyi 5
 src/compiler/native/lower.iyi 60
-src/compiler/native/mir.iyi 107
+src/compiler/native/mir.iyi 110
 src/compiler/native/mir_clean.iyi 12
+src/compiler/native/mir_const.iyi 15
 src/compiler/native/obj/coff.iyi 138
 src/compiler/native/obj/elf.iyi 144
 src/compiler/native/obj/macho.iyi 179
 src/compiler/native/obj/object.iyi 106
 src/compiler/native/regalloc.iyi 14
 # file shrank: the file holds 83 nodes and every one matches; this row was 87 while the file held more
-src/compiler/native/regalloc_linear.iyi 83
+src/compiler/native/regalloc_linear.iyi 98
 src/compiler/native/rt/builtins_text.iyi 4
 src/compiler/native/rt/start_wasm32_text.iyi 4
 # file shrank: the file holds 59 nodes and every one matches; this row was 60 while the file held more
-src/compiler/native/target.iyi 61
+src/compiler/native/target.iyi 64
 src/compiler/native/targets.iyi 28
 src/compiler/native/thread_locals.iyi 12
 src/compiler/native/wasm/codegen.iyi 94

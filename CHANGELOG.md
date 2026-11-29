@@ -488,12 +488,15 @@
   predecessor already reaches, a predecessor with two edges into the test,
   a self edge, a successor with an `i1` phi and a test value used outside
   the test are refused. The threader does linear work per test and threads
-  a chain of tests in one run: the PR's first form took 10.4 s for one test
-  with 8,000 constant incomings and 74 s for a chain of 2,000 tests, now
-  0.7 s and 10.3 s, the second being what the block merger already takes
-  for 2,000 blocks merging into one successor. Threading the back edge of
-  a loop whose header is the test can leave a cycle with two entries;
-  `licm` and `prove` skip such a function. `bench/native_opt_exercise.sh`
+  a chain of tests in one run, and the block merger rewrites a
+  predecessor list in one pass: the PR's first form took 10.4 s of CPU for
+  one test with 8,000 constant incomings and 74 s for a chain of 2,000
+  tests, now 0.7 s and 1.4 s. A chain is still quadratic in the merger,
+  which rewrites the shared successor's predecessor list once per merged
+  test (55 s of CPU at 16,000 tests, 1.8 s without threading). Threading
+  the back edge of a loop whose header is the test can leave a cycle with
+  two entries; `licm` and `prove` skip such a function.
+  `bench/native_opt_exercise.sh`
   gains 11 fixtures and 10 broken copies.
 
 - **`cse` follows the marking flag's address instead of every constant, and

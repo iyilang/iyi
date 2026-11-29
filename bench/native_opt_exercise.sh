@@ -299,6 +299,11 @@ for name in unreachable_block merge_chain forward_empty condbr_same_targets; do 
 fixture_check cfg-simplify forward_blocked_by_phi_conflict keep
 for name in thread_or thread_and thread_const thread_inverted; do fixture_check cfg-simplify "$name" changed; done
 for name in thread_shared_succ thread_two_phis thread_side_effect thread_phi_used_elsewhere thread_into_bool_phi thread_switch_edges thread_back_edge; do fixture_check cfg-simplify "$name" keep; done
+# Review fixtures for the threading rules no fixture pinned: the branch's and the value's inversions, the successor's
+# phi taking the test's own incoming, a predecessor with a second predecessor, a wrapper used outside the test, and
+# an xor with false, which is no wrapper.
+for name in thread_branch_inverted thread_value_inverted thread_succ_phi; do fixture_check cfg-simplify "$name" changed; done
+for name in thread_pred_two_preds thread_wrapper_used_elsewhere thread_xor_false; do fixture_check cfg-simplify "$name" keep; done
 for name in straight_line diamond loop nested_loops uninitialized_read pointer_slot i1_slot null_uninitialized unreachable_predecessor; do fixture_check mem2reg "$name" changed; done
 for name in escaping_slot volatile_slot aggregate_slot atomic_slot tls_slot stored_address unreachable_slot_use; do fixture_check mem2reg "$name" keep; done
 for name in fold_int fold_icmp_signed identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global; do fixture_check simplify "$name" changed; done
@@ -342,8 +347,13 @@ unroll_fixture_check() {
 }
 unroll_fixture_check inline recursive_outside inline
 unroll_fixture_check inline guards inline
+# The budget is the module's size after each function settles: two callers take the callee and the next two are
+# refused. A second run starts from a larger module and a larger budget, so this checks the golden and determinism.
+unroll_fixture_check inline budget_settled_across_callers inline
 fixture_check deadfn roots changed
 fixture_check deadfn global_keep keep
+# A function called only from a raise path is still called.
+fixture_check deadfn raise_path_callee keep
 fixture_check deadfn asm_keep keep
 fixture_check deadfn asm_names changed
 

@@ -1,0 +1,14 @@
+; iyi-ir 1
+source_filename = "marking_flag_call_leak_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+@__iyi_marking = external global i8
+declare external ptr @registry(ptr)
+define internal i8 @marking_flag_call_leak_keep() {
+entry:
+  %view = call ptr (ptr) @registry(ptr @__iyi_marking)
+  %b = load i8, ptr %view, align 1
+  %c = load i8, ptr %view, align 1
+  %sum = add i8 %b, %c
+  ret i8 %sum
+}

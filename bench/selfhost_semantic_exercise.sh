@@ -581,9 +581,13 @@ prove_mutation "trait supertrait self-requirement check is bypassed" "$SEM" \
   -- check_decl_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# The mutated text is the alias visit's own test. The bare `if ex = existing` is first
+# written where a class is reopened: bypassed there, the prelude's `Tuple` is declared
+# again as a new type and its impl is refused, so the mutant died before any fixture
+# told it apart.
 prove_mutation "alias redefinition rejection is bypassed" "$SEM" \
-  "if ex = existing" \
-  "if false && (ex = existing)" \
+  $'    if ex = existing\n      if ex.is_a?(AliasType)\n        raise("alias' \
+  $'    if false && (ex = existing)\n      if ex.is_a?(AliasType)\n        raise("alias' \
   -- check_decl_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

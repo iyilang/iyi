@@ -164,7 +164,7 @@ Each row is held at its measured verdict in the gate's exact known list: a row t
 
 ### Pipeline rows held below run-equal
 
-`bench/selfhost_pipeline.known` holds four files at the phase they measure, not run-equal: `src/compiler/tools/parse.iyi` stops in declarations because the bodies pass does not narrow a `(String | Nil)` value the hosted compiler narrows (`undefined method 'empty?' for Nil`). The three `bench/fixtures/lowprim_checked_wide_*.iyi` fixtures stop there because the bodies pass refuses a wide operand the hosted compiler accepts (`expected argument #1 to 'Int32#+'` or `'Int32#-'` `to be Int32, not Int64`).
+`bench/selfhost_pipeline.known` holds three files at the phase they measure, not run-equal: the three `bench/fixtures/lowprim_checked_wide_*.iyi` fixtures stop in declarations because the bodies pass refuses a wide operand the hosted compiler accepts (`expected argument #1 to 'Int32#+'` or `'Int32#-'` `to be Int32, not Int64`).
 
 ### lower_calls' call_expansion provenance (closed)
 

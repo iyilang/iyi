@@ -45,6 +45,59 @@ def check_merge(flag : Bool, other : Bool)
   end
 end
 
+class Node
+  def touch
+    1
+  end
+
+  def other
+    Leaf.new
+  end
+end
+
+class Pair < Node
+end
+
+class Leaf < Node
+end
+
+def expand_pair(node : Pair)
+  Leaf.new
+end
+
+# One arm assigns a value that has no type in this instance: `node.other` when `node` is a Pair.
+def check_dead_arm(node : Node, seen : Node?)
+  tree = seen
+  if tree.nil?
+    if node.is_a?(Pair)
+      tree = expand_pair(node.as(Pair))
+    else
+      tree = node.other
+    end
+  end
+  tree.touch
+end
+
+# The then branch has no types when `first` is nil, and still assigns `name`.
+def check_dead_then(first : Item?, fallback : Item)
+  if first
+    name = first
+  else
+    name = fallback
+  end
+  name
+end
+
+# The else branch has no types when `node` is a Pair, and still assigns `found`.
+def check_dead_else(node : Node, fallback : Leaf)
+  if node.is_a?(Pair)
+    found = fallback
+  else
+    found = node.other
+  end
+  found
+end
+
 item = Item.new
 choice = if true
            item
@@ -80,3 +133,6 @@ check_nested(choice, other, true)
 check_grouped(choice, other, true)
 check_negation(choice)
 check_merge(other, true)
+check_dead_arm(Pair.new, nil)
+check_dead_then(nil, item)
+check_dead_else(Pair.new, Leaf.new)

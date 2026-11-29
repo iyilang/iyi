@@ -419,6 +419,20 @@ pub class MacroMethods
 
     if rec.is_a?(TypeNode)
       tn = rec.as(TypeNode)
+      # Hosted TypeNode#interpret `<=` (methods.cr): whether the type implements the other.
+      # Answered from the ancestors a caller supplied; without them it is not answered.
+      if method == "<=" && args.size == 1 && args[0].is_a?(TypeNode)
+        other = args[0].as(TypeNode)
+        return BoolLiteral.new(true) if tn.name == other.name
+        if known = tn.facts
+          if known.ancestors_known
+            known.ancestors.each do |ancestor|
+              return BoolLiteral.new(true) if ancestor.name == other.name
+            end
+            return BoolLiteral.new(false)
+          end
+        end
+      end
       # Hosted methods.cr:2301-2311, 2618-2640: names are identifiers and
       # `constant` returns the constant's syntax, not its string value.
       if facts = tn.facts

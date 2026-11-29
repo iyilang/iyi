@@ -95,8 +95,8 @@ pub class MacroEngine
   # Expands one call of a macro and reports each top-level site with the text
   # it expanded to. The sites share one interpreter, so variables and fresh
   # names carry from one site to the next, as they do within one expansion.
-  def report(a_macro : Macro, call : Call) : MacroReport
-    interp = MacroInterpreter.new(call.block, flags, "<Program>", host_flags_now)
+  def report(a_macro : Macro, call : Call, path_lookup : Proc(Path, ASTNode?)? = nil) : MacroReport
+    interp = MacroInterpreter.new(call.block, flags, "<Program>", host_flags_now, path_lookup)
     interp.confinement = @confinement
     interp.macro_file = MacroEngine.file_of(a_macro.location)
     interp.bind_args(a_macro, call)
@@ -192,9 +192,9 @@ pub class MacroEngine
 
   # The expansion, or the failure that stopped it: a macro that raises, or one that calls a macro method this
   # engine does not port. A caller that can refuse the call where it is written answers with this.
-  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram) : ASTNode | MacroFailure
+  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil) : ASTNode | MacroFailure
     use_host_flags(normalizer.host_flags)
-    rep = report(a_macro, call)
+    rep = report(a_macro, call, path_lookup)
     if f = rep.failure
       return f
     end

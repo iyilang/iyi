@@ -1,0 +1,5 @@
+struct Point
+  @x : Int32
+
+  derive missing
+end

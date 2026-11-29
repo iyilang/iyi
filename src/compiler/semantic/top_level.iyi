@@ -11,6 +11,10 @@ import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/transformer::{Transformer}
 import compiler/macros/engine::{MacroEngine}
 import compiler/macros/target_flags::{MacroTargetFlags}
+import compiler/macros/interpreter::{MacroFailure}
+import compiler/macros/ast::{TypeNode}
+import compiler/macros/type_facts::{MacroAncestorFact, MacroTypeFacts}
+import compiler/syntax/ast::{ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/normalizer::{NormalizerProgram}
 
@@ -3393,6 +3397,7 @@ pub class TopLevelVisitor < Visitor
           # A lowercase name is a def the file declares (`import a/b::{refuse_port}`):
           # the calls slice resolves calls to it, so the pass records it here.
           defs = unit.as(ModuleType).defs[name]?
+          next if defs.nil? && import_macro(unit.as(ModuleType), name)
           unless defs
             refuse_port("undefined constant #{name} in '#{written}'")
           end
@@ -3414,8 +3419,58 @@ pub class TopLevelVisitor < Visitor
         public_defs = defs.reject { |d| d.visibility == Visibility::Private }
         add_imported_defs(name, public_defs) unless public_defs.empty?
       end
+      unit.as(ModuleType).macros.each_key { |name| import_macro(unit.as(ModuleType), name) }
     end
     false
+  end
+
+  # The modules whose exported macro of each name this file imported (hosted
+  # using_modules with UsingModule#exports?). A derive finds its macro here.
+  @import_macros : Hash(String, Array(ModuleType)) = Hash(String, Array(ModuleType)).new
+
+  def import_macro(unit : ModuleType, name : String) : Bool
+    list = unit.macros[name]?
+    return false if list.nil?
+    exported = false
+    list.each { |item| exported = true unless iyi_unexported?(unit, item.visibility) }
+    return false unless exported
+    units = @import_macros[name]?
+    if units.nil?
+      units = [] of ModuleType
+      @import_macros[name] = units
+    end
+    known = false
+    units.each { |item| known = true if item.object_id == unit.object_id }
+    units << unit unless known
+    true
+  end
+
+  # Hosted Call#lookup_macro (call.cr:1161-1213): the scope's own macro, where a def of
+  # the name ends the lookup; then one another module exported and this file imported,
+  # which two modules may not both supply.
+  def lookup_derive_macro(call : Call) : Macro?
+    found = @current_type.lookup_call_macro_in_scope?(call)
+    return found.as(Macro) if found.is_a?(Macro)
+    return nil if found == true
+    found = @program.lookup_call_macro_in_scope?(call)
+    return found.as(Macro) if found.is_a?(Macro)
+    units = @import_macros[call.name]?
+    return nil if units.nil?
+    chosen : Macro? = nil
+    chosen_in : ModuleType? = nil
+    i = 0
+    while i < units.size
+      unit = units[i]
+      i += 1
+      result = unit.lookup_call_macro_in_scope?(call)
+      next unless result.is_a?(Macro)
+      if chosen_in
+        raise("'#{call.name}' is ambiguous here: it is exported as a macro by both #{chosen_in.full_name} and #{unit.full_name}. Qualify the call, or narrow one of the imports' name lists.")
+      end
+      chosen = result.as(Macro)
+      chosen_in = unit
+    end
+    chosen
   end
 
   # Two imports supplying the same name are not an error where the imports are written:
@@ -3720,7 +3775,9 @@ pub class TopLevelVisitor < Visitor
     old_type = @current_type
     @current_type = type
     @program.type_bodies << TypeBody.new(type, node.body, @program.current_imports)
+    @derive_owners << node
     node.body.accept(self)
+    @derive_owners.pop
     @current_type = old_type
     false
   end
@@ -5514,7 +5571,142 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
+  # The class or struct declaration each `derive` sits inside (hosted @derive_owners).
+  @derive_owners : Array(ClassDef) = [] of ClassDef
+
+  # Hosted expand_derive (top_level_visitor.cr:2788-2837): `derive described` in a type
+  # body. One expansion per name, left to right; each macro is handed a description of
+  # the declaration and what it generates is declared in the type like anything else.
+  def expand_derive(node : Call) : Nil
+    owner = @derive_owners.last
+    if node.args.empty? || node.named_args || node.block
+      raise("`derive` takes one or more exported macro names, for example `derive equality`")
+    end
+    generated = [] of ASTNode
+    scope = @current_type
+    lookup = ->(path : Path) : ASTNode? do
+      found = @program.lookup_type_path?(path, scope)
+      found.nil? ? nil : derive_type_node(found.as(Type))
+    end
+    node.args.each do |argument|
+      name = derive_macro_name(argument)
+      call = Call.new(nil, name, [describe_derive_target(owner, node)] of ASTNode)
+      call.location = node.location
+      a_macro = lookup_derive_macro(call)
+      if a_macro.nil?
+        raise("`#{name}` is not an available derive macro. Define it as `pub macro #{name}(declaration)` and import it, `import MODULE::{#{name}}`")
+      end
+      engine = MacroEngine.new(@program.normalizer.macro_flags)
+      expanded = engine.expand_or_failure(a_macro, call, @program.normalizer, lookup)
+      if expanded.is_a?(MacroFailure)
+        refuse_port("derive #{name}: its macro did not expand in this front end: #{expanded.as(MacroFailure).message}")
+      end
+      tree = expanded.as(ASTNode)
+      call.expanded = tree
+      tree.accept(self)
+      generated << tree
+    end
+    node.expanded = generated.size == 1 ? generated[0] : Expressions.new(generated)
+    nil
+  end
+
+  # Hosted describe_derive_target (2867-2898): the declaration's own name and the fields
+  # written in its body, each with the type it was written as. A macro call below the
+  # derive has not run, so its fields are not there to read, and that is refused.
+  def describe_derive_target(owner : ClassDef, derive : Call) : ASTNode
+    fields = [] of ASTNode
+    body = owner.body
+    declarations = body.is_a?(Expressions) ? body.as(Expressions).expressions : [body] of ASTNode
+    seen_derive = false
+    declarations.each do |declaration|
+      if declaration.object_id == derive.object_id
+        seen_derive = true
+        next
+      end
+      if seen_derive && declaration.is_a?(Call)
+        below = declaration.as(Call)
+        if below.expanded.nil? && below.name != "derive"
+          raise("`#{derive_macro_name(derive.args[0])}` cannot read `#{below.name}` because it is written below the derive, and a macro's declarations only exist once it has run. Move `derive` below `#{below.name}`")
+        end
+      end
+      collect_derive_fields(declaration, fields)
+    end
+    names = owner.name.as(Path).names
+    NamedTupleLiteral.new([
+      NamedTupleLiteral::Entry.new("name", StringLiteral.new(names[names.size - 1])),
+      NamedTupleLiteral::Entry.new("fields", ArrayLiteral.new(fields)),
+    ])
+  end
+
+  # Hosted collect_derive_fields (2903-2919): the body's own level and macro expansions.
+  def collect_derive_fields(node : ASTNode, fields : Array(ASTNode)) : Nil
+    if node.is_a?(Expressions)
+      node.as(Expressions).expressions.each { |expression| collect_derive_fields(expression, fields) }
+    elsif node.is_a?(Call)
+      if expanded = node.as(Call).expanded
+        collect_derive_fields(expanded, fields)
+      end
+    elsif node.is_a?(TypeDeclaration)
+      declaration = node.as(TypeDeclaration)
+      var = declaration.var
+      return nil unless var.is_a?(InstanceVar)
+      # Hosted derive_field_type (2933-2938): a name this module cannot see answers nil.
+      found = @program.lookup_type_node?(declaration.declared_type, @current_type)
+      type_node : ASTNode = NilLiteral.new
+      type_node = derive_type_node(found) unless found.nil?
+      fields << NamedTupleLiteral.new([
+        NamedTupleLiteral::Entry.new("name", StringLiteral.new(var.as(InstanceVar).name)),
+        NamedTupleLiteral::Entry.new("type", type_node),
+      ])
+    end
+    nil
+  end
+
+  # A type as a derive macro reads it: its name, and the ancestors `<=` is answered from.
+  def derive_type_node(type : Type) : ASTNode
+    node = TypeNode.new(type.full_name)
+    facts = MacroTypeFacts.new
+    facts.ancestors_known = true
+    derive_ancestors(type, facts, Set(UInt64).new)
+    node.facts = facts
+    node
+  end
+
+  def derive_ancestors(type : Type, facts : MacroTypeFacts, seen : Set(UInt64)) : Nil
+    holder = type
+    if base = type.generic_base
+      holder = base
+    end
+    return nil unless holder.is_a?(ModuleType)
+    holder.as(ModuleType).parents.each do |parent|
+      next if seen.includes?(parent.object_id)
+      seen.add(parent.object_id)
+      facts.ancestors << MacroAncestorFact.new(parent.full_name, [] of Def)
+      derive_ancestors(parent, facts, seen)
+    end
+    nil
+  end
+
+  # Hosted derive_macro_name (2940-2952).
+  def derive_macro_name(name : ASTNode) : String
+    if name.is_a?(Path)
+      names = name.as(Path).names
+      return names[0] if names.size == 1
+      raise("expected an exported macro name after `derive`, not a path")
+    end
+    if name.is_a?(Call)
+      call = name.as(Call)
+      return call.name if call.obj.nil? && call.args.empty? && call.block.nil?
+      raise("expected an exported macro name after `derive`, not a call")
+    end
+    raise("expected an exported macro name after `derive`, not an expression")
+  end
+
   def visit(node : Call) : Bool
+    if node.name == "derive" && node.obj.nil? && !@derive_owners.empty?
+      expand_derive(node)
+      return false
+    end
     if node.obj.nil?
       if a_macro = @current_type.lookup_call_macro?(node)
         engine = MacroEngine.new(@program.normalizer.macro_flags)

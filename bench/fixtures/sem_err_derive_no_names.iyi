@@ -1,0 +1,6 @@
+macro described(declaration)
+end
+
+struct Point
+  derive
+end

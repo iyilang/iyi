@@ -1,5 +1,6 @@
 # Stage-one sample floors: path<TAB>same, or path<TAB>refused<TAB>first diagnostic line. A plain path is
-# darwin's row and path@linux-x86_64 is Linux x86_64's; a host reads and writes only its own rows.
+# darwin's row, path@linux-x86_64 is Linux x86_64's and path@windows-x86_64 is Windows x86_64's; a host reads
+# and writes only its own rows.
 # Raise with SAMPLES_RAISE=1 bash bench/selfhost_samples_exercise.sh; a same row never falls.
 samples/iyi/basics.iyi	same
 samples/iyi/calc.iyi	same
@@ -57,3 +58,31 @@ samples/iyi/std_time.iyi@linux-x86_64	same
 samples/iyi/visited.iyi@linux-x86_64	same
 samples/iyi/webapp.iyi@linux-x86_64	refused	iyi: panic: no overload matches 'Proc#call' with type Kemal::Router::Context
 samples/iyi/workers.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of samples/iyi/workers.iyi:19:7 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
+samples/iyi/basics.iyi@windows-x86_64	same
+samples/iyi/calc.iyi@windows-x86_64	same
+samples/iyi/collections.iyi@windows-x86_64	refused	Error: undefined constant Elem
+samples/iyi/config.iyi@windows-x86_64	refused	iyi: panic: lower: visit(an exhaustive case (hosted cleanup_transformer.cr: replace_unreachable_if_needed)) (hosted codegen.cr) is not ported yet
+samples/iyi/cores.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::WSABuf.new' with type
+samples/iyi/derive.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Samples::Derive::Point#described' with type
+samples/iyi/enums.iyi@windows-x86_64	refused	iyi: panic: type mismatch for return type: expected Array(Enum), got Array(Samples::Enums::Level)
+samples/iyi/errors.iyi@windows-x86_64	refused	iyi: panic: lower: visit(an exhaustive case (hosted cleanup_transformer.cr: replace_unreachable_if_needed)) (hosted codegen.cr) is not ported yet
+samples/iyi/files.iyi@windows-x86_64	same
+samples/iyi/format.iyi@windows-x86_64	refused	iyi: panic: unsupported node: Splat
+samples/iyi/formatting.iyi@windows-x86_64	same
+samples/iyi/generics.iyi@windows-x86_64	refused	iyi: panic: undefined constant X
+samples/iyi/grid.iyi@windows-x86_64	same
+samples/iyi/hello.iyi@windows-x86_64	same
+samples/iyi/immutable.iyi@windows-x86_64	refused	Error: undefined constant Elem
+samples/iyi/init_order.iyi@windows-x86_64	same
+samples/iyi/inventory.iyi@windows-x86_64	same
+samples/iyi/io.iyi@windows-x86_64	same
+samples/iyi/modules.iyi@windows-x86_64	same
+samples/iyi/sessions.iyi@windows-x86_64	same
+samples/iyi/shapes.iyi@windows-x86_64	same
+samples/iyi/socket.iyi@windows-x86_64	refused	iyi: panic: undefined method 'new' for Std::Slice::Slice(UInt8)
+samples/iyi/std_iterator.iyi@windows-x86_64	refused	iyi: panic: type mismatch for return type: expected Std::Iterator::TakeIterator(Std::Iterator::Iterator(Int32), Int32), got Std::Iterator::TakeIterator(Samples::StdIterator::NaturalNumbers, Int32)
+samples/iyi/std_text.iyi@windows-x86_64	same
+samples/iyi/std_time.iyi@windows-x86_64	same
+samples/iyi/visited.iyi@windows-x86_64	same
+samples/iyi/webapp.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Proc#call' with type Kemal::Router::Context
+samples/iyi/workers.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of samples/iyi/workers.iyi:19:7 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet

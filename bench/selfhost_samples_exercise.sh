@@ -9,9 +9,10 @@
 # A same row must remain same. A refusal becoming same, or changing its first
 # diagnostic, needs an explicit floor raise; differences are always failures.
 #
-# Stage one builds natively on macOS arm64 and on Linux x86_64. A plain row is
-# darwin's verdict and a path@linux-x86_64 row is Linux x86_64's; a host reads
-# and writes only its own rows, under the same rules.
+# Stage one builds natively on macOS arm64, on Linux x86_64 and on Windows
+# x86_64. A plain row is darwin's verdict, a path@linux-x86_64 row is Linux
+# x86_64's and a path@windows-x86_64 row is Windows x86_64's; a host reads and
+# writes only its own rows, under the same rules.
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)" || exit 1
@@ -37,6 +38,7 @@ RESULTS="$WORK/results.tsv"
 case "$RAISE" in 0|1) ;; *) echo 'SAMPLES_RAISE must be 0 or 1' >&2; exit 1 ;; esac
 FLOOR_SUFFIX=""
 [ "$HOST_ID" = linux-x86_64 ] && FLOOR_SUFFIX="@linux-x86_64"
+[ "$HOST_ID" = windows-x86_64 ] && FLOOR_SUFFIX="@windows-x86_64"
 export IYI_PATH="$REPO_NATIVE/src"
 export IYI_CACHE_DIR="$WORK_NATIVE/cache"
 export LC_ALL=C
@@ -50,17 +52,17 @@ if ! "$IYI" build -o "$STAGE1_NATIVE" "$REPO_NATIVE/src/compiler/stage1.iyi" > "
   exit 1
 fi
 
-# The stage-one command refuses native builds on every host but macOS arm64 and Linux x86_64.
+# The stage-one command refuses native builds on every host but macOS arm64, Linux x86_64 and Windows x86_64.
 # Verify that real refusal rather than presenting an unrun corpus as a pass.
-if [ "$HOST_ID" != darwin-arm64 ] && [ "$HOST_ID" != linux-x86_64 ]; then
+if [ "$HOST_ID" != darwin-arm64 ] && [ "$HOST_ID" != linux-x86_64 ] && [ "$HOST_ID" != windows-x86_64 ]; then
   rc=0
   "$STAGE1" build -o "$WORK_NATIVE/unsupported$EXE" "$REPO_NATIVE/samples/iyi/hello.iyi" > "$WORK/unsupported.log" 2>&1 || rc=$?
-  if [ "$rc" -ne 1 ] || ! grep -Fq 'the native backend builds and runs aarch64-apple-darwin and x86_64-unknown-linux-gnu programs, and this host is not one' "$WORK/unsupported.log"; then
+  if [ "$rc" -ne 1 ] || ! grep -Fq 'the native backend builds and runs aarch64-apple-darwin, x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc programs, and this host is not one' "$WORK/unsupported.log"; then
     echo 'FAIL: stage one did not report its expected unsupported-host refusal'
     cat "$WORK/unsupported.log"
     exit 1
   fi
-  host_limited 'sample build, execution, floors, and mutation proof require a host stage one builds for: macOS arm64 or Linux x86_64'
+  host_limited 'sample build, execution, floors, and mutation proof require a host stage one builds for: macOS arm64, Linux x86_64 or Windows x86_64'
   echo '  stage one refused this unsupported host as expected; sample parity was not measured'
   exit 0
 fi
@@ -234,7 +236,8 @@ if failed:
     sys.exit(1)
 with open(next_path, 'w', encoding='utf-8', newline='\n') as f:
     f.write('# Stage-one sample floors: path<TAB>same, or path<TAB>refused<TAB>first diagnostic line. A plain path is\n')
-    f.write("# darwin's row and path@linux-x86_64 is Linux x86_64's; a host reads and writes only its own rows.\n")
+    f.write("# darwin's row, path@linux-x86_64 is Linux x86_64's and path@windows-x86_64 is Windows x86_64's; a host reads\n")
+    f.write('# and writes only its own rows.\n')
     f.write('# Raise with SAMPLES_RAISE=1 bash bench/selfhost_samples_exercise.sh; a same row never falls.\n')
     lines = list(others)
     for sample, (state, note) in candidate.items():
@@ -440,6 +443,40 @@ else
     '  if low.module.target.linux? && low.module.target.architecture != "x86_64"' \
     '  if low.module.target.linux?' \
     -- mutation_refuses_hello 'iyi: panic: lower: thread-local class variable @@cache on Linux reads the thread pointer (hosted get_global, codegen.cr:1648), not ported yet'; then
+    status=1
+  fi
+fi
+
+# x86_64 Windows only: what the typed front end does for the Windows runtime that no other target's prelude asks
+# of it. Each mutant stage one must refuse hello with the diagnostic the mutation predicts.
+if [ "$HOST_ID" != windows-x86_64 ]; then
+  host_limited "mutation: the import libraries the prelude's LibC names for the MSVC link are refused as a link line: its detector builds an x86_64 Windows program"
+  host_limited 'mutation: a StaticArray sized by a constant is refused: its detector builds an x86_64 Windows program'
+  host_limited "mutation: a proc pointer's expansion is not lowered: its detector builds an x86_64 Windows program"
+  host_limited 'mutation: Crystal::IYI_UNSAFE_MODULES is not defined: its detector builds an x86_64 Windows program'
+else
+  if ! prove_mutation "the import libraries the prelude's LibC names for the MSVC link are refused as a link line" "$REPO/src/compiler/lower/call.iyi" \
+    '    libs_only = low.module.target.msvc? && !flags.nil? && import_libraries_only?(flags.as(String)) # msvc-import-library-ldflags' \
+    '    libs_only = false # msvc-import-library-ldflags' \
+    -- mutation_refuses_hello 'iyi: panic: lower: visit(a lib with a link argument ldflags, pkg_config, dll or static (hosted lib.cr, the link line)) (hosted codegen.cr) is not ported yet'; then
+    status=1
+  fi
+  if ! prove_mutation 'a StaticArray sized by a constant is refused' "$REPO/src/compiler/types/lookup.iyi" \
+    'if value.is_a?(NumberLiteral) && value.as(NumberLiteral).value.to_i64? # static-array-constant-size' \
+    'if false # static-array-constant-size' \
+    -- mutation_refuses_hello 'iyi: panic: a constant size of StaticArray is not ported yet'; then
+    status=1
+  fi
+  if ! prove_mutation "a proc pointer's expansion is not lowered" "$REPO/src/compiler/lower/lower.iyi" \
+    ' || node.is_a?(Select) || node.is_a?(ProcPointer)' \
+    ' || node.is_a?(Select)' \
+    -- mutation_refuses_hello 'iyi: panic: lower: visit(ProcPointer) (hosted codegen.cr) is not ported yet'; then
+    status=1
+  fi
+  if ! prove_mutation 'Crystal::IYI_UNSAFE_MODULES is not defined' "$REPO/src/compiler/compiler.iyi" \
+    '    prog.define_unsafe_modules(unsafe_modules)' \
+    '    nil' \
+    -- mutation_refuses_hello 'Error: undefined constant Crystal::IYI_UNSAFE_MODULES'; then
     status=1
   fi
 fi

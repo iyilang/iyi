@@ -70,8 +70,9 @@ name: iyi
 # what a full run waits on longest on GitHub's runners. The Linux and macOS
 # jobs ran on Namespace's from 2026-11-17 until the organisation's Namespace
 # app was removed on 2026-11-29. The Linux jobs are on GitHub's ubuntu-24.04
-# again, and the darwin jobs on the project's own Mac runners (the darwin
-# job's comment says which, and where a fork's pull request runs instead).
+# again. This repository's release darwin jobs use its Mac runners, and
+# the debug jobs default to GitHub's macos-15 (the darwin job's comment
+# says why, and where a fork's pull request runs).
 on:
   push:
     branches: [master]
@@ -132,13 +133,16 @@ jobs:
       actions: read
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
-      # Where the darwin jobs run, as their `runs-on` reads it (the darwin
-      # job's comment says why): the project's Mac runners for this
+      # Where the release darwin jobs run, as their `runs-on` reads it (the
+      # darwin job's comment says why): the project's Mac runners for this
       # repository's own runs, and GitHub's macos-15 for a fork's pull
       # request, a dispatch with darwin_github_hosted, every run while the
       # repository variable DARWIN_GITHUB_HOSTED is `true`, and a run in any
-      # other repository.
+      # other repository. The debug jobs use macos-15 unless the repository
+      # variable DARWIN_DEBUG_JOBS_ON_MACS is `true`, and always use macos-15
+      # when the release jobs do. All three stale jobs share that choice.
       darwin_runner: ${{ (github.repository == 'iyilang/iyi' && vars.DARWIN_GITHUB_HOSTED != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && !inputs.darwin_github_hosted) && '["self-hosted","macOS","ARM64"]' || '"macos-15"' }}
+      darwin_debug_runner: ${{ (github.repository == 'iyilang/iyi' && vars.DARWIN_DEBUG_JOBS_ON_MACS == 'true' && vars.DARWIN_GITHUB_HOSTED != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && !inputs.darwin_github_hosted) && '["self-hosted","macOS","ARM64"]' || '"macos-15"' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -694,9 +698,9 @@ jobs:
   stale-darwin:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-darwin') }}
-    # The project's Mac runners, or GitHub's macos-15 for a fork's pull
-    # request (the darwin job's comment says why).
-    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
+    # The stale jobs share the debug runner, including the producer and the
+    # fresh runner that consumes its compiler.
+    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
     timeout-minutes: 120
     name: "Stale acceptance and receipt producer, on macOS"
     defaults:
@@ -828,9 +832,8 @@ jobs:
   stale-darwin-gates:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-darwin-gates') }}
-    # The project's Mac runners, or GitHub's macos-15 for a fork's pull
-    # request (the darwin job's comment says why).
-    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
+    # The stale jobs share the debug runner chosen by plan.
+    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
     timeout-minutes: 180
     name: "Stale key and equivalence gates, on macOS"
     defaults:
@@ -898,9 +901,8 @@ jobs:
   stale-darwin-fresh:
     needs: [plan, stale-darwin]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-darwin-fresh') }}
-    # The project's Mac runners, or GitHub's macos-15 for a fork's pull
-    # request (the darwin job's comment says why).
-    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
+    # The stale jobs share the debug runner chosen by plan.
+    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
     timeout-minutes: 180
     name: "Fresh runner receipt audit, on macOS"
     permissions:
@@ -2984,13 +2986,17 @@ jobs:
     # before then (job 124229745795). The numbers that name macos-14 in
     # these comments and the documents were measured there: a three-core
     # M1 virtual machine on macOS 14.8.9, building with Xcode 15.4.
-    # The project's Mac runners run every darwin job of this repository's
-    # own runs: three, named Uzumakis-MacBook-Pro, Uzumakis-MacBook-Pro-2
-    # and Uzumakis-MacBook-Pro-3, selected by the labels they share
+    # For this repository's own runs the project's Mac runners run the
+    # release compiler build, darwin and selfhost-darwin: three machines,
+    # named Uzumakis-MacBook-Pro, Uzumakis-MacBook-Pro-2 and Uzumakis-MacBook-Pro-3,
     # (self-hosted, macOS, ARM64), because `runs-on` matches labels and not
     # names. They ran darwin, darwin-std and darwin-heap22 on 2026-11-17
     # and 11-18; from then until 2026-11-29 every darwin job ran on
     # Namespace's macOS 15, a fresh VM per job.
+    # The debug jobs default to GitHub's macos-15. The repository variable
+    # DARWIN_DEBUG_JOBS_ON_MACS, set to `true`, sends them to the project's
+    # runners too when darwin_runner selects the Macs. The stale producer and
+    # fresh consumer use the same choice.
     # A pull request from a fork runs on GitHub's macos-15 instead: the
     # Macs are their owner's own machines, and a fork's code does not run
     # on them. A dispatch with darwin_github_hosted does the same, and so
@@ -3450,11 +3456,10 @@ jobs:
   darwin-std-siblings:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin-std-siblings') }}
-    # The project's Mac runners, or GitHub's macos-15 for a fork's pull
-    # request (the darwin job's comment says why). On GitHub's macos-15
-    # for the repository's own runs (2026-11-17/18) master's push run
-    # 44280407780 had shards 2 and 4 waiting 4 hours for a runner.
-    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
+    # The debug runner chosen by plan. On GitHub's macos-15 for the
+    # repository's own runs (2026-11-17/18) master's push run 44280407780
+    # had shards 2 and 4 waiting 4 hours for a runner.
+    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.4"
     timeout-minutes: 105
@@ -3569,9 +3574,8 @@ jobs:
   darwin-std:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin-std') }}
-    # The project's Mac runners, or GitHub's macos-15 for a fork's pull
-    # request (the darwin job's comment says why).
-    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
+    # The debug runner chosen by plan.
+    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.4"
     timeout-minutes: 120
@@ -3620,9 +3624,8 @@ jobs:
   darwin-heap22:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin-heap22') }}
-    # The project's Mac runners, or GitHub's macos-15 for a fork's pull
-    # request (the darwin job's comment says why).
-    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
+    # The debug runner chosen by plan.
+    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.4"
     timeout-minutes: 105
@@ -5834,15 +5837,71 @@ jobs:
             dist/*.tar.gz dist/*.zip dist/SHA256SUMS
 
 
+  # The Windows shards need only the same-head Linux LLVM references, not all
+  # eight Linux shards. The native IR gate took 59 s in run 46292421629.
+  # Build the same compiler in the same container and export its references
+  # here so Windows can start as soon as they are ready.
+  selfhost-ir-oracle:
+    needs: [plan, build]
+    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-ir-oracle') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SELFHOST_HOST: linux-x86_64
+    container:
+      image: crystallang/crystal:1.21.0-build
+    name: "The same-head Linux LLVM references"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: crystal
+          path: .build
+      - run: chmod +x .build/crystal
+
+      - name: Provision llvm-config
+        run: |
+          cfg="$(src/llvm/ext/find-llvm-config.sh 2>/dev/null || true)"
+          if [ -n "$cfg" ] && [ -x "$cfg" ]; then
+            [ "$cfg" != "/usr/local/bin/llvm-config" ] && ln -sf "$cfg" /usr/local/bin/llvm-config
+            [ "$cfg" != "/usr/bin/llvm-config" ] && ln -sf "$cfg" /usr/bin/llvm-config
+            echo "LLVM_CONFIG=$cfg" >> "$GITHUB_ENV"
+          elif command -v llvm-config-20 >/dev/null 2>&1; then
+            cfg="$(command -v llvm-config-20)"
+            [ "$cfg" != "/usr/local/bin/llvm-config" ] && ln -sf "$cfg" /usr/local/bin/llvm-config
+            [ "$cfg" != "/usr/bin/llvm-config" ] && ln -sf "$cfg" /usr/bin/llvm-config
+            echo "LLVM_CONFIG=$cfg" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build `iyi` and its daemon
+        run: make -o .build/crystal iyi iyi-daemon
+
+      - name: The native IR gate and its Linux LLVM references
+        env:
+          IR_ORACLE_EXPORT_DIR: ${{ runner.temp }}/selfhost-ir-oracle
+        run: |
+          bindir="$("$LLVM_CONFIG" --bindir)"
+          LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/native_ir_exercise.sh
+
+      - name: Preserve the same-head Linux LLVM references
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: selfhost-ir-oracle
+          path: ${{ runner.temp }}/selfhost-ir-oracle
+          if-no-files-found: error
+          retention-days: 7
+
+
   # The self-host gates, eight shards on each host (bench/selfhost_gates.sh
   # --shard K/8): one job per shard, so no job holds every gate. PR #217's
   # Linux job ran 17 of its 22 gates in 86 minutes and was cancelled at its
   # 90-minute limit. semantic_calls alone took 2,151.5 s of that: its mutation
   # proofs each rebuild the port driver. The shards are dealt by weight,
   # heaviest first into the lightest shard, so semantic_calls runs alone in
-  # its shard. The weights are the seconds each gate took on the slowest host,
-  # where a run finished, and an estimate where none did
-  # (bench/selfhost_gates.weights says which). #219's pipeline gates more than
+  # its shard. The weights file supplies each host's seconds where known;
+  # the driver assigns a default where they are not. #219's pipeline gates more than
   # tripled the set, and its own CI dealt them eight ways on Linux and Windows,
   # so every host takes eight: ci_plan_exercise holds each host to the
   # driver's one count. The limits stay until a run dealt this way has been
@@ -5893,7 +5952,6 @@ jobs:
       # Each shard runs its share of the self-host gates with separate logs.
       - name: The self-host gates
         env:
-          IR_ORACLE_EXPORT_DIR: ${{ runner.temp }}/selfhost-ir-oracle
           SELFHOST_ARTIFACT_DIR: ${{ runner.temp }}/selfhost-elf
           SELFHOST_GATE_LOGS: ${{ runner.temp }}/selfhost-gate-logs
           SELFHOST_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -5901,27 +5959,15 @@ jobs:
           bindir="$("$LLVM_CONFIG" --bindir)"
           LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/8
 
-      - name: Locate the artifact shards
-        id: oracle_shard
+      - name: Locate the AArch64 ELF artifact shard
+        id: elf_shard
         run: |
-          deal=$(bash bench/selfhost_gates.sh --list)
-          oracle=$(printf '%s\n' "$deal" | awk '$3 == "native_ir_exercise" { print $1 }')
-          elf=$(printf '%s\n' "$deal" | awk '$3 == "native_link_exercise" { print $1 }')
-          test -n "$oracle" && test -n "$elf"
-          echo "owns=$([ "$oracle" = '${{ matrix.shard }}' ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          echo "owns_elf=$([ "$elf" = '${{ matrix.shard }}' ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-
-      - name: Preserve the same-head Linux LLVM references
-        if: ${{ steps.oracle_shard.outputs.owns == 'true' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: selfhost-ir-oracle
-          path: ${{ runner.temp }}/selfhost-ir-oracle
-          if-no-files-found: error
-          retention-days: 7
+          elf=$(bash bench/selfhost_gates.sh --list | awk '$3 == "native_link_exercise" { print $1 }')
+          test -n "$elf"
+          echo "owns=$([ "$elf" = '${{ matrix.shard }}' ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
       - name: Preserve the AArch64 ELF image and provenance
-        if: ${{ steps.oracle_shard.outputs.owns_elf == 'true' }}
+        if: ${{ steps.elf_shard.outputs.owns == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: selfhost-elf-aarch64
@@ -6036,7 +6082,7 @@ jobs:
           retention-days: 7
 
   selfhost-windows:
-    needs: [plan, selfhost]
+    needs: [plan, selfhost-ir-oracle]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-windows') }}
     runs-on: windows-2025
     timeout-minutes: 150
@@ -6242,7 +6288,7 @@ jobs:
             windows-native, windows-native-gates, windows-native-surfaces, windows-std,
             windows-std-platforms, windows-std-siblings, windows-gates, windows-compiler-specs,
             npm-recipe, wasi-run, wasm32-collector, wasm-freestanding, binary, clean-room, vscode, heap22, darwin-heap22, windows-heap22,
-            selfhost, selfhost-darwin, selfhost-windows, selfhost-linux-arm64, darwin-build]
+            selfhost, selfhost-ir-oracle, selfhost-darwin, selfhost-windows, selfhost-linux-arm64, darwin-build]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

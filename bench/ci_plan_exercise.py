@@ -25,8 +25,8 @@ strings, reads and subprocesses.
 The fourth holds the self-host gates' shard deal to the same standard. Each
 self-host job must run the shards of the count the driver deals, and
 `bench/selfhost_gates.sh --list` must put every gate on disk in exactly one
-shard. A deal that drops a gate or puts one in two is refused by the same
-check. It runs no gate.
+shard for each host. A deal that drops a gate or puts one in two is refused
+by the same check. It runs no gate.
 """
 import importlib.util
 import json
@@ -151,20 +151,20 @@ for files, what in [
     (["README.md", "src/compiler/native/rt/builtins.ir"], "a mixed documentation and native IR change"),
 ]:
     reason, jobs = planned(*files)
-    check(f"{what} selects all three hosts and native Linux arm64 execution",
-          {"selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} <= jobs,
+    check(f"{what} selects all three hosts, the Linux oracle and native Linux arm64 execution",
+          {"selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} <= jobs,
           f"{reason}: {sorted(jobs)}")
 
 reason, jobs = planned("src/iyi/string.iyi")
 check("an ordinary prelude change does not select component-only jobs",
-      not {"selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
+      not {"selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
       f"{reason}: {sorted(jobs)}")
 
 # The stage-one samples gate runs wherever the self-host jobs run; a sample change alone does not select them.
 for changed in ["samples/iyi/hello.iyi", "samples/iyi/calc/parser.iyi"]:
     reason, jobs = planned(changed)
     check(f"a change to {changed} does not select component-only jobs",
-          not {"selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
+          not {"selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
           f"{reason}: {sorted(jobs)}")
 
 stale_jobs = {
@@ -199,6 +199,31 @@ spec.loader.exec_module(planner)
 
 # Execute the workflow's result command: selected jobs must have actually run.
 actual_jobs = planner.parse_jobs((ROOT / ".github" / "workflows" / "iyi.yml").read_text(encoding="utf-8"))
+check("the Windows shards wait for the oracle, not the Linux shards",
+      actual_jobs["selfhost-windows"]["needs"] == ["plan", "selfhost-ir-oracle"],
+      str(actual_jobs["selfhost-windows"]["needs"]))
+for selected in ("selfhost", "selfhost-windows", "selfhost-linux-arm64"):
+    closed = planner.close_over_needs(actual_jobs, {selected})
+    check(f"selecting {selected} keeps the Linux shards and their oracle",
+          {"selfhost", "selfhost-ir-oracle"} <= closed, str(sorted(closed)))
+
+plan_text = actual_jobs["plan"]["text"]
+release_runner = re.search(r"^      darwin_runner: (.+)$", plan_text, re.M)
+debug_runner = re.search(r"^      darwin_debug_runner: (.+)$", plan_text, re.M)
+condition = "github.repository == 'iyilang/iyi' && "
+expected_debug = (release_runner.group(1).replace(
+    condition, condition + "vars.DARWIN_DEBUG_JOBS_ON_MACS == 'true' && ", 1)
+    if release_runner else "")
+check("the debug runner adds only its opt-in to the release runner's protections",
+      bool(release_runner and debug_runner and condition in release_runner.group(1)
+           and debug_runner.group(1) == expected_debug))
+for job in ("stale-darwin", "stale-darwin-gates", "stale-darwin-fresh",
+            "darwin-std-siblings", "darwin-std", "darwin-heap22"):
+    check(f"{job} uses the debug runner",
+          "runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}" in actual_jobs[job]["text"])
+for job in ("darwin-build", "darwin", "selfhost-darwin"):
+    check(f"{job} uses the release runner",
+          "runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}" in actual_jobs[job]["text"])
 result_lines = actual_jobs["result"]["text"].splitlines()
 command_lines = []
 for line in result_lines[result_lines.index("        run: |") + 1:]:
@@ -422,7 +447,8 @@ def deal_problems(rows, gates, shards):
 driver = ROOT / "bench" / "selfhost_gates.sh"
 default = re.search(r"^DEFAULT_SHARDS=(\d+)$", driver.read_text(encoding="utf-8"), re.M)
 shards = int(default.group(1)) if default else 0
-for job in ["selfhost", "selfhost-darwin", "selfhost-windows"]:
+for job, host in [("selfhost", "linux-x86_64"), ("selfhost-darwin", "darwin-arm64"),
+                  ("selfhost-windows", "windows-x86_64")]:
     block = job_block(workflow_text, job)
     matrix = re.search(r"^        shard: \[([0-9, ]+)\]$", block, re.M)
     listed = [int(n) for n in matrix.group(1).split(",")] if matrix else []
@@ -430,24 +456,35 @@ for job in ["selfhost", "selfhost-darwin", "selfhost-windows"]:
     check(f"{job} runs shard K of N for each shard of its matrix, with N the driver's default",
           shards >= 1 and listed == list(range(1, shards + 1)) and run is not None and int(run.group(1)) == shards,
           f"matrix {listed}, run {run.group(0) if run else 'none'}, driver default {shards}")
+    env = re.search(r"^    env:\n((?:      .*\n)+)", block + "\n", re.M)
+    configured = re.search(r"^      SELFHOST_HOST: (\S+)\s*$", env.group(1), re.M) if env else None
+    check(f"{job} sets its host in the job environment",
+          configured is not None and configured.group(1) == host,
+          f"expected {host}, got {configured.group(1) if configured else 'none'}")
 
-listing = subprocess.run(["bash", str(driver), "--list", str(shards)], cwd=ROOT,
-                         capture_output=True, text=True, encoding="utf-8")
-rows = []
-for line in listing.stdout.splitlines():
-    found = re.match(r"^(\d+) (\d+) (\S+)( unweighted)?$", line)
-    if found:
-        rows.append((int(found.group(1)), int(found.group(2)), found.group(3)))
 on_disk = sorted(p.name[:-3] for p in (ROOT / "bench").iterdir()
                  if p.is_file() and re.match(r"^(selfhost|native)_.*_exercise\.sh$", p.name))
-problems = deal_problems(rows, on_disk, shards)
-check(f"the deal puts each of the {len(on_disk)} gates in exactly one of {shards} shards",
-      listing.returncode == 0 and bool(rows) and not problems,
-      "\n".join(problems) or f"exit {listing.returncode}: {listing.stderr.strip()}")
-check("a deal that drops one gate is refused", bool(deal_problems(rows[1:], on_disk, shards)),
-      "the check accepted a deal with a gate dropped")
-check("a deal that puts one gate in two shards is refused", bool(deal_problems(rows + rows[:1], on_disk, shards)),
-      "the check accepted a gate in two shards")
+for host in ("linux-x86_64", "windows-x86_64", "darwin-arm64"):
+    listing = subprocess.run(["bash", str(driver), "--list", str(shards)], cwd=ROOT,
+                             capture_output=True, text=True, encoding="utf-8",
+                             env={**os.environ, "SELFHOST_HOST": host})
+    rows, unexpected = [], []
+    for line in listing.stdout.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        found = re.fullmatch(r"(\d+) (\d+) (\S+)( unweighted)?", line)
+        if found:
+            rows.append((int(found.group(1)), int(found.group(2)), found.group(3)))
+        else:
+            unexpected.append(line)
+    problems = deal_problems(rows, on_disk, shards) + [f"unexpected line: {line}" for line in unexpected]
+    check(f"{host}: the deal puts each of the {len(on_disk)} gates in exactly one of {shards} shards",
+          listing.returncode == 0 and bool(rows) and not problems,
+          "\n".join(problems) or f"exit {listing.returncode}: {listing.stderr.strip()}")
+    check(f"{host}: a deal that drops one gate is refused", bool(deal_problems(rows[1:], on_disk, shards)),
+          "the check accepted a deal with a gate dropped")
+    check(f"{host}: a deal that puts one gate in two shards is refused",
+          bool(deal_problems(rows + rows[:1], on_disk, shards)), "the check accepted a gate in two shards")
 for args, named in [(["--shard", "5/4"], "--shard 5/4"), (["--shard", "x"], "--shard x"), (["--frob"], "'--frob'")]:
     refused = subprocess.run(["bash", str(driver), *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
     check(f"bash bench/selfhost_gates.sh {' '.join(args)} is refused by name, with exit 2",

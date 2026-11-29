@@ -111,6 +111,7 @@ src/compiler/native/amd64/encode_fn.iyi 3
 src/compiler/native/amd64/isel.iyi 2
 src/compiler/native/amd64/opcodes.iyi 2
 src/compiler/native/amd64/regs.iyi 4
+src/compiler/native/amd64/win64.iyi 1
 src/compiler/native/asm/constraints.iyi 7
 src/compiler/native/asm/inventory.iyi 9
 src/compiler/native/const_expr.iyi 3

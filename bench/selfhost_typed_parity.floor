@@ -134,18 +134,19 @@ src/compiler/native/aarch64/fold.iyi 11
 src/compiler/native/aarch64/isel.iyi 199
 src/compiler/native/aarch64/opcodes.iyi 8
 src/compiler/native/aarch64/regs.iyi 36
-src/compiler/native/amd64/abi.iyi 51
+src/compiler/native/amd64/abi.iyi 58
 src/compiler/native/amd64/asm.iyi 70
-src/compiler/native/amd64/encode.iyi 132
+src/compiler/native/amd64/encode.iyi 135
 src/compiler/native/amd64/encode_fn.iyi 47
-src/compiler/native/amd64/isel.iyi 201
+src/compiler/native/amd64/isel.iyi 211
 src/compiler/native/amd64/opcodes.iyi 18
 src/compiler/native/amd64/regs.iyi 39
+src/compiler/native/amd64/win64.iyi 37
 src/compiler/native/asm/constraints.iyi 24
 src/compiler/native/asm/inventory.iyi 75
 src/compiler/native/const_expr.iyi 21
 # file shrank: the file holds 55 nodes and every one matches; this row was 61 while the file held more
-src/compiler/native/driver.iyi 76
+src/compiler/native/driver.iyi 78
 src/compiler/native/emit.iyi 47
 # file shrank: the file holds 13 nodes and every one matches; this row was 15 while the file held more
 src/compiler/native/frame.iyi 13
@@ -229,7 +230,7 @@ src/compiler/tools/link_pe.iyi 29
 src/compiler/tools/mod.iyi 8
 src/compiler/tools/native_amd64.iyi 39
 src/compiler/tools/native_asm.iyi 60
-src/compiler/tools/native_cg.iyi 51
+src/compiler/tools/native_cg.iyi 53
 src/compiler/tools/obj_coff.iyi 36
 src/compiler/tools/obj_elf.iyi 21
 src/compiler/tools/obj_macho.iyi 23

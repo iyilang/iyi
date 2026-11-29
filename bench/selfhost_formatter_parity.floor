@@ -1149,6 +1149,7 @@ src/compiler/native/amd64/encode_fn.iyi
 src/compiler/native/amd64/isel.iyi
 src/compiler/native/amd64/opcodes.iyi
 src/compiler/native/amd64/regs.iyi
+src/compiler/native/amd64/win64.iyi
 src/compiler/native/asm/inventory.iyi
 src/compiler/native/const_expr.iyi
 src/compiler/native/emit.iyi

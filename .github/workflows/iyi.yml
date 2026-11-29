@@ -5966,11 +5966,16 @@ jobs:
           # The same setup as the other darwin jobs (the darwin job's comments
           # say why): only what is missing, the job's own temporary and cache
           # directories, and no compiler or linker flags of the machine's.
-          for f in crystal coreutils pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
+          # brew's bash is first on PATH for the gates' bash 4 builtins, as in
+          # the stale jobs: GitHub's macos-15 finds /bin/bash 3.2 first, and
+          # under `set -u` that calls an empty array unbound
+          # (selfhost_compile_exercise's MAKE_ARGS, job 141395599903).
+          for f in crystal coreutils pkgconf bash; do brew list --versions "$f" >/dev/null || brew install "$f"; done
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
           echo "IYI_CACHE_DIR=$RUNNER_TEMP/iyi-cache" >> "$GITHUB_ENV"
           echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
 
       # The job's own Python 3.14 (the darwin job's comment says why).
@@ -6010,11 +6015,15 @@ jobs:
       # The same driver and shards as the Linux job. The gates read LLVM_CONFIG
       # from the environment before they look for llvm-config on the PATH. On
       # GitHub's runner each shard restores the static LLVM from the cache, and
-      # a cache miss builds it in every shard.
+      # a cache miss builds it in every shard. The gates read their fixtures in
+      # glob order, and the order they were written and measured under is C's:
+      # the Linux runner and Namespace's Mac gave it, and GitHub's macOS runner
+      # gives en_US.UTF-8's, which puts `x_y.iyi` before `x.iyi`.
       - name: The self-host gates
         env:
           SELFHOST_GATE_LOGS: ${{ runner.temp }}/selfhost-gate-logs
           SELFHOST_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          LC_ALL: C
         run: LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" LLVM_MC="$LLVM_STATIC/bin/llvm-mc" LLVM_OBJDUMP="$LLVM_STATIC/bin/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/8
 
       - name: Preserve complete compiler component logs

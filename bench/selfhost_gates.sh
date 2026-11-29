@@ -12,10 +12,14 @@
 # CI runs one job per shard on each host, so no job holds every gate. The deal is
 # by weight, the way bench/std_siblings.sh deals its shards: every gate, heaviest
 # first, goes to the shard with the least weight so far (the first such shard on a
-# tie, and gates of one weight by name), so the same gates land together everywhere.
-# The weights are in bench/selfhost_gates.weights, with where each number came from.
-# A gate with no weight is dealt at DEFAULT_WEIGHT and printed as unweighted, so a
-# run measures it. A weight for a gate that does not exist is ignored.
+# tie, and gates of one weight by name). Each host uses its own measured seconds,
+# so the same gates need not land together on every host. For example, lower_calls
+# took 2107 s on Linux and 3565 s on Windows, while semantic_calls took 1929 s and
+# 2231 s in runs 46292421629 and 46213830745. The ratios differ by gate.
+# The weights and their sources are in bench/selfhost_gates.weights. A host with
+# no column uses the largest measured seconds in each row. A missing weight is
+# dealt at DEFAULT_WEIGHT and printed as unweighted so a run measures it. A
+# weight for a gate that does not exist is ignored.
 #
 # Each gate's full output goes to a log under $SELFHOST_GATE_LOGS (default: a fresh
 # temporary directory), is printed after the gate ends, and is retained by CI.
@@ -68,6 +72,13 @@ if [ "$#" -gt 0 ]; then
   esac
 fi
 
+. "$REPO/bench/lib/host.sh" || exit 1
+deal_host="${SELFHOST_HOST:-$HOST_ID}"
+case "$deal_host" in
+  linux-x86_64 | windows-x86_64 | darwin-arm64) deal_seconds="seconds on that host" ;;
+  *) deal_seconds="largest recorded seconds; no column for $deal_host" ;;
+esac
+
 gates=()
 for gate in "$REPO"/bench/selfhost_*_exercise.sh; do
   [ -f "$gate" ] && gates+=("$gate")
@@ -85,7 +96,23 @@ fi
 # Then "SHARD WEIGHT NAME [unweighted]", each gate to the lightest shard so far.
 deal() {
   local table
-  table="$(awk '$1 ~ /^(selfhost|native)_/ && $2 ~ /^[0-9]+$/ { printf "%s %s ", $1, $2 }' "$WEIGHTS")"
+  table="$(awk -v host="$deal_host" '
+    BEGIN {
+      col = 0
+      if (host == "linux-x86_64") col = 2
+      else if (host == "windows-x86_64") col = 3
+      else if (host == "darwin-arm64") col = 4
+    }
+    $1 ~ /^(selfhost|native)_/ {
+      weight = ""
+      if (col > 0) {
+        if ($col ~ /^[0-9]+$/) weight = $col
+      } else {
+        for (i = 2; i <= 4; i++)
+          if ($i ~ /^[0-9]+$/ && (weight == "" || $i + 0 > weight + 0)) weight = $i
+      }
+      if (weight != "") printf "%s %s ", $1, weight
+    }' "$WEIGHTS")"
   for gate in "${gates[@]}"; do
     basename "$gate" .sh
   done | awk -v table="$table" -v dflt="$DEFAULT_WEIGHT" '
@@ -114,7 +141,7 @@ if [ "$mode" != all ]; then
 fi
 
 if [ "$mode" = list ]; then
-  echo "# the self-host gates dealt into $shards shards by $(basename "$WEIGHTS") (SHARD WEIGHT NAME; seconds on the slowest host)"
+  echo "# the self-host gates dealt into $shards shards by $(basename "$WEIGHTS") for $deal_host (SHARD WEIGHT NAME; $deal_seconds)"
   printf '%s\n' "$dealt" | LC_ALL=C sort -s -k1,1n
   printf '%s\n' "$dealt" | awk -v n="$shards" '{ c[$1]++; s[$1] += $2 }
     END { for (k = 1; k <= n; k++) printf "# shard %d of %d: %d of %d gates, %d s by the weights\n", k, n, c[k], NR, s[k] }'
@@ -124,7 +151,6 @@ fi
 LOGDIR="${SELFHOST_GATE_LOGS:-$(mktemp -d)}"
 mkdir -p "$LOGDIR"
 cd "$REPO"
-. "$REPO/bench/lib/host.sh" || exit 1
 require_test_host || exit 1
 head="$(git rev-parse HEAD)" || exit 1
 identity="$LOGDIR/run-${head}-${HOST_ID}-${GITHUB_RUN_ATTEMPT:-local}.txt"
@@ -186,10 +212,12 @@ for gate in "${gates[@]}"; do
   fi
   ran=$((ran + 1))
   log="$LOGDIR/$name.log"
+  started=$SECONDS
   bash "$gate" > "$log" 2>&1
   rc=$?
+  elapsed=$((SECONDS - started))
   limited="$(grep -c '^host-limited:' "$log" || true)"
-  printf '%-44s exit=%s host-limited=%s\n' "$name" "$rc" "$limited"
+  printf '%-44s exit=%s host-limited=%s seconds=%s\n' "$name" "$rc" "$limited" "$elapsed"
   [ -n "${CI:-}" ] && printf '::group::%s (%s)\n' "$name" "$HOST_ID"
   cat "$log"
   [ -n "${CI:-}" ] && echo '::endgroup::'

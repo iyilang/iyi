@@ -552,7 +552,7 @@ x86_64:
   compare-and-exchange loop), `memset`, `memcpy` by its source, `memmove` by
   its destination, and the copy of a byval argument under each convention.
   Before the selector asked, each read or wrote at the pointer's bits.
-- 95 mutations of the selector, the encoder, the frame, the System V walk,
+- 97 mutations of the selector, the encoder, the frame, the System V walk,
   the target choice, the object's sections and symbols, the IR reader, the
   asm constraint reader and the ELF executable linker (whose mutants are
   built as `link_elf`), each caught.

@@ -49,21 +49,21 @@ end
 # Lays acc the frame, then inserts the prologue at the start of the entry block and an epilogue before every return.
 pub def lay_out(fn : MFunction, stack_align : Int64) : Nil
   f = fn.frame
-  # Physical definitions include explicit inline-assembly clobbers as well as
-  # allocator homes. Preserve every callee-saved floating register they write.
-  fp_saves = regs_of(fn).callee_fprs.to_a
+  # Physical definitions include explicit inline-assembly clobbers, the registers an asm call's inputs are staged
+  # into, and allocator homes. Preserve every callee-saved register they write.
+  saves = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a
   written = [] of Int32
   fn.blocks.each do |block|
     block.insts.each do |inst|
       inst.defs.each do |op|
-        if op.kind == OperandKind::Physical && fp_saves.includes?(op.reg) && !written.includes?(op.reg)
+        if op.kind == OperandKind::Physical && saves.includes?(op.reg) && !written.includes?(op.reg)
           written << op.reg
         end
       end
     end
   end
-  fp_saves.each do |reg|
-    f.callee_saved << reg if written.includes?(reg) && !f.callee_saved.includes?(reg)
+  saves.each do |reg|
+    f.callee_saved << reg if written.includes?(reg) && !f.callee_saved.includes?(reg) # save-written-callee-saved
   end
   offset = round_up(f.outgoing_bytes, 8_i64)
   f.saves_offset = offset

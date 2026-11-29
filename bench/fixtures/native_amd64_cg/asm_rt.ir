@@ -5,8 +5,9 @@ target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:
 ; The inline asm forms the prelude and the runtime use on x86_64 Linux (bench/native_amd64_codegen_exercise.sh),
 ; each in a function that prints what it did: the fiber context switch on a second stack, the stack pointer and
 ; thread pointer reads, a rip-relative address, the byte and word stores, the register spill, numeric local
-; labels forward and back, an indirect call on a realigned stack, cpuid and xgetbv, and the SSE4.1 and FMA
-; statements. asm_rt_twin.c is this module in C, with the same templates given to the system assembler; the two
+; labels forward and back, an indirect call on a realigned stack, cpuid and xgetbv, the SSE4.1 and FMA
+; statements, and inputs in callee-saved registers the constraints name, as the thread start's clone takes them.
+; asm_rt_twin.c is this module in C, with the same templates given to the system assembler; the two
 ; programs must print the same lines. Edit the two files together.
 declare external i32 @printf(ptr, ...)
 @fmt = private constant [5 x i8] c"%ld\0A\00"
@@ -212,6 +213,38 @@ entry:
   ret i64 %r
 }
 
+; Five inputs in the callee-saved registers the constraints name, in the order the thread start's clone takes its
+; arguments (src/iyi/thread.iyi): the first parameter in r12, the last in rbx. Each input must reach its own register,
+; which the reference allocator broke by pinning the parameters to these registers and staging them over each other;
+; and the five registers must be saved, since the caller keeps five values in callee-saved registers across the call.
+define internal i64 @n_named(i64 %a, i64 %b, i64 %c, i64 %d, i64 %e) {
+entry:
+  %r = call i64 (i64, i64, i64, i64, i64) asm "movq %r12, %rax; addq %rax, %rax; addq %rax, %rax; addq %rax, %rax; addq %rax, %rax; addq %r13, %rax; addq %rax, %rax; addq %rax, %rax; addq %rax, %rax; addq %rax, %rax; addq %r14, %rax; addq %rax, %rax; addq %rax, %rax; addq %rax, %rax; addq %rax, %rax; addq %r15, %rax; addq %rax, %rax; addq %rax, %rax; addq %rax, %rax; addq %rax, %rax; addq %rbx, %rax", "={rax},{r12},{r13},{r14},{r15},{rbx}"(i64 %a, i64 %b, i64 %c, i64 %d, i64 %e)
+  ret i64 %r
+}
+
+; 0x12345 from @n_named, under the weighted sum of five values that live across its call: 1001074565 for 7.
+define internal i64 @n_named_caller(i64 %x) {
+entry:
+  %v1 = mul i64 %x, 3
+  %v2 = mul i64 %x, 5
+  %v3 = mul i64 %x, 7
+  %v4 = mul i64 %x, 11
+  %v5 = mul i64 %x, 13
+  %r = call i64 (i64, i64, i64, i64, i64) @n_named(i64 1, i64 2, i64 3, i64 4, i64 5)
+  %w2 = mul i64 %v2, 2
+  %w3 = mul i64 %v3, 3
+  %w4 = mul i64 %v4, 4
+  %w5 = mul i64 %v5, 5
+  %s1 = add i64 %v1, %w2
+  %s2 = add i64 %s1, %w3
+  %s3 = add i64 %s2, %w4
+  %s4 = add i64 %s3, %w5
+  %big = mul i64 %s4, 1000000
+  %t = add i64 %big, %r
+  ret i64 %t
+}
+
 define i32 @main() {
 entry:
   %r1 = call i64 (i64) @n_coroutine(i64 21)
@@ -246,5 +279,7 @@ entry:
   %p15 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r15)
   %r16 = call i64 (i64, i64, i64) @n_four(i64 1, i64 20, i64 300)
   %p16 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r16)
+  %r17 = call i64 (i64) @n_named_caller(i64 7)
+  %p17 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r17)
   ret i32 0
 }

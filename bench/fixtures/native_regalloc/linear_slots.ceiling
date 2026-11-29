@@ -6,6 +6,9 @@ arg_pins main 0
 asm_collector_boundary collector_boundary 0
 asm_collector_boundary hold 1
 asm_collector_boundary main 0
+asm_named named 0
+asm_named caller 0
+asm_named main 0
 call_header tick 0
 call_header loopcall 0
 call_header main 0

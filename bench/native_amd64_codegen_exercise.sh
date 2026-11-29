@@ -716,6 +716,8 @@ check_tls_two() { check_fixture "$1" tls_two; }
 check_jump_dense() { check_fixture "$1" jump_dense; }
 check_jump_widths() { check_fixture "$1" jump_widths; }
 check_asm_rt() { check_twin "$1" asm_rt "$WORK/asm_rt_twin"; }
+# check_asm_rt_pin DRV: check_asm_rt under the reference allocator, for a mutant only pin shows.
+check_asm_rt_pin() { IYI_NATIVE_REGALLOC=pin check_asm_rt "$1"; }
 check_fpint() { check_twin "$1" fpint "$WORK/fpint_twin" -lm; }
 # elf_equal NAME REFERENCE: the object check_twin left for NAME, linked by the ELF executable linker with the native
 # start code and the freestanding runtime, prints what the reference printed too. Returns as a detector does.
@@ -1281,6 +1283,14 @@ prove_mutation "inline asm: a callee-saved register a template writes is not sav
   '    return
     @mf.frame.callee_saved << reg unless @mf.frame.callee_saved.includes?(reg)' \
   check_x86_asm_clobber
+prove_mutation "frame: a callee-saved register an asm input is staged into is not saved" src/compiler/native/frame.iyi \
+  '  saves = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a' \
+  '  saves = regs_of(fn).callee_fprs.to_a' \
+  check_asm_rt
+prove_mutation "pin: a parameter is pinned to a register an asm input is staged into" src/compiler/native/regalloc.iyi \
+  '    pool << r unless named[r] # pin-skips-named-register' \
+  '    pool << r # pin-skips-named-register' \
+  check_asm_rt_pin
 prove_mutation "rounding: the result does not take the argument's sign, so -0.5 truncates to +0" "$ISEL" \
   '    signed_bits = tied(XOp::Or, move_bits_to_gp(r, bits), tied(XOp::And, xbits, const_gpr(sign))) # round-keeps-sign' \
   '    signed_bits = move_bits_to_gp(r, bits) # round-keeps-sign' \
@@ -1499,11 +1509,11 @@ prove_mutation "inline asm: a tie constraint of any number of digits is converte
   '    tied = body.to_i' \
   check_named_refusals
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 95 ] || fail "the mutation inventory is not 95"
+[ "$mutation_total" -eq 97 ] || fail "the mutation inventory is not 97"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 95 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 97 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 95 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 97 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

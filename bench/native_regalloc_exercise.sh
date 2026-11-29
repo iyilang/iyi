@@ -1556,8 +1556,13 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
     '        if inst.call || !inst.asm.nil? # collector-boundary' \
     '        if i > 0 && (inst.call || !inst.asm.nil?) # collector-boundary'
+  prove_mutation "frame: a callee-saved register an asm input is staged into is not saved" \
+    src/compiler/native/frame.iyi check_linear_outputs \
+    '  saves = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a' \
+    '  saves = regs_of(fn).callee_fprs.to_a'
 else
   host_limited "runtime mutation: a value live into a call-headed block is not counted as crossing (macOS arm64)"
+  host_limited "runtime mutation: a callee-saved register an asm input is staged into is not saved (macOS arm64)"
 fi
 prove_mutation "hoisting: a constant moves into the block that reads it, not into its preheader" \
   src/compiler/native/mir_const.iyi check_mir_constants \

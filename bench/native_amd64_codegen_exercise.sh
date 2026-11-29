@@ -1291,6 +1291,10 @@ prove_mutation "pin: a parameter is pinned to a register an asm input is staged 
   '    pool << r unless named[r] # pin-skips-named-register' \
   '    pool << r # pin-skips-named-register' \
   check_asm_rt_pin
+prove_mutation "linear: a value live out of its block is not counted as crossing the block's call" src/compiler/native/regalloc_linear.iyi \
+  '        live << @live_out[b][w]' \
+  '        live << 0_u64' \
+  check_hazards
 prove_mutation "rounding: the result does not take the argument's sign, so -0.5 truncates to +0" "$ISEL" \
   '    signed_bits = tied(XOp::Or, move_bits_to_gp(r, bits), tied(XOp::And, xbits, const_gpr(sign))) # round-keeps-sign' \
   '    signed_bits = move_bits_to_gp(r, bits) # round-keeps-sign' \
@@ -1509,11 +1513,11 @@ prove_mutation "inline asm: a tie constraint of any number of digits is converte
   '    tied = body.to_i' \
   check_named_refusals
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 97 ] || fail "the mutation inventory is not 97"
+[ "$mutation_total" -eq 98 ] || fail "the mutation inventory is not 98"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 97 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 98 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 97 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 98 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

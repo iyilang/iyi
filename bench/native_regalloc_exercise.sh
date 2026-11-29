@@ -1342,6 +1342,38 @@ else
   cat "$WORK/staged_scratch.pristine.log"
   fail "staged scratch fixture"
 fi
+# A hoisted rematerializable constant that the linear allocator gives a register keeps its definition in the preheader:
+# only a spilled one is rebuilt at each use.
+check_remat_home() {
+  local ignored=$1 exe="$WORK/remat-home-$RANDOM$EXE" out="$WORK/remat-home.out" first
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/remat_home.iyi")" >"$WORK/remat-home.log" 2>&1; then
+    cat "$WORK/remat-home.log"
+    return 2
+  fi
+  if ! "$exe" >"$out" 2>&1; then
+    echo "rematerialized home fixture could not run"
+    return 2
+  fi
+  first=$(head -n 1 "$out")
+  case "$first" in
+    "remat_home: hoisted=1 remat=true home=true preheader_defs=1")
+      echo "rematerialized home: a hoisted constant with a register keeps its one definition in the preheader" ;;
+    "remat_home: hoisted=1 remat=true home=true preheader_defs="*)
+      cat "$out"
+      echo "rematerialized home: the preheader does not define the constant's register once"
+      return 1 ;;
+    *)
+      cat "$out"
+      echo "invalid setup for the rematerialized home fixture"
+      return 2 ;;
+  esac
+}
+if check_remat_home "$DRV" >"$WORK/remat_home.pristine.log" 2>&1; then
+  cat "$WORK/remat_home.pristine.log"
+else
+  cat "$WORK/remat_home.pristine.log"
+  fail "rematerialized home fixture"
+fi
 check_cross_target() {
   local ignored=$1 exe="$WORK/cross-target-$RANDOM$EXE" values expected
   if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/cross_target.iyi")" >"$WORK/cross-target.log" 2>&1; then
@@ -1551,17 +1583,26 @@ prove_mutation "collector: a flagged value may take a floating-point register ac
   src/compiler/native/regalloc_linear.iyi check_pointer_flag_collector \
   '        return [] of Int32 if @pointer[iv]' \
   '        return @callee_fpr_pool if @pointer[iv]'
+prove_mutation "rewrite: the definition of a rematerializable constant with a register home is dropped" \
+  src/compiler/native/regalloc_linear.iyi check_remat_home \
+  '      if fn.vreg_home[v] < 0 && fn.vreg_rematerializable[v]' \
+  '      if fn.vreg_rematerializable[v]'
 if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_mutation "linear: a value live into a block that starts with a call is not counted as crossing it" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
     '        if inst.call || !inst.asm.nil? # collector-boundary' \
     '        if i > 0 && (inst.call || !inst.asm.nil?) # collector-boundary'
+  prove_mutation "linear: a value live out of its block is not counted as crossing the block's call" \
+    src/compiler/native/regalloc_linear.iyi check_linear_outputs \
+    '        live << @live_out[b][w]' \
+    '        live << 0_u64'
   prove_mutation "frame: a callee-saved register an asm input is staged into is not saved" \
     src/compiler/native/frame.iyi check_linear_outputs \
     '  saves = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a' \
     '  saves = regs_of(fn).callee_fprs.to_a'
 else
   host_limited "runtime mutation: a value live into a call-headed block is not counted as crossing (macOS arm64)"
+  host_limited "runtime mutation: a value live out of its block is not counted as crossing its call (macOS arm64)"
   host_limited "runtime mutation: a callee-saved register an asm input is staged into is not saved (macOS arm64)"
 fi
 prove_mutation "hoisting: a constant moves into the block that reads it, not into its preheader" \

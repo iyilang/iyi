@@ -51,7 +51,7 @@
   The gate also runs i128, atomics, thread-locals and the runtime's asm
   forms against cc-compiled C, four threads at once on one atomic cell,
   reads the lock prefixes from the disassembly, holds each switch to the
-  form aarch64 gives it, and proves 97 mutations. An i128 initializer is
+  form aarch64 gives it, and proves 98 mutations. An i128 initializer is
   written with its high word and a thread-local section states its
   globals' alignment (both in shared code: aarch64 had the same two
   defects for an i128 global whose high word is not its low word's sign
@@ -596,6 +596,12 @@
   i32 add or subtract tested on the signed V flag. Each is now a MIR shape
   and a broken copy caught on every host, as are a negative divisor's sign
   and the fill's replication constant, which only macOS runs caught before.
+  Two more close holes in the allocator's own changes, each with a broken
+  copy: a hoisted constant that keeps a register keeps its definition in the
+  preheader (`native_regalloc/remat_home.iyi`, every host), and a value live
+  out of its block across a call, read only in a successor, crosses that
+  call (`hazards.ir` run on x86_64 Linux, `native_regalloc/live_out_call.ir`
+  on macOS arm64, both allocators).
 
 - **The macro interpreter's answer lists are searched in place (PR 270).**
   `MacroAnswers.receiver?`, `receiverless?` and `builtin_type?`

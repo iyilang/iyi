@@ -1277,11 +1277,9 @@ prove_mutation "inline asm: a narrow output is not normalised" "$ISEL" \
   '      regs << (out_types[k].float? ? out_regs[k] : canon(out_regs[k], out_types[k])) # canon-asm-output' \
   '      regs << out_regs[k] # canon-asm-output' \
   check_x86_narrow_asm
-prove_mutation "inline asm: a callee-saved register a template writes is not saved" "$ISEL" \
-  '    return unless saved
-    @mf.frame.callee_saved << reg unless @mf.frame.callee_saved.includes?(reg)' \
-  '    return
-    @mf.frame.callee_saved << reg unless @mf.frame.callee_saved.includes?(reg)' \
+prove_mutation "frame: a callee-saved register a template writes is not saved" src/compiler/native/frame.iyi \
+  '  saves = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a' \
+  '  saves = regs_of(fn).callee_fprs.to_a' \
   check_x86_asm_clobber
 prove_mutation "frame: a callee-saved register an asm input is staged into is not saved" src/compiler/native/frame.iyi \
   '  saves = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a' \

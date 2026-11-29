@@ -76,6 +76,36 @@
   32 was linked 16 bytes off its boundary). Only an object with a global
   aligned past 8 bytes changes.
 
+- **The native backend generates code for x86_64 Windows.** A module whose
+  triple is `x86_64-pc-windows-msvc` (or `x86_64-windows-msvc`, as the hosted
+  compiler writes it) is selected by the x86_64 selector under a Win64
+  description, and `native_cg obj` writes it as a COFF object through
+  `obj/coff.iyi`. The C convention is Win64's: four positional slots shared
+  by integer and floating-point arguments, 32 bytes of shadow space,
+  aggregates of 1, 2, 4 or 8 bytes by value and every other one, and an
+  i128, by the address of a caller-made copy, results in rax or xmm0 or
+  through a hidden pointer returned in rax, and variadic floating-point
+  arguments copied into their integer registers. The frame is the one
+  Windows unwinds (`amd64/win64.iyi`): pushes of the callee-saved general
+  registers, `sub rsp` or `__chkstk` for a page or more, and the low 128
+  bits of xmm6..xmm15 saved with `movaps`; every function with a prologue
+  has its `.pdata` row and its UNWIND_INFO in `.xdata`. Data is
+  rip-relative with COFF relocations, imports go through their thunks, and
+  a thread-local is reached through `_tls_index`, `gs:[0x58]` and a SECREL
+  offset. The Windows start code (`rt/start_windows_x86_64.ir`) now
+  compiles with the native backend, so a Windows executable is written
+  with no LLVM: the assembler gained a label in front of a statement,
+  `testq` with a memory operand and `int3`. What Windows does not lower
+  yet is refused by name. `bench/native_win64_codegen_exercise.sh` holds
+  the target on every host and in full on Windows: the `native_cg`
+  fixtures against their hosted twins through the PE executable linker and
+  through a link with the C runtime, a conformance fixture against
+  clang-compiled C in both directions, an unwind probe that the system's
+  unwinder walks, a differential run, and 19 mutation proofs. aarch64 and
+  x86_64 Linux objects are byte-identical to before. Stage one and
+  `iyi-compile-native` do not build a Windows program yet.
+  `src/compiler/native/AMD64.md` ("Win64") has the design.
+
 - **The compiler builds x86_64 Linux programs with the native backend.**
   `iyi-compile-native --target x86_64-unknown-linux-gnu`, and stage one's
   `build` and `run` on a Linux x86_64 host, write a static ELF executable

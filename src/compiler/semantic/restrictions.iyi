@@ -48,9 +48,16 @@ pub class ArgRestriction
   # those names (`Array(T)`) is instantiated with the bound arguments, as the hosted
   # MatchContext of a generic instance resolves them. Anything else is the scope's
   # own lookup.
-  def self.lookup_bound(ts : TypeSystem, scope : ModuleType, node : ASTNode, owner : Type?) : Type | LookupError
+  def self.lookup_bound(ts : TypeSystem, scope : ModuleType, node : ASTNode, owner : Type?, self_type : Type? = nil) : Type | LookupError
+    # Hosted restrictions.cr:866-869: `self` is the receiver's type, also when the name
+    # beside it is read in the instance of the trait or module that defines the method.
+    if node.is_a?(Self)
+      if receiver = self_type
+        return receiver
+      end
+    end
     if node.is_a?(Splat)
-      inner = ArgRestriction.lookup_bound(ts, scope, node.as(Splat).exp, owner)
+      inner = ArgRestriction.lookup_bound(ts, scope, node.as(Splat).exp, owner, self_type)
       return inner if inner.is_a?(LookupError)
       inner_type = inner.as(Type)
       if inner_type.is_a?(TypeParameterType)
@@ -59,7 +66,7 @@ pub class ArgRestriction
       return LookupError.new("can only splat tuple type, not #{inner_type.full_name}")
     end
     if node.is_a?(Union)
-      return ArgRestriction.lookup_union(ts, scope, node.as(Union), owner)
+      return ArgRestriction.lookup_union(ts, scope, node.as(Union), owner, self_type)
     end
     if owner.is_a?(GenericInstanceType)
       instance = owner.as(GenericInstanceType)
@@ -79,7 +86,7 @@ pub class ArgRestriction
         if base_type.is_a?(GenericClassType)
           args = [] of Type
           generic_node.type_vars.each do |arg_node|
-            arg = ArgRestriction.lookup_bound(ts, scope, arg_node, owner)
+            arg = ArgRestriction.lookup_bound(ts, scope, arg_node, owner, self_type)
             return arg if arg.is_a?(LookupError)
             args << arg.as(Type)
           end
@@ -94,11 +101,11 @@ pub class ArgRestriction
   # `T | Nil` is the receiver's type argument), then merged. A union node is not
   # a type the scope's own lookup instantiates. This is the one implementation:
   # body typing calls lookup_bound, which dispatches here.
-  def self.lookup_union(ts : TypeSystem, scope : ModuleType, node : Union, owner : Type?) : Type | LookupError
+  def self.lookup_union(ts : TypeSystem, scope : ModuleType, node : Union, owner : Type?, self_type : Type? = nil) : Type | LookupError
     members = [] of Type
     i = 0
     while i < node.types.size
-      member = ArgRestriction.lookup_bound(ts, scope, node.types[i], owner)
+      member = ArgRestriction.lookup_bound(ts, scope, node.types[i], owner, self_type)
       return member if member.is_a?(LookupError)
       members << member.as(Type)
       i = i + 1
@@ -182,10 +189,10 @@ pub class ArgRestriction
   # *bound* is its bound type, a generic written with names is instantiated with its
   # bound arguments (Pointer(T) with T bound is the pointer of that type), and anything
   # else is lookup_bound's answer.
-  def self.lookup_free(ts : TypeSystem, scope : ModuleType, node : ASTNode, owner : Type?, bound : Hash(String, Type)) : Type | LookupError
-    return ArgRestriction.lookup_bound(ts, scope, node, owner) if bound.size == 0
+  def self.lookup_free(ts : TypeSystem, scope : ModuleType, node : ASTNode, owner : Type?, bound : Hash(String, Type), self_type : Type? = nil) : Type | LookupError
+    return ArgRestriction.lookup_bound(ts, scope, node, owner, self_type) if bound.size == 0
     if node.is_a?(Union)
-      return ArgRestriction.lookup_union_free(ts, scope, node.as(Union), owner, bound)
+      return ArgRestriction.lookup_union_free(ts, scope, node.as(Union), owner, bound, self_type)
     end
     if node.is_a?(Path)
       path = node.as(Path)
@@ -207,22 +214,22 @@ pub class ArgRestriction
       if base_type.is_a?(GenericClassType)
         args = [] of Type
         generic_node.type_vars.each do |arg_node|
-          arg = ArgRestriction.lookup_free(ts, scope, arg_node, owner, bound)
+          arg = ArgRestriction.lookup_free(ts, scope, arg_node, owner, bound, self_type)
           return arg if arg.is_a?(LookupError)
           args << arg.as(Type)
         end
         return TypeLookup.new(ts.instances).instantiate(base_type, args)
       end
     end
-    ArgRestriction.lookup_bound(ts, scope, node, owner)
+    ArgRestriction.lookup_bound(ts, scope, node, owner, self_type)
   end
 
   # The one union merge, with free-variable bindings in force (`T | Nil` forall T).
-  def self.lookup_union_free(ts : TypeSystem, scope : ModuleType, node : Union, owner : Type?, bound : Hash(String, Type)) : Type | LookupError
+  def self.lookup_union_free(ts : TypeSystem, scope : ModuleType, node : Union, owner : Type?, bound : Hash(String, Type), self_type : Type? = nil) : Type | LookupError
     members = [] of Type
     i = 0
     while i < node.types.size
-      member = ArgRestriction.lookup_free(ts, scope, node.types[i], owner, bound)
+      member = ArgRestriction.lookup_free(ts, scope, node.types[i], owner, bound, self_type)
       return member if member.is_a?(LookupError)
       members << member.as(Type)
       i = i + 1

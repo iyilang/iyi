@@ -863,11 +863,15 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  def lookup_in_defining_instance(node : ASTNode, instance : GenericInstanceType, free : Hash(String, Type)?) : Type | LookupError
-    if bound = free
-      return ArgRestriction.lookup_free(type_node_system(@program), @current_type, node, instance, bound)
+  def lookup_in_defining_instance(node : ASTNode, instance : GenericInstanceType, free : Hash(String, Type)?, receiver : Type?) : Type | LookupError
+    self_type = receiver
+    if self_type.is_a?(MetaclassType)
+      self_type = self_type.as(MetaclassType).instance_type
     end
-    ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance)
+    if bound = free
+      return ArgRestriction.lookup_free(type_node_system(@program), @current_type, node, instance, bound, self_type)
+    end
+    ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance, self_type)
   end
 
   # The type a type node names under `owner`. A generic instance binds its type
@@ -898,7 +902,7 @@ pub class MainVisitor < TypeNodeHost
       free = @def_free_types[cd]?
     end
     if instance = current_trait_instance(owner)
-      found = lookup_in_defining_instance(node, instance, free)
+      found = lookup_in_defining_instance(node, instance, free, owner)
       return found.as(Type) unless found.is_a?(LookupError)
     end
     if bound = free

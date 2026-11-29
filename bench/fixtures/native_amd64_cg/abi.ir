@@ -1,0 +1,445 @@
+; iyi-ir 1
+module "abi"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The System V conformance fixture of bench/native_amd64_codegen_exercise.sh: every n_ function here is called
+; by cc-compiled C (abi_c.c) and main calls every c_ function there. abi_twin.c is this module in C; the two
+; programs must print the same lines. Generated once; edit the three files together.
+declare external i32 @printf(ptr, ...)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+@t1 = private constant [7 x i8] c"ididdi\00"
+@t2 = private constant [17 x i8] c"dddddddddiiiiiiid\00"
+%II = type { i32, i32 }
+%LL = type { i64, i64 }
+%DD = type { double, double }
+%LD = type { i64, double }
+%FF = type { float, float }
+%FI = type { float, i32 }
+%BIG = type { i64, i64, i64 }
+declare external i64 @c_mix(i64, double, i64, double, i64, double, i64, double, i64, double, i64, double, i64, double, i64, double, double, double, i32, float)
+declare external i64 @c_ii(%II)
+declare external i64 @c_ll(%LL)
+declare external i64 @c_dd(%DD)
+declare external i64 @c_ld(%LD)
+declare external i64 @c_ff(%FF)
+declare external i64 @c_fi(%FI)
+declare external i64 @c_big(%BIG)
+declare external i64 @c_ll_after5(i64, i64, i64, i64, i64, %LL)
+declare external i64 @c_ld_mixedfull(double, double, double, double, double, double, double, double, %LD)
+declare external %II @c_ret_ii(i32, i32)
+declare external %LL @c_ret_ll(i64, i64)
+declare external %DD @c_ret_dd(double, double)
+declare external %LD @c_ret_ld(i64, double)
+declare external %FF @c_ret_ff(float, float)
+declare external %FI @c_ret_fi(float, i32)
+declare external void @c_ret_big(sret(%BIG) ptr, i64)
+declare external i64 @c_byval(byval(%BIG) ptr)
+declare external i64 @c_va(ptr, ...)
+declare external i64 @c_id(i64)
+declare external i64 @c_seven(i64, i64, i64, i64, i64, i64, i64)
+declare external i64 @c_drive()
+
+define i64 @n_mix(i64 %i1, double %d1, i64 %i2, double %d2, i64 %i3, double %d3, i64 %i4, double %d4, i64 %i5, double %d5, i64 %i6, double %d6, i64 %i7, double %d7, i64 %i8, double %d8, double %d9, double %d10, i32 %i9, float %f11) {
+entry:
+  %c1 = fptosi double %d1 to i64
+  %m2 = mul i64 %i1, 3
+  %a3 = add i64 %m2, %c1
+  %m4 = mul i64 %a3, 3
+  %a5 = add i64 %m4, %i2
+  %c6 = fptosi double %d2 to i64
+  %m7 = mul i64 %a5, 3
+  %a8 = add i64 %m7, %c6
+  %m9 = mul i64 %a8, 3
+  %a10 = add i64 %m9, %i3
+  %c11 = fptosi double %d3 to i64
+  %m12 = mul i64 %a10, 3
+  %a13 = add i64 %m12, %c11
+  %m14 = mul i64 %a13, 3
+  %a15 = add i64 %m14, %i4
+  %c16 = fptosi double %d4 to i64
+  %m17 = mul i64 %a15, 3
+  %a18 = add i64 %m17, %c16
+  %m19 = mul i64 %a18, 3
+  %a20 = add i64 %m19, %i5
+  %c21 = fptosi double %d5 to i64
+  %m22 = mul i64 %a20, 3
+  %a23 = add i64 %m22, %c21
+  %m24 = mul i64 %a23, 3
+  %a25 = add i64 %m24, %i6
+  %c26 = fptosi double %d6 to i64
+  %m27 = mul i64 %a25, 3
+  %a28 = add i64 %m27, %c26
+  %m29 = mul i64 %a28, 3
+  %a30 = add i64 %m29, %i7
+  %c31 = fptosi double %d7 to i64
+  %m32 = mul i64 %a30, 3
+  %a33 = add i64 %m32, %c31
+  %m34 = mul i64 %a33, 3
+  %a35 = add i64 %m34, %i8
+  %c36 = fptosi double %d8 to i64
+  %m37 = mul i64 %a35, 3
+  %a38 = add i64 %m37, %c36
+  %c39 = fptosi double %d9 to i64
+  %m40 = mul i64 %a38, 3
+  %a41 = add i64 %m40, %c39
+  %c42 = fptosi double %d10 to i64
+  %m43 = mul i64 %a41, 3
+  %a44 = add i64 %m43, %c42
+  %c45 = sext i32 %i9 to i64
+  %m46 = mul i64 %a44, 3
+  %a47 = add i64 %m46, %c45
+  %c48 = fptosi float %f11 to i64
+  %m49 = mul i64 %a47, 3
+  %a50 = add i64 %m49, %c48
+  ret i64 %a50
+}
+
+define i64 @n_ii(%II %s) {
+entry:
+  %e51 = extractvalue %II %s, 0
+  %e52 = extractvalue %II %s, 1
+  %c53 = sext i32 %e51 to i64
+  %c54 = sext i32 %e52 to i64
+  %m55 = mul i64 %c53, 3
+  %a56 = add i64 %m55, %c54
+  ret i64 %a56
+}
+
+define i64 @n_ll(%LL %s) {
+entry:
+  %e57 = extractvalue %LL %s, 0
+  %e58 = extractvalue %LL %s, 1
+  %m59 = mul i64 %e57, 3
+  %a60 = add i64 %m59, %e58
+  ret i64 %a60
+}
+
+define i64 @n_dd(%DD %s) {
+entry:
+  %e61 = extractvalue %DD %s, 0
+  %e62 = extractvalue %DD %s, 1
+  %c63 = fptosi double %e61 to i64
+  %c64 = fptosi double %e62 to i64
+  %m65 = mul i64 %c63, 3
+  %a66 = add i64 %m65, %c64
+  ret i64 %a66
+}
+
+define i64 @n_ld(%LD %s) {
+entry:
+  %e67 = extractvalue %LD %s, 0
+  %e68 = extractvalue %LD %s, 1
+  %c69 = fptosi double %e68 to i64
+  %m70 = mul i64 %e67, 3
+  %a71 = add i64 %m70, %c69
+  ret i64 %a71
+}
+
+define i64 @n_ff(%FF %s) {
+entry:
+  %e72 = extractvalue %FF %s, 0
+  %e73 = extractvalue %FF %s, 1
+  %c74 = fptosi float %e72 to i64
+  %c75 = fptosi float %e73 to i64
+  %m76 = mul i64 %c74, 3
+  %a77 = add i64 %m76, %c75
+  ret i64 %a77
+}
+
+define i64 @n_fi(%FI %s) {
+entry:
+  %e78 = extractvalue %FI %s, 0
+  %e79 = extractvalue %FI %s, 1
+  %c80 = fptosi float %e78 to i64
+  %c81 = sext i32 %e79 to i64
+  %m82 = mul i64 %c80, 3
+  %a83 = add i64 %m82, %c81
+  ret i64 %a83
+}
+
+define i64 @n_big(%BIG %s) {
+entry:
+  %e84 = extractvalue %BIG %s, 0
+  %e85 = extractvalue %BIG %s, 1
+  %e86 = extractvalue %BIG %s, 2
+  %m87 = mul i64 %e84, 3
+  %a88 = add i64 %m87, %e85
+  %m89 = mul i64 %a88, 3
+  %a90 = add i64 %m89, %e86
+  ret i64 %a90
+}
+
+define i64 @n_ll_after5(i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, %LL %s) {
+entry:
+  %e91 = extractvalue %LL %s, 0
+  %e92 = extractvalue %LL %s, 1
+  %m93 = mul i64 %a, 3
+  %a94 = add i64 %m93, %b
+  %m95 = mul i64 %a94, 3
+  %a96 = add i64 %m95, %c
+  %m97 = mul i64 %a96, 3
+  %a98 = add i64 %m97, %d
+  %m99 = mul i64 %a98, 3
+  %a100 = add i64 %m99, %e
+  %m101 = mul i64 %a100, 3
+  %a102 = add i64 %m101, %e91
+  %m103 = mul i64 %a102, 3
+  %a104 = add i64 %m103, %e92
+  ret i64 %a104
+}
+
+define i64 @n_ld_mixedfull(double %d1, double %d2, double %d3, double %d4, double %d5, double %d6, double %d7, double %d8, %LD %s) {
+entry:
+  %e105 = extractvalue %LD %s, 0
+  %e106 = extractvalue %LD %s, 1
+  %c107 = fptosi double %d1 to i64
+  %c108 = fptosi double %d2 to i64
+  %m109 = mul i64 %c107, 3
+  %a110 = add i64 %m109, %c108
+  %c111 = fptosi double %d3 to i64
+  %m112 = mul i64 %a110, 3
+  %a113 = add i64 %m112, %c111
+  %c114 = fptosi double %d4 to i64
+  %m115 = mul i64 %a113, 3
+  %a116 = add i64 %m115, %c114
+  %c117 = fptosi double %d5 to i64
+  %m118 = mul i64 %a116, 3
+  %a119 = add i64 %m118, %c117
+  %c120 = fptosi double %d6 to i64
+  %m121 = mul i64 %a119, 3
+  %a122 = add i64 %m121, %c120
+  %c123 = fptosi double %d7 to i64
+  %m124 = mul i64 %a122, 3
+  %a125 = add i64 %m124, %c123
+  %c126 = fptosi double %d8 to i64
+  %m127 = mul i64 %a125, 3
+  %a128 = add i64 %m127, %c126
+  %m129 = mul i64 %a128, 3
+  %a130 = add i64 %m129, %e105
+  %c131 = fptosi double %e106 to i64
+  %m132 = mul i64 %a130, 3
+  %a133 = add i64 %m132, %c131
+  ret i64 %a133
+}
+
+define %II @n_ret_ii(i32 %a, i32 %b) {
+entry:
+  %v134 = insertvalue %II zeroinitializer, i32 %a, 0
+  %v135 = insertvalue %II %v134, i32 %b, 1
+  ret %II %v135
+}
+
+define %LL @n_ret_ll(i64 %a, i64 %b) {
+entry:
+  %v136 = insertvalue %LL zeroinitializer, i64 %a, 0
+  %v137 = insertvalue %LL %v136, i64 %b, 1
+  ret %LL %v137
+}
+
+define %DD @n_ret_dd(double %a, double %b) {
+entry:
+  %v138 = insertvalue %DD zeroinitializer, double %a, 0
+  %v139 = insertvalue %DD %v138, double %b, 1
+  ret %DD %v139
+}
+
+define %LD @n_ret_ld(i64 %a, double %b) {
+entry:
+  %v140 = insertvalue %LD zeroinitializer, i64 %a, 0
+  %v141 = insertvalue %LD %v140, double %b, 1
+  ret %LD %v141
+}
+
+define %FF @n_ret_ff(float %a, float %b) {
+entry:
+  %v142 = insertvalue %FF zeroinitializer, float %a, 0
+  %v143 = insertvalue %FF %v142, float %b, 1
+  ret %FF %v143
+}
+
+define %FI @n_ret_fi(float %a, i32 %b) {
+entry:
+  %v144 = insertvalue %FI zeroinitializer, float %a, 0
+  %v145 = insertvalue %FI %v144, i32 %b, 1
+  ret %FI %v145
+}
+
+define void @n_ret_big(sret(%BIG) ptr %out, i64 %v) {
+entry:
+  %p0 = getelementptr %BIG, ptr %out, i64 0, i32 0
+  store i64 %v, ptr %p0, align 8
+  %v1 = add i64 %v, 1
+  %p1 = getelementptr %BIG, ptr %out, i64 0, i32 1
+  store i64 %v1, ptr %p1, align 8
+  %v2 = add i64 %v, 2
+  %p2 = getelementptr %BIG, ptr %out, i64 0, i32 2
+  store i64 %v2, ptr %p2, align 8
+  ret void
+}
+
+; The callee owns its byval copy: the store below must not reach the caller's object.
+define i64 @n_byval(byval(%BIG) ptr %p) {
+entry:
+  %p0 = getelementptr %BIG, ptr %p, i64 0, i32 0
+  %a = load i64, ptr %p0, align 8
+  store i64 99, ptr %p0, align 8
+  %p1 = getelementptr %BIG, ptr %p, i64 0, i32 1
+  %b = load i64, ptr %p1, align 8
+  %p2 = getelementptr %BIG, ptr %p, i64 0, i32 2
+  %c = load i64, ptr %p2, align 8
+  %m1 = mul i64 %a, 3
+  %s1 = add i64 %m1, %b
+  %m2 = mul i64 %s1, 3
+  %s2 = add i64 %m2, %c
+  ret i64 %s2
+}
+
+; Eight values live across a call: more than the caller-saved registers hold, so callee-saved ones are used.
+define i64 @n_callee_saved(i64 %x) {
+entry:
+  %v1 = add i64 %x, 1
+  %v2 = add i64 %x, 2
+  %v3 = add i64 %x, 3
+  %v4 = add i64 %x, 4
+  %v5 = add i64 %x, 5
+  %v6 = add i64 %x, 6
+  %v7 = add i64 %x, 7
+  %v8 = add i64 %x, 8
+  %r = call i64 (i64) @c_id(i64 %x)
+  %s1 = add i64 %r, %v1
+  %s2 = add i64 %s1, %v2
+  %s3 = add i64 %s2, %v3
+  %s4 = add i64 %s3, %v4
+  %s5 = add i64 %s4, %v5
+  %s6 = add i64 %s5, %v6
+  %s7 = add i64 %s6, %v7
+  %s8 = add i64 %s7, %v8
+  ret i64 %s8
+}
+
+; A frame with an odd byte of locals and one 8-byte stack argument: the stack is still 16-byte aligned at the call.
+define i64 @n_align(i64 %x) {
+entry:
+  %slot = alloca i8, align 1
+  %lo = trunc i64 %x to i8
+  store i8 %lo, ptr %slot, align 1
+  %r = call i64 (i64, i64, i64, i64, i64, i64, i64) @c_seven(i64 %x, i64 2, i64 3, i64 4, i64 5, i64 6, i64 7)
+  %back = load i8, ptr %slot, align 1
+  %be = sext i8 %back to i64
+  %s = add i64 %r, %be
+  ret i64 %s
+}
+
+define i32 @main() {
+entry:
+  %r146 = call i64 (i64, double, i64, double, i64, double, i64, double, i64, double, i64, double, i64, double, i64, double, double, double, i32, float) @c_mix(i64 11, double 0x4004000000000000, i64 -13, double 0x4011000000000000, i64 15, double 0x401a000000000000, i64 -17, double 0x4021800000000000, i64 19, double 0x4025000000000000, i64 -21, double 0x4028800000000000, i64 23, double 0x402d000000000000, i64 -25, double 0x4030c00000000000, double 0x4032800000000000, double 0x4034400000000000, i32 -27, float 0x41b40000)
+  %p147 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r146)
+  %b148 = insertvalue %II zeroinitializer, i32 11, 0
+  %b149 = insertvalue %II %b148, i32 -22, 1
+  %r150 = call i64 (%II) @c_ii(%II %b149)
+  %p151 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r150)
+  %b152 = insertvalue %LL zeroinitializer, i64 1234567890123, 0
+  %b153 = insertvalue %LL %b152, i64 -98765, 1
+  %r154 = call i64 (%LL) @c_ll(%LL %b153)
+  %p155 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r154)
+  %b156 = insertvalue %DD zeroinitializer, double 0x400c000000000000, 0
+  %b157 = insertvalue %DD %b156, double 0xc01d000000000000, 1
+  %r158 = call i64 (%DD) @c_dd(%DD %b157)
+  %p159 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r158)
+  %b160 = insertvalue %LD zeroinitializer, i64 77, 0
+  %b161 = insertvalue %LD %b160, double 0x4023800000000000, 1
+  %r162 = call i64 (%LD) @c_ld(%LD %b161)
+  %p163 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r162)
+  %b164 = insertvalue %FF zeroinitializer, float 0x3fc00000, 0
+  %b165 = insertvalue %FF %b164, float 0xc0200000, 1
+  %r166 = call i64 (%FF) @c_ff(%FF %b165)
+  %p167 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r166)
+  %b168 = insertvalue %FI zeroinitializer, float 0x40d00000, 0
+  %b169 = insertvalue %FI %b168, i32 -40, 1
+  %r170 = call i64 (%FI) @c_fi(%FI %b169)
+  %p171 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r170)
+  %b172 = insertvalue %BIG zeroinitializer, i64 101, 0
+  %b173 = insertvalue %BIG %b172, i64 -202, 1
+  %b174 = insertvalue %BIG %b173, i64 303, 2
+  %r175 = call i64 (%BIG) @c_big(%BIG %b174)
+  %p176 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r175)
+  %b177 = insertvalue %LL zeroinitializer, i64 -7, 0
+  %b178 = insertvalue %LL %b177, i64 8000000000, 1
+  %r179 = call i64 (i64, i64, i64, i64, i64, %LL) @c_ll_after5(i64 1, i64 2, i64 3, i64 4, i64 5, %LL %b178)
+  %p180 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r179)
+  %b181 = insertvalue %LD zeroinitializer, i64 -11, 0
+  %b182 = insertvalue %LD %b181, double 0x4029000000000000, 1
+  %r183 = call i64 (double, double, double, double, double, double, double, double, %LD) @c_ld_mixedfull(double 0x3ff8000000000000, double 0x4004000000000000, double 0x400c000000000000, double 0x4012000000000000, double 0x4016000000000000, double 0x401a000000000000, double 0x401e000000000000, double 0x4021000000000000, %LD %b182)
+  %p184 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r183)
+  %r185 = call %II (i32, i32) @c_ret_ii(i32 -5, i32 6)
+  %e186 = extractvalue %II %r185, 0
+  %e187 = extractvalue %II %r185, 1
+  %c188 = sext i32 %e186 to i64
+  %c189 = sext i32 %e187 to i64
+  %m190 = mul i64 %c188, 3
+  %a191 = add i64 %m190, %c189
+  %p192 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a191)
+  %r193 = call %LL (i64, i64) @c_ret_ll(i64 -7, i64 8000000000)
+  %e194 = extractvalue %LL %r193, 0
+  %e195 = extractvalue %LL %r193, 1
+  %m196 = mul i64 %e194, 3
+  %a197 = add i64 %m196, %e195
+  %p198 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a197)
+  %r199 = call %DD (double, double) @c_ret_dd(double 0xc023000000000000, double 0x4024800000000000)
+  %e200 = extractvalue %DD %r199, 0
+  %e201 = extractvalue %DD %r199, 1
+  %c202 = fptosi double %e200 to i64
+  %c203 = fptosi double %e201 to i64
+  %m204 = mul i64 %c202, 3
+  %a205 = add i64 %m204, %c203
+  %p206 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a205)
+  %r207 = call %LD (i64, double) @c_ret_ld(i64 -11, double 0x4029000000000000)
+  %e208 = extractvalue %LD %r207, 0
+  %e209 = extractvalue %LD %r207, 1
+  %c210 = fptosi double %e209 to i64
+  %m211 = mul i64 %e208, 3
+  %a212 = add i64 %m211, %c210
+  %p213 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a212)
+  %r214 = call %FF (float, float) @c_ret_ff(float 0x41580000, float 0x41640000)
+  %e215 = extractvalue %FF %r214, 0
+  %e216 = extractvalue %FF %r214, 1
+  %c217 = fptosi float %e215 to i64
+  %c218 = fptosi float %e216 to i64
+  %m219 = mul i64 %c217, 3
+  %a220 = add i64 %m219, %c218
+  %p221 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a220)
+  %r222 = call %FI (float, i32) @c_ret_fi(float 0xc1780000, i32 16)
+  %e223 = extractvalue %FI %r222, 0
+  %e224 = extractvalue %FI %r222, 1
+  %c225 = fptosi float %e223 to i64
+  %c226 = sext i32 %e224 to i64
+  %m227 = mul i64 %c225, 3
+  %a228 = add i64 %m227, %c226
+  %p229 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a228)
+  %big = alloca %BIG, align 8
+  call void (ptr, i64) @c_ret_big(sret(%BIG) ptr %big, i64 500)
+  %bp0 = getelementptr %BIG, ptr %big, i64 0, i32 0
+  %bv0 = load i64, ptr %bp0, align 8
+  %bp1 = getelementptr %BIG, ptr %big, i64 0, i32 1
+  %bv1 = load i64, ptr %bp1, align 8
+  %bp2 = getelementptr %BIG, ptr %big, i64 0, i32 2
+  %bv2 = load i64, ptr %bp2, align 8
+  %m230 = mul i64 %bv0, 3
+  %a231 = add i64 %m230, %bv1
+  %m232 = mul i64 %a231, 3
+  %a233 = add i64 %m232, %bv2
+  %p234 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a233)
+  %r235 = call i64 (ptr) @c_byval(byval(%BIG) ptr %big)
+  %p236 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r235)
+  %after = load i64, ptr %bp0, align 8
+  %p237 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %after)
+  %r238 = call i64 (ptr, ...) @c_va(ptr @t1, i64 5, double 0x4004000000000000, i64 -7, double 0xc011000000000000, double 0x4021000000000000, i64 9)
+  %p239 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r238)
+  %r240 = call i64 (ptr, ...) @c_va(ptr @t2, double 0x3ff8000000000000, double 0x4008000000000000, double 0x4012000000000000, double 0x4018000000000000, double 0x401e000000000000, double 0x4022000000000000, double 0x4025000000000000, double 0x4028000000000000, double 0x402b000000000000, i64 11, i64 22, i64 33, i64 44, i64 55, i64 66, i64 77, double 0xc040c00000000000)
+  %p241 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r240)
+  %r242 = call i64 (i64) @n_align(i64 41)
+  %p243 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r242)
+  %r244 = call i64 () @c_drive()
+  %p245 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r244)
+  ret i32 0
+}

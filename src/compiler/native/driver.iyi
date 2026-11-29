@@ -30,6 +30,8 @@ import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/verifier::{verify}
 import compiler/native/rt/builtins_text::{builtins_ir}
 import compiler/native/rt/start_linux_amd64_text::{start_linux_x86_64_ir}
+import compiler/native/rt/start_windows_amd64_text::{start_windows_x86_64_ir}
+import compiler/native/link/pe_imports::{pe_floor_dlls}
 
 # The runtime helpers the lowering calls by name.
 def runtime_helper?(name : String) : Bool
@@ -351,21 +353,30 @@ pub def libraries_of(mod : Module, extra : Array(String)) : Array(String)
   names
 end
 
-# A whole program is built for two targets. aarch64 darwin: an arm64 Mach-O executable, signed, that loads libSystem
-# and the frameworks the program names. x86_64 Linux: a static ELF executable that loads nothing. Its prelude issues
-# raw system calls (SPEC III.9), so there is no libc to link, and its entry is the start code this backend compiles
-# from rt/start_linux_x86_64.ir.
+# A whole program is built for three targets. aarch64 darwin: an arm64 Mach-O executable, signed, that loads
+# libSystem and the frameworks the program names. x86_64 Linux: a static ELF executable that loads nothing. Its
+# prelude issues raw system calls (SPEC III.9), so there is no libc to link, and its entry is the start code this
+# backend compiles from rt/start_linux_x86_64.ir. x86_64 Windows, with the MSVC environment: a PE32+ console
+# executable that imports from the DLLs of the dependency floor by the linker's own table (link/pe_imports.iyi),
+# with no C runtime in front of it: its entry is the start code this backend compiles from
+# rt/start_windows_x86_64.ir.
 pub def elf_program?(mod : Module) : Bool
   mod.target.architecture == "x86_64" && mod.target.linux?
 end
 
-pub def native_program?(mod : Module) : Bool
-  elf_program?(mod) || (mod.target.architecture == "aarch64" && mod.target.darwin?)
+# The Windows target is the one the code generator has a description for (targets.iyi): x86_64 with the MSVC
+# environment, and no other Windows triple.
+pub def pe_program?(mod : Module) : Bool
+  mod.target.architecture == "x86_64" && mod.target.msvc? # pe-program-msvc-only
 end
 
-# The two targets, as a refusal names them.
+pub def native_program?(mod : Module) : Bool
+  elf_program?(mod) || pe_program?(mod) || (mod.target.architecture == "aarch64" && mod.target.darwin?)
+end
+
+# The three targets, as a refusal names them.
 pub def native_program_targets : String
-  "aarch64-apple-darwin and x86_64-unknown-linux-gnu"
+  "aarch64-apple-darwin, x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc"
 end
 
 # An IR text the compiler carries, under the triple and the data layout of the program it is linked into. The
@@ -385,47 +396,65 @@ def text_for_target_of(text : String, mod : Module) : String
 end
 
 # The native runtime's IR text for the program `mod`: rt/builtins.ir as it is written, for aarch64 darwin, and
-# under the program's own target lines for x86_64 Linux. The helpers are plain IR and hold for either.
+# under the program's own target lines for x86_64 Linux and x86_64 Windows. The helpers are plain IR and hold for
+# each.
 pub def native_runtime_text(mod : Module) : String
-  return builtins_ir unless elf_program?(mod)
+  return builtins_ir unless elf_program?(mod) || pe_program?(mod) # runtime-target-lines
   text_for_target_of(builtins_ir, mod)
 end
 
-# The start code of an x86_64 Linux program, compiled: `_start`, which applies the relative relocations, protects
-# the relocated read-only data, builds the first thread's block of thread-local storage and calls main.
+# The start code of an x86_64 program, compiled. Linux: `_start`, which applies the relative relocations, protects
+# the relocated read-only data, builds the first thread's block of thread-local storage and calls main. Windows:
+# `__iyi_start`, which aligns the stack, builds argc and argv from the command line and passes main's result to
+# ExitProcess, and with it `__chkstk`, `_fltused` and the vtable of `type_info`.
 def start_object(mod : Module) : ObjectFile | String
-  parsed = parse(text_for_target_of(start_linux_x86_64_ir, mod))
-  return "rt/start_linux_x86_64.ir: #{parsed.to_s}" if parsed.is_a?(IrParseError)
+  name = pe_program?(mod) ? "rt/start_windows_x86_64.ir" : "rt/start_linux_x86_64.ir"
+  parsed = parse(text_for_target_of(pe_program?(mod) ? start_windows_x86_64_ir : start_linux_x86_64_ir, mod))
+  return "#{name}: #{parsed.to_s}" if parsed.is_a?(IrParseError)
   start = parsed.as(Module)
   errors = verify(start)
-  return "rt/start_linux_x86_64.ir: the IR is not well formed: #{errors[0].message}" unless errors.empty?
+  return "#{name}: the IR is not well formed: #{errors[0].message}" unless errors.empty?
   compiled = compile_module(start, false)
-  return "rt/start_linux_x86_64.ir: #{compiled.as(String)}" if compiled.is_a?(String)
+  return "#{name}: #{compiled.as(String)}" if compiled.is_a?(String)
   compiled.as(ObjectFile)
 end
 
 # The objects of a native program, in link order: the program's and the runtime's, each compiled by this backend,
-# and on x86_64 Linux the start code first. A refusal comes back as its reason.
+# and on x86_64 Linux and Windows the start code first. A refusal comes back as its reason.
 pub def native_program_objects(mod : Module, runtime : Module) : Array(ObjectFile) | String
-  darwin = !elf_program?(mod)
+  darwin = !(elf_program?(mod) || pe_program?(mod))
   program = compile_module(mod, darwin)
   return program.as(String) if program.is_a?(String)
   rt = compile_module(runtime, darwin)
   return rt.as(String) if rt.is_a?(String)
   return [program.as(ObjectFile), rt.as(ObjectFile)] if darwin
-  start = start_object(mod)
+  start = start_object(mod) # start-code-object
   return start.as(String) if start.is_a?(String)
   [start.as(ObjectFile), program.as(ObjectFile), rt.as(ObjectFile)]
 end
 
-# Links a native program's objects into its executable: Mach-O with the entry `main` and the libraries named, or
-# ELF with the entry `_start` and no library at all, which is refused by the library's name.
+# The library a Windows program names is one of the floor's DLLs, written without `.dll`, in any case: the import
+# table binds each name to the DLL the linker's table lists it under, so the name adds nothing and is accepted.
+def pe_floor_library?(name : String) : Bool
+  pe_floor_dlls.includes?(name.downcase + ".dll")
+end
+
+# Links a native program's objects into its executable: Mach-O with the entry `main` and the libraries named; ELF
+# with the entry `_start` and no library at all, which is refused by the library's name; or PE with the entry
+# `__iyi_start`, where a library that is not a DLL of the dependency floor is refused by its name.
 pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifier : String, libraries : Array(String)) : LinkedImage | String
   if elf_program?(mod)
     unless libraries.empty?
       return "the program links the library #{libraries[0]}, and an x86_64 Linux program links none: it is a static executable with no libc"
     end
     result = link(objects, LinkOptions.new(identifier, "_start", [] of String))
+  elsif pe_program?(mod)
+    libraries.each do |library|
+      unless pe_floor_library?(library) # pe-library-floor
+        return "the program links the library #{library}, and an x86_64 Windows program imports from #{pe_floor_dlls.join(", ")} only: the dependency floor"
+      end
+    end
+    result = link(objects, LinkOptions.new(identifier, "__iyi_start", [] of String)) # pe-entry-symbol
   else
     result = link(objects, LinkOptions.new(identifier, "main", libraries, true))
   end

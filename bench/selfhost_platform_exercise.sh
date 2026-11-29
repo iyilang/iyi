@@ -322,6 +322,25 @@ run_proof "altering WASM32 link flag target from wasm32-wasi to wasm32-unknown" 
   '--target=wasm32-wasi' \
   '--target=wasm32-unknown'
 
+# The assertions of the exercise's section 7 hold the empty prelude's C runtime, on every host.
+check_platform_asserts() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-exercise$EXE" "$REPO_NATIVE/bench/selfhost_platform_exercise.iyi" > "$WORK/mut-build.log" 2>&1; then
+    echo "  INVALID MUTANT: platform exercise did not build" >&2
+    cat "$WORK/mut-build.log" >&2
+    touch "$WORK/invalid-mutant"
+    return 0
+  fi
+  "$WORK/mut-exercise$EXE" > "$WORK/mut-assert.out" 2>&1 && return 0
+  grep -Fq "assertion failed: $1" "$WORK/mut-assert.out" && return 1
+  cat "$WORK/mut-assert.out" >&2
+  touch "$WORK/invalid-mutant"
+  return 0
+}
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an MSVC link names no C runtime" "$LINKER_IYI" \
+  '      annotations << LinkAnnotation.new(lib: static_build ? "libcmt" : "msvcrt")' \
+  '      annotations = [] of LinkAnnotation' -- check_platform_asserts "an MSVC link names the dynamic C runtime" || status=1
+
 echo "  $MUTATIONS_RUN mutation proofs run"
 if [ -e "$WORK/invalid-mutant" ]; then
   status=1

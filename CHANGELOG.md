@@ -20,8 +20,9 @@
   and report what needs a Darwin kernel as host-limited; CI deals the
   self-host gates eight ways on each host. On Windows they run too, but the
   ones `bench/selfhost_gates.known` lists do not yet agree with the hosted
-  compiler there (MSVC symbol spelling and paths, and programs linked
-  without the C runtime; `src/compiler/lower/NEEDS.md`).
+  compiler there (MSVC exception handlers, hosted fixture builds that do
+  not link, and files a Windows host measures lower;
+  `src/compiler/lower/NEEDS.md`).
 
 - **Wasm SIMD128 speeds up AES-GCM.** `UInt64x2` processes two independent
   64-bit lanes, and `--mattr +simd128` uses them for eight AES counter
@@ -919,6 +920,32 @@
   refuses every build, and one that lowers the literal 42 as 43, so that
   `hello` builds and prints something else; the gate must measure that as
   `different` and the floor must reject it with and without a raise.
+
+- **The self-hosted compiler's lowering spells an MSVC target as the hosted
+  compiler does, and more of its gates pass on Windows.** For
+  `x86_64-pc-windows-msvc` the lowering and the stage-two codegen slice
+  escape each def's name (`.2A.Counter.23.increment`), count a repeated
+  proc literal after the escaped name's first five characters, give the
+  entry and every function with a handler the `__CxxFrameHandler3`
+  personality, and mark no function `probe-stack`; on a Windows host a
+  source file is spelled with `\` in a proc literal's name, a failed cast's
+  place and a refusal. The port's own MSVC link names the C runtime the
+  hosted empty prelude names (`msvcrt`, or `libcmt` for a static build).
+  lower_calls, lower_cast, lower_core and lower_primitives compare every
+  fixture for the MSVC target as well, on every host, so Linux and macOS
+  hold the target's rules. lower_ensure's generated prelude and the
+  `lowglob_cvar_lazy` fixtures name msvcrt for an MSVC target. native_source's
+  subtraction proof reads a Windows exit status whole (32 bits, not a byte),
+  and lower_calls' `call_expansion` provenance is host-limited on Windows as
+  on Linux, since a panic there names no stack frame.
+  Of the 14 gates that did not pass on a Windows host, 11 exit 0 there now
+  and leave `bench/selfhost_gates.known`: compile, prelude, codegen,
+  native_macro, native_source and lower_calls, lower_cast, lower_core,
+  lower_ensure, lower_globals, lower_primitives. Three stay listed:
+  lower_closure (MSVC exception handlers are not lowered), pipeline (hosted
+  empty-prelude fixtures without `getpid` or compiler-rt) and inline_macros
+  (five files measure under their plain rows there), each with its gap in
+  `src/compiler/lower/NEEDS.md`.
 
 - **The AArch64 codegen gate bounds every program it runs.**
   `bench/native_codegen_exercise.sh` ran its native fixtures, their hosted

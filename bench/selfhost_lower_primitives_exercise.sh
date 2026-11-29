@@ -30,6 +30,12 @@ IYI="$REPO/bin/iyi"
 . "$REPO/bench/lib/lower_oracle.sh"
 WORK="$(mktemp -d)"
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
+# The fixtures are read in glob order, and a glob sorts by the caller's collation: C puts
+# lowprim_checked.iyi before lowprim_checked_context.iyi and en_US.UTF-8 puts it after. A
+# mutation check stops at the first fixture its mutant cannot lower, so the order decides
+# its verdict.
+LC_ALL=C
+export LC_ALL
 
 trap 'rm -rf "$WORK"' EXIT
 # LLVM writes switch cases on separate lines without separators; the IR reader

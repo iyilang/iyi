@@ -344,9 +344,53 @@ it in the same change. LLVM's baseline x86_64 target, for reference, calls
 that overflow poison, as it does a division by zero. Only a 64-bit operation
 can reach it, because a narrower one divides canonical 64-bit values.
 
-`backend/native.iyi` and the `build` and `run` commands do not take this
-target yet: `native_cg obj` and `link_elf` are how a module is compiled and
-linked for it.
+## Programs
+
+`backend/native.iyi`, `iyi-compile-native --target x86_64-unknown-linux-gnu`
+and stage one's `build` and `run` on a Linux x86_64 host take this target.
+darwin stays `iyi-compile-native`'s default, and IR for the other target is
+refused by its target (`the module's target is not aarch64-apple-darwin`).
+
+A program is three objects, linked in memory by `link/elf_exe.iyi` with the
+entry `_start` (`driver.iyi`: `native_program_objects`,
+`link_native_objects`):
+
+| Object | From |
+|---|---|
+| the start code | `rt/start_linux_x86_64.ir`, carried as `rt/start_linux_amd64_text.iyi` (`bench/lib/gen_runtime.py --check` holds the copy to the file) |
+| the program | its module |
+| the runtime | `rt/builtins.ir`, with its two target lines rewritten to the program's: the helpers are plain IR and name no target anywhere else |
+
+The executable is a static ELF that loads nothing: no interpreter, no dynamic
+section, no libc. The prelude issues raw system calls on Linux (SPEC III.9),
+so there is nothing to link. Two things follow, and both are refusals by
+name, with nothing written:
+
+- a library named for the program (`@[Link]`, or a line of `<p.ir>.imports`)
+  is refused: `the program links the library z, and an x86_64 Linux program
+  links none: it is a static executable with no libc`;
+- a program that calls a C function is refused at the link by the function's
+  name: `undefined symbol getpid, referenced from object 1`.
+
+The second is the dependency floor, not a gap to close by linking libc.
+
+What the hosted IR of a real program needed from the back end:
+
+- the asm statement `movq $sym@TPOFF, %reg` (constraint `s`), which is how
+  the hosted front end reads a thread-local's offset: `lea` from a zero
+  register with `R_X86_64_TPOFF32`;
+- a load through `%fs` (a pointer in address space 257): the thread pointer
+  itself for `load i64, ptr addrspace(257) null`, and the thread pointer plus
+  the pointer for any other. A store through it and any access through `%gs`
+  are refused;
+- the linker's own symbols (`__ehdr_start` and the rest of `exe_link_names`)
+  declared for the asm templates that name them;
+- an undefined symbol that no relocation names is left out of an x86_64
+  object, so an unused `declare printf` asks the link for nothing.
+
+And from the typed front end (`lower/`): a thread-local class variable takes
+the accessor path darwin takes, and `IyiThread.program_calls_c?` folds to no,
+since a program that calls C does not link.
 
 ## Win64, not selectable yet
 
@@ -461,3 +505,34 @@ x86_64:
 - 81 mutations of the selector, the encoder, the frame, the System V walk,
   the target choice, the object's sections and symbols and the ELF
   executable linker (whose mutants are built as `link_elf`), each caught.
+
+Whole programs, on a Linux x86_64 host. Each gate keeps what it holds for
+darwin; the rows of this target are `<file>@linux-x86_64` in the same floor
+file, read and written by that host alone:
+
+- `bench/native_whole_program_exercise.sh`: every sample, every
+  `native_whole` fixture and the parser, from the hosted compiler's IR through
+  the import and `iyi-compile-native --target`, each a static ELF that runs
+  equal to the hosted executable; the parser and the parser exercise agree
+  with their hosted twins over the source corpus; a named library and a
+  program that calls `getpid` are each refused by name; no host tool runs.
+  The floor's own check is tried on copies each run (a lowered row, a program
+  below its row, a missing row). Four mutations: the runtime compiled under
+  its own target lines, the entry `main` in place of `_start`, a named library
+  not refused, and the linker's symbols not declared for asm templates.
+- `bench/selfhost_pipeline_exercise.sh`, step 3b: the typed pipeline's 369
+  fixtures, hello and parse built for the target. 63 fixtures and hello run
+  equal; 251 fixtures stop at the link, which names the C function each calls
+  (`src/compiler/lower/NEEDS.md` counts them by symbol).
+- `bench/selfhost_stage_one_exercise.sh`: stage one is held to its `run`
+  phase, with the option, path, source-protection and library checks darwin
+  runs, and a program that calls C refused by the symbol's name.
+- `bench/selfhost_samples_exercise.sh`: the 28 samples built by stage one, 15
+  the same as the hosted build and 13 refused with darwin's diagnostics, and
+  two mutations of the lowering's target-specific places
+  (`IyiThread.program_calls_c?` answering yes; the thread-local class
+  variable accessor path not taken).
+
+The tool does not build itself for this target: `compile_native.iyi` calls C
+through a lib block of its own, so its IR is refused at the link like any
+program that does.

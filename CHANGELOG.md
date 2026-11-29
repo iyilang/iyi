@@ -76,6 +76,28 @@
   32 was linked 16 bytes off its boundary). Only an object with a global
   aligned past 8 bytes changes.
 
+- **The compiler builds x86_64 Linux programs with the native backend.**
+  `iyi-compile-native --target x86_64-unknown-linux-gnu`, and stage one's
+  `build` and `run` on a Linux x86_64 host, write a static ELF executable
+  with no LLVM, no host tool and no libc: the start code
+  (`rt/start_linux_x86_64.ir`), the program and the runtime
+  (`rt/builtins.ir` under the program's target) are compiled by the backend
+  and linked in memory by `link/elf_exe.iyi` with the entry `_start`. A
+  library the program names, and a C function it calls, are each refused by
+  name: the prelude issues raw system calls on Linux, and linking libc would
+  move the dependency floor. On that host the gates now measure: every
+  sample, `native_whole` fixture and the parser from hosted IR run equal to
+  the hosted executable; of the typed pipeline's 369 fixtures 63 run equal
+  and 251 are refused at the link for the C function they call; stage one
+  reaches its `run` phase and builds 15 of the 28 samples the same as the
+  hosted compiler, refusing the other 13 with darwin's diagnostics. The rows
+  are `<file>@linux-x86_64` in the floors darwin's rows are in, and a host
+  reads and writes only its own. The back end gained what the hosted IR of a
+  real program uses on this target: the `@TPOFF` asm read, loads through
+  `%fs` (a store through it and any `%gs` access are refused), the linker's
+  own symbols for asm templates, and no undefined symbol for a declaration
+  nothing uses (`src/compiler/native/AMD64.md`, "Programs").
+
 - **The self-hosted compiler builds and runs a program natively (#219).**
   The iyi frontend, semantic pipeline, typed lowering and the AArch64
   back end are connected to the self-hosted `build` and `run` commands

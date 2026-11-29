@@ -1,0 +1,318 @@
+module compiler/native/amd64/opcodes
+
+# The x86_64 opcodes of the machine IR (SPEC 3.5): the enum MInst#opcode holds for a function whose isa is
+# isa_amd64, its reverse, and the roles and operand rules the shared passes ask for through target.iyi.
+#
+# Integer values are canonical in a 64-bit register, as on aarch64 (amd64/isel.iyi), so the integer operations are
+# 64-bit. `size` is the width of a memory access or of a floating-point operation; `fp` selects the xmm file.
+#
+# Two-address forms. x86 writes the result of most operations over their first source. Such an operation carries
+# the same virtual register as defs[0] and as uses[0] (it is "tied"): the selector copies the first source into a
+# fresh register and operates on that. One virtual register has one home for its whole life, in a register or in a
+# frame slot, so the allocator gives the two positions the same register without knowing that they are tied, and
+# the second source, which is live at the operation, never shares it.
+#
+# Fixed registers. Division, the one-operand multiply and a variable shift read and write rax, rdx and cl. The
+# selector moves values into and out of those registers around the operation, and the operation names them as
+# physical operands, which the allocator reserves from the move in to the move out.
+#
+# Flags. Mov, MovF, MovToF, MovFromF, MovImm, Lea and its forms, every load and store, Movsx, Movzx, Setcc and Cmov
+# leave the flags alone; the encoder never writes a zero as `xor`. So a compare may be separated from the Setcc,
+# Cmov or Jcc that reads it by copies, by constants and by the allocator's spill moves, and by nothing else.
+
+import compiler/native/mir::{MInst, Role}
+import compiler/native/amd64/regs::{cc_invert}
+
+pub enum XOp
+  # block start, never encoded
+  Label
+  # gpr <- gpr, 64 bits
+  Mov
+  # xmm <- xmm (movaps)
+  MovF
+  # xmm <- gpr bit pattern (movq; movd when size is 32)
+  MovToF
+  # gpr <- xmm bit pattern (movq; movd when size is 32, which zero-extends)
+  MovFromF
+  # gpr <- imm: mov r32, imm32 when the value is an unsigned 32-bit one, mov r64, simm32 when it is a signed one, else movabs
+  MovImm
+  # gpr <- uses[0] + imm
+  Lea
+  # gpr <- rsp + frame slot (uses[0] is the FrameSlot operand)
+  LeaFrame
+  # gpr <- rsp + imm (outgoing argument area)
+  LeaOutgoing
+  # gpr <- address of sym + imm (lea, rip-relative)
+  LeaSym
+  # gpr <- contents of the GOT entry of sym (mov, rip-relative)
+  LoadGot
+  # dst <- [uses[0] + imm]; size bits; signed extends into 64, else zero-extends; fp loads movss or movsd
+  Load
+  # [uses[1] + imm] <- uses[0]; size bits
+  Store
+  # dst <- frame slot (uses[0] is the FrameSlot operand); as Load
+  LoadFrame
+  # frame slot <- uses[0] (uses[1] is the FrameSlot operand); as Store
+  StoreFrame
+  # outgoing argument at rsp + imm <- uses[0]
+  StoreOutgoing
+  # dst <- [rsp + imm], 64 bits: a callee-saved restore
+  SpLoad
+  # [rsp + imm] <- uses[0], 64 bits: a callee-saved save
+  SpStore
+  # push rbp
+  PushFp
+  # pop rbp
+  PopFp
+  # rbp <- rsp
+  MovFp
+  # rsp <- rsp + imm (sub when negative)
+  SpAdjust
+  # or qword [rsp], 0: the page probe
+  ProbeSp
+  # tied: dst <- dst + uses[1]
+  Add
+  # tied: dst <- dst - uses[1]
+  Sub
+  And
+  Or
+  Xor
+  # tied: dst <- dst * uses[1] (two-operand imul; sets OF on signed 64-bit overflow)
+  Imul
+  # tied: dst <- dst + uses[1] + CF
+  Adc
+  # tied: dst <- dst - uses[1] - CF
+  Sbb
+  # tied: dst <- dst + imm (imm a signed 32-bit value, as for the four below)
+  AddImm
+  SubImm
+  AndImm
+  OrImm
+  XorImm
+  # tied: dst <- dst << cl; uses[1] is rcx
+  Shl
+  # tied: dst <- dst >> cl, unsigned
+  Shr
+  # tied: dst <- dst >> cl, signed
+  Sar
+  # tied: dst <- dst << imm (imm 0..63)
+  ShlImm
+  ShrImm
+  SarImm
+  # tied: dst <- -dst
+  Neg
+  # tied: dst <- ~dst
+  Not
+  # rdx <- the sign of rax: defs rdx, uses rax
+  Cqo
+  # rax <- rdx:rax / uses[0], rdx <- the remainder, signed: uses[1] rax, uses[2] rdx; defs rax, rdx
+  Idiv
+  # the same, unsigned
+  Div
+  # rdx:rax <- rax * uses[0], unsigned: uses[1] rax; defs rax, rdx; CF and OF say the high half is not zero
+  Mul1
+  # dst <- uses[0] sign-extended from its low imm bits (imm 8, 16 or 32)
+  Movsx
+  # dst <- uses[0] zero-extended from its low imm bits (imm 8, 16 or 32; 32 is mov r32, r32)
+  Movzx
+  # flags <- uses[0] - uses[1]
+  Cmp
+  # flags <- uses[0] - imm (imm a signed 32-bit value)
+  CmpImm
+  # flags <- uses[0] & uses[1]
+  Test
+  # tied: the low byte of dst <- cond ? 1 : 0; the selector zeroes dst first, with MovImm
+  Setcc
+  # tied: dst <- cond ? uses[1] : dst
+  Cmov
+  # branch to block target
+  Jmp
+  # branch to block target when cond
+  Jcc
+  # call sym
+  Call
+  # call through uses[0]
+  CallInd
+  # branch through uses[0]
+  JmpInd
+  Ret
+  # trap
+  Ud2
+  # tied: dst <- dst + uses[1]; size 32 or 64
+  FAdd
+  FSub
+  FMul
+  FDiv
+  # dst <- sqrt(uses[0])
+  FSqrt
+  # flags <- uses[0] ? uses[1], unordered sets ZF, PF and CF
+  Ucomi
+  # xmm <- signed 64-bit gpr; size is the destination width
+  CvtI2F
+  # gpr <- signed 64-bit truncation of xmm; size is the source width
+  CvtF2I
+  # xmm <- xmm; size is the destination width
+  CvtF2F
+  # the bytes of an inline asm template (see AsmBody and amd64/asm.iyi); its operands are named registers
+  InlineAsm
+end
+
+pub def amd64_op(v : Int32) : XOp
+  return XOp::Label if v == XOp::Label.value.to_i32
+  return XOp::Mov if v == XOp::Mov.value.to_i32
+  return XOp::MovF if v == XOp::MovF.value.to_i32
+  return XOp::MovToF if v == XOp::MovToF.value.to_i32
+  return XOp::MovFromF if v == XOp::MovFromF.value.to_i32
+  return XOp::MovImm if v == XOp::MovImm.value.to_i32
+  return XOp::Lea if v == XOp::Lea.value.to_i32
+  return XOp::LeaFrame if v == XOp::LeaFrame.value.to_i32
+  return XOp::LeaOutgoing if v == XOp::LeaOutgoing.value.to_i32
+  return XOp::LeaSym if v == XOp::LeaSym.value.to_i32
+  return XOp::LoadGot if v == XOp::LoadGot.value.to_i32
+  return XOp::Load if v == XOp::Load.value.to_i32
+  return XOp::Store if v == XOp::Store.value.to_i32
+  return XOp::LoadFrame if v == XOp::LoadFrame.value.to_i32
+  return XOp::StoreFrame if v == XOp::StoreFrame.value.to_i32
+  return XOp::StoreOutgoing if v == XOp::StoreOutgoing.value.to_i32
+  return XOp::SpLoad if v == XOp::SpLoad.value.to_i32
+  return XOp::SpStore if v == XOp::SpStore.value.to_i32
+  return XOp::PushFp if v == XOp::PushFp.value.to_i32
+  return XOp::PopFp if v == XOp::PopFp.value.to_i32
+  return XOp::MovFp if v == XOp::MovFp.value.to_i32
+  return XOp::SpAdjust if v == XOp::SpAdjust.value.to_i32
+  return XOp::ProbeSp if v == XOp::ProbeSp.value.to_i32
+  return XOp::Add if v == XOp::Add.value.to_i32
+  return XOp::Sub if v == XOp::Sub.value.to_i32
+  return XOp::And if v == XOp::And.value.to_i32
+  return XOp::Or if v == XOp::Or.value.to_i32
+  return XOp::Xor if v == XOp::Xor.value.to_i32
+  return XOp::Imul if v == XOp::Imul.value.to_i32
+  return XOp::Adc if v == XOp::Adc.value.to_i32
+  return XOp::Sbb if v == XOp::Sbb.value.to_i32
+  return XOp::AddImm if v == XOp::AddImm.value.to_i32
+  return XOp::SubImm if v == XOp::SubImm.value.to_i32
+  return XOp::AndImm if v == XOp::AndImm.value.to_i32
+  return XOp::OrImm if v == XOp::OrImm.value.to_i32
+  return XOp::XorImm if v == XOp::XorImm.value.to_i32
+  return XOp::Shl if v == XOp::Shl.value.to_i32
+  return XOp::Shr if v == XOp::Shr.value.to_i32
+  return XOp::Sar if v == XOp::Sar.value.to_i32
+  return XOp::ShlImm if v == XOp::ShlImm.value.to_i32
+  return XOp::ShrImm if v == XOp::ShrImm.value.to_i32
+  return XOp::SarImm if v == XOp::SarImm.value.to_i32
+  return XOp::Neg if v == XOp::Neg.value.to_i32
+  return XOp::Not if v == XOp::Not.value.to_i32
+  return XOp::Cqo if v == XOp::Cqo.value.to_i32
+  return XOp::Idiv if v == XOp::Idiv.value.to_i32
+  return XOp::Div if v == XOp::Div.value.to_i32
+  return XOp::Mul1 if v == XOp::Mul1.value.to_i32
+  return XOp::Movsx if v == XOp::Movsx.value.to_i32
+  return XOp::Movzx if v == XOp::Movzx.value.to_i32
+  return XOp::Cmp if v == XOp::Cmp.value.to_i32
+  return XOp::CmpImm if v == XOp::CmpImm.value.to_i32
+  return XOp::Test if v == XOp::Test.value.to_i32
+  return XOp::Setcc if v == XOp::Setcc.value.to_i32
+  return XOp::Cmov if v == XOp::Cmov.value.to_i32
+  return XOp::Jmp if v == XOp::Jmp.value.to_i32
+  return XOp::Jcc if v == XOp::Jcc.value.to_i32
+  return XOp::Call if v == XOp::Call.value.to_i32
+  return XOp::CallInd if v == XOp::CallInd.value.to_i32
+  return XOp::JmpInd if v == XOp::JmpInd.value.to_i32
+  return XOp::Ret if v == XOp::Ret.value.to_i32
+  return XOp::Ud2 if v == XOp::Ud2.value.to_i32
+  return XOp::FAdd if v == XOp::FAdd.value.to_i32
+  return XOp::FSub if v == XOp::FSub.value.to_i32
+  return XOp::FMul if v == XOp::FMul.value.to_i32
+  return XOp::FDiv if v == XOp::FDiv.value.to_i32
+  return XOp::FSqrt if v == XOp::FSqrt.value.to_i32
+  return XOp::Ucomi if v == XOp::Ucomi.value.to_i32
+  return XOp::CvtI2F if v == XOp::CvtI2F.value.to_i32
+  return XOp::CvtF2I if v == XOp::CvtF2I.value.to_i32
+  return XOp::CvtF2F if v == XOp::CvtF2F.value.to_i32
+  return XOp::InlineAsm if v == XOp::InlineAsm.value.to_i32
+  raise "amd64: opcode #{v} is not an XOp member"
+end
+
+# The role of an x86_64 opcode. Roles are the only thing the shared passes read about an opcode.
+pub def amd64_role(op : XOp) : Role
+  return Role::Copy if op == XOp::Mov || op == XOp::MovF
+  return Role::GprToFpr if op == XOp::MovToF
+  return Role::Branch if op == XOp::Jmp
+  return Role::CondBranch if op == XOp::Jcc
+  return Role::IndirectBranch if op == XOp::JmpInd
+  return Role::Return if op == XOp::Ret
+  return Role::Trap if op == XOp::Ud2
+  return Role::PushRecord if op == XOp::PushFp
+  return Role::SetFramePointer if op == XOp::MovFp
+  return Role::Adjust if op == XOp::SpAdjust
+  return Role::Probe if op == XOp::ProbeSp
+  return Role::SaveReg if op == XOp::SpStore
+  return Role::RestoreReg if op == XOp::SpLoad
+  return Role::PopRecord if op == XOp::PopFp
+  return Role::SlotLoad if op == XOp::LoadFrame
+  return Role::SlotStore if op == XOp::StoreFrame
+  Role::Other
+end
+
+# The x86_64 opcode that carries a role, for the roles the frame and the spill code create.
+pub def amd64_new(role : Role) : XOp
+  return XOp::PushFp if role == Role::PushRecord
+  return XOp::MovFp if role == Role::SetFramePointer
+  return XOp::SpAdjust if role == Role::Adjust
+  return XOp::ProbeSp if role == Role::Probe
+  return XOp::SpStore if role == Role::SaveReg
+  return XOp::SpLoad if role == Role::RestoreReg
+  return XOp::PopFp if role == Role::PopRecord
+  return XOp::LoadFrame if role == Role::SlotLoad
+  return XOp::StoreFrame if role == Role::SlotStore
+  raise "amd64: role #{role} has no single opcode"
+end
+
+# Whether the instruction's outputs must not share a register with its inputs. A tied operation names one virtual
+# register in both positions, which is one register by construction, and no other form writes its output before
+# it has read its inputs; an inline asm template may.
+pub def amd64_distinct_inputs_and_defs?(inst : MInst) : Bool
+  !inst.asm.nil?
+end
+
+# Bit-preserving transfers through the integer register file: the collector's provenance rule follows them.
+pub def amd64_bitwise_gpr_value?(inst : MInst) : Bool
+  op = amd64_op(inst.opcode)
+  op == XOp::MovFromF || op == XOp::Cmov
+end
+
+pub def amd64_integer_literal?(inst : MInst) : Bool
+  inst.opcode == XOp::MovImm.value.to_i32
+end
+
+# The instructions that produce a typed floating value in an xmm register, which is never a pointer's bits.
+pub def amd64_typed_fpr_value?(inst : MInst) : Bool
+  op = amd64_op(inst.opcode)
+  return true if op == XOp::Load || op == XOp::LoadFrame
+  op == XOp::FAdd || op == XOp::FSub || op == XOp::FMul || op == XOp::FDiv || op == XOp::FSqrt || op == XOp::CvtI2F || op == XOp::CvtF2F
+end
+
+# Inverts a conditional branch in place: a condition code's inverse is the code with its low bit flipped.
+pub def amd64_invert_branch(inst : MInst) : Bool
+  return false unless inst.opcode == XOp::Jcc.value.to_i32
+  inst.cond = cc_invert(inst.cond)
+  true
+end
+
+# Whether the instruction reads a condition code (MInst#cond): the MIR dump prints it for these.
+pub def amd64_reads_condition?(inst : MInst) : Bool
+  op = amd64_op(inst.opcode)
+  op == XOp::Jcc || op == XOp::Setcc || op == XOp::Cmov
+end
+
+# The register name as the assembler text names it. Used by the MIR dump.
+pub def amd64_reg_name(reg : Int32) : String
+  if reg >= 32
+    return "xmm#{reg - 32}"
+  end
+  names = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
+  if reg >= 0 && reg < names.size
+    return names[reg]
+  end
+  "r?#{reg}"
+end

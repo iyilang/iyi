@@ -1,0 +1,233 @@
+; iyi-ir 1
+module "iyiresult"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; Results under the internal convention. Nine words (the shape of the compiler's own Token) and nine doubles are
+; each more leaves of one class than that class has result registers, so each travels in memory: the caller
+; passes a buffer's address and the callee writes every leaf at its offset. Eight doubles with six words is the
+; most that still travels in registers on x86_64 (xmm0..xmm7 with rax rdx rcx rsi rdi r8).
+declare external i32 @printf(ptr, ...)
+@fmt = private constant [9 x i8] c"%ld %ld\0A\00"
+%ld %ld\0A\00"
+%T9 = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }
+%D9 = type { double, double, double, double, double, double, double, double, double }
+
+define internal iyicc %T9 @mk9(i64 %a) {
+entry:
+  %p = alloca %T9, align 8
+  %g0 = getelementptr %T9, ptr %p, i64 0, i32 0
+  %v0 = add i64 %a, 0
+  store i64 %v0, ptr %g0, align 8
+  %g1 = getelementptr %T9, ptr %p, i64 0, i32 1
+  %v1 = add i64 %a, 1
+  store i64 %v1, ptr %g1, align 8
+  %g2 = getelementptr %T9, ptr %p, i64 0, i32 2
+  %v2 = add i64 %a, 2
+  store i64 %v2, ptr %g2, align 8
+  %g3 = getelementptr %T9, ptr %p, i64 0, i32 3
+  %v3 = add i64 %a, 3
+  store i64 %v3, ptr %g3, align 8
+  %g4 = getelementptr %T9, ptr %p, i64 0, i32 4
+  %v4 = add i64 %a, 4
+  store i64 %v4, ptr %g4, align 8
+  %g5 = getelementptr %T9, ptr %p, i64 0, i32 5
+  %v5 = add i64 %a, 5
+  store i64 %v5, ptr %g5, align 8
+  %g6 = getelementptr %T9, ptr %p, i64 0, i32 6
+  %v6 = add i64 %a, 6
+  store i64 %v6, ptr %g6, align 8
+  %g7 = getelementptr %T9, ptr %p, i64 0, i32 7
+  %v7 = add i64 %a, 7
+  store i64 %v7, ptr %g7, align 8
+  %g8 = getelementptr %T9, ptr %p, i64 0, i32 8
+  %v8 = add i64 %a, 8
+  store i64 %v8, ptr %g8, align 8
+  %r = load %T9, ptr %p, align 8
+  ret %T9 %r
+}
+
+define internal iyicc i64 @sum9(%T9 %t) {
+entry:
+  %e0 = extractvalue %T9 %t, 0
+  %e1 = extractvalue %T9 %t, 1
+  %e2 = extractvalue %T9 %t, 2
+  %e3 = extractvalue %T9 %t, 3
+  %e4 = extractvalue %T9 %t, 4
+  %e5 = extractvalue %T9 %t, 5
+  %e6 = extractvalue %T9 %t, 6
+  %e7 = extractvalue %T9 %t, 7
+  %e8 = extractvalue %T9 %t, 8
+  %s0 = add i64 0, %e0
+  %s1 = add i64 %s0, %e1
+  %s2 = add i64 %s1, %e2
+  %s3 = add i64 %s2, %e3
+  %s4 = add i64 %s3, %e4
+  %s5 = add i64 %s4, %e5
+  %s6 = add i64 %s5, %e6
+  %s7 = add i64 %s6, %e7
+  %s8 = add i64 %s7, %e8
+  ret i64 %s8
+}
+
+define internal iyicc %D9 @mkd9(double %a) {
+entry:
+  %p = alloca %D9, align 8
+  %dg0 = getelementptr %D9, ptr %p, i64 0, i32 0
+  %dv0 = fadd double %a, 0x3ff0000000000000
+  store double %dv0, ptr %dg0, align 8
+  %dg1 = getelementptr %D9, ptr %p, i64 0, i32 1
+  %dv1 = fadd double %a, 0x3ff0000000000000
+  store double %dv1, ptr %dg1, align 8
+  %dg2 = getelementptr %D9, ptr %p, i64 0, i32 2
+  %dv2 = fadd double %a, 0x3ff0000000000000
+  store double %dv2, ptr %dg2, align 8
+  %dg3 = getelementptr %D9, ptr %p, i64 0, i32 3
+  %dv3 = fadd double %a, 0x3ff0000000000000
+  store double %dv3, ptr %dg3, align 8
+  %dg4 = getelementptr %D9, ptr %p, i64 0, i32 4
+  %dv4 = fadd double %a, 0x3ff0000000000000
+  store double %dv4, ptr %dg4, align 8
+  %dg5 = getelementptr %D9, ptr %p, i64 0, i32 5
+  %dv5 = fadd double %a, 0x3ff0000000000000
+  store double %dv5, ptr %dg5, align 8
+  %dg6 = getelementptr %D9, ptr %p, i64 0, i32 6
+  %dv6 = fadd double %a, 0x3ff0000000000000
+  store double %dv6, ptr %dg6, align 8
+  %dg7 = getelementptr %D9, ptr %p, i64 0, i32 7
+  %dv7 = fadd double %a, 0x3ff0000000000000
+  store double %dv7, ptr %dg7, align 8
+  %dg8 = getelementptr %D9, ptr %p, i64 0, i32 8
+  %dv8 = fadd double %a, 0x3ff0000000000000
+  store double %dv8, ptr %dg8, align 8
+  %r = load %D9, ptr %p, align 8
+  ret %D9 %r
+}
+
+define internal iyicc double @sumd9(%D9 %t) {
+entry:
+  %de0 = extractvalue %D9 %t, 0
+  %de1 = extractvalue %D9 %t, 1
+  %de2 = extractvalue %D9 %t, 2
+  %de3 = extractvalue %D9 %t, 3
+  %de4 = extractvalue %D9 %t, 4
+  %de5 = extractvalue %D9 %t, 5
+  %de6 = extractvalue %D9 %t, 6
+  %de7 = extractvalue %D9 %t, 7
+  %de8 = extractvalue %D9 %t, 8
+  %ds0 = fadd double 0x0000000000000000, %de0
+  %ds1 = fadd double %ds0, %de1
+  %ds2 = fadd double %ds1, %de2
+  %ds3 = fadd double %ds2, %de3
+  %ds4 = fadd double %ds3, %de4
+  %ds5 = fadd double %ds4, %de5
+  %ds6 = fadd double %ds5, %de6
+  %ds7 = fadd double %ds6, %de7
+  %ds8 = fadd double %ds7, %de8
+  ret double %ds8
+}
+
+%ld %ld\0A\00"
+%M = type { double, double, double, double, double, double, double, double, i64, i64, i64, i64, i64, i64 }
+define internal iyicc %M @mk(i64 %a, double %d) {
+entry:
+  %p = alloca %M, align 8
+  %g0 = getelementptr %M, ptr %p, i64 0, i32 0
+  %v0 = fadd double %d, 0x3ff0000000000000
+  store double %v0, ptr %g0, align 8
+  %g1 = getelementptr %M, ptr %p, i64 0, i32 1
+  %v1 = fadd double %d, 0x3ff0000000000000
+  store double %v1, ptr %g1, align 8
+  %g2 = getelementptr %M, ptr %p, i64 0, i32 2
+  %v2 = fadd double %d, 0x3ff0000000000000
+  store double %v2, ptr %g2, align 8
+  %g3 = getelementptr %M, ptr %p, i64 0, i32 3
+  %v3 = fadd double %d, 0x3ff0000000000000
+  store double %v3, ptr %g3, align 8
+  %g4 = getelementptr %M, ptr %p, i64 0, i32 4
+  %v4 = fadd double %d, 0x3ff0000000000000
+  store double %v4, ptr %g4, align 8
+  %g5 = getelementptr %M, ptr %p, i64 0, i32 5
+  %v5 = fadd double %d, 0x3ff0000000000000
+  store double %v5, ptr %g5, align 8
+  %g6 = getelementptr %M, ptr %p, i64 0, i32 6
+  %v6 = fadd double %d, 0x3ff0000000000000
+  store double %v6, ptr %g6, align 8
+  %g7 = getelementptr %M, ptr %p, i64 0, i32 7
+  %v7 = fadd double %d, 0x3ff0000000000000
+  store double %v7, ptr %g7, align 8
+  %g8 = getelementptr %M, ptr %p, i64 0, i32 8
+  %v8 = add i64 %a, 8
+  store i64 %v8, ptr %g8, align 8
+  %g9 = getelementptr %M, ptr %p, i64 0, i32 9
+  %v9 = add i64 %a, 9
+  store i64 %v9, ptr %g9, align 8
+  %g10 = getelementptr %M, ptr %p, i64 0, i32 10
+  %v10 = add i64 %a, 10
+  store i64 %v10, ptr %g10, align 8
+  %g11 = getelementptr %M, ptr %p, i64 0, i32 11
+  %v11 = add i64 %a, 11
+  store i64 %v11, ptr %g11, align 8
+  %g12 = getelementptr %M, ptr %p, i64 0, i32 12
+  %v12 = add i64 %a, 12
+  store i64 %v12, ptr %g12, align 8
+  %g13 = getelementptr %M, ptr %p, i64 0, i32 13
+  %v13 = add i64 %a, 13
+  store i64 %v13, ptr %g13, align 8
+  %r = load %M, ptr %p, align 8
+  ret %M %r
+}
+
+define internal iyicc i64 @sum14(%M %t) {
+entry:
+  %e0 = extractvalue %M %t, 0
+  %i0 = fptosi double %e0 to i64
+  %e1 = extractvalue %M %t, 1
+  %i1 = fptosi double %e1 to i64
+  %e2 = extractvalue %M %t, 2
+  %i2 = fptosi double %e2 to i64
+  %e3 = extractvalue %M %t, 3
+  %i3 = fptosi double %e3 to i64
+  %e4 = extractvalue %M %t, 4
+  %i4 = fptosi double %e4 to i64
+  %e5 = extractvalue %M %t, 5
+  %i5 = fptosi double %e5 to i64
+  %e6 = extractvalue %M %t, 6
+  %i6 = fptosi double %e6 to i64
+  %e7 = extractvalue %M %t, 7
+  %i7 = fptosi double %e7 to i64
+  %e8 = extractvalue %M %t, 8
+  %e9 = extractvalue %M %t, 9
+  %e10 = extractvalue %M %t, 10
+  %e11 = extractvalue %M %t, 11
+  %e12 = extractvalue %M %t, 12
+  %e13 = extractvalue %M %t, 13
+  %s0 = add i64 0, %i0
+  %s1 = add i64 %s0, %i1
+  %s2 = add i64 %s1, %i2
+  %s3 = add i64 %s2, %i3
+  %s4 = add i64 %s3, %i4
+  %s5 = add i64 %s4, %i5
+  %s6 = add i64 %s5, %i6
+  %s7 = add i64 %s6, %i7
+  %s8 = add i64 %s7, %e8
+  %s9 = add i64 %s8, %e9
+  %s10 = add i64 %s9, %e10
+  %s11 = add i64 %s10, %e11
+  %s12 = add i64 %s11, %e12
+  %s13 = add i64 %s12, %e13
+  ret i64 %s13
+}
+
+define i32 @main() {
+entry:
+  %t = call iyicc %T9 (i64) @mk9(i64 100)
+  %s = call iyicc i64 (%T9) @sum9(%T9 %t)
+  %d = call iyicc %D9 (double) @mkd9(double 0x3ff0000000000000)
+  %ds = call iyicc double (%D9) @sumd9(%D9 %d)
+  %di = fptosi double %ds to i64
+  %q1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %s, i64 %di)
+  %m = call iyicc %M (i64, double) @mk(i64 100, double 0x3ff0000000000000)
+  %ms = call iyicc i64 (%M) @sum14(%M %m)
+  %q2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %ms, i64 14)
+  ret i32 0
+}

@@ -53,9 +53,11 @@ bodies slice, which uses this lookup; the lookup is measured by the calls gate i
 
 ## Ranked gaps
 
-1. **Generic implementers.** `impl Show for Box(T)`: the hosted trait dispatch lists
-   `Box(Int32)`, `Box(String)`, and so on. The port refuses a generic implementer
-   (`not ported: generic implementer`), which is the `generics.iyi` regression above.
+1. **Generic implementers.** `impl Show for Box(T)`: an instance reads the traits its
+   generic type includes (`GenericClassInstanceType#included_modules`), so `Box(Int32)`
+   is accepted where `Show` is expected and the trait dispatch lists it
+   (`sem_bodies_trait_generic_implementer`). `lookup_trait` still refuses a trait whose
+   implementer is a generic type no call has instantiated.
 2. **`==` and index calls** (`Object#==`, `[]`, `[]?`, `[]=`), the most frequent shapes
    in the port's source. Several prelude overloads are declared inside macro loops, which
    the declarations slice expands (`S1bInlineMacros`); until it lands these are not
@@ -107,6 +109,29 @@ bodies slice, which uses this lookup; the lookup is measured by the calls gate i
    The hosted typed dump has `Var Nil` for the last line, `Expressions Nil` for the
    body and `Call Nil` for the call; the port's dump has none of the three. No fixture
    holds it, since the typed-bodies fixtures are compared exactly.
+10. **Impl checks decided by name, not by instance** (`top_level.iyi`
+    `check_impl_default_collision`, `check_impl_answers`). The hosted pass reads a
+    restriction in the trait's instance (`Conv(String)` against `Conv(Int32)`) and
+    compares block arities; the port does neither. Where the answer would depend on
+    one, the impl is refused: `not ported: impl …, whether NAME collides with a method
+    another trait of the type answers`, or `… whether NAME answers the trait's
+    requirement`. A second impl of one parameterised trait that brings a default, and a
+    non-generic trait's block-taking requirement, are the two shapes that meet it.
+    `check_impl_target_declared_below` is not ported: the port's refusal is the hosted
+    first line (`undefined constant W`) without the line that names where `W` is
+    declared. A supertrait with arguments (`trait Ord(T) : Cmp(T)`) does not parse.
+11. **Derive** (`top_level.iyi` `expand_derive`). A derive's macro is found among the
+    file's own macros and the ones it imported; an imported macro called any other way
+    is still not expanded. `TypeNode#<=` is answered from the type's ancestors, the
+    only type question a derive macro is answered. The generated defs are not marked
+    as the derive's (`Def#iyi_from_derive?`), which the artifact writer reads. A def a
+    macro generates is dumped by the port's declaration and body dumps and not by the
+    oracles', which print only what is located in the file; this is older than derive.
+12. **Found in review, not chased.** `T.class` in a generic body (`T doesn't have a
+    metaclass`); a method's `forall U` not bound by a parameter restriction
+    (`undefined constant U`); `uninitialized T` and a `lib` body without the III.13
+    unsafe check; a macro interpolation dumped with one more `Expressions` wrapper
+    than the hosted tree has.
 
 
 ## Entry points

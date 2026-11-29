@@ -469,31 +469,62 @@ if [ "${SELFHOST_PIPELINE_RAISE:-0}" = "1" ]; then
   mv "$FLOOR.new" "$FLOOR"
   echo "  floor written: $(wc -l <"$WORK/measured" | awk '{print $1}') rows"
 fi
-floor_bad=0
-while read -r key phase; do
-  case "$key" in ""|\#*) continue ;; esac
-  # A row of this host's own target is held as it is written; another host's is not read here.
-  host_row=0
-  case "$key" in
-    *@"$HOST_ID") host_row=1 ;;
-    *@*) continue ;;
-  esac
-  if [ "$SKIP_COMPILE_NATIVE" -eq 1 ] && [ "$key" = "$COMPILE_NATIVE_ROOT" ]; then continue; fi
-  want=$(rank "$phase")
-  # The recorded run-equal floor remains intact; on other kernels only its
-  # link prerequisite is observable.
-  if [ "$host_row" -eq 0 ] && [ "$CAN_RUN_MACHO" -eq 0 ] && [ "$phase" = run-equal ]; then want=$(rank link); fi
-  got_phase="$(measured_phase "$key")"
-  got=$(rank "$got_phase")
-  if [ "$got" -lt "$want" ]; then
-    echo "  $key: FALLS below the floor ($got_phase < $phase)"
-    floor_bad=$((floor_bad + 1))
-  fi
-done < "$FLOOR"
-if [ "$floor_bad" -gt 0 ]; then
+# floor_falls MEASURED: one line for each row of the floor that MEASURED is below.
+floor_falls() {
+  local key phase host_row want got_phase
+  while read -r key phase; do
+    case "$key" in ""|\#*) continue ;; esac
+    # A row of this host's own target is held as it is written; another host's is not read here.
+    host_row=0
+    case "$key" in
+      *@"$HOST_ID") host_row=1 ;;
+      *@*) continue ;;
+    esac
+    if [ "$SKIP_COMPILE_NATIVE" -eq 1 ] && [ "$key" = "$COMPILE_NATIVE_ROOT" ]; then continue; fi
+    want=$(rank "$phase")
+    # The recorded run-equal floor remains intact; on other kernels only its
+    # link prerequisite is observable.
+    if [ "$host_row" -eq 0 ] && [ "$CAN_RUN_MACHO" -eq 0 ] && [ "$phase" = run-equal ]; then want=$(rank link); fi
+    got_phase="$(awk -v key="$key" '$1 == key { print $2; found=1; exit } END { if (!found) print "missing" }' "$1")"
+    if [ "$(rank "$got_phase")" -lt "$want" ]; then
+      echo "  $key: FALLS below the floor ($got_phase < $phase)"
+    fi
+  done < "$FLOOR"
+}
+floor_falls "$WORK/measured" >"$WORK/floor.falls"
+cat "$WORK/floor.falls"
+if [ -s "$WORK/floor.falls" ]; then
   status=1
 else
   echo "  every host-applicable measured phase is at or above its floor"
+fi
+# The check itself, on a copy of the measurement: a program this host ran equal and holds at run-equal, measured one
+# phase lower, must be reported as falling. darwin tries one of its rows and Linux x86_64 one of its own.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  control_key=""
+  while read -r k measured_value; do
+    [ "$measured_value" = run-equal ] || continue
+    case "$k" in
+      *"$LINUX_ROWS") [ "$CAN_RUN_ELF" -eq 1 ] || continue ;;
+      *@*) continue ;;
+      *) [ "$CAN_RUN_ELF" -ne 1 ] || continue ;;
+    esac
+    [ "$(awk -v k="$k" '$1 == k { print $2 }' "$FLOOR")" = run-equal ] || continue
+    control_key="$k"
+    break
+  done <"$WORK/measured"
+  if [ -z "$control_key" ]; then
+    echo "  FAIL: no program of this host's ran equal, so the floor check has nothing to be tried on"
+    status=1
+  else
+    awk -v key="$control_key" '$1 == key { $2 = "link" } { print }' "$WORK/measured" >"$WORK/control.measured"
+    if floor_falls "$WORK/control.measured" | grep -Fxq "  $control_key: FALLS below the floor (link < run-equal)"; then
+      echo "  caught on a copy: $control_key measured at link falls below its run-equal row"
+    else
+      echo "  FAIL: the floor check does not report $control_key measured below its row"
+      status=1
+    fi
+  fi
 fi
 while read -r k measured_value; do
   if [ "$(rank "$measured_value")" -ge 0 ] && ! awk -v k="$k" '$1 == k { found = 1 } END { exit !found }' "$FLOOR" 2>/dev/null; then

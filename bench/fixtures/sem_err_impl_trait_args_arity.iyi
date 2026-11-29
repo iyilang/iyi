@@ -1,0 +1,8 @@
+trait Into(T)
+end
+
+struct Ints
+end
+
+impl Into(Int32, String) for Ints
+end

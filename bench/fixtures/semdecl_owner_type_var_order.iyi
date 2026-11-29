@@ -1,0 +1,31 @@
+module Container(Elem)
+  def same(value : Elem) : Elem
+    value
+  end
+
+  def same(value : Int32) : Int32
+    value
+  end
+end
+
+class Box(T)
+  def same(value : T) : T
+    value
+  end
+
+  def same(value : Int32) : Int32
+    value
+  end
+end
+
+trait Seq
+  type Elem
+
+  def same(value : Elem) : Elem
+    value
+  end
+
+  def same(value : Int32) : Int32
+    value
+  end
+end

@@ -111,6 +111,12 @@ pub abstract class Type
     self
   end
 
+  # The generic a generic instance was made from (GenericInstanceType, types.iyi); nil for
+  # every other type.
+  def generic_base : Type?
+    nil
+  end
+
   # A concrete generic class instance is not a ModuleType, but its metaclass
   # is still the parent of a subclass's metaclass.
   def superclass_metaclass : ModuleType
@@ -910,7 +916,15 @@ class DeclarationOrder
     names.as(Array(String)).includes?(path.names[0])
   end
 
+  # Hosted restrictions.cr:569-570 asks `owner.lookup_path`, which does not answer a
+  # generic owner's own type variable (path_lookup.cr:247-254, GenericType#lookup_path_item):
+  # `T` in `class Box(T)`, or an associated type in a trait, is no path there.
   def self.path_type(path : Path, owner : ModuleType) : Type?
+    if path.names.size == 1 && !path.global
+      if vars = owner.generic_type_vars
+        return nil if vars.includes?(path.names[0])
+      end
+    end
     found = owner.program.lookup_type_path?(path, owner)
     return nil if found.nil?
     owner.program.remove_alias?(found.as(Type))
@@ -1397,6 +1411,21 @@ pub class GenericTraitType < TraitType
 
   def generic_type_vars : Array(String)?
     @type_vars
+  end
+
+  # Hosted types.cr:2256-2258: the parameters, which are what an impl writes in
+  # parentheses. The associated types follow them in `type_vars`.
+  def trait_params : Array(String)
+    @type_vars[0, @type_vars.size - @assoc_types.size]
+  end
+
+  # Hosted type_lookup.cr:75-84: inside a generic that is not instantiated, its type
+  # vars are found as its type parameters. A trait's associated types are type vars.
+  def lookup_type(name : String) : Type?
+    if @type_vars.includes?(name)
+      return TypeParameterType.new(@program, name)
+    end
+    super(name)
   end
 end
 
@@ -2125,8 +2154,34 @@ pub class SemanticProgram < NonGenericModuleType
     nil
   end
 
-  # Re-resolve impl parents once the type system is installed. Hosted
-  # top_level_visitor.cr:900-921 appends associated answers to trait arguments.
+  # The arguments an impl includes its trait at: the written trait arguments, then the
+  # answers to the trait's associated types in declaration order (hosted
+  # top_level_visitor.cr:931-937, check_impl_assoc_types 1015-1039). Each is looked up where
+  # the impl is written, with the target's own parameters visible as type parameters
+  # (impl_target_free_vars, 3006-3014). Nil when an associated type has no answer, which
+  # the declaration pass has refused.
+  def impl_trait_arguments(generic : GenericTraitType, node : ImplDef, target : ModuleType, outer : ModuleType) : Array(Type)?
+    scope = NonGenericModuleType.new(self, outer, "__impl_scope")
+    if target_vars = target.generic_type_vars
+      target_vars.each { |name| scope.types[name] = TypeParameterType.new(self, name) }
+    end
+    args = [] of Type
+    if trait_args = node.trait_args
+      trait_args.each { |arg| args << remove_alias(lookup_type_node(arg, scope)) }
+    end
+    answers = node.assoc_types || [] of AssocTypeDecl
+    generic.assoc_types.each do |name|
+      answer : ASTNode? = nil
+      answers.each { |item| answer = item.value if item.name == name }
+      return nil if answer.nil?
+      args << remove_alias(lookup_type_node(answer.as(ASTNode), scope))
+    end
+    args
+  end
+
+  # Re-resolve impl parents once the type system is installed: the trait an impl included
+  # becomes the trait at the impl's arguments (hosted top_level_visitor.cr:931-950). The
+  # parent that changes is a change of the program's shape.
   def resolve_impl_traits : Nil
     hook = @merge_hook
     return nil if hook.nil?
@@ -2137,37 +2192,24 @@ pub class SemanticProgram < NonGenericModuleType
       target = record.target_type
       next unless trait_type.is_a?(GenericTraitType) && node && target.is_a?(ModuleType)
       generic = trait_type.as(GenericTraitType)
-      if imports = record.imports
-        @current_imports = imports
-      end
-      outer = record.scope || self
-      scope = NonGenericModuleType.new(self, outer, "__impl_scope")
-      target_vars = target.as(ModuleType).generic_type_vars
-      if target_vars
-        target_vars.each { |name| scope.add_type(name, TypeParameterType.new(self, name)) }
-      end
-      args = [] of Type
-      if trait_args = node.trait_args
-        trait_args.each { |arg| args << remove_alias(lookup_type_node(arg, scope)) }
-      end
-      answers = node.assoc_types || [] of AssocTypeDecl
-      generic.assoc_types.each do |name|
-        answer : ASTNode? = nil
-        answers.each { |item| answer = item.value if item.name == name }
-        raise("impl #{generic.full_name} does not answer associated type #{name}") if answer.nil?
-        args << remove_alias(lookup_type_node(answer.as(ASTNode), scope))
-      end
-      next if args.empty?
-      resolved = hook.as(TypeHook).instantiate_type(generic, args)
       parents = target.as(ModuleType).parents
+      index = -1
       i = 0
       while i < parents.size
         if parents[i] == trait_type
-          parents[i] = resolved
+          index = i
           break
         end
         i += 1
       end
+      next if index < 0
+      if imports = record.imports
+        @current_imports = imports
+      end
+      args = impl_trait_arguments(generic, node, target.as(ModuleType), record.scope || self)
+      next if args.nil? || args.empty?
+      parents[index] = hook.as(TypeHook).instantiate_type(generic, args)
+      bump_shape
     end
     @current_imports = saved
     nil
@@ -3817,13 +3859,20 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
-  # Hosted top_level_visitor.cr:762-953. The trait resolves first, then the target:
-  # with `forall`, the base generic alone and the impl's names bound positionally to
-  # its parameters (resolve_generic_impl_target); without it, a generic target is refused.
+  # Hosted top_level_visitor.cr:762-953, in its order. The trait resolves first and its
+  # arguments are counted; then the target: with `forall`, the base generic alone and the
+  # impl's names bound positionally to its parameters (resolve_generic_impl_target);
+  # without it, a generic target is refused. A second impl is refused before the body is
+  # declared, and the answers to the trait's associated types are checked after it.
   def visit(node : ImplDef) : Bool
     trait_type = @program.lookup_type_node(node.trait, @current_type)
+    trait_label = impl_type_label(trait_type)
     unless trait_type.trait?
-      return refuse_impl("can't implement #{trait_type.full_name}, it's a #{trait_type.type_desc}. Only a trait can be implemented")
+      return refuse_impl("can't implement #{trait_label}, it's a #{trait_type.type_desc}. Only a trait can be implemented")
+    end
+
+    if message = check_impl_trait_args(node, trait_type)
+      return refuse_impl(message)
     end
 
     target_type : Type
@@ -3837,31 +3886,141 @@ pub class TopLevelVisitor < Visitor
       end
       target_type = @program.lookup_type_node(node.target, @current_type)
     end
+    target_label = impl_type_label(target_type)
     if target_type.trait?
-      return refuse_impl("can't implement #{trait_type.full_name} for #{target_type.full_name}, it's a trait. A trait is implemented for a type, and a trait is not one \u{2014} to give every implementer of #{target_type.full_name} a default #{trait_type.full_name}, iyi has no blanket impls (SPEC.md II.7)")
+      return refuse_impl("can't implement #{trait_label} for #{target_label}, it's a trait. A trait is implemented for a type, and a trait is not one \u{2014} to give every implementer of #{target_label} a default #{trait_label}, iyi has no blanket impls (SPEC.md II.7)")
     end
 
     # Hosted top_level_visitor.cr:808-810: a module is not a type an impl can target.
     if impl_module_target?(target_type)
-      return refuse_impl("can't implement #{trait_type.full_name} for #{impl_type_label(target_type)}, it's a module. A trait is implemented for a type, and a module is not one: every type that includes #{impl_type_label(target_type)} would get #{trait_type.full_name} with no impl of its own for R-3 to check, which is the `include` hole II.8 refuses \u{2014} implement #{trait_type.full_name} for each type instead (SPEC.md II.8)")
+      return refuse_impl("can't implement #{trait_label} for #{target_label}, it's a module. A trait is implemented for a type, and a module is not one: every type that includes #{target_label} would get #{trait_label} with no impl of its own for R-3 to check, which is the `include` hole II.8 refuses \u{2014} implement #{trait_label} for each type instead (SPEC.md II.8)")
     end
 
     unless target_type.is_a?(ModuleType)
-      return refuse_impl("can't implement a trait for #{target_type.full_name}, it's a #{target_type.type_desc}")
+      return refuse_impl("can't implement a trait for #{target_label}, it's a #{target_type.type_desc}")
     end
 
     target_mod = target_type.as(ModuleType)
+
+    if message = check_single_impl(trait_type, target_mod)
+      return refuse_impl(message)
+    end
 
     old_type = @current_type
     @current_type = target_mod
     node.body.accept(self)
     @current_type = old_type
 
+    if message = check_impl_assoc_types(node, trait_type, target_mod)
+      return refuse_impl(message)
+    end
+    # Hosted 931-950 looks the trait's arguments up here, as the arguments of the include
+    # the impl stands for: an answer that names no type is refused at the impl.
+    if trait_type.is_a?(GenericTraitType)
+      @program.impl_trait_arguments(trait_type.as(GenericTraitType), node, target_mod, old_type)
+    end
+
     target_mod.include(trait_type)
     @program.impls << ImplRecord.new(trait_type, target_mod, node.type_vars, node, @program.current_imports.dup, old_type)
     @program.resolve_impl_traits unless @program.merge_hook.nil?
 
     false
+  end
+
+  # Hosted top_level_visitor.cr:982-1010: `impl Into(String) for User`, the arguments a
+  # parameterised trait is implemented at. An associated type is not a parameter, so the
+  # arity is the parameter count. Nil when the arguments fit.
+  def check_impl_trait_args(node : ImplDef, trait_type : Type) : String?
+    trait_args = node.trait_args
+    label = impl_type_label(trait_type)
+    unless trait_type.is_a?(GenericTraitType)
+      return "can't implement #{label} with type arguments, it's not a generic trait" if trait_args
+      return nil
+    end
+    params = trait_type.as(GenericTraitType).trait_params
+    if params.empty?
+      return "can't implement #{label} with type arguments, it has no parameters" if trait_args
+      return nil
+    end
+    if trait_args.nil?
+      return "type arguments must be specified when implementing #{label}, one for each of #{params.join(", ")}"
+    end
+    if trait_args.size != params.size
+      return "wrong number of type arguments for #{label} (given #{trait_args.size}, expected #{params.size})"
+    end
+    nil
+  end
+
+  # Hosted top_level_visitor.cr:1086-1101: a trait with neither parameters nor associated
+  # types, and a trait whose only type vars are associated ones, is implemented at most
+  # once for a type. A second impl would replace the first one's methods, or answer the
+  # associated types again. A trait with parameters is implemented once per argument list.
+  def check_single_impl(trait_type : Type, target : ModuleType) : String?
+    label = impl_type_label(trait_type)
+    target_label = impl_type_label(target)
+    unless trait_type.is_a?(GenericTraitType)
+      target.parents.each do |parent|
+        if parent.object_id == trait_type.object_id
+          return "#{target_label} already implements #{label}: a trait is implemented once for a type, and a second impl would replace the first one's methods \u{2014} see SPEC.md II.6"
+        end
+      end
+      return nil
+    end
+    generic = trait_type.as(GenericTraitType)
+    return nil if generic.assoc_types.empty?
+    return nil unless generic.trait_params.empty?
+    return nil unless implements_trait_instance?(target, generic, Set(UInt64).new)
+    "#{target_label} already implements #{label}, and a trait with associated types can be implemented only once for a type: #{generic.assoc_types.join(", ")} #{generic.assoc_types.size == 1 ? "is an output" : "are outputs"} of the impl, so a second answer would make a call on #{target_label} ambiguous \u{2014} see SPEC.md II.6"
+  end
+
+  # Whether an ancestor of *type* is *generic* at some arguments (hosted 1097-1099). Before
+  # a type system is installed an impl's parent is the trait itself; resolve_impl_traits
+  # replaces it with the trait at the impl's arguments.
+  def implements_trait_instance?(type : Type, generic : GenericTraitType, seen : Set(UInt64)) : Bool
+    holder = type
+    if base = type.generic_base
+      holder = base
+    end
+    return false if seen.includes?(holder.object_id)
+    seen.add(holder.object_id)
+    return false unless holder.is_a?(ModuleType)
+    holder.as(ModuleType).parents.each do |parent|
+      return true if parent.object_id == generic.object_id
+      if base = parent.generic_base
+        return true if base.object_id == generic.object_id
+      end
+      return true if implements_trait_instance?(parent, generic, seen)
+    end
+    false
+  end
+
+  # Hosted top_level_visitor.cr:1015-1039: `type Elem = String` in an impl, the answer to
+  # an associated type the trait declared. Every declared one is answered and nothing else is.
+  def check_impl_assoc_types(node : ImplDef, trait_type : Type, target : ModuleType) : String?
+    label = impl_type_label(trait_type)
+    declared = trait_type.is_a?(GenericTraitType) ? trait_type.as(GenericTraitType).assoc_types : [] of String
+    given = [] of String
+    if answers = node.assoc_types
+      answers.each { |answer| given << answer.name }
+    end
+
+    if declared.empty?
+      return nil if given.empty?
+      return "#{label} declares no associated types, so this impl has nothing to answer with `type #{given[0]}`"
+    end
+
+    unknown = [] of String
+    given.each { |name| unknown << name unless declared.includes?(name) }
+    unless unknown.empty?
+      return "#{label} declares no associated type named #{unknown.sorted.join(", ")}. It declares: #{declared.join(", ")}"
+    end
+
+    missing = [] of String
+    declared.each { |name| missing << name unless given.includes?(name) }
+    unless missing.empty?
+      return "impl #{label} for #{impl_type_label(target)} does not answer #{missing.size == 1 ? "an associated type" : "associated types"} the trait declares: #{missing.join(", ")}"
+    end
+    nil
   end
 
   # An impl the hosted pass refuses. Strict mode raises its message; total mode
@@ -3879,8 +4038,14 @@ pub class TopLevelVisitor < Visitor
   end
 
   # The name the hosted pass prints for a type an impl names: a generic is written
-  # with its parameters, the splat one with its `*` (hosted types.cr:2225-2236).
+  # with its parameters, the splat one with its `*` (hosted types.cr:2225-2236), and a
+  # trait with its parameters only, never its associated types (types.cr:2263-2277).
   def impl_type_label(type : Type) : String
+    if type.is_a?(GenericTraitType)
+      params = type.as(GenericTraitType).trait_params
+      return type.full_name if params.empty?
+      return "#{type.full_name}(#{params.join(", ")})"
+    end
     return type.full_name unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)
     vars = type.as(ModuleType).generic_type_vars.as(Array(String))
     splat = impl_splat_index(type)

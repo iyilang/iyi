@@ -1,0 +1,62 @@
+trait Container
+  type Elem
+
+  abstract def first : Elem
+
+  def same(value : Elem) : Elem
+    value
+  end
+
+  def same(value : Int32) : Int32
+    value
+  end
+
+  def pairs(& : Elem -> U) : Array(Tuple(Elem, U)) forall U
+    [{first, yield first}]
+  end
+end
+
+trait Keyed(K)
+  type Value
+
+  abstract def fetch(key : K) : Value
+end
+
+struct Ints
+  def first : Int32
+    1
+  end
+
+  def fetch(key : String) : Int32
+    2
+  end
+end
+
+struct Box(T)
+  def initialize(@value : T)
+  end
+
+  def first : T
+    @value
+  end
+
+  def fetch(key : Int32) : T
+    @value
+  end
+end
+
+impl Container for Ints
+  type Elem = Int32
+end
+
+impl Keyed(String) for Ints
+  type Value = Int32
+end
+
+impl Container for Box(T) forall T
+  type Elem = T
+end
+
+impl Keyed(Int32) for Box(T) forall T
+  type Value = T
+end

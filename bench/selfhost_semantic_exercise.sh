@@ -617,6 +617,18 @@ prove_mutation "an impl for a generic target is accepted without forall" "$SEM" 
   -- check_decl_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+prove_mutation "a second impl of a trait with associated types is accepted" "$SEM" \
+  '    return nil unless implements_trait_instance?(target, generic, Set(UInt64).new)' \
+  '    return nil' \
+  -- check_decl_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an impl that leaves an associated type unanswered is accepted" "$SEM" \
+  '    declared.each { |name| missing << name unless given.includes?(name) }' \
+  '    declared.each { |name| missing << name unless true }' \
+  -- check_decl_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "union type resolution in lookup_type_node is bypassed" "$SEM" \
   "type_merge(types)" \
   "types.first" \

@@ -244,6 +244,12 @@ prove_mutation "adding a def does not change the shape" "$TOP_LEVEL_FILE" \
   -- check_cache_stale || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+prove_mutation "an impl's trait is instantiated in the parents without a shape change" "$TOP_LEVEL_FILE" \
+  $'      parents[index] = hook.as(TypeHook).instantiate_type(generic, args)\n      bump_shape\n' \
+  $'      parents[index] = hook.as(TypeHook).instantiate_type(generic, args)\n' \
+  -- check_cache_stale || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "a file scope is looked up only by the name in the location" "$MAIN_VISITOR_FILE" \
   '      if imports.nil? || defs.nil?' \
   '      if false' \

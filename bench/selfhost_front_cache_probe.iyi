@@ -3,6 +3,7 @@ import compiler/syntax/ast::{ASTNode, Def, Expressions, Nop}
 import compiler/syntax/parser::{Parser}
 import compiler/semantic/top_level::{ModuleType, SemanticProgram, TopLevelVisitor, Type}
 import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/semantic/type_nodes::{type_node_system}
 import compiler/types/types::{GenericInstanceType}
 
 # Probe for the self-hosted front end's caches, run by
@@ -14,7 +15,13 @@ import compiler/types/types::{GenericInstanceType}
 # declares everything before its first main visitor, so no source file reaches a
 # shape change after one. This probe makes them in phases, a main visitor typing
 # expressions after each, and checks that each change is seen: a def added to a
-# class, a module included, a struct declared.
+# class, a module included, a struct declared, a trait implemented.
+#
+# An impl includes its trait when it is declared, and the trait at the impl's
+# arguments replaces that parent only once a type system is installed
+# (SemanticProgram#resolve_impl_traits). The second step changes the parents of a
+# type whose levels may already be kept, so the probe keeps the levels of such a
+# type, installs the type system, and checks they were dropped.
 #
 # MainVisitor#enter_file_scope looks a file's import table up by the name in the
 # node's location and normalizes that name only when it misses. The typed dump's
@@ -125,6 +132,23 @@ module SelfhostFrontCacheProbe
       end
     end
     failed += 1 unless check("generated new methods on Late", count.to_s, "1")
+
+    declare(prog, "trait ProbeSeq\n  type Elem\n\n  abstract def first : Elem\n\n  def again : Elem\n    first\n  end\nend\n\nstruct ProbeOnes\n  def first : Int32\n    1\n  end\nend\n", "shape_e.iyi")
+    failed += 1 unless check("ProbeOnes.new.again before its impl", typed(prog, "ProbeOnes.new.again\n", "shape_e_use.iyi")[0], "untyped")
+    declare(prog, "impl ProbeSeq for ProbeOnes\n  type Elem = Int32\nend\n", "shape_f.iyi")
+    failed += 1 unless check("ProbeOnes.new.again after its impl", typed(prog, "ProbeOnes.new.again\n", "shape_f_use.iyi")[0], "Int32")
+
+    late_prog = SemanticProgram.new
+    late_prog.total_mode = true
+    declare(late_prog, "trait ProbeSeq\n  type Elem\nend\n\nstruct ProbeOnes\nend\n\nimpl ProbeSeq for ProbeOnes\n  type Elem = Int32\nend\n", "shape_g.iyi")
+    if ones = late_prog.types["ProbeOnes"]?
+      kept = late_prog.arm_levels_for(ones)
+      type_node_system(late_prog)
+      dropped = late_prog.arm_levels_for(ones).object_id != kept.object_id
+      failed += 1 unless check("ProbeOnes's kept levels after its impl's trait is instantiated", dropped ? "dropped" : "kept", "dropped")
+    else
+      failed += 1 unless check("ProbeOnes", "undeclared", "declared")
+    end
 
     imports = Hash(String, Type).new
     imports["ProbeMarker"] = prog.int32_type

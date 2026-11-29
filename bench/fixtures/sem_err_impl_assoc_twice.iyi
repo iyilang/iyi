@@ -1,0 +1,14 @@
+trait Container
+  type Elem
+end
+
+struct Ints
+end
+
+impl Container for Ints
+  type Elem = Int32
+end
+
+impl Container for Ints
+  type Elem = String
+end

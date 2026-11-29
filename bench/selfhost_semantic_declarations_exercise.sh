@@ -1296,6 +1296,16 @@ prove_mutation "an impl's forall name is not renamed to its target's parameter" 
   '      return node' \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an impl's answers are not bound to the trait it includes" "$MUT_SEM" \
+  '      next if index < 0' \
+  '      next' \
+  -- check_decl_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a generic owner's own type variable is looked up as a path when overloads are ordered" "$MUT_SEM" \
+  '        return nil if vars.includes?(path.names[0])' \
+  '        return nil if false' \
+  -- check_decl_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an external variable's setter is not added" "$MUT_SEM" \
   "    lib_type.funs << setter_fun" \
   "    setter_fun.external_var = false" \

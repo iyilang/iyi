@@ -1,0 +1,14 @@
+trait Container
+  type Elem
+end
+
+struct Box(T)
+end
+
+impl Container for Box(T) forall T
+  type Elem = T
+end
+
+impl Container for Box(U) forall U
+  type Elem = Int32
+end

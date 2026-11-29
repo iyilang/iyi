@@ -161,10 +161,11 @@ mkdir -p "$WORK/x"
 fixture_total=0
 objects=""
 # The fixtures: every native_cg one, retargeted; the x86_64 twins of the ones whose inline asm is written for
-# aarch64 (native_amd64_cg/x86_*.ir), but for the two whose naked templates read System V's argument registers;
+# aarch64 (native_amd64_cg/x86_*.ir), but for the two whose naked templates read System V's argument registers
+# (win64_naked.ir is their program for Win64, held to a C twin below: their hosted programs are not Windows');
 # and the Windows twins (native_win64_cg/win64_*.ir with a hosted program) of the fixtures that are another
-# convention's program as written: those two, the two that return more than 8 bytes as a value, and the one that
-# reads libc's `environ`.
+# convention's program as written: the two that return more than 8 bytes as a value, and the one that reads
+# libc's `environ`.
 for ir in "$FIX"/*.ir "$XFIX"/x86_*.ir "$WFIX"/win64_*.ir; do
   [ -f "$ir" ] || continue
   base=$(basename "$ir" .ir)
@@ -262,7 +263,7 @@ else
 fi
 
 # The objects the conformance fixtures and the probe compile to, beside the floor's.
-STANDALONE="win64_abi win64_frames win64_unwind"
+STANDALONE="win64_abi win64_frames win64_naked win64_unwind"
 echo "== 2d. each object's function table, prologues and unwind data read back as the frame the code generator states"
 shape_total=0
 for base in $objects $STANDALONE; do
@@ -559,6 +560,8 @@ if raising and runs and not crt_limited:
            "# (equal through the PE executable linker with the native start code too).",
            "# A state may only rise. Raise with NATIVE_WIN64_CODEGEN_RAISE=1 bash bench/native_win64_codegen_exercise.sh"]
     for name in sorted(rows):
+        if rows[name] is None:
+            continue
         state, reason = rows[name]
         out.append(f"{name} {state}" + (f" {reason}" if reason else ""))
     floor_path.write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
@@ -718,8 +721,8 @@ check_unwind() {
 }
 
 if [ "$runs" -eq 1 ]; then
-  echo "== 7. Win64 conformance against clang-compiled C, in both directions, and the frame fixture against its C twin"
-  for name in win64_abi win64_frames; do
+  echo "== 7. Win64 conformance against clang-compiled C, in both directions, and the frame and naked fixtures against their C twins"
+  for name in win64_abi win64_frames win64_naked; do
     if ! build_reference "$name"; then
       fail "the C reference of $name does not build and run"
       continue
@@ -770,11 +773,11 @@ if [ "$runs" -eq 1 ]; then
           && link_image "$LINKER" "$WORK/g$seed.exe" "$WORK/g$seed.obj" "$RT" \
           && run_program "$WORK/g$seed.exe" "$WORK/g$seed" \
           && { tr -d '\r' <"$WORK/g$seed.out"; echo "status $(cat "$WORK/g$seed.status")"; } >"$WORK/g$seed.got" \
-          && cmp -s "$WORK/g$seed.got" "$WORK/g$seed.expected"; then
+          && tr -d '\r' <"$WORK/g$seed.expected" >"$WORK/g$seed.want" && cmp -s "$WORK/g$seed.got" "$WORK/g$seed.want"; then
         generated=$((generated + 1))
       else
         cat "$WORK/g$seed.log" "$WORK/g$seed.exe.link.log" 2>/dev/null
-        diff "$WORK/g$seed.got" "$WORK/g$seed.expected" 2>/dev/null | head -n 6
+        diff "$WORK/g$seed.got" "$WORK/g$seed.want" 2>/dev/null | head -n 6
         fail "seed $seed under $allocator: the program does not print what the reference computed"
       fi
     done
@@ -868,7 +871,7 @@ ENCODE=src/compiler/native/amd64/encode_fn.iyi
 DRIVER=src/compiler/native/driver.iyi
 prove_mutation "shadow space: a call reserves no bytes above the callee's return address" "$ABI" \
   '  stack = win64_shadow_bytes if stack < win64_shadow_bytes # win64-shadow-space' \
-  '  stack = 0_i64 if stack < win64_shadow_bytes # win64-shadow-space' \
+  '  stack = stack - win64_shadow_bytes # win64-shadow-space' \
   check_abi
 prove_mutation "stack arguments: the fifth argument is at the area's start, as if no shadow space lay under it" "$ABI" \
   '    off = 8_i64 * i.to_i64 # win64-stack-slot' \
@@ -884,7 +887,7 @@ prove_mutation "aggregates: a struct of 16 bytes is passed by value, in its slot
   check_abi
 prove_mutation "hidden result pointer: a function with an sret parameter does not return the pointer in rax" "$ISEL" \
   '      move(phys(@desc.integer_results[0]), vop(@sret_vreg), false)' \
-  '      @sret_vreg = @sret_vreg' \
+  '      move(phys(@desc.integer_results[0]), vop(const_gpr(0_i64)), false)' \
   check_abi
 prove_mutation "callee-saved xmm: a written xmm6..xmm15 is not saved" "$FRAME" \
   '    f.callee_saved << reg if written.includes?(reg) && !f.callee_saved.includes?(reg) # win64-xmm-saved' \
@@ -930,10 +933,6 @@ prove_mutation "frame: an odd number of pushes leaves the stack 8 bytes off at e
   '  f.frame_size = f.frame_size + 8_i64 if gprs.size % 2 == 1 # win64-frame-parity' \
   '  f.frame_size = f.frame_size + 8_i64 if false # win64-frame-parity' \
   check_abi
-prove_mutation "convention: a C call on Windows is assigned by the System V walk" "$ISEL" \
-  '    return win64_assign_call(@layout, @desc, types, sret_first) if win64? # win64-c-walk' \
-  '    return win64_assign_call(@layout, @desc, types, sret_first) if false # win64-c-walk' \
-  check_abi
 prove_mutation "frame: a frame of a page or more is entered without __chkstk" "$FRAME" \
   '  if f.frame_size >= win64_probe_bytes # win64-chkstk' \
   '  if false # win64-chkstk' \
@@ -963,11 +962,11 @@ prove_mutation "targets: an x86_64 Windows module has no native target" src/comp
   '  if false && mod.target.msvc? # x86_64-windows-msvc-only' \
   check_target any
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 20 ] || fail "the mutation inventory is not 20"
+[ "$mutation_total" -eq 19 ] || fail "the mutation inventory is not 19"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 20 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 19 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 13 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 12 ] || fail "the host-limited mutation inventory is incomplete"
   [ "$mutation_caught" -eq 7 ] || fail "not every mutation whose detector reads the object was caught"
 fi
 

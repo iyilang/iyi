@@ -60,10 +60,10 @@ struct LL c_ret_ll(int64_t p0, int64_t p1) { struct LL r = {p0, p1}; return r; }
 struct DD c_ret_dd(double p0, double p1) { struct DD r = {p0, p1}; return r; }
 struct BIG c_ret_big(int64_t p0, int64_t p1, int64_t p2) { struct BIG r = {p0, p1, p2}; return r; }
 
-/* Writes into its own copy; the caller prints its object afterwards. */
+/* Writes into its own copy, with a store the compiler keeps; the caller prints its object afterwards. */
 int64_t c_byval(struct BIG s) {
   int64_t r = h(h(s.a, s.b), s.c) + MISALIGNED();
-  s.a = -1;
+  ((volatile struct BIG *)&s)->a = -1;
   return r;
 }
 /* One letter per variadic argument: i an int64_t, d a double. A variadic function reads every register argument

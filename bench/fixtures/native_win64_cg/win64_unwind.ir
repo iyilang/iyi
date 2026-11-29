@@ -1,0 +1,103 @@
+; iyi-ir 1
+module "win64_unwind"
+target triple = "x86_64-pc-windows-msvc"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The native half of the Windows unwind probe of bench/native_win64_codegen_exercise.sh. Three frames of three
+; shapes stand between the C driver (win64_unwind_c.c) and the C function that walks the stack: n_outer saves
+; every callee-saved register (seven pushes after rbp and ten movaps), n_mid has two pages of locals (__chkstk and
+; a large allocation), and n_inner has the smallest frame. The walker reads this module's .pdata and .xdata
+; through the system's unwinder.
+declare external ptr @c_frame()
+declare external i64 @c_innermost(ptr, i64)
+
+; The smallest frame. c_frame returns rbp, which here names this frame's saved rbp and, above it, its return
+; address: the chain the walker checks the unwinder's answers against.
+define i64 @n_inner(i64 %x) {
+entry:
+  %fp = call ptr () @c_frame()
+  %r = call i64 (ptr, i64) @c_innermost(ptr %fp, i64 %x)
+  %s = add i64 %r, %x
+  ret i64 %s
+}
+
+; Two pages of locals, and one value live across the call.
+define i64 @n_mid(i64 %x) {
+entry:
+  %buf = alloca [8192 x i8], align 1
+  %last = getelementptr [8192 x i8], ptr %buf, i64 0, i64 8191
+  store i8 3, ptr %buf, align 1
+  store i8 4, ptr %last, align 1
+  %y = mul i64 %x, 7
+  %r = call i64 (i64) @n_inner(i64 %x)
+  %b0 = load i8, ptr %buf, align 1
+  %b1 = load i8, ptr %last, align 1
+  %e0 = sext i8 %b0 to i64
+  %e1 = sext i8 %b1 to i64
+  %s1 = add i64 %r, %y
+  %s2 = add i64 %s1, %e0
+  %s3 = add i64 %s2, %e1
+  ret i64 %s3
+}
+
+; Eight integers and ten doubles live across the call: rbx, rdi, rsi, r12..r15 and xmm6..xmm15 are all saved.
+define i64 @n_outer(i64 %x) {
+entry:
+  %v1 = add i64 %x, 1
+  %v2 = add i64 %x, 2
+  %v3 = add i64 %x, 3
+  %v4 = add i64 %x, 4
+  %v5 = add i64 %x, 5
+  %v6 = add i64 %x, 6
+  %v7 = add i64 %x, 7
+  %v8 = add i64 %x, 8
+  %f1 = sitofp i64 %v1 to double
+  %d1 = fmul double %f1, 0x4004000000000000
+  %f2 = sitofp i64 %v2 to double
+  %d2 = fmul double %f2, 0x400c000000000000
+  %f3 = sitofp i64 %v3 to double
+  %d3 = fmul double %f3, 0x4012000000000000
+  %f4 = sitofp i64 %v4 to double
+  %d4 = fmul double %f4, 0x4016000000000000
+  %f5 = sitofp i64 %v5 to double
+  %d5 = fmul double %f5, 0x401a000000000000
+  %f6 = sitofp i64 %v6 to double
+  %d6 = fmul double %f6, 0x401e000000000000
+  %f7 = sitofp i64 %v7 to double
+  %d7 = fmul double %f7, 0x4021000000000000
+  %f8 = sitofp i64 %v8 to double
+  %d8 = fmul double %f8, 0x4023000000000000
+  %f9 = sitofp i64 %v1 to double
+  %d9 = fmul double %f9, 0x4025000000000000
+  %f10 = sitofp i64 %v2 to double
+  %d10 = fmul double %f10, 0x4027000000000000
+  %r = call i64 (i64) @n_mid(i64 %x)
+  %s1 = add i64 %r, %v1
+  %s2 = add i64 %s1, %v2
+  %s3 = add i64 %s2, %v3
+  %s4 = add i64 %s3, %v4
+  %s5 = add i64 %s4, %v5
+  %s6 = add i64 %s5, %v6
+  %s7 = add i64 %s6, %v7
+  %s8 = add i64 %s7, %v8
+  %w1 = fptosi double %d1 to i64
+  %u1 = add i64 %s8, %w1
+  %w2 = fptosi double %d2 to i64
+  %u2 = add i64 %u1, %w2
+  %w3 = fptosi double %d3 to i64
+  %u3 = add i64 %u2, %w3
+  %w4 = fptosi double %d4 to i64
+  %u4 = add i64 %u3, %w4
+  %w5 = fptosi double %d5 to i64
+  %u5 = add i64 %u4, %w5
+  %w6 = fptosi double %d6 to i64
+  %u6 = add i64 %u5, %w6
+  %w7 = fptosi double %d7 to i64
+  %u7 = add i64 %u6, %w7
+  %w8 = fptosi double %d8 to i64
+  %u8 = add i64 %u7, %w8
+  %w9 = fptosi double %d9 to i64
+  %u9 = add i64 %u8, %w9
+  %w10 = fptosi double %d10 to i64
+  %u10 = add i64 %u9, %w10
+  ret i64 %u10
+}

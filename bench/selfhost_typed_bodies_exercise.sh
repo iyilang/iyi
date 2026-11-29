@@ -370,6 +370,13 @@ prove_mutation 'revert Union generic instantiation to an ordinary class instance
   '    if false && generic_type == @program.types["Union"]?' \
   -- check_type_mutation && caught=$((caught + 1)) || status=1
 mutations=$((mutations + 1))
+# lookup_arm_levels tells CallMatch.attempt the block was checked, so this line is the only block test on a call arm.
+prove_mutation 'a call arm takes a def that yields for a call without a block' \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        next unless CallMatch.yields?(definition) == !call_node.block.nil?' \
+  '        next unless true' \
+  -- check_body_mutation 'check_block_arm(' 'Call Int32' && caught=$((caught + 1)) || status=1
+mutations=$((mutations + 1))
 for field in entry-oracle entry-matched body-oracle body-matched; do
   case "$field" in
     entry-oracle) column=3 ;;
@@ -383,7 +390,7 @@ for field in entry-oracle entry-matched body-oracle body-matched; do
   mutations=$((mutations + 1))
 done
 echo "  mutations: $caught/$mutations caught"
-[ "$mutations" -eq 16 ] && [ "$caught" -eq 16 ] || status=1
+[ "$mutations" -eq 17 ] && [ "$caught" -eq 17 ] || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

@@ -78,11 +78,13 @@ stale_path() {
     printf '%s\n' "$list"
     return 0
   fi
-  local -
-  local kept="" entry IFS=:
-  set -f
+  local kept="" entry
   if [ "$DARWIN" -eq 1 ]; then
-    for entry in $list; do
+    # Split by `read`, not by IFS and `set -f` under `local -`, which macOS's
+    # own bash 3.2 does not have.
+    local entries=()
+    IFS=: read -r -a entries <<< "$list"
+    for entry in ${entries[@]+"${entries[@]}"}; do
       case "$entry" in
         /usr/bin|/bin|/usr/sbin|/sbin) ;;
         /opt/homebrew/bin|/opt/homebrew/sbin|/usr/local/bin|/usr/local/sbin) ;;
@@ -93,6 +95,9 @@ stale_path() {
     printf '%s\n' "$kept"
     return 0
   fi
+  local -
+  local IFS=:
+  set -f
   shopt -s nocasematch
   for entry in $list; do
     case "$entry" in

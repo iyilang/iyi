@@ -21,6 +21,9 @@
 require "file_utils"
 require "./modfile"
 require "../codegen/cache_dir"
+require "json"
+require "./proxy"
+require "./zip"
 
 module Iyi::Mod
   module Fetcher
@@ -29,6 +32,10 @@ module Iyi::Mod
       target = cache_target(path, version)
       return target if File.exists?(File.join(target, "iyi.mod"))
       ModFile.check_major(path, version)
+
+      if bytes = Proxy.get(path, "@v/#{Proxy.escape("v#{version}")}.zip")
+        return extract_proxy(path, version, target, bytes)
+      end
 
       remote = remote_for(path)
       tag = "v#{version}"
@@ -94,10 +101,58 @@ module Iyi::Mod
       target
     end
 
+    # MVS needs the manifest, not the whole source tree.
+    def self.manifest(path : String, version : SemanticVersion) : String
+      target = cache_target(path, version)
+      checkout_manifest = File.join(target, "iyi.mod")
+      return File.read(checkout_manifest) if File.file?(checkout_manifest)
+      name = "@v/#{Proxy.escape("v#{version}")}.mod"
+      if bytes = Proxy.get(path, name)
+        raise ModError.new("#{path} v#{version}: iyi.mod exceeds 16 MiB") if bytes.size > 16 * 1024 * 1024
+        return String.new(bytes)
+      end
+      File.read(File.join(checkout(path, version), "iyi.mod"))
+    end
+
+    private def self.extract_proxy(path : String, version : SemanticVersion, target : String, bytes : Bytes) : String
+      parent = File.dirname(target)
+      Dir.mkdir_p(parent)
+      archive = File.tempfile("module-", ".zip", dir: parent)
+      staging = File.tempname("fetch", nil, dir: parent)
+      begin
+        archive.write(bytes)
+        archive.close
+        Zip.extract(archive.path, path, "v#{version}", staging)
+        unless File.file?(File.join(staging, "iyi.mod"))
+          raise ModError.new("#{path} v#{version} has no iyi.mod")
+        end
+        begin
+          File.rename(staging, target)
+        rescue ex : File::Error
+          raise ex unless File.file?(File.join(target, "iyi.mod"))
+        end
+        target
+      ensure
+        archive.close unless archive.closed?
+        File.delete?(archive.path)
+        FileUtils.rm_rf(staging)
+      end
+    end
+
     # The versions *path* has, from its repository's tags: every `vX.Y.Z`
     # (with or without a pre-release), highest last. A tag that is not a
     # version is some other tag, and is not one to choose.
     def self.versions(path : String) : Array(SemanticVersion)
+      if bytes = Proxy.get(path, "@v/list")
+        found = [] of SemanticVersion
+        String.new(bytes).each_line do |line|
+          value = line.strip
+          next unless value.starts_with?('v')
+          found << version if version = SemanticVersion.parse?(value.lchop('v'))
+        end
+        _, major = ModFile.split_major(path)
+        return found.select { |version| major ? version.major == major : version.major <= 1 }.sort!
+      end
       remote = remote_for(path)
       output = IO::Memory.new
       errors = IO::Memory.new
@@ -130,6 +185,9 @@ module Iyi::Mod
     # asking for the latest. A repository with no version tag at all has
     # its default branch, as a pseudo-version.
     def self.latest(path : String) : SemanticVersion
+      if bytes = Proxy.get(path, "@latest")
+        return proxy_version(path, bytes)
+      end
       versions = self.versions(path)
       return version_at(path, "HEAD") if versions.empty?
       versions.reverse.find { |version| version.prerelease.identifiers.empty? } || versions.last
@@ -141,6 +199,13 @@ module Iyi::Mod
     def self.version_at(path : String, ref : String) : SemanticVersion
       if ref.starts_with?('-')
         raise ModError.new("'#{ref}' is not a branch, a tag or a commit")
+      end
+      unless ref.each_char.all? { |c| c.ascii_letter? || c.ascii_number? || c.in?('.', '-', '_', '/') } &&
+             ref.split('/').none? { |segment| segment.empty? || segment == "." || segment == ".." }
+        raise ModError.new("'#{ref}' is not a safe branch, tag or commit")
+      end
+      if bytes = Proxy.get(path, "@v/#{Proxy.escape(ref)}.info")
+        return proxy_version(path, bytes)
       end
       parent = Iyi::CacheDir.instance.join("mod")
       Dir.mkdir_p(parent)
@@ -155,6 +220,16 @@ module Iyi::Mod
       ensure
         FileUtils.rm_rf(scratch)
       end
+    end
+
+    private def self.proxy_version(path : String, bytes : Bytes) : SemanticVersion
+      version = JSON.parse(String.new(bytes))["Version"].as_s
+      raise ModError.new("proxy returned an invalid version for #{path}") unless version.starts_with?('v')
+      parsed = SemanticVersion.parse(version.lchop('v'))
+      ModFile.check_major(path, parsed)
+      parsed
+    rescue ex : JSON::ParseException | ArgumentError | KeyError | TypeCastError
+      raise ModError.new("proxy returned invalid version information for #{path}: #{ex.message}")
     end
 
     # The commit a pseudo-version names - its hash prefix - or nil for a

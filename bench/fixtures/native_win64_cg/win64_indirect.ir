@@ -1,0 +1,100 @@
+; iyi-ir 1
+module "win64_indirect"
+target triple = "x86_64-pc-windows-msvc"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Calls through a function pointer on Windows, against clang-compiled C in both directions
+; (bench/native_win64_codegen_exercise.sh; win64_indirect_c.c is the C half and win64_indirect_twin.c this module in
+; C). The register that holds the target must outlive the argument setup, which rewrites rcx, rdx, r8 and r9:
+;   - six integers through a pointer C hands back, and through one this module's table holds;
+;   - a double, an integer, a double, an integer and a double (xmm0, rdx, xmm2, r9 and the stack) the same way;
+;   - a call through a pointer loaded from data whose initializer is an imported function (GetCommandLineW): the
+;     word holds the import's thunk, relocated by the loader;
+;   - C calling this module's functions through pointers, and this module calling C's through pointers C passes.
+declare external i32 @printf(ptr, ...)
+declare external ptr @GetCommandLineW()
+declare external ptr @c_pick(i32)
+declare external i64 @c_apply6(ptr, i64, i64, i64, i64, i64, i64)
+declare external double @c_applyfp(ptr, double, i64, double, i64, double)
+declare external i64 @c_drive()
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+@slot = internal global ptr @GetCommandLineW, align 8
+@table = internal global [2 x ptr] [ ptr @n_six, ptr @n_mixfp ]
+
+define i64 @n_six(i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) {
+entry:
+  %hm0 = mul i64 %a, 3
+  %ha0 = add i64 %hm0, %b
+  %hm1 = mul i64 %ha0, 3
+  %ha1 = add i64 %hm1, %c
+  %hm2 = mul i64 %ha1, 3
+  %ha2 = add i64 %hm2, %d
+  %hm3 = mul i64 %ha2, 3
+  %ha3 = add i64 %hm3, %e
+  %hm4 = mul i64 %ha3, 3
+  %ha4 = add i64 %hm4, %f
+  ret i64 %ha4
+}
+
+define double @n_mixfp(double %a, i64 %b, double %c, i64 %d, double %e) {
+entry:
+  %a2 = fmul double %a, 0x4000000000000000
+  %c3 = fmul double %c, 0x4008000000000000
+  %e5 = fmul double %e, 0x4014000000000000
+  %bf = sitofp i64 %b to double
+  %df = sitofp i64 %d to double
+  %s1 = fadd double %a2, %bf
+  %s2 = fadd double %s1, %c3
+  %s3 = fadd double %s2, %df
+  %s4 = fadd double %s3, %e5
+  ret double %s4
+}
+
+; The pointer arrives in rcx and the six integers after it: every argument register is rewritten for the call.
+define i64 @n_apply6(ptr %fn, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) {
+entry:
+  %r = call i64 (i64, i64, i64, i64, i64, i64) %fn(i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f)
+  %s = add i64 %r, 1
+  ret i64 %s
+}
+
+define double @n_applyfp(ptr %fn, double %a, i64 %b, double %c, i64 %d, double %e) {
+entry:
+  %r = call double (double, i64, double, i64, double) %fn(double %a, i64 %b, double %c, i64 %d, double %e)
+  %s = fadd double %r, 0x3fe0000000000000
+  ret double %s
+}
+
+define ptr @n_pick(i32 %k) {
+entry:
+  %i = sext i32 %k to i64
+  %g = getelementptr [2 x ptr], ptr @table, i64 0, i64 %i
+  %p = load ptr, ptr %g, align 8
+  ret ptr %p
+}
+
+define i32 @main() {
+entry:
+  %f6 = call ptr (i32) @c_pick(i32 0)
+  %r1 = call i64 (i64, i64, i64, i64, i64, i64) %f6(i64 11, i64 -22, i64 33, i64 -44, i64 55, i64 -66)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r1)
+  %ff = call ptr (i32) @c_pick(i32 1)
+  %r2 = call double (double, i64, double, i64, double) %ff(double 0x3ff8000000000000, i64 7, double 0x4004000000000000, i64 -3, double 0x4012000000000000)
+  %i2 = fptosi double %r2 to i64
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %i2)
+  %imp = load ptr, ptr @slot, align 8
+  %line = call ptr () %imp()
+  %some = icmp ne ptr %line, null
+  %i3 = zext i1 %some to i64
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %i3)
+  %n6 = call ptr (i32) @n_pick(i32 0)
+  %r4 = call i64 (i64, i64, i64, i64, i64, i64) %n6(i64 1, i64 2, i64 3, i64 4, i64 5, i64 6)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r4)
+  %r5 = call i64 (ptr, i64, i64, i64, i64, i64, i64) @c_apply6(ptr @n_six, i64 9, i64 8, i64 7, i64 6, i64 5, i64 4)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r5)
+  %r6 = call double (ptr, double, i64, double, i64, double) @c_applyfp(ptr @n_mixfp, double 0xc01a000000000000, i64 21, double 0x4020800000000000, i64 -9, double 0x4024000000000000)
+  %i6 = fptosi double %r6 to i64
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %i6)
+  %r7 = call i64 () @c_drive()
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r7)
+  ret i32 0
+}

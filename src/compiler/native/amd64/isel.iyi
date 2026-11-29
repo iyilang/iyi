@@ -2286,7 +2286,7 @@ class X64Isel
     if callee.is_a?(Function)
       m.sym = symbol_index(callee.as(Function).name)
     else
-      m.uses << vop(target)
+      m.uses << vop(target) # indirect-call-target
     end
     extra.each do |r|
       m.uses << phys(r)

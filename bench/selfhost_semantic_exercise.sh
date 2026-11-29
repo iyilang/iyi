@@ -638,6 +638,36 @@ prove_mutation "an impl that leaves an associated type unanswered is accepted" "
   -- check_decl_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+prove_mutation "an impl in a module that defines neither the trait nor the type is accepted" "$SEM" \
+  '    return nil if impl_inside_module?(trait_module) || impl_inside_module?(target_module)' \
+  '    return nil' \
+  -- check_decl_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an impl that leaves a required method unwritten is accepted" "$SEM" \
+  '      missing << "#{prefix}#{name}" if found.empty?' \
+  '      missing << "#{prefix}#{name}" if false' \
+  -- check_decl_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an impl is accepted without the impl of its trait's supertrait" "$SEM" \
+  '      missing << impl_type_label(supertrait) unless impl_implements?(target, supertrait)' \
+  '      missing << impl_type_label(supertrait) if false' \
+  -- check_decl_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a second impl's method replaces the one another impl wrote" "$SEM" \
+  '    return nil if mine.nil? || theirs.nil?' \
+  '    return nil' \
+  -- check_decl_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a second trait's default takes the place of the first one's" "$SEM" \
+  '    return nil unless incoming_type.is_a?(ModuleType)' \
+  '    return nil' \
+  -- check_decl_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "union type resolution in lookup_type_node is bypassed" "$SEM" \
   "type_merge(types)" \
   "types.first" \

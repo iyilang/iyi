@@ -4243,7 +4243,7 @@ pub class MainVisitor < TypeNodeHost
   # the body or an argument cannot be typed. `site` is the node that reports a
   # return-type mismatch.
   # `cache_key` (see def_instance_key) caches the finished instance; nil caches nothing.
-  def type_method_body(target_def : Def, rec_type : Type, args : Array(ASTNode), block : Block?, site : ASTNode? = nil, cache_key : String? = nil, call_node : Call? = nil) : Type?
+  def type_method_body(target_def : Def, rec_type : Type, args : Array(ASTNode), block : Block?, site : ASTNode? = nil, cache_key : String? = nil, call_node : Call? = nil, retyping : Bool = false) : Type?
     old_imports = @program.current_imports
     old_import_defs = @program.current_import_defs
     enter_file_scope(target_def)
@@ -4261,7 +4261,7 @@ pub class MainVisitor < TypeNodeHost
     enter_owner_scope(lookup_owner)
     entry_mark = @speculation.entries.size
     taint_mark = @speculation.taint
-    result = type_method_body_in_file(target_def, body_receiver, args, block, site, cache_key, old_current_type, call_node)
+    result = type_method_body_in_file(target_def, body_receiver, args, block, site, cache_key, old_current_type, call_node, retyping)
     # A failed inference must not leave the recursive seed in the cache.
     if result.nil? && target_def.return_type.nil?
       if abandoned = cache_key
@@ -4352,7 +4352,7 @@ pub class MainVisitor < TypeNodeHost
     declared
   end
 
-  def type_method_body_in_file(target_def : Def, rec_type : Type, args : Array(ASTNode), block : Block?, site : ASTNode?, cache_key : String?, writer_type : ModuleType, call_node : Call?) : Type?
+  def type_method_body_in_file(target_def : Def, rec_type : Type, args : Array(ASTNode), block : Block?, site : ASTNode?, cache_key : String?, writer_type : ModuleType, call_node : Call?, retyping : Bool) : Type?
     # Hosted call.cr binds the match's free variables from the call arguments,
     # including for primitive and recursive definitions with no body to visit.
     call_arg_types = [] of Type
@@ -4758,7 +4758,7 @@ pub class MainVisitor < TypeNodeHost
       unless rec_type.is_a?(SemanticProgram)
         self_t = rec_type
       end
-      @typed_instances << TypedInstance.new(target_def, self_t, inst_args)
+      @typed_instances << TypedInstance.new(target_def, self_t, inst_args) unless retyping
       # Hosted Call#instantiate registers the typed def before visiting its body
       # (semantic/call.cr 628-630, body at 714). A recursive call must target this
       # object, whose parameters already carry their instantiated types, not a fresh clone.
@@ -4769,7 +4769,7 @@ pub class MainVisitor < TypeNodeHost
       set_type(target_def, provisional)
       remember_def_instance(cache_key, target_def, provisional)
       if k = cache_key
-        if @speculation.depth > 0
+        if @speculation.depth > 0 && !retyping
           entries = @speculation.entries
           entries << SpeculativeEntry.new(k, @typed_instances.last, entries.size + 1)
         end
@@ -5871,6 +5871,61 @@ pub class MainVisitor < TypeNodeHost
     found.matches
   end
 
+  # A dispatch shares one written block. Its inputs and result can widen as
+  # later targets yield, so the earlier targets must see the final types too.
+  def dispatch_block_signature(block : Block) : Array(String)
+    signature = [] of String
+    block.args.each do |arg|
+      type = type_of?(arg)
+      signature << (type.nil? ? "" : type.as(Type).full_name)
+    end
+    result = type_of?(block)
+    signature << (result.nil? ? "" : result.as(Type).full_name)
+    signature
+  end
+
+  def settle_dispatch_block(node : Call, arms : Array(Match), targets : Array(DispatchTarget), results : Array(Type), arguments : Array(Array(ASTNode)), signatures : Array(Array(String))) : Bool
+    block = node.block.as(Block)
+    return true if targets.any? { |target| target.definition.uses_block_arg? || target.definition.body.is_a?(Primitive) }
+    final = dispatch_block_signature(block)
+    passes = 0
+    while signatures.any? { |signature| signature != final }
+      passes += 1
+      if passes > 10
+        @matched_call_args.delete(node)
+        return refuse(node, "not ported: dispatch block types did not settle")
+      end
+      @block_breaks[block] = [] of Type?
+      i = 0
+      while i < targets.size
+        target = targets[i]
+        owner = target.receiver
+        if node.obj.nil?
+          if declared_owner = @program.def_owner(target.definition)
+            owner = declared_owner if declared_owner.is_a?(SemanticProgram)
+          end
+        end
+        params = target.arg_types
+        raise "BUG: dispatch target has no argument types" if params.nil?
+        @matched_call_args[node] = params.as(Array(Type))
+        key = def_instance_key(arms[i].definition, owner, node)
+        @call_target_defs[node] = target.definition
+        result = type_method_body(target.definition, owner, arguments[i], block, node, key, node, true)
+        if result.nil?
+          @matched_call_args.delete(node)
+          return false
+        end
+        definition = @call_target_defs[node]? || target.definition
+        targets[i] = DispatchTarget.new(target.receiver, definition, result.as(Type), params)
+        results[i] = result.as(Type)
+        signatures[i] = dispatch_block_signature(block)
+        i += 1
+      end
+      final = dispatch_block_signature(block)
+    end
+    true
+  end
+
   def dispatch_call(node : Call, arms : Array(Match)) : Bool
     ret_types = [] of Type
     first_target_def : Def? = nil
@@ -5879,6 +5934,8 @@ pub class MainVisitor < TypeNodeHost
     written_count = supplied_args.size
     written_count += node.named_args.as(Array(NamedArgument)).size unless node.named_args.nil?
     expanded_args : Array(ASTNode)? = nil
+    block_signatures : Array(Array(String))? = node.block ? [] of Array(String) : nil
+    block_arguments : Array(Array(ASTNode))? = node.block ? [] of Array(ASTNode) : nil
 
     if blk = node.block
       @block_breaks[blk] = [] of Type?
@@ -5953,7 +6010,16 @@ pub class MainVisitor < TypeNodeHost
       end
       dispatch_targets << DispatchTarget.new(ut, instantiated_def, ret_t.as(Type), bound_types)
       ret_types << ret_t
+      if blk = node.block
+        block_signatures.as(Array(Array(String))) << dispatch_block_signature(blk)
+        block_arguments.as(Array(Array(ASTNode))) << arguments
+      end
       i = i + 1
+    end
+    unless node.block.nil?
+      unless settle_dispatch_block(node, arms, dispatch_targets, ret_types, block_arguments.as(Array(Array(ASTNode))), block_signatures.as(Array(Array(String))))
+        return false
+      end
     end
     if arguments = expanded_args
       @call_arguments[node] = arguments if node.named_args || arguments.size != node.args.size

@@ -147,12 +147,12 @@ check_self_behavior_mutant() {
 
 check_refusal() {
   local fixture="$1" message="$2" result phase=lower
-  [ "$fixture" = noreturn_dead_instance_refuse ] && phase=bodies
+  case "$fixture" in noreturn_dead_instance_refuse|union_dispatch_invalid_refuse) phase=bodies ;; esac
   rm -f "$WORK/refused"
   "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/refused" --pipeline typed --prelude --probe-phase --emit ir > "$WORK/refused.log" 2>&1
   result=$?
   if [ "$result" -eq 1 ] && [ ! -e "$WORK/refused" ] && grep -Fxq "$phase: fail: $message" "$WORK/refused.log"; then
-    if [ "$phase" = bodies ] && ! tr '\\' '/' < "$WORK/refused.log" | grep -Eq 'bodies: refused at .*noreturn_dead_instance_refuse\.iyi:3:[0-9]+'; then
+    if [ "$fixture" = noreturn_dead_instance_refuse ] && ! tr '\\' '/' < "$WORK/refused.log" | grep -Eq 'bodies: refused at .*noreturn_dead_instance_refuse\.iyi:3:[0-9]+'; then
       echo 'INVALID: semantic refusal did not name the expected source site'
       cat "$WORK/refused.log"
       return 2
@@ -376,7 +376,7 @@ status=0
 if [ "$HOST_ID" != darwin-arm64 ]; then
   host_limited "closure: AArch64 Mach-O codesign, runtime output, GC marking and panic cleanup execution require macOS arm64; typed IR and Mach-O emission run on $HOST_ID"
 fi
-for fixture in lower_closure_top_level lower_closure_nested_block lower_proc_yielded_blocks lowcall_recursive_named_mixed_inferred lowcall_noreturn_operand lower_pointerof_arg lower_pointerof_proc_arg lower_macro_closure lower_macro_proc_locations lower_closure_self_class lower_closure_self_struct lower_closure_self_nested lower_closure_self_unit_call closure_forward_recursion; do
+for fixture in lower_closure_top_level lower_closure_nested_block lower_proc_yielded_blocks lower_union_block_dispatch lowcall_recursive_named_mixed_inferred lowcall_noreturn_operand lower_pointerof_arg lower_pointerof_proc_arg lower_macro_closure lower_macro_proc_locations lower_closure_self_class lower_closure_self_struct lower_closure_self_nested lower_closure_self_unit_call closure_forward_recursion; do
   host_flags=(--prelude empty)
   "$IYI" build "${host_flags[@]}" -o "$WORK_NATIVE/host$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/host.build.log" 2>&1 || { cat "$WORK/host.build.log"; exit 1; }
   "$WORK/host$EXE" > "$WORK/host.out" 2>&1 || exit 1
@@ -425,6 +425,14 @@ fi
 check_refusal closure_self_refuse_primitive 'closure over self of Int32: only a class or a struct passed by pointer is ported (hosted malloc_closure, codegen.cr:2661-2668)' || { cat "$WORK/refused.log"; exit 1; }
 check_refusal closure_self_refuse_nested 'proc literal: a nested proc, def or class inside a proc literal (hosted closure)' || { cat "$WORK/refused.log"; exit 1; }
 check_refusal closure_refuse_nested_in_defer 'proc literal: a nested proc, def or class inside a proc literal (hosted closure)' || { cat "$WORK/refused.log"; exit 1; }
+check_refusal union_dispatch_captured_refuse 'lower: visit(a dispatched call to a def with a &block parameter (hosted call.cr: codegen_call_with_block_as_fun_literal, closures)) (hosted codegen.cr) is not ported yet' || { cat "$WORK/refused.log"; exit 1; }
+if "$IYI" build --prelude empty -o "$WORK_NATIVE/invalid-dispatch$EXE" "$REPO_NATIVE/bench/fixtures/union_dispatch_invalid_refuse.iyi" > "$WORK/invalid-dispatch.log" 2>&1 ||
+   ! grep -Fq "undefined method '&+' for Bool" "$WORK/invalid-dispatch.log"; then
+  echo 'INVALID: hosted compiler did not reject the widened block result'
+  cat "$WORK/invalid-dispatch.log"
+  exit 1
+fi
+check_refusal union_dispatch_invalid_refuse "undefined method '&+' for Bool (compile-time type is (Bool | Int32))" || { cat "$WORK/refused.log"; exit 1; }
 check_refusal noreturn_dead_instance_refuse "undefined method 'missing_method' for Int32" || { cat "$WORK/refused.log"; exit 1; }
 echo 'unsupported primitive self and nested proc: refused without an output binary'
 prove_mutation 'program closure facts omitted' "$REPO/src/compiler/lower/lower.iyi" \

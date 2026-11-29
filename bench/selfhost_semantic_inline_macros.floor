@@ -159,7 +159,7 @@ src/compiler/native/link/pe_exe.iyi 209
 src/compiler/native/link/pe_imports.iyi 6
 src/compiler/native/lower.iyi 44
 src/compiler/native/mir.iyi 234
-src/compiler/native/mir.iyi@darwin 243
+src/compiler/native/mir.iyi@darwin 259
 src/compiler/native/mir.iyi@linux 259
 src/compiler/native/mir_clean.iyi 4
 src/compiler/native/obj/coff.iyi 158

@@ -166,9 +166,9 @@ Each row is held at its measured verdict in the gate's exact known list: a row t
 
 `bench/selfhost_pipeline.known` holds four files at the phase they measure, not run-equal: `src/compiler/tools/parse.iyi` stops in declarations because the bodies pass does not narrow a `(String | Nil)` value the hosted compiler narrows (`undefined method 'empty?' for Nil`). The three `bench/fixtures/lowprim_checked_wide_*.iyi` fixtures stop there because the bodies pass refuses a wide operand the hosted compiler accepts (`expected argument #1 to 'Int32#+'` or `'Int32#-'` `to be Int32, not Int64`).
 
-### lower_calls' call_expansion provenance on Linux and Windows
+### lower_calls' call_expansion provenance (closed)
 
-`bench/selfhost_lower_calls_provenance.known` holds `linux-x86_64 MainVisitor#call_expansion` and `windows-x86_64 MainVisitor#call_expansion`. A panic on either host prints its message and `at <file>:<line>` with no stack frames, and the refusal is raised in `MainVisitor#refuse`, so the proof cannot show that the refusal came from `call_expansion`. darwin prints the frames and checks it. The Windows row was added when the gate first ran its mutation proofs there (tssh, 3ed3160d4): the mutant's panic was the message and `at ...\src\compiler\semantic\main_visitor.iyi:618`, nothing else.
+`bench/selfhost_lower_calls_provenance.known` held `linux-x86_64 MainVisitor#call_expansion` and `windows-x86_64 MainVisitor#call_expansion`, because a panic on either host prints no stack frames and the proof "typing mutates the written argument list" had to show its refusal came from `call_expansion`. Since call-site splats are expanded during typing, that mutant is first seen in lowering, at `lowcall_bare_splat_new`, where the refusal's own site (`lower/pending.iyi`) and text are checked on every host. No proof names a frame any more, so the list has no rows.
 
 ### inline_macros: `src/std/signal.iyi` on Linux
 

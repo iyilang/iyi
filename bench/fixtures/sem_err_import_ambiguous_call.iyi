@@ -1,0 +1,6 @@
+import import_clash/left::*
+import import_clash/right::{area, scale}
+
+# `scale` is in both, but only right's accepts an Int32, so it is not ambiguous.
+x = scale(2)
+y = area(3)

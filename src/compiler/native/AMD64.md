@@ -573,9 +573,9 @@ file, read and written by that host alone:
   compiled under its own target lines, the entry `main` in place of `_start`,
   a named library not refused, the linker's symbols not declared for asm
   templates, and any Linux module taken for an x86_64 Linux program.
-- `bench/selfhost_pipeline_exercise.sh`, step 3b: the typed pipeline's 369
+- `bench/selfhost_pipeline_exercise.sh`, step 3b: the typed pipeline's 370
   fixtures, hello and parse built for the target. 63 fixtures and hello run
-  equal; 251 fixtures stop at the link, which names the C function each calls
+  equal; 252 fixtures stop at the link, which names the C function each calls
   (`src/compiler/lower/NEEDS.md` counts them by symbol). A raise writes only
   the rows of the host it runs on, which the gate tries on a copy of the
   floor each run: the plain rows, the table floor and `PIPELINE.md`'s block

@@ -9,14 +9,17 @@ import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/opt/fold::{int_value}
 
-# A predecessor list is maintained while a batch of block edits is in flight.
+# A predecessor list is maintained while a batch of block edits is in flight. The table makes one call linear in
+# the list: a block with K predecessors that each merge into their own predecessor is rewritten K times.
 def replace_predecessor(block : Block, old : Block, replacement : Block) : Nil
   preds = [] of Block
+  seen = Hash(Block, Bool).new
   block.preds.each do |pred|
-    next if pred == old
-    preds << pred unless preds.includes?(pred)
+    next if pred == old || seen.has_key?(pred)
+    seen[pred] = true
+    preds << pred
   end
-  preds << replacement unless preds.includes?(replacement)
+  preds << replacement unless seen.has_key?(replacement)
   block.preds[0, block.preds.size] = preds
 end
 

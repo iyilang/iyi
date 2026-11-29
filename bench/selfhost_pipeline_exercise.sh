@@ -12,7 +12,9 @@
 #   - a fixture that reaches link and differs is a failure. A refused fixture must exit nonzero
 #     and write no output.
 # The floor (bench/selfhost_pipeline.floor) records the phase each fixture reaches. A phase may
-# only rise; SELFHOST_PIPELINE_RAISE=1 writes the measured phases. The rows under ROOTS are the
+# only rise; SELFHOST_PIPELINE_RAISE=1 writes the phases this host measured for its own rows: the
+# plain rows on macOS arm64, the @linux-x86_64 rows on Linux x86_64. A row that is not the host's
+# is never written, and neither is the table floor off macOS arm64. The rows under ROOTS are the
 # prelude programs and the compiler's own tools, measured with --prelude and the iyi prelude on
 # IYI_PATH; they are recorded and must not fall.
 # On Linux x86_64 the fixtures, hello and parse are also built for the host's own target
@@ -449,32 +451,63 @@ fi
 
 echo
 echo "== 4. The floor: no phase falls"
-if [ "${SELFHOST_PIPELINE_RAISE:-0}" = "1" ]; then
-  : > "$FLOOR.new"
-  echo "# selfhost pipeline floor: <repo file> <phase reached>, and <repo file>@linux-x86_64 <phase reached> for the same" >> "$FLOOR.new"
-  echo "# file built for x86_64 Linux on that host. A phase may only rise." >> "$FLOOR.new"
-  echo "# Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh (keeps the higher phase)." >> "$FLOOR.new"
-  cp "$WORK/measured" "$WORK/floor.rows"
-  if [ "$SKIP_COMPILE_NATIVE" -eq 1 ]; then
-    awk -v root="$COMPILE_NATIVE_ROOT" '$1 == root {print}' "$FLOOR" >>"$WORK/floor.rows"
-  fi
-  # Another host's rows are not measured here and stay as they are.
-  awk -v ours="@$HOST_ID" '$1 !~ /^#/ && index($1, "@") && substr($1, length($1) - length(ours) + 1) != ours { print }' "$FLOOR" >>"$WORK/floor.rows"
-  sort "$WORK/floor.rows" >"$WORK/floor.sorted"
-  while read -r k keep; do
-    prev="$(awk -v k="$k" '$1 == k { print $2 }' "$FLOOR" 2>/dev/null)"
-    if [ -n "$prev" ] && [ "$(rank "$prev")" -gt "$(rank "$keep")" ]; then keep="$prev"; fi
-    echo "$k $keep" >> "$FLOOR.new"
-  done <"$WORK/floor.sorted"
+# A row "<repo file>" is darwin's verdict and a row "<repo file>@linux-x86_64" is x86_64 Linux's. A host owns the
+# rows it runs the program for: it holds them as they are written and is the only one that writes them. Every
+# other host builds a plain row's program for darwin as far as the link and holds the row to that, without writing
+# it: what it measured is how far a cross-build goes, not what the program does on darwin.
+row_is_ours() {
+  case "$1" in
+    *@"$HOST_ID") return 0 ;;
+    *@*) return 1 ;;
+    *) [ "$HOST_ID" = darwin-arm64 ] ;;
+  esac
+}
+# other_rows FLOOR: the rows of FLOOR that are not this host's, each as it is written.
+other_rows() {
+  local line
+  while IFS= read -r line; do
+    case "$line" in ''|'#'*) continue ;; esac
+    row_is_ours "${line%% *}" || printf '%s\n' "$line"
+  done <"$1"
+}
+# raised_floor FLOOR MEASURED: the floor a raise writes from FLOOR and this run's MEASURED rows. This host's rows are
+# the measured ones, each keeping the higher of its phase and its old row's; its row for the root this host is too
+# small to measure stays; and every row that is not this host's is copied as it is, whatever MEASURED says of it.
+raised_floor() {
+  local floor=$1 measured=$2 k keep prev
+  echo "# selfhost pipeline floor: <repo file> <phase reached>, and <repo file>@linux-x86_64 <phase reached> for the same"
+  echo "# file built for x86_64 Linux on that host. A phase may only rise, and a host writes only its own rows."
+  echo "# Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh (keeps the higher phase)."
+  {
+    while read -r k keep; do
+      row_is_ours "$k" || continue
+      prev="$(awk -v k="$k" '$1 == k { print $2 }' "$floor" 2>/dev/null)"
+      if [ -n "$prev" ] && [ "$(rank "$prev")" -gt "$(rank "$keep")" ]; then keep="$prev"; fi
+      echo "$k $keep"
+    done <"$measured"
+    if [ "$SKIP_COMPILE_NATIVE" -eq 1 ] && row_is_ours "$COMPILE_NATIVE_ROOT"; then
+      awk -v root="$COMPILE_NATIVE_ROOT" '$1 == root {print}' "$floor"
+    fi
+    other_rows "$floor"
+  } | sort
+}
+owns_rows=0
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then owns_rows=1; fi
+if [ "${SELFHOST_PIPELINE_RAISE:-0}" = "1" ] && [ "$owns_rows" -ne 1 ]; then
+  echo "  FAIL: the pipeline floor can only be raised on macOS arm64 and on Linux x86_64: $HOST_ID runs no row's program"
+  status=1
+elif [ "${SELFHOST_PIPELINE_RAISE:-0}" = "1" ]; then
+  raised_floor "$FLOOR" "$WORK/measured" >"$FLOOR.new"
   mv "$FLOOR.new" "$FLOOR"
-  echo "  floor written: $(wc -l <"$WORK/measured" | awk '{print $1}') rows"
+  echo "  floor written: $(while read -r k measured_value; do row_is_ours "$k" && echo "$k"; done <"$WORK/measured" | wc -l | awk '{print $1}') rows of $HOST_ID's"
 fi
 # floor_falls MEASURED: one line for each row of the floor that MEASURED is below.
 floor_falls() {
   local key phase host_row want got_phase
   while read -r key phase; do
     case "$key" in ""|\#*) continue ;; esac
-    # A row of this host's own target is held as it is written; another host's is not read here.
+    # A row of this host's own target is held as it is written. A plain row on a host that is not darwin is held
+    # to the link at most, which is as far as that host takes it; another target's row is not read here.
     host_row=0
     case "$key" in
       *@"$HOST_ID") host_row=1 ;;
@@ -526,9 +559,43 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     fi
   fi
 fi
+# The raise itself, on copies: this host's row rises to what was measured, and every row that is not this host's
+# comes out byte for byte as it went in. The copy holds two such rows that the copied measurement puts higher: one
+# of a host that does not exist, and, where this host does not own the plain rows, a plain row lowered to `none`
+# (a framework fixture is a real one: darwin holds it at native and this host's cross-build reaches the link).
+if [ "$owns_rows" -eq 1 ] && [ -n "${control_key:-}" ]; then
+  awk -v key="$control_key" '$1 == key { $2 = "link" } { print }' "$FLOOR" >"$WORK/raise.floor"
+  echo "bench/fixtures/raise_proof.iyi@another-host parse" >>"$WORK/raise.floor"
+  cp "$WORK/measured" "$WORK/raise.measured"
+  echo "bench/fixtures/raise_proof.iyi@another-host run-equal" >>"$WORK/raise.measured"
+  plain_key=""
+  if ! row_is_ours plain; then
+    plain_key="$(awk '$1 !~ /@/ && $2 != "none" && $2 != "missing" { print $1; exit }' "$WORK/measured")"
+    awk -v key="$plain_key" '$1 == key { $2 = "none" } { print }' "$WORK/raise.floor" >"$WORK/raise.floor.plain"
+    mv "$WORK/raise.floor.plain" "$WORK/raise.floor"
+  fi
+  raised_floor "$WORK/raise.floor" "$WORK/raise.measured" >"$WORK/raise.new"
+  other_rows "$WORK/raise.floor" | sort >"$WORK/raise.others.before"
+  other_rows "$WORK/raise.new" | sort >"$WORK/raise.others.after"
+  if [ -s "$WORK/raise.others.before" ] && cmp -s "$WORK/raise.others.before" "$WORK/raise.others.after" &&
+     grep -Fxq "$control_key run-equal" "$WORK/raise.new" &&
+     grep -Fxq "bench/fixtures/raise_proof.iyi@another-host parse" "$WORK/raise.new" &&
+     { [ -z "$plain_key" ] || grep -Fxq "$plain_key none" "$WORK/raise.new"; } &&
+     { row_is_ours plain || [ -n "$plain_key" ]; }; then
+    echo "  raise on a copy: $control_key rises from link to run-equal, and the $(wc -l <"$WORK/raise.others.before" | awk '{print $1}') rows that are not $HOST_ID's are byte-identical${plain_key:+ ($plain_key stays at none)}"
+  else
+    echo "  FAIL: a raise on a copy of the floor does not raise $control_key, or rewrites a row that is not $HOST_ID's"
+    diff "$WORK/raise.others.before" "$WORK/raise.others.after" | head -n 10
+    status=1
+  fi
+fi
 while read -r k measured_value; do
   if [ "$(rank "$measured_value")" -ge 0 ] && ! awk -v k="$k" '$1 == k { found = 1 } END { exit !found }' "$FLOOR" 2>/dev/null; then
-    echo "  $k: not in the floor (raise the floor with SELFHOST_PIPELINE_RAISE=1)"
+    if row_is_ours "$k"; then
+      echo "  $k: not in the floor (raise the floor with SELFHOST_PIPELINE_RAISE=1)"
+    else
+      echo "  $k: not in the floor (its row is darwin's: raise the floor with SELFHOST_PIPELINE_RAISE=1 on macOS arm64)"
+    fi
     status=1
   fi
 done <"$WORK/measured"
@@ -621,15 +688,19 @@ if [ "$table_ok" -eq 1 ]; then
       !skip { print }' "$PIPE_MD" > "$WORK/PIPELINE.new"
     if cmp -s "$WORK/PIPELINE.new" "$PIPE_MD"; then
       echo "  PIPELINE.md is current"
-    elif [ "${SELFHOST_PIPELINE_RAISE:-0}" = "1" ]; then
+    elif [ "${SELFHOST_PIPELINE_RAISE:-0}" = "1" ] && row_is_ours plain; then
       cp "$WORK/PIPELINE.new" "$PIPE_MD"
       echo "  PIPELINE.md written"
     else
-      echo "  FAIL: src/compiler/PIPELINE.md is stale (SELFHOST_PIPELINE_RAISE=1 regenerates it)"
+      echo "  FAIL: src/compiler/PIPELINE.md is stale (SELFHOST_PIPELINE_RAISE=1 on macOS arm64 regenerates it)"
       status=1
     fi
   fi
-  if [ "${SELFHOST_PIPELINE_RAISE:-0}" = "1" ]; then
+  # The table's rows are plain ones: the roots are built for darwin, so darwin writes them and every other host
+  # holds them without writing.
+  if [ "${SELFHOST_PIPELINE_RAISE:-0}" = "1" ] && ! row_is_ours plain; then
+    echo "  table floor left as it is: its rows are darwin's"
+  elif [ "${SELFHOST_PIPELINE_RAISE:-0}" = "1" ]; then
     : > "$TFLOOR.new"
     echo "# selfhost pipeline table floor: <root> <defs reached by the body typer> <defs typed with no refusal> <defs lowered with no refusal>. A count may only rise. Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh." >> "$TFLOOR.new"
     for root in $ROOTS; do

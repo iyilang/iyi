@@ -21,7 +21,10 @@ src/compiler/native/driver.iyi state about it:
     is the end of the last instruction above, and exactly one unwind code per push, allocation and xmm save, at
     that instruction's end, with its register and its size or offset, last instruction first;
   * thread-locals: every offset relocation (SECREL) has a read of `_tls_index` beside it, and with --tls there is
-    at least one.
+    at least one. The instructions from each read of `_tls_index` to the offset it belongs to are decoded: the
+    index is read through `lea r, [rip + _tls_index]`, the thread's blocks from `gs:[0x58]`, and between them and
+    the offset there is exactly one shift, left by 3: a block's address is 8 bytes, and an executable's index
+    is 0, so no run can show another scale.
 
 A failure prints `decisive: ` and the first thing that is wrong, and exits 1. A file that cannot be read as a COFF
 object at all exits 2. Success prints one line of counts.
@@ -210,6 +213,56 @@ def unwind_codes(xdata, at):
     return prolog, codes
 
 
+def modrm_length(text, at):
+    """The bytes of a ModRM operand at `at`: the byte itself, its SIB byte and its displacement."""
+    mod, rm = text[at] >> 6, text[at] & 7
+    length = 1
+    if mod != 3 and rm == 4:
+        length += 1
+        if mod == 0 and text[at + 1] & 7 == 5:
+            length += 4
+    if mod == 0 and rm == 5:
+        length += 4
+    elif mod == 1:
+        length += 1
+    elif mod == 2:
+        length += 4
+    return length
+
+
+def check_tls_sequence(text, read_at, offsets):
+    """One thread-local address: from the relocation of `_tls_index` at `read_at` to the next SECREL offset."""
+    if text[read_at - 2] != 0x8D or text[read_at - 1] & 0xC7 != 0x05 or text[read_at - 3] & 0xF8 != 0x48:
+        raise Wrong("_tls_index at %d is not read through lea r, [rip + _tls_index]" % read_at)
+    at = read_at + 4
+    shifts = []
+    blocks = []
+    for _ in range(24):
+        start = at
+        gs = text[at] == 0x65
+        at += 1 if gs else 0
+        at += 1 if text[at] & 0xF0 == 0x40 else 0
+        opcode = text[at]
+        if opcode in (0x8D, 0x8B, 0x89, 0x01, 0x03, 0x63):
+            length = modrm_length(text, at + 1)
+            if gs:
+                blocks.append(u32(text, at + 1 + length - 4))
+            at += 1 + length
+        elif opcode == 0xC1:
+            if text[at + 1] >> 6 == 3 and (text[at + 1] >> 3) & 7 == 4:
+                shifts.append(text[at + 2])
+            at += 1 + modrm_length(text, at + 1) + 1
+        else:
+            raise Wrong("the thread-local address after %d holds an instruction that begins %s, which the sequence does not" % (read_at, text[start:start + 4].hex()))
+        if any(start <= off < at for off in offsets):
+            if blocks != [0x58]:
+                raise Wrong("the thread's blocks are read from gs at %s, not once from gs:[0x58]" % (", ".join("0x%x" % b for b in blocks) or "nowhere"))
+            if shifts != [3]:
+                raise Wrong("the image's index is scaled by a shift of %s, and a block's address is 8 bytes: a shift of 3" % (", ".join(str(s) for s in shifts) or "nothing"))
+            return
+    raise Wrong("no thread-local offset follows the read of _tls_index at %d" % read_at)
+
+
 def check(path, naked, want_tls):
     sections, symbols = read(path)
     by_name = {}
@@ -297,6 +350,10 @@ def check(path, naked, want_tls):
         raise Wrong("%d thread-local offsets are added and _tls_index is read %d times" % (tls_offsets, tls_reads))
     if want_tls and tls_offsets == 0:
         raise Wrong("the object reads no thread-local")
+    secrel_at = [off for off, sym, kind in sections[text_index]["relocs"] if kind == REL_SECREL]
+    for off, sym, kind in sections[text_index]["relocs"]:
+        if kind == REL_REL32 and symbols[sym]["name"] == "_tls_index":
+            check_tls_sequence(text, off, secrel_at)
     print("%d functions, %d unwind rows, %d pushes, %d xmm saves, %d probed frames, %d thread-local reads" % (
         len(functions), len(rows), pushes_total, saves_total, probed_total, tls_offsets))
 

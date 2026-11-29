@@ -262,8 +262,51 @@ else
   fail "a construct Windows does not lower was not refused by name with no object"
 fi
 
+# check_far_save DRV: an xmm save lies just above the outgoing arguments, and its unwind code states its offset in
+# 16 bits of 16-byte units. A call of 131,070 integers puts the save at the last offset a code reaches, and the
+# function compiles to an object that reads back; two more arguments put it past, and the function is refused by
+# name: one line, no object, exit 1. Returns 0 when both are so and 1 otherwise.
+check_far_save() {
+  local drv=$1 count status
+  for count in 131070 131072; do
+    "$PY" - "$count" "$(native_path "$WORK/far$count.ir")" <<'PY'
+import sys
+n = int(sys.argv[1])
+sig = ", ".join(["i64"] * n)
+args = ", ".join("i64 %d" % k for k in range(n))
+with open(sys.argv[2], "w", encoding="utf-8", newline="\n") as f:
+    f.write('; iyi-ir 1\nmodule "far"\ntarget triple = "x86_64-pc-windows-msvc"\n'
+            'target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"\n'
+            "declare external i64 @many(%s)\ndefine double @far(double %%x) {\nentry:\n  %%y = fmul double %%x, %%x\n"
+            "  %%r = call i64 (%s) @many(%s)\n  %%f = sitofp i64 %%r to double\n  %%s = fadd double %%f, %%y\n"
+            "  ret double %%s\n}\n" % (sig, sig, args))
+PY
+    rm -f "$WORK/far$count.obj"
+    "$drv" obj "$(native_path "$WORK/far$count.ir")" "$(native_path "$WORK/far$count.obj")" >"$WORK/far$count.log" 2>&1
+    status=$?
+    if [ "$count" = 131070 ]; then
+      printf 'a call of %s arguments: exit %s: %s\n' "$count" "$status" "$(inspect_object "$WORK/far$count.obj" "$WORK/far$count.ir" 2>&1 | head -n 1)"
+      [ "$status" -eq 0 ] && inspect_object "$WORK/far$count.obj" "$WORK/far$count.ir" | grep -q ' 1 xmm saves' || return 1
+    else
+      printf 'a call of %s arguments: exit %s: %s\n' "$count" "$status" "$(head -n 1 "$WORK/far$count.log" | tr -d '\r' | sed -e 's/^native_cg: //')"
+      if [ "$status" -ne 1 ] || [ -e "$WORK/far$count.obj" ] || [ "$(wc -l <"$WORK/far$count.log" | tr -d ' ')" != 1 ] \
+          || [ "$(tr -d '\r' <"$WORK/far$count.log")" != "native_cg: far: xmm6 is saved 1048576 bytes above the stack pointer, and an unwind code reaches 1048560: the outgoing arguments of a call in this function are too many" ]; then
+        return 1
+      fi
+    fi
+  done
+  return 0
+}
+echo "== 2c2. an xmm save at the last offset an unwind code reaches is written; one past it is refused by name"
+if check_far_save "$DRV" >"$WORK/far.check.log" 2>&1; then
+  sed -e 's/^/  /' "$WORK/far.check.log"
+else
+  cat "$WORK/far.check.log"
+  fail "an xmm save past what an unwind code reaches was not refused by name, or the last one in reach was not written"
+fi
+
 # The objects the conformance fixtures and the probe compile to, beside the floor's.
-STANDALONE="win64_abi win64_frames win64_naked win64_unwind"
+STANDALONE="win64_abi win64_frames win64_indirect win64_naked win64_unwind"
 echo "== 2d. each object's function table, prologues and unwind data read back as the frame the code generator states"
 shape_total=0
 for base in $objects $STANDALONE; do
@@ -619,6 +662,7 @@ check_twin() {
   same_run "$WORK/t/$tag" "$WORK/t/${name}_twin"
 }
 check_abi() { check_twin "$1" win64_abi; }
+check_indirect() { check_twin "$1" win64_indirect; }
 check_frames() { check_twin "$1" win64_frames; }
 # check_fixture DRV BASE: the fixture, compiled by DRV and linked through the PE executable linker, runs equal to
 # the hosted twin of step 5.
@@ -731,8 +775,8 @@ unwind_runs() {
 }
 
 if [ "$runs" -eq 1 ]; then
-  echo "== 7. Win64 conformance against clang-compiled C, in both directions, and the frame and naked fixtures against their C twins"
-  for name in win64_abi win64_frames win64_naked; do
+  echo "== 7. Win64 conformance and indirect calls against clang-compiled C, in both directions, and the frame and naked fixtures against their C twins"
+  for name in win64_abi win64_indirect win64_frames win64_naked; do
     if ! build_reference "$name"; then
       fail "the C reference of $name does not build and run"
       continue
@@ -956,13 +1000,29 @@ prove_mutation "unwind data: the allocation's code states 16 bytes less than the
   '      groups << alloc_code(at, -inst.imm - 16_i64) # unwind-alloc-code' \
   check_unwind any
 prove_mutation "unwind data: a saved xmm register has no unwind code" "$FRAME" \
-  '        groups << unwind_code(at, uwop_save_xmm128, hw(inst.uses[0].reg), slot, 2) # unwind-xmm-code' \
-  '        probed = 0_i64 # unwind-xmm-code' \
+  '      groups << unwind_code(at, uwop_save_xmm128, hw(inst.uses[0].reg), slot, 2) # unwind-xmm-code' \
+  '      probed = 0_i64 # unwind-xmm-code' \
   check_unwind any
 prove_mutation "function table: a row ends 16 bytes after its function begins" "$DRIVER" \
   '      pdata.reloc(RelocKind::CoffAddr32Nb, row[0], row[1]) # pdata-end-address' \
   '      pdata.reloc(RelocKind::CoffAddr32Nb, row[0], 16_i64) # pdata-end-address' \
   check_unwind any
+prove_mutation "indirect call: the call goes through rcx, which the argument setup has loaded with the first argument" "$ISEL" \
+  '      m.uses << vop(target) # indirect-call-target' \
+  '      m.uses << phys(@desc.integer_args[0]) # indirect-call-target' \
+  check_indirect
+prove_mutation "unwind data: an allocation over 512 KiB is stated in two slots, as its size over 8 in 16 bits" "$FRAME" \
+  '  if size <= 524280_i64' \
+  '  if size <= 99999999_i64' \
+  check_unwind any
+prove_mutation "unwind data: an xmm save past what a code reaches is written, with its offset wrapped" "$FRAME" \
+  '      if slot > 65535_i64 # unwind-xmm-reach' \
+  '      if false # unwind-xmm-reach' \
+  check_far_save any
+prove_mutation "thread-locals: the image's index is scaled by 4, not by the 8 bytes of a block's address" "$ISEL" \
+  'tied_imm(XOp::ShlImm, index, 3_i64)' \
+  'tied_imm(XOp::ShlImm, index, 2_i64)' \
+  check_tls_shape any
 prove_mutation "thread-locals: the image's index is not read, and the variable's own address stands in for it" "$ISEL" \
   '    m.uses << vop(symbol_address("_tls_index", false)) # tls-index-read' \
   '    m.uses << vop(symbol_address(g.name, false)) # tls-index-read' \
@@ -972,12 +1032,12 @@ prove_mutation "targets: an x86_64 Windows module has no native target" src/comp
   '  if false && mod.target.msvc? # x86_64-windows-msvc-only' \
   check_target any
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 19 ] || fail "the mutation inventory is not 19"
+[ "$mutation_total" -eq 23 ] || fail "the mutation inventory is not 23"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 19 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 23 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 12 ] || fail "the host-limited mutation inventory is incomplete"
-  [ "$mutation_caught" -eq 7 ] || fail "not every mutation whose detector reads the object was caught"
+  [ "$mutation_limited" -eq 13 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_caught" -eq 10 ] || fail "not every mutation whose detector reads the object was caught"
 fi
 
 echo

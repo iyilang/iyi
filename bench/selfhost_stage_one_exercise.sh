@@ -542,25 +542,26 @@ end
 IYI
   cat "$WORK/src/safe/main.iyi" >"$WORK/main.original"
   cat "$WORK/src/safe/helper.iyi" >"$WORK/helper.original"
-  # The aliases carry an extension: an `-o` name without one gets the host's executable extension (`.exe` on Windows,
-  # as the hosted compiler does), so there an extensionless alias was never the output and the case proved nothing.
+  # The aliases are named with the host's executable extension: an `-o` name without an extension gets it (`.exe` on
+  # Windows, as the hosted compiler does), so there an extensionless alias was never the output and the case proved
+  # nothing; `-o root-hardlink.exe` names the hard link itself.
   # Git Bash answers a plain `ln -s` with a copy, so on Windows the symlink is asked for as a native one
   # (MSYS=winsymlinks:nativestrict fails rather than copies) and checked to be a link; where the account lacks the
   # symlink privilege, that one alias is not tried and says so.
-  ln "$WORK/src/safe/main.iyi" "$WORK/root-hardlink.iyi"
-  ln "$WORK/src/safe/helper.iyi" "$WORK/import-hardlink.iyi"
-  local aliases=("$WORK/src/safe/main.iyi" "$WORK/root-hardlink.iyi" "$WORK/src/safe/helper.iyi" "$WORK/import-hardlink.iyi")
+  ln "$WORK/src/safe/main.iyi" "$WORK/root-hardlink$EXE"
+  ln "$WORK/src/safe/helper.iyi" "$WORK/import-hardlink$EXE"
+  local aliases=("$WORK/src/safe/main.iyi" "$WORK/root-hardlink$EXE" "$WORK/src/safe/helper.iyi" "$WORK/import-hardlink$EXE")
   if [ "$HOST_OS" = windows ]; then
-    if MSYS=winsymlinks:nativestrict ln -s "$WORK/src/safe/helper.iyi" "$WORK/import-symlink.iyi" 2>/dev/null &&
-       [ -L "$WORK/import-symlink.iyi" ]; then
-      aliases+=("$WORK/import-symlink.iyi")
+    if MSYS=winsymlinks:nativestrict ln -s "$WORK/src/safe/helper.iyi" "$WORK/import-symlink$EXE" 2>/dev/null &&
+       [ -L "$WORK/import-symlink$EXE" ]; then
+      aliases+=("$WORK/import-symlink$EXE")
     else
-      rm -f "$WORK/import-symlink.iyi"
+      rm -f "$WORK/import-symlink$EXE"
       echo "host-limited: stage-one source protection through a symlink needs the symlink privilege to make a native link"
     fi
   else
-    ln -s "$WORK/src/safe/helper.iyi" "$WORK/import-symlink.iyi"
-    aliases+=("$WORK/import-symlink.iyi")
+    ln -s "$WORK/src/safe/helper.iyi" "$WORK/import-symlink$EXE"
+    aliases+=("$WORK/import-symlink$EXE")
   fi
   local verb output
   for verb in build run; do

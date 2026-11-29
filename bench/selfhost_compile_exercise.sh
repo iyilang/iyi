@@ -690,8 +690,8 @@ if [ "$HOST_OS" = windows ]; then
   # Windows embeds the object directly instead of using a shell placeholder.
   mutate_compiler_source "linker is given the wrong object" \
     "$LLVM_BACKEND_SRC" \
-    'link_result = Linker.linker_command(plat_target, [obj_path], request.output_filename)' \
-    'link_result = Linker.linker_command(plat_target, ["'"$WORK_NATIVE"'/mut_other.o"], request.output_filename)' \
+    'link_result = Linker.linker_command(plat_target, [obj_path], request.output_filename, lib_flags: runtime_libs)' \
+    'link_result = Linker.linker_command(plat_target, ["'"$WORK_NATIVE"'/mut_other.o"], request.output_filename, lib_flags: runtime_libs)' \
     -- check_compile_rc "$REPO/bench/fixtures/compile_arith.iyi" 26
 else
   mutate_compiler_source "corrupt linker placeholder substitution" \

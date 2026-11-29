@@ -70,6 +70,31 @@ entry:
   %v = fptosi double %r to i64
   ret i64 %v
 }
+define internal i64 @volatile_pair(ptr %base) {
+entry:
+  %p = getelementptr i64, ptr %base, i64 1
+  %a = volatile load i64, ptr %base, align 8
+  %b = volatile load i64, ptr %p, align 8
+  %r = add i64 %a, %b
+  ret i64 %r
+}
+define internal i64 @atomic_pair(ptr %base) {
+entry:
+  %p = getelementptr i64, ptr %base, i64 1
+  %a = load i64, ptr %base, align 8 atomic acquire
+  %b = load i64, ptr %p, align 8 atomic acquire
+  %r = add i64 %a, %b
+  ret i64 %r
+}
+define internal i64 @mixed_pair(ptr %base) {
+entry:
+  %p = getelementptr i64, ptr %base, i64 1
+  %a = load i64, ptr %base, align 8
+  %b = load double, ptr %p, align 8
+  %c = fptosi double %b to i64
+  %r = add i64 %a, %c
+  ret i64 %r
+}
 define i32 @main() {
 entry:
   %values = alloca [4 x i64], align 8
@@ -78,12 +103,16 @@ entry:
   %p2 = getelementptr i64, ptr %values, i64 2
   %n1 = getelementptr i32, ptr %narrow, i64 1
   %f1 = getelementptr double, ptr %floats, i64 1
+  %mixed = alloca [2 x i64], align 8
+  %m1 = getelementptr i64, ptr %mixed, i64 1
   call void (ptr, i64, i64) @store_pair(ptr %values, i64 5, i64 7)
   store i64 19, ptr %p2, align 8
   store i32 -2147483648, ptr %narrow, align 4
   store i32 -1, ptr %n1, align 4
   store double 2.000000e+00, ptr %floats, align 8
   store double 3.000000e+00, ptr %f1, align 8
+  store i64 40, ptr %mixed, align 8
+  store double 2.500000e+00, ptr %m1, align 8
   %a = call i64 (ptr) @load_pair(ptr %values)
   %b = call i64 (ptr) @interleaved(ptr %values)
   %c = call i64 (ptr) @reverse_pair(ptr %values)
@@ -91,6 +120,9 @@ entry:
   %e = call i64 (ptr, ptr) @different_bases(ptr %values, ptr %p2)
   %f = call i64 (ptr) @narrow_pair(ptr %narrow)
   %g = call i64 (ptr) @float_pair(ptr %floats)
+  %h = call i64 (ptr) @volatile_pair(ptr %values)
+  %i = call i64 (ptr) @atomic_pair(ptr %values)
+  %j = call i64 (ptr) @mixed_pair(ptr %mixed)
   %p0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a)
   %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %b)
   %p3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %c)
@@ -98,5 +130,8 @@ entry:
   %p5 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %e)
   %p6 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %f)
   %p7 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %g)
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %h)
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %i)
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %j)
   ret i32 0
 }

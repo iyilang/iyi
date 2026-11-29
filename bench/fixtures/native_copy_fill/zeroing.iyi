@@ -4,3 +4,12 @@ module zeroing
 # two-field object, clears it with a memset of its size, and prints both fields.
 puts "#{0_i64}"
 puts "#{0_i64}"
+
+# A 3-byte fill of 0x5a into sentinel words 0x1111111111111111 writes bytes 0 to 2 only, and a 13-byte copy of the
+# bytes 1 to 16 over sentinel words 0x2222222222222222 writes bytes 0 to 12 only: the tails take 2- and 1-byte, and
+# 4- and 1-byte chunks.
+puts "#{0x1111111111111111_i64 & ~0xFFFFFF_i64 | 0x5A5A5A_i64}"
+puts "#{0x1111111111111111_i64}"
+puts "#{0x0807060504030201_i64}"
+puts "#{0x2222222222222222_i64 & ~0xFFFFFFFFFF_i64 | 0x0D0C0B0A09_i64}"
+puts "#{0x2222222222222222_i64}"

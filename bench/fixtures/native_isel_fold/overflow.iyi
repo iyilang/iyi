@@ -41,6 +41,15 @@ def uadd8(a : UInt8, b : UInt8) : Int64
   value > 255_i64 ? -118_i64 : value
 end
 
+def uadd32(a : UInt32, b : UInt32) : Int64
+  value = a.to_i64 + b.to_i64
+  value > 4294967295_i64 ? -120_i64 : value
+end
+
+def usub32(a : UInt32, b : UInt32) : Int64
+  a < b ? -121_i64 : (a - b).to_i64
+end
+
 puts "#{sadd64(2_i64, 3_i64)}"
 puts "#{sadd64(9223372036854775807_i64, 1_i64)}"
 puts "#{ssub64(-9223372036854775808_i64, 1_i64)}"
@@ -58,3 +67,10 @@ puts "#{sadd8(100_i8, 20_i8)}"
 puts "#{uadd8(200_u8, 100_u8)}"
 puts "#{uadd8(100_u8, 20_u8)}"
 puts "#{2_i64 + 3_i64 + 1_i64}"
+# Unsigned i32 add and subtract: the unsigned carry decides, not the signed overflow flag.
+puts "#{uadd32(4294967295_u32, 1_u32)}"
+puts "#{uadd32(4294967295_u32, 0_u32)}"
+puts "#{uadd32(2147483647_u32, 1_u32)}"
+puts "#{usub32(0_u32, 1_u32)}"
+puts "#{usub32(5_u32, 3_u32)}"
+puts "#{usub32(2147483648_u32, 1_u32)}"

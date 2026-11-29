@@ -12,6 +12,18 @@ entry:
   ret void
 }
 
+define internal void @set_three(ptr %d) {
+entry:
+  intrinsic llvm.memset.p0.i64(ptr %d, i8 90, i64 3, i1 false)
+  ret void
+}
+
+define internal void @copy_thirteen(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 13, i1 false)
+  ret void
+}
+
 define i32 @main() {
 entry:
   %cell = alloca %Point, align 8
@@ -23,5 +35,31 @@ entry:
   %b = load i64, ptr %second, align 8
   %pa = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a)
   %pb = call i32 (ptr, ...) @printf(ptr @fmt, i64 %b)
+  %fill = alloca [4 x i64], align 8
+  %fill1 = getelementptr i64, ptr %fill, i64 1
+  store i64 1229782938247303441, ptr %fill, align 8
+  store i64 1229782938247303441, ptr %fill1, align 8
+  call void (ptr) @set_three(ptr %fill)
+  %f0 = load i64, ptr %fill, align 8
+  %f1 = load i64, ptr %fill1, align 8
+  %dst = alloca [4 x i64], align 8
+  %dst1 = getelementptr i64, ptr %dst, i64 1
+  %dst2 = getelementptr i64, ptr %dst, i64 2
+  store i64 2459565876494606882, ptr %dst, align 8
+  store i64 2459565876494606882, ptr %dst1, align 8
+  store i64 2459565876494606882, ptr %dst2, align 8
+  %src = alloca [4 x i64], align 8
+  %src1 = getelementptr i64, ptr %src, i64 1
+  store i64 578437695752307201, ptr %src, align 8
+  store i64 1157159078456920585, ptr %src1, align 8
+  call void (ptr, ptr) @copy_thirteen(ptr %dst, ptr %src)
+  %d0 = load i64, ptr %dst, align 8
+  %d1 = load i64, ptr %dst1, align 8
+  %d2 = load i64, ptr %dst2, align 8
+  %pf0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %f0)
+  %pf1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %f1)
+  %pd0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %d0)
+  %pd1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %d1)
+  %pd2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %d2)
   ret i32 0
 }

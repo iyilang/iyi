@@ -20,3 +20,7 @@ puts "#{values[0] + values[2]}"
 puts "#{values[0] + values[2]}"
 puts "#{narrow[0].to_i64 + narrow[1].to_i64}"
 puts "#{(floats[0] + floats[1]).to_i64}"
+# Two volatile loads, two acquire loads, and an integer load beside a floating one stay single loads.
+puts "#{values[0] + values[1]}"
+puts "#{values[0] + values[1]}"
+puts "#{40_i64 + 2.5_f64.to_i64}"

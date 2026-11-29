@@ -231,6 +231,9 @@ for fn, arithmetic in [("sadd64", "Adds"), ("ssub64", "Subs"), ("uadd64", "Adds"
                        ("sadd8", "Add"), ("uadd8", "Add")]:
     expect("overflow", fn, [op(arithmetic), op("Bcond")], [op("Cset")])
 expect("overflow", "early_value", [op("Cset"), op("Cbz")])
+# An unsigned i32 add or subtract reads the carry of the 64-bit result, never the signed 32-bit V flag.
+expect("overflow", "uadd32", [op("Add"), op("Cmp")], [op("Adds")])
+expect("overflow", "usub32", [op("Sub"), op("Cmp")], [op("Subs")])
 for fn in ("overflow_zero", "overflow_narrow_zero"):
     expect("deferred", fn, [op("Bcond"), r"^  Cb(n)?z/"], [op("Tbz"), op("Tbnz"), op("Cset")])
 expect("deferred", "overflow_compare", [op("Adds"), op("CmnImm"), op("Bcond")], [op("Cset")])
@@ -248,6 +251,11 @@ for fn in ("s8_p3", "s16_m7", "s32_p10", "s64_p7", "u8_p3", "u16_p7", "u32_p10",
     expect("division", fn, [op("Umulh"), op("Msub")], [op("Sdiv"), op("Udiv")])
 for fn in ("u8_p2", "u16_p64", "u32_p2", "u64_p64"):
     expect("division", fn, [op("LsrImm"), op("Msub")], [op("Sdiv"), op("Udiv"), op("Umulh")])
+# A negative signed divisor flips the quotient's sign mask: the magnitude quotient of |d| is negated once more.
+for bits in (8, 16, 32, 64):
+    for d in (3, 7, 10):
+        expect("division", f"s{bits}_m{d}", [r"^  MovImm/64 x\d+ #imm=-1$"])
+        expect("division", f"s{bits}_p{d}", [], [r"^  MovImm/64 x\d+ #imm=-1$"])
 for fn in ("add_left", "add_right", "narrow"):
     expect("mulacc", fn, [op("Madd")], [op("Mul")])
 expect("mulacc", "sub_left", [op("Neg"), op("Madd")], [op("Mul")])
@@ -266,6 +274,10 @@ for fn in ("load_pair", "interleaved", "reverse_pair", "narrow_pair", "float_pai
 expect("pairs", "store_pair", [op("Stp")], [op("Str")])
 for fn in ("load_gap", "different_bases"):
     expect("pairs", fn, [op("Ldr")], [op("Ldp")])
+# Volatile and atomic loads, and an integer load beside a floating one, are never combined.
+for fn in ("volatile_pair", "mixed_pair"):
+    expect("pairs", fn, [op("Ldr")], [op("Ldp")])
+expect("pairs", "atomic_pair", [op("Ldar")], [op("Ldp")])
 expect("leaf", "plain_leaf", [op("Ret")], [op("StpFpLr"), op("MovFp"), op("LdpFpLr"), op("SpAdjust")])
 expect("leaf", "slot_leaf", [op("StpFpLr"), op("LdrFrame"), op("StrFrame"), op("LdpFpLr")])
 expect("leaf", "stack_arg", [op("StpFpLr"), r"Ldr/64 .*x29", op("LdpFpLr")])
@@ -487,6 +499,36 @@ if ! prove_mutation "unsigned immediate shift: omit zero-extension" \
   fail "unsigned immediate shift mutation was not caught"
 fi
 [ ! -e "$MUTATION_INVALID" ] || fail "unsigned immediate shift mutation had invalid setup"
+
+# Broken copies that hosted parity cannot see (paired volatile, acquire or mixed-class loads) or that only macOS runs
+# (the unsigned i32 overflow form, a negative divisor's sign): each changes a MIR shape the checks hold on every host.
+check_shape_mutant() {
+  local mutant="$WORK/mutant.shape$EXE" rc=0
+  if ! build_driver "$mutant"; then
+    cat "$WORK/build.$(basename "$mutant").log"
+    touch "$MUTATION_INVALID"
+    return 2
+  fi
+  "$PY" "$(native_path "$WORK/check_mir.py")" "$(native_path "$mutant")" "$(native_path "$FIX")" || rc=$?
+  [ "$rc" -le 1 ] || touch "$MUTATION_INVALID"
+  return "$rc"
+}
+prove_shape_mutation() {
+  local label=$1 old=$2 new=$3
+  rm -f "$MUTATION_INVALID"
+  if ! prove_mutation "$label" src/compiler/native/aarch64/isel.iyi "$old" "$new" -- check_shape_mutant; then
+    fail "mutation was not caught: $label"
+  fi
+  [ ! -e "$MUTATION_INVALID" ] || fail "mutation check had invalid setup: $label"
+}
+prove_shape_mutation "pair: two volatile loads become one Ldp" 'a.volatile || b.volatile || ' ''
+prove_shape_mutation "pair: two acquire loads become one Ldp" \
+  ' || a.ordering != Ordering::NotAtomic || b.ordering != Ordering::NotAtomic' ''
+prove_shape_mutation "pair: an integer load and a floating load share one Ldp" ' && ta.float? == tb.float?' ''
+prove_shape_mutation "narrow overflow: an unsigned i32 add tests the signed V flag" \
+  'elsif t.bits == 32 && form.signed && !form.mul' 'elsif t.bits == 32 && !form.mul'
+prove_shape_mutation "division: a negative divisor leaves the quotient's sign unflipped" \
+  'sign = binop(MOp::Eor, sign, const_gpr(-1_i64)) if raw < 0_i64' 'sign = binop(MOp::Eor, sign, const_gpr(0_i64)) if raw < 0_i64'
 
 echo "== 4. mutation proofs"
 if [ "$HOST_ID" = darwin-arm64 ]; then

@@ -36,14 +36,18 @@ fi
 "$WORK/hosted$EXE" > "$WORK/hosted.out" || exit 1
 grep -qx 'OK' "$WORK/hosted.out" || exit 1
 
-LLC="${LLC:-$(command -v llc || true)}"
-if [ "$HOST_OS" = windows ]; then
-  case "$LLC" in [A-Za-z]:[\\/]*) LLC="$(cygpath -u "$LLC")" || exit 1 ;; esac
-fi
+# The llc beside LLVM_CONFIG, the LLVM this compiler was built against, before one on the PATH.
+# Built against LLVM 20, the port prints a size as a `mul` constant expression, and a newer llc
+# refuses it: 22.1.8 says "mul constexprs are no longer supported".
+LLC="${LLC:-}"
 if [ -z "$LLC" ] && [ -n "${LLVM_CONFIG:-}" ]; then
   llvm_bin="$("$LLVM_CONFIG" --bindir)" || exit 1
   if [ "$HOST_OS" = windows ]; then llvm_bin="$(cygpath -u "$llvm_bin")" || exit 1; fi
-  LLC="$llvm_bin/llc$EXE"
+  if [ -x "$llvm_bin/llc$EXE" ]; then LLC="$llvm_bin/llc$EXE"; fi
+fi
+if [ -z "$LLC" ]; then LLC="$(command -v llc || true)"; fi
+if [ "$HOST_OS" = windows ]; then
+  case "$LLC" in [A-Za-z]:[\\/]*) LLC="$(cygpath -u "$LLC")" || exit 1 ;; esac
 fi
 if [ -z "$LLC" ] && [ "$HOST_OS" = windows ]; then
   for llvm_bin in "${LLVM_PATH:-}" "${ProgramFiles:+$ProgramFiles/LLVM}" "/c/Program Files/LLVM"; do

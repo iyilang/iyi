@@ -101,7 +101,7 @@
   fixtures against their hosted twins through the PE executable linker and
   through a link with the C runtime, a conformance fixture against
   clang-compiled C in both directions, an unwind probe that the system's
-  unwinder walks, a differential run, and 19 mutation proofs. aarch64 and
+  unwinder walks, a differential run, and 23 mutation proofs. aarch64 and
   x86_64 Linux objects are byte-identical to before. Stage one and
   `iyi-compile-native` do not build a Windows program yet.
   `src/compiler/native/AMD64.md` ("Win64") has the design.

@@ -478,12 +478,31 @@ helper included.
 | a result | rax, or xmm0 for a float or a double; an aggregate of 1, 2, 4 or 8 bytes in rax; an i128 in xmm0 whole, as clang returns an `__int128` |
 
 A C result of any other size is written with `sret` in the IR, as the hosted
-front end writes it; one written as a value is refused. An i128 follows
-clang's C convention for the target and not what LLVM does with an `i128`
-it is handed as a value, which is two integer slots and rax:rdx: the runtime
-helpers (`__iyi_native_divti3` and the others) are called by the same rule
-from both sides, and a C function that takes an `__int128` is called as C
-calls it.
+front end writes it (`src/compiler/iyi/codegen/fun.cr:837` adds `StructRet`
+when the ABI says so, and for Windows `abi/x86.cr` says so for every size but
+1, 2, 4 and 8); one written as a value is refused. The selector adds no
+hidden pointer of its own: it lowers the convention the IR states.
+
+An i128 follows clang's C convention for the target, and not what LLVM does
+with an `i128` it is handed as a value. The four producers, as the review of
+this target measured them on Windows 10.0.26200 with clang 23.1.1 and `llc`:
+
+| Producer | An i128 argument | An i128 result |
+|---|---|---|
+| this backend | the address of a 16-byte copy, in the slot | xmm0, all 16 bytes |
+| clang, a C `__int128` | a pointer in the slot (`movq (%rcx), %rax`) | `<2 x i64>` in xmm0 |
+| LLVM, an IR `i128` | two integer slots (rcx:rdx, r8:r9) | rax:rdx |
+| the hosted front end, a C `fun` | IR `i128`, so LLVM's form | IR `i128`, so LLVM's form |
+
+In one image, a native caller got 6 where 6 was expected from a clang C
+callee and 5 where 5 was expected from a clang C result, and 2241428553812
+and 0 from callees LLVM lowered from IR `i128`. So native code and C agree,
+native code agrees with itself (the runtime helpers, `__iyi_native_divti3`
+and the others, are called by the same rule from both sides), and the one
+mismatch is the hosted compiler's: its Windows code calls a C function that
+takes or returns an `__int128` by a convention no C compiler uses, whatever
+this backend does. `src/compiler/lower/NEEDS.md` ("Notes for the owners")
+records that for the hosted compiler.
 
 The internal convention is `lower.iyi`'s walk with these registers: four
 integer and four floating-point leaves in registers, each class counted on
@@ -534,13 +553,33 @@ with an `IMAGE_REL_AMD64_ADDR32NB` relocation) and its UNWIND_INFO in
 `.xdata`: version 1, no handler, and one code per prologue instruction that
 moves rsp or saves a register, at the offset the instruction ends:
 `UWOP_PUSH_NONVOL` for each push, `UWOP_ALLOC_SMALL` or `UWOP_ALLOC_LARGE`
-for the allocation (the `sub` after `__chkstk` for a probed frame), and
-`UWOP_SAVE_XMM128` for each `movaps`. The description names no frame
-register: rbp is the base the selector reads incoming arguments from, and
-the unwinder finds every frame from rsp. `win64_unwind_info` reads the codes
-back from the prologue's own instructions, each encoded by the function
-encoder, so a code's offset is the object's. A naked function has no
-prologue and no row.
+for the allocation (the `sub` after `__chkstk` for a probed frame; two
+slots up to 524,280 bytes and three past that), and `UWOP_SAVE_XMM128` for
+each `movaps`. The description names no frame register: rbp is the base the
+selector reads incoming arguments from, and the unwinder finds every frame
+from rsp. `win64_unwind_info` reads the codes back from the prologue's own
+instructions, each encoded by the function encoder, so a code's offset is
+the object's. A naked function has no prologue and no row.
+
+`SizeOfProlog` is the offset at which the last instruction with an unwind
+code ends. Microsoft's text calls the field the "length of the function
+prolog in bytes"; what a prologue's instructions without a code count for is
+settled by what clang writes, and clang counts to the last coded one too.
+For `long long realign(long long x) { _Alignas(64) volatile char buf[64];
+... }` clang 21.1.8 emits `push rbp` (ends at 1), `sub rsp,
+0xb0` (8), `lea rbp, [rsp + 0x80]` (0x10, `SET_FPREG`) and then `and rsp,
+-0x40` (0x14), which sets the frame up and has no code, and state
+`PrologSize: 16`. So `lea rbp` here, and `mov rax, r11` after a probe, lie
+past the stated size, as clang's `and` does: a function of `push rbp; lea
+rbp, [rsp]` states 1. The unwinder reads the field only to tell which codes
+have run, and every code is at or before it; single-stepping 229
+instruction boundaries of five frame shapes through `RtlVirtualUnwind` gave
+the caller's rip, rsp and callee-saved registers at each.
+
+`UWOP_SAVE_XMM128_FAR` is never written. A save lies just above the
+outgoing arguments, and `UWOP_SAVE_XMM128` reaches 1,048,560 bytes above
+rsp, so only a function that calls with more than 131,070 arguments would
+need the far form; it is refused by name.
 
 ### Symbols, data and thread-locals
 
@@ -569,7 +608,8 @@ directory; in a link by another linker the C runtime does.
 
 | Construct | Refusal |
 |---|---|
-| a C result that is not 1, 2, 4 or 8 bytes, written as a value | `a result of 16 bytes is returned through sret: Win64 returns 1, 2, 4 or 8 bytes in rax` |
+| a C result that is not 1, 2, 4 or 8 bytes, written as a value: the IR states no `sret`, which the hosted front end adds for a C `fun` on Windows, so IR compiled for Windows carries it and IR retargeted from another convention (`calls.ir`, `structs.ir`) does not | `a result of 16 bytes is returned through sret: Win64 returns 1, 2, 4 or 8 bytes in rax` |
+| a function that saves an xmm register and calls with more than 131,070 arguments | `xmm6 is saved 1048576 bytes above the stack pointer, and an unwind code reaches 1048560: the outgoing arguments of a call in this function are too many` |
 | `threadpointer`, of any kind | `threadpointer 1 is not read on x86_64 Windows yet: a thread-local is reached through _tls_index` |
 | a load through `%fs` (address space 257) | `a load through a pointer in address space 257 is not lowered for x86_64 Windows: %fs is no thread pointer there` |
 | any access through `%gs` (address space 256) | `a load through a pointer in address space 256 is not lowered for x86_64` |
@@ -604,7 +644,10 @@ Windows x86_64:
   decodes each prologue from the bytes of `.text` and requires the function
   table, the UNWIND_INFO codes, the `__chkstk` form of a frame of a page or
   more, rsp on a 16-byte boundary, and a read of `_tls_index` beside every
-  thread-local offset. `llvm-readobj --unwind` must list the same rows.
+  thread-local offset. It decodes each thread-local address too, and
+  requires one read of `gs:[0x58]` and one shift, left by 3: an
+  executable's index is 0, so no run shows the scale. `llvm-readobj
+  --unwind` must list the same rows.
 - every object links through the PE executable linker behind the natively
   compiled start code, and `fixtures/native_pe/check_pe.py` inspects the
   image, on every host. Where no clang writes a COFF object, the fixtures'
@@ -623,30 +666,38 @@ Windows x86_64:
   internal convention, and values held in callee-saved registers across
   internal calls. `win64_naked.ir` against its C twin: two naked functions
   that read their arguments from rcx and rdx.
-- `win64_unwind.ir`: three native frames (every callee-saved register
-  saved; two pages of locals; the smallest) between C and C. In the image
+- `win64_indirect.ir` against clang-compiled C in both directions: six
+  integers and mixed floating-point positions through function pointers,
+  a pointer loaded from data initialised with an import, and C calling
+  native functions through pointers.
+- `win64_unwind.ir`: four native frames (every callee-saved register
+  saved; more than 512 KiB of locals, whose allocation takes the three-slot
+  code; two pages of locals; the smallest) between C and C. In the image
   the PE executable linker writes, `RtlCaptureStackBackTrace` returns the
   return addresses the frame-pointer chain holds. Linked with the C
   runtime, `RtlLookupFunctionEntry` and `RtlVirtualUnwind` walk out to a
   caller that filled every callee-saved register with a sentinel, and the
   context they restore holds every sentinel; and an exception raised in the
   innermost frame is caught in `main`.
+- a call of 131,070 arguments, which puts an xmm save at the last offset an
+  unwind code reaches, compiles and reads back; one of 131,072 is refused.
 - 24 seeds of `bench/native_amd64_gen.py`, retargeted, against its Python
   reference, under both allocators.
 - five named refusals, and the target choice: both spellings of the triple
   give a COFF object, and `wasm32-wasi` and `x86_64-pc-windows-gnu` are
   refused by name.
-- 19 mutations, each caught: the shadow space dropped; the fifth argument
+- 23 mutations, each caught: the shadow space dropped; the fifth argument
   read as if no shadow space lay under it; a floating-point argument in the
   next slot's register; a 16-byte struct by value; the hidden pointer not
   returned in rax; an xmm register not saved, saved as 8 bytes, and saved
   in slots 8 bytes apart; rdi and rsi volatile; a variadic double not
   copied to its integer register; a `byval` object not copied; the frame's
-  parity; `__chkstk` skipped; an unwind code missing for a push, for an
-  xmm save, and wrong for the allocation; a function table row that ends
-  early; `_tls_index` not read; and the target not chosen. Seven of them
-  are caught by reading the object, on every host; the rest need the
-  program to run.
+  parity; an indirect call through rcx; `__chkstk` skipped; an unwind code
+  missing for a push, for an xmm save, wrong for the allocation, and in two
+  slots for an allocation over 512 KiB; an xmm save past a code's reach
+  written; a function table row that ends early; `_tls_index` not read, and
+  scaled by 4; and the target not chosen. Ten of them are caught by reading
+  the object, on every host; the rest need the program to run.
 
 ### Left for the next milestone
 

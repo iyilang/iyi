@@ -166,6 +166,10 @@ pub abstract class GenericInstanceType < Type
     @generic_type
   end
 
+  def type_var?(name : String) : Type?
+    @type_vars[name]?
+  end
+
   def full_name : String
     base = @generic_type.base_full_name
     if cached_base = @cached_name_base

@@ -1,0 +1,25 @@
+trait Container
+  type Elem
+
+  abstract def first : Elem
+end
+
+struct Ints
+  def initialize(@value : Int32)
+  end
+end
+
+impl Container for Ints
+  type Elem = Int32
+
+  def first : Elem
+    @value
+  end
+
+  def copy(other : Elem) : Elem
+    other
+  end
+end
+
+a = Ints.new(1).first
+b = Ints.new(1).copy(2)

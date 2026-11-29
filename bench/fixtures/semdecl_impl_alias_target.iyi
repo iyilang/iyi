@@ -1,0 +1,21 @@
+# An impl's generic target written through an alias: the alias stands for the type.
+trait Show
+  abstract def show : String
+end
+
+class Box(T)
+  def initialize(@value : T)
+  end
+end
+
+alias B = Box
+
+impl Show for B(X) forall X
+  def show : String
+    "box"
+  end
+
+  def held : X
+    @value
+  end
+end

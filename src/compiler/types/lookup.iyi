@@ -153,6 +153,11 @@ pub class TypeLookup
       return scope
     end
     scope.parents.each do |parent|
+      # A generic instance among the parents answers its type variables (hosted
+      # GenericInstanceType in Type#lookup_path_item): `Elem` inside an impl's methods.
+      if answer = parent.type_var?(name)
+        return answer
+      end
       if parent.is_a?(ModuleType)
         if match = find_item(parent.as(ModuleType), name, false, false)
           return match

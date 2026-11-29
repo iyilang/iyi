@@ -44,6 +44,7 @@ sem_bodies_generic_alias_restriction.iyi	bare	19	19	1	1
 sem_bodies_generic_ivar.iyi	bare	26	26	26	8
 sem_bodies_generic_pointer_restriction.iyi	bare	9	9	12	12
 sem_bodies_global_fun.iyi	bare	4	4	1	0
+sem_bodies_impl_associated_name.iyi	bare	24	24	12	5
 sem_bodies_impl_forall_rename.iyi	bare	43	43	53	31
 sem_bodies_import_later.iyi	bare	10	10	0	0
 sem_bodies_import_scope.iyi	bare	14	14	4	4
@@ -71,6 +72,7 @@ sem_bodies_narrowed_block_capture.iyi	bare	15	15	80	78
 sem_bodies_nil_return.iyi	bare	14	14	3	3
 sem_bodies_noreturn_declared.iyi	bare	13	12	6	6
 sem_bodies_numeric_autocast.iyi	bare	9	8	1	1
+sem_bodies_overload_equivalent.iyi	bare	70	70	6	6
 sem_bodies_owner_typeof.iyi	prelude	25	25	11	6
 sem_bodies_pack_splat.iyi	bare	4	4	11	11
 sem_bodies_pointer_set.iyi	bare	26	26	8	6
@@ -100,7 +102,9 @@ sem_bodies_trait_associated_generic.iyi	bare	16	16	15	6
 sem_bodies_trait_associated_union.iyi	prelude	17	17	26	17
 sem_bodies_trait_def.iyi	bare	8	8	0	0
 sem_bodies_trait_dispatch.iyi	bare	22	22	28	10
+sem_bodies_trait_generic_implementer.iyi	prelude	58	58	57	28
 sem_bodies_trait_requirement.iyi	bare	8	8	12	3
+sem_bodies_trait_restriction_unbound.iyi	bare	67	67	33	19
 sem_bodies_trait_supertrait_associated.iyi	prelude	53	53	52	34
 sem_bodies_trait_unit_name.iyi	bare	9	9	0	0
 sem_bodies_tuple_scalar.iyi	prelude	31	31	54	54

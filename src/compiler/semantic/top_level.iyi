@@ -121,6 +121,12 @@ pub abstract class Type
     nil
   end
 
+  # The argument a generic instance holds for the parameter *name* (GenericInstanceType,
+  # types.iyi); nil for every other type.
+  def type_var?(name : String) : Type?
+    nil
+  end
+
   # A concrete generic class instance is not a ModuleType, but its metaclass
   # is still the parent of a subclass's metaclass.
   def superclass_metaclass : ModuleType
@@ -1560,7 +1566,9 @@ pub class AliasType < NamedType
         base
       else
         t = @program.lookup_type_node(@value, scope)
-        @aliased_type_display = t.full_name
+        # An alias of a generic type itself prints with its parameters, `Box(T)`.
+        generic_base = t.is_a?(GenericClassType) || t.is_a?(GenericModuleType)
+        @aliased_type_display = generic_base ? t.to_s : t.full_name
         @aliased_type = t
         t
       end
@@ -2832,6 +2840,12 @@ pub class SemanticProgram < NonGenericModuleType
       p_idx = 0
       while p_idx < current_type.parents.size
         p = current_type.parents[p_idx]
+        # Hosted Type#lookup_path walks the parents, and a generic instance answers its
+        # type variables: inside `impl Container for Ints`, `Elem` is the impl's answer.
+        if answer = p.type_var?(first_name)
+          t = answer
+          break
+        end
         if p.is_a?(NamedType)
           match = p.as(NamedType).lookup_type(first_name)
           if match
@@ -4826,6 +4840,14 @@ pub class TopLevelVisitor < Visitor
 
     base = @program.lookup_type_node(generic.name, @current_type)
     return "undefined constant #{generic.name.to_s}" if base.is_a?(UnresolvedType)
+    # Hosted lookup_type: a constant is not a type, and an alias stands for what it names
+    # (`alias B = Box; impl Show for B(T) forall T`).
+    return "#{generic.name.to_s} is not a type, it's a constant" if base.is_a?(Const)
+    if base.is_a?(AliasType)
+      if aliased = @program.remove_alias?(base)
+        base = aliased
+      end
+    end
     declared_vars = impl_generic_vars(base)
     if declared_vars.nil?
       return "#{base.full_name} is not a generic type"

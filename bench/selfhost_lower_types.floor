@@ -139,6 +139,7 @@ src/compiler/native/regalloc_linear.iyi 2
 src/compiler/native/rt/builtins_text.iyi 4
 src/compiler/native/rt/start_linux_amd64_text.iyi 4
 src/compiler/native/rt/start_wasm32_text.iyi 4
+src/compiler/native/rt/start_windows_amd64_text.iyi 4
 src/compiler/native/target.iyi 3
 src/compiler/native/targets.iyi 1
 src/compiler/native/thread_locals.iyi 1

@@ -552,6 +552,7 @@ bench/fixtures/native_process_run.iyi
 bench/fixtures/native_regalloc/active_order.iyi
 bench/fixtures/native_regalloc/arg_pins.iyi
 bench/fixtures/native_regalloc/asm_collector_boundary.iyi
+bench/fixtures/native_regalloc/asm_named.iyi
 bench/fixtures/native_regalloc/call_header.iyi
 bench/fixtures/native_regalloc/calls_both.iyi
 bench/fixtures/native_regalloc/const_pressure.iyi
@@ -570,14 +571,17 @@ bench/fixtures/native_regalloc/fp_result_call.iyi
 bench/fixtures/native_regalloc/fpr_frame_probe.iyi
 bench/fixtures/native_regalloc/fpr_odd_frame.iyi
 bench/fixtures/native_regalloc/fpr_typed_provenance.iyi
+bench/fixtures/native_regalloc/live_out_call.iyi
 bench/fixtures/native_regalloc/loop_backedge.iyi
 bench/fixtures/native_regalloc/mir_constants.iyi
+bench/fixtures/native_regalloc/named_regs.iyi
 bench/fixtures/native_regalloc/pointer_fixed_asm.iyi
 bench/fixtures/native_regalloc/pointer_flag_fp.iyi
 bench/fixtures/native_regalloc/pointer_fp_call.iyi
 bench/fixtures/native_regalloc/pressure_fpr.iyi
 bench/fixtures/native_regalloc/pressure_gpr.iyi
 bench/fixtures/native_regalloc/reload_reuse.iyi
+bench/fixtures/native_regalloc/remat_home.iyi
 bench/fixtures/native_regalloc/spill_copies.iyi
 bench/fixtures/native_regalloc/spill_weights.iyi
 bench/fixtures/native_regalloc/staged_scratch.iyi

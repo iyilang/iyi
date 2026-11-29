@@ -932,6 +932,7 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
     else
       rec_type = @scope || @current_type
     end
+    return false unless expand_call_splats(node)
     node.args.each do |arg|
       arg.accept(self)
     end" \
@@ -962,7 +963,8 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
       end
     else
       rec_type = @scope || @current_type
-    end" -- bodies_at_floor || status=1
+    end
+    return false unless expand_call_splats(node)" -- bodies_at_floor || status=1
 body_prove prove_mutation "a proc literal inherits its enclosing scope" "$MAIN_VISITOR" \
   "    inner.scope = @scope" \
   "    inner.scope = @program" -- bodies_at_floor || status=1
@@ -970,8 +972,8 @@ body_prove prove_mutation "unit definitions resolve in their lexical scope" "$MA
   "      if mod.iyi_unit" \
   "      if false" -- bodies_at_floor || status=1
 body_prove prove_mutation "splat arguments bind a tuple" "$REPO/src/compiler/semantic/default_arguments.iyi" \
-  "body << Assign.new(Var.new(splat.name), TupleLiteral.new(elements))" \
-  "body << Assign.new(Var.new(splat.name), TupleLiteral.new([] of ASTNode))" -- bodies_at_floor || status=1
+  "body << Assign.new(Var.new(splat.name).at(splat), TupleLiteral.new(elements).at(splat)).at(splat)" \
+  "body << Assign.new(Var.new(splat.name).at(splat), TupleLiteral.new([] of ASTNode).at(splat)).at(splat)" -- bodies_at_floor || status=1
 body_prove prove_mutation "Assign typed as its target" "$MAIN_VISITOR" \
   "        set_type(node, val_type)
       elsif target_type.is_a?(GenericClassInstanceType)" \

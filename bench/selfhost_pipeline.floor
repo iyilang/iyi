@@ -260,9 +260,10 @@ bench/fixtures/lower_uint64_big.iyi run-equal
 bench/fixtures/lower_underscore.iyi run-equal
 bench/fixtures/lower_uninitialized.iyi run-equal
 bench/fixtures/lower_uninitialized_value.iyi run-equal
+bench/fixtures/lower_union_block_dispatch.iyi declarations
 bench/fixtures/lower_union_block_jumps.iyi run-equal
 bench/fixtures/lower_union_consumers.iyi run-equal
-bench/fixtures/lower_union_dispatch_block.iyi bodies
+bench/fixtures/lower_union_dispatch_block.iyi run-equal
 bench/fixtures/lower_union_read.iyi run-equal
 bench/fixtures/lower_unit_module_order.iyi run-equal
 bench/fixtures/lower_unless.iyi run-equal

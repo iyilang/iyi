@@ -1405,10 +1405,21 @@
   hosted cleanup keeps a receiver that is not a variable ahead of the
   literal the test becomes; lowering now does the same
   (`bench/fixtures/lower_responds_receiver.iyi`). Found while reviewing
-  #281. A `responds_to?` whose receiver is a union or a virtual type is
-  still folded to the static answer where the hosted compiler tests the
-  type id at run time
-  (`src/compiler/lower/NEEDS.md`).
+  #281.
+- **Stage one refuses `responds_to?` of a union or virtual receiver whose
+  types answer differently.** Lowering answered such a test from the
+  static type alone: `false` for every union, and the base class's answer
+  for a virtual receiver whose subclass alone has the method, so the
+  program linked and gave the wrong answer. The hosted compiler folds the
+  test only when every run-time type answers alike and otherwise matches
+  the type id at run time (`codegen.cr`, `codegen_type_filter`). Lowering
+  now folds the alike cases the same way
+  (`bench/fixtures/lower_responds_union.iyi`, the hosted module function
+  for function) and refuses the others by name
+  (`bench/fixtures/responds_union_refuse.iyi`,
+  `responds_virtual_refuse.iyi`); the lowering-core gate holds three
+  broken copies, the old fold among them. The run-time test itself is not
+  ported (`src/compiler/lower/NEEDS.md`).
 
 ## 0.22.0 — 2026-11-22
 

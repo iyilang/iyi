@@ -1,6 +1,7 @@
 # selfhost pipeline floor: <repo file> <phase reached>. A phase may only rise.
 # Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh (keeps the higher phase).
 bench/fixtures/lowcall_bare_splat_new.iyi run-equal
+bench/fixtures/lowcall_block_arg_kept.iyi run-equal
 bench/fixtures/lowcall_block_arg_unused.iyi run-equal
 bench/fixtures/lowcall_block_args.iyi run-equal
 bench/fixtures/lowcall_block_branch_nilable_rw.iyi run-equal

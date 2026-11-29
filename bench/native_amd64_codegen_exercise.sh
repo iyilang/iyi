@@ -336,9 +336,12 @@ else
 fi
 
 # check_segment_refusals DRV: an access through a segment the selector does not lower is refused by name, with one
-# line, no object and exit 1: a load and a store through %gs (address space 256) and a store through %fs (257).
-# Before the hosted thread-local forms were lowered the segment was ignored, and each of these was an access of the
-# pointer's bits as a plain address. Returns 0 when all three are refused so and 1 otherwise.
+# line, no object and exit 1. Address space 256 is %gs and 257 is %fs; a load through %fs is the one access that is
+# lowered (tls_hosted.ir runs it), and every other instruction that reads or writes through a pointer operand is
+# here once at least: a load (plain and atomic), a store (plain and seq_cst, which is an xchg), cmpxchg, atomicrmw
+# (the xadd form and the cmpxchg loop), memset, memcpy by its source, memmove by its destination, and the copy of
+# a byval argument under each convention. Before the selector asked, each was an access of the pointer's bits as a
+# plain address. Returns 0 when every one is refused so and 1 otherwise.
 check_segment_refusals() {
   local drv=$1 name want status bad=0
   while IFS='|' read -r name want; do
@@ -352,12 +355,23 @@ check_segment_refusals() {
     fi
   done <<REFUSALS
 seg_gs_load|through_gs: a load through a pointer in address space 256 is not lowered for x86_64: 257, which is %fs, is the one that is
+seg_gs_load_atomic|through_gs: a load through a pointer in address space 256 is not lowered for x86_64: 257, which is %fs, is the one that is
 seg_gs_store|through_gs: a store through a pointer in address space 256 is not lowered for x86_64
+seg_gs_store_seq_cst|through_gs: a store through a pointer in address space 256 is not lowered for x86_64
 seg_fs_store|through_fs: a store through a pointer in address space 257 is not lowered for x86_64
+seg_gs_cmpxchg|through_gs: cmpxchg through a pointer in address space 256 is not lowered for x86_64
+seg_fs_cmpxchg|through_fs: cmpxchg through a pointer in address space 257 is not lowered for x86_64
+seg_gs_atomicrmw|through_gs: atomicrmw through a pointer in address space 256 is not lowered for x86_64
+seg_fs_atomicrmw|through_fs: atomicrmw through a pointer in address space 257 is not lowered for x86_64
+seg_gs_memset|through_gs: memset through a pointer in address space 256 is not lowered for x86_64
+seg_fs_memcpy|through_fs: memcpy through a pointer in address space 257 is not lowered for x86_64
+seg_gs_memmove|through_gs: memmove through a pointer in address space 256 is not lowered for x86_64
+seg_gs_byval|through_gs: the copy of a byval argument through a pointer in address space 256 is not lowered for x86_64
+seg_fs_byval_internal|through_fs: the copy of a byval argument through a pointer in address space 257 is not lowered for x86_64
 REFUSALS
   return "$bad"
 }
-echo "== 2f. a load or a store through %gs and a store through %fs are refused by name"
+echo "== 2f. every access through %gs, and every one through %fs but a load, is refused by name"
 if check_segment_refusals "$DRV" >"$WORK/segment_refusals.check.log" 2>&1; then
   sed -e 's/^/  /' "$WORK/segment_refusals.check.log"
 else
@@ -1349,19 +1363,39 @@ prove_mutation "objects: an undefined symbol that no relocation names stays in a
   '((every && false) || (runtime_helper?(sym.name)' \
   check_tls_hosted
 prove_mutation "segments: a load through %gs is a load of the plain address" "$ISEL" \
-  '    return memory_base(pointer) if space == 0' \
-  '    return memory_base(pointer) if space == 0 || space == 256' \
+  '      return nil unless plain_access?(pointer, "a load", ": 257, which is %fs, is the one that is") # segment-guard-load' \
+  '      return nil unless true # segment-guard-load' \
   check_segment_refusals
 prove_mutation "segments: a store through any segment is a store to the plain address" "$ISEL" \
-  '    unless i.args[1].type.address_space == 0' \
-  '    unless true' \
+  '    return unless plain_access?(i.args[1], "a store") # segment-guard-store' \
+  '    return unless true # segment-guard-store' \
+  check_segment_refusals
+prove_mutation "segments: a cmpxchg through any segment exchanges at the plain address" "$ISEL" \
+  '    return unless plain_access?(i.args[0], "cmpxchg") # segment-guard-cmpxchg' \
+  '    return unless true # segment-guard-cmpxchg' \
+  check_segment_refusals
+prove_mutation "segments: an atomicrmw through any segment works at the plain address" "$ISEL" \
+  '    return unless plain_access?(i.args[0], "atomicrmw") # segment-guard-atomicrmw' \
+  '    return unless true # segment-guard-atomicrmw' \
+  check_segment_refusals
+prove_mutation "segments: a memset through any segment fills at the plain address" "$ISEL" \
+  '    return unless plain_access?(i.args[0], "memset") # segment-guard-memset' \
+  '    return unless true # segment-guard-memset' \
+  check_segment_refusals
+prove_mutation "segments: a memcpy asks about its destination only, and reads its source at the plain address" "$ISEL" \
+  '    return unless plain_access?(i.args[0], what) && plain_access?(i.args[1], what) # segment-guard-transfer' \
+  '    return unless plain_access?(i.args[0], what) # segment-guard-transfer' \
+  check_segment_refusals
+prove_mutation "segments: a byval argument is copied from the plain address" "$ISEL" \
+  '      return if byval[0][k] > 0_i64 && !plain_access?(actual[k], "the copy of a byval argument") # segment-guard-byval' \
+  '      return if false # segment-guard-byval' \
   check_segment_refusals
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 81 ] || fail "the mutation inventory is not 81"
+[ "$mutation_total" -eq 86 ] || fail "the mutation inventory is not 86"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 81 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 86 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 81 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 86 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

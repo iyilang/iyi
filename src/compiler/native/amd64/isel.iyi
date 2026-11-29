@@ -1007,6 +1007,20 @@ class X64Isel
     vop(first_leaf(pointer))
   end
 
+  # Whether an access through `pointer` is an access of a plain address, with a refusal by name when it is not.
+  # A pointer in address space 256 is relative to %gs and one in 257 to %fs, and an instruction that took the
+  # pointer's bits as the address would read or write an unrelated place. This is the one place that decides it,
+  # and every instruction that reads or writes through a pointer operand asks here before it emits anything: a
+  # load and a store (plain, volatile and atomic alike, seq_cst included), cmpxchg, atomicrmw, memset, memcpy and
+  # memmove (each pointer), and the copy of a byval argument. The one segment access that is lowered, a load
+  # through %fs, is taken by load_base before it asks.
+  def plain_access?(pointer : Value, what : String, hint : String = "") : Bool
+    space = pointer.type.address_space
+    return true if space == 0
+    fail("#{what} through a pointer in address space #{space} is not lowered for x86_64#{hint}")
+    false
+  end
+
   # A pointer in address space 257 is relative to %fs, whose base is the thread pointer: the TCB's first word holds
   # the thread pointer itself (psABI 3.4.6), so `%fs:(p)` is the word at the thread pointer plus p. That is how the
   # hosted front end reads a thread-local (p is its `@TPOFF` offset) and the thread pointer itself (`load i64, ptr
@@ -1014,11 +1028,9 @@ class X64Isel
   # 256, which is %gs, is not lowered.
   def load_base(i : Inst) : Operand?
     pointer = i.args[0]
-    space = pointer.type.address_space
-    return memory_base(pointer) if space == 0
-    unless space == 257
-      fail("a load through a pointer in address space #{space} is not lowered for x86_64: 257, which is %fs, is the one that is")
-      return nil
+    unless pointer.type.address_space == 257
+      return nil unless plain_access?(pointer, "a load", ": 257, which is %fs, is the one that is") # segment-guard-load
+      return memory_base(pointer)
     end
     tp = thread_pointer
     if pointer.is_a?(Inst) && pointer.as(Inst).op == Op::ConstNull && (i.type.int? || i.type.pointer?) && mem_bits(i.type) == 64
@@ -1065,10 +1077,7 @@ class X64Isel
 
   # A store. A release or weaker store is a plain mov, which x86_64's ordering allows; a seq_cst store is xchg.
   def lower_store(i : Inst) : Nil
-    unless i.args[1].type.address_space == 0
-      fail("a store through a pointer in address space #{i.args[1].type.address_space} is not lowered for x86_64")
-      return
-    end
+    return unless plain_access?(i.args[1], "a store") # segment-guard-store
     aux = i.aux.as(MemAux)
     if aux.ordering == Ordering::SeqCst
       lower_seq_cst_store(i)
@@ -1236,6 +1245,7 @@ class X64Isel
   # cmpxchg: the value found and whether the exchange happened, which is ZF. The flag is taken before the value
   # is normalised, because normalising may write the flags.
   def lower_cmpxchg(i : Inst) : Nil
+    return unless plain_access?(i.args[0], "cmpxchg") # segment-guard-cmpxchg
     t = i.args[1].type
     bits = atomic_bits(t, "cmpxchg")
     return if failed?
@@ -1253,6 +1263,7 @@ class X64Isel
   # failed exchange of under 64 bits `old` is not canonical above its width; the compare of min and max extends
   # it first, the stored bits are the low ones, and the result is normalised once the loop has ended.
   def lower_atomicrmw(i : Inst) : Nil
+    return unless plain_access?(i.args[0], "atomicrmw") # segment-guard-atomicrmw
     aux = i.aux.as(MemAux)
     t = i.args[1].type
     bits = atomic_bits(t, "atomicrmw")
@@ -2500,6 +2511,7 @@ class X64Isel
     while k < actual.size
       locs = call.args[k]
       t = types[k]
+      return if byval[0][k] > 0_i64 && !plain_access?(actual[k], "the copy of a byval argument") # segment-guard-byval
       if locs.size > 0 && locs[0].kind == loc_memory
         size = byval[0][k]
         source = 0
@@ -2715,6 +2727,8 @@ class X64Isel
 
   # memcpy and memmove: inline for a constant length up to 64 bytes, otherwise call the selected routine.
   def lower_transfer(i : Inst, overlap : Bool) : Nil
+    what = overlap ? "memmove" : "memcpy"
+    return unless plain_access?(i.args[0], what) && plain_access?(i.args[1], what) # segment-guard-transfer
     dst = first_leaf(i.args[0])
     src = first_leaf(i.args[1])
     n = const_len(i.args[2])
@@ -2729,6 +2743,7 @@ class X64Isel
 
   # memset: inline for a constant length up to 64 bytes, otherwise call the selected routine.
   def lower_memset(i : Inst) : Nil
+    return unless plain_access?(i.args[0], "memset") # segment-guard-memset
     dst = first_leaf(i.args[0])
     value = zext(first_leaf(i.args[1]), i.args[1].type)
     n = const_len(i.args[2])

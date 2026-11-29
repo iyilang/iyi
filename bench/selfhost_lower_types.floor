@@ -1,5 +1,5 @@
 # lowering own-source floors: <repo-relative file> <identical types>.
-# A count may only rise. Raise with: LOWER_TYPES_RAISE=1 bash bench/selfhost_lower_types_exercise.sh
+# A count may only rise; a row above what its file now declares, every type identical, is written down to the file and noted (file shrank). Raise with: LOWER_TYPES_RAISE=1 bash bench/selfhost_lower_types_exercise.sh
 src/compiler/artifact/iyimod.iyi 30
 src/compiler/backend/backend.iyi 4
 src/compiler/backend/llvm/emit.iyi 4
@@ -98,19 +98,24 @@ src/compiler/macros/target_flags.iyi 4
 src/compiler/macros/type_facts.iyi 5
 src/compiler/native/aarch64/abi.iyi 1
 src/compiler/native/aarch64/asm.iyi 6
-src/compiler/native/aarch64/encode.iyi 5
+# file shrank: the file declares 3 types and every one is identical; this row was 5 while the file declared more
+src/compiler/native/aarch64/encode.iyi 3
 src/compiler/native/aarch64/fold.iyi 3
 src/compiler/native/aarch64/isel.iyi 4
 src/compiler/native/aarch64/opcodes.iyi 2
 src/compiler/native/aarch64/regs.iyi 4
 src/compiler/native/amd64/abi.iyi 2
+src/compiler/native/amd64/asm.iyi 3
 src/compiler/native/amd64/encode.iyi 5
+src/compiler/native/amd64/encode_fn.iyi 3
+src/compiler/native/amd64/isel.iyi 2
+src/compiler/native/amd64/opcodes.iyi 2
 src/compiler/native/amd64/regs.iyi 4
 src/compiler/native/asm/constraints.iyi 7
 src/compiler/native/asm/inventory.iyi 9
 src/compiler/native/const_expr.iyi 3
 src/compiler/native/driver.iyi 1
-src/compiler/native/emit.iyi 2
+src/compiler/native/emit.iyi 4
 src/compiler/native/frame.iyi 1
 src/compiler/native/jump_table.iyi 2
 src/compiler/native/link/codesign.iyi 5
@@ -122,7 +127,7 @@ src/compiler/native/link/macho_exe.iyi 9
 src/compiler/native/link/pe_exe.iyi 4
 src/compiler/native/link/pe_imports.iyi 4
 src/compiler/native/lower.iyi 5
-src/compiler/native/mir.iyi 13
+src/compiler/native/mir.iyi 14
 src/compiler/native/mir_clean.iyi 1
 src/compiler/native/obj/coff.iyi 5
 src/compiler/native/obj/elf.iyi 5
@@ -133,6 +138,7 @@ src/compiler/native/regalloc_linear.iyi 2
 src/compiler/native/rt/builtins_text.iyi 4
 src/compiler/native/rt/start_wasm32_text.iyi 4
 src/compiler/native/target.iyi 3
+src/compiler/native/targets.iyi 1
 src/compiler/native/thread_locals.iyi 1
 src/compiler/native/wasm/codegen.iyi 3
 src/compiler/native/wasm/leb.iyi 5

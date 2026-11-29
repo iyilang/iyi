@@ -1,0 +1,374 @@
+module compiler/native/amd64/encode_fn
+
+# The x86_64 function encoder (SPEC 2.2 step 6). It turns one MFunction, after regalloc and frame layout, into
+# bytes, the relocations the object model names, and the byte offset of every block. Each MInst becomes one
+# instruction shape of compiler/native/amd64/encode.iyi, which lays out the prefixes, ModRM, SIB, displacement and
+# immediate.
+#
+# Frame references are rsp-relative: the frame is entered once, in the prologue, and rsp does not move again until
+# the epilogue, so a slot's offset is the one frame.iyi assigned. Nothing is addressed below rsp: the red zone is
+# never used.
+#
+# A branch to a block is the rel32 form, fixed up once every block is placed. A constant is never written as
+# `xor`: MovImm leaves the flags alone (amd64/opcodes.iyi, "Flags").
+
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, FrameInfo}
+import compiler/native/obj/object::{Reloc, RelocKind}
+import compiler/native/emit::{EncodedFunction, EncodeError}
+import compiler/native/amd64/opcodes::{XOp, amd64_op}
+import compiler/native/amd64/regs::{rsp, rbp}
+import compiler/native/amd64/encode::{XForm, XMem, EncodedForm, encode_form, mem_base, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, imul_rm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps}
+import compiler/native/amd64/asm::{assemble_att}
+
+# A rel32 field the encoder must write once the target block is placed.
+class BranchFixup
+  getter at : Int64
+  getter target : Int32
+
+  def initialize(@at : Int64, @target : Int32)
+  end
+end
+
+def simm32?(v : Int64) : Bool
+  v >= -2147483648_i64 && v <= 2147483647_i64
+end
+
+pub class FnEncoder
+  getter bytes : Array(UInt8)
+  getter relocs : Array(Reloc)
+  getter fixups : Array(BranchFixup)
+  property frame : FrameInfo
+  property failure : String?
+
+  def initialize(@frame : FrameInfo)
+    @bytes = [] of UInt8
+    @relocs = [] of Reloc
+    @fixups = [] of BranchFixup
+    @failure = nil
+  end
+
+  def here : Int64
+    @bytes.size.to_i64
+  end
+
+  def refuse(message : String) : Nil
+    @failure = message if @failure.nil?
+  end
+
+  # Appends one instruction, its relocations moved to their place in the function.
+  def put(f : XForm) : Nil
+    form = encode_form(f)
+    base = here
+    form.relocs.each do |r|
+      @relocs << Reloc.new(base + r.offset, r.kind, r.symbol, r.addend)
+    end
+    form.bytes.each do |b|
+      @bytes << b
+    end
+  end
+
+  # The register an operand names. Every register operand is physical once regalloc has run.
+  def reg(op : Operand) : Int32
+    unless op.kind == OperandKind::Physical
+      refuse("an operand reached the encoder without a register")
+      return 0
+    end
+    op.reg
+  end
+
+  # The memory operand of a frame slot reference: rsp plus the slot's offset plus the offset inside it.
+  def slot_mem(op : Operand) : XMem
+    unless op.kind == OperandKind::FrameSlot && op.reg >= 0 && op.reg < @frame.offsets.size
+      refuse("a frame reference names no laid-out slot")
+      return mem_base(rsp, 0_i64)
+    end
+    mem_base(rsp, @frame.offsets[op.reg] + op.imm)
+  end
+
+  def load(inst : MInst, dst : Int32, m : XMem) : Nil
+    if inst.fp
+      put(with_mem(sse_load(inst.size == 64, dst, 0), m))
+    elsif inst.size == 64
+      put(with_mem(mov_load(64, dst, 0), m))
+    elsif inst.size == 32
+      put(with_mem(inst.signed ? movsxd(dst, 0) : mov_load(32, dst, 0), m))
+    elsif inst.size == 16 || inst.size == 8
+      put(with_mem(inst.signed ? movsx(inst.size, 64, dst, 0) : movzx(inst.size, 32, dst, 0), m))
+    else
+      refuse("a load of #{inst.size} bits has no x86_64 form")
+    end
+  end
+
+  def store(inst : MInst, src : Int32, m : XMem) : Nil
+    if inst.fp
+      put(with_mem(sse_store(inst.size == 64, src, 0), m))
+    elsif inst.size == 64 || inst.size == 32 || inst.size == 16 || inst.size == 8
+      put(with_mem(mov(inst.size, src, 0), m))
+    else
+      refuse("a store of #{inst.size} bits has no x86_64 form")
+    end
+  end
+
+  # rm <- rm op reg, for the tied operations: defs[0] is the destination and uses[1] the other source.
+  def tied_alu(digit : Int32, inst : MInst) : Nil
+    put(alu(digit, 64, reg(inst.uses[1]), reg(inst.defs[0])))
+  end
+
+  def tied_alu_imm(digit : Int32, inst : MInst) : Nil
+    unless simm32?(inst.imm)
+      refuse("an immediate of #{inst.imm} does not fit a signed 32-bit field")
+      return
+    end
+    put(alu_imm(digit, 64, reg(inst.defs[0]), inst.imm))
+  end
+
+  def branch_fixup(target : Int32) : Nil
+    @fixups << BranchFixup.new(here - 4_i64, target)
+  end
+
+  def emit(inst : MInst) : Nil
+    return unless @failure.nil?
+    op = amd64_op(inst.opcode)
+    if op == XOp::Label
+      return
+    elsif op == XOp::Mov
+      put(mov(64, reg(inst.uses[0]), reg(inst.defs[0])))
+    elsif op == XOp::MovF
+      put(movaps(reg(inst.defs[0]), reg(inst.uses[0])))
+    elsif op == XOp::MovToF
+      put(movq_to_xmm(inst.size, reg(inst.defs[0]), reg(inst.uses[0])))
+    elsif op == XOp::MovFromF
+      put(movq_from_xmm(inst.size, reg(inst.uses[0]), reg(inst.defs[0])))
+    elsif op == XOp::MovImm
+      move_imm(reg(inst.defs[0]), inst.imm)
+    elsif op == XOp::Lea
+      put(with_mem(lea(reg(inst.defs[0]), 0), mem_base(reg(inst.uses[0]), inst.imm)))
+    elsif op == XOp::LeaFrame
+      put(with_mem(lea(reg(inst.defs[0]), 0), slot_mem(inst.uses[0])))
+    elsif op == XOp::LeaOutgoing
+      put(with_mem(lea(reg(inst.defs[0]), 0), mem_base(rsp, inst.imm)))
+    elsif op == XOp::LeaSym
+      put(with_mem(lea(reg(inst.defs[0]), 0), mem_rip_sym(RelocKind::PcRel32, inst.sym, inst.imm))) # rip-relative-address
+    elsif op == XOp::LoadGot
+      put(with_mem(mov_load(64, reg(inst.defs[0]), 0), mem_rip_sym(RelocKind::X86GotPcRel, inst.sym, 0_i64)))
+    elsif op == XOp::Load
+      load(inst, reg(inst.defs[0]), mem_base(reg(inst.uses[0]), inst.imm))
+    elsif op == XOp::Store
+      store(inst, reg(inst.uses[0]), mem_base(reg(inst.uses[1]), inst.imm))
+    elsif op == XOp::LoadFrame
+      load(inst, reg(inst.defs[0]), slot_mem(inst.uses[0]))
+    elsif op == XOp::StoreFrame
+      store(inst, reg(inst.uses[0]), slot_mem(inst.uses[1]))
+    elsif op == XOp::StoreOutgoing
+      store(inst, reg(inst.uses[0]), mem_base(rsp, inst.imm))
+    elsif op == XOp::SpLoad
+      load(inst, reg(inst.defs[0]), mem_base(rsp, inst.imm))
+    elsif op == XOp::SpStore
+      store(inst, reg(inst.uses[0]), mem_base(rsp, inst.imm))
+    elsif op == XOp::PushFp
+      put(push(rbp))
+    elsif op == XOp::PopFp
+      put(pop(rbp))
+    elsif op == XOp::MovFp
+      put(mov(64, rsp, rbp))
+    elsif op == XOp::SpAdjust
+      if inst.imm < 0_i64
+        put(alu_imm(5, 64, rsp, -inst.imm))
+      else
+        put(alu_imm(0, 64, rsp, inst.imm))
+      end
+    elsif op == XOp::ProbeSp
+      put(alu_imm_mem(1, 64, mem_base(rsp, 0_i64), 0_i64))
+    elsif op == XOp::Add
+      tied_alu(0, inst)
+    elsif op == XOp::Sub
+      tied_alu(5, inst)
+    elsif op == XOp::And
+      tied_alu(4, inst)
+    elsif op == XOp::Or
+      tied_alu(1, inst)
+    elsif op == XOp::Xor
+      tied_alu(6, inst)
+    elsif op == XOp::Adc
+      tied_alu(2, inst)
+    elsif op == XOp::Sbb
+      tied_alu(3, inst)
+    elsif op == XOp::Imul
+      put(imul_rm(64, reg(inst.defs[0]), reg(inst.uses[1])))
+    elsif op == XOp::AddImm
+      tied_alu_imm(0, inst)
+    elsif op == XOp::SubImm
+      tied_alu_imm(5, inst)
+    elsif op == XOp::AndImm
+      tied_alu_imm(4, inst)
+    elsif op == XOp::OrImm
+      tied_alu_imm(1, inst)
+    elsif op == XOp::XorImm
+      tied_alu_imm(6, inst)
+    elsif op == XOp::Shl
+      put(shift_cl(4, 64, reg(inst.defs[0])))
+    elsif op == XOp::Shr
+      put(shift_cl(5, 64, reg(inst.defs[0])))
+    elsif op == XOp::Sar
+      put(shift_cl(7, 64, reg(inst.defs[0])))
+    elsif op == XOp::ShlImm
+      put(shift_imm(4, 64, reg(inst.defs[0]), inst.imm))
+    elsif op == XOp::ShrImm
+      put(shift_imm(5, 64, reg(inst.defs[0]), inst.imm))
+    elsif op == XOp::SarImm
+      put(shift_imm(7, 64, reg(inst.defs[0]), inst.imm))
+    elsif op == XOp::Neg
+      put(unary(3, 64, reg(inst.defs[0])))
+    elsif op == XOp::Not
+      put(unary(2, 64, reg(inst.defs[0])))
+    elsif op == XOp::Cqo
+      put(sign_extend_acc(64))
+    elsif op == XOp::Idiv
+      put(unary(7, 64, reg(inst.uses[0])))
+    elsif op == XOp::Div
+      put(unary(6, 64, reg(inst.uses[0])))
+    elsif op == XOp::Mul1
+      put(unary(4, 64, reg(inst.uses[0])))
+    elsif op == XOp::Movsx
+      if inst.imm == 32_i64
+        put(movsxd(reg(inst.defs[0]), reg(inst.uses[0])))
+      elsif inst.imm == 16_i64 || inst.imm == 8_i64
+        put(movsx(inst.imm.to_i32, 64, reg(inst.defs[0]), reg(inst.uses[0])))
+      else
+        refuse("a sign extension from #{inst.imm} bits is not one instruction")
+      end
+    elsif op == XOp::Movzx
+      if inst.imm == 32_i64
+        put(mov(32, reg(inst.uses[0]), reg(inst.defs[0]))) # zero-extend-32
+      elsif inst.imm == 16_i64 || inst.imm == 8_i64
+        put(movzx(inst.imm.to_i32, 32, reg(inst.defs[0]), reg(inst.uses[0])))
+      else
+        refuse("a zero extension from #{inst.imm} bits is not one instruction")
+      end
+    elsif op == XOp::Cmp
+      put(alu(7, 64, reg(inst.uses[1]), reg(inst.uses[0])))
+    elsif op == XOp::CmpImm
+      unless simm32?(inst.imm)
+        refuse("a compare immediate of #{inst.imm} does not fit a signed 32-bit field")
+        return
+      end
+      put(alu_imm(7, 64, reg(inst.uses[0]), inst.imm))
+    elsif op == XOp::Test
+      put(test_rr(64, reg(inst.uses[1]), reg(inst.uses[0])))
+    elsif op == XOp::Setcc
+      put(setcc(inst.cond, reg(inst.defs[0])))
+    elsif op == XOp::Cmov
+      put(cmov(inst.cond, 64, reg(inst.defs[0]), reg(inst.uses[1])))
+    elsif op == XOp::Jmp
+      put(jmp32(0_i64))
+      branch_fixup(inst.target)
+    elsif op == XOp::Jcc
+      put(jcc32(inst.cond, 0_i64))
+      branch_fixup(inst.target)
+    elsif op == XOp::Call
+      put(call_sym(inst.sym))
+    elsif op == XOp::CallInd
+      put(call_ind(reg(inst.uses[0])))
+    elsif op == XOp::JmpInd
+      put(jmp_ind(reg(inst.uses[0])))
+    elsif op == XOp::Ret
+      put(ret)
+    elsif op == XOp::Ud2
+      put(two_byte(xf(0x0B, 32)))
+    elsif op == XOp::FAdd
+      put(sse_arith(inst.size == 64, 0x58, reg(inst.defs[0]), reg(inst.uses[1])))
+    elsif op == XOp::FSub
+      put(sse_arith(inst.size == 64, 0x5C, reg(inst.defs[0]), reg(inst.uses[1])))
+    elsif op == XOp::FMul
+      put(sse_arith(inst.size == 64, 0x59, reg(inst.defs[0]), reg(inst.uses[1])))
+    elsif op == XOp::FDiv
+      put(sse_arith(inst.size == 64, 0x5E, reg(inst.defs[0]), reg(inst.uses[1])))
+    elsif op == XOp::FSqrt
+      put(sse_arith(inst.size == 64, 0x51, reg(inst.defs[0]), reg(inst.uses[0])))
+    elsif op == XOp::Ucomi
+      put(ucomi(inst.size == 64, reg(inst.uses[0]), reg(inst.uses[1])))
+    elsif op == XOp::CvtI2F
+      put(cvt_from_int(inst.size == 64, 64, reg(inst.defs[0]), reg(inst.uses[0])))
+    elsif op == XOp::CvtF2I
+      put(cvtt(inst.size == 64, 64, reg(inst.defs[0]), reg(inst.uses[0])))
+    elsif op == XOp::CvtF2F
+      put(cvt_fp(inst.size == 64, reg(inst.defs[0]), reg(inst.uses[0])))
+    elsif op == XOp::InlineAsm
+      emit_asm(inst)
+    else
+      refuse("#{op} has no encoding")
+    end
+  end
+
+  # An inline asm body: the template's bytes, and a branch relocation for each symbol it names.
+  def emit_asm(inst : MInst) : Nil
+    body = inst.asm
+    unless body
+      refuse("an inline asm instruction carries no template")
+      return
+    end
+    encoding = assemble_att(body.template)
+    if msg = encoding.failure
+      refuse(msg)
+      return
+    end
+    base = here
+    encoding.relocs.each do |r|
+      index = body.syms[r.name]?
+      unless index
+        refuse("the asm symbol #{r.name} is not in the module's symbol table")
+        return
+      end
+      @relocs << Reloc.new(base + r.offset, RelocKind::X86Branch32, index, -4_i64)
+    end
+    encoding.bytes.each do |b|
+      @bytes << b
+    end
+  end
+
+  # rd <- value, in the shortest form that holds it and never as `xor`: the flags are left alone. A value of at
+  # most 32 unsigned bits is `mov r32, imm32`, which zero-extends; a negative one of 32 signed bits is the
+  # sign-extending `mov r64, simm32`; any other is movabs with the whole 64 bits.
+  def move_imm(rd : Int32, value : Int64) : Nil
+    if value >= 0_i64 && value <= 4294967295_i64
+      put(mov_reg_imm(32, rd, value))
+    elsif simm32?(value)
+      put(mov_imm(64, rd, value))
+    else
+      put(movabs(rd, value)) # movabs-64
+    end
+  end
+
+  # Writes every branch's rel32 field: the distance from the end of the field to the target block.
+  def finish(block_offsets : Array(Int64)) : Nil
+    @fixups.each do |f|
+      delta = block_offsets[f.target] - (f.at + 4_i64)
+      unless simm32?(delta)
+        refuse("branch displacement #{delta} is outside the signed 32-bit range")
+        return
+      end
+      i = 0
+      while i < 4
+        @bytes[(f.at + i).to_i32] = ((delta >> (i * 8)) & 255_i64).to_u8
+        i = i + 1
+      end
+    end
+  end
+end
+
+# Encodes a whole function. Each block is placed in order; branches are fixed up at the end.
+pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
+  enc = FnEncoder.new(fn.frame)
+  offsets = [] of Int64
+  fn.blocks.each do |b|
+    offsets << enc.here
+    b.insts.each do |inst|
+      enc.emit(inst)
+    end
+  end
+  enc.finish(offsets)
+  if msg = enc.failure
+    return EncodeError.new(msg)
+  end
+  EncodedFunction.new(enc.bytes, enc.relocs, offsets)
+end

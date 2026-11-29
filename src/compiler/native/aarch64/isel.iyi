@@ -136,6 +136,7 @@ class Isel
     @sret_vreg = -1
     @iyi_result_vreg = -1
     @desc = desc || aarch64_target(@darwin)
+    @mf.regs = @desc.regs
   end
 
   # ---- failure and register bookkeeping ----------------------------------------------------------

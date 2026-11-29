@@ -50,7 +50,6 @@ src/compiler/llvm/pass_manager.iyi
 src/compiler/loader.iyi
 src/compiler/lower/const.iyi
 src/compiler/lower/helpers.iyi
-src/compiler/native/aarch64/encode.iyi
 src/compiler/native/amd64/encode.iyi
 src/compiler/native/asm/constraints.iyi
 src/compiler/native/driver.iyi

@@ -30,7 +30,7 @@
 # by the linker's table, both executables run and compared. Those rows are "<program>@linux-x86_64 <phase>" and
 # "<program>@windows-x86_64 <phase>" in the same floor, exact like darwin's, and each host writes only its own
 # rows. The darwin-target object checks every other host makes still run there. What a Windows program build
-# refuses, and how it starts, is held on every host by three small IR modules (steps 2f to 2h): the linker reads
+# refuses, and how it starts, is held on every host by two small IR modules (steps 2f to 2h): the linker reads
 # nothing of the host.
 #
 #   bench/native_whole_program_exercise.sh
@@ -615,7 +615,7 @@ else
 fi
 
 # x86_64 Windows, on every host: the PE linker reads no library and nothing of the host, so what a Windows program
-# build links, refuses and is entered at is read from three small IR modules wherever the tool runs. Each check
+# build links, refuses and is entered at is read from two small IR modules wherever the tool runs. Each check
 # takes the tool, returns 0 when it holds and 1 with a `decisive:` line when it does not.
 # check_windows_main TOOL: windows_main.ir builds into a PE image that imports by the linker's table and is entered
 # at the start code; on Windows it runs and exits 7. A refusal with nothing written is the other verdict.

@@ -785,13 +785,19 @@ the sections above:
   program's own `@[Unsafe]` modules, which the fault handler names.
 
 `bench/native_whole_program_exercise.sh` holds the program build on every
-host with three small IR modules (the smallest program's image and entry,
-an unlisted import, a library outside the floor, another Windows triple)
-and six mutations that read the image or the refusal, and on Windows with
-a `@windows-x86_64` row per program and two more mutations that run hello.
+host with two small IR modules (`windows_main.ir`: the smallest program's
+image and entry, a library outside the floor, another Windows triple;
+`windows_unlisted_import.ir`: an unlisted import) and six mutations that
+read the image or the refusal, and on Windows with a `@windows-x86_64` row
+per program and two more mutations that run hello.
 `bench/selfhost_samples_exercise.sh`, `bench/selfhost_stage_one_exercise.sh`
 and `bench/selfhost_pipeline_exercise.sh` hold stage one and the typed
-pipeline there, with `@windows-x86_64` rows of their own.
+pipeline there, with `@windows-x86_64` rows of their own. Stage one refuses
+an output that names a source or a module it imports, through a hard link or
+a symlink too, by the volume serial number and file index Windows gives a
+handle (`File.info?`, `same_file?`), as the hosted compiler does. An `-o`
+name with no extension gets `.exe` there, so the stage-one gate's aliases
+carry one.
 
 ### Left for the next part
 

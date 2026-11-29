@@ -153,6 +153,12 @@ pub enum MOp
   Cbnz       # branch to target when uses[0] is nonzero
   Tbz        # branch when bit imm of uses[0] is zero
   Tbnz       # branch when bit imm of uses[0] is one
+  LdrReg     # dst <- [uses[0] + uses[1] * access size]
+  StrReg     # [uses[1] + uses[2] * access size] <- uses[0]
+  Madd       # dst <- uses[0] + uses[1] * uses[2]
+  Neg        # dst <- -uses[0]
+  Ldp        # two defs <- [uses[0] + imm], then the adjacent element
+  Stp        # [uses[2] + imm] <- uses[0], then uses[1]
 end
 
 pub class Operand

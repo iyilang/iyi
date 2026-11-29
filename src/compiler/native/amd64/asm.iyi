@@ -1,0 +1,169 @@
+module compiler/native/amd64/asm
+
+# The inline asm assembler for x86_64 (SPEC 2.2 step 3), AT&T syntax. It assembles the statements the runtime's
+# start code is written in (compiler/native/rt/start_linux_x86_64.ir) and nothing wider yet:
+#
+#   syscall   ret   hlt   ud2   nop   pause   mfence
+#   movq %reg, %reg          between two 64-bit general registers
+#   call symbol   jmp symbol a rel32 field with the branch relocation
+#
+# Statements are separated by `;` or a line end. Any other statement, and any operand reference (`$0`), is refused
+# by name, so a template this assembler does not know is never encoded as something else.
+
+import compiler/native/amd64/encode::{encode_form, mov}
+
+# A rel32 field that names a symbol: the byte offset of the field in the encoding.
+pub class AsmReloc
+  getter offset : Int64
+  getter name : String
+
+  def initialize(@offset : Int64, @name : String)
+  end
+end
+
+pub class AsmEncoding
+  getter bytes : Array(UInt8)
+  getter relocs : Array(AsmReloc)
+  property failure : String?
+
+  def initialize
+    @bytes = [] of UInt8
+    @relocs = [] of AsmReloc
+    @failure = nil
+  end
+end
+
+# The number of a 64-bit general register by its name, or -1.
+pub def att_gpr(name : String) : Int32
+  names = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
+  k = 0
+  while k < names.size
+    return k if names[k] == name
+    k = k + 1
+  end
+  -1
+end
+
+def blank?(b : UInt8) : Bool
+  b == 32_u8 || b == 9_u8 || b == 13_u8
+end
+
+# `text` without the blanks at its ends.
+def trimmed(text : String) : String
+  first = 0
+  last = text.bytesize
+  while first < last && blank?(text.byte_at(first))
+    first = first + 1
+  end
+  while last > first && blank?(text.byte_at(last - 1))
+    last = last - 1
+  end
+  text[first, last - first]
+end
+
+# The pieces of `text` between each `sep` byte, trimmed.
+def pieces(text : String, sep : UInt8, also : UInt8) : Array(String)
+  acc = [] of String
+  start = 0
+  k = 0
+  while k <= text.bytesize
+    if k == text.bytesize || text.byte_at(k) == sep || text.byte_at(k) == also
+      acc << trimmed(text[start, k - start])
+      start = k + 1
+    end
+    k = k + 1
+  end
+  acc
+end
+
+# A register operand written `%name`: its number, or -1.
+def att_register(operand : String) : Int32
+  return -1 unless operand.bytesize > 1 && operand.byte_at(0) == 37_u8
+  att_gpr(operand[1, operand.bytesize - 1])
+end
+
+def symbol_name?(text : String) : Bool
+  return false if text.bytesize == 0
+  k = 0
+  while k < text.bytesize
+    b = text.byte_at(k).to_i32
+    ok = (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95 || b == 46 || (k > 0 && b >= 48 && b <= 57)
+    return false unless ok
+    k = k + 1
+  end
+  true
+end
+
+def put_bytes(enc : AsmEncoding, bytes : Array(Int32)) : Nil
+  bytes.each do |b|
+    enc.bytes << b.to_u8
+  end
+end
+
+def assemble_statement(enc : AsmEncoding, statement : String) : Nil
+  split = 0
+  while split < statement.bytesize && !blank?(statement.byte_at(split))
+    split = split + 1
+  end
+  mnemonic = statement[0, split]
+  rest = trimmed(statement[split, statement.bytesize - split])
+  operands = rest.bytesize == 0 ? [] of String : pieces(rest, 44_u8, 44_u8)
+  if operands.size == 0
+    if mnemonic == "syscall"
+      put_bytes(enc, [0x0F, 0x05])
+    elsif mnemonic == "ret" || mnemonic == "retq"
+      put_bytes(enc, [0xC3])
+    elsif mnemonic == "hlt"
+      put_bytes(enc, [0xF4])
+    elsif mnemonic == "ud2"
+      put_bytes(enc, [0x0F, 0x0B])
+    elsif mnemonic == "nop"
+      put_bytes(enc, [0x90])
+    elsif mnemonic == "pause"
+      put_bytes(enc, [0xF3, 0x90])
+    elsif mnemonic == "mfence"
+      put_bytes(enc, [0x0F, 0xAE, 0xF0])
+    else
+      enc.failure = "inline asm statement '#{statement}' is not assembled for x86_64 yet"
+    end
+    return
+  end
+  if (mnemonic == "movq" || mnemonic == "mov") && operands.size == 2
+    src = att_register(operands[0])
+    dst = att_register(operands[1])
+    if src < 0 || dst < 0
+      enc.failure = "inline asm statement '#{statement}' is not assembled for x86_64 yet: mov takes two 64-bit registers"
+      return
+    end
+    encode_form(mov(64, src, dst)).bytes.each do |b|
+      enc.bytes << b
+    end
+    return
+  end
+  if (mnemonic == "call" || mnemonic == "callq" || mnemonic == "jmp") && operands.size == 1 && symbol_name?(operands[0])
+    put_bytes(enc, [mnemonic == "jmp" ? 0xE9 : 0xE8])
+    enc.relocs << AsmReloc.new(enc.bytes.size.to_i64, operands[0])
+    put_bytes(enc, [0, 0, 0, 0])
+    return
+  end
+  enc.failure = "inline asm statement '#{statement}' is not assembled for x86_64 yet"
+end
+
+# Assembles a template. `failure` is set when a statement is not one this assembler knows.
+pub def assemble_att(template : String) : AsmEncoding
+  enc = AsmEncoding.new
+  pieces(template, 59_u8, 10_u8).each do |statement|
+    next if statement.bytesize == 0
+    return enc unless enc.failure.nil?
+    k = 0
+    while k < statement.bytesize
+      if statement.byte_at(k) == 36_u8
+        enc.failure = "inline asm statement '#{statement}' is not assembled for x86_64 yet: it references an operand or an immediate"
+        return enc
+      end
+      k = k + 1
+    end
+    assemble_statement(enc, statement)
+  end
+  enc
+end

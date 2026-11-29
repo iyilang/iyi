@@ -1,0 +1,1280 @@
+module compiler/native/link/pe_exe
+
+# The executable writer for Windows (SPEC 2.3): one PE32+ console image for x86_64. It takes the in-memory COFF
+# objects (the reader's, the writer's, and the runtime start code among them), resolves every symbol, lays the
+# image out, applies every relocation, and writes the file. Nothing here invokes a host tool or reads a library.
+#
+# Layout. An address is an RVA, an offset from the image base (0x140000000, which the loader moves: the image is
+# DYNAMIC_BASE and HIGH_ENTROPY_VA). Sections start on 4 KiB pages in memory and 512-byte blocks in the file:
+#   headers   the DOS header and stub, the PE signature, the file header, the optional header, the section table
+#   .text     the code, then one six-byte thunk per imported function (`jmp [slot]`, padded to eight)
+#   .rdata    read-only data, then the unwind descriptions (.xdata), then the TLS directory
+#   .data     writable data; the zero-filled data is the part of the section the file does not hold
+#   .pdata    the function table, sorted by address, which the exception directory names
+#   .idata    the import directory, the lookup tables, the address table, the hint/name entries, the DLL names
+#   .tls      the thread-local template, which the TLS directory names
+#   .reloc    the base relocations: every stored 64-bit address, by page
+# A section with nothing in it is not written, except .reloc, which then holds one empty block so that the loader
+# still moves the image.
+#
+# Imports. A name no object defines is an import when compiler/native/link/pe_imports lists it under a DLL of the
+# dependency floor, and an error otherwise. `name` resolves to its thunk, and `__imp_name` to its slot in the
+# address table. The directory lists the DLLs and the names in the table's order, so it does not depend on the
+# order the objects mention them.
+#
+# The linker defines `__ImageBase` (RVA 0), `_tls_index` (the word the loader stores the image's TLS index in, at
+# the end of the zero-filled data) and `_tls_used` (the TLS directory). A COMDAT section whose key symbol an
+# earlier section already defined is decided by its selection, as the format defines them (comdat_group), and a
+# section associated to a dropped one is dropped with it. Debug sections (.debug$S, .debug$T) and linker
+# directives (.drectve) are dropped: the image has no debug directory, and names no library.
+#
+# The image is a function of its inputs alone: the time stamp and the checksum are zero.
+
+import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, Reloc, RelocKind}
+import compiler/native/obj/coff::{CoffConst}
+import compiler/native/link/pe_imports::{pe_floor_dlls, pe_floor_names}
+import std/slice::{Slice, Bytes}
+
+class PeConst
+  # The groups input sections and generated tables are placed in, in address order.
+  G_TEXT   =  0_i64
+  G_THUNK  =  1_i64
+  G_RDATA  =  2_i64
+  G_XDATA  =  3_i64
+  G_TLSDIR =  4_i64
+  G_DATA   =  5_i64
+  G_BSS    =  6_i64
+  G_PDATA  =  7_i64
+  G_IDATA  =  8_i64
+  G_TLS    =  9_i64
+  G_RELOC  = 10_i64
+  G_COUNT  = 11_i64
+  # The image's sections, in address order.
+  O_TEXT  = 0_i64
+  O_RDATA = 1_i64
+  O_DATA  = 2_i64
+  O_PDATA = 3_i64
+  O_IDATA = 4_i64
+  O_TLS   = 5_i64
+  O_RELOC = 6_i64
+  O_COUNT = 7_i64
+  # How a symbol resolves.
+  R_NONE             =          -1_i64
+  R_GROUP            =           0_i64
+  R_CONST            =           1_i64
+  R_THUNK            =           2_i64
+  R_IAT              =           3_i64
+  R_BASE             =           4_i64
+  R_DROPPED          =           5_i64
+  IMAGE_BASE         = 0x140000000_i64
+  SECTION_ALIGN      =      0x1000_i64
+  FILE_ALIGN         =       0x200_i64
+  PE_OFFSET          =        0x80_i64
+  FILE_HEADER        =          24_i64
+  OPTIONAL_HEADER    =         240_i64
+  SECTION_HEADER     =          40_i64
+  MACHINE_AMD64      =      0x8664_i64
+  IMAGE_FLAGS        =        0x22_i64
+  PE32_PLUS          =       0x20b_i64
+  SUBSYSTEM_CONSOLE  =           3_i64
+  DLL_FLAGS          =      0x8160_i64
+  STACK_RESERVE      =    0x800000_i64
+  STACK_COMMIT       =      0x1000_i64
+  HEAP_RESERVE       =    0x100000_i64
+  HEAP_COMMIT        =      0x1000_i64
+  DIRECTORIES        =          16_i64
+  DIR_IMPORT         =           1_i64
+  DIR_EXCEPTION      =           3_i64
+  DIR_BASERELOC      =           5_i64
+  DIR_TLS            =           9_i64
+  DIR_IAT            =          12_i64
+  THUNK_SIZE         =           8_i64
+  IMPORT_ENTRY       =          20_i64
+  TLS_DIRECTORY      =          40_i64
+  PDATA_ENTRY        =          12_i64
+  BASEREL_DIR64      =      0xa000_i64
+  COMDAT_NODUPLICATE =           1_i64
+  COMDAT_ANY         =           2_i64
+  COMDAT_SAME_SIZE   =           3_i64
+  COMDAT_EXACT_MATCH =           4_i64
+  COMDAT_ASSOCIATIVE =           5_i64
+  COMDAT_LARGEST     =           6_i64
+  KEY_SHIFT          =          32_i64
+end
+
+def pe_align(value : Int64, align : Int64) : Int64
+  if align <= 1_i64
+    return value
+  end
+  rem = value % align
+  if rem == 0_i64
+    return value
+  end
+  value + (align - rem)
+end
+
+# Writes `value` little-endian, `width` bytes, at `at` in `image`.
+def pe_put(image : Bytes, at : Int64, value : Int64, width : Int32) : Nil
+  i = 0
+  while i < width
+    image[(at + i.to_i64).to_i32] = (value.unsafe_shr(i.to_i64 * 8_i64) & 0xff_i64).to_u8
+    i = i + 1
+  end
+end
+
+# Reads `width` bytes little-endian at `at` in `image`.
+def pe_get(image : Bytes, at : Int64, width : Int32) : Int64
+  v = 0_i64
+  i = width - 1
+  while i >= 0
+    v = v.unsafe_shl(8_i64) | image[(at + i.to_i64).to_i32].to_i64
+    i = i - 1
+  end
+  v
+end
+
+def pe_put_text(image : Bytes, at : Int64, text : String) : Nil
+  i = 0
+  while i < text.bytesize
+    image[(at + i.to_i64).to_i32] = text.byte_at(i)
+    i = i + 1
+  end
+end
+
+# Whether `a` sorts before `b`, byte by byte: the order sections of one group are merged in.
+def pe_name_before?(a : String, b : String) : Bool
+  i = 0
+  while i < a.bytesize && i < b.bytesize
+    x = a.byte_at(i)
+    y = b.byte_at(i)
+    return x < y unless x == y
+    i = i + 1
+  end
+  a.bytesize < b.bytesize
+end
+
+# The image section a group is written in.
+def pe_out_of(group : Int64) : Int64
+  return PeConst::O_TEXT if group == PeConst::G_TEXT || group == PeConst::G_THUNK
+  return PeConst::O_RDATA if group == PeConst::G_RDATA || group == PeConst::G_XDATA || group == PeConst::G_TLSDIR
+  return PeConst::O_DATA if group == PeConst::G_DATA || group == PeConst::G_BSS
+  return PeConst::O_PDATA if group == PeConst::G_PDATA
+  return PeConst::O_IDATA if group == PeConst::G_IDATA
+  return PeConst::O_TLS if group == PeConst::G_TLS
+  PeConst::O_RELOC
+end
+
+def pe_out_name(osec : Int64) : String
+  return ".text" if osec == PeConst::O_TEXT
+  return ".rdata" if osec == PeConst::O_RDATA
+  return ".data" if osec == PeConst::O_DATA
+  return ".pdata" if osec == PeConst::O_PDATA
+  return ".idata" if osec == PeConst::O_IDATA
+  return ".tls" if osec == PeConst::O_TLS
+  ".reloc"
+end
+
+def pe_out_flags(osec : Int64) : Int64
+  return CoffConst::SCN_CODE | CoffConst::SCN_EXECUTE | CoffConst::SCN_READ if osec == PeConst::O_TEXT
+  return CoffConst::SCN_DATA | CoffConst::SCN_READ | CoffConst::SCN_WRITE if osec == PeConst::O_DATA || osec == PeConst::O_TLS
+  return CoffConst::SCN_DATA | CoffConst::SCN_READ | CoffConst::SCN_DISCARDABLE if osec == PeConst::O_RELOC
+  CoffConst::SCN_DATA | CoffConst::SCN_READ
+end
+
+# The group an input section is placed in, or -1 when the image does not keep it.
+def pe_group_of(sec : Section) : Int64
+  return PeConst::G_TEXT if sec.kind == SectionKind::Text
+  return PeConst::G_RDATA if sec.kind == SectionKind::ReadOnly
+  if sec.kind == SectionKind::Unwind
+    return sec.name.starts_with?(".pdata") ? PeConst::G_PDATA : PeConst::G_XDATA
+  end
+  return PeConst::G_DATA if sec.kind == SectionKind::Data
+  return PeConst::G_BSS if sec.kind == SectionKind::ZeroFill
+  return PeConst::G_TLS if sec.kind == SectionKind::TlsData || sec.kind == SectionKind::TlsZeroFill
+  -1_i64
+end
+
+class PeExe
+  property objects : Array(ObjectFile)
+  property entry : String
+  property failure : String?
+
+  # Flat numbering: object o's section s is sec_base[o] + s, and its symbol k is sym_base[o] + k.
+  property sec_base : Array(Int64)
+  property sym_base : Array(Int64)
+  property sym_obj : Array(Int64)
+  property sym_name : Array(String)
+
+  # Per flat section: its group (-1 when dropped), its offset in that group, and its COMDAT selection, the section
+  # it is associated to and its key symbol (each -1 when it has none).
+  property sec_group : Array(Int64)
+  property sec_off : Array(Int64)
+  property sec_select : Array(Int64)
+  property sec_assoc : Array(Int64)
+  property sec_key : Array(Int64)
+
+  property gsize : Array(Int64)
+  property galign : Array(Int64)
+  property gaddr : Array(Int64)
+
+  # Per flat symbol: its resolution, its group (R_GROUP), and its offset, constant or import key.
+  property rk : Array(Int64)
+  property rg : Array(Int64)
+  property ro : Array(Int64)
+
+  # Imports. A key is a DLL's number in the floor table, shifted, and the name's number under it. `floor_key` has
+  # the key of each listed name and `floor_slot_key` that of each `__imp_` name; `import_keys` holds the used keys
+  # in table order, and a slot is a position in it.
+  property floor_dlls : Array(String)
+  property floor_names : Array(Array(String))
+  property floor_key : Hash(String, Int64)
+  property floor_slot_key : Hash(String, Int64)
+  property import_used : Hash(Int64, Bool)
+  property import_keys : Array(Int64)
+  property import_slot : Hash(Int64, Int64)
+  property slot_iat : Array(Int64)
+  property slot_hint : Array(Int64)
+  property dll_first : Array(Int64)
+  property dll_count : Array(Int64)
+  property dll_name_off : Array(Int64)
+  property ilt_off : Int64
+  property iat_off : Int64
+  property iat_size : Int64
+
+  property tls_index_off : Int64
+  property out_addr : Array(Int64)
+  property out_vsize : Array(Int64)
+  property out_fsize : Array(Int64)
+  property out_file : Array(Int64)
+  property out_number : Array(Int64)
+  property emitted : Array(Int64)
+  property headers_size : Int64
+  property sites : Array(Int64)
+  property reloc_blob : Array(UInt8)
+
+  def initialize(@objects : Array(ObjectFile), @entry : String)
+    @failure = nil
+    @sec_base = [] of Int64
+    @sym_base = [] of Int64
+    @sym_obj = [] of Int64
+    @sym_name = [] of String
+    @sec_group = [] of Int64
+    @sec_off = [] of Int64
+    @sec_select = [] of Int64
+    @sec_assoc = [] of Int64
+    @sec_key = [] of Int64
+    @gsize = [] of Int64
+    @galign = [] of Int64
+    @gaddr = [] of Int64
+    @rk = [] of Int64
+    @rg = [] of Int64
+    @ro = [] of Int64
+    @floor_dlls = pe_floor_dlls
+    @floor_names = [] of Array(String)
+    @floor_key = Hash(String, Int64).new
+    @floor_slot_key = Hash(String, Int64).new
+    @import_used = Hash(Int64, Bool).new
+    @import_keys = [] of Int64
+    @import_slot = Hash(Int64, Int64).new
+    @slot_iat = [] of Int64
+    @slot_hint = [] of Int64
+    @dll_first = [] of Int64
+    @dll_count = [] of Int64
+    @dll_name_off = [] of Int64
+    @ilt_off = 0_i64
+    @iat_off = 0_i64
+    @iat_size = 0_i64
+    @tls_index_off = 0_i64
+    @out_addr = [] of Int64
+    @out_vsize = [] of Int64
+    @out_fsize = [] of Int64
+    @out_file = [] of Int64
+    @out_number = [] of Int64
+    @emitted = [] of Int64
+    @headers_size = 0_i64
+    @sites = [] of Int64
+    @reloc_blob = [] of UInt8
+  end
+
+  def fail(message : String) : Nil
+    unless @failure
+      @failure = message
+    end
+  end
+
+  # Links the objects into the image bytes, or returns the reason the link stopped.
+  def run : Bytes | String
+    if @objects.size == 0
+      return "no objects to link"
+    end
+    o = 0
+    while o < @objects.size
+      obj = @objects[o]
+      unless obj.format == ObjFormat::Coff
+        return "the PE writer links COFF objects only, and object #{o} is not one"
+      end
+      unless obj.target.architecture == "x86_64"
+        return "the PE writer links x86_64 objects, and object #{o} is for #{obj.target.architecture}"
+      end
+      o = o + 1
+    end
+    number
+    read_floor
+    scan_comdats
+    place_sections
+    resolve_symbols
+    if message = @failure
+      return message
+    end
+    plan_imports
+    layout
+    collect_sites
+    if message = @failure
+      return message
+    end
+    build_base_relocations
+    image = write_image
+    if message = @failure
+      return message
+    end
+    image
+  end
+
+  # Gives every section and symbol its flat number, and every group and image section its initial state.
+  def number : Nil
+    count_sections = 0_i64
+    count_syms = 0_i64
+    o = 0
+    while o < @objects.size
+      obj = @objects[o]
+      @sec_base << count_sections
+      @sym_base << count_syms
+      k = 0
+      while k < obj.symbols.size
+        @sym_obj << o.to_i64
+        @sym_name << obj.symbols[k].name
+        @rk << PeConst::R_NONE
+        @rg << -1_i64
+        @ro << 0_i64
+        k = k + 1
+      end
+      s = 0
+      while s < obj.sections.size
+        @sec_group << -1_i64
+        @sec_off << 0_i64
+        @sec_select << -1_i64
+        @sec_assoc << -1_i64
+        @sec_key << -1_i64
+        s = s + 1
+      end
+      count_sections = count_sections + obj.sections.size.to_i64
+      count_syms = count_syms + obj.symbols.size.to_i64
+      o = o + 1
+    end
+    i = 0_i64
+    while i < PeConst::G_COUNT
+      @gsize << 0_i64
+      @galign << 1_i64
+      @gaddr << 0_i64
+      i = i + 1_i64
+    end
+    i = 0_i64
+    while i < PeConst::O_COUNT
+      @out_addr << 0_i64
+      @out_vsize << 0_i64
+      @out_fsize << 0_i64
+      @out_file << 0_i64
+      @out_number << 0_i64
+      i = i + 1_i64
+    end
+  end
+
+  # The floor's import table, keyed by name.
+  def read_floor : Nil
+    d = 0
+    while d < @floor_dlls.size
+      names = pe_floor_names(d)
+      @floor_names << names
+      n = 0
+      while n < names.size
+        unless @floor_key.has_key?(names[n])
+          @floor_key[names[n]] = d.to_i64.unsafe_shl(PeConst::KEY_SHIFT) | n.to_i64
+          @floor_slot_key["__imp_" + names[n]] = d.to_i64.unsafe_shl(PeConst::KEY_SHIFT) | n.to_i64
+        end
+        n = n + 1
+      end
+      d = d + 1
+    end
+  end
+
+  def comdat?(sec : Section) : Bool
+    (sec.flags & CoffConst::SCN_LNK_COMDAT) != 0_i64
+  end
+
+  # Reads each COMDAT section's selection and associated section from its section symbol, and its key symbol: the
+  # first symbol the object defines in it after that one.
+  def scan_comdats : Nil
+    o = 0
+    while o < @objects.size
+      obj = @objects[o]
+      k = 0
+      while k < obj.symbols.size
+        sym = obj.symbols[k]
+        if sym.section >= 0 && sym.section < obj.sections.size && comdat?(obj.sections[sym.section])
+          flat = (@sec_base[o] + sym.section.to_i64).to_i32
+          if sym.kind == SymbolKind::Section
+            @sec_select[flat] = sym.size.unsafe_shr(CoffConst::SIZE_SELECT_SHIFT) & 0xff_i64
+            @sec_assoc[flat] = @sec_base[o] + (sym.size.unsafe_shr(CoffConst::SIZE_NUMBER_SHIFT) & 0xffff_i64) - 1_i64
+          elsif @sec_select[flat] >= 0_i64 && @sec_key[flat] < 0_i64
+            @sec_key[flat] = @sym_base[o] + k.to_i64
+          end
+        end
+        k = k + 1
+      end
+      o = o + 1
+    end
+  end
+
+  # The object a flat section number belongs to.
+  def object_of_section(flat : Int64) : Int32
+    o = @objects.size - 1
+    while o > 0 && @sec_base[o] > flat
+      o = o - 1
+    end
+    o
+  end
+
+  def same_bytes?(a : Section, b : Section) : Bool
+    return false unless a.size == b.size && a.bytes.size == b.bytes.size
+    i = 0
+    while i < a.bytes.size
+      return false unless a.bytes[i] == b.bytes[i]
+      i = i + 1
+    end
+    true
+  end
+
+  # Decides one COMDAT section by its selection, as the format defines them. `owners` holds, per key name, the
+  # flat section that defines it so far. The first definition of a key stands. A later one is an error under
+  # NODUPLICATES, is dropped under ANY, is dropped under SAME_SIZE and EXACT_MATCH when its size (and for
+  # EXACT_MATCH its bytes) equal the first's and is an error when they do not, and under LARGEST replaces the
+  # first when it is larger. An ASSOCIATIVE section follows the section it names, in place_sections. NEWEST and
+  # any other value are refused. Returns the section's group, or -1 when it is dropped.
+  def comdat_group(o : Int32, flat : Int32, sec : Section, g : Int64, owners : Hash(String, Int64)) : Int64
+    choice = @sec_select[flat]
+    return g if choice == PeConst::COMDAT_ASSOCIATIVE
+    named = ""
+    if @sec_key[flat] >= 0_i64
+      named = " (key #{@sym_name[@sec_key[flat].to_i32]})"
+    end
+    if choice < 0_i64
+      fail("COMDAT section #{sec.name} of object #{o}#{named} has no section definition to state its selection")
+      return -1_i64
+    end
+    if choice < PeConst::COMDAT_NODUPLICATE || choice > PeConst::COMDAT_LARGEST
+      fail("COMDAT section #{sec.name} of object #{o}#{named} has selection #{choice}, which the linker does not take")
+      return -1_i64
+    end
+    return g if @sec_key[flat] < 0_i64
+    key = @objects[o].symbols[(@sec_key[flat] - @sym_base[o]).to_i32]
+    return g unless key.binding == SymbolBinding::Global
+    unless owners.has_key?(key.name)
+      owners[key.name] = flat.to_i64
+      return g
+    end
+    kept = owners[key.name]
+    first = section_of(kept)
+    first_object = object_of_section(kept)
+    if @sec_select[kept.to_i32] != choice
+      fail("symbol #{key.name} is a COMDAT key with selection #{@sec_select[kept.to_i32]} in object #{first_object} and selection #{choice} in object #{o}")
+    elsif choice == PeConst::COMDAT_NODUPLICATE
+      fail("symbol #{key.name} is defined in object #{first_object} and in object #{o}, and its COMDAT section allows one definition")
+    elsif choice == PeConst::COMDAT_SAME_SIZE && sec.size != first.size
+      fail("symbol #{key.name} is #{first.size} bytes in object #{first_object} and #{sec.size} in object #{o}, and its COMDAT section requires one size")
+    elsif choice == PeConst::COMDAT_EXACT_MATCH && !same_bytes?(sec, first)
+      fail("symbol #{key.name} holds other bytes in object #{o} than in object #{first_object}, and its COMDAT section requires the same")
+    elsif choice == PeConst::COMDAT_LARGEST && sec.size > first.size
+      @sec_group[kept.to_i32] = -1_i64
+      owners[key.name] = flat.to_i64
+      return g
+    end
+    -1_i64
+  end
+
+  # Puts each kept input section in its group. A COMDAT section an earlier definition of its key stands against
+  # is dropped (comdat_group), and so is a section associated to a dropped one. Within a group the sections are
+  # merged in name order, which is how `.tls$` follows `.tls` and `.text$x` follows `.text`; sections of one name
+  # keep the objects' order.
+  def place_sections : Nil
+    owners = Hash(String, Int64).new
+    members = [] of Array(Int64)
+    i = 0_i64
+    while i < PeConst::G_COUNT
+      members << [] of Int64
+      i = i + 1_i64
+    end
+    o = 0
+    while o < @objects.size
+      obj = @objects[o]
+      s = 0
+      while s < obj.sections.size
+        sec = obj.sections[s]
+        flat = (@sec_base[o] + s.to_i64).to_i32
+        g = pe_group_of(sec)
+        if g >= 0_i64 && comdat?(sec)
+          g = comdat_group(o, flat, sec, g, owners)
+        end
+        @sec_group[flat] = g
+        s = s + 1
+      end
+      o = o + 1
+    end
+    flat = 0
+    while flat < @sec_group.size
+      if @sec_select[flat] == PeConst::COMDAT_ASSOCIATIVE && @sec_assoc[flat] >= 0_i64 && @sec_assoc[flat] < @sec_group.size.to_i64
+        if @sec_group[@sec_assoc[flat].to_i32] < 0_i64
+          @sec_group[flat] = -1_i64
+        end
+      end
+      if @sec_group[flat] >= 0_i64
+        members[@sec_group[flat].to_i32] << flat.to_i64
+      end
+      flat = flat + 1
+    end
+    gi = 0
+    while gi < members.size
+      order = sorted_by_name(members[gi])
+      order.each do |member|
+        sec = section_of(member)
+        align = sec.align.to_i64 < 1_i64 ? 1_i64 : sec.align.to_i64
+        if align > PeConst::SECTION_ALIGN
+          fail("section #{sec.name} is aligned to #{align} bytes, more than the image's 4096-byte pages")
+        end
+        off = pe_align(@gsize[gi], align)
+        @sec_off[member.to_i32] = off
+        @gsize[gi] = off + sec.size
+        if align > @galign[gi]
+          @galign[gi] = align
+        end
+      end
+      gi = gi + 1
+    end
+    @tls_index_off = pe_align(@gsize[PeConst::G_BSS.to_i32], 4_i64)
+    @gsize[PeConst::G_BSS.to_i32] = @tls_index_off + 4_i64
+    if @galign[PeConst::G_BSS.to_i32] < 4_i64
+      @galign[PeConst::G_BSS.to_i32] = 4_i64
+    end
+    if @gsize[PeConst::G_TLS.to_i32] > 0_i64
+      @gsize[PeConst::G_TLSDIR.to_i32] = PeConst::TLS_DIRECTORY
+      @galign[PeConst::G_TLSDIR.to_i32] = 8_i64
+    end
+    if @gsize[PeConst::G_PDATA.to_i32] % PeConst::PDATA_ENTRY != 0_i64
+      fail("the function table holds #{@gsize[PeConst::G_PDATA.to_i32]} bytes, which is not a whole number of 12-byte entries")
+    end
+  end
+
+  # The object and the section of a flat section number.
+  def section_of(flat : Int64) : Section
+    o = @objects.size - 1
+    while o > 0 && @sec_base[o] > flat
+      o = o - 1
+    end
+    @objects[o].sections[(flat - @sec_base[o]).to_i32]
+  end
+
+  # The flat sections of one group in name order; equal names keep their order. An insertion sort: the sections
+  # arrive nearly sorted, since most of a group carries one name.
+  def sorted_by_name(list : Array(Int64)) : Array(Int64)
+    merged = [] of Int64
+    names = [] of String
+    list.each do |flat|
+      name = section_of(flat).name
+      at = merged.size
+      while at > 0 && pe_name_before?(name, names[at - 1])
+        at = at - 1
+      end
+      if at == merged.size
+        merged << flat
+        names << name
+      else
+        merged << merged[merged.size - 1]
+        names << names[names.size - 1]
+        j = merged.size - 2
+        while j > at
+          merged[j] = merged[j - 1]
+          names[j] = names[j - 1]
+          j = j - 1
+        end
+        merged[at] = flat
+        names[at] = name
+      end
+    end
+    merged
+  end
+
+  def use_import(f : Int32, key : Int64, kind : Int64) : Nil
+    @import_used[key] = true
+    @rk[f] = kind
+    @ro[f] = key
+  end
+
+  # Resolves each flat symbol. A defined one takes its group and offset, an absolute one its value, and an
+  # undefined one the winning definition of its name, then what the linker defines, then the floor's import of
+  # that name. A weak external takes the symbol it names as its fallback. Any other undefined name is an error.
+  def resolve_symbols : Nil
+    winners = Hash(String, Int64).new
+    o = 0
+    while o < @objects.size
+      obj = @objects[o]
+      k = 0
+      while k < obj.symbols.size
+        sym = obj.symbols[k]
+        f = (@sym_base[o] + k.to_i64).to_i32
+        if sym.kind == SymbolKind::Absolute
+          @rk[f] = PeConst::R_CONST
+          @ro[f] = sym.value
+        elsif sym.kind != SymbolKind::Undefined
+          sec_flat = (@sec_base[o] + sym.section.to_i64).to_i32
+          g = @sec_group[sec_flat]
+          if g < 0_i64
+            @rk[f] = PeConst::R_DROPPED
+          else
+            @rk[f] = PeConst::R_GROUP
+            @rg[f] = g
+            @ro[f] = @sec_off[sec_flat] + sym.value
+            if sym.binding == SymbolBinding::Global
+              if winners.has_key?(sym.name)
+                fail("symbol #{sym.name} is defined in object #{@sym_obj[winners[sym.name].to_i32]} and in object #{o}")
+              else
+                winners[sym.name] = f.to_i64
+              end
+            end
+          end
+        end
+        k = k + 1
+      end
+      o = o + 1
+    end
+    weak = [] of Int64
+    o = 0
+    while o < @objects.size
+      obj = @objects[o]
+      k = 0
+      while k < obj.symbols.size
+        sym = obj.symbols[k]
+        f = (@sym_base[o] + k.to_i64).to_i32
+        dropped_global = @rk[f] == PeConst::R_DROPPED && sym.binding == SymbolBinding::Global
+        if sym.kind == SymbolKind::Undefined || dropped_global
+          name = sym.name
+          if winners.has_key?(name)
+            w = winners[name].to_i32
+            @rk[f] = @rk[w]
+            @rg[f] = @rg[w]
+            @ro[f] = @ro[w]
+          elsif dropped_global
+            nil
+          elsif sym.binding == SymbolBinding::Weak
+            weak << f.to_i64
+          elsif name == "__ImageBase"
+            @rk[f] = PeConst::R_BASE
+          elsif name == "_tls_index"
+            @rk[f] = PeConst::R_GROUP
+            @rg[f] = PeConst::G_BSS
+            @ro[f] = @tls_index_off
+          elsif name == "_tls_used" && @gsize[PeConst::G_TLS.to_i32] > 0_i64
+            @rk[f] = PeConst::R_GROUP
+            @rg[f] = PeConst::G_TLSDIR
+          elsif @floor_slot_key.has_key?(name)
+            use_import(f, @floor_slot_key[name], PeConst::R_IAT)
+          elsif @floor_key.has_key?(name)
+            use_import(f, @floor_key[name], PeConst::R_THUNK)
+          else
+            fail("undefined symbol #{name}, referenced from object #{o}: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor")
+          end
+        end
+        k = k + 1
+      end
+      o = o + 1
+    end
+    weak.each do |wf|
+      f = wf.to_i32
+      o = @sym_obj[f].to_i32
+      sym = @objects[o].symbols[(wf - @sym_base[o]).to_i32]
+      target = (@sym_base[o] + sym.size).to_i32
+      if @rk[target] == PeConst::R_NONE
+        fail("weak symbol #{sym.name} of object #{o} falls back to #{@sym_name[target]}, which does not resolve")
+      end
+      @rk[f] = @rk[target]
+      @rg[f] = @rg[target]
+      @ro[f] = @ro[target]
+    end
+  end
+
+  # Fixes the import directory's shape: the used keys in table order, each one's slot, and where each table of
+  # .idata starts. The directory comes first, then every lookup table, then every address table, then the
+  # hint/name entries, then the DLL names.
+  def plan_imports : Nil
+    @import_keys = @import_used.keys.sorted
+    return if @import_keys.size == 0
+    dlls = 0_i64
+    last = -1_i64
+    k = 0
+    while k < @import_keys.size
+      key = @import_keys[k]
+      @import_slot[key] = k.to_i64
+      dll = key.unsafe_shr(PeConst::KEY_SHIFT)
+      if dll != last
+        @dll_first << k.to_i64
+        @dll_count << 0_i64
+        dlls = dlls + 1_i64
+        last = dll
+      end
+      @dll_count[@dll_count.size - 1] = @dll_count[@dll_count.size - 1] + 1_i64
+      # A slot's place in its table: one entry per earlier slot, and one terminator per earlier DLL.
+      @slot_iat << (k.to_i64 + dlls - 1_i64) * 8_i64
+      k = k + 1
+    end
+    tables = (@import_keys.size.to_i64 + dlls) * 8_i64
+    @ilt_off = (dlls + 1_i64) * PeConst::IMPORT_ENTRY
+    @ilt_off = pe_align(@ilt_off, 8_i64)
+    @iat_off = @ilt_off + tables
+    @iat_size = tables
+    pos = @iat_off + tables
+    k = 0
+    while k < @import_keys.size
+      @slot_hint << pos
+      pos = pe_align(pos + 2_i64 + import_name(k.to_i64).bytesize.to_i64 + 1_i64, 2_i64)
+      k = k + 1
+    end
+    d = 0
+    while d < @dll_first.size
+      @dll_name_off << pos
+      pos = pos + dll_name(d).bytesize.to_i64 + 1_i64
+      d = d + 1
+    end
+    @gsize[PeConst::G_IDATA.to_i32] = pos
+    @galign[PeConst::G_IDATA.to_i32] = 8_i64
+    @gsize[PeConst::G_THUNK.to_i32] = @import_keys.size.to_i64 * PeConst::THUNK_SIZE
+    @galign[PeConst::G_THUNK.to_i32] = 16_i64
+  end
+
+  def import_name(slot : Int64) : String
+    key = @import_keys[slot.to_i32]
+    @floor_names[key.unsafe_shr(PeConst::KEY_SHIFT).to_i32][(key & CoffConst::WORD_MASK).to_i32]
+  end
+
+  # The name of the d-th DLL the image imports from.
+  def dll_name(d : Int32) : String
+    @floor_dlls[@import_keys[@dll_first[d].to_i32].unsafe_shr(PeConst::KEY_SHIFT).to_i32]
+  end
+
+  # Assigns every group its RVA, and every written section its number, RVA, size and place in the file. The base
+  # relocations are sized later: .reloc is last, so nothing else moves when it grows.
+  def layout : Nil
+    count = 1_i64
+    osec = 0_i64
+    while osec < PeConst::O_RELOC
+      count = count + 1_i64 if out_used?(osec)
+      osec = osec + 1_i64
+    end
+    @headers_size = pe_align(PeConst::PE_OFFSET + PeConst::FILE_HEADER + PeConst::OPTIONAL_HEADER + count * PeConst::SECTION_HEADER, PeConst::FILE_ALIGN)
+    rva = pe_align(@headers_size, PeConst::SECTION_ALIGN)
+    file = @headers_size
+    osec = 0_i64
+    while osec < PeConst::O_RELOC
+      if out_used?(osec)
+        @out_addr[osec.to_i32] = rva
+        @out_file[osec.to_i32] = file
+        at = rva
+        held = rva
+        g = 0_i64
+        while g < PeConst::G_COUNT
+          if pe_out_of(g) == osec && @gsize[g.to_i32] > 0_i64
+            at = pe_align(at, @galign[g.to_i32])
+            @gaddr[g.to_i32] = at
+            at = at + @gsize[g.to_i32]
+            held = at unless g == PeConst::G_BSS
+          end
+          g = g + 1_i64
+        end
+        @out_vsize[osec.to_i32] = at - rva
+        @out_fsize[osec.to_i32] = pe_align(held - rva, PeConst::FILE_ALIGN)
+        @emitted << osec
+        @out_number[osec.to_i32] = @emitted.size.to_i64
+        rva = pe_align(at, PeConst::SECTION_ALIGN)
+        file = file + @out_fsize[osec.to_i32]
+      end
+      osec = osec + 1_i64
+    end
+    @out_addr[PeConst::O_RELOC.to_i32] = rva
+    @out_file[PeConst::O_RELOC.to_i32] = file
+    @gaddr[PeConst::G_RELOC.to_i32] = rva
+    @emitted << PeConst::O_RELOC
+    @out_number[PeConst::O_RELOC.to_i32] = @emitted.size.to_i64
+  end
+
+  def out_used?(osec : Int64) : Bool
+    g = 0_i64
+    while g < PeConst::G_COUNT
+      return true if pe_out_of(g) == osec && @gsize[g.to_i32] > 0_i64
+      g = g + 1_i64
+    end
+    false
+  end
+
+  def iat_rva(slot : Int64) : Int64
+    @gaddr[PeConst::G_IDATA.to_i32] + @iat_off + @slot_iat[slot.to_i32]
+  end
+
+  def thunk_rva(slot : Int64) : Int64
+    @gaddr[PeConst::G_THUNK.to_i32] + slot * PeConst::THUNK_SIZE
+  end
+
+  # Whether a symbol's value is an address in the image, which a stored copy of it must be moved with the image.
+  def address?(f : Int64) : Bool
+    @rk[f.to_i32] != PeConst::R_CONST
+  end
+
+  # The RVA of a symbol, or the value of an absolute one.
+  def value_of(f : Int64) : Int64
+    kind = @rk[f.to_i32]
+    return @gaddr[@rg[f.to_i32].to_i32] + @ro[f.to_i32] if kind == PeConst::R_GROUP
+    return thunk_rva(@import_slot[@ro[f.to_i32]]) if kind == PeConst::R_THUNK
+    return iat_rva(@import_slot[@ro[f.to_i32]]) if kind == PeConst::R_IAT
+    return 0_i64 if kind == PeConst::R_BASE
+    @ro[f.to_i32]
+  end
+
+  # The image section a symbol lies in, or -1 for an absolute one and for the image base.
+  def out_of_symbol(f : Int64) : Int64
+    kind = @rk[f.to_i32]
+    return pe_out_of(@rg[f.to_i32]) if kind == PeConst::R_GROUP
+    return PeConst::O_TEXT if kind == PeConst::R_THUNK
+    return PeConst::O_IDATA if kind == PeConst::R_IAT
+    -1_i64
+  end
+
+  # Visits every kept relocation before the image is written: refuses one that names a symbol of a dropped
+  # section, and records the RVA of every stored 64-bit address. The TLS directory's three addresses follow.
+  def collect_sites : Nil
+    o = 0
+    while o < @objects.size
+      obj = @objects[o]
+      s = 0
+      while s < obj.sections.size
+        sec = obj.sections[s]
+        flat = (@sec_base[o] + s.to_i64).to_i32
+        g = @sec_group[flat]
+        if g >= 0_i64
+          r = 0
+          while r < sec.relocs.size
+            reloc = sec.relocs[r]
+            f = @sym_base[o] + reloc.symbol.to_i64
+            if @rk[f.to_i32] == PeConst::R_DROPPED || @rk[f.to_i32] == PeConst::R_NONE
+              fail("#{sec.name} in object #{o} refers to #{@sym_name[f.to_i32]}, which lies in a section the image does not keep")
+              return
+            end
+            if reloc.kind == RelocKind::Abs64 && address?(f)
+              @sites << @gaddr[g.to_i32] + @sec_off[flat] + reloc.offset
+            end
+            r = r + 1
+          end
+        end
+        s = s + 1
+      end
+      o = o + 1
+    end
+    if @gsize[PeConst::G_TLSDIR.to_i32] > 0_i64
+      dir = @gaddr[PeConst::G_TLSDIR.to_i32]
+      @sites << dir
+      @sites << dir + 8_i64
+      @sites << dir + 16_i64
+    end
+  end
+
+  # The base relocation table: the sites in address order, one block per 4 KiB page, each entry the DIR64 type
+  # and the site's offset in the page, and each block padded to four bytes with an entry that does nothing.
+  def build_base_relocations : Nil
+    sorted = @sites.sorted
+    k = 0
+    while k < sorted.size
+      page = sorted[k] - (sorted[k] % PeConst::SECTION_ALIGN)
+      last = k
+      while last + 1 < sorted.size && sorted[last + 1] < page + PeConst::SECTION_ALIGN
+        last = last + 1
+      end
+      entries = (last - k + 1).to_i64
+      padded = entries + (entries % 2_i64)
+      blob_put(page, 4)
+      blob_put(8_i64 + padded * 2_i64, 4)
+      j = k
+      while j <= last
+        blob_put(PeConst::BASEREL_DIR64 | (sorted[j] - page), 2)
+        j = j + 1
+      end
+      blob_put(0_i64, 2) if padded != entries
+      k = last + 1
+    end
+    if sorted.size == 0
+      blob_put(0_i64, 4)
+      blob_put(12_i64, 4)
+      blob_put(0_i64, 4)
+    end
+    size = @reloc_blob.size.to_i64
+    @gsize[PeConst::G_RELOC.to_i32] = size
+    @out_vsize[PeConst::O_RELOC.to_i32] = size
+    @out_fsize[PeConst::O_RELOC.to_i32] = pe_align(size, PeConst::FILE_ALIGN)
+  end
+
+  def blob_put(value : Int64, width : Int32) : Nil
+    i = 0
+    while i < width
+      @reloc_blob << (value.unsafe_shr(i.to_i64 * 8_i64) & 0xff_i64).to_u8
+      i = i + 1
+    end
+  end
+
+  # The file offset of an RVA in a written section.
+  def file_of(rva : Int64, osec : Int64) : Int64
+    @out_file[osec.to_i32] + rva - @out_addr[osec.to_i32]
+  end
+
+  def group_file(group : Int64) : Int64
+    file_of(@gaddr[group.to_i32], pe_out_of(group))
+  end
+
+  def fits_signed?(v : Int64, bits : Int64) : Bool
+    limit = 1_i64.unsafe_shl(bits - 1_i64)
+    v >= -limit && v < limit
+  end
+
+  def write_image : Bytes
+    reloc = PeConst::O_RELOC.to_i32
+    total = @out_file[reloc] + @out_fsize[reloc]
+    image = Slice(UInt8).new(total.to_i32)
+    image.fill(0_u8)
+    write_sections(image)
+    write_thunks(image)
+    write_imports(image)
+    write_tls_directory(image)
+    apply_relocations(image)
+    sort_function_table(image)
+    at = @out_file[reloc]
+    i = 0
+    while i < @reloc_blob.size
+      image[(at + i.to_i64).to_i32] = @reloc_blob[i]
+      i = i + 1
+    end
+    write_headers(image)
+    image
+  end
+
+  def write_sections(image : Bytes) : Nil
+    o = 0
+    while o < @objects.size
+      obj = @objects[o]
+      s = 0
+      while s < obj.sections.size
+        sec = obj.sections[s]
+        flat = (@sec_base[o] + s.to_i64).to_i32
+        g = @sec_group[flat]
+        if g >= 0_i64 && g != PeConst::G_BSS
+          at = group_file(g) + @sec_off[flat]
+          i = 0
+          while i < sec.bytes.size
+            image[(at + i.to_i64).to_i32] = sec.bytes[i]
+            i = i + 1
+          end
+        end
+        s = s + 1
+      end
+      o = o + 1
+    end
+  end
+
+  # Each thunk is `jmp qword ptr [rip + d]`, where d reaches its import's slot from the end of the instruction.
+  def write_thunks(image : Bytes) : Nil
+    k = 0_i64
+    while k < @import_keys.size.to_i64
+      here = thunk_rva(k)
+      at = file_of(here, PeConst::O_TEXT)
+      pe_put(image, at, 0x25ff_i64, 2)
+      pe_put(image, at + 2_i64, iat_rva(k) - (here + 6_i64), 4)
+      pe_put(image, at + 6_i64, 0xcccc_i64, 2)
+      k = k + 1_i64
+    end
+  end
+
+  def write_imports(image : Bytes) : Nil
+    return if @import_keys.size == 0
+    base = @gaddr[PeConst::G_IDATA.to_i32]
+    file = group_file(PeConst::G_IDATA)
+    d = 0
+    while d < @dll_first.size
+      first = @dll_first[d]
+      entry = file + d.to_i64 * PeConst::IMPORT_ENTRY
+      pe_put(image, entry, base + @ilt_off + @slot_iat[first.to_i32], 4)
+      pe_put(image, entry + 12_i64, base + @dll_name_off[d], 4)
+      pe_put(image, entry + 16_i64, base + @iat_off + @slot_iat[first.to_i32], 4)
+      pe_put_text(image, file + @dll_name_off[d], dll_name(d))
+      d = d + 1
+    end
+    k = 0
+    while k < @import_keys.size
+      hint = base + @slot_hint[k]
+      pe_put(image, file + @ilt_off + @slot_iat[k], hint, 8)
+      pe_put(image, file + @iat_off + @slot_iat[k], hint, 8)
+      pe_put_text(image, file + @slot_hint[k] + 2_i64, import_name(k.to_i64))
+      k = k + 1
+    end
+  end
+
+  # IMAGE_TLS_DIRECTORY64: the template's first and last address, the address of the index word, no callbacks, no
+  # zero fill beyond the template, and the template's alignment in the form a section header states one.
+  def write_tls_directory(image : Bytes) : Nil
+    return if @gsize[PeConst::G_TLSDIR.to_i32] == 0_i64
+    at = group_file(PeConst::G_TLSDIR)
+    start = PeConst::IMAGE_BASE + @gaddr[PeConst::G_TLS.to_i32]
+    pe_put(image, at, start, 8)
+    pe_put(image, at + 8_i64, start + @gsize[PeConst::G_TLS.to_i32], 8)
+    pe_put(image, at + 16_i64, PeConst::IMAGE_BASE + @gaddr[PeConst::G_BSS.to_i32] + @tls_index_off, 8)
+    n = 1_i64
+    a = 1_i64
+    while a < @galign[PeConst::G_TLS.to_i32]
+      a = a * 2_i64
+      n = n + 1_i64
+    end
+    pe_put(image, at + 36_i64, n.unsafe_shl(CoffConst::SCN_ALIGN_SHIFT), 4)
+  end
+
+  def apply_relocations(image : Bytes) : Nil
+    o = 0
+    while o < @objects.size && @failure.nil?
+      obj = @objects[o]
+      s = 0
+      while s < obj.sections.size && @failure.nil?
+        sec = obj.sections[s]
+        flat = (@sec_base[o] + s.to_i64).to_i32
+        g = @sec_group[flat]
+        if g >= 0_i64
+          base = @gaddr[g.to_i32] + @sec_off[flat]
+          file = group_file(g) + @sec_off[flat]
+          r = 0
+          while r < sec.relocs.size && @failure.nil?
+            reloc = sec.relocs[r]
+            apply(image, reloc, @sym_base[o] + reloc.symbol.to_i64, base + reloc.offset, file + reloc.offset, sec.name)
+            r = r + 1
+          end
+        end
+        s = s + 1
+      end
+      o = o + 1
+    end
+  end
+
+  # Applies one relocation. `site` is the RVA of the stored field, and `at` its offset in the file.
+  def apply(image : Bytes, reloc : Reloc, f : Int64, site : Int64, at : Int64, sec_name : String) : Nil
+    kind = reloc.kind
+    name = @sym_name[f.to_i32]
+    s = value_of(f)
+    a = reloc.addend
+    if kind == RelocKind::Abs64
+      if address?(f)
+        pe_put(image, at, PeConst::IMAGE_BASE + s + a, 8)
+      else
+        pe_put(image, at, s + a, 8)
+      end
+    elsif kind == RelocKind::Abs32
+      if address?(f)
+        fail("#{sec_name} holds a 32-bit absolute address of #{name}, which an image the loader moves cannot state")
+        return
+      end
+      pe_put(image, at, s + a, 4)
+    elsif kind == RelocKind::CoffAddr32Nb
+      unless address?(f)
+        fail("#{sec_name} takes the image-relative address of #{name}, which is an absolute value")
+        return
+      end
+      pe_put(image, at, s + a, 4)
+    elsif kind == RelocKind::PcRel32 || kind == RelocKind::X86Branch32
+      unless address?(f)
+        fail("#{sec_name} reaches #{name} relative to the instruction, and #{name} is an absolute value")
+        return
+      end
+      v = s + a - site
+      unless fits_signed?(v, 32_i64)
+        fail("#{sec_name} reaches #{name} out of 32-bit range")
+        return
+      end
+      pe_put(image, at, v, 4)
+    elsif kind == RelocKind::CoffSecRel32 || kind == RelocKind::CoffSection
+      osec = out_of_symbol(f)
+      if osec < 0_i64
+        fail("#{sec_name} asks for the section of #{name}, which lies in none")
+        return
+      end
+      if kind == RelocKind::CoffSection
+        pe_put(image, at, @out_number[osec.to_i32] + a, 2)
+      else
+        pe_put(image, at, s + a - @out_addr[osec.to_i32], 4)
+      end
+    else
+      fail("relocation kind #{kind} in #{sec_name} has no x86_64 PE form")
+    end
+  end
+
+  # The loader searches the function table by address, so its entries are written in address order.
+  def sort_function_table(image : Bytes) : Nil
+    size = @gsize[PeConst::G_PDATA.to_i32]
+    return if size == 0_i64
+    file = group_file(PeConst::G_PDATA)
+    count = size // PeConst::PDATA_ENTRY
+    keys = [] of Int64
+    k = 0_i64
+    while k < count
+      keys << (pe_get(image, file + k * PeConst::PDATA_ENTRY, 4).unsafe_shl(PeConst::KEY_SHIFT) | k)
+      k = k + 1_i64
+    end
+    keys = keys.sorted
+    copy = Slice(UInt8).new(size.to_i32)
+    i = 0
+    while i < copy.size
+      copy[i] = image[(file + i.to_i64).to_i32]
+      i = i + 1
+    end
+    k = 0_i64
+    while k < count
+      from = (keys[k.to_i32] & CoffConst::WORD_MASK) * PeConst::PDATA_ENTRY
+      j = 0_i64
+      while j < PeConst::PDATA_ENTRY
+        image[(file + k * PeConst::PDATA_ENTRY + j).to_i32] = copy[(from + j).to_i32]
+        j = j + 1_i64
+      end
+      k = k + 1_i64
+    end
+  end
+
+  def put_directory(image : Bytes, index : Int64, rva : Int64, size : Int64) : Nil
+    at = PeConst::PE_OFFSET + PeConst::FILE_HEADER + 112_i64 + index * 8_i64
+    pe_put(image, at, rva, 4)
+    pe_put(image, at + 4_i64, size, 4)
+  end
+
+  def write_headers(image : Bytes) : Nil
+    winner = -1_i64
+    f = 0
+    while f < @sym_name.size && winner < 0_i64
+      if @sym_name[f] == @entry && @rk[f] == PeConst::R_GROUP
+        sym = @objects[@sym_obj[f].to_i32].symbols[(f.to_i64 - @sym_base[@sym_obj[f].to_i32]).to_i32]
+        if sym.binding == SymbolBinding::Global && sym.kind != SymbolKind::Undefined
+          winner = f.to_i64
+        end
+      end
+      f = f + 1
+    end
+    if winner < 0_i64
+      fail("no #{@entry} to start from")
+      return
+    end
+    if pe_out_of(@rg[winner.to_i32]) != PeConst::O_TEXT
+      fail("the entry #{@entry} is not code")
+      return
+    end
+    # The DOS header, and the program that tells DOS what this file is.
+    pe_put(image, 0_i64, 0x5a4d_i64, 2)
+    pe_put(image, 2_i64, 0x90_i64, 2)
+    pe_put(image, 4_i64, 3_i64, 2)
+    pe_put(image, 8_i64, 4_i64, 2)
+    pe_put(image, 12_i64, 0xffff_i64, 2)
+    pe_put(image, 16_i64, 0xb8_i64, 2)
+    pe_put(image, 24_i64, 0x40_i64, 2)
+    pe_put(image, 60_i64, PeConst::PE_OFFSET, 4)
+    pe_put(image, 64_i64, 0x0eba1f0e_i64, 4)
+    pe_put(image, 68_i64, 0xcd09b400_i64, 4)
+    pe_put(image, 72_i64, 0x21cd4c01b821_i64, 6)
+    pe_put_text(image, 78_i64, "This program cannot be run in DOS mode.\r\r\n$")
+    pe = PeConst::PE_OFFSET
+    pe_put(image, pe, 0x4550_i64, 4)
+    pe_put(image, pe + 4_i64, PeConst::MACHINE_AMD64, 2)
+    pe_put(image, pe + 6_i64, @emitted.size.to_i64, 2)
+    pe_put(image, pe + 20_i64, PeConst::OPTIONAL_HEADER, 2)
+    pe_put(image, pe + 22_i64, PeConst::IMAGE_FLAGS, 2)
+    opt = pe + PeConst::FILE_HEADER
+    reloc = PeConst::O_RELOC.to_i32
+    initialized = 0_i64
+    @emitted.each do |osec|
+      initialized = initialized + @out_fsize[osec.to_i32] unless osec == PeConst::O_TEXT
+    end
+    pe_put(image, opt, PeConst::PE32_PLUS, 2)
+    pe_put(image, opt + 2_i64, 14_i64, 1)
+    pe_put(image, opt + 4_i64, @out_fsize[PeConst::O_TEXT.to_i32], 4)
+    pe_put(image, opt + 8_i64, initialized, 4)
+    pe_put(image, opt + 16_i64, value_of(winner), 4)
+    pe_put(image, opt + 20_i64, @out_addr[PeConst::O_TEXT.to_i32], 4)
+    pe_put(image, opt + 24_i64, PeConst::IMAGE_BASE, 8)
+    pe_put(image, opt + 32_i64, PeConst::SECTION_ALIGN, 4)
+    pe_put(image, opt + 36_i64, PeConst::FILE_ALIGN, 4)
+    pe_put(image, opt + 40_i64, 6_i64, 2)
+    pe_put(image, opt + 48_i64, 6_i64, 2)
+    pe_put(image, opt + 56_i64, pe_align(@out_addr[reloc] + @out_vsize[reloc], PeConst::SECTION_ALIGN), 4)
+    pe_put(image, opt + 60_i64, @headers_size, 4)
+    pe_put(image, opt + 68_i64, PeConst::SUBSYSTEM_CONSOLE, 2)
+    pe_put(image, opt + 70_i64, PeConst::DLL_FLAGS, 2)
+    pe_put(image, opt + 72_i64, PeConst::STACK_RESERVE, 8)
+    pe_put(image, opt + 80_i64, PeConst::STACK_COMMIT, 8)
+    pe_put(image, opt + 88_i64, PeConst::HEAP_RESERVE, 8)
+    pe_put(image, opt + 96_i64, PeConst::HEAP_COMMIT, 8)
+    pe_put(image, opt + 108_i64, PeConst::DIRECTORIES, 4)
+    if @import_keys.size > 0
+      idata = @gaddr[PeConst::G_IDATA.to_i32]
+      put_directory(image, PeConst::DIR_IMPORT, idata, (@dll_first.size.to_i64 + 1_i64) * PeConst::IMPORT_ENTRY)
+      put_directory(image, PeConst::DIR_IAT, idata + @iat_off, @iat_size)
+    end
+    if @gsize[PeConst::G_PDATA.to_i32] > 0_i64
+      put_directory(image, PeConst::DIR_EXCEPTION, @gaddr[PeConst::G_PDATA.to_i32], @gsize[PeConst::G_PDATA.to_i32])
+    end
+    put_directory(image, PeConst::DIR_BASERELOC, @out_addr[reloc], @out_vsize[reloc])
+    if @gsize[PeConst::G_TLSDIR.to_i32] > 0_i64
+      put_directory(image, PeConst::DIR_TLS, @gaddr[PeConst::G_TLSDIR.to_i32], PeConst::TLS_DIRECTORY)
+    end
+    k = 0
+    while k < @emitted.size
+      osec = @emitted[k]
+      at = opt + PeConst::OPTIONAL_HEADER + k.to_i64 * PeConst::SECTION_HEADER
+      pe_put_text(image, at, pe_out_name(osec))
+      pe_put(image, at + 8_i64, @out_vsize[osec.to_i32], 4)
+      pe_put(image, at + 12_i64, @out_addr[osec.to_i32], 4)
+      pe_put(image, at + 16_i64, @out_fsize[osec.to_i32], 4)
+      pe_put(image, at + 20_i64, @out_file[osec.to_i32], 4)
+      pe_put(image, at + 36_i64, pe_out_flags(osec), 4)
+      k = k + 1
+    end
+  end
+end
+
+# A linked image, and what the linker counted while it wrote it: the names it imports and the DLLs they are in.
+pub class PeImage
+  getter bytes : Bytes
+  getter imports : Int64
+  getter dlls : Int64
+
+  def initialize(@bytes : Bytes, @imports : Int64, @dlls : Int64)
+  end
+end
+
+# Links COFF objects of x86_64 into a PE32+ console executable that starts at `entry`. Returns the image with the
+# linker's own count of its imports, or the reason the link stopped.
+pub def link_pe_image(objects : Array(ObjectFile), entry : String) : PeImage | String
+  exe = PeExe.new(objects, entry)
+  result = exe.run
+  if result.is_a?(String)
+    return result.as(String)
+  end
+  PeImage.new(result.as(Bytes), exe.import_keys.size.to_i64, exe.dll_first.size.to_i64)
+end
+
+# Links COFF objects of x86_64 into a PE32+ console executable that starts at `entry`. Returns the file bytes, or
+# the reason the link stopped. Deterministic: the same objects give the same bytes.
+pub def link_pe(objects : Array(ObjectFile), entry : String) : Bytes | String
+  PeExe.new(objects, entry).run
+end

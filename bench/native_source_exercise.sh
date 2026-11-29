@@ -388,6 +388,8 @@ check_subtraction_output() {
   fi
   if [ "$HOST_OS" = darwin ]; then native_signature_ok "$result" || return 2; fi
   rc="$(run_fixture "$WORK/mut-b.out" "$WORK/mut-b.err" "$(native_path "$result")")"
+  # A Windows process exits with all 32 bits of main's result, so -58 arrives whole and not as its low byte.
+  if [ "$HOST_OS" = windows ] && [ "$rc" = "invalid-exit:4294967238" ]; then rc=198; fi
   case "$rc" in
     ''|*[!0-9]*) echo "INVALID: subtraction mutant terminated with $rc"; cat "$WORK/mut-b.err"; return 2 ;;
   esac

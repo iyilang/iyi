@@ -12,6 +12,24 @@ def ssub32(a : Int32, b : Int32) : Int64
   value > 2147483647_i64 || value < -2147483648_i64 ? -132_i64 : value
 end
 
+def tagged_i32(value : Int64) : Int64
+  if value > 2147483647_i64
+    value - 4294967296_i64 + 10000000000_i64
+  elsif value < -2147483648_i64
+    value + 4294967296_i64 + 10000000000_i64
+  else
+    value
+  end
+end
+
+def sadd32_value(a : Int32, b : Int32) : Int64
+  tagged_i32(a.to_i64 + b.to_i64)
+end
+
+def ssub32_value(a : Int32, b : Int32) : Int64
+  tagged_i32(a.to_i64 - b.to_i64)
+end
+
 def wrap_add32(a : Int32, b : Int32) : Int64
   (a &+ b).to_i64
 end
@@ -64,3 +82,9 @@ puts "#{udiv3(4294967295_u32)}"
 puts "#{udiv1(4294967295_u32)}"
 puts "#{urem7(4294967295_u32)}"
 puts "#{urem7(10_u32)}"
+puts "#{sadd32_value(2147483647_i32, 1_i32)}"
+puts "#{sadd32_value(-2147483648_i32, -1_i32)}"
+puts "#{sadd32_value(-5_i32, 3_i32)}"
+puts "#{ssub32_value(2147483647_i32, -1_i32)}"
+puts "#{ssub32_value(-2147483648_i32, 1_i32)}"
+puts "#{ssub32_value(-5_i32, 3_i32)}"

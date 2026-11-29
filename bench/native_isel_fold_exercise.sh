@@ -278,6 +278,8 @@ expect("leaf", "nonleaf", [op("StpFpLr"), op("Bl"), op("LdpFpLr")])
 for clean in (0, 1):
     expect("narrow", "sadd32", [r"^  Adds/32 ", op("Bcond")], [r"^  Adds/64", op("Cmp"), op("Cset")], clean)
     expect("narrow", "ssub32", [r"^  Subs/32 ", op("Bcond")], [r"^  Subs/64", op("Cmp"), op("Cset")], clean)
+    expect("narrow", "sadd32_value", [r"^  Adds/32 ", op("Cset")], [r"^  Adds/64", op("Cmp")], clean)
+    expect("narrow", "ssub32_value", [r"^  Subs/32 ", op("Cset")], [r"^  Subs/64", op("Cmp")], clean)
     expect("narrow", "wrap_add32", [r"^  Add/64[\s\S]*^  Sbfm/"], [], clean)
     expect("narrow", "nsw_add32", [r"^  Add/64"], [r"^  Add/64[\s\S]*^  Sbfm/"], clean)
     expect("narrow", "nsw_mul16", [r"^  Mul/64"], [r"^  Mul/64[\s\S]*^  Sbfm/"], clean)

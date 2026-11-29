@@ -43,6 +43,7 @@ CORPUS=(
   "bench/fixtures/formatter_proc_literal.iyi"
   "bench/fixtures/formatter_assign_if.iyi"
   "bench/fixtures/formatter_enum_body.fixture"
+  "bench/fixtures/formatter_wrapping_operators.iyi"
   "samples/iyi/calc.iyi"
   "samples/iyi/collections.iyi"
   "samples/iyi/derive.iyi"
@@ -668,6 +669,11 @@ run_fixture_proof "aligned assigned numbers not right-aligned" \
   'align_infos(lines, @assign_infos)' \
   'lines.size' \
   "bench/fixtures/formatter_enum_body.fixture"
+
+run_fixture_proof "wrapping operators not written as binary operators" \
+  'name == "**" || name == "&+" || name == "&-" || name == "&*" || name == "&**"' \
+  'name == "**"' \
+  "bench/fixtures/formatter_wrapping_operators.iyi"
 echo "  $MUTATIONS_RUN mutation proofs run"
 
 echo

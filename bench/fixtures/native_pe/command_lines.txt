@@ -1,0 +1,3 @@
+"{image}"-x y
+"{image}""quoted" z
+"{image}"tail" more

@@ -28,6 +28,7 @@ import compiler/ir/inst::{Attribute, Block, CallConv}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param}
 import compiler/ir/module::{Module}
+import compiler/platform/target::{Target}
 import compiler/lower/cast::{assign, clear_value_holes, to_rhs, upcast}
 import compiler/lower/context::{BodyVisit, Lowerer, LowerContext, LowerSavedState, LowerVar}
 import compiler/lower/locals::{preallocate_locals}
@@ -46,7 +47,8 @@ import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, Gen
 # name, `^` and the defining owner when that owner is not the receiver, then `#` (or `::` for a
 # metaclass owner). Then the name, the argument types in `<>`, each by its full name, then `:`
 # and the return type. A def with no argument has no `<>`. The hosted escaping of a name that is
-# not a plain identifier is not ported: the caller refuses such a name. `self_type` is nil for a
+# not a plain identifier is not ported: the caller refuses such a name. The symbol the module
+# carries is `safe_mangling` of this text, which the callers that name a function apply. `self_type` is nil for a
 # top-level def. A caller that still passes a metaclass as `self_type` and no `class_owner` is
 # the hosted metaclass owner: the instance type and `::`, not `Owner.class#`.
 # The recorded defining owner overrides the nearest name match when it lies on the receiver's walk.
@@ -261,7 +263,7 @@ pub def target_def_fun(low : Lowerer, target : Def, self_type : Type?, arg_types
     block_type = low.analysed.type_of?(block_arg.as(ASTNode))
     raise "BUG: captured block parameter has no type" if block_type.nil?
   end
-  name = mangled_name(target.name, self_type, arg_types, ret, class_owner, block_type, low.analysed.program.def_owner(target))
+  name = safe_mangling(low.module.target, mangled_name(target.name, self_type, arg_types, ret, class_owner, block_type, low.analysed.program.def_owner(target)))
   if existing = low.module.get_function?(name)
     expected = arg_types.size
     expected += 1 unless self_type.nil?
@@ -319,11 +321,29 @@ pub def declared_or_defined_fun(low : Lowerer, name : String, fn_type : IrType) 
   fn
 end
 
+# The hosted `Iyi.safe_mangling` (codegen.cr:3702), which `Def#mangled_name` (ast.cr:88) and `fun_literal_name`
+# (codegen.cr:1140) end with: for an MSVC target every character that is not an ASCII letter, a digit or `_` is
+# written `.XX.`, its code point in upper-case hex (`*Counter#increment` is `.2A.Counter.23.increment`). Every
+# other target takes the name as written. The rule reads the target, never the host.
+pub def safe_mangling(target : Target, name : String) : String
+  return name unless target.msvc?
+  String.build do |str|
+    name.each_char do |char|
+      if char.ascii_alphanumeric? || char == '_'
+        str << char.to_s
+      else
+        str << "." << char.ord.to_s(16).upcase << "."
+      end
+    end
+  end
+end
+
 # The calling convention of a function with a body (import.iyi convention_of, the rule the native back end
-# reads the oracle with): a def, named with a leading `*` or `~`, is `Iyi`; a `fun` and the runtime's entry
-# points (`__crystal_raise_overflow`, `main`) are `C`. The hosted code emits both as `ccc`; the IR keeps them apart.
-pub def def_convention(name : String) : CallConv
-  return CallConv::Iyi if name.starts_with?("*") || name.starts_with?("~")
+# reads the oracle with): a def, named with a leading `*` or `~` as its target spells them (`.2A.` and `.7E.`
+# for MSVC), is `Iyi`; a `fun` and the runtime's entry points (`__crystal_raise_overflow`, `main`) are `C`. The
+# hosted code emits both as `ccc`; the IR keeps them apart.
+pub def def_convention(target : Target, name : String) : CallConv
+  return CallConv::Iyi if name.starts_with?(safe_mangling(target, "*")) || name.starts_with?(safe_mangling(target, "~"))
   CallConv::C
 end
 
@@ -335,7 +355,7 @@ end
 pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type?, arg_types : Array(Type), fn_type : IrType, ret_ir : IrType, ret : Type, class_owner : Type? = nil, closure_source : LowerContext? = nil) : Function
   fn = declared_or_defined_fun(low, name, fn_type)
   low.emitting[name] = true
-  fn.call_convention = def_convention(name)
+  fn.call_convention = def_convention(low.module.target, name)
   fn.linkage = Linkage::Internal
   add_body_attributes(fn, low.module.triple)
   fn.attrs << Attribute.new("noinline", 0_u64, nil, nil) if target.no_inline
@@ -535,14 +555,21 @@ pub def darwin_triple?(triple : String) : Bool
   triple.includes?("darwin") || triple.includes?("macosx")
 end
 
+# Whether the hosted `iyi_probe_stack` (codegen.cr:842) marks this target's functions: not Windows, where a
+# frame over a page calls `__chkstk` and LLVM reads the attribute as the probe function's name, and not
+# wasm32, whose stack is not paged.
+pub def probe_stack_triple?(triple : String) : Bool
+  !(triple.includes?("windows") || triple.includes?("win32") || triple.starts_with?("wasm32"))
+end
+
 # The attributes a function with a body carries (hosted codegen_fun, fun.cr:437-450): the unwind
-# table, the frame pointers on darwin, and probe-stack (hosted finish, codegen.cr:833).
+# table, the frame pointers on darwin, and probe-stack where the target has it (hosted finish, codegen.cr:833).
 pub def add_body_attributes(fn : Function, triple : String) : Nil
   fn.attrs << Attribute.new("uwtable", 0_u64, uwtable_kind(triple), nil)
   if darwin_triple?(triple)
     fn.attrs << Attribute.new("frame-pointer", 0_u64, "all", nil)
   end
-  fn.attrs << Attribute.new("probe-stack", 0_u64, "inline-asm", nil)
+  fn.attrs << Attribute.new("probe-stack", 0_u64, "inline-asm", nil) if probe_stack_triple?(triple)
 end
 
 # Whether a function already carries the attribute of this name.
@@ -557,7 +584,7 @@ end
 
 # The hosted attributes of the functions that codegen_fun does not make: the module's `main`
 # (uwtable, frame pointers, probe-stack, as hosted define_main_function) and `__crystal_main`
-# (probe-stack). Every function with a body gets probe-stack, as the hosted finish does.
+# (probe-stack). Every function with a body gets probe-stack where the target has it, as the hosted finish does.
 # Called once by codegen_program after `main` is defined. Defs already carry theirs.
 pub def function_attributes(m : Module) : Nil
   m.functions.each do |fn|
@@ -568,7 +595,7 @@ pub def function_attributes(m : Module) : Nil
         fn.attrs << Attribute.new("frame-pointer", 0_u64, "all", nil)
       end
     end
-    next if has_attr?(fn, "probe-stack")
+    next if has_attr?(fn, "probe-stack") || !probe_stack_triple?(m.triple)
     fn.attrs << Attribute.new("probe-stack", 0_u64, "inline-asm", nil)
   end
 end

@@ -225,7 +225,7 @@ def is_doc(path):
 def is_selfhost(path):
     return ((path.startswith("src/compiler/") and path.endswith((".iyi", ".ir")))
             or path.startswith(("bench/selfhost_", "bench/native_", "bench/macro_", "bench/fixtures/"))
-            or path == "bench/lib/host.sh")
+            or path in ("bench/lib/host.sh", "bench/lib/native_pe.sh"))
 
 
 def is_stale(path):

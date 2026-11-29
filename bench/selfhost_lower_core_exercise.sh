@@ -1416,8 +1416,8 @@ if folded_branch_check lower_responds_union && responds_refusal_check; then
     '  answer = static_responds_to(TypeIndirection.remove_indirection(t.as(Type)), node.name)' \
     '  answer = responds_to_name?(t.as(Type), node.name).as(Bool?)' -- folded_branch_check lower_responds_union || status=1
   prove_mutation "responds_to? of a receiver whose types answer differently is folded to false" "$REPO/src/compiler/lower/call.iyi" \
-    '      return nil if !answer.nil? && answer != member_answer' \
-    '      return false if !answer.nil? && answer != member_answer' -- responds_refusal_check || status=1
+    $'    return false if answering == 0\n    return nil' \
+    $'    return false if answering == 0\n    return false' -- responds_refusal_check || status=1
   prove_mutation "responds_to? of a virtual receiver ignores its subclasses" "$REPO/src/compiler/lower/call.iyi" \
     '    return subclass_responds_to?(base, name) ? nil : false' \
     '    return false' -- responds_refusal_check || status=1

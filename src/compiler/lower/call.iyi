@@ -1498,14 +1498,18 @@ end
 # answers and otherwise the subclasses that answer).
 def static_responds_to(t : Type, name : String) : Bool?
   if t.is_a?(UnionType)
-    answer : Bool? = nil
-    t.as(UnionType).union_types.each do |member|
-      member_answer = static_responds_to(TypeIndirection.remove_indirection(member), name)
+    members = t.as(UnionType).union_types
+    answering = 0
+    i = 0
+    while i < members.size
+      member_answer = static_responds_to(TypeIndirection.remove_indirection(members[i]), name)
       return nil if member_answer.nil?
-      return nil if !answer.nil? && answer != member_answer
-      answer = member_answer
+      answering += 1 if member_answer
+      i += 1
     end
-    return answer
+    return true if answering == members.size
+    return false if answering == 0
+    return nil
   end
   if t.is_a?(VirtualType)
     base = t.as(VirtualType).base_type

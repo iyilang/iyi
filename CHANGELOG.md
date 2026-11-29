@@ -1278,6 +1278,19 @@
 
 ### Fixed
 
+- **The darwin fresh-runner receipt audit hits when the project's Mac runs
+  its producer on another runner.** The Mac's three runners have three work
+  directories and PATHs, and a receipt's keys take in paths: `TMPDIR` and
+  `PWD` (the compiler environment), the checkout's path (the profile's cwd,
+  and the call path moves with it),
+  `IYI_CACHE_DIR` (the profile's argv) and PATH (the link key). All 18
+  samples missed with `compiler environment changed` in job 141476096466.
+  `stale-darwin` and `stale-darwin-fresh` now record and read receipts in a
+  directory named by the run, `$HOME/iyi-ci/run-<id>-stale`: its temporary
+  and cache directories and an APFS clone of the checkout. On macOS
+  `bench/stale_ci.sh stale-path` keeps only the system's and Homebrew's bin
+  and sbin directories, as it keeps the system's on Windows.
+
 - **A layout fold taken during typing is settled to the final layout once the compiler has typed everything, including the code its cleanup types.** `sizeof`, `alignof`, `instance_sizeof`, `instance_alignof` and `offsetof` could fold to a size the typer saw before a module held by value gained implementors, or before a container it was cached in had its element grow. In a `--crystal` build, `arr.dup` of an array of `{Int32, M}` could then return a zeroed element and trap when printed. Settling runs at the end of semantic analysis, after the cleanup has typed its own raises, tuple and proc literals, and splats, so a module that only that code grows is part of the final layout. A stale expression fold is corrected in place. A fold inside a generic type argument keeps its value, because the type is already built, and so does every expression that shares that layout with it, so the program's types and numbers agree. A literal that later code used as a type variable or a cast is kept as it was. A native program refuses a stale type argument, or such a literal, with a compile error at that expression, and refuses codegen that types code which grows a layout a settled fold reaches. A native program also gets a fresh shared layout typer after settling, and the write barrier sizes with its module's typer. `--crystal` output changes only where Crystal 1.21.0 folded two different sizes for one type. `IYI_LAYOUT_FOLD_REPORT=1` prints each stale fold and each open layout to stderr. Not covered: a macro that reads a stale constant but never uses its value, and an autocast whose fit is the same at both values, are refused under the native gate. Neither takes a wrong native type.
 - A value taken from a layout fold before it settles is judged by what took it. A type argument, an enum value or a typing decision that the final layout would change, and any macro that read the value, is refused under the native gate and kept under `--crystal`, with the expressions sharing its layout. A type argument or enum value computed from several folds is judged against the values the program ends with, so one kept input keeps the others. A use the final layout leaves unchanged, and any value only an expression uses, takes the final layout.
 

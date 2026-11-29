@@ -1337,6 +1337,16 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
     codegen_node(low, else_node)
     return
   end
+  if low.analysed.type_of?(cond_node).nil?
+    # Hosted cleanup replaces a condition that has no type with a raise (untyped_expression), and the `if`
+    # is then that raise (`node_cond.no_returns?`). Lowering the condition ends the block; when it does not,
+    # the condition is the BUG cond_bool reports.
+    low.needs_value = true
+    codegen_node(low, cond_node)
+    low.needs_value = wants
+    return if block_ended?(low)
+    cond_bool(low, cond_node, low.last.as(Value))
+  end
   blocks = low.new_blocks(["then", "else"])
   then_block = blocks[0]
   else_block = blocks[1]

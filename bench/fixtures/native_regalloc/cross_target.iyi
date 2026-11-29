@@ -4,7 +4,7 @@ import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind
 import compiler/native/target::{isa_amd64}
 import compiler/native/amd64/abi::{x86_64_target}
 import compiler/native/amd64/opcodes::{XOp}
-import compiler/native/regalloc_linear::{coalesce_copies, rewrite_spills}
+import compiler/native/regalloc_linear::{allocate_linear, coalesce_copies, rewrite_spills}
 
 # An earlier early-clobber instruction uses the source and defines the destination. Both die there,
 # then the source is redefined and copied to the destination. The later copy must not merge the pair.
@@ -40,6 +40,36 @@ def constrained_merge(amd64 : Bool, atomic : Bool) : Int32
   coalesce_copies(fn)
 end
 
+# An x86 two-address operation keeps its tied destination separate from its other live input.
+def tied_overlap(windows : Bool) : Int32
+  fn = MFunction.new("tied")
+  fn.isa = isa_amd64
+  fn.regs = x86_64_target(windows).regs
+  block = MBlock.new(0, "entry")
+  fn.blocks << block
+  src = fn.new_vreg(RegClass::Gpr)
+  dst = fn.new_vreg(RegClass::Gpr)
+  init = MInst.new(XOp::MovImm.value.to_i32)
+  init.defs << Operand.new(OperandKind::Virtual, src)
+  block.insts << init
+  copy = MInst.new(XOp::Mov.value.to_i32)
+  copy.defs << Operand.new(OperandKind::Virtual, dst)
+  copy.uses << Operand.new(OperandKind::Virtual, src)
+  block.insts << copy
+  add = MInst.new(XOp::Add.value.to_i32)
+  add.defs << Operand.new(OperandKind::Virtual, dst)
+  add.uses << Operand.new(OperandKind::Virtual, dst)
+  add.uses << Operand.new(OperandKind::Virtual, src)
+  block.insts << add
+  consume = MInst.new(XOp::Mov.value.to_i32)
+  consume.defs << Operand.new(OperandKind::Physical, 0)
+  consume.uses << Operand.new(OperandKind::Virtual, dst)
+  block.insts << consume
+  allocate_linear(fn)
+  return 1 if add.defs[0].reg != add.uses[0].reg || add.defs[0].reg == add.uses[1].reg
+  0
+end
+
 # Return the instruction counts for both directions through a spilled slot. An ordinary fixed GPR
 # uses a direct slot transfer; rsp and rbp must take the existing scratch-register path instead.
 def spill_copy_count(windows : Bool, reg : Int32, to_fixed : Bool) : Int32
@@ -71,5 +101,6 @@ def spill_copy_count(windows : Bool, reg : Int32, to_fixed : Bool) : Int32
 end
 
 puts "constraints #{constrained_merge(false, true)} #{constrained_merge(false, false)} #{constrained_merge(true, false)}"
+puts "tied #{tied_overlap(false)} #{tied_overlap(true)}"
 puts "sysv #{spill_copy_count(false, 4, true)} #{spill_copy_count(false, 5, true)} #{spill_copy_count(false, 0, true)} #{spill_copy_count(false, 4, false)} #{spill_copy_count(false, 5, false)} #{spill_copy_count(false, 0, false)}"
 puts "win64 #{spill_copy_count(true, 4, true)} #{spill_copy_count(true, 5, true)} #{spill_copy_count(true, 0, true)} #{spill_copy_count(true, 4, false)} #{spill_copy_count(true, 5, false)} #{spill_copy_count(true, 0, false)}"

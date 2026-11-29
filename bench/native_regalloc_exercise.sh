@@ -1349,12 +1349,12 @@ check_cross_target() {
     return 2
   fi
   values=$("$exe") || return 2
-  expected=$(printf 'constraints 0 0 0\nsysv 2 2 1 3 3 2\nwin64 2 2 1 3 3 2')
+  expected=$(printf 'constraints 0 0 0\ntied 0 0\nsysv 2 2 1 3 3 2\nwin64 2 2 1 3 3 2')
   if [ "$values" != "$expected" ]; then
     printf 'cross-target allocator invariants failed:\n%s\n' "$values"
     return 1
   fi
-  echo "cross-target: early-clobber operands stay distinct; rsp and rbp use the normal spill path"
+  echo "cross-target: early-clobber and tied operands stay distinct; rsp and rbp use the normal spill path"
 }
 if ! check_cross_target "$DRV" >"$WORK/cross_target.pristine.log" 2>&1; then
   cat "$WORK/cross_target.pristine.log"
@@ -1595,6 +1595,10 @@ prove_mutation "coalescing: ignore early-clobber input and output overlap" \
   src/compiler/native/regalloc_linear.iyi check_cross_target \
   '      if distinct_inputs_and_defs?(fn.isa, inst) # coalesce-distinct-inputs' \
   '      if false && distinct_inputs_and_defs?(fn.isa, inst) # coalesce-distinct-inputs'
+prove_mutation "coalescing: merge an x86 tied result with its other live input" \
+  src/compiler/native/regalloc_linear.iyi check_cross_target \
+  '    unless conflict[k] || taken[d] || taken[s]' \
+  '    unless (conflict[k] && fn.name != "tied") || taken[d] || taken[s]'
 prove_mutation "spilled copy: load directly into a reserved physical register" \
   src/compiler/native/regalloc_linear.iyi check_cross_target \
   'd.reg < 31 && !member?(regs.reserved, d.reg)' \

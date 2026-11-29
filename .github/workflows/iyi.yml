@@ -2878,12 +2878,77 @@ jobs:
             grep -qE "^2 +[^ ]*alpha[^ ]* at .*std_debug_cross\.iyi:24:" cross/debug-aarch64.txt &&
             echo "aarch64: std/debug named every frame"; } || exit 1
 
+  # The darwin compiler, built once a run. `darwin` and the eight
+  # selfhost-darwin shards each built the same release `iyi` and daemon from
+  # the same commit: 6 minutes of each job on a six-core M5 Pro (job
+  # 141241487991) and 22 on GitHub's three-core macos-15, where the eight
+  # shards of a fork's pull request spent about half their minutes building.
+  # It is built here once, in release mode as `iyi-tarball` builds it, and
+  # handed on as an artifact, the way the Linux `build` job hands on its
+  # compiler. The jobs that build a debug `iyi` (darwin-std, darwin-heap22,
+  # the siblings shards and the stale jobs) still build their own.
+  darwin-build:
+    needs: plan
+    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin-build') }}
+    # The project's Mac runners, or GitHub's macos-15 for a fork's pull
+    # request (the darwin job's comment says why).
+    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.4"
+    # Seventy-five: the build is 22 minutes on macos-15, and a run that
+    # finds no static LLVM in the cache builds it first, 25 to 37 (the
+    # darwin job's comments have both measurements).
+    timeout-minutes: 75
+    name: "Build `iyi` for darwin arm64"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the bootstrap toolchain
+        run: |
+          sw_vers
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          xcodebuild -version
+          # The same setup as the other darwin jobs (the darwin job's comments
+          # say why): only what is missing, the job's own temporary and cache
+          # directories, and no compiler or linker flags of the machine's.
+          for f in crystal coreutils pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
+          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "IYI_CACHE_DIR=$RUNNER_TEMP/iyi-cache" >> "$GITHUB_ENV"
+          echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
+          for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
+          echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
+      - name: Restore the static LLVM (GitHub's runner)
+        if: runner.environment == 'github-hosted'
+        id: llvm-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/llvm-static
+          key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
+      - name: The static LLVM, from the cache or this machine's own copy
+        env:
+          LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
+          LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
+        run: bash bench/ci_darwin_llvm.sh
+      # What `iyi-tarball` builds before it packages: both binaries in
+      # release mode, and the guard that refuses an unoptimised one.
+      - name: Build `iyi` and its daemon, in release mode
+        run: make iyi iyi-daemon check_iyi_is_release release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: iyi-release-darwin-arm64
+          path: |
+            .build/iyi
+            .build/iyi-daemon
+          if-no-files-found: error
+          retention-days: 1
+
   # darwin arm64 is a run target now (SPEC.md III.4.8): the concurrency
   # runtime's kqueue arm, the panic registry and every sample run natively on
-  # the machine most developers sit in front of. The compiler is built here
-  # rather than downloaded, because the artifact above is a Linux binary and
-  # this job's whole point is the other platform. The gates are the same
-  # ones a Linux push answers for: samples, III.4's exercise, III.1.4's
+  # the machine most developers sit in front of. The compiler is darwin's
+  # own, built in darwin-build above rather than taken from the Linux `build`
+  # job, because this job's whole point is the other platform. The gates are
+  # the same ones a Linux push answers for: samples, III.4's exercise, III.1.4's
   # panics, III.9's floor — the darwin floor being "libSystem and nothing
   # else", which bench/dependency_floor.sh holds as an exact symbol list —
   # and the thread floor, whose darwin arm is the pthreads price by name.
@@ -2893,7 +2958,7 @@ jobs:
   # directory (BSD cp's trailing-slash reading of `src/*/`) and only
   # unpacking it somewhere else could have caught that.
   darwin:
-    needs: plan
+    needs: [plan, darwin-build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin') }}
     # macos-15, pinned. GitHub retires macos-14 on 2026-11-02, and its
     # scheduled brownouts cancelled every darwin job of two master runs
@@ -3011,14 +3076,31 @@ jobs:
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
         run: bash bench/ci_darwin_llvm.sh
 
-      # `iyi-tarball` builds `iyi` and its daemon in release mode, refuses an
-      # unoptimised binary (`check_iyi_is_release`), and packages them — one
-      # build pass, and every gate below runs against the compiler people
-      # would actually download. The package script then reads the
+      # The compiler darwin-build built from this commit, in place of
+      # building it again. make compares file times, and the artifact
+      # carries the build job's, older than this checkout: both binaries are
+      # touched, and `make -q` fails the job if make would build either
+      # again, because a rebuild here would be an unoptimised one that
+      # nothing below notices.
+      - name: Download the darwin compiler
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: iyi-release-darwin-arm64
+          path: .build
+      - name: The compiler is the one make would have built
+        run: |
+          chmod +x .build/iyi .build/iyi-daemon
+          touch .build/iyi .build/iyi-daemon
+          make -q .build/iyi .build/iyi-daemon release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
+
+      # `iyi-tarball` takes `iyi` and its daemon as built, refuses an
+      # unoptimised binary (`check_iyi_is_release`), and packages them, so
+      # every gate below runs against the compiler people would actually
+      # download. The package script then reads the
       # direction off the binary: a static-LLVM compiler must ship no
       # libLLVM, and `otool -L` must name nothing outside the package but
       # `/usr/lib` and `/System`.
-      - name: Build `iyi`, its daemon, and the tarball
+      - name: The tarball, from that compiler
         run: make iyi-tarball LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
 
       - name: Manifest and tree checksum specs
@@ -5796,7 +5878,7 @@ jobs:
           retention-days: 7
 
   selfhost-darwin:
-    needs: plan
+    needs: [plan, darwin-build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-darwin') }}
     # The project's Mac runners, or GitHub's macos-15 for a fork's pull
     # request (the darwin job's comment says why).
@@ -5843,8 +5925,19 @@ jobs:
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
         run: bash bench/ci_darwin_llvm.sh
 
-      - name: Build `iyi`, its daemon, and the tarball
-        run: make iyi-tarball LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
+      # The compiler darwin-build built from this commit (the darwin job's
+      # comment on the same two steps says why it is touched and asked
+      # about).
+      - name: Download the darwin compiler
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: iyi-release-darwin-arm64
+          path: .build
+      - name: The compiler is the one make would have built
+        run: |
+          chmod +x .build/iyi .build/iyi-daemon
+          touch .build/iyi .build/iyi-daemon
+          make -q .build/iyi .build/iyi-daemon release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
 
       # The same driver and shards as the Linux job. The gates read LLVM_CONFIG
       # from the environment before they look for llvm-config on the PATH. On
@@ -6072,7 +6165,7 @@ jobs:
             windows-native, windows-native-gates, windows-native-surfaces, windows-std,
             windows-std-platforms, windows-std-siblings, windows-gates, windows-compiler-specs,
             npm-recipe, wasi-run, wasm32-collector, wasm-freestanding, binary, clean-room, vscode, heap22, darwin-heap22, windows-heap22,
-            selfhost, selfhost-darwin, selfhost-windows, selfhost-linux-arm64]
+            selfhost, selfhost-darwin, selfhost-windows, selfhost-linux-arm64, darwin-build]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

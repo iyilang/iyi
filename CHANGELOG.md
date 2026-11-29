@@ -51,7 +51,7 @@
   The gate also runs i128, atomics, thread-locals and the runtime's asm
   forms against cc-compiled C, four threads at once on one atomic cell,
   reads the lock prefixes from the disassembly, holds each switch to the
-  form aarch64 gives it, and proves 81 mutations. An i128 initializer is
+  form aarch64 gives it, and proves 95 mutations. An i128 initializer is
   written with its high word and a thread-local section states its
   globals' alignment (both in shared code: aarch64 had the same two
   defects for an i128 global whose high word is not its low word's sign
@@ -97,6 +97,26 @@
   `%fs` (a store through it and any `%gs` access are refused), the linker's
   own symbols for asm templates, and no undefined symbol for a declaration
   nothing uses (`src/compiler/native/AMD64.md`, "Programs").
+  After the second review: every access through a segment asks one place
+  in the selector, so `cmpxchg`, `atomicrmw`, `memset`, `memcpy`, `memmove`
+  and a byval copy through `%gs` or `%fs` are refused by name like a store
+  (an `atomicrmw add` through `%gs` used to compile to a plain `lock xadd`).
+  A function's `align` is honoured in an object of either target, and
+  `.text` states the largest among its functions; the link-alignment
+  fixture now holds `.text`, `.eh_frame` and the thread block's size too. A
+  global, a thread-local or a function aligned past a page of its target
+  (4096 bytes on x86_64 Linux, 16384 on aarch64 darwin) is refused by name:
+  no image places one, and 2^30 used to end in `arithmetic overflow` after
+  two gigabytes of padding. The IR reader refuses by line an alignment that
+  is not a power of two or that no Int32 holds, an unnamed local of more
+  digits than any function has values (`%99999999999999999999` ended in
+  `not a number`), and an index or an address space past any integer; a tie
+  constraint of that many digits is refused like an operand index. An
+  aarch64 Linux module is refused for the x86_64 Linux build by its target.
+  The pipeline gate's raise writes only the rows of the host it runs on (a
+  raise on Linux used to rewrite darwin's rows from its cross-build), and
+  `bench/selfhost_gates.weights` weighs the whole-program gate, the x86_64
+  gate and the pipeline gate.
 
 - **The self-hosted compiler builds and runs a program natively (#219).**
   The iyi frontend, semantic pipeline, typed lowering and the AArch64

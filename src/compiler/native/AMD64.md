@@ -160,6 +160,17 @@ over the whole value: `i128 -2^64` was sixteen zero bytes in a Mach-O object
 as well). `wide_init.ir` reads globals, a constant, a struct, an array and
 thread-locals back against C's `__int128`.
 
+For i128 the bytes are LLVM's: `llc`'s objects for x86_64 ELF and arm64
+Mach-O and this backend's were compared symbol by symbol, over globals,
+constants, structs, arrays, packed structs and thread-locals. For a width
+that is not a multiple of 64 (`i65`, `i96`, `i127`) two things differ: the
+bits above the type, which are the sign's here and zero there, and the size
+the global is given, which is the type's store size here and its alloc size
+there (`@x = global i65 -1` is nine bytes of `ff` and a symbol of 9 here;
+in LLVM 21's object it is eight of `ff`, `01`, seven zeros and a symbol of
+16). The review that compared them found no program whose result depends
+on either, so it is recorded and not changed.
+
 ## Atomics
 
 Every ordering takes the same instructions. A locked instruction is a full
@@ -215,11 +226,33 @@ and builds the block itself from the executable's PT_TLS (`IyiTlsImage`,
 `.rodata`, `.data` and `.bss` each state the largest alignment among their
 globals, and at least 8, as `.tdata` and `.tbss` do: a global's offset in its
 section is a multiple of its own alignment, so its address is one only when
-the section starts on the largest of them. `link/elf_exe.iyi` places each
-input section at its alignment inside its output group and starts the group
-on the largest alignment among its sections (`.text` and the data groups on
-at least 16, `.rodata` and `.data.rel.ro` on a page), so a section of any
-object, this backend's or cc's, lies on the boundary it asks for.
+the section starts on the largest of them. `.text` states the largest among
+its functions, and at least the target's code alignment: a function that
+asks for more (`align 64`) starts on that boundary in the section.
+`link/elf_exe.iyi` places each input section at its alignment inside its
+output group and starts the group on the largest alignment among its
+sections (`.text` and the data groups on at least 16, `.eh_frame` on at
+least 8, `.rodata` and `.data.rel.ro` on a page), so a section of any
+object, this backend's or cc's, lies on the boundary it asks for. The thread
+block's size (PT_TLS's size in memory, `__iyi_tls_memsz`) is a multiple of
+its alignment, which is how the start code and the runtime place a thread's
+block under its thread pointer.
+
+The largest alignment a global, a thread-local or a function may ask for is
+a page of its target: 4096 bytes on x86_64 Linux and 16384 on aarch64
+darwin, which are the pages `link/elf_exe.iyi` and `link/macho_exe.iyi` lay
+segments out by (65536 for an aarch64 Linux object). A loader places an
+image on a page boundary and no finer, so nothing inside it lies on a larger
+one, whatever its section states; ld64 lowers a section's alignment to its
+segment's for the same reason. A larger one is refused by name before any
+byte is written (`over: an alignment of 32768 bytes is more than a page of
+the target, which is 4096: ...`); it used to be padded for, up to a
+two-gigabyte layout that ended in `arithmetic overflow`. The object formats
+would state more (an ELF section's alignment is a 64-bit field and a Mach-O
+section's a power of two in 32 bits), so the bound is the executable's, not
+the object's. The IR reader refuses, by line, an alignment that is not a
+power of two or that an Int32 does not hold. A declaration's alignment
+places nothing and is not read, and an `alloca`'s is the frame's affair.
 
 The driver is shared, so an aarch64 Mach-O object states the same: `__const`,
 `__data` and `__bss` used to state 8 whatever they held, and a word aligned
@@ -325,7 +358,8 @@ Each is refused by name, with the function, and no object is written.
 | an asm constraint or clobber that names no x86_64 register | `clobber 'x19' is not an x86_64 register the native backend maps` |
 | an asm operand over 64 bits, or in the other register file from its value | `the asm output '=x' is in the other register file from its value` |
 | the Intel asm dialect; asm that may unwind | `the Intel asm dialect is not lowered for x86_64 yet` |
-| a load or a store through `%gs` (address space 256), a store through `%fs` (257) | `a store through a pointer in address space 257 is not lowered for x86_64` |
+| any access through `%gs` (address space 256), and any through `%fs` (257) but a load: a store, `cmpxchg`, `atomicrmw`, `memset`, `memcpy`, `memmove`, the copy of a byval argument | `atomicrmw through a pointer in address space 256 is not lowered for x86_64` |
+| a global, a thread-local or a function aligned past a page (4096 bytes) | `over: an alignment of 32768 bytes is more than a page of the target, which is 4096: an image is loaded on a page boundary, and nothing in it is placed on a larger one` |
 | an intrinsic outside the overflow family, trap, expect, assume, donothing, memcpy, memmove, memset, sqrt, fabs, copysign and the ten above (aarch64 lowers the same list) | `intrinsic ctpop is not lowered for x86_64 yet` |
 | `frem`, which aarch64 does not lower either | `FRem is not lowered for x86_64` |
 | a C result over 16 bytes without an sret parameter | `a result over 16 bytes is returned through sret` |
@@ -357,7 +391,7 @@ entry `_start` (`driver.iyi`: `native_program_objects`,
 
 | Object | From |
 |---|---|
-| the start code | `rt/start_linux_x86_64.ir`, carried as `rt/start_linux_amd64_text.iyi` (`bench/lib/gen_runtime.py --check` holds the copy to the file) |
+| the start code | `rt/start_linux_x86_64.ir`, carried as `rt/start_linux_amd64_text.iyi` (`bench/lib/gen_runtime.py --check` holds the copy to the file). The names differ on purpose: a module path cannot hold `x86_64` (the module path rule), so the module that carries the text takes `amd64`, this backend's directory name, and the IR file keeps the target's, as `start_linux_aarch64.ir` does |
 | the program | its module |
 | the runtime | `rt/builtins.ir`, with its two target lines rewritten to the program's: the helpers are plain IR and name no target anywhere else |
 
@@ -381,8 +415,10 @@ What the hosted IR of a real program needed from the back end:
   register with `R_X86_64_TPOFF32`;
 - a load through `%fs` (a pointer in address space 257): the thread pointer
   itself for `load i64, ptr addrspace(257) null`, and the thread pointer plus
-  the pointer for any other. A store through it and any access through `%gs`
-  are refused;
+  the pointer for any other. Every other access through it, and every access
+  through `%gs`, is refused: the selector asks one place (`plain_access?`)
+  before a load, a store, `cmpxchg`, `atomicrmw`, `memset`, `memcpy`,
+  `memmove` or the copy of a byval argument emits anything;
 - the linker's own symbols (`__ehdr_start` and the rest of `exe_link_names`)
   declared for the asm templates that name them;
 - an undefined symbol that no relocation names is left out of an x86_64
@@ -486,25 +522,40 @@ x86_64:
   between its reads of them.
 - `link_align_a.ir` and `link_align_b.ir` through the ELF executable linker:
   a byte and then a word aligned to 64 in each of `.data`, `.rodata`, `.bss`,
-  `.tdata` and `.tbss`. The program finds its five words on their boundaries
-  and the executable's symbol table and PT_TLS segment say the same.
-- a hexadecimal constant of an integer type and an asm operand index past
-  any integer, each refused by name for x86_64 Linux and for aarch64 darwin
-  (`line 9: column 12: 0x1122 is a hexadecimal constant, ...`; `operand
-  $1234605616436508552 has no register`): both used to end the driver in a
-  panic.
+  `.tdata` and `.tbss`, and two functions aligned to 64 after `main`. The
+  program finds its five words and two functions on their boundaries, and
+  the executable says the same: its symbol table, every allocated section's
+  address against the alignment its header states (`.eh_frame`'s too, after a
+  `.rodata` that ends off any boundary), and a PT_TLS segment whose size in
+  memory is a multiple of its alignment.
+- inputs that used to end the driver in a panic, each refused by name in one
+  line for x86_64 Linux and for aarch64 darwin: a hexadecimal constant of an
+  integer type (`line 9: column 12: 0x1122 is a hexadecimal constant, ...`);
+  an asm operand index and a tie constraint past any integer (`operand
+  $1234605616436508552 has no register`); an unnamed local of twenty digits
+  and one that only starts with a digit (`no unnamed value
+  %99999999999999999999 in this function`); an alignment no Int32 holds, one
+  that is not a power of two, and an `extractvalue` index past any integer;
+  and a global aligned to 2^30 and to 2^29 bytes.
+- `align_page.ir`, which asks for a page's alignment in `.data`, `.bss`,
+  `.tdata` and `.text` and is compiled for both targets, and the three
+  `align_over_page_*.ir`, each refused with its target's page.
 - `tls_hosted.ir` against its C twin, through both links: the thread-local
   forms the hosted front end writes for x86_64 Linux, which are the asm
   statement `movq $sym@TPOFF, %reg` for a variable's offset and a load
   through `%fs` (address space 257) for the thread pointer or for the
   variable itself. Its object must not carry the function the module
   declares and never calls as an undefined symbol.
-- `seg_gs_load.ir`, `seg_gs_store.ir` and `seg_fs_store.ir`, each refused
-  by name with no object: before the `%fs` loads were lowered a segment was
-  ignored, and such an access read or wrote at the pointer's bits.
-- 81 mutations of the selector, the encoder, the frame, the System V walk,
-  the target choice, the object's sections and symbols and the ELF
-  executable linker (whose mutants are built as `link_elf`), each caught.
+- fourteen `seg_*.ir`, each refused by name with no object: a load (plain
+  and atomic) and a store (plain and seq_cst) through `%gs`, and through
+  either segment a `cmpxchg`, an `atomicrmw` (the `lock xadd` form and the
+  compare-and-exchange loop), `memset`, `memcpy` by its source, `memmove` by
+  its destination, and the copy of a byval argument under each convention.
+  Before the selector asked, each read or wrote at the pointer's bits.
+- 95 mutations of the selector, the encoder, the frame, the System V walk,
+  the target choice, the object's sections and symbols, the IR reader, the
+  asm constraint reader and the ELF executable linker (whose mutants are
+  built as `link_elf`), each caught.
 
 Whole programs, on a Linux x86_64 host. Each gate keeps what it holds for
 darwin; the rows of this target are `<file>@linux-x86_64` in the same floor
@@ -515,15 +566,21 @@ file, read and written by that host alone:
   the import and `iyi-compile-native --target`, each a static ELF that runs
   equal to the hosted executable; the parser and the parser exercise agree
   with their hosted twins over the source corpus; a named library and a
-  program that calls `getpid` are each refused by name; no host tool runs.
-  The floor's own check is tried on copies each run (a lowered row, a program
-  below its row, a missing row). Four mutations: the runtime compiled under
-  its own target lines, the entry `main` in place of `_start`, a named library
-  not refused, and the linker's symbols not declared for asm templates.
+  program that calls `getpid` are each refused by name; an aarch64 Linux
+  module is refused for this target by its target, on every host; no host
+  tool runs. The floor's own check is tried on copies each run (a lowered
+  row, a program below its row, a missing row). Five mutations: the runtime
+  compiled under its own target lines, the entry `main` in place of `_start`,
+  a named library not refused, the linker's symbols not declared for asm
+  templates, and any Linux module taken for an x86_64 Linux program.
 - `bench/selfhost_pipeline_exercise.sh`, step 3b: the typed pipeline's 369
   fixtures, hello and parse built for the target. 63 fixtures and hello run
   equal; 251 fixtures stop at the link, which names the C function each calls
-  (`src/compiler/lower/NEEDS.md` counts them by symbol).
+  (`src/compiler/lower/NEEDS.md` counts them by symbol). A raise writes only
+  the rows of the host it runs on, which the gate tries on a copy of the
+  floor each run: the plain rows, the table floor and `PIPELINE.md`'s block
+  are darwin's, and a cross-build on another host is held to them without
+  writing them.
 - `bench/selfhost_stage_one_exercise.sh`: stage one is held to its `run`
   phase, with the option, path, source-protection and library checks darwin
   runs, and a program that calls C refused by the symbol's name.

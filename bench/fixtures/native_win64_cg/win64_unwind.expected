@@ -1,7 +1,7 @@
-backtrace: 4 return addresses of 4 match the frame-pointer chain
-result 772
-virtual unwind: n_inner 1, n_mid 1, n_outer 1, innermost first 1
+backtrace: 5 return addresses of 5 match the frame-pointer chain
+result 775
+virtual unwind: n_inner 1, n_mid 1, n_huge 1, n_outer 1, innermost first 1
 virtual unwind: return address 1, stack pointer 1, callee-saved register mask 0
-result 772
+result 775
 exception: caught through the native frames 1, its code 1
-result 860
+result 863

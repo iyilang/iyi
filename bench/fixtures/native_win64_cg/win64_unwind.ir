@@ -2,11 +2,12 @@
 module "win64_unwind"
 target triple = "x86_64-pc-windows-msvc"
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-; The native half of the Windows unwind probe of bench/native_win64_codegen_exercise.sh. Three frames of three
+; The native half of the Windows unwind probe of bench/native_win64_codegen_exercise.sh. Four frames of four
 ; shapes stand between the C driver (win64_unwind_c.c) and the C function that walks the stack: n_outer saves
-; every callee-saved register (seven pushes after rbp and ten movaps), n_mid has two pages of locals (__chkstk and
-; a large allocation), and n_inner has the smallest frame. The walker reads this module's .pdata and .xdata
-; through the system's unwinder.
+; every callee-saved register (seven pushes after rbp and ten movaps), n_huge has more than 512 KiB of locals (the
+; allocation's unwind code in its three-slot form), n_mid has two pages of them (__chkstk and the two-slot form),
+; and n_inner has the smallest frame. The walker reads this module's .pdata and .xdata through the system's
+; unwinder.
 declare external ptr @c_frame()
 declare external i64 @c_innermost(ptr, i64)
 
@@ -37,6 +38,24 @@ entry:
   %s2 = add i64 %s1, %e0
   %s3 = add i64 %s2, %e1
   ret i64 %s3
+}
+
+; More than 512 KiB of locals: 530,000 bytes and what the frame adds. An allocation of at most 524,280 bytes is
+; stated in two slots of unwind code, as its size over 8 in 16 bits; this one takes three, with the size whole.
+define i64 @n_huge(i64 %x) {
+entry:
+  %buf = alloca [530000 x i8], align 1
+  %last = getelementptr [530000 x i8], ptr %buf, i64 0, i64 529999
+  store i8 1, ptr %buf, align 1
+  store i8 2, ptr %last, align 1
+  %r = call i64 (i64) @n_mid(i64 %x)
+  %b0 = load i8, ptr %buf, align 1
+  %b1 = load i8, ptr %last, align 1
+  %e0 = sext i8 %b0 to i64
+  %e1 = sext i8 %b1 to i64
+  %s1 = add i64 %r, %e0
+  %s2 = add i64 %s1, %e1
+  ret i64 %s2
 }
 
 ; Eight integers and ten doubles live across the call: rbx, rdi, rsi, r12..r15 and xmm6..xmm15 are all saved.
@@ -70,7 +89,7 @@ entry:
   %d9 = fmul double %f9, 0x4025000000000000
   %f10 = sitofp i64 %v2 to double
   %d10 = fmul double %f10, 0x4027000000000000
-  %r = call i64 (i64) @n_mid(i64 %x)
+  %r = call i64 (i64) @n_huge(i64 %x)
   %s1 = add i64 %r, %v1
   %s2 = add i64 %s1, %v2
   %s3 = add i64 %s2, %v3

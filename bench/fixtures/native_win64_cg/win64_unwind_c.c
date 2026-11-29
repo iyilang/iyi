@@ -8,7 +8,7 @@
  * -DUNWIND_FULL (with <windows.h>, linked with the C runtime): RtlLookupFunctionEntry and RtlVirtualUnwind walk
  * from the innermost frame out to a caller that filled every callee-saved register with a sentinel, and the
  * registers the unwinder restores on the way must be those sentinels, all 128 bits of xmm6..xmm15 among them;
- * and an exception raised in the innermost frame is caught in main, through the three native frames. */
+ * and an exception raised in the innermost frame is caught in main, through the four native frames. */
 #include <stdint.h>
 
 #ifdef UNWIND_FULL
@@ -20,6 +20,7 @@ __declspec(dllimport) unsigned short RtlCaptureStackBackTrace(unsigned long, uns
 int printf(const char *, ...);
 int64_t n_inner(int64_t x);
 int64_t n_mid(int64_t x);
+int64_t n_huge(int64_t x);
 int64_t n_outer(int64_t x);
 
 /* c_frame returns the caller's rbp. c_unwind_stub(fn, arg) fills rbx, rbp, rdi, rsi, r12..r15 and xmm6..xmm15
@@ -110,7 +111,7 @@ static int mode;
 static int matched;
 
 #ifdef UNWIND_FULL
-static int walk_native[3];
+static int walk_native[4];
 static int walk_order;
 static int walk_return;
 static int walk_stack;
@@ -133,7 +134,7 @@ static __attribute__((noinline)) void walk_registers(void) {
       continue;
     }
     DWORD64 start = base + row->BeginAddress;
-    int which = start == (DWORD64)n_inner ? 0 : start == (DWORD64)n_mid ? 1 : start == (DWORD64)n_outer ? 2 : -1;
+    int which = start == (DWORD64)n_inner ? 0 : start == (DWORD64)n_mid ? 1 : start == (DWORD64)n_huge ? 2 : start == (DWORD64)n_outer ? 3 : -1;
     if (which >= 0) {
       walk_native[which]++;
       if (which != seen)
@@ -162,11 +163,11 @@ static __attribute__((noinline)) void walk_registers(void) {
 #endif
 
 /* The innermost frame. `fp` is n_inner's rbp: fp[0] is its saved rbp, n_mid's frame base, and fp[1] its return
- * address, and so on up the chain. */
+ * address, and so on up the chain: n_mid, n_huge, n_outer. */
 __attribute__((noinline)) int64_t c_innermost(void **fp, int64_t x) {
   if (mode == 0) {
     void *frames[12];
-    void *want[4];
+    void *want[5];
     unsigned short n = RtlCaptureStackBackTrace(0, 12, frames, 0);
     void **up = (void **)fp[0];
     want[0] = __builtin_return_address(0);
@@ -174,11 +175,13 @@ __attribute__((noinline)) int64_t c_innermost(void **fp, int64_t x) {
     want[2] = up[1];
     up = (void **)up[0];
     want[3] = up[1];
+    up = (void **)up[0];
+    want[4] = up[1];
     matched = 0;
-    for (int first = 0; first + 3 < n; first++) {
+    for (int first = 0; first + 4 < n; first++) {
       if (frames[first] != want[0])
         continue;
-      for (int k = 0; k < 4; k++)
+      for (int k = 0; k < 5; k++)
         matched += frames[first + k] == want[k];
       break;
     }
@@ -195,13 +198,13 @@ __attribute__((noinline)) int64_t c_innermost(void **fp, int64_t x) {
 int main(void) {
   mode = 0;
   int64_t r = n_outer(5);
-  printf("backtrace: %d return addresses of 4 match the frame-pointer chain\n", matched);
+  printf("backtrace: %d return addresses of 5 match the frame-pointer chain\n", matched);
   printf("result %lld\n", (long long)r);
 #ifdef UNWIND_FULL
   mode = 1;
   r = c_unwind_stub(n_outer, 5);
-  printf("virtual unwind: n_inner %d, n_mid %d, n_outer %d, innermost first %d\n", walk_native[0], walk_native[1],
-         walk_native[2], walk_order);
+  printf("virtual unwind: n_inner %d, n_mid %d, n_huge %d, n_outer %d, innermost first %d\n", walk_native[0],
+         walk_native[1], walk_native[2], walk_native[3], walk_order);
   printf("virtual unwind: return address %d, stack pointer %d, callee-saved register mask %lld\n", walk_return,
          walk_stack, (long long)walk_mask);
   printf("result %lld\n", (long long)r);

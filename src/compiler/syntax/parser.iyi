@@ -1261,15 +1261,17 @@ pub class Parser < Lexer
         when Keyword::SELF
           node_and_next_token(Var.new("self").at(location))
         when Keyword::ABSTRACT
+          # Hosted parser.cr:1542-1546, 1653-1669: the declaration is located where
+          # `abstract` is written, not at the `def`, `class` or `struct` after it.
           check_not_inside_def("can't use abstract") do
             next_token_skip_space_or_newline
             case @token.keyword
             when Keyword::DEF
-              parse_def(is_abstract: true)
+              parse_def(is_abstract: true).at(location)
             when Keyword::CLASS
-              parse_class_def(is_abstract: true)
+              parse_class_def(is_abstract: true).at(location)
             when Keyword::STRUCT
-              parse_class_def(is_abstract: true, is_struct: true)
+              parse_class_def(is_abstract: true, is_struct: true).at(location)
             else
               unexpected_token("expected def, class, or struct after abstract")
             end

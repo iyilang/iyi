@@ -1539,9 +1539,9 @@ pub def coalesce_copies(fn : MFunction) : Int32
         next unless op.kind == OperandKind::Virtual && rename[op.reg] >= 0
         inst.defs[j] = Operand.new(OperandKind::Virtual, rename[op.reg])
       end
-      identity = is_role?(fn.isa, inst, Role::Copy) && inst.defs.size == 1 && inst.uses.size == 1 &&
-                 inst.defs[0].kind == OperandKind::Virtual && inst.uses[0].kind == OperandKind::Virtual &&
-                 inst.defs[0].reg == inst.uses[0].reg
+      copy = is_role?(fn.isa, inst, Role::Copy) && inst.defs.size == 1 && inst.uses.size == 1
+      virtual_pair = copy && inst.defs[0].kind == OperandKind::Virtual && inst.uses[0].kind == OperandKind::Virtual
+      identity = virtual_pair && inst.defs[0].reg == inst.uses[0].reg
       acc << inst unless identity
     end
     block.insts = acc

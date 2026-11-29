@@ -106,7 +106,7 @@ src/compiler/lower/helpers.iyi 12
 src/compiler/lower/instance_var.iyi 14
 src/compiler/lower/layouts.iyi 21
 src/compiler/lower/locals.iyi 17
-src/compiler/lower/lower.iyi 61
+src/compiler/lower/lower.iyi 62
 src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 17
 src/compiler/lower/primitives.iyi 93

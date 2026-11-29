@@ -453,6 +453,8 @@ bench/fixtures/lower_proc_implicit_self.iyi run-equal
 bench/fixtures/lower_proc_implicit_self.iyi@linux-x86_64 native
 bench/fixtures/lower_proc_literal.iyi run-equal
 bench/fixtures/lower_proc_literal.iyi@linux-x86_64 native
+bench/fixtures/lower_proc_same_line.iyi run-equal
+bench/fixtures/lower_proc_same_line.iyi@linux-x86_64 native
 bench/fixtures/lower_proc_yielded_blocks.iyi declarations
 bench/fixtures/lower_proc_yielded_blocks.iyi@linux-x86_64 declarations
 bench/fixtures/lower_return.iyi run-equal

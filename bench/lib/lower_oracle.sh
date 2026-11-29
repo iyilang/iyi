@@ -41,7 +41,7 @@ function call_types(line,   p, rest, ret, after, op, cl, args, tail, n, parts, w
     if (indirect && ((w[1] != "" && index("[<{", substr(w[1], 1, 1)) > 0) || w[2] ~ /^addrspace\(/ || (w[1] ~ /^%"/ && w[1] !~ /"$/))) return line
     types = types (i > 1 ? ", " : "") arg_type(parts[i])
   }
-  if (indirect || name ~ /^@"[*~]/ || name ~ /^@(__crystal_main|__iyi_main)$/) ret = "iyicc " ret
+  if (indirect || name ~ /^@"[*~]/ || name ~ /^@\.(2A|7E)\./ || name ~ /^@(__crystal_main|__iyi_main)$/) ret = "iyicc " ret
   return head ret " (" types ") " name "(" args ")" tail
 }
 function arg_type(s,   i, c, depth, open_c, close_c, w) {
@@ -257,7 +257,7 @@ function emit(line,   clause) {
     if (index(line, " personality ") > 0) { personality = line; sub(/^.* personality /, "", personality); sub(/ *\{$/, "", personality) }
   }
   if (personality != "" && line ~ /= landingpad / && index(line, " personality ") == 0) { pad = line " personality " personality; return }
-  if (line ~ /^define .* @"[*~]/ || line ~ /^define .* @(__crystal_main|__iyi_main)\(/) line = cc_define(line)
+  if (line ~ /^define .* @"[*~]/ || line ~ /^define .* @\.(2A|7E)\./ || line ~ /^define .* @(__crystal_main|__iyi_main)\(/) line = cc_define(line)
   if (line ~ /^declare .*@llvm\./) return
   if (index(line, " phi ") > 0) gsub(/, %/, ", label %", line)
   if (index(line, "@llvm.") > 0 && index(line, " call ") > 0) { print intrinsic_line(line); return }
@@ -274,3 +274,63 @@ END {
   if (pad != "") print pad
 }
 '
+
+# The cross-target comparison, held on every host. Three of the hosted compiler's rules read the target and not the
+# host: an MSVC target's symbols are escaped (`Iyi.safe_mangling`: `.2A.Counter.23.increment`), its program entry and
+# every function with an exception handler carry the `__CxxFrameHandler3` personality, and a Windows target's
+# functions have no probe-stack attribute. The hosted compiler cross-compiles each named fixture for CROSS_TARGET
+# and the port lowers it for the triple that module names, so a Linux or macOS run holds the Windows spellings too.
+#
+#   cross_target_fixtures <driver> <normalizer> <module 0|1> <fixture name...>
+#
+# <driver> is the port driver (`lower <fixture> <oracle.ll>`, which prints a SUMMARY line), <normalizer> a function
+# that writes the hosted module at $1 as the oracle text, and <module> is 1 when the module-level lines are compared
+# too. Needs IYI, REPO, WORK and WORK_NATIVE. Each hosted module is built once and kept, so a mutant's driver reads
+# the text the unmutated one read. Returns 0 when every fixture is identical, 1 when one differs (printed), and 2
+# when a comparison could not be made.
+CROSS_TARGET=x86_64-pc-windows-msvc
+cross_target_fixtures() {
+  local driver="$1" normalizer="$2" module="$3" name fixture summary identical total same differs=0 compared=0
+  shift 3
+  for name in "$@"; do
+    fixture="$(native_path "$REPO/bench/fixtures/$name.iyi")"
+    if [ ! -s "$WORK/$name.cross.oracle.ll" ]; then
+      if ! "$IYI" build --cross-compile --target "$CROSS_TARGET" --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/$name.cross.o" "$fixture" > "$WORK/$name.cross.log" 2>&1 || [ ! -s "$WORK/$name.cross.ll" ]; then
+        echo "  INVALID: $name: the hosted compiler did not emit its $CROSS_TARGET module"
+        cat "$WORK/$name.cross.log"
+        return 2
+      fi
+      if ! "$normalizer" "$WORK/$name.cross.ll" > "$WORK/$name.cross.oracle.ll" || ! grep -Fq "target triple = \"$CROSS_TARGET\"" "$WORK/$name.cross.oracle.ll"; then
+        echo "  INVALID: $name: the hosted $CROSS_TARGET module was not normalised"
+        rm -f "$WORK/$name.cross.oracle.ll"
+        return 2
+      fi
+    fi
+    if ! "$driver" lower "$fixture" "$WORK_NATIVE/$name.cross.oracle.ll" > "$WORK/$name.cross.out" 2> "$WORK/$name.cross.err"; then
+      echo "  INVALID: $name: the port did not lower for $CROSS_TARGET: $(awk 'NR==1' "$WORK/$name.cross.err")"
+      return 2
+    fi
+    summary="$(awk '/^SUMMARY/ { print }' "$WORK/$name.cross.out")"
+    identical="$(echo "$summary" | awk '{ split($2, a, "="); print a[2] }')"
+    total="$(echo "$summary" | awk '{ split($3, a, "="); print a[2] }')"
+    same="$(echo "$summary" | awk '{ split($4, a, "="); print a[2] }')"
+    case "$identical$total" in
+      "" | *[!0-9]*) echo "  INVALID: $name: no SUMMARY from the port for $CROSS_TARGET"; return 2 ;;
+    esac
+    compared=$((compared + 1))
+    if [ "$total" -gt 0 ] && [ "$identical" = "$total" ] && { [ "$module" != 1 ] || [ "$same" = 1 ]; }; then
+      continue
+    fi
+    differs=$((differs + 1))
+    if [ "$differs" -le 3 ]; then
+      echo "  $name: differs for $CROSS_TARGET ($identical of $total functions identical, module=$same)"
+      awk '!/^SUMMARY/ && !/: identical \(/ { print "    " substr($0, 1, 400) }' "$WORK/$name.cross.out"
+    fi
+  done
+  echo "  $CROSS_TARGET: $((compared - differs)) of $compared fixtures identical to the hosted module"
+  if [ "$compared" -eq 0 ]; then
+    echo "  INVALID: no fixture was compared for $CROSS_TARGET"
+    return 2
+  fi
+  [ "$differs" -eq 0 ]
+}

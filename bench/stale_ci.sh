@@ -13,14 +13,16 @@
 #     rg9                         Run RG9 deterministic CallPathFp check
 #     master-self-check           Import master snapshot and verify against git diff
 #     test-master-path            Verify master snapshot export, API fetch, and self-check
-#     stale-path [LIST]           The PATH a Windows step gives iyi where receipts cross runners
+#     stale-path [LIST]           The PATH a Windows or macOS step gives iyi where receipts cross runners
 #     pinned-iyi ARGS...          Run $IYI ARGS under that PATH
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
+WINDOWS=0
+DARWIN=0
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) WINDOWS=1; REPO="$(cygpath -m "$REPO")" ;;
-  *) WINDOWS=0 ;;
+  Darwin) DARWIN=1 ;;
 esac
 
 PY=""
@@ -52,24 +54,45 @@ else
   [ -x "$IYI" ] || IYI="$REPO/.build/iyi"
 fi
 
-# The PATH a Windows step gives iyi where receipts cross runners. LinkFp keys
-# every CHILD_ENV value, PATH among them (STALE_TESTS_DESIGN.md §4), and two
-# windows-2025 runners of one run can boot image versions whose PATH differs
-# in tools no build or test uses: in run 46018941138 the producer's had Ruby
-# 3.3.13 and Temurin 17.0.21-9 where the fresh runner's had 3.3.14 and
-# 17.0.21-100000002, and all 17 exported receipts missed under equal profiles.
+# The PATH a Windows or macOS step gives iyi where receipts cross runners.
+# LinkFp keys every CHILD_ENV value, PATH among them (STALE_TESTS_DESIGN.md
+# §4), and two windows-2025 runners of one run can boot image versions whose
+# PATH differs in tools no build or test uses: in run 46018941138 the
+# producer's had Ruby 3.3.13 and Temurin 17.0.21-9 where the fresh runner's
+# had 3.3.14 and 17.0.21-100000002, and all 17 exported receipts missed under
+# equal profiles.
 # Only the system's, Visual Studio's, the Windows SDK's and Git's directories
-# are kept, in PATH's order. Elsewhere the job's PATH is its container's or
-# its machine's own, and passes unchanged.
+# are kept, in PATH's order.
+#
+# On macOS the runners of the project's Mac share the machine, but not their
+# PATH: each runner's is the shell's it was installed from, and the first
+# one's has Homebrew's LLVM (twice) and Go where the second's and third's
+# have not; each job's Python is in its own runner's RUNNER_TEMP besides.
+# A fresh job on another runner than its producer's is then under another
+# PATH (run 46293148920). Only the system's and Homebrew's bin and sbin
+# directories are kept, in PATH's order. Elsewhere the job's PATH is its
+# container's, and passes unchanged.
 stale_path() {
   local list="${1-$PATH}"
-  if [ "$WINDOWS" -eq 0 ]; then
+  if [ "$WINDOWS" -eq 0 ] && [ "$DARWIN" -eq 0 ]; then
     printf '%s\n' "$list"
     return 0
   fi
   local -
   local kept="" entry IFS=:
   set -f
+  if [ "$DARWIN" -eq 1 ]; then
+    for entry in $list; do
+      case "$entry" in
+        /usr/bin|/bin|/usr/sbin|/sbin) ;;
+        /opt/homebrew/bin|/opt/homebrew/sbin|/usr/local/bin|/usr/local/sbin) ;;
+        *) continue ;;
+      esac
+      kept="${kept:+$kept:}$entry"
+    done
+    printf '%s\n' "$kept"
+    return 0
+  fi
   shopt -s nocasematch
   for entry in $list; do
     case "$entry" in
@@ -1648,7 +1671,8 @@ shadow_negative('refused_missing_observations', [refusal_test], [fresh_test], [p
 
 # The PATH a Windows step gives iyi where receipts cross runners: what a runner
 # image brings drops out, and the system's, Visual Studio's, the SDK's and
-# Git's directories stay in their order. Elsewhere PATH passes unchanged.
+# Git's directories stay in their order. A macOS step's keeps the system's and
+# Homebrew's bin and sbin directories. Elsewhere PATH passes unchanged.
 kept_dirs = ['/mingw64/bin', '/usr/bin',
              '/c/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/MSVC/14.52.37025/bin/HostX64/x64',
              '/c/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64',
@@ -1672,6 +1696,22 @@ if sys.platform == 'win32':
     assert pinned.stdout == ':'.join(kept_dirs) + '\n', pinned.stdout
     fresh_pinned = run_cmd('stale-path', [image_path('3.3.14', '17.0.21-100000002')])
     assert fresh_pinned.stdout == pinned.stdout, fresh_pinned.stdout
+elif sys.platform == 'darwin':
+    # The project's Mac's first runner and its third: the first has Homebrew's
+    # LLVM and Go on its PATH, and each job's Python is in its own runner's
+    # temp (this run's scratch directory stands for both).
+    mac_kept = ['/opt/homebrew/bin', '/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin',
+                '/usr/bin', '/bin', '/usr/sbin', '/sbin']
+    gnubin = '/opt/homebrew/opt/coreutils/libexec/gnubin'
+    first = [os.path.join(work, 'runner1', 'py', 'bin'), gnubin, mac_kept[0], '/opt/homebrew/opt/llvm/bin',
+             mac_kept[1], '/opt/homebrew/opt/llvm/bin', mac_kept[2], mac_kept[3], '/System/Cryptexes/App/usr/bin',
+             *mac_kept[4:], '/usr/local/go/bin']
+    third = [os.path.join(work, 'runner3', 'py', 'bin'), gnubin, mac_kept[0], mac_kept[1], mac_kept[2],
+             mac_kept[3], '/System/Cryptexes/App/usr/bin', *mac_kept[4:]]
+    first_pinned = run_cmd('stale-path', [':'.join(first)])
+    assert first_pinned.stdout == ':'.join(mac_kept) + '\n', first_pinned.stdout
+    third_pinned = run_cmd('stale-path', [':'.join(third)])
+    assert third_pinned.stdout == first_pinned.stdout, third_pinned.stdout
 else:
     assert pinned.stdout == producer_path + '\n', pinned.stdout
 
@@ -2792,7 +2832,7 @@ case "$COMMAND" in
     echo "  rg9                         Run RG9 deterministic CallPathFp check"
     echo "  master-self-check           Import master snapshot and verify against git diff"
     echo "  test-master-path            Verify master snapshot export, API fetch, and self-check"
-    echo "  stale-path [LIST]           The PATH a Windows step gives iyi where receipts cross runners"
+    echo "  stale-path [LIST]           The PATH a Windows or macOS step gives iyi where receipts cross runners"
     echo "  pinned-iyi ARGS...          Run \$IYI ARGS under that PATH"
     echo "  test-offline-pebble         Verify offline Pebble dependency acquisition gate"
     echo "  test-offline-vectors        Verify offline vector intake gate and controls"

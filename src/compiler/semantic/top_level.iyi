@@ -544,17 +544,25 @@ pub abstract class ModuleType < NamedType
         i = i + 1
       end
       unless replaced
-        if l.empty?
-          l << a_def
-        else
-          yields = DeclarationOrder.yields?(a_def)
-          at = 0
-          while at < l.size
-            break if DeclarationOrder.before?(a_def, l[at], self, yields)
-            at += 1
+        # Hosted types.cr:1138-1155, one walk: a def that is as strict as the new one both
+        # ways has the same signature and is replaced (restrictions.cr:340-347,
+        # stricter_pair_to_num {true, true} is 0); the first one the new def is strictly
+        # stricter than takes it in front.
+        yields = DeclarationOrder.yields?(a_def)
+        at = 0
+        while at < l.size
+          if DeclarationOrder.equivalent?(a_def, l[at], self, yields)
+            old = l[at]
+            a_def.previous = old
+            old.next = a_def
+            l[at] = a_def
+            replaced = true
+            break
           end
-          l.insert(at, a_def)
+          break if DeclarationOrder.before?(a_def, l[at], self, yields)
+          at += 1
         end
+        l.insert(at, a_def) unless replaced
       end
     end
   end
@@ -780,6 +788,12 @@ class DeclarationOrder
   def self.before?(first : Def, second : Def, owner : ModuleType, first_yields : Bool) : Bool
     return false unless first_yields == yields?(second)
     stricter?(first, second, owner) && !stricter?(second, first, owner)
+  end
+
+  # Hosted compare_strictness answering 0: each def is as strict as the other.
+  def self.equivalent?(first : Def, second : Def, owner : ModuleType, first_yields : Bool) : Bool
+    return false unless first_yields == yields?(second)
+    stricter?(first, second, owner) && stricter?(second, first, owner)
   end
 
   def self.yields?(definition : Def) : Bool

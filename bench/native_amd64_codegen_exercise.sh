@@ -725,10 +725,13 @@ check_tls_align() {
 }
 # check_link_align DRV: link_align_a.ir and link_align_b.ir, compiled by DRV and linked by the ELF executable linker
 # ($LINKER) with the native start code: a byte and then a word aligned to 64 in each of .data, .rodata, .bss,
-# .tdata and .tbss. The program exits 0 when it finds its five words on their boundaries, and the executable's
-# symbol table and PT_TLS segment say the same. Returns as a detector does.
+# .tdata and .tbss, and two functions aligned to 64 after main in .text. link_align_b.o's .text states 64. The
+# program exits 0 when it finds its five words and two functions on their boundaries, and the executable says the
+# same: its symbol table, every allocated section's address against the alignment its header states (.eh_frame's
+# too, which follows a .rodata that ends off any boundary), and a PT_TLS segment on its alignment whose size in
+# memory is a multiple of it, as the start code takes it. Returns as a detector does.
 check_link_align() {
-  local drv=$1 part name value tls bad=0 seen=0
+  local drv=$1 part name value tls memsz stated bad=0 seen=0
   [ -s "$START" ] || return 124
   for part in a b; do
     rm -f "$WORK/link_align_$part.o"
@@ -745,12 +748,24 @@ check_link_align() {
     return 124
   fi
   chmod +x "$WORK/link_align.elf"
+  stated=$(readelf -SW "$WORK/link_align_b.o" 2>/dev/null | sed -e 's/^ *\[ *[0-9]*\] *//' | awk '$1 == ".text" { print $NF }')
+  [ -n "$stated" ] || return 124
+  printf 'link_align_b.o: .text states %s\n' "$stated"
+  [ "$stated" = 64 ] || bad=1
   readelf -sW "$WORK/link_align.elf" >"$WORK/link_align.symbols" 2>/dev/null || return 124
+  readelf -SW "$WORK/link_align.elf" 2>/dev/null | sed -e 's/^ *\[ *[0-9]*\] *//' \
+    | awk 'NF == 10 && $7 ~ /A/ { print $1, $3, $10 }' >"$WORK/link_align.sections"
+  [ "$(wc -l <"$WORK/link_align.sections" | tr -d ' ')" -ge 9 ] || return 124
+  while read -r name value stated; do
+    printf 'section %s: 0x%s, states %s\n' "$name" "$value" "$stated"
+    [ "$stated" -gt 0 ] && [ $((16#$value % stated)) -eq 0 ] || bad=1
+  done <"$WORK/link_align.sections"
   tls=$(readelf -lW "$WORK/link_align.elf" 2>/dev/null | awk '$1 == "TLS" { print $3 }')
-  [ -n "$tls" ] || return 124
-  printf 'PT_TLS at %s\n' "$tls"
-  [ $((tls % 64)) -eq 0 ] || bad=1
-  for name in b_data b_ro b_bss b_tdata b_tbss; do
+  memsz=$(readelf -lW "$WORK/link_align.elf" 2>/dev/null | awk '$1 == "TLS" { print $6 }')
+  [ -n "$tls" ] && [ -n "$memsz" ] || return 124
+  printf 'PT_TLS at %s, %s bytes in memory\n' "$tls" "$memsz"
+  [ $((tls % 64)) -eq 0 ] && [ $((memsz % 64)) -eq 0 ] || bad=1
+  for name in b_data b_ro b_bss b_tdata b_tbss b_fn b_fn2; do
     value=$(awk -v name="$name" '$8 == name { print $2 }' "$WORK/link_align.symbols")
     [ -n "$value" ] || return 124
     seen=$((seen + 1))
@@ -1338,6 +1353,18 @@ prove_mutation "linker: .tbss starts where .tdata ends, not at its alignment" "$
   '    @tbss_base = exe_align(@gsize[ExeConst::G_TDATA.to_i32], @galign[ExeConst::G_TBSS.to_i32])' \
   '    @tbss_base = @gsize[ExeConst::G_TDATA.to_i32]' \
   check_tls_align link_elf
+prove_mutation "linker: .text starts on a 16-byte boundary whatever its sections ask for" "$LINK" \
+  '    text = exe_align(hdr, base_align(ExeConst::G_TEXT, 16_i64))' \
+  '    text = exe_align(hdr, 16_i64)' \
+  check_link_align link_elf
+prove_mutation "linker: .eh_frame starts where .rodata ends, not on its 8-byte boundary" "$LINK" \
+  '    ehframe = exe_align(rodata + @gsize[ExeConst::G_RODATA.to_i32], base_align(ExeConst::G_EHFRAME, 8_i64))' \
+  '    ehframe = exe_align(rodata + @gsize[ExeConst::G_RODATA.to_i32], 1_i64)' \
+  check_link_align link_elf
+prove_mutation "linker: the thread block's size is not rounded to its alignment" "$LINK" \
+  '    @tls_total = total > 0_i64 ? exe_align(total, @tls_align) : 0_i64' \
+  '    @tls_total = total' \
+  check_link_align link_elf
 prove_mutation "sections: .data states a word's alignment whatever its globals ask for" src/compiler/native/driver.iyi \
   '      data_align = align if align > data_align # data-section-alignment' \
   '      data_align = align if false # data-section-alignment' \
@@ -1349,6 +1376,14 @@ prove_mutation "sections: .rodata states a word's alignment whatever its globals
 prove_mutation "sections: .bss states a word's alignment whatever its globals ask for" src/compiler/native/driver.iyi \
   '      bss_align = align if align > bss_align # bss-section-alignment' \
   '      bss_align = align if false # bss-section-alignment' \
+  check_link_align
+prove_mutation "sections: .text states the target's code alignment whatever its functions ask for" src/compiler/native/driver.iyi \
+  '    text_align = align if align > text_align # text-section-alignment' \
+  '    text_align = align if false # text-section-alignment' \
+  check_link_align
+prove_mutation "sections: a function that asks for an alignment starts on the target's own" src/compiler/native/driver.iyi \
+  '    text.pad_to(align) # function-alignment' \
+  '    text.pad_to(desc.code_align) # function-alignment' \
   check_link_align
 prove_mutation "hosted thread-locals: a load through %fs reads at the pointer, without the thread pointer" "$ISEL" \
   '    vop(tied(XOp::Add, tp, first_leaf(pointer))) # fs-relative-load-base' \
@@ -1391,11 +1426,11 @@ prove_mutation "segments: a byval argument is copied from the plain address" "$I
   '      return if false # segment-guard-byval' \
   check_segment_refusals
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 86 ] || fail "the mutation inventory is not 86"
+[ "$mutation_total" -eq 91 ] || fail "the mutation inventory is not 91"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 86 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 91 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 86 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 91 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

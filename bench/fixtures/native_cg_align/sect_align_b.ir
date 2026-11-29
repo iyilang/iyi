@@ -82,3 +82,16 @@ bad_address:
 bad_value:
   ret i32 2
 }
+
+; Two functions that ask for a 64-byte boundary, after main: __text states 64 for them, as LLVM's does, and each
+; is a few bytes long, so the second lies 64 bytes after the first only when the padding is the alignment's. The
+; gate reads their addresses from the object's and the executable's symbol tables.
+define i64 @b_fn() align 64 {
+entry:
+  ret i64 9
+}
+
+define i64 @b_fn2() align 64 {
+entry:
+  ret i64 1
+}

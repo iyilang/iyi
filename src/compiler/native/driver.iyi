@@ -171,6 +171,9 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   data = SectionWriter.new
   jump_tables = SectionWriter.new
   bss_size = 0_i64
+  # .text states the largest alignment among its functions, and at least the target's own: a function that asks
+  # for more (`align 64`) starts on that boundary in the section, and a linker places the section by what it states.
+  text_align = desc.code_align
   mod.functions.each do |fn|
     next if fn.declaration?
     mf = function_mir(mod, fn, syms, darwin, desc)
@@ -179,7 +182,9 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     encoded = encode_mir(mf.as(MFunction))
     return "#{fn.name}: #{encoded.as(EncodeError).message}" if encoded.is_a?(EncodeError)
     enc = encoded.as(EncodedFunction)
-    text.pad_to(desc.code_align)
+    align = fn.alignment.to_i64 > desc.code_align ? fn.alignment.to_i64 : desc.code_align
+    text_align = align if align > text_align # text-section-alignment
+    text.pad_to(align) # function-alignment
     base = text.append(enc.bytes, enc.relocs)
     index = syms[fn.name]
     place_jump_tables(obj, mf.as(MFunction), index, enc.block_offsets, jump_tables)
@@ -226,7 +231,7 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     obj.symbols[index].value = base
     obj.symbols[index].size = layout.store_size(g.value_type)
   end
-  obj.sections << Section.new(".text", SectionKind::Text, desc.code_align.to_i32, to_bytes(text.bytes), text.bytes.size.to_i64, text.relocs)
+  obj.sections << Section.new(".text", SectionKind::Text, text_align.to_i32, to_bytes(text.bytes), text.bytes.size.to_i64, text.relocs)
   obj.sections << Section.new(".rodata", SectionKind::ReadOnly, rodata_align.to_i32, to_bytes(rodata.bytes), rodata.bytes.size.to_i64, rodata.relocs)
   obj.sections << Section.new(".data", SectionKind::Data, data_align.to_i32, to_bytes(data.bytes), data.bytes.size.to_i64, data.relocs)
   obj.sections << Section.new(".bss", SectionKind::ZeroFill, bss_align.to_i32, to_bytes([] of UInt8), bss_size, [] of Reloc)

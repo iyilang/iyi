@@ -709,11 +709,11 @@ macho_symbol_address() {
     END {if (count!=1 || value !~ /^[0-9a-fA-F]+$/) exit 1; print value}
   '
 }
-# check_sect_align DRV: sect_align_b.ir's object states 2^6 for __const, __data and __bss, as LLVM's object for
-# the same globals does; in the object, and in the executable the Mach-O linker writes from sect_align_a.ir's object
-# and it, each of the nine words is at a multiple of its own alignment (16, 32 or 64). On macOS arm64 that
-# executable, and the one cc links from the same two objects, exit 0: the program checks its own addresses.
-# Returns as a detector does.
+# check_sect_align DRV: sect_align_b.ir's object states 2^6 for __text, __const, __data and __bss, as LLVM's object
+# for the same globals and functions does; in the object, and in the executable the Mach-O linker writes from
+# sect_align_a.ir's object and it, each of the nine words is at a multiple of its own alignment (16, 32 or 64) and
+# each of the two functions that ask for 64 is at a multiple of it. On macOS arm64 that executable, and the one cc
+# links from the same two objects, exit 0: the program checks its words' addresses. Returns as a detector does.
 check_sect_align() {
   local drv=$1 part section stated file name align value bad=0
   for part in a b; do
@@ -731,7 +731,7 @@ check_sect_align() {
     return 124
   fi
   for file in sect_align_b.o sect_align.exe; do
-    for section in __const __data __bss; do
+    for section in __text __const __data __bss; do
       stated=$(macho_section_align "$WORK/$file" "$section") || return 124
       printf '%s: %s states 2^%s\n' "$file" "$section" "$stated"
       [ "$stated" -eq 6 ] || bad=1
@@ -742,6 +742,11 @@ check_sect_align() {
         printf '%s: _b_%s%s at 0x%s\n' "$file" "$name" "$align" "$value"
         [ $((16#$value % align)) -eq 0 ] || bad=1
       done
+    done
+    for name in _b_fn _b_fn2; do
+      value=$(macho_symbol_address "$WORK/$file" "$name") || return 124
+      printf '%s: %s at 0x%s\n' "$file" "$name" "$value"
+      [ $((16#$value % 64)) -eq 0 ] || bad=1
     done
   done
   if [ "$HOST_ID" = darwin-arm64 ]; then
@@ -761,12 +766,43 @@ check_sect_align() {
   return "$bad"
 }
 if check_sect_align "$DRV" >"$WORK/check_sect_align.log" 2>&1; then
-  echo "sect_align: __const, __data and __bss state 2^6, and $(grep -c ' at 0x' "$WORK/check_sect_align.log") addresses in the object and in the linked executable are on their boundaries"
+  echo "sect_align: __text, __const, __data and __bss state 2^6, and $(grep -c ' at 0x' "$WORK/check_sect_align.log") addresses in the object and in the linked executable are on their boundaries"
   grep 'the program exits' "$WORK/check_sect_align.log"
   [ "$HOST_ID" = darwin-arm64 ] || host_limited "sect_align: running the linked program requires macOS arm64; the object and the executable were inspected"
 else
   cat "$WORK/check_sect_align.log"
-  fail "sect_align: a section does not state its globals' alignment, or a word is off its boundary"
+  fail "sect_align: a section does not state its globals' or its functions' alignment, or a word or a function is off its boundary"
+fi
+
+echo "== 4f. a darwin object declares none of the symbols the ELF executable linker defines"
+# check_link_names DRV: the driver declares the ELF executable linker's own symbols (exe_link_names in
+# src/compiler/native/link/elf_exe.iyi) as undefined in an x86_64 Linux object, for asm templates that name them,
+# and prunes the unused ones there. A Mach-O object must not hold one: nothing defines it, and it would be an
+# undefined symbol of every darwin link. Returns as a detector does.
+check_link_names() {
+  local drv=$1 symbols name bad=0
+  rm -f "$WORK/link_names.o"
+  if ! "$drv" obj "$(native_path "$AFIX/sect_align_b.ir")" "$(native_path "$WORK/link_names.o")" >"$WORK/link_names.log" 2>&1 \
+      || [ ! -s "$WORK/link_names.o" ]; then
+    cat "$WORK/link_names.log"
+    return 124
+  fi
+  symbols=$("$LLVM_OBJDUMP" --syms "$(native_path "$WORK/link_names.o")" | tr -d '\r') || return 124
+  printf '%s\n' "$symbols" | awk '$NF == "_main" { found = 1 } END { exit !found }' || return 124
+  for name in __ehdr_start __data_start __bss_start _end __iyi_rela_start __iyi_rela_end __iyi_tdata_start \
+      __iyi_tdata_end __iyi_relro_start __iyi_relro_end; do
+    if printf '%s\n' "$symbols" | awk -v s="_$name" '$NF == s { found = 1 } END { exit !found }'; then
+      printf 'the object holds _%s\n' "$name"
+      bad=1
+    fi
+  done
+  return "$bad"
+}
+if check_link_names "$DRV" >"$WORK/check_link_names.log" 2>&1; then
+  echo "link names: sect_align_b.o holds none of the ten"
+else
+  cat "$WORK/check_link_names.log"
+  fail "link names: a darwin object declares a symbol only the ELF executable linker defines"
 fi
 
 
@@ -806,7 +842,7 @@ prove_mutation() {
   fi
   mutation_total=$((mutation_total + 1))
   case "$check" in
-    check_probe|check_mono_pair|check_tlvp_kind|check_tls_clobbers|check_tbss_placed|check_tp_mask|check_sect_align) ;;
+    check_probe|check_mono_pair|check_tlvp_kind|check_tls_clobbers|check_tbss_placed|check_tp_mask|check_sect_align|check_link_names) ;;
     *)
       if [ "$HOST_ID" != darwin-arm64 ]; then
         host_limited "mutation $name: its original runtime detector requires macOS arm64"
@@ -1222,6 +1258,20 @@ prove_mutation "sections: __bss states a word's alignment whatever its globals a
   '      bss_align = align if align > bss_align # bss-section-alignment' \
   '      bss_align = align if false # bss-section-alignment' \
   check_sect_align
+prove_mutation "sections: __text states the target's code alignment whatever its functions ask for" src/compiler/native/driver.iyi \
+  '    text_align = align if align > text_align # text-section-alignment' \
+  '    text_align = align if false # text-section-alignment' \
+  check_sect_align
+prove_mutation "sections: a function that asks for an alignment starts on the target's own" src/compiler/native/driver.iyi \
+  '    text.pad_to(align) # function-alignment' \
+  '    text.pad_to(desc.code_align) # function-alignment' \
+  check_sect_align
+prove_mutation "objects: the ELF executable linker's symbols are declared in every target's object" src/compiler/native/driver.iyi \
+  '  if mod.target.architecture == "x86_64" && mod.target.linux?
+    exe_link_names.each do |name|' \
+  '  if true
+    exe_link_names.each do |name|' \
+  check_link_names
 echo "a mutation that changes nothing is refused by the proof helper:"
 noop_output=$(prove_mutation "no-op: the same text on both sides" \
     src/compiler/native/frame.iyi \
@@ -1235,15 +1285,15 @@ else
   fail "the proof helper accepted a mutation that changes nothing"
 fi
 if [ "$HOST_ID" = darwin-arm64 ]; then
-  expected_checked=37
+  expected_checked=40
   expected_limited=0
 else
-  expected_checked=11
+  expected_checked=14
   expected_limited=26
 fi
 printf 'mutations: %s total, %s checked, %s caught, %s host-limited\n' \
   "$mutation_total" "$mutation_checked" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 37 ] || fail "the mutation inventory is not 37"
+[ "$mutation_total" -eq 40 ] || fail "the mutation inventory is not 40"
 [ "$mutation_checked" -eq "$expected_checked" ] || fail "the expected mutations were not all checked"
 [ "$mutation_caught" -eq "$expected_checked" ] || fail "not every checked mutation was caught"
 [ "$mutation_limited" -eq "$expected_limited" ] || fail "the host-limited mutation inventory is incomplete"

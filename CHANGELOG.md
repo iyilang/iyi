@@ -101,10 +101,37 @@
   fixtures against their hosted twins through the PE executable linker and
   through a link with the C runtime, a conformance fixture against
   clang-compiled C in both directions, an unwind probe that the system's
-  unwinder walks, a differential run, and 23 mutation proofs. aarch64 and
-  x86_64 Linux objects are byte-identical to before. Stage one and
-  `iyi-compile-native` do not build a Windows program yet.
+  unwinder walks, a differential run, and 25 mutation proofs. aarch64 and
+  x86_64 Linux objects are byte-identical to before.
   `src/compiler/native/AMD64.md` ("Win64") has the design.
+
+- **The compiler builds x86_64 Windows programs with the native backend.**
+  `iyi-compile-native --target x86_64-pc-windows-msvc`, on any host, and
+  stage one's `build` and `run` on a Windows x86_64 host, write a PE32+
+  console executable with no LLVM and no platform linker: the start code
+  (`rt/start_windows_x86_64.ir`, carried in the compiler as text), the
+  program and the runtime, each compiled by the native backend and linked
+  in memory by the PE linker with the entry `__iyi_start`. There is no C
+  runtime in front of the program, and every import binds by the linker's
+  own table to a DLL of the dependency floor: hello imports from
+  kernel32.dll and takes `fflush` from ucrtbase.dll, and nothing from
+  vcruntime140.dll. A function the table does not list, a library outside
+  the floor and another Windows triple are refused by name. The prelude's
+  Windows runtime went through the native path as it was: no import was
+  missing and no asm template unassembled. A load through `%gs` and
+  `threadpointer gs` now read the thread environment block
+  (`gs:[0x30]` plus the pointer); a store through it stays refused. The
+  LLVM bridge imports an MSVC module's defs, which are spelled `.2A.Name`,
+  with the iyi convention. The typed front end gained what the prelude's
+  Windows arm asks: a general-dynamic thread-local class variable, a lib
+  whose `ldflags:` names only import libraries, a `StaticArray` sized by a
+  constant written as a number, a proc pointer lowered as its expansion,
+  and `Crystal::IYI_UNSAFE_MODULES`. Still refused there, by name: a
+  program that rescues or ensures (no exception funclets), `va_start`, and
+  imported data. The whole-program, stage-one, samples and pipeline gates
+  hold the target with `@windows-x86_64` rows, and the whole-program gate
+  holds what a Windows program build links and refuses on every host.
+  `src/compiler/native/AMD64.md` ("Win64", "Programs") has the design.
 
 - **The compiler builds x86_64 Linux programs with the native backend.**
   `iyi-compile-native --target x86_64-unknown-linux-gnu`, and stage one's

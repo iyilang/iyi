@@ -384,10 +384,12 @@ can reach it, because a narrower one divides canonical 64-bit values.
 
 ## Programs
 
-`backend/native.iyi`, `iyi-compile-native --target x86_64-unknown-linux-gnu`
-and stage one's `build` and `run` on a Linux x86_64 host take this target.
-darwin stays `iyi-compile-native`'s default, and IR for the other target is
-refused by its target (`the module's target is not aarch64-apple-darwin`).
+This section is x86_64 Linux's; "Win64" below has its own "Programs" for
+x86_64 Windows. `backend/native.iyi`,
+`iyi-compile-native --target x86_64-unknown-linux-gnu` and stage one's
+`build` and `run` on a Linux x86_64 host take this target. darwin stays
+`iyi-compile-native`'s default, and IR for another target is refused by its
+target (`the module's target is not aarch64-apple-darwin`).
 
 A program is three objects, linked in memory by `link/elf_exe.iyi` with the
 entry `_start` (`driver.iyi`: `native_program_objects`,
@@ -604,15 +606,34 @@ The storage is in `.tdata` and `.tbss`, which the COFF writer names
 `.tls$`. The PE executable linker defines `_tls_index` and the TLS
 directory; in a link by another linker the C runtime does.
 
+### The thread environment block
+
+`%gs` is based at the thread environment block (TEB), and the block's word
+at 0x30 is its own address (`NT_TIB.Self`). A load through a pointer in
+address space 256 is lowered as the Linux `%fs` load is: `mov b, gs:[0x30]`
+(`teb_self`, `LoadGs`), then an ordinary load at `b` plus the pointer, of
+whatever width the IR asks. `threadpointer gs` is `b` itself. That is how
+the hosted front end reads the word of the TEB a loop's preemption check
+polls (`load volatile i64, ptr addrspace(256) %slot`, in a program that
+reaches the worker pool), and the stack's bounds (0x8 and 0x10) and the
+thread's array of thread-local blocks (0x58) are words of the same block.
+
+No store through `%gs` is lowered, and none is needed: nothing the runtime
+is compiled from writes a word of the TEB from the IR. The fiber switch
+writes the stack's base, its limit and the guaranteed stack bytes
+(`gs:[0x8]`, `gs:[0x10]`, `gs:[0x1478]`) in its naked asm template, and the
+runtime reads `gs:[0x8]`, `gs:[0x10]` and `gs:[0x30]` in asm statements
+too; `amd64/asm.iyi` assembles each.
+
 ### Refused on Windows
 
 | Construct | Refusal |
 |---|---|
 | a C result that is not 1, 2, 4 or 8 bytes, written as a value: the IR states no `sret`, which the hosted front end adds for a C `fun` on Windows, so IR compiled for Windows carries it and IR retargeted from another convention (`calls.ir`, `structs.ir`) does not | `a result of 16 bytes is returned through sret: Win64 returns 1, 2, 4 or 8 bytes in rax` |
 | a function that saves an xmm register and calls with more than 131,070 arguments | `xmm6 is saved 1048576 bytes above the stack pointer, and an unwind code reaches 1048560: the outgoing arguments of a call in this function are too many` |
-| `threadpointer`, of any kind | `threadpointer 1 is not read on x86_64 Windows yet: a thread-local is reached through _tls_index` |
+| `threadpointer` of a kind other than `gs` | `threadpointer 0 is not read on this target: x86_64 Windows reads %gs` |
 | a load through `%fs` (address space 257) | `a load through a pointer in address space 257 is not lowered for x86_64 Windows: %fs is no thread pointer there` |
-| any access through `%gs` (address space 256) | `a load through a pointer in address space 256 is not lowered for x86_64` |
+| a store, `cmpxchg`, `atomicrmw`, `memset`, `memcpy`, `memmove` or a `byval` copy through `%gs` (address space 256) | `a store through a pointer in address space 256 is not lowered for x86_64` |
 | the asm statement `movq $sym@TPOFF, %reg` | `an asm `@TPOFF` read is not lowered for x86_64 Windows: a thread-local is reached through _tls_index` |
 
 Everything in "Not supported yet" above is refused on Windows with the same
@@ -665,7 +686,10 @@ Windows x86_64:
   frame that calls `__chkstk`, six integers and six doubles under the
   internal convention, and values held in callee-saved registers across
   internal calls. `win64_naked.ir` against its C twin: two naked functions
-  that read their arguments from rcx and rdx.
+  that read their arguments from rcx and rdx. `win64_teb.ir` against its C
+  twin: `threadpointer gs` and loads through `%gs` of 64 and 32 bits, at
+  constant offsets and at one that arrives as an argument, each held to
+  what the system documents at that word of the TEB.
 - `win64_indirect.ir` against clang-compiled C in both directions: six
   integers and mixed floating-point positions through function pointers,
   a pointer loaded from data initialised with an import, and C calling
@@ -686,7 +710,7 @@ Windows x86_64:
 - five named refusals, and the target choice: both spellings of the triple
   give a COFF object, and `wasm32-wasi` and `x86_64-pc-windows-gnu` are
   refused by name.
-- 23 mutations, each caught: the shadow space dropped; the fifth argument
+- 25 mutations, each caught: the shadow space dropped; the fifth argument
   read as if no shadow space lay under it; a floating-point argument in the
   next slot's register; a 16-byte struct by value; the hidden pointer not
   returned in rax; an xmm register not saved, saved as 8 bytes, and saved
@@ -696,17 +720,88 @@ Windows x86_64:
   missing for a push, for an xmm save, wrong for the allocation, and in two
   slots for an allocation over 512 KiB; an xmm save past a code's reach
   written; a function table row that ends early; `_tls_index` not read, and
-  scaled by 4; and the target not chosen. Ten of them are caught by reading
-  the object, on every host; the rest need the program to run.
+  scaled by 4; the target not chosen; the TEB's own address read at 0x38;
+  and a load through `%gs` done at the pointer alone. Ten of them are
+  caught by reading the object, on every host; the rest need the program
+  to run.
 
-### Left for the next milestone
+### Programs
 
-- stage one and `iyi-compile-native` do not build a Windows program yet:
-  `native_program?` names aarch64 darwin and x86_64 Linux;
-- the prelude's Windows runtime has not been through this path: its asm
-  templates, its imports, and whatever it reads from the TEB;
+`backend/native.iyi`, `iyi-compile-native --target x86_64-pc-windows-msvc`
+and stage one's `build` and `run` on a Windows x86_64 host take this target.
+`iyi-compile-native` takes it on every host, and `x86_64-windows-msvc` with
+it: the PE linker reads no library and nothing of the host, so the same
+objects give the same image wherever it runs. Running one needs Windows.
+
+A program is three objects, linked in memory by `link/pe_exe.iyi` with the
+entry `__iyi_start` (`driver.iyi`: `pe_program?`, `native_program_objects`,
+`link_native_objects`):
+
+| Object | From |
+|---|---|
+| the start code | `rt/start_windows_x86_64.ir`, carried as `rt/start_windows_amd64_text.iyi` (`bench/lib/gen_runtime.py --check` holds the copy to the file): `__iyi_start`, which aligns the stack, builds argc and argv from the command line and passes main's result to `ExitProcess`, and with it `__chkstk`, `_fltused` and the vtable of `type_info` |
+| the program | its module |
+| the runtime | `rt/builtins.ir`, with its two target lines rewritten to the program's, as for x86_64 Linux |
+
+The executable is a PE32+ console image with no C runtime in front of it.
+Every import binds by the linker's own table (`link/pe_imports.iyi`), to a
+DLL of the dependency floor: hello imports 51 names from kernel32.dll and
+`fflush` from ucrtbase.dll, and nothing from vcruntime140.dll or any other
+C runtime DLL. The prelude's Windows runtime needed no name the table did
+not already list.
+
+What is refused, by name and with nothing written:
+
+| Construct | Refusal |
+|---|---|
+| a call of a function no object defines and the table lists under no DLL | `undefined symbol Beep, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor` |
+| imported data: the table lists functions, so a data symbol of a DLL (libc's `environ`) is such a name, and none is reached through `__imp_` | the same text, with the symbol's name |
+| a library named for the program (`@[Link]`, or a line of `<p.ir>.imports`) that is not a DLL of the floor; one that is (`kernel32`) adds nothing and is accepted | `the program links the library z, and an x86_64 Windows program imports from kernel32.dll, ucrtbase.dll, advapi32.dll, ws2_32.dll, crypt32.dll only: the dependency floor` |
+| another Windows triple (`x86_64-pc-windows-gnu`), asked of `iyi-compile-native` | `the native backend builds aarch64-apple-darwin, x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc and wasm32-wasi only, and x86_64-pc-windows-gnu was asked for` |
+| the same, asked of stage one on Windows | `--target: the native backend builds x86_64-pc-windows-msvc only, and x86_64-pc-windows-gnu was asked for` |
+| a module of another target, asked for this one | `the module's target is not x86_64-pc-windows-msvc` |
+| a program that rescues or ensures, as hosted IR: an MSVC handler is a funclet (`catchswitch`, `catchpad`, `cleanuppad`), whose value is a token | the bridge's `refused: a token, the value of an exception funclet's pad (catchswitch, catchpad, cleanuppad), is not an IR type: exception handling for an MSVC target is not imported` |
+| a variadic function's own body (`va_start`) | as on Linux: the intrinsic is outside the list this selector lowers |
+
+What the prelude's Windows runtime needed, beyond the code generator of
+the sections above:
+
+- nothing of the assembler: every template the runtime's Windows arm writes
+  was already assembled, the naked fiber switch with its `%gs` stores among
+  them;
+- the loads through `%gs` of "The thread environment block" above, for a
+  program that reaches the worker pool;
+- of the bridge: an MSVC module's defs are spelled `.2A.Name` and `.7E.Name`
+  (`Iyi.safe_mangling`), and are imported with the iyi convention as `*Name`
+  and `~Name` are (`backend/llvm/import.iyi`, `convention_of`);
+- of the typed front end (`lower/`, `semantic/`), which had not typed or
+  lowered the prelude's Windows arm: a thread-local class variable is
+  general-dynamic there and takes the accessor path; `ldflags:` that names
+  only import libraries (`msvcrt.lib ucrt.lib vcruntime.lib`, the prelude's
+  LibC) is no link line to port, because the PE linker reads none; a
+  `StaticArray` sized by a constant written as a number (`UInt8[PIECE]`);
+  a proc pointer (`->__iyi_win_fault(Void*)`) is lowered as its expansion,
+  which stands at the pointer; and `Crystal::IYI_UNSAFE_MODULES`, the
+  program's own `@[Unsafe]` modules, which the fault handler names.
+
+`bench/native_whole_program_exercise.sh` holds the program build on every
+host with three small IR modules (the smallest program's image and entry,
+an unlisted import, a library outside the floor, another Windows triple)
+and six mutations that read the image or the refusal, and on Windows with
+a `@windows-x86_64` row per program and two more mutations that run hello.
+`bench/selfhost_samples_exercise.sh`, `bench/selfhost_stage_one_exercise.sh`
+and `bench/selfhost_pipeline_exercise.sh` hold stage one and the typed
+pipeline there, with `@windows-x86_64` rows of their own.
+
+### Left for the next part
+
 - no exception tables: a frame here is passed through, and has no funclet,
-  no `__CxxFrameHandler` data and no `UNW_FLAG_EHANDLER` row.
+  no `__CxxFrameHandler` data and no `UNW_FLAG_EHANDLER` row, and the bridge
+  refuses a module that has a handler. That stops every program that
+  rescues or ensures through the hosted IR: cores, errors, files, socket,
+  workers and the parser among the whole-program rows;
+- `va_start`, and data imported through `__imp_`;
+- the start code's naked `__chkstk` moves rsp and has no unwind row.
 
 ## What holds it
 

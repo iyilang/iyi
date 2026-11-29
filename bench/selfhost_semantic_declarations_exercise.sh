@@ -23,6 +23,8 @@
 #   2g. bench/fixtures/deep_class_chain.iyi, a class chain 32 deep, is dumped
 #        identically by both sides, and by the port within a time bound: a
 #        variable walk that asks a superclass twice doubles at every level.
+#        The declaration pass makes one of the four walks, so the driver's
+#        --variable-walks makes all four on the deepest class, under the bound.
 #   3-5. Corpora burn-down: the port's own source (src/compiler), the prelude
 #        (src/iyi), std (src/std) and the samples (samples/iyi). Each file's
 #        agreeing-record count is checked against the committed floor
@@ -196,6 +198,26 @@ else
   deep_chain_ok=1
 fi
 [ "$deep_chain_ok" -eq 1 ] || status=1
+
+# The declaration pass reaches lookup_instance_var? only. all_instance_vars, all_class_vars and
+# lookup_class_var? are asked of the deepest class directly, with a name no class declares for
+# the two lookups: a walk that asks twice costs 2^32 in each.
+deep_walks_ok=0
+DEEP_WALKS_WANT="$(printf 'instance variables 33\nclass variables 1\nundeclared instance variable nil\nundeclared class variable nil\n')"
+if ! bounded_run "$DEEP_CHAIN_SECONDS" "$PORT" "$WORK/deep_w" --variable-walks "$DEEP_CHAIN"; then
+  if [ -e "$WORK/deep_w.timeout" ]; then
+    echo "  the variable walks of the deepest class did not end within $DEEP_CHAIN_SECONDS seconds"
+  else
+    echo "  the port's variable walks on the deep chain could not be observed"
+  fi
+elif [ "$(cat "$WORK/deep_w.status")" != 0 ] || [ "$(cat "$WORK/deep_w.out")" != "$DEEP_WALKS_WANT" ]; then
+  echo "  the variable walks of the deepest class DIFFER"
+  cat "$WORK/deep_w.out" "$WORK/deep_w.err"
+else
+  echo "  the four variable walks of DeepChain32: 33 instance variables, 1 class variable, no undeclared name found, within the $DEEP_CHAIN_SECONDS second bound"
+  deep_walks_ok=1
+fi
+[ "$deep_walks_ok" -eq 1 ] || status=1
 
 echo "== Entry class-variable types are still checked in the declaration phase"
 missing_cvar="$REPO_NATIVE/bench/fixtures/cvar_import/missing_entry.iyi"
@@ -880,9 +902,15 @@ check_deep_chain_unbounded() {
   "$IYI" build -o "$(native_path "$probe")" "$REPO_NATIVE/bench/selfhost_semantic_declarations_exercise.iyi" > "$WORK/mut_build.log" 2>&1 || { echo "INVALID MUTANT: declaration driver did not build"; cat "$WORK/mut_build.log"; return 0; }
   bounded_run "$DEEP_CHAIN_SECONDS" "$probe" "$WORK/mut_deep" "$DEEP_CHAIN"
   case $? in
-    0) return 0 ;;
+    0) ;;
     1) echo "decisive: deep_class_chain.iyi: the declaration pass did not end within $DEEP_CHAIN_SECONDS seconds"; return 1 ;;
     *) echo "INVALID MUTANT: the bounded run could not be observed"; return 0 ;;
+  esac
+  bounded_run "$DEEP_CHAIN_SECONDS" "$probe" "$WORK/mut_walks" --variable-walks "$DEEP_CHAIN"
+  case $? in
+    0) return 0 ;;
+    1) echo "decisive: deep_class_chain.iyi: the variable walks did not end within $DEEP_CHAIN_SECONDS seconds"; return 1 ;;
+    *) echo "INVALID MUTANT: the bounded run of the variable walks could not be observed"; return 0 ;;
   esac
 }
 
@@ -1338,10 +1366,32 @@ prove_mutation "a generic alias loses its instantiated arguments" "$MUT_SEM" \
   '      if @value.is_a?(Generic)' \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-if [ "$deep_chain_ok" -eq 1 ]; then
+if [ "$deep_chain_ok" -eq 1 ] && [ "$deep_walks_ok" -eq 1 ]; then
   prove_mutation "a variable walk asks a superclass again through its parents" "$MUT_SEM" \
     '      return sc.object_id == parent.object_id' \
     '      return false' \
+    -- check_deep_chain_unbounded || status=1
+  MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+  # One walk at a time: the proof above turns all four back, and the declaration pass alone
+  # catches it through the first.
+  prove_mutation "lookup_instance_var? asks a superclass again through its parents" "$MUT_SEM" \
+    $'      next if walked_superclass?(superclass, p)\n      if iv = p.lookup_instance_var?(var_name)' \
+    '      if iv = p.lookup_instance_var?(var_name)' \
+    -- check_deep_chain_unbounded || status=1
+  MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+  prove_mutation "lookup_class_var? asks a superclass again through its parents" "$MUT_SEM" \
+    $'      next if walked_superclass?(superclass, p)\n      if p.is_a?(ModuleType)\n        if cv = p.as(ModuleType).lookup_class_var?(var_name)' \
+    $'      if p.is_a?(ModuleType)\n        if cv = p.as(ModuleType).lookup_class_var?(var_name)' \
+    -- check_deep_chain_unbounded || status=1
+  MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+  prove_mutation "all_instance_vars builds a superclass's table again among its parents" "$MUT_SEM" \
+    $'      if walked_superclass?(superclass, p)\n        if vars = inherited\n          vars.each { |k, v| all_ivars[k] = v }\n        end\n      elsif p.is_a?(ModuleType)' \
+    '      if p.is_a?(ModuleType)' \
+    -- check_deep_chain_unbounded || status=1
+  MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+  prove_mutation "all_class_vars builds a superclass's table again among its parents" "$MUT_SEM" \
+    $'      if walked_superclass?(superclass, p)\n        if vars = inherited\n          vars.each { |k, v| all_cvars[k] = v }\n        end\n      elsif p.is_a?(ModuleType)' \
+    '      if p.is_a?(ModuleType)' \
     -- check_deep_chain_unbounded || status=1
   MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 else

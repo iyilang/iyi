@@ -302,7 +302,11 @@ LLVM_CONFIG="${LLVM_CONFIG:-$(command -v llvm-config || true)}" CRYSTAL_PATH="$R
 "$IYI" build -o "$WORK_NATIVE/declarations_port$EXE" "$REPO_NATIVE/bench/selfhost_semantic_declarations_exercise.iyi" || exit 1
 
 
+# compare_all MUTANT_DECLARATIONS MUTANT_EXERCISE [SOURCE MESSAGE-ERE]
+# A mutant that refuses a fixture is decisive only when the refusal is the one the proof
+# names (expected_refusal) and the unmutated driver dumps the fixture as the oracle does.
 compare_all() {
+  local rc
   out_status=0
   for fixture in "$REPO"/bench/fixtures/sem_*.iyi; do
     case "$(basename "$fixture")" in
@@ -324,8 +328,18 @@ compare_all() {
         continue
         ;;
     esac
-    "$1" "$(native_path "$fixture")" > "$WORK/a.ast" 2>/dev/null || return 2
+    "$1" "$(native_path "$fixture")" > "$WORK/a.ast" 2> "$WORK/a.err"
+    rc=$?
     "$WORK/declarations_oracle$EXE" "$(native_path "$fixture")" > "$WORK/b.ast" 2>/dev/null || return 2
+    if [ "$rc" -ne 0 ]; then
+      if [ -n "${3:-}" ] && expected_refusal "$rc" "$WORK/a.err" "$3" "$4" &&
+         "$WORK/declarations_port$EXE" "$(native_path "$fixture")" > "$WORK/base.ast" 2>/dev/null &&
+         cmp -s "$WORK/base.ast" "$WORK/b.ast"; then
+        echo "decisive: $(basename "$fixture"): refused, though the unmutated driver dumps it as the oracle does: $(refusal_note "$rc" "$WORK/a.err")"
+        return 1
+      fi
+      return 2
+    fi
     diff -q "$WORK/a.ast" "$WORK/b.ast" >/dev/null || out_status=1
   done
   return $out_status
@@ -455,25 +469,25 @@ for err_fixture in "$REPO"/bench/fixtures/sem_err_*.iyi; do
 done
 echo "  Parity summary: $matched_err_count/$total_err_count error fixtures rejected with identical errors"
 
-# A build or oracle failure is not a behavioral catch.
+# A build or oracle failure is not a behavioral catch. Each comparison runs even when the
+# other could not decide, so one input the mutant dies on does not hide another that tells it apart.
+# check_decl_outputs_diverge [SOURCE MESSAGE-ERE]: the refusal compare_all may read as decisive.
 check_decl_outputs_diverge() {
-  local rc
+  local decl_rc=0 expr_rc=0
   if ! "$IYI" build -o "$WORK_NATIVE/mut-exercise$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >"$WORK/mut-build.log" 2>&1 ||
      ! "$IYI" build -o "$WORK_NATIVE/mut-declarations$EXE" "$REPO_NATIVE/bench/selfhost_semantic_declarations_exercise.iyi" >>"$WORK/mut-build.log" 2>&1; then
     echo "INVALID MUTANT: semantic driver did not build"
     cat "$WORK/mut-build.log"
     return 0
   fi
-  if compare_all "$WORK/mut-declarations$EXE" "$WORK/mut-exercise$EXE" && compare_expr_all "$WORK/mut-exercise$EXE"; then
-    return 0
-  else
-    rc=$?
-    if [ "$rc" -ne 1 ]; then
-      echo "INVALID MUTANT: semantic oracle or driver failed"
-      return 0
-    fi
-    return 1
+  compare_all "$WORK/mut-declarations$EXE" "$WORK/mut-exercise$EXE" "$@" || decl_rc=$?
+  [ "$decl_rc" -eq 1 ] && return 1
+  compare_expr_all "$WORK/mut-exercise$EXE" || expr_rc=$?
+  [ "$expr_rc" -eq 1 ] && return 1
+  if [ "$decl_rc" -ne 0 ] || [ "$expr_rc" -ne 0 ]; then
+    echo "INVALID MUTANT: semantic oracle or driver failed"
   fi
+  return 0
 }
 
 check_expr_outputs_diverge() {
@@ -558,10 +572,10 @@ check_ivar_dump_diverge() {
 
 MUTATIONS_RUN=0
 
-prove_mutation "struct default superclass switches to Reference" "$SEM" \
+prove_mutation_all "struct default superclass switches to Reference" "$SEM" \
   "superclass = node.struct ? @program.struct_type : @program.reference_type" \
   "superclass = @program.reference_type" \
-  -- check_decl_outputs_diverge || status=1
+  -- check_decl_outputs_diverge src/compiler/semantic/top_level.iyi "^can't make struct '[^']*' inherit class 'Reference'\$" || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "enum members start numbering at one instead of zero" "$SEM" \

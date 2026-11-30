@@ -1,0 +1,167 @@
+module main
+
+import std/http::{HTTP}
+import std/http_proxy::{HTTPProxy}
+import std/uri::{URI}
+import std/time::{Time}
+import std/file::{File}
+
+# The caller supplies a private output directory and trusts the file only on
+# exit 0. The existing-path check is a usage guard, not exclusive creation.
+# The caller removes any partial output after a panic or other nonzero exit.
+
+# A failure is a value so the output can be removed after the stream closes.
+struct FetchResult
+  getter code : Int32
+  getter message : String
+  getter status : Int32
+
+  def initialize(@code : Int32, @message : String = "", @status : Int32 = 0)
+  end
+end
+
+def number(text : String) : Int64?
+  return nil if text.empty?
+  n = 0_i64
+  text.each_byte do |byte|
+    return nil if byte < 48_u8 || byte > 57_u8
+    digit = (byte - 48_u8).to_i64
+    return nil if n > (9223372036854775807_i64 - digit) // 10_i64
+    n = n * 10_i64 + digit
+  end
+  n
+end
+
+def https_url?(url : URI) : Bool
+  host = url.host
+  (url.scheme || "").downcase == "https" && !host.nil? && !host.empty? && url.userinfo.nil?
+end
+
+def fetch(url : String, output : String, cap : Int64, idle : Int32, deadline : Int64, agent : String) : FetchResult
+  current = url
+  hops = 0
+  started = Time.monotonic_nanoseconds
+  headers = {"User-Agent" => agent}
+  while true
+    remaining = deadline - ((Time.monotonic_nanoseconds - started) // 1000000_u64).to_i64
+    return FetchResult.new(2, "deadline exceeded") if remaining <= 0
+    timeout = remaining < idle.to_i64 ? remaining.to_i32 : idle
+    location = ""
+    answer = HTTP.open("GET", current, headers: headers, redirects: 0, timeout_ms: timeout, proxy: HTTPProxy.from_env(current)) do |response|
+      status = response.status
+      if status == 301 || status == 302 || status == 303 || status == 307 || status == 308
+        if target = response.header("Location")
+          next FetchResult.new(2, "redirect has an empty Location") if target.strip.empty?
+          next FetchResult.new(2, "redirect Location exceeds 8192 bytes") if target.bytesize > 8192
+          location = target
+          next FetchResult.new(0)
+        end
+        next FetchResult.new(2, "redirect has no Location")
+      end
+      next FetchResult.new(1, "HTTP status #{status}", status) unless status == 200
+      if encoding = response.header("Content-Encoding")
+        next FetchResult.new(2, "unsupported content encoding") unless response.decoded? || encoding.downcase == "identity"
+      end
+      if length = response.header("Content-Length")
+        if !response.decoded?
+          n = number(length)
+          next FetchResult.new(3, "body exceeds #{cap} bytes") if n && n > cap
+        end
+      end
+      file = File.open?(output, "wb")
+      next FetchResult.new(2, "cannot open output") unless file.is_a?(Std::File::FileIO)
+      defer file.close?
+      total = 0_i64
+      body = response.body_io
+      result = FetchResult.new(0)
+      while true
+        if ((Time.monotonic_nanoseconds - started) // 1000000_u64).to_i64 >= deadline
+          result = FetchResult.new(2, "deadline exceeded")
+          break
+        end
+        chunk = body.read
+        unless chunk.is_a?(String)
+          result = FetchResult.new(2, chunk.message)
+          break
+        end
+        break if chunk.empty?
+        total += chunk.bytesize
+        # fetch-gate: size-cap
+        if total > cap
+          result = FetchResult.new(3, "body exceeds #{cap} bytes")
+          break
+        end
+        if refused = file.write?(chunk)
+          result = FetchResult.new(2, "cannot write output")
+          break
+        end
+      end
+      if refused = file.close?
+        result = FetchResult.new(2, "cannot close output")
+      end
+      result
+    end
+    return FetchResult.new(2, answer.message) unless answer.is_a?(FetchResult)
+    return answer if location.empty?
+    return FetchResult.new(2, "too many redirects") if hops >= 10
+    base = URI.parse?(current)
+    target = URI.parse?(location)
+    return FetchResult.new(2, "invalid redirect") unless base && target
+    resolved = base.resolve(target)
+    # fetch-gate: redirect-policy
+    if !https_url?(resolved)
+      return FetchResult.new(2, "redirect must use https without userinfo")
+    end
+    current = resolved.to_s
+    hops += 1
+  end
+end
+
+args = Program.args
+if args.size == 1 && args[0] == "--version"
+  puts "iyi-fetch contract 1"
+  {% unless flag?(:release) %}
+    puts "not built in release mode"
+  {% end %}
+  exit 0
+end
+
+flags = {} of String => String
+i = 0
+while i < args.size && args[i] != "--"
+  if i + 1 >= args.size || flags.has_key?(args[i])
+    STDERR.puts "iyi-fetch: invalid arguments"
+    exit 64
+  end
+  flags[args[i]] = args[i + 1]
+  i += 2
+end
+names = ["--contract", "--output", "--max-bytes", "--idle-timeout-ms", "--deadline-ms", "--user-agent"]
+if i + 2 != args.size || args[i] != "--" || flags.size != names.size || names.any? { |name| !flags.has_key?(name) } || flags["--contract"] != "1"
+  STDERR.puts "iyi-fetch: invalid arguments"
+  exit 64
+end
+output = flags["--output"]
+cap = number(flags["--max-bytes"])
+idle = number(flags["--idle-timeout-ms"])
+deadline = number(flags["--deadline-ms"])
+agent = flags["--user-agent"]
+url = URI.parse?(args[i + 1])
+control = false
+agent.each_byte { |byte| control = true if byte < 32_u8 || byte == 127_u8 }
+if File.info?(output, false)
+  STDERR.puts "iyi-fetch: output already exists"
+  exit 64
+end
+if output.empty? || !cap || !idle || !deadline || idle <= 0 || idle > 2147483647_i64 || deadline <= 0 || control || !url || !https_url?(url) || !url.query.nil? || !url.fragment.nil?
+  STDERR.puts "iyi-fetch: invalid arguments"
+  exit 64
+end
+result = fetch(url.to_s, output, cap, idle.to_i32, deadline, agent)
+if result.code != 0
+  File.delete(output) if File.exists?(output) && !File.directory?(output)
+  STDERR.puts "iyi-fetch: #{result.message}"
+  puts result.status if result.code == 1
+  exit result.code
+end
+puts "200"

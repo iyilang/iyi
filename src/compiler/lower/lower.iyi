@@ -58,7 +58,7 @@ import compiler/lower/gc_table::{define_gc_layouts}
 import compiler/lower/proc::{lower_proc_literal}
 import compiler/lower/closure::{allocate_closure}
 import compiler/semantic/closures::{ClosureFacts}
-import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, spawn_call?}
+import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, spawn_call?, spawn_retarget}
 import compiler/lower/cast::{assign, clear_value_holes, downcast, match_type_id, mixed_union_type?, pointer_of_value, to_lhs, to_rhs, type_id_of_value, type_id_value, union_temp, upcast}
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/semantic/top_level::{Type, NilType, MetaclassType, UnionType, TopLevelVisitor}
@@ -755,6 +755,15 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
         verdict = analysis.verdicts[call]?
         if verdict.nil?
           pending_visit_node("spawn classification of #{call.name} is not ported (hosted cleanup_transformer.cr classify_spawn)")
+          return
+        end
+        if verdict.target == SpawnTarget::Pooled
+          # Hosted classify_spawn (cleanup_transformer.cr:1020-1033): the call now names the def typed beside it.
+          if beside = spawn_retarget(low.analysed, call, verdict)
+            codegen_call_node(low, call, beside)
+            return
+          end
+          pending_visit_node("spawn classification of #{verdict.placement}: the def hosted classify_spawn points it at is not typed beside it")
           return
         end
         if verdict.target != SpawnTarget::AsWritten

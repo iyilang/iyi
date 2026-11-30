@@ -137,6 +137,7 @@ end
 # expansions. A name without a typed target is not evidence of that target.
 class BesideFinder < Visitor
   getter found : Def? = nil
+  getter found_call : Call? = nil
 
   def initialize(@visitor : MainVisitor, @name : String)
   end
@@ -156,11 +157,21 @@ class BesideFinder < Visitor
     true
   end
 
+  # Hosted TypedBesideFinder (cleanup_transformer.cr:1241-1249): a call naming a `pinned:` argument is the
+  # `-Dheap_partitions` instance, never the plain one.
   def visit(node : Call) : Bool
-    if node.name == @name
+    if node.name == @name && !pinned_call?(node)
       @found = @visitor.target_def?(node)
+      @found_call = node unless @found.nil?
     end
     @found.nil?
+  end
+
+  def pinned_call?(node : Call) : Bool
+    if named = node.named_args
+      return named.any? { |arg| arg.name == "pinned" }
+    end
+    false
   end
 
   def visit(node : Def) : Bool
@@ -215,6 +226,17 @@ def typed_beside(visitor : MainVisitor, definition : Def, name : String) : Def?
   finder = BesideFinder.new(visitor, name)
   definition.body.accept(finder)
   finder.found
+end
+
+# The call typed beside a spawn that hosted classify_spawn points the spawn at (cleanup_transformer.cr:1022, 1031):
+# `spawn_pooled(&block)` in `IyiGroup#spawn`'s body for a plain spawn, `spawn_new(&block)` in `spawn(*, unit)`'s.
+pub def spawn_retarget(visitor : MainVisitor, call : Call, verdict : SpawnVerdict) : Call?
+  return nil unless verdict.target == SpawnTarget::Pooled
+  target = call_target(visitor, call)
+  return nil if target.nil?
+  finder = BesideFinder.new(visitor, verdict.placement == "spawn" ? "spawn_pooled" : "spawn_new")
+  target.as(Def).body.accept(finder)
+  finder.found_call
 end
 
 pub class SpawnAnalysis

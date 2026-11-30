@@ -157,7 +157,10 @@ def lower_untyped_expression(low : Lowerer) : Nil
   low.last = llvm_nil(low)
 end
 
-pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Nil
+# *retarget*: the call hosted classify_spawn points a spawn at (cleanup_transformer.cr:1014-1033), typed beside
+# `IyiGroup#spawn` in its body (`spawn_pooled(&block)`, `spawn_new(&block)`): the spawn's receiver and block, and that
+# call's target and arguments (its defaults filled in, hosted's `node.named_args = nil` for `unit: :new`).
+pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, retarget : Compiler::Syntax::Ast::Call? = nil) : Nil
   ret_type = low.analysed.type_of?(node)
   if ret_type.nil?
     refuse_untyped_call_probe(low, node)
@@ -183,20 +186,24 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call) : N
     return
   end
 
-  dispatch = low.analysed.dispatch_targets?(node)
-  check_dispatch_cover(low, node, dispatch)
-  if dispatch && dispatch.size > 1
-    codegen_dispatch(low, node, ret, dispatch)
-    return
+  dispatch : Array(DispatchTarget)? = nil
+  unless retarget
+    dispatch = low.analysed.dispatch_targets?(node)
+    check_dispatch_cover(low, node, dispatch)
+    if dispatch && dispatch.size > 1
+      codegen_dispatch(low, node, ret, dispatch)
+      return
+    end
   end
   single_dispatch : DispatchTarget? = nil
   if dispatch && dispatch.size == 1
     single_dispatch = dispatch[0]
   end
 
-  target = low.analysed.target_def?(node)
+  target = low.analysed.target_def?(retarget || node)
   raise "BUG: the call to #{node.name} has no target def (hosted call.cr: visit(Call))" if target.nil?
   def_node = single_dispatch ? single_dispatch.as(DispatchTarget).definition : target.as(Def)
+  arguments = call_args(low, retarget || node)
 
   # Only an implementer answers an abstract call; its Nop body must never inline nil.
   if def_node.abstract
@@ -215,7 +222,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call) : N
   if primitive && low.analysed.call_arguments[node]?
     pending_visit_node("a primitive called with named arguments or an omitted magic default (hosted cleanup_transformer.cr:776-783)")
   end
-  if (call_args(low, node).size != def_node.args.size || def_node.splat_index != nil) && primitive != "proc_call"
+  if (arguments.size != def_node.args.size || def_node.splat_index != nil) && primitive != "proc_call"
     pending_visit_node("a call with default arguments or a splat (hosted call.cr)")
   end
   unless primitive.nil?
@@ -360,7 +367,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call) : N
   end
 
   if block = node.block
-    arg_types, values = lower_args(low, node, def_node)
+    arg_types, values = lower_args(low, node, def_node, arguments)
     # Hosted `visit(Call)`: an argument that never returns leaves the block ended, and the call is not made.
     if block_ended?(low)
       low.last = llvm_nil(low)
@@ -386,7 +393,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call) : N
     return
   end
 
-  arg_types, values = lower_args(low, node, def_node)
+  arg_types, values = lower_args(low, node, def_node, arguments)
   if block_ended?(low)
     low.last = llvm_nil(low)
     return
@@ -1527,11 +1534,10 @@ end
 
 # The instantiated def's parameter types, not its written restrictions, are the
 # types the hosted prepare_call_args converts to and uses in the callee name.
-pub def lower_args(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node : Def) : {Array(Type), Array(Value)}
+pub def lower_args(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node : Def, arguments : Array(ASTNode)) : {Array(Type), Array(Value)}
   arg_types = [] of Type
   values = [] of Value
   wants = low.needs_value
-  arguments = call_args(low, node)
   i = 0
   while i < arguments.size
     arg_node = arguments[i]

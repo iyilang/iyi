@@ -324,7 +324,7 @@ src/std/enum.iyi 19
 src/std/enumerable.iyi 76
 src/std/env.iyi 44
 src/std/errno.iyi 38
-src/std/file.iyi 215
+src/std/file.iyi 223
 src/std/file.iyi@darwin 217
 src/std/file.iyi@windows 231
 src/std/file_utils.iyi 22
@@ -336,7 +336,7 @@ src/std/heap.iyi 11
 src/std/hpack.iyi 94
 src/std/hpke.iyi 118
 src/std/html.iyi 12
-src/std/http.iyi 525
+src/std/http.iyi 532
 src/std/http3.iyi 112
 src/std/http_proxy.iyi 7
 src/std/idna.iyi 56

@@ -14,13 +14,9 @@ cleanup() {
 }
 trap cleanup EXIT
 unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY no_proxy NO_PROXY
-if ! command -v openssl >/dev/null 2>&1 ||
-   ! (openssl req -help 2>&1 || :) | grep -q -- '-addext' ||
-   ! (openssl x509 -help 2>&1 || :) | grep -q -- '-copy_extensions'; then
-  echo 'iyi-fetch gate: OpenSSL with req -addext and x509 -copy_extensions is required for test certificates' >&2
-  exit 1
-fi
-openssl version
+OPENSSL="$(command -v openssl || :)"
+[ -n "$OPENSSL" ] || { echo 'iyi-fetch gate: OpenSSL is required for test certificates' >&2; exit 1; }
+"$OPENSSL" version
 PY=
 for candidate in "$(command -v python3 || :)" /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do
   [ -x "$candidate" ] || continue
@@ -35,7 +31,7 @@ if [ "${1:-}" = '--self-test' ]; then
 fi
 [ -x "$HELPER" ] || { echo "iyi-fetch gate: helper binary not found or not executable: $HELPER" >&2; exit 1; }
 export PATH="$(dirname "$PY"):$PATH"
-PYTHON="$PY" bash "$ROOT/bench/fetch_helper/certs.sh" "$WORK" >"$WORK/certs.log" 2>&1 || { echo 'iyi-fetch gate: could not generate temporary certificates' >&2; cat "$WORK/certs.log" >&2; exit 1; }
+OPENSSL="$OPENSSL" PYTHON="$PY" bash "$ROOT/bench/fetch_helper/certs.sh" "$WORK" >"$WORK/certs.log" 2>&1 || { echo 'iyi-fetch gate: OpenSSL could not generate the required test certificates' >&2; exit 1; }
 "$PY" "$ROOT/bench/fetch_server.py" --certs "$WORK" >"$WORK/ports" 2>"$WORK/server.err" &
 SERVER_PID=$!
 for i in $(seq 1 100); do [ -s "$WORK/ports" ] && break; kill -0 "$SERVER_PID" 2>/dev/null || break; sleep .1; done

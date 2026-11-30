@@ -33,9 +33,9 @@ samples/iyi/basics.iyi@linux-x86_64	same
 samples/iyi/calc.iyi@linux-x86_64	same
 samples/iyi/collections.iyi@linux-x86_64	same
 samples/iyi/config.iyi@linux-x86_64	same
-samples/iyi/cores.iyi@linux-x86_64	refused	iyi: panic: undefined method 'await_writable' for Std::Socket::IyiSocket.class
+samples/iyi/cores.iyi@linux-x86_64	refused	iyi: panic: undefined constant H
 samples/iyi/derive.iyi@linux-x86_64	same
-samples/iyi/enums.iyi@linux-x86_64	refused	iyi: panic: type mismatch for return type: expected Array(Enum), got Array(Samples::Enums::Level)
+samples/iyi/enums.iyi@linux-x86_64	same
 samples/iyi/errors.iyi@linux-x86_64	same
 samples/iyi/files.iyi@linux-x86_64	same
 samples/iyi/format.iyi@linux-x86_64	same
@@ -50,8 +50,8 @@ samples/iyi/io.iyi@linux-x86_64	same
 samples/iyi/modules.iyi@linux-x86_64	same
 samples/iyi/sessions.iyi@linux-x86_64	same
 samples/iyi/shapes.iyi@linux-x86_64	same
-samples/iyi/socket.iyi@linux-x86_64	refused	iyi: panic: undefined method 'new' for Std::Slice::Slice(UInt8)
-samples/iyi/std_iterator.iyi@linux-x86_64	refused	iyi: panic: expected argument #1 to 'Std::Iterator::SelectIterator(Samples::StdIterator::NaturalNumbers, Int32).new' to be I, not Samples::StdIterator::NaturalNumbers
+samples/iyi/socket.iyi@linux-x86_64	refused	iyi: panic: lower: visit(the receiver of wake is the uninstantiated generic Channel(T).class: typing has not instantiated the owner) (hosted codegen.cr) is not ported yet
+samples/iyi/std_iterator.iyi@linux-x86_64	same
 samples/iyi/std_text.iyi@linux-x86_64	same
 samples/iyi/std_time.iyi@linux-x86_64	same
 samples/iyi/visited.iyi@linux-x86_64	same

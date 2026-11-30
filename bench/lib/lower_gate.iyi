@@ -29,6 +29,7 @@ import compiler/lower/typer::{LowerTyper}
 import compiler/lower/lower::{codegen_program}
 import bench/lib/primitive_stand_in::{stand_in_primitive_types}
 import compiler/types/type_system::{TypeSystem}
+import compiler/macros/target_flags::{MacroTargetFlags}
 
 # The parsed and analysed fixture: the tree and the semantic pass that typed it.
 pub class Analysis
@@ -50,14 +51,18 @@ end
 
 # The analysis of a fixture alone, with no prelude, in the order the typed-dump tool runs
 # the passes. `stand_in_libs` runs the primitive stand-in between the declarations and the
-# main visitor.
-pub def analyse(source : String, filename : String, stand_in_libs : Bool) : Analysis
+# main visitor. With `triple` (the oracle's), `flag?` reads that target's flags, as the hosted
+# build that wrote the oracle read them; without it, the host's.
+pub def analyse(source : String, filename : String, stand_in_libs : Bool, triple : String? = nil) : Analysis
   parser = Parser.new(source, filename)
   root = parser.parse
   normalizer = NormalizerProgram.new
   normalizer.iyi_prelude = false
+  flags = triple.nil? ? nil : MacroTargetFlags.for_triple(triple.as(String), [] of String)
+  normalizer.macro_flags = flags
   root = normalizer.normalize(root)
   prog = SemanticProgram.new
+  prog.normalizer.macro_flags = flags
   # A fixture declaring IyiRuntimeLock is the one whose oracle is built against a prelude named iyi/prelude
   # (bench/fixtures/lowglob_abi), and the hosted driver sets iyi_prelude= by that name: the program then has
   # the UInt64x2 primitive before any declaration, so the type ids number it as the oracle does.

@@ -23,6 +23,7 @@ import compiler/semantic/main_visitor::{MainVisitor, TypedInstance}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/semantic/recursive_struct_checker::{RecursiveStructChecker}
 import compiler/semantic/normalizer::{NormalizerProgram}
+import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{LayoutError}
 import compiler/ir/parser::{parse, IrParseError}
@@ -51,14 +52,18 @@ pub class Analysis
 end
 
 # The semantic passes the typed-dump tool runs, in the same order: a fixture analysed
-# alone, with no prelude.
-def analyse(source : String, filename : String) : Analysis
+# alone, with no prelude. With `triple` (the oracle's), `flag?` reads that target's flags, as
+# the hosted build that wrote the oracle read them; without it, the host's.
+def analyse(source : String, filename : String, triple : String? = nil) : Analysis
   parser = Parser.new(source, filename)
   root = parser.parse
   normalizer = NormalizerProgram.new
   normalizer.iyi_prelude = false
+  flags = triple.nil? ? nil : MacroTargetFlags.for_triple(triple.as(String), [] of String)
+  normalizer.macro_flags = flags
   root = normalizer.normalize(root)
   prog = SemanticProgram.new
+  prog.normalizer.macro_flags = flags
   ts = TypeSystem.new(prog)
   tl = TopLevelVisitor.new(prog)
   root.accept(tl)
@@ -237,7 +242,7 @@ def run_lower(fixture : String, oracle_path : String) : Nil
   oracle = attach_attrs(normalise_hidden_uniques(oracle_lines, builds), oracle_attr_map(oracle_text))
   triple = triple_of(oracle_text)
 
-  analysis = analyse(File.read(fixture), fixture)
+  analysis = analyse(File.read(fixture), fixture, triple)
   m = ir_module(triple)
   typer = LowerTyper.new(m.types, m.layout, analysis.iyi)
   codegen_program(analysis.root, analysis.visitor, typer, m)
@@ -327,7 +332,7 @@ end
 
 def run_emit(fixture : String, oracle_path : String) : Nil
   triple = triple_of(File.read(oracle_path))
-  analysis = analyse(File.read(fixture), fixture)
+  analysis = analyse(File.read(fixture), fixture, triple)
   m = ir_module(triple)
   typer = LowerTyper.new(m.types, m.layout, analysis.iyi)
   codegen_program(analysis.root, analysis.visitor, typer, m)

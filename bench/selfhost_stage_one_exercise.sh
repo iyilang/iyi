@@ -482,9 +482,9 @@ check_accepted_options() {
     { show_failure "accepted options exited $RC"; return 1; }
   execute_native "$WORK/out/accepted$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout" || return 1
-  # An empty-prelude program. darwin's calls libSystem's getpid; an x86_64 Linux program links no libc, and the
-  # PE linker's import table lists no getpid, so that fixture is refused there by the symbol's name
-  # (check_calls_c), and Linux and Windows build one that calls nothing.
+  # An empty-prelude program. darwin's calls libSystem's getpid; an x86_64 Linux program links no libc, so that
+  # fixture is refused there by the symbol's name (check_calls_c), and Linux and Windows build one that calls
+  # nothing.
   local fixture="$REPO/bench/fixtures/lowprim_tuple_metaclass.iyi"
   [ "$HOST_OS" != darwin ] && fixture="$REPO/bench/fixtures/lower_struct_if_join.iyi"
   IYI_PATH="$REPO_NATIVE/src" "$BOOTSTRAP" build --prelude empty -o "$(native_path "$WORK/out/empty.hosted$EXE")" "$(native_path "$fixture")" \
@@ -499,10 +499,16 @@ check_accepted_options() {
 }
 
 # x86_64 Linux links no libc, and the PE linker's import table lists no getpid: a program that calls a C function
-# is refused at the link by the symbol's name, and nothing is written.
+# is refused at the link by the symbol's name, and nothing is written. On Windows the fixture takes its process id
+# from kernel32's GetCurrentProcessId, which the table lists, so the case writes a program that calls getpid.
 check_calls_c() {
   rm -f "$WORK/out/calls-c"
-  invoke_stage1 build --prelude empty -o "$WORK/out/calls-c" "$REPO/bench/fixtures/lowprim_tuple_metaclass.iyi"
+  local program="$REPO/bench/fixtures/lowprim_tuple_metaclass.iyi"
+  if [ "$HOST_OS" = windows ]; then
+    printf 'lib LibC\n  fun getpid : Int32\nend\n\nLibC.getpid\n' >"$WORK/calls-c.iyi"
+    program="$WORK/calls-c.iyi"
+  fi
+  invoke_stage1 build --prelude empty -o "$WORK/out/calls-c" "$program"
   if [ "$HOST_OS" = windows ]; then
     printf 'Error: link: undefined symbol getpid, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor\n' >"$WORK/calls-c.expected"
     tr -d '\r' <"$WORK/stderr" >"$WORK/stderr.lf" && cp "$WORK/stderr.lf" "$WORK/stderr"

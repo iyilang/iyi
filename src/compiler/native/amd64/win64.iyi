@@ -30,12 +30,12 @@ module compiler/native/amd64/win64
 # The unwind description is read back from the prologue's own instructions, each encoded by the function encoder,
 # so a code's offset is the offset the object holds. A naked function has no prologue and no description.
 
-import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, fpr_id?}
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, EhInfo, EhFunclet, fpr_id?}
 import compiler/native/target::{regs_of}
-import compiler/native/obj/object::{ObjectFile}
+import compiler/native/obj/object::{ObjectFile, Reloc, RelocKind}
 import compiler/native/obj/coff::{write_object}
 import compiler/native/amd64/opcodes::{XOp, amd64_op}
-import compiler/native/amd64/regs::{rax, rsp, rbp, r11, hw}
+import compiler/native/amd64/regs::{rax, rdx, rsp, rbp, r11, hw}
 import compiler/native/amd64/encode_fn::{FnEncoder}
 import std/slice::{Bytes}
 
@@ -74,8 +74,9 @@ def saved_fprs(fn : MFunction) : Array(Int32)
 end
 
 # Lays out the frame, then inserts the prologue at the start of the entry block and an epilogue before every
-# return. `chkstk` is the index of the __chkstk symbol.
-pub def win64_lay_out(fn : MFunction, chkstk : Int32) : Nil
+# return, and each exception funclet's own (`lay_out_funclets`). `chkstk` is the index of the __chkstk symbol.
+# Returns the reason a funclet's frame cannot be laid out, or nil.
+pub def win64_lay_out(fn : MFunction, chkstk : Int32) : String?
   f = fn.frame
   # A callee-saved xmm register is saved when anything writes it: an allocator home or an asm clobber.
   pool = regs_of(fn).callee_fprs.to_a
@@ -106,10 +107,128 @@ pub def win64_lay_out(fn : MFunction, chkstk : Int32) : Nil
   f.frame_size = round_up(offset, 16_i64)
   f.frame_size = f.frame_size + 8_i64 if gprs.size % 2 == 1 # win64-frame-parity
   entry = fn.blocks[0]
-  entry.insts = prologue(fn, gprs, fprs, chkstk) + entry.insts
+  pro = prologue(fn, gprs, fprs, chkstk)
   fn.blocks.each do |block|
     insert_epilogues(fn, block, gprs, fprs)
   end
+  eh = fn.eh
+  unless eh
+    entry.insts = pro + entry.insts
+    return nil
+  end
+  eh.parent_rbp = f.frame_size + 8_i64 * gprs.size.to_i64
+  # UnwindHelp: the C++ runtime reads -2 there as "no state recorded yet" (clang sets it the same way).
+  minus_two = xop(XOp::MovImm)
+  minus_two.defs << phys(r11)
+  minus_two.imm = -2_i64
+  pro << minus_two
+  help = xop(XOp::StoreFrame)
+  help.size = 64
+  help.uses << phys(r11)
+  help.uses << Operand.new(OperandKind::FrameSlot, eh.unwind_help, 0_i64)
+  pro << help
+  entry.insts = pro + entry.insts
+  lay_out_funclets(fn, eh)
+end
+
+# Each funclet's frame (AMD64.md, "Exception funclets"): the establisher frame the runtime passes in rdx is stored
+# in the caller's shadow space, then rbp and the callee-saved registers the funclet writes are pushed, the shadow
+# space, the outgoing area and the xmm saves are allocated, and rbp becomes the parent's own: rdx + parent_rbp. Its
+# epilogue goes before each catchret and cleanupret.
+def lay_out_funclets(fn : MFunction, eh : EhInfo) : String?
+  f = fn.frame
+  gpool = regs_of(fn).callee_gprs.to_a
+  fpool = regs_of(fn).callee_fprs.to_a
+  eh.funclets.each_with_index do |fl, n|
+    gprs = [] of Int32
+    fprs = [] of Int32
+    fn.blocks.each do |block|
+      next unless block.funclet == n
+      block.insts.each do |inst|
+        inst.defs.each do |op|
+          next unless op.kind == OperandKind::Physical
+          gprs << op.reg if gpool.includes?(op.reg) && !gprs.includes?(op.reg)
+          fprs << op.reg if fpool.includes?(op.reg) && !fprs.includes?(op.reg)
+        end
+      end
+    end
+    base = round_up(f.outgoing_bytes, 16_i64)
+    base = 32_i64 if base < 32_i64
+    alloc = base + 16_i64 * fprs.size.to_i64
+    alloc = alloc + 8_i64 if gprs.size % 2 == 1 # funclet-frame-parity
+    if alloc >= win64_probe_bytes
+      return "#{fn.name}: a funclet's frame of #{alloc} bytes would need a stack probe, and a funclet's prologue has none"
+    end
+    fl.gprs = gprs
+    fl.fprs = fprs
+    fl.alloc = alloc
+    fl.parent_frame_offset = alloc + 8_i64 * (1_i64 + gprs.size.to_i64) + 16_i64 # funclet-parent-frame-offset
+    acc = [] of MInst
+    keep = xop(XOp::SpStore)
+    keep.size = 64
+    keep.imm = 16_i64
+    keep.uses << phys(rdx)
+    acc << keep
+    acc << xop(XOp::PushFp)
+    gprs.each do |r|
+      m = xop(XOp::Push)
+      m.uses << phys(r)
+      acc << m
+    end
+    sub = xop(XOp::SpAdjust)
+    sub.imm = -alloc
+    acc << sub
+    parent = xop(XOp::Lea)
+    parent.defs << phys(rbp)
+    parent.uses << phys(rdx)
+    parent.imm = eh.parent_rbp # funclet-parent-rbp
+    acc << parent
+    k = 0
+    while k < fprs.size
+      m = xop(XOp::SpStore)
+      m.size = 128
+      m.fp = true
+      m.imm = base + 16_i64 * k.to_i64
+      m.uses << phys(fprs[k])
+      acc << m
+      k = k + 1
+    end
+    entry = fn.blocks[fl.entry]
+    entry.insts = acc + entry.insts
+    fn.blocks.each do |block|
+      next unless block.funclet == n
+      out = [] of MInst
+      block.insts.each do |inst|
+        op = amd64_op(inst.opcode)
+        if op == XOp::CatchRet || op == XOp::CleanupRet
+          k = 0
+          while k < fprs.size
+            m = xop(XOp::SpLoad)
+            m.size = 128
+            m.fp = true
+            m.imm = base + 16_i64 * k.to_i64
+            m.defs << phys(fprs[k])
+            out << m
+            k = k + 1
+          end
+          add = xop(XOp::SpAdjust)
+          add.imm = alloc
+          out << add
+          k = gprs.size - 1
+          while k >= 0
+            m = xop(XOp::Pop)
+            m.defs << phys(gprs[k])
+            out << m
+            k = k - 1
+          end
+          out << xop(XOp::PopFp)
+        end
+        out << inst
+      end
+      block.insts = out
+    end
+  end
+  nil
 end
 
 def prologue(fn : MFunction, gprs : Array(Int32), fprs : Array(Int32), chkstk : Int32) : Array(MInst)
@@ -239,18 +358,20 @@ def alloc_code(at : Int64, size : Int64) : Array(UInt8)
   unwind_code(at, uwop_alloc_large, 1, size, 4)
 end
 
-# The UNWIND_INFO of a function laid out by win64_lay_out, or the reason it has none. The prologue runs from the
-# function's first instruction to the last xmm save after `lea rbp`; each instruction is encoded as the function
-# encoder encodes it, and the ones that move rsp or save a register leave a code at the offset they end at. The
-# codes are written last instruction first, as the format asks; the description is version 1, with no handler and
-# no frame register, padded to a multiple of four bytes.
-pub def win64_unwind_info(fn : MFunction) : Array(UInt8) | String
+# The UNWIND_INFO of a function laid out by win64_lay_out, or of one of its funclets (the prologue at the start of
+# block `block`), or the reason it has none. The prologue runs from its first instruction to the last xmm save after
+# `lea rbp`; each instruction is encoded as the function encoder encodes it, and the ones that move rsp or save a
+# register leave a code at the offset they end at (a funclet's store of rdx into its caller's shadow space leaves
+# none). The codes are written last instruction first, as the format asks; the description is version 1, with no
+# frame register, padded to a multiple of four bytes. With `handler` its flags are UNW_FLAG_EHANDLER and
+# UNW_FLAG_UHANDLER, and the caller appends the handler's address and its data.
+pub def win64_unwind_info(fn : MFunction, block : Int32 = 0, handler : Bool = false) : Array(UInt8) | String
   enc = FnEncoder.new(fn.frame)
   groups = [] of Array(UInt8)
   size = 0_i64
   probed = 0_i64
   based = false
-  insts = fn.blocks[0].insts
+  insts = fn.blocks[block].insts
   k = 0
   while k < insts.size
     inst = insts[k]
@@ -275,7 +396,7 @@ pub def win64_unwind_info(fn : MFunction) : Array(UInt8) | String
       size = at
     elsif op == XOp::Lea
       based = true
-    elsif op == XOp::SpStore
+    elsif op == XOp::SpStore && inst.fp && inst.size == 128
       # The save's unwind code states its offset in 16-byte units, in 16 bits. A save lies just above the outgoing
       # arguments, so only a call of more than 131,070 arguments reaches the far form: it is refused, not written.
       slot = inst.imm // 16_i64
@@ -298,7 +419,8 @@ pub def win64_unwind_info(fn : MFunction) : Array(UInt8) | String
     end
     k = k - 1
   end
-  acc = [1_u8, size.to_u8, (codes.size // 2).to_u8, 0_u8]
+  flags = handler ? 3 : 0 # unwind-handler-flags
+  acc = [(1 | (flags << 3)).to_u8, size.to_u8, (codes.size // 2).to_u8, 0_u8]
   codes.each do |b|
     acc << b
   end
@@ -311,4 +433,132 @@ end
 # Object bytes for the COFF writer.
 pub def coff_bytes(obj : ObjectFile) : Bytes
   write_object(obj)
+end
+
+# The magic number of a FuncInfo that `__CxxFrameHandler3` reads (EH_MAGIC_NUMBER1, as clang writes it).
+def eh_magic : Int64
+  0x19930522_i64
+end
+
+# The IP-to-state map of a function with exception funclets: its first byte at state -1, each catch funclet's
+# first byte at the funclet's state, and the byte after the start of each call whose state differs from the code's
+# before it. An invoke's call has its pad's state; any other call has the state of the code it is in. A cleanup
+# funclet has no rows of its own, as in LLVM's table. Each row is a byte offset in the function and a state.
+def ip_to_state(eh : EhInfo, calls : Array({Int64, Int64, Int32, Int32}), block_offsets : Array(Int64)) : Array({Int64, Int32})
+  rows = [] of {Int64, Int32}
+  region = -1
+  while region < eh.funclets.size
+    base = -1
+    skip = false
+    if region >= 0
+      fl = eh.funclets[region]
+      if fl.catch
+        base = fl.base_state
+        rows << {block_offsets[fl.entry], base}
+      else
+        skip = true
+      end
+    else
+      rows << {0_i64, -1}
+    end
+    unless skip
+      current = base
+      calls.each do |c|
+        next unless c[3] == region
+        state = c[2] >= 0 ? c[2] : base
+        if state != current
+          rows << {c[0] + 1_i64, state} # ip2state-call-start
+          current = state
+        end
+      end
+    end
+    region = region + 1
+  end
+  rows
+end
+
+def put_word(bytes : Array(UInt8), v : Int64) : Nil
+  k = 0
+  while k < 4
+    bytes << ((v >> (k * 8)) & 255_i64).to_u8
+    k = k + 1
+  end
+end
+
+# An image-relative address of `sym` plus `addend`: four zero bytes and their ADDR32NB relocation.
+def put_address(bytes : Array(UInt8), relocs : Array(Reloc), sym : Int32, addend : Int64) : Nil
+  relocs << Reloc.new(bytes.size.to_i64, RelocKind::CoffAddr32Nb, sym, addend)
+  put_word(bytes, 0_i64)
+end
+
+# The C++ exception tables of a function with funclets, to be placed at offset `at` of .xdata (AMD64.md, "Exception
+# funclets"), as clang lays out `$cppxdata$`, `$stateUnwindMap$`, `$tryMap$`, `$handlerMap$` and `$ip2state$`:
+# the FuncInfo, the unwind map, the try map, each try's handlers and the IP-to-state map, every address relative to
+# the image (ADDR32NB). `fn_sym` is the function's symbol; a relocation with symbol -2 names .xdata itself, and the
+# driver gives it the section's symbol.
+pub def win64_eh_tables(fn : MFunction, calls : Array({Int64, Int64, Int32, Int32}), block_offsets : Array(Int64), size : Int64, fn_sym : Int32, at : Int64) : {Array(UInt8), Array(Reloc)}
+  eh = fn.eh.as(EhInfo)
+  f = fn.frame
+  b = [] of UInt8
+  r = [] of Reloc
+  ips = ip_to_state(eh, calls, block_offsets)
+  unwind_at = 40_i64
+  try_at = unwind_at + 8_i64 * eh.unwind_map.size.to_i64
+  handlers_at = try_at + 20_i64 * eh.tries.size.to_i64
+  handler_count = 0
+  eh.tries.each { |t| handler_count = handler_count + t.handlers.size }
+  ip_at = handlers_at + 20_i64 * handler_count.to_i64
+  put_word(b, eh_magic)
+  put_word(b, eh.unwind_map.size.to_i64)
+  if eh.unwind_map.empty?
+    put_word(b, 0_i64)
+  else
+    put_address(b, r, -2, at + unwind_at)
+  end
+  put_word(b, eh.tries.size.to_i64)
+  if eh.tries.empty?
+    put_word(b, 0_i64)
+  else
+    put_address(b, r, -2, at + try_at)
+  end
+  put_word(b, ips.size.to_i64)
+  put_address(b, r, -2, at + ip_at)
+  put_word(b, f.offsets[eh.unwind_help]) # unwind-help-offset
+  put_word(b, 0_i64)                     # no exception specification list
+  put_word(b, 1_i64)                     # EHFlags: FI_EHS_FLAG, as clang states for C++
+  eh.unwind_map.each do |row|
+    put_word(b, row[0].to_i64)
+    if row[1] >= 0
+      put_address(b, r, fn_sym, block_offsets[eh.funclets[row[1]].entry])
+    else
+      put_word(b, 0_i64)
+    end
+  end
+  next_handler = handlers_at
+  eh.tries.each do |t|
+    put_word(b, t.try_low.to_i64)
+    put_word(b, t.try_high.to_i64)
+    put_word(b, t.catch_high.to_i64)
+    put_word(b, t.handlers.size.to_i64)
+    put_address(b, r, -2, at + next_handler)
+    next_handler = next_handler + 20_i64 * t.handlers.size.to_i64
+  end
+  eh.tries.each do |t|
+    t.handlers.each do |h|
+      put_word(b, h.adjectives)
+      if h.type_sym >= 0
+        put_address(b, r, h.type_sym, 0_i64)
+      else
+        put_word(b, 0_i64)
+      end
+      put_word(b, h.catch_slot >= 0 ? f.offsets[h.catch_slot] : 0_i64) # catch-object-offset
+      put_address(b, r, fn_sym, block_offsets[eh.funclets[h.funclet].entry])
+      put_word(b, eh.funclets[h.funclet].parent_frame_offset)
+    end
+  end
+  ips.each do |row|
+    put_address(b, r, fn_sym, row[0])
+    put_word(b, row[1].to_i64)
+  end
+  {b, r}
 end

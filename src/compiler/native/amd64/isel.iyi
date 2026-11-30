@@ -37,7 +37,8 @@ import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
-import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody}
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody, EhInfo, EhFunclet, EhHandler, EhTry}
+import compiler/native/amd64/win64_eh::{EhPlan, has_funclets?, plan_funclets}
 import compiler/native/target::{TargetDesc, TlsForm, isa_amd64}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, icmp_unsigned?}
 import compiler/native/amd64/opcodes::{XOp, amd64_reg_name}
@@ -100,6 +101,7 @@ class X64Isel
   getter edge_count : Int32
   getter failure : String?
   getter max_outgoing : Int64
+  getter plan : EhPlan? # the function's exception funclets (amd64/win64_eh.iyi), when it has any
   property cur : MBlock
   property cur_ir_name : String
 
@@ -121,6 +123,8 @@ class X64Isel
     @cur_ir_name = ""
     @sret_vreg = -1
     @iyi_result_vreg = -1
+    @plan = nil
+    @handlers = Hash(Int32, EhHandler).new
   end
 
   # ---- failure and register bookkeeping ----------------------------------------------------------
@@ -167,8 +171,10 @@ class X64Isel
     @cur.insts << inst
   end
 
+  # A block the selector adds (an edge, a loop) lies in the funclet of the block it is made from.
   def new_block(name : String) : MBlock
     block = MBlock.new(@mf.blocks.size, name)
+    block.funclet = @cur.funclet
     @mf.blocks << block
     block
   end
@@ -690,6 +696,24 @@ class X64Isel
       @block_index[b.name] = @mf.blocks.size
       new_block(b.name)
     end
+    if has_funclets?(@fn)
+      unless win64?
+        fail("an exception funclet (catchswitch, catchpad, cleanuppad) is lowered for x86_64 Windows only")
+        return @mf
+      end
+      planned = plan_funclets(@fn)
+      if planned.is_a?(String)
+        @failure = planned.as(String) if @failure.nil?
+        return @mf
+      end
+      plan = planned.as(EhPlan)
+      @plan = plan
+      k = 0
+      while k < @fn.blocks.size
+        @mf.blocks[k].funclet = plan.color[k]
+        k = k + 1
+      end
+    end
     @fn.params.each do |p|
       bind(p, fresh_leaves(p.type))
     end
@@ -714,6 +738,7 @@ class X64Isel
       end
     end
     @mf.frame.outgoing_bytes = @max_outgoing
+    finish_funclets
     @mf
   end
 
@@ -1035,8 +1060,7 @@ class X64Isel
     elsif op == Op::Call
       lower_call(i)
     elsif op == Op::Invoke
-      lower_call(i)
-      emit_edge_branch(i.targets[0].name)
+      lower_invoke(i)
     elsif op == Op::Intrinsic
       lower_intrinsic(i)
     elsif op == Op::Ret
@@ -1057,11 +1081,129 @@ class X64Isel
       lower_thread_local_addr(i)
     elsif op == Op::ThreadPointer
       lower_thread_pointer(i)
+    elsif op == Op::CatchSwitch && @plan
+      # The unwinder alone enters a catchswitch's block; the C++ runtime reads its handlers from the tables.
+      emit(xop(XOp::Ud2))
+    elsif op == Op::CatchPad && @plan
+      lower_catch_pad(i)
+    elsif op == Op::CleanupPad && @plan
+      nil
+    elsif op == Op::CatchRet && @plan
+      m = xop(XOp::CatchRet)
+      m.target = @block_index[i.targets[0].name]
+      m.terminator = true
+      emit(m)
+    elsif op == Op::CleanupRet && @plan
+      m = xop(XOp::CleanupRet)
+      m.terminator = true
+      emit(m)
     elsif op == Op::LandingPad || op == Op::Resume || op == Op::CatchSwitch || op == Op::CatchPad || op == Op::CatchRet || op == Op::CleanupPad || op == Op::CleanupRet
       fail("a reachable exception pad (#{op}) is a named error: iyi emits no exception tables")
     else
       fail("#{op} is not lowered for x86_64")
     end
+  end
+
+  # ---- Windows exception funclets (AMD64.md, "Exception funclets") ------------------------------------------
+
+  # An invoke is its call and a branch to the normal block. With funclets, the call carries its state for the
+  # IP-to-state map, and the block names where the unwinder can resume the function, so a value live there is kept
+  # across the call where the unwinder gives it back.
+  def lower_invoke(i : Inst) : Nil
+    first = @cur.insts.size
+    lower_call(i)
+    if plan = @plan
+      call = nil.as(MInst?)
+      k = @cur.insts.size - 1
+      while k >= first && call.nil?
+        call = @cur.insts[k] if @cur.insts[k].call
+        k = k - 1
+      end
+      unless call
+        fail("an invoke in %#{@cur_ir_name} calls no function: only a call can unwind into a funclet") unless failed?
+        return
+      end
+      call.eh_state = plan.invoke_state[i]
+      plan.resume_blocks[i].each do |b|
+        @cur.eh_succs << b unless @cur.eh_succs.includes?(b)
+      end
+    end
+    emit_edge_branch(i.targets[0].name)
+  end
+
+  # A catchpad emits nothing: its type descriptor, adjectives and catch object are its handler's row of the tables.
+  def lower_catch_pad(i : Inst) : Nil
+    type_sym = -1
+    if i.args[1].is_a?(Global)
+      type_sym = symbol_index(i.args[1].as(Global).name)
+    end
+    slot = -1
+    unless i.args[3].is_a?(Inst) && i.args[3].as(Inst).op == Op::ConstNull
+      found = @slots[i.args[3]]?
+      unless found
+        fail("the catch object of catchpad %#{i.name} is an alloca not yet placed in the frame: an alloca the handler names is the function's own, in its entry block")
+        return
+      end
+      slot = found
+    end
+    @handlers[@cur.funclet] = EhHandler.new(i.args[2].as(Inst).aux_int, type_sym, slot, @cur.funclet)
+  end
+
+  # The function's exception data, and its blocks in the order the object lays them out: the function's own first,
+  # then each funclet's, its entry first, so each funclet is one range of bytes with its own unwind row.
+  def finish_funclets : Nil
+    plan = @plan
+    return unless plan
+    return if failed?
+    funclets = [] of EhFunclet
+    k = 0
+    while k < plan.funclet_pads.size
+      funclets << EhFunclet.new(plan.funclet_blocks[k], plan.funclet_pads[k].op == Op::CatchPad, plan.funclet_base[k])
+      k = k + 1
+    end
+    tries = [] of EhTry
+    plan.tries.each do |t|
+      handlers = [] of EhHandler
+      t.handlers.each do |pad|
+        f = plan.funclet_pads.index(pad).as(Int32)
+        found = @handlers[f]?
+        unless found
+          fail("catchpad %#{pad.name} is unreachable, and a try's handler is selected with it")
+          return
+        end
+        handlers << found
+      end
+      tries << EhTry.new(t.try_low, t.try_high, t.catch_high, handlers)
+    end
+    @mf.eh = EhInfo.new(funclets, plan.unwind_map, tries, @mf.frame.add_slot(8_i64, 8))
+    order = [] of Int32
+    @mf.blocks.each { |b| order << b.index if b.funclet < 0 }
+    funclets.each_with_index do |f, n|
+      order << f.entry
+      @mf.blocks.each { |b| order << b.index if b.funclet == n && b.index != f.entry }
+    end
+    renumber = [] of Int32
+    @mf.blocks.each { |_| renumber << -1 }
+    order.each_with_index { |old, now| renumber[old] = now }
+    placed = [] of MBlock
+    order.each do |old|
+      block = @mf.blocks[old]
+      block.index = renumber[old]
+      block.insts.each { |m| m.target = renumber[m.target] if m.target >= 0 }
+      moved = [] of Int32
+      block.eh_succs.each { |s| moved << renumber[s] }
+      block.eh_succs = moved
+      placed << block
+    end
+    @mf.blocks = placed
+    @mf.jump_tables.each do |t|
+      j = 0
+      while j < t.targets.size
+        t.targets[j] = renumber[t.targets[j]]
+        j = j + 1
+      end
+    end
+    funclets.each { |f| f.entry = renumber[f.entry] }
   end
 
   def lower_alloca(i : Inst) : Nil

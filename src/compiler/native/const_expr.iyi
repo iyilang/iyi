@@ -8,7 +8,9 @@ module compiler/native/const_expr
 #
 # What does not reduce is refused by name: a cast that changes the value of an address (a truncation of a
 # symbol), the sum of two symbols, a difference of two different symbols (it needs a relocation pair the object
-# writers do not emit here), and any other operation.
+# writers do not emit here), and any other operation. One difference is placed when the caller asks for it
+# (`image_ok`, a COFF object's data): a symbol less `__ImageBase`, truncated to 32 bits or not, which is the
+# image-relative address the MSVC exception model's throw info holds and IMAGE_REL_AMD64_ADDR32NB writes.
 
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
@@ -20,8 +22,10 @@ pub class ConstAddress
   # The global or function the expression is relative to; nil for a plain integer.
   getter base : Value?
   getter offset : Int64
+  # The address is relative to the image's base: `base` less `__ImageBase`, plus `offset`.
+  getter image_relative : Bool
 
-  def initialize(@base : Value?, @offset : Int64)
+  def initialize(@base : Value?, @offset : Int64, @image_relative : Bool = false)
   end
 
   def symbol_name : String
@@ -39,7 +43,7 @@ def wrap_to_bits(value : Int64, bits : Int32) : Int64
   (value << shift) >> shift
 end
 
-pub def reduce_const(layout : DataLayout, v : Value) : ConstAddress | String
+pub def reduce_const(layout : DataLayout, v : Value, image_ok : Bool = false) : ConstAddress | String
   if v.is_a?(Global) || v.is_a?(Function)
     return ConstAddress.new(v, 0_i64)
   end
@@ -57,7 +61,7 @@ pub def reduce_const(layout : DataLayout, v : Value) : ConstAddress | String
   return "a constant expression reads #{i.op}, which has no address and no integer value" unless i.op == Op::ConstExpr
 
   if i.aux.is_a?(GepAux)
-    reduced = reduce_const(layout, i.args[0])
+    reduced = reduce_const(layout, i.args[0], image_ok)
     return reduced if reduced.is_a?(String)
     start = reduced.as(ConstAddress)
     g = i.aux.as(GepAux)
@@ -96,18 +100,21 @@ pub def reduce_const(layout : DataLayout, v : Value) : ConstAddress | String
   end
 
   if i.aux_int == Op::Add.value.to_i64 || i.aux_int == Op::Sub.value.to_i64
-    left = reduce_const(layout, i.args[0])
+    left = reduce_const(layout, i.args[0], image_ok)
     return left if left.is_a?(String)
-    right = reduce_const(layout, i.args[1])
+    right = reduce_const(layout, i.args[1], image_ok)
     return right if right.is_a?(String)
     a = left.as(ConstAddress)
     b = right.as(ConstAddress)
     if i.aux_int == Op::Add.value.to_i64
       return "a constant expression adds two symbols" if !a.base.nil? && !b.base.nil?
-      return ConstAddress.new(a.base.nil? ? b.base : a.base, a.offset + b.offset)
+      return ConstAddress.new(a.base.nil? ? b.base : a.base, a.offset + b.offset, a.image_relative || b.image_relative)
     end
     if b.base.nil?
-      return ConstAddress.new(a.base, a.offset - b.offset)
+      return ConstAddress.new(a.base, a.offset - b.offset, a.image_relative)
+    end
+    if image_ok && !a.base.nil? && !a.image_relative && !b.image_relative && b.symbol_name == "__ImageBase" && a.symbol_name != "__ImageBase" # image-relative-difference
+      return ConstAddress.new(a.base, a.offset - b.offset, true)
     end
     if !a.base.nil? && a.symbol_name == b.symbol_name
       return ConstAddress.new(nil, a.offset - b.offset)
@@ -115,7 +122,7 @@ pub def reduce_const(layout : DataLayout, v : Value) : ConstAddress | String
     return "a constant expression subtracts #{b.symbol_name} from #{a.base.nil? ? "an integer" : a.symbol_name}: a difference of two symbols"
   end
 
-  inner = reduce_const(layout, i.args[0])
+  inner = reduce_const(layout, i.args[0], image_ok)
   return inner if inner.is_a?(String)
   r = inner.as(ConstAddress)
   t = i.type
@@ -127,6 +134,8 @@ pub def reduce_const(layout : DataLayout, v : Value) : ConstAddress | String
     return ConstAddress.new(r.base, r.base.nil? && t.int? ? wrap_to_bits(r.offset, t.bits) : r.offset)
   end
   if i.aux_int == Op::Trunc.value.to_i64 || i.aux_int == Op::SExt.value.to_i64
+    # An image-relative address is 32 bits wide in an image: its truncation to 32 bits keeps it.
+    return r if r.image_relative && i.aux_int == Op::Trunc.value.to_i64 && t.int? && t.bits == 32
     return "a constant expression truncates or extends the address of #{r.symbol_name}" unless r.base.nil?
     return ConstAddress.new(nil, wrap_to_bits(r.offset, t.bits))
   end

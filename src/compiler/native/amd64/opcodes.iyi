@@ -187,6 +187,11 @@ pub enum XOp
   LoadGs
   # dst <- uses[0] + sym's offset in the image's thread-local template (lea, with the COFF SECREL relocation)
   LeaSecRel
+  # a catch funclet's return (Windows): `lea rax, [rip + target block]; ret`, after the funclet's epilogue. The
+  # C++ runtime resumes the parent at the address in rax (AMD64.md, "Exception funclets")
+  CatchRet
+  # a cleanup funclet's return (Windows): `ret`, after the funclet's epilogue; the unwinder goes on
+  CleanupRet
 end
 
 pub def amd64_op(v : Int32) : XOp
@@ -276,6 +281,8 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::Pop if v == XOp::Pop.value.to_i32
   return XOp::LoadGs if v == XOp::LoadGs.value.to_i32
   return XOp::LeaSecRel if v == XOp::LeaSecRel.value.to_i32
+  return XOp::CatchRet if v == XOp::CatchRet.value.to_i32
+  return XOp::CleanupRet if v == XOp::CleanupRet.value.to_i32
   raise "amd64: opcode #{v} is not an XOp member"
 end
 
@@ -287,7 +294,7 @@ pub def amd64_role(op : XOp) : Role
   return Role::CondBranch if op == XOp::Jcc
   return Role::IndirectBranch if op == XOp::JmpInd
   return Role::TableBranch if op == XOp::JmpTable
-  return Role::Return if op == XOp::Ret
+  return Role::Return if op == XOp::Ret || op == XOp::CatchRet || op == XOp::CleanupRet
   return Role::Trap if op == XOp::Ud2
   return Role::PushRecord if op == XOp::PushFp
   return Role::SetFramePointer if op == XOp::MovFp

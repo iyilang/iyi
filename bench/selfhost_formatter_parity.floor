@@ -1080,6 +1080,7 @@ bench/fixtures/semtx_lit_hash_plain.iyi
 bench/fixtures/semtx_lit_hash_typed.iyi
 bench/fixtures/semtx_lit_interp_plain.iyi
 bench/fixtures/semtx_lit_or_forms.iyi
+bench/fixtures/semtx_lit_proc_body.iyi
 bench/fixtures/semtx_lit_range.iyi
 bench/fixtures/semtx_math_arith.iyi
 bench/fixtures/semtx_math_division.iyi

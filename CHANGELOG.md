@@ -1458,6 +1458,35 @@
 
 ### Fixed
 
+- **A float converted to a 128-bit integer links under MSVC.** LLVM lowers
+  `fptosi`/`fptoui` to i128, and the saturating form it expands around
+  them, to compiler-rt's `__fixsfti`, `__fixdfti`, `__fixunssfti` and
+  `__fixunsdfti`, which an MSVC link does not have: an empty-prelude
+  program that converted one ended on `LNK2019`. For an MSVC target the
+  hosted compiler and the port (`lower/primitives.iyi`) now call the
+  module's own `__iyi_fix*ti` instead, compiler-rt's algorithm written as
+  straight-line IR; every other target keeps the instruction, byte for
+  byte. `bench/fixtures/fixint128/values.iyi` holds 45 conversions,
+  checked and saturating, to compiler-rt's answers on every host
+  (`selfhost_pipeline_exercise`, section 2b).
+
+- **The port lowers an MSVC handler's exceptional exit.** For an MSVC
+  target `lower/ensure.iyi` writes what the hosted compiler writes: the
+  `rescue:` block's catchswitch, a catchpad on `void*`'s type descriptor
+  into a catch slot, the catchret, the ensure, and the rethrow through
+  `_CxxThrowException` (invoked into an enclosing handler), with the C++
+  type descriptors and throw info. `lower_defer_closure` now agrees with
+  the hosted module on Windows, and the IR parser reads LLVM's `\HH`
+  escape in a quoted name (`@"\01??_R0PEAX@8"`) as the byte. Calls in a
+  handler's body are still not invoked: the port does not track `raises?`.
+
+- **The empty-prelude fixtures that call `getpid` link on Windows.** Six
+  fixtures take the process id from kernel32's `GetCurrentProcessId` on
+  Windows, as the hosted runtime's `Process.pid` does, and the lowering
+  gates' tools expand a fixture's `flag?` for the oracle's target rather
+  than the host, so a Windows host still compares them with the darwin
+  module that calls `getpid`.
+
 - **The darwin fresh-runner receipt audit hits when the project's Mac runs
   its producer on another runner.** The Mac's three runners have three work
   directories and PATHs, and a receipt's keys take in paths: `TMPDIR` and

@@ -10,9 +10,11 @@ import std/file::{File}
 
 # The caller supplies a private output directory and trusts the file only on
 # exit 0. The body goes to PATH.partial, made by an exclusive create (no
-# link followed, mode 0600), and is renamed to PATH only once it is whole;
-# on a failure the helper removes the partial file it made and nothing else.
-# The caller removes the directory after a panic or other nonzero exit.
+# link followed, mode 0600), synced to the disk, and renamed to PATH only
+# once it is whole, by a rename that refuses anything already at PATH; the
+# directory is synced after it. On a failure the helper removes the partial
+# file it made and nothing else. The caller removes the directory after a
+# panic or other nonzero exit.
 
 # A failure is a value so the partial file can be removed after the stream
 # closes.
@@ -100,7 +102,10 @@ def fetch(start : URI, partial : Partial, cap : Int64, idle : Int32, deadline : 
       end
       # fetch-gate: atomic-output
       file = File.open_new?(partial.path)
-      next FetchResult.new(2, "cannot create output: #{file.reason}") if file.is_a?(Std::File::IOError)
+      if file.is_a?(Std::File::IOError)
+        next FetchResult.new(64, "output already exists") if file.exists?
+        next FetchResult.new(2, "cannot create output: #{file.reason}")
+      end
       partial.made = true
       defer file.close?
       total = 0_i64
@@ -123,6 +128,9 @@ def fetch(start : URI, partial : Partial, cap : Int64, idle : Int32, deadline : 
           result = FetchResult.new(2, "cannot write output")
           break
         end
+      end
+      if result.code == 0 && (unsynced = file.fsync?)
+        result = FetchResult.new(2, "cannot sync output: #{unsynced.reason}")
       end
       if refused = file.close?
         result = FetchResult.new(2, "cannot close output") if result.code == 0
@@ -186,8 +194,19 @@ if output.empty? || !cap || !idle || !deadline || idle <= 0 || idle > 2147483647
   exit 64
 end
 result = fetch(url, partial, cap, idle.to_i32, deadline, agent)
-if result.code == 0 && File.info?(output, false)
-  result = FetchResult.new(64, "output already exists")
+if result.code == 0
+  # fetch-gate: no-replace
+  moved = File.rename_new?(partial.path, output)
+  if moved.is_a?(Std::File::IOError)
+    result = moved.exists? ? FetchResult.new(64, "output already exists") : FetchResult.new(2, "cannot rename output: #{moved.reason}")
+  else
+    partial.made = false
+    synced = File.fsync_directory?(File.dirname(output))
+    if synced.is_a?(Std::File::IOError)
+      File.delete(output)
+      result = FetchResult.new(2, "cannot sync the output's directory: #{synced.reason}")
+    end
+  end
 end
 if result.code != 0
   File.delete(partial.path) if partial.made && File.info?(partial.path, false)
@@ -195,5 +214,5 @@ if result.code != 0
   puts result.status if result.code == 1
   exit result.code
 end
-File.rename(partial.path, output)
+# The body is at PATH, whole and on the disk.
 puts "200"

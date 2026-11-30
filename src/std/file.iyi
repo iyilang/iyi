@@ -58,6 +58,8 @@ import std/path::{Path}
     fun arc4random_buf(buffer : Void*, count : UInt64) : Void
     fun lseek(fd : Int32, offset : Int64, whence : Int32) : Int64
     fun flock(fd : Int32, operation : Int32) : Int32
+    fun renamex_np(from : UInt8*, to : UInt8*, flags : UInt32) : Int32
+    fun fsync(fd : Int32) : Int32
     # Where this thread's errno is, as std/udp binds it.
     fun __error : Int32*
   end
@@ -111,6 +113,7 @@ import std/path::{Path}
     # the one place that prefix is put on. The handle calls further down take
     # no path and stay as they are.
     fun MoveFileExW(oldpath : UInt16*, newpath : UInt16*, flags : UInt32) : Int32
+    fun FlushFileBuffers(handle : Void*) : Int32
     fun CreateHardLinkW(newpath : UInt16*, oldpath : UInt16*, sec : Void*) : Int32
     # Alone among these, this one answers a BOOLEAN and not a BOOL: one byte,
     # returned in the low eight bits of the register with the rest left as
@@ -305,6 +308,8 @@ import std/path::{Path}
       SYS_GETRANDOM  = 318_i64
       SYS_LSEEK      =   8_i64
       SYS_FLOCK      =  73_i64
+      SYS_FSYNC      =  74_i64
+      SYS_RENAMEAT2  = 316_i64
     {% else %}
       SYS_NEWFSTATAT =  79_i64
       SYS_FSTAT      =  80_i64
@@ -323,6 +328,8 @@ import std/path::{Path}
       SYS_GETRANDOM  = 278_i64
       SYS_LSEEK      =  62_i64
       SYS_FLOCK      =  32_i64
+      SYS_FSYNC      =  82_i64
+      SYS_RENAMEAT2  = 276_i64
     {% end %}
 
     def self.stat(path : UInt8*, buf : Stat*) : Int32
@@ -2088,8 +2095,10 @@ class ::File
       # the system as "the path is not found".
       wide = __iyi_wide_path(sys_path(path))
       return Std::File::IOError.new("open", path, 123) if wide.address == 0_u64
+      # FILE_FLAG_OPEN_REPARSE_POINT (0x200000): a link at the path, a
+      # dangling one too, is what is there, and CREATE_NEW refuses it.
       handle = Std::File::LibKernel32.CreateFileW(wide, 0x40000000, 0x7,
-        Pointer(Void).new(0_u64), 1, perm & 0o200 == 0 ? 1 : 0x80, Pointer(Void).new(0_u64))
+        Pointer(Void).new(0_u64), 1, (perm & 0o200 == 0 ? 1 : 0x80) | 0x200000, Pointer(Void).new(0_u64))
       fd = handle.address == 0xFFFFFFFFFFFFFFFF_u64 ? -1_i64 : handle.address.to_i64
     {% else %}
       # No exclusive create to ask for here: asked, then opened.
@@ -2098,6 +2107,65 @@ class ::File
     {% end %}
     return Std::File::IOError.last("open", path, fd) if fd < 0_i64
     Std::File::FileIO.new(fd, buffer_size, path)
+  end
+
+  # *old_path* renamed to *new_path* only when nothing is at *new_path*:
+  # `renameat2(RENAME_NOREPLACE)` on Linux (a link, then an unlink of the
+  # old name, where the file system refuses that flag),
+  # `renamex_np(RENAME_EXCL)` on darwin, and `MoveFileExW` without
+  # MOVEFILE_REPLACE_EXISTING on Windows. `rename` replaces what is there,
+  # and asking first is a race: whatever was made between the question and
+  # the rename was replaced. Something there is an `IOError` whose
+  # `exists?` is true, and nothing has moved.
+  @[Effect(:file_write, :rename)]
+  def self.rename_new?(old_path : String, new_path : String) : Nil | Std::File::IOError
+    result = 0_i64
+    {% if flag?(:linux) %}
+      from = sys_path(old_path)
+      to = sys_path(new_path)
+      result = Std::File::LibC.sys(Std::File::LibC::SYS_RENAMEAT2, Std::File::LibC::AT_FDCWD, from.address.to_i64, Std::File::LibC::AT_FDCWD, to.address.to_i64, 1_i64)
+      # EINVAL: a file system without RENAME_NOREPLACE; ENOSYS: a kernel
+      # before 3.15. A hard link refuses an existing name as well.
+      if result == -22_i64 || result == -38_i64
+        result = Std::File::LibC.sys(Std::File::LibC::SYS_LINKAT, Std::File::LibC::AT_FDCWD, from.address.to_i64, Std::File::LibC::AT_FDCWD, to.address.to_i64, 0_i64)
+        result = __iyi_unlink(from) if result == 0_i64
+      end
+    {% elsif flag?(:darwin) %}
+      # RENAME_EXCL is 0x4.
+      result = Std::File::LibC.renamex_np(sys_path(old_path), sys_path(new_path), 0x4_u32).to_i64
+    {% elsif flag?(:win32) %}
+      from = __iyi_wide_path(sys_path(old_path))
+      to = __iyi_wide_path(sys_path(new_path))
+      return Std::File::IOError.new("rename", new_path, 123) if from.address == 0_u64 || to.address == 0_u64
+      result = Std::File::LibKernel32.MoveFileExW(from, to, 0_u32) != 0 ? 0_i64 : -1_i64
+    {% else %}
+      return Std::File::IOError.new("rename", new_path, 17) if exists?(new_path) || symlink?(new_path)
+      rename(old_path, new_path)
+    {% end %}
+    return Std::File::IOError.last("rename", new_path, result) if result < 0_i64
+    nil
+  end
+
+  # The directory *path*'s entries on the disk - a file made or renamed in
+  # it is there after a crash - by `fsync` of the directory itself on
+  # POSIX; Windows has no such call and answers nil.
+  def self.fsync_directory?(path : String) : Nil | Std::File::IOError
+    result = 0_i64
+    {% if flag?(:linux) %}
+      fd = __iyi_openat(sys_path(path), 0x80000, 0)
+      return Std::File::IOError.last("sync", path, fd) if fd < 0_i64
+      result = Std::File::LibC.sys(Std::File::LibC::SYS_FSYNC, fd, 0_i64, 0_i64)
+      __iyi_close(fd)
+    {% elsif flag?(:darwin) %}
+      fd = ::LibC.open(sys_path(path), 0x1000000, 0)
+      return Std::File::IOError.last("sync", path, fd.to_i64) if fd < 0
+      result = Std::File::LibC.fsync(fd).to_i64
+      error = Std::File::LibC.__error.value
+      ::LibC.close(fd)
+      return Std::File::IOError.new("sync", path, error) if result < 0_i64
+    {% end %}
+    return Std::File::IOError.last("sync", path, result) if result < 0_i64
+    nil
   end
 
   # True when the file was made here and now; false when something was
@@ -2456,6 +2524,24 @@ pub class FileIO < IyiIO
 
   def write?(text : String) : Nil | IOError
     write?(text.to_unsafe, text.bytesize)
+  end
+
+  # What was written, flushed and then on the disk: `fsync` on POSIX,
+  # `FlushFileBuffers` on Windows. A write-then-rename asks this before
+  # the rename, so the name never comes to stand for bytes a crash loses.
+  def fsync? : Nil | IOError
+    flushed = flush?
+    return flushed unless flushed.nil?
+    result = 0_i64
+    {% if flag?(:linux) %}
+      result = Std::File::LibC.sys(Std::File::LibC::SYS_FSYNC, @fd, 0_i64, 0_i64)
+    {% elsif flag?(:darwin) %}
+      result = Std::File::LibC.fsync(@fd.to_i32).to_i64
+    {% elsif flag?(:win32) %}
+      result = Std::File::LibKernel32.FlushFileBuffers(Pointer(Void).new(@fd.to_u64)) != 0 ? 0_i64 : -1_i64
+    {% end %}
+    return IOError.last("sync", @path, result) if result < 0_i64
+    nil
   end
 
   def flush? : Nil | IOError

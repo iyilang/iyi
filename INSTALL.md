@@ -46,7 +46,7 @@ job recorded attestations has none, and `gh` says so. The installers check
 the checksum and not the attestation, which needs `gh`.
 
 The tarball is relocatable and carries every library a program can ask for:
-iyi's own 1,580 KB prelude, the 5,164 KB of `src/std` that `import std/...`
+iyi's own 1,580 KB prelude, the 5,169 KB of `src/std` that `import std/...`
 resolves to, and Crystal's standard library for `--crystal`. `bin/iyi` finds
 all three beside itself, so there is nothing to configure. LLVM is inside the
 binary — a static minimal build from `scripts/build-static-llvm.sh` — so `lib/`
@@ -60,8 +60,9 @@ that off. What it does not check: revocation is a stapled OCSP response alone
 (no CRL is read and no responder asked); a wildcard certificate may match a
 name under a public suffix (`*.co.uk`), as Go's verifier allows; and a
 redirect to a loopback or private address is followed, as cross-host
-redirects are. Its error lines may name a proxy's host and port, never its
-credentials.
+redirects are. Its `--deadline-ms` bounds everything but DNS resolution,
+which `std/socket` does not bound. Its error lines may name a proxy's host
+and port, never its credentials.
 
 **Linux** needs glibc 2.31 or newer (Ubuntu 20.04, Debian 11, RHEL 9 and
 later), because the tarball is built on Ubuntu 20.04.

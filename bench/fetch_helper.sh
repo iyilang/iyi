@@ -127,6 +127,32 @@ usage() {
   count=$((count + 1))
 }
 
+# planted WHAT ROUTE: WHAT (file, directory or partial) put at the output
+# path, or at PATH.partial, a moment into a fetch of ROUTE, which answers a
+# second late. 0 when the helper leaves it as it was and exits as the
+# contract says - 1 for a 404, 64 for an existing output - with nothing of
+# its own left; 1 when it exits 0 or replaces what was put there.
+planted() {
+  local what="$1" route="$2" pid rc=0 want=64 target="$OUT"
+  [ "$route" = ok ] || want=1
+  fresh_dir
+  "$HELPER" --contract 1 --output "$OUT" --max-bytes 1000 --idle-timeout-ms 3000 --deadline-ms 5000 --user-agent gate -- "$BASE/slow/$route" >"$WORK/stdout" 2>"$WORK/stderr" &
+  pid=$!
+  sleep 0.3
+  case "$what" in
+    file) printf theirs > "$OUT" ;;
+    directory) mkdir "$OUT" ;;
+    partial) printf theirs > "$OUT.partial"; target="$OUT.partial" ;;
+  esac
+  wait "$pid" || rc=$?
+  if [ "$rc" = 0 ]; then echo "decisive: exit 0 over a $what put at the path"; return 1; fi
+  case "$what" in
+    directory) [ -d "$target" ] ;;
+    *) [ -f "$target" ] && [ "$(cat "$target")" = theirs ] ;;
+  esac || { echo "decisive: the $what put at the path was replaced"; return 1; }
+  [ "$rc" = "$want" ] && [ "$(ls -A "$DIR")" = "$(basename "$target")" ] && one_line || { echo "FAIL: exit $rc (want $want), left $(ls -A "$DIR" | tr '\n' ' ')"; cat "$WORK/stderr"; return 2; }
+}
+
 # The output path taken while the helper runs: the body is in OUT.partial,
 # never in OUT, until it is whole. 1 when OUT is seen before the end.
 partial_hidden() {
@@ -217,6 +243,7 @@ run_cases() {
   grep -Fx "xn--bcher-kva.test:$GOOD" "$WORK/proxy.log" >/dev/null || { echo 'FAIL IDN host: CONNECT is not the A-label' >&2; return 1; }
   case_run 'percent-encoded IDN host' 0 200 empty yes "https://B%C3%BCcher.test:$GOOD/ok"
   case_run 'proxy denied' 2 '' '407' no "https://denied.test:$GOOD/ok"
+  bounded 'a CONNECT answer a byte at a time' "https://slow.test:$GOOD/ok"
   # The proxy's credentials never reach stderr; its host and port may.
   export https_proxy="http://gate:s3cret@127.0.0.1:$PROXY"
   case_run 'proxy credentials' 2 '' '407' no "https://denied.test:$GOOD/ok"
@@ -283,17 +310,14 @@ run_cases() {
     esac || { echo "FAIL existing output ($p) changed" >&2; return 1; }
     count=$((count + 1))
   done
-  # Something put at the path while the helper waits is not the helper's:
-  # left as it was, whether the answer is a 404 or a 200.
-  for p in status/404 ok; do
-    fresh_dir
-    "$HELPER" --contract 1 --output "$OUT" --max-bytes 1000 --idle-timeout-ms 3000 --deadline-ms 5000 --user-agent gate -- "$BASE/slow/$p" >"$WORK/stdout" 2>"$WORK/stderr" &
-    local pid=$!
-    sleep 0.3
-    printf theirs > "$OUT"
-    rc=0; wait "$pid" || rc=$?
-    [ "$rc" = "$([ "$p" = ok ] && echo 64 || echo 1)" ] && [ "$(cat "$OUT")" = theirs ] && [ "$(ls -A "$DIR")" = out ] || { echo "FAIL a file put at the path during $p: exit $rc, $(ls -A "$DIR" | tr '\n' ' ')" >&2; cat "$WORK/stderr" >&2; return 1; }
-    count=$((count + 1))
+  # Something put at the path, or at PATH.partial, while the helper waits
+  # is not the helper's: left as it was, whether the answer is a 404 or a
+  # 200, and never renamed over.
+  for p in file directory partial; do
+    for q in status/404 ok; do
+      planted "$p" "$q" >"$WORK/planted.log" 2>&1 || { echo "FAIL a $p put at the path during $q" >&2; cat "$WORK/planted.log" >&2; return 1; }
+      count=$((count + 1))
+    done
   done
   partial_hidden || { echo 'FAIL the output was visible before it was whole' >&2; return 1; }
   count=$((count + 1))
@@ -344,13 +368,20 @@ plain_reached() {
   echo 'decisive: an https:// to http:// redirect reached the plain server'
   return 1
 }
+# unbounded URL [PROXY]: 1 when a fetch of URL that drips forever, through
+# PROXY if given, holds the mutant past 8 s.
 unbounded() {
   mutant || return 2
   LIMIT=8
-  case_run 'slow head, held' 2 '' 'time|deadline' no "$BASE/slow-head" 1000000 1000 1500 && return 0
+  if [ -n "${2:-}" ]; then export https_proxy="$2"; fi
+  case_run 'dripped forever, held' 2 '' 'time|deadline' no "$1" 1000000 1000 1500 && return 0
   [ "$RC" = 124 ] || return 0
-  echo 'decisive: a head a byte at a time held the helper past 8 s'
+  echo "decisive: $1 held the helper past 8 s"
   return 1
+}
+replaced() {
+  mutant || return 2
+  planted file ok
 }
 atomic_broken() {
   mutant || return 2
@@ -384,7 +415,13 @@ prove_mutation 'atomic output: the body is written to the output path as it arri
   atomic_broken || failed=1
 prove_mutation 'deadline: an exchange runs past the deadline' "$HTTP_STD" \
   'conn.deadline_at(until_ns, "read an answer before the request'"'"'s deadline")' 'conn.no_deadline' -- \
-  unbounded || failed=1
+  unbounded "$BASE/slow-head" || failed=1
+prove_mutation 'deadline: a proxy drips its CONNECT answer past the deadline' "$HTTP_STD" \
+  'conn.deadline_at(until_ns, "read the proxy'"'"'s answer before the request'"'"'s deadline") if until_ns > 0_i64' '' -- \
+  unbounded "https://slow.test:$GOOD/ok" "http://127.0.0.1:$PROXY" || failed=1
+prove_mutation 'no replace: the finished body is renamed over a file put at the path' "$FETCH" \
+  'moved = File.rename_new?(partial.path, output)' 'moved = File.rename(partial.path, output)' -- \
+  replaced || failed=1
 HELPER="$ORIGINAL_HELPER"
 [ "$failed" = 0 ] || { echo 'iyi-fetch gate: a deleted guard went unnoticed' >&2; exit 1; }
 echo 'iyi-fetch gate: every case held and every deleted guard was caught'

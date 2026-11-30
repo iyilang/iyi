@@ -13,24 +13,34 @@
   redirects it follows itself, each to `https://` without userinfo. No
   Accept-Encoding is sent and a coded body is refused, so the cap counts
   the bytes on the wire. The deadline bounds the whole fetch, every
-  redirect and read included. The body goes to `PATH.partial`, made by an
-  exclusive create, and is renamed to PATH once whole. Its limits:
-  revocation is checked by a stapled OCSP response alone (no CRL, no
-  responder asked); a wildcard certificate may match under a public suffix
-  (`*.co.uk`), as Go's verifier allows; a redirect to a loopback or private
-  address is followed, loopback without a proxy; and an error line may
-  name the proxy's host and port, never its credentials.
+  redirect, CONNECT and read included, except DNS resolution, which
+  std/socket does not bound. The body goes to `PATH.partial`, made by an
+  exclusive create, synced to the disk, and renamed to PATH once whole by a
+  rename that refuses an existing PATH (`renameat2(RENAME_NOREPLACE)`,
+  `renamex_np(RENAME_EXCL)`, `MoveFileExW` without replace); anything put at
+  PATH or `PATH.partial` meanwhile is left alone and the helper exits 64.
+  Its limits: revocation is checked by a stapled OCSP response alone (no
+  CRL, no responder asked); a wildcard certificate may match under a
+  public suffix (`*.co.uk`), as Go's verifier allows; a redirect to a
+  loopback or private address is followed, loopback without a proxy; and an
+  error line may name the proxy's host and port, never its credentials.
   `bench/fetch_helper.sh` holds the contract against local TLS fixtures and
   deletes each security guard in turn to show the case naming it fails.
 
-- **`HTTP.open(deadline_ms:)` and `File.open_new?` (PR 294).** A deadline
-  for a whole exchange - connect, CONNECT, handshake, head, interim
-  answers, trailers and each read of the body - where `timeout_ms` bounds
-  a pause; a connection under one is not lingered on as it closes.
-  `File.open_new?` opens a new file by an exclusive create (`O_CREAT |
-  O_EXCL`, `CREATE_NEW`), mode 0600, following no link, its refusal an
-  `IOError` whose `exists?` says something was there; `File.tempfile`
-  makes its file with it.
+- **`HTTP.open(deadline_ms:)`, `File.open_new?`, `File.rename_new?` and
+  `FileIO#fsync?` (PR 294).** A deadline for a whole exchange - connect,
+  a proxy's CONNECT answer, handshake, head, interim answers, trailers and
+  each read of the body, though not DNS resolution - where `timeout_ms`
+  bounds a pause; a connection under one is not lingered on as it closes.
+  Without a deadline and with `decompress`, data inside a coded stream
+  that decodes to nothing (zstd skippable frames, empty deflate blocks) is
+  still read for as long as it comes. `File.open_new?` opens a new file by
+  an exclusive create (`O_CREAT | O_EXCL`, `CREATE_NEW` with
+  FILE_FLAG_OPEN_REPARSE_POINT), mode 0600, following no link, its refusal
+  an `IOError` whose `exists?` says something was there; `File.tempfile`
+  makes its file with it. `File.rename_new?` renames only onto a free name,
+  `FileIO#fsync?` and `File.fsync_directory?` put a file and a directory's
+  entries on the disk.
 
 - **The self-hosted native backend starts its x86_64 Linux target.** The
   shared passes (register allocation, the frame, the MIR clean-up, the

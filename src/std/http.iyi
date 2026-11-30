@@ -3608,7 +3608,7 @@ pub struct HTTP
           client.made if client
           if tunneled && (via = route)
             step = step_ms(timeout_ms, until_ns)
-            unopened = step ? tunnel(socket, via, named + ":" + port.to_s, tunnel_credential, step, secure) : SocketError.timed_out("open a tunnel before the request's deadline")
+            unopened = step ? tunnel(socket, via, named + ":" + port.to_s, tunnel_credential, step, secure, until_ns) : SocketError.timed_out("open a tunnel before the request's deadline")
             if unopened
               socket.close
               return unopened
@@ -3836,7 +3836,7 @@ pub struct HTTP
   # an answer gives); anything else is refused with the proxy's status,
   # and so are bytes sent after a 2xx, before this end's TLS (*secure*)
   # or request has begun. Nil once the tunnel is open.
-  private def self.tunnel(socket : IyiSocket, via : ProxyRoute, authority : String, credential : String?, timeout_ms : Int32, secure : Bool) : Cancelled | SocketError | HTTPError | Nil
+  private def self.tunnel(socket : IyiSocket, via : ProxyRoute, authority : String, credential : String?, timeout_ms : Int32, secure : Bool, until_ns : Int64 = 0_i64) : Cancelled | SocketError | HTTPError | Nil
     ask = String::Builder.new
     ask << "CONNECT " << authority << " HTTP/1.1\r\nHost: " << authority << "\r\n"
     if credential
@@ -3849,6 +3849,9 @@ pub struct HTTP
     return wrote unless wrote.is_a?(Int32)
     conn = Conn.new(socket)
     conn.gap = timeout_ms if timeout_ms > 0
+    # A proxy that drips its answer a byte at a time ends at the request's
+    # deadline as a server does.
+    conn.deadline_at(until_ns, "read the proxy's answer before the request's deadline") if until_ns > 0_i64
     got = conn.read_head(Server::MAX_HEAD, "the proxy's response")
     case got
     in Nil

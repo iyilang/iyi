@@ -193,6 +193,20 @@ class Proxy(socketserver.StreamRequestHandler):
         target = parts[1]
         with open(self.server.log, "a", encoding="utf-8") as log:
             log.write(target + "\n")
+        if target.startswith("slow.test:"):
+            # A CONNECT answer that never ends, a byte at a time, each
+            # well inside the idle timeout.
+            try:
+                self.wfile.write(b"HTTP/1.1 200 Connection Established\r\nX-Slow: ")
+                self.wfile.flush()
+                until = time.monotonic() + 60
+                while time.monotonic() < until:
+                    self.wfile.write(b"a")
+                    self.wfile.flush()
+                    time.sleep(0.05)
+            except OSError:
+                pass
+            return
         if target.startswith("denied.test:"):
             self.wfile.write(b"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n")
             return

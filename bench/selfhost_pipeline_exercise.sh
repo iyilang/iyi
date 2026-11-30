@@ -1071,7 +1071,7 @@ pipeline_unsafe_pointerof|`pointerof(answer)` takes an address, raw memory the c
 pipeline_unsafe_to_unsafe|`"iyi".to_unsafe` answers `Pointer(UInt8)`, raw memory the compiler does not check, and `|` is not marked unsafe. Read a byte with `byte_at(i)`, see the bytes with `Bytes.of(text)`, or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
 pipeline_unsafe_pointer_value|`buffer` is a `Pointer(UInt8)`, raw memory the compiler does not check, and `|` is not marked unsafe (3 more places in this module do the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
 pipeline_unsafe_lib|`lib LibProbe` declares C functions the compiler does not check, and `|std
-pipeline_unsafe_lib_call|`isatty` is a C function the compiler does not check, and `|std
+pipeline_unsafe_lib_call|`close` is a C function the compiler does not check, and `|std
 pipeline_unsafe_fun|`fun probe_answer` is a C function the compiler does not check, and `|` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
 pipeline_unsafe_asm|`asm` is machine code the compiler does not check, and `|std
 pipeline_unsafe_contract|`Array(Int32)#unsafe_fetch` promises "index is in 0...size", and its caller keeps that promise, and `|` is not marked unsafe. Use `[]`, which checks the index, or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

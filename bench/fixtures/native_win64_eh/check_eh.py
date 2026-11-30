@@ -2,7 +2,7 @@
 """The C++ exception tables of a COFF object for x86_64 Windows, read back and held to what the native backend
 states (src/compiler/native/AMD64.md, "Exception funclets"), and to clang's tables for the same IR.
 
-    python3 check_eh.py OBJECT [--ir IR] [--twin CLANG_OBJECT] [--dump]
+    python3 check_eh.py OBJECT [--ir IR] [--layout LAYOUT] [--twin CLANG_OBJECT] [--dump]
 
 It reads the object with nothing but `struct`. Every function whose unwind data names a handler is found through
 .pdata and .xdata; the rows that share one FuncInfo are the function and its funclets, the lowest the function.
@@ -16,24 +16,29 @@ native backend's object (always) it requires:
   * a handler's funclet and a cleanup's are rows of the function, and the IP-to-state map begins at the function's
     first byte at state -1, rises through the function, and has a row at each catch funclet's first byte at a state
     of its try's handlers;
-  * each catch funclet's prologue, decoded from .text: `mov [rsp + 16], rdx`, `push rbp`, its pushes and its
-    allocation as its unwind codes state them, and `lea rbp, [rdx + n]` with the n of the function's own
-    `lea rbp, [rsp + n]`; and its ParentFrameOffset is where the first instruction stored rdx, above the funclet's
-    rsp after the prologue: 16 + 8 * pushes + allocation;
+  * each funclet's prologue, catch or cleanup, decoded from .text: `mov [rsp + 16], rdx`, `push rbp`, its pushes
+    and its allocation as its unwind codes state them, and `lea rbp, [rdx + n]` with the n of the function's own
+    `lea rbp, [rsp + n]`; and a catch funclet's ParentFrameOffset is where the first instruction stored rdx, above
+    the funclet's rsp after the prologue: 16 + 8 * pushes + allocation;
   * UnwindHelp is a slot the function's body sets to -2 (`mov r11, -2; mov [rsp + UnwindHelp], r11`) before
     anything else;
   * each funclet's code, decoded from .text (the forms the backend writes; any other is unreadable): every
     callee-saved register it writes, general or xmm, has its unwind code, a push or a save;
   * in a catch funclet, each `lea rax, [rip + continuation]` (a catchret's) is followed by the epilogue the unwinder
-    recognises: the xmm restores, `add rsp`, the pops, `pop rbp` and `ret`;
+    recognises, held to the funclet's unwind codes: an xmm restore from each save's slot, `add rsp` by the
+    allocation, a pop of each pushed register in the reverse order of the pushes, `pop rbp` last, and `ret`;
   * a handler's catch object is a slot the handler reads: its funclet through rbp, or a continuation of its
     catchrets through rsp before that continuation's first jump or return.
 
-With --ir (the module OBJECT was compiled from), each try lists the handlers of one catchswitch of its function, in
-the catchswitch's order, and a typed handler whose catchpad names a catch object is not at displacement 0, which the
-C++ runtime reads as none. With --twin, each such function of OBJECT must have the same normalised tables in
-CLANG_OBJECT. A failure prints `decisive: ` and the first thing that is wrong, and exits 1; an unreadable file or
-instruction exits 2; success prints one line.
+With --ir (the module OBJECT was compiled from), every function of the IR in which an invoke the entry reaches
+unwinds to a catchswitch or a cleanuppad has exception tables, each try lists the handlers of one catchswitch of its
+function, in the catchswitch's order, and a typed handler whose catchpad names a catch object is not at
+displacement 0, which the C++ runtime reads as none. With --ir and --layout (`native_cg layout IR`: each block's
+first byte from its function's), each catch funclet's `lea rax, [rip + continuation]` is the first byte of a block
+that a catchret of its function continues at. With --twin, each such function of OBJECT must have the same
+normalised tables in CLANG_OBJECT. A failure prints `decisive: ` and the first thing that is wrong (every misplaced
+continuation at once, catch-all handlers first), and exits 1; an unreadable file or instruction exits 2; success
+prints one line.
 """
 import re
 import struct
@@ -147,9 +152,15 @@ def unwind_info(coff, target):
             value = u16(b, at + 6 + 2 * k) * 8 if info == 0 else u32(b, at + 6 + 2 * k)
         elif op == 2:
             value = info * 8 + 8
-        elif op in (4, 8):
+        elif op == 8:
             slots = 2
-        elif op in (5, 9):
+            value = u16(b, at + 6 + 2 * k) * 16
+        elif op == 4:
+            slots = 2
+        elif op == 9:
+            slots = 3
+            value = u32(b, at + 6 + 2 * k)
+        elif op == 5:
             slots = 3
         codes.append((offset, op, info, value))
         k += slots
@@ -231,7 +242,7 @@ def read_funcinfo(coff, data, rows, native):
             if native and (funclet[0], funclet[1]) not in funclet_starts:
                 raise Wrong("%s: handler %d of try %d is at no funclet of the function" % (name, h, k))
             handlers.append((adjectives, td, catch_obj != 0))
-            handler_rows.append((funclet, parent_offset, high + 1, catch_high, catch_obj))
+            handler_rows.append((funclet, parent_offset, high + 1, catch_high, catch_obj, td is None))
         tries.append((low, high, catch_high, handlers))
     ips = []
     for k in range(nip):
@@ -531,6 +542,69 @@ def ir_catchswitches(path):
             pads[label] = (int(m.group(3)), m.group(2), m.group(4) != "null")
     return result
 
+# The .text being read (check_native sets it), and what --ir and --layout give check_native: per function, its
+# blocks' offsets and the blocks its catchrets continue at; and the misplaced continuations it finds.
+TEXT = [b""]
+CONTEXT = {"layout": {}, "conts": {}, "misplaced": []}
+
+
+def ir_funclet_functions(path):
+    """Per function of an IR text file: whether an invoke the entry reaches unwinds to a catchswitch or a cleanuppad
+    (a pad is the first instruction of its block that is not a phi), and the blocks its catchrets continue at. The
+    entry reaches a block through the labels of its terminators: br, switch, invoke, catchswitch, catchret and
+    cleanupret."""
+    result = {}
+    name = None
+    for line in open(path, encoding="utf-8"):
+        m = re.match(r'define\b[^@]*@"?([^"(]+)"?\(', line)
+        if m:
+            name, label, order, first, edges, unwinds, conts = m.group(1), "entry", ["entry"], {}, {}, [], set()
+            continue
+        if name is None:
+            continue
+        if line.startswith("}"):
+            seen, work = set(), [order[0]]
+            while work:
+                b = work.pop()
+                if b not in seen:
+                    seen.add(b)
+                    work.extend(edges.get(b, []))
+            needs = any(b in seen and first.get(to) in ("catchswitch", "cleanuppad") for b, to in unwinds)
+            result[name] = {"needs": needs, "conts": conts}
+            name = None
+            continue
+        m = re.match(r"([A-Za-z0-9_.]+):", line)
+        if m:
+            label = m.group(1)
+            if label not in order:
+                order.append(label)
+            continue
+        body = line.split(";", 1)[0].strip()
+        if not body:
+            continue
+        op = re.match(r"(?:%\S+ = )?(\w+)", body).group(1)
+        if op != "phi" and label not in first:
+            first[label] = op
+        if op in ("br", "switch", "invoke", "catchswitch", "catchret", "cleanupret"):
+            edges.setdefault(label, []).extend(re.findall(r"label %([A-Za-z0-9_.]+)", body))
+        if op == "invoke":
+            u = re.search(r"unwind label %([A-Za-z0-9_.]+)", body)
+            if u:
+                unwinds.append((label, u.group(1)))
+        if op == "catchret":
+            conts.update(re.findall(r"to label %([A-Za-z0-9_.]+)", body))
+    return result
+
+
+def read_layout(path):
+    """`native_cg layout`'s lines, NAME<TAB>BLOCK<TAB>OFFSET: per function, each block's first byte."""
+    result = {}
+    for line in open(path, encoding="utf-8"):
+        parts = line.rstrip("\r\n").split("\t")
+        if len(parts) == 3:
+            result.setdefault(parts[0], {})[parts[1]] = int(parts[2])
+    return result
+
 
 def check_ir_handlers(mine, ir):
     """Each try of the native tables lists the handlers of a catchswitch of its function in the IR, in that
@@ -552,20 +626,39 @@ def check_ir_handlers(mine, ir):
             left.remove(t[3])
 
 
-def check_catchret_epilogue(name, code, k):
-    """After the continuation's lea at code[k]: the xmm restores, `add rsp, n`, the pops, `pop rbp` and `ret`, the
-    epilogue the unwinder recognises."""
+def check_catchret_epilogue(name, code, k, row):
+    """After the continuation's lea at code[k]: the epilogue the unwinder recognises, held to the funclet's unwind
+    codes: `movaps xmm, [rsp + n]` for each save, `add rsp` by the allocation, the pops in the reverse order of the
+    pushes (the codes' order, rbp last), and `ret`."""
     lea = code[k]
+    codes = row[2]["codes"]
+    saves = sorted((c[2], c[3]) for c in codes if c[1] in (8, 9))
+    alloc = sum(c[3] for c in codes if c[1] in (1, 2))
+    pushes = [c[2] for c in codes if c[1] == 0]
     k += 1
+    restores = []
     while k < len(code) and code[k]["map"] == 0x0F and code[k]["op"] == 0x28 and code[k]["base"] == 4:
+        restores.append((code[k]["reg"], code[k]["disp"]))
         k += 1
     ok = k < len(code) and code[k]["map"] == 1 and code[k]["op"] in (0x81, 0x83) and code[k]["reg"] == 0 and code[k]["rm"] == 4 and code[k]["w"]
+    freed = None
+    if ok:
+        end = code[k]["at"] + code[k]["length"]
+        freed = struct.unpack_from("<b", TEXT[0], end - 1)[0] if code[k]["op"] == 0x83 else s32(TEXT[0], end - 4)
     k += 1
+    pops = []
     while ok and k < len(code) and code[k]["map"] == 1 and 0x58 <= code[k]["op"] <= 0x5F:
+        pops.append(min(code[k]["gpr"]))
         k += 1
-    ok = ok and k < len(code) and code[k]["map"] == 1 and code[k]["op"] == 0xC3 and code[k - 1]["op"] == 0x5D and code[k - 1]["map"] == 1
+    ok = ok and k < len(code) and code[k]["map"] == 1 and code[k]["op"] == 0xC3 and pops and pops[-1] == 5
     if not ok:
         raise Wrong("%s: a catch funclet's `lea rax, [rip + continuation]` at %#x is not followed by its epilogue, `add rsp`, the pops, `pop rbp` and `ret`" % (name, lea["at"]))
+    if sorted(restores) != saves:
+        raise Wrong("%s: a catch funclet's epilogue after %#x restores %s, and its unwind codes save %s (xmm, [rsp + n])" % (name, lea["at"], sorted(restores), saves))
+    if freed != alloc:
+        raise Wrong("%s: a catch funclet's epilogue after %#x frees %d bytes, and its unwind codes allocate %d" % (name, lea["at"], freed, alloc))
+    if pops != pushes:
+        raise Wrong("%s: a catch funclet's epilogue after %#x pops %s, and its unwind codes push %s (last first)" % (name, lea["at"], [GPR_NAMES[r] for r in pops], [GPR_NAMES[r] for r in pushes]))
 
 
 def check_funclet_saves(name, row, code):
@@ -643,22 +736,23 @@ def check_native(coff, name, rows, ips, handler_rows, unwind_help, max_state):
         raise Wrong("%s: the body sets [rsp + %d] to -2, and UnwindHelp is %d" % (name, slot, unwind_help))
     starts = {(r[0][0], r[0][1]): r for r in rows}
     code_of = {}
+    TEXT[0] = text
     for row in rows[1:]:
         if row[0][0] != text_sec or row[1][0] != text_sec:
             raise Wrong("%s: a funclet's row is not in the function's section" % name)
         code_of[row[0][1]] = instructions(text, row[0][1], row[1][1])
         check_funclet_saves(name, row, code_of[row[0][1]])
-    for funclet, parent_offset, catch_low, catch_high, catch_obj in handler_rows:
-        row = starts[(funclet[0], funclet[1])]
-        at = funclet[1]
+    # Every funclet's prologue, a catch funclet's or a cleanup's: the parent's rbp, made from the rdx it passes.
+    catch_starts = {(h[0][0], h[0][1]) for h in handler_rows}
+    for key, row in starts.items():
+        if row is parent:
+            continue
+        kind = "catch" if key in catch_starts else "cleanup"
+        at = key[1]
         if text[at:at + 5] != bytes([0x48, 0x89, 0x54, 0x24, 0x10]):
-            raise Wrong("%s: a catch funclet does not begin `mov [rsp + 16], rdx`" % name)
-        pushes = sum(1 for c in row[2]["codes"] if c[1] == 0)
-        alloc = sum(c[3] for c in row[2]["codes"] if c[1] in (1, 2))
-        if pushes < 1 or row[2]["codes"][-1][1] != 0 or row[2]["codes"][-1][2] != 5:
-            raise Wrong("%s: a catch funclet's first unwind code is not the push of rbp" % name)
-        if parent_offset != 16 + 8 * pushes + alloc:
-            raise Wrong("%s: a handler's ParentFrameOffset is %d, and its funclet stores rdx %d bytes above its rsp" % (name, parent_offset, 16 + 8 * pushes + alloc))
+            raise Wrong("%s: a %s funclet does not begin `mov [rsp + 16], rdx`" % (name, kind))
+        if not row[2]["codes"] or row[2]["codes"][-1][1] != 0 or row[2]["codes"][-1][2] != 5:
+            raise Wrong("%s: a %s funclet's first unwind code is not the push of rbp" % (name, kind))
         q = at + 5
         disp = None
         while q < at + row[2]["prolog"] + 8:
@@ -667,17 +761,36 @@ def check_native(coff, name, rows, ips, handler_rows, unwind_help, max_state):
                 break
             q += 1
         if disp != base:
-            raise Wrong("%s: a catch funclet makes rbp rdx + %s, and the function's rbp is rsp + %d" % (name, disp, base))
+            raise Wrong("%s: a %s funclet makes rbp rdx + %s, and the function's rbp is rsp + %d" % (name, kind, disp, base))
+    layout = CONTEXT["layout"].get(name)
+    if layout is None and CONTEXT["layout"]:
+        raise Wrong("%s: the layout lists no block of the function" % name)
+    allowed = None
+    if layout is not None:
+        allowed = {fstart + layout[label]: label for label in CONTEXT["conts"].get(name, set()) if label in layout}
+    for funclet, parent_offset, catch_low, catch_high, catch_obj, catch_all in handler_rows:
+        row = starts[(funclet[0], funclet[1])]
+        at = funclet[1]
+        pushes = sum(1 for c in row[2]["codes"] if c[1] == 0)
+        alloc = sum(c[3] for c in row[2]["codes"] if c[1] in (1, 2))
+        if parent_offset != 16 + 8 * pushes + alloc:
+            raise Wrong("%s: a handler's ParentFrameOffset is %d, and its funclet stores rdx %d bytes above its rsp" % (name, parent_offset, 16 + 8 * pushes + alloc))
         if not any(t == funclet and catch_low <= s <= catch_high for t, s in ips):
             raise Wrong("%s: a catch funclet has no IP-to-state row at its first byte with a state of its try's handlers" % name)
         code = code_of[at]
         conts = []
+        misplaced = False
         for k, ins in enumerate(code):
             cont = lea_rax_rip(ins, coff.sections[text_sec]["relocs"])
             if cont is not None:
-                check_catchret_epilogue(name, code, k)
+                check_catchret_epilogue(name, code, k, row)
                 conts.append(cont)
-        if catch_obj != 0 and not slot_read(text, code, conts, parent[1][1], base, catch_obj):
+                if allowed is not None and cont not in allowed:
+                    misplaced = True
+                    CONTEXT["misplaced"].append((not catch_all, "%s: the %s handler's funclet resumes the function at +%#x, and no catchret continuation of it begins there (they begin at %s)" % (
+                        name, "catch-all" if catch_all else "typed", cont - fstart, ", ".join("%%%s +%#x" % (l, a - fstart) for a, l in sorted(allowed.items())))))
+        # A continuation that is not one reads nothing of the handler's: the misplacement is the finding.
+        if not misplaced and catch_obj != 0 and not slot_read(text, code, conts, parent[1][1], base, catch_obj):
             raise Wrong("%s: a handler's catch object is [rsp + %d], and neither its funclet nor a continuation of its catchrets reads that slot" % (name, catch_obj))
 
 
@@ -694,6 +807,11 @@ def main():
         k = args.index("--ir")
         ir = args[k + 1]
         del args[k:k + 2]
+    layout = None
+    if "--layout" in args:
+        k = args.index("--layout")
+        layout = args[k + 1]
+        del args[k:k + 2]
     if "--dump" in args:
         args.remove("--dump")
         dump = True
@@ -701,13 +819,25 @@ def main():
         print(__doc__)
         return 2
     try:
+        funclet_fns = ir_funclet_functions(ir) if ir else {}
+        if layout:
+            if not ir:
+                raise Wrong("--layout reads the catchret continuations of --ir")
+            CONTEXT["layout"] = read_layout(layout)
+            CONTEXT["conts"] = {n: f["conts"] for n, f in funclet_fns.items()}
         mine = tables(Coff(args[0]), True)
         if dump:
             for name in sorted(mine):
                 print(name, mine[name])
         if not mine:
             raise Wrong("no function of %s names a handler" % args[0])
+        if CONTEXT["misplaced"]:
+            found = sorted(CONTEXT["misplaced"], key=lambda m: m[0])
+            raise Wrong("%d catchret continuations are not where a block a catchret continues at begins:\n  %s" % (len(found), "\n  ".join(m[1] for m in found)))
         if ir:
+            for name in sorted(funclet_fns):
+                if funclet_fns[name]["needs"] and name not in mine:
+                    raise Wrong("%s: an invoke the entry reaches unwinds to a catchswitch or a cleanuppad in the IR, and the function has no exception tables here" % name)
             check_ir_handlers(mine, ir_catchswitches(ir))
         if twin:
             theirs = tables(Coff(twin), False)

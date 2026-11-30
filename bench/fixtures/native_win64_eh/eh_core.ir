@@ -60,6 +60,7 @@ target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:
 @fmt_xmm1 = private constant [26 x i8] c"xmm: in the funclet %lld\0A\00"
 @fmt_xmm2 = private constant [37 x i8] c"xmm: outer caught %d kept %lld %lld\0A\00"
 @fmt_zero = private constant [15 x i8] c"zero-disp: %d\0A\00"
+@fmt_xr = private constant [28 x i8] c"xmm-ret: in the funclet %d\0A\00"
 
 declare external i32 @printf(ptr, ...)
 declare external void @_CxxThrowException(ptr, ptr)
@@ -69,6 +70,7 @@ declare external i32 @cpp_catch_native(i32)
 declare external i32 @cpp_between(i32)
 declare external void @cpp_throw_double(double)
 declare external void @cpp_clobber_throw(i32)
+declare external i32 @cpp_xmm_ret(i32)
 
 ; Throws the int `v`. The C++ half catches what this throws too.
 define void @n_throw_int(i32 %v) {
@@ -616,6 +618,34 @@ after:
   ret i32 %g
 }
 
+; A catch funclet that saves xmm6 and rbx (a double and an integer live across its call) and returns: its epilogue
+; restores both and frees what its prologue took, then the parent resumes at the continuation. The C++ half calls
+; it with values of its own in callee-saved registers.
+define i32 @xmm_ret(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  %got = alloca i32, align 4
+  %res = alloca i32, align 4
+  invoke void (i32) @n_throw_int(i32 %v) to label %never unwind label %rescue
+never:
+  unreachable
+rescue:
+  %cs = catchswitch within none [label %catch] unwind to caller
+catch:
+  %cp = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %got]
+  %g = load i32, ptr %got, align 4
+  %d0 = sitofp i32 %g to double
+  %d1 = fmul double %d0, 0x4091300000000000
+  %k = add i32 %g, 3
+  %q = call i32 (ptr, ...) @printf(ptr @fmt_xr, i32 %g) ; funclet %cp
+  %di = fptosi double %d1 to i32
+  %s = add i32 %di, %k
+  store i32 %s, ptr %res, align 4
+  catchret from %cp to label %after
+after:
+  %r = load i32, ptr %res, align 4
+  ret i32 %r
+}
+
 define i32 @main() {
 entry:
   %a = call i32 (i32) @local(i32 5)
@@ -639,6 +669,7 @@ entry:
   call void (i32) @xmm_outer(i32 3)
   %z = call iyicc i32 (i64, i64) @zero_disp(i64 31, i64 11)
   %zp = call i32 (ptr, ...) @printf(ptr @fmt_zero, i32 %z)
+  %xr = call i32 (i32) @cpp_xmm_ret(i32 3)
   %d = call i32 (ptr, ...) @printf(ptr @fmt_done)
   ret i32 0
 }

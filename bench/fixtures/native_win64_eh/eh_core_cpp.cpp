@@ -5,6 +5,7 @@
 extern "C" int printf(const char *, ...);
 extern "C" void n_throw_int(int v);
 extern "C" int n_pass(int v);
+extern "C" int xmm_ret(int v);
 
 struct Noisy {
   int id;
@@ -49,4 +50,14 @@ extern "C" __attribute__((noinline)) void cpp_clobber_throw(int v) {
       : : : "rbx", "rsi", "rdi", "r12", "r13", "r14", "r15", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12",
             "xmm13", "xmm14", "xmm15");
   throw v;
+}
+
+// Calls xmm_ret, whose catch funclet saves xmm6 and rbx and returns, with a double and an integer of its own held
+// across the call: a funclet epilogue that frees the wrong amount returns nowhere.
+extern "C" __attribute__((noinline)) int cpp_xmm_ret(int v) {
+  double d = v * 0.5 + 0.25;
+  int k = v * 11;
+  int r = xmm_ret(v);
+  printf("cpp: xmm_ret %d kept %d %d\n", r, (int)(d * 4), k);
+  return r;
 }

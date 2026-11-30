@@ -148,21 +148,55 @@ else
   fi
 fi
 
-# check_tables DRV: eh_core.ir, compiled by DRV, has the exception tables the backend states, each try lists its
-# catchswitch's handlers in the IR's order, and with clang at hand the tables are clang's for the same IR. The
-# object's bytes are the evidence, so this detector measures on every host. Returns 0 when the tables hold, 1 when
-# they do not and 124 when nothing could be read.
+# check_tables DRV: eh_core.ir, compiled by DRV, has the exception tables the backend states, every IR function in
+# which a reached invoke unwinds to a pad has them, each try lists its catchswitch's handlers in the IR's order,
+# each catch funclet resumes at a catchret's continuation block (DRV's `native_cg layout`), and with clang at hand
+# the tables are clang's for the same IR. The object's bytes are the evidence, so this detector measures on every
+# host. Returns 0 when the tables hold, 1 when they do not and 124 when nothing could be read. EH_TWIN=0 leaves
+# clang's tables out.
 check_tables() {
-  local obj="$WORK/tables.obj" status
+  local obj="$WORK/tables.obj" layout="$WORK/tables.layout" status
   local -a twin=()
   native_object "$1" "$obj" || { cat "$obj.log"; return 124; }
-  [ "$have_clang" -eq 0 ] || twin=(--twin "$(native_path "$TWIN")")
-  "$PY" "$(native_path "$EFIX/check_eh.py")" "$(native_path "$obj")" --ir "$(native_path "$EFIX/eh_core.ir")" ${twin[@]+"${twin[@]}"}
+  "$1" layout "$(native_path "$EFIX/eh_core.ir")" >"$layout" 2>"$layout.log" || { cat "$layout.log"; return 124; }
+  [ "$have_clang" -eq 0 ] || [ "${EH_TWIN:-1}" = 0 ] || twin=(--twin "$(native_path "$TWIN")")
+  "$PY" "$(native_path "$EFIX/check_eh.py")" "$(native_path "$obj")" --ir "$(native_path "$EFIX/eh_core.ir")" \
+    --layout "$(native_path "$layout")" ${twin[@]+"${twin[@]}"}
   status=$?
   case "$status" in
     0 | 1) return "$status" ;;
     *) return 124 ;;
   esac
+}
+# check_tables_ir DRV: check_tables held to the IR alone, without clang's tables, as on a host with no clang.
+check_tables_ir() {
+  EH_TWIN=0 check_tables "$1"
+}
+# check_continuation DRV: check_tables, where a mismatch counts only when a catch-all handler's funclet (whose
+# catch object no slot check reads) resumes where no catchret continuation begins. 1 then; 124 for another mismatch.
+check_continuation() {
+  local status
+  check_tables "$1" >"$WORK/continuation.log" 2>&1
+  status=$?
+  cat "$WORK/continuation.log"
+  [ "$status" -eq 1 ] || return "$status"
+  grep -q "the catch-all handler's funclet resumes the function at" "$WORK/continuation.log" && return 1
+  return 124
+}
+# check_phipad DRV: phipad.ir, two invokes unwinding to a catchswitch behind a phi, is refused by name. Returns 0
+# for that refusal, 1 when an object is written (the invokes lowered as plain calls, with no tables), and 124 for
+# anything else.
+check_phipad() {
+  local obj="$WORK/phipad.obj"
+  rm -f "$obj"
+  "$1" obj "$(native_path "$EFIX/phipad.ir")" "$(native_path "$obj")" >"$obj.log" 2>&1
+  if [ -s "$obj" ]; then
+    echo "phipad.ir compiled to an object: its pad behind a phi was not refused"
+    return 1
+  fi
+  cat "$obj.log"
+  grep -q '^native_cg: phipad: a pad is not the first instruction of block %rescue' "$obj.log" && return 0
+  return 124
 }
 
 # check_object DRV: DRV compiles eh_core.ir. Returns 0 when it writes an object, 1 when it refuses the module by
@@ -185,6 +219,12 @@ if check_tables "$DRV" >"$WORK/tables.log" 2>&1; then
 else
   cat "$WORK/tables.log"
   fail "the exception tables of eh_core.obj"
+fi
+if check_phipad "$DRV" >"$WORK/phipad.log" 2>&1; then
+  echo "  phipad.ir: refused by name, a pad behind a phi"
+else
+  cat "$WORK/phipad.log"
+  fail "phipad.ir is not refused by name"
 fi
 
 # link_image LINKER OUT OBJ...: the objects behind the native start code, by the PE executable linker.
@@ -350,6 +390,7 @@ PY
 
 echo "== 7. mutations are each caught"
 ISEL=src/compiler/native/amd64/isel.iyi
+LOWER=src/compiler/native/lower.iyi
 FRAME=src/compiler/native/amd64/win64.iyi
 ENCODE=src/compiler/native/amd64/encode_fn.iyi
 DRIVER=src/compiler/native/driver.iyi
@@ -408,13 +449,37 @@ prove_mutation "funclet frame: a funclet saves no callee-saved general register 
 prove_mutation "funclet frame: a funclet saves no callee-saved xmm register it writes (tables)" "$FRAME" "$FXMM_OLD" "$FXMM_NEW" check_tables any
 prove_mutation "handler map: a catch object's displacement is 8 bytes past its slot (run)" "$FRAME" "$DISP_OLD" "$DISP_NEW" check_run
 prove_mutation "handler map: a catch object's displacement is 8 bytes past its slot (tables)" "$FRAME" "$DISP_OLD" "$DISP_NEW" check_tables any
+prove_mutation "reachability: an unwind edge into a pad behind a phi is not followed, so phipad's invokes become plain calls with no tables" "$LOWER" \
+  '      while j < insts.size && insts[j].op == Op::Phi' \
+  '      while false && j < insts.size && insts[j].op == Op::Phi' \
+  check_phipad any
+prove_mutation "reachability: an unwind edge into a cleanuppad is not followed, so cleanup_inner has no tables (tables, the IR alone)" "$LOWER" \
+  '(insts[j].op == Op::CatchSwitch || insts[j].op == Op::CleanupPad)' \
+  '(insts[j].op == Op::CatchSwitch)' \
+  check_tables_ir any
+prove_mutation "funclet epilogue: a catch funclet frees 16 bytes more than it allocates (tables)" "$FRAME" \
+  '          add.imm = alloc' \
+  '          add.imm = alloc + 16_i64' \
+  check_tables any
+prove_mutation "funclet epilogue: a catch funclet restores no xmm register it saved, xmm_ret's xmm6 (tables)" "$FRAME" \
+  '            m.defs << phys(fprs[k])
+            out << m' \
+  '            m.defs << phys(fprs[k])' \
+  check_tables any
+prove_mutation "funclet frame: a cleanup funclet's rbp is 8 bytes above its parent's (tables)" "$FRAME" "$PARENT_OLD" \
+  '    parent.imm = fl.catch ? eh.parent_rbp : eh.parent_rbp + 8_i64 # funclet-parent-rbp' \
+  check_tables any
+prove_mutation "catchret: a catch funclet's continuation address is 4 bytes past its block, on a catch-all handler (tables)" "$ENCODE" \
+  '      delta = block_offsets[f.target] - (f.at + 4_i64)' \
+  '      delta = block_offsets[f.target] - (f.at + 4_i64) + (f.at >= 2_i64 && @bytes[(f.at - 1_i64).to_i32] == 0x05_u8 && @bytes[(f.at - 2_i64).to_i32] == 0x8D_u8 ? 4_i64 : 0_i64)' \
+  check_continuation any
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 22 ] || fail "the mutation inventory is not 22"
+[ "$mutation_total" -eq 28 ] || fail "the mutation inventory is not 28"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 22 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 28 ] || fail "not every mutation was caught"
 else
   [ "$mutation_limited" -eq 11 ] || fail "the host-limited mutation inventory is incomplete"
-  [ "$mutation_caught" -eq 11 ] || fail "not every mutation whose detector reads the object was caught"
+  [ "$mutation_caught" -eq 17 ] || fail "not every mutation whose detector reads the object was caught"
 fi
 
 echo

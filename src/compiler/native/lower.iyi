@@ -45,8 +45,13 @@ pub def reachable_blocks(fn : Function) : Array(Bool)
     t = block.terminator
     if t.op == Op::Invoke
       work << index[t.targets[0].name]
-      unwind = fn.blocks[index[t.targets[1].name]].first_instruction
-      work << index[t.targets[1].name] if unwind && (unwind.op == Op::CatchSwitch || unwind.op == Op::CleanupPad)
+      # A pad is the first non-phi instruction of its block: LLVM allows phis ahead of it.
+      insts = fn.blocks[index[t.targets[1].name]].insts
+      j = 0
+      while j < insts.size && insts[j].op == Op::Phi
+        j = j + 1
+      end
+      work << index[t.targets[1].name] if j < insts.size && (insts[j].op == Op::CatchSwitch || insts[j].op == Op::CleanupPad)
     else
       t.targets.each do |s|
         work << index[s.name]

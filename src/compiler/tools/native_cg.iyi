@@ -4,6 +4,8 @@
 #                               x86_64 Linux, COFF for x86_64 Windows (an aarch64 Linux module is compiled and not
 #                               written)
 #   native_cg mir IN.ir FUNC    print FUNC's machine IR after allocation and frame layout
+#   native_cg layout IN.ir      x86_64 Windows: print each defined function's blocks as "NAME<TAB>BLOCK<TAB>OFFSET",
+#                               the block's first byte from the function's (the funclet gate's continuation check)
 #   native_cg forms             print every encodable form as "asm<TAB>hex" (the encode gate's table)
 #   native_cg bytes OBJ         read a Mach-O object back and print each defined symbol's bytes and relocations
 #
@@ -18,6 +20,8 @@ import compiler/ir/module::{Module}
 import compiler/ir/function::{Function}
 import compiler/platform/target::{Target}
 import compiler/native/driver::{compile_module, function_mir, macho_bytes, dump_mfunction, symbol_table}
+import compiler/native/targets::{encode_mir}
+import compiler/native/emit::{EncodedFunction, EncodeError}
 import compiler/native/mir::{MInst, MOp, Operand, OperandKind, FrameInfo}
 import compiler/native/aarch64/encode::{Encoder}
 import compiler/native/obj/object::{ObjectFile, ObjFormat, ObjError, RelocKind, SymbolKind, SectionKind}
@@ -529,6 +533,23 @@ module NativeCg
               STDOUT.puts "set\t#{inst.cond}"
             end
           end
+        end
+      end
+    elsif command == "layout"
+      mod = load(args[1])
+      unless mod.target.architecture == "x86_64" && mod.target.windows?
+        fail("layout reads an x86_64 Windows module")
+      end
+      syms = symbol_table(mod, ObjectFile.new(ObjFormat::Coff, mod.target, "iyi-native"))
+      mod.functions.each do |fn|
+        next if fn.declaration?
+        mf = function_mir(mod, fn, syms, false)
+        fail(mf.as(String)) if mf.is_a?(String)
+        encoded = encode_mir(mf.as(MFunction))
+        fail("#{fn.name}: #{encoded.as(EncodeError).message}") if encoded.is_a?(EncodeError)
+        offsets = encoded.as(EncodedFunction).block_offsets
+        mf.as(MFunction).blocks.each_with_index do |block, k|
+          STDOUT.puts "#{fn.name}\t#{block.name}\t#{offsets[k]}"
         end
       end
     elsif command == "forms"

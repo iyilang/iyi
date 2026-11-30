@@ -773,7 +773,7 @@ What is refused, by name and with nothing written:
 | another Windows triple (`x86_64-pc-windows-gnu`), asked of `iyi-compile-native` | `the native backend builds aarch64-apple-darwin, x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc and wasm32-wasi only, and x86_64-pc-windows-gnu was asked for` |
 | the same, asked of stage one on Windows | `--target: the native backend builds x86_64-pc-windows-msvc only, and x86_64-pc-windows-gnu was asked for` |
 | a module of another target, asked for this one | `the module's target is not x86_64-pc-windows-msvc` |
-| a funclet the back end does not lower: a block shared by two funclets, a value or a phi across a funclet's boundary (LLVM's preparation demotes those to memory, and this back end does not), a `ret` inside a funclet, a pad for another personality than `__CxxFrameHandler3`, a catchpad without a type descriptor, adjectives and an alloca | each by name, for example `block %b is reached from two funclets: a block of one funclet is not shared` |
+| a funclet the back end does not lower: a block shared by two funclets, a value or a phi across a funclet's boundary (LLVM's preparation demotes those to memory, and this back end does not), a phi ahead of a pad in its block, a `ret` inside a funclet, a pad for another personality than `__CxxFrameHandler3`, a catchpad without a type descriptor, adjectives and an alloca | each by name, for example `block %b is reached from two funclets: a block of one funclet is not shared` or `a pad is not the first instruction of block %rescue` |
 | a variadic function's own body (`va_start`) | as on Linux: the intrinsic is outside the list this selector lowers |
 
 What the prelude's Windows runtime needed, beyond the code generator of
@@ -850,6 +850,12 @@ as LLVM removes the rest before its preparation: the hosted front end
 writes a `defer`'s `catchswitch` and `catchpad` even when the guarded body
 makes no call, so no `invoke` reaches them, and a function whose pads are
 all unreachable has no funclet and no tables (clang writes none either).
+An `invoke`'s unwind edge counts when its destination's first instruction
+that is not a phi is a `catchswitch` or a `cleanuppad`, as LLVM places a
+pad; a phi ahead of the pad is then refused by name (`a pad is not the
+first instruction of block %rescue`), since lowering it means demoting it
+to memory as LLVM's preparation does, rather than dropping the pad and
+lowering the invoke as a plain call with no tables.
 Each block belongs to the parent or to one
 funclet: a `catchpad` or `cleanuppad` block starts a funclet, and a block
 reached from it without passing its `catchret` or `cleanupret` is in it. A
@@ -948,14 +954,20 @@ full on Windows x86_64. Every host compiles the start code and
 module by clang) and the clang-compiled C++ half (`eh_core_cpp.cpp`), and
 reads the native object back with `check_eh.py`: what this section
 states (the handler and its data on every row of the function and its
-funclets, the IP-to-state map, each catch funclet's prologue and its
-`lea rbp`, ParentFrameOffset, the UnwindHelp store); from the funclets'
-code, decoded, an unwind code for every callee-saved register, general or
-xmm, a funclet writes, the epilogue after each continuation's `lea`, and
-each catch object's slot read by its funclet or its continuation; each try
-listing its `catchswitch`'s handlers in the IR's order, and no catch object
-that the IR names at displacement 0; and the normalised tables of each
-function equal to clang's. Both images link through the PE
+funclets, the IP-to-state map, each funclet's prologue, catch or cleanup,
+and its `lea rbp`, ParentFrameOffset, the UnwindHelp store); from the
+funclets' code, decoded, an unwind code for every callee-saved register,
+general or xmm, a funclet writes, and after each continuation's `lea` the
+epilogue held to the unwind codes (an xmm restore for each save, `add rsp`
+by the allocation, the pops in reverse order of the pushes); each
+continuation's `lea` the first byte of a block a `catchret` continues at
+(`native_cg layout` gives the blocks' offsets); each catch object's slot
+read by its funclet or its continuation; tables for every IR function in
+which a reached `invoke` unwinds to a pad, each try listing its
+`catchswitch`'s handlers in the IR's order, and no catch object that the
+IR names at displacement 0; and the normalised tables of each function
+equal to clang's. `fixtures/native_win64_eh/phipad.ir` (a `catchswitch`
+behind a phi) must be refused by name. Both images link through the PE
 executable linker and pass `check_pe.py`; on Windows both print
 `eh_core.expected` (raise and rescue in one function and across frames,
 the ensure shape, a cleanup funclet, nested rescues, rescue by type, a
@@ -965,7 +977,8 @@ that only the unwinder's edge to a continuation placed before the invoke
 keeps live, a try nested in a catch whose funclet holds values in
 callee-saved registers, three handlers by type and two of one type, where
 order decides, a funclet holding a double in a callee-saved xmm register,
-and a catch object that is the frame's first alloca) and exit 0. 22
+a catch object that is the frame's first alloca, and a catch funclet that
+saves xmm6 and rbx and returns to a C++ caller) and exit 0. 28
 mutations, each caught: the invoke's state one up, a try with one handler
 fewer, a catch funclet's rbp 8 bytes up, a funclet without a row of the
 function table, the shadow space under a function's slots dropped, the
@@ -973,10 +986,14 @@ handlers in reverse order, ParentFrameOffset without the funclet's pushes,
 a funclet's general-register saves dropped and a catch object's
 displacement 8 bytes off, each by the run and by the object; the `nop`
 after a call that ends a function dropped and the continuations dropped
-from liveness, by the run; and the funclet analysis reading unreachable
-blocks (a refusal) and a funclet's xmm saves dropped, by the object. The
-eleven proofs that read the object are caught on every host; the rest
-need Windows.
+from liveness, by the run; and by the object, the funclet analysis
+reading unreachable blocks (a refusal), a funclet's xmm saves dropped, the
+unwind edge into a pad behind a phi ignored (`phipad.ir` compiles), the
+unwind edges into a cleanuppad ignored (without clang's tables), a catch
+funclet's epilogue freeing 16 bytes too many or restoring no xmm register,
+a cleanup funclet's rbp 8 bytes up, and a continuation's address 4 bytes
+past its block (decided on a catch-all handler). The seventeen proofs that
+read the object are caught on every host; the rest need Windows.
 
 ### Left for the next part
 

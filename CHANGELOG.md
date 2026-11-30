@@ -145,8 +145,10 @@
   handler and IP-to-state maps, UnwindHelp). Pads no invoke reaches, which
   the hosted front end writes for a `defer` around a body that calls
   nothing, are left out as LLVM leaves them out, so such a function has no
-  funclet. A function with funclets keeps the shadow space under its slots,
-  so no catch object is at displacement 0, which the C++ runtime reads as
+  funclet; a pad behind a phi, which LLVM allows, is refused by name rather
+  than dropped with its invoke's tables. A function with funclets keeps
+  the shadow space under its slots, so no catch object is at displacement
+  0, which the C++ runtime reads as
   none; and a catch funclet loads its continuation before its epilogue, so
   the epilogue is the form the unwinder recognises. The handler and
   `_CxxThrowException` come from ucrtbase.dll; nothing comes from
@@ -160,11 +162,15 @@
   full on Windows: a fixture of raise, rescue, ensure, cleanup, nested and
   typed rescues, handler order, a try nested in a catch, values kept only
   by the unwinder's edge, callee-saved registers written in a funclet, a
-  catch object at the bottom of the frame, unreachable pads and exceptions
-  crossing clang-compiled C++ frames both ways, run against LLVM's build of
-  the same IR; its tables and funclet code read back and held to the IR's
-  catchswitches and to clang's tables; and 22 mutation proofs. aarch64 and
-  x86_64 Linux objects are byte-identical to before.
+  catch object at the bottom of the frame, a catch funclet that saves xmm6
+  and rbx and returns, unreachable pads and exceptions crossing
+  clang-compiled C++ frames both ways, run against LLVM's build of the
+  same IR; its tables and funclet code read back and held to the IR's
+  catchswitches and to clang's tables, every funclet's prologue and every
+  catch funclet's epilogue to its unwind codes, every continuation to the
+  block its catchret names (`native_cg layout`), and every IR function
+  whose reached invoke unwinds to a pad to having tables; and 28 mutation
+  proofs. aarch64 and x86_64 Linux objects are byte-identical to before.
   `src/compiler/native/AMD64.md` ("Exception funclets") has the design.
 
 - **The compiler builds x86_64 Linux programs with the native backend.**

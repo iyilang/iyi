@@ -52,7 +52,7 @@ native_source_exercise 157                     # linux 156.6: run 46347826920 jo
 native_wasm_exercise 17                        # linux 16.8: run 46323532423 job 141537587752; darwin 7, windows 40
 native_whole_program_exercise 1488             # linux 1487.8: run 46347826920 job 141614801349; darwin 916, windows 2819
 native_win64_codegen_exercise 40               # linux 40 local, 13 of its mutation proofs host-limited; windows 450 local with all 23 (not CI runs)
-native_win64_eh_exercise 30                    # estimated: linux 15 local, 5 of its 9 mutation proofs host-limited (not CI runs)
+native_win64_eh_exercise 30                    # estimated: linux 15 local, 5 of its 9 mutation proofs host-limited; windows 65 local with all 9 (not CI runs)
 native_x86_64_exercise 22                      # linux 21.8: run 46347826920 job 141614801294; darwin 9, windows 32
 selfhost_arg_arms_exercise 244                 # linux 243.6: run 46323532423 job 141537587713; darwin 72, windows 421
 selfhost_ast_exercise 38                       # linux 37.4: run 46347826920 job 141614801378; darwin 22, windows 85

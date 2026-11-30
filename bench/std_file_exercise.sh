@@ -162,12 +162,13 @@ src = src.replace(old, old.replace("temp_token", '(prefix == "plant" ? "00000000
 if os.environ["EXCLUSIVE"] == "no":
     # Linux's O_EXCL dropped, and Windows' CREATE_NEW made OPEN_ALWAYS (4),
     # which opens what is at the name - through a symlink - and answers it.
-    old = "      fd = __iyi_openat(sys_path(path), 1 | 64 | 128 | 0x80000, 384)"
+    # Both are `File.open_new?`'s, which `tempfile` makes its file with.
+    old = "      fd = __iyi_openat(sys_path(path), 1 | 64 | 128 | 0x80000, perm)"
     assert src.count(old) == 1
-    src = src.replace(old, "      fd = __iyi_openat(sys_path(path), 1 | 64 | 0x80000, 384)", 1)
-    old = "        Pointer(Void).new(0_u64), 1, 0x80, Pointer(Void).new(0_u64))"
+    src = src.replace(old, "      fd = __iyi_openat(sys_path(path), 1 | 64 | 0x80000, perm)", 1)
+    old = "        Pointer(Void).new(0_u64), 1, perm & 0o200 == 0 ? 1 : 0x80, Pointer(Void).new(0_u64))"
     assert src.count(old) == 1
-    src = src.replace(old, "        Pointer(Void).new(0_u64), 4, 0x80, Pointer(Void).new(0_u64))", 1)
+    src = src.replace(old, "        Pointer(Void).new(0_u64), 4, perm & 0o200 == 0 ? 1 : 0x80, Pointer(Void).new(0_u64))", 1)
 open(sys.argv[2], "w").write(src)
 PY
   then

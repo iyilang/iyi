@@ -4,8 +4,33 @@
 
 ### Added
 
-- **HTTPS fetch helper.** Packages carry `iyi-fetch` beside the compiler. It
-  fetches HTTPS resources with certificate verification and bounded responses.
+- **HTTPS fetch helper (PR 294).** Packages carry `iyi-fetch` beside the
+  compiler, the fetcher #292's module proxy runs instead of curl. It speaks
+  contract 1 (`iyi-fetch --contract 1 --output PATH --max-bytes N
+  --idle-timeout-ms MS --deadline-ms MS --user-agent TEXT -- URL`): GET over
+  HTTPS alone, TLS 1.3 by `std/tls` against the platform's roots or
+  `SSL_CERT_FILE`/`SSL_CERT_DIR`, no verification bypass, at most ten
+  redirects it follows itself, each to `https://` without userinfo. No
+  Accept-Encoding is sent and a coded body is refused, so the cap counts
+  the bytes on the wire. The deadline bounds the whole fetch, every
+  redirect and read included. The body goes to `PATH.partial`, made by an
+  exclusive create, and is renamed to PATH once whole. Its limits:
+  revocation is checked by a stapled OCSP response alone (no CRL, no
+  responder asked); a wildcard certificate may match under a public suffix
+  (`*.co.uk`), as Go's verifier allows; a redirect to a loopback or private
+  address is followed, loopback without a proxy; and an error line may
+  name the proxy's host and port, never its credentials.
+  `bench/fetch_helper.sh` holds the contract against local TLS fixtures and
+  deletes each security guard in turn to show the case naming it fails.
+
+- **`HTTP.open(deadline_ms:)` and `File.open_new?` (PR 294).** A deadline
+  for a whole exchange - connect, CONNECT, handshake, head, interim
+  answers, trailers and each read of the body - where `timeout_ms` bounds
+  a pause; a connection under one is not lingered on as it closes.
+  `File.open_new?` opens a new file by an exclusive create (`O_CREAT |
+  O_EXCL`, `CREATE_NEW`), mode 0600, following no link, its refusal an
+  `IOError` whose `exists?` says something was there; `File.tempfile`
+  makes its file with it.
 
 - **The self-hosted native backend starts its x86_64 Linux target.** The
   shared passes (register allocation, the frame, the MIR clean-up, the
@@ -1357,6 +1382,16 @@
   which both formatters leave as written.
 
 ### Fixed
+
+- **`std/http` bounds what comes beside an answer, and reads a length
+  exactly (PR 294).** A client read any number of interim (1xx) answers,
+  trailer lines and bytes after a coded body's stream had ended, so a
+  server could hold it forever whatever its decoded-byte limit: past 5
+  interim answers (Go's bound), 100 trailer lines, or 64 KiB after a coded
+  stream, the answer is now refused. `HTTP.content_length` read every
+  length past 2147483647 as 2147483648, so a 3 GB body stopped at 2 GiB
+  and read as whole; it is exact now, and a length past an Int64 is no
+  length. `bench/std_http_exercise.iyi` asks each bound at it and one past.
 
 - **The darwin fresh-runner receipt audit hits when the project's Mac runs
   its producer on another runner.** The Mac's three runners have three work

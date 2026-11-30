@@ -21,7 +21,7 @@ class Server(http.server.ThreadingHTTPServer):
         self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.socket.bind(self.server_address)
         self.server_address = self.socket.getsockname()
-        self.server_name, self.server_port = self.server_address
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -29,24 +29,89 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    # Raw answers, written byte for byte: framing and heads the handler's
+    # own send_response would not write.
+    RAW = {
+        "/two-locations": b"HTTP/1.1 302 Found\r\nLocation: /ok\r\nLocation: /relative\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        "/short-length": b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n" + b"x" * 10,
+        "/chunk-cut": b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\na\r\nxyz",
+        "/encoding-br": b"HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+        "/encoding-identity": b"HTTP/1.1 200 OK\r\nContent-Encoding: identity\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+    }
+
+    # What never ends: *head*, then *piece* every *gap* seconds, for a
+    # minute at most or until the client goes.
+    ENDLESS = {
+        # A whole gzip member, then random bytes inside a body framed by
+        # the connection's close.
+        "/gzip-tail": (b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nConnection: close\r\n\r\n" + gzip.compress(b"ok"), None, 0.05),
+        # The last chunk, then trailer lines.
+        "/trailers-forever": (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\nok\r\n0\r\n", b"X-Trailer: 1\r\n", 0.05),
+        # Interim answers and nothing else.
+        "/interim-forever": (b"", b"HTTP/1.1 100 Continue\r\n\r\n", 0.05),
+        # A head that never ends, a byte at a time, each well inside the
+        # idle timeout.
+        "/slow-head": (b"HTTP/1.1 200 OK\r\nX-Slow: ", b"a", 0.05),
+    }
+
+    def endless(self, head, piece, gap):
+        try:
+            self.wfile.write(head)
+            self.wfile.flush()
+            until = time.monotonic() + 60
+            while time.monotonic() < until:
+                self.wfile.write(piece if piece is not None else os.urandom(4096))
+                self.wfile.flush()
+                time.sleep(gap)
+        except (BrokenPipeError, ConnectionResetError, ssl.SSLError, OSError):
+            pass
+        self.close_connection = True
+
     def do_GET(self):
-        self.server.hits += 1
+        # /hits answers how many requests came before it, itself not counted.
+        if self.path != "/hits":
+            self.server.hits += 1
+        if self.path in self.RAW or self.path in self.ENDLESS:
+            if self.path in self.RAW:
+                try:
+                    self.wfile.write(self.RAW[self.path])
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, ssl.SSLError, OSError):
+                    pass
+                self.close_connection = True
+            else:
+                self.endless(*self.ENDLESS[self.path])
+            return
         path = urllib.parse.urlsplit(self.path)
         query = urllib.parse.parse_qs(path.query)
         route = path.path
         parts = route.strip("/").split("/")
+        # /slow/ROUTE answers ROUTE a second late: time for the gate to put
+        # something at the output path while the helper waits.
+        if parts[0] == "slow" and len(parts) > 1:
+            time.sleep(1)
+            parts = parts[1:]
+            route = "/" + "/".join(parts)
         if parts[0] in ("bytes", "chunked", "gzip") and len(parts) == 2:
             route, query = "/" + parts[0], {"n": [parts[1]]}
         elif parts[0] == "drip" and len(parts) == 3:
             route, query = "/drip", {"gap_ms": [parts[1]], "count": [parts[2]]}
-        elif route in ("/relative", "/absolute", "/downgrade"):
+        elif route in ("/relative", "/absolute", "/downgrade", "/upper-downgrade", "/userinfo-location"):
             target = {"/relative": "/ok",
                       "/absolute": "https://127.0.0.1:%d/ok" % self.server.good_port,
-                      "/downgrade": "http://127.0.0.1:%d/ok" % self.server.plain_port}[route]
+                      "/downgrade": "http://127.0.0.1:%d/ok" % self.server.plain_port,
+                      "/upper-downgrade": "HTTP://127.0.0.1:%d/ok" % self.server.plain_port,
+                      "/userinfo-location": "https://user:secret@127.0.0.1:%d/ok" % self.server.good_port}[route]
             route, query = "/redirect", {"to": [target]}
         elif route.startswith("/chain/"):
             remaining = int(parts[1])
             route, query = "/redirect", {"to": ["/chain/%d" % (remaining - 1) if remaining else "/ok"]}
+        elif route.startswith("/slow-chain/"):
+            # Each hop well inside the idle timeout, the hops together past
+            # the deadline.
+            time.sleep(0.3)
+            remaining = int(parts[1])
+            route, query = "/redirect", {"to": ["/slow-chain/%d" % (remaining - 1) if remaining else "/ok"]}
         elif route in ("/empty-location", "/blank-location", "/ftp-location", "/file-location",
                        "/javascript-location", "/dot-location", "/long-location", "/redirect-body"):
             target = {
@@ -62,11 +127,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             route, query = "/redirect-body" if route == "/redirect-body" else "/redirect", {"to": [target]}
         status, body, headers = 200, b"", {}
         if route == "/hits":
-            body = str(self.server.hits - 1).encode()
+            body = str(self.server.hits).encode()
         elif route == "/ok":
             body = b"ok"
         elif route == "/echo":
-            body = ("UA=" + self.headers.get("User-Agent", "-") + "\nAE=" + self.headers.get("Accept-Encoding", "-") + "\nAUTH=" + self.headers.get("Authorization", "-") + "\n").encode()
+            body = ("UA=" + self.headers.get("User-Agent", "-") + "\nAE=" + self.headers.get("Accept-Encoding", "-") + "\nAUTH=" + self.headers.get("Authorization", "-") + "\nHOST=" + self.headers.get("Host", "-") + "\n").encode()
         elif route.startswith(("/status/", "/fail/")):
             status = int(route.split("/")[2])
         elif route in ("/302", "/loop", "/redirect", "/redirect-body"):
@@ -131,7 +196,7 @@ class Proxy(socketserver.StreamRequestHandler):
         if target.startswith("denied.test:"):
             self.wfile.write(b"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n")
             return
-        if target != "proxied.test:%d" % self.server.good_port:
+        if target not in ("proxied.test:%d" % self.server.good_port, "xn--bcher-kva.test:%d" % self.server.good_port):
             self.wfile.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
             return
         with socket.create_connection(("127.0.0.1", self.server.good_port)) as upstream:
@@ -153,6 +218,21 @@ class ProxyServer(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
 
+class Server6(Server):
+    address_family = socket.AF_INET6
+
+
+def tls_context(certs, name):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2 if name == "tls12" else ssl.TLSVersion.TLSv1_3
+    if name == "tls12":
+        context.maximum_version = ssl.TLSVersion.TLSv1_2
+    cert = {"wrong_host": "wrong-host", "tls12": "good", "good6": "good"}.get(name, name)
+    key = "good" if name == "tampered" else cert
+    context.load_cert_chain(str(certs / (cert + ".pem")), str(certs / (key + ".key")))
+    return context
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--certs", required=True)
@@ -165,15 +245,18 @@ def main():
         server.hits = 0
         server.root = Path(args.root) if args.root else None
         if name != "plain":
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.minimum_version = ssl.TLSVersion.TLSv1_2 if name == "tls12" else ssl.TLSVersion.TLSv1_3
-            if name == "tls12":
-                context.maximum_version = ssl.TLSVersion.TLSv1_2
-            cert = {"wrong_host": "wrong-host", "tls12": "good"}.get(name, name)
-            key = "good" if name == "tampered" else cert
-            context.load_cert_chain(str(certs / (cert + ".pem")), str(certs / (key + ".key")))
-            server.socket = context.wrap_socket(server.socket, server_side=True)
+            server.socket = tls_context(certs, name).wrap_socket(server.socket, server_side=True)
         servers[name] = server
+    # IPv6 loopback, where the machine has it; port 0 in the answer where
+    # it does not.
+    try:
+        six = Server6(("::1", 0), Handler)
+        six.hits = 0
+        six.root = None
+        six.socket = tls_context(certs, "good6").wrap_socket(six.socket, server_side=True)
+        servers["good6"] = six
+    except OSError:
+        pass
     for server in servers.values():
         server.good_port = servers["good"].server_port
         server.plain_port = servers["plain"].server_port
@@ -183,7 +266,9 @@ def main():
     servers["proxy"] = proxy
     for server in servers.values():
         threading.Thread(target=server.serve_forever, daemon=True).start()
-    print(json.dumps({name: server.server_address[1] for name, server in servers.items()}), flush=True)
+    ports = {name: server.server_address[1] for name, server in servers.items()}
+    ports.setdefault("good6", 0)
+    print(json.dumps(ports), flush=True)
     threading.Event().wait()
 
 

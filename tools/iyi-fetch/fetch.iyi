@@ -3,20 +3,35 @@ module main
 import std/http::{HTTP}
 import std/http_proxy::{HTTPProxy}
 import std/uri::{URI}
+import std/idna::{IdnaError}
+import std/unicode::{Unicode}
 import std/time::{Time}
 import std/file::{File}
 
 # The caller supplies a private output directory and trusts the file only on
-# exit 0. The existing-path check is a usage guard, not exclusive creation.
-# The caller removes any partial output after a panic or other nonzero exit.
+# exit 0. The body goes to PATH.partial, made by an exclusive create (no
+# link followed, mode 0600), and is renamed to PATH only once it is whole;
+# on a failure the helper removes the partial file it made and nothing else.
+# The caller removes the directory after a panic or other nonzero exit.
 
-# A failure is a value so the output can be removed after the stream closes.
+# A failure is a value so the partial file can be removed after the stream
+# closes.
 struct FetchResult
   getter code : Int32
   getter message : String
   getter status : Int32
 
   def initialize(@code : Int32, @message : String = "", @status : Int32 = 0)
+  end
+end
+
+# The partial file's path, and whether this run made it: only a file the
+# helper made is ever removed.
+class Partial
+  getter path : String
+  property made : Bool = false
+
+  def initialize(@path : String)
   end
 end
 
@@ -32,53 +47,66 @@ def number(text : String) : Int64?
   n
 end
 
-def https_url?(url : URI) : Bool
+# *url* as a request goes to it, or nil for one this helper refuses: https,
+# a host, no userinfo. The host is the form DNS, TLS and the Host header
+# take: escapes decoded and a name in IDNA's A-labels, lowered first, so
+# `Bücher.example`, `b%C3%BCcher.example` and `xn--bcher-kva.example` are
+# one host, and an escape that decodes to `/`, `@` or `:` is refused. A
+# bracketed IPv6 literal is kept as written.
+def secure_url(url : URI) : URI?
   host = url.host
-  (url.scheme || "").downcase == "https" && !host.nil? && !host.empty? && url.userinfo.nil?
+  # fetch-gate: https-only
+  return nil unless (url.scheme || "").downcase == "https" && host && !host.empty? && url.userinfo.nil?
+  ascii = URI.ascii_host(Unicode.downcase(host))
+  return nil if ascii.is_a?(IdnaError) || ascii.empty?
+  url.host = ascii
+  url
 end
 
-def fetch(url : String, output : String, cap : Int64, idle : Int32, deadline : Int64, agent : String) : FetchResult
-  current = url
+def fetch(start : URI, partial : Partial, cap : Int64, idle : Int32, deadline : Int64, agent : String) : FetchResult
+  current = start
   hops = 0
   started = Time.monotonic_nanoseconds
+  # No Accept-Encoding: the bytes on the wire are the bytes kept, so the
+  # cap and Content-Length bound what is read, not a compressed stand-in.
   headers = {"User-Agent" => agent}
   while true
     remaining = deadline - ((Time.monotonic_nanoseconds - started) // 1000000_u64).to_i64
     return FetchResult.new(2, "deadline exceeded") if remaining <= 0
     timeout = remaining < idle.to_i64 ? remaining.to_i32 : idle
+    # The whole exchange, every read inside it, ends by the deadline.
+    whole = remaining < 2147483647_i64 ? remaining.to_i32 : 2147483647
     location = ""
-    answer = HTTP.open("GET", current, headers: headers, redirects: 0, timeout_ms: timeout, proxy: HTTPProxy.from_env(current)) do |response|
+    url = current.to_s
+    answer = HTTP.open("GET", url, headers: headers, redirects: 0, decompress: false, timeout_ms: timeout, deadline_ms: whole, proxy: HTTPProxy.from_env(url)) do |response|
       status = response.status
       if status == 301 || status == 302 || status == 303 || status == 307 || status == 308
-        if target = response.header("Location")
-          next FetchResult.new(2, "redirect has an empty Location") if target.strip.empty?
-          next FetchResult.new(2, "redirect Location exceeds 8192 bytes") if target.bytesize > 8192
-          location = target
-          next FetchResult.new(0)
-        end
-        next FetchResult.new(2, "redirect has no Location")
+        targets = response.header_values("Location")
+        next FetchResult.new(2, "redirect has no Location") if targets.empty?
+        next FetchResult.new(2, "redirect has more than one Location") if targets.size > 1
+        target = targets[0]
+        next FetchResult.new(2, "redirect has an empty Location") if target.strip.empty?
+        next FetchResult.new(2, "redirect Location exceeds 8192 bytes") if target.bytesize > 8192
+        location = target
+        next FetchResult.new(0)
       end
       next FetchResult.new(1, "HTTP status #{status}", status) unless status == 200
       if encoding = response.header("Content-Encoding")
-        next FetchResult.new(2, "unsupported content encoding") unless response.decoded? || encoding.downcase == "identity"
+        next FetchResult.new(2, "unsupported content encoding") unless encoding.strip.downcase == "identity"
       end
       if length = response.header("Content-Length")
-        if !response.decoded?
-          n = number(length)
-          next FetchResult.new(3, "body exceeds #{cap} bytes") if n && n > cap
-        end
+        n = number(length)
+        next FetchResult.new(3, "body exceeds #{cap} bytes") if n && n > cap
       end
-      file = File.open?(output, "wb")
-      next FetchResult.new(2, "cannot open output") unless file.is_a?(Std::File::FileIO)
+      # fetch-gate: atomic-output
+      file = File.open_new?(partial.path)
+      next FetchResult.new(2, "cannot create output: #{file.reason}") if file.is_a?(Std::File::IOError)
+      partial.made = true
       defer file.close?
       total = 0_i64
       body = response.body_io
       result = FetchResult.new(0)
       while true
-        if ((Time.monotonic_nanoseconds - started) // 1000000_u64).to_i64 >= deadline
-          result = FetchResult.new(2, "deadline exceeded")
-          break
-        end
         chunk = body.read
         unless chunk.is_a?(String)
           result = FetchResult.new(2, chunk.message)
@@ -97,22 +125,20 @@ def fetch(url : String, output : String, cap : Int64, idle : Int32, deadline : I
         end
       end
       if refused = file.close?
-        result = FetchResult.new(2, "cannot close output")
+        result = FetchResult.new(2, "cannot close output") if result.code == 0
       end
       result
     end
     return FetchResult.new(2, answer.message) unless answer.is_a?(FetchResult)
     return answer if location.empty?
+    # fetch-gate: hop-limit
     return FetchResult.new(2, "too many redirects") if hops >= 10
-    base = URI.parse?(current)
     target = URI.parse?(location)
-    return FetchResult.new(2, "invalid redirect") unless base && target
-    resolved = base.resolve(target)
+    return FetchResult.new(2, "invalid redirect") unless target
     # fetch-gate: redirect-policy
-    if !https_url?(resolved)
-      return FetchResult.new(2, "redirect must use https without userinfo")
-    end
-    current = resolved.to_s
+    resolved = secure_url(current.resolve(target))
+    return FetchResult.new(2, "redirect must use https without userinfo") unless resolved
+    current = resolved
     hops += 1
   end
 end
@@ -142,26 +168,32 @@ if i + 2 != args.size || args[i] != "--" || flags.size != names.size || names.an
   exit 64
 end
 output = flags["--output"]
+partial = Partial.new(output + ".partial")
 cap = number(flags["--max-bytes"])
 idle = number(flags["--idle-timeout-ms"])
 deadline = number(flags["--deadline-ms"])
 agent = flags["--user-agent"]
-url = URI.parse?(args[i + 1])
+parsed = URI.parse?(args[i + 1])
+url = parsed ? secure_url(parsed) : nil
 control = false
 agent.each_byte { |byte| control = true if byte < 32_u8 || byte == 127_u8 }
-if File.info?(output, false)
+if !output.empty? && (File.info?(output, false) || File.info?(partial.path, false))
   STDERR.puts "iyi-fetch: output already exists"
   exit 64
 end
-if output.empty? || !cap || !idle || !deadline || idle <= 0 || idle > 2147483647_i64 || deadline <= 0 || control || !url || !https_url?(url) || !url.query.nil? || !url.fragment.nil?
+if output.empty? || !cap || !idle || !deadline || idle <= 0 || idle > 2147483647_i64 || deadline <= 0 || control || !url || !url.query.nil? || !url.fragment.nil?
   STDERR.puts "iyi-fetch: invalid arguments"
   exit 64
 end
-result = fetch(url.to_s, output, cap, idle.to_i32, deadline, agent)
+result = fetch(url, partial, cap, idle.to_i32, deadline, agent)
+if result.code == 0 && File.info?(output, false)
+  result = FetchResult.new(64, "output already exists")
+end
 if result.code != 0
-  File.delete(output) if File.exists?(output) && !File.directory?(output)
+  File.delete(partial.path) if partial.made && File.info?(partial.path, false)
   STDERR.puts "iyi-fetch: #{result.message}"
   puts result.status if result.code == 1
   exit result.code
 end
+File.rename(partial.path, output)
 puts "200"

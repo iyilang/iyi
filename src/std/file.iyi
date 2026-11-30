@@ -2061,48 +2061,55 @@ class ::File
     end
   end
 
+  # A new file at *path*, open to write, made by an exclusive create -
+  # `O_CREAT | O_EXCL`, `CREATE_NEW` on Windows - which is refused when
+  # anything is at the path, a symlink included and a dangling one too,
+  # rather than asked whether something is there and opened after: the
+  # open follows nothing another user planted between the two. The file
+  # is the owner's alone, mode *perm* (0o600). Something already there is
+  # an `IOError` whose `exists?` is true; any other refusal is the
+  # system's, as `open?` answers it. Write to such a name beside the
+  # final path, then `rename`, and a reader of the final path sees the
+  # whole file or none. `tempfile` makes its file with this.
+  @[Effect(:file_write, :create)]
+  def self.open_new?(path : String, buffer_size : Int32 = 4096, perm : Int32 = 0o600) : Std::File::FileIO | Std::File::IOError
+    fd = -1_i64
+    {% if flag?(:linux) %}
+      # O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC; a negative errno back.
+      fd = __iyi_openat(sys_path(path), 1 | 64 | 128 | 0x80000, perm)
+    {% elsif flag?(:darwin) %}
+      # O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC; -1 and errno back.
+      fd = ::LibC.open(sys_path(path), 1 | 0x200 | 0x800 | 0x1000000, perm).to_i64
+    {% elsif flag?(:win32) %}
+      # GENERIC_WRITE, CREATE_NEW (1), FILE_ATTRIBUTE_NORMAL, or
+      # FILE_ATTRIBUTE_READONLY for a *perm* the owner may not write, as
+      # `open?` makes one. A name that is not UTF-8 converts to null,
+      # and is refused as ERROR_INVALID_NAME (123) rather than reaching
+      # the system as "the path is not found".
+      wide = __iyi_wide_path(sys_path(path))
+      return Std::File::IOError.new("open", path, 123) if wide.address == 0_u64
+      handle = Std::File::LibKernel32.CreateFileW(wide, 0x40000000, 0x7,
+        Pointer(Void).new(0_u64), 1, perm & 0o200 == 0 ? 1 : 0x80, Pointer(Void).new(0_u64))
+      fd = handle.address == 0xFFFFFFFFFFFFFFFF_u64 ? -1_i64 : handle.address.to_i64
+    {% else %}
+      # No exclusive create to ask for here: asked, then opened.
+      return Std::File::IOError.new("open", path, 17) if exists?(path) || symlink?(path)
+      return open?(path, "w", buffer_size, perm)
+    {% end %}
+    return Std::File::IOError.last("open", path, fd) if fd < 0_i64
+    Std::File::FileIO.new(fd, buffer_size, path)
+  end
+
   # True when the file was made here and now; false when something was
   # already at the path, whatever it is; a panic for any other refusal.
-  @[Effect(:file_write, :create)]
   private def self.create_new(path : String) : Bool
-    {% if flag?(:linux) %}
-      # O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode 0600. EEXIST is 17.
-      fd = __iyi_openat(sys_path(path), 1 | 64 | 128 | 0x80000, 384)
-      return false if fd == -17_i64
-      raise "Cannot create tempfile #{path}: error #{-fd}" if fd < 0
-      __iyi_close(fd)
-      true
-    {% elsif flag?(:darwin) %}
-      # O_WRONLY | O_CREAT | O_EXCL, mode 0600.
-      fd = ::LibC.open(sys_path(path), 1 | 0x200 | 0x800, 384)
-      if fd < 0
-        return false if symlink?(path) || exists?(path)
-        raise "Cannot create tempfile #{path}"
-      end
-      ::LibC.close(fd)
-      true
-    {% elsif flag?(:win32) %}
-      # GENERIC_WRITE, CREATE_NEW (1), FILE_ATTRIBUTE_NORMAL.
-      # ERROR_FILE_EXISTS is 80, ERROR_ALREADY_EXISTS 183.
-      # A tempfile name that is not UTF-8 converts to null, and the create
-      # was refused "Windows error 3: The system cannot find the path
-      # specified".
-      wide = __iyi_wide_path(sys_path(path))
-      raise "Cannot create tempfile #{path}: the path is not valid UTF-8" if wide.address == 0_u64
-      handle = Std::File::LibKernel32.CreateFileW(wide, 0x40000000, 0x7,
-        Pointer(Void).new(0_u64), 1, 0x80, Pointer(Void).new(0_u64))
-      if handle.address == 0xFFFFFFFFFFFFFFFF_u64
-        code = Std::File::LibKernel32.GetLastError
-        return false if code == 80 || code == 183
-        raise "Cannot create tempfile #{path}: #{win_error}"
-      end
-      Std::File::LibKernel32.CloseHandle(handle)
-      true
-    {% else %}
-      return false if exists?(path)
-      File.write(path, "")
-      true
-    {% end %}
+    made = open_new?(path)
+    if made.is_a?(Std::File::IOError)
+      return false if made.exists?
+      raise "Cannot create tempfile #{path}: #{made.reason}"
+    end
+    made.close
+    true
   end
 
   # The file is deleted after the block if it is still there: the block
@@ -2343,6 +2350,13 @@ pub struct IOError
     {% else %}
       0
     {% end %}
+  end
+
+  # Something was already at the path an exclusive create asked for
+  # (`File.open_new?`): EEXIST, or ERROR_FILE_EXISTS and
+  # ERROR_ALREADY_EXISTS on Windows.
+  def exists? : ::Bool
+    {% if flag?(:win32) %} @code == 80 || @code == 183 {% else %} @code == 17 {% end %}
   end
 
   # Nothing at the path, or no directory on the way to it: a 404.

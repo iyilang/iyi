@@ -800,6 +800,124 @@ handle (`File.info?`, `same_file?`), as the hosted compiler does. An `-o`
 name with no extension gets `.exe` there, so the stage-one gate's aliases
 carry one.
 
+### Exception funclets
+
+The hosted front end writes raise, rescue and ensure for an MSVC target
+in the C++ exception model, whose personality is `__CxxFrameHandler3`. In
+the six whole-program samples that rescue, every handler has one shape:
+
+```
+rescue:      %cs = catchswitch within none [label %catch_body] unwind to caller   ; or: unwind label %outer
+catch_body:  %p = catchpad within %cs [ptr @"\01??_R0PEAX@8", i32 0, ptr %slot]
+             ...loads...
+             catchret from %p to label %ensure_after_catch
+```
+
+An exception is a `void *` (the type descriptor `??_R0PEAX@8`), thrown by
+`_CxxThrowException(ptr %slot, ptr @_TI1PEAX)`, whose throw info
+`_TI1PEAX`, catchable type array `_CTA1PEAX` and catchable type
+`_CT??_R0PEAX@88` the module defines with image-relative fields
+(`trunc (sub (ptrtoint @x, ptrtoint @__ImageBase))`). The catchpad copies
+the thrown pointer into `%slot`, the funclet returns at once, and the rescue
+and a re-raise run in the parent after the `catchret`. No sample writes a
+`cleanuppad`; an ensure is the defer registry, run in the parent. The
+design follows what clang 21 writes for the same C++ (`try { g(); } catch
+(void *p) { ... }`) for `x86_64-pc-windows-msvc`, and what the C++ runtime
+reads.
+
+**The IR.** A pad's value is a token, which the IR names by a value of type
+`ptr`, as its reader and builder do (`ir/parser.iyi`, `ir/builder.iyi`); a
+pad at the top of a function has the parent `none`, the null of that type.
+The bridge imports `catchswitch`, `catchpad`, `cleanuppad`, `catchret` and
+`cleanupret` with their parents, handlers, arguments and unwind targets
+(`backend/llvm/import.iyi`).
+
+**The funclets of a function.** Each block belongs to the parent or to one
+funclet: a `catchpad` or `cleanuppad` block starts a funclet, and a block
+reached from it without passing its `catchret` or `cleanupret` is in it. A
+`catchswitch` block is the parent's, holds only `ud2` and is entered by the
+unwinder alone. The selector gives each MIR block its funclet and places
+the parent's blocks first and each funclet's after them, entry first, so a
+funclet is one range of the function's bytes with a row of its own in
+`.pdata`, as each of clang's is.
+
+**Values across the boundary.** The C++ runtime calls a catch funclet from
+its own frame, below the throw, with the parent's frame in rdx and nothing
+of the parent in any register; after the funclet returns, `RtlUnwindEx`
+restores the parent's non-volatile registers from the frames it unwinds
+and jumps to the continuation. So:
+
+- an `invoke`'s block has the `catchret` targets its unwind pad can reach as
+  successors for liveness, and a value live at one of them is live across
+  the call: it lives in a callee-saved register or a frame slot, which is
+  what the unwinder gives back;
+- a funclet reads only constants, symbols, the addresses of allocas (slots of
+  the parent's frame) and its own values. A value of the parent read in a
+  funclet, a value of a funclet read outside it, and a phi fed from a
+  funclet are refused by name: LLVM's preparation demotes them to memory
+  first, and the hosted front end writes none.
+
+**The funclet's frame.** The parent's frame is unchanged (see "The frame"
+above). Its unwind data names no frame register, so the establisher frame
+the runtime passes in rdx is the parent's rsp after its prologue, and the
+parent's rbp is rdx plus `P` = `frame_size + 8 * pushes`. A funclet is
+entered as clang enters one:
+
+```
+mov  [rsp + 16], rdx        the establisher frame, in the caller's shadow space: ParentFrameOffset finds it
+push rbp
+push <callee-saved registers the funclet writes>
+sub  rsp, A                 32 bytes of shadow space, the outgoing area, the xmm saves, the parity
+lea  rbp, [rdx + P]         the parent's own rbp
+movaps saves
+```
+
+In a funclet a frame slot is addressed from rbp (`rbp + offset - P`), so an
+alloca, a spill slot and an incoming argument are the parent's; the
+outgoing area is the funclet's own, from its rsp. A `catchret` is the
+funclet's epilogue, `lea rax, [rip + continuation]` and `ret`: the runtime
+resumes the parent at the address in rax. A `cleanupret` is the epilogue
+and `ret`.
+
+**Unwind data.** The parent's UNWIND_INFO states `UNW_FLAG_EHANDLER |
+UNW_FLAG_UHANDLER`, and after its codes the handler `__CxxFrameHandler3`
+and the handler's data, the address of the function's `FuncInfo`, each
+image-relative (`IMAGE_REL_AMD64_ADDR32NB`). Each funclet has the same
+handler and data, and codes read back from its own prologue. The handler
+is imported from ucrtbase.dll (`link/pe_imports.iyi`), as
+`_CxxThrowException` is: nothing comes from vcruntime140.dll.
+
+**The tables** (in `.xdata`, as clang's `$cppxdata$`, `$stateUnwindMap$`,
+`$tryMap$`, `$handlerMap$` and `$ip2state$`):
+
+- states are numbered as LLVM numbers them (`calculateWinCXXEHStateNumbers`):
+  from each top-level pad, a catchswitch takes its try state, then the
+  catchswitches nested in its try body, then one state for its handlers;
+  a cleanuppad takes one. Each state's row of the unwind map names its
+  parent state and, for a cleanup, the cleanup funclet;
+- a try map row per catchswitch, nested ones first: its try states, its
+  catch state and its handlers;
+- a handler row per catchpad: the adjectives and the type descriptor (none
+  for a catch-all) from the pad's arguments, the catch object's offset from
+  the establisher frame (the slot's offset from the parent's rsp), the
+  funclet, and ParentFrameOffset, where the funclet's prologue stored rdx:
+  `16 + 8 * (1 + pushes) + A` above the funclet's rsp;
+- the IP-to-state map: the function's first byte at state -1, each catch
+  funclet's first byte at its handler state, and a row at the byte after the
+  start of each call whose state differs from the one before: an invoke's
+  call takes its pad's state, any other call the state of the code it is in.
+  The runtime looks up a return address, which lies inside the call's range
+  and not at its start, as LLVM's `label + 1` rows are read;
+- `UnwindHelp`, an 8-byte slot of the parent's frame that the prologue sets
+  to -2, as clang's does, and the runtime reads and writes.
+
+**Data.** `trunc (sub (ptrtoint @x, ptrtoint @__ImageBase))` in an
+initializer is an image-relative field with an `ADDR32NB` relocation in a
+COFF object (`const_expr.iyi`); in code, and for another format, it is
+refused as a difference of two symbols. A name LLVM marks with a leading
+`\01` (no prefix: `\01??_R0PEAX@8`) is the object's symbol without it, so
+it meets the start code's `??_7type_info@@6B@`.
+
 ### Left for the next part
 
 - no exception tables: a frame here is passed through, and has no funclet,

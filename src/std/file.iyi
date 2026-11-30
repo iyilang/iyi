@@ -2160,7 +2160,10 @@ class ::File
 
   # The directory *path*'s entries on the disk - a file made or renamed in
   # it is there after a crash - by `fsync` of the directory itself on
-  # POSIX; Windows has no such call and answers nil.
+  # POSIX; Windows has no such call and answers nil. A write to the
+  # directory's state on the disk, not to its names: `file_write`'s
+  # `touch`, as `File.touch` is.
+  @[Effect(:file_write, :touch)]
   def self.fsync_directory?(path : String) : Nil | Std::File::IOError
     result = 0_i64
     {% if flag?(:linux) %}
@@ -2550,16 +2553,26 @@ pub class FileIO < IyiIO
   def fsync? : Nil | IOError
     flushed = flush?
     return flushed unless flushed.nil?
-    result = 0_i64
-    {% if flag?(:linux) %}
-      result = Std::File::LibC.sys(Std::File::LibC::SYS_FSYNC, @fd, 0_i64, 0_i64)
-    {% elsif flag?(:darwin) %}
-      result = Std::File::LibC.fsync(@fd.to_i32).to_i64
-    {% elsif flag?(:win32) %}
-      result = Std::File::LibKernel32.FlushFileBuffers(Pointer(Void).new(@fd.to_u64)) != 0 ? 0_i64 : -1_i64
-    {% end %}
-    return IOError.last("sync", @path, result) if result < 0_i64
+    code = FileIO.sync(@path, @fd)
+    return IOError.new("sync", @path, code) unless code == 0
     nil
+  end
+
+  # `fsync` of *fd*, the stream at *path*, on POSIX, `FlushFileBuffers` on
+  # Windows: 0, or the system's error code, read here so nothing between
+  # the call and the answer can change it. A write to the file's state on
+  # the disk, not to its bytes: `file_write`'s `touch`, as `File.touch` is.
+  @[Effect(:file_write, :touch)]
+  protected def self.sync(path : String, fd : Int64) : Int32
+    {% if flag?(:linux) %}
+      result = Std::File::LibC.sys(Std::File::LibC::SYS_FSYNC, fd, 0_i64, 0_i64)
+      return (0_i64 - result).to_i32 if result < 0_i64
+    {% elsif flag?(:darwin) %}
+      return Std::File::LibC.__error.value if Std::File::LibC.fsync(fd.to_i32) < 0
+    {% elsif flag?(:win32) %}
+      return Std::File::LibKernel32.GetLastError.to_i32 if Std::File::LibKernel32.FlushFileBuffers(Pointer(Void).new(fd.to_u64)) == 0
+    {% end %}
+    0
   end
 
   def flush? : Nil | IOError

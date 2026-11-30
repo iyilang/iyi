@@ -5827,14 +5827,15 @@ end
 
 # Whether a declaration with these locations belongs to the entry file, which is the
 # oracle's rule: a declaration is printed when one of its locations is the file. With
-# no entry (the built-in types) everything belongs.
+# no entry (the built-in types) everything belongs. A location a macro's expansion wrote
+# is in no file: hosted gives it a VirtualFile for a filename, which is never the entry.
 pub def declared_in?(locations : Array(Location)?, entry : String?) : Bool
   return true if entry.nil?
   return false if locations.nil?
   list = locations.as(Array(Location))
   i = 0
   while i < list.size
-    if normalize_path(list[i].filename) == entry.as(String)
+    if entry_location?(list[i], entry.as(String))
       return true
     end
     i = i + 1
@@ -5842,18 +5843,22 @@ pub def declared_in?(locations : Array(Location)?, entry : String?) : Bool
   false
 end
 
+def entry_location?(location : Location, entry : String) : Bool
+  !location.macro_expansion && normalize_path(location.filename) == entry
+end
+
 pub def lib_fun_declared?(f : LibFun, entry : String?) : Bool
   return true if entry.nil?
   loc = f.location
   return false if loc.nil?
-  normalize_path(loc.as(Location).filename) == entry.as(String)
+  entry_location?(loc.as(Location), entry.as(String))
 end
 
 pub def def_declared?(d : Def, entry : String?) : Bool
   return true if entry.nil?
   loc = d.location
   return false if loc.nil?
-  normalize_path(loc.as(Location).filename) == entry.as(String)
+  entry_location?(loc.as(Location), entry.as(String))
 end
 
 # A default value as the hosted printer writes it: a number keeps its kind as a suffix

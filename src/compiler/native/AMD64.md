@@ -367,7 +367,7 @@ Each is refused by name, with the function, and no object is written.
 | an intrinsic outside the overflow family, trap, expect, assume, donothing, memcpy, memmove, memset, sqrt, fabs, copysign and the ten above (aarch64 lowers the same list) | `intrinsic ctpop is not lowered for x86_64 yet` |
 | `frem`, which aarch64 does not lower either | `FRem is not lowered for x86_64` |
 | a C result over 16 bytes without an sret parameter | `a result over 16 bytes is returned through sret` |
-| exception pads | `a reachable exception pad (...) is a named error: iyi emits no exception tables` |
+| exception pads: a `landingpad` or `resume` (the Itanium model) on any target, and a funclet pad (`catchswitch`, `catchpad`, `cleanuppad`) on any target but x86_64 Windows, which lowers them (see "Exception funclets") | `a reachable exception pad (...) is a named error: iyi emits no exception tables`; `an exception funclet (catchswitch, catchpad, cleanuppad) is lowered for x86_64 Windows only` |
 
 `frem` and `ctpop` are refused because aarch64 refuses them
 (`FRem is not lowered in this slice`; `ctpop` is not in its
@@ -649,8 +649,9 @@ text. Inline asm is assembled as on Linux; a template that names System V's
 argument registers is a System V program, which is why the two naked
 fixtures are held as `win64_naked.ir`, with the templates written for rcx
 and rdx. A variadic function's own body (`va_start`) is not lowered on
-either target. Exception pads are refused: an exception raised elsewhere
-passes through these frames, and nothing here catches one.
+either target. A funclet pad is lowered, with the tables of the C++
+exception model ("Exception funclets" below); a `landingpad` is refused
+as on Linux.
 
 ### What holds it
 
@@ -771,7 +772,7 @@ What is refused, by name and with nothing written:
 | another Windows triple (`x86_64-pc-windows-gnu`), asked of `iyi-compile-native` | `the native backend builds aarch64-apple-darwin, x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc and wasm32-wasi only, and x86_64-pc-windows-gnu was asked for` |
 | the same, asked of stage one on Windows | `--target: the native backend builds x86_64-pc-windows-msvc only, and x86_64-pc-windows-gnu was asked for` |
 | a module of another target, asked for this one | `the module's target is not x86_64-pc-windows-msvc` |
-| a program that rescues or ensures, as hosted IR: an MSVC handler is a funclet (`catchswitch`, `catchpad`, `cleanuppad`), whose value is a token | the bridge's `refused: a token, the value of an exception funclet's pad (catchswitch, catchpad, cleanuppad), is not an IR type: exception handling for an MSVC target is not imported` |
+| a funclet the back end does not lower: a block shared by two funclets, a value or a phi across a funclet's boundary (LLVM's preparation demotes those to memory, and this back end does not), a `ret` inside a funclet, a pad for another personality than `__CxxFrameHandler3`, a catchpad without a type descriptor, adjectives and an alloca | each by name, for example `block %b is reached from two funclets: a block of one funclet is not shared` |
 | a variadic function's own body (`va_start`) | as on Linux: the intrinsic is outside the list this selector lowers |
 
 What the prelude's Windows runtime needed, beyond the code generator of
@@ -929,15 +930,33 @@ refused as a difference of two symbols. A name LLVM marks with a leading
 `\01` (no prefix: `\01??_R0PEAX@8`) is the object's symbol without it, so
 it meets the start code's `??_7type_info@@6B@`.
 
+**What holds it.** `bench/native_win64_eh_exercise.sh`, on every host and
+in full on Windows x86_64. Every host compiles the start code and
+`fixtures/native_win64_eh/eh_core.ir` natively, builds its twin (the same
+module by clang) and the clang-compiled C++ half (`eh_core_cpp.cpp`), and
+reads the native object's tables back with `check_eh.py`: what this section
+states (the handler and its data on every row of the function and its
+funclets, the IP-to-state map, each catch funclet's prologue and its
+`lea rbp`, ParentFrameOffset, the UnwindHelp store), and the normalised
+tables of each function equal to clang's. Both images link through the PE
+executable linker and pass `check_pe.py`; on Windows both print
+`eh_core.expected` (raise and rescue in one function and across frames,
+the ensure shape, a cleanup funclet, nested rescues, rescue by type, a
+catch-all, a raise inside a catch funclet, and exceptions crossing C++
+frames with destructors both ways) and exit 0. Nine mutations, each
+caught: the invoke's state one up, a try with one handler fewer, a catch
+funclet's rbp 8 bytes up and a funclet without a row of the function
+table, each by the run and by the tables, and the `nop` after a call that
+ends a function dropped, by the run. The four table proofs are caught on
+every host (the try map's needs clang's tables); the rest need Windows.
+
 ### Left for the next part
 
-- no exception tables: a frame here is passed through, and has no funclet,
-  no `__CxxFrameHandler` data and no `UNW_FLAG_EHANDLER` row, and the bridge
-  refuses a module that has a handler. That stops every program that
-  rescues or ensures through the hosted IR: cores, errors, files, socket,
-  workers and the parser among the whole-program rows;
+- a value or a phi across a funclet's boundary, which LLVM's preparation
+  demotes to memory: refused by name, and no sample's hosted IR has one;
 - `va_start`, and data imported through `__imp_`;
-- the start code's naked `__chkstk` moves rsp and has no unwind row.
+- the start code's naked `__chkstk` moves rsp and has no unwind row, so an
+  exception raised by a stack probe's fault cannot pass through it.
 
 ## What holds it
 

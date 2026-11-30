@@ -128,12 +128,35 @@
   constant written as a number (a negative size, a constant's or a
   literal's, is refused with the hosted text), a proc pointer lowered as
   its expansion, and `Crystal::IYI_UNSAFE_MODULES`, which the samples gate
-  holds by its value against the hosted build. Still refused there, by name: a
-  program that rescues or ensures (no exception funclets), `va_start`, and
-  imported data. The whole-program, stage-one, samples and pipeline gates
+  holds by its value against the hosted build. Still refused there, by name:
+  `va_start` and imported data. The whole-program, stage-one, samples and pipeline gates
   hold the target with `@windows-x86_64` rows, and the whole-program gate
   holds what a Windows program build links and refuses on every host.
   `src/compiler/native/AMD64.md` ("Win64", "Programs") has the design.
+
+- **x86_64 Windows programs that rescue or ensure build with the native
+  backend.** The LLVM bridge imports an MSVC module's funclet pads
+  (`catchswitch`, `catchpad`, `cleanuppad`, `catchret`, `cleanupret`), and
+  the x86_64 selector lowers them in the C++ exception model: each catch or
+  cleanup is a funclet placed after its function, with a frame of its own
+  that reaches the parent's slots through the establisher frame, and every
+  function and funclet has an UNWIND_INFO naming `__CxxFrameHandler3` and
+  the function's FuncInfo (state numbering as LLVM's, the unwind, try,
+  handler and IP-to-state maps, UnwindHelp). The handler and
+  `_CxxThrowException` come from ucrtbase.dll; nothing comes from
+  vcruntime140.dll. On x86_64 Windows an internal call whose arguments are
+  all scalars is now placed as C places it (positional slots, the fifth
+  argument above the shadow space), so a proc that holds a C function
+  (std/socket's `AcceptEx` and `ConnectEx`) and one that holds a def are
+  called alike. cores, errors, files, socket, workers and the parser now
+  run the same through the native path on Windows as the hosted build
+  does. `bench/native_win64_eh_exercise.sh` holds it on every host and in
+  full on Windows: a fixture of raise, rescue, ensure, cleanup, nested and
+  typed rescues and exceptions crossing clang-compiled C++ frames both
+  ways, run against LLVM's build of the same IR, its tables read back and
+  compared with clang's, and nine mutation proofs. aarch64 and x86_64 Linux
+  objects are byte-identical to before. `src/compiler/native/AMD64.md`
+  ("Exception funclets") has the design.
 
 - **The compiler builds x86_64 Linux programs with the native backend.**
   `iyi-compile-native --target x86_64-unknown-linux-gnu`, and stage one's

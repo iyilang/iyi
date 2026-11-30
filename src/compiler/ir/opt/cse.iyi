@@ -5,7 +5,7 @@
 module compiler/ir/opt/cse
 
 import compiler/ir/types::{IrType}
-import compiler/ir/values::{Value, canonical_words}
+import compiler/ir/values::{Value, Param, canonical_words}
 import compiler/ir/inst::{Op, Inst, GepAux, IntrinsicAux, terminator_op?}
 import compiler/ir/function::{Function, Global}
 import compiler/ir/module::{Module}
@@ -213,34 +213,13 @@ def stable_operand?(value : Value) : Bool
   end
 end
 
-class Cse
-  def initialize(@mod : Module, @fn : Function)
-    @cfg = Cfg.new(@fn)
-    @dom = DomTree.new(@cfg)
-    @du = DefUse.new(@fn)
-    @editor = Editor.new(@fn, @du)
-    @numbers = Hash(Value, Int32).new
-    @constant_numbers = Hash(String, Int32).new
-    @type_numbers = Hash(IrType, Int32).new
-    @next_number = 1
-    @next_type_number = 1
-    @marking_derived = Hash(Inst, Bool).new
+# The flag, its address, and the constants whose operand graph reaches either.
+class FlagRoots
+  def initialize
     @flag_reach = Hash(Inst, Bool).new
-    @escaped = false
-    @addresses = Hash(Value, CseAddress).new
-    @boundaries = Hash(Inst, Int32).new
-    @last_boundary = [] of Int32
-    @entry_version = [] of Int32
-    @exit_version = [] of Int32
-    @available = Hash(String, Value).new
-    @insertions = [] of String
-    @changed = false
-    find_marking_derivations
-    number_memory_versions
   end
 
-  # The flag, its address, and a constant whose operand graph reaches either.
-  def marking_root?(value : Value) : Bool
+  def root?(value : Value) : Bool
     return flag_global?(value) if value.is_a?(Global)
     return false unless value.is_a?(Inst)
     return true if flag_address?(value)
@@ -249,7 +228,7 @@ class Cse
   end
 
   # Walks the constant operand graph below `root` with an explicit stack. Each node is memoized when it finishes, so a
-  # constant shared by several uses is walked once per function.
+  # constant shared by several uses is walked once.
   def reaches_flag?(root : Inst) : Bool
     return known_reach?(root) if @flag_reach.has_key?(root)
     frames = [ConstWalk.new(root)]
@@ -277,61 +256,149 @@ class Cse
     return false unless value.is_a?(Inst) && @flag_reach.has_key?(value.as(Inst))
     @flag_reach[value.as(Inst)]
   end
+end
 
-  # Records one use of a value that may carry the flag's address. A derivation spreads the mark; a leak marks the
-  # function as escaping.
+# The flag's address followed through one function: each use of a root, then each derivation through its users. A use
+# that is neither an address nor a derivation is a leak, and sets escaped. Without a use table one is built when a
+# derivation first needs its users.
+class FlagFlow
+  getter derived : Hash(Inst, Bool)
+  getter escaped : Bool
+
+  def initialize(@fn : Function, @roots : FlagRoots, @du : DefUse?)
+    @derived = Hash(Inst, Bool).new
+    @escaped = false
+  end
+
+  def root?(value : Value) : Bool
+    @roots.root?(value)
+  end
+
+  def use_table : DefUse
+    du = @du
+    return du if du
+    fresh = DefUse.new(@fn)
+    @du = fresh
+    fresh
+  end
+
+  # Marks a value that may carry the address and queues it for propagate.
+  def derive(inst : Inst, work : Array(Inst)) : Nil
+    return if @derived.has_key?(inst)
+    @derived[inst] = true
+    work << inst
+  end
+
   def note_use(user : Inst, index : Int32, work : Array(Inst)) : Nil
     kind = flow_kind(user, index)
     if kind == 2
       @escaped = true
-    elsif kind == 1 && !@marking_derived.has_key?(user)
-      @marking_derived[user] = true
-      work << user
+    elsif kind == 1
+      derive(user, work)
+    end
+  end
+
+  def seed(work : Array(Inst)) : Nil
+    @fn.blocks.each do |block|
+      block.insts.each do |inst|
+        inst.args.each_with_index do |arg, index|
+          note_use(inst, index, work) if @roots.root?(arg)
+        end
+      end
     end
   end
 
   # Follows the derivations in `work` from position `head` through their users.
   def propagate(work : Array(Inst), head : Int32) : Nil
+    return if head >= work.size
+    du = use_table
     cursor = head
     while cursor < work.size
       inst = work[cursor]
       cursor = cursor + 1
-      @du.uses(inst).each do |usage|
+      du.uses(inst).each do |usage|
         note_use(usage.user, usage.index, work)
       end
     end
   end
+end
+
+# The marking-root rule reads a load as the flag only when its pointer derives from a root in the same function. That
+# is sound only while the flag's address never leaves the function naming it. Stored to memory, passed to or returned
+# from a call, or held in a global's initializer, it reaches other functions as a loaded value, a call result or a
+# parameter that no root there explains. Nothing does that today (the prelude, the lowering and builtins.ir only load
+# and store the flag), and this checks it rather than assuming it: in a module where the address escapes, CSE runs
+# every function as one whose own address escaped. No pass makes a new escape, so one answer serves a pass group.
+pub def marking_contained?(mod : Module) : Bool
+  roots = FlagRoots.new
+  mod.globals.each do |global|
+    if init = global.initializer
+      return false if roots.root?(init)
+    end
+  end
+  mod.functions.each do |fn|
+    next if fn.declaration?
+    flow = FlagFlow.new(fn, roots, nil)
+    work = [] of Inst
+    flow.seed(work)
+    flow.propagate(work, 0)
+    return false if flow.escaped
+  end
+  true
+end
+
+class Cse
+  def initialize(@mod : Module, @fn : Function, @contained : Bool)
+    @cfg = Cfg.new(@fn)
+    @dom = DomTree.new(@cfg)
+    @du = DefUse.new(@fn)
+    @editor = Editor.new(@fn, @du)
+    @numbers = Hash(Value, Int32).new
+    @constant_numbers = Hash(String, Int32).new
+    @type_numbers = Hash(IrType, Int32).new
+    @next_number = 1
+    @next_type_number = 1
+    @flow = FlagFlow.new(@fn, FlagRoots.new, @du)
+    @escaped = !@contained # mutation R5-module: an address escaping any function opens every function
+    @addresses = Hash(Value, CseAddress).new
+    @boundaries = Hash(Inst, Int32).new
+    @last_boundary = [] of Int32
+    @entry_version = [] of Int32
+    @exit_version = [] of Int32
+    @available = Hash(String, Value).new
+    @insertions = [] of String
+    @changed = false
+    find_marking_derivations
+    number_memory_versions
+  end
 
   # A derived address of the flag is just as opaque as the direct load. Its derivations follow their users. When the
-  # address escapes the function's own values, every value that memory or a call can return is marked too, since the
-  # address may come back through it.
+  # address may have escaped, from this function or (marking_contained?) from any function of the module, every value
+  # that memory or a call can return and every parameter is marked too, since the address may come back through it.
   def find_marking_derivations : Nil
     work = [] of Inst
-    @fn.blocks.each do |block|
-      block.insts.each do |inst|
-        inst.args.each_with_index do |arg, index|
-          note_use(inst, index, work) if marking_root?(arg)
-        end
-      end
-    end
-    propagate(work, 0)
+    @flow.seed(work)
+    @flow.propagate(work, 0)
+    @escaped = true if @flow.escaped
     return unless @escaped # mutation R2-escape: the fallback runs only when the address escapes
     mark = work.size
     @fn.blocks.each do |block|
       block.insts.each do |inst|
-        next unless returned_source?(inst) && !@marking_derived.has_key?(inst)
-        @marking_derived[inst] = true
-        work << inst
+        @flow.derive(inst, work) if returned_source?(inst)
       end
     end
-    propagate(work, mark)
+    @fn.params.each do |param|
+      @du.uses(param).each { |usage| @flow.note_use(usage.user, usage.index, work) }
+    end
+    @flow.propagate(work, mark)
   end
 
   def marking_read?(inst : Inst) : Bool
     return false unless inst.op == Op::Load && inst.args.size == 1
     pointer = inst.args[0]
-    return true if marking_root?(pointer)
-    pointer.is_a?(Inst) && @marking_derived.has_key?(pointer.as(Inst))
+    return true if @flow.root?(pointer)
+    return true if @escaped && pointer.is_a?(Param) # mutation R5-param: an escaped address may arrive as a parameter
+    pointer.is_a?(Inst) && @flow.derived.has_key?(pointer.as(Inst))
   end
 
   # Opaque reads are conservative memory boundaries. Thread-local address
@@ -768,7 +835,8 @@ class Cse
   end
 end
 
-pub def run_cse(mod : Module, fn : Function) : Bool
+# contained is marking_contained?(mod), computed once for a group of passes.
+pub def run_cse(mod : Module, fn : Function, contained : Bool) : Bool
   return false if fn.declaration?
-  Cse.new(mod, fn).run
+  Cse.new(mod, fn, contained).run
 end

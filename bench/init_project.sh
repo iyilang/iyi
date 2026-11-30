@@ -97,7 +97,7 @@ say "a repository name with - is a module name with _" \
   "$([ -f dash/iyi_web.iyi ] && grep -q '^module iyi_web$' dash/iyi_web.iyi; echo $?)"
 "$IYI" init example.com/me/lib/v2 major > major.txt 2>&1
 say "a /v2 suffix is a version, and the file is the name before it" "$([ -f major/lib.iyi ]; echo $?)"
-"$IYI" init "Example.com/Me/App" bad > bad.txt 2>&1
+"$IYI" init "example.com/me/../app" bad > bad.txt 2>&1
 say "a path the manifest would refuse is refused before anything is written" \
   "$([ $? -ne 0 ] && grep -q 'is not a module path' bad.txt && [ ! -e bad ]; echo $?)"
 # A newline in the path made two directives of `module <path>`: `module x`

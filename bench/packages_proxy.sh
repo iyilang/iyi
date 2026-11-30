@@ -35,22 +35,24 @@ fixture crlf example.test/user/crlf v1.2.3
 fixture link example.test/user/link v1.2.3
 fixture major example.test/user/major/v2 v2.0.0
 fixture pseudo example.test/user/pseudo ''
+fixture Upper example.test/user/Upper v1.2.3
 sha="$(git -C "$WORK/work/pseudo" rev-parse HEAD)"
 stamp="$(git -C "$WORK/work/pseudo" show -s --format=%ct "$sha" | python3 -c 'import datetime,sys;print(datetime.datetime.fromtimestamp(int(sys.stdin.read()),datetime.timezone.utc).strftime("%Y%m%d%H%M%S"))')"
 pseudo="v0.0.0-${stamp}-${sha:0:12}"
 
-for item in "plain@v1.2.3" "crlf@v1.2.3" "link@v1.2.3" "major/v2@v2.0.0" "pseudo@$pseudo"; do
+for item in "plain@v1.2.3" "crlf@v1.2.3" "link@v1.2.3" "major/v2@v2.0.0" "pseudo@$pseudo" "Upper@v1.2.3"; do
   module="example.test/user/${item%@*}"; version="${item#*@}"
+  escaped="$(printf '%s' "$module" | python3 -c 'import sys; print("".join("!"+c.lower() if "A"<=c<="Z" else c for c in sys.stdin.read()))')"
   export IYI_CACHE_DIR="$WORK/direct" IYI_PROXY=direct
   rm -f iyi.sum
   "$IYI" mod download -json "$module@$version" > "$WORK/direct.json"
   if [ "$item" = "plain@v1.2.3" ]; then cp "$WORK/direct.json" "$WORK/plain.json"; fi
-  src="$WORK/direct/mod/cache/download/$module/@v"
-  mkdir -p "$WORK/proxy/$module/@v"
-  cp "$src/$version.info" "$src/$version.mod" "$src/$version.zip" "$WORK/proxy/$module/@v/"
+  src="$WORK/direct/mod/cache/download/$escaped/@v"
+  mkdir -p "$WORK/proxy/$escaped/@v"
+  cp "$src/$version.info" "$src/$version.mod" "$src/$version.zip" "$WORK/proxy/$escaped/@v/"
   if [ "${item%@*}" != pseudo ]; then
-    printf '%s\n' "$version" > "$WORK/proxy/$module/@v/list"
-    cp "$src/$version.info" "$WORK/proxy/$module/@latest"
+    printf '%s\n' "$version" > "$WORK/proxy/$escaped/@v/list"
+    cp "$src/$version.info" "$WORK/proxy/$escaped/@latest"
   fi
   cp iyi.sum "$WORK/expected.sum"
   rm -f iyi.sum
@@ -96,6 +98,26 @@ IYI_CACHE_DIR="$WORK/tampered-no-lock" IYI_SUMDB=off "$IYI" get "$module@$versio
 echo 'ok: without a prior hash, the modified tree is accepted'
 mv "$WORK/original.zip" "$WORK/proxy/$module/@v/$version.zip"
 echo 'ok: tampered archive refused with both hashes'
+
+# The manifest used for resolution must match the archive's manifest.
+cp "$WORK/proxy/$module/@v/$version.zip" "$WORK/safe.zip"
+python3 - "$WORK/proxy/$module/@v/$version.zip" <<'PY'
+import sys,zipfile
+p=sys.argv[1]
+with zipfile.ZipFile(p) as z: files={n:z.read(n) for n in z.namelist()}
+name=next(n for n in files if n.endswith('/iyi.mod'))
+files[name]+=b'# a different manifest\n'
+with zipfile.ZipFile(p,'w',compression=zipfile.ZIP_STORED) as z:
+    for n,b in files.items(): z.writestr(n,b)
+PY
+printf 'module example.test/user/app\n' > iyi.mod; rm -f iyi.sum
+if IYI_CACHE_DIR="$WORK/mod-mismatch" IYI_SUMDB=off "$IYI" get "$module@$version" > "$WORK/mod-mismatch.log" 2>&1; then
+  echo 'FAIL: archive manifest disagreed with resolution manifest' >&2; exit 1
+fi
+test ! -e iyi.sum
+grep -q 'manifest hashes to' "$WORK/mod-mismatch.log"
+mv "$WORK/safe.zip" "$WORK/proxy/$module/@v/$version.zip"
+echo 'ok: archive and resolution manifests must agree'
 
 # The archive root is not permission to write outside the module directory.
 cp "$WORK/proxy/$module/@v/$version.zip" "$WORK/safe.zip"
@@ -265,7 +287,7 @@ if PATH="$WORK/shim:$PATH" IYI_CACHE_DIR="$WORK/fallback-comma" IYI_SUMDB=off \
 fi
 PATH="$WORK/shim:$PATH" IYI_CACHE_DIR="$WORK/fallback-pipe" IYI_SUMDB=off \
   IYI_PROXY="https://failure.invalid|file://$WORK/proxy" "$IYI" get "$module@$version" > /dev/null
-echo 'ok: comma falls through on 404, pipe but not comma on 500'
+echo 'ok: comma falls through on 404 and 410, pipe but not comma on 500'
 printf 'module example.test/user/app\n' > iyi.mod; rm -f iyi.sum
 IYI_CACHE_DIR="$WORK/latest" IYI_SUMDB=off IYI_PROXY="file://$WORK/proxy" "$IYI" get "$module" > /dev/null
 mv "$WORK/proxy/$module/@v/list" "$WORK/saved-list"

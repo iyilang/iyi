@@ -34,3 +34,19 @@ extern "C" int cpp_between(int v) {
   Noisy n{100 + v};
   return n_pass(v);
 }
+
+// Throws a double: a type only a catch-all of the fixture takes.
+extern "C" void cpp_throw_double(double d) { throw d; }
+
+// Fills every callee-saved register with junk, then throws: the unwinder restores the caller's from this frame's
+// unwind codes, so a value the caller kept anywhere else is lost.
+extern "C" __attribute__((noinline)) void cpp_clobber_throw(int v) {
+  __asm__ volatile(
+      "movq $0x1111, %%rbx\n movq $0x2222, %%rsi\n movq $0x3333, %%rdi\n movq $0x4444, %%r12\n"
+      "movq $0x5555, %%r13\n movq $0x6666, %%r14\n movq $0x7777, %%r15\n"
+      "xorps %%xmm6, %%xmm6\n xorps %%xmm7, %%xmm7\n xorps %%xmm8, %%xmm8\n xorps %%xmm9, %%xmm9\n xorps %%xmm10, %%xmm10\n"
+      "xorps %%xmm11, %%xmm11\n xorps %%xmm12, %%xmm12\n xorps %%xmm13, %%xmm13\n xorps %%xmm14, %%xmm14\n xorps %%xmm15, %%xmm15\n"
+      : : : "rbx", "rsi", "rdi", "r12", "r13", "r14", "r15", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12",
+            "xmm13", "xmm14", "xmm15");
+  throw v;
+}

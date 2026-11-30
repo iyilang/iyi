@@ -2,11 +2,11 @@
 # x86_64 Windows exception funclets gate (src/compiler/native/AMD64.md, "Exception funclets"). Every host compiles
 # the Windows start code and the funclet fixture fixtures/native_win64_eh/eh_core.ir with the native backend, builds
 # its twin (the same module compiled by clang) and the fixture's clang-compiled C++ half, and reads the native
-# object's C++ exception tables back with fixtures/native_win64_eh/check_eh.py, held to what the backend states and
-# to clang's tables for the same IR. It links the native image and the twin's through the PE executable linker
-# (with the stand-in runtime, whose printf both halves call) and inspects both images with
-# fixtures/native_pe/check_pe.py. Windows x86_64 also runs them: each must print eh_core.expected and exit 0. Then
-# the mutation proofs.
+# object's C++ exception tables and funclet code back with fixtures/native_win64_eh/check_eh.py, held to what the
+# backend states, to the IR's catchswitches and to clang's tables for the same IR. It links the native image and the
+# twin's through the PE executable linker (with the stand-in runtime, whose printf both halves call) and inspects
+# both images with fixtures/native_pe/check_pe.py. Windows x86_64 also runs them: each must print eh_core.expected
+# and exit 0. Then the mutation proofs.
 #
 #   bash bench/native_win64_eh_exercise.sh
 #   NATIVE_WIN64_EH_COMPILE_ONLY=1 bash bench/native_win64_eh_exercise.sh   on Windows x86_64, what any other host runs
@@ -116,8 +116,9 @@ if ! native_object "$DRV" "$NATIVE"; then
 fi
 echo "  start.obj and eh_core.obj"
 
-# The twin: eh_core.ir in LLVM's text. The module line goes, the IR text's `\x01` is LLVM's `\01`, and a call that a
-# trailing `; funclet %pad` places in a funclet takes LLVM's operand bundle.
+# The twin: eh_core.ir in LLVM's text. The module line goes, the IR text's `\x01` is LLVM's `\01`, the internal
+# convention is C's (both sides of each call are the twin's), and a call that a trailing `; funclet %pad` places in
+# a funclet takes LLVM's operand bundle, before `to label` in an invoke.
 TWIN="$WORK/twin.obj"
 CPP="$WORK/cpp.obj"
 RT="$WORK/rt_win64.obj"
@@ -126,7 +127,9 @@ echo "== 3. the twin, the C++ half and the stand-in runtime, by clang"
 if [ -z "$clang_tool" ]; then
   host_limited "no clang writes a COFF object here; the tables are read without clang's to compare, and nothing is linked"
 else
-  sed -e '/^module "/d' -e 's/\\x01/\\01/g' -e 's/^\(.*[^ ]\) *; funclet \(%[A-Za-z0-9_.]*\)$/\1 [ "funclet"(token \2) ]/' \
+  sed -e '/^module "/d' -e 's/\\x01/\\01/g' -e 's/ iyicc / /g' \
+    -e 's/^\(.* invoke .*\) to label \(.*[^ ]\) *; funclet \(%[A-Za-z0-9_.]*\)$/\1 [ "funclet"(token \3) ] to label \2/' \
+    -e 's/^\(.*[^ ]\) *; funclet \(%[A-Za-z0-9_.]*\)$/\1 [ "funclet"(token \2) ]/' \
     "$EFIX/eh_core.ir" >"$WORK/twin.ll"
   if ! "$clang_tool" -c --target=x86_64-pc-windows-msvc -O0 -Wno-override-module -x ir -o "$(native_path "$TWIN")" "$(native_path "$WORK/twin.ll")" >"$TWIN.clang" 2>&1; then
     cat "$TWIN.clang"
@@ -145,20 +148,35 @@ else
   fi
 fi
 
-# check_tables DRV: eh_core.ir, compiled by DRV, has the exception tables the backend states, and with clang at
-# hand they are clang's for the same IR. The object's bytes are the evidence, so this detector measures on every
-# host. Returns 0 when the tables hold, 1 when they do not and 124 when nothing could be read.
+# check_tables DRV: eh_core.ir, compiled by DRV, has the exception tables the backend states, each try lists its
+# catchswitch's handlers in the IR's order, and with clang at hand the tables are clang's for the same IR. The
+# object's bytes are the evidence, so this detector measures on every host. Returns 0 when the tables hold, 1 when
+# they do not and 124 when nothing could be read.
 check_tables() {
   local obj="$WORK/tables.obj" status
   local -a twin=()
   native_object "$1" "$obj" || { cat "$obj.log"; return 124; }
   [ "$have_clang" -eq 0 ] || twin=(--twin "$(native_path "$TWIN")")
-  "$PY" "$(native_path "$EFIX/check_eh.py")" "$(native_path "$obj")" ${twin[@]+"${twin[@]}"}
+  "$PY" "$(native_path "$EFIX/check_eh.py")" "$(native_path "$obj")" --ir "$(native_path "$EFIX/eh_core.ir")" ${twin[@]+"${twin[@]}"}
   status=$?
   case "$status" in
     0 | 1) return "$status" ;;
     *) return 124 ;;
   esac
+}
+
+# check_object DRV: DRV compiles eh_core.ir. Returns 0 when it writes an object, 1 when it refuses the module by
+# name (native_cg's `native_cg: <reason>` and status 1), and 124 for anything else.
+check_object() {
+  local obj="$WORK/object.obj" status
+  native_object "$1" "$obj"
+  status=$?
+  [ "$status" -eq 0 ] && return 0
+  cat "$obj.log"
+  if [ ! -s "$obj" ] && grep -q '^native_cg: ' "$obj.log"; then
+    return 1
+  fi
+  return 124
 }
 
 echo "== 4. the native object's exception tables read back as the backend states them$([ "$have_clang" -eq 1 ] && echo ", and as clang's")"
@@ -256,8 +274,8 @@ fi
 
 # A detector returns 0 for a match, 1 for a real mismatch and 124 for an invalid setup. prove_mutation's sixth
 # argument says where the detector measures: `run` for one that runs an x86_64 Windows program, which every other
-# host reports as host-limited; `any` for one that reads the object, which measures everywhere; and `twin` for one
-# that compares the object's tables with clang's, which a host without clang reports as host-limited.
+# host reports as host-limited, and `any` for one that reads the object (with clang's tables to compare where clang
+# is at hand), which measures everywhere.
 mutation_total=0
 mutation_caught=0
 mutation_limited=0
@@ -267,11 +285,6 @@ prove_mutation() {
   mutation_total=$((mutation_total + 1))
   if [ "$where" = run ] && [ "$runs" -ne 1 ]; then
     host_limited "mutation $name: its detector runs an x86_64 Windows program"
-    mutation_limited=$((mutation_limited + 1))
-    return 0
-  fi
-  if [ "$where" = twin ] && [ "$have_clang" -ne 1 ]; then
-    host_limited "mutation $name: its detector compares the tables with clang's"
     mutation_limited=$((mutation_limited + 1))
     return 0
   fi
@@ -340,6 +353,7 @@ ISEL=src/compiler/native/amd64/isel.iyi
 FRAME=src/compiler/native/amd64/win64.iyi
 ENCODE=src/compiler/native/amd64/encode_fn.iyi
 DRIVER=src/compiler/native/driver.iyi
+ALLOC=src/compiler/native/regalloc_linear.iyi
 # Each fault is proved twice where the tables show it: by the run, and by the tables on every host.
 STATE_OLD='      call.eh_state = plan.invoke_state[i] # eh-invoke-state'
 STATE_NEW='      call.eh_state = plan.invoke_state[i] + 1 # eh-invoke-state'
@@ -349,26 +363,58 @@ PARENT_OLD='    parent.imm = eh.parent_rbp # funclet-parent-rbp'
 PARENT_NEW='    parent.imm = eh.parent_rbp + 8_i64 # funclet-parent-rbp'
 ROW_OLD='    rows << {index, starts[k], k + 1 < starts.size ? starts[k + 1] : size, at} # funclet-unwind-row'
 ROW_NEW='    rows << {index, starts[k], k + 1 < starts.size ? starts[k + 1] : size, at} if k == 0 # funclet-unwind-row'
+SHADOW_OLD='  offset = 32_i64 if fn.eh && offset < 32_i64 # eh-shadow-floor'
+SHADOW_NEW='  offset = 32_i64 if fn.eh && offset < 0_i64 # eh-shadow-floor'
+ORDER_OLD='    t.handlers.each do |h|
+      put_word(b, h.adjectives)'
+ORDER_NEW='    t.handlers.reversed.each do |h|
+      put_word(b, h.adjectives)'
+PFO_OLD='    fl.parent_frame_offset = alloc + 8_i64 * (1_i64 + gprs.size.to_i64) + 16_i64 # funclet-parent-frame-offset'
+PFO_NEW='    fl.parent_frame_offset = alloc + 8_i64 + 16_i64 # funclet-parent-frame-offset'
+FGPR_OLD='          gprs << op.reg if gpool.includes?(op.reg) && !gprs.includes?(op.reg)'
+FGPR_NEW='          gprs << op.reg if false && gpool.includes?(op.reg) && !gprs.includes?(op.reg)'
+FXMM_OLD='          fprs << op.reg if fpool.includes?(op.reg) && !fprs.includes?(op.reg)'
+FXMM_NEW='          fprs << op.reg if false && fpool.includes?(op.reg) && !fprs.includes?(op.reg)'
+DISP_OLD='      put_word(b, h.catch_slot >= 0 ? f.offsets[h.catch_slot] : 0_i64) # catch-object-offset'
+DISP_NEW='      put_word(b, h.catch_slot >= 0 ? f.offsets[h.catch_slot] + 8_i64 : 0_i64) # catch-object-offset'
 prove_mutation "state numbering: an invoke's call has the state after its own (run)" "$ISEL" "$STATE_OLD" "$STATE_NEW" check_run
 prove_mutation "try map: a try lists one handler fewer than it has (run)" "$FRAME" "$HANDLER_OLD" "$HANDLER_NEW" check_run
 prove_mutation "funclet frame: a catch funclet's rbp is 8 bytes above its parent's (run)" "$FRAME" "$PARENT_OLD" "$PARENT_NEW" check_run
 prove_mutation "unwind data: a funclet has no row of the function table (run)" "$DRIVER" "$ROW_OLD" "$ROW_NEW" check_run
 prove_mutation "state numbering: an invoke's call has the state after its own (tables)" "$ISEL" "$STATE_OLD" "$STATE_NEW" check_tables any
-prove_mutation "try map: a try lists one handler fewer than it has (tables, against clang's)" "$FRAME" "$HANDLER_OLD" "$HANDLER_NEW" check_tables twin
+prove_mutation "try map: a try lists one handler fewer than it has (tables)" "$FRAME" "$HANDLER_OLD" "$HANDLER_NEW" check_tables any
 prove_mutation "funclet frame: a catch funclet's rbp is 8 bytes above its parent's (tables)" "$FRAME" "$PARENT_OLD" "$PARENT_NEW" check_tables any
 prove_mutation "unwind data: a funclet has no row of the function table (tables)" "$DRIVER" "$ROW_OLD" "$ROW_NEW" check_tables any
 prove_mutation "epilogue: a call just before an epilogue has no nop after it, so the unwinder takes its frame for one in its epilogue (run)" "$ENCODE" \
   '        if (op == XOp::SpAdjust && inst.imm > 0_i64) || op == XOp::Pop || op == XOp::PopFp || op == XOp::Ret # call-epilogue-nop' \
   '        if false # call-epilogue-nop' \
   check_run
+prove_mutation "reachability: the funclet analysis reads the blocks the entry does not reach, so quiet's unreachable pads are refused" "$ISEL" \
+  '    eh_blocks = reachable # eh-reachable-blocks' \
+  '    eh_blocks = reachable.map { |_| true } # eh-reachable-blocks' \
+  check_object any
+prove_mutation "frame: a function with funclets keeps no shadow space under its slots, so zero_disp's catch object is at displacement 0 (run)" "$FRAME" "$SHADOW_OLD" "$SHADOW_NEW" check_run
+prove_mutation "frame: a function with funclets keeps no shadow space under its slots, so zero_disp's catch object is at displacement 0 (tables)" "$FRAME" "$SHADOW_OLD" "$SHADOW_NEW" check_tables any
+prove_mutation "handler map: a try's handlers are written in reverse order (run)" "$FRAME" "$ORDER_OLD" "$ORDER_NEW" check_run
+prove_mutation "handler map: a try's handlers are written in reverse order (tables, against the IR)" "$FRAME" "$ORDER_OLD" "$ORDER_NEW" check_tables any
+prove_mutation "funclet frame: ParentFrameOffset counts no push but rbp's, wrong for nest_in_catch's funclet (run)" "$FRAME" "$PFO_OLD" "$PFO_NEW" check_run
+prove_mutation "funclet frame: ParentFrameOffset counts no push but rbp's, wrong for nest_in_catch's funclet (tables)" "$FRAME" "$PFO_OLD" "$PFO_NEW" check_tables any
+prove_mutation "liveness: an invoke's block has no catchret continuation as a successor, so back's values die at the call (run)" "$ALLOC" \
+  '  block.eh_succs.each { |s| acc << s }' \
+  '  block.eh_succs.each { |s| acc << s if false }' \
+  check_run
+prove_mutation "funclet frame: a funclet saves no callee-saved general register it writes (run)" "$FRAME" "$FGPR_OLD" "$FGPR_NEW" check_run
+prove_mutation "funclet frame: a funclet saves no callee-saved general register it writes (tables)" "$FRAME" "$FGPR_OLD" "$FGPR_NEW" check_tables any
+prove_mutation "funclet frame: a funclet saves no callee-saved xmm register it writes (tables)" "$FRAME" "$FXMM_OLD" "$FXMM_NEW" check_tables any
+prove_mutation "handler map: a catch object's displacement is 8 bytes past its slot (run)" "$FRAME" "$DISP_OLD" "$DISP_NEW" check_run
+prove_mutation "handler map: a catch object's displacement is 8 bytes past its slot (tables)" "$FRAME" "$DISP_OLD" "$DISP_NEW" check_tables any
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-# Without clang, the try map's proof is host-limited too.
-[ "$mutation_total" -eq 9 ] || fail "the mutation inventory is not 9"
+[ "$mutation_total" -eq 22 ] || fail "the mutation inventory is not 22"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 9 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 22 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq $((6 - have_clang)) ] || fail "the host-limited mutation inventory is incomplete"
-  [ "$mutation_caught" -eq $((3 + have_clang)) ] || fail "not every mutation whose detector reads the object was caught"
+  [ "$mutation_limited" -eq 11 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_caught" -eq 11 ] || fail "not every mutation whose detector reads the object was caught"
 fi
 
 echo

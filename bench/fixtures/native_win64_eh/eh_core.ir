@@ -4,10 +4,12 @@ target triple = "x86_64-pc-windows-msvc"
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 ; Exception funclets on x86_64 Windows (bench/native_win64_eh_exercise.sh): raise and rescue in one function, across
 ; frames, an ensure that re-raises (the hosted front end's shape), a cleanup funclet, nested rescues, rescue by type
-; and a catch-all, and exceptions that cross clang-compiled C++ frames both ways (eh_core_cpp.cpp). The same module
-; is compiled by LLVM for the twin, after the gate writes it in LLVM's text: a call inside a funclet is marked
-; `; funclet %pad` at the end of its line, which becomes LLVM's operand bundle, and the IR text's `\x01` is LLVM's
-; `\01`. eh_core.expected is what both must print.
+; and a catch-all, handler order, a try nested in a catch, values kept only by the unwinder's edge, callee-saved
+; registers written in a funclet, a catch object at the bottom of the frame, pads no invoke reaches, and exceptions
+; that cross clang-compiled C++ frames both ways (eh_core_cpp.cpp). The same module is compiled by LLVM for the
+; twin, after the gate writes it in LLVM's text: a call inside a funclet is marked `; funclet %pad` at the end of its
+; line, which becomes LLVM's operand bundle, and the IR text's `\x01` is LLVM's `\01`. eh_core.expected is what both
+; must print.
 
 ; The int exception's type descriptor and throw info are the C++ half's (clang defines them for its own throw and
 ; catch of an int); the pointer exception's are this module's, in the hosted front end's form, with image-relative
@@ -30,7 +32,7 @@ target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:
 @fmt_cleanup_out = private constant [38 x i8] c"cleanup: caught %d after the cleanup\0A\00"
 @fmt_inner = private constant [25 x i8] c"nested: inner caught %d\0A\00"
 @fmt_outer = private constant [25 x i8] c"nested: outer caught %d\0A\00"
-@fmt_wrong = private constant [26 x i8] c"%s: the wrong handler %d\0A\00"
+@fmt_wrong = private constant [29 x i8] c"%s: the wrong handler %d %p\0A\00"
 @fmt_int = private constant [16 x i8] c"bytype: int %d\0A\00"
 @fmt_ptr = private constant [20 x i8] c"bytype: pointer %s\0A\00"
 @fmt_all = private constant [27 x i8] c"catchall: caught after %d\0A\00"
@@ -44,6 +46,20 @@ target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:
 @name_nested = private constant [7 x i8] c"nested\00"
 @name_cross = private constant [6 x i8] c"cross\00"
 @thrown_text = private constant [8 x i8] c"pointer\00"
+@fmt_quiet = private constant [11 x i8] c"quiet: %d\0A\00"
+@fmt_back = private constant [31 x i8] c"back: caught %d kept %d %d %d\0A\00"
+@fmt_nic1 = private constant [35 x i8] c"nest: inner handler in a catch %d\0A\00"
+@fmt_nic2 = private constant [34 x i8] c"nest: back in the outer catch %d\0A\00"
+@fmt_nic3 = private constant [19 x i8] c"nest: after %d %d\0A\00"
+@fmt_bt3 = private constant [18 x i8] c"bytype3: %s (%d)\0A\00"
+@name_int = private constant [4 x i8] c"int\00"
+@name_all = private constant [10 x i8] c"catch-all\00"
+@fmt_fw = private constant [19 x i8] c"first-wins: %s %d\0A\00"
+@name_first = private constant [6 x i8] c"first\00"
+@name_second = private constant [7 x i8] c"second\00"
+@fmt_xmm1 = private constant [26 x i8] c"xmm: in the funclet %lld\0A\00"
+@fmt_xmm2 = private constant [37 x i8] c"xmm: outer caught %d kept %lld %lld\0A\00"
+@fmt_zero = private constant [15 x i8] c"zero-disp: %d\0A\00"
 
 declare external i32 @printf(ptr, ...)
 declare external void @_CxxThrowException(ptr, ptr)
@@ -51,6 +67,8 @@ declare external i32 @__CxxFrameHandler3(...)
 declare external void @cpp_throw_int(i32)
 declare external i32 @cpp_catch_native(i32)
 declare external i32 @cpp_between(i32)
+declare external void @cpp_throw_double(double)
+declare external void @cpp_clobber_throw(i32)
 
 ; Throws the int `v`. The C++ half catches what this throws too.
 define void @n_throw_int(i32 %v) {
@@ -224,7 +242,8 @@ c2:
   %p2 = catchpad within %cs2 [ptr @"\x01??_R0PEAX@8", i32 0, ptr %gp]
   catchret from %p2 to label %after2
 after2:
-  %q2 = call i32 (ptr, ...) @printf(ptr @fmt_wrong, ptr @name_nested, i32 %w)
+  %pv = load ptr, ptr %gp, align 8
+  %q2 = call i32 (ptr, ...) @printf(ptr @fmt_wrong, ptr @name_nested, i32 %w, ptr %pv)
   ret void
 outer:
   %cs3 = catchswitch within none [label %c3] unwind to caller
@@ -363,6 +382,240 @@ after3:
   ret void
 }
 
+; A defer around a body that calls nothing, in the hosted front end's shape: no invoke reaches the catchswitch, so
+; the function has no funclet and no tables, as LLVM removes the unreachable pads first.
+define i32 @quiet(i32 %a) personality ptr @__CxxFrameHandler3 {
+entry:
+  %got = alloca i32, align 4
+  %b = add i32 %a, 1
+  br label %exit
+rescue:
+  %cs = catchswitch within none [label %catch] unwind to caller
+exit:
+  ret i32 %b
+catch:
+  %cp = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %got]
+  catchret from %cp to label %after
+after:
+  ret i32 -1
+}
+
+; The block the catch resumes at lies before the block that invokes, and the C++ thrower fills every callee-saved
+; register with junk: only the unwinder's edge makes %k1..%k3 live across the call.
+define void @back(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  %got = alloca i32, align 4
+  %k1 = mul i32 %v, 3
+  %k2 = add i32 %v, 100
+  %k3 = sub i32 %k2, %k1
+  br label %try
+after:
+  %g = load i32, ptr %got, align 4
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_back, i32 %g, i32 %k1, i32 %k2, i32 %k3)
+  ret void
+try:
+  invoke void (i32) @cpp_clobber_throw(i32 %v) to label %never unwind label %rescue
+never:
+  unreachable
+rescue:
+  %cs = catchswitch within none [label %catch] unwind to caller
+catch:
+  %cp = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %got]
+  catchret from %cp to label %after
+}
+
+; A try nested in a catch: the inner handler is a funclet inside a funclet, and the catch funclet holds values in
+; callee-saved registers across calls of its own, so it pushes them.
+define void @nest_in_catch(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  %g1 = alloca i32, align 4
+  %g2 = alloca i32, align 4
+  %tmp = alloca i32, align 4
+  invoke void (i32) @n_throw_int(i32 %v) to label %ok unwind label %rescue
+ok:
+  ret void
+rescue:
+  %cs = catchswitch within none [label %catch] unwind to caller
+catch:
+  %cp = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %g1]
+  %a = load i32, ptr %g1, align 4
+  %b = add i32 %a, 100
+  %b2 = add i32 %a, 200
+  %b3 = add i32 %a, 300
+  invoke void (i32) @n_throw_int(i32 %b) to label %unr unwind label %rescue2 ; funclet %cp
+unr:
+  unreachable
+rescue2:
+  %cs2 = catchswitch within %cp [label %catch2] unwind to caller
+catch2:
+  %cp2 = catchpad within %cs2 [ptr @"??_R0H@8", i32 0, ptr %g2]
+  %c = load i32, ptr %g2, align 4
+  %q = call i32 (ptr, ...) @printf(ptr @fmt_nic1, i32 %c) ; funclet %cp2
+  catchret from %cp2 to label %cont
+cont:
+  %b23 = add i32 %b2, %b3
+  %q2 = call i32 (ptr, ...) @printf(ptr @fmt_nic2, i32 %b23) ; funclet %cp
+  %b4 = add i32 %b23, %b
+  store i32 %b4, ptr %tmp, align 4
+  catchret from %cp to label %after
+after:
+  %x = load i32, ptr %g2, align 4
+  %y = load i32, ptr %tmp, align 4
+  %q3 = call i32 (ptr, ...) @printf(ptr @fmt_nic3, i32 %x, i32 %y)
+  ret void
+}
+
+; Three handlers by type with a catch-all last: a pointer, an int, and a double (C++'s) that only the catch-all
+; takes. Handler order is what the run shows.
+define void @bytype3(i32 %which) personality ptr @__CxxFrameHandler3 {
+entry:
+  %gi = alloca i32, align 4
+  %gp = alloca ptr, align 8
+  %op = alloca ptr, align 8
+  %c0 = icmp eq i32 %which, 0
+  br i1 %c0, label %ti, label %n1
+n1:
+  %c1 = icmp eq i32 %which, 1
+  br i1 %c1, label %tp, label %td
+ti:
+  invoke void (i32) @n_throw_int(i32 41) to label %never unwind label %rescue
+tp:
+  store ptr @thrown_text, ptr %op, align 8
+  invoke void (ptr, ptr) @_CxxThrowException(ptr %op, ptr @_TI1PEAX) to label %never unwind label %rescue
+td:
+  invoke void (double) @cpp_throw_double(double 1.5) to label %never unwind label %rescue
+never:
+  unreachable
+rescue:
+  %cs = catchswitch within none [label %hp, label %hi, label %ha] unwind to caller
+hp:
+  %a = catchpad within %cs [ptr @"\x01??_R0PEAX@8", i32 0, ptr %gp]
+  catchret from %a to label %gotp
+hi:
+  %b = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %gi]
+  catchret from %b to label %goti
+ha:
+  %c = catchpad within %cs [ptr null, i32 64, ptr null]
+  catchret from %c to label %gota
+gotp:
+  %s = load ptr, ptr %gp, align 8
+  %q1 = call i32 (ptr, ...) @printf(ptr @fmt_bt3, ptr %s, i32 %which)
+  ret void
+goti:
+  %g = load i32, ptr %gi, align 4
+  %q2 = call i32 (ptr, ...) @printf(ptr @fmt_bt3, ptr @name_int, i32 %g)
+  ret void
+gota:
+  %q3 = call i32 (ptr, ...) @printf(ptr @fmt_bt3, ptr @name_all, i32 %which)
+  ret void
+}
+
+; Two handlers of one type: the first listed takes the exception.
+define void @first_wins(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  %g1 = alloca i32, align 4
+  %g2 = alloca i32, align 4
+  invoke void (i32) @n_throw_int(i32 %v) to label %never unwind label %rescue
+never:
+  unreachable
+rescue:
+  %cs = catchswitch within none [label %h1, label %h2] unwind to caller
+h1:
+  %a = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %g1]
+  catchret from %a to label %a1
+h2:
+  %b = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %g2]
+  catchret from %b to label %a2
+a1:
+  %x = load i32, ptr %g1, align 4
+  %q1 = call i32 (ptr, ...) @printf(ptr @fmt_fw, ptr @name_first, i32 %x)
+  ret void
+a2:
+  %y = load i32, ptr %g2, align 4
+  %q2 = call i32 (ptr, ...) @printf(ptr @fmt_fw, ptr @name_second, i32 %y)
+  ret void
+}
+
+; A catch funclet that holds a double and an integer across a call, in a callee-saved xmm register and a
+; callee-saved general one that it saves, then throws out of the funclet.
+define void @xmm_inner(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  %got = alloca i32, align 4
+  %again = alloca i32, align 4
+  invoke void (i32) @n_throw_int(i32 %v) to label %never unwind label %rescue
+never:
+  unreachable
+rescue:
+  %cs = catchswitch within none [label %catch] unwind to caller
+catch:
+  %cp = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %got]
+  %g = load i32, ptr %got, align 4
+  %d0 = sitofp i32 %g to double
+  %d1 = fmul double %d0, 0x4059000000000000
+  %k = mul i32 %g, 1000
+  %q = call i32 (ptr, ...) @printf(ptr @fmt_xmm1, i64 0) ; funclet %cp
+  %di = fptosi double %d1 to i32
+  %s = add i32 %di, %k
+  store i32 %s, ptr %again, align 4
+  call void (ptr, ptr) @_CxxThrowException(ptr %again, ptr @_TI1H) ; funclet %cp
+  unreachable
+}
+
+; A double and an integer held across the invoke, in callee-saved registers.
+define void @xmm_outer(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  %got = alloca i32, align 4
+  %d0 = sitofp i32 %v to double
+  %d1 = fadd double %d0, 0x3fe0000000000000
+  %w = sext i32 %v to i64
+  %k = mul i64 %w, 7
+  invoke void (i32) @xmm_inner(i32 %v) to label %never unwind label %rescue
+never:
+  unreachable
+rescue:
+  %cs = catchswitch within none [label %catch] unwind to caller
+catch:
+  %cp = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %got]
+  catchret from %cp to label %after
+after:
+  %g = load i32, ptr %got, align 4
+  %d2 = fmul double %d1, 0x4000000000000000
+  %di = fptosi double %d2 to i64
+  %q = call i32 (ptr, ...) @printf(ptr @fmt_xmm2, i32 %g, i64 %di, i64 %k)
+  ret void
+}
+
+define iyicc void @thr_agg({ i64, i64 } %p) {
+entry:
+  %a = extractvalue { i64, i64 } %p, 0
+  %b = extractvalue { i64, i64 } %p, 1
+  %s = add i64 %a, %b
+  %t = trunc i64 %s to i32
+  call void (i32) @n_throw_int(i32 %t)
+  unreachable
+}
+
+; The only call takes an aggregate under the internal convention, so the function needs no outgoing area, and its
+; catch object is its first alloca: the frame keeps the shadow space under it, so it is not at displacement 0.
+define iyicc i32 @zero_disp(i64 %a, i64 %b) personality ptr @__CxxFrameHandler3 {
+entry:
+  %got = alloca i32, align 4
+  store i32 -77, ptr %got, align 4
+  %p0 = insertvalue { i64, i64 } zeroinitializer, i64 %a, 0
+  %p1 = insertvalue { i64, i64 } %p0, i64 %b, 1
+  invoke iyicc void ({ i64, i64 }) @thr_agg({ i64, i64 } %p1) to label %never unwind label %rescue
+never:
+  unreachable
+rescue:
+  %cs = catchswitch within none [label %catch] unwind to caller
+catch:
+  %cp = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %got]
+  catchret from %cp to label %after
+after:
+  %g = load i32, ptr %got, align 4
+  ret i32 %g
+}
+
 define i32 @main() {
 entry:
   %a = call i32 (i32) @local(i32 5)
@@ -375,6 +628,17 @@ entry:
   call void (i32) @catchall(i32 13)
   call void (i32) @raise_in_catch_outer(i32 14)
   call void (i32) @cross(i32 20)
+  %qr = call i32 (i32) @quiet(i32 41)
+  %qp = call i32 (ptr, ...) @printf(ptr @fmt_quiet, i32 %qr)
+  call void (i32) @back(i32 5)
+  call void (i32) @nest_in_catch(i32 3)
+  call void (i32) @bytype3(i32 0)
+  call void (i32) @bytype3(i32 1)
+  call void (i32) @bytype3(i32 2)
+  call void (i32) @first_wins(i32 4)
+  call void (i32) @xmm_outer(i32 3)
+  %z = call iyicc i32 (i64, i64) @zero_disp(i64 31, i64 11)
+  %zp = call i32 (ptr, ...) @printf(ptr @fmt_zero, i32 %z)
   %d = call i32 (ptr, ...) @printf(ptr @fmt_done)
   ret i32 0
 }

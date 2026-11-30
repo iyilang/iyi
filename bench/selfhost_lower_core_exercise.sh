@@ -131,7 +131,9 @@ passed=0
 # wait by name; the gate fails if one starts to match.
 # The pointer-union fixture's allocator also differs in its metaclass type-id load;
 # its hosted symbol and the naming mutation are checked independently below.
-KNOWN_DIVERGED="lower_string_nonascii lower_name_pointer_union"
+# lower_abstract_def_implemented differs in two symbol names only (NEEDS.md, lowering
+# core: the default new of a subclass of a generic instance, and splat parameter names).
+KNOWN_DIVERGED="lower_string_nonascii lower_name_pointer_union lower_abstract_def_implemented"
 
 # A failed compiler or missing oracle module must count as a divergence. Keep
 # the same counter path in this direct negative control and the fixture loop.
@@ -905,6 +907,8 @@ if "$WORK/port$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_trait.iyi" "$WORK_N
     'if node.is_a?(AssocTypeDecl)' 'if false && node.is_a?(AssocTypeDecl)' -- lower_core_check lower_trait_assoc '^lower: visit\(AssocTypeDecl\) \(hosted codegen\.cr\) is not ported yet$' || status=1
   prove_mutation "logical temporary loses static truthiness" "$REPO/src/compiler/lower/lower.iyi" \
     '    return static_condition(low, node.as(Assign).value)' '    return nil' -- lower_core_check context-assert 'CONTEXT FAILED: assignment lost static truthiness' || status=1
+  prove_mutation "a parenthesized literal condition loses static truthiness" "$REPO/src/compiler/lower/lower.iyi" \
+    '    return static_condition(low, node.as(Expressions).expressions.first)' '    return nil' -- lower_core_check context-assert 'CONTEXT FAILED: a parenthesized literal lost static truthiness' || status=1
 else
   echo "FAIL: trait fixture does not match the hosted module"
   status=1

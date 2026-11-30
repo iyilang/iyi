@@ -4,7 +4,7 @@ module compiler/native/amd64/encode
 # produces is an XForm: one instruction shape with its opcode, prefixes and
 # operands fixed. The constructors below hold the opcode map (the Intel SDM,
 # volume 2, names each opcode). `encode_form` lays every shape out the same
-# way: lock, segment, mandatory or operand-size prefix, REX, opcode, ModRM, SIB,
+# way: segment, mandatory or operand-size prefix, lock, REX, opcode, ModRM, SIB,
 # displacement, immediate. A field that names a symbol is written as zero and
 # recorded as a relocation, with the object model's addend:
 #   - a pc-relative field (PcRel32, X86Branch32, X86GotPcRel) has addend
@@ -65,6 +65,11 @@ end
 
 pub def mem_abs_sym(seg : Int32, kind : RelocKind, sym : Int32, disp : Int64) : XMem
   XMem.new(-1, -1, 1, disp, false, seg, true, kind, sym)
+end
+
+# [base + sym's relocated 32-bit offset + disp]: how a local-exec thread-local is reached from the thread pointer.
+pub def mem_base_sym(base : Int32, kind : RelocKind, sym : Int32, disp : Int64) : XMem
+  XMem.new(base, -1, 1, disp, false, 0, true, kind, sym)
 end
 
 # One instruction shape. Fields not set by a constructor are zero or false.
@@ -311,6 +316,15 @@ pub def shift_imm(digit : Int32, size : Int32, rm : Int32, count : Int64) : XFor
   with_imm(op_digit(size == 8 ? 0xC0 : 0xC1, size, digit, rm), count, 1)
 end
 
+# Double-precision shifts by %cl: rm <- rm shifted, the vacated bits filled from reg (shld 0F A5, shrd 0F AD).
+pub def shld_cl(size : Int32, reg : Int32, rm : Int32) : XForm
+  two_byte(op_rr(0xA5, size, reg, rm))
+end
+
+pub def shrd_cl(size : Int32, reg : Int32, rm : Int32) : XForm
+  two_byte(op_rr(0xAD, size, reg, rm))
+end
+
 # A shift by one: the D0/D1 form, with no count byte.
 pub def shift_one(digit : Int32, size : Int32, rm : Int32) : XForm
   op_digit(size == 8 ? 0xD0 : 0xD1, size, digit, rm)
@@ -420,6 +434,11 @@ end
 
 pub def xchg(size : Int32, reg : Int32, rm : Int32) : XForm
   op_rr(size == 8 ? 0x86 : 0x87, size, reg, rm)
+end
+
+# mfence (0F AE F0).
+pub def mfence : XForm
+  two_byte(op_digit(0xAE, 32, 6, 0))
 end
 
 # ---- SSE and SSE2 scalar floating point ------------------------------------
@@ -616,9 +635,6 @@ end
 pub def encode_form(f : XForm) : EncodedForm
   w = XWriter.new
   m = f.mem
-  if f.lock
-    w.byte(0xF0_i64)
-  end
   if f.has_mem && m.seg == 1
     w.byte(0x64_i64)
   end
@@ -627,6 +643,10 @@ pub def encode_form(f : XForm) : EncodedForm
   end
   if f.pfx != 0
     w.byte(f.pfx.to_i64)
+  end
+  # The lock prefix follows the operand-size prefix, where LLVM's assembler writes it.
+  if f.lock
+    w.byte(0xF0_i64)
   end
   reg_hw = hw(f.reg)
   rm_hw = hw(f.rm)

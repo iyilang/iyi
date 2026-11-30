@@ -304,6 +304,11 @@ for name in thread_shared_succ thread_two_phis thread_side_effect thread_phi_use
 # an xor with false, which is no wrapper.
 for name in thread_branch_inverted thread_value_inverted thread_succ_phi; do fixture_check cfg-simplify "$name" changed; done
 for name in thread_pred_two_preds thread_wrapper_used_elsewhere thread_xor_false; do fixture_check cfg-simplify "$name" keep; done
+# A test that is a loop header is no test. Threading its back edge, or an entry while another entry stays, gives the
+# loop a second entry, and licm and prove skip a function with an irreducible cycle: licm still hoists after cfg-simplify.
+# thread_back_edge's test is a header now; thread_self_edge keeps the self-edge refusal pinned on a test that is none.
+for name in thread_loop_header thread_loop_header_entry thread_self_edge; do fixture_check cfg-simplify "$name" keep; done
+fixture_check cfg-simplify,licm thread_loop_header_licm changed cfg-simplify
 for name in straight_line diamond loop nested_loops uninitialized_read pointer_slot i1_slot null_uninitialized unreachable_predecessor; do fixture_check mem2reg "$name" changed; done
 for name in escaping_slot volatile_slot aggregate_slot atomic_slot tls_slot stored_address unreachable_slot_use; do fixture_check mem2reg "$name" keep; done
 for name in fold_int fold_icmp_signed identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global; do fixture_check simplify "$name" changed; done
@@ -487,6 +492,11 @@ done
 # R2: precise marking roots and the dead zeroing memset. Two fixtures change, two keep, pinned here by name.
 for name in string_literal_loads memset_dead; do fixture_check cse "$name" changed; done
 for name in marking_flag_kept memset_live; do fixture_check cse "$name" keep; done
+# R5: the marking-root rule holds only while the flag's address stays in the function naming it. In a module where the
+# address is stored to memory, held in a global's initializer or passed to a call, every load through a pointer that
+# may be the flag stays; in one where it stays put, they merge.
+for name in marking_address_stored_keep marking_address_initializer_keep marking_address_param_keep; do fixture_check cse "$name" keep; done
+fixture_check cse marking_contained changed
 
 echo '== 2b. range proof'
 for file in "$FIXTURES/prove/"*.ir; do
@@ -1290,8 +1300,23 @@ mutation_result R3M9
 prove_mutation 'R3M10: an edge may become a self edge' src/compiler/ir/opt/cfg_simplify.iyi \
   '    return false if target == block || target == from' \
   '    return false if target == block # mutation R3-self: a self edge is allowed' \
-  -- mutation_check R3M10 cfg-simplify thread_back_edge || fail 'R3M10 was not caught'
+  -- mutation_check R3M10 cfg-simplify thread_self_edge || fail 'R3M10 was not caught'
 mutation_result R3M10
+prove_mutation 'R3M11: a loop header is a test (back edge)' src/compiler/ir/opt/cfg_simplify.iyi \
+  '    return false if loop_header?(block) # mutation R3-header: a loop header is no test' \
+  '    nil # mutation R3-header: a loop header is no test' \
+  -- mutation_check R3M11 cfg-simplify thread_loop_header || fail 'R3M11 was not caught'
+mutation_result R3M11
+prove_mutation 'R3M12: a loop header is a test (entry edge)' src/compiler/ir/opt/cfg_simplify.iyi \
+  '    return false if loop_header?(block) # mutation R3-header: a loop header is no test' \
+  '    nil # mutation R3-header: a loop header is no test' \
+  -- mutation_check R3M12 cfg-simplify thread_loop_header_entry || fail 'R3M12 was not caught'
+mutation_result R3M12
+prove_mutation 'R3M13: a loop header is a test (licm after cfg-simplify)' src/compiler/ir/opt/cfg_simplify.iyi \
+  '    return false if loop_header?(block) # mutation R3-header: a loop header is no test' \
+  '    nil # mutation R3-header: a loop header is no test' \
+  -- mutation_check R3M13 cfg-simplify,licm thread_loop_header_licm cfg-simplify || fail 'R3M13 was not caught'
+mutation_result R3M13
 prove_mutation 'M12: stores invalidate earlier loads' src/compiler/ir/opt/cse.iyi \
   '        version = @boundaries[inst] # mutation CSE-store: invalidate loads at each store' \
   '        version = @entry_version[block] # mutation CSE-store: invalidate loads at each store' \
@@ -1317,6 +1342,26 @@ prove_mutation 'R2c: a read of the zeroed object ends the window' src/compiler/i
   '    return false if false # mutation R2-read: a read of the zeroed object ends the window' \
   -- mutation_check R2c cse memset_live || fail 'R2c was not caught'
 mutation_result R2c
+prove_mutation 'R5a: an address escaping another function is ignored' src/compiler/ir/opt/cse.iyi \
+  '    @escaped = !@contained # mutation R5-module: an address escaping any function opens every function' \
+  '    @escaped = false # mutation R5-module: an address escaping any function opens every function' \
+  -- mutation_check R5a cse marking_address_stored_keep || fail 'R5a was not caught'
+mutation_result R5a
+prove_mutation 'R5b: the module check misses a function whose address escapes' src/compiler/ir/opt/cse.iyi \
+  '    return false if flow.escaped' \
+  '    nil # mutation R5-scan: a function whose address escapes is not seen' \
+  -- mutation_check R5b cse marking_address_stored_keep || fail 'R5b was not caught'
+mutation_result R5b
+prove_mutation 'R5c: the module check misses an initializer holding the address' src/compiler/ir/opt/cse.iyi \
+  '      return false if roots.root?(init)' \
+  '      nil # mutation R5-init: an initializer holding the address is not seen' \
+  -- mutation_check R5c cse marking_address_initializer_keep || fail 'R5c was not caught'
+mutation_result R5c
+prove_mutation 'R5d: an escaped address never arrives as a parameter' src/compiler/ir/opt/cse.iyi \
+  '    return true if @escaped && pointer.is_a?(Param) # mutation R5-param: an escaped address may arrive as a parameter' \
+  '    return true if false # mutation R5-param: an escaped address may arrive as a parameter' \
+  -- mutation_check R5d cse marking_address_param_keep || fail 'R5d was not caught'
+mutation_result R5d
 prove_mutation 'M14: a fact belongs only to its own successor' src/compiler/ir/opt/prove.iyi \
   '        truth = @cfg.index(term.targets[0]) == block # mutation M14: opposite successor fact' \
   '        truth = @cfg.index(term.targets[0]) != block # mutation M14: opposite successor fact' \

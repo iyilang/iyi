@@ -1,5 +1,5 @@
 # body-typing fixture floors: <repo-relative fixture> <matched oracle nodes>.
-# A count may only rise. Raise with: BODIES_RAISE=1 bash bench/selfhost_bodies_exercise.sh
+# A count may only rise. Raise with: BODIES_RAISE=1 bash bench/selfhost_bodies_1_exercise.sh
 bench/fixtures/sem_bodies_alias_members.iyi 25
 bench/fixtures/sem_bodies_array_literal_restriction.iyi 8
 bench/fixtures/sem_bodies_array_new.iyi 8

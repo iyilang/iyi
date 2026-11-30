@@ -1427,8 +1427,13 @@ pub def static_is_a(low : Lowerer, node : IsA) : Bool?
 end
 
 # The truthiness carried by hosted cleanup through logical expansions. Nil
-# means the expression still needs its runtime branch.
+# means the expression still needs its runtime branch. A lone parenthesized
+# expression is its one child, as the cleanup reads it (`transform(Expressions)`
+# returns `single_expression?`, cleanup_transformer.cr:311-314): `if (false)` folds.
 pub def static_condition(low : Lowerer, node : ASTNode) : Bool?
+  if node.is_a?(Expressions) && node.as(Expressions).expressions.size == 1
+    return static_condition(low, node.as(Expressions).expressions.first)
+  end
   return node.as(BoolLiteral).value if node.is_a?(BoolLiteral)
   return false if node.is_a?(NilLiteral) || node.is_a?(Nop)
   if node.is_a?(Not)

@@ -631,9 +631,12 @@
   Besides a literal condition, the branch an `unless`, a parenthesized
   literal, an `&&` or `||` of literals, an `is_a?` or `responds_to?` the
   type decides, or a Nil-typed condition never takes, and what follows a
-  `return`, `break`, `next` or NoReturn expression. Fixture:
+  `return`, `break`, `next` or NoReturn expression. The lowering folds a
+  parenthesized literal condition (`if (false)`) as well, so the branch it
+  never takes is not lowered and the module is the hosted one. Fixture:
   `lower_case_exhaustive_dead`; a transitive dead-branch probe; broken
-  copies in `bench/selfhost_semantic_exercise.sh`.
+  copies in `bench/selfhost_semantic_exercise.sh` and
+  `bench/selfhost_lower_core_exercise.sh`.
 
 - **A port pass that runs after the files are visited reads each name with
   the imports of the file that wrote it.** A `&.` block took no location, so

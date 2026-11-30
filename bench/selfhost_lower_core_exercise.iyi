@@ -16,7 +16,7 @@ module bench/selfhost_lower_core_exercise
 # holding their text, and the stores into them), the `declare` of printf that the hosted
 # constant printing emits, the attribute groups, comments and the source header.
 
-import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Break, Def, Next, Nop, Return, Var}
+import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Break, Def, Expressions, Next, Nop, Return, Var}
 import compiler/syntax/parser::{Parser}
 import compiler/semantic/top_level::{SemanticProgram, TopLevelVisitor, normalize_path}
 import compiler/semantic/main_visitor::{MainVisitor, TypedInstance}
@@ -297,6 +297,11 @@ def check_context : Nil
   false_assignment = Assign.new(Var.new("falsehood"), BoolLiteral.new(false))
   unless static_condition(low, truthy_assignment) == true && static_condition(low, false_assignment) == false
     puts "CONTEXT FAILED: assignment lost static truthiness"
+    exit(1)
+  end
+  parenthesized_false = Expressions.new([BoolLiteral.new(false)] of ASTNode)
+  unless static_condition(low, parenthesized_false) == false
+    puts "CONTEXT FAILED: a parenthesized literal lost static truthiness"
     exit(1)
   end
   void_fn_type = m.types.func([] of IrType, m.types.void)

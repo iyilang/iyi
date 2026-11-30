@@ -11,6 +11,9 @@ pub class NormalizerProgram
   # The target and defines of the program being analysed, shared by every
   # semantic macro expansion. Nil retains the macro engine's host default.
   property macro_flags : Array(String)? = nil
+  # Whether the program being analysed has a top-level type or constant of a name, for
+  # `@top_level.has_constant?` in its macro expansions. Set by the semantic program.
+  property top_level_constant : Proc(String, Bool)? = nil
   @temp_vars : Hash(String, Int32)
   @flags : Array(String)
   @host_flags : Array(String)? = nil

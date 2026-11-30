@@ -42,6 +42,8 @@ pub class MacroEngine
   @host_flags : Array(String)?
   @target_from_host : Bool
   property confinement : MacroConfinement? = nil
+  # Handed to each site's interpreter (MacroInterpreter#top_level_constant).
+  property top_level_constant : Proc(String, Bool)? = nil
 
   # Resolve the default target only when a report needs it. A normalizer can
   # supply its per-program host flags before the first expansion.
@@ -98,6 +100,7 @@ pub class MacroEngine
   def report(a_macro : Macro, call : Call, path_lookup : Proc(Path, ASTNode?)? = nil) : MacroReport
     interp = MacroInterpreter.new(call.block, flags, "<Program>", host_flags_now, path_lookup)
     interp.confinement = @confinement
+    interp.top_level_constant = @top_level_constant
     interp.macro_file = MacroEngine.file_of(a_macro.location)
     interp.bind_args(a_macro, call)
 
@@ -152,6 +155,7 @@ pub class MacroEngine
   def site_report(site : ASTNode, scope_name : String = "<Program>", bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil) : MacroReport
     interp = MacroInterpreter.new(nil, flags, scope_name, host_flags_now, path_lookup)
     interp.confinement = @confinement
+    interp.top_level_constant = @top_level_constant
     interp.macro_file = MacroEngine.file_of(site.location)
     interp.type_facts = facts
     if bound = bindings
@@ -194,6 +198,7 @@ pub class MacroEngine
   # engine does not port. A caller that can refuse the call where it is written answers with this.
   def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil) : ASTNode | MacroFailure
     use_host_flags(normalizer.host_flags)
+    @top_level_constant = normalizer.top_level_constant
     rep = report(a_macro, call, path_lookup)
     if f = rep.failure
       return f

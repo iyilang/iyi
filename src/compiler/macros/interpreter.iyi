@@ -64,6 +64,11 @@ pub class MacroInterpreter
   property macro_file : String = ""
   @path_lookup : Proc(Path, ASTNode?)?
   property host_flags : Array(String)? = nil
+  # Whether the program has a top-level type or constant of this name, asked by
+  # `@top_level.has_constant?` (hosted methods.cr:2439-2443 and 2758-2760:
+  # `program.types.has_key?(name)`). Nil when the embedder has no program, and the
+  # call is then refused as before.
+  property top_level_constant : Proc(String, Bool)? = nil
 
   # `flags` is the flag set `flag?` answers from. Left out, it is the host's,
   # as the hosted interpreter's default is. `scope_name` is what `@type` and
@@ -134,6 +139,20 @@ pub class MacroInterpreter
     end
     sized = binding.kind == "tuple" || binding.kind == "named_tuple"
     TypeNode.new(binding.printed, binding.members, sized)
+  end
+
+  # `@top_level.has_constant?(name)`, answered from the program (hosted methods.cr:2439-2443
+  # and 2758-2760). The name is a string, a symbol or a macro id, as ASTNode#to_string takes
+  # it. Nil when the call is another, or no program was given: it is then refused as before.
+  def top_level_has_constant(obj : ASTNode, call : Call) : ASTNode?
+    query = @top_level_constant
+    return nil if query.nil?
+    return nil unless obj.is_a?(InstanceVar) && obj.as(InstanceVar).name == "@top_level"
+    return nil unless call.name == "has_constant?" && call.args.size == 1 && call.named_args.nil? && call.block.nil?
+    arg = evaluate(call.args[0])
+    return nil if halted?
+    return nil unless arg.is_a?(StringLiteral) || arg.is_a?(SymbolLiteral) || arg.is_a?(MacroId)
+    BoolLiteral.new(query.as(Proc(String, Bool)).call(MacroMethods.to_macro_id(arg)))
   end
 
   # ArrayLiteral#find, hosted methods.cr:3357-3369. The block runs here because
@@ -812,6 +831,10 @@ pub class MacroInterpreter
         return Nop.new
       end
       obj = cl.obj.as(ASTNode)
+      if answer = top_level_has_constant(obj, cl)
+        return answer
+      end
+      return Nop.new if halted?
       receiver = evaluate(obj)
       return Nop.new if halted?
       class_name = MacroMethods.node_class_name(receiver)

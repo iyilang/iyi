@@ -2627,6 +2627,10 @@ pub class SemanticProgram < NonGenericModuleType
     static_array_t = @types["StaticArray"].as(GenericClassType)
     static_array_t.instance_vars["@buffer"] = MetaTypeVar.new("@buffer", TypeParameterType.new(self, "T"))
     @initial_type_names = @types.keys.to_set
+    # Hosted methods.cr:2758-2760 answers `@top_level.has_constant?` from the program's own
+    # types as they are when the macro expands.
+    types = @types
+    @normalizer.top_level_constant = ->(name : String) : Bool { types.has_key?(name) }
   end
 
   def lookup_path(path : Path) : Type?

@@ -103,6 +103,7 @@ sem_bodies_self_return.iyi	bare	10	10	13	6
 sem_bodies_setter_value.iyi	bare	27	27	29	15
 sem_bodies_splat_restriction.iyi	bare	10	10	7	7
 sem_bodies_static_array_return.iyi	bare	32	32	48	48
+sem_bodies_top_level_constant.iyi	prelude	17	13	1	0
 sem_bodies_trait_associated_free.iyi	prelude	58	58	54	36
 sem_bodies_trait_associated_generic.iyi	bare	16	16	15	6
 sem_bodies_trait_associated_union.iyi	prelude	17	17	26	17

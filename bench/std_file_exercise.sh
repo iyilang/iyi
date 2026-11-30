@@ -531,9 +531,12 @@ if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ]; then
 fi
 # The `?` forms (#214), each made to panic, to swallow the refusal, or to
 # read the wrong number, in a copy that compiles.
+# `open?`'s refusal, not `open_new?`'s, which ends the same way.
 exercise_broken "an open? that panics" open_panics std \
-  '    return Std::File::IOError.last("open", path, fd) if fd < 0_i64' \
-  '    raise "cannot open #{path}" if fd < 0_i64' \
+  '    fd = __iyi_open_file(c_path(path), flags & 1 != 0, flags & 2 != 0, flags & 4 != 0, flags & 8 != 0, flags & 16 != 0, perm)
+    return Std::File::IOError.last("open", path, fd) if fd < 0_i64' \
+  '    fd = __iyi_open_file(c_path(path), flags & 1 != 0, flags & 2 != 0, flags & 4 != 0, flags & 8 != 0, flags & 16 != 0, perm)
+    raise "cannot open #{path}" if fd < 0_i64' \
   "panic: cannot open .*std_file_ex_no_such_dir"
 exercise_broken "a refused write taken as written" write_swallowed std \
   '      @refusal = IOError.last("write", @path, n)' '      @refusal = nil' \
@@ -560,9 +563,12 @@ case "$(uname -s)" in
   *) number_site='      Std::File::LibKernel32.GetLastError
     {% elsif flag?(:darwin) %}' ;;
 esac
+# The first number the exercise reads is an `exists?`: `open_new?`'s of a
+# file on POSIX, `rename_new?`'s on Windows, whose `open_new?` reads its
+# own to tell a directory from a refusal.
 exercise_broken "a refusal that reads the wrong number" wrong_number std \
   "$number_site" "$(printf '%s' "$number_site" | sed '1s/^\( *\).*/\11/')" \
-  "open? of a missing directory answers not found"
+  "answers exists?"
 # Windows refuses a directory at the open, which the copy above covers;
 # POSIX opens it and refuses the read.
 case "$(uname -s)" in

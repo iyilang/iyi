@@ -484,10 +484,11 @@ again = File.open_new?(fresh)
 assert_true again.is_a?(IOError) && again.exists? && again.operation == "open", "open_new? of a file that exists answers exists?: #{again.inspect}"
 assert_str "first", File.read(fresh), "and leaves the file as it was"
 File.delete(fresh)
-{% unless flag?(:win32) %}
-  on_dir = File.open_new?(sandbox)
-  assert_true on_dir.is_a?(IOError) && on_dir.exists?, "open_new? of a directory answers exists?: #{on_dir.inspect}"
-{% end %}
+# Windows refuses CREATE_NEW over a directory as ERROR_ACCESS_DENIED, the
+# code a create this user may not make answers too; `open_new?` asks what
+# is at the path and answers a directory as `exists?`.
+on_dir = File.open_new?(sandbox)
+assert_true on_dir.is_a?(IOError) && on_dir.exists?, "open_new? of a directory answers exists?: #{on_dir.inspect}"
 no_dir = File.open_new?(sandbox + "/std_file_ex_no_new_dir/x")
 assert_true no_dir.is_a?(IOError) && no_dir.not_found?, "open_new? under a missing directory answers not found: #{no_dir.inspect}"
 if symlinks_allowed
@@ -504,6 +505,21 @@ if symlinks_allowed
   through = File.open_new?(dangling)
   assert_true through.is_a?(IOError) && through.exists?, "open_new? of a dangling symlink answers exists?: #{through.inspect}"
   assert_true !File.exists?(nowhere), "and makes nothing where it points"
+  # A directory symlink - and, dangling, the same - is refused as a
+  # directory is on Windows.
+  {% if flag?(:win32) %}
+    link_dir = sandbox + "/std_file_ex_new_dir"
+    Dir.mkdir(link_dir)
+    dir_link = sandbox + "/std_file_ex_new_dir_link"
+    File.symlink(link_dir, dir_link)
+    through = File.open_new?(dir_link)
+    assert_true through.is_a?(IOError) && through.exists?, "open_new? of a directory symlink answers exists?: #{through.inspect}"
+    Dir.delete(link_dir)
+    through = File.open_new?(dir_link)
+    assert_true through.is_a?(IOError) && through.exists?, "open_new? of a dangling directory symlink answers exists?: #{through.inspect}"
+    assert_true !Dir.exists?(link_dir), "and makes nothing where it points"
+    Dir.delete(dir_link)
+  {% end %}
   File.delete(dangling)
   File.delete(new_link)
   File.delete(new_victim)
@@ -523,14 +539,11 @@ File.write(landing, "theirs")
 onto = File.rename_new?(moving, landing)
 assert_true onto.is_a?(IOError) && onto.exists? && onto.operation == "rename", "rename_new? onto a file answers exists?: #{onto.inspect}"
 assert_true File.read(landing) == "theirs" && File.read(moving) == "moved", "and moves nothing"
-# Windows answers a directory in the way with a code of its own, not
-# measured here.
-{% unless flag?(:win32) %}
-  Dir.mkdir(landing + ".d")
-  onto = File.rename_new?(moving, landing + ".d")
-  assert_true onto.is_a?(IOError) && onto.exists?, "rename_new? onto a directory answers exists?: #{onto.inspect}"
-  Dir.delete(landing + ".d")
-{% end %}
+Dir.mkdir(landing + ".d")
+onto = File.rename_new?(moving, landing + ".d")
+assert_true onto.is_a?(IOError) && onto.exists?, "rename_new? onto a directory answers exists?: #{onto.inspect}"
+assert_true Dir.exists?(landing + ".d") && File.read(moving) == "moved", "and moves nothing"
+Dir.delete(landing + ".d")
 File.delete(landing)
 assert_true File.rename_new?(moving, landing).nil?, "rename_new? onto a free name answers nil"
 assert_true File.read(landing) == "moved" && !File.exists?(moving), "and the file is at the new name alone"

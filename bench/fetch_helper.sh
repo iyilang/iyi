@@ -127,7 +127,9 @@ usage() {
   count=$((count + 1))
 }
 
-# planted WHAT ROUTE: WHAT (file, directory or partial) put at the output
+# planted WHAT ROUTE: WHAT (file, directory, partial, or partialdir - a
+# directory at PATH.partial, which Windows refuses an exclusive create of
+# as ERROR_ACCESS_DENIED rather than "exists") put at the output
 # path, or at PATH.partial, a moment into a fetch of ROUTE, which answers a
 # second late. 0 when the helper leaves it as it was and exits as the
 # contract says - 1 for a 404, 64 for an existing output - with nothing of
@@ -143,11 +145,12 @@ planted() {
     file) printf theirs > "$OUT" ;;
     directory) mkdir "$OUT" ;;
     partial) printf theirs > "$OUT.partial"; target="$OUT.partial" ;;
+    partialdir) mkdir "$OUT.partial"; target="$OUT.partial" ;;
   esac
   wait "$pid" || rc=$?
   if [ "$rc" = 0 ]; then echo "decisive: exit 0 over a $what put at the path"; return 1; fi
   case "$what" in
-    directory) [ -d "$target" ] ;;
+    directory | partialdir) [ -d "$target" ] ;;
     *) [ -f "$target" ] && [ "$(cat "$target")" = theirs ] ;;
   esac || { echo "decisive: the $what put at the path was replaced"; return 1; }
   [ "$rc" = "$want" ] && [ "$(ls -A "$DIR")" = "$(basename "$target")" ] && one_line || { echo "FAIL: exit $rc (want $want), left $(ls -A "$DIR" | tr '\n' ' ')"; cat "$WORK/stderr"; return 2; }
@@ -313,7 +316,7 @@ run_cases() {
   # Something put at the path, or at PATH.partial, while the helper waits
   # is not the helper's: left as it was, whether the answer is a 404 or a
   # 200, and never renamed over.
-  for p in file directory partial; do
+  for p in file directory partial partialdir; do
     for q in status/404 ok; do
       planted "$p" "$q" >"$WORK/planted.log" 2>&1 || { echo "FAIL a $p put at the path during $q" >&2; cat "$WORK/planted.log" >&2; return 1; }
       count=$((count + 1))

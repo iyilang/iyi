@@ -602,6 +602,82 @@
   out of its block across a call, read only in a successor, crosses that
   call (`hazards.ir` run on x86_64 Linux, `native_regalloc/live_out_call.ir`
   on macOS arm64, both allocators).
+- **The IR optimizer's inliner budgets by net size and keeps raise paths
+  cold (PR 278).** The module budget charged a function every instruction a
+  clone added; it now charges the function's net size change once its own
+  cleanup group has run, so the budget is the module's size at each moment
+  and stays under one and a half times the size it started with. A block
+  that reaches `unreachable` and no `ret` is a raise path: a call there adds
+  no call-graph edge (it still counts as a site, and `deadfn` still keeps
+  its callee), and takes no inlined copy unless the callee or the call is
+  `alwaysinline`. A recursive callee is copied once into a caller outside
+  its group, in the first round only; members of one group never inline
+  each other. The release tier's third `cse` runs after `licm`.
+  `bench/native_opt_exercise.sh` gains 4 inline fixtures and 5 broken
+  copies.
+
+- **`cfg-simplify` threads a boolean phi through the branch that tests it
+  (PR 279).** `a && b` and `a || b` lower to a join block that only tests an
+  `i1` phi. An edge on which the phi's value is known (an `i1` constant, or
+  the predecessor's single predecessor branched on the same value, through
+  `expect.i1` and `xor` with true) goes straight to the successor the test
+  would take. Only edges and phi incomings change; a successor the
+  predecessor already reaches, a predecessor with two edges into the test,
+  a self edge, a successor with an `i1` phi and a test value used outside
+  the test are refused. The threader does linear work per test and threads
+  a chain of tests in one run, and the block merger rewrites a
+  predecessor list in one pass: the PR's first form took 10.4 s of CPU for
+  one test with 8,000 constant incomings and 74 s for a chain of 2,000
+  tests, now 0.7 s and 1.4 s. A chain is still quadratic in the merger,
+  which rewrites the shared successor's predecessor list once per merged
+  test (55 s of CPU at 16,000 tests, 1.8 s without threading). Threading
+  the back edge of a loop whose header is the test can leave a cycle with
+  two entries; `licm` and `prove` skip such a function.
+  `bench/native_opt_exercise.sh`
+  gains 11 fixtures and 10 broken copies.
+
+- **`cse` follows the marking flag's address instead of every constant, and
+  removes a zeroing `memset` that is overwritten (PR 280).** A load of
+  `__iyi_marking` never merges. A possible view of the flag was any
+  constant expression; it is now the global, its address, a constant whose
+  operands reach either, and what is derived from those, and a value that
+  memory or a call returns counts only when the function lets the flag's
+  address escape, so two loads of one string literal merge. The rule is per
+  function, as before: a pointer to the flag that arrives as a parameter,
+  or from memory another function wrote, is not seen, and nothing in the
+  runtime or the lowering takes the flag's address. A `memset` to zero of a
+  constant or `sizeof` length up to 4,096 bytes is erased when the plain
+  stores after it in its block overwrite every byte before any load, call
+  or other use of the pointer. A store's address is walked down its
+  getelementptrs once and remembered: the PR's first form walked the whole
+  chain per store (5.9 s of CPU for 16,000 chained stores after one
+  `memset`, now 0.95 s, master 0.87 s). `bench/native_opt_exercise.sh`
+  gains 4 fixtures and 3 broken copies.
+
+- **Twenty review fixtures for the three optimizer PRs above.** Each one
+  fails against a broken copy that every fixture before it let through:
+  six for the threading rules (a predecessor with a second predecessor, the
+  inversion of the branch and of the incoming value, the successor's phi,
+  a wrapper used outside the test, an `xor` with false), twelve for `cse`
+  (a volatile or atomic store, a volatile `memset`, a call in the window, a
+  store at a variable index or through another pointer, a `memset` at an
+  offset or a variable index, the `sizeof` length with and without tail
+  padding, the flag's address passed to a call, a constant that reaches the
+  flag two levels down), one for the inliner's budget across callers and
+  one for `deadfn` keeping a function called only from a raise path.
+  `bench/native_opt_exercise.sh` goes from 99 to 117 broken copies caught.
+
+- **The IR optimizer's gate runs optimized programs.** Until now
+  `bench/native_opt_exercise.sh` compared IR with expected IR and ran
+  nothing. Section 4c, on Linux x86_64, compiles each `native_cg` fixture
+  the x86_64 backend takes and 24 generated programs
+  (`bench/native_amd64_gen.py`) as written and after the default and the
+  release tier, links them with `cc`, and requires the same output and exit
+  status: 104 optimized runs, 73 of them of IR the tier changed. One broken
+  copy (a store counted as having no effect) is caught by the runs alone,
+  118 on that host. The runs do not reach the rules of PRs 278 to 280: five
+  broken copies of those rules run equal on these programs, which is why
+  the fixtures above carry them.
 
 - **The macro interpreter's answer lists are searched in place (PR 270).**
   `MacroAnswers.receiver?`, `receiverless?` and `builtin_type?`

@@ -24,9 +24,10 @@ src/compiler/ir/layout.iyi 3
 src/compiler/ir/module.iyi 2
 src/compiler/ir/opt/analysis.iyi 10
 src/compiler/ir/opt/barrier.iyi 7
-src/compiler/ir/opt/callgraph.iyi 3
-src/compiler/ir/opt/cfg_simplify.iyi 3
-src/compiler/ir/opt/cse.iyi 3
+# file shrank: the file declares 2 types and every one is identical; this row was 3 while the file declared more
+src/compiler/ir/opt/callgraph.iyi 2
+src/compiler/ir/opt/cfg_simplify.iyi 4
+src/compiler/ir/opt/cse.iyi 5
 src/compiler/ir/opt/dce.iyi 1
 src/compiler/ir/opt/deadfn.iyi 1
 src/compiler/ir/opt/edit.iyi 2

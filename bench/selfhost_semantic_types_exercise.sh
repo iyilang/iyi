@@ -323,9 +323,9 @@ prove_mutation "an alias is not followed by remove_indirection" "$REPO/src/compi
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "generic instances do not take the modules of their generic type" "$REPO/src/compiler/types/instances.iyi" \
-  "        inst.included_modules << parent" \
-  "        nil" \
+prove_mutation "generic instances do not take the modules of their generic type" "$REPO/src/compiler/types/types.iyi" \
+  "      fresh << parent" \
+  "      nil" \
   -- check_type_queries_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

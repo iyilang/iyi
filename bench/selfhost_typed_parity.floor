@@ -310,7 +310,7 @@ src/std/enum.iyi 23
 src/std/enumerable.iyi 89
 src/std/env.iyi 49
 src/std/errno.iyi 5
-src/std/file.iyi 174
+src/std/file.iyi 181
 # Linux takes the `{% else %}` arm of the platform block at the top of the file, which holds
 # more than the Darwin arm. CI's Linux host (x86-64) matches 181 of 191 (run 46435058220).
 src/std/file.iyi@linux 181

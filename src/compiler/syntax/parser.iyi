@@ -1536,11 +1536,14 @@ pub class Parser < Lexer
 
       while @token.type != TokenKind::OP_RPAREN
         if @token.type == TokenKind::OP_AMP
+          # Hosted parse_call_block_arg: a `&.` block is at its `&`, so its body is typed with
+          # the imports of the file that wrote it, not the callee's.
+          amp_location = @token.location
           next_token_skip_space
           if @token.type == TokenKind::OP_PERIOD
             next_token_skip_space
             temp_arg = Var.new(temp_arg_name)
-            block = Block.new([temp_arg], parse_block_arg_call(temp_arg))
+            block = Block.new([temp_arg], parse_block_arg_call(temp_arg)).at(amp_location)
             skip_space_or_newline
             check(TokenKind::OP_RPAREN)
             break
@@ -1677,12 +1680,13 @@ pub class Parser < Lexer
     # or a keyword that ends an expression (`when .red? then 1`).
     while @token.type != TokenKind::NEWLINE && @token.type != TokenKind::OP_SEMICOLON && @token.type != TokenKind::OP_RPAREN && @token.type != TokenKind::OP_COLON && !end_token?
       if @token.type == TokenKind::OP_AMP
+        amp_location = @token.location
         next_token_skip_space
         if @token.type == TokenKind::OP_PERIOD
           next_token_skip_space
           temp_arg = Var.new(temp_arg_name)
           call = parse_block_arg_call(temp_arg)
-          block = Block.new([temp_arg], call)
+          block = Block.new([temp_arg], call).at(amp_location)
           end_location = call.end_location
           break
         else

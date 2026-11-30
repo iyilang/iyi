@@ -2820,6 +2820,21 @@ pub class SemanticProgram < NonGenericModuleType
     node.is_a?(Path) || node.is_a?(Generic) || node.is_a?(Union) || node.is_a?(Metaclass) || node.is_a?(Self) || node.is_a?(ProcNotation)
   end
 
+  # *node*, written where *written* is, looked up in *current_type* with the imports of the
+  # file that wrote it: hosted Type#lookup_path_item reads the writing scope's imported
+  # modules (path_lookup.cr), so a pass run after the files are visited must not read
+  # whichever file's imports were in force last. A node with no location keeps them.
+  def lookup_written_type?(node : ASTNode, current_type : ModuleType, written : ASTNode = node) : Type?
+    saved = @current_imports
+    if location = written.location
+      imports = @file_imports[location.filename]? || @file_imports[normalize_path(location.filename)]?
+      @current_imports = imports || Hash(String, Type).new
+    end
+    found = lookup_type_node?(node, current_type)
+    @current_imports = saved
+    found
+  end
+
   def lookup_type_node?(node : ASTNode, current_type : ModuleType) : Type?
     if node.is_a?(Path)
       lookup_type_path?(node.as(Path), current_type)
@@ -4744,7 +4759,7 @@ pub class TopLevelVisitor < Visitor
           end
         end
       end
-      type = @program.lookup_type_path?(path, owner)
+      type = @program.lookup_written_type?(path, owner)
       return nil if type.nil?
       if type.is_a?(AliasType)
         alias_type = type.as(AliasType)
@@ -4783,7 +4798,7 @@ pub class TopLevelVisitor < Visitor
         return nil unless named.empty?
       end
       return nil unless generic.name.is_a?(Path)
-      base = @program.lookup_type_path?(generic.name.as(Path), owner)
+      base = @program.lookup_written_type?(generic.name, owner, generic)
       return nil unless base.is_a?(GenericClassType) || base.is_a?(GenericModuleType)
       vars = base.as(ModuleType).generic_type_vars.as(Array(String))
       return nil unless impl_splat_index(base) || vars.size == generic.type_vars.size

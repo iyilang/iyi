@@ -942,6 +942,32 @@ else
   status=1
 fi
 
+echo "== 4h. Names a file imports, read in a \`&.\` block and in an implementation's return type"
+# A \`&.\` block's body is typed where the callee yields and an abstract def's implementation is
+# checked after every file is visited; both read the names the writing file imports, as hosted does.
+for pair in pipeline_import_shorthand:import_shorthand pipeline_import_return:import_return; do
+  fixture="${pair%%:*}"
+  stem="${pair##*:}"
+  if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
+     target_fixture_check "$WORK/tool$EXE" "$fixture" "$stem"; then
+    if [ "$CAN_RUN_MACHO" -eq 1 ]; then
+      if cmp -s "$WORK/$stem.hosted" "$WORK/$stem.run.out"; then
+        echo "  $fixture runs on hosted and native: $(tr '\n' ' ' < "$WORK/$stem.hosted")"
+      else
+        echo "  FAIL: $fixture prints differently"
+        diff "$WORK/$stem.hosted" "$WORK/$stem.run.out" | head -20
+        status=1
+      fi
+    else
+      echo "  $fixture: hosted runs the program; native target emitted"
+    fi
+  else
+    echo "  FAIL: $fixture"
+    cat "$WORK/$stem.hosted" "$WORK/$stem.hosted.err"
+    status=1
+  fi
+done
+
 echo
 echo "== 5. Mutation proofs: the gate must catch each patch"
 # The check rebuilds the tool from the patched source and requires: one fixture that links and runs equal, a

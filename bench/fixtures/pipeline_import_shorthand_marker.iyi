@@ -1,0 +1,4 @@
+module pipeline_import_shorthand_marker
+
+pub class Marker
+end

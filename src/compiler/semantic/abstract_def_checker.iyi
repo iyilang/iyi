@@ -271,7 +271,7 @@ pub class AbstractDefChecker
     vars = base.generic_type_vars.as(Array(String))
     written.type_vars.each_with_index do |arg, index|
       break if index >= vars.size
-      if bound = @program.lookup_type_node?(arg, scope)
+      if bound = @program.lookup_written_type?(arg, scope)
         bindings[vars[index]] = bound
       end
     end
@@ -377,7 +377,7 @@ pub class AbstractDefChecker
     if base_method.free_vars || method.free_vars
       raise "not ported: the return type of #{def_full_name(holder, method)} against #{def_full_name(base, base_method)}, a def with free variables (hosted AbstractDefChecker#check_return_type)"
     end
-    original = @program.lookup_type_node?(base_node.as(ASTNode), base)
+    original = @program.lookup_written_type?(base_node.as(ASTNode), base)
     if original.nil?
       raise "can't resolve return type #{base_node}"
     end
@@ -393,7 +393,7 @@ pub class AbstractDefChecker
     if return_node.nil?
       raise "this method overrides #{def_full_name(base, base_method)} which has an explicit return type of #{original}.\nPlease add an explicit return type (#{base_type} or a subtype of it) to this method as well.\n"
     end
-    return_type = @program.lookup_type_node?(return_node.as(ASTNode), holder)
+    return_type = @program.lookup_written_type?(return_node.as(ASTNode), holder)
     if return_type.nil?
       raise "can't resolve return type #{return_node}"
     end
@@ -418,7 +418,7 @@ pub class AbstractDefChecker
           end
         end
       end
-      return @program.lookup_type_node?(node, base)
+      return @program.lookup_written_type?(node, base)
     end
     if node.is_a?(Union)
       members = [] of Type
@@ -431,6 +431,6 @@ pub class AbstractDefChecker
     end
     replaced = replace_restriction(node, base, instance)
     return nil if replaced.nil?
-    @program.lookup_type_node?(replaced.as(ASTNode), base)
+    @program.lookup_written_type?(replaced.as(ASTNode), base, node)
   end
 end

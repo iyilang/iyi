@@ -2,7 +2,7 @@
 # Fails when iyi grows a build or runtime tool dependency:
 #
 #   crystal, llvm-config, c++, cc, git (build time)
-#   cc, dsymutil, pkg-config, git, ldd, wasmtime, xcrun (compiler runtime)
+#   cc, curl, dsymutil, pkg-config, git, ldd, wasmtime, xcrun (compiler runtime)
 #
 # A program iyi builds links only the platform libc (SPEC.md III.9, III.10).
 # The compiler binary links four libraries (libLLVM, libc++, libgc, libSystem).
@@ -37,6 +37,11 @@
 #    - cc (or $CC / DEFAULT_LINKER): Links compiled program objects (.o) with
 #      libc and system libraries into an executable.
 #      Goes only if iyi gains an internal object-file linker.
+#    - curl: Downloads from a module proxy and the checksum database
+#      (src/compiler/iyi/mod/proxy.cr). Conditional: invoked only when
+#      IYI_PROXY names a proxy URL or IYI_SUMDB names a key; the defaults,
+#      `direct` and `off`, never run it. Goes when iyi gains its own HTTPS
+#      client.
 #    - dsymutil: Extracts DWARF debug companion files on Darwin. Conditional on
 #      macOS (flag?(:darwin)) and debug builds (!debug.none?).
 #      Goes when DWARF debug info is embedded directly or debug info is omitted.
@@ -89,7 +94,7 @@ done
 
 # Allowlists: each entry has a stated reason in the header above.
 ALLOWED_BUILD_TOOLS="c++ cc crystal git llvm-config"
-ALLOWED_RUNTIME_TOOLS="cc dsymutil git ldd pkg-config wasmtime xcrun"
+ALLOWED_RUNTIME_TOOLS="cc curl dsymutil git ldd pkg-config wasmtime xcrun"
 
 # Tools reached only by auxiliary targets: docs, lint, spec, packaging. These
 # are not dependencies of iyi, because nobody needs them to build the compiler

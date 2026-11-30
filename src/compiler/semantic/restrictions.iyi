@@ -1,11 +1,11 @@
 module compiler/semantic/restrictions
 
-import compiler/syntax/ast::{ASTNode, Arg, Def, Generic, Path, Self, Splat, Union, Visibility}
+import compiler/syntax/ast::{ASTNode, Arg, Def, Generic, Path, ProcNotation, Self, Splat, Union, Visibility}
 import compiler/semantic/top_level::{AliasType, GenericClassType, ModuleType, NamedType, Type, TypeParameterType, UnionType}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/types::{GenericInstanceType, TypeSplat}
+import compiler/types/types::{GenericInstanceType, TypeQueries, TypeSplat}
 
 # The answer to "what does this argument's restriction name": a type, nil when
 # the argument has no restriction, or an error message when the written type does
@@ -71,6 +71,14 @@ pub class ArgRestriction
     if owner.is_a?(GenericInstanceType)
       instance = owner.as(GenericInstanceType)
       return instance if node.is_a?(Self)
+      # Hosted ProcInstanceType#restrict(ProcNotation) (restrictions.cr:1648-1700) restricts each
+      # input and the output in the match context, where a type parameter is the instance's
+      # argument: `@func : T -> Bool` of SelectIterator(Nat, Int32) takes a Proc(Int32, Bool).
+      if node.is_a?(ProcNotation)
+        found = TypeLookup.new(ts.instances).lookup(scope, node)
+        return found if found.is_a?(LookupError)
+        return TypeQueries.replace_type_parameters(found.as(Type), instance.type_vars)
+      end
       if node.is_a?(Path)
         names = node.as(Path).names
         if names.size == 1

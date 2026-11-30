@@ -83,6 +83,7 @@ sem_bodies_primitive_add.iyi	prelude	4	4	3	3
 sem_bodies_proc_literal.iyi	bare	8	8	0	0
 sem_bodies_proc_scope.iyi	prelude	15	15	30	30
 sem_bodies_proc_splat.iyi	prelude	17	17	0	0
+sem_bodies_proc_type_parameter.iyi	prelude	77	77	76	49
 sem_bodies_receiver_order.iyi	prelude	18	18	9	9
 sem_bodies_recursion_mutual.iyi	prelude	8	8	16	16
 sem_bodies_recursion_state.iyi	bare	11	11	29	29

@@ -1,7 +1,7 @@
 # `@top_level.has_constant?` asks the program's types table (hosted interpreter.cr
-# 739-740, methods.cr 2758-2760), in a type body and in a def body. std/socket chooses
-# its waits with it; the port's `@top_level` answered no method, so the type body's
-# defs were dropped and the def body's site refused.
+# 739-740, methods.cr 2758-2760), in a type body, in a def body and in a macro's body.
+# std/socket chooses its waits with it; the port's `@top_level` answered no method, so the
+# type body's defs were dropped and the def body's site refused.
 class Box
   {% if @top_level.has_constant?("IyiScheduler") %}
     def self.kind : String
@@ -32,6 +32,15 @@ class Box
   end
 end
 
+macro top_kind
+  {% if @top_level.has_constant?("Box") %}
+    "box known"
+  {% else %}
+    "no box"
+  {% end %}
+end
+
 puts Box.kind
 puts Box.other
 puts Box.inside
+puts top_kind

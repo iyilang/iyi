@@ -1,5 +1,6 @@
 # fixture[@host] mode entry-oracle entry-matched body-oracle body-matched
 # All four counts equal the hosted measurement; a host-specific row overrides the common row.
+sem_bodies_alias_instance_receiver.iyi	prelude	28	28	34	16
 sem_bodies_alias_members.iyi	bare	25	25	17	10
 sem_bodies_array_literal_restriction.iyi	bare	8	8	10	10
 sem_bodies_array_new.iyi	bare	8	8	19	12
@@ -83,6 +84,7 @@ sem_bodies_primitive_add.iyi	prelude	4	4	3	3
 sem_bodies_proc_literal.iyi	bare	8	8	0	0
 sem_bodies_proc_scope.iyi	prelude	15	15	30	30
 sem_bodies_proc_splat.iyi	prelude	17	17	0	0
+sem_bodies_proc_type_parameter.iyi	prelude	77	77	76	49
 sem_bodies_receiver_order.iyi	prelude	18	18	9	9
 sem_bodies_recursion_mutual.iyi	prelude	8	8	16	16
 sem_bodies_recursion_state.iyi	bare	11	11	29	29
@@ -96,10 +98,12 @@ sem_bodies_recursive_inferred_no_base.iyi	bare	2	2	1	1
 sem_bodies_recursive_named_default.iyi	bare	3	3	17	16
 sem_bodies_restriction_scope.iyi	prelude	12	12	0	0
 sem_bodies_return_contract.iyi	prelude	38	37	33	32
+sem_bodies_self_receiver.iyi	prelude	45	45	26	26
 sem_bodies_self_return.iyi	bare	10	10	13	6
 sem_bodies_setter_value.iyi	bare	27	27	29	15
 sem_bodies_splat_restriction.iyi	bare	10	10	7	7
 sem_bodies_static_array_return.iyi	bare	32	32	48	48
+sem_bodies_top_level_constant.iyi	prelude	17	13	1	0
 sem_bodies_trait_associated_free.iyi	prelude	58	58	54	36
 sem_bodies_trait_associated_generic.iyi	bare	16	16	15	6
 sem_bodies_trait_associated_union.iyi	prelude	17	17	26	17

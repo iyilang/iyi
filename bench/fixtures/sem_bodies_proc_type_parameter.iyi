@@ -1,0 +1,58 @@
+# A proc restriction that names a generic's type parameter is read at the receiver
+# instance's argument. The hosted ProcInstanceType#restrict(ProcNotation)
+# (semantic/restrictions.cr:1648-1700) restricts each input and the output in the match
+# context, where `T` of `Sift(Nat, Int32)` is Int32, so `Sift(Nat, Int32).new` takes a
+# `Proc(Int32, Bool)` for `@func : T -> Bool`, also when the call is written in a trait's
+# default method, `SelectIterator(self, Elem).new(self, func)` as std/iterator writes it.
+trait Pull
+  type Elem
+  abstract def next : Elem
+
+  def sift(&func : Elem -> Bool) : Sift(self, Elem)
+    Sift(self, Elem).new(self, func)
+  end
+end
+
+struct Sift(I, T)
+  def initialize(@iter : I, @func : T -> Bool)
+  end
+
+  def next : T
+    item = @iter.next
+    until @func.call(item)
+      item = @iter.next
+    end
+    item
+  end
+end
+
+class Nat
+  def initialize
+    @current = 0
+  end
+end
+
+impl Pull for Nat
+  type Elem = Int32
+
+  def next : Int32
+    @current = @current + 1
+    @current
+  end
+end
+
+class Keep(T)
+  def initialize(@test : T -> Bool, @last : T -> String)
+  end
+
+  def check(value : T) : Bool
+    @test.call(value)
+  end
+end
+
+evens = Nat.new.sift { |x| x % 2 == 0 }
+first = evens.next
+direct = Sift(Nat, Int32).new(Nat.new, ->(x : Int32) { x > 2 })
+keep = Keep(String).new(->(s : String) { s.empty? }, ->(s : String) { s + "!" })
+first + direct.next
+keep.check("")

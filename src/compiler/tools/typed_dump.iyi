@@ -135,6 +135,7 @@ module TypedDump
     mv = MainVisitor.new(prog)
     mv.total = true
     node.accept(mv)
+    mv.recalculate_trait_calls
     RecursiveStructChecker.new(prog).run
     walk = TypedNodeWalk.new(mv, filename, node)
     node.accept(walk)

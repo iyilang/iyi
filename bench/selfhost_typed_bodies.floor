@@ -103,6 +103,7 @@ sem_bodies_trait_associated_union.iyi	prelude	17	17	26	17
 sem_bodies_trait_def.iyi	bare	8	8	0	0
 sem_bodies_trait_dispatch.iyi	bare	22	22	28	10
 sem_bodies_trait_generic_implementer.iyi	prelude	58	58	57	28
+sem_bodies_trait_late_implementer.iyi	prelude	91	91	143	56
 sem_bodies_trait_requirement.iyi	bare	8	8	12	3
 sem_bodies_trait_restriction_unbound.iyi	bare	67	67	33	19
 sem_bodies_trait_self_receiver.iyi	prelude	39	39	65	36

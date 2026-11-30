@@ -114,7 +114,7 @@ if [ "$mode" != all ]; then
 fi
 
 if [ "$mode" = list ]; then
-  echo "# the self-host gates dealt into $shards shards by $(basename "$WEIGHTS") (SHARD WEIGHT NAME; seconds on the slowest host)"
+  echo "# the self-host gates dealt into $shards shards by $(basename "$WEIGHTS") (SHARD WEIGHT NAME; seconds on Linux, GitHub's ubuntu-24.04)"
   printf '%s\n' "$dealt" | LC_ALL=C sort -s -k1,1n
   printf '%s\n' "$dealt" | awk -v n="$shards" '{ c[$1]++; s[$1] += $2 }
     END { for (k = 1; k <= n; k++) printf "# shard %d of %d: %d of %d gates, %d s by the weights\n", k, n, c[k], NR, s[k] }'

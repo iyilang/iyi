@@ -268,7 +268,10 @@ end
 #     or none; an aggregate that does not fit, a MEMORY aggregate and a byval object lie in the stack area, at an
 #     8-byte boundary (a 16-byte one when the type's alignment asks for it)
 #   - a variadic argument is passed as a named one is; the caller sets al (amd64/isel.iyi)
-# i128 is refused by name.
+#   - an i128 is two INTEGER eightbytes, low then high (psABI 3.2.3): two registers when two are free, else 16
+#     bytes of the stack area at a 16-byte boundary, never one half in each; a later integer argument still takes
+#     a register the i128 left free
+# An integer over 128 bits is refused by name.
 pub def sysv_assign_call(layout : DataLayout, desc : TargetDesc, params : Array(IrType), fixed : Int32, sret_first : Bool, byval : Array(Int64), byval_align : Array(Int64)) : CallAssignment | String
   gpr_next = 0
   fpr_next = 0
@@ -297,8 +300,18 @@ pub def sysv_assign_call(layout : DataLayout, desc : TargetDesc, params : Array(
         args << [LeafLoc.new(2, -1, stack, t.bits, true, t)]
         stack = stack + 8_i64
       end
+    elsif t.int? && t.bits == 128
+      halves = flatten_leaves(layout, t)
+      if gpr_next + 2 <= desc.integer_args.size # i128-never-split
+        args << [LeafLoc.new(0, desc.integer_args[gpr_next], -1_i64, 64, false, halves[0][1]), LeafLoc.new(0, desc.integer_args[gpr_next + 1], -1_i64, 64, false, halves[1][1])]
+        gpr_next = gpr_next + 2
+      else
+        stack = ((stack + 15_i64) // 16_i64) * 16_i64 # i128-stack-alignment
+        args << [LeafLoc.new(2, -1, stack, 64, false, halves[0][1]), LeafLoc.new(2, -1, stack + 8_i64, 64, false, halves[1][1])]
+        stack = stack + 16_i64
+      end
     elsif t.int? && t.bits > 64
-      return "an #{t} argument is not lowered for x86_64 yet"
+      return "an #{t} argument is not lowered for x86_64"
     elsif t.int? || t.pointer?
       bits = t.int? ? t.bits : 64
       if gpr_next < desc.integer_args.size
@@ -345,7 +358,12 @@ pub def sysv_assign_return(layout : DataLayout, desc : TargetDesc, t : IrType) :
   if t.float?
     return [LeafLoc.new(1, desc.fp_results[0], -1_i64, t.bits, true, t)]
   end
-  return "an #{t} result is not lowered for x86_64 yet" if t.int? && t.bits > 64
+  if t.int? && t.bits == 128
+    # rax holds the low half and rdx the high one (psABI 3.2.3, the INTEGER return sequence).
+    halves = flatten_leaves(layout, t)
+    return [LeafLoc.new(0, desc.integer_results[0], -1_i64, 64, false, halves[0][1]), LeafLoc.new(0, desc.integer_results[1], -1_i64, 64, false, halves[1][1])]
+  end
+  return "an #{t} result is not lowered for x86_64" if t.int? && t.bits > 64
   if t.int? || t.pointer?
     return [LeafLoc.new(0, desc.integer_results[0], -1_i64, t.int? ? t.bits : 64, false, t)]
   end

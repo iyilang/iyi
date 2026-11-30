@@ -46,6 +46,10 @@ pub enum XOp
   LeaSym
   # gpr <- contents of the GOT entry of sym (mov, rip-relative)
   LoadGot
+  # gpr <- the thread pointer: mov r64, %fs:0 (the TCB's first word holds the thread pointer itself)
+  LoadTp
+  # gpr <- uses[0] + the local-exec offset of sym (lea with the TPOFF32 relocation)
+  LeaTpOff
   # dst <- [uses[0] + imm]; size bits; signed extends into 64, else zero-extends; fp loads movss or movsd
   Load
   # [uses[1] + imm] <- uses[0]; size bits
@@ -95,6 +99,10 @@ pub enum XOp
   Shr
   # tied: dst <- dst >> cl, signed
   Sar
+  # tied: dst <- dst << cl, the vacated low bits filled from the top of uses[1]; uses[2] is rcx (shld)
+  Shld
+  # tied: dst <- dst >> cl, the vacated high bits filled from the bottom of uses[1]; uses[2] is rcx (shrd)
+  Shrd
   # tied: dst <- dst << imm (imm 0..63)
   ShlImm
   ShrImm
@@ -135,6 +143,11 @@ pub enum XOp
   CallInd
   # branch through uses[0]
   JmpInd
+  # gpr <- address of jump table `table` (lea, rip-relative, against the table's symbol)
+  LeaTable
+  # jmp [uses[0] + uses[1] * 8]: through entry uses[1] of jump table `table`, whose address is uses[0]; the
+  # successors are the table's entries
+  JmpTable
   Ret
   # trap
   Ud2
@@ -153,6 +166,16 @@ pub enum XOp
   CvtF2I
   # xmm <- xmm; size is the destination width
   CvtF2F
+  # lock cmpxchg [uses[0]], uses[1]; size bits. uses[2] is rax, the expected value; defs rax, the value found;
+  # ZF says the two were equal and the memory took uses[1]
+  LockCmpxchg
+  # tied: lock xadd [uses[1]], dst; size bits: dst <- the value found, and the memory takes the sum
+  LockXadd
+  # tied: xchg [uses[1]], dst; size bits: dst <- the value found, and the memory takes dst (the processor locks
+  # an xchg with a memory operand without the prefix)
+  Xchg
+  # mfence: every earlier store is visible before any later load
+  Mfence
   # the bytes of an inline asm template (see AsmBody and amd64/asm.iyi); its operands are named registers
   InlineAsm
 end
@@ -188,6 +211,8 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::Xor if v == XOp::Xor.value.to_i32
   return XOp::Imul if v == XOp::Imul.value.to_i32
   return XOp::Adc if v == XOp::Adc.value.to_i32
+  return XOp::LoadTp if v == XOp::LoadTp.value.to_i32
+  return XOp::LeaTpOff if v == XOp::LeaTpOff.value.to_i32
   return XOp::Sbb if v == XOp::Sbb.value.to_i32
   return XOp::AddImm if v == XOp::AddImm.value.to_i32
   return XOp::SubImm if v == XOp::SubImm.value.to_i32
@@ -197,6 +222,8 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::Shl if v == XOp::Shl.value.to_i32
   return XOp::Shr if v == XOp::Shr.value.to_i32
   return XOp::Sar if v == XOp::Sar.value.to_i32
+  return XOp::Shld if v == XOp::Shld.value.to_i32
+  return XOp::Shrd if v == XOp::Shrd.value.to_i32
   return XOp::ShlImm if v == XOp::ShlImm.value.to_i32
   return XOp::ShrImm if v == XOp::ShrImm.value.to_i32
   return XOp::SarImm if v == XOp::SarImm.value.to_i32
@@ -218,6 +245,8 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::Call if v == XOp::Call.value.to_i32
   return XOp::CallInd if v == XOp::CallInd.value.to_i32
   return XOp::JmpInd if v == XOp::JmpInd.value.to_i32
+  return XOp::LeaTable if v == XOp::LeaTable.value.to_i32
+  return XOp::JmpTable if v == XOp::JmpTable.value.to_i32
   return XOp::Ret if v == XOp::Ret.value.to_i32
   return XOp::Ud2 if v == XOp::Ud2.value.to_i32
   return XOp::FAdd if v == XOp::FAdd.value.to_i32
@@ -229,6 +258,10 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::CvtI2F if v == XOp::CvtI2F.value.to_i32
   return XOp::CvtF2I if v == XOp::CvtF2I.value.to_i32
   return XOp::CvtF2F if v == XOp::CvtF2F.value.to_i32
+  return XOp::LockCmpxchg if v == XOp::LockCmpxchg.value.to_i32
+  return XOp::LockXadd if v == XOp::LockXadd.value.to_i32
+  return XOp::Xchg if v == XOp::Xchg.value.to_i32
+  return XOp::Mfence if v == XOp::Mfence.value.to_i32
   return XOp::InlineAsm if v == XOp::InlineAsm.value.to_i32
   raise "amd64: opcode #{v} is not an XOp member"
 end
@@ -240,6 +273,7 @@ pub def amd64_role(op : XOp) : Role
   return Role::Branch if op == XOp::Jmp
   return Role::CondBranch if op == XOp::Jcc
   return Role::IndirectBranch if op == XOp::JmpInd
+  return Role::TableBranch if op == XOp::JmpTable
   return Role::Return if op == XOp::Ret
   return Role::Trap if op == XOp::Ud2
   return Role::PushRecord if op == XOp::PushFp

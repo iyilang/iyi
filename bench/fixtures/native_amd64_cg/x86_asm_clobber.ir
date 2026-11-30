@@ -1,0 +1,35 @@
+; iyi-ir 1
+module "x86_asm_clobber"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The x86_64 twin of bench/fixtures/native_cg/asm_clobber.ir: the same program, with the template written for x86_64.
+declare external i32 @printf(ptr, ...)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+
+; The first six parameters arrive in registers and the rest on the stack; the live result must survive a template
+; that writes every callee-saved register, and so must the caller's values.
+define internal i64 @clobbered(i64 %d0, i64 %d1, i64 %d2, i64 %d3, i64 %d4, i64 %d5, i64 %d6, i64 %d7, i64 %d8, i64 %d9, i64 %seed) {
+entry:
+  %a = add i64 %seed, 1
+  call void () asm sideeffect "movq $$99, %rbx; movq $$99, %r12; movq $$99, %r13; movq $$99, %r14; movq $$99, %r15", "~{rbx},~{r12},~{r13},~{r14},~{r15}"()
+  ret i64 %a
+}
+
+define internal i64 @scratched(i64 %seed) {
+entry:
+  %a = add i64 %seed, 1
+  call void () asm sideeffect "movq $$99, %rax; movq $$99, %rcx; movq $$99, %rdx", "~{rax},~{rcx},~{rdx}"()
+  ret i64 %a
+}
+
+define i32 @main() {
+entry:
+  %a = add i64 1, 100
+  %v = call i64 (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) @clobbered(i64 0, i64 1, i64 2, i64 3, i64 4, i64 5, i64 6, i64 7, i64 8, i64 9, i64 100)
+  %w = call i64 (i64) @scratched(i64 100)
+  %sum = add i64 %a, %v
+  %both = add i64 %sum, %w
+  %result = sub i64 %both, 202
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i64 %result)
+  ret i32 0
+}

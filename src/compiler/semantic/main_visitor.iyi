@@ -2310,6 +2310,11 @@ pub class MainVisitor < TypeNodeHost
       end
     elsif t.is_a?(ModuleType) && @in_type_args == 0 && !t.is_a?(LibType)
       set_type(node, t.as(ModuleType).metaclass)
+    elsif t.is_a?(GenericInstanceType) && @in_type_args == 0
+      # Hosted main_visitor.cr:249-260 (check_type_in_type_args) names the metaclass of any
+      # type outside type arguments, so an alias of a generic instance is a receiver whose
+      # class methods are found: `Bytes.new(n)` with `alias Bytes = Slice(UInt8)`.
+      set_type(node, type_node_metaclass(t) || t)
     else
       set_type(node, t)
     end

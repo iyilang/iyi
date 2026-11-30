@@ -948,8 +948,8 @@ file, read and written by that host alone:
 - `bench/selfhost_stage_one_exercise.sh`: stage one is held to its `run`
   phase, with the option, path, source-protection and library checks darwin
   runs, and a program that calls C refused by the symbol's name.
-- `bench/selfhost_samples_exercise.sh`: the 28 samples built by stage one, 15
-  the same as the hosted build and 13 refused with darwin's diagnostics, and
+- `bench/selfhost_samples_exercise.sh`: the 28 samples built by stage one, 16
+  the same as the hosted build and 12 refused with darwin's diagnostics, and
   two mutations of the lowering's target-specific places
   (`IyiThread.program_calls_c?` answering yes; the thread-local class
   variable accessor path not taken).

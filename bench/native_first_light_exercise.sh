@@ -431,11 +431,13 @@ import std/process::{Process}' \
   '    File.chmod(output, 493)' '    File.chmod(output, 493)
     Process.run("cc", ["--version"])'
 prove_mutation "mix: an object marked with another producer" "$DRIVER_SRC" check_mix -- \
-  '  objects = [program.as(ObjectFile), rt.as(ObjectFile)]' '  rt_obj = rt.as(ObjectFile)
-  rt_obj.producer = "llvm"
-  objects = [program.as(ObjectFile), rt_obj]'
+  '  return [program.as(ObjectFile), rt.as(ObjectFile)] if darwin' '  if darwin
+    rt_obj = rt.as(ObjectFile)
+    rt_obj.producer = "llvm"
+    return [program.as(ObjectFile), rt_obj]
+  end'
 prove_mutation "helpers: the runtime object is dropped from the link" "$DRIVER_SRC" check_drop_helpers -- \
-  '  objects = [program.as(ObjectFile), rt.as(ObjectFile)]' '  objects = [program.as(ObjectFile)]'
+  '  return [program.as(ObjectFile), rt.as(ObjectFile)] if darwin' '  return [program.as(ObjectFile)] if darwin'
 prove_mutation "import: libSystem resolves to no library at all" "$LINK_SRC" check_no_library -- \
   '    if owner == ""
       return MachOLibs::LIBSYSTEM_ORDINAL' '    if owner == ""

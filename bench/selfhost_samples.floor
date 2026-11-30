@@ -67,7 +67,7 @@ samples/iyi/derive.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'S
 samples/iyi/enums.iyi@windows-x86_64	refused	iyi: panic: type mismatch for return type: expected Array(Enum), got Array(Samples::Enums::Level)
 samples/iyi/errors.iyi@windows-x86_64	refused	iyi: panic: lower: visit(an exhaustive case (hosted cleanup_transformer.cr: replace_unreachable_if_needed)) (hosted codegen.cr) is not ported yet
 samples/iyi/files.iyi@windows-x86_64	same
-samples/iyi/format.iyi@windows-x86_64	refused	iyi: panic: unsupported node: Splat
+samples/iyi/format.iyi@windows-x86_64	same
 samples/iyi/formatting.iyi@windows-x86_64	same
 samples/iyi/generics.iyi@windows-x86_64	refused	iyi: panic: undefined constant X
 samples/iyi/grid.iyi@windows-x86_64	same

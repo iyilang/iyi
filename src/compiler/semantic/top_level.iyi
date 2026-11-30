@@ -5111,6 +5111,8 @@ pub class TopLevelVisitor < Visitor
   # write, one `forall` name for each parameter the generic declares.
   def iyi_generic_impl_spelling(node : ImplDef, target : Generic) : String
     base = @program.lookup_type_node?(target.name, @current_type)
+    # Hosted lookup_type: an alias of the generic spells the generic's parameters.
+    base = @program.remove_alias?(base) if base.is_a?(AliasType)
     vars = impl_generic_vars(base)
     if vars.nil? || base.nil?
       return "impl #{node.trait.to_s} for #{target.name.to_s}(T) forall T"

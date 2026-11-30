@@ -831,6 +831,51 @@ check_link_align() {
   [ "$(cat "$WORK/link_align.status")" = 0 ] || bad=1
   return "$bad"
 }
+# check_libc_subset DRV: the C subset of an x86_64 Linux program (compiler/native/rt/libc_linux_x86_64.ir, a prototype
+# pending the owner's decision). libc_subset calls each of its functions, and libc_own defines putchar itself and
+# takes exit and malloc: each, linked through the ELF executable linker with the subset (`link_elf link-c`), prints
+# and exits as the same object linked by cc with glibc. libc_other calls getppid, which the subset does not have,
+# and that link is refused by the symbol's name with nothing written.
+check_libc_subset() {
+  local drv=$1 name
+  [ -s "$START" ] && [ -s "$RTFREE" ] || return 124
+  for name in libc_subset libc_own libc_other; do
+    rm -f "$WORK/t.$name.o" "$WORK/t.$name.elf"
+    if ! "$drv" obj "$(native_path "$XFIX/$name.ir")" "$(native_path "$WORK/t.$name.o")" >"$WORK/t.$name.log" 2>&1 || [ ! -s "$WORK/t.$name.o" ]; then
+      cat "$WORK/t.$name.log"
+      return 124
+    fi
+  done
+  for name in libc_subset libc_own; do
+    if ! cc "$WORK/t.$name.o" -o "$WORK/t.$name.cc" >"$WORK/t.$name.cc.link.log" 2>&1; then
+      cat "$WORK/t.$name.cc.link.log"
+      return 124
+    fi
+    run_program "$WORK/t.$name.cc" "$WORK/t.$name.cc"
+    [ "$?" -eq 0 ] || return 124
+    if ! "$LINKER" link-c "$(native_path "$WORK/t.$name.elf")" _start "$(native_path "$START")" "$(native_path "$WORK/t.$name.o")" \
+        "$(native_path "$RTFREE")" >"$WORK/t.$name.elf.link.log" 2>&1; then
+      echo "$name: the link with the C subset fails: $(tail -n 1 "$WORK/t.$name.elf.link.log")"
+      return 1
+    fi
+    chmod +x "$WORK/t.$name.elf"
+    run_program "$WORK/t.$name.elf" "$WORK/t.$name.elf"
+    [ "$?" -ne 2 ] || return 124
+    printf '%s status %s, with cc and glibc %s\n' "$name" "$(cat "$WORK/t.$name.elf.status")" "$(cat "$WORK/t.$name.cc.status")"
+    diff "$WORK/t.$name.elf.out" "$WORK/t.$name.cc.out" | head -n 8
+    same_run "$WORK/t.$name.elf" "$WORK/t.$name.cc" || return 1
+  done
+  if "$LINKER" link-c "$(native_path "$WORK/t.libc_other.elf")" _start "$(native_path "$START")" "$(native_path "$WORK/t.libc_other.o")" \
+      "$(native_path "$RTFREE")" >"$WORK/t.libc_other.elf.link.log" 2>&1; then
+    echo "libc_other: linked, though getppid is not in the C subset"
+    return 1
+  fi
+  if ! grep -q 'undefined symbol getppid, referenced from object ' "$WORK/t.libc_other.elf.link.log" || [ -e "$WORK/t.libc_other.elf" ]; then
+    echo "libc_other: the refusal does not name getppid, or an executable was written: $(tail -n 1 "$WORK/t.libc_other.elf.link.log")"
+    return 1
+  fi
+  echo "libc_other: refused, undefined symbol getppid"
+}
 check_x86_asm_explicit() { check_fixture "$1" x86_asm_explicit; }
 check_x86_narrow_asm() { check_fixture "$1" x86_narrow_asm; }
 check_x86_asm_clobber() { check_fixture "$1" x86_asm_clobber; }
@@ -932,6 +977,16 @@ if [ "$runs" -eq 1 ]; then
     cat "$WORK/tls_hosted_twin.log" 2>/dev/null
     fail "the tls_hosted twin does not build and run"
   fi
+
+  echo "== 7e. the C subset (a prototype): its functions run as glibc's, a program's own definition wins, and any other C name is refused"
+  for allocator in linear pin; do
+    if IYI_NATIVE_REGALLOC=$allocator check_libc_subset "$DRV" >"$WORK/check_libc_subset.$allocator.log" 2>&1; then
+      echo "check_libc_subset under $allocator: $(grep -c ' status ' "$WORK/check_libc_subset.$allocator.log") programs equal to cc and glibc, and getppid refused"
+    else
+      cat "$WORK/check_libc_subset.$allocator.log"
+      fail "check_libc_subset under $allocator"
+    fi
+  done
 
   echo "== 8. no instruction addresses memory below rsp: the red zone is never used"
   disassembler=${LLVM_OBJDUMP:-}
@@ -1498,12 +1553,33 @@ prove_mutation "inline asm: a tie constraint of any number of digits is converte
     tied = body.to_i' \
   '    tied = body.to_i' \
   check_named_refusals
+LIBC_TEXT=src/compiler/native/rt/libc_linux_amd64_text.iyi
+prove_mutation "C subset: every function of it is linked, so a program's own putchar clashes with the subset's" src/compiler/native/driver.iyi \
+  '    if wanted.has_key?(fn.name) # libc-subset-member' \
+  '    if true # libc-subset-member' \
+  check_libc_subset link_elf
+prove_mutation "C subset: no function of it is linked, so a program that calls exit is refused" src/compiler/native/driver.iyi \
+  '  return nil if taken == 0 # libc-subset-none' \
+  '  return nil if taken >= 0 # libc-subset-none' \
+  check_libc_subset link_elf
+prove_mutation "C subset: putchar gives back the int it was given, not the byte as unsigned char" "$LIBC_TEXT" \
+  'lines << "  %u = and i32 %c, 255"' \
+  'lines << "  %u = and i32 %c, 511"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: malloc rounds a block to 8 bytes, so a block is not 16-byte aligned" "$LIBC_TEXT" \
+  'lines << "  %rounded = and i64 %n15, -16"' \
+  'lines << "  %rounded = and i64 %n15, -8"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: puts gives the length without the newline" "$LIBC_TEXT" \
+  'lines << "  %n1 = add i64 %len, 1"' \
+  'lines << "  %n1 = add i64 %len, 0"' \
+  check_libc_subset link_elf
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 95 ] || fail "the mutation inventory is not 95"
+[ "$mutation_total" -eq 100 ] || fail "the mutation inventory is not 100"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 95 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 100 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 95 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 100 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

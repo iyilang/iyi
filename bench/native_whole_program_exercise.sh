@@ -525,18 +525,19 @@ if [ "$runs_linux" -eq 1 ]; then
 fi
 
 echo "== 2d. a program that calls a C function is refused for $LINUX_TARGET by the symbol's name"
-# An x86_64 Linux program is a static executable with no libc (SPEC III.9: the prelude issues raw system calls), so
-# a C function has nothing to resolve to. The refusal is the link's, and nothing is written.
+# An x86_64 Linux program is a static executable with no libc (SPEC III.9: the prelude issues raw system calls). A C
+# function outside the C subset the link may take (rt/libc_linux_x86_64.ir, a prototype pending the owner's decision) has
+# nothing to resolve to. The refusal is the link's, and nothing is written.
 if [ "$runs_linux" -ne 1 ]; then
   host_limited "whole-program: the x86_64 Linux link is run on Linux x86_64 only"
 else
   mkdir -p "$work/calls_c"
   cat >"$work/calls_c/calls_c.iyi" <<'IYI'
-@[Unsafe("calls getpid in libc, which an x86_64 Linux program does not link")]
+@[Unsafe("calls getppid in libc, which an x86_64 Linux program does not link")]
 lib LibC
-  fun getpid : Int32
+  fun getppid : Int32
 end
-puts LibC.getpid > 0
+puts LibC.getppid > 0
 IYI
   if ! "$iyi" build --no-debug --emit llvm-ir -o "$(native_path "$work/calls_c/hosted")" "$(native_path "$work/calls_c/calls_c.iyi")" >"$work/calls_c/hosted.log" 2>&1 || [ ! -f "$work/calls_c/hosted.ll" ]; then
     cat "$work/calls_c/hosted.log"
@@ -544,9 +545,9 @@ IYI
   elif ! "$tools/iyi-ir$EXE" import "$(native_path "$work/calls_c/hosted.ll")" >"$work/calls_c/p.ir" 2>"$work/calls_c/import.err"; then
     fail "the program that calls C is refused by the import: $(import_refusal "$work/calls_c/import.err" "$work/calls_c/p.ir")"
   elif "$tools/compile_native$EXE" "$(native_path "$work/calls_c/p.ir")" -o "$(native_path "$work/calls_c/exe")" --target "$LINUX_TARGET" >"$work/calls_c/log" 2>&1; then
-    fail "a program that calls getpid was built for $LINUX_TARGET"
-  elif [ "$(cat "$work/calls_c/log")" = "iyi-compile-native: $(native_path "$work/calls_c/p.ir"): undefined symbol getpid, referenced from object 1" ] && [ ! -e "$work/calls_c/exe" ]; then
-    echo "   refused: undefined symbol getpid, referenced from object 1"
+    fail "a program that calls getppid was built for $LINUX_TARGET"
+  elif [ "$(cat "$work/calls_c/log")" = "iyi-compile-native: $(native_path "$work/calls_c/p.ir"): undefined symbol getppid, referenced from object 1" ] && [ ! -e "$work/calls_c/exe" ]; then
+    echo "   refused: undefined symbol getppid, referenced from object 1"
   else
     fail "the refusal does not name the C function: $(head -n 1 "$work/calls_c/log")"
   fi

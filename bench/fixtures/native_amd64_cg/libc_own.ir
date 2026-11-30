@@ -1,0 +1,36 @@
+; iyi-ir 1
+module "libc_own"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; A program that defines putchar itself, writing each byte twice, and takes exit and malloc from the C subset
+; (compiler/native/rt/libc_linux_x86_64.ir, a prototype pending the owner's decision). The link takes the subset's
+; functions the program leaves undefined and no other, so its own putchar is the one called, as cc links it over
+; glibc's: both print "o k" and a newline with each byte doubled, and exit 3.
+declare ptr @malloc(i64)
+declare void @exit(i32)
+
+define i32 @putchar(i32 %c) {
+entry:
+  %slot = alloca [2 x i8], align 1
+  %b = trunc i32 %c to i8
+  store i8 %b, ptr %slot, align 1
+  %s1 = getelementptr i8, ptr %slot, i64 1
+  store i8 %b, ptr %s1, align 1
+  %p = ptrtoint ptr %slot to i64
+  %r = call i64 (i64, i64, i64, i64) asm sideeffect "syscall", "={rax},0,{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}"(i64 1, i64 1, i64 %p, i64 2)
+  ret i32 %c
+}
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %m = call ptr (i64) @malloc(i64 24)
+  store i8 107, ptr %m, align 1
+  %a = call i32 (i32) @putchar(i32 111)
+  %sp = call i32 (i32) @putchar(i32 32)
+  %k = load i8, ptr %m, align 1
+  %k32 = zext i8 %k to i32
+  %b = call i32 (i32) @putchar(i32 %k32)
+  %nl = call i32 (i32) @putchar(i32 10)
+  call void (i32) @exit(i32 3)
+  unreachable
+}

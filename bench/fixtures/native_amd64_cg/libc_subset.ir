@@ -1,0 +1,216 @@
+; iyi-ir 1
+module "libc_subset"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Every function of the x86_64 Linux C subset (compiler/native/rt/libc_linux_x86_64.ir, a prototype pending the
+; owner's decision), called the way a program calls libc. The gate links it with cc and glibc and through the ELF
+; executable linker with the subset (`link_elf link-c`): both must print the same and exit 42. It prints only what
+; C pins down: values, signs, and whether a pointer is aligned, distinct or null.
+@word = private constant [7 x i8] c"subset\00"
+
+declare i32 @putchar(i32)
+declare i32 @puts(ptr)
+declare ptr @malloc(i64)
+declare void @free(ptr)
+declare ptr @calloc(i64, i64)
+declare ptr @realloc(ptr, i64)
+declare i32 @getpid()
+declare i64 @time(ptr)
+declare ptr @strchr(ptr, i32)
+declare ptr @memset(ptr, i32, i64)
+declare i32 @memcmp(ptr, ptr, i64)
+declare i32 @abs(i32)
+declare i64 @labs(i64)
+declare void @exit(i32)
+
+; A non-negative number in decimal, then a space.
+define internal void @num(i64 %n) {
+entry:
+  %big = icmp uge i64 %n, 10
+  br i1 %big, label %high, label %low
+high:
+  %q = udiv i64 %n, 10
+  call void (i64) @digits(i64 %q)
+  br label %low
+low:
+  %d = urem i64 %n, 10
+  %d32 = trunc i64 %d to i32
+  %c = add i32 %d32, 48
+  %r = call i32 (i32) @putchar(i32 %c)
+  %s = call i32 (i32) @putchar(i32 32)
+  ret void
+}
+
+define internal void @digits(i64 %n) {
+entry:
+  %big = icmp uge i64 %n, 10
+  br i1 %big, label %high, label %low
+high:
+  %q = udiv i64 %n, 10
+  call void (i64) @digits(i64 %q)
+  br label %low
+low:
+  %d = urem i64 %n, 10
+  %d32 = trunc i64 %d to i32
+  %c = add i32 %d32, 48
+  %r = call i32 (i32) @putchar(i32 %c)
+  ret void
+}
+
+define internal void @flag(i1 %b) {
+entry:
+  %v = zext i1 %b to i64
+  call void (i64) @num(i64 %v)
+  ret void
+}
+
+define internal void @line() {
+entry:
+  %r = call i32 (i32) @putchar(i32 10)
+  ret void
+}
+
+; The sign of a comparison: 0 below, 1 equal, 2 above.
+define internal void @sign(i32 %v) {
+entry:
+  %neg = icmp slt i32 %v, 0
+  %pos = icmp sgt i32 %v, 0
+  %p = select i1 %pos, i64 2, i64 1
+  %s = select i1 %neg, i64 0, i64 %p
+  call void (i64) @num(i64 %s)
+  ret void
+}
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %buf = alloca [8 x i8], align 8
+  %slot = alloca i64, align 8
+  ; putchar gives the byte as unsigned char; puts gives a non-negative count (glibc: the length plus one).
+  %pc = call i32 (i32) @putchar(i32 321)
+  call void () @line()
+  %pc64 = zext i32 %pc to i64
+  call void (i64) @num(i64 %pc64)
+  %pu = call i32 (ptr) @puts(ptr @word)
+  %pu64 = sext i32 %pu to i64
+  call void (i64) @num(i64 %pu64)
+  call void () @line()
+  ; malloc of 0 to 40 bytes: each non-null, 16-byte aligned, and not the block before it.
+  br label %mhead
+mhead:
+  %i = phi i64 [ 0, label %entry ], [ %i2, label %mbody ]
+  %prev = phi i64 [ 0, label %entry ], [ %pi, label %mbody ]
+  %bad = phi i64 [ 0, label %entry ], [ %bad2, label %mbody ]
+  %more = icmp ule i64 %i, 40
+  br i1 %more, label %mbody, label %mdone
+mbody:
+  %p = call ptr (i64) @malloc(i64 %i)
+  %pi = ptrtoint ptr %p to i64
+  %null = icmp eq i64 %pi, 0
+  %low = and i64 %pi, 15
+  %mis = icmp ne i64 %low, 0
+  %same = icmp eq i64 %pi, %prev
+  %b1 = or i1 %null, %mis
+  %b2 = or i1 %b1, %same
+  %bz = zext i1 %b2 to i64
+  %bad2 = add i64 %bad, %bz
+  %i2 = add i64 %i, 1
+  br label %mhead
+mdone:
+  call void (i64) @num(i64 %bad)
+  ; realloc keeps the bytes it can: grown, then shrunk; realloc of null allocates.
+  %q = call ptr (i64) @malloc(i64 5)
+  store i8 97, ptr %q, align 1
+  %q1 = getelementptr i8, ptr %q, i64 1
+  store i8 98, ptr %q1, align 1
+  %q4 = getelementptr i8, ptr %q, i64 4
+  store i8 101, ptr %q4, align 1
+  %g = call ptr (ptr, i64) @realloc(ptr %q, i64 300)
+  %g4 = getelementptr i8, ptr %g, i64 4
+  %ge = load i8, ptr %g4, align 1
+  %ge64 = zext i8 %ge to i64
+  call void (i64) @num(i64 %ge64)
+  %s = call ptr (ptr, i64) @realloc(ptr %g, i64 2)
+  %s1 = getelementptr i8, ptr %s, i64 1
+  %sb = load i8, ptr %s1, align 1
+  %sb64 = zext i8 %sb to i64
+  call void (i64) @num(i64 %sb64)
+  call void (ptr) @free(ptr %s)
+  %rn = call ptr (ptr, i64) @realloc(ptr null, i64 8)
+  %rnn = icmp ne ptr %rn, null
+  call void (i1) @flag(i1 %rnn)
+  call void () @line()
+  ; calloc: zeroed bytes; a count times size that overflows gives null.
+  %c = call ptr (i64, i64) @calloc(i64 64, i64 1)
+  br label %chead
+chead:
+  %k = phi i64 [ 0, label %mdone ], [ %k2, label %cbody ]
+  %sum = phi i64 [ 0, label %mdone ], [ %sum2, label %cbody ]
+  %cmore = icmp ult i64 %k, 64
+  br i1 %cmore, label %cbody, label %cdone
+cbody:
+  %ck = getelementptr i8, ptr %c, i64 %k
+  %cv = load i8, ptr %ck, align 1
+  %cv64 = zext i8 %cv to i64
+  %sum2 = add i64 %sum, %cv64
+  %k2 = add i64 %k, 1
+  br label %chead
+cdone:
+  call void (i64) @num(i64 %sum)
+  %over = call ptr (i64, i64) @calloc(i64 -1, i64 16)
+  %overnull = icmp eq ptr %over, null
+  call void (i1) @flag(i1 %overnull)
+  call void () @line()
+  ; strchr: a byte inside, the terminator, a byte not there.
+  %w0 = ptrtoint ptr @word to i64
+  %f = call ptr (ptr, i32) @strchr(ptr @word, i32 98)
+  %fi = ptrtoint ptr %f to i64
+  %fo = sub i64 %fi, %w0
+  call void (i64) @num(i64 %fo)
+  %z = call ptr (ptr, i32) @strchr(ptr @word, i32 256)
+  %zi = ptrtoint ptr %z to i64
+  %zo = sub i64 %zi, %w0
+  call void (i64) @num(i64 %zo)
+  %n = call ptr (ptr, i32) @strchr(ptr @word, i32 122)
+  %nn = icmp eq ptr %n, null
+  call void (i1) @flag(i1 %nn)
+  ; memset returns its destination and fills the low byte of its value.
+  %ms = call ptr (ptr, i32, i64) @memset(ptr %buf, i32 376, i64 3)
+  %msame = icmp eq ptr %ms, %buf
+  call void (i1) @flag(i1 %msame)
+  %b2p = getelementptr i8, ptr %buf, i64 2
+  %b2v = load i8, ptr %b2p, align 1
+  %b2v64 = zext i8 %b2v to i64
+  call void (i64) @num(i64 %b2v64)
+  ; memcmp's sign, with bytes compared unsigned.
+  store i8 200, ptr %b2p, align 1
+  %m1 = call i32 (ptr, ptr, i64) @memcmp(ptr %buf, ptr @word, i64 3)
+  call void (i32) @sign(i32 %m1)
+  %m2 = call i32 (ptr, ptr, i64) @memcmp(ptr @word, ptr @word, i64 6)
+  call void (i32) @sign(i32 %m2)
+  %m3 = call i32 (ptr, ptr, i64) @memcmp(ptr @word, ptr %buf, i64 1)
+  call void (i32) @sign(i32 %m3)
+  call void () @line()
+  ; abs and labs.
+  %a = call i32 (i32) @abs(i32 -42)
+  %a64 = sext i32 %a to i64
+  call void (i64) @num(i64 %a64)
+  %la = call i64 (i64) @labs(i64 -7000000000)
+  call void (i64) @num(i64 %la)
+  ; time stores what it returns, and getpid is the same twice and positive.
+  %t = call i64 (ptr) @time(ptr %slot)
+  %ts = load i64, ptr %slot, align 8
+  %teq = icmp eq i64 %t, %ts
+  call void (i1) @flag(i1 %teq)
+  %tn = call i64 (ptr) @time(ptr null)
+  %tlate = icmp sge i64 %tn, %t
+  call void (i1) @flag(i1 %tlate)
+  %p1 = call i32 () @getpid()
+  %p2 = call i32 () @getpid()
+  %peq = icmp eq i32 %p1, %p2
+  %ppos = icmp sgt i32 %p1, 0
+  %pok = and i1 %peq, %ppos
+  call void (i1) @flag(i1 %pok)
+  call void () @line()
+  call void (i32) @exit(i32 42)
+  unreachable
+}

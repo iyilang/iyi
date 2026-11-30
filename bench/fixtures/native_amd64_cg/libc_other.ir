@@ -1,0 +1,15 @@
+; iyi-ir 1
+module "libc_other"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; A program that calls exit, which the C subset (compiler/native/rt/libc_linux_x86_64.ir, a prototype pending the
+; owner's decision) has, and getppid, which it has not: the link refuses getppid by its name.
+declare i32 @getppid()
+declare void @exit(i32)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %p = call i32 () @getppid()
+  call void (i32) @exit(i32 %p)
+  unreachable
+}

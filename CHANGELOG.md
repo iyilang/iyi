@@ -14,8 +14,13 @@
   escapes upper case in paths, which leaves every existing lower-case
   checkout where it was. `iyi mod download -json` writes a reusable source
   archive and reports its cache paths and hashes; `iyi mod verify` checks
-  cached module trees. `bench/packages_proxy_mutations.sh` proves each
-  security guard is caught when deleted.
+  cached module trees. HTTPS sources and the checksum log are fetched by
+  `iyi-fetch`, shipped beside `iyi`, not curl: a zip may be 500 MiB and a
+  manifest 16 MiB, a fetch ends after a 30 s stall or 30 minutes in all,
+  and a helper exit other than an HTTP status, a failed fetch or the cap
+  is a broken installation, never a missing module.
+  `bench/packages_proxy_mutations.sh` proves each security guard is caught
+  when deleted.
 
 - **HTTPS fetch helper (PR 294).** Packages carry `iyi-fetch` beside the
   compiler, the fetcher #292's module proxy runs instead of curl. It speaks

@@ -162,7 +162,6 @@ module Iyi::Mod
         return text
       end
       if bytes = Proxy.get(path, "@v/#{Proxy.escape("v#{version}")}.mod")
-        raise ModError.new("#{path} v#{version}: iyi.mod exceeds 16 MiB") if bytes.size > 16 * 1024 * 1024
         text = String.new(bytes)
         yield text
         store_download(cached, bytes)

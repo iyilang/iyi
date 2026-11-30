@@ -5,7 +5,32 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IYI="${IYI:-$ROOT/.build/iyi}"
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+SERVER_PID=
+cleanup() {
+  if [ -n "$SERVER_PID" ]; then kill "$SERVER_PID" 2>/dev/null || :; wait "$SERVER_PID" 2>/dev/null || :; fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY no_proxy NO_PROXY SSL_CERT_DIR
+PY=
+for candidate in "$(command -v python3 || :)" /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do
+  [ -x "$candidate" ] || continue
+  if "$candidate" -c 'import ssl,sys; sys.exit(not ssl.HAS_TLSv1_3)' 2>/dev/null; then PY="$candidate"; break; fi
+done
+[ -n "$PY" ] || { echo 'proxy gate: no Python with TLS 1.3 support' >&2; exit 1; }
+PYTHON="$PY" bash "$ROOT/bench/fetch_helper/certs.sh" "$WORK" >"$WORK/certs.log" 2>&1 || { cat "$WORK/certs.log" >&2; exit 1; }
+"$PY" "$ROOT/bench/fetch_server.py" --certs "$WORK" --root "$WORK/proxy" >"$WORK/ports" 2>"$WORK/server.err" &
+SERVER_PID=$!
+for i in $(seq 1 100); do [ -s "$WORK/ports" ] && break; kill -0 "$SERVER_PID" 2>/dev/null || break; sleep .1; done
+[ -s "$WORK/ports" ] || { echo 'proxy gate: fixture server failed to start' >&2; cat "$WORK/server.err" >&2; exit 1; }
+port() { "$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$WORK/ports" "$1"; }
+GOOD="https://127.0.0.1:$(port good)"
+WRONG="https://127.0.0.1:$(port wrong_host)"
+export SSL_CERT_FILE="$WORK/root.pem"
+hits() {
+  "$PY" -c 'import http.client,ssl,sys; c=http.client.HTTPSConnection("127.0.0.1",int(sys.argv[1]),context=ssl.create_default_context(cafile=sys.argv[2])); c.request("GET","/hits"); print(c.getresponse().read().decode())' "$(port good)" "$SSL_CERT_FILE"
+}
+before_hits="$(hits)"
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$WORK/gitconfig" GIT_TERMINAL_PROMPT=0
 printf '[commit]\n gpgsign = false\n[tag]\n gpgsign = false\n' > "$GIT_CONFIG_GLOBAL"
 export IYI_MOD_MIRROR="$WORK/mirror" IYI_SUMDB=off
@@ -56,7 +81,7 @@ for item in "plain@v1.2.3" "crlf@v1.2.3" "link@v1.2.3" "major/v2@v2.0.0" "pseudo
   fi
   cp iyi.sum "$WORK/expected.sum"
   rm -f iyi.sum
-  export IYI_CACHE_DIR="$WORK/proxy-cache" IYI_PROXY="file://$WORK/proxy"
+  export IYI_CACHE_DIR="$WORK/proxy-cache" IYI_PROXY="$GOOD/files"
   "$IYI" mod download -json "$module@$version" > "$WORK/proxy.json"
   cmp "$WORK/expected.sum" iyi.sum
   python3 - "$WORK/direct.json" "$WORK/proxy.json" <<'PY'
@@ -227,19 +252,18 @@ IYI_CACHE_DIR="$WORK/private" IYI_PROXY=off IYI_PRIVATE='example.test/user' IYI_
   "$IYI" get "$module@$version" > /dev/null
 echo 'ok: private module bypasses proxy and sumdb, even under IYI_PROXY=off, as in Go'
 
-# Isolate the PATH from git. Only commands needed by curl and the system
-# compiler/linker are visible to the compiler process.
+# Only the system compiler and linker tools are visible to the compiler.
 mkdir -p "$WORK/tools"
-for cmd in curl cc clang ld as ar xcrun sh dirname uname; do
+for cmd in cc clang ld as ar xcrun sh dirname uname; do
   found="$(command -v "$cmd" || true)"
   [ -z "$found" ] || ln -s "$found" "$WORK/tools/$cmd"
 done
 printf 'module example.test/user/app\nrequire %s %s\n' "$module" "$version" > iyi.mod
 printf 'import example.test/user/plain::{value}\nputs value\n' > main.iyi
 rm -f iyi.sum
-PATH="$WORK/tools" IYI_CACHE_DIR="$WORK/no-git" IYI_SUMDB=off IYI_PROXY="file://$WORK/proxy" \
+PATH="$WORK/tools" IYI_CACHE_DIR="$WORK/no-git" IYI_SUMDB=off IYI_PROXY="$GOOD/files" \
   "$IYI" build main.iyi -o "$WORK/app-bin"
-echo 'ok: build from proxy with no git on PATH'
+echo 'ok: HTTPS build from proxy with no git or curl on PATH'
 rm -rf "$WORK/no-git/mod/$module@$version"
 PATH="$WORK/tools" IYI_CACHE_DIR="$WORK/no-git" IYI_SUMDB=off IYI_PROXY=off \
   "$IYI" build main.iyi -o "$WORK/app-warm"
@@ -272,32 +296,25 @@ grep -q 'not what it was' "$WORK/verify.log"
 echo 'ok: mod verify detects a changed checkout'
 echo 'ok: off uses warm cache and refuses a cold cache'
 
-# A curl shim returns a controlled 500 without a network listener.
-mkdir -p "$WORK/shim"
-real_curl="$(command -v curl)"
-cat > "$WORK/shim/curl" <<SH
-#!/bin/sh
-case "\$*" in
-  *https://failure.invalid/*) printf 500; exit 22;;
-  *https://gone.invalid/*) printf 410; exit 22;;
-esac
-exec "$real_curl" "\$@"
-SH
-chmod +x "$WORK/shim/curl"
-printf 'module example.test/user/app\n' > iyi.mod; rm -f iyi.sum
-PATH="$WORK/shim:$PATH" IYI_CACHE_DIR="$WORK/fallback-404" IYI_SUMDB=off \
-  IYI_PROXY="file://$WORK/absent,file://$WORK/proxy" "$IYI" get "$module@$version" > /dev/null
-printf 'module example.test/user/app\n' > iyi.mod; rm -f iyi.sum
-PATH="$WORK/shim:$PATH" IYI_CACHE_DIR="$WORK/fallback-410" IYI_SUMDB=off \
-  IYI_PROXY="https://gone.invalid,file://$WORK/proxy" "$IYI" get "$module@$version" > /dev/null
-printf 'module example.test/user/app\n' > iyi.mod; rm -f iyi.sum
-if PATH="$WORK/shim:$PATH" IYI_CACHE_DIR="$WORK/fallback-comma" IYI_SUMDB=off \
-  IYI_PROXY="https://failure.invalid,file://$WORK/proxy" "$IYI" get "$module@$version" > /dev/null 2>&1; then
-  echo 'FAIL: comma fell through on 500' >&2; exit 1
-fi
-PATH="$WORK/shim:$PATH" IYI_CACHE_DIR="$WORK/fallback-pipe" IYI_SUMDB=off \
-  IYI_PROXY="https://failure.invalid|file://$WORK/proxy" "$IYI" get "$module@$version" > /dev/null
-echo 'ok: comma falls through on 404 and 410, pipe but not comma on 500'
+# Real status responses and a TLS failure exercise the separator policy.
+for code in 404 410; do
+  printf 'module example.test/user/app\n' > iyi.mod; rm -f iyi.sum
+  IYI_CACHE_DIR="$WORK/fallback-$code" IYI_SUMDB=off \
+    IYI_PROXY="$GOOD/fail/$code,$GOOD/files" "$IYI" get "$module@$version" > /dev/null
+done
+for failure in "$GOOD/fail/500" "$WRONG/files"; do
+  printf 'module example.test/user/app\n' > iyi.mod; rm -f iyi.sum
+  if IYI_CACHE_DIR="$WORK/fallback-comma" IYI_SUMDB=off \
+    IYI_PROXY="$failure,$GOOD/files" "$IYI" get "$module@$version" > /dev/null 2>&1; then
+    echo 'FAIL: comma fell through on server or TLS failure' >&2; exit 1
+  fi
+  IYI_CACHE_DIR="$WORK/fallback-pipe" IYI_SUMDB=off \
+    IYI_PROXY="$failure|$GOOD/files" "$IYI" get "$module@$version" > /dev/null
+  rm -rf "$WORK/fallback-comma" "$WORK/fallback-pipe"
+done
+after_hits="$(hits)"
+[ "$after_hits" -gt "$((before_hits + 1))" ] || { echo 'FAIL: HTTPS fixture received no requests' >&2; exit 1; }
+echo 'ok: HTTPS comma falls through on 404 and 410; pipe falls through on 500 and TLS failure'
 printf 'module example.test/user/app\n' > iyi.mod; rm -f iyi.sum
 IYI_CACHE_DIR="$WORK/latest" IYI_SUMDB=off IYI_PROXY="file://$WORK/proxy" "$IYI" get "$module" > /dev/null
 mv "$WORK/proxy/$module/@v/list" "$WORK/saved-list"

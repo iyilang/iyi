@@ -39,7 +39,7 @@ src/compiler/backend/native.iyi 6
 src/compiler/codegen/codegen.iyi 308
 src/compiler/command/daemon.iyi 133
 src/compiler/command/daemon.iyi@darwin 141
-src/compiler/command/driver.iyi 247
+src/compiler/command/driver.iyi 249
 src/compiler/command/execute.iyi 11
 src/compiler/compiler.iyi 65
 src/compiler/foundation/enums.iyi 8

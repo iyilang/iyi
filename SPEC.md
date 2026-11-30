@@ -7742,6 +7742,7 @@ dependency should be a merge of two manifests, not a fight over a resolved tree.
 
 The source proxy and checksum log are opt-in. `IYI_PROXY` defaults to
 `direct`; proxy URLs may be separated by `,` (fall through on 404 or 410)
+<<<<<<< HEAD
 or `|` (fall through on any error). `off` refuses every module not in the
 cache, with one exception, Go's: a path matching `IYI_NOPROXY` (or
 `IYI_PRIVATE`) is fetched directly with git whatever `IYI_PROXY` says, as
@@ -7766,8 +7767,19 @@ tree uses the same `h2:` as a direct checkout. `iyi mod download -json
 path@version` reports its cache paths and hashes (`Mod`/`ModSum` where Go
 says `GoMod`/`GoModSum`) and writes `iyi.sum` only inside a module; `iyi
 mod verify` re-hashes cached trees and zips against `iyi.sum`. Downloads go
-through `curl -q` with connect, stall and total time limits and no
-content encoding, so the 500 MiB limit bounds the bytes received. No
+through `iyi-fetch`, an iyi program shipped beside `iyi` and found there
+(never on `PATH`), under contract 1: TLS 1.3 against the platform's roots
+or `SSL_CERT_FILE`, `https_proxy` by CONNECT, redirects only to
+`https://`, no content encoding, so `--max-bytes` (500 MiB for a zip, 16
+MiB for a manifest, 1 MiB for anything else) bounds the bytes received; a
+30 s stall or a 30-minute whole-fetch deadline ends a fetch. The body goes
+to a private directory as `download.partial` and is renamed to `download`
+once whole; the directory goes after every exit. Exits 1 (an HTTP status,
+404 and 410 meaning missing), 2 (a failed fetch, whose message may name
+the proxy's host and port) and 3 (over the cap) are the fetch's; any other
+exit, 64 included, is a broken installation and never falls through to
+the next proxy. `file://` the compiler reads itself, and a missing
+`iyi-fetch` is an error, never a fallback to git or curl. No
 public proxy or log key is enabled by default. Known limits: file names
 are not normalized (NFC and NFD spellings of one name are two files on
 Linux and one on macOS); the log client requires a checkpoint's first line

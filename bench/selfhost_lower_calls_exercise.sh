@@ -343,18 +343,20 @@ else
 fi
 
 
-# An uninstantiated generic receiver is a typing gap, not an owner that lowering
-# may guess. The hosted compiler still accepts the source and emits its module.
+# A class method called through an uninstantiated generic's bare name (`Range.probe` with no type arguments) is a
+# call on the generic class's plain metaclass, which hosted passes no self (codegen/types.cr passed_as_self?): the
+# port lowers it to the hosted module. (A constructor through the bare name is the typing gap proved below.)
 generic_fixture="$REPO/bench/fixtures/lowcallwait_uninstantiated_generic.iyi"
 if "$IYI" build --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/uninstantiated$EXE" "$(native_path "$generic_fixture")" > "$WORK/uninstantiated.oracle.log" 2>&1; then
   awk "$CALL_TYPES" "$WORK/uninstantiated.ll" > "$WORK/uninstantiated.oracle.ll"
-  if "$WORK/port$EXE" lower "$(native_path "$generic_fixture")" "$WORK_NATIVE/uninstantiated.oracle.ll" > "$WORK/uninstantiated.out" 2> "$WORK/uninstantiated.err"; then
-    echo "  uninstantiated generic: unexpectedly lowered"
+  if ! "$WORK/port$EXE" lower "$(native_path "$generic_fixture")" "$WORK_NATIVE/uninstantiated.oracle.ll" > "$WORK/uninstantiated.out" 2> "$WORK/uninstantiated.err"; then
+    echo "  uninstantiated generic: class method refused: $(awk 'NR==1' "$WORK/uninstantiated.err")"
     status=1
-  elif awk 'index($0, "the receiver of probe is the uninstantiated generic Range(B, E).class: typing has not instantiated the owner") { found = 1 } END { exit !found }' "$WORK/uninstantiated.err"; then
-    echo "  uninstantiated generic: typing gap identified"
+  elif summary_check "$WORK/uninstantiated.out" > /dev/null; then
+    echo "  uninstantiated generic: class method through the bare name lowers to the hosted module"
   else
-    echo "  uninstantiated generic: unexpected refusal: $(awk 'NR==1' "$WORK/uninstantiated.err")"
+    echo "  uninstantiated generic: class method differs from the hosted module"
+    awk 'NR<=12' "$WORK/uninstantiated.out"
     status=1
   fi
 else
@@ -1522,27 +1524,33 @@ if ! lower_calls_check; then
   echo "  baseline: the unmutated port does not match the hosted module, so no mutation below is counted"
   exit 1
 fi
+# A constructor through the bare generic name (`Hold.new(7)`, where nothing binds `T`) is a typing gap: hosted refuses
+# it ("can't infer the type parameter"), and the port must name the gap rather than guess the owner. A mutant that
+# loses the diagnostic is caught when the fixture then lowers, or fails on the bare `Hold` it took as the owner
+# (`llvm_struct_type of Hold`); any other outcome is an invalid mutant.
+generic_gap_fixture="$REPO_NATIVE/bench/fixtures/lowcallwait_uninferred_generic_new.iyi"
 generic_gap_check() {
-  "$IYI" build -o "$WORK_NATIVE/mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/mut.build.log" 2>&1 || { invalid_mutation "$WORK/mut.build.log"; return 2; }
-  "$WORK/mut$EXE" lower "$(native_path "$generic_fixture")" "$WORK_NATIVE/uninstantiated.oracle.ll" > "$WORK/generic.mut.out" 2> "$WORK/generic.mut.err"
+  "$IYI" build -o "$WORK_NATIVE/generic-gap.tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/generic-gap.build.log" 2>&1 || { invalid_mutation "$WORK/generic-gap.build.log"; return 2; }
+  rm -f "$WORK/generic-gap.ir"
+  "$WORK/generic-gap.tool$EXE" "$generic_gap_fixture" -o "$WORK_NATIVE/generic-gap.ir" --pipeline typed --emit ir > "$WORK/generic-gap.log" 2> "$WORK/generic-gap.err"
   local result=$?
-  if [ "$result" -eq 0 ]; then
-    if [ -f "$WORK/generic.baseline" ] && grep -Eq '^SUMMARY identical=[0-9]+ total=[0-9]+ module=[01]$' "$WORK/generic.mut.out"; then
-      echo 'decisive: uninstantiated generic was lowered'
-      return 1
-    fi
-    echo 'INVALID: uninstantiated generic was accepted without a baseline or comparison'
+  if expected_refusal "$result" "$WORK/generic-gap.err" src/compiler/lower/pending.iyi '^lower: visit\(the receiver of new is the uninstantiated generic Hold\(T\)\.class: typing has not instantiated the owner\) \(hosted codegen\.cr\) is not ported yet$'; then return 0; fi
+  if [ ! -f "$WORK/generic.baseline" ]; then
+    echo 'INVALID: uninstantiated generic constructor did not reach its named refusal'
+    cat "$WORK/generic-gap.log" "$WORK/generic-gap.err"
     return 2
   fi
-  if expected_refusal "$result" "$WORK/generic.mut.err" src/compiler/lower/pending.iyi '^lower: visit\(the receiver of probe is the uninstantiated generic Range\(B, E\)\.class: typing has not instantiated the owner\) \(hosted codegen\.cr\) is not ported yet$'; then return 0; fi
-  if [ -f "$WORK/generic.baseline" ] &&
-     expected_refusal "$result" "$WORK/generic.mut.err" src/compiler/lower/pending.iyi '^lower: visit\(a class method call on Range\(B, E\)\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' &&
-     ! grep -Fq 'typing has not instantiated the owner' "$WORK/generic.mut.err"; then
-    echo "decisive: the typing-gap diagnostic was replaced: $(refusal_note "$result" "$WORK/generic.mut.err")"
+  if [ "$result" -eq 0 ]; then
+    echo 'decisive: an uninstantiated generic constructor was lowered'
     return 1
   fi
-  echo 'INVALID: uninstantiated generic did not reach its named refusal'
-  cat "$WORK/generic.mut.err"
+  if ! grep -Fq 'typing has not instantiated the owner' "$WORK/generic-gap.err" &&
+     awk 'NR == 1 { exit !/^iyi: panic: .*[^A-Za-z_(]Hold([^A-Za-z_(]|$)/ }' "$WORK/generic-gap.err"; then
+    echo "decisive: the typing-gap diagnostic was replaced by a failure on the guessed owner: $(refusal_note "$result" "$WORK/generic-gap.err")"
+    return 1
+  fi
+  echo 'INVALID: the typing-gap diagnostic changed its text'
+  cat "$WORK/generic-gap.err"
   return 2
 }
 if ! generic_gap_check; then
@@ -1550,8 +1558,8 @@ if ! generic_gap_check; then
   exit 1
 fi
 : > "$WORK/generic.baseline"
-prove_mutation "an uninstantiated generic loses its typing-gap diagnostic" "$REPO/src/compiler/lower/call.iyi" \
-  '    if inst.is_a?(GenericClassType)' '    if false' -- generic_gap_check || status=1
+prove_mutation "an uninstantiated generic constructor loses its typing-gap diagnostic" "$REPO/src/compiler/lower/call.iyi" \
+  '    if inst.is_a?(GenericClassType) && node.name == "new"' '    if false' -- generic_gap_check || status=1
 # The import of a lib fun (contract 6b): the port's own text declares SecRandomCopyBytes with its framework. The
 # comparison above drops the `import` text on both sides (lower_gate.iyi strip_import), so this check is the one
 # that proves it. It rebuilds the driver from the current source, so a mutation of the import is what it tests.

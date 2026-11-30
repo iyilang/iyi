@@ -1,5 +1,10 @@
+class Box
+  def initialize
+  end
+end
+
 def pipeline_inner
-  sizeof(Int32)
+  instance_sizeof(Box)
 end
 
 def pipeline_outer

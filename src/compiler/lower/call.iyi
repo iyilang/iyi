@@ -44,7 +44,7 @@ module compiler/lower/call
 # The AST node is named `Compiler::Syntax::Ast::Call` because this module is itself
 # `compiler/lower/call`, and inside it the name `Call` means this module.
 
-import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, Def, Generic, InstanceVar, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, SymbolLiteral, Var}
+import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, Def, Generic, InstanceVar, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, SymbolLiteral, Var, SizeOf, TypeOf}
 import compiler/ir/function::{Function, Global, TlsModel}
 import compiler/ir/inst::{CallConv, Inst}
 import compiler/ir/intrinsics::{IntrinsicId, IntrinsicMatch, intrinsic_match, intrinsic_signature}
@@ -64,7 +64,7 @@ import compiler/lower/phi::{LowerPhi}
 import compiler/lower/proc::{make_fun}
 import compiler/lower/typer::{passed_by_value?, primitive_kind}
 import compiler/lower/helpers::{int1}
-import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType, GenericModuleType}
 import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
 import compiler/syntax/ast::{ReadInstanceVar}
 import compiler/semantic/top_level::{MetaTypeVar}
@@ -78,11 +78,26 @@ import compiler/semantic/method_lookup::{ArmWalk}
 import compiler/semantic/type_nodes::{type_node_metaclass}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/types::{TypeQueries}
+import compiler/types/types::{GenericModuleInstanceType}
 
 # A body that is a literal or nothing (`Nop`, an empty def), which the hosted call inlines (`try_inline_call`:
-# `when Nop, NilLiteral, BoolLiteral, CharLiteral, StringLiteral, NumberLiteral, SymbolLiteral`).
-pub def literal_body?(body : ASTNode) : Bool
-  body.is_a?(Nop) || body.is_a?(NilLiteral) || body.is_a?(BoolLiteral) || body.is_a?(NumberLiteral) || body.is_a?(CharLiteral)
+# `when Nop, NilLiteral, BoolLiteral, CharLiteral, StringLiteral, NumberLiteral, SymbolLiteral`). A folded `sizeof`
+# counts: hosted typing expands it to a NumberLiteral and cleanup puts the literal in its place (cleanup_transformer.cr
+# transform(ExpandableNode)), so `def width; sizeof(T); end` is inlined at each call and defines no function.
+pub def literal_body?(low : Lowerer, body : ASTNode) : Bool
+  body.is_a?(Nop) || body.is_a?(NilLiteral) || body.is_a?(BoolLiteral) || body.is_a?(NumberLiteral) || body.is_a?(CharLiteral) || (body.is_a?(SizeOf) && folded_size_of?(low, body.as(SizeOf)))
+end
+
+# Whether hosted typing folds this `sizeof` to an Int32 literal (main_visitor.cr:3231-3259): its operand has a type
+# and is not a `typeof`, a module, or an abstract struct.
+pub def folded_size_of?(low : Lowerer, node : SizeOf) : Bool
+  measured = low.analysed.type_of?(node.exp)
+  return false if measured.nil?
+  type = measured.as(Type)
+  # Hosted `module?` is true for module types only (types.cr: NonGenericModuleType, GenericModuleType,
+  # GenericModuleInstanceType); the port's ModuleType answers true for classes too.
+  hosted_module = type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleType) || type.is_a?(GenericModuleInstanceType)
+  !(node.exp.is_a?(TypeOf) || hosted_module || (type.abstract? && type.struct?))
 end
 
 def call_args(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Array(ASTNode)
@@ -311,7 +326,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       # Hosted prepare_call_args visits the receiver before try_inline_call: an inlined literal body reads the receiver
       # (the hosted module loads it) and never uses self, so only the receiver is evaluated and no self value is made.
       # A block call still needs self for its frame, so it takes the self path.
-      if literal_body?(def_node.body) && node.block.nil?
+      if literal_body?(low, def_node.body) && node.block.nil?
         discard_receiver(low, node)
       else
         if recv_type.is_a?(NilType)
@@ -409,7 +424,7 @@ end
 # (hosted `try_inline_call` leaves `call_args.first` or `read_instance_var`'s field address), not a loaded copy.
 def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node : Def, ret : Type, self_type : Type?, self_value : Value?, class_owner : Type?, arg_types : Array(Type), values : Array(Value), address : Bool) : Nil
   body = def_node.body
-  if literal_body?(body)
+  if literal_body?(low, body)
     if ret.is_a?(NilType)
       low.last = llvm_nil(low)
     elsif low.needs_value
@@ -925,6 +940,12 @@ pub def receiver_owner(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Type
     # plain MetaclassType, and hosted `passed_as_self?` is false for every MetaclassType (codegen/types.cr:6-19).
     # The analysed target can also name a def inherited by the metaclass.
     inst = owner.as(MetaclassType).instance_type
+    # Except `new`: a constructor through the bare generic name infers the instance from its arguments (hosted new.cr
+    # fill_body_from_initialize allocates `Cell(T)` with `T` bound by the call), and typing records that instance as
+    # the call's receiver (call_receiver? above). Reaching here, it did not, and the owner cannot be guessed.
+    if inst.is_a?(GenericClassType) && node.name == "new"
+      pending_visit_node("the receiver of new is the uninstantiated generic #{owner.full_name}: typing has not instantiated the owner")
+    end
     unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)
       pending_visit_node("a class method call on #{owner.full_name} (hosted call.cr: prepare_call_args, a generic or builtin metaclass)")
     end

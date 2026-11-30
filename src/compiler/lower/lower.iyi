@@ -28,7 +28,7 @@ import compiler/syntax/ast::{ExceptionHandler, Case}
 import compiler/syntax/ast::{MacroIf, MacroFor, MacroExpression, MacroVerbatim}
 import compiler/syntax/ast::{Include, Extend}
 import compiler/syntax/ast::{ModuleHeader, UsingDecl}
-import compiler/syntax/ast::{SizeOf, TypeOf}
+import compiler/syntax/ast::{SizeOf}
 import compiler/types/types::{TupleInstanceType}
 import compiler/types/types::{GenericClassInstanceMetaclassType}
 import compiler/lower/helpers::{build_string_constant}
@@ -47,7 +47,7 @@ import compiler/lower/helpers::{abi_name, int1, llvm_nil, load_aligned, store_al
 import compiler/lower/cond::{cond_bool, nil_condition?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/pending::{refuse_port, pending_visit_node}
-import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var}
+import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?}
 import compiler/lower/block::{branch_to_phi, lower_yield}
 import compiler/lower/ensure::{lower_exception_handler, execute_ensures_until, set_ensure_exception_handler}
 import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done}
@@ -76,8 +76,7 @@ import compiler/ir/inst::{Attribute}
 import compiler/syntax/token::{NumberKind}
 import compiler/lower/fun::{codegen_fun}
 import compiler/semantic/top_level::{NoReturnType}
-import compiler/semantic/top_level::{VoidType, NonGenericModuleType, GenericModuleType}
-import compiler/types/types::{GenericModuleInstanceType}
+import compiler/semantic/top_level::{VoidType}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/intersect::{TypeIntersect}
 
@@ -379,20 +378,16 @@ def well_known_fun?(low : Lowerer, name : String) : Bool
 end
 
 # `sizeof(T)`: hosted typing folds it to an Int32 literal (main_visitor.cr:3231-3259) whenever its operand has a
-# type, is not a `typeof`, a module, or an abstract struct, measuring `sizeof_type` (types.cr:888-896: a struct
-# itself, anything else devirtualized) with `Program#size_of` (codegen.cr:176-185: Void is one byte, any other type
-# its LLVM type's size in bytes, which this port's typer measures the same way). Each instantiation is typed on its
-# own, so `T` is bound by the instance. An unfolded `sizeof` reaches hosted codegen's visit(SizeOf)
-# (codegen.cr:1325-1328) and is refused here by name.
+# type, is not a `typeof`, a module, or an abstract struct (call.iyi folded_size_of?), measuring `sizeof_type`
+# (types.cr:888-896: a struct itself, anything else devirtualized) with `Program#size_of` (codegen.cr:176-185: Void is
+# one byte, any other type its LLVM type's size in bytes, which this port's typer measures the same way). Each
+# instantiation is typed on its own, so `T` is bound by the instance. An unfolded `sizeof` reaches hosted codegen's
+# visit(SizeOf) (codegen.cr:1325-1328) and is refused here by name.
 def codegen_size_of(low : Lowerer, node : SizeOf) : Nil
-  exp = node.exp
-  measured = low.analysed.type_of?(exp)
+  measured = low.analysed.type_of?(node.exp)
   raise "BUG: the analysed program has no type for the operand of sizeof (hosted main_visitor.cr: visit(SizeOf))" if measured.nil?
   type = measured.as(Type)
-  # Hosted `module?` is true for module types only (types.cr: NonGenericModuleType, GenericModuleType,
-  # GenericModuleInstanceType); the port's ModuleType answers true for classes too.
-  hosted_module = type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleType) || type.is_a?(GenericModuleInstanceType)
-  if exp.is_a?(TypeOf) || hosted_module || (type.abstract? && type.struct?)
+  unless folded_size_of?(low, node)
     pending_visit_node("sizeof of #{type.full_name}, which hosted typing leaves unfolded (hosted codegen.cr: visit(SizeOf))")
   end
   subject = type.struct? ? type : type.devirtualize

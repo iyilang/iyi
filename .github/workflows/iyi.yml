@@ -2995,7 +2995,7 @@ jobs:
     # and 11-18; from then until 2026-11-29 every darwin job ran on
     # Namespace's macOS 15, a fresh VM per job.
     # Each Mac takes one job at a time, and a full run had 19 darwin jobs
-    # for the three of them. The nine that build only a debug compiler
+    # for the three of them. The nine that do not use the release compiler
     # (the three stale jobs, darwin-std, darwin-heap22 and the four
     # darwin-std-siblings shards) go to GitHub's macos-15, which gives the
     # organisation five more at a time. The repository variable

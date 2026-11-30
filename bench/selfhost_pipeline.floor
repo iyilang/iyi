@@ -133,6 +133,8 @@ bench/fixtures/lowcall_exit_pick.iyi run-equal
 bench/fixtures/lowcall_exit_pick.iyi@linux-x86_64 native
 bench/fixtures/lowcall_fun_body.iyi run-equal
 bench/fixtures/lowcall_fun_body.iyi@linux-x86_64 native
+bench/fixtures/lowcall_generic_bare_class_method.iyi run-equal
+bench/fixtures/lowcall_generic_bare_class_method.iyi@linux-x86_64 native
 bench/fixtures/lowcall_generic_metaclass_probe.iyi run-equal
 bench/fixtures/lowcall_generic_metaclass_probe.iyi@linux-x86_64 native
 bench/fixtures/lowcall_generic_restriction.iyi run-equal
@@ -469,8 +471,10 @@ bench/fixtures/lower_return_last.iyi run-equal
 bench/fixtures/lower_return_last.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_same_struct_cast.iyi run-equal
 bench/fixtures/lower_same_struct_cast.iyi@linux-x86_64 run-equal
-bench/fixtures/lower_sizeof.iyi bodies
-bench/fixtures/lower_sizeof.iyi@linux-x86_64 bodies
+bench/fixtures/lower_sizeof.iyi run-equal
+bench/fixtures/lower_sizeof.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_sizeof_generic.iyi run-equal
+bench/fixtures/lower_sizeof_generic.iyi@linux-x86_64 native
 bench/fixtures/lower_static_array_return.iyi run-equal
 bench/fixtures/lower_static_array_return.iyi@linux-x86_64 native
 bench/fixtures/lower_string.iyi run-equal

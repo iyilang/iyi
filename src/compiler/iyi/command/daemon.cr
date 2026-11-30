@@ -587,6 +587,14 @@ class Iyi::Command
           end
           ENV.delete("IYI_DAEMON_SOCKET")
           ENV.delete("CRYSTAL_DAEMON_SOCKET")
+
+          # And the cache directory the daemon already looked up under its
+          # own: the lookup is remembered for the process, so without this
+          # a client with another `IYI_CACHE_DIR` (or `XDG_CACHE_HOME`, or
+          # `HOME`) got its objects, link templates and up-to-date record
+          # written into the daemon's, and its next direct build found
+          # nothing there to reuse.
+          CacheDir.reset
         end
 
         Dir.cd(cwd)

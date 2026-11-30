@@ -15,6 +15,15 @@ module Iyi
       @@instance ||= new
     end
 
+    # iyi: forgets the directory chosen so far, so the next lookup reads the
+    # environment again. A build daemon looks it up before it forks — the
+    # default socket lives there and the prelude analysis asks for it — and a
+    # forked child that swapped in its client's environment then built into
+    # the daemon's directory, not the client's `IYI_CACHE_DIR`.
+    def self.reset : Nil
+      @@instance = nil
+    end
+
     @dir : String?
 
     private def initialize

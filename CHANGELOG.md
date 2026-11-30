@@ -1385,6 +1385,20 @@
 
 ### Fixed
 
+- **A daemon build uses the client's cache directory.** The daemon looks
+  its cache directory up before it forks (the prelude analysis asks for
+  it, and so does the default socket path), and the lookup is remembered
+  for the process. A forked child swapped in the client's environment but
+  kept that answer, so a client with another `IYI_CACHE_DIR`,
+  `XDG_CACHE_HOME` or `HOME` had its objects, link templates and
+  up-to-date record written into the daemon's directory. Its next direct
+  build found nothing to reuse and built again, and `Crystal::CACHE_DIR`
+  in its program named the daemon's directory. The child now forgets the
+  remembered directory after the environment swap, and an adopted prelude
+  takes the build's `CACHE_DIR`. The daemon is POSIX-only (Windows has no
+  `fork`), so this was never wrong on Windows; Linux and darwin share the
+  code path.
+
 - **heap_codegen's `new-shared` copy is caught at either check** (#295).
   The copy's verifier runs sometimes report the new unit's object in its
   maker's partition, at the maker's death or at one of its local

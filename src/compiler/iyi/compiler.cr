@@ -447,6 +447,14 @@ module Iyi
       # locations — matches what a normal compile would produce.
       program.filename = sources.first.filename
 
+      # And this build's cache directory as `Crystal::CACHE_DIR`. The
+      # constant is fixed when a program is made, and this one was made by
+      # a daemon from its own environment: `{{ Crystal::CACHE_DIR }}` in a
+      # client's program named the daemon's directory, not the client's.
+      if (cache_dir = program.crystal.types["CACHE_DIR"]?).is_a?(Const)
+        cache_dir.value = StringLiteral.new(CacheDir.instance.dir).tap(&.set_type(program.string))
+      end
+
       # And this build's directory. A daemon analyses the prelude in its own,
       # and `lib` is resolved relative to whatever directory the path was built
       # in — so a program that requires a shard looked for it beside the daemon

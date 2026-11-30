@@ -16,7 +16,7 @@ private def daemon_available?
 end
 
 # Starts a daemon on a private socket, yields the socket path, and stops it.
-private def with_daemon(&)
+private def with_daemon(env : Process::Env = nil, &)
   # Reported as pending rather than skipped silently: a daemon spec that passes
   # because it never ran is worse than one that fails.
   pending!("requires #{CRYSTAL_DAEMON_BIN} (`make crystal-daemon`)") unless daemon_available?
@@ -27,7 +27,7 @@ private def with_daemon(&)
     log = File.join(dir, "daemon.log")
 
     process = File.open(log, "w") do |io|
-      Process.new(CRYSTAL_DAEMON_BIN, ["daemon", "start", "--socket", socket],
+      Process.new(CRYSTAL_DAEMON_BIN, ["daemon", "start", "--socket", socket], env: env,
         input: Process::Redirect::Close, output: io, error: io)
     end
 
@@ -53,8 +53,8 @@ private def with_daemon(&)
   end
 end
 
-private def daemon_build(socket : String, *args : String, chdir : String? = nil)
-  Process.capture_result(crystal, "daemon", "build", "--socket", socket, *args, chdir: chdir)
+private def daemon_build(socket : String, *args : String, chdir : String? = nil, env : Process::Env = nil)
+  Process.capture_result(crystal, "daemon", "build", "--socket", socket, *args, chdir: chdir, env: env)
 end
 
 describe "`crystal daemon`" do
@@ -160,6 +160,32 @@ describe "`crystal daemon`" do
         daemon_build(socket, "-o", "out", "hello.cr", chdir: dir).should be_success
         daemon_build(socket, fixture_path("hello-world.cr"), "--no-codegen").should be_success
       end
+    end
+  end
+
+  it "builds into the client's cache directory, not the daemon's" do
+    # The daemon looks its cache directory up before it forks — the prelude
+    # analysis asks for it — and the lookup is remembered for the process. A
+    # child swapped in its client's environment and kept the daemon's answer,
+    # so a client's objects, link templates and up-to-date record went into
+    # the daemon's directory, and `Crystal::CACHE_DIR` named it too.
+    with_tempfile("daemon-cache-dirs") do |dir|
+      daemon_cache = File.join(dir, "daemon-cache")
+      client_cache = File.join(dir, "client-cache")
+      Dir.mkdir_p(daemon_cache)
+      Dir.mkdir_p(client_cache)
+      source = File.join(dir, "where.cr")
+      File.write(source, "puts {{ Crystal::CACHE_DIR }}\n")
+      output = File.join(dir, "where")
+
+      with_daemon(env: {"IYI_CACHE_DIR" => daemon_cache, "CRYSTAL_CACHE_DIR" => nil}) do |socket|
+        daemon_build(socket, "-o", output, source,
+          env: {"IYI_CACHE_DIR" => client_cache, "CRYSTAL_CACHE_DIR" => nil}).should be_success
+      end
+
+      Process.capture_result(output).should(be_success).output.should eq("#{client_cache}\n")
+      Dir.children(client_cache).any?(&.ends_with?("where.cr")).should be_true
+      Dir.children(daemon_cache).any?(&.ends_with?("where.cr")).should be_false
     end
   end
 

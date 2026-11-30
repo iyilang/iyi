@@ -111,8 +111,13 @@ module Iyi::Mod
       file = File.tempfile("iyi-proxy-", ".download")
       begin
         file.close
-        args = ["--fail", "--silent", "--show-error", "--location", "--compressed",
+        # -q first: no ~/.curlrc may add options. No --compressed: without
+        # Accept-Encoding the bytes on the wire are the bytes kept, so
+        # --max-filesize bounds what is read, not a compressed stand-in. A
+        # stalled or endless transfer is cut off rather than waited on.
+        args = ["-q", "--fail", "--silent", "--show-error", "--location", "--max-redirs", "10",
                 "--proto", "=https,file", "--proto-redir", "=https", "--max-filesize", "524288000",
+                "--connect-timeout", "30", "--speed-limit", "1024", "--speed-time", "60", "--max-time", "1800",
                 "--output", file.path, "--write-out", "%{http_code}", "--", url]
         begin
           status = Process.run("curl", args, output: output, error: errors)
@@ -124,8 +129,12 @@ module Iyi::Mod
           code = 404 if uri.scheme == "file" && status.exit_code == 37
           raise Failure.new("#{url}: #{errors.to_s.strip} (status #{code})", code)
         end
-        raise Failure.new("#{url}: response exceeds 500 MiB") if File.size(file.path) > 500_i64 * 1024 * 1024
-        File.read(file.path).to_slice.dup
+        size = File.size(file.path)
+        raise Failure.new("#{url}: response exceeds 500 MiB") if size > 500_i64 * 1024 * 1024
+        # One copy in memory: read into the buffer that is returned.
+        bytes = Bytes.new(size)
+        File.open(file.path, "rb") { |io| io.read_fully(bytes) }
+        bytes
       ensure
         File.delete?(file.path)
       end

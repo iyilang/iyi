@@ -209,10 +209,11 @@ class Iyi::Command
       next if was == selection.version
       old_checkout =
         begin
-          replaced[selection.path]? || Mod::Fetcher.checkout(selection.path, was)
+          replaced[selection.path]? || Mod::Installer.checkout(Mod::Sum.checker(dir, IO::Memory.new), Mod::Selection.new(selection.path, was))
         rescue Mod::ModError
           # The version it moved from cannot be fetched any more - a tag
-          # deleted - so there is nothing to compare, and it is said whole.
+          # deleted - or no longer verifies against iyi.sum, so there is
+          # nothing to compare, and it is said whole.
           lines << "#{selection}, v#{was} no longer fetchable: #{Mod::Reach.of(checkout)}"
           next
         end

@@ -86,10 +86,11 @@ module Iyi::Mod
       # reaches past what its line allows is refused by name, and neither
       # iyi.sum nor - in a `get` - iyi.mod is written. Paid only by lines
       # that write one.
+      checkouts = {} of String => String
       root.requirements.each do |requirement|
         next unless allowed = requirement.reaches
         next unless selection = selections.find { |candidate| candidate.path == requirement.path }
-        checkout = replaced[selection.path]? || Fetcher.checkout(selection.path, selection.version)
+        checkout = replaced[selection.path]? || (checkouts[selection.path] = checkout(checks, selection))
         over = Reach.of(checkout).beyond(allowed)
         next if over.empty?
         raise ModError.new(
@@ -98,16 +99,24 @@ module Iyi::Mod
           "is wanted, or stay on a version that reaches less; `#{Iyi::Command.program_name} mod reach` lists each module's")
       end
 
-      fetched = selections.reject { |selection| replaced.has_key?(selection.path) }
-      checks.trees(fetched) do |selection|
-        checkout = Fetcher.checkout(selection.path, selection.version)
-        checks.manifest(selection, File.read(File.join(checkout, MANIFEST)))
-        checkout
+      selections.each do |selection|
+        next if replaced.has_key?(selection.path) || checkouts.has_key?(selection.path)
+        checkouts[selection.path] = checkout(checks, selection)
       end
       checks.write
 
       selections.map do |selection|
-        {selection, replaced[selection.path]? || Fetcher.checkout(selection.path, selection.version)}
+        {selection, replaced[selection.path]? || checkouts[selection.path]}
+      end
+    end
+
+    # *selection*'s checkout, verified: its manifest and tree are checked
+    # against iyi.sum and the checksum database before a fetched tree
+    # enters the cache, and before anything - a reach, a build - reads it.
+    def self.checkout(checks : Sum::Checker, selection : Selection) : String
+      Fetcher.checkout(selection.path, selection.version) do |dir|
+        checks.manifest(selection, File.read(File.join(dir, MANIFEST)))
+        checks.tree(selection, dir)
       end
     end
 
@@ -123,8 +132,7 @@ module Iyi::Mod
           manifests[path] ||= local_manifest(path, local, root.replacements[path])
         else
           source = "#{path} v#{version}/iyi.mod"
-          text = Fetcher.manifest(path, version)
-          checks.manifest(Selection.new(path, version), text)
+          text = Fetcher.manifest(path, version) { |fetched| checks.manifest(Selection.new(path, version), fetched) }
           ModFile.parse(text, source)
         end
       end

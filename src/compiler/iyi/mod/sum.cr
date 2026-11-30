@@ -103,27 +103,30 @@ module Iyi::Mod
         @manifests << selection
       end
 
-      def trees(selections : Array(Selection), &checkout : Selection -> String) : Nil
-        selections.each do |selection|
-          key = "#{selection.path} v#{selection.version}"
-          tree = checkout.call(selection)
-          actual = Sum.tree_hash(tree)
-          if expected = @known[key]?
-            if expected.starts_with?(LEGACY)
-              was = Sum.legacy_tree_hash(tree)
-              raise Sum.changed(key, @sum_path, expected, was) unless expected == was
-              next if @read_only
-              @restated += 1
-            else
-              next if expected == actual
-              raise Sum.changed(key, @sum_path, expected, actual)
-            end
+      # Hash *tree* - a cached checkout or a staging directory not yet in
+      # the cache - against iyi.sum. A new hash, or a `s1:` line restated
+      # as `h2:`, is a new fact: the checksum database sees it before
+      # iyi.sum can say it. `s1:` hashed no file lengths, so a match there
+      # does not vouch for the `h2:` that replaces it.
+      def tree(selection : Selection, tree : String) : Nil
+        key = "#{selection.path} v#{selection.version}"
+        actual = Sum.tree_hash(tree)
+        if expected = @known[key]?
+          if expected.starts_with?(LEGACY)
+            was = Sum.legacy_tree_hash(tree)
+            raise Sum.changed(key, @sum_path, expected, was) unless expected == was
+            return if @read_only
+            SumDB::Transport.verify(selection.path, "v#{selection.version}", actual, manifest: false)
+            @restated += 1
           else
-            SumDB::Transport.verify(selection.path, "v#{selection.version}", actual, false)
-            @added += 1
+            return if expected == actual
+            raise Sum.changed(key, @sum_path, expected, actual)
           end
-          @known[key] = actual
+        else
+          SumDB::Transport.verify(selection.path, "v#{selection.version}", actual, false)
+          @added += 1
         end
+        @known[key] = actual
       end
 
       def pending? : Bool

@@ -21,16 +21,16 @@ class Iyi::Command
       checks = Mod::Sum.checker(Dir.current)
       results = [] of NamedTuple(path: String, version: String, info: String, mod: String, zip: String, dir: String, sum: String, mod_sum: String)
       args.each do |arg|
-        path, separator, version = arg.rpartition('@')
-        raise Mod::ModError.new("expected path@vVERSION, got #{arg}") if separator.empty? || !version.starts_with?('v')
-        manifest = Mod::ModFile.parse("module #{path}\nrequire #{path} #{version}\n", "argument")
+        path, separator, spelled = arg.rpartition('@')
+        raise Mod::ModError.new("expected path@vVERSION, got #{arg}") if separator.empty? || !spelled.starts_with?('v')
+        manifest = Mod::ModFile.parse("module #{path}\nrequire #{path} #{spelled}\n", "argument")
         selected = manifest.requirements.first
         selection = Mod::Selection.new(path, selected.version)
-        text = Mod::Fetcher.manifest(path, selected.version)
-        checks.manifest(selection, text)
-        dir = Mod::Fetcher.checkout(path, selected.version)
-        checks.manifest(selection, File.read(File.join(dir, "iyi.mod")))
-        checks.trees([selection]) { dir }
+        # The version as the archive's root and the report spell it, the
+        # one every later extraction of this zip expects.
+        version = "v#{selected.version}"
+        text = Mod::Fetcher.manifest(path, selected.version) { |fetched| checks.manifest(selection, fetched) }
+        dir = Mod::Installer.checkout(checks, selection)
         info = Mod::Fetcher.download_path(path, selected.version, "info")
         mod = Mod::Fetcher.download_path(path, selected.version, "mod")
         zip = Mod::Fetcher.download_path(path, selected.version, "zip")
@@ -49,7 +49,9 @@ class Iyi::Command
         results << {path: path, version: version, info: info, mod: mod, zip: zip, dir: dir,
                     sum: Mod::Sum.tree_hash(dir), mod_sum: Mod::Sum.manifest_hash(text)}
       end
-      checks.write
+      # Outside a module there is no iyi.sum to write, as `go mod download`
+      # writes no go.sum there; the hashes were still checked.
+      checks.write if File.file?(File.join(Dir.current, "iyi.mod"))
       results.each do |result|
         if json
           puts JSON.build { |builder| builder.object { builder.field "Path", result[:path]; builder.field "Version", result[:version]; builder.field "Info", result[:info]; builder.field "Mod", result[:mod]; builder.field "Zip", result[:zip]; builder.field "Dir", result[:dir]; builder.field "Sum", result[:sum]; builder.field "ModSum", result[:mod_sum] } }

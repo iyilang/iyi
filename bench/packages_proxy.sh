@@ -93,6 +93,16 @@ python3 - "$WORK/tamper.log" <<'PY'
 import re,sys
 s=open(sys.argv[1]).read(); assert len(set(re.findall(r'h2:[0-9a-f]{64}',s)))>=2,s
 PY
+# Shared cache: the refused tree and zip are not left where a project with
+# no iyi.sum line and default settings reads them; that project fetches
+# its own copy and records the untampered hash.
+test ! -e "$WORK/tampered/mod/$module@$version"
+test ! -e "$WORK/tampered/mod/cache/download/$module/@v/$version.zip"
+mkdir -p "$WORK/fresh"
+printf 'module example.test/user/fresh\n' > "$WORK/fresh/iyi.mod"
+(cd "$WORK/fresh" && env -u IYI_PROXY IYI_CACHE_DIR="$WORK/tampered" IYI_SUMDB=off "$IYI" get "$module@$version" > /dev/null)
+grep -qxF "$(grep -F "$module $version h2:" "$WORK/locked.sum")" "$WORK/fresh/iyi.sum"
+echo 'ok: a refused proxy tree is not left in a shared cache'
 rm -f iyi.sum
 IYI_CACHE_DIR="$WORK/tampered-no-lock" IYI_SUMDB=off "$IYI" get "$module@$version" > /dev/null
 echo 'ok: without a prior hash, the modified tree is accepted'
@@ -215,7 +225,7 @@ fi
 printf 'module example.test/user/app\n' > iyi.mod; rm -f iyi.sum
 IYI_CACHE_DIR="$WORK/private" IYI_PROXY=off IYI_PRIVATE='example.test/user' IYI_SUMDB="$key file://$WORK/missing" \
   "$IYI" get "$module@$version" > /dev/null
-echo 'ok: private module bypasses proxy and sumdb'
+echo 'ok: private module bypasses proxy and sumdb, even under IYI_PROXY=off, as in Go'
 
 # Isolate the PATH from git. Only commands needed by curl and the system
 # compiler/linker are visible to the compiler process.

@@ -194,7 +194,9 @@ def tokenize(line : String) : Array(Tok)
   toks
 end
 
-# Reads a quoted string after its opening quote: the decoded text and the index past the closing quote.
+# Reads a quoted string after its opening quote: the decoded text and the index past the closing quote. The text
+# form writes a byte as `\xHH`; LLVM's text writes it as `\HH` (an MSVC target's `@"\01??_R0PEAX@8"`), and both are
+# the byte. Any other escaped character is itself.
 def read_string(line : String, start : Int32) : {String, Int32}
   # The closing quote is the first one that no backslash escapes: `\"` and `\\` are two bytes each.
   stop = start
@@ -211,6 +213,10 @@ def read_string(line : String, start : Int32) : {String, Int32}
           code = hex_digit_value(line.byte_at(i + 2)) * 16_i64 + hex_digit_value(line.byte_at(i + 3))
           io << code.to_i32.unsafe_chr
           i = i + 4
+        elsif i + 2 < stop && hex_digit_value(line.byte_at(i + 1)) >= 0 && hex_digit_value(line.byte_at(i + 2)) >= 0
+          code = hex_digit_value(line.byte_at(i + 1)) * 16_i64 + hex_digit_value(line.byte_at(i + 2))
+          io << code.to_i32.unsafe_chr
+          i = i + 3
         else
           io << line[i + 1, 1]
           i = i + 2

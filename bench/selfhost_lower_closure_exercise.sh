@@ -445,8 +445,15 @@ prove_mutation 'address-taken parameter points to a temporary copy' "$REPO/src/c
         store_aligned(low, load_aligned(low, copy_type, var.as(LowerVar).pointer), copy)
         low.last = copy
       end' -- check_pointerof_mutant || status=1
-prove_mutation 'defer drops its personality' "$REPO/src/compiler/lower/ensure.iyi" \
-  'low.current_context.fun.personality = personality' 'nil' -- check_defer_mutant || status=1
+# The defer oracle is built for this host: a Windows host's is an MSVC module, whose personality is
+# `__CxxFrameHandler3` (ensure.iyi's msvc branch); every other host's is the program's own.
+if [ "$HOST_ID" = windows-x86_64 ]; then
+  prove_mutation 'defer drops its personality' "$REPO/src/compiler/lower/ensure.iyi" \
+    'low.current_context.fun.personality = windows_personality_fun(low)' 'nil' -- check_defer_mutant || status=1
+else
+  prove_mutation 'defer drops its personality' "$REPO/src/compiler/lower/ensure.iyi" \
+    'low.current_context.fun.personality = personality' 'nil' -- check_defer_mutant || status=1
+fi
 # The external personality is the darwin rule (hosted fun.cr:781): the defer oracle is built for this host,
 # so only a darwin host's module can show it.
 if [ "$HOST_ID" = darwin-arm64 ]; then
@@ -454,6 +461,18 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     '(low.module.target.darwin? && name == abi_name(low, "personality"))' 'false' -- check_defer_mutant || status=1
 else
   host_limited "Darwin personality is internal: the defer oracle is built for $HOST_ID, where the personality is internal"
+fi
+# An MSVC handler's exceptional exit (lower/ensure.iyi, lower_msvc_catch): the defer oracle holds it only where it is
+# built for an MSVC target, which is a Windows host's own.
+if [ "$HOST_ID" = windows-x86_64 ]; then
+  prove_mutation 'an MSVC handler catches into no slot' "$REPO/src/compiler/lower/ensure.iyi" \
+    '  slot = low.alloca(exception_ir, "")' '  slot = low.builder.const_null_pointer' -- check_defer_mutant || status=1
+  prove_mutation 'an MSVC handler rethrows with no throw info' "$REPO/src/compiler/lower/ensure.iyi" \
+    '  args = [slot, info] of Value' '  args = [slot, low.builder.const_null_pointer] of Value' -- check_defer_mutant || status=1
+  prove_mutation 'the void* type descriptor is named for another type' "$REPO/src/compiler/lower/ensure.iyi" \
+    'low.builder.const_string(".PEAX")' 'low.builder.const_string(".PEAH")' -- check_defer_mutant || status=1
+else
+  host_limited "MSVC handler funclets: the defer oracle is built for $HOST_ID, whose handlers are landing pads"
 fi
 prove_mutation 'captured reference store lacks marking barrier' "$REPO/src/compiler/lower/cast.iyi" \
   'if low.analysed.program.types["IyiHeap"]?.nil? || !has_inner_pointers?(target) || stack_pointer?(pointer) || begin_fn.nil? || shade_fn.nil?' \

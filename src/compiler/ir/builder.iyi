@@ -173,6 +173,11 @@ pub class Builder
     Inst.new(Op::ConstExpr, dest, [value] of Value, op.value.to_i64, nil, nil, nil)
   end
 
+  # `add`, `sub` or `mul` over two constants of one type: `sub (i64 ptrtoint (...), i64 ptrtoint (...))`.
+  def const_binop(op : Op, lhs : Value, rhs : Value) : Inst
+    Inst.new(Op::ConstExpr, lhs.type, [lhs, rhs] of Value, op.value.to_i64, nil, nil, nil)
+  end
+
   # ---- terminators --------------------------------------------------------------------
 
   def ret(value : Value) : Inst

@@ -536,6 +536,84 @@ assert_str "refused: HTTP: response headers past 1048576 bytes", endless_said, "
 assert_true endless_sent.get < 256, "the client stopped taking an endless head: #{endless_sent.get} pieces of 64 KB went"
 puts "  a head past a megabyte is refused, not read for as long as it comes"
 
+# A server that answers one request with *head*, then *piece* every
+# *gap_ms* ms, *count* times or until the client goes; what *client* made
+# of it, given the URL.
+def against(head : String, piece : String, gap_ms : Int32, count : Int32, &client : String -> String) : String
+  listener = IyiSocket.listen("127.0.0.1", 0)
+  fd = listener.to_unsafe
+  server = IyiThread.start do
+    l = IyiSocket.new(fd)
+    conn = l.accept.or_panic
+    read_request(conn).or_panic
+    if conn.write(head).is_a?(Int32)
+      i = 0
+      while i < count && conn.write(piece).is_a?(Int32)
+        sleep(gap_ms)
+        i = i + 1
+      end
+    end
+    conn.close
+    nil
+  end
+  said = client.call("http://127.0.0.1:#{listener.local_port}/x")
+  server.join
+  listener.close
+  said
+end
+
+def body_or_why(got : Response | Cancelled | SocketError | HTTPError) : String
+  got.is_a?(Response) ? got.body : got.message
+end
+
+# What comes beside an answer is bounded, each bound one past what is
+# allowed: interim answers (5), trailer lines (100), and what follows a
+# coded stream inside its body (64 KiB past the decoder's last piece).
+# Each was read for as long as it came, and a server held a client with
+# `100 Continue` forever, trailers forever, or bytes after a gzip member.
+interim = "HTTP/1.1 100 Continue\r\n\r\n"
+answered = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi"
+assert_str "hi", against(interim * 5 + answered, "", 0, 0) { |url| body_or_why(HTTP.request("GET", url)) }, "five interim answers are read past"
+assert_str "HTTP: more than 5 interim (1xx) answers before the answer", against(interim * 6 + answered, "", 0, 0) { |url| body_or_why(HTTP.request("GET", url)) }, "a sixth is refused"
+trailer_head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n"
+assert_str "hi", against(trailer_head + "X-T: 1\r\n" * 100 + "\r\n", "", 0, 0) { |url| body_or_why(HTTP.request("GET", url)) }, "a hundred trailer lines are read past"
+assert_str "HTTP: chunked body: more than 100 trailer lines", against(trailer_head + "X-T: 1\r\n" * 101 + "\r\n", "", 0, 0) { |url| body_or_why(HTTP.request("GET", url)) }, "a hundred and first is refused"
+member = Gzip.compress("hi")
+after_member = ->(junk : Int32) { "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: #{member.bytesize + junk}\r\n\r\n" + member + "j" * junk }
+assert_str "hi", against(after_member.call(100), "", 0, 0) { |url| body_or_why(HTTP.request("GET", url)) }, "a little after a gzip member is passed over"
+assert_str "HTTP: the body goes on past 65536 bytes after its coded stream ended", against(after_member.call(300000), "", 0, 0) { |url| body_or_why(HTTP.request("GET", url)) }, "300 KB after it is refused"
+puts "  interim answers, trailer lines and what follows a coded stream are bounded"
+
+# A length is the exact length: every one past 2147483647 was 2147483648,
+# and a 3 GB body stopped at 2 GiB and read as whole. Past an Int64 it is
+# no length.
+assert_true HTTP.content_length("3000000000") == 3000000000_i64, "a length past 2^31 is itself: #{HTTP.content_length("3000000000").inspect}"
+assert_true HTTP.content_length("9223372036854775807") == 9223372036854775807_i64, "the largest Int64 is a length"
+assert_true HTTP.content_length("9223372036854775808").nil? && HTTP.length_past_int64?("9223372036854775808"), "one past it is none, and is told from no number"
+assert_true !HTTP.length_past_int64?("12") && !HTTP.length_past_int64?("+99999999999999999999"), "a length that fits, or a signed one, is not past an Int64"
+puts "  a Content-Length is exact, and one past an Int64 is refused"
+
+# `open`'s *deadline_ms* bounds the whole exchange where *timeout_ms*
+# bounds a pause: a head a byte at a time, trailers forever, each well
+# inside the pause, end at the deadline; and a connection closed with its
+# answer read whole is not lingered on past it.
+timed_out = ->(got : String | Cancelled | SocketError | HTTPError) { got.is_a?(SocketError) && got.timed_out? ? "timed out" : (got.is_a?(String) ? got : got.message) }
+late_began = __iyi_monotonic_ns
+late_said = against("HTTP/1.1 200 OK\r\nX-Slow: ", "a", 50, 200) { |url| timed_out.call(HTTP.open("GET", url, timeout_ms: 1000, deadline_ms: 500) { |r| r.status.to_s }) }
+late_ms = (__iyi_monotonic_ns - late_began) // 1000000_i64
+assert_true late_said == "timed out" && late_ms < 1500_i64, "a head a byte at a time ends at the deadline: #{late_said}, #{late_ms} ms"
+late_began = __iyi_monotonic_ns
+late_said = against(trailer_head, "X-T: 1\r\n", 50, 60) do |url|
+  timed_out.call(HTTP.open("GET", url, timeout_ms: 1000, deadline_ms: 500) { |r| body_or_why(r.load) })
+end
+late_ms = (__iyi_monotonic_ns - late_began) // 1000000_i64
+assert_true late_said.ends_with?("timed out") && late_ms < 1500_i64, "trailers a line at a time end at the deadline: #{late_said}, #{late_ms} ms"
+late_began = __iyi_monotonic_ns
+late_said = against(answered, "z", 50, 200) { |url| timed_out.call(HTTP.open("GET", url, timeout_ms: 1000, deadline_ms: 5000) { |r| body_or_why(r.load) }) }
+late_ms = (__iyi_monotonic_ns - late_began) // 1000000_i64
+assert_true late_said == "hi" && late_ms < 1500_i64, "an answer read whole under a deadline is not lingered on: #{late_said}, #{late_ms} ms"
+puts "  a deadline bounds the whole exchange, its close included"
+
 # `read_all` takes at most 65536 bytes per piece. Sending twice that
 # amount forces the second iteration even when the network coalesces the
 # whole body into one read. The half-close makes the short read finish,

@@ -664,7 +664,7 @@ for bad in pipeline_import_cycle pipeline_import_missing; do
   fi
 done
 
-echo "== 4f. Equally strict overloads: the one written last runs"
+echo "== 4g. Equally strict overloads: the one written last runs"
 if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_overload_equivalent.iyi" > "$WORK/overload_equivalent.hosted" 2>&1 &&
    target_fixture_check "$WORK/tool$EXE" pipeline_overload_equivalent overload_equivalent; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then

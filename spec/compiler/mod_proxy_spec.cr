@@ -6,12 +6,20 @@ require "../../src/compiler/iyi/mod/fetcher"
 describe Iyi::Mod::Proxy do
   it "escapes uppercase characters without changing the module identity" do
     Iyi::Mod::Proxy.escape("github.com/Tuntii/Kilim/v2").should eq("github.com/!tuntii/!kilim/v2")
+    # The escape is one-to-one because no module path may contain `!`.
+    expect_raises(Iyi::Mod::ModError, /not a module path/) { Iyi::Mod::ModFile.parse("module github.com/!tuntii\n", "spec") }
+    upper = Iyi::Mod::Fetcher.cache_target("example.test/Team", SemanticVersion.parse("1.0.0"))
+    lower = Iyi::Mod::Fetcher.cache_target("example.test/team", SemanticVersion.parse("1.0.0"))
+    upper.downcase.should_not eq(lower.downcase)
   end
 
   it "matches private module patterns against whole path prefixes" do
     Iyi::Mod::Proxy.matches?("git.example.org/team/package", "*.example.org/team").should be_true
     Iyi::Mod::Proxy.matches?("git.example.org/teams/package", "*.example.org/team").should be_false
     Iyi::Mod::Proxy.matches?("git.example.org/team/package", "*.example.org/*").should be_true
+    # Go drops one trailing slash from each pattern.
+    Iyi::Mod::Proxy.matches?("corp.example/x", "corp.example/").should be_true
+    Iyi::Mod::Proxy.matches?("corp.example", "corp.example/").should be_true
   end
 
   it "bypasses both the proxy and checksum database for IYI_PRIVATE" do
@@ -19,8 +27,9 @@ describe Iyi::Mod::Proxy do
     old = names.to_h { |name| {name, ENV[name]?} }
     begin
       ENV["IYI_PRIVATE"] = "example.test/team"
-      ENV.delete("IYI_NOPROXY")
-      ENV.delete("IYI_NOSUMDB")
+      # Empty is unset, as in Go: IYI_PRIVATE still applies.
+      ENV["IYI_NOPROXY"] = ""
+      ENV["IYI_NOSUMDB"] = ""
       ENV["IYI_PROXY"] = "off"
       ENV["IYI_SUMDB"] = "invalid key with too many parts"
       path = "example.test/team/project"

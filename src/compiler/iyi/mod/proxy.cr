@@ -51,10 +51,12 @@ module Iyi::Mod
       end
     end
 
-    # Match Go's path globs against a whole path prefix.
+    # Match Go's path globs against a whole path prefix. As in Go, one
+    # trailing `/` is dropped, so `corp.example/` still names corp.example.
     def self.matches?(path : String, patterns : String) : Bool
       parts = path.split('/')
       patterns.split(',').any? do |pattern|
+        pattern = pattern.rchop('/')
         next false if pattern.empty?
         if pattern.includes?('{') || pattern.includes?('}')
           raise ModError.new("invalid private module pattern: #{pattern}")
@@ -67,8 +69,11 @@ module Iyi::Mod
       raise ModError.new("invalid private module pattern: #{ex.message}")
     end
 
+    # An empty IYI_NOPROXY or IYI_NOSUMDB is unset, as GONOPROXY and
+    # GONOSUMDB are: it falls back to IYI_PRIVATE instead of making every
+    # module public.
     def self.private?(path : String, variable : String) : Bool
-      patterns = ENV[variable]? || ENV["IYI_PRIVATE"]? || ""
+      patterns = ENV[variable]?.presence || ENV["IYI_PRIVATE"]? || ""
       matches?(path, patterns)
     end
 

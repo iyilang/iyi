@@ -2169,6 +2169,9 @@ jobs:
       - name: Package proxy and checksum log work offline
         run: bash bench/packages_proxy.sh
 
+      - name: Each package proxy security guard is caught when deleted
+        run: bash bench/packages_proxy_mutations.sh
+
       # AI_FIRST.md §5's token arm: the context pack must be smaller than
       # the sources it replaces, and must carry no body. The rounds arm
       # needs a model and runs by hand: --agent 'claude -p'.

@@ -154,13 +154,19 @@ bodies slice, which uses this lookup; the lookup is measured by the calls gate i
     `check_impl_target_declared_below` is not ported: the port's refusal is the hosted
     first line (`undefined constant W`) without the line that names where `W` is
     declared. A supertrait with arguments (`trait Ord(T) : Cmp(T)`) does not parse.
+    Requirement shapes hosted answers that the port refuses with `not ported:` besides
+    those above: a bare generic against its instance (`x : Box` for `x : Box(Int32)`),
+    an instance against `Object` or `Value`, `self` of a generic target against
+    `Object`, `_`, and a numeric generic argument (`StaticArray(Int32, 3)`).
 11. **Derive** (`top_level.iyi` `expand_derive`). A derive's macro is found among the
     file's own macros and the ones it imported; an imported macro called any other way
     is still not expanded. `TypeNode#<=` is answered from the type's ancestors, the
     only type question a derive macro is answered. The generated defs are not marked
-    as the derive's (`Def#iyi_from_derive?`), which the artifact writer reads. A def a
-    macro generates is dumped by the port's declaration and body dumps and not by the
-    oracles', which print only what is located in the file; this is older than derive.
+    as the derive's (`Def#iyi_from_derive?`), which the artifact writer reads. What a
+    macro's expansion declares is in no file for the declaration dumps, as hosted's
+    VirtualFile is; the inline macros dump reads it back to its site, as its oracle does.
+    A field typed `self`, `self?`, `Array(self)`, `Name.class` or `Union(Int32, String)`
+    is refused by name under derive.
 12. **Found in review, not chased.** `T.class` in a generic body (`T doesn't have a
     metaclass`); a method's `forall U` not bound by a parameter restriction
     (`undefined constant U`); `uninitialized T` and a `lib` body without the III.13
@@ -171,6 +177,18 @@ bodies slice, which uses this lookup; the lookup is measured by the calls gate i
     nodes as hosted does, so the typed parity gate undercounts files that import:
     normalizing would raise `collections` 533 → 543, `immutable` 370 → 374 and
     `std_iterator` 175 → 187 matched nodes (measured on the branch, not committed).
+    Calls through a trait value still refused by name: a receiver that is a union
+    holding a trait (`a dispatched call on unsupported receiver Show`), a `Show?` field
+    of a struct, and overloads dispatched on an argument through a trait receiver.
+    False type errors where hosted accepts, all older than the trait work: `@item ==
+    @item` through a trait value (`undefined instance variable '@v' for Box(Int32)`,
+    the same without a trait), `@item.class` (`primitive class without a declared
+    return type`), and a parameterised trait value with a generic implementer
+    (`@c : Conv(Int32)`: `type mismatch for return type: expected Int32, got T`). A lib
+    fun written by `{% if %}` in a lib body is dumped where hosted leaves it out, and
+    enum members written by an inline `{% for %}` are missing from the dump. `"#{@v}"`
+    with `@v : Ref` holding a `Kid` prints `Ref` where hosted prints `Kid` (`to_s` on a
+    virtual value).
 
 
 ## Entry points

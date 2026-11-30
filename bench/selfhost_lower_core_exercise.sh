@@ -1012,10 +1012,44 @@ prove_mutation "a by-value block call joins by value, not by address" "$REPO/src
 prove_mutation "a by-value yield tail joins without its address" "$REPO/src/compiler/lower/block.iyi" \
   "      low.last = join_pointer(low, value.as(Value), body_type.as(Type), bt.as(Type))" \
   "      low.last = low.last" -- lower_core_check || status=1
-prove_mutation "a struct instance variable receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
-  "  if o.is_a?(InstanceVar)" "  if false && o.is_a?(InstanceVar)" -- lower_core_check || status=1
-prove_mutation "an obj.@x struct receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
-  "  if o.is_a?(ReadInstanceVar)" "  if false && o.is_a?(ReadInstanceVar)" -- lower_core_check || status=1
+# A call on a struct receiver is handed the receiver's own address in every form hosted hands it one
+# (bench/fixtures/lower_struct_receiver.iyi: section 2 finds each function identical to the hosted module, and on
+# darwin-arm64 section 2b runs it to the hosted exit). A broken copy that copies one form makes the function holding
+# that call differ; its first differing line decides.
+struct_receiver_check() {
+  if ! "$IYI" build -o "$WORK_NATIVE/port-struct-recv$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/struct-recv.build.log" 2>&1; then
+    cat "$WORK/struct-recv.build.log"
+    return 2
+  fi
+  "$WORK/port-struct-recv$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_struct_receiver.iyi" "$WORK_NATIVE/lower_struct_receiver.oracle.ll" > "$WORK/struct-recv.out" 2> "$WORK/struct-recv.err" || { cat "$WORK/struct-recv.out" "$WORK/struct-recv.err"; return 2; }
+  awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/struct-recv.out" && return 0
+  awk '/: differs at line [0-9]+$/ { sub(/^ +/, ""); at = $0; getline o; getline p; sub(/^ +/, "", o); sub(/^ +/, "", p)
+       print "decisive: lower_struct_receiver " at "; " o "; " p; found = 1; exit } END { exit !found }' "$WORK/struct-recv.out" || return 2
+  return 1
+}
+if struct_receiver_check; then
+  prove_mutation "a struct instance variable receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
+    "  if o.is_a?(InstanceVar)" "  if false && o.is_a?(InstanceVar)" -- struct_receiver_check || status=1
+  prove_mutation "an obj.@x struct receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
+    "  if o.is_a?(ReadInstanceVar)" "  if false && o.is_a?(ReadInstanceVar)" -- struct_receiver_check || status=1
+  prove_mutation "an inlined @x getter receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
+    "      field = address && self_by_pointer?(node_t) ?" "      field = false && self_by_pointer?(node_t) ?" -- struct_receiver_check || status=1
+  prove_mutation "an inlined self body receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
+    "          low.last = address && self_by_pointer?(st) ? sv.as(Value)" "          low.last = false && self_by_pointer?(st) ? sv.as(Value)" -- struct_receiver_check || status=1
+  prove_mutation "the struct owner of an obj.@x receiver is read as a copy" "$REPO/src/compiler/lower/call.iyi" \
+    "  pointer = struct_address(low, read.obj, owner)" "  wants = low.needs_value
+  low.needs_value = true
+  visit_node(low, read.obj)
+  low.needs_value = wants
+  pointer = self_argument(low, read.obj, low.last.as(Value), owner)" -- struct_receiver_check || status=1
+  prove_mutation "a struct receiver of a call dispatched on its argument is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
+    "      receiver = struct_address(low, receiver_node, runtime_type)" \
+    "      receiver = self_argument(low, receiver_node, lower_receiver(low, node), runtime_type)" -- struct_receiver_check || status=1
+else
+  echo "FAIL: lower_struct_receiver does not match the hosted module"
+  awk 'NR<=8' "$WORK/struct-recv.build.log" "$WORK/struct-recv.out" "$WORK/struct-recv.err"
+  status=1
+fi
 prove_mutation "a long string constant is truncated after twenty characters" "$REPO/src/compiler/lower/helpers.iyi" \
   'name_text = first_chars(name_text, 19) + "..."' 'name_text = first_chars(name_text, 20) + "..."' -- long_name_check || status=1
 prove_mutation "a non-ASCII long string constant is cut in bytes, not characters" "$REPO/src/compiler/lower/helpers.iyi" \

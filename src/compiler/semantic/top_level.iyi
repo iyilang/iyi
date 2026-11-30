@@ -6446,13 +6446,15 @@ end
 # oracle's rule: a declaration is printed when one of its locations is the file. With
 # no entry (the built-in types) everything belongs. A location a macro's expansion wrote
 # is in no file: hosted gives it a VirtualFile for a filename, which is never the entry.
-pub def declared_in?(locations : Array(Location)?, entry : String?) : Bool
+# With `expansions`, it is in the file its expansion was written from, as the inline
+# macros oracle reads a VirtualFile back to its site (`origin_file`).
+pub def declared_in?(locations : Array(Location)?, entry : String?, expansions : Bool = false) : Bool
   return true if entry.nil?
   return false if locations.nil?
   list = locations.as(Array(Location))
   i = 0
   while i < list.size
-    if entry_location?(list[i], entry.as(String))
+    if entry_location?(list[i], entry.as(String), expansions)
       return true
     end
     i = i + 1
@@ -6460,22 +6462,22 @@ pub def declared_in?(locations : Array(Location)?, entry : String?) : Bool
   false
 end
 
-def entry_location?(location : Location, entry : String) : Bool
-  !location.macro_expansion && normalize_path(location.filename) == entry
+def entry_location?(location : Location, entry : String, expansions : Bool) : Bool
+  (expansions || !location.macro_expansion) && normalize_path(location.filename) == entry
 end
 
-pub def lib_fun_declared?(f : LibFun, entry : String?) : Bool
+pub def lib_fun_declared?(f : LibFun, entry : String?, expansions : Bool = false) : Bool
   return true if entry.nil?
   loc = f.location
   return false if loc.nil?
-  entry_location?(loc.as(Location), entry.as(String))
+  entry_location?(loc.as(Location), entry.as(String), expansions)
 end
 
-pub def def_declared?(d : Def, entry : String?) : Bool
+pub def def_declared?(d : Def, entry : String?, expansions : Bool = false) : Bool
   return true if entry.nil?
   loc = d.location
   return false if loc.nil?
-  entry_location?(loc.as(Location), entry.as(String))
+  entry_location?(loc.as(Location), entry.as(String), expansions)
 end
 
 # A default value as the hosted printer writes it: a number keeps its kind as a suffix
@@ -6549,7 +6551,7 @@ pub def dump_lib_fun(f : LibFun, io : String::Builder, indent : String) : Nil
   end
 end
 
-pub def dump_type(t : Type, io : String::Builder, indent : String, entry : String? = nil) : Nil
+pub def dump_type(t : Type, io : String::Builder, indent : String, entry : String? = nil, expansions : Bool = false) : Nil
   # iyi: the kind a dump prints follows the class, as the hosted dump does (a MetaclassType is a ClassType there).
   kind = t.is_a?(ClassType) ? (t.as(ClassType).struct? ? "struct" : "class") : t.type_desc
   io << indent << "Type: " << t.full_name << " (" << kind << ")\n"
@@ -6654,7 +6656,7 @@ pub def dump_type(t : Type, io : String::Builder, indent : String, entry : Strin
       end
     end
     all_defs = all_defs.sorted_by { |d| "#{d.receiver ? "self." : ""}#{d.name}" }
-    all_defs = all_defs.select { |d| def_declared?(d, entry) }
+    all_defs = all_defs.select { |d| def_declared?(d, entry, expansions) }
     all_defs.each do |d|
       dump_def(d, io, "#{indent}  ")
     end
@@ -6674,7 +6676,7 @@ pub def dump_type(t : Type, io : String::Builder, indent : String, entry : Strin
     sub_names = nt.types.keys.dup.sorted
     sub_names.each do |sname|
       sub = nt.types[sname]
-      dump_tree_declared(sub, io, "#{indent}  ", entry)
+      dump_tree_declared(sub, io, "#{indent}  ", entry, expansions)
     end
   end
 end
@@ -6683,20 +6685,21 @@ end
 # namespace another file made, such as `Std` for a header `std/file` whose import made
 # it first) is not, but the types inside it that the entry declares still are, one level
 # deeper, as the hosted pass prints them.
-pub def dump_tree_declared(t : Type, io : String::Builder, indent : String, entry : String?) : Nil
-  if declared_in?(t.locations, entry)
-    dump_type(t, io, indent, entry)
+pub def dump_tree_declared(t : Type, io : String::Builder, indent : String, entry : String?, expansions : Bool = false) : Nil
+  if declared_in?(t.locations, entry, expansions)
+    dump_type(t, io, indent, entry, expansions)
     return
   end
   if t.is_a?(NamedType) && !t.is_a?(EnumType)
     nt = t.as(NamedType)
     nt.types.keys.sorted.each do |sname|
-      dump_tree_declared(nt.types[sname], io, "#{indent}  ", entry)
+      dump_tree_declared(nt.types[sname], io, "#{indent}  ", entry, expansions)
     end
   end
 end
 
-pub def dump_program_declarations(program : SemanticProgram, entry : String? = nil) : String
+# `expansions`: what a macro's expansion declares is the entry's (see declared_in?).
+pub def dump_program_declarations(program : SemanticProgram, entry : String? = nil, expansions : Bool = false) : String
   sb = String::Builder.new
 
   # Top level defs
@@ -6705,8 +6708,8 @@ pub def dump_program_declarations(program : SemanticProgram, entry : String? = n
     list.each { |d| top_defs << d }
   end
   top_defs = top_defs.sorted_by(&.name)
-  top_defs = top_defs.select { |d| def_declared?(d, entry) }
-  global_funs = program.global_funs.select { |f| lib_fun_declared?(f, entry) }.sorted_by { |f| f.name }
+  top_defs = top_defs.select { |d| def_declared?(d, entry, expansions) }
+  global_funs = program.global_funs.select { |f| lib_fun_declared?(f, entry, expansions) }.sorted_by { |f| f.name }
   di = 0
   gi = 0
   while di < top_defs.size || gi < global_funs.size
@@ -6734,7 +6737,7 @@ pub def dump_program_declarations(program : SemanticProgram, entry : String? = n
     # With no entry, a built-in name is not the program's own declaration (the typed dump
     # prints what a program declares); with an entry, the location filter decides.
     unless entry.nil? && program.initial_type_names.includes?(name)
-      dump_tree_declared(program.types[name], sb, "", entry)
+      dump_tree_declared(program.types[name], sb, "", entry, expansions)
     end
   end
 

@@ -855,7 +855,7 @@ check_libc_subset() {
     [ "$?" -eq 0 ] || return 124
     if ! "$LINKER" link-c "$(native_path "$WORK/t.$name.elf")" _start "$(native_path "$START")" "$(native_path "$WORK/t.$name.o")" \
         "$(native_path "$RTFREE")" >"$WORK/t.$name.elf.link.log" 2>&1; then
-      echo "$name: the link with the C subset fails: $(tail -n 1 "$WORK/t.$name.elf.link.log")"
+      echo "$name: the link with the C subset fails: $(grep -m 1 'link of ' "$WORK/t.$name.elf.link.log" || tail -n 1 "$WORK/t.$name.elf.link.log")"
       return 1
     fi
     chmod +x "$WORK/t.$name.elf"
@@ -871,7 +871,7 @@ check_libc_subset() {
     return 1
   fi
   if ! grep -q 'undefined symbol getppid, referenced from object ' "$WORK/t.libc_other.elf.link.log" || [ -e "$WORK/t.libc_other.elf" ]; then
-    echo "libc_other: the refusal does not name getppid, or an executable was written: $(tail -n 1 "$WORK/t.libc_other.elf.link.log")"
+    echo "libc_other: the refusal does not name getppid, or an executable was written: $(grep -m 1 'link of ' "$WORK/t.libc_other.elf.link.log" || tail -n 1 "$WORK/t.libc_other.elf.link.log")"
     return 1
   fi
   echo "libc_other: refused, undefined symbol getppid"

@@ -1,0 +1,27 @@
+# The type's own method answers both traits that default it: neither default
+# reaches User, so the two impls do not collide.
+trait Named
+  def label : String
+    "name"
+  end
+end
+
+trait Column
+  def label : String
+    "column"
+  end
+end
+
+struct User
+  def label : String
+    "own"
+  end
+end
+
+impl Named for User
+end
+
+impl Column for User
+end
+
+a = User.new.label

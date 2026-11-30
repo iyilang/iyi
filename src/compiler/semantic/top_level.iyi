@@ -4650,14 +4650,18 @@ pub class TopLevelVisitor < Visitor
         next if default.abstract
         next unless result.nil?
         brought = "#{label} answers it again with #{incoming_label}'s default"
+        # Hosted 1893-1895: a method the type writes itself, or one of two layered traits,
+        # answers every trait that defaults it, and the default is skipped whole, the
+        # earlier traits included.
+        answered = false
         if own_list = target.defs[name]?
           own_list.each do |own|
-            next unless result.nil?
+            next unless result.nil? && !answered
             verdict = impl_same_method(own, target, default, incoming, target)
             next if verdict == 0
             theirs = @program.impl_def_origins[own.object_id]?
             if theirs.nil? || theirs.node.object_id == node.object_id
-              break if verdict == 1
+              answered = true if verdict == 1
               next
             end
             layered = 0
@@ -4665,7 +4669,7 @@ pub class TopLevelVisitor < Visitor
               layered = impl_layered(incoming, their_trait, name, target)
             end
             if layered == 1
-              break if verdict == 1
+              answered = true if verdict == 1
               next
             end
             if verdict == 1 && layered == 0 && impl_plain_label?(incoming)
@@ -4675,6 +4679,7 @@ pub class TopLevelVisitor < Visitor
             end
           end
         end
+        next if answered
         earlier.each do |parent|
           next unless result.nil?
           result = impl_parent_collision(parent, default, incoming, incoming, target, name, label, brought)

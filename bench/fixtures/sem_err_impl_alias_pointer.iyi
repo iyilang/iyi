@@ -1,0 +1,15 @@
+# A pointer instance is a struct to hosted, not a generic struct.
+trait Show
+  abstract def show : String
+end
+
+struct Box(T)
+end
+
+alias Fixed = Pointer(Int32)
+
+impl Show for Fixed
+  def show : String
+    "shown"
+  end
+end

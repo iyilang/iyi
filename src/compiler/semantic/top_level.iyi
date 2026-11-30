@@ -4095,6 +4095,13 @@ pub class TopLevelVisitor < Visitor
         return refuse_impl(message)
       end
       target_type = @program.lookup_type_node(node.target, @current_type)
+      # Hosted lookup_type: an alias stands for the type it names, and an instance, a
+      # union, a proc or a metaclass is not a type an impl can target.
+      if target_type.is_a?(AliasType)
+        aliased = impl_alias_target(target_type.as(AliasType), true)
+        return refuse_impl(aliased.as(String)) if aliased.is_a?(String)
+        target_type = aliased.nil? ? @program.remove_alias(target_type) : aliased.as(Type)
+      end
     end
     target_label = impl_type_label(target_type)
     if target_type.trait?
@@ -5131,25 +5138,27 @@ pub class TopLevelVisitor < Visitor
   # itself, or a non-generic type the caller refuses by name), and the refusal when it
   # ends in any other written type (an instance, a union, a proc, a metaclass, a
   # parenthesised type), with the resolved type printed as hosted Type#to_s prints it.
-  # Nil when a path in the chain does not resolve.
-  def impl_alias_target(alias_type : AliasType) : Type | String | Nil
+  # Nil when a path in the chain does not resolve. `plain` is a target written without
+  # `forall` (`impl Show for Fixed`), refused as hosted visit(ImplDef) refuses a type that
+  # is not a ModuleType: `can't implement a trait for <type>, it's a <type_desc>`.
+  def impl_alias_target(alias_type : AliasType, plain : Bool = false) : Type | String | Nil
     current = alias_type
     seen = Set(UInt64).new
     while seen.size <= 16
-      return "#{current.full_name} is not a generic type" if seen.includes?(current.object_id)
+      return impl_alias_refusal(current.full_name, "alias", plain) if seen.includes?(current.object_id)
       seen.add(current.object_id)
       scope = current.namespace || @program
       value = current.value
       unless value.is_a?(Path)
         # A recursive alias (`alias R = Box(R) | Int32`) is its own type, printed by name.
         if impl_alias_refers_to?(value, scope, current, 0)
-          return "#{current.full_name} is not a generic type"
+          return impl_alias_refusal(current.full_name, "alias", plain)
         end
         # Hosted type_lookup.cr:229: resolving the union refuses a generic member first.
         if generic_member = impl_union_generic_member(value, scope, 0)
           return "can't use #{impl_type_label(generic_member)} in unions yet, use a more specific type"
         end
-        return "#{impl_written_type_label(value, scope, 0)} is not a generic type"
+        return impl_alias_refusal(impl_written_type_label(value, scope, 0), impl_written_type_desc(value, scope, 0), plain)
       end
       next_type = @program.lookup_type_path?(value.as(Path), scope)
       return nil if next_type.nil?
@@ -5157,6 +5166,52 @@ pub class TopLevelVisitor < Visitor
       current = next_type.as(AliasType)
     end
     nil
+  end
+
+  def impl_alias_refusal(label : String, desc : String, plain : Bool) : String
+    return "can't implement a trait for #{label}, it's a #{desc}" if plain
+    "#{label} is not a generic type"
+  end
+
+  # Hosted Type#type_desc of the type a written type names: a union of two or more
+  # distinct members is a union, a proc a function, a tuple (named or not) a tuple, a
+  # pointer instance a struct, any other generic instance its generic's description.
+  def impl_written_type_desc(node : ASTNode, scope : ModuleType, depth : Int32) : String
+    return "type" if depth > 16
+    if node.is_a?(Union)
+      members = [] of String
+      impl_union_member_labels(node, scope, depth + 1, members)
+      return "union" unless members.size == 1
+      first = node.as(Union).types[0]
+      return impl_written_type_desc(first, scope, depth + 1)
+    end
+    return "function" if node.is_a?(ProcNotation)
+    return "metaclass" if node.is_a?(Metaclass)
+    if node.is_a?(Generic)
+      base = @program.lookup_type_node?(node.as(Generic).name, scope)
+      base = @program.remove_alias?(base) if base.is_a?(AliasType)
+      return "type" if base.nil?
+      case base.full_name
+      when "Tuple", "NamedTuple"
+        return "tuple"
+      when "Proc"
+        return "function"
+      when "Pointer"
+        return "struct"
+      end
+      return "generic module" if base.is_a?(GenericModuleType)
+      return base.struct? ? "generic struct" : "generic class"
+    end
+    if node.is_a?(Path)
+      type = @program.lookup_type_path?(node.as(Path), scope)
+      return "type" if type.nil?
+      if type.is_a?(AliasType)
+        alias_type = type.as(AliasType)
+        return impl_written_type_desc(alias_type.value, alias_type.namespace || @program, depth + 1)
+      end
+      return type.type_desc
+    end
+    "type"
   end
 
   # The first member of a written union that names an uninstantiated generic.
@@ -5214,7 +5269,19 @@ pub class TopLevelVisitor < Visitor
     if node.is_a?(Generic)
       generic = node.as(Generic)
       args = [] of String
-      generic.type_vars.each { |arg| args << impl_written_type_label(arg, scope, depth + 1) }
+      generic.type_vars.each do |arg|
+        # Hosted prints a union argument without parentheses: `Box(Int32 | String)`.
+        if arg.is_a?(Union)
+          members = [] of String
+          impl_union_member_labels(arg, scope, depth + 1, members)
+          args << members.join(" | ")
+        else
+          args << impl_written_type_label(arg, scope, depth + 1)
+        end
+      end
+      if named = generic.named_args
+        named.each { |arg| args << "#{arg.name}: #{impl_written_type_label(arg.value, scope, depth + 1)}" }
+      end
       return "#{impl_written_type_label(generic.name, scope, depth + 1)}(#{args.join(", ")})"
     end
     if node.is_a?(Union)

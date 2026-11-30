@@ -1,0 +1,15 @@
+# An alias of a tuple type is a tuple, which no impl can target.
+trait Show
+  abstract def show : String
+end
+
+struct Box(T)
+end
+
+alias Fixed = {Int32, String}
+
+impl Show for Fixed
+  def show : String
+    "shown"
+  end
+end

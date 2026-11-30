@@ -34,7 +34,7 @@
 #      Goes when metadata is passed statically.
 #
 # 2. RUNTIME TOOLS (tools the compiler invokes to build a user's program):
-#    - cc (or $CC / DEFAULT_LINKER): Links compiled program objects (.o) with
+#    - cc (or $CC / Compiler.default_linker): Links compiled program objects (.o) with
 #      libc and system libraries into an executable.
 #      Goes only if iyi gains an internal object-file linker.
 #    - dsymutil: Extracts DWARF debug companion files on Darwin. Conditional on

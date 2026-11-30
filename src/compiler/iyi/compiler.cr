@@ -55,8 +55,16 @@ module Iyi
   # A Compiler parses source code, type checks it and
   # optionally generates an executable.
   class Compiler
-    DEFAULT_LINKER = ENV["CC"]? || {{ env("IYI_CONFIG_CC") || "cc" }}
-    MSVC_LINKER    = ENV["CC"]? || {{ env("IYI_CONFIG_CC") || "cl.exe" }}
+    # Read at each use, not once at load: a build daemon's forked child takes
+    # its client's environment, and a constant kept the daemon's `CC`, so the
+    # daemon linked with its own while the build's record named the client's.
+    def self.default_linker : String
+      ENV["CC"]? || {{ env("IYI_CONFIG_CC") || "cc" }}
+    end
+
+    def self.msvc_linker : String
+      ENV["CC"]? || {{ env("IYI_CONFIG_CC") || "cl.exe" }}
+    end
 
     # A source to the compiler: its filename and source code.
     record Source,
@@ -447,25 +455,23 @@ module Iyi
       # locations — matches what a normal compile would produce.
       program.filename = sources.first.filename
 
-      # And this build's cache directory as `Crystal::CACHE_DIR`. The
-      # constant is fixed when a program is made, and this one was made by
-      # a daemon from its own environment: `{{ Crystal::CACHE_DIR }}` in a
-      # client's program named the daemon's directory, not the client's.
-      if (cache_dir = program.crystal.types["CACHE_DIR"]?).is_a?(Const)
-        cache_dir.value = StringLiteral.new(CacheDir.instance.dir).tap(&.set_type(program.string))
-      end
+      # And this build's environment where the program holds a copy of it:
+      # `Crystal::CACHE_DIR`, `Crystal::PATH` and `Crystal::LIBRARY_PATH`
+      # are fixed when a program is made, and this one was made by a daemon
+      # from its own environment. `{{ Crystal::CACHE_DIR }}` in a client's
+      # program named the daemon's directory, not the client's.
+      program.adopt_environment_constants
 
-      # And this build's directory. A daemon analyses the prelude in its own,
-      # and `lib` is resolved relative to whatever directory the path was built
-      # in — so a program that requires a shard looked for it beside the daemon
-      # and reported "can't find file 'kemal'". Every shard-using project, from
-      # any directory but the daemon's own.
-      # Assigned back rather than mutated in place: `IyiPath` is a struct,
-      # so the getter hands out a copy and setting a field on it changes
-      # nothing.
-      path = program.iyi_path
-      path.current_dir = Dir.current
-      program.iyi_path = path
+      # And this build's search path, made again here rather than kept. The
+      # daemon's held its own `IYI_PATH` entries, so a client with one more
+      # entry than the daemon answered `require "extra"` with "can't find
+      # file" (the daemon refuses only a path that finds another prelude);
+      # and `lib` is resolved against the directory the path was made in, so
+      # a shard-using project built from anywhere but the daemon's directory
+      # looked for `lib/kemal` beside the daemon. The prelude's files are
+      # already in `requires` by their full paths, so none of them is looked
+      # up again.
+      program.iyi_path = IyiPath.new(codegen_target: program.codegen_target)
       program.compiler = self
       program.progress_tracker = @progress_tracker
 
@@ -4103,7 +4109,7 @@ module Iyi
         link_flags = @link_flags || ""
         if program.has_flag? "wasi"
           link_flags += " --target=wasm32-wasi"
-          {DEFAULT_LINKER, %(#{DEFAULT_LINKER} "${@}" -o #{Process.quote_posix(output_filename)} #{link_flags} #{program.lib_flags(@cross_compile)}), object_names}
+          {Compiler.default_linker, %(#{Compiler.default_linker} "${@}" -o #{Process.quote_posix(output_filename)} #{link_flags} #{program.lib_flags(@cross_compile)}), object_names}
         else
           link_flags += " --export=__stack_pointer" if program.iyi_wasm_tasks_reached?
           # A browser does not use DWARF at runtime. Preserve function names for
@@ -4115,14 +4121,14 @@ module Iyi
       elsif program.has_flag? "avr"
         link_flags = @link_flags || ""
         link_flags += " --target=avr-unknown-unknown -mmcu=#{@mcpu} -Wl,--gc-sections"
-        {DEFAULT_LINKER, %(#{DEFAULT_LINKER} "${@}" -o #{Process.quote_posix(output_filename)} #{link_flags} #{program.lib_flags(@cross_compile)}), object_names}
+        {Compiler.default_linker, %(#{Compiler.default_linker} "${@}" -o #{Process.quote_posix(output_filename)} #{link_flags} #{program.lib_flags(@cross_compile)}), object_names}
       elsif program.has_flag?("win32") && program.has_flag?("gnu")
         link_flags = @link_flags || ""
         link_flags += " -Wl,--stack,0x800000"
         link_flags = use_modern_linker(link_flags)
         lib_flags = program.lib_flags(@cross_compile)
         lib_flags = expand_lib_flags(lib_flags) if expand
-        cmd = %(#{DEFAULT_LINKER} #{Process.quote_windows(object_names)} -o #{Process.quote_windows(output_filename)} #{link_flags} #{lib_flags}).gsub('\n', ' ')
+        cmd = %(#{Compiler.default_linker} #{Process.quote_windows(object_names)} -o #{Process.quote_windows(output_filename)} #{link_flags} #{lib_flags}).gsub('\n', ' ')
 
         if cmd.size > 32000
           # The command line would be too big, pass the args through a file instead.
@@ -4136,10 +4142,10 @@ module Iyi
             f << "-o " << output_filename.gsub(GCC_RESPONSE_FILE_TR) << ' '
             f << link_flags << ' ' << lib_flags
           end
-          cmd = "#{DEFAULT_LINKER} #{Process.quote_windows("@" + args_filename)}"
+          cmd = "#{Compiler.default_linker} #{Process.quote_windows("@" + args_filename)}"
         end
 
-        {DEFAULT_LINKER, cmd, nil}
+        {Compiler.default_linker, cmd, nil}
       else
         link_flags = @link_flags || ""
         link_flags += " -rdynamic"
@@ -4157,7 +4163,7 @@ module Iyi
           return direct
         end
 
-        {DEFAULT_LINKER, %(#{DEFAULT_LINKER} "${@}" -o #{Process.quote_posix(output_filename)} #{link_flags} #{lib_flags}), object_names}
+        {Compiler.default_linker, %(#{Compiler.default_linker} "${@}" -o #{Process.quote_posix(output_filename)} #{link_flags} #{lib_flags}), object_names}
       end
     end
 
@@ -4191,7 +4197,7 @@ module Iyi
       return nil if @cross_compile
       return nil if @iyi_link_driver_only
       return nil if ENV["IYI_LINK_DRIVER"]?
-      return nil unless DEFAULT_LINKER == "cc"
+      return nil unless Compiler.default_linker == "cc"
       # Where it has been measured, and nowhere else. The shape this parses is
       # a GNU driver's: `collect2`, an LTO plugin, `-fuse-ld=`. A macOS `cc`
       # prints `ld64` with different arguments, and the template would either
@@ -4219,7 +4225,7 @@ module Iyi
       # the driver printed escaped stopped keeping its backslash, so a template
       # written by a compiler that kept it is not read as this one's.
       key = ::Crystal::Digest::MD5.hexdigest(
-        "#{DEFAULT_LINKER}\n#{link_flags}\n#{lib_flags}\n#{codegen_target}\n2")
+        "#{Compiler.default_linker}\n#{link_flags}\n#{lib_flags}\n#{codegen_target}\n2")
       # One file per set of flags, rather than one file: two programs in a
       # directory that link different libraries would otherwise take turns
       # overwriting each other's answer and asking the driver again each time.
@@ -4283,7 +4289,7 @@ module Iyi
     # `-fuse-ld=` that told it which linker to pick — which is read here to
     # pick the same one.
     private def iyi_ask_driver_for_link_template(link_flags, lib_flags)
-      probe = "#{DEFAULT_LINKER} #{IYI_LINK_OBJECTS} -o #{IYI_LINK_OUTPUT} #{link_flags} #{lib_flags} -###"
+      probe = "#{Compiler.default_linker} #{IYI_LINK_OBJECTS} -o #{IYI_LINK_OUTPUT} #{link_flags} #{lib_flags} -###"
       printed = IO::Memory.new
       status = Process.run(probe, shell: true, output: Process::Redirect::Close, error: printed)
       return nil unless status.success?
@@ -4370,7 +4376,7 @@ module Iyi
     # the default `ld`. Only works when `cc` is the linker driver and can be
     # disabled with `--link-flags=-fuse-ld=bfd`.
     private def use_modern_linker(link_flags)
-      return link_flags unless DEFAULT_LINKER == "cc"
+      return link_flags unless Compiler.default_linker == "cc"
       return link_flags if link_flags.includes?("-fuse-ld=")
 
       flag = modern_linker_flag

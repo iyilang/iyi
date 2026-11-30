@@ -1399,6 +1399,23 @@
   `fork`), so this was never wrong on Windows; Linux and darwin share the
   code path.
 
+- **A daemon build reads the client's `IYI_PATH` entries, `CC`,
+  `IYI_LIBRARY_PATH` and macOS target.** Like the cache directory, each
+  was worked out in the daemon before it forked. An adopted prelude kept
+  the daemon's search path, so a client with one more `IYI_PATH` entry
+  got "can't find file" for a module a direct build found, and
+  `Crystal::PATH` and `Crystal::LIBRARY_PATH` named the daemon's values.
+  `CC` was a constant read when the compiler loaded, so the daemon linked
+  with its own driver while the build's record named the client's. On
+  macOS, `Config.host_target` (which reads `MACOSX_DEPLOYMENT_TARGET` and
+  `SDKROOT`) was remembered for the process. Now an adopted prelude gets a
+  search path and those constants made from the child's environment, `CC`
+  is read at each link, and the macOS target is remembered only for the
+  environment it was worked out under. A client whose `IYI_PATH` finds
+  another prelude is still refused. The test and profiling hooks
+  (`IYI_CUTOFF_BROKEN`, `IYI_SPAWN_BROKEN`, `IYI_FORK_TRACE`, `IYI_PROF`)
+  stay the daemon's, as SPEC.md IV.1d now says.
+
 - **heap_codegen's `new-shared` copy is caught at either check** (#295).
   The copy's verifier runs sometimes report the new unit's object in its
   maker's partition, at the maker's death or at one of its local

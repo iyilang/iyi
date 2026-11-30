@@ -32,7 +32,7 @@
         PATH proves is that no *developer prompt*, no directory on PATH and
         no LLVM install are needed, not that the toolset can be absent.
         Measured, not assumed: an iyi program links through `cl.exe`
-        (`src/compiler/iyi/compiler.cr`, MSVC_LINKER), and the compiler finds
+        (`src/compiler/iyi/compiler.cr`, `Compiler.msvc_linker`), and the compiler finds
         it by absolute path out of the registry together with the Windows
         SDK's `/LIBPATH`s (`Crystal::System::VisualStudio.find_latest_msvc_path`,
         `WindowsSDK.find_win10_sdk_libpath`) rather than off PATH. That is why

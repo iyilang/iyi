@@ -84,9 +84,19 @@ module Iyi
     end
 
     @@host_target : Iyi::Codegen::Target?
+    @@host_target_env : {String?, String?}?
 
+    # Remembered, but only for the environment it was worked out under: a
+    # macOS target reads `MACOSX_DEPLOYMENT_TARGET` and `SDKROOT`, and a build
+    # daemon works it out before it forks a child that takes its client's
+    # environment. The child then compiled for the daemon's deployment target
+    # and looked for the daemon's prelude analysis under it.
     def self.host_target : Iyi::Codegen::Target
-      @@host_target ||= begin
+      if (target = @@host_target) && (!target.macos? || @@host_target_env == macos_target_env)
+        return target
+      end
+
+      @@host_target = target = begin
         target = Iyi::Codegen::Target.new({{env("IYI_CONFIG_TARGET")}} || LLVM.default_target_triple)
 
         if target.linux?
@@ -130,6 +140,12 @@ module Iyi
 
         target
       end
+      @@host_target_env = macos_target_env if target.macos?
+      target
+    end
+
+    private def self.macos_target_env : {String?, String?}
+      {ENV["MACOSX_DEPLOYMENT_TARGET"]?, ENV["SDKROOT"]?}
     end
 
     def self.linux_runtime_libc

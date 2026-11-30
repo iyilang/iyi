@@ -190,7 +190,7 @@ class Iyi::Loader
     search_dirs = begin
       cc =
         {% if Iyi.has_constant?("Compiler") %}
-          Iyi::Compiler::DEFAULT_LINKER
+          Iyi::Compiler.default_linker
         {% else %}
           # this allows the loader to be required alone without the compiler
           ENV["CC"]? || "cc"

@@ -189,6 +189,72 @@ describe "`crystal daemon`" do
     end
   end
 
+  it "requires from the client's IYI_PATH entries, not only the daemon's" do
+    # An adopted prelude kept the search path the daemon made, so an entry the
+    # client's `IYI_PATH` has and the daemon's does not was never searched:
+    # "can't find file 'extra_mod'" through the daemon, a working build
+    # without it. `Crystal::PATH` was the daemon's for the same reason.
+    with_tempfile("daemon-client-path") do |dir|
+      extra = File.join(dir, "extra")
+      Dir.mkdir_p(extra)
+      File.write(File.join(extra, "extra_mod.cr"), %(EXTRA_MOD = "extra"\n))
+      source = File.join(dir, "main.cr")
+      File.write(source, %(require "extra_mod"\nputs EXTRA_MOD\nputs {{ Crystal::PATH }}\n))
+      output = File.join(dir, "main")
+
+      # The library the daemon holds, found the way the daemon finds it, so
+      # the client asks for the same prelude and one entry more.
+      listed = Process.capture_result(crystal, "env").should(be_success).output
+      default = listed.lines.find!(&.matches?(/\A(IYI|CRYSTAL)_PATH=/)).partition('=').last.strip("'")
+      client_path = "#{extra}#{Process::PATH_DELIMITER}#{default}"
+
+      with_daemon do |socket|
+        daemon_build(socket, "-o", output, source,
+          env: {"IYI_PATH" => client_path, "CRYSTAL_PATH" => nil}).should be_success
+      end
+
+      Process.capture_result(output).should(be_success).output.should eq("extra\n#{client_path}\n")
+    end
+  end
+
+  it "links with the client's CC" do
+    # `CC` was a constant read when the daemon loaded, so a daemon build linked
+    # with the daemon's compiler driver whatever the client had set, while
+    # the build's up-to-date record named the client's.
+    with_tempfile("daemon-client-cc") do |dir|
+      Dir.mkdir_p(dir)
+      marker = File.join(dir, "cc-was-run")
+      wrapper = File.join(dir, "client-cc")
+      File.write(wrapper, "#!/bin/sh\ntouch #{Process.quote(marker)}\nexec cc \"$@\"\n")
+      File.chmod(wrapper, 0o755)
+      output = File.join(dir, "hello")
+
+      with_daemon do |socket|
+        daemon_build(socket, "-o", output, fixture_path("hello-world.cr"),
+          env: {"CC" => wrapper}).should be_success
+      end
+
+      File.exists?(marker).should be_true
+      Process.capture_result(output).should(be_success).output.should eq("hello world\n")
+    end
+  end
+
+  it "gives the client's IYI_LIBRARY_PATH as Crystal::LIBRARY_PATH" do
+    with_tempfile("daemon-client-library-path") do |dir|
+      Dir.mkdir_p(dir)
+      source = File.join(dir, "libpath.cr")
+      File.write(source, "puts {{ Crystal::LIBRARY_PATH }}\n")
+      output = File.join(dir, "libpath")
+
+      with_daemon do |socket|
+        daemon_build(socket, "-o", output, source,
+          env: {"IYI_LIBRARY_PATH" => dir, "CRYSTAL_LIBRARY_PATH" => nil}).should be_success
+      end
+
+      Process.capture_result(output).should(be_success).output.should eq("#{dir}\n")
+    end
+  end
+
   it "finds a shard in the client's lib, not in its own" do
     # `lib` is resolved against the directory the compiler's path was built in,
     # and a preanalysed prelude is built in the daemon's. Every shard-using

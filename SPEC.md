@@ -11515,6 +11515,26 @@ command that costs a terminal and buys nothing is not a command.
 > has already removed the term the artifacts were removing and reading twelve of
 > them is not free. Under Crystal's library the daemon wins; under iyi's own the
 > artifacts do, and neither is a general answer.
+>
+> **Whose environment a daemon build reads.** The client sends its whole
+> environment and the forked child takes it, but a process remembers things
+> it read before the fork, and four of them were the daemon's: the cache
+> directory (`CacheDir` keeps its first answer), the search path and the
+> `Crystal::PATH`, `CACHE_DIR` and `LIBRARY_PATH` constants (all made with
+> the program the prelude was analysed in), `CC` (a constant read at load),
+> and on macOS the deployment target and SDK (`Config.host_target`, which is
+> in the prelude key). A client with its own `IYI_CACHE_DIR` built into the
+> daemon's directory; one with an extra `IYI_PATH` entry could not `require`
+> from it; one with `CC` set linked with the daemon's. The child now
+> forgets the cache directory, an adopted prelude gets its path and those
+> constants made again from the child's environment, `CC` is read at each
+> link, and the target is remembered only for the environment it was
+> worked out under. Two things stay the daemon's on purpose. The prelude:
+> a client whose `IYI_PATH` finds another prelude is refused. And the test
+> and profiling hooks read once when the compiler loads (`IYI_CUTOFF_BROKEN`,
+> `IYI_SPAWN_BROKEN`, `IYI_FORK_TRACE`, `IYI_PROF`): they apply to a
+> daemon's builds when the daemon is started with them, and a client's
+> setting is ignored.
 
 The measurement that follows is the one that built it, kept because it was true
 and because the shape — *a thing measured, shipped, and then made pointless by

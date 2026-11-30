@@ -13,7 +13,7 @@ module compiler/native/regalloc
 # register at all: every floating-point vreg is a frame slot.
 
 import compiler/native/mir::{MFunction, RegClass}
-import compiler/native/aarch64/regs::{callee_saved_gprs}
+import compiler/native/target::{regs_of}
 import compiler/native/regalloc_linear::{allocate_linear, rewrite_spills}
 import std/env::{ENV}
 
@@ -47,12 +47,13 @@ def allocate_pinned(fn : MFunction) : Nil
   n = fn.vreg_count
   fn.vreg_home = [] of Int32
   fn.vreg_slot = [] of Int32
+  pool = regs_of(fn).callee_gprs
   pinned = 0
   v = 0
   while v < n
-    if fn.vreg_classes[v] == RegClass::Gpr && pinned < 10
-      fn.vreg_home << callee_saved_gprs[pinned]
-      fn.frame.callee_saved << callee_saved_gprs[pinned]
+    if fn.vreg_classes[v] == RegClass::Gpr && pinned < 10 && pinned < pool.size
+      fn.vreg_home << pool[pinned]
+      fn.frame.callee_saved << pool[pinned]
       fn.vreg_slot << -1
       pinned = pinned + 1
     else

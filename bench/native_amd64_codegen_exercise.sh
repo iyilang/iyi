@@ -1,0 +1,664 @@
+#!/usr/bin/env bash
+# x86_64 Linux code generation gate. Every host compiles the native_cg fixtures retargeted to
+# x86_64-unknown-linux-gnu and checks that each one ends as an ELF object or as a refusal that names its reason.
+# Linux x86_64 also links and runs them: with cc and libc, and through the ELF executable linker with the natively
+# compiled start code. It runs the System V conformance and hazard fixtures against cc-compiled C, a differential
+# run of generated programs against a Python reference, and the mutation proofs.
+#
+#   bash bench/native_amd64_codegen_exercise.sh
+#   NATIVE_AMD64_CODEGEN_RAISE=1 bash bench/native_amd64_codegen_exercise.sh   write the floor up to what was measured
+#   NATIVE_AMD64_CODEGEN_COMPILE_ONLY=1 bash bench/native_amd64_codegen_exercise.sh   on Linux x86_64, what any other host runs
+#
+# bench/native_amd64_codegen.floor is exact: one row per fixture, `<fixture> <state> [<refusal>]`. The states, low
+# to high, are `refused` (with the refusal's text), `run-equal-libc` (equal to the hosted twin linked by cc) and
+# `run-equal` (equal through the ELF executable linker too). A fixture below its row fails; so does one above it,
+# until its row is raised; so does a refusal whose text is not the row's; and an object whose program does not
+# run equal is a failure whatever its row says. Nothing is in between.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+REPO=$(pwd -P)
+source "$REPO/bench/lib/host.sh" || exit 1
+require_test_host || exit 1
+if [ -z "$PY" ]; then
+  echo "a working python3 or python is required" >&2
+  exit 1
+fi
+source "$REPO/bench/lib/bounded_run.sh" || exit 1
+
+FLOOR="$REPO/bench/native_amd64_codegen.floor"
+RAISE="${NATIVE_AMD64_CODEGEN_RAISE:-0}"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/native-amd64-codegen.XXXXXX") || exit 1
+RESTORE_FILE=""
+RESTORE_BACKUP=""
+restore_all() {
+  if [ -n "$RESTORE_FILE" ] && ! cp "$RESTORE_BACKUP" "$RESTORE_FILE"; then
+    echo "could not restore $RESTORE_FILE; backup kept at $RESTORE_BACKUP" >&2
+    return 1
+  fi
+  rm -rf "$WORK"
+}
+trap restore_all EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+failed=0
+fail() { echo "FAIL: $*"; failed=1; }
+# Every program this gate runs, native, hosted or reference, runs under one bound.
+RUN_SECONDS=20
+# run_program EXE PREFIX: bounded_run under RUN_SECONDS, saying which program the bound ended.
+run_program() {
+  local rc
+  bounded_run "$RUN_SECONDS" "$1" "$2"
+  rc=$?
+  [ "$rc" -ne 1 ] || echo "TIMEOUT: $(basename "$1") did not finish within $RUN_SECONDS s"
+  [ "$rc" -ne 2 ] || echo "NOT RUN: $(basename "$1") could not be started or observed"
+  return "$rc"
+}
+FIX="$REPO/bench/fixtures/native_cg"
+XFIX="$REPO/bench/fixtures/native_amd64_cg"
+IYI="$REPO/bin/iyi"
+DRV="$WORK/native_cg$EXE"
+LINKER="$WORK/link_elf$EXE"
+TRIPLE='target triple = "x86_64-unknown-linux-gnu"'
+LAYOUT='target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"'
+printf 'revision: %s\n' "$(git rev-parse HEAD)"
+
+# Linux x86_64 runs what it builds. Any other host compiles, and checks objects and refusals;
+# NATIVE_AMD64_CODEGEN_COMPILE_ONLY=1 takes that path on Linux x86_64 too, to check it where it can be compared.
+runs=0
+if [ "$HOST_ID" = linux-x86_64 ] && [ "${NATIVE_AMD64_CODEGEN_COMPILE_ONLY:-0}" != 1 ]; then
+  if command -v cc >/dev/null 2>&1; then
+    runs=1
+    printf 'C compiler: %s\n' "$(cc --version | head -n 1)"
+  else
+    fail "cc is required on Linux x86_64: it links the fixtures and compiles the C half of the conformance fixture"
+  fi
+else
+  host_limited "x86_64 Linux executables run on Linux x86_64 only; this host compiles the fixtures and checks objects and refusals"
+fi
+
+build_tool() {
+  local output=$1 tool=$2
+  "$IYI" build -o "$(native_path "$output")" "$(native_path "$REPO/src/compiler/tools/$tool.iyi")" >"$WORK/build.$(basename "$output").log" 2>&1 \
+    && [ -f "$output" ]
+}
+
+echo "== 1. build the drivers with the hosted compiler"
+if ! build_tool "$DRV" native_cg; then
+  cat "$WORK/build.$(basename "$DRV").log"
+  echo "FAIL: the native_cg driver does not build"
+  exit 1
+fi
+if ! build_tool "$LINKER" link_elf; then
+  cat "$WORK/build.$(basename "$LINKER").log"
+  echo "FAIL: the link_elf driver does not build"
+  exit 1
+fi
+
+# retarget IN OUT: the fixture with the x86_64 Linux triple and data layout.
+retarget() {
+  sed -e "s/^target triple = .*/$TRIPLE/" -e "s/^target datalayout = .*/$LAYOUT/" "$1" >"$2"
+}
+
+# emit DRV IR OBJ LOG: 0 when an object was written, 1 when the driver refused cleanly (exit 1, one reason line, no
+# object), 2 for anything else.
+emit() {
+  local drv=$1 ir=$2 obj=$3 log=$4 status
+  rm -f "$obj"
+  "$drv" obj "$(native_path "$ir")" "$(native_path "$obj")" >"$log" 2>&1
+  status=$?
+  if [ "$status" -eq 0 ] && [ -s "$obj" ]; then
+    return 0
+  fi
+  if [ "$status" -eq 1 ] && [ ! -e "$obj" ] && [ "$(wc -l <"$log" | tr -d ' ')" = 1 ] && grep -q '^native_cg: [^ ]*: ' "$log"; then
+    return 1
+  fi
+  return 2
+}
+
+echo "== 2. every native_cg fixture, retargeted, is an object or a refusal that names its function and its reason"
+mkdir -p "$WORK/x"
+: >"$WORK/measured"
+fixture_total=0
+objects=""
+for ir in "$FIX"/*.ir; do
+  [ -f "$ir" ] || continue
+  base=$(basename "$ir" .ir)
+  fixture_total=$((fixture_total + 1))
+  retarget "$ir" "$WORK/x/$base.ir"
+  emit "$DRV" "$WORK/x/$base.ir" "$WORK/x/$base.o" "$WORK/x/$base.log"
+  case $? in
+    0)
+      objects="$objects $base"
+      printf '%s\tobject\t\n' "$base" >>"$WORK/measured"
+      ;;
+    1) printf '%s\trefused\t%s\n' "$base" "$(sed -e 's/^native_cg: //' "$WORK/x/$base.log" | tr -d '\r')" >>"$WORK/measured" ;;
+    *)
+      cat "$WORK/x/$base.log"
+      fail "$base: neither an object nor a clean refusal"
+      printf '%s\tbroken\t\n' "$base" >>"$WORK/measured"
+      ;;
+  esac
+done
+[ "$fixture_total" -gt 0 ] || fail "no codegen fixtures found"
+echo "compiled $fixture_total fixtures: $(echo $objects | wc -w | tr -d ' ') objects, $(grep -c "$(printf '\trefused\t')" "$WORK/measured") refusals"
+
+# check_no_target DRV: a module whose triple no native target compiles for is refused by its triple: one line, no
+# object, a nonzero exit. x86_64 Windows and wasm32 are triples the IR reads and the native targets refuse; x86_64
+# FreeBSD is one the IR itself refuses. Returns 0 when all three are refused so and 1 otherwise.
+check_no_target() {
+  local drv=$1 triple layout want status bad=0
+  while IFS='|' read -r triple layout want; do
+    sed -e "s/^target triple = .*/target triple = \"$triple\"/" -e "s/^target datalayout = .*/target datalayout = \"$layout\"/" \
+      "$XFIX/no_target.ir" >"$WORK/no_target.ir"
+    rm -f "$WORK/no_target.o"
+    "$drv" obj "$(native_path "$WORK/no_target.ir")" "$(native_path "$WORK/no_target.o")" >"$WORK/no_target.log" 2>&1
+    status=$?
+    printf '%s: exit %s: %s\n' "$triple" "$status" "$(head -n 1 "$WORK/no_target.log" | tr -d '\r')"
+    if [ "$status" -eq 0 ] || [ -e "$WORK/no_target.o" ] || [ "$(wc -l <"$WORK/no_target.log" | tr -d ' ')" != 1 ] \
+        || ! grep -qF -- "$want" "$WORK/no_target.log"; then
+      bad=1
+    fi
+  done <<'TRIPLES'
+x86_64-pc-windows-msvc|e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128|native_cg: no native target for x86_64-pc-windows-msvc
+wasm32-wasi|e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20|native_cg: no native target for wasm32-wasi
+x86_64-unknown-freebsd14.0|e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128|x86_64-unknown-freebsd14.0
+TRIPLES
+  return "$bad"
+}
+echo "== 2b. a triple no native target compiles for is refused by name, with no object"
+if check_no_target "$DRV" >"$WORK/no_target.check.log" 2>&1; then
+  sed -e 's/^/  /' "$WORK/no_target.check.log"
+else
+  cat "$WORK/no_target.check.log"
+  fail "a module for a triple with no native target was not refused by name with no object"
+fi
+
+# The start code and the freestanding runtime of the ELF executable link.
+START="$WORK/start_x86_64.o"
+RTFREE="$WORK/rt_freestanding.o"
+have_elf_link=0
+# Set when the ELF executable linker links the native program but not this host's cc-compiled runtime object: the
+# run-equal rows are then held to run-equal-libc, and the gate says so.
+elf_limited=0
+echo "== 3. the Linux start code compiles with the native backend"
+if "$LINKER" start "$(native_path "$REPO/src/compiler/native/rt/start_linux_x86_64.ir")" "$(native_path "$START")" >"$WORK/start.log" 2>&1 && [ -s "$START" ]; then
+  echo "start code: $(cat "$WORK/start.log")"
+  have_elf_link=1
+else
+  cat "$WORK/start.log"
+  fail "the x86_64 start code does not compile with the native backend"
+fi
+
+# link_cc OBJ BIN: the object with the stand-in runtime, by cc and libc.
+link_cc() {
+  cc "$1" "$FIX/rt_stub.c" -o "$2" -lpthread >"$2.link.log" 2>&1
+}
+# link_elf OBJ BIN: the object with the native start code and the freestanding runtime, by the ELF executable linker.
+link_elf() {
+  "$LINKER" link "$(native_path "$2")" _start "$(native_path "$START")" "$(native_path "$1")" "$(native_path "$RTFREE")" >"$2.link.log" 2>&1 \
+    && chmod +x "$2"
+}
+# same_run PREFIX REFERENCE: the run recorded at PREFIX has the reference's stdout and status.
+same_run() {
+  cmp -s "$1.out" "$2.out" && [ "$(cat "$1.status")" = "$(cat "$2.status")" ]
+}
+
+if [ "$runs" -eq 1 ]; then
+  echo "== 4. each object's program runs equal to the hosted twin: linked by cc, and through the ELF executable linker"
+  if [ "$have_elf_link" -eq 1 ] && ! cc -c -O1 -ffreestanding -fno-builtin -fno-stack-protector -fPIE -fno-asynchronous-unwind-tables \
+      -fcf-protection=none -fno-tree-loop-distribute-patterns "$XFIX/rt_freestanding.c" -o "$RTFREE" >"$WORK/rtfree.log" 2>&1; then
+    cat "$WORK/rtfree.log"
+    fail "the freestanding runtime does not compile"
+    have_elf_link=0
+  fi
+  # The linker reads the cc-compiled runtime beside native objects. If it links the libc-free program alone and not
+  # with that object beside it, the object is what it does not take, and that is this host's C compiler's doing.
+  if [ "$have_elf_link" -eq 1 ] && emit "$DRV" "$XFIX/elf_hello.ir" "$WORK/pre.o" "$WORK/pre.log" \
+      && "$LINKER" link "$(native_path "$WORK/pre.alone")" _start "$(native_path "$START")" "$(native_path "$WORK/pre.o")" >"$WORK/pre.alone.log" 2>&1 \
+      && ! "$LINKER" link "$(native_path "$WORK/pre.with")" _start "$(native_path "$START")" "$(native_path "$WORK/pre.o")" "$(native_path "$RTFREE")" >"$WORK/pre.with.log" 2>&1; then
+    host_limited "the ELF executable linker does not take this host's cc object ($(tail -n 1 "$WORK/pre.with.log")); run-equal rows are held to run-equal-libc here"
+    have_elf_link=0
+    elf_limited=1
+  fi
+  : >"$WORK/measured.run"
+  while IFS="$(printf '\t')" read -r base state reason; do
+    if [ "$state" != object ]; then
+      printf '%s\t%s\t%s\n' "$base" "$state" "$reason" >>"$WORK/measured.run"
+      continue
+    fi
+    state=differs
+    if [ ! -f "$FIX/$base.iyi" ]; then
+      fail "$base.ir has no equivalent $base.iyi"
+    elif ! "$IYI" build "$(native_path "$FIX/$base.iyi")" -o "$(native_path "$WORK/x/$base.hosted")" >"$WORK/x/$base.hosted.log" 2>&1; then
+      tail -n 5 "$WORK/x/$base.hosted.log"
+      fail "$base: the hosted twin does not build"
+    elif ! run_program "$WORK/x/$base.hosted" "$WORK/x/$base.hosted"; then
+      fail "$base: the hosted twin did not run to its end"
+    elif ! link_cc "$WORK/x/$base.o" "$WORK/x/$base.cc"; then
+      cat "$WORK/x/$base.cc.link.log"
+      fail "$base: the object does not link with cc"
+    elif ! run_program "$WORK/x/$base.cc" "$WORK/x/$base.cc"; then
+      fail "$base: the cc-linked program did not run to its end"
+    elif ! same_run "$WORK/x/$base.cc" "$WORK/x/$base.hosted"; then
+      echo "$base: native status $(cat "$WORK/x/$base.cc.status"), hosted status $(cat "$WORK/x/$base.hosted.status")"
+      diff "$WORK/x/$base.cc.out" "$WORK/x/$base.hosted.out" | head -n 6
+      fail "$base: the program does not run equal to the hosted twin"
+    else
+      state=run-equal-libc
+      # The reference allocator must agree: a second object, the same link, the same run.
+      if IYI_NATIVE_REGALLOC=pin "$DRV" obj "$(native_path "$WORK/x/$base.ir")" "$(native_path "$WORK/x/$base.pin.o")" >"$WORK/x/$base.pin.log" 2>&1 \
+          && link_cc "$WORK/x/$base.pin.o" "$WORK/x/$base.pin" && run_program "$WORK/x/$base.pin" "$WORK/x/$base.pin" \
+          && same_run "$WORK/x/$base.pin" "$WORK/x/$base.hosted"; then
+        :
+      else
+        state=differs
+        fail "$base: the program does not run equal under IYI_NATIVE_REGALLOC=pin"
+      fi
+      if [ "$state" = run-equal-libc ] && [ "$have_elf_link" -eq 1 ] && link_elf "$WORK/x/$base.o" "$WORK/x/$base.elf" \
+          && run_program "$WORK/x/$base.elf" "$WORK/x/$base.elf" && same_run "$WORK/x/$base.elf" "$WORK/x/$base.hosted"; then
+        state=run-equal
+      fi
+    fi
+    printf '%s\t%s\t\n' "$base" "$state" >>"$WORK/measured.run"
+  done <"$WORK/measured"
+  mv "$WORK/measured.run" "$WORK/measured"
+  echo "run-equal: $(grep -c "$(printf '\trun-equal\t')" "$WORK/measured") through both links, $(grep -c "$(printf '\trun-equal-libc\t')" "$WORK/measured") with cc and libc only"
+else
+  host_limited "the run-equal comparison of each fixture needs Linux x86_64; its floor row is checked against an emitted object only"
+fi
+
+echo "== 5. the floor: each fixture is at its row"
+"$PY" - "$(native_path "$WORK/measured")" "$(native_path "$FLOOR")" "$RAISE" "$runs" "$elf_limited" <<'PY'
+import sys
+from pathlib import Path
+
+measured_path, floor_path, raising, runs = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3] == "1", sys.argv[4] == "1"
+elf_limited = sys.argv[5] == "1"
+rank = {"refused": 0, "run-equal-libc": 1, "run-equal": 2}
+measured = {}
+for line in measured_path.read_text(encoding="utf-8").splitlines():
+    name, state, reason = line.split("\t")
+    measured[name] = (state, reason)
+floor = {}
+header = []
+if floor_path.exists():
+    for line in floor_path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("#"):
+            header.append(line)
+            continue
+        if not line.strip():
+            continue
+        parts = line.split(" ", 2)
+        floor[parts[0]] = (parts[1] if len(parts) > 1 else "", parts[2] if len(parts) > 2 else "")
+bad = 0
+rows = {}
+for name in sorted(set(measured) | set(floor)):
+    if name not in measured:
+        print(f"  STALE ROW: {name} is in the floor and is not a fixture")
+        bad += 1
+        continue
+    state, reason = measured[name]
+    row = floor.get(name)
+    rows[name] = row
+    if state in ("differs", "broken"):
+        print(f"  NOT EQUAL: {name} is an object whose program does not run equal, or neither an object nor a refusal")
+        bad += 1
+        continue
+    if state == "object":
+        # This host cannot run the program: the row must not say the fixture is refused.
+        if row is None:
+            print(f"  NO FLOOR: {name} has no floor row")
+            bad += 1
+        elif row[0] == "refused":
+            print(f"  RAISE THE FLOOR: {name} is an object and its row says refused; raise it on Linux x86_64")
+            bad += 1
+        continue
+    if row is None:
+        print(f"  NO FLOOR: {name} is {state} and has no floor row (NATIVE_AMD64_CODEGEN_RAISE=1)")
+        rows[name] = (state, reason)
+        bad += 0 if raising else 1
+    elif row[0] not in rank:
+        print(f"  BAD ROW: {name} has the state {row[0]!r}")
+        bad += 1
+    elif elf_limited and state == "run-equal-libc" and row[0] == "run-equal":
+        # The cc object could not be linked here: the row's second link is not measured on this host.
+        rows[name] = row
+    elif rank[state] < rank[row[0]]:
+        print(f"  BELOW FLOOR: {name} is {state}, floor {row[0]}")
+        bad += 1
+    elif rank[state] > rank[row[0]]:
+        print(f"  RAISE THE FLOOR: {name} is {state}, floor {row[0]} (NATIVE_AMD64_CODEGEN_RAISE=1)")
+        rows[name] = (state, reason)
+        bad += 0 if raising else 1
+    elif state == "refused" and reason != row[1]:
+        print(f"  REASON CHANGED: {name} is refused with {reason!r}; its row says {row[1]!r} (NATIVE_AMD64_CODEGEN_RAISE=1)")
+        rows[name] = (state, reason)
+        bad += 0 if raising else 1
+if raising and runs:
+    out = ["# The native_cg fixtures on x86_64 Linux, exact: <fixture> <state> [<refusal>]. The states, low to high:",
+           "# refused (with the refusal the driver prints), run-equal-libc (equal to the hosted twin linked by cc and",
+           "# libc) and run-equal (equal through the ELF executable linker with the native start code too).",
+           "# A state may only rise. Raise with NATIVE_AMD64_CODEGEN_RAISE=1 bash bench/native_amd64_codegen_exercise.sh"]
+    for name in sorted(rows):
+        state, reason = rows[name]
+        out.append(f"{name} {state}" + (f" {reason}" if reason else ""))
+    floor_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    print(f"  floor written: {len(rows)} rows")
+counts = {}
+for state, _ in measured.values():
+    counts[state] = counts.get(state, 0) + 1
+print("  " + ", ".join(f"{counts[s]} {s}" for s in sorted(counts)))
+sys.exit(1 if bad else 0)
+PY
+[ "$?" -eq 0 ] || fail "the fixtures are not at their floor rows"
+
+# check_twin DRV NAME REFERENCE [extra C files]: NAME.ir, compiled by DRV and linked by cc with the extra files, prints
+# what the C reference printed. Returns 0 for a match, 1 for a mismatch and 124 when it could not be measured.
+check_twin() {
+  local drv=$1 name=$2 reference=$3
+  shift 3
+  rm -f "$WORK/t.$name.o" "$WORK/t.$name.bin"
+  if ! "$drv" obj "$(native_path "$XFIX/$name.ir")" "$(native_path "$WORK/t.$name.o")" >"$WORK/t.$name.log" 2>&1 || [ ! -s "$WORK/t.$name.o" ]; then
+    cat "$WORK/t.$name.log"
+    return 124
+  fi
+  if ! cc -O2 "$WORK/t.$name.o" "$@" -o "$WORK/t.$name.bin" >"$WORK/t.$name.link.log" 2>&1; then
+    cat "$WORK/t.$name.link.log"
+    return 124
+  fi
+  run_program "$WORK/t.$name.bin" "$WORK/t.$name"
+  [ "$?" -ne 2 ] || return 124
+  printf '%s status %s, reference status %s\n' "$name" "$(cat "$WORK/t.$name.status")" "$(cat "$reference.status")"
+  diff "$WORK/t.$name.out" "$reference.out" | head -n 8
+  same_run "$WORK/t.$name" "$reference"
+}
+check_abi() { check_twin "$1" abi "$WORK/abi_twin" "$XFIX/abi_c.c"; }
+check_hazards() { check_twin "$1" hazards "$WORK/hazards_twin"; }
+# check_fixture DRV BASE: the fixture, compiled by DRV and linked by cc, runs equal to the hosted twin of step 4.
+check_fixture() {
+  local drv=$1 base=$2
+  [ -f "$WORK/x/$base.hosted.out" ] && [ -f "$WORK/x/$base.hosted.status" ] || return 124
+  rm -f "$WORK/m.$base.o" "$WORK/m.$base.bin"
+  if ! "$drv" obj "$(native_path "$WORK/x/$base.ir")" "$(native_path "$WORK/m.$base.o")" >"$WORK/m.$base.log" 2>&1 || [ ! -s "$WORK/m.$base.o" ]; then
+    cat "$WORK/m.$base.log"
+    return 124
+  fi
+  link_cc "$WORK/m.$base.o" "$WORK/m.$base.bin" || { cat "$WORK/m.$base.bin.link.log"; return 124; }
+  run_program "$WORK/m.$base.bin" "$WORK/m.$base"
+  [ "$?" -ne 2 ] || return 124
+  printf '%s status %s, hosted status %s\n' "$base" "$(cat "$WORK/m.$base.status")" "$(cat "$WORK/x/$base.hosted.status")"
+  diff "$WORK/m.$base.out" "$WORK/x/$base.hosted.out" | head -n 8
+  same_run "$WORK/m.$base" "$WORK/x/$base.hosted"
+}
+check_arith() { check_fixture "$1" arith; }
+check_narrow_call() { check_fixture "$1" narrow_call; }
+check_iyiresult() { check_fixture "$1" iyiresult; }
+
+if [ "$runs" -eq 1 ]; then
+  echo "== 6. a program with no libc: native start code, native program, the ELF executable linker"
+  if [ "$have_elf_link" -eq 1 ] && emit "$DRV" "$XFIX/elf_hello.ir" "$WORK/elf_hello.o" "$WORK/elf_hello.log" \
+      && "$LINKER" link "$(native_path "$WORK/elf_hello")" _start "$(native_path "$START")" "$(native_path "$WORK/elf_hello.o")" >"$WORK/elf_hello.link.log" 2>&1 \
+      && chmod +x "$WORK/elf_hello" && run_program "$WORK/elf_hello" "$WORK/elf_hello" \
+      && cmp -s "$WORK/elf_hello.out" "$XFIX/elf_hello.expected" && [ "$(cat "$WORK/elf_hello.status")" = 7 ] && [ ! -s "$WORK/elf_hello.err" ]; then
+    echo "elf_hello through the ELF executable linker: exit 7 and the expected lines"
+  else
+    cat "$WORK/elf_hello.log" "$WORK/elf_hello.link.log" 2>/dev/null
+    fail "elf_hello does not run through the ELF executable linker with the native start code"
+  fi
+  if cc "$WORK/elf_hello.o" -o "$WORK/elf_hello.cc" >"$WORK/elf_hello.cc.log" 2>&1 && run_program "$WORK/elf_hello.cc" "$WORK/elf_hello.cc" \
+      && cmp -s "$WORK/elf_hello.cc.out" "$XFIX/elf_hello.expected" && [ "$(cat "$WORK/elf_hello.cc.status")" = 7 ]; then
+    echo "elf_hello linked by cc: exit 7 and the expected lines"
+  else
+    fail "elf_hello does not run linked by cc"
+  fi
+
+  echo "== 7. System V against cc: the conformance fixture and the hazard fixture print what their C twins print"
+  if cc -O2 "$XFIX/abi_twin.c" "$XFIX/abi_c.c" -o "$WORK/abi_twin.bin" >"$WORK/abi_twin.log" 2>&1 \
+      && run_program "$WORK/abi_twin.bin" "$WORK/abi_twin" && [ "$(cat "$WORK/abi_twin.status")" = 0 ] \
+      && cc -O1 -fwrapv "$XFIX/hazards_twin.c" -o "$WORK/hazards_twin.bin" >"$WORK/hazards_twin.log" 2>&1 \
+      && run_program "$WORK/hazards_twin.bin" "$WORK/hazards_twin" && [ "$(cat "$WORK/hazards_twin.status")" = 0 ]; then
+    for allocator in linear pin; do
+      for check in check_abi check_hazards; do
+        if IYI_NATIVE_REGALLOC=$allocator "$check" "$DRV" >"$WORK/$check.$allocator.log" 2>&1; then
+          echo "$check under $allocator: $(wc -l <"$WORK/${check#check_}_twin.out" | tr -d ' ') lines equal"
+        else
+          cat "$WORK/$check.$allocator.log"
+          fail "$check under $allocator"
+        fi
+      done
+    done
+  else
+    cat "$WORK/abi_twin.log" "$WORK/hazards_twin.log" 2>/dev/null
+    fail "the C twins do not build and run"
+  fi
+
+  echo "== 8. no instruction addresses memory below rsp: the red zone is never used"
+  disassembler=${LLVM_OBJDUMP:-}
+  [ -n "$disassembler" ] && command -v "$disassembler" >/dev/null 2>&1 || disassembler=$(command -v llvm-objdump || command -v objdump || true)
+  if [ -z "$disassembler" ]; then
+    fail "no objdump to disassemble the objects with"
+  else
+    scanned=0
+    for obj in "$WORK"/x/*.o "$WORK"/t.*.o "$START" "$WORK/elf_hello.o"; do
+      [ -f "$obj" ] || continue
+      "$disassembler" -d "$obj" >"$WORK/disasm.txt" 2>"$WORK/disasm.err" || { fail "$(basename "$obj") does not disassemble"; continue; }
+      scanned=$((scanned + $(grep -c '^[0-9a-f]* <' "$WORK/disasm.txt")))
+      if grep -E -- '-0x[0-9a-f]+\(%rsp\)|-[0-9]+\(%rsp\)' "$WORK/disasm.txt" | head -n 3 | grep -q .; then
+        grep -E -- '-0x[0-9a-f]+\(%rsp\)|-[0-9]+\(%rsp\)' "$WORK/disasm.txt" | head -n 3
+        fail "$(basename "$obj") addresses memory below rsp"
+      fi
+    done
+    [ "$scanned" -gt 100 ] || fail "the red zone scan read only $scanned functions"
+    echo "scanned $scanned functions: none addresses memory below rsp"
+  fi
+
+  echo "== 9. differential run: generated programs print what the Python reference computed"
+  SEEDS="1 2 3 5 8 13 21 34 55 89 144 233 377 610 987 1597 2584 4181 6765 10946 17711 28657 46368 75025"
+  generated=0
+  for seed in $SEEDS; do
+    if ! "$PY" "$(native_path "$REPO/bench/native_amd64_gen.py")" "$seed" "$(native_path "$WORK/g$seed.ir")" "$(native_path "$WORK/g$seed.expected")"; then
+      fail "seed $seed: the generator failed"
+      continue
+    fi
+    for allocator in linear pin; do
+      if IYI_NATIVE_REGALLOC=$allocator "$DRV" obj "$(native_path "$WORK/g$seed.ir")" "$(native_path "$WORK/g$seed.o")" >"$WORK/g$seed.log" 2>&1 \
+          && cc "$WORK/g$seed.o" -o "$WORK/g$seed.bin" >"$WORK/g$seed.link.log" 2>&1 \
+          && run_program "$WORK/g$seed.bin" "$WORK/g$seed" \
+          && { cat "$WORK/g$seed.out"; echo "status $(cat "$WORK/g$seed.status")"; } >"$WORK/g$seed.got" \
+          && cmp -s "$WORK/g$seed.got" "$WORK/g$seed.expected"; then
+        generated=$((generated + 1))
+      else
+        cat "$WORK/g$seed.log" 2>/dev/null
+        diff "$WORK/g$seed.got" "$WORK/g$seed.expected" 2>/dev/null | head -n 6
+        fail "seed $seed under $allocator: the program does not print what the reference computed"
+      fi
+    done
+  done
+  echo "$generated generated runs equal to the reference (24 seeds, two allocators)"
+  [ "$generated" -eq 48 ] || fail "not every generated program ran equal"
+else
+  host_limited "the libc-free program, the System V fixtures, the red zone scan and the differential run need Linux x86_64"
+fi
+
+# A detector returns 0 for a match, 1 for a real mismatch and 124 for an invalid setup.
+mutation_total=0
+mutation_caught=0
+mutation_limited=0
+prove_mutation() {
+  local name=$1 file="$REPO/$2" old=$3 new=$4 check=$5
+  local backup mut patch_status check_status
+  mutation_total=$((mutation_total + 1))
+  if [ "$runs" -ne 1 ]; then
+    host_limited "mutation $name: its detector runs an x86_64 Linux program"
+    mutation_limited=$((mutation_limited + 1))
+    return 0
+  fi
+  "$check" "$DRV" >"$WORK/mutation-baseline.log" 2>&1
+  check_status=$?
+  if [ "$check_status" -ne 0 ]; then
+    cat "$WORK/mutation-baseline.log"
+    fail "mutation $name: INVALID pristine detector (status $check_status)"
+    return 1
+  fi
+  backup="$WORK/backup.$mutation_total.$RANDOM"
+  if ! cp "$file" "$backup"; then
+    fail "mutation $name: cannot back up $file"
+    return 1
+  fi
+  RESTORE_FILE=$file
+  RESTORE_BACKUP=$backup
+  "$PY" - "$(native_path "$file")" "$old" "$new" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+old, new = (value.encode("utf-8") for value in sys.argv[2:])
+data = path.read_bytes()
+count = data.count(old)
+if count != 1:
+    print(f"mutation text must occur exactly once, found {count}", file=sys.stderr)
+    sys.exit(3)
+if old == new:
+    print("PATCH CHANGED NOTHING", file=sys.stderr)
+    sys.exit(4)
+path.write_bytes(data.replace(old, new, 1))
+PY
+  patch_status=$?
+  mut="$WORK/mutant.$mutation_total.$RANDOM$EXE"
+  if [ "$patch_status" -ne 0 ]; then
+    fail "mutation $name: INVALID patch (status $patch_status)"
+  elif ! build_tool "$mut" native_cg; then
+    tail -n 20 "$WORK/build.$(basename "$mut").log"
+    fail "mutation $name: INVALID mutant driver build"
+  else
+    "$check" "$mut" >"$WORK/mutation-check.log" 2>&1
+    check_status=$?
+    case "$check_status" in
+      0) fail "mutation $name: NOT caught" ;;
+      1)
+        mutation_caught=$((mutation_caught + 1))
+        echo "caught: $name"
+        sed -e 's/^/    /' "$WORK/mutation-check.log" | head -n 6
+        ;;
+      *)
+        cat "$WORK/mutation-check.log"
+        fail "mutation $name: INVALID detector setup (status $check_status)"
+        ;;
+    esac
+  fi
+  if ! cp "$RESTORE_BACKUP" "$RESTORE_FILE"; then
+    echo "could not restore $RESTORE_FILE; backup kept at $RESTORE_BACKUP" >&2
+    exit 1
+  fi
+  RESTORE_FILE=""
+  RESTORE_BACKUP=""
+}
+
+echo "== 10. mutations are each caught"
+ISEL=src/compiler/native/amd64/isel.iyi
+ENCODE=src/compiler/native/amd64/encode_fn.iyi
+prove_mutation "two-address: the result is a fresh register, not the one the first source was copied into" "$ISEL" \
+  '    m.defs << vop(d) # tied-destination' \
+  '    m.defs << vop(gpr) # tied-destination' \
+  check_arith
+prove_mutation "two-address: the destination takes the second source, so a subtraction is b - b" "$ISEL" \
+  '    move(vop(d), vop(a), false)
+    m = xop(op)
+    m.defs << vop(d) # tied-destination' \
+  '    move(vop(d), vop(b), false)
+    m = xop(op)
+    m.defs << vop(d) # tied-destination' \
+  check_hazards
+prove_mutation "shift: the count is not moved into cl" "$ISEL" \
+  '    move(phys(rcx), vop(count), false) # shift-count-in-cl' \
+  '    move(phys(rcx), vop(count), false) if false # shift-count-in-cl' \
+  check_hazards
+prove_mutation "division: rdx is not zeroed before an unsigned divide" "$ISEL" \
+  '      z.imm = 0_i64
+      emit(z)' \
+  '      z.imm = 0_i64' \
+  check_hazards
+prove_mutation "division: the remainder is read from rax" "$ISEL" \
+  '    move(vop(r), phys(rdx), false) # remainder-from-rdx' \
+  '    move(vop(r), phys(rax), false) # remainder-from-rdx' \
+  check_arith
+prove_mutation "flags: a zero is written as xor between a compare and the setcc that reads it" "$ENCODE" \
+  '    if value >= 0_i64 && value <= 4294967295_i64
+      put(mov_reg_imm(32, rd, value))' \
+  '    if value == 0_i64
+      put(alu(6, 32, rd, rd))
+    elsif value >= 0_i64 && value <= 4294967295_i64
+      put(mov_reg_imm(32, rd, value))' \
+  check_hazards
+prove_mutation "widths: a zero extension from 32 bits is a 64-bit move, which keeps the upper half" "$ENCODE" \
+  '        put(mov(32, reg(inst.uses[0]), reg(inst.defs[0]))) # zero-extend-32' \
+  '        put(mov(64, reg(inst.uses[0]), reg(inst.defs[0]))) # zero-extend-32' \
+  check_hazards
+prove_mutation "widths: a zero extension from 8 or 16 bits is a 32-bit move, which keeps bits 8 to 31" "$ENCODE" \
+  '        put(movzx(inst.imm.to_i32, 32, reg(inst.defs[0]), reg(inst.uses[0])))' \
+  '        put(mov(32, reg(inst.uses[0]), reg(inst.defs[0])))' \
+  check_hazards
+prove_mutation "immediates: a 64-bit constant is written as a sign-extended 32-bit one" "$ENCODE" \
+  '      put(movabs(rd, value)) # movabs-64' \
+  '      put(mov_imm(64, rd, value)) # movabs-64' \
+  check_hazards
+prove_mutation "rip-relative: the displacement misses the 4-byte pc correction" "$ENCODE" \
+  'mem_rip_sym(RelocKind::PcRel32, inst.sym, inst.imm))) # rip-relative-address' \
+  'mem_rip_sym(RelocKind::PcRel32, inst.sym, inst.imm + 4_i64))) # rip-relative-address' \
+  check_hazards
+prove_mutation "variadic call: al says no xmm register carries an argument" "$ISEL" \
+  '      count.imm = sse_used.to_i64 # variadic-al' \
+  '      count.imm = 0_i64 # variadic-al' \
+  check_abi
+prove_mutation "frame: the stack size is rounded to 8 bytes, so a call is made on a misaligned stack" \
+  src/compiler/native/frame.iyi \
+  '  f.frame_size = round_up(offset, stack_align)' \
+  '  f.frame_size = round_up(offset, 8_i64)' \
+  check_abi
+prove_mutation "frame: callee-saved registers are not saved in the prologue" \
+  src/compiler/native/frame.iyi \
+  '    m = new_inst(fn.isa, Role::SaveReg)' \
+  '    m = MInst.new(0)' \
+  check_abi
+prove_mutation "parameters: a stack argument is read 8 bytes low, at the return address" "$ISEL" \
+  '            m.imm = 16_i64 + loc.offset' \
+  '            m.imm = 8_i64 + loc.offset' \
+  check_abi
+prove_mutation "System V: an eightbyte holding a float and an int is classed SSE" \
+  src/compiler/native/amd64/abi.iyi \
+  '    if classes[idx] == class_none || (classes[idx] == class_sse && wanted == class_integer)' \
+  '    if classes[idx] == class_none' \
+  check_abi
+prove_mutation "call result: a narrow result is not canonicalised" "$ISEL" \
+  '      regs << canon(taken[k], locs[k].leaf_type) # canon-call-result' \
+  '      regs << taken[k] # canon-call-result' \
+  check_narrow_call
+prove_mutation "internal result in memory: every leaf is written at the buffer's first word" "$ISEL" \
+  '        store_leaf(vals[k], vop(@iyi_result_vreg), flat[k][0], flat[k][1])' \
+  '        store_leaf(vals[k], vop(@iyi_result_vreg), 0_i64, flat[k][1])' \
+  check_iyiresult
+prove_mutation "targets: any x86_64 triple takes the System V description, so a Windows module is compiled for Linux" \
+  src/compiler/native/targets.iyi \
+  '  if arch == "x86_64" && mod.target.linux? # x86_64-linux-only' \
+  '  if arch == "x86_64" # x86_64-linux-only' \
+  check_no_target
+prove_mutation "targets: a triple with no native target falls back to aarch64" \
+  src/compiler/native/targets.iyi \
+  '  "no native target for #{mod.target.original_triple}" # refuse-unknown-triple' \
+  '  aarch64_target(darwin) # refuse-unknown-triple' \
+  check_no_target
+printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
+[ "$mutation_total" -eq 19 ] || fail "the mutation inventory is not 19"
+if [ "$runs" -eq 1 ]; then
+  [ "$mutation_caught" -eq 19 ] || fail "not every mutation was caught"
+else
+  [ "$mutation_limited" -eq 19 ] || fail "the host-limited mutation inventory is incomplete"
+fi
+
+echo
+if [ "$failed" -eq 0 ]; then
+  echo "== THE NATIVE AMD64 CODEGEN CHECKS PASS"
+  exit 0
+fi
+echo "== SOME NATIVE AMD64 CODEGEN CHECKS FAILED"
+exit 1

@@ -3912,6 +3912,15 @@ pub class TopLevelVisitor < Visitor
       scope.add_type(name, type)
     end
     process_class_annotations(type, annotations)
+    # Hosted runs the superclass's `inherited` hook here (top_level_visitor.cr 323,
+    # run_hooks 3060-3088), before the body. The port does not expand it yet: a def
+    # it writes would go unseen, so the program is refused by name.
+    if created_new_type && (inherited_from = superclass)
+      hook_holder = inherited_from.generic_base || inherited_from
+      if hook_holder.is_a?(ModuleType) && hook_holder.as(ModuleType).macros["inherited"]?
+        refuse_port("the 'inherited' hook of #{hook_holder.full_name} (hosted top_level_visitor.cr run_hooks) is not ported yet")
+      end
+    end
 
     old_type = @current_type
     @current_type = type
@@ -4640,7 +4649,7 @@ pub class TopLevelVisitor < Visitor
   def impl_arg_answers(t1 : ModuleType, a1 : Arg, free1 : Array(String)?, t2 : ModuleType, a2 : Arg, free2 : Array(String)?, target : ModuleType) : Int32
     if value2 = a2.default_value
       value1 = a1.default_value
-      return 0 if value1.nil? || value1.to_s != value2.to_s
+      return 0 if value1.nil? || value1 != value2
     end
     r1 = a1.restriction
     r2 = a2.restriction

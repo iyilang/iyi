@@ -1,7 +1,10 @@
 # Abstract defs the checker accepts, each implemented as the hosted
 # AbstractDefChecker allows: by a subclass of an abstract subclass, through an
 # included module, with a wider restriction, with the default the abstract def
-# gives, with a splat for its parameters, and in a generic base's instance.
+# gives, with a splat for its parameters, and in a generic base's instance; a default
+# equal by value (`1.0` and `1.00`, `1e2` and `100.0`, ast.cr NumberLiteral#==); class
+# methods for a module the class extends (its metaclass includes it); and a generic
+# subclass's own parameter in a return type (`U | Nil` for `T | Nil`).
 lib LibC
   fun exit(status : Int32) : NoReturn
 end
@@ -53,6 +56,43 @@ class IntBox < Box(Int32)
   end
 end
 
+abstract class Tuned
+  abstract def gain(x = 1.0)
+  abstract def level(x = 1e2)
+end
+
+class Knob < Tuned
+  def gain(x = 1.00)
+    x
+  end
+
+  def level(x = 100.0)
+    x
+  end
+end
+
+module Greeter
+  abstract def greet : Int32
+end
+
+class Host
+  extend Greeter
+
+  def self.greet : Int32
+    5
+  end
+end
+
+abstract class Store(T)
+  abstract def get : T | Nil
+end
+
+class Shelf(U) < Store(U)
+  def get : U | Nil
+    nil
+  end
+end
+
 square = Square.new
 square.scale(3)
 plain = Plain.new
@@ -60,4 +100,5 @@ plain.step
 plain.step(2)
 plain.add(1, 2)
 IntBox.new.put(7)
-LibC.exit(square.area)
+square.area
+LibC.exit(Host.greet)

@@ -49,7 +49,7 @@ module compiler/semantic/literal_expander
 
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/syntax/ast::{ASTNode, Arg, And, ArrayLiteral, Assign, BoolLiteral, Block, Call, Case, Cast, CharLiteral, ClassVar, Def, EnumDef, Expressions, Generic, HashLiteral, If, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, Metaclass, MultiAssign, NilLiteral, Nop, Not, NumberLiteral, Or, Path, RangeLiteral, Select, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeOf, Underscore, Var, When}
-import compiler/syntax/ast::{ProcLiteral, ProcPointer, Unreachable}
+import compiler/syntax/ast::{ImplicitObj, NilableCast, ProcLiteral, ProcPointer, RespondsTo, Unreachable}
 import compiler/syntax/transformer::{Transformer}
 
 pub class LiteralExpander < Transformer
@@ -524,6 +524,39 @@ pub class LiteralExpander < Transformer
   end
 
   def case_when_test(right_side : ASTNode, cond : ASTNode) : ASTNode
+    # Hosted check_implicit_obj (literal_expander.cr 1139-1144, 1172-1185): a condition on
+    # the implicit object (`in .red?`, `when .is_a?(T)`, `when .!`) is that condition on
+    # the subject.
+    if cond.is_a?(Call) && cond.as(Call).obj.is_a?(ImplicitObj)
+      implicit_call = cond.clone.as(Call)
+      implicit_call.obj = right_side
+      return implicit_call
+    end
+    if cond.is_a?(RespondsTo) && cond.as(RespondsTo).obj.is_a?(ImplicitObj)
+      implicit_responds = cond.clone.as(RespondsTo)
+      implicit_responds.obj = right_side
+      return implicit_responds
+    end
+    if cond.is_a?(IsA) && cond.as(IsA).obj.is_a?(ImplicitObj)
+      implicit_is_a = cond.clone.as(IsA)
+      implicit_is_a.obj = right_side
+      return implicit_is_a
+    end
+    if cond.is_a?(Cast) && cond.as(Cast).obj.is_a?(ImplicitObj)
+      implicit_cast = cond.clone.as(Cast)
+      implicit_cast.obj = right_side
+      return implicit_cast
+    end
+    if cond.is_a?(NilableCast) && cond.as(NilableCast).obj.is_a?(ImplicitObj)
+      implicit_nilable = cond.clone.as(NilableCast)
+      implicit_nilable.obj = right_side
+      return implicit_nilable
+    end
+    if cond.is_a?(Not) && cond.as(Not).exp.is_a?(ImplicitObj)
+      implicit_not = cond.clone.as(Not)
+      implicit_not.exp = right_side
+      return implicit_not
+    end
     if cond.is_a?(NilLiteral)
       return IsA.new(right_side, Path.global(["Nil"] of String))
     end

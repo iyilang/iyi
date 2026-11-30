@@ -573,8 +573,14 @@ pub class NumberLiteral < ASTNode
     NumberLiteral.new(@value, @kind)
   end
 
+  # Hosted ast.cr NumberLiteral#== and #hash: literals of one kind are equal by value, an
+  # integer read exactly off its text, a float as a Float64 (`1.0 == 1.00`, `1e2 == 100.0`).
+  # An integer wider than Int64 and UInt64 read here, or a text that does not read, is
+  # compared as text, never as a float, so two distinct integers are never one. The hash
+  # follows the same key.
   def ==(other : self) : Bool
-    (@value == other.value) && (@kind == other.kind)
+    return false unless @kind == other.kind
+    value_key == other.value_key
   end
 
   def ==(other : ASTNode) : Bool
@@ -587,9 +593,26 @@ pub class NumberLiteral < ASTNode
 
   def hash : Int32
     h = 17
-    h = 31 &* h &+ hash_val(@value)
+    h = 31 &* h &+ hash_val(value_key)
     h = 31 &* h &+ hash_val(@kind)
     h
+  end
+
+  # The value the literal's text names, in one spelling per value: an integer in decimal,
+  # a float as Float64 prints it, else the text.
+  def value_key : String
+    if @kind.signed? || @kind.unsigned?
+      if signed = @value.to_i64?
+        return signed.to_s
+      end
+      if unsigned = @value.to_u64?
+        return unsigned.to_s
+      end
+    elsif float = @value.to_f?
+      # -0.0 == 0.0 as Float64 compares them.
+      return float == 0.0 ? "0.0" : float.to_s
+    end
+    @value
   end
 
   def to_s(sb : StringBuilder) : Nil

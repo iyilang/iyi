@@ -2098,7 +2098,8 @@ pub class Parser < Lexer
       next_token_skip_space
     end
     cond : ASTNode? = nil
-    unless @token.keyword == Keyword::WHEN || @token.keyword == Keyword::ELSE || @token.keyword == Keyword::END
+    # Hosted parse_case: `in` starts an arm as `when` does, so `case` / `in` has no subject.
+    unless @token.keyword == Keyword::WHEN || @token.keyword == Keyword::IN || @token.keyword == Keyword::ELSE || @token.keyword == Keyword::END
       cond = parse_op_assign_no_control
       skip_statement_end
     end
@@ -2112,18 +2113,33 @@ pub class Parser < Lexer
 
     whens = [] of When
     a_else : ASTNode? = nil
-    is_exhaustive = false
+    # Hosted parse_case (parser.cr 4344-4459): the first arm decides whether the case is
+    # exhaustive (`in`) or not (`when`), and every later arm must use the same keyword.
+    exhaustive : Bool? = nil
+    when_exps = [] of ASTNode
     while true
       case @token.keyword
       when Keyword::WHEN, Keyword::IN
+        if exhaustive.nil?
+          exhaustive = @token.keyword == Keyword::IN
+          if exhaustive && cond.nil?
+            syntax_error("exhaustive case (case ... in) requires a case expression (case exp; in ..)", @token.location)
+          end
+        elsif exhaustive && @token.keyword == Keyword::WHEN
+          syntax_error("expected 'in', not 'when'", @token.location)
+        elsif !exhaustive && @token.keyword == Keyword::IN
+          syntax_error("expected 'when', not 'in'", @token.location)
+        end
+        is_in = exhaustive == true
         when_loc = @token.location
-        exhaustive = @token.keyword == Keyword::IN
-        is_exhaustive = is_exhaustive || exhaustive
         set_slash_is_regex(true)
         next_token_skip_space_or_newline
 
         when_conds = [] of ASTNode
         if cond.is_a?(TupleLiteral)
+          if cond.as(TupleLiteral).elements.any?(&.is_a?(Splat))
+            syntax_error("splat is not allowed inside case expression", @token.location)
+          end
           # Hosted parser.cr 4374-4414: a `{...}` condition of a tuple subject takes one
           # when expression per element, as many as the subject has.
           while true
@@ -2132,7 +2148,9 @@ pub class Parser < Lexer
               next_token_skip_space_or_newline
               tuple_elements = [] of ASTNode
               while true
-                tuple_elements << parse_when_expression(cond, false, exhaustive)
+                exp = parse_when_expression(cond, false, is_in)
+                check_valid_exhaustive_expression(exp) if is_in
+                tuple_elements << exp
                 skip_space
                 if @token.type == TokenKind::OP_COMMA
                   next_token_skip_space_or_newline
@@ -2144,18 +2162,25 @@ pub class Parser < Lexer
               if tuple_elements.size != expected
                 syntax_error("wrong number of tuple elements (given #{tuple_elements.size}, expected #{expected})", curly_location)
               end
-              when_conds << TupleLiteral.new(tuple_elements).at(curly_location)
+              tuple = TupleLiteral.new(tuple_elements).at(curly_location)
+              when_conds << tuple
+              add_when_exp(when_exps, tuple)
               check(TokenKind::OP_RCURLY)
               next_token_skip_space
             else
-              when_conds << parse_when_expression(cond, true, exhaustive)
+              exp = parse_when_expression(cond, true, is_in)
+              when_conds << exp
+              add_when_exp(when_exps, exp)
               skip_space
             end
             break if when_expression_end
           end
         else
           while true
-            when_conds << parse_when_expression(cond, true, exhaustive)
+            exp = parse_when_expression(cond, true, is_in)
+            check_valid_exhaustive_expression(exp) if is_in
+            when_conds << exp
+            add_when_exp(when_exps, exp)
             skip_space
             break if when_expression_end
           end
@@ -2163,8 +2188,11 @@ pub class Parser < Lexer
 
         when_body = parse_expressions
         skip_statement_end
-        whens << When.new(when_conds, when_body, exhaustive).at(when_loc)
+        whens << When.new(when_conds, when_body, is_in).at(when_loc)
       when Keyword::ELSE
+        if exhaustive == true
+          syntax_error("exhaustive case (case ... in) doesn't allow an 'else'", @token.location)
+        end
         next_token_skip_statement_end
         a_else = parse_expressions
         skip_statement_end
@@ -2179,7 +2207,56 @@ pub class Parser < Lexer
       end
     end
 
-    Case.new(cond, whens, a_else, is_exhaustive).at(location)
+    Case.new(cond, whens, a_else, exhaustive == true).at(location)
+  end
+
+  # Hosted check_valid_exhaustive_expression (parser.cr 4461-4486): what an `in` arm takes.
+  def check_valid_exhaustive_expression(exp : ASTNode) : Nil
+    case exp
+    when NilLiteral, BoolLiteral, Path, Generic, Underscore
+      return
+    when Call
+      if exp.obj.is_a?(ImplicitObj) && exp.name.ends_with?('?') && exp.args.empty? && exp.named_args.nil? && exp.block.nil?
+        return
+      end
+      obj = exp.obj
+      if (obj.is_a?(Path) || obj.is_a?(Generic)) && exp.name == "class" && exp.args.empty? && exp.named_args.nil? && exp.block.nil?
+        return
+      end
+    end
+    loc = exp.location || @token.location
+    if iyi? && (exp.is_a?(NumberLiteral) || exp.is_a?(StringLiteral) || exp.is_a?(CharLiteral) || exp.is_a?(SymbolLiteral) || exp.is_a?(RangeLiteral))
+      syntax_error("`in #{exp}` matches a value, and `in` matches types: a value is matched with `when #{exp} then ...`, and `else` takes the rest (`_` is no pattern here)", loc)
+    end
+    syntax_error("expression of exhaustive case (case ... in) must be a constant (like `IO::Memory`), a generic (like `Array(Int32)`), a bool literal (true or false), a nil literal (nil) or a question method (like `.red?`)", loc)
+  end
+
+  # Hosted add_when_exp (parser.cr 4488-4497): a constant arm written twice is refused.
+  def add_when_exp(when_exps : Array(ASTNode), exp : ASTNode) : Nil
+    return unless when_exp_constant?(exp)
+    if when_exps.any? { |seen| seen == exp }
+      syntax_error("duplicate when #{exp} in case", exp.location || @token.location)
+    end
+    when_exps << exp
+  end
+
+  # Hosted when_exp_constant? (parser.cr 4499-4520): only constant values, since a call may
+  # answer differently the second time.
+  def when_exp_constant?(exp : ASTNode) : Bool
+    case exp
+    when NilLiteral, BoolLiteral, CharLiteral, NumberLiteral, StringLiteral, SymbolLiteral, Path
+      true
+    when ArrayLiteral
+      exp.elements.all? { |e| when_exp_constant?(e) }
+    when TupleLiteral
+      exp.elements.all? { |e| when_exp_constant?(e) }
+    when RegexLiteral
+      when_exp_constant?(exp.value)
+    when RangeLiteral
+      when_exp_constant?(exp.from) && when_exp_constant?(exp.to)
+    else
+      false
+    end
   end
 
   # Hosted parse_when_expression (parser.cr 4544-4570): `.name` under a subject is a call on

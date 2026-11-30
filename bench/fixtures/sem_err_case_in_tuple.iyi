@@ -1,0 +1,12 @@
+# An exhaustive case over a tuple subject whose rows leave a combination out
+# (exhaustiveness_checker.cr tuple rows).
+def flag : Bool
+  true
+end
+
+x = flag ? 1 : 'a'
+y = flag ? 1 : 'a'
+case {x, y}
+in {Int32, Int32} then 1
+in {Char, _}      then 2
+end

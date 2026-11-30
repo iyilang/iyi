@@ -1,0 +1,39 @@
+# An exhaustive case over an enum by member predicates: `in .red?` is `subject.red?`
+# (literal_expander.cr check_implicit_obj), alone and inside a tuple condition, and the
+# arms together name every member (exhaustiveness_checker.cr EnumMemberName).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+def raise(message : String) : NoReturn
+  LibC.exit(9)
+end
+
+enum Color
+  Red
+  Green
+  DarkBlue
+
+  def ==(other : Color) : Bool
+    value == other.value
+  end
+end
+
+def number(color : Color) : Int32
+  case color
+  in .red?       then 1
+  in .green?     then 2
+  in .dark_blue? then 4
+  end
+end
+
+def pair(left : Color, right : Color) : Int32
+  case {left, right}
+  in {.red?, _}          then 8
+  in {.green?, .red?}    then 16
+  in {.green?, _}        then 32
+  in {.dark_blue?, _}    then 64
+  end
+end
+
+LibC.exit(number(Color::Red) &+ number(Color::DarkBlue) &+ pair(Color::Red, Color::Green) &+ pair(Color::Green, Color::Red))

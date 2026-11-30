@@ -50,23 +50,45 @@ pub class AbstractDefChecker
   end
 
   # The hosted `subclasses` and `raw_including_types`, read from each type's parents:
-  # a generic parent is its instance there, recorded under the generic.
+  # a generic parent is its instance there, recorded under the generic. A metaclass's
+  # parents are read too: `extend M` includes M in the metaclass, which then implements
+  # M's abstract defs (`C.class`, `M:Module`).
   def index_children(holder : NamedType) : Nil
     holder.types.each_value do |type|
       next unless type.is_a?(ModuleType)
       next if @seen.includes?(type.object_id)
       @seen.add(type.object_id)
       mod = type.as(ModuleType)
-      mod.parents.each do |parent|
-        base = holder_of(parent)
-        next if base.nil?
-        list = @children[base.as(ModuleType).object_id]? || [] of ModuleType
-        list << mod unless list.any? { |known| known.object_id == mod.object_id }
-        @children[base.as(ModuleType).object_id] = list
+      index_parents(mod)
+      if meta = mod.metaclass?
+        index_parents(meta.as(ModuleType))
       end
       index_children(mod)
     end
     nil
+  end
+
+  def index_parents(mod : ModuleType) : Nil
+    mod.parents.each do |parent|
+      base = holder_of(parent)
+      next if base.nil?
+      list = @children[base.as(ModuleType).object_id]? || [] of ModuleType
+      list << mod unless list.any? { |known| known.object_id == mod.object_id }
+      @children[base.as(ModuleType).object_id] = list
+    end
+    nil
+  end
+
+  # A type as the hosted messages name it: a module's metaclass is `M:Module`
+  # (types.cr MetaclassType#initialize), a class's `C.class`.
+  def label(type : ModuleType) : String
+    if type.is_a?(MetaclassType)
+      inst = type.as(MetaclassType).instance_type
+      if inst.is_a?(ModuleType) && module_like?(inst.as(ModuleType))
+        return "#{inst}:Module"
+      end
+    end
+    type.to_s
   end
 
   def holder_of(type : Type) : ModuleType?
@@ -110,12 +132,12 @@ pub class AbstractDefChecker
       # Union doesn't need a hash, dup, to_s, etc., methods because it's special
       next if subtype.full_name == "Union" && subtype.namespace.is_a?(SemanticProgram)
       if verdict < 0
-        raise "not ported: whether #{subtype} implements abstract `def #{def_full_name(base, method)}` (hosted AbstractDefChecker#implements?)"
+        raise "not ported: whether #{label(subtype)} implements abstract `def #{def_full_name(base, method)}` (hosted AbstractDefChecker#implements?)"
       end
       if subtype.abstract? || module_like?(subtype)
         check_implemented_in_subtypes(base, subtype, method)
       else
-        raise "abstract `def #{def_full_name(base, method)}` must be implemented by #{subtype}"
+        raise "abstract `def #{def_full_name(base, method)}` must be implemented by #{label(subtype)}"
       end
     end
     nil
@@ -346,7 +368,9 @@ pub class AbstractDefChecker
   end
 
   # Hosted check_return_type: the return type of the def of *holder* that implements
-  # *base_method* of *base*, read for *target*.
+  # *base_method* of *base*, read for *target*. The abstract def's return type is looked
+  # up in *base*, a generic base's parameters as the target's instance of it binds them
+  # (ReplacePathWithTypeVar); the implementation's in *holder*.
   def check_return_type(target : ModuleType, holder : ModuleType, method : Def, base : ModuleType, base_method : Def) : Nil
     base_node = base_method.return_type
     return nil if base_node.nil?
@@ -355,20 +379,13 @@ pub class AbstractDefChecker
     end
     original = @program.lookup_type_node?(base_node.as(ASTNode), base)
     if original.nil?
-      raise "not ported: the return type #{base_node} of #{def_full_name(base, base_method)} (hosted AbstractDefChecker#check_return_type)"
+      raise "can't resolve return type #{base_node}"
     end
     base_type = original.as(Type)
     if instance = base_instance(target, base)
-      replaced = replace_restriction(base_node.as(ASTNode), base, instance)
-      # The generic subtype writes the abstract def's return type in its own parameters
-      # (`Elem | Stop` with Elem = B is `B | Stop`): a member it names as written is that
-      # member, and the rest are compared as types.
-      if replaced && (written = method.return_type) && holder.object_id == target.object_id
-        return nil if members_implement(written.as(ASTNode), holder, replaced.as(ASTNode), base)
-      end
-      looked = replaced ? @program.lookup_type_node?(replaced.as(ASTNode), base) : nil
+      looked = bound_type(base_node.as(ASTNode), base, instance)
       if looked.nil?
-        raise "not ported: the return type #{base_node} of #{def_full_name(base, base_method)} in #{target} (hosted AbstractDefChecker#check_return_type)"
+        raise "not ported: the return type #{base_node} of #{def_full_name(base, base_method)} in #{label(target)} (hosted AbstractDefChecker#check_return_type)"
       end
       base_type = looked.as(Type)
     end
@@ -378,7 +395,7 @@ pub class AbstractDefChecker
     end
     return_type = @program.lookup_type_node?(return_node.as(ASTNode), holder)
     if return_type.nil?
-      raise "not ported: the return type #{return_node} of #{def_full_name(holder, method)} (hosted AbstractDefChecker#check_return_type)"
+      raise "can't resolve return type #{return_node}"
     end
     unless return_type.as(Type).implements?(base_type)
       raise "this method must return #{base_type}, which is the return type of the overridden method #{def_full_name(base, base_method)}, or a subtype of it, not #{return_type}"
@@ -386,42 +403,34 @@ pub class AbstractDefChecker
     nil
   end
 
-  # Whether every member of *written* (looked up in *holder*) is a member of *replaced*
-  # as written, or a type that implements one (looked up in *base*).
-  def members_implement(written : ASTNode, holder : ModuleType, replaced : ASTNode, base : ModuleType) : Bool
-    targets = replaced.is_a?(Union) ? replaced.as(Union).types : [replaced]
-    members = written.is_a?(Union) ? written.as(Union).types : [written]
-    members.all? do |member|
-      next true if targets.any? { |target| same_written?(target, member) }
-      member_type = @program.lookup_type_node?(member, holder)
-      next false if member_type.nil? || member_type.is_a?(TypeParameterType)
-      targets.any? do |target|
-        target_type = @program.lookup_type_node?(target, base)
-        !target_type.nil? && !target_type.is_a?(TypeParameterType) && member_type.as(Type).implements?(target_type.as(Type))
+  # *node*, written in the generic *base*, looked up there with its parameters bound by
+  # *instance*: a parameter is the type bound to it (a parameter of a generic subtype
+  # stays that parameter), a union is the union of its members, and any other node that
+  # names a parameter is written back with the bound types and looked up. Nil when a
+  # member does not resolve.
+  def bound_type(node : ASTNode, base : ModuleType, instance : Hash(String, Type)) : Type?
+    if node.is_a?(Path)
+      path = node.as(Path)
+      if !path.global && path.names.size == 1
+        if vars = base.generic_type_vars
+          if vars.includes?(path.names.first)
+            return instance[path.names.first]?
+          end
+        end
       end
+      return @program.lookup_type_node?(node, base)
     end
-  end
-
-  # Two restrictions written alike, a name the same whether or not it starts at the top
-  # level (an argument written back by `type_node` does).
-  def same_written?(a : ASTNode, b : ASTNode) : Bool
-    if a.is_a?(Path) && b.is_a?(Path)
-      return a.as(Path).names == b.as(Path).names
+    if node.is_a?(Union)
+      members = [] of Type
+      node.as(Union).types.each do |member|
+        found = bound_type(member, base, instance)
+        return nil if found.nil?
+        members << found.as(Type)
+      end
+      return @program.type_merge(members)
     end
-    if a.is_a?(Generic) && b.is_a?(Generic)
-      left = a.as(Generic)
-      right = b.as(Generic)
-      return false unless left.type_vars.size == right.type_vars.size && same_written?(left.name, right.name)
-      left.type_vars.each_with_index { |arg, index| return false unless same_written?(arg, right.type_vars[index]) }
-      return true
-    end
-    if a.is_a?(Union) && b.is_a?(Union)
-      left = a.as(Union).types
-      right = b.as(Union).types
-      return false unless left.size == right.size
-      left.each_with_index { |member, index| return false unless same_written?(member, right[index]) }
-      return true
-    end
-    a.to_s == b.to_s
+    replaced = replace_restriction(node, base, instance)
+    return nil if replaced.nil?
+    @program.lookup_type_node?(replaced.as(ASTNode), base)
   end
 end

@@ -2723,10 +2723,20 @@ pub class MainVisitor < TypeNodeHost
       # this list is typed as an unreachable branch is.
       @flow_dead = false
       dead_here = false
+      # Hosted flatten_collect (cleanup_transformer.cr 308-321): the cleanup stops at a
+      # `break`, `next`, `return` or NoReturn expression, and never walks what follows.
+      cut_here = false
       while i < node.expressions.size
         if @flow_dead && !dead_here
           @dead_depth = @dead_depth + 1
           dead_here = true
+        end
+        if i > 0 && !cut_here
+          ended = node.expressions[i - 1]
+          if ended.is_a?(Break) || ended.is_a?(Next) || ended.is_a?(Return) || type_of?(ended).is_a?(NoReturnType)
+            @inert_depth = @inert_depth + 1
+            cut_here = true
+          end
         end
         @flow_dead = false
         exp = node.expressions[i]
@@ -2753,6 +2763,7 @@ pub class MainVisitor < TypeNodeHost
         i = i + 1
       end
       @dead_depth = @dead_depth - 1 if dead_here
+      @inert_depth = @inert_depth - 1 if cut_here
       @flow_dead = false
       # A dead tail may contain an intentionally untyped narrowed-out read.
       # It contributes no value to the return merge (hosted call.cr:697-714).
@@ -2935,6 +2946,85 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Hosted CleanupTransformer's truth status of a typed condition (`after_transform`
+  # 230-259, `transform(If)` 2481-2537, `transform_is_a_or_responds_to` 2558-2588):
+  # 1 when the cleanup knows it truthy, -1 falsey, else 0. A literal and its `!`, a lone
+  # parenthesized expression, an assignment (its value's status), the `if` an `&&` or `||`
+  # expands to (its parts combined), an `is_a?` or `responds_to?` its object's type
+  # always or never passes, and a value typed Nil.
+  def cleanup_truth(node : ASTNode) : Int32
+    if node.is_a?(Expressions) && node.as(Expressions).expressions.size == 1
+      return cleanup_truth(node.as(Expressions).expressions.first)
+    end
+    # An `&&` or `||` is walked as the `if` it expands to.
+    if node.is_a?(And) || node.is_a?(Or)
+      if tree = @expansions[node]?
+        return cleanup_truth(tree)
+      end
+      return 0
+    end
+    if node.is_a?(Assign)
+      return cleanup_truth(node.as(Assign).value)
+    end
+    if node.is_a?(Not)
+      return 0 - cleanup_truth(node.as(Not).exp)
+    end
+    if node.is_a?(If)
+      an_if = node.as(If)
+      cond = cleanup_truth(an_if.cond)
+      if an_if.from_and
+        then_truth = cond < 0 ? 0 : cleanup_truth(an_if.then)
+        return 1 if cond > 0 && then_truth > 0
+        return -1 if cond < 0 || then_truth < 0
+      elsif an_if.from_or
+        else_truth = cond > 0 ? 0 : cleanup_truth(an_if.else)
+        return 1 if cond > 0 || else_truth > 0
+        return -1 if cond < 0 && else_truth < 0
+      end
+      return 0
+    end
+    if node.is_a?(IsA) || node.is_a?(RespondsTo)
+      return 0 if @expansions[node]?
+      obj_type = type_of?(node.is_a?(IsA) ? node.as(IsA).obj : node.as(RespondsTo).obj)
+      return 0 if obj_type.nil?
+      spec : TypeFilterSpec? = nil
+      if node.is_a?(IsA)
+        const_type = type_of?(node.as(IsA).const)
+        return 0 if const_type.nil?
+        spec = TypeFilterSpec.new("is_a", const_type)
+      else
+        spec = TypeFilterSpec.new("responds_to", nil, node.as(RespondsTo).name)
+      end
+      filtered = TypeFilter.apply(@program, spec.as(TypeFilterSpec), obj_type)
+      return -1 if filtered.nil?
+      return 1 if filtered.object_id == obj_type.object_id
+      return 0
+    end
+    literal = literal_truthiness(node)
+    return literal if literal != 0
+    if (node_type = type_of?(node)) && node_type.nil_type?
+      return -1
+    end
+    0
+  end
+
+  # An `unless` reaches the visitor only where the normalizer has not run (the semantic
+  # exercise driver's top level). It is typed as the `If(cond, else, then)` the
+  # normalizer writes for the pipeline (normalizer.iyi transform(Unless)), so both walk,
+  # and leave unwalked, the same branches.
+  def visit(node : Unless) : Bool
+    tree = @expansions[node]?
+    if tree.nil?
+      tree = If.new(node.cond, node.else, node.then).at(node)
+      @expansions[node] = tree
+    end
+    tree.accept(self)
+    if et = child_type(tree)
+      set_type(node, et)
+    end
+    false
+  end
+
   def visit(node : If) : Bool
     @type_filters = nil
     @needs_type_filters = @needs_type_filters + 1
@@ -2953,8 +3043,11 @@ pub class MainVisitor < TypeNodeHost
     filter_vars(cond_type_filters)
     then_dead = @narrowed_out
     node.then = splice_def_body(node.then)
-    # Hosted cleanup_transformer.cr:2175-2217: the branch a literal condition never takes is not walked.
-    truth = literal_truthiness(node.cond)
+    # Hosted cleanup_transformer.cr:2481-2537: the branch a condition the cleanup knows never takes is not walked.
+    truth = cleanup_truth(node.cond)
+    if truth == 0 && (cond_type = type_of?(node.cond)) && cond_type.nil_type?
+      truth = -1
+    end
     @dead_depth = @dead_depth + 1 if then_dead
     @inert_depth = @inert_depth + 1 if truth < 0
     node.then.accept(self)

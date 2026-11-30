@@ -611,6 +611,79 @@ check_case_in_inert_diverge() {
   return 0
 }
 
+# A dead branch's instantiation that reaches another one: the live call that reaches h(Char)
+# makes what h(Char) reached live too (make_live follows callees), so g(Char)'s case is
+# refused as the hosted cleanup refuses it.
+cat > "$WORK/case_in_dead_transitive.iyi" <<'CASE_IN_DEAD_TRANSITIVE'
+def g(v : Int32 | Char) : Int32
+  case v
+  in Int32 then v
+  end
+end
+
+def h(v : Int32 | Char) : Int32
+  g(v)
+end
+
+if false
+  h('a')
+end
+h('b')
+CASE_IN_DEAD_TRANSITIVE
+check_case_in_transitive_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-trans$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  if ! "$WORK/mut-trans$EXE" "$WORK_NATIVE/case_in_dead_transitive.iyi" --expr 2>&1 | grep -q "iyi: panic: case is not exhaustive"; then
+    echo "decisive: the mutant accepts a live call whose dead-branch instantiation reaches an unchecked g(Char)"
+    return 1
+  fi
+  return 0
+}
+
+# Every branch and tail the hosted cleanup never walks (cleanup_transformer.cr 308-321,
+# 2481-2588) leaves its instantiations unchecked: lower_case_exhaustive_dead is accepted.
+check_case_in_dead_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-dead$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  if "$WORK/mut-dead$EXE" "$REPO_NATIVE/bench/fixtures/lower_case_exhaustive_dead.iyi" --expr 2>&1 | grep -q "iyi: panic:"; then
+    echo "decisive: the mutant refuses lower_case_exhaustive_dead"
+    return 1
+  fi
+  return 0
+}
+
+# A superclass's `macro inherited` is not expanded by the port: the class that inherits it
+# is refused by name, never checked as if the hook wrote nothing (hosted accepts it).
+cat > "$WORK/abstract_def_inherited.iyi" <<'ABSTRACT_DEF_INHERITED'
+abstract class Base
+  abstract def f : Int32
+
+  macro inherited
+    def f : Int32
+      1
+    end
+  end
+end
+
+class Leaf < Base
+end
+ABSTRACT_DEF_INHERITED
+check_inherited_refused_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-inherited$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  if ! "$WORK/mut-inherited$EXE" "$WORK_NATIVE/abstract_def_inherited.iyi" --expr 2>&1 | grep -qF "the 'inherited' hook of Base (hosted top_level_visitor.cr run_hooks) is not ported yet"; then
+    echo "decisive: the mutant does not refuse the inherited hook by name"
+    return 1
+  fi
+  return 0
+}
+
 check_super_order_diverge() {
   if ! "$IYI" build -o "$WORK_NATIVE/mut-super$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
     echo "INVALID MUTANT: visitor driver did not build"
@@ -956,6 +1029,92 @@ prove_mutation "an implementation's restriction is not compared with the abstrac
   "    impl_term_implements(rt2, rt1)" \
   "    1" \
   -- check_abstract_def_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+echo "== Dead code the hosted cleanup skips, the reach of live code through callees, and the inherited hook"
+if "$WORK/dump_hosted$EXE" "$WORK_NATIVE/case_in_dead_transitive.iyi" --expr 2>&1 | grep -q "^ERROR:" &&
+   ! "$WORK/dump_hosted$EXE" "$WORK_NATIVE/abstract_def_inherited.iyi" --expr 2>&1 | grep -q "^ERROR:"; then
+  if check_case_in_transitive_diverge >/dev/null && check_case_in_dead_diverge >/dev/null && check_inherited_refused_diverge >/dev/null; then
+    echo "  the transitive g(Char) is refused, lower_case_exhaustive_dead is accepted, and the inherited hook is refused by name"
+  else
+    echo "  FAIL: the unmutated driver misses the transitive case, refuses lower_case_exhaustive_dead, or checks the inherited hook's class"
+    status=1
+  fi
+else
+  echo "  FAIL: the hosted oracle accepts case_in_dead_transitive or refuses abstract_def_inherited"
+  status=1
+fi
+
+prove_mutation "a module extended by a class is not one its metaclass implements" "$SEM_ABS" \
+  "        index_parents(meta.as(ModuleType))" \
+  "        nil" \
+  -- check_abstract_def_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "return types spelled alike pass whatever they name" "$SEM_ABS" \
+  "    unless return_type.as(Type).implements?(base_type)" \
+  "    unless return_node.to_s == base_node.to_s || return_type.as(Type).implements?(base_type)" \
+  -- check_abstract_def_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a generic base's bound return type is not compared" "$SEM_ABS" \
+  "      base_type = looked.as(Type)" \
+  "      return nil" \
+  -- check_abstract_def_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an abstract def's unresolved return type is let through" "$SEM_ABS" \
+  "      raise \"can't resolve return type #{base_node}\"" \
+  "      return nil" \
+  -- check_abstract_def_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "default values are compared as text" "$SEM" \
+  "      return 0 if value1.nil? || value1 != value2" \
+  "      return 0 if value1.nil? || value1.to_s != value2.to_s" \
+  -- check_abstract_def_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "number literals are equal by text, not value" "$REPO/src/compiler/syntax/ast.iyi" \
+  "    value_key == other.value_key" \
+  "    @value == other.value" \
+  -- check_abstract_def_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a question method on the implicit object is not made a call on the subject" "$REPO/src/compiler/semantic/literal_expander.iyi" \
+  "    if cond.is_a?(Call) && cond.as(Call).obj.is_a?(ImplicitObj)" \
+  "    if false && cond.is_a?(Call)" \
+  -- check_case_in_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the inherited hook is not refused" "$SEM" \
+  "      if hook_holder.is_a?(ModuleType) && hook_holder.as(ModuleType).macros[\"inherited\"]?" \
+  "      if false" \
+  -- check_inherited_refused_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "only a literal condition leaves a branch unwalked" "$SEM_MAIN" \
+  "    truth = cleanup_truth(node.cond)" \
+  "    truth = literal_truthiness(node.cond)" \
+  -- check_case_in_dead_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "what follows a return or a NoReturn call is walked" "$SEM_MAIN" \
+  "            cut_here = true" \
+  "            @inert_depth = @inert_depth - 1" \
+  -- check_case_in_dead_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an unless is walked with its branches swapped" "$SEM_MAIN" \
+  "      tree = If.new(node.cond, node.else, node.then).at(node)" \
+  "      tree = If.new(node.cond, node.then, node.else).at(node)" \
+  -- check_case_in_dead_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "live code that reaches an instantiation does not reach what it reached" "$SEM_MAIN" \
+  "      reached.each { |callee| make_live(callee) }" \
+  "      nil" \
+  -- check_case_in_transitive_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 echo "  $MUTATIONS_RUN mutation proofs run"
 

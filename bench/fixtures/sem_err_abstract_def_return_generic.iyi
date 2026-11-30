@@ -1,0 +1,11 @@
+# A generic abstract class's return type is read with the parameter the subclass binds
+# (ReplacePathWithTypeVar): `T` is Int32 here, and String is not one.
+abstract class Store(T)
+  abstract def get : T
+end
+
+class Shelf < Store(Int32)
+  def get : String
+    "x"
+  end
+end

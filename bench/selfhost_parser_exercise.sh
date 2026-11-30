@@ -1708,6 +1708,66 @@ else
   status=1
 fi
 
+echo "== Case arms: both parsers give each row the same verdict and the hosted first error line"
+# Each row is a source and its expectation (parse_case, parser.cr 4344-4459; check_valid_exhaustive_expression 4461-4486;
+# add_when_exp and when_exp_constant? 4488-4520). A constant arm written twice is refused by value (`1.0` and `1.00`).
+caseparse_sources=(
+  $'x = 1\ncase x\nin Int32 then 1\nelse 2\nend\n'
+  $'x = 1\ncase x\nwhen 1 then 1\nin Int32 then 2\nend\n'
+  $'x = 1\ncase x\nin Int32 then 1\nwhen 1 then 2\nend\n'
+  $'x = 1\ncase x\nin Int32 then 1\nin Int32 then 2\nend\n'
+  $'x = 1\ncase x\nwhen 1 then 1\nwhen 1 then 2\nend\n'
+  $'x = 1\ncase x\nwhen 1.0 then 1\nwhen 1.00 then 2\nend\n'
+  $'x = 1\ncase x\nin 1 then 1\nend\n'
+  $'x = 1\ny = 2\ncase x\nin y.foo then 1\nend\n'
+  $'x = 1\ncase x\nin Int32 | Char then 1\nend\n'
+  $'x = 1\ncase x\nin .foo then 1\nend\n'
+  $'x = 1\ny = [1]\ncase {x, *y}\nin {Int32, Int32} then 1\nend\n'
+  $'case\nin Int32 then 1\nend\n'
+  $'x = 1\ny = 2\ncase {x, y}\nin {Int32, Char} then 1\nin {Int32, Char} then 2\nend\n'
+  $'x = 1\ncase x\nin Int32 then 1\nin .red? then 2\nin Char.class, Array(Int32), true, nil then 3\nend\n'
+  $'x = 1\ncase x\nwhen 1, 2 then 1\nwhen 1.0 then 2\nend\n'
+)
+caseparse_expect=(
+  "REFUSE 4 exhaustive case (case ... in) doesn't allow an 'else'"
+  "REFUSE 4 expected 'when', not 'in'"
+  "REFUSE 4 expected 'in', not 'when'"
+  "REFUSE 4 duplicate when Int32 in case"
+  "REFUSE 4 duplicate when 1 in case"
+  "REFUSE 4 duplicate when 1.00 in case"
+  "REFUSE 3 \`in 1\` matches a value, and \`in\` matches types"
+  "REFUSE 4 expression of exhaustive case (case ... in) must be a constant"
+  "REFUSE 3 expression of exhaustive case (case ... in) must be a constant"
+  "REFUSE 3 expression of exhaustive case (case ... in) must be a constant"
+  "REFUSE 4 splat is not allowed inside case expression"
+  "REFUSE 2 exhaustive case (case ... in) requires a case expression (case exp; in ..)"
+  "REFUSE 5 duplicate when {Int32, Char} in case"
+  ACCEPT ACCEPT
+)
+caseparse_dir="$WORK/caseparse"
+rm -rf "$caseparse_dir" && mkdir -p "$caseparse_dir"
+: > "$caseparse_dir/list.txt"
+for i in "${!caseparse_sources[@]}"; do
+  printf '%s\n' "${caseparse_sources[$i]}" > "$caseparse_dir/row_$i.iyi"
+  echo "$WORK_NATIVE/caseparse/row_$i.iyi" >> "$caseparse_dir/list.txt"
+done
+"$WORK/exercise-plain$EXE" --verdicts "$WORK_NATIVE/caseparse/list.txt" > "$caseparse_dir/port.all" 2> "$caseparse_dir/port.err" || true
+awk '/^(ACCEPT|REFUSE) /' "$caseparse_dir/port.all" > "$caseparse_dir/port.txt"
+"$WORK/dump_hosted$EXE" --verdicts "$WORK_NATIVE/caseparse/list.txt" > "$caseparse_dir/hosted.all" 2> "$caseparse_dir/hosted.err" || true
+awk '/^(ACCEPT|REFUSE) /' "$caseparse_dir/hosted.all" > "$caseparse_dir/hosted.txt"
+if verdict_rows_check "$caseparse_dir/port.txt" caseparse_sources caseparse_expect; then
+  echo "  port: each of ${#caseparse_sources[@]} case rows has its expected verdict and first error line"
+else
+  echo "  port case rows disagree with the expectations"
+  status=1
+fi
+if verdict_rows_check "$caseparse_dir/hosted.txt" caseparse_sources caseparse_expect; then
+  echo "  hosted: the same rows hold"
+else
+  echo "  hosted case rows do not hold: the expectations are wrong"
+  status=1
+fi
+
 echo "== Whole corpus: every tracked .iyi under src, samples and bench, by both parsers' verdicts (accepted or refused only)"
 # No other check in this gate runs the port's parser over the tracked corpus: the parity loops use a fixed list, and the
 # sample gates compile samples/iyi with the hosted compiler. One process per parser covers the whole list.
@@ -2306,6 +2366,36 @@ prove_mutation "mutation 66: a string-keyed named tuple is refused, found by the
   '        return parse_named_tuple(location, first_key.value)' \
   '        syntax_error("a named tuple has no string name", @token.location)' -- corpus_hold || status=1
 
+# caseparse_hold: a mutant's verdicts over the case rows. Caught when a row disagrees with its expectation.
+caseparse_hold() {
+  if ! build_mutant_exercise; then
+    invalid_mutant "parser exercise failed to build"
+    return $?
+  fi
+  "$WORK/mut-exercise$EXE" --verdicts "$WORK_NATIVE/caseparse/list.txt" > "$WORK/caseparse-mut.all" 2> "$WORK/caseparse-mut.err" || true
+  awk '/^(ACCEPT|REFUSE) /' "$WORK/caseparse-mut.all" > "$WORK/caseparse-mut.txt"
+  verdict_rows_check "$WORK/caseparse-mut.txt" caseparse_sources caseparse_expect
+}
+# Mutation 67: an exhaustive case takes an `else` (parser.cr 4436-4438).
+prove_mutation "mutation 67: an exhaustive case takes an else" "$PARSER" \
+  '        if exhaustive == true' \
+  '        if false' -- caseparse_hold || status=1
+# Mutation 68: an `in` arm after a `when` arm is taken (parser.cr 4361-4362).
+prove_mutation "mutation 68: in and when arms mix" "$PARSER" \
+  '        elsif !exhaustive && @token.keyword == Keyword::IN' \
+  '        elsif false' -- caseparse_hold || status=1
+# Mutation 69: a constant arm written twice is taken (add_when_exp, parser.cr 4488-4497).
+prove_mutation "mutation 69: a duplicate arm is taken" "$PARSER" \
+  '    return unless when_exp_constant?(exp)' \
+  '    return' -- caseparse_hold || status=1
+# Mutation 70: any expression is an `in` pattern (check_valid_exhaustive_expression, parser.cr 4461-4486).
+prove_mutation "mutation 70: in patterns are not validated" "$PARSER" \
+  '  def check_valid_exhaustive_expression(exp : ASTNode) : Nil' \
+  $'  def check_valid_exhaustive_expression(exp : ASTNode) : Nil\n    return' -- caseparse_hold || status=1
+# Mutation 71: a splat in a tuple subject is taken (parser.cr 4375).
+prove_mutation "mutation 71: a tuple subject takes a splat" "$PARSER" \
+  '          if cond.as(TupleLiteral).elements.any?(&.is_a?(Splat))' \
+  '          if false' -- caseparse_hold || status=1
 echo
 echo "== Rebuilding and running restored parser exercise"
 "$IYI" build --release -o "$WORK_NATIVE/exercise-restored$EXE" "$REPO_NATIVE/bench/selfhost_parser_exercise.iyi"

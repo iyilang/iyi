@@ -5,6 +5,7 @@
 # assignment recorded. pointerof does not. It refuses an operand that is not a local, and
 # a class body is outside any def, so the gate's root-refusal count rises. The fun below
 # is the same shape inside a fun body (type_nodes.iyi visit_fun_def).
+@[Unsafe("takes addresses with pointerof and declares a fun, which the compiler does not check")]
 class SeminlPrior
   seminl_prior = 1
   {% if true %}

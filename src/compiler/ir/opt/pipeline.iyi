@@ -11,7 +11,7 @@ import compiler/ir/opt/callgraph::{CallGraph}
 import compiler/ir/opt/inline::{InlineBudget, run_inline, instruction_count}
 import compiler/ir/opt/sroa::{run_sroa}
 import compiler/ir/opt/deadfn::{run_deadfn}
-import compiler/ir/opt/cse::{run_cse}
+import compiler/ir/opt/cse::{run_cse, marking_contained?}
 import compiler/ir/opt/prove::{run_prove}
 import compiler/ir/opt/licm::{run_licm}
 import compiler/ir/opt/layout::{run_layout}
@@ -123,7 +123,7 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
     changed
   when PassId::Inline       then run_inline(mod, fn, CallGraph.new(mod), InlineBudget.new(mod))
   when PassId::DeadFn       then run_deadfn(mod)
-  when PassId::Cse          then run_cse(mod, fn)
+  when PassId::Cse          then run_cse(mod, fn, marking_contained?(mod))
   when PassId::Prove        then run_prove(mod, fn)
   when PassId::Licm         then run_licm(mod, fn)
   when PassId::Layout       then run_layout(mod, fn)
@@ -135,14 +135,16 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   end
 end
 
-# S9 module facts and the inlining budget are shared by the whole phase, not
-# rebuilt for every function. The early barrier is restricted to stack writes.
-def run_scheduled_pass(mod : Module, fn : Function, id : PassId, graph : CallGraph?, budget : InlineBudget?, escape : EscapeInfo?, partitioned : Bool) : Bool
+# S9 module facts, the inlining budget and CSE's marking containment are shared by the whole phase, not rebuilt for
+# every function. The early barrier is restricted to stack writes.
+def run_scheduled_pass(mod : Module, fn : Function, id : PassId, graph : CallGraph?, budget : InlineBudget?, escape : EscapeInfo?, partitioned : Bool, contained : Bool) : Bool
   case id
   when PassId::Inline
     run_inline(mod, fn, graph.as(CallGraph), budget.as(InlineBudget))
   when PassId::Escape
     escape.as(EscapeInfo).run(fn)
+  when PassId::Cse
+    run_cse(mod, fn, contained)
   when PassId::Barrier
     run_barrier_checked(mod, fn, partitioned)
   when PassId::BarrierStack
@@ -214,6 +216,7 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
     end
     end_at = begin_at
     has_inline = false
+    has_cse = false
     while end_at < passes.size && passes[end_at] != PassId::DeadFn
       if end_at > begin_at
         id = passes[end_at]
@@ -222,11 +225,13 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
         break if id == PassId::Inline && passes[begin_at] == PassId::Escape
       end
       has_inline = true if passes[end_at] == PassId::Inline
+      has_cse = true if passes[end_at] == PassId::Cse
       end_at = end_at + 1
     end
     graph = has_inline ? CallGraph.new(mod) : nil
     budget = has_inline ? InlineBudget.new(mod) : nil
     escape = passes[begin_at] == PassId::Escape ? EscapeInfo.new(mod, partitioned) : nil
+    contained = has_cse ? marking_contained?(mod) : true
     selective_escape = release && passes[begin_at] == PassId::Escape
     functions = graph ? graph.order : mod.functions
     f = 0
@@ -246,10 +251,10 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
           break if k > begin_at && selective_escape && !gate_changed
           if clock = timings
             started = Time.monotonic
-            changed = run_scheduled_pass(mod, fn, passes[k], graph, budget, escape, partitioned)
+            changed = run_scheduled_pass(mod, fn, passes[k], graph, budget, escape, partitioned, contained)
             clock.add(k, (Time.monotonic - started).total_nanoseconds.to_i64, changed)
           else
-            changed = run_scheduled_pass(mod, fn, passes[k], graph, budget, escape, partitioned)
+            changed = run_scheduled_pass(mod, fn, passes[k], graph, budget, escape, partitioned, contained)
           end
           group_changed = true if changed
           gate_changed = changed if k == begin_at && selective_escape

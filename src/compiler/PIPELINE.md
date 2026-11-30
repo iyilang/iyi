@@ -28,7 +28,8 @@ POSIX loading preserves literal backslashes.
 
 The argument-arm, abstract-requirement, procedure-scope, program-owner and
 recursion-target probes require fixture and search-path arguments.
-`selfhost_arg_arms_exercise.sh` and `selfhost_bodies_exercise.sh` supply those
+`selfhost_arg_arms_exercise.sh` and the two halves of the body-typing gate,
+`selfhost_bodies_1_exercise.sh` and `selfhost_bodies_2_exercise.sh`, supply those
 arguments and check their semantic results on each selected native host.
 The no-argument Windows runtime sweep leaves these probes to those gates.
 

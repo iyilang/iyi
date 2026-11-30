@@ -1,0 +1,17 @@
+; iyi-ir 1
+source_filename = "thread_self_edge"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i32 @thread_self_edge(i1 %c, i1 %d) {
+entry:
+  br label %spin
+spin:
+  br i1 %c, label %join, label %side
+side:
+  br label %join
+join:
+  %p = phi i1 [ true, label %spin ], [ %d, label %side ]
+  br i1 %p, label %spin, label %done
+done:
+  ret i32 0
+}

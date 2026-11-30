@@ -553,6 +553,30 @@
 
 ### Changed
 
+- **The self-host gates run as nine shards on each host, the body-typing
+  gate is two, and the Windows shards start from one Linux job (#293,
+  without its longer Linux limit).** `bench/selfhost_bodies_exercise.sh`
+  took 2,810 s on GitHub's ubuntu-24.04 and about 85 minutes on its slower
+  runners, which cancelled a Linux shard at its 90 minutes in three runs.
+  It is now `bench/selfhost_bodies_1_exercise.sh` (every fixture against
+  its floor, then the checks and mutation proofs before "a refused body
+  with declared return is cached") and `bench/selfhost_bodies_2_exercise.sh`
+  (the rest), which share `bench/lib/selfhost_bodies.sh`. Each of the old
+  gate's 109 mutation proofs, its 108 fixture floors and its 50 other checks
+  is made by exactly one half, and only the first writes
+  `bench/selfhost_bodies.floor`.
+  `bench/selfhost_gates.sh` deals nine shards, and the Linux, darwin and
+  Windows self-host jobs run nine each: by the weights the heaviest shard
+  holds 44 minutes of gates on Linux, 33 on darwin and 84 on Windows,
+  where eight held 48, 36 and 95. The Linux limit stays 90 minutes. The
+  Windows shards need a new `selfhost-ir-oracle` job, which builds the
+  compiler and exports the Linux LLVM references `native_ir_exercise`
+  reads, instead of all the Linux shards. The nine darwin jobs that build
+  their own debug `iyi` (the stale jobs, `darwin-std`, `darwin-heap22`
+  and the siblings shards) run on GitHub's macos-15 unless the repository
+  variable `DARWIN_DEBUG_JOBS_ON_MACS` is `true`. Each gate's verdict line
+  carries its `seconds=`.
+
 - **The IR optimizer's inliner budgets by net size and keeps raise paths
   cold (PR 278).** The module budget charged a function every instruction a
   clone added; it now charges the function's net size change once its own
@@ -581,11 +605,12 @@
   one test with 8,000 constant incomings and 74 s for a chain of 2,000
   tests, now 0.7 s and 1.4 s. A chain is still quadratic in the merger,
   which rewrites the shared successor's predecessor list once per merged
-  test (55 s of CPU at 16,000 tests, 1.8 s without threading). Threading
-  the back edge of a loop whose header is the test can leave a cycle with
-  two entries; `licm` and `prove` skip such a function.
-  `bench/native_opt_exercise.sh`
-  gains 11 fixtures and 10 broken copies.
+  test (55 s of CPU at 16,000 tests, 1.8 s without threading). A test that
+  is a loop header (a retreating edge enters it) is not threaded, as LLVM's
+  jump threading refuses: moving its back edge, or an entry while another
+  entry stays, would give the loop a second entry, and `licm` and `prove`
+  skip a function with an irreducible cycle. `bench/native_opt_exercise.sh`
+  gains 15 fixtures and 13 broken copies.
 
 - **`cse` follows the marking flag's address instead of every constant, and
   removes a zeroing `memset` that is overwritten (PR 280).** A load of
@@ -593,17 +618,21 @@
   constant expression; it is now the global, its address, a constant whose
   operands reach either, and what is derived from those, and a value that
   memory or a call returns counts only when the function lets the flag's
-  address escape, so two loads of one string literal merge. The rule is per
-  function, as before: a pointer to the flag that arrives as a parameter,
-  or from memory another function wrote, is not seen, and nothing in the
-  runtime or the lowering takes the flag's address. A `memset` to zero of a
-  constant or `sizeof` length up to 4,096 bytes is erased when the plain
-  stores after it in its block overwrite every byte before any load, call
-  or other use of the pointer. A store's address is walked down its
-  getelementptrs once and remembered: the PR's first form walked the whole
-  chain per store (5.9 s of CPU for 16,000 chained stores after one
-  `memset`, now 0.95 s, master 0.87 s). `bench/native_opt_exercise.sh`
-  gains 4 fixtures and 3 broken copies.
+  address escape, so two loads of one string literal merge. That rule is
+  per function, so it holds only while the flag's address stays in the
+  function naming it; this is checked, not assumed. Before each pass group
+  that runs `cse`, the module is scanned: when a function stores the
+  address, passes it to a call or returns it, or a global's initializer
+  holds it, every function is treated as one whose own address escaped,
+  and a load through a parameter is kept as well. Today's prelude, lowering
+  and `builtins.ir` only load and store the flag, so nothing changes for
+  them. A `memset` to zero of a constant or `sizeof` length up to 4,096
+  bytes is erased when the plain stores after it in its block overwrite
+  every byte before any load, call or other use of the pointer. A store's
+  address is walked down its getelementptrs once and remembered: the PR's
+  first form walked the whole chain per store (5.9 s of CPU for 16,000
+  chained stores after one `memset`, now 0.95 s, master 0.87 s).
+  `bench/native_opt_exercise.sh` gains 8 fixtures and 7 broken copies.
 
 - **Twenty review fixtures for the three optimizer PRs above.** Each one
   fails against a broken copy that every fixture before it let through:
@@ -616,7 +645,8 @@
   padding, the flag's address passed to a call, a constant that reaches the
   flag two levels down), one for the inliner's budget across callers and
   one for `deadfn` keeping a function called only from a raise path.
-  `bench/native_opt_exercise.sh` goes from 99 to 117 broken copies caught.
+  `bench/native_opt_exercise.sh` goes from 99 to 117 broken copies caught,
+  124 with the loop-header and marking-containment copies above.
 
 - **The IR optimizer's gate runs optimized programs.** Until now
   `bench/native_opt_exercise.sh` compared IR with expected IR and ran

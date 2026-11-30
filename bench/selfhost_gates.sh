@@ -6,7 +6,7 @@
 #
 #   bash bench/selfhost_gates.sh               # every gate, in one run
 #   bash bench/selfhost_gates.sh --shard 2/4   # the second of four shards
-#   bash bench/selfhost_gates.sh --list        # the deal into eight shards; runs none
+#   bash bench/selfhost_gates.sh --list        # the deal into nine shards; runs none
 #   bash bench/selfhost_gates.sh --list 3      # the deal into three
 #
 # CI runs one job per shard on each host, so no job holds every gate. The deal is
@@ -26,7 +26,7 @@ set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 WEIGHTS="$REPO/bench/selfhost_gates.weights"
-DEFAULT_SHARDS=8
+DEFAULT_SHARDS=9
 DEFAULT_WEIGHT=300
 
 mode=all
@@ -190,10 +190,12 @@ for gate in "${gates[@]}"; do
   fi
   ran=$((ran + 1))
   log="$LOGDIR/$name.log"
+  started=$SECONDS
   bash "$gate" > "$log" 2>&1
   rc=$?
+  elapsed=$((SECONDS - started))
   limited="$(grep -c '^host-limited:' "$log" || true)"
-  printf '%-44s exit=%s host-limited=%s\n' "$name" "$rc" "$limited"
+  printf '%-44s exit=%s host-limited=%s seconds=%s\n' "$name" "$rc" "$limited" "$elapsed"
   [ -n "${CI:-}" ] && printf '::group::%s (%s)\n' "$name" "$HOST_ID"
   cat "$log"
   [ -n "${CI:-}" ] && echo '::endgroup::'

@@ -31,19 +31,19 @@ samples/iyi/webapp.iyi	refused	iyi: panic: no overload matches 'Proc#call' with 
 samples/iyi/workers.iyi	refused	iyi: panic: lower: visit(spawn classification of samples/iyi/workers.iyi:19:7 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
 samples/iyi/basics.iyi@linux-x86_64	same
 samples/iyi/calc.iyi@linux-x86_64	same
-samples/iyi/collections.iyi@linux-x86_64	refused	Error: undefined constant Elem
-samples/iyi/config.iyi@linux-x86_64	refused	iyi: panic: lower: visit(an exhaustive case (hosted cleanup_transformer.cr: replace_unreachable_if_needed)) (hosted codegen.cr) is not ported yet
+samples/iyi/collections.iyi@linux-x86_64	same
+samples/iyi/config.iyi@linux-x86_64	same
 samples/iyi/cores.iyi@linux-x86_64	refused	iyi: panic: undefined method 'await_writable' for Std::Socket::IyiSocket.class
-samples/iyi/derive.iyi@linux-x86_64	refused	iyi: panic: no overload matches 'Samples::Derive::Point#described' with type
+samples/iyi/derive.iyi@linux-x86_64	same
 samples/iyi/enums.iyi@linux-x86_64	refused	iyi: panic: type mismatch for return type: expected Array(Enum), got Array(Samples::Enums::Level)
-samples/iyi/errors.iyi@linux-x86_64	refused	iyi: panic: lower: visit(an exhaustive case (hosted cleanup_transformer.cr: replace_unreachable_if_needed)) (hosted codegen.cr) is not ported yet
+samples/iyi/errors.iyi@linux-x86_64	same
 samples/iyi/files.iyi@linux-x86_64	same
 samples/iyi/format.iyi@linux-x86_64	same
 samples/iyi/formatting.iyi@linux-x86_64	same
-samples/iyi/generics.iyi@linux-x86_64	refused	iyi: panic: undefined constant X
+samples/iyi/generics.iyi@linux-x86_64	same
 samples/iyi/grid.iyi@linux-x86_64	same
 samples/iyi/hello.iyi@linux-x86_64	same
-samples/iyi/immutable.iyi@linux-x86_64	refused	Error: undefined constant Elem
+samples/iyi/immutable.iyi@linux-x86_64	same
 samples/iyi/init_order.iyi@linux-x86_64	same
 samples/iyi/inventory.iyi@linux-x86_64	same
 samples/iyi/io.iyi@linux-x86_64	same
@@ -51,7 +51,7 @@ samples/iyi/modules.iyi@linux-x86_64	same
 samples/iyi/sessions.iyi@linux-x86_64	same
 samples/iyi/shapes.iyi@linux-x86_64	same
 samples/iyi/socket.iyi@linux-x86_64	refused	iyi: panic: undefined method 'new' for Std::Slice::Slice(UInt8)
-samples/iyi/std_iterator.iyi@linux-x86_64	refused	iyi: panic: type mismatch for return type: expected Std::Iterator::TakeIterator(Std::Iterator::Iterator(Int32), Int32), got Std::Iterator::TakeIterator(Samples::StdIterator::NaturalNumbers, Int32)
+samples/iyi/std_iterator.iyi@linux-x86_64	refused	iyi: panic: expected argument #1 to 'Std::Iterator::SelectIterator(Samples::StdIterator::NaturalNumbers, Int32).new' to be I, not Samples::StdIterator::NaturalNumbers
 samples/iyi/std_text.iyi@linux-x86_64	same
 samples/iyi/std_time.iyi@linux-x86_64	same
 samples/iyi/visited.iyi@linux-x86_64	same

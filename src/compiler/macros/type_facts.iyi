@@ -23,6 +23,11 @@ pub class MacroTypeFacts
   property methods_known : Bool = false
   getter ancestors : Array(MacroAncestorFact)
   getter methods : Array(Def)
+  # Hosted TypeNode#<= asks the type itself (`implements?`, methods.cr:2542-2549). A caller that
+  # can answer it for a pair of its type nodes keys each node and supplies the question; `<=`
+  # then asks it with the other node's key.
+  property type_key : UInt64 = 0_u64
+  property implements : Proc(UInt64, Bool)? = nil
 
   def initialize
     @constants = Hash(String, String).new

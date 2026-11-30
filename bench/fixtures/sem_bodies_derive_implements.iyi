@@ -1,0 +1,169 @@
+# What a derive's `field[:type] <= X` answers: hosted TypeNode#<= asks the field's type whether it
+# implements X (macros/methods.cr:2542-2549). An alias answers for the type it names, a union when
+# every member does, a generic instance for what its generic implements, a type parameter only for
+# itself. Each field's macro output is a class method typed Int32 when the answer is true, else
+# String, so the entry's calls show each answer.
+trait Show
+  abstract def show : String
+end
+
+trait Container
+  type Elem
+  abstract def first : Elem
+end
+
+struct Name
+  def initialize(@text : String)
+  end
+end
+
+impl Show for Name
+  def show : String
+    @text
+  end
+end
+
+class Ref
+end
+
+class Kid < Ref
+end
+
+impl Show for Ref
+  def show : String
+    "ref"
+  end
+end
+
+struct Box(T)
+  def initialize(@v : T)
+  end
+end
+
+impl Show for Box(T) forall T
+  def show : String
+    "box"
+  end
+end
+
+impl Container for Box(T) forall T
+  type Elem = T
+
+  def first : T
+    @v
+  end
+end
+
+alias NameAlias = Name
+alias Fixed = Box(Int32)
+
+macro answers(declaration)
+  {% for field, index in declaration[:fields] %}
+    {% if field[:type] <= Show %}
+      def self.show_{{index}} : Int32
+        {{index}}
+      end
+    {% else %}
+      def self.show_{{index}} : String
+        {{field[:name]}}
+      end
+    {% end %}
+    {% if field[:type] <= Container %}
+      def self.contain_{{index}} : Int32
+        {{index}}
+      end
+    {% else %}
+      def self.contain_{{index}} : String
+        {{field[:name]}}
+      end
+    {% end %}
+    {% if field[:type] <= Box %}
+      def self.box_{{index}} : Int32
+        {{index}}
+      end
+    {% else %}
+      def self.box_{{index}} : String
+        {{field[:name]}}
+      end
+    {% end %}
+    {% if field[:type] <= Ref %}
+      def self.ref_{{index}} : Int32
+        {{index}}
+      end
+    {% else %}
+      def self.ref_{{index}} : String
+        {{field[:name]}}
+      end
+    {% end %}
+    {% if field[:type] <= Number %}
+      def self.number_{{index}} : Int32
+        {{index}}
+      end
+    {% else %}
+      def self.number_{{index}} : String
+        {{field[:name]}}
+      end
+    {% end %}
+  {% end %}
+end
+
+struct Kinds
+  @name : Name
+  @ali : NameAlias
+  @kid : Kid
+  @boxed : Box(Int32)
+  @fixed : Fixed
+  @opt : Name?
+  @uni : Name | Ref
+  @ali_uni : NameAlias | Kid
+  @tup : {Name, Int32}
+  @plain : Int32
+  @float : Float64
+
+  def initialize(@name : Name, @ali : NameAlias, @kid : Kid, @boxed : Box(Int32), @fixed : Fixed, @opt : Name?, @uni : Name | Ref, @ali_uni : NameAlias | Kid, @tup : {Name, Int32}, @plain : Int32, @float : Float64)
+  end
+
+  derive answers
+end
+
+struct Gen(T)
+  @v : T
+  @b : Box(T)
+  @o : T?
+  @x : Box(T) | Ref
+
+  def initialize(@v : T, @b : Box(T), @o : T?, @x : Box(T) | Ref)
+  end
+
+  derive answers
+end
+
+s0 = Kinds.show_0
+s1 = Kinds.show_1
+s2 = Kinds.show_2
+s3 = Kinds.show_3
+s4 = Kinds.show_4
+s5 = Kinds.show_5
+s6 = Kinds.show_6
+s7 = Kinds.show_7
+s8 = Kinds.show_8
+s9 = Kinds.show_9
+s10 = Kinds.show_10
+c3 = Kinds.contain_3
+c4 = Kinds.contain_4
+c0 = Kinds.contain_0
+b3 = Kinds.box_3
+b4 = Kinds.box_4
+b0 = Kinds.box_0
+r2 = Kinds.ref_2
+r7 = Kinds.ref_7
+r1 = Kinds.ref_1
+n9 = Kinds.number_9
+n10 = Kinds.number_10
+n1 = Kinds.number_1
+g0 = Gen(Int32).show_0
+g1 = Gen(Int32).show_1
+g2 = Gen(Int32).show_2
+g3 = Gen(Int32).show_3
+gc1 = Gen(Int32).contain_1
+gb1 = Gen(Int32).box_1

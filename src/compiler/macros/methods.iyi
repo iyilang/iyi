@@ -419,10 +419,16 @@ pub class MacroMethods
 
     if rec.is_a?(TypeNode)
       tn = rec.as(TypeNode)
-      # Hosted TypeNode#interpret `<=` (methods.cr): whether the type implements the other.
-      # Answered from the ancestors a caller supplied; without them it is not answered.
+      # Hosted TypeNode#interpret `<=` (methods.cr:2542-2549): whether the type implements the
+      # other. Asked of the type when the caller keyed both nodes, else answered from the
+      # ancestors a caller supplied; without either it is not answered.
       if method == "<=" && args.size == 1 && args[0].is_a?(TypeNode)
         other = args[0].as(TypeNode)
+        if (mine = tn.facts) && (theirs = other.facts)
+          if (query = mine.implements) && theirs.type_key != 0_u64
+            return BoolLiteral.new(query.call(theirs.type_key))
+          end
+        end
         return BoolLiteral.new(true) if tn.name == other.name
         if known = tn.facts
           if known.ancestors_known

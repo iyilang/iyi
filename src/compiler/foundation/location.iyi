@@ -4,8 +4,12 @@ pub struct Location
   getter filename : String
   getter line_number : Int32
   getter column_number : Int32
+  # Written by a macro's expansion. Hosted gives such a node a VirtualFile for a filename
+  # (macros.cr:171), so it is in no source file; here the filename stays the calling file's,
+  # which the expansion's imports resolve against, and this marks the difference.
+  getter macro_expansion : Bool
 
-  def initialize(@filename : String = "", @line_number : Int32 = 0, @column_number : Int32 = 0)
+  def initialize(@filename : String = "", @line_number : Int32 = 0, @column_number : Int32 = 0, @macro_expansion : Bool = false)
   end
 
   def to_s : String

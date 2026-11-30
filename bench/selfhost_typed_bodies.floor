@@ -25,6 +25,8 @@ sem_bodies_declared_block.iyi	bare	18	15	1	1
 sem_bodies_defaults.iyi	bare	3	3	2	1
 sem_bodies_defer.iyi	prelude	92	40	5	5
 sem_bodies_derive.iyi	prelude	58	53	41	18
+sem_bodies_derive_implements.iyi	prelude	176	161	0	0
+sem_bodies_derive_types.iyi	prelude	118	100	0	0
 sem_bodies_digest_reach.iyi	bare	4	4	0	0
 sem_bodies_ensure.iyi	cr	41	41	5	5
 sem_bodies_enum_member.iyi	prelude	9	9	1	1

@@ -203,6 +203,7 @@ pub class MacroEngine
       file = loc.filename
     end
     parser = Parser.new(rep.output, file)
+    parser.macro_expansion = true
     node = parser.parse
     Normalizer.new(normalizer).normalize(node)
   end

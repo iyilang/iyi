@@ -24,6 +24,9 @@ bench/fixtures/sem_bodies_dead_return_tail.iyi 3
 bench/fixtures/sem_bodies_declared_block.iyi 15
 bench/fixtures/sem_bodies_defaults.iyi 3
 bench/fixtures/sem_bodies_defer.iyi 92
+bench/fixtures/sem_bodies_derive.iyi 53
+bench/fixtures/sem_bodies_derive_implements.iyi 161
+bench/fixtures/sem_bodies_derive_types.iyi 100
 bench/fixtures/sem_bodies_digest_reach.iyi 4
 bench/fixtures/sem_bodies_ensure.iyi 41
 bench/fixtures/sem_bodies_enum_member.iyi 6

@@ -68,6 +68,8 @@ pub class Lexer
   property line_number : Int32
   property column_number : Int32
   property filename : String
+  # Whether the source is a macro's expansion: every location read from it says so.
+  property macro_expansion : Bool = false
   getter source : String
 
   @pos : Int32
@@ -267,6 +269,7 @@ pub class Lexer
     @token.line_number = @line_number
     @token.column_number = @column_number
     @token.filename = @filename
+    @token.macro_expansion = @macro_expansion
     @token.passed_backslash_newline = false
     @token.invalid_escape = false
     @token.doc = nil

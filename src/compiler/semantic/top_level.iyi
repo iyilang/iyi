@@ -1793,6 +1793,42 @@ pub class ImplRecord
   end
 end
 
+# The type a derive macro is handed for a written type (TopLevelVisitor#derive_type?), described
+# rather than made because the declarations pass has no type hook to instantiate or merge with: a
+# named type (its virtual type when `virtual`), an instance of `generic`, or a union of `members`.
+# `printed` is hosted Type#to_s with the type devirtualized, as a TypeNode prints it
+# (semantic/to_s.cr:64-67) and as a union member prints.
+pub class DeriveType
+  getter type : Type?
+  getter generic : Type?
+  getter members : Array(DeriveType)?
+  getter virtual : Bool
+  getter printed : String
+
+  def initialize(@type : Type?, @generic : Type?, @members : Array(DeriveType)?, @virtual : Bool, @printed : String)
+  end
+
+  def self.plain(type : Type, virtual : Bool) : DeriveType
+    DeriveType.new(type, nil, nil, virtual, type.to_s)
+  end
+
+  def self.instance(generic : Type, printed : String) : DeriveType
+    DeriveType.new(nil, generic, nil, false, printed)
+  end
+
+  def self.union(members : Array(DeriveType)) : DeriveType
+    DeriveType.new(nil, nil, members, false, "(#{members.map(&.printed).join(" | ")})")
+  end
+
+  # The name as a generic's argument: a union loses its parentheses (skip_union_parens).
+  def arg_name : String
+    if members = @members
+      return members.map(&.printed).join(" | ")
+    end
+    @printed
+  end
+end
+
 # The call-lookup levels kept for one looked-up type (MainVisitor#declared_arm_levels), by
 # method name, one table per walk. Holding the type keeps its object id, the cache key,
 # from being reused while the entry lives.
@@ -5926,7 +5962,12 @@ pub class TopLevelVisitor < Visitor
     scope = @current_type
     lookup = ->(path : Path) : ASTNode? do
       found = @program.lookup_type_path?(path, scope)
-      found.nil? ? nil : derive_type_node(found.as(Type))
+      if found.is_a?(Const)
+        derive_named_node(found.full_name, nil)
+      else
+        described = derive_type?(path, scope, [] of UInt64)
+        described.nil? ? nil : derive_type_node(described.as(DeriveType))
+      end
     end
     node.args.each do |argument|
       name = derive_macro_name(argument)
@@ -5991,9 +6032,9 @@ pub class TopLevelVisitor < Visitor
       var = declaration.var
       return nil unless var.is_a?(InstanceVar)
       # Hosted derive_field_type (2933-2938): a name this module cannot see answers nil.
-      found = @program.lookup_type_node?(declaration.declared_type, @current_type)
+      described = derive_type?(declaration.declared_type, @current_type, [] of UInt64)
       type_node : ASTNode = NilLiteral.new
-      type_node = derive_type_node(found) unless found.nil?
+      type_node = derive_type_node(described.as(DeriveType)) unless described.nil?
       fields << NamedTupleLiteral.new([
         NamedTupleLiteral::Entry.new("name", StringLiteral.new(var.as(InstanceVar).name)),
         NamedTupleLiteral::Entry.new("type", type_node),
@@ -6002,12 +6043,27 @@ pub class TopLevelVisitor < Visitor
     nil
   end
 
-  # A type as a derive macro reads it: its name, and the ancestors `<=` is answered from.
-  def derive_type_node(type : Type) : ASTNode
-    node = TypeNode.new(type.full_name)
+  # The types the type nodes of this file's derives stand for; a node's key is its place here.
+  @derive_types : Array(DeriveType) = [] of DeriveType
+
+  # A type as a derive macro reads it (hosted TypeNode.new(type)): its printed name, the
+  # ancestors `.ancestors` lists, and `<=` asked of the type (derive_implements?).
+  def derive_type_node(described : DeriveType) : ASTNode
+    node = derive_named_node(described.printed, described.generic || described.type)
+    facts = node.facts.as(MacroTypeFacts)
+    @derive_types << described
+    facts.type_key = @derive_types.size.to_u64
+    facts.implements = ->(other : UInt64) : Bool { derive_implements?(described, @derive_types[other.to_i32 - 1]) }
+    node
+  end
+
+  def derive_named_node(name : String, holder : Type?) : TypeNode
+    node = TypeNode.new(name)
     facts = MacroTypeFacts.new
     facts.ancestors_known = true
-    derive_ancestors(type, facts, Set(UInt64).new)
+    if known = holder
+      derive_ancestors(known, facts, Set(UInt64).new)
+    end
     node.facts = facts
     node
   end
@@ -6025,6 +6081,249 @@ pub class TopLevelVisitor < Visitor
       derive_ancestors(parent, facts, seen)
     end
     nil
+  end
+
+  # The type a derive's written type names, as hosted `lookup_type?` resolves it (type_lookup.cr):
+  # an alias is the type its value names, a generic is instantiated and a union merged. This pass
+  # runs before the type hook exists (TypeSystem.new installs it once the declarations are in), so an
+  # instance or a union is described rather than made: no instance is registered with its generic or
+  # its traits from here. Nil where hosted's lookup fails, which derive_field_type answers with nil.
+  def derive_type?(node : ASTNode, scope : ModuleType, aliases : Array(UInt64)) : DeriveType?
+    if node.is_a?(Path)
+      found = @program.lookup_type_path?(node.as(Path), scope)
+      return nil if found.nil? || found.is_a?(Const)
+      if found.is_a?(AliasType)
+        alias_type = found.as(AliasType)
+        # Hosted: "infinite recursive definition of alias", which lookup_type? answers with nil.
+        return nil if aliases.includes?(alias_type.object_id)
+        chain = aliases.dup
+        chain << alias_type.object_id
+        owner : ModuleType = @program
+        if ns = alias_type.namespace
+          owner = ns
+        end
+        return derive_type?(alias_type.value, owner, chain)
+      end
+      return DeriveType.plain(found.as(Type), false)
+    end
+    if node.is_a?(Generic)
+      return derive_instance?(node.as(Generic), scope, aliases)
+    end
+    if node.is_a?(Union)
+      return derive_union?(node.as(Union), scope, aliases)
+    end
+    if node.is_a?(ProcNotation)
+      notation = node.as(ProcNotation)
+      proc_type = @program.types["Proc"]?
+      return nil if proc_type.nil?
+      args = [] of String
+      if inputs = notation.inputs
+        inputs.each do |input|
+          described = derive_type?(input, scope, aliases)
+          return nil if described.nil?
+          args << described.as(DeriveType).arg_name
+        end
+      end
+      # Hosted lookup_proc: no output is Void, which a proc's instance holds as Nil.
+      returned = "Nil"
+      if output = notation.output
+        described = derive_type?(output, scope, aliases)
+        return nil if described.nil?
+        returned = described.as(DeriveType).arg_name
+      end
+      args << returned
+      return DeriveType.instance(proc_type.as(Type), "Proc(#{args.join(", ")})")
+    end
+    refuse_port("derive: a field written as `#{node}` (hosted lookup_type? in derive_field_type, top_level_visitor.cr:2933) is not described by this front end yet")
+  end
+
+  # Hosted TypeLookup#lookup_generic (type_lookup.cr:252-392): a NamedTuple takes named arguments
+  # only; any other generic takes its number of arguments (at least all but one when it has a
+  # splat). Each argument prints as a type argument (a union without its parentheses), a number as
+  # written. A base that is not a generic, or the wrong arguments, is an error there, which
+  # lookup_type? answers with nil.
+  def derive_instance?(generic : Generic, scope : ModuleType, aliases : Array(UInt64)) : DeriveType?
+    base = derive_type?(generic.name, scope, aliases)
+    return nil if base.nil?
+    base_type = base.as(DeriveType).type
+    return nil if base_type.nil? || base.as(DeriveType).generic
+    found = base_type.as(Type)
+    vars : Array(String)? = nil
+    splat : Int32? = nil
+    if found.is_a?(GenericClassType)
+      vars = found.as(GenericClassType).type_vars
+      splat = found.as(GenericClassType).splat_index
+    elsif found.is_a?(GenericModuleType)
+      vars = found.as(GenericModuleType).type_vars
+      splat = found.as(GenericModuleType).splat_index
+    elsif found.is_a?(GenericTraitType)
+      vars = found.as(GenericTraitType).type_vars
+    end
+    return nil if vars.nil?
+    if found.full_name == "Union"
+      refuse_port("derive: a field written as `#{generic}` (hosted GenericUnionType) is not described by this front end yet")
+    end
+    args = [] of String
+    named_tuple = @program.types["NamedTuple"]?
+    if named_tuple && found.object_id == named_tuple.object_id
+      return nil unless generic.type_vars.empty?
+      if named = generic.named_args
+        named.each do |entry|
+          return nil if entry.value.is_a?(NumberLiteral)
+          described = derive_type?(entry.value, scope, aliases)
+          return nil if described.nil?
+          args << "#{entry.name}: #{described.as(DeriveType).arg_name}"
+        end
+      end
+      return DeriveType.instance(found, "NamedTuple(#{args.join(", ")})")
+    end
+    return nil if generic.named_args
+    count = vars.as(Array(String)).size
+    if splat.nil?
+      return nil if generic.type_vars.size != count
+    else
+      return nil if generic.type_vars.size < count - 1
+    end
+    generic.type_vars.each do |arg|
+      if arg.is_a?(NumberLiteral)
+        args << arg.as(NumberLiteral).value
+        next
+      end
+      if arg.is_a?(Splat) || (arg.is_a?(Path) && @program.lookup_type_path?(arg.as(Path), scope).is_a?(Const))
+        refuse_port("derive: a field written as `#{generic}` (a splat or a constant among a generic's arguments, hosted type_lookup.cr:320-362) is not described by this front end yet")
+      end
+      described = derive_type?(arg, scope, aliases)
+      return nil if described.nil?
+      args << described.as(DeriveType).arg_name
+    end
+    DeriveType.instance(found, "#{found.full_name}(#{args.join(", ")})")
+  end
+
+  # Hosted lookup(node : Union) and Program#type_merge: each member's virtual type, the members
+  # of a nested union in its place, one of each; a class and a later one with a common ancestor
+  # that can root a virtual type become that ancestor's virtual type (type_combine); then one
+  # member is itself, and more print sorted by name with Nil last (union_of).
+  def derive_union?(union : Union, scope : ModuleType, aliases : Array(UInt64)) : DeriveType?
+    written = [] of DeriveType
+    union.types.each do |member|
+      described = derive_type?(member, scope, aliases)
+      return nil if described.nil?
+      found = described.as(DeriveType)
+      if inner = found.members
+        inner.each { |nested| derive_add_member(written, nested) }
+      else
+        derive_add_member(written, derive_virtual(found))
+      end
+    end
+    combined = [] of DeriveType
+    written.each do |member|
+      merged = false
+      j = 0
+      while j < combined.size && !merged
+        earlier = combined[j]
+        if root = derive_virtual_root?(earlier, member)
+          combined = combined.reject { |kept| kept.printed == earlier.printed }
+          derive_add_member(combined, DeriveType.plain(root.as(Type), true))
+          merged = true
+        end
+        j = j + 1
+      end
+      derive_add_member(combined, member) unless merged
+    end
+    return combined[0] if combined.size == 1
+    named = combined.reject { |member| member.printed == "Nil" }.sorted_by { |member| member.printed }
+    named << combined.find { |member| member.printed == "Nil" }.as(DeriveType) if named.size < combined.size
+    DeriveType.union(named)
+  end
+
+  def derive_add_member(members : Array(DeriveType), member : DeriveType) : Nil
+    members << member unless members.any? { |kept| kept.printed == member.printed && kept.virtual == member.virtual }
+    nil
+  end
+
+  # Hosted virtual_type: a leaf class that is not abstract is itself, an abstract struct with
+  # subclasses is virtual, any other struct is itself, any other class is virtual.
+  def derive_virtual(described : DeriveType) : DeriveType
+    type = described.type
+    return described if type.nil? || described.virtual || !type.is_a?(ClassType) || type.is_a?(GenericClassType) || type.is_a?(MetaclassType)
+    cls = type.as(ClassType)
+    leaf = cls.subclasses.empty?
+    return described if leaf && !cls.abstract?
+    return described if cls.struct? && !(cls.abstract? && !leaf)
+    DeriveType.plain(cls, true)
+  end
+
+  # Hosted type_combine's partner (type_merge.cr): the least common ancestor of two classes
+  # through their superclasses, when it may root a virtual type. A described instance is never
+  # combined here [the hosted instance sits at depth 0 and meets another class only at Object].
+  def derive_virtual_root?(earlier : DeriveType, later : DeriveType) : Type?
+    first = earlier.type
+    second = later.type
+    return nil if first.nil? || second.nil? || earlier.generic || later.generic
+    return nil unless derive_class_like?(first.as(Type)) && derive_class_like?(second.as(Type))
+    ancestor = derive_common_class?(first.as(Type), second.as(Type))
+    return nil if ancestor.nil?
+    found = ancestor.as(Type)
+    return nil if found.is_a?(NonGenericClassType) && derive_class_depth(found) <= 1
+    return nil if found == @program.struct_type
+    ["Number", "Int", "Float"].each do |name|
+      if known = @program.types[name]?
+        return nil if found == known
+      end
+    end
+    found
+  end
+
+  def derive_class_like?(type : Type) : Bool
+    type.is_a?(ClassType) && !type.is_a?(GenericClassType) && !type.is_a?(MetaclassType)
+  end
+
+  def derive_common_class?(first : Type, second : Type) : Type?
+    return first if first == second
+    return nil unless derive_class_like?(first) && derive_class_like?(second)
+    d1 = derive_class_depth(first)
+    d2 = derive_class_depth(second)
+    up1 = first.as(ClassType).superclass
+    up2 = second.as(ClassType).superclass
+    if d1 == d2
+      return nil if up1.nil? || up2.nil?
+      return derive_common_class?(up1.as(Type), up2.as(Type))
+    elsif d1 > d2
+      return nil if up1.nil?
+      return derive_common_class?(up1.as(Type), second)
+    end
+    return nil if up2.nil?
+    derive_common_class?(first, up2.as(Type))
+  end
+
+  def derive_class_depth(type : Type) : Int32
+    return 0 unless derive_class_like?(type)
+    if up = type.as(ClassType).superclass
+      return 1 + derive_class_depth(up.as(Type))
+    end
+    0
+  end
+
+  # Hosted TypeNode#<= (macros/methods.cr:2542-2549): `self.devirtualize.implements?(other.devirtualize)`.
+  # The same type implements itself; a union implements what each of its members does
+  # (UnionType#implements?); a type implements a union one of whose members it implements;
+  # an instance implements what its generic does (GenericInstanceType#implements?, types.cr:2457).
+  def derive_implements?(described : DeriveType, other : DeriveType) : Bool
+    return true if described.printed == other.printed
+    if members = described.members
+      return members.all? { |member| derive_implements?(member, other) }
+    end
+    if alternatives = other.members
+      return alternatives.any? { |alternative| derive_implements?(described, alternative) }
+    end
+    target = other.type
+    return false if target.nil? || other.generic
+    if generic = described.generic
+      return generic.implements?(target.as(Type))
+    end
+    type = described.type
+    return false if type.nil?
+    type.as(Type).implements?(target.as(Type))
   end
 
   # Hosted derive_macro_name (2940-2952).
@@ -6145,14 +6444,15 @@ end
 
 # Whether a declaration with these locations belongs to the entry file, which is the
 # oracle's rule: a declaration is printed when one of its locations is the file. With
-# no entry (the built-in types) everything belongs.
+# no entry (the built-in types) everything belongs. A location a macro's expansion wrote
+# is in no file: hosted gives it a VirtualFile for a filename, which is never the entry.
 pub def declared_in?(locations : Array(Location)?, entry : String?) : Bool
   return true if entry.nil?
   return false if locations.nil?
   list = locations.as(Array(Location))
   i = 0
   while i < list.size
-    if normalize_path(list[i].filename) == entry.as(String)
+    if entry_location?(list[i], entry.as(String))
       return true
     end
     i = i + 1
@@ -6160,18 +6460,22 @@ pub def declared_in?(locations : Array(Location)?, entry : String?) : Bool
   false
 end
 
+def entry_location?(location : Location, entry : String) : Bool
+  !location.macro_expansion && normalize_path(location.filename) == entry
+end
+
 pub def lib_fun_declared?(f : LibFun, entry : String?) : Bool
   return true if entry.nil?
   loc = f.location
   return false if loc.nil?
-  normalize_path(loc.as(Location).filename) == entry.as(String)
+  entry_location?(loc.as(Location), entry.as(String))
 end
 
 pub def def_declared?(d : Def, entry : String?) : Bool
   return true if entry.nil?
   loc = d.location
   return false if loc.nil?
-  normalize_path(loc.as(Location).filename) == entry.as(String)
+  entry_location?(loc.as(Location), entry.as(String))
 end
 
 # A default value as the hosted printer writes it: a number keeps its kind as a suffix

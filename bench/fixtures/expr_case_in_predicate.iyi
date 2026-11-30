@@ -14,11 +14,11 @@ end
 
 def size(text : String)
   case text
-  when .empty?            then 0
-  when .starts_with?("a") then 1
-  when .is_a?(String)     then 2
+  when .empty?                     then 0
+  when .starts_with?("a")          then 1
+  when .is_a?(String)              then 2
   when .responds_to?(:size), .nil? then 3
-  else                         4
+  else                                  4
   end
 end
 

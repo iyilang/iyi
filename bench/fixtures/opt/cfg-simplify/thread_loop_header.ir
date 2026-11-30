@@ -1,0 +1,22 @@
+; iyi-ir 1
+source_filename = "thread_loop_header"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i32 @thread_loop_header(i1 %c, i1 %k, i32 %x) {
+entry:
+  br label %test
+test:
+  %p = phi i1 [ %c, label %entry ], [ true, label %latch ]
+  br i1 %p, label %left, label %right
+left:
+  %l = add i32 %x, 1
+  br label %latch
+right:
+  %r = add i32 %x, 2
+  br label %latch
+latch:
+  %v = phi i32 [ %l, label %left ], [ %r, label %right ]
+  br i1 %k, label %test, label %done
+done:
+  ret i32 %v
+}

@@ -534,6 +534,24 @@ check_declaration_order_diverge() {
   cmp -s "$WORK/order-oracle.ast" "$WORK/order-mutant.ast"
 }
 
+# Every exhaustive-case error fixture is rejected by the mutant with the oracle's error. A
+# mutant that accepts one, or rejects it differently, is caught (returns 1).
+check_case_in_errors_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-casein$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  local fixture expected actual
+  for fixture in "$REPO"/bench/fixtures/sem_err_case_in_*.iyi; do
+    expected=$("$WORK/dump_hosted$EXE" "$(native_path "$fixture")" --expr 2>&1 | grep "^ERROR:" | head -1 | sed 's/^ERROR: //')
+    [ -n "$expected" ] || return 0
+    "$WORK/mut-casein$EXE" "$(native_path "$fixture")" --expr > "$WORK/mut-casein.out" 2>&1
+    actual=$(grep "iyi: panic:" "$WORK/mut-casein.out" | head -1 | sed 's/.*iyi: panic: //')
+    [ "$actual" = "$expected" ] || return 1
+  done
+  return 0
+}
+
 check_super_order_diverge() {
   if ! "$IYI" build -o "$WORK_NATIVE/mut-super$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
     echo "INVALID MUTANT: visitor driver did not build"
@@ -823,6 +841,18 @@ prove_mutation "a macro site in a nested body forgets the locals typed before it
   "    @vars.keys.each { |name| names << name unless names.includes?(name) }" \
   "    nil" \
   -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an exhaustive case is not checked" "$SEM_MAIN" \
+  "    check_exhaustive_case(node) if node.exhaustive" \
+  "    nil" \
+  -- check_case_in_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a nested exhaustive case is expanded with its parent and never checked" "$SEM_MAIN" \
+  "        @literal_expander.root = node" \
+  "        @literal_expander.root = nil" \
+  -- check_case_in_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 echo "  $MUTATIONS_RUN mutation proofs run"
 

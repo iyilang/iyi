@@ -58,13 +58,20 @@ bodies slice, which uses this lookup; the lookup is measured by the calls gate i
    is accepted where `Show` is expected and the trait dispatch lists it
    (`sem_bodies_trait_generic_implementer`). `lookup_trait` still refuses a trait whose
    implementer is a generic type no call has instantiated. A call through a trait-typed
-   value is typed over the implementers that exist then; once the program is typed,
-   `MainVisitor#recalculate_trait_calls` (hosted `Call#on_new_subclass`) gives it an arm
-   for every implementer made later (`sem_bodies_trait_late_implementer`,
-   `pipeline_trait_late_implementer`). With no dependency graph to re-type what the
-   call's value flows into, a late arm that changes the call's type, or one on a call
-   with a block, is refused by name; lowering refuses a trait call whose targets miss a
-   member of the value's layout. A union or virtual value where a trait with associated
+   value, or on a virtual receiver (`Ref+`, `Ref+.class`, a union holding one, a
+   receiverless call on a virtual self), is typed over the implementers and subclasses
+   that exist then; once the program is typed, `MainVisitor#recalculate_subclass_calls`
+   (hosted `Call#on_new_subclass`) gives it an arm for every implementer, or every
+   subclass a generic subclass's new instance adds, made later
+   (`sem_bodies_trait_late_implementer`, `pipeline_trait_late_implementer`,
+   `sem_bodies_virtual_late_subclass`, `pipeline_virtual_late_subclass`). With no
+   dependency graph to re-type what the call's value flows into, a late arm that changes
+   the call's type, one on a call with a block, or one on a virtual call dispatched on an
+   argument, is refused by name; lowering refuses a call whose targets miss a member of a
+   trait value's layout or a concrete subclass of a virtual receiver, and a class method
+   dispatched over a virtual metaclass with more than one arm (`match_type_id against
+   Ref+.class (hosted match.cr: virtual metaclass concrete types)`). A union or virtual
+   value where a trait with associated
    types is expected (`def cont(x : Container)` given `(A | B)` of two implementers, or
    `Base+`) is accepted by hosted and refused by the port (`expected argument #1 to
    'cont' to be Container, not (A | B)`; `types/restrictions.iyi`), as it was before

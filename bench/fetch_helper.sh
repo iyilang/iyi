@@ -151,3 +151,19 @@ for mutation in redirect cap; do
   fi
   echo "caught $mutation mutation: $(grep -m1 FAIL "$WORK/mutation.log")"
 done
+
+# A panic after a successful write must not publish the partial destination.
+marker='# fetch-gate: mid-write-panic'
+[ "$(grep -F -c "$marker" "$SOURCE")" = 1 ] || { echo 'FAIL panic: expected exactly one mutation marker' >&2; exit 1; }
+sed 's/# fetch-gate: mid-write-panic/raise "fetch-gate injected panic"/' "$SOURCE" >"$WORK/panic.iyi"
+cmp -s "$SOURCE" "$WORK/panic.iyi" && { echo 'FAIL panic: mutation did not change source' >&2; exit 1; }
+"$COMPILER" build -o "$WORK/panic" "$WORK/panic.iyi"
+rm -f "$WORK/out"
+rc=0
+"$WORK/panic" --contract 1 --output "$WORK/out" --max-bytes 1000000 --idle-timeout-ms 1000 --deadline-ms 5000 --user-agent 'iyi-fetch-gate/1' -- "$BASE/bytes/10000" >"$WORK/panic.stdout" 2>"$WORK/panic.stderr" || rc=$?
+if [ "$rc" = 0 ] || [ -e "$WORK/out" ] || ! grep -F 'fetch-gate injected panic' "$WORK/panic.stderr" >/dev/null; then
+  echo "FAIL panic: exit $rc, destination exists: $([ -e "$WORK/out" ] && echo yes || echo no)" >&2
+  cat "$WORK/panic.stderr" >&2
+  exit 1
+fi
+echo 'caught mid-write panic without publishing a partial destination'

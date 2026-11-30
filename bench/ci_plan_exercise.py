@@ -129,6 +129,8 @@ for files, what in [
     (["bench/native_elf_run.sh"], "the native Linux ELF execution gate"),
     (["bench/native_pe_exercise.sh"], "the native PE linker gate"),
     (["bench/native_win64_codegen_exercise.sh"], "the x86_64 Windows codegen gate"),
+    (["bench/native_win64_eh_exercise.sh"], "the x86_64 Windows exception funclet gate"),
+    (["bench/fixtures/native_win64_eh/eh_core.ir"], "the Windows exception funclet fixture"),
     (["bench/fixtures/native_win64_cg/win64_abi.ir"], "a Win64 conformance fixture"),
     (["src/compiler/native/amd64/win64.iyi"], "the Win64 frame of the native backend"),
     (["bench/lib/native_pe.sh"], "the helper the COFF and PE gates share"),

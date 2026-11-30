@@ -373,7 +373,7 @@ def place_unwind_data(mf : MFunction, enc : EncodedFunction, index : Int32, hand
     at = xdata.append(info.as(Array(UInt8)), [] of Reloc)
     data = [Reloc.new(0_i64, RelocKind::CoffAddr32Nb, handler, 0_i64), Reloc.new(4_i64, RelocKind::CoffAddr32Nb, -2, tables_at)] # unwind-handler-data
     xdata.append([0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8], data)
-    rows << {index, starts[k], k + 1 < starts.size ? starts[k + 1] : size, at}
+    rows << {index, starts[k], k + 1 < starts.size ? starts[k + 1] : size, at} # funclet-unwind-row
     k = k + 1
   end
   nil

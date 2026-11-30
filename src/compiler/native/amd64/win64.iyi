@@ -539,7 +539,7 @@ pub def win64_eh_tables(fn : MFunction, calls : Array({Int64, Int64, Int32, Int3
     put_word(b, t.try_low.to_i64)
     put_word(b, t.try_high.to_i64)
     put_word(b, t.catch_high.to_i64)
-    put_word(b, t.handlers.size.to_i64)
+    put_word(b, t.handlers.size.to_i64) # eh-try-handlers
     put_address(b, r, -2, at + next_handler)
     next_handler = next_handler + 20_i64 * t.handlers.size.to_i64
   end

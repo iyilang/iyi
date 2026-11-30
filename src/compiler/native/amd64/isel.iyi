@@ -1138,7 +1138,7 @@ class X64Isel
         fail("an invoke in %#{@cur_ir_name} calls no function: only a call can unwind into a funclet") unless failed?
         return
       end
-      call.eh_state = plan.invoke_state[i]
+      call.eh_state = plan.invoke_state[i] # eh-invoke-state
       plan.resume_blocks[i].each do |b|
         @cur.eh_succs << b unless @cur.eh_succs.includes?(b)
       end

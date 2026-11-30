@@ -8,8 +8,14 @@
   proxies, direct git or cache-only mode; `IYI_SUMDB` enables verification
   against a signed checksum log. `IYI_PRIVATE` keeps matching modules off
   both services. Defaults remain direct and checksum verification off.
-  `iyi mod download -json` writes a reusable source archive and reports
-  its cache paths and hashes; `iyi mod verify` checks cached module trees.
+  As in Go, `IYI_PROXY=off` does not stop a direct fetch of an
+  `IYI_PRIVATE`/`IYI_NOPROXY` path. A fetched tree enters the module cache
+  only after it passes `iyi.sum` and the log, and the module cache now
+  escapes upper case in paths, which leaves every existing lower-case
+  checkout where it was. `iyi mod download -json` writes a reusable source
+  archive and reports its cache paths and hashes; `iyi mod verify` checks
+  cached module trees. `bench/packages_proxy_mutations.sh` proves each
+  security guard is caught when deleted.
 
 - **The self-hosted native backend starts its x86_64 Linux target.** The
   shared passes (register allocation, the frame, the MIR clean-up, the

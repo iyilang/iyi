@@ -1581,6 +1581,24 @@
 
 ### Fixed
 
+- **heap_codegen's `new-shared` copy is caught at either check** (#295).
+  The copy's verifier runs sometimes report the new unit's object in its
+  maker's partition, at the maker's death or at one of its local
+  collections, instead of the new unit's waiter at its own death; on
+  macos-15's 3 cores that was 17 runs of 500, and the row read "missed".
+  The row now takes `death|local`: every run must still exit 86 with a
+  report at one of the two checks, and a run whose report differs from the
+  first is named in the row and printed whole above the table. Every other
+  row keeps one check and one word.
+
+- **A pull request that changes a bench script no longer selects the
+  self-host jobs for it** (#295). `bench/selfhost_gates.sh` spelled the
+  known list's script as `bench/$name.sh`, which `scripts/ci_plan.py`
+  reads as every script in `bench/`; the driver now builds the name first.
+  A change to a self-host gate, its fixtures, its floor or a library it
+  sources still selects them. `bench/ci_plan_exercise.py` holds
+  `bench/heap_codegen.sh` to its own jobs.
+
 - **The darwin fresh-runner receipt audit hits when the project's Mac runs
   its producer on another runner.** The Mac's three runners have three work
   directories and PATHs, and a receipt's keys take in paths: `TMPDIR` and

@@ -160,6 +160,14 @@ check("an ordinary prelude change does not select component-only jobs",
       not {"selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
       f"{reason}: {sorted(jobs)}")
 
+# Spelled in pieces, as above. The self-host driver finds its gates by two globs; when its check of
+# bench/selfhost_gates.known spelled a row's script after `bench/`, every bench script read as a file it runs.
+reason, jobs = planned("bench/" + "heap_codegen" + ".sh")
+check("a gate the self-host driver does not run selects its own jobs and no self-host job",
+      {"heap22", "darwin-heap22", "windows-heap22"} <= jobs
+      and not {"selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
+      f"{reason}: {sorted(jobs)}")
+
 # The stage-one samples gate runs wherever the self-host jobs run; a sample change alone does not select them.
 for changed in ["samples/iyi/hello.iyi", "samples/iyi/calc/parser.iyi"]:
     reason, jobs = planned(changed)

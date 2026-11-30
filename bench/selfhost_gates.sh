@@ -172,9 +172,13 @@ failed=()
 known=()
 ran=0
 if [ -f "$KNOWN" ]; then
+  # A row's script is spelled apart from `bench/`: scripts/ci_plan.py reads a variable after `bench/` as any name there,
+  # and with it this check made every bench script a file the driver runs, so a pull request that changed any of them
+  # selected the self-host jobs (bench/ci_plan_exercise.py holds the plan to that).
   for name in $(awk -v host="$HOST_ID" '$0 !~ /^#/ && $1 == host { print $2 }' "$KNOWN"); do
-    if [ ! -f "$REPO/bench/$name.sh" ]; then
-      echo "STALE ROW: bench/selfhost_gates.known lists $name for $HOST_ID, and there is no bench/$name.sh"
+    script="$name.sh"
+    if [ ! -f "$REPO/bench/$script" ]; then
+      printf 'STALE ROW: bench/selfhost_gates.known lists %s for %s, and there is no bench/%s\n' "$name" "$HOST_ID" "$script"
       status=1
     fi
   done

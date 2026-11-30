@@ -1,0 +1,80 @@
+# A call on a virtual receiver reaches every concrete subclass the program has once it is
+# typed, not only those that existed when the call was first typed. `say`, `framed` and
+# `text` are typed over `Ref` and `Mid` alone (and, in a driver that runs them, by their
+# definition probes before any instance exists); `GKid(Int32)`, `Leaf(Int32)`, `GKid(Char)`
+# and `GKid(String)` are made after, and each reaches `show` only through those calls:
+# `@item.show`, `describe` calling `show` on its own virtual self, and `label`, through a
+# trait that `Ref` implements. The hosted call is recalculated when a subclass is made
+# (types.cr GenericType#instantiate notify_parents_subclass_added, semantic/call.cr
+# Call#on_new_subclass), so the bodies of each late subclass's `show` are typed too.
+trait Show
+  abstract def label : String
+end
+
+class Ref
+  def show : String
+    "Ref"
+  end
+
+  def describe : String
+    "<" + show + ">"
+  end
+end
+
+impl Show for Ref
+  def label : String
+    "label " + show
+  end
+end
+
+class GKid(T) < Ref
+  def initialize(@extra : T)
+  end
+
+  def show : String
+    "GKid(#{@extra})"
+  end
+end
+
+class Mid < Ref
+end
+
+class Leaf(T) < Mid
+  def initialize(@extra : T)
+  end
+
+  def show : String
+    "Leaf(#{@extra})"
+  end
+end
+
+class Holder
+  def initialize(@item : Ref)
+  end
+
+  def say : String
+    @item.show
+  end
+
+  def framed : String
+    @item.describe
+  end
+end
+
+class Shown
+  def initialize(@item : Show)
+  end
+
+  def text : String
+    @item.label
+  end
+end
+
+Holder.new(Ref.new).say
+Holder.new(Ref.new).framed
+Shown.new(Ref.new).text
+Holder.new(Mid.new).say
+Holder.new(GKid(Int32).new(30)).say
+Holder.new(Leaf(Int32).new(4)).framed
+Shown.new(GKid(Char).new('c')).text
+Holder.new(GKid(String).new("g")).say

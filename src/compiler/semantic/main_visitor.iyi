@@ -95,13 +95,19 @@ pub class DispatchArm
   end
 end
 
-# A call whose receiver is a value of a trait type, kept so that its targets can be
-# recalculated over every implementer once the program is typed (recalculate_trait_calls).
-pub class TraitCallSite
+# A call whose receiver can gain types after the call is typed, kept so that its targets can
+# be recalculated once the program is typed (recalculate_subclass_calls): a call through a
+# value of a trait type, whose implementers can grow (*trait_type* is set and *receiver* is
+# the trait), or a call on a virtual receiver (`Ref+`, or a union holding one), whose concrete
+# subclasses can grow. *subclasses* counts the virtual receiver's subclasses when its arms
+# were last looked up (virtual_subclass_count); a trait call is recalculated every time.
+pub class SubclassCallSite
   getter call : Call
-  getter trait_type : TraitType
+  getter trait_type : TraitType?
+  getter receiver : Type
+  property subclasses : Int32
 
-  def initialize(@call : Call, @trait_type : TraitType)
+  def initialize(@call : Call, @trait_type : TraitType?, @receiver : Type, @subclasses : Int32)
   end
 end
 
@@ -405,8 +411,8 @@ pub class MainVisitor < TypeNodeHost
   property call_target_defs : NodeMap(Def)
   property call_dispatch_targets : NodeMap(Array(DispatchTarget))
   property call_arguments : NodeMap(Array(ASTNode))
-  # The calls typed through a trait-typed value, in typing order (recalculate_trait_calls).
-  property trait_call_sites : Array(TraitCallSite) = [] of TraitCallSite
+  # The calls whose receiver can gain types, in typing order (recalculate_subclass_calls).
+  property subclass_call_sites : Array(SubclassCallSite) = [] of SubclassCallSite
   property current_def : Def?
   property super_barrier : String? = nil
   property current_call_block : Block?
@@ -5858,7 +5864,7 @@ pub class MainVisitor < TypeNodeHost
     trait_receiver = false
     unless node.obj.nil?
       if rec_type.is_a?(TraitType) && !rec_type.is_a?(GenericTraitType)
-        @trait_call_sites << TraitCallSite.new(node, rec_type.as(TraitType))
+        @subclass_call_sites << SubclassCallSite.new(node, rec_type.as(TraitType), rec_type, -1)
       end
       concrete = TypeIndirection.trait_value_type(rec_type)
       unless concrete.object_id == rec_type.object_id
@@ -5951,6 +5957,10 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     if matches.size > 1 || (!node.expansion && (rec_type.is_a?(UnionType) || rec_type.is_a?(VirtualType) || rec_type.is_a?(VirtualMetaclassType)))
+      # A trait receiver is kept above, over the trait whose implementers it reads.
+      if !trait_receiver && !node.expansion && virtual_receiver?(rec_type)
+        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, virtual_subclass_count(rec_type, nil))
+      end
       return dispatch_call(node, matches)
     end
     if matches.empty?
@@ -6232,57 +6242,117 @@ pub class MainVisitor < TypeNodeHost
     DispatchArm.new(DispatchTarget.new(ut, instantiated_def, ret_t.as(Type), bound_types), arguments)
   end
 
-  # Hosted semantic/call.cr: a call whose receiver is a module observes it
-  # (lookup_matches_in(NonGenericModuleType) attaches the call as a subclass
-  # observer), and a type that includes the module later, an impl or a generic
-  # implementer's new instance (types.cr add_including_type,
-  # notify_parents_subclass_added), recalculates the call over every includer
-  # (Call#on_new_subclass). The port types a call through a trait-typed value
-  # once, over the implementers that exist then, and a body can be typed before
-  # any instance of a generic implementer exists (a definition probe types every
-  # declared def first). Once the program is typed, each such call gains an arm
-  # for every implementer it lacks, typed as dispatch_call types an arm; an arm
-  # on the trait itself (its abstract def, looked up when it had no implementer)
-  # gives way to them. Typing an arm can make instances, so this repeats until no
-  # call gains one. The port has no dependency graph to re-type what the call's
-  # value flows into, so a late arm that changes the call's type, or a late arm
-  # on a call with a block, is refused by name.
-  def recalculate_trait_calls : Nil
+  # Hosted semantic/call.cr: a call whose receiver is a module or a virtual type observes it
+  # (lookup_matches_in attaches the call as a subclass observer of the module, and of each
+  # owner a virtual lookup walks), and a type that includes the module later, an impl or a
+  # generic implementer's new instance (types.cr add_including_type), or a new subclass, a
+  # generic subclass's new instance (GenericType#instantiate notify_parents_subclass_added),
+  # recalculates the call (Call#on_new_subclass). The port types such a call once, over the
+  # implementers and subclasses that exist then, and a body can be typed before any instance
+  # of a generic implementer or subclass exists (a definition probe types every declared def
+  # first). Once the program is typed, each such call gains an arm for every owner its lookup
+  # now gives and it lacks, typed as dispatch_call types an arm; an arm on the trait itself
+  # (its abstract def, looked up when it had no implementer) gives way to them. A virtual
+  # call is looked up again only when its receiver's subclasses grew. Typing an arm can make
+  # instances, so this repeats until no call gains one. The port has no dependency graph to
+  # re-type what the call's value flows into, so a late arm that changes the call's type, or
+  # a late arm on a call with a block, is refused by name.
+  def recalculate_subclass_calls : Nil
     changed = true
     while changed
       changed = false
       seen = Set(UInt64).new
+      counts = Hash(UInt64, Int32).new
       i = 0
-      while i < @trait_call_sites.size
-        site = @trait_call_sites[i]
+      while i < @subclass_call_sites.size
+        site = @subclass_call_sites[i]
         i += 1
         next if seen.includes?(site.call.object_id)
-        seen.add(site.call.object_id)
-        changed = true if recalculate_trait_call(site.call, site.trait_type)
+        if trait_type = site.trait_type
+          seen.add(site.call.object_id)
+          receiver = TypeIndirection.trait_value_type(trait_type)
+          next if receiver.object_id == trait_type.object_id
+          if recalculate_subclass_call(site.call, receiver, trait_type)
+            changed = true
+            counts.clear
+          end
+        else
+          count = virtual_subclass_count(site.receiver, counts)
+          next if count == site.subclasses
+          seen.add(site.call.object_id)
+          site.subclasses = count
+          if recalculate_subclass_call(site.call, site.receiver, nil)
+            changed = true
+            counts.clear
+          end
+        end
       end
     end
     nil
   end
 
-  # Whether the call gained an arm for an implementer of *trait_type* it lacked.
-  def recalculate_trait_call(node : Call, trait_type : TraitType) : Bool
+  # A receiver whose concrete types can grow by subclassing: a virtual type, or a union
+  # holding one.
+  def virtual_receiver?(receiver : Type) : Bool
+    return true if receiver.is_a?(VirtualType)
+    return false unless receiver.is_a?(UnionType)
+    receiver.as(UnionType).union_types.any?(&.is_a?(VirtualType))
+  end
+
+  # The subclasses of every virtual member of *receiver*, counted; *counts* keeps a base's
+  # count while no instance is made.
+  def virtual_subclass_count(receiver : Type, counts : Hash(UInt64, Int32)?) : Int32
+    members = receiver.is_a?(UnionType) ? receiver.as(UnionType).union_types : [receiver]
+    total = 0
+    members.each do |member|
+      next unless member.is_a?(VirtualType)
+      base = member.as(VirtualType).base_type
+      if cache = counts
+        unless cache.has_key?(base.object_id)
+          cache[base.object_id] = TypeQueries.all_subclasses(base).size
+        end
+        total += cache[base.object_id]
+      else
+        total += TypeQueries.all_subclasses(base).size
+      end
+    end
+    total
+  end
+
+  # The same dispatch owner: a virtual metaclass owner is made anew by each lookup.
+  def same_dispatch_owner?(a : Type, b : Type) : Bool
+    a.object_id == b.object_id || a.full_name == b.full_name
+  end
+
+  # Whether the call gained an arm for an owner its lookup over *receiver* now gives (an
+  # implementer of *trait_type* when set, a subclass of a virtual receiver otherwise) and it
+  # lacked.
+  def recalculate_subclass_call(node : Call, receiver : Type, trait_type : TraitType?) : Bool
     current = type_of?(node)
     return false if current.nil?
-    receiver = TypeIndirection.trait_value_type(trait_type)
-    return false if receiver.object_id == trait_type.object_id
     existing = @call_dispatch_targets[node]? || [] of DispatchTarget
     arms = receiver_dispatch_arms(node, receiver, node.named_args.nil? && node.block_arg.nil?)
     return false if arms.nil?
     missing : Type? = nil
     arms.as(Array(Match)).each do |arm|
       known = false
-      existing.each { |target| known = true if target.receiver.object_id == arm.owner.object_id }
+      existing.each { |target| known = true if same_dispatch_owner?(target.receiver, arm.owner) }
       missing = arm.owner if !known && missing.nil?
     end
     return false if missing.nil?
+    late = trait_type ? "through #{trait_type.as(TraitType).full_name}, which #{missing.as(Type).full_name} implements after the call was typed" : "on #{receiver.full_name}, whose subclass #{missing.as(Type).full_name} is made after the call was typed"
     if node.block || node.block_arg
-      refuse_call(node, "not ported: the call #{node.name} with a block through #{trait_type.full_name}, which #{missing.as(Type).full_name} implements after the call was typed (hosted semantic/call.cr Call#on_new_subclass)")
+      refuse_call(node, "not ported: the call #{node.name} with a block #{late} (hosted semantic/call.cr Call#on_new_subclass)")
       return false
+    end
+    # Targets are kept per owner below; arms that share an owner dispatch on an argument.
+    owners = Set(String).new
+    arms.as(Array(Match)).each do |arm|
+      if owners.includes?(arm.owner.full_name)
+        refuse_call(node, "not ported: the call #{node.name} dispatched on an argument #{late} (hosted semantic/call.cr Call#on_new_subclass)")
+        return false
+      end
+      owners.add(arm.owner.full_name)
     end
     previous = @call_arguments[node]?
     if previous.nil?
@@ -6297,7 +6367,7 @@ pub class MainVisitor < TypeNodeHost
     ret_types = [] of Type
     arms.as(Array(Match)).each do |arm|
       found : DispatchTarget? = nil
-      existing.each { |target| found = target if found.nil? && target.receiver.object_id == arm.owner.object_id }
+      existing.each { |target| found = target if found.nil? && same_dispatch_owner?(target.receiver, arm.owner) }
       if found.nil?
         typed = type_dispatch_arm(node, arm, previous)
         @matched_call_args.delete(node)
@@ -6310,7 +6380,7 @@ pub class MainVisitor < TypeNodeHost
     widened = call_result(node, @program.type_merge(ret_types))
     if widened.nil? || widened.as(Type) != current.as(Type)
       shown = widened.nil? ? "no type" : widened.as(Type).full_name
-      refuse_call(node, "not ported: the call #{node.name} through #{trait_type.full_name}, which #{missing.as(Type).full_name} implements after the call was typed, changes type from #{current.as(Type).full_name} to #{shown} (hosted semantic/call.cr Call#on_new_subclass re-types what the call flows into)")
+      refuse_call(node, "not ported: the call #{node.name} #{late}, changes type from #{current.as(Type).full_name} to #{shown} (hosted semantic/call.cr Call#on_new_subclass re-types what the call flows into)")
       return false
     end
     @call_dispatch_targets[node] = targets
@@ -6749,7 +6819,7 @@ pub class MainVisitor < TypeNodeHost
     inner.untyped_reasons = @untyped_reasons
     inner.call_target_defs = @call_target_defs
     inner.call_dispatch_targets = @call_dispatch_targets
-    inner.trait_call_sites = @trait_call_sites
+    inner.subclass_call_sites = @subclass_call_sites
     inner.call_arguments = @call_arguments
     inner.block_owners = @block_owners
     inner.lib_call_targets = @lib_call_targets

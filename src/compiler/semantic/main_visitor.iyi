@@ -98,8 +98,8 @@ end
 # A call whose receiver can gain types after the call is typed, kept so that its targets can
 # be recalculated once the program is typed (recalculate_subclass_calls): a call through a
 # value of a trait type, whose implementers can grow (*trait_type* is set and *receiver* is
-# the trait), or a call on a virtual receiver (`Ref+`, or a union holding one), whose concrete
-# subclasses can grow. *subclasses* counts the virtual receiver's subclasses when its arms
+# the trait), or a call on a virtual receiver (`Ref+`, `Ref+.class`, or a union holding one),
+# whose concrete subclasses can grow. *subclasses* counts the virtual receiver's subclasses when its arms
 # were last looked up (virtual_subclass_count); a trait call is recalculated every time.
 pub class SubclassCallSite
   getter call : Call
@@ -6291,12 +6291,11 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # A receiver whose concrete types can grow by subclassing: a virtual type, or a union
-  # holding one.
+  # A receiver whose concrete types can grow by subclassing: a virtual type or a virtual
+  # metaclass, or a union holding one.
   def virtual_receiver?(receiver : Type) : Bool
-    return true if receiver.is_a?(VirtualType)
-    return false unless receiver.is_a?(UnionType)
-    receiver.as(UnionType).union_types.any?(&.is_a?(VirtualType))
+    members = receiver.is_a?(UnionType) ? receiver.as(UnionType).union_types : [receiver]
+    members.any? { |member| member.is_a?(VirtualType) || member.is_a?(VirtualMetaclassType) }
   end
 
   # The subclasses of every virtual member of *receiver*, counted; *counts* keeps a base's
@@ -6305,8 +6304,9 @@ pub class MainVisitor < TypeNodeHost
     members = receiver.is_a?(UnionType) ? receiver.as(UnionType).union_types : [receiver]
     total = 0
     members.each do |member|
-      next unless member.is_a?(VirtualType)
-      base = member.as(VirtualType).base_type
+      virtual = member.is_a?(VirtualMetaclassType) ? member.as(VirtualMetaclassType).instance_type : member
+      next unless virtual.is_a?(VirtualType)
+      base = virtual.as(VirtualType).base_type
       if cache = counts
         unless cache.has_key?(base.object_id)
           cache[base.object_id] = TypeQueries.all_subclasses(base).size

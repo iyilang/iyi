@@ -2160,7 +2160,10 @@ class ::File
 
   # The directory *path*'s entries on the disk - a file made or renamed in
   # it is there after a crash - by `fsync` of the directory itself on
-  # POSIX; Windows has no such call and answers nil.
+  # POSIX; Windows has no such call and answers nil. A write to the
+  # directory's state on the disk, not to its names: `file_write`'s
+  # `touch`, as `File.touch` is.
+  @[Effect(:file_write, :touch)]
   def self.fsync_directory?(path : String) : Nil | Std::File::IOError
     result = 0_i64
     {% if flag?(:linux) %}
@@ -2547,6 +2550,9 @@ pub class FileIO < IyiIO
   # What was written, flushed and then on the disk: `fsync` on POSIX,
   # `FlushFileBuffers` on Windows. A write-then-rename asks this before
   # the rename, so the name never comes to stand for bytes a crash loses.
+  # A write to the file's state on the disk, not to its bytes:
+  # `file_write`'s `touch`, at the stream's path.
+  @[Effect(:file_write, :touch)]
   def fsync? : Nil | IOError
     flushed = flush?
     return flushed unless flushed.nil?

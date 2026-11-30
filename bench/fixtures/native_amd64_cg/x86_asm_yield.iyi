@@ -1,0 +1,9 @@
+@[Unsafe("the fixture holds an inline asm statement")]
+module x86_asm_yield
+
+def spin : Nil
+  asm("pause" :::: "volatile")
+end
+
+spin
+puts "1"

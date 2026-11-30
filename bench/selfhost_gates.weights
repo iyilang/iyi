@@ -28,9 +28,24 @@
 # lines of the same prelude parse error. The first three take their Linux
 # seconds times 1.934. typed_parity has no Linux run, so it takes its loaded
 # darwin seconds times 1.934 as an upper bound.
+#
+# Three gates measured with the x86_64 Linux programs (2026-11-29). CI seconds are
+# from run 46201673754 (amd64-linux at c06d8a2f99, before the gates below grew)
+# and run 46192525739 (master at d103eddb59), read as above. Local seconds are
+# one Linux x86_64 workstation, not a CI runner, at the branch's head.
+#   native_whole_program: windows 2804 and 2368; linux 972 and 893 before its
+#            x86_64 Linux pass, 1038 and 1035 local with it; darwin 574. Windows is the
+#            slowest host and does not run the new pass.
+#   native_amd64_codegen: linux 221 and 225 local with its 95 mutation proofs, 89 on CI
+#            with 58; windows 22 and darwin 2, where every proof is host-limited.
+#   selfhost_pipeline: windows 595 and 603, each exit 1 by its row in
+#            bench/selfhost_gates.known; linux 311 and 255 on CI before step 3b,
+#            255 local with it; darwin 129 and 126.
 
+native_amd64_codegen_exercise 225              # local: linux 225 at 95 mutations (a workstation); CI linux 89 at 58, windows 22, darwin 2
 native_coff_exercise 107                       # local: linux 40.2, windows 107 (a workstation, not a CI runner)
 native_pe_exercise 180                         # local: linux 59.2, windows 180 (a workstation, not a CI runner)
+native_whole_program_exercise 2804             # windows 2804 (CI); linux 972 on CI before its x86_64 Linux pass, 1038 local with it
 selfhost_ast_exercise 61                       # linux 38.6, windows 60.8
 selfhost_call_cover_exercise 30                # linux 29.7, windows 29.9
 selfhost_closures_exercise 184                 # linux 183.4, windows 181.4
@@ -42,6 +57,7 @@ selfhost_linea_corpus_exercise 209             # linux 180.2, windows 208.9
 selfhost_macros_exercise 604                   # linux 311.8, windows 603.1
 selfhost_normalizer_exercise 97                # linux 85.6, windows 96.9
 selfhost_parser_exercise 148                   # linux 138.6, windows 147.9
+selfhost_pipeline_exercise 603                 # windows 603 (CI, exit 1 by its known row); linux 311 on CI before step 3b, 255 local with it
 selfhost_platform_exercise 58                  # linux 57.2, windows 53.9
 selfhost_semantic_calls_exercise 4162          # linux 2151.5 x 1.934 (windows invalid)
 selfhost_semantic_declarations_exercise 1736   # linux 897.6 x 1.934 (windows invalid)

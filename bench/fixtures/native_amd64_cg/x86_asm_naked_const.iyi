@@ -1,0 +1,15 @@
+@[Unsafe("the fixture holds an inline asm template in a naked function")]
+@[NoInline]
+@[Naked]
+fun const42 : Nil
+  asm("movq $$42, %rax\nretq" :::: "volatile")
+end
+
+# The naked function is called through an asm call, which leaves its rax result in the output.
+def callconst : Int64
+  out = 0_i64
+  asm("call const42" : "={rax}"(out) :: "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11" : "volatile")
+  out
+end
+
+puts "#{callconst()}"

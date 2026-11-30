@@ -51,9 +51,12 @@ def fetch(url : String, output : String, cap : Int64, idle : Int32, deadline : I
       status = response.status
       if status == 301 || status == 302 || status == 303 || status == 307 || status == 308
         if target = response.header("Location")
+          next FetchResult.new(2, "redirect has an empty Location") if target.strip.empty?
+          next FetchResult.new(2, "redirect Location exceeds 8192 bytes") if target.bytesize > 8192
           location = target
           next FetchResult.new(0)
         end
+        next FetchResult.new(2, "redirect has no Location")
       end
       next FetchResult.new(1, "HTTP status #{status}", status) unless status == 200
       if encoding = response.header("Content-Encoding")

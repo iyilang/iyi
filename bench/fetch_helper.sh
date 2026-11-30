@@ -78,7 +78,16 @@ run_cases() {
   case_run echo 0 200 empty yes "$BASE/echo"
   printf 'UA=iyi-fetch-gate/1\nAE=gzip, deflate, zstd\nAUTH=-\n' > "$WORK/expected"
   cmp -s "$WORK/expected" "$WORK/out" || { echo 'FAIL echo headers' >&2; return 1; }
-  for p in 404 410 500 302; do case_run "status $p" 1 "$p" 'status|http|response' no "$BASE/status/$p"; done
+  for p in 404 410 500; do case_run "status $p" 1 "$p" 'status|http|response' no "$BASE/status/$p"; done
+  if [ "$SELF" = 0 ]; then
+    for p in status/301 status/302 status/303 status/307 status/308 empty-location blank-location ftp-location file-location javascript-location long-location; do
+      case_run "redirect $p" 2 '' 'redirect|location|https|scheme|protocol|header|length' no "$BASE/$p"
+    done
+    case_run 'dot segment redirect' 0 200 empty yes "$BASE/dot-location"
+    case_run 'ten redirects' 0 200 empty yes "$BASE/chain/9"
+    case_run 'eleven redirects' 2 '' 'redirect|hop|limit' no "$BASE/chain/10"
+    case_run 'unread redirect body' 0 200 empty yes "$BASE/redirect-body"
+  fi
   for p in wrong_host impostor tampered expired tls12; do case_run "TLS $p" 2 '' 'tls|ssl|cert|handshake|verify|trust|signature|alert|root|issuer|expired|valid|version' no "https://127.0.0.1:$(port "$p")/ok"; done
   unset SSL_CERT_FILE SSL_CERT_DIR
   case_run 'untrusted root' 2 '' 'tls|ssl|cert|handshake|verify|trust|root|issuer|authority' no "$BASE/ok"

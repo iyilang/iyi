@@ -5907,10 +5907,10 @@ jobs:
   # Linux job ran 17 of its 22 gates in 86 minutes and was cancelled at its
   # 90-minute limit. semantic_calls alone took 2,151.5 s of that: its mutation
   # proofs each rebuild the port driver. The shards are dealt by weight,
-  # heaviest first into the lightest shard, so semantic_calls runs alone in
-  # its shard. The weights are the seconds each gate took on the slowest host,
-  # where a run finished, and an estimate where none did
-  # (bench/selfhost_gates.weights says which). #219's pipeline gates more than
+  # heaviest first into the lightest shard. The weights are each gate's
+  # seconds on Linux, GitHub's ubuntu-24.04, the host with the least room
+  # under its limit, measured on master's runs of 2026-11-30
+  # (bench/selfhost_gates.weights says which job). #219's pipeline gates more than
   # tripled the set, and its own CI dealt them eight ways on Linux and Windows,
   # so every host takes eight: ci_plan_exercise holds each host to the
   # driver's one count. The limits stay until a run dealt this way has been

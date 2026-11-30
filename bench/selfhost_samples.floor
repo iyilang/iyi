@@ -5,9 +5,9 @@ samples/iyi/basics.iyi	same
 samples/iyi/calc.iyi	same
 samples/iyi/collections.iyi	same
 samples/iyi/config.iyi	same
-samples/iyi/cores.iyi	refused	iyi: panic: undefined method 'await_writable' for Std::Socket::IyiSocket.class
+samples/iyi/cores.iyi	refused	iyi: panic: undefined constant H
 samples/iyi/derive.iyi	same
-samples/iyi/enums.iyi	refused	iyi: panic: type mismatch for return type: expected Array(Enum), got Array(Samples::Enums::Level)
+samples/iyi/enums.iyi	same
 samples/iyi/errors.iyi	same
 samples/iyi/files.iyi	same
 samples/iyi/format.iyi	same
@@ -22,8 +22,8 @@ samples/iyi/io.iyi	same
 samples/iyi/modules.iyi	same
 samples/iyi/sessions.iyi	same
 samples/iyi/shapes.iyi	same
-samples/iyi/socket.iyi	refused	iyi: panic: undefined method 'new' for Std::Slice::Slice(UInt8)
-samples/iyi/std_iterator.iyi	refused	iyi: panic: expected argument #1 to 'Std::Iterator::SelectIterator(Samples::StdIterator::NaturalNumbers, Int32).new' to be I, not Samples::StdIterator::NaturalNumbers
+samples/iyi/socket.iyi	refused	iyi: panic: lower: visit(the receiver of wake is the uninstantiated generic Channel(T).class: typing has not instantiated the owner) (hosted codegen.cr) is not ported yet
+samples/iyi/std_iterator.iyi	same
 samples/iyi/std_text.iyi	same
 samples/iyi/std_time.iyi	same
 samples/iyi/visited.iyi	same

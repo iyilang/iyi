@@ -145,12 +145,14 @@ def validate_aliases(program : SemanticProgram, root : NamedType, seen : Set(UIn
   end
 end
 
-# The bodies phase: the body typer over the root, then the recursive struct check.
+# The bodies phase: the body typer over the root, the calls through a trait-typed value recalculated
+# over every implementer, then the recursive struct check.
 pub def type_bodies(typed : TypedProgram) : Nil
   unless typed.visitor.total || typed.prog.optional_alias_probe
     validate_aliases(typed.prog, typed.prog, Set(UInt64).new)
   end
   typed.root.accept(typed.visitor)
+  typed.visitor.recalculate_trait_calls
   RecursiveStructChecker.new(typed.prog).run
 end
 

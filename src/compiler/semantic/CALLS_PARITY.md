@@ -57,7 +57,14 @@ bodies slice, which uses this lookup; the lookup is measured by the calls gate i
    generic type includes (`GenericClassInstanceType#included_modules`), so `Box(Int32)`
    is accepted where `Show` is expected and the trait dispatch lists it
    (`sem_bodies_trait_generic_implementer`). `lookup_trait` still refuses a trait whose
-   implementer is a generic type no call has instantiated.
+   implementer is a generic type no call has instantiated. A call through a trait-typed
+   value is typed over the implementers that exist then; once the program is typed,
+   `MainVisitor#recalculate_trait_calls` (hosted `Call#on_new_subclass`) gives it an arm
+   for every implementer made later (`sem_bodies_trait_late_implementer`,
+   `pipeline_trait_late_implementer`). With no dependency graph to re-type what the
+   call's value flows into, a late arm that changes the call's type, or one on a call
+   with a block, is refused by name; lowering refuses a trait call whose targets miss a
+   member of the value's layout.
 2. **`==` and index calls** (`Object#==`, `[]`, `[]?`, `[]=`), the most frequent shapes
    in the port's source. Several prelude overloads are declared inside macro loops, which
    the declarations slice expands (`S1bInlineMacros`); until it lands these are not

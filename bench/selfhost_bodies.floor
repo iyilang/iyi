@@ -96,6 +96,7 @@ bench/fixtures/sem_bodies_trait_associated_generic.iyi 16
 bench/fixtures/sem_bodies_trait_associated_union.iyi 17
 bench/fixtures/sem_bodies_trait_def.iyi 6
 bench/fixtures/sem_bodies_trait_dispatch.iyi 21
+bench/fixtures/sem_bodies_trait_late_implementer.iyi 84
 bench/fixtures/sem_bodies_trait_requirement.iyi 7
 bench/fixtures/sem_bodies_trait_unit_name.iyi 9
 bench/fixtures/sem_bodies_tuple_scalar.iyi 31

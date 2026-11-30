@@ -55,8 +55,8 @@ src/compiler/ir/module.iyi 30
 src/compiler/ir/opt/analysis.iyi 76
 src/compiler/ir/opt/barrier.iyi 79
 src/compiler/ir/opt/callgraph.iyi 13
-src/compiler/ir/opt/cfg_simplify.iyi 43
-src/compiler/ir/opt/cse.iyi 75
+src/compiler/ir/opt/cfg_simplify.iyi 44
+src/compiler/ir/opt/cse.iyi 77
 src/compiler/ir/opt/dce.iyi 2
 src/compiler/ir/opt/deadfn.iyi 3
 src/compiler/ir/opt/edit.iyi 24
@@ -133,14 +133,15 @@ src/compiler/native/aarch64/asm.iyi 69
 # file shrank: the file holds 44 declarations and every one agrees; this row was 55 while the file held more
 src/compiler/native/aarch64/encode.iyi 46
 src/compiler/native/aarch64/fold.iyi 14
-src/compiler/native/aarch64/isel.iyi 186
+src/compiler/native/aarch64/isel.iyi 187
 src/compiler/native/aarch64/opcodes.iyi 5
 src/compiler/native/aarch64/regs.iyi 37
 src/compiler/native/amd64/abi.iyi 37
 src/compiler/native/amd64/asm.iyi 65
 src/compiler/native/amd64/encode.iyi 145
 src/compiler/native/amd64/encode_fn.iyi 34
-src/compiler/native/amd64/isel.iyi 167
+# file shrank: the file holds 166 declarations and every one agrees; this row was 167 while the file held more
+src/compiler/native/amd64/isel.iyi 166
 src/compiler/native/amd64/opcodes.iyi 94
 src/compiler/native/amd64/regs.iyi 40
 src/compiler/native/asm/constraints.iyi 29

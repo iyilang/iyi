@@ -3,6 +3,7 @@ module compiler/syntax/ast
 import compiler/foundation/location::{Location}
 import compiler/foundation/enums
 import compiler/syntax/token::{Keyword, TokenKind, NumberKind}
+import std/text
 
 pub enum Visibility : Int32
   Public    = 0

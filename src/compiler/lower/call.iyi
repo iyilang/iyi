@@ -530,6 +530,14 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       receiver = type_id_value(low, class_meta)
     else
       class_owner = context_type
+      # Hosted call.cr codegen_dispatch: a call with no receiver is owned by the call's scope, which
+      # in a class method is the metaclass (fun.cr:289), and each arm's owner is matched against
+      # that type id. The non-generic class method's frame keeps its instance context, so the
+      # receiver's type id is the metaclass's here; the instance's matched no arm and the call
+      # fell through to `unreachable`.
+      if (context_type.is_a?(NonGenericClassType) || context_type.is_a?(NonGenericModuleType) || context_type.is_a?(EnumType)) && !context_type.is_a?(NilType) && !context_type.is_a?(SemanticProgram)
+        runtime_type = context_type.as(ModuleType).metaclass
+      end
     end
   end
   tid : Value

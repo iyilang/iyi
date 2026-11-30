@@ -4083,6 +4083,9 @@ pub class TopLevelVisitor < Visitor
     impl_label = "impl #{impl_written_trait_label(node, trait_type)} for #{target_label}"
     impl_body_defs(node).each do |written|
       @program.impl_def_origins[written.object_id] = ImplOrigin.new(node, impl_label)
+      if message = impl_block_undescribed(written)
+        return refuse_impl(message)
+      end
     end
 
     if message = check_single_impl(trait_type, target_mod)
@@ -4239,6 +4242,18 @@ pub class TopLevelVisitor < Visitor
       written << inner.as(Def) if inner.is_a?(Def)
     end
     written
+  end
+
+  # Hosted IyiMod.signature (iyimod.cr:2768-2776) asked of each method an impl writes
+  # (top_level_visitor.cr:857-861), and check_block_annotated (2845-2858) there: a public
+  # method that takes a block says what the block is.
+  def impl_block_undescribed(written : Def) : String?
+    return nil if written.visibility == Visibility::Private
+    return nil if DeclarationOrder.block_arity(written).nil?
+    if block_arg = written.block_arg
+      return nil if block_arg.restriction
+    end
+    "`#{written.name}` is exported and takes a block it does not describe\n\nR-2 asks an exported signature for full types so that a consumer infers nothing, and a block parameter is a parameter. The body stays in this module, so a module reading `#{written.name}` from its `.iyimod` has no `yield` left to infer the block from.\n\nAnnotate it \u{2014} `& : Elem -> Nil` \u{2014} or leave the def unexported."
   end
 
   # Hosted check_impl_coherence (1300-1318), R-3's orphan rule: an impl lives in the

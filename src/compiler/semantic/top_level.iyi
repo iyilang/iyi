@@ -4436,12 +4436,17 @@ pub class TopLevelVisitor < Visitor
     if double = d.double_splat
       parts << "**#{double.to_s}"
     end
-    if DeclarationOrder.yields?(d)
+    if DeclarationOrder.block_arity(d)
+      # Hosted prints the block parameter as an Arg (to_s.cr:1196-1226): its name, then
+      # ` : ` and the restriction.
+      text = "&"
       if block_arg = d.block_arg
-        parts << "&#{block_arg.to_s}"
-      else
-        parts << "&"
+        text = "#{text}#{block_arg.name}"
+        if res = block_arg.restriction
+          text = "#{text} : #{res.to_s}"
+        end
       end
+      parts << text
     end
     text = "#{head}(#{parts.join(", ")})"
     if free_vars = d.free_vars

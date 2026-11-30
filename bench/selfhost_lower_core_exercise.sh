@@ -255,52 +255,11 @@ echo "== 2w. The fixtures that passed, lowered for $CROSS_TARGET (held on every 
 cross_core_text() {
   awk "$CALL_TYPES" "$1"
 }
-# Fixtures with an exception handler. An MSVC target's handler is a funclet (catchswitch, catchpad and cleanuppad
-# under `__CxxFrameHandler3`, with the `_CxxThrowException` type-info globals), which the port does not lower
-# (NEEDS.md, "Self-host gates on Windows"). An exact list: each must differ only below its functions' define lines,
-# which carry the handler's personality, and one that becomes identical fails until it is taken off.
-CROSS_HANDLER_FIXTURES="lower_defer_closure lower_proc_yielded_blocks"
-cross_names=""
-for name in $e2e; do
-  case " $CROSS_HANDLER_FIXTURES " in
-    *" $name "*) ;;
-    *) cross_names="$cross_names $name" ;;
-  esac
-done
+# The fixtures with an exception handler (lower_defer_closure, lower_proc_yielded_blocks) are compared like the
+# rest: an MSVC target's handler is funclets under `__CxxFrameHandler3`, with the `_CxxThrowException` type-info
+# globals, and lower/ensure.iyi writes them as the hosted compiler does (NEEDS.md, "MSVC exception handlers").
 # shellcheck disable=SC2086
-cross_target_fixtures "$WORK/port$EXE" cross_core_text 0 $cross_names || status=1
-# cross_handler_check <driver>: 0 when every handler fixture's functions carry the hosted define line (name,
-# signature and personality) and differ only in their bodies, 1 when a define line differs, 2 otherwise.
-cross_handler_check() {
-  local driver="$1" name result
-  for name in $CROSS_HANDLER_FIXTURES; do
-    result=0
-    cross_target_fixtures "$driver" cross_core_text 0 "$name" > "$WORK/$name.cross.verdict" 2>&1 || result=$?
-    if [ "$result" -eq 0 ]; then
-      echo "  $name: now identical for $CROSS_TARGET: take it off CROSS_HANDLER_FIXTURES"
-      return 2
-    fi
-    if [ "$result" -ne 1 ]; then
-      cat "$WORK/$name.cross.verdict"
-      return 2
-    fi
-    if grep -Eq ': (MISSING from|EXTRA in) the port$|: differs at line 1$' "$WORK/$name.cross.out"; then
-      echo "  $name: a define line differs for $CROSS_TARGET"
-      awk '/: (MISSING from|EXTRA in) the port$|: differs at line 1$/ { print "    " substr($0, 1, 300); getline; print "    " substr($0, 1, 300); getline; print "    " substr($0, 1, 300) }' "$WORK/$name.cross.out"
-      return 1
-    fi
-    if ! grep -Eq ': differs at line [0-9]+$' "$WORK/$name.cross.out"; then
-      echo "  INVALID: $name names no function that differs"
-      return 2
-    fi
-  done
-  return 0
-}
-if cross_handler_check "$WORK/port$EXE"; then
-  echo "  handler fixtures ($CROSS_HANDLER_FIXTURES): each define line is the hosted one; the funclet bodies are not ported"
-else
-  status=1
-fi
+cross_target_fixtures "$WORK/port$EXE" cross_core_text 0 $e2e || status=1
 
 echo
 echo "== 2b. End to end: each fixture the port lowers identically, built to a native executable and run"
@@ -1074,16 +1033,14 @@ cross_core_check() {
     cat "$WORK/cross-m.build.log" | tee "$WORK/m.invalid"
     return 2
   fi
-  if [ "$1" = handler ]; then
-    cross_handler_check "$WORK/cross-m$EXE"
-    return $?
-  fi
   cross_target_fixtures "$WORK/cross-m$EXE" cross_core_text 0 "$@"
 }
 prove_mutation "an MSVC target's second proc of a name is counted before the escaping" "$REPO/src/compiler/lower/proc.iyi" \
   '    return name[0, 5] + count.to_s + name[5, name.size - 5]' '    return safe_mangling(low.module.target, "~proc" + count.to_s + rest)' -- cross_core_check lower_proc_same_line || status=1
 prove_mutation "an MSVC target's exception handler leaves its function without the personality" "$REPO/src/compiler/lower/ensure.iyi" \
-  '  if low.module.target.msvc?' '  if low.module.target.msvc? && low.module.target.darwin?' -- cross_core_check handler || status=1
+  '    low.current_context.fun.personality = windows_personality_fun(low)' '    windows_personality_fun(low)' -- cross_core_check lower_defer_closure lower_proc_yielded_blocks || status=1
+prove_mutation "an MSVC target's exception handler writes only its normal exits" "$REPO/src/compiler/lower/ensure.iyi" \
+  '  rescue_at = msvc ? low.new_block("rescue") : nil' '  rescue_at = msvc && false ? low.new_block("rescue") : nil' -- cross_core_check lower_defer_closure lower_proc_yielded_blocks || status=1
 prove_mutation "an uninitialized variable's value is the slot itself, not a load of it" "$REPO/src/compiler/lower/lower.iyi" \
   "low.last = to_lhs(low, slot.pointer, nt)" "low.last = slot.pointer" -- lower_core_check || status=1
 prove_mutation "Pointer#malloc refuses a UInt64 count by inverting the size_t check" "$REPO/src/compiler/lower/primitives.iyi" \

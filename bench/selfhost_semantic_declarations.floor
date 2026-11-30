@@ -138,7 +138,8 @@ src/compiler/native/amd64/abi.iyi 38
 src/compiler/native/amd64/asm.iyi 68
 src/compiler/native/amd64/encode.iyi 130
 src/compiler/native/amd64/encode_fn.iyi 33
-src/compiler/native/amd64/isel.iyi 171
+# file shrank: the file holds 170 declarations and every one agrees; this row was 171 while the file held more
+src/compiler/native/amd64/isel.iyi 170
 src/compiler/native/amd64/opcodes.iyi 94
 src/compiler/native/amd64/regs.iyi 40
 src/compiler/native/asm/constraints.iyi 31

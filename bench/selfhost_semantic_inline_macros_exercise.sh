@@ -546,9 +546,16 @@ prove_mutation "number literals lose non-default kind suffixes" "$REPO/src/compi
   "    if false" \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# The declaration dump installs the type system through the instance-variable stage, so skipping
+# that stage leaves an explicit generic instance variable with the unbound generic.
 prove_mutation "generic instance variables lose their arguments" "$REPO/bench/selfhost_semantic_inline_macros_exercise.iyi" \
-  "    type_node_system(prog)" \
+  "    declare_guessed_instance_vars(prog)" \
   "    nil" \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "instance variables only an initialize assigns are never declared" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "        declare_guessed(program, owners, og)" \
+  "        nil" \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

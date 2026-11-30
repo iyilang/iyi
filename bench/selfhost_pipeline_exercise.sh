@@ -977,7 +977,7 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
               "pipeline_top_level_constant:top_level_constant:undefined method 'kind' for Box.class" \
               "pipeline_trait_class_method:trait_class_method:expected argument #1 to 'Maker.make' to be Int32, not String" \
               "pipeline_uninitialized_ivar:uninitialized_ivar:can't declare variable of generic non-instantiated type Array(T)" \
-              "pipeline_forall_new:forall_new:expected argument #1 to 'Mac.new' to be H.class, not Digest32"; do
+              "pipeline_forall_new:forall_new:undefined method 'tag' for Bare.class"; do
   fixture="${triple%%:*}"
   rest="${triple#*:}"
   stem="${rest%%:*}"
@@ -1072,7 +1072,7 @@ pipeline_unsafe_pointerof|`pointerof(answer)` takes an address, raw memory the c
 pipeline_unsafe_to_unsafe|`"iyi".to_unsafe` answers `Pointer(UInt8)`, raw memory the compiler does not check, and `|` is not marked unsafe. Read a byte with `byte_at(i)`, see the bytes with `Bytes.of(text)`, or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
 pipeline_unsafe_pointer_value|`buffer` is a `Pointer(UInt8)`, raw memory the compiler does not check, and `|` is not marked unsafe (3 more places in this module do the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
 pipeline_unsafe_lib|`lib LibProbe` declares C functions the compiler does not check, and `|std
-pipeline_unsafe_lib_call|`close` is a C function the compiler does not check, and `|std
+pipeline_unsafe_lib_call|`__iyi_main` is a C function the compiler does not check, and `|` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
 pipeline_unsafe_fun|`fun probe_answer` is a C function the compiler does not check, and `|` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
 pipeline_unsafe_asm|`asm` is machine code the compiler does not check, and `|std
 pipeline_unsafe_contract|`Array(Int32)#unsafe_fetch` promises "index is in 0...size", and its caller keeps that promise, and `|` is not marked unsafe. Use `[]`, which checks the index, or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

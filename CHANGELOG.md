@@ -993,8 +993,11 @@
   instance's metaclass; `@top_level.has_constant?` answers from the
   program's types in a type body, a def body and a macro's body, so
   `std/socket`'s waits are declared; `@ivar = uninitialized T` is typed in a
-  def body; a trait's class method passes no self in the lowering; and
-  `algorithm : H.class forall H` binds `H`. `samples/iyi/enums.iyi` and
+  def body; a trait's class method passes no self in the lowering;
+  `algorithm : H.class forall H` binds `H`; and the `new` generated from an
+  `initialize` (and its default-argument version) keeps the initialize's
+  `forall` names and caller promise (hosted `new.cr` 130-142,
+  `default_arguments.cr` 154). `samples/iyi/enums.iyi` and
   `std_iterator.iyi` run under stage one as hosted runs them; `socket.iyi`
   and `cores.iyi` stop at their next refusal by name. Pipeline section 4i
   holds each fix with a fixture and a broken copy both compilers refuse,

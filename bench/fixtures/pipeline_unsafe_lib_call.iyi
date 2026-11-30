@@ -1,3 +1,5 @@
 # A call into a lib is a C function the compiler does not check, also when the lib is the
-# prelude's (SPEC.md III.13). `close` is in the prelude's LibC on darwin and on Linux.
-puts LibC.close(-1)
+# prelude's (SPEC.md III.13). The prelude's LibC is darwin's alone (Linux has no libc
+# binding), so the call is to `LibIyiMain.__iyi_main`, which every target's prelude declares.
+# The program is refused, so it never runs.
+LibIyiMain.__iyi_main(0, Pointer(Pointer(UInt8)).new(0_u64))

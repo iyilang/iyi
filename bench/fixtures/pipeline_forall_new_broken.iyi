@@ -14,6 +14,10 @@ class Digest64
   end
 end
 
+
+# Broken: Bare has no `tag`, so the generated new binds H to Bare and refuses `H.tag` there.
+class Bare
+end
 class Mac
   getter name : String
 
@@ -41,7 +45,7 @@ class Wrap(T)
   end
 end
 
-puts Mac.new(Digest32.new).name
+puts Mac.new(Bare).name
 puts Mac.new(Digest64).name
 k = Keyed.new(Digest64)
 puts "#{k.name} #{k.rounds}"

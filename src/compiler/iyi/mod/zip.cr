@@ -5,8 +5,16 @@ module Iyi::Mod
   # The module archive is a ZIP of stored files, rooted at path@version.
   # It never contains links, devices or paths outside that root.
   module Zip
-    LIMIT      = 500_i64 * 1024 * 1024
-    MOD_LIMIT  = 16_i64 * 1024 * 1024
+    LIMIT     = 500_i64 * 1024 * 1024
+    MOD_LIMIT = 16_i64 * 1024 * 1024
+    # The format's own entry count, enforced while reading rather than
+    # only from the end record, and a depth no checkout plausibly needs.
+    MAX_FILES = 65535
+    MAX_DEPTH =   100
+    # Go's module.CheckFilePath refuses these as a name's part before its
+    # first dot, in any case: Windows treats them as devices.
+    WINDOWS_NAMES = %w(CON PRN AUX NUL COM1 COM2 COM3 COM4 COM5 COM6 COM7 COM8 COM9
+      LPT1 LPT2 LPT3 LPT4 LPT5 LPT6 LPT7 LPT8 LPT9)
     LOCAL      = 0x04034b50_u32
     CENTRAL    = 0x02014b50_u32
     END_RECORD = 0x06054b50_u32
@@ -49,12 +57,30 @@ module Iyi::Mod
       end
     end
 
+    # A name Windows cannot hold as written: a device name, a trailing dot
+    # or space (dropped by Windows, so two names become one), or an 8.3
+    # short name such as GIT~1, which can alias another file.
+    private def self.windows_unsafe?(part : String) : Bool
+      return true if part.ends_with?('.') || part.ends_with?(' ')
+      short = part.split('.', 2).first
+      return true if WINDOWS_NAMES.any? { |name| name.compare(short, case_insensitive: true) == 0 }
+      if tilde = short.rindex('~')
+        suffix = short[(tilde + 1)..]
+        return true if !suffix.empty? && suffix.each_char.all?(&.ascii_number?)
+      end
+      false
+    end
+
     private def self.check_name(relative : String, seen : Hash(String, String)) : Nil
       parts = relative.split('/')
       if relative.empty? || relative.includes?('\\') || relative.includes?(':') || relative.includes?('\0') ||
          relative.includes?('\n') || relative.includes?('\r') ||
          parts.any? { |part| part.empty? || part == "." || part == ".." || part.downcase == ".git" }
         raise ModError.new("zip: unsafe path #{relative.inspect}")
+      end
+      raise ModError.new("zip: path too deep #{relative.inspect}") if parts.size > MAX_DEPTH
+      if parts.any? { |part| windows_unsafe?(part) }
+        raise ModError.new("zip: name Windows cannot hold #{relative.inspect}")
       end
       # Record every prefix, so A/x and a/y cannot coexist on case-folding
       # filesystems. A file cannot also be a parent of another file.
@@ -139,6 +165,7 @@ module Iyi::Mod
           signature = r32(io)
           break if signature == CENTRAL
           raise ModError.new("zip: malformed local header") unless signature == LOCAL
+          raise ModError.new("zip: too many files") if entries.size >= MAX_FILES
           r16(io); flags = r16(io); method = r16(io); r16(io); r16(io)
           crc = r32(io); compressed = r32(io); size = r32(io)
           name_size = r16(io); extra_size = r16(io)

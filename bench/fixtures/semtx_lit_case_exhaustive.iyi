@@ -1,0 +1,6 @@
+case x
+in Int32
+  a
+in String
+  b
+end

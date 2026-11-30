@@ -2,6 +2,8 @@
 # Exercise contract 1 against isolated local TLS endpoints.
 # Parameterized fixture routes use /gzip/N, /bytes/N, /chunked/N and
 # /drip/GAP/COUNT, not queries: contract 1 rejects query-bearing URLs.
+# OpenSSL is a test-only requirement for generating local certificates; the
+# helper and compiler do not run it, and it is not a runtime tool-floor tool.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
@@ -12,6 +14,13 @@ cleanup() {
 }
 trap cleanup EXIT
 unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY no_proxy NO_PROXY
+if ! command -v openssl >/dev/null 2>&1 ||
+   ! (openssl req -help 2>&1 || :) | grep -q -- '-addext' ||
+   ! (openssl x509 -help 2>&1 || :) | grep -q -- '-copy_extensions'; then
+  echo 'iyi-fetch gate: OpenSSL with req -addext and x509 -copy_extensions is required for test certificates' >&2
+  exit 1
+fi
+openssl version
 PY=
 for candidate in "$(command -v python3 || :)" /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do
   [ -x "$candidate" ] || continue
@@ -105,6 +114,20 @@ run_cases() {
   usage userinfo "${common[@]}" -- "https://a@127.0.0.1:$GOOD/ok"
   usage query "${common[@]}" -- "$BASE/ok?q"
   usage 'no output' --contract 1 --max-bytes 1000 --idle-timeout-ms 1000 --deadline-ms 5000 --user-agent gate -- "$BASE/ok"
+  if [ "$SELF" = 0 ]; then
+    local rc=0 target="$WORK/missing-parent/out"
+    "$HELPER" --contract 1 --output "$target" --max-bytes 1000 --idle-timeout-ms 1000 --deadline-ms 5000 --user-agent gate -- "$BASE/ok" >"$WORK/stdout" 2>"$WORK/stderr" || rc=$?
+    [ "$rc" = 2 ] && [ ! -s "$WORK/stdout" ] && [ ! -e "$target" ] && [ "$(wc -l < "$WORK/stderr" | tr -d ' ')" = 1 ] && grep -E '^iyi-fetch: .+' "$WORK/stderr" >/dev/null || { echo "FAIL missing output directory: exit $rc" >&2; cat "$WORK/stderr" >&2; return 1; }
+    count=$((count + 1))
+    for target in "$WORK/existing" "$WORK"; do
+      [ "$target" = "$WORK" ] || printf 'keep' >"$target"
+      rc=0
+      "$HELPER" --contract 1 --output "$target" --max-bytes 1000 --idle-timeout-ms 1000 --deadline-ms 5000 --user-agent gate -- "$BASE/ok" >"$WORK/stdout" 2>"$WORK/stderr" || rc=$?
+      [ "$rc" = 64 ] && [ ! -s "$WORK/stdout" ] && [ -e "$target" ] && [ "$(wc -l < "$WORK/stderr" | tr -d ' ')" = 1 ] && grep -E '^iyi-fetch: .+' "$WORK/stderr" >/dev/null || { echo "FAIL existing output: exit $rc" >&2; cat "$WORK/stderr" >&2; return 1; }
+      count=$((count + 1))
+    done
+    [ "$(cat "$WORK/existing")" = keep ] || { echo 'FAIL existing output changed' >&2; return 1; }
+  fi
 }
 run_cases
 printf 'iyi-fetch contract: %s cases passed\n' "$count"
@@ -151,19 +174,3 @@ for mutation in redirect cap; do
   fi
   echo "caught $mutation mutation: $(grep -m1 FAIL "$WORK/mutation.log")"
 done
-
-# A panic after a successful write must not publish the partial destination.
-marker='# fetch-gate: mid-write-panic'
-[ "$(grep -F -c "$marker" "$SOURCE")" = 1 ] || { echo 'FAIL panic: expected exactly one mutation marker' >&2; exit 1; }
-sed 's/# fetch-gate: mid-write-panic/raise "fetch-gate injected panic"/' "$SOURCE" >"$WORK/panic.iyi"
-cmp -s "$SOURCE" "$WORK/panic.iyi" && { echo 'FAIL panic: mutation did not change source' >&2; exit 1; }
-"$COMPILER" build -o "$WORK/panic" "$WORK/panic.iyi"
-rm -f "$WORK/out"
-rc=0
-"$WORK/panic" --contract 1 --output "$WORK/out" --max-bytes 1000000 --idle-timeout-ms 1000 --deadline-ms 5000 --user-agent 'iyi-fetch-gate/1' -- "$BASE/bytes/10000" >"$WORK/panic.stdout" 2>"$WORK/panic.stderr" || rc=$?
-if [ "$rc" = 0 ] || [ -e "$WORK/out" ] || ! grep -F 'fetch-gate injected panic' "$WORK/panic.stderr" >/dev/null; then
-  echo "FAIL panic: exit $rc, destination exists: $([ -e "$WORK/out" ] && echo yes || echo no)" >&2
-  cat "$WORK/panic.stderr" >&2
-  exit 1
-fi
-echo 'caught mid-write panic without publishing a partial destination'

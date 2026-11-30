@@ -2103,6 +2103,8 @@ jobs:
       # job's.
       - name: Build `iyi`
         run: make -o .build/crystal iyi iyi-fetch
+      - name: OpenSSL for local fetch gate certificates
+        run: openssl version
       - name: The HTTPS fetch helper
         run: bash bench/fetch_helper.sh
 
@@ -3377,6 +3379,8 @@ jobs:
           bash bench/packages_resolve.sh
           bash bench/packages_get.sh
 
+      - name: OpenSSL for local fetch gate certificates (macOS)
+        run: openssl version
       - name: The HTTPS fetch helper (macOS)
         run: bash bench/fetch_helper.sh
 

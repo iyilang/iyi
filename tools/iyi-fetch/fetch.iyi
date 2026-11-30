@@ -5,10 +5,10 @@ import std/http_proxy::{HTTPProxy}
 import std/uri::{URI}
 import std/time::{Time}
 import std/file::{File}
-import std/random::{Random}
 
-# A rename can still panic if the destination changes during the request.
-# Body bytes stay in a temporary sibling until the completed file is closed.
+# The caller supplies a private output directory and trusts the file only on
+# exit 0. The existing-path check is a usage guard, not exclusive creation.
+# The caller removes any partial output after a panic or other nonzero exit.
 
 # A failure is a value so the output can be removed after the stream closes.
 struct FetchResult
@@ -26,10 +26,10 @@ def number(text : String) : Int64?
   text.each_byte do |byte|
     return nil if byte < 48_u8 || byte > 57_u8
     digit = (byte - 48_u8).to_i64
-    return nil if n > (2147483647_i64 - digit) // 10_i64
+    return nil if n > (9223372036854775807_i64 - digit) // 10_i64
     n = n * 10_i64 + digit
   end
-  n > 0_i64 ? n : nil
+  n
 end
 
 def https_url?(url : URI) : Bool
@@ -41,7 +41,7 @@ def fetch(url : String, output : String, cap : Int64, idle : Int32, deadline : I
   current = url
   hops = 0
   started = Time.monotonic_nanoseconds
-  headers = {"User-Agent" => agent, "Connection" => "close"}
+  headers = {"User-Agent" => agent}
   while true
     remaining = deadline - ((Time.monotonic_nanoseconds - started) // 1000000_u64).to_i64
     return FetchResult.new(2, "deadline exceeded") if remaining <= 0
@@ -65,11 +65,8 @@ def fetch(url : String, output : String, cap : Int64, idle : Int32, deadline : I
           next FetchResult.new(3, "body exceeds #{cap} bytes") if n && n > cap
         end
       end
-      next FetchResult.new(2, "output is a directory") if File.directory?(output)
-      temporary = output + ".iyi-fetch-" + Random::Secure.hex(16)
-      file = File.open?(temporary, "wb")
-      next FetchResult.new(2, file.message) unless file.is_a?(Std::File::FileIO)
-      defer File.delete(temporary) if File.exists?(temporary)
+      file = File.open?(output, "wb")
+      next FetchResult.new(2, "cannot open output") unless file.is_a?(Std::File::FileIO)
       defer file.close?
       total = 0_i64
       body = response.body_io
@@ -92,15 +89,13 @@ def fetch(url : String, output : String, cap : Int64, idle : Int32, deadline : I
           break
         end
         if refused = file.write?(chunk)
-          result = FetchResult.new(2, refused.message)
+          result = FetchResult.new(2, "cannot write output")
           break
         end
-        # fetch-gate: mid-write-panic
       end
       if refused = file.close?
-        result = FetchResult.new(2, refused.message)
+        result = FetchResult.new(2, "cannot close output")
       end
-      File.rename(temporary, output) if result.code == 0
       result
     end
     return FetchResult.new(2, answer.message) unless answer.is_a?(FetchResult)
@@ -151,7 +146,11 @@ agent = flags["--user-agent"]
 url = URI.parse?(args[i + 1])
 control = false
 agent.each_byte { |byte| control = true if byte < 32_u8 || byte == 127_u8 }
-if output.empty? || !cap || !idle || !deadline || control || !url || !https_url?(url) || !url.query.nil? || !url.fragment.nil?
+if File.info?(output, false)
+  STDERR.puts "iyi-fetch: output already exists"
+  exit 64
+end
+if output.empty? || !cap || !idle || !deadline || idle <= 0 || idle > 2147483647_i64 || deadline <= 0 || control || !url || !https_url?(url) || !url.query.nil? || !url.fragment.nil?
   STDERR.puts "iyi-fetch: invalid arguments"
   exit 64
 end

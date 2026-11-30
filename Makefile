@@ -477,7 +477,7 @@ uninstall_iyi: ## iyi: remove what install_iyi installed
 # it is.
 .PHONY: check_iyi_is_release
 check_iyi_is_release: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN)
-	@for bin in iyi$(EXE) $(IYI_DAEMON_BIN) $(IYI_FETCH_BIN); do \
+	@for bin in $(IYI_FETCH_BIN) iyi$(EXE) $(IYI_DAEMON_BIN); do \
 	   if $(O)/$$bin --version | grep -q "not built in release mode"; then \
 	     echo "$(O)/$$bin is not an optimised build, and a tarball ships what it packages."; \
 	     echo "It is up to date by file times, so make will not rebuild it. Force it:"; \

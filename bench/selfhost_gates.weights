@@ -1,109 +1,112 @@
-# Measured seconds for the deal in bench/selfhost_gates.sh. Each row is the
-# gate name without .sh, then whole seconds for linux-x86_64, windows-x86_64
-# and darwin-arm64. A missing or invalid measurement is "-". The driver deals
-# it at its default weight and marks it unweighted until a run measures it.
-# Rows for gates that do not exist are ignored.
+# Seconds each self-host gate takes on Linux (GitHub's 4-vCPU ubuntu-24.04), for
+# the deal that bench/selfhost_gates.sh makes with --shard K/N and --list:
+# heaviest first, each into the lightest shard so far. One gate per line: its
+# name (the file without .sh) and its seconds, rounded up. A gate with no line
+# is dealt at the driver's default weight and printed as unweighted until a run
+# measures it. A line for a gate that does not exist is ignored.
 #
-# How the seconds were taken: every line of a job's log starts with its time,
-# and the driver prints a gate's verdict line when the gate ends. A gate's
-# seconds are its verdict line's time minus the previous verdict line's, the
-# first gate's from the start of the gates step, rounded up. The verdict line
-# carries `seconds=` now, so the next refresh reads them from a run's logs.
+# One file deals every host, and the weights are Linux's: of the three self-host
+# jobs it has the least room under its limit on its slower runners (120
+# minutes; darwin has 120 and Windows 150). The other hosts are slower or faster per gate by different
+# factors, so each line also gives their seconds from the same run for reference.
 #
-# All three columns are run 46323532423's, a dispatch of amd64-m3 at
-# b5ca3d0f15, a head master has merged: the first run since the jobs left
-# Namespace in which all 24 self-host shards finished. Linux is GitHub's
-# ubuntu-24.04, Windows is windows-2025, and darwin is the project's own
-# Macs, where the 83 gates took 226 minutes together. GitHub's macos-15,
-# which a fork's pull request uses, deals by the darwin column too.
-# The three gates master weighed again on 2026-11-29 are here with their
-# x86_64 Linux passes: on Linux native_whole_program took 1785 s,
-# native_amd64_codegen 312 and selfhost_pipeline 365.
-# A gate bench/selfhost_gates.known lists for Windows keeps the seconds of its
-# failing run. native_first_light_exercise exited 1 on the Mac after every
-# check had run (two proofs could not apply their text) and keeps its seconds.
+# Measured 2026-11-30 at master 328662cc0e (run 46347826920) and at b5ca3d0f15,
+# its parent (run 46323532423), after the move to GitHub's runners. Seconds are
+# from the driver's exit lines: each gate from the previous gate's exit line, the
+# first from the "== 1. Running shard" line. A weight is the larger of the two
+# runs' seconds, leaving out jobs that ran every gate slower: some Linux runners
+# are 1.4 to 1.8 times slower across a whole job (the job's geometric mean of
+# each gate over its median in five runs). Left out, with that factor: run
+# 46347826920 jobs 141614801311 (1.57) and 141614801323 (1.75, cancelled at 90
+# minutes inside selfhost_bodies after 5,135 s of it), run 46323532423 jobs
+# 141537587700 (1.63) and 141537587796 (1.36). Every gate ran in one other job.
+# The darwin and windows seconds are run 46323532423's (darwin on the project's
+# Macs); "exit 1" marks a Windows gate that fails there by its row in
+# bench/selfhost_gates.known.
 #
-# gate linux-x86_64 windows-x86_64 darwin-arm64
-native_amd64_codegen_exercise 312 33 7
-native_asm_exercise 21 52 13
-native_backend_select_exercise 23 43 9
-native_codegen_exercise 78 94 124
-native_coff_exercise 51 141 32
-native_copy_fill_exercise 4 8 14
-native_elf_exercise 83 173 36
-native_encode_exercise 4 8 1
-native_first_light_exercise 69 61 64
-native_ir_exercise 79 160 40
-native_isel_fold_exercise 7 15 18
-native_link_exercise 29 72 41
-native_llvm_roundtrip_exercise 19 17 9
-native_macro_exercise 84 130 61
-native_mir_clean_exercise 26 89 119
-native_naked_source_exercise 25 38 6
-native_obj_exercise 33 71 84
-native_opt_exercise 471 428 175
-native_pe_exercise 93 241 41
-native_regalloc_exercise 174 317 324
-native_selfcompile_exercise 128 268 121
-native_source_exercise 116 232 110
-native_wasm_exercise 16 40 8
-native_whole_program_exercise 1785 2818 915
-native_x86_64_exercise 36 32 9
-selfhost_arg_arms_exercise 244 423 72
-selfhost_ast_exercise 37 87 22
-selfhost_bodies_exercise 2810 5566 2013
-selfhost_call_cover_exercise 30 49 7
-selfhost_closures_exercise 235 174 52
-selfhost_codegen_exercise 315 445 121
-selfhost_command_exercise 77 127 41
-selfhost_compile_exercise 668 437 142
-selfhost_daemon_exercise 63 83 25
-selfhost_default_values_exercise 22 45 8
-selfhost_diagnostic_total_exercise 7 10 2
-selfhost_enum_primitive_exercise 65 109 22
-selfhost_external_address_exercise 49 111 19
-selfhost_formatter_exercise 74 161 48
-selfhost_ir_valid_exercise 39 80 13
-selfhost_iyimod_exercise 172 106 49
-selfhost_lexer_exercise 22 24 10
-selfhost_linea_corpus_exercise 220 504 212
-selfhost_llvm_exercise 10 23 11
-selfhost_lower_asm_exercise 69 140 21
-selfhost_lower_calls_exercise 1627 2777 708
-selfhost_lower_cast_exercise 790 782 173
-selfhost_lower_closure_exercise 343 77 152
-selfhost_lower_core_exercise 1458 2720 532
-selfhost_lower_ensure_exercise 283 196 64
-selfhost_lower_gc_barrier_exercise 54 79 18
-selfhost_lower_gc_table_exercise 66 97 25
-selfhost_lower_globals_exercise 455 812 215
-selfhost_lower_group_output_exercise 40 38 11
-selfhost_lower_primitives_exercise 797 1315 374
-selfhost_lower_types_exercise 653 1062 398
-selfhost_lowering_census_exercise 22 15 4
-selfhost_macros_exercise 479 1335 237
-selfhost_native_process_exercise 77 120 43
-selfhost_normalizer_exercise 68 118 37
-selfhost_parser_exercise 287 515 180
-selfhost_pipeline_exercise 365 793 462
-selfhost_platform_exercise 78 72 27
-selfhost_prelude_exercise 30 86 14
-selfhost_prelude_whole_exercise 17 28 11
-selfhost_proc_declaration_exercise 98 85 27
-selfhost_samples_exercise 118 23 64
-selfhost_semantic_calls_exercise 1595 2262 1361
-selfhost_semantic_declarations_exercise 1017 1671 724
-selfhost_semantic_exercise 350 980 157
-selfhost_semantic_inline_macros_exercise 801 1432 682
-selfhost_semantic_new_exercise 258 250 57
-selfhost_semantic_transform_exercise 504 525 166
-selfhost_semantic_type_nodes_exercise 364 268 77
-selfhost_semantic_types_exercise 191 472 70
-selfhost_spawn_share_exercise 89 55 18
-selfhost_stage_one_exercise 80 61 28
-selfhost_streaming_refusals_exercise 40 76 15
-selfhost_stub_refused_exercise 23 34 7
-selfhost_tuple_scalar_exercise 82 65 18
-selfhost_typed_bodies_exercise 439 458 171
-selfhost_typed_parity_exercise 1149 1691 916
-selfhost_types_exercise 107 161 43
+# The driver also needs a few minutes before the gates (2 to 3.5 on Linux), so a
+# shard's job takes its weights plus those.
+
+native_amd64_codegen_exercise 404              # linux 403.9: run 46347826920 job 141614801303; darwin 7, windows 33
+native_asm_exercise 22                         # linux 21.6: run 46347826920 job 141614801361; darwin 14, windows 52
+native_backend_select_exercise 24              # linux 23.3: run 46323532423 job 141537587752; darwin 9, windows 42
+native_codegen_exercise 48                     # linux 47.9: run 46347826920 job 141614801294; darwin 124, windows 94
+native_coff_exercise 52                        # linux 51.1: run 46323532423 job 141537587752; darwin 32, windows 142
+native_copy_fill_exercise 4                    # linux 4.0: run 46323532423 job 141537587713; darwin 13, windows 8
+native_elf_exercise 84                         # linux 83.5: run 46323532423 job 141537587844; darwin 35, windows 173
+native_encode_exercise 4                       # linux 3.7: run 46323532423 job 141537587752; darwin 2, windows 8
+native_first_light_exercise 41                 # linux 41.0: run 46347826920 job 141614801294; darwin 64, windows 61
+native_ir_exercise 81                          # linux 80.0: run 46347826920 job 141614801361; darwin 41, windows 160
+native_isel_fold_exercise 8                    # linux 7.0: run 46323532423 job 141537587844; darwin 18, windows 16
+native_link_exercise 30                        # linux 29.7: run 46323532423 job 141537587752; darwin 41, windows 72
+native_llvm_roundtrip_exercise 13              # linux 12.1: run 46347826920 job 141614801294; darwin 8, windows 17
+native_macro_exercise 84                       # linux 83.9: run 46323532423 job 141537587713; darwin 61, windows 130
+native_mir_clean_exercise 26                   # linux 25.7: run 46323532423 job 141537587844; darwin 120, windows 89
+native_naked_source_exercise 33                # linux 32.5: run 46347826920 job 141614801303; darwin 6, windows 38
+native_obj_exercise 33                         # linux 32.4: run 46323532423 job 141537587752; darwin 84, windows 71
+native_opt_exercise 291                        # linux 290.7: run 46347826920 job 141614801294; darwin 175, windows 428
+native_pe_exercise 96                          # linux 95.3: run 46347826920 job 141614801361; darwin 40, windows 241
+native_regalloc_exercise 179                   # linux 178.6: run 46347826920 job 141614801361; darwin 324, windows 317
+native_selfcompile_exercise 129                # linux 128.0: run 46323532423 job 141537587844; darwin 121, windows 268
+native_source_exercise 157                     # linux 156.6: run 46347826920 job 141614801303; darwin 110, windows 231
+native_wasm_exercise 17                        # linux 16.8: run 46323532423 job 141537587752; darwin 7, windows 40
+native_whole_program_exercise 1488             # linux 1487.8: run 46347826920 job 141614801349; darwin 916, windows 2819
+native_x86_64_exercise 22                      # linux 21.8: run 46347826920 job 141614801294; darwin 9, windows 32
+selfhost_arg_arms_exercise 244                 # linux 243.6: run 46323532423 job 141537587713; darwin 72, windows 421
+selfhost_ast_exercise 38                       # linux 37.4: run 46347826920 job 141614801378; darwin 22, windows 85
+selfhost_bodies_exercise 2810                  # linux 2809.6: run 46323532423 job 141537587844; darwin 2013, windows 5563
+selfhost_call_cover_exercise 31                # linux 30.7: run 46347826920 job 141614801361; darwin 7, windows 49
+selfhost_closures_exercise 142                 # linux 141.1: run 46347826920 job 141614801294; darwin 51, windows 172
+selfhost_codegen_exercise 398                  # linux 397.1: run 46347826920 job 141614801303; darwin 121, windows 442
+selfhost_command_exercise 77                   # linux 76.7: run 46323532423 job 141537587752; darwin 41, windows 124
+selfhost_compile_exercise 408                  # linux 407.3: run 46347826920 job 141614801294; darwin 142, windows 437
+selfhost_daemon_exercise 64                    # linux 63.1: run 46323532423 job 141537587713; darwin 25, windows 82
+selfhost_default_values_exercise 23            # linux 22.1: run 46323532423 job 141537587844; darwin 7, windows 45
+selfhost_diagnostic_total_exercise 9           # linux 8.2: run 46347826920 job 141614801303; darwin 2, windows 10
+selfhost_enum_primitive_exercise 65            # linux 64.4: run 46323532423 job 141537587713; darwin 23, windows 109
+selfhost_external_address_exercise 50          # linux 49.2: run 46323532423 job 141537587844; darwin 19, windows 110
+selfhost_formatter_exercise 95                 # linux 94.0: run 46347826920 job 141614801303; darwin 47, windows 161
+selfhost_ir_valid_exercise 39                  # linux 38.7: run 46323532423 job 141537587752; darwin 13, windows 80
+selfhost_iyimod_exercise 113                   # linux 112.1: run 46347826920 job 141614801294; darwin 48, windows 107
+selfhost_lexer_exercise 14                     # linux 13.4: run 46347826920 job 141614801294; darwin 10, windows 24
+selfhost_linea_corpus_exercise 221             # linux 220.0: run 46323532423 job 141537587752; darwin 212, windows 504
+selfhost_llvm_exercise 11                      # linux 10.2: run 46323532423 job 141537587713; darwin 11, windows 23
+selfhost_lower_asm_exercise 70                 # linux 69.0: run 46323532423 job 141537587844; darwin 21, windows 140
+selfhost_lower_calls_exercise 1627             # linux 1626.6: run 46323532423 job 141537587734; darwin 707, windows 2776
+selfhost_lower_cast_exercise 478               # linux 477.8: run 46347826920 job 141614801349; darwin 172, windows 780
+selfhost_lower_closure_exercise 437            # linux 436.4: run 46347826920 job 141614801303; darwin 152, windows 77 (exit 1)
+selfhost_lower_core_exercise 1458              # linux 1458.0: run 46323532423 job 141537587752; darwin 532, windows 2720
+selfhost_lower_ensure_exercise 173             # linux 172.7: run 46347826920 job 141614801294; darwin 64, windows 195
+selfhost_lower_gc_barrier_exercise 55          # linux 54.0: run 46323532423 job 141537587713; darwin 17, windows 80
+selfhost_lower_gc_table_exercise 67            # linux 66.4: run 46323532423 job 141537587844; darwin 25, windows 98
+selfhost_lower_globals_exercise 456            # linux 455.4: run 46323532423 job 141537587734; darwin 216, windows 812
+selfhost_lower_group_output_exercise 26        # linux 25.3: run 46347826920 job 141614801349; darwin 11, windows 37
+selfhost_lower_primitives_exercise 1027        # linux 1026.8: run 46347826920 job 141614801303; darwin 374, windows 1315
+selfhost_lower_types_exercise 654              # linux 653.6: run 46323532423 job 141537587752; darwin 398, windows 1062
+selfhost_lowering_census_exercise 14           # linux 13.5: run 46347826920 job 141614801294; darwin 4, windows 16
+selfhost_macros_exercise 482                   # linux 481.6: run 46347826920 job 141614801361; darwin 237, windows 1335
+selfhost_native_process_exercise 79            # linux 78.1: run 46347826920 job 141614801361; darwin 44, windows 120
+selfhost_normalizer_exercise 92                # linux 91.3: run 46347826920 job 141614801303; darwin 38, windows 119
+selfhost_parser_exercise 287                   # linux 286.3: run 46323532423 job 141537587844; darwin 180, windows 515
+selfhost_pipeline_exercise 366                 # linux 365.6: run 46323532423 job 141537587844; darwin 462, windows 793 (exit 1)
+selfhost_platform_exercise 55                  # linux 54.9: run 46347826920 job 141614801349; darwin 27, windows 73
+selfhost_prelude_exercise 30                   # linux 29.7: run 46323532423 job 141537587844; darwin 14, windows 87
+selfhost_prelude_whole_exercise 18             # linux 17.2: run 46323532423 job 141537587734; darwin 11, windows 28
+selfhost_proc_declaration_exercise 67          # linux 66.6: run 46347826920 job 141614801349; darwin 27, windows 85
+selfhost_samples_exercise 151                  # linux 150.1: run 46347826920 job 141614801303; darwin 64, windows 22
+selfhost_semantic_calls_exercise 1595          # linux 1594.9: run 46323532423 job 141537587714; darwin 1360, windows 2259
+selfhost_semantic_declarations_exercise 1286   # linux 1285.3: run 46347826920 job 141614801303; darwin 724, windows 1672
+selfhost_semantic_exercise 350                 # linux 349.7: run 46323532423 job 141537587752; darwin 157, windows 980
+selfhost_semantic_inline_macros_exercise 801   # linux 800.4: run 46323532423 job 141537587752; darwin 682, windows 1432 (exit 1)
+selfhost_semantic_new_exercise 151             # linux 150.9: run 46347826920 job 141614801349; darwin 57, windows 250
+selfhost_semantic_transform_exercise 306       # linux 305.1: run 46347826920 job 141614801294; darwin 166, windows 525
+selfhost_semantic_type_nodes_exercise 221      # linux 221.0: run 46347826920 job 141614801294; darwin 78, windows 268
+selfhost_semantic_types_exercise 192           # linux 191.5: run 46323532423 job 141537587844; darwin 71, windows 471
+selfhost_spawn_share_exercise 54               # linux 54.0: run 46347826920 job 141614801294; darwin 18, windows 55
+selfhost_stage_one_exercise 82                 # linux 81.8: run 46347826920 job 141614801361; darwin 27, windows 61
+selfhost_streaming_refusals_exercise 40        # linux 39.5: run 46323532423 job 141537587844; darwin 15, windows 76
+selfhost_stub_refused_exercise 23              # linux 22.4: run 46323532423 job 141537587734; darwin 7, windows 34
+selfhost_tuple_scalar_exercise 50              # linux 49.2: run 46347826920 job 141614801294; darwin 18, windows 65
+selfhost_typed_bodies_exercise 251             # linux 250.7: run 46347826920 job 141614801349; darwin 170, windows 458
+selfhost_typed_parity_exercise 1210            # linux 1209.7: run 46347826920 job 141614801378; darwin 916, windows 1691
+selfhost_types_exercise 107                    # linux 107.0: run 46323532423 job 141537587734; darwin 43, windows 161

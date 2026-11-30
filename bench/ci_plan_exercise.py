@@ -25,8 +25,8 @@ strings, reads and subprocesses.
 The fourth holds the self-host gates' shard deal to the same standard. Each
 self-host job must run the shards of the count the driver deals, and
 `bench/selfhost_gates.sh --list` must put every gate on disk in exactly one
-shard for each host. A deal that drops a gate or puts one in two is refused
-by the same check. It runs no gate.
+shard. A deal that drops a gate or puts one in two is refused by the same
+check. It runs no gate.
 """
 import importlib.util
 import json
@@ -447,8 +447,7 @@ def deal_problems(rows, gates, shards):
 driver = ROOT / "bench" / "selfhost_gates.sh"
 default = re.search(r"^DEFAULT_SHARDS=(\d+)$", driver.read_text(encoding="utf-8"), re.M)
 shards = int(default.group(1)) if default else 0
-for job, host in [("selfhost", "linux-x86_64"), ("selfhost-darwin", "darwin-arm64"),
-                  ("selfhost-windows", "windows-x86_64")]:
+for job in ["selfhost", "selfhost-darwin", "selfhost-windows"]:
     block = job_block(workflow_text, job)
     matrix = re.search(r"^        shard: \[([0-9, ]+)\]$", block, re.M)
     listed = [int(n) for n in matrix.group(1).split(",")] if matrix else []
@@ -456,35 +455,24 @@ for job, host in [("selfhost", "linux-x86_64"), ("selfhost-darwin", "darwin-arm6
     check(f"{job} runs shard K of N for each shard of its matrix, with N the driver's default",
           shards >= 1 and listed == list(range(1, shards + 1)) and run is not None and int(run.group(1)) == shards,
           f"matrix {listed}, run {run.group(0) if run else 'none'}, driver default {shards}")
-    env = re.search(r"^    env:\n((?:      .*\n)+)", block + "\n", re.M)
-    configured = re.search(r"^      SELFHOST_HOST: (\S+)\s*$", env.group(1), re.M) if env else None
-    check(f"{job} sets its host in the job environment",
-          configured is not None and configured.group(1) == host,
-          f"expected {host}, got {configured.group(1) if configured else 'none'}")
 
+listing = subprocess.run(["bash", str(driver), "--list", str(shards)], cwd=ROOT,
+                         capture_output=True, text=True, encoding="utf-8")
+rows = []
+for line in listing.stdout.splitlines():
+    found = re.match(r"^(\d+) (\d+) (\S+)( unweighted)?$", line)
+    if found:
+        rows.append((int(found.group(1)), int(found.group(2)), found.group(3)))
 on_disk = sorted(p.name[:-3] for p in (ROOT / "bench").iterdir()
                  if p.is_file() and re.match(r"^(selfhost|native)_.*_exercise\.sh$", p.name))
-for host in ("linux-x86_64", "windows-x86_64", "darwin-arm64"):
-    listing = subprocess.run(["bash", str(driver), "--list", str(shards)], cwd=ROOT,
-                             capture_output=True, text=True, encoding="utf-8",
-                             env={**os.environ, "SELFHOST_HOST": host})
-    rows, unexpected = [], []
-    for line in listing.stdout.splitlines():
-        if not line or line.startswith("#"):
-            continue
-        found = re.fullmatch(r"(\d+) (\d+) (\S+)( unweighted)?", line)
-        if found:
-            rows.append((int(found.group(1)), int(found.group(2)), found.group(3)))
-        else:
-            unexpected.append(line)
-    problems = deal_problems(rows, on_disk, shards) + [f"unexpected line: {line}" for line in unexpected]
-    check(f"{host}: the deal puts each of the {len(on_disk)} gates in exactly one of {shards} shards",
-          listing.returncode == 0 and bool(rows) and not problems,
-          "\n".join(problems) or f"exit {listing.returncode}: {listing.stderr.strip()}")
-    check(f"{host}: a deal that drops one gate is refused", bool(deal_problems(rows[1:], on_disk, shards)),
-          "the check accepted a deal with a gate dropped")
-    check(f"{host}: a deal that puts one gate in two shards is refused",
-          bool(deal_problems(rows + rows[:1], on_disk, shards)), "the check accepted a gate in two shards")
+problems = deal_problems(rows, on_disk, shards)
+check(f"the deal puts each of the {len(on_disk)} gates in exactly one of {shards} shards",
+      listing.returncode == 0 and bool(rows) and not problems,
+      "\n".join(problems) or f"exit {listing.returncode}: {listing.stderr.strip()}")
+check("a deal that drops one gate is refused", bool(deal_problems(rows[1:], on_disk, shards)),
+      "the check accepted a deal with a gate dropped")
+check("a deal that puts one gate in two shards is refused", bool(deal_problems(rows + rows[:1], on_disk, shards)),
+      "the check accepted a gate in two shards")
 for args, named in [(["--shard", "5/4"], "--shard 5/4"), (["--shard", "x"], "--shard x"), (["--frob"], "'--frob'")]:
     refused = subprocess.run(["bash", str(driver), *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
     check(f"bash bench/selfhost_gates.sh {' '.join(args)} is refused by name, with exit 2",

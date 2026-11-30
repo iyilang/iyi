@@ -1,0 +1,19 @@
+# An alias of a proc type is that proc instance, Proc(Int32, String), even when
+# the forall names match Proc's arity.
+trait Show
+  abstract def show : String
+end
+
+struct Box(T)
+end
+
+struct Pair(A, B)
+end
+
+alias Fn = Int32 -> String
+
+impl Show for Fn(T, R) forall T, R
+  def show : String
+    "shown"
+  end
+end

@@ -785,6 +785,12 @@ bench/fixtures/sem_err_const_redef.iyi
 bench/fixtures/sem_err_cvar_no_init.iyi
 bench/fixtures/sem_err_derive_unknown_macro.iyi
 bench/fixtures/sem_err_empty_enum.iyi
+bench/fixtures/sem_err_impl_alias_instance.iyi
+bench/fixtures/sem_err_impl_alias_pointer.iyi
+bench/fixtures/sem_err_impl_alias_proc.iyi
+bench/fixtures/sem_err_impl_alias_recursive.iyi
+bench/fixtures/sem_err_impl_alias_tuple.iyi
+bench/fixtures/sem_err_impl_alias_union.iyi
 bench/fixtures/sem_err_impl_assoc_missing.iyi
 bench/fixtures/sem_err_impl_assoc_missing_all.iyi
 bench/fixtures/sem_err_impl_assoc_twice.iyi
@@ -796,8 +802,16 @@ bench/fixtures/sem_err_impl_collision_default.iyi
 bench/fixtures/sem_err_impl_collision_default_written.iyi
 bench/fixtures/sem_err_impl_collision_written.iyi
 bench/fixtures/sem_err_impl_for_module.iyi
+bench/fixtures/sem_err_impl_forall_alias_arity.iyi
 bench/fixtures/sem_err_impl_forall_alias_instance.iyi
 bench/fixtures/sem_err_impl_forall_alias_instance_pair.iyi
+bench/fixtures/sem_err_impl_forall_alias_nilable.iyi
+bench/fixtures/sem_err_impl_forall_alias_paren.iyi
+bench/fixtures/sem_err_impl_forall_alias_proc.iyi
+bench/fixtures/sem_err_impl_forall_alias_recursive.iyi
+bench/fixtures/sem_err_impl_forall_alias_union.iyi
+bench/fixtures/sem_err_impl_forall_alias_union_generic.iyi
+bench/fixtures/sem_err_impl_forall_alias_union_single.iyi
 bench/fixtures/sem_err_impl_forall_arity.iyi
 bench/fixtures/sem_err_impl_forall_blanket.iyi
 bench/fixtures/sem_err_impl_forall_bound.iyi
@@ -950,6 +964,7 @@ bench/fixtures/semdecl_enum_host_flags.iyi
 bench/fixtures/semdecl_enum_member_type.iyi
 bench/fixtures/semdecl_enum_primitives.iyi
 bench/fixtures/semdecl_enums_consts.iyi
+bench/fixtures/semdecl_impl_alias_plain_target.iyi
 bench/fixtures/semdecl_impl_alias_target.iyi
 bench/fixtures/semdecl_impl_answer_alias_union.iyi
 bench/fixtures/semdecl_impl_answer_block.iyi

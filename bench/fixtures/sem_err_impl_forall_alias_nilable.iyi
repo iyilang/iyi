@@ -1,0 +1,18 @@
+# A nilable alias is the union with Nil: hosted prints (Box(Int32) | Nil).
+trait Show
+  abstract def show : String
+end
+
+struct Box(T)
+end
+
+struct Pair(A, B)
+end
+
+alias N = Box(Int32)?
+
+impl Show for N(T) forall T
+  def show : String
+    "shown"
+  end
+end

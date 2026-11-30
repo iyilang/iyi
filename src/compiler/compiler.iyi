@@ -356,9 +356,9 @@ pub class Compiler
   end
 
   # The typed pipeline from the declarations to the verified IR module, and the libraries the program links in
-  # `@typed_links`; nil after a refusal, which `typed_refuse` has recorded. The typed program - the analysis, every instantiated def and
-  # the per-node tables - lives only in this frame, so it is garbage by the time the native back end runs: for the
-  # compiler's own source it is most of the live heap, and the native phase is where the heap peaks.
+  # `@typed_links`; nil after a refusal, which `typed_refuse` has recorded. The typed program - the analysis, every
+  # instantiated def and the per-node tables - lives only in this frame, so it is garbage by the time the native back
+  # end runs: for the compiler's own source it is most of the live heap, and the native phase is where the heap peaks.
   def typed_module(root_filename : String, triple : String, flags : Array(String), resolved_modules : Array(ModuleInfo)) : Module?
     reached = "parse"
     typed_start("declarations")

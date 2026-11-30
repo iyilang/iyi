@@ -313,7 +313,12 @@ compare_all() {
         continue
         ;;
       sem_err_*)
-        if "$2" "$(native_path "$fixture")" >/dev/null 2>&1; then
+        # Accepted only when neither mode refuses it, as section 4 reads a refusal: some
+        # fixtures are refused by expression typing alone (sem_err_import_ambiguous_call,
+        # sem_err_indirect_recursive_struct), and the unmutated driver accepts their
+        # declarations, which made every mutant read as caught.
+        if ! "$2" "$(native_path "$fixture")" --expr 2>&1 | grep -q "iyi: panic:" &&
+           ! "$2" "$(native_path "$fixture")" 2>&1 | grep -q "iyi: panic:"; then
           out_status=1
         fi
         continue

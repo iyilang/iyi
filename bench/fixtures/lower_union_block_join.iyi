@@ -37,7 +37,7 @@ def joined(ints : Bool, stop : Bool, base : Int32) : Int32
   elsif value.is_a?(Bool)
     code = value ? 30 : 31
   else
-    code = 40 &+ value.to_i32
+    code = value == 7_u8 ? 47 : 41
   end
   code &+ seen &* 100
 end

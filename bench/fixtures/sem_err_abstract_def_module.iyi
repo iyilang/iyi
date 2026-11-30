@@ -1,0 +1,8 @@
+# A module's abstract def must be implemented by the classes that include it.
+module Greeter
+  abstract def greet(name : String)
+end
+
+class Quiet
+  include Greeter
+end

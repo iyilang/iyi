@@ -18,6 +18,7 @@ import compiler/semantic/top_level::{normalize_path}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
+import compiler/semantic/cleanup::{literal_truthiness}
 import compiler/syntax/ast::{Unreachable}
 import compiler/semantic/default_arguments::{DefaultArguments}
 import compiler/semantic/type_node_host::{TypeNodeHost}
@@ -394,6 +395,38 @@ pub class TypeFilters
   end
 end
 
+# An exhaustiveness refusal found in an instantiation no live code has reached yet,
+# with the def and scope it was typed in, for the refusal's report.
+pub class PendingExhaustiveCheck
+  getter node : Case
+  getter message : String
+  getter definition : Def?
+  getter scope : Type?
+
+  def initialize(@node : Case, @message : String, @definition : Def?, @scope : Type?)
+  end
+end
+
+# The hosted cleanup checks an exhaustive `case` (cleanup_transformer.cr:345-352)
+# only in code it reaches from live code: it does not walk the branch of an `if`
+# whose condition is a literal (2175-2217), where every definition probe sits
+# (definition_typing.cr), and it transforms an instantiation's body when a call it
+# walks reaches it. The body typer types that code too. The instantiations first
+# typed there are inert; what a check refuses in one waits in `pending`, and a call
+# from live code that reaches the instantiation, or one an inert caller of it
+# reached, makes the refusal. Shared with a fun body's visitor.
+pub class InertLedger
+  getter inert : Set(UInt64)
+  getter pending : Hash(UInt64, Array(PendingExhaustiveCheck))
+  getter callees : Hash(UInt64, Array(Def))
+
+  def initialize
+    @inert = Set(UInt64).new
+    @pending = Hash(UInt64, Array(PendingExhaustiveCheck)).new
+    @callees = Hash(UInt64, Array(Def)).new
+  end
+end
+
 # iyi: two modes. Strict (the default) raises on the first construct it cannot
 # type, as the port always did, and every existing gate relies on that. Total
 # (`total = true`, the typed dump's mode) records the reason on the node that
@@ -430,6 +463,10 @@ pub class MainVisitor < TypeNodeHost
   # Raised by visit(If) when nothing after it can run: the typing narrowed the variable of one branch away, and the
   # other ends the flow. The list the `if` stands in types the rest of its statements as an unreachable branch.
   property flow_dead : Bool = false
+  # The depth of `if` branches being typed whose condition is a literal that never
+  # takes them (the hosted cleanup's dead branch, InertLedger).
+  property inert_depth : Int32 = 0
+  property inert_ledger : InertLedger = InertLedger.new
   # The instantiations whose body typing is in progress, by key (receiver, def
   # name, argument types). A key typed again is a recursive call: it takes the
   # declared return type, or is refused. Shared with a fun body's visitor.
@@ -1303,10 +1340,77 @@ pub class MainVisitor < TypeNodeHost
       message = exhaustive_single_message(@program, cond_type.as(Type), patterns)
     end
     if msg = message
+      # A dead branch the hosted cleanup never walks is not checked; an inert
+      # instantiation is checked when live code reaches it (InertLedger).
+      return if @inert_depth > 0
+      if cd = @current_def
+        if @inert_ledger.inert.includes?(cd.object_id)
+          pending = @inert_ledger.pending[cd.object_id]? || [] of PendingExhaustiveCheck
+          pending << PendingExhaustiveCheck.new(node, msg, cd, @scope)
+          @inert_ledger.pending[cd.object_id] = pending
+          return
+        end
+      end
       refuse(node, msg)
       return
     end
     replace_unreachable_if_needed(node, subject)
+  end
+
+  # A call reached the finished instantiation *definition* (InertLedger). From live
+  # code it is made live, with its refusals; from an inert instantiation's own body it
+  # becomes one that instantiation reaches; from a dead branch nothing changes.
+  def reach_instance(definition : Def) : Nil
+    ledger = @inert_ledger
+    return unless ledger.inert.includes?(definition.object_id)
+    return if @inert_depth > 0
+    if caller = @current_def
+      if ledger.inert.includes?(caller.object_id)
+        reached = ledger.callees[caller.object_id]? || [] of Def
+        reached << definition
+        ledger.callees[caller.object_id] = reached
+        return
+      end
+    end
+    make_live(definition)
+  end
+
+  # The instantiation *definition*, whose body typing starts, is inert when its caller's
+  # code is: a dead branch, or an inert instantiation's body, which then reaches it.
+  def enter_instance(caller : Def?, definition : Def) : Nil
+    ledger = @inert_ledger
+    caller_inert = false
+    if c = caller
+      caller_inert = ledger.inert.includes?(c.object_id)
+    end
+    return unless @inert_depth > 0 || caller_inert
+    ledger.inert.add(definition.object_id)
+    if caller_inert && @inert_depth == 0
+      reached = ledger.callees[caller.as(Def).object_id]? || [] of Def
+      reached << definition
+      ledger.callees[caller.as(Def).object_id] = reached
+    end
+  end
+
+  # Live code reached *definition*: its waiting refusals are made, as the hosted cleanup
+  # makes them when it transforms the body, and so are those of what it reaches.
+  def make_live(definition : Def) : Nil
+    ledger = @inert_ledger
+    return unless ledger.inert.delete(definition.object_id)
+    if checks = ledger.pending.delete(definition.object_id)
+      checks.each do |check|
+        saved_def = @current_def
+        saved_scope = @scope
+        @current_def = check.definition
+        @scope = check.scope
+        refuse(check.node, check.message)
+        @current_def = saved_def
+        @scope = saved_scope
+      end
+    end
+    if reached = ledger.callees.delete(definition.object_id)
+      reached.each { |callee| make_live(callee) }
+    end
   end
 
   # Hosted `when_pattern` (exhaustiveness_checker.cr:211-255), over the conditions the
@@ -2849,8 +2953,12 @@ pub class MainVisitor < TypeNodeHost
     filter_vars(cond_type_filters)
     then_dead = @narrowed_out
     node.then = splice_def_body(node.then)
+    # Hosted cleanup_transformer.cr:2175-2217: the branch a literal condition never takes is not walked.
+    truth = literal_truthiness(node.cond)
     @dead_depth = @dead_depth + 1 if then_dead
+    @inert_depth = @inert_depth + 1 if truth < 0
     node.then.accept(self)
+    @inert_depth = @inert_depth - 1 if truth < 0
     @dead_depth = @dead_depth - 1 if then_dead
     then_vars = @vars
     then_untyped = @untyped_locals
@@ -2866,7 +2974,9 @@ pub class MainVisitor < TypeNodeHost
     else_dead = @narrowed_out
     node.else = splice_def_body(node.else)
     @dead_depth = @dead_depth + 1 if else_dead
+    @inert_depth = @inert_depth + 1 if truth > 0
     node.else.accept(self)
+    @inert_depth = @inert_depth - 1 if truth > 0
     @dead_depth = @dead_depth - 1 if else_dead
     else_vars = @vars
     else_untyped = @untyped_locals
@@ -4522,6 +4632,7 @@ pub class MainVisitor < TypeNodeHost
         if flow = instance.block_flow
           replay_block_flow(flow)
         end
+        reach_instance(instance.definition)
         return instance
       end
     end
@@ -5127,7 +5238,11 @@ pub class MainVisitor < TypeNodeHost
     end
     @vars = new_vars
     @scope = rec_type
+    enter_instance(old_def, target_def)
     @current_def = target_def
+    # The body's own dead branches are counted from its start (InertLedger).
+    old_inert_depth = @inert_depth
+    @inert_depth = 0
     @current_call_block = block
 
     @typing_stack << key
@@ -5308,6 +5423,7 @@ pub class MainVisitor < TypeNodeHost
     @handler_direct_exit = old_handler_direct_exit
     @scope = old_scope
     @current_def = old_def
+    @inert_depth = old_inert_depth
     @current_call_block = old_block_call
     @current_block_context_vars = old_block_context_vars
     @current_yield_nodes = old_yield_nodes
@@ -7013,6 +7129,8 @@ pub class MainVisitor < TypeNodeHost
     inner.call_receivers = @call_receivers
     inner.total = @total
     inner.typing_stack = @typing_stack
+    inner.inert_ledger = @inert_ledger
+    inner.inert_depth = @inert_depth
     inner.refusals = @refusals
     inner.refusal_stream = @refusal_stream
     inner.typed_instances = @typed_instances

@@ -1,0 +1,7 @@
+# A concrete class that leaves an inherited abstract def unwritten.
+abstract class Base
+  abstract def visit(&)
+end
+
+class One < Base
+end

@@ -220,6 +220,8 @@ pub class Parser < Lexer
     val
   end
 
+  # Hosted end_token? (parser.cr 8306-8322): a keyword that ends an expression, unless it is
+  # the name of a named argument (`then: 1`).
   def end_token? : Bool
     case @token.type
     when TokenKind::OP_RCURLY, TokenKind::OP_RSQUARE, TokenKind::OP_PERCENT_RCURLY, TokenKind::EOF
@@ -228,8 +230,8 @@ pub class Parser < Lexer
 
     if kw = @token.keyword
       case kw
-      when Keyword::DO, Keyword::END, Keyword::ELSE, Keyword::ELSIF, Keyword::WHEN, Keyword::IN, Keyword::RESCUE, Keyword::ENSURE
-        return true
+      when Keyword::DO, Keyword::END, Keyword::ELSE, Keyword::ELSIF, Keyword::WHEN, Keyword::IN, Keyword::RESCUE, Keyword::ENSURE, Keyword::THEN
+        return !next_comes_colon_space?
       end
     end
 
@@ -1671,7 +1673,9 @@ pub class Parser < Lexer
     block : Block? = nil
     end_location : Location? = nil
 
-    while true
+    # Hosted parser.cr 6810: the arguments end at a line or statement end, a `)` or `:`,
+    # or a keyword that ends an expression (`when .red? then 1`).
+    while @token.type != TokenKind::NEWLINE && @token.type != TokenKind::OP_SEMICOLON && @token.type != TokenKind::OP_RPAREN && @token.type != TokenKind::OP_COLON && !end_token?
       if @token.type == TokenKind::OP_AMP
         next_token_skip_space
         if @token.type == TokenKind::OP_PERIOD
@@ -2119,10 +2123,42 @@ pub class Parser < Lexer
         next_token_skip_space_or_newline
 
         when_conds = [] of ASTNode
-        while true
-          when_conds << parse_op_assign_no_control
-          skip_space
-          break if when_expression_end
+        if cond.is_a?(TupleLiteral)
+          # Hosted parser.cr 4374-4414: a `{...}` condition of a tuple subject takes one
+          # when expression per element, as many as the subject has.
+          while true
+            if @token.type == TokenKind::OP_LCURLY
+              curly_location = @token.location
+              next_token_skip_space_or_newline
+              tuple_elements = [] of ASTNode
+              while true
+                tuple_elements << parse_when_expression(cond, false, exhaustive)
+                skip_space
+                if @token.type == TokenKind::OP_COMMA
+                  next_token_skip_space_or_newline
+                else
+                  break
+                end
+              end
+              expected = cond.as(TupleLiteral).elements.size
+              if tuple_elements.size != expected
+                syntax_error("wrong number of tuple elements (given #{tuple_elements.size}, expected #{expected})", curly_location)
+              end
+              when_conds << TupleLiteral.new(tuple_elements).at(curly_location)
+              check(TokenKind::OP_RCURLY)
+              next_token_skip_space
+            else
+              when_conds << parse_when_expression(cond, true, exhaustive)
+              skip_space
+            end
+            break if when_expression_end
+          end
+        else
+          while true
+            when_conds << parse_when_expression(cond, true, exhaustive)
+            skip_space
+            break if when_expression_end
+          end
         end
 
         when_body = parse_expressions
@@ -2144,6 +2180,50 @@ pub class Parser < Lexer
     end
 
     Case.new(cond, whens, a_else, is_exhaustive).at(location)
+  end
+
+  # Hosted parse_when_expression (parser.cr 4544-4570): `.name` under a subject is a call on
+  # the value matched (`in .red?`, `when .empty?`), its receiver the implicit object; `_`
+  # alone is refused.
+  def parse_when_expression(cond : ASTNode?, single : Bool, exhaustive : Bool) : ASTNode
+    if cond && @token.type == TokenKind::OP_PERIOD
+      location = @token.location
+      next_token
+      obj = ImplicitObj.new
+      if @token.type == TokenKind::OP_BANG
+        end_location = token_end_location
+        next_token
+        if @token.type == TokenKind::OP_LPAREN
+          next_token_skip_space_or_newline
+          check(TokenKind::OP_RPAREN)
+          end_location = token_end_location
+          next_token_skip_space
+        end
+        return Not.new(obj).at(location).at_end(end_location)
+      end
+      case @token.keyword
+      when Keyword::IS_A_QUESTION
+        return parse_is_a(obj).at(location)
+      when Keyword::AS
+        return parse_as(obj, false).at(location)
+      when Keyword::AS_QUESTION
+        return parse_as(obj, true).at(location)
+      when Keyword::RESPONDS_TO_QUESTION
+        return parse_responds_to(obj).at(location)
+      when Keyword::NIL_QUESTION
+        return parse_nil_question(obj).at(location) unless @in_macro_expression
+      end
+      call = parse_var_or_call(@token.location, false, true)
+      unless call.is_a?(Call)
+        syntax_error("BUG: expected Call, RespondsTo, IsA, Cast or NilableCast", location)
+      end
+      call.as(Call).obj = obj
+      return call.at(location)
+    end
+    if single && @token.type == TokenKind::UNDERSCORE
+      syntax_error(exhaustive ? "'when _' is not supported" : "'when _' is not supported, use 'else' block instead", @token.location)
+    end
+    parse_op_assign_no_control
   end
 
   # iyi: `select` takes one concurrent operation per `when`: an assignment of a

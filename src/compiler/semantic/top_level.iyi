@@ -4510,7 +4510,12 @@ pub class TopLevelVisitor < Visitor
       parts << text
     end
     if double = d.double_splat
-      parts << "**#{double.to_s}"
+      # Hosted to_s.cr prints the double splat as an Arg: its name, then the restriction.
+      text = "**#{double.name}"
+      if res = double.restriction
+        text = "#{text} : #{res.to_s}"
+      end
+      parts << text
     end
     if DeclarationOrder.block_arity(d)
       # Hosted prints the block parameter as an Arg (to_s.cr:1196-1226): its name, then

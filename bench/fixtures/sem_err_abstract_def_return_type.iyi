@@ -1,0 +1,10 @@
+# An implementation must return the abstract def's return type or a subtype of it.
+abstract class Measure
+  abstract def size : Int32
+end
+
+class Text < Measure
+  def size : String
+    "x"
+  end
+end

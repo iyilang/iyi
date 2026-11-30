@@ -1,0 +1,427 @@
+module compiler/semantic/abstract_def_checker
+
+# The hosted check that abstract methods are implemented
+# (src/compiler/iyi/semantic/abstract_def_checker.cr, run by `top_level_semantic`
+# after the type declarations, semantic.cr:188-190).
+#
+# Every abstract class, module and trait is walked; for each of its abstract defs,
+# every type that inherits or includes it is asked whether it, or one of its
+# ancestors that is not an ancestor of the abstract type, has a def that implements
+# it: the same name and block arity, positional parameters that line up by the
+# hosted table, the named parameters and the double splat answered, the same
+# defaults, and a restriction no narrower than the abstract def's
+# (`TopLevelVisitor#impl_def_answers`, which the impl check shares). A subtype that
+# is itself abstract, or a module, passes the question to its own subtypes; a
+# concrete one is refused with the hosted message. A generic abstract type's
+# parameters are read as the subtype's instance of it gives them
+# (`replace_method_arg_paths_with_type_vars`). The first implementing def's return
+# type is checked against the abstract def's, with the hosted messages
+# (`check_return_type`).
+#
+# Where a comparison asks for something this pass does not read (a restriction
+# through a generic ancestor's instance it cannot write back as a type, a return
+# type it does not resolve), the program is refused by name, never accepted.
+# The hosted positional-parameter-name warning (`check_positional_param_names`) is
+# a warning: the port reports no warnings, and it changes no verdict.
+
+import compiler/syntax/ast::{ASTNode, Arg, Def, Generic, Metaclass, Path, Self, Union}
+import compiler/semantic/top_level::{ClassType, GenericClassType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeParameterType, UnionType}
+import compiler/semantic/type_nodes::{type_node_system}
+import compiler/types/types::{GenericInstanceType}
+
+pub def check_abstract_defs(program : SemanticProgram) : Nil
+  type_node_system(program)
+  AbstractDefChecker.new(program).run
+  nil
+end
+
+pub class AbstractDefChecker
+  def initialize(@program : SemanticProgram)
+    @top_level = TopLevelVisitor.new(@program)
+    @children = Hash(UInt64, Array(ModuleType)).new
+    @seen = Set(UInt64).new
+  end
+
+  def run : Nil
+    index_children(@program)
+    @seen = Set(UInt64).new
+    check_types(@program)
+    nil
+  end
+
+  # The hosted `subclasses` and `raw_including_types`, read from each type's parents:
+  # a generic parent is its instance there, recorded under the generic.
+  def index_children(holder : NamedType) : Nil
+    holder.types.each_value do |type|
+      next unless type.is_a?(ModuleType)
+      next if @seen.includes?(type.object_id)
+      @seen.add(type.object_id)
+      mod = type.as(ModuleType)
+      mod.parents.each do |parent|
+        base = holder_of(parent)
+        next if base.nil?
+        list = @children[base.as(ModuleType).object_id]? || [] of ModuleType
+        list << mod unless list.any? { |known| known.object_id == mod.object_id }
+        @children[base.as(ModuleType).object_id] = list
+      end
+      index_children(mod)
+    end
+    nil
+  end
+
+  def holder_of(type : Type) : ModuleType?
+    if base = type.generic_base
+      return base.is_a?(ModuleType) ? base.as(ModuleType) : nil
+    end
+    type.is_a?(ModuleType) ? type.as(ModuleType) : nil
+  end
+
+  def check_types(holder : NamedType) : Nil
+    holder.types.each_value do |type|
+      next unless type.is_a?(ModuleType)
+      next if @seen.includes?(type.object_id)
+      @seen.add(type.object_id)
+      check_single(type.as(ModuleType))
+    end
+    nil
+  end
+
+  def module_like?(type : ModuleType) : Bool
+    type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleType) || type.is_a?(TraitType)
+  end
+
+  def check_single(type : ModuleType) : Nil
+    if type.abstract? || module_like?(type)
+      type.defs.each_value do |list|
+        list.each do |a_def|
+          check_implemented_in_subtypes(type, type, a_def) if a_def.abstract
+        end
+      end
+    end
+    check_types(type)
+  end
+
+  def check_implemented_in_subtypes(base : ModuleType, type : ModuleType, method : Def) : Nil
+    subtypes = @children[type.object_id]?
+    return nil if subtypes.nil?
+    subtypes.each do |subtype|
+      verdict = implements_with_ancestors(subtype, method, base)
+      next if verdict == 1
+      # Union doesn't need a hash, dup, to_s, etc., methods because it's special
+      next if subtype.full_name == "Union" && subtype.namespace.is_a?(SemanticProgram)
+      if verdict < 0
+        raise "not ported: whether #{subtype} implements abstract `def #{def_full_name(base, method)}` (hosted AbstractDefChecker#implements?)"
+      end
+      if subtype.abstract? || module_like?(subtype)
+        check_implemented_in_subtypes(base, subtype, method)
+      else
+        raise "abstract `def #{def_full_name(base, method)}` must be implemented by #{subtype}"
+      end
+    end
+    nil
+  end
+
+  def def_full_name(owner : ModuleType, method : Def) : String
+    @top_level.impl_def_full_name(owner, method)
+  end
+
+  # Hosted implements_with_ancestors?: 1 yes, 0 no, -1 when a comparison is not read here.
+  def implements_with_ancestors(type : ModuleType, method : Def, base : ModuleType) : Int32
+    verdict = implements(type, type, method, base)
+    return 1 if verdict == 1
+    unknown = verdict < 0
+    ancestors(type).each do |ancestor|
+      found = implements(type, ancestor, method, base)
+      next if found == 0
+      # Check that the implementation does not come from a supertype of `base`
+      next if ancestor.object_id == base.object_id || ancestors(base).any? { |known| known.object_id == ancestor.object_id }
+      return 1 if found == 1
+      unknown = true
+    end
+    unknown ? -1 : 0
+  end
+
+  # The hosted `ancestors`, each a holder of defs: a generic parent's generic.
+  def ancestors(type : ModuleType) : Array(ModuleType)
+    found = [] of ModuleType
+    collect_ancestors(type, found, Set(UInt64).new)
+    found
+  end
+
+  def collect_ancestors(type : ModuleType, found : Array(ModuleType), seen : Set(UInt64)) : Nil
+    type.parents.each do |parent|
+      holder = holder_of(parent)
+      next if holder.nil?
+      next if seen.includes?(holder.object_id)
+      seen.add(holder.object_id)
+      found << holder.as(ModuleType)
+      collect_ancestors(holder.as(ModuleType), found, seen)
+    end
+    nil
+  end
+
+  # Hosted implements?(target_type, ancestor_type, method, base, ...): whether a def of
+  # *holder* implements *method*; the first that does has its return type checked.
+  def implements(target : ModuleType, holder : ModuleType, method : Def, base : ModuleType) : Int32
+    list = holder.defs[method.name]?
+    return 0 if list.nil?
+    required = method_for(target, base, method)
+    unknown = false
+    list.each do |a_def|
+      verdict = required.nil? ? (a_def.abstract ? 0 : -1) : @top_level.impl_def_answers(holder, a_def, base, required.as(Def), target)
+      if verdict == 1
+        check_return_type(target, holder, a_def, base, method)
+        return 1
+      end
+      unknown = true if verdict < 0
+    end
+    unknown ? -1 : 0
+  end
+
+  # The abstract def as *target* reads it: a generic base's parameters replaced by what
+  # the target's instance of it gives them, and `self` in an abstract class as that
+  # class (a trait's `self` is the implementer, which the impl comparison reads). Nil
+  # when a parameter's argument is not one this pass writes back as a type.
+  def method_for(target : ModuleType, base : ModuleType, method : Def) : Def?
+    instance = base_instance(target, base)
+    return method if instance.nil? && base.is_a?(TraitType)
+    return method if instance.nil? && !mentions_self?(method)
+    copy = method.clone
+    ok = true
+    copy.args.each do |arg|
+      if restriction = arg.restriction
+        replaced = replace_restriction(restriction, base, instance)
+        if replaced.nil?
+          ok = false
+        else
+          arg.restriction = replaced
+        end
+      end
+    end
+    ok ? copy : nil
+  end
+
+  def mentions_self?(method : Def) : Bool
+    method.args.any? { |arg| (r = arg.restriction) ? r.to_s.includes?("self") : false }
+  end
+
+  # What the target's instance of the generic *base* gives its parameters (hosted
+  # find_base_generic_instantiation): a generic parent's instance, or the arguments a
+  # class wrote for its generic superclass, which this pass keeps as the generic and
+  # the written node (`ClassType#superclass_node`). Nil when no ancestor binds them.
+  def base_instance(target : ModuleType, base : ModuleType) : Hash(String, Type)?
+    return nil if base.generic_type_vars.nil?
+    find_instance(target, base, Set(UInt64).new)
+  end
+
+  def find_instance(type : Type, base : ModuleType, seen : Set(UInt64)) : Hash(String, Type)?
+    return nil if seen.includes?(type.object_id)
+    seen.add(type.object_id)
+    parents = [] of Type
+    if type.is_a?(ClassType)
+      klass = type.as(ClassType)
+      if written = klass.superclass_node
+        if (sc = klass.superclass) && sc.object_id == base.object_id
+          return written_bindings(written, klass.superclass_scope || @program, base)
+        end
+      end
+    end
+    if type.is_a?(ModuleType)
+      parents = type.as(ModuleType).parents
+    elsif type.is_a?(GenericInstanceType)
+      parents = type.as(GenericInstanceType).parents
+    end
+    parents.each do |parent|
+      if parent.is_a?(GenericInstanceType) && parent.as(GenericInstanceType).generic_type.object_id == base.object_id
+        return parent.as(GenericInstanceType).type_vars
+      end
+      if found = find_instance(parent, base, seen)
+        return found
+      end
+    end
+    nil
+  end
+
+  # `class IntBox < Box(Int32)`: each argument looked up where the class is written.
+  # An argument this pass does not resolve leaves its parameter unbound.
+  def written_bindings(written : Generic, scope : ModuleType, base : ModuleType) : Hash(String, Type)
+    bindings = Hash(String, Type).new
+    vars = base.generic_type_vars.as(Array(String))
+    written.type_vars.each_with_index do |arg, index|
+      break if index >= vars.size
+      if bound = @program.lookup_type_node?(arg, scope)
+        bindings[vars[index]] = bound
+      end
+    end
+    bindings
+  end
+
+  def replace_restriction(node : ASTNode, base : ModuleType, instance : Hash(String, Type)?) : ASTNode?
+    if node.is_a?(Self)
+      return node if base.is_a?(TraitType)
+      return nil unless base.generic_type_vars.nil?
+      return type_node(base)
+    end
+    if node.is_a?(Path)
+      path = node.as(Path)
+      if inst = instance
+        if !path.global && path.names.size == 1
+          if vars = base.generic_type_vars
+            if vars.includes?(path.names.first)
+              bound = inst[path.names.first]?
+              return nil if bound.nil?
+              return type_node(bound.as(Type))
+            end
+          end
+        end
+      end
+      return node
+    end
+    if node.is_a?(Union)
+      members = [] of ASTNode
+      node.as(Union).types.each do |member|
+        replaced = replace_restriction(member, base, instance)
+        return nil if replaced.nil?
+        members << replaced.as(ASTNode)
+      end
+      return Union.new(members).at(node)
+    end
+    if node.is_a?(Generic)
+      generic = node.as(Generic)
+      args = [] of ASTNode
+      generic.type_vars.each do |arg|
+        replaced = replace_restriction(arg, base, instance)
+        return nil if replaced.nil?
+        args << replaced.as(ASTNode)
+      end
+      return Generic.new(generic.name, args, generic.named_args).at(node)
+    end
+    if node.is_a?(Metaclass)
+      inner = replace_restriction(node.as(Metaclass).name, base, instance)
+      return nil if inner.nil?
+      return Metaclass.new(inner.as(ASTNode)).at(node)
+    end
+    node
+  end
+
+  # *type* written back as the restriction that names it, or nil.
+  def type_node(type : Type) : ASTNode?
+    if type.is_a?(UnionType)
+      members = [] of ASTNode
+      type.as(UnionType).union_types.each do |member|
+        written = type_node(member)
+        return nil if written.nil?
+        members << written.as(ASTNode)
+      end
+      return Union.new(members)
+    end
+    if type.is_a?(GenericInstanceType)
+      instance = type.as(GenericInstanceType)
+      bound = instance.type_args
+      if bound.empty?
+        names = instance.generic_type.is_a?(ModuleType) ? instance.generic_type.as(ModuleType).generic_type_vars : nil
+        return nil if names.nil?
+        bound = [] of Type
+        names.each do |name|
+          value = instance.type_vars[name]?
+          return nil if value.nil?
+          bound << value.as(Type)
+        end
+      end
+      args = [] of ASTNode
+      bound.each do |arg|
+        written = type_node(arg)
+        return nil if written.nil?
+        args << written.as(ASTNode)
+      end
+      return Generic.new(Path.new(instance.generic_type.base_full_name.split("::"), true), args)
+    end
+    if type.is_a?(TypeParameterType)
+      # A parameter of the generic subtype, written as the subtype writes it.
+      return Path.new([type.name])
+    end
+    return nil unless type.is_a?(ModuleType) && !type.is_a?(MetaclassType)
+    return nil unless type.as(ModuleType).generic_type_vars.nil?
+    Path.new(type.base_full_name.split("::"), true)
+  end
+
+  # Hosted check_return_type: the return type of the def of *holder* that implements
+  # *base_method* of *base*, read for *target*.
+  def check_return_type(target : ModuleType, holder : ModuleType, method : Def, base : ModuleType, base_method : Def) : Nil
+    base_node = base_method.return_type
+    return nil if base_node.nil?
+    if base_method.free_vars || method.free_vars
+      raise "not ported: the return type of #{def_full_name(holder, method)} against #{def_full_name(base, base_method)}, a def with free variables (hosted AbstractDefChecker#check_return_type)"
+    end
+    original = @program.lookup_type_node?(base_node.as(ASTNode), base)
+    if original.nil?
+      raise "not ported: the return type #{base_node} of #{def_full_name(base, base_method)} (hosted AbstractDefChecker#check_return_type)"
+    end
+    base_type = original.as(Type)
+    if instance = base_instance(target, base)
+      replaced = replace_restriction(base_node.as(ASTNode), base, instance)
+      # The generic subtype writes the abstract def's return type in its own parameters
+      # (`Elem | Stop` with Elem = B is `B | Stop`): a member it names as written is that
+      # member, and the rest are compared as types.
+      if replaced && (written = method.return_type) && holder.object_id == target.object_id
+        return nil if members_implement(written.as(ASTNode), holder, replaced.as(ASTNode), base)
+      end
+      looked = replaced ? @program.lookup_type_node?(replaced.as(ASTNode), base) : nil
+      if looked.nil?
+        raise "not ported: the return type #{base_node} of #{def_full_name(base, base_method)} in #{target} (hosted AbstractDefChecker#check_return_type)"
+      end
+      base_type = looked.as(Type)
+    end
+    return_node = method.return_type
+    if return_node.nil?
+      raise "this method overrides #{def_full_name(base, base_method)} which has an explicit return type of #{original}.\nPlease add an explicit return type (#{base_type} or a subtype of it) to this method as well.\n"
+    end
+    return_type = @program.lookup_type_node?(return_node.as(ASTNode), holder)
+    if return_type.nil?
+      raise "not ported: the return type #{return_node} of #{def_full_name(holder, method)} (hosted AbstractDefChecker#check_return_type)"
+    end
+    unless return_type.as(Type).implements?(base_type)
+      raise "this method must return #{base_type}, which is the return type of the overridden method #{def_full_name(base, base_method)}, or a subtype of it, not #{return_type}"
+    end
+    nil
+  end
+
+  # Whether every member of *written* (looked up in *holder*) is a member of *replaced*
+  # as written, or a type that implements one (looked up in *base*).
+  def members_implement(written : ASTNode, holder : ModuleType, replaced : ASTNode, base : ModuleType) : Bool
+    targets = replaced.is_a?(Union) ? replaced.as(Union).types : [replaced]
+    members = written.is_a?(Union) ? written.as(Union).types : [written]
+    members.all? do |member|
+      next true if targets.any? { |target| same_written?(target, member) }
+      member_type = @program.lookup_type_node?(member, holder)
+      next false if member_type.nil? || member_type.is_a?(TypeParameterType)
+      targets.any? do |target|
+        target_type = @program.lookup_type_node?(target, base)
+        !target_type.nil? && !target_type.is_a?(TypeParameterType) && member_type.as(Type).implements?(target_type.as(Type))
+      end
+    end
+  end
+
+  # Two restrictions written alike, a name the same whether or not it starts at the top
+  # level (an argument written back by `type_node` does).
+  def same_written?(a : ASTNode, b : ASTNode) : Bool
+    if a.is_a?(Path) && b.is_a?(Path)
+      return a.as(Path).names == b.as(Path).names
+    end
+    if a.is_a?(Generic) && b.is_a?(Generic)
+      left = a.as(Generic)
+      right = b.as(Generic)
+      return false unless left.type_vars.size == right.type_vars.size && same_written?(left.name, right.name)
+      left.type_vars.each_with_index { |arg, index| return false unless same_written?(arg, right.type_vars[index]) }
+      return true
+    end
+    if a.is_a?(Union) && b.is_a?(Union)
+      left = a.as(Union).types
+      right = b.as(Union).types
+      return false unless left.size == right.size
+      left.each_with_index { |member, index| return false unless same_written?(member, right[index]) }
+      return true
+    end
+    a.to_s == b.to_s
+  end
+end

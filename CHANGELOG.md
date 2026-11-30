@@ -566,6 +566,38 @@
   Fixtures: `lower_case_exhaustive_{union,bool,enum}` and
   `sem_err_case_in_{union,enum,bool,constant,nested}`.
 
+- **Stage one checks abstract defs.** A concrete class that left an inherited
+  abstract def unwritten was built and run; the port now runs the hosted
+  `AbstractDefChecker` after the declarations
+  (`src/compiler/semantic/abstract_def_checker.iyi`): every abstract class,
+  module and trait, each type that inherits or includes it, an implementation
+  matched by name, block arity, positional parameters, named parameters,
+  splats, defaults and restrictions, a generic base read in the subtype's
+  instance, and the implementation's return type, with the hosted messages
+  ("abstract `def Base#visit(&)` must be implemented by One", "this method
+  must return ..."). A comparison the pass cannot read is refused by name.
+  The hosted positional-parameter-name warning changes no verdict and is not
+  reported. Fixtures: `sem_err_abstract_def_*` (13 rules) and the accepted
+  `lower_abstract_def_implemented`; `bench/selfhost_semantic_exercise.sh`
+  gains three broken copies (checker skipped, arity ignored, restriction
+  ignored).
+
+- **An exhaustive `case` is checked only where the hosted cleanup reaches
+  it.** A def whose parameter is restricted to part of a union and whose
+  exhaustive `case` covers what live calls pass was refused under stage one:
+  the definition probe, typed under `if false`, instantiated it with the
+  whole restriction. The body typer now leaves a branch a literal condition
+  never takes unchecked, as the hosted cleanup does not walk it, and keeps
+  an instantiation first typed there waiting until live code reaches it.
+  Fixture: `lower_case_exhaustive_restricted`, with two broken copies in
+  `bench/selfhost_semantic_exercise.sh`.
+
+- **The port's parser reads `in .red?`.** A `.name` condition under a
+  `case` with a subject is a call on the implicit object, as in the hosted
+  `parse_when_expression`, also inside a tuple condition, and a keyword that
+  ends an expression (`then`) ends a call's arguments without parentheses.
+  Fixture: `expr_case_in_predicate` in `bench/selfhost_parser_exercise.sh`.
+
 ### Changed
 
 - **The IR optimizer's inliner budgets by net size and keeps raise paths

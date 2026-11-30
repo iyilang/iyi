@@ -1,0 +1,9 @@
+# An abstract def that yields is not implemented by one of its name that does not.
+abstract class Walker
+  abstract def each(&)
+end
+
+class Empty < Walker
+  def each
+  end
+end

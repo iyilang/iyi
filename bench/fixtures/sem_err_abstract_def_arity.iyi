@@ -1,0 +1,10 @@
+# A def of the abstract def's name that takes one more required parameter does not
+# implement it.
+abstract class Shape
+  abstract def scale(by : Int32)
+end
+
+class Square < Shape
+  def scale(by : Int32, again : Int32)
+  end
+end

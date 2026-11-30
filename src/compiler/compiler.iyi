@@ -16,6 +16,7 @@ import compiler/syntax/ast::{ASTNode, Annotation, Nop, Expressions, ClassDef, Mo
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
 import compiler/semantic/top_level::{SemanticProgram, TopLevelVisitor, dir_of, normalize_path}
 import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
+import compiler/semantic/abstract_def_checker::{check_abstract_defs}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/backend/backend::{Backend, BuildRequest}
@@ -202,6 +203,7 @@ pub class Compiler
         end
         tl.finish
         declare_guessed_instance_vars(prog)
+        check_abstract_defs(prog)
 
         mv = MainVisitor.new(prog)
         funs.each do |fd|

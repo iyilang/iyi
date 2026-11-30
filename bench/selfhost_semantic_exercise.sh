@@ -23,6 +23,7 @@ HOSTED_COMPILER="$REPO/bin/crystal"
 SEM="$REPO/src/compiler/semantic/top_level.iyi"
 SEM_MAIN="$REPO/src/compiler/semantic/main_visitor.iyi"
 SEM_REC="$REPO/src/compiler/semantic/recursive_struct_checker.iyi"
+SEM_ABS="$REPO/src/compiler/semantic/abstract_def_checker.iyi"
 WORK="$(mktemp -d)"
 WORK_NATIVE="$(native_path "$WORK")"
 trap 'rm -rf "$WORK"' EXIT
@@ -552,6 +553,64 @@ check_case_in_errors_diverge() {
   return 0
 }
 
+# Every abstract-def error fixture is rejected by the mutant with the oracle's error, and the
+# accepted control (bench/fixtures/lower_abstract_def_implemented.iyi) is accepted. A mutant
+# that accepts an error fixture, rejects one differently, or refuses the control is caught.
+check_abstract_def_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-abstract$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  local fixture expected actual
+  for fixture in "$REPO"/bench/fixtures/sem_err_abstract_def_*.iyi; do
+    expected=$("$WORK/dump_hosted$EXE" "$(native_path "$fixture")" --expr 2>&1 | grep "^ERROR:" | head -1 | sed 's/^ERROR: //')
+    [ -n "$expected" ] || return 0
+    "$WORK/mut-abstract$EXE" "$(native_path "$fixture")" --expr > "$WORK/mut-abstract.out" 2>&1
+    actual=$(grep "iyi: panic:" "$WORK/mut-abstract.out" | head -1 | sed 's/.*iyi: panic: //')
+    if [ "$actual" != "$expected" ]; then
+      echo "decisive: $(basename "$fixture"): expected '$expected', the mutant gave '${actual:-no refusal}'"
+      return 1
+    fi
+  done
+  if "$WORK/mut-abstract$EXE" "$REPO_NATIVE/bench/fixtures/lower_abstract_def_implemented.iyi" --expr 2>&1 | grep -q "iyi: panic:"; then
+    echo "decisive: the mutant refuses lower_abstract_def_implemented"
+    return 1
+  fi
+  return 0
+}
+
+# An exhaustive case in an instantiation typed only under a literal `if false` (where every
+# definition probe sits) is checked when live code reaches the instantiation and not before:
+# lower_case_exhaustive_restricted is accepted, and the program below, whose live call reaches
+# the `g(Char)` the dead branch typed first, is refused as the hosted cleanup refuses it.
+cat > "$WORK/case_in_dead_reached.iyi" <<'CASE_IN_DEAD_REACHED'
+def g(v : Int32 | Char) : Int32
+  case v
+  in Int32 then v
+  end
+end
+
+if false
+  g('a')
+end
+g('b')
+CASE_IN_DEAD_REACHED
+check_case_in_inert_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-inert$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  if "$WORK/mut-inert$EXE" "$REPO_NATIVE/bench/fixtures/lower_case_exhaustive_restricted.iyi" --expr 2>&1 | grep -q "iyi: panic:"; then
+    echo "decisive: the mutant refuses lower_case_exhaustive_restricted"
+    return 1
+  fi
+  if ! "$WORK/mut-inert$EXE" "$WORK_NATIVE/case_in_dead_reached.iyi" --expr 2>&1 | grep -q "iyi: panic: case is not exhaustive"; then
+    echo "decisive: the mutant accepts a live call that reaches an unchecked g(Char)"
+    return 1
+  fi
+  return 0
+}
+
 check_super_order_diverge() {
   if ! "$IYI" build -o "$WORK_NATIVE/mut-super$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
     echo "INVALID MUTANT: visitor driver did not build"
@@ -853,6 +912,50 @@ prove_mutation "a nested exhaustive case is expanded with its parent and never c
   "        @literal_expander.root = node" \
   "        @literal_expander.root = nil" \
   -- check_case_in_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+echo "== Exhaustive case in a dead branch, and the reach of live code, against the hosted cleanup"
+if "$WORK/dump_hosted$EXE" "$WORK_NATIVE/case_in_dead_reached.iyi" --expr 2>&1 | grep -q "^ERROR:" &&
+   ! "$WORK/dump_hosted$EXE" "$REPO_NATIVE/bench/fixtures/lower_case_exhaustive_restricted.iyi" --expr 2>&1 | grep -q "^ERROR: instantiating\|^ERROR: case"; then
+  if check_case_in_inert_diverge >/dev/null; then
+    echo "  the dead branch's g(Char) waits for live code, and the live call refuses it, as hosted"
+  else
+    echo "  FAIL: the unmutated driver checks a dead branch's case, or misses the live one"
+    status=1
+  fi
+else
+  echo "  FAIL: the hosted oracle does not refuse case_in_dead_reached or refuses lower_case_exhaustive_restricted"
+  status=1
+fi
+
+prove_mutation "an instantiation first typed in a dead branch has its case checked at once" "$SEM_MAIN" \
+  "    return unless @inert_depth > 0 || caller_inert" \
+  "    return" \
+  -- check_case_in_inert_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "live code that reaches a dead branch's instantiation does not check it" "$SEM_MAIN" \
+  $'    make_live(definition)\n  end' \
+  $'    nil\n  end' \
+  -- check_case_in_inert_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the abstract def check is skipped" "$SEM_ABS" \
+  "  AbstractDefChecker.new(program).run" \
+  "  nil" \
+  -- check_abstract_def_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an implementation with more required parameters than the abstract def answers it" "$SEM" \
+  "        return 0 if a2.nil? || a2.default_value || i2 == m2.splat_index" \
+  "        return 0 if !a2.nil? && (a2.default_value || i2 == m2.splat_index)" \
+  -- check_abstract_def_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an implementation's restriction is not compared with the abstract def's" "$SEM" \
+  "    impl_term_implements(rt2, rt1)" \
+  "    1" \
+  -- check_abstract_def_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 echo "  $MUTATIONS_RUN mutation proofs run"
 

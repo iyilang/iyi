@@ -1,0 +1,9 @@
+# A splat in the abstract def is not answered by a fixed parameter list.
+abstract class Logger
+  abstract def log(*parts)
+end
+
+class Stdout < Logger
+  def log(part)
+  end
+end

@@ -32,6 +32,7 @@ import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/recursive_struct_checker::{RecursiveStructChecker}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget}
 import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
+import compiler/semantic/abstract_def_checker::{check_abstract_defs}
 import compiler/loader::{ModuleInfo}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{LayoutError}
@@ -116,6 +117,7 @@ pub def declare_program(classes : Array(ClassDef), libs : Array(LibDef), defs : 
     declare_unit(prog, mod_info.filename, mod_info.ast)
   end
   declare_guessed_instance_vars(prog)
+  check_abstract_defs(prog)
   root = assemble_root(classes, libs, defs, funs, top_level)
   mv = MainVisitor.new(prog)
   TypedProgram.new(root, prog, mv, links)

@@ -1,0 +1,10 @@
+# An abstract subclass passes the question on to its own concrete subclass.
+abstract class Animal
+  abstract def sound : String
+end
+
+abstract class Pet < Animal
+end
+
+class Cat < Pet
+end

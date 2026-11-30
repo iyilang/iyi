@@ -783,6 +783,7 @@ for fixture in \
   "$REPO"/bench/fixtures/expr_blocks.iyi \
   "$REPO"/bench/fixtures/expr_multi_assign.iyi \
   "$REPO"/bench/fixtures/expr_case_when.iyi \
+  "$REPO"/bench/fixtures/expr_case_in_predicate.iyi \
   "$REPO"/bench/fixtures/expr_asm.iyi \
   "$REPO"/bench/fixtures/expr_select.iyi \
   "$REPO"/bench/fixtures/decl_classes_and_structs.iyi \

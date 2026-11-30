@@ -1,11 +1,11 @@
 module compiler/semantic/restrictions
 
-import compiler/syntax/ast::{ASTNode, Arg, Def, Generic, Path, Self, Splat, Union, Visibility}
+import compiler/syntax/ast::{ASTNode, Arg, Def, Generic, Metaclass, Path, ProcNotation, Self, Splat, Union, Visibility}
 import compiler/semantic/top_level::{AliasType, GenericClassType, ModuleType, NamedType, Type, TypeParameterType, UnionType}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/types::{GenericInstanceType, TypeSplat}
+import compiler/types/types::{GenericInstanceType, TupleInstanceType, TypeQueries, TypeSplat}
 
 # The answer to "what does this argument's restriction name": a type, nil when
 # the argument has no restriction, or an error message when the written type does
@@ -93,8 +93,88 @@ pub class ArgRestriction
           return TypeLookup.new(ts.instances).instantiate(base_type, args)
         end
       end
+      # `T -> Bool` reads each input and the output as above, so a generic instance's
+      # parameters are bound in a proc restriction too (`initialize(@func : T -> Bool)`
+      # in SelectIterator(I, T)); hosted reads them in the instance (type_lookup.cr
+      # 394-441, defining_type the instance).
+      if node.is_a?(ProcNotation)
+        return ArgRestriction.lookup_proc_bound(ts, scope, node.as(ProcNotation), owner, self_type)
+      end
     end
-    TypeLookup.new(ts.instances).lookup(scope, node)
+    # Anything else is read in the scope, with `self` the receiver (hosted call.cr
+    # 1609-1617 passes `context.instantiated_type.instance_type`).
+    receiver = self_type
+    if receiver.nil? && (o = owner)
+      receiver = TypeQueries.instance_type(o)
+    end
+    TypeLookup.new(ts.instances, receiver).lookup(scope, node)
+  end
+
+  # Whether a written type says `self` anywhere in it (`Array(self)`, `self?`,
+  # `self -> Nil`), so that reading it needs the receiver.
+  def self.mentions_self?(node : ASTNode) : Bool
+    return true if node.is_a?(Self)
+    if node.is_a?(Generic)
+      generic = node.as(Generic)
+      return true if generic.type_vars.any? { |arg| ArgRestriction.mentions_self?(arg) }
+      if named = generic.named_args
+        return named.any? { |entry| ArgRestriction.mentions_self?(entry.value) }
+      end
+      return false
+    end
+    return node.as(Union).types.any? { |member| ArgRestriction.mentions_self?(member) } if node.is_a?(Union)
+    return ArgRestriction.mentions_self?(node.as(Splat).exp) if node.is_a?(Splat)
+    return ArgRestriction.mentions_self?(node.as(Metaclass).name) if node.is_a?(Metaclass)
+    if node.is_a?(ProcNotation)
+      notation = node.as(ProcNotation)
+      if inputs = notation.inputs
+        return true if inputs.any? { |input| ArgRestriction.mentions_self?(input) }
+      end
+      if output = notation.output
+        return ArgRestriction.mentions_self?(output)
+      end
+    end
+    false
+  end
+
+  # A proc restriction read under *owner*: TypeLookup#lookup_proc (hosted
+  # type_lookup.cr 394-441) with each input and the output read by lookup_bound,
+  # so the receiver's type arguments bind the names they write.
+  def self.lookup_proc_bound(ts : TypeSystem, scope : ModuleType, node : ProcNotation, owner : Type?, self_type : Type?) : Type | LookupError
+    shapes = TypeLookup.new(ts.instances)
+    inputs = [] of Type
+    if written = node.inputs
+      written.each do |input|
+        if input.is_a?(Splat)
+          spliced = ArgRestriction.lookup_bound(ts, scope, input.as(Splat).exp, owner, self_type)
+          return spliced if spliced.is_a?(LookupError)
+          tuple = spliced.as(Type)
+          unless tuple.is_a?(TupleInstanceType)
+            return LookupError.new("can only splat tuple type, not #{tuple.full_name}")
+          end
+          tuple.as(TupleInstanceType).tuple_types.each { |member| inputs << member }
+          next
+        end
+        found = ArgRestriction.lookup_bound(ts, scope, input, owner, self_type)
+        return found if found.is_a?(LookupError)
+        arg_type = found.as(Type)
+        unless shapes.can_be_stored?(arg_type)
+          return LookupError.new("can't use #{shapes.shown(arg_type)} as proc argument yet, use a more specific type")
+        end
+        inputs << TypeQueries.virtual_type(arg_type)
+      end
+    end
+    ret : Type = ts.program.nil_type
+    if output = node.output
+      found = ArgRestriction.lookup_bound(ts, scope, output, owner, self_type)
+      return found if found.is_a?(LookupError)
+      ret_type = found.as(Type)
+      unless shapes.can_be_stored?(ret_type)
+        return LookupError.new("can't use #{shapes.shown(ret_type)} as proc return type yet, use a more specific type")
+      end
+      ret = TypeQueries.virtual_type(ret_type)
+    end
+    ts.instances.proc_of(inputs, ret)
   end
 
   # A union restriction is each member, bound the way a single name is (`T` in

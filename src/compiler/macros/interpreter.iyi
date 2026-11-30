@@ -56,6 +56,9 @@ pub class MacroInterpreter
   property skipped : Bool
   property free_bindings : Hash(String, MacroFreeBinding)
   property type_facts : MacroTypeFacts? = nil
+  # Whether the program's types table has a name (`@top_level.has_constant?`). Nil
+  # when the embedder knows no program; `@top_level` is then a bare MacroId.
+  property top_level_names : Proc(String, Bool)? = nil
   # The paths this expansion's file methods and `env` may use. Nil when the
   # embedder gave no context, and those methods are then refused.
   property confinement : MacroConfinement? = nil
@@ -745,6 +748,16 @@ pub class MacroInterpreter
         return type_node
       end
       if iv.name == "@top_level"
+        # Hosted interpreter.cr 739-740: a TypeNode of the program. Of its methods
+        # the port answers `has_constant?`, from the program's types table, when the
+        # embedder supplied it (a semantic program's expansions do).
+        if names = @top_level_names
+          program_node = TypeNode.new("<Program>")
+          program_facts = MacroTypeFacts.new
+          program_facts.has_type = names
+          program_node.facts = program_facts
+          return program_node
+        end
         return MacroId.new("<Program>")
       end
       if iv.name == "@def"

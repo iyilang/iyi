@@ -968,6 +968,59 @@ for pair in pipeline_import_shorthand:import_shorthand pipeline_import_return:im
   fi
 done
 
+echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars"
+# Each fixture runs as hosted runs it; its broken copy is refused by both compilers, with a message both
+# contain (hosted's sentence where the port writes the same one), so a fix that accepts too much is caught.
+for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
+              "pipeline_proc_restriction:proc_restriction:to be Proc(Int32, Bool), not Proc(String, Bool)" \
+              "pipeline_alias_new:alias_new:Std::Slice::Slice(UInt8).new" \
+              "pipeline_top_level_constant:top_level_constant:undefined method 'kind' for Box.class" \
+              "pipeline_trait_class_method:trait_class_method:expected argument #1 to 'Maker.make' to be Int32, not String" \
+              "pipeline_uninitialized_ivar:uninitialized_ivar:can't declare variable of generic non-instantiated type Array(T)"; do
+  fixture="${triple%%:*}"
+  rest="${triple#*:}"
+  stem="${rest%%:*}"
+  expected="${rest#*:}"
+  if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
+     target_fixture_check "$WORK/tool$EXE" "$fixture" "$stem"; then
+    if [ "$CAN_RUN_MACHO" -eq 1 ]; then
+      if cmp -s "$WORK/$stem.hosted" "$WORK/$stem.run.out"; then
+        echo "  $fixture runs on hosted and native: $(tr '\n' ' ' < "$WORK/$stem.hosted")"
+      else
+        echo "  FAIL: $fixture prints differently"
+        diff "$WORK/$stem.hosted" "$WORK/$stem.run.out" | head -20
+        status=1
+      fi
+    else
+      echo "  $fixture: hosted runs the program; native target emitted"
+    fi
+  else
+    echo "  FAIL: $fixture"
+    cat "$WORK/$stem.hosted" "$WORK/$stem.hosted.err"
+    status=1
+  fi
+  bad="${fixture}_broken"
+  rm -f "$WORK/$bad$EXE"
+  "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?
+  if ! run_fixture "$WORK/tool$EXE" "$bad.native-run" "$REPO_NATIVE/bench/fixtures/$bad.iyi" \
+       -o "$WORK_NATIVE/$bad$EXE" --pipeline typed --prelude --probe-phase; then
+    echo "  FAIL: $bad: the native tool could not be run"
+    status=1; continue
+  fi
+  cat "$WORK/$bad.native-run.out" "$WORK/$bad.native-run.err" > "$WORK/$bad.native"
+  ns=$RUN_STATUS
+  [ "$RUN_KIND" = exit ] || ns=$((128 + RUN_STATUS))
+  if [ "$hs" -eq 0 ] || [ "$hs" -ge 126 ] || [ "$ns" -ne 1 ] || [ -e "$WORK/$bad$EXE" ] ||
+     ! grep -Fq -- "$expected" "$WORK/$bad.hosted" || ! grep -Fq -- "$expected" "$WORK/$bad.native"; then
+    echo "  FAIL: $bad was not refused by both compilers with '$expected'"
+    echo "  hosted (exit $hs):"; head -8 "$WORK/$bad.hosted"
+    echo "  native (exit $ns):"; head -8 "$WORK/$bad.native"
+    status=1
+  else
+    echo "  $bad refused by hosted and native: $expected"
+  fi
+done
+
 echo
 echo "== 5. Mutation proofs: the gate must catch each patch"
 # The check rebuilds the tool from the patched source and requires: one fixture that links and runs equal, a

@@ -910,7 +910,11 @@ pub def receiver_owner(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Type
     if inst.is_a?(GenericClassType)
       pending_visit_node("the receiver of #{node.name} is the uninstantiated generic #{owner.full_name}: typing has not instantiated the owner")
     end
-    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType)) && !inst.is_a?(NilType)
+    # A trait's class method (`Iterator.of`, `Maker.make`) passes no self either: hosted
+    # passed_as_self? (codegen/types.cr 6-18) is false for every metaclass. Its forall
+    # variables are the call's, so a generic trait's (one with associated types) is not
+    # instantiated for it.
+    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType)) && !inst.is_a?(NilType)
       pending_visit_node("a class method call on #{owner.full_name} (hosted call.cr: prepare_call_args, a generic or builtin metaclass)")
     end
     if owner.as(MetaclassType).defs[node.name]?.nil?

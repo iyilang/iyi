@@ -28,6 +28,9 @@ pub class MacroTypeFacts
   # then asks it with the other node's key.
   property type_key : UInt64 = 0_u64
   property implements : Proc(UInt64, Bool)? = nil
+  # Hosted TypeNode.has_constant? (methods.cr:2758-2760) asks the type's own types table. A
+  # caller that holds that table supplies the question (the program, for `@top_level`).
+  property has_type : Proc(String, Bool)? = nil
 
   def initialize
     @constants = Hash(String, String).new

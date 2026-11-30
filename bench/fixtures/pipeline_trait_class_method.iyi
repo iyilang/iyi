@@ -1,0 +1,21 @@
+# A trait's class method takes no self (hosted passed_as_self?, codegen/types.cr 6-18,
+# is false for every metaclass), a plain trait's and one with an associated type alike:
+# std/iterator's `Iterator.of` is the second.
+trait Maker
+  def self.make(n : Int32) : Int32
+    n * 2
+  end
+end
+
+trait Source
+  type Elem
+
+  abstract def pull : Elem
+
+  def self.of(items : Array(T)) : Array(T) forall T
+    items
+  end
+end
+
+puts Maker.make(21)
+puts Source.of([1, 2, 3]).size

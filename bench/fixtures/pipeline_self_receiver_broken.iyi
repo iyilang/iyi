@@ -1,0 +1,13 @@
+# Refused by both: `Child.all` must answer Array(Child), the receiver's array, and this
+# body answers Array(Base). Read in the defining type, `self` was Base and this passed.
+class Base
+  def self.all : Array(self)
+    list = [] of Base
+    list
+  end
+end
+
+class Child < Base
+end
+
+puts Child.all.size

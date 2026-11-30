@@ -1,0 +1,23 @@
+# `@got = uninitialized T` in a generic class's initialize (hosted main_visitor.cr
+# 537-567): the declared type is read in the instance, the instance variable is the
+# class's, and the node is Nil. The prelude's IyiReceiveSelect(T) is this shape.
+@[Unsafe("the slot is written by put before got reads it")]
+class Slot(T)
+  @got : T
+
+  def initialize
+    @got = uninitialized T
+  end
+
+  def put(value : T) : Nil
+    @got = value
+  end
+
+  def got : T
+    @got
+  end
+end
+
+slot = Slot(Int32).new
+slot.put(5)
+puts slot.got

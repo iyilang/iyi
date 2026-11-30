@@ -1,0 +1,37 @@
+# `@top_level.has_constant?` asks the program's types table (hosted interpreter.cr
+# 739-740, methods.cr 2758-2760), in a type body and in a def body. std/socket chooses
+# its waits with it; the port's `@top_level` answered no method, so the type body's
+# defs were dropped and the def body's site refused.
+class Box
+  {% if @top_level.has_constant?("IyiScheduler") %}
+    def self.kind : String
+      "scheduled"
+    end
+  {% else %}
+    def self.kind : String
+      "plain"
+    end
+  {% end %}
+
+  {% if @top_level.has_constant?("NoSuchTypeAnywhere") %}
+    def self.other : Int32
+      1
+    end
+  {% else %}
+    def self.other : Int32
+      2
+    end
+  {% end %}
+
+  def self.inside : Int32
+    {% if @top_level.has_constant?("String") %}
+      10
+    {% else %}
+      20
+    {% end %}
+  end
+end
+
+puts Box.kind
+puts Box.other
+puts Box.inside

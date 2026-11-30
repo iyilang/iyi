@@ -1,0 +1,11 @@
+# Refused by both: the instance's `T -> Bool` is Proc(Int32, Bool), and this proc takes
+# a String.
+struct Sel(I, T)
+  def initialize(@iter : I, @func : T -> Bool)
+  end
+end
+
+class Box
+end
+
+Sel(Box, Int32).new(Box.new, ->(x : String) { x.empty? })

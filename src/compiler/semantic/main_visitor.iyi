@@ -987,6 +987,13 @@ pub class MainVisitor < TypeNodeHost
       found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance)
       return found.as(Type) unless found.is_a?(LookupError)
     end
+    # `self` inside a written type (`Array(self)`) is the receiver, not the type that
+    # defines the method (hosted call.cr 1609-1617): an inherited class method's
+    # `: Array(self)` is the subclass's array, and an enum's is the enum's.
+    if (o = owner) && !o.is_a?(SemanticProgram) && ArgRestriction.mentions_self?(node)
+      found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, o)
+      return found.as(Type) unless found.is_a?(LookupError)
+    end
     if quiet = @program.lookup_type_node?(node, @current_type)
       return TypeQueries.virtual_type(quiet)
     end
@@ -2569,6 +2576,11 @@ pub class MainVisitor < TypeNodeHost
       end
     elsif t.is_a?(ModuleType) && @in_type_args == 0 && !t.is_a?(LibType)
       set_type(node, t.as(ModuleType).metaclass)
+    elsif @in_type_args == 0 && t.is_a?(GenericInstanceType) && (meta = type_node_metaclass(t))
+      # An alias of a generic instance (`Bytes` is `Slice(UInt8)`) in an expression names
+      # the instance's metaclass, as any type does there (hosted main_visitor.cr:249-261,
+      # check_type_in_type_args 4131-4137): `Bytes.new(4)` calls `Slice(UInt8).new`.
+      set_type(node, meta)
     else
       set_type(node, t)
     end
@@ -7200,7 +7212,44 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : UninitializedVar) : Bool
+    var = node.var
+    return visit_uninitialized_ivar(node, var.as(InstanceVar)) if var.is_a?(InstanceVar)
     visit_uninitialized_var(self, node)
+  end
+
+  # `@got = uninitialized T` (hosted main_visitor.cr 537-567). In a def being typed the
+  # declared type is read as a type argument and must be one a variable can hold
+  # (check_declare_var_type, semantic_visitor.cr 2399-2411), the instance variable must
+  # be one the type has, and the type must be a class. Outside a def the declarations
+  # pass has handled it (hosted: no `@untyped_def`). The node is Nil either way; the
+  # lowering stores nothing for it (codegen.cr 1866-1881).
+  def visit_uninitialized_ivar(node : UninitializedVar, var : InstanceVar) : Bool
+    if @current_def.nil?
+      set_type(node, @program.nil_type)
+      return false
+    end
+    bracket_type_args(1)
+    node.declared_type.accept(self)
+    bracket_type_args(-1)
+    declared = child_type(node.declared_type)
+    return false if declared.nil?
+    declared_instance = TypeQueries.instance_type(declared.as(Type))
+    if declared_instance.is_a?(GenericClassType)
+      generic = declared_instance.as(GenericClassType)
+      return refuse(node, "can't declare variable of generic non-instantiated type #{generic.full_name}(#{generic.type_vars.join(", ")})")
+    end
+    if declared_instance.is_a?(GenericModuleType)
+      return refuse(node, "can't use #{declared_instance.full_name} as the type of an instance variable yet, use a more specific type")
+    end
+    var.accept(self)
+    return false if child_type(var).nil?
+    owner : Type = @scope || @current_type
+    owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)
+    unless owner.is_a?(NonGenericClassType) || owner.is_a?(GenericClassType) || owner.is_a?(GenericClassInstanceType)
+      return refuse(node, "can only declare instance variables of a non-generic class, not a #{owner.type_desc} (#{owner.full_name})")
+    end
+    set_type(node, @program.nil_type)
+    false
   end
 
   # The visitor of a fun body: its own locals, sharing the maps lowering reads.

@@ -468,6 +468,12 @@ pub class MacroMethods
           facts.constants.each_key { |name| names << MacroId.new(name) }
           return ArrayLiteral.new(names)
         end
+        # Hosted to_string takes a StringLiteral, SymbolLiteral or MacroId and refuses any
+        # other argument; that one is left unanswered here, so the site is refused too.
+        if (has_type = facts.has_type) && method == "has_constant?" && args.size == 1 &&
+           (args[0].is_a?(StringLiteral) || args[0].is_a?(SymbolLiteral) || args[0].is_a?(MacroId))
+          return BoolLiteral.new(has_type.call(to_macro_id(args[0])))
+        end
         if facts.constants_known && method == "has_constant?" && args.size == 1
           return BoolLiteral.new(facts.constants.has_key?(to_macro_id(args[0])))
         end

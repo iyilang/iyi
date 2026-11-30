@@ -36,8 +36,13 @@ end
 # fixtures do not write any of these.
 pub class TypeLookup
   getter instances : TypeInstances
+  # The type `self` names, when it is not the scope's own: a def's return and
+  # argument types are read with the receiver as self (hosted call.cr 1609-1617,
+  # `self_type: context.instantiated_type.instance_type`), so `Array(self)` in a
+  # class method that a subclass or an enum inherits is that subclass's array.
+  getter self_type : Type?
 
-  def initialize(@instances : TypeInstances)
+  def initialize(@instances : TypeInstances, @self_type : Type? = nil)
   end
 
   def program : SemanticProgram
@@ -287,8 +292,14 @@ pub class TypeLookup
   end
 
   # `self` in a generic is the generic instantiated with its own type
-  # parameters; elsewhere it is the scope's virtual type.
+  # parameters; elsewhere it is the virtual type of the receiver given as
+  # self_type, or of the scope (hosted type_lookup.cr 443-462).
   def lookup_self(scope : ModuleType) : Type | LookupError
+    own = @self_type
+    if own && !own.is_a?(SemanticProgram)
+      return TypeQueries.virtual_type(own) unless own.is_a?(ModuleType)
+      scope = own.as(ModuleType)
+    end
     if scope.is_a?(SemanticProgram)
       return LookupError.new("there's no self in this scope")
     end

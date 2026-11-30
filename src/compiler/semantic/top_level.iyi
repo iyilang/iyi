@@ -2629,6 +2629,8 @@ pub class SemanticProgram < NonGenericModuleType
     static_array_t = @types["StaticArray"].as(GenericClassType)
     static_array_t.instance_vars["@buffer"] = MetaTypeVar.new("@buffer", TypeParameterType.new(self, "T"))
     @initial_type_names = @types.keys.to_set
+    names = @types
+    @normalizer.top_level_names = ->(name : String) : Bool { names.has_key?(name) }
   end
 
   def lookup_path(path : Path) : Type?

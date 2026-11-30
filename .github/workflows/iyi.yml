@@ -1563,6 +1563,8 @@ jobs:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
+      - name: Install curl for proxy specs
+        run: apt-get update -qq && apt-get install -y -qq curl
 
       - name: Sumdb vectors, on Linux
         run: ./bin/crystal spec -Dwithout_openssl -Dwithout_zlib -Dwithout_iconv spec/compiler/mod_sumdb_spec.cr
@@ -2097,6 +2099,8 @@ jobs:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
+      - name: Install curl for proxy integration
+        run: apt-get update -qq && apt-get install -y -qq curl
 
       # The binary a person downloads, as in the samples job. Not the
       # daemon's server: the gates that start a daemon are the samples

@@ -1,0 +1,20 @@
+local: caught 5, kept 15 105
+frames: caught 6
+ensure: ran for 7
+ensure: re-raised 7, caught again
+cleanup: ran for 8
+cleanup: caught 8 after the cleanup
+nested: inner caught 9
+nested: outer caught 10
+bytype: int 11
+bytype: pointer pointer
+catchall: caught after 13
+raise in a catch: caught 1014 out
+cpp: ~Noisy 20
+cross: caught 20 from C++
+cpp: ~Noisy 21
+cpp: caught 21 from native
+cross: C++ returned 21
+cpp: ~Noisy 122
+cross: caught 22 through C++ and native code
+done

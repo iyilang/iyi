@@ -1,0 +1,380 @@
+; iyi-ir 1
+module "eh_core"
+target triple = "x86_64-pc-windows-msvc"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Exception funclets on x86_64 Windows (bench/native_win64_eh_exercise.sh): raise and rescue in one function, across
+; frames, an ensure that re-raises (the hosted front end's shape), a cleanup funclet, nested rescues, rescue by type
+; and a catch-all, and exceptions that cross clang-compiled C++ frames both ways (eh_core_cpp.cpp). The same module
+; is compiled by LLVM for the twin, after the gate writes it in LLVM's text: a call inside a funclet is marked
+; `; funclet %pad` at the end of its line, which becomes LLVM's operand bundle, and the IR text's `\x01` is LLVM's
+; `\01`. eh_core.expected is what both must print.
+
+; The int exception's type descriptor and throw info are the C++ half's (clang defines them for its own throw and
+; catch of an int); the pointer exception's are this module's, in the hosted front end's form, with image-relative
+; fields and LLVM's `\01` marks.
+@"??_R0H@8" = external global { ptr, ptr, [3 x i8] }
+@_TI1H = external global { i32, i32, i32, i32 }
+@"\x01??_7type_info@@6B@" = external constant ptr
+@"\x01??_R0PEAX@8" = global { ptr, ptr, [6 x i8] } { ptr @"\x01??_7type_info@@6B@", ptr null, [6 x i8] c".PEAX\00" }
+@__ImageBase = external constant i8
+@"_CT??_R0PEAX@88" = global { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub (i64 ptrtoint (ptr @"\x01??_R0PEAX@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }
+@_CTA1PEAX = global { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub (i64 ptrtoint (ptr @"_CT??_R0PEAX@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }
+@_TI1PEAX = global { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub (i64 ptrtoint (ptr @_CTA1PEAX to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }
+
+@fmt_local = private constant [30 x i8] c"local: caught %d, kept %d %d\0A\00"
+@fmt_frames = private constant [19 x i8] c"frames: caught %d\0A\00"
+@fmt_noexc = private constant [21 x i8] c"%s: no exception %d\0A\00"
+@fmt_ensure = private constant [20 x i8] c"ensure: ran for %d\0A\00"
+@fmt_ensure_out = private constant [36 x i8] c"ensure: re-raised %d, caught again\0A\00"
+@fmt_cleanup = private constant [21 x i8] c"cleanup: ran for %d\0A\00"
+@fmt_cleanup_out = private constant [38 x i8] c"cleanup: caught %d after the cleanup\0A\00"
+@fmt_inner = private constant [25 x i8] c"nested: inner caught %d\0A\00"
+@fmt_outer = private constant [25 x i8] c"nested: outer caught %d\0A\00"
+@fmt_wrong = private constant [26 x i8] c"%s: the wrong handler %d\0A\00"
+@fmt_int = private constant [16 x i8] c"bytype: int %d\0A\00"
+@fmt_ptr = private constant [20 x i8] c"bytype: pointer %s\0A\00"
+@fmt_all = private constant [27 x i8] c"catchall: caught after %d\0A\00"
+@fmt_cross1 = private constant [27 x i8] c"cross: caught %d from C++\0A\00"
+@fmt_cross2 = private constant [24 x i8] c"cross: C++ returned %d\0A\00"
+@fmt_cross3 = private constant [46 x i8] c"cross: caught %d through C++ and native code\0A\00"
+@fmt_done = private constant [6 x i8] c"done\0A\00"
+@fmt_again = private constant [33 x i8] c"raise in a catch: caught %d out\0A\00"
+@name_local = private constant [6 x i8] c"local\00"
+@name_frames = private constant [7 x i8] c"frames\00"
+@name_nested = private constant [7 x i8] c"nested\00"
+@name_cross = private constant [6 x i8] c"cross\00"
+@thrown_text = private constant [8 x i8] c"pointer\00"
+
+declare external i32 @printf(ptr, ...)
+declare external void @_CxxThrowException(ptr, ptr)
+declare external i32 @__CxxFrameHandler3(...)
+declare external void @cpp_throw_int(i32)
+declare external i32 @cpp_catch_native(i32)
+declare external i32 @cpp_between(i32)
+
+; Throws the int `v`. The C++ half catches what this throws too.
+define void @n_throw_int(i32 %v) {
+entry:
+  %obj = alloca i32, align 4
+  store i32 %v, ptr %obj, align 4
+  call void (ptr, ptr) @_CxxThrowException(ptr %obj, ptr @_TI1H)
+  unreachable
+}
+
+; A native frame with no handler, between C++ frames: the unwinder passes it by its .pdata row alone.
+define i32 @n_pass(i32 %v) {
+entry:
+  %w = add i32 %v, 0
+  call void (i32) @n_throw_int(i32 %w)
+  ret i32 %w
+}
+
+; Raise and rescue in one function. Three values live across the throw in registers, and come back at the
+; continuation from where the unwinder restores them: a callee-saved register or the frame.
+define i32 @local(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  %obj = alloca i32, align 4
+  %got = alloca i32, align 4
+  %k = mul i32 %v, 3
+  %k2 = add i32 %v, 100
+  %k3 = sub i32 %k2, %k
+  store i32 %v, ptr %obj, align 4
+  invoke void (ptr, ptr) @_CxxThrowException(ptr %obj, ptr @_TI1H) to label %never unwind label %rescue
+never:
+  %n = call i32 (ptr, ...) @printf(ptr @fmt_noexc, ptr @name_local, i32 %v)
+  ret i32 -1
+rescue:
+  %cs = catchswitch within none [label %catch] unwind to caller
+catch:
+  %cp = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %got]
+  catchret from %cp to label %after
+after:
+  %g = load i32, ptr %got, align 4
+  %sum = add i32 %k, %k3
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_local, i32 %g, i32 %k, i32 %sum)
+  ret i32 %g
+}
+
+; Across frames: f2 has no handler, f3 calls the thrower; the rescue is two frames up.
+define void @f3(i32 %v) {
+entry:
+  call void (i32) @n_throw_int(i32 %v)
+  ret void
+}
+
+define i32 @f2(i32 %v) {
+entry:
+  %w = add i32 %v, 0
+  call void (i32) @f3(i32 %w)
+  ret i32 %w
+}
+
+define void @frames(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  %got = alloca i32, align 4
+  %r = invoke i32 (i32) @f2(i32 %v) to label %ok unwind label %rescue
+ok:
+  %n = call i32 (ptr, ...) @printf(ptr @fmt_noexc, ptr @name_frames, i32 %r)
+  ret void
+rescue:
+  %cs = catchswitch within none [label %catch] unwind to caller
+catch:
+  %cp = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %got]
+  catchret from %cp to label %after
+after:
+  %g = load i32, ptr %got, align 4
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_frames, i32 %g)
+  ret void
+}
+
+; The hosted front end's ensure: the catch funclet only takes the exception, the ensure runs in the function after
+; the catchret, and the exception is raised again from there.
+define void @ensure_inner(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  %got = alloca i32, align 4
+  invoke void (i32) @n_throw_int(i32 %v) to label %ok unwind label %rescue
+ok:
+  ret void
+rescue:
+  %cs = catchswitch within none [label %catch] unwind to caller
+catch:
+  %cp = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %got]
+  catchret from %cp to label %ensure
+ensure:
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_ensure, i32 %v)
+  call void (ptr, ptr) @_CxxThrowException(ptr %got, ptr @_TI1H)
+  unreachable
+}
+
+define void @ensure(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  %got = alloca i32, align 4
+  invoke void (i32) @ensure_inner(i32 %v) to label %ok unwind label %rescue
+ok:
+  ret void
+rescue:
+  %cs = catchswitch within none [label %catch] unwind to caller
+catch:
+  %cp = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %got]
+  catchret from %cp to label %after
+after:
+  %g = load i32, ptr %got, align 4
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_ensure_out, i32 %g)
+  ret void
+}
+
+; A cleanup funclet: it reads the function's frame through rbp, calls C from its own frame, and lets the
+; exception go on to the caller.
+define void @cleanup_inner(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  %keep = alloca i32, align 4
+  store i32 %v, ptr %keep, align 4
+  invoke void (i32) @n_throw_int(i32 %v) to label %ok unwind label %cleanup
+ok:
+  ret void
+cleanup:
+  %cp = cleanuppad within none []
+  %kv = load i32, ptr %keep, align 4
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_cleanup, i32 %kv) ; funclet %cp
+  cleanupret from %cp unwind to caller
+}
+
+define void @cleanup(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  %got = alloca i32, align 4
+  invoke void (i32) @cleanup_inner(i32 %v) to label %ok unwind label %rescue
+ok:
+  ret void
+rescue:
+  %cs = catchswitch within none [label %catch] unwind to caller
+catch:
+  %cp = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %got]
+  catchret from %cp to label %after
+after:
+  %g = load i32, ptr %got, align 4
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_cleanup_out, i32 %g)
+  ret void
+}
+
+; Nested rescues: two inner catchswitches unwind to an outer one. The first inner one takes the int; the second
+; takes only a pointer, so the int goes on to the outer one.
+define void @nested(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  %gi = alloca i32, align 4
+  %gp = alloca ptr, align 8
+  %go = alloca i32, align 4
+  invoke void (i32) @n_throw_int(i32 %v) to label %second unwind label %inner
+inner:
+  %cs1 = catchswitch within none [label %c1] unwind label %outer
+c1:
+  %p1 = catchpad within %cs1 [ptr @"??_R0H@8", i32 0, ptr %gi]
+  catchret from %p1 to label %after1
+after1:
+  %g1 = load i32, ptr %gi, align 4
+  %q1 = call i32 (ptr, ...) @printf(ptr @fmt_inner, i32 %g1)
+  br label %second
+second:
+  %w = add i32 %v, 1
+  invoke void (i32) @n_throw_int(i32 %w) to label %done unwind label %inner2
+done:
+  ret void
+inner2:
+  %cs2 = catchswitch within none [label %c2] unwind label %outer
+c2:
+  %p2 = catchpad within %cs2 [ptr @"\x01??_R0PEAX@8", i32 0, ptr %gp]
+  catchret from %p2 to label %after2
+after2:
+  %q2 = call i32 (ptr, ...) @printf(ptr @fmt_wrong, ptr @name_nested, i32 %w)
+  ret void
+outer:
+  %cs3 = catchswitch within none [label %c3] unwind to caller
+c3:
+  %p3 = catchpad within %cs3 [ptr @"??_R0H@8", i32 0, ptr %go]
+  catchret from %p3 to label %after3
+after3:
+  %g3 = load i32, ptr %go, align 4
+  %q3 = call i32 (ptr, ...) @printf(ptr @fmt_outer, i32 %g3)
+  ret void
+}
+
+; Rescue by type: one catchswitch with a handler for a pointer and one for an int; the exception's type chooses.
+define void @bytype(i32 %v, i1 %pointer) personality ptr @__CxxFrameHandler3 {
+entry:
+  %gi = alloca i32, align 4
+  %gp = alloca ptr, align 8
+  %oi = alloca i32, align 4
+  %op = alloca ptr, align 8
+  br i1 %pointer, label %throwp, label %throwi
+throwi:
+  store i32 %v, ptr %oi, align 4
+  invoke void (ptr, ptr) @_CxxThrowException(ptr %oi, ptr @_TI1H) to label %never unwind label %rescue
+throwp:
+  store ptr @thrown_text, ptr %op, align 8
+  invoke void (ptr, ptr) @_CxxThrowException(ptr %op, ptr @_TI1PEAX) to label %never unwind label %rescue
+never:
+  unreachable
+rescue:
+  %cs = catchswitch within none [label %cptr, label %cint] unwind to caller
+cptr:
+  %a = catchpad within %cs [ptr @"\x01??_R0PEAX@8", i32 0, ptr %gp]
+  catchret from %a to label %gotp
+cint:
+  %b = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %gi]
+  catchret from %b to label %goti
+gotp:
+  %s = load ptr, ptr %gp, align 8
+  %q1 = call i32 (ptr, ...) @printf(ptr @fmt_ptr, ptr %s)
+  ret void
+goti:
+  %g = load i32, ptr %gi, align 4
+  %q2 = call i32 (ptr, ...) @printf(ptr @fmt_int, i32 %g)
+  ret void
+}
+
+; A catch-all: no type descriptor, no catch object (adjectives 64, HT_IsStdDotDot).
+define void @catchall(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  invoke void (i32) @n_throw_int(i32 %v) to label %ok unwind label %rescue
+ok:
+  ret void
+rescue:
+  %cs = catchswitch within none [label %catch] unwind to caller
+catch:
+  %cp = catchpad within %cs [ptr null, i32 64, ptr null]
+  catchret from %cp to label %after
+after:
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_all, i32 %v)
+  ret void
+}
+
+; A raise inside a catch funclet: the exception leaves the funclet, so the unwinder passes the funclet's frame by
+; its own row of .pdata and the C++ runtime reaches the function's frame from it through ParentFrameOffset.
+define void @raise_in_catch(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  %got = alloca i32, align 4
+  %again = alloca i32, align 4
+  invoke void (i32) @n_throw_int(i32 %v) to label %ok unwind label %rescue
+ok:
+  ret void
+rescue:
+  %cs = catchswitch within none [label %catch] unwind to caller
+catch:
+  %cp = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %got]
+  %g = load i32, ptr %got, align 4
+  %h = add i32 %g, 1000
+  store i32 %h, ptr %again, align 4
+  call void (ptr, ptr) @_CxxThrowException(ptr %again, ptr @_TI1H) ; funclet %cp
+  unreachable
+}
+
+define void @raise_in_catch_outer(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  %got = alloca i32, align 4
+  invoke void (i32) @raise_in_catch(i32 %v) to label %ok unwind label %rescue
+ok:
+  ret void
+rescue:
+  %cs = catchswitch within none [label %catch] unwind to caller
+catch:
+  %cp = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %got]
+  catchret from %cp to label %after
+after:
+  %g = load i32, ptr %got, align 4
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_again, i32 %g)
+  ret void
+}
+
+; Across C++: an exception C++ throws through a destructor, caught here; one thrown here, caught in C++; and one
+; thrown here that unwinds through a C++ frame with a destructor and a native frame with no handler, caught here.
+define void @cross(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  %g1 = alloca i32, align 4
+  %g3 = alloca i32, align 4
+  invoke void (i32) @cpp_throw_int(i32 %v) to label %no1 unwind label %rescue1
+no1:
+  %n1 = call i32 (ptr, ...) @printf(ptr @fmt_noexc, ptr @name_cross, i32 %v)
+  br label %second
+rescue1:
+  %cs1 = catchswitch within none [label %catch1] unwind to caller
+catch1:
+  %p1 = catchpad within %cs1 [ptr @"??_R0H@8", i32 0, ptr %g1]
+  catchret from %p1 to label %after1
+after1:
+  %r1 = load i32, ptr %g1, align 4
+  %q1 = call i32 (ptr, ...) @printf(ptr @fmt_cross1, i32 %r1)
+  br label %second
+second:
+  %w = add i32 %v, 1
+  %r2 = call i32 (i32) @cpp_catch_native(i32 %w)
+  %q2 = call i32 (ptr, ...) @printf(ptr @fmt_cross2, i32 %r2)
+  %x = add i32 %v, 2
+  %r3 = invoke i32 (i32) @cpp_between(i32 %x) to label %no3 unwind label %rescue3
+no3:
+  %n3 = call i32 (ptr, ...) @printf(ptr @fmt_noexc, ptr @name_cross, i32 %r3)
+  ret void
+rescue3:
+  %cs3 = catchswitch within none [label %catch3] unwind to caller
+catch3:
+  %p3 = catchpad within %cs3 [ptr @"??_R0H@8", i32 0, ptr %g3]
+  catchret from %p3 to label %after3
+after3:
+  %v3 = load i32, ptr %g3, align 4
+  %q3 = call i32 (ptr, ...) @printf(ptr @fmt_cross3, i32 %v3)
+  ret void
+}
+
+define i32 @main() {
+entry:
+  %a = call i32 (i32) @local(i32 5)
+  call void (i32) @frames(i32 6)
+  call void (i32) @ensure(i32 7)
+  call void (i32) @cleanup(i32 8)
+  call void (i32) @nested(i32 9)
+  call void (i32, i1) @bytype(i32 11, i1 false)
+  call void (i32, i1) @bytype(i32 12, i1 true)
+  call void (i32) @catchall(i32 13)
+  call void (i32) @raise_in_catch_outer(i32 14)
+  call void (i32) @cross(i32 20)
+  %d = call i32 (ptr, ...) @printf(ptr @fmt_done)
+  ret i32 0
+}

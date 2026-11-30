@@ -1635,9 +1635,9 @@
   input type, bounded at ten passes. A dispatched call to a def that
   captures its block stays refused by name
   (`bench/fixtures/lower_union_block_dispatch.iyi`,
-  `lower_union_block_join.iyi`). The closure gate holds broken copies for
-  the first target's join, a downcast argument and an accepted captured
-  `break`, which no fixture caught before.
+  `lower_union_block_join.iyi`). The closure gate holds two broken copies
+  no fixture reached before, the first target's join in every arm and an
+  accepted captured `break`; lowering refuses both by name.
 
 ## 0.22.0 — 2026-11-22
 

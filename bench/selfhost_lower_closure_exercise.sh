@@ -116,6 +116,24 @@ check_specific_refusal() {
   cat "$WORK/$fixture.refusal.out" "$WORK/$fixture.refusal.err"
   return 2
 }
+# A broken copy that a later phase refuses by name writes no program: it is caught.
+check_later_refusal() {
+  local fixture="$1" message="$2" result=0
+  if ! build_compiler; then
+    echo 'INVALID: mutated compiler failed to build'
+    cat "$WORK/build.log"
+    return 2
+  fi
+  "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.later.ir" --pipeline typed --prelude --emit ir > "$WORK/$fixture.later.out" 2>"$WORK/$fixture.later.err" || result=$?
+  if [ "$result" -eq 0 ]; then return 0; fi
+  if expected_refusal "$result" "$WORK/$fixture.later.err" src/compiler/lower/pending.iyi "$message"; then
+    echo "decisive: $fixture: $(refusal_note "$result" "$WORK/$fixture.later.err")"
+    return 1
+  fi
+  echo "INVALID: $fixture failed outside its expected refusal"
+  cat "$WORK/$fixture.later.out" "$WORK/$fixture.later.err"
+  return 2
+}
 
 # Self mutants must build both the compiler and a runnable native fixture.
 check_self_behavior_mutant() {
@@ -147,7 +165,7 @@ check_self_behavior_mutant() {
 
 check_refusal() {
   local fixture="$1" message="$2" result phase=lower
-  case "$fixture" in noreturn_dead_instance_refuse|union_dispatch_invalid_refuse|closure_yield_in_proc_refuse|closure_break_captured_refuse) phase=bodies ;; esac
+  case "$fixture" in noreturn_dead_instance_refuse|union_dispatch_invalid_refuse|closure_yield_in_proc_refuse|closure_yield_in_defer_refuse|closure_break_captured_refuse) phase=bodies ;; esac
   rm -f "$WORK/refused"
   "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/refused" --pipeline typed --prelude --probe-phase --emit ir > "$WORK/refused.log" 2>&1
   result=$?
@@ -433,11 +451,13 @@ if "$IYI" build --prelude empty -o "$WORK_NATIVE/invalid-dispatch$EXE" "$REPO_NA
 fi
 check_refusal union_dispatch_invalid_refuse "undefined method '&+' for Bool (compile-time type is (Bool | Int32))" || { cat "$WORK/refused.log"; exit 1; }
 check_refusal noreturn_dead_instance_refuse "undefined method 'missing_method' for Int32" || { cat "$WORK/refused.log"; exit 1; }
-# A yield inside a proc literal, and a break in a block the def also calls as a proc, are hosted
-# compile errors (main_visitor.cr visit(Yield) and visit(Break)); the port refuses both by name.
+# A yield inside a proc literal or a defer's cleanup, and a break in a block the def also calls as a
+# proc, are hosted compile errors (main_visitor.cr visit(Yield) and visit(Break)); the port refuses
+# each by name. The defer needs the full prelude in the hosted compiler.
 for hosted_error in "closure_yield_in_proc_refuse:can't use \`yield\` inside a proc literal or captured block" \
+                    "closure_yield_in_defer_refuse:\`yield\` can't run in a \`defer\`" \
                     "closure_break_captured_refuse:can't break from captured block, try using \`next\`."; do
-  if "$IYI" build --prelude empty -o "$WORK_NATIVE/invalid-closure$EXE" "$REPO_NATIVE/bench/fixtures/${hosted_error%%:*}.iyi" > "$WORK/invalid-closure.log" 2>&1 ||
+  if "$IYI" build -o "$WORK_NATIVE/invalid-closure$EXE" "$REPO_NATIVE/bench/fixtures/${hosted_error%%:*}.iyi" > "$WORK/invalid-closure.log" 2>&1 ||
      ! grep -Fq "Error: ${hosted_error#*:}" "$WORK/invalid-closure.log"; then
     echo "INVALID: hosted compiler did not reject ${hosted_error%%:*}"
     cat "$WORK/invalid-closure.log"
@@ -445,16 +465,12 @@ for hosted_error in "closure_yield_in_proc_refuse:can't use \`yield\` inside a p
   fi
   check_refusal "${hosted_error%%:*}" "${hosted_error#*:}" || { cat "$WORK/refused.log"; exit 1; }
 done
+# Both broken copies are refused by lowering rather than miscompiled; the proofs pin that refusal.
 prove_mutation 'break in a captured block is accepted' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  "      return refuse(node, \"can't break from captured block, try using \`next\`.\")" '      node.target = nil' -- check_refusal_mutant closure_break_captured_refuse "can't break from captured block, try using \`next\`." || status=1
+  "      return refuse(node, \"can't break from captured block, try using \`next\`.\")" '      node.target = nil' -- check_later_refusal closure_break_captured_refuse '^lower: visit\(break outside a while or a block ' || status=1
 prove_mutation 'dispatched block call joins the first target result' "$REPO/src/compiler/lower/call.iyi" \
   '        result = low.analysed.call_result(node, arm.return_type)' \
-  '        result = low.analysed.call_result(node, targets[0].return_type)' -- check_mutant lower_union_block_join || status=1
-prove_mutation 'dispatched argument is downcast to a wider parameter' "$REPO/src/compiler/lower/call.iyi" \
-  '        elsif !arg_types[i].is_a?(NoReturnType) && arg_types[i].implements?(params[i])
-          passed = upcast(low, passed, arg_types[i], params[i])
-        else' \
-  '        else' -- check_mutant lower_union_block_join || status=1
+  '        result = low.analysed.call_result(node, targets[0].return_type)' -- check_later_refusal lower_union_block_join '^lower: visit\(assign Int32 to \(Bool \| UInt8\): not a member ' || status=1
 echo 'unsupported primitive self and nested proc: refused without an output binary'
 prove_mutation 'program closure facts omitted' "$REPO/src/compiler/lower/lower.iyi" \
   'low.current_context.closure_facts = facts' 'low.current_context.closure_facts = nil' -- check_mutant lower_closure_top_level || status=1

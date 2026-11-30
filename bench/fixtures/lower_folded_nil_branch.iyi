@@ -1,0 +1,29 @@
+# A decided condition lowers only the branch it takes, and that branch is the `if`'s value at the type of the whole
+# `if`: in `pick(Leaf, Nil)` the test on `f` is decided, so `f ? site : nil` is its nil branch reaching a parameter of
+# `(Node | Nil)`, which takes the null pointer, not the nil value. The hosted cleanup drops the `if` for the branch.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+abstract class Node
+end
+
+class Leaf < Node
+end
+
+def record(n : Node?) : Int32
+  n ? 1 : 2
+end
+
+def pick(site : Node, f : Int32?) : Int32
+  record(f ? site : nil)
+end
+
+def pick_nil(site : Node, f : Int32?) : Int32
+  record(f.nil? ? nil : site)
+end
+
+if pick(Leaf.new, nil) == 2 && pick(Leaf.new, 3) == 1 && pick_nil(Leaf.new, nil) == 2 && pick_nil(Leaf.new, 3) == 1
+  LibC.exit(42)
+end
+LibC.exit(1)

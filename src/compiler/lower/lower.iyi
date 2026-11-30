@@ -1279,26 +1279,18 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
     # The answer is no for every program this pipeline links: an x86_64 Linux executable links no libc, so a program
     # that calls C is refused at the link by the symbol's name, and one that links calls none. The hosted compiler's
     # count of C calls outside the prelude (Program#iyi_calls_c?) is not ported, and nothing here needs it.
-    codegen_node(low, else_node)
+    codegen_taken(low, node, else_node)
     return
   end
   if cond_node.is_a?(BoolLiteral) || cond_node.is_a?(NilLiteral)
     # The hosted `truthy?` and `falsey?` folds: the condition emits nothing, and only the branch
     # taken is lowered, with its value as the value.
     taken = cond_node.is_a?(BoolLiteral) && cond_node.as(BoolLiteral).value
-    if taken
-      codegen_node(low, then_node)
-    else
-      codegen_node(low, else_node)
-    end
+    codegen_taken(low, node, taken ? then_node : else_node)
     return
   end
   if cond_node.is_a?(RespondsTo)
-    if responds_to_value(low, cond_node.as(RespondsTo))
-      codegen_node(low, then_node)
-    else
-      codegen_node(low, else_node)
-    end
+    codegen_taken(low, node, responds_to_value(low, cond_node.as(RespondsTo)) ? then_node : else_node)
     return
   end
   test_node = cond_node
@@ -1321,11 +1313,7 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
         return if block_ended?(low)
       end
       taken = negated ? !decided.as(Bool) : decided.as(Bool)
-      if taken
-        codegen_node(low, then_node)
-      else
-        codegen_node(low, else_node)
-      end
+      codegen_taken(low, node, taken ? then_node : else_node)
       return
     end
   end
@@ -1340,18 +1328,14 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
     codegen_node(low, cond_node)
     low.needs_value = wants
     return if block_ended?(low)
-    if settled.as(Bool)
-      codegen_node(low, then_node)
-    else
-      codegen_node(low, else_node)
-    end
+    codegen_taken(low, node, settled.as(Bool) ? then_node : else_node)
     return
   end
 
   wants = low.needs_value
   if nil_condition?(low, cond_node)
     codegen_node(low, cond_node)
-    codegen_node(low, else_node)
+    codegen_taken(low, node, else_node)
     return
   end
   blocks = low.new_blocks(["then", "else"])
@@ -1393,6 +1377,30 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
 
   # By-value joins stay address-valued until a consumer needs the aggregate.
   phi.close(low)
+end
+
+# The one branch a decided condition takes, as the branch's value. The analysis types the `if` as the
+# join of both branches, and a consumer converts from that type; the hosted cleanup replaces the `if`
+# with the branch first, so its consumer converts from the branch's own type (prepare_call_args,
+# assign). Converted here as `branch_value` converts a branch at the join: a `nil` branch reaching a
+# consumer of `(Node+ | Nil)` is the null pointer, not the nil value.
+def codegen_taken(low : Lowerer, node : ASTNode, branch : ASTNode) : Nil
+  codegen_node(low, branch)
+  return unless low.needs_value
+  return if at_terminator?(low) || low.last.nil?
+  merged = low.analysed.type_of?(node)
+  bt = low.analysed.type_of?(branch)
+  return if merged.nil? || bt.nil?
+  m = merged.as(Type)
+  b = bt.as(Type)
+  return if b.full_name == m.full_name || b.is_a?(NoReturnType) || !b.implements?(m)
+  value = low.last.as(Value)
+  if joins_by_pointer?(m)
+    return if value.type.pointer? && TypeIndirection.remove_indirection(b) == TypeIndirection.remove_indirection(m)
+    low.last = union_temp(low, m, b, value)
+  else
+    low.last = upcast(low, value, b, m)
+  end
 end
 
 # Whether the analysed types decide a type test: true when the object's type is what the test narrows it to,

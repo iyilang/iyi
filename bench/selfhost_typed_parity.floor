@@ -38,7 +38,7 @@ src/compiler/backend/llvm/translate.iyi 66
 src/compiler/backend/native.iyi 22
 src/compiler/codegen/codegen.iyi 291
 src/compiler/command/daemon.iyi 84
-src/compiler/command/driver.iyi 261
+src/compiler/command/driver.iyi 265
 src/compiler/command/execute.iyi 29
 src/compiler/compiler.iyi 90
 src/compiler/foundation/enums.iyi 9

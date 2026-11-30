@@ -116,7 +116,7 @@ module Iyi::Mod
         end
         path = URI.decode(uri.path)
         {% if flag?(:win32) %}
-          path = path[1..] if path.matches?(/^\/[A-Za-z]:/)
+          path = path[1..] if path.size >= 3 && path[0] == '/' && path[1].ascii_letter? && path[2] == ':'
         {% end %}
         raise Failure.new("#{url}: file not found", 404) unless File.file?(path)
         begin

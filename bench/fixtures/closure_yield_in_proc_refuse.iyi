@@ -1,0 +1,10 @@
+# A yield inside a proc literal is a compile error in the hosted compiler, also
+# when the def captures its block (hosted main_visitor.cr visit(Yield),
+# @fun_literal_context); the port refuses it by name.
+def run(&block : -> Int32) : Int32
+  later = -> { yield }
+  later.call
+  block.call
+end
+
+run { 3 }

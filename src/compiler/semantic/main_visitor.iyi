@@ -388,6 +388,8 @@ pub class MainVisitor < TypeNodeHost
   property call_arguments : NodeMap(Array(ASTNode))
   property current_def : Def?
   property super_barrier : String? = nil
+  # Set while typing a proc literal's or captured block's body; hosted @fun_literal_context.
+  property fun_literal_context : Bool = false
   property current_call_block : Block?
   @clash_call : Call?
   property current_block_context_vars : Hash(String, Type)?
@@ -2965,6 +2967,10 @@ pub class MainVisitor < TypeNodeHost
     # Captured blocks run as proc arguments, not as the caller's inlined block.
     # As in hosted visit(Yield), type the generated block.call in this def's
     # context; a yield inside an ordinary nested block retains its writer's def.
+    # Hosted main_visitor.cr visit(Yield): no yield inside a proc literal or captured block.
+    if @fun_literal_context
+      return refuse(node, "can't use `yield` inside a proc literal or captured block")
+    end
     if definition = @current_def
       if definition.uses_block_arg?
         if blk = @current_call_block
@@ -4539,7 +4545,9 @@ pub class MainVisitor < TypeNodeHost
                 @current_type = writer_type
                 enter_file_scope(blk)
                 saved_super_barrier = @super_barrier
+                saved_fun_literal_context = @fun_literal_context
                 @super_barrier = "a captured block"
+                @fun_literal_context = true
                 literal_args = [] of Arg
                 input_types.each_with_index do |input_type, index|
                   name = index < blk.args.size ? blk.args[index].name : "__arg#{index}"
@@ -4586,6 +4594,7 @@ pub class MainVisitor < TypeNodeHost
                 @handler_inside_defer = false
                 blk.body.accept(self)
                 @super_barrier = saved_super_barrier
+                @fun_literal_context = saved_fun_literal_context
                 block_type = merge_jump_values(child_type(blk.body), proc_nexts)
                 @jump_proc = saved_proc
                 @jump_block = saved_proc_block
@@ -4888,9 +4897,12 @@ pub class MainVisitor < TypeNodeHost
                                 nil
                               end
     saved_super_barrier = @super_barrier
+    saved_fun_literal_context = @fun_literal_context
     @super_barrier = nil
+    @fun_literal_context = false
     body.as(ASTNode).accept(self)
     @super_barrier = saved_super_barrier
+    @fun_literal_context = saved_fun_literal_context
     body_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)
     recursive_error : String? = nil
     if recursive_frame.cyclic
@@ -4947,8 +4959,10 @@ pub class MainVisitor < TypeNodeHost
         remember_def_instance(cache_key, target_def, commit_pass ? assumed : estimate)
         recursive_frame.estimate = commit_pass ? assumed : estimate
         @super_barrier = nil
+        @fun_literal_context = false
         body.as(ASTNode).accept(self)
         @super_barrier = saved_super_barrier
+        @fun_literal_context = saved_fun_literal_context
         next_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)
         if commit_pass
           committed = true
@@ -6457,6 +6471,7 @@ pub class MainVisitor < TypeNodeHost
     # (hosted main_visitor.cr 1416-1423).
     inner.scope = @scope
     inner.super_barrier = "a proc literal"
+    inner.fun_literal_context = true
     # Returns from the literal or its yielded blocks belong to this proc.
     inner.return_types = [] of Type?
     old_imports = @program.current_imports

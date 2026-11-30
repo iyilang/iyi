@@ -2794,6 +2794,33 @@ class X64Isel
     bind_result(i, regs) unless i.type.void?
   end
 
+  # A call through a pointer takes the internal convention, since the IR says nothing of the callee and a proc is a
+  # def. The hosted front end also calls C through a proc (std/socket's AcceptEx and ConnectEx, from WSAIoctl), which
+  # its LLVM build passes as C. Where the two walks place a scalar argument differently on x86_64 Windows (past the
+  # fourth, which C puts above 32 bytes of shadow space, and in mixed integer and floating-point positions), the call
+  # is refused by name rather than guessed; with an aggregate argument the callee is no C function.
+  def pointer_call_mismatch(internal : CallAssignment, types : Array(IrType), fixed : Int32, sret_first : Bool, byval : {Array(Int64), Array(Int64)}) : String?
+    return nil unless types.all? { |t| (t.int? && t.bits <= 64) || t.pointer? || t.float? }
+    c = c_assign_call(types, fixed, sret_first, byval)
+    return nil if c.is_a?(String)
+    c_call = c.as(CallAssignment)
+    k = 0
+    while k < types.size
+      a = internal.args[k][0]
+      b = c_call.args[k][0]
+      if a.kind != b.kind || a.reg != b.reg || a.offset != b.offset # pointer-call-mismatch
+        return "a call through a pointer passes argument #{k + 1} of #{types.size} #{leaf_place(a)} under the native internal convention and #{leaf_place(b)} under C's, and the IR does not say which the callee follows: on x86_64 Windows a proc that holds a C function (AcceptEx, ConnectEx) is called as C by the hosted build"
+      end
+      k = k + 1
+    end
+    nil
+  end
+
+  def leaf_place(l : LeafLoc) : String
+    return "at [rsp + #{l.offset}]" if l.kind == 2
+    "in #{amd64_reg_name(l.reg)}"
+  end
+
   def lower_call(i : Inst) : Nil
     if asm_call?(i)
       lower_asm(i, i.args[0].as(Inst).aux.as(AsmAux))
@@ -2824,6 +2851,13 @@ class X64Isel
       return
     end
     call = assignment.as(CallAssignment)
+    if iyi && win64? && !i.args[0].is_a?(Function)
+      mismatch = pointer_call_mismatch(call, types, fixed, sret_first, byval)
+      if mismatch
+        fail(mismatch)
+        return
+      end
+    end
     if call.stack_bytes > @max_outgoing
       @max_outgoing = call.stack_bytes
     end

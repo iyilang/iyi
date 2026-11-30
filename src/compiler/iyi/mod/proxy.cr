@@ -143,7 +143,7 @@ module Iyi::Mod
       executable = Process.executable_path
       name = {% if flag?(:win32) %} "iyi-fetch.exe" {% else %} "iyi-fetch" {% end %}
       helper = helper_path || (executable && File.join(File.dirname(executable), name))
-      unless helper && File.file?(helper) && File.executable?(helper)
+      unless helper && File.file?(helper) && File::Info.executable?(helper)
         raise ModError.new("iyi-fetch fetches https:// module proxies and is not at #{helper || "(unknown)"}, beside the compiler. Reinstall iyi (its package carries it), build it in a checkout with make iyi-fetch, or set IYI_PROXY=direct to fetch with git.")
       end
       output = IO::Memory.new

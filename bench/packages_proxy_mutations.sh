@@ -7,8 +7,11 @@
 # calls, including an s1: line restated as h2:; a fetched tree, zip or
 # manifest staying out of the cache until its check passes; private modules
 # reaching neither the proxy nor the checksum database; fallback on 404 and
-# 410 only; IYI_PROXY=off running no network tool; curl ignoring ~/.curlrc;
-# and case-escaped cache paths. It runs once against the real
+# 410 only; IYI_PROXY=off running no network tool; iyi-fetch taken from
+# beside the compiler, never PATH, given each object's cap and the
+# deadlines, any exit outside contract 1 a broken installation, exit 0
+# trusted only with a body within the cap, and its private directory gone
+# after every exit; and case-escaped cache paths. It runs once against the real
 # sources, where every check must hold, then once per mutation below, each
 # of which deletes one guard; the check that names the guard must then fail.
 # Network tools are shims that log, so nothing here leaves the machine.
@@ -95,8 +98,20 @@ prove_mutation "off: a cold module falls through to git" "$PROXY" \
   'raise ModError.new("IYI_PROXY=off: #{path} is not in the module cache")' 'return nil' -- caught off-no-network
 prove_mutation "cache: two paths differing in case share a checkout" "$FETCHER" \
   '"#{Proxy.escape(path)}@v#{version}"' '"#{path}@v#{version}"' -- caught case-escape
-prove_mutation "curl: ~/.curlrc is read" "$PROXY" \
-  '"-q", "--fail"' '"--fail"' -- caught curl-arguments
+prove_mutation "iyi-fetch: the helper is looked up on PATH" "$PROXY" \
+  'helper_path || (executable && File.join(File.dirname(executable), name))' 'helper_path || Process.find_executable(name)' -- caught helper-beside-compiler
+prove_mutation "iyi-fetch: no cap is passed" "$PROXY" \
+  '"--max-bytes", limit.to_s' '"--max-bytes", Int64::MAX.to_s' -- caught fetch-arguments
+prove_mutation "iyi-fetch: no whole-fetch deadline is passed" "$PROXY" \
+  '"--deadline-ms", DEADLINE_MS.to_s' '"--deadline-ms", Int64::MAX.to_s' -- caught fetch-arguments
+prove_mutation "iyi-fetch: an exit outside the contract falls through a pipe" "$PROXY" \
+  'raise ModError.new("iyi-fetch at #{helper} failed' 'raise Failure.new("iyi-fetch at #{helper} failed' -- caught helper-exit-is-installation
+prove_mutation "iyi-fetch: exit 1 without a status reads as a fetch failure" "$PROXY" \
+  'raise ModError.new("iyi-fetch at #{helper} exited 1' 'raise Failure.new("iyi-fetch at #{helper} exited 1' -- caught helper-exit-is-installation
+prove_mutation "iyi-fetch: exit 0 with a body over the cap is read" "$PROXY" \
+  'said == "200" && size && size <= limit' 'said == "200" && size' -- caught helper-whole-body
+prove_mutation "iyi-fetch: a stranded .partial outlives the call" "$PROXY" \
+  'FileUtils.rm_rf(directory)' 'File.delete?(path)' -- caught helper-cleanup
 prove_mutation "zip: the entry count is only checked at the end record" "$ZIP" \
   'raise ModError.new("zip: too many files") if entries.size >= MAX_FILES' 'nil' -- caught zip-limits
 prove_mutation "zip: any depth is accepted" "$ZIP" \

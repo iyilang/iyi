@@ -32,17 +32,20 @@ KEY = "sum.golang.org+033de0ae+Ac4zctda0e5eza+HJyk9SxEdh+s3Ux18htTTAD8OuAn8"
 
 alias ModError = Iyi::Mod::ModError
 
-# Every network tool the client may reach logs its arguments here. curl
-# answers by the host it is given and hands file:// URLs to the real curl;
-# git always fails after logging.
+# Every network tool the client may reach logs its arguments here. The
+# iyi-fetch stand-in sits beside this program, where the client looks for
+# the helper, and answers by the host it is given as contract 1 does; a
+# second one on PATH logs `hijacked` if the client ever takes it. file://
+# URLs the client reads itself. git always fails after logging.
 def shims : String
   dir = File.join(WORK, "shims")
   Dir.mkdir_p(dir)
-  real = Process.find_executable("curl") || "curl-not-found"
   File.write(File.join(dir, "git"), "#!/bin/sh\necho \"git $*\" >> '#{LOG}'\nexit 1\n")
-  File.write(File.join(dir, "curl"), <<-SH)
+  File.write(File.join(dir, "iyi-fetch"), "#!/bin/sh\necho \"hijacked $*\" >> '#{LOG}'\nwhile [ \"$1\" != --output ]; do shift; done\nprintf 'v1.0.0\\n' > \"$2\"\necho 200\n")
+  helper = File.join(File.dirname(Process.executable_path || abort("no executable path", 2)), "iyi-fetch")
+  File.write(helper, <<-SH)
     #!/bin/sh
-    echo "curl $*" >> '#{LOG}'
+    echo "iyi-fetch $*" >> '#{LOG}'
     out=""
     url=""
     prev=""
@@ -52,17 +55,21 @@ def shims : String
       prev="$arg"
     done
     case "$url" in
-      file://*) exec '#{real}' "$@" ;;
-      *status404.invalid*) printf 404; exit 22 ;;
-      *status410.invalid*) printf 410; exit 22 ;;
-      *status403.invalid*) printf 403; exit 22 ;;
-      *status500.invalid*) printf 500; exit 22 ;;
-      *good.invalid*) printf 'v1.0.0\\n' > "$out"; printf 200; exit 0 ;;
+      *status404.invalid*) echo 404; exit 1 ;;
+      *status410.invalid*) echo 410; exit 1 ;;
+      *status403.invalid*) echo 403; exit 1 ;;
+      *status500.invalid*) echo 500; exit 1 ;;
+      *crash.invalid*) exit 42 ;;
+      *panic.invalid*) printf part > "$out.partial"; exit 1 ;;
+      *stranded.invalid*) printf part > "$out.partial"; echo 'iyi-fetch: stranded' >&2; exit 2 ;;
+      *huge.invalid*) head -c 2097152 /dev/zero > "$out"; echo 200; exit 0 ;;
+      *good.invalid*) printf 'v1.0.0\\n' > "$out"; echo 200; exit 0 ;;
     esac
-    printf 000; exit 6
+    exit 2
     SH
   File.chmod(File.join(dir, "git"), 0o755)
-  File.chmod(File.join(dir, "curl"), 0o755)
+  File.chmod(File.join(dir, "iyi-fetch"), 0o755)
+  File.chmod(helper, 0o755)
   dir
 end
 
@@ -273,7 +280,7 @@ CHECKS = {
   "off-private-direct" => -> {
     env({"IYI_PROXY" => "off", "IYI_PRIVATE" => "example.test/team"}) do
       refused?(/cannot fetch/) { Iyi::Mod::Fetcher.checkout("example.test/team/direct", V1) { } } &&
-        network.includes?("git clone") && !network.includes?("curl")
+        network.includes?("git clone") && !network.includes?("iyi-fetch")
     end
   },
   # A fetched tree, zip or manifest that its check refuses stays out of
@@ -307,13 +314,51 @@ CHECKS = {
       refused?(/SECURITY/) { checker.tree(sel("example.test/m"), source) }
     end
   },
-  "curl-arguments" => -> {
+  # Contract 1 with each object's cap and the deadlines.
+  "fetch-arguments" => -> {
+    env({"IYI_PROXY" => "https://good.invalid"}) do
+      {"@v/v1.0.0.zip" => "524288000", "@v/v1.0.0.mod" => "16777216", "@v/list" => "1048576"}.all? do |suffix, cap|
+        File.delete?(LOG)
+        Iyi::Mod::Proxy.get("example.test/m", suffix)
+        line = network.lines.first? || ""
+        line.starts_with?("iyi-fetch --contract 1 --output ") &&
+          line.includes?(" --max-bytes #{cap} --idle-timeout-ms 30000 --deadline-ms 1800000 ") &&
+          line.ends_with?(" -- https://good.invalid/example.test/m/#{suffix}")
+      end
+    end
+  },
+  # The helper beside the compiler runs, never one found on PATH.
+  "helper-beside-compiler" => -> {
     env({"IYI_PROXY" => "https://good.invalid"}) do
       Iyi::Mod::Proxy.get("example.test/m", "@v/list")
-      line = network.lines.first? || ""
-      line.starts_with?("curl -q ") && line.includes?("--max-time") && line.includes?("--speed-limit") &&
-        line.includes?("--max-filesize") && !line.includes?("--compressed")
+      network.starts_with?("iyi-fetch ") && !network.includes?("hijacked")
     end
+  },
+  # An exit outside the contract, or exit 1 with no status (a panic), is a
+  # broken installation that even a pipe does not pass on.
+  "helper-exit-is-installation" => -> {
+    {"crash" => /failed \(exit 42\)/, "panic" => /exited 1 without an HTTP status/}.all? do |host, message|
+      env({"IYI_PROXY" => "https://#{host}.invalid|https://good.invalid"}) do
+        refused?(message) { Iyi::Mod::Proxy.get("example.test/m", "@v/list") } && !network.includes?("good.invalid")
+      end
+    end
+  },
+  # Exit 0 is trusted only with a body within the cap.
+  "helper-whole-body" => -> {
+    env({"IYI_PROXY" => "https://huge.invalid"}) do
+      refused?(/without a whole body/) { Iyi::Mod::Proxy.get("example.test/m", "@v/list") }
+    end
+  },
+  # The private directory goes after every exit, a stranded `.partial` and
+  # all.
+  "helper-cleanup" => -> {
+    stranded = env({"IYI_PROXY" => "https://stranded.invalid"}) do
+      refused?(/stranded/) { Iyi::Mod::Proxy.get("example.test/m", "@v/list") }
+    end
+    panic = env({"IYI_PROXY" => "https://panic.invalid"}) do
+      refused?(/without an HTTP status/) { Iyi::Mod::Proxy.get("example.test/m", "@v/list") }
+    end
+    stranded && panic && Dir.children(ENV["IYI_CACHE_DIR"]).none?(&.starts_with?("iyi-fetch"))
   },
   "zip-limits" => -> {
     deep = (["d"] * 100).join('/') + "/x"

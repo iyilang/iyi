@@ -237,8 +237,8 @@ status=0
 prove_mutation 'cover requires a matching arm for each combination' "$REPO/src/compiler/semantic/cover.iyi" \
   '        return true if accepted' '        return false if accepted' -- check_arms || status=1
 prove_mutation 'stricter overload is inserted before broader overload' "$REPO/src/compiler/semantic/top_level.iyi" \
-  '            break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
-  '            break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' -- check_arms || status=1
+  '          break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
+  '          break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' -- check_arms || status=1
 prove_mutation 'generic metaclass restrictions use the bound instance' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          match_owner = instance if instance.is_a?(GenericInstanceType)' \
   '          match_owner = owner if instance.is_a?(GenericInstanceType)' -- check_arms || status=1

@@ -562,8 +562,9 @@
   its floor, then the checks and mutation proofs before "a refused body
   with declared return is cached") and `bench/selfhost_bodies_2_exercise.sh`
   (the rest), which share `bench/lib/selfhost_bodies.sh`. Each of the old
-  gate's 109 mutation proofs and 58 other checks is made by exactly one
-  half, and only the first writes `bench/selfhost_bodies.floor`.
+  gate's 109 mutation proofs, its 108 fixture floors and its 50 other checks
+  is made by exactly one half, and only the first writes
+  `bench/selfhost_bodies.floor`.
   `bench/selfhost_gates.sh` deals nine shards, and the Linux, darwin and
   Windows self-host jobs run nine each: by the weights the heaviest shard
   holds 43 minutes of gates on Linux, 32 on darwin and 78 on Windows,

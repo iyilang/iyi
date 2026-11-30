@@ -635,6 +635,17 @@
   `lower_case_exhaustive_dead`; a transitive dead-branch probe; broken
   copies in `bench/selfhost_semantic_exercise.sh`.
 
+- **A port pass that runs after the files are visited reads each name with
+  the imports of the file that wrote it.** A `&.` block took no location, so
+  its body was typed with the callee's imports: `items.any?(&.is_a?(Marker))`
+  with `Marker` imported was "undefined constant Marker" (it stopped the
+  port's own `parse_case` at "undefined constant Splat"); the block now sits
+  at its `&`, as hosted puts it. The abstract-def check looked up return
+  types and restrictions with whichever file's imports were in force last,
+  so `std/slice`'s `SliceIterator#next : T | Stop` was "can't resolve return
+  type". Fixtures: `pipeline_import_shorthand`, `pipeline_import_return`
+  (pipeline section 4h).
+
 ### Changed
 
 - **The IR optimizer's inliner budgets by net size and keeps raise paths

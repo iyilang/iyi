@@ -1431,17 +1431,27 @@
   (exit 28) run the same as hosted on darwin. The lowering gates catch a
   `sizeof` that measures the alignment, and the bare call refused again.
 
-- **Stage one changes a struct field where it is when a method is called
-  on it.** `@wake_word.swap(nonce)` on an `Atomic` instance variable, and
-  `h.@c.bump`, were lowered on a loaded copy of the struct, so the change
-  was lost and the program ran on silently. A Channel receive that parked
-  never woke, for example. Hosted codegen hands such a call the field's own
-  address (`read_instance_var`, `end_visit(ReadInstanceVar)` and
-  `prepare_call_args`), and the port now does the same for `@x` and
-  `obj.@x` receivers, as it already did for locals, class variables and
-  `self`. `bench/fixtures/lower_struct_receiver.iyi` runs the same as
-  hosted (exit 23), and the lower-core gate catches either receiver kind
-  going back to the copy.
+- **Stage one changes a struct where it is when a method is called on it.**
+  A call on a struct reached through a field was lowered on a loaded copy,
+  so the change was lost and the program ran on silently: `@wake_word.swap(nonce)`
+  on an `Atomic` instance variable never woke a parked Channel receive, for
+  example. Hosted codegen carries a struct as the address it lives at and
+  passes that address as self (`prepare_call_args`), and the port now does the
+  same for these receivers, as it already did for locals, class variables and
+  `self`:
+  - `@x.m` and `obj.@x.m` (`read_instance_var`, `end_visit(ReadInstanceVar)`);
+  - `obj.x.m` and an implicit-self `x.m`, where `def x` is a bare `@x`
+    (`try_inline_call` inlines it to the field's address);
+  - `obj.me.m`, where `def me` is `self` (`try_inline_call` answers with the
+    receiver's own address);
+  - `@w.@c.m` and `obj.@w.@c.m`, a struct field of a struct field;
+  - `@x.m(v)`, `obj.@x.m(v)` and `obj.x.m(v)` where the call dispatches on
+    its argument.
+  A getter with any other body, a method returning a struct, and
+  `Counter.new(3).m` still hand the call a copy, in hosted and here.
+  `bench/fixtures/lower_struct_receiver.iyi` lowers to the hosted module and
+  runs the same as hosted (exit 68); the lower-core gate catches each of the
+  six receiver kinds going back to the copy.
 
 - **The darwin fresh-runner receipt audit hits when the project's Mac runs
   its producer on another runner.** The Mac's three runners have three work

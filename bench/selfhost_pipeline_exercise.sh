@@ -665,7 +665,8 @@ for bad in pipeline_import_cycle pipeline_import_missing; do
 done
 
 echo "== 4g. Equally strict overloads: the one written last runs"
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_overload_equivalent.iyi" > "$WORK/overload_equivalent.hosted" 2>&1 &&
+# As in 4f, the hosted run's stdout is compared; its link writes warnings to stderr on macOS.
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_overload_equivalent.iyi" > "$WORK/overload_equivalent.hosted" 2> "$WORK/overload_equivalent.hosted.err" &&
    target_fixture_check "$WORK/tool$EXE" pipeline_overload_equivalent overload_equivalent; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then
     if cmp -s "$WORK/overload_equivalent.hosted" "$WORK/overload_equivalent.run.out"; then
@@ -680,7 +681,7 @@ if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_overload_equivalent.iyi" > "
   fi
 else
   echo "  FAIL: equally strict overloads"
-  cat "$WORK/overload_equivalent.hosted"
+  cat "$WORK/overload_equivalent.hosted" "$WORK/overload_equivalent.hosted.err"
   status=1
 fi
 

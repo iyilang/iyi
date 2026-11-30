@@ -1012,6 +1012,10 @@ prove_mutation "a by-value block call joins by value, not by address" "$REPO/src
 prove_mutation "a by-value yield tail joins without its address" "$REPO/src/compiler/lower/block.iyi" \
   "      low.last = join_pointer(low, value.as(Value), body_type.as(Type), bt.as(Type))" \
   "      low.last = low.last" -- lower_core_check || status=1
+prove_mutation "a struct instance variable receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
+  "  if o.is_a?(InstanceVar)" "  if false && o.is_a?(InstanceVar)" -- lower_core_check || status=1
+prove_mutation "an obj.@x struct receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
+  "  if o.is_a?(ReadInstanceVar)" "  if false && o.is_a?(ReadInstanceVar)" -- lower_core_check || status=1
 prove_mutation "a long string constant is truncated after twenty characters" "$REPO/src/compiler/lower/helpers.iyi" \
   'name_text = first_chars(name_text, 19) + "..."' 'name_text = first_chars(name_text, 20) + "..."' -- long_name_check || status=1
 prove_mutation "a non-ASCII long string constant is cut in bytes, not characters" "$REPO/src/compiler/lower/helpers.iyi" \

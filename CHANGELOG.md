@@ -1431,6 +1431,18 @@
   (exit 28) run the same as hosted on darwin. The lowering gates catch a
   `sizeof` that measures the alignment, and the bare call refused again.
 
+- **Stage one changes a struct field where it is when a method is called
+  on it.** `@wake_word.swap(nonce)` on an `Atomic` instance variable, and
+  `h.@c.bump`, were lowered on a loaded copy of the struct, so the change
+  was lost and the program ran on silently. A Channel receive that parked
+  never woke, for example. Hosted codegen hands such a call the field's own
+  address (`read_instance_var`, `end_visit(ReadInstanceVar)` and
+  `prepare_call_args`), and the port now does the same for `@x` and
+  `obj.@x` receivers, as it already did for locals, class variables and
+  `self`. `bench/fixtures/lower_struct_receiver.iyi` runs the same as
+  hosted (exit 23), and the lower-core gate catches either receiver kind
+  going back to the copy.
+
 - **The darwin fresh-runner receipt audit hits when the project's Mac runs
   its producer on another runner.** The Mac's three runners have three work
   directories and PATHs, and a receipt's keys take in paths: `TMPDIR` and

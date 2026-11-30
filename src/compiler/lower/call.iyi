@@ -65,7 +65,9 @@ import compiler/lower/proc::{make_fun}
 import compiler/lower/typer::{passed_by_value?, primitive_kind}
 import compiler/lower/helpers::{int1}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType}
-import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var}
+import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
+import compiler/syntax/ast::{ReadInstanceVar}
+import compiler/semantic/top_level::{MetaTypeVar}
 import compiler/lower/primitives::{primitive_name, lower_primitive_call, lower_primitive_with_values, primitive_allocate}
 import compiler/lower/abi/aarch64::{check_lib_aggregate}
 import compiler/types/types::{MixedUnionType, NilableType, NilableReferenceUnionType, NilableProcType, ProcInstanceType, VirtualType, VirtualMetaclassType, GenericClassInstanceType, GenericClassInstanceMetaclassType, IntegerType, FloatType}
@@ -1606,12 +1608,24 @@ pub def responds_to_name?(t : Type, name : String) : Bool
 end
 
 # The address of a receiver that is a stored struct variable, which a method takes as its self without a load
-# (the hosted self is the variable's storage: no value is read). Nil for any other receiver, a parameter read where
-# it arrives, a class (its self is the object pointer), or a variable of another type.
+# (the hosted self is the variable's storage: no value is read). A local, `@x` and `obj.@x` are their storage
+# (instance_var_receiver_pointer). Nil for any other receiver, a parameter read where it arrives, a class (its self
+# is the object pointer), or a variable of another type.
 pub def receiver_storage(low : Lowerer, node : Compiler::Syntax::Ast::Call, st : Type) : Value?
   obj = node.obj
   return nil if obj.nil?
   o = obj.as(ASTNode)
+  if o.is_a?(InstanceVar)
+    return nil unless self_by_pointer?(st)
+    owner = low.current_context.type
+    self_var = low.current_context.vars["self"]?
+    return nil if owner.nil? || self_var.nil?
+    return instance_var_receiver_pointer(low, owner.as(Type), o.as(InstanceVar).name, self_var.as(LowerVar).pointer, st)
+  end
+  if o.is_a?(ReadInstanceVar)
+    return nil unless self_by_pointer?(st)
+    return read_instance_var_receiver(low, o.as(ReadInstanceVar), st)
+  end
   return nil unless o.is_a?(Var)
   return nil unless self_by_pointer?(st)
   var = low.current_context.vars[o.as(Var).name]?
@@ -1637,4 +1651,29 @@ def refuse_untyped_call_probe(low : Lowerer, node : Compiler::Syntax::Ast::Call)
     raise "body typing refused call #{node.name} at #{site}: #{reason}"
   end
   nil
+end
+
+# `obj.@x.call`: the owner is evaluated as hosted `end_visit(ReadInstanceVar)` evaluates it, and the field's address
+# is the receiver (instance_var_receiver_pointer). Nil, with nothing evaluated, for a union owner, which hosted reads
+# through a type-id dispatch, or a field of another type.
+def read_instance_var_receiver(low : Lowerer, read : ReadInstanceVar, st : Type) : Value?
+  owner_opt = low.analysed.type_of?(read.obj)
+  return nil if owner_opt.nil?
+  owner = TypeIndirection.remove_indirection(owner_opt.as(Type))
+  owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)
+  return nil if owner.is_a?(UnionType)
+  vars = owner_instance_vars(owner)
+  return nil if vars.nil?
+  field = vars.as(Hash(String, MetaTypeVar))[read.name]?
+  return nil if field.nil?
+  field_type = field.as(MetaTypeVar).var_type
+  return nil if field_type.nil? || field_type.as(Type).full_name != st.full_name
+  wants = low.needs_value
+  low.needs_value = true
+  visit_node(low, read.obj)
+  low.needs_value = wants
+  value = low.last
+  raise "BUG: an instance variable receiver has no value (hosted end_visit(ReadInstanceVar))" if value.nil?
+  pointer = self_argument(low, read.obj, value.as(Value), owner)
+  instance_var_receiver_pointer(low, owner, read.name, pointer, st)
 end

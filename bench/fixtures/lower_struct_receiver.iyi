@@ -1,0 +1,68 @@
+# A call on a struct changes the struct where it is: hosted codegen carries a struct as the address it lives at
+# (to_lhs) and passes that address as self (call.cr prepare_call_args). An instance variable
+# (read_instance_var, codegen.cr), `obj.@x` (end_visit(ReadInstanceVar)), a class variable (read_class_var,
+# class_var.cr), a local and `self` inside a struct's method each hand the call their own storage, never a copy.
+# The exit status names the first lost change.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+struct Counter
+  def initialize(@n : Int32)
+  end
+
+  def bump : Int32
+    @n = @n &+ 1
+  end
+
+  def n : Int32
+    @n
+  end
+
+  def bump_twice : Int32
+    bump
+    self.bump
+  end
+end
+
+class Holder
+  def initialize(@c : Counter)
+  end
+
+  def step : Int32
+    @c.bump
+    @c.bump_twice
+    @c.n
+  end
+
+  def through_read : Int32
+    self.@c.bump
+    @c.n
+  end
+
+  def c : Counter
+    @c
+  end
+end
+
+class Registry
+  @@c = Counter.new(0)
+
+  def self.step : Int32
+    @@c.bump
+    @@c.bump_twice
+    @@c.n
+  end
+end
+
+h = Holder.new(Counter.new(0))
+LibC.exit(1) unless h.step == 3
+LibC.exit(2) unless h.through_read == 4
+h.@c.bump
+LibC.exit(3) unless h.c.n == 5
+LibC.exit(4) unless Registry.step == 3
+local = Counter.new(10)
+local.bump
+local.bump
+LibC.exit(5) unless local.n == 12
+LibC.exit(local.n &+ h.c.n &+ Registry.step)

@@ -2099,7 +2099,19 @@ class ::File
       # dangling one too, is what is there, and CREATE_NEW refuses it.
       handle = Std::File::LibKernel32.CreateFileW(wide, 0x40000000, 0x7,
         Pointer(Void).new(0_u64), 1, (perm & 0o200 == 0 ? 1 : 0x80) | 0x200000, Pointer(Void).new(0_u64))
-      fd = handle.address == 0xFFFFFFFFFFFFFFFF_u64 ? -1_i64 : handle.address.to_i64
+      if handle.address == 0xFFFFFFFFFFFFFFFF_u64
+        refused = Std::File::LibKernel32.GetLastError
+        # A directory at the path - a directory symlink or a junction too,
+        # dangling or not - is refused as ERROR_ACCESS_DENIED (5), not as
+        # ERROR_FILE_EXISTS, and so is a create this user may not make in
+        # the parent. The link's own attributes (GetFileAttributesW does
+        # not follow it) tell the two apart: something is there, or not.
+        if refused == 5 && Std::File::LibKernel32.GetFileAttributesW(wide) != -1
+          return Std::File::IOError.new("open", path, 80)
+        end
+        return Std::File::IOError.new("open", path, refused)
+      end
+      fd = handle.address.to_i64
     {% else %}
       # No exclusive create to ask for here: asked, then opened.
       return Std::File::IOError.new("open", path, 17) if exists?(path) || symlink?(path)
@@ -2174,6 +2186,12 @@ class ::File
     made = open_new?(path)
     if made.is_a?(Std::File::IOError)
       return false if made.exists?
+      # ERROR_INVALID_NAME is also what a name that is not UTF-8 answers.
+      {% if flag?(:win32) %}
+        if made.code == 123 && __iyi_wide_path(sys_path(path)).address == 0_u64
+          raise "Cannot create tempfile #{path}: the path is not valid UTF-8"
+        end
+      {% end %}
       raise "Cannot create tempfile #{path}: #{made.reason}"
     end
     made.close

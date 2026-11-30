@@ -333,7 +333,7 @@ bench/fixtures/lower_float.iyi run-equal
 bench/fixtures/lower_float.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_fold.iyi run-equal
 bench/fixtures/lower_fold.iyi@linux-x86_64 run-equal
-bench/fixtures/lower_folded_nil_branch.iyi link
+bench/fixtures/lower_folded_nil_branch.iyi run-equal
 bench/fixtures/lower_folded_nil_branch.iyi@linux-x86_64 native
 bench/fixtures/lower_fun_body.iyi run-equal
 bench/fixtures/lower_fun_body.iyi@linux-x86_64 native

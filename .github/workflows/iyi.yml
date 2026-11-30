@@ -5976,18 +5976,29 @@ jobs:
   # heaviest first into the lightest shard, and each host deals by its own
   # measured seconds (the job's SELFHOST_HOST names the column of
   # bench/selfhost_gates.weights), because a gate's cost differs by host by
-  # more than a constant factor. Dealt by one host's 24 measured weights,
-  # run 46292421629's Linux shards took 30 to 79 minutes and run
-  # 46213830745's Windows shards 29 to 134. #219's pipeline gates more than
-  # tripled the set, and its own CI dealt them eight ways on Linux and Windows,
-  # so every host takes eight: ci_plan_exercise holds each host to the
-  # driver's one count. The limits stay until a run dealt this way has been
-  # measured.
+  # more than a constant factor. Dealt by one column for every host, run
+  # 46292421629's Linux shards took 30 to 79 minutes and run 46323532423's
+  # Windows shards 41 to 145 of the 150 they have. #219's pipeline gates more
+  # than tripled the set, and its own CI dealt them eight ways on Linux and
+  # Windows, so every host takes eight: ci_plan_exercise holds each host to
+  # the driver's one count.
+  # A Linux shard has 120 minutes. GitHub's ubuntu-24.04 runners come at more
+  # than one speed: a shard's own compiler build takes 82 to 100 s on the
+  # fastest and 159 to 171 s on the slowest, and the gates run up to 1.7
+  # times as long there (bodies 4,743 s in run 46293139696 and 2,810 s in
+  # run 46323532423). At the 90 minutes a shard had, runs 46293139696 and
+  # 46293157948 each lost one on a slower runner, and the Windows shards,
+  # which waited for all eight then, were skipped. Dealt by Linux's own
+  # seconds a shard is 51 minutes of gates by the weights. A run dealt this
+  # way on a fork (jwaldrip/iyi run 46312110102, at the weights before
+  # these) took 42 to 50 minutes a shard on the faster runners and 62 to 76
+  # on the slower. The Windows and darwin limits stay until a run dealt
+  # this way has been measured there.
   selfhost:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:

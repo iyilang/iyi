@@ -76,7 +76,7 @@ selfhost_llvm_exercise 11                      # linux 10.2: run 46323532423 job
 selfhost_lower_asm_exercise 70                 # linux 69.0: run 46323532423 job 141537587844; darwin 21, windows 140
 selfhost_lower_calls_exercise 1627             # linux 1626.6: run 46323532423 job 141537587734; darwin 707, windows 2776
 selfhost_lower_cast_exercise 478               # linux 477.8: run 46347826920 job 141614801349; darwin 172, windows 780
-selfhost_lower_closure_exercise 437            # linux 436.4: run 46347826920 job 141614801303; darwin 152, windows 77 (exit 1)
+selfhost_lower_closure_exercise 437            # linux 436.4: run 46347826920 job 141614801303; darwin 152, windows 466 local, passing (not a CI run)
 selfhost_lower_core_exercise 1458              # linux 1458.0: run 46323532423 job 141537587752; darwin 532, windows 2720
 selfhost_lower_ensure_exercise 173             # linux 172.7: run 46347826920 job 141614801294; darwin 64, windows 195
 selfhost_lower_gc_barrier_exercise 55          # linux 54.0: run 46323532423 job 141537587713; darwin 17, windows 80
@@ -90,7 +90,7 @@ selfhost_macros_exercise 482                   # linux 481.6: run 46347826920 jo
 selfhost_native_process_exercise 79            # linux 78.1: run 46347826920 job 141614801361; darwin 44, windows 120
 selfhost_normalizer_exercise 92                # linux 91.3: run 46347826920 job 141614801303; darwin 38, windows 119
 selfhost_parser_exercise 287                   # linux 286.3: run 46323532423 job 141537587844; darwin 180, windows 515
-selfhost_pipeline_exercise 366                 # linux 365.6: run 46323532423 job 141537587844; darwin 462, windows 793 (exit 1)
+selfhost_pipeline_exercise 366                 # linux 365.6: run 46323532423 job 141537587844; darwin 462, windows 987 local, passing (not a CI run)
 selfhost_platform_exercise 55                  # linux 54.9: run 46347826920 job 141614801349; darwin 27, windows 73
 selfhost_prelude_exercise 30                   # linux 29.7: run 46323532423 job 141537587844; darwin 14, windows 87
 selfhost_prelude_whole_exercise 18             # linux 17.2: run 46323532423 job 141537587734; darwin 11, windows 28

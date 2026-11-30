@@ -349,13 +349,17 @@ sys.exit(rc)' "$STATE/peaks" "$name" "$@"
 # line and its log are printed when it ends, and "<gate> <exit status>" is
 # recorded. With lanes, mkdir is the lock that keeps one gate's lines together.
 run_gate() {
-  local tree="$1" name="$2" script log rc started elapsed limited
+  local tree="$1" name="$2" script gate log rc started elapsed limited
   # The script, named apart from `bench/` for scripts/ci_plan.py, as the known
-  # list's check above.
+  # list's check above. Its path in the checkout is kept in `gate`, the
+  # variable the two globs at the top bind: bench/gates_reachable.py takes a
+  # line that runs `$gate` for running every gate they find, and without it
+  # read this driver as running none.
   script="$name.sh"
+  gate="$tree/bench/$script"
   log="$LOGDIR/$name.log"
   started=$SECONDS
-  measured bash "$tree/bench/$script" > "$log" 2>&1
+  measured bash "$gate" > "$log" 2>&1
   rc=$?
   elapsed=$((SECONDS - started))
   limited="$(grep -c '^host-limited:' "$log" || true)"

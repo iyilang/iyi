@@ -558,6 +558,11 @@ target_fixture_check() {
         echo "decisive: emptied-branch assertion failed"
         return 1
       fi ;;
+    trait_late:*)
+      if grep -Fq 'wrong late implementer' "$WORK/$stem.run.out" "$WORK/$stem.run.err"; then
+        echo "decisive: late trait implementer assertion failed"
+        return 1
+      fi ;;
   esac
   echo "  INVALID: $fixture failed without its expected assertion (exit $rc)" >&2
   cat "$WORK/$stem.run.out" "$WORK/$stem.run.err" >&2
@@ -567,10 +572,12 @@ imported_array_check() { target_fixture_check "$1" pipeline_unit_cvar_array unit
 virtual_ivar_check() { target_fixture_check "$1" pipeline_virtual_ivar virtual_ivar "${2:-}" "${3:-}"; }
 nested_import_check() { target_fixture_check "$1" pipeline_import_nested nested_import "${2:-}" "${3:-}"; }
 emptied_branch_check() { target_fixture_check "$1" pipeline_emptied_branch_call emptied_branch "${2:-}" "${3:-}"; }
+trait_late_check() { target_fixture_check "$1" pipeline_trait_late_implementer trait_late "${2:-}" "${3:-}"; }
 array_baseline=0
 virtual_baseline=0
 nested_baseline=0
 emptied_baseline=0
+trait_late_baseline=0
 
 if imported_array_check "$WORK/tool$EXE"; then
   array_baseline=1
@@ -616,6 +623,20 @@ if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_emptied_branch_call.iyi" > "
 else
   echo "  FAIL: a call in a branch a type filter emptied"
   cat "$WORK/emptied_branch.hosted"
+  status=1
+fi
+
+echo "== 4f. Calls through a trait value reach implementers made after the call was typed"
+# Run-equal on macOS arm64: the native stdout must equal the hosted run's stdout (the hosted link
+# writes its warnings to stderr).
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_trait_late_implementer.iyi" > "$WORK/trait_late.hosted" 2> "$WORK/trait_late.hosted.err" && trait_late_check "$WORK/tool$EXE" &&
+   { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/trait_late.hosted" "$WORK/trait_late.run.out"; }; then
+  trait_late_baseline=1
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  each call dispatches over every implementer, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
+else
+  echo "  FAIL: a call through a trait value whose implementers grew after it was typed"
+  echo "  hosted:"; cat "$WORK/trait_late.hosted" "$WORK/trait_late.hosted.err"
+  [ -f "$WORK/trait_late.run.out" ] && { echo "  native:"; cat "$WORK/trait_late.run.out"; }
   status=1
 fi
 for bad in pipeline_import_cycle pipeline_import_missing; do
@@ -723,6 +744,10 @@ emptied_branch_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/emptied_branch_tool" || return 2
   emptied_branch_check "$WORK/emptied_branch_tool$EXE" "${1:-}" "${2:-}"
 }
+trait_late_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/trait_late_tool" || return 2
+  trait_late_check "$WORK/trait_late_tool$EXE" "${1:-}" "${2:-}"
+}
 if [ "$CAN_RUN_MACHO" -eq 1 ]; then
   if [ "$array_baseline" -eq 1 ]; then
     prove_mutation "an existing allocator declaration is defined a second time" "$LOWER_SRC" \
@@ -759,6 +784,14 @@ if [ "$CAN_RUN_MACHO" -eq 1 ]; then
       src/compiler/lower/cond.iyi '^BUG: the analysed program has no type for a condition \(hosted cond\.cr: codegen_cond\)$' || status=1
   else
     echo "  INVALID: emptied-branch mutations have no passing baseline" >&2; status=1
+  fi
+  if [ "$trait_late_baseline" -eq 1 ]; then
+    prove_mutation "a call through a trait value keeps the implementers it was first typed over" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+      $'    changed = true\n    while changed' \
+      $'    changed = false\n    while changed' -- trait_late_mutation_check \
+      src/compiler/lower/pending.iyi '^lower: visit\(a call to show through Show whose targets miss its implementer Box\(Int32\) \(hosted semantic/call\.cr Call#on_new_subclass\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+  else
+    echo "  INVALID: late trait implementer mutation has no passing baseline" >&2; status=1
   fi
   if [ "$nested_baseline" -eq 1 ]; then
     prove_mutation "the loader omits class-scoped imports" "$REPO/src/compiler/loader.iyi" \

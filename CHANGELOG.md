@@ -551,6 +551,21 @@
   `bench/native_opt_exercise.sh` gains sections 2g and 2h and goes from 25
   to 101 broken copies caught.
 
+- **Stage one compiles an exhaustive `case` (`case ... in`).** The port's
+  literal expander gives one written without an `else` the hosted
+  `Unreachable` arm, which types NoReturn and lowers to `unreachable`, so a
+  def whose last expression is such a `case` has the arms' type and not one
+  with Nil. The body typer runs the hosted exhaustiveness check
+  (`src/compiler/semantic/exhaustiveness.iyi`, a port of
+  `exhaustiveness_checker.cr` for single and tuple subjects, with the same
+  messages) and, when the subject has an enum type, replaces the arm with
+  `raise "Unhandled case: enum value outside of defined enum members"` as
+  the hosted cleanup does. A nested exhaustive `case` is left for its own
+  visit, so it is checked too. `samples/iyi/config.iyi` and
+  `samples/iyi/errors.iyi` now build and run the same under stage one.
+  Fixtures: `lower_case_exhaustive_{union,bool,enum}` and
+  `sem_err_case_in_{union,enum,bool,constant,nested}`.
+
 ### Changed
 
 - **The IR optimizer's inliner budgets by net size and keeps raise paths

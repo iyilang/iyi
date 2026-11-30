@@ -403,6 +403,36 @@ pub class Nop < ASTNode
   end
 end
 
+# The `else` the hosted literal expander gives an exhaustive `case` written without one
+# (literal_expander.cr:813-815). No source text parses to it. It is typed NoReturn
+# (main_visitor.cr:3851-3854) and lowered to `unreachable` (codegen.cr:2396-2399), unless the
+# hosted cleanup replaced it with a raise because the subject has an enum type
+# (cleanup_transformer.cr:361-385). It prints as the hosted to_s.cr:101-104 prints it.
+pub class Unreachable < ASTNode
+  def initialize
+  end
+
+  def clone_without_location : self
+    Unreachable.new
+  end
+
+  def ==(other : self) : Bool
+    true
+  end
+
+  def ==(other : ASTNode) : Bool
+    other.is_a?(Unreachable)
+  end
+
+  def hash : Int32
+    0
+  end
+
+  def to_s(sb : StringBuilder) : Nil
+    sb << "raise \"unreachable\""
+  end
+end
+
 # The body of a def declared with `@[Primitive(:name)]`: the declarations pass puts this node in place of the
 # def's own (empty) body, the main pass types it by name, and the lowering emits the operation it names. No
 # source text parses to it. The hosted compiler declares it in semantic/ast.cr; it lives with the other nodes

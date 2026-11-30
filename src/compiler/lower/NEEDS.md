@@ -123,7 +123,7 @@ Ported and measured: `visit(Return)` in a def (`codegen_return_node`, a value of
 |---|---|---|---|---|
 | `TupleLiteral`, `NamedTupleLiteral`, `PointerOf`, `SizeOf`, `InstanceSizeOf`, `TypeOf`, `MultiAssign`, `Underscore`: not typed by the analysis (`node has no type`, or `undefined local variable` for a multi-assign target) | codegen.cr visit(...) for each | refused by name through `pending_visit_node` | S1d2Bodies (main_visitor.iyi) | lower_tuple, lower_named_tuple, lower_pointer_of, lower_sizeof, lower_instance_sizeof, lower_typeof, lower_multi_assign, lower_underscore |
 | `out` argument of a lib call: the analysis types no lib fun (row 31) | call.cr out args, lib funs | not typed | the lib slice (row 31, S1d2Bodies) | lower_out |
-| `Unreachable`, `ExpandableNode` | codegen.cr visit(Unreachable), visit(ExpandableNode) | not lowered: the parser and the analysis never create them from source, so there is nothing to port against | none | none |
+| `ExpandableNode` | codegen.cr visit(ExpandableNode) | not lowered: the parser and the analysis never create it from source, so there is nothing to port against | none | none |
 | A `return` at the top level | codegen.cr visit(Return), `node.target` is a Def | refused by name (`top_level` flag in context.iyi) | none: iyi has no top-level return | none |
 | A variable declared twice, or a value of another type than the declaration | codegen.cr declare_var, codegen_assign upcast | refused by name | the casts slice (upcast, S2d) | none |
 

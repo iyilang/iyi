@@ -1,0 +1,9 @@
+# An exhaustive case over a union that leaves a member out (exhaustiveness_checker.cr:54-61).
+def flag : Bool
+  true
+end
+
+x = flag ? 1 : 'a'
+case x
+in Int32 then 1
+end

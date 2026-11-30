@@ -17,6 +17,8 @@ import compiler/semantic/top_level::{VoidType}
 import compiler/semantic/top_level::{normalize_path}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
+import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
+import compiler/syntax/ast::{Unreachable}
 import compiler/semantic/default_arguments::{DefaultArguments}
 import compiler/semantic/type_node_host::{TypeNodeHost}
 import compiler/semantic/type_nodes::{visit_generic, visit_union, visit_proc_notation, visit_metaclass, visit_fun_def, visit_self, visit_cast, visit_nilable_cast, visit_type_of, visit_size_of, visit_align_of, visit_instance_size_of, visit_instance_align_of, visit_pointer_of, visit_enum_def, visit_uninitialized_var}
@@ -1196,7 +1198,11 @@ pub class MainVisitor < TypeNodeHost
       elsif node.is_a?(And)
         tree = @literal_expander.expand_and(node.as(And))
       else
+        # A nested exhaustive `case` stays a `Case` here, so that its own visit types its
+        # subject and checks it, as hosted visits it (main_visitor.cr:3760-3779).
+        @literal_expander.root = node
         tree = node.transform(@literal_expander)
+        @literal_expander.root = nil
       end
       @expansions[node] = tree
     end
@@ -1232,7 +1238,179 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : Case) : Bool
+    # Hosted main_visitor.cr:3760-3777 types a variable subject first: the expansion
+    # works with copies of it, and the exhaustiveness check reads its type.
+    cond = node.cond
+    if cond.is_a?(Var) || cond.is_a?(InstanceVar)
+      cond.accept(self)
+    elsif cond.is_a?(TupleLiteral)
+      cond.as(TupleLiteral).elements.each do |element|
+        element.accept(self) if element.is_a?(Var) || element.is_a?(InstanceVar)
+      end
+    end
     expand_literal(node)
+    check_exhaustive_case(node) if node.exhaustive
+    false
+  end
+
+  # Hosted cleanup_transformer.cr:345-352: an exhaustive `case` is checked
+  # (ExhaustivenessChecker#check, exhaustiveness_checker.cr:5-165), then its
+  # `Unreachable` arm is replaced when the subject has an enum type. The hosted pass
+  # runs after typing; the subject's type only grows while the body typer re-visits, and
+  # a narrower type has fewer targets, so a check on each visit refuses what the last
+  # one would.
+  def check_exhaustive_case(node : Case) : Nil
+    cond = node.cond
+    return if cond.nil?
+    subject = cond.as(ASTNode)
+    message : String? = nil
+    if subject.is_a?(TupleLiteral)
+      elements = subject.as(TupleLiteral).elements
+      element_types = [] of Type
+      elements.each do |element|
+        if element_type = type_of?(element)
+          element_types << element_type
+        end
+      end
+      return unless element_types.size == elements.size
+      rows = [] of Array(ExhaustivePattern)
+      node.whens.each do |a_when|
+        a_when.conds.each do |when_cond|
+          # A condition that is not a tuple literal covers nothing (exhaustiveness_checker.cr:134-139).
+          if when_cond.is_a?(TupleLiteral)
+            row = [] of ExhaustivePattern
+            when_cond.as(TupleLiteral).elements.each do |when_cond_exp|
+              pattern = exhaustive_pattern(when_cond_exp)
+              return if pattern.nil?
+              row << pattern
+            end
+            rows << row
+          end
+        end
+      end
+      message = exhaustive_tuple_message(@program, element_types, rows)
+    else
+      cond_type = type_of?(subject)
+      return if cond_type.nil?
+      patterns = [] of ExhaustivePattern
+      node.whens.each do |a_when|
+        a_when.conds.each do |when_cond|
+          pattern = exhaustive_pattern(when_cond)
+          return if pattern.nil?
+          patterns << pattern
+        end
+      end
+      message = exhaustive_single_message(@program, cond_type.as(Type), patterns)
+    end
+    if msg = message
+      refuse(node, msg)
+      return
+    end
+    replace_unreachable_if_needed(node, subject)
+  end
+
+  # Hosted `when_pattern` (exhaustiveness_checker.cr:211-255), over the conditions the
+  # expansion typed. nil when the condition is refused. The hosted Path#syntax_replacement
+  # (a type parameter bound to a non-type) has no counterpart in the port's typing.
+  def exhaustive_pattern(when_cond : ASTNode) : ExhaustivePattern?
+    if when_cond.is_a?(Path)
+      target = target_const?(when_cond.as(Path))
+      if target.nil?
+        if path_type = type_of?(when_cond)
+          return ExhaustivePattern.of_type(path_type.devirtualize)
+        end
+      elsif target.as(Const).namespace.is_a?(EnumType)
+        return ExhaustivePattern.of_member(target.as(Const))
+      end
+      refuse(when_cond, "can't use constant values in exhaustive case, only constant types")
+      return nil
+    end
+    if when_cond.is_a?(Generic)
+      generic_type = type_of?(when_cond)
+      raise "BUG: an exhaustive case's generic condition has no type" if generic_type.nil?
+      return ExhaustivePattern.of_type(generic_type.as(Type).devirtualize)
+    end
+    if when_cond.is_a?(Call)
+      call = when_cond.as(Call)
+      obj = call.obj
+      if obj.is_a?(ImplicitObj) && call.name.ends_with?("?")
+        return ExhaustivePattern.of_member_name(call.name[0, call.name.size - 1])
+      end
+      if (obj.is_a?(Path) || obj.is_a?(Generic)) && call.name == "class"
+        obj_type = type_of?(obj.as(ASTNode))
+        raise "BUG: an exhaustive case's `.class` condition has no type" if obj_type.nil?
+        meta = type_node_metaclass(obj_type.as(Type))
+        raise "BUG: an exhaustive case's `.class` condition has no metaclass" if meta.nil?
+        return ExhaustivePattern.of_type(meta.as(Type).devirtualize)
+      end
+      raise "Bug: unknown pattern in exhaustive case"
+    end
+    if when_cond.is_a?(BoolLiteral)
+      return ExhaustivePattern.of_bool(when_cond.as(BoolLiteral).value)
+    end
+    if when_cond.is_a?(NilLiteral)
+      return ExhaustivePattern.of_type(@program.nil_type)
+    end
+    if when_cond.is_a?(Underscore)
+      return ExhaustivePattern.underscore
+    end
+    raise "Bug: unknown pattern in exhaustive case"
+  end
+
+  # The exhaustive cases whose `Unreachable` arm a visit already replaced.
+  @unreachable_raised : NodeMap(Bool) = NodeMap(Bool).new
+
+  # Hosted replace_unreachable_if_needed (cleanup_transformer.cr:361-385): an enum value
+  # made with `SomeEnum.new(value)` can reach the arm, so when the subject has an enum
+  # type the arm is `raise "Unhandled case: ..."`, typed at the top level as hosted
+  # build_raise types it (cleanup_transformer.cr:2444-2448). Code the filters left
+  # unreachable is not replaced: the hosted cleanup does not walk it.
+  def replace_unreachable_if_needed(node : Case, subject : ASTNode) : Nil
+    if subject.is_a?(TupleLiteral)
+      elements = subject.as(TupleLiteral).elements
+      return unless elements.all? { |element| !type_of?(element).nil? }
+      return unless elements.any? { |element| has_enum_type?(type_of?(element).as(Type)) }
+    else
+      subject_type = type_of?(subject)
+      return if subject_type.nil?
+      return unless has_enum_type?(subject_type.as(Type))
+    end
+    return if @dead_depth > 0
+    an_if = find_unreachable_parent(@expansions[node])
+    if an_if.nil?
+      return if @unreachable_raised.has_key?(node)
+      raise "BUG: expected to find Unreachable node"
+    end
+    message = StringLiteral.new("Unhandled case: enum value outside of defined enum members").at(node)
+    call = Call.new(nil, "raise", [message] of ASTNode, global: true).at(node)
+    inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+    inner.current_type = @program
+    call.accept(inner)
+    an_if.as(If).else = call
+    @unreachable_raised[node] = true
+  end
+
+  # cleanup_transformer.cr:387-393.
+  def has_enum_type?(type : Type) : Bool
+    if type.is_a?(UnionType)
+      type.as(UnionType).union_types.any? { |member| member.is_a?(EnumType) }
+    else
+      type.is_a?(EnumType)
+    end
+  end
+
+  # cleanup_transformer.cr:395-412: the `if` of the expansion's chain whose `else` is
+  # the `Unreachable`. The chain comes last when the subject was kept in a temporary.
+  def find_unreachable_parent(expanded : ASTNode) : If?
+    if expanded.is_a?(Expressions)
+      expanded = expanded.as(Expressions).expressions.last
+    end
+    while expanded.is_a?(If)
+      an_else = expanded.as(If).else
+      return expanded.as(If) if an_else.is_a?(Unreachable)
+      expanded = an_else
+    end
+    nil
   end
 
   def visit(node : Select) : Bool
@@ -1599,6 +1777,13 @@ pub class MainVisitor < TypeNodeHost
 
   def visit(node : Nop) : Bool
     set_type(node, @program.nil_type)
+    false
+  end
+
+  # Hosted main_visitor.cr:3851-3854: the arm an exhaustive `case` adds never returns.
+  def visit(node : Unreachable) : Bool
+    set_type(node, @program.no_return_type)
+    @unreachable = true
     false
   end
 
@@ -7051,6 +7236,8 @@ pub def node_class_name(node : ASTNode) : String
     "Underscore"
   elsif node.is_a?(UninitializedVar)
     "UninitializedVar"
+  elsif node.is_a?(Unreachable)
+    "Unreachable"
   elsif node.is_a?(Union)
     "Union"
   elsif node.is_a?(Unless)

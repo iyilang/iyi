@@ -1,0 +1,32 @@
+# An exhaustive case over an enum: an enum value outside its members can reach the
+# added arm, so hosted cleanup makes it `raise "Unhandled case: ..."`
+# (cleanup_transformer.cr:361-385), typed at the top level (build_raise, 2444-2448).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+def raise(message : String) : NoReturn
+  LibC.exit(9)
+end
+
+enum Kind
+  First
+  Second
+
+  def ==(other : Kind) : Bool
+    value == other.value
+  end
+
+  def ===(other : Kind) : Bool
+    self == other
+  end
+end
+
+def number(kind : Kind) : Int32
+  case kind
+  in Kind::First  then 1
+  in Kind::Second then 2
+  end
+end
+
+LibC.exit(number(Kind::First) &+ number(Kind::Second))

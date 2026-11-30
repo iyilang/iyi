@@ -1567,6 +1567,8 @@ end
 pub class EnumType < ModuleType
   property base_type : Type
   getter members : Hash(String, Const)
+  # `@[Flags]` (hosted types.cr:3251 `flags?`).
+  property flags : Bool = false
 
   def initialize(program : SemanticProgram, namespace : ModuleType?, name : String, @base_type : Type)
     super(program, namespace, name)
@@ -5508,6 +5510,8 @@ pub class TopLevelVisitor < Visitor
 
     @enum_flags = @pending_flags
     @pending_flags = false
+    # Hosted top_level_visitor.cr:2346 marks the type, which the exhaustiveness check reads.
+    enum_type.flags = true if @enum_flags
     counter = @enum_flags ? 1_i64 : 0_i64
     direct_names = [] of String
     counter = add_enum_members(enum_type, node.members, counter, direct_names, false)

@@ -1,0 +1,22 @@
+# An exhaustive case over an enum that leaves members out (exhaustiveness_checker.cr:73-79).
+enum Kind
+  First
+  Second
+  Third
+
+  def ==(other : Kind) : Bool
+    true
+  end
+
+  def ===(other : Kind) : Bool
+    true
+  end
+end
+
+def kind : Kind
+  Kind::Second
+end
+
+case kind
+in Kind::First then 1
+end

@@ -24,7 +24,7 @@ import compiler/syntax/ast::{AssocTypeDecl, ImplDef, TraitDef}
 import compiler/types/types::{NamedTupleInstanceType}
 import compiler/syntax/ast::{TupleLiteral, Splat, Generic}
 import compiler/syntax/ast::{ReadInstanceVar}
-import compiler/syntax/ast::{ExceptionHandler, Case}
+import compiler/syntax/ast::{ExceptionHandler, Case, Unreachable}
 import compiler/syntax/ast::{MacroIf, MacroFor, MacroExpression, MacroVerbatim}
 import compiler/syntax/ast::{Include, Extend}
 import compiler/syntax/ast::{ModuleHeader, UsingDecl}
@@ -512,11 +512,9 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(Case)
-    # Hosted cleanup transforms the recorded expansion (cleanup_transformer.cr:323-335).
-    # Exhaustive cases also need its unreachable replacement, not yet ported here.
-    if node.as(Case).exhaustive
-      pending_visit_node("an exhaustive case (hosted cleanup_transformer.cr: replace_unreachable_if_needed)")
-    end
+    # Hosted cleanup checks an exhaustive case and transforms the recorded expansion
+    # (cleanup_transformer.cr:345-357). The body typer already ran the check and the
+    # Unreachable replacement on that expansion (MainVisitor#check_exhaustive_case).
     if expanded = low.analysed.expansions[node]?
       codegen_node(low, expanded)
       return
@@ -865,6 +863,12 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   if node.is_a?(Nop)
     # The hosted `visit(Nop)`: an empty body (an empty class or module) emits nothing and its value is nil.
     low.last = llvm_nil(low)
+    return
+  end
+  if node.is_a?(Unreachable)
+    # The hosted `visit(Unreachable)` (codegen.cr:2396-2399): the arm an exhaustive case adds ends its block.
+    low.builder.unreachable
+    low.last = nil
     return
   end
   if node.is_a?(PointerOf)

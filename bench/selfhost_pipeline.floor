@@ -463,6 +463,7 @@ bench/fixtures/lower_proc_same_line.iyi@linux-x86_64 native
 bench/fixtures/lower_proc_yielded_blocks.iyi declarations
 bench/fixtures/lower_proc_yielded_blocks.iyi@linux-x86_64 declarations
 bench/fixtures/lower_responds_receiver.iyi run-equal
+bench/fixtures/lower_responds_union.iyi run-equal
 bench/fixtures/lower_return.iyi run-equal
 bench/fixtures/lower_return.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_return_bare.iyi run-equal
@@ -530,6 +531,7 @@ bench/fixtures/lower_uninitialized.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_uninitialized_value.iyi run-equal
 bench/fixtures/lower_uninitialized_value.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_union_block_dispatch.iyi declarations
+bench/fixtures/lower_union_block_join.iyi run-equal
 bench/fixtures/lower_union_block_jumps.iyi run-equal
 bench/fixtures/lower_union_block_jumps.iyi@linux-x86_64 native
 bench/fixtures/lower_union_consumers.iyi run-equal

@@ -1,0 +1,8 @@
+# A def that both yields and calls its captured block runs the block as a proc,
+# so a `break` in it is a compile error in the hosted compiler; the port refuses
+# it by name instead of treating the break as a return from the proc.
+def run(&block : Int32 -> Int32) : Int32
+  (yield 1) &+ block.call(2)
+end
+
+run { |item| break 5 if item > 0; item }

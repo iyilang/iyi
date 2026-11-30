@@ -147,7 +147,7 @@ check_self_behavior_mutant() {
 
 check_refusal() {
   local fixture="$1" message="$2" result phase=lower
-  case "$fixture" in noreturn_dead_instance_refuse|union_dispatch_invalid_refuse) phase=bodies ;; esac
+  case "$fixture" in noreturn_dead_instance_refuse|union_dispatch_invalid_refuse|closure_yield_in_proc_refuse|closure_break_captured_refuse) phase=bodies ;; esac
   rm -f "$WORK/refused"
   "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/refused" --pipeline typed --prelude --probe-phase --emit ir > "$WORK/refused.log" 2>&1
   result=$?
@@ -164,7 +164,6 @@ check_refusal() {
   cat "$WORK/refused.log"
   return 2
 }
-
 check_refusal_mutant() {
   if ! build_compiler; then
     echo 'INVALID: refusal mutant compiler failed to build'
@@ -376,7 +375,7 @@ status=0
 if [ "$HOST_ID" != darwin-arm64 ]; then
   host_limited "closure: AArch64 Mach-O codesign, runtime output, GC marking and panic cleanup execution require macOS arm64; typed IR and Mach-O emission run on $HOST_ID"
 fi
-for fixture in lower_closure_top_level lower_closure_nested_block lower_proc_yielded_blocks lower_union_block_dispatch lowcall_recursive_named_mixed_inferred lowcall_noreturn_operand lower_pointerof_arg lower_pointerof_proc_arg lower_macro_closure lower_macro_proc_locations lower_closure_self_class lower_closure_self_struct lower_closure_self_nested lower_closure_self_unit_call closure_forward_recursion; do
+for fixture in lower_closure_top_level lower_closure_nested_block lower_proc_yielded_blocks lower_union_block_dispatch lower_union_block_join lowcall_recursive_named_mixed_inferred lowcall_noreturn_operand lower_pointerof_arg lower_pointerof_proc_arg lower_macro_closure lower_macro_proc_locations lower_closure_self_class lower_closure_self_struct lower_closure_self_nested lower_closure_self_unit_call closure_forward_recursion; do
   host_flags=(--prelude empty)
   "$IYI" build "${host_flags[@]}" -o "$WORK_NATIVE/host$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/host.build.log" 2>&1 || { cat "$WORK/host.build.log"; exit 1; }
   "$WORK/host$EXE" > "$WORK/host.out" 2>&1 || exit 1
@@ -434,6 +433,28 @@ if "$IYI" build --prelude empty -o "$WORK_NATIVE/invalid-dispatch$EXE" "$REPO_NA
 fi
 check_refusal union_dispatch_invalid_refuse "undefined method '&+' for Bool (compile-time type is (Bool | Int32))" || { cat "$WORK/refused.log"; exit 1; }
 check_refusal noreturn_dead_instance_refuse "undefined method 'missing_method' for Int32" || { cat "$WORK/refused.log"; exit 1; }
+# A yield inside a proc literal, and a break in a block the def also calls as a proc, are hosted
+# compile errors (main_visitor.cr visit(Yield) and visit(Break)); the port refuses both by name.
+for hosted_error in "closure_yield_in_proc_refuse:can't use \`yield\` inside a proc literal or captured block" \
+                    "closure_break_captured_refuse:can't break from captured block, try using \`next\`."; do
+  if "$IYI" build --prelude empty -o "$WORK_NATIVE/invalid-closure$EXE" "$REPO_NATIVE/bench/fixtures/${hosted_error%%:*}.iyi" > "$WORK/invalid-closure.log" 2>&1 ||
+     ! grep -Fq "Error: ${hosted_error#*:}" "$WORK/invalid-closure.log"; then
+    echo "INVALID: hosted compiler did not reject ${hosted_error%%:*}"
+    cat "$WORK/invalid-closure.log"
+    exit 1
+  fi
+  check_refusal "${hosted_error%%:*}" "${hosted_error#*:}" || { cat "$WORK/refused.log"; exit 1; }
+done
+prove_mutation 'break in a captured block is accepted' "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "      return refuse(node, \"can't break from captured block, try using \`next\`.\")" '      node.target = nil' -- check_refusal_mutant closure_break_captured_refuse "can't break from captured block, try using \`next\`." || status=1
+prove_mutation 'dispatched block call joins the first target result' "$REPO/src/compiler/lower/call.iyi" \
+  '        result = low.analysed.call_result(node, arm.return_type)' \
+  '        result = low.analysed.call_result(node, targets[0].return_type)' -- check_mutant lower_union_block_join || status=1
+prove_mutation 'dispatched argument is downcast to a wider parameter' "$REPO/src/compiler/lower/call.iyi" \
+  '        elsif !arg_types[i].is_a?(NoReturnType) && arg_types[i].implements?(params[i])
+          passed = upcast(low, passed, arg_types[i], params[i])
+        else' \
+  '        else' -- check_mutant lower_union_block_join || status=1
 echo 'unsupported primitive self and nested proc: refused without an output binary'
 prove_mutation 'program closure facts omitted' "$REPO/src/compiler/lower/lower.iyi" \
   'low.current_context.closure_facts = facts' 'low.current_context.closure_facts = nil' -- check_mutant lower_closure_top_level || status=1

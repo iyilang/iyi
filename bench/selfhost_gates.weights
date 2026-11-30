@@ -29,11 +29,10 @@
 #
 # selfhost_bodies_1 and selfhost_bodies_2 are selfhost_bodies_exercise cut in
 # two (2809.6 s: run 46323532423 job 141537587844; darwin 2013, windows 5563).
-# Until a run measures them, each half's weight is an estimate: that gate's
-# seconds shared where the cut falls (by the count and kind of its proofs:
-# those that rerun the fixture corpus, bodies_at_floor, cost most), plus the
-# oracle and typed-dump build that both halves now make, and the darwin and
-# windows seconds in the same shares.
+# Their Linux seconds are measured, in run 46402299001's first dealing (part 1
+# on a shard whose other gates ran at 1.0 to 1.55 times their weights). Their
+# darwin and windows seconds are estimates until a run measures them: that
+# gate's seconds there, in the halves' Linux shares.
 
 native_amd64_codegen_exercise 404              # linux 403.9: run 46347826920 job 141614801303; darwin 7, windows 33
 native_asm_exercise 22                         # linux 21.6: run 46347826920 job 141614801361; darwin 14, windows 52
@@ -62,8 +61,8 @@ native_whole_program_exercise 1488             # linux 1487.8: run 46347826920 j
 native_x86_64_exercise 22                      # linux 21.8: run 46347826920 job 141614801294; darwin 9, windows 32
 selfhost_arg_arms_exercise 244                 # linux 243.6: run 46323532423 job 141537587713; darwin 72, windows 421
 selfhost_ast_exercise 38                       # linux 37.4: run 46347826920 job 141614801378; darwin 22, windows 85
-selfhost_bodies_1_exercise 1400                # estimate until a run measures it: linux 1400, darwin 1000, windows 2770; see the header
-selfhost_bodies_2_exercise 1460                # estimate until a run measures it: linux 1460, darwin 1050, windows 2890; see the header
+selfhost_bodies_1_exercise 1897                # linux 1897: run 46402299001 job 141792519118; darwin 1360, windows 3760 (estimates, see the header)
+selfhost_bodies_2_exercise 1478                # linux 1478: run 46402299001 job 141792519156; darwin 1060, windows 2930 (estimates, see the header)
 selfhost_call_cover_exercise 31                # linux 30.7: run 46347826920 job 141614801361; darwin 7, windows 49
 selfhost_closures_exercise 142                 # linux 141.1: run 46347826920 job 141614801294; darwin 51, windows 172
 selfhost_codegen_exercise 398                  # linux 397.1: run 46347826920 job 141614801303; darwin 121, windows 442

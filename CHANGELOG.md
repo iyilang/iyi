@@ -567,7 +567,7 @@
   `bench/selfhost_bodies.floor`.
   `bench/selfhost_gates.sh` deals nine shards, and the Linux, darwin and
   Windows self-host jobs run nine each: by the weights the heaviest shard
-  holds 43 minutes of gates on Linux, 32 on darwin and 78 on Windows,
+  holds 44 minutes of gates on Linux, 33 on darwin and 84 on Windows,
   where eight held 48, 36 and 95. The Linux limit stays 90 minutes. The
   Windows shards need a new `selfhost-ir-oracle` job, which builds the
   compiler and exports the Linux LLVM references `native_ir_exercise`

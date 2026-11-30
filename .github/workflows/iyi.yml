@@ -5984,8 +5984,8 @@ jobs:
   # minutes each by the weights (84 on such a runner), and runs 46293139696,
   # 46293157948 and 46347826920 each lost a Linux shard at 90 minutes, the last
   # after 5,135 s inside selfhost_bodies, which took 2,810 s on its own and is
-  # two gates now (selfhost_bodies_1 and _2). Nine hold 43 minutes on Linux,
-  # 32 on darwin and 78 on Windows by the weights, about 75 on a slower Linux
+  # two gates now (selfhost_bodies_1 and _2). Nine hold 44 minutes on Linux,
+  # 33 on darwin and 84 on Windows by the weights, about 77 on a slower Linux
   # runner before 2 to 3.5 minutes of setup. ci_plan_exercise holds each host
   # to the driver's one count. The limits stay until a run dealt this way has
   # been measured.

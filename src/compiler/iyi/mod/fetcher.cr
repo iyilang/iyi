@@ -423,7 +423,9 @@ module Iyi::Mod
       # keeps the ten most recent build directories, leaves `mod` alone
       # (`CacheDir::NOT_BUILDS`): a checkout iyi.sum pins is what a build
       # with no network reads, and `clear_cache` is what removes it.
-      Iyi::CacheDir.instance.join(File.join("mod", "#{path}@v#{version}"))
+      # The path is escaped as the download cache's is, so two paths that
+      # differ only in case never share a checkout on a case-folding disk.
+      Iyi::CacheDir.instance.join(File.join("mod", "#{Proxy.escape(path)}@v#{version}"))
     end
   end
 end

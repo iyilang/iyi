@@ -96,6 +96,7 @@ sem_bodies_recursive_inferred_no_base.iyi	bare	2	2	1	1
 sem_bodies_recursive_named_default.iyi	bare	3	3	17	16
 sem_bodies_restriction_scope.iyi	prelude	12	12	0	0
 sem_bodies_return_contract.iyi	prelude	38	37	33	32
+sem_bodies_self_receiver.iyi	prelude	45	45	26	26
 sem_bodies_self_return.iyi	bare	10	10	13	6
 sem_bodies_setter_value.iyi	bare	27	27	29	15
 sem_bodies_splat_restriction.iyi	bare	10	10	7	7

@@ -28,7 +28,7 @@ import compiler/types/filters::{TypeFilter, TypeFilterSpec}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/restrictions::{TypeRestrictions}
-import compiler/types/lookup::{LookupError}
+import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/semantic/restrictions::{ArgRestriction, FreeBindings}
 import compiler/semantic/match::{CallSignature, CallMatch}
 import compiler/semantic/match::{Match, NumericAutocast}
@@ -948,6 +948,15 @@ pub class MainVisitor < TypeNodeHost
       found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance)
       return found.as(Type) unless found.is_a?(LookupError)
     end
+    # Hosted call.cr:1609-1612 reads a def's annotation in the type that defines it with
+    # self_type: the receiver's instance type, so a `self` written inside it (`Array(self)`
+    # on a class method of `Enum` or a superclass) is the receiver, not the definer.
+    if receiver = owner
+      if !receiver.is_a?(SemanticProgram) && mentions_self?(node)
+        found = TypeLookup.new(type_node_system(@program).instances, TypeQueries.instance_type(receiver)).lookup(@current_type, node)
+        return found.as(Type) unless found.is_a?(LookupError)
+      end
+    end
     if quiet = @program.lookup_type_node?(node, @current_type)
       return TypeQueries.virtual_type(quiet)
     end
@@ -959,6 +968,27 @@ pub class MainVisitor < TypeNodeHost
       return found.as(Type) unless found.is_a?(LookupError)
     end
     TypeQueries.virtual_type(@program.lookup_type_node(node, @current_type))
+  end
+
+  # Whether a written type says `self` anywhere inside it.
+  def mentions_self?(node : ASTNode?) : Bool
+    return false if node.nil?
+    return true if node.is_a?(Self)
+    if node.is_a?(Generic)
+      generic = node.as(Generic)
+      return mentions_self?(generic.name) || generic.type_vars.any? { |arg| mentions_self?(arg) }
+    end
+    return node.as(Union).types.any? { |member| mentions_self?(member) } if node.is_a?(Union)
+    return mentions_self?(node.as(Metaclass).name) if node.is_a?(Metaclass)
+    return mentions_self?(node.as(Splat).exp) if node.is_a?(Splat)
+    if node.is_a?(ProcNotation)
+      notation = node.as(ProcNotation)
+      if inputs = notation.inputs
+        return true if inputs.any? { |input| mentions_self?(input) }
+      end
+      return mentions_self?(notation.output)
+    end
+    false
   end
 
   # iyi: a class variable that is replaced keeps the @[ThreadLocal] flag of the one it replaces

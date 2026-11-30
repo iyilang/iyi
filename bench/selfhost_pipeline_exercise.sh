@@ -643,6 +643,26 @@ for bad in pipeline_import_cycle pipeline_import_missing; do
   fi
 done
 
+echo "== 4f. Equally strict overloads: the one written last runs"
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_overload_equivalent.iyi" > "$WORK/overload_equivalent.hosted" 2>&1 &&
+   target_fixture_check "$WORK/tool$EXE" pipeline_overload_equivalent overload_equivalent; then
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then
+    if cmp -s "$WORK/overload_equivalent.hosted" "$WORK/overload_equivalent.run.out"; then
+      echo "  the overload written last runs on hosted and native: $(tr '\n' ' ' < "$WORK/overload_equivalent.hosted")"
+    else
+      echo "  FAIL: equally strict overloads print differently"
+      diff "$WORK/overload_equivalent.hosted" "$WORK/overload_equivalent.run.out" | head -20
+      status=1
+    fi
+  else
+    echo "  hosted runs the program; native target emitted"
+  fi
+else
+  echo "  FAIL: equally strict overloads"
+  cat "$WORK/overload_equivalent.hosted"
+  status=1
+fi
+
 echo
 echo "== 5. Mutation proofs: the gate must catch each patch"
 # The check rebuilds the tool from the patched source and requires: one fixture that links and runs equal, a

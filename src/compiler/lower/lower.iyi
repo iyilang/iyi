@@ -745,6 +745,12 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(Yield)
+    # A yield through a captured block is the `block.call(exps)` body typing expanded it to (hosted
+    # main_visitor.cr:1229-1237); hosted cleanup lowers that call in its place.
+    if expanded = low.analysed.expansions[node]?
+      codegen_node(low, expanded)
+      return
+    end
     lower_yield(low, node.as(Yield))
     return
   end

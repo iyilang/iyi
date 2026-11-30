@@ -1,0 +1,25 @@
+# A `yield` in a def whose block is captured (the def also passes `&block` on): hosted MainVisitor#visit(Yield)
+# (main_visitor.cr:1229-1237) expands it to `block.call(exps)`, typed and lowered as that call.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Walker
+  def self.each_one(&block : Int32 -> Nil) : Nil
+    yield 3
+    forward(&block)
+  end
+
+  def self.forward(&block : Int32 -> Nil) : Nil
+    block.call(4)
+  end
+end
+
+def total : Int32
+  sum = 10
+  Walker.each_one { |x| sum = sum &* x; nil }
+  sum
+end
+
+LibC.exit(1) unless total == 120
+LibC.exit(42)

@@ -3471,6 +3471,29 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : Yield) : Bool
+    # A yield in a def whose block is captured (the call's block became a proc literal) is `block.call(exps)`
+    # (hosted main_visitor.cr:1229-1237): typed as that call, its type the call's; the lowering reads the call from
+    # `expansions`. It is not one of the block's yields, which take the block's type.
+    if @current_call_block
+      if cd = @current_def
+        if cd.uses_block_arg?
+          if ba = cd.block_arg
+            expanded = @expansions[node]?
+            if expanded.nil?
+              call = Call.new(Var.new(ba.name), "call", node.exps.dup)
+              call.location = node.location
+              expanded = call
+              @expansions[node] = call
+            end
+            expanded.accept(self)
+            if et = child_type(expanded)
+              set_type(node, et)
+            end
+            return false
+          end
+        end
+      end
+    end
     if yn = @current_yield_nodes
       yn << node
     end

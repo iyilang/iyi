@@ -1,0 +1,14 @@
+trait Go
+  abstract def put(x : Int32) : Nil
+  abstract def add(other : self) : Nil
+end
+
+struct Box(T)
+  def add(other : self) : Nil
+  end
+end
+
+impl Go for Box(T) forall T
+  def put(x : T) : Nil
+  end
+end

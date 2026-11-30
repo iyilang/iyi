@@ -1,0 +1,21 @@
+trait Map
+  abstract def map(x : U) : U forall U
+end
+
+struct Y
+end
+
+impl Map for Y
+  def map(x : U) : U forall U
+    x
+  end
+end
+
+struct Z
+end
+
+impl Map for Z
+  def map(x : V) : V forall V
+    x
+  end
+end

@@ -264,6 +264,7 @@ bench/fixtures/lowcall_untyped_dead_locals.iyi@linux-x86_64 native
 bench/fixtures/lowcall_while_next_flow.iyi run-equal
 bench/fixtures/lowcall_while_next_flow.iyi@linux-x86_64 native
 bench/fixtures/lower_abstract_def_implemented.iyi run-equal
+bench/fixtures/lower_abstract_def_implemented.iyi@linux-x86_64 native
 bench/fixtures/lower_and.iyi run-equal
 bench/fixtures/lower_and.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_and_effect.iyi run-equal
@@ -289,12 +290,19 @@ bench/fixtures/lower_case_actual_types.iyi@linux-x86_64 native
 bench/fixtures/lower_case_enum_value.iyi run-equal
 bench/fixtures/lower_case_enum_value.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_case_exhaustive_bool.iyi run-equal
+bench/fixtures/lower_case_exhaustive_bool.iyi@linux-x86_64 native
+bench/fixtures/lower_case_exhaustive_dead.iyi@linux-x86_64 native
 bench/fixtures/lower_case_exhaustive_enum.iyi run-equal
+bench/fixtures/lower_case_exhaustive_enum.iyi@linux-x86_64 native
+bench/fixtures/lower_case_exhaustive_enum_predicate.iyi@linux-x86_64 native
 bench/fixtures/lower_case_exhaustive_restricted.iyi run-equal
+bench/fixtures/lower_case_exhaustive_restricted.iyi@linux-x86_64 native
 bench/fixtures/lower_case_exhaustive_union.iyi run-equal
+bench/fixtures/lower_case_exhaustive_union.iyi@linux-x86_64 native
 bench/fixtures/lower_case_nilable_struct.iyi run-equal
 bench/fixtures/lower_case_nilable_struct.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_case_when_noelse.iyi run-equal
+bench/fixtures/lower_case_when_noelse.iyi@linux-x86_64 native
 bench/fixtures/lower_cast.iyi run-equal
 bench/fixtures/lower_cast.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_char.iyi run-equal

@@ -5,12 +5,12 @@ module Iyi::Mod
   # The module archive is a ZIP of stored files, rooted at path@version.
   # It never contains links, devices or paths outside that root.
   module Zip
-    LIMIT = 500_i64 * 1024 * 1024
-    MOD_LIMIT = 16_i64 * 1024 * 1024
-    LOCAL = 0x04034b50_u32
-    CENTRAL = 0x02014b50_u32
+    LIMIT      = 500_i64 * 1024 * 1024
+    MOD_LIMIT  = 16_i64 * 1024 * 1024
+    LOCAL      = 0x04034b50_u32
+    CENTRAL    = 0x02014b50_u32
     END_RECORD = 0x06054b50_u32
-    CRC_TABLE = Array(UInt32).new(256) do |i|
+    CRC_TABLE  = Array(UInt32).new(256) do |i|
       value = i.to_u32
       8.times { value = (value & 1) == 1 ? (value >> 1) ^ 0xedb88320_u32 : value >> 1 }
       value

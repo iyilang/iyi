@@ -904,13 +904,12 @@ pub def receiver_owner(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Type
     if owner.is_a?(GenericClassInstanceMetaclassType)
       return owner
     end
-    # A class method of a non-generic class, module or enum passes no self.
+    # A class method of a non-generic class, module or enum passes no self, and so does one called through the bare
+    # generic name (`Channel.wake` inside `Channel(T)`): the path is the generic class itself, whose metaclass is a
+    # plain MetaclassType, and hosted `passed_as_self?` is false for every MetaclassType (codegen/types.cr:6-19).
     # The analysed target can also name a def inherited by the metaclass.
     inst = owner.as(MetaclassType).instance_type
-    if inst.is_a?(GenericClassType)
-      pending_visit_node("the receiver of #{node.name} is the uninstantiated generic #{owner.full_name}: typing has not instantiated the owner")
-    end
-    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType)) && !inst.is_a?(NilType)
+    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)
       pending_visit_node("a class method call on #{owner.full_name} (hosted call.cr: prepare_call_args, a generic or builtin metaclass)")
     end
     if owner.as(MetaclassType).defs[node.name]?.nil?

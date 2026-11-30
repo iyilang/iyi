@@ -1,0 +1,32 @@
+# `sizeof(T)` in a generic instance's method and in a `forall` def: hosted typing folds each to an Int32 literal
+# measured from the instance's `T` (main_visitor.cr visit_size_or_align_of). The exit status reports a wrong size.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+struct Pair
+  def initialize(@a : Int64, @b : Int8)
+  end
+end
+
+class Box(T)
+  def initialize(@value : T)
+  end
+
+  def width : Int32
+    sizeof(T)
+  end
+end
+
+def measure(value : T) : Int32 forall T
+  sizeof(T)
+end
+
+LibC.exit(1) unless measure(1_i8) == 1
+LibC.exit(2) unless measure(1_i64) == 8
+LibC.exit(3) unless measure(Pair.new(1_i64, 2_i8)) == 16
+LibC.exit(4) unless Box(Int16).new(3_i16).width == 2
+LibC.exit(5) unless Box(Pair).new(Pair.new(1_i64, 2_i8)).width == 16
+LibC.exit(6) unless measure(Box(Int32).new(1)) == 8
+LibC.exit(7) unless measure(true) == 1
+LibC.exit(sizeof(Pair) &+ Box(UInt8).new(1_u8).width)

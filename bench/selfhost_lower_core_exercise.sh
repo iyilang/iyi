@@ -1016,6 +1016,9 @@ prove_mutation "a long string constant is truncated after twenty characters" "$R
   'name_text = first_chars(name_text, 19) + "..."' 'name_text = first_chars(name_text, 20) + "..."' -- long_name_check || status=1
 prove_mutation "a non-ASCII long string constant is cut in bytes, not characters" "$REPO/src/compiler/lower/helpers.iyi" \
   'name_text = first_chars(name_text, 19) + "..."' 'name_text = name_text[0, 19] + "..."' -- nonascii_name_check || status=1
+prove_mutation "a sizeof measures the alignment" "$REPO/src/compiler/lower/lower.iyi" \
+  '  size = subject.is_a?(VoidType) ? 1_i64 : low.typer.size_of(low.typer.llvm_type(subject))' \
+  '  size = subject.is_a?(VoidType) ? 1_i64 : low.typer.align_of(low.typer.llvm_type(subject)).to_i64' -- lower_core_check || status=1
 prove_mutation "a renamed global takes the number after the next" "$REPO/src/compiler/lower/helpers.iyi" \
   'candidate = name + "." + low.last_unique.to_s' 'candidate = name + "." + (low.last_unique + 1_i64).to_s' -- collide_name_check || status=1
 prove_mutation "a taken global name receives a nonstandard suffix" "$REPO/src/compiler/lower/helpers.iyi" \

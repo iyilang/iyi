@@ -1417,6 +1417,20 @@
 
 ### Fixed
 
+- **Stage one lowers `sizeof(T)` and a class method called through a
+  generic's bare name, so Channel's `send`, `receive` and `close` lower.**
+  `IyiScheduler.forget(slot)` measures `sizeof(T)`, and `Channel(T)#send`
+  calls `Channel.wake(woken)`. Both were refused by name, and every Channel
+  program with them. Hosted typing folds `sizeof` to an Int32 literal
+  measured on the instance's `T` (`visit_size_or_align_of`), and the port
+  now emits the same number from its own layout. It still refuses by name
+  the cases hosted leaves unfolded: `typeof`, a module, an abstract struct.
+  A class method reached through the bare generic name gets no self, which
+  is what hosted `passed_as_self?` says for every metaclass.
+  `lower_sizeof_generic` (exit 17) and `lowcall_generic_bare_class_method`
+  (exit 28) run the same as hosted on darwin. The lowering gates catch a
+  `sizeof` that measures the alignment, and the bare call refused again.
+
 - **The darwin fresh-runner receipt audit hits when the project's Mac runs
   its producer on another runner.** The Mac's three runners have three work
   directories and PATHs, and a receipt's keys take in paths: `TMPDIR` and

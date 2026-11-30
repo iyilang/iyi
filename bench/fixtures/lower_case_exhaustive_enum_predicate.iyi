@@ -29,10 +29,10 @@ end
 
 def pair(left : Color, right : Color) : Int32
   case {left, right}
-  in {.red?, _}          then 8
-  in {.green?, .red?}    then 16
-  in {.green?, _}        then 32
-  in {.dark_blue?, _}    then 64
+  in {.red?, _}       then 8
+  in {.green?, .red?} then 16
+  in {.green?, _}     then 32
+  in {.dark_blue?, _} then 64
   end
 end
 

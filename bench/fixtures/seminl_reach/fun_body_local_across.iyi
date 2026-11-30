@@ -13,7 +13,6 @@ class SeminlPrior
   {% end %}
 end
 
-@[Unsafe("a C function is not checked by the compiler")]
 fun probe_locals(argc : Int32) : Int32
   x = 1
   {% if true %}

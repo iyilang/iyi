@@ -1,11 +1,11 @@
 module compiler/semantic/restrictions
 
 import compiler/syntax/ast::{ASTNode, Arg, Def, Generic, Metaclass, Path, ProcNotation, Self, Splat, Union, Visibility}
-import compiler/semantic/top_level::{AliasType, GenericClassType, ModuleType, NamedType, Type, TypeParameterType, UnionType}
+import compiler/semantic/top_level::{AliasType, GenericClassType, MetaclassType, ModuleType, NamedType, Type, TypeParameterType, UnionType}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/types::{GenericInstanceType, TupleInstanceType, TypeQueries, TypeSplat}
+import compiler/types/types::{GenericInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType}
 
 # The answer to "what does this argument's restriction name": a type, nil when
 # the argument has no restriction, or an error message when the written type does
@@ -358,6 +358,9 @@ pub class ArgRestriction
     if node.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)
       return ArgRestriction.restrict_generic(ts, scope, node.as(Generic), arg_type.as(GenericInstanceType), owner, free, bound)
     end
+    if node.is_a?(Metaclass) && FreeBindings.mentions?(node, free)
+      return ArgRestriction.restrict_metaclass(ts, scope, node.as(Metaclass), arg_type, owner, free, bound)
+    end
     if FreeBindings.mentions?(node, free)
       return RestrictResult.no_match
     end
@@ -372,6 +375,32 @@ pub class ArgRestriction
     restricted = ts.restrict(concrete_arg.as(Type), allowed.as(Type))
     return RestrictResult.no_match if restricted.nil?
     RestrictResult.matched(restricted.as(Type))
+  end
+
+  # `H.class` against a metaclass argument (`SHA384`): the instance is restricted by `H`, which binds
+  # it, and the argument matches when that leaves the instance as it was (hosted restrictions.cr
+  # MetaclassType and GenericClassInstanceMetaclassType#restrict(Metaclass) 1601-1638, and the union's
+  # members each restricted, 1139-1150). A virtual metaclass is held to the same rule.
+  def self.restrict_metaclass(ts : TypeSystem, scope : ModuleType, node : Metaclass, arg_type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type)) : RestrictResult
+    if arg_type.is_a?(UnionType)
+      matched = [] of Type
+      arg_type.as(UnionType).union_types.each do |member|
+        one = ArgRestriction.restrict_metaclass(ts, scope, node, member, owner, free, bound)
+        return one if one.error
+        if found = one.type
+          matched << found
+        end
+      end
+      return RestrictResult.no_match if matched.empty?
+      return RestrictResult.matched(TypeMerge.merge_all(ts.program, matched))
+    end
+    return RestrictResult.no_match unless arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
+    instance = TypeQueries.instance_type(arg_type)
+    inner = ArgRestriction.restrict_argument(ts, scope, node.name, instance, owner, free, bound)
+    return inner if inner.error
+    restricted = inner.type
+    return RestrictResult.no_match if restricted.nil? || restricted.as(Type) != instance
+    RestrictResult.matched(arg_type)
   end
 
   # A union restriction (`Array(T)?`, `T | Nil`) takes an argument when each member of the argument is taken by some
@@ -491,6 +520,9 @@ pub class FreeBindings
     if node.is_a?(Splat)
       return FreeBindings.mentions?(node.as(Splat).exp, free)
     end
+    if node.is_a?(Metaclass)
+      return FreeBindings.mentions?(node.as(Metaclass).name, free)
+    end
     false
   end
 
@@ -521,6 +553,11 @@ pub class FreeBindings
     end
     if node.is_a?(Union)
       return FreeBindings.bind_union(node.as(Union), arg_type, free, bound)
+    end
+    if node.is_a?(Metaclass)
+      # `H.class` binds H to the metaclass argument's instance (`algorithm : H.class` given SHA384).
+      return true unless arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
+      return FreeBindings.bind(node.as(Metaclass).name, TypeQueries.instance_type(arg_type), free, bound)
     end
     if node.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)
       generic_node = node.as(Generic)

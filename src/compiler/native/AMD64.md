@@ -385,15 +385,16 @@ and stage one's `build` and `run` on a Linux x86_64 host take this target.
 darwin stays `iyi-compile-native`'s default, and IR for the other target is
 refused by its target (`the module's target is not aarch64-apple-darwin`).
 
-A program is three objects, linked in memory by `link/elf_exe.iyi` with the
-entry `_start` (`driver.iyi`: `native_program_objects`,
-`link_native_objects`):
+A program is three objects, and a fourth when it calls C, linked in memory by
+`link/elf_exe.iyi` with the entry `_start` (`driver.iyi`:
+`native_program_objects`, `link_native_objects`):
 
 | Object | From |
 |---|---|
 | the start code | `rt/start_linux_x86_64.ir`, carried as `rt/start_linux_amd64_text.iyi` (`bench/lib/gen_runtime.py --check` holds the copy to the file). The names differ on purpose: a module path cannot hold `x86_64` (the module path rule), so the module that carries the text takes `amd64`, this backend's directory name, and the IR file keeps the target's, as `start_linux_aarch64.ir` does |
 | the program | its module |
 | the runtime | `rt/builtins.ir`, with its two target lines rewritten to the program's: the helpers are plain IR and name no target anywhere else |
+| the C subset (PROTOTYPE, pending the owner's decision) | `rt/libc_linux_x86_64.ir`, carried as `rt/libc_linux_amd64_text.iyi`: only the functions the other objects leave undefined and none defines (`libc_subset_object`) |
 
 The executable is a static ELF that loads nothing: no interpreter, no dynamic
 section, no libc. The prelude issues raw system calls on Linux (SPEC III.9),
@@ -403,10 +404,21 @@ name, with nothing written:
 - a library named for the program (`@[Link]`, or a line of `<p.ir>.imports`)
   is refused: `the program links the library z, and an x86_64 Linux program
   links none: it is a static executable with no libc`;
-- a program that calls a C function is refused at the link by the function's
-  name: `undefined symbol getpid, referenced from object 1`.
+- a program that calls a C function outside the C subset is refused at the
+  link by the function's name: `undefined symbol getppid, referenced from
+  object 1`.
 
-The second is the dependency floor, not a gap to close by linking libc.
+The C subset is a prototype on the `linux-runeq` branch, pending the owner's
+decision; master keeps the dependency floor, where every C call is refused.
+It holds `exit`, `malloc`, `free`, `calloc`, `realloc`, `putchar`, `puts`,
+`getpid`, `time`, `strchr`, `memset`, `memcmp`, `abs` and `labs`, written on
+raw system calls: the empty-prelude fixtures call them, and the hosted
+compiler links them from glibc. A function of it is taken the way a linker
+takes an archive member, so a program that defines one of these names keeps
+its own. Output is unbuffered and memory is never reused; what a program can
+observe against glibc is listed at the top of the IR file, and
+`bench/native_amd64_codegen_exercise.sh` (7e) runs each function against cc
+and glibc.
 
 What the hosted IR of a real program needed from the back end:
 
@@ -552,10 +564,12 @@ x86_64:
   compare-and-exchange loop), `memset`, `memcpy` by its source, `memmove` by
   its destination, and the copy of a byval argument under each convention.
   Before the selector asked, each read or wrote at the pointer's bits.
-- 95 mutations of the selector, the encoder, the frame, the System V walk,
+- 100 mutations of the selector, the encoder, the frame, the System V walk,
   the target choice, the object's sections and symbols, the IR reader, the
-  asm constraint reader and the ELF executable linker (whose mutants are
-  built as `link_elf`), each caught.
+  asm constraint reader, the ELF executable linker (whose mutants are
+  built as `link_elf`) and the C subset (7e: the whole subset taken, none
+  taken, `putchar`'s value, `malloc`'s alignment, `puts`'s count), each
+  caught.
 
 Whole programs, on a Linux x86_64 host. Each gate keeps what it holds for
 darwin; the rows of this target are `<file>@linux-x86_64` in the same floor
@@ -566,7 +580,7 @@ file, read and written by that host alone:
   the import and `iyi-compile-native --target`, each a static ELF that runs
   equal to the hosted executable; the parser and the parser exercise agree
   with their hosted twins over the source corpus; a named library and a
-  program that calls `getpid` are each refused by name; an aarch64 Linux
+  program that calls `getppid` (outside the C subset) are each refused by name; an aarch64 Linux
   module is refused for this target by its target, on every host; no host
   tool runs. The floor's own check is tried on copies each run (a lowered
   row, a program below its row, a missing row). Five mutations: the runtime
@@ -574,16 +588,18 @@ file, read and written by that host alone:
   a named library not refused, the linker's symbols not declared for asm
   templates, and any Linux module taken for an x86_64 Linux program.
 - `bench/selfhost_pipeline_exercise.sh`, step 3b: the typed pipeline's 370
-  fixtures, hello and parse built for the target. 63 fixtures and hello run
-  equal; 252 fixtures stop at the link, which names the C function each calls
-  (`src/compiler/lower/NEEDS.md` counts them by symbol). A raise writes only
+  fixtures, hello and parse built for the target. With the C subset, 314
+  fixtures and hello run equal; one fixture stops at the link, which names
+  the C function it calls (`SecRandomCopyBytes`, a darwin framework's). On
+  master, without the subset, 63 fixtures and hello run equal and 252 stop at
+  the link (`src/compiler/lower/NEEDS.md` counts them by symbol). A raise writes only
   the rows of the host it runs on, which the gate tries on a copy of the
   floor each run: the plain rows, the table floor and `PIPELINE.md`'s block
   are darwin's, and a cross-build on another host is held to them without
   writing them.
 - `bench/selfhost_stage_one_exercise.sh`: stage one is held to its `run`
   phase, with the option, path, source-protection and library checks darwin
-  runs, and a program that calls C refused by the symbol's name.
+  runs, and a program that calls C outside the C subset (`getppid`) refused by the symbol's name.
 - `bench/selfhost_samples_exercise.sh`: the 28 samples built by stage one, 16
   the same as the hosted build and 12 refused with darwin's diagnostics, and
   two mutations of the lowering's target-specific places

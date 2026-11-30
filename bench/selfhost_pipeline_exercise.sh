@@ -20,8 +20,9 @@
 # On Linux x86_64 the fixtures, hello and parse are also built for the host's own target
 # (--target x86_64-unknown-linux-gnu: a static ELF with no libc) and run against the hosted
 # executable. Those rows are "<repo file>@linux-x86_64 <phase>" in the same floor, under the
-# same rule. A fixture that calls a C function stops at native there: the link refuses it by
-# the symbol's name, because an x86_64 Linux program links no libc.
+# same rule. A fixture that calls a C function outside the C subset (native/rt/libc_linux_x86_64.ir,
+# a prototype pending the owner's decision) stops at native there: the link refuses it by the
+# symbol's name, because an x86_64 Linux program links no libc.
 #
 # Mutation proofs patch the tool's own code (the typed branch, the program assembly, the tool's
 # refusal path), rebuild the tool, and require the check to fail. prove_mutation refuses a patch

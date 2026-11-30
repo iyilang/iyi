@@ -4814,6 +4814,47 @@ pub class TopLevelVisitor < Visitor
     "impl #{node.trait.to_s} for #{target.name.to_s}(#{params.join(", ")}) forall #{vars.join(", ")}"
   end
 
+  # The instance an alias names, as hosted prints it (`alias Fixed = Box(Int32)` is
+  # `Box(Int32)`), following an alias of an alias. Nil for an alias of anything else.
+  def impl_alias_instance_label(alias_type : AliasType) : String?
+    current = alias_type
+    seen = Set(UInt64).new
+    while seen.size <= 16
+      return nil if seen.includes?(current.object_id)
+      seen.add(current.object_id)
+      scope = current.namespace || @program
+      value = current.value
+      return impl_written_type_label(value, scope, 0) if value.is_a?(Generic)
+      return nil unless value.is_a?(Path)
+      next_type = @program.lookup_type_path?(value.as(Path), scope)
+      return nil unless next_type.is_a?(AliasType)
+      current = next_type.as(AliasType)
+    end
+    nil
+  end
+
+  # A written type as hosted Type#to_s prints what it names: each path by the full name
+  # of its type, through aliases, a generic instance with its arguments.
+  def impl_written_type_label(node : ASTNode, scope : ModuleType, depth : Int32) : String
+    return node.to_s if depth > 16
+    if node.is_a?(Generic)
+      generic = node.as(Generic)
+      args = [] of String
+      generic.type_vars.each { |arg| args << impl_written_type_label(arg, scope, depth + 1) }
+      return "#{impl_written_type_label(generic.name, scope, depth + 1)}(#{args.join(", ")})"
+    end
+    if node.is_a?(Path)
+      type = @program.lookup_type_path?(node.as(Path), scope)
+      return node.to_s if type.nil?
+      if type.is_a?(AliasType)
+        alias_type = type.as(AliasType)
+        return impl_written_type_label(alias_type.value, alias_type.namespace || @program, depth + 1)
+      end
+      return type.full_name
+    end
+    node.to_s
+  end
+
   # Hosted top_level_visitor.cr:1158-1227: the target of
   # `impl Greet for Box(T) forall T`. The names are the impl's own and bind
   # positionally to the target's parameters; a name that differs from the declared
@@ -4840,10 +4881,14 @@ pub class TopLevelVisitor < Visitor
 
     base = @program.lookup_type_node(generic.name, @current_type)
     return "undefined constant #{generic.name.to_s}" if base.is_a?(UnresolvedType)
-    # Hosted lookup_type: a constant is not a type, and an alias stands for what it names
-    # (`alias B = Box; impl Show for B(T) forall T`).
+    # Hosted lookup_type (1178-1181): a constant is not a type, and an alias stands for
+    # what it names. An alias of the generic is the generic (`alias B = Box; impl Show for
+    # B(T) forall T`); an alias of an instance is that instance, which is not generic.
     return "#{generic.name.to_s} is not a type, it's a constant" if base.is_a?(Const)
     if base.is_a?(AliasType)
+      if instance = impl_alias_instance_label(base.as(AliasType))
+        return "#{instance} is not a generic type"
+      end
       if aliased = @program.remove_alias?(base)
         base = aliased
       end

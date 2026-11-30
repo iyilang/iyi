@@ -128,6 +128,7 @@ src/compiler/native/link/pe_imports.iyi semantic
 src/compiler/native/lower.iyi parse
 src/compiler/native/mir.iyi parse
 src/compiler/native/mir_clean.iyi parse
+src/compiler/native/mir_const.iyi parse
 src/compiler/native/obj/coff.iyi parse
 src/compiler/native/obj/elf.iyi parse
 src/compiler/native/obj/macho.iyi parse
@@ -180,7 +181,6 @@ src/compiler/syntax/parser.iyi parse
 src/compiler/syntax/token.iyi semantic
 src/compiler/syntax/transformer.iyi parse
 src/compiler/syntax/visitor.iyi parse
-src/compiler/tools/bind.iyi parse
 src/compiler/tools/compile.iyi parse
 src/compiler/tools/compile_native.iyi parse
 src/compiler/tools/format.iyi parse

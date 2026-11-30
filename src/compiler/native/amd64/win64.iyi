@@ -533,9 +533,10 @@ pub def win64_eh_tables(fn : MFunction, calls : Array({Int64, Int64, Int32, Int3
   end
   put_word(b, ips.size.to_i64)
   put_address(b, r, -2, at + ip_at)
-  put_word(b, f.offsets[eh.unwind_help]) # unwind-help-offset
-  put_word(b, 0_i64)                     # no exception specification list
-  put_word(b, 1_i64)                     # EHFlags: FI_EHS_FLAG, as clang states for C++
+  # unwind-help-offset; no exception specification list; EHFlags: FI_EHS_FLAG, as clang states for C++
+  put_word(b, f.offsets[eh.unwind_help])
+  put_word(b, 0_i64)
+  put_word(b, 1_i64)
   eh.unwind_map.each do |row|
     put_word(b, row[0].to_i64)
     if row[1] >= 0

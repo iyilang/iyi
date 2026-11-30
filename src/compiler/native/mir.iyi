@@ -352,12 +352,12 @@ end
 # selector fills the funclets, the handlers, the unwind map and the try map; the frame layout fills each funclet's
 # saves, allocation and ParentFrameOffset, and the rbp offset of the parent's body.
 pub class EhFunclet
-  property entry : Int32     # its first MIR block
-  getter catch : Bool        # a catch funclet, else a cleanup
-  getter base_state : Int32  # the state of its own code: its handler's for a catch, -1 for a cleanup
-  property gprs : Array(Int32) # the callee-saved general registers its prologue pushes after rbp
-  property fprs : Array(Int32) # the callee-saved xmm registers it stores
-  property alloc : Int64       # what its prologue subtracts from rsp
+  property entry : Int32               # its first MIR block
+  getter catch : Bool                  # a catch funclet, else a cleanup
+  getter base_state : Int32            # the state of its own code: its handler's for a catch, -1 for a cleanup
+  property gprs : Array(Int32)         # the callee-saved general registers its prologue pushes after rbp
+  property fprs : Array(Int32)         # the callee-saved xmm registers it stores
+  property alloc : Int64               # what its prologue subtracts from rsp
   property parent_frame_offset : Int64 # where its prologue stored rdx, above its rsp after the prologue
 
   def initialize(@entry : Int32, @catch : Bool, @base_state : Int32)
@@ -395,8 +395,8 @@ pub class EhInfo
   getter funclets : Array(EhFunclet)
   getter unwind_map : Array({Int32, Int32}) # per state: the state it unwinds to, and the cleanup funclet or -1
   getter tries : Array(EhTry)
-  getter unwind_help : Int32                # the frame slot the prologue sets to -2
-  property parent_rbp : Int64               # rbp minus rsp in the parent's body
+  getter unwind_help : Int32  # the frame slot the prologue sets to -2
+  property parent_rbp : Int64 # rbp minus rsp in the parent's body
 
   def initialize(@funclets : Array(EhFunclet), @unwind_map : Array({Int32, Int32}), @tries : Array(EhTry), @unwind_help : Int32)
     @parent_rbp = 0_i64

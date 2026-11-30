@@ -41,8 +41,10 @@ pub class FnEncoder
   property frame : FrameInfo
   property failure : String?
   property table_syms : Array(Int32) # the symbol of each jump table of the function, by table index
-  property in_funclet : Bool         # the instructions are a funclet's: frame slots are addressed from rbp
-  property parent_rbp : Int64        # rbp minus rsp in the parent's body (EhInfo#parent_rbp)
+  # the instructions are a funclet's: frame slots are addressed from rbp
+  property in_funclet : Bool
+  # rbp minus rsp in the parent's body (EhInfo#parent_rbp)
+  property parent_rbp : Int64
 
   def initialize(@frame : FrameInfo)
     @bytes = [] of UInt8

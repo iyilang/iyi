@@ -113,6 +113,7 @@ src/compiler/native/amd64/isel.iyi 2
 src/compiler/native/amd64/opcodes.iyi 2
 src/compiler/native/amd64/regs.iyi 4
 src/compiler/native/amd64/win64.iyi 1
+src/compiler/native/amd64/win64_eh.iyi 6
 src/compiler/native/asm/constraints.iyi 7
 src/compiler/native/asm/inventory.iyi 9
 src/compiler/native/const_expr.iyi 3
@@ -129,7 +130,7 @@ src/compiler/native/link/macho_exe.iyi 9
 src/compiler/native/link/pe_exe.iyi 4
 src/compiler/native/link/pe_imports.iyi 4
 src/compiler/native/lower.iyi 5
-src/compiler/native/mir.iyi 14
+src/compiler/native/mir.iyi 18
 src/compiler/native/mir_clean.iyi 1
 src/compiler/native/obj/coff.iyi 5
 src/compiler/native/obj/elf.iyi 5

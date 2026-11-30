@@ -30,13 +30,20 @@ pub class EhPlanTry
 end
 
 pub class EhPlan
-  getter color : Array(Int32)               # per IR block: -1 for the function's own code, else its funclet
-  getter funclet_pads : Array(Inst)         # per funclet: its catchpad or cleanuppad
-  getter funclet_blocks : Array(Int32)      # per funclet: the IR block its pad starts
-  getter funclet_base : Array(Int32)        # per funclet: the state of its code (a cleanup's is -1)
-  getter invoke_state : Hash(Inst, Int32)   # per invoke: the state of its call
-  getter resume_blocks : Hash(Inst, Array(Int32)) # per invoke: the IR blocks a catch it reaches resumes at
-  getter unwind_map : Array({Int32, Int32}) # per state: the state it unwinds to, and the cleanup's funclet or -1
+  # per IR block: -1 for the function's own code, else its funclet
+  getter color : Array(Int32)
+  # per funclet: its catchpad or cleanuppad
+  getter funclet_pads : Array(Inst)
+  # per funclet: the IR block its pad starts
+  getter funclet_blocks : Array(Int32)
+  # per funclet: the state of its code (a cleanup's is -1)
+  getter funclet_base : Array(Int32)
+  # per invoke: the state of its call
+  getter invoke_state : Hash(Inst, Int32)
+  # per invoke: the IR blocks a catch it reaches resumes at
+  getter resume_blocks : Hash(Inst, Array(Int32))
+  # per state: the state it unwinds to, and the cleanup's funclet or -1
+  getter unwind_map : Array({Int32, Int32})
   getter tries : Array(EhPlanTry)
 
   def initialize(@color : Array(Int32), @funclet_pads : Array(Inst), @funclet_blocks : Array(Int32), @funclet_base : Array(Int32), @invoke_state : Hash(Inst, Int32), @resume_blocks : Hash(Inst, Array(Int32)), @unwind_map : Array({Int32, Int32}), @tries : Array(EhPlanTry))
@@ -432,8 +439,7 @@ class EhAnalysis
     @pads.each do |p|
       next unless p.op == Op::CatchPad
       a = p.args
-      ok = a.size == 4 && (a[1].is_a?(Global) || none?(a[1])) && a[2].is_a?(Inst) && a[2].as(Inst).op == Op::ConstInt &&
-           (none?(a[3]) || (a[3].is_a?(Inst) && a[3].as(Inst).op == Op::Alloca))
+      ok = a.size == 4 && (a[1].is_a?(Global) || none?(a[1])) && a[2].is_a?(Inst) && a[2].as(Inst).op == Op::ConstInt && (none?(a[3]) || (a[3].is_a?(Inst) && a[3].as(Inst).op == Op::Alloca))
       unless ok
         fail("catchpad %#{p.name} does not name a type descriptor, its adjectives and a catch object's alloca, as the C++ personality's do")
         return

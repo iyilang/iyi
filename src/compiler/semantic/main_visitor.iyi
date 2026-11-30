@@ -47,6 +47,11 @@ end
 
 ARGDISPATCH_TRACE = argdispatch_trace_requested?
 
+# Hosted main_visitor.cr visit(Yield): a yield in a defer's cleanup proc, and in any other proc
+# literal or captured block.
+DEFER_YIELD_REFUSAL = "`yield` can't run in a `defer`\n\nA panic runs what was deferred from a proc the cleanup is registered as (SPEC.md III.1.4), and a proc has no block to yield to. Capture the block (`&block`) and write `defer block.call`."
+PROC_YIELD_REFUSAL = "can't use `yield` inside a proc literal or captured block"
+
 # One construct the body typing could not type or refused, as the pipeline's
 # refusal table reads it. `file` is nil and `line` and `column` are 0 when the
 # node has no location. `def_name` is the def whose body was being typed, named
@@ -388,8 +393,9 @@ pub class MainVisitor < TypeNodeHost
   property call_arguments : NodeMap(Array(ASTNode))
   property current_def : Def?
   property super_barrier : String? = nil
-  # Set while typing a proc literal's or captured block's body; hosted @fun_literal_context.
-  property fun_literal_context : Bool = false
+  # While typing a proc literal's or captured block's body (hosted @fun_literal_context, and
+  # @typed_def.iyi_defer? for a defer's cleanup proc): the refusal a yield there gets.
+  property fun_literal_context : String? = nil
   property current_call_block : Block?
   @clash_call : Call?
   property current_block_context_vars : Hash(String, Type)?
@@ -2967,9 +2973,9 @@ pub class MainVisitor < TypeNodeHost
     # Captured blocks run as proc arguments, not as the caller's inlined block.
     # As in hosted visit(Yield), type the generated block.call in this def's
     # context; a yield inside an ordinary nested block retains its writer's def.
-    # Hosted main_visitor.cr visit(Yield): no yield inside a proc literal or captured block.
-    if @fun_literal_context
-      return refuse(node, "can't use `yield` inside a proc literal or captured block")
+    # Hosted main_visitor.cr visit(Yield): no yield inside a proc literal, captured block or defer.
+    if reason = @fun_literal_context
+      return refuse(node, reason)
     end
     if definition = @current_def
       if definition.uses_block_arg?
@@ -4547,7 +4553,7 @@ pub class MainVisitor < TypeNodeHost
                 saved_super_barrier = @super_barrier
                 saved_fun_literal_context = @fun_literal_context
                 @super_barrier = "a captured block"
-                @fun_literal_context = true
+                @fun_literal_context = PROC_YIELD_REFUSAL
                 literal_args = [] of Arg
                 input_types.each_with_index do |input_type, index|
                   name = index < blk.args.size ? blk.args[index].name : "__arg#{index}"
@@ -4899,7 +4905,7 @@ pub class MainVisitor < TypeNodeHost
     saved_super_barrier = @super_barrier
     saved_fun_literal_context = @fun_literal_context
     @super_barrier = nil
-    @fun_literal_context = false
+    @fun_literal_context = nil
     body.as(ASTNode).accept(self)
     @super_barrier = saved_super_barrier
     @fun_literal_context = saved_fun_literal_context
@@ -4959,7 +4965,7 @@ pub class MainVisitor < TypeNodeHost
         remember_def_instance(cache_key, target_def, commit_pass ? assumed : estimate)
         recursive_frame.estimate = commit_pass ? assumed : estimate
         @super_barrier = nil
-        @fun_literal_context = false
+        @fun_literal_context = nil
         body.as(ASTNode).accept(self)
         @super_barrier = saved_super_barrier
         @fun_literal_context = saved_fun_literal_context
@@ -6471,7 +6477,7 @@ pub class MainVisitor < TypeNodeHost
     # (hosted main_visitor.cr 1416-1423).
     inner.scope = @scope
     inner.super_barrier = "a proc literal"
-    inner.fun_literal_context = true
+    inner.fun_literal_context = def_node.iyi_defer? ? DEFER_YIELD_REFUSAL : PROC_YIELD_REFUSAL
     # Returns from the literal or its yielded blocks belong to this proc.
     inner.return_types = [] of Type?
     old_imports = @program.current_imports

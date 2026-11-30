@@ -364,10 +364,11 @@ jobs:
           # PATH is part of every receipt's link key, and on Windows the fresh
           # runner may boot another image version whose PATH differs in tools
           # no test uses (run 46018941138: all 17 receipts missed under equal
-          # profiles). Every step that records or reads receipts runs iyi
-          # through bench/stale_ci.sh pinned-iyi: on Windows under the
-          # system's, Visual Studio's, the SDK's and Git's directories,
-          # elsewhere under the job's own PATH.
+          # profiles); the project's Mac's runners have PATHs of their own.
+          # Every step that records or reads receipts runs iyi through
+          # bench/stale_ci.sh pinned-iyi: on Windows under the system's,
+          # Visual Studio's, the SDK's and Git's directories, on macOS under
+          # the system's and Homebrew's, elsewhere under the job's own PATH.
           bash bench/stale_ci.sh pinned-iyi test "${args[@]}" "${tests[@]}"
 
       # archive: false leaves the uploaded JSON unhashed by an outer zip. The
@@ -719,9 +720,28 @@ jobs:
           # directories, and no compiler or linker flags of the machine's.
           # brew's bash is first on PATH for the gates' bash 4 builtins.
           for f in crystal coreutils pkgconf bash; do brew list --versions "$f" >/dev/null || brew install "$f"; done
-          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-          echo "IYI_CACHE_DIR=$RUNNER_TEMP/iyi-cache" >> "$GITHUB_ENV"
-          echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
+          # The temporary and cache directories, and the checkout the receipts
+          # are recorded from, are not the runner's own here: stale-darwin-fresh
+          # reads this job's receipts, maybe on another runner, and their keys
+          # take in paths. TMPDIR is in the compiler environment (the scratch
+          # root), so is PWD, the checkout's path is the profile's cwd and
+          # moves the call path with it, and IYI_CACHE_DIR holds the test's
+          # binary, the profile's argv. The project's Mac has three
+          # runners in three work directories, so RUNNER_TEMP and the
+          # workspace differed between the two jobs and every receipt missed
+          # (job 141476096466). Both jobs work in one directory named by the
+          # run, the same path on every runner: the fresh job starts only once
+          # this one is done, each removes it at its end, and one a cancelled
+          # job left is removed two days on.
+          stale="$HOME/iyi-ci/run-$GITHUB_RUN_ID-stale"
+          mkdir -p "$HOME/iyi-ci"
+          find "$HOME/iyi-ci" -maxdepth 1 -name 'run-*-stale' -mtime +1 -exec rm -rf {} +
+          rm -rf "$stale"
+          mkdir -p "$stale/tmp"
+          echo "STALE_DIR=$stale" >> "$GITHUB_ENV"
+          echo "TMPDIR=$stale/tmp" >> "$GITHUB_ENV"
+          echo "IYI_CACHE_DIR=$stale/iyi-cache" >> "$GITHUB_ENV"
+          echo "CRYSTAL_CACHE_DIR=$stale/crystal-cache" >> "$GITHUB_ENV"
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
@@ -767,7 +787,17 @@ jobs:
           bash bench/stale_sha256.sh
           bash bench/stale_ir_normalize_selftest.sh
           bash bench/stale_evidence_test.sh
+      # The checkout, cloned into the run's directory (the setup step says
+      # why), where the steps that record or read receipts run, with its own
+      # compiler. `cp -c` clones on APFS rather than copies; /bin/cp, because
+      # GNU's, first on PATH, has no -c.
+      - name: The checkout, in the run's directory
+        run: |
+          /bin/cp -cR "$GITHUB_WORKSPACE" "$STALE_DIR/ws"
+          echo "STALE_WS=$STALE_DIR/ws" >> "$GITHUB_ENV"
+          echo "IYI=$STALE_DIR/ws/.build/iyi" >> "$GITHUB_ENV"
       - name: Export fresh run receipts
+        working-directory: ${{ env.STALE_WS }}
         env:
           IYI_CI_PRODUCER: "1"
         run: |
@@ -795,10 +825,11 @@ jobs:
           # PATH is part of every receipt's link key, and on Windows the fresh
           # runner may boot another image version whose PATH differs in tools
           # no test uses (run 46018941138: all 17 receipts missed under equal
-          # profiles). Every step that records or reads receipts runs iyi
-          # through bench/stale_ci.sh pinned-iyi: on Windows under the
-          # system's, Visual Studio's, the SDK's and Git's directories,
-          # elsewhere under the job's own PATH.
+          # profiles); the project's Mac's runners have PATHs of their own.
+          # Every step that records or reads receipts runs iyi through
+          # bench/stale_ci.sh pinned-iyi: on Windows under the system's,
+          # Visual Studio's, the SDK's and Git's directories, on macOS under
+          # the system's and Homebrew's, elsewhere under the job's own PATH.
           bash bench/stale_ci.sh pinned-iyi test "${args[@]}" "${tests[@]}"
       - name: Upload producer compiler
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -811,7 +842,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: run-${{ github.run_id }}-aarch64-darwin.json
-          path: stale-index/run-${{ github.run_id }}-aarch64-darwin.json
+          path: ${{ env.STALE_WS }}/stale-index/run-${{ github.run_id }}-aarch64-darwin.json
           archive: false
           if-no-files-found: error
           retention-days: 1
@@ -820,10 +851,14 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: master-candidate-aarch64-darwin.json
-          path: stale-index/master-candidate-aarch64-darwin.json
+          path: ${{ env.STALE_WS }}/stale-index/master-candidate-aarch64-darwin.json
           archive: false
           if-no-files-found: error
           retention-days: 1
+      # The run's directory: stale-darwin-fresh makes its own.
+      - name: Remove the run's directory
+        if: always()
+        run: if [ -n "${STALE_DIR:-}" ]; then rm -rf "$STALE_DIR"; fi
 
   stale-darwin-gates:
     needs: plan
@@ -926,9 +961,17 @@ jobs:
           # directories, and no compiler or linker flags of the machine's.
           # brew's bash is first on PATH for the gates' bash 4 builtins.
           for f in crystal coreutils pkgconf bash; do brew list --versions "$f" >/dev/null || brew install "$f"; done
-          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-          echo "IYI_CACHE_DIR=$RUNNER_TEMP/iyi-cache" >> "$GITHUB_ENV"
-          echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
+          # The run's directory, at the path stale-darwin recorded its
+          # receipts in (its setup step says why).
+          stale="$HOME/iyi-ci/run-$GITHUB_RUN_ID-stale"
+          mkdir -p "$HOME/iyi-ci"
+          find "$HOME/iyi-ci" -maxdepth 1 -name 'run-*-stale' -mtime +1 -exec rm -rf {} +
+          rm -rf "$stale"
+          mkdir -p "$stale/tmp"
+          echo "STALE_DIR=$stale" >> "$GITHUB_ENV"
+          echo "TMPDIR=$stale/tmp" >> "$GITHUB_ENV"
+          echo "IYI_CACHE_DIR=$stale/iyi-cache" >> "$GITHUB_ENV"
+          echo "CRYSTAL_CACHE_DIR=$stale/crystal-cache" >> "$GITHUB_ENV"
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
@@ -974,7 +1017,16 @@ jobs:
         with:
           name: master-candidate-aarch64-darwin.json
           path: stale-index
+      # The checkout with the producer's compiler and snapshots, cloned into
+      # the run's directory as stale-darwin's is: every step from here runs
+      # there.
+      - name: The checkout, in the run's directory
+        run: |
+          /bin/cp -cR "$GITHUB_WORKSPACE" "$STALE_DIR/ws"
+          echo "STALE_WS=$STALE_DIR/ws" >> "$GITHUB_ENV"
+          echo "IYI=$STALE_DIR/ws/.build/iyi" >> "$GITHUB_ENV"
       - name: "Producer receipts on a fresh runner: hit on an equal profile, refused on another"
+        working-directory: ${{ env.STALE_WS }}
         run: |
           mapfile -t tests < <(find samples/iyi -maxdepth 1 -type f -name '*.iyi' -print | sort)
           bash bench/stale_ci.sh pinned-iyi test --cached --json \
@@ -985,6 +1037,7 @@ jobs:
             --allow-profile-refusal
       - name: Shadow audit fresh execution and export
         id: shadow_audit
+        working-directory: ${{ env.STALE_WS }}
         env:
           IYI_CI_PRODUCER: "1"
         run: |
@@ -1008,6 +1061,7 @@ jobs:
             --cached-snapshot "stale-index/run-${GITHUB_RUN_ID}-${STALE_TARGET}.json" \
             --fresh-snapshot "stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
       - name: "The runner's own receipts hit on an emptied store"
+        working-directory: ${{ env.STALE_WS }}
         run: |
           cache_dir="$("$IYI" env IYI_CACHE_DIR | tr -d '\r')"
           if [ -z "$cache_dir" ]; then
@@ -1023,14 +1077,19 @@ jobs:
           bash bench/stale_ci.sh assert-hits --json stale-index/audit-cached.json \
             --snapshot "stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
       - name: Planted hidden-read shadow-audit proof
+        working-directory: ${{ env.STALE_WS }}
         run: bash bench/stale_ci.sh test-planted-hidden-read
       - name: Master snapshot path and Actions API proof
+        working-directory: ${{ env.STALE_WS }}
         run: bash bench/stale_ci.sh test-master-path
       - name: RG1 and RG7 with the producer compiler
+        working-directory: ${{ env.STALE_WS }}
         run: bash bench/stale_reproducible.sh
       - name: RG9 CallPathFp on the fresh runner
+        working-directory: ${{ env.STALE_WS }}
         run: bash bench/stale_ci.sh rg9
       - name: Download master snapshot for git-diff audit
+        working-directory: ${{ env.STALE_WS }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -1038,26 +1097,30 @@ jobs:
             --out "stale-index/master-${STALE_TARGET}.json" \
             --target "$STALE_TARGET"
       - name: Master snapshot git-diff self-check
+        working-directory: ${{ env.STALE_WS }}
         run: |
           bash bench/stale_ci.sh master-self-check \
             --snapshot "stale-index/master-${STALE_TARGET}.json" \
             --out-json stale-index/master-cached.json
       - name: Census and overhead measurements
+        working-directory: ${{ env.STALE_WS }}
         run: bash bench/stale_census.sh
       - name: Prepare audited master receipt snapshot
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        working-directory: ${{ env.STALE_WS }}
         run: cp -f "stale-index/master-candidate-${STALE_TARGET}.json" "stale-index/master-${STALE_TARGET}.json"
       - name: Publish audited master receipt snapshot
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: master-aarch64-darwin.json
-          path: stale-index/master-aarch64-darwin.json
+          path: ${{ env.STALE_WS }}/stale-index/master-aarch64-darwin.json
           archive: false
           retention-days: 7
       - name: Prepare empty master snapshot after disagreement
         id: empty_snapshot
         if: always() && !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.shadow_audit.outcome == 'failure'
+        working-directory: ${{ env.STALE_WS }}
         run: |
           bash bench/stale_ci.sh empty-snapshot \
             --from "stale-index/master-candidate-${STALE_TARGET}.json" \
@@ -1067,9 +1130,13 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: master-aarch64-darwin.json
-          path: stale-index/master-aarch64-darwin.json
+          path: ${{ env.STALE_WS }}/stale-index/master-aarch64-darwin.json
           archive: false
           retention-days: 7
+      # The run's directory, which no later job reads.
+      - name: Remove the run's directory
+        if: always()
+        run: if [ -n "${STALE_DIR:-}" ]; then rm -rf "$STALE_DIR"; fi
 
   stale-windows:
     needs: plan
@@ -1225,10 +1292,11 @@ jobs:
           # PATH is part of every receipt's link key, and on Windows the fresh
           # runner may boot another image version whose PATH differs in tools
           # no test uses (run 46018941138: all 17 receipts missed under equal
-          # profiles). Every step that records or reads receipts runs iyi
-          # through bench/stale_ci.sh pinned-iyi: on Windows under the
-          # system's, Visual Studio's, the SDK's and Git's directories,
-          # elsewhere under the job's own PATH.
+          # profiles); the project's Mac's runners have PATHs of their own.
+          # Every step that records or reads receipts runs iyi through
+          # bench/stale_ci.sh pinned-iyi: on Windows under the system's,
+          # Visual Studio's, the SDK's and Git's directories, on macOS under
+          # the system's and Homebrew's, elsewhere under the job's own PATH.
           bash bench/stale_ci.sh pinned-iyi test "${args[@]}" "${tests[@]}"
       - name: Check the producer compiler and LLVM DLL
         run: |
@@ -5839,10 +5907,10 @@ jobs:
   # Linux job ran 17 of its 22 gates in 86 minutes and was cancelled at its
   # 90-minute limit. semantic_calls alone took 2,151.5 s of that: its mutation
   # proofs each rebuild the port driver. The shards are dealt by weight,
-  # heaviest first into the lightest shard, so semantic_calls runs alone in
-  # its shard. The weights are the seconds each gate took on the slowest host,
-  # where a run finished, and an estimate where none did
-  # (bench/selfhost_gates.weights says which). #219's pipeline gates more than
+  # heaviest first into the lightest shard. The weights are each gate's
+  # seconds on Linux, GitHub's ubuntu-24.04, the host with the least room
+  # under its limit, measured on master's runs of 2026-11-30
+  # (bench/selfhost_gates.weights says which job). #219's pipeline gates more than
   # tripled the set, and its own CI dealt them eight ways on Linux and Windows,
   # so every host takes eight: ci_plan_exercise holds each host to the
   # driver's one count. The limits stay until a run dealt this way has been

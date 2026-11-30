@@ -15,9 +15,9 @@ module compiler/native/amd64/encode_fn
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, FrameInfo}
 import compiler/native/obj/object::{Reloc, RelocKind}
 import compiler/native/emit::{EncodedFunction, EncodeError}
-import compiler/native/amd64/opcodes::{XOp, amd64_op}
+import compiler/native/amd64/opcodes::{XOp, amd64_op, amd64_reg_name}
 import compiler/native/amd64/regs::{rsp, rbp}
-import compiler/native/amd64/encode::{XForm, XMem, EncodedForm, encode_form, mem_base, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, imul_rm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps}
+import compiler/native/amd64/encode::{XForm, XMem, EncodedForm, encode_form, mem_base, mem_base_sym, mem_index, mem_abs, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps}
 import compiler/native/amd64/asm::{assemble_att}
 
 # A rel32 field the encoder must write once the target block is placed.
@@ -39,12 +39,14 @@ pub class FnEncoder
   getter fixups : Array(BranchFixup)
   property frame : FrameInfo
   property failure : String?
+  property table_syms : Array(Int32) # the symbol of each jump table of the function, by table index
 
   def initialize(@frame : FrameInfo)
     @bytes = [] of UInt8
     @relocs = [] of Reloc
     @fixups = [] of BranchFixup
     @failure = nil
+    @table_syms = [] of Int32
   end
 
   def here : Int64
@@ -153,6 +155,10 @@ pub class FnEncoder
       put(with_mem(mov_load(64, reg(inst.defs[0]), 0), mem_rip_sym(RelocKind::X86GotPcRel, inst.sym, 0_i64)))
     elsif op == XOp::Load
       load(inst, reg(inst.defs[0]), mem_base(reg(inst.uses[0]), inst.imm))
+    elsif op == XOp::LoadTp
+      put(with_mem(mov_load(64, reg(inst.defs[0]), 0), mem_abs(1, 0_i64))) # thread-pointer-from-fs
+    elsif op == XOp::LeaTpOff
+      put(with_mem(lea(reg(inst.defs[0]), 0), mem_base_sym(reg(inst.uses[0]), RelocKind::X86TpOff32, inst.sym, 0_i64))) # tpoff-relocation
     elsif op == XOp::Store
       store(inst, reg(inst.uses[0]), mem_base(reg(inst.uses[1]), inst.imm))
     elsif op == XOp::LoadFrame
@@ -211,6 +217,10 @@ pub class FnEncoder
       put(shift_cl(5, 64, reg(inst.defs[0])))
     elsif op == XOp::Sar
       put(shift_cl(7, 64, reg(inst.defs[0])))
+    elsif op == XOp::Shld
+      put(shld_cl(64, reg(inst.uses[1]), reg(inst.defs[0])))
+    elsif op == XOp::Shrd
+      put(shrd_cl(64, reg(inst.uses[1]), reg(inst.defs[0])))
     elsif op == XOp::ShlImm
       put(shift_imm(4, 64, reg(inst.defs[0]), inst.imm))
     elsif op == XOp::ShrImm
@@ -271,6 +281,14 @@ pub class FnEncoder
       put(call_ind(reg(inst.uses[0])))
     elsif op == XOp::JmpInd
       put(jmp_ind(reg(inst.uses[0])))
+    elsif op == XOp::LeaTable
+      if inst.table < 0 || inst.table >= @table_syms.size || @table_syms[inst.table] < 0
+        refuse("a jump table has no symbol: the driver declares it before the function is encoded")
+        return
+      end
+      put(with_mem(lea(reg(inst.defs[0]), 0), mem_rip_sym(RelocKind::PcRel32, @table_syms[inst.table], 0_i64)))
+    elsif op == XOp::JmpTable
+      put(with_mem(jmp_ind(0), mem_index(reg(inst.uses[0]), reg(inst.uses[1]), 8, 0_i64))) # table-entry-scale
     elsif op == XOp::Ret
       put(ret)
     elsif op == XOp::Ud2
@@ -293,6 +311,14 @@ pub class FnEncoder
       put(cvtt(inst.size == 64, 64, reg(inst.defs[0]), reg(inst.uses[0])))
     elsif op == XOp::CvtF2F
       put(cvt_fp(inst.size == 64, reg(inst.defs[0]), reg(inst.uses[0])))
+    elsif op == XOp::LockCmpxchg
+      put(with_mem(locked(cmpxchg(inst.size, reg(inst.uses[1]), 0)), mem_base(reg(inst.uses[0]), 0_i64))) # lock-cmpxchg
+    elsif op == XOp::LockXadd
+      put(with_mem(locked(xadd(inst.size, reg(inst.defs[0]), 0)), mem_base(reg(inst.uses[1]), 0_i64))) # lock-xadd
+    elsif op == XOp::Xchg
+      put(with_mem(xchg(inst.size, reg(inst.defs[0]), 0), mem_base(reg(inst.uses[1]), 0_i64)))
+    elsif op == XOp::Mfence
+      put(mfence)
     elsif op == XOp::InlineAsm
       emit_asm(inst)
     else
@@ -300,14 +326,27 @@ pub class FnEncoder
     end
   end
 
-  # An inline asm body: the template's bytes, and a branch relocation for each symbol it names.
+  # An inline asm body: the template's bytes, with each operand reference written as the register the allocator
+  # chose, and a relocation for each symbol it names: the branch form for a call or a jump, the pc-relative one
+  # for a rip-relative operand.
   def emit_asm(inst : MInst) : Nil
     body = inst.asm
     unless body
       refuse("an inline asm instruction carries no template")
       return
     end
-    encoding = assemble_att(body.template)
+    names = [] of String
+    k = 0
+    while k < body.outputs
+      names << "%#{amd64_reg_name(reg(inst.defs[k]))}"
+      k = k + 1
+    end
+    k = 0
+    while k < body.inputs
+      names << "%#{amd64_reg_name(reg(inst.uses[k]))}" # asm-operand-register
+      k = k + 1
+    end
+    encoding = assemble_att(body.template, names)
     if msg = encoding.failure
       refuse(msg)
       return
@@ -319,7 +358,7 @@ pub class FnEncoder
         refuse("the asm symbol #{r.name} is not in the module's symbol table")
         return
       end
-      @relocs << Reloc.new(base + r.offset, RelocKind::X86Branch32, index, -4_i64)
+      @relocs << Reloc.new(base + r.offset, r.branch ? RelocKind::X86Branch32 : RelocKind::PcRel32, index, -4_i64)
     end
     encoding.bytes.each do |b|
       @bytes << b
@@ -359,6 +398,9 @@ end
 # Encodes a whole function. Each block is placed in order; branches are fixed up at the end.
 pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
   enc = FnEncoder.new(fn.frame)
+  fn.jump_tables.each do |t|
+    enc.table_syms << t.sym
+  end
   offsets = [] of Int64
   fn.blocks.each do |b|
     offsets << enc.here

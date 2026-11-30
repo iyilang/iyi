@@ -309,13 +309,12 @@ pub class FnEncoder
       put(with_mem(lea(reg(inst.defs[0]), 0), mem_rip_sym(RelocKind::PcRel32, @table_syms[inst.table], 0_i64)))
     elsif op == XOp::JmpTable
       put(with_mem(jmp_ind(0), mem_index(reg(inst.uses[0]), reg(inst.uses[1]), 8, 0_i64))) # table-entry-scale
-    elsif op == XOp::Ret || op == XOp::CleanupRet
+    elsif op == XOp::Ret || op == XOp::CatchRet || op == XOp::CleanupRet
       put(ret)
-    elsif op == XOp::CatchRet
+    elsif op == XOp::LeaCont
       # lea rax, [rip + continuation]: the C++ runtime resumes the parent at the address a catch funclet returns.
       [0x48_u8, 0x8D_u8, 0x05_u8, 0_u8, 0_u8, 0_u8, 0_u8].each { |b| @bytes << b }
       branch_fixup(inst.target) # catchret-continuation
-      put(ret)
     elsif op == XOp::Ud2
       put(two_byte(xf(0x0B, 32)))
     elsif op == XOp::FAdd

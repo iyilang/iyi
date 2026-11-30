@@ -137,7 +137,8 @@ end
 # Each funclet's frame (AMD64.md, "Exception funclets"): the establisher frame the runtime passes in rdx is stored
 # in the caller's shadow space, then rbp and the callee-saved registers the funclet writes are pushed, the shadow
 # space, the outgoing area and the xmm saves are allocated, and rbp becomes the parent's own: rdx + parent_rbp. Its
-# epilogue goes before each catchret and cleanupret.
+# epilogue goes before each catchret and cleanupret; a catchret's continuation is loaded into rax before it (clang's
+# order), so the epilogue is `add rsp`, the pops and `ret`, the form the unwinder recognises.
 def lay_out_funclets(fn : MFunction, eh : EhInfo) : String?
   f = fn.frame
   gpool = regs_of(fn).callee_gprs.to_a
@@ -203,6 +204,12 @@ def lay_out_funclets(fn : MFunction, eh : EhInfo) : String?
       out = [] of MInst
       block.insts.each do |inst|
         op = amd64_op(inst.opcode)
+        if op == XOp::CatchRet
+          cont = xop(XOp::LeaCont) # catchret-lea-first
+          cont.defs << phys(rax)
+          cont.target = inst.target
+          out << cont
+        end
         if op == XOp::CatchRet || op == XOp::CleanupRet
           k = 0
           while k < fprs.size

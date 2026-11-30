@@ -125,6 +125,21 @@ describe Iyi::Mod::Proxy do
         end
       end
     end
+    it "only reads successful helper output and removes its private directory" do
+      begin
+        with_tempdir do
+          File.write("helper", "#!/bin/sh\nwhile [ \"$1\" != --output ]; do shift; done\nout=\"$2\"\necho \"$out\" > marker\n[ ! -e \"$out\" ] || exit 70\nprintf partial > \"$out\"\nexit 42\n")
+          File.chmod("helper", 0o755)
+          Iyi::Mod::Proxy.helper_path = "#{Dir.current}/helper"
+          expect_raises(Iyi::Mod::Proxy::Failure, /exit 42/) { Iyi::Mod::Proxy.fetch("https://example.test/x", 10_i64) }
+          output = File.read("marker").strip
+          File.exists?(output).should be_false
+          Dir.exists?(File.dirname(output)).should be_false
+        end
+      ensure
+        Iyi::Mod::Proxy.helper_path = nil
+      end
+    end
   {% end %}
 
   it "distinguishes missing files from oversize files" do

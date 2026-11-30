@@ -1,0 +1,6 @@
+# A `fun` is a C function the compiler does not check (SPEC.md III.13).
+fun probe_answer : Int32
+  42
+end
+
+puts probe_answer

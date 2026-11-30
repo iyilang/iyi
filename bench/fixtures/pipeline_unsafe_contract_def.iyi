@@ -1,0 +1,13 @@
+# A def's own `@[Unsafe(call: "...")]` is a promise its caller keeps, so a module that calls
+# it is marked (SPEC.md III.13).
+class Shelf
+  def initialize(@items : Array(Int32))
+  end
+
+  @[Unsafe(call: "index is in 0...size")]
+  def pick(index : Int32) : Int32
+    @items[index]
+  end
+end
+
+puts Shelf.new([5, 6]).pick(1)

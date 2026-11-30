@@ -1,0 +1,6 @@
+# A caller contract is a def's: `@[Unsafe(call: "...")]` on a type is refused (SPEC.md III.13).
+@[Unsafe(call: "the box is filled before it is read")]
+class Box
+end
+
+puts Box.new.nil?

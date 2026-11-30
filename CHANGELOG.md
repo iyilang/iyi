@@ -955,6 +955,42 @@
   unmutated driver). What is still refused by name is listed in
   `src/compiler/semantic/CALLS_PARITY.md`.
 
+- **The self-hosted front end reads `self`, type parameters, aliases and
+  `@top_level` where hosted reads them.** A `self` inside a def's annotation
+  (`def self.values : Array(self)` on `Enum`, a superclass's class method)
+  is the receiver the def is typed for, not the type that defines it (hosted
+  `Call#lookup_node_type`, `TypeLookup#lookup(Self)`); a proc restriction
+  that names a generic's type parameter (`@func : T -> Bool` of
+  `SelectIterator(I, T)`) is read at the receiver instance's arguments; an
+  alias of a generic instance written as a value (`Bytes.new(n)`) names the
+  instance's metaclass; `@top_level.has_constant?` answers from the
+  program's types in a type body, a def body and a macro's body, so
+  `std/socket`'s waits are declared; `@ivar = uninitialized T` is typed in a
+  def body; a trait's class method passes no self in the lowering; and
+  `algorithm : H.class forall H` binds `H`. `samples/iyi/enums.iyi` and
+  `std_iterator.iyi` run under stage one as hosted runs them; `socket.iyi`
+  and `cores.iyi` stop at their next refusal by name. Pipeline section 4i
+  holds each fix with a fixture and a broken copy both compilers refuse,
+  and four `bench/fixtures/sem_bodies_*` fixtures hold the typed tree
+  against hosted's.
+
+- **The self-hosted front end refuses unsafe code in a module not marked
+  `@[Unsafe]`, as hosted does (SPEC.md III.13).** The port of hosted's
+  `UnsafeCheck` (`src/compiler/semantic/unsafe_check.iyi`) walks the typed
+  program before it is lowered and refuses, with hosted's sentence, a value
+  whose type is or holds a `Pointer`, `uninitialized`, a `lib`, a call into
+  one, a `fun`, `asm`, `@[Primitive]`, a call to a def whose caller keeps an
+  `@[Unsafe(call: "...")]` promise (its own or the abstract def's it
+  implements), `@[Extern]`, a type's `@[Share]` and `@[UnsafeReach]`, in a
+  `.iyi` module without `@[Unsafe("why")]`; what the compiler wrote (an
+  array literal's expansion, a definition-site probe) and a def typed with
+  a `Pointer` its caller chose are exempt, as in hosted. A module's mark
+  without one reason, a misplaced `@[Unsafe("why")]` and `@[Unsafe(call:)]`
+  on a type are refused too. Stage one built such a program before.
+  Pipeline section 4j holds one fixture per rule against hosted's message,
+  two controls that run as hosted runs them, and a broken copy with the
+  check skipped that the gate catches.
+
 - **A freestanding wasm `--release` drops DWARF and keeps function names
   (#221).** The link adds `wasm-ld --strip-debug` when `--release` was given
   without `-d`, including `--release -O z`; the name section host stack

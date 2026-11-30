@@ -1855,6 +1855,20 @@ pub class ArmLevels
   end
 end
 
+# iyi: a declaration the top-level pass met that only a module marked `@[Unsafe]` may write
+# (hosted unsafe_check.cr UnsafeSite, SPEC.md III.13): an `@[Extern]` struct, an
+# `@[Primitive]` def, a type's `@[Share]` trust, an `@[UnsafeReach]` claim. *what* opens the
+# refusal, *hint* says what to write instead, *reason* is what `iyi fix` writes into the mark.
+pub class UnsafeSite
+  getter node : ASTNode
+  getter what : String
+  getter hint : String
+  getter reason : String
+
+  def initialize(@node : ASTNode, @what : String, @hint : String, @reason : String)
+  end
+end
+
 pub class SemanticProgram < NonGenericModuleType
   getter new_expansions : Array(NewExpansion)
   @new_expansions : Array(NewExpansion) = [] of NewExpansion
@@ -1870,6 +1884,13 @@ pub class SemanticProgram < NonGenericModuleType
   # Non-raising alias probes can recurse through generic arguments.
   @optional_aliases : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
   property optional_alias_probe : Bool = false
+  # Every module marked `@[Unsafe("why")]` this compile read, by file: the reason (hosted
+  # Program#iyi_unsafe_files). The unsafe check allows a module's unsafe operations here.
+  getter unsafe_files : Hash(String, String) = Hash(String, String).new
+  # The declarations the top-level pass met that need the mark (hosted iyi_unsafe_sites).
+  getter unsafe_sites : Array(UnsafeSite) = [] of UnsafeSite
+  # The entry's file, whose unsafe operation is refused first when several modules have one.
+  property entry_file : String = ""
   property merge_hook : TypeHook?
   # The explicit instance variables the top-level passes declared, for `resolve_declared_types`.
   getter declared_ivars : Array(DeclaredIvar)
@@ -1929,6 +1950,49 @@ pub class SemanticProgram < NonGenericModuleType
 
   def iyi_prelude? : Bool
     @normalizer.iyi_prelude
+  end
+
+  # `@[Unsafe("why")]`, first in its file: one reason, a string with something in it
+  # (hosted Program#iyi_mark_unsafe_file, unsafe_check.cr 35-44).
+  def mark_unsafe_file(mark : Annotation) : Nil
+    reason : String? = nil
+    if first = mark.args.first?
+      reason = first.as(StringLiteral).value if first.is_a?(StringLiteral)
+    end
+    written = reason
+    unless mark.args.size == 1 && mark.named_args.nil? && written && !written.strip.empty?
+      raise "a module's @[Unsafe] says why the module handles raw memory, as one string: " \
+            "`@[Unsafe(\"frames are read straight off the socket buffer\")]` (SPEC.md III.13)"
+    end
+    if loc = mark.location
+      @unsafe_files[loc.filename] = written || ""
+    end
+    nil
+  end
+
+  # `@[Unsafe]` anywhere but first in a file: a def's caller contract, `@[Unsafe(call: "...")]`,
+  # and nothing else (hosted Program#iyi_check_unsafe_contract, unsafe_check.cr 53-60).
+  def check_unsafe_contract(mark : Annotation) : Nil
+    contract : ASTNode? = nil
+    count = 0
+    if named = mark.named_args
+      count = named.size
+      named.each do |arg|
+        contract = arg.value if contract.nil? && arg.name == "call"
+      end
+    end
+    written = contract
+    unless mark.args.empty? && count == 1 && written.is_a?(StringLiteral) && !written.as(StringLiteral).value.strip.empty?
+      raise "@[Unsafe(\"why\")] marks a module and is the first statement of its file, above its " \
+            "`module` header; on a def it is the promise each caller keeps, " \
+            "`@[Unsafe(call: \"index is in 0...size\")]` (SPEC.md III.13)"
+    end
+    nil
+  end
+
+  def unsafe_site(node : ASTNode, what : String, hint : String, reason : String) : Nil
+    @unsafe_sites << UnsafeSite.new(node, what, hint, reason)
+    nil
   end
 
   @value_type : ClassType?
@@ -3464,8 +3528,8 @@ pub class TopLevelVisitor < Visitor
   end
 
   # `@[Primitive(:name)]` makes a def's body the compiler's own primitive, located at
-  # the def: the hosted process_def_primitive_annotation (top_level_visitor.cr). The
-  # `@[Unsafe]` site note that pass also records is not ported yet.
+  # the def: the hosted process_def_primitive_annotation (top_level_visitor.cr 2160-2180),
+  # which also records the def as an operation only a module marked `@[Unsafe]` may write.
   def primitive_body(node : Def, ann : Annotation) : Nil
     if ann.args.size != 1
       raise("expected Primitive annotation to have one argument")
@@ -3477,6 +3541,8 @@ pub class TopLevelVisitor < Visitor
     primitive = Primitive.new(arg.as(SymbolLiteral).value)
     primitive.location = node.location
     node.body = primitive
+    @program.unsafe_site(ann, "@[Primitive] makes `#{node.name}` the compiler's own code, which nothing checks", "",
+      "declares the primitive `#{node.name}`")
     nil
   end
 
@@ -3957,6 +4023,11 @@ pub class TopLevelVisitor < Visitor
       end
       type.add_annotation(annotation_type.as(AnnotationType), ann)
       if annotation_type.object_id == @program.types["Share"].object_id
+        # A claim, kept for a module that says it handles what the compiler does not check
+        # (hosted top_level_visitor.cr 239-250, SPEC.md III.13).
+        @program.unsafe_site(ann, "@[Share] on `#{type.full_name}` is a claim the compiler takes on trust",
+          "make its fields Share (`Atomic`, `Mutex`, `List`) and `#{type.full_name}` is Share without it (SPEC.md III.4.4), ",
+          "trusts @[Share] on `#{type.full_name}`")
         type.share_trusted = true
         unless ann.args.empty?
           raise("Share annotation can't have positional arguments, only named arguments: 'owns'")
@@ -3973,6 +4044,16 @@ pub class TopLevelVisitor < Visitor
             type.share_owns = value.as(BoolLiteral).value
           end
         end
+      end
+      # Hosted top_level_visitor.cr 277-292: `@[Unsafe]` on a type is refused, and `@[Extern]` on a
+      # struct declares a C struct only a module marked `@[Unsafe]` may write.
+      if annotation_type.object_id == @program.types["Unsafe"].object_id
+        raise("@[Unsafe(call: \"...\")] is the promise a def's caller keeps, and `#{type.full_name}` is a type: " \
+              "write it on the def, or mark the module with `@[Unsafe(\"why\")]` above its header (SPEC.md III.13)")
+      end
+      if annotation_type.object_id == @program.types["Extern"].object_id && type.is_a?(NonGenericClassType) && type.struct?
+        @program.unsafe_site(ann, "@[Extern] makes `#{type.full_name}` a C struct the compiler does not check", "",
+          "declares the C struct `#{type.full_name}`")
       end
     end
     nil
@@ -5491,11 +5572,33 @@ pub class TopLevelVisitor < Visitor
   # `@[Flags]` marks the enum that follows it: its members are bits, and it gets None and All.
   # Every annotation is also kept for the declaration after it (hosted process_annotations).
   def visit(node : Annotation) : Bool
+    # iyi: a module's `@[Unsafe("why")]` belongs to its file, not to the declaration after
+    # it, and any other `@[Unsafe]` is a def's caller contract (hosted semantic_visitor.cr
+    # 1961-1968, SPEC.md III.13).
+    if node.iyi_file_mark
+      @program.mark_unsafe_file(node)
+      return false
+    end
+    @program.check_unsafe_contract(node) if node.path.names.size == 1 && node.path.names[0] == "Unsafe"
     if node.path.names.last == "Flags"
       @pending_flags = true
     end
     @pending_annotations << node
     false
+  end
+
+  # An `@[UnsafeReach]` among *annotations*, written on a constant or a class variable: the
+  # claim the compiler takes on trust, kept for a module marked `@[Unsafe]` (hosted
+  # semantic_visitor.cr 2365-2380 makes the claim, unsafe_check.cr 549-554 notes it).
+  def unsafe_reach_site(annotations : Array(Annotation), label : String) : Nil
+    annotations.each do |ann|
+      annotation_type = @program.lookup_type_path?(ann.path, @current_type)
+      next unless annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["UnsafeReach"].object_id
+      @program.unsafe_site(ann, "@[UnsafeReach] on `#{label}` is the claim the compiler takes on trust",
+        "say @[SafeReach(\"...\")], which the compiler proves, or make the state Share - a `Mutex`, an `Atomic`, a `List` - ",
+        "trusts @[UnsafeReach] on `#{label}`")
+    end
+    nil
   end
 
   def visit(node : EnumDef) : Bool
@@ -5965,6 +6068,17 @@ pub class TopLevelVisitor < Visitor
         if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["Share"].object_id
           node.share_annotated = true
         end
+        # The promise a call makes its caller keep (hosted UnsafeCheck.written_contract).
+        if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["Unsafe"].object_id
+          if named = ann.named_args
+            named.each do |named_arg|
+              value = named_arg.value
+              if named_arg.name == "call" && value.is_a?(StringLiteral) && node.unsafe_contract.nil?
+                node.unsafe_contract = value.as(StringLiteral).value
+              end
+            end
+          end
+        end
       end
     end
     @pending_annotations = [] of Annotation
@@ -6061,11 +6175,13 @@ pub class TopLevelVisitor < Visitor
       if @current_type.is_a?(SemanticProgram)
         raise("can't use class variables at the top level")
       end
+      unsafe_reach_site(@pending_annotations, node.target.as(ClassVar).name)
     end
     if node.target.is_a?(Path)
       path = node.target.as(Path)
       scope = lookup_type_def_scope(node, path)
       name = path.names.last
+      unsafe_reach_site(@pending_annotations, path.names.last)
       existing = scope.lookup_type(name)
       if existing
         raise("already initialized constant #{existing.full_name}")
@@ -6102,6 +6218,7 @@ pub class TopLevelVisitor < Visitor
       if @current_type.is_a?(SemanticProgram)
         raise("can't use class variables at the top level")
       end
+      unsafe_reach_site(annotations, node.var.as(ClassVar).name)
       if @imported_unit || @defer_class_vars
         thread_local = annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
         @program.deferred_cvars << DeferredClassVar.new(@current_type, node.var.as(ClassVar).name, node.declared_type, node.value, @program.current_imports, thread_local)

@@ -1,0 +1,8 @@
+# `@[Primitive]` makes a def the compiler's own code, which nothing checks (SPEC.md III.13).
+struct Int32
+  @[Primitive(:binary)]
+  def probe_plus(other : Int32) : Int32
+  end
+end
+
+puts 1

@@ -1,0 +1,3 @@
+# `pointerof` takes an address, raw memory the compiler does not check (SPEC.md III.13).
+answer = 7
+puts pointerof(answer).value

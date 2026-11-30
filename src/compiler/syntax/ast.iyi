@@ -3574,6 +3574,9 @@ pub class Def < ASTNode
   # The `->` def of the proc a `defer` registers under the iyi prelude (hosted syntax/ast.cr 1658): it runs
   # only when its frame will never resume.
   property iyi_defer : Bool = false
+  # The promise each caller keeps, from the def's `@[Unsafe(call: "...")]` (hosted
+  # UnsafeCheck.written_contract reads the def's annotation; SPEC.md III.13). A clone keeps it.
+  property unsafe_contract : String? = nil
 
   def calls_super? : Bool
     @calls_super
@@ -3650,6 +3653,7 @@ pub class Def < ASTNode
     # Hosted syntax Def#clone_without_location does not copy previous or next.
     # The semantic reopening copies previous only; iyi cannot reopen that class.
     d.iyi_defer = @iyi_defer
+    d.unsafe_contract = @unsafe_contract
     d
   end
 
@@ -4847,6 +4851,9 @@ pub class Annotation < ASTNode
   property path : Path
   property args : Array(ASTNode)
   property named_args : Array(NamedArgument)?
+  # The module's `@[Unsafe("why")]`, first in its file (hosted ast.cr `iyi_file_mark?`, set by
+  # the parser): it belongs to the file, not to the declaration after it.
+  property iyi_file_mark : Bool = false
 
   def initialize(@path : Path, @args : Array(ASTNode) = [] of ASTNode, @named_args : Array(NamedArgument)? = nil)
   end

@@ -3161,6 +3161,7 @@ pub class Parser < Lexer
     first_node = expressions.first?
     if first_node && first_node.is_a?(Annotation) && iyi_unsafe_file_mark?(first_node)
       mark = first_node.as(Annotation)
+      mark.iyi_file_mark = true
       expressions = expressions[1..]
     end
 

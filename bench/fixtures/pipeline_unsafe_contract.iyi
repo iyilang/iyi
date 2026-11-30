@@ -1,0 +1,6 @@
+# `Indexable#unsafe_fetch` promises "index is in 0...size", and its caller keeps the promise:
+# an implementation's call inherits the abstract def's `@[Unsafe(call: ...)]` (SPEC.md III.13).
+import std/indexable
+
+values = [3, 4]
+puts values.unsafe_fetch(1)

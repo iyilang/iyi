@@ -1021,6 +1021,99 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
   fi
 done
 
+echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
+# Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,
+# one per rule, in a module without `@[Unsafe("why")]`; the port refuses it with hosted's sentence. The sentence
+# names the module by its path from the working directory, so it is matched in two halves around that name. The
+# controls write the same operations in a marked module, or hand a Pointer to defs written for any type, and run
+# as hosted runs them.
+UNSAFE_TAIL='` is not marked unsafe. If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)'
+UNSAFE_FIRST_WHAT='`uninitialized Int32` is a value nothing has written, and a reference read from it points anywhere, and `'
+UNSAFE_FIRST_TAIL='` is not marked unsafe. Give it a value, or make it nilable, or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)'
+# unsafe_native_refusal TOOL FIXTURE WHAT TAIL: 0 when TOOL refuses FIXTURE with both halves and writes nothing,
+# 1 when it writes the executable (the program was accepted), 2 otherwise.
+unsafe_native_refusal() {
+  local tool="$1" fixture="$2" what="$3" tail="$4" ns
+  rm -f "$WORK/$fixture$EXE"
+  run_fixture "$tool" "$fixture.native-run" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" \
+    -o "$WORK_NATIVE/$fixture$EXE" --pipeline typed --prelude --probe-phase || return 2
+  cat "$WORK/$fixture.native-run.out" "$WORK/$fixture.native-run.err" > "$WORK/$fixture.native"
+  [ -e "$WORK/$fixture$EXE" ] && return 1
+  ns=$RUN_STATUS
+  [ "$RUN_KIND" = exit ] || ns=$((128 + RUN_STATUS))
+  if [ "$ns" -eq 1 ] && grep -Fq -- "$what" "$WORK/$fixture.native" &&
+     { [ -z "$tail" ] || grep -Fq -- "$tail" "$WORK/$fixture.native"; }; then
+    return 0
+  fi
+  return 2
+}
+while IFS='|' read -r fixture what tail; do
+  [ -n "$fixture" ] || continue
+  [ "$tail" = std ] && tail="$UNSAFE_TAIL"
+  "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1; hs=$?
+  if [ "$hs" -eq 0 ] || [ "$hs" -ge 126 ] || ! grep -Fq -- "$what" "$WORK/$fixture.hosted" ||
+     { [ -n "$tail" ] && ! grep -Fq -- "$tail" "$WORK/$fixture.hosted"; }; then
+    echo "  FAIL: hosted did not refuse $fixture with: $what"
+    head -8 "$WORK/$fixture.hosted"
+    status=1; continue
+  fi
+  rc=0; unsafe_native_refusal "$WORK/tool$EXE" "$fixture" "$what" "$tail" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "  $fixture refused by hosted and native: $what"
+  else
+    echo "  FAIL: the native tool did not refuse $fixture with hosted's message (rc $rc)"
+    head -8 "$WORK/$fixture.native" 2>/dev/null
+    status=1
+  fi
+done <<'UNSAFE_REFUSALS'
+pipeline_unsafe_uninitialized|`uninitialized Int32` is a value nothing has written, and a reference read from it points anywhere, and `|` is not marked unsafe. Give it a value, or make it nilable, or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+pipeline_unsafe_pointerof|`pointerof(answer)` takes an address, raw memory the compiler does not check, and `|std
+pipeline_unsafe_to_unsafe|`"iyi".to_unsafe` answers `Pointer(UInt8)`, raw memory the compiler does not check, and `|` is not marked unsafe. Read a byte with `byte_at(i)`, see the bytes with `Bytes.of(text)`, or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+pipeline_unsafe_pointer_value|`buffer` is a `Pointer(UInt8)`, raw memory the compiler does not check, and `|` is not marked unsafe (3 more places in this module do the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+pipeline_unsafe_lib|`lib LibProbe` declares C functions the compiler does not check, and `|std
+pipeline_unsafe_lib_call|`isatty` is a C function the compiler does not check, and `|std
+pipeline_unsafe_fun|`fun probe_answer` is a C function the compiler does not check, and `|` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+pipeline_unsafe_asm|`asm` is machine code the compiler does not check, and `|std
+pipeline_unsafe_contract|`Array(Int32)#unsafe_fetch` promises "index is in 0...size", and its caller keeps that promise, and `|` is not marked unsafe. Use `[]`, which checks the index, or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+pipeline_unsafe_contract_def|`Shelf#pick` promises "index is in 0...size", and its caller keeps that promise, and `|std
+pipeline_unsafe_primitive|@[Primitive] makes `probe_plus` the compiler's own code, which nothing checks, and `|std
+pipeline_unsafe_share|@[Share] on `Counter` is a claim the compiler takes on trust, and `|` is not marked unsafe. Make its fields Share (`Atomic`, `Mutex`, `List`) and `Counter` is Share without it (SPEC.md III.4.4), or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+pipeline_unsafe_extern|@[Extern] makes `Pair` a C struct the compiler does not check, and `|std
+pipeline_unsafe_reach|@[UnsafeReach] on `LIMIT` is the claim the compiler takes on trust, and `|` is not marked unsafe. Say @[SafeReach("...")], which the compiler proves, or make the state Share - a `Mutex`, an `Atomic`, a `List` - or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+pipeline_unsafe_generic|`pipeline_unsafe_generic_unit` is not marked unsafe|
+pipeline_unsafe_mark_reason|a module's @[Unsafe] says why the module handles raw memory, as one string: `@[Unsafe("frames are read straight off the socket buffer")]` (SPEC.md III.13)|
+pipeline_unsafe_mark_misplaced|@[Unsafe("why")] marks a module and is the first statement of its file, above its `module` header; on a def it is the promise each caller keeps, `@[Unsafe(call: "index is in 0...size")]` (SPEC.md III.13)|
+pipeline_unsafe_type_contract|@[Unsafe(call: "...")] is the promise a def's caller keeps, and `Box` is a type: write it on the def, or mark the module with `@[Unsafe("why")]` above its header (SPEC.md III.13)|
+UNSAFE_REFUSALS
+for pair in pipeline_unsafe_marked:unsafe_marked pipeline_unsafe_borrowed:unsafe_borrowed; do
+  fixture="${pair%%:*}"
+  stem="${pair##*:}"
+  if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
+     target_fixture_check "$WORK/tool$EXE" "$fixture" "$stem"; then
+    if [ "$CAN_RUN_MACHO" -eq 1 ]; then
+      if cmp -s "$WORK/$stem.hosted" "$WORK/$stem.run.out"; then
+        echo "  $fixture runs on hosted and native: $(tr '\n' ' ' < "$WORK/$stem.hosted")"
+      else
+        echo "  FAIL: $fixture prints differently"
+        diff "$WORK/$stem.hosted" "$WORK/$stem.run.out" | head -20
+        status=1
+      fi
+    else
+      echo "  $fixture: hosted runs the program; native target emitted"
+    fi
+  else
+    echo "  FAIL: $fixture"
+    cat "$WORK/$stem.hosted" "$WORK/$stem.hosted.err"
+    status=1
+  fi
+done
+# The broken copy: the pipeline with the check skipped writes the first refusal fixture's executable.
+unsafe_skip_check() {
+  build_tool "$TOOL_SRC" "$WORK/unsafe_tool" || return 2
+  unsafe_native_refusal "$WORK/unsafe_tool$EXE" pipeline_unsafe_uninitialized "$UNSAFE_FIRST_WHAT" "$UNSAFE_FIRST_TAIL"
+}
+prove_mutation "the unsafe check is skipped" "$COMPILER_SRC" 'check_unsafe(typed)' 'nil' -- unsafe_skip_check || status=1
+
 echo
 echo "== 5. Mutation proofs: the gate must catch each patch"
 # The check rebuilds the tool from the patched source and requires: one fixture that links and runs equal, a

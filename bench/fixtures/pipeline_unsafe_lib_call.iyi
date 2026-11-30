@@ -1,0 +1,3 @@
+# A call into a lib is a C function the compiler does not check, also when the lib is the
+# prelude's (SPEC.md III.13).
+puts LibC.isatty(99)

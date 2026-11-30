@@ -41,7 +41,8 @@ case_run() {
   local name="$1" expected="$2" stdout="$3" pattern="$4" file="$5" url="$6" cap="${7:-1000000}" idle="${8:-1000}" deadline="${9:-5000}" rc=0
   rm -f "$WORK/out" "$WORK/stdout" "$WORK/stderr"
   "$HELPER" --contract 1 --output "$WORK/out" --max-bytes "$cap" --idle-timeout-ms "$idle" --deadline-ms "$deadline" --user-agent 'iyi-fetch-gate/1' -- "$url" >"$WORK/stdout" 2>"$WORK/stderr" || rc=$?
-  if [ "$rc" -ne "$expected" ] || [ "$(cat "$WORK/stdout")" != "$stdout" ]; then
+  if [ -n "$stdout" ]; then printf '%s\n' "$stdout" >"$WORK/stdout.expected"; else : >"$WORK/stdout.expected"; fi
+  if [ "$rc" -ne "$expected" ] || ! cmp -s "$WORK/stdout.expected" "$WORK/stdout"; then
     echo "FAIL $name: expected exit $expected and stdout '$stdout', got exit $rc and stdout '$(cat "$WORK/stdout")'" >&2; cat "$WORK/stderr" >&2; return 1
   fi
   if [ "$pattern" = empty ]; then
@@ -122,8 +123,10 @@ if [ "$SELF" = 1 ]; then
   exit 0
 fi
 ORIGINAL_HELPER="$HELPER"
-HELPER="$ROOT/bench/fetch_helper/self_test_double.py"
-if ( export FETCH_DOUBLE_MODE=always-zero; case_run ok 0 200 empty yes "$BASE/ok" ) >"$WORK/always-zero.log" 2>&1; then
+printf '#!/bin/sh\nexit 0\n' >"$WORK/always-zero"
+chmod +x "$WORK/always-zero"
+HELPER="$WORK/always-zero"
+if case_run ok 0 200 empty yes "$BASE/ok" >"$WORK/always-zero.log" 2>&1; then
   echo 'FAIL gate: always-zero helper passed' >&2; exit 1
 fi
 echo "caught always-zero helper: $(grep -m1 FAIL "$WORK/always-zero.log")"

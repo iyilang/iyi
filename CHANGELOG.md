@@ -1147,6 +1147,21 @@
 
 ### Gates
 
+- **The inline-macros gate's port dump declares the instance variables
+  only an assignment types.** The hosted oracle dumps after
+  `top_level_semantic`, whose type declaration processor guesses a
+  variable such as `@index = Hash(Value, Int32).new` or `@sret_vreg = -1`
+  in an `initialize` from the assignment (`type_guess_visitor.cr`). The
+  port's driver stopped after the `new` stage and never ran
+  `declare_guessed_instance_vars`, so it kept only the variables a getter,
+  a written declaration or an initialize argument declares, and
+  `X64Isel` in `native/amd64/isel.iyi` lost four. The driver now runs the
+  stage, which also installs the type system its own `type_node_system`
+  call used to. 41 floor rows rise by 68 declarations in all
+  (`amd64/isel.iyi` 166 to 167, every declaration agreeing). The fixture
+  `seminl_ivar_init.iyi` holds the case, and a broken copy that drops
+  the guessed variables is caught by it.
+
 - **Stage one is gated on every sample.**
   `bench/selfhost_samples_exercise.sh` builds each of the 28 programs of
   `samples/iyi` with the hosted compiler and with stage one, runs both and

@@ -506,11 +506,19 @@ takes or returns an `__int128` by a convention no C compiler uses, whatever
 this backend does. `src/compiler/lower/NEEDS.md` ("Notes for the owners")
 records that for the hosted compiler.
 
-The internal convention is `lower.iyi`'s walk with these registers: four
+The internal convention is the C convention's walk for every call whose
+arguments are all scalars (integers of at most 64 bits, pointers, floats
+and doubles): positional slots, and the fifth argument on above the 32
+bytes of shadow space. A proc can hold a def or a C function (std/socket
+reads `AcceptEx` and `ConnectEx` into one from `WSAIoctl`), the IR of a call
+through it says nothing of which, and the hosted build passes both as C, so
+with one placement for both such a call cannot disagree with its callee;
+the results of those signatures agree already (rax, or xmm0 for a float).
+A call with an aggregate or an i128 argument keeps `lower.iyi`'s walk: four
 integer and four floating-point leaves in registers, each class counted on
 its own, the rest in 8-byte slots of the outgoing area with no shadow space
-under them, and results in rax rdx rcx r8 and xmm0..xmm3. The address of a
-result that travels in memory arrives in rax, as on Linux.
+under them. Results are in rax rdx rcx r8 and xmm0..xmm3, and the address of
+a result that travels in memory arrives in rax, as on Linux.
 
 ### The frame (`amd64/win64.iyi`)
 
@@ -692,8 +700,10 @@ Windows x86_64:
   what the system documents at that word of the TEB.
 - `win64_indirect.ir` against clang-compiled C in both directions: six
   integers and mixed floating-point positions through function pointers,
-  a pointer loaded from data initialised with an import, and C calling
-  native functions through pointers.
+  a pointer loaded from data initialised with an import, C calling
+  native functions through pointers, a proc that holds a C function called
+  under the internal convention (`iyicc`) with six integers and with the
+  mixed five, and C calling a def of the mixed five through a pointer.
 - `win64_unwind.ir`: four native frames (every callee-saved register
   saved; more than 512 KiB of locals, whose allocation takes the three-slot
   code; two pages of locals; the smallest) between C and C. In the image
@@ -710,13 +720,14 @@ Windows x86_64:
 - five named refusals, and the target choice: both spellings of the triple
   give a COFF object, and `wasm32-wasi` and `x86_64-pc-windows-gnu` are
   refused by name.
-- 25 mutations, each caught: the shadow space dropped; the fifth argument
+- 26 mutations, each caught: the shadow space dropped; the fifth argument
   read as if no shadow space lay under it; a floating-point argument in the
   next slot's register; a 16-byte struct by value; the hidden pointer not
   returned in rax; an xmm register not saved, saved as 8 bytes, and saved
   in slots 8 bytes apart; rdi and rsi volatile; a variadic double not
   copied to its integer register; a `byval` object not copied; the frame's
-  parity; an indirect call through rcx; `__chkstk` skipped; an unwind code
+  parity; an indirect call through rcx; an internal call of scalars placed
+  by the internal walk; `__chkstk` skipped; an unwind code
   missing for a push, for an xmm save, wrong for the allocation, and in two
   slots for an allocation over 512 KiB; an xmm save past a code's reach
   written; a function table row that ends early; `_tls_index` not read, and

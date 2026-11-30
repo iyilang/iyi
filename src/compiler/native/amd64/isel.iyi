@@ -842,6 +842,21 @@ class X64Isel
     sysv_assign_call(@layout, @desc, types, fixed, sret_first, byval[0], byval[1])
   end
 
+  # The internal convention's assignment of a call. On x86_64 Windows a call whose arguments are all scalars (an
+  # integer of at most 64 bits, a pointer, a float, a double) is assigned by the C walk: positional slots, and the
+  # fifth argument on above 32 bytes of shadow space. A proc can hold a def or a C function (std/socket reads
+  # AcceptEx and ConnectEx into one from WSAIoctl), the IR of a call through it says nothing of which, and the
+  # hosted build passes both as C; with one placement for both, no such call can disagree with its callee. Those
+  # signatures' results agree already: rax, or xmm0 for a float. An aggregate or an i128 argument keeps the
+  # internal walk, whose leaves travel in registers; a C function takes none through a proc, whose hosted build
+  # passes an aggregate whole as it does a def's.
+  def iyi_assign_call(types : Array(IrType), sret_first : Bool) : CallAssignment | String
+    if win64? && types.all? { |t| (t.int? && t.bits <= 64) || t.pointer? || t.float? } # win64-internal-is-c
+      return win64_assign_call(@layout, @desc, types, sret_first)
+    end
+    assign_iyi_call(@layout, @desc, types, sret_first)
+  end
+
   def c_assign_return(t : IrType) : Array(LeafLoc) | String
     return win64_assign_return(@layout, @desc, t) if win64?
     sysv_assign_return(@layout, @desc, t)
@@ -904,7 +919,7 @@ class X64Isel
     params = @fn.params.map { |p| p.type }
     sret_first = sret_param?(0)
     byval = byval_sizes(@fn.param_attrs, iyi ? 0 : params.size)
-    assignment = iyi ? assign_iyi_call(@layout, @desc, params, sret_first) : c_assign_call(params, params.size, sret_first, byval)
+    assignment = iyi ? iyi_assign_call(params, sret_first) : c_assign_call(params, params.size, sret_first, byval)
     if assignment.is_a?(String)
       fail(assignment.as(String))
       return
@@ -2794,33 +2809,6 @@ class X64Isel
     bind_result(i, regs) unless i.type.void?
   end
 
-  # A call through a pointer takes the internal convention, since the IR says nothing of the callee and a proc is a
-  # def. The hosted front end also calls C through a proc (std/socket's AcceptEx and ConnectEx, from WSAIoctl), which
-  # its LLVM build passes as C. Where the two walks place a scalar argument differently on x86_64 Windows (past the
-  # fourth, which C puts above 32 bytes of shadow space, and in mixed integer and floating-point positions), the call
-  # is refused by name rather than guessed; with an aggregate argument the callee is no C function.
-  def pointer_call_mismatch(internal : CallAssignment, types : Array(IrType), fixed : Int32, sret_first : Bool, byval : {Array(Int64), Array(Int64)}) : String?
-    return nil unless types.all? { |t| (t.int? && t.bits <= 64) || t.pointer? || t.float? }
-    c = c_assign_call(types, fixed, sret_first, byval)
-    return nil if c.is_a?(String)
-    c_call = c.as(CallAssignment)
-    k = 0
-    while k < types.size
-      a = internal.args[k][0]
-      b = c_call.args[k][0]
-      if a.kind != b.kind || a.reg != b.reg || a.offset != b.offset # pointer-call-mismatch
-        return "a call through a pointer passes argument #{k + 1} of #{types.size} #{leaf_place(a)} under the native internal convention and #{leaf_place(b)} under C's, and the IR does not say which the callee follows: on x86_64 Windows a proc that holds a C function (AcceptEx, ConnectEx) is called as C by the hosted build"
-      end
-      k = k + 1
-    end
-    nil
-  end
-
-  def leaf_place(l : LeafLoc) : String
-    return "at [rsp + #{l.offset}]" if l.kind == 2
-    "in #{amd64_reg_name(l.reg)}"
-  end
-
   def lower_call(i : Inst) : Nil
     if asm_call?(i)
       lower_asm(i, i.args[0].as(Inst).aux.as(AsmAux))
@@ -2845,19 +2833,12 @@ class X64Isel
     end
     iyi = callee_iyi?(i)
     byval = byval_sizes(attrs, types.size)
-    assignment = iyi ? assign_iyi_call(@layout, @desc, types, sret_first) : c_assign_call(types, fixed, sret_first, byval)
+    assignment = iyi ? iyi_assign_call(types, sret_first) : c_assign_call(types, fixed, sret_first, byval)
     if assignment.is_a?(String)
       fail(assignment.as(String))
       return
     end
     call = assignment.as(CallAssignment)
-    if iyi && win64? && !i.args[0].is_a?(Function)
-      mismatch = pointer_call_mismatch(call, types, fixed, sret_first, byval)
-      if mismatch
-        fail(mismatch)
-        return
-      end
-    end
     if call.stack_bytes > @max_outgoing
       @max_outgoing = call.stack_bytes
     end

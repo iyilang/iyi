@@ -1012,6 +1012,10 @@ prove_mutation "indirect call: the call goes through rcx, which the argument set
   '      m.uses << vop(target) # indirect-call-target' \
   '      m.uses << phys(@desc.integer_args[0]) # indirect-call-target' \
   check_indirect
+prove_mutation "internal convention: a call of scalars through a pointer takes the internal walk, and a proc that holds a C function hands it its fifth argument in the shadow space" "$ISEL" \
+  '    if win64? && types.all? { |t| (t.int? && t.bits <= 64) || t.pointer? || t.float? } # win64-internal-is-c' \
+  '    if false && win64? && types.all? { |t| (t.int? && t.bits <= 64) || t.pointer? || t.float? } # win64-internal-is-c' \
+  check_indirect
 prove_mutation "unwind data: an allocation over 512 KiB is stated in two slots, as its size over 8 in 16 bits" "$FRAME" \
   '  if size <= 524280_i64' \
   '  if size <= 99999999_i64' \
@@ -1041,11 +1045,11 @@ prove_mutation "thread environment block: a load through %gs reads at the pointe
   '      return vop(first_leaf(pointer)) # gs-relative-load-base' \
   check_teb
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 25 ] || fail "the mutation inventory is not 25"
+[ "$mutation_total" -eq 26 ] || fail "the mutation inventory is not 26"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 25 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 26 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 15 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 16 ] || fail "the host-limited mutation inventory is incomplete"
   [ "$mutation_caught" -eq 10 ] || fail "not every mutation whose detector reads the object was caught"
 fi
 

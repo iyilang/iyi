@@ -9,7 +9,10 @@ target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:
 ;   - a double, an integer, a double, an integer and a double (xmm0, rdx, xmm2, r9 and the stack) the same way;
 ;   - a call through a pointer loaded from data whose initializer is an imported function (GetCommandLineW): the
 ;     word holds the import's thunk, relocated by the loader;
-;   - C calling this module's functions through pointers, and this module calling C's through pointers C passes.
+;   - C calling this module's functions through pointers, and this module calling C's through pointers C passes;
+;   - a proc that holds a C function, as std/socket holds AcceptEx and ConnectEx: a call through the pointer under
+;     the internal convention (`iyicc`) of six integers, and of the mixed five, reaches C's placement of each; and
+;     C calling a def (`iyicc`) of the mixed five through a pointer.
 declare external i32 @printf(ptr, ...)
 declare external ptr @GetCommandLineW()
 declare external ptr @c_pick(i32)
@@ -46,6 +49,19 @@ entry:
   %s2 = fadd double %s1, %c3
   %s3 = fadd double %s2, %df
   %s4 = fadd double %s3, %e5
+  ret double %s4
+}
+
+define iyicc double @d_mixfp(double %a, i64 %b, double %c, i64 %d, double %e) {
+entry:
+  %a7 = fmul double %a, 0x401c000000000000
+  %bf = sitofp i64 %b to double
+  %s1 = fsub double %a7, %bf
+  %s2 = fadd double %s1, %c
+  %df = sitofp i64 %d to double
+  %d2 = fmul double %df, 0x4000000000000000
+  %s3 = fsub double %s2, %d2
+  %s4 = fadd double %s3, %e
   ret double %s4
 }
 
@@ -96,5 +112,13 @@ entry:
   %p6 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %i6)
   %r7 = call i64 () @c_drive()
   %p7 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r7)
+  %r8 = call iyicc i64 (i64, i64, i64, i64, i64, i64) %f6(i64 -12, i64 23, i64 -34, i64 45, i64 -56, i64 67)
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r8)
+  %r9 = call iyicc double (double, i64, double, i64, double) %ff(double 0x4004000000000000, i64 -8, double 0x3ff4000000000000, i64 6, double 0xc008000000000000)
+  %i9 = fptosi double %r9 to i64
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %i9)
+  %r10 = call double (ptr, double, i64, double, i64, double) @c_applyfp(ptr @d_mixfp, double 0x3ff8000000000000, i64 4, double 0x4000000000000000, i64 3, double 0x3fd0000000000000)
+  %i10 = fptosi double %r10 to i64
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %i10)
   ret i32 0
 }

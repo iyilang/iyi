@@ -42,7 +42,7 @@ normalised (`Movsx`, or `AndImm 1` for i1).
 | SSE2 scalar | `FAdd` `FSub` `FMul` `FDiv` `FSqrt` `CvtI2F` `CvtF2I` `CvtF2F` |
 | atomics | `LockCmpxchg` `LockXadd` `Xchg` `Mfence` |
 | inline asm | `InlineAsm` |
-| Windows | `Push` `Pop` (the prologue's and the epilogue's callee-saved registers), `LoadGs` `LeaSecRel` (a thread-local's address) |
+| Windows | `Push` `Pop` (the prologue's and the epilogue's callee-saved registers), `LoadGs` `LeaSecRel` (a thread-local's address), `LeaCont` `CatchRet` `CleanupRet` (a catch's continuation, and a funclet's return) |
 
 `MovImm` is `mov r32, imm32` for a value of at most 32 unsigned bits (the
 32-bit move clears the upper half), `mov r64, simm32` for a negative one of 32
@@ -643,6 +643,7 @@ too; `amd64/asm.iyi` assembles each.
 | a load through `%fs` (address space 257) | `a load through a pointer in address space 257 is not lowered for x86_64 Windows: %fs is no thread pointer there` |
 | a store, `cmpxchg`, `atomicrmw`, `memset`, `memcpy`, `memmove` or a `byval` copy through `%gs` (address space 256) | `a store through a pointer in address space 256 is not lowered for x86_64` |
 | the asm statement `movq $sym@TPOFF, %reg` | `an asm `@TPOFF` read is not lowered for x86_64 Windows: a thread-local is reached through _tls_index` |
+| a pad inside a cleanup funclet (a `catchswitch` or `cleanuppad` whose parent is a `cleanuppad`, a catch nested in a cleanup), which clang compiles; the hosted front end writes no `cleanuppad` | `a cleanup funclet holds a pad of its own: a cleanup for the C++ personality takes no exceptional action` |
 
 Everything in "Not supported yet" above is refused on Windows with the same
 text. Inline asm is assembled as on Linux; a template that names System V's
@@ -844,7 +845,12 @@ The bridge imports `catchswitch`, `catchpad`, `cleanuppad`, `catchret` and
 `cleanupret` with their parents, handlers, arguments and unwind targets
 (`backend/llvm/import.iyi`).
 
-**The funclets of a function.** Each block belongs to the parent or to one
+**The funclets of a function.** Only the blocks the entry reaches count,
+as LLVM removes the rest before its preparation: the hosted front end
+writes a `defer`'s `catchswitch` and `catchpad` even when the guarded body
+makes no call, so no `invoke` reaches them, and a function whose pads are
+all unreachable has no funclet and no tables (clang writes none either).
+Each block belongs to the parent or to one
 funclet: a `catchpad` or `cleanuppad` block starts a funclet, and a block
 reached from it without passing its `catchret` or `cleanupret` is in it. A
 `catchswitch` block is the parent's, holds only `ud2` and is entered by the
@@ -869,8 +875,13 @@ and jumps to the continuation. So:
   funclet are refused by name: LLVM's preparation demotes them to memory
   first, and the hosted front end writes none.
 
-**The funclet's frame.** The parent's frame is unchanged (see "The frame"
-above). Its unwind data names no frame register, so the establisher frame
+**The funclet's frame.** The parent's frame is the one above (see "The
+frame"), except that its slots start at least 32 bytes above rsp, as a
+funclet's do: the C++ runtime reads a catch object at displacement 0 from
+the establisher frame as none and writes nothing there, so a function with
+funclets whose calls need no outgoing area (an internal call of an
+aggregate) still keeps the shadow space under its first alloca. Its unwind
+data names no frame register, so the establisher frame
 the runtime passes in rdx is the parent's rsp after its prologue, and the
 parent's rbp is rdx plus `P` = `frame_size + 8 * pushes`. A funclet is
 entered as clang enters one:
@@ -886,10 +897,11 @@ movaps saves
 
 In a funclet a frame slot is addressed from rbp (`rbp + offset - P`), so an
 alloca, a spill slot and an incoming argument are the parent's; the
-outgoing area is the funclet's own, from its rsp. A `catchret` is the
-funclet's epilogue, `lea rax, [rip + continuation]` and `ret`: the runtime
-resumes the parent at the address in rax. A `cleanupret` is the epilogue
-and `ret`.
+outgoing area is the funclet's own, from its rsp. A `catchret` is
+`lea rax, [rip + continuation]`, then the funclet's epilogue (`add rsp`,
+the pops, `pop rbp`) and `ret`, in clang's order, so the epilogue ends in
+`ret` as the unwinder requires of one: the runtime resumes the parent at
+the address in rax. A `cleanupret` is the epilogue and `ret`.
 
 **Unwind data.** The parent's UNWIND_INFO states `UNW_FLAG_EHANDLER |
 UNW_FLAG_UHANDLER`, and after its codes the handler `__CxxFrameHandler3`
@@ -930,25 +942,41 @@ refused as a difference of two symbols. A name LLVM marks with a leading
 `\01` (no prefix: `\01??_R0PEAX@8`) is the object's symbol without it, so
 it meets the start code's `??_7type_info@@6B@`.
 
-**What holds it.** `bench/native_win64_eh_exercise.sh`, on every host and
-in full on Windows x86_64. Every host compiles the start code and
+**What holds it.** `bench/native_win64_eh_exercise.sh`, on every host and in
+full on Windows x86_64. Every host compiles the start code and
 `fixtures/native_win64_eh/eh_core.ir` natively, builds its twin (the same
 module by clang) and the clang-compiled C++ half (`eh_core_cpp.cpp`), and
-reads the native object's tables back with `check_eh.py`: what this section
+reads the native object back with `check_eh.py`: what this section
 states (the handler and its data on every row of the function and its
 funclets, the IP-to-state map, each catch funclet's prologue and its
-`lea rbp`, ParentFrameOffset, the UnwindHelp store), and the normalised
-tables of each function equal to clang's. Both images link through the PE
+`lea rbp`, ParentFrameOffset, the UnwindHelp store); from the funclets'
+code, decoded, an unwind code for every callee-saved register, general or
+xmm, a funclet writes, the epilogue after each continuation's `lea`, and
+each catch object's slot read by its funclet or its continuation; each try
+listing its `catchswitch`'s handlers in the IR's order, and no catch object
+that the IR names at displacement 0; and the normalised tables of each
+function equal to clang's. Both images link through the PE
 executable linker and pass `check_pe.py`; on Windows both print
 `eh_core.expected` (raise and rescue in one function and across frames,
 the ensure shape, a cleanup funclet, nested rescues, rescue by type, a
-catch-all, a raise inside a catch funclet, and exceptions crossing C++
-frames with destructors both ways) and exit 0. Nine mutations, each
-caught: the invoke's state one up, a try with one handler fewer, a catch
-funclet's rbp 8 bytes up and a funclet without a row of the function
-table, each by the run and by the tables, and the `nop` after a call that
-ends a function dropped, by the run. The four table proofs are caught on
-every host (the try map's needs clang's tables); the rest need Windows.
+catch-all, a raise inside a catch funclet, exceptions crossing C++
+frames with destructors both ways, a defer's unreachable pads, values
+that only the unwinder's edge to a continuation placed before the invoke
+keeps live, a try nested in a catch whose funclet holds values in
+callee-saved registers, three handlers by type and two of one type, where
+order decides, a funclet holding a double in a callee-saved xmm register,
+and a catch object that is the frame's first alloca) and exit 0. 22
+mutations, each caught: the invoke's state one up, a try with one handler
+fewer, a catch funclet's rbp 8 bytes up, a funclet without a row of the
+function table, the shadow space under a function's slots dropped, the
+handlers in reverse order, ParentFrameOffset without the funclet's pushes,
+a funclet's general-register saves dropped and a catch object's
+displacement 8 bytes off, each by the run and by the object; the `nop`
+after a call that ends a function dropped and the continuations dropped
+from liveness, by the run; and the funclet analysis reading unreachable
+blocks (a refusal) and a funclet's xmm saves dropped, by the object. The
+eleven proofs that read the object are caught on every host; the rest
+need Windows.
 
 ### Left for the next part
 

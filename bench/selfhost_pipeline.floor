@@ -291,9 +291,11 @@ bench/fixtures/lower_case_enum_value.iyi run-equal
 bench/fixtures/lower_case_enum_value.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_case_exhaustive_bool.iyi run-equal
 bench/fixtures/lower_case_exhaustive_bool.iyi@linux-x86_64 native
+bench/fixtures/lower_case_exhaustive_dead.iyi run-equal
 bench/fixtures/lower_case_exhaustive_dead.iyi@linux-x86_64 native
 bench/fixtures/lower_case_exhaustive_enum.iyi run-equal
 bench/fixtures/lower_case_exhaustive_enum.iyi@linux-x86_64 native
+bench/fixtures/lower_case_exhaustive_enum_predicate.iyi run-equal
 bench/fixtures/lower_case_exhaustive_enum_predicate.iyi@linux-x86_64 native
 bench/fixtures/lower_case_exhaustive_restricted.iyi run-equal
 bench/fixtures/lower_case_exhaustive_restricted.iyi@linux-x86_64 native

@@ -1,0 +1,67 @@
+; iyi-ir 1
+module "tls_abi"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The thread-local fixture of bench/native_amd64_codegen_exercise.sh, against cc-compiled C (tls_abi_c.c). Each side
+; reads and writes a thread-local the other defines, in the local-exec model, and three threads started by the C
+; side each find the initial values and an address of their own. tls_abi_twin.c is this module in C; the two
+; programs must print the same lines. Edit the three files together.
+declare external i32 @printf(ptr, ...)
+declare external i64 @c_tls_drive()
+declare external i64 @c_peek()
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+@n_counter = thread_local(localexec) global i64 7, align 8
+@n_zero = internal thread_local(localexec) global i32 0, align 4
+@n_wide = internal thread_local(localexec) global [3 x i64] [i64 100, i64 200, i64 300], align 16
+@c_counter = external thread_local(localexec) global i64
+
+; Adds %k to this module's counter and one to the C side's, and counts the call in a zero-initialised cell.
+define i64 @n_bump(i64 %k) {
+entry:
+  %p = threadlocaladdr ptr @n_counter
+  %v = load i64, ptr %p, align 8
+  %n = add i64 %v, %k
+  store i64 %n, ptr %p, align 8
+  %q = threadlocaladdr ptr @c_counter
+  %cv = load i64, ptr %q, align 8
+  %cn = add i64 %cv, 1
+  store i64 %cn, ptr %q, align 8
+  %z = threadlocaladdr ptr @n_zero
+  %zv = load i32, ptr %z, align 4
+  %zn = add i32 %zv, 1
+  store i32 %zn, ptr %z, align 4
+  %w = threadlocaladdr ptr @n_wide
+  %w2 = getelementptr [3 x i64], ptr %w, i64 0, i64 2
+  %wv = load i64, ptr %w2, align 8
+  %wn = add i64 %wv, %n
+  store i64 %wn, ptr %w2, align 8
+  %a = mul i64 %n, 1000000
+  %b = mul i64 %cn, 1000
+  %c = zext i32 %zn to i64
+  %ab = add i64 %a, %b
+  %abc = add i64 %ab, %c
+  %r = add i64 %abc, %wn
+  ret i64 %r
+}
+
+; The address of this thread's counter.
+define ptr @n_addr() {
+entry:
+  %p = threadlocaladdr ptr @n_counter
+  ret ptr %p
+}
+
+define i32 @main() {
+entry:
+  %r1 = call i64 (i64) @n_bump(i64 1)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r1)
+  %r2 = call i64 (i64) @n_bump(i64 2)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r2)
+  %r3 = call i64 () @c_tls_drive()
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r3)
+  %r4 = call i64 (i64) @n_bump(i64 3)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r4)
+  %r5 = call i64 () @c_peek()
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r5)
+  ret i32 0
+}

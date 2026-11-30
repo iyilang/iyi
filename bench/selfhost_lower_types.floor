@@ -105,7 +105,7 @@ src/compiler/native/aarch64/isel.iyi 4
 src/compiler/native/aarch64/opcodes.iyi 2
 src/compiler/native/aarch64/regs.iyi 4
 src/compiler/native/amd64/abi.iyi 2
-src/compiler/native/amd64/asm.iyi 3
+src/compiler/native/amd64/asm.iyi 5
 src/compiler/native/amd64/encode.iyi 5
 src/compiler/native/amd64/encode_fn.iyi 3
 src/compiler/native/amd64/isel.iyi 2
@@ -136,6 +136,7 @@ src/compiler/native/obj/object.iyi 21
 src/compiler/native/regalloc.iyi 1
 src/compiler/native/regalloc_linear.iyi 2
 src/compiler/native/rt/builtins_text.iyi 4
+src/compiler/native/rt/start_linux_amd64_text.iyi 4
 src/compiler/native/rt/start_wasm32_text.iyi 4
 src/compiler/native/target.iyi 3
 src/compiler/native/targets.iyi 1

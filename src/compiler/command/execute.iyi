@@ -12,7 +12,15 @@ import std/dir::{Dir}
 # Executes parsed commands separately from the parity-tested command driver.
 pub class CommandExecutor
   PHASE_STACK_BYTES = 1073741824_u64
-  TARGET            = "aarch64-apple-darwin"
+
+  # The target the native backend builds on this host, which is the host's own: a program is built to be run here.
+  def self.host_target : String
+    {% if flag?(:linux) && flag?(:x86_64) %}
+      "x86_64-unknown-linux-gnu"
+    {% else %}
+      "aarch64-apple-darwin"
+    {% end %}
+  end
 
   def self.execute(result : CommandResult, config_path : String? = nil) : Int32
     command = result.selected_command
@@ -32,8 +40,8 @@ pub class CommandExecutor
   end
 
   def self.unsupported(opts : CompilerOptions) : String?
-    {% unless flag?(:darwin) && flag?(:aarch64) %}
-      return "the native backend builds and runs aarch64-apple-darwin programs, and this host is not one"
+    {% unless (flag?(:darwin) && flag?(:aarch64)) || (flag?(:linux) && flag?(:x86_64)) %}
+      return "the native backend builds and runs aarch64-apple-darwin and x86_64-unknown-linux-gnu programs, and this host is not one"
     {% end %}
     if options = Program.env("IYI_OPTS")
       return "IYI_OPTS is not in the self-hosted compiler yet" unless options.empty?
@@ -49,9 +57,10 @@ pub class CommandExecutor
     end
     triple = opts.target_triple || CommandDriver.default_target
     target = Target.parse?(triple)
-    unless target && target.architecture == "aarch64" && target.darwin?
+    host = Target.new(host_target)
+    unless target && target.architecture == host.architecture && target.darwin? == host.darwin? && target.linux? == host.linux?
       label = opts.target_triple ? "--target" : "configured default target"
-      return "#{label}: the native backend builds aarch64-apple-darwin only, and #{triple} was asked for"
+      return "#{label}: the native backend builds #{host_target} only, and #{triple} was asked for"
     end
     return "--cross-compile is not in the self-hosted compiler yet" if opts.cross_compile
     opts.emit_targets.each do |target|
@@ -72,7 +81,8 @@ pub class CommandExecutor
       return "--mcmodel #{model} has no native backend setting" unless model == "default"
     end
     return "--link-flags is not in the self-hosted compiler yet" unless opts.link_flags.empty?
-    return "--static is unavailable on darwin: libSystem cannot be linked statically" if opts.static_link
+    # An x86_64 Linux executable is static whether asked or not: it links nothing.
+    return "--static is unavailable on darwin: libSystem cannot be linked statically" if opts.static_link && host.darwin?
     return "--no-codegen is not in the self-hosted compiler yet" if opts.no_codegen
     return "-f json is not in the self-hosted compiler yet" if opts.output_format == "json"
     return "--error-on-warnings is not in the self-hosted compiler yet" if opts.error_on_warnings
@@ -148,7 +158,7 @@ pub class CommandExecutor
     origin = File.dirname(File.real_path(executable))
     loader = Loader.new(IyiPath.new(nil, origin, config_path))
     loader.load_prelude = opts.prelude == "iyi/prelude"
-    config = CompilerConfig.new(output, false, nil, false, TARGET, false, false, false, true)
+    config = CompilerConfig.new(output, false, nil, false, host_target, false, false, false, true)
     compiler = Compiler.new(config, loader, NativeBackend.new)
     previous = File.info?(output)
     compiler.compile(opts.filenames[0])

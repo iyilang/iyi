@@ -1,0 +1,14 @@
+@[Unsafe("the fixture holds an inline asm template in a naked function")]
+@[NoInline]
+@[Naked]
+fun pair : Nil
+  asm("pushq %rbx\npushq %r12\nmovq %rdi, %rbx\nmovq %rsi, %r12\nleaq 1(%rbx), %rax\npopq %r12\npopq %rbx\nretq" ::: "rbx", "r12" : "volatile")
+end
+
+def callpair : Int64
+  out = 0_i64
+  asm("call pair" : "={rax}"(out) : "{rdi}"(3_i64), "{rsi}"(4_i64) : "rcx", "rdx", "r8", "r9", "r10", "r11" : "volatile")
+  out
+end
+
+puts "#{callpair()}"

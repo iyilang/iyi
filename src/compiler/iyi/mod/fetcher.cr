@@ -32,9 +32,16 @@ module Iyi::Mod
       target = cache_target(path, version)
       return target if File.exists?(File.join(target, "iyi.mod"))
       ModFile.check_major(path, version)
+      archive_path = download_path(path, version, "zip")
+      if File.file?(archive_path)
+        cached = File.read(archive_path)
+        return extract_proxy(path, version, target, cached.to_slice)
+      end
 
       if bytes = Proxy.get(path, "@v/#{Proxy.escape("v#{version}")}.zip")
-        return extract_proxy(path, version, target, bytes)
+        result = extract_proxy(path, version, target, bytes)
+        store_download(archive_path, bytes)
+        return result
       end
 
       remote = remote_for(path)
@@ -106,9 +113,12 @@ module Iyi::Mod
       target = cache_target(path, version)
       checkout_manifest = File.join(target, "iyi.mod")
       return File.read(checkout_manifest) if File.file?(checkout_manifest)
+      cached = download_path(path, version, "mod")
+      return File.read(cached) if File.file?(cached)
       name = "@v/#{Proxy.escape("v#{version}")}.mod"
       if bytes = Proxy.get(path, name)
         raise ModError.new("#{path} v#{version}: iyi.mod exceeds 16 MiB") if bytes.size > 16 * 1024 * 1024
+        store_download(cached, bytes)
         return String.new(bytes)
       end
       File.read(File.join(checkout(path, version), "iyi.mod"))
@@ -139,6 +149,15 @@ module Iyi::Mod
       end
     end
 
+    # Exact proxy requests are not constrained by the cached version list:
+    # a newly published tag may be available before that list refreshes.
+    def self.has_version?(path : String, version : SemanticVersion) : Bool
+      if bytes = Proxy.get(path, "@v/#{Proxy.escape("v#{version}")}.info")
+        return proxy_version(path, bytes) == version
+      end
+      versions(path).includes?(version)
+    end
+
     # The versions *path* has, from its repository's tags: every `vX.Y.Z`
     # (with or without a pre-release), highest last. A tag that is not a
     # version is some other tag, and is not one to choose.
@@ -148,7 +167,9 @@ module Iyi::Mod
         String.new(bytes).each_line do |line|
           value = line.strip
           next unless value.starts_with?('v')
-          found << version if version = SemanticVersion.parse?(value.lchop('v'))
+          if version = SemanticVersion.parse?(value.lchop('v'))
+            found << version
+          end
         end
         _, major = ModFile.split_major(path)
         return found.select { |version| major ? version.major == major : version.major <= 1 }.sort!
@@ -339,11 +360,14 @@ module Iyi::Mod
 
     def self.info(path : String, version : SemanticVersion) : String
       spelling = "v#{version}"
+      cached = download_path(path, version, "info")
+      return File.read(cached) if File.file?(cached)
       if bytes = Proxy.get(path, "@v/#{Proxy.escape(spelling)}.info")
         text = String.new(bytes)
         unless proxy_version(path, bytes) == version
           raise ModError.new("proxy returned a different version for #{path}@#{spelling}")
         end
+        store_download(cached, bytes)
         return text
       end
       parent = Iyi::CacheDir.instance.join("mod")
@@ -353,7 +377,7 @@ module Iyi::Mod
         clone_history(path, scratch)
         ref = pseudo_commit(version) || spelling
         sha = commit(scratch, ref) || raise ModError.new("#{path} has no commit for #{spelling}")
-        unless version_of(scratch, path, sha) == version
+        if pseudo_commit(version) && version_of(scratch, path, sha) != version
           raise ModError.new("#{path}@#{spelling} does not name the requested version")
         end
         time = git(scratch, "show", "-s", "--format=%cI", sha).try(&.strip) ||

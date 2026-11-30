@@ -95,8 +95,8 @@ class Iyi::Command
         next {path, version} if Mod::Fetcher.pseudo_commit(version)
         # Asked of the tags before anything is cloned, so a version that is
         # not there is named beside the ones that are.
-        known = Mod::Fetcher.versions(path)
-        unless known.includes?(version)
+        unless Mod::Fetcher.has_version?(path, version)
+          known = Mod::Fetcher.versions(path)
           listed = known.empty? ? "none" : known.map { |v| "v#{v}" }.join(", ")
           raise Mod::ModError.new("#{path} has no v#{version}; its versions are #{listed}")
         end

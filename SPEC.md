@@ -7740,6 +7740,18 @@ tool, and its only job is to notice that what arrived is not what arrived last
 time. Go's split, for Go's reason: merging two branches that each added a
 dependency should be a merge of two manifests, not a fight over a resolved tree.
 
+The source proxy and checksum log are opt-in. `IYI_PROXY` defaults to
+`direct`; proxy URLs may be separated by `,` (fall through on 404 or 410)
+or `|` (fall through on any error), and `off` permits only cached source.
+`IYI_SUMDB` defaults to `off`; a verifier key and optional URL enable
+signed-log verification of new tree and manifest hashes before they enter
+`iyi.sum`. `IYI_PRIVATE` supplies path-prefix patterns for both proxy and
+log bypass, overridable with `IYI_NOPROXY` and `IYI_NOSUMDB`. A module zip
+contains stored files under `<path>@<version>/`; the extracted tree uses the
+same `h2:` as a direct checkout. `iyi mod download -json path@version`
+reports its cache paths and hashes, and `iyi mod verify` checks cached trees
+against `iyi.sum`. No public proxy or log key is enabled by default.
+
 #### The part that is genuinely new: shipping the artifact
 
 `install` in every ecosystem worth copying means *download source, then build*.

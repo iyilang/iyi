@@ -10,14 +10,18 @@ module Iyi::Mod
     LOCAL = 0x04034b50_u32
     CENTRAL = 0x02014b50_u32
     END_RECORD = 0x06054b50_u32
+    CRC_TABLE = Array(UInt32).new(256) do |i|
+      value = i.to_u32
+      8.times { value = (value & 1) == 1 ? (value >> 1) ^ 0xedb88320_u32 : value >> 1 }
+      value
+    end
 
     record Entry, name : String, crc : UInt32, size : UInt32, offset : UInt32
 
     private def self.crc32(data : Bytes) : UInt32
       crc = 0xffffffff_u32
       data.each do |byte|
-        crc ^= byte.to_u32
-        8.times { crc = (crc & 1) == 1 ? (crc >> 1) ^ 0xedb88320_u32 : crc >> 1 }
+        crc = (crc >> 8) ^ CRC_TABLE[((crc ^ byte.to_u32) & 0xff).to_i]
       end
       crc ^ 0xffffffff_u32
     end
@@ -47,7 +51,7 @@ module Iyi::Mod
 
     private def self.check_name(relative : String, seen : Hash(String, String)) : Nil
       parts = relative.split('/')
-      if relative.empty? || relative.includes?('\\') || relative.includes?('\0') ||
+      if relative.empty? || relative.includes?('\\') || relative.includes?(':') || relative.includes?('\0') ||
          relative.includes?('\n') || relative.includes?('\r') ||
          parts.any? { |part| part.empty? || part == "." || part == ".." || part.downcase == ".git" }
         raise ModError.new("zip: unsafe path #{relative.inspect}")
@@ -128,7 +132,7 @@ module Iyi::Mod
       seen = {} of String => String
       total = 0_i64
       prefix = "#{path}@#{version}/"
-      Dir.mkdir_p(target)
+      Dir.mkdir(target)
       File.open(archive, "rb") do |io|
         loop do
           offset = io.pos

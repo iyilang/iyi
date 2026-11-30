@@ -2094,6 +2094,9 @@ jobs:
       - name: iyi get writes a requirement
         run: bash bench/packages_get.sh
 
+      - name: Package proxy and checksum log work offline
+        run: bash bench/packages_proxy.sh
+
       # AI_FIRST.md §5's token arm: the context pack must be smaller than
       # the sources it replaces, and must carry no body. The rounds arm
       # needs a model and runs by hand: --agent 'claude -p'.
@@ -3305,6 +3308,7 @@ jobs:
         run: |
           bash bench/packages_resolve.sh
           bash bench/packages_get.sh
+          bash bench/packages_proxy.sh
 
       - name: Package doc JSON for iyilang/db v0.5.0
         run: bash bench/doc_package_db.sh

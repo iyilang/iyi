@@ -107,8 +107,8 @@ module Iyi::Mod
       begin
         file.close
         args = ["--fail", "--silent", "--show-error", "--location", "--compressed",
-                "--proto", "=https,file", "--proto-redir", "=https", "--output", file.path,
-                "--write-out", "%{http_code}", "--", url]
+                "--proto", "=https,file", "--proto-redir", "=https", "--max-filesize", "524288000",
+                "--output", file.path, "--write-out", "%{http_code}", "--", url]
         begin
           status = Process.run("curl", args, output: output, error: errors)
         rescue ex : File::NotFoundError
@@ -119,6 +119,7 @@ module Iyi::Mod
           code = 404 if uri.scheme == "file" && status.exit_code == 37
           raise Failure.new("#{url}: #{errors.to_s.strip} (status #{code})", code)
         end
+        raise Failure.new("#{url}: response exceeds 500 MiB") if File.size(file.path) > 500_i64 * 1024 * 1024
         File.read(file.path).to_slice.dup
       ensure
         File.delete?(file.path)

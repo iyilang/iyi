@@ -30,7 +30,7 @@ module Iyi::Mod::SumDB
       end
       nil
     rescue ex : Error | Proxy::Failure
-      raise ModError.new("checksum database verification failed for #{path} #{version}: #{ex.message}. " \
+      raise ModError.new("SECURITY: checksum database verification failed for #{path} #{version}: #{ex.message}. " \
                          "To exclude a private module, set IYI_NOSUMDB")
     end
   end

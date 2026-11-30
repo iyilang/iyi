@@ -696,12 +696,15 @@ class X64Isel
       @block_index[b.name] = @mf.blocks.size
       new_block(b.name)
     end
-    if has_funclets?(@fn)
+    reachable = reachable_blocks(@fn)
+    # The funclet analysis reads the blocks the entry reaches, as LLVM's preparation does after it removes the rest.
+    eh_blocks = reachable # eh-reachable-blocks
+    if has_funclets?(@fn, eh_blocks)
       unless win64?
         fail("an exception funclet (catchswitch, catchpad, cleanuppad) is lowered for x86_64 Windows only")
         return @mf
       end
-      planned = plan_funclets(@fn)
+      planned = plan_funclets(@fn, eh_blocks)
       if planned.is_a?(String)
         @failure = planned.as(String) if @failure.nil?
         return @mf
@@ -717,7 +720,6 @@ class X64Isel
     @fn.params.each do |p|
       bind(p, fresh_leaves(p.type))
     end
-    reachable = reachable_blocks(@fn)
     @fn.blocks.each do |b|
       next unless reachable[@block_index[b.name]]
       b.insts.each do |i|
@@ -1183,7 +1185,8 @@ class X64Isel
         f = plan.funclet_pads.index(pad).as(Int32)
         found = @handlers[f]?
         unless found
-          fail("catchpad %#{pad.name} is unreachable, and a try's handler is selected with it")
+          # The plan reads only the blocks the entry reaches, and each of those is lowered.
+          fail("catchpad %#{pad.name} is unreachable, and a try's handler is selected with it: the funclet analysis reads only the blocks the entry reaches")
           return
         end
         handlers << found

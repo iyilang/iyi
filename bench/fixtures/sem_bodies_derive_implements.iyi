@@ -9,6 +9,7 @@ end
 
 trait Container
   type Elem
+
   abstract def first : Elem
 end
 

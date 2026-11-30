@@ -152,6 +152,14 @@ pub class LiteralExpander < Transformer
     node
   end
 
+  # The shared transformer returns a proc literal as written. The hosted walk
+  # (Transformer#transform(ProcLiteral)) enters the body, not the arguments, so
+  # a literal inside `->(x) do ... end` is lowered too.
+  def transform(node : ProcLiteral) : ASTNode
+    node.def.body = node.def.body.transform(self)
+    node
+  end
+
   def transform(node : RangeLiteral) : ASTNode
     path = Path.global(["Range"] of String)
     bool = BoolLiteral.new(node.exclusive)

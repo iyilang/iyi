@@ -39,6 +39,7 @@ bench/fixtures/lowcall_default_forward_inherited.iyi run-equal
 bench/fixtures/lowcall_default_yield.iyi run-equal
 bench/fixtures/lowcall_dispatch_arg_once.iyi run-equal
 bench/fixtures/lowcall_dispatch_by_value_arg.iyi run-equal
+bench/fixtures/lowcall_dispatch_class_method_arg.iyi run-equal
 bench/fixtures/lowcall_dispatch_enum.iyi run-equal
 bench/fixtures/lowcall_dispatch_free_vars.iyi run-equal
 bench/fixtures/lowcall_dispatch_inherited.iyi run-equal

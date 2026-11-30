@@ -1,0 +1,138 @@
+# A float to a 128-bit integer, checked and saturating, against compiler-rt's answers. Built with the empty
+# prelude by bench/selfhost_pipeline_exercise.sh, section 2b: on Linux and darwin the conversion is LLVM's call of
+# compiler-rt (or libgcc), so the expected values below are that library's; for an MSVC target it is the
+# module's own `__iyi_fix*ti` (codegen/primitives.cr, iyi_fixint_fun), which must give the same. The program
+# exits with the number of the first check that fails, and 0 when all pass.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+# The checked conversion is the empty prelude's own `to_i128` (src/primitives.cr); the saturating one is that
+# prelude's `to_i128!`, which an .iyi file cannot spell, so it is declared here under another name.
+struct Float32
+  @[Primitive(:unchecked_convert)]
+  def sat_i128 : Int128
+  end
+
+  @[Primitive(:unchecked_convert)]
+  def sat_u128 : UInt128
+  end
+end
+
+struct Float64
+  @[Primitive(:unchecked_convert)]
+  def sat_i128 : Int128
+  end
+
+  @[Primitive(:unchecked_convert)]
+  def sat_u128 : UInt128
+  end
+end
+
+def expect(check : Int32, holds : Bool) : Nil
+  LibC.exit(check) unless holds
+end
+
+# Each conversion is a def of its own, so the operand is not a constant LLVM could fold.
+def d_chk_i(x : Float64) : Int128
+  x.to_i128
+end
+
+def d_chk_u(x : Float64) : UInt128
+  x.to_u128
+end
+
+def d_sat_i(x : Float64) : Int128
+  x.sat_i128
+end
+
+def d_sat_u(x : Float64) : UInt128
+  x.sat_u128
+end
+
+def s_chk_i(x : Float32) : Int128
+  x.to_i128
+end
+
+def s_chk_u(x : Float32) : UInt128
+  x.to_u128
+end
+
+def s_sat_i(x : Float32) : Int128
+  x.sat_i128
+end
+
+def s_sat_u(x : Float32) : UInt128
+  x.sat_u128
+end
+
+def d_div(a : Float64, b : Float64) : Float64
+  a / b
+end
+
+def s_div(a : Float32, b : Float32) : Float32
+  a / b
+end
+
+d_nan = d_div(0.0, 0.0)
+d_inf = d_div(1.0, 0.0)
+d_ninf = d_div(-1.0, 0.0)
+s_nan = s_div(0.0_f32, 0.0_f32)
+s_inf = s_div(1.0_f32, 0.0_f32)
+s_ninf = s_div(-1.0_f32, 0.0_f32)
+
+# Checked, Float64 to Int128: toward zero, and the range's ends.
+expect(1, d_chk_i(1.5) == 1_i128)
+expect(2, d_chk_i(-1.5) == -1_i128)
+expect(3, d_chk_i(0.75) == 0_i128)
+expect(4, d_chk_i(-0.0) == 0_i128)
+expect(5, d_chk_i(5.0e-324) == 0_i128)
+expect(6, d_chk_i(123456789.987) == 123456789_i128)
+expect(7, d_chk_i(1267650600228229401496703205376.0) == 1267650600228229401496703205376_i128)
+expect(8, d_chk_i(-85070591730234615865843651857942052864.0) == -85070591730234615865843651857942052864_i128)
+expect(9, d_chk_i(1.7014118346046921e+38) == 170141183460469212842221372237303250944_i128)
+expect(10, d_chk_i(-1.7014118346046923e+38) == -170141183460469231731687303715884105728_i128)
+expect(11, d_chk_i(4503599627370497.0) == 4503599627370497_i128)
+expect(12, d_chk_i(-9007199254740993.0) == -9007199254740992_i128)
+# Checked, Float64 to UInt128.
+expect(13, d_chk_u(3.9) == 3_u128)
+expect(14, d_chk_u(0.5) == 0_u128)
+expect(15, d_chk_u(1.7014118346046923e+38) == 170141183460469231731687303715884105728_u128)
+expect(16, d_chk_u(3.4028236692093843e+38) == 340282366920938425684442744474606501888_u128)
+# Checked, Float32.
+expect(17, s_chk_i(1.5_f32) == 1_i128)
+expect(18, s_chk_i(-2.5_f32) == -2_i128)
+expect(19, s_chk_i(1.7014117e+38_f32) == 170141173319264429905852091742258462720_i128)
+expect(20, s_chk_i(-1.7014118e+38_f32) == -170141183460469231731687303715884105728_i128)
+expect(21, s_chk_i(8388609.0_f32) == 8388609_i128)
+expect(22, s_chk_u(3.4028235e+38_f32) == 340282346638528859811704183484516925440_u128)
+expect(23, s_chk_u(0.99_f32) == 0_u128)
+# Saturating, Float64: NaN is 0, past the range is the bound.
+expect(24, d_sat_i(d_nan) == 0_i128)
+expect(25, d_sat_i(d_inf) == 170141183460469231731687303715884105727_i128)
+expect(26, d_sat_i(d_ninf) == -170141183460469231731687303715884105728_i128)
+expect(27, d_sat_i(1.0e+40) == 170141183460469231731687303715884105727_i128)
+expect(28, d_sat_i(-1.0e+40) == -170141183460469231731687303715884105728_i128)
+expect(29, d_sat_i(1.7014118346046923e+38) == 170141183460469231731687303715884105727_i128)
+expect(30, d_sat_i(-1.7014118346046923e+38) == -170141183460469231731687303715884105728_i128)
+expect(31, d_sat_i(-2.5) == -2_i128)
+expect(32, d_sat_u(d_nan) == 0_u128)
+expect(33, d_sat_u(-1.0) == 0_u128)
+expect(34, d_sat_u(d_inf) == 340282366920938463463374607431768211455_u128)
+expect(35, d_sat_u(1.0e+40) == 340282366920938463463374607431768211455_u128)
+expect(36, d_sat_u(1.7014118346046923e+38) == 170141183460469231731687303715884105728_u128)
+expect(37, d_sat_u(7.9) == 7_u128)
+# Saturating, Float32.
+expect(38, s_sat_i(s_nan) == 0_i128)
+expect(39, s_sat_i(s_inf) == 170141183460469231731687303715884105727_i128)
+expect(40, s_sat_i(s_ninf) == -170141183460469231731687303715884105728_i128)
+expect(41, s_sat_i(1.7014118e+38_f32) == 170141183460469231731687303715884105727_i128)
+expect(42, s_sat_u(s_nan) == 0_u128)
+expect(43, s_sat_u(s_inf) == 340282366920938463463374607431768211455_u128)
+expect(44, s_sat_u(-3.0_f32) == 0_u128)
+expect(45, s_sat_u(3.4028235e+38_f32) == 340282346638528859811704183484516925440_u128)
+LibC.exit(0)

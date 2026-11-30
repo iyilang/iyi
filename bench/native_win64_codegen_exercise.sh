@@ -1005,8 +1005,8 @@ prove_mutation "unwind data: a saved xmm register has no unwind code" "$FRAME" \
   '      probed = 0_i64 # unwind-xmm-code' \
   check_unwind any
 prove_mutation "function table: a row ends 16 bytes after its function begins" "$DRIVER" \
-  '      pdata.reloc(RelocKind::CoffAddr32Nb, row[0], row[1]) # pdata-end-address' \
-  '      pdata.reloc(RelocKind::CoffAddr32Nb, row[0], 16_i64) # pdata-end-address' \
+  '      pdata.reloc(RelocKind::CoffAddr32Nb, row[0], row[2]) # pdata-end-address' \
+  '      pdata.reloc(RelocKind::CoffAddr32Nb, row[0], row[1] + 16_i64) # pdata-end-address' \
   check_unwind any
 prove_mutation "indirect call: the call goes through rcx, which the argument setup has loaded with the first argument" "$ISEL" \
   '      m.uses << vop(target) # indirect-call-target' \

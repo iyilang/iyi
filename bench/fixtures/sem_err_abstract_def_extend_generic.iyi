@@ -1,0 +1,17 @@
+# `extend Source(Int32)`: the metaclass includes the instance, so the abstract def's
+# `T | Stop` is `Int32 | Stop` for it (hosted find_base_generic_instantiation), and a
+# class method returning `String | Stop` is refused against that.
+class Stop
+end
+
+module Source(T)
+  abstract def next : T | Stop
+end
+
+class Numbers
+  extend Source(Int32)
+
+  def self.next : String | Stop
+    Stop.new
+  end
+end

@@ -6146,7 +6146,13 @@ pub class TopLevelVisitor < Visitor
       raise("#{type.full_name} is not a module, it's a #{type.type_desc}")
     end
 
-    @current_type.metaclass.include(type)
+    meta = @current_type.metaclass
+    meta.include(type)
+    # As for an include: `extend Source(Int32)` binds T to Int32 for the metaclass
+    # (hosted includes the instance), once a type system can make the instance.
+    if node.name.is_a?(Generic) && @program.merge_hook.nil?
+      @program.pending_generic_includes << PendingGenericInclude.new(meta, node.name.as(Generic), type, @program.current_imports)
+    end
     refuse_unported_hook(node.name, type, "extended")
     false
   end

@@ -4,7 +4,9 @@
 # gives, with a splat for its parameters, and in a generic base's instance; a default
 # equal by value (`1.0` and `1.00`, `1e2` and `100.0`, ast.cr NumberLiteral#==); class
 # methods for a module the class extends (its metaclass includes it); and a generic
-# subclass's own parameter in a return type (`U | Nil` for `T | Nil`).
+# subclass's own parameter in a return type (`U | Nil` for `T | Nil`); and a generic
+# module a class extends, its parameter bound by the instance the metaclass includes
+# (`Int32 | Stop` for `T | Stop`).
 lib LibC
   fun exit(status : Int32) : NoReturn
 end
@@ -90,6 +92,21 @@ end
 class Shelf(U) < Store(U)
   def get : U | Nil
     nil
+  end
+end
+
+class Stop
+end
+
+module Source(T)
+  abstract def next : T | Stop
+end
+
+class Numbers
+  extend Source(Int32)
+
+  def self.next : Int32 | Stop
+    Stop.new
   end
 end
 

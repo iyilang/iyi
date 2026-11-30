@@ -132,6 +132,8 @@ pub def expand_new_default_arguments(definition : Def, given : Int32, named_args
     block_arg = ba.clone.as(Arg)
   end
   expansion = Def.new(name, args, Nop.new, nil, block_arg, nil, false, false, forward_index, nil, nil, definition.uses_block_arg)
+  # Hosted expand_default_arguments keeps the def's free variables (default_arguments.cr 154).
+  expansion.free_vars = definition.free_vars
   expansion.at(definition)
   expansion.visibility = definition.visibility
   fill_body_from_initialize(expansion, "", nil, nil, definition)
@@ -239,6 +241,10 @@ pub def define_default_generic_new(program : SemanticProgram, type : GenericClas
       made.splat_index = init.splat_index
       made.double_splat = init.double_splat
       made.block_arg = init.block_arg
+      # Hosted expand_new_signature_from_initialize (new.cr 130-142): the initialize's free variables
+      # and annotations.
+      made.free_vars = init.free_vars
+      made.unsafe_contract = init.unsafe_contract
       made.visibility = Visibility::Public
       fill_body_from_initialize(made, type.name, type.type_vars, type.splat_index)
       type.metaclass.add_def(made)

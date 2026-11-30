@@ -6157,6 +6157,11 @@ pub class TopLevelVisitor < Visitor
       new_def.double_splat = node.double_splat
       new_def.block_arg = node.block_arg
       new_def.visibility = Visibility::Public
+      # Hosted expand_new_signature_from_initialize (new.cr 130-142) keeps the initialize's free
+      # variables (`algorithm : H.class ... forall H` is read in the `new` too) and its annotations
+      # (an `@[Unsafe(call: "...")]` promise holds for the `new` that forwards to it).
+      new_def.free_vars = node.free_vars
+      new_def.unsafe_contract = node.unsafe_contract
       target_type.metaclass.add_def(new_def)
       @program.record_generated_new(new_def)
       @program.new_expansions << NewExpansion.new(node, new_def, target_type)

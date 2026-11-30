@@ -1,0 +1,115 @@
+# What a derive's `field[:type].stringify` prints for a union inside a proc and for a union
+# hosted type_merge folds into one member. A proc keeps the parentheses on every union argument
+# (ProcInstanceType#to_s, types.cr:2803-2814); a tuple's and any other generic's argument loses
+# them (2480-2512, 2925-2932). A union folds two members into one when their least common
+# ancestor can root a virtual type (type_combine with least_common_ancestor,
+# type_merge.cr:175-436): two instances of a generic class through the class it inherits, a
+# module and a class that includes it, two tuples of one size, two named tuples of one set of
+# names. Two instances of a generic whose superclass is written over its parameter
+# (`GK(T) < GBase(T)`) meet only at Reference, which cannot root one. Each field's macro output
+# is a class method typed Int32 when the printed name is the one listed, else String, so the
+# entry's calls show each answer.
+struct Name
+  def initialize(@text : String)
+  end
+end
+
+class Ref
+end
+
+class Kid < Ref
+end
+
+struct Box(T)
+  def initialize(@v : T)
+  end
+end
+
+class GBase(T)
+end
+
+class GB2(T) < Ref
+end
+
+class GK(T) < GBase(T)
+end
+
+module M
+end
+
+class C
+  include M
+end
+
+macro typed_parens(declaration)
+  {% expected = ["Proc((Name | Nil))", "Proc((Int32 | String), Nil)", "Box(Proc((Int32 | String)))", "Proc((Name | Nil), Nil)", "Proc((Int32 | String))", "Tuple(Int32 | String, Ref)", "Box(Int32 | String)"] %}
+  {% for field, index in declaration[:fields] %}
+    {% if field[:type].stringify == expected[index] %}
+      def self.typed_{{index}} : Int32
+        {{index}}
+      end
+    {% else %}
+      def self.typed_{{index}} : String
+        {{field[:type].stringify}}
+      end
+    {% end %}
+  {% end %}
+end
+
+macro typed_merge(declaration)
+  {% expected = ["Ref", "(GK(Int32) | GK(String))", "Tuple(Int32 | String)", "NamedTuple(a: Int32 | String, b: Ref)", "M", "(GBase(Int32) | Ref)"] %}
+  {% for field, index in declaration[:fields] %}
+    {% if field[:type].stringify == expected[index] %}
+      def self.typed_{{index}} : Int32
+        {{index}}
+      end
+    {% else %}
+      def self.typed_{{index}} : String
+        {{field[:type].stringify}}
+      end
+    {% end %}
+  {% end %}
+end
+
+struct Parens
+  @opt_out : -> Name?
+  @union_in : (Int32 | String) -> Nil
+  @boxed : Box(-> Int32 | String)
+  @written : Proc(Name?, Nil)
+  @written_out : Proc(Int32 | String)
+  @tup : Tuple(Int32 | String, Ref)
+  @arg : Box(Int32 | String)
+
+  def initialize(@opt_out : -> Name?, @union_in : (Int32 | String) -> Nil, @boxed : Box(-> Int32 | String), @written : Proc(Name?, Nil), @written_out : Proc(Int32 | String), @tup : Tuple(Int32 | String, Ref), @arg : Box(Int32 | String))
+  end
+
+  derive typed_parens
+end
+
+struct Merged
+  @two_insts : GB2(Int32) | GB2(String)
+  @apart : GK(Int32) | GK(String)
+  @tuples : {Int32} | {String}
+  @named : {a: Int32, b: Ref} | {b: Kid, a: String}
+  @mod : M | C
+  @at_reference : GBase(Int32) | Ref
+
+  def initialize(@two_insts : GB2(Int32) | GB2(String), @apart : GK(Int32) | GK(String), @tuples : {Int32} | {String}, @named : {a: Int32, b: Ref} | {b: Kid, a: String}, @mod : M | C, @at_reference : GBase(Int32) | Ref)
+  end
+
+  derive typed_merge
+end
+
+p0 = Parens.typed_0
+p1 = Parens.typed_1
+p2 = Parens.typed_2
+p3 = Parens.typed_3
+p4 = Parens.typed_4
+p5 = Parens.typed_5
+p6 = Parens.typed_6
+m0 = Merged.typed_0
+m1 = Merged.typed_1
+m2 = Merged.typed_2
+m3 = Merged.typed_3
+m4 = Merged.typed_4
+m5 = Merged.typed_5

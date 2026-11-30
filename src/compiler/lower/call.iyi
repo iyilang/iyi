@@ -64,7 +64,7 @@ import compiler/lower/phi::{LowerPhi}
 import compiler/lower/proc::{make_fun}
 import compiler/lower/typer::{passed_by_value?, primitive_kind}
 import compiler/lower/helpers::{int1}
-import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType}
 import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var}
 import compiler/lower/primitives::{primitive_name, lower_primitive_call, lower_primitive_with_values, primitive_allocate}
 import compiler/lower/abi/aarch64::{check_lib_aggregate}
@@ -182,6 +182,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call) : N
   end
 
   dispatch = low.analysed.dispatch_targets?(node)
+  check_trait_dispatch_cover(low, node, dispatch)
   if dispatch && dispatch.size > 1
     codegen_dispatch(low, node, ret, dispatch)
     return
@@ -446,6 +447,35 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
   end
   func = target_def_fun(low, def_node, self_type, arg_types, ret, class_owner)
   emit_def_call(low, node, func, self_value, values, ret)
+end
+
+# A call through a trait-typed value dispatches over every implementer the value's layout holds (the
+# union of the trait's includers, TypeIndirection.remove_indirection; hosted codegen lays a module value
+# out the same way). The semantic pass recalculates the call's targets over them
+# (MainVisitor#recalculate_trait_calls, the port of hosted semantic/call.cr Call#on_new_subclass). A
+# target set that still misses a non-virtual implementer, a driver that skipped that pass, is refused
+# here by name rather than lowered as a call to another implementer.
+def check_trait_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, dispatch : Array(DispatchTarget)?) : Nil
+  obj = node.obj
+  return if obj.nil?
+  obj_type = low.analysed.type_of?(obj.as(ASTNode))
+  return if obj_type.nil?
+  trait_type = obj_type.as(Type)
+  return unless trait_type.is_a?(TraitType) && !trait_type.is_a?(GenericTraitType)
+  layout = TypeIndirection.remove_indirection(trait_type)
+  return if layout.object_id == trait_type.object_id
+  members = layout.is_a?(UnionType) ? layout.as(UnionType).union_types : [layout]
+  members.each do |member|
+    next if member.is_a?(VirtualType)
+    covered = false
+    if targets = dispatch
+      targets.each { |target| covered = true if target.receiver.object_id == member.object_id }
+    end
+    unless covered
+      pending_visit_node("a call to #{node.name} through #{trait_type.full_name} whose targets miss its implementer #{member.full_name} (hosted semantic/call.cr Call#on_new_subclass)")
+    end
+  end
+  nil
 end
 
 def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Type, targets : Array(DispatchTarget)) : Nil

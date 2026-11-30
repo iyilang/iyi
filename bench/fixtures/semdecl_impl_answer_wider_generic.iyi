@@ -1,0 +1,30 @@
+trait Go
+  abstract def go(x : Int32) : Int32
+  abstract def opt(x : Int32, y : Int32 = 1) : Int32
+end
+
+struct Y
+end
+
+impl Go for Y
+  def go(x) : Int32
+    1
+  end
+
+  def opt(x : Int32, y : Int32 = 1) : Int32
+    1
+  end
+end
+
+struct Box(T)
+end
+
+impl Go for Box(T) forall T
+  def go(x : Int32 | String) : Int32
+    1
+  end
+
+  def opt(x : Int32, y : Int32 = 1) : Int32
+    1
+  end
+end

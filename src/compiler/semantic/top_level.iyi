@@ -791,6 +791,51 @@ class DeclarationYieldFinder < Visitor
   end
 end
 
+# The most values a def's own `yield` passes (hosted parser.cr parse_yield, 7709-7712).
+class DeclarationYieldArity < Visitor
+  getter arity : Int32? = nil
+
+  def visit(node : Yield) : Bool
+    current = @arity || 0
+    @arity = node.exps.size > current ? node.exps.size : current
+    true
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+end
+
+# A written restriction as the hosted TypeLookup reads it inside an impl check: one key
+# for each member of the type it names, and the type itself where it is a plain one (a
+# class, struct, module or enum that is not generic), which subtyping can compare.
+class ImplTerm
+  getter keys : Array(String)
+  getter plains : Array(ModuleType?)
+
+  def initialize
+    @keys = [] of String
+    @plains = [] of ModuleType?
+  end
+
+  def add(key : String, plain : ModuleType?) : Nil
+    return nil if @keys.includes?(key)
+    @keys << key
+    @plains << plain
+    nil
+  end
+
+  def merge(other : ImplTerm) : Nil
+    other.keys.each_with_index { |key, index| add(key, other.plains[index]) }
+    nil
+  end
+
+  # The union's members in one order: the hosted union of the same types is one type.
+  def key : String
+    @keys.sorted.join("|")
+  end
+end
+
 # Hosted types.cr:1129-1155 inserts each overload before the first one that
 # compare_strictness_old calls less strict. Compare at insertion, not dump time:
 # an unresolved type or a later include must not change an earlier decision.
@@ -811,6 +856,34 @@ class DeclarationOrder
     finder = DeclarationYieldFinder.new
     definition.body.accept(finder)
     finder.found
+  end
+
+  # Hosted Def#block_arity as the parser sets it: the inputs of a block parameter's proc
+  # restriction, or 0 for one without (parser.cr:5715-5724); at least 0 for a `yield` in a
+  # macro (4834-4836); at least the values of each `yield` (7709-7712). Nil for a def that
+  # takes no block. This front end parses no `with ... yield`, whose 1 the parser also sets.
+  def self.block_arity(definition : Def) : Int32?
+    arity : Int32? = nil
+    if block_arg = definition.block_arg
+      restriction = block_arg.restriction
+      while restriction.is_a?(Union) && restriction.as(Union).singleton?
+        restriction = restriction.as(Union).types.first
+      end
+      arity = 0
+      if restriction.is_a?(ProcNotation)
+        if inputs = restriction.as(ProcNotation).inputs
+          arity = inputs.size
+        end
+      end
+    end
+    arity = 0 if arity.nil? && definition.macro_yields
+    finder = DeclarationYieldArity.new
+    definition.body.accept(finder)
+    if found = finder.arity
+      current = arity
+      arity = found if current.nil? || found > current
+    end
+    arity
   end
 
   def self.min_size(definition : Def) : Int32
@@ -4305,7 +4378,8 @@ pub class TopLevelVisitor < Visitor
   # (abstract_def_checker.cr:263-275): a method of the required name answers a requirement
   # only if it takes what the requirement takes. A trait with parameters or associated
   # types is left to the later pass there. Where this pass cannot decide a comparison the
-  # hosted checker makes (a generic owner, a block's arity), the impl is refused by name.
+  # hosted checker makes (a restriction read in a generic ancestor's instance, a type this
+  # pass does not resolve), the impl is refused by name.
   def check_impl_answers(trait_mod : ModuleType, target : ModuleType) : String?
     return nil if trait_mod.is_a?(GenericTraitType)
     trait_label = impl_type_label(trait_mod)
@@ -4381,12 +4455,10 @@ pub class TopLevelVisitor < Visitor
   # -1 when this pass cannot tell.
   def impl_def_answers(t1 : ModuleType, m1 : Def, t2 : ModuleType, m2 : Def, target : ModuleType) : Int32
     return 0 if m1.abstract
-    yields1 = DeclarationOrder.yields?(m1)
-    yields2 = DeclarationOrder.yields?(m2)
-    return 0 unless yields1 == yields2
-    # Hosted compares the two blocks' arities, which this front end does not record.
-    unknown = yields1
-    plain = t1.generic_type_vars.nil? && target.generic_type_vars.nil? && m1.free_vars.nil? && m2.free_vars.nil?
+    return 0 unless DeclarationOrder.block_arity(m1) == DeclarationOrder.block_arity(m2)
+    unknown = false
+    free1 = m1.free_vars
+    free2 = m2.free_vars
 
     m1_args = m1.splat_index || m1.args.size
     m2_args = m2.splat_index || m2.args.size
@@ -4405,7 +4477,7 @@ pub class TopLevelVisitor < Visitor
         return 0 if a2.nil? || a2.default_value || i2 == m2.splat_index
       end
       if a1 && a2
-        verdict = impl_arg_answers(t1, a1, t2, a2, target, plain)
+        verdict = impl_arg_answers(t1, a1, free1, t2, a2, free2, target)
         return 0 if verdict == 0
         unknown = true if verdict < 0
       end
@@ -4425,7 +4497,7 @@ pub class TopLevelVisitor < Visitor
     double1 = m1.double_splat
     if double2
       return 0 if double1.nil?
-      verdict = impl_arg_answers(t1, double1, t2, double2, target, plain)
+      verdict = impl_arg_answers(t1, double1, free1, t2, double2, free2, target)
       return 0 if verdict == 0
       unknown = true if verdict < 0
     end
@@ -4455,7 +4527,7 @@ pub class TopLevelVisitor < Visitor
         end
         answer = double1 if answer.nil?
         return 0 if answer.nil?
-        verdict = impl_arg_answers(t1, answer, t2, required, target, plain)
+        verdict = impl_arg_answers(t1, answer, free1, t2, required, free2, target)
         return 0 if verdict == 0
         unknown = true if verdict < 0
       end
@@ -4466,7 +4538,7 @@ pub class TopLevelVisitor < Visitor
       at += 1
       return 0 if rest.default_value.nil?
       if double2
-        verdict = impl_arg_answers(t1, rest, t2, double2, target, plain)
+        verdict = impl_arg_answers(t1, rest, free1, t2, double2, free2, target)
         return 0 if verdict == 0
         unknown = true if verdict < 0
       end
@@ -4475,8 +4547,11 @@ pub class TopLevelVisitor < Visitor
   end
 
   # Hosted AbstractDefChecker#check_arg (323-344), with `self` in the requirement read as
-  # the implementing type (158-166).
-  def impl_arg_answers(t1 : ModuleType, a1 : Arg, t2 : ModuleType, a2 : Arg, target : ModuleType, plain : Bool) : Int32
+  # the implementing type (158-166, iyi_implementer 281-286). Each restriction is looked up
+  # where its def is written, a generic target's parameters as its type parameters
+  # (type_lookup.cr:78-84), and a lookup that raises answers yes: a name one of the def's
+  # `forall` names, which the lookup finds as a path and not a type (157-160, 99-113).
+  def impl_arg_answers(t1 : ModuleType, a1 : Arg, free1 : Array(String)?, t2 : ModuleType, a2 : Arg, free2 : Array(String)?, target : ModuleType) : Int32
     if value2 = a2.default_value
       value1 = a1.default_value
       return 0 if value1.nil? || value1.to_s != value2.to_s
@@ -4488,23 +4563,184 @@ pub class TopLevelVisitor < Visitor
     if r1.to_s == r2.to_s
       return 1 if r2.is_a?(Self) || !r2.to_s.includes?("self")
     end
-    return -1 unless plain
-    rt1 = impl_restriction_type(r1, t1, t1)
-    rt2 = impl_restriction_type(r2, t2, target)
+    return 1 if impl_names_free_var?(r1, free1) || impl_names_free_var?(r2, free2)
+    implementer = impl_implementer_term(target)
+    own_self : ImplTerm? = nil
+    if t1.object_id == target.object_id
+      own_self = implementer
+    elsif t1.generic_type_vars.nil? && !t1.is_a?(MetaclassType)
+      own_self = impl_plain_term(t1)
+    end
+    rt1 = impl_term(r1, t1, impl_root(t1, target), own_self, 0)
+    rt2 = impl_term(r2, t2, impl_root(t2, target), implementer, 0)
     return -1 if rt1.nil? || rt2.nil?
-    rt2.implements?(rt1) ? 1 : 0
+    impl_term_implements(rt2, rt1)
   end
 
-  # The type a restriction names where *owner* resolves it, when it is a plain type this
-  # pass can compare: a class, struct, module or enum that is not generic. Nil otherwise.
-  def impl_restriction_type(restriction : ASTNode, owner : ModuleType, self_type : ModuleType) : Type?
-    return self_type if restriction.is_a?(Self)
-    return nil unless restriction.is_a?(Path)
-    type = @program.lookup_type_node?(restriction, owner)
-    return nil if type.nil?
-    return nil unless type.is_a?(ModuleType)
-    return nil unless type.as(ModuleType).generic_type_vars.nil?
-    type
+  # Whether *restriction* names one of *names*, a def's `forall` names, where the hosted
+  # lookup reads a path.
+  def impl_names_free_var?(restriction : ASTNode, names : Array(String)?) : Bool
+    return false if names.nil?
+    if restriction.is_a?(Path)
+      path = restriction.as(Path)
+      return !path.global && names.includes?(path.names.first)
+    end
+    if restriction.is_a?(Union)
+      restriction.as(Union).types.each { |member| return true if impl_names_free_var?(member, names) }
+      return false
+    end
+    if restriction.is_a?(Generic)
+      generic = restriction.as(Generic)
+      return true if impl_names_free_var?(generic.name, names)
+      generic.type_vars.each { |arg| return true if impl_names_free_var?(arg, names) }
+      return false
+    end
+    return impl_names_free_var?(restriction.as(Metaclass).name, names) if restriction.is_a?(Metaclass)
+    false
+  end
+
+  # The generic whose parameters a lookup in *owner* finds as type parameters: the impl's
+  # generic target, looked up in itself. A generic ancestor is an instance in the hosted
+  # lookup, its parameters the instance's arguments, so it has none here.
+  def impl_root(owner : ModuleType, target : ModuleType) : ModuleType?
+    return nil unless owner.object_id == target.object_id
+    return nil if target.generic_type_vars.nil?
+    target
+  end
+
+  def impl_plain_term(type : ModuleType) : ImplTerm
+    term = ImplTerm.new
+    term.add("T#{type.object_id}", type)
+    term
+  end
+
+  def impl_param_key(root : ModuleType, name : String) : String
+    "P#{root.object_id}:#{name}"
+  end
+
+  # Hosted iyi_implementer (abstract_def_checker.cr:281-286): the target, or a generic one
+  # instantiated at its own parameters. Nil for a splat generic, which hosted reads `self`
+  # in as written.
+  def impl_implementer_term(target : ModuleType) : ImplTerm?
+    vars = target.generic_type_vars
+    return impl_plain_term(target) if vars.nil?
+    return nil unless impl_splat_index(target).nil?
+    args = [] of String
+    vars.each { |name| args << impl_param_key(target, name) }
+    term = ImplTerm.new
+    term.add("G#{target.object_id}(#{args.join(",")})", nil)
+    term
+  end
+
+  # *restriction* as the hosted lookup in *owner* reads it (type_lookup.cr:90-235): a
+  # *root*'s parameters as its type parameters, `self` as *self_term*, an alias as what it
+  # names, a union as its members. Nil where this pass cannot tell what that lookup answers.
+  def impl_term(restriction : ASTNode, owner : ModuleType, root : ModuleType?, self_term : ImplTerm?, depth : Int32) : ImplTerm?
+    return nil if depth > 16
+    return self_term if restriction.is_a?(Self)
+    if restriction.is_a?(Path)
+      path = restriction.as(Path)
+      if root && !path.global && path.names.size == 1
+        if vars = root.generic_type_vars
+          if vars.includes?(path.names.first)
+            term = ImplTerm.new
+            term.add(impl_param_key(root, path.names.first), nil)
+            return term
+          end
+        end
+      end
+      type = @program.lookup_type_path?(path, owner)
+      return nil if type.nil?
+      if type.is_a?(AliasType)
+        alias_type = type.as(AliasType)
+        scope = alias_type.namespace || @program
+        return impl_term(alias_type.value, scope, nil, nil, depth + 1)
+      end
+      return nil if type.is_a?(MetaclassType) || !type.is_a?(ModuleType)
+      mod = type.as(ModuleType)
+      term = ImplTerm.new
+      if mod.generic_type_vars
+        term.add("U#{mod.object_id}", nil)
+      else
+        term.add("T#{mod.object_id}", mod)
+      end
+      return term
+    end
+    if restriction.is_a?(Union)
+      term = ImplTerm.new
+      restriction.as(Union).types.each do |member|
+        part = impl_term(member, owner, root, self_term, depth + 1)
+        return nil if part.nil?
+        term.merge(part)
+      end
+      return term
+    end
+    if restriction.is_a?(Metaclass)
+      inner = impl_term(restriction.as(Metaclass).name, owner, root, self_term, depth + 1)
+      return nil if inner.nil?
+      term = ImplTerm.new
+      term.add("M(#{inner.key})", nil)
+      return term
+    end
+    if restriction.is_a?(Generic)
+      generic = restriction.as(Generic)
+      if named = generic.named_args
+        return nil unless named.empty?
+      end
+      return nil unless generic.name.is_a?(Path)
+      base = @program.lookup_type_path?(generic.name.as(Path), owner)
+      return nil unless base.is_a?(GenericClassType) || base.is_a?(GenericModuleType)
+      vars = base.as(ModuleType).generic_type_vars.as(Array(String))
+      return nil unless impl_splat_index(base) || vars.size == generic.type_vars.size
+      args = [] of String
+      generic.type_vars.each do |arg|
+        return nil if arg.is_a?(Splat)
+        part = impl_term(arg, owner, root, self_term, depth + 1)
+        return nil if part.nil?
+        args << part.key
+      end
+      term = ImplTerm.new
+      # A splat generic (Tuple) compares its arguments covariantly (types.cr:2885), so
+      # its instances are keyed apart from the invariant ones.
+      kind = impl_splat_index(base) ? "S" : "G"
+      term.add("#{kind}#{base.object_id}(#{args.join(",")})", nil)
+      return term
+    end
+    nil
+  end
+
+  # Hosted Type#implements? (types.cr:430-445, 2440-2460) of the two looked-up
+  # restrictions: every member of *sub* implements a member of *sup*. 1, 0, or -1 where a
+  # member would have to be compared through ancestors this pass does not read.
+  def impl_term_implements(sub : ImplTerm, sup : ImplTerm) : Int32
+    unknown = false
+    sub.keys.each_with_index do |key, index|
+      verdict = 0
+      sup.keys.each_with_index do |other, at|
+        pair = impl_atom_implements(key, sub.plains[index], other, sup.plains[at])
+        verdict = pair if pair == 1 || (pair < 0 && verdict == 0)
+      end
+      next if verdict == 1
+      return 0 if verdict == 0
+      unknown = true
+    end
+    unknown ? -1 : 1
+  end
+
+  # One member against one: the same type; two plain types by their ancestors; a type
+  # parameter, which has no ancestors and is no type's ancestor; two instances of one
+  # generic with other arguments, which are invariant, where a generic is never its own
+  # ancestor (types.cr:2440-2455).
+  def impl_atom_implements(key : String, plain : ModuleType?, other : String, other_plain : ModuleType?) : Int32
+    return 1 if key == other
+    if plain && other_plain
+      return plain.implements?(other_plain) ? 1 : 0
+    end
+    return 0 if key.starts_with?("P") || other.starts_with?("P")
+    if key.starts_with?("G") && other.starts_with?("G")
+      return 0 if key.split("(").first == other.split("(").first
+    end
+    -1
   end
 
   # Hosted iyi_refuse_impl_collision (1854-1865): an impl's method that takes the place of
@@ -4539,7 +4775,7 @@ pub class TopLevelVisitor < Visitor
 
   # Hosted iyi_same_method (1983-2000) for one candidate: 1 when *other*, a def of *owner*,
   # takes what *a_def* of *a_owner* takes, 0 when it does not, -1 when a restriction would
-  # have to be read in a generic owner's instance, which this pass does not build here.
+  # have to be read in a generic trait's instance, which this pass does not build here.
   def impl_same_method(other : Def, owner : ModuleType, a_def : Def, a_owner : ModuleType, self_type : ModuleType) : Int32
     return 0 if other.abstract
     return 0 if other.object_id == a_def.object_id && owner.object_id == a_owner.object_id && owner.generic_type_vars.nil?
@@ -4548,7 +4784,8 @@ pub class TopLevelVisitor < Visitor
     return 0 unless DeclarationOrder.yields?(other) == DeclarationOrder.yields?(a_def)
     return 0 unless other.double_splat.nil? == a_def.double_splat.nil?
     return 0 unless other.args.size == a_def.args.size
-    plain = owner.generic_type_vars.nil? && a_owner.generic_type_vars.nil? && self_type.generic_type_vars.nil?
+    owner_self = impl_lookup_self(owner, self_type)
+    a_owner_self = impl_lookup_self(a_owner, self_type)
     named_from = (other.splat_index || other.args.size - 1) + 1
     unknown = false
     i = 0
@@ -4563,14 +4800,12 @@ pub class TopLevelVisitor < Visitor
         return 0 unless r1.nil? && r2.nil?
         next
       end
-      unless plain
-        unknown = true
-        next
-      end
-      t1 = impl_restriction_type(r1, owner, self_type)
-      t2 = impl_restriction_type(r2, a_owner, self_type)
+      # Hosted iyi_same_restriction? (2002-2008): the types the two owners resolve, or
+      # the restrictions as written where either does not resolve.
+      t1 = impl_term(r1, owner, impl_root(owner, self_type), owner_self, 0)
+      t2 = impl_term(r2, a_owner, impl_root(a_owner, self_type), a_owner_self, 0)
       if t1 && t2
-        return 0 unless t1 == t2
+        return 0 unless t1.key == t2.key
       elsif r1.is_a?(Path) && r2.is_a?(Path) && @program.lookup_type_node?(r1, owner).nil? && @program.lookup_type_node?(r2, a_owner).nil?
         return 0 unless r1.to_s == r2.to_s
       else
@@ -4578,6 +4813,19 @@ pub class TopLevelVisitor < Visitor
       end
     end
     unknown ? -1 : 1
+  end
+
+  # `self` in hosted iyi_restriction_type (2010-2014), a lookup in *owner* with the
+  # target for self type (type_lookup.cr:444-463): the generic target instantiated at its
+  # parameters where it is the owner, the target itself otherwise. Nil in a generic trait,
+  # an instance in the hosted pass.
+  def impl_lookup_self(owner : ModuleType, target : ModuleType) : ImplTerm?
+    return impl_implementer_term(target) if owner.object_id == target.object_id
+    return nil if owner.generic_type_vars
+    return impl_plain_term(target) if target.generic_type_vars.nil?
+    term = ImplTerm.new
+    term.add("U#{target.object_id}", nil)
+    term
   end
 
   # Hosted iyi_requires? (1941-1948).

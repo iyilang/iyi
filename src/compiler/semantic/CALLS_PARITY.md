@@ -110,13 +110,34 @@ bodies slice, which uses this lookup; the lookup is measured by the calls gate i
    body and `Call Nil` for the call; the port's dump has none of the three. No fixture
    holds it, since the typed-bodies fixtures are compared exactly.
 10. **Impl checks decided by name, not by instance** (`top_level.iyi`
-    `check_impl_default_collision`, `check_impl_answers`). The hosted pass reads a
-    restriction in the trait's instance (`Conv(String)` against `Conv(Int32)`) and
-    compares block arities; the port does neither. Where the answer would depend on
-    one, the impl is refused: `not ported: impl …, whether NAME collides with a method
-    another trait of the type answers`, or `… whether NAME answers the trait's
-    requirement`. A second impl of one parameterised trait that brings a default, and a
-    non-generic trait's block-taking requirement, are the two shapes that meet it.
+    `check_impl_answers`, `check_impl_default_collision`). Restrictions are compared
+    as the hosted lookup reads them where the port can name the type without building
+    an instance: plain types by their ancestors, aliases, unions in any order,
+    metaclasses, a generic target's parameters and its `self`, generic instances by
+    their arguments, a `forall` name (which the hosted lookup raises on, so it answers),
+    and block arities. Where the answer still depends on an instance, the impl is
+    refused: `not ported: impl …, whether NAME answers the trait's requirement` or
+    `… whether NAME collides with a method another trait of the type answers`. The
+    shapes that meet it:
+    - A requirement answered by a method of a generic ancestor (`class Sub < Base(Int32)`
+      with the method in `Base(T)`) whose restriction names `T` or `self`: hosted reads
+      it in the instance (`abstract_def_checker.cr:263-275`, `type_lookup.cr:78-84`).
+    - A requirement whose two restrictions differ only through ancestors of a type that
+      is not plain: a generic instance against a module it includes
+      (`Box(Int32)` against `Comparable(Box(Int32))`), a tuple against a wider tuple
+      (tuples are covariant, `types.cr:2885`), a metaclass against another; and a
+      restriction the port does not resolve here (a proc type, `typeof`, `NamedTuple`,
+      a splat argument), which hosted looks up and compares (`check_arg`, 323-344). A
+      splat generic target's `self` (`iyi_implementer`, 283) is the same.
+    - A default of a parameterised trait whose restriction names the trait's parameter
+      or `self`, met by another trait's default or by a second impl of the same trait
+      (`Conv(String)` beside `Conv(Int32)`): hosted reads each in its instance
+      (`iyi_same_method`, `iyi_restriction_type`, 1983-2014).
+    - A restriction one side resolves and the other does not, unless both are
+      unresolved paths, compared as written (`iyi_same_restriction?`, 2002-2008).
+    A union's members are compared without the virtual type hosted gives a class among
+    them (`type_lookup.cr:232`). `with … yield`, whose block arity of 1 the hosted parser
+    sets (`parser.cr:7690`), does not parse here.
     `check_impl_target_declared_below` is not ported: the port's refusal is the hosted
     first line (`undefined constant W`) without the line that names where `W` is
     declared. A supertrait with arguments (`trait Ord(T) : Cmp(T)`) does not parse.

@@ -1,11 +1,19 @@
 require "file/tempfile"
 require "uri"
 require "./modfile"
+require "../codegen/cache_dir"
 
 module Iyi::Mod
-  # Transport shared by module proxies and the checksum database. No shell is
-  # involved: the complete URL is an argument after curl's option terminator.
+  # Transport shared by module proxies and the checksum database.
   module Proxy
+    DEFAULT_LIMIT   =  1_048_576_i64
+    ZIP_LIMIT       = 31_457_280_i64
+    MOD_LIMIT       = 16_777_216_i64
+    IDLE_TIMEOUT_MS =         30_000
+    DEADLINE_MS     =        600_000
+
+    class_property helper_path : String?
+
     class Failure < Exception
       getter status : Int32
 
@@ -84,7 +92,8 @@ module Iyi::Mod
           raise ModError.new("IYI_PROXY=off: #{path} is not in the module cache")
         else
           begin
-            return fetch("#{source.location.rstrip('/')}/#{escape(path)}/#{suffix}")
+            limit = suffix.ends_with?(".zip") ? ZIP_LIMIT : (suffix.ends_with?(".mod") ? MOD_LIMIT : DEFAULT_LIMIT)
+            return fetch("#{source.location.rstrip('/')}/#{escape(path)}/#{suffix}", limit)
           rescue ex : Failure
             if index + 1 < entries.size && (source.fallback_any || ex.missing?)
               next
@@ -96,33 +105,61 @@ module Iyi::Mod
       raise ModError.new("IYI_PROXY has no usable source for #{path}")
     end
 
-    def self.fetch(url : String) : Bytes
+    def self.fetch(url : String, limit : Int64) : Bytes
       uri = URI.parse(url)
       unless {"https", "file"}.includes?(uri.scheme) && !uri.user && !uri.password && !uri.fragment && !uri.query
         raise Failure.new("unsupported URL #{url.inspect}; use https or file")
       end
+      if uri.scheme == "file"
+        unless uri.host.nil? || uri.host == "" || uri.host == "localhost"
+          raise Failure.new("unsupported file host #{uri.host}")
+        end
+        path = URI.decode(uri.path)
+        {% if flag?(:win32) %}
+          path = path[1..] if path.matches?(/^\/[A-Za-z]:/)
+        {% end %}
+        raise Failure.new("#{url}: file not found", 404) unless File.file?(path)
+        begin
+          raise Failure.new("#{url}: response exceeds #{limit} bytes") if File.size(path) > limit
+          return File.read(path).to_slice.dup
+        rescue ex : File::Error
+          raise Failure.new("#{url}: #{ex.message}")
+        end
+      end
+
+      executable = Process.executable_path
+      name = {% if flag?(:win32) %} "iyi-fetch.exe" {% else %} "iyi-fetch" {% end %}
+      helper = helper_path || (executable && File.join(File.dirname(executable), name))
+      unless helper && File.file?(helper) && File.executable?(helper)
+        raise ModError.new("iyi-fetch fetches https:// module proxies and is not at #{helper || "(unknown)"}, beside the compiler. Reinstall iyi (its package carries it), build it in a checkout with make iyi-fetch, or set IYI_PROXY=direct to fetch with git.")
+      end
       output = IO::Memory.new
       errors = IO::Memory.new
-      file = File.tempfile("iyi-proxy-", ".download")
+      directory = File.tempname("iyi-fetch", nil, dir: Iyi::CacheDir.instance.dir)
+      Dir.mkdir(directory, 0o700)
+      path = File.join(directory, "download")
       begin
-        file.close
-        args = ["--fail", "--silent", "--show-error", "--location", "--compressed",
-                "--proto", "=https,file", "--proto-redir", "=https", "--max-filesize", "524288000",
-                "--output", file.path, "--write-out", "%{http_code}", "--", url]
+        args = ["--contract", "1", "--output", path, "--max-bytes", limit.to_s,
+                "--idle-timeout-ms", IDLE_TIMEOUT_MS.to_s, "--deadline-ms", DEADLINE_MS.to_s,
+                "--user-agent", "iyi/#{Iyi::Config.iyi_version}", "--", url]
         begin
-          status = Process.run("curl", args, output: output, error: errors)
-        rescue ex : File::NotFoundError
-          raise Failure.new("curl is required for a proxy; set IYI_PROXY=direct to use git")
+          status = Process.run(helper, args, output: output, error: errors)
+        rescue ex : File::Error
+          raise ModError.new("iyi-fetch cannot be started at #{helper}: #{ex.message}; reinstall iyi or set IYI_PROXY=direct")
         end
-        code = output.to_s.to_i? || 0
-        unless status.success?
-          code = 404 if uri.scheme == "file" && status.exit_code == 37
-          raise Failure.new("#{url}: #{errors.to_s.strip} (status #{code})", code)
+        code = status.exit_code?
+        if code == 64
+          raise ModError.new("the helper at #{helper} does not speak this compiler's contract; reinstall iyi")
+        elsif code == 1
+          http_status = output.to_s.strip.to_i? || 0
+          raise Failure.new("#{url}: #{errors.to_s.strip} (status #{http_status})", http_status)
+        elsif code != 0
+          raise Failure.new("#{url}: iyi-fetch exit #{code || "signal"}: #{errors.to_s.strip}")
         end
-        raise Failure.new("#{url}: response exceeds 500 MiB") if File.size(file.path) > 500_i64 * 1024 * 1024
-        File.read(file.path).to_slice.dup
+        File.read(path).to_slice.dup
       ensure
-        File.delete?(file.path)
+        File.delete?(path)
+        Dir.delete(directory)
       end
     rescue ex : URI::Error
       raise Failure.new("invalid proxy URL: #{ex.message}")

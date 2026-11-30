@@ -1563,8 +1563,6 @@ jobs:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
-      - name: Install curl for proxy specs
-        run: apt-get update -qq && apt-get install -y -qq curl
 
       - name: Sumdb vectors, on Linux
         run: ./bin/crystal spec -Dwithout_openssl -Dwithout_zlib -Dwithout_iconv spec/compiler/mod_sumdb_spec.cr
@@ -2099,8 +2097,6 @@ jobs:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
-      - name: Install curl for proxy integration
-        run: apt-get update -qq && apt-get install -y -qq curl
 
       # The binary a person downloads, as in the samples job. Not the
       # daemon's server: the gates that start a daemon are the samples
@@ -5616,6 +5612,13 @@ jobs:
           # proving the tarball is self-contained.
           env -u IYI_PATH -u CRYSTAL_PATH /tmp/unpacked/bin/iyi run /tmp/unpacked/share/iyi/samples/hello.iyi
           env -u IYI_PATH -u CRYSTAL_PATH /tmp/unpacked/bin/iyi version
+          cache=$(mktemp -d)
+          if IYI_PROXY=https://127.0.0.1:9 IYI_CACHE_DIR="$cache" /tmp/unpacked/bin/iyi mod download -json example.test/m@v1.0.0 > /tmp/fetch-check 2>&1; then exit 1; fi
+          grep -q 'iyi-fetch exit 2' /tmp/fetch-check
+          cp -R /tmp/unpacked /tmp/nofetch
+          rm /tmp/nofetch/bin/iyi-fetch
+          if IYI_PROXY=https://127.0.0.1:9 IYI_CACHE_DIR="$cache" /tmp/nofetch/bin/iyi mod download -json example.test/m@v1.0.0 > /tmp/nofetch-check 2>&1; then exit 1; fi
+          grep -q 'iyi-fetch fetches https://' /tmp/nofetch-check
 
       # The library a program opts into, out of the tarball: every `src/std/`
       # module under its own name in `share/iyi/src/std`, each one imported and

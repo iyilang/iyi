@@ -46,7 +46,7 @@ describe Iyi::Mod::Proxy do
       with_tempdir do
         Dir.mkdir_p("proxy/example.test/team/@v")
         info = "proxy/example.test/team/@v/v1.2.3.info"
-        ENV["IYI_PROXY"] = "file://#{Dir.current}/proxy"
+        ENV["IYI_PROXY"] = "file:///" + "#{Dir.current}/proxy".gsub('\\', '/').lchop('/')
         File.write(info, %({"Version":"v1.2.3","Time":"2020-01-01T00:00:00Z"}))
         Iyi::Mod::Fetcher.has_version?("example.test/team", SemanticVersion.parse("1.2.3")).should be_true
         File.write(info, %({"Version":"v1.2.4","Time":"2020-01-01T00:00:00Z"}))
@@ -63,39 +63,78 @@ describe Iyi::Mod::Proxy do
     end
   end
 
-  it "falls through on missing responses and only uses a pipe for a server error" do
-    names = ["IYI_PROXY", "IYI_PRIVATE", "IYI_NOPROXY", "PATH"]
-    old = names.to_h { |name| {name, ENV[name]?} }
-    begin
-      ENV.delete("IYI_PRIVATE")
-      ENV.delete("IYI_NOPROXY")
-      with_tempdir do
-        root = Dir.current
-        Dir.mkdir_p("good/example.test/team/@v")
-        File.write("good/example.test/team/@v/list", "v1.0.0\n")
-        Dir.mkdir("shim")
-        File.write("shim/curl", "#!/bin/sh\ncase \"$*\" in *gone.invalid*) printf 410; exit 22;; *failure.invalid*) printf 500; exit 22;; esac\nexec /usr/bin/curl \"$@\"\n")
-        File.chmod("shim/curl", 0o755)
-        ENV["PATH"] = "#{root}/shim:#{old["PATH"]}"
-        good = "file://#{root}/good"
-        path = "example.test/team"
-        ENV["IYI_PROXY"] = "file://#{root}/missing,#{good}"
-        String.new(Iyi::Mod::Proxy.get(path, "@v/list").not_nil!).should eq "v1.0.0\n"
-        ENV["IYI_PROXY"] = "https://gone.invalid,#{good}"
-        String.new(Iyi::Mod::Proxy.get(path, "@v/list").not_nil!).should eq "v1.0.0\n"
-        ENV["IYI_PROXY"] = "https://failure.invalid,#{good}"
-        expect_raises(Iyi::Mod::ModError, /status 500/) { Iyi::Mod::Proxy.get(path, "@v/list") }
-        ENV["IYI_PROXY"] = "https://failure.invalid|#{good}"
-        String.new(Iyi::Mod::Proxy.get(path, "@v/list").not_nil!).should eq "v1.0.0\n"
-      end
-    ensure
-      old.each do |name, value|
-        if value
-          ENV[name] = value
-        else
-          ENV.delete(name)
+  {% unless flag?(:win32) %}
+    it "falls through on missing responses and only uses a pipe for a server error" do
+      names = ["IYI_PROXY", "IYI_PRIVATE", "IYI_NOPROXY"]
+      old = names.to_h { |name| {name, ENV[name]?} }
+      begin
+        ENV.delete("IYI_PRIVATE")
+        ENV.delete("IYI_NOPROXY")
+        with_tempdir do
+          root = Dir.current
+          Dir.mkdir_p("good/example.test/team/@v")
+          File.write("good/example.test/team/@v/list", "v1.0.0\n")
+          File.write("helper", "#!/bin/sh\ncase \"$*\" in *gone.invalid*) printf '410\\n'; exit 1;; *failure.invalid*) printf '500\\n'; exit 1;; *unexpected.invalid*) exit 42;; esac\nexit 2\n")
+          File.chmod("helper", 0o755)
+          Iyi::Mod::Proxy.helper_path = "#{root}/helper"
+          good = "file:///" + "#{root}/good".gsub('\\', '/').lchop('/')
+          path = "example.test/team"
+          ENV["IYI_PROXY"] = "file:///" + "#{root}/missing".gsub('\\', '/').lchop('/') + ",#{good}"
+          String.new(Iyi::Mod::Proxy.get(path, "@v/list").not_nil!).should eq "v1.0.0\n"
+          ENV["IYI_PROXY"] = "https://gone.invalid,#{good}"
+          String.new(Iyi::Mod::Proxy.get(path, "@v/list").not_nil!).should eq "v1.0.0\n"
+          ENV["IYI_PROXY"] = "https://failure.invalid,#{good}"
+          expect_raises(Iyi::Mod::ModError, /status 500/) { Iyi::Mod::Proxy.get(path, "@v/list") }
+          ENV["IYI_PROXY"] = "https://failure.invalid|#{good}"
+          String.new(Iyi::Mod::Proxy.get(path, "@v/list").not_nil!).should eq "v1.0.0\n"
+          ENV["IYI_PROXY"] = "https://unexpected.invalid,#{good}"
+          expect_raises(Iyi::Mod::ModError, /iyi-fetch exit 42/) { Iyi::Mod::Proxy.get(path, "@v/list") }
+          ENV["IYI_PROXY"] = "https://unexpected.invalid|#{good}"
+          String.new(Iyi::Mod::Proxy.get(path, "@v/list").not_nil!).should eq "v1.0.0\n"
+        end
+      ensure
+        Iyi::Mod::Proxy.helper_path = nil
+        old.each do |name, value|
+          if value
+            ENV[name] = value
+          else
+            ENV.delete(name)
+          end
         end
       end
+    end
+
+    it "does not fall through for missing or incompatible helpers" do
+      old = ENV["IYI_PROXY"]?
+      begin
+        ENV["IYI_PROXY"] = "https://127.0.0.1:9|direct"
+        with_tempdir do
+          Iyi::Mod::Proxy.helper_path = "#{Dir.current}/missing-helper"
+          expect_raises(Iyi::Mod::ModError, /iyi-fetch.*IYI_PROXY=direct/) { Iyi::Mod::Proxy.get("example.test/m", "@v/list") }
+          File.write("helper", "#!/bin/sh\nexit 64\n")
+          File.chmod("helper", 0o755)
+          Iyi::Mod::Proxy.helper_path = "#{Dir.current}/helper"
+          expect_raises(Iyi::Mod::ModError, /does not speak this compiler's contract/) { Iyi::Mod::Proxy.get("example.test/m", "@v/list") }
+        end
+      ensure
+        Iyi::Mod::Proxy.helper_path = nil
+        if old
+          ENV["IYI_PROXY"] = old
+        else
+          ENV.delete("IYI_PROXY")
+        end
+      end
+    end
+  {% end %}
+
+  it "distinguishes missing files from oversize files" do
+    with_tempdir do
+      base = "file:///" + Dir.current.gsub('\\', '/').lchop('/')
+      missing = expect_raises(Iyi::Mod::Proxy::Failure) { Iyi::Mod::Proxy.fetch("#{base}/missing", 2_i64) }
+      missing.missing?.should be_true
+      File.write("large", "abc")
+      large = expect_raises(Iyi::Mod::Proxy::Failure) { Iyi::Mod::Proxy.fetch("#{base}/large", 2_i64) }
+      large.missing?.should be_false
     end
   end
 

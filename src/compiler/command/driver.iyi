@@ -670,6 +670,8 @@ pub class CommandDriver
     Usage: #{CommandDriver.program_name} mod [subcommand]
 
     Subcommand:
+        download [-json] PATH@VERSION...  fetch source and report cache paths
+        verify                   verify downloaded modules against iyi.sum
         tidy [--check]           make iyi.mod and iyi.sum say what the source
                                  imports: add what is missing, remove what
                                  nothing uses, drop sums nothing builds
@@ -1995,6 +1997,12 @@ pub class CommandDriver
   private def mod : Nil
     return if @exit_code
     case first_opt(@options)
+    when "download"
+      @options.shift
+      mod_download
+    when "verify"
+      @options.shift
+      mod_verify
     when "dump"
       @options.shift
       mod_dump
@@ -2068,6 +2076,36 @@ pub class CommandDriver
     @subcommand_options["declarations"] = declarations.to_s
     @subcommand_options["json"] = as_json.to_s
     @subcommand_options["file"] = filename
+  end
+
+  private def mod_download : Nil
+    json = false
+    args = [] of String
+    while option = @options.shift?
+      if option == "-json" || option == "--json"
+        json = true
+      elsif option == "-h" || option == "--help"
+        puts "Usage: #{CommandDriver.program_name} mod download [-json] path@vVERSION..."
+        exit(0)
+        return
+      else
+        args << option
+      end
+    end
+    if args.empty?
+      abort "mod download needs at least one path@vVERSION", Exit::USAGE_ERROR
+      return
+    end
+    @subcommand_options["subcommand"] = "download"
+    @subcommand_options["json"] = json.to_s
+  end
+
+  private def mod_verify : Nil
+    unless @options.empty?
+      abort "mod verify takes no arguments", Exit::USAGE_ERROR
+      return
+    end
+    @subcommand_options["subcommand"] = "verify"
   end
 
   # mod.cr's `mod tidy`: the flags it has, and nothing else. What it writes is

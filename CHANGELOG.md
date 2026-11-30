@@ -10,6 +10,7 @@
   both services. Defaults remain direct and checksum verification off.
   `iyi mod download -json` writes a reusable source archive and reports
   its cache paths and hashes; `iyi mod verify` checks cached module trees.
+  HTTPS sources and the checksum log use `iyi-fetch`, shipped beside `iyi`.
 
 - **The self-hosted native backend starts its x86_64 Linux target.** The
   shared passes (register allocation, the frame, the MIR clean-up, the

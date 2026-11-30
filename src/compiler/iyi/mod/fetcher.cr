@@ -117,7 +117,6 @@ module Iyi::Mod
       return File.read(cached) if File.file?(cached)
       name = "@v/#{Proxy.escape("v#{version}")}.mod"
       if bytes = Proxy.get(path, name)
-        raise ModError.new("#{path} v#{version}: iyi.mod exceeds 16 MiB") if bytes.size > 16 * 1024 * 1024
         store_download(cached, bytes)
         return String.new(bytes)
       end

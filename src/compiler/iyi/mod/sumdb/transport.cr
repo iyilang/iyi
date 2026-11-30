@@ -24,9 +24,9 @@ module Iyi::Mod::SumDB
       keys = [key]
       client = Client.new(Cache.new(cache_path, keys, key.name), keys, key.name)
       escaped = Proxy.escape(path)
-      response = String.new(Proxy.fetch("#{base}/lookup/#{escaped}@#{Proxy.escape(version)}"))
+      response = String.new(Proxy.fetch("#{base}/lookup/#{escaped}@#{Proxy.escape(version)}", Proxy::DEFAULT_LIMIT))
       client.verify_lookup(response, path, version, hash, manifest) do |tile|
-        Proxy.fetch("#{base}/#{tile}")
+        Proxy.fetch("#{base}/#{tile}", Proxy::DEFAULT_LIMIT)
       end
       nil
     rescue ex : Error | Proxy::Failure

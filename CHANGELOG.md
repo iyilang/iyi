@@ -854,6 +854,22 @@
   unmutated driver). What is still refused by name is listed in
   `src/compiler/semantic/CALLS_PARITY.md`.
 
+- **The self-hosted front end reads `self`, type parameters, aliases and
+  `@top_level` where hosted reads them.** A `self` inside a def's annotation
+  (`def self.values : Array(self)` on `Enum`, a superclass's class method) is
+  the receiver the def is typed for, not the type that defines it (hosted
+  `Call#lookup_node_type`, `TypeLookup#lookup(Self)`); a proc restriction
+  that names a generic's type parameter (`@func : T -> Bool` of
+  `SelectIterator(I, T)`) is read at the receiver instance's argument; an
+  alias of a generic instance written as a value (`Bytes.new(n)`) names the
+  instance's metaclass; and `@top_level.has_constant?` answers from the
+  program's types as they are when the macro expands, so `std/socket`'s
+  class-body waits are declared. Stage one now gets past the semantic
+  refusals of `samples/iyi/enums.iyi`, `std_iterator.iyi`, `socket.iyi` and
+  `cores.iyi`; each stops at the next refusal by name. Four
+  `bench/fixtures/sem_bodies_*` fixtures hold this against the hosted
+  typed dump.
+
 - **A freestanding wasm `--release` drops DWARF and keeps function names
   (#221).** The link adds `wasm-ld --strip-debug` when `--release` was given
   without `-d`, including `--release -O z`; the name section host stack

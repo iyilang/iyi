@@ -219,7 +219,7 @@ try {
         # delete below then meets its image still open.
         $installed = @(& $existing version 2>$null)[0]
         Say "replacing what is already at ${Prefix}: $installed"
-        foreach ($name in @('iyi.exe', 'LLVM-C.dll')) {
+        foreach ($name in @('iyi.exe', 'iyi-fetch.exe', 'LLVM-C.dll')) {
             $path = Join-Path $bin $name
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
             # The `version` above has just ended, and Windows can hold its

@@ -96,6 +96,10 @@ reason, jobs = planned("bench/" + "std_tls_exercise" + ".sh")
 check("an unrelated exercise does not select freestanding wasm",
       "wasm-freestanding" not in jobs, f"{reason}: {sorted(jobs)}")
 
+reason, jobs = planned("tools/iyi-fetch/" + "fetch.iyi")
+check("the fetch helper selects its exercising jobs",
+      {"samples-surfaces", "samples", "darwin"} <= jobs, f"{reason}: {sorted(jobs)}")
+
 # Spelled in two pieces: this file runs in the docs job, and a name written
 # whole in its code would be a file the docs job runs.
 reason, jobs = planned("bench/" + "share_count" + ".cr")

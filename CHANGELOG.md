@@ -4,6 +4,9 @@
 
 ### Added
 
+- **HTTPS fetch helper.** Packages carry `iyi-fetch` beside the compiler. It
+  fetches HTTPS resources with certificate verification and bounded responses.
+
 - **The self-hosted native backend starts its x86_64 Linux target.** The
   shared passes (register allocation, the frame, the MIR clean-up, the
   driver) no longer name aarch64: they reach a target through

@@ -2102,7 +2102,9 @@ jobs:
       # daemon's server: the gates that start a daemon are the samples
       # job's.
       - name: Build `iyi`
-        run: make -o .build/crystal iyi
+        run: make -o .build/crystal iyi iyi-fetch
+      - name: The HTTPS fetch helper
+        run: bash bench/fetch_helper.sh
 
       # The rebuild loop, held: cheap on both arms, and the artifact
       # read inside its band — the corrected prediction is in SPEC.md.
@@ -3019,14 +3021,15 @@ jobs:
         run: bash bench/ci_darwin_llvm.sh
       # What `iyi-tarball` builds before it packages: both binaries in
       # release mode, and the guard that refuses an unoptimised one.
-      - name: Build `iyi` and its daemon, in release mode
-        run: make iyi iyi-daemon check_iyi_is_release release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
+      - name: Build `iyi`, its daemon and fetch helper in release mode
+        run: make iyi iyi-daemon iyi-fetch check_iyi_is_release release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: iyi-release-darwin-arm64
           path: |
             .build/iyi
             .build/iyi-daemon
+            .build/iyi-fetch
           if-no-files-found: error
           retention-days: 1
 
@@ -3195,9 +3198,9 @@ jobs:
           path: .build
       - name: The compiler is the one make would have built
         run: |
-          chmod +x .build/iyi .build/iyi-daemon
-          touch .build/iyi .build/iyi-daemon
-          make -q .build/iyi .build/iyi-daemon release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
+          chmod +x .build/iyi .build/iyi-daemon .build/iyi-fetch
+          touch .build/iyi .build/iyi-daemon .build/iyi-fetch
+          make -q .build/iyi .build/iyi-daemon .build/iyi-fetch release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
 
       # `iyi-tarball` takes `iyi` and its daemon as built, refuses an
       # unoptimised binary (`check_iyi_is_release`), and packages them, so
@@ -3374,6 +3377,9 @@ jobs:
           bash bench/packages_resolve.sh
           bash bench/packages_get.sh
 
+      - name: The HTTPS fetch helper (macOS)
+        run: bash bench/fetch_helper.sh
+
       - name: Package doc JSON for iyilang/db v0.5.0
         run: bash bench/doc_package_db.sh
 
@@ -3438,6 +3444,11 @@ jobs:
           cd "$RUNNER_TEMP"
           env -u IYI_PATH -u CRYSTAL_PATH "$RUNNER_TEMP/unpacked/bin/iyi" run "$RUNNER_TEMP/unpacked/share/iyi/samples/hello.iyi"
           env -u IYI_PATH -u CRYSTAL_PATH "$RUNNER_TEMP/unpacked/bin/iyi" version
+          test -x "$RUNNER_TEMP/unpacked/bin/iyi-fetch"
+          "$RUNNER_TEMP/unpacked/bin/iyi-fetch" --version | grep -Fx "iyi-fetch contract 1"
+          ! "$RUNNER_TEMP/unpacked/bin/iyi-fetch" --version | grep -q "not built in release mode"
+          rc=0; "$RUNNER_TEMP/unpacked/bin/iyi-fetch" --contract 1 --output "$RUNNER_TEMP/fetch-output" --max-bytes 100 --idle-timeout-ms 1000 --deadline-ms 2000 --user-agent smoke -- https://127.0.0.1:9/x || rc=$?
+          test "$rc" -eq 2 && test ! -e "$RUNNER_TEMP/fetch-output"
           printf 'order = ""\nch = Channel(Int32).new\ngroup do |g|\n  g.spawn do\n    value = ch.receive\n    order = order + (value.is_a?(Int32) ? value.to_s : "?")\n    0\n  end\n  g.spawn do\n    sleep(10)\n    order = order + "a"\n    ch.send(7)\n    0\n  end\nend\nputs order\n' > conc.iyi
           test "$(env -u IYI_PATH -u CRYSTAL_PATH "$RUNNER_TEMP/unpacked/bin/iyi" run conc.iyi)" = "a7"
           echo "the kqueue runtime runs out of the tarball"
@@ -3448,7 +3459,7 @@ jobs:
       - name: The tarball runs on macOS 14.4
         run: |
           minos() { otool -l "$1" | awk '$1 == "minos" { print $2; exit }'; }
-          for bin in iyi iyi-daemon; do
+          for bin in iyi iyi-daemon iyi-fetch; do
             got=$(minos "$RUNNER_TEMP/unpacked/bin/$bin")
             [ "$got" = "$MACOSX_DEPLOYMENT_TARGET" ] || { echo "bin/$bin says minos '$got', not $MACOSX_DEPLOYMENT_TARGET"; exit 1; }
             echo "bin/$bin runs on macOS $got and later"
@@ -4189,7 +4200,7 @@ jobs:
       # whose TEMP sat in a sibling named so (tssh, 2026-11-05). And one
       # under `.build`, which is inside and must still be refused, in a
       # process of its own because the refusal exits.
-      - name: The zip, unpacked elsewhere and built with PATH trimmed
+      - name: The zip, unpacked elsewhere with PATH trimmed, starts the helper
         shell: pwsh
         run: |
           .\scripts\package-windows.ps1 -WorkDir "$((Get-Location).Path)-zip-gate"
@@ -5608,6 +5619,11 @@ jobs:
           # proving the tarball is self-contained.
           env -u IYI_PATH -u CRYSTAL_PATH /tmp/unpacked/bin/iyi run /tmp/unpacked/share/iyi/samples/hello.iyi
           env -u IYI_PATH -u CRYSTAL_PATH /tmp/unpacked/bin/iyi version
+          test -x /tmp/unpacked/bin/iyi-fetch
+          /tmp/unpacked/bin/iyi-fetch --version | grep -Fx "iyi-fetch contract 1"
+          ! /tmp/unpacked/bin/iyi-fetch --version | grep -q "not built in release mode"
+          rc=0; /tmp/unpacked/bin/iyi-fetch --contract 1 --output /tmp/fetch-output --max-bytes 100 --idle-timeout-ms 1000 --deadline-ms 2000 --user-agent smoke -- https://127.0.0.1:9/x || rc=$?
+          test "$rc" -eq 2 && test ! -e /tmp/fetch-output
 
       # The library a program opts into, out of the tarball: every `src/std/`
       # module under its own name in `share/iyi/src/std`, each one imported and
@@ -5757,6 +5773,9 @@ jobs:
             rm -rf /var/cache/apt/archives/partial /var/lib/apt/lists/partial
             chmod -R a+rwX /var/cache/apt/archives /var/lib/apt/lists
             /iyi/bin/iyi version
+            test -x /iyi/bin/iyi-fetch
+            rc=0; /iyi/bin/iyi-fetch --contract 1 --output /tmp/fetch-output --max-bytes 100 --idle-timeout-ms 1000 --deadline-ms 2000 --user-agent smoke -- https://127.0.0.1:9/x || rc=$?
+            test "$rc" -eq 2 && test ! -e /tmp/fetch-output
             cd /tmp
             /iyi/bin/iyi run /iyi/hi.iyi
             /iyi/bin/iyi run /iyi/share/iyi/samples/hello.iyi

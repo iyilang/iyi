@@ -553,6 +553,29 @@
 
 ### Changed
 
+- **The self-host gates run as nine shards on each host, the body-typing
+  gate is two, and the Windows shards start from one Linux job (#293,
+  without its longer Linux limit).** `bench/selfhost_bodies_exercise.sh`
+  took 2,810 s on GitHub's ubuntu-24.04 and about 85 minutes on its slower
+  runners, which cancelled a Linux shard at its 90 minutes in three runs.
+  It is now `bench/selfhost_bodies_1_exercise.sh` (every fixture against
+  its floor, then the checks and mutation proofs before "a refused body
+  with declared return is cached") and `bench/selfhost_bodies_2_exercise.sh`
+  (the rest), which share `bench/lib/selfhost_bodies.sh`. Each of the old
+  gate's 109 mutation proofs and 58 other checks is made by exactly one
+  half, and only the first writes `bench/selfhost_bodies.floor`.
+  `bench/selfhost_gates.sh` deals nine shards, and the Linux, darwin and
+  Windows self-host jobs run nine each: by the weights the heaviest shard
+  holds 43 minutes of gates on Linux, 32 on darwin and 78 on Windows,
+  where eight held 48, 36 and 95. The Linux limit stays 90 minutes. The
+  Windows shards need a new `selfhost-ir-oracle` job, which builds the
+  compiler and exports the Linux LLVM references `native_ir_exercise`
+  reads, instead of all the Linux shards. The nine darwin jobs that build
+  their own debug `iyi` (the stale jobs, `darwin-std`, `darwin-heap22`
+  and the siblings shards) run on GitHub's macos-15 unless the repository
+  variable `DARWIN_DEBUG_JOBS_ON_MACS` is `true`. Each gate's verdict line
+  carries its `seconds=`.
+
 - **The IR optimizer's inliner budgets by net size and keeps raise paths
   cold (PR 278).** The module budget charged a function every instruction a
   clone added; it now charges the function's net size change once its own

@@ -69,6 +69,7 @@ class Iyi::Command
     begin
       sum_path = File.join(Dir.current, "iyi.sum")
       raise Mod::ModError.new("no iyi.sum in this directory") unless File.file?(sum_path)
+      Mod::Sum.checker(Dir.current)
       File.each_line(sum_path) do |line|
         fields = line.split
         next unless fields.size == 3
@@ -79,9 +80,25 @@ class Iyi::Command
         next unless spelled.starts_with?('v') && expected.starts_with?("h2:")
         version = SemanticVersion.parse(spelled.lchop('v'))
         dir = Mod::Fetcher.cache_target(path, version)
-        next unless File.file?(File.join(dir, "iyi.mod"))
-        actual = manifest ? Mod::Sum.manifest_hash(File.read(File.join(dir, "iyi.mod"))) : Mod::Sum.tree_hash(dir)
-        raise Mod::Sum.changed("#{path} #{fields[1]}", sum_path, expected, actual) unless actual == expected
+        if File.file?(File.join(dir, "iyi.mod"))
+          actual = manifest ? Mod::Sum.manifest_hash(File.read(File.join(dir, "iyi.mod"))) : Mod::Sum.tree_hash(dir)
+          raise Mod::Sum.changed("#{path} #{fields[1]}", sum_path, expected, actual) unless actual == expected
+        end
+        cached = Mod::Fetcher.download_path(path, version, manifest ? "mod" : "zip")
+        next unless File.file?(cached)
+        if manifest
+          actual = Mod::Sum.manifest_hash(File.read(cached))
+          raise Mod::Sum.changed("#{path} #{fields[1]}", sum_path, expected, actual) unless actual == expected
+        else
+          scratch = File.tempname("iyi-verify")
+          begin
+            Mod::Zip.extract(cached, path, spelled, scratch)
+            actual = Mod::Sum.tree_hash(scratch)
+            raise Mod::Sum.changed("#{path} #{fields[1]}", sum_path, expected, actual) unless actual == expected
+          ensure
+            FileUtils.rm_rf(scratch)
+          end
+        end
       end
       puts "all cached modules verified"
     rescue ex : Mod::ModError | ArgumentError

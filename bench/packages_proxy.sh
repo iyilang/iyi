@@ -113,14 +113,43 @@ grep -q 'zip: unsafe path' "$WORK/slip.log"
 mv "$WORK/safe.zip" "$WORK/proxy/$module/@v/$version.zip"
 echo 'ok: archive path traversal refused'
 
-# Make a single-record transparency log with an RFC 8032 test key. The
-# openssl subprocess signs only this disposable fixture, never staging data.
+# Make a single-record transparency log with a deterministic RFC 8032 test
+# key. This small independent signer needs only Python's standard library.
 python3 - "$WORK" <<'PY'
-import base64, hashlib, json, pathlib, subprocess, sys
+import base64, hashlib, json, pathlib, sys
+q=2**255-19
+order=2**252+27742317777372353535851937790883648493
+inv=lambda n: pow(n,q-2,q)
+d=(-121665*inv(121666))%q
+y=4*inv(5)%q
+x2=(y*y-1)*inv(d*y*y+1)%q
+x=pow(x2,(q+3)//8,q)
+if (x*x-x2)%q: x=x*pow(2,(q-1)//4,q)%q
+if x&1: x=q-x
+base=(x,y)
+def add(p,r):
+    x,y=p; u,v=r; k=d*x*u*y*v%q
+    return ((x*v+y*u)*inv(1+k)%q, (y*v+x*u)*inv(1-k)%q)
+def mul(n,p):
+    result=(0,1)
+    while n:
+        if n&1: result=add(result,p)
+        p=add(p,p); n//=2
+    return result
+def encode(p):
+    x,y=p
+    return (y|((x&1)<<255)).to_bytes(32,'little')
+digest=hashlib.sha512(bytes(range(32))).digest()
+scalar=int.from_bytes(digest[:32],'little')
+scalar=(scalar&((1<<254)-8))|(1<<254)
+pub=encode(mul(scalar,base))
+def sign(message):
+    r=int.from_bytes(hashlib.sha512(digest[32:]+message).digest(),'little')%order
+    encoded_r=encode(mul(r,base))
+    k=int.from_bytes(hashlib.sha512(encoded_r+pub+message).digest(),'little')%order
+    return encoded_r+((r+k*scalar)%order).to_bytes(32,'little')
 w=pathlib.Path(sys.argv[1]); entry=json.loads((w/'plain.json').read_text())
 name='sum.test'; path=entry['Path']; version=entry['Version']
-key=w/'test-key.der'; key.write_bytes(bytes.fromhex('302e020100300506032b657004220420')+bytes(range(32)))
-pub=subprocess.check_output(['openssl','pkey','-inform','DER','-in',str(key),'-pubout','-outform','DER'])[-32:]
 encoded=b'\x01'+pub
 kid=hashlib.sha256(name.encode()+b'\n'+encoded).digest()[:4]
 verifier=name+'+'+kid.hex()+'+'+base64.b64encode(encoded).decode()
@@ -130,12 +159,10 @@ for label, wrong in [('good',False),('bad',True)]:
     record=f'{path} {version} {tree}\n{path} {version}/iyi.mod {entry["ModSum"]}\n'
     root=hashlib.sha256(b'\x00'+record.encode()).digest()
     note=f'{name}\n1\n{base64.b64encode(root).decode()}\n'.encode()
-    note_file=w/'note'; note_file.write_bytes(note)
-    sig=subprocess.check_output(['openssl','pkeyutl','-sign','-rawin','-keyform','DER','-inkey',str(key),'-in',str(note_file)])
+    sig=sign(note)
     signed=note+b'\n'+('\u2014 '+name+' '+base64.b64encode(kid+sig).decode()+'\n').encode()
     lookup=w/label/'lookup'/f'{path}@{version}'; lookup.parent.mkdir(parents=True,exist_ok=True)
     lookup.write_bytes(b'0\n'+record.encode()+b'\n'+signed)
-key.unlink()
 PY
 key="$(cat "$WORK/verifier")"
 printf 'module example.test/user/app\n' > iyi.mod
@@ -187,6 +214,24 @@ PATH="$WORK/tools" IYI_CACHE_DIR="$WORK/no-git" IYI_SUMDB=off IYI_PROXY=off \
 if PATH="$WORK/tools" IYI_CACHE_DIR="$WORK/off-cold" IYI_SUMDB=off IYI_PROXY=off \
    "$IYI" build main.iyi -o "$WORK/app-cold" > "$WORK/off.log" 2>&1; then echo 'FAIL: off fetched cold module' >&2; exit 1; fi
 grep -q 'IYI_PROXY=off' "$WORK/off.log"
+IYI_CACHE_DIR="$WORK/no-git" "$IYI" mod verify > /dev/null
+cachezip="$WORK/no-git/mod/cache/download/$module/@v/$version.zip"
+cp "$cachezip" "$WORK/cached-good.zip"
+python3 - "$cachezip" <<'PY'
+import sys,zipfile
+p=sys.argv[1]
+with zipfile.ZipFile(p) as z: files={n:z.read(n) for n in z.namelist()}
+name=next(n for n in files if n.endswith('/plain.iyi'))
+files[name]+=b'\n# changed cached archive\n'
+with zipfile.ZipFile(p,'w',compression=zipfile.ZIP_STORED) as z:
+    for n,b in files.items(): z.writestr(n,b)
+PY
+if IYI_CACHE_DIR="$WORK/no-git" "$IYI" mod verify > "$WORK/verify-zip.log" 2>&1; then
+  echo 'FAIL: mod verify accepted a modified cached archive' >&2; exit 1
+fi
+grep -q 'not what it was' "$WORK/verify-zip.log"
+mv "$WORK/cached-good.zip" "$cachezip"
+echo 'ok: mod verify detects a changed cached archive'
 printf '\n# local corruption\n' >> "$WORK/no-git/mod/$module@$version/plain.iyi"
 if IYI_CACHE_DIR="$WORK/no-git" "$IYI" mod verify > "$WORK/verify.log" 2>&1; then
   echo 'FAIL: mod verify accepted a modified cache' >&2; exit 1
@@ -200,13 +245,19 @@ mkdir -p "$WORK/shim"
 real_curl="$(command -v curl)"
 cat > "$WORK/shim/curl" <<SH
 #!/bin/sh
-case "\$*" in *https://failure.invalid/*) printf 500; exit 22;; esac
+case "\$*" in
+  *https://failure.invalid/*) printf 500; exit 22;;
+  *https://gone.invalid/*) printf 410; exit 22;;
+esac
 exec "$real_curl" "\$@"
 SH
 chmod +x "$WORK/shim/curl"
 printf 'module example.test/user/app\n' > iyi.mod; rm -f iyi.sum
 PATH="$WORK/shim:$PATH" IYI_CACHE_DIR="$WORK/fallback-404" IYI_SUMDB=off \
   IYI_PROXY="file://$WORK/absent,file://$WORK/proxy" "$IYI" get "$module@$version" > /dev/null
+printf 'module example.test/user/app\n' > iyi.mod; rm -f iyi.sum
+PATH="$WORK/shim:$PATH" IYI_CACHE_DIR="$WORK/fallback-410" IYI_SUMDB=off \
+  IYI_PROXY="https://gone.invalid,file://$WORK/proxy" "$IYI" get "$module@$version" > /dev/null
 printf 'module example.test/user/app\n' > iyi.mod; rm -f iyi.sum
 if PATH="$WORK/shim:$PATH" IYI_CACHE_DIR="$WORK/fallback-comma" IYI_SUMDB=off \
   IYI_PROXY="https://failure.invalid,file://$WORK/proxy" "$IYI" get "$module@$version" > /dev/null 2>&1; then
@@ -215,4 +266,11 @@ fi
 PATH="$WORK/shim:$PATH" IYI_CACHE_DIR="$WORK/fallback-pipe" IYI_SUMDB=off \
   IYI_PROXY="https://failure.invalid|file://$WORK/proxy" "$IYI" get "$module@$version" > /dev/null
 echo 'ok: comma falls through on 404, pipe but not comma on 500'
+printf 'module example.test/user/app\n' > iyi.mod; rm -f iyi.sum
+IYI_CACHE_DIR="$WORK/latest" IYI_SUMDB=off IYI_PROXY="file://$WORK/proxy" "$IYI" get "$module" > /dev/null
+mv "$WORK/proxy/$module/@v/list" "$WORK/saved-list"
+printf 'module example.test/user/app\n' > iyi.mod; rm -f iyi.sum
+IYI_CACHE_DIR="$WORK/on-demand" IYI_SUMDB=off IYI_PROXY="file://$WORK/proxy" "$IYI" get "$module@$version" > /dev/null
+mv "$WORK/saved-list" "$WORK/proxy/$module/@v/list"
+echo 'ok: latest and exact versions do not require a fresh list'
 echo 'offline package proxy checks passed'

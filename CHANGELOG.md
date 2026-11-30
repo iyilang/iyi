@@ -598,6 +598,43 @@
   ends an expression (`then`) ends a call's arguments without parentheses.
   Fixture: `expr_case_in_predicate` in `bench/selfhost_parser_exercise.sh`.
 
+- **The port's abstract-def check reads `extend` and looks return types up
+  where they are written.** `extend M` (and `extend self`, and a module
+  extending a module) makes the metaclass one of M's including types, so
+  `class C; extend M; end` without `def self.f` is refused as hosted refuses
+  it ("must be implemented by C.class", "M:Module"). Return types were
+  compared by spelling for a generic base: each is now looked up in its own
+  def's scope, the base's parameters bound by the subtype's instance, so
+  `Foo` against a nested `Sub::Foo`, or `U | Nil` against a nested `Nil`, is
+  refused with the hosted message; "can't resolve return type X" takes the
+  hosted text. Defaults compare by value as hosted `NumberLiteral#==` does
+  (`1.0` and `1.00`, `1e2` and `100.0`). A superclass's `macro inherited`,
+  which the port does not expand, is refused by name. Fixtures:
+  `sem_err_abstract_def_{extend,extend_self,return_scope,return_nested_nil,return_generic,return_unresolved}`
+  and new accepted controls in `lower_abstract_def_implemented`.
+
+- **The port's `parse_case` takes the hosted rules.** The first arm decides
+  whether a case is exhaustive: a later `in` after `when`, or `when` after
+  `in`, is refused ("expected 'when', not 'in'"), as is an `else` in
+  `case ... in`, an `in` without a subject, a splat in a tuple subject, an
+  `in` pattern that is not a type, bool, nil or `.question?`, and a constant
+  arm written twice ("duplicate when X in case", for `when` too, by value).
+  Rows and five broken copies in `bench/selfhost_parser_exercise.sh`.
+
+- **`in .red?` types.** A condition on the implicit object is that
+  condition on the subject (hosted `check_implicit_obj`), so `.red?` arms
+  reach the enum exhaustiveness check ("case is not exhaustive for enum
+  Color"). Fixtures: `lower_case_exhaustive_enum_predicate`,
+  `sem_err_case_in_enum_predicate`, `sem_err_case_in_tuple`.
+
+- **The body typer leaves unchecked what the hosted cleanup never walks.**
+  Besides a literal condition, the branch an `unless`, a parenthesized
+  literal, an `&&` or `||` of literals, an `is_a?` or `responds_to?` the
+  type decides, or a Nil-typed condition never takes, and what follows a
+  `return`, `break`, `next` or NoReturn expression. Fixture:
+  `lower_case_exhaustive_dead`; a transitive dead-branch probe; broken
+  copies in `bench/selfhost_semantic_exercise.sh`.
+
 ### Changed
 
 - **The IR optimizer's inliner budgets by net size and keeps raise paths

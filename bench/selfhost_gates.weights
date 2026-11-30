@@ -6,8 +6,8 @@
 # measures it. A line for a gate that does not exist is ignored.
 #
 # One file deals every host, and the weights are Linux's: of the three self-host
-# jobs it has the least room under its limit on its slower runners (120
-# minutes; darwin has 120 and Windows 150). The other hosts are slower or faster per gate by different
+# jobs it has the least room under its limit (90 minutes; darwin has 120 and
+# Windows 150). The other hosts are slower or faster per gate by different
 # factors, so each line also gives their seconds from the same run for reference.
 #
 # Measured 2026-11-30 at master 328662cc0e (run 46347826920) and at b5ca3d0f15,

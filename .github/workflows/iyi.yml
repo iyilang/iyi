@@ -5979,23 +5979,13 @@ jobs:
   # (bench/selfhost_gates.weights says which job). #219's pipeline gates more than
   # tripled the set, and its own CI dealt them eight ways on Linux and Windows,
   # so every host takes eight: ci_plan_exercise holds each host to the
-  # driver's one count.
-  # A Linux shard has 120 minutes. GitHub's ubuntu-24.04 runners come at more
-  # than one speed: a shard's own compiler build takes 82 to 100 s on the
-  # fastest and 159 to 171 s on the slowest, and the gates run up to 1.75
-  # times as long there (bench/selfhost_gates.weights names the jobs). At
-  # the 90 minutes a shard had, runs 46293139696, 46293157948 and
-  # 46347826920 each lost one on a slower runner (the last after 5,135 s
-  # inside selfhost_bodies, which takes 2,810), and in the first two the
-  # Windows shards, which waited for all eight then, were skipped. By the
-  # weights the heaviest shard is 48 minutes of gates, so 84 on such a
-  # runner, before its 2 to 3.5 minutes of setup. The Windows and darwin
-  # limits stay until a run dealt this way has been measured there.
+  # driver's one count. The limits stay until a run dealt this way has been
+  # measured.
   selfhost:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:

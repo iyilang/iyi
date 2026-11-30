@@ -1379,11 +1379,12 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
   phi.close(low)
 end
 
-# The one branch a decided condition takes, as the branch's value. The analysis types the `if` as the
-# join of both branches, and a consumer converts from that type; the hosted cleanup replaces the `if`
-# with the branch first, so its consumer converts from the branch's own type (prepare_call_args,
-# assign). Converted here as `branch_value` converts a branch at the join: a `nil` branch reaching a
-# consumer of `(Node+ | Nil)` is the null pointer, not the nil value.
+# The one branch a decided condition takes, as the `if`'s value. The analysis types the `if` as the join
+# of both branches, and a consumer converts from that type. The hosted cleanup keeps the `if` and marks it
+# truthy or falsey (cleanup_transformer.cr: transform(If)); hosted visit(If) (codegen.cr:1363-1381)
+# lowers the condition and the taken branch, then upcasts the branch's value to the `if`'s type. Converted
+# here as `branch_value` converts a branch at the join: a `nil` branch reaching a consumer of
+# `(Node+ | Nil)` is the null pointer, not the nil value.
 def codegen_taken(low : Lowerer, node : ASTNode, branch : ASTNode) : Nil
   codegen_node(low, branch)
   return unless low.needs_value

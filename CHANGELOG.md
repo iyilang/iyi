@@ -4,6 +4,13 @@
 
 ### Added
 
+- **Module proxy and checksum log support is opt-in.** `IYI_PROXY` selects
+  proxies, direct git or cache-only mode; `IYI_SUMDB` enables verification
+  against a signed checksum log. `IYI_PRIVATE` keeps matching modules off
+  both services. Defaults remain direct and checksum verification off.
+  `iyi mod download -json` writes a reusable source archive and reports
+  its cache paths and hashes; `iyi mod verify` checks cached module trees.
+
 - **The self-hosted native backend starts its x86_64 Linux target.** The
   shared passes (register allocation, the frame, the MIR clean-up, the
   driver) no longer name aarch64: they reach a target through

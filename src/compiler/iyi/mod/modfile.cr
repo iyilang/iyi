@@ -300,15 +300,14 @@ module Iyi::Mod
     end
 
     # A module path is a URL's path half (III.7): host-shaped segments may
-    # carry `.` and `-`, every segment is lower-case, and nothing here maps
-    # to a type name — the in-package path does that, under IV.6 #6's own
-    # grammar, checked where files load.
+    # carry `.` and `-` and retain case, which the proxy encodes using `!`.
+    # The in-package path has its own grammar under IV.6 #6.
     private def self.check_path(path : String, source : String, line_number : Int32) : String
       ok = !path.empty? && !path.starts_with?('/') && !path.ends_with?('/') && !path.includes?("//") &&
-           path.each_char.all? { |c| c.ascii_lowercase? || c.ascii_number? || c.in?('/', '.', '-', '_') } &&
+           path.each_char.all? { |c| c.ascii_letter? || c.ascii_number? || c.in?('/', '.', '-', '_') } &&
            !path.split('/').any? { |s| s.empty? || s.starts_with?('.') || s.ends_with?('.') || s.includes?("..") }
       unless ok
-        raise ModError.new("#{source}:#{line_number}: '#{path}' is not a module path; a path is lower-case segments joined by `/`, with `.` and `-` allowed inside a segment")
+        raise ModError.new("#{source}:#{line_number}: '#{path}' is not a module path; a path is letter and digit segments joined by `/`, with `.`, `-` and `_` allowed inside a segment")
       end
       path
     end

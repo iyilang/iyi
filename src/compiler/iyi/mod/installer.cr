@@ -100,7 +100,9 @@ module Iyi::Mod
 
       fetched = selections.reject { |selection| replaced.has_key?(selection.path) }
       checks.trees(fetched) do |selection|
-        Fetcher.checkout(selection.path, selection.version)
+        checkout = Fetcher.checkout(selection.path, selection.version)
+        checks.manifest(selection, File.read(File.join(checkout, MANIFEST)))
+        checkout
       end
       checks.write
 
@@ -120,10 +122,10 @@ module Iyi::Mod
         if local = replaced[path]?
           manifests[path] ||= local_manifest(path, local, root.replacements[path])
         else
-          file = File.join(Fetcher.checkout(path, version), MANIFEST)
-          text = File.read(file)
+          source = "#{path} v#{version}/iyi.mod"
+          text = Fetcher.manifest(path, version)
           checks.manifest(Selection.new(path, version), text)
-          ModFile.parse(text, file)
+          ModFile.parse(text, source)
         end
       end
     end

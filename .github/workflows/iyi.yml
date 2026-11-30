@@ -1563,6 +1563,8 @@ jobs:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
+      - name: Install curl for proxy specs
+        run: apt-get update -qq && apt-get install -y -qq curl
 
       - name: Sumdb vectors, on Linux
         run: ./bin/crystal spec -Dwithout_openssl -Dwithout_zlib -Dwithout_iconv spec/compiler/mod_sumdb_spec.cr
@@ -2097,6 +2099,8 @@ jobs:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
+      - name: Install curl for proxy integration
+        run: apt-get update -qq && apt-get install -y -qq curl
 
       # The binary a person downloads, as in the samples job. Not the
       # daemon's server: the gates that start a daemon are the samples
@@ -2161,6 +2165,9 @@ jobs:
 
       - name: iyi get writes a requirement
         run: bash bench/packages_get.sh
+
+      - name: Package proxy and checksum log work offline
+        run: bash bench/packages_proxy.sh
 
       # AI_FIRST.md §5's token arm: the context pack must be smaller than
       # the sources it replaces, and must carry no body. The rounds arm
@@ -3373,6 +3380,7 @@ jobs:
         run: |
           bash bench/packages_resolve.sh
           bash bench/packages_get.sh
+          bash bench/packages_proxy.sh
 
       - name: Package doc JSON for iyilang/db v0.5.0
         run: bash bench/doc_package_db.sh

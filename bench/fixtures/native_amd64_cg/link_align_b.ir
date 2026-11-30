@@ -1,0 +1,78 @@
+; iyi-ir 1
+module "link_align_b"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The second object of the section alignment link (bench/native_amd64_codegen_exercise.sh): a word aligned to 64
+; in each of .data, .rodata, .bss, .tdata and .tbss, after link_align_a.ir's byte in the same group, and in .text
+; two functions aligned to 64 after main. main exits 0 when every one of the seven addresses is a multiple of 64
+; and every value is the one written here, 1 when an address is off its boundary, and 2 when a value is wrong.
+; The gate reads the same addresses from the executable's symbol table. @b_ro_tail ends .rodata off any boundary,
+; so that the group after it (.eh_frame) starts on its own only when the linker puts it there.
+declare external i64 @a_sum()
+@b_data = global i64 5, align 64
+@b_ro = constant i64 6, align 64
+@b_ro_tail = constant i8 8, align 1
+@b_bss = weak global i64, align 64
+@b_tdata = thread_local(localexec) global i64 7, align 64
+@b_tbss = thread_local(localexec) global i64 0, align 64
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %tp = threadlocaladdr ptr @b_tdata
+  %zp = threadlocaladdr ptr @b_tbss
+  %i1 = ptrtoint ptr @b_data to i64
+  %i2 = ptrtoint ptr @b_ro to i64
+  %i3 = ptrtoint ptr @b_bss to i64
+  %i4 = ptrtoint ptr %tp to i64
+  %i5 = ptrtoint ptr %zp to i64
+  %i6 = ptrtoint ptr @b_fn to i64
+  %i7 = ptrtoint ptr @b_fn2 to i64
+  %o1 = or i64 %i1, %i2
+  %o2 = or i64 %o1, %i3
+  %o3 = or i64 %o2, %i4
+  %o4 = or i64 %o3, %i5
+  %o5 = or i64 %o4, %i6
+  %o6 = or i64 %o5, %i7
+  %off = and i64 %o6, 63
+  %misplaced = icmp ne i64 %off, 0
+  br i1 %misplaced, label %bad_address, label %values
+values:
+  %v1 = load i64, ptr @b_data, align 64
+  %v2 = load i64, ptr @b_ro, align 64
+  %v3 = load i64, ptr @b_bss, align 64
+  %v4 = load i64, ptr %tp, align 64
+  %v5 = load i64, ptr %zp, align 64
+  %a = call i64 () @a_sum()
+  %v6 = call i64 () @b_fn()
+  %v8 = call i64 () @b_fn2()
+  %tail = load i8, ptr @b_ro_tail, align 1
+  %v7 = zext i8 %tail to i64
+  %s1 = add i64 %v1, %v2
+  %s2 = add i64 %s1, %v3
+  %s3 = add i64 %s2, %v4
+  %s4 = add i64 %s3, %v5
+  %s5 = add i64 %s4, %a
+  %s6 = add i64 %s5, %v6
+  %s7 = add i64 %s6, %v7
+  %s8 = add i64 %s7, %v8
+  %right = icmp eq i64 %s8, 42
+  br i1 %right, label %good, label %bad_value
+good:
+  ret i32 0
+bad_address:
+  ret i32 1
+bad_value:
+  ret i32 2
+}
+
+; Two functions that ask for a 64-byte boundary: .text states 64 for them, and neither is the section's first. Each
+; is a few bytes long, so the second lies 64 bytes after the first only when the padding is the alignment's.
+define i64 @b_fn() align 64 {
+entry:
+  ret i64 9
+}
+
+define i64 @b_fn2() align 64 {
+entry:
+  ret i64 1
+}

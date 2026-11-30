@@ -44,6 +44,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                       "/absolute": "https://127.0.0.1:%d/ok" % self.server.good_port,
                       "/downgrade": "http://127.0.0.1:%d/ok" % self.server.plain_port}[route]
             route, query = "/redirect", {"to": [target]}
+        elif route.startswith("/chain/"):
+            remaining = int(parts[1])
+            route, query = "/redirect", {"to": ["/chain/%d" % (remaining - 1) if remaining else "/ok"]}
+        elif route in ("/empty-location", "/blank-location", "/ftp-location", "/file-location",
+                       "/javascript-location", "/dot-location", "/long-location", "/redirect-body"):
+            target = {
+                "/empty-location": "",
+                "/blank-location": "   ",
+                "/ftp-location": "ftp://127.0.0.1/ok",
+                "/file-location": "file:///tmp/ok",
+                "/javascript-location": "javascript:alert(1)",
+                "/dot-location": "/../../ok",
+                "/long-location": "/" + "a" * 9000,
+                "/redirect-body": "/ok",
+            }[route]
+            route, query = "/redirect-body" if route == "/redirect-body" else "/redirect", {"to": [target]}
         status, body, headers = 200, b"", {}
         if route == "/hits":
             body = str(self.server.hits - 1).encode()
@@ -53,11 +69,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = ("UA=" + self.headers.get("User-Agent", "-") + "\nAE=" + self.headers.get("Accept-Encoding", "-") + "\nAUTH=" + self.headers.get("Authorization", "-") + "\n").encode()
         elif route.startswith(("/status/", "/fail/")):
             status = int(route.split("/")[2])
-        elif route in ("/302", "/loop", "/redirect"):
+        elif route in ("/302", "/loop", "/redirect", "/redirect-body"):
             status = 302
             if route == "/loop":
                 headers["Location"] = "/loop"
-            elif route == "/redirect":
+            elif route in ("/redirect", "/redirect-body"):
                 headers["Location"] = query.get("to", [""])[0]
         elif route in ("/bytes", "/chunked", "/gzip"):
             body = b"x" * int(query.get("n", [0])[0])
@@ -83,7 +99,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if route == "/chunked":
             self.send_header("Transfer-Encoding", "chunked")
         else:
-            self.send_header("Content-Length", str(1000 if route == "/truncated" else len(body)))
+            self.send_header("Content-Length", str(1000 if route in ("/truncated", "/redirect-body") else len(body)))
         self.send_header("Connection", "close")
         self.end_headers()
         try:

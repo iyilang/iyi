@@ -563,6 +563,11 @@ target_fixture_check() {
         echo "decisive: late trait implementer assertion failed"
         return 1
       fi ;;
+    virtual_late:*)
+      if grep -Fq 'wrong late subclass' "$WORK/$stem.run.out" "$WORK/$stem.run.err"; then
+        echo "decisive: late virtual subclass assertion failed"
+        return 1
+      fi ;;
   esac
   echo "  INVALID: $fixture failed without its expected assertion (exit $rc)" >&2
   cat "$WORK/$stem.run.out" "$WORK/$stem.run.err" >&2
@@ -573,11 +578,13 @@ virtual_ivar_check() { target_fixture_check "$1" pipeline_virtual_ivar virtual_i
 nested_import_check() { target_fixture_check "$1" pipeline_import_nested nested_import "${2:-}" "${3:-}"; }
 emptied_branch_check() { target_fixture_check "$1" pipeline_emptied_branch_call emptied_branch "${2:-}" "${3:-}"; }
 trait_late_check() { target_fixture_check "$1" pipeline_trait_late_implementer trait_late "${2:-}" "${3:-}"; }
+virtual_late_check() { target_fixture_check "$1" pipeline_virtual_late_subclass virtual_late "${2:-}" "${3:-}"; }
 array_baseline=0
 virtual_baseline=0
 nested_baseline=0
 emptied_baseline=0
 trait_late_baseline=0
+virtual_late_baseline=0
 
 if imported_array_check "$WORK/tool$EXE"; then
   array_baseline=1
@@ -626,7 +633,7 @@ else
   status=1
 fi
 
-echo "== 4f. Calls through a trait value reach implementers made after the call was typed"
+echo "== 4f. Calls through a trait value or on a virtual receiver reach implementers and subclasses made after the call was typed"
 # Run-equal on macOS arm64: the native stdout must equal the hosted run's stdout (the hosted link
 # writes its warnings to stderr).
 if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_trait_late_implementer.iyi" > "$WORK/trait_late.hosted" 2> "$WORK/trait_late.hosted.err" && trait_late_check "$WORK/tool$EXE" &&
@@ -637,6 +644,16 @@ else
   echo "  FAIL: a call through a trait value whose implementers grew after it was typed"
   echo "  hosted:"; cat "$WORK/trait_late.hosted" "$WORK/trait_late.hosted.err"
   [ -f "$WORK/trait_late.run.out" ] && { echo "  native:"; cat "$WORK/trait_late.run.out"; }
+  status=1
+fi
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_subclass.iyi" > "$WORK/virtual_late.hosted" 2> "$WORK/virtual_late.hosted.err" && virtual_late_check "$WORK/tool$EXE" &&
+   { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/virtual_late.hosted" "$WORK/virtual_late.run.out"; }; then
+  virtual_late_baseline=1
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  each virtual call dispatches over every subclass, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
+else
+  echo "  FAIL: a call on a virtual receiver whose subclasses grew after it was typed"
+  echo "  hosted:"; cat "$WORK/virtual_late.hosted" "$WORK/virtual_late.hosted.err"
+  [ -f "$WORK/virtual_late.run.out" ] && { echo "  native:"; cat "$WORK/virtual_late.run.out"; }
   status=1
 fi
 for bad in pipeline_import_cycle pipeline_import_missing; do
@@ -769,6 +786,10 @@ trait_late_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/trait_late_tool" || return 2
   trait_late_check "$WORK/trait_late_tool$EXE" "${1:-}" "${2:-}"
 }
+virtual_late_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/virtual_late_tool" || return 2
+  virtual_late_check "$WORK/virtual_late_tool$EXE" "${1:-}" "${2:-}"
+}
 if [ "$CAN_RUN_MACHO" -eq 1 ]; then
   if [ "$array_baseline" -eq 1 ]; then
     prove_mutation "an existing allocator declaration is defined a second time" "$LOWER_SRC" \
@@ -813,6 +834,14 @@ if [ "$CAN_RUN_MACHO" -eq 1 ]; then
       src/compiler/lower/pending.iyi '^lower: visit\(a call to show through Show whose targets miss its implementer Box\(Int32\) \(hosted semantic/call\.cr Call#on_new_subclass\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
   else
     echo "  INVALID: late trait implementer mutation has no passing baseline" >&2; status=1
+  fi
+  if [ "$virtual_late_baseline" -eq 1 ]; then
+    prove_mutation "a call on a virtual receiver keeps the subclasses it was first typed over" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+      '      if !trait_receiver && !node.expansion && virtual_receiver?(rec_type)' \
+      '      if false' -- virtual_late_mutation_check \
+      src/compiler/lower/pending.iyi '^lower: visit\(a call to show on Ref\+ whose targets miss its subclass Leaf\(Int32\) \(hosted semantic/call\.cr Call#on_new_subclass\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+  else
+    echo "  INVALID: late virtual subclass mutation has no passing baseline" >&2; status=1
   fi
   if [ "$nested_baseline" -eq 1 ]; then
     prove_mutation "the loader omits class-scoped imports" "$REPO/src/compiler/loader.iyi" \

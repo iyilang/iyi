@@ -82,7 +82,7 @@ pub def analyse(source : String, filename : String, stand_in_libs : Bool) : Anal
   files.add(normalize_path(filename))
   append_definition_probes(prog, root, files)
   root.accept(mv)
-  mv.recalculate_trait_calls
+  mv.recalculate_subclass_calls
   RecursiveStructChecker.new(prog).run
   # The full compiler consumes imports while assembling units. This bare gate
   # has already resolved them during declarations, so they are not runtime nodes.

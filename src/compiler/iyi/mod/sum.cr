@@ -61,6 +61,7 @@
 require "crystal/digest/sha1"
 require "crystal/digest/sha256"
 require "../codegen/cache_dir"
+require "./sumdb/transport"
 
 module Iyi::Mod
   module Sum
@@ -95,6 +96,7 @@ module Iyi::Mod
         if expected = @known[key]?
           raise Sum.changed(key, @sum_path, expected, actual) unless expected == actual
         else
+          SumDB::Transport.verify(selection.path, "v#{selection.version}", actual, true)
           @known[key] = actual
           @added += 1
         end
@@ -117,6 +119,7 @@ module Iyi::Mod
               raise Sum.changed(key, @sum_path, expected, actual)
             end
           else
+            SumDB::Transport.verify(selection.path, "v#{selection.version}", actual, false)
             @added += 1
           end
           @known[key] = actual

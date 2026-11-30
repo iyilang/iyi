@@ -68,7 +68,7 @@ module Iyi::Mod
       else
         args = ["clone", "--quiet"] + KEEP_BYTES + ["--depth", "1", "--branch", tag, "--", remote, staging]
         output = IO::Memory.new
-        status = Process.run("git", args, output: output, error: output)
+        status = Process.run("git", args, output: output, error: output, env: {"GIT_TERMINAL_PROMPT" => "0"})
         unless status.success?
           FileUtils.rm_rf(staging)
           raise ModError.new(
@@ -156,7 +156,7 @@ module Iyi::Mod
       remote = remote_for(path)
       output = IO::Memory.new
       errors = IO::Memory.new
-      status = Process.run("git", ["ls-remote", "--tags", "--refs", "--", remote], output: output, error: errors)
+      status = Process.run("git", ["ls-remote", "--tags", "--refs", "--", remote], output: output, error: errors, env: {"GIT_TERMINAL_PROMPT" => "0"})
       unless status.success?
         raise ModError.new(
           "cannot list the versions of #{path} at #{remote}:\n#{errors.to_s.strip}\n" \
@@ -304,7 +304,7 @@ module Iyi::Mod
     private def self.clone_history(path : String, into : String) : Nil
       remote = remote_for(path)
       output = IO::Memory.new
-      status = Process.run("git", ["clone", "--quiet"] + KEEP_BYTES + ["--no-checkout", "--", remote, into], output: output, error: output)
+      status = Process.run("git", ["clone", "--quiet"] + KEEP_BYTES + ["--no-checkout", "--", remote, into], output: output, error: output, env: {"GIT_TERMINAL_PROMPT" => "0"})
       unless status.success?
         raise ModError.new("cannot fetch #{path} from #{remote}:\n#{output.to_s.strip}")
       end
@@ -318,7 +318,7 @@ module Iyi::Mod
     # git's output in *dir*, or nil when it fails.
     private def self.git(dir : String, *args : String) : String?
       output = IO::Memory.new
-      status = Process.run("git", ["-C", dir] + args.to_a, output: output, error: IO::Memory.new)
+      status = Process.run("git", ["-C", dir] + args.to_a, output: output, error: IO::Memory.new, env: {"GIT_TERMINAL_PROMPT" => "0"})
       status.success? ? output.to_s : nil
     end
 
@@ -337,7 +337,64 @@ module Iyi::Mod
       end
     end
 
-    private def self.cache_target(path : String, version : SemanticVersion) : String
+    def self.info(path : String, version : SemanticVersion) : String
+      spelling = "v#{version}"
+      if bytes = Proxy.get(path, "@v/#{Proxy.escape(spelling)}.info")
+        text = String.new(bytes)
+        unless proxy_version(path, bytes) == version
+          raise ModError.new("proxy returned a different version for #{path}@#{spelling}")
+        end
+        return text
+      end
+      parent = Iyi::CacheDir.instance.join("mod")
+      Dir.mkdir_p(parent)
+      scratch = File.tempname("info", nil, dir: parent)
+      begin
+        clone_history(path, scratch)
+        ref = pseudo_commit(version) || spelling
+        sha = commit(scratch, ref) || raise ModError.new("#{path} has no commit for #{spelling}")
+        unless version_of(scratch, path, sha) == version
+          raise ModError.new("#{path}@#{spelling} does not name the requested version")
+        end
+        time = git(scratch, "show", "-s", "--format=%cI", sha).try(&.strip) ||
+               raise ModError.new("cannot read commit time for #{path}@#{spelling}")
+        JSON.build do |json|
+          json.object do
+            json.field "Version", spelling
+            json.field "Time", time
+            json.field "Origin" do
+              json.object do
+                json.field "VCS", "git"
+                json.field "URL", remote_for(path)
+                json.field "Ref", "refs/tags/#{spelling}" unless pseudo_commit(version)
+                json.field "Hash", sha
+              end
+            end
+          end
+        end
+      ensure
+        FileUtils.rm_rf(scratch)
+      end
+    end
+
+    def self.download_path(path : String, version : SemanticVersion, extension : String) : String
+      Iyi::CacheDir.instance.join("mod/cache/download/#{Proxy.escape(path)}/@v/#{Proxy.escape("v#{version}")}.#{extension}")
+    end
+
+    def self.store_download(path : String, data : String | Bytes) : Nil
+      Dir.mkdir_p(File.dirname(path))
+      temp = File.tempfile("download-", ".tmp", dir: File.dirname(path))
+      begin
+        data.is_a?(String) ? temp.print(data) : temp.write(data)
+        temp.close
+        File.rename(temp.path, path)
+      ensure
+        temp.close unless temp.closed?
+        File.delete?(temp.path)
+      end
+    end
+
+    def self.cache_target(path : String, version : SemanticVersion) : String
       # One entry under the compiler's cache root. The build rotation, which
       # keeps the ten most recent build directories, leaves `mod` alone
       # (`CacheDir::NOT_BUILDS`): a checkout iyi.sum pins is what a build

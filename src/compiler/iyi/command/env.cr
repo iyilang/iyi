@@ -34,6 +34,13 @@ class Iyi::Command
       "#{prefix}_LIBRARY_PATH" => IyiLibraryPath.default_path,
       "#{prefix}_OPTS"         => Config.env("OPTS") || "",
     }
+    if prefix == "IYI"
+      vars["IYI_PROXY"] = ENV["IYI_PROXY"]? || "direct"
+      vars["IYI_SUMDB"] = ENV["IYI_SUMDB"]? || "off"
+      vars["IYI_PRIVATE"] = ENV["IYI_PRIVATE"]? || ""
+      vars["IYI_NOPROXY"] = ENV["IYI_NOPROXY"]? || vars["IYI_PRIVATE"]
+      vars["IYI_NOSUMDB"] = ENV["IYI_NOSUMDB"]? || vars["IYI_PRIVATE"]
+    end
 
     if var_names.empty?
       vars.each do |key, value|

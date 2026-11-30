@@ -96,6 +96,9 @@ pub def win64_lay_out(fn : MFunction, chkstk : Int32) : String?
   gprs = saved_gprs(fn)
   fprs = saved_fprs(fn)
   offset = round_up(f.outgoing_bytes, 16_i64)
+  # A function with funclets keeps the 32 bytes of shadow space under its slots, as a funclet's frame does: the C++
+  # runtime reads a catch object at displacement 0 from the establisher frame as none, and writes nothing there.
+  offset = 32_i64 if fn.eh && offset < 32_i64 # eh-shadow-floor
   f.saves_offset = offset
   offset = offset + 16_i64 * fprs.size.to_i64 # win64-xmm-slot
   f.offsets = [] of Int64

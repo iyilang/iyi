@@ -1,0 +1,9 @@
+; iyi-ir 1
+module "align_gigabyte"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+; A global aligned to 2^30 bytes, the largest a power of two an Int32 holds. No image of either target can place
+; it: refused by its name before any byte is written (bench/native_amd64_codegen_exercise.sh, step 2e). The layout
+; used to end in `arithmetic overflow` after two gigabytes of padding.
+@big = global i64 1, align 1073741824

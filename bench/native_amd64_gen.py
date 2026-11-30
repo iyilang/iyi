@@ -3,7 +3,8 @@
 
 Writes one random integer program in iyi IR for x86_64 Linux, and what it must print and exit with, for the
 differential run of bench/native_amd64_codegen_exercise.sh. A program is a chain of functions of eight parameters
-(two arrive on the stack). Each has straight-line arithmetic at 8, 16, 32 and 64 bits, conversions to double and
+(two arrive on the stack). Each has straight-line arithmetic at 8, 16, 32, 64 and 128 bits (a 128-bit division
+calls the runtime helper the gate's stand-in runtime defines), conversions to double and
 back with arithmetic and compares between them, a loop over a four-word array in its frame, a branch that joins
 in a phi, and a call to the function before it. main prints each function's result with printf and exits with
 seven bits of their xor.
@@ -140,7 +141,7 @@ class Function:
 
     def random_node(self, section, pool):
         rng = self.rng
-        bits = rng.choice([8, 16, 32, 64, 64])
+        bits = rng.choice([8, 16, 32, 64, 64, 128])
         kind = rng.random()
         if kind < 0.40:
             name = self.add(section, bits, rng.choice(BIN), [self.pick(section, pool, bits), self.pick(section, pool, bits)])
@@ -157,10 +158,10 @@ class Function:
             name = self.add(section, bits, op, [self.pick(section, pool, bits), divisor])
         elif kind < 0.85:
             flag = self.add(section, 1, "icmp", [self.pick(section, pool, bits), self.pick(section, pool, bits)], (rng.choice(PREDS), bits))
-            out = rng.choice([8, 16, 32, 64])
+            out = rng.choice([8, 16, 32, 64, 128])
             name = self.add(section, out, "select", [flag, self.pick(section, pool, out), self.pick(section, pool, out)])
         elif kind < 0.92:
-            name = self.add(section, bits, "const", [], rng.choice(EDGE) if rng.random() < 0.6 else rng.getrandbits(64))
+            name = self.add(section, bits, "const", [], rng.choice(EDGE) if rng.random() < 0.6 else rng.getrandbits(max(bits, 64)))
         else:
             name = self.float_node(section, pool)
         pool.append(name)
@@ -280,7 +281,10 @@ def main():
     out = ["; iyi-ir 1", 'module "gen%d"' % seed, 'target triple = "x86_64-unknown-linux-gnu"',
            'target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"',
            "; Written by bench/native_amd64_gen.py %d." % seed,
-           "declare external i32 @printf(ptr, ...)", '@fmt = private constant [5 x i8] c"%ld\\0A\\00"', ""]
+           "declare external i32 @printf(ptr, ...)",
+           "declare external i128 @__iyi_native_divti3(i128, i128)", "declare external i128 @__iyi_native_udivti3(i128, i128)",
+           "declare external i128 @__iyi_native_modti3(i128, i128)", "declare external i128 @__iyi_native_umodti3(i128, i128)",
+           '@fmt = private constant [5 x i8] c"%ld\\0A\\00"', ""]
     for fn in functions:
         out += fn.ir()
     out += ["define i32 @main() {", "entry:"]

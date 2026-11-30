@@ -1,0 +1,24 @@
+; iyi-ir 1
+module "sect_align_a"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; The first object of the section alignment link (bench/native_codegen_exercise.sh, step 4e): one byte in each of
+; .data, .rodata and .bss, so that sect_align_b.ir's sections, each aligned to 64, do not start their output
+; sections and lie on their boundaries only when the linker puts them there.
+@a_data = global i8 1, align 1
+@a_ro = constant i8 2, align 1
+@a_bss = internal global i8, align 1
+
+; The sum of the three bytes: 3.
+define i64 @a_sum() {
+entry:
+  %d = load i8, ptr @a_data, align 1
+  %r = load i8, ptr @a_ro, align 1
+  %b = load i8, ptr @a_bss, align 1
+  %d64 = zext i8 %d to i64
+  %r64 = zext i8 %r to i64
+  %b64 = zext i8 %b to i64
+  %s1 = add i64 %d64, %r64
+  %s2 = add i64 %s1, %b64
+  ret i64 %s2
+}

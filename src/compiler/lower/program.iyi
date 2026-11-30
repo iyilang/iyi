@@ -42,9 +42,9 @@ import compiler/lower/type_id::{LowerTypeIds}
 import compiler/lower/lower::{codegen_program, emit_probe_well_known, lower_def_probe}
 import compiler/lower/primitives::{primitive_name}
 import compiler/lower/fun::{mangled_name, safe_mangling, discard_probe_functions}
-import compiler/native/driver::{compile_module}
+import compiler/native/driver::{native_program?, native_program_targets, native_program_objects, link_native_objects}
 import compiler/native/obj/object::{ObjectFile}
-import compiler/native/link/link::{link, LinkOptions, LinkedImage, LinkError}
+import compiler/native/link/link::{LinkedImage}
 import compiler/backend/native::{NativeBackend}
 import std/file
 import std/dir::{Dir}
@@ -169,33 +169,27 @@ pub def lower_program(typed : TypedProgram, triple : String, name : String, stub
   m
 end
 
-# The native phase: the program's object and the native runtime's, each compiled by the native back end.
-# A refusal is returned by name. Only aarch64-apple-darwin is built, as the native back end links no other target.
+# The native phase: the program's object and the native runtime's, each compiled by the native back end, and on
+# x86_64 Linux the start code's. A refusal is returned by name. The two targets the native back end links are built.
 pub def native_objects(mod : Module, triple : String) : Array(ObjectFile) | String
-  unless triple == "aarch64-apple-darwin"
-    return "the native backend builds aarch64-apple-darwin only, and #{triple} was asked for"
+  unless native_program?(mod)
+    return "the native backend builds #{native_program_targets}, and #{triple} was asked for"
   end
-  unless mod.target.architecture == "aarch64" && mod.target.darwin?
-    return "the module's target is not aarch64-apple-darwin"
-  end
-  program = compile_module(mod, true)
-  return program.as(String) if program.is_a?(String)
-  runtime = NativeBackend.runtime_module
+  runtime = NativeBackend.runtime_module(mod)
   return runtime.as(String) if runtime.is_a?(String)
-  rt = compile_module(runtime.as(Module), true)
-  return rt.as(String) if rt.is_a?(String)
-  [program.as(ObjectFile), rt.as(ObjectFile)] of ObjectFile
+  native_program_objects(mod, runtime.as(Module))
 end
 
-# The link phase: the native linker links the objects with the entry `main` and writes the signed executable.
+# The link phase: the native linker links the objects, with the entry `main` on darwin and the start code's on
+# Linux, and writes the executable, signed on darwin.
 # A library the program names with `@[Link]` is refused by name, because the native linker links no library.
 # Returns the refusal, or nil when the executable is written. Nothing is written on a refusal.
-pub def link_program(objects : Array(ObjectFile), identifier : String, output : String, links : Array(String)) : String?
+pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, links : Array(String)) : String?
   unless links.empty?
     return "the program links the library #{links[0]}, and the native linker links no libraries"
   end
-  result = link(objects, LinkOptions.new(identifier, "main", [] of String, true))
-  return result.as(LinkError).message if result.is_a?(LinkError)
+  result = link_native_objects(mod, objects, identifier, [] of String)
+  return result.as(String) if result.is_a?(String)
   image = result.as(LinkedImage)
   # Create a fresh inode in the output directory. A previously executed inode
   # cannot be rewritten safely on Darwin, and rename must stay on this volume.

@@ -1,0 +1,10 @@
+@[Unsafe("the fixture holds an inline asm template that writes registers")]
+module x86_asm_clobber
+
+def clobbered : Int64
+  a = 1_i64 + 100_i64
+  asm("movq $$99, %rax\nmovq $$99, %rcx\nmovq $$99, %rdx" ::: "rax", "rcx", "rdx" : "volatile")
+  a
+end
+
+puts "#{clobbered()}"

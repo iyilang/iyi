@@ -659,25 +659,31 @@
   compiler does.** An impl binds its `forall` names to the target's
   parameters, answers its trait's associated types once (resolved beside a
   free variable, under one and through a supertrait, with `self` read as the
-  receiver), and may name an alias of a generic type as its target; an alias
-  of a generic instance is refused with the hosted text. Impls are checked
+  receiver), and may name an alias of the generic type itself as its target;
+  an alias of anything else (an instance, a union, a proc) is refused with
+  the hosted text, and a plain target names the type its alias stands for.
+  Impls are checked
   where they are written: the orphan rule, supertraits, requirements
   (compared as the hosted lookup reads them, block arities included) and
   collisions between traits, where a type's own method answers every trait
   that defaults it. A type is accepted where a trait it implements is
   expected, generic implementers included, and a call through a trait-typed
-  value gains an arm for every implementer made after it was typed (hosted
-  `Call#on_new_subclass`); lowering refuses by name a trait call that misses
-  an implementer. `derive` runs its macro on the declaration's name and its
+  value, or on a virtual receiver, gains an arm for every implementer or
+  subclass made after it was typed (hosted `Call#on_new_subclass`), which
+  also fixes an older stage-one miscompile where a late subclass's override
+  was never called; lowering refuses by name a dispatched call whose targets
+  miss an implementer or a concrete subclass. `derive` runs its macro on the
+  declaration's name and its
   fields' types as hosted names them, and macro output is in no file for the
   declaration dumps. Two overloads each as strict as the other are one
   signature, the later replacing the earlier. In stage one, a call with no
   receiver inside a class method is dispatched against the metaclass's type
   id, so `"#{x}"` with `x : String?` no longer traps;
   `samples/iyi/collections.iyi`, `generics.iyi` and `derive.iyi` now run equal
-  to hosted on macOS arm64. Seventy-seven new `bench/fixtures/sem_*`,
-  `semdecl_impl_*`, `lowcall_dispatch_class_method_arg` and
-  `pipeline_trait_late_implementer` fixtures hold this, and the semantic gate
+  to hosted on macOS arm64. Ninety-six new `bench/fixtures/sem_*`,
+  `semdecl_impl_*`, `lowcall_dispatch_class_method_arg`,
+  `pipeline_trait_late_implementer` and `pipeline_virtual_late_subclass`
+  fixtures hold this, and the semantic gate
   gains proofs that an impl the hosted pass refuses is not accepted (its
   mutation detector no longer counts three error fixtures as accepted by the
   unmutated driver). What is still refused by name is listed in

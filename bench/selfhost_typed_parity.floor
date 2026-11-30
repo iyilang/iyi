@@ -138,7 +138,8 @@ src/compiler/native/amd64/abi.iyi 51
 src/compiler/native/amd64/asm.iyi 70
 src/compiler/native/amd64/encode.iyi 132
 src/compiler/native/amd64/encode_fn.iyi 47
-src/compiler/native/amd64/isel.iyi 201
+# file shrank: the file holds 200 nodes and every one matches; this row was 201 while the file held more
+src/compiler/native/amd64/isel.iyi 200
 src/compiler/native/amd64/opcodes.iyi 18
 src/compiler/native/amd64/regs.iyi 39
 src/compiler/native/asm/constraints.iyi 24

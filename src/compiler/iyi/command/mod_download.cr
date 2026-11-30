@@ -63,6 +63,10 @@ class Iyi::Command
   end
 
   private def mod_verify
+    if options.any? { |arg| arg == "-h" || arg == "--help" }
+      puts "Usage: #{Command.program_name} mod verify"
+      return
+    end
     unless options.empty?
       abort! "mod verify takes no arguments", :USAGE_ERROR
     end

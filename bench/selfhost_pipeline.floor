@@ -4,6 +4,7 @@
 bench/fixtures/lowcall_bare_splat_new.iyi run-equal
 bench/fixtures/lowcall_bare_splat_new.iyi@linux-x86_64 native
 bench/fixtures/lowcall_block_arg_kept.iyi run-equal
+bench/fixtures/lowcall_block_arg_kept.iyi@linux-x86_64 native
 bench/fixtures/lowcall_block_arg_unused.iyi run-equal
 bench/fixtures/lowcall_block_arg_unused.iyi@linux-x86_64 native
 bench/fixtures/lowcall_block_args.iyi run-equal
@@ -79,6 +80,7 @@ bench/fixtures/lowcall_dispatch_arg_once.iyi@linux-x86_64 native
 bench/fixtures/lowcall_dispatch_by_value_arg.iyi run-equal
 bench/fixtures/lowcall_dispatch_by_value_arg.iyi@linux-x86_64 native
 bench/fixtures/lowcall_dispatch_class_method_arg.iyi run-equal
+bench/fixtures/lowcall_dispatch_class_method_arg.iyi@linux-x86_64 native
 bench/fixtures/lowcall_dispatch_enum.iyi run-equal
 bench/fixtures/lowcall_dispatch_enum.iyi@linux-x86_64 native
 bench/fixtures/lowcall_dispatch_free_vars.iyi run-equal
@@ -747,4 +749,4 @@ samples/iyi/hello.iyi run-equal
 samples/iyi/hello.iyi@linux-x86_64 run-equal
 src/compiler/tools/compile_native.iyi run-equal
 src/compiler/tools/parse.iyi run-equal
-src/compiler/tools/parse.iyi@linux-x86_64 declarations
+src/compiler/tools/parse.iyi@linux-x86_64 run-equal

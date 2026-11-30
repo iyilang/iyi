@@ -64,7 +64,11 @@ bodies slice, which uses this lookup; the lookup is measured by the calls gate i
    `pipeline_trait_late_implementer`). With no dependency graph to re-type what the
    call's value flows into, a late arm that changes the call's type, or one on a call
    with a block, is refused by name; lowering refuses a trait call whose targets miss a
-   member of the value's layout.
+   member of the value's layout. A union or virtual value where a trait with associated
+   types is expected (`def cont(x : Container)` given `(A | B)` of two implementers, or
+   `Base+`) is accepted by hosted and refused by the port (`expected argument #1 to
+   'cont' to be Container, not (A | B)`; `types/restrictions.iyi`), as it was before
+   the trait work.
 2. **`==` and index calls** (`Object#==`, `[]`, `[]?`, `[]=`), the most frequent shapes
    in the port's source. Several prelude overloads are declared inside macro loops, which
    the declarations slice expands (`S1bInlineMacros`); until it lands these are not
@@ -81,7 +85,9 @@ bodies slice, which uses this lookup; the lookup is measured by the calls gate i
    `undefined constant T`.
 7. **Known text differences:** the hosted pass prints a file's module as `Name:Module`
    and the port prints `Name` (a renderer gap in `ModuleType#to_s`, owned by the types
-   slice).
+   slice). The same gap names a module's class type `M.class` where hosted says
+   `M:Module`; in `samples/iyi/std_iterator.iyi` this is what still costs the typed
+   parity gate its `Iterator.of` nodes.
 8. **Default arguments:** this calls fixture gate still does not cover magic-constant
    defaults or splats. The default-values gate proves call-site `__LINE__`,
    `__END_LINE__`, `__FILE__` and `__DIR__` for positional omission, two calls of the
@@ -159,7 +165,12 @@ bodies slice, which uses this lookup; the lookup is measured by the calls gate i
     metaclass`); a method's `forall U` not bound by a parameter restriction
     (`undefined constant U`); `uninitialized T` and a `lib` body without the III.13
     unsafe check; a macro interpolation dumped with one more `Expressions` wrapper
-    than the hosted tree has.
+    than the hosted tree has. An alias of a generic used as a field type
+    (`@x : Boxed(String)` with `alias Boxed = Box`) dumps as `Box(T)` where hosted
+    has `Box(String)`. `tools/typed_dump.iyi` does not normalize an imported file's
+    nodes as hosted does, so the typed parity gate undercounts files that import:
+    normalizing would raise `collections` 533 → 543, `immutable` 370 → 374 and
+    `std_iterator` 175 → 187 matched nodes (measured on the branch, not committed).
 
 
 ## Entry points

@@ -70,6 +70,12 @@ pub def probe_reg : Int32
   16
 end
 
+# The registers the allocator never gives out and that are not spill scratch: x16 (the probe and encoder scratch),
+# x17 (the veneer scratch), x18 (the darwin platform register), the frame pointer, the link register and sp.
+pub def reserved_regs : Array(Int32)
+  return [16, 17, 18, 29, 30, 31]
+end
+
 pub def caller_saved_gprs : Array(Int32)
   return [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
 end

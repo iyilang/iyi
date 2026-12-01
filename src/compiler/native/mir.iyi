@@ -209,6 +209,50 @@ pub struct RegList
   def each(& : Int32 -> Nil) : Nil
     @regs.each { |reg| yield reg }
   end
+
+  # A fresh array of the registers, in order: for a pass that builds its own pools from the list.
+  def to_a : Array(Int32)
+    acc = [] of Int32
+    @regs.each { |reg| acc << reg }
+    acc
+  end
+end
+
+# Whether a physical register id names the floating-point file: every target numbers its general purpose
+# registers below 32 and its floating-point registers from 32 (d0..d31 on aarch64, xmm0..xmm15 on x86_64).
+pub def fpr_id?(reg : Int32) : Bool
+  reg >= 32
+end
+
+# The register sets the allocator and the frame read, for one target and calling convention. A TargetDesc builds
+# one (target.iyi) and the selector hands it to each MFunction, so the shared passes name no target's registers.
+#   - integer_args, fp_args: the registers a call reads its arguments from
+#   - callee_gprs, callee_fprs: the callee-saved registers the allocator may give out (the frame pointer is not one)
+#   - caller_gprs, caller_fprs: the caller-saved registers the allocator may give out
+#   - scratch_gprs, scratch_fprs: the spill reload registers, never allocated
+#   - reserved: every other register that is never allocated (the stack and frame pointers and the like)
+pub class RegFile
+  getter integer_args : RegList
+  getter fp_args : RegList
+  getter callee_gprs : RegList
+  getter callee_fprs : RegList
+  getter caller_gprs : RegList
+  getter caller_fprs : RegList
+  getter scratch_gprs : RegList
+  getter scratch_fprs : RegList
+  getter reserved : RegList
+
+  def initialize(integer_args : Array(Int32), fp_args : Array(Int32), callee_gprs : Array(Int32), callee_fprs : Array(Int32), caller_gprs : Array(Int32), caller_fprs : Array(Int32), scratch_gprs : Array(Int32), scratch_fprs : Array(Int32), reserved : Array(Int32))
+    @integer_args = RegList.new(integer_args)
+    @fp_args = RegList.new(fp_args)
+    @callee_gprs = RegList.new(callee_gprs)
+    @callee_fprs = RegList.new(callee_fprs)
+    @caller_gprs = RegList.new(caller_gprs)
+    @caller_fprs = RegList.new(caller_fprs)
+    @scratch_gprs = RegList.new(scratch_gprs)
+    @scratch_fprs = RegList.new(scratch_fprs)
+    @reserved = RegList.new(reserved)
+  end
 end
 
 pub class MInst
@@ -309,6 +353,7 @@ pub class MFunction
   property vreg_pointer : Array(Bool) # the vreg holds a pointer or a copy of one's bits; see mark_pointer
   property naked : Bool               # a naked body: no prologue, epilogue, probe or callee-saved save
   property isa : Int32                # the target whose opcode enum MInst#opcode holds (target.iyi)
+  property regs : RegFile?            # the target's register sets, set by the selector (target.iyi: regs_of)
 
   def initialize(@name : String)
     @blocks = [] of MBlock
@@ -320,6 +365,7 @@ pub class MFunction
     @vreg_pointer = [] of Bool
     @naked = false
     @isa = 0
+    @regs = nil
   end
 
   def new_vreg(cls : RegClass) : Int32

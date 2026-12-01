@@ -82,8 +82,13 @@ FAST = ["build", "iyi", "stale-rg3", "compiler-specs", "stdlib-specs", "targets"
 
 # The self-host gates compile and check the compiler written in iyi
 # (`src/compiler/`), and the bench files and fixtures they read. A change to
-# any of those selects all four host jobs, whatever else it touches.
-SELFHOST = ["selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"]
+# any of those selects all four host jobs and the Linux oracle producer.
+SELFHOST = ["selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"]
+
+# Selecting the Windows shards used to select the Linux shards through `needs`.
+# Keep that coverage without making Windows wait for the shards, and select
+# the oracle whenever the Linux shards are selected.
+SELECT_WITH = {"selfhost-windows": ["selfhost"], "selfhost": ["selfhost-ir-oracle"]}
 
 # Changes to a stale input must exercise the same acceptance, gates and
 # fresh-runner audit on each native platform, even for a bench-only PR.
@@ -225,7 +230,7 @@ def is_doc(path):
 def is_selfhost(path):
     return ((path.startswith("src/compiler/") and path.endswith((".iyi", ".ir")))
             or path.startswith(("bench/selfhost_", "bench/native_", "bench/macro_", "bench/fixtures/"))
-            or path == "bench/lib/host.sh")
+            or path in ("bench/lib/host.sh", "bench/lib/native_pe.sh"))
 
 
 def is_stale(path):
@@ -304,7 +309,8 @@ def close_over_needs(jobs, selected):
             selected |= halves
     pending = list(selected)
     while pending:
-        for need in jobs[pending.pop()]["needs"]:
+        job = pending.pop()
+        for need in jobs[job]["needs"] + SELECT_WITH.get(job, []):
             if need not in selected and need not in NOT_PLANNED:
                 selected.add(need)
                 pending.append(need)

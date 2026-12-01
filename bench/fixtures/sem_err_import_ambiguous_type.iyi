@@ -1,0 +1,7 @@
+import import_clash/left::*
+import import_clash/right::*
+
+# Each unit's own name resolves; only the shared one is an error, where it is used.
+a = Square.new
+b = Circle.new
+c = Shape.new

@@ -1226,11 +1226,10 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
   allocate_def_vars(low, def_node, arg_types, frame.vars, def_captured)
   allocate_closure(low, def_closure)
   copy_args(low, def_node, arg_types, values, frame.vars)
-  if bf = block_frame
-    low.context = block_ctx
-    allocate_closure(low, bf, caller)
-    low.context = frame
-  end
+  # The block's own closure is made at each yield (block.iyi lower_yield), as hosted visit(Yield) mallocs it there with
+  # the call's context as its parent (call.cr codegen_call_with_block: `closure_parent_context = old_block_context`).
+  block_ctx.block_closure = block_frame
+  block_ctx.closure_parent_context = caller
 
   reset_nilable_locals(low)
   low.needs_value = true

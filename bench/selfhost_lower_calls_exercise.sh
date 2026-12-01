@@ -1631,6 +1631,12 @@ prove_mutation "a yield in a def a &block is forwarded to calls the block" "$REP
   '    return nil unless owner.uses_block_arg?' '    nil' -- lower_calls_check "^undefined local variable or method 'block' for main$" lowcall_captured_yield src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "the lowering of a yield to a captured block ignores its block.call" "$REPO/src/compiler/lower/lower.iyi" \
   '      codegen_node(low, block_call)' '      lower_yield(low, node.as(Yield))' -- lower_calls_check '^lower: visit\(yield with no block in scope \(hosted codegen\.cr: visit\(Yield\), a block of an enclosing block body\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_captured_yield || status=1
+# Each yield makes the block's closure anew, its parent the call's context (lowcall_yield_closure).
+prove_mutation "only the first yield makes the block's closure" "$REPO/src/compiler/lower/block.iyi" \
+  '    allocate_closure(low, own, caller.closure_parent_context)' '    allocate_closure(low, own, caller.closure_parent_context)
+    caller.block_closure = nil' -- lower_calls_check || status=1
+prove_mutation "the block's closure has no parent pointer" "$REPO/src/compiler/lower/block.iyi" \
+  '    allocate_closure(low, own, caller.closure_parent_context)' '    allocate_closure(low, own)' -- lower_calls_check '^BUG: variable base is read before it is assigned \(hosted codegen\.cr: visit\(Var\)\)$' lowcall_yield_closure src/compiler/lower/lower.iyi || status=1
 prove_mutation "a class method through the bare generic name names its scope without type variables" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        return "#{owner.full_name}(#{printed.join(", ")})"' '        return owner.full_name' -- lower_calls_check || status=1
 prove_mutation "TypeNode#name(generic_args: false) keeps the generic arguments" "$REPO/src/compiler/macros/methods.iyi" \

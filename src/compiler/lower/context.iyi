@@ -28,7 +28,7 @@ import compiler/lower/typer::{LowerTyper}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{Type}
 import compiler/lower/type_id::{LowerTypeIds}
-import compiler/semantic/closures::{ClosureFacts}
+import compiler/semantic/closures::{ClosureFacts, ClosureFrame}
 import compiler/lower/globals::{LowerGlobals}
 import compiler/semantic/spawn_placement::{SpawnAnalysis}
 
@@ -93,6 +93,10 @@ pub class LowerContext
   property next_phi : BranchPhi?
   property block_node : ASTNode?
   property block_context : LowerContext?
+  # On a block's context (the call's `block_ctx`): the block's closure frame, whose captured variables each yield
+  # allocates anew, and the context that closure's parent pointer reads (hosted Context#closure_parent_context).
+  property block_closure : ClosureFrame?
+  property closure_parent_context : LowerContext?
   # AST identities mark the ensure boundary for the corresponding control exit.
   property return_target : ASTNode?
   property break_target : ASTNode?
@@ -122,6 +126,8 @@ pub class LowerContext
     @next_phi = nil
     @block_node = nil
     @block_context = nil
+    @block_closure = nil
+    @closure_parent_context = nil
     @return_target = nil
     @break_target = nil
     @next_target = nil

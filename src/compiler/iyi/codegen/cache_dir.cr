@@ -265,11 +265,11 @@ module Iyi
 
     private def cleanup_dirs(entries)
       helpers, builds = entries
-        .select { |dir| Dir.exists?(dir) }
+        .select { |dir| look(dir).try(&.directory?) }
         .partition { |dir| File.exists?(File.join(dir, MACRO_RUN)) }
       {builds, helpers}.each do |dirs|
         dirs
-          .sort_by! { |dir| File.info?(dir).try(&.modification_time) || Time.unix(0) }
+          .sort_by! { |dir| look(dir).try(&.modification_time) || Time.unix(0) }
           .reverse!
           .skip(KEPT)
           .each { |dir| remove(dir) }
@@ -296,7 +296,7 @@ module Iyi
       entries
         .compact_map do |path|
           next unless File.basename(path).starts_with?(prefix)
-          info = File.info?(path)
+          info = look(path)
           {path, info.modification_time} if info && info.file?
         end
         .sort_by! { |(_, time)| time }
@@ -379,9 +379,9 @@ module Iyi
           file.flock_exclusive
           return file if File.info?(lock).try(&.same_file?(file.info))
         rescue ex : File::Error
-          # A lock the removal deleted while this build had it open, which this
-          # build's own handle keeps delete pending: Windows refuses the look
-          # (`#removal_pending?`), and the lock is not the one at the path.
+          # The lock this build waited on, which the removal that let go of it
+          # is deleting right now: Windows refuses the look (`#removing?`), and
+          # once it is gone the lock at the path is another.
           file.close
           raise ex unless removal_pending?(ex, denials += 1)
           next
@@ -398,57 +398,76 @@ module Iyi
     end
 
     # iyi: makes *dir*, which a removal (`#remove`) may be taking away right
-    # now: a directory "already there" that `Dir.mkdir_p` then finds gone is
-    # made again. Another build made it between `mkdir_p`'s look and its make,
+    # now, waiting the removal out on Windows (`#removal_pending?`).
+    #
+    # And a directory "already there" that `Dir.mkdir_p` then finds gone is
+    # made again: another build made it between `mkdir_p`'s look and its make,
     # and a rotation removed it before `mkdir_p` looked again. Two builds and
-    # two rotations on one directory met that 4 to 12 times in 3 seconds on
-    # Linux and 13 to 19 times on Windows (spec/compiler/iyi/cache_dir_spec.cr),
-    # each a build stopped at "Unable to create directory: ...: File exists".
-    # A file by that name answers the same every time, and after `MAKES` tries
-    # is the caller's to see.
+    # two rotations on one directory met that 4 to 15 times in 3 seconds on
+    # Linux (spec/compiler/iyi/cache_dir_spec.cr), each a build stopped at
+    # "Unable to create directory: ...: File exists". A file by that name
+    # answers the same every time, and after `MAKES` tries is the caller's to
+    # see.
     private def make(dir : String) : Nil
       tries = 0
+      denials = 0
       loop do
         return Dir.mkdir_p(dir)
       rescue ex : File::AlreadyExistsError
         raise ex unless (tries += 1) < MAKES
+      rescue ex : File::Error
+        raise ex unless removal_pending?(ex, denials += 1)
       end
     end
 
     # How many times `#make` asks for a directory it is told is already there.
     MAKES = 100
 
-    # How many times a build waits `REMOVAL_WAIT` for Windows to finish removing
-    # its lock (`#removal_pending?`), and how long each time: five seconds in
+    # How many times a build waits `REMOVAL_WAIT` for Windows to finish a
+    # removal (`#removal_pending?`), and how long each time: five seconds in
     # all, longer than a virus scanner holds a file it is reading.
     REMOVAL_WAITS = 500
     REMOVAL_WAIT  = 10.milliseconds
 
-    # iyi: whether *ex*, met opening or looking at a build's lock, is Windows
-    # removing it, and if so waits a little for the removal to finish; the
-    # *denials*th time, past `REMOVAL_WAITS`, the answer is what it says.
+    # iyi: whether *ex*, met making a build's directory or opening or looking
+    # at its lock, is Windows removing the one or the other (`#removing?`), and
+    # if so waits a little for the removal to finish; the *denials*th time,
+    # past `REMOVAL_WAITS`, the answer is what it says.
+    private def removal_pending?(ex : File::Error, denials : Int32) : Bool
+      return false unless denials <= REMOVAL_WAITS && removing?(ex)
+      sleep REMOVAL_WAIT
+      true
+    end
+
+    # iyi: whether *ex* is Windows' answer for a name it is removing.
     #
     # Another compiler's rotation deletes the lock and then the directory
-    # (`#remove`), and a build may have the lock open then, waiting for it. A
-    # file deleted while it is open stays "delete pending" on Windows until
-    # the last handle to it closes, and every open of that name meanwhile, and
-    # every look at it - the build's own, asking whether it holds the lock at
-    # the path - is refused with ERROR_ACCESS_DENIED: not "not found", the
-    # answer the moment after. A build that asked in that moment stopped at
-    # "Error: ...compiler.lock: Access is denied". Two processes making a
-    # directory and opening a file in it against one that deletes them met it
-    # about 2,300 times each in 200,000 rounds on Windows 11, and two self-host
-    # gates on one runner share one cache. Go's own build cache waits these
-    # errors out the same way (`robustio`). Other platforms answer as the
-    # rescues in `#hold` expect.
-    private def removal_pending?(ex : File::Error, denials : Int32) : Bool
+    # (`#remove`). For the moment Windows is deleting a name - marked for
+    # deletion and not yet gone - every open, look or make of it is refused
+    # with ERROR_ACCESS_DENIED: not "not found", the answer the moment after.
+    # A build that asked in that moment stopped at "Error: ...compiler.lock:
+    # Access is denied". Two processes making a directory and opening a file
+    # in it against one that deletes them met it about 2,300 times each in
+    # 200,000 rounds on Windows 11, and two self-host gates on one runner share
+    # one cache. Go's own build cache waits these errors out the same way
+    # (`robustio`). Other platforms answer as the rescues in `#hold` expect.
+    private def removing?(ex : File::Error) : Bool
       {% if flag?(:win32) %}
-        return false unless denials <= REMOVAL_WAITS && ex.os_error == WinError::ERROR_ACCESS_DENIED
-        sleep REMOVAL_WAIT
-        true
+        ex.os_error == WinError::ERROR_ACCESS_DENIED
       {% else %}
         false
       {% end %}
+    end
+
+    # iyi: `File.info?` for the rotation, which answers an entry another
+    # compiler's rotation is removing right now (`#removing?`) as gone: it is.
+    # Asked whether that one was a directory, a rotation stopped its build
+    # with "Access is denied".
+    private def look(path : String) : File::Info?
+      File.info?(path)
+    rescue ex : File::Error
+      raise ex unless removing?(ex)
+      nil
     end
 
     # How many times `#claim` makes the directory again after another build's

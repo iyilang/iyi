@@ -281,7 +281,7 @@ check_macro_ir() {
   "$IYI" build --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/macro$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/macro.log" 2>&1 || return 1
   awk "$CALL_TYPES" "$WORK/macro.ll" > "$WORK/macro.normalized.ll"
   "$WORK/core$EXE" lower "$REPO_NATIVE/bench/fixtures/$fixture.iyi" "$WORK_NATIVE/macro.normalized.ll" > "$WORK/macro.out" 2>&1 || return 1
-  ir_agrees "$WORK/macro.out" "$fixture" 6
+  ir_agrees "$WORK/macro.out" "$fixture" 12
 }
 
 check_macro_mutant() {
@@ -296,7 +296,7 @@ check_macro_mutant() {
     return 2
   fi
   grep -Eq '^SUMMARY identical=[0-9]+ total=[0-9]+ module=[01]$' "$WORK/macro-mutant.out" || { echo 'INVALID: macro mutant produced no summary'; return 2; }
-  ir_agrees "$WORK/macro-mutant.out" lower_macro_proc_locations 6 1
+  ir_agrees "$WORK/macro-mutant.out" lower_macro_proc_locations 12 1
 }
 
 check_defer_mutant() {
@@ -438,6 +438,10 @@ prove_mutation 'macro proc loses call-site location' "$REPO/src/compiler/macros/
   '    parser.macro_site_line = site_line' '    parser.macro_site_line = 0' -- check_macro_mutant || status=1
 prove_mutation 'a nested macro call names its literal after its line in the outer expansion' "$REPO/src/compiler/macros/engine.iyi" \
   '      site_line = loc.expanded_line' '      site_line = loc.line_number' -- check_macro_mutant || status=1
+prove_mutation 'a literal passed into a macro takes the macro call line' "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        pragmas = (!place.nil?' '        pragmas = false && (!place.nil?' -- check_macro_mutant || status=1
+prove_mutation 'an inline site a macro wrote names its literal after its line in the expansion' "$REPO/src/compiler/semantic/inline_macros.iyi" \
+  '    site_line = written.expanded_line' '    site_line = written.line_number' -- check_macro_mutant || status=1
 prove_mutation 'address-taken parameter points to a temporary copy' "$REPO/src/compiler/lower/lower.iyi" \
   '      low.last = var.as(LowerVar).pointer' \
   '      low.last = var.as(LowerVar).pointer

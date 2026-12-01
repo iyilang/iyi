@@ -11,6 +11,23 @@ macro outer_reader
   inner_reader
 end
 
+# A literal passed into a macro, as its block or as an argument, keeps its own line: hosted writes a location pragma
+# for each `{{ }}` node that has a place in a source file (macros/interpreter.cr).
+macro wrap
+  {{ yield }}
+end
+
+macro pass(x)
+  {{ x }}
+end
+
+# An inline `{% if %}` written by a macro's expansion: its literal is named after the macro call's line.
+macro make_reader
+  def made_reader
+    \{% if true %} -> { 7 } \{% end %}
+  end
+end
+
 def read_both
   value = 20
   first = outer_reader
@@ -18,4 +35,20 @@ def read_both
   first.call &+ second.call
 end
 
-LibC.exit(read_both &- 42)
+def read_block : Int32
+  wrap do
+    p = -> { 20 }
+    p.call
+  end
+end
+
+def read_arg : Int32
+  q = pass(
+    -> { 22 }
+  )
+  q.call
+end
+
+make_reader
+
+LibC.exit(read_both &+ read_block &+ read_arg &+ made_reader.call &- 91)

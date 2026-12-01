@@ -21,9 +21,9 @@
 # target (--target x86_64-unknown-linux-gnu: a static ELF with no libc; --target x86_64-pc-windows-msvc: a
 # PE image that imports by the linker's table) and run against the hosted executable. Those rows are
 # "<repo file>@linux-x86_64 <phase>" and "<repo file>@windows-x86_64 <phase>" in the same floor, under
-# the same rule. A fixture that calls a C function stops at native there: the link refuses it by the
-# symbol's name, because an x86_64 Linux program links no libc and the PE linker's import table lists
-# no C library function a fixture calls.
+# the same rule. A fixture that calls a C function stops at native there, on Linux one outside the C subset
+# (native/rt/libc_linux_x86_64.ir): the link refuses it by the symbol's name, because an x86_64 Linux
+# program links no libc and the PE linker's import table lists no C library function a fixture calls.
 #
 # Mutation proofs patch the tool's own code (the typed branch, the program assembly, the tool's
 # refusal path), rebuild the tool, and require the check to fail. prove_mutation refuses a patch
@@ -809,6 +809,16 @@ target_fixture_check() {
         echo "decisive: nested import initializer assertion failed"
         return 1
       fi ;;
+    emptied_branch:*)
+      if grep -Fq 'wrong emptied-branch value' "$WORK/$stem.run.out" "$WORK/$stem.run.err"; then
+        echo "decisive: emptied-branch assertion failed"
+        return 1
+      fi ;;
+    folded_branch_value:*|folded_branch_store:*|folded_branch_paths:*)
+      if grep -Fq 'wrong folded-branch' "$WORK/$stem.run.out" "$WORK/$stem.run.err"; then
+        echo "decisive: folded branch assertion failed"
+        return 1
+      fi ;;
   esac
   echo "  INVALID: $fixture failed without its expected assertion (exit $rc)" >&2
   cat "$WORK/$stem.run.out" "$WORK/$stem.run.err" >&2
@@ -817,9 +827,11 @@ target_fixture_check() {
 imported_array_check() { target_fixture_check "$1" pipeline_unit_cvar_array unit_array "${2:-}" "${3:-}"; }
 virtual_ivar_check() { target_fixture_check "$1" pipeline_virtual_ivar virtual_ivar "${2:-}" "${3:-}"; }
 nested_import_check() { target_fixture_check "$1" pipeline_import_nested nested_import "${2:-}" "${3:-}"; }
+emptied_branch_check() { target_fixture_check "$1" pipeline_emptied_branch_call emptied_branch "${2:-}" "${3:-}"; }
 array_baseline=0
 virtual_baseline=0
 nested_baseline=0
+emptied_baseline=0
 
 if imported_array_check "$WORK/tool$EXE"; then
   array_baseline=1
@@ -857,6 +869,30 @@ else
   cat "$WORK/nested_import.hosted"
   status=1
 fi
+
+echo "== 4e. Calls in a branch a type filter emptied"
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_emptied_branch_call.iyi" > "$WORK/emptied_branch.hosted" 2>&1 && emptied_branch_check "$WORK/tool$EXE"; then
+  emptied_baseline=1
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  calls that cannot run are lowered, and the program runs on hosted and native"; else echo "  hosted runs the program; native target emitted"; fi
+else
+  echo "  FAIL: a call in a branch a type filter emptied"
+  cat "$WORK/emptied_branch.hosted"
+  status=1
+fi
+
+echo "== 4f. Folded branch values keep their joined type"
+for name in folded_branch_value folded_branch_store folded_branch_paths; do
+  fixture="pipeline_$name"
+  if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$name.hosted" 2> "$WORK/$name.hosted.err" &&
+     target_fixture_check "$WORK/tool$EXE" "$fixture" "$name" &&
+     { [ "$CAN_RUN_MACHO" -ne 1 ] || cmp -s "$WORK/$name.hosted" "$WORK/$name.run.out"; }; then
+    if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  $name: hosted and native outputs match"; else echo "  $name: hosted runs; native target emitted"; fi
+  else
+    echo "  FAIL: $name"
+    cat "$WORK/$name.hosted" "$WORK/$name.hosted.err"
+    status=1
+  fi
+done
 for bad in pipeline_import_cycle pipeline_import_missing; do
   rm -f "$WORK/$bad$EXE"
   "$IYI" run "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?
@@ -958,6 +994,10 @@ nested_import_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/nested_import_tool" || return 2
   nested_import_check "$WORK/nested_import_tool$EXE" "${1:-}" "${2:-}"
 }
+emptied_branch_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/emptied_branch_tool" || return 2
+  emptied_branch_check "$WORK/emptied_branch_tool$EXE" "${1:-}" "${2:-}"
+}
 if [ "$CAN_RUN_MACHO" -eq 1 ]; then
   if [ "$array_baseline" -eq 1 ]; then
     prove_mutation "an existing allocator declaration is defined a second time" "$LOWER_SRC" \
@@ -982,6 +1022,18 @@ if [ "$CAN_RUN_MACHO" -eq 1 ]; then
       src/compiler/lower/pending.iyi '^lower: visit\(assign Circle to Shape \(hosted assign_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
   else
     echo "  INVALID: virtual ivar mutations have no passing baseline" >&2; status=1
+  fi
+  if [ "$emptied_baseline" -eq 1 ]; then
+    prove_mutation "a call that reads an untyped local is not lowered as a trap" "$REPO/src/compiler/lower/call.iyi" \
+      '    if reads_untyped_local?(low, node)' \
+      '    if false' -- emptied_branch_mutation_check \
+      src/compiler/lower/call.iyi '^BUG: the analysed program has no type for the call to (==|area) \(hosted call\.cr: visit\(Call\)\)$' || status=1
+    prove_mutation "an if whose condition cannot run is tested all the same" "$REPO/src/compiler/lower/lower.iyi" \
+      $'    return if block_ended?(low)\n    cond_bool(low, cond_node, low.last.as(Value))' \
+      '    cond_bool(low, cond_node, low.last.as(Value))' -- emptied_branch_mutation_check \
+      src/compiler/lower/cond.iyi '^BUG: the analysed program has no type for a condition \(hosted cond\.cr: codegen_cond\)$' || status=1
+  else
+    echo "  INVALID: emptied-branch mutations have no passing baseline" >&2; status=1
   fi
   if [ "$nested_baseline" -eq 1 ]; then
     prove_mutation "the loader omits class-scoped imports" "$REPO/src/compiler/loader.iyi" \

@@ -5,6 +5,11 @@
 #                                ELF object to OBJ
 #   link_elf link OUT ENTRY OBJ... reads each ELF object (x86_64 or aarch64, from its machine field), links them
 #                                through compiler/native/link/link, and writes the executable to OUT
+#   link_elf link-c OUT ENTRY OBJ... the same, with the C subset's functions the objects leave undefined
+#                                (compiler/native/rt/libc_linux_x86_64.ir) compiled and linked last, as
+#                                the driver links an x86_64 Linux program; the text keeps its own triple
+#                                (x86_64-linux-gnu, the same data layout), where the driver writes the
+#                                program's, which changes nothing the back end emits
 #
 # Every failure raises, so the tool exits non-zero and the reason names the file, symbol or object at fault.
 
@@ -13,7 +18,8 @@ module compiler/tools/link_elf
 import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/module::{Module}
 import compiler/ir/verifier::{verify}
-import compiler/native/driver::{compile_module}
+import compiler/native/driver::{compile_module, libc_subset_object}
+import compiler/native/rt/libc_linux_amd64_text::{libc_linux_x86_64_ir}
 import compiler/native/obj/object::{ObjectFile, ObjFormat, ObjError, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, Reloc}
 import compiler/native/obj/elf::{read_object, read_object_linkable, write_object}
 import compiler/native/link/link::{link, LinkOptions, LinkedImage, LinkError}
@@ -95,10 +101,15 @@ module LinkElfTool
     print "START #{dest} #{obj.sections.size} sections #{obj.symbols.size} symbols\n"
   end
 
-  def self.link_program(dest : String, entry : String, inputs : Array(String)) : Nil
+  def self.link_program(dest : String, entry : String, inputs : Array(String), with_c : Bool) : Nil
     objects = [] of ObjectFile
     inputs.each do |path|
       objects << read_object_file(path)
+    end
+    if with_c
+      libc = libc_subset_object(objects, libc_linux_x86_64_ir)
+      raise "link of #{dest}: #{libc.as(String)}" if libc.is_a?(String)
+      objects << libc.as(ObjectFile) if libc.is_a?(ObjectFile)
     end
     result = link(objects, LinkOptions.new("program", entry, [] of String))
     if result.is_a?(LinkError)
@@ -123,17 +134,17 @@ module LinkElfTool
       stub_start(args[1], args[2])
       return
     end
-    if args.size >= 4 && args[0] == "link"
+    if args.size >= 4 && (args[0] == "link" || args[0] == "link-c")
       inputs = [] of String
       i = 3
       while i < args.size
         inputs << args[i]
         i = i + 1
       end
-      link_program(args[1], args[2], inputs)
+      link_program(args[1], args[2], inputs, args[0] == "link-c")
       return
     end
-    raise "usage: link_elf verify IR | link_elf start IR OBJ | link_elf stub ARCH OBJ | link_elf link OUT ENTRY OBJ..."
+    raise "usage: link_elf verify IR | link_elf start IR OBJ | link_elf stub ARCH OBJ | link_elf link OUT ENTRY OBJ... | link_elf link-c OUT ENTRY OBJ..."
   end
 end
 

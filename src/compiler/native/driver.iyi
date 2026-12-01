@@ -30,6 +30,7 @@ import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/verifier::{verify}
 import compiler/native/rt/builtins_text::{builtins_ir}
 import compiler/native/rt/start_linux_amd64_text::{start_linux_x86_64_ir}
+import compiler/native/rt/libc_linux_amd64_text::{libc_linux_x86_64_ir}
 import compiler/native/rt/start_windows_amd64_text::{start_windows_x86_64_ir}
 import compiler/native/link/pe_imports::{pe_floor_dlls}
 
@@ -472,8 +473,62 @@ def start_object(mod : Module) : ObjectFile | String
   compiled.as(ObjectFile)
 end
 
+# The C subset of an x86_64 Linux program (rt/libc_linux_x86_64.ir; AMD64.md "The C subset"), as an
+# archive gives members. A function of it is compiled and linked only when an object of the program leaves its name
+# undefined and no object defines that name; the subset's other functions are dropped before compiling, so a program
+# that defines one of these names itself keeps its own. `text` is the subset's IR under the program's target lines.
+# nil when the program needs none of them; any C name outside the subset stays undefined and the link refuses it by
+# its name.
+pub def libc_subset_object(objects : Array(ObjectFile), text : String) : ObjectFile | String | Nil
+  defined = Hash(String, Bool).new
+  objects.each do |obj|
+    obj.symbols.each do |sym|
+      defined[sym.name] = true if sym.kind != SymbolKind::Undefined && sym.binding != SymbolBinding::Local
+    end
+  end
+  wanted = Hash(String, Bool).new
+  objects.each do |obj|
+    obj.symbols.each do |sym|
+      wanted[sym.name] = true if sym.kind == SymbolKind::Undefined && !defined.has_key?(sym.name)
+    end
+  end
+  return nil if wanted.empty?
+  # malloc, calloc, realloc and free share one block header, so they come as one member: a program that defines one
+  # of them and leaves another undefined would hand its own blocks to the subset's realloc or free.
+  own = ""
+  needed = ""
+  ["malloc", "calloc", "realloc", "free"].each do |name|
+    own = name if own.empty? && defined.has_key?(name)
+    needed = name if needed.empty? && wanted.has_key?(name)
+  end
+  unless own.empty? || needed.empty? # libc-subset-allocator
+    return "the program defines #{own} and calls #{needed} from the C subset, whose allocator functions share one block header: define all of malloc, calloc, realloc and free, or none"
+  end
+  parsed = parse(text)
+  return "rt/libc_linux_x86_64.ir: #{parsed.to_s}" if parsed.is_a?(IrParseError)
+  subset = parsed.as(Module)
+  dead = Hash(Function, Bool).new
+  taken = 0
+  subset.functions.each do |fn|
+    next if fn.declaration? || fn.linkage == Linkage::Internal
+    if wanted.has_key?(fn.name) # libc-subset-member
+      taken = taken + 1
+    else
+      dead[fn] = true
+    end
+  end
+  return nil if taken == 0 # libc-subset-none
+  subset.remove_functions(dead)
+  errors = verify(subset)
+  return "rt/libc_linux_x86_64.ir: the IR is not well formed: #{errors[0].message}" unless errors.empty?
+  compiled = compile_module(subset, false)
+  return "rt/libc_linux_x86_64.ir: #{compiled.as(String)}" if compiled.is_a?(String)
+  compiled.as(ObjectFile)
+end
+
 # The objects of a native program, in link order: the program's and the runtime's, each compiled by this backend,
-# and on x86_64 Linux and Windows the start code first. A refusal comes back as its reason.
+# and on x86_64 Linux and Windows the start code first; on x86_64 Linux the C subset's functions the program calls
+# come last. A refusal comes back as its reason.
 pub def native_program_objects(mod : Module, runtime : Module) : Array(ObjectFile) | String
   darwin = !(elf_program?(mod) || pe_program?(mod))
   program = compile_module(mod, darwin)
@@ -483,7 +538,12 @@ pub def native_program_objects(mod : Module, runtime : Module) : Array(ObjectFil
   return [program.as(ObjectFile), rt.as(ObjectFile)] if darwin
   start = start_object(mod) # start-code-object
   return start.as(String) if start.is_a?(String)
-  [start.as(ObjectFile), program.as(ObjectFile), rt.as(ObjectFile)]
+  objects = [start.as(ObjectFile), program.as(ObjectFile), rt.as(ObjectFile)]
+  return objects unless elf_program?(mod)
+  libc = libc_subset_object(objects, text_for_target_of(libc_linux_x86_64_ir, mod))
+  return libc.as(String) if libc.is_a?(String)
+  objects << libc.as(ObjectFile) if libc.is_a?(ObjectFile)
+  objects
 end
 
 # The library a Windows program names is one of the floor's DLLs, written without `.dll`, in any case: the import

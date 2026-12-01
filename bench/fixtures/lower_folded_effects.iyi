@@ -1,0 +1,117 @@
+# A folded condition still runs, once (hosted codegen.cr: visit(If) accepts the condition before
+# the kept arm), the dropped arm never runs, a kept arm that returns converts nothing, and a loop
+# whose condition is settled false never enters its body. The status is the number of the first
+# check that read another value, that number plus 100 when the count of calls differs, 0 otherwise.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Node
+  def available : Bool
+    true
+  end
+end
+
+class Other
+end
+
+class Counter
+  def initialize(@calls : Int32)
+  end
+
+  def node : Node
+    @calls = @calls &+ 1
+    Node.new
+  end
+
+  def nothing : Nil
+    @calls = @calls &+ 1
+    nil
+  end
+
+  def flag : Bool
+    @calls = @calls &+ 1
+    true
+  end
+
+  def calls : Int32
+    @calls
+  end
+end
+
+def seen(node : Node?) : Int32
+  node ? 1 : 2
+end
+
+def test_effect(counter : Counter, site : Node, spare : Node) : Int32
+  seen(counter.node.is_a?(Node) ? nil : spare)
+end
+
+def test_never_effect(counter : Counter, site : Node, spare : Node) : Int32
+  seen(counter.node.is_a?(Other) ? spare : nil)
+end
+
+def nil_effect(counter : Counter, site : Node, spare : Node) : Int32
+  seen(counter.nothing ? spare : nil)
+end
+
+def or_effect(counter : Counter, site : Node, spare : Node) : Int32
+  held = if site.is_a?(Node) || counter.flag
+           nil
+         else
+           spare
+         end
+  seen(held)
+end
+
+def dropped_arm(counter : Counter, site : Node, spare : Node) : Int32
+  seen(site.is_a?(Node) ? nil : counter.node)
+end
+
+def dropped_then(counter : Counter, site : Node, spare : Node) : Int32
+  seen(site.is_a?(Other) ? counter.node : nil)
+end
+
+def kept_arm(counter : Counter, site : Node, spare : Node) : Int32
+  seen(site.is_a?(Other) ? nil : counter.node)
+end
+
+def leaves(counter : Counter, site : Node, spare : Node) : Node?
+  if site.is_a?(Node)
+    return nil
+  else
+    counter.node
+  end
+end
+
+def never_loops(counter : Counter, site : Node, spare : Node) : Int32
+  while site.is_a?(Other)
+    counter.node
+  end
+  while nil
+    counter.node
+  end
+  while false
+    counter.node
+  end
+  seen(site.is_a?(Node) ? nil : spare)
+end
+
+def expect(code : Int32, got : Int32, want : Int32, counter : Counter, calls : Int32) : Nil
+  LibC.exit(code) unless got == want
+  LibC.exit(code &+ 100) unless counter.calls == calls
+end
+
+site = Node.new
+spare = Node.new
+counter = Counter.new(0)
+expect(1, test_effect(counter, site, spare), 2, counter, 1)
+expect(2, test_never_effect(counter, site, spare), 2, counter, 2)
+expect(3, nil_effect(counter, site, spare), 2, counter, 3)
+expect(4, or_effect(counter, site, spare), 2, counter, 3)
+expect(5, dropped_arm(counter, site, spare), 2, counter, 3)
+expect(6, dropped_then(counter, site, spare), 2, counter, 3)
+expect(7, kept_arm(counter, site, spare), 1, counter, 4)
+expect(8, seen(leaves(counter, site, spare)), 2, counter, 4)
+expect(9, never_loops(counter, site, spare), 2, counter, 4)
+LibC.exit(0)

@@ -608,6 +608,14 @@ prove_mutation "a generic type's ancestry lookup for new skips included modules"
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# A generic instance parent is looked through to its generic type: skipping it adds the pair twice to a generic
+# struct under `Base(T)` or including `Mod(T)` (seminl_generic_default_new.iyi).
+prove_mutation "a generic type's ancestry lookup for new skips generic instance parents" "$REPO/src/compiler/semantic/new.iyi" \
+  '    parent = listed.as(GenericInstanceType).generic_type if listed.is_a?(GenericInstanceType)' \
+  '    parent = listed if listed.is_a?(GenericInstanceType)' \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 
 prove_mutation "an empty expansion is kept and a non-empty one dropped" "$MUT_INL" \
   "return nil if text.bytesize == 0" \

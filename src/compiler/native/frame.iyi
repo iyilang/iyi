@@ -15,9 +15,8 @@ module compiler/native/frame
 # (the stack-probe rule, SPEC 2.2 step 5; the touch is inline on every target). Each
 # epilogue restores the saves, releases the frame and pops the record.
 
-import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, Role}
-import compiler/native/target::{new_inst, is_role?}
-import compiler/native/aarch64/regs::{fp_reg, is_fpr?, callee_saved_fprs}
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, Role, fpr_id?}
+import compiler/native/target::{new_inst, is_role?, regs_of}
 
 def round_up(n : Int64, to : Int64) : Int64
   ((n + to - 1_i64) // to) * to
@@ -28,7 +27,7 @@ pub def lay_out(fn : MFunction, stack_align : Int64) : Nil
   f = fn.frame
   # Physical definitions include explicit inline-assembly clobbers as well as
   # allocator homes. Preserve every callee-saved floating register they write.
-  fp_saves = callee_saved_fprs
+  fp_saves = regs_of(fn).callee_fprs.to_a
   written = [] of Int32
   fn.blocks.each do |block|
     block.insts.each do |inst|
@@ -84,7 +83,7 @@ def prologue_insts(fn : MFunction) : Array(MInst)
   while i < f.callee_saved.size
     m = new_inst(fn.isa, Role::SaveReg)
     m.size = 64
-    m.fp = is_fpr?(f.callee_saved[i])
+    m.fp = fpr_id?(f.callee_saved[i])
     m.imm = f.saves_offset + 8_i64 * i.to_i64
     m.uses << Operand.new(OperandKind::Physical, f.callee_saved[i])
     acc << m
@@ -109,7 +108,7 @@ def insert_epilogues(fn : MFunction, block : MBlock) : Nil
       while i < f.callee_saved.size
         m = new_inst(fn.isa, Role::RestoreReg)
         m.size = 64
-        m.fp = is_fpr?(f.callee_saved[i])
+        m.fp = fpr_id?(f.callee_saved[i])
         m.imm = f.saves_offset + 8_i64 * i.to_i64
         m.defs << Operand.new(OperandKind::Physical, f.callee_saved[i])
         acc << m

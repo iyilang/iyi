@@ -14,7 +14,9 @@ module compiler/native/jump_table
 # entry is a relocated address, which the loader rebases; Mach-O rejects such a relocation in `__TEXT`. Entry k holds
 # the address of block targets[k]: an Abs64 relocation against the function's own symbol, with the block's offset
 # from the function start as its addend. The table's symbol is a local symbol of that section. The driver declares
-# it before the function is encoded, so the encoder can name it, and places the entries after the function.
+# it before the function is encoded, so the encoder can name it, and places the entries after the function. An
+# x86_64 ELF object holds the same entries in `.data.rel.ro`, which the executable linker places in the part of
+# the image that is made read-only once the start code has relocated it.
 
 import compiler/native/mir::{MFunction}
 import compiler/native/emit::{SectionWriter}
@@ -27,6 +29,10 @@ end
 
 pub def jump_table_section_name : String
   "__DATA,__const"
+end
+
+pub def jump_table_elf_section_name : String
+  ".data.rel.ro"
 end
 
 # The shape of a switch that takes the table form: its lowest case and the number of values it spans.

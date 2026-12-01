@@ -1,0 +1,13 @@
+; iyi-ir 1
+module "seg_gs_memset"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+; A memset through %gs, which is address space 256: refused by name (bench/native_amd64_codegen_exercise.sh, step 2f). The reader takes no intrinsic named for
+; another address space (`llvm.memset.p256.i64` is an unknown intrinsic), so the pointer arrives under the plain name.
+define void @through_gs(i64 %off) {
+entry:
+  %p = inttoptr i64 %off to ptr addrspace(256)
+  intrinsic llvm.memset.p0.i64(ptr addrspace(256) %p, i8 0, i64 16, i1 false)
+  ret void
+}

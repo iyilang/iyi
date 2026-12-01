@@ -1,0 +1,13 @@
+; iyi-ir 1
+source_filename = "marking_nested_constant_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+@__iyi_marking = external global i8
+define internal i8 @marking_nested_constant_keep() {
+entry:
+  %view = getelementptr i8, ptr inttoptr (i64 ptrtoint (ptr @__iyi_marking to i64) to ptr), i64 0
+  %b = load i8, ptr %view, align 1
+  %c = load i8, ptr %view, align 1
+  %sum = add i8 %b, %c
+  ret i8 %sum
+}

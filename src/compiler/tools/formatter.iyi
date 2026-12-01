@@ -1244,7 +1244,7 @@ pub class Formatter < Visitor
       name == "%" || name == "==" || name == "!=" || name == "<" || name == "<=" ||
       name == ">" || name == ">=" || name == "<=>" || name == "===" ||
       name == "<<" || name == ">>" || name == "&" || name == "|" || name == "^" ||
-      name == "**"
+      name == "**" || name == "&+" || name == "&-" || name == "&*" || name == "&**"
   end
 
   private def format_args_list(args : Array(ASTNode), named_args : Array(NamedArgument)?, block_arg : ASTNode? = nil) : Nil

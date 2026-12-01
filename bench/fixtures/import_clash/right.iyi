@@ -1,0 +1,15 @@
+module import_clash/right
+
+pub class Shape
+end
+
+pub class Circle
+end
+
+pub def area(x : Int32) : Int32
+  x
+end
+
+pub def scale(x : Int32) : Int32
+  x
+end

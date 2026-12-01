@@ -231,14 +231,14 @@ end
 
 # Appends each lowered def's attribute tokens to its define line, so a difference in attributes
 # is a difference in the line. Only the functions the calls and functions files lower (names that
-# start with `*`) are compared this way; `main` and `__crystal_main` wait on the core hook
-# (NEEDS.md, lowering calls row 34).
+# start with `*`, which an MSVC target spells `.2A.`) are compared this way; `main` and `__crystal_main` wait on
+# the core hook (NEEDS.md, lowering calls row 34).
 pub def attach_attrs(lines : Array(String), attrs : Hash(String, String)) : Array(String)
   out = [] of String
   lines.each do |line|
     if line.starts_with?("define ")
       name = function_name(line)
-      if name.starts_with?("*")
+      if name.starts_with?("*") || name.starts_with?(".2A.")
         out << line + "  ; attrs: " + (attrs[name]? || "")
         next
       end

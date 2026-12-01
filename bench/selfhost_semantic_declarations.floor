@@ -202,7 +202,7 @@ src/compiler/semantic/main_visitor.iyi 492
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 67
 src/compiler/semantic/method_lookup.iyi 32
-src/compiler/semantic/new.iyi 13
+src/compiler/semantic/new.iyi 14
 src/compiler/semantic/normalizer.iyi 68
 src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 45

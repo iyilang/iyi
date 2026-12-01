@@ -341,7 +341,7 @@ bench/fixtures/lower_declared_fun_locals.iyi run-equal
 bench/fixtures/lower_declared_fun_locals.iyi@linux-x86_64 native
 bench/fixtures/lower_defer_closure.iyi run-equal
 bench/fixtures/lower_defer_closure.iyi@linux-x86_64 native
-bench/fixtures/lower_dispatch_block.iyi link
+bench/fixtures/lower_dispatch_block.iyi run-equal
 bench/fixtures/lower_dispatch_block.iyi@linux-x86_64 native
 bench/fixtures/lower_exit.iyi run-equal
 bench/fixtures/lower_exit.iyi@linux-x86_64 native
@@ -553,7 +553,7 @@ bench/fixtures/lower_union_block_jumps.iyi run-equal
 bench/fixtures/lower_union_block_jumps.iyi@linux-x86_64 native
 bench/fixtures/lower_union_consumers.iyi run-equal
 bench/fixtures/lower_union_consumers.iyi@linux-x86_64 native
-bench/fixtures/lower_union_dispatch_block.iyi bodies
+bench/fixtures/lower_union_dispatch_block.iyi run-equal
 bench/fixtures/lower_union_dispatch_block.iyi@linux-x86_64 bodies
 bench/fixtures/lower_union_read.iyi run-equal
 bench/fixtures/lower_union_read.iyi@linux-x86_64 native
@@ -577,6 +577,7 @@ bench/fixtures/lower_while_true.iyi run-equal
 bench/fixtures/lower_while_true.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_wide_literal.iyi run-equal
 bench/fixtures/lower_wide_literal.iyi@linux-x86_64 native
+bench/fixtures/lower_yield_captured_block.iyi declarations
 bench/fixtures/lowglob_const_arg.iyi run-equal
 bench/fixtures/lowglob_const_arg.iyi@linux-x86_64 native
 bench/fixtures/lowglob_const_bool.iyi run-equal

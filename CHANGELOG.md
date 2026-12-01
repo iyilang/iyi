@@ -22,6 +22,7 @@
   reads a prelude for it. The IR parser reads `load volatile`, `store
   volatile`, `memory(...)` call attributes and LLVM's `\HH` escapes (each
   one byte, as `origin/win-known` reads them).
+
 - **Module proxy and checksum log support is opt-in.** `IYI_PROXY` selects
   proxies, direct git or cache-only mode; `IYI_SUMDB` enables verification
   against a signed checksum log. `IYI_PRIVATE` keeps matching modules off

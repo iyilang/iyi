@@ -146,8 +146,10 @@ done
 echo "compiled $fixture_total fixtures: $(echo $objects | wc -w | tr -d ' ') objects, $(grep -c "$(printf '\trefused\t')" "$WORK/measured") refusals"
 
 # check_no_target DRV: a module whose triple no native target compiles for is refused by its triple: one line, no
-# object, a nonzero exit. x86_64 Windows and wasm32 are triples the IR reads and the native targets refuse; x86_64
-# FreeBSD is one the IR itself refuses. Returns 0 when all three are refused so and 1 otherwise.
+# object, a nonzero exit. wasm32 is a triple the IR reads and the native targets refuse; x86_64 FreeBSD is one the
+# IR itself refuses. x86_64 Windows is a target of its own (bench/native_win64_codegen_exercise.sh holds it): its
+# module must come out as a COFF object, whose first two bytes are the machine 0x8664, and never as the ELF object
+# of an x86_64 Linux module. Returns 0 when all three are so and 1 otherwise.
 check_no_target() {
   local drv=$1 triple layout want status bad=0
   while IFS='|' read -r triple layout want; do
@@ -156,24 +158,31 @@ check_no_target() {
     rm -f "$WORK/no_target.o"
     "$drv" obj "$(native_path "$WORK/no_target.ir")" "$(native_path "$WORK/no_target.o")" >"$WORK/no_target.log" 2>&1
     status=$?
+    if [ "$want" = COFF ]; then
+      printf '%s: exit %s: an object that begins %s\n' "$triple" "$status" "$(head -c 2 "$WORK/no_target.o" 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+      if [ "$status" -ne 0 ] || [ "$(head -c 2 "$WORK/no_target.o" 2>/dev/null | od -An -tx1 | tr -d ' \n')" != 6486 ]; then
+        bad=1
+      fi
+      continue
+    fi
     printf '%s: exit %s: %s\n' "$triple" "$status" "$(head -n 1 "$WORK/no_target.log" | tr -d '\r')"
     if [ "$status" -eq 0 ] || [ -e "$WORK/no_target.o" ] || [ "$(wc -l <"$WORK/no_target.log" | tr -d ' ')" != 1 ] \
         || ! grep -qF -- "$want" "$WORK/no_target.log"; then
       bad=1
     fi
   done <<'TRIPLES'
-x86_64-pc-windows-msvc|e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128|native_cg: no native target for x86_64-pc-windows-msvc
+x86_64-pc-windows-msvc|e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128|COFF
 wasm32-wasi|e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20|native_cg: no native target for wasm32-wasi
 x86_64-unknown-freebsd14.0|e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128|x86_64-unknown-freebsd14.0
 TRIPLES
   return "$bad"
 }
-echo "== 2b. a triple no native target compiles for is refused by name, with no object"
+echo "== 2b. a triple no native target compiles for is refused by name, with no object; an x86_64 Windows module is a COFF object"
 if check_no_target "$DRV" >"$WORK/no_target.check.log" 2>&1; then
   sed -e 's/^/  /' "$WORK/no_target.check.log"
 else
   cat "$WORK/no_target.check.log"
-  fail "a module for a triple with no native target was not refused by name with no object"
+  fail "a module for a triple with no native target was not refused by name with no object, or an x86_64 Windows module is not a COFF object"
 fi
 
 # check_switch_forms DRV: each switch of the jump fixtures takes on x86_64 the form it takes on aarch64. The rule
@@ -831,6 +840,64 @@ check_link_align() {
   [ "$(cat "$WORK/link_align.status")" = 0 ] || bad=1
   return "$bad"
 }
+# check_libc_subset DRV: the C subset of an x86_64 Linux program (compiler/native/rt/libc_linux_x86_64.ir).
+# libc_subset calls each of its functions, and libc_own defines putchar itself and
+# takes exit and malloc: each, linked through the ELF executable linker with the subset (`link_elf link-c`), prints
+# and exits as the same object linked by cc with glibc. libc_other calls getppid, which the subset does not have,
+# and that link is refused by the symbol's name with nothing written. libc_alloc_own defines malloc and calls realloc,
+# and that link is refused naming both: the subset's allocator functions come as one member.
+check_libc_subset() {
+  local drv=$1 name
+  [ -s "$START" ] && [ -s "$RTFREE" ] || return 124
+  for name in libc_subset libc_own libc_other libc_alloc_own; do
+    rm -f "$WORK/t.$name.o" "$WORK/t.$name.elf"
+    if ! "$drv" obj "$(native_path "$XFIX/$name.ir")" "$(native_path "$WORK/t.$name.o")" >"$WORK/t.$name.log" 2>&1 || [ ! -s "$WORK/t.$name.o" ]; then
+      cat "$WORK/t.$name.log"
+      return 124
+    fi
+  done
+  for name in libc_subset libc_own; do
+    if ! cc "$WORK/t.$name.o" -o "$WORK/t.$name.cc" >"$WORK/t.$name.cc.link.log" 2>&1; then
+      cat "$WORK/t.$name.cc.link.log"
+      return 124
+    fi
+    run_program "$WORK/t.$name.cc" "$WORK/t.$name.cc"
+    [ "$?" -eq 0 ] || return 124
+    if ! "$LINKER" link-c "$(native_path "$WORK/t.$name.elf")" _start "$(native_path "$START")" "$(native_path "$WORK/t.$name.o")" \
+        "$(native_path "$RTFREE")" >"$WORK/t.$name.elf.link.log" 2>&1; then
+      echo "$name: the link with the C subset fails: $(grep -m 1 'link of ' "$WORK/t.$name.elf.link.log" || tail -n 1 "$WORK/t.$name.elf.link.log")"
+      # The subset's IR itself failing to parse, verify or compile is no detection: the mutant broke the text.
+      grep -q 'rt/libc_linux_x86_64.ir: ' "$WORK/t.$name.elf.link.log" && return 124
+      return 1
+    fi
+    chmod +x "$WORK/t.$name.elf"
+    run_program "$WORK/t.$name.elf" "$WORK/t.$name.elf"
+    [ "$?" -ne 2 ] || return 124
+    printf '%s status %s, with cc and glibc %s\n' "$name" "$(cat "$WORK/t.$name.elf.status")" "$(cat "$WORK/t.$name.cc.status")"
+    diff "$WORK/t.$name.elf.out" "$WORK/t.$name.cc.out" | head -n 8
+    same_run "$WORK/t.$name.elf" "$WORK/t.$name.cc" || return 1
+  done
+  if "$LINKER" link-c "$(native_path "$WORK/t.libc_other.elf")" _start "$(native_path "$START")" "$(native_path "$WORK/t.libc_other.o")" \
+      "$(native_path "$RTFREE")" >"$WORK/t.libc_other.elf.link.log" 2>&1; then
+    echo "libc_other: linked, though getppid is not in the C subset"
+    return 1
+  fi
+  if ! grep -q 'undefined symbol getppid, referenced from object ' "$WORK/t.libc_other.elf.link.log" || [ -e "$WORK/t.libc_other.elf" ]; then
+    echo "libc_other: the refusal does not name getppid, or an executable was written: $(grep -m 1 'link of ' "$WORK/t.libc_other.elf.link.log" || tail -n 1 "$WORK/t.libc_other.elf.link.log")"
+    return 1
+  fi
+  echo "libc_other: refused, undefined symbol getppid"
+  if "$LINKER" link-c "$(native_path "$WORK/t.libc_alloc_own.elf")" _start "$(native_path "$START")" "$(native_path "$WORK/t.libc_alloc_own.o")" \
+      "$(native_path "$RTFREE")" >"$WORK/t.libc_alloc_own.elf.link.log" 2>&1; then
+    echo "libc_alloc_own: linked, though it defines malloc and takes realloc from the C subset"
+    return 1
+  fi
+  if ! grep -q 'the program defines malloc and calls realloc from the C subset' "$WORK/t.libc_alloc_own.elf.link.log" || [ -e "$WORK/t.libc_alloc_own.elf" ]; then
+    echo "libc_alloc_own: the refusal does not name malloc and realloc, or an executable was written: $(grep -m 1 'link of ' "$WORK/t.libc_alloc_own.elf.link.log" || tail -n 1 "$WORK/t.libc_alloc_own.elf.link.log")"
+    return 1
+  fi
+  echo "libc_alloc_own: refused, malloc defined and realloc taken"
+}
 check_x86_asm_explicit() { check_fixture "$1" x86_asm_explicit; }
 check_x86_narrow_asm() { check_fixture "$1" x86_narrow_asm; }
 check_x86_asm_clobber() { check_fixture "$1" x86_asm_clobber; }
@@ -932,6 +999,16 @@ if [ "$runs" -eq 1 ]; then
     cat "$WORK/tls_hosted_twin.log" 2>/dev/null
     fail "the tls_hosted twin does not build and run"
   fi
+
+  echo "== 7e. the C subset: its functions run as glibc's, a program's own definition wins, and any other C name is refused"
+  for allocator in linear pin; do
+    if IYI_NATIVE_REGALLOC=$allocator check_libc_subset "$DRV" >"$WORK/check_libc_subset.$allocator.log" 2>&1; then
+      echo "check_libc_subset under $allocator: $(grep -c ' status ' "$WORK/check_libc_subset.$allocator.log") programs equal to cc and glibc, getppid refused, and a defined malloc with the subset's realloc refused"
+    else
+      cat "$WORK/check_libc_subset.$allocator.log"
+      fail "check_libc_subset under $allocator"
+    fi
+  done
 
   echo "== 8. no instruction addresses memory below rsp: the red zone is never used"
   disassembler=${LLVM_OBJDUMP:-}
@@ -1498,12 +1575,81 @@ prove_mutation "inline asm: a tie constraint of any number of digits is converte
     tied = body.to_i' \
   '    tied = body.to_i' \
   check_named_refusals
+LIBC_TEXT=src/compiler/native/rt/libc_linux_amd64_text.iyi
+prove_mutation "C subset: every function of it is linked, so a program's own putchar clashes with the subset's" src/compiler/native/driver.iyi \
+  '    if wanted.has_key?(fn.name) # libc-subset-member' \
+  '    if true # libc-subset-member' \
+  check_libc_subset link_elf
+prove_mutation "C subset: no function of it is linked, so a program that calls exit is refused" src/compiler/native/driver.iyi \
+  '  return nil if taken == 0 # libc-subset-none' \
+  '  return nil if taken >= 0 # libc-subset-none' \
+  check_libc_subset link_elf
+prove_mutation "C subset: putchar gives back the int it was given, not the byte as unsigned char" "$LIBC_TEXT" \
+  'lines << "  %u = and i32 %c, 255"' \
+  'lines << "  %u = and i32 %c, 511"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: malloc rounds a block to 8 bytes, so a block is not 16-byte aligned" "$LIBC_TEXT" \
+  'lines << "  %rounded = and i64 %n15, -16"' \
+  'lines << "  %rounded = and i64 %n15, -8"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: puts gives the length without the newline" "$LIBC_TEXT" \
+  'lines << "  %n1 = add i64 %len, 1"' \
+  'lines << "  %n1 = add i64 %len, 0"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: realloc of a block to 0 bytes gives a new block, not null as glibc's does" "$LIBC_TEXT" \
+  'lines << "  %empty = icmp eq i64 %n, 0"' \
+  'lines << "  %empty = icmp eq i64 %n, -1"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: memcmp compares bytes as signed, so 200 comes below 's'" "$LIBC_TEXT" \
+  'lines << "  %a32 = zext i8 %av to i32"' \
+  'lines << "  %a32 = sext i8 %av to i32"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: calloc never finds an overflow, so a product that wraps to 4 gives a 4-byte block" "$LIBC_TEXT" \
+  'lines << "  %over = icmp ugt i64 %count, %max"' \
+  'lines << "  %over = icmp ugt i64 %count, -1"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: a program that defines malloc takes the subset's realloc, which reads a header its malloc never wrote" src/compiler/native/driver.iyi \
+  '  unless own.empty? || needed.empty? # libc-subset-allocator' \
+  '  unless true # libc-subset-allocator' \
+  check_libc_subset link_elf
+prove_mutation "C subset: realloc copies the old size into a smaller block, past its end" "$LIBC_TEXT" \
+  'lines << "  %len = select i1 %less, i64 %had, i64 %n"' \
+  'lines << "  %len = select i1 %less, i64 %had, i64 %had"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: realloc(NULL, n) reads a header in front of null" "$LIBC_TEXT" \
+  'lines << "  br i1 %none, label %fresh, label %sized"' \
+  'lines << "  br i1 false, label %fresh, label %sized"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: getpid issues getppid's system call (110)" "$LIBC_TEXT" \
+  '@iyi_libc_syscall(i64 39, i64 0' \
+  '@iyi_libc_syscall(i64 110, i64 0' \
+  check_libc_subset link_elf
+prove_mutation "C subset: time issues getpid's system call (39)" "$LIBC_TEXT" \
+  '@iyi_libc_syscall(i64 201, i64 0' \
+  '@iyi_libc_syscall(i64 39, i64 0' \
+  check_libc_subset link_elf
+prove_mutation "C subset: strchr looks for byte 1 whatever it is asked" "$LIBC_TEXT" \
+  'lines << "  %want = trunc i32 %c to i8"' \
+  'lines << "  %want = trunc i32 1 to i8"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: memset gives null, not its destination" "$LIBC_TEXT" \
+  'lines << "  ret ptr %dst"' \
+  'lines << "  ret ptr null"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: abs gives a negative argument back" "$LIBC_TEXT" \
+  'lines << "  %r = select i1 %neg, i32 %m, i32 %x"' \
+  'lines << "  %r = select i1 %neg, i32 %x, i32 %x"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: labs gives a negative argument back" "$LIBC_TEXT" \
+  'lines << "  %r = select i1 %neg, i64 %m, i64 %x"' \
+  'lines << "  %r = select i1 %neg, i64 %x, i64 %x"' \
+  check_libc_subset link_elf
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 95 ] || fail "the mutation inventory is not 95"
+[ "$mutation_total" -eq 112 ] || fail "the mutation inventory is not 112"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 95 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 112 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 95 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 112 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

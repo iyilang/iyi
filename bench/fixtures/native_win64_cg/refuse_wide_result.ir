@@ -1,0 +1,12 @@
+; iyi-ir 1
+module "refuse_wide_result"
+target triple = "x86_64-pc-windows-msvc"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Refused by name on x86_64 Windows: a C result of 16 bytes written as a value. Win64 returns only 1, 2, 4 or 8
+; bytes in rax; anything else comes back through a hidden pointer, which the IR states with an sret parameter.
+define { i64, i64 } @pair(i64 %a, i64 %b) {
+entry:
+  %x = insertvalue { i64, i64 } zeroinitializer, i64 %a, 0
+  %y = insertvalue { i64, i64 } %x, i64 %b, 1
+  ret { i64, i64 } %y
+}

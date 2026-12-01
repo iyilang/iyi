@@ -3,6 +3,7 @@ import compiler/syntax/ast::{ASTNode, Def, Expressions, Nop}
 import compiler/syntax/parser::{Parser}
 import compiler/semantic/top_level::{ModuleType, SemanticProgram, TopLevelVisitor, Type}
 import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/types/types::{GenericInstanceType}
 
 # Probe for the self-hosted front end's caches, run by
 # bench/selfhost_semantic_new_exercise.sh with no arguments.
@@ -26,6 +27,11 @@ import compiler/semantic/main_visitor::{MainVisitor}
 # types the same name from files that imported it from different units, and from
 # a file where two imports supply it and the call's arguments choose
 # (MainVisitor#resolve_import_clash): each must get its own file's def.
+#
+# A generic instance keeps the last name it built (GenericInstanceType#full_name)
+# and builds it again when its base name or an argument's name is another. No
+# source replaces the argument of an instance that exists, so the probe does it
+# through the API and reads the name again.
 #
 # Prints one line per check and exits 1 when any check fails.
 module SelfhostFrontCacheProbe
@@ -52,6 +58,19 @@ module SelfhostFrontCacheProbe
       t = mv.type_of?(exp)
       t ? t.to_s : "untyped"
     end
+  end
+
+  # The type of the first top-level expression of *source*, typed by a new main visitor.
+  def self.typed_type(prog : SemanticProgram, source : String, filename : String) : Type?
+    node = prog.normalizer.normalize(Parser.new(source, filename).parse)
+    prog.file_imports[filename] = prog.current_imports
+    prog.file_import_defs[filename] = prog.current_import_defs
+    mv = MainVisitor.new(prog)
+    mv.total = true
+    node.accept(mv)
+    exps = [node] of ASTNode
+    exps = node.as(Expressions).expressions if node.is_a?(Expressions)
+    mv.type_of?(exps[0])
   end
 
   # As `typed`, for a file whose imports supplied *defs*.
@@ -133,6 +152,17 @@ module SelfhostFrontCacheProbe
     failed += 1 unless check("scale(2) where both units supply scale", typed_importing(prog, "scale(2)\n", "import_both.iyi", from_both), "Bool")
     failed += 1 unless check("scale(\"a\") where both units supply scale", typed_importing(prog, "scale(\"a\")\n", "import_both_text.iyi", from_both), "String")
     failed += 1 unless check("pick(1) in the ProbeLeft file again", typed_importing(prog, "pick(1)\n", "import_left_again.iyi", from_left), "Int32")
+
+    declare(prog, "class ProbeBox(T)\nend\n", "name_a.iyi")
+    boxed = typed_type(prog, "ProbeBox(Int32).new\n", "name_a_use.iyi")
+    if boxed.is_a?(GenericInstanceType)
+      instance = boxed.as(GenericInstanceType)
+      failed += 1 unless check("the name of ProbeBox(Int32).new", instance.full_name, "ProbeBox(Int32)")
+      instance.type_args = [prog.string_type] of Type
+      failed += 1 unless check("its name after the argument is replaced", instance.full_name, "ProbeBox(String)")
+    else
+      failed += 1 unless check("ProbeBox(Int32).new", boxed ? boxed.to_s : "untyped", "a generic instance")
+    end
     failed == 0 ? 0 : 1
   end
 end

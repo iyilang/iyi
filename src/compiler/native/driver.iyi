@@ -10,7 +10,7 @@ import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
 import compiler/platform/target::{Target}
-import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, BuildVersion, Reloc, DebugFunc, FrameDesc}
+import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, BuildVersion, Reloc, RelocKind, DebugFunc, FrameDesc}
 import compiler/native/obj/macho::{write_object}
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass}
 import compiler/native/mir_clean::{fold_result_copies, elide_fallthrough}
@@ -19,6 +19,7 @@ import compiler/native/targets::{target_desc, select_mir, encode_mir}
 import compiler/native/jump_table::{declare_jump_tables, place_jump_tables, jump_table_section_name, jump_table_elf_section_name}
 import compiler/native/regalloc::{allocate}
 import compiler/native/frame::{lay_out}
+import compiler/native/amd64/win64::{win64_lay_out, win64_unwind_info, win64_eh_tables}
 import compiler/native/emit::{SectionWriter, to_bytes, write_initializer, data_section_name, EncodedFunction, EncodeError}
 import compiler/native/thread_locals::{place_thread_locals}
 import std/slice::{Slice, Bytes}
@@ -29,6 +30,9 @@ import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/verifier::{verify}
 import compiler/native/rt/builtins_text::{builtins_ir}
 import compiler/native/rt/start_linux_amd64_text::{start_linux_x86_64_ir}
+import compiler/native/rt/libc_linux_amd64_text::{libc_linux_x86_64_ir}
+import compiler/native/rt/start_windows_amd64_text::{start_windows_x86_64_ir}
+import compiler/native/link/pe_imports::{pe_floor_dlls}
 
 # The runtime helpers the lowering calls by name.
 def runtime_helper?(name : String) : Bool
@@ -89,6 +93,14 @@ def drop_unreferenced_helpers(mod : Module, obj : ObjectFile, every : Bool) : Ni
   obj.frame_descs = frame_descs
 end
 
+# The name a module's symbol has in the object. LLVM's leading `\01` says "no prefix", and a Windows name that
+# carries one (the MSVC exception model's `\01??_R0PEAX@8`) is the rest of it, as LLVM writes it: so it meets the
+# start code's `??_7type_info@@6B@`.
+def object_name(mod : Module, name : String) : String
+  return name unless mod.target.windows? && name.bytesize > 1 && name.byte_at(0).to_i32 == 1 # strip-no-prefix-mark
+  name[1, name.bytesize - 1]
+end
+
 # The symbol table of a module: every function and global by name, in the object's order.
 pub def symbol_table(mod : Module, obj : ObjectFile) : Hash(String, Int32)
   table = Hash(String, Int32).new
@@ -96,9 +108,9 @@ pub def symbol_table(mod : Module, obj : ObjectFile) : Hash(String, Int32)
     table[fn.name] = obj.symbols.size
     binding = fn.linkage == Linkage::External ? SymbolBinding::Global : SymbolBinding::Local
     if fn.declaration?
-      obj.symbols << Symbol.new(fn.name, SymbolKind::Undefined, SymbolBinding::Global)
+      obj.symbols << Symbol.new(object_name(mod, fn.name), SymbolKind::Undefined, SymbolBinding::Global)
     else
-      obj.symbols << Symbol.new(fn.name, SymbolKind::Func, binding, 0)
+      obj.symbols << Symbol.new(object_name(mod, fn.name), SymbolKind::Func, binding, 0)
     end
   end
   # Isel-generated calls need symbols before selection; the runtime object
@@ -114,10 +126,10 @@ pub def symbol_table(mod : Module, obj : ObjectFile) : Hash(String, Int32)
     table[g.name] = obj.symbols.size
     binding = g.linkage == Linkage::External ? SymbolBinding::Global : SymbolBinding::Local
     if g.initializer.nil? && g.linkage == Linkage::External
-      obj.symbols << Symbol.new(g.name, SymbolKind::Undefined, SymbolBinding::Global)
+      obj.symbols << Symbol.new(object_name(mod, g.name), SymbolKind::Undefined, SymbolBinding::Global)
     else
       kind = g.tls == TlsModel::None ? SymbolKind::Object : SymbolKind::Tls
-      obj.symbols << Symbol.new(g.name, kind, binding, -1)
+      obj.symbols << Symbol.new(object_name(mod, g.name), kind, binding, -1)
     end
   end
   # An asm template may name a symbol the ELF executable linker defines and the module declares nowhere, as the
@@ -125,6 +137,16 @@ pub def symbol_table(mod : Module, obj : ObjectFile) : Hash(String, Int32)
   # unused one is pruned like an unused helper.
   if mod.target.architecture == "x86_64" && mod.target.linux?
     exe_link_names.each do |name|
+      next if table[name]?
+      table[name] = obj.symbols.size
+      obj.symbols << Symbol.new(name, SymbolKind::Undefined, SymbolBinding::Global)
+    end
+  end
+  # A Windows function with a frame of a page or more calls `__chkstk`, a thread-local access reads `_tls_index`,
+  # and a function with exception funclets names `__CxxFrameHandler3` in its unwind data; the C runtime or the start
+  # code defines the first, the linker the second, and ucrtbase.dll the third. An unused one is pruned.
+  if mod.target.architecture == "x86_64" && mod.target.windows?
+    ["__chkstk", "_tls_index", "__CxxFrameHandler3"].each do |name|
       next if table[name]?
       table[name] = obj.symbols.size
       obj.symbols << Symbol.new(name, SymbolKind::Undefined, SymbolBinding::Global)
@@ -151,7 +173,12 @@ pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), da
     end
     return mf
   end
-  lay_out(mf, desc.stack_align)
+  if desc.object_format == ObjFormat::Coff
+    laid = win64_lay_out(mf, syms["__chkstk"]) # win64-frame
+    return laid if laid
+  else
+    lay_out(mf, desc.stack_align)
+  end
   elide_fallthrough(mf)
   mf
 end
@@ -197,6 +224,11 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   data = SectionWriter.new
   jump_tables = SectionWriter.new
   bss_size = 0_i64
+  # Windows: one UNWIND_INFO per function and per exception funclet in .xdata, with a function's C++ exception
+  # tables, and its rows of the function table in .pdata: the symbol, the range's first byte and the byte after its
+  # last, and the UNWIND_INFO's offset in .xdata.
+  xdata = SectionWriter.new
+  unwind_rows = [] of {Int32, Int64, Int64, Int64}
   # .text states the largest alignment among its functions, and at least the target's own: a function that asks
   # for more (`align 64`) starts on that boundary in the section, and a linker places the section by what it states.
   text_align = desc.code_align
@@ -217,6 +249,10 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     obj.symbols[index].value = base
     obj.symbols[index].size = enc.bytes.size.to_i64
     obj.symbols[index].section = 0
+    if desc.object_format == ObjFormat::Coff && !mf.as(MFunction).naked
+      placed = place_unwind_data(mf.as(MFunction), enc, index, syms["__CxxFrameHandler3"], xdata, unwind_rows)
+      return "#{fn.name}: #{placed}" if placed
+    end
   end
   layout = mod.layout
   # .rodata, .data and .bss each state the largest alignment among their globals, and at least 8: a linker places
@@ -238,7 +274,7 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
       next
     end
     w = SectionWriter.new
-    message = write_initializer(layout, w, syms, g.value_type, g.initializer, 0_i64)
+    message = write_initializer(layout, w, syms, g.value_type, g.initializer, 0_i64, desc.object_format == ObjFormat::Coff)
     return "#{g.name}: #{message}" if message
     # A constant that holds an address (a table of names, a vtable) needs the loader to slide each entry, and no
     # format lets it write into read-only text or .rodata. It goes with the writable data. LLVM gives such a
@@ -262,7 +298,10 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   obj.sections << Section.new(".data", SectionKind::Data, data_align.to_i32, to_bytes(data.bytes), data.bytes.size.to_i64, data.relocs)
   obj.sections << Section.new(".bss", SectionKind::ZeroFill, bss_align.to_i32, to_bytes([] of UInt8), bss_size, [] of Reloc)
   if jump_tables.bytes.size > 0
-    if desc.isa == isa_amd64
+    if desc.object_format == ObjFormat::Coff
+      # COFF: the loader slides the entries of a read-only section too, so the tables lie with the constants.
+      obj.sections << Section.new(".rdata", SectionKind::ReadOnly, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)
+    elsif desc.isa == isa_amd64
       # ELF: the entries are relocated addresses, so the section is writable until the loader has slid them.
       obj.sections << Section.new(jump_table_elf_section_name, SectionKind::Data, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)
     else
@@ -276,8 +315,69 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   tls.as(Array(Section)).each do |s|
     obj.sections << s
   end
+  if unwind_rows.size > 0
+    # The function table: for each function and funclet its first byte, the byte after its last, and its
+    # UNWIND_INFO, each an address relative to the image's base (IMAGE_REL_AMD64_ADDR32NB). The linker merges and
+    # sorts the rows. A relocation of .xdata that names .xdata itself (symbol -2: the exception tables, and the
+    # handler data that points at them) takes the section's symbol now that it has one.
+    xdata_symbol = obj.symbols.size
+    obj.symbols << Symbol.new(".xdata", SymbolKind::Section, SymbolBinding::Local, obj.sections.size, 0_i64)
+    xrelocs = [] of Reloc
+    xdata.relocs.each do |r|
+      xrelocs << Reloc.new(r.offset, r.kind, r.symbol == -2 ? xdata_symbol : r.symbol, r.addend)
+    end
+    pdata = SectionWriter.new
+    unwind_rows.each do |row|
+      pdata.reloc(RelocKind::CoffAddr32Nb, row[0], row[1])
+      pdata.put_le(0_i64, 4)
+      pdata.reloc(RelocKind::CoffAddr32Nb, row[0], row[2]) # pdata-end-address
+      pdata.put_le(0_i64, 4)
+      pdata.reloc(RelocKind::CoffAddr32Nb, xdata_symbol, row[3])
+      pdata.put_le(0_i64, 4)
+    end
+    obj.sections << Section.new(".xdata", SectionKind::Unwind, 4, to_bytes(xdata.bytes), xdata.bytes.size.to_i64, xrelocs)
+    obj.sections << Section.new(".pdata", SectionKind::Unwind, 4, to_bytes(pdata.bytes), pdata.bytes.size.to_i64, pdata.relocs)
+  end
   drop_unreferenced_helpers(mod, obj, desc.isa == isa_amd64)
   obj
+end
+
+# The unwind data of one Windows function: its UNWIND_INFO and its row, and with exception funclets the C++
+# exception tables first, then the function's own range and each funclet's, every UNWIND_INFO followed by the
+# handler `__CxxFrameHandler3` and the tables' address (AMD64.md, "Exception funclets"). Returns the reason it
+# cannot be written, or nil.
+def place_unwind_data(mf : MFunction, enc : EncodedFunction, index : Int32, handler : Int32, xdata : SectionWriter, rows : Array({Int32, Int64, Int64, Int64})) : String?
+  size = enc.bytes.size.to_i64
+  eh = mf.eh
+  unless eh
+    info = win64_unwind_info(mf)
+    return info.as(String) if info.is_a?(String)
+    xdata.pad_to(4_i64)
+    rows << {index, 0_i64, size, xdata.append(info.as(Array(UInt8)), [] of Reloc)}
+    return nil
+  end
+  xdata.pad_to(4_i64)
+  tables_at = xdata.offset
+  tables = win64_eh_tables(mf, enc.calls, enc.block_offsets, size, index, tables_at)
+  xdata.append(tables[0], tables[1])
+  starts = [0_i64]
+  blocks = [0]
+  eh.funclets.each do |f|
+    starts << enc.block_offsets[f.entry]
+    blocks << f.entry
+  end
+  k = 0
+  while k < starts.size
+    info = win64_unwind_info(mf, blocks[k], true)
+    return info.as(String) if info.is_a?(String)
+    xdata.pad_to(4_i64)
+    at = xdata.append(info.as(Array(UInt8)), [] of Reloc)
+    data = [Reloc.new(0_i64, RelocKind::CoffAddr32Nb, handler, 0_i64), Reloc.new(4_i64, RelocKind::CoffAddr32Nb, -2, tables_at)] # unwind-handler-data
+    xdata.append([0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8], data)
+    rows << {index, starts[k], k + 1 < starts.size ? starts[k + 1] : size, at} # funclet-unwind-row
+    k = k + 1
+  end
+  nil
 end
 
 # True for a library name that is libSystem on darwin: libSystem is every program's first library and carries what
@@ -307,21 +407,30 @@ pub def libraries_of(mod : Module, extra : Array(String)) : Array(String)
   names
 end
 
-# A whole program is built for two targets. aarch64 darwin: an arm64 Mach-O executable, signed, that loads libSystem
-# and the frameworks the program names. x86_64 Linux: a static ELF executable that loads nothing. Its prelude issues
-# raw system calls (SPEC III.9), so there is no libc to link, and its entry is the start code this backend compiles
-# from rt/start_linux_x86_64.ir.
+# A whole program is built for three targets. aarch64 darwin: an arm64 Mach-O executable, signed, that loads
+# libSystem and the frameworks the program names. x86_64 Linux: a static ELF executable that loads nothing. Its
+# prelude issues raw system calls (SPEC III.9), so there is no libc to link, and its entry is the start code this
+# backend compiles from rt/start_linux_x86_64.ir. x86_64 Windows, with the MSVC environment: a PE32+ console
+# executable that imports from the DLLs of the dependency floor by the linker's own table (link/pe_imports.iyi),
+# with no C runtime in front of it: its entry is the start code this backend compiles from
+# rt/start_windows_x86_64.ir.
 pub def elf_program?(mod : Module) : Bool
   mod.target.architecture == "x86_64" && mod.target.linux?
 end
 
-pub def native_program?(mod : Module) : Bool
-  elf_program?(mod) || (mod.target.architecture == "aarch64" && mod.target.darwin?)
+# The Windows target is the one the code generator has a description for (targets.iyi): x86_64 with the MSVC
+# environment, and no other Windows triple.
+pub def pe_program?(mod : Module) : Bool
+  mod.target.architecture == "x86_64" && mod.target.msvc? # pe-program-msvc-only
 end
 
-# The two targets, as a refusal names them.
+pub def native_program?(mod : Module) : Bool
+  elf_program?(mod) || pe_program?(mod) || (mod.target.architecture == "aarch64" && mod.target.darwin?)
+end
+
+# The three targets, as a refusal names them.
 pub def native_program_targets : String
-  "aarch64-apple-darwin and x86_64-unknown-linux-gnu"
+  "aarch64-apple-darwin, x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc"
 end
 
 # An IR text the compiler carries, under the triple and the data layout of the program it is linked into. The
@@ -341,47 +450,124 @@ def text_for_target_of(text : String, mod : Module) : String
 end
 
 # The native runtime's IR text for the program `mod`: rt/builtins.ir as it is written, for aarch64 darwin, and
-# under the program's own target lines for x86_64 Linux. The helpers are plain IR and hold for either.
+# under the program's own target lines for x86_64 Linux and x86_64 Windows. The helpers are plain IR and hold for
+# each.
 pub def native_runtime_text(mod : Module) : String
-  return builtins_ir unless elf_program?(mod)
+  return builtins_ir unless elf_program?(mod) || pe_program?(mod) # runtime-target-lines
   text_for_target_of(builtins_ir, mod)
 end
 
-# The start code of an x86_64 Linux program, compiled: `_start`, which applies the relative relocations, protects
-# the relocated read-only data, builds the first thread's block of thread-local storage and calls main.
+# The start code of an x86_64 program, compiled. Linux: `_start`, which applies the relative relocations, protects
+# the relocated read-only data, builds the first thread's block of thread-local storage and calls main. Windows:
+# `__iyi_start`, which aligns the stack, builds argc and argv from the command line and passes main's result to
+# ExitProcess, and with it `__chkstk`, `_fltused` and the vtable of `type_info`.
 def start_object(mod : Module) : ObjectFile | String
-  parsed = parse(text_for_target_of(start_linux_x86_64_ir, mod))
-  return "rt/start_linux_x86_64.ir: #{parsed.to_s}" if parsed.is_a?(IrParseError)
+  name = pe_program?(mod) ? "rt/start_windows_x86_64.ir" : "rt/start_linux_x86_64.ir"
+  parsed = parse(text_for_target_of(pe_program?(mod) ? start_windows_x86_64_ir : start_linux_x86_64_ir, mod))
+  return "#{name}: #{parsed.to_s}" if parsed.is_a?(IrParseError)
   start = parsed.as(Module)
   errors = verify(start)
-  return "rt/start_linux_x86_64.ir: the IR is not well formed: #{errors[0].message}" unless errors.empty?
+  return "#{name}: the IR is not well formed: #{errors[0].message}" unless errors.empty?
   compiled = compile_module(start, false)
-  return "rt/start_linux_x86_64.ir: #{compiled.as(String)}" if compiled.is_a?(String)
+  return "#{name}: #{compiled.as(String)}" if compiled.is_a?(String)
+  compiled.as(ObjectFile)
+end
+
+# The C subset of an x86_64 Linux program (rt/libc_linux_x86_64.ir; AMD64.md "The C subset"), as an
+# archive gives members. A function of it is compiled and linked only when an object of the program leaves its name
+# undefined and no object defines that name; the subset's other functions are dropped before compiling, so a program
+# that defines one of these names itself keeps its own. `text` is the subset's IR under the program's target lines.
+# nil when the program needs none of them; any C name outside the subset stays undefined and the link refuses it by
+# its name.
+pub def libc_subset_object(objects : Array(ObjectFile), text : String) : ObjectFile | String | Nil
+  defined = Hash(String, Bool).new
+  objects.each do |obj|
+    obj.symbols.each do |sym|
+      defined[sym.name] = true if sym.kind != SymbolKind::Undefined && sym.binding != SymbolBinding::Local
+    end
+  end
+  wanted = Hash(String, Bool).new
+  objects.each do |obj|
+    obj.symbols.each do |sym|
+      wanted[sym.name] = true if sym.kind == SymbolKind::Undefined && !defined.has_key?(sym.name)
+    end
+  end
+  return nil if wanted.empty?
+  # malloc, calloc, realloc and free share one block header, so they come as one member: a program that defines one
+  # of them and leaves another undefined would hand its own blocks to the subset's realloc or free.
+  own = ""
+  needed = ""
+  ["malloc", "calloc", "realloc", "free"].each do |name|
+    own = name if own.empty? && defined.has_key?(name)
+    needed = name if needed.empty? && wanted.has_key?(name)
+  end
+  unless own.empty? || needed.empty? # libc-subset-allocator
+    return "the program defines #{own} and calls #{needed} from the C subset, whose allocator functions share one block header: define all of malloc, calloc, realloc and free, or none"
+  end
+  parsed = parse(text)
+  return "rt/libc_linux_x86_64.ir: #{parsed.to_s}" if parsed.is_a?(IrParseError)
+  subset = parsed.as(Module)
+  dead = Hash(Function, Bool).new
+  taken = 0
+  subset.functions.each do |fn|
+    next if fn.declaration? || fn.linkage == Linkage::Internal
+    if wanted.has_key?(fn.name) # libc-subset-member
+      taken = taken + 1
+    else
+      dead[fn] = true
+    end
+  end
+  return nil if taken == 0 # libc-subset-none
+  subset.remove_functions(dead)
+  errors = verify(subset)
+  return "rt/libc_linux_x86_64.ir: the IR is not well formed: #{errors[0].message}" unless errors.empty?
+  compiled = compile_module(subset, false)
+  return "rt/libc_linux_x86_64.ir: #{compiled.as(String)}" if compiled.is_a?(String)
   compiled.as(ObjectFile)
 end
 
 # The objects of a native program, in link order: the program's and the runtime's, each compiled by this backend,
-# and on x86_64 Linux the start code first. A refusal comes back as its reason.
+# and on x86_64 Linux and Windows the start code first; on x86_64 Linux the C subset's functions the program calls
+# come last. A refusal comes back as its reason.
 pub def native_program_objects(mod : Module, runtime : Module) : Array(ObjectFile) | String
-  darwin = !elf_program?(mod)
+  darwin = !(elf_program?(mod) || pe_program?(mod))
   program = compile_module(mod, darwin)
   return program.as(String) if program.is_a?(String)
   rt = compile_module(runtime, darwin)
   return rt.as(String) if rt.is_a?(String)
   return [program.as(ObjectFile), rt.as(ObjectFile)] if darwin
-  start = start_object(mod)
+  start = start_object(mod) # start-code-object
   return start.as(String) if start.is_a?(String)
-  [start.as(ObjectFile), program.as(ObjectFile), rt.as(ObjectFile)]
+  objects = [start.as(ObjectFile), program.as(ObjectFile), rt.as(ObjectFile)]
+  return objects unless elf_program?(mod)
+  libc = libc_subset_object(objects, text_for_target_of(libc_linux_x86_64_ir, mod))
+  return libc.as(String) if libc.is_a?(String)
+  objects << libc.as(ObjectFile) if libc.is_a?(ObjectFile)
+  objects
 end
 
-# Links a native program's objects into its executable: Mach-O with the entry `main` and the libraries named, or
-# ELF with the entry `_start` and no library at all, which is refused by the library's name.
+# The library a Windows program names is one of the floor's DLLs, written without `.dll`, in any case: the import
+# table binds each name to the DLL the linker's table lists it under, so the name adds nothing and is accepted.
+def pe_floor_library?(name : String) : Bool
+  pe_floor_dlls.includes?(name.downcase + ".dll")
+end
+
+# Links a native program's objects into its executable: Mach-O with the entry `main` and the libraries named; ELF
+# with the entry `_start` and no library at all, which is refused by the library's name; or PE with the entry
+# `__iyi_start`, where a library that is not a DLL of the dependency floor is refused by its name.
 pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifier : String, libraries : Array(String)) : LinkedImage | String
   if elf_program?(mod)
     unless libraries.empty?
       return "the program links the library #{libraries[0]}, and an x86_64 Linux program links none: it is a static executable with no libc"
     end
     result = link(objects, LinkOptions.new(identifier, "_start", [] of String))
+  elsif pe_program?(mod)
+    libraries.each do |library|
+      unless pe_floor_library?(library) # pe-library-floor
+        return "the program links the library #{library}, and an x86_64 Windows program imports from #{pe_floor_dlls.join(", ")} only: the dependency floor"
+      end
+    end
+    result = link(objects, LinkOptions.new(identifier, "__iyi_start", [] of String)) # pe-entry-symbol
   else
     result = link(objects, LinkOptions.new(identifier, "main", libraries, true))
   end

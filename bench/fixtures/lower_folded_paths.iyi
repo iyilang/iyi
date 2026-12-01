@@ -1,0 +1,162 @@
+# Each way a condition folds (hosted codegen.cr: visit(If), truthy? and falsey?), with a nilable
+# reference as the type of the whole expression. The kept arm is Nil, the dropped arm reads
+# another variable so its type stays in the join, and the consumer reads a null pointer.
+# The status is the number of the first function that gave another value, 0 when none did.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Node
+  def available : Bool
+    true
+  end
+end
+
+class Other
+end
+
+def seen(node : Node?) : Int32
+  node ? 1 : 2
+end
+
+def literal_true(site : Node, spare : Node) : Int32
+  held = true ? nil : spare
+  seen(held)
+end
+
+def literal_false(site : Node, spare : Node) : Int32
+  held = false ? spare : nil
+  seen(held)
+end
+
+def literal_nil(site : Node, spare : Node) : Int32
+  held = nil ? spare : nil
+  seen(held)
+end
+
+def literal_not(site : Node, spare : Node) : Int32
+  held = !true ? spare : nil
+  seen(held)
+end
+
+def test_same(site : Node, spare : Node) : Int32
+  held = site.is_a?(Node) ? nil : spare
+  seen(held)
+end
+
+def test_never(site : Node, spare : Node) : Int32
+  held = site.is_a?(Other) ? spare : nil
+  seen(held)
+end
+
+def test_negated(site : Node, spare : Node) : Int32
+  held = !site.is_a?(Node) ? spare : nil
+  seen(held)
+end
+
+def test_nil(site : Node, spare : Node) : Int32
+  held = site.nil? ? spare : nil
+  seen(held)
+end
+
+def responds(site : Node, spare : Node) : Int32
+  held = site.responds_to?(:available) ? nil : spare
+  seen(held)
+end
+
+def responds_not(site : Node, spare : Node) : Int32
+  held = site.responds_to?(:missing) ? spare : nil
+  seen(held)
+end
+
+def and_settled(site : Node, spare : Node) : Int32
+  held = if site.is_a?(Node) && !site.is_a?(Other)
+           nil
+         else
+           spare
+         end
+  seen(held)
+end
+
+def or_settled(site : Node, spare : Node) : Int32
+  held = if site.is_a?(Other) || site.is_a?(Node)
+           nil
+         else
+           spare
+         end
+  seen(held)
+end
+
+def assign_settled(site : Node, spare : Node) : Int32
+  held = if same = site.is_a?(Node)
+           nil
+         else
+           spare
+         end
+  seen(held)
+end
+
+def nil_typed(site : Node, spare : Node) : Int32
+  gone = nil
+  held = gone ? spare : nil
+  seen(held)
+end
+
+def unless_same(site : Node, spare : Node) : Int32
+  held = (spare unless site.is_a?(Node))
+  seen(held)
+end
+
+def if_never(site : Node, spare : Node) : Int32
+  held = (spare if site.is_a?(Other))
+  seen(held)
+end
+
+def case_single(site : Node, spare : Node) : Int32
+  held = case site
+         when Node then nil
+         else           spare
+         end
+  seen(held)
+end
+
+def nested(site : Node, spare : Node) : Int32
+  held = true ? (site.is_a?(Other) ? spare : nil) : spare
+  seen(held)
+end
+
+def returned(site : Node, spare : Node) : Node?
+  site.is_a?(Node) ? nil : spare
+end
+
+def passed(site : Node, spare : Node) : Int32
+  seen(site.is_a?(Node) ? nil : spare)
+end
+
+def expect(code : Int32, got : Int32) : Nil
+  LibC.exit(code) unless got == 2
+end
+
+site = Node.new
+spare = Node.new
+expect(1, literal_true(site, spare))
+expect(2, literal_false(site, spare))
+expect(3, literal_nil(site, spare))
+expect(4, literal_not(site, spare))
+expect(5, test_same(site, spare))
+expect(6, test_never(site, spare))
+expect(7, test_negated(site, spare))
+expect(8, test_nil(site, spare))
+expect(9, responds(site, spare))
+expect(10, responds_not(site, spare))
+expect(11, and_settled(site, spare))
+expect(12, or_settled(site, spare))
+expect(13, assign_settled(site, spare))
+expect(14, nil_typed(site, spare))
+expect(15, unless_same(site, spare))
+expect(16, if_never(site, spare))
+expect(17, case_single(site, spare))
+expect(18, nested(site, spare))
+expect(19, seen(returned(site, spare)))
+expect(20, passed(site, spare))
+LibC.exit(0)

@@ -56,6 +56,9 @@
 #      of the Command Line Tools `cc` itself needs there. Without it the check
 #      says it cannot see those libraries and the build compiles. Goes when
 #      the check reads the SDK path from the driver instead.
+#    iyi-daemon and iyi-fetch are built here, ship beside iyi, and run by
+#    path, so they are not tools. A by-name run would be a PATH lookup and
+#    counts as a tool.
 #
 # Usage:
 #     bash bench/build_tool_floor.sh

@@ -1,0 +1,122 @@
+# Folded branches whose lowering is not the hosted module line for line, so they are held by
+# their run: a condition settled by one side of `&&` whose other side still runs, a folded
+# branch inside a branch that is not folded, a tuple widened to the tuple of the joined types,
+# a mixed union stored in a field, a `case` with one live arm, and a loop whose condition is
+# settled true.
+class Node
+end
+
+class Other
+end
+
+class Counter
+  def initialize
+    @calls = 0
+  end
+
+  def flag : Bool
+    @calls += 1
+    true
+  end
+
+  def calls : Int32
+    @calls
+  end
+end
+
+class Holder
+  def initialize(@count : Int32?)
+  end
+
+  def clear : Nil
+    @count = false ? 4 : nil
+  end
+
+  def fill : Nil
+    @count = true ? 9 : nil
+  end
+
+  def count : Int32?
+    @count
+  end
+end
+
+class Ledger
+  def self.record(node : Node?) : Int32
+    node ? 1 : 2
+  end
+
+  def self.take(value : Int32?) : Int32
+    value ? value : -1
+  end
+
+  def self.mixed(value : Int32 | Other) : Int32
+    value.is_a?(Int32) ? value : -2
+  end
+end
+
+def settled_by_right(site : Node, spare : Node, flag : Bool) : Int32
+  held = if flag && site.is_a?(Other)
+           spare
+         else
+           nil
+         end
+  Ledger.record(held)
+end
+
+def settled_with_effect(counter : Counter, site : Node, spare : Node) : Int32
+  held = if counter.flag && site.is_a?(Other)
+           spare
+         else
+           nil
+         end
+  Ledger.record(held)
+end
+
+def folded_inside_join(flag : Bool) : Int32
+  held = flag ? (true ? nil : 5) : 7
+  Ledger.take(held)
+end
+
+def widened_tuple(other : Other) : Int32
+  held = true ? {7, other} : {other, 8}
+  Ledger.mixed(held[0]) + Ledger.mixed(held[1])
+end
+
+def stored_field : Int32
+  holder = Holder.new(3)
+  holder.clear
+  cleared = Ledger.take(holder.count)
+  holder.fill
+  cleared + Ledger.take(holder.count)
+end
+
+def single_arm(value : Int32) : Int32
+  held = case value
+         when Int32 then nil
+         else            value
+         end
+  Ledger.take(held)
+end
+
+def settled_loop(site : Node) : Int32
+  turns = 0
+  while site.is_a?(Node)
+    turns += 1
+    break if turns == 3
+  end
+  turns
+end
+
+site = Node.new
+spare = Node.new
+counter = Counter.new
+raise "wrong folded-branch path: settled by the right side" unless settled_by_right(site, spare, true) == 2
+raise "wrong folded-branch path: settled, left side false" unless settled_by_right(site, spare, false) == 2
+raise "wrong folded-branch path: settled with an effect" unless settled_with_effect(counter, site, spare) == 2 && counter.calls == 1
+raise "wrong folded-branch path: folded inside a join" unless folded_inside_join(true) == -1 && folded_inside_join(false) == 7
+raise "wrong folded-branch path: widened tuple" unless widened_tuple(Other.new) == 5
+raise "wrong folded-branch path: stored field" unless stored_field == 8
+raise "wrong folded-branch path: single live arm" unless single_arm(6) == -1
+raise "wrong folded-branch path: settled loop" unless settled_loop(site) == 3
+puts "folded branch paths ok"

@@ -156,6 +156,7 @@ try {
     # compiler says about a file it cannot find.
     $required = @(
         'bin\iyi.exe',
+        'bin\iyi-fetch.exe',
         'bin\LLVM-C.dll',
         'share\iyi\src\iyi\prelude.iyi',
         'share\iyi\src\std\text.iyi',
@@ -227,6 +228,14 @@ try {
                 Die "the iyi.exe in the zip is not an optimised build; ``make -f Makefile.win iyi-zip release=1`` is what builds one"
             }
             Say "iyi.exe: $(@($version)[0])"
+            $fetch = Join-Path $unpacked 'bin\iyi-fetch.exe'
+            $fetchVersion = & $fetch --version
+            if ($LASTEXITCODE -ne 0 -or $fetchVersion -notcontains 'iyi-fetch contract 1' -or ($fetchVersion -join "`n") -match 'not built in release mode') {
+                Die "iyi-fetch.exe is missing, unoptimised, or has the wrong contract"
+            }
+            $fetchOutput = Join-Path $scratch 'fetch-output'
+            & $fetch --contract 1 --output $fetchOutput --max-bytes 100 --idle-timeout-ms 1000 --deadline-ms 2000 --user-agent smoke -- https://127.0.0.1:9/x 2>$null
+            if ($LASTEXITCODE -ne 2 -or (Test-Path -LiteralPath $fetchOutput)) { Die 'iyi-fetch.exe did not refuse the unreachable server cleanly' }
 
             # What a person who downloads it does. The text is the sample's
             # own output: `share\iyi\samples\hello.iyi` prints these six

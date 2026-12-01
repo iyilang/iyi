@@ -232,6 +232,28 @@ if ! awk 'index($0,"check_nested(") && / Or \(Bool \| Item\)$/ {n++} END {exit n
   echo 'FAIL: hosted nested condition did not type both Or nodes as (Bool | Item)'
   status=1
 fi
+# Multiple assignments have their own file: the port formatter refuses them,
+# and the flow fixture is held to formatter parity.
+MULTI="$REPO_NATIVE/bench/fixtures/typed_bodies_flow_multi_assign.iyi"
+"$WORK/entry-oracle$EXE" --bare "$MULTI" > "$WORK/multi-entry.host" 2> "$WORK/multi-entry.host.err" || exit 1
+"$WORK/entry-port$EXE" $IYI_TYPED_DEFINES "$MULTI" "$REPO_NATIVE/src" > "$WORK/multi-entry.port" 2> "$WORK/multi-entry.port.err" || exit 1
+"$WORK/body-oracle$EXE" --bare "$MULTI" > "$WORK/multi-body.host" 2> "$WORK/multi-body.host.err" || exit 1
+"$WORK/body-port$EXE" $IYI_TYPED_DEFINES "$MULTI" "$REPO_NATIVE/src" > "$WORK/multi-body.port" 2> "$WORK/multi-body.port.err" || exit 1
+sort "$WORK/multi-entry.host" > "$WORK/multi-entry.host.sorted"
+sort "$WORK/multi-entry.port" > "$WORK/multi-entry.port.sorted"
+sort "$WORK/multi-body.host" > "$WORK/multi-body.host.sorted"
+sort "$WORK/multi-body.port" > "$WORK/multi-body.port.sorted"
+if [ ! -s "$WORK/multi-body.host.sorted" ] || ! diff -u "$WORK/multi-entry.host.sorted" "$WORK/multi-entry.port.sorted" || \
+   ! diff -u "$WORK/multi-body.host.sorted" "$WORK/multi-body.port.sorted"; then
+  echo 'FAIL: multiple-assignment fixture differs from hosted typed nodes'
+  status=1
+else
+  echo "  multiple-assignment fixture: $(wc -l < "$WORK/multi-entry.host.sorted" | tr -d ' ') entry and $(wc -l < "$WORK/multi-body.host.sorted" | tr -d ' ') body nodes identical"
+fi
+if ! awk '/ MultiAssign / {n++} END {exit n != 7}' "$WORK/multi-body.host"; then
+  echo 'FAIL: hosted did not type the seven multiple assignments of the fixture'
+  status=1
+fi
 "$WORK/types-oracle$EXE" "$MERGE" > "$WORK/merge.host" 2> "$WORK/merge.host.err" || exit 1
 "$WORK/types-port$EXE" "$MERGE" > "$WORK/merge.port" 2> "$WORK/merge.port.err" || exit 1
 if [ ! -s "$WORK/merge.host" ] || ! diff -u "$WORK/merge.host" "$WORK/merge.port"; then
@@ -345,11 +367,51 @@ prove_mutation 'revert lazy logical expansion and lose nested OR types' \
   '      tree = node.transform(@literal_expander)' \
   -- check_body_mutation 'check_nested(' 'Or (Bool | Item)' && caught=$((caught + 1)) || status=1
 mutations=$((mutations + 1))
+prove_mutation 'an assignment that has no type keeps the type the local had' \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        name = node.target.as(Var).name
+        @vars.delete(name)' \
+  '        name = node.target.as(Var).name' \
+  -- check_body_mutation 'check_dead_arm(' 'Var Leaf' && caught=$((caught + 1)) || status=1
+mutations=$((mutations + 1))
+prove_mutation 'an assignment that has no type in the then branch makes the merged local nilable' \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          elsif then_unreachable || then_untyped.has_key?(name)' \
+  '          elsif then_unreachable' \
+  -- check_body_mutation 'check_dead_then(' 'Var Item' && caught=$((caught + 1)) || status=1
+mutations=$((mutations + 1))
+prove_mutation 'an assignment that has no type in the else branch makes the merged local nilable' \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          elsif else_unreachable || else_untyped.has_key?(name)' \
+  '          elsif else_unreachable' \
+  -- check_body_mutation 'check_dead_else(' 'Var Leaf' && caught=$((caught + 1)) || status=1
+mutations=$((mutations + 1))
+prove_mutation 'an assignment of another local that has no type keeps this one from becoming nilable' \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          elsif else_unreachable || else_untyped.has_key?(name)' \
+  '          elsif else_unreachable || !else_untyped.empty?' \
+  -- check_body_mutation 'check_dead_other(' 'Var (Leaf | Nil)' && caught=$((caught + 1)) || status=1
+mutations=$((mutations + 1))
+prove_mutation 'a local whose assignment in a loop has no type is gone after the loop' \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        elsif bcv
+          after_while[name] = bcv
+        elsif wv' \
+  '        elsif wv' \
+  -- check_body_mutation 'check_dead_loop(' 'Var Nil' && caught=$((caught + 1)) || status=1
+mutations=$((mutations + 1))
 prove_mutation 'revert Union generic instantiation to an ordinary class instance' \
   "$REPO/src/compiler/types/type_system.iyi" \
   '    if generic_type == @program.types["Union"]?' \
   '    if false && generic_type == @program.types["Union"]?' \
   -- check_type_mutation && caught=$((caught + 1)) || status=1
+mutations=$((mutations + 1))
+# lookup_arm_levels tells CallMatch.attempt the block was checked, so this line is the only block test on a call arm.
+prove_mutation 'a call arm takes a def that yields for a call without a block' \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        next unless CallMatch.yields?(definition) == !call_node.block.nil?' \
+  '        next unless true' \
+  -- check_body_mutation 'check_block_arm(' 'Call Int32' && caught=$((caught + 1)) || status=1
 mutations=$((mutations + 1))
 for field in entry-oracle entry-matched body-oracle body-matched; do
   case "$field" in
@@ -364,7 +426,7 @@ for field in entry-oracle entry-matched body-oracle body-matched; do
   mutations=$((mutations + 1))
 done
 echo "  mutations: $caught/$mutations caught"
-[ "$mutations" -eq 13 ] && [ "$caught" -eq 13 ] || status=1
+[ "$mutations" -eq 19 ] && [ "$caught" -eq 19 ] || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

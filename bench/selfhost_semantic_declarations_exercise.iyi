@@ -337,6 +337,13 @@ elsif Program.args[0] == "--virtual-subtype"
   print "leaf meta virtual #{leaf.metaclass.subtype_of?(virtual_meta)}\n"
   print "other meta virtual #{other.metaclass.subtype_of?(virtual_meta)}\n"
   print "virtual meta leaf #{virtual_meta.subtype_of?(leaf.metaclass)}\n"
+elsif Program.args[0] == "--variable-walks"
+  prog, _ = BenchSelfhostSemanticDeclarationsExercise.load_typed_program(Program.args[1])
+  deepest = prog.types["DeepChain32"].as(ClassType)
+  print "instance variables #{deepest.all_instance_vars.size}\n"
+  print "class variables #{deepest.all_class_vars.size}\n"
+  print "undeclared instance variable #{deepest.lookup_instance_var?("@absent").nil? ? "nil" : "found"}\n"
+  print "undeclared class variable #{deepest.lookup_class_var?("@@absent").nil? ? "nil" : "found"}\n"
 elsif Program.args[0] == "--typed"
   print BenchSelfhostSemanticDeclarationsExercise.dump_file_typed(Program.args[1])
 elsif Program.args[0] == "--typed-reresolve"

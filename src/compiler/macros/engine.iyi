@@ -1,6 +1,7 @@
 module compiler/macros/engine
 
 import compiler/syntax/ast::{ASTNode, Call, Expressions, Macro, MacroLiteral, Path}
+import compiler/foundation/location::{LocMark}
 import compiler/syntax/parser::{Parser}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
 import compiler/macros/ast
@@ -31,6 +32,8 @@ pub class MacroReport
   property output : String
   property skipped : Bool
   property failure : MacroFailure?
+  # The output's location pragmas (LocMark), in the order of their bytes.
+  property marks : Array(LocMark) = [] of LocMark
 
   def initialize(@sites : Array(MacroSite), @output : String, @skipped : Bool, @failure : MacroFailure?)
   end
@@ -137,7 +140,9 @@ pub class MacroEngine
       i = i + 1
     end
 
-    MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
+    rep = MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
+    rep.marks = interp.marks
+    rep
   end
 
   # The file a node was written in: the file a macro's confinement is judged
@@ -176,7 +181,9 @@ pub class MacroEngine
     end
     sites = [] of MacroSite
     sites << MacroSite.new(MacroMethods.node_class_name(site), line, column, interp.to_s)
-    MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
+    rep = MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
+    rep.marks = interp.marks
+    rep
   end
 
   def expand_to_s(a_macro : Macro, call : Call) : String
@@ -217,6 +224,7 @@ pub class MacroEngine
     parser = Parser.new(rep.output, file)
     parser.macro_expansion = true
     parser.macro_site_line = site_line
+    parser.location_marks = rep.marks
     node = parser.parse
     Normalizer.new(normalizer).normalize(node)
   end

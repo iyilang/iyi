@@ -17,7 +17,7 @@ pub class MacroId < ASTNode
     MacroId.new(@value)
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << @value
   end
 
@@ -56,7 +56,7 @@ pub class MetaMacroVar < ASTNode
     @name
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << @name
   end
 
@@ -83,7 +83,7 @@ pub class TypeNode < ASTNode
     @name
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << @name
   end
 

@@ -406,7 +406,7 @@ src/std/uuid.iyi 32
 src/std/weak_ref.iyi 9
 src/std/websocket.iyi 127
 src/std/webtransport.iyi 82
-src/std/x509.iyi 296
+src/std/x509.iyi 302
 src/std/xml.iyi 456
 src/std/xz.iyi 175
 src/std/yaml.iyi 246

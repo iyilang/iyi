@@ -468,6 +468,88 @@ if symlinks_allowed
   File.delete(planted)
   File.delete(victim)
 end
+# `open_new?` makes its file and hands back the stream, or says
+# something is already there - a file, a directory, a symlink to someone
+# else's file, a dangling one - and writes through none of them: the
+# exclusive create a write-then-rename needs beside its final path.
+fresh = sandbox + "/std_file_ex_new.txt"
+File.delete(fresh) if File.exists?(fresh)
+fresh_io = File.open_new?(fresh).or_panic
+assert_true fresh_io.write?("first").nil? && fresh_io.close?.nil?, "open_new? writes a new file"
+assert_str "first", File.read(fresh), "open_new?'s file holds what was written"
+{% unless flag?(:win32) %}
+  assert_true (File.info(fresh).permissions.value & 0o777) == 0o600, "open_new?'s file is its owner's alone"
+{% end %}
+again = File.open_new?(fresh)
+assert_true again.is_a?(IOError) && again.exists? && again.operation == "open", "open_new? of a file that exists answers exists?: #{again.inspect}"
+assert_str "first", File.read(fresh), "and leaves the file as it was"
+File.delete(fresh)
+# Windows refuses CREATE_NEW over a directory as ERROR_ACCESS_DENIED, the
+# code a create this user may not make answers too; `open_new?` asks what
+# is at the path and answers a directory as `exists?`.
+on_dir = File.open_new?(sandbox)
+assert_true on_dir.is_a?(IOError) && on_dir.exists?, "open_new? of a directory answers exists?: #{on_dir.inspect}"
+no_dir = File.open_new?(sandbox + "/std_file_ex_no_new_dir/x")
+assert_true no_dir.is_a?(IOError) && no_dir.not_found?, "open_new? under a missing directory answers not found: #{no_dir.inspect}"
+if symlinks_allowed
+  new_victim = sandbox + "/std_file_ex_new_victim.txt"
+  File.write(new_victim, "kept")
+  new_link = sandbox + "/std_file_ex_new_link"
+  File.symlink(new_victim, new_link)
+  through = File.open_new?(new_link)
+  assert_true through.is_a?(IOError) && through.exists?, "open_new? of a symlink answers exists?: #{through.inspect}"
+  assert_str "kept", File.read(new_victim), "and writes nothing through it"
+  nowhere = sandbox + "/std_file_ex_new_nowhere"
+  dangling = sandbox + "/std_file_ex_new_dangling"
+  File.symlink(nowhere, dangling)
+  through = File.open_new?(dangling)
+  assert_true through.is_a?(IOError) && through.exists?, "open_new? of a dangling symlink answers exists?: #{through.inspect}"
+  assert_true !File.exists?(nowhere), "and makes nothing where it points"
+  # A directory symlink - and, dangling, the same - is refused as a
+  # directory is on Windows.
+  {% if flag?(:win32) %}
+    link_dir = sandbox + "/std_file_ex_new_dir"
+    Dir.mkdir(link_dir)
+    dir_link = sandbox + "/std_file_ex_new_dir_link"
+    File.symlink(link_dir, dir_link)
+    through = File.open_new?(dir_link)
+    assert_true through.is_a?(IOError) && through.exists?, "open_new? of a directory symlink answers exists?: #{through.inspect}"
+    Dir.delete(link_dir)
+    through = File.open_new?(dir_link)
+    assert_true through.is_a?(IOError) && through.exists?, "open_new? of a dangling directory symlink answers exists?: #{through.inspect}"
+    assert_true !Dir.exists?(link_dir), "and makes nothing where it points"
+    Dir.delete(dir_link)
+  {% end %}
+  File.delete(dangling)
+  File.delete(new_link)
+  File.delete(new_victim)
+end
+puts "  open_new? creates exclusively and follows no link"
+# `rename_new?` moves a file only onto a name nothing holds: a file or a
+# directory already there is refused as `exists?`, and both are left as
+# they were. `fsync?` and `fsync_directory?` answer nil for a file and its
+# directory.
+moving = sandbox + "/std_file_ex_moving.txt"
+landing = sandbox + "/std_file_ex_landing.txt"
+[moving, landing].each { |p| File.delete(p) if File.exists?(p) }
+moving_io = File.open_new?(moving).or_panic
+moving_io.write?("moved")
+assert_true moving_io.fsync?.nil? && moving_io.close?.nil?, "fsync? of a written file answers nil"
+File.write(landing, "theirs")
+onto = File.rename_new?(moving, landing)
+assert_true onto.is_a?(IOError) && onto.exists? && onto.operation == "rename", "rename_new? onto a file answers exists?: #{onto.inspect}"
+assert_true File.read(landing) == "theirs" && File.read(moving) == "moved", "and moves nothing"
+Dir.mkdir(landing + ".d")
+onto = File.rename_new?(moving, landing + ".d")
+assert_true onto.is_a?(IOError) && onto.exists?, "rename_new? onto a directory answers exists?: #{onto.inspect}"
+assert_true Dir.exists?(landing + ".d") && File.read(moving) == "moved", "and moves nothing"
+Dir.delete(landing + ".d")
+File.delete(landing)
+assert_true File.rename_new?(moving, landing).nil?, "rename_new? onto a free name answers nil"
+assert_true File.read(landing) == "moved" && !File.exists?(moving), "and the file is at the new name alone"
+assert_true File.fsync_directory?(sandbox).nil?, "fsync_directory? of the sandbox answers nil"
+File.delete(landing)
+puts "  rename_new? replaces nothing, and fsync? reaches the disk"
 puts "  links, rename, and path helpers verified"
 
 puts "\n== seek"

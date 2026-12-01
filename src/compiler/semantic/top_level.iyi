@@ -2704,11 +2704,33 @@ pub class SemanticProgram < NonGenericModuleType
   # the empty Array). A type a file has reopened keeps its locations and is not replaced.
   def imported_over_shell(found : Type, name : String) : Type
     if found.locations.nil?
-      if imported = @current_imports[name]?
+      if imported = imported_type?(name)
         return imported
       end
     end
     found
+  end
+
+  # The type this file's imports supply for *name*. Two imports supplying different types
+  # (recorded by `add_imported_type`) is an error here, at the point of use: hosted
+  # `Type#lookup_using_path_item` (iyi/semantic/path_lookup.cr:195-222).
+  def imported_type?(name : String) : Type?
+    found = @current_imports[name]?
+    if found
+      if other = @current_imports["#{name}:ambiguous"]?
+        raise "'#{name}' is ambiguous here: it is exported by both #{import_unit_name(found)} and #{import_unit_name(other)}. Qualify it, or narrow one of the imports' name lists."
+      end
+    end
+    found
+  end
+
+  def import_unit_name(found : Type) : String
+    if found.is_a?(NamedType)
+      if ns = found.as(NamedType).namespace
+        return ns.full_name
+      end
+    end
+    found.full_name
   end
 
   def lookup_type_path?(path : Path, current_type : ModuleType) : Type?
@@ -2746,7 +2768,7 @@ pub class SemanticProgram < NonGenericModuleType
       end
     end
     if t.nil?
-      t = @current_imports[first_name]?
+      t = imported_type?(first_name)
     end
     if t.nil?
       ns = current_type.namespace
@@ -3091,7 +3113,7 @@ pub class TopLevelVisitor < Visitor
       names.each do |name|
         found = unit.as(ModuleType).types[name]?
         if found
-          @program.current_imports[name] = found.as(Type)
+          add_imported_type(name, found.as(Type))
         else
           # A lowercase name is a def the file declares (`import a/b::{refuse_port}`):
           # the calls slice resolves calls to it, so the pass records it here.
@@ -3099,7 +3121,7 @@ pub class TopLevelVisitor < Visitor
           unless defs
             refuse_port("undefined constant #{name} in '#{written}'")
           end
-          @program.current_import_defs[name] = defs.as(Array(Def))
+          add_imported_defs(name, defs.as(Array(Def)))
         end
       end
     end
@@ -3111,18 +3133,42 @@ pub class TopLevelVisitor < Visitor
         refuse_port("import '#{written}::*' names types of a file that is still being read")
       end
       unit.as(ModuleType).types.each do |name, found|
-        unless found.private? || @program.current_imports.has_key?(name)
-          @program.current_imports[name] = found
-        end
+        add_imported_type(name, found) unless found.private?
       end
       unit.as(ModuleType).defs.each do |name, defs|
         public_defs = defs.reject { |d| d.visibility == Visibility::Private }
-        unless public_defs.empty? || @program.current_import_defs.has_key?(name)
-          @program.current_import_defs[name] = public_defs
-        end
+        add_imported_defs(name, public_defs) unless public_defs.empty?
       end
     end
     false
+  end
+
+  # Two imports supplying the same name are not an error where the imports are written:
+  # hosted `Type#lookup_using_path_item` (iyi/semantic/path_lookup.cr:195-222) and
+  # `Call#lookup_using_matches` (iyi/semantic/call.cr:546-563) raise at the point of
+  # use, and only for the name used (SPEC.md II.3). The first import keeps the name; the
+  # first other module that also supplies it is recorded under `name:ambiguous`, a key no
+  # written name can collide with, so the per-file tables carry the clash to the lookup.
+  def add_imported_type(name : String, found : Type) : Nil
+    if first = @program.current_imports[name]?
+      if first != found && !@program.current_imports.has_key?("#{name}:ambiguous")
+        @program.current_imports["#{name}:ambiguous"] = found
+      end
+    else
+      @program.current_imports[name] = found
+    end
+    nil
+  end
+
+  def add_imported_defs(name : String, defs : Array(Def)) : Nil
+    if first = @program.current_import_defs[name]?
+      if first.first.object_id != defs.first.object_id && !@program.current_import_defs.has_key?("#{name}:ambiguous")
+        @program.current_import_defs["#{name}:ambiguous"] = defs
+      end
+    else
+      @program.current_import_defs[name] = defs
+    end
+    nil
   end
 
   # iyi: `import a/b` resolved as the hosted build resolves it (Program#iyi_import_candidates):

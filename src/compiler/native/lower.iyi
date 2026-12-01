@@ -163,6 +163,8 @@ pub def assign_call(layout : DataLayout, desc : TargetDesc, params : Array(IrTyp
     if i == 0 && sret_first
       indirect = true
       args << [LeafLoc.new(0, desc.indirect_result, -1_i64, 64, false, t)]
+      # Where the sret pointer travels in the first integer argument register (System V), it takes that register.
+      gpr_next = 1 if desc.integer_args.size > 0 && desc.integer_args[0] == desc.indirect_result
       i = i + 1
       next
     end
@@ -238,10 +240,10 @@ end
 pub def assign_return(layout : DataLayout, desc : TargetDesc, t : IrType) : Array(LeafLoc) | String
   return [] of LeafLoc if t.void?
   if t.float?
-    return [LeafLoc.new(1, desc.fp_args[0], -1_i64, t.bits, true, t)]
+    return [LeafLoc.new(1, desc.fp_results[0], -1_i64, t.bits, true, t)]
   end
   if (t.int? && t.bits != 128) || t.pointer?
-    return [LeafLoc.new(0, desc.integer_args[0], -1_i64, t.int? ? t.bits : 64, false, t)]
+    return [LeafLoc.new(0, desc.integer_results[0], -1_i64, t.int? ? t.bits : 64, false, t)]
   end
   return "a result over #{desc.aggregate_reg_bytes} bytes is returned through sret" if layout.store_size(t) > desc.aggregate_reg_bytes
   leaves = flatten_leaves(layout, t)
@@ -249,7 +251,7 @@ pub def assign_return(layout : DataLayout, desc : TargetDesc, t : IrType) : Arra
   if homogeneous_float?(leaves, desc.fp_aggregate_max)
     k = 0
     leaves.each do |l|
-      acc << LeafLoc.new(1, desc.fp_args[k], -1_i64, l[1].bits, true, l[1])
+      acc << LeafLoc.new(1, desc.fp_results[k], -1_i64, l[1].bits, true, l[1])
       k = k + 1
     end
     return acc
@@ -257,7 +259,7 @@ pub def assign_return(layout : DataLayout, desc : TargetDesc, t : IrType) : Arra
   return "a result of #{leaves.size} leaves is more than the #{desc.integer_args.size} integer result registers" if leaves.size > desc.integer_args.size
   k = 0
   leaves.each do |l|
-    acc << LeafLoc.new(0, desc.integer_args[k], -1_i64, l[1].int? ? l[1].bits : 64, false, l[1])
+    acc << LeafLoc.new(0, desc.integer_results[k], -1_i64, l[1].int? ? l[1].bits : 64, false, l[1])
     k = k + 1
   end
   acc
@@ -369,6 +371,7 @@ pub def assign_iyi_call(layout : DataLayout, desc : TargetDesc, params : Array(I
     if i == 0 && sret_first
       indirect = true
       args << [LeafLoc.new(0, desc.indirect_result, -1_i64, 64, false, t)]
+      gpr_next = 1 if desc.integer_args.size > 0 && desc.integer_args[0] == desc.indirect_result
       i = i + 1
       next
     end
@@ -458,11 +461,11 @@ pub def assign_iyi_return(layout : DataLayout, desc : TargetDesc, t : IrType) : 
     leaf = leaves[k][1]
     if leaf.float?
       return "an internal result needs more than #{desc.fp_args.size} floating-point registers" if fpr_next >= desc.fp_args.size
-      acc << LeafLoc.new(1, desc.fp_args[fpr_next], -1_i64, leaf.bits, true, leaf)
+      acc << LeafLoc.new(1, desc.fp_results[fpr_next], -1_i64, leaf.bits, true, leaf)
       fpr_next = fpr_next + 1
     else
       return "an internal result needs more than #{desc.integer_args.size} integer registers" if gpr_next >= desc.integer_args.size
-      acc << LeafLoc.new(0, desc.integer_args[gpr_next], -1_i64, leaf.int? ? leaf.bits : 64, false, leaf)
+      acc << LeafLoc.new(0, desc.integer_results[gpr_next], -1_i64, leaf.int? ? leaf.bits : 64, false, leaf)
       gpr_next = gpr_next + 1
     end
     k = k + 1

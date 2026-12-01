@@ -1,0 +1,10 @@
+@[Unsafe("the fixture holds an inline asm template")]
+module x86_asm_addone
+
+def addone(x : Int64) : Int64
+  out = 0_i64
+  asm("leaq 1($1), $0" : "=r"(out) : "r"(x))
+  out
+end
+
+puts "#{addone(41_i64)}"

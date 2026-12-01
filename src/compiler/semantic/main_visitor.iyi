@@ -389,6 +389,7 @@ pub class MainVisitor < TypeNodeHost
   property current_def : Def?
   property super_barrier : String? = nil
   property current_call_block : Block?
+  @clash_call : Call?
   property current_block_context_vars : Hash(String, Type)?
   property current_yield_nodes : Array(Yield)?
   property total : Bool = false
@@ -547,6 +548,7 @@ pub class MainVisitor < TypeNodeHost
     @call_target_defs = NodeMap(Def).new
     @call_dispatch_targets = NodeMap(Array(DispatchTarget)).new
     @call_arguments = NodeMap(Array(ASTNode)).new
+    @clash_call = nil
     @var_unions = Hash(String, Type).new
     @def_var_unions = NodeMap(Hash(String, Type)).new
     @nil_candidates = Set(String).new
@@ -3280,7 +3282,13 @@ pub class MainVisitor < TypeNodeHost
     end
     return nil unless result.empty?
     if imported = @program.current_import_defs[name]?
-      imported.each { |d| result << d }
+      chosen = imported
+      if other = @program.current_import_defs["#{name}:ambiguous"]?
+        if call = @clash_call
+          chosen = resolve_import_clash(name, call.args, call, imported, other) if call.name == name
+        end
+      end
+      chosen.each { |d| result << d }
     end
     if result.empty? && !rec_type.is_a?(SemanticProgram)
       collect_candidate_defs(@program, name, result, visited)
@@ -3678,6 +3686,62 @@ pub class MainVisitor < TypeNodeHost
     end
     return Matches.new(matches, false, first_error) if matches.empty? && first_error
     Matches.new(matches, CallCover.all?(signature, matches))
+  end
+
+  # Two imports supplying a def named *name* (recorded by `add_imported_defs`): hosted
+  # `Call#lookup_using_matches` (iyi/semantic/call.cr:546-563) asks each module for matches
+  # to the call's signature, and it is an error only when both have one. A module whose
+  # defs do not accept the call yields the name to the other.
+  def resolve_import_clash(name : String, args : Array(ASTNode), call_node : Call, first : Array(Def), second : Array(Def)) : Array(Def)
+    first_matches = import_defs_match?(first, name, args, call_node)
+    second_matches = import_defs_match?(second, name, args, call_node)
+    if first_matches && second_matches
+      raise "'#{name}' is ambiguous here: it is exported by both #{import_defs_owner(first)} and #{import_defs_owner(second)}. Qualify the call, or narrow one of the imports' name lists."
+    end
+    return second.dup if second_matches && !first_matches
+    first.dup
+  end
+
+  def import_defs_owner(defs : Array(Def)) : String
+    if owner = @program.def_owner(defs.first)
+      return owner.full_name
+    end
+    ""
+  end
+
+  def import_defs_match?(defs : Array(Def), name : String, args : Array(ASTNode), call_node : Call) : Bool
+    arg_types = [] of Type
+    args.each do |arg|
+      found = child_type(arg)
+      return false if found.nil?
+      arg_types << found.as(Type)
+    end
+    named_types : Array(NamedArgumentType)? = nil
+    if named = call_node.named_args
+      collected = [] of NamedArgumentType
+      named.each do |arg|
+        found = child_type(arg.value)
+        return false if found.nil?
+        collected << NamedArgumentType.new(arg.name, found.as(Type))
+      end
+      named_types = collected
+    end
+    signature = CallSignature.new(name, arg_types, named_types, !call_node.block.nil?)
+    defs.each do |definition|
+      defining = @program.def_owner(definition)
+      next if defining.nil?
+      old_imports = @program.current_imports
+      old_defs = @program.current_import_defs
+      old_type = @current_type
+      @current_type = defining
+      enter_file_scope(definition)
+      attempt = CallMatch.attempt(type_node_system(@program), signature, definition, defining.as(ModuleType), defining.as(ModuleType))
+      @current_type = old_type
+      @program.current_imports = old_imports
+      @program.current_import_defs = old_defs
+      return true if attempt.match
+    end
+    false
   end
 
   # The overload a call resolves to, or nil when it cannot: strict mode raises
@@ -5480,7 +5544,66 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # A call-site splat (`f(*tuple)`): the hosted Splat takes its expression's type
+  # (main_visitor.cr:2177 `end_visit(Splat)`) and a tuple's element types are the call's
+  # argument types (call.cr:175-204 `lookup_matches_with_splat`). The call is resolved
+  # with one `exp[i]` argument per element, the arguments hosted cleanup leaves
+  # (call.cr:1004-1022 `replace_splats`, cleanup_transformer.cr:799); `visit(Call)` puts
+  # the written arguments back, so the typed tree keeps the Splat, as hosted's does
+  # before cleanup, and records the resolved ones for lowering in `call_arguments`.
+  # False when the splat refuses the call.
+  def expand_call_splats(node : Call) : Bool
+    return true unless node.args.any? { |arg| arg.is_a?(Splat) }
+    expanded = [] of ASTNode
+    node.args.each do |arg|
+      unless arg.is_a?(Splat)
+        expanded << arg
+        next
+      end
+      exp = arg.as(Splat).exp
+      exp.accept(self)
+      splat_type = child_type(exp)
+      if splat_type.nil?
+        untyped(node, "the splat argument was not typed")
+        return false
+      end
+      set_type(arg, splat_type.as(Type))
+      if splat_type.is_a?(TupleInstanceType)
+        index = 0
+        splat_type.as(TupleInstanceType).tuple_types.each do |element|
+          num = NumberLiteral.new(index.to_s)
+          set_type(num, @program.int32_type)
+          expanded << Call.new(exp, "[]", num).at(arg)
+          index += 1
+        end
+      elsif splat_type.is_a?(UnionType)
+        refuse_call(node, "splatting a union #{splat_type.full_name} is not yet supported")
+        return false
+      else
+        refuse_call(node, "argument to splat must be a tuple, not #{splat_type.full_name}")
+        return false
+      end
+    end
+    node.args = expanded
+    true
+  end
+
+  # The call being resolved, for `collect_scope_defs`: two imports supplying its name are
+  # told apart by its arguments (`resolve_import_clash`).
   def visit(node : Call) : Bool
+    saved = @clash_call
+    @clash_call = node
+    written = node.args
+    result = visit_call(node)
+    unless node.args.object_id == written.object_id
+      @call_arguments[node] = node.args if @call_arguments[node]?.nil?
+      node.args = written
+    end
+    @clash_call = saved
+    result
+  end
+
+  def visit_call(node : Call) : Bool
     @call_arguments.delete(node)
     if block = node.block
       @jump_block_calls[block] = node
@@ -5532,6 +5655,7 @@ pub class MainVisitor < TypeNodeHost
     else
       rec_type = @scope || @current_type
     end
+    return false unless expand_call_splats(node)
     node.args.each do |arg|
       arg.accept(self)
     end

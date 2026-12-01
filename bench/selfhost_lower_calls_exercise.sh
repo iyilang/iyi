@@ -1823,9 +1823,11 @@ prove_mutation "numeric arguments ignore their matched type" "$REPO/src/compiler
 prove_mutation "dispatched numeric arguments ignore their matched type" "$REPO/src/compiler/lower/call.iyi" \
   '          passed = lib_number_value(low, arguments[i].as(NumberLiteral), params[i])' \
   '          passed = downcast(low, passed, params[i], arg_types[i], true)' -- lower_calls_check || status=1
+# With call-site splats expanded during typing, a typing pass that writes its argument list back over the written one
+# is first seen at the splat fixture: lowering gets the expansion where the splat was written.
 prove_mutation "typing mutates the written argument list" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    CallExpansion.new(target, arguments)' '    node.args = arguments
-    CallExpansion.new(target, arguments)' -- lower_calls_check '^not ported: splat or unmatched default arguments$' lowcall_dispatch_named_arg src/compiler/semantic/main_visitor.iyi '' 'MainVisitor#call_expansion' || status=1
+    CallExpansion.new(target, arguments)' -- lower_calls_check '^lower: visit\(a primitive called with named arguments or an omitted magic default \(hosted cleanup_transformer\.cr:776-783\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_bare_splat_new || status=1
 prove_mutation "named argument match types are dropped" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      result << arg.type' '      result << arg.type if false' -- lower_calls_check || status=1
 prove_mutation "magic arguments precede named arguments" "$REPO/src/compiler/semantic/main_visitor.iyi" \

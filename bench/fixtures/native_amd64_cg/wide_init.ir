@@ -1,0 +1,53 @@
+; iyi-ir 1
+module "wide_init"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; i128 initializers (bench/native_amd64_codegen_exercise.sh): globals, a constant, a struct and an array that hold
+; one, and thread-locals, each with a high word that is not the sign of its low word. main prints the high and the
+; low word of each as it finds them in memory. wide_init_twin.c is this module in C; the two programs must print
+; the same lines. Edit the two files together.
+declare external i32 @printf(ptr, ...)
+@fmt = private constant [9 x i8] c"%ld %ld\0A\00"
+@gp = internal global i128 1512366075204170947332355369683137040, align 16
+@gn = internal global i128 -18446744073709551616, align 16
+@gm = internal global i128 -36893488147419103227, align 16
+@tp = internal thread_local(localexec) global i128 148873535527910577792896506861962919938, align 16
+@tn = internal thread_local(localexec) global i128 -18446744073709551616, align 16
+@tm = internal thread_local(localexec) global i128 -85943380639412800978945, align 16
+@kc = internal constant i128 113868807607784855471843565170400952321, align 16
+@st = internal global { i64, i128 } { i64 7, i128 -55340232221128654839 }, align 16
+@ar = internal global [2 x i128] [i128 18446744073709551616, i128 -170141183460469231731687303715884105728], align 16
+
+define internal void @show(ptr %p) {
+entry:
+  %lo = load i64, ptr %p, align 8
+  %hp = getelementptr i8, ptr %p, i64 8
+  %hi = load i64, ptr %hp, align 8
+  %r = call i32 (ptr, ...) @printf(ptr @fmt, i64 %hi, i64 %lo)
+  ret void
+}
+
+define i32 @main() {
+entry:
+  call void (ptr) @show(ptr @gp)
+  call void (ptr) @show(ptr @gn)
+  call void (ptr) @show(ptr @gm)
+  %a4 = threadlocaladdr ptr @tp
+  call void (ptr) @show(ptr %a4)
+  %a5 = threadlocaladdr ptr @tn
+  call void (ptr) @show(ptr %a5)
+  %a6 = threadlocaladdr ptr @tm
+  call void (ptr) @show(ptr %a6)
+  call void (ptr) @show(ptr @kc)
+  %sp = getelementptr { i64, i128 }, ptr @st, i64 0, i32 1
+  call void (ptr) @show(ptr %sp)
+  call void (ptr) @show(ptr @ar)
+  %ap = getelementptr [2 x i128], ptr @ar, i64 0, i64 1
+  call void (ptr) @show(ptr %ap)
+  %whole = load i128, ptr @gn, align 16
+  %sum = add i128 %whole, 1
+  %slot = alloca i128, align 16
+  store i128 %sum, ptr %slot, align 16
+  call void (ptr) @show(ptr %slot)
+  ret i32 0
+}

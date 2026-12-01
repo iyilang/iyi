@@ -297,6 +297,18 @@ fi
 echo '== 2. individual pass fixtures, determinism and idempotence'
 for name in unreachable_block merge_chain forward_empty condbr_same_targets; do fixture_check cfg-simplify "$name" changed; done
 fixture_check cfg-simplify forward_blocked_by_phi_conflict keep
+for name in thread_or thread_and thread_const thread_inverted; do fixture_check cfg-simplify "$name" changed; done
+for name in thread_shared_succ thread_two_phis thread_side_effect thread_phi_used_elsewhere thread_into_bool_phi thread_switch_edges thread_back_edge; do fixture_check cfg-simplify "$name" keep; done
+# Review fixtures for the threading rules no fixture pinned: the branch's and the value's inversions, the successor's
+# phi taking the test's own incoming, a predecessor with a second predecessor, a wrapper used outside the test, and
+# an xor with false, which is no wrapper.
+for name in thread_branch_inverted thread_value_inverted thread_succ_phi; do fixture_check cfg-simplify "$name" changed; done
+for name in thread_pred_two_preds thread_wrapper_used_elsewhere thread_xor_false; do fixture_check cfg-simplify "$name" keep; done
+# A test that is a loop header is no test. Threading its back edge, or an entry while another entry stays, gives the
+# loop a second entry, and licm and prove skip a function with an irreducible cycle: licm still hoists after cfg-simplify.
+# thread_back_edge's test is a header now; thread_self_edge keeps the self-edge refusal pinned on a test that is none.
+for name in thread_loop_header thread_loop_header_entry thread_self_edge; do fixture_check cfg-simplify "$name" keep; done
+fixture_check cfg-simplify,licm thread_loop_header_licm changed cfg-simplify
 for name in straight_line diamond loop nested_loops uninitialized_read pointer_slot i1_slot null_uninitialized unreachable_predecessor; do fixture_check mem2reg "$name" changed; done
 for name in escaping_slot volatile_slot aggregate_slot atomic_slot tls_slot stored_address unreachable_slot_use; do fixture_check mem2reg "$name" keep; done
 for name in fold_int fold_icmp_signed identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global; do fixture_check simplify "$name" changed; done
@@ -308,9 +320,45 @@ for name in keep_store keep_call keep_volatile_load keep_marking_load_used keep_
 for name in fields mixed_union single_union memset memcpy whole; do fixture_check sroa "$name" changed; done
 for name in escaping dynamic volatile volatile_memset; do fixture_check sroa "$name" keep; done
 for name in leaf_two returns bottom_up top_level runtime_marking; do fixture_check inline "$name" changed; done
-for name in guards tls_keep always_runtime_keep; do fixture_check inline "$name" keep; done
+for name in tls_keep always_runtime_keep; do fixture_check inline "$name" keep; done
+fixture_check release budget_cold_init changed inline
+fixture_check inline cold_edge_scc changed
+fixture_check inline cold_site changed
+# A recursive callee is copied once per run, so a second run may copy it again: these check the golden and
+# determinism, not idempotence. guards keeps its other refusals; only its recursive callee is copied now (R1 part 3).
+unroll_fixture_check() {
+  local pass="$1" name="$2" folder="$3" file expected
+  file="$FIXTURES/$folder/$name.ir"
+  expected="$FIXTURES/$folder/$name.out.ir"
+  if [ ! -f "$file" ] || [ ! -f "$expected" ]; then fail "missing unrolled fixture $folder/$name"; return; fi
+  if ! "$DRV" print "$(native_path "$expected")" >"$WORK/unroll-expected.ir" 2>"$WORK/unroll.err"; then
+    fail "cannot parse golden $folder/$name"; cat "$WORK/unroll.err" >&2; return
+  fi
+  if ! "$DRV" run --verify-each "$pass" "$(native_path "$file")" >"$WORK/unroll-actual.ir" 2>"$WORK/unroll.err"; then
+    fail "$pass/$name failed to run or verify"; cat "$WORK/unroll.err" >&2; return
+  fi
+  if ! cmp -s "$WORK/unroll-expected.ir" "$WORK/unroll-actual.ir"; then
+    fail "$pass/$name differs from its golden"
+    diff -u "$WORK/unroll-expected.ir" "$WORK/unroll-actual.ir" >&2 || true
+    return
+  fi
+  if ! "$DRV" run --verify-each "$pass" "$(native_path "$file")" >"$WORK/unroll-again.ir" 2>"$WORK/unroll.err"; then
+    fail "$pass/$name determinism run failed"; cat "$WORK/unroll.err" >&2; return
+  fi
+  if ! cmp -s "$WORK/unroll-actual.ir" "$WORK/unroll-again.ir"; then
+    fail "$pass/$name is nondeterministic"; return
+  fi
+  echo "  ok: $pass/$name"
+}
+unroll_fixture_check inline recursive_outside inline
+unroll_fixture_check inline guards inline
+# The budget is the module's size after each function settles: two callers take the callee and the next two are
+# refused. A second run starts from a larger module and a larger budget, so this checks the golden and determinism.
+unroll_fixture_check inline budget_settled_across_callers inline
 fixture_check deadfn roots changed
 fixture_check deadfn global_keep keep
+# A function called only from a raise path is still called.
+fixture_check deadfn raise_path_callee keep
 fixture_check deadfn asm_keep keep
 fixture_check deadfn asm_names changed
 
@@ -441,6 +489,14 @@ for file in "$FIXTURES/cse/"*.ir; do
   if [ -f "$FIXTURES/cse/$name.out.ir" ]; then fixture_check cse "$name" changed; else fixture_check cse "$name" keep; fi
   fixture_stats cse "$file"
 done
+# R2: precise marking roots and the dead zeroing memset. Two fixtures change, two keep, pinned here by name.
+for name in string_literal_loads memset_dead; do fixture_check cse "$name" changed; done
+for name in marking_flag_kept memset_live; do fixture_check cse "$name" keep; done
+# R5: the marking-root rule holds only while the flag's address stays in the function naming it. In a module where the
+# address is stored to memory, held in a global's initializer or passed to a call, every load through a pointer that
+# may be the flag stays; in one where it stays put, they merge.
+for name in marking_address_stored_keep marking_address_initializer_keep marking_address_param_keep; do fixture_check cse "$name" keep; done
+fixture_check cse marking_contained changed
 
 echo '== 2b. range proof'
 for file in "$FIXTURES/prove/"*.ir; do
@@ -615,6 +671,123 @@ except RuntimeError as exc:
 PY
 then
   fail 'alwaysinline growth contract failed'
+fi
+
+echo '== 4c. optimized programs run equal to the programs as written'
+# Every check above compares IR. This one runs code, on the one host whose native backend this gate can link and run
+# without the darwin toolchain: each native_cg fixture the x86_64 backend compiles and 24 generated programs
+# (bench/native_amd64_gen.py) are compiled as written and after the default and the release tier, linked by cc with
+# the fixtures' stand-in runtime, and must print the same bytes and exit with the same status.
+# optimized_runs_check DRIVER: 0 every run equal, 1 a run differs or an optimized program no longer compiles, 2 the
+# check could not run.
+CGDRV="$WORK/native_cg$EXE"
+optimized_runs_check() {
+  "$PY" - "$(native_path "$1")" "$(native_path "$CGDRV")" "$(native_path "$WORK/e2e")" \
+    "$(native_path "$REPO/bench/fixtures/native_cg")" "$(native_path "$REPO/bench/native_amd64_gen.py")" <<'PY'
+import glob, os, subprocess, sys
+opt, cg, work, fixtures, generator = sys.argv[1:]
+TRIPLE = 'target triple = "x86_64-unknown-linux-gnu"\n'
+LAYOUT = 'target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"\n'
+SEEDS = [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597, 2584, 4181, 6765, 10946, 17711, 28657, 46368, 75025]
+
+class Unavailable(Exception):
+    pass
+
+def call(command, timeout=120):
+    try:
+        return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Unavailable('%s: %s' % (os.path.basename(command[0]), exc))
+
+# What the program at `ir` prints and exits with, or None when the backend writes no object for it.
+def observed(ir, stem):
+    obj = stem + '.o'
+    if os.path.exists(obj):
+        os.remove(obj)
+    if call([cg, 'obj', ir, obj]).returncode != 0 or not os.path.exists(obj):
+        return None
+    linked = call(['cc', obj, runtime, '-o', stem + '.bin', '-lpthread'])
+    if linked.returncode != 0:
+        raise Unavailable('cc does not link %s: %s' % (os.path.basename(obj), linked.stderr.decode('utf-8', 'replace')[-300:]))
+    try:
+        ran = subprocess.run([stem + '.bin'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+    except subprocess.TimeoutExpired:
+        return (b'', 'timeout')
+    except OSError as exc:
+        raise Unavailable('%s: %s' % (os.path.basename(stem), exc))
+    return (ran.stdout, ran.returncode)
+
+try:
+    os.makedirs(work, exist_ok=True)
+    runtime = os.path.join(work, 'rt_stub.o')
+    built = call(['cc', '-c', os.path.join(fixtures, 'rt_stub.c'), '-o', runtime])
+    if built.returncode != 0:
+        raise Unavailable('cc does not compile rt_stub.c')
+    programs = []
+    for path in sorted(glob.glob(os.path.join(fixtures, '*.ir'))):
+        name = os.path.basename(path)[:-3]
+        with open(path, encoding='utf-8') as f:
+            lines = f.readlines()
+        lines = [TRIPLE if l.startswith('target triple = ') else LAYOUT if l.startswith('target datalayout = ') else l for l in lines]
+        target = os.path.join(work, name + '.ir')
+        with open(target, 'w', encoding='utf-8', newline='\n') as f:
+            f.writelines(lines)
+        programs.append((name, target, False))
+    for seed in SEEDS:
+        target = os.path.join(work, 'g%d.ir' % seed)
+        if call([sys.executable, generator, str(seed), target, os.path.join(work, 'g%d.expected' % seed)]).returncode != 0:
+            raise Unavailable('the generator failed for seed %d' % seed)
+        programs.append(('g%d' % seed, target, True))
+    runs = equal = changed = refused = 0
+    differing = []
+    for name, ir, required in programs:
+        stem = os.path.join(work, name)
+        reference = observed(ir, stem)
+        if reference is None:
+            if required:
+                raise Unavailable('the backend does not compile generated program %s' % name)
+            refused += 1
+            continue
+        printed = call([opt, 'print', ir])
+        for tier in ('default', 'release'):
+            runs += 1
+            optimized = call([opt, 'run', '--no-verify', tier, ir])
+            if optimized.returncode != 0:
+                differing.append('%s %s: the tier fails: %s' % (tier, name, optimized.stderr.decode('utf-8', 'replace')[:200].strip()))
+                continue
+            if optimized.stdout != printed.stdout:
+                changed += 1
+            with open(stem + '.' + tier + '.ir', 'wb') as f:
+                f.write(optimized.stdout)
+            got = observed(stem + '.' + tier + '.ir', stem + '.' + tier)
+            if got is None:
+                differing.append('%s %s: the backend compiles the program as written and not the optimized one' % (tier, name))
+            elif got != reference:
+                differing.append('%s %s: exits %s, as written %s%s' % (tier, name, got[1], reference[1], '' if got[0] == reference[0] else ', and prints other bytes'))
+            else:
+                equal += 1
+    for line in differing[:12]:
+        print('  differs: ' + line)
+    print('  %d optimized runs, %d equal to the program as written; the tier changed the IR of %d; %d fixtures the x86_64 backend does not compile' % (runs, equal, changed, refused))
+    if runs < 2 * len(SEEDS) or changed == 0:
+        raise Unavailable('too few programs ran, or no tier changed any of them')
+    sys.exit(1 if differing else 0)
+except Unavailable as exc:
+    print('optimized runs unavailable: %s' % exc, file=sys.stderr)
+    sys.exit(2)
+PY
+}
+runs_optimized=0
+if [ "$HOST_ID" = linux-x86_64 ] && command -v cc >/dev/null 2>&1; then
+  if ./bin/iyi build -o "$(native_path "$CGDRV")" src/compiler/tools/native_cg.iyi >"$WORK/cg.build.log" 2>&1; then
+    runs_optimized=1
+    optimized_runs_check "$DRV" || fail 'an optimized program does not run equal to the program as written'
+  else
+    cat "$WORK/cg.build.log" >&2
+    fail 'native_cg did not build'
+  fi
+else
+  host_limited 'optimized programs are run on Linux x86_64 with cc; on this host the optimizer is checked by its IR alone'
 fi
 
 echo '== 5. diamond-chain scaling'
@@ -1071,6 +1244,79 @@ prove_mutation 'M11: mutable globals are not constants' src/compiler/ir/opt/simp
   '    return nil if false # mutation S8-global: only immutable globals fold' \
   -- mutation_check M11 simplify constant_global_keep || fail 'M11 was not caught'
 mutation_result M11
+prove_mutation 'R3M1: a known incoming takes the opposite successor' src/compiler/ir/opt/cfg_simplify.iyi \
+  '    target = ((bit ^ parity) == 1) ? term.targets[0] : term.targets[1]' \
+  '    target = ((bit ^ parity) == 1) ? term.targets[1] : term.targets[0] # mutation R3-opposite: the wrong successor' \
+  -- mutation_check R3M1 cfg-simplify thread_and || fail 'R3M1 was not caught'
+mutation_result R3M1
+prove_mutation 'R3M2: a successor takes a second incoming from one predecessor' src/compiler/ir/opt/cfg_simplify.iyi \
+  '    return false if fterm.targets.any? { |t| t == target }' \
+  '    nil # mutation R3-I3: the shared-successor refusal is dropped' \
+  -- mutation_check R3M2 cfg-simplify thread_shared_succ || fail 'R3M2 was not caught'
+mutation_result R3M2
+prove_mutation 'R3M3: only constant incomings are known' src/compiler/ir/opt/cfg_simplify.iyi \
+  '    return -1 unless from.preds.size == 1' \
+  '    return -1 # mutation R3-constants: the predecessor branch is not used' \
+  -- mutation_check R3M3 cfg-simplify thread_and || fail 'R3M3 was not caught'
+mutation_result R3M3
+prove_mutation 'R3M4: xor wrappers do not invert the test' src/compiler/ir/opt/cfg_simplify.iyi \
+  '      parity = 1 - parity if inst.op == Op::Xor' \
+  '      nil # mutation R3-parity: the inversion of a xor wrapper is ignored' \
+  -- mutation_check R3M4 cfg-simplify thread_inverted || fail 'R3M4 was not caught'
+mutation_result R3M4
+prove_mutation 'R3M5: the test value may have uses outside the test' src/compiler/ir/opt/cfg_simplify.iyi \
+  '      return false unless du.use_count(block.insts[i]) == 1' \
+  '      nil # mutation R3-use: a use outside the test is allowed' \
+  -- mutation_check R3M5 cfg-simplify thread_phi_used_elsewhere || fail 'R3M5 was not caught'
+mutation_result R3M5
+prove_mutation 'R3M6: other instructions may sit in the test' src/compiler/ir/opt/cfg_simplify.iyi \
+  '      return -1 unless cur == inst && bool_wrapper?(inst)' \
+  '      if cur != inst
+        i = i - 1
+        next # mutation R3-shape: other instructions are skipped
+      end
+      return -1 unless bool_wrapper?(inst)' \
+  -- mutation_check R3M6 cfg-simplify thread_side_effect || fail 'R3M6 was not caught'
+mutation_result R3M6
+prove_mutation 'R3M7: a block with a second phi is a test' src/compiler/ir/opt/cfg_simplify.iyi \
+  '      return -1 unless cur == inst && bool_wrapper?(inst)' \
+  '      if cur != inst
+        i = i - 1
+        next # mutation R3-shape: a second phi is skipped
+      end
+      return -1 unless bool_wrapper?(inst)' \
+  -- mutation_check R3M7 cfg-simplify thread_two_phis || fail 'R3M7 was not caught'
+mutation_result R3M7
+prove_mutation 'R3M8: a successor with an i1 phi may gain an incoming' src/compiler/ir/opt/cfg_simplify.iyi \
+  '      return false if phi.type.int? && phi.type.bits == 1' \
+  '      nil # mutation R3-boolphi: an i1 phi may gain an incoming' \
+  -- mutation_check R3M8 cfg-simplify thread_into_bool_phi || fail 'R3M8 was not caught'
+mutation_result R3M8
+prove_mutation 'R3M9: a predecessor with two edges to the block is threaded' src/compiler/ir/opt/cfg_simplify.iyi \
+  '  count == 1 ? slot : -1' \
+  '  slot # mutation R3-edges: several edges to the block are not refused' \
+  -- mutation_check R3M9 cfg-simplify thread_switch_edges || fail 'R3M9 was not caught'
+mutation_result R3M9
+prove_mutation 'R3M10: an edge may become a self edge' src/compiler/ir/opt/cfg_simplify.iyi \
+  '    return false if target == block || target == from' \
+  '    return false if target == block # mutation R3-self: a self edge is allowed' \
+  -- mutation_check R3M10 cfg-simplify thread_self_edge || fail 'R3M10 was not caught'
+mutation_result R3M10
+prove_mutation 'R3M11: a loop header is a test (back edge)' src/compiler/ir/opt/cfg_simplify.iyi \
+  '    return false if loop_header?(block) # mutation R3-header: a loop header is no test' \
+  '    nil # mutation R3-header: a loop header is no test' \
+  -- mutation_check R3M11 cfg-simplify thread_loop_header || fail 'R3M11 was not caught'
+mutation_result R3M11
+prove_mutation 'R3M12: a loop header is a test (entry edge)' src/compiler/ir/opt/cfg_simplify.iyi \
+  '    return false if loop_header?(block) # mutation R3-header: a loop header is no test' \
+  '    nil # mutation R3-header: a loop header is no test' \
+  -- mutation_check R3M12 cfg-simplify thread_loop_header_entry || fail 'R3M12 was not caught'
+mutation_result R3M12
+prove_mutation 'R3M13: a loop header is a test (licm after cfg-simplify)' src/compiler/ir/opt/cfg_simplify.iyi \
+  '    return false if loop_header?(block) # mutation R3-header: a loop header is no test' \
+  '    nil # mutation R3-header: a loop header is no test' \
+  -- mutation_check R3M13 cfg-simplify,licm thread_loop_header_licm cfg-simplify || fail 'R3M13 was not caught'
+mutation_result R3M13
 prove_mutation 'M12: stores invalidate earlier loads' src/compiler/ir/opt/cse.iyi \
   '        version = @boundaries[inst] # mutation CSE-store: invalidate loads at each store' \
   '        version = @entry_version[block] # mutation CSE-store: invalidate loads at each store' \
@@ -1081,6 +1327,41 @@ prove_mutation 'M13: opaque accesses cannot be merged' src/compiler/ir/opt/cse.i
   '      if false # mutation CSE-opaque: preserve opaque operations' \
   -- mutation_check M13 cse opaque_keep || fail 'M13 was not caught'
 mutation_result M13
+prove_mutation 'R2a: a constant reaches the flag only through its operands' src/compiler/ir/opt/cse.iyi \
+  '    return false unless constant_node?(value) # mutation R2-root: only a constant that reaches the flag is a root' \
+  '    return true if value.as(Inst).op == Op::ConstExpr # mutation R2-root: only a constant that reaches the flag is a root' \
+  -- mutation_check R2a cse string_literal_loads || fail 'R2a was not caught'
+mutation_result R2a
+prove_mutation 'R2b: an escaping address falls back to every returned value' src/compiler/ir/opt/cse.iyi \
+  '    return unless @escaped # mutation R2-escape: the fallback runs only when the address escapes' \
+  '    return unless false # mutation R2-escape: the fallback runs only when the address escapes' \
+  -- mutation_check R2b cse marking_flag_kept || fail 'R2b was not caught'
+mutation_result R2b
+prove_mutation 'R2c: a read of the zeroed object ends the window' src/compiler/ir/opt/cse.iyi \
+  '    return false if reads_memory?(inst) # mutation R2-read: a read of the zeroed object ends the window' \
+  '    return false if false # mutation R2-read: a read of the zeroed object ends the window' \
+  -- mutation_check R2c cse memset_live || fail 'R2c was not caught'
+mutation_result R2c
+prove_mutation 'R5a: an address escaping another function is ignored' src/compiler/ir/opt/cse.iyi \
+  '    @escaped = !@contained # mutation R5-module: an address escaping any function opens every function' \
+  '    @escaped = false # mutation R5-module: an address escaping any function opens every function' \
+  -- mutation_check R5a cse marking_address_stored_keep || fail 'R5a was not caught'
+mutation_result R5a
+prove_mutation 'R5b: the module check misses a function whose address escapes' src/compiler/ir/opt/cse.iyi \
+  '    return false if flow.escaped' \
+  '    nil # mutation R5-scan: a function whose address escapes is not seen' \
+  -- mutation_check R5b cse marking_address_stored_keep || fail 'R5b was not caught'
+mutation_result R5b
+prove_mutation 'R5c: the module check misses an initializer holding the address' src/compiler/ir/opt/cse.iyi \
+  '      return false if roots.root?(init)' \
+  '      nil # mutation R5-init: an initializer holding the address is not seen' \
+  -- mutation_check R5c cse marking_address_initializer_keep || fail 'R5c was not caught'
+mutation_result R5c
+prove_mutation 'R5d: an escaped address never arrives as a parameter' src/compiler/ir/opt/cse.iyi \
+  '    return true if @escaped && pointer.is_a?(Param) # mutation R5-param: an escaped address may arrive as a parameter' \
+  '    return true if false # mutation R5-param: an escaped address may arrive as a parameter' \
+  -- mutation_check R5d cse marking_address_param_keep || fail 'R5d was not caught'
+mutation_result R5d
 prove_mutation 'M14: a fact belongs only to its own successor' src/compiler/ir/opt/prove.iyi \
   '        truth = @cfg.index(term.targets[0]) == block # mutation M14: opposite successor fact' \
   '        truth = @cfg.index(term.targets[0]) != block # mutation M14: opposite successor fact' \
@@ -1126,6 +1407,31 @@ prove_mutation 'S6P3: count earlier dispatch starts' src/compiler/ir/opt/inline.
   '        return true if length + 1 > 5 # mutation S6P3: earlier chain starts also count' \
   -- generated_mutation_check S6P3 inline dispatch5 || fail 'S6P3 was not caught'
 mutation_result S6P3
+prove_mutation 'R1S: a function is charged its net size change' src/compiler/ir/opt/pipeline.iyi \
+  '            inline_budget.settle(start_used, start_size, fn)' \
+  '            nil' \
+  -- mutation_check R1S release budget_cold_init inline || fail 'R1S was not caught'
+mutation_result R1S
+prove_mutation 'R1A: no inlining between members of one group' src/compiler/ir/opt/inline.iyi \
+  '  return false if callee == fn || graph.same_component?(fn, callee)' \
+  '  return false if callee == fn # mutation R1A: members of one group inline each other' \
+  -- mutation_check R1A inline recursive_outside || fail 'R1A was not caught'
+mutation_result R1A
+prove_mutation 'R1C: a raise-path call adds no call-graph edge' src/compiler/ir/opt/callgraph.iyi \
+  '              @edges[k] << to unless is_cold' \
+  '              @edges[k] << to # mutation R1C: raise-path calls form groups' \
+  -- mutation_check R1C inline cold_edge_scc || fail 'R1C was not caught'
+mutation_result R1C
+prove_mutation 'R1K: no inlining into a raise path' src/compiler/ir/opt/inline.iyi \
+  '        next if owner_index < cold.size && cold[owner_index] && !source_mandated?(callee, site)' \
+  '        next if false # mutation R1K: raise paths take inlined copies' \
+  -- mutation_check R1K inline cold_site || fail 'R1K was not caught'
+mutation_result R1K
+prove_mutation 'R1R: a recursive callee is copied in round 0 only' src/compiler/ir/opt/inline.iyi \
+  '  return false if budget.round > 0 && graph.recursive?(callee)' \
+  '  return false if false # mutation R1R: recursive callees are copied in round 1 too' \
+  -- mutation_check R1R inline recursive_outside || fail 'R1R was not caught'
+mutation_result R1R
 prove_mutation 'S9B2: early barrier never removes a heap destination' src/compiler/ir/opt/barrier.iyi \
   '    return stack if stack_only # mutation S9B2: early pass must not remove a heap barrier' \
   '    return true if stack_only # mutation S9B2: early pass must not remove a heap barrier' \
@@ -1522,6 +1828,28 @@ prove_mutation 'S9R5h: a second candidate in a shared set is poisoned' src/compi
       nil # mutation S9-poison-candidate: the second candidate of a shared set stays promotable' \
   -- mutation_check S9R5h escape mixed_candidates || fail 'S9R5h was not caught'
 mutation_result S9R5h
+# The runs of section 4c catch a broken copy with no golden at all: a store counted as having no effect is deleted,
+# and the programs print other bytes.
+optimized_mutation_check() {
+  local status="$WORK/E2E.status" rc=0
+  printf '2\n' >"$status"
+  if ! build_driver "$MUTANT"; then
+    echo 'mutant E2E did not build' >&2; cat "$WORK/build.log" >&2; return 2
+  fi
+  optimized_runs_check "$MUTANT" >"$WORK/e2e-mutant.log" 2>&1 || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    cat "$WORK/e2e-mutant.log" >&2; return 2
+  fi
+  printf '%s\n' "$rc" >"$status"
+  return "$rc"
+}
+if [ "$runs_optimized" -eq 1 ]; then
+  prove_mutation 'E2E: stores without side effects, seen by running the optimized programs' src/compiler/ir/opt/effects.iyi \
+    '  return true if i.op == Op::Store # mutation M2: stores have side effects' \
+    '  return false if i.op == Op::Store # mutation M2: stores have side effects' \
+    -- optimized_mutation_check || fail 'E2E was not caught'
+  mutation_result E2E
+fi
 echo '== 8. verdict'
 if [ "$failed" -eq 0 ]; then
   echo 'ALL NATIVE OPT CHECKS PASSED!'

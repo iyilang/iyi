@@ -64,6 +64,9 @@ bench/fixtures/formatter_proc_literal.iyi
 bench/fixtures/formatter_tuple_type.iyi
 bench/fixtures/formatter_wrapping_operators.iyi
 bench/fixtures/fwd_generic_probe.iyi
+bench/fixtures/glob_import/unit.iyi
+bench/fixtures/import_clash/left.iyi
+bench/fixtures/import_clash/right.iyi
 bench/fixtures/inherited_unit_name/inhname/reader.iyi
 bench/fixtures/inherited_unit_name/inhname/scanner.iyi
 bench/fixtures/inherited_unit_name/main.iyi
@@ -498,6 +501,7 @@ bench/fixtures/native_cg/fp.iyi
 bench/fixtures/native_cg/frame64k.iyi
 bench/fixtures/native_cg/globals.iyi
 bench/fixtures/native_cg/iyiagg.iyi
+bench/fixtures/native_cg/iyiresult.iyi
 bench/fixtures/native_cg/iyiwide.iyi
 bench/fixtures/native_cg/loop.iyi
 bench/fixtures/native_cg/mem.iyi
@@ -640,6 +644,7 @@ bench/fixtures/sem_arms_numeric.iyi
 bench/fixtures/sem_arms_numeric_ambiguous.iyi
 bench/fixtures/sem_arms_numeric_parent.iyi
 bench/fixtures/sem_arms_numeric_union.iyi
+bench/fixtures/sem_arms_object_in.iyi
 bench/fixtures/sem_arms_order.iyi
 bench/fixtures/sem_arms_partial.iyi
 bench/fixtures/sem_arms_path_join.iyi
@@ -664,6 +669,7 @@ bench/fixtures/sem_bodies_block_nil_value.iyi
 bench/fixtures/sem_bodies_block_output.iyi
 bench/fixtures/sem_bodies_block_parameter_shadow.iyi
 bench/fixtures/sem_bodies_block_writer_type.iyi
+bench/fixtures/sem_bodies_call_splat.iyi
 bench/fixtures/sem_bodies_capture_free_output.iyi
 bench/fixtures/sem_bodies_capture_none.iyi
 bench/fixtures/sem_bodies_class_method_constant.iyi
@@ -676,6 +682,7 @@ bench/fixtures/sem_bodies_defaults.iyi
 bench/fixtures/sem_bodies_defer.iyi
 bench/fixtures/sem_bodies_digest_reach.iyi
 bench/fixtures/sem_bodies_enum_member.iyi
+bench/fixtures/sem_bodies_float_autocast.iyi
 bench/fixtures/sem_bodies_flow.iyi
 bench/fixtures/sem_bodies_flow_assign.iyi
 bench/fixtures/sem_bodies_flow_early_exit.iyi
@@ -736,6 +743,7 @@ bench/fixtures/sem_bodies_trait_associated_union.iyi
 bench/fixtures/sem_bodies_trait_def.iyi
 bench/fixtures/sem_bodies_trait_dispatch.iyi
 bench/fixtures/sem_bodies_trait_requirement.iyi
+bench/fixtures/sem_bodies_trait_unit_name.iyi
 bench/fixtures/sem_bodies_tuple_scalar.iyi
 bench/fixtures/sem_bodies_union.iyi
 bench/fixtures/sem_bodies_union_generic.iyi
@@ -760,6 +768,8 @@ bench/fixtures/sem_err_cvar_no_init.iyi
 bench/fixtures/sem_err_empty_enum.iyi
 bench/fixtures/sem_err_impl_non_trait.iyi
 bench/fixtures/sem_err_impl_trait_for_trait.iyi
+bench/fixtures/sem_err_import_ambiguous_call.iyi
+bench/fixtures/sem_err_import_ambiguous_type.iyi
 bench/fixtures/sem_err_include_trait.iyi
 bench/fixtures/sem_err_indirect_recursive_struct.iyi
 bench/fixtures/sem_err_ivar_type_mismatch.iyi
@@ -879,7 +889,9 @@ bench/fixtures/semdecl_enum_host_flags.iyi
 bench/fixtures/semdecl_enum_member_type.iyi
 bench/fixtures/semdecl_enum_primitives.iyi
 bench/fixtures/semdecl_enums_consts.iyi
+bench/fixtures/semdecl_import_clash_unused.iyi
 bench/fixtures/semdecl_import_deferred_cvar.iyi
+bench/fixtures/semdecl_import_glob.iyi
 bench/fixtures/semdecl_ivar_array_arg.iyi
 bench/fixtures/semdecl_ivar_call_declined.iyi
 bench/fixtures/semdecl_ivar_call_guess.iyi
@@ -1016,6 +1028,7 @@ bench/fixtures/t6_scope/no_imports.iyi
 bench/fixtures/t6_scope/types.iyi
 bench/fixtures/t6_scope/visitor.iyi
 bench/fixtures/total_unresolved_superclass.iyi
+bench/fixtures/trait_unit/maker.iyi
 bench/fixtures/typed_bodies_dump.iyi
 bench/fixtures/typed_bodies_flow.iyi
 bench/fixtures/typed_bodies_merge.iyi
@@ -1132,11 +1145,16 @@ src/compiler/macros/site_scan.iyi
 src/compiler/macros/type_facts.iyi
 src/compiler/native/aarch64/abi.iyi
 src/compiler/native/aarch64/asm.iyi
+src/compiler/native/aarch64/encode.iyi
 src/compiler/native/aarch64/fold.iyi
 src/compiler/native/aarch64/isel.iyi
 src/compiler/native/aarch64/opcodes.iyi
 src/compiler/native/aarch64/regs.iyi
 src/compiler/native/amd64/abi.iyi
+src/compiler/native/amd64/asm.iyi
+src/compiler/native/amd64/encode_fn.iyi
+src/compiler/native/amd64/isel.iyi
+src/compiler/native/amd64/opcodes.iyi
 src/compiler/native/amd64/regs.iyi
 src/compiler/native/asm/inventory.iyi
 src/compiler/native/const_expr.iyi
@@ -1157,6 +1175,7 @@ src/compiler/native/regalloc.iyi
 src/compiler/native/regalloc_linear.iyi
 src/compiler/native/rt/builtins_text.iyi
 src/compiler/native/rt/start_wasm32_text.iyi
+src/compiler/native/targets.iyi
 src/compiler/native/thread_locals.iyi
 src/compiler/native/wasm/leb.iyi
 src/compiler/native/wasm/module.iyi

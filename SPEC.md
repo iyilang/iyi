@@ -64,7 +64,7 @@ own reference accepts.
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
 | iyi's own prelude | 37,353 lines, of which 4,785 are the library held to the 4,785 ceiling (7,694 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
-| hosted compiler | 155,909 lines of Crystal |
+| hosted compiler | 155,984 lines of Crystal |
 | artifact format | `.iyimod` v65, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
 | what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
@@ -1094,7 +1094,7 @@ Checking it moved two things and left the shape alone.
 
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
-| Compiler | 24,984 lines, **written in Crystal** | 155,909 lines, Crystal, forked |
+| Compiler | 24,984 lines, **written in Crystal** | 155,984 lines, Crystal, forked |
 | Library | 8,161 lines (3,551 of it core) | 37,353-line own prelude + 131,095 in std |
 | Specs | 21,146 lines | 18,030 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
@@ -11520,7 +11520,7 @@ command that costs a terminal and buys nothing is not a command.
 > environment and the forked child takes it, but a process remembers things
 > it read before the fork, and four of them were the daemon's: the cache
 > directory (`CacheDir` keeps its first answer), the search path and the
-> `Crystal::PATH`, `CACHE_DIR` and `LIBRARY_PATH` constants (all made with
+> predefined `PATH`, `CACHE_DIR` and `LIBRARY_PATH` constants (all made with
 > the program the prelude was analysed in), `CC` (a constant read at load),
 > and on macOS the deployment target and SDK (`Config.host_target`, which is
 > in the prelude key). A client with its own `IYI_CACHE_DIR` built into the

@@ -569,7 +569,7 @@ class Iyi::Command
         # that the client does not is not this build's either. What the build
         # reads from it is the client's: where the cache is (once `CacheDir`
         # forgets the daemon's, below), the search path and the
-        # `Crystal::PATH`, `CACHE_DIR` and `LIBRARY_PATH` constants (made again
+        # predefined `PATH`, `CACHE_DIR` and `LIBRARY_PATH` constants (made again
         # when the prelude is adopted), `CC` and the linker `PATH` finds,
         # which mirror a package comes from, and on macOS the deployment
         # target and SDK (`Config.host_target`).

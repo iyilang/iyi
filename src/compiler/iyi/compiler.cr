@@ -58,12 +58,17 @@ module Iyi
     # Read at each use, not once at load: a build daemon's forked child takes
     # its client's environment, and a constant kept the daemon's `CC`, so the
     # daemon linked with its own while the build's record named the client's.
+    #
+    # Read past the build's recorder. `CC` is the linker's environment
+    # (`BuildInputs::CHILD_ENV`): a full recorder holds it whatever the build
+    # reads, and a stale one keeps it out of the compiler's fingerprint,
+    # where a link is keyed by the toolchain instead.
     def self.default_linker : String
-      ENV["CC"]? || {{ env("IYI_CONFIG_CC") || "cc" }}
+      Crystal::System::Env.get("CC") || {{ env("IYI_CONFIG_CC") || "cc" }}
     end
 
     def self.msvc_linker : String
-      ENV["CC"]? || {{ env("IYI_CONFIG_CC") || "cl.exe" }}
+      Crystal::System::Env.get("CC") || {{ env("IYI_CONFIG_CC") || "cl.exe" }}
     end
 
     # A source to the compiler: its filename and source code.
@@ -456,10 +461,10 @@ module Iyi
       program.filename = sources.first.filename
 
       # And this build's environment where the program holds a copy of it:
-      # `Crystal::CACHE_DIR`, `Crystal::PATH` and `Crystal::LIBRARY_PATH`
-      # are fixed when a program is made, and this one was made by a daemon
-      # from its own environment. `{{ Crystal::CACHE_DIR }}` in a client's
-      # program named the daemon's directory, not the client's.
+      # the predefined constants `CACHE_DIR`, `PATH` and `LIBRARY_PATH`
+      # (`define_crystal_constants`) are fixed when a program is made, and
+      # this one was made by a daemon from its own environment. A macro
+      # reading `CACHE_DIR` in a client's program got the daemon's directory.
       program.adopt_environment_constants
 
       # And this build's search path, made again here rather than kept. The

@@ -125,7 +125,7 @@ module Iyi
           # override first, else the component-wise minimum of the resolved macOS
           # SDK version and OS product version. If neither is available, LLVM's
           # default triple is kept.
-          if min_version = ENV["MACOSX_DEPLOYMENT_TARGET"]?
+          if min_version = macos_target_env[0]
             triple = "#{target.architecture}-#{target.vendor}-macosx#{min_version}"
             target = Iyi::Codegen::Target.new(triple)
           else
@@ -144,8 +144,11 @@ module Iyi
       target
     end
 
+    # Past the build's recorder, as `Compiler.default_linker` reads `CC`: both
+    # are the linker's environment (`BuildInputs::CHILD_ENV`), which a stale
+    # recorder keeps out of the compiler's fingerprint.
     private def self.macos_target_env : {String?, String?}
-      {ENV["MACOSX_DEPLOYMENT_TARGET"]?, ENV["SDKROOT"]?}
+      {Crystal::System::Env.get("MACOSX_DEPLOYMENT_TARGET"), Crystal::System::Env.get("SDKROOT")}
     end
 
     def self.linux_runtime_libc

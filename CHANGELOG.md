@@ -1392,7 +1392,7 @@
   kept that answer, so a client with another `IYI_CACHE_DIR`,
   `XDG_CACHE_HOME` or `HOME` had its objects, link templates and
   up-to-date record written into the daemon's directory. Its next direct
-  build found nothing to reuse and built again, and `Crystal::CACHE_DIR`
+  build found nothing to reuse and built again, and the `CACHE_DIR` constant
   in its program named the daemon's directory. The child now forgets the
   remembered directory after the environment swap, and an adopted prelude
   takes the build's `CACHE_DIR`. The daemon is POSIX-only (Windows has no
@@ -1404,7 +1404,7 @@
   was worked out in the daemon before it forked. An adopted prelude kept
   the daemon's search path, so a client with one more `IYI_PATH` entry
   got "can't find file" for a module a direct build found, and
-  `Crystal::PATH` and `Crystal::LIBRARY_PATH` named the daemon's values.
+  the predefined `PATH` and `LIBRARY_PATH` constants named the daemon's values.
   `CC` was a constant read when the compiler loaded, so the daemon linked
   with its own driver while the build's record named the client's. On
   macOS, `Config.host_target` (which reads `MACOSX_DEPLOYMENT_TARGET` and

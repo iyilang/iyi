@@ -14,6 +14,7 @@ import compiler/semantic/top_level::{InstanceVarInitializer}
 import compiler/semantic/top_level::{NoReturnType}
 import compiler/semantic/top_level::{LibFun, LibType}
 import compiler/semantic/top_level::{VoidType}
+import compiler/semantic/top_level::{TypeParameterType}
 import compiler/semantic/top_level::{normalize_path}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
@@ -2246,6 +2247,20 @@ pub class MainVisitor < TypeNodeHost
         end
       end
     end
+    # A class method called through the bare generic name (`Box.who` inside `Box(T)`) has no instance, so its type
+    # variables are bound to nothing: hosted refuses a read of one (type_lookup.cr:506-518,
+    # check_cant_infer_generic_type_parameter).
+    if !node.global && (meta = @scope).is_a?(MetaclassType)
+      generic = meta.as(MetaclassType).instance_type
+      if generic.is_a?(GenericClassType) || generic.is_a?(GenericModuleType)
+        vars = generic.is_a?(GenericClassType) ? generic.as(GenericClassType).type_vars : generic.as(GenericModuleType).type_vars
+        first = node.names.first
+        if vars.includes?(first) && @program.lookup_type_path?(node, @current_type).is_a?(TypeParameterType)
+          desc = generic.is_a?(GenericModuleType) ? "generic module" : (generic.struct? ? "generic struct" : "generic class")
+          return refuse(node, "can't infer the type parameter #{first} for the #{desc} #{generic.to_s}. Please provide it explicitly")
+        end
+      end
+    end
     t = @program.lookup_type_path(node, @current_type)
     # Hosted main_visitor.cr:237-248 types a simple alias as its underlying type.
     t = @program.remove_alias(t) if t.is_a?(AliasType)
@@ -2307,7 +2322,17 @@ pub class MainVisitor < TypeNodeHost
     if scope = @scope
       # Hosted macros/interpreter.cr:735-737 exposes the instance type of a
       # metaclass and strips virtuality from @type.
-      return TypeQueries.instance_type(scope).devirtualize.full_name
+      owner = TypeQueries.instance_type(scope).devirtualize
+      # A class method called through the bare generic name (`Box.who` inside `Box(T)`) is typed with the
+      # uninstantiated generic as its scope. Hosted prints it with its type variables, a splat one starred
+      # (types.cr GenericType#to_s_with_options): `{{@type}}` and `Class#to_s` (`{{ @type.name.stringify }}`) say `Box(T)`.
+      if owner.is_a?(GenericClassType) || owner.is_a?(GenericModuleType)
+        vars = owner.is_a?(GenericClassType) ? owner.as(GenericClassType).type_vars : owner.as(GenericModuleType).type_vars
+        splat = owner.is_a?(GenericClassType) ? owner.as(GenericClassType).splat_index : owner.as(GenericModuleType).splat_index
+        printed = vars.map_with_index { |var, i| i == splat ? "*#{var}" : var }
+        return "#{owner.full_name}(#{printed.join(", ")})"
+      end
+      return owner.full_name
     end
     ""
   end

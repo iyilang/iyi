@@ -28,6 +28,9 @@ pub class MacroTypeFacts
   # then asks it with the other node's key.
   property type_key : UInt64 = 0_u64
   property implements : Proc(UInt64, Bool)? = nil
+  # The type's name without generic arguments, hosted `to_s(generic_args: false)` (types.cr:2225-2235, 2480-2482):
+  # `Box` for `Box(T)` and for `Box(Int32)`. Nil when the caller did not work it out.
+  property bare_name : String? = nil
 
   def initialize
     @constants = Hash(String, String).new

@@ -135,6 +135,8 @@ bench/fixtures/lowcall_fun_body.iyi run-equal
 bench/fixtures/lowcall_fun_body.iyi@linux-x86_64 native
 bench/fixtures/lowcall_generic_bare_class_method.iyi run-equal
 bench/fixtures/lowcall_generic_bare_class_method.iyi@linux-x86_64 native
+bench/fixtures/lowcall_generic_bare_self_name.iyi run-equal
+bench/fixtures/lowcall_generic_bare_self_name.iyi@linux-x86_64 native
 bench/fixtures/lowcall_generic_metaclass_probe.iyi run-equal
 bench/fixtures/lowcall_generic_metaclass_probe.iyi@linux-x86_64 native
 bench/fixtures/lowcall_generic_restriction.iyi run-equal

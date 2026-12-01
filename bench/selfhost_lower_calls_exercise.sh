@@ -398,6 +398,35 @@ else
   echo "  block-bound free-variable dispatch: hosted accepted; port explicitly refused"
 fi
 
+# `T` read in a class method called through the bare generic name: both compilers refuse it by hosted's name.
+bare_type_param_message="can't infer the type parameter T for the generic class Cell(T). Please provide it explicitly"
+bare_type_param_check() {
+  local driver="$1" fixture="$REPO/bench/fixtures/lowcallwait_generic_bare_type_param.iyi"
+  "$driver" emit "$(native_path "$fixture")" "$WORK_NATIVE/lowcall_super.oracle.ll" > "$WORK/bare_type_param.out" 2> "$WORK/bare_type_param.err"
+  local result=$?
+  if port_refusal "$result" "$WORK/bare_type_param.err" && grep -Fq "$bare_type_param_message" "$WORK/bare_type_param.err"; then return 0; fi
+  echo "decisive: a type parameter read through the bare generic name is not refused by name (exit $result: $(awk 'NR == 1' "$WORK/bare_type_param.err"))"
+  return 1
+}
+bare_type_param_mutant() {
+  if ! "$IYI" build -o "$WORK_NATIVE/bare_type_param_mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/bare_type_param_mut.build.log" 2>&1; then
+    invalid_mutation "$WORK/bare_type_param_mut.build.log"
+    return $?
+  fi
+  bare_type_param_check "$WORK/bare_type_param_mut$EXE"
+}
+if "$IYI" build --prelude empty -o "$WORK_NATIVE/bare_type_param.hosted$EXE" "$REPO_NATIVE/bench/fixtures/lowcallwait_generic_bare_type_param.iyi" > "$WORK/bare_type_param.hosted.log" 2>&1; then
+  echo "  bare generic type parameter: hosted compiler unexpectedly accepted"
+  status=1
+elif ! grep -Fq "$bare_type_param_message" "$WORK/bare_type_param.hosted.log" || ! bare_type_param_check "$WORK/port$EXE"; then
+  echo "  bare generic type parameter: the refusal is not named as hosted names it"
+  cat "$WORK/bare_type_param.err" "$WORK/bare_type_param.hosted.log" 2>/dev/null | head -20
+  status=1
+else
+  echo "  bare generic type parameter: hosted and port refuse it by the same name"
+fi
+prove_mutation "a type parameter read through the bare generic name is not refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if vars.includes?(first) && @program.lookup_type_path?(node, @current_type).is_a?(TypeParameterType)' '        if false' -- bare_type_param_mutant || status=1
 
 echo
 echo "== 3. End to end: each fixture the port lowers identically, built natively and run"
@@ -558,8 +587,8 @@ meta_name_mutation_check() {
   return 2
 }
 prove_mutation "metaclass macro scope uses its instance type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  "      return TypeQueries.instance_type(scope).devirtualize.full_name" \
-  "      return scope.full_name" -- meta_name_mutation_check || status=1
+  "      owner = TypeQueries.instance_type(scope).devirtualize" \
+  "      owner = scope" -- meta_name_mutation_check || status=1
 
 
 echo
@@ -1585,6 +1614,10 @@ prove_mutation "a call's result is discarded for nil" "$REPO/src/compiler/lower/
   "    low.last = inst" "    low.last = llvm_nil(low)" -- lower_calls_check '^lower: visit\(binary &\+ with operand IR types %Nil and %Nil inconsistent with Int32 and Int32 \(hosted codegen_binary_op\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_bare_splat_new || status=1
 prove_mutation "a class method through the bare generic name is refused" "$REPO/src/compiler/lower/call.iyi" \
   "inst.is_a?(EnumType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)" "inst.is_a?(EnumType)) && !inst.is_a?(NilType)" -- lower_calls_check '^lower: visit\(a class method call on Cell\(T\)\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_class_method || status=1
+prove_mutation "a class method through the bare generic name names its scope without type variables" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        return "#{owner.full_name}(#{printed.join(", ")})"' '        return owner.full_name' -- lower_calls_check || status=1
+prove_mutation "TypeNode#name(generic_args: false) keeps the generic arguments" "$REPO/src/compiler/macros/methods.iyi" \
+  '              return MacroId.new(bare)' '              return MacroId.new(name)' -- lower_calls_check || status=1
 prove_mutation "a lib call omits the unreachable after NoReturn" "$REPO/src/compiler/lower/call.iyi" \
   "    low.builder.unreachable" "    low.last = llvm_nil(low)" -- lower_calls_check || status=1
 prove_mutation "the return after a terminated block is not skipped" "$REPO/src/compiler/lower/fun.iyi" \

@@ -485,11 +485,30 @@ pub class MacroMethods
           return ArrayLiteral.new(variables)
         end
       end
-      # `name(generic_args:)` changes only a generic type's name. The scan never
-      # answers a generic type from its name (MacroSiteRef.generic), so the name
-      # is the same with or without the argument.
+      # Hosted `name(generic_args: true)` (methods.cr:2412-2414) is `type.devirtualize.to_s(generic_args:)`.
+      # Without generic arguments a generic type prints its bare name (`Box` for `Box(T)` and `Box(Int32)`),
+      # which the caller's facts carry; a name with no parentheses has no generic arguments to drop.
       if method == "name"
-        return MacroId.new(rec.as(TypeNode).name)
+        generic_args = true
+        if named = named_args
+          named.each do |key, value|
+            return refuse("no parameter named '#{key}'") unless key == "generic_args"
+            return refuse("named argument 'generic_args' to TypeNode#name must be a BoolLiteral, not #{MacroMethods.node_class_name(value)}") unless value.is_a?(BoolLiteral)
+            generic_args = value.as(BoolLiteral).value
+          end
+        end
+        name = rec.as(TypeNode).name
+        unless generic_args
+          if known = tn.facts
+            if bare = known.bare_name
+              return MacroId.new(bare)
+            end
+          end
+          if name.includes?("(")
+            return refuse("TypeNode#name(generic_args: false) on #{name}: the port does not know its name without generic arguments (hosted types.cr to_s_with_options)")
+          end
+        end
+        return MacroId.new(name)
       end
       # Hosted `TypeNode#size`: the type argument count of a tuple or named
       # tuple instance. Any other type, a union included, is refused.

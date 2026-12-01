@@ -1,0 +1,24 @@
+# A receiverless generated `new` in a class method of the bare generic class: typing records no instance for it
+# (hosted infers `Cell(Int32)` from the argument), so the port names the typing gap rather than guess `Cell(T)`.
+class Cell(T)
+  def initialize(@value : T)
+  end
+
+  def self.make(n : Int32) : Cell(Int32)
+    new(n &+ 1)
+  end
+
+  def value : T
+    @value
+  end
+
+  def go : Int32
+    Cell.make(4).value
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(Cell(Bool).new(true).go)

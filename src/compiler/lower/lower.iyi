@@ -28,6 +28,7 @@ import compiler/syntax/ast::{ExceptionHandler, Case, Unreachable}
 import compiler/syntax/ast::{MacroIf, MacroFor, MacroExpression, MacroVerbatim}
 import compiler/syntax/ast::{Include, Extend}
 import compiler/syntax/ast::{ModuleHeader, UsingDecl}
+import compiler/syntax/ast::{SizeOf}
 import compiler/types/types::{TupleInstanceType}
 import compiler/types/types::{GenericClassInstanceMetaclassType}
 import compiler/lower/helpers::{build_string_constant}
@@ -46,7 +47,7 @@ import compiler/lower/helpers::{abi_name, int1, llvm_nil, load_aligned, store_al
 import compiler/lower/cond::{cond_bool, nil_condition?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/pending::{refuse_port, pending_visit_node}
-import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var}
+import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?}
 import compiler/lower/block::{branch_to_phi, lower_yield}
 import compiler/lower/ensure::{lower_exception_handler, execute_ensures_until, set_ensure_exception_handler}
 import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done}
@@ -57,7 +58,7 @@ import compiler/lower/gc_table::{define_gc_layouts}
 import compiler/lower/proc::{lower_proc_literal}
 import compiler/lower/closure::{allocate_closure}
 import compiler/semantic/closures::{ClosureFacts}
-import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, spawn_call?}
+import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, spawn_call?, spawn_retarget}
 import compiler/lower/cast::{assign, clear_value_holes, downcast, match_type_id, mixed_union_type?, pointer_of_value, to_lhs, to_rhs, type_id_of_value, type_id_value, union_temp, upcast}
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/semantic/top_level::{Type, NilType, MetaclassType, UnionType, TopLevelVisitor}
@@ -76,6 +77,7 @@ import compiler/syntax/token::{NumberKind}
 import compiler/lower/fun::{codegen_fun}
 import compiler/lower/preempt::{back_edge, finish_preemption, pool_reached?, preempt_on?}
 import compiler/semantic/top_level::{NoReturnType}
+import compiler/semantic/top_level::{VoidType}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/intersect::{TypeIntersect}
 
@@ -365,6 +367,24 @@ end
 
 def well_known_fun?(low : Lowerer, name : String) : Bool
   name == abi_name(low, "malloc64") || name == abi_name(low, "malloc_atomic64") || name == abi_name(low, "realloc64") || name == abi_name(low, "raise") || name == abi_name(low, "personality") || name == abi_name(low, "get_exception") || name == abi_name(low, "raise_overflow") || name == abi_name(low, "raise_cast_failed") || name == abi_name(low, "once_init") || name == abi_name(low, "once") || name == "__iyi_write_barrier_begin" || name == "__iyi_write_barrier" || name == "__iyi_preempt"
+end
+
+# `sizeof(T)`: hosted typing folds it to an Int32 literal (main_visitor.cr:3231-3259) whenever its operand has a
+# type, is not a `typeof`, a module, or an abstract struct (call.iyi folded_size_of?), measuring `sizeof_type`
+# (types.cr:888-896: a struct itself, anything else devirtualized) with `Program#size_of` (codegen.cr:176-185: Void is
+# one byte, any other type its LLVM type's size in bytes, which this port's typer measures the same way). Each
+# instantiation is typed on its own, so `T` is bound by the instance. An unfolded `sizeof` reaches hosted codegen's
+# visit(SizeOf) (codegen.cr:1325-1328) and is refused here by name.
+def codegen_size_of(low : Lowerer, node : SizeOf) : Nil
+  measured = low.analysed.type_of?(node.exp)
+  raise "BUG: the analysed program has no type for the operand of sizeof (hosted main_visitor.cr: visit(SizeOf))" if measured.nil?
+  type = measured.as(Type)
+  unless folded_size_of?(low, node)
+    pending_visit_node("sizeof of #{type.full_name}, which hosted typing leaves unfolded (hosted codegen.cr: visit(SizeOf))")
+  end
+  subject = type.struct? ? type : type.devirtualize
+  size = subject.is_a?(VoidType) ? 1_i64 : low.typer.size_of(low.typer.llvm_type(subject))
+  low.last = low.builder.const_int(low.module.types.int(32), size)
 end
 
 # The hosted cleanup follows expansions and constant values before folding an interpolation
@@ -665,6 +685,10 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     codegen_responds_to(low, node.as(RespondsTo))
     return
   end
+  if node.is_a?(SizeOf)
+    codegen_size_of(low, node.as(SizeOf))
+    return
+  end
   if node.is_a?(Call)
     # The hosted cleanup replaces expanded calls before codegen (call.cr:4-7).
     # Body typing also records bare local reads that arrived as Call syntax.
@@ -674,6 +698,15 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
         verdict = analysis.verdicts[call]?
         if verdict.nil?
           pending_visit_node("spawn classification of #{call.name} is not ported (hosted cleanup_transformer.cr classify_spawn)")
+          return
+        end
+        if verdict.target == SpawnTarget::Pooled
+          # Hosted classify_spawn (cleanup_transformer.cr:1020-1033): the call now names the def typed beside it.
+          if beside = spawn_retarget(low.analysed, call, verdict)
+            codegen_call_node(low, call, beside)
+            return
+          end
+          pending_visit_node("spawn classification of #{verdict.placement}: the def hosted classify_spawn points it at is not typed beside it")
           return
         end
         if verdict.target != SpawnTarget::AsWritten

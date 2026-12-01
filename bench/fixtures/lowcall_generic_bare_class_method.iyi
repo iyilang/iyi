@@ -1,0 +1,23 @@
+# A class method called through the bare generic name inside the generic's own instance method (`Channel.wake` in
+# `Channel(T)#send`): the path is the generic class itself, and hosted passes no self (codegen/types.cr
+# passed_as_self?). The exit status is the computed value.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Cell(T)
+  def initialize(@value : T)
+  end
+
+  def self.twice(n : Int32) : Int32
+    n &* 2
+  end
+
+  def doubled(n : Int32) : Int32
+    Cell.twice(n) &+ 1
+  end
+end
+
+a = Cell(Int32).new(1).doubled(10)
+b = Cell(Int8).new(1_i8).doubled(3)
+LibC.exit(a &+ b)

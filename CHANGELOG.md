@@ -1616,6 +1616,48 @@
   A change to a self-host gate, its fixtures, its floor or a library it
   sources still selects them. `bench/ci_plan_exercise.py` holds
   `bench/heap_codegen.sh` to its own jobs.
+- **Stage one lowers `sizeof(T)` and a class method called through a
+  generic's bare name, so Channel's `send`, `receive` and `close` lower.**
+  `IyiScheduler.forget(slot)` measures `sizeof(T)`, and `Channel(T)#send`
+  calls `Channel.wake(woken)`. Both were refused by name, and every Channel
+  program with them. Hosted typing folds `sizeof` to an Int32 literal
+  measured on the instance's `T` (`visit_size_or_align_of`), and the port
+  now emits the same number from its own layout. A def whose body is such
+  a `sizeof` is inlined at each call, as hosted inlines the literal
+  (`try_inline_call`), so the port's module defines no function for it
+  either. It still refuses by name the cases hosted leaves unfolded:
+  `typeof`, a module, an abstract struct. A class method reached through
+  the bare generic name gets no self, which is what hosted
+  `passed_as_self?` says for every metaclass; a constructor reached that
+  way (`Hold.new(7)` with nothing to bind `T`) is still refused as a
+  typing gap. `lower_sizeof_generic` (exit 17) and
+  `lowcall_generic_bare_class_method` (exit 28) lower to the hosted module
+  and run the same as hosted on darwin. The lowering gates catch a
+  `sizeof` that measures the alignment, a `sizeof` body called instead of
+  inlined, the bare call refused again, and the constructor's typing-gap
+  diagnostic lost.
+
+- **Stage one changes a struct where it is when a method is called on it.**
+  A call on a struct reached through a field was lowered on a loaded copy,
+  so the change was lost and the program ran on silently: `@wake_word.swap(nonce)`
+  on an `Atomic` instance variable never woke a parked Channel receive, for
+  example. Hosted codegen carries a struct as the address it lives at and
+  passes that address as self (`prepare_call_args`), and the port now does the
+  same for these receivers, as it already did for locals, class variables and
+  `self`:
+  - `@x.m` and `obj.@x.m` (`read_instance_var`, `end_visit(ReadInstanceVar)`);
+  - `obj.x.m` and an implicit-self `x.m`, where `def x` is a bare `@x`
+    (`try_inline_call` inlines it to the field's address);
+  - `obj.me.m`, where `def me` is `self` (`try_inline_call` answers with the
+    receiver's own address);
+  - `@w.@c.m` and `obj.@w.@c.m`, a struct field of a struct field;
+  - `@x.m(v)`, `obj.@x.m(v)` and `obj.x.m(v)` where the call dispatches on
+    its argument.
+  A getter with any other body, a method returning a struct, and
+  `Counter.new(3).m` still hand the call a copy, in hosted and here.
+  `bench/fixtures/lower_struct_receiver.iyi` lowers to the hosted module and
+  runs the same as hosted (exit 68); the lower-core gate catches each of the
+  six receiver kinds going back to the copy.
 
 - **The darwin fresh-runner receipt audit hits when the project's Mac runs
   its producer on another runner.** The Mac's three runners have three work

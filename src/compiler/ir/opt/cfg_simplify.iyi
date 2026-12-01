@@ -324,6 +324,14 @@ end
 # single predecessor branched on the same value. A known edge moves to the successor the test would take on that
 # value, and the test's phi drops that incoming. Block order decides every choice; no instruction moves.
 #
+# A test that is a loop header is left alone. Moving an edge from inside the loop past the header enters the loop body
+# at the edge's new target, and moving an edge from outside does the same while the header keeps any other entry: either
+# way the cycle gains a second entry, and licm and prove skip a function with an irreducible cycle. LLVM's jump threading
+# has the same rule (processThreadableEdges returns early for a block in LoopHeaders, the targets of the retreating
+# edges FindFunctionBackedges finds). Any other test is safe: every path through a moved edge was a path through the
+# test, so a cycle the move creates was a cycle through the test whose entry, the block dominating it, is not the
+# test, and it still dominates the cycle afterwards.
+#
 # The work is linear in the edges looked at. A test's moved incomings leave its phi and its predecessor list in one
 # pass when the test is done, a successor's phis are read once per test, and a predecessor whose own successor
 # changed is looked at again here, since it may be a test that now reaches a block with no i1 phi: a chain of `&&`
@@ -331,6 +339,7 @@ end
 class BoolPhiThreader
   def initialize(@fn : Function)
     @du = nil.as(DefUse?)
+    @headers = nil.as(Hash(Block, Bool)?)
     @again = [] of Block
     @fits = Hash(Block, Bool).new
     @slots = Hash(Block, Array(Int32)).new
@@ -361,6 +370,30 @@ class BoolPhiThreader
     fresh = DefUse.new(@fn)
     @du = fresh
     fresh
+  end
+
+  # The blocks a retreating edge of a depth-first walk enters: the loop headers, and an entry of each irreducible cycle.
+  # Built at the first test, before any edge moves, and not rebuilt. A move closes no new cycle (its edge stands for
+  # the path through the test that it bypasses) and the test it passes is no header, so in a reducible graph no block
+  # becomes a header; one that stops being a header only costs a thread this run.
+  def loop_header?(block : Block) : Bool
+    headers = @headers
+    if headers.nil?
+      fresh = Hash(Block, Bool).new
+      cfg = Cfg.new(@fn)
+      i = 0
+      while i < cfg.size
+        if cfg.reachable?(i)
+          cfg.preds(i).each do |pred|
+            fresh[cfg.block(i)] = true if cfg.reachable?(pred) && cfg.rpo_number(pred) >= cfg.rpo_number(i)
+          end
+        end
+        i = i + 1
+      end
+      @headers = fresh
+      headers = fresh
+    end
+    headers.has_key?(block)
   end
 
   # The inversion parity between a test's phi and its branch, or -1 when block is not a test.
@@ -400,6 +433,7 @@ class BoolPhiThreader
     parity = test_parity(block)
     return false if parity < 0
     return false unless single_use?(block)
+    return false if loop_header?(block) # mutation R3-header: a loop header is no test
     p = block.insts[0]
     term = block.terminator
     @fits.clear

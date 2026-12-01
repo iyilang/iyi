@@ -1,0 +1,480 @@
+module compiler/native/amd64/win64_eh
+
+# The exception funclets of one IR function for x86_64 Windows, read from its pads (AMD64.md, "Exception funclets"):
+# which funclet each block belongs to, the state of every pad and invoke in the C++ exception tables, the unwind and
+# try maps, and where the unwinder resumes the function after each invoke. The states are numbered as LLVM numbers
+# them for `__CxxFrameHandler3` (WinEHPrepare.cpp, `calculateCXXStateNumbers`, with the x86_64 try map in pre-order:
+# a try's row comes before the rows of the tries nested in its handlers, and after the ones nested in its body).
+#
+# Blocks the entry does not reach are left out, as LLVM removes them before its preparation: a pad in one is no
+# funclet, and a function whose pads are all unreachable has none (the hosted front end writes a `defer`'s pads even
+# when no invoke reaches them).
+#
+# What LLVM's preparation would have rewritten first is refused by name instead: a block reached from two funclets,
+# a value that crosses a funclet's boundary in a register, a phi fed from a funclet, a return inside a funclet, a pad
+# of another personality's shape, and exceptional actions inside a cleanup.
+
+import compiler/ir/values::{Value, Param}
+import compiler/ir/inst::{Op, Inst, Block}
+import compiler/ir/function::{Function, Global}
+
+# One row of the try map, by IR pads: the states, and the catchpad of each handler.
+pub class EhPlanTry
+  getter try_low : Int32
+  getter try_high : Int32
+  property catch_high : Int32
+  getter handlers : Array(Inst)
+
+  def initialize(@try_low : Int32, @try_high : Int32, @catch_high : Int32, @handlers : Array(Inst))
+  end
+end
+
+pub class EhPlan
+  # per IR block: -1 for the function's own code, else its funclet
+  getter color : Array(Int32)
+  # per funclet: its catchpad or cleanuppad
+  getter funclet_pads : Array(Inst)
+  # per funclet: the IR block its pad starts
+  getter funclet_blocks : Array(Int32)
+  # per funclet: the state of its code (a cleanup's is -1)
+  getter funclet_base : Array(Int32)
+  # per invoke: the state of its call
+  getter invoke_state : Hash(Inst, Int32)
+  # per invoke: the IR blocks a catch it reaches resumes at
+  getter resume_blocks : Hash(Inst, Array(Int32))
+  # per state: the state it unwinds to, and the cleanup's funclet or -1
+  getter unwind_map : Array({Int32, Int32})
+  getter tries : Array(EhPlanTry)
+
+  def initialize(@color : Array(Int32), @funclet_pads : Array(Inst), @funclet_blocks : Array(Int32), @funclet_base : Array(Int32), @invoke_state : Hash(Inst, Int32), @resume_blocks : Hash(Inst, Array(Int32)), @unwind_map : Array({Int32, Int32}), @tries : Array(EhPlanTry))
+  end
+end
+
+def pad_op?(op : Op) : Bool
+  op == Op::CatchSwitch || op == Op::CatchPad || op == Op::CleanupPad
+end
+
+# Whether a block the entry reaches (`reachable`, lower.iyi's `reachable_blocks`) holds a funclet pad.
+pub def has_funclets?(fn : Function, reachable : Array(Bool)) : Bool
+  fn.blocks.each_with_index do |b, k|
+    next unless reachable[k] # eh-reachable-only
+    b.insts.each do |i|
+      return true if pad_op?(i.op)
+    end
+  end
+  false
+end
+
+# Whether a value is the `none` parent of a pad.
+def none?(v : Value) : Bool
+  v.is_a?(Inst) && v.as(Inst).op == Op::ConstNull
+end
+
+# Whether two pads have the same parent. Every `none` the IR reader meets is a value of its own.
+def same_parent?(a : Value, b : Value) : Bool
+  return none?(b) if none?(a)
+  a == b
+end
+
+class EhAnalysis
+  getter failure : String?
+
+  def initialize(@fn : Function, @reachable : Array(Bool))
+    @failure = nil
+    @index = Hash(String, Int32).new
+    @block_of = Hash(Inst, Int32).new
+    @preds = [] of Array(Int32)
+    @pad_of_block = [] of Inst?
+    @color = [] of Int32
+    @funclet_of = Hash(Inst, Int32).new
+    @funclet_pads = [] of Inst
+    @funclet_blocks = [] of Int32
+    @funclet_base = [] of Int32
+    @state = Hash(Inst, Int32).new
+    @unwind_map = [] of {Int32, Int32}
+    @tries = [] of EhPlanTry
+    @pads = [] of Inst
+    @catchrets = [] of Inst
+    @cleanuprets = [] of Inst
+    @resume_memo = Hash(Int32, Array(Int32)).new
+  end
+
+  def fail(message : String) : Nil
+    @failure = "#{@fn.name}: #{message}" if @failure.nil?
+  end
+
+  def failed? : Bool
+    !@failure.nil?
+  end
+
+  def block_index(b : Block) : Int32
+    @index[b.name]
+  end
+
+  # The blocks a terminator can pass control to, the unwinder's edges included.
+  def successors(t : Inst) : Array(Int32)
+    acc = [] of Int32
+    t.targets.each { |b| acc << block_index(b) }
+    acc
+  end
+
+  # Every block is indexed; only the ones the entry reaches give pads, catchrets, cleanuprets and predecessors.
+  def index_blocks : Nil
+    k = 0
+    @fn.blocks.each do |b|
+      @index[b.name] = k
+      @preds << ([] of Int32)
+      @color << -2
+      first = b.first_instruction
+      @pad_of_block << (@reachable[k] && first && pad_op?(first.op) ? first : nil)
+      k = k + 1
+    end
+    k = 0
+    @fn.blocks.each do |b|
+      if @reachable[k]
+        b.insts.each do |i|
+          @block_of[i] = k
+          if pad_op?(i.op)
+            @pads << i
+            fail("a pad is not the first instruction of block %#{b.name}") unless b.first_instruction == i
+          end
+          @catchrets << i if i.op == Op::CatchRet
+          @cleanuprets << i if i.op == Op::CleanupRet
+        end
+        if b.terminated?
+          successors(b.terminator).each { |s| @preds[s] << k }
+        end
+      end
+      k = k + 1
+    end
+    @pads.each do |p|
+      next if p.op == Op::CatchSwitch
+      @funclet_of[p] = @funclet_pads.size
+      @funclet_pads << p
+      @funclet_blocks << @block_of[p]
+      @funclet_base << -1
+    end
+  end
+
+  # The funclet a pad belongs to: -1 for `none`, else the funclet of the catchpad or cleanuppad it names. A
+  # catchswitch is its parent's.
+  def parent_color(parent : Value) : Int32
+    return -1 if none?(parent)
+    if parent.is_a?(Inst) && (f = @funclet_of[parent.as(Inst)]?)
+      return f
+    end
+    fail("a pad's parent is neither `none` nor a catchpad or cleanuppad")
+    -1
+  end
+
+  # The funclet a block lies in when control reaches it from a block of funclet `from` by `t`: a pad block's own,
+  # and the parent's of the catchswitch when a catchret leaves its catchpad.
+  def color_through(from : Int32, t : Inst, s : Int32) : Int32
+    pad = @pad_of_block[s]
+    if pad
+      return @funclet_of[pad] if pad.op != Op::CatchSwitch
+      return parent_color(pad.args[0])
+    end
+    if t.op == Op::CatchRet
+      catchpad = t.args[0]
+      if catchpad.is_a?(Inst) && catchpad.as(Inst).op == Op::CatchPad
+        return parent_color(catchpad.as(Inst).args[0].as(Inst).args[0])
+      end
+      fail("a catchret names no catchpad")
+    end
+    from
+  end
+
+  def colour_blocks : Nil
+    return if @fn.blocks.empty?
+    @color[0] = -1
+    work = [0]
+    while !work.empty? && !failed?
+      b = work.pop
+      block = @fn.blocks[b]
+      next unless block.terminated?
+      t = block.terminator
+      successors(t).each do |s|
+        c = color_through(@color[b], t, s)
+        if @color[s] == -2
+          @color[s] = c
+          work << s
+        elsif @color[s] != c
+          fail("block %#{@fn.blocks[s].name} is reached from two funclets: a block of one funclet is not shared")
+        end
+      end
+    end
+    k = 0
+    while k < @color.size
+      @color[k] = -1 if @color[k] == -2
+      k = k + 1
+    end
+  end
+
+  # ---- states ----------------------------------------------------------------------------------------------
+
+  def catchswitch_unwind(cs : Inst) : Int32
+    return -1 if cs.aux_int & 1_i64 == 0_i64
+    block_index(cs.targets[cs.targets.size - 1])
+  end
+
+  def catchswitch_handlers(cs : Inst) : Array(Int32)
+    acc = [] of Int32
+    n = cs.aux_int & 1_i64 != 0_i64 ? cs.targets.size - 1 : cs.targets.size
+    k = 0
+    while k < n
+      acc << block_index(cs.targets[k])
+      k = k + 1
+    end
+    acc
+  end
+
+  # The block the first cleanupret of a cleanuppad unwinds to, or -1 for the caller (LLVM's getCleanupRetUnwindDest).
+  def cleanup_unwind(pad : Inst) : Int32
+    @cleanuprets.each do |r|
+      next unless r.args[0] == pad
+      return r.aux_int & 1_i64 != 0_i64 ? block_index(r.targets[0]) : -1
+    end
+    -1
+  end
+
+  def add_unwind(parent : Int32, cleanup : Int32) : Int32
+    @unwind_map << {parent, cleanup}
+    @unwind_map.size - 1
+  end
+
+  # The pad block a predecessor of a pad block stands for when it unwinds into it with the same parent: a
+  # catchswitch's block, or a cleanupret's cleanuppad; -1 for any other (LLVM's getEHPadFromPredecessor).
+  def pad_from_pred(pred : Int32, parent : Value) : Int32
+    block = @fn.blocks[pred]
+    return -1 unless block.terminated?
+    t = block.terminator
+    if t.op == Op::CatchSwitch
+      return same_parent?(t.args[0], parent) ? pred : -1
+    end
+    if t.op == Op::CleanupRet
+      pad = t.args[0].as(Inst)
+      return same_parent?(pad.args[0], parent) ? @block_of[pad] : -1
+    end
+    -1
+  end
+
+  def number(pad_block : Int32, parent_state : Int32) : Nil
+    return if failed?
+    first = @pad_of_block[pad_block].as(Inst)
+    return if @state.has_key?(first)
+    if first.op == Op::CatchSwitch
+      try_low = add_unwind(parent_state, -1)
+      @state[first] = try_low
+      # LLVM visits a block's predecessors in its use list's order, the latest first: so do these, so that two
+      # tries nested in one try body take their states and rows in the order clang gives them.
+      @preds[pad_block].reversed.each do |p|
+        q = pad_from_pred(p, first.args[0])
+        number(q, try_low) if q >= 0
+      end
+      catch_low = add_unwind(parent_state, -1)
+      handlers = [] of Inst
+      catchswitch_handlers(first).each do |h|
+        pad = @pad_of_block[h]
+        unless pad && pad.op == Op::CatchPad
+          fail("a handler of a catchswitch does not start with a catchpad")
+          return
+        end
+        handlers << pad
+      end
+      row = EhPlanTry.new(try_low, catch_low - 1, catch_low, handlers)
+      @tries << row
+      unwind = catchswitch_unwind(first)
+      handlers.each do |pad|
+        @funclet_base[@funclet_of[pad]] = catch_low
+        @state[pad] = catch_low
+        @pads.each do |inner|
+          next unless inner.args[0] == pad && inner.op != Op::CatchPad
+          dest = inner.op == Op::CatchSwitch ? catchswitch_unwind(inner) : cleanup_unwind(inner)
+          number(@block_of[inner], catch_low) if dest < 0 || dest == unwind
+        end
+      end
+      row.catch_high = @unwind_map.size - 1
+    else
+      state = add_unwind(parent_state, @funclet_of[first])
+      @state[first] = state
+      @preds[pad_block].reversed.each do |p|
+        q = pad_from_pred(p, first.args[0])
+        number(q, state) if q >= 0
+      end
+      @pads.each do |inner|
+        fail("a cleanup funclet holds a pad of its own: a cleanup for the C++ personality takes no exceptional action") if inner.args[0] == first
+      end
+    end
+  end
+
+  def top_level?(pad : Inst) : Bool
+    return false unless none?(pad.args[0])
+    return catchswitch_unwind(pad) < 0 if pad.op == Op::CatchSwitch
+    return cleanup_unwind(pad) < 0 if pad.op == Op::CleanupPad
+    false
+  end
+
+  def number_states : Nil
+    @fn.blocks.each_with_index do |_, k|
+      pad = @pad_of_block[k]
+      number(k, -1) if pad && top_level?(pad)
+    end
+    @pads.each do |p|
+      fail("the pad of block %#{@fn.blocks[@block_of[p]].name} has no state: it is reached from no top-level pad") if p.op != Op::CatchPad && !@state.has_key?(p) && !failed?
+    end
+  end
+
+  # The unwind target of the code of funclet `f`: a catchpad's catchswitch's, a cleanuppad's cleanupret's; -1 for
+  # the caller, and for the function's own code.
+  def funclet_unwind(f : Int32) : Int32
+    return -1 if f < 0
+    pad = @funclet_pads[f]
+    return catchswitch_unwind(pad.args[0].as(Inst)) if pad.op == Op::CatchPad
+    cleanup_unwind(pad)
+  end
+
+  def invoke_states : Hash(Inst, Int32)
+    acc = Hash(Inst, Int32).new
+    @fn.blocks.each_with_index do |b, k|
+      next unless @reachable[k] && b.terminated?
+      t = b.terminator
+      next unless t.op == Op::Invoke
+      dest = block_index(t.targets[1])
+      f = @color[k]
+      if f >= 0 && dest == funclet_unwind(f) && @funclet_pads[f].op == Op::CatchPad
+        acc[t] = @funclet_base[f]
+        next
+      end
+      pad = @pad_of_block[dest]
+      unless pad && @state.has_key?(pad)
+        fail("an invoke in %#{b.name} unwinds to %#{t.targets[1].name}, which is no exception pad of this function")
+        next
+      end
+      acc[t] = @state[pad]
+    end
+    acc
+  end
+
+  # The blocks the function resumes at when the unwinder leaves pad block `p` through a catch: each catchret of its
+  # handlers, and what the pad it unwinds to resumes at.
+  def resume_blocks_of(p : Int32) : Array(Int32)
+    if known = @resume_memo[p]?
+      return known
+    end
+    acc = [] of Int32
+    @resume_memo[p] = acc
+    pad = @pad_of_block[p]
+    return acc unless pad
+    onward = -1
+    if pad.op == Op::CatchSwitch
+      catchswitch_handlers(pad).each do |h|
+        catchpad = @pad_of_block[h]
+        @catchrets.each do |r|
+          acc << block_index(r.targets[0]) if r.args[0] == catchpad && !acc.includes?(block_index(r.targets[0]))
+        end
+      end
+      onward = catchswitch_unwind(pad)
+    elsif pad.op == Op::CleanupPad
+      onward = cleanup_unwind(pad)
+    end
+    if onward >= 0
+      resume_blocks_of(onward).each { |s| acc << s unless acc.includes?(s) }
+    end
+    acc
+  end
+
+  # ---- what LLVM's preparation would have rewritten -------------------------------------------------------
+
+  def region_name(c : Int32) : String
+    c < 0 ? "the function's own code" : "funclet %#{@fn.blocks[@funclet_blocks[c]].name}"
+  end
+
+  def check_values : Nil
+    @fn.blocks.each_with_index do |b, k|
+      next unless @reachable[k]
+      c = @color[k]
+      b.insts.each do |i|
+        return if failed?
+        if i.op == Op::Ret && c >= 0
+          fail("a ret in %#{b.name} returns from inside #{region_name(c)}")
+          return
+        end
+        if i.op == Op::Phi
+          i.targets.each do |from|
+            if @color[block_index(from)] != c
+              fail("phi %#{i.name} in %#{b.name} takes a value from %#{from.name}, across the boundary of #{region_name(c < 0 ? @color[block_index(from)] : c)}: LLVM's preparation demotes it to memory, and this back end does not")
+              return
+            end
+          end
+        end
+        next if pad_op?(i.op) || i.op == Op::CatchRet || i.op == Op::CleanupRet
+        i.args.each do |a|
+          crossing = false
+          if a.is_a?(Param)
+            crossing = c >= 0
+          elsif a.is_a?(Inst)
+            d = a.as(Inst)
+            if def_block = @block_of[d]?
+              crossing = d.op != Op::Alloca && @color[def_block] != c
+            end
+          end
+          if crossing
+            fail("%#{a.name}, a value of #{a.is_a?(Param) ? region_name(-1) : region_name(@color[@block_of[a.as(Inst)]])}, is read in %#{b.name}, in #{region_name(c)}: a value crosses a funclet's boundary in memory only, and LLVM's preparation demotes it there, which this back end does not")
+            return
+          end
+        end
+      end
+    end
+  end
+
+  # A catchpad of the C++ personality names a type descriptor (or null for a catch-all), its adjectives and the
+  # catch object's alloca (or null).
+  def check_pads : Nil
+    personality = @fn.personality
+    unless personality.is_a?(Function) && personality.as(Function).name == "__CxxFrameHandler3"
+      fail("a funclet pad is lowered for the personality __CxxFrameHandler3 only")
+      return
+    end
+    @pads.each do |p|
+      next unless p.op == Op::CatchPad
+      a = p.args
+      ok = a.size == 4 && (a[1].is_a?(Global) || none?(a[1])) && a[2].is_a?(Inst) && a[2].as(Inst).op == Op::ConstInt && (none?(a[3]) || (a[3].is_a?(Inst) && a[3].as(Inst).op == Op::Alloca))
+      unless ok
+        fail("catchpad %#{p.name} does not name a type descriptor, its adjectives and a catch object's alloca, as the C++ personality's do")
+        return
+      end
+    end
+  end
+
+  def run : EhPlan?
+    index_blocks
+    return nil if failed?
+    check_pads
+    colour_blocks
+    return nil if failed?
+    number_states
+    return nil if failed?
+    check_values
+    return nil if failed?
+    states = invoke_states
+    return nil if failed?
+    resume = Hash(Inst, Array(Int32)).new
+    @fn.blocks.each_with_index do |b, k|
+      next unless @reachable[k] && b.terminated? && b.terminator.op == Op::Invoke
+      resume[b.terminator] = resume_blocks_of(block_index(b.terminator.targets[1]))
+    end
+    EhPlan.new(@color, @funclet_pads, @funclet_blocks, @funclet_base, states, resume, @unwind_map, @tries)
+  end
+end
+
+# The funclets and tables of a function with funclet pads in the blocks `reachable` marks, or the reason it is
+# refused.
+pub def plan_funclets(fn : Function, reachable : Array(Bool)) : EhPlan | String
+  analysis = EhAnalysis.new(fn, reachable)
+  plan = analysis.run
+  if msg = analysis.failure
+    return msg
+  end
+  plan.as(EhPlan)
+end

@@ -1,7 +1,7 @@
 # The native backend: lowers the verified IR with the back end of the module's target (compiler/native: aarch64
-# darwin, or x86_64 Linux), links it with the native runtime and the native linker, and writes the executable, signed
-# on darwin. No host tool takes part and no LLVM is linked: a refusal names the function, construct or symbol, and
-# the pipeline raises it.
+# darwin, x86_64 Linux, or x86_64 Windows), links it with the native runtime and the native linker, and writes the
+# executable, signed on darwin. No host tool takes part and no LLVM is linked: a refusal names the function,
+# construct or symbol, and the pipeline raises it.
 
 module compiler/backend/native
 

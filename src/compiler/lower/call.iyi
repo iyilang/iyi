@@ -65,7 +65,9 @@ import compiler/lower/proc::{make_fun}
 import compiler/lower/typer::{passed_by_value?, primitive_kind}
 import compiler/lower/helpers::{int1}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType}
-import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var}
+import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
+import compiler/syntax/ast::{ReadInstanceVar}
+import compiler/semantic/top_level::{MetaTypeVar}
 import compiler/lower/primitives::{primitive_name, lower_primitive_call, lower_primitive_with_values, primitive_allocate}
 import compiler/lower/abi/aarch64::{check_lib_aggregate}
 import compiler/types/types::{MixedUnionType, NilableType, NilableReferenceUnionType, NilableProcType, ProcInstanceType, VirtualType, VirtualMetaclassType, GenericClassInstanceType, GenericClassInstanceMetaclassType, IntegerType, FloatType}
@@ -256,6 +258,10 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call) : N
   if node.obj.nil? && node.super? && low.current_context.vars["self"]?.nil?
     pending_visit_node("super with no instance self (hosted call.cr:30: a super call's owner is the scope)")
   end
+  # This call is a struct receiver whose callee takes its address (struct_address): an inlined getter or `self` body
+  # answers with the address hosted's inlined body leaves. Nothing this call lowers is that receiver.
+  address = low.address_node == node.object_id
+  low.address_node = 0_u64
 
   # The receiver is evaluated before the arguments (hosted `prepare_call_args`), and is the callee's self.
   # A non-generic metaclass receiver (`Sched.go`) passes no self and is not evaluated (hosted `passed_as_self?`
@@ -302,11 +308,8 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call) : N
           lower_receiver(low, node)
           return if block_ended?(low)
           self_value = low.builder.const_zero(low.typer.nil_type)
-        elsif storage = receiver_storage(low, node, self_type.as(Type))
-          self_value = storage.as(Value)
         else
-          recv = lower_receiver(low, node)
-          self_value = self_argument(low, node.obj.as(ASTNode), recv, self_type.as(Type))
+          self_value = struct_address(low, node.obj.as(ASTNode), self_type.as(Type))
         end
       end
     end
@@ -388,11 +391,13 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call) : N
     low.last = llvm_nil(low)
     return
   end
-  emit_single_call(low, node, def_node, ret, self_type, self_value, class_owner, arg_types, values)
+  emit_single_call(low, node, def_node, ret, self_type, self_value, class_owner, arg_types, values, address)
 end
 
-# Emit one already-prepared arm, sharing the hosted inline cases with ordinary calls.
-def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node : Def, ret : Type, self_type : Type?, self_value : Value?, class_owner : Type?, arg_types : Array(Type), values : Array(Value)) : Nil
+# Emit one already-prepared arm, sharing the hosted inline cases with ordinary calls. *address*: the call is a struct
+# receiver whose callee takes its address, so an inlined getter or `self` body answers with that address
+# (hosted `try_inline_call` leaves `call_args.first` or `read_instance_var`'s field address), not a loaded copy.
+def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node : Def, ret : Type, self_type : Type?, self_value : Value?, class_owner : Type?, arg_types : Array(Type), values : Array(Value), address : Bool) : Nil
   body = def_node.body
   if literal_body?(body)
     if ret.is_a?(NilType)
@@ -409,7 +414,7 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
       end
       if low.needs_value
         if sv = self_value
-          low.last = self_as_value(low, sv.as(Value), st)
+          low.last = address && self_by_pointer?(st) ? sv.as(Value) : self_as_value(low, sv.as(Value), st)
         end
       end
     elsif co = class_owner
@@ -438,7 +443,8 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
       if ret.full_name != node_t.as(Type).full_name
         pending_visit_node("a getter #{node.name} whose variable is #{node_t.as(Type).full_name} and whose call is #{ret.full_name} (hosted upcast, inline_call_return_value)")
       end
-      low.last = read_instance_var(low, node_t.as(Type), st.as(Type), body.name, sv.as(Value))
+      field = address && self_by_pointer?(node_t) ? instance_var_receiver_pointer(low, st.as(Type), body.name, sv.as(Value), node_t.as(Type)) : nil
+      low.last = field.nil? ? read_instance_var(low, node_t.as(Type), st.as(Type), body.name, sv.as(Value)) : field.as(Value)
     else
       low.last = llvm_nil(low)
     end
@@ -520,10 +526,13 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
           receiver = pointer_of_value(low, receiver_node, receiver.as(Value), runtime_type)
         end
       end
-    else
-      value = lower_receiver(low, node)
+    elsif runtime_type.is_a?(NilType)
+      lower_receiver(low, node)
       return if block_ended?(low)
-      receiver = runtime_type.is_a?(NilType) ? low.builder.const_zero(low.typer.nil_type).as(Value) : self_argument(low, receiver_node, value, runtime_type)
+      receiver = low.builder.const_zero(low.typer.nil_type)
+    else
+      receiver = struct_address(low, receiver_node, runtime_type)
+      return if block_ended?(low)
     end
   elsif low.current_context.vars["self"]?
     receiver = implicit_self_value(low)
@@ -650,7 +659,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         arm_result = result.as(Type)
         codegen_call_with_block(low, node, block, arm.definition, arm_result, self_type, self_value, params, arm_values, arm_class_owner)
       else
-        emit_single_call(low, node, arm.definition, arm_result, self_type, self_value, arm_class_owner, params, arm_values)
+        emit_single_call(low, node, arm.definition, arm_result, self_type, self_value, arm_class_owner, params, arm_values, false)
       end
     end
     unless block_ended?(low)
@@ -1178,7 +1187,10 @@ end
 # Contract 6b (hosted `import_library`): the library a fun of this lib is imported from. It is the framework
 # the lib's first `@[Link]` names, else its library, else nil for a lib with no `@[Link]`. A lib with several
 # annotations takes the first that names one. Its `ldflags:`, `pkg_config:`, `dll:` and `static:` arguments
-# are refused by name: the hosted link line is not ported.
+# are refused by name: the hosted link line is not ported. One form of `ldflags:` is not a link line to port: for
+# an MSVC target, words that each name an import library (`msvcrt.lib ucrt.lib vcruntime.lib`, which the prelude's
+# LibC names for the C runtime's entry). The native PE linker reads no import library: it binds each import by its
+# own table (native/link/pe_imports.iyi) and refuses a name outside it, and its start code is the entry.
 pub def lib_import_library(low : Lowerer, node : Compiler::Syntax::Ast::Call) : String?
   recv = node.obj
   # No receiver: the lib call record names a top-level fun with a body (`__iyi_main` and the like, the hosted External
@@ -1190,7 +1202,9 @@ pub def lib_import_library(low : Lowerer, node : Compiler::Syntax::Ast::Call) : 
   raise "BUG: the receiver of #{node.name} is not a lib (hosted call.cr: codegen_extern_call)" unless owner_lib.is_a?(LibType)
   name : String? = nil
   owner_lib.as(LibType).link_annotations.each do |ann|
-    if !ann.ldflags.nil? || !ann.pkg_config.nil? || !ann.dll.nil? || ann.is_static
+    flags = ann.ldflags
+    libs_only = low.module.target.msvc? && !flags.nil? && import_libraries_only?(flags.as(String)) # msvc-import-library-ldflags
+    if (!flags.nil? && !libs_only) || !ann.pkg_config.nil? || !ann.dll.nil? || ann.is_static
       pending_visit_node("a lib with a link argument ldflags, pkg_config, dll or static (hosted lib.cr, the link line)")
     end
     if name.nil?
@@ -1198,6 +1212,12 @@ pub def lib_import_library(low : Lowerer, node : Compiler::Syntax::Ast::Call) : 
     end
   end
   name
+end
+
+# True when every word of an `ldflags:` argument names an import library (`name.lib`), and there is at least one.
+def import_libraries_only?(flags : String) : Bool
+  words = flags.split(' ').reject { |word| word.empty? }
+  !words.empty? && words.all? { |word| word.ends_with?(".lib") && !word.starts_with?("-") && !word.starts_with?("/") }
 end
 
 # Declare the C storage shared by a lib variable's getter, setter and pointerof.
@@ -1540,12 +1560,28 @@ pub def responds_to_name?(t : Type, name : String) : Bool
 end
 
 # The address of a receiver that is a stored struct variable, which a method takes as its self without a load
-# (the hosted self is the variable's storage: no value is read). Nil for any other receiver, a parameter read where
-# it arrives, a class (its self is the object pointer), or a variable of another type.
+# (the hosted self is the variable's storage: no value is read). A local, `@x` and `obj.@x` are their storage
+# (instance_var_receiver_pointer). Nil for any other receiver, a parameter read where it arrives, a class (its self
+# is the object pointer), or a variable of another type.
 pub def receiver_storage(low : Lowerer, node : Compiler::Syntax::Ast::Call, st : Type) : Value?
   obj = node.obj
   return nil if obj.nil?
-  o = obj.as(ASTNode)
+  struct_storage(low, obj.as(ASTNode), st)
+end
+
+# receiver_storage of the expression *o*. Nil, with nothing evaluated, for any other form.
+def struct_storage(low : Lowerer, o : ASTNode, st : Type) : Value?
+  if o.is_a?(InstanceVar)
+    return nil unless self_by_pointer?(st)
+    owner = low.current_context.type
+    self_var = low.current_context.vars["self"]?
+    return nil if owner.nil? || self_var.nil?
+    return instance_var_receiver_pointer(low, owner.as(Type), o.as(InstanceVar).name, self_var.as(LowerVar).pointer, st)
+  end
+  if o.is_a?(ReadInstanceVar)
+    return nil unless self_by_pointer?(st)
+    return read_instance_var_receiver(low, o.as(ReadInstanceVar), st)
+  end
   return nil unless o.is_a?(Var)
   return nil unless self_by_pointer?(st)
   var = low.current_context.vars[o.as(Var).name]?
@@ -1571,4 +1607,47 @@ def refuse_untyped_call_probe(low : Lowerer, node : Compiler::Syntax::Ast::Call)
     raise "body typing refused call #{node.name} at #{site}: #{reason}"
   end
   nil
+end
+
+# The callee's self for a struct receiver *obj*, as hosted `prepare_call_args` passes it: hosted carries a struct as
+# the address it lives at, so the receiver's own storage (struct_storage), the address an inlined getter or `self`
+# body leaves (emit_single_call, through `address_node`), or the spill of a call's result; any other value is put in a
+# temporary (self_argument). A receiver that is not passed by pointer is its value. When evaluating *obj* ends the
+# block, its value is returned and nothing more is emitted.
+def struct_address(low : Lowerer, obj : ASTNode, st : Type) : Value
+  storage = struct_storage(low, obj, st)
+  return storage.as(Value) unless storage.nil?
+  prev_address = low.address_node
+  low.address_node = obj.object_id if self_by_pointer?(st)
+  wants = low.needs_value
+  low.needs_value = true
+  low.spill_node = 0_u64
+  visit_node(low, obj)
+  low.needs_value = wants
+  low.address_node = prev_address
+  value = low.last
+  raise "BUG: a struct receiver left no value (hosted call.cr: prepare_call_args)" if value.nil?
+  return value.as(Value) if block_ended?(low)
+  self_argument(low, obj, value.as(Value), st)
+end
+
+# `obj.@x.call`: the owner is evaluated as hosted `end_visit(ReadInstanceVar)` evaluates it, as its address when it
+# is a struct (struct_address: `@w.@c.bump` changes the `@c` inside `@w`), and the field's address is the receiver
+# (instance_var_receiver_pointer). Nil, with nothing evaluated, for a union owner, which hosted reads through a
+# type-id dispatch, or a field of another type. When evaluating the owner ends the block, no field address is made.
+def read_instance_var_receiver(low : Lowerer, read : ReadInstanceVar, st : Type) : Value?
+  owner_opt = low.analysed.type_of?(read.obj)
+  return nil if owner_opt.nil?
+  owner = TypeIndirection.remove_indirection(owner_opt.as(Type))
+  owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)
+  return nil if owner.is_a?(UnionType)
+  vars = owner_instance_vars(owner)
+  return nil if vars.nil?
+  field = vars.as(Hash(String, MetaTypeVar))[read.name]?
+  return nil if field.nil?
+  field_type = field.as(MetaTypeVar).var_type
+  return nil if field_type.nil? || field_type.as(Type).full_name != st.full_name
+  pointer = struct_address(low, read.obj, owner)
+  return pointer if block_ended?(low)
+  instance_var_receiver_pointer(low, owner, read.name, pointer, st)
 end

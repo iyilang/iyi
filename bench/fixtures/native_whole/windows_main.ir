@@ -1,0 +1,14 @@
+; iyi-ir 1
+module "windows_main"
+target triple = "x86_64-pc-windows-msvc"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The smallest x86_64 Windows program (bench/native_whole_program_exercise.sh, step 2h): `main` and nothing else.
+; The program build links the start code in front of it and the runtime behind it, so its image imports what the
+; start code calls and is entered at `__iyi_start`, and the gate reads both from the image on every host. Run with
+; no argument it exits 7: argc is 1, which shows the start code built argc before it called main and passed main's
+; result to ExitProcess.
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %status = add i32 %argc, 6
+  ret i32 %status
+}

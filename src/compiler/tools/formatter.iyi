@@ -123,6 +123,7 @@ pub class Formatter < Visitor
   @exp_needs_indent : Bool
   @inside_def : Int32
   @when_infos : Array(AlignInfo)
+  @case_count : UInt64
   @hash_infos : Array(AlignInfo)
   @assign_infos : Array(AlignInfo)
   @assign_length : Int32?
@@ -181,6 +182,7 @@ pub class Formatter < Visitor
     @inside_def = 0
 
     @when_infos = [] of AlignInfo
+    @case_count = 0_u64
     @hash_infos = [] of AlignInfo
     @assign_infos = [] of AlignInfo
     @assign_length = nil
@@ -901,21 +903,49 @@ pub class Formatter < Visitor
       accept(cond)
     end
     write_line
+    # Each case gets its own id, so the `then` columns of a nested case align
+    # apart from the rows around it (the hosted formatter's object_id).
+    @case_count = @case_count + 1
+    case_id = @case_count
+    align_number = node.whens.all? { |a_when| a_when.conds.size == 1 && a_when.conds.first.is_a?(NumberLiteral) }
     node.whens.each do |w|
       skip_space_or_newline
       write_indent(@indent)
       kw = w.exhaustive ? Keyword::IN : Keyword::WHEN
       write_keyword(kw, " ")
+      when_start_line = @line
+      when_start_column = @column
       w.conds.each_with_index do |c, i|
         accept(c)
         if i < w.conds.size - 1
           write_token(TokenKind::OP_COMMA, " ")
         end
       end
-      skip_space
-      if @token.keyword?(Keyword::THEN)
-        write_keyword(" ", Keyword::THEN, " ")
-        accept(w.body)
+      when_column_middle = @column
+      skip_space(@indent + 2)
+      if @token.type == TokenKind::OP_SEMICOLON || @token.keyword?(Keyword::THEN)
+        separator = @token.keyword?(Keyword::THEN) ? "then" : ";"
+        next_token
+        # Not `skip_space`: that would consume the comment and newline after
+        # a `then` whose body is empty.
+        while @token.type == TokenKind::SPACE
+          next_token
+        end
+        if @token.type == TokenKind::NEWLINE
+          format_nested(w.body, @indent)
+        else
+          write(" ") if separator == "then"
+          write(separator)
+          write(" ")
+          when_column_end = @column
+          accept(w.body)
+          wrote_newline = @wrote_newline
+          if @line == when_start_line
+            @when_infos << AlignInfo.new(case_id, @line, when_start_column, when_column_middle, when_column_end, align_number)
+          end
+          found_comment = skip_space
+          write_line unless found_comment || wrote_newline
+        end
       else
         write_line
         @indent = @indent + 2
@@ -2800,8 +2830,9 @@ pub class Formatter < Visitor
     write_line unless @wrote_newline
     skip_space_or_newline
     result = rstrip(@output.to_s)
-    unless @assign_infos.empty?
+    unless @when_infos.empty? && @assign_infos.empty?
       lines = result.split('\n')
+      align_infos(lines, @when_infos)
       align_infos(lines, @assign_infos)
       result = lines.join("\n")
     end

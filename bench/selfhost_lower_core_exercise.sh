@@ -908,7 +908,9 @@ if "$WORK/port$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_trait.iyi" "$WORK_N
   prove_mutation "logical temporary loses static truthiness" "$REPO/src/compiler/lower/lower.iyi" \
     '    return static_condition(low, node.as(Assign).value)' '    return nil' -- lower_core_check context-assert 'CONTEXT FAILED: assignment lost static truthiness' || status=1
   prove_mutation "a parenthesized literal condition loses static truthiness" "$REPO/src/compiler/lower/lower.iyi" \
-    '    return static_condition(low, node.as(Expressions).expressions.first)' '    return nil' -- lower_core_check context-assert 'CONTEXT FAILED: a parenthesized literal lost static truthiness' || status=1
+    '  return inner.as(BoolLiteral).value if inner.is_a?(BoolLiteral)' '  return nil if inner.is_a?(BoolLiteral)' -- lower_core_check context-assert 'CONTEXT FAILED: a parenthesized literal lost static truthiness' || status=1
+  prove_mutation "a parenthesized expression carries its child's truthiness" "$REPO/src/compiler/lower/lower.iyi" \
+    $'    return false if paren_t && paren_t.nil_type?\n    return nil' '    return static_condition(low, node.as(Expressions).expressions.first)' -- lower_core_check context-assert "CONTEXT FAILED: a parenthesized expression carried its child's truthiness" || status=1
 else
   echo "FAIL: trait fixture does not match the hosted module"
   status=1

@@ -286,6 +286,10 @@ pub class Inst < Value
   @targets : Array(Block)?
   @cases : Array(Int64)?
   property loc : DebugLoc?
+  # A Br or CondBr that is a loop's back-edge checking for preemption carries its loop's ID here (hosted
+  # `iyi_back_edge`: `!llvm.loop !ID`, `ID = distinct !{!ID, !{!"iyi.preempt"}}`, codegen.cr:3172-3201): one ID per
+  # `while`, the same on its every back-edge. 0 is no mark. The printer numbers the IDs by first appearance.
+  property loop_mark : Int32
   # The 64-bit words of an integer constant wider than 64 bits, least significant first and sign-extended to whole
   # words; aux_int is word 0. Empty for every other constant.
   @aux_words : Array(Int64)?
@@ -293,6 +297,7 @@ pub class Inst < Value
   def initialize(@op : Op, type : IrType, @args : Array(Value)?, @aux_int : Int64, @aux : InstAux, @targets : Array(Block)?, @cases : Array(Int64)?, name : String = "")
     super(type, name)
     @loc = nil
+    @loop_mark = 0
     @aux_words = nil
   end
 

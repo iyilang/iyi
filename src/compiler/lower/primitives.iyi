@@ -1752,6 +1752,7 @@ pub def run_instance_vars_initializers(low : Lowerer, real : Type, ptr : Value) 
                real.as(ClassType).metaclass
              end
       low.context = LowerContext.new(cur.fun, cur.fun_type, meta, Hash(String, LowerVar).new)
+      low.current_context.inherit_preempt(cur)
       preallocate_locals(low, init.value, [] of String)
       low.needs_value = true
       low.body_visitor.as(BodyVisit).visit_body(low, init.value)

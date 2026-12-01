@@ -540,7 +540,11 @@ pub class Compiler
     # visible to every unit, which the initialiser order alone does not guarantee.
     units = [] of ModuleInfo
     Loader.initialiser_order(resolved).each do |mod_info|
-      units << mod_info if mod_info.filename.ends_with?("/iyi/prelude.iyi")
+      if mod_info.filename.ends_with?("/iyi/prelude.iyi")
+        units << mod_info
+        # Hosted require_file (semantic_visitor.cr:1815): the prelude entry's directory.
+        prog.iyi_prelude_dir = mod_info.filename[0, mod_info.filename.size - "/prelude.iyi".size] if prelude
+      end
     end
     Loader.initialiser_order(resolved).each do |mod_info|
       units << mod_info unless mod_info.filename.ends_with?("/iyi/prelude.iyi")

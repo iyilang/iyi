@@ -1,0 +1,792 @@
+module compiler/lower/preempt
+
+# Preemption at loops' back-edges (SPEC.md III.4.13, part 9), the port of the hosted code generator's half
+# (`iyi_preempt_on?`, `iyi_preemptible?`, `iyi_runtime_def?`, `iyi_back_edge`, `iyi_preempt_fun`, codegen.cr:3062-3264)
+# and of the pass that puts the checks in (`PreemptChecks`, preempt_checks.cr).
+#
+# A program whose kept code starts the pool marks the back-edge of every loop of a def that may give its worker up:
+# not a `fun`, not a def of the runtime's files, not a `@[NoPreempt]` def, not a library def compiled for the runtime
+# (its `$runtime` copy, fun.iyi `target_def_fun`). The mark is the branch's loop ID (`Inst#loop_mark`, printed as
+# `!llvm.loop`). Once the module is lowered, `finish_preemption` marks the entry of each checking function on a call
+# cycle (`mark_recursion`) and turns every mark into the check (`run_checks`): the hosted compiler does both around its
+# optimiser, which a debug build does not run, so here they run one after the other.
+
+import compiler/syntax/ast::{Def}
+import compiler/ir/builder::{Builder}
+import compiler/ir/function::{Function, Global, Linkage, TlsModel}
+import compiler/ir/inst::{AsmDialect, Attribute, Block, CallAux, CallConv, Inst, IntPredicate, Op, Ordering}
+import compiler/ir/module::{Module}
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value}
+import compiler/lower/context::{LowerContext, Lowerer}
+import compiler/lower/globals::{cvar_global_name, cvar_key}
+import compiler/lower/helpers::{at_terminator?, thread_local_accessor}
+import compiler/lower/pending::{refuse_port}
+import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, Type}
+
+# ---- whether the program checks ---------------------------------------------------------------------------------
+
+# Hosted `iyi_preempt_on?` (codegen.cr:3071-3081), asked once: the iyi prelude, a pool the kept code starts, and the
+# pool's preemption word, `IyiWorkers.@@preempt`. The port builds no artifact, so no exported owner turns it off.
+pub def preempt_on?(low : Lowerer) : Bool
+  state = low.preempt_on_state
+  if state < 0
+    state = preempt_wanted?(low) ? 1 : 0
+    low.preempt_on_state = state
+  end
+  state == 1
+end
+
+def preempt_wanted?(low : Lowerer) : Bool
+  prog = low.analysed.program
+  return false unless prog.iyi_prelude?
+  if prog.normalizer.has_flag?("iyi_chaos")
+    refuse_port("lower: a -Diyi_chaos build checks at back-edges with no pool and drops chaos points from runtime copies; not ported (hosted iyi_chaos?, codegen.cr:3083-3103)")
+  end
+  return false unless pool_reached?(low)
+  !preempt_word(low).nil?
+end
+
+# Hosted `iyi_preempt_word` (codegen.cr:3108-3112).
+pub def preempt_word(low : Lowerer) : MetaTypeVar?
+  workers_class_var(low, "@@preempt")
+end
+
+def workers_class_var(low : Lowerer, name : String) : MetaTypeVar?
+  workers = low.analysed.program.types["IyiWorkers"]?
+  return nil unless workers.is_a?(ModuleType)
+  workers.as(ModuleType).class_vars[name]?
+end
+
+# Hosted `Program#iyi_pool_reached?` (cleanup_transformer.cr:819-825): the kept code calls `IyiWorkers.start`. The
+# spawn analysis answers it for a whole program; a lone probe looks for the start among the typed defs.
+pub def pool_reached?(low : Lowerer) : Bool
+  if analysis = low.spawn_analysis
+    return analysis.reached?
+  end
+  low.analysed.typed_instances.each do |inst|
+    return true if pool_start?(low, inst.definition, inst.self_type)
+  end
+  false
+end
+
+pub def pool_start?(low : Lowerer, definition : Def, self_type : Type?) : Bool
+  return false unless definition.name == "start"
+  if st = self_type
+    if st.is_a?(MetaclassType) && st.as(MetaclassType).instance_type.to_s == "IyiWorkers"
+      return true
+    end
+  end
+  if owner = low.analysed.program.def_owner(definition)
+    if owner.is_a?(MetaclassType) && owner.as(MetaclassType).instance_type.to_s == "IyiWorkers"
+      return true
+    end
+  end
+  false
+end
+
+# ---- which defs check ---------------------------------------------------------------------------------------------
+
+# Hosted `IYI_RUNTIME_FILES` and `iyi_runtime_def?` (codegen.cr:3141-3156): a def written in one of the runtime's files,
+# directly in the prelude's directory (`SemanticProgram#iyi_prelude_dir`). A macro's expansion is located in the file
+# that expanded it, as hosted `expanded_location` reads it.
+pub def runtime_def?(low : Lowerer, d : Def) : Bool
+  dir = low.analysed.program.iyi_prelude_dir
+  return false if dir.nil?
+  loc = d.location
+  return false if loc.nil?
+  file = loc.filename
+  prefix = dir.as(String) + "/"
+  return false unless file.starts_with?(prefix)
+  runtime_file?(file[prefix.size, file.size - prefix.size])
+end
+
+def runtime_file?(name : String) : Bool
+  name == "prelude.iyi" || name == "concurrency.iyi" || name == "thread.iyi" || name == "chaos.iyi" || name == "heap_partition.iyi" || name == "heap_verify.iyi"
+end
+
+# Hosted `iyi_preemptible?` (codegen.cr:3121-3126): a def's loops check unless it is a `fun` (*external*), a
+# `@[NoPreempt]` def, or the runtime's.
+pub def preemptible?(low : Lowerer, d : Def, external : Bool) : Bool
+  return false unless preempt_on?(low)
+  return false if external
+  return false if d.no_preempt
+  !runtime_def?(low, d)
+end
+
+# Hosted `iyi_runtime_copy?` (codegen.cr:3167-3170): a call from the runtime's code, or from such a copy, to a library
+# def reaches the def's copy compiled for the runtime. No def here is read from an artifact.
+pub def runtime_copy?(low : Lowerer, d : Def) : Bool
+  ctx = low.context
+  return false if ctx.nil?
+  ctx.as(LowerContext).iyi_runtime && !runtime_def?(low, d)
+end
+
+# ---- the back-edge --------------------------------------------------------------------------------------------------
+
+# Hosted `iyi_back_edge` (codegen.cr:3178-3183): the branch back to *header*, carrying the loop's ID where the function
+# checks. Nothing is emitted after a terminator (the hosted builder's `end`).
+pub def back_edge(low : Lowerer, header : Block) : Nil
+  return if at_terminator?(low)
+  ctx = low.context
+  marked = !ctx.nil? && ctx.as(LowerContext).iyi_preempt && !preempt_fun(low).nil?
+  branch = low.builder.br(header)
+  branch.loop_mark = loop_id(low, header) if marked
+end
+
+# Hosted `iyi_loop_id` (codegen.cr:3190-3201): one ID per `while`, by its condition block.
+def loop_id(low : Lowerer, header : Block) : Int32
+  key = header.object_id
+  if found = low.loop_ids[key]?
+    return found
+  end
+  id = low.loop_ids.size + 1
+  low.loop_ids[key] = id
+  id
+end
+
+# Hosted `iyi_preempt_fun` (codegen.cr:3230-3247): the slow half, `__iyi_preempt`, made `cold`, or nil when the module
+# has none. Asked first, it names the word's global for the checks (`Lowerer#preempt_flag`) and makes what they read by
+# name: the accessor `*IyiWorkers::preempt`, external, where a check calls it; the TEB slot's offset
+# `IyiWorkers::preempt_slot`, external and zero until the pool claims one, on x86-64 Windows.
+pub def preempt_fun(low : Lowerer) : Function?
+  word = preempt_word(low)
+  return nil if word.nil?
+  found = low.module.get_function?("__iyi_preempt")
+  return nil if found.nil?
+  fn = found.as(Function)
+  fn.attrs << Attribute.new("cold", 0_u64, nil, nil) unless fn.attrs.any? { |a| a.name == "cold" }
+  if low.preempt_flag.nil?
+    w = word.as(MetaTypeVar)
+    owner = workers_owner(low)
+    name = cvar_global_name(owner, w.name)
+    low.preempt_flag = name
+    target = low.module.target
+    if preempt_accessor?(low)
+      accessor = thread_local_accessor(low, name, word_global(low, owner, w, name))
+      # Made internal first, LLVM keeps it dso_local when it becomes external (hosted prints `define dso_local`).
+      accessor.dso_local = true if accessor.linkage == Linkage::Internal
+      accessor.linkage = Linkage::External
+    elsif target.windows?
+      if slot = workers_class_var(low, "@@preempt_slot")
+        slot_global(low, owner, slot.as(MetaTypeVar))
+      end
+    end
+  end
+  fn
+end
+
+def workers_owner(low : Lowerer) : ModuleType
+  low.analysed.program.types["IyiWorkers"].as(ModuleType)
+end
+
+# Hosted `iyi_preempt_accessor?` (codegen.cr:3260-3264): never on Linux; on Windows only off x86-64; always on darwin.
+def preempt_accessor?(low : Lowerer) : Bool
+  target = low.module.target
+  return false if target.linux?
+  !(target.windows? && target.architecture == "x86_64")
+end
+
+# The word's global, as hosted `get_global_var` declares it when the accessor is the first to name it
+# (codegen.cr:1764-1792): zero, thread-local, and kept for the variable's own declaration to find.
+def word_global(low : Lowerer, owner : ModuleType, word : MetaTypeVar, name : String) : Global
+  st = low.globals.class_var_state(cvar_key(owner, word.name))
+  if g = st.global
+    return g.as(Global)
+  end
+  if existing = low.module.get_global?(name)
+    st.global = existing
+    return existing.as(Global)
+  end
+  ir = low.typer.llvm_type(word.type)
+  g = low.module.add_global(name, ir)
+  g.initializer = low.builder.const_zero(ir)
+  g.tls = TlsModel::LocalExec
+  st.global = g
+  g
+end
+
+# Hosted `declare_class_var` of `@@preempt_slot` (class_var.cr:36-51) as `iyi_preempt_fun` keeps it: zero unless set,
+# external.
+def slot_global(low : Lowerer, owner : ModuleType, slot : MetaTypeVar) : Nil
+  name = cvar_global_name(owner, slot.name)
+  st = low.globals.class_var_state(cvar_key(owner, slot.name))
+  g = st.global
+  if g.nil?
+    if existing = low.module.get_global?(name)
+      g = existing
+    else
+      made = low.module.add_global(name, low.typer.llvm_type(slot.type))
+      made.linkage = Linkage::Internal
+      g = made
+    end
+    st.global = g
+  end
+  global = g.as(Global)
+  global.initializer = low.builder.const_zero(global.value_type) if global.initializer.nil?
+  global.dso_local = true if global.linkage == Linkage::Internal
+  global.linkage = Linkage::External
+end
+
+# ---- after the module is lowered ----------------------------------------------------------------------------------
+
+# The hosted steps after codegen (compiler.cr:3866-3872, 5320-5326): recursion's entry marks, then the checks. Nothing
+# happens unless a back-edge named the word.
+pub def finish_preemption(low : Lowerer) : Nil
+  flag = low.preempt_flag
+  return if flag.nil?
+  mark_recursion(low.module, low.preempt_funs)
+  run_checks(low.module, flag.as(String))
+end
+
+# Hosted `PreemptChecks::ENTRY`: the call standing for an entry check until `run_checks` replaces it.
+def entry_name : String
+  "__iyi_preempt_entry"
+end
+
+# Hosted `PreemptChecks.mark_recursion` (preempt_checks.cr:163-213): every checking function (*names*) on a cycle of
+# direct calls among them gets a call to the entry mark after its entry block's allocas.
+pub def mark_recursion(m : Module, names : Array(String)) : Nil
+  return if names.empty?
+  ids = Hash(String, Int32).new
+  names.each { |name| ids[name] = ids.size unless ids.has_key?(name) }
+  bodies = [] of {Function, Int32}
+  m.functions.each do |fn|
+    if id = ids[fn.name]?
+      bodies << {fn, id} unless fn.blocks.empty?
+    end
+  end
+  calls = [] of Array(Int32)
+  ids.size.times { calls << [] of Int32 }
+  bodies.each do |pair|
+    pair[0].blocks.each do |b|
+      b.insts.each do |i|
+        next unless i.op == Op::Call || i.op == Op::Invoke
+        callee = i.args[0]
+        next unless callee.is_a?(Function)
+        if target = ids[callee.as(Function).name]?
+          calls[pair[1]] << target
+        end
+      end
+    end
+  end
+  cyclic = on_cycle(calls)
+  builder = Builder.new(m)
+  bodies.each do |pair|
+    next unless cyclic[pair[1]]
+    entry = pair[0].blocks[0]
+    k = 0
+    while k < entry.insts.size && entry.insts[k].op == Op::Alloca
+      k += 1
+    end
+    builder.position_at_end(entry)
+    builder.position_before(entry.insts[k])
+    fn_type = m.types.func([] of IrType, m.types.void)
+    builder.call(fn_type, entry_fun(m, fn_type), [] of Value, "")
+  end
+end
+
+def entry_fun(m : Module, fn_type : IrType) : Function
+  if found = m.get_function?(entry_name)
+    return found.as(Function)
+  end
+  fn = m.add_function(entry_name, fn_type, CallConv::C)
+  fn.attrs << Attribute.new("memory", 0_u64, "inaccessiblemem: readwrite", nil)
+  fn.attrs << Attribute.new("nounwind", 0_u64, nil, nil)
+  fn.attrs << Attribute.new("willreturn", 0_u64, nil, nil)
+  fn
+end
+
+# Hosted `on_cycle` (preempt_checks.cr:229-279): Tarjan's strongly connected components on a stack of its own; a
+# component of one node is a cycle only when the node calls itself.
+def on_cycle(calls : Array(Array(Int32))) : Array(Bool)
+  count = calls.size
+  order = [] of Int32
+  low = [] of Int32
+  held = [] of Bool
+  cyclic = [] of Bool
+  count.times do
+    order << -1
+    low << 0
+    held << false
+    cyclic << false
+  end
+  stack = [] of Int32
+  work = [] of {Int32, Int32}
+  counter = 0
+  root = 0
+  while root < count
+    if order[root] < 0
+      order[root] = counter
+      low[root] = counter
+      counter += 1
+      stack << root
+      held[root] = true
+      work << {root, 0}
+      until work.empty?
+        top = work[work.size - 1]
+        node = top[0]
+        at = top[1]
+        if at < calls[node].size
+          work[work.size - 1] = {node, at + 1}
+          callee = calls[node][at]
+          if order[callee] < 0
+            order[callee] = counter
+            low[callee] = counter
+            counter += 1
+            stack << callee
+            held[callee] = true
+            work << {callee, 0}
+          elsif held[callee]
+            low[node] = low[node] < order[callee] ? low[node] : order[callee]
+          end
+          next
+        end
+        work.pop
+        if low[node] == order[node]
+          size = 0
+          while true
+            member = stack.pop
+            held[member] = false
+            size += 1
+            cyclic[member] = true
+            break if member == node
+          end
+          cyclic[node] = calls[node].includes?(node) if size == 1
+        end
+        unless work.empty?
+          caller = work[work.size - 1][0]
+          low[caller] = low[caller] < low[node] ? low[caller] : low[node]
+        end
+      end
+    end
+    root += 1
+  end
+  cyclic
+end
+
+# Hosted `PreemptChecks.run` (preempt_checks.cr:70-130): in every function, the sites - each marked latch's terminator,
+# then the instruction after each entry mark, the marks erased - get their anchors, on the function as it is, and then
+# their checks.
+pub def run_checks(m : Module, flag : String) : Nil
+  linux = m.target.linux?
+  aarch64 = m.target.architecture == "aarch64"
+  builder = Builder.new(m)
+  m.functions.each do |fn|
+    next if fn.blocks.empty?
+    sites = [] of {Block, Inst}
+    fn.blocks.each do |b|
+      next unless b.terminated?
+      sites << {b, b.terminator} if b.terminator.loop_mark != 0
+    end
+    calls = [] of {Block, Inst}
+    fn.blocks.each do |b|
+      b.insts.each do |i|
+        calls << {b, i} if entry_call?(i)
+      end
+    end
+    next if sites.empty? && calls.empty?
+    followings = [] of Inst
+    calls.each do |pair|
+      insts = pair[0].insts
+      k = insts.index(pair[1]).as(Int32) + 1
+      while entry_call?(insts[k])
+        k += 1
+      end
+      following = insts[k]
+      next if followings.any? { |f| f.object_id == following.object_id }
+      followings << following
+      sites << {pair[0], following}
+    end
+    calls.each { |pair| pair[0].insts.delete(pair[1]) }
+    anchors = [] of Value
+    if placed?(m, linux, aarch64)
+      loops = PreemptLoops.new(fn)
+      made = Hash(UInt64, Value).new
+      sites.each do |site|
+        spot = loops.outside(site[0])
+        key = spot.nil? ? 0_u64 : spot.as(Block).object_id
+        unless made.has_key?(key)
+          made[key] = entry_value(m, builder, fn, flag, linux, aarch64, spot)
+        end
+        anchors << made[key]
+      end
+    else
+      anchor = entry_value(m, builder, fn, flag, linux, aarch64, nil)
+      sites.each { anchors << anchor }
+    end
+    sites.each_with_index do |site, index|
+      check(m, builder, fn, block_of(fn, site[1]), site[1], flag, linux, aarch64, anchors[index])
+    end
+    fn.relink
+  end
+  if entry = m.get_function?(entry_name)
+    m.remove_function(entry.as(Function))
+  end
+end
+
+def entry_call?(i : Inst) : Bool
+  return false unless i.op == Op::Call
+  callee = i.args[0]
+  callee.is_a?(Function) && callee.as(Function).name == entry_name
+end
+
+# The block *inst* is in now: a check before it may have moved it into a block of its own.
+def block_of(fn : Function, inst : Inst) : Block
+  fn.blocks.each do |b|
+    b.insts.each { |i| return b if i.object_id == inst.object_id }
+  end
+  raise "BUG: a preemption check's site is in no block of #{fn.name}"
+end
+
+# Hosted `check` (preempt_checks.cr:301-335): *first* and what follows it in *block* move into `preempt_resume`, the
+# successors' phis follow them there, and *block* ends in the word's test, with `preempt` calling the slow half.
+def check(m : Module, builder : Builder, fn : Function, block : Block, first : Inst, flag : String, linux : Bool, aarch64 : Bool, anchor : Value) : Nil
+  resume = fn.append_basic_block("preempt_resume")
+  slow = fn.append_basic_block("preempt")
+  move_after(fn, resume, block)
+  move_after(fn, slow, block)
+  k = block.insts.index(first).as(Int32)
+  moved = [] of Inst
+  while block.insts.size > k
+    moved.unshift(block.insts.pop)
+  end
+  moved.each { |i| resume.insts << i }
+  terminator = resume.terminator
+  seen = [] of Block
+  terminator.targets.each do |successor|
+    next if seen.any? { |s| s.object_id == successor.object_id }
+    seen << successor
+    retarget_phis(fn, successor, block, resume)
+  end
+  builder.position_at_end(block)
+  word = load_word(m, builder, flag, linux, aarch64, anchor)
+  i64 = m.types.int64
+  asked = builder.icmp(IntPredicate::NE, word, builder.const_int(i64, 0_i64))
+  builder.cond_br(asked, slow, resume)
+  builder.position_at_end(slow)
+  fn_type = m.types.func([] of IrType, m.types.void)
+  builder.call(fn_type, preempt_slow(m, fn_type), [] of Value, "")
+  builder.br(resume)
+end
+
+# Hosted `LLVMMoveBasicBlockAfter`.
+def move_after(fn : Function, moved : Block, after : Block) : Nil
+  blocks = fn.blocks
+  blocks.delete(moved)
+  at = blocks.index(after).as(Int32)
+  tail = [] of Block
+  while blocks.size > at + 1
+    tail.unshift(blocks.pop)
+  end
+  blocks << moved
+  tail.each { |b| blocks << b }
+end
+
+# Hosted `retarget_phis` (preempt_checks.cr:339-358): each phi of *block* naming *from* is remade, unnamed, naming *to*.
+def retarget_phis(fn : Function, block : Block, from : Block, to : Block) : Nil
+  k = 0
+  while k < block.insts.size && block.insts[k].op == Op::Phi
+    phi = block.insts[k]
+    if phi.targets.any? { |t| t.object_id == from.object_id }
+      values = [] of Value
+      blocks = [] of Block
+      phi.args.each_with_index do |v, n|
+        values << v
+        t = phi.targets[n]
+        blocks << (t.object_id == from.object_id ? to : t)
+      end
+      remade = Inst.new(Op::Phi, phi.type, values, 0_i64, nil, blocks, nil, "")
+      block.insts[k] = remade
+      replace_uses(fn, phi, remade)
+    end
+    k += 1
+  end
+end
+
+def replace_uses(fn : Function, old : Inst, made : Inst) : Nil
+  fn.blocks.each do |b|
+    b.insts.each do |i|
+      args = i.args
+      args.each_with_index do |a, n|
+        args[n] = made if a.object_id == old.object_id
+      end
+    end
+  end
+end
+
+def preempt_slow(m : Module, fn_type : IrType) : Function
+  if found = m.get_function?("__iyi_preempt")
+    return found.as(Function)
+  end
+  m.add_function("__iyi_preempt", fn_type, CallConv::C)
+end
+
+# Hosted `entry_value` (preempt_checks.cr:398-431): what the function's checks start from, made before the entry
+# block's first instruction, or on darwin arm64 at the end of *spot*.
+def entry_value(m : Module, builder : Builder, fn : Function, flag : String, linux : Bool, aarch64 : Bool, spot : Block?) : Value
+  entry = fn.blocks[0]
+  builder.position_at_end(entry)
+  builder.position_before(entry.insts[0])
+  i64 = m.types.int64
+  ptr = m.types.ptr(0)
+  if linux
+    global = thread_local(m, flag)
+    text = aarch64 ? "movz $0, #:tprel_g1:${1:c}\n\tmovk $0, #:tprel_g0_nc:${1:c}" : "movq $$${1:P}@TPOFF, $0"
+    return pure_asm(m, builder, text, global)
+  end
+  windows = m.target.windows?
+  unless (windows && !aarch64) || (!windows && aarch64)
+    return frame_slot(builder, ptr)
+  end
+  if windows
+    slot_name = flag + "_slot"
+    slot = m.get_global?(slot_name)
+    if slot.nil?
+      made = m.add_global(slot_name, i64)
+      slot = made
+    end
+    load = builder.load(i64, slot.as(Global))
+    load.alignment = 8
+    return load
+  end
+  answer = frame_slot(builder, ptr)
+  if s = spot
+    builder.position_at_end(s)
+    builder.position_before(s.terminator)
+  end
+  global = m.get_global?(flag)
+  if global.nil?
+    made = m.add_global(flag, i64)
+    made.tls = TlsModel::GeneralDynamic
+    global = made
+  end
+  descriptor = pure_asm(m, builder, "adrp $0, ${1:c}@TLVPPAGE\n\tldr $0, [$0, ${1:c}@TLVPPAGEOFF]", global.as(Global))
+  key_address = builder.int_to_ptr(builder.add(descriptor, builder.const_int(i64, 8_i64)), ptr)
+  key = builder.load(m.types.int32, key_address)
+  key.alignment = 4
+  slot_index = builder.zext(key, i64)
+  accessor_type = m.types.func([ptr] of IrType, m.types.void)
+  builder.call(accessor_type, accessor(m, flag, accessor_type), [answer] of Value, "")
+  address = builder.load(ptr, answer)
+  address.alignment = 8
+  word_address = builder.ptr_to_int(address, i64)
+  offset = builder.sub(word_address, thread_block(m, builder, slot_index))
+  pair_type = m.types.struct_of([i64, i64] of IrType, false)
+  pair = builder.insert_value(builder.const_undef(pair_type), slot_index, 0)
+  builder.insert_value(pair, offset, 1)
+end
+
+def frame_slot(builder : Builder, ptr : IrType) : Inst
+  slot = builder.alloca(ptr)
+  slot.alignment = 8
+  slot
+end
+
+# Hosted `load_word` (preempt_checks.cr:437-454): the word, volatile, through the thread pointer read here.
+def load_word(m : Module, builder : Builder, flag : String, linux : Bool, aarch64 : Bool, anchor : Value) : Value
+  i64 = m.types.int64
+  ptr = m.types.ptr(0)
+  address : Value
+  if linux && aarch64
+    address = builder.int_to_ptr(builder.add(thread_pointer(m, builder, "mrs $0, tpidr_el0"), anchor), ptr)
+  elsif anchor.type.int?
+    address = builder.int_to_ptr(anchor, m.types.ptr(linux ? 257 : 256))
+  elsif anchor.type.struct?
+    block = thread_block(m, builder, builder.extract_value(anchor, 0))
+    address = builder.int_to_ptr(builder.add(block, builder.extract_value(anchor, 1)), ptr)
+  else
+    accessor_type = m.types.func([ptr] of IrType, m.types.void)
+    builder.call(accessor_type, accessor(m, flag, accessor_type), [anchor] of Value, "")
+    through = builder.load(ptr, anchor)
+    through.alignment = 8
+    address = through
+  end
+  word = builder.atomic_load(i64, address, Ordering::NotAtomic, true)
+  word.alignment = 8
+  word
+end
+
+# Hosted `thread_block` (preempt_checks.cr:459-463): the block darwin's pthread slot *slot* holds on this thread.
+def thread_block(m : Module, builder : Builder, slot : Value) : Value
+  i64 = m.types.int64
+  table = builder.bitwise_and(thread_pointer(m, builder, "mrs $0, tpidrro_el0"), builder.const_uint(i64, 0xFFFFFFFFFFFFFFF8_u64))
+  entry = builder.gep(i64, builder.int_to_ptr(table, m.types.ptr(0)), [slot] of Value)
+  load = builder.load(i64, entry)
+  load.alignment = 8
+  load
+end
+
+# Hosted `thread_pointer` (preempt_checks.cr:468-477): an aarch64 thread register read where it stands.
+def thread_pointer(m : Module, builder : Builder, text : String) : Value
+  fn_type = m.types.func([] of IrType, m.types.int64)
+  callee = builder.inline_asm(fn_type, text, "=r", true, false, AsmDialect::Att)
+  attrs = [Attribute.new("nounwind", 0_u64, nil, nil), Attribute.new("willreturn", 0_u64, nil, nil), Attribute.new("memory", 0_u64, "inaccessiblemem: readwrite", nil)] of Attribute
+  builder.call_aux(CallAux.new(fn_type, CallConv::C, false, attrs), callee, [] of Value, "")
+end
+
+# Hosted `pure_asm` (preempt_checks.cr:480-489): a link-time constant of *global*'s, by asm with no effects.
+def pure_asm(m : Module, builder : Builder, text : String, global : Global) : Value
+  fn_type = m.types.func([m.types.ptr(0)] of IrType, m.types.int64)
+  callee = builder.inline_asm(fn_type, text, "=r,s", false, false, AsmDialect::Att)
+  attrs = [Attribute.new("nounwind", 0_u64, nil, nil), Attribute.new("willreturn", 0_u64, nil, nil), Attribute.new("memory", 0_u64, "none", nil)] of Attribute
+  builder.call_aux(CallAux.new(fn_type, CallConv::C, false, attrs), callee, [global] of Value, "")
+end
+
+# Hosted `thread_local` (preempt_checks.cr:493-499): the word's global, declared local-exec where the module only names it.
+def thread_local(m : Module, flag : String) : Global
+  if found = m.get_global?(flag)
+    return found.as(Global)
+  end
+  g = m.add_global(flag, m.types.int64)
+  g.tls = TlsModel::LocalExec
+  g
+end
+
+def accessor(m : Module, flag : String, fn_type : IrType) : Function
+  if found = m.get_function?("*" + flag)
+    return found.as(Function)
+  end
+  m.add_function("*" + flag, fn_type)
+end
+
+# Hosted `placed?` (preempt_checks.cr:513-515): darwin arm64's anchors go where the loops they serve are entered.
+def placed?(m : Module, linux : Bool, aarch64 : Bool) : Bool
+  !linux && aarch64 && !m.target.windows?
+end
+
+# Hosted `PreemptChecks::Loops` (preempt_checks.cr:519-638): a function's natural loops, from its dominator tree, for
+# where an anchor goes (`outside`).
+class PreemptLoops
+  def initialize(fn : Function)
+    @blocks = [] of Block
+    @order = Hash(UInt64, Int32).new
+    @predecessors = [] of Array(Int32)
+    @idom = [] of Int32
+    @headers = [] of Int32
+    @bodies = [] of Hash(Int32, Bool)
+    number(fn)
+    dominators
+    @blocks.each_with_index do |block, index|
+      block.terminator.targets.each do |successor|
+        header = @order[successor.object_id]
+        next unless dominates?(header, index)
+        body = body_of(header)
+        stack = [index]
+        until stack.empty?
+          at = stack.pop
+          next if body.has_key?(at)
+          body[at] = true
+          @predecessors[at].each { |predecessor| stack << predecessor }
+        end
+      end
+    end
+  end
+
+  def body_of(header : Int32) : Hash(Int32, Bool)
+    @headers.each_with_index do |h, k|
+      return @bodies[k] if h == header
+    end
+    made = Hash(Int32, Bool).new
+    made[header] = true
+    @headers << header
+    @bodies << made
+    made
+  end
+
+  # The block whose end an anchor for a check in *block* goes at: the one way into the outermost loop around it, or
+  # that loop header's immediate dominator where there are more; nil for a block in no loop.
+  def outside(block : Block) : Block?
+    at = @order[block.object_id]?
+    return nil if at.nil?
+    header = -1
+    size = 0
+    @headers.each_with_index do |head, k|
+      body = @bodies[k]
+      next unless body.size > size && body.has_key?(at.as(Int32))
+      header = head
+      size = body.size
+    end
+    return nil if header < 0
+    body = body_of(header)
+    ways = [] of Int32
+    @predecessors[header].each { |p| ways << p unless body.has_key?(p) }
+    @blocks[ways.size == 1 ? ways[0] : @idom[header]]
+  end
+
+  # The blocks reached from the entry in reverse postorder, and each one's predecessors among them.
+  def number(fn : Function) : Nil
+    entry = fn.blocks[0]
+    postorder = [] of Block
+    seen = Hash(UInt64, Bool).new
+    seen[entry.object_id] = true
+    stack = [{entry, 0}]
+    until stack.empty?
+      top = stack[stack.size - 1]
+      block = top[0]
+      at = top[1]
+      if block.terminated? && at < block.terminator.targets.size
+        stack[stack.size - 1] = {block, at + 1}
+        successor = block.terminator.targets[at]
+        unless seen.has_key?(successor.object_id)
+          seen[successor.object_id] = true
+          stack << {successor, 0}
+        end
+      else
+        postorder << stack.pop[0]
+      end
+    end
+    @blocks = postorder.reversed
+    @blocks.each_with_index { |block, index| @order[block.object_id] = index }
+    @blocks.each { @predecessors << [] of Int32 }
+    @blocks.each_with_index do |block, index|
+      next unless block.terminated?
+      block.terminator.targets.each { |successor| @predecessors[@order[successor.object_id]] << index }
+    end
+  end
+
+  # Cooper, Harvey and Kennedy's "A Simple, Fast Dominance Algorithm".
+  def dominators : Nil
+    @blocks.each { @idom << -1 }
+    @idom[0] = 0
+    changed = true
+    while changed
+      changed = false
+      index = 1
+      while index < @blocks.size
+        found = -1
+        @predecessors[index].each do |predecessor|
+          next if @idom[predecessor] < 0
+          found = found < 0 ? predecessor : meet(predecessor, found)
+        end
+        if found != @idom[index]
+          @idom[index] = found
+          changed = true
+        end
+        index += 1
+      end
+    end
+  end
+
+  def meet(a : Int32, b : Int32) : Int32
+    x = a
+    y = b
+    while x != y
+      while x > y
+        x = @idom[x]
+      end
+      while y > x
+        y = @idom[y]
+      end
+    end
+    x
+  end
+
+  def dominates?(a : Int32, b : Int32) : Bool
+    y = b
+    while y > a
+      y = @idom[y]
+    end
+    y == a
+  end
+end

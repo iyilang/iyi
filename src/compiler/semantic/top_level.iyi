@@ -1983,6 +1983,10 @@ pub class SemanticProgram < NonGenericModuleType
     @normalizer.iyi_prelude
   end
 
+  # Hosted Program#iyi_prelude_dir (program.cr, set in semantic_visitor.cr:1815): the directory the prelude's entry was
+  # read from, which tells the runtime's defs from a program's (lower/preempt.iyi `runtime_def?`). Nil with no prelude.
+  property iyi_prelude_dir : String? = nil
+
   # `@[Unsafe("why")]`, first in its file: one reason, a string with something in it
   # (hosted Program#iyi_mark_unsafe_file, unsafe_check.cr 35-44).
   def mark_unsafe_file(mark : Annotation) : Nil
@@ -6147,6 +6151,13 @@ pub class TopLevelVisitor < Visitor
       if annotation_type = @program.lookup_type_path?(ann.path, @current_type)
         if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["Share"].object_id
           node.share_annotated = true
+        end
+        if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["NoPreempt"].object_id
+          # Hosted top_level_visitor.cr:1725-1729.
+          unless ann.args.empty? && ann.named_args.nil?
+            raise("NoPreempt takes no arguments: it says no loop in this def gives its worker up (SPEC.md III.4.13)")
+          end
+          node.no_preempt = true
         end
         # The promise a call makes its caller keep (hosted UnsafeCheck.written_contract).
         if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["Unsafe"].object_id

@@ -1,0 +1,61 @@
+@[Unsafe("a minimal pool runtime for the preemption fixtures: the word, the slow half and the entry")]
+require "../../../../src/iyi/primitives"
+require "./library"
+
+class IyiHeap
+end
+
+class IyiRuntimeLock
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+lib LibIyiMain
+  fun __iyi_main(argc : Int32, argv : UInt8**) : Void*
+end
+
+# The pool's preemption word and its slow half, as concurrency.iyi has them. This file is a runtime file
+# (hosted IYI_RUNTIME_FILES): its loops never check, and a library def it calls is the def's `$runtime` copy.
+class IyiWorkers
+  @[ThreadLocal]
+  @@preempt : UInt64 = 0_u64
+  @@preempt_slot : UInt64 = 0x28_u64
+  @@started : Int32 = 0
+  @@preempted : Int32 = 0
+
+  def self.start : Nil
+    {% if !flag?(:win32) %}
+      @@preempt = 0_u64
+    {% end %}
+    i = 0
+    while i < 2
+      i = i &+ 1
+    end
+    @@started = Library.sum_to(3) &+ i
+  end
+
+  def self.started : Int32
+    @@started
+  end
+
+  def self.preempted : Nil
+    @@preempted = @@preempted &+ 1
+  end
+end
+
+@[NoInline]
+fun __iyi_preempt : Nil
+  IyiWorkers.preempted
+end
+
+fun main(argc : Int32, argv : UInt8**) : Int32
+  LibIyiMain.__iyi_main(argc, argv)
+  0
+end
+
+# The fixture's exit status, which the run compares.
+def finish(status : Int32) : NoReturn
+  LibC.exit(status)
+end

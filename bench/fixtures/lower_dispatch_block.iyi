@@ -7,22 +7,22 @@ lib LibC
 end
 
 class A
-  def visit : Int32
+  def visit(&) : Int32
     yield 1
   end
 
-  def peek : Int32
+  def peek(&) : Int32
     yield 5
   end
 end
 
 class B
-  def visit : Int32
+  def visit(&) : Int32
     yield 2
     yield 3
   end
 
-  def peek : Nil
+  def peek(&) : Nil
     yield 4
     nil
   end

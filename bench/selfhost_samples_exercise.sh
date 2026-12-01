@@ -430,9 +430,9 @@ if [ "$HOST_ID" != linux-x86_64 ]; then
 else
   if ! prove_mutation 'IyiThread.program_calls_c? answers yes, so the runtime calls libc for its threads' "$REPO/src/compiler/lower/lower.iyi" \
     '    # count of C calls outside the prelude (Program#iyi_calls_c?) is not ported, and nothing here needs it.
-    codegen_node(low, else_node)' \
+    codegen_taken(low, node, else_node)' \
     '    # count of C calls outside the prelude (Program#iyi_calls_c?) is not ported, and nothing here needs it.
-    codegen_node(low, then_node)' \
+    codegen_taken(low, node, then_node)' \
     -- mutation_refuses_hello 'Error: link: undefined symbol pthread_attr_init, referenced from object 1'; then
     status=1
   fi

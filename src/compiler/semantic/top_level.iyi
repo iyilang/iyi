@@ -6347,6 +6347,8 @@ pub class TopLevelVisitor < Visitor
       end
       unsafe_reach_site(@pending_annotations, node.target.as(ClassVar).name)
       @program.note_class_var_claim(@current_type, node.target.as(ClassVar).name, reach_claim(@pending_annotations))
+      # Hosted consumes the annotations at the declaration they precede (semantic_visitor.cr end_visit_any).
+      @pending_annotations = [] of Annotation
     end
     if node.target.is_a?(Path)
       path = node.target.as(Path)
@@ -6360,6 +6362,7 @@ pub class TopLevelVisitor < Visitor
 
       const = Const.new(@program, scope, name, node.value)
       const.safe_reach = reach_claim(@pending_annotations)
+      @pending_annotations = [] of Annotation
       @program.const_initializers << const
       if loc = node.location
         const.add_location(loc)

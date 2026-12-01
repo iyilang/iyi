@@ -46,18 +46,23 @@ pub class ShareFacts
     ShareWitness.new(self).witness(type)
   end
 
-  # Typing an inherited def can give self the owner's virtual type. A witness
-  # on its base is safe only if no possible dynamic subclass is trusted.
-  def witness_for_self(type : Type) : String?
+  # Hosted check_block_captures asks Share.reason of the def's owner (cleanup_transformer.cr:986-994). Typing an
+  # inherited def can give self the owner's virtual type here: hosted's owner may be the base or any subclass, so
+  # the answer is exact only when every one of them answers alike (each not Share, or each Share).
+  def proof_for_self(type : Type) : ShareProof
     if type.is_a?(VirtualType)
       base = type.as(VirtualType).base_type
-      return nil if share_trusted_type?(base)
+      answer = proof(base)
+      return answer if answer.uncertain
       TypeQueries.all_subclasses(base).each do |subclass|
-        return nil if share_trusted_type?(subclass)
+        sub = proof(subclass)
+        if sub.uncertain || sub.reason.nil? != answer.reason.nil?
+          return ShareProof.new(nil, "self may be #{subclass}, whose Share answer differs from #{base}'s, and hosted asks the def's owner")
+        end
       end
-      return ShareWitness.new(self).structural(base)
+      return answer
     end
-    witness(type)
+    proof(type)
   end
 
   def mutations(type : Type) : Hash(String, String)
@@ -218,16 +223,48 @@ class MutationScanner < Visitor
     @unexpanded = true unless write_free_text?(node.to_s)
   end
 
+  # Text that writes no field whatever it expands to: no assignment of any spelling (`<<=` and `>>=` included), no
+  # `pointerof`, no name of a macro it could call, nothing spliced in (`yield`, a `.body`, a `{{ }}` whose value is
+  # not read off `@type`, `@def` or a `{% for %}` variable).
   def write_free_text?(text : String) : Bool
     return false if text.includes?("pointerof") || text.includes?("macro") || text.includes?("yield") || text.includes?(".body")
     chars = text.chars
     chars.each_with_index do |char, index|
       next unless char == '='
       before = index > 0 ? chars[index - 1] : ' '
+      earlier = index > 1 ? chars[index - 2] : ' '
       after = index + 1 < chars.size ? chars[index + 1] : ' '
       next if after == '=' || after == '>' || after == '~'
-      next if before == '=' || before == '!' || before == '<' || before == '>'
+      next if before == '=' || before == '!'
+      next if (before == '<' || before == '>') && earlier != before
       return false
+    end
+    return false unless spliced_from_type?(text)
+    word = ""
+    chars.each do |char|
+      if char.ascii_letter? || char.ascii_number? || char == '_' || char == '?' || char == '!'
+        word = word + char.to_s
+      else
+        return false if !word.empty? && @macro_names.includes?(word)
+        word = ""
+      end
+    end
+    word.empty? || !@macro_names.includes?(word)
+  end
+
+  # Every `{{ }}` in *text* reads `@type`, `@def`, or a variable a `{% for %}` in *text* binds.
+  def spliced_from_type?(text : String) : Bool
+    bound = [] of String
+    text.split("{% for ").each_with_index do |part, index|
+      next if index == 0
+      head = part.split(" in ").first
+      head.split(',').each { |name| bound << name.strip }
+    end
+    text.split("{{").each_with_index do |part, index|
+      next if index == 0
+      exp = part.split("}}").first.strip
+      root = exp.split('.').first.split('[').first.strip
+      return false unless root == "@type" || root == "@def" || bound.includes?(root)
     end
     true
   end

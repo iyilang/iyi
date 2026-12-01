@@ -2,12 +2,15 @@
 # cleanup_transformer.cr spawn_serial_reason): the constants and class
 # variables it names, what it captures, and the module state it reaches
 # through the defs it calls (share_reach.cr). Each `site:` is one mutation's.
+@[Unsafe("a lib call whose argument's `to_unsafe` the spawn reach walk enters")]
 module bench/spawnshare_reach
 
 LIST = [1, 2, 3]
 
 @[SafeReach("set before the first parallel task starts, then only read")]
 CLAIMED = [4, 5, 6]
+STALE   = [7, 8, 9]
+SPLICE  = "@n = 1"
 
 def list_size : Int32
   LIST.size
@@ -15,6 +18,88 @@ end
 
 def claimed_size : Int32
   CLAIMED.size
+end
+
+def stale_size : Int32
+  STALE.size
+end
+
+lib LibSpawnshare
+  fun abs(x : Int32) : Int32
+end
+
+# A lib call's argument becomes a call of its `to_unsafe`, which the walk enters.
+struct Handle
+  def to_unsafe : Int32
+    LIST.size
+  end
+end
+
+def send_handle : Int32
+  LibSpawnshare.abs(Handle.new)
+end
+
+class Inner
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def bump
+    inc
+  end
+end
+
+class Outer
+  def initialize(@inner : Inner); end
+
+  def go
+    group do |g|
+      g.spawn { @inner.n } # hosted: stays; gap: holds macro code; site: self_field_macro
+      nil
+    end
+  end
+end
+
+class Flagged
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def bump
+    {% if true %}
+      inc
+    {% end %}
+  end
+end
+
+class Bits
+  getter bits : Int32
+
+  def initialize(@bits : Int32); end
+
+  def shift
+    {% if true %}
+      @bits <<= 1
+    {% end %}
+  end
+end
+
+class Spliced
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke
+    {{ SPLICE.id }}
+  end
 end
 
 # A def calling its own proc parameter reaches nothing of its own: the literal
@@ -49,7 +134,23 @@ class Counter
 
   def self.spawn_reading
     group do |g|
-      g.spawn { @@count } # hosted: stays; site: class_var_written
+      g.spawn { @@count }              # hosted: stays; site: class_var_written
+      g.spawn { @@count.is_a?(Int32) } # hosted: parallel; gap: may be dropped by hosted cleanup; site: isa_fold_class_var
+      nil
+    end
+  end
+end
+
+class Latch
+  @@count = 0
+
+  def self.bumper : -> Int32
+    -> { @@count += 1 }
+  end
+
+  def self.spawn_reading
+    group do |g|
+      g.spawn { @@count } # hosted: stays; site: class_var_proc_write
       nil
     end
   end
@@ -72,17 +173,29 @@ end
 
 Counter.bump
 Counter.spawn_reading
+Latch.bumper
+Latch.spawn_reading
 Tally.new.spawn_bumping
+Outer.new(Inner.new(1)).go
 other
 point = Point.new(1)
 holder = [1]
+flagged = Flagged.new(1)
+bits = Bits.new(1)
+spliced = Spliced.new(1)
 
 group do |g|
   g.spawn { LIST.size }           # hosted: stays; site: named_constant
   g.spawn { list_size }           # hosted: stays; site: reached_constant
-  g.spawn { claimed_size }        # hosted: parallel; site: safe_reach
+  g.spawn { claimed_size }        # hosted: parallel; gap: ReachProof; site: safe_reach
+  g.spawn { stale_size }          # hosted: stays; site: stale_claim
+  g.spawn { puts 1 }              # hosted: parallel; site: std_claim
+  g.spawn { send_handle }         # hosted: stays; site: lib_to_unsafe
   g.spawn { helper }              # hosted: parallel; site: own_param_call
   g.spawn { point.x }             # hosted: parallel; site: struct_capture
-  g.spawn { holder.is_a?(Int32) } # hosted: parallel; gap: is_a? fold; site: isa_fold
+  g.spawn { holder.is_a?(Int32) } # hosted: parallel; gap: may be dropped by hosted cleanup; site: isa_fold
+  g.spawn { flagged.n }           # hosted: stays; gap: holds macro code; site: macro_if_macro_call
+  g.spawn { bits.bits }           # hosted: stays; gap: holds macro code; site: shift_assign
+  g.spawn { spliced.n }           # hosted: stays; gap: holds macro code; site: spliced_text
   nil
 end

@@ -4,10 +4,14 @@ import compiler/syntax/ast::{ASTNode, AnnotationDef, Assign, Block, Call, ClassV
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, SemanticProgram, Type, UnionType}
 import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/semantic/lib_call::{LibCallTarget}
+import compiler/foundation/location::{Location}
 import compiler/types/types::{ProcInstanceType, VirtualMetaclassType}
 
 # A constant or class variable a body names (hosted ShareReach::Named): *key* is the state's identity,
 # *label* how the source spells it, *use* the expression it is used in, *claim* its `@[SafeReach]` reason.
+# *proven* says the claim stands without hosted ReachProof, which this port does not have: a claim in std or
+# the prelude, which hosted proves on every build of them, and ARGV_UNSAFE's, which hosted holds robust.
 pub class ReachNamed
   getter key : UInt64
   getter label : String
@@ -15,8 +19,9 @@ pub class ReachNamed
   getter use : String
   getter constant : Bool
   getter claim : String?
+  getter proven : Bool
 
-  def initialize(@key : UInt64, @label : String, @type : Type, @use : String, @constant : Bool, @claim : String?)
+  def initialize(@key : UInt64, @label : String, @type : Type, @use : String, @constant : Bool, @claim : String?, @proven : Bool)
   end
 end
 
@@ -545,17 +550,45 @@ class ReachScanner < Visitor
       @calls << target if @defs.add(target.node_id)
       hands(node, target)
     end
+    if lib_target = visitor.lib_call_target?(node)
+      lib_call(lib_target)
+    end
     obj = node.obj
     if obj.is_a?(Path)
       if constant = visitor.target_const?(obj.as(Path))
         if type = visitor.type_of?(obj)
-          note(constant.object_id, obj.to_s, type, "#{obj}.#{node.name}", true, constant.safe_reach)
+          note(constant.object_id, obj.to_s, type, "#{obj}.#{node.name}", true, constant.safe_reach, constant.value.location)
         end
       end
     elsif obj.is_a?(ClassVar)
       class_var(obj.as(ClassVar), "#{obj.as(ClassVar).name}.#{node.name}")
     end
     true
+  end
+
+  # A lib call (hosted target_defs = [external]): the `to_unsafe` each argument is replaced by is a call the walk
+  # enters, and a proc handed to the C function is handed on (hosted `hands` on the external: a pass, or a forwarded
+  # parameter of the def around).
+  def lib_call(lib_target : LibCallTarget) : Nil
+    lib_target.to_unsafe_target.each do |target|
+      if definition = target.definition
+        @calls << definition if @defs.add(definition.node_id)
+      end
+    end
+    lib_target.arg_nodes.each do |arg|
+      next if arg.is_a?(ProcLiteral)
+      type = visitor.type_of?(arg)
+      next unless type
+      @reach.concrete(type) do |member|
+        if member.is_a?(ProcInstanceType)
+          if name = own_param(arg)
+            @procs << ReachProcCall.new(member, @home, name) if @depth > 0
+          else
+            @passes << member
+          end
+        end
+      end
+    end
   end
 
   # A call of the def's own parameter adds nothing; of one captured by a literal made in the def, what
@@ -575,7 +608,12 @@ class ReachScanner < Visitor
       @procs << ReachProcCall.new(type.as(Type), @home, name) if @depth > 0
       return
     end
-    concrete_procs(type.as(Type)) { |member| @procs << ReachProcCall.new(member) }
+    found = false
+    concrete_procs(type.as(Type)) do |member|
+      @procs << ReachProcCall.new(member)
+      found = true
+    end
+    unsure("a proc call at #{node.location} has a receiver with no proc type") unless found
   end
 
   def concrete_procs(type : Type, & : Type ->) : Nil
@@ -584,7 +622,10 @@ class ReachScanner < Visitor
 
   def own_param(exp : ASTNode?) : String?
     home = @home
-    return nil unless home && exp.is_a?(Var)
+    return nil unless home && exp
+    # A parameter a macro left as call syntax reads as the variable the typer expanded it to.
+    exp = visitor.expansions[exp]? || exp
+    return nil unless exp.is_a?(Var)
     name = exp.as(Var).name
     return nil if @bound.includes?(name)
     @reach.param?(home, name) ? name : nil
@@ -596,9 +637,22 @@ class ReachScanner < Visitor
     @reach.note_open(target) if splat || implicit
     deferred = false
     if target.name == "new"
-      receiver = visitor.call_receiver?(node)
-      if receiver.is_a?(MetaclassType)
-        deferred = receiver.as(MetaclassType).instance_type.to_s == "IyiDeferNode" && !@reach.prelude_at?(@home)
+      # Hosted reads `target.owner`; a generated `new` may have no owner recorded, and its receiver says the same.
+      owner : Type? = visitor.program.def_owner(target)
+      if owner.nil?
+        if obj = node.obj
+          owner = visitor.type_of?(obj)
+        end
+      end
+      if owner.is_a?(MetaclassType)
+        deferred = owner.as(MetaclassType).instance_type.to_s == "IyiDeferNode" && !@reach.prelude_at?(@home)
+      end
+    end
+    node.args.each do |arg|
+      if arg.is_a?(Splat) || arg.is_a?(DoubleSplat)
+        if type = visitor.type_of?(arg)
+          unsure("a splat at #{arg.location} hands on a proc, which hosted's cleaned call matches to a parameter") if type.to_s.includes?("Proc(")
+        end
       end
     end
     node.args.each_with_index do |arg, index|
@@ -653,7 +707,7 @@ class ReachScanner < Visitor
   def visit(node : Path) : Bool
     if constant = visitor.target_const?(node)
       if type = visitor.type_of?(node)
-        note(constant.object_id, node.to_s, type, node.to_s, true, constant.safe_reach)
+        note(constant.object_id, node.to_s, type, node.to_s, true, constant.safe_reach, constant.value.location)
       end
     end
     false
@@ -676,7 +730,7 @@ class ReachScanner < Visitor
     return if cvar.thread_local
     type = cvar.type?
     return unless type
-    note(cvar.object_id, node.name, type.as(Type), use, false, visitor.program.class_var_claim?(node.name, cvar))
+    note(cvar.object_id, node.name, type.as(Type), use, false, visitor.program.class_var_claim?(node.name, cvar), node.location)
   end
 
   def resolve_class_var(node : ClassVar) : MetaTypeVar?
@@ -735,8 +789,26 @@ class ReachScanner < Visitor
     false
   end
 
-  def note(key : UInt64, label : String, type : Type, use : String, constant : Bool, claim : String?) : Nil
+  def note(key : UInt64, label : String, type : Type, use : String, constant : Bool, claim : String?, declared : Location?) : Nil
     return unless @keys.add(key)
-    @named << ReachNamed.new(key, label, type, use, constant, claim)
+    proven = false
+    if claim
+      proven = label == "ARGV_UNSAFE"
+      if at = declared
+        proven = true if @reach.std_file?(at.filename)
+      end
+    end
+    @named << ReachNamed.new(key, label, type, use, constant, claim, proven)
+  end
+
+  # Where a class variable is declared: its declaration, or its initializer.
+  def class_var_declared(var : MetaTypeVar) : Location?
+    if at = var.location
+      return at
+    end
+    if value = var.initializer
+      return value.location
+    end
+    nil
   end
 end

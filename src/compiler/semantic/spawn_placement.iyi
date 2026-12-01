@@ -540,10 +540,12 @@ pub class SpawnProofs
   getter share : ShareFacts
   @reach : ShareReach
   @written : Hash(UInt64, String)? = nil
+  @unresolved_writes : Set(String)
 
   def initialize(@visitor : MainVisitor, @root : ASTNode)
     @share = ShareFacts.new
     @reach = ShareReach.new(@visitor, @root)
+    @unresolved_writes = Set(String).new
   end
 
   def serial_reason(walk : SpawnWitnessWalk, proc_def : Def, in_def : Def?) : ShareProof
@@ -565,16 +567,23 @@ pub class SpawnProofs
       return uncertain("the class variable #{node.name} the block names is not resolved to its declaration") if var.nil?
       cvar = var.as(MetaTypeVar)
       next if cvar.thread_local
+      # Hosted cleanup folds `@@x.is_a?(T)` it can answer to a literal, and NamedClassVars never meets @@x there.
+      tentative = walk.tentative_class_var?(node.name)
       if walk.assigned_class_vars.includes?(node.name)
         return ShareProof.new("the block assigns `#{node.name}`, a class variable, #{advice}", nil)
       end
       if where = written(cvar)
+        return uncertain("the class variable `#{node.name}` may be dropped by hosted cleanup") if tentative
         return ShareProof.new("the block names the class variable `#{node.name}`, which is written after its initializer (#{where}), #{advice}", nil)
+      end
+      if root_written(node.name)
+        return uncertain("the class variable `#{node.name}` is written in a class body outside its initializer, which this port does not resolve")
       end
       type = cvar.type?
       next unless type
       proof = @share.proof(type.as(Type))
       if why = proof.reason
+        return uncertain("the class variable `#{node.name}` may be dropped by hosted cleanup") if tentative
         return ShareProof.new("the block names the class variable `#{node.name} : #{type}`, which is not Share: #{why} (SPEC.md III.4.5)", nil)
       end
       if why = proof.uncertain
@@ -596,12 +605,12 @@ pub class SpawnProofs
       end
     end
     if self_type = walk.self_capture
-      proof = @share.witness_for_self(self_type)
-      if why = proof
+      proof = @share.proof_for_self(self_type)
+      if why = proof.reason
         return uncertain("the capture of self may be dropped by hosted cleanup") if walk.self_tentative
         return ShareProof.new("the block captures `self : #{self_type}`, which is not Share: #{why} (SPEC.md III.4.4)", nil)
       end
-      if why = @share.unexpanded(self_type)
+      if why = proof.uncertain
         return uncertain(why)
       end
     end
@@ -610,8 +619,12 @@ pub class SpawnProofs
     found = @reach.reach(proc_def, unsure)
     found.each do |item|
       named = item.named
-      next if named.claim
+      # A claim on state that is Share changes nothing; one hosted proved (ReachProof) is reached as Share state is.
+      next if named.claim && named.proven
       proof = @share.proof(named.type)
+      if named.claim && (proof.reason || proof.uncertain)
+        return uncertain("`#{named.label}`'s @[SafeReach] stands only once hosted ReachProof proves it, which is not ported")
+      end
       if why = proof.reason
         path = item.path.map { |step| "`#{@reach.called(step)}`" }
         path << "`#{named.use}`"
@@ -639,7 +652,8 @@ pub class SpawnProofs
   end
 
   # Hosted MetaTypeVar#iyi_written (main_visitor.cr:1145, 3148): the first typed write to a class variable after its
-  # initializer, an assignment or a `pointerof`, in a def body; `in \`name\`` for a def's, `at line N` for a proc's.
+  # initializer, an assignment or a `pointerof`, in a def body; `in \`name\`` for a def's, `at line N` for a proc
+  # literal's (hosted's typed def is then the literal's `->`).
   def written(var : MetaTypeVar) : String?
     table = @written
     if table.nil?
@@ -653,30 +667,45 @@ pub class SpawnProofs
         scan.writes.each do |write|
           key = write.var.object_id
           next if found.has_key?(key)
-          found[key] = definition.name == "->" ? "at line #{write.line}" : "in `#{definition.name}`"
+          found[key] = write.in_proc ? "at line #{write.line}" : "in `#{definition.name}`"
         end
+        scan.unresolved.each { |name| @unresolved_writes.add(name) }
       end
+      scan = RootClassVarWrites.new(@visitor)
+      @root.accept(scan)
+      scan.names.each { |name| @unresolved_writes.add(name) }
       @written = found
       table = found
     end
     table.as(Hash(UInt64, String))[var.object_id]?
+  end
+
+  # A class variable of this name written where this port does not resolve which one it is: in a class body outside
+  # its initializer (hosted main_visitor.cr:1131 records those too), or in a def whose owner has no such variable.
+  def root_written(name : String) : Bool
+    @unresolved_writes.includes?(name)
   end
 end
 
 class ClassVarWrite
   getter var : MetaTypeVar
   getter line : Int32
+  getter in_proc : Bool
 
-  def initialize(@var : MetaTypeVar, @line : Int32)
+  def initialize(@var : MetaTypeVar, @line : Int32, @in_proc : Bool)
   end
 end
 
-# The class variables a typed body assigns or takes the address of, its typed expansions read in place.
+# The class variables a typed body assigns or takes the address of, its typed expansions and its proc literals read
+# in place.
 class ClassVarWrites < Visitor
   getter writes : Array(ClassVarWrite)
+  getter unresolved : Set(String)
+  @in_proc : Int32 = 0
 
   def initialize(@visitor : MainVisitor, @owner : ModuleType)
     @writes = [] of ClassVarWrite
+    @unresolved = Set(String).new
   end
 
   def visit_any(node : ASTNode) : Bool
@@ -695,12 +724,15 @@ class ClassVarWrites < Visitor
 
   def note(target : ASTNode, at : ASTNode) : Nil
     return unless target.is_a?(ClassVar)
-    if var = @owner.lookup_class_var?(target.as(ClassVar).name)
+    name = target.as(ClassVar).name
+    if var = @owner.lookup_class_var?(name)
       line = 0
       if loc = at.location
         line = loc.line_number
       end
-      @writes << ClassVarWrite.new(var, line)
+      @writes << ClassVarWrite.new(var, line, @in_proc > 0)
+    else
+      @unresolved.add(name)
     end
   end
 
@@ -719,7 +751,79 @@ class ClassVarWrites < Visitor
     true
   end
 
+  def visit(node : ProcLiteral) : Bool
+    @in_proc += 1
+    node.def.body.accept(self)
+    @in_proc -= 1
+    false
+  end
+
   def visit(node : Def) : Bool
+    false
+  end
+end
+
+# The class variables the program's top level writes other than by a class body's own initializer statement.
+class RootClassVarWrites < Visitor
+  getter names : Set(String)
+
+  def initialize(@visitor : MainVisitor)
+    @names = Set(String).new
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    if expanded = @visitor.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    true
+  end
+
+  def note(target : ASTNode) : Nil
+    @names.add(target.as(ClassVar).name) if target.is_a?(ClassVar)
+  end
+
+  def statements(body : ASTNode) : Nil
+    list = body.is_a?(Expressions) ? body.as(Expressions).expressions : [body]
+    list.each do |statement|
+      if statement.is_a?(Assign) && statement.as(Assign).target.is_a?(ClassVar)
+        statement.as(Assign).value.accept(self)
+      else
+        statement.accept(self)
+      end
+    end
+  end
+
+  def visit(node : ClassDef) : Bool
+    statements(node.body)
+    false
+  end
+
+  def visit(node : ModuleDef) : Bool
+    statements(node.body)
+    false
+  end
+
+  def visit(node : Assign) : Bool
+    note(node.target)
+    true
+  end
+
+  def visit(node : OpAssign) : Bool
+    note(node.target)
+    true
+  end
+
+  def visit(node : PointerOf) : Bool
+    note(node.exp)
+    true
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+
+  def visit(node : Macro) : Bool
     false
   end
 end
@@ -740,6 +844,7 @@ class SpawnWitnessWalk
   @frames : Array(ClosureFrame)
   @allow_expansions : Bool = true
   @tentative : Int32 = 0
+  @definite_class_vars : Set(String)
 
   def initialize(@visitor : MainVisitor, @facts : ClosureFacts, @proc_frame : ClosureFrame, @in_def : Def?, @self_type : Type?)
     @frames = [@proc_frame] of ClosureFrame
@@ -747,6 +852,7 @@ class SpawnWitnessWalk
     @class_vars = [] of ClassVar
     @assigned_class_vars = Set(String).new
     @captures = [] of SpawnCapture
+    @definite_class_vars = Set(String).new
   end
 
   def no_return?(node : ASTNode) : Bool
@@ -839,7 +945,13 @@ class SpawnWitnessWalk
   end
 
   def note_class_var(node : ClassVar) : Nil
+    @definite_class_vars.add(node.name) if @tentative == 0
     @class_vars << node unless @class_vars.any? { |known| known.name == node.name }
+  end
+
+  # Named only where hosted cleanup may fold the name away (an `is_a?` it can answer).
+  def tentative_class_var?(name : String) : Bool
+    !@definite_class_vars.includes?(name)
   end
 
   # Hosted ReceiverlessSelfCalls (cleanup_transformer.cr:2273): a receiverless call to a method that takes self.

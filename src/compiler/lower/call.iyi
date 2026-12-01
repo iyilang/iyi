@@ -596,9 +596,6 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
   elsif context_type = low.current_context.type
     runtime_type = TypeIndirection.remove_indirection(context_type)
   end
-  unless node.block.nil?
-    pending_visit_node("a call dispatched over #{runtime_type.full_name} with a block (hosted call.cr: codegen_dispatch)")
-  end
   if node.super? || node.previous_def?
     pending_visit_node("super or previous_def dispatched over #{runtime_type.full_name}")
   end
@@ -774,22 +771,35 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       i += 1
     end
     low.needs_value = phi_wants
+    # Hosted codegen_dispatch types the arm's call as the arm def's type, merged with the block's `break` type when
+    # it has one (call.cr:510-514); the semantic call_result is that merge.
+    arm_type = low.analysed.call_result(node, arm.return_type)
+    raise "BUG: a dispatched arm of #{node.name} has no call type (hosted call.cr: codegen_dispatch)" if arm_type.nil?
+    arm_ret = arm_type.as(Type)
     if prim = primitive_name(arm.definition.body)
+      unless node.block.nil?
+        pending_visit_node("a block passed to a dispatched primitive (hosted call.cr: codegen_call, Primitive body)")
+      end
       raise "BUG: dispatched primitive has no self" if self_value.nil?
       prim_values = [self_value.as(Value)] of Value
       arm_values.each do |value|
         prim_values << value
       end
       lower_primitive_with_values(low, node, arm.definition, prim, self_value.as(Value), arm.receiver, prim_values, params)
+    elsif block = node.block
+      # Hosted codegen_dispatch (call.cr:452-517) re-issues the call with its block for each arm: the arm's def
+      # inlines with the block (codegen_call_with_block), and the arm's value joins the phi as the arm call's type.
+      self_type = self_value.nil? ? nil : arm.receiver
+      codegen_call_with_block(low, node, block.as(Block), arm.definition, arm_ret, self_type, self_value, params, arm_values, arm_class_owner)
     else
-      self_type : Type? = self_value.nil? ? nil : arm.receiver
-      emit_single_call(low, node, arm.definition, arm.return_type, self_type, self_value, arm_class_owner, params, arm_values, false)
+      self_type = self_value.nil? ? nil : arm.receiver
+      emit_single_call(low, node, arm.definition, arm_ret, self_type, self_value, arm_class_owner, params, arm_values, false)
     end
     unless block_ended?(low)
       if phi_wants
         value = low.last
         raise "BUG: dispatched arm left no value" if value.nil?
-        low.last = passed_by_value?(ret) ? join_pointer(low, value.as(Value), arm.return_type, ret) : upcast(low, value.as(Value), arm.return_type, ret)
+        low.last = passed_by_value?(ret) ? join_pointer(low, value.as(Value), arm_ret, ret) : upcast(low, value.as(Value), arm_ret, ret)
       end
       phi.add(low, low.last, false)
     end

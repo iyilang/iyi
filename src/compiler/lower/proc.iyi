@@ -234,11 +234,9 @@ pub def lower_proc_literal(low : Lowerer, node : ProcLiteral) : Nil
     end
   end
 
-  body_t = low.analysed.type_of?(node.def.body)
-  raise "BUG: the analysed program has no type for a proc literal's body (hosted codegen.cr: visit(ProcLiteral))" if body_t.nil?
-  if body_t.as(Type).full_name != proc.return_type.full_name && !proc.return_type.nil_type? && !body_t.as(Type).is_a?(NoReturnType)
-    refuse_port("a proc literal whose body is #{body_t.as(Type).full_name} and returns #{proc.return_type.full_name} (hosted upcast of the return, not ported)")
-  end
+  # The body's value reaches the proc's return type through codegen_fun_return's upcast: hosted visit(ProcLiteral)
+  # types the def as the literal's return type (codegen.cr:1066-1075), and codegen_return upcasts the body to it
+  # (codegen.cr:1226-1244, cast.cr:543-552). A conversion upcast has not ported is refused there by name.
 
   name = proc_literal_name(low, node, proc_type)
   params = [] of IrType

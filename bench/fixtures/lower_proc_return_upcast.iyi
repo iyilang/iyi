@@ -1,0 +1,46 @@
+# A proc literal whose declared return type is wider than its body: hosted visit(ProcLiteral) types the def as the
+# literal's return type (codegen.cr:1066-1075), and codegen_return upcasts the body's value to it (codegen.cr:1226-1244,
+# cast.cr:543-552). A leaf reaching `(Leaf | Nil)` is the same pointer, a nil is the null pointer, and an Int32 or a nil
+# reaching `(Int32 | Nil)` is a mixed union written into a temporary and loaded.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Leaf
+end
+
+def found(n : Leaf?) : Int32
+  n ? 1 : 2
+end
+
+def some(n : Int32?) : Int32
+  n ? n : 0
+end
+
+def leaf_proc : Proc(Leaf?)
+  -> : Leaf? { Leaf.new }
+end
+
+def nil_proc : Proc(Leaf?)
+  -> : Leaf? { nil }
+end
+
+def pick_proc : Proc(Bool, Leaf?)
+  ->(g : Bool) : Leaf? { g ? Leaf.new : nil }
+end
+
+def int_proc : Proc(Int32?)
+  -> : Int32? { 5 }
+end
+
+def none_proc : Proc(Int32?)
+  -> : Int32? { nil }
+end
+
+LibC.exit(1) unless found(leaf_proc.call) == 1
+LibC.exit(2) unless found(nil_proc.call) == 2
+LibC.exit(3) unless found(pick_proc.call(true)) == 1
+LibC.exit(4) unless found(pick_proc.call(false)) == 2
+LibC.exit(5) unless some(int_proc.call) == 5
+LibC.exit(6) unless some(none_proc.call) == 0
+LibC.exit(42)

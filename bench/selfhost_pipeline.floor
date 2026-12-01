@@ -1,6 +1,5 @@
-# selfhost pipeline floor: <repo file> <phase reached>, and <repo file>@linux-x86_64 or <repo file>@windows-x86_64
-# <phase reached> for the same file built for that host's own target on it. A phase may only rise, and a host
-# writes only its own rows.
+# selfhost pipeline floor: <repo file> <phase reached>, and <repo file>@linux-x86_64 <phase reached> for the same
+# file built for x86_64 Linux on that host. A phase may only rise, and a host writes only its own rows.
 # Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh (keeps the higher phase).
 bench/fixtures/lowcall_bare_splat_new.iyi run-equal
 bench/fixtures/lowcall_bare_splat_new.iyi@linux-x86_64 run-equal
@@ -526,6 +525,8 @@ bench/fixtures/lower_declared_fun_locals.iyi@windows-x86_64 native
 bench/fixtures/lower_defer_closure.iyi run-equal
 bench/fixtures/lower_defer_closure.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_defer_closure.iyi@windows-x86_64 native
+bench/fixtures/lower_dispatch_block.iyi run-equal
+bench/fixtures/lower_dispatch_block.iyi@linux-x86_64 native
 bench/fixtures/lower_exit.iyi run-equal
 bench/fixtures/lower_exit.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_exit.iyi@windows-x86_64 native
@@ -550,6 +551,8 @@ bench/fixtures/lower_folded_effects.iyi@windows-x86_64 native
 bench/fixtures/lower_folded_logic.iyi run-equal
 bench/fixtures/lower_folded_logic.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_folded_logic.iyi@windows-x86_64 native
+bench/fixtures/lower_folded_nil_branch.iyi run-equal
+bench/fixtures/lower_folded_nil_branch.iyi@linux-x86_64 native
 bench/fixtures/lower_folded_paths.iyi run-equal
 bench/fixtures/lower_folded_paths.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_folded_paths.iyi@windows-x86_64 native
@@ -736,6 +739,8 @@ bench/fixtures/lower_proc_implicit_self.iyi@windows-x86_64 native
 bench/fixtures/lower_proc_literal.iyi run-equal
 bench/fixtures/lower_proc_literal.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_proc_literal.iyi@windows-x86_64 native
+bench/fixtures/lower_proc_return_upcast.iyi declarations
+bench/fixtures/lower_proc_return_upcast.iyi@linux-x86_64 declarations
 bench/fixtures/lower_proc_same_line.iyi run-equal
 bench/fixtures/lower_proc_same_line.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_proc_same_line.iyi@windows-x86_64 native
@@ -853,8 +858,8 @@ bench/fixtures/lower_union_block_jumps.iyi@windows-x86_64 native
 bench/fixtures/lower_union_consumers.iyi run-equal
 bench/fixtures/lower_union_consumers.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_union_consumers.iyi@windows-x86_64 native
-bench/fixtures/lower_union_dispatch_block.iyi bodies
-bench/fixtures/lower_union_dispatch_block.iyi@linux-x86_64 bodies
+bench/fixtures/lower_union_dispatch_block.iyi run-equal
+bench/fixtures/lower_union_dispatch_block.iyi@linux-x86_64 native
 bench/fixtures/lower_union_dispatch_block.iyi@windows-x86_64 bodies
 bench/fixtures/lower_union_read.iyi run-equal
 bench/fixtures/lower_union_read.iyi@linux-x86_64 run-equal
@@ -889,6 +894,8 @@ bench/fixtures/lower_while_true.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_wide_literal.iyi run-equal
 bench/fixtures/lower_wide_literal.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_wide_literal.iyi@windows-x86_64 native
+bench/fixtures/lower_yield_captured_block.iyi declarations
+bench/fixtures/lower_yield_captured_block.iyi@linux-x86_64 declarations
 bench/fixtures/lowglob_const_arg.iyi run-equal
 bench/fixtures/lowglob_const_arg.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_const_arg.iyi@windows-x86_64 native

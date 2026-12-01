@@ -97,10 +97,12 @@ pub class Compiler
   property loader : Loader
   property emit_ir : Bool
   property refusal : String?
+  @typed_links : Array(String)
 
   def initialize(@config : CompilerConfig = CompilerConfig.new, @loader : Loader = Loader.new, @backend : Backend = Backend.new)
     @emit_ir = false
     @refusal = nil
+    @typed_links = [] of String
   end
 
   def compile(root_filename : String) : CompileResult
@@ -324,6 +326,44 @@ pub class Compiler
         end
       end
     end
+    built = typed_module(root_filename, triple, flags, resolved_modules)
+    return CompileResult.new(@config.output_filename, "", [] of ModuleInfo) if built.nil?
+    mod = built
+    links = @typed_links
+    reached = "verify"
+    if @emit_ir
+      File.write(@config.output_filename, print(mod))
+      return CompileResult.new(@config.output_filename, "", resolved_modules)
+    end
+
+    typed_start("native")
+    objects = native_objects(mod, triple)
+    if objects.is_a?(String)
+      return typed_refuse("native", reached, objects.as(String))
+    end
+    reached = typed_pass("native")
+
+    typed_start("link")
+    output = @config.output_filename
+    parts = output.split('/')
+    refusal = link_program(mod, objects, parts[parts.size - 1], output, links)
+    unless refusal.nil?
+      return typed_refuse("link", reached, refusal.as(String))
+    end
+    typed_pass("link")
+    if @config.probe_phase
+      puts "reached: link"
+      STDOUT.flush
+    end
+    CompileResult.new(output, "", resolved_modules)
+  end
+
+  # The typed pipeline from the declarations to the verified IR module, and the libraries the program links in
+  # `@typed_links`; nil after a refusal, which `typed_refuse` has recorded. The typed program - the analysis, every
+  # instantiated def and the per-node tables - lives only in this frame, so it is garbage by the time the native back
+  # end runs: for the compiler's own source it is most of the live heap, and the native phase is where the heap peaks.
+  def typed_module(root_filename : String, triple : String, flags : Array(String), resolved_modules : Array(ModuleInfo)) : Module?
+    reached = "parse"
     typed_start("declarations")
 
     declared = group do |g|
@@ -331,7 +371,8 @@ pub class Compiler
       task.value
     end
     if declared.is_a?(Panicked)
-      return typed_refuse("declarations", reached, declared.message)
+      typed_refuse("declarations", reached, declared.message)
+      return nil
     end
     typed = declared
     if @config.keep_going
@@ -365,7 +406,8 @@ pub class Compiler
     end
     if bodies.is_a?(Panicked)
       typed_refusal_site(typed, bodies.message)
-      return typed_refuse("bodies", reached, bodies.message)
+      typed_refuse("bodies", reached, bodies.message)
+      return nil
     end
     reached = typed_pass("bodies")
     if @config.keep_going
@@ -379,7 +421,8 @@ pub class Compiler
       STDOUT.flush
       unless typed.visitor.refusals.empty?
         count = typed.visitor.refusals.size
-        return typed_refuse("lower", reached, "body typing recorded #{count} refusal(s); whole-program lowering is unavailable")
+        typed_refuse("lower", reached, "body typing recorded #{count} refusal(s); whole-program lowering is unavailable")
+        return nil
       end
     end
 
@@ -409,7 +452,8 @@ pub class Compiler
           message = message + "\n  in #{ctx.fun.name}"
         end
       end
-      return typed_refuse("lower", reached, message)
+      typed_refuse("lower", reached, message)
+      return nil
     end
     mod = lowered
     reached = typed_pass("lower")
@@ -417,7 +461,8 @@ pub class Compiler
     typed_start("verify")
     errors = verify(mod)
     unless errors.empty?
-      return typed_refuse("verify", reached, "the IR verifier refused the module: " + errors[0].to_s)
+      typed_refuse("verify", reached, "the IR verifier refused the module: " + errors[0].to_s)
+      return nil
     end
     reached = typed_pass("verify")
     if @config.stub_refused
@@ -429,31 +474,8 @@ pub class Compiler
       end
       File.write(@config.output_filename + ".stubs", lines.join("\n") + "\n")
     end
-    if @emit_ir
-      File.write(@config.output_filename, print(mod))
-      return CompileResult.new(@config.output_filename, "", resolved_modules)
-    end
-
-    typed_start("native")
-    objects = native_objects(mod, triple)
-    if objects.is_a?(String)
-      return typed_refuse("native", reached, objects.as(String))
-    end
-    reached = typed_pass("native")
-
-    typed_start("link")
-    output = @config.output_filename
-    parts = output.split('/')
-    refusal = link_program(mod, objects, parts[parts.size - 1], output, typed.links)
-    unless refusal.nil?
-      return typed_refuse("link", reached, refusal.as(String))
-    end
-    typed_pass("link")
-    if @config.probe_phase
-      puts "reached: link"
-      STDOUT.flush
-    end
-    CompileResult.new(output, "", resolved_modules)
+    @typed_links = typed.links
+    mod
   end
 
   # Records the start of a phase when probing. A phase that exits the process (refuse_port) leaves its start as the last line.

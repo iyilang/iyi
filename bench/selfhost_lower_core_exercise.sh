@@ -540,7 +540,7 @@ echo "== 3. Mutation proofs: the gate must catch each patch to the ported code"
 # to match the hosted module exactly, and the context checks to hold. It returns 0 only
 # on the unmutated behaviour.
 CORE_CHECK_FIXTURES="lower_nil lower_int lower_bool lower_assign lower_if lower_char lower_while lower_while_true lower_break lower_unless lower_fold lower_cond_int lower_return lower_return_bare lower_return_last lower_typedecl lower_typedecl_nil lower_fun_nil lower_fun_unused lower_implicit_self lower_fun_iyi lower_uint64_big lower_proc_literal lower_uninitialized lower_uninitialized_value lower_class_new lower_cast lower_assign_param lower_isa_union lower_trait lower_nilable_reference_union_assign lower_union_consumers lower_union_block_jumps"
-CORE_CHECK_FIXTURES="$CORE_CHECK_FIXTURES lower_trait_assoc lower_negated_is_a"
+CORE_CHECK_FIXTURES="$CORE_CHECK_FIXTURES lower_trait_assoc lower_negated_is_a lower_folded_nil_branch lower_proc_return_upcast lower_dispatch_block lower_yield_captured_block"
 # The mutation check: the driver rebuilt from the patched source must still lower each identical fixture to the hosted
 # module (known divergences are left out, so the unmutated check passes and a mutation is caught by a real difference).
 lower_core_check() {
@@ -1136,6 +1136,15 @@ prove_mutation "Pointer#malloc refuses a UInt64 count by inverting the size_t ch
   "  if count.type != low.typer.size_t" "  if count.type == low.typer.size_t" -- pointer_malloc_check || status=1
 prove_mutation "Cast nil to Pointer emits llvm_nil instead of null pointer" "$REPO/src/compiler/lower/lower.iyi" \
   "      low.last = low.builder.const_null(low.typer.llvm_type(to_type))" "      low.last = llvm_nil(low)" -- lower_core_check || status=1
+prove_mutation "a decided condition's branch keeps its own type, not the if's" "$REPO/src/compiler/lower/lower.iyi" \
+  "    low.last = upcast(low, value, b, m)" "    low.last = value" -- lower_core_check || status=1
+prove_mutation "a proc literal returns its body's type, not its declared wider return type" "$REPO/src/compiler/lower/proc.iyi" \
+  "ret_ir, proc.return_type, class_owner" "ret_ir, low.analysed.type_of?(node.def.body).as(Type), class_owner" -- lower_core_check || status=1
+prove_mutation "a dispatched arm with a block inlines at the call's type, not the arm's" "$REPO/src/compiler/lower/call.iyi" \
+  "codegen_call_with_block(low, node, block.as(Block), arm.definition, arm_ret," "codegen_call_with_block(low, node, block.as(Block), arm.definition, ret," -- lower_core_check || status=1
+prove_mutation "a yield through a captured block is not expanded to block.call" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "        if cd.uses_block_arg?" "        if false && cd.uses_block_arg?" -- lower_core_check lower_yield_captured_block \
+  '^lower: visit\(yield with no block in scope \(hosted codegen\.cr: visit\(Yield\), a block of an enclosing block body\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 prove_mutation "NilableCast branches swap matches and doesnt_match" "$REPO/src/compiler/lower/lower.iyi" \
   '    doesnt_match_block = low.new_block("doesnt_match")
     low.builder.cond_br(cmp, matches_block, doesnt_match_block)

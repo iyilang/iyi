@@ -1,0 +1,64 @@
+# A call with a block on a union receiver: hosted codegen_dispatch (call.cr:419-525) re-issues the call with its block
+# in each arm, so each arm's def inlines the block, and the arm's value (its def's type, merged with the block's
+# `break` type) is upcast into the call's join. `broke` breaks with nil out of an Int32 def, so its arms are
+# (Int32 | Nil); `stopped` breaks with an Int32; `peek`'s arms are Int32 and Nil, joined as (Int32 | Nil).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class A
+  def visit(&) : Int32
+    yield 1
+  end
+
+  def peek(&) : Int32
+    yield 5
+  end
+end
+
+class B
+  def visit(&) : Int32
+    yield 2
+    yield 3
+  end
+
+  def peek(&) : Nil
+    yield 4
+    nil
+  end
+end
+
+def pick(f : Bool) : A | B
+  f ? A.new : B.new
+end
+
+def total(f : Bool) : Int32
+  sum = 10
+  r = pick(f).visit { |x| sum = sum &+ x; sum }
+  r &* 100 &+ sum
+end
+
+def broke(f : Bool) : Int32
+  r = pick(f).visit { |x| break nil if x == 3; x }
+  r ? r : 0
+end
+
+def peeked(f : Bool) : Int32
+  seen = 0
+  r = pick(f).peek { |x| seen = x; x &* 2 }
+  r ? r &+ seen : seen
+end
+
+def stopped(f : Bool) : Int32
+  pick(f).visit { |x| break 70 if x == 2; x &+ 5 }
+end
+
+LibC.exit(1) unless total(true) == 1111
+LibC.exit(2) unless total(false) == 1515
+LibC.exit(3) unless broke(true) == 1
+LibC.exit(4) unless broke(false) == 0
+LibC.exit(5) unless stopped(true) == 6
+LibC.exit(6) unless stopped(false) == 70
+LibC.exit(7) unless peeked(true) == 15
+LibC.exit(8) unless peeked(false) == 4
+LibC.exit(42)

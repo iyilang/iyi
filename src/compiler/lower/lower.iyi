@@ -61,7 +61,7 @@ import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, spawn_cal
 import compiler/lower/cast::{assign, clear_value_holes, downcast, match_type_id, mixed_union_type?, pointer_of_value, to_lhs, to_rhs, type_id_of_value, type_id_value, union_temp, upcast}
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/semantic/top_level::{Type, NilType, MetaclassType, UnionType, TopLevelVisitor}
-import compiler/semantic/top_level::{LibType, VoidType}
+import compiler/semantic/top_level::{LibType}
 import compiler/lower/const::{codegen_path, codegen_path_assign, initialize_program_constants, path_const, literal_of_type}
 import compiler/lower/class_var::{class_body_enter, class_body_leave, module_body_enter, codegen_class_var_read, codegen_class_var_assign, codegen_pointerof_class_var, codegen_type_declaration_class_var, in_class_body?, store_class_var}
 import compiler/lower/instance_var::{read_instance_var, self_argument}
@@ -748,6 +748,12 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(Yield)
+    # A yield through a captured block is the `block.call(exps)` body typing expanded it to (hosted
+    # main_visitor.cr:1229-1237); hosted cleanup lowers that call in its place.
+    if expanded = low.analysed.expansions[node]?
+      codegen_node(low, expanded)
+      return
+    end
     lower_yield(low, node.as(Yield))
     return
   end
@@ -1281,21 +1287,6 @@ def codegen_responds_to_receiver(low : Lowerer, node : RespondsTo) : Nil
   low.needs_value = wants
 end
 
-# A folded branch still has the type of the whole expression, not just the
-# selected arm. Consumers use that joined type for calls, returns and stores.
-def codegen_folded_branch(low : Lowerer, node : ASTNode, branch : ASTNode) : Nil
-  codegen_node(low, branch)
-  return unless low.needs_value
-  return if at_terminator?(low)
-  value = low.last
-  return if value.nil?
-  joined_type = low.analysed.type_of?(node)
-  branch_type = low.analysed.type_of?(branch)
-  return if joined_type.nil? || branch_type.nil?
-  return if joined_type.is_a?(NilType) || joined_type.is_a?(VoidType)
-  low.last = upcast(low, value.as(Value), branch_type.as(Type), joined_type.as(Type))
-end
-
 # True for the call `IyiThread.program_calls_c?`, whose def is the primitive `iyi_calls_c`. The hosted cleanup
 # replaces it with a literal before codegen (cleanup_transformer.cr:636-646), so an `if` on it compiles one branch
 # and the other names nothing. Only the Linux runtime asks, to choose between libc's thread and a raw `clone`.
@@ -1312,7 +1303,7 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
     # The answer is no for every program this pipeline links: an x86_64 Linux executable links no libc, so a program
     # that calls C is refused at the link by the symbol's name, and one that links calls none. The hosted compiler's
     # count of C calls outside the prelude (Program#iyi_calls_c?) is not ported, and nothing here needs it.
-    codegen_node(low, else_node)
+    codegen_folded_branch(low, node, else_node)
     return
   end
   if cond_node.is_a?(BoolLiteral) || cond_node.is_a?(NilLiteral)
@@ -1422,6 +1413,36 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
 
   # By-value joins stay address-valued until a consumer needs the aggregate.
   phi.close(low)
+end
+
+# The one branch a decided condition takes, as the `if`'s value. The analysis types the `if` as the join
+# of both branches, and a consumer converts from that type. The hosted cleanup keeps the `if` and marks it
+# truthy or falsey (cleanup_transformer.cr: transform(If)); hosted visit(If) (codegen.cr:1363-1381)
+# lowers the condition and the taken branch, then upcasts the branch's value to the `if`'s type. Converted
+# here as `branch_value` converts a branch at the join: a `nil` branch reaching a consumer of
+# `(Node+ | Nil)` is the null pointer, not the nil value.
+def codegen_folded_branch(low : Lowerer, node : ASTNode, branch : ASTNode) : Nil
+  codegen_node(low, branch)
+  return unless low.needs_value
+  return if at_terminator?(low) || low.last.nil?
+  merged = low.analysed.type_of?(node)
+  bt = low.analysed.type_of?(branch)
+  return if merged.nil? || bt.nil?
+  m = merged.as(Type)
+  b = bt.as(Type)
+  return if b.full_name == m.full_name || b.is_a?(NoReturnType)
+  # Hosted upcast has no rule that keeps a value of a type outside the `if`'s: upcast_distinct converts it or
+  # raises "BUG: trying to upcast" (cast.cr:694-696). Neither is skipped silently here.
+  unless b.implements?(m)
+    refuse_port("lower: a decided condition takes a branch of #{b.full_name}, which is not a #{m.full_name}, the type of its `if`: hosted visit(If) upcasts it (codegen.cr:1363-1381, cast.cr:543-552), not ported")
+  end
+  value = low.last.as(Value)
+  if joins_by_pointer?(m)
+    return if value.type.pointer? && TypeIndirection.remove_indirection(b) == TypeIndirection.remove_indirection(m)
+    low.last = union_temp(low, m, b, value)
+  else
+    low.last = upcast(low, value, b, m)
+  end
 end
 
 # Whether the analysed types decide a type test: true when the object's type is what the test narrows it to,

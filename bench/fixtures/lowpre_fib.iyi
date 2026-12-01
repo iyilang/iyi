@@ -1,0 +1,22 @@
+# A recursive def checks on entry: fib is on a cycle of the direct-call graph, so its entry block calls
+# __iyi_preempt_entry, and the checks pass turns that call into a check. A loop at the top level is the
+# program's main, which never checks outside chaos, and the runtime file's loop (IyiWorkers.start) never does.
+def fib(n : Int32) : Int32
+  return n if n < 2
+  fib(n &- 1) &+ fib(n &- 2)
+end
+
+def even?(n : Int32) : Bool
+  n == 0 ? true : odd?(n &- 1)
+end
+
+def odd?(n : Int32) : Bool
+  n == 0 ? false : even?(n &- 1)
+end
+
+IyiWorkers.start
+k = 0
+while k < 3
+  k = k &+ 1
+end
+finish(fib(6) &+ k &+ (even?(4) ? 1 : 0) &+ IyiWorkers.started)

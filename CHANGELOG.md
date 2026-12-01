@@ -975,6 +975,34 @@
   from a file where two imports supply it; keeping an imported def's owner
   in the shared levels is caught too.
 
+- **The self-hosted front end asks each superclass once (#276).** A class
+  holds its superclass twice, as `superclass` and among `parents`, and
+  `lookup_instance_var?`, `lookup_class_var?`, `all_instance_vars` and
+  `all_class_vars` asked both, so a class chain N deep cost 2^N. On the
+  Linux machine the typed dump of a 28-deep chain took 11.8 s and takes
+  0.03 s. `bench/fixtures/deep_class_chain.iyi` is 32 deep;
+  `bench/selfhost_semantic_declarations_exercise.sh` declares it under a
+  20-second bound and holds the bound with a copy that asks twice. A call
+  arm's body is scanned for `yield` once, after the argument count;
+  `IYI_ARGDISPATCH_TRACE` is read once; a generic instance keeps the last
+  name it built and builds it again when its base name or an argument's
+  name is another, which `bench/selfhost_front_cache_probe.iyi` checks by
+  replacing an argument. The typed dump is unchanged on 3,283 inputs: the
+  prelude, std, the samples, `src/compiler` and every fixture, alone and
+  with the prelude.
+
+- **Stage one's lowering does less work per call, instance variable access
+  and closure (#273).** A call's mangled name is built in one pass, a list
+  of blocks is made without a temporary array, an instance variable access
+  reads its owner's layout once, a closure with no captures allocates no
+  layout arrays, and spawn placement compares a name with `spawn` without
+  splitting it. No output changes: 386 lowering and pipeline fixtures give
+  the same IR and the same executable byte for byte, and so do
+  `samples/iyi/hello.iyi` and `src/compiler/tools/parse.iyi` through the
+  typed pipeline. `bench/fixtures/lowcall_block_arg_kept.iyi` holds the
+  name of a def that takes an argument and keeps its block, which no
+  fixture had.
+
 - **A freestanding wasm `--release` drops DWARF and keeps function names
   (#221).** The link adds `wasm-ld --strip-debug` when `--release` was given
   without `-d`, including `--release -O z`; the name section host stack
@@ -1280,6 +1308,23 @@
   byte-identical to #263's.
 
 ### Gates
+
+- **The parser exercise dumps a tree in linear time, so step 2c of
+  `bench/native_whole_program_exercise.sh` is no longer near its 30 s
+  per-file bound.** `bench/lib/parse_corpus_diff.sh` gives every corpus
+  file 30 s, and the dump of `src/std/unicode.iyi` took 10 s on the main
+  box and 36 s on tneko (a timeout); `src/iyi/prelude.iyi` took 7 s and
+  `src/std/math.iyi` 5.6 s. The parse was never the cost (0.02 s for
+  `src/compiler/tools/parse.iyi` on the same files): the dump in
+  `bench/selfhost_parser_exercise.iyi` built its text by appending to one
+  string, a byte at a time for a string literal and a subtree at a time
+  for a body, so a 48 kB table literal or a body of thousands of
+  definitions was copied once per byte or per definition: prefixes of
+  `unicode.iyi` of 52, 106, 193 and 365 kB took 0.31, 1.4, 4.5 and 10.7 s,
+  seven times the input for 34 times the time. The dump
+  now gathers its pieces in one array and joins them once: 0.05 s for
+  `unicode.iyi`, 0.09 s for `prelude.iyi`, 0.23 s for `math.iyi`, now the
+  slowest file. Its output is byte-identical on all 1,842 corpus files.
 
 - **Stage one is gated on every sample.**
   `bench/selfhost_samples_exercise.sh` builds each of the 28 programs of
@@ -1712,6 +1757,64 @@
   under a live 20,480-byte chunk on Linux's 4 KB pages (1 of 354 runs).
   The cut is now at the last page a chunk begins on, as a run cut at a
   slab's worth is.
+- **Stage one types its own compiler again (#274).** In a branch a type
+  filter emptied, a value that reads the filtered variable has no type. A
+  local assigned such a value kept the type it had before, and a local
+  first assigned there became nilable where the branches merge. The hosted
+  compiler binds the local to the value, which adds nothing, so
+  `visit(Assign)` now drops the local's type and `merge_if_vars` takes the
+  typed side. `src/compiler/tools/parse.iyi` runs equal through the typed
+  pipeline: its row in `bench/selfhost_pipeline.floor` rises from
+  `declarations` to `run-equal`. `bench/fixtures/typed_bodies_flow.iyi`
+  holds fourteen shapes of such an assignment, each compared with the
+  hosted typing node for node (both arms of an `if`, an `elsif` chain, a
+  loop's body and its condition, the right side of `&&` and of `||`, a
+  nested assignment, a block, the value of an `if`, `||=`, a multiple
+  assignment), and `bench/selfhost_typed_bodies_exercise.sh` holds five
+  broken copies to them.
+- **Stage one lowers a call that cannot run as a trap (#275).** A call with
+  no type that reads a local with no type is in a branch a type filter
+  emptied. The hosted cleanup replaces it with `raise "can't execute ..."`
+  (`untyped_expression`), and an `if` whose condition it is with that
+  raise. Stage one's lowering stopped there with `BUG: the analysed program
+  has no type for the call`; it now emits a trap and ends the block, in the
+  blocks where the hosted compiler emits its raise
+  (`bench/fixtures/pipeline_emptied_branch_call.iyi`, which the pipeline
+  gate builds and runs). A call with no type that reads no such local is
+  still the BUG. In the author's measurement 404 lowering refusals of the
+  compiler's own source go away; that section of the pipeline gate needs
+  96 GB and runs on no CI host.
+- **Stage one converts the value of a folded branch to the type of the
+  whole expression (#281).** When a condition is settled at compile time (a
+  literal, a type test the types decide, `responds_to?`, a settled `&&` or
+  `||`, a value typed Nil), lowering emitted the kept arm alone and left
+  its value at the arm's type, while the call, return or store that reads
+  it uses the type of the whole `if`. A Nil arm of a nilable reference was
+  then stored as `store %Nil undef` where the hosted compiler writes
+  `store ptr null`: the IR verifier refused the call and return forms, and
+  the store form built and read garbage at run time. The kept arm is now
+  converted where the hosted `visit(If)` converts it (`codegen.cr`, the
+  `upcast` after `truthy?` and `falsey?`). The author's two fixtures run in
+  section 4f of the pipeline gate; four more
+  (`bench/fixtures/lower_folded_paths.iyi`, `_shapes`, `_effects`,
+  `_logic`) hold each folding condition and each joined type, their
+  modules equal to the hosted compiler's function for function on every
+  host, and `bench/fixtures/pipeline_folded_branch_paths.iyi` runs the
+  shapes whose lowering is not yet the hosted module line for line. The
+  lowering-core gate holds seven broken copies. In the author's measurement
+  the compiler's own source loses its six `%Nil` operand refusals (34
+  lowering refusal sites left); that section of the pipeline gate needs
+  96 GB and runs on no CI host.
+- **Stage one runs the receiver of a folded `responds_to?`.**
+  `maker.responds_to?(:name)` with a call as its receiver lowered to the
+  answer alone, as a condition and as a value, so the call never ran. The
+  hosted cleanup keeps a receiver that is not a variable ahead of the
+  literal the test becomes; lowering now does the same
+  (`bench/fixtures/lower_responds_receiver.iyi`). Found while reviewing
+  #281. A `responds_to?` whose receiver is a union or a virtual type is
+  still folded to the static answer where the hosted compiler tests the
+  type id at run time
+  (`src/compiler/lower/NEEDS.md`).
 
 ## 0.22.0 — 2026-11-22
 

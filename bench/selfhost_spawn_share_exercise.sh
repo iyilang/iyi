@@ -14,6 +14,7 @@ trap 'rm -rf "$WORK"' EXIT
 corpus="$REPO/bench/fixtures/spawnshare_corpus.iyi"
 branch="$REPO/bench/fixtures/spawnshare_dead_branch.iyi"
 process="$REPO/bench/fixtures/spawnshare_process.iyi"
+names="$REPO/bench/fixtures/spawnshare_names.iyi"
 
 run_monitored() {
   if [ -n "${IYI_MEMORY_MONITOR:-}" ]; then
@@ -40,9 +41,11 @@ kind = str(kind)
 lines = source.read_text().splitlines()
 sites = {}
 for number, line in enumerate(lines, 1):
-    if re.search(r'\bg\.spawn\b', line):
-        if kind in ('corpus', 'branch'):
-            match = re.search(r'# hosted: (stays|parallel|none)(; gap: in-def macro)?', line)
+    # Outside std, any group method whose name starts with `spawn` is a site
+    # to compare: one that is not `spawn` must be `none` on both sides.
+    if re.search(r'\bg\.spawn\b' if kind == 'process' else r'\bg\.spawn', line):
+        if kind in ('corpus', 'branch', 'names'):
+            match = re.search(r'# hosted: (stays|parallel|own|unit|none)(; gap: in-def macro)?', line)
             if not match:
                 raise SystemExit(f'FAIL {source.name}:{number}: missing hosted annotation')
             sites[number] = (match.group(1), bool(match.group(2)))
@@ -54,8 +57,8 @@ notes = {}
 for line in hosted_path.read_text().splitlines():
     match = re.match(r'^(.*):(\d+):(\d+): note: spawn (.*)$', line)
     if (match and pathlib.Path(match.group(1)).name == source.name and
-            (match.group(4).startswith("stays in its spawner's unit") or
-             match.group(4).startswith('runs in parallel'))):
+            match.group(4).startswith(("stays in its spawner's unit", 'runs in parallel',
+                                       'runs in a unit of its own', 'runs in the Unit'))):
         notes.setdefault(int(match.group(2)), []).append(match.group(4))
 verdicts = {}
 for line in native_path.read_text().splitlines():
@@ -70,7 +73,7 @@ for number, (expected, gap) in sites.items():
     native = verdicts.get(number, [])
     if expected == 'none':
         if host or native:
-            raise SystemExit(f'FAIL {source.name}:{number}: dead spawn was recorded: {host!r} {native!r}')
+            raise SystemExit(f'FAIL {source.name}:{number}: a spawn was recorded where there is none: {host!r} {native!r}')
         print(f'{source.name}:{number}: hosted=none native=none')
         continue
     if not host or not native:
@@ -78,9 +81,16 @@ for number, (expected, gap) in sites.items():
     if expected == 'stays':
         if not all(note.startswith("stays in its spawner's unit") for note in host):
             raise SystemExit(f'FAIL {source.name}:{number}: hosted did not stay: {host!r}')
+    elif expected == 'own':
+        if not all(note.startswith('runs in a unit of its own') for note in host):
+            raise SystemExit(f'FAIL {source.name}:{number}: hosted did not give it a unit of its own: {host!r}')
+    elif expected == 'unit':
+        if not all(note.startswith('runs in the Unit') for note in host):
+            raise SystemExit(f'FAIL {source.name}:{number}: hosted did not run it in the Unit: {host!r}')
     elif not all(note.startswith('runs in parallel') for note in host):
         raise SystemExit(f'FAIL {source.name}:{number}: hosted did not run in parallel: {host!r}')
-    wanted = 'unproven' if expected == 'parallel' or gap else 'as-written'
+    # `in:` is unproven because the port does not type that target yet.
+    wanted = 'pooled' if expected == 'own' else 'unproven' if expected in ('parallel', 'unit') or gap else 'as-written'
     for placement, reason in native:
         if placement != wanted:
             raise SystemExit(f'FAIL {source.name}:{number}: native {placement}, expected {wanted}: {reason}')
@@ -251,5 +261,55 @@ prove_mutation 'pool reach drops the live else arm' "$REPO/src/compiler/semantic
   end
 
   def visit(node : Path)' -- check_reach_mutation nilable_then reach-else || exit 1
+
+# Which calls are spawns at all. Each control is caught only if its compiler
+# builds, its sidecar completes, and the lines holding a spawn row are exactly
+# the fixture lines annotated with the kinds that mutation predicts.
+check_fixture "$names" "$names" names || exit 1
+check_names_mutation() {
+  local tag="$1"; shift
+  if ! build_compiler "$WORK/$tag-compiler$EXE" "$WORK/$tag.build"; then
+    echo "INVALID: $tag compiler did not build"; cat "$WORK/$tag.build"; return 2
+  fi
+  local rc=0
+  native_probe "$WORK/$tag-compiler$EXE" "$names" "$WORK/$tag" > "$WORK/$tag.log" 2>&1 || rc=$?
+  if [ "$rc" -gt 1 ] || [ ! -f "$WORK/$tag.names" ] || [ ! -f "$WORK/$tag.refusals" ]; then
+    echo "INVALID: $tag crashed or did not produce a complete sidecar"; tail -n 30 "$WORK/$tag.log"; return 2
+  fi
+  if "$PY" - "$(native_path "$names")" "$(native_path "$WORK/$tag.refusals")" "$@" <<'PY'
+import pathlib, re, sys
+source, refusals = map(pathlib.Path, sys.argv[1:3])
+kinds = set(sys.argv[3:])
+predicted = set()
+for number, line in enumerate(source.read_text().splitlines(), 1):
+    match = re.search(r'# hosted: (\w+)', line)
+    if match and re.search(r'\bg\.spawn', line) and match.group(1) in kinds:
+        predicted.add(number)
+found = set()
+for line in refusals.read_text().splitlines():
+    cols = line.split('\t')
+    if len(cols) < 5 or cols[0] != 'spawn':
+        continue
+    match = re.match(r'^(.*):(\d+):(\d+)$', cols[1])
+    if match and pathlib.Path(match.group(1)).name == source.name:
+        found.add(int(match.group(2)))
+unmutated = {'parallel', 'stays', 'own', 'unit'}
+if not predicted or kinds == unmutated or found != predicted:
+    print(f'spawn rows on lines {sorted(found)}, predicted {sorted(predicted)}')
+    raise SystemExit(1)
+print(f'mutant compiled and its spawn rows are on lines {sorted(found)}')
+PY
+  then
+    return 1
+  fi
+  echo "INVALID: $tag did not move the spawn rows as predicted"
+  return 0
+}
+prove_mutation 'any group method whose name starts with spawn is a spawn' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '  name == "spawn" || name.starts_with?("spawn:")' '  name.starts_with?("spawn")' -- check_names_mutation names-prefix parallel stays own unit none || exit 1
+prove_mutation 'a spawn with named parts is not a spawn' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '  name == "spawn" || name.starts_with?("spawn:")' '  name == "spawn"' -- check_names_mutation names-plain parallel unit || exit 1
+prove_mutation 'a plain spawn is not a spawn' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '  name == "spawn" || name.starts_with?("spawn:")' '  name.starts_with?("spawn:")' -- check_names_mutation names-named stays own || exit 1
 check_fixture "$process" "$REPO/src/std/process.iyi" process || exit 1
 printf '%s\n' 'spawn Share placement: hosted/native comparisons and mutation passed'

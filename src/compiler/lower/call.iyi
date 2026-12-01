@@ -47,7 +47,7 @@ module compiler/lower/call
 import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, Def, Generic, InstanceVar, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, SymbolLiteral, Var}
 import compiler/ir/function::{Function, Global, TlsModel}
 import compiler/ir/inst::{CallConv, Inst}
-import compiler/ir/intrinsics::{IntrinsicMatch, intrinsic_match, intrinsic_signature}
+import compiler/ir/intrinsics::{IntrinsicId, IntrinsicMatch, intrinsic_match, intrinsic_signature}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/lower/block::{NoReturnPhi, alloca_local, join_pointer}
@@ -124,11 +124,46 @@ def lower_never_made_call(low : Lowerer, node : Compiler::Syntax::Ast::Call) : N
   raise "BUG: a never-made call has no NoReturn operand"
 end
 
+# True when the expression has no type and reads a local that has none. A local read in code that can run
+# always has a type, or its def is refused, so this is the witness of a branch a type filter emptied:
+# `t1 == t2` under `if t2.is_a?(AliasType)` in the instance where `t2` is a VirtualType.
+def reads_untyped_local?(low : Lowerer, node : ASTNode) : Bool
+  return false unless low.analysed.type_of?(node).nil?
+  return true if node.is_a?(Var)
+  return false unless node.is_a?(Compiler::Syntax::Ast::Call)
+  call = node.as(Compiler::Syntax::Ast::Call)
+  if obj = call.obj
+    return true if reads_untyped_local?(low, obj)
+  end
+  call.args.each do |arg|
+    return true if reads_untyped_local?(low, arg)
+  end
+  if named = call.named_args
+    named.each do |arg|
+      return true if reads_untyped_local?(low, arg.value)
+    end
+  end
+  false
+end
+
+# Hosted cleanup_transformer.cr transform(Call) replaces a call whose receiver or argument has no type with
+# `raise "can't execute ...: it has no type"` (untyped_expression). The call cannot run. There is no typed
+# `raise` call to lower here, so it is a trap: reaching it stops the program, as the hosted raise would.
+def lower_untyped_expression(low : Lowerer) : Nil
+  low.builder.intrinsic(IntrinsicId::Trap, [] of IrType, [] of Value)
+  low.builder.unreachable
+  low.last = llvm_nil(low)
+end
+
 pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Nil
   ret_type = low.analysed.type_of?(node)
   if ret_type.nil?
     refuse_untyped_call_probe(low, node)
-    raise "BUG: the analysed program has no type for the call to #{node.name} (hosted call.cr: visit(Call))" if ret_type.nil?
+    if reads_untyped_local?(low, node)
+      lower_untyped_expression(low)
+      return
+    end
+    raise "BUG: the analysed program has no type for the call to #{node.name} (hosted call.cr: visit(Call))"
   end
   ret = ret_type.as(Type)
 
@@ -548,9 +583,10 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       end
       i += 1
     end
-    blocks = low.new_blocks(["current_def", "next_def"])
-    low.builder.cond_br(matches, blocks[0], blocks[1])
-    low.builder.position_at_end(blocks[0])
+    current_def_block = low.new_block("current_def")
+    next_def_block = low.new_block("next_def")
+    low.builder.cond_br(matches, current_def_block, next_def_block)
+    low.builder.position_at_end(current_def_block)
     self_value = receiver
     if arm.receiver.is_a?(SemanticProgram) && node.obj.nil?
       self_value = nil
@@ -608,7 +644,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       end
       phi.add(low, low.last, false)
     end
-    low.builder.position_at_end(blocks[1])
+    low.builder.position_at_end(next_def_block)
   end
   low.builder.unreachable
   phi.close(low)

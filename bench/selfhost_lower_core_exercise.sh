@@ -1162,8 +1162,8 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
   echo "    every function and module of $INDIRECT_FIXTURES identical"
   prove_mutation "an indirect parameter is taken by value" "$REPO/src/compiler/lower/fun.iyi" \
     '  low.typer.passed_indirectly?(t) ? low.module.types.ptr(0) : low.typer.llvm_type(t)' '  low.typer.llvm_type(t)' -- indirect_mutant_check || status=1
-  prove_mutation "an indirect result has no return slot in the signature" "$REPO/src/compiler/lower/fun.iyi" \
-    $'  if low.typer.passed_indirectly?(ret)\n    with_slot = params.dup' $'  if false\n    with_slot = params.dup' -- indirect_mutant_check || status=1
+  prove_mutation "a function with a return slot returns the value instead of void" "$REPO/src/compiler/lower/fun.iyi" \
+    '    return low.module.types.func(with_slot, low.module.types.void)' '    return low.module.types.func(with_slot, low.typer.llvm_return_type(ret))' -- indirect_mutant_check || status=1
   prove_mutation "the return slot is not noalias" "$REPO/src/compiler/lower/fun.iyi" \
     '    fn.param_attrs[last] << Attribute.new("noalias", 0_u64, nil, nil)' '    nil' -- indirect_mutant_check || status=1
   prove_mutation "an indirect argument is stored as a value on entry" "$REPO/src/compiler/lower/fun.iyi" \
@@ -1173,7 +1173,7 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
   prove_mutation "the copy into the return slot is a memmove" "$REPO/src/compiler/lower/fun.iyi" \
     '  store_indirect_value(low, value, return_type, slot, true)' '  store_indirect_value(low, value, return_type, slot, false)' -- indirect_mutant_check || status=1
   prove_mutation "a call passes no return slot" "$REPO/src/compiler/lower/call.iyi" \
-    $'  if low.typer.passed_indirectly?(ret)\n    slot = low.alloca' $'  if false\n    slot = low.alloca' -- indirect_mutant_check || status=1
+    '    args << slot' '    nil' -- indirect_mutant_check || status=1
   prove_mutation "an argument a later call can change is not snapshotted" "$REPO/src/compiler/lower/call.iyi" \
     '      unless later_arguments_inert?(arguments, i)' '      unless true' -- indirect_mutant_check || status=1
   prove_mutation "an argument followed by variables is snapshotted" "$REPO/src/compiler/lower/call.iyi" \

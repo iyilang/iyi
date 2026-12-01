@@ -430,6 +430,11 @@ class Conn
     @socket.read_timeout_ms = @gap
   end
 
+  # Whether what is read from here has a deadline (`deadline_at`).
+  def deadline? : Bool
+    @deadline > 0_i64
+  end
+
   # The connection is someone else's protocol's now, which waits as it
   # likes: no deadline and no limit on a read or a write.
   def unlimited : Nil
@@ -765,6 +770,14 @@ pub class BodyReader
   # An HTTP/2 stream's DATA frames.
   FRAMES = 5
 
+  # What a body may carry past its content, refused past these: trailer
+  # lines after the last chunk (each 4096 bytes at most), and bytes after
+  # a coded stream ends inside its framing. Each was read for as long as
+  # it came, so a server held a client - its decoded-byte limit and all -
+  # with endless trailers or endless bytes after a gzip member.
+  MAX_TRAILERS     =   100
+  MAX_AFTER_CODING = 65536
+
   @conn : Conn?
   @frames : H2Connection? = nil
   @frames_id : Int32 = 0
@@ -901,10 +914,13 @@ pub class BodyReader
       # chunk or byte is read, and a kept connection's next answer
       # starts after it. What follows the stream inside the body is
       # passed over, as zlib's own reader does with what follows a
-      # gzip member it cannot read.
+      # gzip member it cannot read - up to `MAX_AFTER_CODING` bytes.
+      after = 0
       until @finished
         rest = raw(65536)
         return rest unless rest.is_a?(String)
+        after = after + rest.bytesize
+        return remember(HTTPError.new("the body goes on past #{MAX_AFTER_CODING} bytes after its coded stream ended")) if after > MAX_AFTER_CODING
       end
       return ""
     end
@@ -1143,8 +1159,9 @@ pub class BodyReader
   end
 
   # What follows the last chunk: trailers, which nothing here reads, and
-  # the blank line that ends them.
+  # the blank line that ends them; `MAX_TRAILERS` lines at most.
   private def trailers(conn : Conn) : String | Cancelled | SocketError | HTTPError
+    count = 0
     while true
       line = conn.read_line(4096, "trailers")
       case line
@@ -1153,6 +1170,8 @@ pub class BodyReader
       in HTTPError
         return remember(line)
       in String
+        count = count + 1
+        return remember(HTTPError.new("chunked body: more than #{MAX_TRAILERS} trailer lines")) if line.bytesize > 0 && count > MAX_TRAILERS
         if line.bytesize == 0
           @finished = true
           return ""
@@ -2517,9 +2536,11 @@ pub struct Server
     length = 0_i64
     if cl = stub.header("Content-Length")
       n = HTTP.content_length(cl)
+      # A length past 2147483647 is one too, read exactly, and so is one
+      # past what an Int64 holds: it was answered "not a number", where it
+      # is a body too large.
+      return HTTPError.new("body past #{max_body} bytes", 413) if n.nil? && HTTP.length_past_int64?(cl)
       return HTTPError.new("Content-Length is not a number: #{cl.inspect}") unless n
-      # A length past 2147483647 is one too, read as one past it: it was
-      # answered "not a number", where it is a body too large.
       return HTTPError.new("body past #{max_body} bytes", 413) if n > max_body.to_i64
       length = n
     end
@@ -2625,9 +2646,11 @@ class Exchange
   # 64 KiB, and the connection closed past that, as Go's client does. An
   # HTTP/2 answer left unread past that is cancelled on its stream alone,
   # and the connection goes back while it can take another request. A
-  # connection closed with its answer read whole lingers (`Conn#close`);
-  # one closed on an answer still coming is closed at once, and the reset
-  # that is tells the server to stop sending it.
+  # connection closed with its answer read whole lingers (`Conn#close`),
+  # unless the request has a deadline (`HTTP.open`'s *deadline_ms*), which
+  # a linger of up to ten seconds would run past; one closed on an answer
+  # still coming is closed at once, and the reset that is tells the
+  # server to stop sending it.
   def close : Nil
     client = @client
     if h2 = @conn.h2
@@ -2642,7 +2665,7 @@ class Exchange
     end
     if client && @keep && !@conn.ended? && @reader.drain(65536_i64) && @conn.available == 0
       client.give_back(@key, @conn)
-    elsif @conn.ended? || @reader.finished?
+    elsif (@conn.ended? || @reader.finished?) && !@conn.deadline?
       @conn.close
     else
       @conn.close_now
@@ -3329,8 +3352,21 @@ pub struct HTTP
   # answer. `http://` through a proxy is HTTP/1.1 whatever
   # *prior_knowledge* says. Which proxy, if any, a URL's environment
   # names is `proxy_for`'s, and std/http_proxy's `HTTPProxy.from_env`.
-  def self.open(method : String, url : String, headers : Hash(String, String) = {} of String => String, body : String | IyiIO = "", redirects : Int32 = 10, jar : CookieStore? = nil, decompress : Bool = true, client : HTTPClient? = nil, timeout_ms : Int32 = 0, proxy : String? = nil, &block : Response -> R) : R | Cancelled | SocketError | HTTPError forall R
+  #
+  # *deadline_ms* bounds the whole of it, where *timeout_ms* bounds a
+  # pause: every redirect, connect, CONNECT, handshake, head, 1xx and
+  # trailer, and each read of the body inside the block, must be done
+  # within that many ms of the call, and what runs past it is a
+  # `SocketError` whose `timed_out?` is true. A step waits the smaller of
+  # *timeout_ms* and what is left. The connection is not lingered on
+  # when it closes (`Conn#close`), which could hold the call ten seconds
+  # past the deadline. 0, the default, is no deadline: a server that
+  # sends a byte a little inside each pause holds the call as long as it
+  # likes.
+  def self.open(method : String, url : String, headers : Hash(String, String) = {} of String => String, body : String | IyiIO = "", redirects : Int32 = 10, jar : CookieStore? = nil, decompress : Bool = true, client : HTTPClient? = nil, timeout_ms : Int32 = 0, proxy : String? = nil, deadline_ms : Int32 = 0, &block : Response -> R) : R | Cancelled | SocketError | HTTPError forall R
     raise "HTTP: a timeout of #{timeout_ms} ms" if timeout_ms < 0
+    raise "HTTP: a deadline of #{deadline_ms} ms" if deadline_ms < 0
+    until_ns = deadline_ms > 0 ? Time.monotonic_nanoseconds.to_i64 + deadline_ms.to_i64 * 1000000_i64 : 0_i64
     route = ProxyRoute.of(proxy)
     return route if route.is_a?(HTTPError)
     current = url
@@ -3339,7 +3375,7 @@ pub struct HTTP
     payload = body
     hops = 0
     while true
-      exchange = exchange(verb, current, sent, payload, jar, decompress, nil, client, timeout_ms, route)
+      exchange = exchange(verb, current, sent, payload, jar, decompress, nil, client, timeout_ms, route, until_ns)
       return exchange unless exchange.is_a?(Exchange)
       response = exchange.response
       location = response.header("Location")
@@ -3382,7 +3418,7 @@ pub struct HTTP
     return route if route.is_a?(HTTPError)
     sent = headers.dup
     sent["Upgrade"] = protocol
-    exchange = exchange("GET", url, sent, "", nil, false, "Upgrade", nil, timeout_ms, route)
+    exchange = exchange("GET", url, sent, "", nil, false, "Upgrade", nil, timeout_ms, route, 0_i64)
     return exchange unless exchange.is_a?(Exchange)
     response = exchange.response
     if response.status != 101
@@ -3436,12 +3472,24 @@ pub struct HTTP
     kept
   end
 
+  # The wait a step of a request may take: *timeout_ms* (0: none), cut to
+  # what is left before *until_ns* (0: no deadline); nil once that has
+  # passed.
+  private def self.step_ms(timeout_ms : Int32, until_ns : Int64) : Int32?
+    return timeout_ms if until_ns == 0_i64
+    left = (until_ns - Time.monotonic_nanoseconds.to_i64) // 1000000_i64
+    return nil if left <= 0_i64
+    return timeout_ms if timeout_ms > 0 && timeout_ms.to_i64 <= left
+    left > 2147483647_i64 ? 2147483647 : left.to_i32
+  end
+
   # Connect - or take a connection *client* kept - write the request, read
   # the answer's head past any 1xx, and frame its body; the body itself is
   # still to come. *upgrade* is `Upgrade` for `HTTP.upgrade`; otherwise
   # the request says `close`, or `keep-alive` for a client. With *route*
   # the connection is the proxy's, and for `https://` a tunnel through it.
-  private def self.exchange(method : String, url : String, headers : Hash(String, String), body : String | IyiIO, jar : CookieStore?, decompress : Bool, upgrade : String?, client : HTTPClient?, timeout_ms : Int32, route : ProxyRoute?) : Exchange | Cancelled | SocketError | HTTPError
+  # *until_ns* is `open`'s deadline by the monotonic clock (0: none).
+  private def self.exchange(method : String, url : String, headers : Hash(String, String), body : String | IyiIO, jar : CookieStore?, decompress : Bool, upgrade : String?, client : HTTPClient?, timeout_ms : Int32, route : ProxyRoute?, until_ns : Int64) : Exchange | Cancelled | SocketError | HTTPError
     uri = URI.parse?(url)
     return HTTPError.new("not a URL: #{url.inspect}") unless uri
     scheme = uri.scheme
@@ -3540,10 +3588,12 @@ pub struct HTTP
       end
       reused = !conn.nil?
       unless conn
-        wait = timeout_ms > 0 ? timeout_ms : -1
+        step = step_ms(timeout_ms, until_ns)
+        return SocketError.timed_out("connect before the request's deadline") unless step
+        wait = step > 0 ? step : -1
         made = nil.as(Tuple(IyiSocket, TlsClient, TlsConfig)?)
         if recorded && (keeping = client)
-          found = by_records(keeping, origin, host, port, under, through, timeout_ms)
+          found = by_records(keeping, origin, host, port, under, through, step)
           return found if found.is_a?(Cancelled) || found.is_a?(SocketError) || found.is_a?(HTTPError)
           made = found
         end
@@ -3557,17 +3607,24 @@ pub struct HTTP
           socket = (through ? IyiSocket.connect(dial_host, dial_port, through, wait) : IyiSocket.connect(dial_host, dial_port, wait))!
           client.made if client
           if tunneled && (via = route)
-            unopened = tunnel(socket, via, named + ":" + port.to_s, tunnel_credential, timeout_ms, secure)
+            step = step_ms(timeout_ms, until_ns)
+            unopened = step ? tunnel(socket, via, named + ":" + port.to_s, tunnel_credential, step, secure, until_ns) : SocketError.timed_out("open a tunnel before the request's deadline")
             if unopened
               socket.close
               return unopened
             end
           end
           if secure
-            # The handshake waits as long as a read does.
-            if timeout_ms > 0
-              socket.read_timeout_ms = timeout_ms
-              socket.write_timeout_ms = timeout_ms
+            # The handshake waits as long as a read does, and no longer
+            # than the deadline leaves.
+            step = step_ms(timeout_ms, until_ns)
+            unless step
+              socket.close
+              return SocketError.timed_out("start TLS before the request's deadline")
+            end
+            if step > 0
+              socket.read_timeout_ms = step
+              socket.write_timeout_ms = step
             end
             offered = under
             if upgrade
@@ -3586,7 +3643,7 @@ pub struct HTTP
             if keeping = client
               session = keeping.session_for(origin, under) unless upgrade
             end
-            tls = TlsClient.over(socket, host, offered, timeout_ms > 0 ? timeout_ms : TlsClient::HANDSHAKE_TIMEOUT_MS, session)
+            tls = TlsClient.over(socket, host, offered, step > 0 ? step : TlsClient::HANDSHAKE_TIMEOUT_MS, session)
             return HTTPError.new(tls.message) if tls.is_a?(TlsError)
             client.resumed if client && tls.resumed?
             conn = Conn.new(socket, stream: TlsStream.new(tls, host))
@@ -3607,6 +3664,13 @@ pub struct HTTP
             return h2.failure || HTTPError.new("HTTP/2: the connection could not be started")
           end
         end
+      end
+      # A kept connection's last request may have had a deadline of its
+      # own, or none: this one's is set either way.
+      if until_ns > 0_i64
+        conn.deadline_at(until_ns, "read an answer before the request's deadline")
+      else
+        conn.no_deadline
       end
       if h2 = conn.h2
         answer = h2_exchange(conn, h2, method, secure ? "https" : "http", host_line, path, sent, body, url, head, asked, jar, client, key)
@@ -3772,7 +3836,7 @@ pub struct HTTP
   # an answer gives); anything else is refused with the proxy's status,
   # and so are bytes sent after a 2xx, before this end's TLS (*secure*)
   # or request has begun. Nil once the tunnel is open.
-  private def self.tunnel(socket : IyiSocket, via : ProxyRoute, authority : String, credential : String?, timeout_ms : Int32, secure : Bool) : Cancelled | SocketError | HTTPError | Nil
+  private def self.tunnel(socket : IyiSocket, via : ProxyRoute, authority : String, credential : String?, timeout_ms : Int32, secure : Bool, until_ns : Int64 = 0_i64) : Cancelled | SocketError | HTTPError | Nil
     ask = String::Builder.new
     ask << "CONNECT " << authority << " HTTP/1.1\r\nHost: " << authority << "\r\n"
     if credential
@@ -3785,6 +3849,9 @@ pub struct HTTP
     return wrote unless wrote.is_a?(Int32)
     conn = Conn.new(socket)
     conn.gap = timeout_ms if timeout_ms > 0
+    # A proxy that drips its answer a byte at a time ends at the request's
+    # deadline as a server does.
+    conn.deadline_at(until_ns, "read the proxy's answer before the request's deadline") if until_ns > 0_i64
     got = conn.read_head(Server::MAX_HEAD, "the proxy's response")
     case got
     in Nil
@@ -4066,10 +4133,16 @@ pub struct HTTP
     nil
   end
 
+  # The interim (1xx) answers read past before an answer, at most: Go's
+  # client stops at 5 too. Any number were read, and a server that sent
+  # `100 Continue` forever held the client as long as it went on.
+  MAX_INTERIM = 5
+
   # The answer on *conn*: its head read past any 1xx and its body framed.
   # Nil when the connection ends before a byte of one, which on a kept
   # connection is the server having closed it while it waited.
   private def self.read_answer(conn : Conn, url : String, method : String, head : Bool, asked : Bool, jar : CookieStore?, client : HTTPClient?, key : String) : Exchange | Cancelled | SocketError | HTTPError | Nil
+    interim = 0
     while true
       # As far as the server's limit on a request's head, and no further: a
       # head that did not end was read for as long as it came, 256 MB of one
@@ -4077,6 +4150,10 @@ pub struct HTTP
       got = conn.read_head(Server::MAX_HEAD, "response")
       case got
       in Nil
+        # A read that ran out of time is that, wherever in a head it came.
+        if (late = conn.failure) && late.is_a?(SocketError) && late.timed_out?
+          return late
+        end
         return HTTPError.new("no header terminator") if conn.available > 0
         if fault = conn.failure
           return fault unless fault.is_a?(SocketError)
@@ -4088,7 +4165,11 @@ pub struct HTTP
         parsed = parse_response_head(got)
         return parsed if parsed.is_a?(HTTPError)
         status, reason, fields, apart = parsed
-        next if status >= 100 && status < 200 && status != 101
+        if status >= 100 && status < 200 && status != 101
+          interim = interim + 1
+          return HTTPError.new("more than #{MAX_INTERIM} interim (1xx) answers before the answer") if interim > MAX_INTERIM
+          next
+        end
         reader = body_framing(conn, status, fields, head)
         return reader if reader.is_a?(HTTPError)
         decoded = false
@@ -4393,9 +4474,36 @@ pub struct HTTP
   # A `Content-Length` as a number, or nil when it is not one. Repeated
   # lines arrive joined, and are one length only when every one says the
   # same (RFC 9112 §6.3). A length past 2147483647 is still a length, too
-  # large for either side, and is read as one past it: `to_i?` answered
-  # nil for it, and 3000000000 was refused as "not a number".
+  # large for a string but not for a stream: `to_i?` answered nil for it,
+  # and 3000000000 was refused as "not a number". It is the exact length:
+  # every one past 2147483647 was read as 2147483648, and a 3 GB body
+  # stopped at 2 GiB and read as whole. One past what an Int64 holds is
+  # nil, refused rather than cut (`length_past_int64?` tells it from one
+  # that is no number).
   def self.content_length(value : String) : Int64?
+    first = length_digits(value)
+    return nil unless first
+    p = first.to_unsafe
+    n = 0_i64
+    i = 0
+    while i < first.bytesize
+      digit = (p[i] - 48_u8).to_i64
+      return nil if n > (9223372036854775807_i64 - digit) // 10_i64
+      n = n * 10_i64 + digit
+      i = i + 1
+    end
+    n
+  end
+
+  # A `Content-Length` of digits past what an Int64 holds: a length, too
+  # large for any body, where `content_length` answers nil.
+  def self.length_past_int64?(value : String) : Bool
+    !length_digits(value).nil? && content_length(value).nil?
+  end
+
+  # The digits of a `Content-Length`, every repeated line saying the same,
+  # or nil.
+  private def self.length_digits(value : String) : String?
     parts = value.split(',')
     return nil if parts.size == 0
     first = trim(parts[0])
@@ -4405,15 +4513,7 @@ pub struct HTTP
     # Digits and nothing else (RFC 9110 §8.6): `to_i?` took a sign, and
     # `+2` was a length.
     return nil unless first.bytesize > 0 && digits?(first)
-    p = first.to_unsafe
-    n = 0_i64
-    i = 0
-    while i < first.bytesize
-      n = n * 10_i64 + (p[i] - 48_u8).to_i64
-      return 2147483648_i64 if n > 2147483647_i64
-      i = i + 1
-    end
-    n
+    first
   end
 
   # A chunked body (RFC 9112 §7.1) as one string: each chunk's size line

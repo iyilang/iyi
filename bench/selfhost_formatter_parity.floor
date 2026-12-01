@@ -1156,6 +1156,8 @@ src/compiler/native/amd64/encode_fn.iyi
 src/compiler/native/amd64/isel.iyi
 src/compiler/native/amd64/opcodes.iyi
 src/compiler/native/amd64/regs.iyi
+src/compiler/native/amd64/win64.iyi
+src/compiler/native/amd64/win64_eh.iyi
 src/compiler/native/asm/inventory.iyi
 src/compiler/native/const_expr.iyi
 src/compiler/native/emit.iyi
@@ -1175,6 +1177,7 @@ src/compiler/native/regalloc.iyi
 src/compiler/native/regalloc_linear.iyi
 src/compiler/native/rt/builtins_text.iyi
 src/compiler/native/rt/start_wasm32_text.iyi
+src/compiler/native/rt/start_windows_amd64_text.iyi
 src/compiler/native/targets.iyi
 src/compiler/native/thread_locals.iyi
 src/compiler/native/wasm/leb.iyi

@@ -5,7 +5,8 @@ module compiler/native/targets
 # type and the hooks the shared passes call; it cannot hold these entry points, because every selector imports it.)
 #
 #   aarch64  darwin and Linux: compiler/native/aarch64/{abi,isel,encode}.iyi
-#   x86_64   Linux (System V): compiler/native/amd64/{abi,isel,encode_fn}.iyi
+#   x86_64   Linux (System V) and Windows (Win64): compiler/native/amd64/{abi,isel,encode_fn}.iyi, and
+#            compiler/native/amd64/win64.iyi for the Windows frame
 
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
@@ -20,13 +21,18 @@ import compiler/native/amd64/isel::{amd64_select_function}
 import compiler/native/amd64/encode_fn::{amd64_encode_function}
 
 # The description a module is compiled with, or the refusal of a triple no target here compiles for. A module whose
-# triple names x86_64 Linux takes the System V description, and one that names aarch64 darwin or Linux takes
-# aarch64's, where `darwin` is the caller's choice between its two platforms. No other triple falls back to either:
-# an x86_64 Windows or FreeBSD module compiled as something else would be a wrong object with a clean exit.
+# triple names x86_64 Linux takes the System V description, one that names x86_64 Windows with the MSVC environment
+# (`x86_64-pc-windows-msvc`, or `x86_64-windows-msvc` as the hosted compiler writes it) takes Win64's, and one that
+# names aarch64 darwin or Linux takes aarch64's, where `darwin` is the caller's choice between its two platforms.
+# No other triple falls back to any of them: an x86_64 FreeBSD or MinGW module compiled as something else would be
+# a wrong object with a clean exit.
 pub def target_desc(mod : Module, darwin : Bool) : TargetDesc | String
   arch = mod.target.architecture
   if arch == "x86_64" && mod.target.linux? # x86_64-linux-only
     return x86_64_target(false)
+  end
+  if arch == "x86_64" && mod.target.msvc? # x86_64-windows-msvc-only
+    return x86_64_target(true)
   end
   if arch == "aarch64" && (mod.target.darwin? || mod.target.linux?)
     return aarch64_target(darwin)

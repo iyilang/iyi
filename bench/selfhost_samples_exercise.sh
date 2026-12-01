@@ -9,9 +9,10 @@
 # A same row must remain same. A refusal becoming same, or changing its first
 # diagnostic, needs an explicit floor raise; differences are always failures.
 #
-# Stage one builds natively on macOS arm64 and on Linux x86_64. A plain row is
-# darwin's verdict and a path@linux-x86_64 row is Linux x86_64's; a host reads
-# and writes only its own rows, under the same rules.
+# Stage one builds natively on macOS arm64, on Linux x86_64 and on Windows
+# x86_64. A plain row is darwin's verdict, a path@linux-x86_64 row is Linux
+# x86_64's and a path@windows-x86_64 row is Windows x86_64's; a host reads and
+# writes only its own rows, under the same rules.
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)" || exit 1
@@ -37,6 +38,7 @@ RESULTS="$WORK/results.tsv"
 case "$RAISE" in 0|1) ;; *) echo 'SAMPLES_RAISE must be 0 or 1' >&2; exit 1 ;; esac
 FLOOR_SUFFIX=""
 [ "$HOST_ID" = linux-x86_64 ] && FLOOR_SUFFIX="@linux-x86_64"
+[ "$HOST_ID" = windows-x86_64 ] && FLOOR_SUFFIX="@windows-x86_64"
 export IYI_PATH="$REPO_NATIVE/src"
 export IYI_CACHE_DIR="$WORK_NATIVE/cache"
 export LC_ALL=C
@@ -50,17 +52,17 @@ if ! "$IYI" build -o "$STAGE1_NATIVE" "$REPO_NATIVE/src/compiler/stage1.iyi" > "
   exit 1
 fi
 
-# The stage-one command refuses native builds on every host but macOS arm64 and Linux x86_64.
+# The stage-one command refuses native builds on every host but macOS arm64, Linux x86_64 and Windows x86_64.
 # Verify that real refusal rather than presenting an unrun corpus as a pass.
-if [ "$HOST_ID" != darwin-arm64 ] && [ "$HOST_ID" != linux-x86_64 ]; then
+if [ "$HOST_ID" != darwin-arm64 ] && [ "$HOST_ID" != linux-x86_64 ] && [ "$HOST_ID" != windows-x86_64 ]; then
   rc=0
   "$STAGE1" build -o "$WORK_NATIVE/unsupported$EXE" "$REPO_NATIVE/samples/iyi/hello.iyi" > "$WORK/unsupported.log" 2>&1 || rc=$?
-  if [ "$rc" -ne 1 ] || ! grep -Fq 'the native backend builds and runs aarch64-apple-darwin and x86_64-unknown-linux-gnu programs, and this host is not one' "$WORK/unsupported.log"; then
+  if [ "$rc" -ne 1 ] || ! grep -Fq 'the native backend builds and runs aarch64-apple-darwin, x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc programs, and this host is not one' "$WORK/unsupported.log"; then
     echo 'FAIL: stage one did not report its expected unsupported-host refusal'
     cat "$WORK/unsupported.log"
     exit 1
   fi
-  host_limited 'sample build, execution, floors, and mutation proof require a host stage one builds for: macOS arm64 or Linux x86_64'
+  host_limited 'sample build, execution, floors, and mutation proof require a host stage one builds for: macOS arm64, Linux x86_64 or Windows x86_64'
   echo '  stage one refused this unsupported host as expected; sample parity was not measured'
   exit 0
 fi
@@ -234,7 +236,8 @@ if failed:
     sys.exit(1)
 with open(next_path, 'w', encoding='utf-8', newline='\n') as f:
     f.write('# Stage-one sample floors: path<TAB>same, or path<TAB>refused<TAB>first diagnostic line. A plain path is\n')
-    f.write("# darwin's row and path@linux-x86_64 is Linux x86_64's; a host reads and writes only its own rows.\n")
+    f.write("# darwin's row, path@linux-x86_64 is Linux x86_64's and path@windows-x86_64 is Windows x86_64's; a host reads\n")
+    f.write('# and writes only its own rows.\n')
     f.write('# Raise with SAMPLES_RAISE=1 bash bench/selfhost_samples_exercise.sh; a same row never falls.\n')
     lines = list(others)
     for sample, (state, note) in candidate.items():
@@ -273,6 +276,41 @@ if ! check_floor "$FLOOR_FILE" "$RESULTS" "$RAISE" "$WORK/floor.new"; then statu
 # first raise has no committed rows yet, and a proof needs hello's row to fall from.
 PROOF_FLOOR="$FLOOR_FILE"
 if [ "$RAISE" = 1 ] && [ "$status" -eq 0 ]; then PROOF_FLOOR="$WORK/floor.new"; fi
+
+# Crystal::IYI_UNSAFE_MODULES is a value, not only a name: bench/fixtures/unsafe_modules is two modules marked
+# `@[Unsafe]` that print the list, and stage one's build must print what the hosted build prints (sorted, each
+# module once, by its header's path). check_unsafe_modules STAGE TAG returns 0 when they agree, and 1 with a
+# `decisive:` line when they do not.
+check_unsafe_modules() {
+  local stage="$1" tag="$2" hosted="$WORK/bin/$2-hosted$EXE" built="$WORK/bin/$2-stage1$EXE" outcome
+  local fixture="$REPO_NATIVE/bench/fixtures/unsafe_modules/main.iyi"
+  rm -f "$hosted" "$built"
+  if ! "$IYI" build -o "$(native_path "$hosted")" "$fixture" > "$WORK/$tag-hosted.build" 2>&1 || [ ! -f "$hosted" ]; then
+    echo "the hosted compiler did not build the fixture: $(first_diagnostic "$WORK/$tag-hosted.build")"
+    return 2
+  fi
+  if ! "$stage" build -o "$(native_path "$built")" "$fixture" > "$WORK/$tag-stage1.build" 2>&1 || [ ! -f "$built" ]; then
+    echo "decisive: stage one did not build the fixture: $(first_diagnostic "$WORK/$tag-stage1.build")"
+    return 1
+  fi
+  outcome="$(run_pair "$hosted" "$built" "$tag")" || outcome=$'error\truntime comparison failed'
+  case "$outcome" in
+    same*) return 0 ;;
+    different*)
+      echo "decisive: stage one's build lists [$("$built" 2>/dev/null | head -n 1 | tr -d '\r')], the hosted build [$("$hosted" 2>/dev/null | head -n 1 | tr -d '\r')]"
+      return 1 ;;
+    *) echo "the comparison did not run: ${outcome#*$'\t'}"; return 2 ;;
+  esac
+}
+echo
+echo '== 3b. Crystal::IYI_UNSAFE_MODULES against the hosted value'
+if check_unsafe_modules "$STAGE1" unsafe-modules > "$WORK/unsafe-modules.log"; then
+  echo '  same: stage one and the hosted compiler list the same unsafe modules'
+else
+  echo '  FAIL: Crystal::IYI_UNSAFE_MODULES'
+  sed 's/^/    /' "$WORK/unsafe-modules.log"
+  status=1
+fi
 
 # Exercise the real floor comparison on temporary floors and measured rows.
 echo
@@ -442,6 +480,60 @@ else
     -- mutation_refuses_hello 'iyi: panic: lower: thread-local class variable @@cache on Linux reads the thread pointer (hosted get_global, codegen.cr:1648), not ported yet'; then
     status=1
   fi
+fi
+
+# x86_64 Windows only: what the typed front end does for the Windows runtime that no other target's prelude asks
+# of it. Each mutant stage one must refuse hello with the diagnostic the mutation predicts.
+if [ "$HOST_ID" != windows-x86_64 ]; then
+  host_limited "mutation: the import libraries the prelude's LibC names for the MSVC link are refused as a link line: its detector builds an x86_64 Windows program"
+  host_limited 'mutation: a StaticArray sized by a constant is refused: its detector builds an x86_64 Windows program'
+  host_limited "mutation: a proc pointer's expansion is not lowered: its detector builds an x86_64 Windows program"
+  host_limited 'mutation: Crystal::IYI_UNSAFE_MODULES is not defined: its detector builds an x86_64 Windows program'
+else
+  if ! prove_mutation "the import libraries the prelude's LibC names for the MSVC link are refused as a link line" "$REPO/src/compiler/lower/call.iyi" \
+    '    libs_only = low.module.target.msvc? && !flags.nil? && import_libraries_only?(flags.as(String)) # msvc-import-library-ldflags' \
+    '    libs_only = false # msvc-import-library-ldflags' \
+    -- mutation_refuses_hello 'iyi: panic: lower: visit(a lib with a link argument ldflags, pkg_config, dll or static (hosted lib.cr, the link line)) (hosted codegen.cr) is not ported yet'; then
+    status=1
+  fi
+  if ! prove_mutation 'a StaticArray sized by a constant is refused' "$REPO/src/compiler/types/lookup.iyi" \
+    'if value.is_a?(NumberLiteral) && value.as(NumberLiteral).value.to_i64? # static-array-constant-size' \
+    'if false # static-array-constant-size' \
+    -- mutation_refuses_hello 'iyi: panic: a constant size of StaticArray is not ported yet'; then
+    status=1
+  fi
+  if ! prove_mutation "a proc pointer's expansion is not lowered" "$REPO/src/compiler/lower/lower.iyi" \
+    ' || node.is_a?(Select) || node.is_a?(ProcPointer)' \
+    ' || node.is_a?(Select)' \
+    -- mutation_refuses_hello 'iyi: panic: lower: visit(ProcPointer) (hosted codegen.cr) is not ported yet'; then
+    status=1
+  fi
+  if ! prove_mutation 'Crystal::IYI_UNSAFE_MODULES is not defined' "$REPO/src/compiler/compiler.iyi" \
+    '    prog.define_unsafe_modules(unsafe_modules)' \
+    '    nil' \
+    -- mutation_refuses_hello 'Error: undefined constant Crystal::IYI_UNSAFE_MODULES'; then
+    status=1
+  fi
+fi
+
+# On every host: a list defined with the wrong value is caught by its value, not by the fault path.
+mutation_unsafe_list_differs() {
+  local mutant="$WORK/unsafe-stage1$EXE" rc=0
+  if ! "$IYI" build -o "$(native_path "$mutant")" "$REPO_NATIVE/src/compiler/stage1.iyi" > "$WORK/unsafe-build.log" 2>&1; then
+    echo 'mutant did not compile; this proves nothing'
+    cat "$WORK/unsafe-build.log"
+    return 2
+  fi
+  check_unsafe_modules "$mutant" unsafe-mutant > "$WORK/unsafe-mutant.log" || rc=$?
+  cat "$WORK/unsafe-mutant.log"
+  [ "$rc" -eq 0 ] && echo 'mutant prints the hosted list'
+  return "$rc"
+}
+if ! prove_mutation 'Crystal::IYI_UNSAFE_MODULES is defined empty' "$REPO/src/compiler/compiler.iyi" \
+  '    prog.define_unsafe_modules(unsafe_modules)' \
+  '    prog.define_unsafe_modules("")' \
+  -- mutation_unsafe_list_differs; then
+  status=1
 fi
 
 if [ "$status" -eq 0 ] && [ "$RAISE" = 1 ]; then

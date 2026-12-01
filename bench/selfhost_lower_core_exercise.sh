@@ -1340,8 +1340,7 @@ headed_late_ir() {
   [ -s "$WORK/headed.ll" ] || return 1
   awk "$CALL_TYPES" "$WORK/headed.ll" > "$WORK/headed.rewritten.ll" || return 1
   "$portbin" oracle "$WORK_NATIVE/headed.rewritten.ll" > "$WORK/headed.hostnorm" 2> "$WORK/headed.oracle.err" || { cat "$WORK/headed.oracle.err"; return 2; }
-  awk '1' "$pre/iyi/prelude.iyi" "$fix" > "$WORK/headed.combined.iyi"
-  "$portbin" emit "$WORK_NATIVE/headed.combined.iyi" "$WORK_NATIVE/headed.ll" > "$WORK/headed.port.ll" 2> "$WORK/headed.port.err" || { cat "$WORK/headed.port.err"; return 2; }
+  "$portbin" emit "$(native_path "$fix")" "$WORK_NATIVE/headed.ll" "$(native_path "$pre")/iyi/prelude.iyi" > "$WORK/headed.port.ll" 2> "$WORK/headed.port.err" || { cat "$WORK/headed.port.err"; return 2; }
   "$PY" - "$WORK_NATIVE/headed.hostnorm" "$WORK_NATIVE/headed.port.ll" << 'PY' || return 1
 import sys
 def grab(text):
@@ -1412,8 +1411,7 @@ string_fields_ir() {
   if [ "$HOST_ID" != darwin-arm64 ]; then target=(--cross-compile --target aarch64-apple-darwin); output="$WORK_NATIVE/sfields.o"; fi
   IYI_PATH="$(native_path "$pre")" "$IYI" build ${target[@]+"${target[@]}"} --emit llvm-ir --no-debug -o "$output" "$(native_path "$fix")" > "$WORK/sfields.hosted.log" 2>&1 || { cat "$WORK/sfields.hosted.log"; return 2; }
   [ -s "$WORK/sfields.ll" ] || return 1
-  awk '1' "$pre/iyi/prelude.iyi" "$fix" > "$WORK/sfields.combined.iyi"
-  "$portbin" emit "$WORK_NATIVE/sfields.combined.iyi" "$WORK_NATIVE/sfields.ll" > "$WORK/sfields.port.ll" 2> "$WORK/sfields.port.err" || { cat "$WORK/sfields.port.err"; return 2; }
+  "$portbin" emit "$(native_path "$fix")" "$WORK_NATIVE/sfields.ll" "$(native_path "$pre")/iyi/prelude.iyi" > "$WORK/sfields.port.ll" 2> "$WORK/sfields.port.err" || { cat "$WORK/sfields.port.err"; return 2; }
   "$PY" - "$WORK_NATIVE/sfields.ll" "$WORK_NATIVE/sfields.port.ll" << 'PY' || return 1
 import sys
 def lines(text):

@@ -124,8 +124,12 @@ pub class IyiPath
       end
     end
 
+    # Hosted find_in_path_relative_to_dir expands each candidate (File.expand_path) before it asks for the file:
+    # `require "./concurrency"` in src/iyi/prelude.iyi is src/iyi/concurrency.iyi, not src/iyi/./concurrency.iyi.
+    # Each def's location keeps this name, and the preemption runtime-file rule (lower/preempt.iyi `runtime_def?`)
+    # and the proc literals' names read it.
     candidates.each do |candidate|
-      cleaned = Loader.clean_path(candidate)
+      cleaned = Loader.collapse(Loader.clean_path(candidate))
       return cleaned if File.exists?(cleaned)
     end
     nil
@@ -184,7 +188,7 @@ pub class Loader
     @import_stack = [] of String
     @header_root = nil
 
-    cleaned_root = Loader.clean_path(root_file)
+    cleaned_root = Loader.collapse(Loader.clean_path(root_file))
     @project_root = Loader.dirname(cleaned_root)
     # The prelude a real build loads before the program, as a dependency, so the root's names resolve as they do there.
     # Off unless the caller asks: whole-program builds that do not need it stay as they were.
@@ -208,7 +212,7 @@ pub class Loader
   end
 
   def resolve_single(root_file : String) : Array(ModuleInfo)
-    cleaned_root = Loader.clean_path(root_file)
+    cleaned_root = Loader.collapse(Loader.clean_path(root_file))
     source = File.read(cleaned_root)
     parser = Parser.new(source, cleaned_root)
     ast = parser.parse
@@ -403,6 +407,39 @@ pub class Loader
     else
       a + "/" + b
     end
+  end
+
+  # *path* with its `.` segments dropped and each `..` taking the segment before it, as hosted File.expand_path reads
+  # a path's text: no symbolic link is followed, a `..` at the root stays at the root (`/..` is `/`, and on Windows
+  # `C:/..` is `C:/`), and a relative path keeps a `..` with nothing before it (hosted makes the path absolute first;
+  # the port's names stay relative to the working directory).
+  def self.collapse(path : String) : String
+    root = ""
+    rest = path
+    if path.starts_with?('/')
+      root = "/"
+    end
+    {% if flag?(:win32) %}
+      if path.size >= 3 && path[1] == ':' && path[2] == '/' && path[0].ascii_letter?
+        root = path[0, 3]
+        rest = path[3, path.size - 3]
+      end
+    {% end %}
+    parts = [] of String
+    rest.split('/').each do |seg|
+      if seg == ".."
+        if parts.empty? || parts[parts.size - 1] == ".."
+          parts << seg if root.empty?
+        else
+          parts.pop
+        end
+      elsif !(seg.empty? || seg == ".")
+        parts << seg
+      end
+    end
+    joined = parts.join("/")
+    return root + joined unless root.empty?
+    joined.empty? ? "." : joined
   end
 
   def self.strip_extension(name : String) : String

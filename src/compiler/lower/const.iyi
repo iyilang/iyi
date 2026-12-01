@@ -10,7 +10,7 @@ module compiler/lower/const
 # Still refused by name: generic-owner constants, compile-time values that cannot be folded here,
 # nil literals, and indirectly passed aggregates.
 
-import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, NilLiteral, NumberLiteral, Path, StringLiteral, SymbolLiteral}
+import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, Def, NilLiteral, NumberLiteral, Path, Primitive, StringLiteral, SymbolLiteral}
 import compiler/syntax/token::{NumberKind}
 import compiler/ir/values::{Value, u64_as_i64}
 import compiler/ir/inst::{Inst, Op, Block, CallConv, CallAux}
@@ -77,14 +77,19 @@ pub def literal_value(low : Lowerer, const : Compiler::Semantic::TopLevel::Const
   if type.nil?
     return nil
   end
-  name = type.as(Type).full_name
-  integer = name == "Int8" || name == "Int16" || name == "Int32" || name == "Int64" || name == "Int128" ||
-            name == "UInt8" || name == "UInt16" || name == "UInt32" || name == "UInt64" || name == "UInt128"
-  return nil unless integer || type.is_a?(IntegerType) || type.is_a?(EnumType)
+  return nil unless integer_or_enum?(type.as(Type))
   result = MathInterpreter.new(nil, ConstPaths.new(low)).interpret(const.value)
   return nil unless result.is_a?(MathValue)
   # Hosted codegen/types.cr interprets integer and enum initializers.
   folded_integer_constant(low, low.typer.llvm_type(type.as(Type)), result.as(MathValue))
+end
+
+# The types whose constants the hosted `compile_time_value` interprets (`IntegerType, EnumType`).
+def integer_or_enum?(type : Type) : Bool
+  name = type.full_name
+  integer = name == "Int8" || name == "Int16" || name == "Int32" || name == "Int64" || name == "Int128" ||
+            name == "UInt8" || name == "UInt16" || name == "UInt32" || name == "UInt64" || name == "UInt128"
+  integer || type.is_a?(IntegerType) || type.is_a?(EnumType)
 end
 
 def folded_integer_constant(low : Lowerer, ir : IrType, value : MathValue) : Value
@@ -230,15 +235,22 @@ pub def operator_name?(name : String) : Bool
   false
 end
 
-# Refuses a value that the hosted MathInterpreter may turn into a compile-time value (hosted `compile_time_value`,
-# const.cr:220). Such a constant is inlined at each read by the hosted code, not stored.
-pub def check_not_compile_time(const : Compiler::Semantic::TopLevel::Const) : Nil
+# Refuses a value the hosted code may turn into a compile-time value. An integer or enum constant the fold above did
+# not settle may still be one (hosted `compile_time_value`, const.cr:220), and a primitive operator on constants is
+# folded by LLVM's builder into the global's initialiser (hosted `create_initialize_const_function`, `@last.constant?`).
+# An operator of any other type that calls an ordinary def is a call, which neither folds: the hosted constant is
+# initialised at run time, as here.
+pub def check_not_compile_time(low : Lowerer, const : Compiler::Semantic::TopLevel::Const) : Nil
   value = const.value
   if value.is_a?(Path)
     refuse_port("lower: constant #{const.full_name} is a path to another constant: the hosted MathInterpreter may inline it (hosted const.cr: compile_time_value)")
   end
   if value.is_a?(Call)
-    if operator_name?(value.as(Call).name)
+    call = value.as(Call)
+    if operator_name?(call.name)
+      type = low.analysed.type_of?(call)
+      target = low.analysed.target_def?(call)
+      return unless type.nil? || integer_or_enum?(type.as(Type)) || target.nil? || target.as(Def).body.is_a?(Primitive)
       refuse_port("lower: constant #{const.full_name} is an operator call: the hosted MathInterpreter may inline it (hosted const.cr: compile_time_value)")
     end
   end
@@ -452,7 +464,7 @@ pub def initialize_const(low : Lowerer, const : Compiler::Semantic::TopLevel::Co
   st.no_init_flag = !st.read
   ir = const_ir_type(low, const)
   check_const_type(low, const, ir)
-  check_not_compile_time(const) if float_zero_division(low, const).nil?
+  check_not_compile_time(low, const) if float_zero_division(low, const).nil?
   global = declare_const_global(low, name, ir, st)
   flag = declare_const_flag(low, name, st)
   if st.initializer

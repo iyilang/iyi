@@ -814,6 +814,27 @@ prove_mutation "an integer constant's fold does not read constant paths" "$REPO/
   '  result = MathInterpreter.new(nil, ConstPaths.new(low)).interpret(const.value)' \
   '  result = MathInterpreter.new.interpret(const.value)' -- path_fold_check || status=1
 
+# A primitive operator on constants is folded by LLVM's builder in the hosted initialiser, which the port's builder
+# does not do for a float: the float division stays refused by name even though `/` has a def.
+primitive_operator_check() {
+  if ! "$IYI" build -o "$WORK_NATIVE/const-primop-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/const-primop-mut.log" 2>&1; then
+    cat "$WORK/const-primop-mut.log" | tee "$WORK/m.invalid"
+    return 2
+  fi
+  local result=0
+  "$WORK/const-primop-mut$EXE" emit "$REPO_NATIVE/bench/fixtures/wait_lowconst_float_fraction.iyi" "$WORK_NATIVE/lowconst_float_nan.oracle.ll" > "$WORK/const-primop-mut.out" 2>"$WORK/const-primop-mut.err" || result=$?
+  [ "$result" -eq 0 ] && return 1
+  if expected_refusal "$result" "$WORK/const-primop-mut.err" src/compiler/lower/pending.iyi '^lower: constant FRACTION is an operator call: '; then
+    return 0
+  fi
+  echo 'INVALID: primitive-operator probe failed outside its expected refusal'
+  cat "$WORK/const-primop-mut.err"
+  return 2
+}
+prove_mutation "a primitive operator constant is initialised at run time instead of refused" "$REPO/src/compiler/lower/const.iyi" \
+  '      return unless type.nil? || integer_or_enum?(type.as(Type)) || target.nil? || target.as(Def).body.is_a?(Primitive)' \
+  '      return unless type.nil? || integer_or_enum?(type.as(Type)) || target.nil?' -- primitive_operator_check || status=1
+
 float_zero_division_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/const-float-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/const-float-mut.log" 2>&1; then
     cat "$WORK/const-float-mut.log" | tee "$WORK/m.invalid"

@@ -1625,6 +1625,15 @@
   first is named in the row and printed whole above the table. Every other
   row keeps one check and one word.
 
+- **The fetch gates' test certificates pass a strict verifier on the
+  project's Mac.** `bench/fetch_helper/certs.sh` signs with the system
+  `openssl`, which on the Mac is LibreSSL: it gave each leaf no authority or
+  subject key identifier and signed it with SHA-1. Homebrew's Python 3.14,
+  first on that Mac's PATH, verifies with `VERIFY_X509_STRICT`, so
+  `bench/packages_proxy.sh` failed with "Missing Authority Key Identifier".
+  Each leaf now carries both identifiers and a SHA-256 signature, as
+  OpenSSL 3 writes by default.
+
 - **A pull request that changes a bench script no longer selects the
   self-host jobs for it** (#295). `bench/selfhost_gates.sh` spelled the
   known list's script as `bench/$name.sh`, which `scripts/ci_plan.py`

@@ -1168,8 +1168,8 @@ prove_whole_mutation "a Windows triple the back end has no description for is ta
   '    windows = target == WINDOWS_TARGET || target == WINDOWS_TARGET_HOSTED' \
   '    windows = target.includes?("windows")' -- windows_rebuilt check_windows_triple || status=1
 prove_whole_mutation "the Windows start code's object is not linked" src/compiler/native/driver.iyi \
-  '  [start.as(ObjectFile), program.as(ObjectFile), rt.as(ObjectFile)]' \
-  '  [program.as(ObjectFile), rt.as(ObjectFile)]' -- windows_rebuilt check_windows_main || status=1
+  '  objects = [start.as(ObjectFile), program.as(ObjectFile), rt.as(ObjectFile)]' \
+  '  objects = [program.as(ObjectFile), rt.as(ObjectFile)]' -- windows_rebuilt check_windows_main || status=1
 prove_whole_mutation "a Windows executable's entry is main, not the start code" src/compiler/native/driver.iyi \
   'LinkOptions.new(identifier, "__iyi_start", [] of String)) # pe-entry-symbol' \
   'LinkOptions.new(identifier, "main", [] of String)) # pe-entry-symbol' -- windows_rebuilt check_windows_main || status=1

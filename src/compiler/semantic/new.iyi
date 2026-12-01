@@ -222,14 +222,17 @@ pub def define_default_new_single(program : SemanticProgram, type : NonGenericCl
 end
 
 # Hosted new.cr:87-104 copies initializers only from the first ancestor that
-# defines them, not from every ancestor with an initializer.
+# defines them, not from every ancestor with an initializer. A generic instance
+# parent reads its generic type's defs (hosted delegates `defs` to generic_type).
 pub def first_initializer_defs(type : ModuleType) : Array(Def)
   if own = type.defs["initialize"]?
     return own unless own.empty?
   end
-  MethodLookup.parents_of(type).each do |parent|
-    next unless parent.is_a?(ModuleType)
-    found = first_initializer_defs(parent.as(ModuleType))
+  MethodLookup.parents_of(type).each do |listed|
+    ancestor = listed
+    ancestor = listed.as(GenericInstanceType).generic_type if listed.is_a?(GenericInstanceType)
+    next unless ancestor.is_a?(ModuleType)
+    found = first_initializer_defs(ancestor.as(ModuleType))
     return found unless found.empty?
   end
   [] of Def

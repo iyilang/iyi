@@ -585,12 +585,20 @@ pub def lower_pointer_primitive(low : Lowerer, node : Call, name : String) : Nil
     pt = low.analysed.type_of?(node)
   else
     obj = node.obj
-    raise "BUG: a pointer primitive has no receiver (hosted call.cr: codegen_primitive)" if obj.nil?
-    visit_node(low, obj.as(ASTNode))
-    recv = low.last
-    raise "BUG: the receiver of a pointer primitive left no value (hosted call.cr: prepare_call_args)" if recv.nil?
-    values << recv.as(Value)
-    pt = receiver_type(low, obj.as(ASTNode))
+    if obj.nil?
+      # Hosted prepare_call_args (call.cr 84-96): no written receiver is llvm_self, the Pointer value the
+      # method was called on (Pointer#== is `address == other.address`).
+      sv = low.current_context.vars["self"]?
+      raise "BUG: a pointer primitive has no receiver and no self (hosted call.cr: prepare_call_args, llvm_self)" if sv.nil?
+      values << sv.as(LowerVar).pointer
+      pt = sv.as(LowerVar).type
+    else
+      visit_node(low, obj.as(ASTNode))
+      recv = low.last
+      raise "BUG: the receiver of a pointer primitive left no value (hosted call.cr: prepare_call_args)" if recv.nil?
+      values << recv.as(Value)
+      pt = receiver_type(low, obj.as(ASTNode))
+    end
   end
   node.args.each do |arg_node|
     visit_node(low, arg_node)

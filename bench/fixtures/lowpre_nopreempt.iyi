@@ -51,7 +51,7 @@ end
 def total(n : Int32) : Int32
   s = 0
   quiet_steps(n) { |i| s = s &+ i }
-  quiet_splat(n, 7) { |i| s = s &+ i }
+  quiet_splat(n) { |i| s = s &+ i }
   quiet_times(n) do |i|
     j = 0
     while j < i

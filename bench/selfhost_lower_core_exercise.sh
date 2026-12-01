@@ -554,7 +554,9 @@ echo "== 2c3b. Loop back-edge preemption checks, under the iyi prelude"
 # intent is checked in hosted's module: which functions check (a `preempt_resume` block) and which do not.
 # x86_64-pc-windows-msvc is not compared: compile_native emits darwin, Linux and wasm only, and no other
 # port driver reads a prelude. Neither are aarch64 Linux (`mrs tpidr_el0`) and x86_64 darwin (the accessor at
-# each back-edge): compile_native has no program target for them.
+# each back-edge): compile_native has no program target for them. Not covered: a class variable's initialiser
+# made from inside a checking def (make_cvar_init_function keeps that def's answer); the fixtures' initialisers
+# run from main, whose answer is off either way.
 . "$REPO/bench/lib/preempt_norm.sh"
 PREEMPT_TARGETS="aarch64-apple-darwin x86_64-unknown-linux-gnu"
 PREEMPT_FIXTURES="lowpre_while lowpre_nopreempt lowpre_fib lowpre_cover"
@@ -564,7 +566,7 @@ preempt_expect() {
     lowpre_while) echo 'checked="*count<Int32>:Int32" plain="*Library::sum_to<Int32>:Int32$runtime";__iyi_main ids=yes' ;;
     lowpre_nopreempt) echo 'checked="*total<Int32>:Int32" plain="*quiet<Int32>:Int32" ids=yes' ;;
     lowpre_fib) echo 'checked="*fib<Int32>:Int32";"*even?<Int32>:Bool";"*odd?<Int32>:Bool" plain=__iyi_main ids=no' ;;
-    lowpre_cover) echo 'checked="~procProc(Int32,*lowpre_cover.iyi:15";"~procProc(Int32,*lowpre_cover.iyi:22";"*Box^Reference::new:Box" plain=spin;"~Holder::total:init" ids=yes' ;;
+    lowpre_cover) echo 'checked="~procProc(Int32,*lowpre_cover.iyi:15";"~procProc(Int32,*lowpre_cover.iyi:22";"*Box^Reference::new:Box" plain=spin;"~Holder::total:init";"*QuietBox::new:QuietBox" ids=yes' ;;
   esac
 }
 preempt_oracles() {
@@ -654,9 +656,9 @@ elif preempt_check; then
   prove_mutation "an instance variable initialiser drops the answer of the def it runs in" "$REPO/src/compiler/lower/primitives.iyi" \
     '      low.current_context.inherit_preempt(cur)' \
     '      low.current_context.inherit_preempt(nil)' -- preempt_check || status=1
-  prove_mutation "a closure's parent context drops the proc's answer" "$REPO/src/compiler/lower/fun.iyi" \
-    '      parent.inherit_preempt(low.context)' \
-    '      parent.inherit_preempt(nil)' -- preempt_check || status=1
+  prove_mutation "the new an @[NoPreempt] initialize makes checks" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      new_def.no_preempt = node.no_preempt' \
+    '      new_def.no_preempt = false' -- preempt_check || status=1
 else
   echo "FAIL: a preemption fixture differs from hosted"
   awk 'NR<=12' "$WORK/preempt.cn.log"

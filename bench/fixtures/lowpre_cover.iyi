@@ -57,8 +57,28 @@ class Box
   end
 end
 
+# The `new` an `@[NoPreempt] initialize` makes keeps the annotation (hosted new.cr:141), so the initialiser's
+# loop, lowered in that `new`, does not check.
+class QuietBox
+  @value : Int32 = begin
+    v = 0
+    while v < 6
+      v = v &+ 1
+    end
+    v
+  end
+
+  @[NoPreempt]
+  def initialize
+  end
+
+  def value : Int32
+    @value
+  end
+end
+
 def read_all : Int32
-  Holder.total &+ Box.new.value
+  Holder.total &+ Box.new.value &+ QuietBox.new.value
 end
 
 IyiWorkers.start

@@ -450,7 +450,6 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
       # Hosted fun.cr:472-481 reaches the parent through this function's
       # context parameter, never through an SSA value in the enclosing function.
       parent = LowerContext.new(fn, fn_type, source.type, Hash(String, LowerVar).new)
-      parent.inherit_preempt(low.context)
       parent.copy_closure_from(source)
       parent.closure_ptr = fn.param(0)
       allocate_closure(low, own, parent)

@@ -6255,6 +6255,8 @@ pub class TopLevelVisitor < Visitor
       # (an `@[Unsafe(call: "...")]` promise holds for the `new` that forwards to it).
       new_def.free_vars = node.free_vars
       new_def.unsafe_contract = node.unsafe_contract
+      # `@[NoPreempt]` too: an instance variable initialiser's loop is lowered in the `new` and takes its answer.
+      new_def.no_preempt = node.no_preempt
       target_type.metaclass.add_def(new_def)
       @program.record_generated_new(new_def)
       @program.new_expansions << NewExpansion.new(node, new_def, target_type)

@@ -325,7 +325,7 @@ src/std/enumerable.iyi 76
 src/std/env.iyi 44
 src/std/errno.iyi 38
 src/std/file.iyi 223
-src/std/file.iyi@darwin 217
+src/std/file.iyi@darwin 225
 src/std/file.iyi@windows 231
 src/std/file_utils.iyi 22
 src/std/fileserver.iyi 9

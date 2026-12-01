@@ -39,3 +39,30 @@ end
 struct SeminlDefaultIncludedArgless(T)
   include SeminlDefaultMakesArgless
 end
+
+# A `new` reached through a generic instance parent counts too: hosted reads the generic type's metaclass defs
+# through `include Mod(T)`, so this gets the generic pair once.
+module SeminlDefaultGenericMakes(T)
+  def self.new(value : Int32)
+  end
+end
+
+struct SeminlDefaultGenericIncluded(T)
+  include SeminlDefaultGenericMakes(T)
+end
+
+# Through a generic base: the base's argless pair is the `new` in the ancestry, and with an initialize in the
+# base the derived type copies it (hosted reads the generic type's defs through `Base(T)`).
+abstract struct SeminlDefaultBase(T)
+end
+
+struct SeminlDefaultDerived(T) < SeminlDefaultBase(T)
+end
+
+abstract struct SeminlDefaultInitBase(T)
+  def initialize(@value : Int32)
+  end
+end
+
+struct SeminlDefaultInitDerived(T) < SeminlDefaultInitBase(T)
+end

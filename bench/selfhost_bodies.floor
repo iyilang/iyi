@@ -1,5 +1,6 @@
 # body-typing fixture floors: <repo-relative fixture> <matched oracle nodes>.
 # A count may only rise. Raise with: BODIES_RAISE=1 bash bench/selfhost_bodies_1_exercise.sh
+bench/fixtures/sem_bodies_alias_instance_receiver.iyi 27
 bench/fixtures/sem_bodies_alias_members.iyi 25
 bench/fixtures/sem_bodies_array_literal_restriction.iyi 8
 bench/fixtures/sem_bodies_array_new.iyi 8
@@ -83,6 +84,7 @@ bench/fixtures/sem_bodies_primitive_add.iyi 4
 bench/fixtures/sem_bodies_proc_literal.iyi 8
 bench/fixtures/sem_bodies_proc_scope.iyi 9
 bench/fixtures/sem_bodies_proc_splat.iyi 15
+bench/fixtures/sem_bodies_proc_type_parameter.iyi 54
 bench/fixtures/sem_bodies_receiver_order.iyi 15
 bench/fixtures/sem_bodies_recursion_mutual.iyi 8
 bench/fixtures/sem_bodies_recursion_state.iyi 11
@@ -96,10 +98,12 @@ bench/fixtures/sem_bodies_recursive_inferred_no_base.iyi 2
 bench/fixtures/sem_bodies_recursive_named_default.iyi 3
 bench/fixtures/sem_bodies_restriction_scope.iyi 10
 bench/fixtures/sem_bodies_return_contract.iyi 37
+bench/fixtures/sem_bodies_self_receiver.iyi 39
 bench/fixtures/sem_bodies_self_return.iyi 10
 bench/fixtures/sem_bodies_setter_value.iyi 27
 bench/fixtures/sem_bodies_splat_restriction.iyi 10
 bench/fixtures/sem_bodies_static_array_return.iyi 32
+bench/fixtures/sem_bodies_top_level_constant.iyi 13
 bench/fixtures/sem_bodies_trait_associated_free.iyi 58
 bench/fixtures/sem_bodies_trait_associated_generic.iyi 16
 bench/fixtures/sem_bodies_trait_associated_union.iyi 17

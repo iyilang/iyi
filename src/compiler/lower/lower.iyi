@@ -717,11 +717,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     end
     expanded = low.analysed.expansions[call]? || call.expanded
     if expanded
-      context = low.current_context
-      previous = context.macro_origin
-      context.macro_origin = previous || call.location
       codegen_node(low, expanded)
-      context.macro_origin = previous
     else
       codegen_call_node(low, call)
     end

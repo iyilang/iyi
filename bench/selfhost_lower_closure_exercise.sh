@@ -434,8 +434,8 @@ prove_mutation 'yielded block loses closure context' "$REPO/src/compiler/lower/b
 prove_mutation 'forwarded closure loses its captured environment' "$REPO/src/compiler/lower/proc.iyi" \
   '  ctx = closure ? source.closure_ptr.as(Value) : low.builder.const_null(low.module.types.ptr(0)).as(Value)' \
   '  ctx = low.builder.const_null(low.module.types.ptr(0)).as(Value)' -- check_self_behavior_mutant closure_forward_recursion || status=1
-prove_mutation 'macro proc loses call-site location' "$REPO/src/compiler/lower/proc.iyi" \
-  'place = low.current_context.macro_origin || node.location' 'place = node.location' -- check_macro_mutant || status=1
+prove_mutation 'macro proc loses call-site location' "$REPO/src/compiler/macros/engine.iyi" \
+  '    parser.macro_site_line = site_line' '    parser.macro_site_line = 0' -- check_macro_mutant || status=1
 prove_mutation 'address-taken parameter points to a temporary copy' "$REPO/src/compiler/lower/lower.iyi" \
   '      low.last = var.as(LowerVar).pointer' \
   '      low.last = var.as(LowerVar).pointer

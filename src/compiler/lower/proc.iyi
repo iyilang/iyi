@@ -69,7 +69,7 @@ end
 # (program.iyi lowering_table). A name the module already defines is therefore skipped, so a literal two probes
 # both reach is not defined twice. With one lowerer per module no name is ever taken, and the counts are the hosted ones.
 pub def proc_literal_name(low : Lowerer, node : ProcLiteral, proc_type : Type) : String
-  place = low.current_context.macro_origin || node.location
+  place = node.location
   if place.nil?
     refuse_port("a proc literal with no location (hosted fun_literal_name, the name ~fun_literal)")
   end

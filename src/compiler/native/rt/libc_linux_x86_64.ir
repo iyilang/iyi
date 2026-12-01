@@ -35,6 +35,9 @@ target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:
 ;   different lengths), so a program may rely only on the sign, which is the same.
 ; - abs, labs: as C says. abs(INT_MIN) and labs(LONG_MIN) are undefined behaviour in C; both give their argument back
 ;   here, which is what glibc's give.
+; - threads: pthread_create is not in the subset, so a second thread is a raw clone, and glibc defines nothing for C
+;   calls from a thread it did not create. Here malloc's bump is locked; puts writes the string and the newline in two
+;   writes, so another thread's output can fall between them, where glibc's stdout lock keeps a line whole.
 
 @iyi_libc_lock = internal global i32 0, align 4
 @iyi_libc_cur = internal global i64 0, align 8

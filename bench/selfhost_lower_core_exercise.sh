@@ -1126,13 +1126,20 @@ indirect_oracles() {
     done
   done
 }
-# indirect_lower <driver>: 0 when every fixture matches for every target, 1 at the first difference, 2 otherwise.
+# indirect_lower <driver> [refusal]: 0 when every fixture matches for every target, 1 at the first difference (or at
+# the named lowering refusal *refusal*, a pattern, when one is given), 2 otherwise.
 indirect_lower() {
-  local driver="$1" name spec tag
+  local driver="$1" refusal="${2:-}" name spec tag result
   for name in $INDIRECT_FIXTURES; do
     for spec in $INDIRECT_TARGETS; do
       tag="${spec%%:*}"
-      if ! "$driver" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/${name}_$tag.oracle.ll" > "$WORK/indirect.out" 2> "$WORK/indirect.err"; then
+      result=0
+      "$driver" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/${name}_$tag.oracle.ll" > "$WORK/indirect.out" 2> "$WORK/indirect.err" || result=$?
+      if [ "$result" -ne 0 ]; then
+        if [ -n "$refusal" ] && expected_refusal "$result" "$WORK/indirect.err" src/compiler/lower/pending.iyi "$refusal"; then
+          echo "decisive: $name ($tag): $(refusal_note "$result" "$WORK/indirect.err")"
+          return 1
+        fi
         echo "INVALID: $name did not lower for ${spec#*:}: $(awk 'NR==1' "$WORK/indirect.err")"
         return 2
       fi
@@ -1148,7 +1155,7 @@ indirect_lower() {
 }
 indirect_mutant_check() {
   "$IYI" build -o "$WORK_NATIVE/port-indirect$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/indirect.build.log" 2>&1 || { cat "$WORK/indirect.build.log"; return 2; }
-  indirect_lower "$WORK/port-indirect$EXE"
+  indirect_lower "$WORK/port-indirect$EXE" "${1:-}"
 }
 echo "  values above 128 bytes passed and returned through memory, for darwin arm64, x86_64 SysV and Win64:"
 if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
@@ -1185,6 +1192,16 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
     '  if holes.size // 2 > IYI_HOLES_MAX' '  if false' -- indirect_mutant_check || status=1
   prove_mutation "a store over a zeroed slot that may overlap skips its temporary" "$REPO/src/compiler/lower/cast.iyi" \
     $'    unless fresh\n      temporary' $'    if false\n      temporary' -- indirect_mutant_check || status=1
+  prove_mutation "an upcast into a union passed indirectly loads the union" "$REPO/src/compiler/lower/cast.iyi" \
+    $'    return temp if low.typer.passed_indirectly?(t)\n' '' -- indirect_mutant_check '^lower: visit\(an indirectly passed \((Int32 \| Large|Large \| Int32)\) held as a value, not in memory ' || status=1
+  prove_mutation "a member passed indirectly is stored into a fresh union with a memmove" "$REPO/src/compiler/lower/cast.iyi" \
+    $'  if target.is_a?(MixedUnionType) && low.typer.passed_indirectly?(value_type) && value.type.pointer?' $'  if false' -- indirect_mutant_check || status=1
+  prove_mutation "a member passed indirectly is stored into a union without its fresh flag" "$REPO/src/compiler/lower/cast.iyi" \
+    '      store_indirect_value(low, value, value_type, field, fresh)' '      store_indirect_value(low, value, value_type, field, false)' -- indirect_mutant_check || status=1
+  prove_mutation "a join of values passed indirectly is refused" "$REPO/src/compiler/lower/lower.iyi" \
+    $'    union_join = joins_by_pointer?(merged_t.as(Type))\n' $'    union_join = joins_by_pointer?(merged_t.as(Type))\n    pending_visit_node("a join of an indirectly passed value") if union_join && low.typer.passed_indirectly?(merged_t.as(Type))\n' -- indirect_mutant_check '^lower: visit\(a join of an indirectly passed value\)' || status=1
+  prove_mutation "a field passed indirectly is read as a loaded value" "$REPO/src/compiler/lower/instance_var.iyi" \
+    '  return ptr if low.typer.passed_indirectly?(ivar_t) && ivar_t.full_name == node_type.full_name' '' -- indirect_mutant_check '^lower: visit\(an indirectly passed Large argument held as a value, not in memory ' || status=1
 else
   echo "    FAIL: values passed through memory do not lower to the hosted module (see above)"
   status=1

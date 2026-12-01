@@ -166,6 +166,9 @@ pub def read_instance_var(low : Lowerer, node_type : Type, owner : Type, name : 
   vars = owner_instance_vars(owner)
   ivar_t = instance_var_type_in(owner, name, vars)
   ptr = instance_var_pointer_in(low, owner, name, pointer, vars)
+  # The hosted downcast of a field read at its own type leaves the field's address (to_lhs), which a value passed
+  # indirectly is copied from.
+  return ptr if low.typer.passed_indirectly?(ivar_t) && ivar_t.full_name == node_type.full_name
   current = load_aligned(low, low.typer.llvm_type(ivar_t), ptr, "")
   downcast_loaded(low, current, node_type, ivar_t)
 end

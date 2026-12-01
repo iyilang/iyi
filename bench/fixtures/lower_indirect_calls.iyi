@@ -236,6 +236,31 @@ def keep(value : Holey) : Holey
   kept
 end
 
+# A union above 128 bytes: an upcast leaves the union's storage, which the return slot is copied from.
+def choose(big : Bool) : Large | Int32
+  return 3 unless big
+  Large.new(5_i64)
+end
+
+# A join of values above 128 bytes joins their addresses, a struct's and a union's alike.
+def either(big : Bool, a : Large, b : Large) : Large
+  big ? a : b
+end
+
+def mixed(big : Bool, a : Large) : Large | Int32
+  big ? a : 9
+end
+
+# A getter of a field above 128 bytes leaves the field's address, which a call is handed.
+class Box
+  def initialize(@large : Large)
+  end
+
+  def large : Large
+    @large
+  end
+end
+
 first = make(2_i64)
 # `first` is followed by a call, which may write where it points: it is copied to a slot first.
 sum = total(first, make(4_i64))
@@ -245,4 +270,8 @@ bumped = first.bump(make(0_i64))
 # A call dispatched on its receiver passes each arm the argument's storage, and each arm writes the slot.
 via = pick(true).take(first)
 keep(Holey.new(Pair.new(1_i8, 2_i64)))
-LibC.exit(sum == 8_i64 && same == 6_i64 && bumped.value == 3_i64 && via.value == 4_i64 ? 7 : 1)
+picked = choose(true)
+joined = either(false, first, bumped)
+other = mixed(false, first)
+held = total(Box.new(bumped).large, first)
+LibC.exit(sum == 8_i64 && same == 6_i64 && bumped.value == 3_i64 && via.value == 4_i64 && picked.is_a?(Large) && joined.value == 3_i64 && other.is_a?(Int32) && held == 6_i64 ? 7 : 1)

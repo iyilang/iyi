@@ -1369,9 +1369,6 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
     raise "BUG: the analysed program has no type for a branch (hosted codegen.cr: visit(If))" if merged.nil?
     merged_t = merged.as(Type)
     union_join = joins_by_pointer?(merged_t.as(Type))
-    if union_join && low.typer.passed_indirectly?(merged_t.as(Type))
-      pending_visit_node("a join of an indirectly passed #{merged_t.as(Type).full_name} (hosted copy_value)")
-    end
     if union_join
       merge_type = low.module.types.ptr(0)
     else

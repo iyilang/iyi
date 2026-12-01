@@ -168,7 +168,7 @@ src/compiler/native/obj/macho.iyi 179
 src/compiler/native/obj/object.iyi 106
 src/compiler/native/regalloc.iyi 14
 # file shrank: the file holds 83 nodes and every one matches; this row was 87 while the file held more
-src/compiler/native/regalloc_linear.iyi 98
+src/compiler/native/regalloc_linear.iyi 102
 src/compiler/native/rt/builtins_text.iyi 4
 src/compiler/native/rt/start_linux_amd64_text.iyi 4
 src/compiler/native/rt/start_wasm32_text.iyi 4

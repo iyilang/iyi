@@ -47,7 +47,7 @@ src/compiler/foundation/location.iyi 20
 src/compiler/foundation/string_pool.iyi 10
 src/compiler/ir/builder.iyi 124
 src/compiler/ir/function.iyi 80
-src/compiler/ir/inst.iyi 228
+src/compiler/ir/inst.iyi 229
 src/compiler/ir/intrinsics.iyi 76
 src/compiler/ir/layout.iyi 24
 src/compiler/ir/module.iyi 33
@@ -71,8 +71,8 @@ src/compiler/ir/opt/pipeline.iyi 41
 src/compiler/ir/opt/prove.iyi 74
 src/compiler/ir/opt/simplify.iyi 43
 src/compiler/ir/opt/sroa.iyi 45
-src/compiler/ir/parser.iyi 145
-src/compiler/ir/printer.iyi 48
+src/compiler/ir/parser.iyi 149
+src/compiler/ir/printer.iyi 54
 src/compiler/ir/types.iyi 89
 src/compiler/ir/values.iyi 39
 src/compiler/ir/verifier.iyi 67
@@ -92,23 +92,26 @@ src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
 src/compiler/lower/call.iyi 52
 src/compiler/lower/cast.iyi 43
-src/compiler/lower/class_var.iyi 36
+# file shrank: the file holds 32 declarations and every one agrees; this row was 36 while the file held more
+src/compiler/lower/class_var.iyi 32
 src/compiler/lower/closure.iyi 5
 src/compiler/lower/cond.iyi 3
 src/compiler/lower/const.iyi 30
-src/compiler/lower/context.iyi 113
+src/compiler/lower/context.iyi 120
 src/compiler/lower/ensure.iyi 5
 src/compiler/lower/fun.iyi 38
 src/compiler/lower/gc_table.iyi 8
-src/compiler/lower/globals.iyi 36
+src/compiler/lower/globals.iyi 39
 src/compiler/lower/headed.iyi 6
-src/compiler/lower/helpers.iyi 16
+src/compiler/lower/helpers.iyi 17
 src/compiler/lower/instance_var.iyi 18
 src/compiler/lower/layouts.iyi 21
 src/compiler/lower/locals.iyi 17
-src/compiler/lower/lower.iyi 63
+# file shrank: the file holds 60 declarations and every one agrees; this row was 63 while the file held more
+src/compiler/lower/lower.iyi 60
 src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 17
+src/compiler/lower/preempt.iyi 56
 src/compiler/lower/primitives.iyi 93
 src/compiler/lower/proc.iyi 19
 src/compiler/lower/program.iyi 59
@@ -204,7 +207,7 @@ src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 45
 src/compiler/semantic/share.iyi 43
 src/compiler/semantic/spawn_placement.iyi 145
-src/compiler/semantic/top_level.iyi 781
+src/compiler/semantic/top_level.iyi 782
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197

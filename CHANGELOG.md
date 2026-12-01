@@ -4,6 +4,25 @@
 
 ### Added
 
+- **Stage one emits loop back-edge preemption checks, as hosted does.**
+  `src/compiler/lower/preempt.iyi` ports `iyi_preempt_on?`,
+  `iyi_preemptible?`, the runtime-file rule and `$runtime` copies, the
+  marked back-edge of every `while` and `next`, the recursion entry checks
+  and the checks pass itself (Linux's TP-offset anchor, darwin's TLV
+  accessor and its anchors outside the loop, x86-64 Windows' TEB slot). A
+  reached pool is no longer refused, so a group with
+  `spawn(unit: :new)` lowers, links and runs (merged with `port-spawn`).
+  The lower-core gate compares `bench/fixtures/lowpre_*.iyi` (a checked
+  loop and a `next`, `@[NoPreempt]` on a def and on an inlined yielding
+  def, recursion, the program's top level and a runtime file's loop left
+  unchecked) with hosted, function by function and with the loop IDs, for
+  aarch64-apple-darwin and x86_64 Linux, and catches a dropped back-edge
+  mark, a misnamed word, a wrong TLS relocation and an ignored
+  `@[NoPreempt]`. x86_64-pc-windows-msvc is not compared: no port driver
+  reads a prelude for it. The IR parser reads `load volatile`, `store
+  volatile`, `memory(...)` call attributes and LLVM's `\HH` escapes (each
+  one byte, as `origin/win-known` reads them).
+
 - **The self-hosted native backend starts its x86_64 Linux target.** The
   shared passes (register allocation, the frame, the MIR clean-up, the
   driver) no longer name aarch64: they reach a target through

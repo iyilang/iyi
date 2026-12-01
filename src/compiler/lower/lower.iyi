@@ -42,7 +42,7 @@ import compiler/lower/typer::{LowerTyper, passed_by_value?}
 import compiler/types/types::{MixedUnionType, ReferenceUnionType, NilableType, NilableReferenceUnionType, NilableProcType, PointerInstanceType, ProcInstanceType, TypeQueries, VirtualType}
 import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerVar}
 import compiler/lower/locals::{preallocate_locals}
-import compiler/lower/helpers::{abi_name, int1, llvm_nil, load_aligned, store_aligned, at_terminator?, raise_overflow_name}
+import compiler/lower/helpers::{abi_name, int1, llvm_nil, load_aligned, store_aligned, at_terminator?, raise_overflow_name, windows_personality_fun}
 import compiler/lower/cond::{cond_bool, nil_condition?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/pending::{refuse_port, pending_visit_node}
@@ -52,7 +52,7 @@ import compiler/lower/ensure::{lower_exception_handler, execute_ensures_until, s
 import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done}
 import compiler/ir/verifier::{verify_function}
 import compiler/lower/primitives::{iyi_gc_arena?}
-import compiler/lower/primitives::{raise_cast_failed}
+import compiler/lower/primitives::{raise_cast_failed, primitive_name}
 import compiler/lower/gc_table::{define_gc_layouts}
 import compiler/lower/proc::{lower_proc_literal}
 import compiler/lower/closure::{allocate_closure}
@@ -186,6 +186,8 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   low.current_context.var_unions = analysed.var_unions
   low.current_context.nil_resets = analysed.nil_resets
   fn.linkage = Linkage::Internal
+  # The hosted constructor gives an MSVC target's entry its personality when it makes it (codegen.cr:322-324).
+  fn.personality = windows_personality_fun(low) if m.target.msvc?
   # Both program entries use the internal convention, including aggregate results.
   fn.call_convention = CallConv::Iyi
   fn.name_param(fn.param(0), "argc")
@@ -1261,8 +1263,25 @@ pub def codegen_or(low : Lowerer, node : Or) : Nil
   codegen_branch(low, node, node.left, node.left, node.right)
 end
 
+# True for the call `IyiThread.program_calls_c?`, whose def is the primitive `iyi_calls_c`. The hosted cleanup
+# replaces it with a literal before codegen (cleanup_transformer.cr:636-646), so an `if` on it compiles one branch
+# and the other names nothing. Only the Linux runtime asks, to choose between libc's thread and a raw `clone`.
+def calls_c_question?(low : Lowerer, node : ASTNode) : Bool
+  return false unless node.is_a?(Call)
+  target = low.analysed.target_def?(node.as(Call))
+  return false if target.nil?
+  primitive_name(target.as(Def).body) == "iyi_calls_c"
+end
+
 # The branch shared by `if`, `unless`, `&&` and `||`. `node` gives the merged type.
 pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_node : ASTNode, else_node : ASTNode) : Nil
+  if calls_c_question?(low, cond_node)
+    # The answer is no for every program this pipeline links: an x86_64 Linux executable links no libc, so a program
+    # that calls C is refused at the link by the symbol's name, and one that links calls none. The hosted compiler's
+    # count of C calls outside the prelude (Program#iyi_calls_c?) is not ported, and nothing here needs it.
+    codegen_node(low, else_node)
+    return
+  end
   if cond_node.is_a?(BoolLiteral) || cond_node.is_a?(NilLiteral)
     # The hosted `truthy?` and `falsey?` folds: the condition emits nothing, and only the branch
     # taken is lowered, with its value as the value.

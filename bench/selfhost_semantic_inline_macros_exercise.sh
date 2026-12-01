@@ -216,8 +216,12 @@ echo "== 4. Checking each file against its committed floor"
 # A row `<file>@<host>` (host as bench/lib/host.sh names it: linux, darwin, windows) holds a file's count on
 # that host alone, for a file whose platform arms make each host measure it differently; it wins over the
 # plain `<file>` row there. The plain row holds every other host.
+# A row above what its file now holds is FILE SHRANK when the file still has declarations and every one of them
+# agrees: the file lost declarations and the port lost nothing. Any other count under the row is BELOW FLOOR. (The
+# rule of bench/selfhost_typed_parity_exercise.sh and bench/selfhost_semantic_declarations_exercise.sh.)
+# verdicts [results] [verdicts] [floor file]: one verdict row per measured file.
 verdicts() {
-awk -F'\t' -v floorfile="$FLOOR_FILE" -v host="$HOST_OS" '
+awk -F'\t' -v floorfile="${3:-$FLOOR_FILE}" -v host="$HOST_OS" '
   BEGIN {
     while ((getline line < floorfile) > 0) {
       if (line ~ /^[ \t]*#/ || line ~ /^[ \t]*$/) continue
@@ -231,59 +235,118 @@ awk -F'\t' -v floorfile="$FLOOR_FILE" -v host="$HOST_OS" '
     if ((rel "@" host) in floor) key = rel "@" host
     if (note ~ /^ORACLE/) verdict = "ORACLE"
     else if (!(key in floor)) verdict = "NO FLOOR"
+    else if (matched < floor[key] && nodes > 0 && matched == nodes) verdict = "FILE SHRANK"
     else if (matched < floor[key]) verdict = "BELOW FLOOR"
     else if (matched > floor[key]) verdict = "RAISE THE FLOOR"
     else verdict = "ok"
     fl = (key in floor) ? floor[key] : "-"
     printf "%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\n", verdict, corpus, rel, nodes, matched, \
       (nodes > 0 ? sprintf("%.1f%%", 100 * matched / nodes) : "n/a"), fl, note
-  }' "$RESULTS" > "$VERDICTS"
+  }' "${1:-$RESULTS}" > "${2:-$VERDICTS}"
 }
 verdicts
 
+# write_floor <verdicts> <floor file> <host>: the raise command. A missing row is added and a row its file exceeds is
+# raised; a file that is not oracle-analysable keeps its old floor; a file with a row for this host changes that
+# row. A FILE SHRANK row is written down to the file's count, with a note above it. A BELOW FLOOR row stays.
+write_floor() {
+"$PY" - "$1" "$2" "$3" <<'PY'
+import sys
+
+verdicts, floor_path, host = sys.argv[1], sys.argv[2], sys.argv[3]
+SHRANK = "# file shrank: "
+floor, notes, pending = {}, {}, []
+try:
+    for line in open(floor_path, encoding="utf-8"):
+        if line.startswith(SHRANK):
+            pending.append(line)
+        elif line.lstrip().startswith("#") or not line.strip():
+            pending = []
+        else:
+            name, count = line.split()[:2]
+            floor[name] = int(count)
+            if pending:
+                notes[name] = pending
+            pending = []
+except FileNotFoundError:
+    pass
+raised = shrunk = 0
+for line in open(verdicts, encoding="utf-8"):
+    cols = line.rstrip("\n").split("\t")
+    verdict, rel, matched = cols[0], cols[2], int(cols[4])
+    key = f"{rel}@{host}" if f"{rel}@{host}" in floor else rel
+    if verdict in ("NO FLOOR", "RAISE THE FLOOR"):
+        floor[key] = matched
+        raised += 1
+    elif verdict == "FILE SHRANK":
+        # The file holds fewer declarations than the row says and every one agrees: the row follows the file.
+        notes[key] = [f"{SHRANK}the file holds {matched} declarations and every one agrees; this row was {floor[key]} while the file held more\n"]
+        floor[key] = matched
+        shrunk += 1
+with open(floor_path, "w", encoding="utf-8", newline="\n") as out:
+    out.write("# Floor for bench/selfhost_semantic_inline_macros_exercise.sh: the agreeing declaration\n")
+    out.write("# records each file must keep, and <file>@<host> rows for a file a host measures differently\n")
+    out.write("# (its platform arms are other code). A count may only rise; a row above what its file now holds, every declaration agreeing, is written down to the file and noted (file shrank). Raise with SEMINL_RAISE=1.\n")
+    for name in sorted(floor):
+        for note in notes.get(name, []):
+            out.write(note)
+        out.write(f"{name} {floor[name]}\n")
+print(f"  floor written: {len(floor)} entries, {raised} raised" + (f", {shrunk} written down to a file that shrank" if shrunk else ""))
+PY
+}
+
+# gate_fails <verdicts>: how many rows fail a plain run.
+gate_fails() {
+  awk -F'\t' '$1 == "BELOW FLOOR" || $1 == "FILE SHRANK" || $1 == "RAISE THE FLOOR" || $1 == "NO FLOOR" { n++ } END { print n + 0 }' "$1"
+}
+
 fails=0
 if [ "$RAISE" = 1 ]; then
-  # Write each measured file's floor up to its count, never down; a file that is
-  # not oracle-analysable keeps its old floor. A file with a row for this host
-  # raises that row.
-  awk -F'\t' -v floorfile="$FLOOR_FILE" -v host="$HOST_OS" '
-    BEGIN {
-      while ((getline line < floorfile) > 0) {
-        if (line ~ /^[ \t]*#/ || line ~ /^[ \t]*$/) continue
-        split(line, a, /[ \t]+/)
-        floor[a[1]] = a[2] + 0
-      }
-    }
-    $9 !~ /^ORACLE/ {
-      key = (($2 "@" host) in floor) ? $2 "@" host : $2
-      if (!(key in floor) || $4 + 0 > floor[key]) floor[key] = $4 + 0
-    }
-    END {
-      for (k in floor) print k "\t" floor[k]
-    }' "$RESULTS" | sort > "$WORK/floor.new"
-  if [ -s "$WORK/floor.new" ]; then
-    {
-      echo "# Floor for bench/selfhost_semantic_inline_macros_exercise.sh: the agreeing declaration"
-      echo "# records each file must keep, and <file>@<host> rows for a file a host measures differently"
-      echo "# (its platform arms are other code). Only raise these (SEMINL_RAISE=1); never lower one."
-      awk -F'\t' '{ printf "%s %s\n", $1, $2 }' "$WORK/floor.new"
-    } > "$FLOOR_FILE"
-    echo "  floor written to ${FLOOR_FILE#$REPO/}"
-  fi
+  write_floor "$(native_path "$VERDICTS")" "$(native_path "$FLOOR_FILE")" "$HOST_OS"
   verdicts
 fi
 
 awk -F'\t' '
-  $1 == "BELOW FLOOR"     { printf "  BELOW FLOOR: %s matched %s, floor %s. A regression: restore the declaration or lower nothing.\n", $3, $5, $7; bad++ }
-  $1 == "RAISE THE FLOOR" { printf "  RAISE THE FLOOR: %s matched %s, floor %s. Raise the floor (SEMINL_RAISE=1).\n", $3, $5, $7; bad++ }
-  $1 == "NO FLOOR"        { printf "  NO FLOOR: %s has no floor entry. Add it (SEMINL_RAISE=1).\n", $3; bad++ }
-  END { print bad + 0 }
-' "$VERDICTS" > "$WORK/fails.txt"
-awk -F'\t' '$1 == "BELOW FLOOR" || $1 == "RAISE THE FLOOR" || $1 == "NO FLOOR" { n++ } END { print n + 0 }' "$VERDICTS" > "$WORK/nfails.txt"
-fails=$(cat "$WORK/nfails.txt")
-awk '!/^[0-9]+$/' "$WORK/fails.txt"
+  $1 == "BELOW FLOOR"     { printf "  BELOW FLOOR: %s matched %s, floor %s. A regression: restore the declaration or lower nothing.\n", $3, $5, $7 }
+  $1 == "FILE SHRANK"     { printf "  FILE SHRANK: %s holds %s declarations and every one agrees; its floor says %s. The file lost declarations: write the row down to the file (SEMINL_RAISE=1).\n", $3, $4, $7 }
+  $1 == "RAISE THE FLOOR" { printf "  RAISE THE FLOOR: %s matched %s, floor %s. Raise the floor (SEMINL_RAISE=1).\n", $3, $5, $7 }
+  $1 == "NO FLOOR"        { printf "  NO FLOOR: %s has no floor entry. Add it (SEMINL_RAISE=1).\n", $3 }
+' "$VERDICTS"
+fails=$(gate_fails "$VERDICTS")
 echo "  $fails file(s) below or missing their floor"
 if [ "$fails" -gt 0 ]; then
+  status=1
+fi
+
+echo
+echo "== 4b. A row above what its file holds: FILE SHRANK when every declaration agrees, BELOW FLOOR otherwise"
+SHR_RESULTS="$WORK/shrank_results.tsv"
+SHR_VERDICTS="$WORK/shrank_verdicts.tsv"
+SHR_FLOOR="$WORK/shrank.floor"
+# Four invented files: one that lost a declaration and agrees on all it holds, one the port lost a declaration of,
+# one with nothing left (settled by hand, never automatically), and one at its floor.
+printf 'compiler\tshrank/all_match.iyi\t44\t44\t0\t0\t0\t0\t-\ncompiler\tshrank/one_lost.iyi\t45\t44\t0\t0\t0\t0\t-\ncompiler\tshrank/emptied.iyi\t0\t0\t0\t0\t0\t0\t-\ncompiler\tshrank/steady.iyi\t44\t44\t0\t0\t0\t0\t-\n' > "$SHR_RESULTS"
+printf '# header\n# header\nshrank/all_match.iyi 45\nshrank/emptied.iyi 3\nshrank/one_lost.iyi 45\nshrank/steady.iyi 44\n' > "$SHR_FLOOR"
+verdicts "$SHR_RESULTS" "$SHR_VERDICTS" "$SHR_FLOOR"
+shr_got=$(awk -F'\t' '{ printf "%s=%s; ", $3, $1 }' "$SHR_VERDICTS")
+shr_want="shrank/all_match.iyi=FILE SHRANK; shrank/one_lost.iyi=BELOW FLOOR; shrank/emptied.iyi=BELOW FLOOR; shrank/steady.iyi=ok; "
+shr_plain=$(gate_fails "$SHR_VERDICTS")
+if [ "$shr_got" = "$shr_want" ] && [ "$shr_plain" = 3 ]; then
+  echo "  verdicts: a file holding 44, all agreeing, under a floor of 45 is FILE SHRANK; 44 of 45 agreeing is BELOW FLOOR; a file with nothing left is BELOW FLOOR; all three fail a plain run"
+else
+  echo "  FAILED: verdicts were [$shr_got], expected [$shr_want]; rows failing a plain run $shr_plain, expected 3"
+  status=1
+fi
+write_floor "$(native_path "$SHR_VERDICTS")" "$(native_path "$SHR_FLOOR")" "$HOST_OS" > "$WORK/shrank_write.log" 2>&1
+shr_rows=$(awk '!/^#/ { printf "%s=%s; ", $1, $2 }' "$SHR_FLOOR")
+shr_rows_want="shrank/all_match.iyi=44; shrank/emptied.iyi=3; shrank/one_lost.iyi=45; shrank/steady.iyi=44; "
+shr_noted=$(awk '{ if ($1 == "shrank/all_match.iyi") print (note ? 1 : 0); note = ($0 ~ /^# file shrank: /) }' "$SHR_FLOOR")
+shr_notes=$(awk '/^# file shrank: / { n++ } END { print n + 0 }' "$SHR_FLOOR")
+if [ "$shr_rows" = "$shr_rows_want" ] && [ "$shr_noted" = 1 ] && [ "$shr_notes" = 1 ]; then
+  echo "  the raise command writes only the shrunken file's row down (45 -> 44) and notes it; the row the port fell below stays 45"
+else
+  echo "  FAILED: rows after the raise command were [$shr_rows], expected [$shr_rows_want]; shrink notes $shr_notes, on the row $shr_noted"
+  cat "$WORK/shrank_write.log"
   status=1
 fi
 

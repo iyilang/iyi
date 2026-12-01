@@ -1,0 +1,26 @@
+module iyiresult
+
+# The hosted compiler's program with the same results as iyiresult.ir: nine words from 100 sum to 936 and nine
+# doubles of 2.0 to 18, each returned through memory; eight doubles of 2.0 with the six words 108 to 113 sum to 679.
+def sum9(a : Int64) : Int64
+  s = 0_i64
+  k = 0_i64
+  while k < 9_i64
+    s = s + a + k
+    k = k + 1_i64
+  end
+  s
+end
+
+def sum14(a : Int64) : Int64
+  s = 16_i64
+  k = 8_i64
+  while k < 14_i64
+    s = s + a + k
+    k = k + 1_i64
+  end
+  s
+end
+
+puts "#{sum9(100_i64)} #{18}"
+puts "#{sum14(100_i64)} #{14}"

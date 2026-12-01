@@ -1,0 +1,5 @@
+macro shorter(s)
+  {{s.ize}}
+end
+
+shorter("hello")

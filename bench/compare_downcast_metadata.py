@@ -8,11 +8,18 @@ GLOBAL = re.compile(r'(@"[^"\n]+")')
 STRING = re.compile(r'^(?P<name>@"[^"\n]+") = private constant .*?c"(?P<value>(?:\\.|[^"\\])*)"', re.M)
 TABLE = re.compile(r'^@__crystal_type_id_to_class_name_map = .*$', re.M)
 CALL = re.compile(r'^\s*call\s+void(?:\s*\([^\n]*?\))?\s+@__crystal_raise_cast_failed\((.*)\)', re.M)
+ESCAPE = re.compile(r'\\(\\|[0-9A-Fa-f]{2})')
+
+
+def content(value):
+    """A c"..." constant's bytes as text. LLVM writes a backslash `\\\\` and the port's printer `\\5c`, which a
+    Windows host's file names carry; both are the one byte."""
+    return ESCAPE.sub(lambda m: "\\" if m.group(1) == "\\" else chr(int(m.group(1), 16)), value)
 
 
 def extract(path):
     text = Path(path).read_text()
-    strings = {m["name"]: m["value"] for m in STRING.finditer(text)}
+    strings = {m["name"]: content(m["value"]) for m in STRING.finditer(text)}
     table_match = TABLE.search(text)
     calls = CALL.findall(text)
     if not table_match or not calls:

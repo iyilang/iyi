@@ -161,6 +161,18 @@ pub class Linker
       msvc_linker_named?(path, "lld-link.exe") || msvc_linker_named?(path, "lld-link")
   end
 
+  # The link annotation the hosted empty prelude carries (src/empty.cr:4-6): an MSVC program names its C runtime,
+  # `libcmt` for a static build and `msvcrt` otherwise, which is where `mainCRTStartup` comes from. A program
+  # compiled with no prelude of its own gets its `main` from the lowering, so its link gets this annotation. Every
+  # other target links through a C compiler driver that adds its own runtime.
+  pub def self.empty_prelude_annotations(target : Target, static_build : Bool = false) : Array(LinkAnnotation)
+    annotations = [] of LinkAnnotation
+    if target.msvc?
+      annotations << LinkAnnotation.new(lib: static_build ? "libcmt" : "msvcrt")
+    end
+    annotations
+  end
+
   # Builds library and search path flags for linking.
   pub def self.lib_flags(
     target : Target,

@@ -1,0 +1,20 @@
+@[Unsafe("the fixture holds an inline asm template that calls a symbol")]
+@[NoInline]
+@[Naked]
+fun seven : Nil
+  asm("movq $$7, %rax\nretq" :::: "volatile")
+end
+
+@[NoInline]
+@[Naked]
+fun eight : Nil
+  asm("movq $$8, %rax\nretq" :::: "volatile")
+end
+
+def callseven : Int64
+  out = 0_i64
+  asm("call seven" : "={rax}"(out) :: "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11" : "volatile")
+  out
+end
+
+puts "#{callseven()}"

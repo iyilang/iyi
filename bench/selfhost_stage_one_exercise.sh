@@ -60,9 +60,26 @@ show_failure() {
   return 1
 }
 
+# The target stage one builds for on this host, and another one it must refuse.
+NATIVE_TARGET=aarch64-apple-darwin
+OTHER_TARGET=x86_64-unknown-linux-gnu
+if [ "$HOST_ID" = linux-x86_64 ]; then
+  NATIVE_TARGET=x86_64-unknown-linux-gnu
+  OTHER_TARGET=aarch64-apple-darwin
+fi
+
 check_native() {
   local file="$1" libs
   [ -x "$file" ] || { echo "  FAIL: no executable at $file"; return 1; }
+  if [ "$HOST_OS" = linux ]; then
+    # An x86_64 Linux program is a static ELF: no interpreter and no dynamic section, so it loads nothing.
+    if ! readelf -hW "$file" 2>/dev/null | grep -q 'Machine: *Advanced Micro Devices X86-64' ||
+       readelf -lW "$file" 2>/dev/null | grep -Eq '^ *(INTERP|DYNAMIC) '; then
+      echo "  FAIL: $file is not an x86_64 ELF executable that loads nothing"
+      return 1
+    fi
+    return 0
+  fi
   native_signature_ok "$file" || return 1
   libs="$(/usr/bin/otool -L "$file" 2>/dev/null | awk 'NR>1 {print $1}' | grep -v '^$')"
   if [ -z "$libs" ] || echo "$libs" | grep -qv '^/usr/lib/libSystem.B.dylib$'; then
@@ -188,10 +205,10 @@ fi
 echo
 echo "== 3. Measuring the stage-one phase against the committed floor"
 # Phases: none < link < dispatch < build < run.
-# Native build and run are available on Darwin arm64. Other hosts must
-# dispatch and refuse both verbs without writing an output.
+# Native build and run are available on Darwin arm64 and on Linux x86_64.
+# Other hosts must dispatch and refuse both verbs without writing an output.
 STAGE1_FLOOR="dispatch"
-if [ "$HOST_ID" = darwin-arm64 ]; then
+if [ "$HOST_ID" = darwin-arm64 ] || [ "$HOST_ID" = linux-x86_64 ]; then
   STAGE1_FLOOR="run"
 fi
 
@@ -373,7 +390,7 @@ check_unsupported_options() {
   refuse_build --crystal --crystal || failed=1
   refuse_build --prelude --prelude prelude || failed=1
   refuse_build --prelude --prelude other || failed=1
-  refuse_build --target --target x86_64-unknown-linux-gnu || failed=1
+  refuse_build --target --target "$OTHER_TARGET" || failed=1
   refuse_build --cross-compile --cross-compile || failed=1
   refuse_build --emit --emit llvm-ir || failed=1
   refuse_build --emit --emit llvm-bc || failed=1
@@ -404,7 +421,9 @@ check_unsupported_options() {
   refuse_build --mattr --mattr +test || failed=1
   refuse_build --mcmodel --mcmodel small || failed=1
   refuse_build --link-flags --link-flags -ltest || failed=1
-  refuse_build --static --static || failed=1
+  # darwin cannot link libSystem statically; an x86_64 Linux executable is static whether asked or not
+  # (check_accepted_options builds with --static there).
+  if [ "$HOST_OS" = darwin ]; then refuse_build --static --static || failed=1; fi
   refuse_build --no-codegen --no-codegen || failed=1
   refuse_build '-f json' -f json || failed=1
   refuse_build --error-on-warnings --error-on-warnings || failed=1
@@ -435,14 +454,19 @@ check_unsupported_options() {
 }
 
 check_accepted_options() {
+  local static_option=()
+  [ "$HOST_OS" = linux ] && static_option=(--static)
   invoke_stage1 build -o "$WORK/out/accepted" --no-debug --frame-pointers always \
     --single-module --threads 2 --no-color --error-trace --force --verbose \
-    -O 0 --warnings none -f text --target aarch64-apple-darwin "$REPO/samples/iyi/hello.iyi"
+    -O 0 --warnings none -f text --target "$NATIVE_TARGET" ${static_option[@]+"${static_option[@]}"} "$REPO/samples/iyi/hello.iyi"
   [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
     { show_failure "accepted options exited $RC"; return 1; }
   execute_native "$WORK/out/accepted" && [ "$NATIVE_RC" -eq 0 ] &&
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout" || return 1
+  # An empty-prelude program. darwin's calls libSystem's getpid; an x86_64 Linux program links no libc and that
+  # fixture is refused there by the symbol's name (check_calls_c), so Linux builds one that calls nothing.
   local fixture="$REPO/bench/fixtures/lowprim_tuple_metaclass.iyi"
+  [ "$HOST_OS" = linux ] && fixture="$REPO/bench/fixtures/lower_struct_if_join.iyi"
   IYI_PATH="$REPO/src" "$BOOTSTRAP" build --prelude empty -o "$WORK/out/empty.hosted" "$fixture" \
     >"$WORK/hosted-empty.log" 2>&1 || { cat "$WORK/hosted-empty.log"; return 1; }
   "$WORK/out/empty.hosted" >"$WORK/empty.expected" 2>"$WORK/empty.hosted.stderr"
@@ -452,6 +476,16 @@ check_accepted_options() {
     { show_failure "empty-prelude fixture exited $RC"; return 1; }
   execute_native "$WORK/out/empty" && [ "$NATIVE_RC" -eq "$expected_rc" ] &&
     cmp -s "$WORK/empty.expected" "$WORK/native.stdout"
+}
+
+# x86_64 Linux links no libc: a program that calls a C function is refused at the link by the symbol's name, and
+# nothing is written.
+check_calls_c() {
+  rm -f "$WORK/out/calls-c"
+  invoke_stage1 build --prelude empty -o "$WORK/out/calls-c" "$REPO/bench/fixtures/lowprim_tuple_metaclass.iyi"
+  printf 'Error: link: undefined symbol getpid, referenced from object 1\n' >"$WORK/calls-c.expected"
+  [ "$RC" -eq 1 ] && [ ! -s "$WORK/stdout" ] && [ ! -e "$WORK/out/calls-c" ] && cmp -s "$WORK/calls-c.expected" "$WORK/stderr" ||
+    { show_failure "a program that calls C was not refused by the symbol's name (exit $RC)"; return 1; }
 }
 
 check_link_annotation() {
@@ -540,8 +574,9 @@ if [ "$STAGE1_FLOOR" = run ]; then
   case_run "unsupported options" check_unsupported_options
   case_run "resolved source identity protection" check_source_protection
   case_run "library annotations" check_link_annotation
+  if [ "$HOST_OS" = linux ]; then case_run "a program that calls C is refused by the symbol" check_calls_c; fi
 else
-  host_limited 'stage-one native builds, runs, and build/run mutation probes require the Darwin arm64 kernel'
+  host_limited 'stage-one native builds, runs, and build/run mutation probes require a host stage one builds for: macOS arm64 or Linux x86_64'
   case_run "build and run refuse this host" check_other_host
 fi
 case_run "unsupported commands" check_unsupported_verb

@@ -39,6 +39,14 @@ import compiler/semantic/call_error::{CallError}
 import compiler/semantic/new::{define_new_methods, expand_new_default_arguments}
 import compiler/semantic/lib_call::{LibCall, LibCallArgument, LibCallTarget}
 
+# A constant written as an operator call is one the lowering refuses (the hosted MathInterpreter may inline it), so
+# the comparison is in a def and the constant is its result.
+def argdispatch_trace_requested? : Bool
+  ENV["IYI_ARGDISPATCH_TRACE"]? == "1"
+end
+
+ARGDISPATCH_TRACE = argdispatch_trace_requested?
+
 # One construct the body typing could not type or refused, as the pipeline's
 # refusal table reads it. `file` is nil and `line` and `column` are 0 when the
 # node has no location. `def_name` is the def whose body was being typed, named
@@ -1744,9 +1752,12 @@ pub class MainVisitor < TypeNodeHost
     @type_filters = nil
     vt = child_type(node.value)
     if vt.nil?
-      # The local is declared; its reads report why its value has no type.
+      # The local is declared; its reads report why its value has no type. The type it had before does not
+      # outlive the assignment: hosted binds the variable to the value, so where two branches merge an
+      # assignment that has no type adds nothing, and the type from before it is gone.
       if node.target.is_a?(Var)
         name = node.target.as(Var).name
+        @vars.delete(name)
         @untyped_locals[name] = "the value of '#{name}' cannot be typed"
       end
       return false
@@ -2476,7 +2487,9 @@ pub class MainVisitor < TypeNodeHost
         else
           if cond_var
             merged_vars[name] = then_var
-          elsif else_unreachable
+          elsif else_unreachable || else_untyped.has_key?(name)
+            # Unreachable, or the else branch assigns it a value that has no type there (a branch a filter
+            # emptied): hosted binds the merged variable to both assignments and the untyped one adds nothing.
             merged_vars[name] = then_var
           else
             merged_vars[name] = @program.type_merge(then_var, @program.nil_type)
@@ -2493,7 +2506,7 @@ pub class MainVisitor < TypeNodeHost
         else
           if cond_var
             merged_vars[name] = else_var
-          elsif then_unreachable
+          elsif then_unreachable || then_untyped.has_key?(name)
             merged_vars[name] = else_var
           else
             merged_vars[name] = @program.type_merge(else_var, @program.nil_type)
@@ -3417,7 +3430,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def trace_arg_dispatch(rec_type : Type, name : String, args : Array(ASTNode), call_node : Call, found : Matches, shortcut : Def?) : Nil
-    return nil unless ENV["IYI_ARGDISPATCH_TRACE"]? == "1"
+    return nil unless ARGDISPATCH_TRACE
     interesting = false
     args.each do |arg|
       if arg_type = child_type(arg)
@@ -3639,10 +3652,10 @@ pub class MainVisitor < TypeNodeHost
       level_start = matches.size
       ordered.each do |definition|
         next if definition.abstract && !owner.is_a?(TraitType)
-        next unless CallMatch.yields?(definition) == !call_node.block.nil?
         if call_node.named_args.nil? && definition.splat_index.nil?
-          next if args.size < min_args_count(definition) || args.size > definition.args.size
+          next if args.size > definition.args.size || args.size < min_args_count(definition)
         end
+        next unless CallMatch.yields?(definition) == !call_node.block.nil?
         old_imports = @program.current_imports
         old_defs = @program.current_import_defs
         old_type = @current_type
@@ -3655,7 +3668,7 @@ pub class MainVisitor < TypeNodeHost
           instance = owner.as(MetaclassType).instance_type
           match_owner = instance if instance.is_a?(GenericInstanceType)
         end
-        attempt = CallMatch.attempt(type_node_system(@program), signature, definition, match_owner, defining)
+        attempt = CallMatch.attempt(type_node_system(@program), signature, definition, match_owner, defining, true)
         @current_type = old_type
         @program.current_imports = old_imports
         @program.current_import_defs = old_defs
@@ -3740,7 +3753,7 @@ pub class MainVisitor < TypeNodeHost
   # the error, total mode records it on the call and returns nil.
   def lookup_method_matching(rec_type : Type, name : String, args : Array(ASTNode), call_node : Call, pinned : Array(Def)? = nil, infer_class_vars : Bool = false) : Def?
     result = lookup_method_matching_impl(rec_type, name, args, call_node, pinned, infer_class_vars)
-    if ENV["IYI_ARGDISPATCH_TRACE"]? == "1"
+    if ARGDISPATCH_TRACE
       found = lookup_call_arms(rec_type, rec_type, name, args, call_node, ArmWalk::Parents)
       trace_arg_dispatch(rec_type, name, args, call_node, found, result)
     end

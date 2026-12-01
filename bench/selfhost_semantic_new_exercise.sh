@@ -19,9 +19,11 @@
 # with a main visitor after each. It also checks that an import table kept under a
 # file's normal name is found from a location spelled otherwise, and that a call to
 # an imported def gets its own file's def: the kept levels are shared by every file,
-# the import tables are per file. Six mutation proofs drop an invalidation or the
-# normal-name lookup, keep an imported def's owner in the shared levels, or ignore
-# a second import of a name, and require a FAIL.
+# the import tables are per file, and that a generic instance's kept name follows an
+# argument that is replaced. Seven mutation proofs drop an invalidation or the
+# normal-name lookup, keep an imported def's owner in the shared levels, ignore
+# a second import of a name, or keep a generic instance's name whatever its
+# arguments are, and require a FAIL.
 #
 #   bash bench/selfhost_semantic_new_exercise.sh
 set -u
@@ -37,6 +39,7 @@ TOP_LEVEL_FILE="$REPO/src/compiler/semantic/top_level.iyi"
 MAIN_VISITOR_FILE="$REPO/src/compiler/semantic/main_visitor.iyi"
 RESTRICTIONS_FILE="$REPO/src/compiler/semantic/restrictions.iyi"
 MATCH_FILE="$REPO/src/compiler/semantic/match.iyi"
+TYPES_FILE="$REPO/src/compiler/types/types.iyi"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 WORK_NATIVE="$(native_path "$WORK")"
@@ -256,6 +259,12 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a second import of a called name is never asked for a match" "$MAIN_VISITOR_FILE" \
   '          chosen = resolve_import_clash(name, call.args, call, imported, other) if call.name == name' \
   '          chosen = imported if call.name == name' \
+  -- check_cache_stale || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a generic instance's kept name is returned whatever its arguments are now" "$TYPES_FILE" \
+  '              break if cached_args[i] != @type_args[i].devirtualize.arg_full_name' \
+  '              break if false' \
   -- check_cache_stale || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

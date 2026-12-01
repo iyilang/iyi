@@ -134,6 +134,19 @@ Non-aarch64 target: CLOSED. The port's printer writes the async unwind-table kin
 
 The hosted emitter retains frame pointers for Solaris as well as Darwin (fun.cr:445-448); `lower/fun.iyi` currently recognizes Darwin only.
 
+## Folded branches (recorded when PR 281 landed): where the fold is not yet the hosted one
+
+`codegen_branch` (`lower.iyi`) folds where the hosted `visit(If)` does (codegen.cr:1363-1380, `truthy?` and `falsey?` set by cleanup_transformer.cr:2481-2530) and converts the kept arm to the type of the `if`. The fixtures `lower_folded_*` are the hosted module function for function; the rows below are what `bench/fixtures/pipeline_folded_branch_paths.iyi` holds by its run instead, and one answer that is wrong.
+
+| Shape | Hosted | Port today | Effect |
+|---|---|---|---|
+| `responds_to?` of a union or virtual receiver | codegen.cr:2189-2202 (`codegen_type_filter`: the type id is matched at run time) | `responds_to_value` (`call.iyi`) answers from the static type alone, which for a union is `false` | **wrong answer, no refusal**: `value = flag ? node : other; value.responds_to?(:available)` is `false` for both, and so is a `Node` whose subclass alone has the method. In no fixture; the four uses in the prelude and std (`hash.iyi`, `indexable.iyi`, `named_tuple.iyi`) have a receiver of one type unless their generic argument is a union |
+| A mixed-union value of a folded branch | cast.cr:543 (`upcast` leaves the address of the temporary) | `upcast` (`cast.iyi`) loads the temporary | same value; a field store loads before its `getelementptr`, and a folded branch inside an unfolded join is copied to a second temporary |
+| A settled `&&` or `||` with a side that runs (`flag && site.is_a?(Other)`) | codegen.cr:1365,1374 accept the condition under the current `needs_value`, so the inner `if` leaves an unused phi | the condition is lowered with no value wanted: no phi | same value |
+| `while` with a type test settled true | the cleanup makes the test a literal, so codegen.cr:1408 takes the endless form | `codegen_while` reads a literal only: a tested loop on `br i1 true` | same value |
+| A tuple widened to the tuple of the joined types | the widened tuple type is numbered where the hosted typer makes it | numbered one place apart (row 16's type-id walk) | module-level type-id constant only |
+| The `nil_condition?` arm of `codegen_branch` | none: a Nil-typed condition is `falsey?` like any other | never reached: `static_condition` answers `false` for a Nil-typed condition first (three broken copies of that arm change no module and no run) | dead code |
+
 ## Lowering globals (S2e): what the constants read and the port does not yet give
 
 The gate (bench/selfhost_lower_globals_exercise.sh) compares each constant fixture with the hosted module. Increment 1 (a literal constant inlined at each read, its assignment nil) is measured. Every other constant read or assigned is refused by name, and these rows are what the next increments wait on.
@@ -165,7 +178,7 @@ Each row is held at its measured verdict in the gate's exact known list: a row t
 
 ### Pipeline rows held below run-equal
 
-`bench/selfhost_pipeline.known` holds four files at the phase they measure, not run-equal: `src/compiler/tools/parse.iyi` stops in declarations because the bodies pass does not narrow a `(String | Nil)` value the hosted compiler narrows (`undefined method 'empty?' for Nil`). The three `bench/fixtures/lowprim_checked_wide_*.iyi` fixtures stop there because the bodies pass refuses a wide operand the hosted compiler accepts (`expected argument #1 to 'Int32#+'` or `'Int32#-'` `to be Int32, not Int64`).
+`bench/selfhost_pipeline.known` holds three files at the phase they measure, not run-equal: the three `bench/fixtures/lowprim_checked_wide_*.iyi` fixtures stop in declarations because the bodies pass refuses a wide operand the hosted compiler accepts (`expected argument #1 to 'Int32#+'` or `'Int32#-'` `to be Int32, not Int64`).
 
 ### Pipeline rows on x86_64 Linux held at native: the program calls C (closed by the C subset, 2026-12-01)
 

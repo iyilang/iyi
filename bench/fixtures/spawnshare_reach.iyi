@@ -2,7 +2,7 @@
 # cleanup_transformer.cr spawn_serial_reason): the constants and class
 # variables it names, what it captures, and the module state it reaches
 # through the defs it calls (share_reach.cr). Each `site:` is one mutation's.
-@[Unsafe("a lib call whose argument's `to_unsafe` the spawn reach walk enters")]
+@[Unsafe("a lib call converting its argument by `to_unsafe`, and a class holding a defer node claimed Share")]
 module bench/spawnshare_reach
 
 LIST = [1, 2, 3]
@@ -39,10 +39,18 @@ def send_handle : Int32
   LibSpawnshare.abs(Handle.new)
 end
 
-# A literal a `defer` node holds runs when the node is popped: the code that
-# pushes the node reaches it (hosted `@defer_literals`).
-def defer_list : Nil
-  __iyi_defer_push_node(IyiDeferNode.new(-> { LIST.size; nil }))
+# A literal a `defer` node holds runs when the node is popped: code that
+# pushes a node it did not make reaches every such literal (hosted
+# `@defer_literals`).
+@[Share]
+class Cleanup
+  def initialize
+    @node = IyiDeferNode.new(-> { LIST.size; nil })
+  end
+
+  def arm : Nil
+    __iyi_defer_push_node(@node)
+  end
 end
 
 # `go` is typed once for `Shape+`: self may be a Square, which writes `@n`.
@@ -213,6 +221,7 @@ holder = [1]
 flagged = Flagged.new(1)
 bits = Bits.new(1)
 spliced = Spliced.new(1)
+cleanup = Cleanup.new
 
 group do |g|
   g.spawn { LIST.size }           # hosted: stays; site: named_constant
@@ -221,7 +230,7 @@ group do |g|
   g.spawn { stale_size }          # hosted: stays; site: stale_claim
   g.spawn { puts 1 }              # hosted: parallel; site: std_claim
   g.spawn { send_handle }         # hosted: stays; gap: to_unsafe method, which the port does not type; site: lib_to_unsafe
-  g.spawn { defer_list }          # hosted: stays; site: defer_literal
+  g.spawn { cleanup.arm }         # hosted: stays; site: defer_literal
   g.spawn { helper }              # hosted: parallel; site: own_param_call
   g.spawn { point.x }             # hosted: parallel; site: struct_capture
   g.spawn { holder.is_a?(Int32) } # hosted: parallel; gap: may be dropped by hosted cleanup; site: isa_fold

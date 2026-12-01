@@ -559,6 +559,7 @@ pub class Token
   property start : Int32
   property invalid_escape : Bool
   property macro_expansion : Bool
+  property macro_site_line : Int32
 
   def initialize
     @type = TokenKind::EOF
@@ -576,10 +577,11 @@ pub class Token
     @start = 0
     @invalid_escape = false
     @macro_expansion = false
+    @macro_site_line = 0
   end
 
   def location : Location
-    Location.new(@filename, @line_number, @column_number, @macro_expansion)
+    Location.new(@filename, @line_number, @column_number, @macro_expansion, @macro_site_line)
   end
 
   def keyword? : Bool

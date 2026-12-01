@@ -66,6 +66,8 @@ end
 # The expansion's nodes carry the lines of the expansion text, not of the site: the
 # declarations pass reads only the file a node was written in, which the site
 # shares. A line reported for a declaration a macro made is the expansion's line.
+# Each location also keeps the site's line (Location#site_line), which a proc
+# literal's name spells as hosted's does.
 #
 # `locals` are the names the body declares before the site, in the order its statements are read.
 # The expansion is parsed knowing them, as the hosted parser reads it in the body's own scope: a
@@ -97,6 +99,13 @@ pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : Stri
   locals.each { |name| scopes[0].add(name) }
   parser = Parser.new(text, filename, nil, scopes)
   parser.macro_expansion = true
+  # Hosted parses the expansion as a VirtualFile whose expanded_location is the site: a proc literal it writes is
+  # named after the site's line (lower/proc.iyi proc_literal_name).
+  site_line = line
+  if written = site.location
+    site_line = written.expanded_line
+  end
+  parser.macro_site_line = site_line
   parsed = in_lib ? parser.parse_lib_body : parser.parse
   Normalizer.new(normalizer).normalize(parsed)
 end

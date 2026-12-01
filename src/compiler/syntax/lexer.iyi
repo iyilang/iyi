@@ -70,6 +70,8 @@ pub class Lexer
   property filename : String
   # Whether the source is a macro's expansion: every location read from it says so.
   property macro_expansion : Bool = false
+  # For an expansion, the line of the outermost site that expanded it (Location#site_line).
+  property macro_site_line : Int32 = 0
   getter source : String
 
   @pos : Int32
@@ -270,6 +272,7 @@ pub class Lexer
     @token.column_number = @column_number
     @token.filename = @filename
     @token.macro_expansion = @macro_expansion
+    @token.macro_site_line = @macro_site_line
     @token.passed_backslash_newline = false
     @token.invalid_escape = false
     @token.doc = nil

@@ -50,7 +50,7 @@ ARGDISPATCH_TRACE = argdispatch_trace_requested?
 # Hosted main_visitor.cr visit(Yield): a yield in a defer's cleanup proc, and in any other proc
 # literal or captured block.
 DEFER_YIELD_REFUSAL = "`yield` can't run in a `defer`\n\nA panic runs what was deferred from a proc the cleanup is registered as (SPEC.md III.1.4), and a proc has no block to yield to. Capture the block (`&block`) and write `defer block.call`."
-PROC_YIELD_REFUSAL = "can't use `yield` inside a proc literal or captured block"
+PROC_YIELD_REFUSAL  = "can't use `yield` inside a proc literal or captured block"
 
 # One construct the body typing could not type or refused, as the pipeline's
 # refusal table reads it. `file` is nil and `line` and `column` are 0 when the

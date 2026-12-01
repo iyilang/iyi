@@ -1877,8 +1877,10 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # Hosted main_visitor.cr visit(SymbolLiteral): typing a symbol numbers it, so the program's symbols are in typing order.
   def visit(node : SymbolLiteral) : Bool
     set_type(node, @program.symbol_type)
+    @program.add_symbol(node.value)
     false
   end
 
@@ -3509,7 +3511,34 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # The block parameter a yield calls when the def's block is captured: hosted main_visitor.cr visit(Yield) reads
+  # `typed_def.block_arg` when the call's block has a fun_literal. Nil when the yield runs a yielded block.
+  def captured_block_param : Arg?
+    blk = @current_call_block
+    return nil if blk.nil? || blk.fun_literal.nil?
+    owner = @current_def
+    return nil if owner.nil?
+    # Hosted sets the fun_literal only for a def that names its block; here a `&proc` forwarded to a yielding def
+    # carries one too (visit(Call)), so the def is asked.
+    return nil unless owner.uses_block_arg?
+    owner.block_arg
+  end
+
   def visit(node : Yield) : Bool
+    # Hosted main_visitor.cr visit(Yield): a yield in a def whose block is captured (a def that names `&block` in its
+    # body) calls that block, `block.call(exps)`, and the yield is that call, as typed and as lowered.
+    if ba = captured_block_param
+      expanded = @expansions[node]?
+      if expanded.nil?
+        expanded = Call.new(Var.new(ba.name).at(node), "call", node.exps).at(node)
+        @expansions[node] = expanded
+      end
+      expanded.accept(self)
+      if et = child_type(expanded)
+        set_type(node, et)
+      end
+      return false
+    end
     if yn = @current_yield_nodes
       yn << node
     end

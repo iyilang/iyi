@@ -765,7 +765,7 @@ echo "== 3. Mutation proofs: the gate must catch each patch to the ported code"
 # to match the hosted module exactly, and the context checks to hold. It returns 0 only
 # on the unmutated behaviour.
 CORE_CHECK_FIXTURES="lower_nil lower_int lower_bool lower_assign lower_if lower_char lower_while lower_while_true lower_break lower_unless lower_fold lower_cond_int lower_return lower_return_bare lower_return_last lower_typedecl lower_typedecl_nil lower_fun_nil lower_fun_unused lower_implicit_self lower_fun_iyi lower_uint64_big lower_proc_literal lower_uninitialized lower_uninitialized_value lower_class_new lower_cast lower_assign_param lower_isa_union lower_trait lower_nilable_reference_union_assign lower_union_consumers lower_union_block_jumps"
-CORE_CHECK_FIXTURES="$CORE_CHECK_FIXTURES lower_trait_assoc lower_negated_is_a lower_sizeof_generic"
+CORE_CHECK_FIXTURES="$CORE_CHECK_FIXTURES lower_trait_assoc lower_negated_is_a lower_sizeof_generic lower_symbol_order"
 # The mutation check: the driver rebuilt from the patched source must still lower each identical fixture to the hosted
 # module (known divergences are left out, so the unmutated check passes and a mutation is caught by a real difference).
 lower_core_check() {
@@ -1500,6 +1500,12 @@ prove_mutation "is_a? on NilableType tests non-null instead of null" "$REPO/src/
   "    is_null = low.builder.icmp(IntPredicate::EQ, value, low.builder.const_null_pointer)" "    is_null = low.builder.icmp(IntPredicate::NE, value, low.builder.const_null_pointer)" -- lower_core_check || status=1
 prove_mutation "union match function combines members with AND instead of OR" "$REPO/src/compiler/lower/cast.iyi" \
   "        acc = low.builder.bitwise_or(cur, cond)" "        acc = low.builder.bitwise_and(cur, cond)" -- lower_core_check || status=1
+# A symbol is its index in the order typing first numbers it (lower_symbol_order: the definition-site probes number
+# `:picked` and `:early` before the program's own code reads `:early` again).
+prove_mutation "every symbol is numbered 0" "$REPO/src/compiler/semantic/top_level.iyi" \
+  "    @symbol_indexes[name] = @symbols.size" "    @symbol_indexes[name] = 0" -- lower_core_check || status=1
+prove_mutation "a symbol typed again is numbered again" "$REPO/src/compiler/semantic/top_level.iyi" \
+  "    return if @symbol_indexes.has_key?(name)" "    return if false" -- lower_core_check || status=1
 
 # The module-level count: how many CORE_CHECK_FIXTURES match the hosted module in every item, module-level included.
 # A patch that changes only module-level text lowers the count, and this check catches it.

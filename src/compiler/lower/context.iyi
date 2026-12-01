@@ -194,8 +194,6 @@ pub class Lowerer
   # The hosted `@strings`: the program's pointer to each literal, by text. Under iyi's
   # layout that pointer is the object past the header word, not the global.
   property strings : Hash(String, Value)
-  # The hosted `@symbols_by_index`: the program's symbol names in index order (a symbol literal is its index).
-  property symbol_names : Array(String)
   # The type id of String, which its constants carry first (the hosted `llvm_id.type_id(program.string)`).
   property string_type_id : Int32
   # The type ids of the program (the hosted `llvm_id`), numbered by codegen_program before any function is lowered.
@@ -263,7 +261,6 @@ pub class Lowerer
     @loop_break = nil
     @loop_target = nil
     @strings = Hash(String, Value).new
-    @symbol_names = [] of String
     @string_type_id = 0
     @type_ids = LowerTypeIds.new
     @globals = LowerGlobals.new

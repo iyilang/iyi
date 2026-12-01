@@ -1623,6 +1623,14 @@ prove_mutation "a receiverless call inside a class method of the bare generic na
   " || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType)" " || ct.is_a?(EnumType)) && !ct.is_a?(NilType)" -- lower_calls_check '^lower: visit\(a call to base with no receiver inside a generic or builtin class method \(hosted call\.cr: prepare_call_args, the metaclass owner\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_implicit || status=1
 prove_mutation "a self.new the generic class writes is refused through the bare name" "$REPO/src/compiler/lower/call.iyi" \
   '      return !low.analysed.program.generated_new?(d) if dl == at.as(Location)' '      return false if dl == at.as(Location)' -- lower_calls_check '^lower: visit\(the receiver of new is the uninstantiated generic Cell\(T\)\.class: typing has not instantiated the owner\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_new || status=1
+# A yield in a def whose block is captured is `block.call` (lowcall_captured_yield, as Std::Dir.glob_single yields
+# inside `expanded.each do`); a `&block` forwarded to a yielding def still yields there.
+prove_mutation "a yield to a captured block is typed as a yielded block" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil if blk.nil? || blk.fun_literal.nil?' '    return nil' -- lower_calls_check '^lower: visit\(yield with no block in scope \(hosted codegen\.cr: visit\(Yield\), a block of an enclosing block body\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_captured_yield || status=1
+prove_mutation "a yield in a def a &block is forwarded to calls the block" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil unless owner.uses_block_arg?' '    nil' -- lower_calls_check "^undefined local variable or method 'block' for main$" lowcall_captured_yield src/compiler/semantic/main_visitor.iyi || status=1
+prove_mutation "the lowering of a yield to a captured block ignores its block.call" "$REPO/src/compiler/lower/lower.iyi" \
+  '      codegen_node(low, block_call)' '      lower_yield(low, node.as(Yield))' -- lower_calls_check '^lower: visit\(yield with no block in scope \(hosted codegen\.cr: visit\(Yield\), a block of an enclosing block body\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_captured_yield || status=1
 prove_mutation "a class method through the bare generic name names its scope without type variables" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        return "#{owner.full_name}(#{printed.join(", ")})"' '        return owner.full_name' -- lower_calls_check || status=1
 prove_mutation "TypeNode#name(generic_args: false) keeps the generic arguments" "$REPO/src/compiler/macros/methods.iyi" \

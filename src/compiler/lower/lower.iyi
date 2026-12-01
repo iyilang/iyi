@@ -32,7 +32,7 @@ import compiler/syntax/ast::{SizeOf}
 import compiler/types/types::{TupleInstanceType}
 import compiler/types/types::{GenericClassInstanceMetaclassType}
 import compiler/lower/helpers::{build_string_constant}
-import compiler/lower/symbols::{SymbolCollector, emit_symbol_table, codegen_symbol}
+import compiler/lower/symbols::{emit_symbol_table, codegen_symbol}
 import compiler/lower/type_id::{LowerTypeIds}
 import compiler/ir/module::{Module}
 import compiler/ir/function::{Function, Linkage}
@@ -171,9 +171,7 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   ids.assign_all(program.object_type)
   low.type_ids = ids
   low.string_type_id = ids.type_id(program.string_type)
-  collector = SymbolCollector.new
-  root.accept(collector)
-  emit_symbol_table(low, collector.names)
+  emit_symbol_table(low)
 
   initialize_probe_constants(low)
   argc_global = m.get_global?("ARGC_UNSAFE") || raise "BUG: missing ARGC_UNSAFE"
@@ -724,7 +722,13 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(Yield)
-    lower_yield(low, node.as(Yield))
+    # A yield to a captured block is the `block.call` typing expanded it to (hosted cleanup_transformer.cr
+    # transform(Yield) returns `node.expanded`).
+    if block_call = low.analysed.expansions[node]?
+      codegen_node(low, block_call)
+    else
+      lower_yield(low, node.as(Yield))
+    end
     return
   end
   if node.is_a?(ProcLiteral)

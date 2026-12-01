@@ -370,7 +370,8 @@ prove_mutation "an aggregate class variable is loaded instead of read by address
   "  low.last = load_aligned(low, cvar_ir_type(low, cvar), class_var_pointer(low, cvar))" -- lowglob_check || status=1
 prove_mutation "a by-value constant is loaded instead of read by address" "$REPO/src/compiler/lower/const.iyi" \
   "      low.last = to_lhs(low, g.as(Global), low.analysed.type_of?(c.value).as(Type))" \
-  "      low.last = load_aligned(low, ir, g.as(Global))" -- lowglob_check || status=1
+  "      low.last = load_aligned(low, ir, g.as(Global))" -- lowglob_check \
+  lowglob_const_large_struct '^lower: visit\(an indirectly passed Large argument held as a value' || status=1
 prove_mutation "a constant passed indirectly is refused" "$REPO/src/compiler/lower/const.iyi" \
   "  if !passed_by_value?(t)
     refuse_port(\"lower: constant #{const.full_name} requires an unsupported aggregate initializer" \
@@ -401,7 +402,7 @@ prove_mutation "a symbol class variable does not retain its literal index" "$REP
 prove_mutation "a nil reference initializer is not discarded" "$REPO/src/compiler/lower/class_var.iyi" \
   "  node.is_a?(NilLiteral) && nilable_reference_type?(cvar.type)" \
   "  false" -- lowglob_check || status=1
-prove_mutation "a namespaced class variable loses its qualified owner" "$REPO/src/compiler/lower/class_var.iyi" \
+prove_mutation "a namespaced class variable loses its qualified owner" "$REPO/src/compiler/lower/globals.iyi" \
   "  owner.full_name + cvar_suffix(name)" \
   "  owner.name + cvar_suffix(name)" -- lowglob_check || status=1
 prove_mutation "a literal integer constant is one more than its value" "$REPO/src/compiler/lower/const.iyi" \

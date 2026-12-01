@@ -400,7 +400,7 @@ A program is three objects, and a fourth when it calls C, linked in memory by
 | the start code | `rt/start_linux_x86_64.ir`, carried as `rt/start_linux_amd64_text.iyi` (`bench/lib/gen_runtime.py --check` holds the copy to the file). The names differ on purpose: a module path cannot hold `x86_64` (the module path rule), so the module that carries the text takes `amd64`, this backend's directory name, and the IR file keeps the target's, as `start_linux_aarch64.ir` does |
 | the program | its module |
 | the runtime | `rt/builtins.ir`, with its two target lines rewritten to the program's: the helpers are plain IR and name no target anywhere else |
-| the C subset | `rt/libc_linux_x86_64.ir`, carried as `rt/libc_linux_amd64_text.iyi`: only the functions the other objects leave undefined and none defines (`libc_subset_object`) |
+| the C subset | `rt/libc_linux_x86_64.ir`, carried as `rt/libc_linux_amd64_text.iyi`: of its public functions, only those the other objects leave undefined and none defines (`libc_subset_object`), with all of its internal helpers |
 
 The executable is a static ELF that loads nothing: no interpreter, no dynamic
 section, no libc. The prelude issues raw system calls on Linux (SPEC III.9),
@@ -1132,12 +1132,16 @@ x86_64:
   compare-and-exchange loop), `memset`, `memcpy` by its source, `memmove` by
   its destination, and the copy of a byval argument under each convention.
   Before the selector asked, each read or wrote at the pointer's bits.
-- 101 mutations of the selector, the encoder, the frame, the System V walk,
+- 112 mutations of the selector, the encoder, the frame, the System V walk,
   the target choice, the object's sections and symbols, the IR reader, the
   asm constraint reader, the ELF executable linker (whose mutants are
   built as `link_elf`) and the C subset (7e: the whole subset taken, none
   taken, `putchar`'s value, `malloc`'s alignment, `puts`'s count,
-  `realloc(p, 0)` giving a block), each caught.
+  `realloc(p, 0)` giving a block, `realloc`'s copy length and `realloc(NULL,
+  n)`, `memcmp` signed, `calloc`'s overflow bound, a defined `malloc` with
+  the subset's `realloc`, `getpid`'s and `time`'s system calls, `strchr`'s
+  byte, `memset`'s result, `abs` and `labs`), each caught. The allocation
+  lock is held by reading only: no gate runs two threads.
 
 Whole programs, on a Linux x86_64 host. Each gate keeps what it holds for
 darwin; the rows of this target are `<file>@linux-x86_64` in the same floor

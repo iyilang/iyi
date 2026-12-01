@@ -129,6 +129,10 @@ mdone:
   %ge = load i8, ptr %g4, align 1
   %ge64 = zext i8 %ge to i64
   call void (i64) @num(i64 %ge64)
+  ; Every byte past the first two of the grown block made non-zero: a shrink that copied more than the new size
+  ; would spill them over the blocks after it, and the calloc block below would not sum to 0.
+  %g2 = getelementptr i8, ptr %g, i64 2
+  %gm = call ptr (ptr, i32, i64) @memset(ptr %g2, i32 7, i64 298)
   %s = call ptr (ptr, i64) @realloc(ptr %g, i64 2)
   %s1 = getelementptr i8, ptr %s, i64 1
   %sb = load i8, ptr %s1, align 1
@@ -161,7 +165,8 @@ cbody:
   br label %chead
 cdone:
   call void (i64) @num(i64 %sum)
-  %over = call ptr (i64, i64) @calloc(i64 -1, i64 16)
+  ; 2^62 + 1 times 4 wraps to 4: only calloc's own check sees it.
+  %over = call ptr (i64, i64) @calloc(i64 4611686018427387905, i64 4)
   %overnull = icmp eq ptr %over, null
   call void (i1) @flag(i1 %overnull)
   call void () @line()
@@ -212,12 +217,22 @@ cdone:
   %tn = call i64 (ptr) @time(ptr null)
   %tlate = icmp sge i64 %tn, %t
   call void (i1) @flag(i1 %tlate)
+  ; time(NULL) is the time(2) system call (201) to within a second.
+  %rawt = call i64 (i64, i64) asm sideeffect "syscall", "={rax},0,{rdi},~{rcx},~{r11},~{memory}"(i64 201, i64 0)
+  %tdiff = sub i64 %rawt, %tn
+  %tnear = icmp ule i64 %tdiff, 1
+  call void (i1) @flag(i1 %tnear)
   %p1 = call i32 () @getpid()
   %p2 = call i32 () @getpid()
   %peq = icmp eq i32 %p1, %p2
   %ppos = icmp sgt i32 %p1, 0
   %pok = and i1 %peq, %ppos
   call void (i1) @flag(i1 %pok)
+  ; getpid is the getpid(2) system call (39).
+  %rawp = call i64 (i64) asm sideeffect "syscall", "={rax},0,~{rcx},~{r11},~{memory}"(i64 39)
+  %rawp32 = trunc i64 %rawp to i32
+  %pis = icmp eq i32 %p1, %rawp32
+  call void (i1) @flag(i1 %pis)
   call void () @line()
   call void (i32) @exit(i32 42)
   unreachable

@@ -1001,7 +1001,7 @@ if [ "$runs" -eq 1 ]; then
   echo "== 7e. the C subset: its functions run as glibc's, a program's own definition wins, and any other C name is refused"
   for allocator in linear pin; do
     if IYI_NATIVE_REGALLOC=$allocator check_libc_subset "$DRV" >"$WORK/check_libc_subset.$allocator.log" 2>&1; then
-      echo "check_libc_subset under $allocator: $(grep -c ' status ' "$WORK/check_libc_subset.$allocator.log") programs equal to cc and glibc, and getppid refused"
+      echo "check_libc_subset under $allocator: $(grep -c ' status ' "$WORK/check_libc_subset.$allocator.log") programs equal to cc and glibc, getppid refused, and a defined malloc with the subset's realloc refused"
     else
       cat "$WORK/check_libc_subset.$allocator.log"
       fail "check_libc_subset under $allocator"
@@ -1602,20 +1602,52 @@ prove_mutation "C subset: memcmp compares bytes as signed, so 200 comes below 's
   'lines << "  %a32 = zext i8 %av to i32"' \
   'lines << "  %a32 = sext i8 %av to i32"' \
   check_libc_subset link_elf
-prove_mutation "C subset: calloc takes a count below the overflow bound for an overflow and gives null" "$LIBC_TEXT" \
+prove_mutation "C subset: calloc never finds an overflow, so a product that wraps to 4 gives a 4-byte block" "$LIBC_TEXT" \
   'lines << "  %over = icmp ugt i64 %count, %max"' \
-  'lines << "  %over = icmp ult i64 %count, %max"' \
+  'lines << "  %over = icmp ugt i64 %count, -1"' \
   check_libc_subset link_elf
 prove_mutation "C subset: a program that defines malloc takes the subset's realloc, which reads a header its malloc never wrote" src/compiler/native/driver.iyi \
   '  unless own.empty? || needed.empty? # libc-subset-allocator' \
   '  unless true # libc-subset-allocator' \
   check_libc_subset link_elf
+prove_mutation "C subset: realloc copies the old size into a smaller block, past its end" "$LIBC_TEXT" \
+  'lines << "  %len = select i1 %less, i64 %had, i64 %n"' \
+  'lines << "  %len = select i1 %less, i64 %had, i64 %had"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: realloc(NULL, n) reads a header in front of null" "$LIBC_TEXT" \
+  'lines << "  br i1 %none, label %fresh, label %sized"' \
+  'lines << "  br i1 false, label %fresh, label %sized"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: getpid issues getppid's system call (110)" "$LIBC_TEXT" \
+  '@iyi_libc_syscall(i64 39, i64 0' \
+  '@iyi_libc_syscall(i64 110, i64 0' \
+  check_libc_subset link_elf
+prove_mutation "C subset: time issues getpid's system call (39)" "$LIBC_TEXT" \
+  '@iyi_libc_syscall(i64 201, i64 0' \
+  '@iyi_libc_syscall(i64 39, i64 0' \
+  check_libc_subset link_elf
+prove_mutation "C subset: strchr looks for byte 1 whatever it is asked" "$LIBC_TEXT" \
+  'lines << "  %want = trunc i32 %c to i8"' \
+  'lines << "  %want = trunc i32 1 to i8"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: memset gives null, not its destination" "$LIBC_TEXT" \
+  'lines << "  ret ptr %dst"' \
+  'lines << "  ret ptr null"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: abs gives a negative argument back" "$LIBC_TEXT" \
+  'lines << "  %r = select i1 %neg, i32 %m, i32 %x"' \
+  'lines << "  %r = select i1 %neg, i32 %x, i32 %x"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: labs gives a negative argument back" "$LIBC_TEXT" \
+  'lines << "  %r = select i1 %neg, i64 %m, i64 %x"' \
+  'lines << "  %r = select i1 %neg, i64 %x, i64 %x"' \
+  check_libc_subset link_elf
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 104 ] || fail "the mutation inventory is not 104"
+[ "$mutation_total" -eq 112 ] || fail "the mutation inventory is not 112"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 104 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 112 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 104 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 112 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

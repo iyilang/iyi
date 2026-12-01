@@ -14,7 +14,9 @@
   of that name, the way a linker takes an archive member, so the
   executable still loads nothing and names no library (SPEC III.9), and a
   program that calls none of them is byte-identical to before. Any other C
-  name is still refused at the link by its name. With it 314 of the typed
+  name is still refused at the link by its name, and so is a program that
+  defines one of `malloc`, `calloc`, `realloc` and `free` and calls
+  another, since the subset's four share one block header. With it 314 of the typed
   pipeline's fixtures and hello run equal on x86_64 Linux, up from 63 and
   hello; 251 `@linux-x86_64` rows of `bench/selfhost_pipeline.floor` rose
   from native to run-equal. Each function's results match glibc's for what
@@ -24,7 +26,7 @@
   than buffered, and memory is never reused. The IR file lists every
   difference a program can observe, and
   `bench/native_amd64_codegen_exercise.sh` (7e) runs each function against
-  cc and glibc with 6 mutations caught (101 in all).
+  cc and glibc with 17 mutations caught (112 in all).
 
 - **Module proxy and checksum log support is opt-in.** `IYI_PROXY` selects
   proxies, direct git or cache-only mode; `IYI_SUMDB` enables verification

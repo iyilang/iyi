@@ -9311,7 +9311,9 @@ the function's name. It now takes those functions from
 `malloc`, `free`, `calloc`, `realloc`, `putchar`, `puts`, `getpid`, `time`,
 `strchr`, `memset`, `memcmp`, `abs`, `labs`) written in IR on raw system calls
 and compiled into the executable, each function only when the program leaves
-its name undefined, as an archive member is taken. Nothing is loaded and no
+its name undefined, as an archive member is taken; `malloc`, `calloc`,
+`realloc` and `free` share one block header and are one member, so a program
+that defines one of them and calls another is refused. Nothing is loaded and no
 library is named, so the floor above does not move: an own-prelude program
 names none of these on Linux and is byte-identical to before. A C name outside
 the subset is still refused by name. What a program can observe against glibc

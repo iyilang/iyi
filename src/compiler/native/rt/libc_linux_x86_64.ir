@@ -6,8 +6,10 @@ target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:
 ; The C subset of a static x86_64 Linux executable (owner's decision, 2026-12-01; AMD64.md "The C subset"), written
 ; on raw system calls. It is no libc: the executable still loads nothing. The driver links a function of it only when
 ; a program object leaves that function's name undefined and no object defines it, the way a linker takes a member
-; from an archive, so a program that defines one of these names itself keeps its own. A name outside this file is
-; still refused at the link by its name.
+; from an archive, so a program that defines one of these names itself keeps its own. malloc, calloc, realloc and free
+; share one block header and are one member: a program that defines one of them and calls another is refused, naming
+; both (cc with glibc would link it, and glibc's realloc would then misread the program's blocks). A name outside this
+; file is still refused at the link by its name. The internal helpers stay in the compiled object whatever is taken.
 ;
 ; Semantics against glibc, for what a program can observe:
 ; - exit: exit_group with the status. glibc's exit first runs atexit/on_exit handlers and .fini_array, then flushes
@@ -36,8 +38,9 @@ target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:
 ; - abs, labs: as C says. abs(INT_MIN) and labs(LONG_MIN) are undefined behaviour in C; both give their argument back
 ;   here, which is what glibc's give.
 ; - threads: pthread_create is not in the subset, so a second thread is a raw clone, and glibc defines nothing for C
-;   calls from a thread it did not create. Here malloc's bump is locked; puts writes the string and the newline in two
-;   writes, so another thread's output can fall between them, where glibc's stdout lock keeps a line whole.
+;   calls from a thread it did not create. Here malloc's bump is locked (by reading only: no gate runs two threads);
+;   puts writes the string and the newline in two writes, so another thread's output can fall between them, where
+;   glibc's stdout lock keeps a line whole.
 
 @iyi_libc_lock = internal global i32 0, align 4
 @iyi_libc_cur = internal global i64 0, align 8

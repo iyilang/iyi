@@ -2,17 +2,44 @@ module compiler/semantic/share
 
 import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, OpAssign, PointerOf}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, NilType, NonGenericClassType, Type, TypeDefType, UnionType}
-import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, PointerInstanceType, PrimitiveType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
+import compiler/semantic/top_level::{AliasType, ClassType, EnumType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, Type, TypeDefType, TypeParameterType, UnionType, VoidType}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, NamedTupleInstanceType, PointerInstanceType, PrimitiveType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 
 # A nil answer means no witness was found, not that the type is Share. This
 # subset does not expand macros per type, scan typed-instance fallbacks, track
-# artifact provenance, or add the declaring-module suffix to a reason.
+# artifact provenance, or add the declaring-module suffix to a reason. Where it
+# skipped what hosted Share.reason reads, `proof` says so: a spawn's placement
+# rests on a nil answer only when nothing was skipped.
+pub class ShareProof
+  getter reason : String?
+  getter uncertain : String?
+
+  def initialize(@reason : String?, @uncertain : String?)
+  end
+end
+
 pub class ShareFacts
   @mutations : Hash(UInt64, Hash(String, String))
+  @unexpanded : Hash(UInt64, String)
 
   def initialize
     @mutations = Hash(UInt64, Hash(String, String)).new
+    @unexpanded = Hash(UInt64, String).new
+  end
+
+  # Hosted Iyi::Share.reason, with what this subset could not read: the witness, or nil with the first
+  # type whose answer is not exact (macro code in a def that hosted expands on the type, a type kind
+  # without a rule here).
+  def proof(type : Type) : ShareProof
+    walk = ShareWitness.new(self)
+    reason = walk.witness(type)
+    ShareProof.new(reason, reason ? nil : walk.uncertain)
+  end
+
+  # The def of *type* or an ancestor whose macro code the mutation scan skipped, as words; nil when none.
+  def unexpanded(type : Type) : String?
+    mutations(type)
+    @unexpanded[type.object_id]?
   end
 
   def witness(type : Type) : String?
@@ -61,6 +88,9 @@ pub class ShareFacts
             next if name == "initialize"
             scanner = MutationScanner.new(type, macro_names)
             definition.body.accept(scanner)
+            if scanner.unexpanded && !@unexpanded.has_key?(id)
+              @unexpanded[id] = "#{owner}##{name} holds macro code hosted expands on #{type} to find its writes"
+            end
             scanner.fields.each do |field|
               found[field] = "assigned in `#{name}`" unless found.has_key?(field)
             end
@@ -118,6 +148,7 @@ end
 class MutationScanner < Visitor
   getter fields : Set(String)
   getter addressed : Set(String)
+  getter unexpanded : Bool = false
 
   def initialize(@scope : Type, @macro_names : Set(String))
     @fields = Set(String).new
@@ -153,10 +184,16 @@ class MutationScanner < Visitor
   def visit(node : Call) : Bool
     return false if node.expanded
     if node.obj.nil? && !node.super? && !node.previous_def?
-      return false if @macro_names.includes?(node.name)
+      if @macro_names.includes?(node.name)
+        @unexpanded = true
+        return false
+      end
       scope = @scope
       scope = scope.as(GenericInstanceType).generic_type if scope.is_a?(GenericInstanceType)
-      return false if scope.is_a?(ModuleType) && scope.as(ModuleType).lookup_call_macro?(node)
+      if scope.is_a?(ModuleType) && scope.as(ModuleType).lookup_call_macro?(node)
+        @unexpanded = true
+        return false
+      end
     end
     true
   end
@@ -173,15 +210,40 @@ class MutationScanner < Visitor
     false
   end
 
+  # Macro code hosted expands on the type before reading it (share.cr:317-325). This port does not expand it here;
+  # it reads the code's text, and code whose text can write nothing - no assignment of any spelling, no `pointerof`,
+  # nothing that splices code in (`yield`, a `.body`, a macro) - writes no field whatever it expands to. Anything
+  # else is not known.
+  def macro_code(node : ASTNode) : Nil
+    @unexpanded = true unless write_free_text?(node.to_s)
+  end
+
+  def write_free_text?(text : String) : Bool
+    return false if text.includes?("pointerof") || text.includes?("macro") || text.includes?("yield") || text.includes?(".body")
+    chars = text.chars
+    chars.each_with_index do |char, index|
+      next unless char == '='
+      before = index > 0 ? chars[index - 1] : ' '
+      after = index + 1 < chars.size ? chars[index + 1] : ' '
+      next if after == '=' || after == '>' || after == '~'
+      next if before == '=' || before == '!' || before == '<' || before == '>'
+      return false
+    end
+    true
+  end
+
   def visit(node : MacroExpression) : Bool
+    macro_code(node)
     false
   end
 
   def visit(node : MacroFor) : Bool
+    macro_code(node)
     false
   end
 
   def visit(node : MacroIf) : Bool
+    macro_code(node)
     false
   end
 
@@ -194,6 +256,7 @@ class MutationScanner < Visitor
   end
 
   def visit(node : MacroVerbatim) : Bool
+    @unexpanded = true
     false
   end
 end
@@ -207,9 +270,14 @@ end
 
 class ShareWitness
   @visited : Set(UInt64)
+  getter uncertain : String? = nil
 
   def initialize(@facts : ShareFacts)
     @visited = Set(UInt64).new
+  end
+
+  def unsure(why : String) : Nil
+    @uncertain = why if @uncertain.nil?
   end
 
   def witness(type : Type) : String?
@@ -218,6 +286,8 @@ class ShareWitness
     @visited.add(id)
 
     if type.is_a?(NilType) || type.is_a?(PrimitiveType) || type.is_a?(MetaclassType) || type.is_a?(VirtualMetaclassType)
+      return nil
+    elsif type.is_a?(VoidType) || type.is_a?(NoReturnType) || type.is_a?(EnumType) || type.is_a?(TypeParameterType)
       return nil
     elsif type.is_a?(AliasType)
       return witness(type.as(AliasType).process_value)
@@ -271,12 +341,32 @@ class ShareWitness
         return structural(type)
       end
     elsif type.is_a?(GenericClassType)
+      return nil if type.share_trusted
+      unsure("#{type} is an uninstantiated generic, which hosted reads structurally")
       return nil
     elsif type.is_a?(NonGenericClassType)
       return nil if type.share_trusted || type.object_id == type.program.string_type.object_id
+      return nil if primitive_class?(type)
       return structural(type)
+    elsif type.is_a?(GenericModuleInstanceType) || type.is_a?(ModuleType)
+      # Hosted share.cr: a module as a value's type is its including types; a bare module has no fields.
+      return nil
+    else
+      unsure("#{type} has no Share rule in this port")
     end
     nil
+  end
+
+  # The program's built-in value types hosted types as IntegerType, FloatType, CharType, BoolType, SymbolType and
+  # UInt64x2Type (share.cr:57), which this port declares as plain struct types.
+  def primitive_class?(type : Type) : Bool
+    ["Bool", "Char", "Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128", "Float32", "Float64", "Symbol", "UInt64x2"].any? do |name|
+      if builtin = type.program.types[name]?
+        builtin.object_id == type.object_id
+      else
+        false
+      end
+    end
   end
 
   def structural(type : Type) : String?
@@ -299,6 +389,9 @@ class ShareWitness
           return "#{type}'s field #{name} : #{var_type} is not shareable: #{why}"
         end
       end
+    end
+    if why = @facts.unexpanded(type)
+      unsure(why)
     end
     nil
   end

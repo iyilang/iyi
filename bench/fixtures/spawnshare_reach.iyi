@@ -1,0 +1,88 @@
+# What a plain spawn's block names and reaches decides where it runs (hosted
+# cleanup_transformer.cr spawn_serial_reason): the constants and class
+# variables it names, what it captures, and the module state it reaches
+# through the defs it calls (share_reach.cr). Each `site:` is one mutation's.
+module bench/spawnshare_reach
+
+LIST = [1, 2, 3]
+
+@[SafeReach("set before the first parallel task starts, then only read")]
+CLAIMED = [4, 5, 6]
+
+def list_size : Int32
+  LIST.size
+end
+
+def claimed_size : Int32
+  CLAIMED.size
+end
+
+# A def calling its own proc parameter reaches nothing of its own: the literal
+# behind it is reached by whoever made it. `helper` hands a literal reaching
+# nothing; `other` hands one reaching LIST, and a spawn calling `helper` runs
+# in parallel.
+def apply_later(f : -> Int32) : Int32
+  f.call
+end
+
+def helper : Int32
+  apply_later(-> { 3 })
+end
+
+def other : Int32
+  apply_later(-> { LIST.size })
+end
+
+struct Point
+  getter x : Int32
+
+  def initialize(@x : Int32)
+  end
+end
+
+class Counter
+  @@count = 0
+
+  def self.bump : Int32
+    @@count += 1
+  end
+
+  def self.spawn_reading
+    group do |g|
+      g.spawn { @@count } # hosted: stays; site: class_var_written
+      nil
+    end
+  end
+end
+
+class Tally
+  @n = 0
+
+  def bump : Int32
+    @n += 1
+  end
+
+  def spawn_bumping
+    group do |g|
+      g.spawn { bump } # hosted: stays; site: receiverless_self
+      nil
+    end
+  end
+end
+
+Counter.bump
+Counter.spawn_reading
+Tally.new.spawn_bumping
+other
+point = Point.new(1)
+holder = [1]
+
+group do |g|
+  g.spawn { LIST.size }           # hosted: stays; site: named_constant
+  g.spawn { list_size }           # hosted: stays; site: reached_constant
+  g.spawn { claimed_size }        # hosted: parallel; site: safe_reach
+  g.spawn { helper }              # hosted: parallel; site: own_param_call
+  g.spawn { point.x }             # hosted: parallel; site: struct_capture
+  g.spawn { holder.is_a?(Int32) } # hosted: parallel; gap: is_a? fold; site: isa_fold
+  nil
+end

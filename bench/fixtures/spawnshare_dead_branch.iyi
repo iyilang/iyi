@@ -1,26 +1,45 @@
 # These calls produce separate typed instances, not a runtime guess about Nil.
+# Each live spawn captures a `Discard`, whose macro call this port does not
+# expand (hosted runs it in parallel): an unproven site, which the pool reach
+# walk reports when it reaches it.
+class Discard
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro drop(expression)
+  end
+
+  def poke
+    drop(@n = 1)
+  end
+end
+
 def nil_input(input : String?)
+  keep = Discard.new(1)
   group do |g|
     if text = input
-      g.spawn { 1 } # hosted: none; site: dead_then
+      g.spawn { keep.n } # hosted: none; site: dead_then
     else
-      g.spawn { 1 } # hosted: parallel; site: live_else
+      g.spawn { keep.n } # hosted: parallel; gap: macro call; site: live_else
     end
   end
 end
 
 def nilable_input(input : String?)
+  keep = Discard.new(1)
   group do |g|
     if text = input
-      g.spawn { text.size } # hosted: parallel; site: nilable_then
+      g.spawn { keep.n + text.size } # hosted: parallel; gap: macro call; site: nilable_then
     end
   end
 end
 
 def runtime_bool(flag : Bool)
+  keep = Discard.new(1)
   group do |g|
     if flag
-      g.spawn { 1 } # hosted: parallel; site: runtime_bool
+      g.spawn { keep.n } # hosted: parallel; gap: macro call; site: runtime_bool
     end
   end
 end

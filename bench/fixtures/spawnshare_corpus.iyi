@@ -227,7 +227,7 @@ group do |g|
   g.spawn { assigned.n.as?(Int32) } # hosted: stays
   g.spawn { initialized.n }         # hosted: parallel
   g.spawn { trusted.n }             # hosted: parallel
-  g.spawn { macrocall.n }           # hosted: parallel
+  g.spawn { macrocall.n }           # hosted: parallel; gap: macro call
   g.spawn { nested.n }              # hosted: parallel
   g.spawn { text.size }             # hosted: parallel
   g.spawn { gap.n }                 # hosted: stays; gap: in-def macro

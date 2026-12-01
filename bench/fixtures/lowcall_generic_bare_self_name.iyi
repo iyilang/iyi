@@ -1,0 +1,27 @@
+# A class method called through the bare generic name (`Box.who` inside `Box(T)`) is typed with the uninstantiated
+# generic as its scope, from an instance method and from a class method of `Box(Int32)` alike. Hosted names that
+# scope with its type variables: `{{@type.name}}` is `Box(T)` (6 characters), which `Class#to_s`
+# (`{{ @type.name.stringify }}`) prints for `self.to_s`, and `{{@type.name(generic_args: false)}}` is `Box` (3).
+# Each call answers 6 * 10 + 3; the exit status is the sum of the two, 126.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Box(T)
+  def initialize(@value : T)
+  end
+
+  def self.who : Int32
+    {{ @type.name.stringify.size }} &* 10 &+ {{ @type.name(generic_args: false).stringify.size }}
+  end
+
+  def show : Int32
+    Box.who
+  end
+
+  def self.via_class : Int32
+    Box.who
+  end
+end
+
+LibC.exit(Box(Int32).new(1).show &+ Box(Int32).via_class)

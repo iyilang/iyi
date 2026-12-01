@@ -1,6 +1,5 @@
-# selfhost pipeline floor: <repo file> <phase reached>, and <repo file>@linux-x86_64 or <repo file>@windows-x86_64
-# <phase reached> for the same file built for that host's own target on it. A phase may only rise, and a host
-# writes only its own rows.
+# selfhost pipeline floor: <repo file> <phase reached>, and <repo file>@linux-x86_64 <phase reached> for the same
+# file built for x86_64 Linux on that host. A phase may only rise, and a host writes only its own rows.
 # Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh (keeps the higher phase).
 bench/fixtures/lowcall_bare_splat_new.iyi run-equal
 bench/fixtures/lowcall_bare_splat_new.iyi@linux-x86_64 run-equal
@@ -200,6 +199,10 @@ bench/fixtures/lowcall_exit_pick.iyi@windows-x86_64 native
 bench/fixtures/lowcall_fun_body.iyi run-equal
 bench/fixtures/lowcall_fun_body.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_fun_body.iyi@windows-x86_64 native
+bench/fixtures/lowcall_generic_bare_class_method.iyi run-equal
+bench/fixtures/lowcall_generic_bare_class_method.iyi@linux-x86_64 native
+bench/fixtures/lowcall_generic_bare_self_name.iyi run-equal
+bench/fixtures/lowcall_generic_bare_self_name.iyi@linux-x86_64 native
 bench/fixtures/lowcall_generic_metaclass_probe.iyi run-equal
 bench/fixtures/lowcall_generic_metaclass_probe.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_generic_metaclass_probe.iyi@windows-x86_64 native
@@ -763,9 +766,11 @@ bench/fixtures/lower_return_last.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_same_struct_cast.iyi run-equal
 bench/fixtures/lower_same_struct_cast.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_same_struct_cast.iyi@windows-x86_64 run-equal
-bench/fixtures/lower_sizeof.iyi bodies
-bench/fixtures/lower_sizeof.iyi@linux-x86_64 bodies
+bench/fixtures/lower_sizeof.iyi run-equal
+bench/fixtures/lower_sizeof.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_sizeof.iyi@windows-x86_64 bodies
+bench/fixtures/lower_sizeof_generic.iyi run-equal
+bench/fixtures/lower_sizeof_generic.iyi@linux-x86_64 native
 bench/fixtures/lower_static_array_return.iyi run-equal
 bench/fixtures/lower_static_array_return.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_static_array_return.iyi@windows-x86_64 native

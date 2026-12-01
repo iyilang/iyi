@@ -343,18 +343,20 @@ else
 fi
 
 
-# An uninstantiated generic receiver is a typing gap, not an owner that lowering
-# may guess. The hosted compiler still accepts the source and emits its module.
+# A class method called through an uninstantiated generic's bare name (`Range.probe` with no type arguments) is a
+# call on the generic class's plain metaclass, which hosted passes no self (codegen/types.cr passed_as_self?): the
+# port lowers it to the hosted module. (A constructor through the bare name is the typing gap proved below.)
 generic_fixture="$REPO/bench/fixtures/lowcallwait_uninstantiated_generic.iyi"
 if "$IYI" build --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/uninstantiated$EXE" "$(native_path "$generic_fixture")" > "$WORK/uninstantiated.oracle.log" 2>&1; then
   awk "$CALL_TYPES" "$WORK/uninstantiated.ll" > "$WORK/uninstantiated.oracle.ll"
-  if "$WORK/port$EXE" lower "$(native_path "$generic_fixture")" "$WORK_NATIVE/uninstantiated.oracle.ll" > "$WORK/uninstantiated.out" 2> "$WORK/uninstantiated.err"; then
-    echo "  uninstantiated generic: unexpectedly lowered"
+  if ! "$WORK/port$EXE" lower "$(native_path "$generic_fixture")" "$WORK_NATIVE/uninstantiated.oracle.ll" > "$WORK/uninstantiated.out" 2> "$WORK/uninstantiated.err"; then
+    echo "  uninstantiated generic: class method refused: $(awk 'NR==1' "$WORK/uninstantiated.err")"
     status=1
-  elif awk 'index($0, "the receiver of probe is the uninstantiated generic Range(B, E).class: typing has not instantiated the owner") { found = 1 } END { exit !found }' "$WORK/uninstantiated.err"; then
-    echo "  uninstantiated generic: typing gap identified"
+  elif summary_check "$WORK/uninstantiated.out" > /dev/null; then
+    echo "  uninstantiated generic: class method through the bare name lowers to the hosted module"
   else
-    echo "  uninstantiated generic: unexpected refusal: $(awk 'NR==1' "$WORK/uninstantiated.err")"
+    echo "  uninstantiated generic: class method differs from the hosted module"
+    awk 'NR<=12' "$WORK/uninstantiated.out"
     status=1
   fi
 else
@@ -416,6 +418,35 @@ else
   echo "  generic type name in hooks: hosted accepted; port refused by the hook's name"
 fi
 
+# `T` read in a class method called through the bare generic name: both compilers refuse it by hosted's name.
+bare_type_param_message="can't infer the type parameter T for the generic class Cell(T). Please provide it explicitly"
+bare_type_param_check() {
+  local driver="$1" fixture="$REPO/bench/fixtures/lowcallwait_generic_bare_type_param.iyi"
+  "$driver" emit "$(native_path "$fixture")" "$WORK_NATIVE/lowcall_super.oracle.ll" > "$WORK/bare_type_param.out" 2> "$WORK/bare_type_param.err"
+  local result=$?
+  if port_refusal "$result" "$WORK/bare_type_param.err" && grep -Fq "$bare_type_param_message" "$WORK/bare_type_param.err"; then return 0; fi
+  echo "decisive: a type parameter read through the bare generic name is not refused by name (exit $result: $(awk 'NR == 1' "$WORK/bare_type_param.err"))"
+  return 1
+}
+bare_type_param_mutant() {
+  if ! "$IYI" build -o "$WORK_NATIVE/bare_type_param_mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/bare_type_param_mut.build.log" 2>&1; then
+    invalid_mutation "$WORK/bare_type_param_mut.build.log"
+    return $?
+  fi
+  bare_type_param_check "$WORK/bare_type_param_mut$EXE"
+}
+if "$IYI" build --prelude empty -o "$WORK_NATIVE/bare_type_param.hosted$EXE" "$REPO_NATIVE/bench/fixtures/lowcallwait_generic_bare_type_param.iyi" > "$WORK/bare_type_param.hosted.log" 2>&1; then
+  echo "  bare generic type parameter: hosted compiler unexpectedly accepted"
+  status=1
+elif ! grep -Fq "$bare_type_param_message" "$WORK/bare_type_param.hosted.log" || ! bare_type_param_check "$WORK/port$EXE"; then
+  echo "  bare generic type parameter: the refusal is not named as hosted names it"
+  cat "$WORK/bare_type_param.err" "$WORK/bare_type_param.hosted.log" 2>/dev/null | head -20
+  status=1
+else
+  echo "  bare generic type parameter: hosted and port refuse it by the same name"
+fi
+prove_mutation "a type parameter read through the bare generic name is not refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if vars.includes?(first) && @program.lookup_type_path?(node, @current_type).is_a?(TypeParameterType)' '        if false' -- bare_type_param_mutant || status=1
 
 echo
 echo "== 3. End to end: each fixture the port lowers identically, built natively and run"
@@ -1562,27 +1593,33 @@ if ! lower_calls_check; then
   echo "  baseline: the unmutated port does not match the hosted module, so no mutation below is counted"
   exit 1
 fi
+# A constructor through the bare generic name (`Hold.new(7)`, where nothing binds `T`) is a typing gap: hosted refuses
+# it ("can't infer the type parameter"), and the port must name the gap rather than guess the owner. A mutant that
+# loses the diagnostic is caught when the fixture then lowers, or fails on the bare `Hold` it took as the owner
+# (`llvm_struct_type of Hold`); any other outcome is an invalid mutant.
+generic_gap_fixture="$REPO_NATIVE/bench/fixtures/lowcallwait_uninferred_generic_new.iyi"
 generic_gap_check() {
-  "$IYI" build -o "$WORK_NATIVE/mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/mut.build.log" 2>&1 || { invalid_mutation "$WORK/mut.build.log"; return 2; }
-  "$WORK/mut$EXE" lower "$(native_path "$generic_fixture")" "$WORK_NATIVE/uninstantiated.oracle.ll" > "$WORK/generic.mut.out" 2> "$WORK/generic.mut.err"
+  "$IYI" build -o "$WORK_NATIVE/generic-gap.tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/generic-gap.build.log" 2>&1 || { invalid_mutation "$WORK/generic-gap.build.log"; return 2; }
+  rm -f "$WORK/generic-gap.ir"
+  "$WORK/generic-gap.tool$EXE" "$generic_gap_fixture" -o "$WORK_NATIVE/generic-gap.ir" --pipeline typed --emit ir > "$WORK/generic-gap.log" 2> "$WORK/generic-gap.err"
   local result=$?
-  if [ "$result" -eq 0 ]; then
-    if [ -f "$WORK/generic.baseline" ] && grep -Eq '^SUMMARY identical=[0-9]+ total=[0-9]+ module=[01]$' "$WORK/generic.mut.out"; then
-      echo 'decisive: uninstantiated generic was lowered'
-      return 1
-    fi
-    echo 'INVALID: uninstantiated generic was accepted without a baseline or comparison'
+  if expected_refusal "$result" "$WORK/generic-gap.err" src/compiler/lower/pending.iyi '^lower: visit\(the receiver of new is the uninstantiated generic Hold\(T\)\.class: typing has not instantiated the owner\) \(hosted codegen\.cr\) is not ported yet$'; then return 0; fi
+  if [ ! -f "$WORK/generic.baseline" ]; then
+    echo 'INVALID: uninstantiated generic constructor did not reach its named refusal'
+    cat "$WORK/generic-gap.log" "$WORK/generic-gap.err"
     return 2
   fi
-  if expected_refusal "$result" "$WORK/generic.mut.err" src/compiler/lower/pending.iyi '^lower: visit\(the receiver of probe is the uninstantiated generic Range\(B, E\)\.class: typing has not instantiated the owner\) \(hosted codegen\.cr\) is not ported yet$'; then return 0; fi
-  if [ -f "$WORK/generic.baseline" ] &&
-     expected_refusal "$result" "$WORK/generic.mut.err" src/compiler/lower/pending.iyi '^lower: visit\(a class method call on Range\(B, E\)\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' &&
-     ! grep -Fq 'typing has not instantiated the owner' "$WORK/generic.mut.err"; then
-    echo "decisive: the typing-gap diagnostic was replaced: $(refusal_note "$result" "$WORK/generic.mut.err")"
+  if [ "$result" -eq 0 ]; then
+    echo 'decisive: an uninstantiated generic constructor was lowered'
     return 1
   fi
-  echo 'INVALID: uninstantiated generic did not reach its named refusal'
-  cat "$WORK/generic.mut.err"
+  if ! grep -Fq 'typing has not instantiated the owner' "$WORK/generic-gap.err" &&
+     awk 'NR == 1 { exit !/^iyi: panic: .*[^A-Za-z_(]Hold([^A-Za-z_(]|$)/ }' "$WORK/generic-gap.err"; then
+    echo "decisive: the typing-gap diagnostic was replaced by a failure on the guessed owner: $(refusal_note "$result" "$WORK/generic-gap.err")"
+    return 1
+  fi
+  echo 'INVALID: the typing-gap diagnostic changed its text'
+  cat "$WORK/generic-gap.err"
   return 2
 }
 if ! generic_gap_check; then
@@ -1590,8 +1627,8 @@ if ! generic_gap_check; then
   exit 1
 fi
 : > "$WORK/generic.baseline"
-prove_mutation "an uninstantiated generic loses its typing-gap diagnostic" "$REPO/src/compiler/lower/call.iyi" \
-  '    if inst.is_a?(GenericClassType)' '    if false' -- generic_gap_check || status=1
+prove_mutation "an uninstantiated generic constructor loses its typing-gap diagnostic" "$REPO/src/compiler/lower/call.iyi" \
+  '    if inst.is_a?(GenericClassType) && node.name == "new"' '    if false' -- generic_gap_check || status=1
 # The import of a lib fun (contract 6b): the port's own text declares SecRandomCopyBytes with its framework. The
 # comparison above drops the `import` text on both sides (lower_gate.iyi strip_import), so this check is the one
 # that proves it. It rebuilds the driver from the current source, so a mutation of the import is what it tests.
@@ -1615,6 +1652,12 @@ prove_mutation "a mangled argument list has no separator" "$REPO/src/compiler/lo
   '        text << ", " if i > 0' '        text << "," if i > 0' -- lower_calls_check || status=1
 prove_mutation "a call's result is discarded for nil" "$REPO/src/compiler/lower/call.iyi" \
   "    low.last = inst" "    low.last = llvm_nil(low)" -- lower_calls_check '^lower: visit\(binary &\+ with operand IR types %Nil and %Nil inconsistent with Int32 and Int32 \(hosted codegen_binary_op\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_bare_splat_new || status=1
+prove_mutation "a class method through the bare generic name is refused" "$REPO/src/compiler/lower/call.iyi" \
+  "inst.is_a?(EnumType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)" "inst.is_a?(EnumType)) && !inst.is_a?(NilType)" -- lower_calls_check '^lower: visit\(a class method call on Cell\(T\)\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_class_method || status=1
+prove_mutation "a class method through the bare generic name names its scope without type variables" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        return "#{owner.full_name}(#{printed.join(", ")})"' '        return owner.full_name' -- lower_calls_check || status=1
+prove_mutation "TypeNode#name(generic_args: false) keeps the generic arguments" "$REPO/src/compiler/macros/methods.iyi" \
+  '              return MacroId.new(bare)' '              return MacroId.new(name)' -- lower_calls_check || status=1
 prove_mutation "a lib call omits the unreachable after NoReturn" "$REPO/src/compiler/lower/call.iyi" \
   "    low.builder.unreachable" "    low.last = llvm_nil(low)" -- lower_calls_check || status=1
 prove_mutation "the return after a terminated block is not skipped" "$REPO/src/compiler/lower/fun.iyi" \
@@ -1901,7 +1944,7 @@ prove_mutation "an unqualified class-method call loses its class owner" "$REPO/s
 prove_mutation "a generic metaclass call passes no self type id" "$REPO/src/compiler/lower/call.iyi" \
   '      self_value = type_id_value(low, recv_type)' '      self_value = nil' -- lower_calls_check || status=1
 prove_mutation "a builtin metaclass receiver is refused" "$REPO/src/compiler/lower/call.iyi" \
-  '    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType)) && !inst.is_a?(NilType)' '    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType)) && !inst.is_a?(NilType) && primitive_kind(inst) == ""' -- lower_calls_check '^lower: visit\(a class method call on Int32\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+  '    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)' '    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType) && primitive_kind(inst) == ""' -- lower_calls_check '^lower: visit\(a class method call on Int32\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 prove_mutation "an implicit builtin class call is refused" "$REPO/src/compiler/lower/call.iyi" \
   '      if (ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType)) && !ct.is_a?(NilType)' '      if (ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType)) && !ct.is_a?(NilType) && primitive_kind(ct) == ""' -- lower_calls_check '^lower: visit\(a call to identity with no receiver inside a generic or builtin class method \(hosted call\.cr: prepare_call_args, the metaclass owner\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_meta_builtin_implicit || status=1
 prove_mutation "a computed metaclass receiver is not evaluated" "$REPO/src/compiler/lower/call.iyi" \

@@ -90,7 +90,7 @@ src/compiler/loader.iyi 54
 src/compiler/lower/abi/aarch64.iyi 11
 src/compiler/lower/asm.iyi 28
 src/compiler/lower/block.iyi 44
-src/compiler/lower/call.iyi 122
+src/compiler/lower/call.iyi 124
 src/compiler/lower/cast.iyi 80
 src/compiler/lower/class_var.iyi 70
 src/compiler/lower/closure.iyi 31
@@ -210,7 +210,7 @@ src/compiler/semantic/normalizer.iyi 80
 src/compiler/semantic/recursive_struct_checker.iyi 14
 src/compiler/semantic/restrictions.iyi 58
 src/compiler/semantic/share.iyi 45
-src/compiler/semantic/spawn_placement.iyi 129
+src/compiler/semantic/spawn_placement.iyi 132
 src/compiler/semantic/top_level.iyi 800
 src/compiler/semantic/type_node_host.iyi 23
 src/compiler/semantic/type_nodes.iyi 42

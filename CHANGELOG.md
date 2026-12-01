@@ -1466,19 +1466,26 @@
   hosted compiler and the port (`lower/primitives.iyi`) now call the
   module's own `__iyi_fix*ti` instead, compiler-rt's algorithm written as
   straight-line IR; every other target keeps the instruction, byte for
-  byte. `bench/fixtures/fixint128/values.iyi` holds 45 conversions,
+  byte. `bench/fixtures/fixint128/values.iyi` holds 50 conversions,
   checked and saturating, to compiler-rt's answers on every host
-  (`selfhost_pipeline_exercise`, section 2b).
+  (`selfhost_pipeline_exercise`, section 2b), among them a saturating
+  value between −2^128 and −2^127 and the subnormals of each form.
 
 - **The port lowers an MSVC handler's exceptional exit.** For an MSVC
   target `lower/ensure.iyi` writes what the hosted compiler writes: the
   `rescue:` block's catchswitch, a catchpad on `void*`'s type descriptor
   into a catch slot, the catchret, the ensure, and the rethrow through
   `_CxxThrowException` (invoked into an enclosing handler), with the C++
-  type descriptors and throw info. `lower_defer_closure` now agrees with
-  the hosted module on Windows, and the IR parser reads LLVM's `\HH`
-  escape in a quoted name (`@"\01??_R0PEAX@8"`) as the byte. Calls in a
-  handler's body are still not invoked: the port does not track `raises?`.
+  type descriptors and throw info. An overflow or cast-failure raise in a
+  handler's body is invoked into its `rescue:` block, as hosted does.
+  `lower_defer_closure` now agrees with the hosted module on Windows, and
+  the lower_core gate compares `lowcross_defer_overflow` and
+  `lowcross_defer_nested` whole for MSVC on every host, with LLVM's two-line
+  `invoke` joined. The IR parser reads LLVM's `\HH` escape in a quoted name
+  (`@"\01??_R0PEAX@8"`, `@"*caf\C3\A9…"`) as one byte, held for x86_64
+  Linux and darwin by `lowcross_utf8_name`; `lower_string_nonascii` now
+  agrees too. A call whose target `raises?` is still not
+  invoked: the port does not track that mark.
 
 - **The empty-prelude fixtures that call `getpid` link on Windows.** Six
   fixtures take the process id from kernel32's `GetCurrentProcessId` on

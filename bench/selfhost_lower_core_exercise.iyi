@@ -53,7 +53,8 @@ end
 
 # The semantic passes the typed-dump tool runs, in the same order: a fixture analysed
 # alone, with no prelude. With `triple` (the oracle's), `flag?` reads that target's flags, as
-# the hosted build that wrote the oracle read them; without it, the host's.
+# the hosted build that wrote the oracle read them; without it, the host's. With the triple, host detection
+# (MacroTargetFlags.host_triple) is not exercised here; the macro gate holds it (bench/lib/lower_gate.iyi, analyse).
 def analyse(source : String, filename : String, triple : String? = nil) : Analysis
   parser = Parser.new(source, filename)
   root = parser.parse

@@ -135,4 +135,11 @@ expect(42, s_sat_u(s_nan) == 0_u128)
 expect(43, s_sat_u(s_inf) == 340282366920938463463374607431768211455_u128)
 expect(44, s_sat_u(-3.0_f32) == 0_u128)
 expect(45, s_sat_u(3.4028235e+38_f32) == 340282346638528859811704183484516925440_u128)
+# Saturating below −2^127 but above −2^128: the plain conversion would wrap, the `below` select gives the bound.
+expect(46, d_sat_i(-2.5e+38) == -170141183460469231731687303715884105728_i128)
+expect(47, s_sat_i(-2.5e+38_f32) == -170141183460469231731687303715884105728_i128)
+# A value below 1 by its exponent (a subnormal): 0 in every form, not a shift by a negative count.
+expect(48, d_chk_u(5.0e-324) == 0_u128)
+expect(49, s_chk_i(1.0e-45_f32) == 0_i128)
+expect(50, s_chk_u(1.0e-45_f32) == 0_u128)
 LibC.exit(0)

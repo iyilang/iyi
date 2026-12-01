@@ -1305,7 +1305,7 @@ pub def raise_overflow(low : Lowerer) : Nil
     fn = low.module.add_function(name, fn_type, CallConv::C)
   end
   raise_fn = fn.as(Function)
-  low.builder.call(raise_fn.fn_type, raise_fn, [] of Value, "")
+  call_raise(low, raise_fn, [] of Value)
   low.builder.unreachable
 end
 
@@ -1390,9 +1390,20 @@ pub def raise_cast_failed(low : Lowerer, type_id : Value, target : Type, node : 
     location = build_string_constant(low, host_location_text(loc.filename, loc.line_number, loc.column_number, windows_host?), "str")
   end
   raise_fn = fn.as(Function)
-  # iyi has no rescue state; like raise_overflow, emit call after oracle unwind normalization.
-  low.builder.call(raise_fn.fn_type, raise_fn, [from_name, to_name, location] of Value, "")
+  call_raise(low, raise_fn, [from_name, to_name, location] of Value)
   low.builder.unreachable
+end
+
+# The hosted raise sites (codegen_raise_overflow, codegen_raise_cast_failed): inside an MSVC handler's body the
+# raise is invoked into its `rescue:` block through an `invoke_out` block; elsewhere it is a call.
+def call_raise(low : Lowerer, raise_fn : Function, args : Array(Value)) : Nil
+  if rescue_at = low.rescue_block
+    out_block = low.new_block("invoke_out")
+    low.builder.invoke(raise_fn.fn_type, raise_fn, args, out_block, rescue_at)
+    low.builder.position_at_end(out_block)
+  else
+    low.builder.call(raise_fn.fn_type, raise_fn, args, "")
+  end
 end
 
 # The hosted `codegen_addsub_with_overflow`: a checked `+` or `-` of two integers. Operands

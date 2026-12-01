@@ -131,7 +131,8 @@ passed=0
 # wait by name; the gate fails if one starts to match.
 # The pointer-union fixture's allocator also differs in its metaclass type-id load;
 # its hosted symbol and the naming mutation are checked independently below.
-KNOWN_DIVERGED="lower_string_nonascii lower_name_pointer_union"
+# lower_string_nonascii left the list when the IR parser read a quoted name's `\HH` as one byte.
+KNOWN_DIVERGED="lower_name_pointer_union"
 
 # A failed compiler or missing oracle module must count as a divergence. Keep
 # the same counter path in this direct negative control and the fixture loop.
@@ -255,11 +256,27 @@ echo "== 2w. The fixtures that passed, lowered for $CROSS_TARGET (held on every 
 cross_core_text() {
   awk "$CALL_TYPES" "$1"
 }
-# The fixtures with an exception handler (lower_defer_closure, lower_proc_yielded_blocks) are compared like the
-# rest: an MSVC target's handler is funclets under `__CxxFrameHandler3`, with the `_CxxThrowException` type-info
-# globals, and lower/ensure.iyi writes them as the hosted compiler does (NEEDS.md, "MSVC exception handlers").
+# The fixtures with an exception handler (lower_defer_closure, lower_proc_yielded_blocks, lowcross_defer_overflow,
+# lowcross_defer_nested) are compared like the rest: an MSVC target's handler is funclets under `__CxxFrameHandler3`,
+# with the `_CxxThrowException` type-info globals, and lower/ensure.iyi writes them as the hosted compiler does
+# (NEEDS.md, "MSVC exception handlers"). A nested handler's catchswitch unwinds to the enclosing `rescue:` block, and
+# a raise or rethrow inside a handler's body is an `invoke` there (CALL_TYPES joins LLVM's two-line invoke).
+msvc_handlers="lower_defer_closure lower_proc_yielded_blocks lowcross_defer_overflow lowcross_defer_nested"
+for name in lower_defer_closure lower_proc_yielded_blocks; do
+  case " $e2e " in
+    *" $name "*) ;;
+    *) echo "  $name: FAIL, the MSVC handler fixture did not pass the native comparison"; status=1 ;;
+  esac
+done
 # shellcheck disable=SC2086
 cross_target_fixtures "$WORK/port$EXE" cross_core_text 0 $e2e || status=1
+# The lowcross_* fixtures are compared here only, module and all, for the targets each names; they are not lower_*
+# fixtures, so the darwin loop above and the pipeline gate do not read them. lowcross_defer_nested is MSVC's only:
+# its darwin module numbers blocks past the landing pads the port does not write (the fixture's header).
+# lowcross_utf8_name has a non-ASCII def name, whose UTF-8 bytes LLVM writes as `\C3\A9`, each one byte.
+cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_utf8_name || status=1
+CROSS_TARGET=x86_64-unknown-linux-gnu cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_utf8_name || status=1
+CROSS_TARGET=aarch64-apple-darwin cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_utf8_name || status=1
 
 echo
 echo "== 2b. End to end: each fixture the port lowers identically, built to a native executable and run"
@@ -1038,9 +1055,20 @@ cross_core_check() {
 prove_mutation "an MSVC target's second proc of a name is counted before the escaping" "$REPO/src/compiler/lower/proc.iyi" \
   '    return name[0, 5] + count.to_s + name[5, name.size - 5]' '    return safe_mangling(low.module.target, "~proc" + count.to_s + rest)' -- cross_core_check lower_proc_same_line || status=1
 prove_mutation "an MSVC target's exception handler leaves its function without the personality" "$REPO/src/compiler/lower/ensure.iyi" \
-  '    low.current_context.fun.personality = windows_personality_fun(low)' '    windows_personality_fun(low)' -- cross_core_check lower_defer_closure lower_proc_yielded_blocks || status=1
+  '    low.current_context.fun.personality = windows_personality_fun(low)' '    windows_personality_fun(low)' -- cross_core_check $msvc_handlers || status=1
 prove_mutation "an MSVC target's exception handler writes only its normal exits" "$REPO/src/compiler/lower/ensure.iyi" \
-  '  rescue_at = msvc ? low.new_block("rescue") : nil' '  rescue_at = msvc && false ? low.new_block("rescue") : nil' -- cross_core_check lower_defer_closure lower_proc_yielded_blocks || status=1
+  '  rescue_at = msvc ? low.new_block("rescue") : nil' '  rescue_at = msvc && false ? low.new_block("rescue") : nil' -- cross_core_check $msvc_handlers || status=1
+prove_mutation "an MSVC target's nested rethrow is a call, not an invoke into the enclosing handler" "$REPO/src/compiler/lower/ensure.iyi" \
+  '    low.builder.invoke(throw.fn_type, throw, args, out_block, outer)' '    low.builder.call(throw.fn_type, throw, args)' -- cross_core_check lowcross_defer_nested || status=1
+prove_mutation "an MSVC target's nested catchswitch unwinds to the caller" "$REPO/src/compiler/lower/ensure.iyi" \
+  '[catch_body] of Block, low.rescue_block)' '[catch_body] of Block, nil)' -- cross_core_check lowcross_defer_nested || status=1
+prove_mutation "an MSVC target's overflow raise in a handler body is a call, not an invoke" "$REPO/src/compiler/lower/primitives.iyi" \
+  '    low.builder.invoke(raise_fn.fn_type, raise_fn, args, out_block, rescue_at)' '    low.builder.call(raise_fn.fn_type, raise_fn, args, "")' -- cross_core_check lowcross_defer_overflow || status=1
+linux_core_check() {
+  CROSS_TARGET=x86_64-unknown-linux-gnu cross_core_check "$@"
+}
+prove_mutation_all "a quoted name's \\HH byte is read as the code point U+00HH" "$REPO/src/compiler/ir/parser.iyi" \
+  'io.write_byte(code.to_u8)' 'io << code.to_i32.unsafe_chr' -- linux_core_check lowcross_utf8_name || status=1
 prove_mutation "an uninitialized variable's value is the slot itself, not a load of it" "$REPO/src/compiler/lower/lower.iyi" \
   "low.last = to_lhs(low, slot.pointer, nt)" "low.last = slot.pointer" -- lower_core_check || status=1
 prove_mutation "Pointer#malloc refuses a UInt64 count by inverting the size_t check" "$REPO/src/compiler/lower/primitives.iyi" \

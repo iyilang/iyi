@@ -5,8 +5,10 @@ module compiler/lower/ensure
 # a `catch_body:` whose catchpad catches any C++ exception (`void*`) into a slot of the frame, a catchret out of
 # the funclet, the ensure, and the caught object thrown again with `_CxxThrowException`. Another target's handler
 # is a landing pad, which this lowering does not write: iyi unwinds nowhere through it (SPEC 2.2), and its
-# comparisons drop the oracle's unwind edges (Module#drop_unwind_edges). No call in a body is invoked: the hosted
-# compiler invokes a call whose target `raises?`, and the port does not track that mark (semantic/type_nodes.iyi).
+# comparisons drop the oracle's unwind edges (Module#drop_unwind_edges). Inside an MSVC handler's body, the raises
+# hosted invokes unconditionally (overflow and cast failure, lower/primitives.iyi call_raise) and the inner rethrow
+# are invoked into its `rescue:` block. A call whose target `raises?` is not: the hosted compiler invokes it, and the
+# port does not track that mark (semantic/type_nodes.iyi).
 
 import compiler/syntax/ast::{ASTNode, ExceptionHandler}
 import compiler/ir/function::{Function, Global}

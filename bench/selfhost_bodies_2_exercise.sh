@@ -298,8 +298,8 @@ macro_enum_facts_at_floor() {
   [ "$matched" -ge 6 ]
 }
 body_prove prove_mutation_all "enum macro facts are not passed to the body splice" "$MAIN_VISITOR" \
-  "MacroBindings.facts(@scope)" \
-  "nil" -- macro_enum_facts_at_floor || status=1
+  "      return MacroBindings.facts(scope)" \
+  "      return nil" -- macro_enum_facts_at_floor || status=1
 macro_ivars_at_floor() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return 2; }
   fixture="$REPO/bench/fixtures/sem_bodies_macro_ivars.iyi"

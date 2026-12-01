@@ -1,0 +1,16 @@
+# Each yield makes the block's closure anew (hosted visit(Yield): `malloc_closure` with the call's context as its
+# parent), so a proc the block makes captures that yield's argument, and reads the caller's captured local through the
+# parent pointer: the procs answer 1 + 3 and 2 + 3, where one closure for both yields answered 5 twice (cores' `(1..3).each
+# do |n| g.spawn { ... n ... }`). The exit status is 4 * 10 + 5 = 45.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+def twice(&)
+  first = yield 1
+  second = yield 2
+  first.call &* 10 &+ second.call
+end
+
+base = 3
+LibC.exit(twice { |n| -> { n &+ base } })

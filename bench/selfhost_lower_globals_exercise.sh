@@ -46,8 +46,6 @@ WAITING_FIXTURES="lowglob_cvar_tls"
 # The body pass does not flag an untyped @[ThreadLocal] declaration.
 #
 # The hosted lazy fixture is also run on its own below, and its flag-check mutation is tested.
-echo "  wait_lowglob_const_large_struct: WAITING, a value above 128 bytes travels through memory (hosted fun.cr 635-693): not ported"
-
 
 echo "== 1. Building the port driver"
 if ! "$IYI" build -o "$WORK_NATIVE/port$EXE" "$REPO_NATIVE/bench/selfhost_lower_globals_exercise.iyi" > "$WORK/port.build.log" 2>&1; then
@@ -372,7 +370,20 @@ prove_mutation "an aggregate class variable is loaded instead of read by address
   "  low.last = load_aligned(low, cvar_ir_type(low, cvar), class_var_pointer(low, cvar))" -- lowglob_check || status=1
 prove_mutation "a by-value constant is loaded instead of read by address" "$REPO/src/compiler/lower/const.iyi" \
   "      low.last = to_lhs(low, g.as(Global), low.analysed.type_of?(c.value).as(Type))" \
-  "      low.last = load_aligned(low, ir, g.as(Global))" -- lowglob_check || status=1
+  "      low.last = load_aligned(low, ir, g.as(Global))" -- lowglob_check \
+  lowglob_const_large_struct '^lower: visit\(an indirectly passed Large argument held as a value' || status=1
+prove_mutation "a constant passed indirectly is refused" "$REPO/src/compiler/lower/const.iyi" \
+  "  if !passed_by_value?(t)
+    refuse_port(\"lower: constant #{const.full_name} requires an unsupported aggregate initializer" \
+  "  if !passed_by_value?(t) || low.typer.passed_indirectly?(t)
+    refuse_port(\"lower: constant #{const.full_name} requires an unsupported aggregate initializer" -- lowglob_check lowglob_const_large_struct '^lower: constant VALUE requires an unsupported aggregate initializer' || status=1
+prove_mutation "a constant passed indirectly is stored as a variable is, its holes cleared" "$REPO/src/compiler/lower/const.iyi" \
+  "    if low.typer.passed_indirectly?(t) && val.type.pointer?" "    if false" -- lowglob_check || status=1
+prove_mutation "the copy into a constant passed indirectly assumes no overlap" "$REPO/src/compiler/lower/const.iyi" \
+  "      copy_value(low, global, val, t, false)" "      copy_value(low, global, val, t, true)" -- lowglob_check || status=1
+prove_mutation "an operator constant that calls an ordinary def is refused as foldable" "$REPO/src/compiler/lower/const.iyi" \
+  "      return unless type.nil? || integer_or_enum?(type.as(Type)) || target.nil? || target.as(Def).body.is_a?(Primitive)" \
+  "      return if false" -- lowglob_check lowglob_const_operator_call '^lower: constant SUM is an operator call: ' || status=1
 prove_mutation "a module class variable is refused as non-class" "$REPO/src/compiler/lower/class_var.iyi" \
   "  if o.full_name.includes?(\"(\")" \
   "  if !o.is_a?(ClassType) || o.full_name.includes?(\"(\")" -- lowglob_check lowglob_cvar_module '^lower: class variable @@value is declared in M, which is generic: its hosted llvm_name is not ported yet \(hosted class_var\.cr: class_var_global_name\)$' || status=1

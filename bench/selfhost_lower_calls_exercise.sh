@@ -1628,7 +1628,12 @@ if ! generic_gap_check; then
 fi
 : > "$WORK/generic.baseline"
 prove_mutation "an uninstantiated generic constructor loses its typing-gap diagnostic" "$REPO/src/compiler/lower/call.iyi" \
-  '    if inst.is_a?(GenericClassType) && node.name == "new"' '    if false' -- generic_gap_check || status=1
+  '    if inst.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, owner.as(MetaclassType), node)' '    if false' -- generic_gap_check || status=1
+prove_mutation "a constructor through the bare generic name is taken for one the class writes" "$REPO/src/compiler/lower/call.iyi" \
+  '  own = meta.defs["new"]?' '  return true
+  own = meta.defs["new"]?' -- generic_gap_check || status=1
+prove_mutation "the generated new a generic class copies from its superclass is taken for one it writes" "$REPO/src/compiler/lower/call.iyi" \
+  '      return !low.analysed.program.generated_new?(d) if dl' '      return true if dl' -- generic_gap_check || status=1
 # The import of a lib fun (contract 6b): the port's own text declares SecRandomCopyBytes with its framework. The
 # comparison above drops the `import` text on both sides (lower_gate.iyi strip_import), so this check is the one
 # that proves it. It rebuilds the driver from the current source, so a mutation of the import is what it tests.
@@ -1654,6 +1659,24 @@ prove_mutation "a call's result is discarded for nil" "$REPO/src/compiler/lower/
   "    low.last = inst" "    low.last = llvm_nil(low)" -- lower_calls_check '^lower: visit\(binary &\+ with operand IR types %Nil and %Nil inconsistent with Int32 and Int32 \(hosted codegen_binary_op\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_bare_splat_new || status=1
 prove_mutation "a class method through the bare generic name is refused" "$REPO/src/compiler/lower/call.iyi" \
   "inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)" "inst.is_a?(TraitType)) && !inst.is_a?(NilType)" -- lower_calls_check '^lower: visit\(a class method call on Cell\(T\)\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_class_method || status=1
+prove_mutation "a receiverless call inside a class method of the bare generic name is refused" "$REPO/src/compiler/lower/call.iyi" \
+  " || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType)" " || ct.is_a?(EnumType)) && !ct.is_a?(NilType)" -- lower_calls_check '^lower: visit\(a call to base with no receiver inside a generic or builtin class method \(hosted call\.cr: prepare_call_args, the metaclass owner\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_implicit || status=1
+prove_mutation "a self.new the generic class writes is refused through the bare name" "$REPO/src/compiler/lower/call.iyi" \
+  '      return !low.analysed.program.generated_new?(d) if dl == at.as(Location)' '      return false if dl == at.as(Location)' -- lower_calls_check '^lower: visit\(the receiver of new is the uninstantiated generic Cell\(T\)\.class: typing has not instantiated the owner\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_new || status=1
+# A yield in a def whose block is captured is `block.call` (lowcall_captured_yield, as Std::Dir.glob_single yields
+# inside `expanded.each do`); a `&block` forwarded to a yielding def still yields there.
+prove_mutation "a yield to a captured block is typed as a yielded block" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil if blk.nil? || blk.fun_literal.nil?' '    return nil' -- lower_calls_check '^lower: visit\(yield with no block in scope \(hosted codegen\.cr: visit\(Yield\), a block of an enclosing block body\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_captured_yield || status=1
+prove_mutation "a yield in a def a &block is forwarded to calls the block" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil unless owner.uses_block_arg?' '    nil' -- lower_calls_check "^undefined local variable or method 'block' for main$" lowcall_captured_yield src/compiler/semantic/main_visitor.iyi || status=1
+prove_mutation "the lowering of a yield to a captured block ignores its block.call" "$REPO/src/compiler/lower/lower.iyi" \
+  '      codegen_node(low, block_call)' '      lower_yield(low, node.as(Yield))' -- lower_calls_check '^lower: visit\(yield with no block in scope \(hosted codegen\.cr: visit\(Yield\), a block of an enclosing block body\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_captured_yield || status=1
+# Each yield makes the block's closure anew, its parent the call's context (lowcall_yield_closure).
+prove_mutation "only the first yield makes the block's closure" "$REPO/src/compiler/lower/block.iyi" \
+  '    allocate_closure(low, own, caller.closure_parent_context)' '    allocate_closure(low, own, caller.closure_parent_context)
+    caller.block_closure = nil' -- lower_calls_check || status=1
+prove_mutation "the block's closure has no parent pointer" "$REPO/src/compiler/lower/block.iyi" \
+  '    allocate_closure(low, own, caller.closure_parent_context)' '    allocate_closure(low, own)' -- lower_calls_check '^BUG: variable base is read before it is assigned \(hosted codegen\.cr: visit\(Var\)\)$' lowcall_yield_closure src/compiler/lower/lower.iyi || status=1
 prove_mutation "a class method through the bare generic name names its scope without type variables" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        return "#{owner.full_name}(#{printed.join(", ")})"' '        return owner.full_name' -- lower_calls_check || status=1
 prove_mutation "TypeNode#name(generic_args: false) keeps the generic arguments" "$REPO/src/compiler/macros/methods.iyi" \
@@ -1673,7 +1696,7 @@ prove_mutation "the printer writes uwtable as an attribute, not uwtable(sync)" "
 prove_mutation "a NoReturn def carries no noreturn attribute" "$REPO/src/compiler/lower/fun.iyi" \
   'Attribute.new("noreturn", 0_u64, nil, nil)' 'Attribute.new("nounwind", 0_u64, nil, nil)' -- lower_calls_check || status=1
 prove_mutation "a call to a def passes no arguments" "$REPO/src/compiler/lower/call.iyi" \
-  'inst = low.builder.call(func.fn_type, func, call_arguments(self_value, values), "")' 'inst = low.builder.call(func.fn_type, func, [] of Value, "")' -- lower_calls_check || status=1
+  'inst = low.builder.call(func.fn_type, func, args, "")' 'inst = low.builder.call(func.fn_type, func, [] of Value, "")' -- lower_calls_check || status=1
 prove_mutation "a NoReturn def call is not followed by unreachable" "$REPO/src/compiler/lower/call.iyi" \
   "  if ret.is_a?(NoReturnType)
     low.builder.unreachable" "  if ret.is_a?(NilType)

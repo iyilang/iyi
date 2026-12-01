@@ -1973,6 +1973,22 @@ pub class SemanticProgram < NonGenericModuleType
   # iyi: the typed dump's mode. Strict (the default) refuses a name the program
   # cannot resolve, as it always has; total mode records it and goes on.
   property total_mode : Bool = false
+  # The symbol names the program's typing met, each once, in the order it first typed them (hosted
+  # Program#symbols, which MainVisitor#visit(SymbolLiteral) adds to): a symbol's value is its index here.
+  getter symbols : Array(String) = [] of String
+  @symbol_indexes : Hash(String, Int32) = Hash(String, Int32).new
+
+  def add_symbol(name : String) : Nil
+    return if @symbol_indexes.has_key?(name)
+    @symbol_indexes[name] = @symbols.size
+    @symbols << name
+  end
+
+  # A symbol's value: its index in `symbols`, nil for a name typing never met.
+  def symbol_index?(name : String) : Int32?
+    @symbol_indexes[name]?
+  end
+
   # The program's normalizer holds the counters and prelude flag every generated-name
   # pass draws on, as hosted Program#new_temp_var_name does.
   getter normalizer : NormalizerProgram

@@ -1,0 +1,29 @@
+struct Item
+  @value : Int32
+
+  def initialize(@value : Int32)
+  end
+
+  def value : Int32
+    @value
+  end
+
+  def +(other : Item) : Item
+    Item.new(@value &+ other.value)
+  end
+end
+
+BASE = Item.new(4)
+# An operator that calls an ordinary def is a call, which neither the hosted MathInterpreter
+# nor LLVM's builder folds: the constant is initialised at run time.
+SUM = BASE + Item.new(3)
+
+def total : Int32
+  SUM.value
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(total)

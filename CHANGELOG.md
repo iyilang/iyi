@@ -706,6 +706,19 @@
 
 ### Changed
 
+- **The passes after typing read the program on `--threads` threads.**
+  The unsafe check, the missing-types pass and the reach proof's graph
+  walk read each reached def on a worker thread (`Iyi::WorkPool`) and
+  merge what they read in the order the serial walk met it, so a build's
+  output and every diagnostic are the same on any thread count; a
+  spawn's reach of the program's own unsafe modules is settled once per
+  strongly connected component of the call graph instead of walked per
+  spawn. Whether a type holds a `Pointer` no longer depends on which type
+  the check asks about first: `alias R = Array(R) | Pointer(Int32)` was
+  refused at one place or six depending on the order of the module's
+  calls. `bench/stale_reproducible.sh` RG8 holds what a build says across
+  `--threads 1`, 2 and 8 and both walk orders (`IYI_WALK_ORDER=last`).
+
 - **The self-host gates run as nine shards on each host, the body-typing
   gate is two, and the Windows shards start from one Linux job (#293,
   without its longer Linux limit).** `bench/selfhost_bodies_exercise.sh`

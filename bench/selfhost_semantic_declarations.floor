@@ -38,7 +38,7 @@ src/compiler/backend/llvm/translate.iyi 0
 src/compiler/backend/native.iyi 6
 src/compiler/codegen/codegen.iyi 258
 src/compiler/command/daemon.iyi 79
-src/compiler/command/driver.iyi 202
+src/compiler/command/driver.iyi 204
 src/compiler/command/execute.iyi 11
 src/compiler/compiler.iyi 52
 src/compiler/foundation/enums.iyi 12
@@ -314,11 +314,11 @@ src/std/enum.iyi 19
 src/std/enumerable.iyi 77
 src/std/env.iyi 42
 src/std/errno.iyi 38
-src/std/file.iyi 162
+src/std/file.iyi 168
 # Linux takes the `{% else %}` arm of the platform block at the top of the file (its syscall
 # layer, with its own architecture arms), which declares more than the Darwin arm. CI's Linux
-# host (x86-64) measures 170 of 170.
-src/std/file.iyi@linux 170
+# host (x86-64) measures 176 of 176 (run 46435058220, after open_new?, rename_new? and fsync).
+src/std/file.iyi@linux 176
 src/std/file_utils.iyi 20
 src/std/fileserver.iyi 7
 src/std/float.iyi 15
@@ -328,7 +328,7 @@ src/std/heap.iyi 13
 src/std/hpack.iyi 102
 src/std/hpke.iyi 135
 src/std/html.iyi 10
-src/std/http.iyi 635
+src/std/http.iyi 642
 src/std/http3.iyi 0
 src/std/http_proxy.iyi 5
 src/std/idna.iyi 56

@@ -96,6 +96,10 @@ reason, jobs = planned("bench/" + "std_tls_exercise" + ".sh")
 check("an unrelated exercise does not select freestanding wasm",
       "wasm-freestanding" not in jobs, f"{reason}: {sorted(jobs)}")
 
+reason, jobs = planned("tools/iyi-fetch/" + "fetch.iyi")
+check("the fetch helper selects its exercising jobs",
+      {"samples-surfaces", "samples", "darwin"} <= jobs, f"{reason}: {sorted(jobs)}")
+
 # Spelled in two pieces: this file runs in the docs job, and a name written
 # whole in its code would be a file the docs job runs.
 reason, jobs = planned("bench/" + "share_count" + ".cr")
@@ -158,6 +162,14 @@ for files, what in [
 reason, jobs = planned("src/iyi/string.iyi")
 check("an ordinary prelude change does not select component-only jobs",
       not {"selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
+      f"{reason}: {sorted(jobs)}")
+
+# Spelled in pieces, as above. The self-host driver finds its gates by two globs; when its check of
+# bench/selfhost_gates.known spelled a row's script after `bench/`, every bench script read as a file it runs.
+reason, jobs = planned("bench/" + "heap_codegen" + ".sh")
+check("a gate the self-host driver does not run selects its own jobs and no self-host job",
+      {"heap22", "darwin-heap22", "windows-heap22"} <= jobs
+      and not {"selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
       f"{reason}: {sorted(jobs)}")
 
 # The stage-one samples gate runs wherever the self-host jobs run; a sample change alone does not select them.

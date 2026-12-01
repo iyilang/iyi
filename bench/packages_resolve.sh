@@ -204,8 +204,12 @@ echo "  $old_hash -> $new_hash refused; the old graph and sum remain"
 # non-empty one is ENOTEMPTY, which the fetcher did not take for the race it
 # is. A `git` that finishes the other build's checkout while this one clones
 # makes every fetch lose, every run: the build must take the checkout it
-# found and leave no staging directory behind. POSIX only: Windows starts no
-# shell script as `git`.
+# found and leave no staging directory behind. A clone made only to read a
+# manifest stages under `mod/cache/vcs/<path>/@v` and is renamed to
+# `@v/v<version>` there; a checkout's clone stages beside the checkout and
+# is renamed to `<module>@v<version>`. The racing copy goes where the clone
+# is about to go, never anywhere else in the cache. POSIX only: Windows
+# starts no shell script as `git`.
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN* | Windows_NT) ;;
   *)
@@ -222,7 +226,10 @@ for a in "\$@"; do
   prev=\$a; remote=\$staging; staging=\$a
 done
 [ -n "\$tag" ] || exit 0
-target="\$(dirname "\$staging")/\$(basename "\$remote")@\$tag"
+case "\$(dirname "\$staging")" in
+  */@v) target="\$(dirname "\$staging")/\$tag" ;;
+  *) target="\$(dirname "\$staging")/\$(basename "\$remote")@\$tag" ;;
+esac
 [ -e "\$target" ] && exit 0
 cp -R "\$staging" "\$target" && rm -rf "\$target/.git" && echo "\$target" >> "$WORK/raced.txt"
 SH
@@ -233,7 +240,7 @@ SH
     }
     [ -s raced.txt ] || { echo "the racing git finished no checkout first, so this proved nothing"; exit 1; }
     ./app/app | grep -q 'hello from liba v1.1.0' || { echo "the build that lost the race runs the wrong code"; ./app/app; exit 1; }
-    left="$(find "$IYI_CACHE_DIR/mod" -maxdepth 3 -name 'fetch*' | head -3)"
+    left="$(find "$IYI_CACHE_DIR/mod" -name 'fetch*' | head -3)"
     [ -z "$left" ] || { echo "a lost race left its staging directory in the cache:"; echo "$left"; exit 1; }
     echo "  $(wc -l < raced.txt | tr -d ' ') fetches lost the race; the build took each checkout and left no staging"
     ;;
@@ -366,11 +373,13 @@ step "a mutated checkout is refused while iyi.sum is honest"
 # pins proved nothing and the step failed with the program printing its
 # ordinary answer. Asking the sum file ties the tree this mutates to the
 # entry this expects the refusal about, whatever MVS chose. The layout is
-# the fetcher's: `<cache>/mod/<path>@v<version>`.
+# the fetcher's, `<cache>/mod/<path>@v<version>`, named exactly: a search
+# for `liba@<version>` could find a tree elsewhere in the cache the build
+# never reads.
 pinned="$(awk '$1 == "example.test/user/liba" && $2 !~ /\/iyi\.mod$/ { print $2 }' app/iyi.sum)"
 [ -n "$pinned" ] || { echo "iyi.sum pins no version for liba:"; cat app/iyi.sum; exit 1; }
-checkout="$(find "$IYI_CACHE_DIR" -path "*liba@$pinned*" -name liba.iyi | head -1)"
-[ -n "$checkout" ] || { echo "no liba@$pinned checkout under $IYI_CACHE_DIR"; exit 1; }
+checkout="$IYI_CACHE_DIR/mod/example.test/user/liba@$pinned/liba.iyi"
+[ -f "$checkout" ] || { echo "no liba@$pinned checkout at $checkout"; exit 1; }
 grep -q 'hello from liba' "$checkout" || {
   echo "$checkout does not contain the string this step mutates:"
   cat "$checkout"

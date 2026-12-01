@@ -138,7 +138,8 @@ src/compiler/native/amd64/abi.iyi 58
 src/compiler/native/amd64/asm.iyi 70
 src/compiler/native/amd64/encode.iyi 135
 src/compiler/native/amd64/encode_fn.iyi 49
-src/compiler/native/amd64/isel.iyi 219
+# file shrank: the file holds 218 nodes and every one matches; this row was 219 while the file held more
+src/compiler/native/amd64/isel.iyi 218
 src/compiler/native/amd64/opcodes.iyi 18
 src/compiler/native/amd64/regs.iyi 39
 # file shrank: the file holds 36 nodes and every one matches; this row was 37 while the file held more
@@ -148,7 +149,7 @@ src/compiler/native/asm/constraints.iyi 24
 src/compiler/native/asm/inventory.iyi 75
 src/compiler/native/const_expr.iyi 22
 # file shrank: the file holds 55 nodes and every one matches; this row was 61 while the file held more
-src/compiler/native/driver.iyi 86
+src/compiler/native/driver.iyi 88
 src/compiler/native/emit.iyi 48
 # file shrank: the file holds 13 nodes and every one matches; this row was 15 while the file held more
 src/compiler/native/frame.iyi 14
@@ -162,7 +163,7 @@ src/compiler/native/link/macho_exe.iyi 155
 src/compiler/native/link/pe_exe.iyi 177
 src/compiler/native/link/pe_imports.iyi 5
 src/compiler/native/lower.iyi 60
-src/compiler/native/mir.iyi 143
+src/compiler/native/mir.iyi 146
 src/compiler/native/mir_clean.iyi 12
 src/compiler/native/mir_const.iyi 15
 src/compiler/native/obj/coff.iyi 138
@@ -171,7 +172,7 @@ src/compiler/native/obj/macho.iyi 179
 src/compiler/native/obj/object.iyi 106
 src/compiler/native/regalloc.iyi 15
 # file shrank: the file holds 83 nodes and every one matches; this row was 87 while the file held more
-src/compiler/native/regalloc_linear.iyi 102
+src/compiler/native/regalloc_linear.iyi 104
 src/compiler/native/rt/builtins_text.iyi 4
 src/compiler/native/rt/start_linux_amd64_text.iyi 4
 src/compiler/native/rt/start_wasm32_text.iyi 4
@@ -234,7 +235,7 @@ src/compiler/tools/link_pe.iyi 29
 src/compiler/tools/mod.iyi 8
 src/compiler/tools/native_amd64.iyi 39
 src/compiler/tools/native_asm.iyi 60
-src/compiler/tools/native_cg.iyi 57
+src/compiler/tools/native_cg.iyi 58
 src/compiler/tools/obj_coff.iyi 36
 src/compiler/tools/obj_elf.iyi 21
 src/compiler/tools/obj_macho.iyi 23

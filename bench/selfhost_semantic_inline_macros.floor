@@ -145,7 +145,7 @@ src/compiler/native/amd64/opcodes.iyi 101
 src/compiler/native/amd64/regs.iyi 40
 # file shrank: the file holds 18 declarations and every one agrees; this row was 19 while the file held more
 src/compiler/native/amd64/win64.iyi 24
-src/compiler/native/amd64/win64_eh.iyi 53
+src/compiler/native/amd64/win64_eh.iyi 54
 src/compiler/native/asm/constraints.iyi 29
 src/compiler/native/asm/inventory.iyi 76
 src/compiler/native/const_expr.iyi 11
@@ -164,7 +164,7 @@ src/compiler/native/link/pe_imports.iyi 6
 src/compiler/native/lower.iyi 44
 src/compiler/native/mir.iyi 234
 src/compiler/native/mir.iyi@darwin 306
-src/compiler/native/mir.iyi@linux 306
+src/compiler/native/mir.iyi@linux 318
 src/compiler/native/mir.iyi@windows 243
 src/compiler/native/mir_clean.iyi 4
 src/compiler/native/mir_const.iyi 7
@@ -174,7 +174,7 @@ src/compiler/native/obj/macho.iyi 220
 src/compiler/native/obj/object.iyi 200
 src/compiler/native/regalloc.iyi 5
 # file shrank: the file holds 104 declarations and every one agrees; this row was 106 while the file held more
-src/compiler/native/regalloc_linear.iyi 123
+src/compiler/native/regalloc_linear.iyi 125
 src/compiler/native/rt/builtins_text.iyi 5
 src/compiler/native/rt/start_linux_amd64_text.iyi 5
 src/compiler/native/rt/start_wasm32_text.iyi 5
@@ -202,7 +202,7 @@ src/compiler/semantic/instance_vars.iyi 68
 src/compiler/semantic/lib_call.iyi 37
 src/compiler/semantic/literal_expander.iyi 65
 src/compiler/semantic/macro_bindings.iyi 9
-src/compiler/semantic/main_visitor.iyi 491
+src/compiler/semantic/main_visitor.iyi 492
 src/compiler/semantic/match.iyi 58
 src/compiler/semantic/math_interpreter.iyi 59
 src/compiler/semantic/method_lookup.iyi 31
@@ -212,7 +212,7 @@ src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 38
 src/compiler/semantic/share.iyi 35
 src/compiler/semantic/spawn_placement.iyi 112
-src/compiler/semantic/top_level.iyi 607
+src/compiler/semantic/top_level.iyi 608
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197

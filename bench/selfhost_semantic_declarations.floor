@@ -138,7 +138,8 @@ src/compiler/native/amd64/abi.iyi 45
 src/compiler/native/amd64/asm.iyi 68
 src/compiler/native/amd64/encode.iyi 133
 src/compiler/native/amd64/encode_fn.iyi 35
-src/compiler/native/amd64/isel.iyi 188
+# file shrank: the file holds 187 declarations and every one agrees; this row was 188 while the file held more
+src/compiler/native/amd64/isel.iyi 187
 src/compiler/native/amd64/opcodes.iyi 101
 src/compiler/native/amd64/regs.iyi 40
 # file shrank: the file holds 18 declarations and every one agrees; this row was 19 while the file held more
@@ -160,7 +161,7 @@ src/compiler/native/link/macho_exe.iyi 153
 src/compiler/native/link/pe_exe.iyi 168
 src/compiler/native/link/pe_imports.iyi 6
 src/compiler/native/lower.iyi 48
-src/compiler/native/mir.iyi 274
+src/compiler/native/mir.iyi 283
 src/compiler/native/mir_clean.iyi 4
 src/compiler/native/mir_const.iyi 7
 src/compiler/native/obj/coff.iyi 132
@@ -169,7 +170,7 @@ src/compiler/native/obj/macho.iyi 174
 src/compiler/native/obj/object.iyi 180
 src/compiler/native/regalloc.iyi 5
 # file shrank: the file holds 78 declarations and every one agrees; this row was 80 while the file held more
-src/compiler/native/regalloc_linear.iyi 98
+src/compiler/native/regalloc_linear.iyi 100
 src/compiler/native/rt/builtins_text.iyi 5
 src/compiler/native/rt/start_linux_amd64_text.iyi 5
 src/compiler/native/rt/start_wasm32_text.iyi 5

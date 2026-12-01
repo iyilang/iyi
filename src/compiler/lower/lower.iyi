@@ -1148,9 +1148,10 @@ pub def codegen_assign(low : Lowerer, node : Assign) : Nil
   end
   var = low.current_context.vars[target.name]?
   v_var = var.as(LowerVar)
-  if v_var.closure_slot || v_var.type.full_name != vt.full_name || (v.type.pointer? && low.typer.passed_indirectly?(vt))
+  if v_var.closure_slot || v_var.type.full_name != vt.full_name || low.typer.passed_indirectly?(vt)
     # A value of another type than the variable goes through the casts slice (the hosted upcast into a union), and a
-    # value passed indirectly is copied from memory to memory there (hosted store_value).
+    # value passed indirectly is copied from memory to memory there (hosted store_value), which names one that
+    # arrives in no memory.
     assign(low, v_var.pointer, v_var.type, vt, v)
   elsif !vt.is_a?(NilType)
     # Passed-by-value aggregates can be represented by their address while

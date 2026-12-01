@@ -378,7 +378,9 @@ prove_mutation "a constant passed indirectly is refused" "$REPO/src/compiler/low
   "  if !passed_by_value?(t) || low.typer.passed_indirectly?(t)
     refuse_port(\"lower: constant #{const.full_name} requires an unsupported aggregate initializer" -- lowglob_check lowglob_const_large_struct '^lower: constant VALUE requires an unsupported aggregate initializer' || status=1
 prove_mutation "a constant passed indirectly is stored as a variable is, its holes cleared" "$REPO/src/compiler/lower/const.iyi" \
-  "    if low.typer.passed_indirectly?(t) && val.type.pointer?" "    if false" -- lowglob_check || status=1
+  "    if low.typer.passed_indirectly?(t)
+      # Hosted create_initialize_const_function" "    if false
+      # Hosted create_initialize_const_function" -- lowglob_check || status=1
 prove_mutation "the copy into a constant passed indirectly assumes no overlap" "$REPO/src/compiler/lower/const.iyi" \
   "      copy_value(low, global, val, t, false)" "      copy_value(low, global, val, t, true)" -- lowglob_check || status=1
 prove_mutation "an operator constant that calls an ordinary def is refused as foldable" "$REPO/src/compiler/lower/const.iyi" \

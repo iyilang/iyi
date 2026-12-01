@@ -1,0 +1,151 @@
+# A value passed indirectly with exactly IYI_HOLES_MAX (64) holes: hosted writes each hole as zero after the copy
+# (`iyi_holes(type).size > IYI_HOLES_MAX` is false), where one more hole zeroes the slot and copies over it.
+struct Pair
+  def initialize(@small : Int8, @wide : Int64)
+  end
+end
+
+struct Holes64
+  @p0 : Pair
+  @p1 : Pair
+  @p2 : Pair
+  @p3 : Pair
+  @p4 : Pair
+  @p5 : Pair
+  @p6 : Pair
+  @p7 : Pair
+  @p8 : Pair
+  @p9 : Pair
+  @p10 : Pair
+  @p11 : Pair
+  @p12 : Pair
+  @p13 : Pair
+  @p14 : Pair
+  @p15 : Pair
+  @p16 : Pair
+  @p17 : Pair
+  @p18 : Pair
+  @p19 : Pair
+  @p20 : Pair
+  @p21 : Pair
+  @p22 : Pair
+  @p23 : Pair
+  @p24 : Pair
+  @p25 : Pair
+  @p26 : Pair
+  @p27 : Pair
+  @p28 : Pair
+  @p29 : Pair
+  @p30 : Pair
+  @p31 : Pair
+  @p32 : Pair
+  @p33 : Pair
+  @p34 : Pair
+  @p35 : Pair
+  @p36 : Pair
+  @p37 : Pair
+  @p38 : Pair
+  @p39 : Pair
+  @p40 : Pair
+  @p41 : Pair
+  @p42 : Pair
+  @p43 : Pair
+  @p44 : Pair
+  @p45 : Pair
+  @p46 : Pair
+  @p47 : Pair
+  @p48 : Pair
+  @p49 : Pair
+  @p50 : Pair
+  @p51 : Pair
+  @p52 : Pair
+  @p53 : Pair
+  @p54 : Pair
+  @p55 : Pair
+  @p56 : Pair
+  @p57 : Pair
+  @p58 : Pair
+  @p59 : Pair
+  @p60 : Pair
+  @p61 : Pair
+  @p62 : Pair
+  @p63 : Pair
+
+  def initialize(pair : Pair)
+    @p0 = pair
+    @p1 = pair
+    @p2 = pair
+    @p3 = pair
+    @p4 = pair
+    @p5 = pair
+    @p6 = pair
+    @p7 = pair
+    @p8 = pair
+    @p9 = pair
+    @p10 = pair
+    @p11 = pair
+    @p12 = pair
+    @p13 = pair
+    @p14 = pair
+    @p15 = pair
+    @p16 = pair
+    @p17 = pair
+    @p18 = pair
+    @p19 = pair
+    @p20 = pair
+    @p21 = pair
+    @p22 = pair
+    @p23 = pair
+    @p24 = pair
+    @p25 = pair
+    @p26 = pair
+    @p27 = pair
+    @p28 = pair
+    @p29 = pair
+    @p30 = pair
+    @p31 = pair
+    @p32 = pair
+    @p33 = pair
+    @p34 = pair
+    @p35 = pair
+    @p36 = pair
+    @p37 = pair
+    @p38 = pair
+    @p39 = pair
+    @p40 = pair
+    @p41 = pair
+    @p42 = pair
+    @p43 = pair
+    @p44 = pair
+    @p45 = pair
+    @p46 = pair
+    @p47 = pair
+    @p48 = pair
+    @p49 = pair
+    @p50 = pair
+    @p51 = pair
+    @p52 = pair
+    @p53 = pair
+    @p54 = pair
+    @p55 = pair
+    @p56 = pair
+    @p57 = pair
+    @p58 = pair
+    @p59 = pair
+    @p60 = pair
+    @p61 = pair
+    @p62 = pair
+    @p63 = pair
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+def keep(value : Holes64) : Holes64
+  value
+end
+
+kept = keep(Holes64.new(Pair.new(1_i8, 2_i64)))
+LibC.exit(7)

@@ -1,0 +1,21 @@
+# Hosted MathInterpreter looks every path up from the namespace of the constant being folded, also inside another
+# constant's value it reaches (math_interpreter.cr:171): from B, `Y` in A::X's value names nothing, so B::Z is not
+# folded and is initialised at run time by `~B::Z:const_init`.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+module A
+  Y = 1
+  X = Y + 1
+end
+
+module B
+  Z = A::X * 2
+end
+
+LibC.exit(B::Z)

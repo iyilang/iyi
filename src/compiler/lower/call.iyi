@@ -86,7 +86,8 @@ import compiler/types/types::{GenericModuleInstanceType}
 # counts: hosted typing expands it to a NumberLiteral and cleanup puts the literal in its place (cleanup_transformer.cr
 # transform(ExpandableNode)), so `def width; sizeof(T); end` is inlined at each call and defines no function.
 pub def literal_body?(low : Lowerer, body : ASTNode) : Bool
-  body.is_a?(Nop) || body.is_a?(NilLiteral) || body.is_a?(BoolLiteral) || body.is_a?(NumberLiteral) || body.is_a?(CharLiteral) || (body.is_a?(SizeOf) && folded_size_of?(low, body.as(SizeOf)))
+  body.is_a?(Nop) || body.is_a?(NilLiteral) || body.is_a?(BoolLiteral) || body.is_a?(NumberLiteral) || body.is_a?(CharLiteral) ||
+    body.is_a?(StringLiteral) || body.is_a?(SymbolLiteral) || (body.is_a?(SizeOf) && folded_size_of?(low, body.as(SizeOf)))
 end
 
 # Whether hosted typing folds this `sizeof` to an Int32 literal (main_visitor.cr:3231-3259): its operand has a type
@@ -379,6 +380,10 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       # (`Mutex.holder_may_run?` inside `Mutex(T)`: its owner is the generic class's plain metaclass, which hosted
       # passed_as_self? never passes). An unqualified call to another method on its own metaclass uses the same class owner.
       if (ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType)
+        # A receiverless generated `new` there infers its instance as receiver_owner says; typing recorded none.
+        if ct.is_a?(GenericClassType) && node.name == "new" && low.analysed.call_receiver?(node).nil? && !written_generic_new?(low, ct.as(ModuleType).metaclass.as(MetaclassType), node)
+          pending_visit_node("the receiver of new is the uninstantiated generic #{ct.as(ModuleType).metaclass.full_name}: typing has not instantiated the owner")
+        end
         if ct.as(ModuleType).metaclass.defs[node.name]?
           class_owner = ct
         elsif target = low.analysed.target_def?(node)
@@ -450,10 +455,17 @@ end
 def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node : Def, ret : Type, self_type : Type?, self_value : Value?, class_owner : Type?, arg_types : Array(Type), values : Array(Value), address : Bool) : Nil
   body = inline_body(low, def_node)
   if literal_body?(low, body)
-    if ret.is_a?(NilType)
-      low.last = llvm_nil(low)
-    elsif low.needs_value
+    # Hosted try_inline_call: with a value wanted, the literal is visited (a string literal makes its global) and
+    # inline_call_return_value makes it the call's type: nil for a Nil def, otherwise the literal upcast.
+    if low.needs_value
       visit_node(low, body)
+      if ret.is_a?(NilType)
+        low.last = llvm_nil(low)
+      elsif (body_t = low.analysed.type_of?(body)) && body_t.as(Type).full_name != ret.full_name && !low.last.nil?
+        low.last = upcast(low, low.last.as(Value), body_t.as(Type), ret)
+      end
+    elsif ret.is_a?(NilType)
+      low.last = llvm_nil(low)
     end
     return
   end
@@ -464,7 +476,9 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
       end
       if low.needs_value
         if sv = self_value
-          low.last = address && self_by_pointer?(st) ? sv.as(Value) : self_as_value(low, sv.as(Value), st)
+          # Hosted try_inline_call leaves the receiver's address: a self passed indirectly stays in memory.
+          keep = self_by_pointer?(st) && (address || low.typer.passed_indirectly?(st))
+          low.last = keep ? sv.as(Value) : self_as_value(low, sv.as(Value), st)
         end
       end
     elsif co = class_owner

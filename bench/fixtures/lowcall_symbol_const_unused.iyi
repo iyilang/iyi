@@ -1,0 +1,3 @@
+# A constant nothing reads is never typed, and its symbol is never numbered: the table holds `:first` alone.
+UNUSED = :unused_const
+a = :first

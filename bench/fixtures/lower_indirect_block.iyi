@@ -1,0 +1,110 @@
+# A value above 128 bytes through blocks: a yielded argument, a block's value, next and break with a value, and a
+# return from inside a block, each copied through memory as hosted does (memcpy into the return slot).
+struct Large
+  @tag : Int8
+  @a : Int64
+  @b : Int64
+  @c : Int64
+  @d : Int64
+  @e : Int64
+  @f : Int64
+  @g : Int64
+  @h : Int64
+  @i : Int64
+  @j : Int64
+  @k : Int64
+  @l : Int64
+  @m : Int64
+  @n : Int64
+  @o : Int64
+  @p : Int64
+  @q : Int64
+
+  def initialize(value : Int64)
+    @tag = 1_i8
+    @a = value
+    @b = value
+    @c = value
+    @d = value
+    @e = value
+    @f = value
+    @g = value
+    @h = value
+    @i = value
+    @j = value
+    @k = value
+    @l = value
+    @m = value
+    @n = value
+    @o = value
+    @p = value
+    @q = value
+  end
+
+  def value : Int64
+    @q
+  end
+
+  def set(v : Int64) : Int64
+    @q = v
+    v
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+class Holder
+  def initialize(@large : Large)
+  end
+
+  def each(&) : Nil
+    yield @large
+    yield Large.new(5_i64)
+  end
+
+  def map(&) : Large
+    yield @large
+  end
+
+  def find(&) : Large
+    yield @large
+    Large.new(0_i64)
+  end
+end
+
+def first(h : Holder) : Large
+  h.each do |x|
+    return x
+  end
+  Large.new(0_i64)
+end
+
+def with(l : Large, &) : Int64
+  yield l
+end
+
+h = Holder.new(Large.new(1_i64))
+sum = 0_i64
+h.each do |x|
+  sum = sum &+ x.value
+end
+m = h.map do |x|
+  Large.new(x.value &+ 10_i64)
+end
+n = h.map do |x|
+  next x if x.value == 1_i64
+  Large.new(0_i64)
+end
+b = h.find do |x|
+  break Large.new(20_i64) if x.value == 1_i64
+end
+f = first(h)
+w = with(Large.new(3_i64)) do |x|
+  x.value
+end
+LibC.exit((sum &+ m.value &+ n.value &+ b.value &+ f.value &+ w) == 8_i64 ? 7 : 1)

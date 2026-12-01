@@ -133,7 +133,8 @@ passed=0
 # its hosted symbol and the naming mutation are checked independently below.
 # lower_abstract_def_implemented differs in two symbol names only (NEEDS.md, lowering
 # core: the default new of a subclass of a generic instance, and splat parameter names).
-KNOWN_DIVERGED="lower_string_nonascii lower_name_pointer_union lower_abstract_def_implemented"
+# lower_string_nonascii left the list when the IR parser read a quoted name's `\HH` as one byte.
+KNOWN_DIVERGED="lower_name_pointer_union lower_abstract_def_implemented"
 
 # A failed compiler or missing oracle module must count as a divergence. Keep
 # the same counter path in this direct negative control and the fixture loop.

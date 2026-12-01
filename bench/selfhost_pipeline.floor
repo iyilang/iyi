@@ -159,6 +159,13 @@ bench/fixtures/lowcall_ivar_initializers.iyi run-equal
 bench/fixtures/lowcall_ivar_initializers.iyi@linux-x86_64 native
 bench/fixtures/lowcall_link_framework.iyi native
 bench/fixtures/lowcall_link_framework.iyi@linux-x86_64 native
+bench/fixtures/lowcall_macro_type_class_body.iyi run-equal
+bench/fixtures/lowcall_macro_type_derive.iyi run-equal
+bench/fixtures/lowcall_macro_type_instance_method.iyi run-equal
+bench/fixtures/lowcall_macro_type_macro_call.iyi run-equal
+bench/fixtures/lowcall_macro_type_module_body.iyi run-equal
+bench/fixtures/lowcall_macro_type_splat_body.iyi run-equal
+bench/fixtures/lowcall_macro_type_top_level.iyi run-equal
 bench/fixtures/lowcall_meta_args.iyi run-equal
 bench/fixtures/lowcall_meta_args.iyi@linux-x86_64 native
 bench/fixtures/lowcall_meta_builtin.iyi run-equal

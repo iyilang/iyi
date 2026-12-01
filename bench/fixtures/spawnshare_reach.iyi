@@ -39,6 +39,34 @@ def send_handle : Int32
   LibSpawnshare.abs(Handle.new)
 end
 
+# A literal a `defer` node holds runs when the node is popped: the code that
+# pushes the node reaches it (hosted `@defer_literals`).
+def defer_list : Nil
+  __iyi_defer_push_node(IyiDeferNode.new(-> { LIST.size; nil }))
+end
+
+# `go` is typed once for `Shape+`: self may be a Square, which writes `@n`.
+class Shape
+  @n = 0
+
+  def n : Int32
+    @n
+  end
+
+  def go
+    group do |g|
+      g.spawn { n } # hosted: stays; site: virtual_self
+      nil
+    end
+  end
+end
+
+class Square < Shape
+  def bump : Int32
+    @n += 1
+  end
+end
+
 class Inner
   getter n : Int32
 
@@ -177,6 +205,8 @@ Latch.bumper
 Latch.spawn_reading
 Tally.new.spawn_bumping
 Outer.new(Inner.new(1)).go
+shapes = [Shape.new, Square.new] of Shape
+shapes[0].go
 other
 point = Point.new(1)
 holder = [1]
@@ -190,7 +220,8 @@ group do |g|
   g.spawn { claimed_size }        # hosted: parallel; gap: ReachProof; site: safe_reach
   g.spawn { stale_size }          # hosted: stays; site: stale_claim
   g.spawn { puts 1 }              # hosted: parallel; site: std_claim
-  g.spawn { send_handle }         # hosted: stays; site: lib_to_unsafe
+  g.spawn { send_handle }         # hosted: stays; gap: to_unsafe method, which the port does not type; site: lib_to_unsafe
+  g.spawn { defer_list }          # hosted: stays; site: defer_literal
   g.spawn { helper }              # hosted: parallel; site: own_param_call
   g.spawn { point.x }             # hosted: parallel; site: struct_capture
   g.spawn { holder.is_a?(Int32) } # hosted: parallel; gap: may be dropped by hosted cleanup; site: isa_fold

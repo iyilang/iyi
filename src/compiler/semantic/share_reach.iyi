@@ -551,7 +551,7 @@ class ReachScanner < Visitor
       hands(node, target)
     end
     if lib_target = visitor.lib_call_target?(node)
-      lib_call(lib_target)
+      lib_call(node, lib_target)
     end
     obj = node.obj
     if obj.is_a?(Path)
@@ -566,14 +566,13 @@ class ReachScanner < Visitor
     true
   end
 
-  # A lib call (hosted target_defs = [external]): the `to_unsafe` each argument is replaced by is a call the walk
-  # enters, and a proc handed to the C function is handed on (hosted `hands` on the external: a pass, or a forwarded
-  # parameter of the def around).
-  def lib_call(lib_target : LibCallTarget) : Nil
-    lib_target.to_unsafe_target.each do |target|
-      if definition = target.definition
-        @calls << definition if @defs.add(definition.node_id)
-      end
+  # A lib call (hosted target_defs = [external]): hosted replaces each argument a `to_unsafe` method converts with
+  # a typed call of it, which the walk enters; the port records only the lookup (`LibCall.to_unsafe_target`) and
+  # never types that body, so its facts are unknown. A proc handed to the C function is handed on (hosted `hands`
+  # on the external: a pass, or a forwarded parameter of the def around).
+  def lib_call(node : Call, lib_target : LibCallTarget) : Nil
+    unless lib_target.to_unsafe_index.empty?
+      unsure("a lib call at #{node.location} converts an argument by its to_unsafe method, which the port does not type")
     end
     lib_target.arg_nodes.each do |arg|
       next if arg.is_a?(ProcLiteral)

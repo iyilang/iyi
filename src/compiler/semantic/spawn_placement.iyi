@@ -245,12 +245,15 @@ pub class SpawnAnalysis
   getter ordered : Array(SpawnVerdict)
   getter pool_site : String?
   getter pool_proven : Bool
+  # The first spawn the walk reaches that is not kept as written, whatever proves the pool after it (sidecar only).
+  getter first_site : String?
 
   def initialize
     @verdicts = NodeMap(SpawnVerdict).new
     @ordered = [] of SpawnVerdict
     @pool_site = nil
     @pool_proven = false
+    @first_site = nil
   end
 
   def reached? : Bool
@@ -265,6 +268,7 @@ pub class SpawnAnalysis
 
   def unproven(site : String) : Nil
     @pool_site = site if @pool_site.nil?
+    @first_site = site if @first_site.nil?
   end
 
   def proven(site : String) : Nil
@@ -604,8 +608,10 @@ pub class SpawnProofs
         return uncertain("the block captures `#{capture.name}`, which is assigned again; hosted check_thread_capture_assigned_once is not ported")
       end
     end
+    # Hosted asks Share.reason of the def's owner (cleanup_transformer.cr:986-994): the type self is typed as, a
+    # virtual base only where the def was typed once for the base and its subclasses, as hosted's owner is.
     if self_type = walk.self_capture
-      proof = @share.proof_for_self(self_type)
+      proof = @share.proof(self_type)
       if why = proof.reason
         return uncertain("the capture of self may be dropped by hosted cleanup") if walk.self_tentative
         return ShareProof.new("the block captures `self : #{self_type}`, which is not Share: #{why} (SPEC.md III.4.4)", nil)

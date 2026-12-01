@@ -47,12 +47,13 @@ for number, line in enumerate(lines, 1):
     if re.search(r'\bg\.spawn\b' if kind == 'process' else r'\bg\.spawn', line):
         if kind in ('corpus', 'branch', 'names', 'reach'):
             # `gap: why` is a site the port leaves unproven (refused) where hosted gave a verdict: the NEEDS list.
-            match = re.search(r'# hosted: (stays|parallel|own|unit|none)(; gap: [^;#]+)?', line)
+            # *why* is words of the native reason, so the site is unproven for the cause the list names.
+            match = re.search(r'# hosted: (stays|parallel|own|unit|none)(?:; gap: ([^;#]+))?', line)
             if not match:
                 raise SystemExit(f'FAIL {source.name}:{number}: missing hosted annotation')
-            sites[number] = (match.group(1), bool(match.group(2)))
+            sites[number] = (match.group(1), (match.group(2) or '').strip())
         else:
-            sites[number] = ('stays', False)
+            sites[number] = ('stays', '')
 if not sites:
     raise SystemExit(f'FAIL {source}: no spawn sites found')
 notes = {}
@@ -99,6 +100,8 @@ for number, (expected, gap) in sites.items():
     for placement, reason in native:
         if placement != wanted:
             raise SystemExit(f'FAIL {source.name}:{number}: native {placement}, expected {wanted}: {reason}')
+        if gap and gap not in reason:
+            raise SystemExit(f'FAIL {source.name}:{number}: unproven for another cause than `{gap}`: {reason}')
         if wanted == 'as-written':
             without_module = [re.sub(r' \(module `[^`]+`\)', '', note) for note in host]
             if not any(reason in note for note in without_module):
@@ -135,7 +138,7 @@ check_fixture() {
   fi
 }
 
-# The sidecar's lowering row is the site the pool reach walk actually reports.
+# The sidecar's pool row is the site the pool reach walk actually stops at.
 reach_is() {
   "$PY" - "$(native_path "$branch")" "$(native_path "$1")" "$2" <<'PY'
 import pathlib, re, sys
@@ -148,12 +151,11 @@ if len(sites) != 1:
 reached = []
 for line in sidecar.read_text().splitlines():
     cols = line.split('\t')
-    if (len(cols) >= 4 and cols[0] == 'lowering' and cols[2] == 'lowering core'
-            and cols[3].startswith('spawn classification is not ported')):
+    if len(cols) == 3 and cols[0] == 'pool':
         reached.append(cols[1])
 if len(reached) != 1:
-    raise SystemExit(f'FAIL: expected one pool-reach refusal, got {reached!r}')
-match = re.match(r'^(.*):(\d+):(\d+)$', reached[0])
+    raise SystemExit(f'FAIL: expected one pool row, got {reached!r}')
+match = re.match(r'^(.*):(\d+):(\d+)(?: in .*)?$', reached[0])
 if not match or pathlib.Path(match.group(1)).name != source.name or int(match.group(2)) != sites[0]:
     raise SystemExit(f'FAIL: expected reached site {label} at {source.name}:{sites[0]}, got {reached[0]}')
 print(f'pool reach: {label} at {source.name}:{sites[0]}')
@@ -255,8 +257,39 @@ prove_mutation 'a receiverless call of a self method captures nothing' "$REPO/sr
   '    capture_self if receiverless_self?(node)' '    nil' -- check_site_mutation receiverless_self pooled m-self || exit 1
 prove_mutation 'the reach walk follows no call' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '      @calls << target if @defs.add(target.node_id)' '      @defs.add(target.node_id)' -- check_site_mutation reached_constant pooled m-calls || exit 1
-prove_mutation '@[SafeReach] state is refused' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      next if named.claim' '      next if false && named.claim' -- check_site_mutation safe_reach as-written m-claim || exit 1
+prove_mutation 'a user @[SafeReach] is trusted unproven' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      next if named.claim && named.proven' '      next if named.claim' -- check_site_mutation safe_reach pooled m-claim || exit 1
+prove_mutation 'a std @[SafeReach] is refused' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      next if named.claim && named.proven' '      next if false && named.claim' -- check_site_mutation std_claim unproven m-std-claim || exit 1
+prove_mutation 'a claim outlives the declaration it precedes' "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      const.safe_reach = reach_claim(@pending_annotations)
+      @pending_annotations = [] of Annotation' \
+  '      const.safe_reach = reach_claim(@pending_annotations)' -- check_site_mutation stale_claim unproven m-stale || exit 1
+prove_mutation 'what self cannot be read for is read as Share' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      if why = proof.uncertain
+        return uncertain(why)
+      end
+    end
+    # ShareReach#reach' \
+  '    end
+    # ShareReach#reach' -- check_site_mutation self_field_macro pooled m-self-unsure || exit 1
+prove_mutation 'a virtual type is its base alone' "$REPO/src/compiler/semantic/share.iyi" \
+  '      TypeQueries.all_subclasses(base).each do |subclass|' '      ([] of Type).each do |subclass|' -- check_site_mutation virtual_self pooled m-virtual || exit 1
+prove_mutation 'a class variable written in a proc literal reads as unwritten' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    @in_proc += 1
+    node.def.body.accept(self)' '    @in_proc += 1' -- check_site_mutation class_var_proc_write pooled m-cvar-proc || exit 1
+prove_mutation 'a class variable an is_a? may fold away is a kept name' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      tentative = walk.tentative_class_var?(node.name)' '      tentative = false' -- check_site_mutation isa_fold_class_var as-written m-isa-cvar || exit 1
+prove_mutation 'macro text calling a macro reads as write-free' "$REPO/src/compiler/semantic/share.iyi" \
+  '        return false if !word.empty? && @macro_names.includes?(word)' '        nil' -- check_site_mutation macro_if_macro_call pooled m-text-macro || exit 1
+prove_mutation 'a shift assignment in macro text reads as write-free' "$REPO/src/compiler/semantic/share.iyi" \
+  "      next if (before == '<' || before == '>') && earlier != before" "      next if before == '<' || before == '>'" -- check_site_mutation shift_assign pooled m-text-shift || exit 1
+prove_mutation 'text spliced from a constant reads as write-free' "$REPO/src/compiler/semantic/share.iyi" \
+  '    return false unless spliced_from_type?(text)' '    return false unless true || spliced_from_type?(text)' -- check_site_mutation spliced_text pooled m-text-splice || exit 1
+prove_mutation 'a lib argument converted by to_unsafe reaches nothing' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '      unsure("a lib call at #{node.location} converts an argument by its to_unsafe method, which the port does not type")' '      nil' -- check_site_mutation lib_to_unsafe pooled m-to-unsafe || exit 1
+prove_mutation 'a literal a defer node holds is an ordinary argument' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '        deferred = owner.as(MetaclassType).instance_type.to_s == "IyiDeferNode" && !@reach.prelude_at?(@home)' '        deferred = false' -- check_site_mutation defer_literal pooled m-defer || exit 1
 prove_mutation 'a def calling its own proc parameter reaches every literal of its type' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '    if name = own_param(node.obj)' '    if name = own_param(nil)' -- check_site_mutation own_param_call as-written m-param || exit 1
 prove_mutation 'macro code is never read as write-free' "$REPO/src/compiler/semantic/share.iyi" \

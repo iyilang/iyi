@@ -46,25 +46,6 @@ pub class ShareFacts
     ShareWitness.new(self).witness(type)
   end
 
-  # Hosted check_block_captures asks Share.reason of the def's owner (cleanup_transformer.cr:986-994). Typing an
-  # inherited def can give self the owner's virtual type here: hosted's owner may be the base or any subclass, so
-  # the answer is exact only when every one of them answers alike (each not Share, or each Share).
-  def proof_for_self(type : Type) : ShareProof
-    if type.is_a?(VirtualType)
-      base = type.as(VirtualType).base_type
-      answer = proof(base)
-      return answer if answer.uncertain
-      TypeQueries.all_subclasses(base).each do |subclass|
-        sub = proof(subclass)
-        if sub.uncertain || sub.reason.nil? != answer.reason.nil?
-          return ShareProof.new(nil, "self may be #{subclass}, whose Share answer differs from #{base}'s, and hosted asks the def's owner")
-        end
-      end
-      return answer
-    end
-    proof(type)
-  end
-
   def mutations(type : Type) : Hash(String, String)
     id = type.object_id
     if cached = @mutations[id]?

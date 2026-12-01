@@ -7,7 +7,7 @@ Three sets of defined function names must be equal: the functions holding a `pre
 loops check), the `$runtime` copies (library defs compiled for the runtime), and the proc literals (`~proc...`, whose
 names spell the file a literal is written in). Hosted's module must show the fixture's intent: a checking function
 whose name starts with CHECKED, at least one runtime copy, and a proc literal whose name holds PROC (a file name
-spelled with `/`; a Windows host's `\` reads as `/` here).
+spelled with `/`; a Windows host's separator, written `\\` in hosted's module, reads as `/` here).
 
 Exit 0: the sets agree. Exit 1: they do not (one `decisive:` line, then up to ten names each side holds alone).
 Exit 2: the script could not judge (a crash is never a caught mutation).
@@ -44,7 +44,7 @@ def main():
     intent = [
         ("checking functions", lambda n: n.startswith(checked)),
         ("$runtime copies", lambda n: True),
-        ("proc literals", lambda n: proc in n.replace("\\", "/")),
+        ("proc literals", lambda n: proc in re.sub(r"\\+", "/", n)),
     ]
     for kind, wanted in intent:
         if not any(wanted(n) for n in hosted[kind]):

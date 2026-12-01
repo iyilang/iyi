@@ -524,6 +524,7 @@ bench/fixtures/lower_uninitialized.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_uninitialized_value.iyi run-equal
 bench/fixtures/lower_uninitialized_value.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_union_block_dispatch.iyi declarations
+bench/fixtures/lower_union_block_dispatch.iyi@linux-x86_64 declarations
 bench/fixtures/lower_union_block_jumps.iyi run-equal
 bench/fixtures/lower_union_block_jumps.iyi@linux-x86_64 native
 bench/fixtures/lower_union_consumers.iyi run-equal

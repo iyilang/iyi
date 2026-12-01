@@ -1,0 +1,177 @@
+abstract class Node
+end
+
+class Leaf < Node
+  def available : Bool
+    true
+  end
+end
+
+class Other
+end
+
+class Ledger
+  def self.record(node : Node? = nil) : Int32
+    node ? 1 : 2
+  end
+
+  def self.take(value : Int32? = nil) : Int32
+    value ? value : -1
+  end
+
+  def self.multiple(value : Leaf | Other | Nil) : Int32
+    value.nil? ? 3 : 4
+  end
+end
+
+class Counter
+  def initialize
+    @calls = 0
+  end
+
+  def leaf : Leaf
+    @calls += 1
+    Leaf.new
+  end
+
+  def nothing : Nil
+    @calls += 1
+    nil
+  end
+
+  def calls : Int32
+    @calls
+  end
+end
+
+# The default lookup gives the condition a statically known value, while the
+# if expression retains the joined Node? type at the call site.
+def record_lookup(site : Node, lookup : Proc(Int32, Node?)? = nil) : Int32
+  Ledger.record(lookup.nil? ? nil : site)
+end
+
+def record_literals(site : Node) : Int32
+  Ledger.record(true ? nil : site) + Ledger.record(false ? site : nil) + Ledger.record(nil ? site : nil)
+end
+
+def record_responds(site : Leaf) : Int32
+  Ledger.record(site.responds_to?(:missing_method) ? site : nil) + Ledger.record(site.responds_to?(:available) ? nil : site)
+end
+
+def record_type_tests(site : Leaf) : Int32
+  Ledger.record(site.is_a?(Leaf) ? nil : site) + Ledger.record(!site.is_a?(Leaf) ? site : nil) + Ledger.record(site.is_a?(Other) ? site : nil) + Ledger.record(!site.is_a?(Other) ? nil : site)
+end
+
+def record_effectful_test(counter : Counter, site : Node) : Int32
+  Ledger.record(counter.leaf.is_a?(Leaf) ? nil : site)
+end
+
+def record_nil_condition(site : Node, lookup : Proc(Int32, Node?)? = nil) : Int32
+  Ledger.record(lookup ? site : nil)
+end
+
+def record_nil_effect(counter : Counter, site : Node) : Int32
+  Ledger.record(counter.nothing ? site : nil)
+end
+
+def choose(site : Node, lookup : Proc(Int32, Node?)? = nil) : Node?
+  lookup.nil? ? nil : site
+end
+
+def choose_proc(lookup : Proc(Int32, Node?)? = nil) : Proc(Int32, Node?)?
+  lookup.nil? ? nil : lookup
+end
+
+def assign_lookup(site : Node, lookup : Proc(Int32, Node?)? = nil) : Int32
+  held = lookup.nil? ? nil : site
+  Ledger.record(held)
+end
+
+def record_if_set(site : Node, lookup : Proc(Int32, Node?)? = nil) : Int32
+  Ledger.record((site if lookup))
+end
+
+def assign_unless_unset(site : Node, lookup : Proc(Int32, Node?)? = nil) : Int32
+  held = (site unless lookup.nil?)
+  Ledger.record(held)
+end
+
+def take_lookup(lookup : Proc(Int32, Node?)? = nil) : Int32
+  Ledger.take(lookup.nil? ? nil : 5)
+end
+
+def take_present(lookup : Proc(Int32, Node?)? = nil) : Int32
+  Ledger.take(lookup.nil? ? 5 : nil)
+end
+
+def choose_integer(lookup : Proc(Int32, Node?)? = nil) : Int32?
+  lookup.nil? ? nil : 7
+end
+
+def assign_integer(lookup : Proc(Int32, Node?)? = nil) : Int32
+  held = lookup.nil? ? nil : 7
+  Ledger.take(held)
+end
+
+def record_multiple(site : Leaf, other : Other) : Int32
+  Ledger.multiple(true ? nil : (false ? site : other))
+end
+
+# The result is discarded, but the selected branch still runs.
+def discard(site : Node) : Int32
+  count = 0
+  if true
+    count = 1
+    nil
+  else
+    site
+  end
+  count
+end
+
+# The selected branch terminates; no conversion may be emitted after return.
+def return_from_branch(site : Node) : Node?
+  if true
+    return nil
+  else
+    site
+  end
+end
+
+# A folded Nil expression also has no value to convert.
+def nil_branch : Nil
+  if true
+    nil
+  else
+    nil
+  end
+end
+
+leaf = Leaf.new
+finder = ->(i : Int32) { nil.as(Node?) }
+raise "wrong folded-branch value: default lookup" unless record_lookup(leaf) == 2
+raise "wrong folded-branch value: nil lookup" unless record_lookup(leaf, nil) == 2
+raise "wrong folded-branch value: set lookup" unless record_lookup(leaf, finder) == 1
+raise "wrong folded-branch value: literals" unless record_literals(leaf) == 6
+raise "wrong folded-branch value: responds_to" unless record_responds(leaf) == 4
+raise "wrong folded-branch value: type tests" unless record_type_tests(leaf) == 8
+counter = Counter.new
+raise "wrong folded-branch value: effectful type test" unless record_effectful_test(counter, leaf) == 2 && counter.calls == 1
+raise "wrong folded-branch value: nil condition" unless record_nil_condition(leaf) == 2
+raise "wrong folded-branch value: effectful nil condition" unless record_nil_effect(counter, leaf) == 2 && counter.calls == 2
+raise "wrong folded-branch value: nil return" unless choose(leaf).nil?
+raise "wrong folded-branch value: reference return" if choose(leaf, finder).nil?
+raise "wrong folded-branch value: nilable proc return" unless choose_proc.nil?
+raise "wrong folded-branch value: proc return" if choose_proc(finder).nil?
+raise "wrong folded-branch value: assignment" unless assign_lookup(leaf) == 2
+raise "wrong folded-branch value: if without else" unless record_if_set(leaf) == 2
+raise "wrong folded-branch value: unless" unless assign_unless_unset(leaf) == 2
+raise "wrong folded-branch value: mixed nil argument" unless take_lookup == -1
+raise "wrong folded-branch value: mixed integer argument" unless take_present == 5
+raise "wrong folded-branch value: mixed return" unless choose_integer.nil?
+raise "wrong folded-branch value: mixed assignment" unless assign_integer == -1
+raise "wrong folded-branch value: reference union" unless record_multiple(leaf, Other.new) == 3
+raise "wrong folded-branch value: discarded result" unless discard(leaf) == 1
+raise "wrong folded-branch value: terminating branch" unless return_from_branch(leaf).nil?
+raise "wrong folded-branch value: nil-only branch" unless nil_branch.nil?
+puts "folded branch values ok"

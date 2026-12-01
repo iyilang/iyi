@@ -824,6 +824,11 @@ target_fixture_check() {
         echo "decisive: late virtual subclass assertion failed"
         return 1
       fi ;;
+    folded_branch_value:*|folded_branch_store:*|folded_branch_paths:*)
+      if grep -Fq 'wrong folded-branch' "$WORK/$stem.run.out" "$WORK/$stem.run.err"; then
+        echo "decisive: folded branch assertion failed"
+        return 1
+      fi ;;
   esac
   echo "  INVALID: $fixture failed without its expected assertion (exit $rc)" >&2
   cat "$WORK/$stem.run.out" "$WORK/$stem.run.err" >&2
@@ -912,6 +917,19 @@ else
   [ -f "$WORK/virtual_late.run.out" ] && { echo "  native:"; cat "$WORK/virtual_late.run.out"; }
   status=1
 fi
+echo "== 4f2. Folded branch values keep their joined type"
+for name in folded_branch_value folded_branch_store folded_branch_paths; do
+  fixture="pipeline_$name"
+  if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$name.hosted" 2> "$WORK/$name.hosted.err" &&
+     target_fixture_check "$WORK/tool$EXE" "$fixture" "$name" &&
+     { [ "$CAN_RUN_MACHO" -ne 1 ] || cmp -s "$WORK/$name.hosted" "$WORK/$name.run.out"; }; then
+    if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  $name: hosted and native outputs match"; else echo "  $name: hosted runs; native target emitted"; fi
+  else
+    echo "  FAIL: $name"
+    cat "$WORK/$name.hosted" "$WORK/$name.hosted.err"
+    status=1
+  fi
+done
 for bad in pipeline_import_cycle pipeline_import_missing; do
   rm -f "$WORK/$bad$EXE"
   "$IYI" run "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?

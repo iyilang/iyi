@@ -1018,6 +1018,44 @@ prove_mutation "a by-value block call joins by value, not by address" "$REPO/src
 prove_mutation "a by-value yield tail joins without its address" "$REPO/src/compiler/lower/block.iyi" \
   "      low.last = join_pointer(low, value.as(Value), body_type.as(Type), bt.as(Type))" \
   "      low.last = low.last" -- lower_core_check || status=1
+# A call on a struct receiver is handed the receiver's own address in every form hosted hands it one
+# (bench/fixtures/lower_struct_receiver.iyi: section 2 finds each function identical to the hosted module, and on
+# darwin-arm64 section 2b runs it to the hosted exit). A broken copy that copies one form makes the function holding
+# that call differ; its first differing line decides.
+struct_receiver_check() {
+  if ! "$IYI" build -o "$WORK_NATIVE/port-struct-recv$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/struct-recv.build.log" 2>&1; then
+    cat "$WORK/struct-recv.build.log"
+    return 2
+  fi
+  "$WORK/port-struct-recv$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_struct_receiver.iyi" "$WORK_NATIVE/lower_struct_receiver.oracle.ll" > "$WORK/struct-recv.out" 2> "$WORK/struct-recv.err" || { cat "$WORK/struct-recv.out" "$WORK/struct-recv.err"; return 2; }
+  awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/struct-recv.out" && return 0
+  awk '/: differs at line [0-9]+$/ { sub(/^ +/, ""); at = $0; getline o; getline p; sub(/^ +/, "", o); sub(/^ +/, "", p)
+       print "decisive: lower_struct_receiver " at "; " o "; " p; found = 1; exit } END { exit !found }' "$WORK/struct-recv.out" || return 2
+  return 1
+}
+if struct_receiver_check; then
+  prove_mutation "a struct instance variable receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
+    "  if o.is_a?(InstanceVar)" "  if false && o.is_a?(InstanceVar)" -- struct_receiver_check || status=1
+  prove_mutation "an obj.@x struct receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
+    "  if o.is_a?(ReadInstanceVar)" "  if false && o.is_a?(ReadInstanceVar)" -- struct_receiver_check || status=1
+  prove_mutation "an inlined @x getter receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
+    "      field = address && self_by_pointer?(node_t) ?" "      field = false && self_by_pointer?(node_t) ?" -- struct_receiver_check || status=1
+  prove_mutation "an inlined self body receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
+    "          low.last = address && self_by_pointer?(st) ? sv.as(Value)" "          low.last = false && self_by_pointer?(st) ? sv.as(Value)" -- struct_receiver_check || status=1
+  prove_mutation "the struct owner of an obj.@x receiver is read as a copy" "$REPO/src/compiler/lower/call.iyi" \
+    "  pointer = struct_address(low, read.obj, owner)" "  wants = low.needs_value
+  low.needs_value = true
+  visit_node(low, read.obj)
+  low.needs_value = wants
+  pointer = self_argument(low, read.obj, low.last.as(Value), owner)" -- struct_receiver_check || status=1
+  prove_mutation "a struct receiver of a call dispatched on its argument is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
+    "      receiver = struct_address(low, receiver_node, runtime_type)" \
+    "      receiver = self_argument(low, receiver_node, lower_receiver(low, node), runtime_type)" -- struct_receiver_check || status=1
+else
+  echo "FAIL: lower_struct_receiver does not match the hosted module"
+  awk 'NR<=8' "$WORK/struct-recv.build.log" "$WORK/struct-recv.out" "$WORK/struct-recv.err"
+  status=1
+fi
 prove_mutation "a long string constant is truncated after twenty characters" "$REPO/src/compiler/lower/helpers.iyi" \
   'name_text = first_chars(name_text, 19) + "..."' 'name_text = first_chars(name_text, 20) + "..."' -- long_name_check || status=1
 prove_mutation "a non-ASCII long string constant is cut in bytes, not characters" "$REPO/src/compiler/lower/helpers.iyi" \
@@ -1351,6 +1389,54 @@ if struct_cast_check; then
     '      if !lv.already_loaded' -- struct_cast_check || status=1
 else
   echo "FAIL: struct casts do not match hosted modules"
+  status=1
+fi
+# A folded branch (hosted codegen.cr: visit(If), truthy? and falsey?) lowers its condition for its effects and the
+# kept arm only, and converts the arm's value to the type of the whole expression. The fixtures hold each way a
+# condition folds and each type the arm is converted to; their modules are the hosted ones, function for function.
+folded_branch_check() {
+  "$IYI" build -o "$WORK_NATIVE/port-folded$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/folded.build.log" 2>&1 || { cat "$WORK/folded.build.log"; return 2; }
+  local name
+  for name in "$@"; do
+    "$WORK/port-folded$EXE" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/folded.out" 2> "$WORK/folded.err" || { cat "$WORK/folded.err"; return 2; }
+    awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/folded.out" || return 1
+  done
+}
+echo
+echo "== 2e. A folded branch gives its kept arm the type of the whole expression"
+if folded_branch_check lower_folded_paths lower_folded_shapes lower_folded_effects lower_folded_logic; then
+  echo "  lower_folded_paths, lower_folded_shapes, lower_folded_effects, lower_folded_logic: IR identical to hosted"
+  prove_mutation "a branch folded by a literal keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
+    $'    taken = cond_node.is_a?(BoolLiteral) && cond_node.as(BoolLiteral).value\n    codegen_folded_branch(low, node, taken ? then_node : else_node)' \
+    $'    taken = cond_node.is_a?(BoolLiteral) && cond_node.as(BoolLiteral).value\n    codegen_node(low, taken ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_folded_shapes || status=1
+  prove_mutation "a branch folded by a type test keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
+    $'      taken = negated ? !decided.as(Bool) : decided.as(Bool)\n      codegen_folded_branch(low, node, taken ? then_node : else_node)' \
+    $'      taken = negated ? !decided.as(Bool) : decided.as(Bool)\n      codegen_node(low, taken ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_folded_effects || status=1
+  prove_mutation "a branch folded by a settled condition keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
+    '    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node)' \
+    '    codegen_node(low, settled.as(Bool) ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_folded_logic || status=1
+  prove_mutation "the dropped arm of a settled condition is lowered ahead of the kept one" "$REPO/src/compiler/lower/lower.iyi" \
+    '    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node)' \
+    $'    codegen_node(low, settled.as(Bool) ? else_node : then_node)\n    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node)' -- folded_branch_check lower_folded_effects lower_folded_logic || status=1
+  prove_mutation "a folded type test runs its receiver twice" "$REPO/src/compiler/lower/lower.iyi" \
+    $'        codegen_node(low, folded_obj)\n' \
+    $'        codegen_node(low, folded_obj)\n        codegen_node(low, folded_obj)\n' -- folded_branch_check lower_folded_effects || status=1
+else
+  echo "FAIL: folded branches do not match the hosted modules"
+  awk 'NR<=12' "$WORK/folded.err" "$WORK/folded.out" "$WORK/folded.build.log"
+  status=1
+fi
+if folded_branch_check lower_responds_receiver; then
+  echo "  lower_responds_receiver: IR identical to hosted"
+  prove_mutation "responds_to? does not run a receiver that is not a variable" "$REPO/src/compiler/lower/lower.iyi" \
+    '  return if obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)' \
+    '  return' -- folded_branch_check lower_responds_receiver || status=1
+  prove_mutation "a branch folded by responds_to? keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
+    $'    taken = responds_to_value(low, cond_node.as(RespondsTo))\n    codegen_folded_branch(low, node, taken ? then_node : else_node)' \
+    $'    taken = responds_to_value(low, cond_node.as(RespondsTo))\n    codegen_node(low, taken ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_responds_receiver || status=1
+else
+  echo "FAIL: responds_to? of a receiver that is not a variable does not match the hosted module"
+  awk 'NR<=12' "$WORK/folded.err" "$WORK/folded.out" "$WORK/folded.build.log"
   status=1
 fi
 virtual_ivar_check() {

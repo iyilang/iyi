@@ -1480,6 +1480,23 @@
 
 ### Gates
 
+- **The parser exercise dumps a tree in linear time, so step 2c of
+  `bench/native_whole_program_exercise.sh` is no longer near its 30 s
+  per-file bound.** `bench/lib/parse_corpus_diff.sh` gives every corpus
+  file 30 s, and the dump of `src/std/unicode.iyi` took 10 s on the main
+  box and 36 s on tneko (a timeout); `src/iyi/prelude.iyi` took 7 s and
+  `src/std/math.iyi` 5.6 s. The parse was never the cost (0.02 s for
+  `src/compiler/tools/parse.iyi` on the same files): the dump in
+  `bench/selfhost_parser_exercise.iyi` built its text by appending to one
+  string, a byte at a time for a string literal and a subtree at a time
+  for a body, so a 48 kB table literal or a body of thousands of
+  definitions was copied once per byte or per definition: prefixes of
+  `unicode.iyi` of 52, 106, 193 and 365 kB took 0.31, 1.4, 4.5 and 10.7 s,
+  seven times the input for 34 times the time. The dump
+  now gathers its pieces in one array and joins them once: 0.05 s for
+  `unicode.iyi`, 0.09 s for `prelude.iyi`, 0.23 s for `math.iyi`, now the
+  slowest file. Its output is byte-identical on all 1,842 corpus files.
+
 - **Stage one is gated on every sample.**
   `bench/selfhost_samples_exercise.sh` builds each of the 28 programs of
   `samples/iyi` with the hosted compiler and with stage one, runs both and
@@ -1737,6 +1754,28 @@
 
 ### Fixed
 
+- **Stage one changes a struct where it is when a method is called on it.**
+  A call on a struct reached through a field was lowered on a loaded copy,
+  so the change was lost and the program ran on silently: `@wake_word.swap(nonce)`
+  on an `Atomic` instance variable never woke a parked Channel receive, for
+  example. Hosted codegen carries a struct as the address it lives at and
+  passes that address as self (`prepare_call_args`), and the port now does the
+  same for these receivers, as it already did for locals, class variables and
+  `self`:
+  - `@x.m` and `obj.@x.m` (`read_instance_var`, `end_visit(ReadInstanceVar)`);
+  - `obj.x.m` and an implicit-self `x.m`, where `def x` is a bare `@x`
+    (`try_inline_call` inlines it to the field's address);
+  - `obj.me.m`, where `def me` is `self` (`try_inline_call` answers with the
+    receiver's own address);
+  - `@w.@c.m` and `obj.@w.@c.m`, a struct field of a struct field;
+  - `@x.m(v)`, `obj.@x.m(v)` and `obj.x.m(v)` where the call dispatches on
+    its argument.
+  A getter with any other body, a method returning a struct, and
+  `Counter.new(3).m` still hand the call a copy, in hosted and here.
+  `bench/fixtures/lower_struct_receiver.iyi` lowers to the hosted module and
+  runs the same as hosted (exit 68); the lower-core gate catches each of the
+  six receiver kinds going back to the copy.
+
 - **`std/http` bounds what comes beside an answer, and reads a length
   exactly (PR 294).** A client read any number of interim (1xx) answers,
   trailer lines and bytes after a coded body's stream had ended, so a
@@ -1756,6 +1795,31 @@
   report at one of the two checks, and a run whose report differs from the
   first is named in the row and printed whole above the table. Every other
   row keeps one check and one word.
+
+- **The fetch gates' test certificates pass a strict verifier on the
+  project's Mac.** `bench/fetch_helper/certs.sh` signs with the system
+  `openssl`, which on the Mac is LibreSSL: it gave each leaf no authority or
+  subject key identifier and signed it with SHA-1. Homebrew's Python 3.14,
+  first on that Mac's PATH, verifies with `VERIFY_X509_STRICT`, so
+  `bench/packages_proxy.sh` failed with "Missing Authority Key Identifier".
+  Each leaf now carries both identifiers and a SHA-256 signature, as
+  OpenSSL 3 writes by default.
+
+- **The std/process exercise's two Windows UTF-8 refusals print in one
+  order.** Each is a panic in a task of its own, and a panic prints its line
+  as it is raised; the two tasks were started together, so on a busy runner
+  the lines could reach stderr either way round, and the stale gates' RG2a
+  (and RG2) read that as a changed output. The second task now starts once
+  the first has answered; both refusals and their messages are still checked.
+
+- **The fetch gate puts a file at the output path while the server holds
+  the request, not after a fixed 0.3 s.** The helper refuses an output
+  path that already holds something before it sends anything, so a helper
+  slow to start on a busy Mac runner met the planted file at that first
+  check and never reached the rename the no-replace proof breaks: the proof
+  reported its own guard as missing. The gate now waits until the TLS
+  server has counted the request. A helper made to start 0.6 s late misses
+  the proof under the old wait and is caught under the new one.
 
 - **A pull request that changes a bench script no longer selects the
   self-host jobs for it** (#295). `bench/selfhost_gates.sh` spelled the
@@ -1938,6 +2002,37 @@
   still the BUG. In the author's measurement 404 lowering refusals of the
   compiler's own source go away; that section of the pipeline gate needs
   96 GB and runs on no CI host.
+- **Stage one converts the value of a folded branch to the type of the
+  whole expression (#281).** When a condition is settled at compile time (a
+  literal, a type test the types decide, `responds_to?`, a settled `&&` or
+  `||`, a value typed Nil), lowering emitted the kept arm alone and left
+  its value at the arm's type, while the call, return or store that reads
+  it uses the type of the whole `if`. A Nil arm of a nilable reference was
+  then stored as `store %Nil undef` where the hosted compiler writes
+  `store ptr null`: the IR verifier refused the call and return forms, and
+  the store form built and read garbage at run time. The kept arm is now
+  converted where the hosted `visit(If)` converts it (`codegen.cr`, the
+  `upcast` after `truthy?` and `falsey?`). The author's two fixtures run in
+  section 4f of the pipeline gate; four more
+  (`bench/fixtures/lower_folded_paths.iyi`, `_shapes`, `_effects`,
+  `_logic`) hold each folding condition and each joined type, their
+  modules equal to the hosted compiler's function for function on every
+  host, and `bench/fixtures/pipeline_folded_branch_paths.iyi` runs the
+  shapes whose lowering is not yet the hosted module line for line. The
+  lowering-core gate holds seven broken copies. In the author's measurement
+  the compiler's own source loses its six `%Nil` operand refusals (34
+  lowering refusal sites left); that section of the pipeline gate needs
+  96 GB and runs on no CI host.
+- **Stage one runs the receiver of a folded `responds_to?`.**
+  `maker.responds_to?(:name)` with a call as its receiver lowered to the
+  answer alone, as a condition and as a value, so the call never ran. The
+  hosted cleanup keeps a receiver that is not a variable ahead of the
+  literal the test becomes; lowering now does the same
+  (`bench/fixtures/lower_responds_receiver.iyi`). Found while reviewing
+  #281. A `responds_to?` whose receiver is a union or a virtual type is
+  still folded to the static answer where the hosted compiler tests the
+  type id at run time
+  (`src/compiler/lower/NEEDS.md`).
 
 ## 0.22.0 — 2026-11-22
 

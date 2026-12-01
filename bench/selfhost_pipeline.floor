@@ -534,6 +534,14 @@ bench/fixtures/lower_float.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_fold.iyi run-equal
 bench/fixtures/lower_fold.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_fold.iyi@windows-x86_64 run-equal
+bench/fixtures/lower_folded_effects.iyi run-equal
+bench/fixtures/lower_folded_effects.iyi@linux-x86_64 native
+bench/fixtures/lower_folded_logic.iyi run-equal
+bench/fixtures/lower_folded_logic.iyi@linux-x86_64 native
+bench/fixtures/lower_folded_paths.iyi run-equal
+bench/fixtures/lower_folded_paths.iyi@linux-x86_64 native
+bench/fixtures/lower_folded_shapes.iyi run-equal
+bench/fixtures/lower_folded_shapes.iyi@linux-x86_64 native
 bench/fixtures/lower_fun_body.iyi run-equal
 bench/fixtures/lower_fun_body.iyi@linux-x86_64 native
 bench/fixtures/lower_fun_body.iyi@windows-x86_64 native
@@ -720,6 +728,8 @@ bench/fixtures/lower_proc_same_line.iyi@windows-x86_64 native
 bench/fixtures/lower_proc_yielded_blocks.iyi declarations
 bench/fixtures/lower_proc_yielded_blocks.iyi@linux-x86_64 declarations
 bench/fixtures/lower_proc_yielded_blocks.iyi@windows-x86_64 declarations
+bench/fixtures/lower_responds_receiver.iyi run-equal
+bench/fixtures/lower_responds_receiver.iyi@linux-x86_64 native
 bench/fixtures/lower_return.iyi run-equal
 bench/fixtures/lower_return.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_return.iyi@windows-x86_64 run-equal
@@ -762,6 +772,8 @@ bench/fixtures/lower_struct_if_join.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_struct_join_copy.iyi run-equal
 bench/fixtures/lower_struct_join_copy.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_struct_join_copy.iyi@windows-x86_64 run-equal
+bench/fixtures/lower_struct_receiver.iyi run-equal
+bench/fixtures/lower_struct_receiver.iyi@linux-x86_64 native
 bench/fixtures/lower_struct_unused.iyi run-equal
 bench/fixtures/lower_struct_unused.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_struct_unused.iyi@windows-x86_64 run-equal

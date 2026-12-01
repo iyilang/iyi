@@ -31,7 +31,7 @@ samples/iyi/workers.iyi 92
 src/compiler/artifact/iyimod.iyi 424
 src/compiler/backend/backend.iyi 22
 src/compiler/backend/llvm/emit.iyi 18
-src/compiler/backend/llvm/import.iyi 160
+src/compiler/backend/llvm/import.iyi 168
 src/compiler/backend/llvm/llvm_backend.iyi 24
 src/compiler/backend/llvm/translate.iyi 66
 # file shrank: the file holds 22 nodes and every one matches; this row was 24 while the file held more
@@ -134,19 +134,22 @@ src/compiler/native/aarch64/fold.iyi 11
 src/compiler/native/aarch64/isel.iyi 199
 src/compiler/native/aarch64/opcodes.iyi 8
 src/compiler/native/aarch64/regs.iyi 36
-src/compiler/native/amd64/abi.iyi 51
+src/compiler/native/amd64/abi.iyi 58
 src/compiler/native/amd64/asm.iyi 70
-src/compiler/native/amd64/encode.iyi 132
-src/compiler/native/amd64/encode_fn.iyi 47
-src/compiler/native/amd64/isel.iyi 201
+src/compiler/native/amd64/encode.iyi 135
+src/compiler/native/amd64/encode_fn.iyi 49
+src/compiler/native/amd64/isel.iyi 219
 src/compiler/native/amd64/opcodes.iyi 18
 src/compiler/native/amd64/regs.iyi 39
+# file shrank: the file holds 36 nodes and every one matches; this row was 37 while the file held more
+src/compiler/native/amd64/win64.iyi 42
+src/compiler/native/amd64/win64_eh.iyi 59
 src/compiler/native/asm/constraints.iyi 24
 src/compiler/native/asm/inventory.iyi 75
-src/compiler/native/const_expr.iyi 21
+src/compiler/native/const_expr.iyi 22
 # file shrank: the file holds 55 nodes and every one matches; this row was 61 while the file held more
-src/compiler/native/driver.iyi 76
-src/compiler/native/emit.iyi 47
+src/compiler/native/driver.iyi 86
+src/compiler/native/emit.iyi 48
 # file shrank: the file holds 13 nodes and every one matches; this row was 15 while the file held more
 src/compiler/native/frame.iyi 13
 src/compiler/native/jump_table.iyi 20
@@ -159,7 +162,7 @@ src/compiler/native/link/macho_exe.iyi 155
 src/compiler/native/link/pe_exe.iyi 177
 src/compiler/native/link/pe_imports.iyi 5
 src/compiler/native/lower.iyi 60
-src/compiler/native/mir.iyi 107
+src/compiler/native/mir.iyi 143
 src/compiler/native/mir_clean.iyi 12
 src/compiler/native/obj/coff.iyi 138
 src/compiler/native/obj/elf.iyi 144
@@ -171,6 +174,7 @@ src/compiler/native/regalloc_linear.iyi 83
 src/compiler/native/rt/builtins_text.iyi 4
 src/compiler/native/rt/start_linux_amd64_text.iyi 4
 src/compiler/native/rt/start_wasm32_text.iyi 4
+src/compiler/native/rt/start_windows_amd64_text.iyi 4
 # file shrank: the file holds 59 nodes and every one matches; this row was 60 while the file held more
 src/compiler/native/target.iyi 59
 src/compiler/native/targets.iyi 28
@@ -217,7 +221,7 @@ src/compiler/syntax/transformer.iyi 116
 src/compiler/syntax/visitor.iyi 337
 src/compiler/tools/bind.iyi 76
 src/compiler/tools/compile.iyi 15
-src/compiler/tools/compile_native.iyi 45
+src/compiler/tools/compile_native.iyi 51
 src/compiler/tools/format.iyi 8
 src/compiler/tools/formatter.iyi 240
 src/compiler/tools/ir.iyi 66
@@ -229,7 +233,7 @@ src/compiler/tools/link_pe.iyi 29
 src/compiler/tools/mod.iyi 8
 src/compiler/tools/native_amd64.iyi 39
 src/compiler/tools/native_asm.iyi 60
-src/compiler/tools/native_cg.iyi 51
+src/compiler/tools/native_cg.iyi 57
 src/compiler/tools/obj_coff.iyi 36
 src/compiler/tools/obj_elf.iyi 21
 src/compiler/tools/obj_macho.iyi 23
@@ -241,7 +245,7 @@ src/compiler/types/filters.iyi 30
 src/compiler/types/indirection.iyi 13
 src/compiler/types/instances.iyi 21
 src/compiler/types/intersect.iyi 30
-src/compiler/types/lookup.iyi 47
+src/compiler/types/lookup.iyi 49
 src/compiler/types/merge.iyi 38
 src/compiler/types/rendering.iyi 21
 src/compiler/types/restrictions.iyi 22

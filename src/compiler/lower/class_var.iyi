@@ -271,10 +271,9 @@ pub def declare_cvar_global(low : Lowerer, cvar : MetaTypeVar, name : String, ir
   g = low.module.add_global(name, ir)
   g.linkage = Linkage::Internal
   if cvar.thread_local
-    if low.module.target.windows?
-      refuse_port("lower: thread-local class variable #{cvar.name} on Windows: the general-dynamic model is not ported yet (hosted declare_thread_local, class_var.cr:27-34)")
-    end
-    g.tls = TlsModel::LocalExec
+    # Hosted declare_thread_local (class_var.cr:27-34): COFF has no local-exec, so a Windows thread-local is
+    # general-dynamic, reached through `_tls_index` and the thread's array of blocks.
+    g.tls = low.module.target.windows? ? TlsModel::GeneralDynamic : TlsModel::LocalExec # windows-tls-model
   end
   st.global = g
   g

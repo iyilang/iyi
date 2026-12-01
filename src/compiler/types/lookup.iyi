@@ -1,7 +1,7 @@
 module compiler/types/lookup
 
 import compiler/syntax/ast::{ASTNode, Generic, Metaclass, NumberLiteral, Path, ProcNotation, Self, Splat, TypeOf, Underscore, Union}
-import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, SemanticProgram, Type, TypeParameterType}
+import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, SemanticProgram, Type, TypeParameterType}
 import compiler/types/types::{NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/instances::{TypeInstances}
 import compiler/types/merge::{TypeMerge}
@@ -424,21 +424,45 @@ pub class TypeLookup
     @instances.named_tuple_of(entries)
   end
 
-  # `StaticArray(T, N)`: N is a number literal. A constant size is not ported.
+  # The size of `StaticArray(T, N)`: N is a number literal, or the path of a constant whose value is written as
+  # one (`PIECE = 1024`, then `UInt8[PIECE]`). The hosted pass evaluates any constant expression there
+  # (MathInterpreter); a constant with any other value is not ported. Both forms meet here, so the hosted
+  # instantiation's rule is kept here too (types.cr, StaticArrayType#new_generic_instance): N may be 0, never less.
+  def static_array_size(scope : ModuleType, size_node : ASTNode) : Int64 | LookupError
+    written = static_array_written_size(scope, size_node)
+    return written if written.is_a?(LookupError)
+    size = written.as(Int64)
+    if size < 0 # static-array-negative-size
+      return LookupError.new("can't instantiate StaticArray(T, N) with N = #{size} (N must be positive)")
+    end
+    size
+  end
+
+  def static_array_written_size(scope : ModuleType, size_node : ASTNode) : Int64 | LookupError
+    return size_node.as(NumberLiteral).value.to_i64 if size_node.is_a?(NumberLiteral)
+    if size_node.is_a?(Path)
+      found = find_path(instance_scope(scope), size_node.as(Path), true)
+      if found.is_a?(Const)
+        value = found.as(Const).value
+        return value.as(NumberLiteral).value.to_i64 if value.is_a?(NumberLiteral) && value.as(NumberLiteral).value.to_i64? # static-array-constant-size
+      end
+    end
+    LookupError.new("a constant size of StaticArray is not ported yet")
+  end
+
+  # `StaticArray(T, N)`: N is a number literal or a constant written as one (static_array_size).
   # Check and virtualize the element like lookup_type_args and the body's
   # `uninitialized` path, so both produce the same StaticArray instance.
   def lookup_static_array(scope : ModuleType, node : Generic) : Type | LookupError
     elem = lookup(scope, node.type_vars[0])
     return elem if elem.is_a?(LookupError)
-    size_node = node.type_vars[1]
-    unless size_node.is_a?(NumberLiteral)
-      return LookupError.new("a constant size of StaticArray is not ported yet")
-    end
+    counted = static_array_size(scope, node.type_vars[1])
+    return counted if counted.is_a?(LookupError)
     elem_type = elem.as(Type)
     unless can_be_stored?(elem_type)
       return LookupError.new("can't use #{shown(elem_type)} as a generic type argument yet, use a more specific type")
     end
-    size = size_node.as(NumberLiteral).value.to_i64
+    size = counted.as(Int64)
     @instances.static_array_of(TypeQueries.virtual_type(elem_type), size)
   end
 

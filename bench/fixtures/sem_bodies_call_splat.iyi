@@ -1,0 +1,11 @@
+def add(a : Int32, b : Int32) : Int32
+  b
+end
+
+def forward(*values : *T) : Int32 forall T
+  add(*values)
+end
+
+pair = {1, 2}
+x = add(*pair)
+z = forward(3, 4)

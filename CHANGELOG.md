@@ -4,6 +4,120 @@
 
 ### Added
 
+- **The self-hosted native backend starts its x86_64 Linux target.** The
+  shared passes (register allocation, the frame, the MIR clean-up, the
+  driver) no longer name aarch64: they reach a target through
+  `src/compiler/native/target.iyi` and `targets.iyi`, and aarch64 objects
+  are byte-identical to before. `src/compiler/native/amd64/` gains the
+  x86_64 machine IR opcodes, an instruction selector (integer arithmetic,
+  compares and branches, loads and stores, SSE2 scalar floating point, the
+  overflow family, calls and returns under System V and the internal
+  convention), a function encoder over the existing instruction encoder,
+  and the inline asm the Linux start code is written in. `native_cg obj`
+  writes an ELF object for an x86_64 Linux module, and
+  `start_linux_x86_64.ir` now compiles with the native backend, so an
+  x86_64 Linux executable is written with no LLVM and no libc.
+  `bench/native_amd64_codegen_exercise.sh` holds the target to an exact
+  floor. A module for a triple no native target compiles for is refused by
+  name rather than compiled as aarch64.
+  `backend/native.iyi` and the `build` and `run` commands still take
+  aarch64-apple-darwin only. `src/compiler/native/AMD64.md` has the design
+  and the list of what is refused.
+
+- **The x86_64 Linux target of the native backend lowers i128, atomics,
+  thread-locals, jump tables and inline asm.** An i128 is two registers
+  (`add`/`adc`, `mul` with the cross products, `shld`/`shrd`, `cmp`/`sbb`,
+  the overflow family, division through the runtime helpers aarch64
+  calls), and under System V two INTEGER eightbytes that are never split
+  between a register and the stack. `cmpxchg` is `lock cmpxchg`,
+  `atomicrmw` is `lock xadd`, `xchg` or a `lock cmpxchg` loop, a seq_cst
+  store is `xchg` and a seq_cst fence `mfence`, at 8, 16, 32 and 64 bits.
+  A thread-local is reached in the local-exec model, `%fs:0` plus a
+  `TPOFF32` offset, and an undefined thread-local symbol is typed
+  `STT_TLS` in an ELF object. A dense switch indexes a jump table by the
+  rule aarch64 reads (`jump_table.iyi`), with its entries in
+  `.data.rel.ro`. Inline asm takes `r`, `x`, named-register and tied
+  operands, and `amd64/asm.iyi` assembles every one of the 67 templates
+  the prelude and the runtime hold for x86_64 Linux, among them the fiber
+  context switch, the system calls and the stack pointer read. The encoder
+  writes the lock prefix where LLVM's assembler does.
+  The gate's floor has 60 rows: the 49 `native_cg` fixtures and 11 x86_64
+  twins of the ones whose templates are aarch64's. 47 run equal to their
+  hosted twins through cc and through the ELF executable linker with the
+  native start code (one of them starts a thread with `clone`, on a block
+  of thread-local storage built from the image's PT_TLS), 2 through cc and
+  libc only (they print `%g`), and 11 are refused by name: the aarch64
+  templates.
+  The gate also runs i128, atomics, thread-locals and the runtime's asm
+  forms against cc-compiled C, four threads at once on one atomic cell,
+  reads the lock prefixes from the disassembly, holds each switch to the
+  form aarch64 gives it, and proves 95 mutations. An i128 initializer is
+  written with its high word and a thread-local section states its
+  globals' alignment (both in shared code: aarch64 had the same two
+  defects for an i128 global whose high word is not its low word's sign
+  and for a thread-local aligned past 8 bytes). The rounding intrinsics,
+  `minnum`, `maxnum` and the saturating conversions, which aarch64 lowers
+  to one instruction each, are SSE2 sequences here, held to libm's results.
+  After review: a hexadecimal constant of an integer type is refused by
+  line and column, and an asm operand index past any integer by name, on
+  both targets (each used to end the driver in a panic); `.rodata`,
+  `.data` and `.bss` of an x86_64 object state their most aligned global's
+  alignment; and `link/elf_exe.iyi` starts every output group on its most
+  aligned section's boundary (a cc object's `.bss` aligned to 64 used to
+  land 32 bytes off). The mutations now cover an i128 extended from and
+  truncated to narrow widths, unsigned division, the float conversions, a
+  signed multiply overflowing in its cross terms, a narrow `atomicrmw`
+  min and max after a lost exchange (four threads, 8 and 16 bits), a
+  `cmpxchg` of an i1, the asm fixed-register pool against a clobber, and
+  the linker's and the object writer's alignments.
+  The same alignment defect is fixed for aarch64: a Mach-O object's
+  `__const`, `__data` and `__bss` state their most aligned global's
+  alignment, as LLVM's object does, where they stated 8 (a word aligned to
+  32 was linked 16 bytes off its boundary). Only an object with a global
+  aligned past 8 bytes changes.
+
+- **The compiler builds x86_64 Linux programs with the native backend.**
+  `iyi-compile-native --target x86_64-unknown-linux-gnu`, and stage one's
+  `build` and `run` on a Linux x86_64 host, write a static ELF executable
+  with no LLVM, no host tool and no libc: the start code
+  (`rt/start_linux_x86_64.ir`), the program and the runtime
+  (`rt/builtins.ir` under the program's target) are compiled by the backend
+  and linked in memory by `link/elf_exe.iyi` with the entry `_start`. A
+  library the program names, and a C function it calls, are each refused by
+  name: the prelude issues raw system calls on Linux, and linking libc would
+  move the dependency floor. On that host the gates now measure: every
+  sample, `native_whole` fixture and the parser from hosted IR run equal to
+  the hosted executable; of the typed pipeline's 370 fixtures 63 run equal
+  and 252 are refused at the link for the C function they call; stage one
+  reaches its `run` phase and builds 16 of the 28 samples the same as the
+  hosted compiler, refusing the other 12 with darwin's diagnostics. The rows
+  are `<file>@linux-x86_64` in the floors darwin's rows are in, and a host
+  reads and writes only its own. The back end gained what the hosted IR of a
+  real program uses on this target: the `@TPOFF` asm read, loads through
+  `%fs` (a store through it and any `%gs` access are refused), the linker's
+  own symbols for asm templates, and no undefined symbol for a declaration
+  nothing uses (`src/compiler/native/AMD64.md`, "Programs").
+  After the second review: every access through a segment asks one place
+  in the selector, so `cmpxchg`, `atomicrmw`, `memset`, `memcpy`, `memmove`
+  and a byval copy through `%gs` or `%fs` are refused by name like a store
+  (an `atomicrmw add` through `%gs` used to compile to a plain `lock xadd`).
+  A function's `align` is honoured in an object of either target, and
+  `.text` states the largest among its functions; the link-alignment
+  fixture now holds `.text`, `.eh_frame` and the thread block's size too. A
+  global, a thread-local or a function aligned past a page of its target
+  (4096 bytes on x86_64 Linux, 16384 on aarch64 darwin) is refused by name:
+  no image places one, and 2^30 used to end in `arithmetic overflow` after
+  two gigabytes of padding. The IR reader refuses by line an alignment that
+  is not a power of two or that no Int32 holds, an unnamed local of more
+  digits than any function has values (`%99999999999999999999` ended in
+  `not a number`), and an index or an address space past any integer; a tie
+  constraint of that many digits is refused like an operand index. An
+  aarch64 Linux module is refused for the x86_64 Linux build by its target.
+  The pipeline gate's raise writes only the rows of the host it runs on (a
+  raise on Linux used to rewrite darwin's rows from its cross-build), and
+  `bench/selfhost_gates.weights` weighs the whole-program gate, the x86_64
+  gate and the pipeline gate.
+
 - **The self-hosted compiler builds and runs a program natively (#219).**
   The iyi frontend, semantic pipeline, typed lowering and the AArch64
   back end are connected to the self-hosted `build` and `run` commands
@@ -20,8 +134,9 @@
   and report what needs a Darwin kernel as host-limited; CI deals the
   self-host gates eight ways on each host. On Windows they run too, but the
   ones `bench/selfhost_gates.known` lists do not yet agree with the hosted
-  compiler there (MSVC symbol spelling and paths, and programs linked
-  without the C runtime; `src/compiler/lower/NEEDS.md`).
+  compiler there (MSVC exception handlers, hosted fixture builds that do
+  not link, and files a Windows host measures lower;
+  `src/compiler/lower/NEEDS.md`).
 
 - **Wasm SIMD128 speeds up AES-GCM.** `UInt64x2` processes two independent
   64-bit lanes, and `--mattr +simd128` uses them for eight AES counter
@@ -325,6 +440,55 @@
   stderr; the address fixture must change its addresses between runs); and
   catches 4 broken copies. AArch64 execution reports as host-limited on the
   current runners.
+- **COFF objects, a PE linker and Windows start code in iyi:
+  `src/compiler/native/obj/coff.iyi` and
+  `src/compiler/native/link/pe_exe.iyi`.** The first reads and writes
+  x86-64 COFF objects (sections, the symbol table with its
+  section-definition, weak-external and file-name records, long names, and
+  the ADDR64, ADDR32, ADDR32NB, REL32, SECTION and SECREL relocations;
+  REL32_1 to REL32_5 are read), and the second links them into a PE32+
+  console executable with no platform linker and no import library: thunks
+  and an import directory, base relocations for a moved image, the sorted
+  function table, the TLS directory, and COMDAT sections kept, replaced or
+  refused by their selection. `compiler/native/link/link` takes COFF objects
+  to it. An import's DLL comes from
+  `src/compiler/native/link/pe_imports.iyi`, a table of 168 names under the
+  five DLLs of the dependency floor (kernel32, ucrtbase, advapi32, ws2_32,
+  crypt32); a name it does not list is refused. The image names no
+  vcruntime140.dll and no api-ms-win-crt DLL: the exception personality and
+  throw are bound to ucrtbase's own copies, which the table records as
+  measured. `src/compiler/native/rt/start_windows_x86_64.ir` is the start
+  code: with no C runtime, it aligns the stack, builds argc and argv from
+  `GetCommandLineW` as `Program.args` splits the line (the arguments by the
+  Microsoft C runtime's rules; the program's name ends at its closing
+  quote), calls `main` and exits with its result, and defines `__chkstk`,
+  `_fltused` and the `type_info` vtable. `src/compiler/tools/obj_coff.iyi`
+  and `src/compiler/tools/link_pe.iyi` are the drivers.
+  `bench/native_coff_exercise.sh` has the hosted compiler compile the 28
+  programs of `samples/iyi` and 4 fixtures for `x86_64-windows-msvc` on any
+  host and requires each object to read, write back and read equal, with an
+  equal `llvm-readobj` listing and a reader's listing equal to
+  `llvm-readobj`'s; does the same for two objects clang writes from C (weak
+  externals, COMDAT sections, a long section name); requires 22 malformed
+  files to be refused, each for its reason; and catches 10 broken copies.
+  `bench/native_pe_exercise.sh` links hand-assembled objects whose every
+  relocated field is known (calls bound to imports of two DLLs by name, two
+  objects' thread-locals in one template, a stored image base, eleven COMDAT
+  pairs), links 31 of the 32 objects with the start code (the 32nd imports
+  `environ`, which no DLL of the floor exports, and is refused by name),
+  inspects each image's headers, sections, imports, thunks, base
+  relocations, function table and TLS directory, compares that reading with
+  `llvm-readobj`'s, requires two links to give the same bytes, and catches
+  22 broken copies. On Windows it also checks the import table against the
+  system DLLs' export directories, telling a forwarder from an
+  implementation, runs each image beside a reference `lld-link` links from
+  the same object (exit status, stdout and stderr), starts two probes with
+  command lines of quotes and backslashes, and catches a 23rd broken copy,
+  of the start code. Both gates run in the `selfhost`, `selfhost-darwin`
+  and `selfhost-windows` jobs through `bench/selfhost_gates.sh`. The objects
+  still come from the hosted compiler and clang: the x86-64 instruction
+  selector does not exist yet, and nothing in the hosted compiler uses the
+  linker.
 - **A freestanding wasm32 target, `wasm32-unknown-unknown`, and its host
   loader (#199).** A program builds to a WebAssembly module with no libc and
   no WASI: `wasm-ld --no-entry` links it, and the only imports are the five
@@ -388,6 +552,125 @@
   to 101 broken copies caught.
 
 ### Changed
+
+- **The self-host gates run as nine shards on each host, the body-typing
+  gate is two, and the Windows shards start from one Linux job (#293,
+  without its longer Linux limit).** `bench/selfhost_bodies_exercise.sh`
+  took 2,810 s on GitHub's ubuntu-24.04 and about 85 minutes on its slower
+  runners, which cancelled a Linux shard at its 90 minutes in three runs.
+  It is now `bench/selfhost_bodies_1_exercise.sh` (every fixture against
+  its floor, then the checks and mutation proofs before "a refused body
+  with declared return is cached") and `bench/selfhost_bodies_2_exercise.sh`
+  (the rest), which share `bench/lib/selfhost_bodies.sh`. Each of the old
+  gate's 109 mutation proofs, its 108 fixture floors and its 50 other checks
+  is made by exactly one half, and only the first writes
+  `bench/selfhost_bodies.floor`.
+  `bench/selfhost_gates.sh` deals nine shards, and the Linux, darwin and
+  Windows self-host jobs run nine each: by the weights the heaviest shard
+  holds 44 minutes of gates on Linux, 33 on darwin and 84 on Windows,
+  where eight held 48, 36 and 95. The Linux limit stays 90 minutes. The
+  Windows shards need a new `selfhost-ir-oracle` job, which builds the
+  compiler and exports the Linux LLVM references `native_ir_exercise`
+  reads, instead of all the Linux shards. The nine darwin jobs that build
+  their own debug `iyi` (the stale jobs, `darwin-std`, `darwin-heap22`
+  and the siblings shards) run on GitHub's macos-15 unless the repository
+  variable `DARWIN_DEBUG_JOBS_ON_MACS` is `true`. Each gate's verdict line
+  carries its `seconds=`.
+
+- **The IR optimizer's inliner budgets by net size and keeps raise paths
+  cold (PR 278).** The module budget charged a function every instruction a
+  clone added; it now charges the function's net size change once its own
+  cleanup group has run, so the budget is the module's size at each moment
+  and stays under one and a half times the size it started with. A block
+  that reaches `unreachable` and no `ret` is a raise path: a call there adds
+  no call-graph edge (it still counts as a site, and `deadfn` still keeps
+  its callee), and takes no inlined copy unless the callee or the call is
+  `alwaysinline`. A recursive callee is copied once into a caller outside
+  its group, in the first round only; members of one group never inline
+  each other. The release tier's third `cse` runs after `licm`.
+  `bench/native_opt_exercise.sh` gains 4 inline fixtures and 5 broken
+  copies.
+
+- **`cfg-simplify` threads a boolean phi through the branch that tests it
+  (PR 279).** `a && b` and `a || b` lower to a join block that only tests an
+  `i1` phi. An edge on which the phi's value is known (an `i1` constant, or
+  the predecessor's single predecessor branched on the same value, through
+  `expect.i1` and `xor` with true) goes straight to the successor the test
+  would take. Only edges and phi incomings change; a successor the
+  predecessor already reaches, a predecessor with two edges into the test,
+  a self edge, a successor with an `i1` phi and a test value used outside
+  the test are refused. The threader does linear work per test and threads
+  a chain of tests in one run, and the block merger rewrites a
+  predecessor list in one pass: the PR's first form took 10.4 s of CPU for
+  one test with 8,000 constant incomings and 74 s for a chain of 2,000
+  tests, now 0.7 s and 1.4 s. A chain is still quadratic in the merger,
+  which rewrites the shared successor's predecessor list once per merged
+  test (55 s of CPU at 16,000 tests, 1.8 s without threading). A test that
+  is a loop header (a retreating edge enters it) is not threaded, as LLVM's
+  jump threading refuses: moving its back edge, or an entry while another
+  entry stays, would give the loop a second entry, and `licm` and `prove`
+  skip a function with an irreducible cycle. `bench/native_opt_exercise.sh`
+  gains 15 fixtures and 13 broken copies.
+
+- **`cse` follows the marking flag's address instead of every constant, and
+  removes a zeroing `memset` that is overwritten (PR 280).** A load of
+  `__iyi_marking` never merges. A possible view of the flag was any
+  constant expression; it is now the global, its address, a constant whose
+  operands reach either, and what is derived from those, and a value that
+  memory or a call returns counts only when the function lets the flag's
+  address escape, so two loads of one string literal merge. That rule is
+  per function, so it holds only while the flag's address stays in the
+  function naming it; this is checked, not assumed. Before each pass group
+  that runs `cse`, the module is scanned: when a function stores the
+  address, passes it to a call or returns it, or a global's initializer
+  holds it, every function is treated as one whose own address escaped,
+  and a load through a parameter is kept as well. Today's prelude, lowering
+  and `builtins.ir` only load and store the flag, so nothing changes for
+  them. A `memset` to zero of a constant or `sizeof` length up to 4,096
+  bytes is erased when the plain stores after it in its block overwrite
+  every byte before any load, call or other use of the pointer. A store's
+  address is walked down its getelementptrs once and remembered: the PR's
+  first form walked the whole chain per store (5.9 s of CPU for 16,000
+  chained stores after one `memset`, now 0.95 s, master 0.87 s).
+  `bench/native_opt_exercise.sh` gains 8 fixtures and 7 broken copies.
+
+- **Twenty review fixtures for the three optimizer PRs above.** Each one
+  fails against a broken copy that every fixture before it let through:
+  six for the threading rules (a predecessor with a second predecessor, the
+  inversion of the branch and of the incoming value, the successor's phi,
+  a wrapper used outside the test, an `xor` with false), twelve for `cse`
+  (a volatile or atomic store, a volatile `memset`, a call in the window, a
+  store at a variable index or through another pointer, a `memset` at an
+  offset or a variable index, the `sizeof` length with and without tail
+  padding, the flag's address passed to a call, a constant that reaches the
+  flag two levels down), one for the inliner's budget across callers and
+  one for `deadfn` keeping a function called only from a raise path.
+  `bench/native_opt_exercise.sh` goes from 99 to 117 broken copies caught,
+  124 with the loop-header and marking-containment copies above.
+
+- **The IR optimizer's gate runs optimized programs.** Until now
+  `bench/native_opt_exercise.sh` compared IR with expected IR and ran
+  nothing. Section 4c, on Linux x86_64, compiles each `native_cg` fixture
+  the x86_64 backend takes and 24 generated programs
+  (`bench/native_amd64_gen.py`) as written and after the default and the
+  release tier, links them with `cc`, and requires the same output and exit
+  status: 104 optimized runs, 73 of them of IR the tier changed. One broken
+  copy (a store counted as having no effect) is caught by the runs alone,
+  118 on that host. The runs do not reach the rules of PRs 278 to 280: five
+  broken copies of those rules run equal on these programs, which is why
+  the fixtures above carry them.
+
+- **The macro interpreter's answer lists are searched in place (PR 270).**
+  `MacroAnswers.receiver?`, `receiverless?` and `builtin_type?`
+  (`src/compiler/macros/answers.iyi`, generated by
+  `bench/macro_method_table.py`) built a space-padded copy of the name list
+  and of the name on every call; they now search the list where it is, at
+  word boundaries. No behaviour changes. Seven fixtures
+  (`bench/fixtures/macro_answer_*.iyi`) hold the boundaries in the macro
+  gate: a name that is only the start or only the end of a listed name
+  (a method, a receiverless call, a type) is not answered, and the first
+  and the last name of a list are. A search that matched a suffix, or
+  missed a list's last name, passed every fixture before them.
 
 - **Observed runs no longer record the startup read of the `String#hash` key as
   the program's entropy.** `__iyi_hash_key` is `@[Effect(:primitive)]`, a
@@ -517,6 +800,27 @@
   keeps its explicit names in a `Set`. On tmac the front end over 57k lines
   goes from 1,358 to 607 ms (2.74× the hosted front end, from 6.14×); the
   typed dump is unchanged on 1,068 inputs.
+
+- **The self-hosted front end no longer redoes shape-only work per typed
+  body.** Every sub-visitor ran `define_new_methods` over every class, and
+  every call rebuilt its lookup levels across the ancestors. A shape counter
+  on the program (`SemanticProgram#shape_epoch`, moved by `add_type`,
+  `add_def`, `include` and a superclass) now lets `define_new_methods` return
+  at once while nothing changed since its last run, and keeps the levels of a
+  call lookup per looked-up type, walk and name until the next change.
+  `enter_file_scope` normalizes a file name only when the name in the
+  location misses. On tmac (medians of 5 interleaved runs) the front end
+  over 113k generated lines goes from 1,658 to 578 ms, its bodies phase
+  from 1,417 to 338 ms, and 1.65× the hosted front end, from 4.74×; the
+  typed dump is unchanged on 1,623 inputs. No source file reaches a shape
+  change after the first main visitor, so
+  `bench/selfhost_front_cache_probe.iyi` makes them through the API, and
+  `bench/selfhost_semantic_new_exercise.sh` proves that dropping an
+  invalidation or the normal-name lookup is caught. The kept levels are
+  shared by every file and a file's imported defs are its own, so the probe
+  also calls one name from files that imported it from different units, and
+  from a file where two imports supply it; keeping an imported def's owner
+  in the shared levels is caught too.
 
 - **A freestanding wasm `--release` drops DWARF and keeps function names
   (#221).** The link adds `wasm-ld --strip-debug` when `--release` was given
@@ -824,6 +1128,50 @@
 
 ### Gates
 
+- **Stage one is gated on every sample.**
+  `bench/selfhost_samples_exercise.sh` builds each of the 28 programs of
+  `samples/iyi` with the hosted compiler and with stage one, runs both and
+  compares exit status, stdout and stderr. `bench/selfhost_samples.floor`
+  holds one row per sample: `same`, or `refused` with stage one's first
+  diagnostic. A sample that is the same stays the same; a refusal that
+  becomes the same or changes its diagnostic needs a raise
+  (`SAMPLES_RAISE=1`); a sample that builds and then prints something else
+  always fails. 15 are the same and 13 are refused today. The gate runs
+  wherever the self-host jobs run (a compiler or gate change, a push to
+  master, the nightly run); a change to a sample alone does not select
+  them, like a prelude or std change. On a host other than macOS arm64 the
+  gate requires stage one to name the missing back end and is host-limited
+  from there. Two broken copies of stage one are held to failing: one that
+  refuses every build, and one that lowers the literal 42 as 43, so that
+  `hello` builds and prints something else; the gate must measure that as
+  `different` and the floor must reject it with and without a raise.
+
+- **The self-hosted compiler's lowering spells an MSVC target as the hosted
+  compiler does, and more of its gates pass on Windows.** For
+  `x86_64-pc-windows-msvc` the lowering and the stage-two codegen slice
+  escape each def's name (`.2A.Counter.23.increment`), count a repeated
+  proc literal after the escaped name's first five characters, give the
+  entry and every function with a handler the `__CxxFrameHandler3`
+  personality, and mark no function `probe-stack`; on a Windows host a
+  source file is spelled with `\` in a proc literal's name, a failed cast's
+  place and a refusal. The port's own MSVC link names the C runtime the
+  hosted empty prelude names (`msvcrt`, or `libcmt` for a static build).
+  lower_calls, lower_cast, lower_core and lower_primitives compare every
+  fixture for the MSVC target as well, on every host, so Linux and macOS
+  hold the target's rules. lower_ensure's generated prelude and the
+  `lowglob_cvar_lazy` fixtures name msvcrt for an MSVC target. native_source's
+  subtraction proof reads a Windows exit status whole (32 bits, not a byte),
+  and lower_calls' `call_expansion` provenance is host-limited on Windows as
+  on Linux, since a panic there names no stack frame.
+  Of the 14 gates that did not pass on a Windows host, 11 exit 0 there now
+  and leave `bench/selfhost_gates.known`: compile, prelude, codegen,
+  native_macro, native_source and lower_calls, lower_cast, lower_core,
+  lower_ensure, lower_globals, lower_primitives. Three stay listed:
+  lower_closure (MSVC exception handlers are not lowered), pipeline (hosted
+  empty-prelude fixtures without `getpid` or compiler-rt) and inline_macros
+  (five files measure under their plain rows there), each with its gap in
+  `src/compiler/lower/NEEDS.md`.
+
 - **The AArch64 codegen gate bounds every program it runs.**
   `bench/native_codegen_exercise.sh` ran its native fixtures, their hosted
   twins, the runtime-helper and thread-pointer programs and each broken
@@ -966,7 +1314,7 @@
 - **Parallel clocks are information, and the mechanisms they guarded are forced.** The monitor's period, the quantum, the hand-off, cancel, give-up and speedup figures print as `measure:` lines. The hand-off call, the cancel post, the stale word after a switch and the socket move each have a forced copy that fails on its one run. The occupancy guarantee is the exception, listed above.
 - **`stats` and `is_heap_ptr` wait for the runtime lock.** The std/gc gate holds the lock on another thread and checks that each verb answers only after the holder lets go, on the real module every run. The unlocked walks are forced copies (`-Dstats_force`, `-Dis_heap_force`) that fault on their one run.
 - **The heap_codegen verifier pins one sentence per check, as heap_lend.sh does.** `c1` and `new-shared` are read at their unit's death, and every other copy at its partition's local collection (`sentence` in `bench/heap_codegen.sh`). `collect_here` in heap_codegen.iyi is a macro since cc7ba9a88, which makes the local collection the point that catches the copies pinned to it. A difference between two runs prints both runs' report lines.
-- **Darwin CI jobs run on Namespace's macOS 15 runners, each with its own compiler caches.** The Linux samples job's later gates run in a `samples-surfaces` job of their own, now on Namespace too.
+- **Darwin CI jobs run on the project's Mac runners, each with its own compiler caches.** A fork's pull request runs them on GitHub's macos-15, and the Linux jobs run on GitHub's ubuntu-24.04: both ran on Namespace's runners from 2026-11-17 to 11-29. The Linux samples job's later gates run in a `samples-surfaces` job of their own.
 - **`bench/array_tbaa.sh` holds on Windows.** Windows CI (job 137545872417)
   failed it two ways: Windows escapes a symbol's punctuation as `.XX.`
   (`*` is `.2A.`), so no `array_at`/`array_put` was recognised, and three
@@ -1037,6 +1385,37 @@
 
 ### Fixed
 
+- **heap_codegen's `new-shared` copy is caught at either check** (#295).
+  The copy's verifier runs sometimes report the new unit's object in its
+  maker's partition, at the maker's death or at one of its local
+  collections, instead of the new unit's waiter at its own death; on
+  macos-15's 3 cores that was 17 runs of 500, and the row read "missed".
+  The row now takes `death|local`: every run must still exit 86 with a
+  report at one of the two checks, and a run whose report differs from the
+  first is named in the row and printed whole above the table. Every other
+  row keeps one check and one word.
+
+- **A pull request that changes a bench script no longer selects the
+  self-host jobs for it** (#295). `bench/selfhost_gates.sh` spelled the
+  known list's script as `bench/$name.sh`, which `scripts/ci_plan.py`
+  reads as every script in `bench/`; the driver now builds the name first.
+  A change to a self-host gate, its fixtures, its floor or a library it
+  sources still selects them. `bench/ci_plan_exercise.py` holds
+  `bench/heap_codegen.sh` to its own jobs.
+
+- **The darwin fresh-runner receipt audit hits when the project's Mac runs
+  its producer on another runner.** The Mac's three runners have three work
+  directories and PATHs, and a receipt's keys take in paths: `TMPDIR` and
+  `PWD` (the compiler environment), the checkout's path (the profile's cwd,
+  and the call path moves with it),
+  `IYI_CACHE_DIR` (the profile's argv) and PATH (the link key). All 18
+  samples missed with `compiler environment changed` in job 141476096466.
+  `stale-darwin` and `stale-darwin-fresh` now record and read receipts in a
+  directory named by the run, `$HOME/iyi-ci/run-<id>-stale`: its temporary
+  and cache directories and an APFS clone of the checkout. On macOS
+  `bench/stale_ci.sh stale-path` keeps only the system's and Homebrew's bin
+  and sbin directories, as it keeps the system's on Windows.
+
 - **A layout fold taken during typing is settled to the final layout once the compiler has typed everything, including the code its cleanup types.** `sizeof`, `alignof`, `instance_sizeof`, `instance_alignof` and `offsetof` could fold to a size the typer saw before a module held by value gained implementors, or before a container it was cached in had its element grow. In a `--crystal` build, `arr.dup` of an array of `{Int32, M}` could then return a zeroed element and trap when printed. Settling runs at the end of semantic analysis, after the cleanup has typed its own raises, tuple and proc literals, and splats, so a module that only that code grows is part of the final layout. A stale expression fold is corrected in place. A fold inside a generic type argument keeps its value, because the type is already built, and so does every expression that shares that layout with it, so the program's types and numbers agree. A literal that later code used as a type variable or a cast is kept as it was. A native program refuses a stale type argument, or such a literal, with a compile error at that expression, and refuses codegen that types code which grows a layout a settled fold reaches. A native program also gets a fresh shared layout typer after settling, and the write barrier sizes with its module's typer. `--crystal` output changes only where Crystal 1.21.0 folded two different sizes for one type. `IYI_LAYOUT_FOLD_REPORT=1` prints each stale fold and each open layout to stderr. Not covered: a macro that reads a stale constant but never uses its value, and an autocast whose fit is the same at both values, are refused under the native gate. Neither takes a wrong native type.
 - A value taken from a layout fold before it settles is judged by what took it. A type argument, an enum value or a typing decision that the final layout would change, and any macro that read the value, is refused under the native gate and kept under `--crystal`, with the expressions sharing its layout. A type argument or enum value computed from several folds is judged against the values the program ends with, so one kept input keeps the others. A use the final layout leaves unchanged, and any value only an expression uses, takes the final layout.
 
@@ -1081,6 +1460,23 @@
   that select the self-host jobs as the hosted formatter does, up from 161:
   the floor lists all 176, and the 11 files that stopped differing leave
   the ceiling, which lists 23.
+
+- **The formatter port writes the wrapping operators.** The formatter in
+  iyi (`src/compiler/tools/formatter.iyi`, #195) did not count `&+`, `&-`,
+  `&*` and `&**` among the binary operators, so it stopped at the first one
+  in a file: `expecting ., not &+`. They are written like `+` now. Of the
+  1,682 files that select the self-host jobs, 130 were refused for a
+  wrapping operator and nothing else: 127 now format as the hosted
+  formatter does, and 3 reach a difference the ceiling already describes
+  (a nested tuple literal, a multiline declaration and a multiline
+  condition, each collapsed). With
+  `bench/fixtures/formatter_wrapping_operators.iyi`, which joins the short
+  corpus, 1,210 of 1,683 files match (1,082 of 1,682 before), 41 differ
+  (38) and 432 are refused (562). The fixture and the 127 join
+  `bench/selfhost_formatter_parity.floor` (1,077 files become 1,205), the 3
+  join `bench/selfhost_formatter_differs.ceiling` (38 become 41), and
+  `bench/selfhost_formatter_exercise.sh` holds one more broken copy to
+  failing, 26 in all.
 
 - **Vector unions use the heap's eight-byte alignment (#202).** A mixed
   union represents its payload as wide integers, so treating only visible

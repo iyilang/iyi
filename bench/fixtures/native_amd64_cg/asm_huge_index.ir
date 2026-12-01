@@ -1,0 +1,11 @@
+; iyi-ir 1
+module "asm_huge_index"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+; An operand reference whose index is past any integer the expander converts: refused by name, on either target.
+define i64 @huge(i64 %x) {
+entry:
+  %r = call i64 (i64) asm "movq $1234605616436508552, $0", "=r,r"(i64 %x)
+  ret i64 %r
+}

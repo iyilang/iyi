@@ -104,8 +104,10 @@ make_tail() {
   } >"$directory/stream_tail.iyi"
 }
 
-# Return 1 for a missing live record after completed typing or the deadline;
-# return 2 for a compiler failure or an invalid observation.
+# Return 1 for a record still missing at the deadline with typing running;
+# return 3 when typing ended before the observer saw a live record (the tail
+# was too short for this compiler on this host, or the compiler does not
+# stream); return 2 for a compiler failure or an invalid observation.
 check_stream() {
   local bin="$1" directory="$2" deadline="$3" started elapsed rc
   local output="$directory/stream"
@@ -128,7 +130,7 @@ check_stream() {
         if ! kill -0 "$child" 2>/dev/null || grep -q '^\[phase\] bodies: pass$' "$output.log"; then
           echo 'stream was observed only after typing or process exit' >&2
           stop_child
-          return 1
+          return 3
         fi
         elapsed=$((SECONDS - started))
         stop_child
@@ -144,9 +146,9 @@ check_stream() {
         echo 'compiler exited before the first streamed refusal' >&2
       fi
       rc=2
-      if grep -q '^\[phase\] bodies: pass$' "$output.log"; then rc=1; fi
+      if grep -q '^\[phase\] bodies: pass$' "$output.log"; then rc=3; fi
       stop_child
-      [ "$rc" -eq 1 ] || cat "$output.log" >&2
+      [ "$rc" -eq 3 ] || cat "$output.log" >&2
       return "$rc"
     fi
     sleep 0.05
@@ -163,8 +165,25 @@ check_stream() {
 
 compare_completed "$compiler" "$baseline" "$baseline_off" "$WORK/completed"
 echo 'completed tables and nonempty refusal sidecars match'
-make_tail "$WORK/full" 12000
-check_stream "$compiler" "$WORK/full" 900
+# The tail keeps body typing running while the observer looks. How long it
+# must be depends on how fast this compiler types and how slowly this host
+# polls (a Windows runner's poll is several process starts), so it doubles
+# until the record is seen live. A compiler that does not stream is never
+# seen live at any size, and fails at the last one.
+tail_count=12000
+while :; do
+  make_tail "$WORK/full" "$tail_count"
+  stream_rc=0
+  check_stream "$compiler" "$WORK/full" 900 || stream_rc=$?
+  [ "$stream_rc" -eq 0 ] && break
+  if [ "$stream_rc" -ne 3 ]; then exit "$stream_rc"; fi
+  if [ "$tail_count" -ge 96000 ]; then
+    echo "no live refusal with a tail of $tail_count statements" >&2
+    exit 1
+  fi
+  tail_count=$((tail_count * 2))
+  echo "typing ended before the observer looked; the tail grows to $tail_count statements"
+done
 
 # At the mutant's checkpoint, the compiler has buffered the target record and
 # waits for an absent sentinel. The same binary is run with the flush enabled

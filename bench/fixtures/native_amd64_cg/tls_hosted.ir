@@ -1,0 +1,59 @@
+; iyi-ir 1
+module "tls_hosted"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; A thread-local read the way the hosted front end writes it for x86_64 Linux (bench/native_amd64_codegen_exercise.sh):
+; the variable's offset from the thread pointer by the asm statement `movq $sym@TPOFF, %reg`, whose operand is the
+; symbol, and the thread pointer by a load of %fs:0, a pointer in address space 257. @by_sum adds the two and loads
+; through the sum; @by_segment loads %fs:(offset) directly. @never_called is declared and used nowhere: the object
+; must not carry it as an undefined symbol, since a program with no libc has nothing to resolve it to.
+; tls_hosted_twin.c is this module in C; the two programs must print the same lines. Edit the two files together.
+declare external i32 @printf(ptr, ...)
+declare external i64 @never_called(i64)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+@first = internal thread_local(localexec) global i64 41, align 8
+@second = internal thread_local(localexec) global i64 0, align 8
+
+define internal i64 @by_sum() {
+entry:
+  %off = call i64 (ptr) asm "movq $$${1:P}@TPOFF, $0", "=r,s"(ptr @first)
+  %tp = volatile load i64, ptr addrspace(257) null, align 8
+  %a = add i64 %tp, %off
+  %p = inttoptr i64 %a to ptr
+  %v = load i64, ptr %p, align 8
+  ret i64 %v
+}
+
+define internal i64 @by_segment() {
+entry:
+  %off = call i64 (ptr) asm "movq $$${1:P}@TPOFF, $0", "=r,s"(ptr @second)
+  %sp = inttoptr i64 %off to ptr addrspace(257)
+  %v = volatile load i64, ptr addrspace(257) %sp, align 8
+  ret i64 %v
+}
+
+; 1 when the address the two hosted forms add up to is the one threadlocaladdr gives.
+define internal i64 @same_address() {
+entry:
+  %off = call i64 (ptr) asm "movq $$${1:P}@TPOFF, $0", "=r,s"(ptr @second)
+  %tp = volatile load i64, ptr addrspace(257) null, align 8
+  %a = add i64 %tp, %off
+  %q = threadlocaladdr ptr @second
+  %b = ptrtoint ptr %q to i64
+  %eq = icmp eq i64 %a, %b
+  %r = zext i1 %eq to i64
+  ret i64 %r
+}
+
+define i32 @main() {
+entry:
+  %q = threadlocaladdr ptr @second
+  store i64 7, ptr %q, align 8
+  %r1 = call i64 () @by_sum()
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r1)
+  %r2 = call i64 () @by_segment()
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r2)
+  %r3 = call i64 () @same_address()
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r3)
+  ret i32 0
+}

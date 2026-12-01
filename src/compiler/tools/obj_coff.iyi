@@ -1,0 +1,363 @@
+# The driver for the native COFF object gate (bench/native_coff_exercise.sh).
+#
+#   obj_coff IN OUT    reads an x86_64 COFF object with the native reader, writes the object it read with the native
+#                      writer to OUT, reads that back, and requires the two reads to be equal. It prints one line per
+#                      relocation kind the format covers with the count seen in IN, zero included.
+#   obj_coff list IN   prints the reader's view of IN in the file's own numbers: one line per section, symbol and
+#                      relocation, with each relocation's addend. The gate compares it with what llvm-readobj
+#                      reports for the same file (bench/fixtures/native_coff/listing.py).
+#   obj_coff stub OUT  writes a hand-assembled object, built in the model and encoded by the amd64 encoder: a program
+#                      with no start code that writes one line through kernel32, flushes through ucrtbase and
+#                      exits with status 7.
+#   obj_coff comdat OUT SELECTION SIZE FILL [FILL2]
+#                      writes an object whose one COMDAT section, of SIZE bytes of the byte FILL, defines the key
+#                      `iyi_comdat_key` under the COMDAT selection numbered SELECTION; with FILL2, a second section
+#                      of eight such bytes that is associated to the first. All numbers are decimal.
+#   obj_coff probe OUT TAG ALIGN
+#                      writes an object for the linker's gate to read fields back from. TAG is one letter. It holds
+#                      a thread-local of eight bytes aligned to ALIGN with the symbol `iyi_probe_tls_TAG` four bytes
+#                      in; read-only data `iyitls_TAG` followed by that symbol's section-relative offset; and data
+#                      `iyibase_TAG` followed by the address of `__ImageBase`.
+#
+# It exits non-zero when IN does not read, when the round trip changes the object, or when OUT cannot be written.
+
+module compiler/tools/obj_coff
+
+import compiler/native/obj/object::{ObjectFile, ObjFormat, ObjError, Section, Symbol, SymbolKind, SymbolBinding, Reloc, RelocKind, SectionKind}
+import compiler/native/obj/coff::{read_object, write_object, coff_raw_indexes, coff_type_of, coff_type_name, CoffConst}
+import compiler/native/amd64/encode::{XForm, encode_form, mem_base, mem_rip_sym, with_mem, alu_imm, mov, mov_imm, mov_reg_imm, lea, call_sym}
+import compiler/native/amd64/regs::{rax, rcx, rdx, rsp, r8, r9}
+import compiler/platform/target::{Target}
+import std/slice::{Slice, Bytes}
+
+module ObjCoffTool
+  def self.kinds : Array(RelocKind)
+    [RelocKind::Abs64, RelocKind::Abs32, RelocKind::CoffAddr32Nb, RelocKind::PcRel32, RelocKind::X86Branch32, RelocKind::CoffSection, RelocKind::CoffSecRel32]
+  end
+
+  def self.target : Target
+    Target.new("x86_64-windows-msvc")
+  end
+
+  def self.read_file(path : String) : ObjectFile
+    result = read_object(Slice(UInt8).of(File.read(path)), target)
+    if result.is_a?(ObjError)
+      raise "#{path}: #{result.message}"
+    end
+    result.as(ObjectFile)
+  end
+
+  # The first place two objects differ, or nil when they are equal.
+  def self.difference(a : ObjectFile, b : ObjectFile) : String?
+    return "format" unless a.format == b.format
+    return "target" unless a.target == b.target
+    return "section count #{a.sections.size} vs #{b.sections.size}" unless a.sections.size == b.sections.size
+    i = 0
+    while i < a.sections.size
+      sa = a.sections[i]
+      sb = b.sections[i]
+      where = "section #{i} #{sa.name}"
+      return "#{where}: name #{sb.name}" unless sa.name == sb.name
+      return "#{where}: kind" unless sa.kind == sb.kind
+      return "#{where}: align" unless sa.align == sb.align
+      return "#{where}: flags #{sa.flags} vs #{sb.flags}" unless sa.flags == sb.flags
+      return "#{where}: size" unless sa.size == sb.size
+      return "#{where}: byte count" unless sa.bytes.size == sb.bytes.size
+      j = 0
+      while j < sa.bytes.size
+        return "#{where}: byte #{j}" unless sa.bytes[j] == sb.bytes[j]
+        j = j + 1
+      end
+      return "#{where}: reloc count #{sa.relocs.size} vs #{sb.relocs.size}" unless sa.relocs.size == sb.relocs.size
+      k = 0
+      while k < sa.relocs.size
+        ra = sa.relocs[k]
+        rb = sb.relocs[k]
+        unless ra.offset == rb.offset && ra.kind == rb.kind && ra.symbol == rb.symbol && ra.addend == rb.addend
+          return "#{where}: reloc #{k} (offset #{ra.offset}, kind #{ra.kind}, symbol #{ra.symbol}, addend #{ra.addend}) vs (offset #{rb.offset}, kind #{rb.kind}, symbol #{rb.symbol}, addend #{rb.addend})"
+        end
+        k = k + 1
+      end
+      i = i + 1
+    end
+    return "symbol count #{a.symbols.size} vs #{b.symbols.size}" unless a.symbols.size == b.symbols.size
+    i = 0
+    while i < a.symbols.size
+      x = a.symbols[i]
+      y = b.symbols[i]
+      unless x.name == y.name && x.kind == y.kind && x.binding == y.binding && x.section == y.section && x.value == y.value && x.size == y.size && x.desc == y.desc
+        return "symbol #{i} #{x.name}: #{x.kind} #{x.binding} section #{x.section} value #{x.value} size #{x.size} desc #{x.desc} vs #{y.name}: #{y.kind} #{y.binding} section #{y.section} value #{y.value} size #{y.size} desc #{y.desc}"
+      end
+      i = i + 1
+    end
+    return "file name count #{a.files.size} vs #{b.files.size}" unless a.files.size == b.files.size
+    i = 0
+    while i < a.files.size
+      return "file name #{i}: #{a.files[i]} vs #{b.files[i]}" unless a.files[i] == b.files[i]
+      i = i + 1
+    end
+    nil
+  end
+
+  # Prints the count of each relocation kind the format covers.
+  def self.report(obj : ObjectFile) : Nil
+    all = kinds
+    counts = [] of Int64
+    all.each do |_kind|
+      counts << 0_i64
+    end
+    obj.sections.each do |sec|
+      sec.relocs.each do |reloc|
+        k = 0
+        while k < all.size
+          if all[k] == reloc.kind
+            counts[k] = counts[k] + 1_i64
+          end
+          k = k + 1
+        end
+      end
+    end
+    k = 0
+    while k < all.size
+      print "reloc #{all[k]} #{counts[k]}\n"
+      k = k + 1
+    end
+    print "sections #{obj.sections.size} symbols #{obj.symbols.size}\n"
+  end
+
+  def self.round_trip(source : String, dest : String) : Nil
+    first = read_file(source)
+    bytes = write_object(first)
+    File.write(dest, String.new(bytes))
+    second = read_object(bytes, first.target)
+    if second.is_a?(ObjError)
+      raise "#{dest}: #{second.message}"
+    end
+    if message = difference(first, second.as(ObjectFile))
+      raise "round trip of #{source} changed the object at #{message}"
+    end
+    report(first)
+    print "ROUNDTRIP EQUAL #{source}\n"
+  end
+
+  # The file's section number of a symbol: 0 undefined, -1 absolute, -2 the debug number of a file name.
+  def self.section_number(sym : Symbol) : Int64
+    cls = sym.desc.unsafe_shr(CoffConst::DESC_CLASS_SHIFT) & 0xff_i64
+    return -2_i64 if cls == CoffConst::CLASS_FILE
+    return -1_i64 if sym.kind == SymbolKind::Absolute
+    return 0_i64 if sym.kind == SymbolKind::Undefined
+    sym.section.to_i64 + 1_i64
+  end
+
+  def self.list(source : String) : Nil
+    obj = read_file(source)
+    raw = coff_raw_indexes(obj)
+    s = 0
+    while s < obj.sections.size
+      sec = obj.sections[s]
+      count = sec.relocs.size.to_i64 >= CoffConst::RELOC_OVERFLOW ? CoffConst::RELOC_OVERFLOW : sec.relocs.size.to_i64
+      print "section #{s + 1} #{sec.name} size #{sec.size} relocs #{count} characteristics #{sec.flags & CoffConst::WORD_MASK}\n"
+      s = s + 1
+    end
+    m = 0
+    while m < obj.symbols.size
+      sym = obj.symbols[m]
+      type = sym.desc & 0xffff_i64
+      cls = sym.desc.unsafe_shr(CoffConst::DESC_CLASS_SHIFT) & 0xff_i64
+      word = sym.desc.unsafe_shr(CoffConst::DESC_AUX_SHIFT) & CoffConst::WORD_MASK
+      detail = ""
+      if cls == CoffConst::CLASS_FILE
+        detail = " file #{obj.files[sym.size.to_i32]}"
+      elsif sym.kind == SymbolKind::Section
+        held = obj.sections[sym.section].relocs.size.to_i64
+        held = CoffConst::RELOC_OVERFLOW if held >= CoffConst::RELOC_OVERFLOW
+        detail = " length #{sym.size & CoffConst::WORD_MASK} relocs #{held} checksum #{word} number #{sym.size.unsafe_shr(CoffConst::SIZE_NUMBER_SHIFT) & 0xffff_i64} selection #{sym.size.unsafe_shr(CoffConst::SIZE_SELECT_SHIFT) & 0xff_i64}"
+      elsif sym.kind == SymbolKind::Undefined && sym.binding == SymbolBinding::Weak
+        detail = " linked #{obj.symbols[sym.size.to_i32].name} (#{raw[sym.size.to_i32]}) search #{word}"
+      end
+      print "symbol #{raw[m]} #{sym.name} value #{sym.value} section #{section_number(sym)} type #{type} class #{cls}#{detail}\n"
+      m = m + 1
+    end
+    s = 0
+    while s < obj.sections.size
+      sec = obj.sections[s]
+      sec.relocs.each do |reloc|
+        print "reloc #{s + 1} #{sec.name} #{reloc.offset} #{coff_type_name(coff_type_of(reloc.kind))} #{obj.symbols[reloc.symbol].name} (#{raw[reloc.symbol]}) addend #{reloc.addend}\n"
+      end
+      s = s + 1
+    end
+  end
+
+  # Appends one encoded instruction to `code`, and its relocations, rebased to the section, to `relocs`.
+  def self.emit(code : Array(UInt8), relocs : Array(Reloc), form : XForm) : Nil
+    encoded = encode_form(form)
+    base = code.size.to_i64
+    encoded.relocs.each do |reloc|
+      relocs << Reloc.new(base + reloc.offset, reloc.kind, reloc.symbol, reloc.addend)
+    end
+    encoded.bytes.each do |byte|
+      code << byte
+    end
+  end
+
+  def self.bytes_of(buf : Array(UInt8)) : Bytes
+    out = Slice(UInt8).new(buf.size)
+    i = 0
+    while i < buf.size
+      out[i] = buf[i]
+      i = i + 1
+    end
+    out
+  end
+
+  # The hand-assembled program. Its symbols: 0 entry, 1 message, 2 GetStdHandle, 3 WriteFile, 4 ExitProcess, 5 fflush.
+  #   sub rsp, 56; mov ecx, -11; call GetStdHandle; mov rcx, rax; lea rdx, [rip + message]; mov r8d, LENGTH;
+  #   lea r9, [rsp + 40]; mov qword [rsp + 32], 0; call WriteFile; mov ecx, 0; call fflush; mov ecx, 7;
+  #   call ExitProcess
+  def self.stub(dest : String) : Nil
+    message = "hand-assembled COFF, linked by iyi\n"
+    code = [] of UInt8
+    relocs = [] of Reloc
+    emit(code, relocs, alu_imm(5, 64, rsp, 56_i64))
+    emit(code, relocs, mov_reg_imm(32, rcx, -11_i64))
+    emit(code, relocs, call_sym(2))
+    emit(code, relocs, mov(64, rax, rcx))
+    emit(code, relocs, with_mem(lea(rdx, 0), mem_rip_sym(RelocKind::PcRel32, 1, 0_i64)))
+    emit(code, relocs, mov_reg_imm(32, r8, message.bytesize.to_i64))
+    emit(code, relocs, with_mem(lea(r9, 0), mem_base(rsp, 40_i64)))
+    emit(code, relocs, with_mem(mov_imm(64, 0, 0_i64), mem_base(rsp, 32_i64)))
+    emit(code, relocs, call_sym(3))
+    emit(code, relocs, mov_reg_imm(32, rcx, 0_i64))
+    emit(code, relocs, call_sym(5))
+    emit(code, relocs, mov_reg_imm(32, rcx, 7_i64))
+    emit(code, relocs, call_sym(4))
+    code << 0xcc_u8
+    text = bytes_of(code)
+    data = text_bytes(message)
+    obj = ObjectFile.new(ObjFormat::Coff, target, "iyi-native")
+    obj.sections << Section.new(".text", SectionKind::Text, 16, text, text.size.to_i64, relocs, 0_i64)
+    obj.sections << Section.new(".rodata", SectionKind::ReadOnly, 1, data, data.size.to_i64, [] of Reloc, 0_i64)
+    obj.symbols << Symbol.new("iyi_stub_entry", SymbolKind::Func, SymbolBinding::Global, 0, 0_i64, text.size.to_i64)
+    obj.symbols << Symbol.new("iyi_stub_message", SymbolKind::Object, SymbolBinding::Local, 1, 0_i64, data.size.to_i64)
+    obj.symbols << Symbol.new("GetStdHandle", SymbolKind::Undefined, SymbolBinding::Global)
+    obj.symbols << Symbol.new("WriteFile", SymbolKind::Undefined, SymbolBinding::Global)
+    obj.symbols << Symbol.new("ExitProcess", SymbolKind::Undefined, SymbolBinding::Global)
+    obj.symbols << Symbol.new("fflush", SymbolKind::Undefined, SymbolBinding::Global)
+    File.write(dest, String.new(write_object(obj)))
+    print "STUB #{dest} #{text.size} bytes of code, #{relocs.size} relocations\n"
+  end
+
+  def self.text_bytes(text : String) : Bytes
+    data = Slice(UInt8).new(text.bytesize)
+    i = 0
+    while i < text.bytesize
+      data[i] = text.byte_at(i)
+      i = i + 1
+    end
+    data
+  end
+
+  def self.filled(count : Int32, fill : Int32) : Bytes
+    data = Slice(UInt8).new(count)
+    data.fill(fill.to_u8)
+    data
+  end
+
+  # A decimal number of an argument, or a refusal that names the argument.
+  def self.number(text : String, what : String) : Int32
+    value = 0
+    i = 0
+    while i < text.bytesize
+      digit = text.byte_at(i).to_i32 - 48
+      if digit < 0 || digit > 9 || value > 100000000
+        raise "#{what} is #{text}, not a decimal number"
+      end
+      value = value * 10 + digit
+      i = i + 1
+    end
+    if text.bytesize == 0
+      raise "#{what} is empty, not a decimal number"
+    end
+    value
+  end
+
+  # The section symbol of a COMDAT section, as the reader builds one: the definition's length, the number of the
+  # section it names, and its selection.
+  def self.comdat_symbol(section : Int32, length : Int64, names : Int64, selection : Int64) : Symbol
+    size = length | names.unsafe_shl(CoffConst::SIZE_NUMBER_SHIFT) | selection.unsafe_shl(CoffConst::SIZE_SELECT_SHIFT)
+    desc = CoffConst::DESC_READ | CoffConst::CLASS_STATIC.unsafe_shl(CoffConst::DESC_CLASS_SHIFT)
+    Symbol.new(".rdata", SymbolKind::Section, SymbolBinding::Local, section, 0_i64, size, nil, desc, false)
+  end
+
+  def self.comdat(dest : String, selection : Int32, count : Int32, fill : Int32, second : Int32) : Nil
+    flags = CoffConst::SCN_DATA | CoffConst::SCN_READ | CoffConst::SCN_LNK_COMDAT | CoffConst::FLAGS_READ
+    obj = ObjectFile.new(ObjFormat::Coff, target, "iyi-native")
+    obj.sections << Section.new(".rdata", SectionKind::ReadOnly, 1, filled(count, fill), count.to_i64, [] of Reloc, flags)
+    obj.symbols << comdat_symbol(0, count.to_i64, 1_i64, selection.to_i64)
+    obj.symbols << Symbol.new("iyi_comdat_key", SymbolKind::Object, SymbolBinding::Global, 0, 0_i64, count.to_i64)
+    if second >= 0
+      obj.sections << Section.new(".rdata", SectionKind::ReadOnly, 1, filled(8, second), 8_i64, [] of Reloc, flags)
+      obj.symbols << comdat_symbol(1, 8_i64, 1_i64, 5_i64)
+    end
+    File.write(dest, String.new(write_object(obj)))
+    print "COMDAT #{dest} selection #{selection}, #{count} bytes of #{fill}\n"
+  end
+
+  def self.probe(dest : String, tag : String, align : Int32) : Nil
+    unless tag.bytesize == 1
+      raise "the tag is #{tag}, not one letter"
+    end
+    thread = filled(8, tag.byte_at(0).to_i32)
+    offset = Slice(UInt8).new(12)
+    offset.fill(0_u8)
+    marker = text_bytes("iyitls_#{tag}")
+    i = 0
+    while i < marker.size
+      offset[i] = marker[i]
+      i = i + 1
+    end
+    base = Slice(UInt8).new(16)
+    base.fill(0_u8)
+    marker = text_bytes("iyibase#{tag}")
+    i = 0
+    while i < marker.size
+      base[i] = marker[i]
+      i = i + 1
+    end
+    obj = ObjectFile.new(ObjFormat::Coff, target, "iyi-native")
+    obj.sections << Section.new(".tdata", SectionKind::TlsData, align, thread, 8_i64, [] of Reloc, 0_i64)
+    obj.sections << Section.new(".rodata", SectionKind::ReadOnly, 4, offset, 12_i64, [Reloc.new(8_i64, RelocKind::CoffSecRel32, 0, 0_i64)], 0_i64)
+    obj.sections << Section.new(".data", SectionKind::Data, 8, base, 16_i64, [Reloc.new(8_i64, RelocKind::Abs64, 1, 0_i64)], 0_i64)
+    obj.symbols << Symbol.new("iyi_probe_tls_#{tag}", SymbolKind::Tls, SymbolBinding::Global, 0, 4_i64, 4_i64)
+    obj.symbols << Symbol.new("__ImageBase", SymbolKind::Undefined, SymbolBinding::Global)
+    File.write(dest, String.new(write_object(obj)))
+    print "PROBE #{dest} tag #{tag}, thread-local alignment #{align}\n"
+  end
+
+  def self.run : Nil
+    args = Program.args
+    if args.size == 2 && args[0] == "list"
+      list(args[1])
+      return
+    end
+    if args.size == 2 && args[0] == "stub"
+      stub(args[1])
+      return
+    end
+    if (args.size == 5 || args.size == 6) && args[0] == "comdat"
+      second = args.size == 6 ? number(args[5], "the second fill") : -1
+      comdat(args[1], number(args[2], "the selection"), number(args[3], "the size"), number(args[4], "the fill"), second)
+      return
+    end
+    if args.size == 4 && args[0] == "probe"
+      probe(args[1], args[2], number(args[3], "the alignment"))
+      return
+    end
+    unless args.size == 2
+      raise "usage: obj_coff IN.obj OUT.obj | obj_coff list IN.obj | obj_coff stub OUT.obj | obj_coff comdat OUT.obj SELECTION SIZE FILL [FILL2] | obj_coff probe OUT.obj TAG ALIGN"
+    end
+    round_trip(args[0], args[1])
+  end
+end
+
+ObjCoffTool.run

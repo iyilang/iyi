@@ -218,16 +218,9 @@ can show it.
 ```text
 table: hello defs-reached=999 defs-typed-clean=999 root-refusals=0 refusal-sites=0
 table: hello defs-lowered-clean=815 lowering-refusal-sites=0
-table: parse defs-reached=5228 defs-typed-clean=5228 root-refusals=0 refusal-sites=0
-table: parse defs-lowered-clean=4533 lowering-refusal-sites=0
-table: compile_native defs-reached=39336 defs-typed-clean=39336 root-refusals=0 refusal-sites=0
-table: compile_native defs-lowered-clean=35066 lowering-refusal-sites=18
-table: compile_native lowering 18 owner=lowering core reason=lower: visit(loop back-edge preemption checks are not ported (hosted iyi_preempt_on?)) (hosted codegen.cr) is not ported yet example=IyiGroup#spawn_pooled
-table: compile_native origin 3 owner=lowering core reason=*IyiGroup#pooled<IyiUnit, &Proc(Array(Compiler::Loader::ModuleInfo))>:IyiTask(Array(Compiler::Loader::ModuleInfo)) | lower: visit(loop back-edge preemption checks are not ported (hosted iyi_preempt_on?)) (hosted codegen.cr) is not ported yet example=IyiGroup#spawn_pooled
-table: compile_native origin 3 owner=lowering core reason=*IyiGroup#pooled<IyiUnit, &Proc(Compiler::Lower::Program::TypedProgram)>:IyiTask(Compiler::Lower::Program::TypedProgram) | lower: visit(loop back-edge preemption checks are not ported (hosted iyi_preempt_on?)) (hosted codegen.cr) is not ported yet example=IyiGroup#spawn_pooled
-table: compile_native origin 3 owner=lowering core reason=*IyiGroup#pooled<IyiUnit, &Proc(Nil)>:IyiTask(Nil) | lower: visit(loop back-edge preemption checks are not ported (hosted iyi_preempt_on?)) (hosted codegen.cr) is not ported yet example=IyiGroup#spawn_pooled
-table: compile_native origin 3 owner=lowering core reason=*IyiGroup#pooled<IyiUnit, &Proc(Compiler::Ir::Module::Module)>:IyiTask(Compiler::Ir::Module::Module) | lower: visit(loop back-edge preemption checks are not ported (hosted iyi_preempt_on?)) (hosted codegen.cr) is not ported yet example=IyiGroup#spawn_pooled
-table: compile_native origin 3 owner=lowering core reason=*IyiGroup#pooled<IyiUnit, &Proc(Compiler::Semantic::MainVisitor::MainVisitor)>:IyiTask(Compiler::Semantic::MainVisitor::MainVisitor) | lower: visit(loop back-edge preemption checks are not ported (hosted iyi_preempt_on?)) (hosted codegen.cr) is not ported yet example=IyiGroup#spawn_pooled
-table: compile_native origin 3 owner=lowering core reason=*IyiGroup#pooled<IyiUnit, &Proc(Compiler::Codegen::Codegen::CodeGenVisitor)>:IyiTask(Compiler::Codegen::Codegen::CodeGenVisitor) | lower: visit(loop back-edge preemption checks are not ported (hosted iyi_preempt_on?)) (hosted codegen.cr) is not ported yet example=IyiGroup#spawn_pooled
+table: parse defs-reached=5239 defs-typed-clean=5239 root-refusals=0 refusal-sites=0
+table: parse defs-lowered-clean=4544 lowering-refusal-sites=0
+table: compile_native defs-reached=39935 defs-typed-clean=39935 root-refusals=0 refusal-sites=0
+table: compile_native defs-lowered-clean=35602 lowering-refusal-sites=0
 ```
 <!-- table:end -->

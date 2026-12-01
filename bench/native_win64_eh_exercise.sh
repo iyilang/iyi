@@ -116,9 +116,10 @@ if ! native_object "$DRV" "$NATIVE"; then
 fi
 echo "  start.obj and eh_core.obj"
 
-# The twin: eh_core.ir in LLVM's text. The module line goes, the IR text's `\x01` is LLVM's `\01`, the internal
-# convention is C's (both sides of each call are the twin's), and a call that a trailing `; funclet %pad` places in
-# a funclet takes LLVM's operand bundle, before `to label` in an invoke.
+# The twin: eh_core.ir in LLVM's text. The module line goes, the IR text's `\x01` is LLVM's `\01`, a phi's incoming
+# block loses its `label` keyword, the internal convention is C's (both sides of each call are the twin's), and a
+# call that a trailing `; funclet %pad` places in a funclet takes LLVM's operand bundle, before `to label` in an
+# invoke.
 TWIN="$WORK/twin.obj"
 CPP="$WORK/cpp.obj"
 RT="$WORK/rt_win64.obj"
@@ -127,7 +128,7 @@ echo "== 3. the twin, the C++ half and the stand-in runtime, by clang"
 if [ -z "$clang_tool" ]; then
   host_limited "no clang writes a COFF object here; the tables are read without clang's to compare, and nothing is linked"
 else
-  sed -e '/^module "/d' -e 's/\\x01/\\01/g' -e 's/ iyicc / /g' \
+  sed -e '/^module "/d' -e 's/\\x01/\\01/g' -e 's/ iyicc / /g' -e '/ = phi /s/, label %/, %/g' \
     -e 's/^\(.* invoke .*\) to label \(.*[^ ]\) *; funclet \(%[A-Za-z0-9_.]*\)$/\1 [ "funclet"(token \3) ] to label \2/' \
     -e 's/^\(.*[^ ]\) *; funclet \(%[A-Za-z0-9_.]*\)$/\1 [ "funclet"(token \2) ]/' \
     "$EFIX/eh_core.ir" >"$WORK/twin.ll"

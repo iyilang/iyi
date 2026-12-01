@@ -1,0 +1,11 @@
+; iyi-ir 1
+; reject: line 9: no unnamed value %1abc in this function
+source_filename = "reject"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+define i64 @word(i64 %x) {
+entry:
+  %y = add i64 %1abc, 1
+  ret i64 %y
+}

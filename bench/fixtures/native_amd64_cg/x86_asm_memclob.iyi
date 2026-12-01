@@ -1,0 +1,11 @@
+@[Unsafe("the fixture holds an inline asm template that writes memory")]
+module x86_asm_memclob
+
+def stash : Int64
+  cell = 5_i64
+  p = pointerof(cell)
+  asm("movq $$77, %r9\nmovq %r9, ($0)" :: "r"(p) : "memory", "r9" : "volatile")
+  p.value
+end
+
+puts "#{stash()}"

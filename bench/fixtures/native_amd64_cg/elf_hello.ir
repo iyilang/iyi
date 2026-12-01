@@ -1,0 +1,61 @@
+; iyi-ir 1
+module "elf_hello"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; A program that asks libc for nothing: it writes through the raw system call, as the start code does. The gate
+; links it with the natively compiled start code (compiler/native/rt/start_linux_x86_64.ir) through the ELF
+; executable linker, and with cc, and both must print elf_hello.expected and exit 7.
+@msg = private constant [18 x i8] c"amd64 first light\0A"
+@table = private constant [2 x ptr] [ptr @msg, ptr @msg]
+
+define internal i64 @sys_write(i64 %fd, ptr %buf, i64 %len) {
+entry:
+  %p = ptrtoint ptr %buf to i64
+  %r = call i64 (i64, i64, i64, i64) asm sideeffect "syscall", "={rax},0,{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}"(i64 1, i64 %fd, i64 %p, i64 %len)
+  ret i64 %r
+}
+
+define internal i64 @fib(i64 %n) {
+entry:
+  %small = icmp slt i64 %n, 2
+  br i1 %small, label %base, label %rec
+base:
+  ret i64 %n
+rec:
+  %n1 = sub i64 %n, 1
+  %a = call i64 (i64) @fib(i64 %n1)
+  %n2 = sub i64 %n, 2
+  %b = call i64 (i64) @fib(i64 %n2)
+  %s = add i64 %a, %b
+  ret i64 %s
+}
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %buf = alloca [32 x i8], align 1
+  %v = call i64 (i64) @fib(i64 20)
+  br label %loop
+loop:
+  %n = phi i64 [ %v, label %entry ], [ %q, label %loop ]
+  %pos = phi i64 [ 30, label %entry ], [ %pos2, label %loop ]
+  %d = urem i64 %n, 10
+  %q = udiv i64 %n, 10
+  %ch0 = add i64 %d, 48
+  %ch = trunc i64 %ch0 to i8
+  %slot = getelementptr [32 x i8], ptr %buf, i64 0, i64 %pos
+  store i8 %ch, ptr %slot, align 1
+  %pos2 = sub i64 %pos, 1
+  %more = icmp ne i64 %q, 0
+  br i1 %more, label %loop, label %done
+done:
+  %nl = getelementptr [32 x i8], ptr %buf, i64 0, i64 31
+  store i8 10, ptr %nl, align 1
+  %first = add i64 %pos2, 1
+  %start = getelementptr [32 x i8], ptr %buf, i64 0, i64 %first
+  %len = sub i64 32, %first
+  %w1 = call i64 (i64, ptr, i64) @sys_write(i64 1, ptr %start, i64 %len)
+  %entry1 = getelementptr [2 x ptr], ptr @table, i64 0, i64 1
+  %text = load ptr, ptr %entry1, align 8
+  %w2 = call i64 (i64, ptr, i64) @sys_write(i64 1, ptr %text, i64 18)
+  ret i32 7
+}

@@ -1,20 +1,25 @@
 module compiler/ir/opt/cfg_simplify
 
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Op, Inst, Block}
+import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/opt/analysis::{Cfg, DefUse, Use}
 import compiler/ir/opt/edit::{new_inst}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/opt/fold::{int_value}
 
-# A predecessor list is maintained while a batch of block edits is in flight.
+# A predecessor list is maintained while a batch of block edits is in flight. The table makes one call linear in
+# the list: a block with K predecessors that each merge into their own predecessor is rewritten K times.
 def replace_predecessor(block : Block, old : Block, replacement : Block) : Nil
   preds = [] of Block
+  seen = Hash(Block, Bool).new
   block.preds.each do |pred|
-    next if pred == old
-    preds << pred unless preds.includes?(pred)
+    next if pred == old || seen.has_key?(pred)
+    seen[pred] = true
+    preds << pred
   end
-  preds << replacement unless preds.includes?(replacement)
+  preds << replacement unless seen.has_key?(replacement)
   block.preds[0, block.preds.size] = preds
 end
 
@@ -253,6 +258,328 @@ class EmptyBlockForwarder
   end
 end
 
+# An i1 constant's value (0 or 1), or -1 for anything else.
+def literal_bit(value : Value) : Int32
+  return -1 unless value.type.int? && value.type.bits == 1
+  number = int_value(value)
+  return -1 if number.nil?
+  number == 0_i64 ? 0 : 1
+end
+
+def true_constant?(value : Value) : Bool
+  literal_bit(value) == 1
+end
+
+# expect.i1 and xor with the constant true keep an i1 value up to inversion; xor is the inverting one.
+def bool_wrapper?(inst : Inst) : Bool
+  if inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux) && inst.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
+    return inst.args.size == 2
+  end
+  inst.op == Op::Xor && inst.args.size == 2 && (true_constant?(inst.args[0]) || true_constant?(inst.args[1]))
+end
+
+# The value a wrapper keeps; only meaningful when bool_wrapper? holds.
+def bool_operand(inst : Inst) : Value
+  return inst.args[0] if inst.op == Op::Intrinsic
+  true_constant?(inst.args[0]) ? inst.args[1] : inst.args[0]
+end
+
+# The value under every wrapper of an i1 value.
+def bool_base(value : Value) : Value
+  v = value
+  while v.is_a?(Inst) && bool_wrapper?(v.as(Inst))
+    v = bool_operand(v.as(Inst))
+  end
+  v
+end
+
+# The number of xor wrappers between an i1 value and its base, mod 2.
+def bool_parity(value : Value) : Int32
+  parity = 0
+  v = value
+  while v.is_a?(Inst) && bool_wrapper?(v.as(Inst))
+    parity = 1 - parity if v.as(Inst).op == Op::Xor
+    v = bool_operand(v.as(Inst))
+  end
+  parity
+end
+
+# The index of the one entry of blocks that is block, or -1 when there is not exactly one.
+def sole_slot(blocks : Array(Block), block : Block) : Int32
+  slot = -1
+  count = 0
+  j = 0
+  while j < blocks.size
+    if blocks[j] == block
+      slot = j
+      count = count + 1
+    end
+    j = j + 1
+  end
+  count == 1 ? slot : -1
+end
+
+# A test is a block whose only phi is an i1 phi, read by its conditional branch through wrappers, and that holds
+# nothing else. The phi's incoming value on an edge is known when it is an i1 constant, or when the predecessor's
+# single predecessor branched on the same value. A known edge moves to the successor the test would take on that
+# value, and the test's phi drops that incoming. Block order decides every choice; no instruction moves.
+#
+# A test that is a loop header is left alone. Moving an edge from inside the loop past the header enters the loop body
+# at the edge's new target, and moving an edge from outside does the same while the header keeps any other entry: either
+# way the cycle gains a second entry, and licm and prove skip a function with an irreducible cycle. LLVM's jump threading
+# has the same rule (processThreadableEdges returns early for a block in LoopHeaders, the targets of the retreating
+# edges FindFunctionBackedges finds). Any other test is safe: every path through a moved edge was a path through the
+# test, so a cycle the move creates was a cycle through the test whose entry, the block dominating it, is not the
+# test, and it still dominates the cycle afterwards.
+#
+# The work is linear in the edges looked at. A test's moved incomings leave its phi and its predecessor list in one
+# pass when the test is done, a successor's phis are read once per test, and a predecessor whose own successor
+# changed is looked at again here, since it may be a test that now reaches a block with no i1 phi: a chain of `&&`
+# tests then threads in one run, not one test per round of run_cfg_simplify.
+class BoolPhiThreader
+  def initialize(@fn : Function)
+    @du = nil.as(DefUse?)
+    @headers = nil.as(Hash(Block, Bool)?)
+    @again = [] of Block
+    @fits = Hash(Block, Bool).new
+    @slots = Hash(Block, Array(Int32)).new
+  end
+
+  def run : Bool
+    changed = false
+    i = 0
+    while i < @fn.blocks.size
+      changed = true if thread_block(@fn.blocks[i])
+      i = i + 1
+    end
+    # Each entry was pushed by an edge that left an i1 phi, and no edge ever enters one, so this ends.
+    head = 0
+    while head < @again.size
+      changed = true if thread_block(@again[head])
+      head = head + 1
+    end
+    return false unless changed
+    remove_unreachable(@fn)
+    true
+  end
+
+  # Built at the first test, then kept exact by every edit this pass makes.
+  def use_table : DefUse
+    du = @du
+    return du if du
+    fresh = DefUse.new(@fn)
+    @du = fresh
+    fresh
+  end
+
+  # The blocks a retreating edge of a depth-first walk enters: the loop headers, and an entry of each irreducible cycle.
+  # Built at the first test, before any edge moves, and not rebuilt. A move closes no new cycle (its edge stands for
+  # the path through the test that it bypasses) and the test it passes is no header, so in a reducible graph no block
+  # becomes a header; one that stops being a header only costs a thread this run.
+  def loop_header?(block : Block) : Bool
+    headers = @headers
+    if headers.nil?
+      fresh = Hash(Block, Bool).new
+      cfg = Cfg.new(@fn)
+      i = 0
+      while i < cfg.size
+        if cfg.reachable?(i)
+          cfg.preds(i).each do |pred|
+            fresh[cfg.block(i)] = true if cfg.reachable?(pred) && cfg.rpo_number(pred) >= cfg.rpo_number(i)
+          end
+        end
+        i = i + 1
+      end
+      @headers = fresh
+      headers = fresh
+    end
+    headers.has_key?(block)
+  end
+
+  # The inversion parity between a test's phi and its branch, or -1 when block is not a test.
+  def test_parity(block : Block) : Int32
+    return -1 unless block.terminated? && block.insts.size >= 2
+    p = block.insts[0]
+    return -1 unless p.op == Op::Phi && p.type.int? && p.type.bits == 1
+    term = block.terminator
+    return -1 unless term.op == Op::CondBr && term.targets[0] != term.targets[1]
+    cur = term.args[0]
+    parity = 0
+    i = block.insts.size - 2
+    while i >= 1
+      inst = block.insts[i]
+      return -1 unless cur == inst && bool_wrapper?(inst)
+      parity = 1 - parity if inst.op == Op::Xor
+      cur = bool_operand(inst)
+      i = i - 1
+    end
+    return -1 unless cur == p
+    parity
+  end
+
+  # The test's phi and each of its wrappers are used only inside the test.
+  def single_use?(block : Block) : Bool
+    du = use_table
+    last = block.insts.size - 2
+    i = 0
+    while i <= last
+      return false unless du.use_count(block.insts[i]) == 1
+      i = i + 1
+    end
+    true
+  end
+
+  def thread_block(block : Block) : Bool
+    parity = test_parity(block)
+    return false if parity < 0
+    return false unless single_use?(block)
+    return false if loop_header?(block) # mutation R3-header: a loop header is no test
+    p = block.insts[0]
+    term = block.terminator
+    @fits.clear
+    @slots.clear
+    moved = [] of Bool
+    changed = false
+    k = 0
+    while k < p.args.size
+      if thread_edge(block, p, term, parity, k)
+        changed = true
+        moved << true
+      else
+        moved << false
+      end
+      k = k + 1
+    end
+    drop_moved(block, p, moved) if changed
+    changed
+  end
+
+  # The test's phi value on the edge from `from`, as 0 or 1, or -1 when no rule knows it.
+  def edge_bit(from : Block, value : Value) : Int32
+    bit = literal_bit(value)
+    return bit if bit >= 0
+    return -1 unless from.preds.size == 1
+    q = from.preds[0]
+    return -1 unless q.terminated?
+    branch = q.terminator
+    return -1 unless branch.op == Op::CondBr && branch.targets[0] != branch.targets[1]
+    return -1 unless branch.targets[0] == from || branch.targets[1] == from
+    return -1 unless bool_base(value) == bool_base(branch.args[0])
+    on_true = (branch.targets[0] == from) ? 1 : 0
+    on_true ^ bool_parity(branch.args[0]) ^ bool_parity(value)
+  end
+
+  # Moves the edge from `from` (the k-th incoming of the test's phi) to the successor the test takes on it.
+  # Returns false, with nothing changed, when a rule refuses it.
+  def thread_edge(block : Block, p : Inst, term : Inst, parity : Int32, k : Int32) : Bool
+    from = p.targets[k]
+    return false if from == block
+    bit = edge_bit(from, p.args[k])
+    return false if bit < 0
+    target = ((bit ^ parity) == 1) ? term.targets[0] : term.targets[1]
+    return false if target == block || target == from
+    return false unless from.terminated?
+    fterm = from.terminator
+    return false unless fterm.op == Op::Br || fterm.op == Op::CondBr || fterm.op == Op::Switch
+    slot = sole_slot(fterm.targets, block)
+    return false if slot < 0
+    return false if fterm.targets.any? { |t| t == target }
+    return false unless takes_from?(target, block)
+    retarget(block, p, k, from, fterm, slot, target)
+    true
+  end
+
+  # The successor may gain a predecessor. It has no i1 phi, so an edge only ever loses an i1 incoming and the
+  # pass terminates. Each of its phis has exactly one incoming from block, which becomes the value on the new edge.
+  # The answer holds for the whole test: the edges that move in only append incomings from other blocks.
+  def takes_from?(target : Block, block : Block) : Bool
+    return @fits[target] if @fits.has_key?(target)
+    fits = fits?(target, block)
+    @fits[target] = fits
+    fits
+  end
+
+  def fits?(target : Block, block : Block) : Bool
+    target.insts.each do |phi|
+      break unless phi.op == Op::Phi
+      return false if phi.type.int? && phi.type.bits == 1
+      return false if sole_slot(phi.targets, block) < 0
+    end
+    true
+  end
+
+  # For each phi of target, the slot of its one incoming from block.
+  def phi_slots(target : Block, block : Block) : Array(Int32)
+    if known = @slots[target]?
+      return known
+    end
+    slots = [] of Int32
+    target.insts.each do |phi|
+      break unless phi.op == Op::Phi
+      slots << sole_slot(phi.targets, block)
+    end
+    @slots[target] = slots
+    slots
+  end
+
+  # The edge now enters target: target's predecessor list follows, and target's phis take their incoming from block
+  # as their incoming from from. thread_edge has refused a from that already reaches target, so from is a new
+  # predecessor. The test's own phi and predecessor list lose from in drop_moved, once per test.
+  def retarget(block : Block, p : Inst, k : Int32, from : Block, fterm : Inst, slot : Int32, target : Block) : Nil
+    du = use_table
+    fterm.targets[slot] = target
+    target.preds << from
+    slots = phi_slots(target, block)
+    n = 0
+    target.insts.each do |phi|
+      break unless phi.op == Op::Phi
+      phi.add_incoming(phi.args[slots[n]], from)
+      du.add(phi, phi.args.size - 1)
+      n = n + 1
+    end
+    @again << from
+  end
+
+  # Removes the moved incoming pairs of a test's phi and their blocks from the test's predecessor list, keeping
+  # every use count exact; the final relink puts every predecessor list in canonical order.
+  def drop_moved(block : Block, p : Inst, moved : Array(Bool)) : Nil
+    du = use_table
+    j = 0
+    while j < p.args.size
+      du.remove(p, j)
+      j = j + 1
+    end
+    values = [] of Value
+    blocks = [] of Block
+    gone = Hash(Block, Bool).new
+    j = 0
+    while j < p.args.size
+      if moved[j]
+        gone[p.targets[j]] = true
+      else
+        values << p.args[j]
+        blocks << p.targets[j]
+      end
+      j = j + 1
+    end
+    p.args[0, p.args.size] = values
+    p.targets[0, p.targets.size] = blocks
+    j = 0
+    while j < p.args.size
+      du.add(p, j)
+      j = j + 1
+    end
+    kept = [] of Block
+    block.preds.each { |pred| kept << pred unless gone.has_key?(pred) }
+    block.preds[0, block.preds.size] = kept
+  end
+end
+
+# The fixed-point loop in run_cfg_simplify merges and forwards what this leaves behind.
+def thread_bool_phis(fn : Function) : Bool
+  BoolPhiThreader.new(fn).run
+end
+
 pub def run_cfg_simplify(mod : Module, fn : Function) : Bool
   return false if fn.declaration?
   changed = remove_unreachable(fn)
@@ -260,7 +587,8 @@ pub def run_cfg_simplify(mod : Module, fn : Function) : Bool
   while true
     merged = BlockMerger.new(fn).run
     forwarded = EmptyBlockForwarder.new(fn).run
-    break unless merged || forwarded
+    threaded = thread_bool_phis(fn)
+    break unless merged || forwarded || threaded
     changed = true
   end
   changed

@@ -1,0 +1,9 @@
+; iyi-ir 1
+module "align_half_gigabyte"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+; A global aligned to 2^29 bytes, which is LLVM's own largest: refused by its name
+; (bench/native_amd64_codegen_exercise.sh, step 2e). The driver used to build an object of half a gigabyte and end
+; in `write failed`.
+@half = global i64 1, align 536870912

@@ -6,6 +6,7 @@
 # default method, `SelectIterator(self, Elem).new(self, func)` as std/iterator writes it.
 trait Pull
   type Elem
+
   abstract def next : Elem
 
   def sift(&func : Elem -> Bool) : Sift(self, Elem)

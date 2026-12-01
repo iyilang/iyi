@@ -14,10 +14,10 @@ class Digest64
   end
 end
 
-
 # Broken: Bare has no `tag`, so the generated new binds H to Bare and refuses `H.tag` there.
 class Bare
 end
+
 class Mac
   getter name : String
 

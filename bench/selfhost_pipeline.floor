@@ -699,7 +699,7 @@ bench/fixtures/lower_proc_yielded_blocks.iyi@windows-x86_64 declarations
 bench/fixtures/lower_responds_receiver.iyi run-equal
 bench/fixtures/lower_responds_receiver.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_responds_union.iyi run-equal
-bench/fixtures/lower_responds_union.iyi@linux-x86_64 native
+bench/fixtures/lower_responds_union.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_return.iyi run-equal
 bench/fixtures/lower_return.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_return.iyi@windows-x86_64 run-equal
@@ -804,7 +804,7 @@ bench/fixtures/lower_uninitialized_value.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_union_block_dispatch.iyi declarations
 bench/fixtures/lower_union_block_dispatch.iyi@linux-x86_64 declarations
 bench/fixtures/lower_union_block_join.iyi run-equal
-bench/fixtures/lower_union_block_join.iyi@linux-x86_64 native
+bench/fixtures/lower_union_block_join.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_union_block_jumps.iyi run-equal
 bench/fixtures/lower_union_block_jumps.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_union_block_jumps.iyi@windows-x86_64 native
@@ -812,7 +812,7 @@ bench/fixtures/lower_union_consumers.iyi run-equal
 bench/fixtures/lower_union_consumers.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_union_consumers.iyi@windows-x86_64 native
 bench/fixtures/lower_union_dispatch_block.iyi run-equal
-bench/fixtures/lower_union_dispatch_block.iyi@linux-x86_64 native
+bench/fixtures/lower_union_dispatch_block.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_union_dispatch_block.iyi@windows-x86_64 bodies
 bench/fixtures/lower_union_read.iyi run-equal
 bench/fixtures/lower_union_read.iyi@linux-x86_64 run-equal

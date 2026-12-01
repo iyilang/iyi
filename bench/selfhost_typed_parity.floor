@@ -90,7 +90,7 @@ src/compiler/loader.iyi 54
 src/compiler/lower/abi/aarch64.iyi 11
 src/compiler/lower/asm.iyi 28
 src/compiler/lower/block.iyi 44
-src/compiler/lower/call.iyi 114
+src/compiler/lower/call.iyi 116
 src/compiler/lower/cast.iyi 80
 src/compiler/lower/class_var.iyi 70
 src/compiler/lower/closure.iyi 31

@@ -5,7 +5,7 @@ samples/iyi/basics.iyi	same
 samples/iyi/calc.iyi	same
 samples/iyi/collections.iyi	same
 samples/iyi/config.iyi	same
-samples/iyi/cores.iyi	refused	iyi: panic: lower: constant Std::Tls::TlsConnection::GROUPS is an operator call: the hosted MathInterpreter may inline it (hosted const.cr: compile_time_value)
+samples/iyi/cores.iyi	refused	Error: link: undefined symbol SecTrustCopyAnchorCertificates: no object defines it, and this system's libSystem does not export it
 samples/iyi/derive.iyi	same
 samples/iyi/enums.iyi	same
 samples/iyi/errors.iyi	same
@@ -22,13 +22,13 @@ samples/iyi/io.iyi	same
 samples/iyi/modules.iyi	same
 samples/iyi/sessions.iyi	same
 samples/iyi/shapes.iyi	same
-samples/iyi/socket.iyi	refused	iyi: panic: lower: visit(a call to cancelled_answer with no receiver inside a generic or builtin class method (hosted call.cr: prepare_call_args, the metaclass owner)) (hosted codegen.cr) is not ported yet
+samples/iyi/socket.iyi	same
 samples/iyi/std_iterator.iyi	same
 samples/iyi/std_text.iyi	same
 samples/iyi/std_time.iyi	same
 samples/iyi/visited.iyi	same
 samples/iyi/webapp.iyi	same
-samples/iyi/workers.iyi	refused	iyi: panic: lower: visit(spawn classification of samples/iyi/workers.iyi:19:7 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
+samples/iyi/workers.iyi	same
 samples/iyi/basics.iyi@linux-x86_64	same
 samples/iyi/calc.iyi@linux-x86_64	same
 samples/iyi/collections.iyi@linux-x86_64	same

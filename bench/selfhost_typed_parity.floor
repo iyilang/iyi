@@ -38,7 +38,7 @@ src/compiler/backend/llvm/translate.iyi 66
 src/compiler/backend/native.iyi 22
 src/compiler/codegen/codegen.iyi 291
 src/compiler/command/daemon.iyi 84
-src/compiler/command/driver.iyi 261
+src/compiler/command/driver.iyi 265
 src/compiler/command/execute.iyi 29
 src/compiler/compiler.iyi 93
 src/compiler/foundation/enums.iyi 9
@@ -314,7 +314,10 @@ src/std/enum.iyi 23
 src/std/enumerable.iyi 89
 src/std/env.iyi 49
 src/std/errno.iyi 5
-src/std/file.iyi 174
+src/std/file.iyi 181
+# Linux takes the `{% else %}` arm of the platform block at the top of the file, which holds
+# more than the Darwin arm. CI's Linux host (x86-64) matches 181 of 191 (run 46435058220).
+src/std/file.iyi@linux 181
 src/std/file_utils.iyi 40
 src/std/fileserver.iyi 23
 src/std/float.iyi 22
@@ -324,7 +327,7 @@ src/std/heap.iyi 17
 src/std/hpack.iyi 107
 src/std/hpke.iyi 125
 src/std/html.iyi 18
-src/std/http.iyi 659
+src/std/http.iyi 668
 src/std/http3.iyi 124
 src/std/http_proxy.iyi 14
 src/std/idna.iyi 76

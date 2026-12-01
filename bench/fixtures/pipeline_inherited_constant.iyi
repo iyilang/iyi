@@ -1,0 +1,26 @@
+# A later path item is also looked up in the type's parents: hosted path_lookup.cr 156-162. The port
+# looked only in the type's own constants, so std/http's `TlsClient::HANDSHAKE_TIMEOUT_MS` (declared
+# in TlsConnection, TlsClient's superclass) refused samples/iyi/cores.iyi with `undefined constant`.
+module Limits
+  RETRIES = 3
+end
+
+abstract class Base
+  include Limits
+  LIMIT = 30
+end
+
+class Mid < Base
+end
+
+class Kid < Mid
+  def self.pick(n : Int32) : Int32
+    n > 0 ? n : Kid::LIMIT
+  end
+end
+
+puts Kid::LIMIT
+puts Kid.pick(0)
+puts Kid.pick(5)
+puts Kid::RETRIES
+puts Mid::LIMIT + Kid::RETRIES

@@ -1181,6 +1181,21 @@
   and four `bench/fixtures/sem_bodies_*` fixtures hold the typed tree
   against hosted's.
 
+- **The self-hosted front end runs `samples/iyi/webapp.iyi` and takes
+  `cores.iyi` through its semantic passes.** A proc type alias
+  (`alias Handler = Context -> String`) names Proc(Context, String), not
+  the bare Proc (hosted `AliasType#process_value`, `type_lookup.cr`
+  394-442), and a variable declared with an alias has the type it names
+  (`type_lookup.cr` 170-176); the `new` generated from an `initialize` that
+  captures its block forwards the block as captured (`new.cr` 144-148); a
+  later path item is looked up in the type's parents as well
+  (`TlsClient::HANDSHAKE_TIMEOUT_MS`, `path_lookup.cr` 156-162); and a
+  parameter the call leaves to its default binds its restriction's free
+  variables (`tls : C = nil` binds `C` to Nil, hosted
+  `AssignWithRestriction`) instead of refusing `undefined constant C`.
+  `cores.iyi` now stops in the lowering, at loop back-edge preemption.
+  Pipeline section 4i holds each fix with a fixture and a broken copy.
+
 - **The self-hosted front end refuses unsafe code in a module not marked
   `@[Unsafe]`, as hosted does (SPEC.md III.13).** The port of hosted's
   `UnsafeCheck` (`src/compiler/semantic/unsafe_check.iyi`) walks the typed

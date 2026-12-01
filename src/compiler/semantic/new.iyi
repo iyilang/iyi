@@ -253,6 +253,9 @@ pub def define_default_generic_new(program : SemanticProgram, type : GenericClas
       made.splat_index = init.splat_index
       made.double_splat = init.double_splat
       made.block_arg = init.block_arg
+      # Hosted new.cr 144-148: a captured block (`&source : -> String?` read in the body) is forwarded
+      # as captured, so the `new` binds `source` as its own block argument.
+      made.uses_block_arg = init.uses_block_arg?
       # Hosted expand_new_signature_from_initialize (new.cr 130-142): the initialize's free variables
       # and annotations.
       made.free_vars = init.free_vars

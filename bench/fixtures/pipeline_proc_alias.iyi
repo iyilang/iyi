@@ -1,0 +1,54 @@
+# A proc type alias names the instantiated proc: hosted AliasType#process_value (types.cr 3209-3214)
+# resolves `alias Handler = Ctx -> String` to Proc(Ctx, String) (type_lookup.cr 394-442), and a
+# looked-up alias is the type it names (type_lookup.cr 170-176). The port cached the bare Proc base
+# before the type system was installed, so samples/iyi/webapp.iyi's `route.handler.call(ctx)` was
+# refused with `no overload matches 'Proc#call' with type Kemal::Router::Context`.
+struct Ctx
+  getter path : String
+
+  def initialize(@path : String)
+  end
+end
+
+alias Handler = Ctx -> String
+alias Count = Int32
+
+class Router
+  private record Route, path : String, handler : Handler
+
+  @routes : Array(Route)
+  @fallback : Handler
+
+  def initialize
+    @routes = [] of Route
+    @fallback = ->(ctx : Ctx) { "404 #{ctx.path}" }
+  end
+
+  def add(path : String, &block : Ctx -> B) : Nil forall B
+    handler = ->(ctx : Ctx) { block.call(ctx).to_s }
+    @routes << Route.new(path, handler)
+  end
+
+  def dispatch(ctx : Ctx) : String
+    @routes.each do |route|
+      return route.handler.call(ctx) if route.path == ctx.path
+    end
+    @fallback.call(ctx)
+  end
+end
+
+r = Router.new
+r.add("/") { |ctx| "home" }
+r.add("/count") { |ctx| ctx.path.size }
+puts r.dispatch(Ctx.new("/"))
+puts r.dispatch(Ctx.new("/count"))
+puts r.dispatch(Ctx.new("/none"))
+
+handlers = [] of Handler
+handlers << ->(ctx : Ctx) { ctx.path.upcase }
+puts handlers[0].call(Ctx.new("/up"))
+
+local : Handler = ->(ctx : Ctx) { "local #{ctx.path}" }
+puts local.call(Ctx.new("/l"))
+n : Count = 7
+puts n + 1

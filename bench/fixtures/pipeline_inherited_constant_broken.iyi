@@ -1,0 +1,9 @@
+# Broken: no parent of Kid declares DEPTH.
+abstract class Base
+  LIMIT = 30
+end
+
+class Kid < Base
+end
+
+puts Kid::DEPTH

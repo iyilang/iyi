@@ -775,6 +775,7 @@ bench/fixtures/lower_struct_join_copy.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_struct_join_copy.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_struct_receiver.iyi run-equal
 bench/fixtures/lower_struct_receiver.iyi@linux-x86_64 native
+bench/fixtures/lower_struct_receiver.iyi@windows-x86_64 native
 bench/fixtures/lower_struct_unused.iyi run-equal
 bench/fixtures/lower_struct_unused.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_struct_unused.iyi@windows-x86_64 run-equal

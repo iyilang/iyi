@@ -45,6 +45,7 @@ module compiler/lower/call
 # `compiler/lower/call`, and inside it the name `Call` means this module.
 
 import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, Def, Generic, InstanceVar, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, StringLiteral, SymbolLiteral, Var, SizeOf, TypeOf}
+import compiler/foundation/location::{Location}
 import compiler/ir/function::{Function, Global, TlsModel}
 import compiler/ir/inst::{CallConv, Inst}
 import compiler/ir/intrinsics::{IntrinsicId, IntrinsicMatch, intrinsic_match, intrinsic_signature}
@@ -946,6 +947,24 @@ pub def implicit_self_value(low : Lowerer) : Value
   sv.as(LowerVar).pointer
 end
 
+# Whether the call's target is a `self.new` the generic class writes itself: one of its plain metaclass's own defs, and
+# not a generated one. A generated `new`, or one inherited from a superclass (`Hold(T) < Base`), is the typing gap.
+# Typing calls an instantiated copy of the def, which keeps the written def's location.
+def written_generic_new?(low : Lowerer, meta : MetaclassType, node : Compiler::Syntax::Ast::Call) : Bool
+  target = low.analysed.target_def?(node)
+  return false if target.nil?
+  at = target.as(Def).location
+  return false if at.nil?
+  own = meta.defs["new"]?
+  return false if own.nil?
+  own.each do |d|
+    if dl = d.location
+      return !low.analysed.program.generated_new?(d) if dl == at.as(Location)
+    end
+  end
+  false
+end
+
 # The receiver's type is the method's owner (hosted `target_def.owner`).
 # Class, module and enum metaclasses use their class-method owner; instance
 # receivers are checked against the analysed target below.
@@ -971,11 +990,8 @@ pub def receiver_owner(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Type
     # (hosted new.cr fill_body_from_initialize allocates `Cell(T)` with `T` bound by the call), and typing records that
     # instance as the call's receiver (call_receiver? above). Reaching here, it did not, and the owner cannot be guessed.
     # A `self.new` the class writes (`Mutex.new { ... }`, forall U) is an ordinary class method of the plain metaclass.
-    if inst.is_a?(GenericClassType) && node.name == "new"
-      written = low.analysed.target_def?(node)
-      if written.nil? || low.analysed.program.generated_new?(written.as(Def))
-        pending_visit_node("the receiver of new is the uninstantiated generic #{owner.full_name}: typing has not instantiated the owner")
-      end
+    if inst.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, owner.as(MetaclassType), node)
+      pending_visit_node("the receiver of new is the uninstantiated generic #{owner.full_name}: typing has not instantiated the owner")
     end
     # A trait's class method (`Iterator.of`, `Maker.make`) passes no self either: hosted
     # passed_as_self? (codegen/types.cr 6-18) is false for every metaclass. Its forall

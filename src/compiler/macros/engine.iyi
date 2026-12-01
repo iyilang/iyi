@@ -206,11 +206,14 @@ pub class MacroEngine
       return f
     end
     file = ""
+    site_line = 0
     if loc = call.location
       file = loc.filename
+      site_line = loc.expanded_line
     end
     parser = Parser.new(rep.output, file)
     parser.macro_expansion = true
+    parser.macro_site_line = site_line
     node = parser.parse
     Normalizer.new(normalizer).normalize(node)
   end

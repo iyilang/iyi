@@ -676,7 +676,8 @@ echo "== 2c3c. Preemption against the real prelude: which functions check, the r
 # find_in_path_relative_to_dir), so the name has no `./` and the scheduler's own loops do not check
 # (preempt_group). preempt_paths requires its worker through `lib/../`, and the worker's checking def and proc
 # literal spell the collapsed name. Each fixture's intent is checked in hosted's module: `group_expect` gives the
-# start of a checking function's name and a file name a proc literal's name must hold.
+# start of a checking function's name and a file name a proc literal's name must hold. The prelude's proc literals
+# written inside a `{% if %}` are named after the site's line (hosted `expanded_location`), not the expansion's.
 GROUP_FIXTURES="preempt_group preempt_paths"
 group_expect() {
   case "$1" in
@@ -730,6 +731,12 @@ elif group_check; then
   prove_mutation "a .. in a required path takes nothing off" "$REPO/src/compiler/loader.iyi" \
     '          parts.pop' \
     '          parts << seg' -- group_check || status=1
+  prove_mutation "a proc literal a macro wrote is named after its line in the expansion" "$REPO/src/compiler/lower/proc.iyi" \
+    '":" + loc.expanded_line.to_s' \
+    '":" + loc.line_number.to_s' -- group_check || status=1
+  prove_mutation "an inline macro's expansion forgets its site" "$REPO/src/compiler/semantic/inline_macros.iyi" \
+    '  parser.macro_site_line = site_line' \
+    '  parser.macro_site_line = 0' -- group_check || status=1
 else
   echo "FAIL: the real-prelude preemption sets differ from hosted"
   awk 'NR<=12' "$WORK/group.cn.log"

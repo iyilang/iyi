@@ -274,6 +274,45 @@ puts 1
 IYI
 route socket '`text.to_unsafe` answers `Pointer(UInt8)`'
 
+# A type that holds itself holds a `Pointer` whichever of it and what it
+# holds the check asks about first. Asking `R` first left `Array(R)`
+# holding none, so this module was refused at one place, not six, while
+# the same program with its defs turned around named six; and the walk's
+# threads meet the defs in no fixed order.
+cat > selfheld.iyi <<'IYI'
+alias R = Array(R) | Pointer(Int32)
+
+def take(r : R) : Int32
+  1
+end
+
+def list(a : Array(R)) : Int32
+  a.size
+end
+
+r = [] of R
+take(r)
+list(r)
+IYI
+route selfheld '`r` is a `(Array(R) | Pointer(Int32))`' '(5 more places in this module do the same)'
+
+cat > selfheld_turned.iyi <<'IYI'
+alias R = Array(R) | Pointer(Int32)
+
+def list(a : Array(R)) : Int32
+  a.size
+end
+
+def take(r : R) : Int32
+  1
+end
+
+r = [] of R
+list(r)
+take(r)
+IYI
+route selfheld_turned '`a` is a `Array(R)`' '(5 more places in this module do the same)'
+
 # ── 2. The safe spellings ────────────────────────────────────────────────
 step "bytes read without raw memory, and the literals the compiler expands, need no mark"
 cat > safe_api.iyi <<'IYI'

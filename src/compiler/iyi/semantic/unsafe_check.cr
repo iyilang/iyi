@@ -159,6 +159,13 @@ module Iyi
     # The marked modules an operation needed the mark of.
     getter used = Set(String).new
     @pointer = {} of Type => Bool
+    # `#pointer_in?`'s: the types whose answer is being worked out, outermost
+    # first; the lowest index into them the answer being worked out met; and
+    # the types answered false while they met one still being worked out,
+    # each with the lowest index it met, until that one is answered.
+    @pointer_open = [] of Type
+    @pointer_low = Int32::MAX
+    @pointer_pending = {} of Type => Int32
     @contracts = {} of Def => String?
     @files = {} of String => Bool
     @headers = {} of String => String?
@@ -640,11 +647,49 @@ module Iyi
     # says so: a union, a tuple, a proc's parameters or answer, a generic's
     # arguments. A type that keeps one in a field (`Slice`, `Array`) is not:
     # holding one is safe, and only its own module touches the field.
+    #
+    # A type can hold itself (`alias R = Array(R) | Pointer(Int32)`). The
+    # search counts a type whose answer is still being worked out as
+    # holding none, which leaves the outermost answer exact, since that
+    # type's own search goes on through the rest of what it holds; but it
+    # would leave `Array(R)` answering false while `R` is asked. So such a
+    # type waits, and takes the answer of the type its cycle comes back to
+    # once that one is answered (Tarjan's components): each answer is then
+    # the same in whatever order the types are asked, as it has to be, for
+    # each walk thread keeps its own and the defs come to each in no fixed
+    # order.
     def pointer_in?(type : Type) : Bool
       cached = @pointer[type]?
       return cached unless cached.nil?
-      @pointer[type] = false
-      @pointer[type] = holds_pointer?(type)
+      if open = @pointer_open.index { |asked| asked.same?(type) } || @pointer_pending[type]?
+        @pointer_low = Math.min(@pointer_low, open)
+        return false
+      end
+      depth = @pointer_open.size
+      outer_low, @pointer_low = @pointer_low, Int32::MAX
+      @pointer_open << type
+      held = holds_pointer?(type)
+      @pointer_open.pop
+      low = @pointer_low
+      if low >= depth
+        # The cycles through *type* are all settled here: every type
+        # waiting on it holds what it holds.
+        @pointer_pending.reject! do |member, met|
+          next false if met < depth
+          @pointer[member] = held
+          true
+        end
+        @pointer[type] = held
+      else
+        @pointer_pending.transform_values! { |met| met >= depth ? low : met }
+        if held
+          @pointer[type] = true
+        else
+          @pointer_pending[type] = low
+        end
+      end
+      @pointer_low = Math.min(outer_low, low)
+      held
     end
 
     private def holds_pointer?(type : Type) : Bool

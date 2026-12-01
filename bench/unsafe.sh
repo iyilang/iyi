@@ -277,8 +277,7 @@ route socket '`text.to_unsafe` answers `Pointer(UInt8)`'
 # A type that holds itself holds a `Pointer` whichever of it and what it
 # holds the check asks about first. Asking `R` first left `Array(R)`
 # holding none, so this module was refused at one place, not six, while
-# the same program with its defs turned around named six; and the walk's
-# threads meet the defs in no fixed order.
+# the same program with its defs turned around named six.
 cat > selfheld.iyi <<'IYI'
 alias R = Array(R) | Pointer(Int32)
 

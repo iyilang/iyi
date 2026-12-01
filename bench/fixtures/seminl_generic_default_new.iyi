@@ -1,0 +1,41 @@
+# The default `new` of a generic type (hosted new.cr:52-84). With neither an initialize nor a `new` in its
+# ancestry, a generic struct gets the argless pair twice: as any class, then as a generic one from the lookups
+# made before the first, so the second `new` and `initialize` each name the first as their previous def.
+struct SeminlDefaultPair(K, V)
+end
+
+# A generic class inherits Reference's argless initialize, so it gets one `new` copied from it.
+class SeminlDefaultBox(T)
+end
+
+# A `new` of its own with an argument: no first pair, and the generic pair once.
+struct SeminlDefaultMade(T)
+  def self.new(value : Int32)
+  end
+end
+
+# An argless `new` of its own: neither pair.
+struct SeminlDefaultArgless(T)
+  def self.new
+  end
+end
+
+# A `new` from an included module counts as in the ancestry, as hosted looks `new` up through the
+# instance type's parents (types.cr:571-577): no first pair, and the generic pair once.
+module SeminlDefaultMakes
+  def self.new(value : Int32)
+  end
+end
+
+struct SeminlDefaultIncluded(T)
+  include SeminlDefaultMakes
+end
+
+module SeminlDefaultMakesArgless
+  def self.new
+  end
+end
+
+struct SeminlDefaultIncludedArgless(T)
+  include SeminlDefaultMakesArgless
+end

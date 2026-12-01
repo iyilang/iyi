@@ -44,7 +44,7 @@ module compiler/lower/call
 # The AST node is named `Compiler::Syntax::Ast::Call` because this module is itself
 # `compiler/lower/call`, and inside it the name `Call` means this module.
 
-import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, Def, Generic, InstanceVar, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, SymbolLiteral, Var}
+import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, Def, Expressions, Generic, InstanceVar, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, SymbolLiteral, Var}
 import compiler/ir/function::{Function, Global, TlsModel}
 import compiler/ir/inst::{CallConv, Inst}
 import compiler/ir/intrinsics::{IntrinsicId, IntrinsicMatch, intrinsic_match, intrinsic_signature}
@@ -83,6 +83,28 @@ import compiler/types/types::{TypeQueries}
 # `when Nop, NilLiteral, BoolLiteral, CharLiteral, StringLiteral, NumberLiteral, SymbolLiteral`).
 pub def literal_body?(body : ASTNode) : Bool
   body.is_a?(Nop) || body.is_a?(NilLiteral) || body.is_a?(BoolLiteral) || body.is_a?(NumberLiteral) || body.is_a?(CharLiteral)
+end
+
+# A def's body as hosted codegen sees it after cleanup: a macro site or a macro call is its expansion
+# (`transform(ExpandableNode)`, cleanup_transformer.cr:459-464) and a lone expression in a
+# sequence is that expression (`transform(Expressions)`, :311-314). So a def whose
+# `{% if %}` or macro call expands to a literal is inlined at the call (`try_inline_call`, call.cr:559).
+pub def inline_body(low : Lowerer, def_node : Def) : ASTNode
+  body = def_node.body
+  while true
+    if body.is_a?(MacroIf) || body.is_a?(MacroFor) || body.is_a?(MacroExpression) || body.is_a?(MacroVerbatim)
+      expanded = low.analysed.expansions[body]?
+      return body if expanded.nil?
+      body = expanded.as(ASTNode)
+    elsif body.is_a?(Expressions) && body.as(Expressions).expressions.size == 1
+      body = body.as(Expressions).expressions.first
+    elsif body.is_a?(Compiler::Syntax::Ast::Call) && (expanded_call = low.analysed.expansions[body]? || body.as(Compiler::Syntax::Ast::Call).expanded)
+      body = expanded_call.as(ASTNode)
+    else
+      return body
+    end
+  end
+  body
 end
 
 def call_args(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Array(ASTNode)
@@ -304,7 +326,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call) : N
       # Hosted prepare_call_args visits the receiver before try_inline_call: an inlined literal body reads the receiver
       # (the hosted module loads it) and never uses self, so only the receiver is evaluated and no self value is made.
       # A block call still needs self for its frame, so it takes the self path.
-      if literal_body?(def_node.body) && node.block.nil?
+      if literal_body?(inline_body(low, def_node)) && node.block.nil?
         discard_receiver(low, node)
       else
         if recv_type.is_a?(NilType)
@@ -401,7 +423,7 @@ end
 # receiver whose callee takes its address, so an inlined getter or `self` body answers with that address
 # (hosted `try_inline_call` leaves `call_args.first` or `read_instance_var`'s field address), not a loaded copy.
 def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node : Def, ret : Type, self_type : Type?, self_value : Value?, class_owner : Type?, arg_types : Array(Type), values : Array(Value), address : Bool) : Nil
-  body = def_node.body
+  body = inline_body(low, def_node)
   if literal_body?(body)
     if ret.is_a?(NilType)
       low.last = llvm_nil(low)

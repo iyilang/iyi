@@ -186,6 +186,19 @@ pub def builtin_for_new?(program : SemanticProgram, type : Type) : Bool
   end
 end
 
+# Whether a type's ancestry defines any `new`, as the hosted lookup for a default `new` walks it
+# (`lookup_defs("new", lookup_ancestors_for_new: true)`, types.cr:562-585): the type's own metaclass,
+# then each parent of the instance type, included modules too, through its metaclass.
+def new_in_ancestry?(type : ModuleType) : Bool
+  if news = type.metaclass.defs["new"]?
+    return true unless news.empty?
+  end
+  type.parents.each do |parent|
+    return true if parent.is_a?(ModuleType) && new_in_ancestry?(parent.as(ModuleType))
+  end
+  false
+end
+
 # The default `new` for one non-generic class with no initialize in its ancestry. A
 # class whose ancestry has an initialize takes that one through the lookup walk, so
 # nothing is added. A generic class is handled by its own expansion (see
@@ -193,8 +206,7 @@ end
 pub def define_default_new_single(program : SemanticProgram, type : NonGenericClassType) : Nil
   return if builtin_for_new?(program, type)
   inits = MethodLookup.all_defs(type, "initialize", [] of Def)
-  news = MethodLookup.all_defs(type.metaclass, "new", [] of Def)
-  if inits.empty? && news.empty?
+  if inits.empty? && !new_in_ancestry?(type)
     loc : Location? = nil
     if locs = type.locations
       loc = locs[0] if locs.size > 0
@@ -261,6 +273,13 @@ pub def define_default_generic_new(program : SemanticProgram, type : GenericClas
   loc : Location? = nil
   if locs = type.locations
     loc = locs[0] if locs.size > 0
+  end
+  # With neither an initialize nor a `new` anywhere in its ancestry, hosted adds the argless pair as for any
+  # class (new.cr:52-59) and then again as a generic one, from the lookups it made before the first
+  # (new.cr:71-84), so the second pair replaces the first and names it as its previous def.
+  unless new_in_ancestry?(type)
+    type.metaclass.add_def(argless_new(loc))
+    type.add_def(argless_initialize(loc))
   end
   type.metaclass.add_def(argless_new(loc))
   type.add_def(argless_initialize(loc))

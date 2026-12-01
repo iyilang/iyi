@@ -1,0 +1,34 @@
+# `@type` in a generic class body, outside any method, is the uninstantiated generic with its type
+# variables (hosted types.cr:2225-2235): `Box(T)`; without generic arguments it is `Box` (methods.cr:2412-2414).
+# Each form sets one bit, as a type-body site and as a constant's whole value: hosted exits 63.
+class Box(T)
+  {% if "#{@type}" == "Box(T)" %}
+    TO_S = 1
+  {% else %}
+    TO_S = 0
+  {% end %}
+  {% if @type.name.stringify == "Box(T)" %}
+    NAME = 2
+  {% else %}
+    NAME = 0
+  {% end %}
+  STRINGIFY = {% if @type.stringify == "Box(T)" %}4{% else %}0{% end %}
+  BARE      = {% if @type.name(generic_args: false).stringify == "Box" %}8{% else %}0{% end %}
+end
+
+module Outer
+  struct Pair(K, V)
+    NESTED = {% if @type.stringify == "Outer::Pair(K, V)" %}16{% else %}0{% end %}
+    {% if @type.name(generic_args: false).stringify == "Outer::Pair" %}
+      NESTED_BARE = 32
+    {% else %}
+      NESTED_BARE = 0
+    {% end %}
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(Box::TO_S &+ Box::NAME &+ Box::STRINGIFY &+ Box::BARE &+ Outer::Pair::NESTED &+ Outer::Pair::NESTED_BARE)

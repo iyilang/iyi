@@ -570,6 +570,44 @@ prove_mutation "string literal escapes are omitted" "$REPO/src/compiler/syntax/a
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# The old naming: `@type` in a generic type's body named the type without its variables (`SeminlNameBox`),
+# so seminl_generic_type_name.iyi declares the *_lacks_vars defs where hosted declares *_has_vars.
+prove_mutation_all "a generic type body names its type without its type variables" "$MUT_SEM" \
+  '    "#{full_name}(#{printed.join(", ")})"' \
+  "    full_name" \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# `name(generic_args: false)` read from the generic's facts: without them the port refuses it in a generic body.
+prove_mutation_all "a generic type body has no bare name" "$MUT_SEM" \
+  "    facts.bare_name = full_name" \
+  "    facts.bare_name = nil" \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The old macro call scope: a macro called in a type body expanded with `@type` as the program.
+prove_mutation "a macro called in a type body names the program as its scope" "$REPO/src/compiler/macros/engine.iyi" \
+  "    interp = MacroInterpreter.new(call.block, flags, scope_name, host_flags_now, path_lookup)" \
+  '    interp = MacroInterpreter.new(call.block, flags, "<Program>", host_flags_now, path_lookup)' \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The default `new` of a generic type with neither an initialize nor a `new` in its ancestry: added once, the
+# second pair names no previous def where hosted names the first (seminl_generic_default_new.iyi).
+prove_mutation "a generic type's argless new and initialize are added once" "$REPO/src/compiler/semantic/new.iyi" \
+  '  unless new_in_ancestry?(type)' \
+  "  if false" \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The lookup for that `new` goes through included modules as hosted's does (instance_type.parents, types.cr:571-577):
+# walking only the superclasses adds the pair twice to a generic struct whose `new` comes from a module.
+prove_mutation "a generic type's ancestry lookup for new skips included modules" "$REPO/src/compiler/semantic/new.iyi" \
+  '    return true if parent.is_a?(ModuleType) && new_in_ancestry?(parent.as(ModuleType))' \
+  '    return true if parent.is_a?(NonGenericClassType) && new_in_ancestry?(parent.as(ModuleType))' \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 
 prove_mutation "an empty expansion is kept and a non-empty one dropped" "$MUT_INL" \
   "return nil if text.bytesize == 0" \
@@ -1170,8 +1208,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # Wrapping the site in Expressions is equivalent: the def that reads the constant splices it again in the same namespace. Pass an empty scope so @type is not the declaring type.
 prove_mutation "a constant macro expands in the reader's scope instead of its declaration namespace" "$MUT_MAIN" \
-  "spliced = splice_body_node(value, scope_name, file, c.namespace.is_a?(LibType), @program.normalizer)" \
-  "spliced = splice_body_node(value, \"\", file, c.namespace.is_a?(LibType), @program.normalizer)" -- check_constant_scope || status=1
+  "spliced = splice_body_node(value, scope_name, file, c.namespace.is_a?(LibType), @program.normalizer, [] of String, nil, facts)" \
+  "spliced = splice_body_node(value, \"\", file, c.namespace.is_a?(LibType), @program.normalizer, [] of String, nil, facts)" -- check_constant_scope || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 

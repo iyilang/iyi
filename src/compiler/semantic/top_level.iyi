@@ -192,6 +192,19 @@ pub abstract class Type
     full_name
   end
 
+  # What `@type` names in a macro site whose scope's instance type is this one (hosted interpreter.cr:736-737
+  # takes the devirtualized instance type and prints it with `to_s`). A generic type overrides it.
+  def macro_scope_name : String
+    full_name
+  end
+
+  # The facts a site expanded while the declarations are read (a type body, a constant's value) has of this
+  # type. Its constants, methods and instance variables are not all declared yet, so none; a generic type
+  # gives its name without generic arguments.
+  def macro_name_facts : MacroTypeFacts?
+    nil
+  end
+
   # The name this type takes inside a union. The hosted printer devirtualizes
   # union members, so a virtual type prints its base type.
   def member_name : String
@@ -1301,6 +1314,20 @@ pub class GenericClassType < ClassType
   def generic_type_vars : Array(String)?
     @type_vars
   end
+
+  # Hosted prints the uninstantiated generic with its type variables, a splat one starred (types.cr:2225-2235):
+  # `{{@type}}` in `class Pack(*T)`'s body is `Pack(*T)`, and `@type.name(generic_args: false)` is `Pack`
+  # (methods.cr:2412-2414).
+  def macro_scope_name : String
+    printed = @type_vars.map_with_index { |var, i| i == @splat_index ? "*#{var}" : var }
+    "#{full_name}(#{printed.join(", ")})"
+  end
+
+  def macro_name_facts : MacroTypeFacts?
+    facts = MacroTypeFacts.new
+    facts.bare_name = full_name
+    facts
+  end
 end
 
 pub class NonGenericModuleType < ModuleType
@@ -1481,6 +1508,18 @@ pub class GenericModuleType < ModuleType
 
   def generic_type_vars : Array(String)?
     @type_vars
+  end
+
+  # As GenericClassType#macro_scope_name (hosted types.cr:2480-2482 prints a generic module the same way).
+  def macro_scope_name : String
+    printed = @type_vars.map_with_index { |var, i| i == @splat_index ? "*#{var}" : var }
+    "#{full_name}(#{printed.join(", ")})"
+  end
+
+  def macro_name_facts : MacroTypeFacts?
+    facts = MacroTypeFacts.new
+    facts.bare_name = full_name
+    facts
   end
 end
 
@@ -2519,6 +2558,12 @@ pub class SemanticProgram < NonGenericModuleType
   # Each class body the top-level pass visited, in order, with its type.
   def type_bodies : Array(TypeBody)
     @type_bodies
+  end
+
+  # `@type` at the top level is the program, which hosted prints `<Program>` (interpreter.cr:736, Program#to_s);
+  # the macro interpreter answers that name as the program (macros/interpreter.iyi visit(InstanceVar)).
+  def macro_scope_name : String
+    "<Program>"
   end
 
   def initialize
@@ -3564,7 +3609,7 @@ pub class TopLevelVisitor < Visitor
         found = @program.lookup_type_path?(path, scope)
         found.is_a?(Const) ? found.as(Const).value : nil
       end
-      node.expressions = splice_inline_sites(node.expressions, @current_type.full_name, @file || "", @current_type.is_a?(LibType), @program.normalizer, [] of String, nil, nil, false, lookup, self)
+      node.expressions = splice_inline_sites(node.expressions, @current_type.macro_scope_name, @file || "", @current_type.is_a?(LibType), @program.normalizer, [] of String, nil, @current_type.macro_name_facts, false, lookup, self)
     else
       i = 0
       while i < node.expressions.size
@@ -6341,7 +6386,7 @@ pub class TopLevelVisitor < Visitor
         raise("`#{name}` is not an available derive macro. Define it as `pub macro #{name}(declaration)` and import it, `import MODULE::{#{name}}`")
       end
       engine = MacroEngine.new(@program.normalizer.macro_flags)
-      expanded = engine.expand_or_failure(a_macro, call, @program.normalizer, lookup)
+      expanded = engine.expand_or_failure(a_macro, call, @program.normalizer, lookup, @current_type.macro_scope_name, @current_type.macro_name_facts)
       if expanded.is_a?(MacroFailure)
         refuse_port("derive #{name}: its macro did not expand in this front end: #{expanded.as(MacroFailure).message}")
       end
@@ -6892,7 +6937,7 @@ pub class TopLevelVisitor < Visitor
     if node.obj.nil?
       if a_macro = @current_type.lookup_call_macro?(node)
         engine = MacroEngine.new(@program.normalizer.macro_flags)
-        expanded_ast = engine.expand(a_macro, node, @program.normalizer)
+        expanded_ast = engine.expand(a_macro, node, @program.normalizer, @current_type.macro_scope_name, @current_type.macro_name_facts)
         node.expanded = expanded_ast
         expanded_ast.accept(self)
         return false

@@ -127,7 +127,7 @@ src/compiler/macros/methods.iyi 24
 src/compiler/macros/site_scan.iyi 49
 src/compiler/macros/target_flags.iyi 28
 src/compiler/macros/target_flags.iyi@darwin 31
-src/compiler/macros/type_facts.iyi 37
+src/compiler/macros/type_facts.iyi 39
 src/compiler/native/aarch64/abi.iyi 2
 src/compiler/native/aarch64/asm.iyi 68
 # file shrank: the file holds 44 declarations and every one agrees; this row was 55 while the file held more
@@ -204,17 +204,17 @@ src/compiler/semantic/instance_vars.iyi 68
 src/compiler/semantic/lib_call.iyi 37
 src/compiler/semantic/literal_expander.iyi 68
 src/compiler/semantic/macro_bindings.iyi 9
-src/compiler/semantic/main_visitor.iyi 544
+src/compiler/semantic/main_visitor.iyi 545
 src/compiler/semantic/match.iyi 58
 src/compiler/semantic/math_interpreter.iyi 59
 src/compiler/semantic/method_lookup.iyi 31
-src/compiler/semantic/new.iyi 13
+src/compiler/semantic/new.iyi 14
 src/compiler/semantic/normalizer.iyi 63
 src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 43
 src/compiler/semantic/share.iyi 35
 src/compiler/semantic/spawn_placement.iyi 112
-src/compiler/semantic/top_level.iyi 786
+src/compiler/semantic/top_level.iyi 793
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197
@@ -355,7 +355,7 @@ src/std/io.iyi 147
 src/std/iterator.iyi 131
 src/std/json.iyi 295
 src/std/kernel.iyi 10
-src/std/lazy.iyi 13
+src/std/lazy.iyi 15
 src/std/levenshtein.iyi 21
 src/std/list.iyi 21
 src/std/log.iyi 151
@@ -390,8 +390,8 @@ src/std/process.iyi@windows 152
 src/std/qpack.iyi 91
 src/std/quic.iyi 384
 src/std/random.iyi 65
-src/std/random.iyi@linux 67
-src/std/reference_storage.iyi 11
+src/std/random.iyi@linux 69
+src/std/reference_storage.iyi 13
 src/std/regex.iyi 194
 src/std/router.iyi 62
 src/std/rsa.iyi 70

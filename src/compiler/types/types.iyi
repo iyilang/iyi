@@ -1208,16 +1208,14 @@ pub class TypeQueries
     false
   end
 
-  # Hosted extern?, extern_union? and packed?: true only for an extern C struct or
-  # union, or one marked packed. The port builds no such type: lib struct and union
-  # definitions are not visited (top_level.iyi has no CStructOrUnionDef visit), so
-  # every type answers false, as the hosted base class does.
+  # Hosted extern? and extern_union?: a C struct or union (a lib's, or one marked `@[Extern]`). Hosted packed?: one
+  # marked packed, which the port does not build, so it answers false as the hosted base class does.
   def self.extern?(type : Type) : Bool
-    false
+    type.is_a?(NonGenericClassType) && type.as(NonGenericClassType).extern
   end
 
   def self.extern_union?(type : Type) : Bool
-    false
+    type.is_a?(NonGenericClassType) && type.as(NonGenericClassType).extern_union
   end
 
   def self.packed?(type : Type) : Bool

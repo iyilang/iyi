@@ -256,10 +256,13 @@ pub class LowerTyper
     named
   end
 
-  # The hosted `llvm_name(type, wants_size)`: the struct's name, with the
-  # `.wants_size` suffix for the variant that breaks a cycle.
+  # The hosted `llvm_name(type, wants_size)`: the struct's name (a C struct's or union's prefixed `struct.` or
+  # `union.`, hosted codegen/types.cr NonGenericClassType#llvm_name), with the `.wants_size` suffix for the variant
+  # that breaks a cycle.
   def llvm_name(type : Type, wants_size : Bool) : String
-    wants_size ? "#{type.full_name}.wants_size" : type.full_name
+    name = type.full_name
+    name = "#{TypeQueries.extern_union?(type) ? "union" : "struct"}.#{name}" if TypeQueries.extern?(type)
+    wants_size ? "#{name}.wants_size" : name
   end
 
   # The hosted `create_llvm_type` overloads, dispatched in their resolution order.
@@ -538,6 +541,7 @@ pub class LowerTyper
   # through memory, not as an aggregate (types.cr). A C type's and an extern's are not here.
   def passed_indirectly?(type : Type) : Bool
     return false unless passed_by_value?(type)
+    return false if TypeQueries.extern?(type)
     size_of(llvm_type(type)) > 128
   end
 

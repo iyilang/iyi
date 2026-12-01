@@ -765,7 +765,7 @@ echo "== 3. Mutation proofs: the gate must catch each patch to the ported code"
 # to match the hosted module exactly, and the context checks to hold. It returns 0 only
 # on the unmutated behaviour.
 CORE_CHECK_FIXTURES="lower_nil lower_int lower_bool lower_assign lower_if lower_char lower_while lower_while_true lower_break lower_unless lower_fold lower_cond_int lower_return lower_return_bare lower_return_last lower_typedecl lower_typedecl_nil lower_fun_nil lower_fun_unused lower_implicit_self lower_fun_iyi lower_uint64_big lower_proc_literal lower_uninitialized lower_uninitialized_value lower_class_new lower_cast lower_assign_param lower_isa_union lower_trait lower_nilable_reference_union_assign lower_union_consumers lower_union_block_jumps"
-CORE_CHECK_FIXTURES="$CORE_CHECK_FIXTURES lower_trait_assoc lower_negated_is_a lower_sizeof_generic lower_symbol_order"
+CORE_CHECK_FIXTURES="$CORE_CHECK_FIXTURES lower_trait_assoc lower_negated_is_a lower_sizeof_generic lower_symbol_order lowconst_path_scope lowconst_path_scope_fold"
 # The mutation check: the driver rebuilt from the patched source must still lower each identical fixture to the hosted
 # module (known divergences are left out, so the unmutated check passes and a mutation is caught by a real difference).
 lower_core_check() {
@@ -868,8 +868,8 @@ folded_const_check() {
   awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); if (a[2] != b[2] || b[2] == 0 || c[2] != 1) bad=1; n++ } END { exit (bad || n == 0) }' "$WORK/const-fold-mut.out"
 }
 prove_mutation "integer constant expressions are not folded" "$REPO/src/compiler/lower/const.iyi" \
-  '  result = MathInterpreter.new(nil, ConstPaths.new(low)).interpret(const.value)' '  return nil
-  result = MathInterpreter.new(nil, ConstPaths.new(low)).interpret(const.value)' -- folded_const_check || status=1
+  '  result = MathInterpreter.new(nil, ConstPaths.new(low, namespace.as(ModuleType))).interpret(const.value)' '  return nil
+  result = MathInterpreter.new(nil, ConstPaths.new(low, namespace.as(ModuleType))).interpret(const.value)' -- folded_const_check || status=1
 
 # An integer constant whose expression reads another module's constant folds through that path, as the hosted
 # MathInterpreter's lookup does. A fold that cannot read paths leaves the operator call to its named refusal.
@@ -889,8 +889,16 @@ path_fold_check() {
   awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); if (a[2] != b[2] || b[2] == 0 || c[2] != 1) bad=1; n++ } END { exit (bad || n == 0) }' "$WORK/const-pathfold-mut.out"
 }
 prove_mutation "an integer constant's fold does not read constant paths" "$REPO/src/compiler/lower/const.iyi" \
-  '  result = MathInterpreter.new(nil, ConstPaths.new(low)).interpret(const.value)' \
+  '  result = MathInterpreter.new(nil, ConstPaths.new(low, namespace.as(ModuleType))).interpret(const.value)' \
   '  result = MathInterpreter.new.interpret(const.value)' -- path_fold_check || status=1
+# Every path a fold reads is looked up from the namespace of the constant being folded (hosted math_interpreter.cr:171),
+# also inside another constant's value: lowconst_path_scope (`Y` is not visible from B, so B::Z is initialised at run
+# time by `~B::Z:const_init`) and lowconst_path_scope_fold (`Y` is B::Y, so B::Z folds to 22) are in
+# CORE_CHECK_FIXTURES. An integer operator constant whose fold fails is initialised at run time, not refused.
+prove_mutation "a fold resolves a path where it is written, not from the folded constant's namespace" "$REPO/src/compiler/lower/const.iyi" \
+  '    target = low.analysed.program.lookup_type_path?(path, namespace)' '    target = low.analysed.target_const?(path)' -- lower_core_check || status=1
+prove_mutation "an integer operator constant whose fold fails is refused as foldable" "$REPO/src/compiler/lower/const.iyi" \
+  '      return unless type.nil? || integer_or_enum?(type.as(Type)) || target.nil?' '      return unless type.nil? || target.nil?' -- lower_core_check lowconst_path_scope '^lower: constant B::Z is an operator call: ' || status=1
 
 # A primitive operator on constants is folded by LLVM's builder in the hosted initialiser, which the port's builder
 # does not do for a float: the float division stays refused by name even though `/` has a def.
@@ -1188,7 +1196,7 @@ fi
 # storage, and a store writes the value's holes as zero (over a zeroed slot past IYI_HOLES_MAX holes). Each fixture
 # must lower to the hosted module, every function and the module, for darwin arm64, x86_64 SysV and Win64; a
 # broken copy of any of those steps makes a function differ, and its first differing line decides.
-INDIRECT_FIXTURES="lower_indirect_calls lower_indirect_argument lower_indirect_result"
+INDIRECT_FIXTURES="lower_indirect_calls lower_indirect_argument lower_indirect_result lower_indirect_block lower_indirect_widen lower_indirect_defer lower_indirect_holes64 lower_indirect_extern"
 INDIRECT_TARGETS="darwin:aarch64-apple-darwin sysv:x86_64-unknown-linux-gnu win64:x86_64-pc-windows-msvc"
 indirect_oracles() {
   local name spec tag
@@ -1259,9 +1267,9 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
   prove_mutation "a dispatch arm loads an indirect argument" "$REPO/src/compiler/lower/call.iyi" \
     '      if low.typer.passed_indirectly?(params[i]) && primitive_name(arm.definition.body).nil?' '      if false' -- indirect_mutant_check || status=1
   prove_mutation "a same-type assign of an indirect value loads it" "$REPO/src/compiler/lower/cast.iyi" \
-    '    if value.type.pointer? && low.typer.passed_indirectly?(target)' '    if false' -- indirect_mutant_check || status=1
+    $'    if low.typer.passed_indirectly?(target)\n      store_indirect_value(low, value, target, pointer, false)' $'    if false\n      store_indirect_value(low, value, target, pointer, false)' -- indirect_mutant_check || status=1
   prove_mutation "a local assign of an indirect value loads it" "$REPO/src/compiler/lower/lower.iyi" \
-    ' || (v.type.pointer? && low.typer.passed_indirectly?(vt))' '' -- indirect_mutant_check || status=1
+    ' || low.typer.passed_indirectly?(vt)' '' -- indirect_mutant_check || status=1
   prove_mutation "the instance a generated new allocates is loaded when it is passed indirectly" "$REPO/src/compiler/lower/call.iyi" \
     '      if passed_by_value?(allocated_type) && !low.typer.passed_indirectly?(allocated_type)' '      if passed_by_value?(allocated_type)' -- indirect_mutant_check || status=1
   prove_mutation "an indirect store leaves its holes" "$REPO/src/compiler/lower/cast.iyi" \
@@ -1280,8 +1288,81 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
     $'    union_join = joins_by_pointer?(merged_t.as(Type))\n' $'    union_join = joins_by_pointer?(merged_t.as(Type))\n    pending_visit_node("a join of an indirectly passed value") if union_join && low.typer.passed_indirectly?(merged_t.as(Type))\n' -- indirect_mutant_check '^lower: visit\(a join of an indirectly passed value\)' || status=1
   prove_mutation "a field passed indirectly is read as a loaded value" "$REPO/src/compiler/lower/instance_var.iyi" \
     '  return ptr if low.typer.passed_indirectly?(ivar_t) && ivar_t.full_name == node_type.full_name' '' -- indirect_mutant_check '^lower: visit\(an indirectly passed Large argument held as a value, not in memory ' || status=1
+  # lower_indirect_block: a block's body returns from its function through the function's return slot, also inside
+  # an inlined yielding def, and a yielding def's argument passed indirectly is the caller's bytes, copied.
+  prove_mutation "a block's body loses the function's return slot" "$REPO/src/compiler/lower/block.iyi" \
+    '  body.indirect_return = caller.indirect_return' '  body.indirect_return = nil' -- indirect_mutant_check || status=1
+  prove_mutation "an inlined yielding def loses the function's return slot" "$REPO/src/compiler/lower/call.iyi" \
+    '  block_ctx.indirect_return = caller.indirect_return' '  block_ctx.indirect_return = nil' -- indirect_mutant_check || status=1
+  prove_mutation "an inlined def's argument passed indirectly is loaded into its copy" "$REPO/src/compiler/lower/call.iyi" \
+    '    if low.typer.passed_indirectly?(t) && values[i].type.pointer?' '    if false' -- indirect_mutant_check || status=1
+  # lower_indirect_widen: a union passed indirectly is copied into a wider union through memory, an inlined `self`
+  # body keeps the receiver's address, and a member stored into a union slot that is not fresh is a memmove.
+  prove_mutation "a union passed indirectly is loaded into a wider union" "$REPO/src/compiler/lower/cast.iyi" \
+    $'  if low.typer.passed_indirectly?(value_type)\n    store_indirect_value(low, value, value_type, pointer, false)' $'  if false\n    store_indirect_value(low, value, value_type, pointer, false)' -- indirect_mutant_check || status=1
+  prove_mutation "an inlined self body loads a receiver passed indirectly" "$REPO/src/compiler/lower/call.iyi" \
+    '          keep = self_by_pointer?(st) && (address || low.typer.passed_indirectly?(st))' '          keep = self_by_pointer?(st) && address' -- indirect_mutant_check '^lower: visit\(an indirectly passed .* held as a value, not in memory ' || status=1
+  prove_mutation "a member stored into a union slot that is not fresh is a memcpy" "$REPO/src/compiler/lower/cast.iyi" \
+    '      store_indirect_value(low, value, value_type, field, fresh)' '      store_indirect_value(low, value, value_type, field, true)' -- indirect_mutant_check || status=1
+  # lower_indirect_defer: a value held across a `defer` is copied into its fresh slot through memory.
+  prove_mutation "a value passed indirectly is loaded across an ensure" "$REPO/src/compiler/lower/ensure.iyi" \
+    $'  if low.typer.passed_indirectly?(t)\n    store_indirect_value(low, v, t, copy, true)' $'  if false\n    store_indirect_value(low, v, t, copy, true)' -- indirect_mutant_check || status=1
+  # lower_indirect_holes64: exactly IYI_HOLES_MAX holes are written one by one, not over a zeroed slot.
+  prove_mutation "a value with IYI_HOLES_MAX holes is copied over a zeroed slot" "$REPO/src/compiler/lower/cast.iyi" \
+    '  if holes.size // 2 > IYI_HOLES_MAX' '  if holes.size // 2 >= IYI_HOLES_MAX' -- indirect_mutant_check || status=1
+  # lower_indirect_extern: a C struct is passed and returned by value whatever its size.
+  prove_mutation "a C struct above 128 bytes is passed indirectly" "$REPO/src/compiler/lower/typer.iyi" \
+    '    return false if TypeQueries.extern?(type)' '    nil' -- indirect_mutant_check || status=1
+  prove_mutation "a C struct is named without its struct. prefix" "$REPO/src/compiler/lower/typer.iyi" \
+    $'    name = "#{TypeQueries.extern_union?(type) ? "union" : "struct"}.#{name}" if TypeQueries.extern?(type)\n' '' -- indirect_mutant_check || status=1
 else
   echo "    FAIL: values passed through memory do not lower to the hosted module (see above)"
+  status=1
+fi
+# A proc that takes or returns a value above 128 bytes: hosted passes it through memory in the literal's function and
+# at its call, which the port does not build. Each of the two refusals must be reached by name (a proc literal;
+# a proc_call with no literal in the program); without it the function is by value while the call passes a pointer.
+proc_indirect_check() {
+  "$IYI" build -o "$WORK_NATIVE/port-pi$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/pi.build.log" 2>&1 || { cat "$WORK/pi.build.log"; return 2; }
+  local name want result
+  for name in lowwait_proc_indirect_literal lowwait_proc_indirect_call; do
+    case "$name" in
+      lowwait_proc_indirect_literal) want='a proc literal Proc(Large, Int64) that passes a value above 128 bytes through memory' ;;
+      lowwait_proc_indirect_call) want='proc_call on Proc(Large, Int64), which passes a value above 128 bytes through memory' ;;
+    esac
+    result=0
+    "$WORK/port-pi$EXE" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/pi.out" 2> "$WORK/pi.err" || result=$?
+    if [ "$result" -ne 0 ] && grep -Fq "$want" "$WORK/pi.err"; then continue; fi
+    if [ ! -f "$WORK/pi.baseline" ]; then
+      echo "INVALID: $name did not reach its named refusal: $(awk 'NR==1' "$WORK/pi.err")"
+      return 2
+    fi
+    echo "decisive: $name: the refusal is gone (status $result: $(awk 'NR==1' "$WORK/pi.err"))"
+    return 1
+  done
+  return 0
+}
+echo "  a proc passing a value above 128 bytes is refused by name, at its literal and at its call:"
+pi_oracles=0
+for name in lowwait_proc_indirect_literal lowwait_proc_indirect_call; do
+  target=() output="$WORK_NATIVE/$name$EXE"
+  if [ "$HOST_ID" != darwin-arm64 ]; then target=(--cross-compile --target aarch64-apple-darwin); output="$WORK_NATIVE/$name.o"; fi
+  if "$IYI" build ${target[@]+"${target[@]}"} --prelude empty --emit llvm-ir --no-debug -o "$output" "$REPO_NATIVE/bench/fixtures/$name.iyi" > "$WORK/$name.oracle.log" 2>&1 && [ -s "$WORK/$name.ll" ]; then
+    awk "$CALL_TYPES" "$WORK/$name.ll" > "$WORK/$name.oracle.ll"
+  else
+    echo "    FAIL: the hosted compiler did not emit $name's module"
+    pi_oracles=1
+  fi
+done
+if [ "$pi_oracles" -eq 0 ] && proc_indirect_check; then
+  : > "$WORK/pi.baseline"
+  echo "    both refusals reached"
+  prove_mutation "a proc literal passing a value above 128 bytes is not refused" "$REPO/src/compiler/lower/proc.iyi" \
+    '  if proc.arg_types.any? { |at| low.typer.passed_indirectly?(at) } || low.typer.passed_indirectly?(proc.return_type)' '  if false' -- proc_indirect_check || status=1
+  prove_mutation "a proc_call passing a value above 128 bytes is not refused" "$REPO/src/compiler/lower/primitives.iyi" \
+    '  if proc_type.arg_types.any? { |at| low.typer.passed_indirectly?(at) } || low.typer.passed_indirectly?(proc_type.return_type)' '  if false' -- proc_indirect_check || status=1
+else
+  echo "    FAIL: a proc passing a value above 128 bytes was not refused by name"
   status=1
 fi
 # The long-string name: a string constant longer than 18 bytes is named by its first 19 bytes and `...` (hosted
@@ -1381,7 +1462,7 @@ if struct_receiver_check; then
   prove_mutation "an inlined @x getter receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
     "      field = address && self_by_pointer?(node_t) ?" "      field = false && self_by_pointer?(node_t) ?" -- struct_receiver_check || status=1
   prove_mutation "an inlined self body receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
-    "          low.last = address && self_by_pointer?(st) ? sv.as(Value)" "          low.last = false && self_by_pointer?(st) ? sv.as(Value)" -- struct_receiver_check || status=1
+    "          keep = self_by_pointer?(st) && (address || low.typer.passed_indirectly?(st))" "          keep = false" -- struct_receiver_check || status=1
   prove_mutation "the struct owner of an obj.@x receiver is read as a copy" "$REPO/src/compiler/lower/call.iyi" \
     "  pointer = struct_address(low, read.obj, owner)" "  wants = low.needs_value
   low.needs_value = true
@@ -1506,6 +1587,55 @@ prove_mutation "every symbol is numbered 0" "$REPO/src/compiler/semantic/top_lev
   "    @symbol_indexes[name] = @symbols.size" "    @symbol_indexes[name] = 0" -- lower_core_check || status=1
 prove_mutation "a symbol typed again is numbered again" "$REPO/src/compiler/semantic/top_level.iyi" \
   "    return if @symbol_indexes.has_key?(name)" "    return if false" -- lower_core_check || status=1
+# The symbol table itself: lower_gate.iyi drops every line that names a string constant (`@"'`), the table's
+# initialiser included, so the function comparison sees only the indexes. symbol_check compares, for each fixture,
+# every function (lower) and the names the `:symbol_table` initialiser lists, in order, against the hosted module.
+# The fixtures: initializer symbols before the definition probes (instance variables, then class variables, simple
+# literals first), a constant's symbol numbered at its first read and never when unread, and a def a macro writes
+# left unprobed.
+SYMBOL_FIXTURES="lower_symbol_order lower_symbol lower_symbol_ivar_init lower_symbol_cvar_init lower_symbol_const_used lower_symbol_const_unused lower_symbol_macro_def"
+symbol_table_names() {
+  awk '/^@":symbol_table" = / { s = $0; while (match(s, /@"\x27[^"]*\x27"/)) { print substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) } }' "$1"
+}
+symbol_check() {
+  "$IYI" build -o "$WORK_NATIVE/port-sym$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/sym.build.log" 2>&1 || { cat "$WORK/sym.build.log"; return 2; }
+  local n result
+  for n in $SYMBOL_FIXTURES; do
+    [ -s "$WORK/$n.oracle.ll" ] || { echo "INVALID: $n has no hosted module"; return 2; }
+    result=0
+    "$WORK/port-sym$EXE" lower "$REPO_NATIVE/bench/fixtures/$n.iyi" "$WORK_NATIVE/$n.oracle.ll" > "$WORK/sym.out" 2> "$WORK/sym.err" || result=$?
+    if [ "$result" -ne 0 ]; then
+      echo "decisive: $n did not lower: $(awk 'NR==1' "$WORK/sym.err")"
+      return 1
+    fi
+    awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); exit !(a[2] == b[2] && b[2] > 0) }' "$WORK/sym.out" || { echo "decisive: $n: a function differs"; return 1; }
+    "$WORK/port-sym$EXE" emit "$REPO_NATIVE/bench/fixtures/$n.iyi" "$WORK_NATIVE/$n.oracle.ll" > "$WORK/sym.ll" 2> "$WORK/sym.emit.err" || { echo "decisive: $n did not emit: $(awk 'NR==1' "$WORK/sym.emit.err")"; return 1; }
+    symbol_table_names "$WORK/$n.oracle.ll" > "$WORK/sym.hosted.names"
+    symbol_table_names "$WORK/sym.ll" > "$WORK/sym.port.names"
+    [ -s "$WORK/sym.hosted.names" ] || { echo "INVALID: $n: the hosted module has no symbol table"; return 2; }
+    cmp -s "$WORK/sym.hosted.names" "$WORK/sym.port.names" || { echo "decisive: $n: symbol table $(tr '\n' ' ' < "$WORK/sym.port.names")differs from hosted $(tr '\n' ' ' < "$WORK/sym.hosted.names")"; return 1; }
+  done
+  return 0
+}
+echo "  symbol tables of $SYMBOL_FIXTURES:"
+if symbol_check; then
+  echo "    every function and the table's names identical to hosted"
+  prove_mutation "every slot of the symbol table is the first symbol" "$REPO/src/compiler/lower/symbols.iyi" \
+    '    pointers << build_string_constant(low, name)' '    pointers << build_string_constant(low, names[0])' -- symbol_check || status=1
+  prove_mutation "initializer symbols are numbered by the main pass, after the definition probes" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      number_initializer_symbols(node)' '      nil' -- symbol_check || status=1
+  prove_mutation "class-variable initializers are numbered before instance-variable ones" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    ivars.each { |value| value.accept(numberer) }\n    owners.each do |owner|' $'    owners.each do |owner|' -- symbol_check || status=1
+  prove_mutation "class-variable initializers are numbered in written order, not simple literals first" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      entries.each { |entry| entry[1].accept(numberer) if simple_literal?(entry[1]) }' '      nil' -- symbol_check || status=1
+  prove_mutation "a constant's value is typed where it is written" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    if node.target.is_a?(Path)\n      set_type(node, @program.nil_type)\n      return false\n    end' '' -- symbol_check || status=1
+  prove_mutation "a def a macro writes is probed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
+    'if !location.macro_expansion && filename' 'if filename' -- symbol_check || status=1
+else
+  echo "    FAIL: a symbol table differs from hosted (see above)"
+  status=1
+fi
 
 # The module-level count: how many CORE_CHECK_FIXTURES match the hosted module in every item, module-level included.
 # A patch that changes only module-level text lowers the count, and this check catches it.

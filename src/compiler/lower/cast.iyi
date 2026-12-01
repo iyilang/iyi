@@ -350,8 +350,9 @@ def assign_unbarriered(low : Lowerer, pointer : Value, target : Type, value_type
   value_type = specialize_mixed_union(TypeIndirection.remove_indirection(value_type))
   if target.full_name == value_type.full_name
     return if target.nil_type?
-    # Hosted store_value: a value passed indirectly is copied from memory to memory.
-    if value.type.pointer? && low.typer.passed_indirectly?(target)
+    # Hosted store_value: a value passed indirectly is copied from memory to memory (store_indirect_value names a
+    # value that arrives in no memory).
+    if low.typer.passed_indirectly?(target)
       store_indirect_value(low, value, target, pointer, false)
       return
     end
@@ -535,12 +536,18 @@ pub def assign_union_in_union(low : Lowerer, pointer : Value, target : MixedUnio
     pending_visit_node("assign #{value_type.full_name} to #{target.full_name}: different alignment (hosted store_union_in_union, memcpy)")
     return
   end
-  if value.type == low.module.types.ptr(0)
-    store_aligned(low, load_aligned(low, from_ir, value), pointer)
+  # Hosted assign_distinct_union_types: `store_value from_pointer, from_type, ...`, a memory copy for a union passed
+  # indirectly.
+  if low.typer.passed_indirectly?(value_type)
+    store_indirect_value(low, value, value_type, pointer, false)
   else
-    store_aligned(low, value, pointer)
+    if value.type == low.module.types.ptr(0)
+      store_aligned(low, load_aligned(low, from_ir, value), pointer)
+    else
+      store_aligned(low, value, pointer)
+    end
+    clear_value_holes(low, pointer, value_type)
   end
-  clear_value_holes(low, pointer, value_type)
   clear_union_holes(low, to_ir, pointer, low.typer.size_of(mixed_union_value_area(from_ir)))
 end
 

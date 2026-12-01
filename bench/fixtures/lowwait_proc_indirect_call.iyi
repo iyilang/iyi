@@ -1,0 +1,74 @@
+# A call of a proc that takes a value above 128 bytes, with no proc literal in the program: hosted
+# codegen_primitive_proc_call passes it through memory, which the port does not build, so it refuses by name.
+struct Large
+  @tag : Int8
+  @a : Int64
+  @b : Int64
+  @c : Int64
+  @d : Int64
+  @e : Int64
+  @f : Int64
+  @g : Int64
+  @h : Int64
+  @i : Int64
+  @j : Int64
+  @k : Int64
+  @l : Int64
+  @m : Int64
+  @n : Int64
+  @o : Int64
+  @p : Int64
+  @q : Int64
+
+  def initialize(value : Int64)
+    @tag = 1_i8
+    @a = value
+    @b = value
+    @c = value
+    @d = value
+    @e = value
+    @f = value
+    @g = value
+    @h = value
+    @i = value
+    @j = value
+    @k = value
+    @l = value
+    @m = value
+    @n = value
+    @o = value
+    @p = value
+    @q = value
+  end
+
+  def value : Int64
+    @q
+  end
+
+  def set(v : Int64) : Int64
+    @q = v
+    v
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+class K
+  @p : Proc(Large, Int64)? = nil
+
+  def run(l : Large) : Int64
+    if p = @p
+      p.call(l)
+    else
+      0_i64
+    end
+  end
+end
+
+LibC.exit(K.new.run(Large.new(1_i64)) == 0_i64 ? 7 : 1)

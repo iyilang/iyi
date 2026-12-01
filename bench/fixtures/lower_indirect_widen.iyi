@@ -1,0 +1,97 @@
+# A union passed indirectly stored into a wider union through memory (hosted assign_distinct_union_types:
+# store_value from_pointer, a memmove), and an inlined `self` body that keeps the receiver's address.
+struct Large
+  @tag : Int8
+  @a : Int64
+  @b : Int64
+  @c : Int64
+  @d : Int64
+  @e : Int64
+  @f : Int64
+  @g : Int64
+  @h : Int64
+  @i : Int64
+  @j : Int64
+  @k : Int64
+  @l : Int64
+  @m : Int64
+  @n : Int64
+  @o : Int64
+  @p : Int64
+  @q : Int64
+
+  def initialize(value : Int64)
+    @tag = 1_i8
+    @a = value
+    @b = value
+    @c = value
+    @d = value
+    @e = value
+    @f = value
+    @g = value
+    @h = value
+    @i = value
+    @j = value
+    @k = value
+    @l = value
+    @m = value
+    @n = value
+    @o = value
+    @p = value
+    @q = value
+  end
+
+  def value : Int64
+    @q
+  end
+
+  def set(v : Int64) : Int64
+    @q = v
+    v
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+struct Large
+  def me : Large
+    self
+  end
+end
+
+def un(flag : Bool) : Large | Int32
+  flag ? Large.new(1_i64) : 3
+end
+
+def widen(flag : Bool, u : Large | Int32) : Large | Int32 | Bool
+  flag ? u : true
+end
+
+def widen2(flag : Bool, u : Large | Int32) : Large | Int32 | Bool
+  w = u
+  w = true if flag
+  w
+end
+
+def take(x : Large) : Int64
+  x.value
+end
+
+def take3(x : Large | Int32 | Bool) : Int64
+  x.is_a?(Large) ? x.value : 1_i64
+end
+
+u = un(true)
+a = widen(true, u)
+b = widen2(false, u)
+l = Large.new(2_i64)
+m = l.me
+t = take(l.me)
+y = un(false)
+y = l
+LibC.exit((take3(a) &+ take3(b) &+ m.value &+ t &+ take3(y)) == 8_i64 ? 7 : 1)

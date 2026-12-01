@@ -129,4 +129,3 @@ end
 pub def cvar_key(owner : ModuleType, name : String) : String
   owner.full_name + "::" + name
 end
-

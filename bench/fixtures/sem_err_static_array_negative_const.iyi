@@ -1,0 +1,3 @@
+# A StaticArray sized by a constant whose value is negative is refused as the literal is.
+N = -1
+room = uninitialized StaticArray(UInt64, N)

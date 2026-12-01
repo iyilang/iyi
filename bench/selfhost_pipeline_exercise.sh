@@ -17,12 +17,13 @@
 # is never written, and neither is the table floor off macOS arm64. The rows under ROOTS are the
 # prelude programs and the compiler's own tools, measured with --prelude and the iyi prelude on
 # IYI_PATH; they are recorded and must not fall.
-# On Linux x86_64 the fixtures, hello and parse are also built for the host's own target
-# (--target x86_64-unknown-linux-gnu: a static ELF with no libc) and run against the hosted
-# executable. Those rows are "<repo file>@linux-x86_64 <phase>" in the same floor, under the
-# same rule. A fixture that calls a C function outside the C subset (native/rt/libc_linux_x86_64.ir)
-# stops at native there: the link refuses it by the symbol's name, because an x86_64 Linux program
-# links no libc.
+# On Linux x86_64 and on Windows x86_64 the fixtures, hello and parse are also built for the host's own
+# target (--target x86_64-unknown-linux-gnu: a static ELF with no libc; --target x86_64-pc-windows-msvc: a
+# PE image that imports by the linker's table) and run against the hosted executable. Those rows are
+# "<repo file>@linux-x86_64 <phase>" and "<repo file>@windows-x86_64 <phase>" in the same floor, under
+# the same rule. A fixture that calls a C function stops at native there, on Linux one outside the C subset
+# (native/rt/libc_linux_x86_64.ir): the link refuses it by the symbol's name, because an x86_64 Linux
+# program links no libc and the PE linker's import table lists no C library function a fixture calls.
 #
 # Mutation proofs patch the tool's own code (the typed branch, the program assembly, the tool's
 # refusal path), rebuild the tool, and require the check to fail. prove_mutation refuses a patch
@@ -56,11 +57,15 @@ if [ "$HOST_OS" = darwin ] && [ "$HOST_ARCH" = arm64 ]; then
 else
   host_limited "selfhost_pipeline: arm64 Mach-O execution, signature checks, and run-equal floors require macOS arm64; cross-host emission and IR checks remain enabled"
 fi
-# x86_64 Linux programs are built and run on a Linux x86_64 host, beside the darwin-target checks.
+# x86_64 Linux programs are built and run on a Linux x86_64 host, and x86_64 Windows programs on a Windows x86_64
+# host, beside the darwin-target checks: the host's own target, OWN_TARGET, with the rows OWN_ROWS.
 CAN_RUN_ELF=0
+CAN_RUN_OWN=0
 LINUX_TARGET=x86_64-unknown-linux-gnu
-LINUX_ROWS="@linux-x86_64"
-if [ "$HOST_ID" = linux-x86_64 ]; then CAN_RUN_ELF=1; fi
+OWN_TARGET=""
+OWN_ROWS="@$HOST_ID"
+if [ "$HOST_ID" = linux-x86_64 ]; then CAN_RUN_ELF=1; CAN_RUN_OWN=1; OWN_TARGET=$LINUX_TARGET; fi
+if [ "$HOST_ID" = windows-x86_64 ]; then CAN_RUN_OWN=1; OWN_TARGET=x86_64-pc-windows-msvc; fi
 FLOOR="$REPO/bench/selfhost_pipeline.floor"
 TOOL_SRC="$REPO/src/compiler/tools/compile_native.iyi"
 PROGRAM_SRC="$REPO/src/compiler/lower/program.iyi"
@@ -350,109 +355,118 @@ elf_static() {
   readelf -hW "$1" 2>/dev/null | grep -q 'Machine: *Advanced Micro Devices X86-64' &&
     ! readelf -lW "$1" 2>/dev/null | grep -Eq '^ *(INTERP|DYNAMIC) '
 }
-# linux_run_equal TYPED HOSTED STEM: both run, and exit status, stdout and stderr are equal.
-linux_run_equal() {
+# own_image FILE: what the host's own target's link writes. Linux: elf_static. Windows: a PE image that imports
+# only names the linker's table lists, each from its DLL of the dependency floor, and is entered at the start
+# code's first instructions (fixtures/native_pe/check_pe.py; `and rsp, -16; sub rsp, 32; call`).
+own_image() {
+  if [ "$CAN_RUN_ELF" -eq 1 ]; then elf_static "$1"; return; fi
+  "$PY" "$(native_path "$REPO/bench/fixtures/native_pe/check_pe.py")" "$(native_path "$1")" \
+    --table "$(native_path "$REPO/src/compiler/native/link/pe_imports.iyi")" --entry-code 4883e4f04883ec20e8 >"$1.check_pe" 2>&1
+}
+# own_run_equal TYPED HOSTED STEM: both run, and exit status, stdout and stderr are equal.
+own_run_equal() {
   local tkind tstat hkind hstat
   run_fixture "$1" "$3.typed" || :
   tkind="$RUN_KIND"; tstat="$RUN_STATUS"
   run_fixture "$2" "$3.hosted" || :
   hkind="$RUN_KIND"; hstat="$RUN_STATUS"
-  LINUX_RUN="typed $tkind $tstat, hosted $hkind $hstat"
+  OWN_RUN="typed $tkind $tstat, hosted $hkind $hstat"
   [ "$tkind" = exit ] && [ "$hkind" = exit ] &&
     pipeline_outputs_equal "$tstat" "$hstat" "$WORK/$3.typed.out" "$WORK/$3.hosted.out" &&
     cmp -s "$WORK/$3.typed.err" "$WORK/$3.hosted.err"
 }
-linux_run_equal_count=0
-linux_link_refused=0
-linux_refused=0
-linux_failed=0
-linux_total=0
+own_run_equal_count=0
+own_link_refused=0
+own_refused=0
+own_failed=0
+own_total=0
 echo
-echo "== 3b. The same fixtures, hello and parse, built for $LINUX_TARGET on this host"
-if [ "$CAN_RUN_ELF" -eq 0 ]; then
-  host_limited "selfhost_pipeline: x86_64 Linux programs are built and run on Linux x86_64 only"
+echo "== 3b. The same fixtures, hello and parse, built for the host's own target on this host"
+if [ "$CAN_RUN_OWN" -eq 0 ]; then
+  host_limited "selfhost_pipeline: x86_64 Linux programs are built and run on Linux x86_64 only, and x86_64 Windows programs on Windows x86_64 only"
 else
-  : >"$WORK/linux.link-refusals"
+  : >"$WORK/own.link-refusals"
   for fixture in $fixtures; do
     name="$(basename "$fixture" .iyi)"
-    rel="bench/fixtures/$name.iyi$LINUX_ROWS"
-    linux_total=$((linux_total + 1))
-    out="$WORK/$name.linux"
-    "$WORK/tool$EXE" "$(native_path "$fixture")" -o "$out" --pipeline typed --probe-phase --target "$LINUX_TARGET" > "$WORK/$name.linux.probe" 2> "$WORK/$name.linux.err"
+    rel="bench/fixtures/$name.iyi$OWN_ROWS"
+    own_total=$((own_total + 1))
+    out="$WORK/$name.own$EXE"
+    "$WORK/tool$EXE" "$(native_path "$fixture")" -o "$(native_path "$out")" --pipeline typed --probe-phase --target "$OWN_TARGET" > "$WORK/$name.own.probe" 2> "$WORK/$name.own.err"
     ts=$?
-    reached="$(probe_phase "$WORK/$name.linux.probe")"
+    reached="$(probe_phase "$WORK/$name.own.probe")"
     if [ "$ts" -eq 0 ] && [ "$reached" = "link" ] && [ -f "$out" ]; then
       if ! hosted_fixture "$name" "$fixture"; then
         echo "  $name: FAILED, the hosted compiler does not build the fixture"
         cat "$WORK/$name.hosted.log"
-        linux_failed=$((linux_failed + 1)); record_phase "$rel" link
-      elif ! elf_static "$out"; then
-        echo "  $name: FAILED, the executable is not an x86_64 ELF that loads nothing"
-        linux_failed=$((linux_failed + 1)); record_phase "$rel" link
-      elif linux_run_equal "$out" "$WORK/$name.hosted$EXE" "$name.linux"; then
-        linux_run_equal_count=$((linux_run_equal_count + 1)); record_phase "$rel" run-equal
+        own_failed=$((own_failed + 1)); record_phase "$rel" link
+      elif ! own_image "$out"; then
+        echo "  $name: FAILED, the executable is not what the link for $OWN_TARGET writes"
+        own_failed=$((own_failed + 1)); record_phase "$rel" link
+      elif own_run_equal "$out" "$WORK/$name.hosted$EXE" "$name.own"; then
+        own_run_equal_count=$((own_run_equal_count + 1)); record_phase "$rel" run-equal
       else
-        echo "  $name: FAILED, $LINUX_RUN, or output differs"
-        echo "  typed stdout/stderr:"; cat "$WORK/$name.linux.typed.out" "$WORK/$name.linux.typed.err"
-        echo "  hosted stdout/stderr:"; cat "$WORK/$name.linux.hosted.out" "$WORK/$name.linux.hosted.err"
-        linux_failed=$((linux_failed + 1)); record_phase "$rel" link
+        echo "  $name: FAILED, $OWN_RUN, or output differs"
+        echo "  typed stdout/stderr:"; cat "$WORK/$name.own.typed.out" "$WORK/$name.own.typed.err"
+        echo "  hosted stdout/stderr:"; cat "$WORK/$name.own.hosted.out" "$WORK/$name.own.hosted.err"
+        own_failed=$((own_failed + 1)); record_phase "$rel" link
       fi
     elif [ "$ts" -eq 1 ] && [ "$reached" != "link" ] && [ ! -e "$out" ] &&
-         { grep -q '^iyi-compile-native: ' "$WORK/$name.linux.err" || port_refusal "$ts" "$WORK/$name.linux.err"; }; then
-      refusal="$(awk '/: fail: / { print; exit }' "$WORK/$name.linux.probe")"
+         { grep -q '^iyi-compile-native: ' "$WORK/$name.own.err" || port_refusal "$ts" "$WORK/$name.own.err"; }; then
+      refusal="$(awk '/: fail: / { print; exit }' "$WORK/$name.own.probe")"
       case "$refusal" in
         "link: fail: undefined symbol "*", referenced from object "*)
-          linux_link_refused=$((linux_link_refused + 1))
-          printf '%s\n' "$refusal" | awk '{ print $5 }' | tr -d ',' >>"$WORK/linux.link-refusals" ;;
-        *) linux_refused=$((linux_refused + 1)) ;;
+          own_link_refused=$((own_link_refused + 1))
+          printf '%s\n' "$refusal" | awk '{ print $5 }' | tr -d ',' >>"$WORK/own.link-refusals" ;;
+        *) own_refused=$((own_refused + 1)) ;;
       esac
       record_phase "$rel" "${reached:-none}"
     else
       echo "  $name: FAILED, exit $ts, reached $reached, output file present: $([ -e "$out" ] && echo yes || echo no)"
-      cat "$WORK/$name.linux.probe" "$WORK/$name.linux.err"
-      linux_failed=$((linux_failed + 1)); record_phase "$rel" "${reached:-none}"
+      cat "$WORK/$name.own.probe" "$WORK/$name.own.err"
+      own_failed=$((own_failed + 1)); record_phase "$rel" "${reached:-none}"
     fi
   done
-  echo "  fixtures: $linux_run_equal_count run-equal of $linux_total, $linux_link_refused refused at the link by an undefined C symbol, $linux_refused refused earlier, $linux_failed failed"
-  echo "  the C symbols the link refused, and the fixtures each stopped: $(sort "$WORK/linux.link-refusals" | uniq -c | sort -rn | awk '{ printf "%s%s %s", sep, $2, $1; sep = ", " }')"
+  echo "  fixtures for $OWN_TARGET: $own_run_equal_count run-equal of $own_total, $own_link_refused refused at the link by an undefined C symbol, $own_refused refused earlier, $own_failed failed"
+  echo "  the C symbols the link refused, and the fixtures each stopped: $(sort "$WORK/own.link-refusals" | uniq -c | sort -rn | awk '{ printf "%s%s %s", sep, $2, $1; sep = ", " }')"
   # hello and parse. The compile_native root stays darwin's row: the tool calls C through its own lib block.
   for root in samples/iyi/hello.iyi src/compiler/tools/parse.iyi; do
     name="$(basename "$root" .iyi)"
-    out="$WORK/$name.linux.root"
-    "$WORK/tool$EXE" "$REPO_NATIVE/$root" -o "$out" --pipeline typed --prelude --probe-phase --target "$LINUX_TARGET" > "$WORK/$name.linux.root.probe" 2> "$WORK/$name.linux.root.err"
+    out="$WORK/$name.own.root$EXE"
+    "$WORK/tool$EXE" "$REPO_NATIVE/$root" -o "$(native_path "$out")" --pipeline typed --prelude --probe-phase --target "$OWN_TARGET" > "$WORK/$name.own.root.probe" 2> "$WORK/$name.own.root.err"
     root_status=$?
-    rphase="$(probe_phase "$WORK/$name.linux.root.probe")"
-    refusal="$(pipeline_first_refusal "$WORK/$name.linux.root.probe")"
-    [ -n "$refusal" ] || refusal="$(awk 'NR==1 { print; exit }' "$WORK/$name.linux.root.err")"
-    echo "  $name for $LINUX_TARGET: reached ${rphase:-none}: ${refusal:-no refusal}"
+    rphase="$(probe_phase "$WORK/$name.own.root.probe")"
+    refusal="$(pipeline_first_refusal "$WORK/$name.own.root.probe")"
+    [ -n "$refusal" ] || refusal="$(awk 'NR==1 { print; exit }' "$WORK/$name.own.root.err")"
+    echo "  $name for $OWN_TARGET: reached ${rphase:-none}: ${refusal:-no refusal}"
     if [ "$root_status" -eq 0 ] && [ "$rphase" = "link" ] && [ -e "$out" ]; then
       if [ ! -x "$WORK/$name.root.hosted$EXE" ] && ! "$IYI" build -o "$WORK_NATIVE/$name.root.hosted$EXE" "$REPO_NATIVE/$root" > "$WORK/$name.root.hosted.log" 2>&1; then
         echo "  $root: FAILED, the hosted compiler does not build the root"
         cat "$WORK/$name.root.hosted.log"
-        linux_failed=$((linux_failed + 1))
-      elif ! elf_static "$out"; then
-        echo "  $root: FAILED, the executable is not an x86_64 ELF that loads nothing"
-        linux_failed=$((linux_failed + 1))
-      elif linux_run_equal "$out" "$WORK/$name.root.hosted$EXE" "$name.linux.root"; then
+        own_failed=$((own_failed + 1))
+      elif ! own_image "$out"; then
+        echo "  $root: FAILED, the executable is not what the link for $OWN_TARGET writes"
+        own_failed=$((own_failed + 1))
+      elif own_run_equal "$out" "$WORK/$name.root.hosted$EXE" "$name.own.root"; then
         rphase="run-equal"
-        echo "  $root: run-equal for $LINUX_TARGET ($LINUX_RUN, stdout and stderr identical)"
+        echo "  $root: run-equal for $OWN_TARGET ($OWN_RUN, stdout and stderr identical)"
       else
-        echo "  $root: FAILED, $LINUX_RUN, or output differs"
-        linux_failed=$((linux_failed + 1))
+        echo "  $root: FAILED, $OWN_RUN, or output differs"
+        own_failed=$((own_failed + 1))
       fi
     elif [ "$root_status" -ne 1 ] || [ "$rphase" = "link" ] || [ -e "$out" ] ||
-         { ! grep -q '^iyi-compile-native: ' "$WORK/$name.linux.root.err" && ! port_refusal "$root_status" "$WORK/$name.linux.root.err"; }; then
+         { ! grep -q '^iyi-compile-native: ' "$WORK/$name.own.root.err" && ! port_refusal "$root_status" "$WORK/$name.own.root.err"; }; then
       echo "  $root: FAILED, exit $root_status, reached ${rphase:-none}, or unexpected output"
-      cat "$WORK/$name.linux.root.probe" "$WORK/$name.linux.root.err"
-      linux_failed=$((linux_failed + 1))
+      cat "$WORK/$name.own.root.probe" "$WORK/$name.own.root.err"
+      own_failed=$((own_failed + 1))
     fi
-    record_phase "$root$LINUX_ROWS" "${rphase:-none}"
+    record_phase "$root$OWN_ROWS" "${rphase:-none}"
   done
 fi
 
 echo
 echo "== 4. The floor: no phase falls"
-# A row "<repo file>" is darwin's verdict and a row "<repo file>@linux-x86_64" is x86_64 Linux's. A host owns the
+# A row "<repo file>" is darwin's verdict, a row "<repo file>@linux-x86_64" is x86_64 Linux's and a row
+# "<repo file>@windows-x86_64" is x86_64 Windows'. A host owns the
 # rows it runs the program for: it holds them as they are written and is the only one that writes them. Every
 # other host builds a plain row's program for darwin as far as the link and holds the row to that, without writing
 # it: what it measured is how far a cross-build goes, not what the program does on darwin.
@@ -476,8 +490,9 @@ other_rows() {
 # small to measure stays; and every row that is not this host's is copied as it is, whatever MEASURED says of it.
 raised_floor() {
   local floor=$1 measured=$2 k keep prev
-  echo "# selfhost pipeline floor: <repo file> <phase reached>, and <repo file>@linux-x86_64 <phase reached> for the same"
-  echo "# file built for x86_64 Linux on that host. A phase may only rise, and a host writes only its own rows."
+  echo "# selfhost pipeline floor: <repo file> <phase reached>, and <repo file>@linux-x86_64 or <repo file>@windows-x86_64"
+  echo "# <phase reached> for the same file built for that host's own target on it. A phase may only rise, and a host"
+  echo "# writes only its own rows."
   echo "# Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh (keeps the higher phase)."
   {
     while read -r k keep; do
@@ -493,9 +508,9 @@ raised_floor() {
   } | sort
 }
 owns_rows=0
-if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then owns_rows=1; fi
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_OWN" -eq 1 ]; then owns_rows=1; fi
 if [ "${SELFHOST_PIPELINE_RAISE:-0}" = "1" ] && [ "$owns_rows" -ne 1 ]; then
-  echo "  FAIL: the pipeline floor can only be raised on macOS arm64 and on Linux x86_64: $HOST_ID runs no row's program"
+  echo "  FAIL: the pipeline floor can only be raised on macOS arm64, on Linux x86_64 and on Windows x86_64: $HOST_ID runs no row's program"
   status=1
 elif [ "${SELFHOST_PIPELINE_RAISE:-0}" = "1" ]; then
   raised_floor "$FLOOR" "$WORK/measured" >"$FLOOR.new"
@@ -534,14 +549,14 @@ else
 fi
 # The check itself, on a copy of the measurement: a program this host ran equal and holds at run-equal, measured one
 # phase lower, must be reported as falling. darwin tries one of its rows and Linux x86_64 one of its own.
-if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_OWN" -eq 1 ]; then
   control_key=""
   while read -r k measured_value; do
     [ "$measured_value" = run-equal ] || continue
     case "$k" in
-      *"$LINUX_ROWS") [ "$CAN_RUN_ELF" -eq 1 ] || continue ;;
+      *"$OWN_ROWS") [ "$CAN_RUN_OWN" -eq 1 ] || continue ;;
       *@*) continue ;;
-      *) [ "$CAN_RUN_ELF" -ne 1 ] || continue ;;
+      *) [ "$CAN_RUN_OWN" -ne 1 ] || continue ;;
     esac
     [ "$(awk -v k="$k" '$1 == k { print $2 }' "$FLOOR")" = run-equal ] || continue
     control_key="$k"
@@ -616,8 +631,8 @@ if [ "$failed" -gt 0 ] || { [ "$CAN_RUN_MACHO" -eq 1 ] && [ "$run_equal" -eq 0 ]
   echo "  FAIL: $failed fixture(s) failed, $run_equal run-equal"
   status=1
 fi
-if [ "$linux_failed" -gt 0 ] || { [ "$CAN_RUN_ELF" -eq 1 ] && [ "$linux_run_equal_count" -eq 0 ]; }; then
-  echo "  FAIL: $linux_failed fixture(s) failed for $LINUX_TARGET, $linux_run_equal_count run-equal"
+if [ "$own_failed" -gt 0 ] || { [ "$CAN_RUN_OWN" -eq 1 ] && [ "$own_run_equal_count" -eq 0 ]; }; then
+  echo "  FAIL: $own_failed fixture(s) failed for $OWN_TARGET, $own_run_equal_count run-equal"
   status=1
 fi
 

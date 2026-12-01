@@ -17,9 +17,10 @@ module compiler/native/amd64/isel
 # Flags. A compare is followed by the Setcc, Cmov or Jcc that reads it with nothing between them but copies and
 # constants, which leave the flags alone (opcodes.iyi, "Flags"). Operands are made before the compare.
 #
-# Calls follow System V for the C convention (amd64/abi.iyi) and lower.iyi's walk for the internal one. Every
-# argument is made first; only then are the argument registers loaded, so no later argument's code can disturb an
-# earlier one's register. A variadic call sets al to the number of xmm registers it uses.
+# Calls follow System V or Win64 for the C convention (amd64/abi.iyi), by the target's description, and lower.iyi's
+# walk for the internal one. Every argument is made first; only then are the argument registers loaded, so no later
+# argument's code can disturb an earlier one's register. A System V variadic call sets al to the number of xmm
+# registers it uses; a Win64 one copies each floating-point register argument into its slot's integer register.
 #
 # Failure. An unsupported construct records its reason with `fail` and selection stops emitting;
 # `amd64_select_function` returns the reason, which names the function and the construct. Refused by name: an
@@ -36,12 +37,13 @@ import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
-import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody}
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody, EhInfo, EhFunclet, EhHandler, EhTry}
+import compiler/native/amd64/win64_eh::{EhPlan, has_funclets?, plan_funclets}
 import compiler/native/target::{TargetDesc, TlsForm, isa_amd64}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, icmp_unsigned?}
 import compiler/native/amd64/opcodes::{XOp, amd64_reg_name}
-import compiler/native/amd64/regs::{rax, rcx, rdx, rsi, rdi, r8, r9, cc_o, cc_b, cc_ae, cc_e, cc_ne, cc_be, cc_a, cc_s, cc_p, cc_np, cc_l, cc_ge, cc_le, cc_g}
-import compiler/native/amd64/abi::{sysv_assign_call, sysv_assign_return, loc_eightbyte_gpr, loc_eightbyte_sse, loc_memory}
+import compiler/native/amd64/regs::{rax, rcx, rdx, cc_o, cc_b, cc_ae, cc_e, cc_ne, cc_be, cc_a, cc_s, cc_p, cc_np, cc_l, cc_ge, cc_le, cc_g}
+import compiler/native/amd64/abi::{sysv_assign_call, sysv_assign_return, win64_assign_call, win64_assign_return, win64_shadow_bytes, loc_eightbyte_gpr, loc_eightbyte_sse, loc_memory, loc_win64_ref, loc_win64_xmm128}
 import compiler/native/jump_table::{SwitchTable, switch_table_plan}
 import compiler/native/amd64/asm::{assemble_att, att_any_register}
 import compiler/native/asm/constraints::{parse_operand, parse_clobber, ConstraintClass, ConstraintError, OperandConstraint}
@@ -99,6 +101,7 @@ class X64Isel
   getter edge_count : Int32
   getter failure : String?
   getter max_outgoing : Int64
+  getter plan : EhPlan? # the function's exception funclets (amd64/win64_eh.iyi), when it has any
   property cur : MBlock
   property cur_ir_name : String
 
@@ -120,6 +123,8 @@ class X64Isel
     @cur_ir_name = ""
     @sret_vreg = -1
     @iyi_result_vreg = -1
+    @plan = nil
+    @handlers = Hash(Int32, EhHandler).new
   end
 
   # ---- failure and register bookkeeping ----------------------------------------------------------
@@ -166,8 +171,10 @@ class X64Isel
     @cur.insts << inst
   end
 
+  # A block the selector adds (an edge, a loop) lies in the funclet of the block it is made from.
   def new_block(name : String) : MBlock
     block = MBlock.new(@mf.blocks.size, name)
+    block.funclet = @cur.funclet
     @mf.blocks << block
     block
   end
@@ -606,11 +613,13 @@ class X64Isel
   end
 
   # A definition or a non-preemptible declaration is addressed rip-relative (lea); any other declaration's address
-  # is read from its GOT entry. Both are position-independent.
+  # is read from its GOT entry. Both are position-independent. A COFF object has no GOT: every symbol is addressed
+  # rip-relative, and the linker gives an imported function the address of its thunk (LLVM emits the same `lea`
+  # and `call` for a declaration that is not dllimport).
   def symbol_address(name : String, external : Bool) : Int32
     d = gpr
     @mf.mark_pointer(d)
-    m = xop(external ? XOp::LoadGot : XOp::LeaSym)
+    m = xop(external && !win64? ? XOp::LoadGot : XOp::LeaSym) # coff-no-got
     m.defs << vop(d)
     m.sym = symbol_index(name)
     emit(m)
@@ -687,10 +696,30 @@ class X64Isel
       @block_index[b.name] = @mf.blocks.size
       new_block(b.name)
     end
+    reachable = reachable_blocks(@fn)
+    # The funclet analysis reads the blocks the entry reaches, as LLVM's preparation does after it removes the rest.
+    eh_blocks = reachable # eh-reachable-blocks
+    if has_funclets?(@fn, eh_blocks)
+      unless win64?
+        fail("an exception funclet (catchswitch, catchpad, cleanuppad) is lowered for x86_64 Windows only")
+        return @mf
+      end
+      planned = plan_funclets(@fn, eh_blocks)
+      if planned.is_a?(String)
+        @failure = planned.as(String) if @failure.nil?
+        return @mf
+      end
+      plan = planned.as(EhPlan)
+      @plan = plan
+      k = 0
+      while k < @fn.blocks.size
+        @mf.blocks[k].funclet = plan.color[k]
+        k = k + 1
+      end
+    end
     @fn.params.each do |p|
       bind(p, fresh_leaves(p.type))
     end
-    reachable = reachable_blocks(@fn)
     @fn.blocks.each do |b|
       next unless reachable[@block_index[b.name]]
       b.insts.each do |i|
@@ -711,6 +740,7 @@ class X64Isel
       end
     end
     @mf.frame.outgoing_bytes = @max_outgoing
+    finish_funclets
     @mf
   end
 
@@ -745,8 +775,8 @@ class X64Isel
   end
 
   # A frame slot of whole eightbytes holding the leaves of an aggregate at their offsets.
-  def spill_aggregate(vals : Array(Int32), t : IrType) : Int32
-    slot = @mf.frame.add_slot(round_up8(@layout.alloc_size(t)), 8)
+  def spill_aggregate(vals : Array(Int32), t : IrType, align : Int32 = 8) : Int32
+    slot = @mf.frame.add_slot(round_up8(@layout.alloc_size(t)), align)
     flat = flatten_leaves(@layout, t)
     k = 0
     while k < flat.size
@@ -803,6 +833,79 @@ class X64Isel
     !attr_named(@fn.param_attrs, index, "sret").nil?
   end
 
+  # Whether the target is Windows: Win64 for the C convention, COFF symbols, and the TEB's thread-local blocks.
+  def win64? : Bool
+    @desc.tls == TlsForm::WindowsTlsIndex
+  end
+
+  # The C convention's assignment of a call, by the target: Win64's walk or System V's.
+  def c_assign_call(types : Array(IrType), fixed : Int32, sret_first : Bool, byval : {Array(Int64), Array(Int64)}) : CallAssignment | String
+    return win64_assign_call(@layout, @desc, types, sret_first) if win64? # win64-c-walk
+    sysv_assign_call(@layout, @desc, types, fixed, sret_first, byval[0], byval[1])
+  end
+
+  # The internal convention's assignment of a call. On x86_64 Windows a call whose arguments are all scalars (an
+  # integer of at most 64 bits, a pointer, a float, a double) is assigned by the C walk: positional slots, and the
+  # fifth argument on above 32 bytes of shadow space. A proc can hold a def or a C function (std/socket reads
+  # AcceptEx and ConnectEx into one from WSAIoctl), the IR of a call through it says nothing of which, and the
+  # hosted build passes both as C; with one placement for both, no such call can disagree with its callee. Those
+  # signatures' results agree already: rax, or xmm0 for a float. An aggregate or an i128 argument keeps the
+  # internal walk, whose leaves travel in registers; a C function takes none through a proc, whose hosted build
+  # passes an aggregate whole as it does a def's.
+  def iyi_assign_call(types : Array(IrType), sret_first : Bool) : CallAssignment | String
+    if win64? && types.all? { |t| (t.int? && t.bits <= 64) || t.pointer? || t.float? } # win64-internal-is-c
+      return win64_assign_call(@layout, @desc, types, sret_first)
+    end
+    assign_iyi_call(@layout, @desc, types, sret_first)
+  end
+
+  def c_assign_return(t : IrType) : Array(LeafLoc) | String
+    return win64_assign_return(@layout, @desc, t) if win64?
+    sysv_assign_return(@layout, @desc, t)
+  end
+
+  # Win64: every C call finds 32 bytes of this frame's outgoing area above its return address, a helper's too.
+  def reserve_shadow : Nil
+    @max_outgoing = win64_shadow_bytes if win64? && @max_outgoing < win64_shadow_bytes # win64-helper-shadow
+  end
+
+  def store_word(v : Int32, slot : Int32, off : Int64) : Nil
+    m = xop(XOp::StoreFrame)
+    m.size = 64
+    m.uses << vop(v)
+    m.uses << Operand.new(OperandKind::FrameSlot, slot, off)
+    emit(m)
+  end
+
+  def load_word(slot : Int32, off : Int64) : Int32
+    d = gpr
+    m = xop(XOp::LoadFrame)
+    m.size = 64
+    m.defs << vop(d)
+    m.uses << Operand.new(OperandKind::FrameSlot, slot, off)
+    emit(m)
+    d
+  end
+
+  # The 16 bytes at the address in `addr`, into or out of the xmm register that carries an i128 result (Win64).
+  def load_xmm128(reg : Int32, addr : Int32) : Nil
+    m = xop(XOp::Load)
+    m.size = 128
+    m.fp = true
+    m.defs << phys(reg)
+    m.uses << vop(addr)
+    emit(m)
+  end
+
+  def store_xmm128(reg : Int32, addr : Int32) : Nil
+    m = xop(XOp::Store)
+    m.size = 128
+    m.fp = true
+    m.uses << phys(reg)
+    m.uses << vop(addr)
+    emit(m)
+  end
+
   # Parameters arrive by the convention: registers, or the caller's outgoing area above the return address
   # (rbp + 16, with the saved rbp and the return address below it).
   def lower_params : Nil
@@ -818,7 +921,7 @@ class X64Isel
     params = @fn.params.map { |p| p.type }
     sret_first = sret_param?(0)
     byval = byval_sizes(@fn.param_attrs, iyi ? 0 : params.size)
-    assignment = iyi ? assign_iyi_call(@layout, @desc, params, sret_first) : sysv_assign_call(@layout, @desc, params, params.size, sret_first, byval[0], byval[1])
+    assignment = iyi ? iyi_assign_call(params, sret_first) : c_assign_call(params, params.size, sret_first, byval)
     if assignment.is_a?(String)
       fail(assignment.as(String))
       return
@@ -845,6 +948,26 @@ class X64Isel
             regs[k] = load_leaf(incoming, 16_i64 + locs[0].offset + flat[k][0], flat[k][1])
             k = k + 1
           end
+        end
+      elsif locs.size > 0 && locs[0].kind == loc_win64_ref
+        # Win64: the caller's copy is read through the address that arrives in the slot.
+        p = gpr
+        @mf.mark_pointer(p)
+        if locs[0].reg >= 0
+          move(vop(p), phys(locs[0].reg), false)
+        else
+          m = xop(XOp::Load)
+          m.size = 64
+          m.imm = 16_i64 + locs[0].offset
+          m.defs << vop(p)
+          m.uses << phys(@desc.frame_pointer)
+          emit(m)
+        end
+        flat = flatten_leaves(@layout, t)
+        k = 0
+        while k < flat.size
+          regs[k] = load_leaf(vop(p), flat[k][0], flat[k][1])
+          k = k + 1
         end
       elsif locs.size > 0 && (locs[0].kind == loc_eightbyte_gpr || locs[0].kind == loc_eightbyte_sse)
         slot = @mf.frame.add_slot(round_up8(@layout.alloc_size(t)), 8)
@@ -954,8 +1077,7 @@ class X64Isel
     elsif op == Op::Call
       lower_call(i)
     elsif op == Op::Invoke
-      lower_call(i)
-      emit_edge_branch(i.targets[0].name)
+      lower_invoke(i)
     elsif op == Op::Intrinsic
       lower_intrinsic(i)
     elsif op == Op::Ret
@@ -976,11 +1098,130 @@ class X64Isel
       lower_thread_local_addr(i)
     elsif op == Op::ThreadPointer
       lower_thread_pointer(i)
+    elsif op == Op::CatchSwitch && @plan
+      # The unwinder alone enters a catchswitch's block; the C++ runtime reads its handlers from the tables.
+      emit(xop(XOp::Ud2))
+    elsif op == Op::CatchPad && @plan
+      lower_catch_pad(i)
+    elsif op == Op::CleanupPad && @plan
+      nil
+    elsif op == Op::CatchRet && @plan
+      m = xop(XOp::CatchRet)
+      m.target = @block_index[i.targets[0].name]
+      m.terminator = true
+      emit(m)
+    elsif op == Op::CleanupRet && @plan
+      m = xop(XOp::CleanupRet)
+      m.terminator = true
+      emit(m)
     elsif op == Op::LandingPad || op == Op::Resume || op == Op::CatchSwitch || op == Op::CatchPad || op == Op::CatchRet || op == Op::CleanupPad || op == Op::CleanupRet
       fail("a reachable exception pad (#{op}) is a named error: iyi emits no exception tables")
     else
       fail("#{op} is not lowered for x86_64")
     end
+  end
+
+  # ---- Windows exception funclets (AMD64.md, "Exception funclets") ------------------------------------------
+
+  # An invoke is its call and a branch to the normal block. With funclets, the call carries its state for the
+  # IP-to-state map, and the block names where the unwinder can resume the function, so a value live there is kept
+  # across the call where the unwinder gives it back.
+  def lower_invoke(i : Inst) : Nil
+    first = @cur.insts.size
+    lower_call(i)
+    if plan = @plan
+      call = nil.as(MInst?)
+      k = @cur.insts.size - 1
+      while k >= first && call.nil?
+        call = @cur.insts[k] if @cur.insts[k].call
+        k = k - 1
+      end
+      unless call
+        fail("an invoke in %#{@cur_ir_name} calls no function: only a call can unwind into a funclet") unless failed?
+        return
+      end
+      call.eh_state = plan.invoke_state[i] # eh-invoke-state
+      plan.resume_blocks[i].each do |b|
+        @cur.eh_succs << b unless @cur.eh_succs.includes?(b)
+      end
+    end
+    emit_edge_branch(i.targets[0].name)
+  end
+
+  # A catchpad emits nothing: its type descriptor, adjectives and catch object are its handler's row of the tables.
+  def lower_catch_pad(i : Inst) : Nil
+    type_sym = -1
+    if i.args[1].is_a?(Global)
+      type_sym = symbol_index(i.args[1].as(Global).name)
+    end
+    slot = -1
+    unless i.args[3].is_a?(Inst) && i.args[3].as(Inst).op == Op::ConstNull
+      found = @slots[i.args[3]]?
+      unless found
+        fail("the catch object of catchpad %#{i.name} is an alloca not yet placed in the frame: an alloca the handler names is the function's own, in its entry block")
+        return
+      end
+      slot = found
+    end
+    @handlers[@cur.funclet] = EhHandler.new(i.args[2].as(Inst).aux_int, type_sym, slot, @cur.funclet)
+  end
+
+  # The function's exception data, and its blocks in the order the object lays them out: the function's own first,
+  # then each funclet's, its entry first, so each funclet is one range of bytes with its own unwind row.
+  def finish_funclets : Nil
+    plan = @plan
+    return unless plan
+    return if failed?
+    funclets = [] of EhFunclet
+    k = 0
+    while k < plan.funclet_pads.size
+      funclets << EhFunclet.new(plan.funclet_blocks[k], plan.funclet_pads[k].op == Op::CatchPad, plan.funclet_base[k])
+      k = k + 1
+    end
+    tries = [] of EhTry
+    plan.tries.each do |t|
+      handlers = [] of EhHandler
+      t.handlers.each do |pad|
+        f = plan.funclet_pads.index(pad).as(Int32)
+        found = @handlers[f]?
+        unless found
+          # The plan reads only the blocks the entry reaches, and each of those is lowered.
+          fail("catchpad %#{pad.name} is unreachable, and a try's handler is selected with it: the funclet analysis reads only the blocks the entry reaches")
+          return
+        end
+        handlers << found
+      end
+      tries << EhTry.new(t.try_low, t.try_high, t.catch_high, handlers)
+    end
+    @mf.eh = EhInfo.new(funclets, plan.unwind_map, tries, @mf.frame.add_slot(8_i64, 8))
+    order = [] of Int32
+    @mf.blocks.each { |b| order << b.index if b.funclet < 0 }
+    funclets.each_with_index do |f, n|
+      order << f.entry
+      @mf.blocks.each { |b| order << b.index if b.funclet == n && b.index != f.entry }
+    end
+    renumber = [] of Int32
+    @mf.blocks.each { |_| renumber << -1 }
+    order.each_with_index { |old, now| renumber[old] = now }
+    placed = [] of MBlock
+    order.each do |old|
+      block = @mf.blocks[old]
+      block.index = renumber[old]
+      block.insts.each { |m| m.target = renumber[m.target] if m.target >= 0 }
+      moved = [] of Int32
+      block.eh_succs.each { |s| moved << renumber[s] }
+      block.eh_succs = moved
+      placed << block
+    end
+    @mf.blocks = placed
+    @mf.jump_tables.each do |t|
+      j = 0
+      while j < t.targets.size
+        t.targets[j] = renumber[t.targets[j]]
+        j = j + 1
+      end
+    end
+    funclets.each { |f| f.entry = renumber[f.entry] }
   end
 
   def lower_alloca(i : Inst) : Nil
@@ -1012,25 +1253,37 @@ class X64Isel
   # pointer's bits as the address would read or write an unrelated place. This is the one place that decides it,
   # and every instruction that reads or writes through a pointer operand asks here before it emits anything: a
   # load and a store (plain, volatile and atomic alike, seq_cst included), cmpxchg, atomicrmw, memset, memcpy and
-  # memmove (each pointer), and the copy of a byval argument. The one segment access that is lowered, a load
-  # through %fs, is taken by load_base before it asks.
+  # memmove (each pointer), and the copy of a byval argument. The two segment accesses that are lowered, a load
+  # through %fs on x86_64 Linux and a load through %gs on x86_64 Windows, are taken by load_base before it asks.
+  # The hint names the one that is lowered on Linux, where a refused load is one through the other register.
   def plain_access?(pointer : Value, what : String, hint : String = "") : Bool
     space = pointer.type.address_space
     return true if space == 0
-    fail("#{what} through a pointer in address space #{space} is not lowered for x86_64#{hint}")
+    fail("#{what} through a pointer in address space #{space} is not lowered for x86_64#{win64? ? "" : hint}")
     false
   end
 
   # A pointer in address space 257 is relative to %fs, whose base is the thread pointer: the TCB's first word holds
   # the thread pointer itself (psABI 3.4.6), so `%fs:(p)` is the word at the thread pointer plus p. That is how the
   # hosted front end reads a thread-local (p is its `@TPOFF` offset) and the thread pointer itself (`load i64, ptr
-  # addrspace(257) null`). The base a load reads from, or nil when the load is done here or refused: address space
-  # 256, which is %gs, is not lowered.
+  # addrspace(257) null`). The base a load reads from, or nil when the load is done here or refused.
+  # A pointer in address space 256 is relative to %gs. On Windows its base is the thread environment block, whose
+  # word at 0x30 is the block's own address (NT_TIB.Self), so `%gs:(p)` is the word at that address plus p: the
+  # hosted front end reads the word of the TEB a loop's preemption check polls that way (`load volatile i64, ptr
+  # addrspace(256) %slot`), and the stack's bounds (0x8 and 0x10) and the thread's array of thread-local blocks
+  # (0x58) are words of the same block. On Linux %gs is not lowered.
   def load_base(i : Inst) : Operand?
     pointer = i.args[0]
+    if pointer.type.address_space == 256 && win64?
+      return vop(tied(XOp::Add, teb_self, first_leaf(pointer))) # gs-relative-load-base
+    end
     unless pointer.type.address_space == 257
       return nil unless plain_access?(pointer, "a load", ": 257, which is %fs, is the one that is") # segment-guard-load
       return memory_base(pointer)
+    end
+    if win64?
+      fail("a load through a pointer in address space 257 is not lowered for x86_64 Windows: %fs is no thread pointer there")
+      return nil
     end
     tp = thread_pointer
     if pointer.is_a?(Inst) && pointer.as(Inst).op == Op::ConstNull && (i.type.int? || i.type.pointer?) && mem_bits(i.type) == 64
@@ -1046,7 +1299,7 @@ class X64Isel
   def lower_tp_offset(i : Inst) : Nil
     target = i.args[1]
     unless @desc.tls == TlsForm::LocalExec && target.is_a?(Global) && target.as(Global).tls == TlsModel::LocalExec
-      fail("the operand of an asm `@TPOFF` read is not a local-exec thread-local global")
+      fail(win64? ? "an asm `@TPOFF` read is not lowered for x86_64 Windows: a thread-local is reached through _tls_index" : "the operand of an asm `@TPOFF` read is not a local-exec thread-local global")
       return
     end
     d = gpr
@@ -1130,11 +1383,23 @@ class X64Isel
     tp
   end
 
+  # Windows: the address of the thread environment block, `mov r64, %gs:0x30`. %gs is based at the block, and the
+  # block's word at 0x30 holds its own address (NT_TIB.Self).
+  def teb_self : Int32
+    teb = gpr
+    m = xop(XOp::LoadGs)
+    m.imm = 48_i64 # teb-self-offset
+    m.defs << vop(teb)
+    emit(m)
+    teb
+  end
+
   # The address of a thread-local global for the running thread: the thread pointer plus the global's offset from
   # it, which is negative and which the linker writes (R_X86_64_TPOFF32). This is what LLVM emits for the
   # local-exec model: `movq %fs:0, %rax; leaq sym@TPOFF(%rax), %rax`. The address is computed at each use, so
   # none outlives a call that may have moved the fiber to another thread.
   def thread_local_address(g : Global) : Int32
+    return windows_thread_local_address(g) if win64?
     unless @desc.tls == TlsForm::LocalExec && g.tls == TlsModel::LocalExec
       fail("thread-local #{g.name} has the #{g.tls} model; x86_64 Linux lowers only the local-exec model")
       return gpr
@@ -1145,6 +1410,39 @@ class X64Isel
     m.sym = symbol_index(g.name)
     m.defs << vop(d)
     m.uses << vop(thread_pointer)
+    emit(m)
+    d
+  end
+
+  # Windows: the address of a thread-local for the running thread. The image's index (`_tls_index`, which the
+  # loader stores) picks the image's block out of the thread's array of blocks, whose address the TEB holds at
+  # gs:[0x58]; the variable lies at its offset in the image's thread-local template, which the linker writes
+  # (IMAGE_REL_AMD64_SECREL). This is what LLVM emits for the target, whatever model the IR names:
+  # `movl _tls_index(%rip), %eax; movq %gs:88, %rcx; movq (%rcx,%rax,8), %rax; leaq sym@SECREL32(%rax), %rax`.
+  def windows_thread_local_address(g : Global) : Int32
+    index = gpr
+    m = xop(XOp::Load)
+    m.size = 32
+    m.defs << vop(index)
+    m.uses << vop(symbol_address("_tls_index", false)) # tls-index-read
+    emit(m)
+    blocks = gpr
+    m = xop(XOp::LoadGs)
+    m.imm = 88_i64
+    m.defs << vop(blocks)
+    emit(m)
+    block = gpr
+    m = xop(XOp::Load)
+    m.size = 64
+    m.defs << vop(block)
+    m.uses << vop(tied(XOp::Add, blocks, tied_imm(XOp::ShlImm, index, 3_i64)))
+    emit(m)
+    d = gpr
+    @mf.mark_pointer(d)
+    m = xop(XOp::LeaSecRel)
+    m.sym = symbol_index(g.name)
+    m.defs << vop(d)
+    m.uses << vop(block)
     emit(m)
     d
   end
@@ -1163,8 +1461,18 @@ class X64Isel
     bind_result(i, [thread_local_address(g)])
   end
 
-  # threadpointer. x86_64 Linux reads %fs; every other kind names another target's register and is refused.
+  # threadpointer. x86_64 Linux reads %fs, the thread pointer of its thread-local model. x86_64 Windows reads %gs,
+  # whose base is the thread environment block: no register there is a thread pointer in Linux's sense, and a
+  # thread-local is reached through _tls_index. Every other kind names another target's register and is refused.
   def lower_thread_pointer(i : Inst) : Nil
+    if win64?
+      unless i.aux_int == ThreadPointerKind::Gs.value.to_i64
+        fail("threadpointer #{i.aux_int} is not read on this target: x86_64 Windows reads %gs")
+        return
+      end
+      bind_result(i, [teb_self])
+      return
+    end
     unless i.aux_int == ThreadPointerKind::Fs.value.to_i64
       fail("threadpointer #{i.aux_int} is not read on this target: x86_64 Linux reads %fs")
       return
@@ -1528,6 +1836,7 @@ class X64Isel
   def call_wide_helper(name : String, ints : Array(Int32), fp : Int32) : Array(Int32)
     index = symbol_index(name)
     return [gpr, gpr] if failed?
+    return win64_wide_helper(index, ints, fp) if win64?
     k = 0
     while k < ints.size
       move(phys(@desc.integer_args[k]), vop(ints[k]), false)
@@ -1545,6 +1854,37 @@ class X64Isel
     hi = gpr
     move(vop(hi), phys(@desc.integer_results[1]), false)
     [lo, hi]
+  end
+
+  # The same call under Win64: each i128 argument is 16 bytes of this frame, low half first, and its address
+  # travels in the argument's slot; the result comes back in xmm0, whole.
+  def win64_wide_helper(index : Int32, ints : Array(Int32), fp : Int32) : Array(Int32)
+    reserve_shadow
+    addrs = [] of Int32
+    k = 0
+    while k + 1 < ints.size
+      slot = @mf.frame.add_slot(16_i64, 16)
+      store_word(ints[k], slot, 0_i64)
+      store_word(ints[k + 1], slot, 8_i64)
+      addrs << frame_address(slot, 0_i64)
+      k = k + 2
+    end
+    result = @mf.frame.add_slot(16_i64, 16)
+    result_addr = frame_address(result, 0_i64)
+    k = 0
+    while k < addrs.size
+      move(phys(@desc.integer_args[k]), vop(addrs[k]), false)
+      k = k + 1
+    end
+    move(phys(@desc.fp_args[0]), vop(fp), true) if fp >= 0
+    @mf.frame.has_calls = true
+    m = xop(XOp::Call)
+    m.sym = index
+    m.call = true
+    m.clobbers = @desc.caller_saved
+    emit(m)
+    store_xmm128(@desc.fp_results[0], result_addr)
+    [load_word(result, 0_i64), load_word(result, 8_i64)]
   end
 
   # Division and remainder, as on aarch64: the runtime helpers take two i128 values (rdi:rsi and rdx:rcx) and
@@ -2020,14 +2360,17 @@ class X64Isel
         k = k + 1
       end
     elsif !ret_type.void? && i.args.size == 1
-      assigned = iyi ? assign_iyi_return(@layout, @desc, ret_type) : sysv_assign_return(@layout, @desc, ret_type)
+      assigned = iyi ? assign_iyi_return(@layout, @desc, ret_type) : c_assign_return(ret_type)
       if assigned.is_a?(String)
         fail(assigned.as(String))
         return
       end
       vals = materialize(i.args[0])
       locs = assigned.as(Array(LeafLoc))
-      if locs.size > 0 && (locs[0].kind == loc_eightbyte_gpr || locs[0].kind == loc_eightbyte_sse)
+      if locs.size > 0 && locs[0].kind == loc_win64_xmm128
+        # Win64: an i128 is returned in xmm0, read whole from 16 bytes of this frame that hold its halves.
+        load_xmm128(locs[0].reg, frame_address(spill_aggregate(vals, ret_type, 16), 0_i64))
+      elsif locs.size > 0 && (locs[0].kind == loc_eightbyte_gpr || locs[0].kind == loc_eightbyte_sse)
         # An aggregate returned by its eightbytes: every eightbyte is read before any result register is written.
         slot = spill_aggregate(vals, ret_type)
         parts = [] of Int32
@@ -2127,7 +2470,7 @@ class X64Isel
     if callee.is_a?(Function)
       m.sym = symbol_index(callee.as(Function).name)
     else
-      m.uses << vop(target)
+      m.uses << vop(target) # indirect-call-target
     end
     extra.each do |r|
       m.uses << phys(r)
@@ -2295,7 +2638,7 @@ class X64Isel
     end
     fix_gprs = free_gprs > @desc.regs.scratch_gprs.to_a.size # asm-fixed-when-over-scratch
     fix_fprs = free_fprs > @desc.regs.scratch_fprs.to_a.size
-    gpr_pool = [rax, rcx, rdx, rsi, rdi, r8, r9]
+    gpr_pool = @desc.regs.caller_gprs.to_a
     fpr_pool = [] of Int32
     k = 0
     while k < @desc.fp_args.size
@@ -2493,7 +2836,7 @@ class X64Isel
     end
     iyi = callee_iyi?(i)
     byval = byval_sizes(attrs, types.size)
-    assignment = iyi ? assign_iyi_call(@layout, @desc, types, sret_first) : sysv_assign_call(@layout, @desc, types, fixed, sret_first, byval[0], byval[1])
+    assignment = iyi ? iyi_assign_call(types, sret_first) : c_assign_call(types, fixed, sret_first, byval)
     if assignment.is_a?(String)
       fail(assignment.as(String))
       return
@@ -2522,6 +2865,21 @@ class X64Isel
           source = frame_address(spill_aggregate(materialize(actual[k]), t), 0_i64)
         end
         copy_bytes(source, outgoing_address(locs[0].offset), size)
+      elsif locs.size > 0 && locs[0].kind == loc_win64_ref
+        # Win64: the argument is the address of a copy made here, in this frame.
+        align = i128?(t) ? 16 : @layout.abi_align(t)
+        align = 8 if align < 8
+        copied = frame_address(spill_aggregate(materialize(actual[k]), t, align), 0_i64) # win64-reference-copy
+        if locs[0].reg >= 0
+          pending_reg << locs[0].reg
+          pending_val << copied
+        else
+          m = xop(XOp::StoreOutgoing)
+          m.size = 64
+          m.imm = locs[0].offset
+          m.uses << vop(copied)
+          emit(m)
+        end
       elsif locs.size > 0 && (locs[0].kind == loc_eightbyte_gpr || locs[0].kind == loc_eightbyte_sse)
         slot = spill_aggregate(materialize(actual[k]), t)
         locs.each do |loc|
@@ -2531,8 +2889,9 @@ class X64Isel
         end
       else
         vals = materialize(actual[k])
-        if iyi && byval[0][k] > 0_i64
-          # The internal convention passes a byval object as the address of a copy made here, in this frame.
+        if (iyi || win64?) && byval[0][k] > 0_i64
+          # The internal convention passes a byval object as the address of a copy made here, in this frame, and
+          # so does Win64's C convention.
           copy = @mf.frame.add_slot(byval[0][k], byval[1][k].to_i32)
           dst = frame_address(copy, 0_i64)
           copy_bytes(vals[0], dst, byval[0][k])
@@ -2560,6 +2919,12 @@ class X64Isel
             pending_reg << loc.reg
             pending_val << v
             sse_used = sse_used + 1 if loc.kind == 1
+            if variadic && !iyi && win64? && loc.kind == 1
+              # Win64: a variadic callee reads every register argument from the integer registers, so a
+              # floating-point one travels in both its xmm register and its slot's integer register.
+              pending_reg << @desc.integer_args[k] # win64-variadic-duplicate
+              pending_val << move_bits_to_gp(v, loc.bits)
+            end
           end
           j = j + 1
         end
@@ -2575,6 +2940,14 @@ class X64Isel
       pending_val << frame_address(result_slot, 0_i64)
       extra << @desc.internal_result
     end
+    # Win64: an i128 result comes back in xmm0 and is written to 16 bytes of this frame; their address is made
+    # here, before the argument registers are loaded.
+    wide_slot = -1
+    wide_addr = -1
+    if !iyi && win64? && i128?(i.type)
+      wide_slot = @mf.frame.add_slot(16_i64, 16)
+      wide_addr = frame_address(wide_slot, 0_i64)
+    end
     callee = i.args[0]
     target = callee.is_a?(Function) ? -1 : first_leaf(callee)
     return if failed?
@@ -2583,7 +2956,7 @@ class X64Isel
       move(phys(pending_reg[k]), vop(pending_val[k]), pending_reg[k] >= 32) # load-argument-register
       k = k + 1
     end
-    if variadic && !iyi
+    if variadic && !iyi && !win64?
       # System V: a variadic call says in al how many xmm registers carry arguments.
       count = xop(XOp::MovImm)
       count.defs << phys(rax)
@@ -2597,7 +2970,12 @@ class X64Isel
       bind_result(i, load_aggregate(result_slot, i.type))
       return
     end
-    assigned = iyi ? assign_iyi_return(@layout, @desc, i.type) : sysv_assign_return(@layout, @desc, i.type)
+    if wide_slot >= 0
+      store_xmm128(@desc.fp_results[0], wide_addr)
+      bind_result(i, [load_word(wide_slot, 0_i64), load_word(wide_slot, 8_i64)])
+      return
+    end
+    assigned = iyi ? assign_iyi_return(@layout, @desc, i.type) : c_assign_return(i.type)
     if assigned.is_a?(String)
       fail(assigned.as(String))
       return
@@ -2701,6 +3079,7 @@ class X64Isel
   # Calls a three-scalar memory routine or runtime helper under the C convention. A returned pointer is not used.
   def call_helper(name : String, a : Int32, b : Int32, c : Int32) : Nil
     index = symbol_index(name)
+    reserve_shadow
     return if failed?
     regs = [a, b, c]
     k = 0

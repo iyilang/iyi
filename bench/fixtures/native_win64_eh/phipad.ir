@@ -1,0 +1,27 @@
+; iyi-ir 1
+module "phipad"
+target triple = "x86_64-pc-windows-msvc"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Two invokes unwind to a catchswitch behind a phi (bench/native_win64_eh_exercise.sh). LLVM allows the phi: a pad
+; is the first instruction of its block that is not a phi. The native backend lowers no phi into a funclet pad's
+; block, so it refuses the module by name; an invoke lowered as a plain call, with no tables, is wrong code.
+
+declare external void @n_throw_int(i32)
+declare external i32 @__CxxFrameHandler3(...)
+
+define i32 @phipad(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  invoke void (i32) @n_throw_int(i32 %v) to label %second unwind label %rescue
+second:
+  invoke void (i32) @n_throw_int(i32 1) to label %done unwind label %rescue
+done:
+  ret i32 0
+rescue:
+  %ph = phi i32 [ 1, label %entry ], [ 2, label %second ]
+  %cs = catchswitch within none [label %catch] unwind to caller
+catch:
+  %cp = catchpad within %cs [ptr null, i32 64, ptr null]
+  catchret from %cp to label %after
+after:
+  ret i32 %ph
+}

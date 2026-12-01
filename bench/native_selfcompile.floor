@@ -110,6 +110,8 @@ src/compiler/native/amd64/encode_fn.iyi parse
 src/compiler/native/amd64/isel.iyi parse
 src/compiler/native/amd64/opcodes.iyi parse
 src/compiler/native/amd64/regs.iyi semantic
+src/compiler/native/amd64/win64.iyi parse
+src/compiler/native/amd64/win64_eh.iyi parse
 src/compiler/native/asm/constraints.iyi semantic
 src/compiler/native/asm/inventory.iyi parse
 src/compiler/native/const_expr.iyi parse
@@ -137,6 +139,7 @@ src/compiler/native/regalloc_linear.iyi parse
 src/compiler/native/rt/builtins_text.iyi semantic
 src/compiler/native/rt/start_linux_amd64_text.iyi semantic
 src/compiler/native/rt/start_wasm32_text.iyi semantic
+src/compiler/native/rt/start_windows_amd64_text.iyi semantic
 src/compiler/native/target.iyi parse
 src/compiler/native/targets.iyi parse
 src/compiler/native/thread_locals.iyi parse
@@ -180,7 +183,6 @@ src/compiler/syntax/parser.iyi parse
 src/compiler/syntax/token.iyi semantic
 src/compiler/syntax/transformer.iyi parse
 src/compiler/syntax/visitor.iyi parse
-src/compiler/tools/bind.iyi parse
 src/compiler/tools/compile.iyi parse
 src/compiler/tools/compile_native.iyi parse
 src/compiler/tools/format.iyi parse

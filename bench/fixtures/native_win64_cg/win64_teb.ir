@@ -1,0 +1,67 @@
+; iyi-ir 1
+module "win64_teb"
+target triple = "x86_64-pc-windows-msvc"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Reads of the thread environment block on Windows, against win64_teb_twin.c (bench/native_win64_codegen_exercise.sh).
+; %gs is based at the block: a load through a pointer in address space 256 reads the word at the block's address
+; plus the pointer, and `threadpointer gs` is the block's address. Each line printed is 1 when the word read is what
+; the system documents there: the block's own address at 0x30 (NT_TIB.Self), the stack's base and limit at 0x8 and
+; 0x10 around a local of this frame, the process's id at 0x40 (the low half, as an i32 load), the thread's array of
+; thread-local blocks at 0x58, and a word at an offset that arrives as an argument, which is how the hosted front
+; end reads the word a loop's preemption check polls.
+declare external i32 @printf(ptr, ...)
+declare external i32 @GetCurrentProcessId()
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+
+define internal i64 @word_at(i64 %offset) [noinline] {
+entry:
+  %p = inttoptr i64 %offset to ptr addrspace(256)
+  %v = volatile load i64, ptr addrspace(256) %p, align 8
+  ret i64 %v
+}
+
+define internal void @say(i1 %holds) [noinline] {
+entry:
+  %v = zext i1 %holds to i64
+  %r = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v)
+  ret void
+}
+
+define i32 @main() {
+entry:
+  %local = alloca i64, align 8
+  store i64 0, ptr %local, align 8
+  %selfp = inttoptr i64 48 to ptr addrspace(256)
+  %self = volatile load i64, ptr addrspace(256) %selfp, align 8
+  %tp = threadpointer gs
+  %tpi = ptrtoint ptr %tp to i64
+  %same = icmp eq i64 %self, %tpi
+  call void (i1) @say(i1 %same)
+  %nonzero = icmp ne i64 %self, 0
+  call void (i1) @say(i1 %nonzero)
+  %inblockp = getelementptr i8, ptr %tp, i64 48
+  %inblock = load i64, ptr %inblockp, align 8
+  %plain = icmp eq i64 %inblock, %self
+  call void (i1) @say(i1 %plain)
+  %basep = inttoptr i64 8 to ptr addrspace(256)
+  %base = volatile load i64, ptr addrspace(256) %basep, align 8
+  %limitp = inttoptr i64 16 to ptr addrspace(256)
+  %limit = volatile load i64, ptr addrspace(256) %limitp, align 8
+  %at = ptrtoint ptr %local to i64
+  %under = icmp ult i64 %at, %base
+  call void (i1) @say(i1 %under)
+  %over = icmp uge i64 %at, %limit
+  call void (i1) @say(i1 %over)
+  %pidp = inttoptr i64 64 to ptr addrspace(256)
+  %pid = volatile load i32, ptr addrspace(256) %pidp, align 4
+  %want = call i32 () @GetCurrentProcessId()
+  %pidsame = icmp eq i32 %pid, %want
+  call void (i1) @say(i1 %pidsame)
+  %blocks = call i64 (i64) @word_at(i64 88)
+  %hasblocks = icmp ne i64 %blocks, 0
+  call void (i1) @say(i1 %hasblocks)
+  %again = call i64 (i64) @word_at(i64 48)
+  %argsame = icmp eq i64 %again, %self
+  call void (i1) @say(i1 %argsame)
+  ret i32 0
+}

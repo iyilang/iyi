@@ -4,16 +4,17 @@ module compiler/native/amd64/asm
 # start code (compiler/native/rt/start_linux_x86_64.ir) and the prelude and runtime are written in on x86_64 Linux
 # (compiler/native/asm/inventory.iyi lists them), and nothing wider:
 #
-#   syscall  ret  retq  hlt  ud2  nop  pause  mfence  cpuid  xgetbv
+#   syscall  ret  retq  hlt  int3  ud2  nop  pause  mfence  cpuid  xgetbv
 #   movq     between two 64-bit registers; an immediate or a register to a register or to memory; memory to a
 #            register
 #   movb     an immediate or a byte register to memory; memory to a byte register
 #   leaq     memory to a register
 #   pushq popq                       a 64-bit register
 #   addq subq andq orq xorq cmpq     an immediate or a register, to a register
-#   testq                            two registers
+#   testq                            two registers, or a register and memory
 #   call callq jmp                   a symbol (a rel32 field with the branch relocation), or `*%reg`
-#   jmp and the conditional jumps    a numeric local label, `1f` or `1b`; `1:` defines one
+#   jmp and the conditional jumps    a numeric local label, `1f` or `1b`; `1:` defines one, alone or in front of
+#                                    a statement
 #   movups                           memory to an xmm register, or an xmm register to memory
 #   roundsd                          an immediate and two xmm registers
 #   vfmadd213sd vfmadd213ss          three xmm registers
@@ -392,6 +393,18 @@ def assemble_statement(enc : AsmEncoding, statement : String) : Nil
     enc.label_offsets << enc.bytes.size.to_i64
     return
   end
+  # A label may stand in front of a statement, as the Windows start code writes its probe loop:
+  # `2: subq $0x1000, %rcx`.
+  colon = 0
+  while colon < statement.bytesize && statement.byte_at(colon).to_i32 >= 48 && statement.byte_at(colon).to_i32 <= 57
+    colon = colon + 1
+  end
+  if colon > 0 && colon < statement.bytesize - 1 && statement.byte_at(colon).to_i32 == 58
+    enc.label_names << statement[0, colon]
+    enc.label_offsets << enc.bytes.size.to_i64
+    assemble_statement(enc, trimmed(statement[colon + 1, statement.bytesize - colon - 1]))
+    return
+  end
   split = 0
   while split < statement.bytesize && !blank?(statement.byte_at(split))
     split = split + 1
@@ -414,6 +427,8 @@ def assemble_statement(enc : AsmEncoding, statement : String) : Nil
       put_bytes(enc, [0xC3])
     elsif mnemonic == "hlt"
       put_bytes(enc, [0xF4])
+    elsif mnemonic == "int3"
+      put_bytes(enc, [0xCC])
     elsif mnemonic == "ud2"
       put_bytes(enc, [0x0F, 0x0B])
     elsif mnemonic == "nop"
@@ -493,6 +508,8 @@ def assemble_statement(enc : AsmEncoding, statement : String) : Nil
       put_form(enc, alu(digit, 64, src.reg, dst.reg))
     elsif mnemonic == "testq" && src.kind == k_reg64 && dst.kind == k_reg64
       put_form(enc, test_rr(64, src.reg, dst.reg))
+    elsif mnemonic == "testq" && src.kind == k_reg64 && dst.kind == k_mem
+      put_memory(enc, test_rr(64, src.reg, 0), dst)
     elsif mnemonic == "movups" && src.kind == k_mem && dst.kind == k_xmm
       put_memory(enc, sse(0, 0x10, false, dst.reg, 0), src)
     elsif mnemonic == "movups" && src.kind == k_xmm && dst.kind == k_mem

@@ -7,7 +7,8 @@ module compiler/native/amd64/encode_fn
 #
 # Frame references are rsp-relative: the frame is entered once, in the prologue, and rsp does not move again until
 # the epilogue, so a slot's offset is the one frame.iyi assigned. Nothing is addressed below rsp: the red zone is
-# never used.
+# never used. In a Windows exception funclet rsp is the funclet's own and rbp the parent's, so a slot is addressed
+# from rbp there (AMD64.md, "Exception funclets").
 #
 # A branch to a block is the rel32 form, fixed up once every block is placed. A constant is never written as
 # `xor`: MovImm leaves the flags alone (amd64/opcodes.iyi, "Flags").
@@ -17,7 +18,7 @@ import compiler/native/obj/object::{Reloc, RelocKind}
 import compiler/native/emit::{EncodedFunction, EncodeError}
 import compiler/native/amd64/opcodes::{XOp, amd64_op, amd64_reg_name}
 import compiler/native/amd64/regs::{rsp, rbp}
-import compiler/native/amd64/encode::{XForm, XMem, EncodedForm, encode_form, mem_base, mem_base_sym, mem_index, mem_abs, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps}
+import compiler/native/amd64/encode::{XForm, XMem, EncodedForm, encode_form, mem_base, mem_base_sym, mem_index, mem_abs, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
 import compiler/native/amd64/asm::{assemble_att}
 
 # A rel32 field the encoder must write once the target block is placed.
@@ -40,6 +41,10 @@ pub class FnEncoder
   property frame : FrameInfo
   property failure : String?
   property table_syms : Array(Int32) # the symbol of each jump table of the function, by table index
+  # the instructions are a funclet's: frame slots are addressed from rbp
+  property in_funclet : Bool
+  # rbp minus rsp in the parent's body (EhInfo#parent_rbp)
+  property parent_rbp : Int64
 
   def initialize(@frame : FrameInfo)
     @bytes = [] of UInt8
@@ -47,6 +52,8 @@ pub class FnEncoder
     @fixups = [] of BranchFixup
     @failure = nil
     @table_syms = [] of Int32
+    @in_funclet = false
+    @parent_rbp = 0_i64
   end
 
   def here : Int64
@@ -78,17 +85,21 @@ pub class FnEncoder
     op.reg
   end
 
-  # The memory operand of a frame slot reference: rsp plus the slot's offset plus the offset inside it.
+  # The memory operand of a frame slot reference: rsp plus the slot's offset plus the offset inside it, or in a
+  # funclet the same place from the parent's rbp.
   def slot_mem(op : Operand) : XMem
     unless op.kind == OperandKind::FrameSlot && op.reg >= 0 && op.reg < @frame.offsets.size
       refuse("a frame reference names no laid-out slot")
       return mem_base(rsp, 0_i64)
     end
+    return mem_base(rbp, @frame.offsets[op.reg] + op.imm - @parent_rbp) if @in_funclet # funclet-slot-base
     mem_base(rsp, @frame.offsets[op.reg] + op.imm)
   end
 
   def load(inst : MInst, dst : Int32, m : XMem) : Nil
-    if inst.fp
+    if inst.fp && inst.size == 128
+      put(with_mem(movups_load(dst, 0), m))
+    elsif inst.fp
       put(with_mem(sse_load(inst.size == 64, dst, 0), m))
     elsif inst.size == 64
       put(with_mem(mov_load(64, dst, 0), m))
@@ -102,7 +113,9 @@ pub class FnEncoder
   end
 
   def store(inst : MInst, src : Int32, m : XMem) : Nil
-    if inst.fp
+    if inst.fp && inst.size == 128
+      put(with_mem(movups_store(src, 0), m))
+    elsif inst.fp
       put(with_mem(sse_store(inst.size == 64, src, 0), m))
     elsif inst.size == 64 || inst.size == 32 || inst.size == 16 || inst.size == 8
       put(with_mem(mov(inst.size, src, 0), m))
@@ -168,9 +181,18 @@ pub class FnEncoder
     elsif op == XOp::StoreOutgoing
       store(inst, reg(inst.uses[0]), mem_base(rsp, inst.imm))
     elsif op == XOp::SpLoad
-      load(inst, reg(inst.defs[0]), mem_base(rsp, inst.imm))
+      if inst.fp && inst.size == 128
+        # A Win64 callee-saved xmm register's restore: the slot is 16 bytes at a 16-byte boundary.
+        put(with_mem(movaps(reg(inst.defs[0]), 0), mem_base(rsp, inst.imm)))
+      else
+        load(inst, reg(inst.defs[0]), mem_base(rsp, inst.imm))
+      end
     elsif op == XOp::SpStore
-      store(inst, reg(inst.uses[0]), mem_base(rsp, inst.imm))
+      if inst.fp && inst.size == 128
+        put(with_mem(movaps_store(reg(inst.uses[0]), 0), mem_base(rsp, inst.imm))) # xmm-save-128
+      else
+        store(inst, reg(inst.uses[0]), mem_base(rsp, inst.imm))
+      end
     elsif op == XOp::PushFp
       put(push(rbp))
     elsif op == XOp::PopFp
@@ -289,8 +311,12 @@ pub class FnEncoder
       put(with_mem(lea(reg(inst.defs[0]), 0), mem_rip_sym(RelocKind::PcRel32, @table_syms[inst.table], 0_i64)))
     elsif op == XOp::JmpTable
       put(with_mem(jmp_ind(0), mem_index(reg(inst.uses[0]), reg(inst.uses[1]), 8, 0_i64))) # table-entry-scale
-    elsif op == XOp::Ret
+    elsif op == XOp::Ret || op == XOp::CatchRet || op == XOp::CleanupRet
       put(ret)
+    elsif op == XOp::LeaCont
+      # lea rax, [rip + continuation]: the C++ runtime resumes the parent at the address a catch funclet returns.
+      [0x48_u8, 0x8D_u8, 0x05_u8, 0_u8, 0_u8, 0_u8, 0_u8].each { |b| @bytes << b }
+      branch_fixup(inst.target) # catchret-continuation
     elsif op == XOp::Ud2
       put(two_byte(xf(0x0B, 32)))
     elsif op == XOp::FAdd
@@ -321,6 +347,14 @@ pub class FnEncoder
       put(mfence)
     elsif op == XOp::InlineAsm
       emit_asm(inst)
+    elsif op == XOp::Push
+      put(push(reg(inst.uses[0])))
+    elsif op == XOp::Pop
+      put(pop(reg(inst.defs[0])))
+    elsif op == XOp::LoadGs
+      put(with_mem(mov_load(64, reg(inst.defs[0]), 0), mem_abs(2, inst.imm))) # teb-from-gs
+    elsif op == XOp::LeaSecRel
+      put(with_mem(lea(reg(inst.defs[0]), 0), mem_base_sym(reg(inst.uses[0]), RelocKind::CoffSecRel32, inst.sym, 0_i64))) # secrel-relocation
     else
       refuse("#{op} has no encoding")
     end
@@ -395,22 +429,42 @@ pub class FnEncoder
   end
 end
 
-# Encodes a whole function. Each block is placed in order; branches are fixed up at the end.
+# Encodes a whole function. Each block is placed in order; branches are fixed up at the end. A function with
+# exception funclets also records each call: where it starts and ends, its state (MInst#eh_state) and its funclet.
+# And there a call is never the last instruction before an epilogue: the unwinder takes a return address at `add
+# rsp`, a `pop` or `ret` for one inside the epilogue, and then calls no handler for the frame, so a `nop` stands
+# between them, as LLVM writes one for the target.
 pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
   enc = FnEncoder.new(fn.frame)
   fn.jump_tables.each do |t|
     enc.table_syms << t.sym
   end
+  eh = fn.eh
+  enc.parent_rbp = eh.parent_rbp if eh
+  calls = [] of {Int64, Int64, Int32, Int32}
   offsets = [] of Int64
+  after_call = false
   fn.blocks.each do |b|
     offsets << enc.here
+    enc.in_funclet = b.funclet >= 0
     b.insts.each do |inst|
+      if eh && after_call
+        op = amd64_op(inst.opcode)
+        if (op == XOp::SpAdjust && inst.imm > 0_i64) || op == XOp::Pop || op == XOp::PopFp || op == XOp::Ret # call-epilogue-nop
+          enc.bytes << 0x90_u8
+        end
+      end
+      start = enc.here
       enc.emit(inst)
+      after_call = inst.call if enc.here > start
+      calls << {start, enc.here, inst.eh_state, b.funclet} if eh && inst.call
     end
   end
   enc.finish(offsets)
   if msg = enc.failure
     return EncodeError.new(msg)
   end
-  EncodedFunction.new(enc.bytes, enc.relocs, offsets)
+  encoded = EncodedFunction.new(enc.bytes, enc.relocs, offsets)
+  encoded.calls = calls
+  encoded
 end

@@ -90,7 +90,7 @@ src/compiler/loader.iyi 50
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
-src/compiler/lower/call.iyi 48
+src/compiler/lower/call.iyi 49
 src/compiler/lower/cast.iyi 43
 src/compiler/lower/class_var.iyi 36
 src/compiler/lower/closure.iyi 5
@@ -106,7 +106,7 @@ src/compiler/lower/helpers.iyi 16
 src/compiler/lower/instance_var.iyi 17
 src/compiler/lower/layouts.iyi 21
 src/compiler/lower/locals.iyi 17
-src/compiler/lower/lower.iyi 64
+src/compiler/lower/lower.iyi 65
 src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 17
 src/compiler/lower/primitives.iyi 93
@@ -208,7 +208,7 @@ src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 45
 src/compiler/semantic/share.iyi 43
 src/compiler/semantic/spawn_placement.iyi 142
-src/compiler/semantic/top_level.iyi 780
+src/compiler/semantic/top_level.iyi 781
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197
@@ -246,7 +246,7 @@ src/compiler/types/filters.iyi 15
 src/compiler/types/indirection.iyi 4
 src/compiler/types/instances.iyi 15
 src/compiler/types/intersect.iyi 19
-src/compiler/types/lookup.iyi 37
+src/compiler/types/lookup.iyi 38
 src/compiler/types/merge.iyi 24
 src/compiler/types/rendering.iyi 7
 src/compiler/types/restrictions.iyi 6

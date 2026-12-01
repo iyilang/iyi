@@ -40,7 +40,7 @@ src/compiler/codegen/codegen.iyi 291
 src/compiler/command/daemon.iyi 84
 src/compiler/command/driver.iyi 265
 src/compiler/command/execute.iyi 29
-src/compiler/compiler.iyi 93
+src/compiler/compiler.iyi 95
 src/compiler/foundation/enums.iyi 9
 src/compiler/foundation/errors.iyi 16
 src/compiler/foundation/location.iyi 19
@@ -90,7 +90,7 @@ src/compiler/loader.iyi 54
 src/compiler/lower/abi/aarch64.iyi 11
 src/compiler/lower/asm.iyi 28
 src/compiler/lower/block.iyi 44
-src/compiler/lower/call.iyi 114
+src/compiler/lower/call.iyi 115
 src/compiler/lower/cast.iyi 80
 src/compiler/lower/class_var.iyi 70
 src/compiler/lower/closure.iyi 31
@@ -106,7 +106,7 @@ src/compiler/lower/helpers.iyi 30
 src/compiler/lower/instance_var.iyi 41
 src/compiler/lower/layouts.iyi 30
 src/compiler/lower/locals.iyi 31
-src/compiler/lower/lower.iyi 190
+src/compiler/lower/lower.iyi 191
 src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 31
 src/compiler/lower/primitives.iyi 151
@@ -210,7 +210,7 @@ src/compiler/semantic/recursive_struct_checker.iyi 14
 src/compiler/semantic/restrictions.iyi 58
 src/compiler/semantic/share.iyi 45
 src/compiler/semantic/spawn_placement.iyi 129
-src/compiler/semantic/top_level.iyi 792
+src/compiler/semantic/top_level.iyi 793
 src/compiler/semantic/type_node_host.iyi 23
 src/compiler/semantic/type_nodes.iyi 42
 src/compiler/semantic/typed.iyi 198
@@ -248,7 +248,7 @@ src/compiler/types/filters.iyi 30
 src/compiler/types/indirection.iyi 13
 src/compiler/types/instances.iyi 21
 src/compiler/types/intersect.iyi 30
-src/compiler/types/lookup.iyi 49
+src/compiler/types/lookup.iyi 50
 src/compiler/types/merge.iyi 38
 src/compiler/types/rendering.iyi 21
 src/compiler/types/restrictions.iyi 22
@@ -330,7 +330,7 @@ src/std/heap.iyi 17
 src/std/hpack.iyi 107
 src/std/hpke.iyi 125
 src/std/html.iyi 18
-src/std/http.iyi 668
+src/std/http.iyi 671
 src/std/http3.iyi 124
 src/std/http_proxy.iyi 14
 src/std/idna.iyi 76

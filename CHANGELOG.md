@@ -1754,6 +1754,28 @@
 
 ### Fixed
 
+- **Stage one changes a struct where it is when a method is called on it.**
+  A call on a struct reached through a field was lowered on a loaded copy,
+  so the change was lost and the program ran on silently: `@wake_word.swap(nonce)`
+  on an `Atomic` instance variable never woke a parked Channel receive, for
+  example. Hosted codegen carries a struct as the address it lives at and
+  passes that address as self (`prepare_call_args`), and the port now does the
+  same for these receivers, as it already did for locals, class variables and
+  `self`:
+  - `@x.m` and `obj.@x.m` (`read_instance_var`, `end_visit(ReadInstanceVar)`);
+  - `obj.x.m` and an implicit-self `x.m`, where `def x` is a bare `@x`
+    (`try_inline_call` inlines it to the field's address);
+  - `obj.me.m`, where `def me` is `self` (`try_inline_call` answers with the
+    receiver's own address);
+  - `@w.@c.m` and `obj.@w.@c.m`, a struct field of a struct field;
+  - `@x.m(v)`, `obj.@x.m(v)` and `obj.x.m(v)` where the call dispatches on
+    its argument.
+  A getter with any other body, a method returning a struct, and
+  `Counter.new(3).m` still hand the call a copy, in hosted and here.
+  `bench/fixtures/lower_struct_receiver.iyi` lowers to the hosted module and
+  runs the same as hosted (exit 68); the lower-core gate catches each of the
+  six receiver kinds going back to the copy.
+
 - **`std/http` bounds what comes beside an answer, and reads a length
   exactly (PR 294).** A client read any number of interim (1xx) answers,
   trailer lines and bytes after a coded body's stream had ended, so a
@@ -1789,6 +1811,15 @@
   the lines could reach stderr either way round, and the stale gates' RG2a
   (and RG2) read that as a changed output. The second task now starts once
   the first has answered; both refusals and their messages are still checked.
+
+- **The fetch gate puts a file at the output path while the server holds
+  the request, not after a fixed 0.3 s.** The helper refuses an output
+  path that already holds something before it sends anything, so a helper
+  slow to start on a busy Mac runner met the planted file at that first
+  check and never reached the rename the no-replace proof breaks: the proof
+  reported its own guard as missing. The gate now waits until the TLS
+  server has counted the request. A helper made to start 0.6 s late misses
+  the proof under the old wait and is caught under the new one.
 
 - **A pull request that changes a bench script no longer selects the
   self-host jobs for it** (#295). `bench/selfhost_gates.sh` spelled the

@@ -1,0 +1,78 @@
+# `&&` and `||` whose left side is settled, used as values: the kept side is converted to
+# the type of the whole expression.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Node
+end
+
+class Other
+end
+
+def truthy(value : Bool | Node) : Int32
+  if value.is_a?(Bool)
+    value ? 1 : 2
+  else
+    3
+  end
+end
+
+def seen(node : Node?) : Int32
+  node ? 1 : 2
+end
+
+def number(value : Int32?) : Int32
+  value ? value : -1
+end
+
+def and_kept(site : Node) : Int32
+  held = site.is_a?(Node) && site
+  truthy(held)
+end
+
+def and_dropped(site : Node) : Int32
+  held = site.is_a?(Other) && site
+  truthy(held)
+end
+
+def or_kept(site : Node) : Int32
+  held = site.is_a?(Node) || site
+  truthy(held)
+end
+
+def or_right(site : Node) : Int32
+  held = site.is_a?(Other) || site
+  truthy(held)
+end
+
+def nil_or(site : Node) : Int32
+  gone = nil
+  held = gone || site
+  seen(held)
+end
+
+def nil_and(site : Node) : Int32
+  gone = nil
+  held = gone && site
+  seen(held)
+end
+
+def nil_or_number : Int32
+  gone = nil
+  number(gone || 7)
+end
+
+def expect(code : Int32, got : Int32, want : Int32) : Nil
+  LibC.exit(code) unless got == want
+end
+
+site = Node.new
+expect(1, and_kept(site), 3)
+expect(2, and_dropped(site), 2)
+expect(3, or_kept(site), 1)
+expect(4, or_right(site), 3)
+expect(5, nil_or(site), 1)
+expect(6, nil_and(site), 2)
+expect(7, nil_or_number, 7)
+LibC.exit(0)

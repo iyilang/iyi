@@ -21,19 +21,70 @@
 require "file_utils"
 require "./modfile"
 require "../codegen/cache_dir"
+require "json"
+require "./proxy"
+require "./zip"
 
 module Iyi::Mod
   module Fetcher
-    # The checkout directory for *path* at *version*, fetched if absent.
-    def self.checkout(path : String, version : SemanticVersion) : String
+    # The checkout directory for *path* at *version*. A cached checkout is
+    # handed to *check* as it is. A missing one is fetched into a staging
+    # directory and handed to *check* there - the caller's iyi.sum and
+    # checksum-database verification - and only a tree *check* returns from
+    # is renamed into the cache, and only then is a proxy's zip kept. A tree
+    # that failed verification is never where a later build reads, so a
+    # project with no iyi.sum line cannot inherit what another refused.
+    def self.checkout(path : String, version : SemanticVersion, & : String ->) : String
       target = cache_target(path, version)
-      return target if File.exists?(File.join(target, "iyi.mod"))
+      if File.exists?(File.join(target, "iyi.mod"))
+        yield target
+        return target
+      end
       ModFile.check_major(path, version)
-
-      remote = remote_for(path)
-      tag = "v#{version}"
       parent = File.dirname(target)
       Dir.mkdir_p(parent)
+      staging, archive = stage(path, version, parent)
+      begin
+        yield staging
+        settle(staging, target)
+        store_download(download_path(path, version, "zip"), archive) if archive
+      ensure
+        FileUtils.rm_rf(staging)
+      end
+      target
+    end
+
+    # A staging directory holding *path* at *version*, and the proxy's zip
+    # when that is where it came from and it is not stored yet.
+    private def self.stage(path : String, version : SemanticVersion, parent : String) : {String, Bytes?}
+      archive_path = download_path(path, version, "zip")
+      if File.file?(archive_path)
+        return {extract_proxy(path, version, parent, File.read(archive_path).to_slice), nil}
+      end
+      if bytes = Proxy.get(path, "@v/#{Proxy.escape("v#{version}")}.zip")
+        return {extract_proxy(path, version, parent, bytes), bytes}
+      end
+      held = held_path(path, version)
+      if File.file?(File.join(held, "iyi.mod"))
+        staging = File.tempname("fetch", nil, dir: parent)
+        File.rename(held, staging)
+        return {staging, nil}
+      end
+      {clone(path, version, parent), nil}
+    end
+
+    # Where a clone made only to read its manifest waits, outside every
+    # checkout path, until a checkout verifies it: `@v` is no module path's
+    # segment, so no module's checkout can land here.
+    private def self.held_path(path : String, version : SemanticVersion) : String
+      Iyi::CacheDir.instance.join("mod/cache/vcs/#{Proxy.escape(path)}/@v/#{Proxy.escape("v#{version}")}")
+    end
+
+    # The repository's tree at *version*, without .git, in a new directory
+    # under *parent*.
+    private def self.clone(path : String, version : SemanticVersion, parent : String) : String
+      remote = remote_for(path)
+      tag = "v#{version}"
 
       # Into a temp name, renamed on success, so a killed fetch cannot
       # leave a directory that looks fetched.
@@ -61,7 +112,7 @@ module Iyi::Mod
       else
         args = ["clone", "--quiet"] + KEEP_BYTES + ["--depth", "1", "--branch", tag, "--", remote, staging]
         output = IO::Memory.new
-        status = Process.run("git", args, output: output, error: output)
+        status = Process.run("git", args, output: output, error: output, env: {"GIT_TERMINAL_PROMPT" => "0"})
         unless status.success?
           FileUtils.rm_rf(staging)
           raise ModError.new(
@@ -78,30 +129,111 @@ module Iyi::Mod
       end
 
       FileUtils.rm_rf(File.join(staging, ".git"))
-      begin
-        File.rename(staging, target)
-      rescue ex : File::Error
-        # Two builds raced, and the other renamed its checkout to *target*
-        # first. rename(2) of a directory onto a non-empty one fails with
-        # ENOTEMPTY (EEXIST on some systems, access denied on Windows), so
-        # every refusal is asked the same question: is there a whole
-        # checkout at *target* now? Then it is as good as ours, and ours
-        # goes. Anything else is this build's to report, and the staging
-        # directory goes either way rather than staying in the cache.
-        FileUtils.rm_rf(staging)
-        raise ex unless File.exists?(File.join(target, "iyi.mod"))
+      staging
+    end
+
+    private def self.settle(staging : String, target : String) : Nil
+      File.rename(staging, target)
+    rescue ex : File::Error
+      # Two builds raced, and the other renamed its checkout to *target*
+      # first. rename(2) of a directory onto a non-empty one fails with
+      # ENOTEMPTY (EEXIST on some systems, access denied on Windows), so
+      # every refusal is asked the same question: is there a whole
+      # checkout at *target* now? Then it is as good as ours, and ours
+      # goes. Anything else is this build's to report.
+      raise ex unless File.exists?(File.join(target, "iyi.mod"))
+    end
+
+    # MVS needs the manifest, not the whole source tree. *check* sees the
+    # text before it is stored or returned: a proxy's `.mod` is kept only
+    # once it passes, and a clone made to read it waits outside the cache
+    # until a checkout verifies the whole tree.
+    def self.manifest(path : String, version : SemanticVersion, & : String ->) : String
+      checkout_manifest = File.join(cache_target(path, version), "iyi.mod")
+      cached = download_path(path, version, "mod")
+      text =
+        if File.file?(checkout_manifest)
+          File.read(checkout_manifest)
+        elsif File.file?(cached)
+          File.read(cached)
+        end
+      if text
+        yield text
+        return text
       end
-      target
+      if bytes = Proxy.get(path, "@v/#{Proxy.escape("v#{version}")}.mod")
+        text = String.new(bytes)
+        yield text
+        store_download(cached, bytes)
+        return text
+      end
+      ModFile.check_major(path, version)
+      held = held_path(path, version)
+      unless File.file?(File.join(held, "iyi.mod"))
+        Dir.mkdir_p(File.dirname(held))
+        staging = clone(path, version, File.dirname(held))
+        begin
+          settle(staging, held)
+        ensure
+          FileUtils.rm_rf(staging)
+        end
+      end
+      text = File.read(File.join(held, "iyi.mod"))
+      yield text
+      store_download(cached, text)
+      text
+    end
+
+    # The zip's tree in a new staging directory under *parent*.
+    private def self.extract_proxy(path : String, version : SemanticVersion, parent : String, bytes : Bytes) : String
+      archive = File.tempfile("module-", ".zip", dir: parent)
+      staging = File.tempname("fetch", nil, dir: parent)
+      begin
+        archive.write(bytes)
+        archive.close
+        Zip.extract(archive.path, path, "v#{version}", staging)
+        unless File.file?(File.join(staging, "iyi.mod"))
+          raise ModError.new("#{path} v#{version} has no iyi.mod")
+        end
+        staging
+      rescue ex
+        FileUtils.rm_rf(staging)
+        raise ex
+      ensure
+        archive.close unless archive.closed?
+        File.delete?(archive.path)
+      end
+    end
+
+    # Exact proxy requests are not constrained by the cached version list:
+    # a newly published tag may be available before that list refreshes.
+    def self.has_version?(path : String, version : SemanticVersion) : Bool
+      if bytes = Proxy.get(path, "@v/#{Proxy.escape("v#{version}")}.info")
+        return proxy_version(path, bytes) == version
+      end
+      versions(path).includes?(version)
     end
 
     # The versions *path* has, from its repository's tags: every `vX.Y.Z`
     # (with or without a pre-release), highest last. A tag that is not a
     # version is some other tag, and is not one to choose.
     def self.versions(path : String) : Array(SemanticVersion)
+      if bytes = Proxy.get(path, "@v/list")
+        found = [] of SemanticVersion
+        String.new(bytes).each_line do |line|
+          value = line.strip
+          next unless value.starts_with?('v')
+          if version = SemanticVersion.parse?(value.lchop('v'))
+            found << version
+          end
+        end
+        _, major = ModFile.split_major(path)
+        return found.select { |version| major ? version.major == major : version.major <= 1 }.sort!
+      end
       remote = remote_for(path)
       output = IO::Memory.new
       errors = IO::Memory.new
-      status = Process.run("git", ["ls-remote", "--tags", "--refs", "--", remote], output: output, error: errors)
+      status = Process.run("git", ["ls-remote", "--tags", "--refs", "--", remote], output: output, error: errors, env: {"GIT_TERMINAL_PROMPT" => "0"})
       unless status.success?
         raise ModError.new(
           "cannot list the versions of #{path} at #{remote}:\n#{errors.to_s.strip}\n" \
@@ -130,6 +262,9 @@ module Iyi::Mod
     # asking for the latest. A repository with no version tag at all has
     # its default branch, as a pseudo-version.
     def self.latest(path : String) : SemanticVersion
+      if bytes = Proxy.get(path, "@latest")
+        return proxy_version(path, bytes)
+      end
       versions = self.versions(path)
       return version_at(path, "HEAD") if versions.empty?
       versions.reverse.find { |version| version.prerelease.identifiers.empty? } || versions.last
@@ -141,6 +276,13 @@ module Iyi::Mod
     def self.version_at(path : String, ref : String) : SemanticVersion
       if ref.starts_with?('-')
         raise ModError.new("'#{ref}' is not a branch, a tag or a commit")
+      end
+      unless ref.each_char.all? { |c| c.ascii_letter? || c.ascii_number? || c.in?('.', '-', '_', '/') } &&
+             ref.split('/').none? { |segment| segment.empty? || segment == "." || segment == ".." }
+        raise ModError.new("'#{ref}' is not a safe branch, tag or commit")
+      end
+      if bytes = Proxy.get(path, "@v/#{Proxy.escape(ref)}.info")
+        return proxy_version(path, bytes)
       end
       parent = Iyi::CacheDir.instance.join("mod")
       Dir.mkdir_p(parent)
@@ -155,6 +297,16 @@ module Iyi::Mod
       ensure
         FileUtils.rm_rf(scratch)
       end
+    end
+
+    private def self.proxy_version(path : String, bytes : Bytes) : SemanticVersion
+      version = JSON.parse(String.new(bytes))["Version"].as_s
+      raise ModError.new("proxy returned an invalid version for #{path}") unless version.starts_with?('v')
+      parsed = SemanticVersion.parse(version.lchop('v'))
+      ModFile.check_major(path, parsed)
+      parsed
+    rescue ex : JSON::ParseException | ArgumentError | KeyError | TypeCastError
+      raise ModError.new("proxy returned invalid version information for #{path}: #{ex.message}")
     end
 
     # The commit a pseudo-version names - its hash prefix - or nil for a
@@ -229,7 +381,7 @@ module Iyi::Mod
     private def self.clone_history(path : String, into : String) : Nil
       remote = remote_for(path)
       output = IO::Memory.new
-      status = Process.run("git", ["clone", "--quiet"] + KEEP_BYTES + ["--no-checkout", "--", remote, into], output: output, error: output)
+      status = Process.run("git", ["clone", "--quiet"] + KEEP_BYTES + ["--no-checkout", "--", remote, into], output: output, error: output, env: {"GIT_TERMINAL_PROMPT" => "0"})
       unless status.success?
         raise ModError.new("cannot fetch #{path} from #{remote}:\n#{output.to_s.strip}")
       end
@@ -243,7 +395,7 @@ module Iyi::Mod
     # git's output in *dir*, or nil when it fails.
     private def self.git(dir : String, *args : String) : String?
       output = IO::Memory.new
-      status = Process.run("git", ["-C", dir] + args.to_a, output: output, error: IO::Memory.new)
+      status = Process.run("git", ["-C", dir] + args.to_a, output: output, error: IO::Memory.new, env: {"GIT_TERMINAL_PROMPT" => "0"})
       status.success? ? output.to_s : nil
     end
 
@@ -262,12 +414,74 @@ module Iyi::Mod
       end
     end
 
-    private def self.cache_target(path : String, version : SemanticVersion) : String
+    def self.info(path : String, version : SemanticVersion) : String
+      spelling = "v#{version}"
+      cached = download_path(path, version, "info")
+      return File.read(cached) if File.file?(cached)
+      if bytes = Proxy.get(path, "@v/#{Proxy.escape(spelling)}.info")
+        text = String.new(bytes)
+        unless proxy_version(path, bytes) == version
+          raise ModError.new("proxy returned a different version for #{path}@#{spelling}")
+        end
+        store_download(cached, bytes)
+        return text
+      end
+      parent = Iyi::CacheDir.instance.join("mod")
+      Dir.mkdir_p(parent)
+      scratch = File.tempname("info", nil, dir: parent)
+      begin
+        clone_history(path, scratch)
+        ref = pseudo_commit(version) || spelling
+        sha = commit(scratch, ref) || raise ModError.new("#{path} has no commit for #{spelling}")
+        if pseudo_commit(version) && version_of(scratch, path, sha) != version
+          raise ModError.new("#{path}@#{spelling} does not name the requested version")
+        end
+        time = git(scratch, "show", "-s", "--format=%cI", sha).try(&.strip) ||
+               raise ModError.new("cannot read commit time for #{path}@#{spelling}")
+        JSON.build do |json|
+          json.object do
+            json.field "Version", spelling
+            json.field "Time", time
+            json.field "Origin" do
+              json.object do
+                json.field "VCS", "git"
+                json.field "URL", remote_for(path)
+                json.field "Ref", "refs/tags/#{spelling}" unless pseudo_commit(version)
+                json.field "Hash", sha
+              end
+            end
+          end
+        end
+      ensure
+        FileUtils.rm_rf(scratch)
+      end
+    end
+
+    def self.download_path(path : String, version : SemanticVersion, extension : String) : String
+      Iyi::CacheDir.instance.join("mod/cache/download/#{Proxy.escape(path)}/@v/#{Proxy.escape("v#{version}")}.#{extension}")
+    end
+
+    def self.store_download(path : String, data : String | Bytes) : Nil
+      Dir.mkdir_p(File.dirname(path))
+      temp = File.tempfile("download-", ".tmp", dir: File.dirname(path))
+      begin
+        data.is_a?(String) ? temp.print(data) : temp.write(data)
+        temp.close
+        File.rename(temp.path, path)
+      ensure
+        temp.close unless temp.closed?
+        File.delete?(temp.path)
+      end
+    end
+
+    def self.cache_target(path : String, version : SemanticVersion) : String
       # One entry under the compiler's cache root. The build rotation, which
       # keeps the ten most recent build directories, leaves `mod` alone
       # (`CacheDir::NOT_BUILDS`): a checkout iyi.sum pins is what a build
       # with no network reads, and `clear_cache` is what removes it.
-      Iyi::CacheDir.instance.join(File.join("mod", "#{path}@v#{version}"))
+      # The path is escaped as the download cache's is, so two paths that
+      # differ only in case never share a checkout on a case-folding disk.
+      Iyi::CacheDir.instance.join(File.join("mod", "#{Proxy.escape(path)}@v#{version}"))
     end
   end
 end

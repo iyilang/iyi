@@ -4,7 +4,7 @@ module compiler/native/lower
 # TargetDesc (compiler/native/target.iyi). None of it names a register or a platform, so the selector
 # calls it and the aarch64 target supplies only the description.
 #
-#   - reachability, and the unwind edge of an invoke, which is dropped: iyi emits no exception tables
+#   - reachability, and the unwind edge of an invoke, which is dropped unless it enters a Windows funclet pad
 #   - scalarisation: an aggregate is the list of its scalar leaves in layout order
 #   - getelementptr folded to one constant byte offset plus the dynamic terms to scale and add
 #   - the overflow family and the atomic orderings, classified once, not per target
@@ -21,8 +21,9 @@ import compiler/native/target::{TargetDesc}
 
 # ---- reachability ------------------------------------------------------------------------------------------
 
-# Which IR blocks are reachable from the entry. An invoke's unwind edge is not followed: its normal successor
-# is the only edge that leaves the block.
+# Which IR blocks are reachable from the entry. An invoke's unwind edge is followed when it enters a funclet pad
+# (a catchswitch or a cleanuppad: x86_64 Windows lowers those, AMD64.md "Exception funclets"); into a landingpad it
+# is not, since iyi emits no DWARF exception tables, and its normal successor is the only edge that leaves the block.
 pub def reachable_blocks(fn : Function) : Array(Bool)
   index = Hash(String, Int32).new
   k = 0
@@ -44,6 +45,13 @@ pub def reachable_blocks(fn : Function) : Array(Bool)
     t = block.terminator
     if t.op == Op::Invoke
       work << index[t.targets[0].name]
+      # A pad is the first non-phi instruction of its block: LLVM allows phis ahead of it.
+      insts = fn.blocks[index[t.targets[1].name]].insts
+      j = 0
+      while j < insts.size && insts[j].op == Op::Phi
+        j = j + 1
+      end
+      work << index[t.targets[1].name] if j < insts.size && (insts[j].op == Op::CatchSwitch || insts[j].op == Op::CleanupPad)
     else
       t.targets.each do |s|
         work << index[s.name]

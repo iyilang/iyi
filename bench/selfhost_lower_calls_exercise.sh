@@ -1571,7 +1571,7 @@ prove_mutation "a lib fun is imported from no library" "$REPO/src/compiler/lower
 prove_mutation "a function's linkage is external" "$REPO/src/compiler/lower/fun.iyi" \
   "fn.linkage = Linkage::Internal" "fn.linkage = Linkage::External" -- lower_calls_check || status=1
 prove_mutation "a mangled argument list has no separator" "$REPO/src/compiler/lower/fun.iyi" \
-  'text = text + "<" + names.join(", ") + ">"' 'text = text + "<" + names.join(",") + ">"' -- lower_calls_check || status=1
+  '        text << ", " if i > 0' '        text << "," if i > 0' -- lower_calls_check || status=1
 prove_mutation "a call's result is discarded for nil" "$REPO/src/compiler/lower/call.iyi" \
   "    low.last = inst" "    low.last = llvm_nil(low)" -- lower_calls_check '^lower: visit\(binary &\+ with operand IR types %Nil and %Nil inconsistent with Int32 and Int32 \(hosted codegen_binary_op\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_bare_splat_new || status=1
 prove_mutation "a lib call omits the unreachable after NoReturn" "$REPO/src/compiler/lower/call.iyi" \
@@ -1616,7 +1616,7 @@ prove_mutation "a return from an inlined def drops its value" "$REPO/src/compile
 prove_mutation "a method's receiver is not passed to the call" "$REPO/src/compiler/lower/call.iyi" \
   "    out << sv.as(Value)" "    out.size" -- lower_calls_check || status=1
 prove_mutation "a method's mangled name has no owner" "$REPO/src/compiler/lower/fun.iyi" \
-  'text = text + owner_segment(st, name, false, defining) + "#"' 'text = text + "#"' -- lower_calls_check || status=1
+  '      text << owner_segment(st, name, false, defining) << "#"' '      text << "#"' -- lower_calls_check || status=1
 prove_mutation "a block call does not bind self in the inlined def" "$REPO/src/compiler/lower/call.iyi" \
   '      frame.vars["self"] = LowerVar.new(sv.as(Value), st, !self_by_pointer?(st))' '      frame.vars.size' -- lower_calls_check || status=1
 prove_mutation "a method's self is not the first parameter" "$REPO/src/compiler/lower/fun.iyi" \
@@ -1671,7 +1671,7 @@ if [ -e "$WORK/intrinsic.invalid" ]; then
 fi
 
 prove_mutation "a class method is named with the instance separator (# not ::)" "$REPO/src/compiler/lower/fun.iyi" \
-  'text = text + owner_segment(co, name, true, defining) + "::"' 'text = text + owner_segment(co, name, true, defining) + "#"' -- lower_calls_check || status=1
+  '      text << owner_segment(co, name, true, defining) << "::"' '      text << owner_segment(co, name, true, defining) << "#"' -- lower_calls_check || status=1
 prove_mutation "a stored struct receiver is passed by value instead of address" "$REPO/src/compiler/lower/instance_var.iyi" \
   '  passed_by_value?(s)' '  false' -- lower_calls_check || status=1
 prove_mutation "an empty (Nop) body is not inlined" "$REPO/src/compiler/lower/call.iyi" \

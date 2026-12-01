@@ -56,8 +56,13 @@ describe Iyi::Mod::ModFile do
 
   it "refuses a path that could not be one" do
     expect_raises(Iyi::Mod::ModError, /not a module path/) do
-      manifest "module a/b\nrequire Bad/Path v1.0.0"
+      manifest "module a/b\nrequire bad/../path v1.0.0"
     end
+  end
+
+  it "retains uppercase module path components" do
+    parsed = manifest "module github.com/Tuntii/Kilim"
+    parsed.path.should eq "github.com/Tuntii/Kilim"
   end
 end
 

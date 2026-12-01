@@ -195,6 +195,9 @@ iyi: $(O)\iyi.exe ## iyi: build `iyi` itself, runnable as .build\iyi.exe
 .PHONY: iyi-daemon
 iyi-daemon: $(O)\iyi-daemon.exe ## iyi: build iyi's own single-threaded build daemon
 
+.PHONY: iyi-fetch
+iyi-fetch: $(O)\iyi-fetch.exe ## Build the HTTPS fetch helper
+
 .PHONY: iyi-compile
 iyi-compile: $(O)\iyi-compile.exe ## iyi: build the self-hosted end-to-end compiler tool
 
@@ -202,7 +205,7 @@ iyi-compile: $(O)\iyi-compile.exe ## iyi: build the self-hosted end-to-end compi
 iyi-zip: ## iyi: build a relocatable zip at .build
 # bake-format off: Mbake bug with Duplicate target rule https://github.com/EbodShojaei/bake/issues/106
 iyi-zip: release := 1
-iyi-zip: $(O)\iyi.exe check_iyi_is_release
+iyi-zip: $(O)\iyi.exe $(O)\iyi-fetch.exe check_iyi_is_release
 # bake-format on
 # iyi: the layout the binary already bakes. `IYI_CONFIG_PATH` above says
 # `$ORIGIN\..\share\iyi\src`, so a `bin\iyi.exe` unpacked beside a
@@ -213,6 +216,7 @@ iyi-zip: $(O)\iyi.exe check_iyi_is_release
 	$(call RMDIR,"$(IYI_PACKAGE_DIR)")
 	$(call MKDIR,"$(IYI_PACKAGE_DIR)\bin")
 	$(call CP,"$(O)\iyi.exe","$(IYI_PACKAGE_DIR)\bin\iyi.exe")
+	$(call CP,"$(O)\iyi-fetch.exe","$(IYI_PACKAGE_DIR)\bin\iyi-fetch.exe")
 
 # `iyi-daemon.exe` is not here, and cannot be yet: `make -f Makefile.win
 # iyi-daemon` stops at `can't find file 'c/poll'` from
@@ -346,13 +350,17 @@ uninstall_compiler:
 # failing the line, which passed a debug build through the first time this was
 # written.
 .PHONY: check_iyi_is_release
-check_iyi_is_release: $(O)\iyi.exe
+check_iyi_is_release: $(O)\iyi.exe $(O)\iyi-fetch.exe
 	@$(O)\iyi.exe --version | findstr /C:"not built in release mode" >NUL && ( \
 	  echo $(O)\iyi.exe is not an optimised build, and a zip ships what it packages.& \
 	  echo It is up to date by file times, so make will not rebuild it. Force it:& \
 	  echo   make -f Makefile.win -B iyi release=1& \
 	  exit 1 \
 	) || rem the binary does not say it, which is the pass
+	@$(O)\iyi-fetch.exe --version | findstr /C:"not built in release mode" >NUL && ( \
+	  echo $(O)\iyi-fetch.exe is not an optimised build.& \
+	  exit 1 \
+	) || rem the helper does not say it, which is the pass
 
 $(O)\all_spec.exe: $(DEPS) $(SOURCES) $(SPEC_SOURCES)
 	$(call check_llvm_config)
@@ -407,6 +415,11 @@ $(O)\iyi-compile.exe: $(O)\iyi.exe $(call GLOB,src\\*.iyi) $(call GLOB,src\\*.ir
 	@$(call MKDIR,"$(O)")
 	bash scripts/build-llvm-tool.sh "$(O)/iyi.exe" "$@" src/compiler/tools/compile.iyi
 	@echo built $@
+
+$(O)\iyi-fetch.exe: $(O)\iyi.exe tools\iyi-fetch\fetch.iyi $(call GLOB,src\\*.iyi)
+	@$(call MKDIR,"$(O)")
+	$(O)\iyi.exe build $(if $(release),--release )-o "$(O)\iyi-fetch-next.exe" tools\iyi-fetch\fetch.iyi
+	$(call REPLACE,$(O)\iyi-fetch-next.exe,$@)
 
 $(O)\iyi-daemon.exe: $(DEPS) $(SOURCES)
 	$(call check_llvm_config)

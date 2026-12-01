@@ -1441,6 +1441,21 @@
 
 ### Gates
 
+- **CI builds the compiler's own tool with itself, and checks the fixed
+  point.** The pipeline gate's `src/compiler/tools/compile_native.iyi`
+  root needs 12 GB of the host, down from 96: built the way the gate
+  builds it, it reaches the link at a 3.49 GiB peak in 50 s on Linux
+  x86_64 and 3.21 GiB in 47 s on macOS arm64. GitHub's ubuntu-24.04 and
+  the project's Macs now build it, and the Macs run it against the hosted
+  build (its `run-equal` row); GitHub's 7 GB macos-15 still skips it.
+  `bench/selfhost_fixed_point.sh` is now
+  `bench/selfhost_fixed_point_exercise.sh`, a self-host gate: the hosted
+  compiler builds the tool (stage one), stage one builds it again (stage
+  two), stage two builds it once more (stage three), and stages two and
+  three must be byte-identical. It runs on macOS arm64 hosts with 12 GB
+  (175 s on tmac, stages peaking at 3.54 GiB) and is host-limited
+  elsewhere.
+
 - **Stage one is gated on every sample.**
   `bench/selfhost_samples_exercise.sh` builds each of the 28 programs of
   `samples/iyi` with the hosted compiler and with stage one, runs both and

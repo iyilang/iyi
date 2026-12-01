@@ -156,20 +156,28 @@ for files, what in [
     (["README.md", "src/compiler/native/rt/builtins.ir"], "a mixed documentation and native IR change"),
 ]:
     reason, jobs = planned(*files)
-    check(f"{what} selects all three hosts and native Linux arm64 execution",
-          {"selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} <= jobs,
+    check(f"{what} selects all three hosts, the Linux oracle and native Linux arm64 execution",
+          {"selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} <= jobs,
           f"{reason}: {sorted(jobs)}")
 
 reason, jobs = planned("src/iyi/string.iyi")
 check("an ordinary prelude change does not select component-only jobs",
-      not {"selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
+      not {"selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
+      f"{reason}: {sorted(jobs)}")
+
+# Spelled in pieces, as above. The self-host driver finds its gates by two globs; when its check of
+# bench/selfhost_gates.known spelled a row's script after `bench/`, every bench script read as a file it runs.
+reason, jobs = planned("bench/" + "heap_codegen" + ".sh")
+check("a gate the self-host driver does not run selects its own jobs and no self-host job",
+      {"heap22", "darwin-heap22", "windows-heap22"} <= jobs
+      and not {"selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
       f"{reason}: {sorted(jobs)}")
 
 # The stage-one samples gate runs wherever the self-host jobs run; a sample change alone does not select them.
 for changed in ["samples/iyi/hello.iyi", "samples/iyi/calc/parser.iyi"]:
     reason, jobs = planned(changed)
     check(f"a change to {changed} does not select component-only jobs",
-          not {"selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
+          not {"selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
           f"{reason}: {sorted(jobs)}")
 
 stale_jobs = {
@@ -204,6 +212,31 @@ spec.loader.exec_module(planner)
 
 # Execute the workflow's result command: selected jobs must have actually run.
 actual_jobs = planner.parse_jobs((ROOT / ".github" / "workflows" / "iyi.yml").read_text(encoding="utf-8"))
+check("the Windows shards wait for the oracle, not the Linux shards",
+      actual_jobs["selfhost-windows"]["needs"] == ["plan", "selfhost-ir-oracle"],
+      str(actual_jobs["selfhost-windows"]["needs"]))
+for selected in ("selfhost", "selfhost-windows", "selfhost-linux-arm64"):
+    closed = planner.close_over_needs(actual_jobs, {selected})
+    check(f"selecting {selected} keeps the Linux shards and their oracle",
+          {"selfhost", "selfhost-ir-oracle"} <= closed, str(sorted(closed)))
+
+plan_text = actual_jobs["plan"]["text"]
+release_runner = re.search(r"^      darwin_runner: (.+)$", plan_text, re.M)
+debug_runner = re.search(r"^      darwin_debug_runner: (.+)$", plan_text, re.M)
+condition = "github.repository == 'iyilang/iyi' && "
+expected_debug = (release_runner.group(1).replace(
+    condition, condition + "vars.DARWIN_DEBUG_JOBS_ON_MACS == 'true' && ", 1)
+    if release_runner else "")
+check("the debug runner adds only its opt-in to the release runner's protections",
+      bool(release_runner and debug_runner and condition in release_runner.group(1)
+           and debug_runner.group(1) == expected_debug))
+for job in ("stale-darwin", "stale-darwin-gates", "stale-darwin-fresh",
+            "darwin-std-siblings", "darwin-std", "darwin-heap22"):
+    check(f"{job} uses the debug runner",
+          "runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}" in actual_jobs[job]["text"])
+for job in ("darwin-build", "darwin", "selfhost-darwin"):
+    check(f"{job} uses the release runner",
+          "runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}" in actual_jobs[job]["text"])
 result_lines = actual_jobs["result"]["text"].splitlines()
 command_lines = []
 for line in result_lines[result_lines.index("        run: |") + 1:]:

@@ -650,6 +650,30 @@
 
 ### Changed
 
+- **The self-host gates run as nine shards on each host, the body-typing
+  gate is two, and the Windows shards start from one Linux job (#293,
+  without its longer Linux limit).** `bench/selfhost_bodies_exercise.sh`
+  took 2,810 s on GitHub's ubuntu-24.04 and about 85 minutes on its slower
+  runners, which cancelled a Linux shard at its 90 minutes in three runs.
+  It is now `bench/selfhost_bodies_1_exercise.sh` (every fixture against
+  its floor, then the checks and mutation proofs before "a refused body
+  with declared return is cached") and `bench/selfhost_bodies_2_exercise.sh`
+  (the rest), which share `bench/lib/selfhost_bodies.sh`. Each of the old
+  gate's 109 mutation proofs, its 108 fixture floors and its 50 other checks
+  is made by exactly one half, and only the first writes
+  `bench/selfhost_bodies.floor`.
+  `bench/selfhost_gates.sh` deals nine shards, and the Linux, darwin and
+  Windows self-host jobs run nine each: by the weights the heaviest shard
+  holds 44 minutes of gates on Linux, 33 on darwin and 84 on Windows,
+  where eight held 48, 36 and 95. The Linux limit stays 90 minutes. The
+  Windows shards need a new `selfhost-ir-oracle` job, which builds the
+  compiler and exports the Linux LLVM references `native_ir_exercise`
+  reads, instead of all the Linux shards. The nine darwin jobs that build
+  their own debug `iyi` (the stale jobs, `darwin-std`, `darwin-heap22`
+  and the siblings shards) run on GitHub's macos-15 unless the repository
+  variable `DARWIN_DEBUG_JOBS_ON_MACS` is `true`. Each gate's verdict line
+  carries its `seconds=`.
+
 - **The IR optimizer's inliner budgets by net size and keeps raise paths
   cold (PR 278).** The module budget charged a function every instruction a
   clone added; it now charges the function's net size change once its own
@@ -1457,6 +1481,24 @@
   which both formatters leave as written.
 
 ### Fixed
+
+- **heap_codegen's `new-shared` copy is caught at either check** (#295).
+  The copy's verifier runs sometimes report the new unit's object in its
+  maker's partition, at the maker's death or at one of its local
+  collections, instead of the new unit's waiter at its own death; on
+  macos-15's 3 cores that was 17 runs of 500, and the row read "missed".
+  The row now takes `death|local`: every run must still exit 86 with a
+  report at one of the two checks, and a run whose report differs from the
+  first is named in the row and printed whole above the table. Every other
+  row keeps one check and one word.
+
+- **A pull request that changes a bench script no longer selects the
+  self-host jobs for it** (#295). `bench/selfhost_gates.sh` spelled the
+  known list's script as `bench/$name.sh`, which `scripts/ci_plan.py`
+  reads as every script in `bench/`; the driver now builds the name first.
+  A change to a self-host gate, its fixtures, its floor or a library it
+  sources still selects them. `bench/ci_plan_exercise.py` holds
+  `bench/heap_codegen.sh` to its own jobs.
 
 - **The darwin fresh-runner receipt audit hits when the project's Mac runs
   its producer on another runner.** The Mac's three runners have three work

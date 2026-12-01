@@ -18,7 +18,7 @@ import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{BodyVisit, Lowerer}
 import compiler/lower/helpers::{build_string_constant, int1, llvm_nil, load_aligned, store_aligned}
-import compiler/lower/pending::{refuse_port}
+import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/globals::{ConstState}
 import compiler/lower/symbols::{symbol_index}
 import compiler/lower/cast::{assign, copy_value, to_lhs, type_id_value}
@@ -78,7 +78,8 @@ pub def literal_value(low : Lowerer, const : Compiler::Semantic::TopLevel::Const
     return nil
   end
   return nil unless integer_or_enum?(type.as(Type))
-  result = MathInterpreter.new(nil, ConstPaths.new(low)).interpret(const.value)
+  namespace = const.namespace || low.analysed.program
+  result = MathInterpreter.new(nil, ConstPaths.new(low, namespace.as(ModuleType))).interpret(const.value)
   return nil unless result.is_a?(MathValue)
   # Hosted codegen/types.cr interprets integer and enum initializers.
   folded_integer_constant(low, low.typer.llvm_type(type.as(Type)), result.as(MathValue))
@@ -102,22 +103,27 @@ def folded_integer_constant(low : Lowerer, ir : IrType, value : MathValue) : Val
   low.builder.const_int(ir, lo)
 end
 
-# The constants a fold of a constant's value reads (hosted `MathInterpreter#interpret(Path)`, which looks the path up
-# from the constant's namespace): the constant the analysis bound the path to. A path bound to no constant stays
-# refused: the fold answers neither way and the constant is not inlined.
+# The constants a fold of a constant's value reads (hosted `MathInterpreter#interpret(Path)`, math_interpreter.cr:171):
+# every path, including one inside another constant's value the fold reaches, is looked up from the namespace of the
+# constant being folded. A lookup that finds no constant is hosted's "invalid constant value": the fold fails and the
+# constant is initialised at run time.
 class ConstPaths
-  def initialize(@low : Lowerer)
+  def initialize(@low : Lowerer, @namespace : ModuleType)
   end
 
   def low : Lowerer
     @low
   end
+
+  def namespace : ModuleType
+    @namespace
+  end
 end
 
 impl MathPaths for ConstPaths
   def path_value(path : Path) : ASTNode | MathError
-    target = low.analysed.target_const?(path)
-    return MathError.new("a path names no constant the analysis bound", true) if target.nil?
+    target = low.analysed.program.lookup_type_path?(path, namespace)
+    return MathError.new("invalid constant value") unless target.is_a?(Compiler::Semantic::TopLevel::Const)
     target.as(Compiler::Semantic::TopLevel::Const).value
   end
 end
@@ -422,9 +428,10 @@ pub def make_const_init_function(low : Lowerer, const : Compiler::Semantic::TopL
     st.initializer = val
   else
     t = low.analysed.type_of?(const.value).as(Type)
-    if low.typer.passed_indirectly?(t) && val.type.pointer?
+    if low.typer.passed_indirectly?(t)
       # Hosted create_initialize_const_function (const.cr:202-204): a value passed indirectly is copied from memory
       # into the zeroed global, which may overlap it.
+      pending_visit_node("an indirectly passed #{t.full_name} held as a value, not in memory (hosted store_value, copy_value)") unless val.type.pointer?
       global.initializer = low.builder.const_zero(ir)
       copy_value(low, global, val, t, false)
     elsif passed_by_value?(t)
@@ -591,8 +598,8 @@ pub def codegen_path_assign(low : Lowerer, node : Assign) : Nil
     low.last = llvm_nil(low)
     return
   end
-  check_not_simple_literal(c)
   if c.used?
+    check_not_simple_literal(c)
     initialize_const(low, c)
   end
   low.last = llvm_nil(low)
@@ -600,11 +607,11 @@ end
 
 # The hosted `initialize_predefined_constants` and `initialize_simple_constants`, which run at the start of
 # `__crystal_main`, before the program's own code. The predefined constants (ARGC_UNSAFE, ARGV_UNSAFE) are stored by
-# the core (lower.iyi codegen_program). The simple constants are walked in declaration order (hosted
-# `const_initializers`): an integer, Bool or Char literal is inlined and needs no global; a string constant gets its
-# global here; a nil constant is refused by name until its global is ported.
+# the core (lower.iyi codegen_program). The simple constants are walked in the order a read first typed each (hosted
+# `const_initializers`, which holds no constant nothing reads): an integer, Bool or Char literal is inlined and needs
+# no global; a string constant gets its global here; a nil constant is refused by name until its global is ported.
 pub def initialize_program_constants(low : Lowerer) : Nil
-  low.analysed.program.const_initializers.each do |const|
+  low.analysed.program.typed_const_initializers.each do |const|
     if literal_value(low, const).nil?
       if string_const?(const) || float_const?(const) || symbol_const?(const)
         initialize_simple_const(low, const)

@@ -1,0 +1,15 @@
+# Hosted types every instance-variable initializer before the definition probes (InstanceVarsInitializerVisitor), so
+# `:ivar_init` is numbered before `:in_def`, which the probe of `other` types.
+class K
+  @iv : Symbol = :ivar_init
+
+  def iv : Symbol
+    @iv
+  end
+
+  def other : Symbol
+    :in_def
+  end
+end
+
+e = K.new.iv

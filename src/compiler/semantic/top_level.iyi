@@ -1227,6 +1227,10 @@ end
 
 pub class NonGenericClassType < ClassType
   property virtual_type_cache : Type? = nil
+  # A C struct or union (a lib's `struct`/`union`, or a struct marked `@[Extern]`): hosted `extern?`, and
+  # `extern_union?` for a union.
+  property extern : Bool = false
+  property extern_union : Bool = false
 end
 
 # Built-ins the hosted Program creates as their own kinds. They live here, not in
@@ -1938,6 +1942,8 @@ pub class SemanticProgram < NonGenericModuleType
   # Program#symbols, which MainVisitor#visit(SymbolLiteral) adds to): a symbol's value is its index here.
   getter symbols : Array(String) = [] of String
   @symbol_indexes : Hash(String, Int32) = Hash(String, Int32).new
+  # Set once the initializer pre-pass (MainVisitor#number_initializer_symbols) has numbered its symbols.
+  property initializer_symbols_numbered : Bool = false
 
   def add_symbol(name : String) : Nil
     return if @symbol_indexes.has_key?(name)
@@ -2259,10 +2265,15 @@ pub class SemanticProgram < NonGenericModuleType
     @global_funs
   end
 
-  # The constants with an initializer, in declaration order (hosted program.const_initializers).
+  # The constants with an initializer, in declaration order (hosted program.const_initializers holds the used ones,
+  # in the order their values were first typed: typed_const_initializers).
   def const_initializers : Array(Const)
     @const_initializers
   end
+
+  # The constants a read typed, in the order a read first typed each (hosted program.const_initializers,
+  # main_visitor.cr:242). A constant nothing reads is not here.
+  getter typed_const_initializers : Array(Const) = [] of Const
 
   # The predefined constant named (ARGC_UNSAFE, ARGV_UNSAFE), or nil for any other name.
   def predefined_const(name : String) : Const?
@@ -4152,6 +4163,14 @@ pub class TopLevelVisitor < Visitor
               "write it on the def, or mark the module with `@[Unsafe(\"why\")]` above its header (SPEC.md III.13)")
       end
       if annotation_type.object_id == @program.types["Extern"].object_id && type.is_a?(NonGenericClassType) && type.struct?
+        # Hosted top_level_visitor.cr 282-308: the struct is extern, a union when `union: true` says so.
+        type.as(NonGenericClassType).extern = true
+        if named = ann.named_args
+          named.each do |arg|
+            value = arg.value
+            type.as(NonGenericClassType).extern_union = value.as(BoolLiteral).value if arg.name == "union" && value.is_a?(BoolLiteral)
+          end
+        end
         @program.unsafe_site(ann, "@[Extern] makes `#{type.full_name}` a C struct the compiler does not check", "",
           "declares the C struct `#{type.full_name}`")
       end
@@ -6024,6 +6043,8 @@ pub class TopLevelVisitor < Visitor
     end
     type = NonGenericClassType.new(@program, @current_type, node.name, @program.struct_type)
     type.struct = true
+    type.extern = true
+    type.extern_union = node.union
     if loc = node.location
       type.add_location(loc)
     end

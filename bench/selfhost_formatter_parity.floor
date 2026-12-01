@@ -298,6 +298,10 @@ bench/fixtures/lower_atomic_return.iyi
 bench/fixtures/lower_bool.iyi
 bench/fixtures/lower_break.iyi
 bench/fixtures/lower_call.iyi
+bench/fixtures/lower_case_exhaustive_bool.iyi
+bench/fixtures/lower_case_exhaustive_enum.iyi
+bench/fixtures/lower_case_exhaustive_enum_predicate.iyi
+bench/fixtures/lower_case_exhaustive_union.iyi
 bench/fixtures/lower_char.iyi
 bench/fixtures/lower_class_new.iyi
 bench/fixtures/lower_closure_block_shadow.iyi
@@ -778,6 +782,8 @@ bench/fixtures/sem_enums.iyi
 bench/fixtures/sem_err_abstract_def_non_abstract.iyi
 bench/fixtures/sem_err_alias_redef.iyi
 bench/fixtures/sem_err_ambiguous_call.iyi
+bench/fixtures/sem_err_case_in_enum_predicate.iyi
+bench/fixtures/sem_err_case_in_tuple.iyi
 bench/fixtures/sem_err_class_nil.iyi
 bench/fixtures/sem_err_class_struct_mismatch.iyi
 bench/fixtures/sem_err_class_symbol.iyi

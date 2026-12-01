@@ -148,6 +148,7 @@ src/compiler/native/wasm/module.iyi 7
 src/compiler/platform/flags.iyi 2
 src/compiler/platform/linker.iyi 4
 src/compiler/platform/target.iyi 5
+src/compiler/semantic/abstract_def_checker.iyi 2
 src/compiler/semantic/call.iyi 4
 src/compiler/semantic/call_error.iyi 3
 src/compiler/semantic/call_nodes.iyi 3
@@ -156,12 +157,13 @@ src/compiler/semantic/closures.iyi 7
 src/compiler/semantic/cover.iyi 2
 src/compiler/semantic/default_arguments.iyi 2
 src/compiler/semantic/definition_typing.iyi 3
+src/compiler/semantic/exhaustiveness.iyi 8
 src/compiler/semantic/inline_macros.iyi 4
 src/compiler/semantic/instance_vars.iyi 7
 src/compiler/semantic/lib_call.iyi 4
 src/compiler/semantic/literal_expander.iyi 3
 src/compiler/semantic/macro_bindings.iyi 2
-src/compiler/semantic/main_visitor.iyi 19
+src/compiler/semantic/main_visitor.iyi 21
 src/compiler/semantic/match.iyi 7
 src/compiler/semantic/math_interpreter.iyi 7
 src/compiler/semantic/method_lookup.iyi 4
@@ -176,7 +178,7 @@ src/compiler/semantic/type_node_host.iyi 2
 src/compiler/semantic/type_nodes.iyi 1
 src/compiler/semantic/typed.iyi 4
 src/compiler/stage1.iyi 2
-src/compiler/syntax/ast.iyi 118
+src/compiler/syntax/ast.iyi 119
 src/compiler/syntax/lexer.iyi 2
 src/compiler/syntax/parser.iyi 7
 src/compiler/syntax/token.iyi 10

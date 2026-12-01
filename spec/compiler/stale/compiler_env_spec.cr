@@ -332,6 +332,16 @@ describe "Iyi::Stale S3c: env-only recorder, CompilerEnvFp" do
     end
 
     it "a stale recorder fingerprints the environment as an env-only one does, macro env included" do
+      # The cache directory is looked up once per process, by the first
+      # `Program` (its `CACHE_DIR` constant), and the lookup reads
+      # IYI_CACHE_DIR, CRYSTAL_CACHE_DIR, XDG_CACHE_HOME, HOME and PWD. When no
+      # example before this one in the process had made a program, the
+      # `assert_macro` under the first recorder below made the first one: the
+      # lookup's reads went into that recorder's `env` and not the second's,
+      # and the two differed by them (run 46402299001, seed 46402299001, part
+      # 1 of 4, where this was the fourth example). Looked up before either
+      # recorder exists, it is the same process history for both.
+      Iyi::CacheDir.instance.dir
       ENV["__IYI_SPEC_STALE_ENV__"] = "stale_val"
       begin
         env_only_inputs = Iyi::BuildInputs.new(nil, env_only: true)

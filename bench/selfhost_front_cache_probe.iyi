@@ -20,6 +20,13 @@ import compiler/semantic/main_visitor::{MainVisitor}
 # files are always found by their own name, so the probe checks the miss: a table
 # kept under the normal name is found from a location spelled with `./`.
 #
+# The kept levels are per looked-up type and name, shared by every file, while
+# the defs a file imported are per file. A receiverless call to an imported def
+# has no declaring level and reads the file's own table each time, so the probe
+# types the same name from files that imported it from different units, and from
+# a file where two imports supply it and the call's arguments choose
+# (MainVisitor#resolve_import_clash): each must get its own file's def.
+#
 # Prints one line per check and exits 1 when any check fails.
 module SelfhostFrontCacheProbe
   def self.declare(prog : SemanticProgram, source : String, filename : String) : Nil
@@ -45,6 +52,26 @@ module SelfhostFrontCacheProbe
       t = mv.type_of?(exp)
       t ? t.to_s : "untyped"
     end
+  end
+
+  # As `typed`, for a file whose imports supplied *defs*.
+  def self.typed_importing(prog : SemanticProgram, source : String, filename : String, defs : Hash(String, Array(Def))) : String
+    old_defs = prog.current_import_defs
+    prog.current_import_defs = defs
+    result = typed(prog, source, filename)[0]
+    prog.current_import_defs = old_defs
+    result
+  end
+
+  def self.defs_of(prog : SemanticProgram, unit : String, name : String) : Array(Def)
+    if found = prog.types[unit]?
+      if found.is_a?(ModuleType)
+        if defs = found.as(ModuleType).defs[name]?
+          return defs
+        end
+      end
+    end
+    [] of Def
   end
 
   def self.check(label : String, got : String, want : String) : Bool
@@ -90,6 +117,22 @@ module SelfhostFrontCacheProbe
     mv.enter_file_scope(located)
     found = prog.current_imports["ProbeMarker"]?
     failed += 1 unless check("import table of probe/./scope.iyi", found ? found.to_s : "missing", "Int32")
+
+    declare(prog, "module ProbeLeft\n  def pick(x : Int32) : Int32\n    x\n  end\n\n  def scale(x : String) : String\n    x\n  end\nend\n\nmodule ProbeRight\n  def pick(x : Int32) : String\n    \"r\"\n  end\n\n  def scale(x : Int32) : Bool\n    true\n  end\nend\n", "import_units.iyi")
+    from_left = Hash(String, Array(Def)).new
+    from_left["pick"] = defs_of(prog, "ProbeLeft", "pick")
+    from_left["scale"] = defs_of(prog, "ProbeLeft", "scale")
+    from_right = Hash(String, Array(Def)).new
+    from_right["pick"] = defs_of(prog, "ProbeRight", "pick")
+    from_both = Hash(String, Array(Def)).new
+    from_both["scale"] = defs_of(prog, "ProbeLeft", "scale")
+    from_both["scale:ambiguous"] = defs_of(prog, "ProbeRight", "scale")
+    failed += 1 unless check("pick(1) in a file importing ProbeLeft's", typed_importing(prog, "pick(1)\n", "import_left.iyi", from_left), "Int32")
+    failed += 1 unless check("pick(1) in a file importing ProbeRight's", typed_importing(prog, "pick(1)\n", "import_right.iyi", from_right), "String")
+    failed += 1 unless check("scale(\"a\") in a file importing ProbeLeft's", typed_importing(prog, "scale(\"a\")\n", "import_left_scale.iyi", from_left), "String")
+    failed += 1 unless check("scale(2) where both units supply scale", typed_importing(prog, "scale(2)\n", "import_both.iyi", from_both), "Bool")
+    failed += 1 unless check("scale(\"a\") where both units supply scale", typed_importing(prog, "scale(\"a\")\n", "import_both_text.iyi", from_both), "String")
+    failed += 1 unless check("pick(1) in the ProbeLeft file again", typed_importing(prog, "pick(1)\n", "import_left_again.iyi", from_left), "Int32")
     failed == 0 ? 0 : 1
   end
 end

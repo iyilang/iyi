@@ -1,0 +1,26 @@
+; iyi-ir 1
+source_filename = "thread_succ_phi"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external void @observe()
+define internal i32 @thread_succ_phi(i32 %x) {
+entry:
+  switch i32 %x, label %side [ i32 0, label %a, i32 1, label %b ]
+a:
+  call void () @observe()
+  br label %join
+b:
+  call void () @observe()
+  br label %join
+side:
+  call void () @observe()
+  br label %yes
+join:
+  %p = phi i1 [ true, label %a ], [ false, label %b ]
+  br i1 %p, label %yes, label %no
+yes:
+  %r = phi i32 [ 10, label %side ], [ 20, label %join ]
+  ret i32 %r
+no:
+  ret i32 2
+}

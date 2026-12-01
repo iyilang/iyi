@@ -10,13 +10,19 @@ module compiler/native/thread_locals
 # oracle's object takes for a probe program (see the report): the descriptor carries the global's name, the storage is
 # a local symbol named NAME$tlv$init, and the descriptor and storage symbols are local.
 #
-# Linux: the storage alone, in .tdata or .tbss. An access adds the local-exec offset, so there is no descriptor. The
-# ELF writer is a later slice; the sections here are the object model's.
+# Linux: the storage alone, in .tdata or .tbss. An access adds the local-exec offset, so there is no descriptor. A
+# thread-local another object defines keeps its undefined symbol, typed as a thread-local: an ELF linker refuses
+# a thread-local definition that an untyped reference names.
 
 import compiler/ir/function::{Global, TlsModel, Linkage}
 import compiler/ir/module::{Module}
 import compiler/native/obj/object::{ObjectFile, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, RelocKind}
 import compiler/native/emit::{SectionWriter, to_bytes, write_initializer}
+
+# The `desc` of an ELF symbol whose type is stated (obj/elf.iyi writes the type it holds): STT_TLS.
+def elf_tls_symbol : Int64
+  0x10000_i64 | (6_i64 << 8)
+end
 
 # The thread-local sections, in the order the driver appends them after .bss: .tdata at `base`, .tbss at base + 1,
 # and on darwin .tlv (__DATA,__thread_vars) at base + 2. Returns those sections, or the reason a global's initializer
@@ -31,6 +37,10 @@ pub def place_thread_locals(mod : Module, obj : ObjectFile, syms : Hash(String, 
   layout = mod.layout
   tdata = SectionWriter.new
   tbss_size = 0_i64
+  # Each section is as aligned as its most aligned global, and at least to a word: the linker aligns the thread's
+  # block, and the offset of every global in it, by what the sections state.
+  tdata_align = 8_i64
+  tbss_align = 8_i64
   tlv = SectionWriter.new
   boot = -1
   if darwin
@@ -40,7 +50,10 @@ pub def place_thread_locals(mod : Module, obj : ObjectFile, syms : Hash(String, 
   mod.globals.each do |g|
     next if g.tls == TlsModel::None
     index = syms[g.name]
-    next if g.initializer.nil? && g.linkage == Linkage::External
+    if g.initializer.nil? && g.linkage == Linkage::External
+      obj.symbols[index].desc = elf_tls_symbol unless darwin
+      next
+    end
     w = SectionWriter.new
     message = write_initializer(layout, w, syms, g.value_type, g.initializer, 0_i64)
     return "#{g.name}: #{message}" if message
@@ -57,9 +70,11 @@ pub def place_thread_locals(mod : Module, obj : ObjectFile, syms : Hash(String, 
       storage_section = base + 1
       storage_value = tbss_size
       tbss_size = tbss_size + size
+      tbss_align = align if align > tbss_align # tbss-section-alignment
     else
       tdata.pad_to(align)
       storage_value = tdata.append(w.bytes, w.relocs)
+      tdata_align = align if align > tdata_align # tdata-section-alignment
     end
     sym = obj.symbols[index]
     if darwin
@@ -81,8 +96,8 @@ pub def place_thread_locals(mod : Module, obj : ObjectFile, syms : Hash(String, 
       sym.size = size
     end
   end
-  sections << Section.new(".tdata", SectionKind::TlsData, 8, to_bytes(tdata.bytes), tdata.bytes.size.to_i64, tdata.relocs)
-  sections << Section.new(".tbss", SectionKind::TlsZeroFill, 8, to_bytes([] of UInt8), tbss_size)
+  sections << Section.new(".tdata", SectionKind::TlsData, tdata_align.to_i32, to_bytes(tdata.bytes), tdata.bytes.size.to_i64, tdata.relocs)
+  sections << Section.new(".tbss", SectionKind::TlsZeroFill, tbss_align.to_i32, to_bytes([] of UInt8), tbss_size)
   if darwin
     sections << Section.new(".tlv", SectionKind::TlsVars, 8, to_bytes(tlv.bytes), tlv.bytes.size.to_i64, tlv.relocs)
   end

@@ -1,0 +1,11 @@
+; iyi-ir 1
+; reject: line 9: the alignment 99999999999999999999 is not a number from 0 to 2147483647
+source_filename = "reject"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+define i64 @read(ptr %p) {
+entry:
+  %v = load i64, ptr %p, align 99999999999999999999
+  ret i64 %v
+}

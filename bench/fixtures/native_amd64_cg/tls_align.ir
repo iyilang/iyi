@@ -1,0 +1,98 @@
+; iyi-ir 1
+module "tls_align"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Thread-local alignment (bench/native_amd64_codegen_exercise.sh): thread-locals aligned to 16, 32 and 64 bytes,
+; initialised (.tdata) and zero (.tbss), with a byte after the initialised ones so that .tbss does not start on
+; a boundary by chance. @probe gives 0 when every address is a multiple of its alignment, plus the values, which
+; it then changes; main calls it on the first thread and on two started threads, which must each find the
+; initial values. tls_align_twin.c is this module in C; the two programs must print the same lines. Edit the two
+; files together.
+declare external i32 @printf(ptr, ...)
+declare external i64 @__fixture_run_on_thread(ptr, i64)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+@d16 = internal thread_local(localexec) global i64 17, align 16
+@d32 = internal thread_local(localexec) global i64 33, align 32
+@d64 = internal thread_local(localexec) global i64 65, align 64
+@tail = internal thread_local(localexec) global i8 9, align 1
+@z16 = internal thread_local(localexec) global i64 0, align 16
+@z32 = internal thread_local(localexec) global i64 0, align 32
+@z64 = internal thread_local(localexec) global i64 0, align 64
+
+define internal i64 @probe(i64 %k) {
+entry:
+  %p1 = threadlocaladdr ptr @d16
+  %i1 = ptrtoint ptr %p1 to i64
+  %m1 = and i64 %i1, 15
+  %b1 = or i64 0, %m1
+  %v1 = load i64, ptr %p1, align 16
+  %s1 = mul i64 %k, 31
+  %t1 = add i64 %s1, %v1
+  %w1 = add i64 %v1, %k
+  store i64 %w1, ptr %p1, align 16
+  %p2 = threadlocaladdr ptr @d32
+  %i2 = ptrtoint ptr %p2 to i64
+  %m2 = and i64 %i2, 31
+  %b2 = or i64 %b1, %m2
+  %v2 = load i64, ptr %p2, align 32
+  %s2 = mul i64 %t1, 31
+  %t2 = add i64 %s2, %v2
+  %w2 = add i64 %v2, %k
+  store i64 %w2, ptr %p2, align 32
+  %p3 = threadlocaladdr ptr @d64
+  %i3 = ptrtoint ptr %p3 to i64
+  %m3 = and i64 %i3, 63
+  %b3 = or i64 %b2, %m3
+  %v3 = load i64, ptr %p3, align 64
+  %s3 = mul i64 %t2, 31
+  %t3 = add i64 %s3, %v3
+  %w3 = add i64 %v3, %k
+  store i64 %w3, ptr %p3, align 64
+  %p4 = threadlocaladdr ptr @z16
+  %i4 = ptrtoint ptr %p4 to i64
+  %m4 = and i64 %i4, 15
+  %b4 = or i64 %b3, %m4
+  %v4 = load i64, ptr %p4, align 16
+  %s4 = mul i64 %t3, 31
+  %t4 = add i64 %s4, %v4
+  %w4 = add i64 %v4, %k
+  store i64 %w4, ptr %p4, align 16
+  %p5 = threadlocaladdr ptr @z32
+  %i5 = ptrtoint ptr %p5 to i64
+  %m5 = and i64 %i5, 31
+  %b5 = or i64 %b4, %m5
+  %v5 = load i64, ptr %p5, align 32
+  %s5 = mul i64 %t4, 31
+  %t5 = add i64 %s5, %v5
+  %w5 = add i64 %v5, %k
+  store i64 %w5, ptr %p5, align 32
+  %p6 = threadlocaladdr ptr @z64
+  %i6 = ptrtoint ptr %p6 to i64
+  %m6 = and i64 %i6, 63
+  %b6 = or i64 %b5, %m6
+  %v6 = load i64, ptr %p6, align 64
+  %s6 = mul i64 %t5, 31
+  %t6 = add i64 %s6, %v6
+  %w6 = add i64 %v6, %k
+  store i64 %w6, ptr %p6, align 64
+  %tp = threadlocaladdr ptr @tail
+  %tv = load i8, ptr %tp, align 1
+  %te = sext i8 %tv to i64
+  %sum = add i64 %t6, %te
+  %bad = mul i64 %b6, 1000000007
+  %r = add i64 %sum, %bad
+  ret i64 %r
+}
+
+define i32 @main() {
+entry:
+  %r1 = call i64 (i64) @probe(i64 3)
+  %q1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r1)
+  %r2 = call i64 (ptr, i64) @__fixture_run_on_thread(ptr @probe, i64 5)
+  %q2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r2)
+  %r3 = call i64 (ptr, i64) @__fixture_run_on_thread(ptr @probe, i64 7)
+  %q3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r3)
+  %r4 = call i64 (i64) @probe(i64 11)
+  %q4 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r4)
+  ret i32 0
+}

@@ -174,7 +174,6 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   body.block_node = caller.block_node
   body.block_context = caller.block_context
   body.copy_closure_from(caller)
-  body.macro_origin = caller.macro_origin
   body.var_unions = caller.var_unions
   body.nil_resets = caller.nil_resets
 

@@ -1634,6 +1634,13 @@
   Each leaf now carries both identifiers and a SHA-256 signature, as
   OpenSSL 3 writes by default.
 
+- **The std/process exercise's two Windows UTF-8 refusals print in one
+  order.** Each is a panic in a task of its own, and a panic prints its line
+  as it is raised; the two tasks were started together, so on a busy runner
+  the lines could reach stderr either way round, and the stale gates' RG2a
+  (and RG2) read that as a changed output. The second task now starts once
+  the first has answered; both refusals and their messages are still checked.
+
 - **A pull request that changes a bench script no longer selects the
   self-host jobs for it** (#295). `bench/selfhost_gates.sh` spelled the
   known list's script as `bench/$name.sh`, which `scripts/ci_plan.py`

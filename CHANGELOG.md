@@ -1641,6 +1641,15 @@
   (and RG2) read that as a changed output. The second task now starts once
   the first has answered; both refusals and their messages are still checked.
 
+- **The fetch gate puts a file at the output path while the server holds
+  the request, not after a fixed 0.3 s.** The helper refuses an output
+  path that already holds something before it sends anything, so a helper
+  slow to start on a busy Mac runner met the planted file at that first
+  check and never reached the rename the no-replace proof breaks: the proof
+  reported its own guard as missing. The gate now waits until the TLS
+  server has counted the request. A helper made to start 0.6 s late misses
+  the proof under the old wait and is caught under the new one.
+
 - **A pull request that changes a bench script no longer selects the
   self-host jobs for it** (#295). `bench/selfhost_gates.sh` spelled the
   known list's script as `bench/$name.sh`, which `scripts/ci_plan.py`

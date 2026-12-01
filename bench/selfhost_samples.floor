@@ -5,7 +5,7 @@ samples/iyi/basics.iyi	same
 samples/iyi/calc.iyi	same
 samples/iyi/collections.iyi	same
 samples/iyi/config.iyi	same
-samples/iyi/cores.iyi	refused	iyi: panic: undefined local variable or method 'source' for Std::Compress::Inflater.class
+samples/iyi/cores.iyi	refused	iyi: panic: lower: visit(loop back-edge preemption checks are not ported (hosted iyi_preempt_on?)) (hosted codegen.cr) is not ported yet
 samples/iyi/derive.iyi	same
 samples/iyi/enums.iyi	same
 samples/iyi/errors.iyi	same
@@ -27,7 +27,7 @@ samples/iyi/std_iterator.iyi	same
 samples/iyi/std_text.iyi	same
 samples/iyi/std_time.iyi	same
 samples/iyi/visited.iyi	same
-samples/iyi/webapp.iyi	refused	iyi: panic: no overload matches 'Proc#call' with type Kemal::Router::Context
+samples/iyi/webapp.iyi	same
 samples/iyi/workers.iyi	refused	iyi: panic: lower: visit(spawn classification of samples/iyi/workers.iyi:19:7 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
 samples/iyi/basics.iyi@linux-x86_64	same
 samples/iyi/calc.iyi@linux-x86_64	same

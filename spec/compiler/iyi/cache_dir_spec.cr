@@ -4,17 +4,18 @@ require "compiler/iyi/error"
 require "compiler/iyi/util"
 require "compiler/iyi/codegen/cache_dir"
 
-# iyi: builds and rotations against each other, each on a thread of its own,
-# the way two compilers sharing one cache meet: two self-host gates on one
-# Windows runner share %LOCALAPPDATA%\iyi\cache. One rotation removes a build's
-# directory while the build makes it and opens its lock (`CacheDir#hold`), and
-# another rotation looks at the directory the first is removing.
+# iyi: two builds and two rotations on one directory, each on a thread of its
+# own, the way compilers sharing one cache meet: two self-host gates on one
+# Windows runner share %LOCALAPPDATA%\iyi\cache. A rotation removes the
+# build's directory (`CacheDir#remove`) whenever neither build holds it, while
+# the builds make it and take its lock (`CacheDir#hold`).
 #
-# On Windows a name being removed answers "Access is denied" for a moment
-# instead of "not found" (`CacheDir#removing?`), and both stopped there: two
-# processes making a directory and opening its lock against one deleting
-# them met it about 2,300 times each in 200,000 rounds. Elsewhere it is the
-# rescues `#hold` already had, held to the same rule.
+# Before `#hold` waited a removal out, this raised in every run: 13 to 19
+# times in 3 seconds on Windows 11, "compiler.lock: Access is denied" for a
+# lock the rotation had deleted while a build had it open
+# (`#removal_pending?`), and "File exists" for a directory made and removed
+# between `Dir.mkdir_p`'s make and its look (`#make`) - 4 to 12 times on
+# Linux, which met only that one.
 private ROUNDS = 3.seconds
 
 describe Iyi::CacheDir do

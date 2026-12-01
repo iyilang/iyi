@@ -436,6 +436,8 @@ prove_mutation 'forwarded closure loses its captured environment' "$REPO/src/com
   '  ctx = low.builder.const_null(low.module.types.ptr(0)).as(Value)' -- check_self_behavior_mutant closure_forward_recursion || status=1
 prove_mutation 'macro proc loses call-site location' "$REPO/src/compiler/macros/engine.iyi" \
   '    parser.macro_site_line = site_line' '    parser.macro_site_line = 0' -- check_macro_mutant || status=1
+prove_mutation 'a nested macro call names its literal after its line in the outer expansion' "$REPO/src/compiler/macros/engine.iyi" \
+  '      site_line = loc.expanded_line' '      site_line = loc.line_number' -- check_macro_mutant || status=1
 prove_mutation 'address-taken parameter points to a temporary copy' "$REPO/src/compiler/lower/lower.iyi" \
   '      low.last = var.as(LowerVar).pointer' \
   '      low.last = var.as(LowerVar).pointer

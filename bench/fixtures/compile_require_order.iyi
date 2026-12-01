@@ -1,0 +1,14 @@
+# A required file's top-level code runs where its require is written: a, b, c, d, e in that order, never in the
+# hashed order of imported modules, and before the imported module's (bench/selfhost_compile_exercise.sh).
+require "./compile_require_order/a"
+require "./compile_require_order/b"
+require "./compile_require_order/c"
+require "./compile_require_order/d"
+require "./compile_require_order/e"
+import compile_order_a
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(90)

@@ -99,7 +99,9 @@ pub class IyiPath
 
   # Finds a module file on disk. Searches relative directory, header root,
   # and configured IYI_PATH search paths, preferring .iyi over .cr.
-  def find(mod_path : String, relative_to : String? = nil, header_root : String? = nil) : String?
+  # *expand* is false for an `import`: hosted joins its roots and the module path as written (program.cr
+  # iyi_import_candidates) and expands only a `require`'s candidates.
+  def find(mod_path : String, relative_to : String? = nil, header_root : String? = nil, expand : Bool = true) : String?
     candidates = [] of String
     if mod_path.starts_with?(".")
       if rel = relative_to
@@ -124,15 +126,25 @@ pub class IyiPath
       end
     end
 
-    # Hosted find_in_path_relative_to_dir expands each candidate (File.expand_path) before it asks for the file:
-    # `require "./concurrency"` in src/iyi/prelude.iyi is src/iyi/concurrency.iyi, not src/iyi/./concurrency.iyi.
+    # Hosted find_in_path_relative_to_dir expands each `require` candidate (File.expand_path) before it asks for the
+    # file: `require "./concurrency"` in src/iyi/prelude.iyi is src/iyi/concurrency.iyi, not src/iyi/./concurrency.iyi.
     # Each def's location keeps this name, and the preemption runtime-file rule (lower/preempt.iyi `runtime_def?`)
     # and the proc literals' names read it.
     candidates.each do |candidate|
-      cleaned = Loader.collapse(Loader.clean_path(candidate))
+      cleaned = Loader.clean_path(candidate)
+      cleaned = Loader.collapse(cleaned) if expand
       return cleaned if File.exists?(cleaned)
     end
     nil
+  end
+end
+
+# One path a file's top-level `import` or `require` names, and which of the two it is: one text can be both.
+pub class ImportEntry
+  property path : String
+  property is_import : Bool
+
+  def initialize(@path : String, @is_import : Bool)
   end
 end
 
@@ -163,6 +175,9 @@ pub class Loader
   property modules : Hash(String, ModuleInfo)
   property order : Array(String)
   property import_stack : Array(String)
+  # Each loaded file's collapsed name -> the spelling it was first loaded under. Hosted keys its loaded files by
+  # File.expand_path (semantic_visitor.cr `requires`), and the first spelling names the file.
+  property spellings : Hash(String, String)
   property header_root : String?
   property project_root : String?
   property load_prelude : Bool
@@ -174,6 +189,7 @@ pub class Loader
     @modules = Hash(String, ModuleInfo).new
     @order = [] of String
     @import_stack = [] of String
+    @spellings = Hash(String, String).new
     @header_root = nil
     @project_root = nil
     @load_prelude = false
@@ -186,6 +202,7 @@ pub class Loader
     @modules = Hash(String, ModuleInfo).new
     @order = [] of String
     @import_stack = [] of String
+    @spellings = Hash(String, String).new
     @header_root = nil
 
     cleaned_root = Loader.collapse(Loader.clean_path(root_file))
@@ -239,18 +256,18 @@ pub class Loader
   # every `{% if %}`'s first branch instead loaded `iyi/chaos` and `iyi/chaos_points` into every program
   # (src/iyi/prelude.iyi, under `flag?(:iyi_chaos)`), and with them a second `Atomic#get` that no build without
   # `-Diyi_chaos` has.
-  def self.collect_import_paths(node : ASTNode, into : Array(String), engine : MacroEngine, filename : String, user_imports : Array(String)) : Nil
+  def self.collect_import_paths(node : ASTNode, into : Array(ImportEntry), engine : MacroEngine, filename : String, user_imports : Array(String)) : Nil
     if node.is_a?(ImportDecl)
       path = node.as(ImportDecl).path.join("/")
-      into << path
+      into << ImportEntry.new(path, true)
       user_imports << path
     elsif node.is_a?(Require)
-      into << node.as(Require).string
+      into << ImportEntry.new(node.as(Require).string, false)
     elsif node.is_a?(Call)
       call_node = node.as(Call)
       if call_node.name == "require" && call_node.args.size == 1
         if call_node.args[0].is_a?(StringLiteral)
-          into << call_node.args[0].as(StringLiteral).value
+          into << ImportEntry.new(call_node.args[0].as(StringLiteral).value, false)
         end
       end
     elsif node.is_a?(MacroIf) || node.is_a?(MacroFor)
@@ -272,7 +289,7 @@ pub class Loader
         trimmed = line.strip
         if trimmed.starts_with?("require \"") && trimmed.ends_with?("\"") && trimmed.size > 10
           req_path = trimmed[9, trimmed.size - 10]
-          into << req_path
+          into << ImportEntry.new(req_path, false)
         end
       end
     elsif node.is_a?(Expressions)
@@ -306,8 +323,18 @@ pub class Loader
     Loader.strip_extension(base)
   end
 
+  # The name a file is loaded under: the first spelling of its collapsed name.
+  private def spelling(fn : String) : String
+    key = Loader.collapse(fn)
+    if first = @spellings[key]?
+      return first
+    end
+    @spellings[key] = fn
+    fn
+  end
+
   private def resolve_file(filename : String, importing_file : String?) : Nil
-    clean_fn = Loader.clean_path(filename)
+    clean_fn = spelling(Loader.clean_path(filename))
     return if @modules.has_key?(clean_fn)
 
     if @import_stack.includes?(clean_fn)
@@ -339,7 +366,7 @@ pub class Loader
     parser = Parser.new(source, clean_fn)
     ast = parser.parse
 
-    import_paths = [] of String
+    import_paths = [] of ImportEntry
     user_import_paths = [] of String
     Loader.collect_import_paths(ast, import_paths, @macro_engine, clean_fn, user_import_paths)
 
@@ -347,14 +374,15 @@ pub class Loader
     user_imported_filenames = [] of String
     relative_dir = Loader.dirname(clean_fn)
 
-    import_paths.each do |mod_path|
-      resolved = @iyi_path.find(mod_path, relative_dir, @header_root)
+    import_paths.each do |entry|
+      mod_path = entry.path
+      resolved = @iyi_path.find(mod_path, relative_dir, @header_root, !entry.is_import)
       unless res_fn = resolved
         STDERR.puts "Error: can't find module '#{mod_path}'. A module's path is its file's path, so this one is `#{mod_path}.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`"
         LibC.exit(1)
       end
-      clean_res = Loader.clean_path(res_fn)
-      user_imported_filenames << clean_res if user_import_paths.includes?(mod_path)
+      clean_res = spelling(Loader.clean_path(res_fn))
+      user_imported_filenames << clean_res if entry.is_import
       imported_filenames << clean_res
       resolve_file(clean_res, clean_fn)
     end
@@ -423,6 +451,17 @@ pub class Loader
       if path.size >= 3 && path[1] == ':' && path[2] == '/' && path[0].ascii_letter?
         root = path[0, 3]
         rest = path[3, path.size - 3]
+      elsif path.starts_with?("//")
+        # A UNC path (`\\server\share\...` once clean_path has turned its separators): `//server/share/` is the
+        # root, as hosted File.expand_path keeps it, and a `..` does not take the share off.
+        slashes = 0
+        k = 0
+        while k < path.size && slashes < 4
+          slashes = slashes + 1 if path[k] == '/'
+          k = k + 1
+        end
+        root = path[0, k]
+        rest = path[k, path.size - k]
       end
     {% end %}
     parts = [] of String
@@ -474,26 +513,60 @@ pub class Loader
 
   # The order the modules' own top-level code runs in: the oracle's debug
   # order (SPEC.md III.5 rule 2 leaves independent modules unordered; the
-  # oracle's semantic.cr reorder_iyi_module_initialisers). Kahn's algorithm
-  # over the import edges: among the modules whose imports are all placed,
-  # the one whose path hashes lowest goes next, a tie going to the lower path.
-  # The entry file, which resolve returns last, is the program's own code and
-  # stays last. IYI_INIT_SEED salts the hash, as it does in the oracle.
+  # oracle's semantic.cr reorder_iyi_module_initialisers). Only a module some
+  # file `import`s is reordered: Kahn's algorithm over the import edges, among
+  # the modules whose imports are all placed the one whose path hashes lowest
+  # goes next, a tie going to the lower path. A file reached only by `require`
+  # runs where its first require is written, as hosted splices a required
+  # file's code into the file requiring it: before that file's own code, after
+  # the files it requires itself. The entry's required files (the prelude
+  # first) run before every imported module, as hosted splices the imported
+  # modules' initialisers after the entry's header block. The entry file,
+  # which resolve returns last, is the program's own code and stays last.
+  # IYI_INIT_SEED salts the hash, as it does in the oracle.
   def self.initialiser_order(modules : Array(ModuleInfo)) : Array(ModuleInfo)
     ordered = [] of ModuleInfo
     return ordered if modules.empty?
     entry = modules[modules.size - 1]
+    all = {} of String => ModuleInfo
+    imported = {} of String => Bool
+    reached = {} of String => Bool
+    modules.each do |info|
+      all[info.filename] = info
+      info.user_imports.each { |fn| imported[fn] = true }
+      info.imports.each { |fn| reached[fn] = true }
+    end
+    imported.delete(entry.filename)
+
+    # Each imported module's code, and the entry's: the files it requires, in the order they run, then its own.
+    groups = {} of String => Array(ModuleInfo)
+    visited = {} of String => Bool
+    visited[entry.filename] = true
+    entry_group = [] of ModuleInfo
+    groups[entry.filename] = entry_group
+    # A file nothing requires or imports, loaded before the entry (the prelude), is required by the entry first.
+    modules.each do |info|
+      next if info.filename == entry.filename || reached.has_key?(info.filename) || visited.has_key?(info.filename)
+      visited[info.filename] = true
+      if imported.has_key?(info.filename)
+        Loader.group_requires(info, all, imported, groups, visited, info.filename)
+      else
+        Loader.group_requires(info, all, imported, groups, visited, entry.filename)
+        entry_group << info
+      end
+    end
+    Loader.group_requires(entry, all, imported, groups, visited, entry.filename)
+    entry_group.each { |info| ordered << info }
+
     seed = Loader.init_seed
     by_file = {} of String => ModuleInfo
     rank = {} of String => UInt64
     pending = [] of String
-    i = 0
-    while i < modules.size - 1
-      info = modules[i]
+    modules.each do |info|
+      next unless imported.has_key?(info.filename)
       by_file[info.filename] = info
       rank[info.filename] = Loader.init_rank(seed, info.name)
       pending << info.filename
-      i = i + 1
     end
 
     placed = {} of String => Bool
@@ -515,10 +588,31 @@ pub class Loader
       fn = pending[chosen]
       pending.delete(fn)
       placed[fn] = true
+      if group = groups[fn]?
+        group.each { |info| ordered << info }
+      end
       ordered << by_file[fn]
     end
     ordered << entry
     ordered
+  end
+
+  # Walks *info*'s requires in the order they are written, depth first: a file reached only by `require` and not
+  # yet run joins *owner*'s group after the files it requires itself. An imported module starts its own group.
+  def self.group_requires(info : ModuleInfo, all : Hash(String, ModuleInfo), imported : Hash(String, Bool), groups : Hash(String, Array(ModuleInfo)), visited : Hash(String, Bool), owner : String) : Nil
+    info.imports.each do |fn|
+      next if visited.has_key?(fn)
+      next unless dep = all[fn]?
+      visited[fn] = true
+      if imported.has_key?(fn)
+        Loader.group_requires(dep, all, imported, groups, visited, fn)
+      else
+        Loader.group_requires(dep, all, imported, groups, visited, owner)
+        group = groups[owner]? || [] of ModuleInfo
+        group << dep
+        groups[owner] = group
+      end
+    end
   end
 
   def self.imports_placed?(info : ModuleInfo, by_file : Hash(String, ModuleInfo), placed : Hash(String, Bool)) : Bool

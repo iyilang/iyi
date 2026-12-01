@@ -1,6 +1,8 @@
 # In a method of an instantiated generic, `@type` is the instance: `Box(Int32)` in an instance method,
 # `Box(UInt8)` in a class method called on it; without generic arguments, `Box` (hosted methods.cr:2412-2414).
-# Hosted exits 255.
+# Hosted exits 255. The instance is made through `Box(Int32).new`: `Box.new(7)` infers `T`, and hosted names
+# that `new` on `Box(T)` (`*Box(T)::new<Int32>`), which the port does not yet; `lowcallinfer_generic_new` keeps
+# that case, compared by its run.
 struct Box(T)
   def initialize(@value : T)
   end
@@ -26,4 +28,4 @@ lib LibC
   fun exit(status : Int32) : NoReturn
 end
 
-LibC.exit(Box.new(7).code &+ Box(UInt8).code)
+LibC.exit(Box(Int32).new(7).code &+ Box(UInt8).code)

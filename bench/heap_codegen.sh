@@ -42,6 +42,20 @@
 # scrubs in the caller's frame; the words, and why c1 and born_shared read at
 # their deaths, are in heap_codegen.iyi's header. A difference between two runs
 # prints both runs' report lines.
+#
+# `new-shared` alone takes either check (`death|local`), and its runs need not
+# agree. Its own report is the new unit's waiter, held by that unit's fiber at
+# the unit's death. Some runs report the new unit's object instead, in the
+# partition of the unit that made it: at the maker's death or at a local
+# collection of the maker's, held from the shared heap by the new unit's fiber
+# or by its worker's scheduler state. Each is the copy, caught, and one such
+# run beside a usual one made the row read "missed": on GitHub's 3-core
+# macos-15 (iyilang/iyi job 141511022801, the local collection's); on Darwin
+# arm64, 18 cores, 9517075d4, seed 1, they were 8 runs of 4,000 plain (3 the
+# local collection's) and 10 of 2,500 `--release`. A run that differs from the
+# first is named in the row, and both reports are printed above the table.
+# Every other copy keeps one check and one word: a `local` copy reported at
+# its unit's death is #223's fall-through, and still a miss.
 
 set -u
 
@@ -175,35 +189,54 @@ sentence() { # check
 # The copy's verifier runs: each exits 86 with a report at the check
 # *word* names, the same in every run once addresses and the count of
 # checks are masked and the holder's own holders (`held by`, found by a
-# search of whatever is still live) left out. Prints the report's first
-# line and what it found, or nothing when a run missed.
+# search of whatever is still live) left out. Two checks joined by `|`
+# take a run at either, and the runs of such a copy need not agree: a run
+# whose report is not the first run's is named in the row, and both are
+# kept, whole, in `$program.other` for the log. Prints the first run's
+# report, its first line and what it found, or nothing when a run missed.
 verifier_caught() { # program check word
-  local program="$1" check="$2" want k=1 first="" report line code
-  want="$(sentence "$3")"
+  local program="$1" check="$2" word="$3" k=1 first="" others="" report line code one known
+  local span='/^iyi: heap_verify: partition [0-9]*, /,/^iyi: heap_verify: aborting/p'
+  : >"$WORK/$program.other"
   while [ "$k" -le "$RUNS" ]; do
     verified "$program" "$program.v$k" 1 "$check"
     code="$(cat "$WORK/$program.v$k.code")"
-    report="$(sed -n '/^iyi: heap_verify: partition [0-9]*, /,/^iyi: heap_verify: aborting/p' "$WORK/$program.v$k.err" |
+    report="$(sed -n "$span" "$WORK/$program.v$k.err" |
       sed -E '/^    held by /d; /^    field \+[0-9]+$/d; s/0x[0-9a-f]{6,}/0x…/g; s/, check [0-9]+$/, check …/')"
     if [ "$code" != 86 ] || [ -z "$report" ]; then
       echo "run $k: exit $code, $( [ -n "$report" ] && echo "report" || echo "no report")" >"$WORK/$program.missed"
       return
     fi
     line="$(echo "$report" | sed -n 2p | sed 's/^ *//')"
-    if [ "$line" != "$want" ]; then
-      echo "run $k reported another check: $line, not the $3 check's" >"$WORK/$program.missed"
+    known=""
+    for one in ${word//|/ }; do
+      [ "$line" = "$(sentence "$one")" ] && known="$one"
+    done
+    if [ -z "$known" ]; then
+      echo "run $k reported another check: $line, not the ${word//|/ or the } check's" >"$WORK/$program.missed"
       return
     fi
     if [ -z "$first" ]; then
       first="$report"
     elif [ "$report" != "$first" ]; then
-      echo "run $k reported another word: $(echo "$report" | sed -n '2,5p' | tr -s ' ' | tr '\n' ' ')(run 1: $(echo "$first" | sed -n '2,5p' | tr -s ' ' | tr '\n' ' '))" >"$WORK/$program.missed"
-      return
+      if [ "$known" = "$word" ]; then
+        echo "run $k reported another word: $(echo "$report" | sed -n '2,5p' | tr -s ' ' | tr '\n' ' ')(run 1: $(echo "$first" | sed -n '2,5p' | tr -s ' ' | tr '\n' ' '))" >"$WORK/$program.missed"
+        return
+      fi
+      [ -n "$others" ] || {
+        echo "run 1:"
+        sed -n "$span" "$WORK/$program.v1.err"
+      } >>"$WORK/$program.other"
+      {
+        echo "run $k:"
+        sed -n "$span" "$WORK/$program.v$k.err"
+      } >>"$WORK/$program.other"
+      others="$others${others:+, }$k"
     fi
     k=$((k + 1))
   done
   line="$(echo "$first" | sed -n 1p)"
-  echo "$line -$(echo "$first" | sed -n 2p | tr -s ' ')"
+  echo "$line -$(echo "$first" | sed -n 2p | tr -s ' ')${others:+ (another report in run $others, above the table)}"
 }
 
 prove_caught() { # label copy check word [release]
@@ -231,6 +264,10 @@ prove_caught() { # label copy check word [release]
   fi
   local verifier reason
   verifier="$(verifier_caught "$program" "$check" "$word")"
+  if [ -s "$WORK/$program.other" ]; then
+    echo "  $label: the verifier's reports differ between runs:"
+    sed 's/^/    /' "$WORK/$program.other"
+  fi
   reason="$(own_only "$copy")"
   if [ -n "$reason" ]; then
     if [ -n "$verifier" ]; then
@@ -250,7 +287,8 @@ prove_caught() { # label copy check word [release]
 # Each copy built plain, then `--release`, each caught at the verifier's
 # check *word* names (`sentence`): c1's and born_shared's words are read
 # at their units' deaths, as heap_codegen.iyi says why; every other
-# check's at its unit's `collect_here`.
+# check's at its unit's `collect_here`. born_shared's copy alone takes
+# either check, and reports that differ run to run (the header says why).
 caught_both() { # label copy check word
   prove_caught "$1" "$2" "$3" "$4"
   prove_caught "$1, built \`--release\`" "$2" "$3" "$4" release
@@ -260,7 +298,7 @@ echo
 echo "== each mechanism turned off in the compiler, caught"
 caught_both "C1 typed crossing context" c1 c1 death
 caught_both "class-variable store publish" classvar-publish classvar local
-caught_both "trusted types born shared" new-shared born_shared death
+caught_both "trusted types born shared" new-shared born_shared "death|local"
 caught_both "pin (forced off)" pin pin local
 caught_both "pin through a @[Share] def's block (SharedProc.of binds no block)" handed handed local
 caught_both "pin through a block handed to a helper (not followed)" forwarded handed local

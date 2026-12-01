@@ -1,0 +1,18 @@
+; iyi-ir 1
+module "x86_asm_memclob"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The x86_64 twin of bench/fixtures/native_cg/asm_memclob.ir: the same program, with the template written for x86_64.
+declare external i32 @printf(ptr, ...)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+
+; A store through an input register, with a scratch register the template names as a clobber.
+define i32 @main() {
+entry:
+  %slot = alloca i64, align 8
+  store i64 5, ptr %slot, align 8
+  call void (ptr) asm sideeffect "movq $$77, %r9; movq %r9, ($0)", "r,~{memory},~{r9}"(ptr %slot)
+  %v = load i64, ptr %slot, align 8
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v)
+  ret i32 0
+}

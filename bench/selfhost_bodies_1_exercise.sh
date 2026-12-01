@@ -1,0 +1,686 @@
+#!/usr/bin/env bash
+# Body-typing fixtures (bench/fixtures/sem_bodies_*.iyi), S1d, the first half of the
+# gate: each fixture is analysed by the hosted compiler's oracle and by the
+# port's typed dump (src/compiler/tools/typed_dump.iyi), both built by
+# bench/lib/selfhost_bodies.sh. A fixture's matched count is the number of oracle
+# lines the port prints identically. Its floor (bench/selfhost_bodies.floor) may only
+# rise.
+#
+# This half checks every fixture against its floor, then makes the body checks and
+# mutation proofs up to "a refused body with declared return is cached";
+# bench/selfhost_bodies_2_exercise.sh makes the rest. The two are one gate cut in two
+# for time (bench/lib/selfhost_bodies.sh says why and holds what they share).
+#
+#   bash bench/selfhost_bodies_1_exercise.sh
+#
+# Environment:
+#   BODIES_RAISE=1   write each floor up to the measured count (never lower)
+#
+# Exit status 0 when every fixture reaches its floor and every check and proof
+# holds, 1 otherwise.
+set -u
+set -o pipefail
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+. "$REPO/bench/lib/selfhost_bodies.sh" || exit 1
+
+
+echo
+echo "== 2. Each body fixture: the port's typed nodes against the oracle's"
+for fixture in "$REPO"/bench/fixtures/sem_bodies_*.iyi; do
+  rel="bench/fixtures/$(basename "$fixture")"
+  # pointer_set defines Pointer#value= in the file. The prelude already has that
+  # method, so this fixture is analysed alone.
+  if [ "$(basename "$fixture")" = "sem_bodies_ensure.iyi" ]; then
+    cp "$fixture" "$WORK/ensure.cr"
+    "$ORACLE" --bare "$WORK_NATIVE/ensure.cr" > "$WORK/o.txt" 2> "$WORK/o.err"
+  elif [ "$(basename "$fixture")" = "sem_bodies_pointer_set.iyi" ]; then
+    "$ORACLE" --bare "$(native_path "$fixture")" > "$WORK/o.txt" 2> "$WORK/o.err"
+  else
+    "$ORACLE" "$(native_path "$fixture")" > "$WORK/o.txt" 2> "$WORK/o.err"
+  fi
+  if [ $? -ne 0 ]; then
+    printf '%s\t%s\t%s\n' "$rel" 0 "ORACLE: $(head -n 1 "$WORK/o.err")" >> "$RESULTS"
+    continue
+  fi
+  sort "$WORK/o.txt" > "$WORK/o.sorted"
+  nodes=$(wc -l < "$WORK/o.sorted" | tr -d ' ')
+  port_args=()
+  if [ "$(basename "$fixture")" = "sem_bodies_defer.iyi" ]; then
+    port_args=(--iyi-defer)
+  fi
+  if "$TYPED" "${port_args[@]}" "$(native_path "$fixture")" "$REPO_NATIVE/src" > "$WORK/p.txt" 2> "$WORK/p.err"; then
+    sort "$WORK/p.txt" > "$WORK/p.sorted"
+    matched=$(comm -12 "$WORK/o.sorted" "$WORK/p.sorted" | wc -l | tr -d ' ')
+  else
+    matched=0
+  fi
+  printf '%s\t%s\t%s\n' "$rel" "$matched" "of $nodes oracle nodes" >> "$RESULTS"
+done
+awk -F'\t' '{ printf "  %-42s matched %4s  %s\n", $1, $2, $3 }' "$RESULTS"
+
+echo
+echo "== 3. Checking each fixture against its floor"
+: > "$WORK/floor.new"
+while IFS=$'\t' read -r rel matched note; do
+  floor=$(awk -v r="$rel" '$1 == r { print $2 }' "$FLOOR_FILE" 2>/dev/null)
+  floor=${floor:-0}
+  if [ "$matched" -lt "$floor" ]; then
+    echo "  BELOW FLOOR: $rel matched $matched, floor $floor. A regression: restore the typing or lower nothing."
+    status=1
+    keep=$floor
+  elif [ "$matched" -gt "$floor" ]; then
+    if [ "$RAISE" = 1 ]; then
+      echo "  raised: $rel $floor to $matched"
+      keep=$matched
+    else
+      echo "  RAISE THE FLOOR: $rel matched $matched, floor $floor (BODIES_RAISE=1)."
+      status=1
+      keep=$floor
+    fi
+  else
+    keep=$floor
+  fi
+  case "$note" in ORACLE*)
+    echo "  ORACLE: $rel: $note"
+    status=1
+    ;;
+  esac
+  printf '%s %s\n' "$rel" "$keep" >> "$WORK/floor.new"
+done < "$RESULTS"
+
+if [ "$RAISE" = 1 ]; then
+  {
+    echo "# body-typing fixture floors: <repo-relative fixture> <matched oracle nodes>."
+    echo "# A count may only rise. Raise with: BODIES_RAISE=1 bash bench/selfhost_bodies_1_exercise.sh"
+    sort "$WORK/floor.new"
+  } > "$FLOOR_FILE"
+fi
+
+echo
+echo "== 2b. The def-instance cache: one def at five call sites is three typed instances"
+cache_fx="$REPO/bench/fixtures/sem_bodies_instance_cache.iyi"
+cache_count=$("$TYPED" --instances "$(native_path "$cache_fx")" "$REPO_NATIVE/src" 2>/dev/null | awk '/^typed instances:/ { print $3 }')
+echo "  sem_bodies_instance_cache.iyi typed instances: ${cache_count:-none} (expected 3)"
+if [ "${cache_count:-}" != 3 ]; then
+  echo "  CACHE: expected 3 typed instances, got ${cache_count:-none}"
+  status=1
+fi
+refused_cache_count=$("$TYPED" --instances "$REPO_NATIVE/bench/fixtures/bodies_refused_cache.iyi" "$REPO_NATIVE/src" 2>/dev/null | awk '/^typed instances:/ { print $3 }')
+echo "  bodies_refused_cache.iyi typed instances: ${refused_cache_count:-none} (expected 1)"
+if [ "${refused_cache_count:-}" != 1 ]; then
+  echo "  CACHE: refused declared-return body was instantiated more than once"
+  status=1
+fi
+named_cache_count=$("$TYPED" --instances "$REPO_NATIVE/bench/fixtures/sem_bodies_named_instance_cache.iyi" "$REPO_NATIVE/src" 2>/dev/null | awk '/^typed instances:/ { print $3 }')
+echo "  named instance cache: ${named_cache_count:-none} (expected 8)"
+if [ "${named_cache_count:-}" != 8 ]; then status=1; fi
+fanout_count=$("$TYPED" --instances "$REPO_NATIVE/bench/fixtures/sem_bodies_named_recursion_fanout.iyi" "$REPO_NATIVE/src" 2>/dev/null | awk '/^typed instances:/ { print $3 }')
+echo "  named recursion fanout: ${fanout_count:-none} (expected 5)"
+if [ "${fanout_count:-}" != 5 ]; then status=1; fi
+forward_recursion_count=$("$TYPED" --instances "$REPO_NATIVE/bench/fixtures/sem_bodies_forward_recursion.iyi" "$REPO_NATIVE/src" 2>/dev/null | awk '/^typed instances:/ { print $3 }')
+echo "  forwarded recursion: ${forward_recursion_count:-none} (expected 4)"
+if [ "${forward_recursion_count:-}" != 4 ]; then status=1; fi
+forward_controls_count=$("$TYPED" --instances "$REPO_NATIVE/bench/fixtures/sem_bodies_forward_controls.iyi" "$REPO_NATIVE/src" 2>/dev/null | awk '/^typed instances:/ { print $3 }')
+echo "  forwarded block controls: ${forward_controls_count:-none} (expected 7)"
+if [ "${forward_controls_count:-}" != 7 ]; then status=1; fi
+
+echo
+echo "== 2d. Program defs share instances across callers without shadowing methods"
+owner_fixture="$REPO/bench/fixtures/bodies_program_owner.iyi"
+owner_probe="$WORK/program_owner_probe$EXE"
+owner_expected="$WORK/program_owner.expected"
+printf '%s\n' '*owner_probe<Int32>:Int32' '*owner_probe<String>:String' '*OwnerShadow#owner_probe<Int32>:Bool' | sort > "$owner_expected"
+"$IYI" build -o "$(native_path "$owner_probe")" "$REPO_NATIVE/bench/selfhost_program_owner_probe.iyi" > "$WORK/owner_build.log" 2>&1 || {
+  cat "$WORK/owner_build.log"
+  echo "  OWNER: failed to build probe"
+  exit 1
+}
+if ! "$owner_probe" "$(native_path "$owner_fixture")" "$REPO_NATIVE/src" > "$WORK/owner.unsorted" ||
+   ! sort "$WORK/owner.unsorted" > "$WORK/owner.actual" ||
+   ! diff -u "$owner_expected" "$WORK/owner.actual"; then
+  echo "  OWNER: incorrect instance names or cache sharing"
+  status=1
+fi
+if ! "$ORACLE" "$(native_path "$owner_fixture")" > "$WORK/owner.oracle" 2> "$WORK/owner.oracle.err" ||
+   ! "$TYPED" "$(native_path "$owner_fixture")" "$REPO_NATIVE/src" > "$WORK/owner.typed" 2> "$WORK/owner.typed.err"; then
+  echo "  OWNER: typing comparison could not run"
+  status=1
+else
+  for line in 28 29 30; do
+    grep "^${line}:.* Call " "$WORK/owner.oracle" | sort > "$WORK/owner.oracle.calls"
+    grep "^${line}:.* Call " "$WORK/owner.typed" | sort > "$WORK/owner.typed.calls"
+    if [ ! -s "$WORK/owner.oracle.calls" ] || ! diff -u "$WORK/owner.oracle.calls" "$WORK/owner.typed.calls"; then
+      echo "  OWNER: call typing differs at line $line"
+      status=1
+    fi
+  done
+fi
+
+echo
+echo "== 2d. Abstract requirements supply a return type without a typed body"
+abstract_fixture="$REPO/bench/fixtures/bodies_abstract_requirement.iyi"
+abstract_probe="$WORK/abstract_requirement_probe$EXE"
+abstract_expected="$WORK/abstract_requirement.expected"
+printf '%s\n' 'refusals: 0' 'item.greet: String' 'abstract instances: 0' > "$abstract_expected"
+"$IYI" build -o "$(native_path "$abstract_probe")" "$REPO_NATIVE/bench/selfhost_abstract_requirement_probe.iyi" > "$WORK/abstract_build.log" 2>&1 || {
+  cat "$WORK/abstract_build.log"
+  echo "  ABSTRACT: failed to build probe"
+  exit 1
+}
+if ! "$abstract_probe" "$(native_path "$abstract_fixture")" "$REPO_NATIVE/src" > "$WORK/abstract.actual" 2> "$WORK/abstract_run.log" ||
+   ! diff -u "$abstract_expected" "$WORK/abstract.actual"; then
+  cat "$WORK/abstract_run.log"
+  echo "  ABSTRACT: incorrect requirement typing"
+  status=1
+fi
+
+echo
+echo "== 2c. A call in a fun body's macro branch is typed after expansion"
+splice_count=$("$TYPED" --instances "$REPO_NATIVE/bench/fixtures/sem_bodies_fun_splice.iyi" "$REPO_NATIVE/src" 2>/dev/null | awk '/^typed instances:/ { print $3 }')
+echo "  sem_bodies_fun_splice.iyi typed instances: ${splice_count:-none} (expected 1)"
+if [ "${splice_count:-}" != 1 ]; then
+  echo "  FUN SPLICE: expected 1 typed instance, got ${splice_count:-none}"
+  status=1
+fi
+proc_scope_count=$("$TYPED" --instances "$REPO_NATIVE/bench/fixtures/sem_bodies_proc_scope.iyi" "$REPO_NATIVE/src" 2>/dev/null | awk '/^typed instances:/ { print $3 }')
+echo "  sem_bodies_proc_scope.iyi typed instances: ${proc_scope_count:-none} (expected 7)"
+if [ "${proc_scope_count:-}" != 7 ]; then
+  echo "  PROC SCOPE: expected both helper calls to be typed"
+  status=1
+fi
+if ! "$IYI" build -o "$WORK_NATIVE/proc_scope_probe$EXE" "$REPO_NATIVE/bench/selfhost_proc_scope_probe.iyi" > "$WORK/proc_scope_probe.build.log" 2>&1 ||
+   ! "$WORK/proc_scope_probe$EXE" "$REPO_NATIVE/bench/fixtures/sem_bodies_proc_scope.iyi" "$REPO_NATIVE/src"; then
+  echo "  PROC SCOPE: the class and instance helper definitions must both be instantiated"
+  status=1
+fi
+
+echo
+echo "== 2d. A nilable property setter is the type of the value it is given"
+setter_fx="$REPO/bench/fixtures/sem_bodies_setter_value.iyi"
+"$ORACLE" "$(native_path "$setter_fx")" > "$WORK/setter.hosted" 2> "$WORK/setter.hosted.err" || {
+  echo "  ORACLE setter: $(head -n 1 "$WORK/setter.hosted.err")"
+  status=1
+}
+if ! "$TYPED" "$(native_path "$setter_fx")" "$REPO_NATIVE/src" > "$WORK/setter.port" 2> "$WORK/setter.port.err"; then
+  echo "  PORT setter failed"
+  status=1
+elif ! diff -q "$WORK/setter.hosted" "$WORK/setter.port" >/dev/null; then
+  echo "  setter value dump differs from hosted"
+  diff -u "$WORK/setter.hosted" "$WORK/setter.port" | head -n 40
+  status=1
+else
+  echo "  sem_bodies_setter_value.iyi matches hosted node by node"
+fi
+ 
+ echo
+ echo "== 2e. A one-arg new with a block is the yielding overload, not initialize"
+ array_fx="$REPO/bench/fixtures/sem_bodies_array_new.iyi"
+ "$ORACLE" "$(native_path "$array_fx")" > "$WORK/array.hosted" 2> "$WORK/array.hosted.err" || {
+   echo "  ORACLE array new: $(head -n 1 "$WORK/array.hosted.err")"
+   status=1
+ }
+ if ! "$TYPED" "$(native_path "$array_fx")" "$REPO_NATIVE/src" > "$WORK/array.port" 2> "$WORK/array.port.err"; then
+   echo "  PORT array new failed"
+   status=1
+ elif ! diff -q "$WORK/array.hosted" "$WORK/array.port" >/dev/null; then
+   echo "  array new dump differs from hosted"
+   diff -u "$WORK/array.hosted" "$WORK/array.port" | head -n 40
+   status=1
+ else
+   echo "  sem_bodies_array_new.iyi matches hosted node by node"
+ fi
+
+echo
+echo "== 4. Mutation proofs: a patch to the port's body typing must drop a fixture below its floor"
+abstract_probe_at_expected() {
+  if ! "$IYI" build -o "$WORK_NATIVE/abstract_mutant$EXE" "$REPO_NATIVE/bench/selfhost_abstract_requirement_probe.iyi" > "$WORK/abstract_mutant_build.log" 2>&1; then
+    body_build_failed "$WORK/abstract_mutant_build.log"
+    return $?
+  fi
+  if ! "$WORK/abstract_mutant$EXE" "$(native_path "$abstract_fixture")" "$REPO_NATIVE/src" > "$WORK/abstract_mutant.actual" 2> "$WORK/abstract_mutant_run.log"; then
+    echo "INVALID MUTANT: abstract requirement probe failed to run" >&2
+    cat "$WORK/abstract_mutant_run.log" >&2
+    return 2
+  fi
+  diff -u "$abstract_expected" "$WORK/abstract_mutant.actual"
+}
+block_parameter_shadow_at_expected() {
+  "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/shadow.build.log" 2>&1 || {
+    body_build_failed "$WORK/shadow.build.log"
+    return $?
+  }
+  local fixture="$REPO/bench/fixtures/sem_bodies_block_parameter_shadow.iyi"
+  "$ORACLE" "$(native_path "$fixture")" > "$WORK/shadow.oracle" 2>"$WORK/body_mut_run.err" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  "$MUT_TD" "$(native_path "$fixture")" "$REPO_NATIVE/src" > "$WORK/shadow.port" 2>"$WORK/body_mut_run.err" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  grep -qx '10:1 Var Bool' "$WORK/shadow.port" || return 1
+  diff -q "$WORK/shadow.oracle" "$WORK/shadow.port" >/dev/null
+}
+block_parameter_shadow_at_expected || status=1
+body_prove prove_mutation "block parameter overwrites the caller's flow type" "$MAIN_VISITOR" \
+  '          next if shadowed' '          nil' -- block_parameter_shadow_at_expected || status=1
+block_generic_inference_matches() {
+  if ! "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/block_generic_mut_build.log" 2>&1; then
+    body_build_failed "$WORK/block_generic_mut_build.log"
+    return $?
+  fi
+  local fx="$REPO/bench/fixtures/sem_bodies_block_generic_inference.iyi"
+  "$ORACLE" "$(native_path "$fx")" > "$WORK/block_generic.hosted" 2>"$WORK/body_mut_run.err" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  "$MUT_TD" "$(native_path "$fx")" "$REPO_NATIVE/src" > "$WORK/block_generic.port" 2>"$WORK/body_mut_run.err" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  diff -q "$WORK/block_generic.hosted" "$WORK/block_generic.port" >/dev/null
+}
+body_prove prove_mutation "generic constructor inference uses the block result" "$MAIN_VISITOR" \
+  'if FreeBindings.unbound?(output, names, bound.as(Hash(String, Type)))' \
+  'if false && FreeBindings.unbound?(output, names, bound.as(Hash(String, Type)))' -- block_generic_inference_matches || status=1
+alias_members_at_expected() {
+  "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/alias_mut_build.log" 2>&1 || {
+    body_build_failed "$WORK/alias_mut_build.log"
+    return $?
+  }
+  local fixture="$REPO/bench/fixtures/sem_bodies_alias_members.iyi"
+  "$ORACLE" "$(native_path "$fixture")" > "$WORK/alias.oracle" 2>"$WORK/body_mut_run.err" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  "$MUT_TD" "$(native_path "$fixture")" "$REPO_NATIVE/src" > "$WORK/alias.port" 2>"$WORK/body_mut_run.err" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  diff -q "$WORK/alias.oracle" "$WORK/alias.port" >/dev/null
+}
+alias_members_at_expected || status=1
+body_prove prove_mutation "qualified alias members resolve through their target" "$REPO/src/compiler/semantic/top_level.iyi" \
+  "        c = remove_alias(c)" "        nil" -- alias_members_at_expected || status=1
+body_prove prove_mutation "an alias expression has its target's metaclass" "$MAIN_VISITOR" \
+  "    t = @program.remove_alias(t) if t.is_a?(AliasType)" \
+  "    nil" -- alias_members_at_expected || status=1
+const_owner_at_expected() {
+  "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/const_owner_mut_build.log" 2>&1 || {
+    body_build_failed "$WORK/const_owner_mut_build.log"
+    return $?
+  }
+  local fixture="$REPO/bench/fixtures/sem_bodies_const_owner.iyi"
+  "$ORACLE" "$(native_path "$fixture")" > "$WORK/const_owner.oracle" 2>"$WORK/body_mut_run.err" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  "$MUT_TD" "$(native_path "$fixture")" "$REPO_NATIVE/src" > "$WORK/const_owner.port" 2>"$WORK/body_mut_run.err" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  diff -q "$WORK/const_owner.oracle" "$WORK/const_owner.port" >/dev/null
+}
+const_owner_at_expected || status=1
+body_prove prove_mutation "a constant initializer uses its declaring scope" "$MAIN_VISITOR" \
+  "        inner.current_type = c.namespace || @program" \
+  "        inner.current_type = @current_type" -- const_owner_at_expected || status=1
+body_prove prove_mutation "a constant assignment has type Nil" "$MAIN_VISITOR" \
+  "      # Hosted main_visitor.cr:1084-1087: the assignment itself is Nil.
+      set_type(node, @program.nil_type)" \
+  "      # Hosted main_visitor.cr:1084-1087: the assignment itself is Nil.
+      set_type(node, val_type)" -- const_owner_at_expected || status=1
+# Check one fixture's typed records rather than letting an unrelated prelude
+# body make a semantic mutation panic before the fixture is observed.
+typed_fixture_at_floor() {
+  "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
+  local fixture="$1" rel floor matched
+  rel="bench/fixtures/$(basename "$fixture")"
+  "$ORACLE" "$(native_path "$fixture")" >"$WORK/typed_fixture.hosted" 2>"$WORK/typed_fixture.hosted.err" || { cat "$WORK/typed_fixture.hosted.err" >&9; return 2; }
+  "$MUT_TD" "$(native_path "$fixture")" "$REPO_NATIVE/src" >"$WORK/typed_fixture.port" 2>"$WORK/typed_fixture.port.err" || { cat "$WORK/typed_fixture.port.err" >&9; return 2; }
+  sort "$WORK/typed_fixture.hosted" >"$WORK/typed_fixture.hosted.sorted"
+  sort "$WORK/typed_fixture.port" >"$WORK/typed_fixture.port.sorted"
+  matched=$(comm -12 "$WORK/typed_fixture.hosted.sorted" "$WORK/typed_fixture.port.sorted" | wc -l | tr -d ' ')
+  floor=$(awk -v r="$rel" '$1 == r { print $2 }' "$FLOOR_FILE")
+  if [ -z "$floor" ]; then echo "INVALID PROOF: missing fixture floor for $rel" >&9; return 2; fi
+  if [ "$matched" -lt "$floor" ]; then
+    echo "decisive: $rel matched $matched records, below $floor"
+    return 1
+  fi
+  return 0
+}
+# This fixture is separate from the floored corpus so the existing floor file
+# stays unchanged. Its impossible else branch leaves the final read untyped.
+dead_return_tail_at_expected() {
+  "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
+  local fixture="$REPO/bench/fixtures/bodies_dead_return_tail.iyi"
+  "$ORACLE" "$(native_path "$fixture")" > "$WORK/dead_tail.hosted" 2>"$WORK/dead_tail.err" || { cat "$WORK/dead_tail.err" >&9; return 2; }
+  "$MUT_TD" "$(native_path "$fixture")" "$REPO_NATIVE/src" > "$WORK/dead_tail.port" 2>"$WORK/dead_tail.err" || { cat "$WORK/dead_tail.err" >&9; return 2; }
+  if ! grep -Fxq '8:10 Call Int32' "$WORK/dead_tail.hosted"; then
+    echo "INVALID PROOF: hosted dead-tail call is not Int32" >&9
+    return 2
+  fi
+  if ! grep -Fxq '8:10 Call Int32' "$WORK/dead_tail.port"; then
+    echo "decisive: the untyped unreachable tail erased dead_tail's Int32 return"
+    return 1
+  fi
+  if ! diff -q "$WORK/dead_tail.hosted" "$WORK/dead_tail.port" >/dev/null; then
+    echo "INVALID PROOF: dead-tail records differ outside the return call" >&9
+    diff -u "$WORK/dead_tail.hosted" "$WORK/dead_tail.port" >&9
+    return 2
+  fi
+}
+
+
+strict_typing_at_expected() {
+  "$IYI" build -o "$WORK_NATIVE/strict_mutant$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/strict_mut_build.log" 2>&1 || {
+    body_build_failed "$WORK/strict_mut_build.log"
+    return $?
+  }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/strict_mutant$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local rc=0 expected_message="${1:-}" expected_site="${2:-}"
+  rm -f "$WORK/strict_native.ll"
+  "$WORK/strict_mutant$EXE" "$(native_path "$strict_fixture")" -o "$WORK_NATIVE/strict_native.ll" --pipeline typed --prelude --probe-phase --emit ir > "$WORK/strict_mut.log" 2>"$WORK/strict_mut.err" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if [ "${_PM_ARMED:-0}" = 1 ] && [ ! -e "$WORK/strict_native.ll" ] &&
+       grep -Eq "$expected_site" "$WORK/strict_mut.log" &&
+       expected_refusal "$rc" "$WORK/strict_mut.err" src/compiler/semantic/main_visitor.iyi "$expected_message"; then
+      echo "decisive: strict typing refused the expected fixture call"
+      return 1
+    fi
+    echo "INVALID MUTANT: strict typing did not complete" >&9
+    cat "$WORK/strict_mut.log" "$WORK/strict_mut.err" >&9
+    return 2
+  fi
+  grep -Fq '[phase] bodies: pass' "$WORK/strict_mut.log"
+}
+strict_fixture="$REPO/bench/fixtures/sem_bodies_virtual_metaclass.iyi"
+body_prove prove_mutation "virtual metaclass calls dispatch to concrete metaclasses" "$MAIN_VISITOR" \
+  "    if receiver.is_a?(VirtualMetaclassType)" \
+  "    if false" -- strict_typing_at_expected "^undefined method 'new' for VirtualCopy\+\.class$" \
+  '^bodies: refused at .*sem_bodies_virtual_metaclass\.iyi:3:5 in VirtualCopy\+#dup$' || status=1
+body_prove prove_mutation "an untyped unreachable tail does not erase returns" "$MAIN_VISITOR" \
+  "      last_type = @program.no_return_type if dead_here && last_type.nil?" \
+  "      nil" -- dead_return_tail_at_expected || status=1
+strict_fixture="$REPO/bench/fixtures/sem_bodies_digest_reach.iyi"
+body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
+  "    written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)" \
+  "    false" -- strict_typing_at_expected "^undefined method 'new' for BodiesDigestReachHelper::DigestBase\+\.class$" \
+  '^bodies: refused at .*bodies_digest_reach_helper\.iyi:8:12 in BodiesDigestReachHelper::DigestBase\+#dup$' || status=1
+# A leaf Self remains nameable, so its incorrect return must still be checked.
+leaf_bad="$REPO/bench/fixtures/bodies_digest_leaf_bad.iyi"
+if "$IYI" build --no-codegen "$(native_path "$leaf_bad")" > "$WORK/leaf_bad.hosted.log" 2>&1 ||
+   ! grep -Fq 'must return LeafItem' "$WORK/leaf_bad.hosted.log"; then
+  echo "  FAIL: hosted leaf Self control did not reject"
+  status=1
+fi
+if ! "$IYI" build -o "$WORK_NATIVE/leaf_bad.compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/leaf_bad.build.log" 2>&1 ||
+   { [ "$(uname -s)" = Darwin ] && ! codesign -v --strict "$WORK/leaf_bad.compiler$EXE"; }; then
+  echo "  FAIL: leaf Self control compiler did not build"
+  status=1
+elif "$WORK/leaf_bad.compiler$EXE" "$(native_path "$leaf_bad")" -o "$WORK_NATIVE/leaf_bad.native" --pipeline typed --prelude --probe-phase > "$WORK/leaf_bad.port.log" 2>&1 ||
+     ! grep -Fq 'expected LeafItem, got String' "$WORK/leaf_bad.port.log"; then
+  echo "  FAIL: port leaf Self control did not reject"
+  status=1
+fi
+class_self_return_at_expected() {
+  "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
+  fixture="$REPO/bench/fixtures/sem_bodies_class_self_return.iyi"
+  "$ORACLE" "$(native_path "$fixture")" 2>"$WORK/body_mut_run.err" | sort > "$WORK/mo.txt" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  "$MUT_TD" "$(native_path "$fixture")" "$REPO_NATIVE/src" 2>"$WORK/body_mut_run.err" | sort > "$WORK/mp.txt" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  diff -q "$WORK/mo.txt" "$WORK/mp.txt" >/dev/null
+}
+class_self_return_at_expected || status=1
+body_prove prove_mutation "class method Self resolves to its instance type" "$MAIN_VISITOR" \
+  "return o.as(MetaclassType).instance_type if o.is_a?(MetaclassType)" \
+  "return o.as(Type) if o.is_a?(MetaclassType)" -- class_self_return_at_expected || status=1
+forward_block_at_expected() {
+  "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
+  fixture="$REPO/bench/fixtures/sem_bodies_forward_block.iyi"
+  "$ORACLE" "$(native_path "$fixture")" 2>"$WORK/body_mut_run.err" | sort > "$WORK/mo.txt" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  "$MUT_TD" "$(native_path "$fixture")" "$REPO_NATIVE/src" 2>"$WORK/body_mut_run.err" | sort > "$WORK/mp.txt" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  diff -q "$WORK/mo.txt" "$WORK/mp.txt" >/dev/null
+}
+forward_block_at_expected || status=1
+body_prove prove_mutation "forwarded proc is presented as a call block" "$MAIN_VISITOR" \
+  "      node.block = forwarded" \
+  "      nil" -- forward_block_at_expected || status=1
+array_restriction_matches() {
+  if ! "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/array_restriction_mut_build.log" 2>&1; then
+    body_build_failed "$WORK/array_restriction_mut_build.log"
+    return $?
+  fi
+  local fx="$REPO/bench/fixtures/sem_bodies_array_literal_restriction.iyi"
+  "$ORACLE" "$(native_path "$fx")" > "$WORK/array_restriction.hosted" 2>"$WORK/body_mut_run.err" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  "$MUT_TD" "$(native_path "$fx")" "$REPO_NATIVE/src" > "$WORK/array_restriction.port" 2>"$WORK/body_mut_run.err" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  diff -q "$WORK/array_restriction.hosted" "$WORK/array_restriction.port" >/dev/null
+}
+body_prove prove_mutation "generic argument restrictions accept covariant element types" "$REPO/src/compiler/semantic/match.iyi" \
+  'if restricted.nil? && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)' \
+  'if false && restricted.nil? && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)' -- array_restriction_matches || status=1
+body_prove prove_mutation "an abstract requirement is typed as an empty implementation" "$MAIN_VISITOR" \
+  '    if target_def.abstract' '    if false && target_def.abstract' -- abstract_probe_at_expected || status=1
+owner_mutant_at_expected() {
+  if ! "$IYI" build -o "$WORK_NATIVE/owner_mutant$EXE" "$REPO_NATIVE/bench/selfhost_program_owner_probe.iyi" > "$WORK/owner_mutant_build.log" 2>&1; then
+    body_build_failed "$WORK/owner_mutant_build.log"
+    return $?
+  fi
+  if ! "$WORK/owner_mutant$EXE" "$(native_path "$owner_fixture")" "$REPO_NATIVE/src" > "$WORK/owner_mutant.unsorted" 2> "$WORK/owner_mutant_run.log"; then
+    echo "INVALID MUTANT: owner probe failed to run" >&2
+    cat "$WORK/owner_mutant_run.log" >&2
+    return 2
+  fi
+  sort "$WORK/owner_mutant.unsorted" > "$WORK/owner_mutant.actual" || return 2
+  diff -u "$owner_expected" "$WORK/owner_mutant.actual"
+}
+echo
+echo "== 2e. A recursive call targets the instance still being typed"
+recursion_probe="$WORK/recursion_target_probe$EXE"
+"$IYI" build -o "$(native_path "$recursion_probe")" "$REPO_NATIVE/bench/selfhost_recursion_target_probe.iyi" > "$WORK/recursion_probe_build.log" 2>&1 || {
+  cat "$WORK/recursion_probe_build.log"
+  echo "  RECURSION: failed to build the target probe"
+  exit 1
+}
+recursion_targets_ok() {
+  "$recursion_probe" "$REPO_NATIVE/bench/fixtures/lowcall_recursion_top.iyi" "$REPO_NATIVE/src" > "$WORK/recursion_top.txt" 2>"$WORK/recursion_top.err" || return 1
+  grep -q '^cycle_a target=.* typed-params Bool$' "$WORK/recursion_top.txt" || return 1
+  "$recursion_probe" "$REPO_NATIVE/bench/fixtures/sem_bodies_recursion_state.iyi" "$REPO_NATIVE/src" > "$WORK/recursion_state.txt" 2>"$WORK/recursion_state.err" || return 1
+  awk '/^lock target=/ { id = $2; sub("target=", "", id); if (!(id in seen)) { seen[id] = 1; kinds++ } n++ } END { exit !(n == 2 && kinds == 1) }' "$WORK/recursion_state.txt" || return 1
+  "$recursion_probe" "$REPO_NATIVE/bench/fixtures/lowcall_recursive_named_mixed.iyi" "$REPO_NATIVE/src" > "$WORK/recursion_mixed.txt" 2>"$WORK/recursion_mixed.err" || return 1
+  awk '/^recursive_named_mixed target=.* typed-params Bool,Bool$/ { id = $2; if (!(id in seen)) { seen[id] = 1; kinds++ } n++ } END { exit !(n == 1 && kinds == 1) }' "$WORK/recursion_mixed.txt"
+}
+forward_recursion_targets_ok() {
+  "$recursion_probe" "$REPO_NATIVE/bench/fixtures/sem_bodies_forward_recursion.iyi" "$REPO_NATIVE/src" > "$WORK/forward_recursion_targets.txt" 2>"$WORK/forward_recursion_targets.err" || return 1
+  awk '/^forward_walk target=.* typed-params (Int32|String),Bool$/ { id = $2; if (!(id in seen)) { seen[id] = 1; kinds++ } n++ } END { exit !(n == 4 && kinds == 2) }' "$WORK/forward_recursion_targets.txt" || return 1
+  awk '/^forward_depth target=.* typed-params Bool$/ { id = $2; if (!(id in seen)) { seen[id] = 1; kinds++ } n++ } END { exit !(n == 2 && kinds == 1) }' "$WORK/forward_recursion_targets.txt" || return 1
+  "$recursion_probe" "$REPO_NATIVE/bench/fixtures/sem_bodies_forward_controls.iyi" "$REPO_NATIVE/src" > "$WORK/forward_control_targets.txt" 2>"$WORK/forward_control_targets.err" || return 1
+  awk '/^control_mixed target=.* typed-params Bool,Bool$/ { id = $2; if (!(id in seen)) { seen[id] = 1; kinds++ } n++ } END { exit !(n == 2 && kinds == 1) }' "$WORK/forward_control_targets.txt"
+}
+if forward_recursion_targets_ok; then
+  echo "  forwarded recursive calls share the matching in-progress instance"
+else
+  echo "  RECURSION: forwarded calls have incorrect target identity"
+  cat "$WORK/forward_recursion_targets.txt" "$WORK/forward_control_targets.txt" 2>/dev/null
+  status=1
+fi
+if recursion_targets_ok; then
+  echo "  recursive calls share the in-progress typed instance"
+else
+  echo "  RECURSION: a cycle call does not target the in-progress instance"
+  status=1
+fi
+recursion_fresh_clone() {
+  if ! "$IYI" build -o "$WORK_NATIVE/recursion_mutant$EXE" "$REPO_NATIVE/bench/selfhost_recursion_target_probe.iyi" > "$WORK/recursion_mutant_build.log" 2>&1; then
+    body_build_failed "$WORK/recursion_mutant_build.log"
+    return $?
+  fi
+  if ! "$WORK/recursion_mutant$EXE" "$REPO_NATIVE/bench/fixtures/lowcall_recursive_named_mixed.iyi" "$REPO_NATIVE/src" > "$WORK/recursion_mutant.txt" 2>"$WORK/recursion_mutant.err"; then
+    echo "INVALID MUTANT: recursion probe failed to run" >&2
+    cat "$WORK/recursion_mutant.err" >&2
+    return 2
+  fi
+  awk '/^recursive_named_mixed target=.* typed-params Bool,Bool$/ { id = $2; if (!(id in seen)) { seen[id] = 1; kinds++ } n++ } END { exit !(n == 1 && kinds == 1) }' "$WORK/recursion_mutant.txt"
+}
+unit_cycle_targets_ok() {
+  if ! "$IYI" build -o "$WORK_NATIVE/unit_cycle_probe$EXE" "$REPO_NATIVE/bench/selfhost_recursion_target_probe.iyi" > "$WORK/unit_cycle_build.log" 2>&1; then
+    echo "INVALID MUTANT: unit cycle probe failed to build" >&2
+    cat "$WORK/unit_cycle_build.log" >&9
+    return 2
+  fi
+  "$WORK/unit_cycle_probe$EXE" "$REPO_NATIVE/bench/fixtures/lowcall_cycle_untyped_clone.iyi" "$REPO_NATIVE/src" unit-keys "$REPO_NATIVE/bench/fixtures" > "$WORK/unit_cycle.log" 2>&1 || { cat "$WORK/unit_cycle.log" >&9; return 2; }
+  grep -Fxq 'unit-key-equal=true' "$WORK/unit_cycle.log"
+}
+unit_cycle_targets_ok || status=1
+body_prove prove_mutation "unit helper cycle uses its defining owner" "$MAIN_VISITOR" \
+  "      key_owner = owner if owner.iyi_unit" \
+  "      key_owner = rec_type if owner.iyi_unit" -- unit_cycle_targets_ok || status=1
+body_prove prove_mutation "a recursive call targets a fresh clone" "$MAIN_VISITOR" \
+  "@call_target_defs[call] = frame.definition" \
+  "@call_target_defs.delete(call)" -- recursion_fresh_clone || status=1
+named_keys_at_expected() {
+  if ! "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/named_keys_build.log" 2>&1; then
+    body_build_failed "$WORK/named_keys_build.log"
+    return $?
+  fi
+  count=$("$MUT_TD" --instances "$REPO_NATIVE/bench/fixtures/sem_bodies_named_instance_cache.iyi" "$REPO_NATIVE/src" 2>"$WORK/body_mut_run.err" | awk '/^typed instances:/ { print $3 }') || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  [ "${count:-}" = 8 ] || return 1
+  count=$("$MUT_TD" --instances "$REPO_NATIVE/bench/fixtures/sem_bodies_named_recursion_fanout.iyi" "$REPO_NATIVE/src" 2>"$WORK/body_mut_run.err" | awk '/^typed instances:/ { print $3 }') || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  [ "${count:-}" = 5 ]
+}
+forward_keys_at_expected() {
+  if ! "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/forward_keys_build.log" 2>&1; then
+    body_build_failed "$WORK/forward_keys_build.log"
+    return $?
+  fi
+  for name in sem_bodies_forward_recursion sem_bodies_forward_controls; do
+    fixture="$REPO/bench/fixtures/$name.iyi"
+    case "$name" in
+      sem_bodies_forward_recursion) expected=4 ;;
+      sem_bodies_forward_controls) expected=7 ;;
+    esac
+    if ! "$MUT_TD" --instances "$(native_path "$fixture")" "$REPO_NATIVE/src" > "$WORK/forward_instances.txt" 2>"$WORK/forward_instances.err"; then
+      echo "INVALID MUTANT: typed dump failed to run for $name" >&2
+      cat "$WORK/forward_instances.err" >&2
+      return 2
+    fi
+    count=$(awk '/^typed instances:/ { print $3 }' "$WORK/forward_instances.txt")
+    [ "${count:-}" = "$expected" ] || return 1
+    "$ORACLE" "$(native_path "$fixture")" > "$WORK/forward_hosted.txt" 2>"$WORK/forward_hosted.err" || { cat "$WORK/forward_hosted.err" >&9; return 2; }
+    if ! "$MUT_TD" "$(native_path "$fixture")" "$REPO_NATIVE/src" > "$WORK/forward_port.txt" 2>"$WORK/forward_port.err"; then
+      echo "INVALID MUTANT: typed dump failed to run for $name" >&2
+      cat "$WORK/forward_port.err" >&2
+      return 2
+    fi
+    sort "$WORK/forward_hosted.txt" > "$WORK/forward_hosted.sorted"
+    sort "$WORK/forward_port.txt" > "$WORK/forward_port.sorted"
+    diff -u "$WORK/forward_hosted.sorted" "$WORK/forward_port.sorted" || return 1
+  done
+}
+forward_keys_at_expected || status=1
+body_prove prove_mutation "forwarded block uses fresh node identity" "$MAIN_VISITOR" \
+  '    if callee.uses_block_arg?' '    if false && callee.uses_block_arg?' -- forward_keys_at_expected || status=1
+body_prove prove_mutation "forwarded stack key uses node identity" "$MAIN_VISITOR" \
+  '      key = key + block_key(target_def, blk, call_node)' '      key = key + "&#{blk.node_id}"' -- forward_keys_at_expected || status=1
+body_prove prove_mutation "forwarded cache key uses node identity" "$MAIN_VISITOR" \
+  '      key = key + block_key(origin, blk, call_node)' '      key = key + "&#{blk.node_id}"' -- forward_keys_at_expected || status=1
+body_prove prove_mutation "yielding callees share forwarded block identity" "$MAIN_VISITOR" \
+  '    if callee.uses_block_arg?' '    if true' -- forward_keys_at_expected || status=1
+body_prove prove_mutation "written captured blocks share identity" "$MAIN_VISITOR" \
+  '    "&#{block.node_id}"' '    callee.uses_block_arg? ? "&written" : "&#{block.node_id}"' -- forward_keys_at_expected || status=1
+forward_components_at_expected() {
+  if ! "$IYI" build -o "$WORK_NATIVE/forward_components$EXE" "$REPO_NATIVE/bench/fixtures/bodies_forward_block_key_probe.iyi" > "$WORK/forward_components_build.log" 2>&1; then
+    body_build_failed "$WORK/forward_components_build.log"
+    return $?
+  fi
+  local rc=0
+  body_assertion_probe 'bodies_forward_block_key_probe\.iyi:(45|46|47|48|49|53|55|68|70)' \
+    'argument type was omitted from a key|return type was omitted from a key|virtual argument type was erased|virtual return type was erased|same forwarded proc type did not share both keys|written blocks were merged|yielding blocks were merged|same-entry proc-only cache missed|proc-only cache accepted changed entry flow' \
+    "$WORK/forward_components$EXE" || rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
+  grep -Fxq 'forwarded block key components and identity controls: passed' "$WORK/body_assertion.log" || return 2
+}
+forward_components_at_expected || status=1
+body_prove prove_mutation "a cached block omits its proc-only captures" "$MAIN_VISITOR" \
+  '      node.as(ProcLiteral).def.body.accept(self)' '      nil' -- forward_components_at_expected || status=1
+body_prove prove_mutation "forwarded proc argument type is omitted" "$MAIN_VISITOR" \
+  '                    parts << "#{text.bytesize}:#{text}"' '                    nil' -- forward_components_at_expected || status=1
+body_prove prove_mutation "forwarded proc return type is omitted" "$MAIN_VISITOR" \
+  '                  text = proc_type.as(ProcInstanceType).return_type.full_name
+                  parts << "#{text.bytesize}:#{text}"' \
+  '                  text = proc_type.as(ProcInstanceType).return_type.full_name
+                  nil' -- forward_components_at_expected || status=1
+body_prove prove_mutation "forwarded proc argument type is devirtualized" "$MAIN_VISITOR" \
+  '                    text = arg_type.full_name' '                    text = arg_type.devirtualize.full_name' -- forward_components_at_expected || status=1
+body_prove prove_mutation "forwarded proc return type is devirtualized" "$MAIN_VISITOR" \
+  '                  text = proc_type.as(ProcInstanceType).return_type.full_name' '                  text = proc_type.as(ProcInstanceType).return_type.devirtualize.full_name' -- forward_components_at_expected || status=1
+body_prove prove_mutation "a call with named arguments is not cached" "$MAIN_VISITOR" \
+  '      key = key + "|named(" + entries.join(",") + ")"' \
+  '      return nil' -- named_keys_at_expected || status=1
+body_prove prove_mutation "a named argument key drops its name" "$MAIN_VISITOR" \
+  '        entries << "#{arg_name.bytesize}:#{arg_name}=#{text.bytesize}:#{text}"' \
+  '        entries << "#{text.bytesize}:#{text}"' -- named_keys_at_expected || status=1
+body_prove prove_mutation "program defs use their declared owner" "$MAIN_VISITOR" \
+  "        instance_owner = declared_owner if declared_owner.is_a?(SemanticProgram)" \
+  "        instance_owner = rec_type if declared_owner.is_a?(SemanticProgram)" -- owner_mutant_at_expected || status=1
+body_prove prove_mutation "class variable initializer uses its owner's metaclass" "$MAIN_VISITOR" \
+  "      @scope = @current_type.metaclass" \
+  "      @scope = @current_type" -- bodies_at_floor || status=1
+body_prove prove_mutation "class variable literal is guessed before body typing" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      assign_class_var(target.as(ClassVar), node.value)" \
+  "      nil" -- bodies_at_floor || status=1
+body_prove prove_mutation "lib call result type" "$MAIN_VISITOR" \
+  "set_type(node, target.result_type.as(Type))" \
+  "set_type(node, @program.nil_type)" -- bodies_at_floor || status=1
+body_prove prove_mutation "next value joins the block type" "$MAIN_VISITOR" \
+  "blk_type = merge_jump_values(child_type(blk.body), @next_types)" \
+  "blk_type = child_type(blk.body)" -- bodies_at_floor || status=1
+body_prove prove_mutation "return value joins the def type" "$MAIN_VISITOR" \
+  "body_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)" \
+  "body_type = child_type(body.as(ASTNode))" -- bodies_at_floor || status=1
+body_prove prove_mutation "self in a declared type names the receiver" "$MAIN_VISITOR" \
+  "return o.as(Type) unless o.is_a?(SemanticProgram)" \
+  "return @program unless o.is_a?(SemanticProgram)" -- bodies_at_floor || status=1
+body_prove prove_mutation "a call hits the def-instance cache" "$MAIN_VISITOR" \
+  "        return instance" \
+  "        return nil" -- bodies_at_floor || status=1
+body_prove prove_mutation "a generic instance copies its declared instance variable with the argument" "$REPO/src/compiler/types/types.iyi" \
+  "TypeQueries.replace_type_parameters(source_type, @type_vars)" \
+  "source_type" -- bodies_at_floor || status=1
+body_prove prove_mutation "an imported name is not in scope in its def's body" "$MAIN_VISITOR" \
+  "enter_file_scope(target_def)" \
+  "nil" -- bodies_at_floor || status=1
+body_prove prove_mutation "a block body is typed in the scope of the call that owns it" "$MAIN_VISITOR" \
+  "@scope = writer_scope" \
+  "@scope = @program" -- bodies_at_floor || status=1
+body_prove prove_mutation "a call to a top-level fun with a body is refused" "$MAIN_VISITOR" \
+  "return visit_global_fun_call(node, global_fun) if own.empty?" \
+  "return false if own.empty?" -- bodies_at_floor || status=1
+body_prove prove_mutation "a trait definition is typed in its own type" "$MAIN_VISITOR" \
+  "def visit(node : TraitDef) : Bool" \
+  "def visit_trait_def_off(node : TraitDef) : Bool" -- bodies_at_floor || status=1
+trait_dispatch_at_expected() {
+  if ! "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1; then
+    body_build_failed "$WORK/mut_build.log"
+    return $?
+  fi
+  "$ORACLE" "$REPO_NATIVE/bench/fixtures/sem_bodies_trait_dispatch.iyi" 2>"$WORK/body_mut_run.err" | sort > "$WORK/trait.oracle" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  "$MUT_TD" "$REPO_NATIVE/bench/fixtures/sem_bodies_trait_dispatch.iyi" "$REPO_NATIVE/src" 2>"$WORK/body_mut_run.err" | sort > "$WORK/trait.port" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
+  grep -Fxq '32:10 Call String' "$WORK/trait.oracle" &&
+    grep -Fxq '32:10 Call String' "$WORK/trait.port"
+}
+trait_dispatch_at_expected || status=1
+body_prove prove_mutation "trait implementers dispatch without argument dispatch" "$MAIN_VISITOR" \
+  "          if seen_owners.includes?(owner_name)" \
+  "          if true" -- trait_dispatch_at_expected || status=1
+body_prove prove_mutation "a proc literal is typed as a Proc" "$MAIN_VISITOR" \
+  "def visit(node : ProcLiteral) : Bool" \
+  "def visit_proc_literal_off(node : ProcLiteral) : Bool" -- bodies_at_floor || status=1
+body_prove prove_mutation "a call body is not typed in the scope of its owner" "$MAIN_VISITOR" \
+  "    enter_owner_scope(lookup_owner)" \
+  "    nil" -- bodies_at_floor || status=1
+body_prove prove_mutation "a block whose declared output is _ is checked against a type" "$MAIN_VISITOR" \
+  "unless out_node.is_a?(Underscore)" \
+  $'if out_node.is_a?(Underscore)\n                    set_type(node, @program.nil_type)\n                  else' -- typed_fixture_at_floor \
+  "$REPO/bench/fixtures/sem_bodies_block_output.iyi" || status=1
+body_prove prove_mutation "a call-site __LINE__ expands as a string" "$MAIN_VISITOR" \
+  'literal = magic.expand_node(node.location, node.end_location).at(node)' \
+  'literal = StringLiteral.new("?").at(node)' -- bodies_at_floor || status=1
+body_prove prove_mutation "if x narrows a truthy variable in its then branch" "$MAIN_VISITOR" \
+  "    filter_vars(cond_type_filters)
+    then_dead = @narrowed_out" \
+  "    nil
+    then_dead = @narrowed_out" -- bodies_at_floor || status=1
+body_prove prove_mutation "if x.nil?, unless x and !x narrow the else branch" "$MAIN_VISITOR" \
+  "    filter_vars(TypeFilters.invert(cond_type_filters))
+    else_dead = @narrowed_out" \
+  "    nil
+    else_dead = @narrowed_out" -- bodies_at_floor || status=1
+body_prove prove_mutation "while cond narrows its variable in the loop body" "$MAIN_VISITOR" \
+  "      filter_vars(cond_type_filters)" \
+  "      nil" -- bodies_at_floor || status=1
+body_prove prove_mutation "early exit in then branch narrows the rest of the body" "$MAIN_VISITOR" \
+  "        elsif then_unreachable
+          merged_vars[name] = else_var" \
+  "        elsif false
+          merged_vars[name] = else_var" -- bodies_at_floor || status=1
+bodies_verdict

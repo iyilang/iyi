@@ -1,0 +1,13 @@
+; iyi-ir 1
+module "seg_fs_store"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+; A store through %fs, which is address space 257: refused by name (bench/native_amd64_codegen_exercise.sh). Only
+; loads through %fs are lowered; a store that ignored the segment would write at the offset as if it were an address.
+define void @through_fs(i64 %off, i64 %x) {
+entry:
+  %p = inttoptr i64 %off to ptr addrspace(257)
+  volatile store i64 %x, ptr addrspace(257) %p, align 8
+  ret void
+}

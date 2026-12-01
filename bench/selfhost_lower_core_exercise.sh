@@ -1104,35 +1104,91 @@ else
   echo "FAIL: trait fixture does not match the hosted module"
   status=1
 fi
-indirect_refusal_check() {
-  local driver="$1" kind="$2"
-  "$driver" emit "$REPO_NATIVE/bench/fixtures/wait_lower_indirect_${kind}.iyi" "$WORK_NATIVE/lower_nil.oracle.ll" > "$WORK/indirect.out" 2>&1
-  local result=$?
-  if [ "$result" -eq 0 ]; then return 1; fi
-  if expected_refusal "$result" "$WORK/indirect.out" src/compiler/lower/fun.iyi "lower: indirect ${kind} above 128 bytes is not ported"; then return 0; fi
-  echo "INVALID: indirect $kind did not reach its named refusal"
-  cat "$WORK/indirect.out"
-  return 2
+# Values above 128 bytes travel through memory (hosted LLVMTyper#passed_indirectly?, the same rule on every target):
+# the callee takes a pointer and copies the bytes on entry, a result is written into a `return` slot (noalias)
+# passed last, a call snapshots an argument a later argument could change, a dispatch arm passes the argument's
+# storage, and a store writes the value's holes as zero (over a zeroed slot past IYI_HOLES_MAX holes). Each fixture
+# must lower to the hosted module, every function and the module, for darwin arm64, x86_64 SysV and Win64; a
+# broken copy of any of those steps makes a function differ, and its first differing line decides.
+INDIRECT_FIXTURES="lower_indirect_calls lower_indirect_argument lower_indirect_result"
+INDIRECT_TARGETS="darwin:aarch64-apple-darwin sysv:x86_64-unknown-linux-gnu win64:x86_64-pc-windows-msvc"
+indirect_oracles() {
+  local name spec tag
+  for name in $INDIRECT_FIXTURES; do
+    for spec in $INDIRECT_TARGETS; do
+      tag="${spec%%:*}"
+      if ! "$IYI" build --cross-compile --target "${spec#*:}" --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/${name}_$tag.o" "$REPO_NATIVE/bench/fixtures/$name.iyi" > "$WORK/${name}_$tag.log" 2>&1 || [ ! -s "$WORK/${name}_$tag.ll" ]; then
+        echo "  INVALID: $name: the hosted compiler did not emit its ${spec#*:} module"
+        cat "$WORK/${name}_$tag.log"
+        return 2
+      fi
+      awk "$CALL_TYPES" "$WORK/${name}_$tag.ll" > "$WORK/${name}_$tag.oracle.ll"
+    done
+  done
+}
+# indirect_lower <driver>: 0 when every fixture matches for every target, 1 at the first difference, 2 otherwise.
+indirect_lower() {
+  local driver="$1" name spec tag
+  for name in $INDIRECT_FIXTURES; do
+    for spec in $INDIRECT_TARGETS; do
+      tag="${spec%%:*}"
+      if ! "$driver" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/${name}_$tag.oracle.ll" > "$WORK/indirect.out" 2> "$WORK/indirect.err"; then
+        echo "INVALID: $name did not lower for ${spec#*:}: $(awk 'NR==1' "$WORK/indirect.err")"
+        return 2
+      fi
+      awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/indirect.out" && continue
+      awk -v n="$name ($tag)" '/: differs at line [0-9]+$|: (MISSING from|EXTRA in) the port$/ { sub(/^ +/, ""); at = $0; getline o; getline p; sub(/^ +/, "", o); sub(/^ +/, "", p)
+           print "decisive: " n " " at "; " substr(o, 1, 200) "; " substr(p, 1, 200); found = 1; exit } END { exit !found }' "$WORK/indirect.out" && return 1
+      echo "INVALID: $name ($tag) differs at no named function"
+      cat "$WORK/indirect.out"
+      return 2
+    done
+  done
+  return 0
 }
 indirect_mutant_check() {
   "$IYI" build -o "$WORK_NATIVE/port-indirect$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/indirect.build.log" 2>&1 || { cat "$WORK/indirect.build.log"; return 2; }
-  indirect_refusal_check "$WORK/port-indirect$EXE" "$1"
+  indirect_lower "$WORK/port-indirect$EXE"
 }
-for kind in argument result; do
-  if indirect_refusal_check "$WORK/port$EXE" "$kind"; then
-    echo "  indirect $kind above 128 bytes refused"
-    if [ "$kind" = argument ]; then
-      prove_mutation "indirect argument is not refused" "$REPO/src/compiler/lower/fun.iyi" \
-        'if low.typer.passed_indirectly?(arg_type)' 'if false && low.typer.passed_indirectly?(arg_type)' -- indirect_mutant_check argument || status=1
-    else
-      prove_mutation "indirect result is not refused" "$REPO/src/compiler/lower/fun.iyi" \
-        'if low.typer.passed_indirectly?(ret)' 'if false && low.typer.passed_indirectly?(ret)' -- indirect_mutant_check result || status=1
-    fi
-  else
-    echo "  FAIL: indirect $kind was not refused by name"
-    status=1
-  fi
-done
+echo "  values above 128 bytes passed and returned through memory, for darwin arm64, x86_64 SysV and Win64:"
+if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
+  echo "    every function and module of $INDIRECT_FIXTURES identical"
+  prove_mutation "an indirect parameter is taken by value" "$REPO/src/compiler/lower/fun.iyi" \
+    '  low.typer.passed_indirectly?(t) ? low.module.types.ptr(0) : low.typer.llvm_type(t)' '  low.typer.llvm_type(t)' -- indirect_mutant_check || status=1
+  prove_mutation "an indirect result has no return slot in the signature" "$REPO/src/compiler/lower/fun.iyi" \
+    $'  if low.typer.passed_indirectly?(ret)\n    with_slot = params.dup' $'  if false\n    with_slot = params.dup' -- indirect_mutant_check || status=1
+  prove_mutation "the return slot is not noalias" "$REPO/src/compiler/lower/fun.iyi" \
+    '    fn.param_attrs[last] << Attribute.new("noalias", 0_u64, nil, nil)' '    nil' -- indirect_mutant_check || status=1
+  prove_mutation "an indirect argument is stored as a value on entry" "$REPO/src/compiler/lower/fun.iyi" \
+    '  in_memory = passed_by_value?(arg_type) && param.type.pointer?' '  in_memory = false' -- indirect_mutant_check || status=1
+  prove_mutation "the entry copy of an indirect argument is a memmove" "$REPO/src/compiler/lower/fun.iyi" \
+    '      copy_value(low, pointer, param, arg_type, true)' '      copy_value(low, pointer, param, arg_type, false)' -- indirect_mutant_check || status=1
+  prove_mutation "the copy into the return slot is a memmove" "$REPO/src/compiler/lower/fun.iyi" \
+    '  store_indirect_value(low, value, return_type, slot, true)' '  store_indirect_value(low, value, return_type, slot, false)' -- indirect_mutant_check || status=1
+  prove_mutation "a call passes no return slot" "$REPO/src/compiler/lower/call.iyi" \
+    $'  if low.typer.passed_indirectly?(ret)\n    slot = low.alloca' $'  if false\n    slot = low.alloca' -- indirect_mutant_check || status=1
+  prove_mutation "an argument a later call can change is not snapshotted" "$REPO/src/compiler/lower/call.iyi" \
+    '      unless later_arguments_inert?(arguments, i)' '      unless true' -- indirect_mutant_check || status=1
+  prove_mutation "an argument followed by variables is snapshotted" "$REPO/src/compiler/lower/call.iyi" \
+    $'def later_arguments_inert?(arguments : Array(ASTNode), index : Int32) : Bool\n  j = index + 1' $'def later_arguments_inert?(arguments : Array(ASTNode), index : Int32) : Bool\n  return false\n  j = index + 1' -- indirect_mutant_check || status=1
+  prove_mutation "a dispatch arm loads an indirect argument" "$REPO/src/compiler/lower/call.iyi" \
+    '      if low.typer.passed_indirectly?(params[i]) && primitive_name(arm.definition.body).nil?' '      if false' -- indirect_mutant_check || status=1
+  prove_mutation "a same-type assign of an indirect value loads it" "$REPO/src/compiler/lower/cast.iyi" \
+    '    if value.type.pointer? && low.typer.passed_indirectly?(target)' '    if false' -- indirect_mutant_check || status=1
+  prove_mutation "a local assign of an indirect value loads it" "$REPO/src/compiler/lower/lower.iyi" \
+    ' || (v.type.pointer? && low.typer.passed_indirectly?(vt))' '' -- indirect_mutant_check || status=1
+  prove_mutation "the instance a generated new allocates is loaded when it is passed indirectly" "$REPO/src/compiler/lower/call.iyi" \
+    '      if passed_by_value?(allocated_type) && !low.typer.passed_indirectly?(allocated_type)' '      if passed_by_value?(allocated_type)' -- indirect_mutant_check || status=1
+  prove_mutation "an indirect store leaves its holes" "$REPO/src/compiler/lower/cast.iyi" \
+    $'  copy_value(low, pointer, value, type, fresh)\n  clear_holes(low, pointer, type, holes)' '  copy_value(low, pointer, value, type, fresh)' -- indirect_mutant_check || status=1
+  prove_mutation "a value with more holes than IYI_HOLES_MAX is not copied over a zeroed slot" "$REPO/src/compiler/lower/cast.iyi" \
+    '  if holes.size // 2 > IYI_HOLES_MAX' '  if false' -- indirect_mutant_check || status=1
+  prove_mutation "a store over a zeroed slot that may overlap skips its temporary" "$REPO/src/compiler/lower/cast.iyi" \
+    $'    unless fresh\n      temporary' $'    if false\n      temporary' -- indirect_mutant_check || status=1
+else
+  echo "    FAIL: values passed through memory do not lower to the hosted module (see above)"
+  status=1
+fi
 # The long-string name: a string constant longer than 18 bytes is named by its first 19 bytes and `...` (hosted
 # codegen.cr:3463). The fixture's module differs only in the String type id (NEEDS.md row 16), so the gate
 # compares the name in the port's own module text rather than the whole module.

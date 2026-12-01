@@ -44,7 +44,7 @@ module compiler/lower/call
 # The AST node is named `Compiler::Syntax::Ast::Call` because this module is itself
 # `compiler/lower/call`, and inside it the name `Call` means this module.
 
-import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, Def, Generic, InstanceVar, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, SymbolLiteral, Var, SizeOf, TypeOf}
+import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, Def, Generic, InstanceVar, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, StringLiteral, SymbolLiteral, Var, SizeOf, TypeOf}
 import compiler/ir/function::{Function, Global, TlsModel}
 import compiler/ir/inst::{CallConv, Inst}
 import compiler/ir/intrinsics::{IntrinsicId, IntrinsicMatch, intrinsic_match, intrinsic_signature}
@@ -54,7 +54,7 @@ import compiler/lower/block::{NoReturnPhi, alloca_local, join_pointer}
 import compiler/lower/locals::{LocalOrder, reset_nil_slot, reset_nilable_locals}
 import compiler/lower/closure::{allocate_closure}
 import compiler/lower/context::{Lowerer, LowerContext, LowerVar}
-import compiler/lower/cast::{assign, clear_value_holes, to_rhs, type_id_value, upcast, downcast, pointer_of_value, type_id_of_value, mixed_type_id_of_pointer, match_type_id}
+import compiler/lower/cast::{assign, clear_value_holes, copy_value, to_rhs, type_id_value, upcast, downcast, pointer_of_value, type_id_of_value, mixed_type_id_of_pointer, match_type_id}
 import compiler/lower/ensure::{set_ensure_exception_handler}
 import compiler/semantic/closures::{ClosureFacts}
 import compiler/lower/fun::{block_ended?, def_context_type, target_def_fun, visit_node}
@@ -265,8 +265,9 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       end
       allocated_type = inst.is_a?(MetaclassType) ? inst.as(MetaclassType).instance_type : inst
       # A class's `_` holds the pointer itself (hosted allocate of a reference type); a struct's holds the value
-      # loaded from the zeroed instance.
-      if passed_by_value?(allocated_type)
+      # loaded from the zeroed instance, unless it is passed indirectly: then `_` is copied from the instance's
+      # memory (hosted store_value).
+      if passed_by_value?(allocated_type) && !low.typer.passed_indirectly?(allocated_type)
         low.last = load_aligned(low, low.typer.llvm_type(allocated_type), ptr, "")
       else
         low.last = ptr
@@ -769,7 +770,14 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
           passed = downcast(low, passed, params[i], arg_types[i], true)
         end
       end
-      passed = to_rhs(low, passed, params[i]) if passed_by_value?(params[i]) && passed.type.pointer?
+      # Hosted codegen_dispatch: each argument is a `%argN` variable, so an indirect one is passed as its storage.
+      if low.typer.passed_indirectly?(params[i]) && primitive_name(arm.definition.body).nil?
+        unless passed.type.pointer?
+          pending_visit_node("an indirectly passed #{params[i].full_name} argument held as a value, not in memory (hosted call.cr: codegen_dispatch)")
+        end
+      elsif passed_by_value?(params[i]) && passed.type.pointer?
+        passed = to_rhs(low, passed, params[i])
+      end
       arm_values << passed
       i += 1
     end
@@ -829,7 +837,25 @@ end
 
 # Emit the call after its receiver, arguments and optional captured block are evaluated.
 pub def emit_def_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, func : Function, self_value : Value?, values : Array(Value), ret : Type) : Nil
-  inst = low.builder.call(func.fn_type, func, call_arguments(self_value, values), "")
+  args = call_arguments(self_value, values)
+  # Hosted codegen_call_or_invoke (call.cr:641-648, 699-700): a result passed indirectly is written by the callee
+  # into a slot of this frame, passed last; the call's value is that slot.
+  return_slot : Value? = nil
+  if low.typer.passed_indirectly?(ret)
+    slot = low.alloca(low.typer.llvm_type(ret), "")
+    args << slot
+    return_slot = slot
+  end
+  inst = low.builder.call(func.fn_type, func, args, "")
+  if slot = return_slot
+    # As a by-value result's spill below: the slot is the call's value only when it is wanted.
+    if low.needs_value
+      low.spill_node = node.object_id
+      low.spill_slot = slot
+    end
+    low.last = low.needs_value && low.receiver_unused != node.object_id ? slot : llvm_nil(low)
+    return
+  end
   # Hosted codegen_call_or_invoke: a NoReturn call ends its block with `unreachable`, and its value is nil.
   if ret.is_a?(NoReturnType)
     low.builder.unreachable
@@ -1122,6 +1148,7 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
     block_ctx.nil_resets = owner.local_storage.nil_resets
   end
   block_ctx.return_type = caller.return_type
+  block_ctx.indirect_return = caller.indirect_return
   block_ctx.return_phi = caller.return_phi
   block_ctx.return_target = caller.return_target
   block_ctx.block_node = caller.block_node
@@ -1298,7 +1325,10 @@ pub def copy_args(low : Lowerer, def_node : Def, arg_types : Array(Type), values
     v = var.as(LowerVar)
     t = arg_types[i]
     ir = low.typer.llvm_type(t)
-    if passed_by_value?(t)
+    if low.typer.passed_indirectly?(t) && values[i].type.pointer?
+      # Hosted create_local_copy_of_arg: a value passed indirectly is the caller's bytes, which `assign` copies.
+      assign(low, v.pointer, v.type, t, values[i])
+    elsif passed_by_value?(t)
       temp = low.alloca(ir, "")
       value = values[i]
       stored = value.type.pointer? ? to_rhs(low, value, t) : value
@@ -1604,7 +1634,19 @@ pub def lower_args(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node :
       passed = pointer_of_value(low, arg_node, passed, at) if at.is_a?(MixedUnionType) && at.full_name != target_type.full_name
       converted = downcast(low, passed, target_type, at, true)
     end
-    if passed_by_value?(target_type) && converted.type.pointer?
+    if low.typer.passed_indirectly?(target_type)
+      # Hosted prepare_call_args (call.cr:163-172): the callee gets a pointer to the caller's bytes and copies them on
+      # entry. A later argument that can run code may write where this one points, so unless every later argument is
+      # inert the value is first copied to a slot of its own.
+      unless converted.type.pointer?
+        pending_visit_node("an indirectly passed #{target_type.full_name} argument held as a value, not in memory (hosted call.cr: prepare_call_args)")
+      end
+      unless later_arguments_inert?(arguments, i)
+        snapshot = low.alloca(low.typer.llvm_type(target_type), "")
+        copy_value(low, snapshot, converted, target_type, true)
+        converted = snapshot
+      end
+    elsif passed_by_value?(target_type) && converted.type.pointer?
       converted = to_rhs(low, converted, target_type)
     end
     values << converted
@@ -1613,6 +1655,20 @@ pub def lower_args(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node :
   end
   low.needs_value = wants
   {arg_types, values}
+end
+
+# Hosted `inert_argument?` (call.cr:214-221) of every argument after *index*: a variable, an instance variable or a
+# literal, which cannot run code that writes where an earlier argument points.
+def later_arguments_inert?(arguments : Array(ASTNode), index : Int32) : Bool
+  j = index + 1
+  while j < arguments.size
+    a = arguments[j]
+    unless a.is_a?(Var) || a.is_a?(InstanceVar) || a.is_a?(NilLiteral) || a.is_a?(BoolLiteral) || a.is_a?(NumberLiteral) || a.is_a?(CharLiteral) || a.is_a?(StringLiteral) || a.is_a?(SymbolLiteral)
+      return false
+    end
+    j += 1
+  end
+  true
 end
 
 # The hosted `responds_to?` (RespondsTo, expanded by the hosted typer to a Bool literal): true when the

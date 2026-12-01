@@ -1,0 +1,248 @@
+# Values above 128 bytes travel through memory (hosted LLVMTyper#passed_indirectly?): an iyi function takes a pointer
+# to the caller's bytes and copies them on entry, and writes a result into a slot of the caller's frame passed last
+# (`return`, noalias). `Large` has a hole after its tag, which every store of it writes as zero; `Holey` has more
+# holes than IYI_HOLES_MAX, so a store of it zeroes the slot and copies the value over it. Exits 7.
+struct Large
+  @tag : Int8
+  @a : Int64
+  @b : Int64
+  @c : Int64
+  @d : Int64
+  @e : Int64
+  @f : Int64
+  @g : Int64
+  @h : Int64
+  @i : Int64
+  @j : Int64
+  @k : Int64
+  @l : Int64
+  @m : Int64
+  @n : Int64
+  @o : Int64
+  @p : Int64
+  @q : Int64
+
+  def initialize(value : Int64)
+    @tag = 1_i8
+    @a = value
+    @b = value
+    @c = value
+    @d = value
+    @e = value
+    @f = value
+    @g = value
+    @h = value
+    @i = value
+    @j = value
+    @k = value
+    @l = value
+    @m = value
+    @n = value
+    @o = value
+    @p = value
+    @q = value
+  end
+
+  def value : Int64
+    @q
+  end
+
+  # A method that takes and returns a value above 128 bytes: both travel through memory.
+  def bump(other : Large) : Large
+    Large.new(@q &+ other.value)
+  end
+end
+
+struct Pair
+  def initialize(@small : Int8, @wide : Int64)
+  end
+end
+
+struct Holey
+  @p0 : Pair
+  @p1 : Pair
+  @p2 : Pair
+  @p3 : Pair
+  @p4 : Pair
+  @p5 : Pair
+  @p6 : Pair
+  @p7 : Pair
+  @p8 : Pair
+  @p9 : Pair
+  @p10 : Pair
+  @p11 : Pair
+  @p12 : Pair
+  @p13 : Pair
+  @p14 : Pair
+  @p15 : Pair
+  @p16 : Pair
+  @p17 : Pair
+  @p18 : Pair
+  @p19 : Pair
+  @p20 : Pair
+  @p21 : Pair
+  @p22 : Pair
+  @p23 : Pair
+  @p24 : Pair
+  @p25 : Pair
+  @p26 : Pair
+  @p27 : Pair
+  @p28 : Pair
+  @p29 : Pair
+  @p30 : Pair
+  @p31 : Pair
+  @p32 : Pair
+  @p33 : Pair
+  @p34 : Pair
+  @p35 : Pair
+  @p36 : Pair
+  @p37 : Pair
+  @p38 : Pair
+  @p39 : Pair
+  @p40 : Pair
+  @p41 : Pair
+  @p42 : Pair
+  @p43 : Pair
+  @p44 : Pair
+  @p45 : Pair
+  @p46 : Pair
+  @p47 : Pair
+  @p48 : Pair
+  @p49 : Pair
+  @p50 : Pair
+  @p51 : Pair
+  @p52 : Pair
+  @p53 : Pair
+  @p54 : Pair
+  @p55 : Pair
+  @p56 : Pair
+  @p57 : Pair
+  @p58 : Pair
+  @p59 : Pair
+  @p60 : Pair
+  @p61 : Pair
+  @p62 : Pair
+  @p63 : Pair
+  @p64 : Pair
+
+  def initialize(pair : Pair)
+    @p0 = pair
+    @p1 = pair
+    @p2 = pair
+    @p3 = pair
+    @p4 = pair
+    @p5 = pair
+    @p6 = pair
+    @p7 = pair
+    @p8 = pair
+    @p9 = pair
+    @p10 = pair
+    @p11 = pair
+    @p12 = pair
+    @p13 = pair
+    @p14 = pair
+    @p15 = pair
+    @p16 = pair
+    @p17 = pair
+    @p18 = pair
+    @p19 = pair
+    @p20 = pair
+    @p21 = pair
+    @p22 = pair
+    @p23 = pair
+    @p24 = pair
+    @p25 = pair
+    @p26 = pair
+    @p27 = pair
+    @p28 = pair
+    @p29 = pair
+    @p30 = pair
+    @p31 = pair
+    @p32 = pair
+    @p33 = pair
+    @p34 = pair
+    @p35 = pair
+    @p36 = pair
+    @p37 = pair
+    @p38 = pair
+    @p39 = pair
+    @p40 = pair
+    @p41 = pair
+    @p42 = pair
+    @p43 = pair
+    @p44 = pair
+    @p45 = pair
+    @p46 = pair
+    @p47 = pair
+    @p48 = pair
+    @p49 = pair
+    @p50 = pair
+    @p51 = pair
+    @p52 = pair
+    @p53 = pair
+    @p54 = pair
+    @p55 = pair
+    @p56 = pair
+    @p57 = pair
+    @p58 = pair
+    @p59 = pair
+    @p60 = pair
+    @p61 = pair
+    @p62 = pair
+    @p63 = pair
+    @p64 = pair
+  end
+end
+
+class Left
+  def take(value : Large) : Large
+    Large.new(value.value &+ 1_i64)
+  end
+end
+
+class Right
+  def take(value : Large) : Large
+    value
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+# An explicit return and the body's value both write the caller's slot.
+def make(seed : Int64) : Large
+  return Large.new(seed) if seed == 0_i64
+  Large.new(seed &+ 1_i64)
+end
+
+# `a` is assigned in the body, so it gets a slot of its own, copied from the caller's bytes.
+def total(a : Large, b : Large) : Int64
+  a = b if a.value == 0_i64
+  a.value &+ b.value
+end
+
+def pick(left : Bool) : Left | Right
+  left ? Left.new : Right.new
+end
+
+# `kept` is not a fresh slot: the value goes through a temporary before the slot is zeroed.
+def keep(value : Holey) : Holey
+  kept = value
+  kept
+end
+
+first = make(2_i64)
+# `first` is followed by a call, which may write where it points: it is copied to a slot first.
+sum = total(first, make(4_i64))
+# A variable cannot run code: `first` is passed where it is.
+same = total(first, first)
+bumped = first.bump(make(0_i64))
+# A call dispatched on its receiver passes each arm the argument's storage, and each arm writes the slot.
+via = pick(true).take(first)
+keep(Holey.new(Pair.new(1_i8, 2_i64)))
+LibC.exit(sum == 8_i64 && same == 6_i64 && bumped.value == 3_i64 && via.value == 4_i64 ? 7 : 1)

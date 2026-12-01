@@ -240,6 +240,9 @@ pub def lower_proc_literal(low : Lowerer, node : ProcLiteral) : Nil
     refuse_port("a proc literal whose body is #{body_t.as(Type).full_name} and returns #{proc.return_type.full_name} (hosted upcast of the return, not ported)")
   end
 
+  if proc.arg_types.any? { |at| low.typer.passed_indirectly?(at) } || low.typer.passed_indirectly?(proc.return_type)
+    refuse_port("a proc literal #{proc_type.full_name} that passes a value above 128 bytes through memory (hosted fun.cr: codegen_fun_signature_non_external, is_fun_literal)")
+  end
   name = proc_literal_name(low, node, proc_type)
   params = [] of IrType
   params << low.module.types.ptr(0) if closure

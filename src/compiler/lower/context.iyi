@@ -69,6 +69,9 @@ pub class LowerContext
   getter type : Type?
   getter vars : Hash(String, LowerVar)
   property return_type : Type?
+  # The caller's slot a result passed indirectly is written into, the function's last parameter (hosted
+  # Context#indirect_return); nil when the function returns its value. A block inlined here keeps it.
+  property indirect_return : Value?
   # True for the unit that begin_main_function makes (`__crystal_main`): a return there has no def to leave.
   property top_level : Bool
   # The union type of each variable the function's body assigns more than one type (the analysis's
@@ -106,6 +109,7 @@ pub class LowerContext
 
   def initialize(@fun : Function, @fun_type : IrType, @type : Type?, @vars : Hash(String, LowerVar))
     @return_type = nil
+    @indirect_return = nil
     @top_level = false
     @var_unions = nil
     @nil_resets = nil

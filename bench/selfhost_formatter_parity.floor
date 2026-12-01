@@ -405,6 +405,7 @@ bench/fixtures/lowglob_const_arg.iyi
 bench/fixtures/lowglob_const_bool.iyi
 bench/fixtures/lowglob_const_call.iyi
 bench/fixtures/lowglob_const_float.iyi
+bench/fixtures/lowglob_const_large_struct.iyi
 bench/fixtures/lowglob_const_literal.iyi
 bench/fixtures/lowglob_const_macro.iyi
 bench/fixtures/lowglob_const_namespace.iyi
@@ -1157,7 +1158,6 @@ bench/fixtures/wait_lowconst_float_fraction.iyi
 bench/fixtures/wait_lowconst_path_float.iyi
 bench/fixtures/wait_lower_gc_layout_table.iyi
 bench/fixtures/wait_lower_pointerof_lib_fun.iyi
-bench/fixtures/wait_lowglob_const_large_struct.iyi
 bench/selfhost_abstract_requirement_probe.iyi
 bench/selfhost_arg_arms_probe.iyi
 bench/selfhost_bare_splat_arity_probe.iyi

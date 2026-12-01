@@ -21,7 +21,7 @@ import compiler/lower/helpers::{build_string_constant, int1, llvm_nil, load_alig
 import compiler/lower/pending::{refuse_port}
 import compiler/lower/globals::{ConstState}
 import compiler/lower/symbols::{symbol_index}
-import compiler/lower/cast::{assign, to_lhs, type_id_value}
+import compiler/lower/cast::{assign, copy_value, to_lhs, type_id_value}
 import compiler/lower/typer::{passed_by_value?}
 import compiler/types/types::{TupleInstanceType}
 import compiler/types/types::{IntegerType}
@@ -213,13 +213,13 @@ pub def const_ir_type(low : Lowerer, const : Compiler::Semantic::TopLevel::Const
 end
 
 # Small by-value aggregates are stored by loading their value from the address
-# produced by the expression. Larger aggregates require the hosted copy_value.
+# produced by the expression; one passed indirectly is copied (make_const_init_function).
 pub def check_const_type(low : Lowerer, const : Compiler::Semantic::TopLevel::Const, ir : IrType) : Nil
   if ir.int? || ir.float? || ir.pointer?
     return
   end
   t = low.analysed.type_of?(const.value).as(Type)
-  if !passed_by_value?(t) || low.typer.passed_indirectly?(t)
+  if !passed_by_value?(t)
     refuse_port("lower: constant #{const.full_name} requires an unsupported aggregate initializer (hosted const.cr: create_initialize_const_function)")
   end
 end
@@ -422,7 +422,12 @@ pub def make_const_init_function(low : Lowerer, const : Compiler::Semantic::TopL
     st.initializer = val
   else
     t = low.analysed.type_of?(const.value).as(Type)
-    if passed_by_value?(t)
+    if low.typer.passed_indirectly?(t) && val.type.pointer?
+      # Hosted create_initialize_const_function (const.cr:202-204): a value passed indirectly is copied from memory
+      # into the zeroed global, which may overlap it.
+      global.initializer = low.builder.const_zero(ir)
+      copy_value(low, global, val, t, false)
+    elsif passed_by_value?(t)
       global.initializer = low.builder.const_zero(ir)
       assign(low, global, t, t, val)
     else

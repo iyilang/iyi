@@ -25,6 +25,11 @@ pub class MacroBindings
     end
     owner = owner.devirtualize
     facts = MacroTypeFacts.new
+    if owner.is_a?(GenericClassType) || owner.is_a?(GenericModuleType)
+      facts.bare_name = owner.full_name
+    elsif owner.is_a?(GenericClassInstanceType)
+      facts.bare_name = owner.as(GenericClassInstanceType).generic_type.full_name
+    end
     if owner.is_a?(EnumType)
       facts.constants_known = true
       facts.annotations_known = true

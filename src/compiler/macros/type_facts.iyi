@@ -31,6 +31,9 @@ pub class MacroTypeFacts
   # Hosted TypeNode.has_constant? (methods.cr:2758-2760) asks the type's own types table. A
   # caller that holds that table supplies the question (the program, for `@top_level`).
   property has_type : Proc(String, Bool)? = nil
+  # The type's name without generic arguments, hosted `to_s(generic_args: false)` (types.cr:2225-2235, 2480-2482):
+  # `Box` for `Box(T)` and for `Box(Int32)`. Nil when the caller did not work it out.
+  property bare_name : String? = nil
 
   def initialize
     @constants = Hash(String, String).new

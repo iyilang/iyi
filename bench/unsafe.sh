@@ -36,7 +36,10 @@
 #      travels, is declared on the far side too (#204): the importer builds
 #      against the artifact with the source gone and prints what it stored.
 #   6. A program that faults in its own marked module is told so: the
-#      memory-fault message names the module.
+#      memory-fault message names the module. A parallel spawn whose block
+#      reaches the program's own marked module only through a cycle of
+#      calls is noted under `--explain-spawn`, entered at either def of
+#      the cycle; a spawn that does not reach it is not.
 #   7. `--crystal` and `.cr` files are unaffected: a `.cr` program that
 #      reads through a `Pointer` builds under `--crystal`.
 set -u
@@ -515,6 +518,51 @@ if [ "$code" -eq 0 ] || ! grep -qF "this program's own are fault.iyi" fault.log;
   echo "the fault (exit $code) did not name fault.iyi:"; cat fault.log; exit 1
 fi
 echo "  died:     exit $code, $(grep -m1 -o "this program's own are fault.iyi[^;.]*" fault.log)"
+
+step "a spawn that reaches an own unsafe module through a cycle of calls is noted"
+mkdir -p reach/raw
+cat > reach/raw/peek.iyi <<'IYI'
+@[Unsafe("reads a string's first byte through its pointer")]
+module raw/peek
+
+pub def peek(text : String) : Int32
+  text.to_unsafe.value.to_i32
+end
+IYI
+cat > reach/main.iyi <<'IYI'
+module main
+
+import raw/peek::{peek}
+
+def walk(n : Int32) : Int32
+  n <= 0 ? peek("x") : step(n - 1)
+end
+
+def step(n : Int32) : Int32
+  walk(n) + 1
+end
+
+def plain(n : Int32) : Int32
+  n * 2
+end
+
+group do |g|
+  g.spawn { walk(3) }
+  g.spawn { step(3) }
+  g.spawn { plain(3) }
+end
+IYI
+(cd reach && "$IYI" check --explain-spawn main.iyi) > reach.log 2>&1
+tr '\\' '/' < reach.log > reach.said
+for at in 18 19; do
+  if ! grep -qF "main.iyi:$at:5: note: spawn reaches unsafe code in raw/peek" reach.said; then
+    echo "the spawn at line $at was not noted as reaching raw/peek:"; cat reach.log; exit 1
+  fi
+done
+if grep -qF "main.iyi:20:5: note: spawn reaches unsafe code" reach.said; then
+  echo "the spawn at line 20 reaches no unsafe code, but was noted:"; cat reach.log; exit 1
+fi
+echo "  noted:    the spawns at lines 18 and 19, not 20"
 
 # ── 7. Crystal is unaffected ─────────────────────────────────────────────
 step "a .cr program reads through a Pointer under --crystal"

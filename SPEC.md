@@ -1096,7 +1096,7 @@ Checking it moved two things and left the shape alone.
 |---|---|---|
 | Compiler | 24,984 lines, **written in Crystal** | 156,841 lines, Crystal, forked |
 | Library | 8,161 lines (3,551 of it core) | 37,353-line own prelude + 131,326 in std |
-| Specs | 21,146 lines | 18,330 for iyi |
+| Specs | 21,146 lines | 18,342 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
 | Own status line | *"pre-alpha: we are still designing the language"* | design largely settled, 0.2.0 released, a language written in it |

@@ -115,7 +115,9 @@ describe Iyi::CacheDir do
         Iyi::CacheDir.asking = false
       end
       Iyi::CacheDir.deleted_held.should eq([true])
-      File.exists?(old).should be_false
+      # What it removed; the directory itself may outlast a scanner's look.
+      File.exists?(File.join(old, "program.o")).should be_false
+      File.exists?(File.join(old, "compiler.lock")).should be_false
     end
   end
 
@@ -222,28 +224,35 @@ describe Iyi::CacheDir do
         started = Channel(Nil).new(1)
         handle = LibC::HANDLE.null
         waiter = nil
-        File.open(lock, "a") do |removal|
-          removal.flock_exclusive
-          waiter = Fiber::ExecutionContext::Isolated.new("waiter") do
-            started.send(nil)
-            Iyi::CacheDir.instance.hold(build).close
-            answer.send(nil)
-          rescue ex
-            answer.send(ex)
+        begin
+          File.open(lock, "a") do |removal|
+            removal.flock_exclusive
+            waiter = Fiber::ExecutionContext::Isolated.new("waiter") do
+              started.send(nil)
+              Iyi::CacheDir.instance.hold(build).close
+              answer.send(nil)
+            rescue ex
+              answer.send(ex)
+            end
+            started.receive
+            sleep 300.milliseconds # long enough to have opened the lock and be waiting
+            handle = delete_pending(lock)
           end
-          started.receive
-          sleep 300.milliseconds # long enough to have opened the lock and be waiting
-          handle = delete_pending(lock)
+          sleep 200.milliseconds
+          LibC.CloseHandle(handle)
+          handle = LibC::HANDLE.null
+          select
+          when given = answer.receive
+            raise given if given
+          when timeout(30.seconds)
+            fail "the build was never given its lock"
+          end
+        ensure
+          # On a red run too, so that the build is not still asking when the
+          # directory goes.
+          LibC.CloseHandle(handle) unless handle.null?
+          waiter.try(&.wait)
         end
-        sleep 200.milliseconds
-        LibC.CloseHandle(handle)
-        select
-        when given = answer.receive
-          raise given if given
-        when timeout(30.seconds)
-          fail "the build was never given its lock"
-        end
-        waiter.try(&.wait)
         File.exists?(lock).should be_true
       end
     end
@@ -255,9 +264,10 @@ describe Iyi::CacheDir do
         build = File.join(root, "build")
         Dir.mkdir_p(build)
         handle = delete_pending(build)
+        stuck = nil
         begin
           answer = Channel(Exception?).new(1)
-          Fiber::ExecutionContext::Isolated.new("stuck") do
+          stuck = Fiber::ExecutionContext::Isolated.new("stuck") do
             Iyi::CacheDir.instance.hold(build).close
             answer.send(nil)
           rescue ex
@@ -271,6 +281,7 @@ describe Iyi::CacheDir do
           end
         ensure
           LibC.CloseHandle(handle)
+          stuck.try(&.wait)
         end
       end
     end
@@ -288,7 +299,8 @@ describe Iyi::CacheDir do
         raise RuntimeError.from_winerror("CreateFileW") if handle == LibC::INVALID_HANDLE_VALUE
         begin
           started = Time.instant
-          expect_raises(File::Error, /another process/) { Iyi::CacheDir.instance.hold(build) }
+          ex = expect_raises(File::Error) { Iyi::CacheDir.instance.hold(build) }
+          ex.os_error.should eq(WinError::ERROR_SHARING_VIOLATION)
           # A wait is REMOVAL_WAITS sleeps, five seconds and more.
           (Time.instant - started).should be < 1.second
         ensure

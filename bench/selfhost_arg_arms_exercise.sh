@@ -276,8 +276,8 @@ prove_mutation 'autocast stops after the first matching owner level' "$REPO/src/
   '      if signature.autocast_nodes && matches.size > level_start' \
   '      if false' -- check_arms || status=1
 prove_mutation 'a supplied block can bind free names in its output' "$REPO/src/compiler/semantic/match.iyi" \
-  '                    deferred = FreeBindings.mentions?(output, [free_names[j]])' \
-  '                    deferred = false' -- check_arms || status=1
+  '                    deferred = true if FreeBindings.mentions?(output, [free_names[j]])' \
+  '                    nil' -- check_arms || status=1
 prove_mutation 'bare splats allow named-only trailing parameters' "$REPO/src/compiler/semantic/match.iyi" \
   '      if count > k + 1 && !definition.args[k].name.empty?' \
   '      if count > k + 1' -- check_arms || status=1

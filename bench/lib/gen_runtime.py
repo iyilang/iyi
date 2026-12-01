@@ -3,6 +3,7 @@
 
   builtins_text.iyi            from builtins.ir            (the native runtime helpers)
   start_linux_amd64_text.iyi  from start_linux_x86_64.ir  (the x86_64 Linux start code)
+  start_windows_amd64_text.iyi  from start_windows_x86_64.ir  (the x86_64 Windows start code)
 
 The compiler carries each as a string in a module, so a native build needs no file at run time.
 `--check` exits 1 when a committed module differs from what its IR would generate (the gate runs it that way).
@@ -17,6 +18,7 @@ RT = ROOT / "src/compiler/native/rt"
 TEXTS = [
     ("builtins.ir", "builtins_text", "builtins_ir", "The native runtime's IR text"),
     ("start_linux_x86_64.ir", "start_linux_amd64_text", "start_linux_x86_64_ir", "The x86_64 Linux start code's IR text"),
+    ("start_windows_x86_64.ir", "start_windows_amd64_text", "start_windows_x86_64_ir", "The x86_64 Windows start code's IR text"),
 ]
 
 

@@ -1,0 +1,214 @@
+; iyi-ir 1
+module "win64_frames"
+target triple = "x86_64-pc-windows-msvc"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Frames and the internal convention on Windows, against win64_frames_twin.c (bench/native_win64_codegen_exercise.sh).
+;   - mk9_big returns nine words, which travel in memory: the buffer's address arrives in rax, and the function has
+;     two pages of locals, so its prologue calls __chkstk with the size in rax and must hand the address back;
+;   - spread takes six integers and six doubles, four of each in registers (rcx rdx r8 r9, xmm0..xmm3) and two of
+;     each in the outgoing area, and returns four integers and four doubles in rax rdx rcx r8 and xmm0..xmm3;
+;   - keep holds ten doubles and eight integers across internal calls, in xmm6..xmm15 and the callee-saved general
+;     registers, which the callee's own frame saves and restores.
+declare external i32 @printf(ptr, ...)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+%T9 = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }
+%R8 = type { i64, i64, i64, i64, double, double, double, double }
+
+define internal iyicc %T9 @mk9_big(i64 %a) {
+entry:
+  %buf = alloca [8192 x i8], align 1
+  %last = getelementptr [8192 x i8], ptr %buf, i64 0, i64 8191
+  store i8 5, ptr %buf, align 1
+  store i8 6, ptr %last, align 1
+  %b0 = load i8, ptr %buf, align 1
+  %b1 = load i8, ptr %last, align 1
+  %e0 = sext i8 %b0 to i64
+  %e1 = sext i8 %b1 to i64
+  %base0 = add i64 %a, %e0
+  %base = add i64 %base0, %e1
+  %p = alloca %T9, align 8
+  %g0 = getelementptr %T9, ptr %p, i64 0, i32 0
+  %v0 = add i64 %base, 0
+  store i64 %v0, ptr %g0, align 8
+  %g1 = getelementptr %T9, ptr %p, i64 0, i32 1
+  %v1 = add i64 %base, 1
+  store i64 %v1, ptr %g1, align 8
+  %g2 = getelementptr %T9, ptr %p, i64 0, i32 2
+  %v2 = add i64 %base, 4
+  store i64 %v2, ptr %g2, align 8
+  %g3 = getelementptr %T9, ptr %p, i64 0, i32 3
+  %v3 = add i64 %base, 9
+  store i64 %v3, ptr %g3, align 8
+  %g4 = getelementptr %T9, ptr %p, i64 0, i32 4
+  %v4 = add i64 %base, 16
+  store i64 %v4, ptr %g4, align 8
+  %g5 = getelementptr %T9, ptr %p, i64 0, i32 5
+  %v5 = add i64 %base, 25
+  store i64 %v5, ptr %g5, align 8
+  %g6 = getelementptr %T9, ptr %p, i64 0, i32 6
+  %v6 = add i64 %base, 36
+  store i64 %v6, ptr %g6, align 8
+  %g7 = getelementptr %T9, ptr %p, i64 0, i32 7
+  %v7 = add i64 %base, 49
+  store i64 %v7, ptr %g7, align 8
+  %g8 = getelementptr %T9, ptr %p, i64 0, i32 8
+  %v8 = add i64 %base, 64
+  store i64 %v8, ptr %g8, align 8
+  %r = load %T9, ptr %p, align 8
+  ret %T9 %r
+}
+
+define internal iyicc i64 @sum9(%T9 %t) {
+entry:
+  %e0 = extractvalue %T9 %t, 0
+  %e1 = extractvalue %T9 %t, 1
+  %e2 = extractvalue %T9 %t, 2
+  %e3 = extractvalue %T9 %t, 3
+  %e4 = extractvalue %T9 %t, 4
+  %e5 = extractvalue %T9 %t, 5
+  %e6 = extractvalue %T9 %t, 6
+  %e7 = extractvalue %T9 %t, 7
+  %e8 = extractvalue %T9 %t, 8
+  %m0 = mul i64 %e0, 3
+  %a1 = add i64 %m0, %e1
+  %m1 = mul i64 %a1, 3
+  %a2 = add i64 %m1, %e2
+  %m2 = mul i64 %a2, 3
+  %a3 = add i64 %m2, %e3
+  %m3 = mul i64 %a3, 3
+  %a4 = add i64 %m3, %e4
+  %m4 = mul i64 %a4, 3
+  %a5 = add i64 %m4, %e5
+  %m5 = mul i64 %a5, 3
+  %a6 = add i64 %m5, %e6
+  %m6 = mul i64 %a6, 3
+  %a7 = add i64 %m6, %e7
+  %m7 = mul i64 %a7, 3
+  %a8 = add i64 %m7, %e8
+  ret i64 %a8
+}
+
+define internal iyicc %R8 @spread(i64 %i1, i64 %i2, i64 %i3, i64 %i4, i64 %i5, i64 %i6, double %d1, double %d2, double %d3, double %d4, double %d5, double %d6) {
+entry:
+  %x1 = add i64 %i1, %i6
+  %x2 = sub i64 %i2, %i5
+  %x3 = mul i64 %i3, %i4
+  %x4 = add i64 %i5, %i6
+  %y1 = fadd double %d1, %d6
+  %y2 = fsub double %d2, %d5
+  %y3 = fmul double %d3, %d4
+  %y4 = fadd double %d5, %d6
+  %r1 = insertvalue %R8 zeroinitializer, i64 %x1, 0
+  %r2 = insertvalue %R8 %r1, i64 %x2, 1
+  %r3 = insertvalue %R8 %r2, i64 %x3, 2
+  %r4 = insertvalue %R8 %r3, i64 %x4, 3
+  %r5 = insertvalue %R8 %r4, double %y1, 4
+  %r6 = insertvalue %R8 %r5, double %y2, 5
+  %r7 = insertvalue %R8 %r6, double %y3, 6
+  %r8 = insertvalue %R8 %r7, double %y4, 7
+  ret %R8 %r8
+}
+
+define internal iyicc i64 @keep(i64 %x) {
+entry:
+  %v1 = add i64 %x, 1
+  %v2 = add i64 %x, 2
+  %v3 = add i64 %x, 3
+  %v4 = add i64 %x, 4
+  %v5 = add i64 %x, 5
+  %v6 = add i64 %x, 6
+  %v7 = add i64 %x, 7
+  %v8 = add i64 %x, 8
+  %f1 = sitofp i64 %v1 to double
+  %d1 = fmul double %f1, 0x3ff8000000000000
+  %f2 = sitofp i64 %v2 to double
+  %d2 = fmul double %f2, 0x4004000000000000
+  %f3 = sitofp i64 %v3 to double
+  %d3 = fmul double %f3, 0x400c000000000000
+  %f4 = sitofp i64 %v4 to double
+  %d4 = fmul double %f4, 0x4012000000000000
+  %f5 = sitofp i64 %v5 to double
+  %d5 = fmul double %f5, 0x4016000000000000
+  %f6 = sitofp i64 %v6 to double
+  %d6 = fmul double %f6, 0x401a000000000000
+  %f7 = sitofp i64 %v7 to double
+  %d7 = fmul double %f7, 0x401e000000000000
+  %f8 = sitofp i64 %v8 to double
+  %d8 = fmul double %f8, 0x4021000000000000
+  %f9 = sitofp i64 %v1 to double
+  %d9 = fmul double %f9, 0x4023000000000000
+  %f10 = sitofp i64 %v2 to double
+  %d10 = fmul double %f10, 0x4025000000000000
+  %t = call iyicc %T9 (i64) @mk9_big(i64 %x)
+  %r = call iyicc i64 (%T9) @sum9(%T9 %t)
+  %q = call iyicc %R8 (i64, i64, i64, i64, i64, i64, double, double, double, double, double, double) @spread(i64 %v1, i64 %v2, i64 %v3, i64 %v4, i64 %v5, i64 %v6, double %d1, double %d2, double %d3, double %d4, double %d5, double %d6)
+  %q0 = extractvalue %R8 %q, 0
+  %q1 = extractvalue %R8 %q, 1
+  %q2 = extractvalue %R8 %q, 2
+  %q3 = extractvalue %R8 %q, 3
+  %qf4 = extractvalue %R8 %q, 4
+  %q4 = fptosi double %qf4 to i64
+  %qf5 = extractvalue %R8 %q, 5
+  %q5 = fptosi double %qf5 to i64
+  %qf6 = extractvalue %R8 %q, 6
+  %q6 = fptosi double %qf6 to i64
+  %qf7 = extractvalue %R8 %q, 7
+  %q7 = fptosi double %qf7 to i64
+  %h0 = mul i64 %r, 3
+  %j0 = add i64 %h0, %q0
+  %h1 = mul i64 %j0, 3
+  %j1 = add i64 %h1, %q1
+  %h2 = mul i64 %j1, 3
+  %j2 = add i64 %h2, %q2
+  %h3 = mul i64 %j2, 3
+  %j3 = add i64 %h3, %q3
+  %h4 = mul i64 %j3, 3
+  %j4 = add i64 %h4, %q4
+  %h5 = mul i64 %j4, 3
+  %j5 = add i64 %h5, %q5
+  %h6 = mul i64 %j5, 3
+  %j6 = add i64 %h6, %q6
+  %h7 = mul i64 %j6, 3
+  %j7 = add i64 %h7, %q7
+  %s1 = add i64 %j7, %v1
+  %s2 = add i64 %s1, %v2
+  %s3 = add i64 %s2, %v3
+  %s4 = add i64 %s3, %v4
+  %s5 = add i64 %s4, %v5
+  %s6 = add i64 %s5, %v6
+  %s7 = add i64 %s6, %v7
+  %s8 = add i64 %s7, %v8
+  %w1 = fptosi double %d1 to i64
+  %u1 = add i64 %s8, %w1
+  %w2 = fptosi double %d2 to i64
+  %u2 = add i64 %u1, %w2
+  %w3 = fptosi double %d3 to i64
+  %u3 = add i64 %u2, %w3
+  %w4 = fptosi double %d4 to i64
+  %u4 = add i64 %u3, %w4
+  %w5 = fptosi double %d5 to i64
+  %u5 = add i64 %u4, %w5
+  %w6 = fptosi double %d6 to i64
+  %u6 = add i64 %u5, %w6
+  %w7 = fptosi double %d7 to i64
+  %u7 = add i64 %u6, %w7
+  %w8 = fptosi double %d8 to i64
+  %u8 = add i64 %u7, %w8
+  %w9 = fptosi double %d9 to i64
+  %u9 = add i64 %u8, %w9
+  %w10 = fptosi double %d10 to i64
+  %u10 = add i64 %u9, %w10
+  ret i64 %u10
+}
+
+define i32 @main() {
+entry:
+  %t = call iyicc %T9 (i64) @mk9_big(i64 100)
+  %a = call iyicc i64 (%T9) @sum9(%T9 %t)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a)
+  %b = call iyicc i64 (i64) @keep(i64 7)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %b)
+  %c = call iyicc i64 (i64) @keep(i64 -1234567)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %c)
+  ret i32 0
+}

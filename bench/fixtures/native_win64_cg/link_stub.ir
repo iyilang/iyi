@@ -1,0 +1,77 @@
+; iyi-ir 1
+module "link_stub"
+target triple = "x86_64-pc-windows-msvc"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; NOT A RUNTIME, AND NEVER RUN. bench/native_win64_codegen_exercise.sh links each fixture's object with the
+; natively compiled start code on every host, to hold what a link holds: every symbol resolved, every relocation
+; applied, the function table merged, the thread-local template laid out, and the image well formed. On Windows
+; the fixtures' names come from rt_win64.c, compiled by clang, and the image runs. Where no clang writes a COFF
+; object, these definitions of the same names stand in so that the link can be made at all; they return zero, and
+; the image they are linked into is inspected and not executed.
+@fixture_word = internal global ptr null, align 8
+@__fixture_environ = global ptr @fixture_word, align 8
+
+define i32 @printf(ptr %format, ...) {
+entry:
+  ret i32 0
+}
+
+define void @__iyi_native_memcpy(ptr %dst, ptr %src, i64 %n) {
+entry:
+  ret void
+}
+
+define void @__iyi_native_memmove(ptr %dst, ptr %src, i64 %n) {
+entry:
+  ret void
+}
+
+define void @__iyi_native_memset(ptr %dst, i64 %value, i64 %n) {
+entry:
+  ret void
+}
+
+define i128 @__iyi_native_divti3(i128 %a, i128 %b) {
+entry:
+  ret i128 0
+}
+
+define i128 @__iyi_native_udivti3(i128 %a, i128 %b) {
+entry:
+  ret i128 0
+}
+
+define i128 @__iyi_native_modti3(i128 %a, i128 %b) {
+entry:
+  ret i128 0
+}
+
+define i128 @__iyi_native_umodti3(i128 %a, i128 %b) {
+entry:
+  ret i128 0
+}
+
+define i64 @__fixture_run_on_thread(ptr %fn, i64 %arg) {
+entry:
+  ret i64 0
+}
+
+define i32 @__fixture_negative() {
+entry:
+  ret i32 0
+}
+
+define i32 @__fixture_call_byte(ptr %fn) {
+entry:
+  ret i32 0
+}
+
+define i64 @__fixture_argbits(i64 %value) {
+entry:
+  ret i64 0
+}
+
+define i64 @__fixture_signbits(i64 %value) {
+entry:
+  ret i64 0
+}

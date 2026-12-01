@@ -61,7 +61,7 @@ import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, spawn_cal
 import compiler/lower/cast::{assign, clear_value_holes, downcast, match_type_id, mixed_union_type?, pointer_of_value, to_lhs, to_rhs, type_id_of_value, type_id_value, union_temp, upcast}
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/semantic/top_level::{Type, NilType, MetaclassType, UnionType, TopLevelVisitor}
-import compiler/semantic/top_level::{LibType}
+import compiler/semantic/top_level::{LibType, VoidType}
 import compiler/lower/const::{codegen_path, codegen_path_assign, initialize_program_constants, path_const, literal_of_type}
 import compiler/lower/class_var::{class_body_enter, class_body_leave, module_body_enter, codegen_class_var_read, codegen_class_var_assign, codegen_pointerof_class_var, codegen_type_declaration_class_var, in_class_body?, store_class_var}
 import compiler/lower/instance_var::{read_instance_var, self_argument}
@@ -69,6 +69,7 @@ import compiler/lower/instance_var::{codegen_instance_var_read, codegen_pointero
 import compiler/syntax/ast::{FunDef}
 import compiler/syntax/ast::{Annotation}
 import compiler/syntax/ast::{Asm}
+import compiler/syntax/ast::{ProcPointer}
 import compiler/lower/asm::{codegen_asm}
 import compiler/semantic/top_level::{LibFun}
 import compiler/ir/inst::{Attribute}
@@ -520,7 +521,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
       return
     end
   end
-  if node.is_a?(ArrayLiteral) || node.is_a?(HashLiteral) || node.is_a?(RangeLiteral) || node.is_a?(MultiAssign) || node.is_a?(Select)
+  if node.is_a?(ArrayLiteral) || node.is_a?(HashLiteral) || node.is_a?(RangeLiteral) || node.is_a?(MultiAssign) || node.is_a?(Select) || node.is_a?(ProcPointer)
     # Lower the expansion body typing already visited, retaining its temporaries,
     # node identities and evaluation order.
     if expanded = low.analysed.expansions[node]?
@@ -708,6 +709,8 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(RespondsTo)
+    codegen_responds_to_receiver(low, node.as(RespondsTo))
+    return if block_ended?(low)
     codegen_responds_to(low, node.as(RespondsTo))
     return
   end
@@ -1267,6 +1270,32 @@ pub def codegen_or(low : Lowerer, node : Or) : Nil
   codegen_branch(low, node, node.left, node.left, node.right)
 end
 
+# Hosted cleanup keeps a `responds_to?` receiver that is not a variable ahead of the literal the
+# test becomes (cleanup_transformer.cr: transform_is_a_or_responds_to), so the receiver still runs.
+def codegen_responds_to_receiver(low : Lowerer, node : RespondsTo) : Nil
+  obj = node.obj
+  return if obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)
+  wants = low.needs_value
+  low.needs_value = false
+  codegen_node(low, obj)
+  low.needs_value = wants
+end
+
+# A folded branch still has the type of the whole expression, not just the
+# selected arm. Consumers use that joined type for calls, returns and stores.
+def codegen_folded_branch(low : Lowerer, node : ASTNode, branch : ASTNode) : Nil
+  codegen_node(low, branch)
+  return unless low.needs_value
+  return if at_terminator?(low)
+  value = low.last
+  return if value.nil?
+  joined_type = low.analysed.type_of?(node)
+  branch_type = low.analysed.type_of?(branch)
+  return if joined_type.nil? || branch_type.nil?
+  return if joined_type.is_a?(NilType) || joined_type.is_a?(VoidType)
+  low.last = upcast(low, value.as(Value), branch_type.as(Type), joined_type.as(Type))
+end
+
 # True for the call `IyiThread.program_calls_c?`, whose def is the primitive `iyi_calls_c`. The hosted cleanup
 # replaces it with a literal before codegen (cleanup_transformer.cr:636-646), so an `if` on it compiles one branch
 # and the other names nothing. Only the Linux runtime asks, to choose between libc's thread and a raw `clone`.
@@ -1287,22 +1316,16 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
     return
   end
   if cond_node.is_a?(BoolLiteral) || cond_node.is_a?(NilLiteral)
-    # The hosted `truthy?` and `falsey?` folds: the condition emits nothing, and only the branch
-    # taken is lowered, with its value as the value.
+    # The condition emits nothing; the selected arm supplies the joined value.
     taken = cond_node.is_a?(BoolLiteral) && cond_node.as(BoolLiteral).value
-    if taken
-      codegen_node(low, then_node)
-    else
-      codegen_node(low, else_node)
-    end
+    codegen_folded_branch(low, node, taken ? then_node : else_node)
     return
   end
   if cond_node.is_a?(RespondsTo)
-    if responds_to_value(low, cond_node.as(RespondsTo))
-      codegen_node(low, then_node)
-    else
-      codegen_node(low, else_node)
-    end
+    codegen_responds_to_receiver(low, cond_node.as(RespondsTo))
+    return if block_ended?(low)
+    taken = responds_to_value(low, cond_node.as(RespondsTo))
+    codegen_folded_branch(low, node, taken ? then_node : else_node)
     return
   end
   test_node = cond_node
@@ -1325,11 +1348,7 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
         return if block_ended?(low)
       end
       taken = negated ? !decided.as(Bool) : decided.as(Bool)
-      if taken
-        codegen_node(low, then_node)
-      else
-        codegen_node(low, else_node)
-      end
+      codegen_folded_branch(low, node, taken ? then_node : else_node)
       return
     end
   end
@@ -1344,18 +1363,15 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
     codegen_node(low, cond_node)
     low.needs_value = wants
     return if block_ended?(low)
-    if settled.as(Bool)
-      codegen_node(low, then_node)
-    else
-      codegen_node(low, else_node)
-    end
+    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node)
     return
   end
 
   wants = low.needs_value
   if nil_condition?(low, cond_node)
     codegen_node(low, cond_node)
-    codegen_node(low, else_node)
+    return if block_ended?(low)
+    codegen_folded_branch(low, node, else_node)
     return
   end
   if low.analysed.type_of?(cond_node).nil?

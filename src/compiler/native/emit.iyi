@@ -36,8 +36,12 @@ pub class EncodedFunction
   getter relocs : Array(Reloc)
   # The byte offset of each block in the function.
   getter block_offsets : Array(Int64)
+  # Windows exception funclets: each call's start and end offsets, its state (-1 for a call that is no invoke's)
+  # and its funclet (-1 for the function's own code), in order. Empty for every other function and target.
+  property calls : Array({Int64, Int64, Int32, Int32})
 
   def initialize(@bytes : Array(UInt8), @relocs : Array(Reloc), @block_offsets : Array(Int64))
+    @calls = [] of {Int64, Int64, Int32, Int32}
   end
 end
 
@@ -97,8 +101,9 @@ pub def to_bytes(data : Array(UInt8)) : Bytes
 end
 
 # Writes one initializer of type `t` at `at` in `w`, recording a pointer relocation where it names a symbol.
-# `index` maps a symbol name to its index in the object's table.
-pub def write_initializer(layout : DataLayout, w : SectionWriter, index : Hash(String, Int32), t : IrType, value : Value?, at : Int64) : String?
+# `index` maps a symbol name to its index in the object's table. With `coff`, an image-relative address (a symbol
+# less `__ImageBase`, const_expr.iyi) is a 32-bit field with an IMAGE_REL_AMD64_ADDR32NB relocation.
+pub def write_initializer(layout : DataLayout, w : SectionWriter, index : Hash(String, Int32), t : IrType, value : Value?, at : Int64, coff : Bool = false) : String?
   pad_to_offset(w, at)
   if value.nil?
     zero_fill(w, layout.store_size(t))
@@ -120,9 +125,17 @@ pub def write_initializer(layout : DataLayout, w : SectionWriter, index : Hash(S
   if i.op == Op::ConstExpr || i.op == Op::GlobalAddr || i.op == Op::FunctionAddr
     # A constant expression reduces to a symbol plus a byte offset, or to a plain integer (const_expr.iyi). With
     # a symbol the offset is the relocation's addend and the bytes at the site stay zero (C1's object contract).
-    reduced = reduce_const(layout, i)
+    reduced = reduce_const(layout, i, coff)
     return reduced.as(String) if reduced.is_a?(String)
     address = reduced.as(ConstAddress)
+    if address.image_relative
+      return "the image-relative address of #{address.symbol_name} is written into #{layout.store_size(t)} bytes" unless layout.store_size(t) == 4_i64
+      sym = index[address.symbol_name]?
+      return "no symbol for #{address.symbol_name}" unless sym
+      w.reloc(RelocKind::CoffAddr32Nb, sym, address.offset) # image-relative-field
+      w.put_le(0_i64, 4)
+      return nil
+    end
     if address.base.nil?
       w.put_le(address.offset, layout.store_size(t).to_i32)
       return nil
@@ -170,7 +183,7 @@ pub def write_initializer(layout : DataLayout, w : SectionWriter, index : Hash(S
       fields = t.struct_element_types
       k = 0
       while k < fields.size
-        message = write_initializer(layout, w, index, fields[k], i.args[k], at + layout.offset_of(t, k))
+        message = write_initializer(layout, w, index, fields[k], i.args[k], at + layout.offset_of(t, k), coff)
         return message if message
         k = k + 1
       end
@@ -181,7 +194,7 @@ pub def write_initializer(layout : DataLayout, w : SectionWriter, index : Hash(S
       stride = layout.alloc_size(element)
       k = 0
       while k < i.args.size
-        message = write_initializer(layout, w, index, element, i.args[k], at + k.to_i64 * stride)
+        message = write_initializer(layout, w, index, element, i.args[k], at + k.to_i64 * stride, coff)
         return message if message
         k = k + 1
       end

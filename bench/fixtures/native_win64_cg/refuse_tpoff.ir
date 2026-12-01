@@ -1,0 +1,13 @@
+; iyi-ir 1
+module "refuse_tpoff"
+target triple = "x86_64-pc-windows-msvc"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Refused by name on x86_64 Windows: the asm statement the hosted front end reads a thread-local's offset with on
+; x86_64 Linux. Windows has no offset from a thread pointer; the offset in the image's block is a relocation the
+; selector writes itself.
+@first = thread_local(localexec) global i64 7, align 8
+define i64 @offset() {
+entry:
+  %off = call i64 (ptr) asm "movq $$${1:P}@TPOFF, $0", "=r,s"(ptr @first)
+  ret i64 %off
+}

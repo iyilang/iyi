@@ -69,6 +69,7 @@ import compiler/lower/instance_var::{codegen_instance_var_read, codegen_pointero
 import compiler/syntax/ast::{FunDef}
 import compiler/syntax/ast::{Annotation}
 import compiler/syntax/ast::{Asm}
+import compiler/syntax/ast::{ProcPointer}
 import compiler/lower/asm::{codegen_asm}
 import compiler/semantic/top_level::{LibFun}
 import compiler/ir/inst::{Attribute}
@@ -522,7 +523,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
       return
     end
   end
-  if node.is_a?(ArrayLiteral) || node.is_a?(HashLiteral) || node.is_a?(RangeLiteral) || node.is_a?(MultiAssign) || node.is_a?(Select)
+  if node.is_a?(ArrayLiteral) || node.is_a?(HashLiteral) || node.is_a?(RangeLiteral) || node.is_a?(MultiAssign) || node.is_a?(Select) || node.is_a?(ProcPointer)
     # Lower the expansion body typing already visited, retaining its temporaries,
     # node identities and evaluation order.
     if expanded = low.analysed.expansions[node]?

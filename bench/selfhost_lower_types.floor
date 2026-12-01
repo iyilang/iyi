@@ -27,7 +27,7 @@ src/compiler/ir/opt/barrier.iyi 7
 # file shrank: the file declares 2 types and every one is identical; this row was 3 while the file declared more
 src/compiler/ir/opt/callgraph.iyi 2
 src/compiler/ir/opt/cfg_simplify.iyi 4
-src/compiler/ir/opt/cse.iyi 5
+src/compiler/ir/opt/cse.iyi 7
 src/compiler/ir/opt/dce.iyi 1
 src/compiler/ir/opt/deadfn.iyi 1
 src/compiler/ir/opt/edit.iyi 2
@@ -112,6 +112,8 @@ src/compiler/native/amd64/encode_fn.iyi 3
 src/compiler/native/amd64/isel.iyi 2
 src/compiler/native/amd64/opcodes.iyi 2
 src/compiler/native/amd64/regs.iyi 4
+src/compiler/native/amd64/win64.iyi 1
+src/compiler/native/amd64/win64_eh.iyi 6
 src/compiler/native/asm/constraints.iyi 7
 src/compiler/native/asm/inventory.iyi 9
 src/compiler/native/const_expr.iyi 3
@@ -128,7 +130,7 @@ src/compiler/native/link/macho_exe.iyi 9
 src/compiler/native/link/pe_exe.iyi 4
 src/compiler/native/link/pe_imports.iyi 4
 src/compiler/native/lower.iyi 5
-src/compiler/native/mir.iyi 14
+src/compiler/native/mir.iyi 18
 src/compiler/native/mir_clean.iyi 1
 src/compiler/native/obj/coff.iyi 5
 src/compiler/native/obj/elf.iyi 5
@@ -139,6 +141,7 @@ src/compiler/native/regalloc_linear.iyi 2
 src/compiler/native/rt/builtins_text.iyi 4
 src/compiler/native/rt/start_linux_amd64_text.iyi 4
 src/compiler/native/rt/start_wasm32_text.iyi 4
+src/compiler/native/rt/start_windows_amd64_text.iyi 4
 src/compiler/native/target.iyi 3
 src/compiler/native/targets.iyi 1
 src/compiler/native/thread_locals.iyi 1

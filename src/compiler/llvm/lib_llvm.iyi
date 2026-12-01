@@ -660,6 +660,10 @@ module compiler/llvm/lib_llvm
     fun is_cleanup = LLVMIsCleanup(lp : ValueRef) : Bool
     fun get_num_clauses = LLVMGetNumClauses(lp : ValueRef) : UInt
     fun get_clause = LLVMGetClause(lp : ValueRef, index : UInt) : ValueRef
+    fun get_unwind_dest = LLVMGetUnwindDest(v : ValueRef) : BasicBlockRef
+    fun get_num_handlers = LLVMGetNumHandlers(catch_switch : ValueRef) : UInt
+    fun get_handlers = LLVMGetHandlers(catch_switch : ValueRef, handlers : BasicBlockRef*) : Void
+    fun get_arg_operand = LLVMGetArgOperand(funclet : ValueRef, index : UInt) : ValueRef
     fun get_inline_asm_string = LLVMGetInlineAsmAsmString(v : ValueRef, len : SizeT*) : Char*
     fun get_inline_asm_constraint_string = LLVMGetInlineAsmConstraintString(v : ValueRef, len : SizeT*) : Char*
     fun get_inline_asm_dialect = LLVMGetInlineAsmDialect(v : ValueRef) : Int32

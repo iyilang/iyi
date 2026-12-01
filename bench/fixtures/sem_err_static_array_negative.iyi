@@ -1,0 +1,3 @@
+# A StaticArray of a negative size is refused, as the hosted instantiation refuses it; a size of 0 is not.
+empty = uninitialized StaticArray(UInt64, 0)
+room = uninitialized StaticArray(UInt64, -1)

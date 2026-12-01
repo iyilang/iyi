@@ -82,8 +82,13 @@ FAST = ["build", "iyi", "stale-rg3", "compiler-specs", "stdlib-specs", "targets"
 
 # The self-host gates compile and check the compiler written in iyi
 # (`src/compiler/`), and the bench files and fixtures they read. A change to
-# any of those selects all four host jobs, whatever else it touches.
-SELFHOST = ["selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"]
+# any of those selects all four host jobs and the Linux oracle producer.
+SELFHOST = ["selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"]
+
+# Selecting the Windows shards used to select the Linux shards through `needs`.
+# Keep that coverage without making Windows wait for the shards, and select
+# the oracle whenever the Linux shards are selected.
+SELECT_WITH = {"selfhost-windows": ["selfhost"], "selfhost": ["selfhost-ir-oracle"]}
 
 # Changes to a stale input must exercise the same acceptance, gates and
 # fresh-runner audit on each native platform, even for a bench-only PR.
@@ -304,7 +309,8 @@ def close_over_needs(jobs, selected):
             selected |= halves
     pending = list(selected)
     while pending:
-        for need in jobs[pending.pop()]["needs"]:
+        job = pending.pop()
+        for need in jobs[job]["needs"] + SELECT_WITH.get(job, []):
             if need not in selected and need not in NOT_PLANNED:
                 selected.add(need)
                 pending.append(need)
@@ -375,10 +381,13 @@ def plan(jobs, event, ref, files, bench, ci_jobs=None):
         return close_over_needs(jobs, selected), "only docs changed"
 
     changed_bench = [f for f in code_files if f.startswith("bench/")]
-    reach = Reach(jobs, bench) if changed_bench else None
+    helper_changed = any(f.startswith("tools/iyi-fetch/") for f in code_files)
+    reach = Reach(jobs, bench) if changed_bench or helper_changed else None
     running = {f: reach.running_jobs(f) for f in changed_bench}
     for found in running.values():
         selected |= found
+    if helper_changed:
+        selected |= reach.running_jobs("bench/fetch_helper.sh")
     selfhost = any(is_selfhost(f) for f in code_files)
     if selfhost:
         selected |= {name for name in SELFHOST if name in jobs}

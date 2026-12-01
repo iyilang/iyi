@@ -21,10 +21,9 @@
 # With no MODULE, the current directory's name is the module path, as `npm
 # init -y` takes it (#156): `mkdir my-project && cd my-project && iyi init`
 # is `module my-project` and `my_project.iyi`. The name is held to the same
-# checks as a typed one and never rewritten to pass them - `MyProject` is
-# refused, not lower-cased - because it is the import path's last segment,
-# and a guess there is a name the project keeps. `.` stays refused: MODULE
-# is a name, not a directory, and `init . foo` would mean nothing.
+# checks as a typed one and never rewritten to pass them. The last path
+# segment must also name a root module; `MyProject` cannot. `.` stays
+# refused: MODULE is a name, not a directory.
 #
 # Nothing is ever overwritten: a file that is already there is a refusal
 # before anything is written, so `iyi init` twice is one project, not a
@@ -72,7 +71,7 @@ class Iyi::Command
     rescue ex : Mod::ModError
       if inferred
         abort! "init: no module path given, and this directory's name, '#{module_path}', is not one: a module " \
-               "path is lower-case segments joined by `/`, with `.` and `-` allowed inside a segment. Name it: " \
+               "path has letter and digit segments joined by `/`, with `.`, `-` and `_` allowed inside a segment. Name it: " \
                "`#{Command.program_name} init example.com/me/hello`, or a bare name like `hello` for a project " \
                "nobody else will import", :USAGE_ERROR
       end

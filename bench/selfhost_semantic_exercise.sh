@@ -304,7 +304,7 @@ compare_all() {
       sem_expr_*)
         continue
         ;;
-      sem_err_wrong_arg_count*|sem_err_type_mismatch*|sem_err_undefined_method*|sem_err_cvar_*|sem_err_recursive_*|sem_err_ivar_*|sem_err_top_level_*|sem_err_ambiguous_call*|sem_err_no_overload_matches*|sem_err_class_nil*|sem_err_class_symbol*)
+      sem_err_wrong_arg_count*|sem_err_type_mismatch*|sem_err_undefined_method*|sem_err_cvar_*|sem_err_recursive_*|sem_err_ivar_*|sem_err_top_level_*|sem_err_ambiguous_call*|sem_err_no_overload_matches*|sem_err_class_nil*|sem_err_class_symbol*|sem_err_static_array_*)
         continue
         ;;
       sem_err_*)
@@ -348,7 +348,7 @@ compare_expr_all() {
   done
   for err_fixture in "$REPO"/bench/fixtures/sem_err_*.iyi; do
     case "$(basename "$err_fixture")" in
-      sem_err_wrong_arg_count*|sem_err_type_mismatch*|sem_err_undefined_method*|sem_err_cvar_*|sem_err_recursive_*|sem_err_ivar_*|sem_err_top_level_*|sem_err_ambiguous_call*|sem_err_no_overload_matches*|sem_err_class_nil*|sem_err_class_symbol*)
+      sem_err_wrong_arg_count*|sem_err_type_mismatch*|sem_err_undefined_method*|sem_err_cvar_*|sem_err_recursive_*|sem_err_ivar_*|sem_err_top_level_*|sem_err_ambiguous_call*|sem_err_no_overload_matches*|sem_err_class_nil*|sem_err_class_symbol*|sem_err_static_array_*)
         if "$1" "$(native_path "$err_fixture")" --expr >/dev/null 2>&1; then
           echo "decisive: $(basename "$err_fixture"): the mutant accepts a program the port rejects"
           return 1
@@ -746,6 +746,14 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a macro site in a nested body forgets the locals typed before it" "$SEM_MAIN" \
   "    @vars.keys.each { |name| names << name unless names.includes?(name) }" \
   "    nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Both written sizes of a StaticArray, a literal and a constant, meet in static_array_size; without its check a
+# negative size is instantiated and the program writes outside its storage.
+prove_mutation "a StaticArray of a negative size is accepted" "$REPO/src/compiler/types/lookup.iyi" \
+  "    if size < 0 # static-array-negative-size" \
+  "    if false # static-array-negative-size" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 echo "  $MUTATIONS_RUN mutation proofs run"

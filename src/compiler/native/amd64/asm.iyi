@@ -1,47 +1,113 @@
 module compiler/native/amd64/asm
 
 # The inline asm assembler for x86_64 (SPEC 2.2 step 3), AT&T syntax. It assembles the statements the runtime's
-# start code is written in (compiler/native/rt/start_linux_x86_64.ir) and nothing wider yet:
+# start code (compiler/native/rt/start_linux_x86_64.ir) and the prelude and runtime are written in on x86_64 Linux
+# (compiler/native/asm/inventory.iyi lists them), and nothing wider:
 #
-#   syscall   ret   hlt   ud2   nop   pause   mfence
-#   movq %reg, %reg          between two 64-bit general registers
-#   call symbol   jmp symbol a rel32 field with the branch relocation
+#   syscall  ret  retq  hlt  ud2  nop  pause  mfence  cpuid  xgetbv
+#   movq     between two 64-bit registers; an immediate or a register to a register or to memory; memory to a
+#            register
+#   movb     an immediate or a byte register to memory; memory to a byte register
+#   leaq     memory to a register
+#   pushq popq                       a 64-bit register
+#   addq subq andq orq xorq cmpq     an immediate or a register, to a register
+#   testq                            two registers
+#   call callq jmp                   a symbol (a rel32 field with the branch relocation), or `*%reg`
+#   jmp and the conditional jumps    a numeric local label, `1f` or `1b`; `1:` defines one
+#   movups                           memory to an xmm register, or an xmm register to memory
+#   roundsd                          an immediate and two xmm registers
+#   vfmadd213sd vfmadd213ss          three xmm registers
 #
-# Statements are separated by `;` or a line end. Any other statement, and any operand reference (`$0`), is refused
-# by name, so a template this assembler does not know is never encoded as something else.
+# An operand is `%reg`, `$immediate`, or memory: `disp(%base)`, `symbol(%rip)`, `disp(%rip)`, `%fs:disp` or
+# `%gs:disp`. A template's operand references are expanded first: `$N` is the register the allocator gave
+# operand N (outputs first) and `$$` is a literal `$` (asm/constraints.iyi). Statements are separated by `;` or a
+# line end. Any other statement or operand is refused by name, so a template this assembler does not know is
+# never encoded as something else.
 
-import compiler/native/amd64/encode::{encode_form, mov}
+import compiler/native/amd64/encode::{XForm, XMem, encode_form, mem_base, mem_rip, mem_abs, with_mem, mov, mov_load, mov_imm, movabs, lea, alu, alu_imm, test_rr, push, pop, jmp_ind, call_ind, jcc32, jmp32, sse}
+import compiler/native/asm/constraints::{expand_template, ConstraintError}
 
-# A rel32 field that names a symbol: the byte offset of the field in the encoding.
+# A rel32 field that names a symbol: the byte offset of the field in the encoding. `branch` says the field is a
+# call's or a jump's; otherwise it is the displacement of a rip-relative memory operand.
 pub class AsmReloc
   getter offset : Int64
   getter name : String
+  getter branch : Bool
 
-  def initialize(@offset : Int64, @name : String)
+  def initialize(@offset : Int64, @name : String, @branch : Bool)
+  end
+end
+
+# A jump to a numeric local label: the rel32 field's offset, the label and whether it looks forward.
+class LocalJump
+  getter field : Int64
+  getter label : String
+  getter forward : Bool
+
+  def initialize(@field : Int64, @label : String, @forward : Bool)
   end
 end
 
 pub class AsmEncoding
   getter bytes : Array(UInt8)
   getter relocs : Array(AsmReloc)
+  getter label_names : Array(String)
+  getter label_offsets : Array(Int64)
+  getter jumps : Array(LocalJump)
   property failure : String?
 
   def initialize
     @bytes = [] of UInt8
     @relocs = [] of AsmReloc
+    @label_names = [] of String
+    @label_offsets = [] of Int64
+    @jumps = [] of LocalJump
     @failure = nil
   end
 end
 
-# The number of a 64-bit general register by its name, or -1.
-pub def att_gpr(name : String) : Int32
-  names = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
+def gpr64_names : Array(String)
+  ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
+end
+
+def gpr8_names : Array(String)
+  ["al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil", "r8b", "r9b", "r10b", "r11b", "r12b", "r13b", "r14b", "r15b"]
+end
+
+def index_of(names : Array(String), name : String) : Int32
   k = 0
   while k < names.size
     return k if names[k] == name
     k = k + 1
   end
   -1
+end
+
+# The number of a 64-bit general register by its name, or -1.
+pub def att_gpr(name : String) : Int32
+  index_of(gpr64_names, name)
+end
+
+# The number of an xmm register by its name (32 + n, as amd64/regs.iyi numbers them), or -1.
+pub def att_xmm(name : String) : Int32
+  return -1 unless name.bytesize >= 4 && name.bytesize <= 5 && name.starts_with?("xmm")
+  n = 0
+  k = 3
+  while k < name.bytesize
+    b = name.byte_at(k).to_i32
+    return -1 unless b >= 48 && b <= 57
+    n = n * 10 + (b - 48)
+    k = k + 1
+  end
+  return -1 if n > 15 || (name.bytesize == 5 && name.byte_at(3).to_i32 == 48)
+  32 + n
+end
+
+# A register an asm constraint or clobber names: a 64-bit general register or an xmm register, or -1.
+pub def att_any_register(name : String) : Int32
+  reg = att_gpr(name)
+  return reg if reg >= 0
+  att_xmm(name)
 end
 
 def blank?(b : UInt8) : Bool
@@ -61,25 +127,25 @@ def trimmed(text : String) : String
   text[first, last - first]
 end
 
-# The pieces of `text` between each `sep` byte, trimmed.
+# The pieces of `text` between each `sep` byte, trimmed. A separator inside parentheses does not split.
 def pieces(text : String, sep : UInt8, also : UInt8) : Array(String)
   acc = [] of String
   start = 0
+  depth = 0
   k = 0
   while k <= text.bytesize
-    if k == text.bytesize || text.byte_at(k) == sep || text.byte_at(k) == also
+    if k < text.bytesize && text.byte_at(k) == 40_u8
+      depth = depth + 1
+    elsif k < text.bytesize && text.byte_at(k) == 41_u8
+      depth = depth - 1
+    end
+    if k == text.bytesize || (depth == 0 && (text.byte_at(k) == sep || text.byte_at(k) == also))
       acc << trimmed(text[start, k - start])
       start = k + 1
     end
     k = k + 1
   end
   acc
-end
-
-# A register operand written `%name`: its number, or -1.
-def att_register(operand : String) : Int32
-  return -1 unless operand.bytesize > 1 && operand.byte_at(0) == 37_u8
-  att_gpr(operand[1, operand.bytesize - 1])
 end
 
 def symbol_name?(text : String) : Bool
@@ -94,21 +160,254 @@ def symbol_name?(text : String) : Bool
   true
 end
 
+def all_digits?(text : String) : Bool
+  return false if text.bytesize == 0
+  k = 0
+  while k < text.bytesize
+    b = text.byte_at(k).to_i32
+    return false unless b >= 48 && b <= 57
+    k = k + 1
+  end
+  true
+end
+
+# A decimal or 0x hexadecimal integer with an optional sign, or nil: also for one that does not fit 64 bits (16
+# hexadecimal digits, or a decimal value over the largest signed one).
+def att_integer(text : String) : Int64?
+  return nil if text.bytesize == 0
+  k = 0
+  negative = false
+  if text.byte_at(0).to_i32 == 45
+    negative = true
+    k = 1
+  end
+  hex = false
+  if k + 1 < text.bytesize && text.byte_at(k).to_i32 == 48 && (text.byte_at(k + 1).to_i32 == 120 || text.byte_at(k + 1).to_i32 == 88)
+    hex = true
+    k = k + 2
+  end
+  return nil if k >= text.bytesize
+  return nil if hex && text.bytesize - k > 16
+  value = 0_i64
+  while k < text.bytesize
+    b = text.byte_at(k).to_i32
+    digit = -1
+    if b >= 48 && b <= 57
+      digit = b - 48
+    elsif hex && b >= 97 && b <= 102
+      digit = b - 87
+    elsif hex && b >= 65 && b <= 70
+      digit = b - 55
+    end
+    return nil if digit < 0
+    if hex
+      value = value.unsafe_shl(4_i64) | digit.to_i64
+    else
+      return nil if value > (9223372036854775807_i64 - digit.to_i64) // 10_i64
+      value = value * 10_i64 + digit.to_i64
+    end
+    k = k + 1
+  end
+  return value unless negative
+  return nil if value == (1_i64 << 63)
+  0_i64 - value
+end
+
+# One operand of a statement. `kind` is one of the constants below; `reg` is the register of a register operand
+# or of `*%reg`, `imm` an immediate's value, `mem` a memory operand, and `symbol` the name a `symbol(%rip)`
+# operand addresses (its displacement field is then a relocated one).
+class AttOperand
+  getter kind : Int32
+  getter reg : Int32
+  getter imm : Int64
+  getter mem : XMem
+  getter symbol : String
+
+  def initialize(@kind : Int32, @reg : Int32, @imm : Int64, @mem : XMem, @symbol : String)
+  end
+end
+
+def k_bad : Int32
+  0
+end
+
+def k_reg64 : Int32
+  1
+end
+
+def k_reg8 : Int32
+  2
+end
+
+def k_xmm : Int32
+  3
+end
+
+def k_imm : Int32
+  4
+end
+
+def k_mem : Int32
+  5
+end
+
+def k_indirect : Int32
+  6
+end
+
+def k_name : Int32
+  7
+end
+
+def operand(kind : Int32, reg : Int32, imm : Int64) : AttOperand
+  AttOperand.new(kind, reg, imm, mem_base(-1, 0_i64), "")
+end
+
+def memory(m : XMem, symbol : String) : AttOperand
+  AttOperand.new(k_mem, -1, 0_i64, m, symbol)
+end
+
+# Reads one operand. An operand this assembler does not know has the kind k_bad.
+def att_operand(text : String) : AttOperand
+  bad = operand(k_bad, -1, 0_i64)
+  return bad if text.bytesize == 0
+  first = text.byte_at(0).to_i32
+  if first == 36
+    value = att_integer(text[1, text.bytesize - 1])
+    return bad if value.nil?
+    return operand(k_imm, -1, value.as(Int64))
+  end
+  if first == 42
+    reg = text.bytesize > 2 && text.byte_at(1).to_i32 == 37 ? att_gpr(text[2, text.bytesize - 2]) : -1
+    return reg < 0 ? bad : operand(k_indirect, reg, 0_i64)
+  end
+  if text.starts_with?("%fs:") || text.starts_with?("%gs:")
+    disp = att_integer(text[4, text.bytesize - 4])
+    return bad if disp.nil?
+    return memory(mem_abs(text.byte_at(1).to_i32 == 102 ? 1 : 2, disp.as(Int64)), "")
+  end
+  if first == 37
+    name = text[1, text.bytesize - 1]
+    reg = att_gpr(name)
+    return operand(k_reg64, reg, 0_i64) if reg >= 0
+    reg = index_of(gpr8_names, name)
+    return operand(k_reg8, reg, 0_i64) if reg >= 0
+    reg = att_xmm(name)
+    return operand(k_xmm, reg, 0_i64) if reg >= 0
+    return bad
+  end
+  if text.byte_at(text.bytesize - 1).to_i32 == 41
+    open = 0
+    while open < text.bytesize && text.byte_at(open).to_i32 != 40
+      open = open + 1
+    end
+    return bad if open >= text.bytesize
+    before = trimmed(text[0, open])
+    inside = trimmed(text[open + 1, text.bytesize - open - 2])
+    return bad unless inside.bytesize > 1 && inside.byte_at(0).to_i32 == 37
+    base = inside[1, inside.bytesize - 1]
+    if base == "rip"
+      if before.bytesize > 0 && symbol_name?(before)
+        return memory(mem_rip(0_i64), before)
+      end
+      disp = att_integer(before)
+      return bad if disp.nil?
+      return memory(mem_rip(disp.as(Int64)), "")
+    end
+    reg = att_gpr(base)
+    return bad if reg < 0
+    disp = before.bytesize == 0 ? 0_i64 : att_integer(before)
+    return bad if disp.nil?
+    return memory(mem_base(reg, disp.as(Int64)), "")
+  end
+  return operand(k_name, -1, 0_i64) if symbol_name?(text) || all_digits?(text[0, text.bytesize - 1])
+  bad
+end
+
 def put_bytes(enc : AsmEncoding, bytes : Array(Int32)) : Nil
   bytes.each do |b|
     enc.bytes << b.to_u8
   end
 end
 
+def put_form(enc : AsmEncoding, f : XForm) : Nil
+  encode_form(f).bytes.each do |b|
+    enc.bytes << b
+  end
+end
+
+# A form whose r/m operand is `m`. When `m` addresses a symbol, its displacement is the form's last four bytes
+# (no form here places an immediate after a rip-relative operand), and it is recorded as a relocated field.
+def put_memory(enc : AsmEncoding, f : XForm, m : AttOperand) : Nil
+  put_form(enc, with_mem(f, m.mem))
+  if m.symbol.bytesize > 0
+    enc.relocs << AsmReloc.new(enc.bytes.size.to_i64 - 4_i64, m.symbol, false)
+  end
+end
+
+def fits_simm32?(v : Int64) : Bool
+  v >= -2147483648_i64 && v <= 2147483647_i64
+end
+
+# The condition code of a conditional jump's suffix (the Intel SDM's tttn), or -1.
+def att_condition(suffix : String) : Int32
+  codes = ["o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"]
+  found = index_of(codes, suffix)
+  return found if found >= 0
+  return 4 if suffix == "z"
+  return 5 if suffix == "nz"
+  return 2 if suffix == "c" || suffix == "nae"
+  return 3 if suffix == "nc" || suffix == "nb"
+  return 6 if suffix == "na"
+  return 7 if suffix == "nbe"
+  -1
+end
+
+# The ALU digit of `addq` and its kin, or -1.
+def att_alu(mnemonic : String) : Int32
+  return 0 if mnemonic == "addq"
+  return 1 if mnemonic == "orq"
+  return 4 if mnemonic == "andq"
+  return 5 if mnemonic == "subq"
+  return 6 if mnemonic == "xorq"
+  return 7 if mnemonic == "cmpq"
+  -1
+end
+
+# A numeric local label reference, `1f` or `1b`.
+def local_reference?(text : String) : Bool
+  return false if text.bytesize < 2
+  last = text.byte_at(text.bytesize - 1).to_i32
+  (last == 102 || last == 98) && all_digits?(text[0, text.bytesize - 1])
+end
+
+def low3(reg : Int32) : Int32
+  reg & 7
+end
+
 def assemble_statement(enc : AsmEncoding, statement : String) : Nil
+  refusal = "inline asm statement '#{statement}' is not assembled for x86_64"
+  if statement.byte_at(statement.bytesize - 1).to_i32 == 58 && all_digits?(statement[0, statement.bytesize - 1])
+    enc.label_names << statement[0, statement.bytesize - 1]
+    enc.label_offsets << enc.bytes.size.to_i64
+    return
+  end
   split = 0
   while split < statement.bytesize && !blank?(statement.byte_at(split))
     split = split + 1
   end
   mnemonic = statement[0, split]
   rest = trimmed(statement[split, statement.bytesize - split])
-  operands = rest.bytesize == 0 ? [] of String : pieces(rest, 44_u8, 44_u8)
-  if operands.size == 0
+  texts = rest.bytesize == 0 ? [] of String : pieces(rest, 44_u8, 44_u8)
+  ops = [] of AttOperand
+  texts.each do |t|
+    ops << att_operand(t)
+  end
+  if ops.any? { |o| o.kind == k_bad }
+    enc.failure = "#{refusal}: an operand is not a register, an immediate or a memory reference this assembler reads"
+    return
+  end
+  if ops.size == 0
     if mnemonic == "syscall"
       put_bytes(enc, [0x0F, 0x05])
     elsif mnemonic == "ret" || mnemonic == "retq"
@@ -123,47 +422,156 @@ def assemble_statement(enc : AsmEncoding, statement : String) : Nil
       put_bytes(enc, [0xF3, 0x90])
     elsif mnemonic == "mfence"
       put_bytes(enc, [0x0F, 0xAE, 0xF0])
+    elsif mnemonic == "cpuid"
+      put_bytes(enc, [0x0F, 0xA2])
+    elsif mnemonic == "xgetbv"
+      put_bytes(enc, [0x0F, 0x01, 0xD0])
     else
-      enc.failure = "inline asm statement '#{statement}' is not assembled for x86_64 yet"
+      enc.failure = refusal
     end
     return
   end
-  if (mnemonic == "movq" || mnemonic == "mov") && operands.size == 2
-    src = att_register(operands[0])
-    dst = att_register(operands[1])
-    if src < 0 || dst < 0
-      enc.failure = "inline asm statement '#{statement}' is not assembled for x86_64 yet: mov takes two 64-bit registers"
+  if ops.size == 1
+    o = ops[0]
+    if mnemonic == "pushq" && o.kind == k_reg64
+      put_form(enc, push(o.reg))
+    elsif mnemonic == "popq" && o.kind == k_reg64
+      put_form(enc, pop(o.reg))
+    elsif (mnemonic == "call" || mnemonic == "callq") && o.kind == k_indirect
+      put_form(enc, call_ind(o.reg))
+    elsif (mnemonic == "jmp" || mnemonic == "jmpq") && o.kind == k_indirect
+      put_form(enc, jmp_ind(o.reg))
+    elsif o.kind == k_name && local_reference?(texts[0]) && (mnemonic == "jmp" || (mnemonic.bytesize > 1 && mnemonic.byte_at(0).to_i32 == 106 && att_condition(mnemonic[1, mnemonic.bytesize - 1]) >= 0))
+      if mnemonic == "jmp"
+        put_form(enc, jmp32(0_i64))
+      else
+        put_form(enc, jcc32(att_condition(mnemonic[1, mnemonic.bytesize - 1]), 0_i64))
+      end
+      enc.jumps << LocalJump.new(enc.bytes.size.to_i64 - 4_i64, texts[0][0, texts[0].bytesize - 1], texts[0].byte_at(texts[0].bytesize - 1).to_i32 == 102)
+    elsif (mnemonic == "call" || mnemonic == "callq" || mnemonic == "jmp") && o.kind == k_name && symbol_name?(texts[0])
+      put_bytes(enc, [mnemonic == "jmp" ? 0xE9 : 0xE8])
+      enc.relocs << AsmReloc.new(enc.bytes.size.to_i64, texts[0], true)
+      put_bytes(enc, [0, 0, 0, 0])
+    else
+      enc.failure = refusal
+    end
+    return
+  end
+  if ops.size == 2
+    src = ops[0]
+    dst = ops[1]
+    digit = att_alu(mnemonic)
+    if mnemonic == "movq" || mnemonic == "mov"
+      if src.kind == k_reg64 && dst.kind == k_reg64
+        put_form(enc, mov(64, src.reg, dst.reg))
+      elsif src.kind == k_imm && dst.kind == k_reg64
+        put_form(enc, fits_simm32?(src.imm) ? mov_imm(64, dst.reg, src.imm) : movabs(dst.reg, src.imm))
+      elsif src.kind == k_reg64 && dst.kind == k_mem
+        put_memory(enc, mov(64, src.reg, 0), dst)
+      elsif src.kind == k_mem && dst.kind == k_reg64
+        put_memory(enc, mov_load(64, dst.reg, 0), src)
+      elsif src.kind == k_imm && dst.kind == k_mem && fits_simm32?(src.imm) && dst.symbol.bytesize == 0 && !dst.mem.rip
+        put_form(enc, with_mem(mov_imm(64, 0, src.imm), dst.mem))
+      else
+        enc.failure = "#{refusal}: mov takes 64-bit registers, an immediate, and memory on one side"
+      end
+    elsif mnemonic == "movb"
+      if src.kind == k_imm && dst.kind == k_mem && dst.symbol.bytesize == 0 && !dst.mem.rip
+        put_form(enc, with_mem(mov_imm(8, 0, src.imm), dst.mem))
+      elsif src.kind == k_reg8 && dst.kind == k_mem
+        put_memory(enc, mov(8, src.reg, 0), dst)
+      elsif src.kind == k_mem && dst.kind == k_reg8
+        put_memory(enc, mov_load(8, dst.reg, 0), src)
+      else
+        enc.failure = "#{refusal}: movb takes an immediate or a byte register and memory"
+      end
+    elsif mnemonic == "leaq" && src.kind == k_mem && dst.kind == k_reg64
+      put_memory(enc, lea(dst.reg, 0), src)
+    elsif digit >= 0 && src.kind == k_imm && dst.kind == k_reg64 && fits_simm32?(src.imm)
+      put_form(enc, alu_imm(digit, 64, dst.reg, src.imm))
+    elsif digit >= 0 && src.kind == k_reg64 && dst.kind == k_reg64
+      put_form(enc, alu(digit, 64, src.reg, dst.reg))
+    elsif mnemonic == "testq" && src.kind == k_reg64 && dst.kind == k_reg64
+      put_form(enc, test_rr(64, src.reg, dst.reg))
+    elsif mnemonic == "movups" && src.kind == k_mem && dst.kind == k_xmm
+      put_memory(enc, sse(0, 0x10, false, dst.reg, 0), src)
+    elsif mnemonic == "movups" && src.kind == k_xmm && dst.kind == k_mem
+      put_memory(enc, sse(0, 0x11, false, src.reg, 0), dst)
+    else
+      enc.failure = refusal
+    end
+    return
+  end
+  if ops.size == 3 && ops[1].kind == k_xmm && ops[2].kind == k_xmm
+    rm = ops[1].reg - 32
+    reg = ops[2].reg - 32
+    if mnemonic == "roundsd" && ops[0].kind == k_imm
+      # 66 [REX] 0F 3A 0B /r ib (SSE4.1): the destination in reg, the source in r/m.
+      put_bytes(enc, [0x66])
+      if reg >= 8 || rm >= 8
+        put_bytes(enc, [0x40 | (reg >= 8 ? 4 : 0) | (rm >= 8 ? 1 : 0)])
+      end
+      put_bytes(enc, [0x0F, 0x3A, 0x0B, 0xC0 | (low3(reg) << 3) | low3(rm), (ops[0].imm & 255_i64).to_i32])
       return
     end
-    encode_form(mov(64, src, dst)).bytes.each do |b|
-      enc.bytes << b
+    if (mnemonic == "vfmadd213sd" || mnemonic == "vfmadd213ss") && ops[0].kind == k_xmm
+      # VEX.DDS.LIG.66.0F38 A9 /r, W1 for sd and W0 for ss (FMA): `vfmadd213sd c, b, a` is a <- b * a + c, with a in
+      # reg, b in vvvv and c in r/m. The three-byte VEX prefix holds R, X and B inverted, then W, vvvv inverted,
+      # L and pp.
+      third = ops[0].reg - 32
+      second = rm
+      byte1 = (reg >= 8 ? 0 : 0x80) | 0x40 | (third >= 8 ? 0 : 0x20) | 0x02
+      byte2 = (mnemonic == "vfmadd213sd" ? 0x80 : 0) | (((second ^ 15) & 15) << 3) | 0x01
+      put_bytes(enc, [0xC4, byte1, byte2, 0xA9, 0xC0 | (low3(reg) << 3) | low3(third)])
+      return
     end
-    return
   end
-  if (mnemonic == "call" || mnemonic == "callq" || mnemonic == "jmp") && operands.size == 1 && symbol_name?(operands[0])
-    put_bytes(enc, [mnemonic == "jmp" ? 0xE9 : 0xE8])
-    enc.relocs << AsmReloc.new(enc.bytes.size.to_i64, operands[0])
-    put_bytes(enc, [0, 0, 0, 0])
-    return
-  end
-  enc.failure = "inline asm statement '#{statement}' is not assembled for x86_64 yet"
+  enc.failure = refusal
 end
 
-# Assembles a template. `failure` is set when a statement is not one this assembler knows.
-pub def assemble_att(template : String) : AsmEncoding
-  enc = AsmEncoding.new
-  pieces(template, 59_u8, 10_u8).each do |statement|
-    next if statement.bytesize == 0
-    return enc unless enc.failure.nil?
+# Writes each local jump's rel32 field: `Nf` reaches the first `N:` after the jump and `Nb` the last one before it.
+def resolve_local_jumps(enc : AsmEncoding) : Nil
+  enc.jumps.each do |j|
+    target = -1_i64
     k = 0
-    while k < statement.bytesize
-      if statement.byte_at(k) == 36_u8
-        enc.failure = "inline asm statement '#{statement}' is not assembled for x86_64 yet: it references an operand or an immediate"
-        return enc
+    while k < enc.label_names.size
+      at = enc.label_offsets[k]
+      if enc.label_names[k] == j.label
+        if j.forward && at >= j.field + 4_i64 && target < 0_i64
+          target = at
+        elsif !j.forward && at <= j.field
+          target = at
+        end
       end
       k = k + 1
     end
+    if target < 0_i64
+      enc.failure = "inline asm jumps to the local label #{j.label}#{j.forward ? "f" : "b"}, which the template does not define there"
+      return
+    end
+    delta = target - (j.field + 4_i64)
+    i = 0
+    while i < 4
+      enc.bytes[(j.field + i).to_i32] = ((delta >> (i * 8)) & 255_i64).to_u8
+      i = i + 1
+    end
+  end
+end
+
+# Assembles a template whose operand references name `registers` (each as the assembler text writes it, `%rax`,
+# outputs first). `failure` is set when a reference, a statement or an operand is not one this assembler knows.
+pub def assemble_att(template : String, registers : Array(String)) : AsmEncoding
+  enc = AsmEncoding.new
+  expanded = expand_template(template, registers)
+  if expanded.is_a?(ConstraintError)
+    enc.failure = "inline asm template: #{expanded.as(ConstraintError).message}"
+    return enc
+  end
+  pieces(expanded.as(String), 59_u8, 10_u8).each do |statement|
+    next if statement.bytesize == 0
+    return enc unless enc.failure.nil?
     assemble_statement(enc, statement)
   end
+  resolve_local_jumps(enc) if enc.failure.nil?
   enc
 end

@@ -249,6 +249,10 @@ begin
 
   if ARGV.size > 1 && ARGV[1] == "--expr"
     program = Iyi::Program.new
+    # An imported unit resolves from the entry's directory, so a fixture that imports
+    # names its file. Only then: the entry's file name also adds its declared-ivar setup
+    # to the typed tree, which the other expression fixtures were measured without.
+    program.filename = filename if src.includes?("\nimport ") || src.starts_with?("import ")
     node = program.normalize(node)
     node = program.semantic(node)
     dump_typed_node(node, STDOUT)

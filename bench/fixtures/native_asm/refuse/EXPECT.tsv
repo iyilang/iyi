@@ -6,3 +6,4 @@ wide_immediate.tmpl	must fit 16 bits
 undefined_label.tmpl	has no definition in its direction
 missing_register.tmpl	operand $0 has no register
 unpaired_offset.tmpl	must be a multiple of 8
+huge_index.tmpl	operand $1234605616436508552 has no register

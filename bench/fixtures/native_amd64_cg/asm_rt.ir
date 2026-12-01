@@ -1,0 +1,250 @@
+; iyi-ir 1
+module "asm_rt"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The inline asm forms the prelude and the runtime use on x86_64 Linux (bench/native_amd64_codegen_exercise.sh),
+; each in a function that prints what it did: the fiber context switch on a second stack, the stack pointer and
+; thread pointer reads, a rip-relative address, the byte and word stores, the register spill, numeric local
+; labels forward and back, an indirect call on a realigned stack, cpuid and xgetbv, and the SSE4.1 and FMA
+; statements. asm_rt_twin.c is this module in C, with the same templates given to the system assembler; the two
+; programs must print the same lines. Edit the two files together.
+declare external i32 @printf(ptr, ...)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+@cell = internal global i64 0, align 8
+@bytes = internal global [4 x i8] c"abcd", align 1
+@stack = internal global [64 x i64] zeroinitializer, align 16
+@main_sp = internal global i64 0, align 8
+@co_sp = internal global i64 0, align 8
+@seen = internal global i64 0, align 8
+@spill = internal global [6 x i64] zeroinitializer, align 8
+@wide = internal global [2 x i64] [i64 5, i64 6], align 16
+
+; The runtime's context switch (src/iyi/concurrency.iyi): the callee-saved registers and rdi go on the old stack,
+; the stack pointers swap through the two cells, and the same registers come off the new stack.
+define internal void @n_switch(ptr %from, ptr %to) [naked] {
+entry:
+  call void () asm sideeffect "pushq %rdi; pushq %rbx; pushq %rbp; pushq %r12; pushq %r13; pushq %r14; pushq %r15; movq %rsp, (%rdi); movq (%rsi), %rsp; popq %r15; popq %r14; popq %r13; popq %r12; popq %rbp; popq %rbx; popq %rdi; retq", ""()
+  unreachable
+}
+
+; The second stack's entry: the switch's ret reaches it, with the word its frame held for rdi as the argument.
+define internal void @co_entry(i64 %arg) {
+entry:
+  %twice = mul i64 %arg, 2
+  store i64 %twice, ptr @seen, align 8
+  call void (ptr, ptr) @n_switch(ptr @co_sp, ptr @main_sp)
+  unreachable
+}
+
+; Builds the frame the switch pops (six zero registers, rdi, the return address) near the top of @stack, switches
+; to it and comes back. The return address lies at word 54, so the entry starts on a stack aligned as a call's.
+define internal i64 @n_coroutine(i64 %arg) {
+entry:
+  %rdi_slot = getelementptr [64 x i64], ptr @stack, i64 0, i64 53
+  store i64 %arg, ptr %rdi_slot, align 8
+  %ret_slot = getelementptr [64 x i64], ptr @stack, i64 0, i64 54
+  %entry_addr = ptrtoint ptr @co_entry to i64
+  store i64 %entry_addr, ptr %ret_slot, align 8
+  %top = getelementptr [64 x i64], ptr @stack, i64 0, i64 47
+  %top_addr = ptrtoint ptr %top to i64
+  store i64 %top_addr, ptr @co_sp, align 8
+  call void (ptr, ptr) @n_switch(ptr @main_sp, ptr @co_sp)
+  %v = load i64, ptr @seen, align 8
+  ret i64 %v
+}
+
+; 1 when the stack pointer read is not null and is a multiple of eight.
+define internal i64 @n_stack_pointer() {
+entry:
+  %sp = call i64 () asm "movq %rsp, $0", "=r"()
+  %low = and i64 %sp, 7
+  %aligned = icmp eq i64 %low, 0
+  %set = icmp ne i64 %sp, 0
+  %both = and i1 %aligned, %set
+  %r = zext i1 %both to i64
+  ret i64 %r
+}
+
+; 1 when %fs:0 holds the address it is read from: the TCB's first word is the thread pointer.
+define internal i64 @n_thread_pointer() {
+entry:
+  %tp = call i64 () asm "movq %fs:0, $0", "=r"()
+  %tpp = inttoptr i64 %tp to ptr
+  %self = load i64, ptr %tpp, align 8
+  %same = icmp eq i64 %self, %tp
+  %r = zext i1 %same to i64
+  ret i64 %r
+}
+
+; 1 when the rip-relative lea gives the symbol's address.
+define internal i64 @n_rip_relative() {
+entry:
+  %a = call ptr () asm "leaq cell(%rip), $0", "=r"()
+  %same = icmp eq ptr %a, @cell
+  %r = zext i1 %same to i64
+  ret i64 %r
+}
+
+; The byte copy, the word store and the byte store, through registers the allocator chooses.
+define internal i64 @n_stores() {
+entry:
+  %dst = alloca [8 x i8], align 8
+  store i64 -1, ptr %dst, align 8
+  %d1 = getelementptr [8 x i8], ptr %dst, i64 0, i64 1
+  %s2 = getelementptr [4 x i8], ptr @bytes, i64 0, i64 2
+  call void (ptr, ptr) asm sideeffect "movb ($1), %al; movb %al, ($0)", "r,r,~{rax},~{memory}"(ptr %d1, ptr %s2)
+  %d3 = getelementptr [8 x i8], ptr %dst, i64 0, i64 3
+  call void (ptr) asm sideeffect "movb $$0, ($0)", "r,~{memory}"(ptr %d3)
+  %first = load i64, ptr %dst, align 8
+  store i64 77, ptr @cell, align 8
+  call void (ptr) asm sideeffect "movq $$0, ($0)", "r,~{memory}"(ptr @cell)
+  %zero = load i64, ptr @cell, align 8
+  %r = add i64 %first, %zero
+  ret i64 %r
+}
+
+; The collector's register spill: a buffer in a named register, and six stores at displacements from it. The
+; registers' values are not this program's to state; the buffer's sixth word is set first and must be written.
+define internal i64 @n_spill() {
+entry:
+  %last = getelementptr [6 x i64], ptr @spill, i64 0, i64 5
+  store i64 -99, ptr %last, align 8
+  %r15 = call i64 () asm "movq %r15, $0", "=r"()
+  call void (ptr) asm sideeffect "movq %rbx, 0($0); movq %rbp, 8($0); movq %r12, 16($0); movq %r13, 24($0); movq %r14, 32($0); movq %r15, 40($0)", "{rdi},~{memory}"(ptr @spill)
+  %got = load i64, ptr %last, align 8
+  %same = icmp eq i64 %got, %r15
+  %r = zext i1 %same to i64
+  ret i64 %r
+}
+
+; A forward local label: 20 for a nonzero argument, 10 for zero.
+define internal i64 @n_forward(i64 %x) [naked] {
+entry:
+  call void () asm sideeffect "testq %rdi, %rdi; jnz 1f; movq $$10, %rax; retq; 1:; movq $$20, %rax; retq", ""()
+  unreachable
+}
+
+; A backward local label: three times the argument, by a loop.
+define internal i64 @n_backward(i64 %n) [naked] {
+entry:
+  call void () asm sideeffect "movq $$0, %rax; 1:; addq $$3, %rax; subq $$1, %rdi; jnz 1b; retq", ""()
+  unreachable
+}
+
+; An indirect call on a stack realigned by the template, as the thread trampoline makes one.
+define internal i64 @n_through(ptr %fn, i64 %x) [naked] {
+entry:
+  call void () asm sideeffect "pushq %rbx; movq %rsp, %rbx; andq $$-16, %rsp; movq %rdi, %rax; movq %rsi, %rdi; callq *%rax; movq %rbx, %rsp; popq %rbx; retq", ""()
+  unreachable
+}
+
+; cpuid leaf 0: 1 when the highest leaf is at least 1. rbx is written, and it is callee-saved.
+define internal i64 @n_cpuid() {
+entry:
+  %p = call { i64, i64 } (i64, i64) asm "cpuid", "={rax},={rcx},{rax},{rcx},~{rbx},~{rdx}"(i64 0, i64 0)
+  %max = extractvalue { i64, i64 } %p, 0
+  %low = and i64 %max, 4294967295
+  %ok = icmp uge i64 %low, 1
+  %r = zext i1 %ok to i64
+  ret i64 %r
+}
+
+; Whether the processor and the system keep the AVX state and have FMA, the test the prelude makes before it
+; uses the fused multiply-add: cpuid leaf 1 for FMA and OSXSAVE, then xgetbv for the xmm and ymm state.
+define internal i64 @n_has_fma() {
+entry:
+  %p = call { i64, i64 } (i64, i64) asm "cpuid", "={rax},={rcx},{rax},{rcx},~{rbx},~{rdx}"(i64 1, i64 0)
+  %features = extractvalue { i64, i64 } %p, 1
+  %wanted = and i64 %features, 134221824
+  %has = icmp eq i64 %wanted, 134221824
+  br i1 %has, label %ask, label %no
+ask:
+  %q = call { i64, i64 } (i64) asm "xgetbv", "={rax},={rdx},{rcx}"(i64 0)
+  %state = extractvalue { i64, i64 } %q, 0
+  %kept = and i64 %state, 6
+  %both = icmp eq i64 %kept, 6
+  %r = zext i1 %both to i64
+  ret i64 %r
+no:
+  ret i64 0
+}
+
+; roundsd with the floor mode (SSE4.1), on xmm registers the allocator chooses.
+define internal i64 @n_floor(double %v) {
+entry:
+  %f = call double (double) asm "roundsd $$9, $1, $0", "=x,x"(double %v)
+  %r = fptosi double %f to i64
+  ret i64 %r
+}
+
+; a * b + c by the fused instruction where the processor has it, and by a multiply and an add where it has not:
+; the values are exact either way.
+define internal i64 @n_fma(double %a, double %b, double %c) {
+entry:
+  %has = call i64 () @n_has_fma()
+  %use = icmp ne i64 %has, 0
+  br i1 %use, label %fused, label %plain
+fused:
+  %f = call double (double, double, double) asm "vfmadd213sd $3, $2, $0", "=x,0,x,x"(double %a, double %b, double %c)
+  %fr = fptosi double %f to i64
+  ret i64 %fr
+plain:
+  %m = fmul double %a, %b
+  %s = fadd double %m, %c
+  %sr = fptosi double %s to i64
+  ret i64 %sr
+}
+
+; An unaligned 16-byte load into a register the template names as a clobber.
+define internal i64 @n_movups() {
+entry:
+  call void (ptr) asm sideeffect "movups ($0), %xmm0", "r,~{xmm0}"(ptr @wide)
+  %v = load i64, ptr @wide, align 8
+  ret i64 %v
+}
+
+; An output and three inputs in any general register, which is more than the two scratch registers a spilled
+; operand is reloaded through, so each takes a fixed register: and none of them rax, which the template writes
+; between its reads of them and names as a clobber.
+define internal i64 @n_four(i64 %a, i64 %b, i64 %c) {
+entry:
+  %r = call i64 (i64, i64, i64) asm "movq $1, $0; movq $$1000, %rax; addq $2, $0; addq $3, $0; addq %rax, $0", "=r,r,r,r,~{rax}"(i64 %a, i64 %b, i64 %c)
+  ret i64 %r
+}
+
+define i32 @main() {
+entry:
+  %r1 = call i64 (i64) @n_coroutine(i64 21)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r1)
+  %r2 = call i64 () @n_stack_pointer()
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r2)
+  %r3 = call i64 () @n_thread_pointer()
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r3)
+  %r4 = call i64 () @n_rip_relative()
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r4)
+  %r5 = call i64 () @n_stores()
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r5)
+  %r6 = call i64 () @n_spill()
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r6)
+  %r7 = call i64 (i64) @n_forward(i64 0)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r7)
+  %r8 = call i64 (i64) @n_forward(i64 5)
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r8)
+  %r9 = call i64 (i64) @n_backward(i64 7)
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r9)
+  %r10 = call i64 (ptr, i64) @n_through(ptr @n_backward, i64 9)
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r10)
+  %r11 = call i64 () @n_cpuid()
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r11)
+  %r12 = call i64 (double) @n_floor(double 0x4004000000000000)
+  %p12 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r12)
+  %r13 = call i64 (double) @n_floor(double 0xc004000000000000)
+  %p13 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r13)
+  %r14 = call i64 (double, double, double) @n_fma(double 0x4000000000000000, double 0x4008000000000000, double 0x4010000000000000)
+  %p14 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r14)
+  %r15 = call i64 () @n_movups()
+  %p15 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r15)
+  %r16 = call i64 (i64, i64, i64) @n_four(i64 1, i64 20, i64 300)
+  %p16 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r16)
+  ret i32 0
+}

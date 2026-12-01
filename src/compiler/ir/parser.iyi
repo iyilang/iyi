@@ -40,13 +40,15 @@ enum TokKind
   Eol
 end
 
-# One lexical token. `numeric` marks a local or global whose name is all digits; `bytes` is a c"" string.
+# One lexical token. `numeric` marks a local or global whose name is all digits; `bytes` is a c"" string. `column`
+# is where a hexadecimal token starts in its line, from 1: the one refusal that names a column is that token's.
 class Tok
   getter kind : TokKind
   getter text : String
   getter num : Int64
   getter numeric : Bool
   getter bytes : Array(Int64)
+  property column : Int32 = 0
 
   def initialize(@kind : TokKind, @text : String, @num : Int64, @numeric : Bool, @bytes : Array(Int64))
   end
@@ -69,6 +71,18 @@ def hex_digit_value(b : UInt8) : Int64
   return (b - 97_u8 + 10_u8).to_i64 if b >= 97_u8 && b <= 102_u8
   return (b - 65_u8 + 10_u8).to_i64 if b >= 65_u8 && b <= 70_u8
   -1_i64
+end
+
+# The number a local written in digits names (`%7`), or -1 when it names none: nine digits fit an Int32, a longer
+# run is past any function's values, and a name that only starts with a digit is not a number at all.
+def unnamed_number(text : String) : Int32
+  return -1 if text.bytesize > 9
+  i = 0
+  while i < text.bytesize
+    return -1 unless digit?(text.byte_at(i))
+    i = i + 1
+  end
+  text.to_i
 end
 
 def ident_start?(b : UInt8) : Bool
@@ -126,7 +140,9 @@ def tokenize(line : String) : Array(Tok)
           value = (value &* 16_i64) &+ hex_digit_value(line.byte_at(j))
           j = j + 1
         end
-        toks << Tok.new(TokKind::Hex, line[i + 2, j - i - 2], value, false, [] of Int64)
+        hex = Tok.new(TokKind::Hex, line[i + 2, j - i - 2], value, false, [] of Int64)
+        hex.column = i + 1
+        toks << hex
         i = j
       else
         negative = b == 45_u8
@@ -336,6 +352,30 @@ class Cursor
 
   def failed? : Bool
     !@failure.nil?
+  end
+
+  # The next token as a number an Int32 holds, for `what` (an alignment, an index, an address space, a line): ten
+  # digits at most and no more than 2147483647. Anything else is refused by name. A token's value wraps past
+  # nineteen digits, and a conversion of a larger number would end the reader instead of the read.
+  def take_count(what : String) : Int32
+    t = take
+    unless t.kind == TokKind::Int && t.text.bytesize <= 10 && t.num >= 0_i64 && t.num <= 2147483647_i64
+      fail("#{what} #{t.text} is not a number from 0 to 2147483647")
+      return 0
+    end
+    t.num.to_i32
+  end
+
+  # The N of an `align N`: zero, which leaves the alignment to the type, or a power of two. The largest an Int32
+  # holds is 1073741824; what a target can place is the back end's to say.
+  def take_alignment : Int32
+    n = take_count("the alignment")
+    return 0 if failed?
+    unless (n & (n - 1)) == 0
+      fail("the alignment #{n} is not a power of two")
+      return 0
+    end
+    n
   end
 
   def expect_punct(p : String) : Nil
@@ -589,7 +629,7 @@ class IrParser
       c.take if c.punct?(",")
       if c.ident?("align")
         c.take
-        global.alignment = c.take.num.to_i32
+        global.alignment = c.take_alignment
       elsif c.ident?("section")
         c.take
         global.section = c.take.text
@@ -773,7 +813,7 @@ class IrParser
         fn.section = c.take.text
       elsif c.ident?("align")
         c.take
-        fn.alignment = c.take.num.to_i32
+        fn.alignment = c.take_alignment
       elsif c.ident?("import")
         c.take
         fn.import_library = c.take.text
@@ -784,9 +824,9 @@ class IrParser
         c.expect_punct(",")
         linkage_name = c.take.text
         c.expect_punct(",")
-        file = c.take.num.to_i32
+        file = c.take_count("the subprogram's file")
         c.expect_punct(",")
-        line = c.take.num.to_i32
+        line = c.take_count("the subprogram's line")
         c.expect_punct(")")
         fn.subprogram = DebugSubprogram.new(display, linkage_name, file, line)
       else
@@ -912,7 +952,7 @@ class IrParser
       if c.punct?(",")
         c.take
         c.expect_ident("align")
-        align = c.take.num.to_i32
+        align = c.take_alignment
       end
       shape.set(Op::Alloca, types.ptr(0), align.to_i64, GepAux.new(t, false))
     when "load"
@@ -922,7 +962,7 @@ class IrParser
       operand(c, types, resolve, shape, nil, true)
       c.expect_punct(",")
       c.expect_ident("align")
-      align = c.take.num.to_i32
+      align = c.take_alignment
       mem = parse_atomic(c, MemAux.new(align, volatile, Ordering::NotAtomic, Ordering::NotAtomic, false, "", false))
       shape.set(Op::Load, t, 0_i64, mem)
     when "store"
@@ -931,7 +971,7 @@ class IrParser
       operand(c, types, resolve, shape, nil, true)
       c.expect_punct(",")
       c.expect_ident("align")
-      align = c.take.num.to_i32
+      align = c.take_alignment
       mem = parse_atomic(c, MemAux.new(align, volatile, Ordering::NotAtomic, Ordering::NotAtomic, false, "", false))
       shape.set(Op::Store, types.void, 0_i64, mem)
     when "getelementptr"
@@ -965,7 +1005,7 @@ class IrParser
       operand(c, types, resolve, shape, nil, true)
       c.expect_punct(",")
       c.expect_ident("align")
-      align = c.take.num.to_i32
+      align = c.take_alignment
       success = parse_ordering(c)
       failure = parse_ordering(c)
       single = c.ident?("singlethread")
@@ -979,7 +1019,7 @@ class IrParser
       operand(c, types, resolve, shape, nil, true)
       c.expect_punct(",")
       c.expect_ident("align")
-      align = c.take.num.to_i32
+      align = c.take_alignment
       ordering = parse_ordering(c)
       single = c.ident?("singlethread")
       c.take if single
@@ -1026,7 +1066,7 @@ class IrParser
       agg = peek_type(c, types)
       operand(c, types, resolve, shape, nil, true)
       c.expect_punct(",")
-      index = c.take.num.to_i32
+      index = c.take_count("the extractvalue index")
       shape.set(Op::ExtractValue, aggregate_element_type(agg, index, c), index.to_i64, nil)
     when "insertvalue"
       agg = peek_type(c, types)
@@ -1034,7 +1074,7 @@ class IrParser
       c.expect_punct(",")
       operand(c, types, resolve, shape, nil, true)
       c.expect_punct(",")
-      index = c.take.num.to_i32
+      index = c.take_count("the insertvalue index")
       shape.set(Op::InsertValue, agg, index.to_i64, nil)
     when "select"
       operand(c, types, resolve, shape, nil, true)
@@ -1231,11 +1271,11 @@ class IrParser
     c.take
     c.expect_ident("loc")
     c.expect_punct("(")
-    file = c.take.num.to_i32
+    file = c.take_count("the location's file")
     c.expect_punct(",")
-    line = c.take.num.to_i32
+    line = c.take_count("the location's line")
     c.expect_punct(",")
-    column = c.take.num.to_i32
+    column = c.take_count("the location's column")
     c.expect_punct(")")
     shape.loc = DebugLoc.new(file, line, column)
   end
@@ -1412,7 +1452,7 @@ class IrParser
         if c.ident?("addrspace")
           c.take
           c.expect_punct("(")
-          space = c.take.num.to_i32
+          space = c.take_count("the address space")
           c.expect_punct(")")
           return types.ptr(space)
         end
@@ -1525,9 +1565,9 @@ class IrParser
     t = c.take
     if t.kind == TokKind::Local
       if t.numeric
-        index = t.text.to_i
-        return @unnamed[index] if index < @unnamed.size
-        c.fail("no unnamed value %#{index} in this function")
+        index = unnamed_number(t.text)
+        return @unnamed[index] if index >= 0 && index < @unnamed.size
+        c.fail("no unnamed value %#{t.text} in this function")
         return dummy(type)
       end
       found = @locals[t.text]?
@@ -1556,6 +1596,12 @@ class IrParser
       return make_const(Op::ConstInt, type, t.num)
     end
     if t.kind == TokKind::Hex
+      # A hexadecimal token is a floating-point value's bits, which is all the printer writes one for. Of any other
+      # type it is refused: read as a float constant, an integer over 64 bits would have one word of its two.
+      unless type.float?
+        c.fail("column #{t.column}: 0x#{t.text} is a hexadecimal constant, which is the bits of a floating-point value, and #{type} is not a floating-point type")
+        return dummy(type)
+      end
       # The IR writes a float as its own 32 bits (eight digits at most). LLVM writes it as the double of the
       # same value, sixteen digits: that form is read as the float it names, or refused when no float is it.
       if type.float32? && t.text.bytesize > 8

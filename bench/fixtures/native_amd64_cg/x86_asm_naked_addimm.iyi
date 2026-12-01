@@ -1,0 +1,15 @@
+@[Unsafe("the fixture holds an inline asm template in a naked function")]
+@[NoInline]
+@[Naked]
+fun addimm : Nil
+  asm("leaq 7(%rdi), %rax\nretq" :::: "volatile")
+end
+
+# The argument goes in rdi through an input, and the naked function's result comes back in the output.
+def calladdimm : Int64
+  out = 0_i64
+  asm("call addimm" : "={rax}"(out) : "{rdi}"(30_i64) : "rcx", "rdx", "rsi", "r8", "r9", "r10", "r11" : "volatile")
+  out
+end
+
+puts "#{calladdimm()}"

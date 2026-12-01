@@ -135,7 +135,20 @@ pub def write_initializer(layout : DataLayout, w : SectionWriter, index : Hash(S
     return nil
   end
   if i.op == Op::ConstInt
-    w.put_le(i.aux_int, layout.store_size(t).to_i32)
+    size = layout.store_size(t)
+    if t.int? && t.bits > 64
+      # An integer over 64 bits is its 64-bit words, least significant first: writing the low word alone, extended,
+      # would lose every word above it.
+      left = size
+      i.int_words(t.bits).each do |word| # wide-initializer-words
+        count = left < 8_i64 ? left : 8_i64
+        w.put_le(word, count.to_i32)
+        left = left - count
+      end
+      zero_fill(w, left) if left > 0_i64
+      return nil
+    end
+    w.put_le(i.aux_int, size.to_i32)
     return nil
   end
   if i.op == Op::ConstFloat

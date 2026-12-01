@@ -14,15 +14,21 @@ import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind,
 import compiler/native/obj/macho::{write_object}
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass}
 import compiler/native/mir_clean::{fold_result_copies, elide_fallthrough}
-import compiler/native/target::{op_name, register_name, condition_shown?, TargetDesc}
+import compiler/native/target::{op_name, register_name, condition_shown?, TargetDesc, isa_amd64}
 import compiler/native/targets::{target_desc, select_mir, encode_mir}
-import compiler/native/jump_table::{declare_jump_tables, place_jump_tables, jump_table_section_name}
+import compiler/native/jump_table::{declare_jump_tables, place_jump_tables, jump_table_section_name, jump_table_elf_section_name}
 import compiler/native/regalloc::{allocate}
 import compiler/native/frame::{lay_out}
 import compiler/native/emit::{SectionWriter, to_bytes, write_initializer, data_section_name, EncodedFunction, EncodeError}
 import compiler/native/thread_locals::{place_thread_locals}
 import std/slice::{Slice, Bytes}
 import compiler/native/link/link::{link, LinkOptions, LinkedImage, LinkError}
+import compiler/native/link/elf_exe::{exe_link_names, exe_page_size}
+import compiler/native/link/macho_exe::{MachOExe}
+import compiler/ir/parser::{parse, IrParseError}
+import compiler/ir/verifier::{verify}
+import compiler/native/rt/builtins_text::{builtins_ir}
+import compiler/native/rt/start_linux_amd64_text::{start_linux_x86_64_ir}
 
 # The runtime helpers the lowering calls by name.
 def runtime_helper?(name : String) : Bool
@@ -36,7 +42,10 @@ end
 # indices. One that no relocation names afterwards is taken out again and every later index moves down, so an object
 # that calls no helper carries no undefined symbol for the linker to resolve: the ELF start code links with no runtime
 # object beside it. A helper the module declares itself is the module's own symbol and stays.
-def drop_unreferenced_helpers(mod : Module, obj : ObjectFile) : Nil
+# With `every`, which is x86_64's, each undefined symbol no relocation names is taken out, a declaration the module
+# never uses among them: a static link with no libc has nothing to resolve `printf` to, and an object another
+# compiler writes carries no such symbol either. aarch64's objects keep theirs, as they always have.
+def drop_unreferenced_helpers(mod : Module, obj : ObjectFile, every : Bool) : Nil
   used = [] of Bool
   obj.symbols.each { |_| used << false }
   obj.sections.each do |s|
@@ -49,8 +58,8 @@ def drop_unreferenced_helpers(mod : Module, obj : ObjectFile) : Nil
   i = 0
   while i < obj.symbols.size
     sym = obj.symbols[i]
-    if sym.kind == SymbolKind::Undefined && runtime_helper?(sym.name) && !used[i] &&
-       !mod.functions.any? { |fn| fn.name == sym.name }
+    if sym.kind == SymbolKind::Undefined && !used[i] &&
+       (every || (runtime_helper?(sym.name) && !mod.functions.any? { |fn| fn.name == sym.name })) # unused-undefined-symbols
       remap << -1
     else
       remap << kept.size
@@ -111,6 +120,16 @@ pub def symbol_table(mod : Module, obj : ObjectFile) : Hash(String, Int32)
       obj.symbols << Symbol.new(g.name, kind, binding, -1)
     end
   end
+  # An asm template may name a symbol the ELF executable linker defines and the module declares nowhere, as the
+  # prelude's `leaq __ehdr_start(%rip), %reg` does. They are undefined symbols here, after every other, and an
+  # unused one is pruned like an unused helper.
+  if mod.target.architecture == "x86_64" && mod.target.linux?
+    exe_link_names.each do |name|
+      next if table[name]?
+      table[name] = obj.symbols.size
+      obj.symbols << Symbol.new(name, SymbolKind::Undefined, SymbolBinding::Global)
+    end
+  end
   table
 end
 
@@ -137,12 +156,37 @@ pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), da
   mf
 end
 
+# The reason a global or a function asks for an alignment no image of the target can give it, or nil. The largest
+# is the page the executable linkers lay segments out by (macho_exe's PAGE, elf_exe's page for the architecture):
+# a loader places an image on a page boundary and no finer, so no address in it is a multiple of anything larger,
+# and ld64 lowers a section's alignment to the segment's for the same reason. LLVM takes an alignment up to 2^32
+# and writes the padding; here a larger one is refused by name before any byte is written. A declaration's
+# alignment places nothing.
+def alignment_refusal(mod : Module, desc : TargetDesc) : String?
+  page = desc.darwin ? MachOExe::PAGE : exe_page_size(desc.isa == isa_amd64)
+  mod.globals.each do |g|
+    next if g.initializer.nil? && g.linkage == Linkage::External
+    if g.alignment.to_i64 > page # global-alignment-bound
+      return "#{g.name}: an alignment of #{g.alignment} bytes is more than a page of the target, which is #{page}: an image is loaded on a page boundary, and nothing in it is placed on a larger one"
+    end
+  end
+  mod.functions.each do |fn|
+    next if fn.declaration?
+    if fn.alignment.to_i64 > page # function-alignment-bound
+      return "#{fn.name}: an alignment of #{fn.alignment} bytes is more than a page of the target, which is #{page}: an image is loaded on a page boundary, and nothing in it is placed on a larger one"
+    end
+  end
+  nil
+end
+
 # Compiles the whole module. The object is returned, or the reason compilation stopped.
 pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   target = mod.target
   chosen = target_desc(mod, darwin)
   return chosen.as(String) if chosen.is_a?(String)
   desc = chosen.as(TargetDesc)
+  misaligned = alignment_refusal(mod, desc)
+  return misaligned if misaligned
   obj = ObjectFile.new(desc.object_format, target, "iyi-native")
   if desc.darwin
     obj.build_version = BuildVersion.new(1, 0x000E0400, 0x000E0400)
@@ -153,6 +197,9 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   data = SectionWriter.new
   jump_tables = SectionWriter.new
   bss_size = 0_i64
+  # .text states the largest alignment among its functions, and at least the target's own: a function that asks
+  # for more (`align 64`) starts on that boundary in the section, and a linker places the section by what it states.
+  text_align = desc.code_align
   mod.functions.each do |fn|
     next if fn.declaration?
     mf = function_mir(mod, fn, syms, darwin, desc)
@@ -161,7 +208,9 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     encoded = encode_mir(mf.as(MFunction))
     return "#{fn.name}: #{encoded.as(EncodeError).message}" if encoded.is_a?(EncodeError)
     enc = encoded.as(EncodedFunction)
-    text.pad_to(desc.code_align)
+    align = fn.alignment.to_i64 > desc.code_align ? fn.alignment.to_i64 : desc.code_align
+    text_align = align if align > text_align # text-section-alignment
+    text.pad_to(align)                       # function-alignment
     base = text.append(enc.bytes, enc.relocs)
     index = syms[fn.name]
     place_jump_tables(obj, mf.as(MFunction), index, enc.block_offsets, jump_tables)
@@ -170,12 +219,18 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     obj.symbols[index].section = 0
   end
   layout = mod.layout
+  # .rodata, .data and .bss each state the largest alignment among their globals, and at least 8: a linker places
+  # a section by the alignment it states, and a global's offset inside it is a multiple of the global's own.
+  rodata_align = 8_i64
+  data_align = 8_i64
+  bss_align = 8_i64
   mod.globals.each do |g|
     next if g.tls != TlsModel::None
     index = syms[g.name]
     next if g.initializer.nil? && g.linkage == Linkage::External
     align = g.alignment > 0 ? g.alignment.to_i64 : layout.abi_align(g.value_type).to_i64
     if g.initializer.nil?
+      bss_align = align if align > bss_align # bss-section-alignment
       bss_size = ((bss_size + align - 1_i64) // align) * align
       obj.symbols[index].section = 3
       obj.symbols[index].value = bss_size
@@ -191,18 +246,28 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     # .data, which is correct and unprotected.
     read_only = g.constant && w.relocs.size == 0
     target_writer = read_only ? rodata : data
+    if read_only
+      rodata_align = align if align > rodata_align # rodata-section-alignment
+    else
+      data_align = align if align > data_align # data-section-alignment
+    end
     target_writer.pad_to(align)
     base = target_writer.append(w.bytes, w.relocs)
     obj.symbols[index].section = read_only ? 1 : 2
     obj.symbols[index].value = base
     obj.symbols[index].size = layout.store_size(g.value_type)
   end
-  obj.sections << Section.new(".text", SectionKind::Text, desc.code_align.to_i32, to_bytes(text.bytes), text.bytes.size.to_i64, text.relocs)
-  obj.sections << Section.new(".rodata", SectionKind::ReadOnly, 8, to_bytes(rodata.bytes), rodata.bytes.size.to_i64, rodata.relocs)
-  obj.sections << Section.new(".data", SectionKind::Data, 8, to_bytes(data.bytes), data.bytes.size.to_i64, data.relocs)
-  obj.sections << Section.new(".bss", SectionKind::ZeroFill, 8, to_bytes([] of UInt8), bss_size, [] of Reloc)
+  obj.sections << Section.new(".text", SectionKind::Text, text_align.to_i32, to_bytes(text.bytes), text.bytes.size.to_i64, text.relocs)
+  obj.sections << Section.new(".rodata", SectionKind::ReadOnly, rodata_align.to_i32, to_bytes(rodata.bytes), rodata.bytes.size.to_i64, rodata.relocs)
+  obj.sections << Section.new(".data", SectionKind::Data, data_align.to_i32, to_bytes(data.bytes), data.bytes.size.to_i64, data.relocs)
+  obj.sections << Section.new(".bss", SectionKind::ZeroFill, bss_align.to_i32, to_bytes([] of UInt8), bss_size, [] of Reloc)
   if jump_tables.bytes.size > 0
-    obj.sections << Section.new(jump_table_section_name, SectionKind::ReadOnly, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)
+    if desc.isa == isa_amd64
+      # ELF: the entries are relocated addresses, so the section is writable until the loader has slid them.
+      obj.sections << Section.new(jump_table_elf_section_name, SectionKind::Data, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)
+    else
+      obj.sections << Section.new(jump_table_section_name, SectionKind::ReadOnly, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)
+    end
   end
   # The thread-local sections follow whatever is already there: the jump tables' section holds index 4 when a
   # function has one, so the base is counted rather than assumed.
@@ -211,7 +276,7 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   tls.as(Array(Section)).each do |s|
     obj.sections << s
   end
-  drop_unreferenced_helpers(mod, obj)
+  drop_unreferenced_helpers(mod, obj, desc.isa == isa_amd64)
   obj
 end
 
@@ -242,18 +307,95 @@ pub def libraries_of(mod : Module, extra : Array(String)) : Array(String)
   names
 end
 
-# A native program: the program's module and the runtime module each compile to an object by this backend, and
-# the linker writes the arm64 Mach-O executable from them. Nothing else takes part. A refusal or link error comes
-# back as its reason, which names the function, object, symbol or library.
-pub def link_native_program(mod : Module, runtime : Module, identifier : String, libraries : Array(String) = [] of String) : LinkedImage | String
-  program = compile_module(mod, true)
+# A whole program is built for two targets. aarch64 darwin: an arm64 Mach-O executable, signed, that loads libSystem
+# and the frameworks the program names. x86_64 Linux: a static ELF executable that loads nothing. Its prelude issues
+# raw system calls (SPEC III.9), so there is no libc to link, and its entry is the start code this backend compiles
+# from rt/start_linux_x86_64.ir.
+pub def elf_program?(mod : Module) : Bool
+  mod.target.architecture == "x86_64" && mod.target.linux?
+end
+
+pub def native_program?(mod : Module) : Bool
+  elf_program?(mod) || (mod.target.architecture == "aarch64" && mod.target.darwin?)
+end
+
+# The two targets, as a refusal names them.
+pub def native_program_targets : String
+  "aarch64-apple-darwin and x86_64-unknown-linux-gnu"
+end
+
+# An IR text the compiler carries, under the triple and the data layout of the program it is linked into. The
+# texts name no target outside those two lines.
+def text_for_target_of(text : String, mod : Module) : String
+  lines = [] of String
+  text.split('\n').each do |line|
+    if line.starts_with?("target triple = ")
+      lines << "target triple = \"#{mod.target.original_triple}\""
+    elsif line.starts_with?("target datalayout = ")
+      lines << "target datalayout = \"#{mod.layout.llvm_string}\""
+    else
+      lines << line
+    end
+  end
+  lines.join("\n")
+end
+
+# The native runtime's IR text for the program `mod`: rt/builtins.ir as it is written, for aarch64 darwin, and
+# under the program's own target lines for x86_64 Linux. The helpers are plain IR and hold for either.
+pub def native_runtime_text(mod : Module) : String
+  return builtins_ir unless elf_program?(mod)
+  text_for_target_of(builtins_ir, mod)
+end
+
+# The start code of an x86_64 Linux program, compiled: `_start`, which applies the relative relocations, protects
+# the relocated read-only data, builds the first thread's block of thread-local storage and calls main.
+def start_object(mod : Module) : ObjectFile | String
+  parsed = parse(text_for_target_of(start_linux_x86_64_ir, mod))
+  return "rt/start_linux_x86_64.ir: #{parsed.to_s}" if parsed.is_a?(IrParseError)
+  start = parsed.as(Module)
+  errors = verify(start)
+  return "rt/start_linux_x86_64.ir: the IR is not well formed: #{errors[0].message}" unless errors.empty?
+  compiled = compile_module(start, false)
+  return "rt/start_linux_x86_64.ir: #{compiled.as(String)}" if compiled.is_a?(String)
+  compiled.as(ObjectFile)
+end
+
+# The objects of a native program, in link order: the program's and the runtime's, each compiled by this backend,
+# and on x86_64 Linux the start code first. A refusal comes back as its reason.
+pub def native_program_objects(mod : Module, runtime : Module) : Array(ObjectFile) | String
+  darwin = !elf_program?(mod)
+  program = compile_module(mod, darwin)
   return program.as(String) if program.is_a?(String)
-  rt = compile_module(runtime, true)
+  rt = compile_module(runtime, darwin)
   return rt.as(String) if rt.is_a?(String)
-  objects = [program.as(ObjectFile), rt.as(ObjectFile)]
-  result = link(objects, LinkOptions.new(identifier, "main", libraries_of(mod, libraries), true))
+  return [program.as(ObjectFile), rt.as(ObjectFile)] if darwin
+  start = start_object(mod)
+  return start.as(String) if start.is_a?(String)
+  [start.as(ObjectFile), program.as(ObjectFile), rt.as(ObjectFile)]
+end
+
+# Links a native program's objects into its executable: Mach-O with the entry `main` and the libraries named, or
+# ELF with the entry `_start` and no library at all, which is refused by the library's name.
+pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifier : String, libraries : Array(String)) : LinkedImage | String
+  if elf_program?(mod)
+    unless libraries.empty?
+      return "the program links the library #{libraries[0]}, and an x86_64 Linux program links none: it is a static executable with no libc"
+    end
+    result = link(objects, LinkOptions.new(identifier, "_start", [] of String))
+  else
+    result = link(objects, LinkOptions.new(identifier, "main", libraries, true))
+  end
   return result.as(LinkError).message if result.is_a?(LinkError)
   result.as(LinkedImage)
+end
+
+# A native program: the program's module and the runtime module each compile to an object by this backend, and
+# the linker writes the executable from them. Nothing else takes part. A refusal or link error comes back as its
+# reason, which names the function, object, symbol or library.
+pub def link_native_program(mod : Module, runtime : Module, identifier : String, libraries : Array(String) = [] of String) : LinkedImage | String
+  objects = native_program_objects(mod, runtime)
+  return objects.as(String) if objects.is_a?(String)
+  link_native_objects(mod, objects.as(Array(ObjectFile)), identifier, libraries_of(mod, libraries))
 end
 
 # Object bytes for the Mach-O writer.

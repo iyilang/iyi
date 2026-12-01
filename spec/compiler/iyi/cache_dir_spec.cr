@@ -12,14 +12,14 @@ require "compiler/iyi/codegen/cache_dir"
 # rotation looks at it.
 #
 # Before the build and the rotation waited a removal out, this raised in
-# every run: 44 to 57 times in 10 seconds on Windows 11, "Access is denied"
+# every run: 8 to 23 times in 3 seconds on Windows 11, "Access is denied"
 # for the lock or the directory a removal was in the middle of deleting
 # (`#removing?`), and "File exists" for a directory made and removed between
-# `Dir.mkdir_p`'s make and its look (`#make`) - 4 to 15 times in 3 seconds on
-# Linux, which met only that one. Any one of the build's waits taken out,
-# Windows still raised in every run, 1 to 49 times. The rotation's (`#look`)
-# met its moment once in five 10-second runs; the examples after this one
-# hold each Windows wait to a removal that lasts as long as they choose.
+# `Dir.mkdir_p`'s make and its look (`#make`) - 4 to 15 times on Linux, which
+# met only that one. Any one of the build's waits taken out, Windows still
+# raised in every run, 1 to 24 times. The rotation's (`#look`) met its moment
+# about once in 15 seconds; the examples after this one hold each Windows
+# wait to a removal that lasts as long as they choose.
 private ROUNDS = 3.seconds
 
 {% if flag?(:win32) %}

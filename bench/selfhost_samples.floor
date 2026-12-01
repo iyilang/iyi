@@ -33,7 +33,7 @@ samples/iyi/basics.iyi@linux-x86_64	same
 samples/iyi/calc.iyi@linux-x86_64	same
 samples/iyi/collections.iyi@linux-x86_64	same
 samples/iyi/config.iyi@linux-x86_64	same
-samples/iyi/cores.iyi@linux-x86_64	refused	iyi: panic: undefined constant H
+samples/iyi/cores.iyi@linux-x86_64	refused	iyi: panic: lower: visit(loop back-edge preemption checks are not ported (hosted iyi_preempt_on?)) (hosted codegen.cr) is not ported yet
 samples/iyi/derive.iyi@linux-x86_64	same
 samples/iyi/enums.iyi@linux-x86_64	same
 samples/iyi/errors.iyi@linux-x86_64	same
@@ -55,5 +55,5 @@ samples/iyi/std_iterator.iyi@linux-x86_64	same
 samples/iyi/std_text.iyi@linux-x86_64	same
 samples/iyi/std_time.iyi@linux-x86_64	same
 samples/iyi/visited.iyi@linux-x86_64	same
-samples/iyi/webapp.iyi@linux-x86_64	refused	iyi: panic: no overload matches 'Proc#call' with type Kemal::Router::Context
+samples/iyi/webapp.iyi@linux-x86_64	same
 samples/iyi/workers.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of samples/iyi/workers.iyi:19:7 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet

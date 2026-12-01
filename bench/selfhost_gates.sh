@@ -329,7 +329,11 @@ done
 ran=${#names[@]}
 [ "$LANES" -gt "$ran" ] && [ "$ran" -gt 0 ] && LANES=$ran
 
+# The run's verdicts and lock, removed however the run ends: a lanes refusal
+# below exits before the end and left this directory in the temporary one.
+# A subshell, a lane included, does not run the trap.
 STATE="$(mktemp -d)"
+trap 'rm -rf "$STATE"' EXIT
 : > "$STATE/verdicts"
 
 # measured <command...>, in run_gate: the command, and with
@@ -545,7 +549,6 @@ if [ -s "$STATE/peaks" ]; then
 elif [ "${SELFHOST_GATE_PEAKS:-}" = 1 ] && [ "$PEAKS" != 1 ]; then
   echo "peaks: not measured: SELFHOST_GATE_PEAKS=1 needs a python with the resource module, which this host does not have"
 fi
-rm -rf "$STATE"
 
 if [ "$mode" = shard ] && [ "$ran" -eq 0 ]; then
   if [ "$total" -ge "$shards" ]; then

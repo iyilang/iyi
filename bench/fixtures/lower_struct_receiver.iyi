@@ -1,0 +1,157 @@
+# A call on a struct changes the struct where it is: hosted codegen carries a struct as the address it lives at
+# (to_lhs) and passes that address as self (call.cr prepare_call_args). An instance variable
+# (read_instance_var, codegen.cr), `obj.@x` (end_visit(ReadInstanceVar)), a class variable (read_class_var,
+# class_var.cr), a local and `self` inside a struct's method each hand the call their own storage, never a copy.
+# So does a call whose body try_inline_call inlines (call.cr): a getter whose body is a bare `@x` leaves the
+# field's address, and a body that is `self` leaves the receiver's. `obj.@w.@c` is the `@c` inside the `@w`, and a
+# call dispatched on its argument passes the same self. A def that copies (a getter with another body, a method
+# returning a struct it built) and `Counter.new` hand the call a temporary, in hosted and here.
+# The exit status names the first lost change, or the first change made to what should have been a copy.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+struct Counter
+  def initialize(@n : Int32)
+  end
+
+  def bump : Int32
+    @n = @n &+ 1
+  end
+
+  def n : Int32
+    @n
+  end
+
+  def bump_twice : Int32
+    bump
+    self.bump
+  end
+
+  def me
+    self
+  end
+
+  def add(x : Int32) : Int32
+    @n = @n &+ x
+  end
+
+  def add(x : Int64) : Int32
+    @n = @n &+ 10
+  end
+end
+
+struct Wrap
+  def initialize(@c : Counter)
+  end
+
+  def c : Counter
+    @c
+  end
+end
+
+class Holder
+  def initialize(@c : Counter, @w : Wrap)
+  end
+
+  def step : Int32
+    @c.bump
+    @c.bump_twice
+    @c.n
+  end
+
+  def through_read : Int32
+    self.@c.bump
+    @c.n
+  end
+
+  def through_getter : Int32
+    c.bump
+    @c.n
+  end
+
+  def nested : Int32
+    @w.@c.bump
+    @w.c.bump
+    @w.@c.n
+  end
+
+  def add_either(v : Int32 | Int64) : Int32
+    @c.add(v)
+  end
+
+  def c : Counter
+    @c
+  end
+
+  def c_plain
+    @c
+  end
+
+  def w : Wrap
+    @w
+  end
+
+  def c_copy : Counter
+    copy = @c
+    copy
+  end
+
+  def c_busy : Counter
+    @c.n
+    @c
+  end
+
+  def c_return : Counter
+    return @c
+  end
+end
+
+class Registry
+  @@c : Counter = Counter.new(0)
+
+  def self.step : Int32
+    @@c.bump
+    @@c.bump_twice
+    @@c.n
+  end
+end
+
+def either(wide : Bool) : Int32 | Int64
+  wide ? 1_i64 : 2
+end
+
+h = Holder.new(Counter.new(0), Wrap.new(Counter.new(20)))
+LibC.exit(1) unless h.step == 3
+LibC.exit(2) unless h.through_read == 4
+h.@c.bump
+LibC.exit(3) unless h.c.n == 5
+LibC.exit(4) unless Registry.step == 3
+local = Counter.new(10)
+local.bump
+local.bump
+LibC.exit(5) unless local.n == 12
+h.c.bump
+h.c_plain.bump
+LibC.exit(6) unless h.c.n == 7
+LibC.exit(7) unless h.through_getter == 8
+local.me.bump
+local.me.me.bump
+LibC.exit(8) unless local.n == 14
+h.c.me.bump
+LibC.exit(9) unless h.c.n == 9
+LibC.exit(10) unless h.nested == 22
+h.@w.@c.bump
+h.w.c.bump
+h.w.@c.bump
+LibC.exit(11) unless h.w.c.n == 25
+LibC.exit(12) unless h.add_either(either(false)) == 11
+h.@c.add(either(true))
+h.c.add(either(false))
+LibC.exit(13) unless h.c.n == 23
+h.c_copy.bump
+h.c_busy.bump
+h.c_return.bump
+Counter.new(3).bump
+LibC.exit(14) unless h.c.n == 23
+LibC.exit(local.n &+ h.c.n &+ h.w.c.n &+ Registry.step)

@@ -2263,6 +2263,14 @@ pub class SemanticProgram < NonGenericModuleType
     nil
   end
 
+  # The hosted `Crystal::IYI_UNSAFE_MODULES` (program.cr:1772-1778): a String constant of the `Crystal` module that
+  # lists the program's own modules marked `@[Unsafe]`, which the runtime's memory-fault message names (SPEC.md
+  # III.13). The driver hands the list in once it has read the program's files.
+  def define_unsafe_modules(listed : String) : Nil
+    owner = @types["Crystal"].as(NonGenericModuleType)
+    owner.add_type("IYI_UNSAFE_MODULES", Const.new(self, owner, "IYI_UNSAFE_MODULES", StringLiteral.new(listed)))
+  end
+
   # The record the pass made for a fun node (lib funs and top-level funs alike), or nil.
   def lib_fun_of(node : FunDef) : LibFun?
     @lib_funs_by_node[node.node_id]?

@@ -132,6 +132,103 @@
   32 was linked 16 bytes off its boundary). Only an object with a global
   aligned past 8 bytes changes.
 
+- **The native backend generates code for x86_64 Windows.** A module whose
+  triple is `x86_64-pc-windows-msvc` (or `x86_64-windows-msvc`, as the hosted
+  compiler writes it) is selected by the x86_64 selector under a Win64
+  description, and `native_cg obj` writes it as a COFF object through
+  `obj/coff.iyi`. The C convention is Win64's: four positional slots shared
+  by integer and floating-point arguments, 32 bytes of shadow space,
+  aggregates of 1, 2, 4 or 8 bytes by value and every other one, and an
+  i128, by the address of a caller-made copy, results in rax or xmm0 or
+  through a hidden pointer returned in rax, and variadic floating-point
+  arguments copied into their integer registers. The frame is the one
+  Windows unwinds (`amd64/win64.iyi`): pushes of the callee-saved general
+  registers, `sub rsp` or `__chkstk` for a page or more, and the low 128
+  bits of xmm6..xmm15 saved with `movaps`; every function with a prologue
+  has its `.pdata` row and its UNWIND_INFO in `.xdata`. Data is
+  rip-relative with COFF relocations, imports go through their thunks, and
+  a thread-local is reached through `_tls_index`, `gs:[0x58]` and a SECREL
+  offset. The Windows start code (`rt/start_windows_x86_64.ir`) now
+  compiles with the native backend, so a Windows executable is written
+  with no LLVM: the assembler gained a label in front of a statement,
+  `testq` with a memory operand and `int3`. What Windows does not lower
+  yet is refused by name. `bench/native_win64_codegen_exercise.sh` holds
+  the target on every host and in full on Windows: the `native_cg`
+  fixtures against their hosted twins through the PE executable linker and
+  through a link with the C runtime, a conformance fixture against
+  clang-compiled C in both directions, an unwind probe that the system's
+  unwinder walks, a differential run, and 25 mutation proofs. aarch64 and
+  x86_64 Linux objects are byte-identical to before.
+  `src/compiler/native/AMD64.md` ("Win64") has the design.
+
+- **The compiler builds x86_64 Windows programs with the native backend.**
+  `iyi-compile-native --target x86_64-pc-windows-msvc`, on any host, and
+  stage one's `build` and `run` on a Windows x86_64 host, write a PE32+
+  console executable with no LLVM and no platform linker: the start code
+  (`rt/start_windows_x86_64.ir`, carried in the compiler as text), the
+  program and the runtime, each compiled by the native backend and linked
+  in memory by the PE linker with the entry `__iyi_start`. There is no C
+  runtime in front of the program, and every import binds by the linker's
+  own table to a DLL of the dependency floor: hello imports from
+  kernel32.dll and takes `fflush` from ucrtbase.dll, and nothing from
+  vcruntime140.dll. A function the table does not list, a library outside
+  the floor and another Windows triple are refused by name. The prelude's
+  Windows runtime went through the native path as it was: no import was
+  missing and no asm template unassembled. A load through `%gs` and
+  `threadpointer gs` now read the thread environment block
+  (`gs:[0x30]` plus the pointer); a store through it stays refused. The
+  LLVM bridge imports an MSVC module's defs, which are spelled `.2A.Name`,
+  with the iyi convention. The typed front end gained what the prelude's
+  Windows arm asks: a general-dynamic thread-local class variable, a lib
+  whose `ldflags:` names only import libraries, a `StaticArray` sized by a
+  constant written as a number (a negative size, a constant's or a
+  literal's, is refused with the hosted text), a proc pointer lowered as
+  its expansion, and `Crystal::IYI_UNSAFE_MODULES`, which the samples gate
+  holds by its value against the hosted build. Still refused there, by name:
+  `va_start` and imported data. The whole-program, stage-one, samples and pipeline gates
+  hold the target with `@windows-x86_64` rows, and the whole-program gate
+  holds what a Windows program build links and refuses on every host.
+  `src/compiler/native/AMD64.md` ("Win64", "Programs") has the design.
+
+- **x86_64 Windows programs that rescue or ensure build with the native
+  backend.** The LLVM bridge imports an MSVC module's funclet pads
+  (`catchswitch`, `catchpad`, `cleanuppad`, `catchret`, `cleanupret`), and
+  the x86_64 selector lowers them in the C++ exception model: each catch or
+  cleanup is a funclet placed after its function, with a frame of its own
+  that reaches the parent's slots through the establisher frame, and every
+  function and funclet has an UNWIND_INFO naming `__CxxFrameHandler3` and
+  the function's FuncInfo (state numbering as LLVM's, the unwind, try,
+  handler and IP-to-state maps, UnwindHelp). Pads no invoke reaches, which
+  the hosted front end writes for a `defer` around a body that calls
+  nothing, are left out as LLVM leaves them out, so such a function has no
+  funclet; a pad behind a phi, which LLVM allows, is refused by name rather
+  than dropped with its invoke's tables. A function with funclets keeps
+  the shadow space under its slots, so no catch object is at displacement
+  0, which the C++ runtime reads as
+  none; and a catch funclet loads its continuation before its epilogue, so
+  the epilogue is the form the unwinder recognises. The handler and
+  `_CxxThrowException` come from ucrtbase.dll; nothing comes from
+  vcruntime140.dll. On x86_64 Windows an internal call whose arguments are
+  all scalars is now placed as C places it (positional slots, the fifth
+  argument above the shadow space), so a proc that holds a C function
+  (std/socket's `AcceptEx` and `ConnectEx`) and one that holds a def are
+  called alike. cores, errors, files, socket, workers and the parser now
+  run the same through the native path on Windows as the hosted build
+  does. `bench/native_win64_eh_exercise.sh` holds it on every host and in
+  full on Windows: a fixture of raise, rescue, ensure, cleanup, nested and
+  typed rescues, handler order, a try nested in a catch, values kept only
+  by the unwinder's edge, callee-saved registers written in a funclet, a
+  catch object at the bottom of the frame, a catch funclet that saves xmm6
+  and rbx and returns, unreachable pads and exceptions crossing
+  clang-compiled C++ frames both ways, run against LLVM's build of the
+  same IR; its tables and funclet code read back and held to the IR's
+  catchswitches and to clang's tables, every funclet's prologue and every
+  catch funclet's epilogue to its unwind codes, every continuation to the
+  block its catchret names (`native_cg layout`), and every IR function
+  whose reached invoke unwinds to a pad to having tables; and 28 mutation
+  proofs. aarch64 and x86_64 Linux objects are byte-identical to before.
+  `src/compiler/native/AMD64.md` ("Exception funclets") has the design.
+
 - **The compiler builds x86_64 Linux programs with the native backend.**
   `iyi-compile-native --target x86_64-unknown-linux-gnu`, and stage one's
   `build` and `run` on a Linux x86_64 host, write a static ELF executable

@@ -30,6 +30,7 @@ import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
 import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_names, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
+import compiler/lower/proc::{relative_filename}
 
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{LayoutError}
@@ -503,6 +504,36 @@ pub class Compiler
     end
   end
 
+  # The hosted `Program#iyi_unsafe_modules_listed` (unsafe_check.cr:68): the program's own modules marked
+  # `@[Unsafe]`, which is a file's first statement (parser.cr:279-293), sorted and joined with ", ". A module of the
+  # standard library or the runtime is not the program's own: its file lies under the directory that holds the
+  # prelude's (`iyi_own_unsafe_file?`). A module is named by its header's path, or by its file where it has none.
+  def self.unsafe_modules_listed(resolved : Array(ModuleInfo)) : String
+    std_root : String? = nil
+    resolved.each do |mod_info|
+      std_root = dir_of(dir_of(normalize_path(mod_info.filename))) + "/" if mod_info.filename.ends_with?("/iyi/prelude.iyi")
+    end
+    names = [] of String
+    resolved.each do |mod_info|
+      tops = [] of ASTNode
+      Compiler.unit_tops(mod_info.ast, tops)
+      next if tops.empty?
+      first = tops[0]
+      next unless first.is_a?(Annotation) && first.as(Annotation).path.to_s == "Unsafe"
+      named = first.as(Annotation).named_args
+      next if named && named.any? { |arg| arg.name == "call" }
+      if root = std_root
+        next if normalize_path(mod_info.filename).starts_with?(root) # unsafe-modules-own-only
+      end
+      label = relative_filename(mod_info.filename)
+      tops.each do |top|
+        label = top.as(ModuleHeader).path.join("/") if top.is_a?(ModuleHeader)
+      end
+      names << label unless names.includes?(label)
+    end
+    names.sorted.join(", ")
+  end
+
   # The declarations phase of the typed pipeline: each unit is normalised, its declarations are collected as the hosted
   # compiler collects them, and they are declared as one program. The builtin stand-ins apply only when no prelude is loaded.
   # Its macros answer flag? from the same target flags used to resolve imports.
@@ -510,8 +541,10 @@ pub class Compiler
     resolved.each do |mod_info|
       refuse_exception_handlers(mod_info.ast)
     end
+    unsafe_modules = Compiler.unsafe_modules_listed(resolved)
     prog = SemanticProgram.new
     prog.iyi_prelude = prelude
+    prog.define_unsafe_modules(unsafe_modules)
     prog.normalizer.macro_flags = flags
     prog.normalizer.host_flags = loader.macro_engine.host_flags_now
     host_flags = prog.normalizer.host_flags

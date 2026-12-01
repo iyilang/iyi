@@ -1,0 +1,11 @@
+; iyi-ir 1
+module "refuse_fs_load"
+target triple = "x86_64-pc-windows-msvc"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Refused by name on x86_64 Windows: a load through %fs (address space 257), which is the thread pointer of x86_64
+; Linux and nothing on Windows.
+define i64 @through_fs() {
+entry:
+  %tp = volatile load i64, ptr addrspace(257) null, align 8
+  ret i64 %tp
+}

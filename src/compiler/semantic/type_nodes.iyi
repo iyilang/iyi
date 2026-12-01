@@ -154,9 +154,9 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
       visitor.refuse(node, err.as(LookupError).message) if err.is_a?(LookupError)
       return nil
     end
-    size_node = node.type_vars[1]
-    unless size_node.is_a?(NumberLiteral)
-      visitor.refuse(node, "a constant size of StaticArray is not ported yet")
+    counted = lookup.static_array_size(visitor.current_type, node.type_vars[1])
+    if counted.is_a?(LookupError)
+      visitor.refuse(node, counted.as(LookupError).message)
       return nil
     end
     elem_type = elem_t.as(Type)
@@ -164,7 +164,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
       visitor.refuse(node, "can't use #{lookup.shown(elem_type)} as a generic type argument yet, use a more specific type")
       return nil
     end
-    return ts.static_array_of(TypeQueries.virtual_type(elem_type), size_node.as(NumberLiteral).value.to_i64)
+    return ts.static_array_of(TypeQueries.virtual_type(elem_type), counted.as(Int64))
   end
 
   args = [] of Type

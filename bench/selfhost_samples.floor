@@ -33,7 +33,7 @@ samples/iyi/basics.iyi@linux-x86_64	same
 samples/iyi/calc.iyi@linux-x86_64	same
 samples/iyi/collections.iyi@linux-x86_64	same
 samples/iyi/config.iyi@linux-x86_64	same
-samples/iyi/cores.iyi@linux-x86_64	refused	iyi: panic: lower: constant Std::Tls::TlsConnection::GROUPS is an operator call: the hosted MathInterpreter may inline it (hosted const.cr: compile_time_value)
+samples/iyi/cores.iyi@linux-x86_64	same
 samples/iyi/derive.iyi@linux-x86_64	same
 samples/iyi/enums.iyi@linux-x86_64	same
 samples/iyi/errors.iyi@linux-x86_64	same
@@ -50,10 +50,10 @@ samples/iyi/io.iyi@linux-x86_64	same
 samples/iyi/modules.iyi@linux-x86_64	same
 samples/iyi/sessions.iyi@linux-x86_64	same
 samples/iyi/shapes.iyi@linux-x86_64	same
-samples/iyi/socket.iyi@linux-x86_64	refused	iyi: panic: lower: visit(a call to cancelled_answer with no receiver inside a generic or builtin class method (hosted call.cr: prepare_call_args, the metaclass owner)) (hosted codegen.cr) is not ported yet
+samples/iyi/socket.iyi@linux-x86_64	same
 samples/iyi/std_iterator.iyi@linux-x86_64	same
 samples/iyi/std_text.iyi@linux-x86_64	same
 samples/iyi/std_time.iyi@linux-x86_64	same
 samples/iyi/visited.iyi@linux-x86_64	same
 samples/iyi/webapp.iyi@linux-x86_64	same
-samples/iyi/workers.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of samples/iyi/workers.iyi:19:7 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
+samples/iyi/workers.iyi@linux-x86_64	same

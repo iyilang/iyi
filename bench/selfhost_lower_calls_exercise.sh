@@ -1874,7 +1874,7 @@ prove_mutation "a repeated block loses its narrowed-out entry locals" "$REPO/src
 prove_mutation "a nil receiver is not accepted" "$REPO/src/compiler/lower/call.iyi" \
   '  return owner if owner.is_a?(NilType)' '  pending_visit_node("nil receiver") if owner.is_a?(NilType)' -- lower_calls_check '^lower: visit\(nil receiver\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 prove_mutation "an aggregate dispatch argument remains a pointer" "$REPO/src/compiler/lower/call.iyi" \
-  '      passed = to_rhs(low, passed, params[i]) if passed_by_value?(params[i]) && passed.type.pointer?' '      passed = values[i]' -- lower_calls_check || status=1
+  '        passed = to_rhs(low, passed, params[i])' '        passed = values[i]' -- lower_calls_check || status=1
 nil_phi_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/nil_phi$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/nil_phi.build.log" 2>&1; then
     invalid_mutation "$WORK/nil_phi.build.log"

@@ -1,0 +1,58 @@
+module compiler/native/targets
+
+# The targets the native backend compiles for, and the three places the driver enters one: its description, its
+# selector and its encoder. The driver imports this module and no target's own. (target.iyi holds the description's
+# type and the hooks the shared passes call; it cannot hold these entry points, because every selector imports it.)
+#
+#   aarch64  darwin and Linux: compiler/native/aarch64/{abi,isel,encode}.iyi
+#   x86_64   Linux (System V): compiler/native/amd64/{abi,isel,encode_fn}.iyi
+
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/native/mir::{MFunction}
+import compiler/native/emit::{EncodedFunction, EncodeError}
+import compiler/native/target::{TargetDesc, isa_aarch64, isa_amd64}
+import compiler/native/aarch64/abi::{aarch64_target}
+import compiler/native/aarch64/isel::{select_function, IselError}
+import compiler/native/aarch64/encode::{encode_function}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/isel::{amd64_select_function}
+import compiler/native/amd64/encode_fn::{amd64_encode_function}
+
+# The description a module is compiled with, or the refusal of a triple no target here compiles for. A module whose
+# triple names x86_64 Linux takes the System V description, and one that names aarch64 darwin or Linux takes
+# aarch64's, where `darwin` is the caller's choice between its two platforms. No other triple falls back to either:
+# an x86_64 Windows or FreeBSD module compiled as something else would be a wrong object with a clean exit.
+pub def target_desc(mod : Module, darwin : Bool) : TargetDesc | String
+  arch = mod.target.architecture
+  if arch == "x86_64" && mod.target.linux? # x86_64-linux-only
+    return x86_64_target(false)
+  end
+  if arch == "aarch64" && (mod.target.darwin? || mod.target.linux?)
+    return aarch64_target(darwin)
+  end
+  "no native target for #{mod.target.original_triple}" # refuse-unknown-triple
+end
+
+# Selects the MIR of one function for the description's target. Returns the reason when a construct is not lowered.
+pub def select_mir(desc : TargetDesc, mod : Module, fn : Function, syms : Hash(String, Int32), darwin : Bool) : MFunction | String
+  if desc.isa == isa_amd64
+    return amd64_select_function(mod, fn, syms, desc)
+  end
+  selected = select_function(mod, fn, syms, darwin, desc)
+  if selected.is_a?(IselError)
+    return selected.as(IselError).message
+  end
+  selected.as(MFunction)
+end
+
+# Encodes one function, after allocation and frame layout, with the encoder of its isa.
+pub def encode_mir(mf : MFunction) : EncodedFunction | EncodeError
+  if mf.isa == isa_aarch64
+    return encode_function(mf)
+  end
+  if mf.isa == isa_amd64
+    return amd64_encode_function(mf)
+  end
+  EncodeError.new("no encoder for isa #{mf.isa}")
+end

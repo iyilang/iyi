@@ -1,0 +1,158 @@
+; iyi-ir 1
+module "wide_abi"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The i128 System V fixture of bench/native_amd64_codegen_exercise.sh: every n_ function here is called by
+; cc-compiled C (wide_abi_c.c) and main calls every c_ function there. wide_abi_twin.c is this module in C; the
+; two programs must print the same lines. Edit the three files together.
+declare external i32 @printf(ptr, ...)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+declare external i64 @c_w_regs(i128, i128)
+declare external i64 @c_w_mid(i128, i64, i128)
+declare external i64 @c_w_after5(i64, i64, i64, i64, i64, i128, i64)
+declare external i64 @c_w_stack(i64, i64, i64, i64, i64, i64, i64, i128, i64)
+declare external i128 @c_w_ret(i64, i64)
+declare external i64 @c_w_drive()
+
+define internal i64 @fold(i128 %w) {
+entry:
+  %lo = trunc i128 %w to i64
+  %h = lshr i128 %w, 64
+  %hi = trunc i128 %h to i64
+  %m = mul i64 %lo, 3
+  %r = xor i64 %m, %hi
+  ret i64 %r
+}
+
+; Both in registers: rdi:rsi and rdx:rcx.
+define i64 @n_w_regs(i128 %a, i128 %b) {
+entry:
+  %fa = call i64 (i128) @fold(i128 %a)
+  %fb = call i64 (i128) @fold(i128 %b)
+  %m = mul i64 %fa, 31
+  %r = add i64 %m, %fb
+  ret i64 %r
+}
+
+; rdi:rsi, rdx, rcx:r8.
+define i64 @n_w_mid(i128 %a, i64 %x, i128 %b) {
+entry:
+  %fa = call i64 (i128) @fold(i128 %a)
+  %fb = call i64 (i128) @fold(i128 %b)
+  %xm = mul i64 %x, 13
+  %bm = mul i64 %fb, 17
+  %s = add i64 %fa, %xm
+  %r = add i64 %s, %bm
+  ret i64 %r
+}
+
+; Five registers are taken: the i128 does not fit the one left and arrives on the stack whole; %f arrives in r9.
+define i64 @n_w_after5(i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i128 %w, i64 %f) {
+entry:
+  %b2 = mul i64 %b, 2
+  %c3 = mul i64 %c, 3
+  %d4 = mul i64 %d, 4
+  %e5 = mul i64 %e, 5
+  %s1 = add i64 %a, %b2
+  %s2 = add i64 %s1, %c3
+  %s3 = add i64 %s2, %d4
+  %s4 = add i64 %s3, %e5
+  %fw = call i64 (i128) @fold(i128 %w)
+  %x = xor i64 %s4, %fw
+  %f7 = mul i64 %f, 7
+  %r = add i64 %x, %f7
+  ret i64 %r
+}
+
+; %g is the first stack word, so the i128 lies a word further on, at its 16-byte boundary; %h follows it.
+define i64 @n_w_stack(i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f, i64 %g, i128 %w, i64 %h) {
+entry:
+  %s1 = add i64 %a, %b
+  %s2 = add i64 %s1, %c
+  %s3 = add i64 %s2, %d
+  %s4 = add i64 %s3, %e
+  %s5 = add i64 %s4, %f
+  %m = mul i64 %s5, 5
+  %sg = add i64 %m, %g
+  %fw = call i64 (i128) @fold(i128 %w)
+  %x = xor i64 %sg, %fw
+  %h11 = mul i64 %h, 11
+  %r = xor i64 %x, %h11
+  ret i64 %r
+}
+
+; Returned in rax (low) and rdx (high).
+define i128 @n_w_ret(i64 %hi, i64 %lo) {
+entry:
+  %h = zext i64 %hi to i128
+  %hs = shl i128 %h, 64
+  %l = zext i64 %lo to i128
+  %v = or i128 %hs, %l
+  %r = add i128 %v, 1
+  ret i128 %r
+}
+
+; Every predicate on one pair, as a bit each: eq is bit 0 and sle bit 9.
+define i64 @n_w_cmp(i128 %a, i128 %b) {
+entry:
+  %c0 = icmp eq i128 %a, %b
+  %z0 = zext i1 %c0 to i64
+  %c1 = icmp ne i128 %a, %b
+  %z1 = zext i1 %c1 to i64
+  %s1 = shl i64 %z1, 1
+  %o1 = or i64 %z0, %s1
+  %c2 = icmp ugt i128 %a, %b
+  %z2 = zext i1 %c2 to i64
+  %s2 = shl i64 %z2, 2
+  %o2 = or i64 %o1, %s2
+  %c3 = icmp uge i128 %a, %b
+  %z3 = zext i1 %c3 to i64
+  %s3 = shl i64 %z3, 3
+  %o3 = or i64 %o2, %s3
+  %c4 = icmp ult i128 %a, %b
+  %z4 = zext i1 %c4 to i64
+  %s4 = shl i64 %z4, 4
+  %o4 = or i64 %o3, %s4
+  %c5 = icmp ule i128 %a, %b
+  %z5 = zext i1 %c5 to i64
+  %s5 = shl i64 %z5, 5
+  %o5 = or i64 %o4, %s5
+  %c6 = icmp sgt i128 %a, %b
+  %z6 = zext i1 %c6 to i64
+  %s6 = shl i64 %z6, 6
+  %o6 = or i64 %o5, %s6
+  %c7 = icmp sge i128 %a, %b
+  %z7 = zext i1 %c7 to i64
+  %s7 = shl i64 %z7, 7
+  %o7 = or i64 %o6, %s7
+  %c8 = icmp slt i128 %a, %b
+  %z8 = zext i1 %c8 to i64
+  %s8 = shl i64 %z8, 8
+  %o8 = or i64 %o7, %s8
+  %c9 = icmp sle i128 %a, %b
+  %z9 = zext i1 %c9 to i64
+  %s9 = shl i64 %z9, 9
+  %o9 = or i64 %o8, %s9
+  ret i64 %o9
+}
+
+define i32 @main() {
+entry:
+  %r1 = call i64 (i128, i128) @c_w_regs(i128 -83010348331692982271, i128 21173125052858393300694260732013838335)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r1)
+  %r2 = call i64 (i128, i64, i128) @c_w_mid(i128 18446744073709551618, i64 -3, i128 -73786976294838206459)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r2)
+  %r3 = call i64 (i64, i64, i64, i64, i64, i128, i64) @c_w_after5(i64 10, i64 -20, i64 30, i64 -40, i64 50, i128 170141183460469231722463931679029329920, i64 60)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r3)
+  %r4 = call i64 (i64, i64, i64, i64, i64, i64, i64, i128, i64) @c_w_stack(i64 1, i64 2, i64 3, i64 4, i64 5, i64 6, i64 -7, i128 -147573952589676412919, i64 10)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r4)
+  %w5 = call i128 (i64, i64) @c_w_ret(i64 72623859790382856, i64 2)
+  %r5 = call i64 (i128) @fold(i128 %w5)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r5)
+  %w6 = call i128 (i64, i64) @c_w_ret(i64 -1, i64 1)
+  %r6 = call i64 (i128) @fold(i128 %w6)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r6)
+  %r7 = call i64 () @c_w_drive()
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r7)
+  ret i32 0
+}

@@ -592,6 +592,14 @@ prove_mutation "a macro called in a type body names the program as its scope" "$
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# The default `new` of a generic type with neither an initialize nor a `new` in its ancestry: added once, the
+# second pair names no previous def where hosted names the first (seminl_generic_default_new.iyi).
+prove_mutation "a generic type's argless new and initialize are added once" "$REPO/src/compiler/semantic/new.iyi" \
+  '  if MethodLookup.all_defs(type.metaclass, "new", [] of Def).empty?' \
+  "  if false" \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 
 prove_mutation "an empty expansion is kept and a non-empty one dropped" "$MUT_INL" \
   "return nil if text.bytesize == 0" \

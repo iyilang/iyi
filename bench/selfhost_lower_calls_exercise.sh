@@ -587,6 +587,11 @@ prove_mutation_all "a generic body's constant names its type without type variab
 prove_mutation "a site among the top level's code names no type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   "    @current_type.macro_scope_name" \
   '    ""' -- lower_calls_check || status=1
+# A def whose body is a macro site expanding to a literal is inlined at its call as hosted (cleanup replaces the
+# site by its expansion before try_inline_call): lowcall_macro_type_top_level's top_def_bits gets no function.
+prove_mutation "a def whose macro site expands to a literal is called, not inlined" "$REPO/src/compiler/lower/call.iyi" \
+  "      return body if expanded.nil?" \
+  "      return body" -- lower_calls_check || status=1
 
 
 echo

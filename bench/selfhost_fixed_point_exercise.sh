@@ -6,8 +6,8 @@
 #   stage three  stage two builds the same source again
 #
 # Stage two and stage three must be byte-identical. Every stage runs with the same source path (a symlink to this
-# checkout at a fixed path, IYI_FP_SRC, default /tmp/iyi-fp-src), the same working directory and the same IYI_PATH,
-# and stages two and three write the same output basename (in different directories): the darwin linker embeds the
+# checkout at a fixed path, IYI_FP_SRC, default <work>/src), the same working directory and the same IYI_PATH, and
+# stages two and three write the same output basename (in different directories): the darwin linker embeds the
 # output's basename as the ad-hoc signature's identifier, and the UUID hashes the header that holds the signature's
 # size, so a different name alone changes the bytes.
 #
@@ -16,30 +16,44 @@
 # script reports which samples stage one builds and whether stage two's executable is byte-identical to stage one's
 # (IYI_FP_SAMPLES=0 skips this).
 #
-# Runs on darwin arm64 only, from a checkout with bin/iyi built. It is not wired into CI.
+# A self-host gate (bench/selfhost_gates.sh runs it in one shard on each host). It builds and runs darwin arm64
+# executables, so it measures on macOS arm64 only; every other host reports itself host-limited and exits 0. The
+# stages' peak RSS stays under 3 GB, so GitHub's 7 GB macos-15 runs it as the project's Macs do.
 #
-#   bash bench/selfhost_fixed_point.sh
+#   bash bench/selfhost_fixed_point_exercise.sh
 #
 # Environment:
-#   IYI_FP_SRC=<path>    the fixed source path, a symlink to this checkout (default /tmp/iyi-fp-src)
-#   IYI_FP_WORK=<dir>    where the stages and samples are written (default ${TMPDIR:-/tmp}/iyi-fp); emptied first
+#   IYI_FP_SRC=<path>    the fixed source path, a symlink to this checkout (default <work>/src)
+#   IYI_FP_WORK=<dir>    where the stages and samples are written, emptied first and kept (default: a fresh temporary
+#                        directory, removed at exit)
 #   IYI_FP_SAMPLES=0     skip the samples comparison
 #
-# Exit status: 0 when stage two and stage three are byte-identical; 1 when they differ (the first differing offsets,
-# and the `llvm-objdump -h` and `llvm-nm -n` diffs, are printed); 2 for a setup failure, including a stage that does
-# not build.
+# Exit status: 0 when stage two and stage three are byte-identical, or off macOS arm64; 1 when they differ (the first
+# differing offsets, and the `llvm-objdump -h` and `llvm-nm -n` diffs, are printed); 2 for a setup failure, including
+# a stage that does not build.
 set -u
 export LC_ALL=C
 
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
-SRC="${IYI_FP_SRC:-/tmp/iyi-fp-src}"
-WORK="${IYI_FP_WORK:-${TMPDIR:-/tmp}/iyi-fp}"
+. "$REPO/bench/lib/host.sh" || exit 2
+require_test_host || exit 2
+if [ "$HOST_ID" != darwin-arm64 ]; then
+  host_limited "selfhost_fixed_point: stages two and three are darwin arm64 executables; they build and run on macOS arm64 only"
+  exit 0
+fi
 ROOT=src/compiler/tools/compile_native.iyi
 NAME=iyi-compile-native
 
 setup_fail() { echo "selfhost_fixed_point: SETUP FAILURE: $*"; exit 2; }
 
-[ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || setup_fail "runs on darwin arm64 only (this is $(uname -s) $(uname -m))"
+if [ -n "${IYI_FP_WORK:-}" ]; then
+  WORK="$IYI_FP_WORK"
+  rm -rf "$WORK" && mkdir -p "$WORK" || setup_fail "cannot create $WORK"
+else
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/iyi-fp.XXXXXX")" || setup_fail "cannot create a temporary directory"
+  trap 'rm -rf "$WORK"' EXIT
+fi
+SRC="${IYI_FP_SRC:-$WORK/src}"
 [ -x "$REPO/bin/iyi" ] || setup_fail "$REPO/bin/iyi is not built (make iyi)"
 [ -f "$REPO/$ROOT" ] || setup_fail "$REPO/$ROOT is missing"
 if [ -e "$SRC" ] && [ ! -L "$SRC" ]; then
@@ -48,7 +62,7 @@ fi
 ln -sfn "$REPO" "$SRC" || setup_fail "cannot link $SRC to $REPO"
 cd "$SRC" || setup_fail "cannot enter $SRC"
 export IYI_PATH="$SRC/src"
-rm -rf "$WORK" && mkdir -p "$WORK/s1" "$WORK/s2" "$WORK/s3" || setup_fail "cannot create $WORK"
+mkdir -p "$WORK/s1" "$WORK/s2" "$WORK/s3" || setup_fail "cannot create $WORK"
 
 md5_of() { if command -v md5 >/dev/null 2>&1; then md5 -q "$1"; else md5sum "$1" | awk '{print $1}'; fi; }
 # rss_mb TIMELOG / wall_s TIMELOG: from the `/usr/bin/time -l` lines at the end of TIMELOG (macOS reports bytes).

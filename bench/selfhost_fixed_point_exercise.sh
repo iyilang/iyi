@@ -17,8 +17,11 @@
 # (IYI_FP_SAMPLES=0 skips this).
 #
 # A self-host gate (bench/selfhost_gates.sh runs it in one shard on each host). It builds and runs darwin arm64
-# executables, so it measures on macOS arm64 only; every other host reports itself host-limited and exits 0. The
-# stages' peak RSS stays under 3 GB, so GitHub's 7 GB macos-15 runs it as the project's Macs do.
+# executables, so it measures on macOS arm64 only; every other host reports itself host-limited and exits 0.
+# Stages two and three are the build of the compile_native root that bench/selfhost_pipeline_exercise.sh makes, and
+# take its memory rule: a host with less than SELFHOST_PIPELINE_ROOT_MIN_GB (12) GB skips them and exits 0. On tmac
+# (16 GB) at b25822e45 the stages peaked at 2.24, 3.23 and 3.54 GiB and the gate took 175 s, the samples included;
+# the project's Macs run it, and GitHub's 7 GB macos-15 skips it.
 #
 #   bash bench/selfhost_fixed_point_exercise.sh
 #
@@ -28,9 +31,9 @@
 #                        directory, removed at exit)
 #   IYI_FP_SAMPLES=0     skip the samples comparison
 #
-# Exit status: 0 when stage two and stage three are byte-identical, or off macOS arm64; 1 when they differ (the first
-# differing offsets, and the `llvm-objdump -h` and `llvm-nm -n` diffs, are printed); 2 for a setup failure, including
-# a stage that does not build.
+# Exit status: 0 when stage two and stage three are byte-identical, or on a host that skips them; 1 when they differ
+# (the first differing offsets, and the `llvm-objdump -h` and `llvm-nm -n` diffs, are printed); 2 for a setup
+# failure, including a stage that does not build.
 set -u
 export LC_ALL=C
 
@@ -39,6 +42,15 @@ REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
 require_test_host || exit 2
 if [ "$HOST_ID" != darwin-arm64 ]; then
   host_limited "selfhost_fixed_point: stages two and three are darwin arm64 executables; they build and run on macOS arm64 only"
+  exit 0
+fi
+ROOT_MIN_GB="${SELFHOST_PIPELINE_ROOT_MIN_GB:-12}"
+HOST_GB="$({ /usr/sbin/sysctl -n hw.memsize 2>/dev/null || sysctl -n hw.memsize; } | awk '{printf "%.0f", int($1 / 1073741824)}')"
+case "$HOST_GB:$ROOT_MIN_GB" in
+  *[!0-9:]*|:*|*:) echo "selfhost_fixed_point: cannot determine valid host or required memory in GB"; exit 2 ;;
+esac
+if [ "$HOST_GB" -lt "$ROOT_MIN_GB" ]; then
+  echo "SKIPPED by host: the stages build src/compiler/tools/compile_native.iyi, which needs $ROOT_MIN_GB GB; this host has $HOST_GB GB"
   exit 0
 fi
 ROOT=src/compiler/tools/compile_native.iyi

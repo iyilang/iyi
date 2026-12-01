@@ -90,7 +90,7 @@ src/compiler/loader.iyi 64
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
-src/compiler/lower/call.iyi 48
+src/compiler/lower/call.iyi 50
 src/compiler/lower/cast.iyi 43
 src/compiler/lower/class_var.iyi 36
 src/compiler/lower/closure.iyi 5
@@ -213,7 +213,7 @@ src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 43
 src/compiler/semantic/share.iyi 35
 src/compiler/semantic/spawn_placement.iyi 112
-src/compiler/semantic/top_level.iyi 792
+src/compiler/semantic/top_level.iyi 793
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197
@@ -251,7 +251,7 @@ src/compiler/types/filters.iyi 14
 src/compiler/types/indirection.iyi 4
 src/compiler/types/instances.iyi 13
 src/compiler/types/intersect.iyi 19
-src/compiler/types/lookup.iyi 35
+src/compiler/types/lookup.iyi 36
 src/compiler/types/merge.iyi 24
 src/compiler/types/rendering.iyi 7
 src/compiler/types/restrictions.iyi 6
@@ -354,7 +354,7 @@ src/std/io.iyi 147
 src/std/iterator.iyi 131
 src/std/json.iyi 295
 src/std/kernel.iyi 10
-src/std/lazy.iyi 13
+src/std/lazy.iyi 15
 src/std/levenshtein.iyi 21
 src/std/list.iyi 21
 src/std/log.iyi 151
@@ -389,8 +389,8 @@ src/std/process.iyi@windows 152
 src/std/qpack.iyi 91
 src/std/quic.iyi 384
 src/std/random.iyi 65
-src/std/random.iyi@linux 67
-src/std/reference_storage.iyi 11
+src/std/random.iyi@linux 69
+src/std/reference_storage.iyi 13
 src/std/regex.iyi 194
 src/std/router.iyi 62
 src/std/rsa.iyi 70

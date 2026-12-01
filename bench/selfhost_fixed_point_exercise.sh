@@ -20,7 +20,7 @@
 # executables, so it measures on macOS arm64 only; every other host reports itself host-limited and exits 0.
 # Stages two and three are the build of the compile_native root that bench/selfhost_pipeline_exercise.sh makes, and
 # take its memory rule: a host with less than SELFHOST_PIPELINE_ROOT_MIN_GB (12) GB skips them and exits 0. On tmac
-# (16 GB) at b25822e45 the stages peaked at 2.24, 3.23 and 3.54 GiB and the gate took 175 s, the samples included;
+# (16 GB) at 4c919926f the stages peaked at 2.93, 3.54 and 3.58 GiB and the gate took 176 s, the samples included;
 # the project's Macs run it, and GitHub's 7 GB macos-15 skips it.
 #
 #   bash bench/selfhost_fixed_point_exercise.sh

@@ -1453,8 +1453,11 @@
   compiler builds the tool (stage one), stage one builds it again (stage
   two), stage two builds it once more (stage three), and stages two and
   three must be byte-identical. It runs on macOS arm64 hosts with 12 GB
-  (175 s on tmac, stages peaking at 3.54 GiB) and is host-limited
-  elsewhere.
+  (176 s on tmac, stages peaking at 3.58 GiB) and is host-limited
+  elsewhere. With the root built, `src/compiler/PIPELINE.md`'s
+  generated table is current again: the typed pipeline reaches and
+  types 39,336 defs of the tool with no refusal and lowers 35,066, with
+  18 lowering refusal sites left, all loop back-edge preemption checks.
 
 - **Stage one is gated on every sample.**
   `bench/selfhost_samples_exercise.sh` builds each of the 28 programs of

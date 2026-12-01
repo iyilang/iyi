@@ -4,9 +4,9 @@
 # Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh (keeps the higher phase).
 bench/fixtures/lowcall_bare_splat_new.iyi run-equal
 bench/fixtures/lowcall_bare_splat_new.iyi@linux-x86_64 native
+bench/fixtures/lowcall_bare_splat_new.iyi@windows-x86_64 native
 bench/fixtures/lowcall_block_arg_kept.iyi run-equal
 bench/fixtures/lowcall_block_arg_kept.iyi@linux-x86_64 native
-bench/fixtures/lowcall_bare_splat_new.iyi@windows-x86_64 native
 bench/fixtures/lowcall_block_arg_unused.iyi run-equal
 bench/fixtures/lowcall_block_arg_unused.iyi@linux-x86_64 native
 bench/fixtures/lowcall_block_arg_unused.iyi@windows-x86_64 native
@@ -117,9 +117,9 @@ bench/fixtures/lowcall_dispatch_arg_once.iyi@linux-x86_64 native
 bench/fixtures/lowcall_dispatch_arg_once.iyi@windows-x86_64 native
 bench/fixtures/lowcall_dispatch_by_value_arg.iyi run-equal
 bench/fixtures/lowcall_dispatch_by_value_arg.iyi@linux-x86_64 native
+bench/fixtures/lowcall_dispatch_by_value_arg.iyi@windows-x86_64 native
 bench/fixtures/lowcall_dispatch_class_method_arg.iyi run-equal
 bench/fixtures/lowcall_dispatch_class_method_arg.iyi@linux-x86_64 native
-bench/fixtures/lowcall_dispatch_by_value_arg.iyi@windows-x86_64 native
 bench/fixtures/lowcall_dispatch_enum.iyi run-equal
 bench/fixtures/lowcall_dispatch_enum.iyi@linux-x86_64 native
 bench/fixtures/lowcall_dispatch_enum.iyi@windows-x86_64 native

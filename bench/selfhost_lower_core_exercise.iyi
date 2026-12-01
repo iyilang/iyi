@@ -30,7 +30,7 @@ import compiler/ir/printer::{print}
 import compiler/ir/types::{IrType}
 import compiler/platform/target::{Target}
 import compiler/lower/typer::{LowerTyper}
-import compiler/lower/lower::{codegen_program, jump_target, lower_def_probe, static_condition}
+import compiler/lower/lower::{codegen_program, jump_target, lower_def_probe, static_condition, static_if_condition}
 import compiler/ir/function::{Function, Global}
 import compiler/ir/inst::{Op}
 import compiler/ir/values::{Value}
@@ -300,8 +300,13 @@ def check_context : Nil
     exit(1)
   end
   parenthesized_false = Expressions.new([BoolLiteral.new(false)] of ASTNode)
-  unless static_condition(low, parenthesized_false) == false
+  unless static_if_condition(low, parenthesized_false) == false
     puts "CONTEXT FAILED: a parenthesized literal lost static truthiness"
+    exit(1)
+  end
+  # Hosted after_transform(Expressions) resets the truthiness its child left: `a && (false)` branches at runtime.
+  unless static_condition(low, parenthesized_false).nil?
+    puts "CONTEXT FAILED: a parenthesized expression carried its child's truthiness"
     exit(1)
   end
   void_fn_type = m.types.func([] of IrType, m.types.void)

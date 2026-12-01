@@ -74,9 +74,16 @@ COMPILER_SRC="$REPO/src/compiler/compiler.iyi"
 LOADER_SRC="$REPO/src/compiler/loader.iyi"
 ROOTS="samples/iyi/hello.iyi src/compiler/tools/parse.iyi src/compiler/tools/compile_native.iyi"
 
-# The compile_native closure reached 31,025 defs and exceeded 64 GB on 2026-11-15.
-# Keep it on hosts with headroom; smaller CI runners still exercise hello and parse.
-ROOT_MIN_GB="${SELFHOST_PIPELINE_ROOT_MIN_GB:-96}"
+# The compile_native root is the compiler's own tool. Built from source as section 3 builds it (--pipeline typed
+# --prelude --probe-phase, for darwin), it reaches link; measured on 2026-12-01 (peak RSS, wall time):
+#   main box, Linux x86_64 (8 GB cap), at b25822e45   root 3.49 GiB, 49.8 s; the tool 2.90 GiB; hosted root 2.13 GiB
+#   tmac, macOS arm64 (16 GB), at 015d50091            root 3.21 GiB, 46.8 s; the tool 2.87 GiB; hosted root 2.00 GiB
+# Section 6 builds it once more with --keep-going, and the gate's steps run one at a time, so its peak is the root's.
+# 12 GB is over three times the larger peak. A host reports whole GB rounded down: GitHub's 16 GB ubuntu-24.04
+# reports 15 and the project's Macs 16, so both run the root (and so does the 16 GB windows-2025, where this gate is
+# a known failure in bench/selfhost_gates.known); GitHub's 7 GB macos-15, where the root would leave the runner and
+# the system under 4 GB, skips it and still exercises hello and parse.
+ROOT_MIN_GB="${SELFHOST_PIPELINE_ROOT_MIN_GB:-12}"
 if [ -n "${SELFHOST_PIPELINE_HOST_GB:-}" ]; then
   HOST_GB="$SELFHOST_PIPELINE_HOST_GB"
 elif [ "$HOST_OS" = darwin ]; then

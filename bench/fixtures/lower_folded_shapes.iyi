@@ -1,0 +1,237 @@
+# The types a folded branch converts its kept arm to (hosted codegen.cr: visit(If), the upcast
+# of the kept arm to the type of the if): a mixed union of a value and Nil, of a value and a
+# reference, of Bool; a reference union with and without Nil; a virtual type; a struct and a
+# tuple by value; a wider mixed union from a narrower one. The kept arm that never returns and
+# the discarded value convert nothing. The status is the number of the first check that read
+# another value, 0 when none did; the last line leaves from a kept arm that does not return.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Node
+end
+
+class Twig < Node
+end
+
+class Bud < Node
+end
+
+class Other
+end
+
+class Slot
+  def initialize(@node : Node?)
+  end
+
+  def clear(spare : Node) : Nil
+    @node = true ? nil : spare
+    nil
+  end
+
+  def node : Node?
+    @node
+  end
+end
+
+struct Pair
+  def initialize(@a : Int32, @b : Int32)
+  end
+
+  def sum : Int32
+    @a &+ @b
+  end
+end
+
+def number(value : Int32?) : Int32
+  value ? value : -1
+end
+
+def mixed(value : Int32 | Other) : Int32
+  value.is_a?(Int32) ? value : -2
+end
+
+def flagged(value : Bool | Other | Nil) : Int32
+  if value.is_a?(Bool)
+    value ? 1 : 2
+  elsif value.nil?
+    3
+  else
+    4
+  end
+end
+
+def either(value : Twig | Other) : Int32
+  value.is_a?(Twig) ? 1 : 2
+end
+
+def any(value : Twig | Other | Nil) : Int32
+  if value.is_a?(Twig)
+    1
+  elsif value.is_a?(Other)
+    2
+  else
+    3
+  end
+end
+
+def family(value : Node) : Int32
+  value.is_a?(Twig) ? 1 : 2
+end
+
+def paired(value : Pair?) : Int32
+  value ? value.sum : -3
+end
+
+def wide(value : Int32 | Other | Nil) : Int32
+  if value.is_a?(Int32)
+    value
+  elsif value.nil?
+    -4
+  else
+    -5
+  end
+end
+
+def mixed_nil : Int32
+  held = true ? nil : 5
+  number(held)
+end
+
+def mixed_int : Int32
+  held = false ? nil : 5
+  number(held)
+end
+
+def mixed_value(other : Other) : Int32
+  held = true ? 6 : other
+  mixed(held)
+end
+
+def mixed_reference(other : Other) : Int32
+  held = false ? 6 : other
+  mixed(held)
+end
+
+def mixed_bool(other : Other) : Int32
+  held = true ? false : other
+  flagged(held)
+end
+
+def mixed_bool_nil : Int32
+  held = true ? nil : true
+  flagged(held)
+end
+
+def reference_union(twig : Twig, other : Other) : Int32
+  held = false ? twig : other
+  either(held)
+end
+
+def reference_union_nil(twig : Twig, other : Other) : Int32
+  held = true ? nil : (false ? twig : other)
+  any(held)
+end
+
+def reference_union_inner(twig : Twig, other : Other) : Int32
+  held = false ? nil : (true ? twig : other)
+  any(held)
+end
+
+def virtual(twig : Twig, bud : Bud) : Int32
+  held = false ? twig : bud
+  family(held)
+end
+
+def struct_same : Int32
+  held = true ? Pair.new(3, 4) : Pair.new(8, 9)
+  held.sum
+end
+
+def struct_nil : Int32
+  held = true ? nil : Pair.new(8, 9)
+  paired(held)
+end
+
+def struct_kept : Int32
+  held = false ? nil : Pair.new(8, 9)
+  paired(held)
+end
+
+def tuple_same : Int32
+  held = true ? {5, 6} : {1, 2}
+  held[0] &+ held[1]
+end
+
+def widened(maybe : Int32?, other : Other) : Int32
+  held = true ? maybe : other
+  wide(held)
+end
+
+def exits(other : Other) : Int32
+  held = true ? 9 : LibC.exit(90)
+  held
+end
+
+def discarded(other : Other) : Int32
+  count = 0
+  if true
+    count = 1
+    nil
+  else
+    other
+  end
+  count
+end
+
+def returned_number : Int32?
+  true ? nil : 5
+end
+
+def returned_struct : Pair?
+  false ? nil : Pair.new(1, 2)
+end
+
+def joined_inside(flag : Bool, other : Other) : Int32
+  held = false ? other : (flag ? nil : 5)
+  wide(held)
+end
+
+def kept_field(spare : Node) : Int32
+  slot = Slot.new(spare)
+  slot.clear(spare)
+  slot.node ? 1 : 2
+end
+
+def expect(code : Int32, got : Int32, want : Int32) : Nil
+  LibC.exit(code) unless got == want
+end
+
+other = Other.new
+twig = Twig.new
+bud = Bud.new
+expect(1, mixed_nil, -1)
+expect(2, mixed_int, 5)
+expect(3, mixed_value(other), 6)
+expect(4, mixed_reference(other), -2)
+expect(5, mixed_bool(other), 2)
+expect(6, mixed_bool_nil, 3)
+expect(7, reference_union(twig, other), 2)
+expect(8, reference_union_nil(twig, other), 3)
+expect(9, reference_union_inner(twig, other), 1)
+expect(10, virtual(twig, bud), 2)
+expect(11, struct_same, 7)
+expect(12, struct_nil, -3)
+expect(13, struct_kept, 17)
+expect(14, tuple_same, 11)
+expect(15, widened(4, other), 4)
+expect(16, widened(nil, other), -4)
+expect(17, exits(other), 9)
+expect(18, discarded(other), 1)
+expect(19, number(returned_number), -1)
+expect(20, paired(returned_struct), 3)
+expect(21, joined_inside(true, other), -4)
+expect(22, joined_inside(false, other), 5)
+expect(23, kept_field(twig), 2)
+left = true ? LibC.exit(0) : 24
+LibC.exit(left)

@@ -45,6 +45,193 @@ def check_merge(flag : Bool, other : Bool)
   end
 end
 
+class Node
+  def touch
+    1
+  end
+
+  def other
+    Leaf.new
+  end
+end
+
+class Pair < Node
+end
+
+class Leaf < Node
+end
+
+def expand_pair(node : Pair)
+  Leaf.new
+end
+
+# One arm assigns a value that has no type in this instance: `node.other` when `node` is a Pair.
+def check_dead_arm(node : Node, seen : Node?)
+  tree = seen
+  if tree.nil?
+    if node.is_a?(Pair)
+      tree = expand_pair(node.as(Pair))
+    else
+      tree = node.other
+    end
+  end
+  tree.touch
+end
+
+# The then branch has no types when `first` is nil, and still assigns `name`.
+def check_dead_then(first : Item?, fallback : Item)
+  if first
+    name = first
+  else
+    name = fallback
+  end
+  name
+end
+
+# The else branch has no types when `node` is a Pair, and still assigns `found`.
+def check_dead_else(node : Node, fallback : Leaf)
+  if node.is_a?(Pair)
+    found = fallback
+  else
+    found = node.other
+  end
+  found
+end
+
+def each_once(&)
+  yield 1
+end
+
+# The shapes below assign a value that has no type when `node` is a Pair, each in another place.
+# The last arm of an elsif chain.
+def check_dead_elsif(node : Node, seen : Node?, flag : Bool)
+  tree = seen
+  if flag
+    tree = Leaf.new
+  elsif node.is_a?(Pair)
+    tree = expand_pair(node.as(Pair))
+  else
+    tree = node.other
+  end
+  tree
+end
+
+# A branch in a loop's body: the type from before the loop is the type after it.
+def check_dead_while(node : Node, seen : Node?, more : Bool)
+  tree = seen
+  while more
+    unless node.is_a?(Pair)
+      tree = node.other
+    end
+  end
+  tree
+end
+
+# A loop whose own condition empties its body.
+def check_dead_loop(node : Node, start : Leaf?)
+  tree = start
+  while !node.is_a?(Pair)
+    tree = node.other
+  end
+  tree
+end
+
+# The right side of `&&`.
+def check_dead_and(node : Node, seen : Node?)
+  tree = seen
+  if !node.is_a?(Pair) && (tree = node.other)
+    1
+  end
+  tree
+end
+
+# The right side of `||`.
+def check_dead_or(node : Node, seen : Node?)
+  tree = seen
+  if node.is_a?(Pair) || (tree = node.other)
+    1
+  end
+  tree
+end
+
+# A nested assignment: both locals lose the type they had.
+def check_dead_nested(node : Node, seen : Node?)
+  tree = seen
+  kept = seen
+  unless node.is_a?(Pair)
+    tree = kept = node.other
+  end
+  tree
+  kept
+end
+
+# In a block.
+def check_dead_block(node : Node, seen : Node?)
+  tree = seen
+  each_once do |i|
+    unless node.is_a?(Pair)
+      tree = node.other
+    end
+  end
+  tree
+end
+
+# As the value of an `if`.
+def check_dead_value(node : Node, seen : Node?)
+  tree = seen
+  tree = if node.is_a?(Pair)
+           Leaf.new
+         else
+           node.other
+         end
+  tree
+end
+
+# Assigned again in the same branch, and read there.
+def check_dead_again(node : Node, seen : Node?)
+  tree = seen
+  unless node.is_a?(Pair)
+    tree = node.other
+    tree.touch
+    tree = Leaf.new
+  end
+  tree
+end
+
+# Through `||=`.
+def check_dead_forms(node : Node, seen : Node?)
+  tree = seen
+  unless node.is_a?(Pair)
+    tree ||= node.other
+  end
+  tree
+end
+
+# The else branch assigns another local a value that has no type. `found` is still assigned by one
+# branch only, and is nilable after the `if`.
+def check_dead_other(node : Node, fallback : Leaf)
+  if node.is_a?(Pair)
+    found = fallback
+  else
+    extra = node.other
+  end
+  found
+end
+
+def pick_arm(value : Int32, &) : String
+  yield value
+  "block"
+end
+
+def pick_arm(value : Int32 | String) : Int32
+  7
+end
+
+def check_block_arm(value : Int32)
+  picked = pick_arm(value)
+  picked
+end
+
 item = Item.new
 choice = if true
            item
@@ -80,3 +267,18 @@ check_nested(choice, other, true)
 check_grouped(choice, other, true)
 check_negation(choice)
 check_merge(other, true)
+check_dead_arm(Pair.new, nil)
+check_dead_then(nil, item)
+check_dead_else(Pair.new, Leaf.new)
+check_dead_elsif(Pair.new, nil, true)
+check_dead_while(Pair.new, nil, false)
+check_dead_loop(Pair.new, nil)
+check_dead_and(Pair.new, nil)
+check_dead_or(Pair.new, nil)
+check_dead_nested(Pair.new, nil)
+check_dead_block(Pair.new, nil)
+check_dead_value(Pair.new, nil)
+check_dead_again(Pair.new, nil)
+check_dead_forms(Pair.new, nil)
+check_dead_other(Pair.new, Leaf.new)
+check_block_arm(1)

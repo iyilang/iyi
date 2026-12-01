@@ -665,6 +665,77 @@ else
   status=1
 fi
 
+echo "== 2c3c. Preemption against the real prelude: which functions check, the runtime copies, the proc literals"
+# The 2c3b fixtures use a minimal pool prelude. Here two programs that run a pooled spawn whose loop checks are built
+# against the real one, src/iyi, by hosted (--single-module --emit llvm-ir) and by the port (compile_native
+# --pipeline typed --prelude --emit ir), both with IYI_PATH=$REPO/src, for the 2c3b targets. The oracle parser cannot
+# read hosted's real-prelude module, so bench/lib/preempt_sets.py reads both modules' raw text and requires three
+# sets of function names to be hosted's: the functions holding a `preempt_resume` block, the `$runtime` copies, and
+# the proc literals. The runtime's files (lower/preempt.iyi `runtime_def?`) are known by their names, which come from
+# the prelude's `require "./concurrency"`: hosted expands each required path (iyi_path.cr
+# find_in_path_relative_to_dir), so the name has no `./` and the scheduler's own loops do not check
+# (preempt_group). preempt_paths requires its worker through `lib/../`, and the worker's checking def and proc
+# literal spell the collapsed name. Each fixture's intent is checked in hosted's module: `group_expect` gives the
+# start of a checking function's name and a file name a proc literal's name must hold.
+GROUP_FIXTURES="preempt_group preempt_paths"
+group_expect() {
+  case "$1" in
+    preempt_group) echo '*work<Int32>:Int32' '/iyi/concurrency.iyi:' ;;
+    preempt_paths) echo '*paths_work<Int32>:Int32' '/preempt_paths/worker.iyi:' ;;
+  esac
+}
+group_oracles() {
+  local f t
+  for t in $PREEMPT_TARGETS; do
+    mkdir -p "$WORK/grp-$t"
+    for f in $GROUP_FIXTURES; do
+      IYI_PATH="$(native_path "$REPO/src")" "$IYI" build --cross-compile --target "$t" --single-module --emit llvm-ir --no-debug \
+        -o "$WORK_NATIVE/grp-$t/$f.o" "$REPO_NATIVE/bench/fixtures/$f.iyi" > "$WORK/grp-$t/$f.hosted.log" 2>&1 &&
+        [ -s "$WORK/grp-$t/$f.ll" ] || { cat "$WORK/grp-$t/$f.hosted.log"; return 2; }
+    done
+  done
+}
+group_check() {
+  local f t verdict=0 judged expect
+  "$IYI" build -o "$WORK_NATIVE/group-cn$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/group.cn.log" 2>&1 || { cat "$WORK/group.cn.log"; return 2; }
+  for t in $PREEMPT_TARGETS; do
+    for f in $GROUP_FIXTURES; do
+      if ! IYI_PATH="$(native_path "$REPO/src")" "$WORK/group-cn$EXE" "$REPO_NATIVE/bench/fixtures/$f.iyi" -o "$WORK_NATIVE/grp-$t/$f.ir" \
+          --pipeline typed --prelude --emit ir --target "$t" > "$WORK/grp-$t/$f.port.log" 2>&1; then
+        echo "decisive: $f $t: the port did not lower: $(awk 'NR==1' "$WORK/grp-$t/$f.port.log")"
+        return 1
+      fi
+      read -r -a expect <<< "$(group_expect "$f")"
+      judged=0
+      "$PY" "$(native_path "$REPO/bench/lib/preempt_sets.py")" "$(native_path "$WORK/grp-$t/$f.ll")" \
+        "$(native_path "$WORK/grp-$t/$f.ir")" "$f $t" "${expect[0]}" "${expect[1]}" || judged=$?
+      # 1 is a difference; anything else (a crash of the script, a hosted module without the fixture's intent) is no
+      # verdict, never a caught mutation.
+      case "$judged" in
+        0) ;;
+        1) verdict=1 ;;
+        *) echo "  $f $t: the comparison could not judge (exit $judged)"; return 2 ;;
+      esac
+    done
+  done
+  return "$verdict"
+}
+if ! group_oracles; then
+  echo "FAIL: the hosted real-prelude preemption modules could not be made"
+  status=1
+elif group_check; then
+  prove_mutation "a relative require keeps its ./ in the file's name" "$REPO/src/compiler/loader.iyi" \
+    '      cleaned = Loader.collapse(Loader.clean_path(candidate))' \
+    '      cleaned = Loader.clean_path(candidate)' -- group_check || status=1
+  prove_mutation "a .. in a required path takes nothing off" "$REPO/src/compiler/loader.iyi" \
+    '          parts.pop' \
+    '          parts << seg' -- group_check || status=1
+else
+  echo "FAIL: the real-prelude preemption sets differ from hosted"
+  awk 'NR<=12' "$WORK/group.cn.log"
+  status=1
+fi
+
 echo "== 2c4. Captured generic output inside a group"
 bash "$REPO/bench/selfhost_lower_group_output_exercise.sh" || status=1
 

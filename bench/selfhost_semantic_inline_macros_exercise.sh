@@ -570,6 +570,28 @@ prove_mutation "string literal escapes are omitted" "$REPO/src/compiler/syntax/a
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# The old naming: `@type` in a generic type's body named the type without its variables (`SeminlNameBox`),
+# so seminl_generic_type_name.iyi declares the *_lacks_vars defs where hosted declares *_has_vars.
+prove_mutation_all "a generic type body names its type without its type variables" "$MUT_SEM" \
+  '    "#{full_name}(#{printed.join(", ")})"' \
+  "    full_name" \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# `name(generic_args: false)` read from the generic's facts: without them the port refuses it in a generic body.
+prove_mutation_all "a generic type body has no bare name" "$MUT_SEM" \
+  "    facts.bare_name = full_name" \
+  "    facts.bare_name = nil" \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The old macro call scope: a macro called in a type body expanded with `@type` as the program.
+prove_mutation "a macro called in a type body names the program as its scope" "$REPO/src/compiler/macros/engine.iyi" \
+  "    interp = MacroInterpreter.new(call.block, flags, scope_name, host_flags_now, path_lookup)" \
+  '    interp = MacroInterpreter.new(call.block, flags, "<Program>", host_flags_now, path_lookup)' \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 
 prove_mutation "an empty expansion is kept and a non-empty one dropped" "$MUT_INL" \
   "return nil if text.bytesize == 0" \

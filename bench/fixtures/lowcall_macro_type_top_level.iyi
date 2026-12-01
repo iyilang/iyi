@@ -1,0 +1,15 @@
+# At the top level `@type` is the program, which hosted prints `<Program>` (interpreter.cr:736): in a site
+# among the top level's code, in a top-level def and in a macro called there. Hosted exits 7.
+macro top_bits
+  {% if @type.stringify == "<Program>" %}4{% else %}0{% end %}
+end
+
+def top_def_bits : Int32
+  {% if "#{@type}" == "<Program>" %}2{% else %}0{% end %}
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit({% if @type.stringify == "<Program>" %}1{% else %}0{% end %} &+ top_def_bits &+ top_bits)

@@ -1,0 +1,29 @@
+# In a method of an instantiated generic, `@type` is the instance: `Box(Int32)` in an instance method,
+# `Box(UInt8)` in a class method called on it; without generic arguments, `Box` (hosted methods.cr:2412-2414).
+# Hosted exits 255.
+struct Box(T)
+  def initialize(@value : T)
+  end
+
+  def code : Int32
+    a = {% if "#{@type}" == "Box(Int32)" %}1{% else %}0{% end %}
+    b = {% if @type.name.stringify == "Box(Int32)" %}2{% else %}0{% end %}
+    c = {% if @type.stringify == "Box(Int32)" %}4{% else %}0{% end %}
+    d = {% if @type.name(generic_args: false).stringify == "Box" %}8{% else %}0{% end %}
+    a &+ b &+ c &+ d
+  end
+
+  def self.code : Int32
+    a = {% if "#{@type}" == "Box(UInt8)" %}16{% else %}0{% end %}
+    b = {% if @type.name.stringify == "Box(UInt8)" %}32{% else %}0{% end %}
+    c = {% if @type.stringify == "Box(UInt8)" %}64{% else %}0{% end %}
+    d = {% if @type.name(generic_args: false).stringify == "Box" %}128{% else %}0{% end %}
+    a &+ b &+ c &+ d
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(Box.new(7).code &+ Box(UInt8).code)

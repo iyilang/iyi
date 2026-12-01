@@ -1,0 +1,74 @@
+# `@type` in the body of an uninstantiated generic is the generic with its type variables, a splat one
+# starred (hosted types.cr:2225-2235, 2480-2482): `Box(T)`, `Mod(*T)`, `Outer::Pair(K, V)`; without
+# generic arguments its name is the bare `Box` (methods.cr:2412-2414). Each site declares the def that
+# names what it saw, so a scope named without its variables declares the other def.
+class SeminlNameBox(T)
+  {% if "#{@type}" == "SeminlNameBox(T)" %}
+    def to_s_has_vars; end
+  {% else %}
+    def to_s_lacks_vars; end
+  {% end %}
+  {% if @type.name.stringify == "SeminlNameBox(T)" %}
+    def name_has_vars; end
+  {% else %}
+    def name_lacks_vars; end
+  {% end %}
+  {% if @type.stringify == "SeminlNameBox(T)" %}
+    def stringify_has_vars; end
+  {% else %}
+    def stringify_lacks_vars; end
+  {% end %}
+  {% if @type.name(generic_args: false).stringify == "SeminlNameBox" %}
+    def bare_name; end
+  {% else %}
+    def not_bare_name; end
+  {% end %}
+end
+
+module SeminlNameOuter
+  struct Pair(K, V)
+    {% if @type.stringify == "SeminlNameOuter::Pair(K, V)" %}
+      def pair_has_vars; end
+    {% else %}
+      def pair_lacks_vars; end
+    {% end %}
+  end
+end
+
+module SeminlNameMod(*T)
+  {% if @type.stringify == "SeminlNameMod(*T)" %}
+    def splat_starred; end
+  {% else %}
+    def splat_not_starred; end
+  {% end %}
+  {% if @type.name(generic_args: false).stringify == "SeminlNameMod" %}
+    def splat_bare_name; end
+  {% else %}
+    def splat_not_bare_name; end
+  {% end %}
+end
+
+class SeminlNamePlain
+  {% if @type.stringify == "SeminlNamePlain" && @type.name(generic_args: false).stringify == "SeminlNamePlain" %}
+    def plain_named; end
+  {% else %}
+    def plain_misnamed; end
+  {% end %}
+end
+
+# A macro called in a type body expands with that type as `@type` (hosted semantic_visitor.cr:2124).
+macro seminl_name_bits(expected)
+  {% if @type.stringify == expected %}
+    def called_scope_named; end
+  {% else %}
+    def called_scope_misnamed; end
+  {% end %}
+end
+
+class SeminlNameCalled
+  seminl_name_bits "SeminlNameCalled"
+end
+
+class SeminlNameCalledBox(T)
+  seminl_name_bits "SeminlNameCalledBox(T)"
+end

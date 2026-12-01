@@ -7,6 +7,7 @@ import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/transformer::{Transformer}
 import compiler/macros/engine::{MacroEngine}
 import compiler/macros/interpreter::{MacroFailure, MacroFreeBinding}
+import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/macro_bindings::{MacroBindings}
 import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, UnionType, UnresolvedType}
@@ -1138,7 +1139,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, MacroBindings.facts(@scope))
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return untyped(node, "macro control expansion: #{reason}")
@@ -1162,7 +1163,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, MacroBindings.facts(@scope))
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return untyped(node, "macro control expansion: #{reason}")
@@ -1186,7 +1187,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, MacroBindings.facts(@scope))
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return untyped(node, "macro control expansion: #{reason}")
@@ -1205,7 +1206,7 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : MacroVerbatim) : Bool
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, MacroBindings.facts(@scope))
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return untyped(node, "macro control expansion: #{reason}")
@@ -1834,7 +1835,8 @@ pub class MainVisitor < TypeNodeHost
       lookup_type = @scope || @current_type
       if a_macro = lookup_type.is_a?(ModuleType) ? lookup_type.as(ModuleType).lookup_call_macro?(node) : nil
         engine = MacroEngine.new(@program.normalizer.macro_flags)
-        expanded_ast = engine.expand_or_failure(a_macro, node, @program.normalizer)
+        # Hosted expands the call with `@scope || current_type` as `@type` (semantic_visitor.cr:2124).
+        expanded_ast = engine.expand_or_failure(a_macro, node, @program.normalizer, nil, def_inline_scope_name, def_inline_facts)
         if expanded_ast.is_a?(MacroFailure)
           refuse(node, expanded_ast.message)
           return true
@@ -2128,8 +2130,10 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : Assign) : Bool
     # iyi: a constant whose value is one macro node is typed where a read of it types the value (visit(Path) expands
     # the site, see splice_const_value). The declaration is not walked as an expression: the macro refusal would
-    # belong to no def.
+    # belong to no def. The assignment itself is Nil (hosted main_visitor.cr:1114-1117), so a type body that ends
+    # with one has a type.
     if node.target.is_a?(Path) && (node.value.is_a?(MacroIf) || node.value.is_a?(MacroFor) || node.value.is_a?(MacroExpression))
+      set_type(node, @program.nil_type)
       return false
     end
     if node.target.is_a?(InstanceVar) && @current_def.nil? && @scope.nil? && !@current_type.is_a?(SemanticProgram)
@@ -2618,24 +2622,27 @@ pub class MainVisitor < TypeNodeHost
   # An inline macro site (`{% if %}`, `{% for %}`, `{{ }}`) written in the body of the def being typed
   # is expanded in place, as the declarations pass expands one at the top level and in a type body
   # (inline_macros.iyi). The scope is the receiver's type and the file is the one the def is written in.
-  # Outside a def (top level, a fun body) nothing is spliced here.
+  # Outside a def (the top level's code, a fun body) it is the current type, as hosted's `@scope || current_type`
+  # (semantic_visitor.cr:2124): the program there, which `@type` names `<Program>`.
   def def_inline_scope_name : String
     if scope = @scope
       # Hosted macros/interpreter.cr:735-737 exposes the instance type of a
       # metaclass and strips virtuality from @type.
-      owner = TypeQueries.instance_type(scope).devirtualize
       # A class method called through the bare generic name (`Box.who` inside `Box(T)`) is typed with the
-      # uninstantiated generic as its scope. Hosted prints it with its type variables, a splat one starred
-      # (types.cr GenericType#to_s_with_options): `{{@type}}` and `Class#to_s` (`{{ @type.name.stringify }}`) say `Box(T)`.
-      if owner.is_a?(GenericClassType) || owner.is_a?(GenericModuleType)
-        vars = owner.is_a?(GenericClassType) ? owner.as(GenericClassType).type_vars : owner.as(GenericModuleType).type_vars
-        splat = owner.is_a?(GenericClassType) ? owner.as(GenericClassType).splat_index : owner.as(GenericModuleType).splat_index
-        printed = vars.map_with_index { |var, i| i == splat ? "*#{var}" : var }
-        return "#{owner.full_name}(#{printed.join(", ")})"
-      end
-      return owner.full_name
+      # uninstantiated generic as its scope, which `@type` and `Class#to_s` (`{{ @type.name.stringify }}`)
+      # name `Box(T)`, as hosted does (Type#macro_scope_name).
+      return TypeQueries.instance_type(scope).devirtualize.macro_scope_name
     end
-    ""
+    @current_type.macro_scope_name
+  end
+
+  # The facts of def_inline_scope_name's type: the receiver's (MacroBindings.facts), or outside a def the current
+  # type's name facts, its bare name when it is generic.
+  def def_inline_facts : MacroTypeFacts?
+    if scope = @scope
+      return MacroBindings.facts(scope)
+    end
+    @current_type.macro_name_facts
   end
 
   def def_inline_file : String
@@ -2692,14 +2699,14 @@ pub class MainVisitor < TypeNodeHost
   def splice_def_inline_sites(node : Expressions) : Nil
     return nil if @current_def.nil?
     return nil unless node.expressions.any? { |exp| inline_site?(exp) }
-    node.expressions = splice_inline_sites(node.expressions, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, MacroBindings.facts(@scope), true)
+    node.expressions = splice_inline_sites(node.expressions, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true)
     nil
   end
 
   def splice_def_body(node : ASTNode) : ASTNode
     return node if @current_def.nil?
     return node unless inline_site?(node)
-    splice_body_node(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, MacroBindings.facts(@scope), true)
+    splice_body_node(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true)
   end
 
   # An inline macro site that is the whole value of a constant (`CHANNEL_WAIT = {% if ... %}512{% else %}2048{% end %}`)
@@ -2709,8 +2716,10 @@ pub class MainVisitor < TypeNodeHost
     value = c.value
     return nil unless value.is_a?(MacroIf) || value.is_a?(MacroFor) || value.is_a?(MacroExpression)
     scope_name = ""
+    facts = nil
     if ns = c.namespace
-      scope_name = ns.full_name
+      scope_name = ns.macro_scope_name
+      facts = ns.macro_name_facts
     end
     file = ""
     if locs = c.locations
@@ -2718,7 +2727,7 @@ pub class MainVisitor < TypeNodeHost
         file = first_loc.filename
       end
     end
-    spliced = splice_body_node(value, scope_name, file, c.namespace.is_a?(LibType), @program.normalizer)
+    spliced = splice_body_node(value, scope_name, file, c.namespace.is_a?(LibType), @program.normalizer, [] of String, nil, facts)
     if spliced.is_a?(Expressions)
       only = spliced.as(Expressions).expressions
       spliced = only[0] if only.size == 1

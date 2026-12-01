@@ -395,6 +395,26 @@ elif ! grep -Fq 'not ported: a dispatch whose arms bind free variables from the 
 else
   echo "  block-bound free-variable dispatch: hosted accepted; port explicitly refused"
 fi
+# `@type` in an `inherited` and an `included` hook run for a generic class names it `Box(T)` in hosted (exit 255).
+# The port does not run either hook yet; it refuses the program by the hook's name, never expanding it wrongly.
+hooks_fixture="$REPO/bench/fixtures/lowcallwait_macro_type_hooks.iyi"
+hooks_message="the 'inherited' hook of Base (hosted top_level_visitor.cr run_hooks) is not ported yet"
+if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/macro_type_hooks.hosted$EXE" "$(native_path "$hooks_fixture")" > "$WORK/macro_type_hooks.hosted.log" 2>&1; then
+  echo "  generic type name in hooks: hosted compiler unexpectedly refused"
+  status=1
+elif "$WORK/macro_type_hooks.hosted$EXE"; [ "$?" -ne 255 ]; then
+  echo "  generic type name in hooks: the hosted program does not exit 255"
+  status=1
+elif "$WORK/port$EXE" emit "$(native_path "$hooks_fixture")" "$WORK_NATIVE/lowcall_super.oracle.ll" > "$WORK/macro_type_hooks.out" 2> "$WORK/macro_type_hooks.err"; then
+  echo "  generic type name in hooks: port unexpectedly accepted"
+  status=1
+elif ! grep -Fq "$hooks_message" "$WORK/macro_type_hooks.err"; then
+  echo "  generic type name in hooks: the refusal does not name the hook"
+  cat "$WORK/macro_type_hooks.err"
+  status=1
+else
+  echo "  generic type name in hooks: hosted accepted; port refused by the hook's name"
+fi
 
 
 echo
@@ -556,8 +576,17 @@ meta_name_mutation_check() {
   return 2
 }
 prove_mutation "metaclass macro scope uses its instance type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  "      return TypeQueries.instance_type(scope).devirtualize.full_name" \
-  "      return scope.full_name" -- meta_name_mutation_check || status=1
+  "      return TypeQueries.instance_type(scope).devirtualize.macro_scope_name" \
+  "      return scope.macro_scope_name" -- meta_name_mutation_check || status=1
+# The old naming in the bodies pass: a constant's macro value in a generic body named its type without the type
+# variables (lowcall_macro_type_class_body, _module_body, _splat_body), and a site among the top level's code named
+# no type at all where hosted names `<Program>` (lowcall_macro_type_top_level).
+prove_mutation_all "a generic body's constant names its type without type variables" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    "#{full_name}(#{printed.join(", ")})"' \
+  "    full_name" -- lower_calls_check || status=1
+prove_mutation "a site among the top level's code names no type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "    @current_type.macro_scope_name" \
+  '    ""' -- lower_calls_check || status=1
 
 
 echo

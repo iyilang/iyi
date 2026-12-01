@@ -1,0 +1,29 @@
+# `@type` in an `inherited` and an `included` hook run for a generic class is that class with its type
+# variables: `Box(T)`, bare `Box`. Hosted exits 255.
+class Base
+  macro inherited
+    TO_S = {% if "#{@type}" == "Box(T)" %}1{% else %}0{% end %}
+    NAME = {% if @type.name.stringify == "Box(T)" %}2{% else %}0{% end %}
+    STRINGIFY = {% if @type.stringify == "Box(T)" %}4{% else %}0{% end %}
+    BARE = {% if @type.name(generic_args: false).stringify == "Box" %}8{% else %}0{% end %}
+  end
+end
+
+module Incl
+  macro included
+    INC_TO_S = {% if "#{@type}" == "Box(T)" %}16{% else %}0{% end %}
+    INC_NAME = {% if @type.name.stringify == "Box(T)" %}32{% else %}0{% end %}
+    INC_STRINGIFY = {% if @type.stringify == "Box(T)" %}64{% else %}0{% end %}
+    INC_BARE = {% if @type.name(generic_args: false).stringify == "Box" %}128{% else %}0{% end %}
+  end
+end
+
+class Box(T) < Base
+  include Incl
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(Box::TO_S &+ Box::NAME &+ Box::STRINGIFY &+ Box::BARE &+ Box::INC_TO_S &+ Box::INC_NAME &+ Box::INC_STRINGIFY &+ Box::INC_BARE)

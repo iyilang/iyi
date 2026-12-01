@@ -248,10 +248,16 @@ module Iyi
       end
     end
 
-    # A worker's read of one task: what it met, and the defs it calls.
+    # A worker's read of one task: what it met, and the defs it calls. A
+    # read that raised may have left `#pointer_in?`'s search half done; the
+    # walk is then read again on one thread (`WorkPool.run`), by this
+    # worker, so each read starts the search afresh.
     protected def read(task : Task) : {Array(Event), Array(Task)}
       @events = [] of Event
       @found = [] of Task
+      @pointer_open.clear
+      @pointer_pending.clear
+      @pointer_low = Int32::MAX
       case task
       in WalkRoot
         @exempt, @borrowed = 0, false

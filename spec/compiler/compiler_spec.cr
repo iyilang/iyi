@@ -868,9 +868,15 @@ describe Iyi::WorkPool do
       results.each { |task, answer| answer.should eq(task * 10) }
     end
 
+    # Task 3 is found through 2 and raises at once; task 1 raises later, so
+    # on several threads 3 fails first, and only the walk read again on one
+    # thread, in the queue's order, says "task 1" (task 3 when the order is
+    # turned around: 0, then 2, then 3).
     it "raises what the walk read on one thread raises, on #{threads} thread(s)" do
-      expect_raises(Exception, "task 1") do
+      expected = ENV["IYI_WALK_ORDER"]? == "last" ? "task 3" : "task 1"
+      expect_raises(Exception, expected) do
         Iyi::WorkPool(Int32, Int32).run([0], threads) do |task, _|
+          sleep 50.milliseconds if task == 1
           raise "task #{task}" if task == 1 || task == 3
           {task, edges[task]}
         end

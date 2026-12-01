@@ -25,6 +25,11 @@ module Iyi
   # and condition variable as `ParseAhead` does. With one thread, or a
   # compiler built without them, the tasks run here, one after another,
   # through the same queue.
+  #
+  # `IYI_WALK_ORDER=last` makes each thread take the task found last rather
+  # than the one found first: one thread then meets the tasks in another
+  # order, which is how a check shows that no answer depends on the order
+  # (bench/stale_reproducible.sh RG8).
   class WorkPool(T, R)
     @mutex = Thread::Mutex.new
     @wake = Thread::ConditionVariable.new
@@ -34,22 +39,44 @@ module Iyi
     # Tasks taken and not yet answered.
     @busy = 0
     @failure : Exception? = nil
+    @last_first : Bool
 
     # What *work* answers for each of *roots* and every task found from
     # them, by task. *work* is given the task and the index of the worker
     # running it (below *threads*, for state a worker keeps between its
     # tasks), and answers its result and the tasks it found.
+    #
+    # A task that raises stops the walk. Which task the threads meet first
+    # is the machine's choice, so the walk is read again on one thread, in
+    # the queue's order, and what that read raises is raised, as
+    # `Compiler#mt_run` raises the first job's failure in the jobs' order:
+    # two builds of one program have to say the same thing.
     def self.run(roots : Array(T), threads : Int32, &work : T, Int32 -> {R, Array(T)}) : Hash(T, R)
-      new(roots).run(threads.clamp(1..), work)
+      threads = threads.clamp(1..)
+      pool = new(roots)
+      pool.run(threads, work)
+      if failure = pool.failure
+        if threads > 1
+          again = new(roots)
+          again.run(1, work)
+          failure = again.failure || failure
+        end
+        raise failure
+      end
+      pool.results
     end
+
+    protected getter failure : Exception?
+    protected getter results : Hash(T, R)
 
     private def initialize(roots : Array(T))
       @seen = Set(T).new.compare_by_identity
       @results = Hash(T, R).new.compare_by_identity
+      @last_first = ENV["IYI_WALK_ORDER"]? == "last"
       roots.each { |root| @queue << root if @seen.add?(root) }
     end
 
-    protected def run(threads : Int32, work : T, Int32 -> {R, Array(T)}) : Hash(T, R)
+    protected def run(threads : Int32, work : T, Int32 -> {R, Array(T)}) : Nil
       {% if flag?(:without_mt) || !Fiber.has_constant?(:ExecutionContext) %}
         serve(work, 0)
       {% else %}
@@ -62,10 +89,6 @@ module Iyi
           workers.each &.wait
         end
       {% end %}
-      if failure = @failure
-        raise failure
-      end
-      @results
     end
 
     private def serve(work : T, Int32 -> {R, Array(T)}, worker : Int32) : Nil
@@ -82,8 +105,11 @@ module Iyi
           return
         end
         @mutex.synchronize do
-          @results[task] = result
-          found.each { |next_task| @queue << next_task if @seen.add?(next_task) }
+          # After a failure nothing more is walked.
+          unless @failure
+            @results[task] = result
+            found.each { |next_task| @queue << next_task if @seen.add?(next_task) }
+          end
           @busy -= 1
           @wake.broadcast
         end
@@ -91,13 +117,14 @@ module Iyi
     end
 
     # The next task, or nil once the queue is empty and nothing still
-    # running can find more.
+    # running can find more, or a task has failed.
     private def take : T?
       @mutex.synchronize do
-        while @queue.empty? && @busy > 0
+        while @queue.empty? && @busy > 0 && @failure.nil?
           @wake.wait(@mutex)
         end
-        if task = @queue.shift?
+        return nil if @failure
+        if task = (@last_first ? @queue.pop? : @queue.shift?)
           @busy += 1
         end
         task

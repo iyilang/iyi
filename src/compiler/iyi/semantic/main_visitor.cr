@@ -6,9 +6,11 @@ module Iyi
       Prof.span("  main: typing") { node.accept visitor }
       program.process_finished_hooks(visitor) if process_finished_hooks
 
+      # The whole program's walk reads on the walk's threads; a node typed
+      # on its own (`codegen_visit_main`) is too small to start them for.
       roots = [node] of ASTNode
       finished_hooks.each { |hook| roots << hook.node } if process_finished_hooks
-      Prof.span("  main: missing types") { FixMissingTypes.run(self, roots) }
+      Prof.span("  main: missing types") { FixMissingTypes.run(self, roots, process_finished_hooks ? walk_threads : 1) }
 
       # iyi: the cleanup below types some code of its own, so layout folds are
       # settled after it, in semantic_after_top_level (layout_folds.cr). A native

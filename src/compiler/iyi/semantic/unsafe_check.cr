@@ -182,8 +182,9 @@ module Iyi
     getter? spawned = false
 
     # *own* is the program's own modules marked unsafe, whose reach each
-    # spawn's note names; *worker* reads tasks for a walk.
-    def initialize(@program : Program, @own = [] of String, @worker = false)
+    # spawn's note names; *worker* reads tasks for a walk, sharing
+    # *ancestry* with the walk's other workers (`#contract_of`).
+    def initialize(@program : Program, @own = [] of String, @worker = false, @ancestry = Thread::Mutex.new)
       @contracts.compare_by_identity
     end
 
@@ -214,7 +215,8 @@ module Iyi
     # for each spawn's place, are that walk's.
     private def walk(roots : Array(Task)) : Nil
       threads = @program.walk_threads.clamp(1..)
-      walkers = Array.new(threads) { UnsafeCheck.new(@program, @own, worker: true) }
+      ancestry = Thread::Mutex.new
+      walkers = Array.new(threads) { UnsafeCheck.new(@program, @own, worker: true, ancestry: ancestry) }
       read = WorkPool(Task, Array(Event)).run(roots, threads) { |task, worker| walkers[worker].read(task) }
       walkers.each do |walker|
         @used.concat(walker.used)
@@ -743,9 +745,13 @@ module Iyi
 
     # The promise a call to *target* makes its caller keep: its own
     # `@[Unsafe(call: "...")]`, or that of the abstract def it implements.
+    # Reading the abstract defs walks the owner's ancestors, which makes
+    # some of a type's parents and its metaclass the first time they are
+    # asked for, so the walk's workers take turns at it.
     def contract_of(target : Def) : String?
       return @contracts[target] if @contracts.has_key?(target)
-      @contracts[target] = UnsafeCheck.contract_of(@program, target)
+      @contracts[target] = UnsafeCheck.written_contract(@program, target) ||
+                           @ancestry.synchronize { UnsafeCheck.inherited_contract(@program, target) }
     end
 
     # The promise a call to *target* makes its caller keep, as the language
@@ -755,7 +761,7 @@ module Iyi
       written_contract(program, target) || inherited_contract(program, target)
     end
 
-    private def self.inherited_contract(program : Program, target : Def) : String?
+    def self.inherited_contract(program : Program, target : Def) : String?
       return nil unless owner = target.owner?
       owner.ancestors.each do |ancestor|
         ancestor.defs.try(&.[target.name]?).try &.each do |item|

@@ -847,3 +847,34 @@ describe "Compiler" do
     end
   {% end %}
 end
+
+# iyi: the walk the per-def passes after typing read the program on
+# (`UnsafeCheck`, `FixMissingTypes`, the reach proof's graph).
+describe Iyi::WorkPool do
+  # A graph with a cycle and a node two tasks find: each task finds the
+  # numbers it lists.
+  edges = {0 => [1, 2], 1 => [3], 2 => [3, 0], 3 => [4], 4 => [] of Int32}
+
+  [1, 4].each do |threads|
+    it "reads every task once and keeps what each answered, on #{threads} thread(s)" do
+      reads = Atomic(Int32).new(0)
+      results = Iyi::WorkPool(Int32, Int32).run([0], threads) do |task, worker|
+        worker.should be < threads
+        reads.add(1)
+        {task * 10, edges[task]}
+      end
+      reads.get.should eq(5)
+      results.keys.sort.should eq([0, 1, 2, 3, 4])
+      results.each { |task, answer| answer.should eq(task * 10) }
+    end
+
+    it "raises what the walk read on one thread raises, on #{threads} thread(s)" do
+      expect_raises(Exception, "task 1") do
+        Iyi::WorkPool(Int32, Int32).run([0], threads) do |task, _|
+          raise "task #{task}" if task == 1 || task == 3
+          {task, edges[task]}
+        end
+      end
+    end
+  end
+end

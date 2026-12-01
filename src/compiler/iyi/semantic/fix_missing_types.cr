@@ -41,10 +41,11 @@ class Iyi::FixMissingTypes < Iyi::Visitor
   @read : Hash(Task, Read)?
   @dirty = false
 
-  # Fixes the missing types under each of *roots*, in order.
-  def self.run(program : Program, roots : Array(ASTNode)) : Nil
+  # Fixes the missing types under each of *roots*, in order, reading on
+  # *threads* threads.
+  def self.run(program : Program, roots : Array(ASTNode), threads : Int32) : Nil
     tasks = roots.map { |root| WalkRoot.new(root).as(Task) }
-    threads = program.walk_threads.clamp(1..)
+    threads = threads.clamp(1..)
     workers = Array.new(threads) { new(program) }
     read = WorkPool(Task, Read).run(tasks, threads) { |task, worker| workers[worker].read(task) }
     spread_risk(read)

@@ -118,10 +118,10 @@ class Iyi::FixMissingTypes < Iyi::Visitor
   private def replay(events : Array(Event)) : Nil
     events.each do |event|
       case event
-      in Def         then fix_def(event)
-      in Block       then fix_block(event)
-      in ProcLiteral then fix_proc_literal(event)
-      in ProcPointer then fix_proc_pointer(event)
+      when Def         then fix_def(event)
+      when Block       then fix_block(event)
+      when ProcLiteral then fix_proc_literal(event)
+      when ProcPointer then fix_proc_pointer(event)
       end
     end
   end

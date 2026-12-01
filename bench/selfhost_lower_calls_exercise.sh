@@ -578,21 +578,6 @@ meta_name_mutation_check() {
 prove_mutation "metaclass macro scope uses its instance type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   "      return TypeQueries.instance_type(scope).devirtualize.macro_scope_name" \
   "      return scope.macro_scope_name" -- meta_name_mutation_check || status=1
-# The old naming in the bodies pass: a constant's macro value in a generic body named its type without the type
-# variables (lowcall_macro_type_class_body, _module_body, _splat_body), and a site among the top level's code named
-# no type at all where hosted names `<Program>` (lowcall_macro_type_top_level).
-prove_mutation_all "a generic body's constant names its type without type variables" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    "#{full_name}(#{printed.join(", ")})"' \
-  "    full_name" -- lower_calls_check || status=1
-prove_mutation "a site among the top level's code names no type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  "    @current_type.macro_scope_name" \
-  '    ""' -- lower_calls_check || status=1
-# A def whose body is a macro site expanding to a literal is inlined at its call as hosted (cleanup replaces the
-# site by its expansion before try_inline_call): lowcall_macro_type_top_level's top_def_bits gets no function.
-prove_mutation "a def whose macro site expands to a literal is called, not inlined" "$REPO/src/compiler/lower/call.iyi" \
-  "      return body if expanded.nil?" \
-  "      return body" -- lower_calls_check || status=1
-
 
 echo
 echo "== 3a. Generic constructor inference and refusal boundaries"
@@ -1045,6 +1030,20 @@ prove_mutation "a generated new evaluates defaults before allocating" "$REPO/src
   '    if false' -- lower_calls_check || status=1
 prove_mutation "a forwarded initialize loses its definition location" "$REPO/src/compiler/semantic/new.iyi" \
   '    init.at(anchor)' '    anchor' -- lower_calls_check || status=1
+# The old naming in the bodies pass: a constant's macro value in a generic body named its type without the type
+# variables (lowcall_macro_type_class_body, _module_body, _splat_body), and a site among the top level's code named
+# no type at all where hosted names `<Program>` (lowcall_macro_type_top_level).
+prove_mutation_all "a generic body's constant names its type without type variables" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    "#{full_name}(#{printed.join(", ")})"' \
+  "    full_name" -- lower_calls_check || status=1
+prove_mutation "a site among the top level's code names no type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "    @current_type.macro_scope_name" \
+  '    ""' -- lower_calls_check || status=1
+# A def whose body is a macro site expanding to a literal is inlined at its call as hosted (cleanup replaces the
+# site by its expansion before try_inline_call): lowcall_macro_type_top_level's top_def_bits gets no function.
+prove_mutation "a def whose macro site expands to a literal is called, not inlined" "$REPO/src/compiler/lower/call.iyi" \
+  "      return body if expanded.nil?" \
+  "      return body" -- lower_calls_check || status=1
 
 # The spelling rules. A target's rule is proved through the cross-target comparison of section 2w, which a Linux or
 # macOS run makes too; a host's through the driver's `spelling` mode, which gives the host as an argument.

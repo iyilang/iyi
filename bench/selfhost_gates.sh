@@ -20,6 +20,14 @@
 #   bash bench/selfhost_gates.sh --shard 2/4   # the second of four shards
 #   bash bench/selfhost_gates.sh --list        # the deal into nine shards; runs none
 #   bash bench/selfhost_gates.sh --list 3      # the deal into three
+#   SELFHOST_LANES=2 bash bench/selfhost_gates.sh --shard 2/9   # two gates at a time
+#   SELFHOST_LANES=2 bash bench/selfhost_gates.sh --list        # and each shard's lanes
+#
+# The other lanes' worktrees go under SELFHOST_LANE_ROOT (default: the temporary
+# directory) and are removed when the lanes end. SELFHOST_LANE_MEMORY_MB is the
+# limit (12500 unless set, 0 for none). SELFHOST_GATE_PEAKS=1 prints each gate's
+# largest process as the run ends, which is how bench/selfhost_gates.memory's
+# rows are measured.
 #
 # CI runs one job per shard on each host, so no job holds every gate. The deal is
 # by weight, the way bench/std_siblings.sh deals its shards: every gate, heaviest

@@ -2307,7 +2307,9 @@ pub class MainVisitor < TypeNodeHost
     if decl_found.nil?
       return refuse(node, "undefined constant #{declared_base_name(node.declared_type)}")
     end
-    decl_type = decl_found.as(Type)
+    # Hosted type_lookup.cr 170-176: a looked-up alias is the type it names (remove_alias_if_simple),
+    # so `x : Handler = ->(c : Ctx) { c.p }` declares Proc(Ctx, String), not the alias.
+    decl_type = @program.remove_alias(decl_found.as(Type))
     val = node.value
     if node.var.is_a?(InstanceVar) && @current_def.nil? && @scope.nil? &&
        (@current_type.is_a?(GenericClassType) || @current_type.is_a?(GenericModuleType))

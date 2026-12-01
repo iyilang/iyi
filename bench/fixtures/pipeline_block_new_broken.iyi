@@ -1,0 +1,15 @@
+# Broken: the generated Mapper(Int32).new forwards its captured block typed `Int32 -> String`, so
+# the block's `i` is an Int32, which has no `upcase`.
+class Mapper(T)
+  @map : Proc(T, String)
+
+  def initialize(&map : T -> String)
+    @map = map
+  end
+
+  def apply(value : T) : String
+    @map.call(value)
+  end
+end
+
+puts Mapper(Int32).new { |i| i.upcase }.apply(21)

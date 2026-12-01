@@ -1,0 +1,37 @@
+# The `new` generated from an `initialize` that captures its block (`&source : -> String?` read in
+# the body) forwards the block as captured: hosted new.cr 144-148 sets the new's block_arg and
+# uses_block_arg. The port kept the block_arg but not uses_block_arg, so the generated `new` did not
+# bind `source`: std/compress's Inflater.new refused samples/iyi/cores.iyi with `undefined local
+# variable or method 'source' for Std::Compress::Inflater.class`.
+class Feed
+  @source : Proc(String | Nil)
+  @tag : String
+
+  def initialize(tag : String, &source : -> String?)
+    @source = source
+    @tag = tag
+  end
+
+  def next_piece : String
+    "#{@tag}:#{@source.call || "end"}"
+  end
+end
+
+class Mapper(T)
+  @map : Proc(T, String)
+
+  def initialize(&map : T -> String)
+    @map = map
+  end
+
+  def apply(value : T) : String
+    @map.call(value)
+  end
+end
+
+parts = ["a", "b"]
+f = Feed.new("t") { parts.shift? }
+puts f.next_piece
+puts f.next_piece
+puts f.next_piece
+puts Mapper(Int32).new { |i| "n#{i * 2}" }.apply(21)

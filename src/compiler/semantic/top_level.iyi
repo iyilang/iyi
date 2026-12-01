@@ -1643,6 +1643,37 @@ pub class AliasType < NamedType
         args_strs = g.type_vars.map { |tv| @program.lookup_type_node(tv, scope).full_name }
         @aliased_type_display = "#{base.full_name}(#{args_strs.join(", ")})"
         base
+      elsif @value.is_a?(ProcNotation) && @program.merge_hook.nil?
+        # The same for a proc type, `alias Handler = Ctx -> String`: hosted AliasType#process_value
+        # (types.cr 3209-3214) resolves it to Proc(Ctx, String) (type_lookup.cr 394-442). Caching the
+        # bare Proc base here left the alias as Proc(*T, R), so `Handler#call` matched nothing.
+        # The members only name the display: one that does not resolve yet (a type parameter, a splat)
+        # leaves the display unset, as before.
+        notation = @value.as(ProcNotation)
+        parts = [] of String
+        complete = true
+        if inputs = notation.inputs
+          inputs.each do |input|
+            found = input.is_a?(Splat) ? nil : @program.lookup_type_node?(input, scope)
+            if found
+              parts << found.full_name
+            else
+              complete = false
+            end
+          end
+        end
+        if output = notation.output
+          found = @program.lookup_type_node?(output, scope)
+          if found
+            parts << found.full_name
+          else
+            complete = false
+          end
+        else
+          parts << "Nil"
+        end
+        @aliased_type_display = "Proc(#{parts.join(", ")})" if complete
+        @program.proc_type
       else
         t = @program.lookup_type_node(@value, scope)
         # An alias of a generic type itself prints with its parameters, `Box(T)`.
@@ -2718,6 +2749,11 @@ pub class SemanticProgram < NonGenericModuleType
         end
         if c.is_a?(NamedType)
           curr = c.as(NamedType).lookup_type(name)
+          # Hosted path_lookup.cr 156-162: a later path item is also looked up in the type's
+          # parents (and theirs), so `TlsClient::HANDSHAKE_TIMEOUT_MS` finds TlsConnection's constant.
+          if curr.nil? && c.is_a?(ModuleType)
+            curr = lookup_path_item_in_parents(c.as(ModuleType), name)
+          end
         else
           return nil
         end
@@ -2727,6 +2763,28 @@ pub class SemanticProgram < NonGenericModuleType
       i = i + 1
     end
     curr
+  end
+
+  # A name in a type's parents, each searched in its own types and then in its own parents (hosted
+  # path_lookup.cr 156-162, the parent's lookup_path_item with no self and no namespace). A generic
+  # instance parent answers its type variables, as the first-name lookup in lookup_type_path? does.
+  def lookup_path_item_in_parents(type : ModuleType, name : String) : Type?
+    type.parents.each do |parent|
+      if answer = parent.type_var?(name)
+        return answer
+      end
+      if parent.is_a?(NamedType)
+        if match = parent.as(NamedType).lookup_type(name)
+          return match
+        end
+      end
+      if parent.is_a?(ModuleType)
+        if match = lookup_path_item_in_parents(parent.as(ModuleType), name)
+          return match
+        end
+      end
+    end
+    nil
   end
 
   # The superclass a class declares. A type system installed in the program
@@ -2849,6 +2907,28 @@ pub class SemanticProgram < NonGenericModuleType
     elsif node.is_a?(Self)
       current_type
     elsif node.is_a?(ProcNotation)
+      # Hosted type_lookup.cr 394-442: `A, B -> R` is Proc(A, B, R), each member virtual (instantiate_type
+      # virtualizes), a missing output Nil as in lookup.iyi lookup_proc. A splatted input or a member
+      # that cannot be stored goes to the hook's lookup, which refuses it with the hosted message.
+      if hook = @merge_hook
+        notation = node.as(ProcNotation)
+        members = [] of Type
+        if inputs = notation.inputs
+          inputs.each do |input|
+            return hook.resolve_node(node, current_type) if input.is_a?(Splat)
+            members << lookup_type_node(input, current_type)
+          end
+        end
+        if output = notation.output
+          members << lookup_type_node(output, current_type)
+        else
+          members << nil_type
+        end
+        if members.any? { |m| m.is_a?(GenericClassType) || m.is_a?(GenericModuleType) }
+          return hook.resolve_node(node, current_type)
+        end
+        return hook.instantiate_type(proc_type, members)
+      end
       proc_type
     else
       raise("expected type, got #{node.to_s}")
@@ -6156,6 +6236,8 @@ pub class TopLevelVisitor < Visitor
       new_def.splat_index = node.splat_index
       new_def.double_splat = node.double_splat
       new_def.block_arg = node.block_arg
+      # Hosted new.cr 144-148: a captured block is forwarded as captured (see new.iyi).
+      new_def.uses_block_arg = node.uses_block_arg?
       new_def.visibility = Visibility::Public
       # Hosted expand_new_signature_from_initialize (new.cr 130-142) keeps the initialize's free
       # variables (`algorithm : H.class ... forall H` is read in the `new` too) and its annotations

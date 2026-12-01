@@ -968,7 +968,7 @@ for pair in pipeline_import_shorthand:import_shorthand pipeline_import_return:im
   fi
 done
 
-echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new"
+echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables"
 # Each fixture runs as hosted runs it; its broken copy is refused by both compilers, with a message both
 # contain (hosted's sentence where the port writes the same one), so a fix that accepts too much is caught.
 for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
@@ -977,7 +977,11 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
               "pipeline_top_level_constant:top_level_constant:undefined method 'kind' for Box.class" \
               "pipeline_trait_class_method:trait_class_method:expected argument #1 to 'Maker.make' to be Int32, not String" \
               "pipeline_uninitialized_ivar:uninitialized_ivar:can't declare variable of generic non-instantiated type Array(T)" \
-              "pipeline_forall_new:forall_new:undefined method 'tag' for Bare.class"; do
+              "pipeline_forall_new:forall_new:undefined method 'tag' for Bare.class" \
+              "pipeline_proc_alias:proc_alias:no overload matches 'Proc(Ctx, String)#call' with type Int32" \
+              "pipeline_block_new:block_new:undefined method 'upcase' for Int32" \
+              "pipeline_inherited_constant:inherited_constant:undefined constant Kid::DEPTH" \
+              "pipeline_default_free_var:default_free_var:undefined method 'size' for Nil"; do
   fixture="${triple%%:*}"
   rest="${triple#*:}"
   stem="${rest%%:*}"

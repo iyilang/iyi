@@ -1,0 +1,27 @@
+# A parameter the call leaves to its default binds its restriction's free variables from the
+# default: hosted default_arguments.cr 186-192 assigns it through an AssignWithRestriction, whose
+# restrict (main_visitor.cr 968-972) binds `C` in `tls : C = nil` to Nil. The port required every
+# free variable to be bound by an argument, so std/http's `Server.serve(listener) do ... end`
+# (`tls : C = nil ... forall C`) refused samples/iyi/cores.iyi with `undefined constant C`.
+class Srv
+  def self.serve(port : Int32, tls : C = nil, workers : Int32 = 2, &handler : Int32 -> String) : Nil forall C
+    puts "#{port} #{tls.nil?} #{workers} #{handler.call(port)}"
+    pass(tls)
+  end
+
+  def self.pass(tls : C) : Nil forall C
+    puts kind(tls)
+  end
+
+  def self.kind(tls : Nil) : String
+    "no tls"
+  end
+
+  def self.kind(tls : String) : String
+    "tls #{tls}"
+  end
+end
+
+Srv.serve(1) { |p| "h#{p}" }
+Srv.serve(2, "cfg") { |p| "h#{p}" }
+Srv.serve(3, workers: 4) { |p| "h#{p}" }

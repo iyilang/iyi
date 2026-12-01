@@ -1039,10 +1039,17 @@ prove_mutation_all "a generic body's constant names its type without type variab
 prove_mutation "a site among the top level's code names no type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   "    @current_type.macro_scope_name" \
   '    ""' -- lower_calls_check || status=1
-# A def whose body is a macro site expanding to a literal is inlined at its call as hosted (cleanup replaces the
-# site by its expansion before try_inline_call): lowcall_macro_type_top_level's top_def_bits gets no function.
-prove_mutation "a def whose macro site expands to a literal is called, not inlined" "$REPO/src/compiler/lower/call.iyi" \
+# A def's body is inlined at its call as hosted when cleanup turns it into a literal or nothing (it replaces a
+# macro site or macro call by its expansion and a lone expression by itself before try_inline_call). In
+# lowcall_macro_type_top_level each rule leaves a def with a function hosted does not make.
+prove_mutation "a def whose body is one literal in a sequence is called, not inlined" "$REPO/src/compiler/lower/call.iyi" \
+  "    elsif body.is_a?(Expressions) && body.as(Expressions).expressions.size == 1" \
+  "    elsif false" -- lower_calls_check || status=1
+prove_mutation "a def whose macro site expands to nothing or a verbatim literal is called, not inlined" "$REPO/src/compiler/lower/call.iyi" \
   "      return body if expanded.nil?" \
+  "      return body" -- lower_calls_check || status=1
+prove_mutation "a def whose body is a macro call expanding to a literal is called, not inlined" "$REPO/src/compiler/lower/call.iyi" \
+  "      body = expanded_call.as(ASTNode)" \
   "      return body" -- lower_calls_check || status=1
 
 # The spelling rules. A target's rule is proved through the cross-target comparison of section 2w, which a Linux or

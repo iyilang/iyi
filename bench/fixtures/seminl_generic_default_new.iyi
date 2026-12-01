@@ -19,3 +19,23 @@ struct SeminlDefaultArgless(T)
   def self.new
   end
 end
+
+# A `new` from an included module counts as in the ancestry, as hosted looks `new` up through the
+# instance type's parents (types.cr:571-577): no first pair, and the generic pair once.
+module SeminlDefaultMakes
+  def self.new(value : Int32)
+  end
+end
+
+struct SeminlDefaultIncluded(T)
+  include SeminlDefaultMakes
+end
+
+module SeminlDefaultMakesArgless
+  def self.new
+  end
+end
+
+struct SeminlDefaultIncludedArgless(T)
+  include SeminlDefaultMakesArgless
+end

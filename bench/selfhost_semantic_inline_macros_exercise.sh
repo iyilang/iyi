@@ -595,8 +595,16 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The default `new` of a generic type with neither an initialize nor a `new` in its ancestry: added once, the
 # second pair names no previous def where hosted names the first (seminl_generic_default_new.iyi).
 prove_mutation "a generic type's argless new and initialize are added once" "$REPO/src/compiler/semantic/new.iyi" \
-  '  if MethodLookup.all_defs(type.metaclass, "new", [] of Def).empty?' \
+  '  unless new_in_ancestry?(type)' \
   "  if false" \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The lookup for that `new` goes through included modules as hosted's does (instance_type.parents, types.cr:571-577):
+# walking only the superclasses adds the pair twice to a generic struct whose `new` comes from a module.
+prove_mutation "a generic type's ancestry lookup for new skips included modules" "$REPO/src/compiler/semantic/new.iyi" \
+  '    return true if parent.is_a?(ModuleType) && new_in_ancestry?(parent.as(ModuleType))' \
+  '    return true if parent.is_a?(NonGenericClassType) && new_in_ancestry?(parent.as(ModuleType))' \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

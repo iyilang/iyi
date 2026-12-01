@@ -83,10 +83,10 @@ pub def literal_body?(body : ASTNode) : Bool
   body.is_a?(Nop) || body.is_a?(NilLiteral) || body.is_a?(BoolLiteral) || body.is_a?(NumberLiteral) || body.is_a?(CharLiteral)
 end
 
-# A def's body as hosted codegen sees it after cleanup: a macro site is its expansion
+# A def's body as hosted codegen sees it after cleanup: a macro site or a macro call is its expansion
 # (`transform(ExpandableNode)`, cleanup_transformer.cr:459-464) and a lone expression in a
 # sequence is that expression (`transform(Expressions)`, :311-314). So a def whose
-# `{% if %}` expands to a literal is inlined at the call (`try_inline_call`, call.cr:559).
+# `{% if %}` or macro call expands to a literal is inlined at the call (`try_inline_call`, call.cr:559).
 pub def inline_body(low : Lowerer, def_node : Def) : ASTNode
   body = def_node.body
   while true
@@ -96,6 +96,8 @@ pub def inline_body(low : Lowerer, def_node : Def) : ASTNode
       body = expanded.as(ASTNode)
     elsif body.is_a?(Expressions) && body.as(Expressions).expressions.size == 1
       body = body.as(Expressions).expressions.first
+    elsif body.is_a?(Compiler::Syntax::Ast::Call) && (expanded_call = low.analysed.expansions[body]? || body.as(Compiler::Syntax::Ast::Call).expanded)
+      body = expanded_call.as(ASTNode)
     else
       return body
     end

@@ -31,4 +31,5 @@ xmm: outer caught 3300 kept 7 21
 zero-disp: 42
 xmm-ret: in the funclet 3
 cpp: xmm_ret 3306 kept 7 33
+loopvar: caught 43 at 43 28
 done

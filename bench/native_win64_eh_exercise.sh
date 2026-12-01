@@ -444,6 +444,10 @@ prove_mutation "liveness: an invoke's block has no catchret continuation as a su
   '  block.eh_succs.each { |s| acc << s }' \
   '  block.eh_succs.each { |s| acc << s if false }' \
   check_run
+prove_mutation "liveness: an invoke's call does not cross what its catchret continuation reads, so loopvar's phi copies after the call end %i and %j there (run)" "$ALLOC" \
+  '      live[w] = live[w] | unwind[w] # unwind-live-at-call' \
+  '      live[w] = live[w] # unwind-live-at-call' \
+  check_run
 prove_mutation "funclet frame: a funclet saves no callee-saved general register it writes (run)" "$FRAME" "$FGPR_OLD" "$FGPR_NEW" check_run
 prove_mutation "funclet frame: a funclet saves no callee-saved general register it writes (tables)" "$FRAME" "$FGPR_OLD" "$FGPR_NEW" check_tables any
 prove_mutation "funclet frame: a funclet saves no callee-saved xmm register it writes (tables)" "$FRAME" "$FXMM_OLD" "$FXMM_NEW" check_tables any
@@ -474,11 +478,11 @@ prove_mutation "catchret: a catch funclet's continuation address is 4 bytes past
   '      delta = block_offsets[f.target] - (f.at + 4_i64) + (f.at >= 2_i64 && @bytes[(f.at - 1_i64).to_i32] == 0x05_u8 && @bytes[(f.at - 2_i64).to_i32] == 0x8D_u8 ? 4_i64 : 0_i64)' \
   check_continuation any
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 28 ] || fail "the mutation inventory is not 28"
+[ "$mutation_total" -eq 29 ] || fail "the mutation inventory is not 29"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 28 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 29 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 11 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 12 ] || fail "the host-limited mutation inventory is incomplete"
   [ "$mutation_caught" -eq 17 ] || fail "not every mutation whose detector reads the object was caught"
 fi
 

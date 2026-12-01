@@ -14,6 +14,8 @@ module compiler/native/regalloc_linear
 #
 # Calls. A value live after a call or inline asm, and not defined by it, needs a callee-saved register or a frame slot.
 # Liveness rather than the interval hull decides crossing: a non-returning path inside a hull need not carry the value.
+# A call in a block with Windows unwind edges (MBlock#eh_succs) also crosses every value live where the unwinder
+# resumes the function, even one the rest of the block redefines: a phi's copies after an invoke's call.
 # Pointer-carrying FPR intervals must spill even when a callee-saved floating register is available.
 #
 # Spills. A spilled interval has one 8-byte frame slot for the whole function. Each instruction reloads the
@@ -992,12 +994,14 @@ class LinearScan
         w = w + 1
       end
       insts = @fn.blocks[b].insts
+      unwind = unwind_live(b)
       i = insts.size - 1
       while i >= 0
         inst = insts[i]
         inst.defs.each do |op|
           bit_clear(live, op.reg) if op.kind == OperandKind::Virtual
         end
+        add_unwind_live(live, inst, unwind)
         if inst.call || !inst.asm.nil? # collector-boundary
           w = 0
           while w < words
@@ -1019,6 +1023,35 @@ class LinearScan
       v = v + 1
     end
     flags
+  end
+
+  # What is live where the unwinder resumes the function after a call in block b: the live-in of its unwind edges
+  # (MBlock#eh_succs). Empty for a block with none.
+  def unwind_live(b : Int32) : Array(UInt64)
+    acc = [] of UInt64
+    succs = @fn.blocks[b].eh_succs
+    return acc if succs.empty?
+    acc = bit_row(@vcount)
+    succs.each do |s|
+      from = @live_in[s]
+      w = 0
+      while w < acc.size
+        acc[w] = acc[w] | from[w]
+        w = w + 1
+      end
+    end
+    acc
+  end
+
+  # A call can unwind, so the values live where the unwinder resumes are live at it. The block's live-out holds them
+  # too, but a backward walk loses one the block redefines after the call, as a phi's copies after an invoke do.
+  def add_unwind_live(live : Array(UInt64), inst : MInst, unwind : Array(UInt64)) : Nil
+    return unless inst.call
+    w = 0
+    while w < unwind.size
+      live[w] = live[w] | unwind[w] # unwind-live-at-call
+      w = w + 1
+    end
   end
 
   # A copy prefers the other operand's existing home. The earlier interval is
@@ -1477,8 +1510,10 @@ pub def coalesce_copies(fn : MFunction) : Int32
       w = w + 1
     end
     i = insts.size - 1
+    unwind = scan.unwind_live(b)
     while i >= 0
       inst = insts[i]
+      scan.add_unwind_live(live, inst, unwind)
       # Early-clobber outputs must not be renamed to another input, even when that input dies here.
       if distinct_inputs_and_defs?(fn.isa, inst) # coalesce-distinct-inputs
         inst.uses.each do |op|

@@ -874,7 +874,9 @@ and jumps to the continuation. So:
 - an `invoke`'s block has the `catchret` targets its unwind pad can reach as
   successors for liveness, and a value live at one of them is live across
   the call: it lives in a callee-saved register or a frame slot, which is
-  what the unwinder gives back;
+  what the unwinder gives back. The allocator's backward walks add those
+  values at the call itself, so a phi copy after the call (an invoke whose
+  normal edge enters a block with phis) does not end them there;
 - a funclet reads only constants, symbols, the addresses of allocas (slots of
   the parent's frame) and its own values. A value of the parent read in a
   funclet, a value of a funclet read outside it, and a phi fed from a
@@ -974,19 +976,21 @@ the ensure shape, a cleanup funclet, nested rescues, rescue by type, a
 catch-all, a raise inside a catch funclet, exceptions crossing C++
 frames with destructors both ways, a defer's unreachable pads, values
 that only the unwinder's edge to a continuation placed before the invoke
-keeps live, a try nested in a catch whose funclet holds values in
+keeps live, loop variables whose phi copies follow the invoke's call, a
+try nested in a catch whose funclet holds values in
 callee-saved registers, three handlers by type and two of one type, where
 order decides, a funclet holding a double in a callee-saved xmm register,
 a catch object that is the frame's first alloca, and a catch funclet that
-saves xmm6 and rbx and returns to a C++ caller) and exit 0. 28
+saves xmm6 and rbx and returns to a C++ caller) and exit 0. 29
 mutations, each caught: the invoke's state one up, a try with one handler
 fewer, a catch funclet's rbp 8 bytes up, a funclet without a row of the
 function table, the shadow space under a function's slots dropped, the
 handlers in reverse order, ParentFrameOffset without the funclet's pushes,
 a funclet's general-register saves dropped and a catch object's
 displacement 8 bytes off, each by the run and by the object; the `nop`
-after a call that ends a function dropped and the continuations dropped
-from liveness, by the run; and by the object, the funclet analysis
+after a call that ends a function dropped, the continuations dropped from
+liveness and their values dropped at the call, by the run; and by the
+object, the funclet analysis
 reading unreachable blocks (a refusal), a funclet's xmm saves dropped, the
 unwind edge into a pad behind a phi ignored (`phipad.ir` compiles), the
 unwind edges into a cleanuppad ignored (without clang's tables), a catch

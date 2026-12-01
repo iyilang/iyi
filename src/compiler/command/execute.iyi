@@ -17,6 +17,8 @@ pub class CommandExecutor
   def self.host_target : String
     {% if flag?(:linux) && flag?(:x86_64) %}
       "x86_64-unknown-linux-gnu"
+    {% elsif flag?(:win32) && flag?(:x86_64) %}
+      "x86_64-pc-windows-msvc"
     {% else %}
       "aarch64-apple-darwin"
     {% end %}
@@ -40,8 +42,8 @@ pub class CommandExecutor
   end
 
   def self.unsupported(opts : CompilerOptions) : String?
-    {% unless (flag?(:darwin) && flag?(:aarch64)) || (flag?(:linux) && flag?(:x86_64)) %}
-      return "the native backend builds and runs aarch64-apple-darwin and x86_64-unknown-linux-gnu programs, and this host is not one"
+    {% unless (flag?(:darwin) && flag?(:aarch64)) || (flag?(:linux) && flag?(:x86_64)) || (flag?(:win32) && flag?(:x86_64)) %}
+      return "the native backend builds and runs aarch64-apple-darwin, x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc programs, and this host is not one"
     {% end %}
     if options = Program.env("IYI_OPTS")
       return "IYI_OPTS is not in the self-hosted compiler yet" unless options.empty?
@@ -58,7 +60,7 @@ pub class CommandExecutor
     triple = opts.target_triple || CommandDriver.default_target
     target = Target.parse?(triple)
     host = Target.new(host_target)
-    unless target && target.architecture == host.architecture && target.darwin? == host.darwin? && target.linux? == host.linux?
+    unless target && target.architecture == host.architecture && target.darwin? == host.darwin? && target.linux? == host.linux? && target.msvc? == host.msvc?
       label = opts.target_triple ? "--target" : "configured default target"
       return "#{label}: the native backend builds #{host_target} only, and #{triple} was asked for"
     end

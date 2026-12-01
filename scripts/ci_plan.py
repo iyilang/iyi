@@ -381,10 +381,13 @@ def plan(jobs, event, ref, files, bench, ci_jobs=None):
         return close_over_needs(jobs, selected), "only docs changed"
 
     changed_bench = [f for f in code_files if f.startswith("bench/")]
-    reach = Reach(jobs, bench) if changed_bench else None
+    helper_changed = any(f.startswith("tools/iyi-fetch/") for f in code_files)
+    reach = Reach(jobs, bench) if changed_bench or helper_changed else None
     running = {f: reach.running_jobs(f) for f in changed_bench}
     for found in running.values():
         selected |= found
+    if helper_changed:
+        selected |= reach.running_jobs("bench/fetch_helper.sh")
     selfhost = any(is_selfhost(f) for f in code_files)
     if selfhost:
         selected |= {name for name in SELFHOST if name in jobs}

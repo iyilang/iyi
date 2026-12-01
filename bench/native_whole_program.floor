@@ -1,5 +1,6 @@
-# whole programs through the native back end: <program> <phase reached>, and <program>@linux-x86_64 <phase reached>
-# for the same program built for x86_64 Linux on that host. A phase may only rise.
+# whole programs through the native back end: <program> <phase reached>, and <program>@linux-x86_64 or
+# <program>@windows-x86_64 <phase reached> for the same program built for that host's own target on it.
+# A phase may only rise.
 # Raise with NATIVE_WHOLE_PROGRAM_RAISE=1 bash bench/native_whole_program_exercise.sh (keeps the higher phase).
 samples/iyi/basics.iyi run-equal
 samples/iyi/calc.iyi run-equal
@@ -67,3 +68,35 @@ bench/fixtures/native_whole/quoted_name.iyi@linux-x86_64 run-equal
 bench/fixtures/native_whole/wide_division.iyi@linux-x86_64 run-equal
 bench/fixtures/native_whole/wide_result.iyi@linux-x86_64 run-equal
 src/compiler/tools/parse.iyi@linux-x86_64 run-equal
+samples/iyi/basics.iyi@windows-x86_64 run-equal
+samples/iyi/calc.iyi@windows-x86_64 run-equal
+samples/iyi/collections.iyi@windows-x86_64 run-equal
+samples/iyi/config.iyi@windows-x86_64 run-equal
+samples/iyi/cores.iyi@windows-x86_64 run-equal
+samples/iyi/derive.iyi@windows-x86_64 run-equal
+samples/iyi/enums.iyi@windows-x86_64 run-equal
+samples/iyi/errors.iyi@windows-x86_64 run-equal
+samples/iyi/files.iyi@windows-x86_64 run-equal
+samples/iyi/format.iyi@windows-x86_64 run-equal
+samples/iyi/formatting.iyi@windows-x86_64 run-equal
+samples/iyi/generics.iyi@windows-x86_64 run-equal
+samples/iyi/grid.iyi@windows-x86_64 run-equal
+samples/iyi/hello.iyi@windows-x86_64 run-equal
+samples/iyi/immutable.iyi@windows-x86_64 run-equal
+samples/iyi/init_order.iyi@windows-x86_64 run-equal
+samples/iyi/inventory.iyi@windows-x86_64 run-equal
+samples/iyi/io.iyi@windows-x86_64 run-equal
+samples/iyi/modules.iyi@windows-x86_64 run-equal
+samples/iyi/sessions.iyi@windows-x86_64 run-equal
+samples/iyi/shapes.iyi@windows-x86_64 run-equal
+samples/iyi/socket.iyi@windows-x86_64 run-equal
+samples/iyi/std_iterator.iyi@windows-x86_64 run-equal
+samples/iyi/std_text.iyi@windows-x86_64 run-equal
+samples/iyi/std_time.iyi@windows-x86_64 run-equal
+samples/iyi/visited.iyi@windows-x86_64 run-equal
+samples/iyi/webapp.iyi@windows-x86_64 run-equal
+samples/iyi/workers.iyi@windows-x86_64 run-equal
+bench/fixtures/native_whole/quoted_name.iyi@windows-x86_64 run-equal
+bench/fixtures/native_whole/wide_division.iyi@windows-x86_64 run-equal
+bench/fixtures/native_whole/wide_result.iyi@windows-x86_64 run-equal
+src/compiler/tools/parse.iyi@windows-x86_64 run-equal

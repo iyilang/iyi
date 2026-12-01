@@ -1,0 +1,15 @@
+; iyi-ir 1
+module "windows_unlisted_import"
+target triple = "x86_64-pc-windows-msvc"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; An x86_64 Windows program that calls a function no object defines and the linker's import table
+; (src/compiler/native/link/pe_imports.iyi) lists under no DLL (bench/native_whole_program_exercise.sh, step 2g).
+; kernel32.dll exports Beep, and that is not the question: a PE import names its DLL, the linker reads no import
+; library and no system DLL, and a name outside its table is refused by name rather than bound by a guess.
+declare external i32 @Beep(i32, i32)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %r = call i32 (i32, i32) @Beep(i32 440, i32 1)
+  ret i32 %r
+}

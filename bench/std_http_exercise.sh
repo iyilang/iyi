@@ -3822,7 +3822,7 @@ mutate "a server whose tasks share the accept loop's variable" '          spawn_
           end'
 mutate "a coding this client cannot undo read as chunked" 'return "transfer coding #{coding.inspect} is not one this client decodes" unless same_name?(coding, "chunked")' 'next unless same_name?(coding, "chunked")'
 mutate "a body chunked twice decoded as if once" 'return "Transfer-Encoding #{te.inspect} is chunked twice" if chunked > 1' ''
-mutate "a length past Int32's read as no number" 'return 2147483648_i64 if n > 2147483647_i64' 'return nil if n > 2147483647_i64'
+mutate "a length past Int32's read as no number" 'n = n * 10_i64 + digit' 'n = n * 10_i64 + digit; return nil if n > 2147483647_i64'
 mutate "a malformed chunked body that raises in the server" 'return "not a chunk size: #{size_text.inspect}" unless size' 'raise "HTTP: not a chunk size: #{size_text.inspect}" unless size'
 mutate "a chunk's end added past Int32's" 'return nil if size > n - i - 2' 'return nil if i + size + 2 > n'
 mutate "a decoded chunk's end added past Int32's" 'raise "HTTP: chunked body ends inside a chunk" if size > n - i' 'raise "HTTP: chunked body ends inside a chunk" if i + size > n'
@@ -3874,7 +3874,7 @@ mutate "a tie given to gzip" 'return "zstd" if zstd > 0 && zstd >= gzip' 'return
 mutate "zstd sent to a client that refuses it" 'return "zstd" if zstd > 0 && zstd >= gzip' 'return "zstd" if zstd >= gzip'
 mutate "a stream sent gzip to a client that takes zstd alone" 'if response.source.nil? && response.writer.nil?' 'if true'
 mutate "HTTP/2 answers in gzip where zstd was chosen" 'response = Server.compressed(response, coding) if coding && response.body.bytesize >= Server::COMPRESS_FROM' 'response = Server.compressed(response, "gzip") if coding && response.body.bytesize >= Server::COMPRESS_FROM'
-mutate "an upgrade sent past its proxy" 'exchange = exchange("GET", url, sent, "", nil, false, "Upgrade", nil, timeout_ms, route)' 'exchange = exchange("GET", url, sent, "", nil, false, "Upgrade", nil, timeout_ms, nil)'
+mutate "an upgrade sent past its proxy" 'exchange = exchange("GET", url, sent, "", nil, false, "Upgrade", nil, timeout_ms, route, 0_i64)' 'exchange = exchange("GET", url, sent, "", nil, false, "Upgrade", nil, timeout_ms, nil, 0_i64)'
 mutate "an upgrade to http:// sent to a proxy in absolute form" 'tunneled = !route.nil? && (secure || !upgrade.nil?)' 'tunneled = !route.nil? && secure'
 mutate "a redirect that never changes the method" 'unless keeps || (status != 303 && !same_name?(verb, "POST")) || same_name?(verb, "HEAD")' 'unless true'
 mutate "credentials carried to another host" 'sent = without(sent, ["Authorization", "Proxy-Authorization", "Cookie"]) unless same_authority?(current, target)' ''
@@ -3925,6 +3925,15 @@ mutate "a chunked body held to MAX_BODY whatever the server's max_body" 'reader 
 mutate "a body read whole to MAX_BODY whatever the server's max_body" 'body = reader.read_all(max_body.to_i64)' 'body = reader.read_all(MAX_BODY.to_i64)'
 mutate "a streaming block's body read to MAX_BODY whatever the server's max_body" '    got = limit < 2147483647_i64 ? @reader.read_all(limit) : @reader.read_all' '    got = @reader.read_all(Server::MAX_BODY.to_i64)'
 mutate "serve's limits not handed to its connections" '          handle(client, handler, listener, idle, stream_bodies, compress, timeout_ms, tls, request_timeout_ms, max_head, max_body)' '          handle(client, handler, listener, idle, stream_bodies, compress, timeout_ms, tls, request_timeout_ms)'
+# What comes beside an answer, each bound taken out (PR 294): the
+# exercise's one-past case is then read as an answer.
+mutate "any number of interim answers read past" 'if interim > MAX_INTERIM' 'if false'
+mutate "any number of trailer lines read past" 'if line.bytesize > 0 && count > MAX_TRAILERS' 'if false'
+mutate "any number of bytes after a coded stream passed over" 'if after > MAX_AFTER_CODING' 'if false'
+mutate "a Content-Length past 2^31 read as 2^31" 'n = n * 10_i64 + digit' 'n = n * 10_i64 + digit; return 2147483648_i64 if n > 2147483647_i64'
+mutate "open's deadline not set on the connection" 'conn.deadline_at(until_ns, "read an answer before the request'"'"'s deadline")' 'conn.no_deadline'
+mutate "a timed-out head answered as one without its blank line" 'late.is_a?(SocketError) && late.timed_out?' 'late.is_a?(SocketError) && false'
+mutate "a connection under a deadline lingered on as it closes" 'elsif (@conn.ended? || @reader.finished?) && !@conn.deadline?' 'elsif @conn.ended? || @reader.finished?'
 
 # HTTP/2, each mechanism taken out of a copy that compiles: the iyi-to-iyi
 # exercise stops at the check that names it, or the raw frames find the
@@ -4429,8 +4438,8 @@ proxy_breaks "https:// through a proxy without a tunnel" proxy_no_tunnel \
 proxy_breaks "a tunnel kept under the proxy alone" proxy_tunnel_key \
   'key = via.key + " " + key' 'key = via.key'
 proxy_breaks "an upgrade sent past its proxy" proxy_upgrade_direct \
-  'exchange = exchange("GET", url, sent, "", nil, false, "Upgrade", nil, timeout_ms, route)' \
-  'exchange = exchange("GET", url, sent, "", nil, false, "Upgrade", nil, timeout_ms, nil)'
+  'exchange = exchange("GET", url, sent, "", nil, false, "Upgrade", nil, timeout_ms, route, 0_i64)' \
+  'exchange = exchange("GET", url, sent, "", nil, false, "Upgrade", nil, timeout_ms, nil, 0_i64)'
 proxy_breaks "a ws:// handshake sent to the proxy in absolute form" proxy_upgrade_absolute \
   'tunneled = !route.nil? && (secure || !upgrade.nil?)' 'tunneled = !route.nil? && secure'
 

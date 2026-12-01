@@ -293,6 +293,11 @@ module BenchSelfhostCommandExercise
 
     # Mod: the subcommands the corpus did not reach (tidy, reach, release) and
     # the flags of dump, diff and context.
+    vectors << ["mod", "download", "--help"]
+    vectors << ["mod", "download", "-json"]
+    vectors << ["mod", "download"]
+    vectors << ["mod", "verify", "--help"]
+    vectors << ["mod", "verify", "--bogus"]
     vectors << ["mod", "tidy", "--help"]
     vectors << ["mod", "tidy", "--check", "--help"]
     vectors << ["mod", "tidy", "--bogus"]

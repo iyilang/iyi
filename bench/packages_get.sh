@@ -351,7 +351,7 @@ refused "a path that is no repository" "cannot list the versions of example.test
   example.test/user/nope
 refused "a version without its v" "does not start with \`v\`" example.test/user/liba@1.0.0
 refused "the module itself" "is this module" example.test/user/app
-refused "a path that is not a module path" "is not a module path" Example.test/User/liba
+refused "a path that is not a module path" "is not a module path" example.test/user/../liba
 refused "-u beside a path" "takes no path" -u example.test/user/liba
 # Two lines for one path: get moved the first, said the second was what it
 # moved from - "downgraded v1.3.0 -> v1.1.0" - and built at v1.3.0.

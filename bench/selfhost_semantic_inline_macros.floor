@@ -39,9 +39,9 @@ src/compiler/backend/native.iyi 6
 src/compiler/codegen/codegen.iyi 308
 src/compiler/command/daemon.iyi 133
 src/compiler/command/daemon.iyi@darwin 141
-src/compiler/command/driver.iyi 247
+src/compiler/command/driver.iyi 249
 src/compiler/command/execute.iyi 11
-src/compiler/compiler.iyi 65
+src/compiler/compiler.iyi 66
 src/compiler/foundation/enums.iyi 8
 src/compiler/foundation/errors.iyi 12
 src/compiler/foundation/location.iyi 18
@@ -90,7 +90,7 @@ src/compiler/loader.iyi 64
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
-src/compiler/lower/call.iyi 42
+src/compiler/lower/call.iyi 43
 src/compiler/lower/cast.iyi 43
 src/compiler/lower/class_var.iyi 36
 src/compiler/lower/closure.iyi 5
@@ -136,18 +136,21 @@ src/compiler/native/aarch64/fold.iyi 7
 src/compiler/native/aarch64/isel.iyi 170
 src/compiler/native/aarch64/opcodes.iyi 5
 src/compiler/native/aarch64/regs.iyi 37
-src/compiler/native/amd64/abi.iyi 37
+src/compiler/native/amd64/abi.iyi 44
 src/compiler/native/amd64/asm.iyi 65
-src/compiler/native/amd64/encode.iyi 145
-src/compiler/native/amd64/encode_fn.iyi 34
-src/compiler/native/amd64/isel.iyi 166
-src/compiler/native/amd64/opcodes.iyi 94
+src/compiler/native/amd64/encode.iyi 148
+src/compiler/native/amd64/encode_fn.iyi 38
+src/compiler/native/amd64/isel.iyi 182
+src/compiler/native/amd64/opcodes.iyi 101
 src/compiler/native/amd64/regs.iyi 40
+# file shrank: the file holds 18 declarations and every one agrees; this row was 19 while the file held more
+src/compiler/native/amd64/win64.iyi 24
+src/compiler/native/amd64/win64_eh.iyi 53
 src/compiler/native/asm/constraints.iyi 29
 src/compiler/native/asm/inventory.iyi 74
-src/compiler/native/const_expr.iyi 10
-src/compiler/native/driver.iyi 22
-src/compiler/native/emit.iyi 27
+src/compiler/native/const_expr.iyi 11
+src/compiler/native/driver.iyi 26
+src/compiler/native/emit.iyi 29
 src/compiler/native/frame.iyi 7
 src/compiler/native/jump_table.iyi 12
 src/compiler/native/link/codesign.iyi 22
@@ -160,8 +163,8 @@ src/compiler/native/link/pe_exe.iyi 209
 src/compiler/native/link/pe_imports.iyi 6
 src/compiler/native/lower.iyi 44
 src/compiler/native/mir.iyi 234
-src/compiler/native/mir.iyi@darwin 259
-src/compiler/native/mir.iyi@linux 259
+src/compiler/native/mir.iyi@darwin 306
+src/compiler/native/mir.iyi@linux 306
 src/compiler/native/mir.iyi@windows 243
 src/compiler/native/mir_clean.iyi 4
 src/compiler/native/obj/coff.iyi 158
@@ -174,6 +177,7 @@ src/compiler/native/regalloc_linear.iyi 104
 src/compiler/native/rt/builtins_text.iyi 5
 src/compiler/native/rt/start_linux_amd64_text.iyi 5
 src/compiler/native/rt/start_wasm32_text.iyi 5
+src/compiler/native/rt/start_windows_amd64_text.iyi 5
 # file shrank: the file holds 50 declarations and every one agrees; this row was 51 while the file held more
 src/compiler/native/target.iyi 50
 src/compiler/native/targets.iyi 4
@@ -207,7 +211,7 @@ src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 38
 src/compiler/semantic/share.iyi 35
 src/compiler/semantic/spawn_placement.iyi 111
-src/compiler/semantic/top_level.iyi 605
+src/compiler/semantic/top_level.iyi 606
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197
@@ -220,7 +224,7 @@ src/compiler/syntax/transformer.iyi 111
 src/compiler/syntax/visitor.iyi 332
 src/compiler/tools/bind.iyi 133
 src/compiler/tools/compile.iyi 0
-src/compiler/tools/compile_native.iyi 12
+src/compiler/tools/compile_native.iyi 14
 src/compiler/tools/format.iyi 3
 src/compiler/tools/formatter.iyi 214
 src/compiler/tools/ir.iyi 0
@@ -244,7 +248,7 @@ src/compiler/types/filters.iyi 14
 src/compiler/types/indirection.iyi 4
 src/compiler/types/instances.iyi 13
 src/compiler/types/intersect.iyi 19
-src/compiler/types/lookup.iyi 33
+src/compiler/types/lookup.iyi 35
 src/compiler/types/merge.iyi 24
 src/compiler/types/rendering.iyi 7
 src/compiler/types/restrictions.iyi 5
@@ -324,8 +328,8 @@ src/std/enum.iyi 19
 src/std/enumerable.iyi 76
 src/std/env.iyi 44
 src/std/errno.iyi 38
-src/std/file.iyi 215
-src/std/file.iyi@darwin 217
+src/std/file.iyi 223
+src/std/file.iyi@darwin 225
 src/std/file.iyi@windows 231
 src/std/file_utils.iyi 22
 src/std/fileserver.iyi 9
@@ -336,7 +340,7 @@ src/std/heap.iyi 11
 src/std/hpack.iyi 94
 src/std/hpke.iyi 118
 src/std/html.iyi 12
-src/std/http.iyi 525
+src/std/http.iyi 532
 src/std/http3.iyi 112
 src/std/http_proxy.iyi 7
 src/std/idna.iyi 56

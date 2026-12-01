@@ -2009,20 +2009,35 @@ pub class MainVisitor < TypeNodeHost
   # Hosted types every instance-variable initializer (InstanceVarsInitializerVisitor, in tree order, generic owners
   # left to their instantiation) and then every class-variable initializer (visit_class_vars_initializers: per owner
   # in first-seen order, the last value of each name, nil values skipped, simple literals before the rest) before
-  # the main pass and its definition probes. Typing a symbol numbers it, so the symbols those values hold are
-  # numbered here, in that order, before anything else is typed.
+  # the main pass and its definition probes, each with a fresh visitor in its owner's metaclass scope. Typing numbers
+  # the symbols a value holds and those of every def its calls type then, so the values are typed here, in that
+  # order, before anything else; the class-body visit later reuses their types (pretyped_initializers).
   def number_initializer_symbols(root : ASTNode) : Nil
-    ivars = [] of ASTNode
+    ivars = [] of Tuple(ASTNode, ModuleType)
     owners = [] of ModuleType
     cvars = Hash(UInt64, Array(Tuple(String, ASTNode))).new
     collect_initializers(root, @program, ivars, owners, cvars)
-    numberer = InitializerSymbolNumbering.new(@program)
-    ivars.each { |value| value.accept(numberer) }
+    ivars.each { |entry| pretype_initializer(entry[0], entry[1]) }
     owners.each do |owner|
       entries = cvars[owner.object_id]
-      entries.each { |entry| entry[1].accept(numberer) if simple_literal?(entry[1]) }
-      entries.each { |entry| entry[1].accept(numberer) unless simple_literal?(entry[1]) || entry[1].is_a?(NilLiteral) }
+      entries.each { |entry| pretype_initializer(entry[1], owner) if simple_literal?(entry[1]) }
+      entries.each { |entry| pretype_initializer(entry[1], owner) unless simple_literal?(entry[1]) || entry[1].is_a?(NilLiteral) }
     end
+    nil
+  end
+
+  def pretype_initializer(value : ASTNode, owner : ModuleType) : Nil
+    return if @program.pretyped_initializers.has_key?(value.object_id)
+    saved_imports = @program.current_imports
+    saved_import_defs = @program.current_import_defs
+    inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+    inner.current_type = owner
+    inner.scope = owner.metaclass
+    enter_file_scope(value)
+    value.accept(inner)
+    @program.current_imports = saved_imports
+    @program.current_import_defs = saved_import_defs
+    @program.pretyped_initializers[value.object_id] = true
     nil
   end
 
@@ -2031,7 +2046,7 @@ pub class MainVisitor < TypeNodeHost
       node.is_a?(CharLiteral) || node.is_a?(StringLiteral) || node.is_a?(SymbolLiteral)
   end
 
-  def collect_initializers(node : ASTNode, owner : ModuleType, ivars : Array(ASTNode), owners : Array(ModuleType), cvars : Hash(UInt64, Array(Tuple(String, ASTNode)))) : Nil
+  def collect_initializers(node : ASTNode, owner : ModuleType, ivars : Array(Tuple(ASTNode, ModuleType)), owners : Array(ModuleType), cvars : Hash(UInt64, Array(Tuple(String, ASTNode)))) : Nil
     if node.is_a?(Expressions)
       node.as(Expressions).expressions.each { |e| collect_initializers(e, owner, ivars, owners, cvars) }
     elsif node.is_a?(VisibilityModifier)
@@ -2056,9 +2071,9 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  def collect_initializer(target : ASTNode, value : ASTNode, owner : ModuleType, ivars : Array(ASTNode), owners : Array(ModuleType), cvars : Hash(UInt64, Array(Tuple(String, ASTNode)))) : Nil
+  def collect_initializer(target : ASTNode, value : ASTNode, owner : ModuleType, ivars : Array(Tuple(ASTNode, ModuleType)), owners : Array(ModuleType), cvars : Hash(UInt64, Array(Tuple(String, ASTNode)))) : Nil
     if target.is_a?(InstanceVar)
-      ivars << value unless owner.is_a?(SemanticProgram) || owner.is_a?(GenericClassType) || owner.is_a?(GenericModuleType)
+      ivars << {value, owner} unless owner.is_a?(SemanticProgram) || owner.is_a?(GenericClassType) || owner.is_a?(GenericModuleType)
     elsif target.is_a?(ClassVar)
       name = target.as(ClassVar).name
       entries = cvars[owner.object_id]?
@@ -2083,7 +2098,8 @@ pub class MainVisitor < TypeNodeHost
     if old_scope.nil? && @current_def.nil? && !@current_type.is_a?(SemanticProgram)
       @scope = @current_type.metaclass
     end
-    value.accept(self)
+    # The pre-pass (number_initializer_symbols) already typed it.
+    value.accept(self) unless @program.pretyped_initializers.has_key?(value.object_id)
     @scope = old_scope
     nil
   end
@@ -2095,7 +2111,7 @@ pub class MainVisitor < TypeNodeHost
     old_vars = @vars
     @scope = owner.metaclass
     @vars = Hash(String, Type).new
-    value.accept(self)
+    value.accept(self) unless @program.pretyped_initializers.has_key?(value.object_id)
     @scope = old_scope
     @vars = old_vars
     nil
@@ -7825,15 +7841,4 @@ pub def dump_program_expressions(program : SemanticProgram, node : ASTNode, visi
   cleaned_node = CleanupTransformer.new.transform(node)
   dump_typed_node(cleaned_node, visitor, sb, "")
   sb.to_s
-end
-
-# Numbers the symbols an initializer's value holds, in tree order (MainVisitor#number_initializer_symbols).
-class InitializerSymbolNumbering < Visitor
-  def initialize(@program : SemanticProgram)
-  end
-
-  def visit(node : SymbolLiteral) : Bool
-    @program.add_symbol(node.value)
-    false
-  end
 end

@@ -1590,10 +1590,9 @@ prove_mutation "a symbol typed again is numbered again" "$REPO/src/compiler/sema
 # The symbol table itself: lower_gate.iyi drops every line that names a string constant (`@"'`), the table's
 # initialiser included, so the function comparison sees only the indexes. symbol_check compares, for each fixture,
 # every function (lower) and the names the `:symbol_table` initialiser lists, in order, against the hosted module.
-# The fixtures: initializer symbols before the definition probes (instance variables, then class variables, simple
-# literals first), a constant's symbol numbered at its first read and never when unread, and a def a macro writes
-# left unprobed.
-SYMBOL_FIXTURES="lower_symbol_order lower_symbol lower_symbol_ivar_init lower_symbol_cvar_init lower_symbol_const_used lower_symbol_const_unused lower_symbol_macro_def"
+# The initializer, constant and macro orders are checked by the calls gate (lowcall_symbol_*: its driver keeps the
+# instance-variable initializers `new` runs).
+SYMBOL_FIXTURES="lower_symbol_order lower_symbol"
 symbol_table_names() {
   awk '/^@":symbol_table" = / { s = $0; while (match(s, /@"\x27[^"]*\x27"/)) { print substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) } }' "$1"
 }
@@ -1622,16 +1621,6 @@ if symbol_check; then
   echo "    every function and the table's names identical to hosted"
   prove_mutation "every slot of the symbol table is the first symbol" "$REPO/src/compiler/lower/symbols.iyi" \
     '    pointers << build_string_constant(low, name)' '    pointers << build_string_constant(low, names[0])' -- symbol_check || status=1
-  prove_mutation "initializer symbols are numbered by the main pass, after the definition probes" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      number_initializer_symbols(node)' '      nil' -- symbol_check || status=1
-  prove_mutation "class-variable initializers are numbered before instance-variable ones" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    ivars.each { |value| value.accept(numberer) }\n    owners.each do |owner|' $'    owners.each do |owner|' -- symbol_check || status=1
-  prove_mutation "class-variable initializers are numbered in written order, not simple literals first" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      entries.each { |entry| entry[1].accept(numberer) if simple_literal?(entry[1]) }' '      nil' -- symbol_check || status=1
-  prove_mutation "a constant's value is typed where it is written" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    if node.target.is_a?(Path)\n      set_type(node, @program.nil_type)\n      return false\n    end' '' -- symbol_check || status=1
-  prove_mutation "a def a macro writes is probed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
-    'if !location.macro_expansion && filename' 'if filename' -- symbol_check || status=1
 else
   echo "    FAIL: a symbol table differs from hosted (see above)"
   status=1

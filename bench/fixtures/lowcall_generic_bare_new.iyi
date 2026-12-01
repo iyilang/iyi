@@ -1,0 +1,37 @@
+# A `self.new` the generic class writes, called through the bare name (`Mutex.new { ... }` in
+# `TlsTicketKeys#initialize`), is an ordinary class method of the generic class's plain metaclass: hosted passes no
+# self (codegen/types.cr passed_as_self?) and the def's forall variable comes from the block. The exit status is 5 + 2.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Cell(T)
+  def initialize(@value : T)
+  end
+
+  def self.new(&block : -> U) : Cell(U) forall U
+    Cell(U).build(block.call)
+  end
+
+  protected def self.build(value : T) : Cell(T)
+    new(value)
+  end
+
+  def value : T
+    @value
+  end
+end
+
+class Holder
+  @cell : Cell(Int32)
+
+  def initialize(n : Int32)
+    @cell = Cell.new { n &+ 2 }
+  end
+
+  def get : Int32
+    @cell.value
+  end
+end
+
+LibC.exit(Holder.new(5).get)

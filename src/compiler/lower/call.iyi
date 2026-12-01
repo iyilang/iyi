@@ -352,9 +352,10 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
   if node.obj.nil? && !program_target && class_owner.nil? && !low.current_context.type.nil?
     ct = low.current_context.type.as(Type)
     if low.current_context.vars["self"]?.nil?
-      # A non-generic class method has no self argument. An unqualified call to
-      # another method on its own metaclass uses the same class owner.
-      if (ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType)) && !ct.is_a?(NilType)
+      # A non-generic class method has no self argument, nor does one called through the bare generic name
+      # (`Mutex.holder_may_run?` inside `Mutex(T)`: its owner is the generic class's plain metaclass, which hosted
+      # passed_as_self? never passes). An unqualified call to another method on its own metaclass uses the same class owner.
+      if (ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType)
         if ct.as(ModuleType).metaclass.defs[node.name]?
           class_owner = ct
         elsif target = low.analysed.target_def?(node)
@@ -966,11 +967,15 @@ pub def receiver_owner(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Type
     # plain MetaclassType, and hosted `passed_as_self?` is false for every MetaclassType (codegen/types.cr:6-19).
     # The analysed target can also name a def inherited by the metaclass.
     inst = owner.as(MetaclassType).instance_type
-    # Except `new`: a constructor through the bare generic name infers the instance from its arguments (hosted new.cr
-    # fill_body_from_initialize allocates `Cell(T)` with `T` bound by the call), and typing records that instance as
-    # the call's receiver (call_receiver? above). Reaching here, it did not, and the owner cannot be guessed.
+    # Except the generated `new`: a constructor through the bare generic name infers the instance from its arguments
+    # (hosted new.cr fill_body_from_initialize allocates `Cell(T)` with `T` bound by the call), and typing records that
+    # instance as the call's receiver (call_receiver? above). Reaching here, it did not, and the owner cannot be guessed.
+    # A `self.new` the class writes (`Mutex.new { ... }`, forall U) is an ordinary class method of the plain metaclass.
     if inst.is_a?(GenericClassType) && node.name == "new"
-      pending_visit_node("the receiver of new is the uninstantiated generic #{owner.full_name}: typing has not instantiated the owner")
+      written = low.analysed.target_def?(node)
+      if written.nil? || low.analysed.program.generated_new?(written.as(Def))
+        pending_visit_node("the receiver of new is the uninstantiated generic #{owner.full_name}: typing has not instantiated the owner")
+      end
     end
     # A trait's class method (`Iterator.of`, `Maker.make`) passes no self either: hosted
     # passed_as_self? (codegen/types.cr 6-18) is false for every metaclass. Its forall

@@ -4,6 +4,62 @@
 
 ### Added
 
+- **Module proxy and checksum log support is opt-in.** `IYI_PROXY` selects
+  proxies, direct git or cache-only mode; `IYI_SUMDB` enables verification
+  against a signed checksum log. `IYI_PRIVATE` keeps matching modules off
+  both services. Defaults remain direct and checksum verification off.
+  As in Go, `IYI_PROXY=off` does not stop a direct fetch of an
+  `IYI_PRIVATE`/`IYI_NOPROXY` path. A fetched tree enters the module cache
+  only after it passes `iyi.sum` and the log, and the module cache now
+  escapes upper case in paths, which leaves every existing lower-case
+  checkout where it was. `iyi mod download -json` writes a reusable source
+  archive and reports its cache paths and hashes; `iyi mod verify` checks
+  cached module trees. HTTPS sources and the checksum log are fetched by
+  `iyi-fetch`, shipped beside `iyi`, not curl: a zip may be 500 MiB and a
+  manifest 16 MiB, a fetch ends after a 30 s stall or 30 minutes in all,
+  and a helper exit other than an HTTP status, a failed fetch or the cap
+  is a broken installation, never a missing module.
+  `bench/packages_proxy_mutations.sh` proves each security guard is caught
+  when deleted.
+
+- **HTTPS fetch helper (PR 294).** Packages carry `iyi-fetch` beside the
+  compiler, the fetcher #292's module proxy runs instead of curl. It speaks
+  contract 1 (`iyi-fetch --contract 1 --output PATH --max-bytes N
+  --idle-timeout-ms MS --deadline-ms MS --user-agent TEXT -- URL`): GET over
+  HTTPS alone, TLS 1.3 by `std/tls` against the platform's roots or
+  `SSL_CERT_FILE`/`SSL_CERT_DIR`, no verification bypass, at most ten
+  redirects it follows itself, each to `https://` without userinfo. No
+  Accept-Encoding is sent and a coded body is refused, so the cap counts
+  the bytes on the wire. The deadline bounds the whole fetch, every
+  redirect, CONNECT and read included, except DNS resolution, which
+  std/socket does not bound. The body goes to `PATH.partial`, made by an
+  exclusive create, synced to the disk, and renamed to PATH once whole by a
+  rename that refuses an existing PATH (`renameat2(RENAME_NOREPLACE)`,
+  `renamex_np(RENAME_EXCL)`, `MoveFileExW` without replace); anything put at
+  PATH or `PATH.partial` meanwhile is left alone and the helper exits 64.
+  Its limits: revocation is checked by a stapled OCSP response alone (no
+  CRL, no responder asked); a wildcard certificate may match under a
+  public suffix (`*.co.uk`), as Go's verifier allows; a redirect to a
+  loopback or private address is followed, loopback without a proxy; and an
+  error line may name the proxy's host and port, never its credentials.
+  `bench/fetch_helper.sh` holds the contract against local TLS fixtures and
+  deletes each security guard in turn to show the case naming it fails.
+
+- **`HTTP.open(deadline_ms:)`, `File.open_new?`, `File.rename_new?` and
+  `FileIO#fsync?` (PR 294).** A deadline for a whole exchange - connect,
+  a proxy's CONNECT answer, handshake, head, interim answers, trailers and
+  each read of the body, though not DNS resolution - where `timeout_ms`
+  bounds a pause; a connection under one is not lingered on as it closes.
+  Without a deadline and with `decompress`, data inside a coded stream
+  that decodes to nothing (zstd skippable frames, empty deflate blocks) is
+  still read for as long as it comes. `File.open_new?` opens a new file by
+  an exclusive create (`O_CREAT | O_EXCL`, `CREATE_NEW` with
+  FILE_FLAG_OPEN_REPARSE_POINT), mode 0600, following no link, its refusal
+  an `IOError` whose `exists?` says something was there; `File.tempfile`
+  makes its file with it. `File.rename_new?` renames only onto a free name,
+  `FileIO#fsync?` and `File.fsync_directory?` put a file and a directory's
+  entries on the disk.
+
 - **The self-hosted native backend starts its x86_64 Linux target.** The
   shared passes (register allocation, the frame, the MIR clean-up, the
   driver) no longer name aarch64: they reach a target through
@@ -1583,6 +1639,16 @@
   which both formatters leave as written.
 
 ### Fixed
+
+- **`std/http` bounds what comes beside an answer, and reads a length
+  exactly (PR 294).** A client read any number of interim (1xx) answers,
+  trailer lines and bytes after a coded body's stream had ended, so a
+  server could hold it forever whatever its decoded-byte limit: past 5
+  interim answers (Go's bound), 100 trailer lines, or 64 KiB after a coded
+  stream, the answer is now refused. `HTTP.content_length` read every
+  length past 2147483647 as 2147483648, so a 3 GB body stopped at 2 GiB
+  and read as whole; it is exact now, and a length past an Int64 is no
+  length. `bench/std_http_exercise.iyi` asks each bound at it and one past.
 
 - **heap_codegen's `new-shared` copy is caught at either check** (#295).
   The copy's verifier runs sometimes report the new unit's object in its

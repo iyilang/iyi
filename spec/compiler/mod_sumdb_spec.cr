@@ -255,6 +255,10 @@ describe Iyi::Mod::SumDB do
         expect_raises(Iyi::Mod::SumDB::Error, /wrong record/) do
           client.verify_lookup(data["lookup"].as_s, "example.test/wrong", expected.version, expected.archive_hash) { |tile| Base64.decode(tile_data[tile].as_s) }
         end
+        wrong_hash = "h2:#{"0" * 64}"
+        expect_raises(Iyi::Mod::SumDB::Error, /wrong record hash.*#{expected.archive_hash}.*#{wrong_hash}/) do
+          client.verify_lookup(data["lookup"].as_s, expected.path, expected.version, wrong_hash) { |tile| Base64.decode(tile_data[tile].as_s) }
+        end
         expect_raises(Iyi::Mod::SumDB::Error, /forked checkpoint/) do
           cache.observe(data["fork"].as_s) { |tile| Base64.decode(tile_data[tile].as_s) }
         end

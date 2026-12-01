@@ -247,6 +247,12 @@ ALLOWED_SYMBOLS_DARWIN="$ALLOWED_SYMBOLS_DARWIN flock"
 # Linux makes as a system call and Windows as ws2_32's `shutdown`, already
 # imported for `close`. The fuzz exercise's scripted peers reach it.
 ALLOWED_SYMBOLS_DARWIN="$ALLOWED_SYMBOLS_DARWIN shutdown"
+# `fsync` puts a file's written bytes, or a directory's entries, on the
+# disk: `FileIO#fsync?` and `File.fsync_directory?` in std/file, which a
+# write-then-rename (`iyi-fetch`'s body, before it takes its name) asks
+# first. libSystem's POSIX call, which Linux makes as a system call and
+# Windows as kernel32's `FlushFileBuffers`.
+ALLOWED_SYMBOLS_DARWIN="$ALLOWED_SYMBOLS_DARWIN fsync"
 # `memset_pattern16` is LLVM's, not the library's: the loop-idiom pass
 # turns a loop storing one value that is not a byte repeated into a call
 # to libSystem's 16-byte pattern fill, the way it turns a zeroing loop into

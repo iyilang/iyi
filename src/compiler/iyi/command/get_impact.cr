@@ -47,7 +47,7 @@ class Iyi::Command
       end
       next if importers.empty?
 
-      old_checkout = replaced[selection.path]? || (Mod::Fetcher.checkout(selection.path, was) rescue nil)
+      old_checkout = replaced[selection.path]? || (Mod::Installer.checkout(Mod::Sum.checker(dir, IO::Memory.new), Mod::Selection.new(selection.path, was)) rescue nil)
       next if old_checkout.nil? || old_checkout == checkout
       header = "#{selection.path} v#{was} -> v#{selection.version}"
       begin

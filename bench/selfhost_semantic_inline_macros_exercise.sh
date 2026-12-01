@@ -1200,8 +1200,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # Wrapping the site in Expressions is equivalent: the def that reads the constant splices it again in the same namespace. Pass an empty scope so @type is not the declaring type.
 prove_mutation "a constant macro expands in the reader's scope instead of its declaration namespace" "$MUT_MAIN" \
-  "spliced = splice_body_node(value, scope_name, file, c.namespace.is_a?(LibType), @program.normalizer)" \
-  "spliced = splice_body_node(value, \"\", file, c.namespace.is_a?(LibType), @program.normalizer)" -- check_constant_scope || status=1
+  "spliced = splice_body_node(value, scope_name, file, c.namespace.is_a?(LibType), @program.normalizer, [] of String, nil, facts)" \
+  "spliced = splice_body_node(value, \"\", file, c.namespace.is_a?(LibType), @program.normalizer, [] of String, nil, facts)" -- check_constant_scope || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 

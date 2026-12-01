@@ -5,7 +5,7 @@ samples/iyi/basics.iyi	same
 samples/iyi/calc.iyi	same
 samples/iyi/collections.iyi	same
 samples/iyi/config.iyi	same
-samples/iyi/cores.iyi	refused	iyi: panic: lower: constant Std::Tls::TlsConnection::GROUPS is an operator call: the hosted MathInterpreter may inline it (hosted const.cr: compile_time_value)
+samples/iyi/cores.iyi	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): no capture is proven non-Share; unsupported AST path IsA) (hosted codegen.cr) is not ported yet
 samples/iyi/derive.iyi	same
 samples/iyi/enums.iyi	same
 samples/iyi/errors.iyi	same
@@ -22,7 +22,7 @@ samples/iyi/io.iyi	same
 samples/iyi/modules.iyi	same
 samples/iyi/sessions.iyi	same
 samples/iyi/shapes.iyi	same
-samples/iyi/socket.iyi	refused	iyi: panic: lower: visit(a call to cancelled_answer with no receiver inside a generic or builtin class method (hosted call.cr: prepare_call_args, the metaclass owner)) (hosted codegen.cr) is not ported yet
+samples/iyi/socket.iyi	same
 samples/iyi/std_iterator.iyi	same
 samples/iyi/std_text.iyi	same
 samples/iyi/std_time.iyi	same
@@ -33,7 +33,7 @@ samples/iyi/basics.iyi@linux-x86_64	same
 samples/iyi/calc.iyi@linux-x86_64	same
 samples/iyi/collections.iyi@linux-x86_64	same
 samples/iyi/config.iyi@linux-x86_64	same
-samples/iyi/cores.iyi@linux-x86_64	refused	iyi: panic: lower: constant Std::Tls::TlsConnection::GROUPS is an operator call: the hosted MathInterpreter may inline it (hosted const.cr: compile_time_value)
+samples/iyi/cores.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): no capture is proven non-Share; unsupported AST path IsA) (hosted codegen.cr) is not ported yet
 samples/iyi/derive.iyi@linux-x86_64	same
 samples/iyi/enums.iyi@linux-x86_64	same
 samples/iyi/errors.iyi@linux-x86_64	same
@@ -50,7 +50,7 @@ samples/iyi/io.iyi@linux-x86_64	same
 samples/iyi/modules.iyi@linux-x86_64	same
 samples/iyi/sessions.iyi@linux-x86_64	same
 samples/iyi/shapes.iyi@linux-x86_64	same
-samples/iyi/socket.iyi@linux-x86_64	refused	iyi: panic: lower: visit(a call to cancelled_answer with no receiver inside a generic or builtin class method (hosted call.cr: prepare_call_args, the metaclass owner)) (hosted codegen.cr) is not ported yet
+samples/iyi/socket.iyi@linux-x86_64	same
 samples/iyi/std_iterator.iyi@linux-x86_64	same
 samples/iyi/std_text.iyi@linux-x86_64	same
 samples/iyi/std_time.iyi@linux-x86_64	same

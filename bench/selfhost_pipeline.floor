@@ -61,6 +61,8 @@ bench/fixtures/lowcall_block_value.iyi run-equal
 bench/fixtures/lowcall_block_value.iyi@linux-x86_64 native
 bench/fixtures/lowcall_capture_none.iyi declarations
 bench/fixtures/lowcall_capture_none.iyi@linux-x86_64 declarations
+bench/fixtures/lowcall_captured_yield.iyi declarations
+bench/fixtures/lowcall_captured_yield.iyi@linux-x86_64 declarations
 bench/fixtures/lowcall_class_block_constant.iyi run-equal
 bench/fixtures/lowcall_class_block_constant.iyi@linux-x86_64 native
 bench/fixtures/lowcall_clib_intrinsics.iyi run-equal
@@ -135,6 +137,10 @@ bench/fixtures/lowcall_fun_body.iyi run-equal
 bench/fixtures/lowcall_fun_body.iyi@linux-x86_64 native
 bench/fixtures/lowcall_generic_bare_class_method.iyi run-equal
 bench/fixtures/lowcall_generic_bare_class_method.iyi@linux-x86_64 native
+bench/fixtures/lowcall_generic_bare_implicit.iyi run-equal
+bench/fixtures/lowcall_generic_bare_implicit.iyi@linux-x86_64 native
+bench/fixtures/lowcall_generic_bare_new.iyi run-equal
+bench/fixtures/lowcall_generic_bare_new.iyi@linux-x86_64 native
 bench/fixtures/lowcall_generic_bare_self_name.iyi run-equal
 bench/fixtures/lowcall_generic_bare_self_name.iyi@linux-x86_64 native
 bench/fixtures/lowcall_generic_metaclass_probe.iyi run-equal
@@ -267,6 +273,8 @@ bench/fixtures/lowcall_untyped_dead_locals.iyi run-equal
 bench/fixtures/lowcall_untyped_dead_locals.iyi@linux-x86_64 native
 bench/fixtures/lowcall_while_next_flow.iyi run-equal
 bench/fixtures/lowcall_while_next_flow.iyi@linux-x86_64 native
+bench/fixtures/lowcall_yield_closure.iyi declarations
+bench/fixtures/lowcall_yield_closure.iyi@linux-x86_64 declarations
 bench/fixtures/lower_abstract_def_implemented.iyi run-equal
 bench/fixtures/lower_abstract_def_implemented.iyi@linux-x86_64 native
 bench/fixtures/lower_and.iyi run-equal
@@ -383,6 +391,12 @@ bench/fixtures/lower_include_extend.iyi run-equal
 bench/fixtures/lower_include_extend.iyi@linux-x86_64 native
 bench/fixtures/lower_include_hook.iyi parse
 bench/fixtures/lower_include_hook.iyi@linux-x86_64 parse
+bench/fixtures/lower_indirect_argument.iyi declarations
+bench/fixtures/lower_indirect_argument.iyi@linux-x86_64 declarations
+bench/fixtures/lower_indirect_calls.iyi run-equal
+bench/fixtures/lower_indirect_calls.iyi@linux-x86_64 native
+bench/fixtures/lower_indirect_result.iyi run-equal
+bench/fixtures/lower_indirect_result.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_inline_annotations.iyi run-equal
 bench/fixtures/lower_inline_annotations.iyi@linux-x86_64 native
 bench/fixtures/lower_instance_sizeof.iyi bodies
@@ -517,6 +531,8 @@ bench/fixtures/lower_struct_unused.iyi run-equal
 bench/fixtures/lower_struct_unused.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_symbol.iyi run-equal
 bench/fixtures/lower_symbol.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_symbol_order.iyi run-equal
+bench/fixtures/lower_symbol_order.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_trait.iyi run-equal
 bench/fixtures/lower_trait.iyi@linux-x86_64 native
 bench/fixtures/lower_trait_assoc.iyi run-equal
@@ -587,6 +603,8 @@ bench/fixtures/lowglob_const_call.iyi run-equal
 bench/fixtures/lowglob_const_call.iyi@linux-x86_64 native
 bench/fixtures/lowglob_const_float.iyi run-equal
 bench/fixtures/lowglob_const_float.iyi@linux-x86_64 native
+bench/fixtures/lowglob_const_large_struct.iyi run-equal
+bench/fixtures/lowglob_const_large_struct.iyi@linux-x86_64 native
 bench/fixtures/lowglob_const_literal.iyi run-equal
 bench/fixtures/lowglob_const_literal.iyi@linux-x86_64 native
 bench/fixtures/lowglob_const_macro.iyi run-equal
@@ -595,6 +613,8 @@ bench/fixtures/lowglob_const_namespace.iyi run-equal
 bench/fixtures/lowglob_const_namespace.iyi@linux-x86_64 native
 bench/fixtures/lowglob_const_namespace_read.iyi run-equal
 bench/fixtures/lowglob_const_namespace_read.iyi@linux-x86_64 native
+bench/fixtures/lowglob_const_operator_call.iyi run-equal
+bench/fixtures/lowglob_const_operator_call.iyi@linux-x86_64 native
 bench/fixtures/lowglob_const_string.iyi run-equal
 bench/fixtures/lowglob_const_string.iyi@linux-x86_64 native
 bench/fixtures/lowglob_const_struct.iyi run-equal
@@ -751,6 +771,8 @@ bench/fixtures/lowprim_ptr_bool.iyi declarations
 bench/fixtures/lowprim_ptr_bool.iyi@linux-x86_64 declarations
 bench/fixtures/lowprim_ptr_diff.iyi declarations
 bench/fixtures/lowprim_ptr_diff.iyi@linux-x86_64 declarations
+bench/fixtures/lowprim_ptr_norecv.iyi declarations
+bench/fixtures/lowprim_ptr_norecv.iyi@linux-x86_64 declarations
 bench/fixtures/lowprim_ptr_ref.iyi declarations
 bench/fixtures/lowprim_ptr_ref.iyi@linux-x86_64 declarations
 bench/fixtures/lowprim_ptr_store_struct.iyi declarations

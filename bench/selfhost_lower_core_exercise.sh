@@ -649,7 +649,7 @@ elif preempt_check; then
     '  name == "no-prelude.iyi" ||' -- preempt_check || status=1
   prove_mutation "a runtime copy keeps the library def's name" "$REPO/src/compiler/lower/fun.iyi" \
     '  name = name + "$runtime" if runtime_copy' \
-    '  name = name if runtime_copy' -- preempt_check || status=1
+    '  name = name + "" if runtime_copy' -- preempt_check || status=1
   prove_mutation "a recursive def's entry is not marked" "$REPO/src/compiler/lower/preempt.iyi" \
     '    next unless cyclic[pair[1]]' \
     '    next' -- preempt_check || status=1

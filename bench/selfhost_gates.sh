@@ -6,7 +6,7 @@
 #
 #   bash bench/selfhost_gates.sh               # every gate, in one run
 #   bash bench/selfhost_gates.sh --shard 2/4   # the second of four shards
-#   bash bench/selfhost_gates.sh --list        # the deal into eight shards; runs none
+#   bash bench/selfhost_gates.sh --list        # the deal into nine shards; runs none
 #   bash bench/selfhost_gates.sh --list 3      # the deal into three
 #
 # CI runs one job per shard on each host, so no job holds every gate. The deal is
@@ -26,7 +26,7 @@ set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 WEIGHTS="$REPO/bench/selfhost_gates.weights"
-DEFAULT_SHARDS=8
+DEFAULT_SHARDS=9
 DEFAULT_WEIGHT=300
 
 mode=all
@@ -114,7 +114,7 @@ if [ "$mode" != all ]; then
 fi
 
 if [ "$mode" = list ]; then
-  echo "# the self-host gates dealt into $shards shards by $(basename "$WEIGHTS") (SHARD WEIGHT NAME; seconds on the slowest host)"
+  echo "# the self-host gates dealt into $shards shards by $(basename "$WEIGHTS") (SHARD WEIGHT NAME; seconds on Linux, GitHub's ubuntu-24.04)"
   printf '%s\n' "$dealt" | LC_ALL=C sort -s -k1,1n
   printf '%s\n' "$dealt" | awk -v n="$shards" '{ c[$1]++; s[$1] += $2 }
     END { for (k = 1; k <= n; k++) printf "# shard %d of %d: %d of %d gates, %d s by the weights\n", k, n, c[k], NR, s[k] }'
@@ -172,9 +172,13 @@ failed=()
 known=()
 ran=0
 if [ -f "$KNOWN" ]; then
+  # A row's script is spelled apart from `bench/`: scripts/ci_plan.py reads a variable after `bench/` as any name there,
+  # and with it this check made every bench script a file the driver runs, so a pull request that changed any of them
+  # selected the self-host jobs (bench/ci_plan_exercise.py holds the plan to that).
   for name in $(awk -v host="$HOST_ID" '$0 !~ /^#/ && $1 == host { print $2 }' "$KNOWN"); do
-    if [ ! -f "$REPO/bench/$name.sh" ]; then
-      echo "STALE ROW: bench/selfhost_gates.known lists $name for $HOST_ID, and there is no bench/$name.sh"
+    script="$name.sh"
+    if [ ! -f "$REPO/bench/$script" ]; then
+      printf 'STALE ROW: bench/selfhost_gates.known lists %s for %s, and there is no bench/%s\n' "$name" "$HOST_ID" "$script"
       status=1
     fi
   done
@@ -186,10 +190,12 @@ for gate in "${gates[@]}"; do
   fi
   ran=$((ran + 1))
   log="$LOGDIR/$name.log"
+  started=$SECONDS
   bash "$gate" > "$log" 2>&1
   rc=$?
+  elapsed=$((SECONDS - started))
   limited="$(grep -c '^host-limited:' "$log" || true)"
-  printf '%-44s exit=%s host-limited=%s\n' "$name" "$rc" "$limited"
+  printf '%-44s exit=%s host-limited=%s seconds=%s\n' "$name" "$rc" "$limited" "$elapsed"
   [ -n "${CI:-}" ] && printf '::group::%s (%s)\n' "$name" "$HOST_ID"
   cat "$log"
   [ -n "${CI:-}" ] && echo '::endgroup::'

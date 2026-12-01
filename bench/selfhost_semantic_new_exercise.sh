@@ -17,8 +17,11 @@
 # redone only once the program's shape has changed, and no source file reaches a
 # shape change after the first main visitor, so the probe makes them through the API
 # with a main visitor after each. It also checks that an import table kept under a
-# file's normal name is found from a location spelled otherwise. Four mutation
-# proofs drop an invalidation or the normal-name lookup and require a FAIL.
+# file's normal name is found from a location spelled otherwise, and that a call to
+# an imported def gets its own file's def: the kept levels are shared by every file,
+# the import tables are per file. Six mutation proofs drop an invalidation or the
+# normal-name lookup, keep an imported def's owner in the shared levels, or ignore
+# a second import of a name, and require a FAIL.
 #
 #   bash bench/selfhost_semantic_new_exercise.sh
 set -u
@@ -241,6 +244,18 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a file scope is looked up only by the name in the location" "$MAIN_VISITOR_FILE" \
   '      if imports.nil? || defs.nil?' \
   '      if false' \
+  -- check_cache_stale || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an imported def's owner is kept in the levels every file shares" "$MAIN_VISITOR_FILE" \
+  '          levels = [scope_owner] of Type' \
+  '          levels << scope_owner' \
+  -- check_cache_stale || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a second import of a called name is never asked for a match" "$MAIN_VISITOR_FILE" \
+  '          chosen = resolve_import_clash(name, call.args, call, imported, other) if call.name == name' \
+  '          chosen = imported if call.name == name' \
   -- check_cache_stale || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

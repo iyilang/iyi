@@ -1,0 +1,164 @@
+; iyi-ir 1
+module "wide_ops"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The i128 operations no other fixture of bench/native_amd64_codegen_exercise.sh runs: an extension from and a
+; truncation to 8, 16 and 32 bits, unsigned division and remainder, the conversions from a double and a float, and
+; a signed multiply whose overflow is in the cross terms. cc-compiled C (wide_ops_c.c) calls every n_ function
+; and prints what it returns. wide_ops_twin.c is this module in C; the two programs must print the same lines.
+; Edit the three files together.
+declare external i128 @__iyi_native_divti3(i128, i128)
+declare external i128 @__iyi_native_udivti3(i128, i128)
+declare external i128 @__iyi_native_modti3(i128, i128)
+declare external i128 @__iyi_native_umodti3(i128, i128)
+declare external i128 @__iyi_native_fptosi_sat_i128(double)
+declare external i128 @__iyi_native_fptoui_sat_i128(double)
+
+; A zero extension of a narrow value: the low word holds the value's bits and nothing of its sign.
+define i128 @n_zext8(i64 %x) {
+entry:
+  %n = trunc i64 %x to i8
+  %w = zext i8 %n to i128
+  ret i128 %w
+}
+
+define i128 @n_zext16(i64 %x) {
+entry:
+  %n = trunc i64 %x to i16
+  %w = zext i16 %n to i128
+  ret i128 %w
+}
+
+define i128 @n_zext32(i64 %x) {
+entry:
+  %n = trunc i64 %x to i32
+  %w = zext i32 %n to i128
+  ret i128 %w
+}
+
+define i128 @n_sext8(i64 %x) {
+entry:
+  %n = trunc i64 %x to i8
+  %w = sext i8 %n to i128
+  ret i128 %w
+}
+
+define i128 @n_sext32(i64 %x) {
+entry:
+  %n = trunc i64 %x to i32
+  %w = sext i32 %n to i128
+  ret i128 %w
+}
+
+; A truncation to a narrow value, read by a sign extension and by two compares: each reads the register whole, so
+; the truncation has to leave the value in its register form.
+define i64 @n_trunc8(i128 %w, i64 %y) {
+entry:
+  %n = trunc i128 %w to i8
+  %m = trunc i64 %y to i8
+  %e = sext i8 %n to i64
+  %lt = icmp slt i8 %n, %m
+  %eq = icmp eq i8 %n, %m
+  %l = zext i1 %lt to i64
+  %q = zext i1 %eq to i64
+  %e4 = shl i64 %e, 2
+  %l2 = shl i64 %l, 1
+  %a = xor i64 %e4, %l2
+  %r = xor i64 %a, %q
+  ret i64 %r
+}
+
+define i64 @n_trunc16(i128 %w, i64 %y) {
+entry:
+  %n = trunc i128 %w to i16
+  %m = trunc i64 %y to i16
+  %e = sext i16 %n to i64
+  %lt = icmp slt i16 %n, %m
+  %eq = icmp eq i16 %n, %m
+  %l = zext i1 %lt to i64
+  %q = zext i1 %eq to i64
+  %e4 = shl i64 %e, 2
+  %l2 = shl i64 %l, 1
+  %a = xor i64 %e4, %l2
+  %r = xor i64 %a, %q
+  ret i64 %r
+}
+
+define i64 @n_trunc32(i128 %w, i64 %y) {
+entry:
+  %n = trunc i128 %w to i32
+  %m = trunc i64 %y to i32
+  %e = sext i32 %n to i64
+  %lt = icmp slt i32 %n, %m
+  %eq = icmp eq i32 %n, %m
+  %l = zext i1 %lt to i64
+  %q = zext i1 %eq to i64
+  %e4 = shl i64 %e, 2
+  %l2 = shl i64 %l, 1
+  %a = xor i64 %e4, %l2
+  %r = xor i64 %a, %q
+  ret i64 %r
+}
+
+define i128 @n_sdiv(i128 %a, i128 %b) {
+entry:
+  %r = sdiv i128 %a, %b
+  ret i128 %r
+}
+
+define i128 @n_udiv(i128 %a, i128 %b) {
+entry:
+  %r = udiv i128 %a, %b
+  ret i128 %r
+}
+
+define i128 @n_srem(i128 %a, i128 %b) {
+entry:
+  %r = srem i128 %a, %b
+  ret i128 %r
+}
+
+define i128 @n_urem(i128 %a, i128 %b) {
+entry:
+  %r = urem i128 %a, %b
+  ret i128 %r
+}
+
+define i128 @n_fptosi(double %x) {
+entry:
+  %r = fptosi double %x to i128
+  ret i128 %r
+}
+
+define i128 @n_fptoui(double %x) {
+entry:
+  %r = fptoui double %x to i128
+  ret i128 %r
+}
+
+define i128 @n_fptosi32(float %x) {
+entry:
+  %r = fptosi float %x to i128
+  ret i128 %r
+}
+
+define i128 @n_fptoui32(float %x) {
+entry:
+  %r = fptoui float %x to i128
+  ret i128 %r
+}
+
+define i128 @n_smul(i128 %a, i128 %b) {
+entry:
+  %s = intrinsic llvm.smul.with.overflow.i128(i128 %a, i128 %b)
+  %v = extractvalue { i128, i1 } %s, 0
+  ret i128 %v
+}
+
+define i64 @n_smul_overflows(i128 %a, i128 %b) {
+entry:
+  %s = intrinsic llvm.smul.with.overflow.i128(i128 %a, i128 %b)
+  %f = extractvalue { i128, i1 } %s, 1
+  %r = zext i1 %f to i64
+  ret i64 %r
+}

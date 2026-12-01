@@ -1,0 +1,15 @@
+module import_clash/left
+
+pub class Shape
+end
+
+pub class Square
+end
+
+pub def area(x : Int32) : Int32
+  x
+end
+
+pub def scale(x : String) : String
+  x
+end

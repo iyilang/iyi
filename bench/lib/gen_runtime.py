@@ -1,27 +1,34 @@
 #!/usr/bin/env python3
-"""Regenerates src/compiler/native/rt/builtins_text.iyi from src/compiler/native/rt/builtins.ir.
+"""Regenerates the IR texts the compiler carries from their sources in src/compiler/native/rt:
 
-The compiler carries the native runtime as a string in that module, so iyi-compile-native needs no file at run time.
-`--check` exits 1 when the committed module differs from what the IR would generate (the gate runs it that way).
+  builtins_text.iyi            from builtins.ir            (the native runtime helpers)
+  start_linux_amd64_text.iyi  from start_linux_x86_64.ir  (the x86_64 Linux start code)
+
+The compiler carries each as a string in a module, so a native build needs no file at run time.
+`--check` exits 1 when a committed module differs from what its IR would generate (the gate runs it that way).
 """
 import json
 import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-IR = ROOT / "src/compiler/native/rt/builtins.ir"
-OUT = ROOT / "src/compiler/native/rt/builtins_text.iyi"
+RT = ROOT / "src/compiler/native/rt"
+# source, module file, function, what the text is.
+TEXTS = [
+    ("builtins.ir", "builtins_text", "builtins_ir", "The native runtime's IR text"),
+    ("start_linux_x86_64.ir", "start_linux_amd64_text", "start_linux_x86_64_ir", "The x86_64 Linux start code's IR text"),
+]
 
 
-def generate() -> str:
-    lines = IR.read_text(encoding="utf-8").splitlines()
+def generate(source: str, module: str, function: str, what: str) -> str:
+    lines = (RT / source).read_text(encoding="utf-8").splitlines()
     out = [
-        "module compiler/native/rt/builtins_text",
+        f"module compiler/native/rt/{module}",
         "",
-        "# GENERATED from builtins.ir by bench/lib/gen_runtime.py: do not edit by hand.",
-        "# The native runtime's IR text, one array element per line, so the compiler needs no file at run time.",
+        f"# GENERATED from {source} by bench/lib/gen_runtime.py: do not edit by hand.",
+        f"# {what}, one array element per line, so the compiler needs no file at run time.",
         "",
-        "pub def builtins_ir : String",
+        f"pub def {function} : String",
         "  lines = [] of String",
     ]
     for line in lines:
@@ -31,18 +38,21 @@ def generate() -> str:
 
 
 def main(argv: list[str]) -> int:
-    text = generate()
-    if argv == ["--check"]:
-        current = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
-        if current != text:
-            print("builtins_text.iyi is stale: run python3 bench/lib/gen_runtime.py", file=sys.stderr)
-            return 1
-        return 0
-    if argv:
+    if argv and argv != ["--check"]:
         print("usage: gen_runtime.py [--check]", file=sys.stderr)
         return 2
-    OUT.write_text(text, encoding="utf-8")
-    return 0
+    stale = 0
+    for source, module, function, what in TEXTS:
+        text = generate(source, module, function, what)
+        out = RT / f"{module}.iyi"
+        if argv == ["--check"]:
+            current = out.read_text(encoding="utf-8") if out.exists() else ""
+            if current != text:
+                print(f"{module}.iyi is stale: run python3 bench/lib/gen_runtime.py", file=sys.stderr)
+                stale = 1
+        else:
+            out.write_text(text, encoding="utf-8")
+    return stale
 
 
 if __name__ == "__main__":

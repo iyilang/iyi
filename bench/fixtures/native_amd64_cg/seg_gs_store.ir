@@ -1,0 +1,11 @@
+; iyi-ir 1
+module "seg_gs_store"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+; A store through %gs, which is address space 256: refused by name (bench/native_amd64_codegen_exercise.sh).
+define void @through_gs(i64 %x) {
+entry:
+  volatile store i64 %x, ptr addrspace(256) null, align 8
+  ret void
+}

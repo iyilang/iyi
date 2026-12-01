@@ -137,6 +137,7 @@ src/compiler/native/obj/object.iyi parse
 src/compiler/native/regalloc.iyi parse
 src/compiler/native/regalloc_linear.iyi parse
 src/compiler/native/rt/builtins_text.iyi semantic
+src/compiler/native/rt/libc_linux_amd64_text.iyi semantic
 src/compiler/native/rt/start_linux_amd64_text.iyi semantic
 src/compiler/native/rt/start_wasm32_text.iyi semantic
 src/compiler/native/rt/start_windows_amd64_text.iyi semantic

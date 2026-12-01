@@ -13,13 +13,20 @@
   reached pool is no longer refused, so a group with
   `spawn(unit: :new)` lowers, links and runs (merged with `port-spawn`).
   The lower-core gate compares `bench/fixtures/lowpre_*.iyi` (a checked
-  loop and a `next`, `@[NoPreempt]` on a def and on an inlined yielding
-  def, recursion, the program's top level and a runtime file's loop left
-  unchecked) with hosted, function by function and with the loop IDs, for
-  aarch64-apple-darwin and x86_64 Linux, and catches a dropped back-edge
-  mark, a misnamed word, a wrong TLS relocation and an ignored
-  `@[NoPreempt]`. x86_64-pc-windows-msvc is not compared: no port driver
-  reads a prelude for it. The IR parser reads `load volatile`, `store
+  loop and a `next`, `@[NoPreempt]` on a def, on an inlined yielding def
+  and on the expansion a call with an omitted default or a splat goes to,
+  recursion, the program's top level, a program file's `fun`, proc
+  literals with and without a closure, class and instance variable
+  initialisers, and a runtime file's loop left unchecked) with hosted,
+  function by function, with the loop IDs and the preemption globals, for
+  aarch64-apple-darwin and x86_64 Linux. Two functions are compared by
+  their checks, loop IDs and callees only: `main` everywhere and, on x86_64
+  Linux, `IyiWorkers.start`, whose thread-local write the port makes
+  through the accessor. Each rule a fixture tells apart has a broken copy
+  the gate catches. x86_64-pc-windows-msvc, aarch64 Linux and x86_64 darwin are not
+  compared: no port driver emits them with a prelude. `@[NoPreempt]` now
+  stays on default-argument, splat and `new` expansions, as hosted copies
+  the annotations. The IR parser reads `load volatile`, `store
   volatile`, `memory(...)` call attributes and LLVM's `\HH` escapes (each
   one byte, as `origin/win-known` reads them).
 

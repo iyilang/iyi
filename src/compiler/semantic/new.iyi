@@ -136,6 +136,8 @@ pub def expand_new_default_arguments(definition : Def, given : Int32, named_args
   expansion.free_vars = definition.free_vars
   expansion.at(definition)
   expansion.visibility = definition.visibility
+  # Hosted new.cr:323 copies the annotations: `@[NoPreempt]` stays on the expansion.
+  expansion.no_preempt = definition.no_preempt
   fill_body_from_initialize(expansion, "", nil, nil, definition)
   if index = forward_index
     expansion.splat_index = nil
@@ -248,6 +250,7 @@ pub def define_default_generic_new(program : SemanticProgram, type : GenericClas
       # and annotations.
       made.free_vars = init.free_vars
       made.unsafe_contract = init.unsafe_contract
+      made.no_preempt = init.no_preempt
       made.visibility = Visibility::Public
       fill_body_from_initialize(made, type.name, type.type_vars, type.splat_index)
       type.metaclass.add_def(made)

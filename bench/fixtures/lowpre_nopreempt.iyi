@@ -1,6 +1,7 @@
 # @[NoPreempt] turns a def's checks off: its own loop's back-edges carry no mark. An inlined yielding def
 # marked @[NoPreempt] leaves its loop unchecked inside a caller that checks, while the block's body keeps
-# the caller's answer; an unmarked yielding def's loop checks where it is inlined.
+# the caller's answer; an unmarked yielding def's loop checks where it is inlined. The expansion a call with
+# an omitted default or a splat goes to keeps @[NoPreempt], as hosted copies the def's annotations onto it.
 @[NoPreempt]
 def quiet(n : Int32) : Int32
   s = 0
@@ -29,8 +30,28 @@ def loud_times(n : Int32, &)
   end
 end
 
+@[NoPreempt]
+def quiet_steps(n : Int32, step : Int32 = 1, &)
+  i = 0
+  while i < n
+    yield i
+    i = i &+ step
+  end
+end
+
+@[NoPreempt]
+def quiet_splat(n : Int32, *rest, &)
+  i = 0
+  while i < n
+    yield i
+    i = i &+ 1
+  end
+end
+
 def total(n : Int32) : Int32
   s = 0
+  quiet_steps(n) { |i| s = s &+ i }
+  quiet_splat(n, 7) { |i| s = s &+ i }
   quiet_times(n) do |i|
     j = 0
     while j < i

@@ -244,8 +244,9 @@ pub class Lowerer
   property preempt_flag : String? = nil
   # Hosted Program#iyi_preempt_funs (program.cr:747-751): the functions whose loops check, for `mark_recursion`.
   property preempt_funs : Array(String) = [] of String
-  # Hosted `@iyi_loop_ids` (codegen.cr:3185): the loop ID of each `while` header block, by the block's identity.
-  property loop_ids : Hash(UInt64, Int32) = Hash(UInt64, Int32).new
+  # Hosted `@iyi_loop_ids` (codegen.cr:3185): how many `while`s have taken a loop ID; each keeps its own on its header
+  # block (`Block#loop_id`).
+  property loop_count : Int32 = 0
 
   def initialize(@module : Module, @typer : LowerTyper, @analysed : MainVisitor)
     @builder = Builder.new(@module)

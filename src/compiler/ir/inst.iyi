@@ -452,11 +452,16 @@ pub class Block
   property no_vectorize : Bool
   # The symbol table of the function this block belongs to, so the builder can claim the names of what it places here.
   property symbols : SymbolTable?
+  # The preemption loop ID of the `while` whose condition this block is (lower/preempt.iyi `loop_id`), 0 for none. Kept
+  # on the block, not keyed by its address: a function the port removes frees its blocks, and a later header at a
+  # reused address must not take the old loop's ID.
+  property loop_id : Int32
 
   def initialize(@name : String)
     @insts = [] of Inst
     @preds = [] of Block
     @no_vectorize = false
+    @loop_id = 0
   end
 
   def terminator : Inst

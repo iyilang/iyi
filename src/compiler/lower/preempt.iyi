@@ -136,13 +136,10 @@ end
 
 # Hosted `iyi_loop_id` (codegen.cr:3190-3201): one ID per `while`, by its condition block.
 def loop_id(low : Lowerer, header : Block) : Int32
-  key = header.object_id
-  if found = low.loop_ids[key]?
-    return found
-  end
-  id = low.loop_ids.size + 1
-  low.loop_ids[key] = id
-  id
+  return header.loop_id if header.loop_id > 0
+  low.loop_count += 1
+  header.loop_id = low.loop_count
+  header.loop_id
 end
 
 # Hosted `iyi_preempt_fun` (codegen.cr:3230-3247): the slow half, `__iyi_preempt`, made `cold`, or nil when the module

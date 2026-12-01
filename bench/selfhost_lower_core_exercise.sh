@@ -499,8 +499,10 @@ fi
 
 echo "== 2c3. A pool started outside the iyi prelude checks nothing"
 # Hosted iyi_preempt_on? (codegen.cr:3071-3081) needs the iyi prelude: under --prelude empty a kept
-# IyiWorkers.start turns nothing on, and visit(FunDef) drops __iyi_preempt (codegen.cr:858-861). The port's
-# module must be the hosted one, function by function, with no __iyi_preempt in either.
+# IyiWorkers.start turns nothing on, and visit(FunDef) drops __iyi_preempt (codegen.cr:858-861). The fixture has
+# the rest of what turns checks on (the started pool, the thread-local word, a def with a loop), so only the
+# missing iyi prelude keeps them off. The port's module must be the hosted one, function by function, with no
+# __iyi_preempt in either.
 pool_oracle() {
   local target=() output="$WORK_NATIVE/preempt_pool$EXE"
   if [ "$HOST_ID" != darwin-arm64 ]; then target=(--cross-compile --target aarch64-apple-darwin); output="$WORK_NATIVE/preempt_pool.o"; fi
@@ -529,6 +531,9 @@ elif pool_check; then
   prove_mutation "a pool outside the iyi prelude keeps __iyi_preempt" "$REPO/src/compiler/lower/lower.iyi" \
     '  if node.name == "__iyi_preempt" && !preempt_on?(low)' \
     '  if false' -- pool_check || status=1
+  prove_mutation "a pool outside the iyi prelude turns the checks on" "$REPO/src/compiler/lower/preempt.iyi" \
+    '  return false unless prog.iyi_prelude?' \
+    '  return false unless true' -- pool_check || status=1
 else
   echo "FAIL: preempt_pool differs from hosted"
   awk 'NR<=12' "$WORK/pool.out" "$WORK/pool.err" "$WORK/pool.build.log"
@@ -540,21 +545,26 @@ echo "== 2c3b. Loop back-edge preemption checks, under the iyi prelude"
 # (bench/fixtures/lower_preempt_prelude) by hosted (--single-module --emit llvm-ir) and by the port
 # (compile_native --pipeline typed --prelude --emit ir), for aarch64-apple-darwin and
 # x86_64-unknown-linux-gnu. The hosted module is written in the port's text form (bench/lib/preempt_norm.sh)
-# and both are printed through the port's oracle. Every function must be identical, and the loop-ID metadata
-# too, except what is known to differ outside preemption: `main` (the prelude's __iyi_main declaration), and
-# on Linux the thread-local word, which the port reads through `*IyiWorkers::preempt` where hosted reads the
-# thread pointer inline (class_var.iyi), so `*IyiWorkers::start:Nil` and the accessor. The fixtures' intent
-# is checked in hosted's module: which functions check (a `preempt_resume` block) and which do not.
+# and both are printed through the port's oracle; bench/lib/preempt_compare.py judges them. Every function
+# must be identical, and the loop-ID metadata and the preemption globals too, except what is known to differ
+# outside preemption: `main` (the prelude's __iyi_main declaration), and on x86_64 Linux the thread-local word,
+# which the port reads through the accessor `*IyiWorkers::preempt` where hosted reads the thread pointer
+# inline (lower/NEEDS.md, globals row 7): the accessor is the port's alone, and `*IyiWorkers::start:Nil`, which
+# writes the word. An exempt function must still have hosted's checks, loop IDs and callees. The fixtures'
+# intent is checked in hosted's module: which functions check (a `preempt_resume` block) and which do not.
 # x86_64-pc-windows-msvc is not compared: compile_native emits darwin, Linux and wasm only, and no other
-# port driver reads a prelude.
+# port driver reads a prelude. Neither are aarch64 Linux (`mrs tpidr_el0`) and x86_64 darwin (the accessor at
+# each back-edge): compile_native has no program target for them.
 . "$REPO/bench/lib/preempt_norm.sh"
 PREEMPT_TARGETS="aarch64-apple-darwin x86_64-unknown-linux-gnu"
-PREEMPT_FIXTURES="lowpre_while lowpre_nopreempt lowpre_fib"
+PREEMPT_FIXTURES="lowpre_while lowpre_nopreempt lowpre_fib lowpre_cover"
+# `checked=` and `plain=`: `;`-separated fnmatch patterns of function names (bench/lib/preempt_compare.py).
 preempt_expect() {
   case "$1" in
-    lowpre_while) echo 'checked="*count<Int32>:Int32" plain="*Library::sum_to<Int32>:Int32$runtime",__iyi_main ids=yes' ;;
+    lowpre_while) echo 'checked="*count<Int32>:Int32" plain="*Library::sum_to<Int32>:Int32$runtime";__iyi_main ids=yes' ;;
     lowpre_nopreempt) echo 'checked="*total<Int32>:Int32" plain="*quiet<Int32>:Int32" ids=yes' ;;
-    lowpre_fib) echo 'checked="*fib<Int32>:Int32","*even?<Int32>:Bool","*odd?<Int32>:Bool" plain=__iyi_main ids=no' ;;
+    lowpre_fib) echo 'checked="*fib<Int32>:Int32";"*even?<Int32>:Bool";"*odd?<Int32>:Bool" plain=__iyi_main ids=no' ;;
+    lowpre_cover) echo 'checked="~procProc(Int32,*lowpre_cover.iyi:15";"~procProc(Int32,*lowpre_cover.iyi:22";"*Box^Reference::new:Box" plain=spin;"~Holder::total:init" ids=yes' ;;
   esac
 }
 preempt_oracles() {
@@ -581,54 +591,16 @@ preempt_check() {
         return 1
       fi
       "$WORK/preempt-drv$EXE" oracle "$WORK_NATIVE/pre-$t/$f.ir" > "$WORK/pre-$t/$f.portnorm" 2> "$WORK/pre-$t/$f.portnorm.err" || { echo "decisive: $f $t: the port's module does not parse: $(awk 'NR==1' "$WORK/pre-$t/$f.portnorm.err")"; return 1; }
-      PREEMPT_EXPECT="$(preempt_expect "$f")" "$PY" - "$(native_path "$WORK/pre-$t/$f.hostnorm")" "$(native_path "$WORK/pre-$t/$f.portnorm")" "$t" "$f" << 'PY' || verdict=1
-import re, sys
-host_path, port_path, target, fixture = sys.argv[1:5]
-expect = dict(arg.split("=", 1) for arg in __import__("os").environ["PREEMPT_EXPECT"].split())
-def split(path):
-    funs, meta, cur = {}, [], None
-    for line in open(path):
-        if line.startswith("define "):
-            cur = re.search(r'@("[^"]*"|[^\s(]+)\(', line).group(1)
-            funs[cur] = [line]
-        elif cur is not None:
-            funs[cur].append(line)
-            if line.startswith("}"):
-                cur = None
-        elif line.startswith("!"):
-            meta.append(line)
-    return funs, meta
-host, host_meta = split(host_path)
-port, port_meta = split(port_path)
-known = {"main"}
-if target.startswith("x86_64-unknown-linux"):
-    known |= {'"*IyiWorkers::preempt"', '"*IyiWorkers::start:Nil"'}
-bad = []
-for name in expect["checked"].split(","):
-    if not any("preempt_resume" in l for l in host.get(name, [])):
-        bad.append("hosted %s does not check" % name)
-for name in expect["plain"].split(","):
-    if name not in host or any("preempt" in l for l in host[name]):
-        bad.append("hosted %s is missing or checks" % name)
-if bool(host_meta) != (expect["ids"] == "yes"):
-    bad.append("hosted loop IDs: %d, expected %s" % (len(host_meta), expect["ids"]))
-for name in sorted(set(host) | set(port)):
-    if name in known:
-        continue
-    if name not in port:
-        bad.append("%s missing from the port" % name)
-    elif name not in host:
-        bad.append("%s only in the port" % name)
-    elif host[name] != port[name]:
-        at = next(i for i, (a, b) in enumerate(zip(host[name] + [""], port[name] + [""])) if a != b)
-        bad.append("%s differs at line %d" % (name, at + 1))
-if host_meta != port_meta:
-    bad.append("loop-ID metadata differs")
-if bad:
-    print("decisive: %s %s: %s" % (fixture, target, "; ".join(bad)))
-    sys.exit(1)
-print("  %s %s: %d functions and the loop IDs identical to hosted" % (fixture, target, len(set(host) - known)))
-PY
+      local judged=0
+      PREEMPT_EXPECT="$(preempt_expect "$f")" "$PY" "$(native_path "$REPO/bench/lib/preempt_compare.py")" \
+        "$(native_path "$WORK/pre-$t/$f.hostnorm")" "$(native_path "$WORK/pre-$t/$f.portnorm")" \
+        "$(native_path "$WORK/pre-$t/$f.rw.ll")" "$(native_path "$WORK/pre-$t/$f.ir")" "$t" "$f" || judged=$?
+      # 1 is a difference; anything else (a crash of the script) is no verdict, never a caught mutation.
+      case "$judged" in
+        0) ;;
+        1) verdict=1 ;;
+        *) echo "  $f $t: the comparison could not judge (exit $judged)"; return 2 ;;
+      esac
     done
   done
   return "$verdict"
@@ -640,15 +612,51 @@ elif preempt_check; then
   prove_mutation "a back-edge loses its mark" "$REPO/src/compiler/lower/preempt.iyi" \
     '  branch.loop_mark = loop_id(low, header) if marked' \
     '  branch.loop_mark = loop_id(low, header) if false' -- preempt_check || status=1
+  prove_mutation "a loop's second back-edge takes a new loop ID" "$REPO/src/compiler/lower/preempt.iyi" \
+    '  return header.loop_id if header.loop_id > 0' \
+    '  return header.loop_id if false' -- preempt_check || status=1
+  prove_mutation "a next in a while is not a back-edge" "$REPO/src/compiler/lower/lower.iyi" \
+    '  back_edge(low, target.as(Block))' \
+    '  low.builder.br(target.as(Block))' -- preempt_check || status=1
   prove_mutation "the checks name the slot instead of the word" "$REPO/src/compiler/lower/preempt.iyi" \
     '    name = cvar_global_name(owner, w.name)' \
     '    name = cvar_global_name(owner, "@@preempt_slot")' -- preempt_check || status=1
   prove_mutation "the Linux anchor reads a GOT offset, not the TP offset" "$REPO/src/compiler/lower/preempt.iyi" \
     '"movq $$${1:P}@TPOFF, $0"' \
     '"movq $$${1:P}@GOTTPOFF, $0"' -- preempt_check || status=1
+  prove_mutation "darwin anchors every check at the entry, not outside its loop" "$REPO/src/compiler/lower/preempt.iyi" \
+    '    return nil if header < 0' \
+    '    return nil' -- preempt_check || status=1
+  prove_mutation "a @[NoPreempt] def checks" "$REPO/src/compiler/lower/preempt.iyi" \
+    '  return false if d.no_preempt' \
+    '  return false if false' -- preempt_check || status=1
   prove_mutation "an inlined @[NoPreempt] def keeps the caller's checks" "$REPO/src/compiler/lower/call.iyi" \
     '  frame.iyi_preempt = false if def_node.no_preempt' \
     '  frame.iyi_preempt = false if false' -- preempt_check || status=1
+  prove_mutation "a splat call's expansion drops @[NoPreempt]" "$REPO/src/compiler/semantic/default_arguments.iyi" \
+    '    wrapper.no_preempt = rec_def.no_preempt' \
+    '    wrapper.no_preempt = false' -- preempt_check || status=1
+  prove_mutation "an omitted default's expansion drops @[NoPreempt]" "$REPO/src/compiler/semantic/default_arguments.iyi" \
+    "$(printf '    wrapper.share_annotated = rec_def.share_annotated\n    wrapper.no_preempt = rec_def.no_preempt')" \
+    "$(printf '    wrapper.share_annotated = rec_def.share_annotated\n    wrapper.no_preempt = false')" -- preempt_check || status=1
+  prove_mutation "a program file's fun checks" "$REPO/src/compiler/lower/preempt.iyi" \
+    '  return false if external' \
+    '  return false if false' -- preempt_check || status=1
+  prove_mutation "the prelude is not a runtime file" "$REPO/src/compiler/lower/preempt.iyi" \
+    '  name == "prelude.iyi" ||' \
+    '  name == "no-prelude.iyi" ||' -- preempt_check || status=1
+  prove_mutation "a runtime copy keeps the library def's name" "$REPO/src/compiler/lower/fun.iyi" \
+    '  name = name + "$runtime" if runtime_copy' \
+    '  name = name if runtime_copy' -- preempt_check || status=1
+  prove_mutation "a recursive def's entry is not marked" "$REPO/src/compiler/lower/preempt.iyi" \
+    '    next unless cyclic[pair[1]]' \
+    '    next' -- preempt_check || status=1
+  prove_mutation "an instance variable initialiser drops the answer of the def it runs in" "$REPO/src/compiler/lower/primitives.iyi" \
+    '      low.current_context.inherit_preempt(cur)' \
+    '      low.current_context.inherit_preempt(nil)' -- preempt_check || status=1
+  prove_mutation "a closure's parent context drops the proc's answer" "$REPO/src/compiler/lower/fun.iyi" \
+    '      parent.inherit_preempt(low.context)' \
+    '      parent.inherit_preempt(nil)' -- preempt_check || status=1
 else
   echo "FAIL: a preemption fixture differs from hosted"
   awk 'NR<=12' "$WORK/preempt.cn.log"

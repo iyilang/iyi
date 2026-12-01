@@ -22,6 +22,6 @@ for line in text.splitlines():
         if m.group(6):
             line += " [" + ", ".join(groups[m.group(6)]) + "]"
     out.append(line)
-print("\n".join(out))
+sys.stdout.buffer.write(("\n".join(out) + "\n").encode())
 ' > "$2"
 }

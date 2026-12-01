@@ -55,7 +55,7 @@ fun main(argc : Int32, argv : UInt8**) : Int32
   0
 end
 
-# The fixture's exit status, which the run compares.
+# The fixture's exit status (the gates compare the modules, not a run).
 def finish(status : Int32) : NoReturn
   LibC.exit(status)
 end

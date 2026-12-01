@@ -34,7 +34,10 @@ for name in preempt_pool preempt_group; do
 done
 # The strict driver's default target is aarch64-apple-darwin; the pooled group runs where that is the host.
 if [ "$HOST_ID" = darwin-arm64 ]; then
-  out="$(timeout 30 "$WORK/preempt_group.strict")" || { echo "FAIL: preempt_group exited $?"; exit 1; }
+  # Stock macOS has no `timeout`; use it where coreutils gives one.
+  limit=()
+  command -v timeout > /dev/null 2>&1 && limit=(timeout 30)
+  out="$(${limit[@]+"${limit[@]}"} "$WORK/preempt_group.strict")" || { echo "FAIL: preempt_group exited $?"; exit 1; }
   [ "$out" = 45 ] || { echo "FAIL: preempt_group printed '$out', hosted prints 45"; exit 1; }
 else
   host_limited 'lowering census: running the pooled group needs a darwin arm64 host'

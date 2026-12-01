@@ -7,7 +7,9 @@
 #                                through compiler/native/link/link, and writes the executable to OUT
 #   link_elf link-c OUT ENTRY OBJ... the same, with the C subset's functions the objects leave undefined
 #                                (compiler/native/rt/libc_linux_x86_64.ir) compiled and linked last, as
-#                                the driver links an x86_64 Linux program
+#                                the driver links an x86_64 Linux program; the text keeps its own triple
+#                                (x86_64-linux-gnu, the same data layout), where the driver writes the
+#                                program's, which changes nothing the back end emits
 #
 # Every failure raises, so the tool exits non-zero and the reason names the file, symbol or object at fault.
 

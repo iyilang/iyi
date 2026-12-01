@@ -844,11 +844,12 @@ check_link_align() {
 # libc_subset calls each of its functions, and libc_own defines putchar itself and
 # takes exit and malloc: each, linked through the ELF executable linker with the subset (`link_elf link-c`), prints
 # and exits as the same object linked by cc with glibc. libc_other calls getppid, which the subset does not have,
-# and that link is refused by the symbol's name with nothing written.
+# and that link is refused by the symbol's name with nothing written. libc_alloc_own defines malloc and calls realloc,
+# and that link is refused naming both: the subset's allocator functions come as one member.
 check_libc_subset() {
   local drv=$1 name
   [ -s "$START" ] && [ -s "$RTFREE" ] || return 124
-  for name in libc_subset libc_own libc_other; do
+  for name in libc_subset libc_own libc_other libc_alloc_own; do
     rm -f "$WORK/t.$name.o" "$WORK/t.$name.elf"
     if ! "$drv" obj "$(native_path "$XFIX/$name.ir")" "$(native_path "$WORK/t.$name.o")" >"$WORK/t.$name.log" 2>&1 || [ ! -s "$WORK/t.$name.o" ]; then
       cat "$WORK/t.$name.log"
@@ -884,6 +885,16 @@ check_libc_subset() {
     return 1
   fi
   echo "libc_other: refused, undefined symbol getppid"
+  if "$LINKER" link-c "$(native_path "$WORK/t.libc_alloc_own.elf")" _start "$(native_path "$START")" "$(native_path "$WORK/t.libc_alloc_own.o")" \
+      "$(native_path "$RTFREE")" >"$WORK/t.libc_alloc_own.elf.link.log" 2>&1; then
+    echo "libc_alloc_own: linked, though it defines malloc and takes realloc from the C subset"
+    return 1
+  fi
+  if ! grep -q 'the program defines malloc and calls realloc from the C subset' "$WORK/t.libc_alloc_own.elf.link.log" || [ -e "$WORK/t.libc_alloc_own.elf" ]; then
+    echo "libc_alloc_own: the refusal does not name malloc and realloc, or an executable was written: $(grep -m 1 'link of ' "$WORK/t.libc_alloc_own.elf.link.log" || tail -n 1 "$WORK/t.libc_alloc_own.elf.link.log")"
+    return 1
+  fi
+  echo "libc_alloc_own: refused, malloc defined and realloc taken"
 }
 check_x86_asm_explicit() { check_fixture "$1" x86_asm_explicit; }
 check_x86_narrow_asm() { check_fixture "$1" x86_narrow_asm; }
@@ -1587,12 +1598,24 @@ prove_mutation "C subset: realloc of a block to 0 bytes gives a new block, not n
   'lines << "  %empty = icmp eq i64 %n, 0"' \
   'lines << "  %empty = icmp eq i64 %n, -1"' \
   check_libc_subset link_elf
+prove_mutation "C subset: memcmp compares bytes as signed, so 200 comes below 's'" "$LIBC_TEXT" \
+  'lines << "  %a32 = zext i8 %av to i32"' \
+  'lines << "  %a32 = sext i8 %av to i32"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: calloc takes a count below the overflow bound for an overflow and gives null" "$LIBC_TEXT" \
+  'lines << "  %over = icmp ugt i64 %count, %max"' \
+  'lines << "  %over = icmp ult i64 %count, %max"' \
+  check_libc_subset link_elf
+prove_mutation "C subset: a program that defines malloc takes the subset's realloc, which reads a header its malloc never wrote" src/compiler/native/driver.iyi \
+  '  unless own.empty? || needed.empty? # libc-subset-allocator' \
+  '  unless true # libc-subset-allocator' \
+  check_libc_subset link_elf
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 101 ] || fail "the mutation inventory is not 101"
+[ "$mutation_total" -eq 104 ] || fail "the mutation inventory is not 104"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 101 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 104 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 101 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 104 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

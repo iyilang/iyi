@@ -194,6 +194,9 @@ cdone:
   call void (i32) @sign(i32 %m2)
   %m3 = call i32 (ptr, ptr, i64) @memcmp(ptr @word, ptr %buf, i64 1)
   call void (i32) @sign(i32 %m3)
+  ; 200 against 's' (115), the first byte that differs: above only when bytes are compared unsigned.
+  %m4 = call i32 (ptr, ptr, i64) @memcmp(ptr %b2p, ptr @word, i64 1)
+  call void (i32) @sign(i32 %m4)
   call void () @line()
   ; abs and labs.
   %a = call i32 (i32) @abs(i32 -42)

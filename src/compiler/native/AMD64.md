@@ -424,7 +424,10 @@ dynamic section and no library. The empty-prelude fixtures call these, and
 the hosted compiler links them from glibc. A function of it is taken the way
 a linker takes an archive member, so a program that defines one of these
 names keeps its own, and a program that leaves none of them undefined links
-the same three objects as before, byte for byte. The iyi prelude names none
+the same three objects as before, byte for byte. `malloc`, `calloc`,
+`realloc` and `free` share one block header, so they are one member: a
+program that defines one of them and calls another is refused, naming both.
+The iyi prelude names none
 of them on Linux, so no sample or std program changes; a program that
 declares one of them in its own `lib` now links and runs on Linux instead of
 being refused. Output is unbuffered and memory is never reused; what a

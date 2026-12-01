@@ -493,6 +493,17 @@ pub def libc_subset_object(objects : Array(ObjectFile), text : String) : ObjectF
     end
   end
   return nil if wanted.empty?
+  # malloc, calloc, realloc and free share one block header, so they come as one member: a program that defines one
+  # of them and leaves another undefined would hand its own blocks to the subset's realloc or free.
+  own = ""
+  needed = ""
+  ["malloc", "calloc", "realloc", "free"].each do |name|
+    own = name if own.empty? && defined.has_key?(name)
+    needed = name if needed.empty? && wanted.has_key?(name)
+  end
+  unless own.empty? || needed.empty? # libc-subset-allocator
+    return "the program defines #{own} and calls #{needed} from the C subset, whose allocator functions share one block header: define all of malloc, calloc, realloc and free, or none"
+  end
   parsed = parse(text)
   return "rt/libc_linux_x86_64.ir: #{parsed.to_s}" if parsed.is_a?(IrParseError)
   subset = parsed.as(Module)

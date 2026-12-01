@@ -6,9 +6,9 @@ module Iyi
       Prof.span("  main: typing") { node.accept visitor }
       program.process_finished_hooks(visitor) if process_finished_hooks
 
-      missing_types = FixMissingTypes.new(self)
-      Prof.span("  main: missing types") { node.accept missing_types }
-      program.process_finished_hooks(missing_types) if process_finished_hooks
+      roots = [node] of ASTNode
+      finished_hooks.each { |hook| roots << hook.node } if process_finished_hooks
+      Prof.span("  main: missing types") { FixMissingTypes.run(self, roots) }
 
       # iyi: the cleanup below types some code of its own, so layout folds are
       # settled after it, in semantic_after_top_level (layout_folds.cr). A native

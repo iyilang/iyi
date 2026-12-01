@@ -1685,6 +1685,10 @@ module Iyi
     # below 2, none do. Set by the compiler from `--threads`.
     property parse_ahead_threads = 0
 
+    # iyi: how many threads the per-def passes after typing walk the program
+    # on (`WorkPool`). Set by the compiler from `--threads`.
+    property walk_threads = 1
+
     # iyi: the parse ahead of the top-level pass running now, if one is.
     property parse_ahead : ParseAhead? = nil
 

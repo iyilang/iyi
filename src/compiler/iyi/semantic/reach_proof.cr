@@ -180,7 +180,9 @@ module Iyi
     # A def, a block or proc literal, the top level, or an initializer: a
     # body and the parameters its slots stand for.
     class Callable
-      getter id : Int32
+      # Its place in `ReachProof#@callables`: -1 while the walk's threads
+      # read it, until `ReachProof#walk` numbers it.
+      property id : Int32
       getter body : ASTNode
       getter params : Array(String)
       getter label : String
@@ -218,6 +220,13 @@ module Iyi
       property? names_state = false
       property? answerer = false
       property? writes_read = false
+      # What its `Graph` read met, in order: each callable a call or a
+      # literal in it names (numbered in that order, as one thread reading
+      # them in turn would number them), and each read of claimed state.
+      getter touched = [] of Callable
+      getter occurrences = [] of Occurrence
+      # A literal's proc type, which `ReachProof#literals_of` files it under.
+      property literal_type : Type? = nil
 
       def initialize(@id : Int32, @body : ASTNode, @params : Array(String), @label : String, @a_def : Def?, @literal : Bool)
       end
@@ -238,6 +247,10 @@ module Iyi
     @by_node = {} of UInt64 => Callable
     @literals = {} of Type => Array(Callable)
     @queue = Deque(Callable).new
+    # The walk's threads are reading (`#walk`); *walk_lock* guards making a
+    # callable then.
+    @walking = false
+    @walk_lock = Thread::Mutex.new
     @share = {} of Type => Bool
     @tracked = {} of UInt64 => ReachClaim
     @occurrences = [] of Occurrence
@@ -322,11 +335,11 @@ module Iyi
       end
       return if @tracked.empty?
 
-      walk
-      analyze
-      compute_starts
-      propagate_contexts
-      compute_written
+      Prof.span("reach proof: walk") { walk }
+      Prof.span("reach proof: analyze") { analyze }
+      Prof.span("reach proof: starts") { compute_starts }
+      Prof.span("reach proof: contexts") { propagate_contexts }
+      Prof.span("reach proof: written") { compute_written }
       index_state_events
       @claims.each do |claim|
         next unless @tracked.has_key?(claim.state.object_id)
@@ -393,9 +406,12 @@ module Iyi
 
     # Whether *file* is the prelude's own: in the directory that holds
     # `prelude.iyi` (`src/iyi`), not merely beneath it as std is.
+    # Asked from the walk's threads too, so the memo is under a lock.
     def prelude_file?(file : String) : Bool
-      @prelude.fetch(file) do
-        @prelude[file] = File.file?(File.join(File.dirname(File.expand_path(file)), "prelude.iyi"))
+      @walk_lock.synchronize do
+        @prelude.fetch(file) do
+          @prelude[file] = File.file?(File.join(File.dirname(File.expand_path(file)), "prelude.iyi"))
+        end
       end
     end
 
@@ -487,6 +503,13 @@ module Iyi
     end
 
     def callable_for(a_def : Def) : Callable
+      if @walking
+        if found = @walk_lock.synchronize { @by_def[a_def]? }
+          return found
+        end
+        made = Callable.new(-1, a_def.body, a_def.args.map(&.name), ShareReach.called(a_def), a_def, false)
+        return @walk_lock.synchronize { @by_def[a_def] ||= made }
+      end
       @by_def[a_def] ||= begin
         callable = Callable.new(@callables.size, a_def.body, a_def.args.map(&.name), ShareReach.called(a_def), a_def, false)
         @callables << callable
@@ -495,14 +518,15 @@ module Iyi
       end
     end
 
+    # Only the walk asks for a literal.
     def literal_for(node : ASTNode, body : ASTNode, params : Array(String), type : Type?) : Callable
-      @by_node[node.object_id] ||= begin
-        callable = Callable.new(@callables.size, body, params, "a block", nil, true)
-        @callables << callable
-        @queue << callable
-        (@literals[type] ||= [] of Callable) << callable if type
-        callable
+      key = node.object_id
+      if found = @walk_lock.synchronize { @by_node[key]? }
+        return found
       end
+      made = Callable.new(-1, body, params, "a block", nil, true)
+      made.literal_type = type
+      @walk_lock.synchronize { @by_node[key] ||= made }
     end
 
     # Reads a callable's aliases and what it answers, once, before its
@@ -540,8 +564,10 @@ module Iyi
       @literals[type]? || [] of Callable
     end
 
+    # A read of claimed state, kept by the callable whose read met it until
+    # the walk puts the reads in order.
     def note_occurrence(occurrence : Occurrence) : Nil
-      @occurrences << occurrence
+      occurrence.callable.occurrences << occurrence
     end
 
     def note_statement_start(index : Int32) : Nil
@@ -549,7 +575,12 @@ module Iyi
     end
 
     # Every callable the program may run, read once for its calls, where
-    # each runs from and the claimed state it names (`Scanner::Mode::Graph`).
+    # each runs from and the claimed state it names (`Scanner::Mode::Graph`),
+    # on the walk's threads (`WorkPool`): each read writes only its own
+    # callable, and the callables it names are made once, under a lock.
+    # Then they are numbered, and their reads of claimed state listed, in
+    # the order one thread reading them in turn meets them: the top level,
+    # each initializer, then every callable in the order it was named.
     private def walk : Nil
       statements = [] of ASTNode
       flatten(@root, statements)
@@ -562,25 +593,57 @@ module Iyi
       main.statements = statements
       @callables << main
       @main = main
-      graph(main)
+      roots = [main]
 
       # Class variable initializers run when the variable is first read,
       # wherever that is; an instance variable's, wherever its object is
       # made. Either may run anywhere.
       @program.class_var_initializers.each do |initializer|
-        scan_initializer(initializer.node, "the initializer of `#{initializer.name}`")
+        roots << initializer(initializer.node, "the initializer of `#{initializer.name}`")
       end
-      @program.after_inference_types.each { |type| scan_type_initializers(type) }
+      @program.after_inference_types.each { |type| type_initializers(type, roots) }
       # A `fun` with a body is called from outside - the runtime's fiber
       # trampoline, a signal handler - on whatever thread calls it.
       @callbacks.each do |fun_def|
         next unless (external = fun_def.external?) && external.body
-        scan_initializer(external.body, "the function `#{fun_def.name}`, which is called from outside the program's code, on any thread")
+        roots << initializer(external.body, "the function `#{fun_def.name}`, which is called from outside the program's code, on any thread")
       end
 
-      while callable = @queue.shift?
-        graph(callable)
+      @walking = true
+      begin
+        WorkPool(Callable, Nil).run(roots, @program.walk_threads) do |callable, _|
+          graph(callable)
+          {nil, callable.touched}
+        end
+      ensure
+        @walking = false
       end
+
+      roots.each do |root|
+        unless root.same?(main)
+          root.id = @callables.size
+          @callables << root
+        end
+        number(root)
+      end
+      while callable = @queue.shift?
+        number(callable)
+      end
+    end
+
+    # Numbers the callables *callable*'s read named first, and lists its
+    # reads of claimed state.
+    private def number(callable : Callable) : Nil
+      callable.touched.each do |touched|
+        next unless touched.id < 0
+        touched.id = @callables.size
+        @callables << touched
+        @queue << touched
+        if touched.literal? && (type = touched.literal_type)
+          (@literals[type] ||= [] of Callable) << touched
+        end
+      end
+      @occurrences.concat(callable.occurrences)
     end
 
     private def graph(callable : Callable) : Nil
@@ -659,22 +722,21 @@ module Iyi
       Scanner.new(self, callable, !callable.literal?, Scanner::Mode::Events).run
     end
 
-    private def scan_initializer(node : ASTNode, text : String) : Nil
-      callable = Callable.new(@callables.size, node, [] of String, text, nil, false)
+    private def initializer(node : ASTNode, text : String) : Callable
+      callable = Callable.new(-1, node, [] of String, text, nil, false)
       callable.base_origin = Origin.new(Origin::Kind::Initializer, "#{text}, which may run anywhere")
-      @callables << callable
-      graph(callable)
+      callable
     end
 
     @callbacks = [] of FunDef
 
-    private def scan_type_initializers(type : Type) : Nil
+    private def type_initializers(type : Type, roots : Array(Callable)) : Nil
       case type
       when GenericClassType
-        type.each_instantiated_type { |instance| scan_type_initializers(instance) }
+        type.each_instantiated_type { |instance| type_initializers(instance, roots) }
       when GenericClassInstanceType, ClassType
         type.instance_vars_initializers.try &.each do |initializer|
-          scan_initializer(initializer.value, "the initializer of `#{type}`'s `#{initializer.name}`")
+          roots << initializer(initializer.value, "the initializer of `#{type}`'s `#{initializer.name}`")
         end
       end
     end
@@ -1836,7 +1898,7 @@ module Iyi
           @origins << block_origin if block_origin
           if fun_literal = block.fun_literal
             if graph?
-              @proof.literal_for(block, block.body, block.args.map(&.name), fun_literal.type?)
+              @callable.touched << @proof.literal_for(block, block.body, block.args.map(&.name), fun_literal.type?)
             elsif events?
               escape_from_literal(block.body, false, fun_literal.type?, node, node.name_location || node.location)
             end
@@ -1858,6 +1920,7 @@ module Iyi
           end
           next if target.body.is_a?(Primitive) || target.is_a?(External)
           callee = @proof.callable_for(target)
+          @callable.touched << callee
           if @full
             @callable.sites << Site.new(callee, origin, @stmt)
           else
@@ -2026,7 +2089,7 @@ module Iyi
           node.def.body.accept self
           return false
         end
-        @proof.literal_for(node, node.def.body, node.def.args.map(&.name), node.type?) if graph?
+        @callable.touched << @proof.literal_for(node, node.def.body, node.def.args.map(&.name), node.type?) if graph?
         @origins << Origin.new(Origin::Kind::Stored, "a proc, which may run whenever it is called", at: node.location)
         escape_from_literal(node.def.body, true, node.type?, node, node.location)
         node.def.body.accept self

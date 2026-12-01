@@ -25,7 +25,7 @@ import compiler/lower/cast::{assign, to_lhs, type_id_value}
 import compiler/lower/typer::{passed_by_value?}
 import compiler/types/types::{TupleInstanceType}
 import compiler/types/types::{IntegerType}
-import compiler/semantic/math_interpreter::{MathInterpreter, MathValue}
+import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
 import compiler/semantic/top_level::{EnumType, ModuleType, SemanticProgram, Type}
 
 # The type of self in the function being lowered, or the program at the top level:
@@ -81,7 +81,7 @@ pub def literal_value(low : Lowerer, const : Compiler::Semantic::TopLevel::Const
   integer = name == "Int8" || name == "Int16" || name == "Int32" || name == "Int64" || name == "Int128" ||
             name == "UInt8" || name == "UInt16" || name == "UInt32" || name == "UInt64" || name == "UInt128"
   return nil unless integer || type.is_a?(IntegerType) || type.is_a?(EnumType)
-  result = MathInterpreter.new.interpret(const.value)
+  result = MathInterpreter.new(nil, ConstPaths.new(low)).interpret(const.value)
   return nil unless result.is_a?(MathValue)
   # Hosted codegen/types.cr interprets integer and enum initializers.
   folded_integer_constant(low, low.typer.llvm_type(type.as(Type)), result.as(MathValue))
@@ -95,6 +95,26 @@ def folded_integer_constant(low : Lowerer, ir : IrType, value : MathValue) : Val
     return low.builder.const_wide(ir, hi, lo)
   end
   low.builder.const_int(ir, lo)
+end
+
+# The constants a fold of a constant's value reads (hosted `MathInterpreter#interpret(Path)`, which looks the path up
+# from the constant's namespace): the constant the analysis bound the path to. A path bound to no constant stays
+# refused: the fold answers neither way and the constant is not inlined.
+class ConstPaths
+  def initialize(@low : Lowerer)
+  end
+
+  def low : Lowerer
+    @low
+  end
+end
+
+impl MathPaths for ConstPaths
+  def path_value(path : Path) : ASTNode | MathError
+    target = low.analysed.target_const?(path)
+    return MathError.new("a path names no constant the analysis bound", true) if target.nil?
+    target.as(Compiler::Semantic::TopLevel::Const).value
+  end
 end
 
 # Follow the typed constant binding, not the lowering context's current scope.

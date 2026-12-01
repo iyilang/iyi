@@ -790,8 +790,29 @@ folded_const_check() {
   awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); if (a[2] != b[2] || b[2] == 0 || c[2] != 1) bad=1; n++ } END { exit (bad || n == 0) }' "$WORK/const-fold-mut.out"
 }
 prove_mutation "integer constant expressions are not folded" "$REPO/src/compiler/lower/const.iyi" \
-  '  result = MathInterpreter.new.interpret(const.value)' '  return nil
-  result = MathInterpreter.new.interpret(const.value)' -- folded_const_check || status=1
+  '  result = MathInterpreter.new(nil, ConstPaths.new(low)).interpret(const.value)' '  return nil
+  result = MathInterpreter.new(nil, ConstPaths.new(low)).interpret(const.value)' -- folded_const_check || status=1
+
+# An integer constant whose expression reads another module's constant folds through that path, as the hosted
+# MathInterpreter's lookup does. A fold that cannot read paths leaves the operator call to its named refusal.
+path_fold_check() {
+  if ! "$IYI" build -o "$WORK_NATIVE/const-pathfold-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/const-pathfold-mut.log" 2>&1; then
+    cat "$WORK/const-pathfold-mut.log" | tee "$WORK/m.invalid"
+    return 2
+  fi
+  local result=0
+  "$WORK/const-pathfold-mut$EXE" lower "$REPO_NATIVE/bench/fixtures/lowconst_path_fold.iyi" "$WORK_NATIVE/lowconst_path_fold.oracle.ll" > "$WORK/const-pathfold-mut.out" 2>"$WORK/const-pathfold-mut.err" || result=$?
+  if [ "$result" -ne 0 ]; then
+    core_expected_refusal "$result" "$WORK/const-pathfold-mut.err" lowconst_path_fold src/compiler/lower/pending.iyi '^lower: constant Connection::SIZE is an operator call: ' && return 1
+    echo 'INVALID: path-fold probe failed outside its expected refusal'
+    cat "$WORK/const-pathfold-mut.out" "$WORK/const-pathfold-mut.err"
+    return 2
+  fi
+  awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); if (a[2] != b[2] || b[2] == 0 || c[2] != 1) bad=1; n++ } END { exit (bad || n == 0) }' "$WORK/const-pathfold-mut.out"
+}
+prove_mutation "an integer constant's fold does not read constant paths" "$REPO/src/compiler/lower/const.iyi" \
+  '  result = MathInterpreter.new(nil, ConstPaths.new(low)).interpret(const.value)' \
+  '  result = MathInterpreter.new.interpret(const.value)' -- path_fold_check || status=1
 
 float_zero_division_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/const-float-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/const-float-mut.log" 2>&1; then

@@ -173,8 +173,7 @@ pub class UnsafeCheck < Visitor
   end
 
   def visit(node : UninitializedVar) : Bool
-    note(node, "`uninitialized #{node.declared_type}` is a value nothing has written, and a reference read from it points anywhere",
-      "give it a value, or make it nilable, ")
+    note(node, "`uninitialized #{node.declared_type}` is a value nothing has written, and a reference read from it points anywhere", "give it a value, or make it nilable, ")
     false
   end
 
@@ -202,8 +201,7 @@ pub class UnsafeCheck < Visitor
     pointer_typed(node)
     targets_of(node).each do |target|
       if contract = contract_of(target)
-        note(node, "`#{owner_name(target)}##{target.name}` promises \"#{contract}\", and its caller keeps that promise",
-          contract_hint(target))
+        note(node, "`#{owner_name(target)}##{target.name}` promises \"#{contract}\", and its caller keeps that promise", contract_hint(target))
       end
     end
     if lib_call = @visitor.lib_call_target?(node)
@@ -563,12 +561,15 @@ pub class UnsafeCheck < Visitor
     nil
   end
 
-  # A file's path, absolute and without `.` or `..` segments.
+  # A file's path, absolute, with `/` separators and without `.` or `..` segments. A Windows
+  # path is absolute from its drive, `D:/a/b.iyi`, as a posix one is from `/`.
   def canonical(file : String) : String
     if known = @canonical[file]?
       return known
     end
-    absolute = file.starts_with?("/") ? file : "#{Dir.current}/#{file}"
+    spelled = file.split("\\").join("/")
+    drive = spelled.size > 2 && spelled[1] == ':' && spelled[2] == '/'
+    absolute = spelled.starts_with?("/") || drive ? spelled : "#{Dir.current.split("\\").join("/")}/#{spelled}"
     found = normalize_path(absolute)
     @canonical[file] = found
     found
@@ -618,9 +619,10 @@ pub class UnsafeCheck < Visitor
     nil
   end
 
-  # A file as messages name it: relative to the working directory (hosted Iyi.relative_filename).
+  # A file as messages name it: relative to the working directory, spelled with `/` as
+  # `canonical` spells a file (hosted Iyi.relative_filename).
   def self.relative_filename(file : String) : String
-    base = Dir.current
+    base = Dir.current.split("\\").join("/")
     if file.starts_with?(base + "/")
       return file[base.size + 1, file.size - base.size - 1]
     end

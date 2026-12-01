@@ -33,7 +33,7 @@ samples/iyi/basics.iyi@linux-x86_64	same
 samples/iyi/calc.iyi@linux-x86_64	same
 samples/iyi/collections.iyi@linux-x86_64	same
 samples/iyi/config.iyi@linux-x86_64	same
-samples/iyi/cores.iyi@linux-x86_64	refused	iyi: panic: undefined constant H
+samples/iyi/cores.iyi@linux-x86_64	refused	iyi: panic: undefined local variable or method 'source' for Std::Compress::Inflater.class
 samples/iyi/derive.iyi@linux-x86_64	same
 samples/iyi/enums.iyi@linux-x86_64	same
 samples/iyi/errors.iyi@linux-x86_64	same

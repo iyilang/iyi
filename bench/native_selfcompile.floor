@@ -175,6 +175,7 @@ src/compiler/semantic/top_level.iyi parse
 src/compiler/semantic/type_node_host.iyi parse
 src/compiler/semantic/type_nodes.iyi parse
 src/compiler/semantic/typed.iyi semantic
+src/compiler/semantic/unsafe_check.iyi parse
 src/compiler/stage1.iyi parse
 src/compiler/syntax/ast.iyi parse
 src/compiler/syntax/lexer.iyi parse
@@ -182,7 +183,6 @@ src/compiler/syntax/parser.iyi parse
 src/compiler/syntax/token.iyi semantic
 src/compiler/syntax/transformer.iyi parse
 src/compiler/syntax/visitor.iyi parse
-src/compiler/tools/bind.iyi parse
 src/compiler/tools/compile.iyi parse
 src/compiler/tools/compile_native.iyi parse
 src/compiler/tools/format.iyi parse

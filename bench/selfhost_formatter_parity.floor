@@ -1297,6 +1297,7 @@ src/compiler/semantic/spawn_placement.iyi
 src/compiler/semantic/type_node_host.iyi
 src/compiler/semantic/type_nodes.iyi
 src/compiler/semantic/typed.iyi
+src/compiler/semantic/unsafe_check.iyi
 src/compiler/stage1.iyi
 src/compiler/syntax/transformer.iyi
 src/compiler/syntax/visitor.iyi

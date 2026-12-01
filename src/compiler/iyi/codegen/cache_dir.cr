@@ -401,13 +401,14 @@ module Iyi
     # now, waiting the removal out on Windows (`#removal_pending?`).
     #
     # And a directory "already there" that `Dir.mkdir_p` then finds gone is
-    # made again: another build made it between `mkdir_p`'s look and its make,
-    # and a rotation removed it before `mkdir_p` looked again. Two builds and
-    # two rotations on one directory met that 4 to 15 times in 3 seconds on
-    # Linux (spec/compiler/iyi/cache_dir_spec.cr), each a build stopped at
-    # "Unable to create directory: ...: File exists". A file by that name
-    # answers the same every time, and after `MAKES` tries is the caller's to
-    # see.
+    # made again. This tree's `mkdir_p` (src/dir.cr, `mkdir_absent`) passes over
+    # a directory another build made between its look and its make, and looks
+    # again; it says "File exists" only when a rotation removed that directory
+    # before the second look. Two builds and two rotations on one directory met
+    # that 4 to 15 times in 3 seconds on Linux (spec/compiler/iyi/cache_dir_spec.cr),
+    # each a build stopped at "Unable to create directory: ...: File exists".
+    # A file by that name answers the same every time, and after `MAKES` tries
+    # is the caller's to see.
     private def make(dir : String) : Nil
       tries = 0
       denials = 0
@@ -424,8 +425,10 @@ module Iyi
     MAKES = 100
 
     # How many times a build waits `REMOVAL_WAIT` for Windows to finish a
-    # removal (`#removal_pending?`), and how long each time: five seconds in
-    # all, longer than a virus scanner holds a file it is reading.
+    # removal (`#removal_pending?`), and how long each time: five seconds of
+    # sleeps, nearer eight where Windows rounds a sleep up to its 15.6 ms tick,
+    # for a delete that takes microseconds. A denial that lasts longer is not
+    # a removal.
     REMOVAL_WAITS = 500
     REMOVAL_WAIT  = 10.milliseconds
 
@@ -450,7 +453,9 @@ module Iyi
     # in it against one that deletes them met it about 2,300 times each in
     # 200,000 rounds on Windows 11, and two self-host gates on one runner share
     # one cache. Go's own build cache waits these errors out the same way
-    # (`robustio`). Other platforms answer as the rescues in `#hold` expect.
+    # (`robustio`). A program that keeps the lock to itself answers
+    # ERROR_SHARING_VIOLATION, which is not a removal and is not waited for.
+    # Other platforms answer as the rescues in `#hold` expect.
     private def removing?(ex : File::Error) : Bool
       {% if flag?(:win32) %}
         ex.os_error == WinError::ERROR_ACCESS_DENIED
@@ -528,17 +533,28 @@ module Iyi
           return
         end
         Dir.children(dir).each { |name| FileUtils.rm_rf(File.join(dir, name)) unless name == LOCK }
-        {% unless flag?(:win32) %}
-          File.delete(lock)
-        {% end %}
+        delete_lock(lock)
       end
-      {% if flag?(:win32) %}
-        # Windows does not delete a file somebody has open, and this one is held
-        # open until the block ends: the lock goes now that it is closed.
-        File.delete(lock)
-      {% end %}
       Dir.delete(dir)
     rescue File::Error | IO::Error
+    end
+
+    # iyi: deletes the lock of a directory `#remove` is removing, while the
+    # removal still holds it: the lock is the last thing to go, and it goes
+    # before anyone else can take it. On Windows it went after the block, once
+    # closed, on the belief that Windows does not delete a file somebody has
+    # open; it does, for this tree opens every file with FILE_SHARE_DELETE. In
+    # the moment between the close and the delete a waiting build took the
+    # lock, found it at the path and went on; the removal then deleted the
+    # lock that build held, and the next build made a new one and went on in
+    # the same directory beside it - or, where a deleted file stays until its
+    # last handle closes, every other build's open of the lock was refused for
+    # as long as that build ran. A build waiting on a lock deleted under the
+    # removal's hold finds it gone once it has it, as on every other platform
+    # (`#hold`). Its own method so that the spec can ask, as it is called,
+    # whether the removal still holds the lock.
+    private def delete_lock(lock : String) : Nil
+      File.delete(lock)
     end
 
     # iyi: what the cache root holds besides build directories, which the

@@ -1105,7 +1105,8 @@ prove_mutation "a proc literal returns its body's type, not its declared wider r
 prove_mutation "a dispatched arm with a block inlines at the call's type, not the arm's" "$REPO/src/compiler/lower/call.iyi" \
   "codegen_call_with_block(low, node, block.as(Block), arm.definition, arm_ret," "codegen_call_with_block(low, node, block.as(Block), arm.definition, ret," -- lower_core_check || status=1
 prove_mutation "a yield through a captured block is not expanded to block.call" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  "        if cd.uses_block_arg?" "        if false && cd.uses_block_arg?" -- lower_core_check || status=1
+  "        if cd.uses_block_arg?" "        if false && cd.uses_block_arg?" -- lower_core_check lower_yield_captured_block \
+  '^lower: visit\(yield with no block in scope \(hosted codegen\.cr: visit\(Yield\), a block of an enclosing block body\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 prove_mutation "NilableCast branches swap matches and doesnt_match" "$REPO/src/compiler/lower/lower.iyi" \
   '    doesnt_match_block = low.new_block("doesnt_match")
     low.builder.cond_br(cmp, matches_block, doesnt_match_block)

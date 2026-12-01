@@ -675,14 +675,34 @@ echo "== 2c3c. Preemption against the real prelude: which functions check, the r
 # the prelude's `require "./concurrency"`: hosted expands each required path (iyi_path.cr
 # find_in_path_relative_to_dir), so the name has no `./` and the scheduler's own loops do not check
 # (preempt_group). preempt_paths requires its worker through `lib/../`, and the worker's checking def and proc
-# literal spell the collapsed name. Each fixture's intent is checked in hosted's module: `group_expect` gives the
+# literal spell the collapsed name. preempt_imports imports its module through the IYI_PATH entry
+# bench/fixtures/preempt_paths/lib/../mods: hosted expands only a require's path, so that name keeps `lib/../mods`.
+# preempt_paths_root builds preempt_paths again with its root spelled bench/fixtures/./preempt_paths/lib/../../:
+# hosted expands the root as well, so the root's proc literals are named after bench/fixtures/preempt_paths.iyi.
+# Each fixture's intent is checked in hosted's module: `group_expect` gives the
 # start of a checking function's name and a file name a proc literal's name must hold. The prelude's proc literals
 # written inside a `{% if %}` are named after the site's line (hosted `expanded_location`), not the expansion's.
-GROUP_FIXTURES="preempt_group preempt_paths"
+GROUP_FIXTURES="preempt_group preempt_paths preempt_imports preempt_paths_root"
 group_expect() {
   case "$1" in
     preempt_group) echo '*work<Int32>:Int32' '/iyi/concurrency.iyi:' ;;
     preempt_paths) echo '*paths_work<Int32>:Int32' '/preempt_paths/worker.iyi:' ;;
+    preempt_imports) echo '*PreemptImod^PreemptImod::imod_work<Int32>:Int32' '/preempt_paths/lib/../mods/preempt_imod.iyi:' ;;
+    preempt_paths_root) echo '*paths_work<Int32>:Int32' 'fixtures/preempt_paths.iyi:' ;;
+  esac
+}
+group_file() {
+  case "$1" in
+    preempt_paths_root) echo "$REPO_NATIVE/bench/fixtures/./preempt_paths/lib/../../preempt_paths.iyi" ;;
+    *) echo "$REPO_NATIVE/bench/fixtures/$1.iyi" ;;
+  esac
+}
+group_path() {
+  local sep=:
+  [ "$HOST_OS" = windows ] && sep=';'
+  case "$1" in
+    preempt_imports) echo "$REPO_NATIVE/bench/fixtures/preempt_paths/lib/../mods$sep$REPO_NATIVE/src" ;;
+    *) native_path "$REPO/src" ;;
   esac
 }
 group_oracles() {
@@ -690,8 +710,8 @@ group_oracles() {
   for t in $PREEMPT_TARGETS; do
     mkdir -p "$WORK/grp-$t"
     for f in $GROUP_FIXTURES; do
-      IYI_PATH="$(native_path "$REPO/src")" "$IYI" build --cross-compile --target "$t" --single-module --emit llvm-ir --no-debug \
-        -o "$WORK_NATIVE/grp-$t/$f.o" "$REPO_NATIVE/bench/fixtures/$f.iyi" > "$WORK/grp-$t/$f.hosted.log" 2>&1 &&
+      IYI_PATH="$(group_path "$f")" "$IYI" build --cross-compile --target "$t" --single-module --emit llvm-ir --no-debug \
+        -o "$WORK_NATIVE/grp-$t/$f.o" "$(group_file "$f")" > "$WORK/grp-$t/$f.hosted.log" 2>&1 &&
         [ -s "$WORK/grp-$t/$f.ll" ] || { cat "$WORK/grp-$t/$f.hosted.log"; return 2; }
     done
   done
@@ -701,7 +721,7 @@ group_check() {
   "$IYI" build -o "$WORK_NATIVE/group-cn$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/group.cn.log" 2>&1 || { cat "$WORK/group.cn.log"; return 2; }
   for t in $PREEMPT_TARGETS; do
     for f in $GROUP_FIXTURES; do
-      if ! IYI_PATH="$(native_path "$REPO/src")" "$WORK/group-cn$EXE" "$REPO_NATIVE/bench/fixtures/$f.iyi" -o "$WORK_NATIVE/grp-$t/$f.ir" \
+      if ! IYI_PATH="$(group_path "$f")" "$WORK/group-cn$EXE" "$(group_file "$f")" -o "$WORK_NATIVE/grp-$t/$f.ir" \
           --pipeline typed --prelude --emit ir --target "$t" > "$WORK/grp-$t/$f.port.log" 2>&1; then
         echo "decisive: $f $t: the port did not lower: $(awk 'NR==1' "$WORK/grp-$t/$f.port.log")"
         return 1
@@ -726,11 +746,17 @@ if ! group_oracles; then
   status=1
 elif group_check; then
   prove_mutation "a relative require keeps its ./ in the file's name" "$REPO/src/compiler/loader.iyi" \
-    '      cleaned = Loader.collapse(Loader.clean_path(candidate))' \
-    '      cleaned = Loader.clean_path(candidate)' -- group_check || status=1
+    '      cleaned = Loader.collapse(cleaned) if expand' \
+    '      cleaned = Loader.collapse(cleaned) if false' -- group_check || status=1
+  prove_mutation "an import's candidate is collapsed" "$REPO/src/compiler/loader.iyi" \
+    '      cleaned = Loader.collapse(cleaned) if expand' \
+    '      cleaned = Loader.collapse(cleaned) if true' -- group_check || status=1
   prove_mutation "a .. in a required path takes nothing off" "$REPO/src/compiler/loader.iyi" \
     '          parts.pop' \
     '          parts << seg' -- group_check || status=1
+  prove_mutation "the root file keeps its . and .. in its name" "$REPO/src/compiler/loader.iyi" \
+    '    cleaned_root = Loader.collapse(Loader.clean_path(root_file))' \
+    '    cleaned_root = Loader.clean_path(root_file)' -- group_check || status=1
   prove_mutation "a proc literal a macro wrote is named after its line in the expansion" "$REPO/src/compiler/lower/proc.iyi" \
     '":" + loc.expanded_line.to_s' \
     '":" + loc.line_number.to_s' -- group_check || status=1

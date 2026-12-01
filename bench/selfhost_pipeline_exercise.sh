@@ -1626,6 +1626,61 @@ else
   status=1
 fi
 
+# Loader.collapse reads a required file's path as hosted File.expand_path does, lexically: `.` dropped, a `..` takes
+# the segment before it, stays at a root (`/`, and on Windows `C:/` and a UNC share `//srv/share/`), and is kept at
+# the start of a relative path. Each row: the path, then what the loader names it.
+collapse_rows() {
+  printf '%s\t%s\n' \
+    'a/./b/../c' 'a/c' \
+    './a/b/..' 'a' \
+    'a/..' '.' \
+    'a/../../b' '../b' \
+    '../a/../b' '../b' \
+    '/..' '/' \
+    '/a/../../b' '/b' \
+    '/a//b/' '/a/b'
+  if [ "$HOST_OS" = windows ]; then
+    printf '%s\t%s\n' \
+      'C:/..' 'C:/' \
+      'C:\a\..\..\b' 'C:/b' \
+      '\\srv\share\p\..\..' '//srv/share/' \
+      '\\srv\share\p\..\q' '//srv/share/q'
+  fi
+}
+collapse_check() {
+  local rc=0
+  build_tool "$REPO/bench/selfhost_loader_if_exercise.iyi" "$WORK/collapse_drv" || return 2
+  local -a inputs=()
+  while IFS=$'\t' read -r path _; do inputs+=("$path"); done < <(collapse_rows)
+  "$WORK/collapse_drv$EXE" --collapse "${inputs[@]}" > "$WORK/collapse.out" 2> "$WORK/collapse.err" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "  INVALID: collapse driver exited $rc" >&2
+    cat "$WORK/collapse.err" >&2
+    return 2
+  fi
+  collapse_rows | cut -f2 > "$WORK/collapse.want"
+  tr -d '\r' < "$WORK/collapse.out" | cmp -s - "$WORK/collapse.want" && return 0
+  paste "$WORK/collapse.want" "$WORK/collapse.out" | awk 'NR<=12 { print "    want/got: " $0 }'
+  return 1
+}
+echo "  the loader collapses a required path's . and .. as hosted does:"
+if collapse_check; then
+  echo "    unmutated: pass"
+  prove_mutation "a .. at a root climbs above it" "$LOADER_SRC" \
+    '          parts << seg if root.empty?' \
+    '          parts << seg' -- collapse_check || status=1
+  if [ "$HOST_OS" = windows ]; then
+    prove_mutation "a UNC share is not a root" "$LOADER_SRC" \
+      '        root = path[0, k]' \
+      '        root = "/"' -- collapse_check || status=1
+  else
+    host_limited "selfhost_pipeline: the UNC root mutation of Loader.collapse needs a Windows host"
+  fi
+else
+  echo "    unmutated: FAIL (the collapse table cannot prove anything)"
+  status=1
+fi
+
 # The same entry must run the selected branch through declarations, lowering and the linker.
 pipeline_loader_if_check() {
   local rc=0

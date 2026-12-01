@@ -8,8 +8,16 @@ pub struct Location
   # (macros.cr:171), so it is in no source file; here the filename stays the calling file's,
   # which the expansion's imports resolve against, and this marks the difference.
   getter macro_expansion : Bool
+  # For a location a macro's expansion wrote, the line of the outermost site that expanded it, in the file the
+  # filename names (0 when it is not known). Hosted Location#expanded_location answers that site for a VirtualFile.
+  getter site_line : Int32
 
-  def initialize(@filename : String = "", @line_number : Int32 = 0, @column_number : Int32 = 0, @macro_expansion : Bool = false)
+  def initialize(@filename : String = "", @line_number : Int32 = 0, @column_number : Int32 = 0, @macro_expansion : Bool = false, @site_line : Int32 = 0)
+  end
+
+  # The line hosted `expanded_location` reads: a macro expansion's site, otherwise the line written.
+  def expanded_line : Int32
+    @macro_expansion && @site_line > 0 ? @site_line : @line_number
   end
 
   def to_s : String

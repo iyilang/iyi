@@ -111,3 +111,21 @@ pub class LowerGlobals
     @body_scopes.pop
   end
 end
+
+# The variable's name with its `@` signs turned into `:` (hosted `name.gsub('@', ':')`): `::v` for `@@v`.
+pub def cvar_suffix(name : String) : String
+  out = ""
+  name.each_char do |c|
+    out = out + (c == '@' ? ":" : c.to_s)
+  end
+  out
+end
+
+# The hosted `class_var_global_name` of a variable, and the key its state is kept under.
+pub def cvar_global_name(owner : ModuleType, name : String) : String
+  owner.full_name + cvar_suffix(name)
+end
+
+pub def cvar_key(owner : ModuleType, name : String) : String
+  owner.full_name + "::" + name
+end

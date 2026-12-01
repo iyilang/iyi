@@ -59,7 +59,9 @@ end
 
 # The hosted `fun_literal_name` (codegen.cr:1094-1130) for a literal of this proc type, at its place. The name
 # is `~proc` and the type's text, `^`, the place's file and `:` and its line, spelled for the target
-# (`safe_mangling`). The second literal of one name in the module is `~proc2...`, the third `~proc3...`, as the
+# (`safe_mangling`). The place is hosted's `expanded_location`: a literal a macro's expansion wrote is at the
+# outermost site that expanded it (Location#expanded_line), as a `{% if %}` in the prelude names its literals.
+# The second literal of one name in the module is `~proc2...`, the third `~proc3...`, as the
 # hosted proc counts give them: the count goes after the spelled name's first five characters, which for an MSVC
 # target are `.7E.p` (`.7E.p2rocProc...`, the hosted `fun_literal_name[0...5]` taken after the escaping).
 #
@@ -67,12 +69,12 @@ end
 # (program.iyi lowering_table). A name the module already defines is therefore skipped, so a literal two probes
 # both reach is not defined twice. With one lowerer per module no name is ever taken, and the counts are the hosted ones.
 pub def proc_literal_name(low : Lowerer, node : ProcLiteral, proc_type : Type) : String
-  place = low.current_context.macro_origin || node.location
+  place = node.location
   if place.nil?
     refuse_port("a proc literal with no location (hosted fun_literal_name, the name ~fun_literal)")
   end
   loc = place.as(Location)
-  rest = symbol_text(proc_type.full_name) + "^" + symbol_text(relative_filename(loc.filename)) + ":" + loc.line_number.to_s
+  rest = symbol_text(proc_type.full_name) + "^" + symbol_text(relative_filename(loc.filename)) + ":" + loc.expanded_line.to_s
   count = 1
   previous = low.proc_counts[rest]?
   if p = previous

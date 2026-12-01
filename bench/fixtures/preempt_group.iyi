@@ -1,0 +1,17 @@
+# A group that starts the pool and runs a pooled spawn (`spawn(unit: :new)`) whose loop checks at its back-edge.
+def work(n : Int32) : Int32
+  s = 0
+  i = 0
+  while i < n
+    s = s &+ i
+    i += 1
+  end
+  s
+end
+
+r = 0
+group do |g|
+  t = g.spawn(unit: :new) { work(10) }
+  r = t.value
+end
+puts r

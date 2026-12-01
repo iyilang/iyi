@@ -35,9 +35,9 @@ import compiler/ir/inst::{Attribute, Inst, Op, CallConv}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVar}
-import compiler/lower/helpers::{llvm_nil, load_aligned, store_aligned}
+import compiler/lower/helpers::{llvm_nil, load_aligned, store_aligned, thread_local_accessor}
 import compiler/lower/pending::{refuse_port}
-import compiler/lower/globals::{ClassVarState}
+import compiler/lower/globals::{ClassVarState, cvar_global_name, cvar_key, cvar_suffix}
 import compiler/lower/const::{const_scope, literal_node_value, literal_of_type, run_once}
 import compiler/lower/fun::{block_ended?}
 import compiler/lower/cast::{assign, nilable_reference_type?, to_lhs}
@@ -164,24 +164,6 @@ pub def cvar_owner(low : Lowerer, name : String) : ModuleType
     refuse_port("lower: class variable #{name} is declared in #{o.full_name}, which is generic: its hosted llvm_name is not ported yet (hosted class_var.cr: class_var_global_name)")
   end
   o
-end
-
-# The variable's name with its `@` signs turned into `:` (hosted `name.gsub('@', ':')`): `::v` for `@@v`.
-pub def cvar_suffix(name : String) : String
-  out = ""
-  name.each_char do |c|
-    out = out + (c == '@' ? ":" : c.to_s)
-  end
-  out
-end
-
-# The hosted `class_var_global_name` of a variable, and the key its state is kept under.
-pub def cvar_global_name(owner : ModuleType, name : String) : String
-  owner.full_name + cvar_suffix(name)
-end
-
-pub def cvar_key(owner : ModuleType, name : String) : String
-  owner.full_name + "::" + name
 end
 
 # The IR type of the variable (hosted `llvm_type(class_var.type)`).
@@ -371,6 +353,7 @@ pub def make_cvar_init_function(low : Lowerer, cvar : MetaTypeVar, init_name : S
   # Hosted class_var.cr:156-163 evaluates the initializer in its declaring
   # class, with fresh locals, even when another function triggered a lazy read.
   context = LowerContext.new(fn, fun_type, owner, Hash(String, LowerVar).new)
+  context.inherit_preempt(low.context)
   context.top_level = true
   low.context = context
   low.needs_value = true
@@ -547,27 +530,6 @@ pub def thread_local_address(low : Lowerer, cvar : MetaTypeVar, name : String, g
   ft = low.module.types.func([ptr] of IrType, low.module.types.void)
   low.builder.call(ft, accessor, [indirection] of Value, "")
   load_aligned(low, ptr, indirection)
-end
-
-# The hosted `declare_thread_local_fun` (codegen.cr:1784-1798): the main module's accessor `*Owner::name`, void, taking the
-# pointer to the pointer to store the global's address in. Internal and noinline, as the hosted function is. Defined the
-# first time the variable is read, and reused after that.
-pub def thread_local_accessor(low : Lowerer, name : String, global : Global) : Function
-  fun_name = "*" + name
-  if existing = low.module.get_function?(fun_name)
-    return existing.as(Function)
-  end
-  saved = low.enter_main
-  ptr = low.module.types.ptr
-  fun_type = low.module.types.func([ptr] of IrType, low.module.types.void)
-  fn = low.begin_main_function(fun_name, fun_type, false)
-  fn.linkage = Linkage::Internal
-  fn.attrs << Attribute.new("noinline", 0_u64, nil, nil)
-  store_aligned(low, global, fn.param(0))
-  low.builder.ret_void
-  low.finish_main_function
-  low.leave_main(saved)
-  fn
 end
 
 # The hosted `read_class_var` (class_var.cr:200-203) keeps aggregate values as

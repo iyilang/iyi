@@ -268,7 +268,6 @@ end
 # The slice that owns a refusal, from the words it carries: the table's owner column (PIPELINE.md). A reason no
 # rule names is "unassigned", so it shows in the table rather than hiding under another owner.
 pub def typed_owner(reason : String) : String
-  return "lowering core" if reason.starts_with?("a reached pool: loop back-edge preemption")
   return "macros" if reason.includes?("macro control")
   return "calls" if reason.includes?("undefined method") || reason.includes?("cannot resolve the call") || reason.includes?("expected argument") || reason.includes?("no target def") || reason.includes?("wrong number of arguments for 'String.interpolation'")
   return "declarations" if reason.includes?("undefined constant") || reason.includes?("without a declared return type")
@@ -585,11 +584,7 @@ pub def lowering_table(typed : TypedProgram, triple : String, root : String, nam
     refused << "spawn\t#{verdict.site}\t#{placement}\t#{verdict.placement}\t#{verdict.reason}"
   end
   if example = emit_probe_well_known(m, typer, typed.visitor, census, spawn_analysis)
-    reason = if spawn_analysis.pool_proven
-               "a reached pool: loop back-edge preemption checks are not ported (hosted iyi_preempt_on?)"
-             else
-               "spawn classification is not ported (hosted cleanup_transformer.cr classify_spawn)"
-             end
+    reason = "spawn classification is not ported (hosted cleanup_transformer.cr classify_spawn)"
     reasons << reason
     counts << 1
     examples << example

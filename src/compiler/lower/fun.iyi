@@ -38,6 +38,7 @@ import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/lower/helpers::{load_aligned, store_aligned, unique_global_name}
 import compiler/lower/instance_var::{self_by_pointer?}
 import compiler/lower/typer::{passed_by_value?}
+import compiler/lower/preempt::{preempt_fun, preempt_on?, preemptible?, runtime_copy?, runtime_def?}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/rendering::{TypeRenderer}
 import compiler/semantic/top_level::{GenericClassType, GenericModuleType, MetaclassType, ModuleType, NilType, NoReturnType, Type, VoidType}
@@ -264,6 +265,10 @@ pub def target_def_fun(low : Lowerer, target : Def, self_type : Type?, arg_types
     raise "BUG: captured block parameter has no type" if block_type.nil?
   end
   name = safe_mangling(low.module.target, mangled_name(target.name, self_type, arg_types, ret, class_owner, block_type, low.analysed.program.def_owner(target)))
+  # Hosted target_def_fun (fun.cr:24-29): a library def the runtime calls is compiled a second time for it, under a name
+  # of its own and with no check in it; a program's own calls reach the checked one.
+  runtime_copy = runtime_copy?(low, target)
+  name = name + "$runtime" if runtime_copy
   if existing = low.module.get_function?(name)
     expected = arg_types.size
     expected += 1 unless self_type.nil?
@@ -291,7 +296,7 @@ pub def target_def_fun(low : Lowerer, target : Def, self_type : Type?, arg_types
   end
   ret_ir = low.typer.llvm_return_type(ret)
   fn_type = low.module.types.func(params, ret_ir)
-  fn = codegen_fun(low, name, target, self_type, arg_types, fn_type, ret_ir, ret, class_owner)
+  fn = codegen_fun(low, name, target, self_type, arg_types, fn_type, ret_ir, ret, class_owner, nil, runtime_copy)
   # Hosted codegen_fun: a def whose analysed return type is NoReturn carries `noreturn` (fun.cr).
   if ret.is_a?(NoReturnType)
     fn.attrs << Attribute.new("noreturn", 0_u64, nil, nil)
@@ -352,7 +357,9 @@ end
 # `new_entry_block` makes them, `self` (when the owner is passed as self) and each parameter a value
 # read where it arrives (hosted `already_loaded`), the body, and the return. The caller's state is put
 # back afterwards (hosted `old_position`, `old_alloca_block`, `old_needs_value`).
-pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type?, arg_types : Array(Type), fn_type : IrType, ret_ir : IrType, ret : Type, class_owner : Type? = nil, closure_source : LowerContext? = nil) : Function
+# A `fun` (*external*, hosted External) never checks for preemption; a `$runtime` copy (*runtime_copy*) neither, and the
+# library defs it calls are copies too (hosted fun.cr:329-330).
+pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type?, arg_types : Array(Type), fn_type : IrType, ret_ir : IrType, ret : Type, class_owner : Type? = nil, closure_source : LowerContext? = nil, runtime_copy : Bool = false, external : Bool = false) : Function
   fn = declared_or_defined_fun(low, name, fn_type)
   low.emitting[name] = true
   fn.call_convention = def_convention(low.module.target, name)
@@ -395,12 +402,19 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
     end
   end
   low.context = LowerContext.new(fn, fn_type, ctx_type, Hash(String, LowerVar).new)
+  low.current_context.iyi_preempt = !runtime_copy && preemptible?(low, target, external)
+  low.current_context.iyi_runtime = runtime_copy || (preempt_on?(low) && runtime_def?(low, target))
   low.current_context.return_type = ret
   low.current_context.var_unions = low.analysed.def_var_unions[target]?
   low.current_context.nil_resets = low.analysed.def_nil_resets[target]?
   low.alloca_block = nil
   low.entry_block = nil
   low.new_entry_block
+  # Hosted fun.cr:489-492: a function that checks at its back-edges, for the recursion pass (preempt.iyi
+  # `mark_recursion`). Asking for the slow half names the word, as the hosted call does here.
+  if low.current_context.iyi_preempt && !preempt_fun(low).nil?
+    low.preempt_funs << fn.name
+  end
 
   facts = if source = closure_source
             source.closure_facts.as(ClosureFacts)

@@ -1,4 +1,9 @@
+# A pool started outside the iyi prelude (built with --prelude empty): the kept code starts it, the
+# preemption word is there, and a def has a loop, so only the missing iyi prelude keeps the checks off.
 class IyiWorkers
+  @[ThreadLocal]
+  @@preempt : UInt64 = 0_u64
+
   def self.start : Nil
   end
 end
@@ -6,4 +11,13 @@ end
 fun __iyi_preempt : Nil
 end
 
+def spin : Bool
+  going = true
+  while going
+    going = false
+  end
+  going
+end
+
 IyiWorkers.start
+spin

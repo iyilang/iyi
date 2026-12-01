@@ -3565,6 +3565,9 @@ pub class Def < ASTNode
   property no_inline : Bool = false
   property always_inline : Bool = false
   property share_annotated : Bool = false
+  # `@[NoPreempt]` (hosted Program#no_preempt_annotation, read by `iyi_preemptible?` and the inlining of a block call):
+  # no loop of this def gives its worker up.
+  property no_preempt : Bool = false
   # The def this one replaced, and the def that replaced this one.
   # Hosted `Def#previous` is a DefWithMetadata; the port keeps the def itself.
   property previous : Def? = nil
@@ -3650,6 +3653,7 @@ pub class Def < ASTNode
     d.no_inline = @no_inline
     d.always_inline = @always_inline
     d.share_annotated = @share_annotated
+    d.no_preempt = @no_preempt
     # Hosted syntax Def#clone_without_location does not copy previous or next.
     # The semantic reopening copies previous only; iyi cannot reopen that class.
     d.iyi_defer = @iyi_defer

@@ -47,7 +47,7 @@ src/compiler/foundation/location.iyi 19
 src/compiler/foundation/string_pool.iyi 8
 src/compiler/ir/builder.iyi 140
 src/compiler/ir/function.iyi 70
-src/compiler/ir/inst.iyi 107
+src/compiler/ir/inst.iyi 108
 src/compiler/ir/intrinsics.iyi 27
 src/compiler/ir/layout.iyi 28
 src/compiler/ir/module.iyi 45
@@ -71,8 +71,8 @@ src/compiler/ir/opt/pipeline.iyi 58
 src/compiler/ir/opt/prove.iyi 75
 src/compiler/ir/opt/simplify.iyi 54
 src/compiler/ir/opt/sroa.iyi 64
-src/compiler/ir/parser.iyi 135
-src/compiler/ir/printer.iyi 60
+src/compiler/ir/parser.iyi 138
+src/compiler/ir/printer.iyi 63
 src/compiler/ir/types.iyi 77
 src/compiler/ir/values.iyi 39
 src/compiler/ir/verifier.iyi 68
@@ -92,23 +92,26 @@ src/compiler/lower/asm.iyi 28
 src/compiler/lower/block.iyi 44
 src/compiler/lower/call.iyi 124
 src/compiler/lower/cast.iyi 80
+# file shrank: the file holds 66 nodes and every one matches; this row was 70 while the file held more
 src/compiler/lower/class_var.iyi 70
 src/compiler/lower/closure.iyi 31
 src/compiler/lower/cond.iyi 25
 src/compiler/lower/const.iyi 66
-src/compiler/lower/context.iyi 144
+src/compiler/lower/context.iyi 151
 src/compiler/lower/ensure.iyi 27
-src/compiler/lower/fun.iyi 82
+src/compiler/lower/fun.iyi 84
 src/compiler/lower/gc_table.iyi 24
-src/compiler/lower/globals.iyi 40
+src/compiler/lower/globals.iyi 43
 src/compiler/lower/headed.iyi 16
-src/compiler/lower/helpers.iyi 30
+src/compiler/lower/helpers.iyi 31
 src/compiler/lower/instance_var.iyi 42
 src/compiler/lower/layouts.iyi 30
 src/compiler/lower/locals.iyi 31
+# file shrank: the file holds 190 nodes and every one matches; this row was 191 while the file held more
 src/compiler/lower/lower.iyi 191
 src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 31
+src/compiler/lower/preempt.iyi 75
 src/compiler/lower/primitives.iyi 151
 src/compiler/lower/proc.iyi 48
 src/compiler/lower/program.iyi 109
@@ -217,7 +220,7 @@ src/compiler/semantic/type_nodes.iyi 42
 src/compiler/semantic/typed.iyi 198
 src/compiler/semantic/unsafe_check.iyi 78
 src/compiler/stage1.iyi 8
-src/compiler/syntax/ast.iyi 1282
+src/compiler/syntax/ast.iyi 1283
 src/compiler/syntax/lexer.iyi 177
 src/compiler/syntax/parser.iyi 337
 src/compiler/syntax/token.iyi 78

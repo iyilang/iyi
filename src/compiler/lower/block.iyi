@@ -159,6 +159,7 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   # variables and its return; `break` is the call's value, `next` is this yield's phi.
   body = LowerContext.new(caller.fun, caller.fun_type, caller.type, caller.vars)
   body.top_level = caller.top_level
+  body.inherit_preempt(caller)
   body.return_type = caller.return_type
   body.return_phi = caller.return_phi
   body.break_phi = frame.return_phi
@@ -173,7 +174,6 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   body.block_node = caller.block_node
   body.block_context = caller.block_context
   body.copy_closure_from(caller)
-  body.macro_origin = caller.macro_origin
   body.var_unions = caller.var_unions
   body.nil_resets = caller.nil_resets
 

@@ -120,6 +120,8 @@ pub class DefaultArguments
     wrapper.calls_initialize = rec_def.calls_initialize
     wrapper.calls_previous_def = rec_def.calls_previous_def
     wrapper.share_annotated = rec_def.share_annotated
+    # Hosted default_arguments.cr:155 copies the annotations, so `@[NoPreempt]` keeps the expansion's loops unchecked.
+    wrapper.no_preempt = rec_def.no_preempt
     wrapper
   end
 
@@ -297,6 +299,7 @@ pub class DefaultArguments
     wrapper.calls_initialize = rec_def.calls_initialize
     wrapper.calls_previous_def = rec_def.calls_previous_def
     wrapper.share_annotated = rec_def.share_annotated
+    wrapper.no_preempt = rec_def.no_preempt
     wrapper
   end
 

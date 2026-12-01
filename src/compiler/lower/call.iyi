@@ -1148,6 +1148,7 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
   end
   block_ctx = LowerContext.new(caller.fun, caller.fun_type, caller.type, block_vars)
   block_ctx.top_level = caller.top_level
+  block_ctx.inherit_preempt(caller)
   if owner = low.analysed.block_owners[block]?
     block_ctx.var_unions = owner.local_storage.unions
     block_ctx.nil_resets = owner.local_storage.nil_resets
@@ -1158,7 +1159,6 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
   block_ctx.block_node = caller.block_node
   block_ctx.block_context = caller.block_context
   block_ctx.copy_closure_from(caller)
-  block_ctx.macro_origin = caller.macro_origin
   captured = [] of String
   facts = caller.closure_facts
   block_frame = facts.nil? ? nil : facts.frame?(block.as(ASTNode))
@@ -1182,6 +1182,10 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
   phi = LowerPhi.new(true, merge, join)
   frame = LowerContext.new(caller.fun, caller.fun_type, def_context_type(self_type, class_owner), Hash(String, LowerVar).new)
   frame.block_node = block
+  # Hosted call.cr:380-383: the inlined def's loops check as its caller's do, unless the def is `@[NoPreempt]`; the
+  # block's own code keeps the caller's answer through its context.
+  frame.inherit_preempt(caller)
+  frame.iyi_preempt = false if def_node.no_preempt
   frame.block_context = block_ctx
   frame.return_target = node
   frame.var_unions = low.analysed.def_var_unions[def_node]?

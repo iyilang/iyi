@@ -147,7 +147,7 @@ pub class Parser < Lexer
   end
 
   def token_end_location : Location
-    Location.new(@filename, @line_number, @column_number > 0 ? @column_number - 1 : 0, @macro_expansion)
+    Location.new(@filename, @line_number, @column_number > 0 ? @column_number - 1 : 0, @macro_expansion, @macro_site_line)
   end
 
   def set_slash_is_regex(val : Bool) : Nil
@@ -3130,6 +3130,7 @@ pub class Parser < Lexer
     t.column_number = tok.column_number
     t.filename = tok.filename
     t.macro_expansion = tok.macro_expansion
+    t.macro_site_line = tok.macro_site_line
     t.delimiter_state = tok.delimiter_state
     t.macro_state = tok.macro_state
     t.passed_backslash_newline = tok.passed_backslash_newline

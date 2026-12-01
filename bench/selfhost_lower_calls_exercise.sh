@@ -1653,7 +1653,7 @@ prove_mutation "a mangled argument list has no separator" "$REPO/src/compiler/lo
 prove_mutation "a call's result is discarded for nil" "$REPO/src/compiler/lower/call.iyi" \
   "    low.last = inst" "    low.last = llvm_nil(low)" -- lower_calls_check '^lower: visit\(binary &\+ with operand IR types %Nil and %Nil inconsistent with Int32 and Int32 \(hosted codegen_binary_op\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_bare_splat_new || status=1
 prove_mutation "a class method through the bare generic name is refused" "$REPO/src/compiler/lower/call.iyi" \
-  "inst.is_a?(EnumType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)" "inst.is_a?(EnumType)) && !inst.is_a?(NilType)" -- lower_calls_check '^lower: visit\(a class method call on Cell\(T\)\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_class_method || status=1
+  "inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)" "inst.is_a?(TraitType)) && !inst.is_a?(NilType)" -- lower_calls_check '^lower: visit\(a class method call on Cell\(T\)\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_class_method || status=1
 prove_mutation "a class method through the bare generic name names its scope without type variables" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        return "#{owner.full_name}(#{printed.join(", ")})"' '        return owner.full_name' -- lower_calls_check || status=1
 prove_mutation "TypeNode#name(generic_args: false) keeps the generic arguments" "$REPO/src/compiler/macros/methods.iyi" \

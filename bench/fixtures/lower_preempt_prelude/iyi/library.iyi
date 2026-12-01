@@ -1,0 +1,13 @@
+# A library file of the preemption fixtures' prelude: not a runtime file, so its loops check where a
+# program's code calls them, and the runtime's calls reach a `$runtime` copy that does not.
+class Library
+  def self.sum_to(n : Int32) : Int32
+    s = 0
+    i = 0
+    while i < n
+      s = s &+ i
+      i = i &+ 1
+    end
+    s
+  end
+end

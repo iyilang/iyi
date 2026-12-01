@@ -194,7 +194,10 @@ def tokenize(line : String) : Array(Tok)
   toks
 end
 
-# Reads a quoted string after its opening quote: the decoded text and the index past the closing quote.
+# Reads a quoted string after its opening quote: the decoded text and the index past the closing quote. The text
+# form writes a byte as `\xHH`; LLVM's text writes it as `\HH` (an MSVC target's `@"\01??_R0PEAX@8"`), and both are
+# the byte itself, so `caf\C3\A9` is the two bytes of UTF-8 `é`, not U+00C3 U+00A9. Any other escaped character is
+# itself.
 def read_string(line : String, start : Int32) : {String, Int32}
   # The closing quote is the first one that no backslash escapes: `\"` and `\\` are two bytes each.
   stop = start
@@ -209,8 +212,12 @@ def read_string(line : String, start : Int32) : {String, Int32}
       if b == 92_u8 && i + 1 < stop
         if line.byte_at(i + 1) == 120_u8 && i + 3 < stop
           code = hex_digit_value(line.byte_at(i + 2)) * 16_i64 + hex_digit_value(line.byte_at(i + 3))
-          io << code.to_i32.unsafe_chr
+          io.write_byte(code.to_u8)
           i = i + 4
+        elsif i + 2 < stop && hex_digit_value(line.byte_at(i + 1)) >= 0 && hex_digit_value(line.byte_at(i + 2)) >= 0
+          code = hex_digit_value(line.byte_at(i + 1)) * 16_i64 + hex_digit_value(line.byte_at(i + 2))
+          io.write_byte(code.to_u8)
+          i = i + 3
         else
           io << line[i + 1, 1]
           i = i + 2
@@ -415,6 +422,8 @@ class Shape
   property targets : Array(Block)
   property cases : Array(Int64)
   property loc : DebugLoc?
+  # The loop ID of a back-edge's `!llvm.loop !N`, plus one; 0 for none.
+  property loop_mark : Int32
   getter args : Array(Value)
 
   def initialize(void_type : IrType)
@@ -425,6 +434,7 @@ class Shape
     @targets = [] of Block
     @cases = [] of Int64
     @loc = nil
+    @loop_mark = 0
     @args = [] of Value
   end
 
@@ -462,10 +472,12 @@ class IrParser
     @pending_clause_lines = [] of Int32
     @pending_clauses = [] of {Function, Int32}
     @pending_defs = [] of {Function, Int32}
+    @loop_ids = Hash(Int64, Bool).new
   end
 
   def run : Module | IrParseError
     @lines.each { |l| @toks << tokenize(l) }
+    read_loop_ids
     header = read_header
     return header if header.is_a?(IrParseError)
     mod = header.as(Module)
@@ -481,6 +493,40 @@ class IrParser
 
   def line_number(index : Int32) : Int32
     index + 1
+  end
+
+  # The module's loop IDs that carry the preemption property: `!N = distinct !{!N, !P}` with `!P = !{!"iyi.preempt"}`
+  # (hosted `iyi_loop_id`, codegen.cr:3190-3201). Every other metadata line is left alone, as before.
+  def read_loop_ids : Nil
+    properties = Hash(Int64, Bool).new
+    @toks.each do |toks|
+      next unless toks.size == 8 && tok_is_punct?(toks[0], "!") && toks[1].kind == TokKind::Int && tok_is_punct?(toks[2], "=")
+      if tok_is_punct?(toks[3], "!") && tok_is_punct?(toks[4], "{") && tok_is_punct?(toks[5], "!") && toks[6].kind == TokKind::Str && toks[6].text == "iyi.preempt" && tok_is_punct?(toks[7], "}")
+        properties[toks[1].num] = true
+      end
+    end
+    @toks.each do |toks|
+      next unless toks.size == 12 && tok_is_punct?(toks[0], "!") && toks[1].kind == TokKind::Int && tok_is_punct?(toks[2], "=")
+      next unless tok_is_ident?(toks[3], "distinct") && tok_is_punct?(toks[4], "!") && tok_is_punct?(toks[5], "{")
+      next unless tok_is_punct?(toks[6], "!") && toks[7].kind == TokKind::Int && toks[7].num == toks[1].num && tok_is_punct?(toks[8], ",")
+      next unless tok_is_punct?(toks[9], "!") && toks[10].kind == TokKind::Int && properties.has_key?(toks[10].num) && tok_is_punct?(toks[11], "}")
+      @loop_ids[toks[1].num] = true
+    end
+  end
+
+  # A back-edge's `, !llvm.loop !N`, when it is there: N must be one of the module's preemption loop IDs.
+  def parse_loop_mark(c : Cursor, shape : Shape) : Nil
+    return unless c.punct?(",") && tok_is_punct?(c.peek_at(1), "!") && tok_is_ident?(c.peek_at(2), "llvm.loop")
+    c.take
+    c.take
+    c.take
+    c.expect_punct("!")
+    id = c.take_count("the loop ID")
+    unless @loop_ids.has_key?(id.to_i64)
+      c.fail("!llvm.loop !#{id} is not a loop ID carrying iyi.preempt")
+      return
+    end
+    shape.loop_mark = id + 1
   end
 
   # ---- header and module-level records ------------------------------------------------
@@ -904,6 +950,9 @@ class IrParser
       if loc = shape.loc
         inst.loc = loc
       end
+      if shape.loop_mark != 0
+        inst.loop_mark = shape.loop_mark
+      end
       if has_result
         if result_numeric
           @unnamed << inst
@@ -956,7 +1005,11 @@ class IrParser
       end
       shape.set(Op::Alloca, types.ptr(0), align.to_i64, GepAux.new(t, false))
     when "load"
-      c.expect_ident("load") if false
+      # LLVM writes `load volatile T, ...`; the port's own text puts `volatile` first.
+      if c.ident?("volatile")
+        c.take
+        volatile = true
+      end
       t = parse_type(c, types)
       c.expect_punct(",")
       operand(c, types, resolve, shape, nil, true)
@@ -966,6 +1019,10 @@ class IrParser
       mem = parse_atomic(c, MemAux.new(align, volatile, Ordering::NotAtomic, Ordering::NotAtomic, false, "", false))
       shape.set(Op::Load, t, 0_i64, mem)
     when "store"
+      if c.ident?("volatile")
+        c.take
+        volatile = true
+      end
       operand(c, types, resolve, shape, nil, true)
       c.expect_punct(",")
       operand(c, types, resolve, shape, nil, true)
@@ -1160,6 +1217,7 @@ class IrParser
         shape.set(Op::CondBr, types.void, 0_i64, nil)
         shape.targets = [then_block, else_block]
       end
+      parse_loop_mark(c, shape)
     when "switch"
       t = peek_type(c, types)
       operand(c, types, resolve, shape, nil, true)
@@ -1536,6 +1594,21 @@ class IrParser
 
   def parse_one_attr(c : Cursor, types : TypeTable) : Attribute
     name = c.take.text
+    # LLVM's memory effects, `memory(none)` or `memory(inaccessiblemem: readwrite)`, kept as written.
+    if name == "memory" && c.punct?("(")
+      c.take
+      text = ""
+      while !c.punct?(")") && !c.at_end?
+        t = c.take
+        if t.kind == TokKind::Punct
+          text = text + t.text
+        else
+          text = text + (text.empty? ? "" : " ") + t.text
+        end
+      end
+      c.expect_punct(")")
+      return Attribute.new(name, 0_u64, text, nil)
+    end
     if c.punct?("=")
       c.take
       value = c.take.text

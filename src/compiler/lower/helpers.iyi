@@ -9,7 +9,7 @@ module compiler/lower/helpers
 # Helpers the core does not call yet (the call and cast families, the string and
 # symbol constants) are not here: each is ported by the slice that reads it.
 
-import compiler/ir/inst::{Block, CallConv, Inst}
+import compiler/ir/inst::{Attribute, Block, CallConv, Inst}
 import compiler/ir/values::{Value}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/lower/pending::{refuse_port}
@@ -187,4 +187,25 @@ pub def build_string_constant(low : Lowerer, str : String, global_name : String?
   end
   low.strings[str] = pointer
   pointer
+end
+
+# The hosted `declare_thread_local_fun` (codegen.cr:1784-1798): the main module's accessor `*Owner::name`, void, taking the
+# pointer to the pointer to store the global's address in. Internal and noinline, as the hosted function is. Defined the
+# first time the variable is read, and reused after that.
+pub def thread_local_accessor(low : Lowerer, name : String, global : Global) : Function
+  fun_name = "*" + name
+  if existing = low.module.get_function?(fun_name)
+    return existing.as(Function)
+  end
+  saved = low.enter_main
+  ptr = low.module.types.ptr
+  fun_type = low.module.types.func([ptr] of IrType, low.module.types.void)
+  fn = low.begin_main_function(fun_name, fun_type, false)
+  fn.linkage = Linkage::Internal
+  fn.attrs << Attribute.new("noinline", 0_u64, nil, nil)
+  store_aligned(low, global, fn.param(0))
+  low.builder.ret_void
+  low.finish_main_function
+  low.leave_main(saved)
+  fn
 end

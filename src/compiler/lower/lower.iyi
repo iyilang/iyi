@@ -76,6 +76,7 @@ import compiler/semantic/top_level::{LibFun}
 import compiler/ir/inst::{Attribute}
 import compiler/syntax/token::{NumberKind}
 import compiler/lower/fun::{codegen_fun}
+import compiler/lower/preempt::{back_edge, finish_preemption, pool_reached?, preempt_on?}
 import compiler/semantic/top_level::{NoReturnType}
 import compiler/semantic/top_level::{VoidType}
 import compiler/types/indirection::{TypeIndirection}
@@ -227,6 +228,8 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   # The arena's table and headed bytes are emitted together after all defs.
   define_gc_layouts(low) if iyi_gc_arena?(low)
   function_attributes(m)
+  # The recursion marks and the checks (hosted compiler.cr:3866-3872, 5320-5326), once every function is lowered.
+  finish_preemption(low)
 end
 
 # The hosted `visit(FunDef)` with a body (codegen.cr:842) for a fun the analysis recorded (lib_fun_of): its arguments and
@@ -236,8 +239,8 @@ end
 # as the hosted visit does (codegen.cr:864), and its body waits for emit_unused_fun_defs (the hosted @unused_fun_defs pass,
 # codegen.cr:747). A `well_known` fun is emitted on entry (see emit_well_known_funs).
 pub def codegen_fun_def(low : Lowerer, node : FunDef, well_known : Bool) : Nil
-  # Hosted visit(FunDef) (codegen.cr:849): a program with no pool neither calls __iyi_preempt nor carries it.
-  if node.name == "__iyi_preempt" && !pool_reached?(low)
+  # Hosted visit(FunDef) (codegen.cr:858-861): a program with no pool neither calls __iyi_preempt nor carries it.
+  if node.name == "__iyi_preempt" && !preempt_on?(low)
     return
   end
   rec_opt = low.analysed.program.lib_fun_of(node)
@@ -286,8 +289,9 @@ pub def emit_fun_def(low : Lowerer, node : FunDef, rec : LibFun, ret : Type) : N
   name = rec.real_name
   body = node.body
   raise "BUG: fun #{name} has no body (hosted visit(FunDef))" if body.nil?
-  target = Def.new(node.name, node.args, body.as(ASTNode))
-  fn = codegen_fun(low, name, target, nil, rec.arg_types, fun_def_type(low, rec, ret), low.typer.llvm_return_type(ret), ret)
+  target = Def.new(node.name, node.args, body.as(ASTNode)).at(node.location)
+  # A fun is the hosted External: it never checks for preemption, and its location says whether it is the runtime's.
+  fn = codegen_fun(low, name, target, nil, rec.arg_types, fun_def_type(low, rec, ret), low.typer.llvm_return_type(ret), ret, nil, nil, false, true)
   # Hosted fun.cr:842-855 propagates External annotations to the IR function.
   fn.attrs << Attribute.new("naked", 0_u64, nil, nil) if rec.naked
   fn.attrs << Attribute.new("noinline", 0_u64, nil, nil) if rec.no_inline
@@ -337,37 +341,25 @@ pub def emit_well_known_funs(low : Lowerer, census : Bool = false) : Nil
         return
       end
     end
-    refuse_reached_pool(low)
-    return
   end
   low.analysed.program.global_funs.each do |record|
     next unless well_known_fun?(low, record.name)
-    next if record.name == "__iyi_preempt"
     if node = record.node
       codegen_fun_def(low, node, false)
     end
   end
 end
 
-# The probe module runs the same pre-visit once, before its per-def loop (program.iyi lowering_table).
+# The probe module runs the same pre-visit once, before its per-def loop (program.iyi lowering_table). In a census, a
+# reached pool whose spawns the classification has not proven is the module's refusal, named by its site.
 pub def emit_probe_well_known(m : Module, typer : LowerTyper, analysed : MainVisitor, census : Bool = false, analysis : SpawnAnalysis? = nil) : String?
   low = Lowerer.new(m, typer, analysed)
   low.body_visitor = CoreBody.new
   low.spawn_analysis = analysis
   example : String? = nil
   if census
-    if analysis
-      example = analysis.pool_site
-    else
-      analysed.typed_instances.each do |inst|
-        if pool_start?(low, inst.definition, inst.self_type)
-          example = "IyiWorkers.start"
-          if loc = inst.definition.location
-            example = "#{loc.filename}:#{loc.line_number} in IyiWorkers.start"
-          end
-          break
-        end
-      end
+    if a = analysis
+      example = a.pool_site unless a.pool_proven
     end
   end
   emit_well_known_funs(low, census)
@@ -394,44 +386,6 @@ def codegen_size_of(low : Lowerer, node : SizeOf) : Nil
   subject = type.struct? ? type : type.devirtualize
   size = subject.is_a?(VoidType) ? 1_i64 : low.typer.size_of(low.typer.llvm_type(subject))
   low.last = low.builder.const_int(low.module.types.int(32), size)
-end
-
-def refuse_reached_pool(low : Lowerer) : Nil
-  pending_visit_node("loop back-edge preemption checks are not ported (hosted iyi_preempt_on?)")
-end
-
-def pool_reached?(low : Lowerer) : Bool
-  if analysis = low.spawn_analysis
-    return analysis.reached?
-  end
-  low.analysed.typed_instances.each do |inst|
-    return true if pool_start?(low, inst.definition, inst.self_type)
-  end
-  false
-end
-
-def pool_start?(low : Lowerer, definition : Def, self_type : Type?) : Bool
-  return false unless definition.name == "start"
-  if st = self_type
-    if st.is_a?(MetaclassType) && st.as(MetaclassType).instance_type.to_s == "IyiWorkers"
-      return true
-    end
-  end
-  if owner = low.analysed.program.def_owner(definition)
-    if owner.is_a?(MetaclassType) && owner.as(MetaclassType).instance_type.to_s == "IyiWorkers"
-      return true
-    end
-  end
-  false
-end
-
-def pool_start_call?(low : Lowerer, call : Call) : Bool
-  return false unless call.name == "start"
-  obj = call.obj
-  return false unless obj
-  t = low.analysed.type_of?(obj.as(ASTNode))
-  return false unless t
-  t.is_a?(MetaclassType) && t.as(MetaclassType).instance_type.to_s == "IyiWorkers"
 end
 
 # The hosted cleanup follows expansions and constant values before folding an interpolation
@@ -742,10 +696,6 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     # The hosted cleanup replaces expanded calls before codegen (call.cr:4-7).
     # Body typing also records bare local reads that arrived as Call syntax.
     call = node.as(Call)
-    if pool_start_call?(low, call)
-      refuse_reached_pool(low)
-      return
-    end
     if analysis = low.spawn_analysis
       if spawn_call?(low.analysed, call)
         verdict = analysis.verdicts[call]?
@@ -770,11 +720,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     end
     expanded = low.analysed.expansions[call]? || call.expanded
     if expanded
-      context = low.current_context
-      previous = context.macro_origin
-      context.macro_origin = previous || call.location
       codegen_node(low, expanded)
-      context.macro_origin = previous
     else
       codegen_call_node(low, call)
     end
@@ -1660,9 +1606,7 @@ pub def codegen_while(low : Lowerer, node : While) : Nil
     low.builder.position_at_end(while_block)
     low.needs_value = false
     codegen_node(low, node.body)
-    unless at_terminator?(low)
-      low.builder.br(while_block)
-    end
+    back_edge(low, while_block)
     if exit_block = low.loop_break
       low.builder.position_at_end(exit_block.as(Block))
     end
@@ -1689,9 +1633,7 @@ pub def codegen_while(low : Lowerer, node : While) : Nil
   low.builder.position_at_end(body_block)
   low.needs_value = false
   codegen_node(low, node.body)
-  if !at_terminator?(low)
-    low.builder.br(while_block)
-  end
+  back_edge(low, while_block)
 
   low.builder.position_at_end(fail_block)
   if exit_block = low.loop_break
@@ -1767,7 +1709,8 @@ pub def codegen_next(low : Lowerer, node : Next) : Nil
   if target.nil?
     pending_visit_node("next outside a while (hosted codegen.cr: visit(Next))")
   end
-  low.builder.br(target.as(Block))
+  # Hosted visit(Next) of a `while` (codegen.cr:1512-1517): a back-edge, checked as the body's own.
+  back_edge(low, target.as(Block))
   low.last = llvm_nil(low)
 end
 

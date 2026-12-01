@@ -17,6 +17,44 @@ end
 
 class IrPrinter
   def initialize(@module : Module)
+    @loop_numbers = Hash(Int32, Int32).new
+    @loop_order = [] of Int32
+    @loop_property = -1
+    number_loop_ids
+  end
+
+  # The metadata number of each loop ID the module's back-edges carry, as LLVM's slot tracker gives them: in function
+  # and instruction order, a loop ID first and the property it holds, `!{!"iyi.preempt"}` (one node, uniqued), right
+  # after the first (hosted `iyi_loop_id`, codegen.cr:3190-3201). The module has no other metadata.
+  def number_loop_ids : Nil
+    @module.functions.each do |f|
+      f.blocks.each do |b|
+        b.insts.each do |i|
+          mark = i.loop_mark
+          next if mark == 0 || @loop_numbers.has_key?(mark)
+          @loop_numbers[mark] = @loop_numbers.size + (@loop_property < 0 ? 0 : 1)
+          @loop_order << mark
+          @loop_property = @loop_numbers[mark] + 1 if @loop_property < 0
+        end
+      end
+    end
+  end
+
+  # `, !llvm.loop !N` after a marked back-edge.
+  def loop_text(i : Inst) : String
+    return "" if i.loop_mark == 0
+    ", !llvm.loop !#{@loop_numbers[i.loop_mark]}"
+  end
+
+  # The loop IDs and their property, in number order, as LLVM writes metadata after the functions.
+  def metadata_text : String
+    lines = [] of String
+    @loop_order.each do |mark|
+      n = @loop_numbers[mark]
+      lines << "!#{n} = distinct !{!#{n}, !#{@loop_property}}"
+      lines << "!#{@loop_property} = !{!\"iyi.preempt\"}" if n + 1 == @loop_property
+    end
+    lines.empty? ? "" : lines.join("\n") + "\n"
   end
 
   def module_text : String
@@ -33,6 +71,7 @@ class IrPrinter
       end
       @module.globals.each { |g| io << global_text(g) << "\n" }
       @module.functions.each { |f| io << function_text(f) << "\n" }
+      io << metadata_text
     end
   end
 
@@ -461,9 +500,9 @@ class IrPrinter
       return "ret void" if i.args.empty?
       return "ret #{typed(i.args[0], numbers)}"
     when Op::Br
-      return "br label %#{ir_name_text(i.targets[0].name)}"
+      return "br label %#{ir_name_text(i.targets[0].name)}" + loop_text(i)
     when Op::CondBr
-      return "br #{typed(i.args[0], numbers)}, label %#{ir_name_text(i.targets[0].name)}, label %#{ir_name_text(i.targets[1].name)}"
+      return "br #{typed(i.args[0], numbers)}, label %#{ir_name_text(i.targets[0].name)}, label %#{ir_name_text(i.targets[1].name)}" + loop_text(i)
     when Op::Switch
       cases = [] of String
       i.cases.each_with_index do |c, k|
@@ -575,6 +614,8 @@ class IrPrinter
       if a.name == "uwtable"
         return s == "async" ? "uwtable" : "uwtable(" + s + ")"
       end
+      # LLVM's memory effects, `memory(none)` or `memory(inaccessiblemem: readwrite)`, as written.
+      return "memory(" + s + ")" if a.name == "memory"
       return ir_name_text(a.name) + "=" + ir_quote(s)
     end
     return ir_name_text(a.name) + "(" + a.int_value.to_s + ")" unless a.int_value == 0_u64

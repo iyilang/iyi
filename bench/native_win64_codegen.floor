@@ -1,0 +1,66 @@
+# The native_cg fixtures on x86_64 Windows, exact: <fixture> <state> [<refusal>]. The states, low to high:
+# refused (with the refusal the driver prints), unlinked (an object the PE executable linker refuses, with
+# what it says), run-equal-crt (equal to the hosted twin linked by clang with the C runtime) and run-equal
+# (equal through the PE executable linker with the native start code too).
+# A state may only rise. Raise with NATIVE_WIN64_CODEGEN_RAISE=1 bash bench/native_win64_codegen_exercise.sh
+arith run-equal
+asm_addone refused addone: inline asm statement 'add %rax, %rax, #1' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads
+asm_clobber refused clobbered: clobber 'x19' is not an x86_64 register the native backend maps
+asm_explicit refused addfive: 'x3' is not an x86_64 register the native backend maps
+asm_memclob refused main: clobber 'x9' is not an x86_64 register the native backend maps
+asm_naked_addimm refused addimm: inline asm statement 'add x0, x0, #7' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads
+asm_naked_const refused const42: inline asm statement 'mov x0, #42' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads
+asm_naked_pair refused pair: clobber 'x19' is not an x86_64 register the native backend maps
+asm_reloc refused main: 'x0' is not an x86_64 register the native backend maps
+asm_tied refused addthree: inline asm statement 'add %rax, %rax, #3' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads
+asm_yield refused spin: inline asm statement 'yield' is not assembled for x86_64
+atomics run-equal
+byval run-equal
+calls refused mkpair: a result of 16 bytes is returned through sret: Win64 returns 1, 2, 4 or 8 bytes in rax
+constexpr run-equal
+constexpr_mul run-equal
+control run-equal
+fp run-equal
+frame64k run-equal
+globals unlinked undefined symbol environ, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor
+iyiagg run-equal
+iyiresult run-equal
+iyiwide run-equal
+jump_dense run-equal
+jump_holes run-equal
+jump_loop run-equal
+jump_sparse run-equal
+jump_widths run-equal
+loop run-equal-crt
+mem run-equal
+narrow_argext run-equal
+narrow_asm refused main: inline asm statement 'mov %rax, #128' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads
+narrow_call run-equal
+narrow_cmpxchg run-equal
+narrow_i1 run-equal
+narrow_param run-equal
+narrow_signext run-equal
+narrow_switch run-equal
+ovf run-equal
+rmw run-equal
+structs refused mkhfa2: a result of 16 bytes is returned through sret: Win64 returns 1, 2, 4 or 8 bytes in rax
+tls_init run-equal
+tls_loop run-equal
+tls_threads run-equal
+tls_two run-equal
+tls_zero run-equal
+unsigned_conditions run-equal
+walk run-equal
+wide run-equal
+win64_calls run-equal-crt
+win64_globals run-equal
+win64_structs run-equal
+x86_asm_addone run-equal
+x86_asm_clobber run-equal
+x86_asm_explicit run-equal
+x86_asm_memclob run-equal
+x86_asm_naked_const run-equal
+x86_asm_reloc run-equal
+x86_asm_tied run-equal
+x86_asm_yield run-equal
+x86_narrow_asm run-equal

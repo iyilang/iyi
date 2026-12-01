@@ -8,6 +8,12 @@
 class Iyi::Command
   private def mod
     case options.first?
+    when "download"
+      options.shift
+      mod_download
+    when "verify"
+      options.shift
+      mod_verify
     when "dump"
       options.shift
       mod_dump
@@ -39,6 +45,8 @@ class Iyi::Command
     Usage: #{Command.program_name} mod [subcommand]
 
     Subcommand:
+        download [-json] PATH@VERSION...  fetch source and report cache paths
+        verify                   verify downloaded modules against iyi.sum
         tidy [--check]           make iyi.mod and iyi.sum say what the source
                                  imports: add what is missing, remove what
                                  nothing uses, drop sums nothing builds

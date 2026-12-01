@@ -1036,7 +1036,9 @@ prove_mutation "a return of a constant zero" "$REPO/src/compiler/lower/lower.iyi
 prove_mutation "a declared variable is read without a load" "$REPO/src/compiler/lower/lower.iyi" \
   "low.last = downcast(low, v.pointer, read_type.as(Type), v.type, v.already_loaded)" "low.last = downcast(low, v.pointer, read_type.as(Type), v.type, true)" -- lower_core_check || status=1
 prove_mutation "the alloca block is named after the entry block" "$REPO/src/compiler/lower/context.iyi" \
-  'new_blocks(["alloca", "entry"])' 'new_blocks(["entry", "alloca"])' -- lower_core_check context-assert 'CONTEXT FAILED: a function starts with blocks entry,alloca, not alloca,entry' || status=1
+  '    alloca = new_block("alloca")
+    entry = new_block("entry")' '    entry = new_block("entry")
+    alloca = new_block("alloca")' -- lower_core_check context-assert 'CONTEXT FAILED: a function starts with blocks entry,alloca, not alloca,entry' || status=1
 prove_mutation "a bool literal is false" "$REPO/src/compiler/lower/lower.iyi" \
   "return 1_i64" "return 0_i64" -- lower_core_check || status=1
 prove_mutation "a store is aligned to one byte" "$REPO/src/compiler/lower/helpers.iyi" \
@@ -1091,12 +1093,12 @@ prove_mutation "Pointer#malloc refuses a UInt64 count by inverting the size_t ch
 prove_mutation "Cast nil to Pointer emits llvm_nil instead of null pointer" "$REPO/src/compiler/lower/lower.iyi" \
   "      low.last = low.builder.const_null(low.typer.llvm_type(to_type))" "      low.last = llvm_nil(low)" -- lower_core_check || status=1
 prove_mutation "NilableCast branches swap matches and doesnt_match" "$REPO/src/compiler/lower/lower.iyi" \
-  '    doesnt_match_block = blocks[1]
+  '    doesnt_match_block = low.new_block("doesnt_match")
     low.builder.cond_br(cmp, matches_block, doesnt_match_block)
 
     low.builder.position_at_end(doesnt_match_block)
     nil_val = llvm_nil(low)' \
-  '    doesnt_match_block = blocks[1]
+  '    doesnt_match_block = low.new_block("doesnt_match")
     low.builder.cond_br(cmp, doesnt_match_block, matches_block)
 
     low.builder.position_at_end(doesnt_match_block)
@@ -1345,6 +1347,54 @@ if struct_cast_check; then
     '      if !lv.already_loaded' -- struct_cast_check || status=1
 else
   echo "FAIL: struct casts do not match hosted modules"
+  status=1
+fi
+# A folded branch (hosted codegen.cr: visit(If), truthy? and falsey?) lowers its condition for its effects and the
+# kept arm only, and converts the arm's value to the type of the whole expression. The fixtures hold each way a
+# condition folds and each type the arm is converted to; their modules are the hosted ones, function for function.
+folded_branch_check() {
+  "$IYI" build -o "$WORK_NATIVE/port-folded$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/folded.build.log" 2>&1 || { cat "$WORK/folded.build.log"; return 2; }
+  local name
+  for name in "$@"; do
+    "$WORK/port-folded$EXE" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/folded.out" 2> "$WORK/folded.err" || { cat "$WORK/folded.err"; return 2; }
+    awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/folded.out" || return 1
+  done
+}
+echo
+echo "== 2e. A folded branch gives its kept arm the type of the whole expression"
+if folded_branch_check lower_folded_paths lower_folded_shapes lower_folded_effects lower_folded_logic; then
+  echo "  lower_folded_paths, lower_folded_shapes, lower_folded_effects, lower_folded_logic: IR identical to hosted"
+  prove_mutation "a branch folded by a literal keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
+    $'    taken = cond_node.is_a?(BoolLiteral) && cond_node.as(BoolLiteral).value\n    codegen_folded_branch(low, node, taken ? then_node : else_node)' \
+    $'    taken = cond_node.is_a?(BoolLiteral) && cond_node.as(BoolLiteral).value\n    codegen_node(low, taken ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_folded_shapes || status=1
+  prove_mutation "a branch folded by a type test keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
+    $'      taken = negated ? !decided.as(Bool) : decided.as(Bool)\n      codegen_folded_branch(low, node, taken ? then_node : else_node)' \
+    $'      taken = negated ? !decided.as(Bool) : decided.as(Bool)\n      codegen_node(low, taken ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_folded_effects || status=1
+  prove_mutation "a branch folded by a settled condition keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
+    '    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node)' \
+    '    codegen_node(low, settled.as(Bool) ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_folded_logic || status=1
+  prove_mutation "the dropped arm of a settled condition is lowered ahead of the kept one" "$REPO/src/compiler/lower/lower.iyi" \
+    '    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node)' \
+    $'    codegen_node(low, settled.as(Bool) ? else_node : then_node)\n    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node)' -- folded_branch_check lower_folded_effects lower_folded_logic || status=1
+  prove_mutation "a folded type test runs its receiver twice" "$REPO/src/compiler/lower/lower.iyi" \
+    $'        codegen_node(low, folded_obj)\n' \
+    $'        codegen_node(low, folded_obj)\n        codegen_node(low, folded_obj)\n' -- folded_branch_check lower_folded_effects || status=1
+else
+  echo "FAIL: folded branches do not match the hosted modules"
+  awk 'NR<=12' "$WORK/folded.err" "$WORK/folded.out" "$WORK/folded.build.log"
+  status=1
+fi
+if folded_branch_check lower_responds_receiver; then
+  echo "  lower_responds_receiver: IR identical to hosted"
+  prove_mutation "responds_to? does not run a receiver that is not a variable" "$REPO/src/compiler/lower/lower.iyi" \
+    '  return if obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)' \
+    '  return' -- folded_branch_check lower_responds_receiver || status=1
+  prove_mutation "a branch folded by responds_to? keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
+    $'    taken = responds_to_value(low, cond_node.as(RespondsTo))\n    codegen_folded_branch(low, node, taken ? then_node : else_node)' \
+    $'    taken = responds_to_value(low, cond_node.as(RespondsTo))\n    codegen_node(low, taken ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_responds_receiver || status=1
+else
+  echo "FAIL: responds_to? of a receiver that is not a variable does not match the hosted module"
+  awk 'NR<=12' "$WORK/folded.err" "$WORK/folded.out" "$WORK/folded.build.log"
   status=1
 fi
 virtual_ivar_check() {
@@ -1920,8 +1970,8 @@ else
   status=1
 fi
 prove_mutation "a captured block loses its ampersand" "$REPO/src/compiler/lower/fun.iyi" \
-  '      names << "&" + symbol_type(bt)' \
-  '      names << symbol_type(bt)' -- name_block_check || status=1
+  '        text << "&" << symbol_type(bt)' \
+  '        text << symbol_type(bt)' -- name_block_check || status=1
 prove_mutation "a pointer union value stores into a nilable reference union" "$REPO/src/compiler/lower/cast.iyi" \
   '    if TypeQueries.reference_like?(value_type)' \
   '    if !value_type.is_a?(UnionType) && TypeQueries.reference_like?(value_type)' -- lower_core_check lower_nilable_reference_union_assign '^lower: visit\(assign \(Waiter \| Nil\) to \(Fiber \| Waiter \| Nil\) \(union into a non-mixed target, hosted assign_distinct\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1

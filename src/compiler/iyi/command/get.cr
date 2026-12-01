@@ -95,8 +95,8 @@ class Iyi::Command
         next {path, version} if Mod::Fetcher.pseudo_commit(version)
         # Asked of the tags before anything is cloned, so a version that is
         # not there is named beside the ones that are.
-        known = Mod::Fetcher.versions(path)
-        unless known.includes?(version)
+        unless Mod::Fetcher.has_version?(path, version)
+          known = Mod::Fetcher.versions(path)
           listed = known.empty? ? "none" : known.map { |v| "v#{v}" }.join(", ")
           raise Mod::ModError.new("#{path} has no v#{version}; its versions are #{listed}")
         end
@@ -209,10 +209,11 @@ class Iyi::Command
       next if was == selection.version
       old_checkout =
         begin
-          replaced[selection.path]? || Mod::Fetcher.checkout(selection.path, was)
+          replaced[selection.path]? || Mod::Installer.checkout(Mod::Sum.checker(dir, IO::Memory.new), Mod::Selection.new(selection.path, was))
         rescue Mod::ModError
           # The version it moved from cannot be fetched any more - a tag
-          # deleted - so there is nothing to compare, and it is said whole.
+          # deleted - or no longer verifies against iyi.sum, so there is
+          # nothing to compare, and it is said whole.
           lines << "#{selection}, v#{was} no longer fetchable: #{Mod::Reach.of(checkout)}"
           next
         end

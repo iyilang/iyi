@@ -42,6 +42,7 @@ bench/fixtures/decl_enums.iyi
 bench/fixtures/decl_getter_type_leak.iyi
 bench/fixtures/decl_traits_and_impls.iyi
 bench/fixtures/decl_visibility_and_annotations.iyi
+bench/fixtures/deep_class_chain.iyi
 bench/fixtures/diagnostic_typed_mismatch.iyi
 bench/fixtures/expr_associativity.iyi
 bench/fixtures/expr_calls_and_blocks.iyi
@@ -94,6 +95,7 @@ bench/fixtures/loader_if_a.iyi
 bench/fixtures/loader_if_b.iyi
 bench/fixtures/low_gc_barrier.iyi
 bench/fixtures/lowcall_bare_splat_new.iyi
+bench/fixtures/lowcall_block_arg_kept.iyi
 bench/fixtures/lowcall_block_arg_unused.iyi
 bench/fixtures/lowcall_block_args.iyi
 bench/fixtures/lowcall_block_branch_nilable_rw.iyi
@@ -307,6 +309,9 @@ bench/fixtures/lower_exit.iyi
 bench/fixtures/lower_expanded_array.iyi
 bench/fixtures/lower_float.iyi
 bench/fixtures/lower_fold.iyi
+bench/fixtures/lower_folded_effects.iyi
+bench/fixtures/lower_folded_logic.iyi
+bench/fixtures/lower_folded_shapes.iyi
 bench/fixtures/lower_fun_definition_metadata.iyi
 bench/fixtures/lower_generic_ivar.iyi
 bench/fixtures/lower_headed_late.iyi
@@ -350,6 +355,7 @@ bench/fixtures/lower_pointerof_proc_arg.iyi
 bench/fixtures/lower_probe_reuse.iyi
 bench/fixtures/lower_proc_class_scope.iyi
 bench/fixtures/lower_proc_implicit_self.iyi
+bench/fixtures/lower_responds_receiver.iyi
 bench/fixtures/lower_return.iyi
 bench/fixtures/lower_return_bare.iyi
 bench/fixtures/lower_return_last.iyi
@@ -605,6 +611,9 @@ bench/fixtures/norm_unless.iyi
 bench/fixtures/norm_until.iyi
 bench/fixtures/ownty_generic_arg.iyi
 bench/fixtures/ownty_trait_union.iyi
+bench/fixtures/pipeline_emptied_branch_call.iyi
+bench/fixtures/pipeline_folded_branch_store.iyi
+bench/fixtures/pipeline_folded_branch_value.iyi
 bench/fixtures/pipeline_import_cycle.iyi
 bench/fixtures/pipeline_import_cycle_a.iyi
 bench/fixtures/pipeline_import_cycle_b.iyi
@@ -1036,6 +1045,7 @@ bench/fixtures/semty_structs.iyi
 bench/fixtures/semty_virtual_cache.iyi
 bench/fixtures/semtyped_inline_flags.iyi
 bench/fixtures/spawnshare_dead_branch.iyi
+bench/fixtures/spawnshare_names.iyi
 bench/fixtures/spawnshare_process.iyi
 bench/fixtures/stub_refused.iyi
 bench/fixtures/syntax_call_arg_starts.iyi
@@ -1176,6 +1186,8 @@ src/compiler/native/amd64/encode_fn.iyi
 src/compiler/native/amd64/isel.iyi
 src/compiler/native/amd64/opcodes.iyi
 src/compiler/native/amd64/regs.iyi
+src/compiler/native/amd64/win64.iyi
+src/compiler/native/amd64/win64_eh.iyi
 src/compiler/native/asm/inventory.iyi
 src/compiler/native/const_expr.iyi
 src/compiler/native/emit.iyi
@@ -1197,6 +1209,7 @@ src/compiler/native/regalloc_linear.iyi
 src/compiler/native/rt/builtins_text.iyi
 src/compiler/native/rt/start_linux_amd64_text.iyi
 src/compiler/native/rt/start_wasm32_text.iyi
+src/compiler/native/rt/start_windows_amd64_text.iyi
 src/compiler/native/targets.iyi
 src/compiler/native/thread_locals.iyi
 src/compiler/native/wasm/leb.iyi

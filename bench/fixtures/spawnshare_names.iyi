@@ -1,0 +1,30 @@
+# A spawn is `IyiGroup#spawn`, plain or with named parts, and no other method
+# of the group, whatever its name starts with: the runtime's own `spawn_in`,
+# `spawn_pooled` and `spawn_new` are not sites, and neither is this one.
+import std/unit::{Unit}
+
+class IyiGroup
+  def spawn_count(&block : -> Int32) : Int32
+    block.call
+  end
+
+  def spawner(&block : -> Int32) : Int32
+    block.call
+  end
+end
+
+counter = Unit.new { 0 }
+group do |g|
+  g.spawn { 1 } # hosted: parallel
+
+  g.spawn(unit: :same) { 1 } # hosted: stays
+
+  g.spawn(unit: :new) { 1 } # hosted: own
+
+  g.spawn(in: counter) { |n| n + 1 } # hosted: unit
+
+  g.spawn_count { 1 } # hosted: none
+
+  g.spawner { 1 } # hosted: none
+  nil
+end

@@ -67,10 +67,25 @@ if [ "$HOST_ID" = linux-x86_64 ]; then
   NATIVE_TARGET=x86_64-unknown-linux-gnu
   OTHER_TARGET=aarch64-apple-darwin
 fi
+if [ "$HOST_ID" = windows-x86_64 ]; then
+  NATIVE_TARGET=x86_64-pc-windows-msvc
+fi
 
 check_native() {
   local file="$1" libs
   [ -x "$file" ] || { echo "  FAIL: no executable at $file"; return 1; }
+  if [ "$HOST_OS" = windows ]; then
+    # An x86_64 Windows program is a PE image as the own linker writes one: it imports only names the linker's
+    # table lists, each from its DLL of the dependency floor (so nothing from vcruntime140.dll), and is entered at
+    # the start code's first instructions (`and rsp, -16; sub rsp, 32; call`).
+    if ! "$PY" "$(native_path "$REPO/bench/fixtures/native_pe/check_pe.py")" "$(native_path "$file")" \
+        --table "$(native_path "$REPO/src/compiler/native/link/pe_imports.iyi")" --entry-code 4883e4f04883ec20e8 >"$WORK/check_pe.log" 2>&1; then
+      echo "  FAIL: $file is not a PE image of the dependency floor entered at the start code"
+      cat "$WORK/check_pe.log"
+      return 1
+    fi
+    return 0
+  fi
   if [ "$HOST_OS" = linux ]; then
     # An x86_64 Linux program is a static ELF: no interpreter and no dynamic section, so it loads nothing.
     if ! readelf -hW "$file" 2>/dev/null | grep -q 'Machine: *Advanced Micro Devices X86-64' ||
@@ -205,10 +220,10 @@ fi
 echo
 echo "== 3. Measuring the stage-one phase against the committed floor"
 # Phases: none < link < dispatch < build < run.
-# Native build and run are available on Darwin arm64 and on Linux x86_64.
+# Native build and run are available on Darwin arm64, on Linux x86_64 and on Windows x86_64.
 # Other hosts must dispatch and refuse both verbs without writing an output.
 STAGE1_FLOOR="dispatch"
-if [ "$HOST_ID" = darwin-arm64 ] || [ "$HOST_ID" = linux-x86_64 ]; then
+if [ "$HOST_ID" = darwin-arm64 ] || [ "$HOST_ID" = linux-x86_64 ] || [ "$HOST_ID" = windows-x86_64 ]; then
   STAGE1_FLOOR="run"
 fi
 
@@ -279,11 +294,11 @@ check_hello_build() {
   if [ "$expected_rc" -ne 0 ]; then
     echo "  FAIL: hosted hello exited $expected_rc"; cat "$WORK/hello.hosted.stderr"; return 1
   fi
-  rm -f "$WORK/out/hello"
-  invoke_stage1 build "$hello" -o "$WORK/out/hello"
+  rm -f "$WORK/out/hello$EXE"
+  invoke_stage1 build "$hello" -o "$WORK/out/hello$EXE"
   [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
     { show_failure "stage-one hello build exited $RC"; return 1; }
-  execute_native "$WORK/out/hello" || return 1
+  execute_native "$WORK/out/hello$EXE" || return 1
   [ "$NATIVE_RC" -eq "$expected_rc" ] && [ ! -s "$WORK/native.stderr" ] &&
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout" ||
     { echo "  FAIL: stage-one hello differs from the hosted output or status"; return 1; }
@@ -292,26 +307,26 @@ check_hello_build() {
 check_hello_paths() {
   local old_pwd="$PWD" before after
   cd "$WORK" || return 1
-  invoke_stage1 build "$REPO/samples/iyi/hello.iyi" -o out2/hello
+  invoke_stage1 build "$REPO/samples/iyi/hello.iyi" -o "out2/hello$EXE"
   cd "$old_pwd" || return 1
   [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
     { show_failure "build from another directory exited $RC"; return 1; }
-  execute_native "$WORK/out2/hello" && [ "$NATIVE_RC" -eq 0 ] &&
+  execute_native "$WORK/out2/hello$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout" || return 1
   invoke_stage1 build "$REPO/samples/iyi/hello.iyi" -o "$WORK/dir/"
   [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
     { show_failure "directory output exited $RC"; return 1; }
-  execute_native "$WORK/dir/hello" && [ "$NATIVE_RC" -eq 0 ] &&
+  execute_native "$WORK/dir/hello$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout" || return 1
   # `ls -i`, not stat: BSD stat spells it `-f %i` and GNU stat (first on PATH on a
   # GitHub-hosted mac) `-c %i`; ls prints the inode first on both.
-  before="$(ls -i "$WORK/out/hello" | awk '{ print $1 }')"
-  invoke_stage1 build "$REPO/samples/iyi/hello.iyi" -o "$WORK/out/hello"
+  before="$(ls -i "$WORK/out/hello$EXE" | awk '{ print $1 }')"
+  invoke_stage1 build "$REPO/samples/iyi/hello.iyi" -o "$WORK/out/hello$EXE"
   [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
     { show_failure "rebuild exited $RC"; return 1; }
-  after="$(ls -i "$WORK/out/hello" | awk '{ print $1 }')"
+  after="$(ls -i "$WORK/out/hello$EXE" | awk '{ print $1 }')"
   [ "$before" != "$after" ] || { echo "  FAIL: rebuild reused executable inode $before"; return 1; }
-  execute_native "$WORK/out/hello" && [ "$NATIVE_RC" -eq 0 ] &&
+  execute_native "$WORK/out/hello$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout"
 }
 
@@ -326,7 +341,8 @@ check_invalid_sources() {
       grep -q '^Error:' "$WORK/stderr" ||
       { show_failure "invalid source $source exited $RC"; return 1; }
     if [ "$source" = "$WORK/missing.iyi" ]; then
-      grep -Fq "Error: no such file: $source" "$WORK/stderr" ||
+      # The refusal names the file as stage one was given it, which on Windows is the native spelling.
+      grep -Fq "Error: no such file: $(native_path "$source")" "$WORK/stderr" ||
         { show_failure "missing source had the wrong refusal"; return 1; }
     fi
   done
@@ -338,11 +354,11 @@ check_run_path() {
   printf 'alpha\n' >"$WORK/single.expected"
   printf 'def broken(\n' >"$WORK/parse_error.iyi"
   # The explicit-output form lets us inspect a probe executable before a run.
-  rm -f "$WORK/out/probe"
-  invoke_stage1 run -o "$WORK/out/probe" "$WORK/probe.iyi"
+  rm -f "$WORK/out/probe$EXE"
+  invoke_stage1 run -o "$WORK/out/probe$EXE" "$WORK/probe.iyi"
   [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
     { show_failure "run -o exited $RC"; return 1; }
-  check_native "$WORK/out/probe" && empty_tmp || return 1
+  check_native "$WORK/out/probe$EXE" && empty_tmp || return 1
   invoke_stage1 run "$WORK/probe.iyi" -- alpha beta
   [ "$RC" -eq 3 ] && [ ! -s "$WORK/stderr" ] &&
     cmp -s "$WORK/probe.expected" "$WORK/stdout" && empty_tmp ||
@@ -391,6 +407,9 @@ check_unsupported_options() {
   refuse_build --prelude --prelude prelude || failed=1
   refuse_build --prelude --prelude other || failed=1
   refuse_build --target --target "$OTHER_TARGET" || failed=1
+  # Another Windows triple is not this host's target: the code generator has a description for the MSVC
+  # environment and no other.
+  if [ "$HOST_OS" = windows ]; then refuse_build --target --target x86_64-pc-windows-gnu || failed=1; fi
   refuse_build --cross-compile --cross-compile || failed=1
   refuse_build --emit --emit llvm-ir || failed=1
   refuse_build --emit --emit llvm-bc || failed=1
@@ -456,34 +475,40 @@ check_unsupported_options() {
 check_accepted_options() {
   local static_option=()
   [ "$HOST_OS" = linux ] && static_option=(--static)
-  invoke_stage1 build -o "$WORK/out/accepted" --no-debug --frame-pointers always \
+  invoke_stage1 build -o "$WORK/out/accepted$EXE" --no-debug --frame-pointers always \
     --single-module --threads 2 --no-color --error-trace --force --verbose \
     -O 0 --warnings none -f text --target "$NATIVE_TARGET" ${static_option[@]+"${static_option[@]}"} "$REPO/samples/iyi/hello.iyi"
   [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
     { show_failure "accepted options exited $RC"; return 1; }
-  execute_native "$WORK/out/accepted" && [ "$NATIVE_RC" -eq 0 ] &&
+  execute_native "$WORK/out/accepted$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout" || return 1
-  # An empty-prelude program. darwin's calls libSystem's getpid; an x86_64 Linux program links no libc and that
-  # fixture is refused there by the symbol's name (check_calls_c), so Linux builds one that calls nothing.
+  # An empty-prelude program. darwin's calls libSystem's getpid; an x86_64 Linux program links no libc, and the
+  # PE linker's import table lists no getpid, so that fixture is refused there by the symbol's name
+  # (check_calls_c), and Linux and Windows build one that calls nothing.
   local fixture="$REPO/bench/fixtures/lowprim_tuple_metaclass.iyi"
-  [ "$HOST_OS" = linux ] && fixture="$REPO/bench/fixtures/lower_struct_if_join.iyi"
-  IYI_PATH="$REPO/src" "$BOOTSTRAP" build --prelude empty -o "$WORK/out/empty.hosted" "$fixture" \
+  [ "$HOST_OS" != darwin ] && fixture="$REPO/bench/fixtures/lower_struct_if_join.iyi"
+  IYI_PATH="$REPO_NATIVE/src" "$BOOTSTRAP" build --prelude empty -o "$(native_path "$WORK/out/empty.hosted$EXE")" "$(native_path "$fixture")" \
     >"$WORK/hosted-empty.log" 2>&1 || { cat "$WORK/hosted-empty.log"; return 1; }
-  "$WORK/out/empty.hosted" >"$WORK/empty.expected" 2>"$WORK/empty.hosted.stderr"
+  "$WORK/out/empty.hosted$EXE" >"$WORK/empty.expected" 2>"$WORK/empty.hosted.stderr"
   local expected_rc=$?
-  invoke_stage1 build --prelude empty -o "$WORK/out/empty" "$fixture"
+  invoke_stage1 build --prelude empty -o "$WORK/out/empty$EXE" "$fixture"
   [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
     { show_failure "empty-prelude fixture exited $RC"; return 1; }
-  execute_native "$WORK/out/empty" && [ "$NATIVE_RC" -eq "$expected_rc" ] &&
+  execute_native "$WORK/out/empty$EXE" && [ "$NATIVE_RC" -eq "$expected_rc" ] &&
     cmp -s "$WORK/empty.expected" "$WORK/native.stdout"
 }
 
-# x86_64 Linux links no libc: a program that calls a C function is refused at the link by the symbol's name, and
-# nothing is written.
+# x86_64 Linux links no libc, and the PE linker's import table lists no getpid: a program that calls a C function
+# is refused at the link by the symbol's name, and nothing is written.
 check_calls_c() {
   rm -f "$WORK/out/calls-c"
   invoke_stage1 build --prelude empty -o "$WORK/out/calls-c" "$REPO/bench/fixtures/lowprim_tuple_metaclass.iyi"
-  printf 'Error: link: undefined symbol getpid, referenced from object 1\n' >"$WORK/calls-c.expected"
+  if [ "$HOST_OS" = windows ]; then
+    printf 'Error: link: undefined symbol getpid, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor\n' >"$WORK/calls-c.expected"
+    tr -d '\r' <"$WORK/stderr" >"$WORK/stderr.lf" && cp "$WORK/stderr.lf" "$WORK/stderr"
+  else
+    printf 'Error: link: undefined symbol getpid, referenced from object 1\n' >"$WORK/calls-c.expected"
+  fi
   [ "$RC" -eq 1 ] && [ ! -s "$WORK/stdout" ] && [ ! -e "$WORK/out/calls-c" ] && cmp -s "$WORK/calls-c.expected" "$WORK/stderr" ||
     { show_failure "a program that calls C was not refused by the symbol's name (exit $RC)"; return 1; }
 }
@@ -517,13 +542,30 @@ end
 IYI
   cat "$WORK/src/safe/main.iyi" >"$WORK/main.original"
   cat "$WORK/src/safe/helper.iyi" >"$WORK/helper.original"
-  ln "$WORK/src/safe/main.iyi" "$WORK/root-hardlink"
-  ln "$WORK/src/safe/helper.iyi" "$WORK/import-hardlink"
-  ln -s "$WORK/src/safe/helper.iyi" "$WORK/import-symlink"
+  # The aliases are named with the host's executable extension: an `-o` name without an extension gets it (`.exe` on
+  # Windows, as the hosted compiler does), so there an extensionless alias was never the output and the case proved
+  # nothing; `-o root-hardlink.exe` names the hard link itself.
+  # Git Bash answers a plain `ln -s` with a copy, so on Windows the symlink is asked for as a native one
+  # (MSYS=winsymlinks:nativestrict fails rather than copies) and checked to be a link; where the account lacks the
+  # symlink privilege, that one alias is not tried and says so.
+  ln "$WORK/src/safe/main.iyi" "$WORK/root-hardlink$EXE"
+  ln "$WORK/src/safe/helper.iyi" "$WORK/import-hardlink$EXE"
+  local aliases=("$WORK/src/safe/main.iyi" "$WORK/root-hardlink$EXE" "$WORK/src/safe/helper.iyi" "$WORK/import-hardlink$EXE")
+  if [ "$HOST_OS" = windows ]; then
+    if MSYS=winsymlinks:nativestrict ln -s "$WORK/src/safe/helper.iyi" "$WORK/import-symlink$EXE" 2>/dev/null &&
+       [ -L "$WORK/import-symlink$EXE" ]; then
+      aliases+=("$WORK/import-symlink$EXE")
+    else
+      rm -f "$WORK/import-symlink$EXE"
+      echo "host-limited: stage-one source protection through a symlink needs the symlink privilege to make a native link"
+    fi
+  else
+    ln -s "$WORK/src/safe/helper.iyi" "$WORK/import-symlink$EXE"
+    aliases+=("$WORK/import-symlink$EXE")
+  fi
   local verb output
   for verb in build run; do
-    for output in "$WORK/src/safe/main.iyi" "$WORK/root-hardlink" \
-                  "$WORK/src/safe/helper.iyi" "$WORK/import-hardlink" "$WORK/import-symlink"; do
+    for output in "${aliases[@]}"; do
       invoke_stage1 "$verb" --prelude empty -o "$output" "$WORK/src/safe/main.iyi"
       [ "$RC" -eq 1 ] && grep -Fq 'source' "$WORK/stderr" &&
         cmp -s "$WORK/main.original" "$WORK/src/safe/main.iyi" &&
@@ -574,9 +616,9 @@ if [ "$STAGE1_FLOOR" = run ]; then
   case_run "unsupported options" check_unsupported_options
   case_run "resolved source identity protection" check_source_protection
   case_run "library annotations" check_link_annotation
-  if [ "$HOST_OS" = linux ]; then case_run "a program that calls C is refused by the symbol" check_calls_c; fi
+  if [ "$HOST_OS" != darwin ]; then case_run "a program that calls C is refused by the symbol" check_calls_c; fi
 else
-  host_limited 'stage-one native builds, runs, and build/run mutation probes require a host stage one builds for: macOS arm64 or Linux x86_64'
+  host_limited 'stage-one native builds, runs, and build/run mutation probes require a host stage one builds for: macOS arm64, Linux x86_64 or Windows x86_64'
   case_run "build and run refuse this host" check_other_host
 fi
 case_run "unsupported commands" check_unsupported_verb
@@ -638,9 +680,9 @@ check_dispatch_regresses() {
 check_build_regresses() {
   build_mutant || return 2
   [ "$primary_ok" -eq 1 ] || { echo "  hello baseline failed; mutation detection is unproven"; return 2; }
-  rm -f "$WORK/out/mut-build"
-  invoke_stage1 build "$REPO/samples/iyi/hello.iyi" -o "$WORK/out/mut-build"
-  if [ "$RC" -eq 0 ] && [ ! -e "$WORK/out/mut-build" ]; then return 1; fi
+  rm -f "$WORK/out/mut-build$EXE"
+  invoke_stage1 build "$REPO/samples/iyi/hello.iyi" -o "$WORK/out/mut-build$EXE"
+  if [ "$RC" -eq 0 ] && [ ! -e "$WORK/out/mut-build$EXE" ]; then return 1; fi
   return 0
 }
 
@@ -649,6 +691,17 @@ check_run_regresses() {
   [ "$run_ok" -eq 1 ] || { echo "  run baseline failed; mutation detection is unproven"; return 2; }
   invoke_stage1 run "$WORK/probe.iyi" -- alpha beta
   if [ "$RC" -eq 0 ] && cmp -s "$WORK/probe.expected" "$WORK/stdout"; then return 1; fi
+  return 0
+}
+
+# Windows: `--target` with another Windows triple must be refused. A stage one that takes it builds this host's
+# MSVC program under the other triple's name.
+check_windows_triple_regresses() {
+  build_mutant || return 2
+  [ "$primary_ok" -eq 1 ] || { echo "  hello baseline failed; mutation detection is unproven"; return 2; }
+  rm -f "$WORK/out/mut-gnu$EXE"
+  invoke_stage1 build -o "$WORK/out/mut-gnu$EXE" --target x86_64-pc-windows-gnu "$REPO/samples/iyi/hello.iyi"
+  if [ "$RC" -eq 0 ] && [ -e "$WORK/out/mut-gnu$EXE" ]; then return 1; fi
   return 0
 }
 
@@ -676,6 +729,18 @@ if [ "$STAGE1_FLOOR" = run ]; then
     mutations_caught=$((mutations_caught + 1))
   else
     status=1
+  fi
+  if [ "$HOST_OS" = windows ]; then
+    mutations_run=$((mutations_run + 1))
+    if prove_mutation "another Windows triple is taken for this host's target" "$REPO/src/compiler/command/execute.iyi" \
+      ' && target.linux? == host.linux? && target.msvc? == host.msvc?' ' && target.linux? == host.linux?' \
+      -- check_windows_triple_regresses; then
+      mutations_caught=$((mutations_caught + 1))
+    else
+      status=1
+    fi
+  else
+    host_limited "mutation: another Windows triple is taken for this host's target: its detector builds on a Windows x86_64 host"
   fi
 fi
 if tripwire_fired "$WORK/tripwire.log"; then

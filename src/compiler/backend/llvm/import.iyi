@@ -100,6 +100,10 @@ pub def vk_null_pointer : Int32
   20
 end
 
+pub def vk_constant_token_none : Int32
+  21
+end
+
 pub def vk_inline_asm : Int32
   23
 end
@@ -194,6 +198,26 @@ end
 
 pub def op_landingpad : Int32
   59
+end
+
+pub def op_cleanupret : Int32
+  61
+end
+
+pub def op_catchret : Int32
+  62
+end
+
+pub def op_catchpad : Int32
+  63
+end
+
+pub def op_cleanuppad : Int32
+  64
+end
+
+pub def op_catchswitch : Int32
+  65
 end
 
 pub def op_fneg : Int32
@@ -624,6 +648,11 @@ class ModuleImporter
       result = types.array_of(element, LibLLVM.get_array_length2(ref).to_i64)
     elsif kind == 9
       result = function_type(ref)
+    elsif kind == 16
+      # LLVMTokenTypeKind: the value of a catchswitch, catchpad or cleanuppad, which is how a handler is written for
+      # an MSVC target. The IR names a funclet's pad by a value of type ptr, as its reader and builder do: the
+      # value is never loaded or stored, only named by the pads and returns that belong to it.
+      result = types.ptr(0)
     else
       refuse("an LLVM type of kind #{kind} is not an IR type")
     end
@@ -939,7 +968,8 @@ class ModuleImporter
       built = factory.poison(ty)
     elsif LibLLVM.is_undef(ref) != 0
       built = factory.undef(ty)
-    elsif kind == vk_null_pointer
+    elsif kind == vk_null_pointer || kind == vk_constant_token_none
+      # `none`, the parent of a pad at the top of a function, is the null of the pads' type.
       built = factory.null_pointer(ty)
     elsif kind == vk_constant_int
       if ty.int? && ty.bits > 64
@@ -1266,6 +1296,26 @@ class ModuleImporter
     if opcode == op_landingpad
       return landing_pad_instruction(ref, result_type, name)
     end
+    if opcode == op_catchswitch
+      return catch_switch_instruction(ref, name)
+    end
+    if opcode == op_catchpad || opcode == op_cleanuppad
+      return funclet_pad_instruction(ref, opcode == op_catchpad ? Op::CatchPad : Op::CleanupPad, name)
+    end
+    if opcode == op_catchret
+      pad = value_of(LibLLVM.get_operand(ref, 0))
+      target = block_of(LibLLVM.get_successor(ref, 0))
+      return nil if failed?
+      return Inst.new(Op::CatchRet, void_t, [pad] of Value, 0_i64, nil, [target] of Block, no_cases, "")
+    end
+    if opcode == op_cleanupret
+      pad = value_of(LibLLVM.get_operand(ref, 0))
+      targets = [] of Block
+      unwind = LibLLVM.get_unwind_dest(ref)
+      targets << block_of(unwind) if unwind.address != 0
+      return nil if failed?
+      return Inst.new(Op::CleanupRet, void_t, [pad] of Value, targets.empty? ? 0_i64 : 1_i64, nil, targets, no_cases, "")
+    end
     refuse("#{llvm_opcode_name(opcode)} is not an IR operation")
     nil
   end
@@ -1381,6 +1431,42 @@ class ModuleImporter
     Inst.new(Op::LandingPad, result_type, args, cleanup, nil, [] of Block, [] of Int64, name)
   end
 
+  # A catchswitch: its parent pad (`none` at the top of a function), its handlers, and the pad it unwinds to when
+  # no handler takes the exception, which is the last target and is flagged in aux_int (ir/builder.iyi).
+  def catch_switch_instruction(ref : LibLLVM::ValueRef, name : String) : Inst?
+    parent = value_of(LibLLVM.get_operand(ref, 0))
+    count = LibLLVM.get_num_handlers(ref).to_i32
+    targets = [] of Block
+    if count > 0
+      handlers = Pointer(LibLLVM::BasicBlockRef).malloc(count.to_u64)
+      LibLLVM.get_handlers(ref, handlers)
+      k = 0
+      while k < count
+        targets << block_of(handlers[k])
+        k = k + 1
+      end
+    end
+    unwind = LibLLVM.get_unwind_dest(ref)
+    targets << block_of(unwind) if unwind.address != 0
+    return nil if failed?
+    Inst.new(Op::CatchSwitch, @ir.types.ptr(0), [parent] of Value, unwind.address != 0 ? 1_i64 : 0_i64, nil, targets, [] of Int64, name)
+  end
+
+  # A catchpad or a cleanuppad: the parent (the catchswitch, or the enclosing pad) first, then the pad's own
+  # arguments, which for the C++ personality are the type descriptor, the adjectives and the catch object's slot.
+  def funclet_pad_instruction(ref : LibLLVM::ValueRef, op : Op, name : String) : Inst?
+    count = LibLLVM.get_num_operands(ref)
+    args = [value_of(LibLLVM.get_operand(ref, count - 1))] of Value
+    n = LibLLVM.get_num_arg_operands(ref)
+    k = 0
+    while k < n
+      args << value_of(LibLLVM.get_arg_operand(ref, k))
+      k = k + 1
+    end
+    return nil if failed?
+    Inst.new(op, @ir.types.ptr(0), args, 0_i64, nil, [] of Block, [] of Int64, name)
+  end
+
   def enclosing_personality(ref : LibLLVM::ValueRef) : Value?
     fn_ref = LibLLVM.get_basic_block_parent(LibLLVM.get_instruction_parent(ref))
     personality = LibLLVM.has_personality_fn(fn_ref) != 0 ? LibLLVM.get_personality_fn(fn_ref) : Pointer(Void).new(0_u64)
@@ -1395,8 +1481,12 @@ class ModuleImporter
   # body (`__crystal_main`, or `__iyi_main` under iyi's prelude) is a def in all but name: the hosted compiler
   # gives it the root expression's type as its result, aggregates included, and its one caller drops that
   # value (codegen.cr 303-308, 737), which a C-convention signature cannot carry unlowered. It is `Iyi`.
+  # For an MSVC target the hosted compiler writes every character of a def's name that is not a letter, a digit
+  # or `_` as `.XX.` (`Iyi.safe_mangling`, codegen.cr:3702), so the two leading characters are `.2A.` and `.7E.`
+  # there, and still nothing C can be named so.
   def convention_of(name : String) : CallConv
     return CallConv::Iyi if name.starts_with?("*") || name.starts_with?("~")
+    return CallConv::Iyi if @ir.target.msvc? && (name.starts_with?(".2A.") || name.starts_with?(".7E.")) # msvc-def-names
     return CallConv::Iyi if name == "__crystal_main" || name == "__iyi_main"
     CallConv::C
   end

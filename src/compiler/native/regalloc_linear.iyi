@@ -99,8 +99,9 @@ def int_row(n : Int32, value : Int32) : Array(Int32)
   acc
 end
 
-# The blocks a block can transfer control to: its branch targets, and the next block when control can fall
-# through its end.
+# The blocks a block can transfer control to: its branch targets, the next block when control can fall through
+# its end, and where the unwinder resumes the function after an invoke in it (MBlock#eh_succs): a value live there
+# is live across the invoke's call, so it is given a callee-saved register or a frame slot.
 pub def block_successors(fn : MFunction, b : Int32) : Array(Int32)
   acc = [] of Int32
   block = fn.blocks[b]
@@ -122,6 +123,7 @@ pub def block_successors(fn : MFunction, b : Int32) : Array(Int32)
   if falls && b + 1 < fn.blocks.size
     acc << (b + 1)
   end
+  block.eh_succs.each { |s| acc << s }
   acc
 end
 

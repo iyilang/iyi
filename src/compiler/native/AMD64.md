@@ -1,8 +1,10 @@
-# The x86_64 Linux target of the native backend
+# The x86_64 targets of the native backend: Linux and Windows
 
 What `compiler/native/amd64/` does, and what it refuses. The shared passes
 (regalloc, the frame, mir_clean, the MIR dump, the driver) are the aarch64
-backend's; they reach a target through `target.iyi` and `targets.iyi`.
+backend's; they reach a target through `target.iyi` and `targets.iyi`. The
+sections below describe x86_64 Linux; "Win64" near the end says what differs
+for x86_64 Windows, which shares the selector, the allocator and the encoder.
 
 ## The seam
 
@@ -14,9 +16,10 @@ backend's; they reach a target through `target.iyi` and `targets.iyi`.
 | the description, the selector, the encoder | `targets.iyi`: `target_desc`, `select_mir`, `encode_mir` |
 
 `target_desc` gives a module whose triple names x86_64 Linux the System V
-description (`amd64/abi.iyi`) and one that names aarch64 darwin or Linux
+description (`amd64/abi.iyi`), one that names x86_64 Windows with the MSVC
+environment the Win64 description, and one that names aarch64 darwin or Linux
 aarch64's. Any other triple is refused by name (`no native target for
-x86_64-pc-windows-msvc`): nothing falls back to another target's code.
+wasm32-wasi`): nothing falls back to another target's code.
 
 ## The MIR opcodes (`amd64/opcodes.iyi`, `XOp`)
 
@@ -39,6 +42,7 @@ normalised (`Movsx`, or `AndImm 1` for i1).
 | SSE2 scalar | `FAdd` `FSub` `FMul` `FDiv` `FSqrt` `CvtI2F` `CvtF2I` `CvtF2F` |
 | atomics | `LockCmpxchg` `LockXadd` `Xchg` `Mfence` |
 | inline asm | `InlineAsm` |
+| Windows | `Push` `Pop` (the prologue's and the epilogue's callee-saved registers), `LoadGs` `LeaSecRel` (a thread-local's address), `LeaCont` `CatchRet` `CleanupRet` (a catch's continuation, and a funclet's return) |
 
 `MovImm` is `mov r32, imm32` for a value of at most 32 unsigned bits (the
 32-bit move clears the upper half), `mov r64, simm32` for a negative one of 32
@@ -295,15 +299,15 @@ processor tests and the SSE4.1 and FMA statements of `float.iyi`):
 
 | Statements | Operands |
 |---|---|
-| `syscall` `ret` `retq` `hlt` `ud2` `nop` `pause` `mfence` `cpuid` `xgetbv` | none |
+| `syscall` `ret` `retq` `hlt` `int3` `ud2` `nop` `pause` `mfence` `cpuid` `xgetbv` | none |
 | `movq` | two 64-bit registers; an immediate or a register to a register or to memory; memory to a register |
 | `movb` | an immediate or a byte register to memory; memory to a byte register |
 | `leaq` | memory to a register |
 | `pushq` `popq` | a 64-bit register |
 | `addq` `subq` `andq` `orq` `xorq` `cmpq` | an immediate or a register, to a register |
-| `testq` | two registers |
+| `testq` | two registers, or a register and memory |
 | `call` `callq` `jmp` | a symbol (rel32 with the branch relocation), or `*%reg` |
-| `jmp` and the conditional jumps | a numeric local label, `1f` or `1b`; `1:` defines one |
+| `jmp` and the conditional jumps | a numeric local label, `1f` or `1b`; `1:` defines one, alone or in front of a statement |
 | `movups` | memory to an xmm register, or an xmm register to memory |
 | `roundsd` | an immediate and two xmm registers |
 | `vfmadd213sd` `vfmadd213ss` | three xmm registers |
@@ -363,7 +367,7 @@ Each is refused by name, with the function, and no object is written.
 | an intrinsic outside the overflow family, trap, expect, assume, donothing, memcpy, memmove, memset, sqrt, fabs, copysign and the ten above (aarch64 lowers the same list) | `intrinsic ctpop is not lowered for x86_64 yet` |
 | `frem`, which aarch64 does not lower either | `FRem is not lowered for x86_64` |
 | a C result over 16 bytes without an sret parameter | `a result over 16 bytes is returned through sret` |
-| exception pads | `a reachable exception pad (...) is a named error: iyi emits no exception tables` |
+| exception pads: a `landingpad` or `resume` (the Itanium model) on any target, and a funclet pad (`catchswitch`, `catchpad`, `cleanuppad`) on any target but x86_64 Windows, which lowers them (see "Exception funclets") | `a reachable exception pad (...) is a named error: iyi emits no exception tables`; `an exception funclet (catchswitch, catchpad, cleanuppad) is lowered for x86_64 Windows only` |
 
 `frem` and `ctpop` are refused because aarch64 refuses them
 (`FRem is not lowered in this slice`; `ctpop` is not in its
@@ -380,10 +384,12 @@ can reach it, because a narrower one divides canonical 64-bit values.
 
 ## Programs
 
-`backend/native.iyi`, `iyi-compile-native --target x86_64-unknown-linux-gnu`
-and stage one's `build` and `run` on a Linux x86_64 host take this target.
-darwin stays `iyi-compile-native`'s default, and IR for the other target is
-refused by its target (`the module's target is not aarch64-apple-darwin`).
+This section is x86_64 Linux's; "Win64" below has its own "Programs" for
+x86_64 Windows. `backend/native.iyi`,
+`iyi-compile-native --target x86_64-unknown-linux-gnu` and stage one's
+`build` and `run` on a Linux x86_64 host take this target. darwin stays
+`iyi-compile-native`'s default, and IR for another target is refused by its
+target (`the module's target is not aarch64-apple-darwin`).
 
 A program is three objects, linked in memory by `link/elf_exe.iyi` with the
 entry `_start` (`driver.iyi`: `native_program_objects`,
@@ -428,24 +434,574 @@ And from the typed front end (`lower/`): a thread-local class variable takes
 the accessor path darwin takes, and `IyiThread.program_calls_c?` folds to no,
 since a program that calls C does not link.
 
-## Win64, not selectable yet
+## Win64
 
-`amd64/abi.iyi` carries the Win64 tables (`x86_64_target(true)`,
-`win64_by_value`, `win64_slot`, the callee-saved list), and `target_desc`
-refuses an x86_64 Windows triple. Two things are missing, and whoever makes
-the target selectable has to do both in the same change:
+A module whose triple is `x86_64-pc-windows-msvc`, or `x86_64-windows-msvc`
+as the hosted compiler writes it, is compiled with `x86_64_target(true)` and
+written as a COFF object (`obj/coff.iyi`, through `native_cg obj`). The
+selector, the allocator and the encoder are the ones above. What differs is
+the description's register sets, the C convention's walk, the frame, the
+unwind data, how a symbol and a thread-local are reached, and what is
+refused. The references are Microsoft's "x64 calling convention" and "x64
+exception handling", and what LLVM emits for the target.
 
-- **There is no Win64 argument walk.** `win64_by_value` and `win64_slot` say
-  where one argument goes; nothing assigns a call with them. The selector
-  calls `sysv_assign_call` and `sysv_assign_return` for every C call, which
-  is wrong for Win64's positional slots, shadow space and by-reference
-  aggregates.
-- **A callee-saved xmm register is saved as 8 bytes.** `frame.iyi` marks a
-  callee-saved floating-point register's save and restore (`m.fp`), and
-  `encode_fn.iyi`'s `store` and `load` write them with `movsd`. System V has
-  no callee-saved xmm register, so this is never reached there. Win64 keeps
-  the low 128 bits of xmm6..xmm15 across a call: the save slot must be 16
-  bytes, 16-byte aligned, and written with `movaps` or `movups`.
+### Registers
+
+| Set | Registers |
+|---|---|
+| integer arguments | rcx rdx r8 r9 |
+| floating-point arguments | xmm0..xmm3 |
+| callee-saved | rbx rbp rdi rsi r12..r15, and the low 128 bits of xmm6..xmm15 |
+| volatile | rax rcx rdx r8 r9 r10 r11, xmm0..xmm5 |
+| spill scratch | r10 r11, xmm4 xmm5 |
+| internal results | rax rdx rcx r8, xmm0..xmm3 |
+
+rdi and rsi are callee-saved here and volatile under System V, so nothing in
+the selector names them: the registers an inline asm operand may be fixed to
+are the description's volatile ones.
+
+### The C convention (`win64_assign_call`, `win64_assign_return`)
+
+Argument i has slot i whatever came before it. The first four slots are
+rcx rdx r8 r9 for an integer or a pointer and xmm0..xmm3 for a float or a
+double; slot i from the fifth on is the 8 bytes at `8 * i` of the outgoing
+area. The area's first 32 bytes are the callee's to write (the shadow
+space), so it is never under 32 bytes when a function calls C, a runtime
+helper included.
+
+| Value | Where it travels |
+|---|---|
+| an integer, a pointer | its slot's integer register, or its stack slot |
+| a float, a double | its slot's xmm register, or its stack slot; in a variadic call a register one is copied into the slot's integer register too, because the callee reads its register arguments from there |
+| an aggregate of 1, 2, 4 or 8 bytes | by value in its slot, in the integer register even when it holds a float |
+| any other aggregate, and an i128 | by the address of a copy the caller makes in its own frame (16-byte aligned for an i128) |
+| a `byval` argument | the address of a copy the caller makes, as LLVM does for the target |
+| an `sret` pointer | the first argument, rcx; the function returns it in rax |
+| a result | rax, or xmm0 for a float or a double; an aggregate of 1, 2, 4 or 8 bytes in rax; an i128 in xmm0 whole, as clang returns an `__int128` |
+
+A C result of any other size is written with `sret` in the IR, as the hosted
+front end writes it (`src/compiler/iyi/codegen/fun.cr:837` adds `StructRet`
+when the ABI says so, and for Windows `abi/x86.cr` says so for every size but
+1, 2, 4 and 8); one written as a value is refused. The selector adds no
+hidden pointer of its own: it lowers the convention the IR states.
+
+An i128 follows clang's C convention for the target, and not what LLVM does
+with an `i128` it is handed as a value. The four producers, as the review of
+this target measured them on Windows 10.0.26200 with clang 23.1.1 and `llc`:
+
+| Producer | An i128 argument | An i128 result |
+|---|---|---|
+| this backend | the address of a 16-byte copy, in the slot | xmm0, all 16 bytes |
+| clang, a C `__int128` | a pointer in the slot (`movq (%rcx), %rax`) | `<2 x i64>` in xmm0 |
+| LLVM, an IR `i128` | two integer slots (rcx:rdx, r8:r9) | rax:rdx |
+| the hosted front end, a C `fun` | IR `i128`, so LLVM's form | IR `i128`, so LLVM's form |
+
+In one image, a native caller got 6 where 6 was expected from a clang C
+callee and 5 where 5 was expected from a clang C result, and 2241428553812
+and 0 from callees LLVM lowered from IR `i128`. So native code and C agree,
+native code agrees with itself (the runtime helpers, `__iyi_native_divti3`
+and the others, are called by the same rule from both sides), and the one
+mismatch is the hosted compiler's: its Windows code calls a C function that
+takes or returns an `__int128` by a convention no C compiler uses, whatever
+this backend does. `src/compiler/lower/NEEDS.md` ("Notes for the owners")
+records that for the hosted compiler.
+
+The internal convention is the C convention's walk for every call whose
+arguments are all scalars (integers of at most 64 bits, pointers, floats
+and doubles): positional slots, and the fifth argument on above the 32
+bytes of shadow space. A proc can hold a def or a C function (std/socket
+reads `AcceptEx` and `ConnectEx` into one from `WSAIoctl`), the IR of a call
+through it says nothing of which, and the hosted build passes both as C, so
+with one placement for both such a call cannot disagree with its callee;
+the results of those signatures agree already (rax, or xmm0 for a float).
+A call with an aggregate or an i128 argument keeps `lower.iyi`'s walk: four
+integer and four floating-point leaves in registers, each class counted on
+its own, the rest in 8-byte slots of the outgoing area with no shadow space
+under them. Results are in rax rdx rcx r8 and xmm0..xmm3, and the address of
+a result that travels in memory arrives in rax, as on Linux.
+
+### The frame (`amd64/win64.iyi`)
+
+```
+            +---------------------------+
+rbp + 48 -> | incoming stack arguments  |   the fifth argument on
+rbp + 16 -> | the shadow space          |
+rbp +  8 -> | return address            |
+rbp      -> | saved rbp                 |   push rbp
+            | saved rbx rdi rsi r12..15 |   push, each one the function writes
+            +---------------------------+
+            | allocas and spill slots   |   each at its alignment
+            | saved xmm6..xmm15         |   16 bytes each at a 16-byte boundary
+rsp      -> | outgoing arguments        |   at least 32 bytes when the function calls C
+            +---------------------------+   sub rsp, frame_size
+```
+
+The prologue is `push rbp`, a push for each callee-saved general register
+the function writes, the allocation, `lea rbp, [rsp + frame_size + 8 *
+pushes]`, and a `movaps` for each callee-saved xmm register it writes. rsp
+is 8 past a 16-byte boundary at entry: the frame is a multiple of 16 after
+an even number of pushes and 8 more after an odd one, so rsp is on a
+boundary at every call and every xmm save. rsp does not move after the
+prologue.
+
+An allocation of a page or more is `mov eax, size; call __chkstk; sub rsp,
+rax`: the probe touches each page down to the new stack pointer and changes
+no register. rax may hold the address of an internal result, so the
+sequence keeps it in r11, which carries nothing at a function's entry: `mov
+r11, rax` before and `mov rax, r11` after. The start code defines
+`__chkstk` for an image the PE executable linker writes, and the C runtime
+for one it links.
+
+The epilogue is the one the unwinder recognises: the `movaps` restores,
+then `add rsp, frame_size`, the pops in reverse order, `pop rbp` and `ret`.
+
+### Unwind data
+
+Every function with a prologue has a row in `.pdata` (its first byte, the
+byte after its last, and its UNWIND_INFO, each an image-relative address
+with an `IMAGE_REL_AMD64_ADDR32NB` relocation) and its UNWIND_INFO in
+`.xdata`: version 1, no handler, and one code per prologue instruction that
+moves rsp or saves a register, at the offset the instruction ends:
+`UWOP_PUSH_NONVOL` for each push, `UWOP_ALLOC_SMALL` or `UWOP_ALLOC_LARGE`
+for the allocation (the `sub` after `__chkstk` for a probed frame; two
+slots up to 524,280 bytes and three past that), and `UWOP_SAVE_XMM128` for
+each `movaps`. The description names no frame register: rbp is the base the
+selector reads incoming arguments from, and the unwinder finds every frame
+from rsp. `win64_unwind_info` reads the codes back from the prologue's own
+instructions, each encoded by the function encoder, so a code's offset is
+the object's. A naked function has no prologue and no row.
+
+`SizeOfProlog` is the offset at which the last instruction with an unwind
+code ends. Microsoft's text calls the field the "length of the function
+prolog in bytes"; what a prologue's instructions without a code count for is
+settled by what clang writes, and clang counts to the last coded one too.
+For `long long realign(long long x) { _Alignas(64) volatile char buf[64];
+... }` clang 21.1.8 emits `push rbp` (ends at 1), `sub rsp,
+0xb0` (8), `lea rbp, [rsp + 0x80]` (0x10, `SET_FPREG`) and then `and rsp,
+-0x40` (0x14), which sets the frame up and has no code, and state
+`PrologSize: 16`. So `lea rbp` here, and `mov rax, r11` after a probe, lie
+past the stated size, as clang's `and` does: a function of `push rbp; lea
+rbp, [rsp]` states 1. The unwinder reads the field only to tell which codes
+have run, and every code is at or before it; single-stepping 229
+instruction boundaries of five frame shapes through `RtlVirtualUnwind` gave
+the caller's rip, rsp and callee-saved registers at each.
+
+`UWOP_SAVE_XMM128_FAR` is never written. A save lies just above the
+outgoing arguments, and `UWOP_SAVE_XMM128` reaches 1,048,560 bytes above
+rsp, so only a function that calls with more than 131,070 arguments would
+need the far form; it is refused by name.
+
+### Symbols, data and thread-locals
+
+A COFF object has no GOT. Every symbol is addressed rip-relative (`lea` with
+`IMAGE_REL_AMD64_REL32`), a call is `call sym`, and the linker gives an
+imported function the address of its thunk; a pointer in data is
+`IMAGE_REL_AMD64_ADDR64`. A jump table's entries are such pointers, in
+`.rdata`: the loader slides a read-only section's entries too.
+
+A thread-local's address is what LLVM emits for the target, whatever model
+the IR names:
+
+```
+lea  r, [rip + _tls_index]        the image's index, which the loader stores
+mov  i, dword [r]
+mov  b, gs:[0x58]                 LoadGs: the thread's array of blocks, from the TEB
+mov  b, [b + i * 8]               the image's block
+lea  d, [b + sym@SECREL]          LeaSecRel, IMAGE_REL_AMD64_SECREL
+```
+
+The storage is in `.tdata` and `.tbss`, which the COFF writer names
+`.tls$`. The PE executable linker defines `_tls_index` and the TLS
+directory; in a link by another linker the C runtime does.
+
+### The thread environment block
+
+`%gs` is based at the thread environment block (TEB), and the block's word
+at 0x30 is its own address (`NT_TIB.Self`). A load through a pointer in
+address space 256 is lowered as the Linux `%fs` load is: `mov b, gs:[0x30]`
+(`teb_self`, `LoadGs`), then an ordinary load at `b` plus the pointer, of
+whatever width the IR asks. `threadpointer gs` is `b` itself. That is how
+the hosted front end reads the word of the TEB a loop's preemption check
+polls (`load volatile i64, ptr addrspace(256) %slot`, in a program that
+reaches the worker pool), and the stack's bounds (0x8 and 0x10) and the
+thread's array of thread-local blocks (0x58) are words of the same block.
+
+No store through `%gs` is lowered, and none is needed: nothing the runtime
+is compiled from writes a word of the TEB from the IR. The fiber switch
+writes the stack's base, its limit and the guaranteed stack bytes
+(`gs:[0x8]`, `gs:[0x10]`, `gs:[0x1478]`) in its naked asm template, and the
+runtime reads `gs:[0x8]`, `gs:[0x10]` and `gs:[0x30]` in asm statements
+too; `amd64/asm.iyi` assembles each.
+
+### Refused on Windows
+
+| Construct | Refusal |
+|---|---|
+| a C result that is not 1, 2, 4 or 8 bytes, written as a value: the IR states no `sret`, which the hosted front end adds for a C `fun` on Windows, so IR compiled for Windows carries it and IR retargeted from another convention (`calls.ir`, `structs.ir`) does not | `a result of 16 bytes is returned through sret: Win64 returns 1, 2, 4 or 8 bytes in rax` |
+| a function that saves an xmm register and calls with more than 131,070 arguments | `xmm6 is saved 1048576 bytes above the stack pointer, and an unwind code reaches 1048560: the outgoing arguments of a call in this function are too many` |
+| `threadpointer` of a kind other than `gs` | `threadpointer 0 is not read on this target: x86_64 Windows reads %gs` |
+| a load through `%fs` (address space 257) | `a load through a pointer in address space 257 is not lowered for x86_64 Windows: %fs is no thread pointer there` |
+| a store, `cmpxchg`, `atomicrmw`, `memset`, `memcpy`, `memmove` or a `byval` copy through `%gs` (address space 256) | `a store through a pointer in address space 256 is not lowered for x86_64` |
+| the asm statement `movq $sym@TPOFF, %reg` | `an asm `@TPOFF` read is not lowered for x86_64 Windows: a thread-local is reached through _tls_index` |
+| a pad inside a cleanup funclet (a `catchswitch` or `cleanuppad` whose parent is a `cleanuppad`, a catch nested in a cleanup), which clang compiles; the hosted front end writes no `cleanuppad` | `a cleanup funclet holds a pad of its own: a cleanup for the C++ personality takes no exceptional action` |
+
+Everything in "Not supported yet" above is refused on Windows with the same
+text. Inline asm is assembled as on Linux; a template that names System V's
+argument registers is a System V program, which is why the two naked
+fixtures are held as `win64_naked.ir`, with the templates written for rcx
+and rdx. A variadic function's own body (`va_start`) is not lowered on
+either target. A funclet pad is lowered, with the tables of the C++
+exception model ("Exception funclets" below); a `landingpad` is refused
+as on Linux.
+
+### What holds it
+
+`bench/native_win64_codegen_exercise.sh`, on every host and in full on
+Windows x86_64:
+
+- `bench/native_win64_codegen.floor`, exact: each `native_cg` fixture,
+  retargeted, is `run-equal` (equal to its hosted twin through the PE
+  executable linker with the natively compiled start code, and linked by
+  clang with the C runtime), `run-equal-crt` (the C runtime's link only:
+  the two that print `%g`), `unlinked` (an object the linker refuses by a
+  name: the one that reads libc's `environ`) or `refused`, with the text.
+- three fixtures have Windows twins, each held to the hosted program of the
+  fixture it stands in for: the two that return more than 8 bytes as a
+  value (through `sret` here) and the one that reads `environ`. The two
+  whose naked templates read System V's argument registers are left out:
+  their hosted programs do not build for Windows, and `win64_naked.ir` is
+  their program, against a C twin.
+- `fixtures/native_win64_cg/check_obj.py` on every object, on every host: it
+  decodes each prologue from the bytes of `.text` and requires the function
+  table, the UNWIND_INFO codes, the `__chkstk` form of a frame of a page or
+  more, rsp on a 16-byte boundary, and a read of `_tls_index` beside every
+  thread-local offset. It decodes each thread-local address too, and
+  requires one read of `gs:[0x58]` and one shift, left by 3: an
+  executable's index is 0, so no run shows the scale. `llvm-readobj
+  --unwind` must list the same rows.
+- every object links through the PE executable linker behind the natively
+  compiled start code, and `fixtures/native_pe/check_pe.py` inspects the
+  image, on every host. Where no clang writes a COFF object, the fixtures'
+  names come from `link_stub.ir` and the image is never run.
+- `win64_abi.ir` against clang-compiled C in both directions: mixed integer
+  and floating-point positions, arguments past the fourth, aggregates of 1,
+  2, 3, 4, 8, 16 and 24 bytes in registers, by reference and on the stack,
+  results in rax and through a hidden pointer that must come back in rax,
+  `byval`, variadic calls, an i128 by reference and in xmm0, a callee that
+  writes its shadow space, the stack's alignment at calls from frames with
+  odd and even pushes and from a probed frame, and every callee-saved
+  register, which a C caller fills with sentinels: the general ones and all
+  128 bits of xmm6..xmm15.
+- `win64_frames.ir` against its C twin: an internal result in memory from a
+  frame that calls `__chkstk`, six integers and six doubles under the
+  internal convention, and values held in callee-saved registers across
+  internal calls. `win64_naked.ir` against its C twin: two naked functions
+  that read their arguments from rcx and rdx. `win64_teb.ir` against its C
+  twin: `threadpointer gs` and loads through `%gs` of 64 and 32 bits, at
+  constant offsets and at one that arrives as an argument, each held to
+  what the system documents at that word of the TEB.
+- `win64_indirect.ir` against clang-compiled C in both directions: six
+  integers and mixed floating-point positions through function pointers,
+  a pointer loaded from data initialised with an import, C calling
+  native functions through pointers, a proc that holds a C function called
+  under the internal convention (`iyicc`) with six integers and with the
+  mixed five, and C calling a def of the mixed five through a pointer.
+- `win64_unwind.ir`: four native frames (every callee-saved register
+  saved; more than 512 KiB of locals, whose allocation takes the three-slot
+  code; two pages of locals; the smallest) between C and C. In the image
+  the PE executable linker writes, `RtlCaptureStackBackTrace` returns the
+  return addresses the frame-pointer chain holds. Linked with the C
+  runtime, `RtlLookupFunctionEntry` and `RtlVirtualUnwind` walk out to a
+  caller that filled every callee-saved register with a sentinel, and the
+  context they restore holds every sentinel; and an exception raised in the
+  innermost frame is caught in `main`.
+- a call of 131,070 arguments, which puts an xmm save at the last offset an
+  unwind code reaches, compiles and reads back; one of 131,072 is refused.
+- 24 seeds of `bench/native_amd64_gen.py`, retargeted, against its Python
+  reference, under both allocators.
+- five named refusals, and the target choice: both spellings of the triple
+  give a COFF object, and `wasm32-wasi` and `x86_64-pc-windows-gnu` are
+  refused by name.
+- 26 mutations, each caught: the shadow space dropped; the fifth argument
+  read as if no shadow space lay under it; a floating-point argument in the
+  next slot's register; a 16-byte struct by value; the hidden pointer not
+  returned in rax; an xmm register not saved, saved as 8 bytes, and saved
+  in slots 8 bytes apart; rdi and rsi volatile; a variadic double not
+  copied to its integer register; a `byval` object not copied; the frame's
+  parity; an indirect call through rcx; an internal call of scalars placed
+  by the internal walk; `__chkstk` skipped; an unwind code
+  missing for a push, for an xmm save, wrong for the allocation, and in two
+  slots for an allocation over 512 KiB; an xmm save past a code's reach
+  written; a function table row that ends early; `_tls_index` not read, and
+  scaled by 4; the target not chosen; the TEB's own address read at 0x38;
+  and a load through `%gs` done at the pointer alone. Ten of them are
+  caught by reading the object, on every host; the rest need the program
+  to run.
+
+### Programs
+
+`backend/native.iyi`, `iyi-compile-native --target x86_64-pc-windows-msvc`
+and stage one's `build` and `run` on a Windows x86_64 host take this target.
+`iyi-compile-native` takes it on every host, and `x86_64-windows-msvc` with
+it: the PE linker reads no library and nothing of the host, so the same
+objects give the same image wherever it runs. Running one needs Windows.
+
+A program is three objects, linked in memory by `link/pe_exe.iyi` with the
+entry `__iyi_start` (`driver.iyi`: `pe_program?`, `native_program_objects`,
+`link_native_objects`):
+
+| Object | From |
+|---|---|
+| the start code | `rt/start_windows_x86_64.ir`, carried as `rt/start_windows_amd64_text.iyi` (`bench/lib/gen_runtime.py --check` holds the copy to the file): `__iyi_start`, which aligns the stack, builds argc and argv from the command line and passes main's result to `ExitProcess`, and with it `__chkstk`, `_fltused` and the vtable of `type_info` |
+| the program | its module |
+| the runtime | `rt/builtins.ir`, with its two target lines rewritten to the program's, as for x86_64 Linux |
+
+The executable is a PE32+ console image with no C runtime in front of it.
+Every import binds by the linker's own table (`link/pe_imports.iyi`), to a
+DLL of the dependency floor: hello imports 51 names from kernel32.dll and
+`fflush` from ucrtbase.dll, and nothing from vcruntime140.dll or any other
+C runtime DLL. The prelude's Windows runtime needed no name the table did
+not already list.
+
+What is refused, by name and with nothing written:
+
+| Construct | Refusal |
+|---|---|
+| a call of a function no object defines and the table lists under no DLL | `undefined symbol Beep, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor` |
+| imported data: the table lists functions, so a data symbol of a DLL (libc's `environ`) is such a name, and none is reached through `__imp_` | the same text, with the symbol's name |
+| a library named for the program (`@[Link]`, or a line of `<p.ir>.imports`) that is not a DLL of the floor; one that is (`kernel32`) adds nothing and is accepted | `the program links the library z, and an x86_64 Windows program imports from kernel32.dll, ucrtbase.dll, advapi32.dll, ws2_32.dll, crypt32.dll only: the dependency floor` |
+| another Windows triple (`x86_64-pc-windows-gnu`), asked of `iyi-compile-native` | `the native backend builds aarch64-apple-darwin, x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc and wasm32-wasi only, and x86_64-pc-windows-gnu was asked for` |
+| the same, asked of stage one on Windows | `--target: the native backend builds x86_64-pc-windows-msvc only, and x86_64-pc-windows-gnu was asked for` |
+| a module of another target, asked for this one | `the module's target is not x86_64-pc-windows-msvc` |
+| a funclet the back end does not lower: a block shared by two funclets, a value or a phi across a funclet's boundary (LLVM's preparation demotes those to memory, and this back end does not), a phi ahead of a pad in its block, a `ret` inside a funclet, a pad for another personality than `__CxxFrameHandler3`, a catchpad without a type descriptor, adjectives and an alloca | each by name, for example `block %b is reached from two funclets: a block of one funclet is not shared` or `a pad is not the first instruction of block %rescue` |
+| a variadic function's own body (`va_start`) | as on Linux: the intrinsic is outside the list this selector lowers |
+
+What the prelude's Windows runtime needed, beyond the code generator of
+the sections above:
+
+- nothing of the assembler: every template the runtime's Windows arm writes
+  was already assembled, the naked fiber switch with its `%gs` stores among
+  them;
+- the loads through `%gs` of "The thread environment block" above, for a
+  program that reaches the worker pool;
+- of the bridge: an MSVC module's defs are spelled `.2A.Name` and `.7E.Name`
+  (`Iyi.safe_mangling`), and are imported with the iyi convention as `*Name`
+  and `~Name` are (`backend/llvm/import.iyi`, `convention_of`);
+- of the typed front end (`lower/`, `semantic/`), which had not typed or
+  lowered the prelude's Windows arm: a thread-local class variable is
+  general-dynamic there and takes the accessor path; `ldflags:` that names
+  only import libraries (`msvcrt.lib ucrt.lib vcruntime.lib`, the prelude's
+  LibC) is no link line to port, because the PE linker reads none; a
+  `StaticArray` sized by a constant written as a number (`UInt8[PIECE]`;
+  a negative size is refused, as the hosted instantiation refuses it);
+  a proc pointer (`->__iyi_win_fault(Void*)`) is lowered as its expansion,
+  which stands at the pointer; and `Crystal::IYI_UNSAFE_MODULES`, the
+  program's own `@[Unsafe]` modules, which the fault handler names.
+
+`bench/native_whole_program_exercise.sh` holds the program build on every
+host with two small IR modules (`windows_main.ir`: the smallest program's
+image and entry, a library outside the floor, another Windows triple;
+`windows_unlisted_import.ir`: an unlisted import) and six mutations that
+read the image or the refusal, and on Windows with a `@windows-x86_64` row
+per program and two more mutations that run hello.
+`bench/selfhost_samples_exercise.sh`, `bench/selfhost_stage_one_exercise.sh`
+and `bench/selfhost_pipeline_exercise.sh` hold stage one and the typed
+pipeline there, with `@windows-x86_64` rows of their own. Stage one refuses
+an output that names a source or a module it imports, through a hard link or
+a symlink too, by the volume serial number and file index Windows gives a
+handle (`File.info?`, `same_file?`), as the hosted compiler does. An `-o`
+name with no extension gets `.exe` there, so the stage-one gate's aliases
+carry one.
+
+### Exception funclets
+
+The hosted front end writes raise, rescue and ensure for an MSVC target
+in the C++ exception model, whose personality is `__CxxFrameHandler3`. In
+the six whole-program samples that rescue, every handler has one shape:
+
+```
+rescue:      %cs = catchswitch within none [label %catch_body] unwind to caller   ; or: unwind label %outer
+catch_body:  %p = catchpad within %cs [ptr @"\01??_R0PEAX@8", i32 0, ptr %slot]
+             ...loads...
+             catchret from %p to label %ensure_after_catch
+```
+
+An exception is a `void *` (the type descriptor `??_R0PEAX@8`), thrown by
+`_CxxThrowException(ptr %slot, ptr @_TI1PEAX)`, whose throw info
+`_TI1PEAX`, catchable type array `_CTA1PEAX` and catchable type
+`_CT??_R0PEAX@88` the module defines with image-relative fields
+(`trunc (sub (ptrtoint @x, ptrtoint @__ImageBase))`). The catchpad copies
+the thrown pointer into `%slot`, the funclet returns at once, and the rescue
+and a re-raise run in the parent after the `catchret`. No sample writes a
+`cleanuppad`; an ensure is the defer registry, run in the parent. The
+design follows what clang 21 writes for the same C++ (`try { g(); } catch
+(void *p) { ... }`) for `x86_64-pc-windows-msvc`, and what the C++ runtime
+reads.
+
+**The IR.** A pad's value is a token, which the IR names by a value of type
+`ptr`, as its reader and builder do (`ir/parser.iyi`, `ir/builder.iyi`); a
+pad at the top of a function has the parent `none`, the null of that type.
+The bridge imports `catchswitch`, `catchpad`, `cleanuppad`, `catchret` and
+`cleanupret` with their parents, handlers, arguments and unwind targets
+(`backend/llvm/import.iyi`).
+
+**The funclets of a function.** Only the blocks the entry reaches count,
+as LLVM removes the rest before its preparation: the hosted front end
+writes a `defer`'s `catchswitch` and `catchpad` even when the guarded body
+makes no call, so no `invoke` reaches them, and a function whose pads are
+all unreachable has no funclet and no tables (clang writes none either).
+An `invoke`'s unwind edge counts when its destination's first instruction
+that is not a phi is a `catchswitch` or a `cleanuppad`, as LLVM places a
+pad; a phi ahead of the pad is then refused by name (`a pad is not the
+first instruction of block %rescue`), since lowering it means demoting it
+to memory as LLVM's preparation does, rather than dropping the pad and
+lowering the invoke as a plain call with no tables.
+Each block belongs to the parent or to one
+funclet: a `catchpad` or `cleanuppad` block starts a funclet, and a block
+reached from it without passing its `catchret` or `cleanupret` is in it. A
+`catchswitch` block is the parent's, holds only `ud2` and is entered by the
+unwinder alone. The selector gives each MIR block its funclet and places
+the parent's blocks first and each funclet's after them, entry first, so a
+funclet is one range of the function's bytes with a row of its own in
+`.pdata`, as each of clang's is.
+
+**Values across the boundary.** The C++ runtime calls a catch funclet from
+its own frame, below the throw, with the parent's frame in rdx and nothing
+of the parent in any register; after the funclet returns, `RtlUnwindEx`
+restores the parent's non-volatile registers from the frames it unwinds
+and jumps to the continuation. So:
+
+- an `invoke`'s block has the `catchret` targets its unwind pad can reach as
+  successors for liveness, and a value live at one of them is live across
+  the call: it lives in a callee-saved register or a frame slot, which is
+  what the unwinder gives back;
+- a funclet reads only constants, symbols, the addresses of allocas (slots of
+  the parent's frame) and its own values. A value of the parent read in a
+  funclet, a value of a funclet read outside it, and a phi fed from a
+  funclet are refused by name: LLVM's preparation demotes them to memory
+  first, and the hosted front end writes none.
+
+**The funclet's frame.** The parent's frame is the one above (see "The
+frame"), except that its slots start at least 32 bytes above rsp, as a
+funclet's do: the C++ runtime reads a catch object at displacement 0 from
+the establisher frame as none and writes nothing there, so a function with
+funclets whose calls need no outgoing area (an internal call of an
+aggregate) still keeps the shadow space under its first alloca. Its unwind
+data names no frame register, so the establisher frame
+the runtime passes in rdx is the parent's rsp after its prologue, and the
+parent's rbp is rdx plus `P` = `frame_size + 8 * pushes`. A funclet is
+entered as clang enters one:
+
+```
+mov  [rsp + 16], rdx        the establisher frame, in the caller's shadow space: ParentFrameOffset finds it
+push rbp
+push <callee-saved registers the funclet writes>
+sub  rsp, A                 32 bytes of shadow space, the outgoing area, the xmm saves, the parity
+lea  rbp, [rdx + P]         the parent's own rbp
+movaps saves
+```
+
+In a funclet a frame slot is addressed from rbp (`rbp + offset - P`), so an
+alloca, a spill slot and an incoming argument are the parent's; the
+outgoing area is the funclet's own, from its rsp. A `catchret` is
+`lea rax, [rip + continuation]`, then the funclet's epilogue (`add rsp`,
+the pops, `pop rbp`) and `ret`, in clang's order, so the epilogue ends in
+`ret` as the unwinder requires of one: the runtime resumes the parent at
+the address in rax. A `cleanupret` is the epilogue and `ret`.
+
+**Unwind data.** The parent's UNWIND_INFO states `UNW_FLAG_EHANDLER |
+UNW_FLAG_UHANDLER`, and after its codes the handler `__CxxFrameHandler3`
+and the handler's data, the address of the function's `FuncInfo`, each
+image-relative (`IMAGE_REL_AMD64_ADDR32NB`). Each funclet has the same
+handler and data, and codes read back from its own prologue. The handler
+is imported from ucrtbase.dll (`link/pe_imports.iyi`), as
+`_CxxThrowException` is: nothing comes from vcruntime140.dll.
+
+**The tables** (in `.xdata`, as clang's `$cppxdata$`, `$stateUnwindMap$`,
+`$tryMap$`, `$handlerMap$` and `$ip2state$`):
+
+- states are numbered as LLVM numbers them (`calculateWinCXXEHStateNumbers`):
+  from each top-level pad, a catchswitch takes its try state, then the
+  catchswitches nested in its try body, then one state for its handlers;
+  a cleanuppad takes one. Each state's row of the unwind map names its
+  parent state and, for a cleanup, the cleanup funclet;
+- a try map row per catchswitch, nested ones first: its try states, its
+  catch state and its handlers;
+- a handler row per catchpad: the adjectives and the type descriptor (none
+  for a catch-all) from the pad's arguments, the catch object's offset from
+  the establisher frame (the slot's offset from the parent's rsp), the
+  funclet, and ParentFrameOffset, where the funclet's prologue stored rdx:
+  `16 + 8 * (1 + pushes) + A` above the funclet's rsp;
+- the IP-to-state map: the function's first byte at state -1, each catch
+  funclet's first byte at its handler state, and a row at the byte after the
+  start of each call whose state differs from the one before: an invoke's
+  call takes its pad's state, any other call the state of the code it is in.
+  The runtime looks up a return address, which lies inside the call's range
+  and not at its start, as LLVM's `label + 1` rows are read;
+- `UnwindHelp`, an 8-byte slot of the parent's frame that the prologue sets
+  to -2, as clang's does, and the runtime reads and writes.
+
+**Data.** `trunc (sub (ptrtoint @x, ptrtoint @__ImageBase))` in an
+initializer is an image-relative field with an `ADDR32NB` relocation in a
+COFF object (`const_expr.iyi`); in code, and for another format, it is
+refused as a difference of two symbols. A name LLVM marks with a leading
+`\01` (no prefix: `\01??_R0PEAX@8`) is the object's symbol without it, so
+it meets the start code's `??_7type_info@@6B@`.
+
+**What holds it.** `bench/native_win64_eh_exercise.sh`, on every host and in
+full on Windows x86_64. Every host compiles the start code and
+`fixtures/native_win64_eh/eh_core.ir` natively, builds its twin (the same
+module by clang) and the clang-compiled C++ half (`eh_core_cpp.cpp`), and
+reads the native object back with `check_eh.py`: what this section
+states (the handler and its data on every row of the function and its
+funclets, the IP-to-state map, each funclet's prologue, catch or cleanup,
+and its `lea rbp`, ParentFrameOffset, the UnwindHelp store); from the
+funclets' code, decoded, an unwind code for every callee-saved register,
+general or xmm, a funclet writes, and after each continuation's `lea` the
+epilogue held to the unwind codes (an xmm restore for each save, `add rsp`
+by the allocation, the pops in reverse order of the pushes); each
+continuation's `lea` the first byte of a block a `catchret` continues at
+(`native_cg layout` gives the blocks' offsets); each catch object's slot
+read by its funclet or its continuation; tables for every IR function in
+which a reached `invoke` unwinds to a pad, each try listing its
+`catchswitch`'s handlers in the IR's order, and no catch object that the
+IR names at displacement 0; and the normalised tables of each function
+equal to clang's. `fixtures/native_win64_eh/phipad.ir` (a `catchswitch`
+behind a phi) must be refused by name. Both images link through the PE
+executable linker and pass `check_pe.py`; on Windows both print
+`eh_core.expected` (raise and rescue in one function and across frames,
+the ensure shape, a cleanup funclet, nested rescues, rescue by type, a
+catch-all, a raise inside a catch funclet, exceptions crossing C++
+frames with destructors both ways, a defer's unreachable pads, values
+that only the unwinder's edge to a continuation placed before the invoke
+keeps live, a try nested in a catch whose funclet holds values in
+callee-saved registers, three handlers by type and two of one type, where
+order decides, a funclet holding a double in a callee-saved xmm register,
+a catch object that is the frame's first alloca, and a catch funclet that
+saves xmm6 and rbx and returns to a C++ caller) and exit 0. 28
+mutations, each caught: the invoke's state one up, a try with one handler
+fewer, a catch funclet's rbp 8 bytes up, a funclet without a row of the
+function table, the shadow space under a function's slots dropped, the
+handlers in reverse order, ParentFrameOffset without the funclet's pushes,
+a funclet's general-register saves dropped and a catch object's
+displacement 8 bytes off, each by the run and by the object; the `nop`
+after a call that ends a function dropped and the continuations dropped
+from liveness, by the run; and by the object, the funclet analysis
+reading unreachable blocks (a refusal), a funclet's xmm saves dropped, the
+unwind edge into a pad behind a phi ignored (`phipad.ir` compiles), the
+unwind edges into a cleanuppad ignored (without clang's tables), a catch
+funclet's epilogue freeing 16 bytes too many or restoring no xmm register,
+a cleanup funclet's rbp 8 bytes up, and a continuation's address 4 bytes
+past its block (decided on a catch-all handler). The seventeen proofs that
+read the object are caught on every host; the rest need Windows.
+
+### Left for the next part
+
+- a value or a phi across a funclet's boundary, which LLVM's preparation
+  demotes to memory: refused by name, and no sample's hosted IR has one;
+- `va_start`, and data imported through `__imp_`;
+- the start code's naked `__chkstk` moves rsp and has no unwind row, so an
+  exception raised by a stack probe's fault cannot pass through it.
 
 ## What holds it
 
@@ -495,8 +1051,9 @@ x86_64:
 - a scan of every object for an operand below rsp.
 - 24 seeds of `bench/native_amd64_gen.py` against its Python reference,
   under both allocators, at 8, 16, 32, 64 and 128 bits.
-- a module for a triple no native target compiles for (x86_64 Windows,
-  wasm32, x86_64 FreeBSD) is refused by its triple, with no object.
+- a module for a triple no native target compiles for (wasm32, x86_64
+  FreeBSD) is refused by its triple, with no object, and an x86_64 Windows
+  module is a COFF object, never an ELF one.
 - each switch of the jump fixtures takes the form aarch64's takes: seven
   tables with the same entry counts and lowest cases, and two compare
   chains.

@@ -506,6 +506,21 @@ pub def movaps(reg : Int32, rm : Int32) : XForm
   sse(0, 0x28, false, reg, rm)
 end
 
+# mem <- xmm, all 128 bits, at an address aligned to 16 (movaps, 0F 29).
+pub def movaps_store(reg : Int32, rm : Int32) : XForm
+  sse(0, 0x29, false, reg, rm)
+end
+
+# xmm <- mem, all 128 bits, at any address (movups, 0F 10).
+pub def movups_load(reg : Int32, rm : Int32) : XForm
+  sse(0, 0x10, false, reg, rm)
+end
+
+# mem <- xmm, all 128 bits, at any address (movups, 0F 11).
+pub def movups_store(reg : Int32, rm : Int32) : XForm
+  sse(0, 0x11, false, reg, rm)
+end
+
 # xmm <- xmm xor xmm (xorps, 0F 57).
 pub def xorps(reg : Int32, rm : Int32) : XForm
   sse(0, 0x57, false, reg, rm)

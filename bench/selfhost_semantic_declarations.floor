@@ -38,9 +38,9 @@ src/compiler/backend/llvm/translate.iyi 0
 src/compiler/backend/native.iyi 6
 src/compiler/codegen/codegen.iyi 258
 src/compiler/command/daemon.iyi 79
-src/compiler/command/driver.iyi 202
+src/compiler/command/driver.iyi 204
 src/compiler/command/execute.iyi 11
-src/compiler/compiler.iyi 50
+src/compiler/compiler.iyi 51
 src/compiler/foundation/enums.iyi 12
 src/compiler/foundation/errors.iyi 13
 src/compiler/foundation/location.iyi 19
@@ -90,7 +90,7 @@ src/compiler/loader.iyi 50
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
-src/compiler/lower/call.iyi 42
+src/compiler/lower/call.iyi 45
 src/compiler/lower/cast.iyi 43
 src/compiler/lower/class_var.iyi 36
 src/compiler/lower/closure.iyi 5
@@ -103,10 +103,10 @@ src/compiler/lower/gc_table.iyi 8
 src/compiler/lower/globals.iyi 36
 src/compiler/lower/headed.iyi 6
 src/compiler/lower/helpers.iyi 16
-src/compiler/lower/instance_var.iyi 14
+src/compiler/lower/instance_var.iyi 17
 src/compiler/lower/layouts.iyi 21
 src/compiler/lower/locals.iyi 17
-src/compiler/lower/lower.iyi 62
+src/compiler/lower/lower.iyi 64
 src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 17
 src/compiler/lower/primitives.iyi 93
@@ -134,19 +134,21 @@ src/compiler/native/aarch64/fold.iyi 15
 src/compiler/native/aarch64/isel.iyi 196
 src/compiler/native/aarch64/opcodes.iyi 5
 src/compiler/native/aarch64/regs.iyi 37
-src/compiler/native/amd64/abi.iyi 38
+src/compiler/native/amd64/abi.iyi 45
 src/compiler/native/amd64/asm.iyi 68
-src/compiler/native/amd64/encode.iyi 130
-src/compiler/native/amd64/encode_fn.iyi 33
-# file shrank: the file holds 170 declarations and every one agrees; this row was 171 while the file held more
-src/compiler/native/amd64/isel.iyi 170
-src/compiler/native/amd64/opcodes.iyi 94
+src/compiler/native/amd64/encode.iyi 133
+src/compiler/native/amd64/encode_fn.iyi 35
+src/compiler/native/amd64/isel.iyi 188
+src/compiler/native/amd64/opcodes.iyi 101
 src/compiler/native/amd64/regs.iyi 40
+# file shrank: the file holds 18 declarations and every one agrees; this row was 19 while the file held more
+src/compiler/native/amd64/win64.iyi 24
+src/compiler/native/amd64/win64_eh.iyi 74
 src/compiler/native/asm/constraints.iyi 31
 src/compiler/native/asm/inventory.iyi 88
-src/compiler/native/const_expr.iyi 11
-src/compiler/native/driver.iyi 22
-src/compiler/native/emit.iyi 30
+src/compiler/native/const_expr.iyi 12
+src/compiler/native/driver.iyi 26
+src/compiler/native/emit.iyi 31
 src/compiler/native/frame.iyi 8
 src/compiler/native/jump_table.iyi 13
 src/compiler/native/link/codesign.iyi 22
@@ -158,7 +160,7 @@ src/compiler/native/link/macho_exe.iyi 153
 src/compiler/native/link/pe_exe.iyi 168
 src/compiler/native/link/pe_imports.iyi 6
 src/compiler/native/lower.iyi 48
-src/compiler/native/mir.iyi 243
+src/compiler/native/mir.iyi 274
 src/compiler/native/mir_clean.iyi 4
 src/compiler/native/mir_const.iyi 7
 src/compiler/native/obj/coff.iyi 132
@@ -171,6 +173,7 @@ src/compiler/native/regalloc_linear.iyi 98
 src/compiler/native/rt/builtins_text.iyi 5
 src/compiler/native/rt/start_linux_amd64_text.iyi 5
 src/compiler/native/rt/start_wasm32_text.iyi 5
+src/compiler/native/rt/start_windows_amd64_text.iyi 5
 # file shrank: the file holds 51 declarations and every one agrees; this row was 52 while the file held more
 src/compiler/native/target.iyi 56
 src/compiler/native/targets.iyi 4
@@ -194,7 +197,7 @@ src/compiler/semantic/instance_vars.iyi 80
 src/compiler/semantic/lib_call.iyi 39
 src/compiler/semantic/literal_expander.iyi 69
 src/compiler/semantic/macro_bindings.iyi 9
-src/compiler/semantic/main_visitor.iyi 435
+src/compiler/semantic/main_visitor.iyi 437
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 67
 src/compiler/semantic/method_lookup.iyi 32
@@ -203,8 +206,8 @@ src/compiler/semantic/normalizer.iyi 67
 src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 40
 src/compiler/semantic/share.iyi 43
-src/compiler/semantic/spawn_placement.iyi 141
-src/compiler/semantic/top_level.iyi 592
+src/compiler/semantic/spawn_placement.iyi 142
+src/compiler/semantic/top_level.iyi 594
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197
@@ -217,7 +220,7 @@ src/compiler/syntax/transformer.iyi 111
 src/compiler/syntax/visitor.iyi 334
 src/compiler/tools/bind.iyi 102
 src/compiler/tools/compile.iyi 0
-src/compiler/tools/compile_native.iyi 12
+src/compiler/tools/compile_native.iyi 14
 src/compiler/tools/format.iyi 0
 src/compiler/tools/formatter.iyi 241
 src/compiler/tools/ir.iyi 0
@@ -241,13 +244,13 @@ src/compiler/types/filters.iyi 15
 src/compiler/types/indirection.iyi 4
 src/compiler/types/instances.iyi 15
 src/compiler/types/intersect.iyi 19
-src/compiler/types/lookup.iyi 35
+src/compiler/types/lookup.iyi 37
 src/compiler/types/merge.iyi 24
 src/compiler/types/rendering.iyi 7
 src/compiler/types/restrictions.iyi 5
 src/compiler/types/to_restriction.iyi 20
 src/compiler/types/type_system.iyi 31
-src/compiler/types/types.iyi 256
+src/compiler/types/types.iyi 259
 src/compiler/types/unification.iyi 7
 src/iyi/array.iyi 108
 src/iyi/atomic.iyi 11
@@ -314,11 +317,11 @@ src/std/enum.iyi 19
 src/std/enumerable.iyi 77
 src/std/env.iyi 42
 src/std/errno.iyi 38
-src/std/file.iyi 162
+src/std/file.iyi 168
 # Linux takes the `{% else %}` arm of the platform block at the top of the file (its syscall
 # layer, with its own architecture arms), which declares more than the Darwin arm. CI's Linux
-# host (x86-64) measures 170 of 170.
-src/std/file.iyi@linux 170
+# host (x86-64) measures 176 of 176 (run 46435058220, after open_new?, rename_new? and fsync).
+src/std/file.iyi@linux 176
 src/std/file_utils.iyi 20
 src/std/fileserver.iyi 7
 src/std/float.iyi 15
@@ -328,7 +331,7 @@ src/std/heap.iyi 13
 src/std/hpack.iyi 102
 src/std/hpke.iyi 135
 src/std/html.iyi 10
-src/std/http.iyi 635
+src/std/http.iyi 642
 src/std/http3.iyi 0
 src/std/http_proxy.iyi 5
 src/std/idna.iyi 56

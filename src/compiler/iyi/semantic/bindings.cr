@@ -282,14 +282,6 @@ module Iyi
       @enclosing_call.try &.propagate
     end
 
-    # iyi: whether setting this node's type can reach another node: one
-    # observes it, or it is an argument of a call, which is then typed
-    # again (`#notify_observers`). `FixMissingTypes` replays only writes
-    # that cannot.
-    def iyi_observed? : Bool
-      !@observers.empty? || !@enclosing_call.nil?
-    end
-
     def update(from = nil)
       return if @type && @type.same? from.try &.type?
 

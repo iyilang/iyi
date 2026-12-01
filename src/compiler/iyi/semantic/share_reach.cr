@@ -879,19 +879,13 @@ module Iyi
     end
 
     # Whether *location* is in std or the prelude, as `std?` reads it.
-    # Asked from the reach proof's walk threads too (`ReachProof#walk`),
-    # so the memo is read and written under a lock.
     def std_at?(location : Location?) : Bool
       file = location.try(&.original_filename)
       return false unless file
-      @std_lock.synchronize do
-        @std_files.fetch(file) do
-          @std_files[file] = std_dir?(File.dirname(File.expand_path(file)))
-        end
+      @std_files.fetch(file) do
+        @std_files[file] = std_dir?(File.dirname(File.expand_path(file)))
       end
     end
-
-    @std_lock = Thread::Mutex.new
 
     # The package whose checkout holds *location*'s file, as `{module
     # path, file inside the checkout}` (`{"github.com/iyilang/db",

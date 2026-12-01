@@ -125,39 +125,26 @@ module Iyi
   #
   # It walks every typed def the program reaches, as the code generator
   # does, once each, after typing and before the cleanup, so the language
-  # server's compile meets it too. Each def is read on its own, on the
-  # walk's threads (`WorkPool`), and what the reads met is merged in the
-  # order one thread walking depth first meets it (`#walk`). What the
-  # compiler wrote for the person - an array literal's `unsafe_build`, a
-  # slice literal's `pointerof`, a definition-site probe's
-  # `uninitialized` - is followed for the defs it calls and refused
-  # nothing. A def typed with a `Pointer` its caller handed it - a generic
-  # instantiated with one, a parameter written without a type - is the
-  # caller's raw memory, and the caller's module is the one that has to be
-  # marked; a def whose own signature names `Pointer` is its own module's.
+  # server's compile meets it too. What the compiler wrote for the person -
+  # an array literal's `unsafe_build`, a slice literal's `pointerof`, a
+  # definition-site probe's `uninitialized` - is followed for the defs it
+  # calls and refused nothing. A def typed with a `Pointer` its caller
+  # handed it - a generic instantiated with one, a parameter written
+  # without a type - is the caller's raw memory, and the caller's module is
+  # the one that has to be marked; a def whose own signature names
+  # `Pointer` is its own module's.
   #
   # Off under `--crystal` and in `.cr` files, whose language has no such
   # rule.
   class UnsafeCheck < Visitor
     record Finding, line : Int32, column : Int32, size : Int32, what : String, hint : String, reason : String
-    # An unsafe operation a read met, in *file*, a module not marked.
-    record Noted, file : String, finding : Finding
-
-    # What reading a def or a root met whose effect the order of the walk
-    # decides, in the order met: each def it calls (read, in that order,
-    # where the walk first calls it), each spawn whose reach is kept by
-    # its place (the last spawn read at a place is the one kept), and each
-    # unsafe operation (the first at a module's first place is refused).
-    alias Event = Def | Call | Noted
-    alias Task = Def | WalkRoot
 
     @findings = {} of String => Finding
     # The places of each module's unsafe operations, each counted once
     # however many instances of its def were typed.
-    getter places = Hash(String, Set({Int32, Int32})).new { |hash, file| hash[file] = Set({Int32, Int32}).new }
-    getter walked_defs = Set({String, Int32, Int32}).new
-    # The marked modules an operation needed the mark of.
-    getter used = Set(String).new
+    @places = Hash(String, Set({Int32, Int32})).new { |hash, file| hash[file] = Set({Int32, Int32}).new }
+    @visited = Set(Def).new.compare_by_identity
+    @walked_defs = Set({String, Int32, Int32}).new
     @pointer = {} of Type => Bool
     # `#pointer_in?`'s: the types whose answer is being worked out, outermost
     # first; the lowest index into them the answer being worked out met; and
@@ -174,17 +161,8 @@ module Iyi
     # Inside a def typed with a `Pointer` its caller handed it.
     @borrowed = false
     @root : ASTNode?
-    # A worker's (`#read`): what the task it reads met, the defs it calls,
-    # and whether it ever met an operation or a spawn.
-    @events = [] of Event
-    @found = [] of Task
-    getter? noted = false
-    getter? spawned = false
 
-    # *own* is the program's own modules marked unsafe, whose reach each
-    # spawn's note names; *worker* reads tasks for a walk, sharing
-    # *ancestry* with the walk's other workers (`#contract_of`).
-    def initialize(@program : Program, @own = [] of String, @worker = false, @ancestry = Thread::Mutex.new)
+    def initialize(@program : Program)
       @contracts.compare_by_identity
     end
 
@@ -195,77 +173,14 @@ module Iyi
 
     def run(node : ASTNode) : Nil
       @root = node
-      @own = @program.iyi_unsafe_files.keys.select { |file| @program.iyi_own_unsafe_file?(file) }
-      roots = [WalkRoot.new(node)] of Task
-      @program.finished_hooks.each { |hook| roots << WalkRoot.new(hook.node) }
-      @program.class_var_initializers.each { |initializer| roots << WalkRoot.new(initializer.node) }
-      @program.after_inference_types.each { |type| initializers_of(type, roots) }
-      walk(roots)
+      node.accept self
+      @program.finished_hooks.each(&.node.accept(self))
+      @program.class_var_initializers.each(&.node.accept(self))
+      @program.after_inference_types.each { |type| initializers_of(type) }
       check_sites
-      @program.iyi_unsafe_used.concat(@used)
       refuse
       warn_unneeded
       @program.iyi_unsafe_modules_literal.try { |literal| literal.value = @program.iyi_unsafe_modules_listed }
-    end
-
-    # Reads every root and every def they reach on the walk's threads, each
-    # once, and merges what the reads met in the order one thread meets it
-    # reading depth first, each def where its first call is: the first
-    # unsafe operation at each module's first place, and the reach kept
-    # for each spawn's place, are that walk's.
-    private def walk(roots : Array(Task)) : Nil
-      threads = @program.walk_threads.clamp(1..)
-      ancestry = Thread::Mutex.new
-      walkers = Array.new(threads) { UnsafeCheck.new(@program, @own, worker: true, ancestry: ancestry) }
-      read = WorkPool(Task, Array(Event)).run(roots, threads) { |task, worker| walkers[worker].read(task) }
-      walkers.each do |walker|
-        @used.concat(walker.used)
-        walker.places.each { |file, places| @places[file].concat(places) }
-        @walked_defs.concat(walker.walked_defs)
-      end
-      return unless walkers.any? { |walker| walker.noted? || walker.spawned? }
-
-      reach = nil
-      if walkers.any?(&.spawned?)
-        spawns = [] of Call
-        read.each_value { |events| events.each { |event| spawns << event if event.is_a?(Call) } }
-        reach = SpawnReach.new(@program, @own, spawns, threads)
-      end
-      visited = Set(Def).new.compare_by_identity
-      roots.each { |root| replay(read[root], read, visited, reach) }
-    end
-
-    private def replay(events : Array(Event), read : Hash(Task, Array(Event)), visited : Set(Def), reach : SpawnReach?) : Nil
-      events.each do |event|
-        case event
-        when Def
-          replay(read[event], read, visited, reach) if visited.add?(event)
-        when Call
-          reach.try &.note(event)
-        when Noted
-          record(event.file, event.finding)
-        end
-      end
-    end
-
-    # A worker's read of one task: what it met, and the defs it calls. A
-    # read that raised may have left `#pointer_in?`'s search half done; the
-    # walk is then read again on one thread (`WorkPool.run`), by this
-    # worker, so each read starts the search afresh.
-    protected def read(task : Task) : {Array(Event), Array(Task)}
-      @events = [] of Event
-      @found = [] of Task
-      @pointer_open.clear
-      @pointer_pending.clear
-      @pointer_low = Int32::MAX
-      case task
-      in WalkRoot
-        @exempt, @borrowed = 0, false
-        task.node.accept self
-      in Def
-        walk_def(task)
-      end
-      {@events, @found}
     end
 
     # --- what the walk visits ---------------------------------------------
@@ -379,20 +294,24 @@ module Iyi
             "leave `pinned:` out: the compiler pins a crossing that reaches an owning type without `lends:` (SPEC.md III.4.19), ",
             "passes `pinned:` to `#{call}`")
         end
-        spawn_met(node) if CleanupTransformer.spawn_def?(target)
+        spawn_reach(node) if CleanupTransformer.spawn_def?(target)
       end
       true
     end
 
-    # A plain spawn, whose block's reach of the program's own unsafe
-    # modules is kept by its place for its note and its hint
-    # (`SpawnReach`), in a program that has such a module.
-    private def spawn_met(node : Call) : Nil
-      return if @own.empty?
-      return unless node.block && (node.name_location || node.location)
-      @events << node
-      @spawned = true
+    # The program's own unsafe modules a plain spawn's block reaches, kept
+    # by the spawn's place for its note and its hint (`SpawnReach`). Read
+    # only in a program that has such a module.
+    private def spawn_reach(node : Call) : Nil
+      return unless (block = node.block) && (location = node.name_location || node.location)
+      reach = @spawn_reach ||= SpawnReach.new(@program.iyi_unsafe_files.keys.select { |file| @program.iyi_own_unsafe_file?(file) })
+      return if reach.own.empty?
+      modules = reach.modules_of(block).map { |file| UnsafeCheck.module_label_of(@program, file) }
+      return if modules.empty?
+      @program.iyi_spawn_unsafe[(location.expanded_location || location).to_s] = modules.sort!.join(", ")
     end
+
+    @spawn_reach : SpawnReach?
 
     # What a spawn's note and hint add when its block reaches unsafe code.
     def self.spawn_reaches(modules : String) : String
@@ -401,17 +320,17 @@ module Iyi
 
     # The program's own unsafe modules each spawn's block reaches: the
     # files of the block and of every def its calls reach, through each
-    # call's targets. Each def's files are read once, on the walk's
-    # threads, and what a def reaches is what its strongly connected
-    # component of the call graph reaches, settled once, bottom-up
-    # (Tarjan). A walk of the whole reach for each spawn was 0.7 s of the
-    # check's 1.25 s on compile_native.iyi (debug compiler, Linux).
+    # call's targets. Each def's own files are read once, and what a def
+    # reaches is what its strongly connected component of the call graph
+    # reaches, settled once, bottom-up (Tarjan). A walk of the whole reach
+    # for each spawn was 0.7 s of the check's 1.25 s on compile_native.iyi
+    # (debug compiler, Linux).
     class SpawnReach
+      getter own : Array(String)
       # Each own module's bit, by file.
       @bit = {} of String => Int32
       @words : Int32
-      @blocks : Hash(Call, WalkRoot)
-      @local : Hash(Task, ReachedFiles)
+      @local : Hash(Def, ReachedFiles)
       @reach : Hash(Def, Array(UInt64))
       # Tarjan's: each def's number, the defs whose component is open, and
       # what each open def reaches so far.
@@ -419,47 +338,34 @@ module Iyi
       @open = [] of Def
       @open_bits : Hash(Def, Array(UInt64))
 
-      def initialize(@program : Program, @own : Array(String), spawns : Array(Call), threads : Int32)
+      def initialize(@own : Array(String))
         @own.each_with_index { |file, index| @bit[file] = index }
         @words = (@own.size + 63) // 64
-        @blocks = Hash(Call, WalkRoot).new.compare_by_identity
+        @local = Hash(Def, ReachedFiles).new.compare_by_identity
         @reach = Hash(Def, Array(UInt64)).new.compare_by_identity
         @number = Hash(Def, Int32).new.compare_by_identity
         @open_bits = Hash(Def, Array(UInt64)).new.compare_by_identity
-        roots = [] of Task
-        spawns.each do |spawn|
-          next if @blocks.has_key?(spawn)
-          root = @blocks[spawn] = WalkRoot.new(spawn.block.not_nil!)
-          roots << root
-        end
-        bit, words = @bit, @words
-        @local = WorkPool(Task, ReachedFiles).run(roots, threads) do |task, _|
-          files = ReachedFiles.new(bit, words)
-          case task
-          in WalkRoot then task.node.accept files
-          in Def      then task.accept_children files
-          end
-          {files, files.callees}
-        end
       end
 
-      # Keeps what the spawn *node*'s block reaches by its place.
-      def note(node : Call) : Nil
-        block = @local[@blocks[node]]
-        bits = block.bits.dup
-        block.callees.each { |callee| SpawnReach.join(bits, reach_of(callee.as(Def))) }
-        modules = [] of String
-        @own.each_with_index do |file, index|
-          modules << UnsafeCheck.module_label_of(@program, file) if bits[index // 64].bit(index % 64) == 1
-        end
-        return if modules.empty?
-        location = node.name_location || node.location
-        return unless location
-        @program.iyi_spawn_unsafe[(location.expanded_location || location).to_s] = modules.sort!.join(", ")
+      # The own modules *block* reaches, in `#own`'s order.
+      def modules_of(block : ASTNode) : Array(String)
+        files = ReachedFiles.new(@bit, @words)
+        block.accept files
+        bits = files.bits
+        files.callees.each { |callee| SpawnReach.join(bits, reach_of(callee)) }
+        @own.select { |file| index = @bit[file]; bits[index // 64].bit(index % 64) == 1 }
       end
 
       def self.join(into : Array(UInt64), bits : Array(UInt64)) : Nil
         bits.each_with_index { |word, index| into[index] |= word }
+      end
+
+      private def local_of(target : Def) : ReachedFiles
+        @local[target] ||= begin
+          files = ReachedFiles.new(@bit, @words)
+          target.accept_children files
+          files
+        end
       end
 
       private def reach_of(target : Def) : Array(UInt64)
@@ -475,10 +381,9 @@ module Iyi
         number = low = @number.size
         @number[target] = number
         @open << target
-        local = @local[target]
+        local = local_of(target)
         bits = @open_bits[target] = local.bits.dup
-        local.callees.each do |task|
-          callee = task.as(Def)
+        local.callees.each do |callee|
           if seen = @number[callee]?
             if done = @reach[callee]?
               SpawnReach.join(bits, done)
@@ -508,7 +413,7 @@ module Iyi
     # the targets of its calls.
     class ReachedFiles < Visitor
       getter bits : Array(UInt64)
-      getter callees = [] of Task
+      getter callees = [] of Def
 
       def initialize(@bit : Hash(String, Int32), words : Int32)
         @bits = Array(UInt64).new(words, 0_u64)
@@ -537,10 +442,7 @@ module Iyi
 
     def end_visit(node : Call) : Nil
       return if node.expanded
-      node.target_defs.try &.each do |target|
-        @events << target
-        @found << target
-      end
+      node.target_defs.try &.each { |target| walk_def(target) }
     end
 
     def visit(node : Var | Arg | InstanceVar | ReadInstanceVar | ClassVar | Global | Cast | NilableCast | PointerOf | Path) : Bool
@@ -554,9 +456,8 @@ module Iyi
 
     # --- typed defs ---------------------------------------------------------
 
-    # Reads *target*'s body, a task of the walk's: what it does is its own,
-    # whoever called it.
     private def walk_def(target : Def) : Nil
+      return unless @visited.add?(target)
       if (location = target.location) && (file = location.filename).is_a?(String)
         @walked_defs << {file, location.line_number, location.column_number}
       end
@@ -609,12 +510,12 @@ module Iyi
       end
     end
 
-    private def initializers_of(type : Type, roots : Array(Task)) : Nil
+    private def initializers_of(type : Type) : Nil
       case type
       when GenericClassType
-        type.each_instantiated_type { |instance| initializers_of(instance, roots) }
+        type.each_instantiated_type { |instance| initializers_of(instance) }
       when GenericClassInstanceType, ClassType
-        type.instance_vars_initializers.try &.each { |initializer| roots << WalkRoot.new(initializer.value) }
+        type.instance_vars_initializers.try &.each(&.value.accept(self))
       end
     end
 
@@ -663,9 +564,8 @@ module Iyi
     # would leave `Array(R)` answering false while `R` is asked. So such a
     # type waits, and takes the answer of the type its cycle comes back to
     # once that one is answered (Tarjan's components): each answer is then
-    # the same in whatever order the types are asked, as it has to be, for
-    # each walk thread keeps its own and the defs come to each in no fixed
-    # order.
+    # the same in whatever order the types are asked, so moving a call in
+    # the source cannot change where a module is refused.
     def pointer_in?(type : Type) : Bool
       cached = @pointer[type]?
       return cached unless cached.nil?
@@ -751,13 +651,9 @@ module Iyi
 
     # The promise a call to *target* makes its caller keep: its own
     # `@[Unsafe(call: "...")]`, or that of the abstract def it implements.
-    # Reading the abstract defs walks the owner's ancestors, which makes
-    # some of a type's parents and its metaclass the first time they are
-    # asked for, so the walk's workers take turns at it.
     def contract_of(target : Def) : String?
       return @contracts[target] if @contracts.has_key?(target)
-      @contracts[target] = UnsafeCheck.written_contract(@program, target) ||
-                           @ancestry.synchronize { UnsafeCheck.inherited_contract(@program, target) }
+      @contracts[target] = UnsafeCheck.contract_of(@program, target)
     end
 
     # The promise a call to *target* makes its caller keep, as the language
@@ -767,7 +663,7 @@ module Iyi
       written_contract(program, target) || inherited_contract(program, target)
     end
 
-    def self.inherited_contract(program : Program, target : Def) : String?
+    private def self.inherited_contract(program : Program, target : Def) : String?
       return nil unless owner = target.owner?
       owner.ancestors.each do |ancestor|
         ancestor.defs.try(&.[target.name]?).try &.each do |item|
@@ -827,22 +723,12 @@ module Iyi
       return unless at && (file = at.filename).is_a?(String)
       return unless checked?(file)
       if @program.iyi_unsafe_files.has_key?(file)
-        @used << file
+        @program.iyi_unsafe_used << file
         return
       end
       @places[file] << {at.line_number, at.column_number}
       size = written.filename.is_a?(String) && node.is_a?(Call) ? node.name_size : 0
       found = Finding.new(at.line_number, at.column_number, size, what, hint, "#{reason}, line #{at.line_number}")
-      if @worker
-        @events << Noted.new(file, found)
-        @noted = true
-      else
-        record(file, found)
-      end
-    end
-
-    # Keeps *found* when it is *file*'s first place so far.
-    private def record(file : String, found : Finding) : Nil
       earlier = @findings[file]?
       if earlier.nil? || {found.line, found.column} < {earlier.line, earlier.column}
         @findings[file] = found

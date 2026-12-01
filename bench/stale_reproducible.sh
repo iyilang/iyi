@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Gate for S2: RG1 (reproducible compiler build), RG7 (deterministic parallel
-# codegen) and RG8 (what a build says does not depend on the walk's threads).
+# Gate for S2: RG1 (reproducible compiler build) and RG7 (deterministic parallel codegen).
 #
-#     bash bench/stale_reproducible.sh [all|rg1|rg7|rg8]
+#     bash bench/stale_reproducible.sh [all|rg1|rg7]
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -108,208 +107,6 @@ run_rg7() {
     return 1
   fi
   echo "RG7 PASSED: all $total C2 programs matched byte-for-byte across --threads 1 and 8"
-}
-
-# RG8: the passes after typing read the program on --threads threads
-# (`Iyi::WorkPool`) and merge what they read in the serial walk's order, so
-# no thread count, no run and no order of the walk may change what a build
-# says. `IYI_WALK_ORDER=last` makes a thread take the task found last, so
-# one thread meets the defs in another order: a per-thread memo whose
-# answer depended on the order it was asked in gave a module one refused
-# place instead of six (UnsafeCheck#pointer_in?), which a scheduler shows
-# only by chance. Each fixture's output and exit code under --threads 1 is
-# the oracle for --threads 2 and 8, both orders, twice each; each sample
-# built with the order turned around is the one built without.
-rg8_fixtures() {
-  local dir="$1"
-  mkdir -p "$dir/raw"
-  cat > "$dir/raw/cell.iyi" <<'IYI'
-@[Unsafe("a cell keeps its value in memory it allocates itself")]
-module raw/cell
-
-pub class Cell(T)
-  def initialize(value : T)
-    @slot = Pointer(T).malloc(1_u64)
-    @slot.value = value
-  end
-
-  def get : T
-    @slot.value
-  end
-end
-IYI
-  cat > "$dir/raw/peek.iyi" <<'IYI'
-module raw/peek
-
-pub def peek(text : String) : UInt8
-  text.to_unsafe.value
-end
-
-pub def blank : Int32
-  x = uninitialized Int32
-  x
-end
-IYI
-  # Two modules refused, each at its first place, with its count.
-  cat > "$dir/twomods.iyi" <<'IYI'
-module twomods
-
-import raw/peek::{peek, blank}
-
-def own(n : Int32) : Int32
-  y = uninitialized Int32
-  n
-end
-
-puts peek("a")
-puts blank
-puts own(1)
-IYI
-  # A type that holds itself: the count the order changed. Read in the
-  # walk's own order, the first copy asks `R` first and the turned one
-  # `Array(R)`, so a memo that depends on the order fails one of them in
-  # either order.
-  cat > "$dir/selfheld.iyi" <<'IYI'
-alias R = Array(R) | Pointer(Int32)
-
-def take(r : R) : Int32
-  1
-end
-
-def list(a : Array(R)) : Int32
-  a.size
-end
-
-r = [] of R
-take(r)
-list(r)
-IYI
-  cat > "$dir/selfheld_turned.iyi" <<'IYI'
-alias R = Array(R) | Pointer(Int32)
-
-def list(a : Array(R)) : Int32
-  a.size
-end
-
-def take(r : R) : Int32
-  1
-end
-
-r = [] of R
-list(r)
-take(r)
-IYI
-  # Each spawn's note of the unsafe module its block reaches (SpawnReach).
-  cat > "$dir/spawned.iyi" <<'IYI'
-module spawned
-
-import raw/cell::{Cell}
-
-group do |g|
-  g.spawn { puts Cell(Int32).new(1).get }
-  g.spawn { puts Cell(String).new("b").get }
-end
-IYI
-  # The reach proof's refusal, read from its graph walk.
-  cat > "$dir/unguarded.iyi" <<'IYI'
-module unguarded
-
-class Database
-  def initialize
-    @total = 0
-  end
-
-  def query_one(n : Int64) : Int64
-    @total += 1
-    n
-  end
-end
-
-@[SafeReach("one task asks at a time")]
-DATABASE = Database.new
-
-def ask(n : Int64) : Int64
-  DATABASE.query_one(n)
-end
-
-group do |g|
-  g.spawn(unit: :new) { ask(1_i64) }
-  g.spawn(unit: :new) { ask(2_i64) }
-end
-IYI
-}
-
-run_rg8() {
-  echo "== Running RG8: what a build says is the same on any thread count and walk order =="
-  local dir="$WORK/rg8"
-  local mismatches=0
-  local total=0
-  rg8_fixtures "$dir"
-  local fixture threads order round said rc
-  for fixture in twomods selfheld selfheld_turned spawned unguarded; do
-    rm -rf "$CACHE"/*
-    rc=0
-    IYI_PATH="$REPO/src${PSEP}$dir" "$IYI" build --no-codegen --explain-spawn --threads 1 "$dir/$fixture.iyi" > "$dir/$fixture.oracle" 2>&1 || rc=$?
-    echo "rc=$rc" >> "$dir/$fixture.oracle"
-    for order in first last; do
-      for threads in 1 2 8; do
-        [ "$order" = first ] && [ "$threads" = 1 ] && continue
-        for round in 1 2; do
-          said="$dir/$fixture.$order.$threads.$round"
-          rm -rf "$CACHE"/*
-          rc=0
-          IYI_WALK_ORDER="$order" IYI_PATH="$REPO/src${PSEP}$dir" "$IYI" build --no-codegen --explain-spawn --threads "$threads" "$dir/$fixture.iyi" > "$said" 2>&1 || rc=$?
-          echo "rc=$rc" >> "$said"
-          total=$((total + 1))
-          if ! cmp "$dir/$fixture.oracle" "$said" >/dev/null 2>&1; then
-            echo "  RG8 MISMATCH: $fixture.iyi, walk order $order, --threads $threads, run $round:" >&2
-            diff "$dir/$fixture.oracle" "$said" >&2 || true
-            mismatches=$((mismatches + 1))
-          fi
-        done
-      done
-    done
-    echo "  RG8 OK: $fixture.iyi said $(grep -c . "$dir/$fixture.oracle") lines, $(tail -1 "$dir/$fixture.oracle")"
-  done
-  # A fixture whose oracle says nothing would prove nothing.
-  grep -qF '(1 more place in this module does the same)' "$dir/twomods.oracle" &&
-    grep -qF '(5 more places in this module do the same)' "$dir/selfheld.oracle" &&
-    grep -qF '(5 more places in this module do the same)' "$dir/selfheld_turned.oracle" &&
-    grep -qF 'spawn reaches unsafe code in raw/cell' "$dir/spawned.oracle" &&
-    grep -qF '@[SafeReach] on `DATABASE` is refused' "$dir/unguarded.oracle" || {
-    echo "RG8 FAILED: a fixture's oracle does not say what the fixture is for:" >&2
-    tail -n 4 "$dir"/*.oracle >&2
-    return 1
-  }
-
-  local prog name out saved
-  for prog in "$REPO"/samples/iyi/*.iyi; do
-    [ -f "$prog" ] || continue
-    name="$(basename "$prog")"
-    out="$WORK/prog_out"
-    [ "$WINDOWS" -eq 0 ] || out="$out.exe"
-    saved="$WORK/prog_first"
-    rm -rf "$CACHE"/*
-    fresh_image "$out"
-    "$IYI" build --threads 1 -o "$out" "$prog"
-    cp "$out" "$saved"
-    rm -rf "$CACHE"/*
-    fresh_image "$out"
-    IYI_WALK_ORDER=last "$IYI" build --threads 1 -o "$out" "$prog"
-    total=$((total + 1))
-    if cmp "$saved" "$out" >/dev/null 2>&1; then
-      echo "  RG8 OK: $name, walk order turned around"
-    else
-      echo "  RG8 MISMATCH: $name, walk order turned around" >&2
-      mismatches=$((mismatches + 1))
-    fi
-  done
-
-  if [ "$mismatches" -gt 0 ]; then
-    echo "RG8 FAILED: $mismatches mismatches out of $total" >&2
-    return 1
-  fi
-  echo "RG8 PASSED: all $total builds said what --threads 1 in the walk's own order said"
 }
 
 run_rg1() {
@@ -445,16 +242,12 @@ case "$MODE" in
   rg7)
     run_rg7
     ;;
-  rg8)
-    run_rg8
-    ;;
   all)
     run_rg7
-    run_rg8
     run_rg1
     ;;
   *)
-    echo "Usage: $0 [all|rg1|rg7|rg8]" >&2
+    echo "Usage: $0 [all|rg1|rg7]" >&2
     exit 1
     ;;
 esac

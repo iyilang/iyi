@@ -15,6 +15,7 @@ corpus="$REPO/bench/fixtures/spawnshare_corpus.iyi"
 branch="$REPO/bench/fixtures/spawnshare_dead_branch.iyi"
 process="$REPO/bench/fixtures/spawnshare_process.iyi"
 names="$REPO/bench/fixtures/spawnshare_names.iyi"
+reach="$REPO/bench/fixtures/spawnshare_reach.iyi"
 
 run_monitored() {
   if [ -n "${IYI_MEMORY_MONITOR:-}" ]; then
@@ -44,8 +45,9 @@ for number, line in enumerate(lines, 1):
     # Outside std, any group method whose name starts with `spawn` is a site
     # to compare: one that is not `spawn` must be `none` on both sides.
     if re.search(r'\bg\.spawn\b' if kind == 'process' else r'\bg\.spawn', line):
-        if kind in ('corpus', 'branch', 'names'):
-            match = re.search(r'# hosted: (stays|parallel|own|unit|none)(; gap: in-def macro)?', line)
+        if kind in ('corpus', 'branch', 'names', 'reach'):
+            # `gap: why` is a site the port leaves unproven (refused) where hosted gave a verdict: the NEEDS list.
+            match = re.search(r'# hosted: (stays|parallel|own|unit|none)(; gap: [^;#]+)?', line)
             if not match:
                 raise SystemExit(f'FAIL {source.name}:{number}: missing hosted annotation')
             sites[number] = (match.group(1), bool(match.group(2)))
@@ -89,8 +91,11 @@ for number, (expected, gap) in sites.items():
             raise SystemExit(f'FAIL {source.name}:{number}: hosted did not run it in the Unit: {host!r}')
     elif not all(note.startswith('runs in parallel') for note in host):
         raise SystemExit(f'FAIL {source.name}:{number}: hosted did not run in parallel: {host!r}')
-    # `in:` is unproven because the port does not type that target yet.
-    wanted = 'pooled' if expected == 'own' else 'unproven' if expected in ('parallel', 'unit') or gap else 'as-written'
+    # A plain spawn hosted runs in parallel is pooled, one asking for `unit: :new` too; one hosted keeps is kept
+    # as written. A verdict the port cannot reach exactly is unproven, a refusal, and only where `gap:` says so.
+    wanted = 'unproven' if gap else {'own': 'pooled', 'parallel': 'pooled', 'stays': 'as-written'}.get(expected)
+    if wanted is None:
+        raise SystemExit(f'FAIL {source.name}:{number}: hosted={expected} has no native placement; mark the site with `; gap: why`')
     for placement, reason in native:
         if placement != wanted:
             raise SystemExit(f'FAIL {source.name}:{number}: native {placement}, expected {wanted}: {reason}')
@@ -100,7 +105,7 @@ for number, (expected, gap) in sites.items():
                 raise SystemExit(f'FAIL {source.name}:{number}: native reason absent from hosted: {reason!r}, {host!r}')
             if kind == 'process' and 'the block captures `child : ' not in reason:
                 raise SystemExit(f'FAIL {source.name}:{number}: expected child capture: {reason}')
-    print(f'{source.name}:{number}: hosted={expected} native={wanted}' + (' (macro gap)' if gap else ''))
+    print(f'{source.name}:{number}: hosted={expected} native={wanted}' + (' (gap)' if gap else ''))
 PY
 }
 
@@ -161,10 +166,11 @@ fi
 check_fixture "$corpus" "$corpus" corpus || exit 1
 check_fixture "$branch" "$branch" branch || exit 1
 reach_is "$WORK/branch.refusals" live_else || exit 1
+check_fixture "$reach" "$reach" reach || exit 1
 
 # A broken compiler build or interrupted probe is invalid, not a caught mutant.
 # The check returns nonzero only after the mutant compiled and the exact Assign
-# site's placement changed from the already-checked as-written to unproven.
+# site's placement changed from the already-checked as-written to pooled.
 check_assign_mutation() {
   if ! build_compiler "$WORK/mutant$EXE" "$WORK/mutant.build"; then
     echo 'INVALID: mutant compiler did not build'; cat "$WORK/mutant.build"; return 2
@@ -189,9 +195,9 @@ for line in refusals.read_text().splitlines():
     match = re.match(r'^(.*):(\d+):(\d+)$', cols[1])
     if match and pathlib.Path(match.group(1)).name == source.name and int(match.group(2)) == sites[0]:
         found.append(cols[2])
-if not found or any(item != 'unproven' for item in found):
+if not found or any(item != 'pooled' for item in found):
     raise SystemExit(1)
-print('mutant compiled and changed the Assign witness to unproven')
+print('mutant compiled and pooled the Assign site')
 PY
   then
     return 1
@@ -201,6 +207,62 @@ PY
 }
 prove_mutation 'instance assignment witness removed' "$REPO/src/compiler/semantic/share.iyi" \
   '    note(node.target)' '    # assignment witness deliberately omitted' -- check_assign_mutation || exit 1
+
+# One placement proof's mutation: caught only if the compiler builds, the
+# sidecar completes, and every spawn row on the line marked `site: <site>` in
+# the reach fixture moved to <placement>.
+check_site_mutation() {
+  local site="$1" placement="$2" tag="$3"
+  if ! build_compiler "$WORK/$tag-compiler$EXE" "$WORK/$tag.build"; then
+    echo "INVALID: $tag compiler did not build"; cat "$WORK/$tag.build"; return 2
+  fi
+  local rc=0
+  native_probe "$WORK/$tag-compiler$EXE" "$reach" "$WORK/$tag" > "$WORK/$tag.log" 2>&1 || rc=$?
+  if [ "$rc" -gt 1 ] || [ ! -f "$WORK/$tag.names" ] || [ ! -f "$WORK/$tag.refusals" ]; then
+    echo "INVALID: $tag crashed or did not produce a complete sidecar"; tail -n 30 "$WORK/$tag.log"; return 2
+  fi
+  if "$PY" - "$(native_path "$reach")" "$(native_path "$WORK/$tag.refusals")" "$site" "$placement" <<'PY'
+import pathlib, re, sys
+source, refusals = map(pathlib.Path, sys.argv[1:3])
+site, placement = sys.argv[3:5]
+lines = [i for i, line in enumerate(source.read_text().splitlines(), 1) if re.search(r'; site: ' + re.escape(site) + r'\s*$', line)]
+if len(lines) != 1:
+    raise SystemExit(1)
+found = []
+for line in refusals.read_text().splitlines():
+    cols = line.split('\t')
+    if len(cols) < 5 or cols[0] != 'spawn':
+        continue
+    match = re.match(r'^(.*):(\d+):(\d+)$', cols[1])
+    if match and pathlib.Path(match.group(1)).name == source.name and int(match.group(2)) == lines[0]:
+        found.append(cols[2])
+if not found or any(item != placement for item in found):
+    print(f'{site}: {found!r}, predicted {placement}')
+    raise SystemExit(1)
+print(f'mutant compiled and moved {site} to {placement}')
+PY
+  then
+    return 1
+  fi
+  echo "INVALID: $tag did not move $site to $placement"
+  return 0
+}
+prove_mutation 'constants the block names go unasked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    walk.constants.each do |constant|' '    ([] of SpawnConstant).each do |constant|' -- check_site_mutation named_constant pooled m-const || exit 1
+prove_mutation 'a class variable written after its initializer reads as unwritten' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      if where = written(cvar)' '      if where = (false ? written(cvar) : nil)' -- check_site_mutation class_var_written pooled m-cvar || exit 1
+prove_mutation 'a receiverless call of a self method captures nothing' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    capture_self if receiverless_self?(node)' '    nil' -- check_site_mutation receiverless_self pooled m-self || exit 1
+prove_mutation 'the reach walk follows no call' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '      @calls << target if @defs.add(target.node_id)' '      @defs.add(target.node_id)' -- check_site_mutation reached_constant pooled m-calls || exit 1
+prove_mutation '@[SafeReach] state is refused' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      next if named.claim' '      next if false && named.claim' -- check_site_mutation safe_reach as-written m-claim || exit 1
+prove_mutation 'a def calling its own proc parameter reaches every literal of its type' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '    if name = own_param(node.obj)' '    if name = own_param(nil)' -- check_site_mutation own_param_call as-written m-param || exit 1
+prove_mutation 'macro code is never read as write-free' "$REPO/src/compiler/semantic/share.iyi" \
+  '    @unexpanded = true unless write_free_text?(node.to_s)' '    @unexpanded = true' -- check_site_mutation struct_capture unproven m-macro || exit 1
+prove_mutation 'a variable an is_a? may fold away is a kept capture' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      var_like = var_like?(is_a.obj)' '      var_like = false' -- check_site_mutation isa_fold as-written m-isa || exit 1
 
 # A control is caught only if its compiler builds, its sidecar completes, and
 # the reported reach moves to the exact site predicted by that mutation.

@@ -1580,6 +1580,9 @@ pub class Const < NamedType
   # Const#used and pointer_read). The analysis and the lowering set them.
   property used : Bool = false
   property pointer_read : Bool = false
+  # iyi: the reason a `@[SafeReach("...")]` or `@[UnsafeReach("...")]` on the constant gives (hosted
+  # Const#iyi_safe_reach, semantic_visitor.cr iyi_mark_reach); nil without one.
+  property safe_reach : String? = nil
 
   def used? : Bool
     @used
@@ -1967,6 +1970,32 @@ pub class SemanticProgram < NonGenericModuleType
   getter pending_ivars : Array(PendingIvar) = [] of PendingIvar
   getter declared_cvars : Array(DeclaredIvar)
   getter deferred_cvars : Array(DeferredClassVar) = [] of DeferredClassVar
+  # iyi: the `@[SafeReach]`/`@[UnsafeReach]` reasons written on class variables, by name, each with the type
+  # whose body declares it (hosted MetaTypeVar#iyi_safe_reach, set by iyi_mark_class_var_reach).
+  getter class_var_claims : Hash(String, Array(ClassVarClaim)) = Hash(String, Array(ClassVarClaim)).new
+
+  def note_class_var_claim(owner : Type, name : String, reason : String?) : Nil
+    return unless reason
+    claims = @class_var_claims[name]? || [] of ClassVarClaim
+    claims << ClassVarClaim.new(owner, reason)
+    @class_var_claims[name] = claims
+  end
+
+  # The claim on the class variable *var*, which a type's table holds under *name*.
+  def class_var_claim?(name : String, var : MetaTypeVar) : String?
+    if claims = @class_var_claims[name]?
+      claims.each do |claim|
+        owner = claim.owner
+        if owner.is_a?(ModuleType)
+          if found = owner.as(ModuleType).class_vars[name]?
+            return claim.reason if found.object_id == var.object_id
+          end
+        end
+      end
+    end
+    nil
+  end
+
   getter instance_var_initializers : Array(InstanceVarInitializer)
   getter pending_generic_superclasses : Array(PendingGenericSuperclass)
   getter pending_generic_includes : Array(PendingGenericInclude)
@@ -2786,7 +2815,10 @@ pub class SemanticProgram < NonGenericModuleType
     # The hosted Program holds these as `Primitive` nodes, which the port has no node
     # for. A MacroLiteral carries the same text the hosted dump prints for them.
     @types["ARGC_UNSAFE"] = Const.new(self, self, "ARGC_UNSAFE", MacroLiteral.new("# primitive: argc"))
-    @types["ARGV_UNSAFE"] = Const.new(self, self, "ARGV_UNSAFE", MacroLiteral.new("# primitive: argv"))
+    argv_unsafe = Const.new(self, self, "ARGV_UNSAFE", MacroLiteral.new("# primitive: argv"))
+    # Hosted program.cr: set by the program's entry before any task can start and never written after.
+    argv_unsafe.safe_reach = "set by the program's entry before any task starts, then only read"
+    @types["ARGV_UNSAFE"] = argv_unsafe
     # The hosted Program declares these instance variables of its built-in types
     # (String#@bytesize, @length, @c; StaticArray#@buffer : T), once every built-in
     # type exists.
@@ -3365,6 +3397,14 @@ pub class DeclaredIvar
   property imports : Hash(String, Type)
 
   def initialize(@owner : ModuleType, @name : String, @restriction : ASTNode, @initializer : ASTNode?, @virtual : Bool, @imports : Hash(String, Type))
+  end
+end
+
+pub class ClassVarClaim
+  getter owner : Type
+  getter reason : String
+
+  def initialize(@owner : Type, @reason : String)
   end
 end
 
@@ -5754,6 +5794,20 @@ pub class TopLevelVisitor < Visitor
     nil
   end
 
+  # The reason a `@[SafeReach("...")]` or `@[UnsafeReach("...")]` among *annotations* gives (hosted ShareReach.claim,
+  # which refuses any other spelling before this matters); nil without one.
+  def reach_claim(annotations : Array(Annotation)) : String?
+    annotations.each do |ann|
+      annotation_type = @program.lookup_type_path?(ann.path, @current_type)
+      next unless annotation_type.is_a?(AnnotationType)
+      id = annotation_type.object_id
+      next unless id == @program.types["SafeReach"].object_id || id == @program.types["UnsafeReach"].object_id
+      reason = ann.args.first?
+      return reason.as(StringLiteral).value if reason.is_a?(StringLiteral)
+    end
+    nil
+  end
+
   def visit(node : EnumDef) : Bool
     annotations = @pending_annotations
     @pending_annotations = [] of Annotation
@@ -6345,6 +6399,7 @@ pub class TopLevelVisitor < Visitor
         raise("can't use class variables at the top level")
       end
       unsafe_reach_site(@pending_annotations, node.target.as(ClassVar).name)
+      @program.note_class_var_claim(@current_type, node.target.as(ClassVar).name, reach_claim(@pending_annotations))
     end
     if node.target.is_a?(Path)
       path = node.target.as(Path)
@@ -6357,6 +6412,7 @@ pub class TopLevelVisitor < Visitor
       end
 
       const = Const.new(@program, scope, name, node.value)
+      const.safe_reach = reach_claim(@pending_annotations)
       @program.const_initializers << const
       if loc = node.location
         const.add_location(loc)
@@ -6388,6 +6444,7 @@ pub class TopLevelVisitor < Visitor
         raise("can't use class variables at the top level")
       end
       unsafe_reach_site(annotations, node.var.as(ClassVar).name)
+      @program.note_class_var_claim(@current_type, node.var.as(ClassVar).name, reach_claim(annotations))
       if @imported_unit || @defer_class_vars
         thread_local = annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
         @program.deferred_cvars << DeferredClassVar.new(@current_type, node.var.as(ClassVar).name, node.declared_type, node.value, @program.current_imports, thread_local)

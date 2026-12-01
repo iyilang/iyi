@@ -706,6 +706,16 @@
 
 ### Changed
 
+- **Whether a type holds a `Pointer` no longer depends on which type the
+  unsafe check asks about first, and a spawn's reach of unsafe code is
+  settled once per call-graph cycle.** `alias R = Array(R) |
+  Pointer(Int32)` was refused at one place or six depending on the order
+  of the module's calls; each answer is now settled per cycle of types
+  (`bench/unsafe.sh` holds both orders). A spawn's reach of the program's
+  own unsafe modules reads each def once and settles each strongly
+  connected component of the call graph once, instead of walking the
+  whole reach for every spawn.
+
 - **The self-host gates run as nine shards on each host, the body-typing
   gate is two, and the Windows shards start from one Linux job (#293,
   without its longer Linux limit).** `bench/selfhost_bodies_exercise.sh`

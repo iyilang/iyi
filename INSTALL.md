@@ -46,13 +46,23 @@ job recorded attestations has none, and `gh` says so. The installers check
 the checksum and not the attestation, which needs `gh`.
 
 The tarball is relocatable and carries every library a program can ask for:
-iyi's own 1,580 KB prelude, the 5,158 KB of `src/std` that `import std/...`
+iyi's own 1,580 KB prelude, the 5,170 KB of `src/std` that `import std/...`
 resolves to, and Crystal's standard library for `--crystal`. `bin/iyi` finds
 all three beside itself, so there is nothing to configure. LLVM is inside the
 binary — a static minimal build from `scripts/build-static-llvm.sh` — so `lib/`
 holds only libstdc++ on Linux and nothing on darwin. The one thing the tarball
 does not bring is a C toolchain, because iyi links through `cc`. CI unpacks it
 in a bare Ubuntu 20.04 image with nothing but `gcc` and builds a program there.
+The archive also carries `bin/iyi-fetch`, the HTTPS helper, beside `bin/iyi`.
+It verifies certificates with `std/tls` against the platform's roots, or
+`SSL_CERT_FILE` and `SSL_CERT_DIR` when either is set, and has no way to turn
+that off. What it does not check: revocation is a stapled OCSP response alone
+(no CRL is read and no responder asked); a wildcard certificate may match a
+name under a public suffix (`*.co.uk`), as Go's verifier allows; and a
+redirect to a loopback or private address is followed, as cross-host
+redirects are. Its `--deadline-ms` bounds everything but DNS resolution,
+which `std/socket` does not bound. Its error lines may name a proxy's host
+and port, never its credentials.
 
 **Linux** needs glibc 2.31 or newer (Ubuntu 20.04, Debian 11, RHEL 9 and
 later), because the tarball is built on Ubuntu 20.04.
@@ -85,8 +95,8 @@ Visual Studio Build Tools with "Desktop development with C++". iyi links with
 `cl.exe` and finds it, and the SDK's libraries, through the registry, so no
 developer prompt and nothing on `PATH` is needed.
 
-The zip carries `bin\iyi.exe`, the `LLVM-C.dll` the compiler loads, iyi's
-prelude and `src/std`. It does not carry Crystal's standard library, whose
+The zip carries `bin\iyi.exe`, `bin\iyi-fetch.exe`, the `LLVM-C.dll` the
+compiler loads, iyi's prelude and `src/std`. It does not carry Crystal's standard library, whose
 `.lib` files on Windows only come with Crystal's own package, so `--crystal`
 there needs a checkout of this repository on `IYI_PATH` and that package's
 `lib` on `CRYSTAL_LIBRARY_PATH`. It does not carry the daemon either, which is
@@ -99,7 +109,7 @@ with Crystal 1.21, and the Linux and macOS releases link LLVM 20.1;
 `src/llvm/ext/llvm-versions.txt` lists every LLVM the build accepts.
 
 ```console
-$ make                                  # the compiler, and `iyi` itself
+$ make                                  # the compiler, `iyi` and `iyi-fetch`
 $ ./bin/iyi run samples/iyi/hello.iyi   # run it out of the checkout
 $ sudo make install_iyi                 # or install it, PREFIX=/usr/local
 ```
@@ -108,6 +118,8 @@ $ sudo make install_iyi                 # or install it, PREFIX=/usr/local
 which compiles `.cr` files and is what the specs and the benches use. On
 Windows it is `make -f Makefile.win crystal` then `make -f Makefile.win iyi`,
 with Crystal's own Windows package and the Visual C++ build tools.
+To build only the HTTPS helper from source, use `make iyi-fetch` (on Windows,
+`make -f Makefile.win iyi-fetch`).
 
 ## Targets
 
@@ -188,3 +200,7 @@ The compiler links LLVM, the C++ runtime and libc. On the released Linux
 binary LLVM is inside it, and the loader is asked for libstdc++ (shipped in
 `lib/`), libgcc_s, libm and libc. pcre2 is gone: macro-level regex runs on
 iyi's own engine, and `bench/dependency_floor.sh` forbids `libpcre` outright.
+
+On macOS, `iyi-fetch` links CoreFoundation, Security and libSystem; on Linux
+(a build on Ubuntu 26.04, `ldd`) libc and the loader alone. Its Windows
+dependencies have not been measured here.

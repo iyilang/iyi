@@ -34,7 +34,7 @@ end
 
 private def check_trees(dir : String, selections : Array(Iyi::Mod::Selection), notices : IO = STDERR, &checkout : Iyi::Mod::Selection -> String) : Nil
   checks = Iyi::Mod::Sum.checker(dir, notices)
-  checks.trees(selections, &checkout)
+  selections.each { |item| checks.tree(item, checkout.call(item)) }
   checks.write
 end
 
@@ -184,7 +184,7 @@ describe Iyi::Mod::Sum do
         unused = selection("example.test/user/unused", "1.0.0")
         checks = Iyi::Mod::Sum.checker("app")
         {lower, selected, unused}.each { |item| checks.manifest(item, "module #{item.path}\n") }
-        checks.trees([selected, unused]) { checkout }
+        [selected, unused].each { |item| checks.tree(item, checkout) }
         checks.write
 
         manifests = [lower, selected]

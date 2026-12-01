@@ -459,7 +459,9 @@ def from_readobj(path):
     names = re.findall(r"^    Name: (\S+) \(", text, re.M)
     print("sections " + " ".join(names))
     for block in re.findall(r"^Import \{\n(.*?)^\}", text, re.M | re.S):
-        print(f"import {re.search(r'Name: (\S+)', block).group(1)} {len(re.findall(r'^  Symbol: ', block, re.M))}")
+        # A backslash inside an f-string's braces is a SyntaxError before Python 3.12 (macOS ships 3.9.6).
+        dll = re.search(r"Name: (\S+)", block).group(1)
+        print(f"import {dll} {len(re.findall(r'^  Symbol: ', block, re.M))}")
     print(f"basereloc {len(re.findall(r'Type: DIR64', text))}")
     print(f"entry {int(re.search(r'AddressOfEntryPoint: (0x[0-9A-Fa-f]+)', text).group(1), 0):#x}")
     return 0

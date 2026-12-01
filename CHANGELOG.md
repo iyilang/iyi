@@ -4,6 +4,62 @@
 
 ### Added
 
+- **Module proxy and checksum log support is opt-in.** `IYI_PROXY` selects
+  proxies, direct git or cache-only mode; `IYI_SUMDB` enables verification
+  against a signed checksum log. `IYI_PRIVATE` keeps matching modules off
+  both services. Defaults remain direct and checksum verification off.
+  As in Go, `IYI_PROXY=off` does not stop a direct fetch of an
+  `IYI_PRIVATE`/`IYI_NOPROXY` path. A fetched tree enters the module cache
+  only after it passes `iyi.sum` and the log, and the module cache now
+  escapes upper case in paths, which leaves every existing lower-case
+  checkout where it was. `iyi mod download -json` writes a reusable source
+  archive and reports its cache paths and hashes; `iyi mod verify` checks
+  cached module trees. HTTPS sources and the checksum log are fetched by
+  `iyi-fetch`, shipped beside `iyi`, not curl: a zip may be 500 MiB and a
+  manifest 16 MiB, a fetch ends after a 30 s stall or 30 minutes in all,
+  and a helper exit other than an HTTP status, a failed fetch or the cap
+  is a broken installation, never a missing module.
+  `bench/packages_proxy_mutations.sh` proves each security guard is caught
+  when deleted.
+
+- **HTTPS fetch helper (PR 294).** Packages carry `iyi-fetch` beside the
+  compiler, the fetcher #292's module proxy runs instead of curl. It speaks
+  contract 1 (`iyi-fetch --contract 1 --output PATH --max-bytes N
+  --idle-timeout-ms MS --deadline-ms MS --user-agent TEXT -- URL`): GET over
+  HTTPS alone, TLS 1.3 by `std/tls` against the platform's roots or
+  `SSL_CERT_FILE`/`SSL_CERT_DIR`, no verification bypass, at most ten
+  redirects it follows itself, each to `https://` without userinfo. No
+  Accept-Encoding is sent and a coded body is refused, so the cap counts
+  the bytes on the wire. The deadline bounds the whole fetch, every
+  redirect, CONNECT and read included, except DNS resolution, which
+  std/socket does not bound. The body goes to `PATH.partial`, made by an
+  exclusive create, synced to the disk, and renamed to PATH once whole by a
+  rename that refuses an existing PATH (`renameat2(RENAME_NOREPLACE)`,
+  `renamex_np(RENAME_EXCL)`, `MoveFileExW` without replace); anything put at
+  PATH or `PATH.partial` meanwhile is left alone and the helper exits 64.
+  Its limits: revocation is checked by a stapled OCSP response alone (no
+  CRL, no responder asked); a wildcard certificate may match under a
+  public suffix (`*.co.uk`), as Go's verifier allows; a redirect to a
+  loopback or private address is followed, loopback without a proxy; and an
+  error line may name the proxy's host and port, never its credentials.
+  `bench/fetch_helper.sh` holds the contract against local TLS fixtures and
+  deletes each security guard in turn to show the case naming it fails.
+
+- **`HTTP.open(deadline_ms:)`, `File.open_new?`, `File.rename_new?` and
+  `FileIO#fsync?` (PR 294).** A deadline for a whole exchange - connect,
+  a proxy's CONNECT answer, handshake, head, interim answers, trailers and
+  each read of the body, though not DNS resolution - where `timeout_ms`
+  bounds a pause; a connection under one is not lingered on as it closes.
+  Without a deadline and with `decompress`, data inside a coded stream
+  that decodes to nothing (zstd skippable frames, empty deflate blocks) is
+  still read for as long as it comes. `File.open_new?` opens a new file by
+  an exclusive create (`O_CREAT | O_EXCL`, `CREATE_NEW` with
+  FILE_FLAG_OPEN_REPARSE_POINT), mode 0600, following no link, its refusal
+  an `IOError` whose `exists?` says something was there; `File.tempfile`
+  makes its file with it. `File.rename_new?` renames only onto a free name,
+  `FileIO#fsync?` and `File.fsync_directory?` put a file and a directory's
+  entries on the disk.
+
 - **The self-hosted native backend starts its x86_64 Linux target.** The
   shared passes (register allocation, the frame, the MIR clean-up, the
   driver) no longer name aarch64: they reach a target through
@@ -649,6 +705,30 @@
   to 101 broken copies caught.
 
 ### Changed
+
+- **The self-host gates run as nine shards on each host, the body-typing
+  gate is two, and the Windows shards start from one Linux job (#293,
+  without its longer Linux limit).** `bench/selfhost_bodies_exercise.sh`
+  took 2,810 s on GitHub's ubuntu-24.04 and about 85 minutes on its slower
+  runners, which cancelled a Linux shard at its 90 minutes in three runs.
+  It is now `bench/selfhost_bodies_1_exercise.sh` (every fixture against
+  its floor, then the checks and mutation proofs before "a refused body
+  with declared return is cached") and `bench/selfhost_bodies_2_exercise.sh`
+  (the rest), which share `bench/lib/selfhost_bodies.sh`. Each of the old
+  gate's 109 mutation proofs, its 108 fixture floors and its 50 other checks
+  is made by exactly one half, and only the first writes
+  `bench/selfhost_bodies.floor`.
+  `bench/selfhost_gates.sh` deals nine shards, and the Linux, darwin and
+  Windows self-host jobs run nine each: by the weights the heaviest shard
+  holds 44 minutes of gates on Linux, 33 on darwin and 84 on Windows,
+  where eight held 48, 36 and 95. The Linux limit stays 90 minutes. The
+  Windows shards need a new `selfhost-ir-oracle` job, which builds the
+  compiler and exports the Linux LLVM references `native_ir_exercise`
+  reads, instead of all the Linux shards. The nine darwin jobs that build
+  their own debug `iyi` (the stale jobs, `darwin-std`, `darwin-heap22`
+  and the siblings shards) run on GitHub's macos-15 unless the repository
+  variable `DARWIN_DEBUG_JOBS_ON_MACS` is `true`. Each gate's verdict line
+  carries its `seconds=`.
 
 - **The IR optimizer's inliner budgets by net size and keeps raise paths
   cold (PR 278).** The module budget charged a function every instruction a
@@ -1493,6 +1573,34 @@
   gates' tools expand a fixture's `flag?` for the oracle's target rather
   than the host, so a Windows host still compares them with the darwin
   module that calls `getpid`.
+
+- **`std/http` bounds what comes beside an answer, and reads a length
+  exactly (PR 294).** A client read any number of interim (1xx) answers,
+  trailer lines and bytes after a coded body's stream had ended, so a
+  server could hold it forever whatever its decoded-byte limit: past 5
+  interim answers (Go's bound), 100 trailer lines, or 64 KiB after a coded
+  stream, the answer is now refused. `HTTP.content_length` read every
+  length past 2147483647 as 2147483648, so a 3 GB body stopped at 2 GiB
+  and read as whole; it is exact now, and a length past an Int64 is no
+  length. `bench/std_http_exercise.iyi` asks each bound at it and one past.
+
+- **heap_codegen's `new-shared` copy is caught at either check** (#295).
+  The copy's verifier runs sometimes report the new unit's object in its
+  maker's partition, at the maker's death or at one of its local
+  collections, instead of the new unit's waiter at its own death; on
+  macos-15's 3 cores that was 17 runs of 500, and the row read "missed".
+  The row now takes `death|local`: every run must still exit 86 with a
+  report at one of the two checks, and a run whose report differs from the
+  first is named in the row and printed whole above the table. Every other
+  row keeps one check and one word.
+
+- **A pull request that changes a bench script no longer selects the
+  self-host jobs for it** (#295). `bench/selfhost_gates.sh` spelled the
+  known list's script as `bench/$name.sh`, which `scripts/ci_plan.py`
+  reads as every script in `bench/`; the driver now builds the name first.
+  A change to a self-host gate, its fixtures, its floor or a library it
+  sources still selects them. `bench/ci_plan_exercise.py` holds
+  `bench/heap_codegen.sh` to its own jobs.
 
 - **The darwin fresh-runner receipt audit hits when the project's Mac runs
   its producer on another runner.** The Mac's three runners have three work

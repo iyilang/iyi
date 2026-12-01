@@ -64,7 +64,7 @@ own reference accepts.
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
 | iyi's own prelude | 37,353 lines, of which 4,785 are the library held to the 4,785 ceiling (7,694 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
-| hosted compiler | 156,009 lines of Crystal |
+| hosted compiler | 156,833 lines of Crystal |
 | artifact format | `.iyimod` v65, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
 | what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
@@ -1094,8 +1094,8 @@ Checking it moved two things and left the shape alone.
 
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
-| Compiler | 24,984 lines, **written in Crystal** | 156,009 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 37,353-line own prelude + 131,095 in std |
+| Compiler | 24,984 lines, **written in Crystal** | 156,833 lines, Crystal, forked |
+| Library | 8,161 lines (3,551 of it core) | 37,353-line own prelude + 131,326 in std |
 | Specs | 21,146 lines | 18,030 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
@@ -7739,6 +7739,55 @@ minimums, written by a person. `iyi.sum` is fact: content hashes, written by the
 tool, and its only job is to notice that what arrived is not what arrived last
 time. Go's split, for Go's reason: merging two branches that each added a
 dependency should be a merge of two manifests, not a fight over a resolved tree.
+
+The source proxy and checksum log are opt-in. `IYI_PROXY` defaults to
+`direct`; proxy URLs may be separated by `,` (fall through on 404 or 410)
+or `|` (fall through on any error). `off` refuses every module not in the
+cache, with one exception, Go's: a path matching `IYI_NOPROXY` (or
+`IYI_PRIVATE`) is fetched directly with git whatever `IYI_PROXY` says, as
+Go's implicit `noproxy` entry sends a `GONOPROXY` path to `lookupDirect`
+even under `GOPROXY=off`. `IYI_SUMDB` defaults to `off`; a verifier key and
+optional URL enable signed-log verification of new tree and manifest
+hashes, and of an `s1:` line restated as `h2:`, before they enter
+`iyi.sum`. `IYI_PRIVATE` supplies comma-separated path-prefix globs for
+both proxy and log bypass, with one trailing `/` dropped as Go does;
+`IYI_NOPROXY` and `IYI_NOSUMDB` override it, and an empty one counts as
+unset. A fetched tree, its zip and its manifest are checked against
+`iyi.sum` and the log in a staging directory and enter the module cache
+only once they pass, so a cache shared between projects never holds what
+one of them refused. The module cache escapes upper case (`!a` for `A`),
+as the download cache does, so paths differing in case never share a
+checkout. A module zip contains stored files under `<path>@<version>/`,
+the version spelled canonically; it may not hold a `..`, `.git` or empty
+segment, a symlink, a duplicate or case-colliding name, more than 65,535
+files, a path deeper than 100 segments, or a name Windows cannot hold (a
+device name, a trailing dot or space, an 8.3 short name). The extracted
+tree uses the same `h2:` as a direct checkout. `iyi mod download -json
+path@version` reports its cache paths and hashes (`Mod`/`ModSum` where Go
+says `GoMod`/`GoModSum`) and writes `iyi.sum` only inside a module; `iyi
+mod verify` re-hashes cached trees and zips against `iyi.sum`. Downloads go
+through `iyi-fetch`, an iyi program shipped beside `iyi` and found there
+(never on `PATH`), under contract 1: TLS 1.3 against the platform's roots
+or `SSL_CERT_FILE`, `https_proxy` by CONNECT, redirects only to
+`https://`, no content encoding, so `--max-bytes` (500 MiB for a zip, 16
+MiB for a manifest, 1 MiB for anything else) bounds the bytes received; a
+30 s stall or a 30-minute whole-fetch deadline ends a fetch. The body goes
+to a private directory as `download.partial` and is renamed to `download`
+once whole; the directory goes after every exit. Exits 1 (an HTTP status,
+404 and 410 meaning missing), 2 (a failed fetch, whose message may name
+the proxy's host and port) and 3 (over the cap) are the fetch's; any other
+exit, 64 included, is a broken installation and never falls through to
+the next proxy. `file://` the compiler reads itself, and a missing
+`iyi-fetch` is an error, never a fallback to git or curl. No
+public proxy or log key is enabled by default. Known limits: file names
+are not normalized (NFC and NFD spellings of one name are two files on
+Linux and one on macOS); the log client requires a checkpoint's first line
+to equal the key name, where sum.golang.org's says `go.sum database tree`,
+so it cannot yet verify against sum.golang.org; a proxy's version list,
+`@latest`, `.info` and pseudo-versions are unauthenticated, as in Go, and a
+proxy pseudo-version skips the commit-time check a direct fetch makes;
+`iyi mod download` stops at the first failing module where Go reports an
+`Error` field per module.
 
 #### The part that is genuinely new: shipping the artifact
 

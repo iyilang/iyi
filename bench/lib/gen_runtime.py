@@ -3,7 +3,7 @@
 
   builtins_text.iyi            from builtins.ir            (the native runtime helpers)
   start_linux_amd64_text.iyi  from start_linux_x86_64.ir  (the x86_64 Linux start code)
-  libc_linux_amd64_text.iyi   from libc_linux_x86_64.ir   (the x86_64 Linux C subset, a prototype)
+  libc_linux_amd64_text.iyi   from libc_linux_x86_64.ir   (the x86_64 Linux C subset)
 
 The compiler carries each as a string in a module, so a native build needs no file at run time.
 `--check` exits 1 when a committed module differs from what its IR would generate (the gate runs it that way).

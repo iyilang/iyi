@@ -3,7 +3,7 @@ module "libc_own"
 target triple = "x86_64-unknown-linux-gnu"
 target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 ; A program that defines putchar itself, writing each byte twice, and takes exit and malloc from the C subset
-; (compiler/native/rt/libc_linux_x86_64.ir, a prototype pending the owner's decision). The link takes the subset's
+; (compiler/native/rt/libc_linux_x86_64.ir). The link takes the subset's
 ; functions the program leaves undefined and no other, so its own putchar is the one called, as cc links it over
 ; glibc's: both print "o k" and a newline with each byte doubled, and exit 3.
 declare ptr @malloc(i64)

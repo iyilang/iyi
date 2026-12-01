@@ -831,8 +831,8 @@ check_link_align() {
   [ "$(cat "$WORK/link_align.status")" = 0 ] || bad=1
   return "$bad"
 }
-# check_libc_subset DRV: the C subset of an x86_64 Linux program (compiler/native/rt/libc_linux_x86_64.ir, a prototype
-# pending the owner's decision). libc_subset calls each of its functions, and libc_own defines putchar itself and
+# check_libc_subset DRV: the C subset of an x86_64 Linux program (compiler/native/rt/libc_linux_x86_64.ir).
+# libc_subset calls each of its functions, and libc_own defines putchar itself and
 # takes exit and malloc: each, linked through the ELF executable linker with the subset (`link_elf link-c`), prints
 # and exits as the same object linked by cc with glibc. libc_other calls getppid, which the subset does not have,
 # and that link is refused by the symbol's name with nothing written.
@@ -978,7 +978,7 @@ if [ "$runs" -eq 1 ]; then
     fail "the tls_hosted twin does not build and run"
   fi
 
-  echo "== 7e. the C subset (a prototype): its functions run as glibc's, a program's own definition wins, and any other C name is refused"
+  echo "== 7e. the C subset: its functions run as glibc's, a program's own definition wins, and any other C name is refused"
   for allocator in linear pin; do
     if IYI_NATIVE_REGALLOC=$allocator check_libc_subset "$DRV" >"$WORK/check_libc_subset.$allocator.log" 2>&1; then
       echo "check_libc_subset under $allocator: $(grep -c ' status ' "$WORK/check_libc_subset.$allocator.log") programs equal to cc and glibc, and getppid refused"
@@ -1574,12 +1574,16 @@ prove_mutation "C subset: puts gives the length without the newline" "$LIBC_TEXT
   'lines << "  %n1 = add i64 %len, 1"' \
   'lines << "  %n1 = add i64 %len, 0"' \
   check_libc_subset link_elf
+prove_mutation "C subset: realloc of a block to 0 bytes gives a new block, not null as glibc's does" "$LIBC_TEXT" \
+  'lines << "  %empty = icmp eq i64 %n, 0"' \
+  'lines << "  %empty = icmp eq i64 %n, -1"' \
+  check_libc_subset link_elf
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 100 ] || fail "the mutation inventory is not 100"
+[ "$mutation_total" -eq 101 ] || fail "the mutation inventory is not 101"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 100 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 101 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 100 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 101 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

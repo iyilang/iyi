@@ -526,7 +526,7 @@ fi
 
 echo "== 2d. a program that calls a C function is refused for $LINUX_TARGET by the symbol's name"
 # An x86_64 Linux program is a static executable with no libc (SPEC III.9: the prelude issues raw system calls). A C
-# function outside the C subset the link may take (rt/libc_linux_x86_64.ir, a prototype pending the owner's decision) has
+# function outside the C subset the link may take (rt/libc_linux_x86_64.ir) has
 # nothing to resolve to. The refusal is the link's, and nothing is written.
 if [ "$runs_linux" -ne 1 ]; then
   host_limited "whole-program: the x86_64 Linux link is run on Linux x86_64 only"

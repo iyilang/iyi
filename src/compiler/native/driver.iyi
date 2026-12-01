@@ -361,7 +361,7 @@ def start_object(mod : Module) : ObjectFile | String
   compiled.as(ObjectFile)
 end
 
-# PROTOTYPE, pending the owner's decision: the C subset of an x86_64 Linux program (rt/libc_linux_x86_64.ir), as an
+# The C subset of an x86_64 Linux program (rt/libc_linux_x86_64.ir; AMD64.md "The C subset"), as an
 # archive gives members. A function of it is compiled and linked only when an object of the program leaves its name
 # undefined and no object defines that name; the subset's other functions are dropped before compiling, so a program
 # that defines one of these names itself keeps its own. `text` is the subset's IR under the program's target lines.

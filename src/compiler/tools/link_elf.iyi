@@ -6,7 +6,7 @@
 #   link_elf link OUT ENTRY OBJ... reads each ELF object (x86_64 or aarch64, from its machine field), links them
 #                                through compiler/native/link/link, and writes the executable to OUT
 #   link_elf link-c OUT ENTRY OBJ... the same, with the C subset's functions the objects leave undefined
-#                                (compiler/native/rt/libc_linux_x86_64.ir, a prototype) compiled and linked last, as
+#                                (compiler/native/rt/libc_linux_x86_64.ir) compiled and linked last, as
 #                                the driver links an x86_64 Linux program
 #
 # Every failure raises, so the tool exits non-zero and the reason names the file, symbol or object at fault.

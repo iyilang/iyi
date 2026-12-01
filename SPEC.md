@@ -9252,6 +9252,24 @@ and SHA1 are Crystal implementations in `src/crystal/digest/`, which is why the
 artifact's hashing needs no libcrypto. The pattern to notice is that both were
 cheap and both removed a dependency permanently.
 
+**A syscall-backed C subset is not a libc, and links nothing (decided by the
+owner, 2026-12-01).** The self-hosted native backend writes an x86_64 Linux
+program as a static executable with no interpreter, no dynamic section and no
+library. A program built with an empty prelude that calls C itself (the
+pipeline's fixtures: `exit`, `malloc`, `putchar`, ...) was refused there by
+the function's name. It now takes those functions from
+`src/compiler/native/rt/libc_linux_x86_64.ir`, a named C subset (`exit`,
+`malloc`, `free`, `calloc`, `realloc`, `putchar`, `puts`, `getpid`, `time`,
+`strchr`, `memset`, `memcmp`, `abs`, `labs`) written in IR on raw system calls
+and compiled into the executable, each function only when the program leaves
+its name undefined, as an archive member is taken. Nothing is loaded and no
+library is named, so the floor above does not move: an own-prelude program
+names none of these on Linux and is byte-identical to before. A C name outside
+the subset is still refused by name. What a program can observe against glibc
+is listed in the IR file and checked against cc and glibc by
+`bench/native_amd64_codegen_exercise.sh`; `src/compiler/native/AMD64.md` has
+the design.
+
 #### The four that needed a real decision
 
 Everything else in the table is either already owned or a feature not to offer.

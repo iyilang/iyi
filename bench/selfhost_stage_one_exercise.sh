@@ -478,8 +478,8 @@ check_accepted_options() {
     cmp -s "$WORK/empty.expected" "$WORK/native.stdout"
 }
 
-# x86_64 Linux links no libc: a program that calls a C function outside the C subset (rt/libc_linux_x86_64.ir, a
-# prototype pending the owner's decision) is refused at the link by the symbol's name, and nothing is written.
+# x86_64 Linux links no libc: a program that calls a C function outside the C subset (rt/libc_linux_x86_64.ir) is
+# refused at the link by the symbol's name, and nothing is written.
 check_calls_c() {
   rm -f "$WORK/out/calls-c"
   cat >"$WORK/calls-c.iyi" <<'IYI'

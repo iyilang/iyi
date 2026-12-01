@@ -3,21 +3,38 @@ source_filename = "libc_linux_x86_64"
 target triple = "x86_64-linux-gnu"
 target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 
-; PROTOTYPE, pending the owner's decision (local note linux-libc-subset.md): a C subset for the static x86_64 Linux
-; executable, written on raw system calls. It is no libc: the executable still loads nothing. The driver links a
-; function of it only when a program object leaves that function's name undefined and no object defines it, the way
-; a linker takes a member from an archive, so a program that defines one of these names itself keeps its own. A
-; name outside this file is still refused at the link by its name.
+; The C subset of a static x86_64 Linux executable (owner's decision, 2026-12-01; AMD64.md "The C subset"), written
+; on raw system calls. It is no libc: the executable still loads nothing. The driver links a function of it only when
+; a program object leaves that function's name undefined and no object defines it, the way a linker takes a member
+; from an archive, so a program that defines one of these names itself keeps its own. A name outside this file is
+; still refused at the link by its name.
 ;
 ; Semantics against glibc, for what a program can observe:
-; - exit: exit_group with the status; there is no stdio buffer to flush, because putchar and puts write at once.
-; - malloc: a bump allocator over anonymous mappings, 16-byte aligned like glibc's; malloc(0) gives a unique
-;   pointer; memory is never reused (free does nothing), so every block starts zeroed. calloc is malloc with an
-;   overflow check; realloc copies into a new block. A lock serializes the bump between threads.
-; - putchar, puts: unbuffered write(2) to descriptor 1; putchar gives the byte as unsigned char, puts gives the
-;   length plus one (glibc's value, capped at INT_MAX), and both give -1 (EOF) when the write fails.
-; - time: the time system call; with a null pointer it only returns the seconds.
-; - getpid, strchr, memset, memcmp (the difference of the first unequal bytes, unsigned), abs, labs: as C says.
+; - exit: exit_group with the status. glibc's exit first runs atexit/on_exit handlers and .fini_array, then flushes
+;   stdio; none of those can exist here (atexit, on_exit and __cxa_atexit are not in the subset, so a program that
+;   registers a handler is refused at the link, and the backend emits no destructors), and putchar/puts leave no
+;   buffer to flush.
+; - malloc: a bump allocator over anonymous mappings, 16-byte aligned like glibc's; malloc(0) gives a unique non-null
+;   pointer, as glibc's does; memory is never reused (free does nothing, free(NULL) included), so every block starts
+;   zeroed. calloc is malloc with glibc's overflow check (count * size overflowing gives null). realloc(NULL, n) is
+;   malloc(n); realloc(p, 0) gives null, as glibc's does; any other realloc copies into a new block. A lock serializes
+;   the bump between threads.
+; - putchar, puts: write(2) to descriptor 1 at once; putchar gives the byte as unsigned char, puts writes the newline
+;   and gives the length plus one (glibc's value, capped at INT_MAX), and both give -1 (EOF) when the write fails.
+;   glibc buffers stdout (fully to a pipe or file, by line to a tty) and flushes it at exit; the bytes a program
+;   writes through these, and their order, are the same. Only the timing differs: C leaves stdout's buffering to the
+;   implementation, so a program that also writes descriptor 1 another way, or dies with glibc's buffer unflushed,
+;   relies on implementation-defined behaviour (and glibc's own result changes between a tty and a pipe).
+;   Unbuffered is the choice that never loses output: an iyi program on Linux ends by exit_group, not by exit.
+; - time: the time system call (glibc's vDSO gives the same seconds); it stores through a non-null pointer, and
+;   time(NULL) only returns the seconds. getpid: system call 39 (glibc no longer caches the pid).
+; - strchr: finds the terminator for '\0' and compares c as a char, as C says. memset: fills with c as unsigned char
+;   and gives the destination.
+; - memcmp: the difference of the first unequal bytes compared as unsigned char. C defines only the sign; glibc's
+;   magnitude depends on the length and the CPU's variant (glibc 2.43 gives -2 and -1 for the same unequal byte at
+;   different lengths), so a program may rely only on the sign, which is the same.
+; - abs, labs: as C says. abs(INT_MIN) and labs(LONG_MIN) are undefined behaviour in C; both give their argument back
+;   here, which is what glibc's give.
 
 @iyi_libc_lock = internal global i32 0, align 4
 @iyi_libc_cur = internal global i64 0, align 8
@@ -155,13 +172,18 @@ nomem:
   ret ptr null
 }
 
+; realloc(NULL, n) is malloc(n). realloc(p, 0) frees p and gives null, as glibc's does (REALLOC_ZERO_BYTES_FREES):
+; free is a no-op here, so it only gives null. Otherwise a new block, with min(old, new) bytes copied.
 define ptr @realloc(ptr %old, i64 %n) {
 entry:
   %none = icmp eq ptr %old, null
-  br i1 %none, label %fresh, label %move
+  br i1 %none, label %fresh, label %sized
 fresh:
   %f = call ptr (i64) @iyi_libc_alloc(i64 %n)
   ret ptr %f
+sized:
+  %empty = icmp eq i64 %n, 0
+  br i1 %empty, label %nomem, label %move
 move:
   %p = call ptr (i64) @iyi_libc_alloc(i64 %n)
   %failed = icmp eq ptr %p, null

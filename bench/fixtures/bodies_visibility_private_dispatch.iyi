@@ -1,0 +1,18 @@
+# A virtual call whose subclass arm is private: hosted checks each match (call.cr:581).
+class VisArmBase
+  def foo : Int32
+    1
+  end
+end
+
+class VisArmChild < VisArmBase
+  private def foo : Int32
+    2
+  end
+end
+
+def vis_pick(n : Int32) : VisArmBase
+  n > 5 ? VisArmChild.new : VisArmBase.new
+end
+
+puts vis_pick(1).foo

@@ -1,0 +1,131 @@
+# Calls hosted accepts although their defs are private or protected (call_error.cr:2050-2089):
+# a private def called through `self`, the private initialize a `new` calls, a protected def
+# reached from its own type, from a subclass, from a superclass, from a class method, from a
+# type in the same namespace and between generic instances, and a virtual call's arm typed
+# after the call (a generic subclass's first instance), which keeps the call's scope.
+class VisSetter
+  @x = 0
+
+  private def x=(@x : Int32)
+  end
+
+  private def get : Int32
+    @x
+  end
+
+  def run : Int32
+    self.x = 5
+    [1, 2].map { |v| self.get + v }.sum + get
+  end
+end
+
+class VisPrivateNew
+  private def initialize(@a : Int32)
+  end
+
+  def self.make : VisPrivateNew
+    new(4)
+  end
+
+  def a : Int32
+    @a
+  end
+end
+
+class VisProtectedNew
+  protected def initialize(@a : Int32)
+  end
+
+  def self.make : VisProtectedNew
+    new(6)
+  end
+
+  def a : Int32
+    @a
+  end
+end
+
+class VisBase
+  protected def prot : Int32
+    7
+  end
+
+  def pair(o : VisBase) : Int32
+    o.prot
+  end
+
+  def down(o : VisSub) : Int32
+    o.only_sub
+  end
+end
+
+class VisSub < VisBase
+  protected def only_sub : Int32
+    8
+  end
+
+  def up(o : VisBase) : Int32
+    o.prot
+  end
+
+  def self.peek(o : VisBase) : Int32
+    o.prot
+  end
+end
+
+module VisSpace
+  class Holder
+    protected def held : Int32
+      9
+    end
+  end
+
+  class Reader
+    def read(h : Holder) : Int32
+      h.held
+    end
+  end
+end
+
+class VisGenBase(T)
+  def initialize(@v : T)
+  end
+
+  def peek(o : VisGenSub(T)) : T
+    o.secret
+  end
+end
+
+class VisGenSub(T) < VisGenBase(T)
+  protected def secret : T
+    @v
+  end
+end
+
+class VisLateBase
+  protected def prot : Int32
+    1
+  end
+
+  def go(o : VisLateBase) : Int32
+    o.prot
+  end
+end
+
+class VisLateSub(T) < VisLateBase
+  protected def prot : Int32
+    2
+  end
+end
+
+puts VisSetter.new.run
+puts VisPrivateNew.make.a
+puts VisProtectedNew.make.a
+puts VisBase.new.pair(VisSub.new)
+puts VisBase.new.down(VisSub.new)
+puts VisSub.new.up(VisBase.new)
+puts VisSub.peek(VisBase.new)
+puts VisSpace::Reader.new.read(VisSpace::Holder.new)
+puts VisGenBase(Int32).new(1).peek(VisGenSub(Int32).new(10))
+puts VisLateBase.new.go(VisLateBase.new)
+puts VisLateBase.new.go(VisLateSub(Int32).new)

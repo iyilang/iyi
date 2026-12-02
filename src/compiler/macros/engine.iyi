@@ -214,6 +214,8 @@ pub class MacroEngine
     end
     parser = Parser.new(rep.output, file)
     parser.macro_expansion = true
+    # Hosted expand_macro(visibility: node.visibility): `private getter x` writes a private def.
+    parser.visibility = call.visibility
     node = parser.parse
     Normalizer.new(normalizer).normalize(node)
   end

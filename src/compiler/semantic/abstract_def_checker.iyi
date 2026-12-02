@@ -80,11 +80,13 @@ pub class AbstractDefChecker
   end
 
   # A type as the hosted messages name it: a module's metaclass is `M:Module`
-  # (types.cr MetaclassType#initialize), a class's `C.class`.
-  def label(type : ModuleType) : String
+  # (types.cr MetaclassType#initialize), a class's `C.class`, the program `<Program>`
+  # (program.cr Program#to_s).
+  def self.label(type : ModuleType) : String
+    return "<Program>" if type.is_a?(SemanticProgram)
     if type.is_a?(MetaclassType)
       inst = type.as(MetaclassType).instance_type
-      if inst.is_a?(ModuleType) && module_like?(inst.as(ModuleType))
+      if inst.is_a?(ModuleType) && AbstractDefChecker.module_like?(inst.as(ModuleType))
         return "#{inst}:Module"
       end
     end
@@ -108,12 +110,12 @@ pub class AbstractDefChecker
     nil
   end
 
-  def module_like?(type : ModuleType) : Bool
+  def self.module_like?(type : ModuleType) : Bool
     type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleType) || type.is_a?(TraitType)
   end
 
   def check_single(type : ModuleType) : Nil
-    if type.abstract? || module_like?(type)
+    if type.abstract? || AbstractDefChecker.module_like?(type)
       type.defs.each_value do |list|
         list.each do |a_def|
           check_implemented_in_subtypes(type, type, a_def) if a_def.abstract
@@ -132,12 +134,12 @@ pub class AbstractDefChecker
       # Union doesn't need a hash, dup, to_s, etc., methods because it's special
       next if subtype.full_name == "Union" && subtype.namespace.is_a?(SemanticProgram)
       if verdict < 0
-        raise "not ported: whether #{label(subtype)} implements abstract `def #{def_full_name(base, method)}` (hosted AbstractDefChecker#implements?)"
+        raise "not ported: whether #{AbstractDefChecker.label(subtype)} implements abstract `def #{def_full_name(base, method)}` (hosted AbstractDefChecker#implements?)"
       end
-      if subtype.abstract? || module_like?(subtype)
+      if subtype.abstract? || AbstractDefChecker.module_like?(subtype)
         check_implemented_in_subtypes(base, subtype, method)
       else
-        raise "abstract `def #{def_full_name(base, method)}` must be implemented by #{label(subtype)}"
+        raise "abstract `def #{def_full_name(base, method)}` must be implemented by #{AbstractDefChecker.label(subtype)}"
       end
     end
     nil
@@ -385,7 +387,7 @@ pub class AbstractDefChecker
     if instance = base_instance(target, base)
       looked = bound_type(base_node.as(ASTNode), base, instance)
       if looked.nil?
-        raise "not ported: the return type #{base_node} of #{def_full_name(base, base_method)} in #{label(target)} (hosted AbstractDefChecker#check_return_type)"
+        raise "not ported: the return type #{base_node} of #{def_full_name(base, base_method)} in #{AbstractDefChecker.label(target)} (hosted AbstractDefChecker#check_return_type)"
       end
       base_type = looked.as(Type)
     end

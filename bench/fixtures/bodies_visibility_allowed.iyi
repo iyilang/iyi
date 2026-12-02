@@ -2,7 +2,8 @@
 # a private def called through `self`, the private initialize a `new` calls, a protected def
 # reached from its own type, from a subclass, from a superclass, from a class method, from a
 # type in the same namespace and between generic instances, and a virtual call's arm typed
-# after the call (a generic subclass's first instance), which keeps the call's scope.
+# after the call (a generic subclass's first instance), which keeps the call's scope; and a
+# block in a constant's value, typed in the class that writes it, not the yielding method.
 class VisSetter
   @x = 0
 
@@ -118,6 +119,18 @@ class VisLateSub(T) < VisLateBase
   end
 end
 
+class VisConstBlock
+  protected def p : Int32
+    11
+  end
+
+  X = [VisConstBlock.new].map { |a| a.p }
+
+  def self.x : Int32
+    X[0]
+  end
+end
+
 puts VisSetter.new.run
 puts VisPrivateNew.make.a
 puts VisProtectedNew.make.a
@@ -129,3 +142,4 @@ puts VisSpace::Reader.new.read(VisSpace::Holder.new)
 puts VisGenBase(Int32).new(1).peek(VisGenSub(Int32).new(10))
 puts VisLateBase.new.go(VisLateBase.new)
 puts VisLateBase.new.go(VisLateSub(Int32).new)
+puts VisConstBlock.x

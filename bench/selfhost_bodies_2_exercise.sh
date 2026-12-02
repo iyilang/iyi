@@ -746,9 +746,19 @@ bodies_visibility_protected_unrelated.iyi	protected method 'prot' called for Vis
 bodies_visibility_protected_top_level.iyi	protected method 'prot' called for VisGuardedTop
 bodies_visibility_unit/outside.iyi	App::Dep does not export 'helper'. Only what a module marks `pub` is reachable from outside it — see SPEC.md R-2
 bodies_visibility_unit/inside.iyi	App::Selfref does not export 'helper', and a qualified name reaches only what a module exports, from inside it too: write `helper` here, or mark it `pub` — see SPEC.md R-2
+bodies_visibility_unit/top_block.iyi	App::Blockref does not export 'helper', and a qualified name reaches only what a module exports, from inside it too: write `helper` here, or mark it `pub` — see SPEC.md R-2
+bodies_visibility_protected_block_top_level.iyi	protected method 'p' called for VisBlockHeld
+bodies_visibility_private_module_method.iyi	private method 'sec' called for VisModSecret:Module
+bodies_visibility_protected_program.iyi	protected method 'vis_top_prot' called for <Program>
+bodies_visibility_initialize_from_super.iyi	private method 'initialize' called for VisSuperNew
+bodies_visibility_private_getter.iyi	private method 'y' called for VisPrivGetter
+bodies_visibility_protected_getter.iyi	protected method 'z' called for VisProtGetter
+bodies_visibility_private_macro.iyi	private method 'hid' called for VisMacroHidden
+bodies_visibility_private_property.iyi	private method 'w' called for VisPropHidden
+bodies_visibility_private_setter.iyi	private method 'z=' called for VisSetterHidden
 ROWS
 VISIBILITY_ALLOWED=bodies_visibility_allowed.iyi
-VISIBILITY_ALLOWED_OUTPUT="$(printf '%s\n' 18 4 6 7 8 7 7 9 10 1 2)"
+VISIBILITY_ALLOWED_OUTPUT="$(printf '%s\n' 18 4 6 7 8 7 7 9 10 1 2 11)"
 VISIBILITY_TOOL="$WORK/visibility_tool$EXE"
 # The host's own target, whose program this host runs; none where the port has no target the
 # host can run, which then checks the allowed fixture's IR instead.
@@ -866,7 +876,7 @@ else
   status=1
 fi
 body_prove prove_mutation "a private def called with a receiver is refused" "$MAIN_VISITOR" \
-  "      return refuse(node, \"private method '#{definition.name}' called for #{owner.to_s}\")" \
+  "      return refuse(node, \"private method '#{definition.name}' called for #{AbstractDefChecker.label(owner)}\")" \
   "      return true" -- visibility_at_expected bodies_visibility_private_class_method.iyi || status=1
 body_prove prove_mutation "a private def takes self as its receiver" "$MAIN_VISITOR" \
   '      return true if obj.is_a?(Var) && obj.as(Var).name == "self"' \
@@ -875,8 +885,11 @@ body_prove prove_mutation "the initialize a new calls may be private" "$MAIN_VIS
   '      return true if node.name == "initialize" && caller.in_new' \
   '      return true if false' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
 body_prove prove_mutation "only a def a call named new instantiated calls a private initialize" "$MAIN_VISITOR" \
-  '      in_new = current.name == "new"' \
-  '      in_new = true' -- visibility_at_expected bodies_visibility_initialize_outside_new.iyi || status=1
+  '    @current_in_new = !call_node.nil? && call_node.as(Call).name == "new"' \
+  '    @current_in_new = true' -- visibility_at_expected bodies_visibility_initialize_outside_new.iyi || status=1
+body_prove prove_mutation "a def new reached through super is not instantiated by new" "$MAIN_VISITOR" \
+  '    @current_in_new = !call_node.nil? && call_node.as(Call).name == "new"' \
+  '    @current_in_new = target_def.name == "new"' -- visibility_at_expected bodies_visibility_initialize_from_super.iyi || status=1
 body_prove prove_mutation "a module unit's unmarked def is refused by R-2's wall" "$MAIN_VISITOR" \
   "        return refuse(node, iyi_not_exported(owner, \"'#{definition.name}'\", definition.name, caller.scope))" \
   '        nil' -- visibility_at_expected bodies_visibility_unit/outside.iyi || status=1
@@ -901,4 +914,28 @@ body_prove prove_mutation "a dispatched call checks each arm's visibility" "$MAI
 body_prove prove_mutation "a recalculated call keeps the scope it was written in" "$MAIN_VISITOR" \
   '          if recalculate_subclass_call(site.call, site.receiver, nil, site.caller)' \
   '          if recalculate_subclass_call(site.call, site.receiver, nil, caller_scope)' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
+body_prove prove_mutation "a block written outside a def is typed in its writer's scope" "$MAIN_VISITOR" \
+  '        @scope = owner.scope' \
+  '        @scope = owner.scope || @scope' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
+body_prove prove_mutation "a top-level block's protected call is refused in the program's scope" "$MAIN_VISITOR" \
+  '        @scope = owner.scope' \
+  '        @scope = owner.scope || @scope' -- visibility_at_expected bodies_visibility_protected_block_top_level.iyi || status=1
+body_prove prove_mutation "a unit's top-level block is inside the unit" "$MAIN_VISITOR" \
+  '        @scope = owner.scope' \
+  '        @scope = owner.scope || @scope' -- visibility_at_expected bodies_visibility_unit/top_block.iyi || status=1
+body_prove prove_mutation "a private def's owner is named as hosted names it" "$MAIN_VISITOR" \
+  "      return refuse(node, \"private method '#{definition.name}' called for #{AbstractDefChecker.label(owner)}\")" \
+  "      return refuse(node, \"private method '#{definition.name}' called for #{owner.to_s}\")" -- visibility_at_expected bodies_visibility_private_module_method.iyi || status=1
+body_prove prove_mutation "a protected def's owner is named as hosted names it" "$MAIN_VISITOR" \
+  "      return refuse(node, \"protected method '#{definition.name}' called for #{AbstractDefChecker.label(owner)}\")" \
+  "      return refuse(node, \"protected method '#{definition.name}' called for #{owner.to_s}\")" -- visibility_at_expected bodies_visibility_protected_program.iyi || status=1
+body_prove prove_mutation "a macro call's visibility reaches the defs it writes" "$REPO/src/compiler/macros/engine.iyi" \
+  '    parser.visibility = call.visibility' \
+  '    parser.visibility = nil' -- visibility_at_expected bodies_visibility_private_getter.iyi || status=1
+body_prove prove_mutation "every def a macro writes takes its call's visibility" "$REPO/src/compiler/syntax/parser.iyi" \
+  '      node.visibility = vis' \
+  "$(printf '      node.visibility = vis\n      @visibility = nil')" -- visibility_at_expected bodies_visibility_private_setter.iyi || status=1
+body_prove prove_mutation_all "a call a macro writes takes its call's visibility" "$REPO/src/compiler/syntax/parser.iyi" \
+  'check_type_declaration { set_visibility(parse_var_or_call(location)) }' \
+  'check_type_declaration { parse_var_or_call(location) }' -- visibility_at_expected bodies_visibility_private_property.iyi || status=1
 bodies_verdict

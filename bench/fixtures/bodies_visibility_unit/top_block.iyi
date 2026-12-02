@@ -1,0 +1,8 @@
+# A block written at the unit's top level, outside any def, calls the unit's unmarked def by
+# its qualified name: the block is typed in the unit's scope, not the yielding method's, so
+# hosted says to write the bare name (call_error.cr:30-36).
+module app/top_block
+
+import app/blockref
+
+puts 1

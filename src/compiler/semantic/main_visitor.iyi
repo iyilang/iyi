@@ -20,6 +20,7 @@ import compiler/semantic/top_level::{normalize_path}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
+import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
 import compiler/semantic/cleanup::{literal_truthiness}
 import compiler/syntax/ast::{Unreachable}
 import compiler/semantic/default_arguments::{DefaultArguments}
@@ -282,8 +283,10 @@ pub class BlockOwner
   getter local_storage : LocalStorage
   # Break flow joins the caller only after every yield has been typed.
   getter exits : Array(Hash(String, Type))
+  # The writer's def was instantiated by a call named `new` (CallerScope#in_new).
+  getter in_new : Bool
 
-  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil)
+  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil, @in_new : Bool = false)
     @local_storage = LocalStorage.new(Hash(String, Type).new, Set(String).new, Set(String).new)
     @exits = [] of Hash(String, Type)
   end
@@ -466,6 +469,9 @@ pub class MainVisitor < TypeNodeHost
   # The calls whose receiver can gain types, in typing order (recalculate_subclass_calls).
   property subclass_call_sites : Array(SubclassCallSite) = [] of SubclassCallSite
   property current_def : Def?
+  # The def being typed was instantiated by a call named `new` (hosted
+  # `parent_visitor.call.try(&.name) == "new"`); `super` into a `def new` is not.
+  property current_in_new : Bool = false
   property super_barrier : String? = nil
   property current_call_block : Block?
   @clash_call : Call?
@@ -3573,6 +3579,7 @@ pub class MainVisitor < TypeNodeHost
       old_next_types = @next_types
       old_return_types = @return_types
       old_def_node = @current_def
+      old_in_new = @current_in_new
       old_jump_proc = @jump_proc
       @break_types = @block_breaks[blk]?
       @next_types = [] of Type?
@@ -3604,14 +3611,15 @@ pub class MainVisitor < TypeNodeHost
           end
         end
         @current_def = owner.def_node
+        @current_in_new = owner.in_new
         @jump_proc = owner.jump_proc
         @return_types = owner.return_types
         @current_call_block = owner.call_block
         @current_block_context_vars = owner.context_vars
         @current_yield_nodes = owner.yield_nodes
-        if writer_scope = owner.scope
-          @scope = writer_scope
-        end
+        # A block written outside any def (top level, a class body, a constant's value) has
+        # no scope: it is typed in its writer's, never the yielding method's.
+        @scope = owner.scope
         if writer_type = owner.writer_type
           @current_type = writer_type
         end
@@ -3718,6 +3726,7 @@ pub class MainVisitor < TypeNodeHost
       @next_types = old_next_types
       @return_types = old_return_types
       @current_def = old_def_node
+      @current_in_new = old_in_new
       @jump_proc = old_jump_proc
       @vars = old_vars
       @scope = old_scope
@@ -5277,6 +5286,7 @@ pub class MainVisitor < TypeNodeHost
     @handler_direct_exit = false
     old_scope = @scope
     old_def = @current_def
+    old_in_new = @current_in_new
     old_block_call = @current_call_block
     old_block_context_vars = @current_block_context_vars
     old_yield_nodes = @current_yield_nodes
@@ -5315,7 +5325,7 @@ pub class MainVisitor < TypeNodeHost
         writer_owners = old_var_owners.dup
         writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets)
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
-        @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc)
+        @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, @current_in_new)
       end
     end
 
@@ -5394,6 +5404,7 @@ pub class MainVisitor < TypeNodeHost
     @scope = rec_type
     enter_instance(old_def, target_def)
     @current_def = target_def
+    @current_in_new = !call_node.nil? && call_node.as(Call).name == "new"
     # The body's own dead branches are counted from its start (InertLedger).
     old_inert_depth = @inert_depth
     @inert_depth = 0
@@ -5577,6 +5588,7 @@ pub class MainVisitor < TypeNodeHost
     @handler_direct_exit = old_handler_direct_exit
     @scope = old_scope
     @current_def = old_def
+    @current_in_new = old_in_new
     @inert_depth = old_inert_depth
     @current_call_block = old_block_call
     @current_block_context_vars = old_block_context_vars
@@ -6954,7 +6966,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def instantiate_call_target(node : Call, rec_type : Type, instance_owner : Type, original_def : Def, trait_receiver : Bool) : Bool
-    return false unless check_visibility(node, original_def, caller_scope)
+    return false unless check_visibility(node, original_def, nil)
     dkey = def_instance_key(original_def, instance_owner, node)
     expanded = call_expansion(node, original_def)
     return false if expanded.nil?
@@ -6996,11 +7008,7 @@ pub class MainVisitor < TypeNodeHost
 
   # The scope the call being visited is written in (CallerScope).
   def caller_scope : CallerScope
-    in_new = false
-    if current = @current_def
-      in_new = current.name == "new"
-    end
-    CallerScope.new(visibility_instance_type(@scope || @current_type), in_new)
+    CallerScope.new(visibility_instance_type(@scope || @current_type), @current_in_new)
   end
 
   # Hosted Call#check_visibility (call_error.cr:2050-2089), asked of each match before its
@@ -7008,13 +7016,15 @@ pub class MainVisitor < TypeNodeHost
   # definition probe's own call and the `initialize` a `new` calls; one a module unit left
   # unmarked is refused by R-2's wall instead. A protected def is reached only from a type
   # with protected access to its owner. Refuses the call and answers false otherwise.
-  def check_visibility(node : Call, definition : Def, caller : CallerScope) : Bool
+  # A nil *written* is the call being visited, its scope built only for a def to check.
+  def check_visibility(node : Call, definition : Def, written : CallerScope?) : Bool
     visibility = definition.visibility
     return true unless visibility == Visibility::Private || visibility == Visibility::Protected
     return true if node.iyi_synthetic
     recorded = @program.def_owner(definition)
     raise "BUG: a def with a visibility to check has no owner: #{definition.name}" if recorded.nil?
     owner = recorded.as(ModuleType)
+    caller = written || caller_scope
     if visibility == Visibility::Private
       obj = node.obj
       return true if obj.nil?
@@ -7023,10 +7033,10 @@ pub class MainVisitor < TypeNodeHost
       if owner.iyi_unit
         return refuse(node, iyi_not_exported(owner, "'#{definition.name}'", definition.name, caller.scope))
       end
-      return refuse(node, "private method '#{definition.name}' called for #{owner.to_s}")
+      return refuse(node, "private method '#{definition.name}' called for #{AbstractDefChecker.label(owner)}")
     end
     unless protected_access?(caller.scope, visibility_instance_type(owner))
-      return refuse(node, "protected method '#{definition.name}' called for #{owner.to_s}")
+      return refuse(node, "protected method '#{definition.name}' called for #{AbstractDefChecker.label(owner)}")
     end
     true
   end

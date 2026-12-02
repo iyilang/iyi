@@ -8,6 +8,7 @@ end
 fun __crystal_raise_overflow : NoReturn
   LibC.exit(99)
 end
+
 lib LibPair
   struct Pair
     a : Int32

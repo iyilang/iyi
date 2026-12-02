@@ -4995,7 +4995,8 @@ pub class Parser < Lexer
     when TokenKind::OP_LPAREN, TokenKind::OP_LCURLY, TokenKind::OP_COLON
       nil
     else
-      return parse_fun_pointer unless @token.keyword == Keyword::DO
+      # Hosted parse_atomic (parser.cr:1542-1547) places the pointer at its `->`.
+      return parse_fun_pointer.at(location) unless @token.keyword == Keyword::DO
     end
 
     params = [] of Arg

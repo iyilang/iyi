@@ -1128,7 +1128,7 @@ echo "== 4k. Declarations in the order hosted reads the program, and R-3"
 # other file, and replacing none. Each fixture below exits with a status only that order gives (its header says why);
 # sections 2 and 3b hold them as rows. Here each is held to that status on this host's own target, so the mutations
 # below are caught on Linux as on darwin.
-DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12"
+DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125"
 DECL_TARGET=()
 [ "$CAN_RUN_ELF" -eq 1 ] && DECL_TARGET=(--target "$LINUX_TARGET")
 # decl_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE for this host and it exits STATUS; 1 when the tool refuses
@@ -1268,6 +1268,78 @@ else
   grep -v '^\[phase\]' "$WORK/pipeline_private_other.pv.log" | head -4
   status=1
 fi
+# A proc pointer to a private top-level def calls the def its file wrote: hosted builds pipeline_private_proc_pointer,
+# and the port types it (its bodies pass) before it refuses the pointer's lowering by name.
+# private_pointer TOOL: 0 when TOOL's bodies pass on the fixture, 1 when its bodies refuse it, 2 otherwise.
+private_pointer() {
+  "$1" "$REPO_NATIVE/bench/fixtures/pipeline_private_proc_pointer.iyi" -o "$WORK_NATIVE/pipeline_private_proc_pointer.pp$EXE" \
+    --pipeline typed --prelude --probe-phase > "$WORK/pipeline_private_proc_pointer.pp.log" 2>&1
+  grep -q '^\[phase\] bodies: pass$' "$WORK/pipeline_private_proc_pointer.pp.log" && return 0
+  if grep -q '^bodies: fail: ' "$WORK/pipeline_private_proc_pointer.pp.log"; then
+    echo "decisive: pipeline_private_proc_pointer is refused: $(sed -n 's/^bodies: fail: //p' "$WORK/pipeline_private_proc_pointer.pp.log" | head -1 | cut -c1-160)"
+    return 1
+  fi
+  return 2
+}
+pointer_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/pointer_tool" || return 2
+  private_pointer "$WORK/pointer_tool$EXE"
+}
+pointer_baseline=0
+if "$IYI" build -o "$WORK_NATIVE/pipeline_private_proc_pointer.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_proc_pointer.iyi" \
+     > "$WORK/pipeline_private_proc_pointer.hosted.log" 2>&1 && private_pointer "$WORK/tool$EXE"; then
+  pointer_baseline=1
+  echo "  pipeline_private_proc_pointer built by hosted and typed by native"
+else
+  echo "  FAIL: pipeline_private_proc_pointer is not built by hosted and typed by native"
+  cat "$WORK/pipeline_private_proc_pointer.hosted.log"
+  grep -v '^\[phase\]' "$WORK/pipeline_private_proc_pointer.pp.log" | head -4
+  status=1
+fi
+# A macro defined below the top-level code that calls it is refused (hosted semantic_visitor.cr 2117-2122): each
+# fixture is refused by hosted, and in the port's bodies with hosted's sentence, and the port writes nothing.
+LATE_MACROS="pipeline_macro_later pipeline_macro_later_private"
+# late_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE in its bodies with hosted's sentence ($WORK/FIXTURE.late.hosted)
+# and writes nothing; 1 when it writes the executable or says another sentence; 2 otherwise.
+late_refusal() {
+  local tool="$1" fixture="$2" rc=0
+  rm -f "$WORK/$fixture.late$EXE"
+  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.late$EXE" --pipeline typed --prelude --probe-phase \
+    > "$WORK/$fixture.late.log" 2>&1 || rc=$?
+  if [ -e "$WORK/$fixture.late$EXE" ]; then
+    echo "decisive: $fixture is not refused"
+    return 1
+  fi
+  [ "$rc" -eq 1 ] || return 2
+  sed -n 's/^iyi-compile-native: bodies: /Error: /p' "$WORK/$fixture.late.log" | head -1 > "$WORK/$fixture.late.native"
+  [ -s "$WORK/$fixture.late.native" ] || return 2
+  cmp -s "$WORK/$fixture.late.native" "$WORK/$fixture.late.hosted" && return 0
+  echo "decisive: $fixture is refused with: $(cut -c1-160 "$WORK/$fixture.late.native")"
+  return 1
+}
+late_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/late_tool" || return 2
+  late_refusal "$WORK/late_tool$EXE" "$1"
+}
+late_baseline=1
+for fixture in $LATE_MACROS; do
+  hs=0
+  "$IYI" build -o "$WORK_NATIVE/$fixture.late.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.late.hosted.log" 2>&1 || hs=$?
+  grep '^Error: ' "$WORK/$fixture.late.hosted.log" | head -1 > "$WORK/$fixture.late.hosted"
+  if [ "$hs" -ne 1 ] || ! grep -qx "Error: macro 'pm' must be defined before this point but is defined later" "$WORK/$fixture.late.hosted"; then
+    echo "  FAIL: hosted does not refuse $fixture as a macro defined later"
+    head -8 "$WORK/$fixture.late.hosted.log"
+    status=1; late_baseline=0; continue
+  fi
+  rc=0; late_refusal "$WORK/tool$EXE" "$fixture" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "  $fixture refused by hosted and native: $(cut -c8- "$WORK/$fixture.late.hosted")"
+  else
+    echo "  FAIL: the native tool does not refuse $fixture with hosted's sentence (rc $rc)"
+    grep -v '^\[phase\]' "$WORK/$fixture.late.log" | head -4
+    status=1; late_baseline=0
+  fi
+done
 
 TOP_LEVEL_SRC="$REPO/src/compiler/semantic/top_level.iyi"
 if [ "$decl_baseline" -eq 1 ]; then
@@ -1287,8 +1359,35 @@ if [ "$decl_baseline" -eq 1 ]; then
   prove_mutation "a private top-level macro is the program's" "$TOP_LEVEL_SRC" \
     '      holder = @program.file_module(written.filename)' '      nil' \
     -- decl_mutation lower_decl_private_macro 12 || status=1
+  prove_mutation "the declaration pass does not read a top-level call's block" "$TOP_LEVEL_SRC" \
+    '      accept_nested(block.body)' '      nil' \
+    -- decl_mutation lower_macro_nested 125 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2
+  status=1
+fi
+if [ "$pointer_baseline" -eq 1 ]; then
+  prove_mutation "a proc pointer's call is not placed at the pointer" "$REPO/src/compiler/semantic/literal_expander.iyi" \
+    '    body = Call.new(obj, node.name, call_args, nil, nil, nil, false, nil, node.global).at(node)' \
+    '    body = Call.new(obj, node.name, call_args, nil, nil, nil, false, nil, node.global)' \
+    -- pointer_mutation || status=1
+  prove_mutation "a proc pointer has no location" "$REPO/src/compiler/syntax/parser.iyi" \
+    '      return parse_fun_pointer.at(location) unless @token.keyword == Keyword::DO' \
+    '      return parse_fun_pointer unless @token.keyword == Keyword::DO' \
+    -- pointer_mutation || status=1
+fi
+if [ "$late_baseline" -eq 1 ]; then
+  prove_mutation "a macro defined after its top-level call is expanded" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        if written_in.lookup_call_macro?(node)' '        if false' \
+    -- late_mutation pipeline_macro_later || status=1
+  prove_mutation "the declaration pass does not read a top-level call's arguments" "$TOP_LEVEL_SRC" \
+    '    node.args.each { |arg| accept_nested(arg) }' '    nil' \
+    -- late_mutation pipeline_macro_later || status=1
+  prove_mutation "the declaration pass does not read an assignment's value" "$TOP_LEVEL_SRC" \
+    '    accept_nested(node.value) unless node.target.is_a?(Path)' '    nil' \
+    -- late_mutation pipeline_macro_later_private || status=1
+else
+  echo "  INVALID: the macro-defined-later mutations have no passing baseline" >&2
   status=1
 fi
 if [ "$r3_baseline" -eq 1 ]; then

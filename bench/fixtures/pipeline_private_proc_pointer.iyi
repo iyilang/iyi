@@ -1,0 +1,10 @@
+# A proc pointer to a `private def` at the top level calls the def its file wrote: hosted places the pointer's call at
+# the pointer (literal_expander.cr 1236-1244), and the call asks that file's private defs. Hosted prints 3 and 5; the
+# port types it and refuses the pointer's lowering by name (bench/selfhost_pipeline_exercise.sh, section 4k).
+private def hidden(x : Int32) : Int32
+  x + 1
+end
+
+f = ->hidden(Int32)
+puts f.call(2)
+puts [1, 2].map { |x| hidden(x) }.sum

@@ -6,7 +6,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/ast::{ASTNode, Alias, And, Annotation, Arg, Assign, AssocTypeDecl, BoolLiteral, Call, CStructOrUnionDef, ClassDef, ClassVar, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, Generic, ImplDef, Include, ImportDecl, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, ModuleDef, ModuleHeader, Nop, Not, NumberLiteral, Or, Path, Primitive, ProcNotation, Require, Self, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, TypeDef, Union, Var, Visibility, VisibilityModifier}
 import compiler/syntax/ast::{Splat, Underscore, Yield}
-import compiler/syntax/ast::{HashLiteral, MacroVerbatim, OffsetOf, ProcLiteral, ProcPointer, ReadInstanceVar, RegexLiteral, Rescue}
+import compiler/syntax/ast::{HashLiteral, MacroVerbatim, NodeMap, OffsetOf, ProcLiteral, ProcPointer, ReadInstanceVar, RegexLiteral, Rescue}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/transformer::{Transformer}
 import compiler/macros/engine::{MacroEngine}
@@ -2051,6 +2051,10 @@ pub class SemanticProgram < NonGenericModuleType
   getter file_modules : Hash(String, FileModule) = Hash(String, FileModule).new
   # The private scope each private top-level def (and each typed clone of one) was declared in, by node id.
   @private_def_scopes : Hash(UInt64, FileModule) = Hash(UInt64, FileModule).new
+  # Hosted SemanticVisitor#expand_macro (semantic_visitor.cr:2117-2122): each receiverless call the declaration pass
+  # read in top-level code without finding a macro for it, with the type it is written in. A macro the main pass finds
+  # for one of them is defined after the call, which is refused.
+  getter late_macro_calls : NodeMap(ModuleType) = NodeMap(ModuleType).new
 
   # Hosted Program#file_module: the private scope of *filename*, made on first use.
   def file_module(filename : String) : FileModule
@@ -6396,6 +6400,9 @@ pub class TopLevelVisitor < Visitor
       end
       unsafe_reach_site(@pending_annotations, node.target.as(ClassVar).name)
     end
+    # Hosted type_assign (top_level_visitor.cr:2550-2554, 2609-2611): the value of any assignment but a constant's is
+    # read here, for the macro calls in it.
+    accept_nested(node.value) unless node.target.is_a?(Path)
     if node.target.is_a?(Path)
       path = node.target.as(Path)
       scope = lookup_type_def_scope(node, path)
@@ -6427,6 +6434,10 @@ pub class TopLevelVisitor < Visitor
     # class variable takes @[ThreadLocal] from them, and each declaration consumes them.
     annotations = @pending_annotations
     @pending_annotations = [] of Annotation
+    # Hosted visit(TypeDeclaration) (2730-2743): the value is read here, for its macro calls, unless it is a constant's.
+    if (value = node.value) && !node.var.is_a?(Path)
+      accept_nested(value)
+    end
     if node.var.is_a?(InstanceVar)
       if @current_type.is_a?(SemanticProgram)
         raise("can only declare instance variables of a non-generic class, not a main (<Program>)")
@@ -7189,8 +7200,39 @@ pub class TopLevelVisitor < Visitor
         expanded_ast.accept(self)
         return false
       end
+      @program.late_macro_calls[node] = @current_type
+    end
+    # Hosted `!expand_macro(node, first_pass: true)` (2775-2786): a call that is not a macro has its receiver, arguments
+    # and block read here too, so a macro defined above is expanded wherever top-level code calls it.
+    if obj = node.obj
+      accept_nested(obj)
+    end
+    node.args.each { |arg| accept_nested(arg) }
+    if named = node.named_args
+      named.each { |named_arg| accept_nested(named_arg.value) }
+    end
+    if block = node.block
+      accept_nested(block.body)
+    end
+    if block_arg = node.block_arg
+      accept_nested(block_arg)
     end
     false
+  end
+
+  # Hosted visit(ProcLiteral) (2659-2674): the literal's body is read for its macro calls; the literal declares nothing.
+  def visit(node : ProcLiteral) : Bool
+    accept_nested(node.def.body)
+    false
+  end
+
+  # A node inside a top-level expression, read for its macro calls. It is not a statement of the file, so its
+  # expressions do not end the file's declarations (`finish`).
+  def accept_nested(node : ASTNode) : Nil
+    @exp_nest = @exp_nest + 1
+    node.accept(self)
+    @exp_nest = @exp_nest - 1
+    nil
   end
 
   def visit(node : MacroIf) : Bool

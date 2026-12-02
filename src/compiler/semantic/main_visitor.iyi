@@ -1831,6 +1831,14 @@ pub class MainVisitor < TypeNodeHost
     end
 
     if node.obj.nil?
+      # Hosted semantic_visitor.cr:2117-2122: a call in top-level code that the declaration pass read without a macro
+      # to expand, and that reaches one now, calls a macro defined after it.
+      if written_in = @program.late_macro_calls[node]?
+        if written_in.lookup_call_macro?(node)
+          refuse(node, "macro '#{node.name}' must be defined before this point but is defined later")
+          return true
+        end
+      end
       lookup_type = @scope || @current_type
       if a_macro = lookup_type.is_a?(ModuleType) ? lookup_type.as(ModuleType).lookup_call_macro?(node) : nil
         engine = MacroEngine.new(@program.normalizer.macro_flags)

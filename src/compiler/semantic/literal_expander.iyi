@@ -995,12 +995,14 @@ pub class LiteralExpander < Transformer
     call_args = [] of ASTNode
     node.args.each do |restriction|
       name = @program.new_temp_var_name
-      def_args << Arg.new(name, nil, restriction)
-      call_args << Var.new(name)
+      def_arg = Arg.new(name, nil, restriction).at(restriction)
+      def_args << def_arg
+      call_args << Var.new(name).at(def_arg)
     end
-    body = Call.new(obj, node.name, call_args, nil, nil, nil, false, nil, node.global)
-    # Hosted literal_expander.cr:1243 places the def and the literal at the pointer, so a `->name` written in a runtime
-    # file is a runtime def (lower/preempt.iyi `runtime_def?`) and calls the `$runtime` copies.
+    # Hosted literal_expander.cr:1236-1244 places the parameters at their restrictions, and the def, the literal and the
+    # body's call at the pointer: a `->name` written in a runtime file is a runtime def (lower/preempt.iyi
+    # `runtime_def?`) and calls the `$runtime` copies, and the call asks the private defs of the pointer's file.
+    body = Call.new(obj, node.name, call_args, nil, nil, nil, false, nil, node.global).at(node)
     literal = ProcLiteral.new(Def.new("->", def_args, body).at(node)).at(node)
     if a = assign
       return Expressions.new([a, literal] of ASTNode)

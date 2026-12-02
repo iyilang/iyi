@@ -5958,7 +5958,7 @@ pub class TopLevelVisitor < Visitor
   # the earlier members were given. A call that may expand as a macro is refused (hosted expands it).
   def enum_member_value(enum_type : EnumType, value : ASTNode) : Int64
     old_type = @current_type
-    @current_type = enum_type
+    @current_type = enum_type # a receiverless macro the value calls is found from the enum
     expand_value_macros(value)
     @current_type = old_type
     folded = MathInterpreter.new(enum_base_kind(enum_type.base_type), EnumPaths.new(@program, enum_type)).interpret(value)

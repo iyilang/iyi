@@ -1,0 +1,10 @@
+# A top-level private lib lives in its file's module, which hosted's walk for link annotations does not
+# enter: its framework is not linked, so on darwin both compilers refuse the link of SecRandomCopyBytes.
+@[Unsafe("calls Security through a C function the compiler does not check")]
+@[Link(framework: "Security")]
+private lib LibPrivateSecurity
+  fun SecRandomCopyBytes(rnd : Void*, count : UInt64, bytes : Void*) : Int32
+end
+
+bytes = 0_u64
+puts LibPrivateSecurity.SecRandomCopyBytes(Pointer(Void).new(0_u64), 8_u64, pointerof(bytes).as(Void*))

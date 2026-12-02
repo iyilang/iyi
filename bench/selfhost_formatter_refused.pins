@@ -291,7 +291,6 @@ bench/fixtures/seminl_lib.iyi
 bench/fixtures/seminl_nested.iyi
 bench/fixtures/seminl_reach/body_nested_if.iyi
 bench/fixtures/seminl_reach/body_single_for.iyi
-bench/fixtures/seminl_reach/def_while_body.iyi
 bench/fixtures/seminl_reach/helper.iyi
 bench/fixtures/seminl_reach/type_const_guard_direct.iyi
 bench/fixtures/seminl_reach/type_const_guard_escaped.iyi

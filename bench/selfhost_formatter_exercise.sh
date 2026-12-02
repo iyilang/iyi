@@ -742,7 +742,7 @@ run_fixture_proof "an escaped else is written unescaped in a macro body" \
 
 run_fixture_proof "a backslash in nested macro text keeps one escape level" \
   "    raw = raw.gsub(\"\\\\\", \"\\\\\" * (@subformat_nesting + 1)) if @subformat_nesting > 0" \
-  "    raw = raw" \
+  "    raw = raw.gsub(\"\\\\\", \"\\\\\" * @subformat_nesting) if @subformat_nesting > 0" \
   "bench/fixtures/formatter_macro_def.fixture"
 
 # Hosted keeps a macro body that does not parse as code as written; the port has no rescue, so it refuses the
@@ -754,7 +754,7 @@ check_macro_body_refusal() {
   case "$rc" in
     126|127|137|143) echo "INVALID: formatter could not run on $MACRO_TEXT_FIXTURE (exit $rc)" >&3; return 2 ;;
   esac
-  if [ "$rc" -ne 0 ] && grep -q "syntax_macro_text_splits.iyi:11:9: unexpected token: \"c\" (in a macro body the self-hosted formatter cannot read as code" "$WORK/refusal.err"; then
+  if [ "$rc" -ne 0 ] && grep -qE 'syntax_macro_text_splits\.iyi:11:9: unexpected token: "c" (\(site_[0-9]+\) )?\(in a macro body the self-hosted formatter cannot read as code' "$WORK/refusal.err"; then
     return 0
   fi
   echo "  DETECTED: $MACRO_TEXT_FIXTURE: refusal not named at line 11 (exit $rc): $(head -1 "$WORK/refusal.err")" >&3

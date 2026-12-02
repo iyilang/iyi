@@ -1683,13 +1683,14 @@ fi
 
 # One file under two spellings is loaded once, named by the first (Loader#spellings; hosted keys a loaded file by its
 # expanded path): loader_spellings.iyi imports preempt_imod through an IYI_PATH entry with lib/../mods, which an import
-# keeps, and then requires it by a relative path, which collapses to the same file.
-spellings_check() {
+# keeps, and then requires it by a relative path, which collapses to the same file. Run from the checkout with a
+# relative root, the require's name is relative and the import's absolute: hosted joins a relative name to the working
+# directory, so that is still one file.
+spellings_list() {
   local rc=0 sep=:
   [ "$HOST_OS" = windows ] && sep=';'
-  build_tool "$REPO/bench/selfhost_loader_if_exercise.iyi" "$WORK/spellings_drv" || return 2
-  IYI_PATH="$REPO_NATIVE/bench/fixtures/preempt_paths/lib/../mods$sep$REPO_NATIVE/src" "$WORK/spellings_drv$EXE" \
-    "$REPO_NATIVE/bench/fixtures/loader_spellings.iyi" > "$WORK/spellings.out" 2> "$WORK/spellings.err" || rc=$?
+  (cd "$REPO" && IYI_PATH="$REPO_NATIVE/bench/fixtures/preempt_paths/lib/../mods$sep$REPO_NATIVE/src" "$WORK/spellings_drv$EXE" \
+    "$1") > "$WORK/spellings.out" 2> "$WORK/spellings.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     echo "  INVALID: the load-list driver exited $rc" >&2
     cat "$WORK/spellings.err" >&2
@@ -1698,15 +1699,26 @@ spellings_check() {
   if [ "$(grep -c 'preempt_imod\.iyi' "$WORK/spellings.out")" = 1 ] && grep -q '/preempt_paths/lib/\.\./mods/preempt_imod\.iyi' "$WORK/spellings.out"; then
     return 0
   fi
+  echo "    root $1:"
   awk '{ print "    loaded: " $0 }' "$WORK/spellings.out"
   return 1
+}
+spellings_check() {
+  local rc=0
+  build_tool "$REPO/bench/selfhost_loader_if_exercise.iyi" "$WORK/spellings_drv" || return 2
+  spellings_list "$REPO_NATIVE/bench/fixtures/loader_spellings.iyi" || rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
+  spellings_list bench/fixtures/loader_spellings.iyi
 }
 echo "  a file loaded under two spellings is loaded once, under the first:"
 if spellings_check; then
   echo "    unmutated: pass"
   prove_mutation "a loaded file is keyed by its spelling, not its collapsed name" "$LOADER_SRC" \
-    '    key = Loader.collapse(fn)' \
+    '    key = Loader.collapse(Loader.absolute(fn, @working_dir))' \
     '    key = fn' -- spellings_check || status=1
+  prove_mutation "a loaded file's relative name is not joined to the working directory" "$LOADER_SRC" \
+    '    key = Loader.collapse(Loader.absolute(fn, @working_dir))' \
+    '    key = Loader.collapse(fn)' -- spellings_check || status=1
 else
   echo "    unmutated: FAIL (the load list cannot prove anything)"
   status=1
@@ -1767,7 +1779,7 @@ if pipeline_loader_if_check; then
   echo "    unmutated: pass"
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then
     prove_mutation "post-splice runtime code is dropped" "$COMPILER_SRC" \
-      'top_level.concat(runtime_by_unit[mod_info.filename])' 'top_level.concat([] of ASTNode)' -- pipeline_loader_if_check || status=1
+      'Loader.run_order(resolved, runtime_by_unit, top_level)' 'Loader.run_order(resolved, runtime_by_unit, [] of ASTNode)' -- pipeline_loader_if_check || status=1
   else
     host_limited "selfhost_pipeline: post-splice runtime mutation requires macOS arm64"
   fi

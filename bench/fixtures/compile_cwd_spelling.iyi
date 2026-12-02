@@ -1,0 +1,11 @@
+# One file under a relative and an absolute spelling is loaded once: built from the checkout with a relative root, the
+# module is imported through an absolute IYI_PATH entry (bench/fixtures/compile_cwd_spelling) and then required by a
+# relative path. Hosted keys a loaded file by File.expand_path, so its code runs once: MZ (bench/selfhost_compile_exercise.sh).
+import compile_cwd_mod
+require "./compile_cwd_spelling/compile_cwd_mod"
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(90)

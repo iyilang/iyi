@@ -1,0 +1,26 @@
+# Libs whose `@[Link]` names a framework, as std/system_roots declares Security and CoreFoundation:
+# the link loads each framework, and the functions bind to it (hosted link.cr `lib_flags_posix`,
+# `-framework Security -framework CoreFoundation`: the used libs' annotations, last first). A link
+# that drops them has nothing that defines CFStringCreateWithCString or SecTrustCopyAnchorCertificates.
+@[Unsafe("calls CoreFoundation and Security through C functions the compiler does not check")]
+@[Link(framework: "CoreFoundation")]
+lib LibFrameworkCF
+  fun CFStringCreateWithCString(allocator : Void*, text : UInt8*, encoding : UInt32) : Void*
+  fun CFStringGetLength(string : Void*) : Int64
+  fun CFArrayGetCount(array : Void*) : Int64
+  fun CFRelease(object : Void*) : Void
+end
+
+@[Link(framework: "Security")]
+lib LibFrameworkSecurity
+  fun SecTrustCopyAnchorCertificates(anchors : Void**) : Int32
+end
+
+text = LibFrameworkCF.CFStringCreateWithCString(Pointer(Void).new(0_u64), "framework".to_unsafe, 0x08000100_u32)
+puts LibFrameworkCF.CFStringGetLength(text)
+LibFrameworkCF.CFRelease(text)
+
+anchors = Pointer(Void).new(0_u64)
+status = LibFrameworkSecurity.SecTrustCopyAnchorCertificates(pointerof(anchors))
+puts status == 0 && anchors.address != 0 && LibFrameworkCF.CFArrayGetCount(anchors) > 0
+LibFrameworkCF.CFRelease(anchors) if anchors.address != 0

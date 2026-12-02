@@ -1119,6 +1119,70 @@ unsafe_skip_check() {
 }
 prove_mutation "the unsafe check is skipped" "$COMPILER_SRC" 'check_unsafe(typed)' 'nil' -- unsafe_skip_check || status=1
 
+echo "== 4k. Libs whose @[Link] names a framework: the link loads it"
+# The native link loads the frameworks of the libs the program calls (lower/program.iyi link_libraries, hosted
+# link.cr lib_flags_posix). The executable names each framework's install path on every host; on macOS arm64 it
+# also runs equal with hosted. Without them the darwin link refuses an undefined CF or Sec symbol, and a cross link
+# (which cannot ask a libSystem) binds them to libSystem, so the executable names neither framework.
+framework_link_check() {
+  local tool="$1" rc=0 missing="" fw
+  rm -f "$WORK/framework_link$EXE"
+  "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_framework_link.iyi" -o "$WORK_NATIVE/framework_link$EXE" --pipeline typed --prelude --probe-phase \
+    >"$WORK/framework_link.log" 2>"$WORK/framework_link.build.err" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if [ ! -e "$WORK/framework_link$EXE" ] &&
+       grep -Eq '^iyi-compile-native: link: undefined symbol (CF|Sec)[A-Za-z]+: no object defines it' "$WORK/framework_link.build.err"; then
+      echo "decisive: the link refused a framework's function: $(head -1 "$WORK/framework_link.build.err")"
+      return 1
+    fi
+    echo "  INVALID: the native tool could not build pipeline_framework_link (exit $rc)" >&2
+    cat "$WORK/framework_link.log" "$WORK/framework_link.build.err" >&2
+    return 2
+  fi
+  for fw in CoreFoundation Security; do
+    grep -aFq "/System/Library/Frameworks/$fw.framework/$fw" "$WORK/framework_link$EXE" || missing="$missing $fw"
+  done
+  if [ -n "$missing" ]; then
+    echo "decisive: the executable loads no$missing"
+    return 1
+  fi
+  [ "$CAN_RUN_MACHO" -eq 1 ] || return 0
+  if ! codesign -v --strict "$WORK/framework_link$EXE" >/dev/null 2>&1; then
+    echo "  INVALID: pipeline_framework_link has an invalid native signature" >&2
+    return 2
+  fi
+  run_fixture "$WORK/framework_link$EXE" framework_link.run || return 2
+  if [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" -ne 0 ] || ! cmp -s "$WORK/framework_link.hosted" "$WORK/framework_link.run.out"; then
+    echo "  INVALID: pipeline_framework_link does not run equal with hosted ($RUN_KIND $RUN_STATUS)" >&2
+    diff "$WORK/framework_link.hosted" "$WORK/framework_link.run.out" >&2
+    return 2
+  fi
+  return 0
+}
+framework_baseline=1
+if [ "$CAN_RUN_MACHO" -eq 1 ] &&
+   ! "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_framework_link.iyi" > "$WORK/framework_link.hosted" 2> "$WORK/framework_link.hosted.err"; then
+  echo "  FAIL: hosted does not run pipeline_framework_link"
+  cat "$WORK/framework_link.hosted" "$WORK/framework_link.hosted.err"
+  framework_baseline=0
+fi
+if [ "$framework_baseline" -eq 1 ] && framework_link_check "$WORK/tool$EXE"; then
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then
+    echo "  the executable loads CoreFoundation and Security and runs equal with hosted: $(tr '\n' ' ' < "$WORK/framework_link.hosted")"
+  else
+    echo "  the arm64 executable loads CoreFoundation and Security"
+  fi
+  framework_mutation_check() {
+    build_tool "$TOOL_SRC" "$WORK/framework_tool" || return 2
+    framework_link_check "$WORK/framework_tool$EXE"
+  }
+  prove_mutation "the link drops the frameworks the used libs name" "$PROGRAM_SRC" \
+    '      names << framework unless names.includes?(framework)' '      nil' -- framework_mutation_check || status=1
+else
+  echo "  FAIL: a lib whose @[Link] names a framework"
+  status=1
+fi
+
 echo
 echo "== 5. Mutation proofs: the gate must catch each patch"
 # The check rebuilds the tool from the patched source and requires: one fixture that links and runs equal, a

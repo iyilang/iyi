@@ -28,7 +28,7 @@ import compiler/macros/interpreter::{MacroInterpreter}
 import compiler/macros/engine::{MacroEngine}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
-import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_names, refusal_table, lowering_table}
+import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_names, link_libraries, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 
 import compiler/ir/module::{Module}
@@ -443,7 +443,7 @@ pub class Compiler
     typed_start("link")
     output = @config.output_filename
     parts = output.split('/')
-    refusal = link_program(mod, objects, parts[parts.size - 1], output, typed.links)
+    refusal = link_program(mod, objects, parts[parts.size - 1], output, typed.links, link_libraries(typed.prog))
     unless refusal.nil?
       return typed_refuse("link", reached, refusal.as(String))
     end

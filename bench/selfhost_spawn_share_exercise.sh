@@ -360,6 +360,36 @@ prove_mutation "a variable's name not behind @ reads as no call" "$REPO/src/comp
   '    when "var", "varname"
       behind_at' '    when "var", "varname"
       true' -- check_site_mutation ivar_bare pooled m-ivar-bare || exit 1
+prove_mutation 'a splice right before a splice reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
+  "        return true if after == '{' && index + 3 <= last && (chars[index + 3] == '{' || chars[index + 3] == '%')" \
+  "        return true if after == '{' && index + 3 <= last && chars[index + 3] == '%'" -- check_site_mutation glue_splices pooled m-glue-splices || exit 1
+prove_mutation 'a splice right before a tag reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
+  "        return true if after == '{' && index + 3 <= last && (chars[index + 3] == '{' || chars[index + 3] == '%')" \
+  "        return true if after == '{' && index + 3 <= last && chars[index + 3] == '{'" -- check_site_mutation glue_tag pooled m-glue-tag || exit 1
+prove_mutation 'a splice right before text reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
+  "        return true if word_char?(after) || after == '?'" "        return true if after == '?'" -- check_site_mutation glue_word pooled m-glue-word || exit 1
+prove_mutation 'a splice right before `?` reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
+  "        return true if word_char?(after) || after == '?'" "        return true if word_char?(after)" -- check_site_mutation glue_ask pooled m-glue-ask || exit 1
+prove_mutation 'text right before a tag reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
+  "        return true if index > 0 && word_char?(chars[index - 1])" \
+  "        return true if index > 0 && word_char?(chars[index - 1]) && following == '{'" -- check_site_mutation word_tag pooled m-word-tag || exit 1
+prove_mutation 'text right before a splice reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
+  "        return true if index > 0 && word_char?(chars[index - 1])" \
+  "        return true if index > 0 && word_char?(chars[index - 1]) && following == '%'" -- check_site_mutation pasted_name pooled m-word-splice || exit 1
+prove_mutation 'a macro variable prints as written' "$REPO/src/compiler/semantic/share.iyi" \
+  '      sb << "__temp_"' '      node.to_s(sb)' -- check_site_mutation glue_macro_var pooled m-macro-var || exit 1
+prove_mutation 'a quoted name turned back into code reads as a type name' "$REPO/src/compiler/semantic/share.iyi" \
+  '    return kind[2, kind.size - 2] if name == "id" && kind.starts_with?("q:")' \
+  '    return "typename" if name == "id" && kind.starts_with?("q:")' -- check_site_mutation quoted_name pooled m-quoted-name || exit 1
+prove_mutation "a list's elements read as behind @" "$REPO/src/compiler/semantic/share.iyi" \
+  '    return printed_safe?(kind[5, kind.size - 5], false, "]") if kind.starts_with?("list:")' \
+  '    return printed_safe?(kind[5, kind.size - 5], true, "]") if kind.starts_with?("list:")' -- check_site_mutation list_bare pooled m-list-bare || exit 1
+prove_mutation 'a local reads as ending where its splice does' "$REPO/src/compiler/semantic/share.iyi" \
+  '      follow = index == parts.size - 1 ? after : after + "{{"' '      follow = after' -- check_site_mutation local_splice pooled m-local-splice || exit 1
+prove_mutation 'a local reads as a variable whatever follows' "$REPO/src/compiler/semantic/share.iyi" \
+  '    when "local"
+      local_follow?(follow)' '    when "local"
+      true' -- check_site_mutation own_local_block pooled m-own-local-block || exit 1
 prove_mutation 'a read off the allow-list gives names' "$REPO/src/compiler/semantic/share.iyi" \
   '      "number"
     else

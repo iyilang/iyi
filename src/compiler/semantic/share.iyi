@@ -207,7 +207,9 @@ class MutationScanner < Visitor
   end
 
   # *node* as written: its pieces joined as hosted joins what they expand to. `to_s` puts a newline between a macro
-  # body's pieces and around a `{% for %}` body, which would part text glued to a splice or a tag (`glued?`).
+  # body's pieces and around a `{% for %}` body, which would part text glued to a splice or a tag (`glued?`). A macro
+  # variable prints as the fresh name hosted gives it (`__temp_<n>`; the number is hosted's to pick), so text glued
+  # to it is glued to a word.
   def macro_text(node : ASTNode) : String
     sb = StringBuilder.new
     print_macro(node, sb)
@@ -245,6 +247,8 @@ class MutationScanner < Visitor
       sb << " %}"
       print_macro(repeat.body, sb)
       sb << "{% end %}"
+    elsif node.is_a?(MacroVar)
+      sb << "__temp_"
     else
       node.to_s(sb)
     end
@@ -281,9 +285,10 @@ class MutationScanner < Visitor
     word.empty? || !@macro_names.includes?(word)
   end
 
-  # Text glued to a splice or a tag (`bump{{ i }}`, `{% for i in 0...2 %}bump{% end %}`), or a splice right next to
-  # another tag (`{{ x }}{% end %}`): its expansion joins pieces into one word, which may name a macro no word of the
-  # text spells.
+  # Text glued to a splice or a tag (`bump{{ i }}`, `{% for i in 0...2 %}bump{% end %}`): its expansion joins pieces
+  # into one word, which may name a macro no word of the text spells. Pieces join across tags, which print nothing,
+  # so it is enough to look where a piece ends: a word, or a splice, right before a splice or a tag, and a splice
+  # right before a word or a `?` (a macro's name may end in `?`, not in `!`).
   def glued?(chars : Array(Char)) : Bool
     last = chars.size - 1
     chars.each_with_index do |char, index|
@@ -291,11 +296,10 @@ class MutationScanner < Visitor
       following = chars[index + 1]
       if char == '{' && (following == '{' || following == '%')
         return true if index > 0 && word_char?(chars[index - 1])
-        return true if following == '{' && index > 1 && chars[index - 1] == '}' && (chars[index - 2] == '}' || chars[index - 2] == '%')
-      elsif (char == '}' || char == '%') && following == '}' && index + 2 <= last
+      elsif char == '}' && following == '}' && index + 2 <= last
         after = chars[index + 2]
-        return true if word_char?(after) || after == '?' || after == '!' || after == '%'
-        return true if char == '}' && after == '{' && index + 3 <= last && (chars[index + 3] == '{' || chars[index + 3] == '%')
+        return true if word_char?(after) || after == '?'
+        return true if after == '{' && index + 3 <= last && (chars[index + 3] == '{' || chars[index + 3] == '%')
       end
     end
     false

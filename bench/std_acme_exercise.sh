@@ -322,31 +322,48 @@ else
     echo "  Pebble could not be fetched or built here (no network?), so the orders go unplaced: $(tail -1 "$WORK/go-install.log")"
   elif [ "$acquire_res" -eq 0 ]; then
     mkdir -p "$WORK/pebble"
+    # Six free ports, each held open until all are drawn so none is
     # drawn twice; Pebble's config and the exercise's arguments from them.
     # The DNS port is drawn free for UDP as well as TCP, as challtestsrv
     # binds it for both and Windows' DNS Client service holds UDP ports of
-    # the ephemeral range (bench/std_autocert_exercise.sh).
+    # the ephemeral range, and drawn at random rather than by binding port
+    # 0, which Windows hands out in a row (bench/std_autocert_exercise.sh).
     if ! "$PY" - "$WORK/pebble" "$certs" <<'PY'
-import json, socket, sys
+import json, random, socket, subprocess, sys
 out, certs = sys.argv[1], sys.argv[2]
 held = []
 def draw(udp=False):
-    for _ in range(100):
+    if not udp:
         s = socket.socket()
         s.bind(("127.0.0.1", 0))
         held.append(s)
-        port = s.getsockname()[1]
-        if not udp:
-            return port
+        return s.getsockname()[1]
+    refused = {}
+    for _ in range(100):
+        port = random.randrange(10000, 32768)
+        s = socket.socket()
         u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
+            which = "TCP"
+            s.bind(("127.0.0.1", port))
+            which = "UDP"
             u.bind(("127.0.0.1", port))
-        except OSError:
+        except OSError as error:
+            s.close()
             u.close()
+            refused[f"{which}: {error}"] = refused.get(f"{which}: {error}", 0) + 1
             continue
-        held.append(u)
+        held.extend((s, u))
         return port
-    sys.exit("no port free for both TCP and UDP in 100 draws")
+    print("no port free for both TCP and UDP in 100 random draws from 10000 to 32767, refused:")
+    for why, n in sorted(refused.items(), key=lambda r: -r[1]):
+        print(f"    {n} x {why}")
+    if sys.platform == "win32":
+        for proto in ("tcp", "udp"):
+            ranges = subprocess.run(["netsh", "int", "ipv4", "show", "excludedportrange", f"protocol={proto}"],
+                                    capture_output=True, text=True).stdout
+            print(f"  Windows' excluded {proto.upper()} ranges:", " ".join(ranges.split()))
+    sys.exit(1)
 acme, management, http01, tlsalpn = (draw() for _ in range(4))
 dns = draw(udp=True)
 chall = draw()

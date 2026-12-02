@@ -4,9 +4,11 @@
 # passes while ratio <= ceiling * (1 + scale * noise[metric]).
 #
 # The rows are instruction ratios: the same on another machine and under another load, and moved only by the LLVM the
-# hosted compiler links (22.1.8 where these were measured). The pairs with no row here are of allocating workloads
-# whose instruction counts differ from run to run by more than half a percent; the gate prints their ratios and
-# judges only their results.
+# hosted compiler links. They were measured with LLVM 22.1.8 and hold with the static 20.1.2 that CI links, where
+# thirteen measure within two percent of their row and two measure lower, LLVM 20's release code being slower there:
+# dispatch release 4.09 and nbody release 2.50. A row lowered on one LLVM must still pass on the other, so those two
+# stay at their 22.1.8 measurement. The pairs with no row here are of allocating workloads whose instruction counts
+# differ from run to run by more than half a percent; the gate prints their ratios and judges only their results.
 noise cycles 0.05
 noise cpu 0.10
 noise instructions 0.05

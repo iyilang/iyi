@@ -99,7 +99,7 @@ selfhost_macros_exercise 482                   # linux 481.6: run 46347826920 jo
 selfhost_native_process_exercise 79            # linux 78.1: run 46347826920 job 141614801361; darwin 44, windows 120
 selfhost_normalizer_exercise 92                # linux 91.3: run 46347826920 job 141614801303; darwin 38, windows 119
 selfhost_parser_exercise 287                   # linux 286.3: run 46323532423 job 141537587844; darwin 180, windows 515
-selfhost_pipeline_exercise 478                 # linux 365.6: run 46323532423 job 141537587844, plus 112 for the compile_native root it runs from 2026-12-01 (two root builds of 50 and a hosted one of 12 on the main box; not yet a CI run); darwin 462, windows 793 (exit 1)
+selfhost_pipeline_exercise 570                 # linux 570 with the compile_native root (fixed-point-ci): jwaldrip/iyi run 46688594534 job 142790711274, the gate alone (16:17:38 to 16:27:08); darwin 462 (before the root), windows 1397 (job 142789564756, exit 1)
 selfhost_platform_exercise 55                  # linux 54.9: run 46347826920 job 141614801349; darwin 27, windows 73
 selfhost_prelude_exercise 30                   # linux 29.7: run 46323532423 job 141537587844; darwin 14, windows 87
 selfhost_prelude_whole_exercise 18             # linux 17.2: run 46323532423 job 141537587734; darwin 11, windows 28

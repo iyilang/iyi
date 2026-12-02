@@ -37,10 +37,14 @@ bench/fixtures/lowty_class_layout.iyi
 bench/fixtures/lowty_enums.iyi
 bench/fixtures/lowty_unions.iyi
 bench/fixtures/lowtyid_generic.iyi
+bench/fixtures/native_elf/addr_main.iyi
+bench/fixtures/sem_bodies_macro_uninitialized.iyi
 bench/fixtures/seminl_reach/root.iyi
+bench/fixtures/spawnshare_corpus.iyi
 bench/selfhost_ast_exercise.iyi
 bench/selfhost_ir_fold_exercise.iyi
 bench/selfhost_lexer_exercise.iyi
+bench/selfhost_llvm_exercise.iyi
 bench/selfhost_lower_name_owner.iyi
 bench/selfhost_platform_exercise.iyi
 src/compiler/backend/backend.iyi
@@ -51,6 +55,7 @@ src/compiler/llvm/pass_manager.iyi
 src/compiler/loader.iyi
 src/compiler/lower/const.iyi
 src/compiler/lower/helpers.iyi
+src/compiler/macros/macro_parser.iyi
 src/compiler/native/amd64/encode.iyi
 src/compiler/native/asm/constraints.iyi
 src/compiler/native/driver.iyi

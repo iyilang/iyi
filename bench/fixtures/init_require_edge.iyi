@@ -1,0 +1,6 @@
+# An imported module's ordering edges are the imports of its own file and of the files it requires: hosted records
+# init_require_edge_q's `import init_require_edge_n` on init_require_edge_m, which requires that file, so N runs
+# before Q and M under every IYI_INIT_SEED and this prints NQMZ (bench/selfhost_pipeline_exercise.sh).
+import init_require_edge_m
+
+puts "Z"

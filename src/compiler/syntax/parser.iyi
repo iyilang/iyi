@@ -3675,6 +3675,9 @@ pub class Parser < Lexer
     @pos = pos
     @line_number = line
     @column_number = col
+    # The place goes back as hosted's Lexer#lookahead puts it back. A pragma this look reads starts a type a macro
+    # wrote with `{{ }}`, so without it only that type's own place (and the expansion's lines after it) would be
+    # wrong: no proc literal's name reads either, only a diagnostic does, and no gate compares those.
     self.location_place = place
     @token = tok
     res

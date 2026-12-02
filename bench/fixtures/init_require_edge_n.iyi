@@ -1,0 +1,3 @@
+module init_require_edge_n
+
+print "N"

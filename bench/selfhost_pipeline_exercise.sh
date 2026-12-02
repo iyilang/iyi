@@ -1640,6 +1640,105 @@ else
   status=1
 fi
 
+# Loader.initialiser_order: an imported module's ordering edges are the imports of its own file and of the files it
+# requires (hosted records an import on the module being imported). Hosted runs init_require_edge.iyi as NQMZ under
+# every IYI_INIT_SEED from 0 to 7, and the loader must run its files in that order under each.
+init_edge_hosted() {
+  local seed out
+  for seed in 0 1 2 3 4 5 6 7; do
+    if ! IYI_INIT_SEED=$seed "$IYI" build -o "$WORK_NATIVE/init_edge_hosted$EXE" "$REPO_NATIVE/bench/fixtures/init_require_edge.iyi" > "$WORK/init_edge_hosted.log" 2>&1; then
+      cat "$WORK/init_edge_hosted.log"
+      return 1
+    fi
+    out="$("$WORK/init_edge_hosted$EXE" | tr -d '\r')"
+    [ "$out" = NQMZ ] || { echo "    hosted, IYI_INIT_SEED=$seed: printed $out, not NQMZ"; return 1; }
+  done
+}
+init_edge_check() {
+  local seed rc got want='init_require_edge_n init_require_edge_q init_require_edge_m init_require_edge'
+  build_tool "$REPO/bench/selfhost_loader_if_exercise.iyi" "$WORK/init_edge_drv" || return 2
+  for seed in 0 1 2 3 4 5 6 7; do
+    rc=0
+    IYI_INIT_SEED=$seed "$WORK/init_edge_drv$EXE" --init-order "$REPO_NATIVE/bench/fixtures/init_require_edge.iyi" > "$WORK/init_edge.out" 2> "$WORK/init_edge.err" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      echo "  INVALID: the init-order driver exited $rc" >&2
+      cat "$WORK/init_edge.err" >&2
+      return 2
+    fi
+    got="$(tr -d '\r' < "$WORK/init_edge.out" | awk '{ sub(/.*[\/\\]/, ""); sub(/\.iyi$/, ""); printf "%s%s", (NR > 1 ? " " : ""), $0 }')"
+    [ "$got" = "$want" ] || { echo "    IYI_INIT_SEED=$seed: the loader runs $got"; return 1; }
+  done
+}
+echo "  an imported module runs after the modules the files it requires import, as hosted runs it:"
+if init_edge_hosted && init_edge_check; then
+  echo "    unmutated: pass"
+  prove_mutation "a module's ordering edges leave out the imports of the files it requires" "$LOADER_SRC" \
+    '        group.each { |member| deps.concat(member.imports) }' \
+    '        group.each { |member| deps.concat([] of String) }' -- init_edge_check || status=1
+else
+  echo "    unmutated: FAIL (the initialiser order cannot prove anything)"
+  status=1
+fi
+
+# One file under two spellings is loaded once, named by the first (Loader#spellings; hosted keys a loaded file by its
+# expanded path): loader_spellings.iyi imports preempt_imod through an IYI_PATH entry with lib/../mods, which an import
+# keeps, and then requires it by a relative path, which collapses to the same file.
+spellings_check() {
+  local rc=0 sep=:
+  [ "$HOST_OS" = windows ] && sep=';'
+  build_tool "$REPO/bench/selfhost_loader_if_exercise.iyi" "$WORK/spellings_drv" || return 2
+  IYI_PATH="$REPO_NATIVE/bench/fixtures/preempt_paths/lib/../mods$sep$REPO_NATIVE/src" "$WORK/spellings_drv$EXE" \
+    "$REPO_NATIVE/bench/fixtures/loader_spellings.iyi" > "$WORK/spellings.out" 2> "$WORK/spellings.err" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "  INVALID: the load-list driver exited $rc" >&2
+    cat "$WORK/spellings.err" >&2
+    return 2
+  fi
+  if [ "$(grep -c 'preempt_imod\.iyi' "$WORK/spellings.out")" = 1 ] && grep -q '/preempt_paths/lib/\.\./mods/preempt_imod\.iyi' "$WORK/spellings.out"; then
+    return 0
+  fi
+  awk '{ print "    loaded: " $0 }' "$WORK/spellings.out"
+  return 1
+}
+echo "  a file loaded under two spellings is loaded once, under the first:"
+if spellings_check; then
+  echo "    unmutated: pass"
+  prove_mutation "a loaded file is keyed by its spelling, not its collapsed name" "$LOADER_SRC" \
+    '    key = Loader.collapse(fn)' \
+    '    key = fn' -- spellings_check || status=1
+else
+  echo "    unmutated: FAIL (the load list cannot prove anything)"
+  status=1
+fi
+
+# A single-file build names its root as resolve does: collapsed, as hosted expands the root.
+single_check() {
+  local rc=0 got
+  build_tool "$REPO/bench/selfhost_loader_if_exercise.iyi" "$WORK/single_drv" || return 2
+  "$WORK/single_drv$EXE" --single "$REPO_NATIVE/bench/fixtures/./preempt_paths/../loader_spellings.iyi" > "$WORK/single.out" 2> "$WORK/single.err" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "  INVALID: the single-file driver exited $rc" >&2
+    cat "$WORK/single.err" >&2
+    return 2
+  fi
+  got="$(tr -d '\r' < "$WORK/single.out" | tr '\\' '/')"
+  [ "$got" = "$(printf '%s' "$REPO_NATIVE/bench/fixtures/loader_spellings.iyi" | tr '\\' '/')" ] && return 0
+  echo "    the single-file root is named $got"
+  return 1
+}
+echo "  a single-file build collapses its root's . and ..:"
+if single_check; then
+  echo "    unmutated: pass"
+  prove_mutation "a single-file root keeps its . and .." "$LOADER_SRC" \
+    '    cleaned_root = Loader.collapse(Loader.clean_path(root_file))
+    source = File.read(cleaned_root)' \
+    '    cleaned_root = Loader.clean_path(root_file)
+    source = File.read(cleaned_root)' -- single_check || status=1
+else
+  echo "    unmutated: FAIL (the single-file root cannot prove anything)"
+  status=1
+fi
+
 # The same entry must run the selected branch through declarations, lowering and the linker.
 pipeline_loader_if_check() {
   local rc=0

@@ -90,7 +90,7 @@ src/compiler/loader.iyi 61
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
-src/compiler/lower/call.iyi 56
+src/compiler/lower/call.iyi 58
 src/compiler/lower/cast.iyi 49
 # file shrank: the file holds 32 declarations and every one agrees; this row was 36 while the file held more
 src/compiler/lower/class_var.iyi 33
@@ -206,7 +206,7 @@ src/compiler/semantic/instance_vars.iyi 80
 src/compiler/semantic/lib_call.iyi 39
 src/compiler/semantic/literal_expander.iyi 71
 src/compiler/semantic/macro_bindings.iyi 9
-src/compiler/semantic/main_visitor.iyi 499
+src/compiler/semantic/main_visitor.iyi 505
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 71
 src/compiler/semantic/method_lookup.iyi 32
@@ -216,7 +216,7 @@ src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 45
 src/compiler/semantic/share.iyi 43
 src/compiler/semantic/spawn_placement.iyi 145
-src/compiler/semantic/top_level.iyi 794
+src/compiler/semantic/top_level.iyi 802
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197

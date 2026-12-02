@@ -474,8 +474,8 @@ done
 prove_mutation 'break in a captured block is accepted' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   "      return refuse(node, \"can't break from captured block, try using \`next\`.\")" '      node.target = nil' -- check_later_refusal closure_break_captured_refuse '^lower: visit\(break outside a while or a block ' || status=1
 prove_mutation 'dispatched block call joins the first target result' "$REPO/src/compiler/lower/call.iyi" \
-  '        result = low.analysed.call_result(node, arm.return_type)' \
-  '        result = low.analysed.call_result(node, targets[0].return_type)' -- check_later_refusal lower_union_block_join '^lower: visit\(assign Int32 to \(Bool \| UInt8\): not a member ' || status=1
+  '    arm_type = low.analysed.call_result(node, arm.return_type)' \
+  '    arm_type = low.analysed.call_result(node, targets[0].return_type)' -- check_later_refusal lower_union_block_join '^lower: visit\(assign Int32 to \(Bool \| UInt8\): not a member ' || status=1
 echo 'unsupported primitive self and nested proc: refused without an output binary'
 prove_mutation 'program closure facts omitted' "$REPO/src/compiler/lower/lower.iyi" \
   'low.current_context.closure_facts = facts' 'low.current_context.closure_facts = nil' -- check_mutant lower_closure_top_level || status=1

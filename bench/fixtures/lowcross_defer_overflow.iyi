@@ -18,7 +18,6 @@ end
 
 exception_runtime
 
-
 fun __crystal_raise_overflow : NoReturn
   LibC.exit(98)
 end

@@ -1,0 +1,42 @@
+# A C struct or union field setter is the hosted struct_or_union_set primitive: a struct field is stored
+# through its field pointer, a union field through the union's own pointer, nil to a pointer field stores
+# a null pointer, and a typed pointer is stored into a void pointer field. The getters read the fields back.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+lib LibPair
+  struct Pair
+    a : Int32
+    b : Int64
+    p : Void*
+  end
+
+  union Word
+    i : Int32
+    f : Float32
+  end
+end
+
+def fill(v : Int32, q : UInt8*) : LibPair::Pair
+  s = uninitialized LibPair::Pair
+  s.a = v
+  s.b = 9_i64
+  s.p = nil
+  s.p = q
+  s
+end
+
+def word(v : Int32) : Int32
+  w = uninitialized LibPair::Word
+  w.f = 1.5_f32
+  w.i = v
+  w.i
+end
+
+byte = 3_u8
+s = fill(7, pointerof(byte))
+LibC.exit(s.a == 7 && s.b == 9_i64 && word(5) == 5 ? 0 : 1)

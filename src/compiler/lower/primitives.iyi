@@ -47,7 +47,7 @@ import compiler/lower/helpers::{abi_name, int1, llvm_nil, raise_overflow_name}
 import compiler/lower/helpers::{build_string_constant, host_location_text, windows_host?}
 import compiler/lower/pending::{pending_visit_node}
 import compiler/lower/typer::{primitive_kind, primitive_bytes}
-import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, Type}
+import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, NilType, Type}
 import compiler/semantic/top_level::{InstanceVarInitializer}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/types::{GenericClassInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, TupleInstanceType, TypeQueries, VirtualType, VirtualMetaclassType}
@@ -177,6 +177,24 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
   if name == "enum_value"
     # Hosted primitives.cr 68-69 returns call_args[0], the enum's underlying value.
     low.last = values[0]
+    return
+  end
+  if name == "struct_or_union_set"
+    # Hosted codegen_primitive_struct_or_union_set / set_aggregate_field (primitives.cr 1031-1072):
+    # the field of a C struct (a union: the struct pointer itself) is stored under the write
+    # barrier; nil to a pointer field stores a null pointer. The value is the argument.
+    owner = TypeIndirection.remove_indirection(t1)
+    field = "@" + target.name.rchop
+    field_type = instance_var_type(owner, field)
+    field_pointer = instance_var_pointer(low, owner, field, recv)
+    stored = values[1]
+    if arg_types[0].is_a?(NilType)
+      stored = low.builder.const_null(low.module.types.ptr(0)).as(Value)
+    end
+    # Typing admits only the field's own type, nil to a pointer and a pointer to a void pointer,
+    # each stored as is at the field's type (hosted store_value, no conversion).
+    assign(low, field_pointer, field_type, field_type, stored)
+    low.last = values[1]
     return
   end
   if name == "object_id"

@@ -1200,7 +1200,7 @@ fi
 # storage, and a store writes the value's holes as zero (over a zeroed slot past IYI_HOLES_MAX holes). Each fixture
 # must lower to the hosted module, every function and the module, for darwin arm64, x86_64 SysV and Win64; a
 # broken copy of any of those steps makes a function differ, and its first differing line decides.
-INDIRECT_FIXTURES="lower_indirect_calls lower_indirect_argument lower_indirect_result lower_indirect_block lower_indirect_widen lower_indirect_defer lower_indirect_holes64 lower_indirect_extern"
+INDIRECT_FIXTURES="lower_indirect_calls lower_indirect_argument lower_indirect_result lower_indirect_block lower_indirect_widen lower_indirect_defer lower_indirect_holes64 lower_indirect_extern lower_extern_field_set"
 INDIRECT_TARGETS="darwin:aarch64-apple-darwin sysv:x86_64-unknown-linux-gnu win64:x86_64-pc-windows-msvc"
 indirect_oracles() {
   local name spec tag
@@ -1321,6 +1321,15 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
     $'    name = "#{TypeQueries.extern_union?(type) ? "union" : "struct"}.#{name}" if TypeQueries.extern?(type)\n' '' -- indirect_mutant_check || status=1
   prove_mutation "a def's symbol names a C struct without its struct. prefix" "$REPO/src/compiler/lower/fun.iyi" \
     $'  return "#{TypeQueries.extern_union?(t) ? "union" : "struct"}.#{name}" if TypeQueries.extern?(t)\n' '' -- indirect_mutant_check || status=1
+  # lower_extern_field_set: a C struct or union field setter stores into the field (hosted struct_or_union_set).
+  prove_mutation "a C struct field setter has an empty body" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '[Arg.new("value")], Primitive.new("struct_or_union_set"))' '[Arg.new("value")], Nop.new)' -- indirect_mutant_check || status=1
+  prove_mutation "nil stored into a C pointer field is not a null pointer" "$REPO/src/compiler/lower/primitives.iyi" \
+    '    if arg_types[0].is_a?(NilType)' '    if false' -- indirect_mutant_check || status=1
+  prove_mutation "a C union field is addressed at its declaration index" "$REPO/src/compiler/lower/instance_var.iyi" \
+    '  index = TypeQueries.extern_union?(owner) ? 0 : instance_var_index_in(owner, name, vars)' '  index = instance_var_index_in(owner, name, vars)' -- indirect_mutant_check || status=1
+  prove_mutation "a C union is laid out as a struct of its fields" "$REPO/src/compiler/lower/typer.iyi" \
+    '    if type.is_a?(NonGenericClassType) && TypeQueries.extern_union?(type)' '    if false' -- indirect_mutant_check || status=1
 else
   echo "    FAIL: values passed through memory do not lower to the hosted module (see above)"
   status=1

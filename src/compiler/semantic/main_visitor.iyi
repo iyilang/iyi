@@ -1748,6 +1748,9 @@ pub class MainVisitor < TypeNodeHost
         end
       end
     end
+    if node.name == "struct_or_union_set"
+      return visit_struct_or_union_set(node)
+    end
     if node.name == "pointer_set"
       if pst = pointer_set_type
         set_type(node, pst)
@@ -1768,6 +1771,29 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     untyped(node, "primitive #{node.name} without a declared return type")
+    false
+  end
+
+  # Hosted visit_struct_or_union_set (main_visitor.cr 3080-3120): the primitive has the
+  # type of `value`, which must be the field's type or convert to it implicitly in C
+  # (nil to a pointer, a pointer to a void pointer). The numeric, to_unsafe and proc
+  # conversions are not ported and are refused by name.
+  def visit_struct_or_union_set(node : Primitive) : Bool
+    scope = @scope
+    value = @vars["value"]?
+    cd = @current_def
+    return refuse(node, "BUG: struct_or_union_set outside a C struct setter") if scope.nil? || value.nil? || cd.nil? || !scope.is_a?(NonGenericClassType)
+    field_name = cd.as(Def).name.rchop
+    ivar = scope.as(NonGenericClassType).lookup_instance_var?("@" + field_name)
+    return refuse(node, "BUG: C struct field @#{field_name} is not declared") if ivar.nil?
+    expected = ivar.as(MetaTypeVar).type
+    actual = value.as(Type)
+    nil_to_pointer = actual == @program.nil_type && expected.is_a?(PointerInstanceType)
+    to_void_pointer = actual.is_a?(PointerInstanceType) && expected.is_a?(PointerInstanceType) && expected.as(PointerInstanceType).element_type.is_a?(VoidType)
+    if actual != expected && !nil_to_pointer && !to_void_pointer
+      return refuse(node, "assigning #{actual.full_name} to C struct field '#{field_name}' of #{expected.full_name} (conversion not ported, hosted visit_struct_or_union_set)")
+    end
+    set_type(node, actual)
     false
   end
 

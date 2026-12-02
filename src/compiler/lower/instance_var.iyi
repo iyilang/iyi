@@ -25,7 +25,7 @@ import compiler/ir/values::{Value}
 import compiler/ir/function::{Global}
 import compiler/ir/types::{IrType}
 import compiler/semantic/top_level::{ClassType, NilType, Type, MetaTypeVar}
-import compiler/types/types::{GenericClassInstanceType, VirtualType}
+import compiler/types/types::{GenericClassInstanceType, TypeQueries, VirtualType}
 import compiler/syntax/ast::{ASTNode, Var}
 import compiler/lower/context::{Lowerer, LowerVar}
 import compiler/lower/typer::{passed_by_value?}
@@ -148,7 +148,9 @@ def instance_var_pointer_in(low : Lowerer, owner : Type, name : String, pointer 
   if owner.is_a?(VirtualType)
     owner = owner.as(VirtualType).base_type
   end
-  index = instance_var_index_in(owner, name, vars)
+  # Hosted instance_var_ptr: every field of a C union is at the union's first element
+  # (union_field_ptr, codegen/primitives.cr).
+  index = TypeQueries.extern_union?(owner) ? 0 : instance_var_index_in(owner, name, vars)
   # Hosted `instance_var_ptr`: under Crystal's layout a class's type id is an i32 in front of its fields.
   index += 1 if !owner_struct?(owner) && !low.typer.iyi_layout
   struct_t = low.typer.llvm_struct_type(owner)

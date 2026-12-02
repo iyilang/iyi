@@ -6076,7 +6076,8 @@ pub class TopLevelVisitor < Visitor
       end
       @pending_ivars << PendingIvar.new(type, var_name, decl.declared_type)
 
-      setter = Def.new("#{field_name}=", [Arg.new("value")], Nop.new)
+      # Hosted type_declaration_visitor.cr:220: the setter is the struct_or_union_set primitive.
+      setter = Def.new("#{field_name}=", [Arg.new("value")], Primitive.new("struct_or_union_set"))
       setter.visibility = Visibility::Public
       setter.location = decl.location
       type.add_def(setter)

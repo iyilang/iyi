@@ -33,10 +33,10 @@ module Foo
 end
 
 BASE = Item.new(4)
-SUM = BASE + Item.new(3)
-MUL = BASE * Item.new(3)
+SUM  = BASE + Item.new(3)
+MUL  = BASE * Item.new(3)
 NAME = BASE.name
-X = Foo.fn(1)
+X    = Foo.fn(1)
 
 def eat(a : String, b : String, d : Bool) : Int32
   d ? 7 : 1

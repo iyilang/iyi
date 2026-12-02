@@ -13,6 +13,7 @@ lib LibX
     tail : Int32
     cb : Int32 -> Int32
   end
+
   union U
     cb : Int32 -> Int32
     n : Int64

@@ -303,6 +303,10 @@ prove_mutation 'a class variable claim outlives the declaration it precedes' "$R
 prove_mutation 'a claim outlives a statement that is not a declaration' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(Call) && node.as(Call).expanded' \
   '    return if node.is_a?(Call)' -- check_site_mutation claim_dropped unproven m-claim-call || exit 1
+prove_mutation 'a claim is dropped by a call a macro expanded' "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return if node.is_a?(Call) && node.as(Call).expanded' '    nil' -- check_site_mutation claim_macro_call as-written m-claim-expanded || exit 1
+prove_mutation 'a claim is dropped by macro code' "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return if node.is_a?(MacroExpression) || node.is_a?(MacroIf) || node.is_a?(MacroFor)' '    nil' -- check_site_mutation claim_macro_if as-written m-claim-macro || exit 1
 prove_mutation "the program's ARGV_UNSAFE claim is refused" "$REPO/src/compiler/semantic/share_reach.iyi" \
   '        proven = key == argv.object_id' '        proven = false' -- check_site_mutation argv_claim unproven m-argv || exit 1
 prove_mutation 'a constant spelled ARGV_UNSAFE is trusted' "$REPO/src/compiler/semantic/share_reach.iyi" \
@@ -324,8 +328,28 @@ prove_mutation 'a class variable an is_a? may fold away is kept when it is not S
   '      if why = proof.reason' -- check_site_mutation tentative_class_var as-written m-tentative || exit 1
 prove_mutation 'a claim on state the port cannot read is read as unclaimed' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      if named.claim && (proof.reason || proof.uncertain)' '      if named.claim && proof.reason' -- check_site_mutation claim_uncertain 'unproven:holds macro code' m-claim-unsure || exit 1
-prove_mutation 'a for-variable over a constant reads as bound to the type' "$REPO/src/compiler/semantic/share.iyi" \
-  '      return false unless integer_range?(iterable) || read_off_type?(iterable, bound)' '      nil' -- check_site_mutation for_constant pooled m-for-const || exit 1
+prove_mutation 'a for-variable over a constant reads as bound to names' "$REPO/src/compiler/semantic/share.iyi" \
+  '        list = expression_kind(iterable, bound) || ""' '        list = expression_kind(iterable, bound) || "list:name"' -- check_site_mutation for_constant pooled m-for-const || exit 1
+prove_mutation "an Arg's default value reads as a name" "$REPO/src/compiler/semantic/share.iyi" \
+  '"arg.name", "arg.internal_name",' '"arg.name", "arg.internal_name", "arg.default_value",' -- check_site_mutation default_value pooled m-default || exit 1
+prove_mutation "a for-variable's default value reads as a name" "$REPO/src/compiler/semantic/share.iyi" \
+  '"arg.name", "arg.internal_name",' '"arg.name", "arg.internal_name", "arg.default_value",' -- check_site_mutation default_value_for pooled m-default-for || exit 1
+prove_mutation 'an Arg printed whole reads as no code' "$REPO/src/compiler/semantic/share.iyi" \
+  '    kind == "type" || kind == "var"' '    kind == "arg" || kind == "type" || kind == "var"' -- check_site_mutation arg_whole pooled m-arg-whole || exit 1
+prove_mutation "a def's name printed bare reads as no code" "$REPO/src/compiler/semantic/share.iyi" \
+  '    kind == "type" || kind == "var"' '    kind == "defname" || kind == "type" || kind == "var"' -- check_site_mutation def_name pooled m-def-name || exit 1
+prove_mutation 'a quoted Arg turned back into code reads as a name' "$REPO/src/compiler/semantic/share.iyi" \
+  '      return kind == "quoted" || !splice_safe?(kind) ? "quoted" : "name"' '      return "name"' -- check_site_mutation quoted_id pooled m-quoted || exit 1
+prove_mutation 'a read off the allow-list gives names' "$REPO/src/compiler/semantic/share.iyi" \
+  '      "number"
+    else
+      nil' '      "number"
+    else
+      "list:name"' -- check_site_mutation annotation_read pooled m-unlisted || exit 1
+prove_mutation 'a spelling bound over two reads takes the last' "$REPO/src/compiler/semantic/share.iyi" \
+  '        return false if bound.has_key?(name.strip) && bound[name.strip] != kind' '        nil' -- check_site_mutation rebound pooled m-rebound || exit 1
+prove_mutation 'a splice cut short by a `}}` reads as ending there' "$REPO/src/compiler/semantic/share.iyi" \
+  '    index == chars.size ? kind : nil' '    kind' -- check_site_mutation cut_splice pooled m-cut || exit 1
 prove_mutation 'what self cannot be read for is read as Share' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      if why = proof.uncertain
         return uncertain(why)

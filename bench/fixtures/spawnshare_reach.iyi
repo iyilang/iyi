@@ -23,6 +23,31 @@ def after_size : Int32
   AFTER.size
 end
 
+# A call a macro expanded and macro code keep a claim for the statement after them (hosted end_visit_any), so
+# AFTER_CALL and AFTER_IF are claimed. `later_if` expands to a `{% if %}` of its own, which is visited as macro code.
+macro noop
+end
+
+macro later_if
+  \{% if true %}\{% end %}
+end
+
+@[SafeReach("set before the first parallel task starts, then only read")]
+noop
+AFTER_CALL = [1]
+
+@[SafeReach("set before the first parallel task starts, then only read")]
+later_if
+AFTER_IF = [1]
+
+def after_call_size : Int32
+  AFTER_CALL.size
+end
+
+def after_if_size : Int32
+  AFTER_IF.size
+end
+
 # The program's own ARGV_UNSAFE is held robust (hosted ReachProof).
 def argv_read : Int32
   ARGV_UNSAFE[0]
@@ -230,6 +255,131 @@ class TypeTexts
   end
 end
 
+# What a `{{ }}` splices is code when it reads a default value, an annotation's argument or a constant, prints an
+# Arg whole, prints a def's name bare (`x=`), or turns a quoted Arg back into code.
+class DefaultValue
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(x = (@n = 5))
+    {{ @def.args[0].default_value }}
+  end
+end
+
+class DefaultValueFor
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(x = (@n = 5))
+    {% for a in @def.args %} {{ a.default_value }} {% end %}
+  end
+end
+
+class ArgWhole
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(x = (@n = 5))
+    {{ @def.args[0] }}
+  end
+end
+
+class Box
+  def x=(v : Int32)
+  end
+end
+
+# `@{{ m.name }} 1` over Box's one def `x=` is `@x= 1`.
+class DefName
+  getter x : Int32
+
+  def initialize(@x : Int32, @box : Box); end
+
+  def poke
+    {% for m in @type.instance_vars[1].type.methods %} @{{ m.name }} 1 {% end %}
+  end
+end
+
+class QuotedId
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(x = (@n = 5))
+    {{ @def.args[0].stringify.id }}
+  end
+end
+
+annotation Note
+end
+
+class Noted
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  @[Note(@n = 5)]
+  def poke
+    {{ @def.annotation(Note)[0].id }}
+  end
+end
+
+class NotedFor
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  @[Note(@n = 5)]
+  def poke
+    {% for a in @def.annotation(Note).args %} {{ a.id }} {% end %}
+  end
+end
+
+# The hash literal's `}}` ends the splice's text early: what follows it is not read.
+class CutBase
+  TEXT = "@n = 5"
+end
+
+class Cut < CutBase
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke
+    {{ @type.ancestors[{0 => {0 => 0}}[0][0]].constant(:TEXT).id }}
+  end
+end
+
+# `a` is an Arg in the first loop and a MetaVar in the second.
+class Rebound
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(x = (@n = 5))
+    {% if true %}
+      {% for a in @def.args %} {{ a }} {% end %}
+      {% for a in @type.instance_vars %} {% end %}
+    {% end %}
+  end
+end
+
+# Names, an index and a type's name are no code.
+class Names
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(x = 1)
+    {% for a, i in @def.args %} {{ a.name }}.to_s; {{ i }}.to_s {% end %}
+    {{ @type.name.stringify }}
+    {% for v in @type.instance_vars %} @{{ v.id }} {% end %}
+  end
+end
+
 # A def calling its own proc parameter reaches nothing of its own: the literal
 # behind it is reached by whoever made it. `helper` hands a literal reaching
 # nothing; `other` hands one reaching LIST, and a spawn calling `helper` runs
@@ -363,6 +513,26 @@ cleanup = Cleanup.new
 texts = Texts.new(1)
 top_texts = TopTexts.new(1)
 type_texts = TypeTexts.new(1)
+default_value = DefaultValue.new(1)
+default_value.poke(2)
+default_value_for = DefaultValueFor.new(1)
+default_value_for.poke(2)
+arg_whole = ArgWhole.new(1)
+arg_whole.poke(2)
+def_name = DefName.new(1, Box.new)
+def_name.poke
+quoted_id = QuotedId.new(1)
+quoted_id.poke(2)
+noted = Noted.new(1)
+noted.poke
+noted_for = NotedFor.new(1)
+noted_for.poke
+cut = Cut.new(1)
+cut.poke
+rebound = Rebound.new(1)
+rebound.poke(2)
+names = Names.new(1)
+names.poke(2)
 
 group do |g|
   g.spawn { LIST.size }           # hosted: stays; site: named_constant
@@ -386,5 +556,17 @@ group do |g|
   g.spawn { texts.n }             # hosted: stays; gap: holds macro code; site: for_constant
   g.spawn { top_texts.n }         # hosted: stays; gap: holds macro code
   g.spawn { type_texts.n }        # hosted: stays; gap: holds macro code
+  g.spawn { after_call_size }     # hosted: parallel; gap: ReachProof; site: claim_macro_call
+  g.spawn { after_if_size }       # hosted: parallel; gap: ReachProof; site: claim_macro_if
+  g.spawn { default_value.n }     # hosted: stays; gap: holds macro code; site: default_value
+  g.spawn { default_value_for.n } # hosted: stays; gap: holds macro code; site: default_value_for
+  g.spawn { arg_whole.n }         # hosted: stays; gap: holds macro code; site: arg_whole
+  g.spawn { def_name.x }          # hosted: stays; gap: holds macro code; site: def_name
+  g.spawn { quoted_id.n }         # hosted: stays; gap: holds macro code; site: quoted_id
+  g.spawn { noted.n }             # hosted: stays; gap: holds macro code; site: annotation_read
+  g.spawn { noted_for.n }         # hosted: stays; gap: holds macro code
+  g.spawn { cut.n }               # hosted: stays; gap: holds macro code; site: cut_splice
+  g.spawn { rebound.n }           # hosted: stays; gap: holds macro code; site: rebound
+  g.spawn { names.n }             # hosted: parallel
   nil
 end

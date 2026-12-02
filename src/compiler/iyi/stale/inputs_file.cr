@@ -155,8 +155,8 @@ module Iyi::Stale
     end
 
     # Why *path* has no trusted change time, for a refusal to name: its
-    # volume, or a file id that does not fit in 64 bits. Nil when it has one,
-    # or when that cannot be told.
+    # volume, or a file id that cannot be read (FAT has none) or does not fit
+    # in 64 bits. Nil when it has one, or when the file cannot be opened.
     def self.untrusted_why(path : String) : String?
       {% if flag?(:win32) %}
         handle = LibC.CreateFileW(Crystal::System.to_wstr(path), LibC::FILE_READ_ATTRIBUTES,
@@ -164,11 +164,13 @@ module Iyi::Stale
           nil, LibC::OPEN_EXISTING, LibC::FILE_FLAG_BACKUP_SEMANTICS, LibC::HANDLE.null)
         return nil if handle == LibC::INVALID_HANDLE_VALUE
         begin
-          identity = uninitialized LibC::FILE_ID_INFO
-          return nil if LibC.GetFileInformationByHandleEx(handle, LibC::FILE_INFO_BY_HANDLE_CLASS::FileIdInfo, pointerof(identity).as(Void*), sizeof(LibC::FILE_ID_INFO)) == 0
           filesystem, remote, build, drive_type = volume_facts(handle)
-          untrusted_volume_reason(filesystem, remote, build, drive_type) ||
-            (identity.fileIdHigh != 0 ? "its file id does not fit in 64 bits" : nil)
+          if reason = untrusted_volume_reason(filesystem, remote, build, drive_type)
+            return reason
+          end
+          identity = uninitialized LibC::FILE_ID_INFO
+          return "its file id cannot be read" if LibC.GetFileInformationByHandleEx(handle, LibC::FILE_INFO_BY_HANDLE_CLASS::FileIdInfo, pointerof(identity).as(Void*), sizeof(LibC::FILE_ID_INFO)) == 0
+          identity.fileIdHigh != 0 ? "its file id does not fit in 64 bits" : nil
         ensure
           LibC.CloseHandle(handle)
         end

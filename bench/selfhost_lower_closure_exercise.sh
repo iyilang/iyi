@@ -116,6 +116,24 @@ check_specific_refusal() {
   cat "$WORK/$fixture.refusal.out" "$WORK/$fixture.refusal.err"
   return 2
 }
+# A broken copy that a later phase refuses by name writes no program: it is caught.
+check_later_refusal() {
+  local fixture="$1" message="$2" result=0
+  if ! build_compiler; then
+    echo 'INVALID: mutated compiler failed to build'
+    cat "$WORK/build.log"
+    return 2
+  fi
+  "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.later.ir" --pipeline typed --prelude --emit ir > "$WORK/$fixture.later.out" 2>"$WORK/$fixture.later.err" || result=$?
+  if [ "$result" -eq 0 ]; then return 0; fi
+  if expected_refusal "$result" "$WORK/$fixture.later.err" src/compiler/lower/pending.iyi "$message"; then
+    echo "decisive: $fixture: $(refusal_note "$result" "$WORK/$fixture.later.err")"
+    return 1
+  fi
+  echo "INVALID: $fixture failed outside its expected refusal"
+  cat "$WORK/$fixture.later.out" "$WORK/$fixture.later.err"
+  return 2
+}
 
 # Self mutants must build both the compiler and a runnable native fixture.
 check_self_behavior_mutant() {
@@ -147,12 +165,12 @@ check_self_behavior_mutant() {
 
 check_refusal() {
   local fixture="$1" message="$2" result phase=lower
-  [ "$fixture" = noreturn_dead_instance_refuse ] && phase=bodies
+  case "$fixture" in noreturn_dead_instance_refuse|union_dispatch_invalid_refuse|closure_yield_in_proc_refuse|closure_yield_in_defer_refuse|closure_break_captured_refuse) phase=bodies ;; esac
   rm -f "$WORK/refused"
   "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/refused" --pipeline typed --prelude --probe-phase --emit ir > "$WORK/refused.log" 2>&1
   result=$?
   if [ "$result" -eq 1 ] && [ ! -e "$WORK/refused" ] && grep -Fxq "$phase: fail: $message" "$WORK/refused.log"; then
-    if [ "$phase" = bodies ] && ! tr '\\' '/' < "$WORK/refused.log" | grep -Eq 'bodies: refused at .*noreturn_dead_instance_refuse\.iyi:3:[0-9]+'; then
+    if [ "$fixture" = noreturn_dead_instance_refuse ] && ! tr '\\' '/' < "$WORK/refused.log" | grep -Eq 'bodies: refused at .*noreturn_dead_instance_refuse\.iyi:3:[0-9]+'; then
       echo 'INVALID: semantic refusal did not name the expected source site'
       cat "$WORK/refused.log"
       return 2
@@ -164,7 +182,6 @@ check_refusal() {
   cat "$WORK/refused.log"
   return 2
 }
-
 check_refusal_mutant() {
   if ! build_compiler; then
     echo 'INVALID: refusal mutant compiler failed to build'
@@ -376,7 +393,7 @@ status=0
 if [ "$HOST_ID" != darwin-arm64 ]; then
   host_limited "closure: AArch64 Mach-O codesign, runtime output, GC marking and panic cleanup execution require macOS arm64; typed IR and Mach-O emission run on $HOST_ID"
 fi
-for fixture in lower_closure_top_level lower_closure_nested_block lower_proc_yielded_blocks lowcall_recursive_named_mixed_inferred lowcall_noreturn_operand lower_pointerof_arg lower_pointerof_proc_arg lower_macro_closure lower_macro_proc_locations lower_closure_self_class lower_closure_self_struct lower_closure_self_nested lower_closure_self_unit_call closure_forward_recursion; do
+for fixture in lower_closure_top_level lower_closure_nested_block lower_proc_yielded_blocks lower_union_block_dispatch lower_union_block_join lowcall_recursive_named_mixed_inferred lowcall_noreturn_operand lower_pointerof_arg lower_pointerof_proc_arg lower_macro_closure lower_macro_proc_locations lower_closure_self_class lower_closure_self_struct lower_closure_self_nested lower_closure_self_unit_call closure_forward_recursion; do
   host_flags=(--prelude empty)
   "$IYI" build "${host_flags[@]}" -o "$WORK_NATIVE/host$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/host.build.log" 2>&1 || { cat "$WORK/host.build.log"; exit 1; }
   "$WORK/host$EXE" > "$WORK/host.out" 2>&1 || exit 1
@@ -425,7 +442,35 @@ fi
 check_refusal closure_self_refuse_primitive 'closure over self of Int32: only a class or a struct passed by pointer is ported (hosted malloc_closure, codegen.cr:2661-2668)' || { cat "$WORK/refused.log"; exit 1; }
 check_refusal closure_self_refuse_nested 'proc literal: a nested proc, def or class inside a proc literal (hosted closure)' || { cat "$WORK/refused.log"; exit 1; }
 check_refusal closure_refuse_nested_in_defer 'proc literal: a nested proc, def or class inside a proc literal (hosted closure)' || { cat "$WORK/refused.log"; exit 1; }
+check_refusal union_dispatch_captured_refuse 'lower: visit(a dispatched call to a def with a &block parameter (hosted call.cr: codegen_call_with_block_as_fun_literal, closures)) (hosted codegen.cr) is not ported yet' || { cat "$WORK/refused.log"; exit 1; }
+if "$IYI" build --prelude empty -o "$WORK_NATIVE/invalid-dispatch$EXE" "$REPO_NATIVE/bench/fixtures/union_dispatch_invalid_refuse.iyi" > "$WORK/invalid-dispatch.log" 2>&1 ||
+   ! grep -Fq "undefined method '&+' for Bool" "$WORK/invalid-dispatch.log"; then
+  echo 'INVALID: hosted compiler did not reject the widened block result'
+  cat "$WORK/invalid-dispatch.log"
+  exit 1
+fi
+check_refusal union_dispatch_invalid_refuse "undefined method '&+' for Bool (compile-time type is (Bool | Int32))" || { cat "$WORK/refused.log"; exit 1; }
 check_refusal noreturn_dead_instance_refuse "undefined method 'missing_method' for Int32" || { cat "$WORK/refused.log"; exit 1; }
+# A yield inside a proc literal or a defer's cleanup, and a break in a block the def also calls as a
+# proc, are hosted compile errors (main_visitor.cr visit(Yield) and visit(Break)); the port refuses
+# each by name. The defer needs the full prelude in the hosted compiler.
+for hosted_error in "closure_yield_in_proc_refuse:can't use \`yield\` inside a proc literal or captured block" \
+                    "closure_yield_in_defer_refuse:\`yield\` can't run in a \`defer\`" \
+                    "closure_break_captured_refuse:can't break from captured block, try using \`next\`."; do
+  if "$IYI" build -o "$WORK_NATIVE/invalid-closure$EXE" "$REPO_NATIVE/bench/fixtures/${hosted_error%%:*}.iyi" > "$WORK/invalid-closure.log" 2>&1 ||
+     ! grep -Fq "Error: ${hosted_error#*:}" "$WORK/invalid-closure.log"; then
+    echo "INVALID: hosted compiler did not reject ${hosted_error%%:*}"
+    cat "$WORK/invalid-closure.log"
+    exit 1
+  fi
+  check_refusal "${hosted_error%%:*}" "${hosted_error#*:}" || { cat "$WORK/refused.log"; exit 1; }
+done
+# Both broken copies are refused by lowering rather than miscompiled; the proofs pin that refusal.
+prove_mutation 'break in a captured block is accepted' "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "      return refuse(node, \"can't break from captured block, try using \`next\`.\")" '      node.target = nil' -- check_later_refusal closure_break_captured_refuse '^lower: visit\(break outside a while or a block ' || status=1
+prove_mutation 'dispatched block call joins the first target result' "$REPO/src/compiler/lower/call.iyi" \
+  '        result = low.analysed.call_result(node, arm.return_type)' \
+  '        result = low.analysed.call_result(node, targets[0].return_type)' -- check_later_refusal lower_union_block_join '^lower: visit\(assign Int32 to \(Bool \| UInt8\): not a member ' || status=1
 echo 'unsupported primitive self and nested proc: refused without an output binary'
 prove_mutation 'program closure facts omitted' "$REPO/src/compiler/lower/lower.iyi" \
   'low.current_context.closure_facts = facts' 'low.current_context.closure_facts = nil' -- check_mutant lower_closure_top_level || status=1

@@ -1,0 +1,9 @@
+# A yield in a defer's cleanup is a compile error in the hosted compiler: a panic runs the
+# cleanup as a proc, which has no block to yield to (hosted main_visitor.cr visit(Yield)).
+# The port refuses it by name, also in a def that captures its block.
+def run(&block : Int32 -> Int32) : Int32
+  defer yield 2
+  block.call(1)
+end
+
+run { |item| item }

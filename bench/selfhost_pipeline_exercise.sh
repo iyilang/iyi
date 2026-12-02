@@ -1132,6 +1132,11 @@ else
   status=1
 fi
 
+echo "  captured yields retain their proc parameter and ordinary yields stay inline:"
+if ! bash "$REPO/bench/selfhost_captured_yield_exercise.sh" "$WORK/tool$EXE"; then
+  status=1
+fi
+
 # The recorded origin is the function being emitted, not necessarily an inlined
 # callee. A nested refusal must identify the emitted inner function, not the probe.
 origin_table_check() {

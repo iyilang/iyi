@@ -439,7 +439,8 @@ body_prove prove_mutation "a union body's refusal does not say where Panicked co
 # A later `return` names the values returned so far (bodies_return_so_far.iyi), a bare one Nil
 # (bodies_return_bare.iyi); a declared union keeps its classes virtual and prints its members sorted, Nil last,
 # without `+` (bodies_return_union_virtual.iyi, bodies_return_metaclass_union.iyi); a `super` target is named by
-# its def's owner (bodies_return_super.iyi), a private top-level def by its file (bodies_return_private.iyi).
+# its def's owner (bodies_return_super.iyi), a private top-level def by its file (bodies_return_private.iyi), a
+# `return` in a block by the def the block is written in, not the yielding method's receiver (bodies_return_block.iyi).
 return_mismatch_at_expected() {
   if "$1" "$(native_path "$REPO/bench/fixtures/$2.iyi")" -o "$WORK_NATIVE/$2.native" --pipeline typed --prelude --probe-phase > "$WORK/$2.port.log" 2>&1; then
     return 1
@@ -456,6 +457,7 @@ for return_case in \
   "bodies_return_union_virtual;$RETURN_UNION_LINE;String is not in the declared type" \
   'bodies_return_metaclass_union;method ::bodies_meta_pick must return (BodiesMetaBase.class | Int32) but it is returning String;String is not in the declared type' \
   'bodies_return_super;method BodiesSuperBase#label must return Int32 but it is returning String;String is not in the declared type' \
+  'bodies_return_block;method BodiesBlockOwner#label must return Int32 but it is returning String;String is not in the declared type' \
   "bodies_return_private;method $REPO_NATIVE/bench/fixtures/bodies_return_private.iyi.bodies_private_pick must return Int32 but it is returning String;String is not in the declared type"; do
   IFS=';' read -r return_fixture return_line return_note <<< "$return_case"
   if "$IYI" build --no-codegen "$REPO_NATIVE/bench/fixtures/$return_fixture.iyi" > "$WORK/$return_fixture.hosted.log" 2>&1 ||
@@ -518,6 +520,10 @@ body_prove prove_mutation "a super target is named by the class that called supe
   '      @return_owner = @program.def_owner(target_def) || rec_type' \
   '      @return_owner = rec_type' -- return_mismatch_mutant_at_expected \
   bodies_return_super 'method BodiesSuperBase#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
+body_prove prove_mutation "a return in a block names the yielding method's receiver" "$MAIN_VISITOR" \
+  '        @return_owner = owner.return_owner' \
+  '        @return_owner = @return_owner' -- return_mismatch_mutant_at_expected \
+  bodies_return_block 'method BodiesBlockOwner#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "a private top-level def is named as a public one" "$MAIN_VISITOR" \
   '                  "#{File.expand_path(loc.filename)}.#{definition.name}"' \
   '                  "::#{definition.name}"' -- return_mismatch_mutant_at_expected \

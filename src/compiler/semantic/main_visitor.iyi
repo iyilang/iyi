@@ -263,12 +263,15 @@ pub class BlockOwner
   getter var_owners : Hash(String, LocalStorage)?
   getter untyped_locals : Hash(String, String)?
   getter jump_proc : Def?
+  # The owner a `return` in the block names in a return-type refusal: the def the block is written in, not
+  # the yielding method's receiver (hosted: `method ::f` for a block passed to `[1].each` in `f`).
+  getter return_owner : Type?
   # Storage belongs to the block, including writes from its nested blocks.
   getter local_storage : LocalStorage
   # Break flow joins the caller only after every yield has been typed.
   getter exits : Array(Hash(String, Type))
 
-  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil)
+  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil, @return_owner : Type? = nil)
     @local_storage = LocalStorage.new(Hash(String, Type).new, Set(String).new, Set(String).new)
     @exits = [] of Hash(String, Type)
   end
@@ -3579,6 +3582,7 @@ pub class MainVisitor < TypeNodeHost
       callee_nil_candidates = @nil_candidates
       callee_nil_resets = @nil_resets
       callee_untyped_locals = @untyped_locals
+      callee_return_owner = @return_owner
       if owner = @block_owners[blk]?
         if writer_untyped = owner.untyped_locals
           @untyped_locals = writer_untyped.dup
@@ -3598,6 +3602,7 @@ pub class MainVisitor < TypeNodeHost
           end
         end
         @current_def = owner.def_node
+        @return_owner = owner.return_owner
         @jump_proc = owner.jump_proc
         @return_types = owner.return_types
         @current_call_block = owner.call_block
@@ -3689,6 +3694,7 @@ pub class MainVisitor < TypeNodeHost
       @current_block_context_vars = callee_context_vars
       @current_yield_nodes = callee_yield_nodes
       @scope = old_scope
+      @return_owner = callee_return_owner
       blk_type = merge_jump_values(child_type(blk.body), @next_types)
       if bt = blk_type
         set_type(blk, bt)
@@ -5310,7 +5316,7 @@ pub class MainVisitor < TypeNodeHost
         writer_owners = old_var_owners.dup
         writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets)
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
-        @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc)
+        @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner)
       end
     end
 

@@ -434,8 +434,8 @@ prove_mutation "a replaced class-variable assignment initialises the variable to
   "  if !replaced_cvar_initializer?(low, node.value)" "  if true" -- lowglob_check || status=1
 prove_mutation "a replaced class-variable declaration initialises the variable too" "$REPO/src/compiler/lower/class_var.iyi" \
   "  if value.nil? || !replaced_cvar_initializer?(low, value.as(ASTNode))" "  if true" -- lowglob_check || status=1
-prove_mutation "a class-body assignment after a guessed one does not become the initializer" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  "          cvar.initializer = node.value if @current_def.nil?" "          nil" -- lowglob_check || status=1
+prove_mutation "a class-body value the type guess cannot read does not replace the guessed one's initializer" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      unguessed.initializer = value" "      nil" -- lowglob_check || status=1
 # A literal of a union-typed class variable (lowglob_cvar_nilable_bool, _literal) is stored by its function.
 prove_mutation "a literal of a nilable class variable becomes the global's constant" "$REPO/src/compiler/lower/class_var.iyi" \
   '  if !declared.nil? && primitive_kind(declared.as(Type)) == ""' "  if false" -- lowglob_check || status=1

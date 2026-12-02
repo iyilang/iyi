@@ -2373,9 +2373,6 @@ pub class MainVisitor < TypeNodeHost
             return refuse(node, "type mismatch for class variable '#{cvar_node.name}': expected #{cvar.type.full_name}, got #{val_type.full_name}")
           end
           set_type(cvar_node, cvar.type)
-          # A class-body assignment is the name's kept value (a replaced one returned above): hosted makes it the
-          # initializer (class_vars_initializer_visitor.cr), whatever value the type guess took it from.
-          cvar.initializer = node.value if @current_def.nil?
         else
           cvar = MetaTypeVar.new(cvar_node.name, val_type, node.value)
           replace_class_var(mod_type, cvar_node.name, cvar)

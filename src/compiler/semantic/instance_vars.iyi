@@ -177,6 +177,9 @@ class GuessVisitor < Visitor
 
   # Hosted type_guess_visitor.cr:296-307 records only guesses for class
   # variables that have no written declaration. Multiple guesses are merged.
+  # The initializer is the last class-body value, guessed or not: hosted
+  # takes it from the class body (class_vars_initializer_visitor.cr), not
+  # from the guess, so a later `@@x = (A.f &+ 0)` replaces an earlier `@@x = 1`.
   def assign_class_var(target : ClassVar, value : ASTNode) : Nil
     return nil if @og.owner.class_vars[target.name]?
     if type = guess_type(value)
@@ -189,6 +192,8 @@ class GuessVisitor < Visitor
         var.owner = @og.owner
         @og.class_guesses[target.name] = var
       end
+    elsif @outside_def && (unguessed = @og.class_guesses[target.name]?)
+      unguessed.initializer = value
     end
     nil
   end

@@ -163,7 +163,7 @@ src/compiler/native/link/pe_exe.iyi 209
 src/compiler/native/link/pe_imports.iyi 6
 src/compiler/native/lower.iyi 44
 src/compiler/native/mir.iyi 234
-src/compiler/native/mir.iyi@darwin 306
+src/compiler/native/mir.iyi@darwin 318
 src/compiler/native/mir.iyi@linux 318
 src/compiler/native/mir.iyi@windows 243
 src/compiler/native/mir_clean.iyi 4

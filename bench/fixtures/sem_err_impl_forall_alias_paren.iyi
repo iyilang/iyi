@@ -1,0 +1,19 @@
+# A parenthesised type is the type it wraps: hosted resolves the alias to
+# Box(Int32), an instance, which binds no parameters.
+trait Show
+  abstract def show : String
+end
+
+struct Box(T)
+end
+
+struct Pair(A, B)
+end
+
+alias U = (Box(Int32))
+
+impl Show for U(T) forall T
+  def show : String
+    "shown"
+  end
+end

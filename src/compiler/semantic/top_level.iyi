@@ -6,9 +6,15 @@ import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/ast::{ASTNode, Alias, And, Annotation, Arg, Assign, AssocTypeDecl, BoolLiteral, Call, CStructOrUnionDef, ClassDef, ClassVar, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, Generic, ImplDef, Include, ImportDecl, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, ModuleDef, ModuleHeader, Nop, Not, NumberLiteral, Or, Path, Primitive, ProcNotation, Require, Self, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, TypeDef, Union, Var, Visibility, VisibilityModifier}
 import compiler/syntax/ast::{Splat, Underscore, Yield}
+import compiler/syntax/ast::{HashLiteral, MacroVerbatim, OffsetOf, ProcLiteral, ProcPointer, ReadInstanceVar, RegexLiteral, Rescue}
 import compiler/syntax/visitor::{Visitor}
+import compiler/syntax/transformer::{Transformer}
 import compiler/macros/engine::{MacroEngine}
 import compiler/macros/target_flags::{MacroTargetFlags}
+import compiler/macros/interpreter::{MacroFailure}
+import compiler/macros/ast::{TypeNode}
+import compiler/macros/type_facts::{MacroAncestorFact, MacroTypeFacts}
+import compiler/syntax/ast::{ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/normalizer::{NormalizerProgram}
 
@@ -107,6 +113,18 @@ pub abstract class Type
   # it is printing an IR name. A type that is not virtual is itself.
   def devirtualize : Type
     self
+  end
+
+  # The generic a generic instance was made from (GenericInstanceType, types.iyi); nil for
+  # every other type.
+  def generic_base : Type?
+    nil
+  end
+
+  # The argument a generic instance holds for the parameter *name* (GenericInstanceType,
+  # types.iyi); nil for every other type.
+  def type_var?(name : String) : Type?
+    nil
   end
 
   # A concrete generic class instance is not a ModuleType, but its metaclass
@@ -536,17 +554,25 @@ pub abstract class ModuleType < NamedType
         i = i + 1
       end
       unless replaced
-        if l.empty?
-          l << a_def
-        else
-          yields = DeclarationOrder.yields?(a_def)
-          at = 0
-          while at < l.size
-            break if DeclarationOrder.before?(a_def, l[at], self, yields)
-            at += 1
+        # Hosted types.cr:1138-1155, one walk: a def that is as strict as the new one both
+        # ways has the same signature and is replaced (restrictions.cr:340-347,
+        # stricter_pair_to_num {true, true} is 0); the first one the new def is strictly
+        # stricter than takes it in front.
+        yields = DeclarationOrder.yields?(a_def)
+        at = 0
+        while at < l.size
+          if DeclarationOrder.equivalent?(a_def, l[at], self, yields)
+            old = l[at]
+            a_def.previous = old
+            old.next = a_def
+            l[at] = a_def
+            replaced = true
+            break
           end
-          l.insert(at, a_def)
+          break if DeclarationOrder.before?(a_def, l[at], self, yields)
+          at += 1
         end
+        l.insert(at, a_def) unless replaced
       end
     end
   end
@@ -765,6 +791,51 @@ class DeclarationYieldFinder < Visitor
   end
 end
 
+# The most values a def's own `yield` passes (hosted parser.cr parse_yield, 7709-7712).
+class DeclarationYieldArity < Visitor
+  getter arity : Int32? = nil
+
+  def visit(node : Yield) : Bool
+    current = @arity || 0
+    @arity = node.exps.size > current ? node.exps.size : current
+    true
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+end
+
+# A written restriction as the hosted TypeLookup reads it inside an impl check: one key
+# for each member of the type it names, and the type itself where it is a plain one (a
+# class, struct, module or enum that is not generic), which subtyping can compare.
+class ImplTerm
+  getter keys : Array(String)
+  getter plains : Array(ModuleType?)
+
+  def initialize
+    @keys = [] of String
+    @plains = [] of ModuleType?
+  end
+
+  def add(key : String, plain : ModuleType?) : Nil
+    return nil if @keys.includes?(key)
+    @keys << key
+    @plains << plain
+    nil
+  end
+
+  def merge(other : ImplTerm) : Nil
+    other.keys.each_with_index { |key, index| add(key, other.plains[index]) }
+    nil
+  end
+
+  # The union's members in one order: the hosted union of the same types is one type.
+  def key : String
+    @keys.sorted.join("|")
+  end
+end
+
 # Hosted types.cr:1129-1155 inserts each overload before the first one that
 # compare_strictness_old calls less strict. Compare at insertion, not dump time:
 # an unresolved type or a later include must not change an earlier decision.
@@ -774,11 +845,45 @@ class DeclarationOrder
     stricter?(first, second, owner) && !stricter?(second, first, owner)
   end
 
+  # Hosted compare_strictness answering 0: each def is as strict as the other.
+  def self.equivalent?(first : Def, second : Def, owner : ModuleType, first_yields : Bool) : Bool
+    return false unless first_yields == yields?(second)
+    stricter?(first, second, owner) && stricter?(second, first, owner)
+  end
+
   def self.yields?(definition : Def) : Bool
     return true if definition.block_arg || definition.macro_yields
     finder = DeclarationYieldFinder.new
     definition.body.accept(finder)
     finder.found
+  end
+
+  # Hosted Def#block_arity as the parser sets it: the inputs of a block parameter's proc
+  # restriction, or 0 for one without (parser.cr:5715-5724); at least 0 for a `yield` in a
+  # macro (4834-4836); at least the values of each `yield` (7709-7712). Nil for a def that
+  # takes no block. This front end parses no `with ... yield`, whose 1 the parser also sets.
+  def self.block_arity(definition : Def) : Int32?
+    arity : Int32? = nil
+    if block_arg = definition.block_arg
+      restriction = block_arg.restriction
+      while restriction.is_a?(Union) && restriction.as(Union).singleton?
+        restriction = restriction.as(Union).types.first
+      end
+      arity = 0
+      if restriction.is_a?(ProcNotation)
+        if inputs = restriction.as(ProcNotation).inputs
+          arity = inputs.size
+        end
+      end
+    end
+    arity = 0 if arity.nil? && definition.macro_yields
+    finder = DeclarationYieldArity.new
+    definition.body.accept(finder)
+    if found = finder.arity
+      current = arity
+      arity = found if current.nil? || found > current
+    end
+    arity
   end
 
   def self.min_size(definition : Def) : Int32
@@ -908,7 +1013,15 @@ class DeclarationOrder
     names.as(Array(String)).includes?(path.names[0])
   end
 
+  # Hosted restrictions.cr:569-570 asks `owner.lookup_path`, which does not answer a
+  # generic owner's own type variable (path_lookup.cr:247-254, GenericType#lookup_path_item):
+  # `T` in `class Box(T)`, or an associated type in a trait, is no path there.
   def self.path_type(path : Path, owner : ModuleType) : Type?
+    if path.names.size == 1 && !path.global
+      if vars = owner.generic_type_vars
+        return nil if vars.includes?(path.names[0])
+      end
+    end
     found = owner.program.lookup_type_path?(path, owner)
     return nil if found.nil?
     owner.program.remove_alias?(found.as(Type))
@@ -1002,6 +1115,10 @@ end
 pub abstract class ClassType < ModuleType
   property superclass : Type?
   property superclass_display : String?
+  # A superclass written as a generic instance, `< GBase(Int32)`, and the scope it was written in:
+  # this pass holds only the generic, which a derive's union merge reads the instance from.
+  property superclass_node : Generic?
+  property superclass_scope : ModuleType?
   getter subclasses : Array(Type)
 
   def register_subclass(sub : Type) : Nil
@@ -1396,6 +1513,21 @@ pub class GenericTraitType < TraitType
   def generic_type_vars : Array(String)?
     @type_vars
   end
+
+  # Hosted types.cr:2256-2258: the parameters, which are what an impl writes in
+  # parentheses. The associated types follow them in `type_vars`.
+  def trait_params : Array(String)
+    @type_vars[0, @type_vars.size - @assoc_types.size]
+  end
+
+  # Hosted type_lookup.cr:75-84: inside a generic that is not instantiated, its type
+  # vars are found as its type parameters. A trait's associated types are type vars.
+  def lookup_type(name : String) : Type?
+    if @type_vars.includes?(name)
+      return TypeParameterType.new(@program, name)
+    end
+    super(name)
+  end
 end
 
 pub class Const < NamedType
@@ -1435,6 +1567,8 @@ end
 pub class EnumType < ModuleType
   property base_type : Type
   getter members : Hash(String, Const)
+  # `@[Flags]` (hosted types.cr:3251 `flags?`).
+  property flags : Bool = false
 
   def initialize(program : SemanticProgram, namespace : ModuleType?, name : String, @base_type : Type)
     super(program, namespace, name)
@@ -1511,7 +1645,9 @@ pub class AliasType < NamedType
         base
       else
         t = @program.lookup_type_node(@value, scope)
-        @aliased_type_display = t.full_name
+        # An alias of a generic type itself prints with its parameters, `Box(T)`.
+        generic_base = t.is_a?(GenericClassType) || t.is_a?(GenericModuleType)
+        @aliased_type_display = generic_base ? t.to_s : t.full_name
         @aliased_type = t
         t
       end
@@ -1642,6 +1778,15 @@ pub abstract class TypeHook
   abstract def virtual_of(type : Type) : Type
 end
 
+# Where an impl's method was written: its impl, and the label the hosted pass prints for it.
+pub class ImplOrigin
+  getter node : ImplDef
+  getter label : String
+
+  def initialize(@node : ImplDef, @label : String)
+  end
+end
+
 pub class ImplRecord
   getter trait_type : Type
   getter target_type : Type
@@ -1654,6 +1799,50 @@ pub class ImplRecord
   end
 end
 
+# The type a derive macro is handed for a written type (TopLevelVisitor#derive_type?), described
+# rather than made because the declarations pass has no type hook to instantiate or merge with: a
+# named type (its virtual type when `virtual`), an instance of `generic` with its `args` (and, for a
+# NamedTuple, their `names`), or a union of `members`.
+# `printed` is hosted Type#to_s with the type devirtualized, as a TypeNode prints it
+# (semantic/to_s.cr:64-67) and as a union member prints.
+pub class DeriveType
+  getter type : Type?
+  getter generic : Type?
+  getter members : Array(DeriveType)?
+  getter virtual : Bool
+  getter printed : String
+  getter args : Array(DeriveType)?
+  getter names : Array(String)?
+
+  def initialize(@type : Type?, @generic : Type?, @members : Array(DeriveType)?, @virtual : Bool, @printed : String, @args : Array(DeriveType)? = nil, @names : Array(String)? = nil)
+  end
+
+  def self.plain(type : Type, virtual : Bool) : DeriveType
+    DeriveType.new(type, nil, nil, virtual, type.to_s)
+  end
+
+  def self.instance(generic : Type, printed : String, args : Array(DeriveType), names : Array(String)? = nil) : DeriveType
+    DeriveType.new(nil, generic, nil, false, printed, args, names)
+  end
+
+  # A generic's number argument (StaticArray(Int32, 3)), printed as written.
+  def self.literal(text : String) : DeriveType
+    DeriveType.new(nil, nil, nil, false, text)
+  end
+
+  def self.union(members : Array(DeriveType)) : DeriveType
+    DeriveType.new(nil, nil, members, false, "(#{members.map(&.printed).join(" | ")})")
+  end
+
+  # The name as a generic's argument: a union loses its parentheses (skip_union_parens).
+  def arg_name : String
+    if members = @members
+      return members.map(&.printed).join(" | ")
+    end
+    @printed
+  end
+end
+
 # The call-lookup levels kept for one looked-up type (MainVisitor#declared_arm_levels), by
 # method name, one table per walk. Holding the type keeps its object id, the cache key,
 # from being reused while the entry lives.
@@ -1663,6 +1852,20 @@ pub class ArmLevels
   getter modules_walk : Hash(String, Array(Type)) = Hash(String, Array(Type)).new
 
   def initialize(@type : Type)
+  end
+end
+
+# iyi: a declaration the top-level pass met that only a module marked `@[Unsafe]` may write
+# (hosted unsafe_check.cr UnsafeSite, SPEC.md III.13): an `@[Extern]` struct, an
+# `@[Primitive]` def, a type's `@[Share]` trust, an `@[UnsafeReach]` claim. *what* opens the
+# refusal, *hint* says what to write instead, *reason* is what `iyi fix` writes into the mark.
+pub class UnsafeSite
+  getter node : ASTNode
+  getter what : String
+  getter hint : String
+  getter reason : String
+
+  def initialize(@node : ASTNode, @what : String, @hint : String, @reason : String)
   end
 end
 
@@ -1681,6 +1884,13 @@ pub class SemanticProgram < NonGenericModuleType
   # Non-raising alias probes can recurse through generic arguments.
   @optional_aliases : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
   property optional_alias_probe : Bool = false
+  # Every module marked `@[Unsafe("why")]` this compile read, by file: the reason (hosted
+  # Program#iyi_unsafe_files). The unsafe check allows a module's unsafe operations here.
+  getter unsafe_files : Hash(String, String) = Hash(String, String).new
+  # The declarations the top-level pass met that need the mark (hosted iyi_unsafe_sites).
+  getter unsafe_sites : Array(UnsafeSite) = [] of UnsafeSite
+  # The entry's file, whose unsafe operation is refused first when several modules have one.
+  property entry_file : String = ""
   property merge_hook : TypeHook?
   # The explicit instance variables the top-level passes declared, for `resolve_declared_types`.
   getter declared_ivars : Array(DeclaredIvar)
@@ -1742,6 +1952,49 @@ pub class SemanticProgram < NonGenericModuleType
     @normalizer.iyi_prelude
   end
 
+  # `@[Unsafe("why")]`, first in its file: one reason, a string with something in it
+  # (hosted Program#iyi_mark_unsafe_file, unsafe_check.cr 35-44).
+  def mark_unsafe_file(mark : Annotation) : Nil
+    reason : String? = nil
+    if first = mark.args.first?
+      reason = first.as(StringLiteral).value if first.is_a?(StringLiteral)
+    end
+    written = reason
+    unless mark.args.size == 1 && mark.named_args.nil? && written && !written.strip.empty?
+      raise "a module's @[Unsafe] says why the module handles raw memory, as one string: " \
+            "`@[Unsafe(\"frames are read straight off the socket buffer\")]` (SPEC.md III.13)"
+    end
+    if loc = mark.location
+      @unsafe_files[loc.filename] = written || ""
+    end
+    nil
+  end
+
+  # `@[Unsafe]` anywhere but first in a file: a def's caller contract, `@[Unsafe(call: "...")]`,
+  # and nothing else (hosted Program#iyi_check_unsafe_contract, unsafe_check.cr 53-60).
+  def check_unsafe_contract(mark : Annotation) : Nil
+    contract : ASTNode? = nil
+    count = 0
+    if named = mark.named_args
+      count = named.size
+      named.each do |arg|
+        contract = arg.value if contract.nil? && arg.name == "call"
+      end
+    end
+    written = contract
+    unless mark.args.empty? && count == 1 && written.is_a?(StringLiteral) && !written.as(StringLiteral).value.strip.empty?
+      raise "@[Unsafe(\"why\")] marks a module and is the first statement of its file, above its " \
+            "`module` header; on a def it is the promise each caller keeps, " \
+            "`@[Unsafe(call: \"index is in 0...size\")]` (SPEC.md III.13)"
+    end
+    nil
+  end
+
+  def unsafe_site(node : ASTNode, what : String, hint : String, reason : String) : Nil
+    @unsafe_sites << UnsafeSite.new(node, what, hint, reason)
+    nil
+  end
+
   @value_type : ClassType?
   @reference_type : ClassType?
   @struct_type : ClassType?
@@ -1778,6 +2031,10 @@ pub class SemanticProgram < NonGenericModuleType
   # names it may write are its own file's (the hosted pass keeps a scope per file).
   getter file_imports : Hash(String, Hash(String, Type)) = Hash(String, Hash(String, Type)).new
   getter file_import_defs : Hash(String, Hash(String, Array(Def))) = Hash(String, Hash(String, Array(Def))).new
+  # The impl each def written directly in an impl body came from, and the trait each impl
+  # names (hosted TopLevelVisitor @iyi_impl_defs, @iyi_impl_traits), by object id.
+  getter impl_def_origins : Hash(UInt64, ImplOrigin) = Hash(UInt64, ImplOrigin).new
+  getter impl_node_traits : Hash(UInt64, Type) = Hash(UInt64, Type).new
   # Where an import is looked for: the project root, then IYI_PATH's entries.
   property project_root : String?
   # iyi: the directory of the entry file: the first root an import is resolved from, as
@@ -2131,8 +2388,34 @@ pub class SemanticProgram < NonGenericModuleType
     nil
   end
 
-  # Re-resolve impl parents once the type system is installed. Hosted
-  # top_level_visitor.cr:900-921 appends associated answers to trait arguments.
+  # The arguments an impl includes its trait at: the written trait arguments, then the
+  # answers to the trait's associated types in declaration order (hosted
+  # top_level_visitor.cr:931-937, check_impl_assoc_types 1015-1039). Each is looked up where
+  # the impl is written, with the target's own parameters visible as type parameters
+  # (impl_target_free_vars, 3006-3014). Nil when an associated type has no answer, which
+  # the declaration pass has refused.
+  def impl_trait_arguments(generic : GenericTraitType, node : ImplDef, target : ModuleType, outer : ModuleType) : Array(Type)?
+    scope = NonGenericModuleType.new(self, outer, "__impl_scope")
+    if target_vars = target.generic_type_vars
+      target_vars.each { |name| scope.types[name] = TypeParameterType.new(self, name) }
+    end
+    args = [] of Type
+    if trait_args = node.trait_args
+      trait_args.each { |arg| args << remove_alias(lookup_type_node(arg, scope)) }
+    end
+    answers = node.assoc_types || [] of AssocTypeDecl
+    generic.assoc_types.each do |name|
+      answer : ASTNode? = nil
+      answers.each { |item| answer = item.value if item.name == name }
+      return nil if answer.nil?
+      args << remove_alias(lookup_type_node(answer.as(ASTNode), scope))
+    end
+    args
+  end
+
+  # Re-resolve impl parents once the type system is installed: the trait an impl included
+  # becomes the trait at the impl's arguments (hosted top_level_visitor.cr:931-950). The
+  # parent that changes is a change of the program's shape.
   def resolve_impl_traits : Nil
     hook = @merge_hook
     return nil if hook.nil?
@@ -2143,37 +2426,24 @@ pub class SemanticProgram < NonGenericModuleType
       target = record.target_type
       next unless trait_type.is_a?(GenericTraitType) && node && target.is_a?(ModuleType)
       generic = trait_type.as(GenericTraitType)
-      if imports = record.imports
-        @current_imports = imports
-      end
-      outer = record.scope || self
-      scope = NonGenericModuleType.new(self, outer, "__impl_scope")
-      target_vars = target.as(ModuleType).generic_type_vars
-      if target_vars
-        target_vars.each { |name| scope.add_type(name, TypeParameterType.new(self, name)) }
-      end
-      args = [] of Type
-      if trait_args = node.trait_args
-        trait_args.each { |arg| args << remove_alias(lookup_type_node(arg, scope)) }
-      end
-      answers = node.assoc_types || [] of AssocTypeDecl
-      generic.assoc_types.each do |name|
-        answer : ASTNode? = nil
-        answers.each { |item| answer = item.value if item.name == name }
-        raise("impl #{generic.full_name} does not answer associated type #{name}") if answer.nil?
-        args << remove_alias(lookup_type_node(answer.as(ASTNode), scope))
-      end
-      next if args.empty?
-      resolved = hook.as(TypeHook).instantiate_type(generic, args)
       parents = target.as(ModuleType).parents
+      index = -1
       i = 0
       while i < parents.size
         if parents[i] == trait_type
-          parents[i] = resolved
+          index = i
           break
         end
         i += 1
       end
+      next if index < 0
+      if imports = record.imports
+        @current_imports = imports
+      end
+      args = impl_trait_arguments(generic, node, target.as(ModuleType), record.scope || self)
+      next if args.nil? || args.empty?
+      parents[index] = hook.as(TypeHook).instantiate_type(generic, args)
+      bump_shape
     end
     @current_imports = saved
     nil
@@ -2431,6 +2701,8 @@ pub class SemanticProgram < NonGenericModuleType
     static_array_t = @types["StaticArray"].as(GenericClassType)
     static_array_t.instance_vars["@buffer"] = MetaTypeVar.new("@buffer", TypeParameterType.new(self, "T"))
     @initial_type_names = @types.keys.to_set
+    names = @types
+    @normalizer.top_level_names = ->(name : String) : Bool { names.has_key?(name) }
   end
 
   def lookup_path(path : Path) : Type?
@@ -2622,6 +2894,21 @@ pub class SemanticProgram < NonGenericModuleType
     node.is_a?(Path) || node.is_a?(Generic) || node.is_a?(Union) || node.is_a?(Metaclass) || node.is_a?(Self) || node.is_a?(ProcNotation)
   end
 
+  # *node*, written where *written* is, looked up in *current_type* with the imports of the
+  # file that wrote it: hosted Type#lookup_path_item reads the writing scope's imported
+  # modules (path_lookup.cr), so a pass run after the files are visited must not read
+  # whichever file's imports were in force last. A node with no location keeps them.
+  def lookup_written_type?(node : ASTNode, current_type : ModuleType, written : ASTNode = node) : Type?
+    saved = @current_imports
+    if location = written.location
+      imports = @file_imports[location.filename]? || @file_imports[normalize_path(location.filename)]?
+      @current_imports = imports || Hash(String, Type).new
+    end
+    found = lookup_type_node?(node, current_type)
+    @current_imports = saved
+    found
+  end
+
   def lookup_type_node?(node : ASTNode, current_type : ModuleType) : Type?
     if node.is_a?(Path)
       lookup_type_path?(node.as(Path), current_type)
@@ -2765,6 +3052,12 @@ pub class SemanticProgram < NonGenericModuleType
       p_idx = 0
       while p_idx < current_type.parents.size
         p = current_type.parents[p_idx]
+        # Hosted Type#lookup_path walks the parents, and a generic instance answers its
+        # type variables: inside `impl Container for Ints`, `Elem` is the impl's answer.
+        if answer = p.type_var?(first_name)
+          t = answer
+          break
+        end
         if p.is_a?(NamedType)
           match = p.as(NamedType).lookup_type(first_name)
           if match
@@ -2955,6 +3248,207 @@ pub class NewExpansion
   end
 end
 
+# Hosted top_level_visitor.cr:1236-1264: rewrites an impl's own type-parameter names
+# to the ones its target was declared with, so `impl Greet for Box(U) forall U` works
+# on a `Box(T)`. A body that already uses the declared name for something else is
+# refused: the rewrite would capture it. The hosted class raises at the first such
+# path; this one keeps that first message and rewrites nothing after it.
+#
+# The port's Transformer walks fewer children than the hosted one
+# (src/compiler/iyi/syntax/transformer.cr), and walks macro nodes the hosted one
+# leaves alone. Each override below restores the hosted walk for one node, so the
+# same paths are renamed.
+class TypeParamRenamer < Transformer
+  getter refusal : String? = nil
+
+  def initialize(@renames : Hash(String, String))
+    @targets = Set(String).new
+    @renames.each_value { |to| @targets.add(to) unless @renames.has_key?(to) }
+  end
+
+  def transform(node : Path) : ASTNode
+    return node unless @refusal.nil?
+    return node if node.global || node.names.size != 1
+    name = node.names[0]
+    if @targets.includes?(name)
+      @refusal = "#{name} is what this impl's target declared its type parameter as, so it can't also be used as a name here; rename the `forall` parameter to #{name}"
+      return node
+    end
+    if renamed = @renames[name]?
+      return Path.new([renamed]).at(node)
+    end
+    node
+  end
+
+  def rename_arg(arg : Arg) : Nil
+    if value = arg.default_value
+      arg.default_value = value.transform(self)
+    end
+    if restriction = arg.restriction
+      arg.restriction = restriction.transform(self)
+    end
+    nil
+  end
+
+  def transform(node : Arg) : ASTNode
+    rename_arg(node)
+    node
+  end
+
+  # Hosted 1257-1262 walks the return type first, which the base transformer skips;
+  # then transformer.cr:133-150.
+  def transform(node : Def) : ASTNode
+    if return_type = node.return_type
+      node.return_type = return_type.transform(self)
+    end
+    node.args.each { |arg| rename_arg(arg) }
+    node.body = node.body.transform(self)
+    if receiver = node.receiver
+      node.receiver = receiver.transform(self)
+    end
+    if double_splat = node.double_splat
+      rename_arg(double_splat)
+    end
+    if block_arg = node.block_arg
+      rename_arg(block_arg)
+    end
+    node
+  end
+
+  def transform(node : Macro) : ASTNode
+    node.args.each { |arg| rename_arg(arg) }
+    if double_splat = node.double_splat
+      rename_arg(double_splat)
+    end
+    if block_arg = node.block_arg
+      rename_arg(block_arg)
+    end
+    node.body = node.body.transform(self)
+    node
+  end
+
+  def transform(node : MacroExpression) : ASTNode
+    node
+  end
+
+  def transform(node : MacroFor) : ASTNode
+    node
+  end
+
+  def transform(node : MacroIf) : ASTNode
+    node
+  end
+
+  def transform(node : MacroVerbatim) : ASTNode
+    node
+  end
+
+  def transform(node : Generic) : ASTNode
+    node.name = node.name.transform(self)
+    transform_many(node.type_vars)
+    node
+  end
+
+  def transform(node : Union) : ASTNode
+    transform_many(node.types)
+    node
+  end
+
+  def transform(node : Metaclass) : ASTNode
+    node.name = node.name.transform(self)
+    node
+  end
+
+  def transform(node : ProcNotation) : ASTNode
+    if inputs = node.inputs
+      transform_many(inputs)
+    end
+    if output = node.output
+      node.output = output.transform(self)
+    end
+    node
+  end
+
+  def transform(node : ProcLiteral) : ASTNode
+    node.def.body = node.def.body.transform(self)
+    node
+  end
+
+  def transform(node : ProcPointer) : ASTNode
+    if obj = node.obj
+      node.obj = obj.transform(self)
+    end
+    node
+  end
+
+  def transform(node : HashLiteral) : ASTNode
+    i = 0
+    while i < node.entries.size
+      entry = node.entries[i]
+      node.entries[i] = HashLiteral::Entry.new(entry.key.transform(self), entry.value.transform(self))
+      i = i + 1
+    end
+    if of = node.of
+      node.of = HashLiteral::Entry.new(of.key.transform(self), of.value.transform(self))
+    end
+    node
+  end
+
+  def transform(node : Rescue) : ASTNode
+    node.body = node.body.transform(self)
+    if types = node.types
+      transform_many(types)
+    end
+    node
+  end
+
+  def transform(node : Alias) : ASTNode
+    node.value = node.value.transform(self)
+    node
+  end
+
+  def transform(node : Include) : ASTNode
+    node.name = node.name.transform(self)
+    node
+  end
+
+  def transform(node : Extend) : ASTNode
+    node.name = node.name.transform(self)
+    node
+  end
+
+  def transform(node : EnumDef) : ASTNode
+    transform_many(node.members)
+    node
+  end
+
+  def transform(node : LibDef) : ASTNode
+    node.body = node.body.transform(self)
+    node
+  end
+
+  def transform(node : CStructOrUnionDef) : ASTNode
+    node.body = node.body.transform(self)
+    node
+  end
+
+  def transform(node : OffsetOf) : ASTNode
+    node.offsetof_type = node.offsetof_type.transform(self)
+    node.offset = node.offset.transform(self)
+    node
+  end
+
+  def transform(node : ReadInstanceVar) : ASTNode
+    node.obj = node.obj.transform(self)
+    node
+  end
+
+  def transform(node : RegexLiteral) : ASTNode
+    node.value = node.value.transform(self)
+    node
+  end
+end
+
 pub class TopLevelVisitor < Visitor
   property program : SemanticProgram
   property current_type : ModuleType
@@ -2965,6 +3459,9 @@ pub class TopLevelVisitor < Visitor
   property imported_unit : Bool = false
   property defer_class_vars : Bool = false
   property defer_instance_vars : Bool = false
+  # Set for the impls this front end writes itself (definition typing's witnesses), which
+  # no hosted check has to pass: they stand for an implementer, they are not one.
+  property witness_impls : Bool = false
   @enum_flags : Bool = false
   @pending_flags : Bool = false
   # The annotations written since the last declaration (hosted process_annotations).
@@ -3039,8 +3536,8 @@ pub class TopLevelVisitor < Visitor
   end
 
   # `@[Primitive(:name)]` makes a def's body the compiler's own primitive, located at
-  # the def: the hosted process_def_primitive_annotation (top_level_visitor.cr). The
-  # `@[Unsafe]` site note that pass also records is not ported yet.
+  # the def: the hosted process_def_primitive_annotation (top_level_visitor.cr 2160-2180),
+  # which also records the def as an operation only a module marked `@[Unsafe]` may write.
   def primitive_body(node : Def, ann : Annotation) : Nil
     if ann.args.size != 1
       raise("expected Primitive annotation to have one argument")
@@ -3052,6 +3549,8 @@ pub class TopLevelVisitor < Visitor
     primitive = Primitive.new(arg.as(SymbolLiteral).value)
     primitive.location = node.location
     node.body = primitive
+    @program.unsafe_site(ann, "@[Primitive] makes `#{node.name}` the compiler's own code, which nothing checks", "",
+      "declares the primitive `#{node.name}`")
     nil
   end
 
@@ -3126,6 +3625,7 @@ pub class TopLevelVisitor < Visitor
           # A lowercase name is a def the file declares (`import a/b::{refuse_port}`):
           # the calls slice resolves calls to it, so the pass records it here.
           defs = unit.as(ModuleType).defs[name]?
+          next if defs.nil? && import_macro(unit.as(ModuleType), name)
           unless defs
             refuse_port("undefined constant #{name} in '#{written}'")
           end
@@ -3147,8 +3647,58 @@ pub class TopLevelVisitor < Visitor
         public_defs = defs.reject { |d| d.visibility == Visibility::Private }
         add_imported_defs(name, public_defs) unless public_defs.empty?
       end
+      unit.as(ModuleType).macros.each_key { |name| import_macro(unit.as(ModuleType), name) }
     end
     false
+  end
+
+  # The modules whose exported macro of each name this file imported (hosted
+  # using_modules with UsingModule#exports?). A derive finds its macro here.
+  @import_macros : Hash(String, Array(ModuleType)) = Hash(String, Array(ModuleType)).new
+
+  def import_macro(unit : ModuleType, name : String) : Bool
+    list = unit.macros[name]?
+    return false if list.nil?
+    exported = false
+    list.each { |item| exported = true unless iyi_unexported?(unit, item.visibility) }
+    return false unless exported
+    units = @import_macros[name]?
+    if units.nil?
+      units = [] of ModuleType
+      @import_macros[name] = units
+    end
+    known = false
+    units.each { |item| known = true if item.object_id == unit.object_id }
+    units << unit unless known
+    true
+  end
+
+  # Hosted Call#lookup_macro (call.cr:1161-1213): the scope's own macro, where a def of
+  # the name ends the lookup; then one another module exported and this file imported,
+  # which two modules may not both supply.
+  def lookup_derive_macro(call : Call) : Macro?
+    found = @current_type.lookup_call_macro_in_scope?(call)
+    return found.as(Macro) if found.is_a?(Macro)
+    return nil if found == true
+    found = @program.lookup_call_macro_in_scope?(call)
+    return found.as(Macro) if found.is_a?(Macro)
+    units = @import_macros[call.name]?
+    return nil if units.nil?
+    chosen : Macro? = nil
+    chosen_in : ModuleType? = nil
+    i = 0
+    while i < units.size
+      unit = units[i]
+      i += 1
+      result = unit.lookup_call_macro_in_scope?(call)
+      next unless result.is_a?(Macro)
+      if chosen_in
+        raise("'#{call.name}' is ambiguous here: it is exported as a macro by both #{chosen_in.full_name} and #{unit.full_name}. Qualify the call, or narrow one of the imports' name lists.")
+      end
+      chosen = result.as(Macro)
+      chosen_in = unit
+    end
+    chosen
   end
 
   # Two imports supplying the same name are not an error where the imports are written:
@@ -3434,6 +3984,10 @@ pub class TopLevelVisitor < Visitor
       end
 
       type.set_superclass(superclass, superclass_display)
+      if node.superclass.is_a?(Generic)
+        type.superclass_node = node.superclass.as(Generic)
+        type.superclass_scope = @current_type
+      end
       if type.is_a?(GenericClassType) && node.superclass.is_a?(Generic) && @program.merge_hook.nil?
         generic = node.superclass.as(Generic)
         base = @program.lookup_type_node(generic.name, @current_type)
@@ -3449,11 +4003,22 @@ pub class TopLevelVisitor < Visitor
       scope.add_type(name, type)
     end
     process_class_annotations(type, annotations)
+    # Hosted runs the superclass's `inherited` hook here (top_level_visitor.cr 323,
+    # run_hooks 3060-3088), before the body. The port does not expand it yet: a def
+    # it writes would go unseen, so the program is refused by name.
+    if created_new_type && (inherited_from = superclass)
+      hook_holder = inherited_from.generic_base || inherited_from
+      if hook_holder.is_a?(ModuleType) && hook_holder.as(ModuleType).macros["inherited"]?
+        refuse_port("the 'inherited' hook of #{hook_holder.full_name} (hosted top_level_visitor.cr run_hooks) is not ported yet")
+      end
+    end
 
     old_type = @current_type
     @current_type = type
     @program.type_bodies << TypeBody.new(type, node.body, @program.current_imports)
+    @derive_owners << node
     node.body.accept(self)
+    @derive_owners.pop
     @current_type = old_type
     false
   end
@@ -3466,6 +4031,11 @@ pub class TopLevelVisitor < Visitor
       end
       type.add_annotation(annotation_type.as(AnnotationType), ann)
       if annotation_type.object_id == @program.types["Share"].object_id
+        # A claim, kept for a module that says it handles what the compiler does not check
+        # (hosted top_level_visitor.cr 239-250, SPEC.md III.13).
+        @program.unsafe_site(ann, "@[Share] on `#{type.full_name}` is a claim the compiler takes on trust",
+          "make its fields Share (`Atomic`, `Mutex`, `List`) and `#{type.full_name}` is Share without it (SPEC.md III.4.4), ",
+          "trusts @[Share] on `#{type.full_name}`")
         type.share_trusted = true
         unless ann.args.empty?
           raise("Share annotation can't have positional arguments, only named arguments: 'owns'")
@@ -3482,6 +4052,16 @@ pub class TopLevelVisitor < Visitor
             type.share_owns = value.as(BoolLiteral).value
           end
         end
+      end
+      # Hosted top_level_visitor.cr 277-292: `@[Unsafe]` on a type is refused, and `@[Extern]` on a
+      # struct declares a C struct only a module marked `@[Unsafe]` may write.
+      if annotation_type.object_id == @program.types["Unsafe"].object_id
+        raise("@[Unsafe(call: \"...\")] is the promise a def's caller keeps, and `#{type.full_name}` is a type: " \
+              "write it on the def, or mark the module with `@[Unsafe(\"why\")]` above its header (SPEC.md III.13)")
+      end
+      if annotation_type.object_id == @program.types["Extern"].object_id && type.is_a?(NonGenericClassType) && type.struct?
+        @program.unsafe_site(ann, "@[Extern] makes `#{type.full_name}` a C struct the compiler does not check", "",
+          "declares the C struct `#{type.full_name}`")
       end
     end
     nil
@@ -3622,36 +4202,96 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
+  # Hosted top_level_visitor.cr:762-953, in its order. The trait resolves first and its
+  # arguments are counted; then the target: with `forall`, the base generic alone and the
+  # impl's names bound positionally to its parameters (resolve_generic_impl_target);
+  # without it, a generic target is refused. A second impl is refused before the body is
+  # declared, and the answers to the trait's associated types are checked after it.
   def visit(node : ImplDef) : Bool
     trait_type = @program.lookup_type_node(node.trait, @current_type)
+    trait_label = impl_type_label(trait_type)
     unless trait_type.trait?
-      message = "can't implement #{trait_type.full_name}, it's a #{trait_type.type_desc}. Only a trait can be implemented"
-      raise(message) unless @program.total_mode
-      @program.carried_refusals << message
-      return false
+      return refuse_impl("can't implement #{trait_label}, it's a #{trait_type.type_desc}. Only a trait can be implemented")
     end
 
-    target_type = @program.lookup_type_node(node.target, @current_type)
+    if message = check_impl_trait_args(node, trait_type)
+      return refuse_impl(message)
+    end
+
+    target_type : Type
+    if type_vars = node.type_vars
+      resolved = resolve_generic_impl_target(node, type_vars)
+      return refuse_impl(resolved.as(String)) if resolved.is_a?(String)
+      target_type = resolved.as(Type)
+    else
+      if message = check_generic_impl_without_forall(node)
+        return refuse_impl(message)
+      end
+      target_type = @program.lookup_type_node(node.target, @current_type)
+      # Hosted lookup_type: an alias stands for the type it names, and an instance, a
+      # union, a proc or a metaclass is not a type an impl can target.
+      if target_type.is_a?(AliasType)
+        aliased = impl_alias_target(target_type.as(AliasType), true)
+        return refuse_impl(aliased.as(String)) if aliased.is_a?(String)
+        target_type = aliased.nil? ? @program.remove_alias(target_type) : aliased.as(Type)
+      end
+    end
+    target_label = impl_type_label(target_type)
     if target_type.trait?
-      message = "can't implement #{trait_type.full_name} for #{target_type.full_name}, it's a trait. A trait is implemented for a type, and a trait is not one \u{2014} to give every implementer of #{target_type.full_name} a default #{trait_type.full_name}, iyi has no blanket impls (SPEC.md II.7)"
-      raise(message) unless @program.total_mode
-      @program.carried_refusals << message
-      return false
+      return refuse_impl("can't implement #{trait_label} for #{target_label}, it's a trait. A trait is implemented for a type, and a trait is not one \u{2014} to give every implementer of #{target_label} a default #{trait_label}, iyi has no blanket impls (SPEC.md II.7)")
+    end
+
+    # Hosted top_level_visitor.cr:808-810: a module is not a type an impl can target.
+    if impl_module_target?(target_type)
+      return refuse_impl("can't implement #{trait_label} for #{target_label}, it's a module. A trait is implemented for a type, and a module is not one: every type that includes #{target_label} would get #{trait_label} with no impl of its own for R-3 to check, which is the `include` hole II.8 refuses \u{2014} implement #{trait_label} for each type instead (SPEC.md II.8)")
     end
 
     unless target_type.is_a?(ModuleType)
-      message = "can't implement a trait for #{target_type.full_name}, it's a #{target_type.type_desc}"
-      raise(message) unless @program.total_mode
-      @program.carried_refusals << message
-      return false
+      return refuse_impl("can't implement a trait for #{target_label}, it's a #{target_type.type_desc}")
     end
 
     target_mod = target_type.as(ModuleType)
+
+    if message = check_impl_coherence(node, trait_type, target_mod)
+      return refuse_impl(message)
+    end
+
+    impl_label = "impl #{impl_written_trait_label(node, trait_type)} for #{target_label}"
+    impl_body_defs(node).each do |written|
+      @program.impl_def_origins[written.object_id] = ImplOrigin.new(node, impl_label)
+      if message = impl_block_undescribed(written)
+        return refuse_impl(message)
+      end
+    end
+
+    if message = check_single_impl(trait_type, target_mod)
+      return refuse_impl(message)
+    end
 
     old_type = @current_type
     @current_type = target_mod
     node.body.accept(self)
     @current_type = old_type
+
+    if message = check_impl_assoc_types(node, trait_type, target_mod)
+      return refuse_impl(message)
+    end
+    unless @witness_impls
+      if message = check_impl_default_collision(node, impl_label, trait_type, target_mod)
+        return refuse_impl(message)
+      end
+      if message = check_impl_supertraits(trait_type, target_mod)
+        return refuse_impl(message)
+      end
+      if message = check_impl_requirements(trait_type, target_mod)
+        return refuse_impl(message)
+      end
+    end
+    # Hosted 931-950 looks the trait's arguments up here, as the arguments of the include
+    # the impl stands for: an answer that names no type is refused at the impl.
+    if trait_type.is_a?(GenericTraitType)
+      @program.impl_trait_arguments(trait_type.as(GenericTraitType), node, target_mod, old_type)
+    end
 
     target_mod.include(trait_type)
     @program.impls << ImplRecord.new(trait_type, target_mod, node.type_vars, node, @program.current_imports.dup, old_type)
@@ -3660,14 +4300,1313 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
+  # Hosted top_level_visitor.cr:982-1010: `impl Into(String) for User`, the arguments a
+  # parameterised trait is implemented at. An associated type is not a parameter, so the
+  # arity is the parameter count. Nil when the arguments fit.
+  def check_impl_trait_args(node : ImplDef, trait_type : Type) : String?
+    trait_args = node.trait_args
+    label = impl_type_label(trait_type)
+    unless trait_type.is_a?(GenericTraitType)
+      return "can't implement #{label} with type arguments, it's not a generic trait" if trait_args
+      return nil
+    end
+    params = trait_type.as(GenericTraitType).trait_params
+    if params.empty?
+      return "can't implement #{label} with type arguments, it has no parameters" if trait_args
+      return nil
+    end
+    if trait_args.nil?
+      return "type arguments must be specified when implementing #{label}, one for each of #{params.join(", ")}"
+    end
+    if trait_args.size != params.size
+      return "wrong number of type arguments for #{label} (given #{trait_args.size}, expected #{params.size})"
+    end
+    nil
+  end
+
+  # Hosted top_level_visitor.cr:1086-1101: a trait with neither parameters nor associated
+  # types, and a trait whose only type vars are associated ones, is implemented at most
+  # once for a type. A second impl would replace the first one's methods, or answer the
+  # associated types again. A trait with parameters is implemented once per argument list.
+  def check_single_impl(trait_type : Type, target : ModuleType) : String?
+    label = impl_type_label(trait_type)
+    target_label = impl_type_label(target)
+    unless trait_type.is_a?(GenericTraitType)
+      target.parents.each do |parent|
+        if parent.object_id == trait_type.object_id
+          return "#{target_label} already implements #{label}: a trait is implemented once for a type, and a second impl would replace the first one's methods \u{2014} see SPEC.md II.6"
+        end
+      end
+      return nil
+    end
+    generic = trait_type.as(GenericTraitType)
+    return nil if generic.assoc_types.empty?
+    return nil unless generic.trait_params.empty?
+    return nil unless implements_trait_instance?(target, generic, Set(UInt64).new)
+    "#{target_label} already implements #{label}, and a trait with associated types can be implemented only once for a type: #{generic.assoc_types.join(", ")} #{generic.assoc_types.size == 1 ? "is an output" : "are outputs"} of the impl, so a second answer would make a call on #{target_label} ambiguous \u{2014} see SPEC.md II.6"
+  end
+
+  # Whether an ancestor of *type* is *generic* at some arguments (hosted 1097-1099). Before
+  # a type system is installed an impl's parent is the trait itself; resolve_impl_traits
+  # replaces it with the trait at the impl's arguments.
+  def implements_trait_instance?(type : Type, generic : GenericTraitType, seen : Set(UInt64)) : Bool
+    holder = type
+    if base = type.generic_base
+      holder = base
+    end
+    return false if seen.includes?(holder.object_id)
+    seen.add(holder.object_id)
+    return false unless holder.is_a?(ModuleType)
+    holder.as(ModuleType).parents.each do |parent|
+      return true if parent.object_id == generic.object_id
+      if base = parent.generic_base
+        return true if base.object_id == generic.object_id
+      end
+      return true if implements_trait_instance?(parent, generic, seen)
+    end
+    false
+  end
+
+  # Hosted top_level_visitor.cr:1015-1039: `type Elem = String` in an impl, the answer to
+  # an associated type the trait declared. Every declared one is answered and nothing else is.
+  def check_impl_assoc_types(node : ImplDef, trait_type : Type, target : ModuleType) : String?
+    label = impl_type_label(trait_type)
+    declared = trait_type.is_a?(GenericTraitType) ? trait_type.as(GenericTraitType).assoc_types : [] of String
+    given = [] of String
+    if answers = node.assoc_types
+      answers.each { |answer| given << answer.name }
+    end
+
+    if declared.empty?
+      return nil if given.empty?
+      return "#{label} declares no associated types, so this impl has nothing to answer with `type #{given[0]}`"
+    end
+
+    unknown = [] of String
+    given.each { |name| unknown << name unless declared.includes?(name) }
+    unless unknown.empty?
+      return "#{label} declares no associated type named #{unknown.sorted.join(", ")}. It declares: #{declared.join(", ")}"
+    end
+
+    missing = [] of String
+    declared.each { |name| missing << name unless given.includes?(name) }
+    unless missing.empty?
+      return "impl #{label} for #{impl_type_label(target)} does not answer #{missing.size == 1 ? "an associated type" : "associated types"} the trait declares: #{missing.join(", ")}"
+    end
+    nil
+  end
+
+  # Hosted top_level_visitor.cr:855: the trait as an impl's label names it, with the
+  # arguments as they were written.
+  def impl_written_trait_label(node : ImplDef, trait_type : Type) : String
+    if trait_args = node.trait_args
+      parts = [] of String
+      trait_args.each { |arg| parts << arg.to_s }
+      return "#{trait_type.full_name}(#{parts.join(", ")})"
+    end
+    impl_type_label(trait_type)
+  end
+
+  # Hosted iyi_impl_body_defs (957-964): the defs written directly in an impl's body.
+  def impl_body_defs(node : ImplDef) : Array(Def)
+    written = [] of Def
+    body = node.body
+    expressions = body.is_a?(Expressions) ? body.as(Expressions).expressions : [body] of ASTNode
+    expressions.each do |expression|
+      inner = expression
+      inner = expression.as(VisibilityModifier).exp if expression.is_a?(VisibilityModifier)
+      written << inner.as(Def) if inner.is_a?(Def)
+    end
+    written
+  end
+
+  # Hosted IyiMod.signature (iyimod.cr:2768-2776) asked of each method an impl writes
+  # (top_level_visitor.cr:857-861), and check_block_annotated (2845-2858) there: a public
+  # method that takes a block says what the block is.
+  def impl_block_undescribed(written : Def) : String?
+    return nil if written.visibility == Visibility::Private
+    return nil if DeclarationOrder.block_arity(written).nil?
+    if block_arg = written.block_arg
+      return nil if block_arg.restriction
+    end
+    "`#{written.name}` is exported and takes a block it does not describe\n\nR-2 asks an exported signature for full types so that a consumer infers nothing, and a block parameter is a parameter. The body stays in this module, so a module reading `#{written.name}` from its `.iyimod` has no `yield` left to infer the block from.\n\nAnnotate it \u{2014} `& : Elem -> Nil` \u{2014} or leave the def unexported."
+  end
+
+  # Hosted check_impl_coherence (1300-1318), R-3's orphan rule: an impl lives in the
+  # module that defines the trait or the one that defines the type. The top level is no
+  # module; a program with no module header is one unit and the rule says nothing there.
+  def check_impl_coherence(node : ImplDef, trait_type : Type, target : ModuleType) : String?
+    return nil if @current_type.is_a?(SemanticProgram)
+    trait_module = impl_namespace(trait_type)
+    target_module = impl_namespace(target)
+    return nil if impl_inside_module?(trait_module) || impl_inside_module?(target_module)
+    # Hosted iyi_headerless_entry_type? (1329-1343): an impl inside a type of the entry
+    # file when that file has no header. A file this pass did not reach through an import
+    # is the entry or the prelude, and the prelude holds no such impl.
+    return nil if !@imported_unit && !impl_unit_on_chain?
+
+    trait_label = impl_type_label(trait_type)
+    target_label = impl_type_label(target)
+    places = [] of String
+    places << "the module that defines the trait (#{trait_module.full_name})" unless trait_module.is_a?(SemanticProgram)
+    places << "the module that defines the type (#{target_module.full_name})" unless target_module.is_a?(SemanticProgram)
+    if places.empty?
+      return "can't implement #{trait_label} for #{target_label} in #{@current_type.full_name}: neither belongs to a module, so there is no module this impl could be at home in. Every module that can name both is free to write it, and they would disagree with no error and no complaint at link time. This is R-3, the orphan rule \u{2014} see SPEC.md IV.4"
+    end
+    "can't implement #{trait_label} for #{target_label} in #{@current_type.full_name}: an impl must live in #{places.join(" or ")}. This is R-3, the orphan rule, and it is what lets coherence be checked without a global pass \u{2014} see SPEC.md IV.4"
+  end
+
+  def impl_namespace(type : Type) : ModuleType
+    if ns = type.namespace
+      return ns
+    end
+    @program
+  end
+
+  # Hosted inside_module? and within? (1347-1349, 1424-1432).
+  def impl_inside_module?(mod : ModuleType) : Bool
+    return false if mod.is_a?(SemanticProgram)
+    scope : ModuleType? = @current_type
+    while scope
+      return true if scope.object_id == mod.object_id
+      break if scope.is_a?(SemanticProgram)
+      scope = scope.namespace
+    end
+    false
+  end
+
+  def impl_unit_on_chain? : Bool
+    scope : ModuleType? = @current_type
+    while scope
+      break if scope.is_a?(SemanticProgram)
+      return true if scope.iyi_unit
+      scope = scope.namespace
+    end
+    false
+  end
+
+  # Hosted check_impl_supertraits (1056-1070): `trait Ord : Cmp`, an impl of Ord needs
+  # an impl of Cmp for the same type first. A supertrait written with arguments does not
+  # parse in this front end, so each one is the trait as it was named.
+  def check_impl_supertraits(trait_type : Type, target : ModuleType) : String?
+    return nil unless trait_type.is_a?(TraitType)
+    missing = [] of String
+    trait_type.as(TraitType).supertraits.each do |supertrait|
+      missing << impl_type_label(supertrait) unless impl_implements?(target, supertrait)
+    end
+    return nil if missing.empty?
+    label = impl_type_label(trait_type)
+    target_label = impl_type_label(target)
+    "impl #{label} for #{target_label} needs #{missing.size == 1 ? "an impl" : "impls"} of #{missing.join(", ")} for #{target_label} first: #{label} requires its implementers to implement #{missing.size == 1 ? "it" : "them"} \u{2014} see SPEC.md II.6"
+  end
+
+  def impl_implements?(target : ModuleType, trait_type : Type) : Bool
+    if trait_type.is_a?(GenericTraitType)
+      return implements_trait_instance?(target, trait_type.as(GenericTraitType), Set(UInt64).new)
+    end
+    target.subtype_of?(trait_type)
+  end
+
+  # The defs named *name* a type answers with: its own and its ancestors' (hosted
+  # Type#lookup_defs), the abstract ones left out.
+  def impl_lookup_defs(type : Type, name : String, found : Array(Def), owners : Array(ModuleType), seen : Set(UInt64)) : Nil
+    holder = type
+    if base = type.generic_base
+      holder = base
+    end
+    return nil unless holder.is_a?(ModuleType)
+    return nil if seen.includes?(holder.object_id)
+    seen.add(holder.object_id)
+    mod = holder.as(ModuleType)
+    if list = mod.defs[name]?
+      list.each do |item|
+        unless item.abstract
+          found << item
+          owners << mod
+        end
+      end
+    end
+    mod.parents.each { |parent| impl_lookup_defs(parent, name, found, owners, seen) }
+    nil
+  end
+
+  # Hosted missing_requirements (1411-1421): the trait's abstract defs no method of the
+  # target answers by name. The hosted pass asks after the include, so the trait's own
+  # defaults count.
+  def impl_missing_requirements(trait_mod : ModuleType, target : ModuleType, prefix : String, missing : Array(String)) : Nil
+    trait_mod.defs.each do |name, list|
+      required = false
+      list.each { |item| required = true if item.abstract }
+      next unless required
+      found = [] of Def
+      owners = [] of ModuleType
+      seen = Set(UInt64).new
+      impl_lookup_defs(target, name, found, owners, seen)
+      impl_lookup_defs(trait_mod, name, found, owners, seen)
+      missing << "#{prefix}#{name}" if found.empty?
+    end
+    nil
+  end
+
+  # Hosted check_impl_requirements (1365-1380): `abstract def` in a trait is a requirement
+  # the impl has to satisfy, an instance one or a class one (`abstract def self.zero`).
+  def check_impl_requirements(trait_type : Type, target : ModuleType) : String?
+    return nil unless trait_type.is_a?(ModuleType)
+    trait_mod = trait_type.as(ModuleType)
+    missing = [] of String
+    impl_missing_requirements(trait_mod, target, "", missing)
+    if trait_meta = trait_mod.metaclass?
+      impl_missing_requirements(trait_meta, target.metaclass, "self.", missing)
+    end
+    unless missing.empty?
+      missing = missing.sorted
+      return "impl #{impl_type_label(trait_type)} for #{impl_type_label(target)} is missing #{missing.size == 1 ? "a method" : "methods"} required by the trait: #{missing.join(", ")}"
+    end
+    check_impl_answers(trait_mod, target)
+  end
+
+  # Hosted check_impl_answers (1390-1409) and AbstractDefChecker#answers?
+  # (abstract_def_checker.cr:263-275): a method of the required name answers a requirement
+  # only if it takes what the requirement takes. A trait with parameters or associated
+  # types is left to the later pass there. Where this pass cannot decide a comparison the
+  # hosted checker makes (a restriction read in a generic ancestor's instance, a type this
+  # pass does not resolve), the impl is refused by name.
+  def check_impl_answers(trait_mod : ModuleType, target : ModuleType) : String?
+    return nil if trait_mod.is_a?(GenericTraitType)
+    trait_label = impl_type_label(trait_mod)
+    target_label = impl_type_label(target)
+    result : String? = nil
+    trait_mod.defs.each do |name, list|
+      list.each do |required|
+        next unless required.abstract
+        next unless result.nil?
+        found = [] of Def
+        owners = [] of ModuleType
+        impl_lookup_defs(target, name, found, owners, Set(UInt64).new)
+        answered = false
+        unknown = false
+        found.each_with_index do |candidate, index|
+          verdict = impl_def_answers(owners[index], candidate, trait_mod, required, target)
+          answered = true if verdict == 1
+          unknown = true if verdict < 0
+        end
+        next if answered
+        if unknown
+          result = "not ported: impl #{trait_label} for #{target_label}, whether #{name} answers the trait's requirement (hosted AbstractDefChecker#answers?)"
+          next
+        end
+        names = [] of String
+        found.each_with_index { |candidate, index| names << impl_def_full_name(owners[index], candidate) }
+        result = "impl #{trait_label} for #{target_label} does not answer #{impl_def_full_name(trait_mod, required)}: #{names.join(" and ")} #{names.size == 1 ? "takes" : "take"} other parameters, so a call through #{trait_label} has no method to run. Write the method with the requirement's parameters; where it says `self`, #{target_label} will do"
+      end
+    end
+    result
+  end
+
+  # Hosted Call.def_full_name (call_error.cr:1912-1980) for a def no call has typed.
+  def impl_def_full_name(owner : ModuleType, d : Def) : String
+    head = "#{impl_type_label(owner)}##{d.name}"
+    if owner.is_a?(MetaclassType)
+      head = "#{owner.as(MetaclassType).instance_type.to_s}.#{d.name}"
+    end
+    parts = [] of String
+    d.args.each_with_index do |arg, i|
+      text = d.splat_index == i ? "*" : ""
+      if arg.external_name != arg.name
+        text = "#{text}#{arg.external_name.empty? ? "_" : arg.external_name} "
+      end
+      text = "#{text}#{arg.name}"
+      if res = arg.restriction
+        text = "#{text} : #{res.to_s}"
+      end
+      if value = arg.default_value
+        text = "#{text} = #{value.to_s}"
+      end
+      parts << text
+    end
+    if double = d.double_splat
+      # Hosted to_s.cr prints the double splat as an Arg: its name, then the restriction.
+      text = "**#{double.name}"
+      if res = double.restriction
+        text = "#{text} : #{res.to_s}"
+      end
+      parts << text
+    end
+    if DeclarationOrder.block_arity(d)
+      # Hosted prints the block parameter as an Arg (to_s.cr:1196-1226): its name, then
+      # ` : ` and the restriction.
+      text = "&"
+      if block_arg = d.block_arg
+        text = "#{text}#{block_arg.name}"
+        if res = block_arg.restriction
+          text = "#{text} : #{res.to_s}"
+        end
+      end
+      parts << text
+    end
+    text = "#{head}(#{parts.join(", ")})"
+    if free_vars = d.free_vars
+      text = "#{text} forall #{free_vars.join(", ")}"
+    end
+    text
+  end
+
+  # Whether *m1*, a def of *t1* (the target or an ancestor of it), answers the requirement
+  # *m2* of the trait *t2* (hosted AbstractDefChecker#implements?, 135-254): 1 yes, 0 no,
+  # -1 when this pass cannot tell.
+  def impl_def_answers(t1 : ModuleType, m1 : Def, t2 : ModuleType, m2 : Def, target : ModuleType) : Int32
+    return 0 if m1.abstract
+    return 0 unless DeclarationOrder.block_arity(m1) == DeclarationOrder.block_arity(m2)
+    unknown = false
+    free1 = m1.free_vars
+    free2 = m2.free_vars
+
+    m1_args = m1.splat_index || m1.args.size
+    m2_args = m2.splat_index || m2.args.size
+    i1 = 0
+    i2 = 0
+    while true
+      a1 : Arg? = nil
+      a1 = m1.args[i1] if i1 <= m1_args && i1 < m1.args.size
+      a2 : Arg? = nil
+      a2 = m2.args[i2] if i2 <= m2_args && i2 < m2.args.size
+      if a1.nil?
+        return 0 unless a2.nil?
+      elsif i1 == m1.splat_index
+        return 0 if a2 && a2.default_value
+      elsif a1.default_value.nil?
+        return 0 if a2.nil? || a2.default_value || i2 == m2.splat_index
+      end
+      if a1 && a2
+        verdict = impl_arg_answers(t1, a1, free1, t2, a2, free2, target)
+        return 0 if verdict == 0
+        unknown = true if verdict < 0
+      end
+      done = true
+      unless i1 == m1.splat_index || a1.nil?
+        i1 += 1
+        done = false
+      end
+      unless i2 == m2.splat_index || a2.nil?
+        i2 += 1
+        done = false
+      end
+      break if done
+    end
+
+    double2 = m2.double_splat
+    double1 = m1.double_splat
+    if double2
+      return 0 if double1.nil?
+      verdict = impl_arg_answers(t1, double1, free1, t2, double2, free2, target)
+      return 0 if verdict == 0
+      unknown = true if verdict < 0
+    end
+
+    kargs = [] of Arg
+    if splat1 = m1.splat_index
+      index = splat1 + 1
+      while index < m1.args.size
+        kargs << m1.args[index]
+        index += 1
+      end
+    end
+    if splat2 = m2.splat_index
+      index = splat2 + 1
+      while index < m2.args.size
+        required = m2.args[index]
+        index += 1
+        answer : Arg? = nil
+        at = 0
+        while at < kargs.size
+          if kargs[at].name == required.name
+            answer = kargs[at]
+            kargs.delete_at(at)
+            break
+          end
+          at += 1
+        end
+        answer = double1 if answer.nil?
+        return 0 if answer.nil?
+        verdict = impl_arg_answers(t1, answer, free1, t2, required, free2, target)
+        return 0 if verdict == 0
+        unknown = true if verdict < 0
+      end
+    end
+    at = 0
+    while at < kargs.size
+      rest = kargs[at]
+      at += 1
+      return 0 if rest.default_value.nil?
+      if double2
+        verdict = impl_arg_answers(t1, rest, free1, t2, double2, free2, target)
+        return 0 if verdict == 0
+        unknown = true if verdict < 0
+      end
+    end
+    unknown ? -1 : 1
+  end
+
+  # Hosted AbstractDefChecker#check_arg (323-344), with `self` in the requirement read as
+  # the implementing type (158-166, iyi_implementer 281-286). Each restriction is looked up
+  # where its def is written, a generic target's parameters as its type parameters
+  # (type_lookup.cr:78-84), and a lookup that raises answers yes: a name one of the def's
+  # `forall` names, which the lookup finds as a path and not a type (157-160, 99-113).
+  def impl_arg_answers(t1 : ModuleType, a1 : Arg, free1 : Array(String)?, t2 : ModuleType, a2 : Arg, free2 : Array(String)?, target : ModuleType) : Int32
+    if value2 = a2.default_value
+      value1 = a1.default_value
+      return 0 if value1.nil? || value1 != value2
+    end
+    r1 = a1.restriction
+    r2 = a2.restriction
+    return 0 if r1 && r2.nil?
+    return 1 if r1.nil? || r2.nil?
+    if r1.to_s == r2.to_s
+      return 1 if r2.is_a?(Self) || !r2.to_s.includes?("self")
+    end
+    return 1 if impl_names_free_var?(r1, free1) || impl_names_free_var?(r2, free2)
+    implementer = impl_implementer_term(target)
+    own_self : ImplTerm? = nil
+    if t1.object_id == target.object_id
+      own_self = implementer
+    elsif t1.generic_type_vars.nil? && !t1.is_a?(MetaclassType)
+      own_self = impl_plain_term(t1)
+    end
+    rt1 = impl_term(r1, t1, impl_root(t1, target), own_self, 0)
+    rt2 = impl_term(r2, t2, impl_root(t2, target), implementer, 0)
+    return -1 if rt1.nil? || rt2.nil?
+    impl_term_implements(rt2, rt1)
+  end
+
+  # Whether *restriction* names one of *names*, a def's `forall` names, where the hosted
+  # lookup reads a path.
+  def impl_names_free_var?(restriction : ASTNode, names : Array(String)?) : Bool
+    return false if names.nil?
+    if restriction.is_a?(Path)
+      path = restriction.as(Path)
+      return !path.global && names.includes?(path.names.first)
+    end
+    if restriction.is_a?(Union)
+      restriction.as(Union).types.each { |member| return true if impl_names_free_var?(member, names) }
+      return false
+    end
+    if restriction.is_a?(Generic)
+      generic = restriction.as(Generic)
+      return true if impl_names_free_var?(generic.name, names)
+      generic.type_vars.each { |arg| return true if impl_names_free_var?(arg, names) }
+      return false
+    end
+    return impl_names_free_var?(restriction.as(Metaclass).name, names) if restriction.is_a?(Metaclass)
+    false
+  end
+
+  # The generic whose parameters a lookup in *owner* finds as type parameters: the impl's
+  # generic target, looked up in itself. A generic ancestor is an instance in the hosted
+  # lookup, its parameters the instance's arguments, so it has none here.
+  def impl_root(owner : ModuleType, target : ModuleType) : ModuleType?
+    return nil unless owner.object_id == target.object_id
+    return nil if target.generic_type_vars.nil?
+    target
+  end
+
+  def impl_plain_term(type : ModuleType) : ImplTerm
+    term = ImplTerm.new
+    term.add("T#{type.object_id}", type)
+    term
+  end
+
+  def impl_param_key(root : ModuleType, name : String) : String
+    "P#{root.object_id}:#{name}"
+  end
+
+  # Hosted iyi_implementer (abstract_def_checker.cr:281-286): the target, or a generic one
+  # instantiated at its own parameters. Nil for a splat generic, which hosted reads `self`
+  # in as written.
+  def impl_implementer_term(target : ModuleType) : ImplTerm?
+    vars = target.generic_type_vars
+    return impl_plain_term(target) if vars.nil?
+    return nil unless impl_splat_index(target).nil?
+    args = [] of String
+    vars.each { |name| args << impl_param_key(target, name) }
+    term = ImplTerm.new
+    term.add("G#{target.object_id}(#{args.join(",")})", nil)
+    term
+  end
+
+  # *restriction* as the hosted lookup in *owner* reads it (type_lookup.cr:90-235): a
+  # *root*'s parameters as its type parameters, `self` as *self_term*, an alias as what it
+  # names, a union as its members. Nil where this pass cannot tell what that lookup answers.
+  def impl_term(restriction : ASTNode, owner : ModuleType, root : ModuleType?, self_term : ImplTerm?, depth : Int32) : ImplTerm?
+    return nil if depth > 16
+    return self_term if restriction.is_a?(Self)
+    if restriction.is_a?(Path)
+      path = restriction.as(Path)
+      if root && !path.global && path.names.size == 1
+        if vars = root.generic_type_vars
+          if vars.includes?(path.names.first)
+            term = ImplTerm.new
+            term.add(impl_param_key(root, path.names.first), nil)
+            return term
+          end
+        end
+      end
+      type = @program.lookup_written_type?(path, owner)
+      return nil if type.nil?
+      if type.is_a?(AliasType)
+        alias_type = type.as(AliasType)
+        scope = alias_type.namespace || @program
+        return impl_term(alias_type.value, scope, nil, nil, depth + 1)
+      end
+      return nil if type.is_a?(MetaclassType) || !type.is_a?(ModuleType)
+      mod = type.as(ModuleType)
+      term = ImplTerm.new
+      if mod.generic_type_vars
+        term.add("U#{mod.object_id}", nil)
+      else
+        term.add("T#{mod.object_id}", mod)
+      end
+      return term
+    end
+    if restriction.is_a?(Union)
+      term = ImplTerm.new
+      restriction.as(Union).types.each do |member|
+        part = impl_term(member, owner, root, self_term, depth + 1)
+        return nil if part.nil?
+        term.merge(part)
+      end
+      return term
+    end
+    if restriction.is_a?(Metaclass)
+      inner = impl_term(restriction.as(Metaclass).name, owner, root, self_term, depth + 1)
+      return nil if inner.nil?
+      term = ImplTerm.new
+      term.add("M(#{inner.key})", nil)
+      return term
+    end
+    if restriction.is_a?(Generic)
+      generic = restriction.as(Generic)
+      if named = generic.named_args
+        return nil unless named.empty?
+      end
+      return nil unless generic.name.is_a?(Path)
+      base = @program.lookup_written_type?(generic.name, owner, generic)
+      return nil unless base.is_a?(GenericClassType) || base.is_a?(GenericModuleType)
+      vars = base.as(ModuleType).generic_type_vars.as(Array(String))
+      return nil unless impl_splat_index(base) || vars.size == generic.type_vars.size
+      args = [] of String
+      generic.type_vars.each do |arg|
+        return nil if arg.is_a?(Splat)
+        part = impl_term(arg, owner, root, self_term, depth + 1)
+        return nil if part.nil?
+        args << part.key
+      end
+      term = ImplTerm.new
+      # A splat generic (Tuple) compares its arguments covariantly (types.cr:2885), so
+      # its instances are keyed apart from the invariant ones.
+      kind = impl_splat_index(base) ? "S" : "G"
+      term.add("#{kind}#{base.object_id}(#{args.join(",")})", nil)
+      return term
+    end
+    nil
+  end
+
+  # Hosted Type#implements? (types.cr:430-445, 2440-2460) of the two looked-up
+  # restrictions: every member of *sub* implements a member of *sup*. 1, 0, or -1 where a
+  # member would have to be compared through ancestors this pass does not read.
+  def impl_term_implements(sub : ImplTerm, sup : ImplTerm) : Int32
+    unknown = false
+    sub.keys.each_with_index do |key, index|
+      verdict = 0
+      sup.keys.each_with_index do |other, at|
+        pair = impl_atom_implements(key, sub.plains[index], other, sup.plains[at])
+        verdict = pair if pair == 1 || (pair < 0 && verdict == 0)
+      end
+      next if verdict == 1
+      return 0 if verdict == 0
+      unknown = true
+    end
+    unknown ? -1 : 1
+  end
+
+  # One member against one: the same type; two plain types by their ancestors; a type
+  # parameter, which has no ancestors and is no type's ancestor; two instances of one
+  # generic with other arguments, which are invariant, where a generic is never its own
+  # ancestor (types.cr:2440-2455).
+  def impl_atom_implements(key : String, plain : ModuleType?, other : String, other_plain : ModuleType?) : Int32
+    return 1 if key == other
+    if plain && other_plain
+      return plain.implements?(other_plain) ? 1 : 0
+    end
+    return 0 if key.starts_with?("P") || other.starts_with?("P")
+    if key.starts_with?("G") && other.starts_with?("G")
+      return 0 if key.split("(").first == other.split("(").first
+    end
+    -1
+  end
+
+  # Hosted iyi_refuse_impl_collision (1854-1865): an impl's method that takes the place of
+  # one another impl wrote. Asked where the def is added; *replaced* is the def it replaced.
+  def impl_method_collision(node : Def, replaced : Def?, owner : ModuleType) : String?
+    return nil if replaced.nil?
+    mine = @program.impl_def_origins[node.object_id]?
+    theirs = @program.impl_def_origins[replaced.object_id]?
+    return nil if mine.nil? || theirs.nil?
+    return nil if mine.node.object_id == theirs.node.object_id
+    impl_collision_text(owner, node.name, "#{theirs.label} answers#{impl_collision_where(replaced)}", "#{mine.label} writes it again")
+  end
+
+  def impl_collision_where(d : Def) : String
+    if loc = d.location
+      return " (#{loc.filename}:#{loc.line_number})"
+    end
+    ""
+  end
+
+  # Hosted iyi_raise_collision (1967-1976).
+  def impl_collision_text(owner : ModuleType, name : String, first : String, second : String) : String
+    "#{impl_type_label(owner)}##{name} is what #{first}, and #{second}. A type has one method of a name and parameters, so the second would answer for both traits, and a call through the first would run it. Two traits that require the same method can't both be implemented for one type: rename one trait's method, or implement one of them for a type that wraps #{impl_type_label(owner)} (SPEC.md II.6)"
+  end
+
+  def impl_trait_base(type : Type) : Type
+    if base = type.generic_base
+      return base
+    end
+    type
+  end
+
+  # Hosted iyi_same_method (1983-2000) for one candidate: 1 when *other*, a def of *owner*,
+  # takes what *a_def* of *a_owner* takes, 0 when it does not, -1 when a restriction would
+  # have to be read in a generic trait's instance, which this pass does not build here.
+  def impl_same_method(other : Def, owner : ModuleType, a_def : Def, a_owner : ModuleType, self_type : ModuleType) : Int32
+    return 0 if other.abstract
+    return 0 if other.object_id == a_def.object_id && owner.object_id == a_owner.object_id && owner.generic_type_vars.nil?
+    return 0 unless DeclarationOrder.min_size(other) == DeclarationOrder.min_size(a_def) && DeclarationOrder.max_size(other) == DeclarationOrder.max_size(a_def)
+    return 0 unless other.splat_index == a_def.splat_index
+    return 0 unless DeclarationOrder.yields?(other) == DeclarationOrder.yields?(a_def)
+    return 0 unless other.double_splat.nil? == a_def.double_splat.nil?
+    return 0 unless other.args.size == a_def.args.size
+    owner_self = impl_lookup_self(owner, self_type)
+    a_owner_self = impl_lookup_self(a_owner, self_type)
+    named_from = (other.splat_index || other.args.size - 1) + 1
+    unknown = false
+    i = 0
+    while i < other.args.size
+      arg = other.args[i]
+      mine = a_def.args[i]
+      return 0 if i >= named_from && arg.external_name != mine.external_name
+      i += 1
+      r1 = arg.restriction
+      r2 = mine.restriction
+      if r1.nil? || r2.nil?
+        return 0 unless r1.nil? && r2.nil?
+        next
+      end
+      # Hosted iyi_same_restriction? (2002-2008): the types the two owners resolve, or
+      # the restrictions as written where either does not resolve.
+      t1 = impl_term(r1, owner, impl_root(owner, self_type), owner_self, 0)
+      t2 = impl_term(r2, a_owner, impl_root(a_owner, self_type), a_owner_self, 0)
+      if t1 && t2
+        return 0 unless t1.key == t2.key
+      elsif r1.is_a?(Path) && r2.is_a?(Path) && @program.lookup_type_node?(r1, owner).nil? && @program.lookup_type_node?(r2, a_owner).nil?
+        return 0 unless r1.to_s == r2.to_s
+      else
+        unknown = true
+      end
+    end
+    unknown ? -1 : 1
+  end
+
+  # `self` in hosted iyi_restriction_type (2010-2014), a lookup in *owner* with the
+  # target for self type (type_lookup.cr:444-463): the generic target instantiated at its
+  # parameters where it is the owner, the target itself otherwise. Nil in a generic trait,
+  # an instance in the hosted pass.
+  def impl_lookup_self(owner : ModuleType, target : ModuleType) : ImplTerm?
+    return impl_implementer_term(target) if owner.object_id == target.object_id
+    return nil if owner.generic_type_vars
+    return impl_plain_term(target) if target.generic_type_vars.nil?
+    term = ImplTerm.new
+    term.add("U#{target.object_id}", nil)
+    term
+  end
+
+  # Hosted iyi_requires? (1941-1948).
+  def impl_trait_requires?(subtrait : Type, base : Type, depth : Int32 = 0) : Bool
+    sub = impl_trait_base(subtrait)
+    return false unless sub.is_a?(TraitType)
+    return false if depth > 32
+    sub.as(TraitType).supertraits.each do |supertrait|
+      return true if impl_trait_base(supertrait).object_id == impl_trait_base(base).object_id
+      return true if impl_trait_requires?(supertrait, base, depth + 1)
+    end
+    false
+  end
+
+  # Hosted iyi_answers_requirement? (1950-1957): 1, 0, or -1 when a comparison is not decided.
+  def impl_answers_requirement(provider : ModuleType, consumer : ModuleType, met_on : String, target : ModuleType) : Int32
+    unknown = false
+    consumer.defs.each do |name, list|
+      next if name == met_on
+      candidates = provider.defs[name]?
+      next if candidates.nil?
+      list.each do |item|
+        next unless item.abstract
+        candidates.each do |candidate|
+          verdict = impl_same_method(candidate, provider, item, consumer, target)
+          return 1 if verdict == 1
+          unknown = true if verdict < 0
+        end
+      end
+    end
+    unknown ? -1 : 0
+  end
+
+  # Hosted iyi_layered? (1930-1935): two traits written one against the other.
+  def impl_layered(one : Type, other : Type, name : String, target : ModuleType) : Int32
+    a = impl_trait_base(one)
+    b = impl_trait_base(other)
+    return 0 if a.object_id == b.object_id
+    return 1 if impl_trait_requires?(a, b) || impl_trait_requires?(b, a)
+    return 0 unless a.is_a?(ModuleType) && b.is_a?(ModuleType)
+    first = impl_answers_requirement(a.as(ModuleType), b.as(ModuleType), name, target)
+    return 1 if first == 1
+    second = impl_answers_requirement(b.as(ModuleType), a.as(ModuleType), name, target)
+    return 1 if second == 1
+    first < 0 || second < 0 ? -1 : 0
+  end
+
+  def impl_collision_unported(label : String, name : String) : String
+    "not ported: #{label}, whether #{name} collides with a method another trait of the type answers (hosted iyi_refuse_default_collision)"
+  end
+
+  # Hosted iyi_refuse_default_collision (1883-1920): the collision of two impls met through
+  # a trait's default method. Asked before the include, of the defaults it brings and of
+  # the methods this impl wrote, against the traits the type already has. The hosted pass
+  # reads restrictions in the traits' instances; where that would decide the answer (a
+  # generic trait or target with a restricted parameter) the impl is refused by name.
+  def check_impl_default_collision(node : ImplDef, label : String, incoming_type : Type, target : ModuleType) : String?
+    return nil unless incoming_type.is_a?(ModuleType)
+    incoming = incoming_type.as(ModuleType)
+    @program.impl_node_traits[node.object_id] = incoming
+    earlier = [] of ModuleType
+    target.parents.each do |parent|
+      base = impl_trait_base(parent)
+      earlier << base.as(ModuleType) if base.trait? && base.is_a?(ModuleType)
+    end
+    incoming_label = impl_type_label(incoming)
+    result : String? = nil
+    incoming.defs.each do |name, list|
+      list.each do |default|
+        next if default.abstract
+        next unless result.nil?
+        brought = "#{label} answers it again with #{incoming_label}'s default"
+        # Hosted 1893-1895: a method the type writes itself, or one of two layered traits,
+        # answers every trait that defaults it, and the default is skipped whole, the
+        # earlier traits included.
+        answered = false
+        if own_list = target.defs[name]?
+          own_list.each do |own|
+            next unless result.nil? && !answered
+            verdict = impl_same_method(own, target, default, incoming, target)
+            next if verdict == 0
+            theirs = @program.impl_def_origins[own.object_id]?
+            if theirs.nil? || theirs.node.object_id == node.object_id
+              answered = true if verdict == 1
+              next
+            end
+            layered = 0
+            if their_trait = @program.impl_node_traits[theirs.node.object_id]?
+              layered = impl_layered(incoming, their_trait, name, target)
+            end
+            if layered == 1
+              answered = true if verdict == 1
+              next
+            end
+            if verdict == 1 && layered == 0 && impl_plain_label?(incoming)
+              result = impl_collision_text(target, name, "#{theirs.label} answers#{impl_collision_where(own)}", brought)
+            else
+              result = impl_collision_unported(label, name)
+            end
+          end
+        end
+        next if answered
+        earlier.each do |parent|
+          next unless result.nil?
+          result = impl_parent_collision(parent, default, incoming, incoming, target, name, label, brought)
+        end
+      end
+    end
+    return result unless result.nil?
+
+    impl_body_defs(node).each do |written|
+      next if written.receiver
+      next unless result.nil?
+      if previous = written.previous
+        next unless @program.impl_def_origins.has_key?(previous.object_id)
+      end
+      earlier.each do |parent|
+        next unless result.nil?
+        result = impl_parent_collision(parent, written, target, incoming, target, written.name, label, "#{label} writes it again")
+      end
+    end
+    result
+  end
+
+  # One earlier trait of the target against one method the impl brings or writes (hosted
+  # 1901-1905 and 1914-1918). Nil when the two do not collide.
+  def impl_parent_collision(parent : ModuleType, a_def : Def, a_owner : ModuleType, incoming : ModuleType, target : ModuleType, name : String, label : String, second : String) : String?
+    candidates = parent.defs[name]?
+    return nil if candidates.nil?
+    candidates.each do |other|
+      verdict = impl_same_method(other, parent, a_def, a_owner, target)
+      next if verdict == 0
+      layered = impl_layered(incoming, parent, name, target)
+      return nil if layered == 1
+      if verdict == 1 && layered == 0 && impl_plain_label?(parent) && impl_plain_label?(incoming)
+        parent_label = impl_type_label(parent)
+        first = "impl #{parent_label} for #{impl_type_label(target)} answers with #{parent_label}'s default#{impl_collision_where(other)}"
+        return impl_collision_text(target, name, first, second)
+      end
+      return impl_collision_unported(label, name)
+    end
+    nil
+  end
+
+  # Whether the hosted label of a trait a type implements is its name alone: it has no
+  # parameters whose arguments the label would print (hosted iyi_trait_label, 2012-2024).
+  def impl_plain_label?(trait_mod : ModuleType) : Bool
+    return true unless trait_mod.is_a?(GenericTraitType)
+    trait_mod.as(GenericTraitType).trait_params.empty?
+  end
+
+  # An impl the hosted pass refuses. Strict mode raises its message; total mode
+  # carries it and leaves the impl undeclared.
+  def refuse_impl(message : String) : Bool
+    raise(message) unless @program.total_mode
+    @program.carried_refusals << message
+    false
+  end
+
+  # Hosted Type#module? (types.cr): a module or a generic module, and neither a lib nor the program.
+  def impl_module_target?(type : Type) : Bool
+    return true if type.is_a?(GenericModuleType)
+    type.is_a?(NonGenericModuleType) && !type.is_a?(LibType) && !type.is_a?(SemanticProgram)
+  end
+
+  # The name the hosted pass prints for a type an impl names: a generic is written
+  # with its parameters, the splat one with its `*` (hosted types.cr:2225-2236), and a
+  # trait with its parameters only, never its associated types (types.cr:2263-2277).
+  def impl_type_label(type : Type) : String
+    if type.is_a?(GenericTraitType)
+      params = type.as(GenericTraitType).trait_params
+      return type.full_name if params.empty?
+      return "#{type.full_name}(#{params.join(", ")})"
+    end
+    return type.full_name unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)
+    vars = type.as(ModuleType).generic_type_vars.as(Array(String))
+    splat = impl_splat_index(type)
+    parts = [] of String
+    vars.each_with_index do |name, index|
+      parts << (index == splat ? "*#{name}" : name)
+    end
+    "#{type.full_name}(#{parts.join(", ")})"
+  end
+
+  def impl_splat_index(type : Type) : Int32?
+    return type.as(GenericClassType).splat_index if type.is_a?(GenericClassType)
+    return type.as(GenericModuleType).splat_index if type.is_a?(GenericModuleType)
+    nil
+  end
+
+  # The parameters of a generic type an impl can bind (hosted GenericType#type_vars),
+  # or nil for a type that has none.
+  def impl_generic_vars(type : Type?) : Array(String)?
+    return nil if type.nil?
+    if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || type.is_a?(GenericTraitType)
+      return type.as(ModuleType).generic_type_vars
+    end
+    nil
+  end
+
+  # Hosted top_level_visitor.cr:1107-1129: `impl Greet for Box(T)` and
+  # `impl Greet for Box(Int32)`, both without `forall`. Each is refused with its own
+  # message; nil for a target that is not a generic.
+  def check_generic_impl_without_forall(node : ImplDef) : String?
+    target = node.target
+    return nil unless target.is_a?(Generic)
+    generic = target.as(Generic)
+
+    unbound = [] of String
+    generic.type_vars.each do |written|
+      arg = written
+      arg = arg.as(Splat).exp if arg.is_a?(Splat)
+      next unless arg.is_a?(Path)
+      path = arg.as(Path)
+      next if path.global || path.names.size != 1
+      unbound << path.names[0] if @program.lookup_type_path?(path, @current_type).nil?
+    end
+
+    unless unbound.empty?
+      return "#{unbound.join(", ")} #{unbound.size == 1 ? "is" : "are"} not a type here. To implement #{node.trait.to_s} for every #{generic.name.to_s}, introduce the parameters with `forall`: `impl #{node.trait.to_s} for #{generic.to_s} forall #{unbound.join(", ")}`"
+    end
+
+    "can't implement #{node.trait.to_s} for #{generic.to_s} alone: iyi has no specialised impls, so a trait is implemented for #{generic.name.to_s} once, for every instantiation. Write `#{iyi_generic_impl_spelling(node, generic)}`"
+  end
+
+  # Hosted top_level_visitor.cr:1137-1143: the impl a refusal tells the author to
+  # write, one `forall` name for each parameter the generic declares.
+  def iyi_generic_impl_spelling(node : ImplDef, target : Generic) : String
+    base = @program.lookup_type_node?(target.name, @current_type)
+    # Hosted lookup_type: an alias of the generic spells the generic's parameters.
+    base = @program.remove_alias?(base) if base.is_a?(AliasType)
+    vars = impl_generic_vars(base)
+    if vars.nil? || base.nil?
+      return "impl #{node.trait.to_s} for #{target.name.to_s}(T) forall T"
+    end
+    splat = impl_splat_index(base)
+    params = [] of String
+    vars.each_with_index do |name, index|
+      params << (index == splat ? "*#{name}" : name)
+    end
+    "impl #{node.trait.to_s} for #{target.name.to_s}(#{params.join(", ")}) forall #{vars.join(", ")}"
+  end
+
+  # Hosted lookup_type (top_level_visitor.cr:1178) on an alias named as the target of
+  # `impl Show for A(T) forall T`: the alias stands for the type its value resolves to.
+  # Answers that type when the alias chain ends in a path naming a type (the generic
+  # itself, or a non-generic type the caller refuses by name), and the refusal when it
+  # ends in any other written type (an instance, a union, a proc, a metaclass, a
+  # parenthesised type), with the resolved type printed as hosted Type#to_s prints it.
+  # Nil when a path in the chain does not resolve. `plain` is a target written without
+  # `forall` (`impl Show for Fixed`), refused as hosted visit(ImplDef) refuses a type that
+  # is not a ModuleType: `can't implement a trait for <type>, it's a <type_desc>`.
+  def impl_alias_target(alias_type : AliasType, plain : Bool = false) : Type | String | Nil
+    current = alias_type
+    seen = Set(UInt64).new
+    while seen.size <= 16
+      return impl_alias_refusal(current.full_name, "alias", plain) if seen.includes?(current.object_id)
+      seen.add(current.object_id)
+      scope = current.namespace || @program
+      value = current.value
+      unless value.is_a?(Path)
+        # A recursive alias (`alias R = Box(R) | Int32`) is its own type, printed by name.
+        if impl_alias_refers_to?(value, scope, current, 0)
+          return impl_alias_refusal(current.full_name, "alias", plain)
+        end
+        # Hosted type_lookup.cr:229: resolving the union refuses a generic member first.
+        if generic_member = impl_union_generic_member(value, scope, 0)
+          return "can't use #{impl_type_label(generic_member)} in unions yet, use a more specific type"
+        end
+        return impl_alias_refusal(impl_written_type_label(value, scope, 0), impl_written_type_desc(value, scope, 0), plain)
+      end
+      next_type = @program.lookup_type_path?(value.as(Path), scope)
+      return nil if next_type.nil?
+      return next_type.as(Type) unless next_type.is_a?(AliasType)
+      current = next_type.as(AliasType)
+    end
+    nil
+  end
+
+  def impl_alias_refusal(label : String, desc : String, plain : Bool) : String
+    return "can't implement a trait for #{label}, it's a #{desc}" if plain
+    "#{label} is not a generic type"
+  end
+
+  # Hosted Type#type_desc of the type a written type names: a union of two or more
+  # distinct members is a union, a proc a function, a tuple (named or not) a tuple, a
+  # pointer instance a struct, any other generic instance its generic's description.
+  def impl_written_type_desc(node : ASTNode, scope : ModuleType, depth : Int32) : String
+    return "type" if depth > 16
+    if node.is_a?(Union)
+      members = [] of String
+      impl_union_member_labels(node, scope, depth + 1, members)
+      return "union" unless members.size == 1
+      first = node.as(Union).types[0]
+      return impl_written_type_desc(first, scope, depth + 1)
+    end
+    return "function" if node.is_a?(ProcNotation)
+    return "metaclass" if node.is_a?(Metaclass)
+    if node.is_a?(Generic)
+      base = @program.lookup_type_node?(node.as(Generic).name, scope)
+      base = @program.remove_alias?(base) if base.is_a?(AliasType)
+      return "type" if base.nil?
+      case base.full_name
+      when "Tuple", "NamedTuple"
+        return "tuple"
+      when "Proc"
+        return "function"
+      when "Pointer"
+        return "struct"
+      end
+      return "generic module" if base.is_a?(GenericModuleType)
+      return base.struct? ? "generic struct" : "generic class"
+    end
+    if node.is_a?(Path)
+      type = @program.lookup_type_path?(node.as(Path), scope)
+      return "type" if type.nil?
+      if type.is_a?(AliasType)
+        alias_type = type.as(AliasType)
+        return impl_written_type_desc(alias_type.value, alias_type.namespace || @program, depth + 1)
+      end
+      return type.type_desc
+    end
+    "type"
+  end
+
+  # The first member of a written union that names an uninstantiated generic.
+  def impl_union_generic_member(node : ASTNode, scope : ModuleType, depth : Int32) : Type?
+    return nil if depth > 16 || !node.is_a?(Union)
+    node.as(Union).types.each do |member|
+      if member.is_a?(Union)
+        if found = impl_union_generic_member(member, scope, depth + 1)
+          return found
+        end
+      elsif member.is_a?(Path)
+        type = @program.lookup_type_path?(member.as(Path), scope)
+        type = @program.remove_alias?(type) if type.is_a?(AliasType)
+        return type if !type.nil? && !impl_generic_vars(type).nil?
+      end
+    end
+    nil
+  end
+
+  # Whether a written type names `target` itself, directly or through other aliases.
+  def impl_alias_refers_to?(node : ASTNode, scope : ModuleType, target : AliasType, depth : Int32) : Bool
+    return false if depth > 16
+    if node.is_a?(Path)
+      type = @program.lookup_type_path?(node.as(Path), scope)
+      return false unless type.is_a?(AliasType)
+      alias_type = type.as(AliasType)
+      return true if alias_type.object_id == target.object_id
+      return impl_alias_refers_to?(alias_type.value, alias_type.namespace || @program, target, depth + 1)
+    end
+    children = [] of ASTNode
+    if node.is_a?(Generic)
+      children << node.as(Generic).name
+      node.as(Generic).type_vars.each { |arg| children << arg }
+    elsif node.is_a?(Union)
+      node.as(Union).types.each { |member| children << member }
+    elsif node.is_a?(ProcNotation)
+      if inputs = node.as(ProcNotation).inputs
+        inputs.each { |input| children << input }
+      end
+      if output = node.as(ProcNotation).output
+        children << output
+      end
+    elsif node.is_a?(Metaclass)
+      children << node.as(Metaclass).name
+    end
+    children.any? { |child| impl_alias_refers_to?(child, scope, target, depth + 1) }
+  end
+
+  # A written type as hosted Type#to_s prints what it names: each path by the full name
+  # of its type, through aliases, a generic instance with its arguments, a union as its
+  # distinct members in parentheses (one member prints alone), a proc as
+  # `Proc(inputs, output)` and a metaclass with `.class`.
+  def impl_written_type_label(node : ASTNode, scope : ModuleType, depth : Int32) : String
+    return node.to_s if depth > 16
+    if node.is_a?(Generic)
+      generic = node.as(Generic)
+      args = [] of String
+      generic.type_vars.each do |arg|
+        # Hosted prints a union argument without parentheses: `Box(Int32 | String)`.
+        if arg.is_a?(Union)
+          members = [] of String
+          impl_union_member_labels(arg, scope, depth + 1, members)
+          args << members.join(" | ")
+        else
+          args << impl_written_type_label(arg, scope, depth + 1)
+        end
+      end
+      if named = generic.named_args
+        named.each { |arg| args << "#{arg.name}: #{impl_written_type_label(arg.value, scope, depth + 1)}" }
+      end
+      return "#{impl_written_type_label(generic.name, scope, depth + 1)}(#{args.join(", ")})"
+    end
+    if node.is_a?(Union)
+      members = [] of String
+      impl_union_member_labels(node, scope, depth + 1, members)
+      return members[0] if members.size == 1
+      return "(#{members.join(" | ")})"
+    end
+    if node.is_a?(ProcNotation)
+      proc = node.as(ProcNotation)
+      args = [] of String
+      if inputs = proc.inputs
+        inputs.each { |input| args << impl_written_type_label(input, scope, depth + 1) }
+      end
+      output = proc.output
+      args << (output.nil? ? "Nil" : impl_written_type_label(output.as(ASTNode), scope, depth + 1))
+      return "Proc(#{args.join(", ")})"
+    end
+    if node.is_a?(Metaclass)
+      return "#{impl_written_type_label(node.as(Metaclass).name, scope, depth + 1)}.class"
+    end
+    if node.is_a?(Path)
+      type = @program.lookup_type_path?(node.as(Path), scope)
+      return node.to_s if type.nil?
+      if type.is_a?(AliasType)
+        alias_type = type.as(AliasType)
+        return impl_written_type_label(alias_type.value, alias_type.namespace || @program, depth + 1)
+      end
+      return type.full_name
+    end
+    node.to_s
+  end
+
+  # The distinct members of a union as labels, flattening nested unions and aliases of
+  # unions the way hosted merges them.
+  def impl_union_member_labels(node : ASTNode, scope : ModuleType, depth : Int32, members : Array(String)) : Nil
+    if depth <= 16 && node.is_a?(Union)
+      node.as(Union).types.each { |member| impl_union_member_labels(member, scope, depth + 1, members) }
+      return
+    end
+    if depth <= 16 && node.is_a?(Path)
+      type = @program.lookup_type_path?(node.as(Path), scope)
+      if type.is_a?(AliasType)
+        alias_type = type.as(AliasType)
+        if alias_type.value.is_a?(Union)
+          impl_union_member_labels(alias_type.value, alias_type.namespace || @program, depth + 1, members)
+          return
+        end
+      end
+    end
+    label = impl_written_type_label(node, scope, depth)
+    members << label unless members.includes?(label)
+  end
+
+  # Hosted top_level_visitor.cr:1158-1227: the target of
+  # `impl Greet for Box(T) forall T`. The names are the impl's own and bind
+  # positionally to the target's parameters; a name that differs from the declared
+  # one is renamed in the body (TypeParamRenamer). Answers the base generic, or the
+  # message the hosted pass refuses the impl with.
+  def resolve_generic_impl_target(node : ImplDef, type_vars : Array(String)) : Type | String
+    target = node.target
+
+    if target.is_a?(Path)
+      path = target.as(Path)
+      if !path.global && path.names.size == 1 && type_vars.includes?(path.names[0])
+        return "can't implement #{node.trait.to_s} for every type. A blanket impl lets one module add methods to types it has never heard of, which is the open-class problem traits exist to remove \u{2014} implement #{node.trait.to_s} for each type instead"
+      end
+    end
+
+    if bounds = node.type_var_bounds
+      return "trait bounds on impl type parameters (`forall #{bounds.keys.join(", ")} : ...`) are not implemented yet"
+    end
+
+    unless target.is_a?(Generic)
+      return "#{target.to_s} takes no type parameters, so `forall #{type_vars.join(", ")}` has nothing to bind"
+    end
+    generic = target.as(Generic)
+
+    base = @program.lookup_type_node(generic.name, @current_type)
+    return "undefined constant #{generic.name.to_s}" if base.is_a?(UnresolvedType)
+    # Hosted lookup_type (1178-1181): a constant is not a type, and an alias stands for
+    # what it names. Only an alias whose value resolves to a type by name can be the
+    # generic (`alias B = Box; impl Show for B(T) forall T`); an instance, a union, a proc
+    # or a parenthesised type is not generic.
+    return "#{generic.name.to_s} is not a type, it's a constant" if base.is_a?(Const)
+    if base.is_a?(AliasType)
+      aliased = impl_alias_target(base.as(AliasType))
+      return aliased if aliased.is_a?(String)
+      if aliased.nil?
+        if unaliased = @program.remove_alias?(base)
+          base = unaliased
+        end
+      else
+        base = aliased.as(Type)
+      end
+    end
+    declared_vars = impl_generic_vars(base)
+    if declared_vars.nil?
+      return "#{base.full_name} is not a generic type"
+    end
+    declared = declared_vars.as(Array(String))
+    base_label = impl_type_label(base)
+    splat_index = impl_splat_index(base)
+    args = generic.type_vars
+
+    if args.size != declared.size
+      return "wrong number of type vars for #{base_label} (given #{args.size}, expected #{declared.size}). Write `#{iyi_generic_impl_spelling(node, generic)}`"
+    end
+
+    renames = Hash(String, String).new
+    index = 0
+    while index < args.size
+      arg = args[index]
+      if arg.is_a?(Splat)
+        unless index == splat_index
+          return "#{declared[index]} is not a splat parameter of #{base_label}, so it is bound without `*`: `#{iyi_generic_impl_spelling(node, generic)}`"
+        end
+        arg = arg.as(Splat).exp
+      end
+
+      name : String? = nil
+      if arg.is_a?(Path)
+        path = arg.as(Path)
+        if !path.global && path.names.size == 1 && type_vars.includes?(path.names[0])
+          name = path.names[0]
+        end
+      end
+      if name.nil?
+        return "expected one of the type parameters introduced by `forall` (#{type_vars.join(", ")}); iyi has no specialised impls, so a concrete type here is not a narrower impl but an error"
+      end
+      bound_name = name.as(String)
+      if renames.has_key?(bound_name)
+        return "type parameter #{bound_name} is bound twice; each of #{base_label}'s parameters needs its own"
+      end
+      renames[bound_name] = declared[index]
+      index += 1
+    end
+
+    unused = [] of String
+    type_vars.each { |var| unused << var unless renames.has_key?(var) }
+    unless unused.empty?
+      return "`forall` introduces #{unused.join(", ")}, which #{unused.size == 1 ? "is" : "are"} never used in #{target.to_s}"
+    end
+
+    renamed = false
+    renames.each { |from, to| renamed = true if from != to }
+    if renamed
+      renamer = TypeParamRenamer.new(renames)
+      node.body = node.body.transform(renamer)
+      if refusal = renamer.refusal
+        return refusal
+      end
+    end
+
+    base
+  end
+
   # `@[Flags]` marks the enum that follows it: its members are bits, and it gets None and All.
   # Every annotation is also kept for the declaration after it (hosted process_annotations).
   def visit(node : Annotation) : Bool
+    # iyi: a module's `@[Unsafe("why")]` belongs to its file, not to the declaration after
+    # it, and any other `@[Unsafe]` is a def's caller contract (hosted semantic_visitor.cr
+    # 1961-1968, SPEC.md III.13).
+    if node.iyi_file_mark
+      @program.mark_unsafe_file(node)
+      return false
+    end
+    @program.check_unsafe_contract(node) if node.path.names.size == 1 && node.path.names[0] == "Unsafe"
     if node.path.names.last == "Flags"
       @pending_flags = true
     end
     @pending_annotations << node
     false
+  end
+
+  # An `@[UnsafeReach]` among *annotations*, written on a constant or a class variable: the
+  # claim the compiler takes on trust, kept for a module marked `@[Unsafe]` (hosted
+  # semantic_visitor.cr 2365-2380 makes the claim, unsafe_check.cr 549-554 notes it).
+  def unsafe_reach_site(annotations : Array(Annotation), label : String) : Nil
+    annotations.each do |ann|
+      annotation_type = @program.lookup_type_path?(ann.path, @current_type)
+      next unless annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["UnsafeReach"].object_id
+      @program.unsafe_site(ann, "@[UnsafeReach] on `#{label}` is the claim the compiler takes on trust",
+        "say @[SafeReach(\"...\")], which the compiler proves, or make the state Share - a `Mutex`, an `Atomic`, a `List` - ",
+        "trusts @[UnsafeReach] on `#{label}`")
+    end
+    nil
   end
 
   def visit(node : EnumDef) : Bool
@@ -3713,6 +5652,8 @@ pub class TopLevelVisitor < Visitor
 
     @enum_flags = @pending_flags
     @pending_flags = false
+    # Hosted top_level_visitor.cr:2346 marks the type, which the exhaustiveness check reads.
+    enum_type.flags = true if @enum_flags
     counter = @enum_flags ? 1_i64 : 0_i64
     direct_names = [] of String
     counter = add_enum_members(enum_type, node.members, counter, direct_names, false)
@@ -4135,6 +6076,17 @@ pub class TopLevelVisitor < Visitor
         if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["Share"].object_id
           node.share_annotated = true
         end
+        # The promise a call makes its caller keep (hosted UnsafeCheck.written_contract).
+        if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["Unsafe"].object_id
+          if named = ann.named_args
+            named.each do |named_arg|
+              value = named_arg.value
+              if named_arg.name == "call" && value.is_a?(StringLiteral) && node.unsafe_contract.nil?
+                node.unsafe_contract = value.as(StringLiteral).value
+              end
+            end
+          end
+        end
       end
     end
     @pending_annotations = [] of Annotation
@@ -4199,6 +6151,9 @@ pub class TopLevelVisitor < Visitor
     end
 
     target_type.add_def(node)
+    if message = impl_method_collision(node, node.previous, target_type)
+      return refuse_impl(message)
+    end
 
     # An instance `initialize` makes a `self.new` with the same arguments, added now
     # so a later `def self.new` finds it through `previous_def`. Its body is filled
@@ -4210,6 +6165,11 @@ pub class TopLevelVisitor < Visitor
       new_def.double_splat = node.double_splat
       new_def.block_arg = node.block_arg
       new_def.visibility = Visibility::Public
+      # Hosted expand_new_signature_from_initialize (new.cr 130-142) keeps the initialize's free
+      # variables (`algorithm : H.class ... forall H` is read in the `new` too) and its annotations
+      # (an `@[Unsafe(call: "...")]` promise holds for the `new` that forwards to it).
+      new_def.free_vars = node.free_vars
+      new_def.unsafe_contract = node.unsafe_contract
       target_type.metaclass.add_def(new_def)
       @program.record_generated_new(new_def)
       @program.new_expansions << NewExpansion.new(node, new_def, target_type)
@@ -4228,11 +6188,13 @@ pub class TopLevelVisitor < Visitor
       if @current_type.is_a?(SemanticProgram)
         raise("can't use class variables at the top level")
       end
+      unsafe_reach_site(@pending_annotations, node.target.as(ClassVar).name)
     end
     if node.target.is_a?(Path)
       path = node.target.as(Path)
       scope = lookup_type_def_scope(node, path)
       name = path.names.last
+      unsafe_reach_site(@pending_annotations, path.names.last)
       existing = scope.lookup_type(name)
       if existing
         raise("already initialized constant #{existing.full_name}")
@@ -4269,6 +6231,7 @@ pub class TopLevelVisitor < Visitor
       if @current_type.is_a?(SemanticProgram)
         raise("can't use class variables at the top level")
       end
+      unsafe_reach_site(annotations, node.var.as(ClassVar).name)
       if @imported_unit || @defer_class_vars
         thread_local = annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
         @program.deferred_cvars << DeferredClassVar.new(@current_type, node.var.as(ClassVar).name, node.declared_type, node.value, @program.current_imports, thread_local)
@@ -4315,7 +6278,13 @@ pub class TopLevelVisitor < Visitor
       raise("#{type.full_name} is not a module, it's a #{type.type_desc}")
     end
 
-    @current_type.metaclass.include(type)
+    meta = @current_type.metaclass
+    meta.include(type)
+    # As for an include: `extend Source(Int32)` binds T to Int32 for the metaclass
+    # (hosted includes the instance), once a type system can make the instance.
+    if node.name.is_a?(Generic) && @program.merge_hook.nil?
+      @program.pending_generic_includes << PendingGenericInclude.new(meta, node.name.as(Generic), type, @program.current_imports)
+    end
     refuse_unported_hook(node.name, type, "extended")
     false
   end
@@ -4341,7 +6310,585 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
+  # The class or struct declaration each `derive` sits inside (hosted @derive_owners).
+  @derive_owners : Array(ClassDef) = [] of ClassDef
+
+  # Hosted expand_derive (top_level_visitor.cr:2788-2837): `derive described` in a type
+  # body. One expansion per name, left to right; each macro is handed a description of
+  # the declaration and what it generates is declared in the type like anything else.
+  def expand_derive(node : Call) : Nil
+    owner = @derive_owners.last
+    if node.args.empty? || node.named_args || node.block
+      raise("`derive` takes one or more exported macro names, for example `derive equality`")
+    end
+    generated = [] of ASTNode
+    scope = @current_type
+    lookup = ->(path : Path) : ASTNode? do
+      found = @program.lookup_type_path?(path, scope)
+      if found.is_a?(Const)
+        derive_named_node(found.full_name, nil)
+      else
+        described = derive_type?(path, scope, [] of UInt64)
+        described.nil? ? nil : derive_type_node(described.as(DeriveType))
+      end
+    end
+    node.args.each do |argument|
+      name = derive_macro_name(argument)
+      call = Call.new(nil, name, [describe_derive_target(owner, node)] of ASTNode)
+      call.location = node.location
+      a_macro = lookup_derive_macro(call)
+      if a_macro.nil?
+        raise("`#{name}` is not an available derive macro. Define it as `pub macro #{name}(declaration)` and import it, `import MODULE::{#{name}}`")
+      end
+      engine = MacroEngine.new(@program.normalizer.macro_flags)
+      expanded = engine.expand_or_failure(a_macro, call, @program.normalizer, lookup)
+      if expanded.is_a?(MacroFailure)
+        refuse_port("derive #{name}: its macro did not expand in this front end: #{expanded.as(MacroFailure).message}")
+      end
+      tree = expanded.as(ASTNode)
+      call.expanded = tree
+      tree.accept(self)
+      generated << tree
+    end
+    node.expanded = generated.size == 1 ? generated[0] : Expressions.new(generated)
+    nil
+  end
+
+  # Hosted describe_derive_target (2867-2898): the declaration's own name and the fields
+  # written in its body, each with the type it was written as. A macro call below the
+  # derive has not run, so its fields are not there to read, and that is refused.
+  def describe_derive_target(owner : ClassDef, derive : Call) : ASTNode
+    fields = [] of ASTNode
+    body = owner.body
+    declarations = body.is_a?(Expressions) ? body.as(Expressions).expressions : [body] of ASTNode
+    seen_derive = false
+    declarations.each do |declaration|
+      if declaration.object_id == derive.object_id
+        seen_derive = true
+        next
+      end
+      if seen_derive && declaration.is_a?(Call)
+        below = declaration.as(Call)
+        if below.expanded.nil? && below.name != "derive"
+          raise("`#{derive_macro_name(derive.args[0])}` cannot read `#{below.name}` because it is written below the derive, and a macro's declarations only exist once it has run. Move `derive` below `#{below.name}`")
+        end
+      end
+      collect_derive_fields(declaration, fields)
+    end
+    names = owner.name.as(Path).names
+    NamedTupleLiteral.new([
+      NamedTupleLiteral::Entry.new("name", StringLiteral.new(names[names.size - 1])),
+      NamedTupleLiteral::Entry.new("fields", ArrayLiteral.new(fields)),
+    ])
+  end
+
+  # Hosted collect_derive_fields (2903-2919): the body's own level and macro expansions.
+  def collect_derive_fields(node : ASTNode, fields : Array(ASTNode)) : Nil
+    if node.is_a?(Expressions)
+      node.as(Expressions).expressions.each { |expression| collect_derive_fields(expression, fields) }
+    elsif node.is_a?(Call)
+      if expanded = node.as(Call).expanded
+        collect_derive_fields(expanded, fields)
+      end
+    elsif node.is_a?(TypeDeclaration)
+      declaration = node.as(TypeDeclaration)
+      var = declaration.var
+      return nil unless var.is_a?(InstanceVar)
+      # Hosted derive_field_type (2933-2938): a name this module cannot see answers nil.
+      described = derive_type?(declaration.declared_type, @current_type, [] of UInt64)
+      type_node : ASTNode = NilLiteral.new
+      type_node = derive_type_node(described.as(DeriveType)) unless described.nil?
+      fields << NamedTupleLiteral.new([
+        NamedTupleLiteral::Entry.new("name", StringLiteral.new(var.as(InstanceVar).name)),
+        NamedTupleLiteral::Entry.new("type", type_node),
+      ])
+    end
+    nil
+  end
+
+  # The types the type nodes of this file's derives stand for; a node's key is its place here.
+  @derive_types : Array(DeriveType) = [] of DeriveType
+  # A generic class's parameters bound to an instance's arguments while its written superclass is
+  # described (derive_superclass?); nil otherwise.
+  @derive_bindings : Hash(String, DeriveType)? = nil
+
+  # A type as a derive macro reads it (hosted TypeNode.new(type)): its printed name, the
+  # ancestors `.ancestors` lists, and `<=` asked of the type (derive_implements?).
+  def derive_type_node(described : DeriveType) : ASTNode
+    node = derive_named_node(described.printed, described.generic || described.type)
+    facts = node.facts.as(MacroTypeFacts)
+    @derive_types << described
+    facts.type_key = @derive_types.size.to_u64
+    facts.implements = ->(other : UInt64) : Bool { derive_implements?(described, @derive_types[other.to_i32 - 1]) }
+    node
+  end
+
+  def derive_named_node(name : String, holder : Type?) : TypeNode
+    node = TypeNode.new(name)
+    facts = MacroTypeFacts.new
+    facts.ancestors_known = true
+    if known = holder
+      derive_ancestors(known, facts, Set(UInt64).new)
+    end
+    node.facts = facts
+    node
+  end
+
+  def derive_ancestors(type : Type, facts : MacroTypeFacts, seen : Set(UInt64)) : Nil
+    holder = type
+    if base = type.generic_base
+      holder = base
+    end
+    return nil unless holder.is_a?(ModuleType)
+    holder.as(ModuleType).parents.each do |parent|
+      next if seen.includes?(parent.object_id)
+      seen.add(parent.object_id)
+      facts.ancestors << MacroAncestorFact.new(parent.full_name, [] of Def)
+      derive_ancestors(parent, facts, seen)
+    end
+    nil
+  end
+
+  # The type a derive's written type names, as hosted `lookup_type?` resolves it (type_lookup.cr):
+  # an alias is the type its value names, a generic is instantiated and a union merged. This pass
+  # runs before the type hook exists (TypeSystem.new installs it once the declarations are in), so an
+  # instance or a union is described rather than made: no instance is registered with its generic or
+  # its traits from here. Nil where hosted's lookup fails, which derive_field_type answers with nil.
+  def derive_type?(node : ASTNode, scope : ModuleType, aliases : Array(UInt64)) : DeriveType?
+    if node.is_a?(Path)
+      path = node.as(Path)
+      if bindings = @derive_bindings
+        if !path.global && path.names.size == 1
+          if bound = bindings[path.names[0]]?
+            return bound
+          end
+        end
+      end
+      found = @program.lookup_type_path?(path, scope)
+      return nil if found.nil? || found.is_a?(Const)
+      if found.is_a?(AliasType)
+        alias_type = found.as(AliasType)
+        # Hosted: "infinite recursive definition of alias", which lookup_type? answers with nil.
+        return nil if aliases.includes?(alias_type.object_id)
+        chain = aliases.dup
+        chain << alias_type.object_id
+        owner : ModuleType = @program
+        if ns = alias_type.namespace
+          owner = ns
+        end
+        # An alias's value is outside the generic whose parameters are bound.
+        saved = @derive_bindings
+        @derive_bindings = nil
+        aliased = derive_type?(alias_type.value, owner, chain)
+        @derive_bindings = saved
+        return aliased
+      end
+      return DeriveType.plain(found.as(Type), false)
+    end
+    if node.is_a?(Generic)
+      return derive_instance?(node.as(Generic), scope, aliases)
+    end
+    if node.is_a?(Union)
+      return derive_union?(node.as(Union), scope, aliases)
+    end
+    if node.is_a?(ProcNotation)
+      notation = node.as(ProcNotation)
+      proc_type = @program.types["Proc"]?
+      return nil if proc_type.nil?
+      args = [] of DeriveType
+      if inputs = notation.inputs
+        inputs.each do |input|
+          described = derive_type?(input, scope, aliases)
+          return nil if described.nil?
+          args << described.as(DeriveType)
+        end
+      end
+      # Hosted lookup_proc: no output is Void, which a proc's instance holds as Nil.
+      returned = DeriveType.plain(@program.nil_type, false)
+      if output = notation.output
+        described = derive_type?(output, scope, aliases)
+        return nil if described.nil?
+        returned = described.as(DeriveType)
+      end
+      args << returned
+      return DeriveType.instance(proc_type.as(Type), derive_proc_name(args), args)
+    end
+    refuse_port("derive: a field written as `#{node}` (hosted lookup_type? in derive_field_type, top_level_visitor.cr:2933) is not described by this front end yet")
+  end
+
+  # Hosted TypeLookup#lookup_generic (type_lookup.cr:252-392): a NamedTuple takes named arguments
+  # only; any other generic takes its number of arguments (at least all but one when it has a
+  # splat). A base that is not a generic, or the wrong arguments, is an error there, which
+  # lookup_type? answers with nil. The instance prints as hosted GenericInstanceType#to_s
+  # (types.cr:2480-2512): a type argument without a union's parentheses, an argument the splat
+  # gathers with them, a number as written; a proc keeps them on every argument
+  # (ProcInstanceType, 2803-2814) and a tuple on none (TupleInstanceType, 2925-2932).
+  def derive_instance?(generic : Generic, scope : ModuleType, aliases : Array(UInt64)) : DeriveType?
+    base = derive_type?(generic.name, scope, aliases)
+    return nil if base.nil?
+    base_type = base.as(DeriveType).type
+    return nil if base_type.nil? || base.as(DeriveType).generic
+    found = base_type.as(Type)
+    vars : Array(String)? = nil
+    splat : Int32? = nil
+    if found.is_a?(GenericClassType)
+      vars = found.as(GenericClassType).type_vars
+      splat = found.as(GenericClassType).splat_index
+    elsif found.is_a?(GenericModuleType)
+      vars = found.as(GenericModuleType).type_vars
+      splat = found.as(GenericModuleType).splat_index
+    elsif found.is_a?(GenericTraitType)
+      vars = found.as(GenericTraitType).type_vars
+    end
+    return nil if vars.nil?
+    if found.full_name == "Union"
+      refuse_port("derive: a field written as `#{generic}` (hosted GenericUnionType) is not described by this front end yet")
+    end
+    args = [] of DeriveType
+    named_tuple = @program.types["NamedTuple"]?
+    if named_tuple && found.object_id == named_tuple.object_id
+      return nil unless generic.type_vars.empty?
+      names = [] of String
+      if named = generic.named_args
+        named.each do |entry|
+          return nil if entry.value.is_a?(NumberLiteral)
+          described = derive_type?(entry.value, scope, aliases)
+          return nil if described.nil?
+          names << entry.name
+          args << described.as(DeriveType)
+        end
+      end
+      return DeriveType.instance(found, derive_named_tuple_name(names, args), args, names)
+    end
+    return nil if generic.named_args
+    count = vars.as(Array(String)).size
+    if splat.nil?
+      return nil if generic.type_vars.size != count
+    else
+      return nil if generic.type_vars.size < count - 1
+    end
+    generic.type_vars.each do |arg|
+      if arg.is_a?(NumberLiteral)
+        args << DeriveType.literal(arg.as(NumberLiteral).value)
+        next
+      end
+      if arg.is_a?(Splat) || (arg.is_a?(Path) && @program.lookup_type_path?(arg.as(Path), scope).is_a?(Const))
+        refuse_port("derive: a field written as `#{generic}` (a splat or a constant among a generic's arguments, hosted type_lookup.cr:320-362) is not described by this front end yet")
+      end
+      described = derive_type?(arg, scope, aliases)
+      return nil if described.nil?
+      args << described.as(DeriveType)
+    end
+    proc_type = @program.types["Proc"]?
+    return DeriveType.instance(found, derive_proc_name(args), args) if proc_type && found.object_id == proc_type.object_id
+    tuple_type = @program.types["Tuple"]?
+    return DeriveType.instance(found, derive_tuple_name(args), args) if tuple_type && found.object_id == tuple_type.object_id
+    gathered = args.size - (count - 1)
+    printed = args.map_with_index do |arg, index|
+      gathered_here = false
+      if at = splat
+        gathered_here = index >= at && index < at + gathered
+      end
+      gathered_here ? arg.printed : arg.arg_name
+    end
+    DeriveType.instance(found, "#{found.full_name}(#{printed.join(", ")})", args)
+  end
+
+  def derive_proc_name(args : Array(DeriveType)) : String
+    "Proc(#{args.map(&.printed).join(", ")})"
+  end
+
+  def derive_tuple_name(args : Array(DeriveType)) : String
+    "Tuple(#{args.map(&.arg_name).join(", ")})"
+  end
+
+  def derive_named_tuple_name(names : Array(String), args : Array(DeriveType)) : String
+    entries = names.map_with_index { |name, index| "#{name}: #{args[index].arg_name}" }
+    "NamedTuple(#{entries.join(", ")})"
+  end
+
+  # Hosted lookup(node : Union) (type_lookup.cr:222-235): each member's virtual type, merged.
+  def derive_union?(union : Union, scope : ModuleType, aliases : Array(UInt64)) : DeriveType?
+    written = [] of DeriveType
+    union.types.each do |member|
+      described = derive_type?(member, scope, aliases)
+      return nil if described.nil?
+      found = described.as(DeriveType)
+      if inner = found.members
+        inner.each { |nested| derive_add_member(written, nested) }
+      else
+        derive_add_member(written, derive_virtual(found))
+      end
+    end
+    derive_combine(written)
+  end
+
+  # Hosted Program#type_merge of distinct members (type_merge.cr): a member and a later one whose
+  # least common ancestor can root a virtual type become that ancestor's virtual type
+  # (type_combine); then one member is itself, and more print sorted by name with Nil last
+  # (union_of).
+  def derive_combine(written : Array(DeriveType)) : DeriveType
+    combined = [] of DeriveType
+    written.each do |member|
+      merged = false
+      j = 0
+      while j < combined.size && !merged
+        earlier = combined[j]
+        if root = derive_common_ancestor?(earlier, member)
+          if derive_virtual_root?(root.as(DeriveType))
+            combined = combined.reject { |kept| kept.printed == earlier.printed }
+            derive_add_member(combined, derive_virtual(root.as(DeriveType)))
+            merged = true
+          end
+        end
+        j = j + 1
+      end
+      derive_add_member(combined, member) unless merged
+    end
+    return combined[0] if combined.size == 1
+    named = combined.reject { |member| member.printed == "Nil" }.sorted_by { |member| member.printed }
+    named << combined.find { |member| member.printed == "Nil" }.as(DeriveType) if named.size < combined.size
+    DeriveType.union(named)
+  end
+
+  # Hosted Type.merge!(first, second): one type when they are the same, else the two merged.
+  def derive_merge_two(first : DeriveType, second : DeriveType) : DeriveType
+    written = [] of DeriveType
+    [first, second].each do |described|
+      if inner = described.members
+        inner.each { |nested| derive_add_member(written, nested) }
+      else
+        derive_add_member(written, described)
+      end
+    end
+    derive_combine(written)
+  end
+
+  def derive_add_member(members : Array(DeriveType), member : DeriveType) : Nil
+    members << member unless members.any? { |kept| kept.printed == member.printed && kept.virtual == member.virtual }
+    nil
+  end
+
+  # Hosted virtual_type: a leaf class that is not abstract is itself, an abstract struct with
+  # subclasses is virtual, any other struct is itself, any other class is virtual.
+  def derive_virtual(described : DeriveType) : DeriveType
+    type = described.type
+    return described if type.nil? || described.virtual || !type.is_a?(ClassType) || type.is_a?(GenericClassType) || type.is_a?(MetaclassType)
+    cls = type.as(ClassType)
+    leaf = cls.subclasses.empty?
+    return described if leaf && !cls.abstract?
+    return described if cls.struct? && !(cls.abstract? && !leaf)
+    DeriveType.plain(cls, true)
+  end
+
+  # Hosted Type.least_common_ancestor (type_merge.cr:341-436) of two members that are not
+  # unions: a module (or a generic module's instance) and a type that implements it is the
+  # module; two tuples of one size are the tuple of their merged elements, two named tuples of
+  # one set of names likewise in the first one's order; two classes or generic class instances
+  # meet through their superclasses.
+  def derive_common_ancestor?(first : DeriveType, second : DeriveType) : DeriveType?
+    return nil if first.members || second.members
+    first_module = derive_module_like?(first)
+    second_module = derive_module_like?(second)
+    if first_module && second_module
+      return second if derive_member_implements?(first, second)
+      return first if derive_member_implements?(second, first)
+      return nil
+    end
+    if first_module
+      return derive_member_implements?(second, first) ? first : nil
+    end
+    if second_module
+      return derive_member_implements?(first, second) ? second : nil
+    end
+    if tuple = @program.types["Tuple"]?
+      if derive_instance_of?(first, tuple) && derive_instance_of?(second, tuple)
+        left = first.args.as(Array(DeriveType))
+        right = second.args.as(Array(DeriveType))
+        return nil unless left.size == right.size
+        elements = left.map_with_index { |element, index| derive_merge_two(element, right[index]) }
+        return DeriveType.instance(tuple, derive_tuple_name(elements), elements)
+      end
+    end
+    if named_tuple = @program.types["NamedTuple"]?
+      if derive_instance_of?(first, named_tuple) && derive_instance_of?(second, named_tuple)
+        left_names = first.names.as(Array(String))
+        right_names = second.names.as(Array(String))
+        return nil unless left_names.size == right_names.size && left_names.sorted == right_names.sorted
+        right = second.args.as(Array(DeriveType))
+        entries = left_names.map_with_index do |name, index|
+          derive_merge_two(first.args.as(Array(DeriveType))[index], right[right_names.index(name).as(Int32)])
+        end
+        return DeriveType.instance(named_tuple, derive_named_tuple_name(left_names, entries), entries, left_names)
+      end
+    end
+    return nil unless derive_class_like?(first) && derive_class_like?(second)
+    derive_common_class?(first, second)
+  end
+
+  def derive_instance_of?(described : DeriveType, generic : Type) : Bool
+    found = described.generic
+    !found.nil? && found.object_id == generic.object_id
+  end
+
+  # The module overloads of hosted least_common_ancestor: a non-generic module or trait, or an
+  # instance of a generic module or trait (a lib or an enum is neither).
+  def derive_module_like?(described : DeriveType) : Bool
+    if generic = described.generic
+      return generic.is_a?(GenericModuleType) || generic.is_a?(TraitType)
+    end
+    type = described.type
+    return false if type.nil?
+    (type.is_a?(NonGenericModuleType) && !type.is_a?(LibType)) || (type.is_a?(TraitType) && !type.is_a?(GenericTraitType))
+  end
+
+  # Whether `described` implements the module `target`. An instance of a generic module is
+  # implemented through its arguments, which this pass does not hold for an including type: a type
+  # that does not include the generic at all implements none of its instances, any other is refused.
+  def derive_member_implements?(described : DeriveType, target : DeriveType) : Bool
+    if generic = target.generic
+      holder = described.generic || described.type
+      return false if holder.nil? || !holder.as(Type).implements?(generic)
+      refuse_port("derive: a union of `#{described.printed}` and the generic module instance `#{target.printed}` it includes (hosted type_merge through least_common_ancestor, type_merge.cr:355-369) is not described by this front end yet")
+    end
+    derive_implements?(described, target)
+  end
+
+  # Hosted least_common_ancestor's ClassType | GenericClassInstanceType overload: a class or an
+  # instance of a generic class.
+  def derive_class_like?(described : DeriveType) : Bool
+    if generic = described.generic
+      return generic.is_a?(GenericClassType)
+    end
+    type = described.type
+    !type.nil? && type.is_a?(ClassType) && !type.is_a?(GenericClassType) && !type.is_a?(MetaclassType)
+  end
+
+  def derive_common_class?(first : DeriveType, second : DeriveType) : DeriveType?
+    return first if first.printed == second.printed
+    d1 = derive_class_depth(first.generic || first.type.as(Type))
+    d2 = derive_class_depth(second.generic || second.type.as(Type))
+    if d1 == d2
+      up1 = derive_superclass?(first)
+      up2 = derive_superclass?(second)
+      return nil if up1.nil? || up2.nil?
+      return derive_common_class?(up1.as(DeriveType), up2.as(DeriveType))
+    elsif d1 > d2
+      up1 = derive_superclass?(first)
+      return nil if up1.nil?
+      return derive_common_class?(up1.as(DeriveType), second)
+    end
+    up2 = derive_superclass?(second)
+    return nil if up2.nil?
+    derive_common_class?(first, up2.as(DeriveType))
+  end
+
+  # Hosted ClassType#depth: its superclass's depth plus one, Object's 0; a generic instance has
+  # its generic's depth.
+  def derive_class_depth(type : Type) : Int32
+    holder = type
+    if base = type.generic_base
+      holder = base
+    end
+    return 0 unless holder.is_a?(ClassType) && !holder.is_a?(MetaclassType)
+    if up = holder.as(ClassType).superclass
+      return 1 + derive_class_depth(up.as(Type))
+    end
+    0
+  end
+
+  # The superclass of a class or generic class instance as hosted holds it: a superclass written
+  # as a generic instance (`< GBase(Int32)`, `< GBase(T)`) is that instance, with a generic
+  # subclass's parameters bound to the instance's arguments (instantiated_generic_superclass).
+  def derive_superclass?(described : DeriveType) : DeriveType?
+    holder = described.generic || described.type
+    return nil if holder.nil? || !holder.is_a?(ClassType)
+    cls = holder.as(ClassType)
+    node = cls.superclass_node
+    if node.nil?
+      up = cls.superclass
+      return nil if up.nil? || up.is_a?(GenericClassType)
+      return DeriveType.plain(up.as(Type), false)
+    end
+    scope = cls.superclass_scope.as(ModuleType)
+    saved = @derive_bindings
+    if cls.is_a?(GenericClassType)
+      generic_class = cls.as(GenericClassType)
+      args = described.args
+      if generic_class.splat_index || args.nil? || args.size != generic_class.type_vars.size
+        refuse_port("derive: a union member `#{described.printed}` whose generic superclass `#{node}` is bound through a splat (hosted instantiated_generic_superclass) is not described by this front end yet")
+      end
+      bindings = Hash(String, DeriveType).new
+      generic_class.type_vars.each_with_index { |name, index| bindings[name] = args.as(Array(DeriveType))[index] }
+      @derive_bindings = bindings
+      scope = generic_class
+    else
+      @derive_bindings = nil
+    end
+    found = derive_instance?(node.as(Generic), scope, [] of UInt64)
+    @derive_bindings = saved
+    found
+  end
+
+  # Hosted Program#virtual_root?: anything but Object, Reference, Value, Struct, Number, Int and
+  # Float; a generic class instance or a module always can.
+  def derive_virtual_root?(described : DeriveType) : Bool
+    return true if described.generic
+    type = described.type
+    return true if type.nil?
+    found = type.as(Type)
+    return false if found.is_a?(ClassType) && derive_class_depth(found) <= 1
+    return false if found == @program.struct_type
+    ["Number", "Int", "Float"].each do |name|
+      if known = @program.types[name]?
+        return false if found == known
+      end
+    end
+    true
+  end
+
+  # Hosted TypeNode#<= (macros/methods.cr:2542-2549): `self.devirtualize.implements?(other.devirtualize)`.
+  # The same type implements itself; a union implements what each of its members does
+  # (UnionType#implements?); a type implements a union one of whose members it implements;
+  # an instance implements what its generic does (GenericInstanceType#implements?, types.cr:2457).
+  def derive_implements?(described : DeriveType, other : DeriveType) : Bool
+    return true if described.printed == other.printed
+    if members = described.members
+      return members.all? { |member| derive_implements?(member, other) }
+    end
+    if alternatives = other.members
+      return alternatives.any? { |alternative| derive_implements?(described, alternative) }
+    end
+    target = other.type
+    return false if target.nil? || other.generic
+    if generic = described.generic
+      return generic.implements?(target.as(Type))
+    end
+    type = described.type
+    return false if type.nil?
+    type.as(Type).implements?(target.as(Type))
+  end
+
+  # Hosted derive_macro_name (2940-2952).
+  def derive_macro_name(name : ASTNode) : String
+    if name.is_a?(Path)
+      names = name.as(Path).names
+      return names[0] if names.size == 1
+      raise("expected an exported macro name after `derive`, not a path")
+    end
+    if name.is_a?(Call)
+      call = name.as(Call)
+      return call.name if call.obj.nil? && call.args.empty? && call.block.nil?
+      raise("expected an exported macro name after `derive`, not a call")
+    end
+    raise("expected an exported macro name after `derive`, not an expression")
+  end
+
   def visit(node : Call) : Bool
+    if node.name == "derive" && node.obj.nil? && !@derive_owners.empty?
+      expand_derive(node)
+      return false
+    end
     if node.obj.nil?
       if a_macro = @current_type.lookup_call_macro?(node)
         engine = MacroEngine.new(@program.normalizer.macro_flags)
@@ -4440,14 +6987,17 @@ end
 
 # Whether a declaration with these locations belongs to the entry file, which is the
 # oracle's rule: a declaration is printed when one of its locations is the file. With
-# no entry (the built-in types) everything belongs.
-pub def declared_in?(locations : Array(Location)?, entry : String?) : Bool
+# no entry (the built-in types) everything belongs. A location a macro's expansion wrote
+# is in no file: hosted gives it a VirtualFile for a filename, which is never the entry.
+# With `expansions`, it is in the file its expansion was written from, as the inline
+# macros oracle reads a VirtualFile back to its site (`origin_file`).
+pub def declared_in?(locations : Array(Location)?, entry : String?, expansions : Bool = false) : Bool
   return true if entry.nil?
   return false if locations.nil?
   list = locations.as(Array(Location))
   i = 0
   while i < list.size
-    if normalize_path(list[i].filename) == entry.as(String)
+    if entry_location?(list[i], entry.as(String), expansions)
       return true
     end
     i = i + 1
@@ -4455,18 +7005,22 @@ pub def declared_in?(locations : Array(Location)?, entry : String?) : Bool
   false
 end
 
-pub def lib_fun_declared?(f : LibFun, entry : String?) : Bool
+def entry_location?(location : Location, entry : String, expansions : Bool) : Bool
+  (expansions || !location.macro_expansion) && normalize_path(location.filename) == entry
+end
+
+pub def lib_fun_declared?(f : LibFun, entry : String?, expansions : Bool = false) : Bool
   return true if entry.nil?
   loc = f.location
   return false if loc.nil?
-  normalize_path(loc.as(Location).filename) == entry.as(String)
+  entry_location?(loc.as(Location), entry.as(String), expansions)
 end
 
-pub def def_declared?(d : Def, entry : String?) : Bool
+pub def def_declared?(d : Def, entry : String?, expansions : Bool = false) : Bool
   return true if entry.nil?
   loc = d.location
   return false if loc.nil?
-  normalize_path(loc.as(Location).filename) == entry.as(String)
+  entry_location?(loc.as(Location), entry.as(String), expansions)
 end
 
 # A default value as the hosted printer writes it: a number keeps its kind as a suffix
@@ -4540,7 +7094,7 @@ pub def dump_lib_fun(f : LibFun, io : String::Builder, indent : String) : Nil
   end
 end
 
-pub def dump_type(t : Type, io : String::Builder, indent : String, entry : String? = nil) : Nil
+pub def dump_type(t : Type, io : String::Builder, indent : String, entry : String? = nil, expansions : Bool = false) : Nil
   # iyi: the kind a dump prints follows the class, as the hosted dump does (a MetaclassType is a ClassType there).
   kind = t.is_a?(ClassType) ? (t.as(ClassType).struct? ? "struct" : "class") : t.type_desc
   io << indent << "Type: " << t.full_name << " (" << kind << ")\n"
@@ -4645,7 +7199,7 @@ pub def dump_type(t : Type, io : String::Builder, indent : String, entry : Strin
       end
     end
     all_defs = all_defs.sorted_by { |d| "#{d.receiver ? "self." : ""}#{d.name}" }
-    all_defs = all_defs.select { |d| def_declared?(d, entry) }
+    all_defs = all_defs.select { |d| def_declared?(d, entry, expansions) }
     all_defs.each do |d|
       dump_def(d, io, "#{indent}  ")
     end
@@ -4665,7 +7219,7 @@ pub def dump_type(t : Type, io : String::Builder, indent : String, entry : Strin
     sub_names = nt.types.keys.dup.sorted
     sub_names.each do |sname|
       sub = nt.types[sname]
-      dump_tree_declared(sub, io, "#{indent}  ", entry)
+      dump_tree_declared(sub, io, "#{indent}  ", entry, expansions)
     end
   end
 end
@@ -4674,20 +7228,21 @@ end
 # namespace another file made, such as `Std` for a header `std/file` whose import made
 # it first) is not, but the types inside it that the entry declares still are, one level
 # deeper, as the hosted pass prints them.
-pub def dump_tree_declared(t : Type, io : String::Builder, indent : String, entry : String?) : Nil
-  if declared_in?(t.locations, entry)
-    dump_type(t, io, indent, entry)
+pub def dump_tree_declared(t : Type, io : String::Builder, indent : String, entry : String?, expansions : Bool = false) : Nil
+  if declared_in?(t.locations, entry, expansions)
+    dump_type(t, io, indent, entry, expansions)
     return
   end
   if t.is_a?(NamedType) && !t.is_a?(EnumType)
     nt = t.as(NamedType)
     nt.types.keys.sorted.each do |sname|
-      dump_tree_declared(nt.types[sname], io, "#{indent}  ", entry)
+      dump_tree_declared(nt.types[sname], io, "#{indent}  ", entry, expansions)
     end
   end
 end
 
-pub def dump_program_declarations(program : SemanticProgram, entry : String? = nil) : String
+# `expansions`: what a macro's expansion declares is the entry's (see declared_in?).
+pub def dump_program_declarations(program : SemanticProgram, entry : String? = nil, expansions : Bool = false) : String
   sb = String::Builder.new
 
   # Top level defs
@@ -4696,8 +7251,8 @@ pub def dump_program_declarations(program : SemanticProgram, entry : String? = n
     list.each { |d| top_defs << d }
   end
   top_defs = top_defs.sorted_by(&.name)
-  top_defs = top_defs.select { |d| def_declared?(d, entry) }
-  global_funs = program.global_funs.select { |f| lib_fun_declared?(f, entry) }.sorted_by { |f| f.name }
+  top_defs = top_defs.select { |d| def_declared?(d, entry, expansions) }
+  global_funs = program.global_funs.select { |f| lib_fun_declared?(f, entry, expansions) }.sorted_by { |f| f.name }
   di = 0
   gi = 0
   while di < top_defs.size || gi < global_funs.size
@@ -4725,7 +7280,7 @@ pub def dump_program_declarations(program : SemanticProgram, entry : String? = n
     # With no entry, a built-in name is not the program's own declaration (the typed dump
     # prints what a program declares); with an entry, the location filter decides.
     unless entry.nil? && program.initial_type_names.includes?(name)
-      dump_tree_declared(program.types[name], sb, "", entry)
+      dump_tree_declared(program.types[name], sb, "", entry, expansions)
     end
   end
 

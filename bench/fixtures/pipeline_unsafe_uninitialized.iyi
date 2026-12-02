@@ -1,0 +1,6 @@
+# `uninitialized` is a value nothing has written, so a module that writes it says why with
+# `@[Unsafe("...")]` above its first statement (SPEC.md III.13; hosted UnsafeCheck refuses
+# it in a module without the mark).
+count = uninitialized Int32
+count = 5
+puts count

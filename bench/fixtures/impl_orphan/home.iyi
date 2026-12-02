@@ -1,0 +1,23 @@
+module impl_orphan/home
+
+import impl_orphan/tr::{Show}
+
+pub trait Local
+end
+
+pub struct Mine
+  def initialize(@n : Int32)
+  end
+
+  # Inside the type it targets, which is inside the type's module.
+  impl Local for Mine
+  end
+end
+
+# The module that defines the type.
+impl Show for Mine
+end
+
+# The module that defines the trait: the type is the prelude's.
+impl Local for String
+end

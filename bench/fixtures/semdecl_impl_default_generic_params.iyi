@@ -1,0 +1,20 @@
+struct G(T)
+end
+
+trait E1
+  def info(x : Int32) : String
+    "e1"
+  end
+end
+
+trait E2
+  def info(x : String) : String
+    "e2"
+  end
+end
+
+impl E1 for G(T) forall T
+end
+
+impl E2 for G(T) forall T
+end

@@ -1,0 +1,85 @@
+# A call on a virtual receiver dispatches over every concrete subclass: the instances of a
+# generic subclass made after the call's body was typed (each declared def is typed first,
+# by its definition probe), a generic subclass below a plain one, a receiverless call on the
+# virtual self, and a trait that the base implements (hosted types.cr GenericType#instantiate
+# notify_parents_subclass_added, semantic/call.cr Call#on_new_subclass). A call that reached
+# the base's def only would read every value as a `Ref`.
+trait Show
+  abstract def label : String
+end
+
+class Ref
+  def show : String
+    "Ref"
+  end
+
+  def describe : String
+    "<" + show + ">"
+  end
+end
+
+impl Show for Ref
+  def label : String
+    "label " + show
+  end
+end
+
+class GKid(T) < Ref
+  def initialize(@extra : T)
+  end
+
+  def show : String
+    "GKid(#{@extra})"
+  end
+end
+
+class Mid < Ref
+end
+
+class Leaf(T) < Mid
+  def initialize(@extra : T)
+  end
+
+  def show : String
+    "Leaf(#{@extra})"
+  end
+end
+
+class Holder
+  def initialize(@item : Ref)
+  end
+
+  def say : String
+    @item.show
+  end
+
+  def framed : String
+    @item.describe
+  end
+end
+
+class Shown
+  def initialize(@item : Show)
+  end
+
+  def text : String
+    @item.label
+  end
+end
+
+def check(got : String, want : String) : Nil
+  puts got
+  raise "wrong late subclass: #{got}" unless got == want
+end
+
+check(Holder.new(Ref.new).say, "Ref")
+check(Holder.new(Mid.new).say, "Ref")
+check(Holder.new(GKid(Int32).new(30)).say, "GKid(30)")
+check(Holder.new(GKid(String).new("g")).say, "GKid(g)")
+check(Holder.new(Leaf(Int32).new(4)).say, "Leaf(4)")
+check(Holder.new(Ref.new).framed, "<Ref>")
+check(Holder.new(GKid(Float64).new(1.5)).framed, "<GKid(1.5)>")
+check(Holder.new(Leaf(String).new("l")).framed, "<Leaf(l)>")
+check(Shown.new(Ref.new).text, "label Ref")
+check(Shown.new(GKid(Char).new('c')).text, "label GKid(c)")
+check(Shown.new(Leaf(Bool).new(true)).text, "label Leaf(true)")

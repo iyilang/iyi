@@ -1,0 +1,6 @@
+# A `lib` declares C functions the compiler does not check (SPEC.md III.13).
+lib LibProbe
+  fun abs(value : Int32) : Int32
+end
+
+puts 1

@@ -1,0 +1,9 @@
+@[Unsafe("hands a variable's address to defs written for any type")]
+# The module that hands a generic def its Pointer is the one marked: a def whose parameter's type
+# is the caller's choice (a free variable) is typed with the Pointer its caller chose and refuses
+# nothing in its own module (SPEC.md III.13; hosted UnsafeCheck#borrowed?).
+import pipeline_unsafe_borrowed_unit::{first, keep}
+
+answer = 7
+puts keep(pointerof(answer)).value
+puts first([pointerof(answer)]).value

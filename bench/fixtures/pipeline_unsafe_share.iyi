@@ -1,0 +1,12 @@
+# A type's `@[Share]` is a claim the compiler takes on trust (SPEC.md III.4.4, III.13).
+@[Share]
+class Counter
+  def initialize(@count : Int32)
+  end
+
+  def count : Int32
+    @count
+  end
+end
+
+puts Counter.new(3).count

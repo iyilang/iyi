@@ -1,0 +1,10 @@
+# An abstract def's return type that names no type is refused (check_return_type).
+abstract class Measure
+  abstract def size : Missing
+end
+
+class Text < Measure
+  def size : Int32
+    1
+  end
+end

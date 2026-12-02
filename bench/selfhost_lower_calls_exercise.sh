@@ -1399,11 +1399,12 @@ free_dispatch_check() {
 }
 if free_dispatch_check; then
   prove_mutation "dispatch arms share a cached definition" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      dkey = def_instance_key(target_def, union_instance_owner, node)' \
-    '      dkey = def_instance_key(arms[0].definition, arms[0].owner, node)' -- free_dispatch_check identity || status=1
+    '    dkey = def_instance_key(target_def, union_instance_owner, node)' \
+    '    dkey = def_instance_key(target_def, union_instance_owner, node)
+    dkey = "#{node.node_id}|dispatch(#{node.args.map { |arg| child_type(arg).as(Type).full_name }.join(",")})" if dkey' -- free_dispatch_check identity || status=1
   prove_mutation "dispatch arms share the first arm's argument bindings" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      bound_types = match_bound_types(arm)' \
-    '      bound_types = match_bound_types(arms[0])' -- free_dispatch_check binding || status=1
+    '    bound_types = match_bound_types(arm)' \
+    '    bound_types = @matched_call_args[node]? || match_bound_types(arm)' -- free_dispatch_check binding || status=1
 else
   echo "  FAIL: free-variable dispatch baseline differs from the hosted module"
   status=1
@@ -1860,7 +1861,7 @@ prove_mutation "an unqualified class-method call loses its class owner" "$REPO/s
 prove_mutation "a generic metaclass call passes no self type id" "$REPO/src/compiler/lower/call.iyi" \
   '      self_value = type_id_value(low, recv_type)' '      self_value = nil' -- lower_calls_check || status=1
 prove_mutation "a builtin metaclass receiver is refused" "$REPO/src/compiler/lower/call.iyi" \
-  '    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType)) && !inst.is_a?(NilType)' '    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType)) && !inst.is_a?(NilType) && primitive_kind(inst) == ""' -- lower_calls_check '^lower: visit\(a class method call on Int32\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+  '    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType)) && !inst.is_a?(NilType)' '    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType)) && !inst.is_a?(NilType) && primitive_kind(inst) == ""' -- lower_calls_check '^lower: visit\(a class method call on Int32\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 prove_mutation "an implicit builtin class call is refused" "$REPO/src/compiler/lower/call.iyi" \
   '      if (ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType)) && !ct.is_a?(NilType)' '      if (ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType)) && !ct.is_a?(NilType) && primitive_kind(ct) == ""' -- lower_calls_check '^lower: visit\(a call to identity with no receiver inside a generic or builtin class method \(hosted call\.cr: prepare_call_args, the metaclass owner\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_meta_builtin_implicit || status=1
 prove_mutation "a computed metaclass receiver is not evaluated" "$REPO/src/compiler/lower/call.iyi" \

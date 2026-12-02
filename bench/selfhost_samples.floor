@@ -4,27 +4,27 @@
 # Raise with SAMPLES_RAISE=1 bash bench/selfhost_samples_exercise.sh; a same row never falls.
 samples/iyi/basics.iyi	same
 samples/iyi/calc.iyi	same
-samples/iyi/collections.iyi	refused	Error: undefined constant Elem
-samples/iyi/config.iyi	refused	iyi: panic: lower: visit(an exhaustive case (hosted cleanup_transformer.cr: replace_unreachable_if_needed)) (hosted codegen.cr) is not ported yet
-samples/iyi/cores.iyi	refused	iyi: panic: undefined method 'await_writable' for Std::Socket::IyiSocket.class
-samples/iyi/derive.iyi	refused	iyi: panic: no overload matches 'Samples::Derive::Point#described' with type
-samples/iyi/enums.iyi	refused	iyi: panic: type mismatch for return type: expected Array(Enum), got Array(Samples::Enums::Level)
-samples/iyi/errors.iyi	refused	iyi: panic: lower: visit(an exhaustive case (hosted cleanup_transformer.cr: replace_unreachable_if_needed)) (hosted codegen.cr) is not ported yet
+samples/iyi/collections.iyi	same
+samples/iyi/config.iyi	same
+samples/iyi/cores.iyi	refused	iyi: panic: undefined local variable or method 'source' for Std::Compress::Inflater.class
+samples/iyi/derive.iyi	same
+samples/iyi/enums.iyi	same
+samples/iyi/errors.iyi	same
 samples/iyi/files.iyi	same
 samples/iyi/format.iyi	same
 samples/iyi/formatting.iyi	same
-samples/iyi/generics.iyi	refused	iyi: panic: undefined constant X
+samples/iyi/generics.iyi	same
 samples/iyi/grid.iyi	same
 samples/iyi/hello.iyi	same
-samples/iyi/immutable.iyi	refused	Error: undefined constant Elem
+samples/iyi/immutable.iyi	same
 samples/iyi/init_order.iyi	same
 samples/iyi/inventory.iyi	same
 samples/iyi/io.iyi	same
 samples/iyi/modules.iyi	same
 samples/iyi/sessions.iyi	same
 samples/iyi/shapes.iyi	same
-samples/iyi/socket.iyi	refused	iyi: panic: undefined method 'new' for Std::Slice::Slice(UInt8)
-samples/iyi/std_iterator.iyi	refused	iyi: panic: type mismatch for return type: expected Std::Iterator::TakeIterator(Std::Iterator::Iterator(Int32), Int32), got Std::Iterator::TakeIterator(Samples::StdIterator::NaturalNumbers, Int32)
+samples/iyi/socket.iyi	refused	iyi: panic: lower: visit(the receiver of wake is the uninstantiated generic Channel(T).class: typing has not instantiated the owner) (hosted codegen.cr) is not ported yet
+samples/iyi/std_iterator.iyi	same
 samples/iyi/std_text.iyi	same
 samples/iyi/std_time.iyi	same
 samples/iyi/visited.iyi	same
@@ -32,27 +32,27 @@ samples/iyi/webapp.iyi	refused	iyi: panic: no overload matches 'Proc#call' with 
 samples/iyi/workers.iyi	refused	iyi: panic: lower: visit(spawn classification of samples/iyi/workers.iyi:19:7 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
 samples/iyi/basics.iyi@linux-x86_64	same
 samples/iyi/calc.iyi@linux-x86_64	same
-samples/iyi/collections.iyi@linux-x86_64	refused	Error: undefined constant Elem
-samples/iyi/config.iyi@linux-x86_64	refused	iyi: panic: lower: visit(an exhaustive case (hosted cleanup_transformer.cr: replace_unreachable_if_needed)) (hosted codegen.cr) is not ported yet
-samples/iyi/cores.iyi@linux-x86_64	refused	iyi: panic: undefined method 'await_writable' for Std::Socket::IyiSocket.class
-samples/iyi/derive.iyi@linux-x86_64	refused	iyi: panic: no overload matches 'Samples::Derive::Point#described' with type
-samples/iyi/enums.iyi@linux-x86_64	refused	iyi: panic: type mismatch for return type: expected Array(Enum), got Array(Samples::Enums::Level)
-samples/iyi/errors.iyi@linux-x86_64	refused	iyi: panic: lower: visit(an exhaustive case (hosted cleanup_transformer.cr: replace_unreachable_if_needed)) (hosted codegen.cr) is not ported yet
+samples/iyi/collections.iyi@linux-x86_64	same
+samples/iyi/config.iyi@linux-x86_64	same
+samples/iyi/cores.iyi@linux-x86_64	refused	iyi: panic: undefined local variable or method 'source' for Std::Compress::Inflater.class
+samples/iyi/derive.iyi@linux-x86_64	same
+samples/iyi/enums.iyi@linux-x86_64	same
+samples/iyi/errors.iyi@linux-x86_64	same
 samples/iyi/files.iyi@linux-x86_64	same
 samples/iyi/format.iyi@linux-x86_64	same
 samples/iyi/formatting.iyi@linux-x86_64	same
-samples/iyi/generics.iyi@linux-x86_64	refused	iyi: panic: undefined constant X
+samples/iyi/generics.iyi@linux-x86_64	same
 samples/iyi/grid.iyi@linux-x86_64	same
 samples/iyi/hello.iyi@linux-x86_64	same
-samples/iyi/immutable.iyi@linux-x86_64	refused	Error: undefined constant Elem
+samples/iyi/immutable.iyi@linux-x86_64	same
 samples/iyi/init_order.iyi@linux-x86_64	same
 samples/iyi/inventory.iyi@linux-x86_64	same
 samples/iyi/io.iyi@linux-x86_64	same
 samples/iyi/modules.iyi@linux-x86_64	same
 samples/iyi/sessions.iyi@linux-x86_64	same
 samples/iyi/shapes.iyi@linux-x86_64	same
-samples/iyi/socket.iyi@linux-x86_64	refused	iyi: panic: undefined method 'new' for Std::Slice::Slice(UInt8)
-samples/iyi/std_iterator.iyi@linux-x86_64	refused	iyi: panic: type mismatch for return type: expected Std::Iterator::TakeIterator(Std::Iterator::Iterator(Int32), Int32), got Std::Iterator::TakeIterator(Samples::StdIterator::NaturalNumbers, Int32)
+samples/iyi/socket.iyi@linux-x86_64	refused	iyi: panic: lower: visit(the receiver of wake is the uninstantiated generic Channel(T).class: typing has not instantiated the owner) (hosted codegen.cr) is not ported yet
+samples/iyi/std_iterator.iyi@linux-x86_64	same
 samples/iyi/std_text.iyi@linux-x86_64	same
 samples/iyi/std_time.iyi@linux-x86_64	same
 samples/iyi/visited.iyi@linux-x86_64	same
@@ -60,27 +60,27 @@ samples/iyi/webapp.iyi@linux-x86_64	refused	iyi: panic: no overload matches 'Pro
 samples/iyi/workers.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of samples/iyi/workers.iyi:19:7 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
 samples/iyi/basics.iyi@windows-x86_64	same
 samples/iyi/calc.iyi@windows-x86_64	same
-samples/iyi/collections.iyi@windows-x86_64	refused	Error: undefined constant Elem
-samples/iyi/config.iyi@windows-x86_64	refused	iyi: panic: lower: visit(an exhaustive case (hosted cleanup_transformer.cr: replace_unreachable_if_needed)) (hosted codegen.cr) is not ported yet
+samples/iyi/collections.iyi@windows-x86_64	same
+samples/iyi/config.iyi@windows-x86_64	same
 samples/iyi/cores.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::WSABuf.new' with type
-samples/iyi/derive.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Samples::Derive::Point#described' with type
-samples/iyi/enums.iyi@windows-x86_64	refused	iyi: panic: type mismatch for return type: expected Array(Enum), got Array(Samples::Enums::Level)
-samples/iyi/errors.iyi@windows-x86_64	refused	iyi: panic: lower: visit(an exhaustive case (hosted cleanup_transformer.cr: replace_unreachable_if_needed)) (hosted codegen.cr) is not ported yet
+samples/iyi/derive.iyi@windows-x86_64	same
+samples/iyi/enums.iyi@windows-x86_64	same
+samples/iyi/errors.iyi@windows-x86_64	same
 samples/iyi/files.iyi@windows-x86_64	same
 samples/iyi/format.iyi@windows-x86_64	same
 samples/iyi/formatting.iyi@windows-x86_64	same
-samples/iyi/generics.iyi@windows-x86_64	refused	iyi: panic: undefined constant X
+samples/iyi/generics.iyi@windows-x86_64	same
 samples/iyi/grid.iyi@windows-x86_64	same
 samples/iyi/hello.iyi@windows-x86_64	same
-samples/iyi/immutable.iyi@windows-x86_64	refused	Error: undefined constant Elem
+samples/iyi/immutable.iyi@windows-x86_64	same
 samples/iyi/init_order.iyi@windows-x86_64	same
 samples/iyi/inventory.iyi@windows-x86_64	same
 samples/iyi/io.iyi@windows-x86_64	same
 samples/iyi/modules.iyi@windows-x86_64	same
 samples/iyi/sessions.iyi@windows-x86_64	same
 samples/iyi/shapes.iyi@windows-x86_64	same
-samples/iyi/socket.iyi@windows-x86_64	refused	iyi: panic: undefined method 'new' for Std::Slice::Slice(UInt8)
-samples/iyi/std_iterator.iyi@windows-x86_64	refused	iyi: panic: type mismatch for return type: expected Std::Iterator::TakeIterator(Std::Iterator::Iterator(Int32), Int32), got Std::Iterator::TakeIterator(Samples::StdIterator::NaturalNumbers, Int32)
+samples/iyi/socket.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::PollFd.new' with type
+samples/iyi/std_iterator.iyi@windows-x86_64	same
 samples/iyi/std_text.iyi@windows-x86_64	same
 samples/iyi/std_time.iyi@windows-x86_64	same
 samples/iyi/visited.iyi@windows-x86_64	same

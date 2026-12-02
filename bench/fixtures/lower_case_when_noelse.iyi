@@ -1,0 +1,25 @@
+# A `case ... when` with no `else`, against the exhaustive form in
+# lower_case_exhaustive_union: the missing `else` is Nop (literal_expander.cr:816-817),
+# so the value is Nil when no branch is taken and the def's type includes Nil.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+def flag : Bool
+  true
+end
+
+def pick(v : Int32 | Char) : Int32?
+  case v
+  when Int32 then 7
+  end
+end
+
+x = flag ? 1 : 'a'
+y = flag ? 'b' : 2
+first = pick(x)
+second = pick(y)
+case y
+when Int32 then first = 4
+end
+LibC.exit(first && second.nil? ? 5 : 6)

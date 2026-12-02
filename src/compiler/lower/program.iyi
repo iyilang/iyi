@@ -32,6 +32,8 @@ import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/recursive_struct_checker::{RecursiveStructChecker}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget}
 import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
+import compiler/semantic/abstract_def_checker::{check_abstract_defs}
+import compiler/semantic/unsafe_check::{UnsafeCheck}
 import compiler/loader::{ModuleInfo}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{LayoutError}
@@ -116,6 +118,7 @@ pub def declare_program(classes : Array(ClassDef), libs : Array(LibDef), defs : 
     declare_unit(prog, mod_info.filename, mod_info.ast)
   end
   declare_guessed_instance_vars(prog)
+  check_abstract_defs(prog)
   root = assemble_root(classes, libs, defs, funs, top_level)
   mv = MainVisitor.new(prog)
   TypedProgram.new(root, prog, mv, links)
@@ -145,13 +148,21 @@ def validate_aliases(program : SemanticProgram, root : NamedType, seen : Set(UIn
   end
 end
 
-# The bodies phase: the body typer over the root, then the recursive struct check.
+# The bodies phase: the body typer over the root, the calls through a trait-typed value or on a
+# virtual receiver recalculated over every implementer and subclass, then the recursive struct check.
 pub def type_bodies(typed : TypedProgram) : Nil
   unless typed.visitor.total || typed.prog.optional_alias_probe
     validate_aliases(typed.prog, typed.prog, Set(UInt64).new)
   end
   typed.root.accept(typed.visitor)
+  typed.visitor.recalculate_subclass_calls
   RecursiveStructChecker.new(typed.prog).run
+end
+
+# The unsafe check, where hosted runs it (main_visitor.cr 18-21): over the typed program, before
+# it is lowered. A module's unsafe operation is refused unless the module is marked `@[Unsafe]`.
+pub def check_unsafe(typed : TypedProgram) : Nil
+  UnsafeCheck.run(typed.prog, typed.visitor, typed.root)
 end
 
 # Match hosted gc_layouts.cr:40-44: the iyi prelude and its runtime lock select the layout.

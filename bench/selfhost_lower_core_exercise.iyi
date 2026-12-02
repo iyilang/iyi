@@ -16,7 +16,7 @@ module bench/selfhost_lower_core_exercise
 # holding their text, and the stores into them), the `declare` of printf that the hosted
 # constant printing emits, the attribute groups, comments and the source header.
 
-import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Break, Def, Next, Nop, Return, Var}
+import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Break, Def, Expressions, Next, Nop, Return, Var}
 import compiler/syntax/parser::{Parser}
 import compiler/semantic/top_level::{SemanticProgram, TopLevelVisitor, normalize_path}
 import compiler/semantic/main_visitor::{MainVisitor, TypedInstance}
@@ -30,7 +30,7 @@ import compiler/ir/printer::{print}
 import compiler/ir/types::{IrType}
 import compiler/platform/target::{Target}
 import compiler/lower/typer::{LowerTyper}
-import compiler/lower/lower::{codegen_program, jump_target, lower_def_probe, static_condition}
+import compiler/lower/lower::{codegen_program, jump_target, lower_def_probe, static_condition, static_if_condition}
 import compiler/ir/function::{Function, Global}
 import compiler/ir/inst::{Op}
 import compiler/ir/values::{Value}
@@ -51,10 +51,17 @@ pub class Analysis
 end
 
 # The semantic passes the typed-dump tool runs, in the same order: a fixture analysed
-# alone, with no prelude.
-def analyse(source : String, filename : String) : Analysis
-  parser = Parser.new(source, filename)
-  root = parser.parse
+# alone, with no prelude, or after a PRELUDE file parsed apart from it and placed first, as a
+# compile loads it: the fixture stays its own file, so its module `@[Unsafe("why")]` is the
+# first statement of that file (the parser's iyi_file_mark), as hosted's build sees it.
+def analyse(source : String, filename : String, prelude : String? = nil) : Analysis
+  root = Parser.new(source, filename).parse
+  files = Set(String).new
+  files.add(normalize_path(filename))
+  if prelude
+    root = Expressions.new([Parser.new(File.read(prelude), prelude).parse, root] of ASTNode)
+    files.add(normalize_path(prelude))
+  end
   normalizer = NormalizerProgram.new
   normalizer.iyi_prelude = false
   root = normalizer.normalize(root)
@@ -66,8 +73,6 @@ def analyse(source : String, filename : String) : Analysis
   prog.resolve_declared_types
   mv = MainVisitor.new(prog)
   stand_in_primitive_types(root, prog, mv)
-  files = Set(String).new
-  files.add(normalize_path(filename))
   append_definition_probes(prog, root, files)
   root.accept(mv)
   RecursiveStructChecker.new(prog).run
@@ -299,6 +304,16 @@ def check_context : Nil
     puts "CONTEXT FAILED: assignment lost static truthiness"
     exit(1)
   end
+  parenthesized_false = Expressions.new([BoolLiteral.new(false)] of ASTNode)
+  unless static_if_condition(low, parenthesized_false) == false
+    puts "CONTEXT FAILED: a parenthesized literal lost static truthiness"
+    exit(1)
+  end
+  # Hosted after_transform(Expressions) resets the truthiness its child left: `a && (false)` branches at runtime.
+  unless static_condition(low, parenthesized_false).nil?
+    puts "CONTEXT FAILED: a parenthesized expression carried its child's truthiness"
+    exit(1)
+  end
   void_fn_type = m.types.func([] of IrType, m.types.void)
 
   fn = low.begin_main_function("kept", void_fn_type, true)
@@ -325,9 +340,9 @@ def check_context : Nil
   puts "CONTEXT OK"
 end
 
-def run_emit(fixture : String, oracle_path : String) : Nil
+def run_emit(fixture : String, oracle_path : String, prelude : String?) : Nil
   triple = triple_of(File.read(oracle_path))
-  analysis = analyse(File.read(fixture), fixture)
+  analysis = analyse(File.read(fixture), fixture, prelude)
   m = ir_module(triple)
   typer = LowerTyper.new(m.types, m.layout, analysis.iyi)
   codegen_program(analysis.root, analysis.visitor, typer, m)
@@ -503,7 +518,7 @@ def run : Nil
   elsif mode == "lower"
     run_lower(args[1], args[2])
   elsif mode == "emit"
-    run_emit(args[1], args[2])
+    run_emit(args[1], args[2], args[3]?)
   elsif mode == "cvar-initializer-types"
     class_var_initializer_types(args[1], args[2])
   elsif mode == "context"

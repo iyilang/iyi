@@ -1,0 +1,81 @@
+# A call through a trait-typed value reaches every implementer the program has once it is
+# typed, not only those that existed when the call was first typed. Every declared def is
+# typed first by its definition probe, before any instance of `Box` exists, so `say` and
+# `run` meet `Box(Int32)`, `Box(String)` and `Box(Char)` later; `Tag` is the only implementer
+# of `Named`, and no instance of it exists when `text` is typed. The hosted call is
+# recalculated when a type includes the trait (semantic/call.cr Call#on_new_subclass), so the
+# bodies of `Box(String)#show`, `Box(Char)#show` and `Tag(String)#name` are typed too.
+trait Show
+  abstract def show : String
+end
+
+trait Named
+  abstract def name : String
+end
+
+struct A
+  def initialize(@v : Int32)
+  end
+end
+
+impl Show for A
+  def show : String
+    "A#{@v}"
+  end
+end
+
+struct Box(T)
+  def initialize(@v : T)
+  end
+end
+
+impl Show for Box(T) forall T
+  def show : String
+    "Box(#{@v})"
+  end
+end
+
+struct Tag(T)
+  def initialize(@v : T)
+  end
+end
+
+impl Named for Tag(T) forall T
+  def name : String
+    "Tag(#{@v})"
+  end
+end
+
+class Holder
+  def initialize(@item : Show)
+  end
+
+  def say : String
+    @item.show
+  end
+end
+
+class Label
+  def initialize(@named : Named)
+  end
+
+  def text : String
+    @named.name
+  end
+end
+
+def run(items : Array(Show)) : Nil
+  items.each { |item| puts item.show }
+end
+
+early = Box(Int32).new(7)
+puts Holder.new(A.new(1)).say
+puts Holder.new(early).say
+puts Holder.new(Box(String).new("late")).say
+items = [] of Show
+items << A.new(2)
+run(items)
+items << Box(Char).new('c')
+run(items)
+puts Label.new(Tag(Int32).new(3)).text
+puts Label.new(Tag(String).new("t")).text

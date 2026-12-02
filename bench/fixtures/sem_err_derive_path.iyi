@@ -1,0 +1,8 @@
+macro described(declaration)
+end
+
+struct Point
+  @x : Int32
+
+  derive Some::Path
+end

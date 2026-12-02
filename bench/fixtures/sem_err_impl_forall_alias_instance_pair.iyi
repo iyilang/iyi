@@ -1,0 +1,14 @@
+trait Show
+  abstract def show : String
+end
+
+struct Pair(A, B)
+end
+
+alias Half = Pair(Int32, String)
+
+impl Show for Half(A, B) forall A, B
+  def show : String
+    "shown"
+  end
+end

@@ -64,7 +64,7 @@ import compiler/lower/phi::{LowerPhi}
 import compiler/lower/proc::{make_fun}
 import compiler/lower/typer::{passed_by_value?, primitive_kind}
 import compiler/lower/helpers::{int1}
-import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType}
 import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
 import compiler/syntax/ast::{ReadInstanceVar}
 import compiler/semantic/top_level::{MetaTypeVar}
@@ -74,6 +74,8 @@ import compiler/types/types::{MixedUnionType, NilableType, NilableReferenceUnion
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/lib_call::{LibCallTarget}
 import compiler/semantic/main_visitor::{DispatchTarget}
+import compiler/semantic/method_lookup::{ArmWalk}
+import compiler/semantic/type_nodes::{type_node_metaclass}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/types::{TypeQueries}
 
@@ -184,6 +186,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call) : N
   end
 
   dispatch = low.analysed.dispatch_targets?(node)
+  check_dispatch_cover(low, node, dispatch)
   if dispatch && dispatch.size > 1
     codegen_dispatch(low, node, ret, dispatch)
     return
@@ -454,6 +457,113 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
   emit_def_call(low, node, func, self_value, values, ret)
 end
 
+# A call through a trait-typed value dispatches over every implementer the value's layout holds (the
+# union of the trait's includers, TypeIndirection.remove_indirection; hosted codegen lays a module value
+# out the same way), and a call on a virtual receiver (`Ref+`, a union holding one, or the virtual self
+# of a receiverless call) over every concrete subclass. The semantic pass recalculates the call's
+# targets over them (MainVisitor#recalculate_subclass_calls, the port of hosted semantic/call.cr
+# Call#on_new_subclass). A target set that still misses an implementer or a concrete subclass, a driver
+# that skipped that pass, is refused here by name rather than lowered as a call to another owner.
+def check_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, dispatch : Array(DispatchTarget)?) : Nil
+  receiver_type : Type? = nil
+  if obj = node.obj
+    receiver_type = low.analysed.type_of?(obj.as(ASTNode))
+  elsif targets = dispatch
+    # A receiverless call that reaches a program def or a unit function has no dynamic self.
+    return if targets.any? { |target| !(target.receiver.is_a?(VirtualType) || target.receiver.is_a?(ClassType) || target.receiver.is_a?(GenericClassInstanceType)) }
+    receiver_type = low.current_context.type
+  end
+  return if receiver_type.nil?
+  rt = receiver_type.as(Type)
+  trait_type : TraitType? = nil
+  trait_type = rt.as(TraitType) if rt.is_a?(TraitType) && !rt.is_a?(GenericTraitType)
+  layout = TypeIndirection.remove_indirection(rt)
+  return if !trait_type.nil? && layout.object_id == rt.object_id
+  members = layout.is_a?(UnionType) ? layout.as(UnionType).union_types : [layout]
+  members.each do |member|
+    if member.is_a?(VirtualType) || member.is_a?(VirtualMetaclassType)
+      # A plain virtual call the semantic pass did not dispatch is not checked here.
+      next if trait_type.nil? && dispatch.nil?
+      metaclass = member.is_a?(VirtualMetaclassType)
+      base = metaclass ? member.as(VirtualMetaclassType).instance_type.base_type : member.as(VirtualType).base_type
+      check_virtual_dispatch_cover(low, node, trait_type || rt, base, metaclass, dispatch || [] of DispatchTarget)
+    elsif described = trait_type
+      covered = false
+      if targets = dispatch
+        targets.each { |target| covered = true if target.receiver.object_id == member.object_id }
+      end
+      unless covered
+        pending_visit_node("a call to #{node.name} through #{described.full_name} whose targets miss its implementer #{member.full_name} (hosted semantic/call.cr Call#on_new_subclass)")
+      end
+    end
+  end
+  nil
+end
+
+# Every concrete type a virtual member holds (its base and each bound subclass, as
+# MainVisitor#virtual_dispatch_arms walks them: an instance is never of an abstract class, a metaclass
+# value may be one with subclasses) runs the arm virtual_arm_owner names, as virtual_dispatch_arms
+# groups the arms: a subclass's own arm (owner the subclass, its virtual type, or their metaclass), or
+# the base's arm (owner the virtual member). A concrete type whose arm is not among the targets is
+# refused by name. *metaclass* is set for a virtual metaclass member (`Ref+.class`) over *base*.
+def check_virtual_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, described : Type, base : Type, metaclass : Bool, targets : Array(DispatchTarget)) : Nil
+  concretes = [base] of Type
+  TypeQueries.all_subclasses(base).each { |sub| concretes << sub }
+  concretes.each do |concrete|
+    next if concrete.is_a?(GenericClassType) || TypeQueries.unbound?(concrete)
+    next if concrete.abstract? && (!metaclass || TypeQueries.subclasses(concrete).empty?)
+    next if dispatch_owned_by?(targets, virtual_arm_owner(low, node, concrete, base, metaclass, targets))
+    shown = metaclass ? "#{concrete.full_name}.class" : concrete.full_name
+    relation = described.is_a?(TraitType) ? "through #{described.full_name} whose targets miss its implementer" : "on #{described.full_name} whose targets miss its subclass"
+    pending_visit_node("a call to #{node.name} #{relation} #{shown} (hosted semantic/call.cr Call#on_new_subclass)")
+  end
+  nil
+end
+
+# Whether a target is owned by *owner*, its virtual type, or their metaclass.
+def dispatch_owned_by?(targets : Array(DispatchTarget), owner : Type) : Bool
+  targets.any? do |target|
+    receiver = target.receiver
+    receiver = receiver.as(VirtualMetaclassType).instance_type if receiver.is_a?(VirtualMetaclassType)
+    receiver = receiver.as(MetaclassType).instance_type if receiver.is_a?(MetaclassType)
+    receiver = receiver.as(VirtualType).base_type if receiver.is_a?(VirtualType)
+    receiver.full_name == owner.full_name
+  end
+end
+
+# The owner of the arm *concrete* runs: the nearest class from *concrete* up to (not including) *base*
+# whose own defs or included modules declare the call's name (MainVisitor#declared_arm_levels with
+# ArmWalk::Modules, on the class's metaclass for a metaclass call, as virtual_dispatch_arms looks a
+# subtype up) and that a target is owned by, or in which the call's lookup finds a match; *base*
+# otherwise. The lookup runs only for a level that declares the name and owns no target, so a subclass
+# def that does not accept the call's arguments gives way to its superclass, as it does in the semantic
+# lookup.
+def virtual_arm_owner(low : Lowerer, node : Compiler::Syntax::Ast::Call, concrete : Type, base : Type, metaclass : Bool, targets : Array(DispatchTarget)) : Type
+  current : Type? = concrete
+  while level = current
+    break if level.full_name == base.full_name
+    lookup_in : Type = level
+    owner : Type = TypeQueries.virtual_type(level)
+    if metaclass
+      lookup_in = type_node_metaclass(level) || level
+      owner = type_node_metaclass(owner) || owner
+    end
+    unless low.analysed.declared_arm_levels(lookup_in, node.name, ArmWalk::Modules).empty?
+      return level if dispatch_owned_by?(targets, level)
+      found = low.analysed.lookup_call_arms(lookup_in, owner, node.name, node.args, node, ArmWalk::Modules)
+      return level unless found.matches.empty?
+    end
+    if level.is_a?(ClassType)
+      current = level.as(ClassType).superclass
+    elsif level.is_a?(GenericClassInstanceType)
+      current = level.as(GenericClassInstanceType).superclass
+    else
+      current = nil
+    end
+  end
+  base
+end
+
 def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Type, targets : Array(DispatchTarget)) : Nil
   obj = node.obj
   runtime_type : Type = low.analysed.program
@@ -542,6 +652,14 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       receiver = type_id_value(low, class_meta)
     else
       class_owner = context_type
+      # Hosted call.cr codegen_dispatch: a call with no receiver is owned by the call's scope, which
+      # in a class method is the metaclass (fun.cr:289), and each arm's owner is matched against
+      # that type id. The non-generic class method's frame keeps its instance context, so the
+      # receiver's type id is the metaclass's here; the instance's matched no arm and the call
+      # fell through to `unreachable`.
+      if (context_type.is_a?(NonGenericClassType) || context_type.is_a?(NonGenericModuleType) || context_type.is_a?(EnumType)) && !context_type.is_a?(NilType) && !context_type.is_a?(SemanticProgram)
+        runtime_type = context_type.as(ModuleType).metaclass
+      end
     end
   end
   tid : Value
@@ -818,7 +936,11 @@ pub def receiver_owner(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Type
     if inst.is_a?(GenericClassType)
       pending_visit_node("the receiver of #{node.name} is the uninstantiated generic #{owner.full_name}: typing has not instantiated the owner")
     end
-    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType)) && !inst.is_a?(NilType)
+    # A trait's class method (`Iterator.of`, `Maker.make`) passes no self either: hosted
+    # passed_as_self? (codegen/types.cr 6-18) is false for every metaclass. Its forall
+    # variables are the call's, so a generic trait's (one with associated types) is not
+    # instantiated for it.
+    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType)) && !inst.is_a?(NilType)
       pending_visit_node("a class method call on #{owner.full_name} (hosted call.cr: prepare_call_args, a generic or builtin metaclass)")
     end
     if owner.as(MetaclassType).defs[node.name]?.nil?

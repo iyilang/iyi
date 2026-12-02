@@ -1,0 +1,18 @@
+# Each return type is looked up where its def is written: the abstract def's `Item` is the
+# top-level one, the implementation's the subclass's own (hosted check_return_type,
+# lookup_type), so the two spellings name different types.
+class Item
+end
+
+abstract class Store(T)
+  abstract def get : Item
+end
+
+class Shelf < Store(Int32)
+  class Item
+  end
+
+  def get : Item
+    Item.new
+  end
+end

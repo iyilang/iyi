@@ -1,0 +1,12 @@
+trait Walk
+  abstract def walk(& : Int32 -> Nil) : Nil
+end
+
+struct Y
+end
+
+impl Walk for Y
+  def walk(& : Int32 -> Nil) : Nil
+    yield 1
+  end
+end

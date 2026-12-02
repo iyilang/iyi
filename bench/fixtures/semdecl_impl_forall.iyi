@@ -1,0 +1,45 @@
+trait Show
+  abstract def show : String
+end
+
+struct Box(T)
+  def initialize(@value : T)
+  end
+end
+
+struct Pair(A, B)
+  def initialize(@first : A, @second : B)
+  end
+end
+
+impl Show for Box(T) forall T
+  def show : String
+    "box"
+  end
+
+  def unwrap : T
+    @value
+  end
+end
+
+impl Show for Pair(X, Y) forall X, Y
+  def show : String
+    "pair"
+  end
+
+  def label(value : X) : String
+    "first"
+  end
+
+  def label(value : Y) : String
+    "second"
+  end
+
+  def swap : Pair(Y, X)
+    Pair(Y, X).new(@second, @first)
+  end
+
+  def each_first(& : X -> Y) : Array(X | Y)
+    [yield @first]
+  end
+end

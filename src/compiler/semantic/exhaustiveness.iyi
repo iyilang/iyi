@@ -1,0 +1,558 @@
+module compiler/semantic/exhaustiveness
+
+# The hosted exhaustiveness check of a `case ... in`
+# (src/compiler/iyi/semantic/exhaustiveness_checker.cr, which the hosted
+# cleanup runs in `transform(Case)`, cleanup_transformer.cr:347). The body typer
+# builds the patterns from the typed `in` conditions (`when_pattern`,
+# exhaustiveness_checker.cr:211-255), because only it holds their types; this
+# module computes the targets the subject's type asks for, covers them, and
+# answers with the hosted message when one stays uncovered.
+#
+# The hosted `Hash(Bool, Array(Target))` and `Hash(Const, Array(Target))`
+# subtargets are lists of groups here, in the hosted insertion order; a group
+# the hosted `reject!` removes is removed from the list.
+
+import compiler/semantic/top_level::{Const, EnumType, SemanticProgram, Type, UnionType}
+import compiler/macros/methods::{MacroMethods}
+
+pub enum ExhaustivePatternKind
+  TypePattern
+  EnumMember
+  EnumMemberName
+  BoolValue
+  Underscore
+end
+
+# One `in` condition (exhaustiveness_checker.cr:257-273).
+pub class ExhaustivePattern
+  getter kind : ExhaustivePatternKind
+  getter type : Type?
+  getter member : Const?
+  getter name : String
+  getter value : Bool
+
+  def initialize(@kind : ExhaustivePatternKind, @type : Type? = nil, @member : Const? = nil, @name : String = "", @value : Bool = false)
+  end
+
+  def self.of_type(type : Type) : ExhaustivePattern
+    ExhaustivePattern.new(ExhaustivePatternKind::TypePattern, type: type)
+  end
+
+  def self.of_member(member : Const) : ExhaustivePattern
+    ExhaustivePattern.new(ExhaustivePatternKind::EnumMember, member: member)
+  end
+
+  def self.of_member_name(name : String) : ExhaustivePattern
+    ExhaustivePattern.new(ExhaustivePatternKind::EnumMemberName, name: name)
+  end
+
+  def self.of_bool(value : Bool) : ExhaustivePattern
+    ExhaustivePattern.new(ExhaustivePatternKind::BoolValue, value: value)
+  end
+
+  def self.underscore : ExhaustivePattern
+    ExhaustivePattern.new(ExhaustivePatternKind::Underscore)
+  end
+
+  def type_pattern? : Bool
+    @kind == ExhaustivePatternKind::TypePattern
+  end
+end
+
+# A subtarget group: the targets under one `true`/`false` value or one enum
+# member (the hosted hash entry).
+pub class ExhaustiveGroup
+  getter value : Bool
+  getter member : Const?
+  property targets : Array(ExhaustiveTarget)
+
+  def initialize(@value : Bool, @member : Const?, @targets : Array(ExhaustiveTarget))
+  end
+
+  def all_covered? : Bool
+    @targets.all? { |target| target.covered? }
+  end
+
+  def missing_cases : Array(String)
+    cases = [] of String
+    @targets.each do |target|
+      target.missing_cases.each { |missing| cases << missing }
+    end
+    cases
+  end
+
+  # `targets.reject! &.reject_covered!` followed by `targets.all? &.covered?`
+  # (exhaustiveness_checker.cr:370-373, 501-504).
+  def drop_covered : Bool
+    kept = [] of ExhaustiveTarget
+    @targets.each do |target|
+      kept << target unless target.drop_covered
+    end
+    @targets = kept
+    all_covered?
+  end
+end
+
+# exhaustiveness_checker.cr:281-321.
+pub abstract class ExhaustiveTarget
+  getter type : Type
+  @type_covered : Bool = false
+
+  def initialize(@type : Type)
+  end
+
+  def cover(pattern : ExhaustivePattern) : Nil
+    if pattern.kind == ExhaustivePatternKind::TypePattern
+      if @type.implements?(pattern.type.as(Type))
+        @type_covered = true
+      end
+    elsif pattern.kind == ExhaustivePatternKind::Underscore
+      @type_covered = true
+    end
+  end
+
+  abstract def cover_all(patterns : Array(ExhaustivePattern), index : Int32) : Nil
+  # The hosted `reject_covered!`: drops the covered subtargets, and answers whether all were.
+  abstract def drop_covered : Bool
+  abstract def covered? : Bool
+  abstract def missing_cases : Array(String)
+  abstract def add_subtargets(program : SemanticProgram, type_groups : Array(Array(Type)), index : Int32) : Nil
+end
+
+# exhaustiveness_checker.cr:323-437.
+pub class ExhaustiveBoolTarget < ExhaustiveTarget
+  @found_true : Bool = false
+  @found_false : Bool = false
+  @subtargets : Array(ExhaustiveGroup)? = nil
+
+  def initialize(@type : Type)
+  end
+
+  def cover(pattern : ExhaustivePattern) : Nil
+    super(pattern)
+    if pattern.kind == ExhaustivePatternKind::BoolValue
+      if pattern.value
+        @found_true = true
+      else
+        @found_false = true
+      end
+    elsif pattern.kind == ExhaustivePatternKind::Underscore
+      @found_true = true
+      @found_false = true
+    end
+  end
+
+  def cover_all(patterns : Array(ExhaustivePattern), index : Int32) : Nil
+    if index == patterns.size - 1
+      cover(patterns.last)
+      return
+    end
+    groups = @subtargets.as(Array(ExhaustiveGroup))
+    pattern = patterns[index]
+    if pattern.kind == ExhaustivePatternKind::TypePattern
+      if @type.implements?(pattern.type.as(Type))
+        groups.each { |group| group.targets.each { |target| target.cover_all(patterns, index + 1) } }
+      end
+    elsif pattern.kind == ExhaustivePatternKind::BoolValue
+      groups.each do |group|
+        if group.value == pattern.value
+          group.targets.each { |target| target.cover_all(patterns, index + 1) }
+        end
+      end
+    elsif pattern.kind == ExhaustivePatternKind::Underscore
+      groups.each { |group| group.targets.each { |target| target.cover_all(patterns, index + 1) } }
+    end
+  end
+
+  def drop_covered : Bool
+    if groups = @subtargets
+      kept = [] of ExhaustiveGroup
+      groups.each do |group|
+        kept << group unless group.drop_covered
+      end
+      @subtargets = kept
+      kept.all? { |group| group.all_covered? }
+    else
+      covered?
+    end
+  end
+
+  def covered? : Bool
+    if groups = @subtargets
+      groups.all? { |group| group.all_covered? }
+    else
+      @type_covered || (@found_true && @found_false)
+    end
+  end
+
+  def missing_cases : Array(String)
+    if groups = @subtargets
+      per_value = [] of Array(String)
+      groups.each { |group| per_value << group.missing_cases }
+      gathered = [] of String
+      # A case missing for both `true` and `false` shows as `Bool`.
+      exhaustive_uniq(per_value).each do |missing_case|
+        if exhaustive_bool_has?(groups, per_value, true, missing_case) && exhaustive_bool_has?(groups, per_value, false, missing_case)
+          gathered << "Bool, #{missing_case}"
+          exhaustive_bool_delete(groups, per_value, true, missing_case)
+          exhaustive_bool_delete(groups, per_value, false, missing_case)
+        end
+      end
+      groups.each_with_index do |group, index|
+        per_value[index].each { |missing_case| gathered << "#{group.value}, #{missing_case}" }
+      end
+      gathered
+    else
+      cases = [] of String
+      cases << "false" unless @found_false
+      cases << "true" unless @found_true
+      if cases.size == 2
+        cases = ["Bool"] of String
+      end
+      cases
+    end
+  end
+
+  def add_subtargets(program : SemanticProgram, type_groups : Array(Array(Type)), index : Int32) : Nil
+    return if index >= type_groups.size
+    groups = [] of ExhaustiveGroup
+    [true, false].each do |bool_value|
+      groups << ExhaustiveGroup.new(bool_value, nil, exhaustive_subtargets(program, type_groups, index))
+    end
+    @subtargets = groups
+  end
+end
+
+# exhaustiveness_checker.cr:439-565.
+pub class ExhaustiveEnumTarget < ExhaustiveTarget
+  getter members : Array(Const)
+  @original_members_size : Int32 = 0
+  @subtargets : Array(ExhaustiveGroup)? = nil
+
+  def initialize(@type : Type)
+    @members = [] of Const
+    @type.as(EnumType).members.each_value { |member| @members << member }
+    @original_members_size = @members.size
+  end
+
+  def cover(pattern : ExhaustivePattern) : Nil
+    super(pattern)
+    if pattern.kind == ExhaustivePatternKind::EnumMember
+      covered = pattern.member.as(Const)
+      @members = @members.reject { |member| member.object_id == covered.object_id }
+    elsif pattern.kind == ExhaustivePatternKind::EnumMemberName
+      @members = @members.reject { |member| MacroMethods.underscore(member.name) == pattern.name }
+    elsif pattern.kind == ExhaustivePatternKind::Underscore
+      @members = [] of Const
+    end
+  end
+
+  def cover_all(patterns : Array(ExhaustivePattern), index : Int32) : Nil
+    if index == patterns.size - 1
+      cover(patterns.last)
+      return
+    end
+    groups = @subtargets.as(Array(ExhaustiveGroup))
+    pattern = patterns[index]
+    if pattern.kind == ExhaustivePatternKind::TypePattern
+      if @type.implements?(pattern.type.as(Type))
+        groups.each { |group| group.targets.each { |target| target.cover_all(patterns, index + 1) } }
+      end
+    elsif pattern.kind == ExhaustivePatternKind::EnumMember
+      covered = pattern.member.as(Const)
+      groups.each do |group|
+        if group.member.as(Const).object_id == covered.object_id
+          group.targets.each { |target| target.cover_all(patterns, index + 1) }
+        end
+      end
+    elsif pattern.kind == ExhaustivePatternKind::EnumMemberName
+      groups.each do |group|
+        if MacroMethods.underscore(group.member.as(Const).name) == pattern.name
+          group.targets.each { |target| target.cover_all(patterns, index + 1) }
+        end
+      end
+    elsif pattern.kind == ExhaustivePatternKind::Underscore
+      groups.each { |group| group.targets.each { |target| target.cover_all(patterns, index + 1) } }
+    end
+  end
+
+  def drop_covered : Bool
+    if groups = @subtargets
+      kept = [] of ExhaustiveGroup
+      groups.each do |group|
+        kept << group unless group.drop_covered
+      end
+      @subtargets = kept
+      kept.all? { |group| group.all_covered? }
+    else
+      covered?
+    end
+  end
+
+  def covered? : Bool
+    if groups = @subtargets
+      groups.all? { |group| group.all_covered? }
+    else
+      @type_covered || @members.empty?
+    end
+  end
+
+  def missing_cases : Array(String)
+    if groups = @subtargets
+      per_member = [] of Array(String)
+      groups.each { |group| per_member << group.missing_cases }
+      gathered = [] of String
+      # A case missing for every member shows as the enum's name.
+      exhaustive_uniq(per_member).each do |missing_case|
+        if @members.all? { |member| exhaustive_member_has?(groups, per_member, member, missing_case) }
+          gathered << "#{@type}, #{missing_case}"
+          @members.each { |member| exhaustive_member_delete(groups, per_member, member, missing_case) }
+        end
+      end
+      groups.each_with_index do |group, index|
+        per_member[index].each { |missing_case| gathered << "#{group.member.as(Const)}, #{missing_case}" }
+      end
+      gathered
+    else
+      if @original_members_size == @members.size
+        [@type.to_s] of String
+      else
+        @members.map { |member| member.to_s }
+      end
+    end
+  end
+
+  def add_subtargets(program : SemanticProgram, type_groups : Array(Array(Type)), index : Int32) : Nil
+    return if index >= type_groups.size
+    groups = [] of ExhaustiveGroup
+    @members.each do |member|
+      groups << ExhaustiveGroup.new(false, member, exhaustive_subtargets(program, type_groups, index))
+    end
+    @subtargets = groups
+  end
+end
+
+# exhaustiveness_checker.cr:567-630.
+pub class ExhaustiveTypeTarget < ExhaustiveTarget
+  @subtargets : Array(ExhaustiveTarget)? = nil
+
+  def initialize(@type : Type)
+  end
+
+  def cover_all(patterns : Array(ExhaustivePattern), index : Int32) : Nil
+    if index == patterns.size - 1
+      cover(patterns.last)
+      return
+    end
+    targets = @subtargets.as(Array(ExhaustiveTarget))
+    pattern = patterns[index]
+    if pattern.kind == ExhaustivePatternKind::TypePattern
+      if @type.implements?(pattern.type.as(Type))
+        targets.each { |target| target.cover_all(patterns, index + 1) }
+      end
+    elsif pattern.kind == ExhaustivePatternKind::Underscore
+      targets.each { |target| target.cover_all(patterns, index + 1) }
+    end
+  end
+
+  def drop_covered : Bool
+    if targets = @subtargets
+      kept = [] of ExhaustiveTarget
+      targets.each do |target|
+        kept << target unless target.drop_covered
+      end
+      @subtargets = kept
+      kept.all? { |target| target.covered? }
+    else
+      covered?
+    end
+  end
+
+  def covered? : Bool
+    if targets = @subtargets
+      targets.all? { |target| target.covered? }
+    else
+      @type_covered
+    end
+  end
+
+  def missing_cases : Array(String)
+    if targets = @subtargets
+      cases = [] of String
+      targets.each do |target|
+        target.missing_cases.each { |missing_case| cases << "#{@type}, #{missing_case}" }
+      end
+      cases
+    else
+      [@type.to_s] of String
+    end
+  end
+
+  def add_subtargets(program : SemanticProgram, type_groups : Array(Array(Type)), index : Int32) : Nil
+    return if index >= type_groups.size
+    @subtargets = exhaustive_subtargets(program, type_groups, index)
+  end
+end
+
+# `missing_cases_per_x.values.flatten.uniq!` (exhaustiveness_checker.cr:398, 529).
+def exhaustive_uniq(lists : Array(Array(String))) : Array(String)
+  seen = [] of String
+  lists.each do |list|
+    list.each { |item| seen << item unless seen.includes?(item) }
+  end
+  seen
+end
+
+def exhaustive_bool_has?(groups : Array(ExhaustiveGroup), lists : Array(Array(String)), value : Bool, missing_case : String) : Bool
+  groups.each_with_index do |group, index|
+    return lists[index].includes?(missing_case) if group.value == value
+  end
+  false
+end
+
+def exhaustive_bool_delete(groups : Array(ExhaustiveGroup), lists : Array(Array(String)), value : Bool, missing_case : String) : Nil
+  groups.each_with_index do |group, index|
+    lists[index].delete(missing_case) if group.value == value
+  end
+end
+
+def exhaustive_member_has?(groups : Array(ExhaustiveGroup), lists : Array(Array(String)), member : Const, missing_case : String) : Bool
+  groups.each_with_index do |group, index|
+    return lists[index].includes?(missing_case) if group.member.as(Const).object_id == member.object_id
+  end
+  false
+end
+
+def exhaustive_member_delete(groups : Array(ExhaustiveGroup), lists : Array(Array(String)), member : Const, missing_case : String) : Nil
+  groups.each_with_index do |group, index|
+    lists[index].delete(missing_case) if group.member.as(Const).object_id == member.object_id
+  end
+end
+
+# The targets of one tuple position, each with the subtargets of the positions after it
+# (the `type_groups[index].map` blocks of add_subtargets).
+def exhaustive_subtargets(program : SemanticProgram, type_groups : Array(Array(Type)), index : Int32) : Array(ExhaustiveTarget)
+  targets = [] of ExhaustiveTarget
+  type_groups[index].each do |expanded_type|
+    target = exhaustive_target(program, expanded_type)
+    target.add_subtargets(program, type_groups, index + 1)
+    targets << target
+  end
+  targets
+end
+
+# ExhaustivenessChecker.compute_target (exhaustiveness_checker.cr:196-209). The hosted
+# BoolType is the program's one Bool.
+pub def exhaustive_target(program : SemanticProgram, type : Type) : ExhaustiveTarget
+  if type.object_id == program.bool_type.object_id
+    return ExhaustiveBoolTarget.new(type)
+  end
+  if type.is_a?(EnumType)
+    if type.as(EnumType).flags
+      return ExhaustiveTypeTarget.new(type)
+    end
+    return ExhaustiveEnumTarget.new(type)
+  end
+  ExhaustiveTypeTarget.new(type)
+end
+
+# `expand_types` (exhaustiveness_checker.cr:184-190).
+pub def exhaustive_expand_types(type : Type) : Array(Type)
+  types = [] of Type
+  if type.is_a?(UnionType)
+    type.as(UnionType).union_types.each { |member| types << member.devirtualize }
+  else
+    types << type.devirtualize
+  end
+  types
+end
+
+def exhaustive_flags_message(flags_enum : Type) : String
+  "Note that @[Flags] enum can't be proved to be exhaustive by matching against enum members.\nIn particular, the enum #{flags_enum} can't be proved to be exhaustive like that."
+end
+
+def exhaustive_flags_enum?(type : Type) : Bool
+  type.is_a?(EnumType) && type.as(EnumType).flags
+end
+
+# `check_single_exp` after the subject's type is known (exhaustiveness_checker.cr:15-96):
+# nil when every target is covered, else the hosted message. `patterns` holds every
+# condition of every `in`, in order.
+pub def exhaustive_single_message(program : SemanticProgram, cond_type : Type, patterns : Array(ExhaustivePattern)) : String?
+  cond_types = exhaustive_expand_types(cond_type)
+  targets = [] of ExhaustiveTarget
+  cond_types.each { |type| targets << exhaustive_target(program, type) }
+  flags_enum : Type? = nil
+  cond_types.each do |type|
+    if flags_enum.nil? && exhaustive_flags_enum?(type)
+      flags_enum = type
+    end
+  end
+  all_patterns_are_types = true
+  patterns.each do |pattern|
+    all_patterns_are_types = false unless pattern.type_pattern?
+    targets.each { |target| target.cover(pattern) }
+  end
+  targets = targets.reject { |target| target.covered? }
+  return nil if targets.empty?
+
+  if targets.all? { |target| target.is_a?(ExhaustiveTypeTarget) } && all_patterns_are_types
+    return "case is not exhaustive.\n\nMissing types:\n - #{targets.map { |target| target.type.to_s }.join("\n - ")}"
+  end
+
+  if targets.size == 1
+    single = targets.first
+    if single.is_a?(ExhaustiveBoolTarget)
+      return "case is not exhaustive.\n\nMissing cases:\n - #{single.missing_cases.join("\n - ")}"
+    end
+    if single.is_a?(ExhaustiveEnumTarget)
+      return "case is not exhaustive for enum #{single.type}.\n\nMissing members:\n - #{single.as(ExhaustiveEnumTarget).members.map { |member| member.name }.join("\n - ")}"
+    end
+  end
+
+  missing = [] of String
+  targets.each do |target|
+    target.missing_cases.each { |missing_case| missing << missing_case }
+  end
+  msg = "case is not exhaustive.\n\nMissing cases:\n - #{missing.join("\n - ")}"
+  if flags = flags_enum
+    msg = msg + "\n\n" + exhaustive_flags_message(flags)
+  end
+  msg
+end
+
+# `check_tuple_exp` after every element's type is known (exhaustiveness_checker.cr:98-165).
+# `rows` holds, for each `in` condition that is a tuple literal, its element patterns.
+pub def exhaustive_tuple_message(program : SemanticProgram, element_types : Array(Type), rows : Array(Array(ExhaustivePattern))) : String?
+  all_expanded = [] of Array(Type)
+  element_types.each { |type| all_expanded << exhaustive_expand_types(type) }
+  flags_enum : Type? = nil
+  all_expanded.each do |types|
+    types.each do |type|
+      if flags_enum.nil? && exhaustive_flags_enum?(type)
+        flags_enum = type
+      end
+    end
+  end
+  targets = [] of ExhaustiveTarget
+  all_expanded.first.each do |type|
+    target = exhaustive_target(program, type)
+    target.add_subtargets(program, all_expanded, 1)
+    targets << target
+  end
+  rows.each do |patterns|
+    targets.each { |target| target.cover_all(patterns, 0) }
+  end
+  targets = targets.reject { |target| target.drop_covered }
+  return nil if targets.empty?
+
+  missing = [] of String
+  targets.each do |target|
+    target.missing_cases.each { |missing_case| missing << "{#{missing_case}}" }
+  end
+  msg = "case is not exhaustive.\n\nMissing cases:\n - #{missing.join("\n - ")}"
+  if flags = flags_enum
+    msg = msg + "\n\n" + exhaustive_flags_message(flags)
+  end
+  msg
+end

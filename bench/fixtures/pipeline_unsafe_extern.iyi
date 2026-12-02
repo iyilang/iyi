@@ -1,0 +1,11 @@
+# `@[Extern]` makes a struct a C struct the compiler does not check (SPEC.md III.13).
+@[Extern]
+struct Pair
+  @left : Int32
+  @right : Int32
+
+  def initialize(@left : Int32, @right : Int32)
+  end
+end
+
+puts 1

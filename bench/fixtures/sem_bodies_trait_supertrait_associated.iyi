@@ -1,0 +1,56 @@
+trait Bag
+  type Elem
+
+  abstract def items : Array(Elem)
+
+  def one(value : Elem) : Elem
+    value
+  end
+end
+
+trait Sorted : Bag
+  def smallest : Elem
+    items[0]
+  end
+
+  def leading : Array(Elem)
+    kept = [] of Elem
+    kept << items[0]
+    kept
+  end
+end
+
+struct Numbers
+  def items : Array(Int32)
+    [3, 1]
+  end
+end
+
+impl Bag for Numbers
+  type Elem = Int32
+end
+
+impl Sorted for Numbers
+end
+
+struct Shelf(T)
+  def initialize(@item : T)
+  end
+
+  def items : Array(T)
+    [@item]
+  end
+end
+
+impl Bag for Shelf(T) forall T
+  type Elem = T
+end
+
+impl Sorted for Shelf(T) forall T
+end
+
+smallest = Numbers.new.smallest
+leading = Numbers.new.leading
+word = Shelf(String).new("a").smallest
+words = Shelf(String).new("a").leading
+same = Numbers.new.one(2)

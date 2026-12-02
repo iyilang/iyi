@@ -1,3 +1,4 @@
+@[Unsafe("declares the external allocator and process exit")]
 lib LibC
   fun malloc(size : UInt64) : Void*
   fun exit(status : Int32) : NoReturn

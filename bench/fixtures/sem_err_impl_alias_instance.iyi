@@ -1,0 +1,15 @@
+# An alias of an instance is that instance: hosted refuses Box(Int32), a generic struct.
+trait Show
+  abstract def show : String
+end
+
+struct Box(T)
+end
+
+alias Fixed = Box(Int32)
+
+impl Show for Fixed
+  def show : String
+    "shown"
+  end
+end

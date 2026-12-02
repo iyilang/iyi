@@ -1,0 +1,10 @@
+# An implementation of an abstract def with a return type must write one too.
+abstract class Named
+  abstract def name : String
+end
+
+class Thing < Named
+  def name
+    "thing"
+  end
+end

@@ -1,0 +1,51 @@
+# The `new` generated from an `initialize` keeps the initialize's `forall` free variables (hosted
+# new.cr 130-142), and so does the version a default argument expands to (default_arguments.cr
+# 154). std's HMAC.new(algorithm : H.class) reads `H` in its generated `new`; the port dropped the
+# `forall`, so the `new` refused with `undefined constant H`.
+class Digest32
+  def self.tag : String
+    "d32"
+  end
+end
+
+class Digest64
+  def self.tag : String
+    "d64"
+  end
+end
+
+class Mac
+  getter name : String
+
+  def initialize(algorithm : H.class) forall H
+    @name = H.tag
+  end
+end
+
+class Keyed
+  getter name : String
+  getter rounds : Int32
+
+  def initialize(algorithm : H.class, rounds : Int32 = 3) forall H
+    @name = H.tag
+    @rounds = rounds
+  end
+end
+
+class Wrap(T)
+  getter value : T
+  getter name : String
+
+  def initialize(@value : T, algorithm : H.class) forall H
+    @name = H.tag
+  end
+end
+
+puts Mac.new(Digest32).name
+puts Mac.new(Digest64).name
+k = Keyed.new(Digest64)
+puts "#{k.name} #{k.rounds}"
+k2 = Keyed.new(Digest32, 7)
+puts "#{k2.name} #{k2.rounds}"
+w = Wrap.new(5, Digest64)
+puts "#{w.value} #{w.name}"

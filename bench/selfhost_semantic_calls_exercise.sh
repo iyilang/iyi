@@ -331,8 +331,8 @@ prove_mutation "a def with a block argument does not yield" "$MATCH_FILE" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 if prove_mutation "the less specific of two overloads is chosen" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '            break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
-  '            break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' \
+  '          break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
+  '          break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' \
   -- check_specificity_diverge; then
   printf '      hosted: '; cat "$WORK/specificity-expected"
   printf '      mutated: '; cat "$WORK/specificity-actual"

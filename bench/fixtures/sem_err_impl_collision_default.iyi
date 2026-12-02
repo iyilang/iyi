@@ -1,0 +1,20 @@
+trait Named
+  def label : String
+    "name"
+  end
+end
+
+trait Column
+  def label : String
+    "column"
+  end
+end
+
+struct User
+end
+
+impl Named for User
+end
+
+impl Column for User
+end

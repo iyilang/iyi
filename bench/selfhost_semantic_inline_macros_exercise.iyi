@@ -154,7 +154,9 @@ module BenchSelfhostInlineMacrosExercise
     # an explicit generic instance variable its arguments.
     declare_guessed_instance_vars(prog)
     sb = String::Builder.new
-    sb << dump_program_declarations(prog, entry)
+    # The oracle reads an expansion's VirtualFile back to its site (origin_file), so what an
+    # inline macro declares is the entry's here.
+    sb << dump_program_declarations(prog, entry, true)
     prog.types.keys.sorted.each do |name|
       dump_reopened(prog.types[name], sb, entry)
     end

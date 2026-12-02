@@ -3,6 +3,7 @@ module compiler/syntax/ast
 import compiler/foundation/location::{Location}
 import compiler/foundation/enums
 import compiler/syntax/token::{Keyword, TokenKind, NumberKind}
+import std/text
 
 pub enum Visibility : Int32
   Public    = 0
@@ -403,6 +404,36 @@ pub class Nop < ASTNode
   end
 end
 
+# The `else` the hosted literal expander gives an exhaustive `case` written without one
+# (literal_expander.cr:813-815). No source text parses to it. It is typed NoReturn
+# (main_visitor.cr:3851-3854) and lowered to `unreachable` (codegen.cr:2396-2399), unless the
+# hosted cleanup replaced it with a raise because the subject has an enum type
+# (cleanup_transformer.cr:361-385). It prints as the hosted to_s.cr:101-104 prints it.
+pub class Unreachable < ASTNode
+  def initialize
+  end
+
+  def clone_without_location : self
+    Unreachable.new
+  end
+
+  def ==(other : self) : Bool
+    true
+  end
+
+  def ==(other : ASTNode) : Bool
+    other.is_a?(Unreachable)
+  end
+
+  def hash : Int32
+    0
+  end
+
+  def to_s(sb : StringBuilder) : Nil
+    sb << "raise \"unreachable\""
+  end
+end
+
 # The body of a def declared with `@[Primitive(:name)]`: the declarations pass puts this node in place of the
 # def's own (empty) body, the main pass types it by name, and the lowering emits the operation it names. No
 # source text parses to it. The hosted compiler declares it in semantic/ast.cr; it lives with the other nodes
@@ -543,8 +574,14 @@ pub class NumberLiteral < ASTNode
     NumberLiteral.new(@value, @kind)
   end
 
+  # Hosted ast.cr NumberLiteral#== and #hash: literals of one kind are equal by value, an
+  # integer read exactly off its text, a float as a Float64 (`1.0 == 1.00`, `1e2 == 100.0`).
+  # An integer wider than Int64 and UInt64 read here, or a text that does not read, is
+  # compared as text, never as a float, so two distinct integers are never one. The hash
+  # follows the same key.
   def ==(other : self) : Bool
-    (@value == other.value) && (@kind == other.kind)
+    return false unless @kind == other.kind
+    value_key == other.value_key
   end
 
   def ==(other : ASTNode) : Bool
@@ -557,9 +594,26 @@ pub class NumberLiteral < ASTNode
 
   def hash : Int32
     h = 17
-    h = 31 &* h &+ hash_val(@value)
+    h = 31 &* h &+ hash_val(value_key)
     h = 31 &* h &+ hash_val(@kind)
     h
+  end
+
+  # The value the literal's text names, in one spelling per value: an integer in decimal,
+  # a float as Float64 prints it, else the text.
+  def value_key : String
+    if @kind.signed? || @kind.unsigned?
+      if signed = @value.to_i64?
+        return signed.to_s
+      end
+      if unsigned = @value.to_u64?
+        return unsigned.to_s
+      end
+    elsif float = @value.to_f?
+      # -0.0 == 0.0 as Float64 compares them.
+      return float == 0.0 ? "0.0" : float.to_s
+    end
+    @value
   end
 
   def to_s(sb : StringBuilder) : Nil
@@ -3520,6 +3574,9 @@ pub class Def < ASTNode
   # The `->` def of the proc a `defer` registers under the iyi prelude (hosted syntax/ast.cr 1658): it runs
   # only when its frame will never resume.
   property iyi_defer : Bool = false
+  # The promise each caller keeps, from the def's `@[Unsafe(call: "...")]` (hosted
+  # UnsafeCheck.written_contract reads the def's annotation; SPEC.md III.13). A clone keeps it.
+  property unsafe_contract : String? = nil
 
   def calls_super? : Bool
     @calls_super
@@ -3596,6 +3653,7 @@ pub class Def < ASTNode
     # Hosted syntax Def#clone_without_location does not copy previous or next.
     # The semantic reopening copies previous only; iyi cannot reopen that class.
     d.iyi_defer = @iyi_defer
+    d.unsafe_contract = @unsafe_contract
     d
   end
 
@@ -3933,6 +3991,8 @@ pub class ImplDef < ASTNode
   property body : ASTNode
   property type_vars : Array(String)?
   property assoc_types : Array(AssocTypeDecl)?
+  # Hosted ast.cr:2508: the bound written after a `forall` name, `forall T : Show`.
+  property type_var_bounds : Hash(String, ASTNode)? = nil
 
   def initialize(
     @trait : Path = Path.new(""),
@@ -3953,7 +4013,7 @@ pub class ImplDef < ASTNode
     else
       cloned_assoc_types = nil
     end
-    ImplDef.new(
+    copy = ImplDef.new(
       @trait.clone.as(Path),
       @target.clone,
       @body.clone,
@@ -3961,6 +4021,12 @@ pub class ImplDef < ASTNode
       cloned_trait_args,
       cloned_assoc_types
     )
+    if bounds = @type_var_bounds
+      cloned_bounds = Hash(String, ASTNode).new
+      bounds.each { |name, bound| cloned_bounds[name] = bound.clone }
+      copy.type_var_bounds = cloned_bounds
+    end
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -4785,6 +4851,9 @@ pub class Annotation < ASTNode
   property path : Path
   property args : Array(ASTNode)
   property named_args : Array(NamedArgument)?
+  # The module's `@[Unsafe("why")]`, first in its file (hosted ast.cr `iyi_file_mark?`, set by
+  # the parser): it belongs to the file, not to the declaration after it.
+  property iyi_file_mark : Bool = false
 
   def initialize(@path : Path, @args : Array(ASTNode) = [] of ASTNode, @named_args : Array(NamedArgument)? = nil)
   end

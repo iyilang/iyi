@@ -1,0 +1,37 @@
+@[Unsafe("reads the bytes of a string and a variable by address, and keeps the caller contracts it calls")]
+# The control: the operations the pipeline_unsafe_* fixtures write, in a module that says why it
+# handles raw memory, build and run as hosted runs them (SPEC.md III.13).
+import std/indexable
+
+class Shelf
+  def initialize(@items : Array(Int32))
+  end
+
+  @[Unsafe(call: "index is in 0...size")]
+  def pick(index : Int32) : Int32
+    @items[index]
+  end
+end
+
+@[Share]
+class Counter
+  def initialize(@count : Int32)
+  end
+
+  def count : Int32
+    @count
+  end
+end
+
+count = uninitialized Int32
+count = 5
+answer = 7
+address = pointerof(answer)
+address.value = 9
+values = [3, 4]
+puts count
+puts answer
+puts "iyi".to_unsafe[0]
+puts values.unsafe_fetch(1)
+puts Shelf.new([5, 6]).pick(1)
+puts Counter.new(3).count

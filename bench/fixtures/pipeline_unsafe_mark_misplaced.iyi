@@ -1,0 +1,10 @@
+# `@[Unsafe("why")]` marks a module and is the first statement of its file; anywhere else
+# `@[Unsafe]` is a def's caller contract, `@[Unsafe(call: "...")]` (SPEC.md III.13).
+puts 1
+
+@[Unsafe("reads raw memory")]
+def probe : Int32
+  2
+end
+
+puts probe

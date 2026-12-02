@@ -1,0 +1,31 @@
+# Case conditions on the implicit object: `in .red?` under an exhaustive case, `when .name`
+# under a case with a subject, and the same forms inside a tuple condition.
+enum Color
+  Red
+  Green
+end
+
+def name(c : Color)
+  case c
+  in .red?   then "red"
+  in .green? then "green"
+  end
+end
+
+def size(text : String)
+  case text
+  when .empty?                     then 0
+  when .starts_with?("a")          then 1
+  when .is_a?(String)              then 2
+  when .responds_to?(:size), .nil? then 3
+  else                                  4
+  end
+end
+
+def pair(a : Color, b : Bool)
+  case {a, b}
+  in {.red?, true}  then 1
+  in {.red?, false} then 2
+  in {.green?, _}   then 3
+  end
+end

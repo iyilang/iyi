@@ -1,0 +1,24 @@
+# An exhaustive case over a Bool as the last expression of a def with a non-Nil
+# return type: the added arm types NoReturn, so the def is Int32, not Int32 | Nil.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+struct Bool
+  def ===(other : Bool) : Bool
+    other ? self : !self
+  end
+end
+
+def flag : Bool
+  true
+end
+
+def code(b : Bool) : Int32
+  case b
+  in true  then 7
+  in false then 3
+  end
+end
+
+LibC.exit(code(flag))

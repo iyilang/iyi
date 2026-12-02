@@ -1,0 +1,12 @@
+import impl_orphan/home::*
+
+trait Here
+end
+
+struct Entry
+  # A file with no module header is one unit: the rule says nothing in it.
+  impl Here for Int32
+  end
+end
+
+x = Mine.new(1)

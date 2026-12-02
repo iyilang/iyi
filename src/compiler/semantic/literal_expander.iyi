@@ -31,13 +31,12 @@ module compiler/semantic/literal_expander
 # subject, `it` takes the temporary, and the branch's own `it`s are renamed to
 # the temporary in a copy. A `case` with no subject keeps each condition as
 # written. A missing `else` stays `Nop` here, which is what the hosted pass
-# leaves too.
+# leaves too, except in an exhaustive `case` (`case ... in`), whose missing
+# `else` is an `Unreachable` node (literal_expander.cr:813-815).
 #
 # Not ported, named here rather than left out silently:
 # - `case` with a tuple subject (`case a, b`): the walk leaves that `case` as
 #   written, because the hosted pass zips its tuple against each `when` tuple.
-# - an exhaustive `case` with no `else`, which the hosted pass fills with an
-#   `Unreachable` node; the port has no such node.
 # - a `when` condition that is an implicit receiver (`when .foo`), which the
 #   hosted pass refuses.
 # - multiple assignment, op-assign, `select`, regex and proc literals, none yet
@@ -50,10 +49,14 @@ module compiler/semantic/literal_expander
 
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/syntax/ast::{ASTNode, Arg, And, ArrayLiteral, Assign, BoolLiteral, Block, Call, Case, Cast, CharLiteral, ClassVar, Def, EnumDef, Expressions, Generic, HashLiteral, If, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, Metaclass, MultiAssign, NilLiteral, Nop, Not, NumberLiteral, Or, Path, RangeLiteral, Select, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeOf, Underscore, Var, When}
-import compiler/syntax/ast::{ProcLiteral, ProcPointer}
+import compiler/syntax/ast::{ImplicitObj, NilableCast, ProcLiteral, ProcPointer, RespondsTo, Unreachable}
 import compiler/syntax/transformer::{Transformer}
 
 pub class LiteralExpander < Transformer
+  # The node the body typer is expanding. Set, an exhaustive `case` inside it is left as
+  # written, for the typer's own visit to check (MainVisitor#visit(Case)).
+  property root : ASTNode? = nil
+
   def initialize(@program : NormalizerProgram)
   end
 
@@ -72,6 +75,11 @@ pub class LiteralExpander < Transformer
   end
 
   def transform(node : Case) : ASTNode
+    if node.exhaustive
+      if root = @root
+        return node unless root.object_id == node.object_id
+      end
+    end
     expanded = expand_case(node)
     expanded.transform(self)
   end
@@ -141,6 +149,14 @@ pub class LiteralExpander < Transformer
   # its members, so a case in an enum's method is lowered too.
   def transform(node : EnumDef) : ASTNode
     transform_many(node.members)
+    node
+  end
+
+  # The shared transformer returns a proc literal as written. The hosted walk
+  # (Transformer#transform(ProcLiteral)) enters the body, not the arguments, so
+  # a literal inside `->(x) do ... end` is lowered too.
+  def transform(node : ProcLiteral) : ASTNode
+    node.def.body = node.def.body.transform(self)
     node
   end
 
@@ -384,6 +400,9 @@ pub class LiteralExpander < Transformer
       i += 1
     end
     chain = else_or_nop(node.else, it_subject)
+    if node.exhaustive && node.else.nil?
+      chain = Unreachable.new
+    end
     i = node.whens.size - 1
     while i >= 0
       chain = when_chain(node.whens[i], bodies[i], subject, chain, tuple_temps)
@@ -513,6 +532,39 @@ pub class LiteralExpander < Transformer
   end
 
   def case_when_test(right_side : ASTNode, cond : ASTNode) : ASTNode
+    # Hosted check_implicit_obj (literal_expander.cr 1139-1144, 1172-1185): a condition on
+    # the implicit object (`in .red?`, `when .is_a?(T)`, `when .!`) is that condition on
+    # the subject.
+    if cond.is_a?(Call) && cond.as(Call).obj.is_a?(ImplicitObj)
+      implicit_call = cond.clone.as(Call)
+      implicit_call.obj = right_side
+      return implicit_call
+    end
+    if cond.is_a?(RespondsTo) && cond.as(RespondsTo).obj.is_a?(ImplicitObj)
+      implicit_responds = cond.clone.as(RespondsTo)
+      implicit_responds.obj = right_side
+      return implicit_responds
+    end
+    if cond.is_a?(IsA) && cond.as(IsA).obj.is_a?(ImplicitObj)
+      implicit_is_a = cond.clone.as(IsA)
+      implicit_is_a.obj = right_side
+      return implicit_is_a
+    end
+    if cond.is_a?(Cast) && cond.as(Cast).obj.is_a?(ImplicitObj)
+      implicit_cast = cond.clone.as(Cast)
+      implicit_cast.obj = right_side
+      return implicit_cast
+    end
+    if cond.is_a?(NilableCast) && cond.as(NilableCast).obj.is_a?(ImplicitObj)
+      implicit_nilable = cond.clone.as(NilableCast)
+      implicit_nilable.obj = right_side
+      return implicit_nilable
+    end
+    if cond.is_a?(Not) && cond.as(Not).exp.is_a?(ImplicitObj)
+      implicit_not = cond.clone.as(Not)
+      implicit_not.exp = right_side
+      return implicit_not
+    end
     if cond.is_a?(NilLiteral)
       return IsA.new(right_side, Path.global(["Nil"] of String))
     end

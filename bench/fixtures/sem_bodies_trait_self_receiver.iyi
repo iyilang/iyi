@@ -1,0 +1,43 @@
+# `self` in a trait's default method is the receiver, also where the type beside it is
+# read in the trait's instance: `Wrapped(self, Elem)` on `Ints` is `Wrapped(Ints, Int32)`,
+# not `Wrapped(Source(Int32), Int32)` (hosted restrictions.cr:866-869).
+struct Wrapped(I, T)
+  def initialize(@inner : I, @sample : T)
+  end
+
+  def inner : I
+    @inner
+  end
+end
+
+trait Source
+  type Elem
+
+  abstract def first : Elem
+
+  def wrapped : Wrapped(self, Elem)
+    Wrapped(self, Elem).new(self, first)
+  end
+
+  def paired(&func : Elem -> U) : Wrapped(self, U) forall U
+    Wrapped(self, U).new(self, func.call(first))
+  end
+end
+
+struct Ints
+  def initialize(@value : Int32)
+  end
+end
+
+impl Source for Ints
+  type Elem = Int32
+
+  def first : Int32
+    @value
+  end
+end
+
+a = Ints.new(1).wrapped
+b = a.inner
+c = Ints.new(2).paired { |x| "s" }
+d = c.inner

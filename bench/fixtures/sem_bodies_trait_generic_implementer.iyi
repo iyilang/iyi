@@ -1,0 +1,61 @@
+# A generic type implements a trait once for every instantiation, so an instance is
+# accepted where the trait is expected and a call through the trait reaches each
+# instance's method. The second impl is written after `Box(Int32)` exists, and reaches
+# it all the same (hosted GenericType#include over each instantiated type).
+trait Show
+  abstract def show : String
+end
+
+trait Sized
+  abstract def size : Int32
+
+  def empty? : Bool
+    size == 0
+  end
+end
+
+class Box(T)
+  def initialize(@value : T)
+  end
+end
+
+class Pair(A, B)
+  def initialize(@first : A, @second : B)
+  end
+end
+
+impl Show for Box(T) forall T
+  def show : String
+    "box"
+  end
+end
+
+impl Show for Pair(X, Y) forall X, Y
+  def show : String
+    "pair"
+  end
+end
+
+def render(value : Show) : String
+  value.show
+end
+
+def measure(value : Sized) : Int32
+  value.size
+end
+
+early = Box.new(1)
+
+impl Sized for Box(T) forall T
+  def size : Int32
+    1
+  end
+end
+
+a = render(early)
+b = render(Box.new("two"))
+c = render(Pair.new(3, "four"))
+d = measure(early)
+e = early.empty?
+shown = [Box.new(1), Box.new("two"), Pair.new(3, "four")] of Show
+f = shown[0].show

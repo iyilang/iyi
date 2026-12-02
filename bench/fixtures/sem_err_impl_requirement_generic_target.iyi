@@ -1,0 +1,12 @@
+trait Go
+  abstract def go(x : Int32 | String) : Int32
+end
+
+struct Box(T)
+end
+
+impl Go for Box(T) forall T
+  def go(x : Int32) : Int32
+    1
+  end
+end

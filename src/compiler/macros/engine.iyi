@@ -42,6 +42,10 @@ pub class MacroEngine
   @host_flags : Array(String)?
   @target_from_host : Bool
   property confinement : MacroConfinement? = nil
+  # Answers `@top_level.has_constant?` in a macro call's body, as site_report's
+  # `top_level_names` does at an inline site (hosted interpreter.cr 739-740: `@top_level`
+  # is the program's TypeNode wherever a macro runs). Set from the normalizer by expand_or_failure.
+  property top_level_names : Proc(String, Bool)? = nil
 
   # Resolve the default target only when a report needs it. A normalizer can
   # supply its per-program host flags before the first expansion.
@@ -95,9 +99,10 @@ pub class MacroEngine
   # Expands one call of a macro and reports each top-level site with the text
   # it expanded to. The sites share one interpreter, so variables and fresh
   # names carry from one site to the next, as they do within one expansion.
-  def report(a_macro : Macro, call : Call) : MacroReport
-    interp = MacroInterpreter.new(call.block, flags, "<Program>", host_flags_now)
+  def report(a_macro : Macro, call : Call, path_lookup : Proc(Path, ASTNode?)? = nil) : MacroReport
+    interp = MacroInterpreter.new(call.block, flags, "<Program>", host_flags_now, path_lookup)
     interp.confinement = @confinement
+    interp.top_level_names = @top_level_names
     interp.macro_file = MacroEngine.file_of(a_macro.location)
     interp.bind_args(a_macro, call)
 
@@ -148,12 +153,13 @@ pub class MacroEngine
   # parameters in scope at the site: the instantiated owner's and the free
   # variables of the def the site is written in (hosted macros.cr 143-147:
   # expand_macro(node, scope, path_lookup, free_vars, a_def)). None at the top
-  # level and in a type body.
-  def site_report(site : ASTNode, scope_name : String = "<Program>", bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil) : MacroReport
+  # level and in a type body. `top_level_names` answers `@top_level.has_constant?`.
+  def site_report(site : ASTNode, scope_name : String = "<Program>", bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, top_level_names : Proc(String, Bool)? = nil) : MacroReport
     interp = MacroInterpreter.new(nil, flags, scope_name, host_flags_now, path_lookup)
     interp.confinement = @confinement
     interp.macro_file = MacroEngine.file_of(site.location)
     interp.type_facts = facts
+    interp.top_level_names = top_level_names
     if bound = bindings
       interp.bind_free_vars(bound)
     end
@@ -192,9 +198,10 @@ pub class MacroEngine
 
   # The expansion, or the failure that stopped it: a macro that raises, or one that calls a macro method this
   # engine does not port. A caller that can refuse the call where it is written answers with this.
-  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram) : ASTNode | MacroFailure
+  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil) : ASTNode | MacroFailure
     use_host_flags(normalizer.host_flags)
-    rep = report(a_macro, call)
+    @top_level_names = normalizer.top_level_names
+    rep = report(a_macro, call, path_lookup)
     if f = rep.failure
       return f
     end
@@ -203,6 +210,7 @@ pub class MacroEngine
       file = loc.filename
     end
     parser = Parser.new(rep.output, file)
+    parser.macro_expansion = true
     node = parser.parse
     Normalizer.new(normalizer).normalize(node)
   end

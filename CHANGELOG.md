@@ -728,6 +728,104 @@
   `bench/native_opt_exercise.sh` gains sections 2g and 2h and goes from 25
   to 101 broken copies caught.
 
+- **Stage one compiles an exhaustive `case` (`case ... in`).** The port's
+  literal expander gives one written without an `else` the hosted
+  `Unreachable` arm, which types NoReturn and lowers to `unreachable`, so a
+  def whose last expression is such a `case` has the arms' type and not one
+  with Nil. The body typer runs the hosted exhaustiveness check
+  (`src/compiler/semantic/exhaustiveness.iyi`, a port of
+  `exhaustiveness_checker.cr` for single and tuple subjects, with the same
+  messages) and, when the subject has an enum type, replaces the arm with
+  `raise "Unhandled case: enum value outside of defined enum members"` as
+  the hosted cleanup does. A nested exhaustive `case` is left for its own
+  visit, so it is checked too. `samples/iyi/config.iyi` and
+  `samples/iyi/errors.iyi` now build and run the same under stage one.
+  Fixtures: `lower_case_exhaustive_{union,bool,enum}` and
+  `sem_err_case_in_{union,enum,bool,constant,nested}`.
+
+- **Stage one checks abstract defs.** A concrete class that left an inherited
+  abstract def unwritten was built and run; the port now runs the hosted
+  `AbstractDefChecker` after the declarations
+  (`src/compiler/semantic/abstract_def_checker.iyi`): every abstract class,
+  module and trait, each type that inherits or includes it, an implementation
+  matched by name, block arity, positional parameters, named parameters,
+  splats, defaults and restrictions, a generic base read in the subtype's
+  instance, and the implementation's return type, with the hosted messages
+  ("abstract `def Base#visit(&)` must be implemented by One", "this method
+  must return ..."). A comparison the pass cannot read is refused by name.
+  The hosted positional-parameter-name warning changes no verdict and is not
+  reported. Fixtures: `sem_err_abstract_def_*` (13 rules) and the accepted
+  `lower_abstract_def_implemented`; `bench/selfhost_semantic_exercise.sh`
+  gains three broken copies (checker skipped, arity ignored, restriction
+  ignored).
+
+- **An exhaustive `case` is checked only where the hosted cleanup reaches
+  it.** A def whose parameter is restricted to part of a union and whose
+  exhaustive `case` covers what live calls pass was refused under stage one:
+  the definition probe, typed under `if false`, instantiated it with the
+  whole restriction. The body typer now leaves a branch a literal condition
+  never takes unchecked, as the hosted cleanup does not walk it, and keeps
+  an instantiation first typed there waiting until live code reaches it.
+  Fixture: `lower_case_exhaustive_restricted`, with two broken copies in
+  `bench/selfhost_semantic_exercise.sh`.
+
+- **The port's parser reads `in .red?`.** A `.name` condition under a
+  `case` with a subject is a call on the implicit object, as in the hosted
+  `parse_when_expression`, also inside a tuple condition, and a keyword that
+  ends an expression (`then`) ends a call's arguments without parentheses.
+  Fixture: `expr_case_in_predicate` in `bench/selfhost_parser_exercise.sh`.
+
+- **The port's abstract-def check reads `extend` and looks return types up
+  where they are written.** `extend M` (and `extend self`, and a module
+  extending a module) makes the metaclass one of M's including types, so
+  `class C; extend M; end` without `def self.f` is refused as hosted refuses
+  it ("must be implemented by C.class", "M:Module"). Return types were
+  compared by spelling for a generic base: each is now looked up in its own
+  def's scope, the base's parameters bound by the subtype's instance, so
+  `Foo` against a nested `Sub::Foo`, or `U | Nil` against a nested `Nil`, is
+  refused with the hosted message; "can't resolve return type X" takes the
+  hosted text. Defaults compare by value as hosted `NumberLiteral#==` does
+  (`1.0` and `1.00`, `1e2` and `100.0`). A superclass's `macro inherited`,
+  which the port does not expand, is refused by name. Fixtures:
+  `sem_err_abstract_def_{extend,extend_self,return_scope,return_nested_nil,return_generic,return_unresolved}`
+  and new accepted controls in `lower_abstract_def_implemented`.
+
+- **The port's `parse_case` takes the hosted rules.** The first arm decides
+  whether a case is exhaustive: a later `in` after `when`, or `when` after
+  `in`, is refused ("expected 'when', not 'in'"), as is an `else` in
+  `case ... in`, an `in` without a subject, a splat in a tuple subject, an
+  `in` pattern that is not a type, bool, nil or `.question?`, and a constant
+  arm written twice ("duplicate when X in case", for `when` too, by value).
+  Rows and five broken copies in `bench/selfhost_parser_exercise.sh`.
+
+- **`in .red?` types.** A condition on the implicit object is that
+  condition on the subject (hosted `check_implicit_obj`), so `.red?` arms
+  reach the enum exhaustiveness check ("case is not exhaustive for enum
+  Color"). Fixtures: `lower_case_exhaustive_enum_predicate`,
+  `sem_err_case_in_enum_predicate`, `sem_err_case_in_tuple`.
+
+- **The body typer leaves unchecked what the hosted cleanup never walks.**
+  Besides a literal condition, the branch an `unless`, a parenthesized
+  literal, an `&&` or `||` of literals, an `is_a?` or `responds_to?` the
+  type decides, or a Nil-typed condition never takes, and what follows a
+  `return`, `break`, `next` or NoReturn expression. The lowering folds a
+  parenthesized literal condition (`if (false)`) as well, so the branch it
+  never takes is not lowered and the module is the hosted one. Fixture:
+  `lower_case_exhaustive_dead`; a transitive dead-branch probe; broken
+  copies in `bench/selfhost_semantic_exercise.sh` and
+  `bench/selfhost_lower_core_exercise.sh`.
+
+- **A port pass that runs after the files are visited reads each name with
+  the imports of the file that wrote it.** A `&.` block took no location, so
+  its body was typed with the callee's imports: `items.any?(&.is_a?(Marker))`
+  with `Marker` imported was "undefined constant Marker" (it stopped the
+  port's own `parse_case` at "undefined constant Splat"); the block now sits
+  at its `&`, as hosted puts it. The abstract-def check looked up return
+  types and restrictions with whichever file's imports were in force last,
+  so `std/slice`'s `SliceIterator#next : T | Stop` was "can't resolve return
+  type". Fixtures: `pipeline_import_shorthand`, `pipeline_import_return`
+  (pipeline section 4h).
+
 ### Changed
 
 - **The AArch64 native backend folds addressing and drops the frame of a
@@ -1108,6 +1206,79 @@
   typed pipeline. `bench/fixtures/lowcall_block_arg_kept.iyi` holds the
   name of a def that takes an argument and keeps its block, which no
   fixture had.
+
+- **The self-hosted front end binds traits and impls as the hosted
+  compiler does.** An impl binds its `forall` names to the target's
+  parameters, answers its trait's associated types once (resolved beside a
+  free variable, under one and through a supertrait, with `self` read as the
+  receiver), and may name an alias of the generic type itself as its target;
+  an alias of anything else (an instance, a union, a proc) is refused with
+  the hosted text, and a plain target names the type its alias stands for.
+  Impls are checked
+  where they are written: the orphan rule, supertraits, requirements
+  (compared as the hosted lookup reads them, block arities included) and
+  collisions between traits, where a type's own method answers every trait
+  that defaults it. A type is accepted where a trait it implements is
+  expected, generic implementers included, and a call through a trait-typed
+  value, or on a virtual receiver, gains an arm for every implementer or
+  subclass made after it was typed (hosted `Call#on_new_subclass`), which
+  also fixes an older stage-one miscompile where a late subclass's override
+  was never called; lowering refuses by name a dispatched call whose targets
+  miss an implementer or a concrete subclass. `derive` runs its macro on the
+  declaration's name and its
+  fields' types as hosted names them, and macro output is in no file for the
+  declaration dumps. Two overloads each as strict as the other are one
+  signature, the later replacing the earlier. In stage one, a call with no
+  receiver inside a class method is dispatched against the metaclass's type
+  id, so `"#{x}"` with `x : String?` no longer traps;
+  `samples/iyi/collections.iyi`, `generics.iyi` and `derive.iyi` now run equal
+  to hosted on macOS arm64. Ninety-six new `bench/fixtures/sem_*`,
+  `semdecl_impl_*`, `lowcall_dispatch_class_method_arg`,
+  `pipeline_trait_late_implementer` and `pipeline_virtual_late_subclass`
+  fixtures hold this, and the semantic gate
+  gains proofs that an impl the hosted pass refuses is not accepted (its
+  mutation detector no longer counts three error fixtures as accepted by the
+  unmutated driver). What is still refused by name is listed in
+  `src/compiler/semantic/CALLS_PARITY.md`.
+
+- **The self-hosted front end reads `self`, type parameters, aliases and
+  `@top_level` where hosted reads them.** A `self` inside a def's annotation
+  (`def self.values : Array(self)` on `Enum`, a superclass's class method)
+  is the receiver the def is typed for, not the type that defines it (hosted
+  `Call#lookup_node_type`, `TypeLookup#lookup(Self)`); a proc restriction
+  that names a generic's type parameter (`@func : T -> Bool` of
+  `SelectIterator(I, T)`) is read at the receiver instance's arguments; an
+  alias of a generic instance written as a value (`Bytes.new(n)`) names the
+  instance's metaclass; `@top_level.has_constant?` answers from the
+  program's types in a type body, a def body and a macro's body, so
+  `std/socket`'s waits are declared; `@ivar = uninitialized T` is typed in a
+  def body; a trait's class method passes no self in the lowering;
+  `algorithm : H.class forall H` binds `H`; and the `new` generated from an
+  `initialize` (and its default-argument version) keeps the initialize's
+  `forall` names and caller promise (hosted `new.cr` 130-142,
+  `default_arguments.cr` 154). `samples/iyi/enums.iyi` and
+  `std_iterator.iyi` run under stage one as hosted runs them; `socket.iyi`
+  and `cores.iyi` stop at their next refusal by name. Pipeline section 4i
+  holds each fix with a fixture and a broken copy both compilers refuse,
+  and four `bench/fixtures/sem_bodies_*` fixtures hold the typed tree
+  against hosted's.
+
+- **The self-hosted front end refuses unsafe code in a module not marked
+  `@[Unsafe]`, as hosted does (SPEC.md III.13).** The port of hosted's
+  `UnsafeCheck` (`src/compiler/semantic/unsafe_check.iyi`) walks the typed
+  program before it is lowered and refuses, with hosted's sentence, a value
+  whose type is or holds a `Pointer`, `uninitialized`, a `lib`, a call into
+  one, a `fun`, `asm`, `@[Primitive]`, a call to a def whose caller keeps an
+  `@[Unsafe(call: "...")]` promise (its own or the abstract def's it
+  implements), `@[Extern]`, a type's `@[Share]` and `@[UnsafeReach]`, in a
+  `.iyi` module without `@[Unsafe("why")]`; what the compiler wrote (an
+  array literal's expansion, a definition-site probe) and a def typed with
+  a `Pointer` its caller chose are exempt, as in hosted. A module's mark
+  without one reason, a misplaced `@[Unsafe("why")]` and `@[Unsafe(call:)]`
+  on a type are refused too. Stage one built such a program before.
+  Pipeline section 4j holds one fixture per rule against hosted's message,
+  two controls that run as hosted runs them, and a broken copy with the
+  check skipped that the gate catches.
 
 - **A freestanding wasm `--release` drops DWARF and keeps function names
   (#221).** The link adds `wasm-ld --strip-debug` when `--release` was given

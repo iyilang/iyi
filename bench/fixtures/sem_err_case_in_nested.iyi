@@ -1,0 +1,15 @@
+# An exhaustive case nested in another's branch is checked by its own visit
+# (main_visitor.cr:3760-3779, cleanup_transformer.cr:345-357).
+def flag : Bool
+  true
+end
+
+x = flag ? 1 : 'a'
+y = flag ? 'b' : 2
+case x
+in Int32
+  case y
+  in Char then 1
+  end
+in Char then 2
+end

@@ -16,6 +16,7 @@ import compiler/syntax/ast::{ASTNode, Annotation, Nop, Expressions, ClassDef, Mo
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
 import compiler/semantic/top_level::{SemanticProgram, TopLevelVisitor, dir_of, normalize_path}
 import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
+import compiler/semantic/abstract_def_checker::{check_abstract_defs}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/backend/backend::{Backend, BuildRequest}
@@ -27,7 +28,7 @@ import compiler/macros/interpreter::{MacroInterpreter}
 import compiler/macros/engine::{MacroEngine}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
-import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, lower_program, native_objects, link_program, link_names, refusal_table, lowering_table}
+import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_names, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/proc::{relative_filename}
 
@@ -203,6 +204,7 @@ pub class Compiler
         end
         tl.finish
         declare_guessed_instance_vars(prog)
+        check_abstract_defs(prog)
 
         mv = MainVisitor.new(prog)
         funs.each do |fd|
@@ -351,7 +353,10 @@ pub class Compiler
     typed_start("bodies")
 
     bodies = group do |g|
-      task = g.spawn { type_bodies(typed) }
+      task = g.spawn do
+        type_bodies(typed)
+        check_unsafe(typed)
+      end
       task.value
     end
     if live = stream
@@ -561,6 +566,7 @@ pub class Compiler
     # The program is read the way the declarations gate reads one (bench/selfhost_semantic_declarations_exercise.iyi):
     # the loader's search path, and the entry's project root (its header root, else its directory).
     entry = resolved[resolved.size - 1]
+    prog.entry_file = entry.filename
     prog.search_path = loader.iyi_path.entries
     prog.project_root = IyiPath.header_root_of(entry.filename, entry.source) || dir_of(entry.filename)
     # The prelude is declared before every other unit, as the declarations driver loads it first: the prelude's names are

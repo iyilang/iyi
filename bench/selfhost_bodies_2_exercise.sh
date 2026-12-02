@@ -37,15 +37,15 @@ body_prove prove_mutation_all "a refused body with declared return is cached" "$
   "remember_def_instance(cache_key, target_def," \
   "nil # " -- bodies_at_floor || status=1
 body_prove prove_mutation "a generic pointer restriction is not bound from the receiver" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  "            arg = ArgRestriction.lookup_bound(ts, scope, arg_node, owner)" \
-  "            arg = ArgRestriction.lookup_bound(ts, scope, arg_node, owner)
+  "            arg = ArgRestriction.lookup_bound(ts, scope, arg_node, owner, self_type)" \
+  "            arg = ArgRestriction.lookup_bound(ts, scope, arg_node, owner, self_type)
             arg = LookupError.new(\"unbound\") if arg.is_a?(Type)" -- bodies_at_floor || status=1
 body_prove prove_mutation "a splat call is not resolved by the calls lookup" "$REPO/src/compiler/semantic/match.iyi" \
   "    splat = definition.splat_index" \
   "    splat = definition.splat_index
     return MatchAttempt.none unless splat.nil?" -- bodies_at_floor || status=1
 body_prove prove_mutation "a union restriction is not instantiated from its members" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  "      return ArgRestriction.lookup_union(ts, scope, node.as(Union), owner)" \
+  "      return ArgRestriction.lookup_union(ts, scope, node.as(Union), owner, self_type)" \
   "      return LookupError.new(\"unbound union\")" -- bodies_at_floor || status=1
 body_prove prove_mutation "pointer_set types the assigned value" "$MAIN_VISITOR" \
   "set_type(node, pst)" \
@@ -83,10 +83,10 @@ CRYSTAL_PATH="$REPO_NATIVE/src" "$CRYSTAL" build -Di_know_what_im_doing -o "$WOR
 "$WORK/union_calls_oracle$EXE" "$REPO_NATIVE/bench/fixtures/semcall_match_union_generic.iyi" > "$WORK/union_calls.hosted" || exit 1
 generic_union_matches_hosted || status=1
 body_prove prove_mutation "a generic union member retains its arguments" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  "      member = ArgRestriction.lookup_bound(ts, scope, node.types[i], owner)" \
+  "      member = ArgRestriction.lookup_bound(ts, scope, node.types[i], owner, self_type)" \
   "      member_node = node.types[i]
       member_node = member_node.as(Generic).name if member_node.is_a?(Generic)
-      member = ArgRestriction.lookup_bound(ts, scope, member_node, owner)" -- generic_union_matches_hosted || status=1
+      member = ArgRestriction.lookup_bound(ts, scope, member_node, owner, self_type)" -- generic_union_matches_hosted || status=1
 type_lookup_at_expected() {
   if ! "$IYI" build -o "$WORK_NATIVE/type_lookup_probe$EXE" "$REPO_NATIVE/bench/selfhost_type_lookup_probe.iyi" > "$WORK/type_lookup_probe.build.log" 2>&1; then
     body_build_failed "$WORK/type_lookup_probe.build.log"
@@ -388,10 +388,12 @@ free_types_at_floor() {
   [ -n "$floor" ] && [ "$matched" -ge "$floor" ]
 }
 body_prove prove_mutation "a callee's free types are unavailable to body and return lookup" "$MAIN_VISITOR" \
-  "      if bound = @def_free_types[cd]?
-        found = ArgRestriction.lookup_free(type_node_system(@program), @current_type, node, owner, bound)" \
-  "      if bound = @def_free_types[cd]?
-        found = LookupError.new(\"unbound\")" -- free_types_at_floor || status=1
+  "    if cd = @current_def
+      free = @def_free_types[cd]?
+    end" \
+  "    if cd = @current_def
+      free = nil
+    end" -- free_types_at_floor || status=1
 block_free_output_at_floor() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
   for name in sem_bodies_block_free_output sem_bodies_block_free_body; do

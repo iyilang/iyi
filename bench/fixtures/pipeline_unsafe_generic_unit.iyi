@@ -1,0 +1,11 @@
+module pipeline_unsafe_generic_unit
+
+# Not marked: a generic class that pipeline_unsafe_generic.iyi instantiates with a Pointer.
+pub class Holder(T)
+  def initialize(@value : T)
+  end
+
+  def value : T
+    @value
+  end
+end

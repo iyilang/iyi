@@ -1,0 +1,9 @@
+# A generic abstract class's parameter is read as the subclass's instance gives it.
+abstract class Box(T)
+  abstract def put(item : T)
+end
+
+class IntBox < Box(Int32)
+  def put(item : String)
+  end
+end

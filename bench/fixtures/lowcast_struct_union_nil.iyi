@@ -1,3 +1,4 @@
+@[Unsafe("declares the external process exit")]
 lib LibC
   fun exit(status : Int32) : NoReturn
 end

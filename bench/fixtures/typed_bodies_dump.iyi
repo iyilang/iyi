@@ -82,6 +82,7 @@ declare_guessed_instance_vars(program)
 visitor = MainVisitor.new(program)
 visitor.total = true
 node.accept(visitor)
+visitor.recalculate_subclass_calls
 RecursiveStructChecker.new(program).run
 count = 0
 visitor.typed_instances.each do |instance|

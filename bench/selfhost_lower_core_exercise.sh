@@ -131,7 +131,9 @@ passed=0
 # wait by name; the gate fails if one starts to match.
 # The pointer-union fixture's allocator also differs in its metaclass type-id load;
 # its hosted symbol and the naming mutation are checked independently below.
-KNOWN_DIVERGED="lower_string_nonascii lower_name_pointer_union"
+# lower_abstract_def_implemented differs in two symbol names only (NEEDS.md, lowering
+# core: the default new of a subclass of a generic instance, and splat parameter names).
+KNOWN_DIVERGED="lower_string_nonascii lower_name_pointer_union lower_abstract_def_implemented"
 
 # A failed compiler or missing oracle module must count as a divergence. Keep
 # the same counter path in this direct negative control and the fixture loop.
@@ -905,6 +907,10 @@ if "$WORK/port$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_trait.iyi" "$WORK_N
     'if node.is_a?(AssocTypeDecl)' 'if false && node.is_a?(AssocTypeDecl)' -- lower_core_check lower_trait_assoc '^lower: visit\(AssocTypeDecl\) \(hosted codegen\.cr\) is not ported yet$' || status=1
   prove_mutation "logical temporary loses static truthiness" "$REPO/src/compiler/lower/lower.iyi" \
     '    return static_condition(low, node.as(Assign).value)' '    return nil' -- lower_core_check context-assert 'CONTEXT FAILED: assignment lost static truthiness' || status=1
+  prove_mutation "a parenthesized literal condition loses static truthiness" "$REPO/src/compiler/lower/lower.iyi" \
+    '  return inner.as(BoolLiteral).value if inner.is_a?(BoolLiteral)' '  return nil if inner.is_a?(BoolLiteral)' -- lower_core_check context-assert 'CONTEXT FAILED: a parenthesized literal lost static truthiness' || status=1
+  prove_mutation "a parenthesized expression carries its child's truthiness" "$REPO/src/compiler/lower/lower.iyi" \
+    $'    return false if paren_t && paren_t.nil_type?\n    return nil' '    return static_condition(low, node.as(Expressions).expressions.first)' -- lower_core_check context-assert "CONTEXT FAILED: a parenthesized expression carried its child's truthiness" || status=1
 else
   echo "FAIL: trait fixture does not match the hosted module"
   status=1
@@ -1190,8 +1196,7 @@ headed_late_ir() {
   [ -s "$WORK/headed.ll" ] || return 1
   awk "$CALL_TYPES" "$WORK/headed.ll" > "$WORK/headed.rewritten.ll" || return 1
   "$portbin" oracle "$WORK_NATIVE/headed.rewritten.ll" > "$WORK/headed.hostnorm" 2> "$WORK/headed.oracle.err" || { cat "$WORK/headed.oracle.err"; return 2; }
-  awk '1' "$pre/iyi/prelude.iyi" "$fix" > "$WORK/headed.combined.iyi"
-  "$portbin" emit "$WORK_NATIVE/headed.combined.iyi" "$WORK_NATIVE/headed.ll" > "$WORK/headed.port.ll" 2> "$WORK/headed.port.err" || { cat "$WORK/headed.port.err"; return 2; }
+  "$portbin" emit "$(native_path "$fix")" "$WORK_NATIVE/headed.ll" "$(native_path "$pre")/iyi/prelude.iyi" > "$WORK/headed.port.ll" 2> "$WORK/headed.port.err" || { cat "$WORK/headed.port.err"; return 2; }
   "$PY" - "$WORK_NATIVE/headed.hostnorm" "$WORK_NATIVE/headed.port.ll" << 'PY' || return 1
 import sys
 def grab(text):
@@ -1262,8 +1267,7 @@ string_fields_ir() {
   if [ "$HOST_ID" != darwin-arm64 ]; then target=(--cross-compile --target aarch64-apple-darwin); output="$WORK_NATIVE/sfields.o"; fi
   IYI_PATH="$(native_path "$pre")" "$IYI" build ${target[@]+"${target[@]}"} --emit llvm-ir --no-debug -o "$output" "$(native_path "$fix")" > "$WORK/sfields.hosted.log" 2>&1 || { cat "$WORK/sfields.hosted.log"; return 2; }
   [ -s "$WORK/sfields.ll" ] || return 1
-  awk '1' "$pre/iyi/prelude.iyi" "$fix" > "$WORK/sfields.combined.iyi"
-  "$portbin" emit "$WORK_NATIVE/sfields.combined.iyi" "$WORK_NATIVE/sfields.ll" > "$WORK/sfields.port.ll" 2> "$WORK/sfields.port.err" || { cat "$WORK/sfields.port.err"; return 2; }
+  "$portbin" emit "$(native_path "$fix")" "$WORK_NATIVE/sfields.ll" "$(native_path "$pre")/iyi/prelude.iyi" > "$WORK/sfields.port.ll" 2> "$WORK/sfields.port.err" || { cat "$WORK/sfields.port.err"; return 2; }
   "$PY" - "$WORK_NATIVE/sfields.ll" "$WORK_NATIVE/sfields.port.ll" << 'PY' || return 1
 import sys
 def lines(text):

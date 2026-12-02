@@ -1,0 +1,121 @@
+# Abstract defs the checker accepts, each implemented as the hosted
+# AbstractDefChecker allows: by a subclass of an abstract subclass, through an
+# included module, with a wider restriction, with the default the abstract def
+# gives, with a splat for its parameters, and in a generic base's instance; a default
+# equal by value (`1.0` and `1.00`, `1e2` and `100.0`, ast.cr NumberLiteral#==); class
+# methods for a module the class extends (its metaclass includes it); and a generic
+# subclass's own parameter in a return type (`U | Nil` for `T | Nil`); and a generic
+# module a class extends, its parameter bound by the instance the metaclass includes
+# (`Int32 | Stop` for `T | Stop`).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+abstract class Shape
+  abstract def area : Int32
+  abstract def scale(by : Int32)
+end
+
+abstract class Polygon < Shape
+end
+
+module Scales
+  def scale(by : Int32 | Int64)
+    by
+  end
+end
+
+class Square < Polygon
+  include Scales
+
+  def area : Int32
+    4
+  end
+end
+
+abstract class Counter
+  abstract def step(by = 1)
+  abstract def add(a : Int32, b : Int32)
+end
+
+class Plain < Counter
+  def step(by = 1)
+    by
+  end
+
+  def add(*parts : Int32)
+    parts
+  end
+end
+
+abstract class Box(T)
+  abstract def put(item : T) : Int32
+end
+
+class IntBox < Box(Int32)
+  def put(item : Int32) : Int32
+    item
+  end
+end
+
+abstract class Tuned
+  abstract def gain(x = 1.0)
+  abstract def level(x = 1e2)
+end
+
+class Knob < Tuned
+  def gain(x = 1.00)
+    x
+  end
+
+  def level(x = 100.0)
+    x
+  end
+end
+
+module Greeter
+  abstract def greet : Int32
+end
+
+class Host
+  extend Greeter
+
+  def self.greet : Int32
+    5
+  end
+end
+
+abstract class Store(T)
+  abstract def get : T | Nil
+end
+
+class Shelf(U) < Store(U)
+  def get : U | Nil
+    nil
+  end
+end
+
+class Stop
+end
+
+module Source(T)
+  abstract def next : T | Stop
+end
+
+class Numbers
+  extend Source(Int32)
+
+  def self.next : Int32 | Stop
+    Stop.new
+  end
+end
+
+square = Square.new
+square.scale(3)
+plain = Plain.new
+plain.step
+plain.step(2)
+plain.add(1, 2)
+IntBox.new.put(7)
+square.area
+LibC.exit(Host.greet)

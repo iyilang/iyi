@@ -1,0 +1,8 @@
+# Refused by both: `make` takes an Int32.
+trait Maker
+  def self.make(n : Int32) : Int32
+    n * 2
+  end
+end
+
+puts Maker.make("21")

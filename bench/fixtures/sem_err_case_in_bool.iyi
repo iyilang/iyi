@@ -1,0 +1,14 @@
+# An exhaustive case over a Bool that leaves `false` out (exhaustiveness_checker.cr:66-72).
+struct Bool
+  def ===(other : Bool) : Bool
+    true
+  end
+end
+
+def flag : Bool
+  true
+end
+
+case flag
+in true then 1
+end

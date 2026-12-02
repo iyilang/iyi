@@ -1,0 +1,21 @@
+trait Add
+  abstract def add(other : self) : self
+end
+
+struct Box(T)
+end
+
+impl Add for Box(T) forall T
+  def add(other : Box(T)) : Box(T)
+    self
+  end
+end
+
+struct N
+end
+
+impl Add for N
+  def add(other : N) : N
+    self
+  end
+end

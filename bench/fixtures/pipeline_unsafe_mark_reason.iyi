@@ -1,0 +1,3 @@
+@[Unsafe]
+# A module's mark says why the module handles raw memory, as one string (SPEC.md III.13).
+puts 1

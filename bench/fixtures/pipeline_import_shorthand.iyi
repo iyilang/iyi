@@ -1,0 +1,16 @@
+# `&.is_a?(Marker)`: the block's body is typed where `any?` yields, in the prelude, but
+# `Marker` is a name this file imports. Hosted puts the block at its `&` and reads the
+# name in this file's scope (parser.cr parse_call_block_arg).
+import pipeline_import_shorthand_marker::{Marker}
+
+class Holder
+  def any_marker?(items : Array(Marker | Int32)) : Bool
+    items.any?(&.is_a?(Marker))
+  end
+end
+
+items = [Marker.new, 1]
+raise "wrong any?" unless items.any?(&.is_a?(Marker))
+raise "wrong all?" if items.all? &.is_a?(Marker)
+raise "wrong method" unless Holder.new.any_marker?(items)
+puts "shorthand ok"

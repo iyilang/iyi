@@ -1,0 +1,8 @@
+trait Show
+end
+
+struct Pair(A, B)
+end
+
+impl Show for Pair(T) forall T
+end

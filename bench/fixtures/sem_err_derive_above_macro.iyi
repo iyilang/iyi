@@ -1,0 +1,11 @@
+macro described(declaration)
+end
+
+macro field(name)
+  @{{name.id}} : Int32 = 0
+end
+
+struct Point
+  derive described
+  field x
+end

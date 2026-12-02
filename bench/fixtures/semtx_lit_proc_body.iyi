@@ -1,0 +1,21 @@
+# An empty typed array inside a proc literal's body, as top_level.iyi writes
+# `derive_type?(path, scope, [] of UInt64)`; the same forms outside a proc.
+lookup = ->(path : Path) do
+  described = derive_type?(path, scope, [] of UInt64)
+  a = [] of Int32
+  b = [] of String
+  c = [] of Foo
+  d = [] of UInt64
+  take([] of Int32)
+  take([] of String)
+  take([] of Foo)
+  described
+end
+plain = -> do
+  [] of Int32
+end
+described = derive_type?(path, scope, [] of UInt64)
+e = [] of Int32
+f = [] of String
+g = [] of Foo
+take([] of Int32, [] of String, [] of Foo)

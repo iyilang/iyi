@@ -1,0 +1,25 @@
+# An alias of a generic instance, written where a value is, names the instance's metaclass,
+# so its class methods are found: hosted main_visitor.cr:249-260 types a Path that names a
+# type as check_type_in_type_args(type.remove_alias_if_simple), the metaclass outside type
+# arguments. `Bytes.new(4)` with `alias Bytes = Slice(UInt8)` is how std/socket allocates.
+class Box(T)
+  def initialize(@size : Int32)
+  end
+
+  def self.sized(size : Int32) : self
+    new(size * 2)
+  end
+
+  def size : Int32
+    @size
+  end
+end
+
+alias Boxes = Box(UInt8)
+alias Chars = Box(Char)
+
+made = Boxes.new(4)
+sized = Chars.sized(3)
+kind = Boxes
+made.size + sized.size
+kind.sized(1)

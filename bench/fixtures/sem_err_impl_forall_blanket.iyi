@@ -1,0 +1,5 @@
+trait Show
+end
+
+impl Show for T forall T
+end

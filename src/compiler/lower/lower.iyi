@@ -19,12 +19,12 @@ module compiler/lower/lower
 import compiler/syntax/ast::{ASTNode, Alias, And, Assign, BoolLiteral, Break, Cast, CharLiteral, Call, ClassDef, ClassVar, Def, Expressions, If, ImportDecl, InstanceVar, LibDef, Macro, ModuleDef, Next, Nop, Not, NilLiteral, NilableCast, NumberLiteral, Or, Path, PointerOf, Primitive, ProcLiteral, RespondsTo, Return, StringLiteral, SymbolLiteral, TypeDeclaration, Unless, UninitializedVar, Var, While, IsA, Yield}
 import compiler/syntax/ast::{VisibilityModifier, ArrayLiteral, HashLiteral, RangeLiteral, MultiAssign, Select, StringInterpolation}
 import compiler/syntax/ast::{NamedTupleLiteral, EnumDef}
-import compiler/syntax/ast::{Underscore}
+import compiler/syntax/ast::{Underscore, Global}
 import compiler/syntax/ast::{AssocTypeDecl, ImplDef, TraitDef}
 import compiler/types/types::{NamedTupleInstanceType}
 import compiler/syntax/ast::{TupleLiteral, Splat, Generic}
 import compiler/syntax/ast::{ReadInstanceVar}
-import compiler/syntax/ast::{ExceptionHandler, Case}
+import compiler/syntax/ast::{ExceptionHandler, Case, Unreachable}
 import compiler/syntax/ast::{MacroIf, MacroFor, MacroExpression, MacroVerbatim}
 import compiler/syntax/ast::{Include, Extend}
 import compiler/syntax/ast::{ModuleHeader, UsingDecl}
@@ -513,11 +513,9 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(Case)
-    # Hosted cleanup transforms the recorded expansion (cleanup_transformer.cr:323-335).
-    # Exhaustive cases also need its unreachable replacement, not yet ported here.
-    if node.as(Case).exhaustive
-      pending_visit_node("an exhaustive case (hosted cleanup_transformer.cr: replace_unreachable_if_needed)")
-    end
+    # Hosted cleanup checks an exhaustive case and transforms the recorded expansion
+    # (cleanup_transformer.cr:345-357). The body typer already ran the check and the
+    # Unreachable replacement on that expansion (MainVisitor#check_exhaustive_case).
     if expanded = low.analysed.expansions[node]?
       codegen_node(low, expanded)
       return
@@ -872,6 +870,12 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   if node.is_a?(Nop)
     # The hosted `visit(Nop)`: an empty body (an empty class or module) emits nothing and its value is nil.
     low.last = llvm_nil(low)
+    return
+  end
+  if node.is_a?(Unreachable)
+    # The hosted `visit(Unreachable)` (codegen.cr:2396-2399): the arm an exhaustive case adds ends its block.
+    low.builder.unreachable
+    low.last = nil
     return
   end
   if node.is_a?(PointerOf)
@@ -1356,7 +1360,7 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
   # their temporary assignments (cleanup_transformer.cr:208-240,444-476,
   # 2175-2227). Still evaluate the condition for its effects before taking the
   # sole reachable branch.
-  settled = static_condition(low, cond_node)
+  settled = static_if_condition(low, cond_node)
   unless settled.nil?
     wants = low.needs_value
     low.needs_value = false
@@ -1442,9 +1446,40 @@ pub def static_is_a(low : Lowerer, node : IsA) : Bool?
   nil
 end
 
+# An `if`'s condition as hosted transform(If) reads it (cleanup_transformer.cr:2481-2505): a lone parenthesized
+# expression is replaced by its transformed child (`transform(Expressions)` returns `single_expression?`, :311-314),
+# so the `if` is decided by the literal the child becomes, a BoolLiteral or a type test on a variable
+# (transform_is_a_or_responds_to, :2558-2588), or by a Nil type: `if (false)` folds. The truthiness the child
+# carried does not decide it, because after_transform(Expressions) resets it (:231-262).
+pub def static_if_condition(low : Lowerer, cond : ASTNode) : Bool?
+  inner = cond
+  unwrapped = false
+  while inner.is_a?(Expressions) && inner.as(Expressions).expressions.size == 1
+    inner = inner.as(Expressions).expressions.first
+    unwrapped = true
+  end
+  return static_condition(low, cond) unless unwrapped
+  return inner.as(BoolLiteral).value if inner.is_a?(BoolLiteral)
+  if inner.is_a?(IsA) && low.analysed.expansions[inner]?.nil?
+    obj = inner.as(IsA).obj
+    if obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || obj.is_a?(Global)
+      return static_is_a(low, inner.as(IsA))
+    end
+  end
+  static_condition(low, cond)
+end
+
 # The truthiness carried by hosted cleanup through logical expansions. Nil
-# means the expression still needs its runtime branch.
+# means the expression still needs its runtime branch. A lone parenthesized
+# expression carries none of its child's: after_transform(Expressions) resets it
+# and marks it falsey only for a Nil type (cleanup_transformer.cr:231-262), so
+# `a && (false)` still branches at runtime.
 pub def static_condition(low : Lowerer, node : ASTNode) : Bool?
+  if node.is_a?(Expressions) && node.as(Expressions).expressions.size == 1
+    paren_t = low.analysed.type_of?(node) || low.analysed.type_of?(node.as(Expressions).expressions.first)
+    return false if paren_t && paren_t.nil_type?
+    return nil
+  end
   return node.as(BoolLiteral).value if node.is_a?(BoolLiteral)
   return false if node.is_a?(NilLiteral) || node.is_a?(Nop)
   if node.is_a?(Not)

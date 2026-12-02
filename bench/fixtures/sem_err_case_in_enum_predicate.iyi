@@ -1,0 +1,21 @@
+# An exhaustive case over an enum by member predicates (`in .red?`) that leaves a member
+# out: the arm is a question method on the implicit object, read as the member it names
+# (exhaustiveness_checker.cr EnumMemberName).
+enum Color
+  Red
+  Green
+  DarkBlue
+
+  def ==(other : Color) : Bool
+    true
+  end
+end
+
+def color : Color
+  Color::Red
+end
+
+case color
+in .red?   then 1
+in .green? then 2
+end

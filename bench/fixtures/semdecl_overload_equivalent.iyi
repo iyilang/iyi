@@ -1,0 +1,77 @@
+# Two overloads each as strict as the other are one signature: the later one replaces
+# the earlier (hosted types.cr:1138-1155, restrictions.cr:340-347).
+class UnionFirst(T)
+  def same(value : T | String) : String
+    "union"
+  end
+
+  def same(value : T) : Int32
+    1
+  end
+end
+
+class ParamFirst(T)
+  def same(value : T) : Int32
+    1
+  end
+
+  def same(value : T | String) : String
+    "union"
+  end
+end
+
+class NilableFirst(T)
+  def same(value : T?) : String
+    "nilable"
+  end
+
+  def same(value : T) : Int32
+    1
+  end
+end
+
+class NilableLast(T)
+  def same(value : T) : Int32
+    1
+  end
+
+  def same(value : T?) : String
+    "nilable"
+  end
+end
+
+module Mixin(T)
+  def pick(value : T | String) : String
+    "union"
+  end
+
+  def pick(value : T) : Int32
+    1
+  end
+
+  def choose(value : T) : Int32
+    1
+  end
+
+  def choose(value : T?) : String
+    "nilable"
+  end
+end
+
+class Free
+  def same(value : U | String) : String forall U
+    "union"
+  end
+
+  def same(value : U) : Int32 forall U
+    1
+  end
+
+  def other(value : U) : Int32 forall U
+    1
+  end
+
+  def other(value : U | String) : String forall U
+    "union"
+  end
+end

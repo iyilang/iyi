@@ -1,0 +1,11 @@
+trait Show
+end
+
+struct Box(T)
+end
+
+impl Show for Box(U) forall U
+  def same(value : T) : U
+    value
+  end
+end

@@ -1,0 +1,19 @@
+# An alias of a two-parameter generic spells the generic's own parameters in the
+# suggested impl: hosted writes P(A, B) forall A, B.
+trait Show
+  abstract def show : String
+end
+
+struct Box(T)
+end
+
+struct Pair(A, B)
+end
+
+alias P = Pair
+
+impl Show for P(T) forall T
+  def show : String
+    "shown"
+  end
+end

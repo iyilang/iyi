@@ -1,0 +1,8 @@
+@[Unsafe("hands a variable's address to a generic class")]
+# A generic class instantiated with a Pointer is that class's module's raw memory where its
+# generated `new` allocates it: hosted refuses `Holder(T).allocate` in the unmarked unit, though
+# the module that chose the Pointer is marked (SPEC.md III.13).
+import pipeline_unsafe_generic_unit::{Holder}
+
+answer = 7
+puts Holder.new(pointerof(answer)).value.value

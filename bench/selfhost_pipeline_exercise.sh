@@ -814,6 +814,16 @@ target_fixture_check() {
         echo "decisive: emptied-branch assertion failed"
         return 1
       fi ;;
+    trait_late:*)
+      if grep -Fq 'wrong late implementer' "$WORK/$stem.run.out" "$WORK/$stem.run.err"; then
+        echo "decisive: late trait implementer assertion failed"
+        return 1
+      fi ;;
+    virtual_late:*)
+      if grep -Fq 'wrong late subclass' "$WORK/$stem.run.out" "$WORK/$stem.run.err"; then
+        echo "decisive: late virtual subclass assertion failed"
+        return 1
+      fi ;;
     folded_branch_value:*|folded_branch_store:*|folded_branch_paths:*)
       if grep -Fq 'wrong folded-branch' "$WORK/$stem.run.out" "$WORK/$stem.run.err"; then
         echo "decisive: folded branch assertion failed"
@@ -828,10 +838,14 @@ imported_array_check() { target_fixture_check "$1" pipeline_unit_cvar_array unit
 virtual_ivar_check() { target_fixture_check "$1" pipeline_virtual_ivar virtual_ivar "${2:-}" "${3:-}"; }
 nested_import_check() { target_fixture_check "$1" pipeline_import_nested nested_import "${2:-}" "${3:-}"; }
 emptied_branch_check() { target_fixture_check "$1" pipeline_emptied_branch_call emptied_branch "${2:-}" "${3:-}"; }
+trait_late_check() { target_fixture_check "$1" pipeline_trait_late_implementer trait_late "${2:-}" "${3:-}"; }
+virtual_late_check() { target_fixture_check "$1" pipeline_virtual_late_subclass virtual_late "${2:-}" "${3:-}"; }
 array_baseline=0
 virtual_baseline=0
 nested_baseline=0
 emptied_baseline=0
+trait_late_baseline=0
+virtual_late_baseline=0
 
 if imported_array_check "$WORK/tool$EXE"; then
   array_baseline=1
@@ -880,7 +894,30 @@ else
   status=1
 fi
 
-echo "== 4f. Folded branch values keep their joined type"
+echo "== 4f. Calls through a trait value or on a virtual receiver reach implementers and subclasses made after the call was typed"
+# Run-equal on macOS arm64: the native stdout must equal the hosted run's stdout (the hosted link
+# writes its warnings to stderr).
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_trait_late_implementer.iyi" > "$WORK/trait_late.hosted" 2> "$WORK/trait_late.hosted.err" && trait_late_check "$WORK/tool$EXE" &&
+   { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/trait_late.hosted" "$WORK/trait_late.run.out"; }; then
+  trait_late_baseline=1
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  each call dispatches over every implementer, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
+else
+  echo "  FAIL: a call through a trait value whose implementers grew after it was typed"
+  echo "  hosted:"; cat "$WORK/trait_late.hosted" "$WORK/trait_late.hosted.err"
+  [ -f "$WORK/trait_late.run.out" ] && { echo "  native:"; cat "$WORK/trait_late.run.out"; }
+  status=1
+fi
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_subclass.iyi" > "$WORK/virtual_late.hosted" 2> "$WORK/virtual_late.hosted.err" && virtual_late_check "$WORK/tool$EXE" &&
+   { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/virtual_late.hosted" "$WORK/virtual_late.run.out"; }; then
+  virtual_late_baseline=1
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  each virtual call dispatches over every subclass, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
+else
+  echo "  FAIL: a call on a virtual receiver whose subclasses grew after it was typed"
+  echo "  hosted:"; cat "$WORK/virtual_late.hosted" "$WORK/virtual_late.hosted.err"
+  [ -f "$WORK/virtual_late.run.out" ] && { echo "  native:"; cat "$WORK/virtual_late.run.out"; }
+  status=1
+fi
+echo "== 4f2. Folded branch values keep their joined type"
 for name in folded_branch_value folded_branch_store folded_branch_paths; do
   fixture="pipeline_$name"
   if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$name.hosted" 2> "$WORK/$name.hosted.err" &&
@@ -917,6 +954,200 @@ for bad in pipeline_import_cycle pipeline_import_missing; do
     echo "  $bad rejected by hosted and native"
   fi
 done
+
+echo "== 4g. Equally strict overloads: the one written last runs"
+# As in 4f, the hosted run's stdout is compared; its link writes warnings to stderr on macOS.
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_overload_equivalent.iyi" > "$WORK/overload_equivalent.hosted" 2> "$WORK/overload_equivalent.hosted.err" &&
+   target_fixture_check "$WORK/tool$EXE" pipeline_overload_equivalent overload_equivalent; then
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then
+    if cmp -s "$WORK/overload_equivalent.hosted" "$WORK/overload_equivalent.run.out"; then
+      echo "  the overload written last runs on hosted and native: $(tr '\n' ' ' < "$WORK/overload_equivalent.hosted")"
+    else
+      echo "  FAIL: equally strict overloads print differently"
+      diff "$WORK/overload_equivalent.hosted" "$WORK/overload_equivalent.run.out" | head -20
+      status=1
+    fi
+  else
+    echo "  hosted runs the program; native target emitted"
+  fi
+else
+  echo "  FAIL: equally strict overloads"
+  cat "$WORK/overload_equivalent.hosted" "$WORK/overload_equivalent.hosted.err"
+  status=1
+fi
+
+echo "== 4h. Names a file imports, read in a \`&.\` block and in an implementation's return type"
+# A \`&.\` block's body is typed where the callee yields and an abstract def's implementation is
+# checked after every file is visited; both read the names the writing file imports, as hosted does.
+for pair in pipeline_import_shorthand:import_shorthand pipeline_import_return:import_return; do
+  fixture="${pair%%:*}"
+  stem="${pair##*:}"
+  if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
+     target_fixture_check "$WORK/tool$EXE" "$fixture" "$stem"; then
+    if [ "$CAN_RUN_MACHO" -eq 1 ]; then
+      if cmp -s "$WORK/$stem.hosted" "$WORK/$stem.run.out"; then
+        echo "  $fixture runs on hosted and native: $(tr '\n' ' ' < "$WORK/$stem.hosted")"
+      else
+        echo "  FAIL: $fixture prints differently"
+        diff "$WORK/$stem.hosted" "$WORK/$stem.run.out" | head -20
+        status=1
+      fi
+    else
+      echo "  $fixture: hosted runs the program; native target emitted"
+    fi
+  else
+    echo "  FAIL: $fixture"
+    cat "$WORK/$stem.hosted" "$WORK/$stem.hosted.err"
+    status=1
+  fi
+done
+
+echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new"
+# Each fixture runs as hosted runs it; its broken copy is refused by both compilers, with a message both
+# contain (hosted's sentence where the port writes the same one), so a fix that accepts too much is caught.
+for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
+              "pipeline_proc_restriction:proc_restriction:to be Proc(Int32, Bool), not Proc(String, Bool)" \
+              "pipeline_alias_new:alias_new:Std::Slice::Slice(UInt8).new" \
+              "pipeline_top_level_constant:top_level_constant:undefined method 'kind' for Box.class" \
+              "pipeline_trait_class_method:trait_class_method:expected argument #1 to 'Maker.make' to be Int32, not String" \
+              "pipeline_uninitialized_ivar:uninitialized_ivar:can't declare variable of generic non-instantiated type Array(T)" \
+              "pipeline_forall_new:forall_new:undefined method 'tag' for Bare.class"; do
+  fixture="${triple%%:*}"
+  rest="${triple#*:}"
+  stem="${rest%%:*}"
+  expected="${rest#*:}"
+  if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
+     target_fixture_check "$WORK/tool$EXE" "$fixture" "$stem"; then
+    if [ "$CAN_RUN_MACHO" -eq 1 ]; then
+      if cmp -s "$WORK/$stem.hosted" "$WORK/$stem.run.out"; then
+        echo "  $fixture runs on hosted and native: $(tr '\n' ' ' < "$WORK/$stem.hosted")"
+      else
+        echo "  FAIL: $fixture prints differently"
+        diff "$WORK/$stem.hosted" "$WORK/$stem.run.out" | head -20
+        status=1
+      fi
+    else
+      echo "  $fixture: hosted runs the program; native target emitted"
+    fi
+  else
+    echo "  FAIL: $fixture"
+    cat "$WORK/$stem.hosted" "$WORK/$stem.hosted.err"
+    status=1
+  fi
+  bad="${fixture}_broken"
+  rm -f "$WORK/$bad$EXE"
+  "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?
+  if ! run_fixture "$WORK/tool$EXE" "$bad.native-run" "$REPO_NATIVE/bench/fixtures/$bad.iyi" \
+       -o "$WORK_NATIVE/$bad$EXE" --pipeline typed --prelude --probe-phase; then
+    echo "  FAIL: $bad: the native tool could not be run"
+    status=1; continue
+  fi
+  cat "$WORK/$bad.native-run.out" "$WORK/$bad.native-run.err" > "$WORK/$bad.native"
+  ns=$RUN_STATUS
+  [ "$RUN_KIND" = exit ] || ns=$((128 + RUN_STATUS))
+  if [ "$hs" -eq 0 ] || [ "$hs" -ge 126 ] || [ "$ns" -ne 1 ] || [ -e "$WORK/$bad$EXE" ] ||
+     ! grep -Fq -- "$expected" "$WORK/$bad.hosted" || ! grep -Fq -- "$expected" "$WORK/$bad.native"; then
+    echo "  FAIL: $bad was not refused by both compilers with '$expected'"
+    echo "  hosted (exit $hs):"; head -8 "$WORK/$bad.hosted"
+    echo "  native (exit $ns):"; head -8 "$WORK/$bad.native"
+    status=1
+  else
+    echo "  $bad refused by hosted and native: $expected"
+  fi
+done
+
+echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
+# Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,
+# one per rule, in a module without `@[Unsafe("why")]`; the port refuses it with hosted's sentence. The sentence
+# names the module by its path from the working directory, so it is matched in two halves around that name. The
+# controls write the same operations in a marked module, or hand a Pointer to defs written for any type, and run
+# as hosted runs them.
+UNSAFE_TAIL='` is not marked unsafe. If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)'
+UNSAFE_FIRST_WHAT='`uninitialized Int32` is a value nothing has written, and a reference read from it points anywhere, and `'
+UNSAFE_FIRST_TAIL='` is not marked unsafe. Give it a value, or make it nilable, or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)'
+# unsafe_native_refusal TOOL FIXTURE WHAT TAIL: 0 when TOOL refuses FIXTURE with both halves and writes nothing,
+# 1 when it writes the executable (the program was accepted), 2 otherwise.
+unsafe_native_refusal() {
+  local tool="$1" fixture="$2" what="$3" tail="$4" ns
+  rm -f "$WORK/$fixture$EXE"
+  run_fixture "$tool" "$fixture.native-run" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" \
+    -o "$WORK_NATIVE/$fixture$EXE" --pipeline typed --prelude --probe-phase || return 2
+  cat "$WORK/$fixture.native-run.out" "$WORK/$fixture.native-run.err" > "$WORK/$fixture.native"
+  [ -e "$WORK/$fixture$EXE" ] && return 1
+  ns=$RUN_STATUS
+  [ "$RUN_KIND" = exit ] || ns=$((128 + RUN_STATUS))
+  if [ "$ns" -eq 1 ] && grep -Fq -- "$what" "$WORK/$fixture.native" &&
+     { [ -z "$tail" ] || grep -Fq -- "$tail" "$WORK/$fixture.native"; }; then
+    return 0
+  fi
+  return 2
+}
+while IFS='|' read -r fixture what tail; do
+  [ -n "$fixture" ] || continue
+  [ "$tail" = std ] && tail="$UNSAFE_TAIL"
+  "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1; hs=$?
+  if [ "$hs" -eq 0 ] || [ "$hs" -ge 126 ] || ! grep -Fq -- "$what" "$WORK/$fixture.hosted" ||
+     { [ -n "$tail" ] && ! grep -Fq -- "$tail" "$WORK/$fixture.hosted"; }; then
+    echo "  FAIL: hosted did not refuse $fixture with: $what"
+    head -8 "$WORK/$fixture.hosted"
+    status=1; continue
+  fi
+  rc=0; unsafe_native_refusal "$WORK/tool$EXE" "$fixture" "$what" "$tail" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "  $fixture refused by hosted and native: $what"
+  else
+    echo "  FAIL: the native tool did not refuse $fixture with hosted's message (rc $rc)"
+    head -8 "$WORK/$fixture.native" 2>/dev/null
+    status=1
+  fi
+done <<'UNSAFE_REFUSALS'
+pipeline_unsafe_uninitialized|`uninitialized Int32` is a value nothing has written, and a reference read from it points anywhere, and `|` is not marked unsafe. Give it a value, or make it nilable, or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+pipeline_unsafe_pointerof|`pointerof(answer)` takes an address, raw memory the compiler does not check, and `|std
+pipeline_unsafe_to_unsafe|`"iyi".to_unsafe` answers `Pointer(UInt8)`, raw memory the compiler does not check, and `|` is not marked unsafe. Read a byte with `byte_at(i)`, see the bytes with `Bytes.of(text)`, or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+pipeline_unsafe_pointer_value|`buffer` is a `Pointer(UInt8)`, raw memory the compiler does not check, and `|` is not marked unsafe (3 more places in this module do the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+pipeline_unsafe_lib|`lib LibProbe` declares C functions the compiler does not check, and `|std
+pipeline_unsafe_lib_call|`__iyi_main` is a C function the compiler does not check, and `|` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+pipeline_unsafe_fun|`fun probe_answer` is a C function the compiler does not check, and `|` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+pipeline_unsafe_asm|`asm` is machine code the compiler does not check, and `|std
+pipeline_unsafe_contract|`Array(Int32)#unsafe_fetch` promises "index is in 0...size", and its caller keeps that promise, and `|` is not marked unsafe. Use `[]`, which checks the index, or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+pipeline_unsafe_contract_def|`Shelf#pick` promises "index is in 0...size", and its caller keeps that promise, and `|std
+pipeline_unsafe_primitive|@[Primitive] makes `probe_plus` the compiler's own code, which nothing checks, and `|std
+pipeline_unsafe_share|@[Share] on `Counter` is a claim the compiler takes on trust, and `|` is not marked unsafe. Make its fields Share (`Atomic`, `Mutex`, `List`) and `Counter` is Share without it (SPEC.md III.4.4), or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+pipeline_unsafe_extern|@[Extern] makes `Pair` a C struct the compiler does not check, and `|std
+pipeline_unsafe_reach|@[UnsafeReach] on `LIMIT` is the claim the compiler takes on trust, and `|` is not marked unsafe. Say @[SafeReach("...")], which the compiler proves, or make the state Share - a `Mutex`, an `Atomic`, a `List` - or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+pipeline_unsafe_generic|`pipeline_unsafe_generic_unit` is not marked unsafe|
+pipeline_unsafe_mark_reason|a module's @[Unsafe] says why the module handles raw memory, as one string: `@[Unsafe("frames are read straight off the socket buffer")]` (SPEC.md III.13)|
+pipeline_unsafe_mark_misplaced|@[Unsafe("why")] marks a module and is the first statement of its file, above its `module` header; on a def it is the promise each caller keeps, `@[Unsafe(call: "index is in 0...size")]` (SPEC.md III.13)|
+pipeline_unsafe_type_contract|@[Unsafe(call: "...")] is the promise a def's caller keeps, and `Box` is a type: write it on the def, or mark the module with `@[Unsafe("why")]` above its header (SPEC.md III.13)|
+UNSAFE_REFUSALS
+for pair in pipeline_unsafe_marked:unsafe_marked pipeline_unsafe_borrowed:unsafe_borrowed; do
+  fixture="${pair%%:*}"
+  stem="${pair##*:}"
+  if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
+     target_fixture_check "$WORK/tool$EXE" "$fixture" "$stem"; then
+    if [ "$CAN_RUN_MACHO" -eq 1 ]; then
+      if cmp -s "$WORK/$stem.hosted" "$WORK/$stem.run.out"; then
+        echo "  $fixture runs on hosted and native: $(tr '\n' ' ' < "$WORK/$stem.hosted")"
+      else
+        echo "  FAIL: $fixture prints differently"
+        diff "$WORK/$stem.hosted" "$WORK/$stem.run.out" | head -20
+        status=1
+      fi
+    else
+      echo "  $fixture: hosted runs the program; native target emitted"
+    fi
+  else
+    echo "  FAIL: $fixture"
+    cat "$WORK/$stem.hosted" "$WORK/$stem.hosted.err"
+    status=1
+  fi
+done
+# The broken copy: the pipeline with the check skipped writes the first refusal fixture's executable.
+unsafe_skip_check() {
+  build_tool "$TOOL_SRC" "$WORK/unsafe_tool" || return 2
+  unsafe_native_refusal "$WORK/unsafe_tool$EXE" pipeline_unsafe_uninitialized "$UNSAFE_FIRST_WHAT" "$UNSAFE_FIRST_TAIL"
+}
+prove_mutation "the unsafe check is skipped" "$COMPILER_SRC" 'check_unsafe(typed)' 'nil' -- unsafe_skip_check || status=1
 
 echo
 echo "== 5. Mutation proofs: the gate must catch each patch"
@@ -998,6 +1229,14 @@ emptied_branch_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/emptied_branch_tool" || return 2
   emptied_branch_check "$WORK/emptied_branch_tool$EXE" "${1:-}" "${2:-}"
 }
+trait_late_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/trait_late_tool" || return 2
+  trait_late_check "$WORK/trait_late_tool$EXE" "${1:-}" "${2:-}"
+}
+virtual_late_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/virtual_late_tool" || return 2
+  virtual_late_check "$WORK/virtual_late_tool$EXE" "${1:-}" "${2:-}"
+}
 if [ "$CAN_RUN_MACHO" -eq 1 ]; then
   if [ "$array_baseline" -eq 1 ]; then
     prove_mutation "an existing allocator declaration is defined a second time" "$LOWER_SRC" \
@@ -1034,6 +1273,22 @@ if [ "$CAN_RUN_MACHO" -eq 1 ]; then
       src/compiler/lower/cond.iyi '^BUG: the analysed program has no type for a condition \(hosted cond\.cr: codegen_cond\)$' || status=1
   else
     echo "  INVALID: emptied-branch mutations have no passing baseline" >&2; status=1
+  fi
+  if [ "$trait_late_baseline" -eq 1 ]; then
+    prove_mutation "a call through a trait value keeps the implementers it was first typed over" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+      $'    changed = true\n    while changed' \
+      $'    changed = false\n    while changed' -- trait_late_mutation_check \
+      src/compiler/lower/pending.iyi '^lower: visit\(a call to show through Show whose targets miss its implementer Box\(Int32\) \(hosted semantic/call\.cr Call#on_new_subclass\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+  else
+    echo "  INVALID: late trait implementer mutation has no passing baseline" >&2; status=1
+  fi
+  if [ "$virtual_late_baseline" -eq 1 ]; then
+    prove_mutation "a call on a virtual receiver keeps the subclasses it was first typed over" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+      '      if !trait_receiver && !node.expansion && virtual_receiver?(rec_type)' \
+      '      if false' -- virtual_late_mutation_check \
+      src/compiler/lower/pending.iyi '^lower: visit\(a call to show on Ref\+ whose targets miss its subclass Leaf\(Int32\) \(hosted semantic/call\.cr Call#on_new_subclass\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+  else
+    echo "  INVALID: late virtual subclass mutation has no passing baseline" >&2; status=1
   fi
   if [ "$nested_baseline" -eq 1 ]; then
     prove_mutation "the loader omits class-scoped imports" "$REPO/src/compiler/loader.iyi" \

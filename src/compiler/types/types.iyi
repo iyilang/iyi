@@ -5,6 +5,7 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Def, Generic, Path, Visibility}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, ImplRecord, MetaclassType, MetaTypeVar, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeParameterType, UnionType, VoidType}
+import compiler/semantic/top_level::{NonGenericModuleType}
 
 pub class VirtualType < Type
   property base_type : Type
@@ -161,6 +162,14 @@ pub abstract class GenericInstanceType < Type
     true
   end
 
+  def generic_base : Type?
+    @generic_type
+  end
+
+  def type_var?(name : String) : Type?
+    @type_vars[name]?
+  end
+
   def full_name : String
     base = @generic_type.base_full_name
     if cached_base = @cached_name_base
@@ -197,7 +206,11 @@ end
 pub class GenericClassInstanceType < GenericInstanceType
   property superclass : Type?
   getter subclasses : Array(Type)
-  getter included_modules : Array(Type)
+  @included_modules : Array(Type)
+  @included_epoch : Int64 = -1_i64
+  # Set by the instantiation of a generic class; a tuple, proc or pointer instance is
+  # built elsewhere and keeps the list it was given.
+  property tracks_includes : Bool = false
   @metaclass : GenericClassInstanceMetaclassType?
   property virtual_type_cache : Type? = nil
 
@@ -205,6 +218,30 @@ pub class GenericClassInstanceType < GenericInstanceType
     @subclasses << sub
     @generic_type.register_subclass(sub)
     nil
+  end
+
+  # The modules and traits this instance includes: what its generic type includes now,
+  # each at this instance's arguments, in the generic's order. The hosted include reaches
+  # every existing instance (GenericType#include, each_instantiated_type), so an impl
+  # written after the first `Box(Int32)` is a parent of it too. Read again when the
+  # program's shape has changed; a module met for the first time records the instance
+  # as an includer.
+  def included_modules : Array(Type)
+    epoch = @program.shape_epoch
+    return @included_modules if epoch == @included_epoch || !@tracks_includes
+    @included_epoch = epoch
+    fresh = [] of Type
+    parents.each do |parent|
+      plain = parent.is_a?(NonGenericModuleType) || (parent.is_a?(TraitType) && !parent.is_a?(GenericTraitType))
+      next unless plain || parent.is_a?(GenericModuleInstanceType) || parent.is_a?(GenericTraitInstanceType)
+      fresh << parent
+      next unless plain
+      known = false
+      @included_modules.each { |old| known = true if old.object_id == parent.object_id }
+      parent.as(ModuleType).add_including_type(self) unless known
+    end
+    @included_modules = fresh
+    fresh
   end
 
   def initialize(program : SemanticProgram, generic_type : Type, type_vars : Hash(String, Type), type_args : Array(Type), @superclass : Type? = nil)
@@ -269,7 +306,7 @@ pub class GenericClassInstanceType < GenericInstanceType
     elsif other.is_a?(GenericClassType)
       return @generic_type == other
     end
-    @included_modules.each do |inc|
+    included_modules.each do |inc|
       return true if inc.subtype_of?(other)
     end
     if sc = @superclass
@@ -319,7 +356,7 @@ pub class GenericClassInstanceType < GenericInstanceType
         end
       end
     end
-    @included_modules.each do |parent|
+    included_modules.each do |parent|
       if parent.is_a?(ModuleType)
         parent.as(ModuleType).all_instance_vars.each { |k, v| all[k] = v }
       elsif vars = parent.all_instance_vars?

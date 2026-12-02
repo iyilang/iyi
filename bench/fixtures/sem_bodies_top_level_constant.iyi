@@ -1,0 +1,54 @@
+# `@top_level.has_constant?` asks the program's own types, as they are when the macro
+# expands (hosted macros/methods.cr:2439-2443 and 2758-2760: program.types.has_key?).
+# std/socket picks its waits with `{% if @top_level.has_constant?("IyiScheduler") %}` in a
+# class body, so each branch here answers a different type and a wrong branch is seen.
+class Probe
+end
+
+class Waiter
+  {% if @top_level.has_constant?("Probe") %}
+    def self.wait : Int32
+      2
+    end
+  {% else %}
+    def self.wait : String
+      "absent"
+    end
+  {% end %}
+
+  {% if @top_level.has_constant?(:Absent) %}
+    def self.other : Int32
+      4
+    end
+  {% else %}
+    def self.other : Char
+      'x'
+    end
+  {% end %}
+
+  {% if @top_level.has_constant?("Later") %}
+    def self.later : Int32
+      5
+    end
+  {% else %}
+    def self.later : Float64
+      5.0
+    end
+  {% end %}
+
+  def go
+    {% if @top_level.has_constant?("Waiter") %}
+      10
+    {% else %}
+      "none"
+    {% end %}
+  end
+end
+
+class Later
+end
+
+Waiter.wait
+Waiter.other
+Waiter.later
+Waiter.new.go

@@ -1,0 +1,14 @@
+# A union member is looked up where its def is written too: the subclass's `Nil` is its
+# own class, not the abstract def's `Nil`, though both unions are spelled `U | Nil`.
+abstract class Store(T)
+  abstract def get : T | Nil
+end
+
+class Shelf(U) < Store(U)
+  class Nil
+  end
+
+  def get : U | Nil
+    nil
+  end
+end

@@ -3444,7 +3444,7 @@ pub class MainVisitor < TypeNodeHost
           expected_ret = return_contract(rt, @scope, cd)
           unless return_fits?(value_t.as(Type), expected_ret)
             @unreachable = true
-            return refuse(node, "type mismatch for return type: expected #{expected_ret.full_name}, got #{value_t.as(Type).full_name}")
+            return refuse(node, return_mismatch(cd, @scope, expected_ret, value_t.as(Type)))
           end
         end
       end
@@ -5902,19 +5902,19 @@ pub class MainVisitor < TypeNodeHost
     members.any? { |m| m.implements?(error.as(Type)) }
   end
 
-  # The refusal of a body whose type the declared return type does not hold. A union body takes the hosted
-  # Def#raise_frozen_type text (bindings.cr:162-177): the members outside the declared type are named on their
-  # own, and `Panicked` says where it comes from (a group task's value). Any other body keeps the port's text.
-  def return_mismatch(definition : Def, owner : Type, declared : Type, body : Type) : String
-    unless body.is_a?(UnionType)
-      return "type mismatch for return type: expected #{declared.full_name}, got #{body.full_name}"
-    end
+  # The refusal of a body or a `return` value whose type the declared return type does not hold, in the hosted
+  # Def#raise_frozen_type text (bindings.cr:162-177): the members outside the declared type (the value itself
+  # when it is not a union) are named on their own, and `Panicked` says where it comes from (a group task's value).
+  def return_mismatch(definition : Def, owner : Type?, declared : Type, body : Type) : String
     held = declared.is_a?(UnionType) ? declared.as(UnionType).union_types : [declared]
-    extra = body.as(UnionType).union_types.reject { |member| held.includes?(member) }
-    reference = if owner == @program
+    members = body.is_a?(UnionType) ? body.as(UnionType).union_types : [body]
+    extra = members.reject { |member| held.includes?(member) }
+    reference = if owner.nil? || owner == @program
                   "::#{definition.name}"
                 elsif owner.is_a?(MetaclassType)
                   "#{owner.as(MetaclassType).instance_type.full_name}.#{definition.name}"
+                elsif owner.is_a?(VirtualMetaclassType)
+                  "#{owner.as(VirtualMetaclassType).instance_type.full_name}.#{definition.name}"
                 else
                   "#{owner.full_name}##{definition.name}"
                 end

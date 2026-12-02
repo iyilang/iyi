@@ -1020,7 +1020,7 @@ check_constant_scope() {
   "$probe" "$fixture" -o "$WORK_NATIVE/const_scope_mut.ir" \
     --pipeline typed --probe-phase --emit ir > "$WORK/const_scope_mut.out" 2>"$WORK/const_scope_mut.err" || rc=$?
   if expected_refusal "$rc" "$WORK/const_scope_mut.err" src/compiler/semantic/main_visitor.iyi \
-       '^type mismatch for return type: expected Int32, got String$' &&
+       '^method MacroConstant\.value must return Int32 but it is returning String$' &&
      grep -Eq '^bodies: refused at .*const_lower_if\.iyi:5:5$' "$WORK/const_scope_mut.out" &&
      grep -Fxq 'reached: declarations' "$WORK/const_scope_mut.out"; then
     echo "decisive: MacroConstant::value chose the wrong namespace branch"

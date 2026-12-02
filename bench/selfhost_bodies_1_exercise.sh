@@ -399,7 +399,7 @@ if ! "$IYI" build -o "$WORK_NATIVE/leaf_bad.compiler$EXE" "$REPO_NATIVE/src/comp
   echo "  FAIL: leaf Self control compiler did not build"
   status=1
 elif "$WORK/leaf_bad.compiler$EXE" "$(native_path "$leaf_bad")" -o "$WORK_NATIVE/leaf_bad.native" --pipeline typed --prelude --probe-phase > "$WORK/leaf_bad.port.log" 2>&1 ||
-     ! grep -Fq 'expected LeafItem, got String' "$WORK/leaf_bad.port.log"; then
+     ! grep -Fq 'iyi: panic: method LeafItem#bad must return LeafItem but it is returning String' "$WORK/leaf_bad.port.log"; then
   echo "  FAIL: port leaf Self control did not reject"
   status=1
 fi
@@ -432,6 +432,45 @@ panicked_mutant_at_expected() {
 body_prove prove_mutation "a union body's refusal does not say where Panicked comes from" "$MAIN_VISITOR" \
   '      if extra.any? { |member| member.full_name == "Panicked" }' \
   '      if false' -- panicked_mutant_at_expected || status=1
+# A body that is not a union (bodies_return_mismatch.iyi) and a `return` value (bodies_return_value_mismatch.iyi)
+# outside the declared return type: hosted and the port refuse each with hosted's frozen-type text, the method
+# named by its owner and the type outside the declared one on a line of its own (bindings.cr:162-177).
+return_mismatch_note='String is not in the declared type'
+return_mismatch_at_expected() {
+  if "$1" "$(native_path "$REPO/bench/fixtures/$2.iyi")" -o "$WORK_NATIVE/$2.native" --pipeline typed --prelude --probe-phase > "$WORK/$2.port.log" 2>&1; then
+    return 1
+  fi
+  grep -Fxq "iyi: panic: $3" "$WORK/$2.port.log" && grep -Fxq "$return_mismatch_note" "$WORK/$2.port.log"
+}
+for return_case in \
+  'bodies_return_mismatch|method BodiesReturnOwner#label must return Int32 but it is returning String' \
+  'bodies_return_value_mismatch|method BodiesReturnValue.pick must return Int32 but it is returning String'; do
+  return_fixture="${return_case%%|*}"
+  return_line="${return_case#*|}"
+  if "$IYI" build --no-codegen "$REPO_NATIVE/bench/fixtures/$return_fixture.iyi" > "$WORK/$return_fixture.hosted.log" 2>&1 ||
+     ! grep -Fxq "Error: $return_line" "$WORK/$return_fixture.hosted.log" ||
+     ! grep -Fxq "$return_mismatch_note" "$WORK/$return_fixture.hosted.log"; then
+    echo "  FAIL: hosted did not refuse $return_fixture with its message"
+    status=1
+  fi
+  if ! return_mismatch_at_expected "$WORK/leaf_bad.compiler$EXE" "$return_fixture" "$return_line"; then
+    echo "  FAIL: port did not refuse $return_fixture with hosted's message"
+    cat "$WORK/$return_fixture.port.log"
+    status=1
+  fi
+done
+return_mismatch_mutant_at_expected() {
+  "$IYI" build -o "$WORK_NATIVE/return_mut$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/return_mut.build.log" 2>&1 || { body_build_failed "$WORK/return_mut.build.log"; return $?; }
+  return_mismatch_at_expected "$WORK/return_mut$EXE" "$@"
+}
+body_prove prove_mutation "a body that is not a union is refused without the type outside the declared one" "$MAIN_VISITOR" \
+  '    members = body.is_a?(UnionType) ? body.as(UnionType).union_types : [body]' \
+  '    members = body.is_a?(UnionType) ? body.as(UnionType).union_types : [] of Type' -- return_mismatch_mutant_at_expected \
+  bodies_return_mismatch 'method BodiesReturnOwner#label must return Int32 but it is returning String' || status=1
+body_prove prove_mutation "a returned value's refusal names its class method as a top-level def" "$MAIN_VISITOR" \
+  '            return refuse(node, return_mismatch(cd, @scope, expected_ret, value_t.as(Type)))' \
+  '            return refuse(node, return_mismatch(cd, nil, expected_ret, value_t.as(Type)))' -- return_mismatch_mutant_at_expected \
+  bodies_return_value_mismatch 'method BodiesReturnValue.pick must return Int32 but it is returning String' || status=1
 class_self_return_at_expected() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
   fixture="$REPO/bench/fixtures/sem_bodies_class_self_return.iyi"

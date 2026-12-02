@@ -2024,9 +2024,9 @@ definition_probe_refusals() {
   local tool="$1" kind expected result refused=0
   for kind in return trait virtual_union; do
     case "$kind" in
-      return) expected="type mismatch for return type: expected String, got Int32" ;;
+      return) expected="method ::bad must return String but it is returning Int32" ;;
       trait) expected="undefined method 'length' for IyiDefTypeWitness_Sized" ;;
-      virtual_union) expected="type mismatch for return type: expected Int32, got String" ;;
+      virtual_union) expected="method ::bad must return Int32 but it is returning String" ;;
     esac
     rm -f "$WORK/definition-$kind.native"
     timeout 120 "$tool" "$REPO_NATIVE/bench/fixtures/refuse_definition_$kind.iyi" \

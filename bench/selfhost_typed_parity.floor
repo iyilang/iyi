@@ -43,7 +43,7 @@ src/compiler/command/execute.iyi 29
 src/compiler/compiler.iyi 92
 src/compiler/foundation/enums.iyi 9
 src/compiler/foundation/errors.iyi 16
-src/compiler/foundation/location.iyi 21
+src/compiler/foundation/location.iyi 28
 src/compiler/foundation/string_pool.iyi 8
 src/compiler/ir/builder.iyi 140
 src/compiler/ir/function.iyi 70
@@ -96,7 +96,7 @@ src/compiler/lower/cast.iyi 86
 src/compiler/lower/class_var.iyi 67
 src/compiler/lower/closure.iyi 31
 src/compiler/lower/cond.iyi 25
-src/compiler/lower/const.iyi 75
+src/compiler/lower/const.iyi 76
 # file shrank: the file holds 150 nodes and every one matches; this row was 151 while the file held more
 src/compiler/lower/context.iyi 150
 src/compiler/lower/ensure.iyi 27
@@ -125,8 +125,8 @@ src/compiler/lower/unions.iyi 7
 src/compiler/macros/answers.iyi 18
 src/compiler/macros/ast.iyi 37
 src/compiler/macros/confinement.iyi 31
-src/compiler/macros/engine.iyi 56
-src/compiler/macros/interpreter.iyi 87
+src/compiler/macros/engine.iyi 57
+src/compiler/macros/interpreter.iyi 91
 src/compiler/macros/macro_parser.iyi 34
 src/compiler/macros/methods.iyi 45
 src/compiler/macros/site_scan.iyi 46
@@ -212,14 +212,14 @@ src/compiler/semantic/recursive_struct_checker.iyi 14
 src/compiler/semantic/restrictions.iyi 58
 src/compiler/semantic/share.iyi 45
 src/compiler/semantic/spawn_placement.iyi 132
-src/compiler/semantic/top_level.iyi 810
+src/compiler/semantic/top_level.iyi 811
 src/compiler/semantic/type_node_host.iyi 23
 src/compiler/semantic/type_nodes.iyi 42
 src/compiler/semantic/typed.iyi 198
 src/compiler/semantic/unsafe_check.iyi 78
 src/compiler/stage1.iyi 8
 src/compiler/syntax/ast.iyi 1283
-src/compiler/syntax/lexer.iyi 178
+src/compiler/syntax/lexer.iyi 180
 src/compiler/syntax/parser.iyi 337
 src/compiler/syntax/token.iyi 79
 src/compiler/syntax/transformer.iyi 119

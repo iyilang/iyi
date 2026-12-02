@@ -1145,6 +1145,11 @@ pub class Formatter < Visitor
         skip_space_or_newline
         write(" ") unless @wrote_newline
         write(node.name)
+        # `a -1` where `a` is a variable is a subtraction whose sign the lexer read into the number: hosted
+        # reads on from the number's digits (formatter.cr, "the case of a-1 and a+1").
+        if @token.type == TokenKind::NUMBER
+          @lexer.current_pos = @token.start + 1
+        end
         next_token
         found_comment = skip_space
         if found_comment || @token.type == TokenKind::NEWLINE
@@ -2090,7 +2095,12 @@ pub class Formatter < Visitor
   end
 
   private def format_macro_literal_only(source : String, node : Macro) : Nil
-    value = subformat(source, node)
+    # The body's text starts on the line below the header (the header's line break is not in it).
+    line = 1
+    if location = node.location
+      line = location.line_number + 1
+    end
+    value = subformat(source, line)
     write_line
     write(value)
     next_macro_token
@@ -2167,14 +2177,12 @@ pub class Formatter < Visitor
   end
 
   # A macro body's text formatted by a formatter of its own, one level in (hosted subformat).
-  # `at` is the node whose text it is, so a syntax error in it names the file's line.
-  private def subformat(source : String, at : ASTNode) : String
+  # `line` is the line of this formatter's text the macro text starts on, so a syntax error in it names the
+  # file's line.
+  private def subformat(source : String, line : Int32) : String
     parser = Parser.new(source, @filename, nil, copied_vars)
     parser.iyi_source_only = true
-    first_line = @first_line
-    if location = at.location
-      first_line = first_line + location.line_number - 1
-    end
+    first_line = @first_line + line - 1
     parser.macro_body_line = first_line
     nodes = parser.parse
     formatter = Formatter.new(source)
@@ -2201,7 +2209,8 @@ pub class Formatter < Visitor
     value = macro_literal_contents(node)
     if @inside_macro == 0 && value && value.includes?("\n")
       write_line
-      write(subformat(value, node))
+      # The text starts on the line of its first literal token, the one under the cursor.
+      write(subformat(value, @token.line_number))
       write_indent(@indent)
       while @token.type == TokenKind::MACRO_LITERAL
         next_macro_token

@@ -86,7 +86,7 @@ src/compiler/llvm/module.iyi 45
 src/compiler/llvm/pass_manager.iyi 27
 src/compiler/llvm/target.iyi 58
 src/compiler/llvm/values.iyi 109
-src/compiler/loader.iyi 64
+src/compiler/loader.iyi 65
 src/compiler/lower/abi/aarch64.iyi 11
 src/compiler/lower/asm.iyi 28
 src/compiler/lower/block.iyi 46

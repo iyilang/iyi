@@ -18,6 +18,8 @@
 # comment alignment collapsed (15).
 # Refused for a wrapping operator until the port wrote them, differing since: a nested tuple literal's inner
 # spaces, a multiline declaration and a multiline boolean expression collapsed (3).
+# New files of the optimizer tiers' gates, differing when they landed: the `else` branch of a `case` whose
+# branches are one aligned line each is moved to a line of its own, with no indentation (3).
 # Refused by the port, so in neither list (the gate prints them as port_refused): among them a file with a
 # multiple assignment (`a, b = ...`), which the port formatter does not parse (`expecting =, not IDENT`):
 # bench/fixtures/typed_bodies_flow_multi_assign.iyi.
@@ -33,6 +35,9 @@ bench/fixtures/lowty_class_layout.iyi
 bench/fixtures/lowty_enums.iyi
 bench/fixtures/lowty_unions.iyi
 bench/fixtures/lowtyid_generic.iyi
+bench/fixtures/native_release/d1_dispatch.iyi
+bench/fixtures/native_release/d2_dispatch.iyi
+bench/fixtures/native_speed/workloads/dispatch.iyi
 bench/fixtures/seminl_reach/root.iyi
 bench/fixtures/seminl_reach/type_const_raise_escaped.iyi
 bench/fixtures/syntax_macro_text_splits.iyi

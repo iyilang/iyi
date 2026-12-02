@@ -1,5 +1,6 @@
-# selfhost pipeline floor: <repo file> <phase reached>, and <repo file>@linux-x86_64 <phase reached> for the same
-# file built for x86_64 Linux on that host. A phase may only rise, and a host writes only its own rows.
+# selfhost pipeline floor: <repo file> <phase reached>, and <repo file>@linux-x86_64 or <repo file>@windows-x86_64
+# <phase reached> for the same file built for that host's own target on it. A phase may only rise, and a host
+# writes only its own rows.
 # Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh (keeps the higher phase).
 bench/fixtures/lowcall_bare_splat_new.iyi run-equal
 bench/fixtures/lowcall_bare_splat_new.iyi@linux-x86_64 run-equal
@@ -821,6 +822,8 @@ bench/fixtures/lower_proc_yielded_blocks.iyi@windows-x86_64 declarations
 bench/fixtures/lower_responds_receiver.iyi run-equal
 bench/fixtures/lower_responds_receiver.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_responds_receiver.iyi@windows-x86_64 native
+bench/fixtures/lower_responds_union.iyi run-equal
+bench/fixtures/lower_responds_union.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_return.iyi run-equal
 bench/fixtures/lower_return.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_return.iyi@windows-x86_64 run-equal
@@ -929,6 +932,10 @@ bench/fixtures/lower_uninitialized.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_uninitialized_value.iyi run-equal
 bench/fixtures/lower_uninitialized_value.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_uninitialized_value.iyi@windows-x86_64 run-equal
+bench/fixtures/lower_union_block_dispatch.iyi declarations
+bench/fixtures/lower_union_block_dispatch.iyi@linux-x86_64 declarations
+bench/fixtures/lower_union_block_join.iyi run-equal
+bench/fixtures/lower_union_block_join.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_union_block_jumps.iyi run-equal
 bench/fixtures/lower_union_block_jumps.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_union_block_jumps.iyi@windows-x86_64 native

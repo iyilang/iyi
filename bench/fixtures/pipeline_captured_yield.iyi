@@ -1,0 +1,102 @@
+@[Unsafe("reports captured yield behavior through the process exit status")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+def invoke(value : Int32, &block : Int32 -> Int32) : Int32
+  first = yield value
+  second = block.call(value &+ 1)
+  first &+ second
+end
+
+def forwarded(value : Int32, &block : Int32 -> Int32) : Int32
+  first = yield value
+  return first &+ invoke(value &+ 1, &block) if value > 0
+  first
+end
+
+def once(&block : Int32 -> Int32) : Int32
+  yield 1
+end
+
+def nested(value : Int32, &block : Int32 -> Int32) : Int32
+  first = once { |delta| yield(value &+ delta) }
+  first &+ invoke(value, &block)
+end
+
+def nested_argument(&block : Int32 -> Int32) : Int32
+  result = yield(yield(2))
+  block.call(result)
+end
+
+def no_arguments(&block : -> Int32) : Int32
+  first = yield
+  first &+ block.call
+end
+
+def two_arguments(&block : Int32, Int32 -> Int32) : Int32
+  first = yield 2, 3
+  block.call(first, 4)
+end
+
+def nil_target(value : Int32, &block : Int32 -> Nil) : Nil
+  yield value
+  block.call(value &+ 1)
+end
+
+def nil_forward(value : Int32, &block : Int32 -> Nil) : Nil
+  yield value
+  nil_target(value &+ 1, &block)
+end
+
+sequence = 0
+result = forwarded(1) do |value|
+  sequence = sequence &* 10 &+ value
+  value &* 2
+end
+LibC.exit(1) unless result == 12
+LibC.exit(2) unless sequence == 123
+
+sequence = 0
+result = nested(4) do |value|
+  sequence = sequence &* 10 &+ value
+  next value &* 2 if value == 4
+  value &* 2
+end
+LibC.exit(3) unless result == 28
+LibC.exit(4) unless sequence == 545
+
+sequence = 0
+nil_forward(6) do |value|
+  sequence = sequence &* 10 &+ value
+  next value if value == 7
+  value
+end
+LibC.exit(6) unless sequence == 678
+
+sequence = 0
+result = nested_argument do |value|
+  sequence = sequence &* 10 &+ value
+  value &* 2
+end
+LibC.exit(7) unless result == 16
+LibC.exit(8) unless sequence == 248
+
+calls = 0
+result = no_arguments do
+  calls = calls &+ 1
+  calls
+end
+LibC.exit(9) unless result == 3 && calls == 2
+
+sequence = 0
+result = two_arguments do |left, right|
+  sequence = sequence &* 10 &+ right
+  left &* 10 &+ right
+end
+LibC.exit(10) unless result == 234 && sequence == 34
+
+# A named but unreferenced block remains an ordinary inlined yield.
+plain = once { |value| break value &+ 12 }
+LibC.exit(5) unless plain == 13
+LibC.exit(0)

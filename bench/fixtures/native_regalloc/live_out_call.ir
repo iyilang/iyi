@@ -1,0 +1,39 @@
+; iyi-ir 1
+module "live_out_call"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external i32 @printf(ptr, ...)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+
+; Writes every caller-saved general register the allocator gives out, as any real callee may.
+define internal i64 @scrub(i64 %x) {
+entry:
+  call void () asm sideeffect "mov x0, #99; mov x1, #99; mov x2, #99; mov x3, #99; mov x4, #99; mov x5, #99; mov x6, #99; mov x7, #99; mov x8, #99; mov x9, #99; mov x10, #99; mov x11, #99; mov x12, #99; mov x13, #99; mov x14, #99; mov x15, #99", "~{x0},~{x1},~{x2},~{x3},~{x4},~{x5},~{x6},~{x7},~{x8},~{x9},~{x10},~{x11},~{x12},~{x13},~{x14},~{x15}"()
+  %r = add i64 %x, 1
+  ret i64 %r
+}
+
+; %v is live out of the entry block across the call and read only in a successor: the block's live-out, not a read
+; after the call in the block, is what makes it cross the call, so it must not take a caller-saved register.
+define internal i64 @live_out(i64 %a, i64 %b) {
+entry:
+  %v = mul i64 %a, 7
+  %c = call i64 (i64) @scrub(i64 %b)
+  %t = icmp sgt i64 %c, 0
+  br i1 %t, label %pos, label %neg
+pos:
+  %r = add i64 %v, %c
+  ret i64 %r
+neg:
+  %r2 = sub i64 %v, %c
+  ret i64 %r2
+}
+
+define i32 @main() {
+entry:
+  %g1 = call i64 (i64, i64) @live_out(i64 6, i64 10)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %g1)
+  %g2 = call i64 (i64, i64) @live_out(i64 6, i64 -5)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %g2)
+  ret i32 0
+}

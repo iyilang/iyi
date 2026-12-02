@@ -27,11 +27,11 @@ import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
 import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, JumpTable, AsmBody, RegList}
 import compiler/native/obj/object::{RelocKind}
 import compiler/native/jump_table::{SwitchTable, switch_table_plan}
-import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_mi, cond_vs, cond_vc, cond_hi, cond_ls, cond_ge, cond_lt, cond_gt, cond_le, reg_name, callee_saved_gprs}
+import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_mi, cond_vs, cond_vc, cond_hi, cond_ls, cond_ge, cond_lt, cond_gt, cond_le, reg_name, callee_saved_gprs, xzr_reg}
 import compiler/native/target::{TargetDesc, TlsForm}
 import compiler/native/aarch64/abi::{aarch64_target}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_call, assign_return, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, acquire_on_load?, release_on_store?, icmp_unsigned?}
-import compiler/native/aarch64/fold::{integer_constant, add_immediate?, logical_immediate, single_bit}
+import compiler/native/aarch64/fold::{integer_constant, add_immediate?, logical_immediate, single_bit, division_magic}
 
 import compiler/native/asm/constraints::{parse_operand, parse_clobber, digits?, ConstraintClass, ConstraintError, OperandConstraint}
 import compiler/native/aarch64/asm::{AsmAssembler}
@@ -89,7 +89,13 @@ end
 # may be used by later blocks.
 enum DeferredKind
   Address
+  IndexedAddress
+  Multiply
+  PairedMemory
   Compare
+  SelectCompare
+  SelectFloatCompare
+  SelectHint
   Hint
   BitTest
   Overflow
@@ -127,6 +133,7 @@ class Isel
     @deferred = Hash(Value, DeferredKind).new
     @slots = Hash(Value, Int32).new
     @overflow_value = Hash(Value, Inst).new
+    @paired = Hash(Value, Inst).new
     @block_index = Hash(String, Int32).new
     @edge_count = 0
     @failure = nil
@@ -327,7 +334,7 @@ class Isel
     if v.is_a?(Inst)
       inst = v.as(Inst)
       kind = @deferred[v]?
-      if kind == DeferredKind::Address || kind == DeferredKind::Compare || kind == DeferredKind::Hint || kind == DeferredKind::BitTest
+      if kind == DeferredKind::Address || kind == DeferredKind::IndexedAddress || kind == DeferredKind::Multiply || kind == DeferredKind::Compare || kind == DeferredKind::Hint || kind == DeferredKind::BitTest || kind == DeferredKind::SelectCompare || kind == DeferredKind::SelectFloatCompare || kind == DeferredKind::SelectHint
         @deferred.delete(v)
         lower_inst(inst)
       elsif kind == DeferredKind::Overflow
@@ -564,6 +571,19 @@ class Isel
     d
   end
 
+  # A 32-bit binary operation: the result is the low 32 bits, zero-extended into the register. The flag-setting
+  # narrow forms use it, so V is the signed 32-bit overflow.
+  def binop32(op : MOp, a : Int32, b : Int32) : Int32
+    d = gpr
+    m = mop(op)
+    m.size = 32
+    m.defs << vop(d)
+    m.uses << vop(a)
+    m.uses << vop(b)
+    emit(m)
+    d
+  end
+
   def fbinop(op : MOp, a : Int32, b : Int32, bits : Int32) : Int32
     d = @mf.new_vreg(RegClass::Fpr)
     m = mop(op)
@@ -723,26 +743,139 @@ class Isel
         if i.op == Op::CondBr
           plan_branch(i, block)
         elsif i.op == Op::Load && !acquire_on_load?(i.aux.as(MemAux).ordering)
-          plan_address(i.args[0], block)
+          plan_address(i.args[0], i.type, block)
         elsif i.op == Op::Store && !release_on_store?(i.aux.as(MemAux).ordering)
-          plan_address(i.args[1], block)
+          plan_address(i.args[1], i.args[0].type, block)
+        elsif i.op == Op::Add || i.op == Op::Sub
+          plan_mul_add(i, block)
+        elsif i.op == Op::Select
+          plan_select(i, block)
         end
       end
       block = block + 1
     end
+    @fn.blocks.each do |b|
+      k = 0
+      while k < b.insts.size
+        first = b.insts[k]
+        if first.op == Op::Load || first.op == Op::Store
+          j = k + 1
+          while j < b.insts.size && b.insts[j].op == Op::Gep && !b.insts[j].args.includes?(first)
+            j = j + 1
+          end
+          if j < b.insts.size && pair_eligible?(first, b.insts[j])
+            second = b.insts[j]
+            @deferred[first] = DeferredKind::PairedMemory
+            @paired[second] = first
+            k = j + 1
+            next
+          end
+        end
+        k = k + 1
+      end
+    end
+  end
+
+  # Constant addresses can be compared by their common IR base and byte offset.
+  def pair_location(i : Inst) : {Value, Int64}?
+    pointer = i.op == Op::Load ? i.args[0] : i.args[1]
+    if pointer.is_a?(Inst) && pointer.as(Inst).op == Op::Gep
+      gep = pointer.as(Inst)
+      plan = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args)
+      return nil if plan.is_a?(String)
+      shape = plan.as(GepPlan)
+      return nil unless shape.terms.empty?
+      return {gep.args[0], shape.const_off}
+    end
+    {pointer, 0_i64}
+  end
+
+  def pair_eligible?(first : Inst, second : Inst) : Bool
+    return false unless first.op == second.op && (first.op == Op::Load || first.op == Op::Store)
+    a = first.aux.as(MemAux)
+    b = second.aux.as(MemAux)
+    return false if a.volatile || b.volatile || a.ordering != Ordering::NotAtomic || b.ordering != Ordering::NotAtomic
+    ta = first.op == Op::Load ? first.type : first.args[0].type
+    tb = second.op == Op::Load ? second.type : second.args[0].type
+    return false unless (ta.int? || ta.pointer? || ta.float?) && (tb.int? || tb.pointer? || tb.float?)
+    size = mem_bits(ta)
+    return false unless (size == 32 || size == 64) && mem_bits(tb) == size && ta.float? == tb.float?
+    left = pair_location(first)
+    right = pair_location(second)
+    return false unless left && right
+    return false unless left[0] == right[0]
+    low = left[1] < right[1] ? left[1] : right[1]
+    high = left[1] < right[1] ? right[1] : left[1]
+    scale = (size // 8).to_i64
+    return false if low % scale != 0_i64 || low // scale < -64_i64 || low // scale > 63_i64
+    return false unless high == low + scale # pair-adjacent-offset
+    true
   end
 
   def single_local_use?(v : Value, block : Int32) : Bool
     (@uses[v]? || 0) == 1 && @inst_blocks[v]? == block
   end
 
-  def plan_address(v : Value, block : Int32) : Nil
+  def plan_select(i : Inst, block : Int32) : Nil
+    value = i.args[0]
+    hint = nil
+    if value.is_a?(Inst) && single_local_use?(value, block)
+      inst = value.as(Inst)
+      if inst.op == Op::Intrinsic && inst.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
+        hint = inst
+        value = inst.args[0]
+      end
+    end
+    return unless value.is_a?(Inst) && single_local_use?(value, block)
+    cmp = value.as(Inst)
+    if cmp.op == Op::ICmp && !i128?(cmp.args[0].type)
+      @deferred[cmp] = DeferredKind::SelectCompare
+    elsif cmp.op == Op::FCmp && cmp.aux_int >= 1_i64 && cmp.aux_int <= 14_i64 && cmp.aux_int != 6_i64 && cmp.aux_int != 8_i64
+      @deferred[cmp] = DeferredKind::SelectFloatCompare
+    else
+      return
+    end
+    @deferred[hint.as(Inst)] = DeferredKind::SelectHint if hint
+  end
+
+  def plan_mul_add(i : Inst, block : Int32) : Nil
+    return unless i.type.int? && i.type.bits <= 64
+    first = i.op == Op::Sub ? 1 : 0
+    k = 0
+    while k < 2
+      side = (first + k) % 2
+      value = i.args[side]
+      if value.is_a?(Inst) && value.as(Inst).op == Op::Mul && single_local_use?(value, block)
+        other = i.args[1 - side]
+        return if other.is_a?(Inst) && is_const_op?(other.as(Inst).op)
+        @deferred[value] = DeferredKind::Multiply
+        return
+      end
+      k = k + 1
+    end
+  end
+
+  def plan_address(v : Value, access : IrType, block : Int32) : Nil
     return unless v.is_a?(Inst) && single_local_use?(v, block)
     gep = v.as(Inst)
     return unless gep.op == Op::Gep
     plan = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args)
     return if plan.is_a?(String)
-    @deferred[gep] = DeferredKind::Address if plan.as(GepPlan).terms.empty?
+    shape = plan.as(GepPlan)
+    if shape.terms.empty?
+      @deferred[gep] = DeferredKind::Address
+      return
+    end
+    flat = flatten_leaves(@layout, access)
+    return unless flat.size == 1 && flat[0][0] == 0_i64 && shape.const_off == 0_i64 && shape.terms.size == 1
+    leaf = flat[0][1]
+    return unless leaf.int? || leaf.float? || leaf.pointer?
+    bits = mem_bits(leaf)
+    return unless bits == 8 || bits == 16 || bits == 32 || bits == 64
+    term = shape.terms[0]
+    index = gep.args[term[0]]
+    return unless index.type.int? && index.type.bits <= 64
+    @deferred[gep] = DeferredKind::IndexedAddress if term[1] == (bits // 8).to_i64
   end
 
   def bit_test(v : Value) : Int32
@@ -1027,6 +1160,12 @@ class Isel
 
   def lower_inst(i : Inst) : Nil
     return if failed?
+    if first = @paired[i]?
+      if @deferred[first]? == DeferredKind::PairedMemory
+        lower_memory_pair(first, i)
+        return
+      end
+    end
     if wide_unsupported?(i)
       fail("#{i.op} on an i128 is not lowered in this slice")
       return
@@ -1163,6 +1302,54 @@ class Isel
     {vop(first_leaf(base)), offset}
   end
 
+  # The planner selected exactly one dynamic GEP term at the access width.
+  def indexed_address(pointer : Value) : {Int32, Int32}
+    gep = pointer.as(Inst)
+    plan = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args).as(GepPlan)
+    value = gep.args[plan.terms[0][0]]
+    index = signed_value(canon(first_leaf(value), value.type), value.type)
+    {first_leaf(gep.args[0]), index}
+  end
+
+  def lower_memory_pair(first : Inst, second : Inst) : Nil
+    left = pair_location(first).as({Value, Int64})
+    right = pair_location(second).as({Value, Int64})
+    if left[1] > right[1]
+      lo = second
+      hi = first
+      offset = right[1]
+    else
+      lo = first
+      hi = second
+      offset = left[1]
+    end
+    load = first.op == Op::Load
+    ta = load ? lo.type : lo.args[0].type
+    tb = load ? hi.type : hi.args[0].type
+    base = first_leaf(left[0])
+    m = mop(load ? MOp::Ldp : MOp::Stp)
+    m.size = mem_bits(ta)
+    m.fp = ta.float?
+    m.imm = offset
+    if load
+      a = @mf.new_vreg(leaf_class(ta))
+      b = @mf.new_vreg(leaf_class(tb))
+      m.defs << vop(a)
+      m.defs << vop(b)
+      m.uses << vop(base)
+      emit(m)
+      a = canon(a, ta) if ta.int?
+      b = canon(b, tb) if tb.int?
+      bind_result(lo, [a])
+      bind_result(hi, [b])
+    else
+      m.uses << vop(first_leaf(lo.args[0]))
+      m.uses << vop(first_leaf(hi.args[0]))
+      m.uses << vop(base)
+      emit(m)
+    end
+  end
+
   def lower_load(i : Inst) : Nil
     aux = i.aux.as(MemAux)
     base = acquire_on_load?(aux.ordering) ? first_leaf(i.args[0]) : -1
@@ -1180,15 +1367,22 @@ class Isel
         emit(m)
         regs << (lt.float? ? move_bits_to_fp(g, lt.bits) : canon(g, lt))
       else
-        addr = memory_address(i.args[0], off)
         d = @mf.new_vreg(leaf_class(lt))
-        m = mop(addr[0].kind == OperandKind::FrameSlot ? MOp::LdrFrame : MOp::Ldr)
+        if @deferred[i.args[0]]? == DeferredKind::IndexedAddress
+          address = indexed_address(i.args[0])
+          m = mop(MOp::LdrReg)
+          m.uses << vop(address[0])
+          m.uses << vop(address[1])
+        else
+          addr = memory_address(i.args[0], off)
+          m = mop(addr[0].kind == OperandKind::FrameSlot ? MOp::LdrFrame : MOp::Ldr)
+          m.imm = addr[1]
+          m.uses << addr[0]
+        end
         m.size = mem_bits(lt)
         m.fp = lt.float?
         m.signed = lt.int? && lt.bits > 1
-        m.imm = addr[1]
         m.defs << vop(d)
-        m.uses << addr[0]
         emit(m)
         regs << d
       end
@@ -1214,13 +1408,21 @@ class Isel
         m.uses << vop(add_imm(base, off))
         emit(m)
       else
-        addr = memory_address(i.args[1], off)
-        m = mop(addr[0].kind == OperandKind::FrameSlot ? MOp::StrFrame : MOp::Str)
+        if @deferred[i.args[1]]? == DeferredKind::IndexedAddress
+          address = indexed_address(i.args[1])
+          m = mop(MOp::StrReg)
+          m.uses << vop(v)
+          m.uses << vop(address[0])
+          m.uses << vop(address[1])
+        else
+          addr = memory_address(i.args[1], off)
+          m = mop(addr[0].kind == OperandKind::FrameSlot ? MOp::StrFrame : MOp::Str)
+          m.imm = addr[1]
+          m.uses << vop(v)
+          m.uses << addr[0]
+        end
         m.size = mem_bits(lt)
         m.fp = lt.float?
-        m.imm = addr[1]
-        m.uses << vop(v)
-        m.uses << addr[0]
         emit(m)
       end
       k = k + 1
@@ -1300,12 +1502,116 @@ class Isel
     true
   end
 
+  def immediate_shift(op : MOp, value : Int32, shift : Int32) : Int32
+    return value if shift == 0
+    result = gpr
+    m = mop(op)
+    m.imm = shift.to_i64
+    m.defs << vop(result)
+    m.uses << vop(value)
+    emit(m)
+    result
+  end
+
+  # Use an unsigned reciprocal on the magnitude, then restore the sign. This
+  # keeps MIN / -1 in the same wrapped register representation as A64 SDIV.
+  def lower_constant_division(i : Inst) : Bool
+    op = i.op
+    return false unless op == Op::SDiv || op == Op::UDiv || op == Op::SRem || op == Op::URem
+    bits = i.type.bits
+    return false unless bits == 8 || bits == 16 || bits == 32 || bits == 64
+    constant = integer_constant(i.args[1])
+    return false if constant.nil?
+    raw = constant.as(Int64)
+    signed = op == Op::SDiv || op == Op::SRem
+    divisor = raw.unsafe_to_u64
+    divisor = divisor & 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr((64 - bits).to_i64) if !signed && bits < 64
+    divisor = (~divisor) &+ 1_u64 if signed && raw < 0_i64
+    return false if divisor == 0_u64
+    magic = division_magic(divisor)
+    dividend = first_leaf(i.args[0])
+    dividend = zext(dividend, i.type) unless signed
+    magnitude = dividend
+    sign = -1
+    if signed
+      sign = immediate_shift(MOp::AsrImm, dividend, 63)
+      magnitude = binop(MOp::Sub, binop(MOp::Eor, dividend, sign), sign)
+    end
+    if magic.multiplier == 0_i64
+      quotient = immediate_shift(MOp::LsrImm, magnitude, magic.shift)
+    else
+      quotient = binop(MOp::Umulh, magnitude, const_gpr(magic.multiplier))
+      if magic.adjust
+        correction = immediate_shift(MOp::LsrImm, binop(MOp::Sub, magnitude, quotient), 1)
+        quotient = binop(MOp::Add, quotient, correction)
+      end
+      quotient = immediate_shift(MOp::LsrImm, quotient, magic.shift)
+    end
+    if signed
+      sign = binop(MOp::Eor, sign, const_gpr(-1_i64)) if raw < 0_i64
+      quotient = binop(MOp::Sub, binop(MOp::Eor, quotient, sign), sign)
+    end
+    if op == Op::SRem || op == Op::URem
+      result = gpr
+      m = mop(MOp::Msub)
+      m.defs << vop(result)
+      m.uses << vop(dividend)
+      m.uses << vop(quotient)
+      m.uses << vop(const_gpr(raw))
+      emit(m)
+      quotient = result
+    end
+    # An unsigned quotient by a divisor of at least 2, or remainder by a positive constant below 2^(bits-1), is below
+    # 2^(bits-1), so its canonical form is its own value and the extension is skipped.
+    small = false
+    if !signed && op == Op::UDiv
+      small = divisor >= 2_u64
+    elsif !signed && op == Op::URem
+      small = raw > 0_i64 && raw < (1_i64 << (bits - 1))
+    end
+    bind_result(i, [small ? quotient : canon(quotient, i.type)])
+    true
+  end
+
+  def lower_mul_add(i : Inst) : Bool
+    return false unless i.op == Op::Add || i.op == Op::Sub
+    side = -1
+    side = 0 if @deferred[i.args[0]]? == DeferredKind::Multiply
+    side = 1 if @deferred[i.args[1]]? == DeferredKind::Multiply
+    return false if side < 0
+    value = i.args[side]
+    return false unless value.is_a?(Inst) && value.as(Inst).op == Op::Mul
+    mul = value.as(Inst)
+    a = first_leaf(mul.args[0])
+    b = first_leaf(mul.args[1])
+    addend = first_leaf(i.args[1 - side])
+    if i.op == Op::Sub && side == 0
+      negated = gpr
+      neg = mop(MOp::Neg)
+      neg.defs << vop(negated)
+      neg.uses << vop(addend)
+      emit(neg)
+      addend = negated
+    end
+    result = gpr
+    m = mop(i.op == Op::Sub && side == 1 ? MOp::Msub : MOp::Madd)
+    m.defs << vop(result)
+    m.uses << vop(addend) # fused-mul-addend
+    m.uses << vop(a)
+    m.uses << vop(b)
+    emit(m)
+    bind_result(i, [canon(result, i.type)])
+    true
+  end
+
   def lower_int_binop(i : Inst) : Nil
     t = i.type
     if i128?(t)
       wide_binop(i)
       return
     end
+    return if lower_mul_add(i)
+    return if lower_constant_division(i)
     return if lower_immediate(i)
     a = first_leaf(i.args[0])
     b = first_leaf(i.args[1])
@@ -1350,6 +1656,12 @@ class Isel
       kind = MOp::Sdiv
     elsif op == Op::UDiv
       kind = MOp::Udiv
+    end
+    # A narrow add, subtract or multiply that carries nsw cannot overflow. Its 64-bit result, computed from canonical
+    # operands, already is the sign-extended narrow value.
+    if (op == Op::Add || op == Op::Sub || op == Op::Mul) && i.aux_int & 2_i64 != 0_i64 && t.int? && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon
+      bind_result(i, [binop(kind, a, b)])
+      return
     end
     bind_result(i, [canon(binop(kind, a, b), t)])
   end
@@ -1704,31 +2016,58 @@ class Isel
     bind_result(i, [set_flag(cond)])
   end
 
-  def csel(a : Int32, b : Int32) : Int32
-    d = gpr
-    m = mop(MOp::Csel)
-    m.cond = cond_ne
-    m.defs << vop(d)
-    m.uses << vop(a)
-    m.uses << vop(b)
-    emit(m)
-    d
+  # Emit a floating compare whose predicate maps to one A64 condition. The
+  # ordered-not-equal and unordered-equal cases need two conditions and stay unfused.
+  def select_float_compare(i : Inst) : Int32
+    a = first_leaf(i.args[0])
+    b = first_leaf(i.args[1])
+    cmp = mop(MOp::FCmp)
+    cmp.fp = true
+    cmp.size = i.args[0].type.bits
+    cmp.uses << vop(a)
+    cmp.uses << vop(b)
+    emit(cmp)
+    ordinal = i.aux_int
+    return cond_gt if ordinal == 2_i64
+    return cond_ge if ordinal == 3_i64
+    return cond_mi if ordinal == 4_i64
+    return cond_ls if ordinal == 5_i64
+    return cond_vc if ordinal == 7_i64
+    return cond_hi if ordinal == 9_i64
+    return cond_cs if ordinal == 10_i64
+    return cond_lt if ordinal == 11_i64
+    return cond_le if ordinal == 12_i64
+    return cond_ne if ordinal == 13_i64
+    return cond_vs if ordinal == 14_i64
+    cond_eq
   end
 
   def lower_select(i : Inst) : Nil
-    c = first_leaf(i.args[0])
+    condition = i.args[0]
+    if condition.is_a?(Inst) && @deferred[condition]? == DeferredKind::SelectHint
+      condition = condition.as(Inst).args[0]
+    end
     tv = materialize(i.args[1])
     fv = materialize(i.args[2])
-    compare_zero(c)
+    cond = cond_ne
+    if condition.is_a?(Inst) && @deferred[condition]? == DeferredKind::SelectCompare && condition.as(Inst).op == Op::ICmp
+      cmp = condition.as(Inst)
+      emit_icmp(cmp)
+      cond = int_cond(cmp.aux_int)
+    elsif condition.is_a?(Inst) && @deferred[condition]? == DeferredKind::SelectFloatCompare && condition.as(Inst).op == Op::FCmp
+      cond = select_float_compare(condition.as(Inst))
+    else
+      compare_zero(first_leaf(condition))
+    end
     regs = [] of Int32
     flat = flatten_leaves(@layout, i.type)
     k = 0
     while k < flat.size
       lt = flat[k][1]
       if lt.float?
-        regs << move_bits_to_fp(csel(move_bits_to_gp(tv[k], lt.bits), move_bits_to_gp(fv[k], lt.bits)), lt.bits)
+        regs << move_bits_to_fp(csel_cond(move_bits_to_gp(tv[k], lt.bits), move_bits_to_gp(fv[k], lt.bits), cond), lt.bits)
       else
-        regs << csel(tv[k], fv[k])
+        regs << csel_cond(tv[k], fv[k], cond) # select-arms
       end
       k = k + 1
     end
@@ -2045,6 +2384,7 @@ class Isel
     end
     cond = cond_ne
     value = 0
+    flags32 = false
     if t.bits == 64 && !form.mul
       value = binop(form.sub ? MOp::Subs : MOp::Adds, a, b)
       cond = form.signed ? cond_vs : (form.sub ? cond_cc : cond_cs)
@@ -2057,14 +2397,20 @@ class Isel
       else
         compare_zero(hi)
       end
+    elsif t.bits == 32 && form.signed && !form.mul
+      # A signed i32 add or subtract: the 32-bit flag-setting op sets V on 32-bit overflow, so no 64-bit compare is
+      # needed. The value is canonicalised only where a leaf binds it.
+      value = binop32(form.sub ? MOp::Subs : MOp::Adds, a, b)
+      flags32 = true
+      cond = cond_vs # narrow-overflow-cond
     else
       raw = binop(form.mul ? MOp::Mul : (form.sub ? MOp::Sub : MOp::Add), a, b)
       norm = form.signed ? canon(raw, t) : zext(raw, t)
-      value = canon(raw, t)
+      value = form.signed ? norm : canon(raw, t) # narrow-overflow-value
       compare(raw, norm)
     end
     if leaf = @overflow_value[i]?
-      bind_result(leaf, [value])
+      bind_result(leaf, [flags32 ? canon(value, t) : value])
     end
     cond
   end
@@ -2749,10 +3095,18 @@ class Isel
 
   # ---- intrinsics --------------------------------------------------------------------------------
 
-  # The byte length of a memory intrinsic when it is a constant, or -1 when it is not.
+  # The byte length of a memory intrinsic when it is a constant, or -1 when it is not. A constant expression, such as
+  # the size of a type, counts when it reduces to a plain integer.
   def const_len(v : Value) : Int64
-    return -1_i64 unless v.is_a?(Inst) && v.as(Inst).op == Op::ConstInt
-    v.as(Inst).aux_int
+    return -1_i64 unless v.is_a?(Inst)
+    inst = v.as(Inst)
+    return inst.aux_int if inst.op == Op::ConstInt
+    return -1_i64 unless inst.op == Op::ConstExpr # const-expr-length
+    reduced = reduce_const(@layout, v)
+    return -1_i64 if reduced.is_a?(String)
+    address = reduced.as(ConstAddress)
+    return -1_i64 unless address.base.nil?
+    address.offset
   end
 
   # Moves n bytes from the address in src to the address in dst. Every chunk is loaded before any is stored, so the
@@ -2789,17 +3143,25 @@ class Isel
     end
   end
 
-  # Stores the low byte of `value` into each of the n bytes at dst.
-  def set_bytes(dst : Int32, value : Int32, n : Int64) : Nil
-    k = 0_i64
-    while k < n
+  # Stores the n bytes at dst. `value` is the zero-extended byte to store; `zero` stores the zero register instead.
+  # Chunks are 8, 4, 2 or 1 bytes wide. A nonzero byte of two or more is replicated once into all eight bytes of a
+  # register, and every chunk stores the low bits of that register.
+  def set_bytes(dst : Int32, value : Int32, n : Int64, zero : Bool) : Nil
+    word = value
+    if !zero && n >= 2_i64
+      word = binop(MOp::Mul, value, const_gpr(0x0101010101010101_i64))
+    end
+    off = 0_i64
+    while off < n
+      left = n - off
+      size = left >= 8_i64 ? 8 : (left >= 4_i64 ? 4 : (left >= 2_i64 ? 2 : 1))
       m = mop(MOp::Str)
-      m.size = 8
-      m.imm = k
-      m.uses << vop(value)
+      m.size = size * 8
+      m.imm = off
+      m.uses << (zero ? pop(xzr_reg) : vop(word))
       m.uses << vop(dst)
       emit(m)
-      k = k + 1_i64
+      off = off + size.to_i64
     end
   end
 
@@ -2824,6 +3186,9 @@ class Isel
   end
 
   # The memory routines can contain intrinsics themselves. Keep their bodies on the native helpers to avoid cycles.
+  # Only that direct cycle is stopped: a module `memcpy` that calls a function whose large copy selects `memcpy`
+  # still recurses, and the module's routines are called without checking their signatures. LLVM makes the same
+  # two assumptions about a module that defines these routines.
   def memory_target(name : String, fallback : String) : String
     return fallback if @fn.name == "memcpy" || @fn.name == "memmove" || @fn.name == "memset" # copy-fill-cycle-guard
     if target = @module_ref.function?(name)
@@ -2846,15 +3211,18 @@ class Isel
     call_helper(name, dst, src, len)
   end
 
-  # memset: inline for a constant length up to 64 bytes, otherwise call the selected routine.
+  # memset: inline for a constant length up to 64 bytes, otherwise call the selected routine. A zero byte stores the
+  # zero register, so its value is not materialised.
   def lower_memset(i : Inst) : Nil
     dst = first_leaf(i.args[0])
-    value = zext(first_leaf(i.args[1]), i.args[1].type)
     n = const_len(i.args[2])
     if n >= 0_i64 && n <= 64_i64
-      set_bytes(dst, value, n)
+      zero = integer_constant(i.args[1]) == 0_i64
+      value = zero ? 0 : zext(first_leaf(i.args[1]), i.args[1].type)
+      set_bytes(dst, value, n, zero)
       return
     end
+    value = zext(first_leaf(i.args[1]), i.args[1].type)
     len = zext(first_leaf(i.args[2]), i.args[2].type)
     name = memory_target("memset", "__iyi_native_memset")
     call_helper(name, dst, value, len) # copy-fill-argument-order
@@ -3046,7 +3414,7 @@ class Isel
       prod = binop(MOp::Mul, a, b)
       norm = signed ? canon(prod, t) : zext(prod, t)
       compare(prod, norm)
-      bind_result(i, [canon(prod, t), set_flag(cond_ne)])
+      bind_result(i, [signed ? norm : canon(prod, t), set_flag(cond_ne)])
       return
     end
     if wide
@@ -3061,10 +3429,16 @@ class Isel
       bind_result(i, [value, set_flag(cond)])
       return
     end
+    if signed && bits == 32
+      # A signed i32 add or subtract: the 32-bit flag-setting op sets V on 32-bit overflow.
+      flags = binop32(sub ? MOp::Subs : MOp::Adds, a, b)
+      bind_result(i, [canon(flags, t), set_flag(cond_vs)])
+      return
+    end
     raw = binop(sub ? MOp::Sub : MOp::Add, a, b)
     norm = signed ? canon(raw, t) : zext(raw, t)
     compare(raw, norm)
-    bind_result(i, [canon(raw, t), set_flag(cond_ne)])
+    bind_result(i, [signed ? norm : canon(raw, t), set_flag(cond_ne)])
   end
 end
 

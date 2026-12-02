@@ -78,8 +78,9 @@ end
 # Returns the reason a funclet's frame cannot be laid out, or nil.
 pub def win64_lay_out(fn : MFunction, chkstk : Int32) : String?
   f = fn.frame
-  # A callee-saved xmm register is saved when anything writes it: an allocator home or an asm clobber.
-  pool = regs_of(fn).callee_fprs.to_a
+  # A callee-saved register is saved when anything writes it: an allocator home, an asm clobber, or a register an
+  # asm call's input is staged into (the selector no longer notes these; frame.iyi's lay_out reads them the same way).
+  pool = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a
   written = [] of Int32
   fn.blocks.each do |block|
     block.insts.each do |inst|
@@ -91,7 +92,7 @@ pub def win64_lay_out(fn : MFunction, chkstk : Int32) : String?
     end
   end
   pool.each do |reg|
-    f.callee_saved << reg if written.includes?(reg) && !f.callee_saved.includes?(reg) # win64-xmm-saved
+    f.callee_saved << reg if written.includes?(reg) && !f.callee_saved.includes?(reg) # win64-written-saved
   end
   gprs = saved_gprs(fn)
   fprs = saved_fprs(fn)

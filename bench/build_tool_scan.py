@@ -217,7 +217,7 @@ def scan_runtime(repo):
                     t = m.group(1)
                     if t not in ["true", "/bin/sh"]:
                         found_runtime.setdefault(t, []).append(f"{rel}:{idx}")
-                if "DEFAULT_LINKER" in line and ("Process.run" in line or "probe =" in line or "`#{" in line):
+                if "default_linker" in line and ("Process.run" in line or "probe =" in line or "`#{" in line):
                     found_runtime.setdefault("cc", []).append(f"{rel}:{idx}")
 
     for t in sorted(found_runtime):

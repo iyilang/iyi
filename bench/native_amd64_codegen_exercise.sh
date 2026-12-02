@@ -725,6 +725,8 @@ check_tls_two() { check_fixture "$1" tls_two; }
 check_jump_dense() { check_fixture "$1" jump_dense; }
 check_jump_widths() { check_fixture "$1" jump_widths; }
 check_asm_rt() { check_twin "$1" asm_rt "$WORK/asm_rt_twin"; }
+# check_asm_rt_pin DRV: check_asm_rt under the reference allocator, for a mutant only pin shows.
+check_asm_rt_pin() { IYI_NATIVE_REGALLOC=pin check_asm_rt "$1"; }
 check_fpint() { check_twin "$1" fpint "$WORK/fpint_twin" -lm; }
 # elf_equal NAME REFERENCE: the object check_twin left for NAME, linked by the ELF executable linker with the native
 # start code and the freestanding runtime, prints what the reference printed too. Returns as a detector does.
@@ -1352,12 +1354,22 @@ prove_mutation "inline asm: a narrow output is not normalised" "$ISEL" \
   '      regs << (out_types[k].float? ? out_regs[k] : canon(out_regs[k], out_types[k])) # canon-asm-output' \
   '      regs << out_regs[k] # canon-asm-output' \
   check_x86_narrow_asm
-prove_mutation "inline asm: a callee-saved register a template writes is not saved" "$ISEL" \
-  '    return unless saved
-    @mf.frame.callee_saved << reg unless @mf.frame.callee_saved.includes?(reg)' \
-  '    return
-    @mf.frame.callee_saved << reg unless @mf.frame.callee_saved.includes?(reg)' \
+prove_mutation "frame: a callee-saved register a template writes is not saved" src/compiler/native/frame.iyi \
+  '  saves = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a' \
+  '  saves = regs_of(fn).callee_fprs.to_a' \
   check_x86_asm_clobber
+prove_mutation "frame: a callee-saved register an asm input is staged into is not saved" src/compiler/native/frame.iyi \
+  '  saves = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a' \
+  '  saves = regs_of(fn).callee_fprs.to_a' \
+  check_asm_rt
+prove_mutation "pin: a parameter is pinned to a register an asm input is staged into" src/compiler/native/regalloc.iyi \
+  '    pool << r unless named[r] # pin-skips-named-register' \
+  '    pool << r # pin-skips-named-register' \
+  check_asm_rt_pin
+prove_mutation "linear: a value live out of its block is not counted as crossing the block's call" src/compiler/native/regalloc_linear.iyi \
+  '        live << @live_out[b][w]' \
+  '        live << 0_u64' \
+  check_hazards
 prove_mutation "rounding: the result does not take the argument's sign, so -0.5 truncates to +0" "$ISEL" \
   '    signed_bits = tied(XOp::Or, move_bits_to_gp(r, bits), tied(XOp::And, xbits, const_gpr(sign))) # round-keeps-sign' \
   '    signed_bits = move_bits_to_gp(r, bits) # round-keeps-sign' \
@@ -1645,11 +1657,11 @@ prove_mutation "C subset: labs gives a negative argument back" "$LIBC_TEXT" \
   'lines << "  %r = select i1 %neg, i64 %x, i64 %x"' \
   check_libc_subset link_elf
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 112 ] || fail "the mutation inventory is not 112"
+[ "$mutation_total" -eq 115 ] || fail "the mutation inventory is not 115"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 112 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 115 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 112 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 115 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

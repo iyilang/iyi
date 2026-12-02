@@ -1,10 +1,10 @@
 module compiler/lower/call
 
-# The port of `visit(Call)` (src/compiler/iyi/codegen/call.cr) for a call to one target def: the
-# receiver, if any, is lowered first and is the callee's `self`; the arguments are then lowered in
-# order; the callee is found or emitted by `target_def_fun` (fun.iyi), and the call is an ordinary
-# call. The specification has no exception tables, so a call is always a plain call and no landing
-# pad is made (hosted `codegen_call_or_invoke` without a rescue block).
+# The port of `visit(Call)` (src/compiler/iyi/codegen/call.cr): the receiver, if any, is lowered
+# first and is the callee's `self`; the arguments are then lowered in order. One target is called
+# directly; dispatch selects an analysed target and makes the call with its types and block.
+# The specification has no exception tables, so a call is always a plain call and no landing pad
+# is made (hosted `codegen_call_or_invoke` without a rescue block).
 #
 # Ported:
 #   - a call to a def in the program, with no receiver: inside an instance method it passes the frame's
@@ -33,8 +33,8 @@ module compiler/lower/call
 # is honoured only when it names the argument's own type.
 #
 # Refused by name, at the call that reaches them (pending.iyi): previous_def, a call with no receiver inside a class
-# method, a call to a method inherited by an implicit self (hosted target_def.owner), a receiver that is a union, a
-# virtual type, nil or a metaclass, a method inherited from a superclass (the hosted owner is the
+# method, a call to a method inherited by an implicit self (hosted target_def.owner), nil or metaclass cases
+# not handled below, a method inherited from a superclass (the hosted owner is the
 # defining type, and the port does not record it), a getter whose body reads an instance variable
 # (hosted `read_instance_var`, waiting on `instance_var_pointer`), default arguments and splats, a
 # restriction that converts an argument, a NoReturn def of the program (its `unreachable` is
@@ -670,12 +670,18 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       pending_visit_node("a dispatched abstract def #{arm.definition.name} on #{arm.receiver.full_name}")
     end
     if prim = primitive_name(arm.definition.body)
+      unless node.block.nil?
+        pending_visit_node("a block passed to a primitive (hosted call.cr: codegen_call, Primitive body)")
+      end
       if low.analysed.call_arguments[node]?
         pending_visit_node("a primitive called with named arguments or an omitted magic default (hosted cleanup_transformer.cr:776-783)")
       end
       if prim.starts_with?("pointer_") || prim == "load_atomic" || prim == "store_atomic" || prim == "atomicrmw" || prim == "cmpxchg" || prim == "tuple_indexer_known_index" || prim == "enum_new"
         pending_visit_node("a dispatched primitive def #{arm.definition.name} on #{arm.receiver.full_name} requires AST operands")
       end
+    end
+    if node.block && arm.definition.uses_block_arg?
+      pending_visit_node("a dispatched call to a def with a &block parameter (hosted call.cr: codegen_call_with_block_as_fun_literal, closures)")
     end
     if arguments.size != arm.definition.args.size || !arm.definition.splat_index.nil?
       pending_visit_node("a dispatched call with default arguments or a splat")
@@ -814,9 +820,13 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
     i = 0
     while i < values.size
       passed = values[i]
+      # A parameter can be wider than the written argument even in a
+      # dispatch arm, just as in prepare_call_args_non_external.
       if arg_types[i].full_name != params[i].full_name
         if numeric_literal_autocast?(arguments[i], arg_types[i], params[i])
           passed = lib_number_value(low, arguments[i].as(NumberLiteral), params[i])
+        elsif !arg_types[i].is_a?(NoReturnType) && arg_types[i].implements?(params[i])
+          passed = upcast(low, passed, arg_types[i], params[i])
         else
           passed = downcast(low, passed, params[i], arg_types[i], true)
         end
@@ -1770,12 +1780,52 @@ pub def codegen_responds_to(low : Lowerer, node : RespondsTo) : Nil
   low.last = int1(low, responds_to_value(low, node) ? 1_i64 : 0_i64)
 end
 
-# The value of a responds_to? node (the hosted expanded literal): the receiver's type, or a superclass, defines
-# the method. Used by the value path and by the `if` fold (lower.iyi codegen_branch), as the hosted folds a literal.
+# The value of a responds_to? node (the hosted expanded literal). Used by the value path and by the `if` fold
+# (lower.iyi codegen_branch). The hosted cleanup folds the test only when the filter keeps the whole receiver
+# type or none of it (cleanup_transformer.cr: transform_is_a_or_responds_to); otherwise its codegen matches the
+# receiver's type id at run time (codegen.cr: visit(RespondsTo), codegen_type_filter), which is not ported, so a
+# union or virtual receiver whose types answer differently is refused here rather than folded.
 pub def responds_to_value(low : Lowerer, node : RespondsTo) : Bool
   t = low.analysed.type_of?(node.obj)
   raise "BUG: the analysed program has no type for the receiver of responds_to? (hosted codegen: RespondsTo)" if t.nil?
-  responds_to_name?(t.as(Type), node.name)
+  answer = static_responds_to(TypeIndirection.remove_indirection(t.as(Type)), node.name)
+  if answer.nil?
+    pending_visit_node("responds_to?(:#{node.name}) on #{t.as(Type).full_name}, whose types answer differently (hosted codegen.cr: codegen_type_filter matches the type id at run time)")
+    return false
+  end
+  answer.as(Bool)
+end
+
+# The answer every run-time type of `t` gives to responds_to?, or nil when they differ (hosted
+# filter_by_responds_to: a union keeps its members that answer, a virtual type keeps itself when its base
+# answers and otherwise the subclasses that answer).
+def static_responds_to(t : Type, name : String) : Bool?
+  if t.is_a?(UnionType)
+    members = t.as(UnionType).union_types
+    answering = 0
+    i = 0
+    while i < members.size
+      member_answer = static_responds_to(TypeIndirection.remove_indirection(members[i]), name)
+      return nil if member_answer.nil?
+      answering += 1 if member_answer
+      i += 1
+    end
+    return true if answering == members.size
+    return false if answering == 0
+    return nil
+  end
+  if t.is_a?(VirtualType)
+    base = t.as(VirtualType).base_type
+    return true if responds_to_name?(base, name)
+    return subclass_responds_to?(base, name) ? nil : false
+  end
+  responds_to_name?(t, name)
+end
+
+# Whether any subclass of `t`, at any depth, defines a method of this name.
+def subclass_responds_to?(t : Type, name : String) : Bool
+  return false unless t.is_a?(ClassType)
+  t.as(ClassType).subclasses.any? { |sub| responds_to_name?(sub, name) || subclass_responds_to?(sub, name) }
 end
 
 # Whether a type, or a superclass of it, defines a method of this name (the hosted lookup for responds_to?).

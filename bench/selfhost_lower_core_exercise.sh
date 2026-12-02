@@ -1995,6 +1995,39 @@ else
   awk 'NR<=12' "$WORK/folded.err" "$WORK/folded.out" "$WORK/folded.build.log"
   status=1
 fi
+# A union or virtual receiver whose types all answer alike folds as the hosted cleanup folds it; one whose
+# types answer differently is matched by type id at run time in the hosted codegen, which the port refuses
+# by name instead of folding to one answer (src/compiler/lower/NEEDS.md, folded branches).
+responds_refusal_check() {
+  "$IYI" build -o "$WORK_NATIVE/port-responds$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/responds.build.log" 2>&1 || { cat "$WORK/responds.build.log"; return 2; }
+  local name result
+  for name in responds_union_refuse responds_virtual_refuse; do
+    "$WORK/port-responds$EXE" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/lower_exit.oracle.ll" > "$WORK/responds.out" 2> "$WORK/responds.err"
+    result=$?
+    [ "$result" -ne 0 ] || return 1
+    if ! expected_refusal "$result" "$WORK/responds.err" src/compiler/lower/pending.iyi '^lower: visit\(responds_to\?\(:available\) on .*, whose types answer differently \(hosted codegen\.cr: codegen_type_filter matches the type id at run time\)\)'; then
+      echo "INVALID: $name failed outside its named refusal"
+      cat "$WORK/responds.err"
+      return 2
+    fi
+  done
+}
+if folded_branch_check lower_responds_union && responds_refusal_check; then
+  echo "  lower_responds_union: IR identical to hosted; a union and a virtual receiver whose types answer differently: refused by name"
+  prove_mutation "responds_to? of a union or virtual receiver is answered from the static type alone" "$REPO/src/compiler/lower/call.iyi" \
+    '  answer = static_responds_to(TypeIndirection.remove_indirection(t.as(Type)), node.name)' \
+    '  answer = responds_to_name?(t.as(Type), node.name).as(Bool?)' -- folded_branch_check lower_responds_union || status=1
+  prove_mutation "responds_to? of a receiver whose types answer differently is folded to false" "$REPO/src/compiler/lower/call.iyi" \
+    $'    return false if answering == 0\n    return nil' \
+    $'    return false if answering == 0\n    return false' -- responds_refusal_check || status=1
+  prove_mutation "responds_to? of a virtual receiver ignores its subclasses" "$REPO/src/compiler/lower/call.iyi" \
+    '    return subclass_responds_to?(base, name) ? nil : false' \
+    '    return false' -- responds_refusal_check || status=1
+else
+  echo "FAIL: responds_to? of a union or virtual receiver does not match the hosted module or its named refusal"
+  awk 'NR<=12' "$WORK/folded.err" "$WORK/folded.out" "$WORK/responds.err" "$WORK/folded.build.log"
+  status=1
+fi
 virtual_ivar_check() {
   local expected_mutant_refusal="${1:-}" expected_site="${2:-src/compiler/lower/pending.iyi}"
   "$IYI" build -o "$WORK_NATIVE/port-virtual-ivar$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/virtual-ivar.build.log" 2>&1 || { cat "$WORK/virtual-ivar.build.log"; return 2; }

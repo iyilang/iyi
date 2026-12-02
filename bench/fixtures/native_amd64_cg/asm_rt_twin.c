@@ -124,6 +124,26 @@ static int64_t n_four(int64_t a, int64_t b, int64_t c) {
   return r;
 }
 
+__attribute__((noinline)) static int64_t n_named(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e) {
+  register int64_t ra __asm__("r12") = a;
+  register int64_t rb __asm__("r13") = b;
+  register int64_t rc __asm__("r14") = c;
+  register int64_t rd __asm__("r15") = d;
+  int64_t r;
+  __asm__("movq %%r12, %%rax; addq %%rax, %%rax; addq %%rax, %%rax; addq %%rax, %%rax; addq %%rax, %%rax; addq %%r13, %%rax; "
+          "addq %%rax, %%rax; addq %%rax, %%rax; addq %%rax, %%rax; addq %%rax, %%rax; addq %%r14, %%rax; addq %%rax, %%rax; "
+          "addq %%rax, %%rax; addq %%rax, %%rax; addq %%rax, %%rax; addq %%r15, %%rax; addq %%rax, %%rax; addq %%rax, %%rax; "
+          "addq %%rax, %%rax; addq %%rax, %%rax; addq %%rbx, %%rax"
+          : "=a"(r) : "r"(ra), "r"(rb), "r"(rc), "r"(rd), "b"(e));
+  return r;
+}
+
+__attribute__((noinline)) static int64_t n_named_caller(int64_t x) {
+  int64_t v1 = x * 3, v2 = x * 5, v3 = x * 7, v4 = x * 11, v5 = x * 13;
+  int64_t r = n_named(1, 2, 3, 4, 5);
+  return (v1 + v2 * 2 + v3 * 3 + v4 * 4 + v5 * 5) * 1000000 + r;
+}
+
 int main(void) {
   printf("%ld\n", n_coroutine(21));
   printf("%ld\n", n_stack_pointer());
@@ -141,5 +161,6 @@ int main(void) {
   printf("%ld\n", n_fma(2.0, 3.0, 4.0));
   printf("%ld\n", n_movups());
   printf("%ld\n", n_four(1, 20, 300));
+  printf("%ld\n", n_named_caller(7));
   return 0;
 }

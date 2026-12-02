@@ -157,7 +157,7 @@
   The gate also runs i128, atomics, thread-locals and the runtime's asm
   forms against cc-compiled C, four threads at once on one atomic cell,
   reads the lock prefixes from the disassembly, holds each switch to the
-  form aarch64 gives it, and proves 95 mutations. An i128 initializer is
+  form aarch64 gives it, and proves 98 mutations. An i128 initializer is
   written with its high word and a thread-local section states its
   globals' alignment (both in shared code: aarch64 had the same two
   defects for an i128 global whose high word is not its low word's sign
@@ -854,6 +854,66 @@
 
 ### Changed
 
+- **The AArch64 native backend folds addressing and drops the frame of a
+  plain leaf (PR 283).** A load or store at a scaled register index is one
+  `ldr`/`str` with an extended register; two adjacent loads or stores of
+  one width and register class off one base are an `ldp`/`stp` (never
+  volatile or atomic accesses); a multiply feeding one add or subtract is a
+  `madd`/`msub`; a division by a constant is a multiply by its reciprocal;
+  a select is a `csel`. A leaf with no slot, no call, no callee-saved
+  register, no inline asm and no stack argument has no frame record. The
+  shared frame code asks the target for its frame registers and whether it
+  allows frameless leaves; x86_64 keeps its frame record and its objects are
+  byte-identical to before.
+
+- **Narrow AArch64 arithmetic and inline fills take fewer instructions
+  (PR 285).** A signed i32 checked add or subtract is a 32-bit `adds`/`subs`
+  read through V; an `nsw` operation and an unsigned constant division skip
+  the canonicalising extension; a constant-length memset of a nonzero byte
+  replicates it once and stores 8-, 4-, 2- and 1-byte chunks, and a zeroing
+  memset stores the zero register. A memory intrinsic whose length is a
+  constant expression (the size of a type) is inline.
+
+- **The AArch64 backend hoists loop literals (PR 286).** A constant read in
+  a loop is built once in the loop's preheader, and a spilled one is rebuilt
+  where it is read instead of taking a frame slot. The shared allocator asks
+  the target whether it hoists literals and how to build one; x86_64 does
+  not.
+
+- **The shared linear register allocator spills less on both targets
+  (PR 287).** A value crosses a call or inline asm when it is live after it,
+  not when the call lies inside its interval, so a value on a path that does
+  not return takes a caller-saved register. Non-interfering copies between
+  general-purpose values merge before the scan (never across an early-clobber
+  or tied operand). A copy between a spilled value and a fixed register is
+  one load or store (never `rsp`/`rbp`), and a store to a slot no reload reads
+  is dropped. On x86_64 Linux, 14 of the 49 `native_cg` objects change under
+  the linear allocator and all 49 under pin (the rewrite of spills is shared);
+  every program still runs equal, and 400 generated programs run equal to the
+  Python reference under pin, linear, and linear with MIR clean-up off.
+  Review fixtures close four gate holes in the AArch64 selector: two volatile
+  loads, two acquire loads or an integer and a floating load becoming one
+  `ldp`; a 3-byte fill or 13-byte copy written in 8-byte chunks; an unsigned
+  i32 add or subtract tested on the signed V flag. Each is now a MIR shape
+  and a broken copy caught on every host, as are a negative divisor's sign
+  and the fill's replication constant, which only macOS runs caught before.
+  Two more close holes in the allocator's own changes, each with a broken
+  copy: a hoisted constant that keeps a register keeps its definition in the
+  preheader (`native_regalloc/remat_home.iyi`, every host), and a value live
+  out of its block across a call, read only in a successor, crosses that
+  call (`hazards.ir` run on x86_64 Linux, `native_regalloc/live_out_call.ir`
+  on macOS arm64, both allocators).
+
+- **Whether a type holds a `Pointer` no longer depends on which type the
+  unsafe check asks about first, and a spawn's reach of unsafe code is
+  settled once per call-graph cycle.** `alias R = Array(R) |
+  Pointer(Int32)` was refused at one place or six depending on the order
+  of the module's calls; each answer is now settled per cycle of types
+  (`bench/unsafe.sh` holds both orders). A spawn's reach of the program's
+  own unsafe modules reads each def once and settles each strongly
+  connected component of the call graph once, instead of walking the
+  whole reach for every spawn.
+
 - **The self-host gates run as nine shards on each host, the body-typing
   gate is two, and the Windows shards start from one Linux job (#293,
   without its longer Linux limit).** `bench/selfhost_bodies_exercise.sh`
@@ -877,6 +937,28 @@
   and the siblings shards) run on GitHub's macos-15 unless the repository
   variable `DARWIN_DEBUG_JOBS_ON_MACS` is `true`. Each gate's verdict line
   carries its `seconds=`.
+
+- **The Linux and Windows self-host shards run two gates at a time, within a
+  memory limit (#296).** `SELFHOST_LANES=N` runs a shard's gates N at a time
+  in `bench/selfhost_gates.sh`: lane 1 in the checkout, and every other lane
+  in a git worktree of its commit under `SELFHOST_LANE_ROOT`, with the built
+  compiler copied in, its sources given the checkout's newest source time so
+  make does not rebuild the compiler there, and its own `IYI_CACHE_DIR`. A
+  checkout that differs from its commit is refused. The gates of one moment
+  fit `SELFHOST_LANE_MEMORY_MB` (12,500 unless set, 0 for none) by
+  `bench/selfhost_gates.memory`, each gate's largest process on Linux: a
+  gate that does not fit beside its shard's largest runs in lane 1 with it,
+  and a gate with no row is taken at the largest row. `SELFHOST_GATE_PEAKS=1`
+  prints each gate's largest process, to refresh the rows. On every host the
+  shards are now dealt in two rounds, the large gates (two of them over the
+  limit) first. The workflow runs two lanes on Linux and Windows and one on
+  darwin; the repository variables `SELFHOST_LANES` and
+  `SELFHOST_LANES_DARWIN` change that without a commit. In the pull
+  request's run the Linux shards took 27 to 41 minutes where one gate at a
+  time took 42 to 71, and the Windows shards 42 to 66 where they took 60 to
+  94. `expected_refusal` in `bench/lib/mutation.sh` now hands its message to
+  grep as a here-string: through a pipe, the body gates' trace could end in
+  `printf`, and a caught proof read as invalid.
 
 - **The IR optimizer's inliner budgets by net size and keeps raise paths
   cold (PR 278).** The module budget charged a function every instruction a
@@ -1545,6 +1627,21 @@
 
 ### Gates
 
+- **The inline-macros gate's port dump declares the instance variables
+  only an assignment types.** The hosted oracle dumps after
+  `top_level_semantic`, whose type declaration processor guesses a
+  variable such as `@index = Hash(Value, Int32).new` or `@sret_vreg = -1`
+  in an `initialize` from the assignment (`type_guess_visitor.cr`). The
+  port's driver stopped after the `new` stage and never ran
+  `declare_guessed_instance_vars`, so it kept only the variables a getter,
+  a written declaration or an initialize argument declares, and
+  `X64Isel` in `native/amd64/isel.iyi` lost four. The driver now runs the
+  stage, which also installs the type system its own `type_node_system`
+  call used to. 41 floor rows rise by 68 declarations in all
+  (`amd64/isel.iyi` 166 to 167, every declaration agreeing). The fixture
+  `seminl_ivar_init.iyi` holds the case, and a broken copy that drops
+  the guessed variables is caught by it.
+
 - **The parser exercise dumps a tree in linear time, so step 2c of
   `bench/native_whole_program_exercise.sh` is no longer near its 30 s
   per-file bound.** `bench/lib/parse_corpus_diff.sh` gives every corpus
@@ -1857,6 +1954,38 @@
   `sizeof` that measures the alignment, a `sizeof` body called instead of
   inlined, the bare call refused again, and the constructor's typing-gap
   diagnostic lost.
+- **An inline asm input in a callee-saved register is saved, and the reference allocator pins no value to one (present since amd64-m3 on x86_64 Linux; on AArch64 the selector had the same staging).** An input the constraints put in a callee-saved register (`{r12}`, `{x19}`) is copied there before the asm, and the frame saved only the registers an output or a clobber named, so code from the linear allocator returned with the caller's registers holding the inputs: `__iyi_thread_clone` on x86_64 Linux handed `rbx` and `r12`–`r15` back changed in every program that starts a thread. A function now saves every callee-saved register it writes. Under `IYI_NATIVE_REGALLOC=pin` the clone's parameters were pinned to those same registers and the copies overwrote each other, so every input became the first and a mark helper started executing at its stack top; pin now leaves out any register an instruction names. `asm_rt.ir` checks both on x86_64 Linux under both allocators against C, `native_regalloc/asm_named.ir` on macOS arm64, and a broken copy of each fix is caught at run time on Linux.
+
+- **A daemon build uses the client's cache directory.** The daemon looks
+  its cache directory up before it forks (the prelude analysis asks for
+  it, and so does the default socket path), and the lookup is remembered
+  for the process. A forked child swapped in the client's environment but
+  kept that answer, so a client with another `IYI_CACHE_DIR`,
+  `XDG_CACHE_HOME` or `HOME` had its objects, link templates and
+  up-to-date record written into the daemon's directory. Its next direct
+  build found nothing to reuse and built again, and the `CACHE_DIR` constant
+  in its program named the daemon's directory. The child now forgets the
+  remembered directory after the environment swap, and an adopted prelude
+  takes the build's `CACHE_DIR`. The daemon is POSIX-only (Windows has no
+  `fork`), so this was never wrong on Windows; Linux and darwin share the
+  code path.
+
+- **A daemon build reads the client's `IYI_PATH` entries, `CC`,
+  `IYI_LIBRARY_PATH` and macOS target.** Like the cache directory, each
+  was worked out in the daemon before it forked. An adopted prelude kept
+  the daemon's search path, so a client with one more `IYI_PATH` entry
+  got "can't find file" for a module a direct build found, and
+  the predefined `PATH` and `LIBRARY_PATH` constants named the daemon's values.
+  `CC` was a constant read when the compiler loaded, so the daemon linked
+  with its own driver while the build's record named the client's. On
+  macOS, `Config.host_target` (which reads `MACOSX_DEPLOYMENT_TARGET` and
+  `SDKROOT`) was remembered for the process. Now an adopted prelude gets a
+  search path and those constants made from the child's environment, `CC`
+  is read at each link, and the macOS target is remembered only for the
+  environment it was worked out under. A client whose `IYI_PATH` finds
+  another prelude is still refused. The test and profiling hooks
+  (`IYI_CUTOFF_BROKEN`, `IYI_SPAWN_BROKEN`, `IYI_FORK_TRACE`, `IYI_PROF`)
+  stay the daemon's, as SPEC.md IV.1d now says.
 
 - **Stage one changes a struct where it is when a method is called on it.**
   A call on a struct reached through a field was lowered on a loaded copy,
@@ -2133,10 +2262,44 @@
   hosted cleanup keeps a receiver that is not a variable ahead of the
   literal the test becomes; lowering now does the same
   (`bench/fixtures/lower_responds_receiver.iyi`). Found while reviewing
-  #281. A `responds_to?` whose receiver is a union or a virtual type is
-  still folded to the static answer where the hosted compiler tests the
-  type id at run time
-  (`src/compiler/lower/NEEDS.md`).
+  #281.
+- **Stage one refuses `responds_to?` of a union or virtual receiver whose
+  types answer differently.** Lowering answered such a test from the
+  static type alone: `false` for every union, and the base class's answer
+  for a virtual receiver whose subclass alone has the method, so the
+  program linked and gave the wrong answer. The hosted compiler folds the
+  test only when every run-time type answers alike and otherwise matches
+  the type id at run time (`codegen.cr`, `codegen_type_filter`). Lowering
+  now folds the alike cases the same way
+  (`bench/fixtures/lower_responds_union.iyi`, the hosted module function
+  for function) and refuses the others by name
+  (`bench/fixtures/responds_union_refuse.iyi`,
+  `responds_virtual_refuse.iyi`); the lowering-core gate holds three
+  broken copies, the old fold among them. The run-time test itself is not
+  ported (`src/compiler/lower/NEEDS.md`).
+- **A yield in a def that also captures or forwards its block calls the
+  captured proc** (#282, @jwaldrip). The port refused such a yield ("yield
+  with no block in scope"). As in the hosted `visit(Yield)`, the yield is
+  now typed and lowered as `block.call(...)` on the def's block parameter;
+  a def whose named block is never referenced keeps the inlined yield
+  (`bench/fixtures/pipeline_captured_yield.iyi`,
+  `bench/selfhost_captured_yield_exercise.sh`). A yield inside a proc
+  literal or captured block is refused with the hosted message, as is a
+  `break` in a block the def calls as a proc
+  (`bench/fixtures/closure_yield_in_proc_refuse.iyi`,
+  `closure_break_captured_refuse.iyi`).
+- **Block calls on a union or virtual receiver dispatch per target**
+  (#284, @jwaldrip). Lowering refused them. The receiver and arguments are
+  evaluated once, before the dispatch; each target inlines the block and
+  joins its own return type with the block's break values before the join
+  of the whole call, as the hosted `codegen_dispatch` does. The semantic
+  pass retypes earlier targets when a later yield widens the shared block's
+  input type, bounded at ten passes. A dispatched call to a def that
+  captures its block stays refused by name
+  (`bench/fixtures/lower_union_block_dispatch.iyi`,
+  `lower_union_block_join.iyi`). The closure gate holds two broken copies
+  no fixture reached before, the first target's join in every arm and an
+  accepted captured `break`; lowering refuses both by name.
 
 ## 0.22.0 — 2026-11-22
 

@@ -52,6 +52,11 @@ end
 
 ARGDISPATCH_TRACE = argdispatch_trace_requested?
 
+# Hosted main_visitor.cr visit(Yield): a yield in a defer's cleanup proc, and in any other proc
+# literal or captured block.
+DEFER_YIELD_REFUSAL = "`yield` can't run in a `defer`\n\nA panic runs what was deferred from a proc the cleanup is registered as (SPEC.md III.1.4), and a proc has no block to yield to. Capture the block (`&block`) and write `defer block.call`."
+PROC_YIELD_REFUSAL  = "can't use `yield` inside a proc literal or captured block"
+
 # One construct the body typing could not type or refused, as the pipeline's
 # refusal table reads it. `file` is nil and `line` and `column` are 0 when the
 # node has no location. `def_name` is the def whose body was being typed, named
@@ -452,6 +457,9 @@ pub class MainVisitor < TypeNodeHost
   property subclass_call_sites : Array(SubclassCallSite) = [] of SubclassCallSite
   property current_def : Def?
   property super_barrier : String? = nil
+  # While typing a proc literal's or captured block's body (hosted @fun_literal_context, and
+  # @typed_def.iyi_defer? for a defer's cleanup proc): the refusal a yield there gets.
+  property fun_literal_context : String? = nil
   property current_call_block : Block?
   @clash_call : Call?
   property current_block_context_vars : Hash(String, Type)?
@@ -1226,9 +1234,9 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
-  # Literal trees are reused across loop passes, yields and recursive retyping.
+  # Expansion trees are reused across loop passes, yields and recursive retyping.
   def reused_expansion?(node : ASTNode) : Bool
-    node.is_a?(ArrayLiteral) || node.is_a?(HashLiteral) || node.is_a?(RangeLiteral) || node.is_a?(StringInterpolation) || node.is_a?(And) || node.is_a?(Or) || node.is_a?(Case) || node.is_a?(Select) || node.is_a?(MultiAssign)
+    node.is_a?(ArrayLiteral) || node.is_a?(HashLiteral) || node.is_a?(RangeLiteral) || node.is_a?(StringInterpolation) || node.is_a?(And) || node.is_a?(Or) || node.is_a?(Case) || node.is_a?(Select) || node.is_a?(MultiAssign) || node.is_a?(Yield)
   end
 
   # Expand once per node, as hosted does in its single visit. Retyping walks
@@ -3691,6 +3699,10 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : Yield) : Bool
+    # Hosted main_visitor.cr visit(Yield): no yield inside a proc literal, captured block or defer.
+    if reason = @fun_literal_context
+      return refuse(node, reason)
+    end
     # Hosted main_visitor.cr visit(Yield): a yield in a def whose block is captured (a def that names `&block` in its
     # body) calls that block, `block.call(exps)`, and the yield is that call, as typed and as lowered.
     if ba = captured_block_param
@@ -5052,7 +5064,7 @@ pub class MainVisitor < TypeNodeHost
   # the body or an argument cannot be typed. `site` is the node that reports a
   # return-type mismatch.
   # `cache_key` (see def_instance_key) caches the finished instance; nil caches nothing.
-  def type_method_body(target_def : Def, rec_type : Type, args : Array(ASTNode), block : Block?, site : ASTNode? = nil, cache_key : String? = nil, call_node : Call? = nil) : Type?
+  def type_method_body(target_def : Def, rec_type : Type, args : Array(ASTNode), block : Block?, site : ASTNode? = nil, cache_key : String? = nil, call_node : Call? = nil, retyping : Bool = false) : Type?
     old_imports = @program.current_imports
     old_import_defs = @program.current_import_defs
     enter_file_scope(target_def)
@@ -5070,7 +5082,7 @@ pub class MainVisitor < TypeNodeHost
     enter_owner_scope(lookup_owner)
     entry_mark = @speculation.entries.size
     taint_mark = @speculation.taint
-    result = type_method_body_in_file(target_def, body_receiver, args, block, site, cache_key, old_current_type, call_node)
+    result = type_method_body_in_file(target_def, body_receiver, args, block, site, cache_key, old_current_type, call_node, retyping)
     # A failed inference must not leave the recursive seed in the cache.
     if result.nil? && target_def.return_type.nil?
       if abandoned = cache_key
@@ -5168,7 +5180,7 @@ pub class MainVisitor < TypeNodeHost
     declared
   end
 
-  def type_method_body_in_file(target_def : Def, rec_type : Type, args : Array(ASTNode), block : Block?, site : ASTNode?, cache_key : String?, writer_type : ModuleType, call_node : Call?) : Type?
+  def type_method_body_in_file(target_def : Def, rec_type : Type, args : Array(ASTNode), block : Block?, site : ASTNode?, cache_key : String?, writer_type : ModuleType, call_node : Call?, retyping : Bool) : Type?
     # Hosted call.cr binds the match's free variables from the call arguments,
     # including for primitive and recursive definitions with no body to visit.
     call_arg_types = [] of Type
@@ -5258,7 +5270,9 @@ pub class MainVisitor < TypeNodeHost
                 @current_type = writer_type
                 enter_file_scope(blk)
                 saved_super_barrier = @super_barrier
+                saved_fun_literal_context = @fun_literal_context
                 @super_barrier = "a captured block"
+                @fun_literal_context = PROC_YIELD_REFUSAL
                 literal_args = [] of Arg
                 input_types.each_with_index do |input_type, index|
                   name = index < blk.args.size ? blk.args[index].name : "__arg#{index}"
@@ -5305,6 +5319,7 @@ pub class MainVisitor < TypeNodeHost
                 @handler_inside_defer = false
                 blk.body.accept(self)
                 @super_barrier = saved_super_barrier
+                @fun_literal_context = saved_fun_literal_context
                 block_type = merge_jump_values(child_type(blk.body), proc_nexts)
                 @jump_proc = saved_proc
                 @jump_block = saved_proc_block
@@ -5578,7 +5593,7 @@ pub class MainVisitor < TypeNodeHost
       unless rec_type.is_a?(SemanticProgram)
         self_t = rec_type
       end
-      @typed_instances << TypedInstance.new(target_def, self_t, inst_args)
+      @typed_instances << TypedInstance.new(target_def, self_t, inst_args) unless retyping
       # Hosted Call#instantiate registers the typed def before visiting its body
       # (semantic/call.cr 628-630, body at 714). A recursive call must target this
       # object, whose parameters already carry their instantiated types, not a fresh clone.
@@ -5589,7 +5604,7 @@ pub class MainVisitor < TypeNodeHost
       set_type(target_def, provisional)
       remember_def_instance(cache_key, target_def, provisional)
       if k = cache_key
-        if @speculation.depth > 0
+        if @speculation.depth > 0 && !retyping
           entries = @speculation.entries
           entries << SpeculativeEntry.new(k, @typed_instances.last, entries.size + 1)
         end
@@ -5611,9 +5626,12 @@ pub class MainVisitor < TypeNodeHost
                                 nil
                               end
     saved_super_barrier = @super_barrier
+    saved_fun_literal_context = @fun_literal_context
     @super_barrier = nil
+    @fun_literal_context = nil
     body.as(ASTNode).accept(self)
     @super_barrier = saved_super_barrier
+    @fun_literal_context = saved_fun_literal_context
     body_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)
     recursive_error : String? = nil
     if recursive_frame.cyclic
@@ -5670,8 +5688,10 @@ pub class MainVisitor < TypeNodeHost
         remember_def_instance(cache_key, target_def, commit_pass ? assumed : estimate)
         recursive_frame.estimate = commit_pass ? assumed : estimate
         @super_barrier = nil
+        @fun_literal_context = nil
         body.as(ASTNode).accept(self)
         @super_barrier = saved_super_barrier
+        @fun_literal_context = saved_fun_literal_context
         next_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)
         if commit_pass
           committed = true
@@ -6759,11 +6779,68 @@ pub class MainVisitor < TypeNodeHost
     found.matches
   end
 
+  # A dispatch shares one written block. Its inputs and result can widen as
+  # later targets yield, so the earlier targets must see the final types too.
+  def dispatch_block_signature(block : Block) : Array(String)
+    signature = [] of String
+    block.args.each do |arg|
+      type = type_of?(arg)
+      signature << (type.nil? ? "" : type.as(Type).full_name)
+    end
+    result = type_of?(block)
+    signature << (result.nil? ? "" : result.as(Type).full_name)
+    signature
+  end
+
+  def settle_dispatch_block(node : Call, arms : Array(Match), targets : Array(DispatchTarget), results : Array(Type), arguments : Array(Array(ASTNode)), signatures : Array(Array(String))) : Bool
+    block = node.block.as(Block)
+    return true if targets.any? { |target| target.definition.uses_block_arg? || target.definition.body.is_a?(Primitive) }
+    final = dispatch_block_signature(block)
+    passes = 0
+    while signatures.any? { |signature| signature != final }
+      passes += 1
+      if passes > 10
+        @matched_call_args.delete(node)
+        return refuse(node, "not ported: dispatch block types did not settle")
+      end
+      @block_breaks[block] = [] of Type?
+      i = 0
+      while i < targets.size
+        target = targets[i]
+        owner = target.receiver
+        if node.obj.nil?
+          if declared_owner = @program.def_owner(target.definition)
+            owner = declared_owner if declared_owner.is_a?(SemanticProgram)
+          end
+        end
+        params = target.arg_types
+        raise "BUG: dispatch target has no argument types" if params.nil?
+        @matched_call_args[node] = params.as(Array(Type))
+        key = def_instance_key(arms[i].definition, owner, node)
+        @call_target_defs[node] = target.definition
+        result = type_method_body(target.definition, owner, arguments[i], block, node, key, node, true)
+        if result.nil?
+          @matched_call_args.delete(node)
+          return false
+        end
+        definition = @call_target_defs[node]? || target.definition
+        targets[i] = DispatchTarget.new(target.receiver, definition, result.as(Type), params)
+        results[i] = result.as(Type)
+        signatures[i] = dispatch_block_signature(block)
+        i += 1
+      end
+      final = dispatch_block_signature(block)
+    end
+    true
+  end
+
   def dispatch_call(node : Call, arms : Array(Match)) : Bool
     ret_types = [] of Type
     first_target_def : Def? = nil
     dispatch_targets = [] of DispatchTarget
     expanded_args : Array(ASTNode)? = nil
+    block_signatures : Array(Array(String))? = node.block ? [] of Array(String) : nil
+    block_arguments : Array(Array(ASTNode))? = node.block ? [] of Array(ASTNode) : nil
 
     if blk = node.block
       @block_breaks[blk] = [] of Type?
@@ -6777,7 +6854,16 @@ pub class MainVisitor < TypeNodeHost
       first_target_def = arm_typing.target.definition if first_target_def.nil?
       dispatch_targets << arm_typing.target
       ret_types << arm_typing.target.return_type
+      if blk = node.block
+        block_signatures.as(Array(Array(String))) << dispatch_block_signature(blk)
+        block_arguments.as(Array(Array(ASTNode))) << arm_typing.arguments
+      end
       i = i + 1
+    end
+    unless node.block.nil?
+      unless settle_dispatch_block(node, arms, dispatch_targets, ret_types, block_arguments.as(Array(Array(ASTNode))), block_signatures.as(Array(Array(String))))
+        return false
+      end
     end
     if arguments = expanded_args
       @call_arguments[node] = arguments if node.named_args || arguments.size != node.args.size
@@ -7274,6 +7360,7 @@ pub class MainVisitor < TypeNodeHost
     # (hosted main_visitor.cr 1416-1423).
     inner.scope = @scope
     inner.super_barrier = "a proc literal"
+    inner.fun_literal_context = def_node.iyi_defer? ? DEFER_YIELD_REFUSAL : PROC_YIELD_REFUSAL
     # Returns from the literal or its yielded blocks belong to this proc.
     inner.return_types = [] of Type?
     old_imports = @program.current_imports

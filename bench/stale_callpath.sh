@@ -643,7 +643,7 @@ if os.path.exists(bin2): os.remove(bin2)
 res2 = subprocess.run([iyi, 'build', '--stale-key', key2, '--stale-accept', accept_local, '-o', bin2, sample],
                       env=env_base, capture_output=True, text=True)
 assert res2.returncode == 0, f'Second build failed: {res2.stderr}'
-assert not os.path.exists(bin2), 'Hit build should write no output file'
+assert not os.path.exists(bin2), 'Hit build should write no output file; its key says: ' + (open(key2).read() if os.path.exists(key2) else 'nothing, it wrote no key')
 assert res2.stdout == '', f'Hit build should print nothing on stdout, got: {res2.stdout}'
 assert res2.stderr == '', f'Hit build should print nothing on stderr, got: {res2.stderr}'
 

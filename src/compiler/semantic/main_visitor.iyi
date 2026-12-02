@@ -21,7 +21,7 @@ import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
 import compiler/semantic/cleanup::{literal_truthiness}
-import compiler/syntax/ast::{Unreachable}
+import compiler/syntax/ast::{Unreachable, Visibility}
 import compiler/semantic/default_arguments::{DefaultArguments}
 import compiler/semantic/type_node_host::{TypeNodeHost}
 import compiler/semantic/type_nodes::{visit_generic, visit_union, visit_proc_notation, visit_metaclass, visit_fun_def, visit_self, visit_cast, visit_nilable_cast, visit_type_of, visit_size_of, visit_align_of, visit_instance_size_of, visit_instance_align_of, visit_pointer_of, visit_enum_def, visit_uninitialized_var}

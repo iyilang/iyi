@@ -44,6 +44,7 @@ CORPUS=(
   "bench/fixtures/formatter_assign_if.iyi"
   "bench/fixtures/formatter_enum_body.fixture"
   "bench/fixtures/formatter_wrapping_operators.iyi"
+  "bench/fixtures/formatter_require.fixture"
   "samples/iyi/calc.iyi"
   "samples/iyi/collections.iyi"
   "samples/iyi/derive.iyi"
@@ -674,6 +675,11 @@ run_fixture_proof "wrapping operators not written as binary operators" \
   'name == "**" || name == "&+" || name == "&-" || name == "&*" || name == "&**"' \
   'name == "**"' \
   "bench/fixtures/formatter_wrapping_operators.iyi"
+
+run_fixture_proof "require visitor bypassed" \
+  'def visit(node : Require) : Bool' \
+  'def visit_require_unused(node : Require) : Bool' \
+  "bench/fixtures/formatter_require.fixture"
 echo "  $MUTATIONS_RUN mutation proofs run"
 
 echo

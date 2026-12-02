@@ -24,10 +24,10 @@ module compiler/semantic/new
 # imports it (iyi refuses the cycle). The main visitor calls define_new_methods.
 
 import compiler/foundation/location::{Location}
-import compiler/syntax/ast::{ASTNode, Arg, Assign, Call, Def, DoubleSplat, Expressions, Generic, If, NamedArgument, Nop, Path, RespondsTo, Splat, Var, Visibility}
+import compiler/syntax/ast::{ASTNode, Arg, Assign, Block, Call, Def, DoubleSplat, Expressions, Generic, If, NamedArgument, Nop, Path, RespondsTo, Splat, Var, Visibility, Yield}
 import compiler/semantic/match::{CallMatch}
 import compiler/semantic/method_lookup::{MethodLookup}
-import compiler/semantic/top_level::{GenericClassType, ModuleType, NamedType, NonGenericClassType, SemanticProgram, Type}
+import compiler/semantic/top_level::{DeclarationOrder, GenericClassType, ModuleType, NamedType, NonGenericClassType, SemanticProgram, Type}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType}
 
 # The receiverless allocation uses the instantiated constructor scope, so its
@@ -38,8 +38,10 @@ end
 
 # The body of a generated `new` (the hosted fill_body_from_initialize): allocate,
 # call initialize with the arguments, add the finalizer, and yield the object. The
-# arguments after a splat go to initialize by name.
-pub def fill_body_from_initialize(new_def : Def, type_name : String, type_vars : Array(String)?, type_splat_index : Int32?, located : ASTNode? = nil) : Nil
+# arguments after a splat go to initialize by name. A `new` whose initialize yields
+# (`yield_arity` is the initialize's hosted block_arity) and has no block parameter to
+# forward calls it with a block that yields what it is given (new.cr:201-206).
+pub def fill_body_from_initialize(new_def : Def, type_name : String, type_vars : Array(String)?, type_splat_index : Int32?, yield_arity : Int32?, located : ASTNode? = nil) : Nil
   alloc = allocate_call(type_name, type_vars, type_splat_index)
   splat_index = new_def.splat_index
   new_vars = [] of ASTNode
@@ -69,6 +71,15 @@ pub def fill_body_from_initialize(new_def : Def, type_name : String, type_vars :
 
   init = Call.new(Var.new("_"), "initialize", new_vars)
   init.named_args = named_args
+  if (arity = yield_arity) && new_def.block_arg.nil?
+    block_args = [] of Var
+    yielded = [] of ASTNode
+    arity.times do |i|
+      block_args << Var.new("_arg#{i}")
+      yielded << Var.new("_arg#{i}")
+    end
+    init.block = Block.new(block_args, Yield.new(yielded))
+  end
   if ba = new_def.block_arg
     init.block_arg = Var.new(ba.name)
   end
@@ -138,7 +149,7 @@ pub def expand_new_default_arguments(definition : Def, given : Int32, named_args
   expansion.free_vars = definition.free_vars
   expansion.at(definition)
   expansion.visibility = definition.visibility
-  fill_body_from_initialize(expansion, "", nil, nil, definition)
+  fill_body_from_initialize(expansion, "", nil, nil, DeclarationOrder.block_arity(definition), definition)
   if index = forward_index
     expansion.splat_index = nil
     expansion.args.delete_at(index)
@@ -321,15 +332,18 @@ pub def define_default_new_single(program : SemanticProgram, type : ModuleType) 
     # and annotations.
     made.free_vars = init.free_vars
     made.unsafe_contract = init.unsafe_contract
-    made.visibility = Visibility::Public
-    fill_body_from_initialize(made, type.name, type_vars, type_splat)
+    made.visibility = program.new_visibility(init)
+    fill_body_from_initialize(made, type.name, type_vars, type_splat, DeclarationOrder.block_arity(init))
     type.metaclass.add_def(made)
     program.record_generated_new(made)
   end
   news.each do |definition|
     next if program.generated_new?(definition)
     next if rerun && same_signature_new?(type, definition)
-    type.metaclass.add_def(definition.clone.as(Def))
+    # Hosted copies with clone_without_location, which carries `previous` (semantic/ast.cr:245-247).
+    copy = definition.clone.as(Def)
+    copy.previous = definition.previous
+    type.metaclass.add_def(copy)
   end
   nil
 end
@@ -361,9 +375,9 @@ pub def define_new_methods(program : SemanticProgram) : Nil
     owner = ex.owner
     if owner.is_a?(GenericClassType)
       generic = owner.as(GenericClassType)
-      fill_body_from_initialize(ex.expanded, generic.name, generic.type_vars, generic.splat_index)
+      fill_body_from_initialize(ex.expanded, generic.name, generic.type_vars, generic.splat_index, DeclarationOrder.block_arity(ex.original))
     else
-      fill_body_from_initialize(ex.expanded, owner.name, nil, nil)
+      fill_body_from_initialize(ex.expanded, owner.name, nil, nil, DeclarationOrder.block_arity(ex.original))
     end
   end
 
@@ -372,6 +386,7 @@ pub def define_new_methods(program : SemanticProgram) : Nil
   expansions.each do |ex|
     if ex.original.visibility == Visibility::Public
       ex.original.visibility = Visibility::Protected
+      program.record_defaulted_protected(ex.original)
     end
   end
   expansions.clear

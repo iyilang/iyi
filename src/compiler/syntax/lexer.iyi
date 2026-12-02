@@ -68,6 +68,10 @@ pub class Lexer
   property line_number : Int32
   property column_number : Int32
   property filename : String
+  # Set by the formatter when this text is a macro body: the file line the text starts on. A syntax
+  # error then names the file's line and says the body is not code (the hosted formatter rescues
+  # that error and keeps the body as written; the port has no rescue, so it refuses by name).
+  property macro_body_line : Int32 = 0
   # Whether the source is a macro's expansion: every location read from it says so.
   property macro_expansion : Bool = false
   getter source : String
@@ -384,8 +388,15 @@ pub class Lexer
   end
 
   def raise_syntax_error(msg : String, line : Int32 = @line_number, col : Int32 = @column_number) : NoReturn
-    ex = SyntaxException.new(msg, line, col, @filename)
-    raise ex.to_s
+    raise syntax_error_text(msg, line, col, @filename)
+  end
+
+  def syntax_error_text(msg : String, line : Int32, col : Int32, filename : String) : String
+    if @macro_body_line > 0
+      text = "#{msg} (in a macro body the self-hosted formatter cannot read as code; the hosted formatter keeps such a body as written)"
+      return SyntaxException.new(text, line + @macro_body_line - 1, col, filename).to_s
+    end
+    SyntaxException.new(msg, line, col, filename).to_s
   end
 
   def unknown_token : NoReturn

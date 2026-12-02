@@ -144,6 +144,12 @@ pub class Formatter < Visitor
   # How many formatters this one is nested in, each formatting a macro body's text; the
   # macro markers it writes take one escaping backslash per level (hosted subformat_nesting).
   property subformat_nesting : Int32 = 0
+  # The local variables in scope, one set per def (hosted @vars): a macro body's text is parsed with
+  # them, so `x -1` reads as a subtraction where `x` is a variable.
+  @vars : Array(Set(String)) = [Set(String).new]
+  # The file line this formatter's text starts on: 1, or for a macro body's own formatter the line
+  # its text starts on in the file (a syntax error in it names that line).
+  property first_line : Int32 = 1
 
   def self.format(source : String, filename : String = "") : String
     parser = Parser.new(source, filename)
@@ -798,7 +804,7 @@ pub class Formatter < Visitor
       false
     when ModuleDef
       false
-    when Def, ClassDef, LibDef, TraitDef, EnumDef, ImplDef
+    when Def, ClassDef, LibDef, TraitDef, EnumDef, ImplDef, Macro
       true
     when VisibilityModifier
       needs_two_lines?(node.exp)
@@ -1027,6 +1033,8 @@ pub class Formatter < Visitor
   end
 
   def visit(node : Assign) : Bool
+    target = node.target
+    @vars.last.add(target.name) if target.is_a?(Var)
     if @token.keyword?(Keyword::PUB)
       write_keyword(Keyword::PUB, " ")
     end
@@ -1060,6 +1068,7 @@ pub class Formatter < Visitor
 
   def visit(node : MultiAssign) : Bool
     node.targets.each_with_index do |target, i|
+      @vars.last.add(target.name) if target.is_a?(Var)
       accept(target)
       if i < node.targets.size - 1
         write_token(TokenKind::OP_COMMA, " ")
@@ -1136,6 +1145,11 @@ pub class Formatter < Visitor
         skip_space_or_newline
         write(" ") unless @wrote_newline
         write(node.name)
+        # `a -1` where `a` is a variable is a subtraction whose sign the lexer read into the number: hosted
+        # reads on from the number's digits (formatter.cr, "the case of a-1 and a+1").
+        if @token.type == TokenKind::NUMBER
+          @lexer.current_pos = @token.start + 1
+        end
         next_token
         found_comment = skip_space
         if found_comment || @token.type == TokenKind::NEWLINE
@@ -1455,6 +1469,7 @@ pub class Formatter < Visitor
   end
 
   def visit(node : Def) : Bool
+    @vars.push(Set(String).new)
     if @token.keyword?(Keyword::PUB)
       write_keyword(Keyword::PUB, " ")
     end
@@ -1555,6 +1570,7 @@ pub class Formatter < Visitor
       format_nested_with_end(body)
     end
 
+    @vars.pop
     false
   end
 
@@ -1602,6 +1618,7 @@ pub class Formatter < Visitor
     if node.name.empty?
       skip_space_or_newline
     else
+      @vars.last.add(node.name)
       at_skip = at_skip?
       if !at_skip && !node.external_name.empty? && node.external_name != node.name
         if @token.type == TokenKind::UNDERSCORE
@@ -2070,15 +2087,20 @@ pub class Formatter < Visitor
     skip_space(false)
     format_def_args(node.args, node.splat_index, node.double_splat, node.block_arg)
     if source = macro_literal_contents(node.body)
-      format_macro_literal_only(source)
+      format_macro_literal_only(source, node)
     else
       format_macro_body(node)
     end
     false
   end
 
-  private def format_macro_literal_only(source : String) : Nil
-    value = subformat(source)
+  private def format_macro_literal_only(source : String, node : Macro) : Nil
+    # The body's text starts on the line below the header (the header's line break is not in it).
+    line = 1
+    if location = node.location
+      line = location.line_number + 1
+    end
+    value = subformat(source, line)
     write_line
     write(value)
     next_macro_token
@@ -2155,11 +2177,16 @@ pub class Formatter < Visitor
   end
 
   # A macro body's text formatted by a formatter of its own, one level in (hosted subformat).
-  private def subformat(source : String) : String
-    parser = Parser.new(source, @filename)
+  # `line` is the line of this formatter's text the macro text starts on, so a syntax error in it names the
+  # file's line.
+  private def subformat(source : String, line : Int32) : String
+    parser = Parser.new(source, @filename, nil, copied_vars)
     parser.iyi_source_only = true
+    first_line = @first_line + line - 1
+    parser.macro_body_line = first_line
     nodes = parser.parse
     formatter = Formatter.new(source)
+    formatter.first_line = first_line
     formatter.filename = @filename
     formatter.indent = @indent + 2
     formatter.subformat_nesting = @subformat_nesting + 1
@@ -2169,11 +2196,21 @@ pub class Formatter < Visitor
     formatter.finish
   end
 
+  # A copy of the variable scopes, each set copied, for a macro body's parser (hosted `@vars.clone`).
+  private def copied_vars : Array(Set(String))
+    @vars.map do |scope|
+      copy = Set(String).new
+      scope.each { |name| copy.add(name) }
+      copy
+    end
+  end
+
   private def format_macro_contents(node : ASTNode) : Nil
     value = macro_literal_contents(node)
     if @inside_macro == 0 && value && value.includes?("\n")
       write_line
-      write(subformat(value))
+      # The text starts on the line of its first literal token, the one under the cursor.
+      write(subformat(value, @token.line_number))
       write_indent(@indent)
       while @token.type == TokenKind::MACRO_LITERAL
         next_macro_token
@@ -2451,6 +2488,8 @@ pub class Formatter < Visitor
   end
 
   def visit(node : UninitializedVar) : Bool
+    var = node.var
+    @vars.last.add(var.name) if var.is_a?(Var)
     accept(node.var)
     skip_space_or_newline
     write_token(" ", TokenKind::OP_EQ, " ")

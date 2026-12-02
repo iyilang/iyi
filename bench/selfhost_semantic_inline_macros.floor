@@ -214,14 +214,14 @@ src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 43
 src/compiler/semantic/share.iyi 35
 src/compiler/semantic/spawn_placement.iyi 112
-src/compiler/semantic/top_level.iyi 795
+src/compiler/semantic/top_level.iyi 797
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 59
 src/compiler/stage1.iyi 4
 src/compiler/syntax/ast.iyi 1568
-src/compiler/syntax/lexer.iyi 136
+src/compiler/syntax/lexer.iyi 139
 src/compiler/syntax/parser.iyi 364
 src/compiler/syntax/token.iyi 283
 src/compiler/syntax/transformer.iyi 112
@@ -230,7 +230,7 @@ src/compiler/tools/bind.iyi 133
 src/compiler/tools/compile.iyi 0
 src/compiler/tools/compile_native.iyi 14
 src/compiler/tools/format.iyi 3
-src/compiler/tools/formatter.iyi 223
+src/compiler/tools/formatter.iyi 226
 src/compiler/tools/ir.iyi 0
 src/compiler/tools/ir_core.iyi 22
 src/compiler/tools/ir_opt.iyi 13
@@ -364,7 +364,7 @@ src/std/math.iyi 648
 src/std/math.iyi@darwin 650
 src/std/mime.iyi 22
 src/std/mlkem.iyi 63
-src/std/mutex.iyi 33
+src/std/mutex.iyi 34
 src/std/named_tuple.iyi 22
 src/std/netip.iyi 122
 src/std/number.iyi 24
@@ -398,7 +398,7 @@ src/std/rsa.iyi 70
 src/std/secure_dns.iyi 41
 src/std/semantic_version.iyi 39
 src/std/set.iyi 18
-src/std/shared_proc.iyi 6
+src/std/shared_proc.iyi 7
 src/std/shlex.iyi 19
 src/std/signal.iyi 31
 src/std/signal.iyi@linux 27
@@ -433,12 +433,12 @@ src/std/udp.iyi 95
 src/std/udp.iyi@linux 96
 src/std/udp.iyi@windows 125
 src/std/unicode.iyi 180
-src/std/unit.iyi 8
+src/std/unit.iyi 10
 src/std/uri.iyi 85
 src/std/user.iyi 41
 src/std/user.iyi@darwin 50
 src/std/user.iyi@windows 51
-src/std/uuid.iyi 18
+src/std/uuid.iyi 19
 src/std/weak_ref.iyi 8
 src/std/websocket.iyi 87
 src/std/webtransport.iyi 83
@@ -446,5 +446,5 @@ src/std/x509.iyi 279
 src/std/xml.iyi 421
 src/std/xz.iyi 116
 src/std/yaml.iyi 177
-src/std/zip.iyi 107
+src/std/zip.iyi 108
 src/std/zstd.iyi 141

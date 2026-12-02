@@ -109,3 +109,41 @@ struct SeminlDefaultTwoInitDerived(T) < SeminlDefaultTwoInitBase(T)
   def self.new
   end
 end
+
+# A copied `new` keeps the def it replaced (hosted clone_without_location carries `previous`): the generic base
+# copies its own `self.new` onto itself, so the copy in the derived class names `new` as its previous def.
+class SeminlDefaultSelfCopying(T)
+  def self.new(value : Int32)
+  end
+end
+
+class SeminlDefaultSelfCopied(T) < SeminlDefaultSelfCopying(T)
+end
+
+# A `self.new` that only takes a block is no default `new` (has_any_args?), so the base's argless initialize
+# still gives the class a `new` next to it. The defs that yield without a block parameter are in
+# seminl_default_new_yields.fixture.
+class SeminlDefaultArglessInitClass(T)
+  def initialize
+  end
+end
+
+class SeminlDefaultBlockNew(T) < SeminlDefaultArglessInitClass(T)
+  def self.new(&block)
+  end
+end
+
+# A `new` takes its initialize's visibility (hosted expand_new_signature_from_initialize): private here, for
+# the class's own initialize and for one a class under a generic instance copies.
+class SeminlDefaultPrivateInit
+  private def initialize(x : Int32)
+  end
+end
+
+class SeminlDefaultPrivateBase(T)
+  private def initialize(x : Int32)
+  end
+end
+
+class SeminlDefaultPrivatePlain < SeminlDefaultPrivateBase(Int32)
+end

@@ -56,6 +56,7 @@ bench/fixtures/formatter_assign_if.iyi
 bench/fixtures/formatter_branch_comment.iyi
 bench/fixtures/formatter_enum_body.fixture
 bench/fixtures/formatter_ivar_and_semicolons.iyi
+bench/fixtures/formatter_macro_backslash.fixture
 bench/fixtures/formatter_macro_def.fixture
 bench/fixtures/formatter_macro_expression.iyi
 bench/fixtures/formatter_macro_if.iyi

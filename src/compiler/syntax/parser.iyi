@@ -6844,7 +6844,6 @@ pub class Parser < Lexer
 
   def syntax_error(msg : String, loc : Location? = nil) : NoReturn
     l = loc || @token.location
-    ex = SyntaxException.new(msg, l.line_number, l.column_number, l.filename)
-    raise ex.to_s
+    raise syntax_error_text(msg, l.line_number, l.column_number, l.filename)
   end
 end

@@ -1,0 +1,12 @@
+# A macro body's literal text under an escaped macro marker reaches a formatter of its own, which writes
+# each backslash with one more per level (hosted visit(MacroLiteral)). Hosted adds them again on every run,
+# so this file is compared once with hosted's output and is kept out of the idempotency corpus.
+macro formatter_macro_backslash_if
+  \{% if true %}a\\b\{% end %}
+end
+
+macro formatter_macro_backslash_begin
+  \{% begin %}
+    "a\\b" \{{ 1 }} "c\\d"
+  \{% end %}
+end

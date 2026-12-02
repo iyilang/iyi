@@ -36,3 +36,34 @@ pub macro formatter_macro_exported(name)
     1
   end
 end
+
+# A macro definition takes a blank line above and below as a def does (needs_two_lines?). Its body's text is
+# parsed with the variables in scope, so `x -1` is a subtraction when `x` is a variable.
+formatter_macro_x = 1
+macro formatter_macro_minus
+  formatter_macro_x -1
+end
+macro formatter_macro_next
+  2
+end
+def formatter_macro_after
+  3
+end
+
+# Escaped markers of each kind come back with one more backslash per level; a backslash in a branch the
+# nested formatter writes as code is kept (formatter_macro_backslash.fixture covers one in literal text).
+macro formatter_macro_nested_markers(x)
+  class FormatterMacroNested
+    def value
+      \{{ x }}
+    end
+
+    \{% if x == 1 %}
+      ONE   =  1
+    \{% elsif x == 2 %}
+      TWO = "a\\b"
+    \{% else %}
+      OTHER = "c\\d"
+    \{% end %}
+  end
+end

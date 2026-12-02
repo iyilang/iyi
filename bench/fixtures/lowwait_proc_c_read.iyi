@@ -1,0 +1,36 @@
+# A proc read from a C struct field: hosted read_instance_var loads the function pointer and builds {fun, null}
+# (check_c_fun), which the port does not build, so the port refuses the read by name.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+lib LibX
+  struct S
+    tail : Int32
+    cb : Int32 -> Int32
+  end
+  union U
+    cb : Int32 -> Int32
+    n : Int64
+  end
+end
+
+def get(s : LibX::S) : Int32 -> Int32
+  s.cb
+end
+
+def getu(u : LibX::U) : Int32 -> Int32
+  u.cb
+end
+
+s = uninitialized LibX::S
+s.tail = 3
+u = uninitialized LibX::U
+u.n = 0_i64
+f = get(s)
+g = getu(u)
+LibC.exit(s.tail)

@@ -452,6 +452,9 @@ pub class MainVisitor < TypeNodeHost
   property subclass_call_sites : Array(SubclassCallSite) = [] of SubclassCallSite
   property current_def : Def?
   property super_barrier : String? = nil
+  # The owner a return-type refusal names for the body being typed: the receiver, or for a `super` target the
+  # def's own owner (hosted Def#short_reference reads the owner of the def instance lookup_super_matches found).
+  @return_owner : Type? = nil
   property current_call_block : Block?
   @clash_call : Call?
   property current_block_context_vars : Hash(String, Type)?
@@ -3439,13 +3442,19 @@ pub class MainVisitor < TypeNodeHost
         @unreachable = true
         return false
       end
-      if cd = @current_def
-        if rt = cd.return_type
-          expected_ret = return_contract(rt, @scope, cd)
-          unless return_fits?(value_t.as(Type), expected_ret)
-            @unreachable = true
-            return refuse(node, return_mismatch(cd, @scope, expected_ret, value_t.as(Type)))
+    end
+    # A bare `return` is checked as Nil. Hosted binds each return value into the def's type as it goes, so the
+    # refusal names the union of the values returned so far, this one included.
+    if cd = @current_def
+      if rt = cd.return_type
+        expected_ret = return_contract(rt, @scope, cd)
+        unless return_fits?(value_t.as(Type), expected_ret)
+          so_far = value_t.as(Type)
+          if rts = @return_types
+            rts.each { |earlier| so_far = @program.type_merge(earlier, so_far) if earlier }
           end
+          @unreachable = true
+          return refuse(node, return_mismatch(cd, @return_owner || @scope, expected_ret, so_far))
         end
       end
     end
@@ -5263,6 +5272,7 @@ pub class MainVisitor < TypeNodeHost
     old_scope = @scope
     old_def = @current_def
     old_block_call = @current_call_block
+    old_return_owner = @return_owner
     old_block_context_vars = @current_block_context_vars
     old_yield_nodes = @current_yield_nodes
     old_var_unions = @var_unions
@@ -5377,6 +5387,11 @@ pub class MainVisitor < TypeNodeHost
     end
     @vars = new_vars
     @scope = rec_type
+    @return_owner = rec_type
+    if call_node && call_node.obj.nil? && call_node.name == "super"
+      @return_owner = @program.def_owner(target_def) || rec_type
+    end
+    named_owner = @return_owner
     enter_instance(old_def, target_def)
     @current_def = target_def
     # The body's own dead branches are counted from its start (InertLedger).
@@ -5561,6 +5576,7 @@ pub class MainVisitor < TypeNodeHost
     @handler_inside_defer = old_handler_inside_defer
     @handler_direct_exit = old_handler_direct_exit
     @scope = old_scope
+    @return_owner = old_return_owner
     @current_def = old_def
     @inert_depth = old_inert_depth
     @current_call_block = old_block_call
@@ -5618,7 +5634,7 @@ pub class MainVisitor < TypeNodeHost
         return bt
       end
       unless return_fits?(bt, declared_ret)
-        mismatch = return_mismatch(target_def, rec_type, declared_ret, bt)
+        mismatch = return_mismatch(target_def, named_owner, declared_ret, bt)
         if s = site
           refuse(s, mismatch)
         else
@@ -5905,30 +5921,32 @@ pub class MainVisitor < TypeNodeHost
   # The refusal of a body or a `return` value whose type the declared return type does not hold, in the hosted
   # Def#raise_frozen_type text (bindings.cr:162-177): the members outside the declared type (the value itself
   # when it is not a union) are named on their own, and `Panicked` says where it comes from (a group task's value).
-  # Hosted's frozen type is a declared class as written, not its virtual form (`R14Base`, not `R14Base+`), so a
-  # subclass of a declared class is outside it too; a declared metaclass stays virtual (`VBase+.class`) there.
+  # Hosted's frozen type is a non-union declared class as written, not its virtual form (`R14Base`, not
+  # `R14Base+`), so a subclass of it is outside it too; a declared union keeps its virtual members, and a declared
+  # metaclass stays virtual (`VBase+.class`). A union prints its members devirtualized (types.cr UnionType
+  # #to_s_with_options), a member named alone keeps its `+`.
   def return_mismatch(definition : Def, owner : Type?, declared : Type, body : Type) : String
-    held = (declared.is_a?(UnionType) ? declared.as(UnionType).union_types : [declared]).map do |member|
-      member.is_a?(VirtualType) ? member.as(VirtualType).base_type : member
+    held = [declared]
+    if declared.is_a?(UnionType)
+      held = declared.as(UnionType).union_types
+    elsif declared.is_a?(VirtualType)
+      held = [declared.as(VirtualType).base_type] of Type
     end
     members = body.is_a?(UnionType) ? body.as(UnionType).union_types : [body]
     extra = members.reject { |member| held.includes?(member) }
-    declared_name = held.first.full_name
-    if held.size > 1
-      names = held.map(&.full_name).reject { |name| name == "Nil" }.sorted
-      names << "Nil" if names.size < held.size
-      declared_name = "(#{names.join(" | ")})"
-    end
-    reference = if owner.nil? || owner == @program
-                  "::#{definition.name}"
-                elsif owner.is_a?(MetaclassType)
+    reference = if owner.is_a?(MetaclassType)
                   "#{owner.as(MetaclassType).instance_type.full_name}.#{definition.name}"
                 elsif owner.is_a?(VirtualMetaclassType)
                   "#{owner.as(VirtualMetaclassType).instance_type.full_name}.#{definition.name}"
-                else
+                elsif !owner.nil? && owner != @program
                   "#{owner.full_name}##{definition.name}"
+                elsif definition.visibility == Visibility::Private && (loc = definition.location)
+                  # A private top-level def belongs to its file's module, which hosted names by the file's path.
+                  "#{File.expand_path(loc.filename)}.#{definition.name}"
+                else
+                  "::#{definition.name}"
                 end
-    message = "method #{reference} must return #{declared_name} but it is returning #{body.full_name}"
+    message = "method #{reference} must return #{mismatch_type_name(held)} but it is returning #{mismatch_type_name(members)}"
     unless extra.empty?
       message += "\n#{extra.map(&.full_name).join(" and ")} #{extra.size == 1 ? "is" : "are"} not in the declared type"
       if extra.any? { |member| member.full_name == "Panicked" }
@@ -5936,6 +5954,15 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     message
+  end
+
+  # A type in a return-type refusal: one member by its full name, several as hosted prints a union, each member
+  # devirtualized, sorted, Nil last.
+  def mismatch_type_name(members : Array(Type)) : String
+    return members.first.full_name if members.size == 1
+    names = members.map(&.member_name).reject { |name| name == "Nil" }.sorted
+    names << "Nil" if names.size < members.size
+    "(#{names.join(" | ")})"
   end
 
   # Hosted checks the body and explicit return values against the annotation.

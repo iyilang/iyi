@@ -4395,6 +4395,7 @@ pub class Parser < Lexer
   def parse_macro : ASTNode
     location = @token.location
     consume_def_or_macro_name("macro")
+    name_location = @token.location
 
     name = ""
     if @token.type == TokenKind::CONST
@@ -4462,6 +4463,7 @@ pub class Parser < Lexer
     end
 
     node = Macro.new(name, params, body, double_splat: double_splat, block_arg: block_arg, splat_index: splat_index).at(location)
+    node.name_location = name_location
     set_visibility(node)
     node
   end

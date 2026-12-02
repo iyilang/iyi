@@ -1,0 +1,14 @@
+# A `super` target is the parent's def: hosted names it by the def's owner, not the class that called super.
+class BodiesSuperBase
+  def label : Int32
+    "base"
+  end
+end
+
+class BodiesSuperKid < BodiesSuperBase
+  def label : Int32
+    super
+  end
+end
+
+puts BodiesSuperKid.new.label

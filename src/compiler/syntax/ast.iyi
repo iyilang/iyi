@@ -5190,6 +5190,7 @@ pub class Macro < ASTNode
   property double_splat : Arg?
   property block_arg : Arg?
   property splat_index : Int32?
+  property name_location : Location? = nil
 
   def initialize(
     @name : String = "",
@@ -5204,7 +5205,7 @@ pub class Macro < ASTNode
 
   def clone_without_location : self
     cloned_args = @args.map { |a| a.clone.as(Arg) }
-    Macro.new(
+    cloned = Macro.new(
       @name,
       cloned_args,
       @body.clone,
@@ -5220,6 +5221,8 @@ pub class Macro < ASTNode
       end),
       @splat_index
     )
+    cloned.name_location = @name_location
+    cloned
   end
 
   def accept_children(visitor) : Nil

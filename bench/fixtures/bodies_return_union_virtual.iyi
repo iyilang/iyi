@@ -1,0 +1,14 @@
+# A declared union keeps its class members virtual, so the subclass is inside it and only String is named
+# outside. A union prints its members without `+`, sorted, Nil last (types.cr UnionType#to_s_with_options),
+# whatever order they are written in.
+class BodiesUnionBase
+end
+
+class BodiesUnionKid < BodiesUnionBase
+end
+
+def bodies_union_pick(a : Bool, b : Bool) : Symbol | Nil | BodiesUnionBase | Int32
+  a ? (b ? BodiesUnionBase.new : BodiesUnionKid.new) : "neither"
+end
+
+puts bodies_union_pick(true, false)

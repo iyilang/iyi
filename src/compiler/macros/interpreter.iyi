@@ -1,7 +1,7 @@
 @[Unsafe("Win32 file errors use a bounded UTF-16 buffer passed to FormatMessageW")]
 module compiler/macros/interpreter
 
-import compiler/syntax/ast::{ASTNode, And, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
+import compiler/syntax/ast::{ASTNode, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
 import compiler/syntax/token::{NumberKind}
 import compiler/macros/ast::{MacroId, TypeNode}
 import compiler/macros/type_facts::{MacroTypeFacts}
@@ -260,13 +260,28 @@ pub class MacroInterpreter
   end
 
   # Records the first failure, at the node that failed. A later one is not
-  # reported: the expansion stopped at the first.
+  # reported: the expansion stopped at the first. Hosted reports a node at its
+  # name when it has one (exception.cr:46, `node.name_location || node.location`).
   def fail_at(node : ASTNode, message : String) : Nil
     if @failure.nil?
       line = 0
       column = 0
       loc = node.location
-      loc = node.as(Call).name_location || loc if node.is_a?(Call)
+      if node.is_a?(Call)
+        loc = node.as(Call).name_location || loc
+      elsif node.is_a?(Macro)
+        loc = node.as(Macro).name_location || loc
+      elsif node.is_a?(ClassDef)
+        loc = node.as(ClassDef).name.location || loc
+      elsif node.is_a?(ModuleDef)
+        loc = node.as(ModuleDef).name.location || loc
+      elsif node.is_a?(LibDef)
+        loc = node.as(LibDef).name.location || loc
+      elsif node.is_a?(TraitDef)
+        loc = node.as(TraitDef).name.location || loc
+      elsif node.is_a?(AnnotationDef)
+        loc = node.as(AnnotationDef).name.location || loc
+      end
       if loc
         line = loc.line_number
         column = loc.column_number
@@ -791,9 +806,13 @@ pub class MacroInterpreter
       return HashLiteral.new(new_entries)
     end
 
+    # Hosted clones a range as it is (interpreter.cr:787) and evaluates its ends only where it reads them; the
+    # port evaluates them here, but leaves an end hosted could not execute as written instead of refusing it.
     if node.is_a?(RangeLiteral)
       rng = node.as(RangeLiteral)
-      return RangeLiteral.new(evaluate(rng.from), evaluate(rng.to), rng.exclusive)
+      from = MacroInterpreter.executable_kind?(MacroMethods.node_class_name(rng.from)) ? evaluate(rng.from) : rng.from
+      to = MacroInterpreter.executable_kind?(MacroMethods.node_class_name(rng.to)) ? evaluate(rng.to) : rng.to
+      return RangeLiteral.new(from, to, rng.exclusive)
     end
 
     if node.is_a?(Assign)

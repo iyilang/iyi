@@ -1,0 +1,9 @@
+# Hosted binds each `return` value into the def's type as it goes: a `return` outside the declared type is
+# refused with the union of the values returned so far, the earlier one that fits included (bindings.cr:162-177).
+def bodies_so_far_pick(flag : Bool) : Int32
+  return 1 if flag
+  return "late" unless flag
+  2
+end
+
+puts bodies_so_far_pick(true)

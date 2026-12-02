@@ -1575,6 +1575,30 @@ prove_mutation "a node hosted's macro interpreter cannot execute is expanded" "$
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# The kinds hosted's interpreter visits are listed one by one: a class definition is not among them
+# (macro_cannot_execute_class.iyi). Listing it expands the class where hosted refuses it.
+prove_mutation "a kind hosted's macro interpreter has no visit for is listed as executable" "$INTERP" \
+  '         "RegexLiteral", "MacroId", "TypeNode", "Def"' \
+  '         "RegexLiteral", "MacroId", "TypeNode", "Def", "ClassDef"' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Hosted reports a refused definition at its name (exception.cr:46; macro_cannot_execute_class.iyi refuses at
+# `Foo`, 4:12). Reporting it at the node's own location says 4:6.
+prove_mutation "a refused class definition is reported at its keyword, not its name" "$INTERP" \
+  "        loc = node.as(ClassDef).name.location || loc" \
+  "        loc = node.location" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Hosted clones a range without visiting its ends (interpreter.cr:787; macro_range_proc_end.iyi). Evaluating a
+# proc literal end refuses the expansion hosted pastes.
+prove_mutation "a range's ends are executed" "$INTERP" \
+  "      from = MacroInterpreter.executable_kind?(MacroMethods.node_class_name(rng.from)) ? evaluate(rng.from) : rng.from" \
+  "      from = evaluate(rng.from)" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 # A free type parameter resolves to its binding (macro_free_vars.iyi). Dropping
 # the lookup leaves T undefined, so the expansion is an error instead of the
 # tuple literal the hosted interpreter prints.

@@ -22,7 +22,17 @@ module Iyi::Stale
     # Unknown or remote filesystems and older Windows releases cannot vouch
     # for a change while a writer still has the file open.
     def self.trusted_volume?(filesystem : String, remote : Bool, build : Int32, drive_type : UInt32) : Bool
-      filesystem == "NTFS" && !remote && build >= 17763 && drive_type == 3_u32
+      untrusted_volume_reason(filesystem, remote, build, drive_type).nil?
+    end
+
+    # Why a volume cannot vouch for change times, for a refusal to name; nil
+    # when it can.
+    def self.untrusted_volume_reason(filesystem : String, remote : Bool, build : Int32, drive_type : UInt32) : String?
+      return "on #{filesystem.empty? ? "an unknown" : "a #{filesystem}"} volume, not NTFS" unless filesystem == "NTFS"
+      return "on a remote volume" if remote
+      return "on drive type #{drive_type}, not a fixed drive" unless drive_type == 3_u32
+      return "on Windows build #{build}, older than 17763" unless build >= 17763
+      nil
     end
 
     # A serial is not a locality identity: the same volume may be opened
@@ -45,32 +55,33 @@ module Iyi::Stale
 
     {% if flag?(:win32) %}
       private def self.trusted_volume?(handle : LibC::HANDLE, serial : UInt64) : Bool
-        volume_trusted?(serial) do
-          name = uninitialized UInt16[256]
-          ok = LibC.GetVolumeInformationByHandleW(handle, nil, 0, nil, nil, nil, name.to_unsafe, name.size)
-          if ok == 0
-            {"", true, 0, 0_u32}
-          else
-            name_slice = name.to_slice
-            length = name_slice.index(0_u16) || name_slice.size
-            filesystem = String.from_utf16(name_slice[0, length])
-            full = uninitialized UInt16[32768]
-            root = uninitialized UInt16[32768]
-            length = LibC.GetFinalPathNameByHandleW(handle, full.to_unsafe, full.size, 0_u32)
-            drive_type = if length > 0 && length < full.size &&
-                            LibC.GetVolumePathNameW(full.to_unsafe, root.to_unsafe, root.size) != 0
-                           LibC.GetDriveTypeW(root.to_unsafe)
-                         else
-                           0_u32
-                         end
-            remote_info = LibC::FILE_REMOTE_PROTOCOL_INFO.new
-            remote_info.structureVersion = 2_u16
-            remote_info.structureSize = sizeof(LibC::FILE_REMOTE_PROTOCOL_INFO).to_u16
-            remote = LibC.GetFileInformationByHandleEx(handle, LibC::FILE_INFO_BY_HANDLE_CLASS::FileRemoteProtocolInfo,
-              pointerof(remote_info).as(Void*), sizeof(LibC::FILE_REMOTE_PROTOCOL_INFO)) != 0
-            {filesystem, remote, WinVersion.build, drive_type}
-          end
-        end
+        volume_trusted?(serial) { volume_facts(handle) }
+      end
+
+      # The filesystem name, remoteness, Windows build and drive type of the
+      # volume *handle* is on.
+      private def self.volume_facts(handle : LibC::HANDLE) : {String, Bool, Int32, UInt32}
+        name = uninitialized UInt16[256]
+        ok = LibC.GetVolumeInformationByHandleW(handle, nil, 0, nil, nil, nil, name.to_unsafe, name.size)
+        return {"", true, 0, 0_u32} if ok == 0
+        name_slice = name.to_slice
+        length = name_slice.index(0_u16) || name_slice.size
+        filesystem = String.from_utf16(name_slice[0, length])
+        full = uninitialized UInt16[32768]
+        root = uninitialized UInt16[32768]
+        length = LibC.GetFinalPathNameByHandleW(handle, full.to_unsafe, full.size, 0_u32)
+        drive_type = if length > 0 && length < full.size &&
+                        LibC.GetVolumePathNameW(full.to_unsafe, root.to_unsafe, root.size) != 0
+                       LibC.GetDriveTypeW(root.to_unsafe)
+                     else
+                       0_u32
+                     end
+        remote_info = LibC::FILE_REMOTE_PROTOCOL_INFO.new
+        remote_info.structureVersion = 2_u16
+        remote_info.structureSize = sizeof(LibC::FILE_REMOTE_PROTOCOL_INFO).to_u16
+        remote = LibC.GetFileInformationByHandleEx(handle, LibC::FILE_INFO_BY_HANDLE_CLASS::FileRemoteProtocolInfo,
+          pointerof(remote_info).as(Void*), sizeof(LibC::FILE_REMOTE_PROTOCOL_INFO)) != 0
+        {filesystem, remote, WinVersion.build, drive_type}
       end
 
       private def self.windows_time(value : Int64) : Int64
@@ -140,6 +151,29 @@ module Iyi::Stale
         end
       {% else %}
         BuildInputs.stamp(path)
+      {% end %}
+    end
+
+    # Why *path* has no trusted change time, for a refusal to name: its
+    # volume, or a file id that does not fit in 64 bits. Nil when it has one,
+    # or when that cannot be told.
+    def self.untrusted_why(path : String) : String?
+      {% if flag?(:win32) %}
+        handle = LibC.CreateFileW(Crystal::System.to_wstr(path), LibC::FILE_READ_ATTRIBUTES,
+          LibC::FILE_SHARE_READ | LibC::FILE_SHARE_WRITE | LibC::FILE_SHARE_DELETE,
+          nil, LibC::OPEN_EXISTING, LibC::FILE_FLAG_BACKUP_SEMANTICS, LibC::HANDLE.null)
+        return nil if handle == LibC::INVALID_HANDLE_VALUE
+        begin
+          identity = uninitialized LibC::FILE_ID_INFO
+          return nil if LibC.GetFileInformationByHandleEx(handle, LibC::FILE_INFO_BY_HANDLE_CLASS::FileIdInfo, pointerof(identity).as(Void*), sizeof(LibC::FILE_ID_INFO)) == 0
+          filesystem, remote, build, drive_type = volume_facts(handle)
+          untrusted_volume_reason(filesystem, remote, build, drive_type) ||
+            (identity.fileIdHigh != 0 ? "its file id does not fit in 64 bits" : nil)
+        ensure
+          LibC.CloseHandle(handle)
+        end
+      {% else %}
+        nil
       {% end %}
     end
 

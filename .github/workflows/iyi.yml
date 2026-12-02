@@ -1152,6 +1152,38 @@ jobs:
     env:
       STALE_TARGET: x86_64-windows-msvc
     steps:
+      # The image's D: drive, which holds the workspace, may be ReFS
+      # (actions/runner-images#15315, rolled out per runner from 2026-11-30).
+      # A file there has no trusted change time, so every reuse this job
+      # asserts is refused: "running compiler image cannot be identified" in
+      # runs 46721855869 and 46744192643. Mount an NTFS volume of its own at
+      # the workspace's parent before checkout, on every runner.
+      - name: The workspace on an NTFS volume of its own
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ws = $env:GITHUB_WORKSPACE
+          $parent = Split-Path -Parent $ws
+          if (@(Get-ChildItem -Force -LiteralPath $ws).Count -ne 0) { throw "$ws is not empty" }
+          Remove-Item -LiteralPath $ws
+          $vhd = Join-Path (Split-Path -Qualifier $ws) 'iyi-workspace.vhdx'
+          $script = Join-Path $env:RUNNER_TEMP 'iyi-workspace.txt'
+          [IO.File]::WriteAllLines($script, @(
+            "create vdisk file=`"$vhd`" maximum=102400 type=expandable",
+            "select vdisk file=`"$vhd`"",
+            "attach vdisk",
+            "create partition primary",
+            "format fs=ntfs quick label=IYIWS",
+            "assign mount=`"$parent`""
+          ), [Text.Encoding]::ASCII)
+          & diskpart.exe /s $script
+          if ($LASTEXITCODE -ne 0) { throw "diskpart could not mount an NTFS volume at $parent" }
+          New-Item -ItemType Directory -Path $ws | Out-Null
+          $volume = Get-Volume -FilePath $ws
+          if ($volume.FileSystem -ne 'NTFS' -or $volume.DriveType -ne 'Fixed') {
+            throw "$ws is on a $($volume.FileSystem) $($volume.DriveType) volume, not a fixed NTFS one"
+          }
+          "$ws is on $($volume.FileSystem); $((Get-Volume -FilePath $env:RUNNER_TEMP).FileSystem) holds $env:RUNNER_TEMP"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -1342,6 +1374,38 @@ jobs:
       run:
         shell: bash
     steps:
+      # The image's D: drive, which holds the workspace, may be ReFS
+      # (actions/runner-images#15315, rolled out per runner from 2026-11-30).
+      # A file there has no trusted change time, so every reuse this job
+      # asserts is refused: "running compiler image cannot be identified" in
+      # runs 46721855869 and 46744192643. Mount an NTFS volume of its own at
+      # the workspace's parent before checkout, on every runner.
+      - name: The workspace on an NTFS volume of its own
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ws = $env:GITHUB_WORKSPACE
+          $parent = Split-Path -Parent $ws
+          if (@(Get-ChildItem -Force -LiteralPath $ws).Count -ne 0) { throw "$ws is not empty" }
+          Remove-Item -LiteralPath $ws
+          $vhd = Join-Path (Split-Path -Qualifier $ws) 'iyi-workspace.vhdx'
+          $script = Join-Path $env:RUNNER_TEMP 'iyi-workspace.txt'
+          [IO.File]::WriteAllLines($script, @(
+            "create vdisk file=`"$vhd`" maximum=102400 type=expandable",
+            "select vdisk file=`"$vhd`"",
+            "attach vdisk",
+            "create partition primary",
+            "format fs=ntfs quick label=IYIWS",
+            "assign mount=`"$parent`""
+          ), [Text.Encoding]::ASCII)
+          & diskpart.exe /s $script
+          if ($LASTEXITCODE -ne 0) { throw "diskpart could not mount an NTFS volume at $parent" }
+          New-Item -ItemType Directory -Path $ws | Out-Null
+          $volume = Get-Volume -FilePath $ws
+          if ($volume.FileSystem -ne 'NTFS' -or $volume.DriveType -ne 'Fixed') {
+            throw "$ws is on a $($volume.FileSystem) $($volume.DriveType) volume, not a fixed NTFS one"
+          }
+          "$ws is on $($volume.FileSystem); $((Get-Volume -FilePath $env:RUNNER_TEMP).FileSystem) holds $env:RUNNER_TEMP"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -1403,6 +1467,38 @@ jobs:
     env:
       STALE_TARGET: x86_64-windows-msvc
     steps:
+      # The image's D: drive, which holds the workspace, may be ReFS
+      # (actions/runner-images#15315, rolled out per runner from 2026-11-30).
+      # A file there has no trusted change time, so every reuse this job
+      # asserts is refused: "running compiler image cannot be identified" in
+      # runs 46721855869 and 46744192643. Mount an NTFS volume of its own at
+      # the workspace's parent before checkout, on every runner.
+      - name: The workspace on an NTFS volume of its own
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ws = $env:GITHUB_WORKSPACE
+          $parent = Split-Path -Parent $ws
+          if (@(Get-ChildItem -Force -LiteralPath $ws).Count -ne 0) { throw "$ws is not empty" }
+          Remove-Item -LiteralPath $ws
+          $vhd = Join-Path (Split-Path -Qualifier $ws) 'iyi-workspace.vhdx'
+          $script = Join-Path $env:RUNNER_TEMP 'iyi-workspace.txt'
+          [IO.File]::WriteAllLines($script, @(
+            "create vdisk file=`"$vhd`" maximum=102400 type=expandable",
+            "select vdisk file=`"$vhd`"",
+            "attach vdisk",
+            "create partition primary",
+            "format fs=ntfs quick label=IYIWS",
+            "assign mount=`"$parent`""
+          ), [Text.Encoding]::ASCII)
+          & diskpart.exe /s $script
+          if ($LASTEXITCODE -ne 0) { throw "diskpart could not mount an NTFS volume at $parent" }
+          New-Item -ItemType Directory -Path $ws | Out-Null
+          $volume = Get-Volume -FilePath $ws
+          if ($volume.FileSystem -ne 'NTFS' -or $volume.DriveType -ne 'Fixed') {
+            throw "$ws is on a $($volume.FileSystem) $($volume.DriveType) volume, not a fixed NTFS one"
+          }
+          "$ws is on $($volume.FileSystem); $((Get-Volume -FilePath $env:RUNNER_TEMP).FileSystem) holds $env:RUNNER_TEMP"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -5162,6 +5258,38 @@ jobs:
     timeout-minutes: 180
     name: "Crystal's compiler specs, on Windows"
     steps:
+      # The image's D: drive, which holds the workspace, may be ReFS
+      # (actions/runner-images#15315, rolled out per runner from 2026-11-30).
+      # A file there has no trusted change time, so every reuse this job
+      # asserts is refused: "running compiler image cannot be identified" in
+      # runs 46721855869 and 46744192643. Mount an NTFS volume of its own at
+      # the workspace's parent before checkout, on every runner.
+      - name: The workspace on an NTFS volume of its own
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ws = $env:GITHUB_WORKSPACE
+          $parent = Split-Path -Parent $ws
+          if (@(Get-ChildItem -Force -LiteralPath $ws).Count -ne 0) { throw "$ws is not empty" }
+          Remove-Item -LiteralPath $ws
+          $vhd = Join-Path (Split-Path -Qualifier $ws) 'iyi-workspace.vhdx'
+          $script = Join-Path $env:RUNNER_TEMP 'iyi-workspace.txt'
+          [IO.File]::WriteAllLines($script, @(
+            "create vdisk file=`"$vhd`" maximum=102400 type=expandable",
+            "select vdisk file=`"$vhd`"",
+            "attach vdisk",
+            "create partition primary",
+            "format fs=ntfs quick label=IYIWS",
+            "assign mount=`"$parent`""
+          ), [Text.Encoding]::ASCII)
+          & diskpart.exe /s $script
+          if ($LASTEXITCODE -ne 0) { throw "diskpart could not mount an NTFS volume at $parent" }
+          New-Item -ItemType Directory -Path $ws | Out-Null
+          $volume = Get-Volume -FilePath $ws
+          if ($volume.FileSystem -ne 'NTFS' -or $volume.DriveType -ne 'Fixed') {
+            throw "$ws is on a $($volume.FileSystem) $($volume.DriveType) volume, not a fixed NTFS one"
+          }
+          "$ws is on $($volume.FileSystem); $((Get-Volume -FilePath $env:RUNNER_TEMP).FileSystem) holds $env:RUNNER_TEMP"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

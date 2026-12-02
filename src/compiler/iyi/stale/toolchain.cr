@@ -68,7 +68,7 @@ module Iyi::Stale
         return @@image_refusal if @@image_refusal
         image = @@running_image
         unless image
-          return @@image_refusal = "running compiler image cannot be identified"
+          return @@image_refusal = image_unidentified
         end
         path, original = image
         current = FileStamp.of(path, with_digest: false)
@@ -104,6 +104,17 @@ module Iyi::Stale
       end
     rescue
       @@image_refusal = "running compiler image cannot be identified"
+    end
+
+    # The refusal for an image the startup stamp could not identify. It names
+    # the file and its volume when the volume rule is what refused it: a
+    # compiler on a ReFS Dev Drive is refused for every test, by design.
+    private def self.image_unidentified : String
+      reason = "running compiler image cannot be identified"
+      if (path = Process.executable_path) && (why = FileStamp.untrusted_why(path))
+        reason += ": #{path} has no trusted change time (#{why})"
+      end
+      reason
     end
 
     private def self.check_running_image! : Nil

@@ -26,6 +26,9 @@
 #        until the row is rewritten. A file the oracle cannot analyse is
 #        reported as ORACLE and is not measured.
 #   6. Guarded mutation proofs on the sem_expr fixtures, analysed bare.
+#   8b. A prelude file (src/iyi) is typed as the oracle's --prelude-only types it, as one program from the prelude
+#       entry: STDOUT's initialiser, read only from the prelude's `fun main`, matches, and a mutant that analyses
+#       the file alone loses it.
 #
 # Environment:
 #   TYPED_PARITY_RAISE=1    write the floor up to the measured counts (a row falls only for FILE SHRANK)
@@ -152,9 +155,15 @@ measure() {
     else
       set -- "$REPO_NATIVE/src"
     fi
+    # The prelude's own files are measured as the oracle's --prelude-only measures them: the program is the whole
+    # prelude, from its entry, and the rows are the file's.
     port_flag=""
-    if [ "$BARE" != 1 ] && [ "$corpus" != prelude ]; then
-      port_flag="--with-prelude"
+    if [ "$BARE" != 1 ]; then
+      if [ "$corpus" = prelude ]; then
+        port_flag="--prelude-only"
+      else
+        port_flag="--with-prelude"
+      fi
     fi
     if "$TYPED" $IYI_TYPED_DEFINES $port_flag "$REPO_NATIVE/$rel" "$@" > "$WORK/p.txt" 2> "$WORK/p.err"; then
       sort "$WORK/p.txt" > "$WORK/p.sorted"
@@ -562,6 +571,66 @@ PY
       "DEFINE PARITY DIFFERENCE" -- check_flag_site_mutation top || status=1
   else
     echo "  flag mutation proofs not run: a baseline disagrees with the oracle"
+  fi
+
+  echo
+  echo "== 8b. A prelude file is typed from the prelude entry, as the oracle's --prelude-only types it"
+  # STDOUT (src/iyi/io.iyi) is read only from the prelude's `fun main` (__iyi_flush_std), so its initialiser is
+  # typed only when the program is the whole prelude. Its rows witness that the port measures the prelude corpus from
+  # the prelude entry, and not from the file alone.
+  STD_FILE="$REPO_NATIVE/src/iyi/io.iyi"
+  std_line=$(grep -n '^STDOUT = ' "$REPO/src/iyi/io.iyi" | head -n 1 | cut -d: -f1)
+  rows_at_std() {
+    grep -E "^$std_line:[0-9]+ " "$1" | sort
+  }
+  prelude_entry_ok=0
+  if [ -z "$std_line" ]; then
+    echo "  src/iyi/io.iyi defines no STDOUT: the witness is gone"
+    status=1
+  elif ! "$ORACLE" --prelude-only "$STD_FILE" > "$WORK/stdout.oracle" 2> "$WORK/stdout.err"; then
+    echo "  the oracle failed on src/iyi/io.iyi:"; cat "$WORK/stdout.err"
+    status=1
+  elif ! "$TYPED" $IYI_TYPED_DEFINES --prelude-only "$STD_FILE" "$REPO_NATIVE/src" > "$WORK/stdout.port" 2> "$WORK/stdout.err"; then
+    echo "  the port failed on src/iyi/io.iyi:"; cat "$WORK/stdout.err"
+    status=1
+  else
+    rows_at_std "$WORK/stdout.oracle" > "$WORK/stdout.oracle.rows"
+    rows_at_std "$WORK/stdout.port" > "$WORK/stdout.port.rows"
+    if [ -s "$WORK/stdout.oracle.rows" ] && cmp -s "$WORK/stdout.oracle.rows" "$WORK/stdout.port.rows"; then
+      echo "  STDOUT's initialiser (io.iyi:$std_line): $(wc -l < "$WORK/stdout.oracle.rows" | tr -d ' ') rows, oracle and port agree"
+      prelude_entry_ok=1
+    else
+      echo "  STDOUT's initialiser (io.iyi:$std_line): the oracle typed none, or the port differs:"
+      diff -u "$WORK/stdout.oracle.rows" "$WORK/stdout.port.rows"
+      status=1
+    fi
+  fi
+
+  # A valid mutant still dumps io.iyi, but without STDOUT's rows. A build error, a crash or an empty dump is not a catch.
+  check_prelude_entry_mutation() {
+    local probe="$WORK/prelude_mutant$EXE"
+    if ! "$IYI" build -o "$(native_path "$probe")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/prelude_build.log" 2>&1; then
+      echo "INVALID MUTANT: typed dump did not build"; cat "$WORK/prelude_build.log"; return 2
+    fi
+    if ! "$probe" $IYI_TYPED_DEFINES --prelude-only "$STD_FILE" "$REPO_NATIVE/src" > "$WORK/prelude_mutant.out" 2> "$WORK/prelude_mutant.err" ||
+       ! grep -Eq '^[0-9]+:[0-9]+ ' "$WORK/prelude_mutant.out"; then
+      echo "INVALID MUTANT: the mutant dumped no typed row of io.iyi"; return 2
+    fi
+    if [ -z "$(rows_at_std "$WORK/prelude_mutant.out")" ]; then
+      echo "PRELUDE ENTRY NOT TYPED: io.iyi:$std_line has no typed row"
+      return 1
+    fi
+    return 0
+  }
+
+  if [ "$prelude_entry_ok" = 1 ]; then
+    prove_mutation "a prelude file analysed alone, not from the prelude entry" \
+      "$REPO/src/compiler/tools/typed_dump.iyi" \
+      '               TypedDump.analyse_prelude(path, roots, flags)' \
+      '               TypedDump.analyse(File.read(path), path, roots, false, false, flags)' \
+      "PRELUDE ENTRY NOT TYPED" -- check_prelude_entry_mutation || status=1
+  else
+    echo "  prelude entry mutation proof not run: the baseline disagrees with the oracle"
   fi
 
   echo

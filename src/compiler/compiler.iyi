@@ -505,8 +505,10 @@ pub class Compiler
 
   # The declarations phase of the typed pipeline: each unit is normalised, its declarations are collected as the hosted
   # compiler collects them, and they are declared as one program. The builtin stand-ins apply only when no prelude is loaded.
-  # Its macros answer flag? from the same target flags used to resolve imports.
-  pub def self.typed_declare(resolved : Array(ModuleInfo), flags : Array(String), loader : Loader, prelude : Bool) : TypedProgram
+  # Its macros answer flag? from the same target flags used to resolve imports. With *probes* false no definition probe
+  # is appended, as hosted `top_level_semantic` followed by `semantic_after_top_level` appends none (the typed oracle's
+  # sequence, bench/selfhost_typed_oracle.cr).
+  pub def self.typed_declare(resolved : Array(ModuleInfo), flags : Array(String), loader : Loader, prelude : Bool, probes : Bool = true) : TypedProgram
     resolved.each do |mod_info|
       refuse_exception_handlers(mod_info.ast)
     end
@@ -581,7 +583,7 @@ pub class Compiler
         mod_info.user_imports.each { |file| user_files.add(normalize_path(file)) }
       end
     end
-    append_definition_probes(typed.prog, root, user_files)
+    append_definition_probes(typed.prog, root, user_files) if probes
     TypedProgram.new(root, typed.prog, typed.visitor, typed.links)
   end
 

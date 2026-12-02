@@ -1670,7 +1670,7 @@ if symbol_check; then
   prove_mutation "a def a macro writes is probed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
     'if !location.macro_expansion && filename' 'if filename' -- symbol_check || status=1
   prove_mutation "a parenthesised literal class-variable initialiser keeps its function" "$REPO/src/compiler/lower/class_var.iyi" \
-    $'pub def simple_literal?(node : ASTNode) : Bool\n  node = cleaned_literal(node)' 'pub def simple_literal?(node : ASTNode) : Bool' -- symbol_check || status=1
+    $'  end\n  node = cleaned_literal(node)\n  if node.is_a?(BoolLiteral)' $'  end\n  if node.is_a?(BoolLiteral)' -- symbol_check || status=1
 else
   echo "    FAIL: a symbol table differs from hosted (see above)"
   status=1

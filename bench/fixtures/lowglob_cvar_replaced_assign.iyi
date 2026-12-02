@@ -1,0 +1,29 @@
+# An untyped assignment whose literal value a later assignment replaces: the kept, non-literal value is initialised
+# once, at the later assignment, never skipped (class_vars_initializer_visitor.cr: discarded).
+class Cnt
+  @@n : Int32 = 0
+
+  def self.bump : Int32
+    @@n = @@n &+ 1
+    @@n
+  end
+
+  def self.n : Int32
+    @@n
+  end
+end
+
+class A
+  @@x = 1
+  @@x = (Cnt.bump &+ 0)
+
+  def self.x : Int32
+    @@x
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(A.x &* 10 &+ Cnt.n)

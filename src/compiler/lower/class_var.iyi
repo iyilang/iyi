@@ -42,7 +42,7 @@ import compiler/lower/const::{const_scope, literal_node_value, literal_of_type, 
 import compiler/lower/fun::{block_ended?}
 import compiler/lower/cast::{assign, nilable_reference_type?, to_lhs}
 import compiler/lower/symbols::{symbol_index}
-import compiler/lower/typer::{passed_by_value?, module_implementors}
+import compiler/lower/typer::{passed_by_value?, module_implementors, primitive_kind}
 import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, SemanticProgram, Type, UnionType}
 import compiler/types/types::{MixedUnionType, NilableProcType}
 
@@ -195,10 +195,16 @@ pub def cvar_ir_type(low : Lowerer, cvar : MetaTypeVar) : IrType
 end
 
 # A literal initialiser the hosted code stores at the declaration with no function (`simple_literal?` with a
-# primitive value): a Bool, Char, number or symbol literal. The hosted initializer discards the function
-# when the value is constant and the node is a simple literal (class_var.cr:169-188). Codegen sees the node cleanup
-# left, so a parenthesised literal `(:a)` is the literal (cleanup_transformer.cr transform(Expressions)).
-pub def simple_literal?(node : ASTNode) : Bool
+# primitive value): a Bool, Char, number or symbol literal of a variable whose type is primitive. The hosted
+# initializer discards the function when the value is constant, the variable's type primitive and the node a simple
+# literal (class_var.cr:169-188); a literal of a union-typed variable (`@@a : Int32? = 30`) is stored by its
+# function. Codegen sees the node cleanup left, so a parenthesised literal `(:a)` is the literal
+# (cleanup_transformer.cr transform(Expressions)).
+pub def simple_literal?(cvar : MetaTypeVar, node : ASTNode) : Bool
+  declared = cvar.type?
+  if !declared.nil? && primitive_kind(declared.as(Type)) == ""
+    return false
+  end
   node = cleaned_literal(node)
   if node.is_a?(BoolLiteral) || node.is_a?(CharLiteral) || node.is_a?(SymbolLiteral)
     return true
@@ -422,7 +428,7 @@ pub def initialize_class_var(low : Lowerer, cvar : MetaTypeVar) : Nil
     uninitialised_cvar_global(low, cvar, name, st)
     return
   end
-  if simple_literal?(node)
+  if simple_literal?(cvar, node)
     st.simple = true
     st.no_init_flag = true
     simple_cvar_global(low, cvar, name, ir, node, st)
@@ -491,7 +497,7 @@ pub def class_var_global(low : Lowerer, cvar : MetaTypeVar) : Global
   if nilable_reference_initializer?(cvar, node_init)
     return uninitialised_cvar_global(low, cvar, name, st)
   end
-  if simple_literal?(node_init)
+  if simple_literal?(cvar, node_init)
     return simple_cvar_global(low, cvar, name, ir, node_init, st)
   end
   check_cvar_initializer(cvar, node_init)
@@ -509,7 +515,7 @@ pub def class_var_pointer(low : Lowerer, cvar : MetaTypeVar) : Value
   name = cvar_global_name(owner, cvar.name)
   st = low.globals.class_var_state(cvar_key(owner, cvar.name))
   init = cvar.initializer
-  if !init.nil? && !simple_literal?(init.as(ASTNode)) && !nilable_proc_initializer?(cvar, init.as(ASTNode)) && !nilable_aggregate_initializer?(cvar) && !nilable_reference_initializer?(cvar, init.as(ASTNode)) && !st.no_init_flag
+  if !init.nil? && !simple_literal?(cvar, init.as(ASTNode)) && !nilable_proc_initializer?(cvar, init.as(ASTNode)) && !nilable_aggregate_initializer?(cvar) && !nilable_reference_initializer?(cvar, init.as(ASTNode)) && !st.no_init_flag
     st.read = true
     fn = create_cvar_read_function(low, cvar, name, st)
     ptr = low.module.types.ptr(0)
@@ -571,18 +577,31 @@ pub def store_class_var(low : Lowerer, node : Compiler::Syntax::Ast::ClassVar, v
 end
 
 # The hosted `visit(TypeDeclaration)` for a class variable (codegen.cr:1814-1816): the declaration initialises the
-# variable; a declaration without an initialiser emits nothing. The value is nil.
+# variable; a declaration without an initialiser emits nothing. A declaration whose value a later one of the same
+# name replaced is discarded and emits nothing (codegen.cr:1843, class_vars_initializer_visitor.cr: discarded). The
+# value is nil.
 pub def codegen_type_declaration_class_var(low : Lowerer, node : TypeDeclaration) : Nil
-  cvar = class_var_of(low, node.var.as(Compiler::Syntax::Ast::ClassVar))
-  initialize_class_var(low, cvar)
+  value = node.value
+  if value.nil? || !replaced_cvar_initializer?(low, value.as(ASTNode))
+    cvar = class_var_of(low, node.var.as(Compiler::Syntax::Ast::ClassVar))
+    initialize_class_var(low, cvar)
+  end
   low.last = llvm_nil(low)
 end
 
 # The hosted `codegen_assign` for a class variable target whose type is not known (codegen.cr:1530-1536): a class
-# body assignment is the variable's initialiser, and it emits nothing of its own. The value is nil.
+# body assignment is the variable's initialiser, and it emits nothing of its own; a discarded one (replaced by a
+# later value of the same name) emits nothing at all (codegen.cr:1539). The value is nil.
 pub def codegen_class_var_assign(low : Lowerer, node : Assign) : Nil
-  target = node.target.as(Compiler::Syntax::Ast::ClassVar)
-  cvar = class_var_of(low, target)
-  initialize_class_var(low, cvar)
+  if !replaced_cvar_initializer?(low, node.value)
+    target = node.target.as(Compiler::Syntax::Ast::ClassVar)
+    cvar = class_var_of(low, target)
+    initialize_class_var(low, cvar)
+  end
   low.last = llvm_nil(low)
+end
+
+# True when a later class-body value of the same class variable replaced this one: hosted marks its node discarded.
+pub def replaced_cvar_initializer?(low : Lowerer, value : ASTNode) : Bool
+  low.analysed.program.replaced_initializers.has_key?(value.object_id)
 end

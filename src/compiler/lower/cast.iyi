@@ -62,17 +62,23 @@ pub def type_id_value(low : Lowerer, t : Type) : Value
   load_aligned(low, low.module.types.int32, type_id_global(low, t))
 end
 
-# The pointer to a mixed union's type id word (hosted `union_type_id`: field 0).
+# The pointer to a mixed union's type id word (hosted `union_type_id`: field 0). LLVM folds the constant GEP to a
+# global's first field to the global address (a class variable's union, `@@a : Int32? = 30`).
 pub def union_type_id_ptr(low : Lowerer, struct_type : IrType, union_pointer : Value) : Value
+  return union_pointer if union_pointer.is_a?(Global)
   zero = low.builder.const_int(low.module.types.int32, 0_i64)
   index = low.builder.const_int(low.module.types.int32, 0_i64)
   low.builder.inbounds_gep(struct_type, union_pointer, [zero, index] of Value)
 end
 
-# The pointer to a mixed union's value area (hosted `union_value`: field 1).
+# The pointer to a mixed union's value area (hosted `union_value`: field 1). Of a global, the hosted builder folds
+# the GEP to a constant expression.
 pub def union_value_ptr(low : Lowerer, struct_type : IrType, union_pointer : Value) : Value
   zero = low.builder.const_int(low.module.types.int32, 0_i64)
   index = low.builder.const_int(low.module.types.int32, 1_i64)
+  if union_pointer.is_a?(Global)
+    return low.builder.const_gep(struct_type, union_pointer, [zero, index] of Value, true)
+  end
   low.builder.inbounds_gep(struct_type, union_pointer, [zero, index] of Value)
 end
 

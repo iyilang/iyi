@@ -427,7 +427,22 @@ prove_mutation "the constant initialiser has the C convention, not iyi" "$REPO/s
 prove_mutation "a class variable read is not a load of its global" "$REPO/src/compiler/lower/class_var.iyi" \
   "  low.last = to_lhs(low, class_var_pointer(low, cvar), cvar.type)" "  low.last = llvm_nil(low)" -- lowglob_check || status=1
 prove_mutation "a literal class variable is initialised by a function, not stored at its declaration" "$REPO/src/compiler/lower/class_var.iyi" \
-  "  if simple_literal?(node)" "  if false" -- lowglob_check || status=1
+  "  if simple_literal?(cvar, node)" "  if false" -- lowglob_check || status=1
+# A class variable written twice in a class body (lowglob_cvar_replaced_*): hosted discards the replaced declaration
+# or assignment, so the kept value is initialised once, at its own site, and its global declared there.
+prove_mutation "a replaced class-variable assignment initialises the variable too" "$REPO/src/compiler/lower/class_var.iyi" \
+  "  if !replaced_cvar_initializer?(low, node.value)" "  if true" -- lowglob_check || status=1
+prove_mutation "a replaced class-variable declaration initialises the variable too" "$REPO/src/compiler/lower/class_var.iyi" \
+  "  if value.nil? || !replaced_cvar_initializer?(low, value.as(ASTNode))" "  if true" -- lowglob_check || status=1
+prove_mutation "a class-body assignment after a guessed one does not become the initializer" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "          cvar.initializer = node.value if @current_def.nil?" "          nil" -- lowglob_check || status=1
+# A literal of a union-typed class variable (lowglob_cvar_nilable_bool, _literal) is stored by its function.
+prove_mutation "a literal of a nilable class variable becomes the global's constant" "$REPO/src/compiler/lower/class_var.iyi" \
+  '  if !declared.nil? && primitive_kind(declared.as(Type)) == ""' "  if false" -- lowglob_check || status=1
+prove_mutation "a union global's type id is reached by a GEP instruction, not the global" "$REPO/src/compiler/lower/cast.iyi" \
+  "  return union_pointer if union_pointer.is_a?(Global)" "  return union_pointer if false" -- lowglob_check || status=1
+prove_mutation "a union global's value area is a GEP instruction, not a constant expression" "$REPO/src/compiler/lower/cast.iyi" \
+  $'  if union_pointer.is_a?(Global)\n    return low.builder.const_gep' $'  if false\n    return low.builder.const_gep' -- lowglob_check || status=1
 # A string constant a read typed gets its global at the program's start (hosted initialize_simple_constants walks
 # const_initializers); one nothing reads is never typed and gets none (hosted type_assign(Path) only binds it).
 cat > "$WORK/startup-only.iyi" <<'IYI'

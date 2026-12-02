@@ -1288,7 +1288,7 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
   prove_mutation "a local assign of an indirect value loads it" "$REPO/src/compiler/lower/lower.iyi" \
     ' || low.typer.passed_indirectly?(vt)' '' -- indirect_mutant_check || status=1
   prove_mutation "the instance a generated new allocates is loaded when it is passed indirectly" "$REPO/src/compiler/lower/call.iyi" \
-    '      if passed_by_value?(allocated_type) && !low.typer.passed_indirectly?(allocated_type)' '      if passed_by_value?(allocated_type)' -- indirect_mutant_check || status=1
+    '      if passed_by_value?(allocated_type) && !low.typer.passed_indirectly?(allocated_type)' '      if passed_by_value?(allocated_type)' -- indirect_mutant_check '^lower: visit\(an indirectly passed Large held as a value, not in memory ' || status=1
   prove_mutation "an indirect store leaves its holes" "$REPO/src/compiler/lower/cast.iyi" \
     $'  copy_value(low, pointer, value, type, fresh)\n  clear_holes(low, pointer, type, holes)' '  copy_value(low, pointer, value, type, fresh)' -- indirect_mutant_check || status=1
   prove_mutation "a value with more holes than IYI_HOLES_MAX is not copied over a zeroed slot" "$REPO/src/compiler/lower/cast.iyi" \
@@ -1342,7 +1342,7 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
   prove_mutation "a C union field is addressed at its declaration index" "$REPO/src/compiler/lower/instance_var.iyi" \
     '  index = TypeQueries.extern_union?(owner) ? 0 : instance_var_index_in(owner, name, vars)' '  index = instance_var_index_in(owner, name, vars)' -- indirect_mutant_check || status=1
   prove_mutation "a C union is laid out as a struct of its fields" "$REPO/src/compiler/lower/typer.iyi" \
-    '    if type.is_a?(NonGenericClassType) && TypeQueries.extern_union?(type)' '    if false' -- indirect_mutant_check || status=1
+    '    if type.is_a?(NonGenericClassType) && TypeQueries.extern_union?(type)' '    if type.is_a?(NonGenericClassType) && false' -- indirect_mutant_check || status=1
 else
   echo "    FAIL: values passed through memory do not lower to the hosted module (see above)"
   status=1

@@ -262,7 +262,7 @@ cross_core_text() {
 # under `__CxxFrameHandler3`, with the `_CxxThrowException` type-info globals), which the port does not lower
 # (NEEDS.md, "Self-host gates on Windows"). An exact list: each must differ only below its functions' define lines,
 # which carry the handler's personality, and one that becomes identical fails until it is taken off.
-CROSS_HANDLER_FIXTURES="lower_defer_closure lower_proc_yielded_blocks"
+CROSS_HANDLER_FIXTURES="lower_defer_closure lower_proc_yielded_blocks lower_indirect_defer"
 cross_names=""
 for name in $e2e; do
   case " $CROSS_HANDLER_FIXTURES " in

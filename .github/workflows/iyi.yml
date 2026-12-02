@@ -1284,8 +1284,8 @@ jobs:
             $secondDoc = $second | ConvertFrom-Json
             if ($secondDoc.builds -ne 1 -or $secondDoc.failed -ne 0 -or
                 $secondDoc.tests.Count -ne 1 -or
-                $secondDoc.tests[0].check_reason -notlike '*no trusted change time*') {
-              throw "FAT32 second run did not name the change-time refusal with one build: $second"
+                $secondDoc.tests[0].check_reason -notlike '*fixture_test.iyi has no trusted change time (on a FAT32 volume, not NTFS)*') {
+              throw "FAT32 second run did not name the fixture's FAT32 change-time refusal with one build: $second"
             }
             Write-Output "FAT32 second run: $second"
           } finally {

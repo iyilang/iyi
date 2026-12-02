@@ -375,6 +375,8 @@ bench/fixtures/lower_declared_fun_locals.iyi run-equal
 bench/fixtures/lower_declared_fun_locals.iyi@linux-x86_64 native
 bench/fixtures/lower_defer_closure.iyi run-equal
 bench/fixtures/lower_defer_closure.iyi@linux-x86_64 native
+bench/fixtures/lower_enum_u64.iyi run-equal
+bench/fixtures/lower_enum_u64.iyi@linux-x86_64 native
 bench/fixtures/lower_exit.iyi run-equal
 bench/fixtures/lower_exit.iyi@linux-x86_64 native
 bench/fixtures/lower_expanded_array.iyi run-equal
@@ -485,6 +487,10 @@ bench/fixtures/lower_named_tuple.iyi run-equal
 bench/fixtures/lower_named_tuple.iyi@linux-x86_64 native
 bench/fixtures/lower_negated_is_a.iyi run-equal
 bench/fixtures/lower_negated_is_a.iyi@linux-x86_64 native
+bench/fixtures/lower_new_block_overload.iyi run-equal
+bench/fixtures/lower_new_block_overload.iyi@linux-x86_64 native
+bench/fixtures/lower_new_inherited_generic.iyi run-equal
+bench/fixtures/lower_new_inherited_generic.iyi@linux-x86_64 native
 bench/fixtures/lower_next.iyi run-equal
 bench/fixtures/lower_next.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_nil.iyi run-equal

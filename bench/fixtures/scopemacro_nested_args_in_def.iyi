@@ -1,4 +1,4 @@
-# As sem_err_nested_scope_macro, with an argument: a receiverless call written with arguments (or parentheses) that
+# As scopemacro_nested_in_def, with an argument: a receiverless call written with arguments (or parentheses) that
 # names no def is hosted's "undefined method 'mk' for Mod::Kl" (call_error.cr raise_undefined_method).
 module Mod
   macro mk(x)

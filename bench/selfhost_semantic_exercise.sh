@@ -624,21 +624,32 @@ check_path_macro_errors_diverge() {
 }
 
 # A receiverless call the scope's macros do not answer (hosted Call#in_macro_target, types.cr:641-667): through a
-# virtual metaclass, which has no macros of its own (sem_err_virtual_metaclass_macro), and from a class nested in the
-# module that declares the macro (sem_err_nested_scope_macro*). The call then names no def either, which hosted words
-# by how it is written (call_error.cr raise_undefined_method). scope_macro_errors_agree DRIVER: 0 when the driver refuses
-# every fixture with the oracle's message, 1 when it accepts one or words it otherwise.
+# virtual metaclass, which has no macros of its own (scopemacro_virtual_metaclass_in_def), and from a class nested in
+# the module that declares the macro (scopemacro_nested*_in_def). The call then names no def either, which hosted words
+# by how it is written (call_error.cr raise_undefined_method). Each call is in a def body, so the hosted dump begins
+# with the "instantiating" trace line and the message compared is the one the hosted build prints (as
+# path_macro_errors_agree). The control sem_expr_virtual_metaclass_top_macro, a top-level macro through the virtual
+# metaclass, is typed by hosted and must be by the driver. scope_macro_errors_agree DRIVER: 0 when the driver refuses
+# every fixture with the hosted message and types the control, 1 when it accepts a fixture, words it otherwise or
+# refuses the control, 2 when hosted accepts a fixture or refuses the control.
 scope_macro_errors_agree() {
   local fixture expected actual
-  for fixture in "$REPO"/bench/fixtures/sem_err_virtual_metaclass_macro.iyi "$REPO"/bench/fixtures/sem_err_nested_scope_macro*.iyi; do
-    expected=$("$WORK/dump_hosted$EXE" "$(native_path "$fixture")" --expr 2>&1 | grep "^ERROR:" | head -1 | sed 's/^ERROR: //')
-    [ -n "$expected" ] || { echo "INVALID: the oracle accepts $(basename "$fixture")"; return 2; }
+  for fixture in "$REPO"/bench/fixtures/scopemacro_*_in_def.iyi; do
+    expected=$("$IYI" build --prelude empty -o "$WORK_NATIVE/scopemacro-hosted$EXE" "$(native_path "$fixture")" 2>&1 | grep -m1 '^Error: ' | sed 's/^Error: //')
+    [ -n "$expected" ] || { echo "INVALID: the hosted build accepts $(basename "$fixture")"; return 2; }
     actual=$("$1" "$(native_path "$fixture")" --expr 2>&1 | grep -m1 "iyi: panic:" | sed 's/.*iyi: panic: //')
     if [ "$actual" != "$expected" ]; then
       echo "decisive: $(basename "$fixture"): expected '$expected', the driver gave '${actual:-no refusal}'"
       return 1
     fi
   done
+  fixture="$REPO/bench/fixtures/sem_expr_virtual_metaclass_top_macro.iyi"
+  "$WORK/dump_hosted$EXE" "$(native_path "$fixture")" --expr >/dev/null 2>&1 || { echo "INVALID: the oracle refuses $(basename "$fixture")"; return 2; }
+  actual=$("$1" "$(native_path "$fixture")" --expr 2>&1 | grep -m1 "iyi: panic:" | sed 's/.*iyi: panic: //')
+  if [ -n "$actual" ]; then
+    echo "decisive: $(basename "$fixture"): the oracle types it, the driver refused '$actual'"
+    return 1
+  fi
   return 0
 }
 
@@ -881,8 +892,8 @@ prove_mutation "a member literal its base type cannot hold is left out of All" "
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # A receiverless macro through a virtual metaclass: only the program's macros answer it (hosted Call#in_macro_target).
-# The first mutant looks in the base type's metaclass and accepts sem_err_virtual_metaclass_macro; the second finds
-# no top-level macro and refuses sem_expr_virtual_metaclass_top_macro, which hosted types.
+# The first mutant looks in the base type's metaclass and accepts scopemacro_virtual_metaclass_in_def; the second
+# finds no top-level macro and refuses the control sem_expr_virtual_metaclass_top_macro, which hosted types.
 prove_mutation "a virtual metaclass scope finds its base type's macros" "$SEM_MAIN" \
   "        a_macro = @program.lookup_call_macro?(node)" \
   "        a_macro = lookup_type.as(VirtualMetaclassType).instance_type.base_type.as(ModuleType).metaclass.as(ModuleType).lookup_call_macro?(node)" \
@@ -892,10 +903,10 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a virtual metaclass scope finds no top-level macro" "$SEM_MAIN" \
   "        a_macro = @program.lookup_call_macro?(node)" \
   "        a_macro = nil" \
-  -- check_expr_outputs_diverge || status=1
+  -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# A receiverless call that names no def is worded by how it is written (sem_err_nested_scope_macro*): the mutant gives
+# A receiverless call that names no def is worded by how it is written (scopemacro_nested*_in_def): the mutant gives
 # the overload text instead.
 prove_mutation "a receiverless call that names no def is worded as an overload mismatch" "$SEM_MAIN" \
   $'    if candidates.empty?\n      # Hosted call_error.cr raise_undefined_method' \
@@ -903,7 +914,7 @@ prove_mutation "a receiverless call that names no def is worded as an overload m
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# The failure names the base type's metaclass, as hosted's virtual lookup reports it (sem_err_virtual_metaclass_macro:
+# The failure names the base type's metaclass, as hosted's virtual lookup reports it (scopemacro_virtual_metaclass_in_def:
 # "for User.class"); the mutant names the virtual instance type.
 prove_mutation "a virtual metaclass's uncovered call names the virtual instance type" "$SEM_MAIN" \
   "      refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args)" \

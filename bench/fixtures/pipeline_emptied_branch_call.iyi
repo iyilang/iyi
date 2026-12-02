@@ -1,0 +1,58 @@
+abstract class Shape
+  def area : Int32
+    0
+  end
+end
+
+class Square < Shape
+  def area : Int32
+    4
+  end
+end
+
+class Circle < Shape
+  def area : Int32
+    3
+  end
+end
+
+class Triangle < Shape
+  def area : Int32
+    2
+  end
+end
+
+def pick(flag : Bool) : Shape
+  if flag
+    Square.new
+  else
+    Circle.new
+  end
+end
+
+def four_sided?(shape : Shape) : Bool
+  shape.area == 4
+end
+
+# With `b` a Circle neither test holds and `a == b` has no type: a condition that cannot run. The first
+# operand is a call, so the whole condition is not decided before the branch is lowered.
+def same_square?(a : Shape, b : Shape) : Bool
+  if four_sided?(a) && (b.is_a?(Square) || b.is_a?(Triangle))
+    return true if a == b
+  end
+  false
+end
+
+# With `shape` a Triangle neither test holds and `shape.area` has no type: a call that cannot run.
+def area_if_known(shape : Shape, strict : Bool) : Int32
+  if shape.is_a?(Square) || (strict && shape.is_a?(Circle))
+    return shape.area
+  end
+  0
+end
+
+square = pick(true)
+raise "wrong emptied-branch value: a Circle is the same square" if same_square?(square, Circle.new)
+raise "wrong emptied-branch value: a square is not itself" unless same_square?(square, square)
+raise "wrong emptied-branch value: a Triangle has a known area" unless area_if_known(Triangle.new, true) == 0
+raise "wrong emptied-branch value: the area of a Circle" unless area_if_known(pick(false), true) == 3

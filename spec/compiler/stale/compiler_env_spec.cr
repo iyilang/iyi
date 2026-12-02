@@ -374,6 +374,23 @@ describe "Iyi::Stale S3c: env-only recorder, CompilerEnvFp" do
       end
     end
 
+    it "a stale recorder keeps the linker's environment out when the compiler reads it" do
+      # `CC` and the macOS target's variables are read at use, so a build
+      # daemon's child gets its client's; they are the linker's environment,
+      # which a stale recorder keeps out of the compiler's fingerprint.
+      Iyi::Config.host_target
+      stale = Iyi::BuildInputs.new(nil, stale: true)
+      Iyi::BuildInputs.current = stale
+      begin
+        Iyi::Compiler.default_linker
+        Iyi::Config.host_target
+      ensure
+        Iyi::BuildInputs.current = nil
+      end
+
+      Iyi::BuildInputs::CHILD_ENV.each { |name| stale.env.has_key?(name).should be_false }
+    end
+
     it "a stale recorder records a macro's file reads as files, and no reason where files have a change time" do
       stale = Iyi::BuildInputs.new(nil, stale: true)
       Iyi::BuildInputs.current = stale

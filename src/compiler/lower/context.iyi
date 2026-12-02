@@ -206,6 +206,9 @@ pub class Lowerer
   # The object_id of a receiver whose value an inlined literal body never reads (0 for none): its struct result is
   # spilled as the hosted call spills it, and no value is read back.
   property receiver_unused : UInt64
+  # The object_id of a struct receiver whose callee takes its address as self (struct_address, call.iyi; 0 for none):
+  # a call there whose getter or `self` body is inlined answers with the address hosted's inlined body leaves.
+  property address_node : UInt64
   # The number the last renamed global took (LLVM's `ValueSymbolTable::LastUnique`, per module): a global whose name is
   # taken gets a dot and the next number (unique_global_name, helpers.iyi).
   property last_unique : Int64
@@ -246,6 +249,7 @@ pub class Lowerer
     @spill_slot = nil
     @receiver_node = 0_u64
     @receiver_unused = 0_u64
+    @address_node = 0_u64
     @last_unique = 0_i64
     @fun_defs_done = Hash(String, Bool).new
     @emitting = Hash(String, Bool).new
@@ -287,10 +291,11 @@ pub class Lowerer
   # The hosted `new_entry_block`: the alloca block and the entry block, in that
   # order, with the builder positioned at the entry block.
   def new_entry_block : Nil
-    blocks = new_blocks(["alloca", "entry"])
-    @alloca_block = blocks[0]
-    @entry_block = blocks[1]
-    @builder.position_at_end(blocks[1])
+    alloca = new_block("alloca")
+    entry = new_block("entry")
+    @alloca_block = alloca
+    @entry_block = entry
+    @builder.position_at_end(entry)
   end
 
   # The hosted `alloca_block`: the block allocas go into. Raises when there is none.

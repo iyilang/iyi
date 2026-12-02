@@ -279,9 +279,9 @@ module Iyi::Stale
 
     private def self.resolve_linker_path : String
       driver = {% if flag?(:win32) && !flag?(:gnu) %}
-                 Compiler::MSVC_LINKER
+                 Compiler.msvc_linker
                {% else %}
-                 Compiler::DEFAULT_LINKER
+                 Compiler.default_linker
                {% end %}
       if path = Process.find_executable(driver)
         return File.realpath(path)

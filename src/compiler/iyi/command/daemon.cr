@@ -565,12 +565,23 @@ class Iyi::Command
         LibC.dup2(out_w.fd, 1)
         LibC.dup2(err_w.fd, 2)
 
-        # The request's environment, whole: every variable the compiler reads
-        # is the client's — where the cache is, which mirror a package comes
-        # from, which linker `PATH` finds — and a variable the daemon carries
-        # that the client does not is not this build's either.
+        # The request's environment, whole, and a variable the daemon carries
+        # that the client does not is not this build's either. What the build
+        # reads from it is the client's: where the cache is (once `CacheDir`
+        # forgets the daemon's, below), the search path and the
+        # predefined `PATH`, `CACHE_DIR` and `LIBRARY_PATH` constants (made again
+        # when the prelude is adopted), `CC` and the linker `PATH` finds,
+        # which mirror a package comes from, and on macOS the deployment
+        # target and SDK (`Config.host_target`).
         #
-        # Except the one that names a daemon. This build *is* the daemon's
+        # What is the daemon's: the prelude itself, so a client whose
+        # `IYI_PATH` finds another one is refused above; and the switches read
+        # once when the compiler loads — `IYI_CUTOFF_BROKEN`,
+        # `IYI_SPAWN_BROKEN`, `IYI_FORK_TRACE` and `IYI_PROF`, which are test
+        # and profiling hooks and take effect for a daemon's builds only when
+        # the daemon is started with them (SPEC.md IV.1d).
+        #
+        # And the variable that names a daemon is dropped. This build *is* the daemon's
         # build, and a client that reached here by `IYI_DAEMON_SOCKET` sends
         # that variable along with the rest: the child then found a daemon
         # too, connected to this very server, and was served by a fork that
@@ -587,6 +598,14 @@ class Iyi::Command
           end
           ENV.delete("IYI_DAEMON_SOCKET")
           ENV.delete("CRYSTAL_DAEMON_SOCKET")
+
+          # And the cache directory the daemon already looked up under its
+          # own: the lookup is remembered for the process, so without this
+          # a client with another `IYI_CACHE_DIR` (or `XDG_CACHE_HOME`, or
+          # `HOME`) got its objects, link templates and up-to-date record
+          # written into the daemon's, and its next direct build found
+          # nothing there to reuse.
+          CacheDir.reset
         end
 
         Dir.cd(cwd)

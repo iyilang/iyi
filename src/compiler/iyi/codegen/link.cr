@@ -274,7 +274,7 @@ module Iyi
     #
     # Has no effect if the host compiler is not using MSVC.
     def msvc_compiler_and_flags : {String, Array(String)}
-      linker = Compiler::MSVC_LINKER
+      linker = Compiler.msvc_linker
       link_args = [] of String
 
       {% if flag?(:msvc) %}

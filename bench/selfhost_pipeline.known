@@ -5,4 +5,3 @@
 bench/fixtures/lowprim_checked_wide_add_overflow.iyi declarations the bodies pass refuses a wide operand the hosted compiler accepts: expected argument #1 to 'Int32#+' to be Int32, not Int64
 bench/fixtures/lowprim_checked_wide_signed.iyi declarations the bodies pass refuses a wide operand the hosted compiler accepts: expected argument #1 to 'Int32#+' to be Int32, not Int64
 bench/fixtures/lowprim_checked_wide_sub_overflow.iyi declarations the bodies pass refuses a wide operand the hosted compiler accepts: expected argument #1 to 'Int32#-' to be Int32, not Int64
-src/compiler/tools/parse.iyi declarations the bodies pass does not narrow a (String | Nil) value the hosted compiler narrows: undefined method 'empty?' for Nil

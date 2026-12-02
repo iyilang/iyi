@@ -108,6 +108,21 @@ static i64 consts(i64 a) {
 
 static i64 leaf(i64 x) { return x + 1000; }
 
+__attribute__((noinline)) static i64 scrub(i64 x) {
+  __asm__ volatile("movq $99, %%rax; movq $99, %%rcx; movq $99, %%rdx; movq $99, %%rsi; movq $99, %%rdi; movq $99, %%r8; "
+                   "movq $99, %%r9; movq $99, %%r10; movq $99, %%r11"
+                   ::: "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11");
+  return x + 1;
+}
+
+__attribute__((noinline)) static i64 live_out(i64 a, i64 b) {
+  i64 v = a * 7;
+  i64 c = scrub(b);
+  if (c > 0)
+    return v + c;
+  return v - c;
+}
+
 static i64 ripdata(i64 a) {
   cells[0] = a;
   cells[1] = a + 11;
@@ -136,5 +151,7 @@ int main(void) {
   printf("%ld\n", consts(5));
   printf("%ld\n", ripdata(4000));
   printf("%ld\n", ripdata(-8));
+  printf("%ld\n", live_out(6, 10));
+  printf("%ld\n", live_out(6, -5));
   return 0;
 }

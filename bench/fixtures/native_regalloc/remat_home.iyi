@@ -1,0 +1,67 @@
+module remat_home
+
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass}
+import compiler/native/mir_const::{hoist_constants}
+import compiler/native/regalloc_linear::{allocate_linear}
+import compiler/native/driver::{dump_mfunction}
+
+# A loop constant moves to the loop's preheader and is marked rematerializable. With nothing else alive, the linear
+# allocator still gives it a register for the whole loop, so its definition in the preheader is what fills that
+# register: only a spilled one is rebuilt at each use. The fixture prints the constant's home and the preheader's
+# definitions of it; without the definition the loop reads a register nothing wrote.
+def put_inst(block : MBlock, op : MOp, defs : Array(Int32), uses : Array(Int32), imm : Int64) : Nil
+  m = MInst.new(op.value.to_i32)
+  defs.each { |d| m.defs << Operand.new(OperandKind::Virtual, d) }
+  uses.each { |u| m.uses << Operand.new(OperandKind::Virtual, u) }
+  m.imm = imm
+  block.insts << m
+end
+
+fn = MFunction.new("remat_home")
+entry = MBlock.new(0, "entry")
+head = MBlock.new(1, "head")
+body = MBlock.new(2, "body")
+exit = MBlock.new(3, "exit")
+fn.blocks << entry
+fn.blocks << head
+fn.blocks << body
+fn.blocks << exit
+i = fn.new_vreg(RegClass::Gpr)
+lim = fn.new_vreg(RegClass::Gpr)
+sum = fn.new_vreg(RegClass::Gpr)
+put_inst(entry, MOp::MovImm, [i] of Int32, [] of Int32, 0_i64)
+put_inst(entry, MOp::MovImm, [lim] of Int32, [] of Int32, 3_i64)
+put_inst(entry, MOp::MovImm, [sum] of Int32, [] of Int32, 0_i64)
+put_inst(head, MOp::Cmp, [] of Int32, [i, lim], 0_i64)
+cond = MInst.new(MOp::Bcond.value.to_i32)
+cond.target = 3
+cond.cond = 10
+head.insts << cond
+c = fn.new_vreg(RegClass::Gpr)
+next_sum = fn.new_vreg(RegClass::Gpr)
+next_i = fn.new_vreg(RegClass::Gpr)
+put_inst(body, MOp::MovImm, [c] of Int32, [] of Int32, 40000_i64)
+put_inst(body, MOp::Add, [next_sum], [sum, c], 0_i64)
+put_inst(body, MOp::Mov, [sum], [next_sum], 0_i64)
+put_inst(body, MOp::AddImm, [next_i], [i], 1_i64)
+put_inst(body, MOp::Mov, [i], [next_i], 0_i64)
+back = MInst.new(MOp::B.value.to_i32)
+back.target = 1
+body.insts << back
+ret = MInst.new(MOp::Ret.value.to_i32)
+copy = MInst.new(MOp::Mov.value.to_i32)
+copy.defs << Operand.new(OperandKind::Physical, 0)
+copy.uses << Operand.new(OperandKind::Virtual, sum)
+exit.insts << copy
+exit.insts << ret
+
+hoisted = hoist_constants(fn)
+remat = fn.vreg_rematerializable[c]
+allocate_linear(fn)
+home = fn.vreg_home[c]
+defs = 0
+entry.insts.each do |inst|
+  defs = defs + 1 if inst.opcode == MOp::MovImm.value.to_i32 && inst.imm == 40000_i64 && inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Physical && inst.defs[0].reg == home
+end
+puts "remat_home: hoisted=#{hoisted} remat=#{remat} home=#{home >= 0} preheader_defs=#{defs}"
+print dump_mfunction(fn)

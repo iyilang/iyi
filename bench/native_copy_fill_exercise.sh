@@ -95,6 +95,7 @@ cat "$FIX/header.ir" "$FIX/declared.ir" "$FIX/operations.ir" >"$WORK/declared.ir
 cat "$FIX/header.ir" "$FIX/operations.ir" >"$WORK/absent.ir"
 cat "$FIX/header.ir" "$FIX/cycle.ir" >"$WORK/cycle.ir"
 cat "$FIX/header.ir" "$FIX/defined.ir" "$FIX/benchmark.ir" >"$WORK/benchmark.ir"
+cp "$FIX/zeroing.ir" "$WORK/zeroing.ir"
 
 cat >"$WORK/check_shape.py" <<'PY'
 import os
@@ -224,6 +225,49 @@ for fixture in ('defined', 'declared', 'absent'):
             expect_arguments(fixture, operation + '_dynamic', clean, ('param', 0), ('param', 1), ('param', 2))
         expect_arguments(fixture, 'set_large', clean, ('param', 0), ('constant', 0xc3), ('constant', 65))
         expect_arguments(fixture, 'set_dynamic', clean, ('param', 0), ('param', 1), ('param', 2))
+# R6, zeroing and fill: a zero memset of constant length for an atomic object is two stores of the zero register and
+# no call. A nonzero 64-byte memset replicates its byte once and stores eight 64-bit chunks. The printer shows register
+# 31 as sp in a value position.
+def memset_text(fixture, function, clean):
+    env = dict(os.environ, IYI_NATIVE_MIR_CLEAN=str(clean))
+    try:
+        proc = subprocess.run([driver, 'mir', str(folder / (fixture + '.ir')), function],
+                              env=env, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        errors.append(f'{fixture}/{function}: MIR unavailable: {exc}')
+        return None
+    if proc.returncode or not proc.stdout.startswith('function ' + function + '\n'):
+        errors.append(f'{fixture}/{function}: invalid MIR: {proc.stderr.strip()}')
+        return None
+    return proc.stdout
+
+for clean in (0, 1):
+    text = memset_text('zeroing', 'clear_point', clean)
+    if text is not None:
+        checks += 1
+        offsets = sorted(int(x or 0) for x in re.findall(r'^  Str/64 sp, x\d+(?: #imm=(\d+))?$', text, re.M))
+        if offsets != [0, 8] or re.search(r'^  Bl/', text, re.M):
+            defects.append(f'zeroing/clear_point clean={clean}: stores at {offsets}, expected [0, 8] and no call')
+    text = memset_text('defined', 'set_small', clean)
+    if text is not None:
+        checks += 1
+        stores = re.findall(r'^  Str/64 (?!sp,)x\d+, x\d+(?: #imm=(\d+))?$', text, re.M)
+        if len(stores) != 8 or not re.search(r'^  Mul/64', text, re.M) or re.search(r'^  Bl/', text, re.M):
+            defects.append(f'defined/set_small clean={clean}: {len(stores)} register stores, expected 8, one multiply and no call')
+        if not re.search(r'^  MovImm/64 x\d+ #imm=72340172838076673$', text, re.M):
+            defects.append(f'defined/set_small clean={clean}: the byte is not replicated by 0x0101010101010101')
+    # The tails: 3 bytes are a 2-byte and a 1-byte store, 13 bytes an 8-, a 4- and a 1-byte chunk. A wider chunk
+    # writes past the object.
+    for function, want in (('set_three', ([], [(16, 0), (8, 2)])),
+                           ('copy_thirteen', ([(64, 0), (32, 8), (8, 12)], [(64, 0), (32, 8), (8, 12)]))):
+        text = memset_text('zeroing', function, clean)
+        if text is None:
+            continue
+        checks += 1
+        got = tuple([(int(w), int(o or 0)) for w, o in re.findall(r'^  ' + kind + r'/(\d+) x\d+, x\d+(?: #imm=(\d+))?$', text, re.M)]
+                    for kind in ('Ldr', 'Str'))
+        if got != want or re.search(r'^  Bl/', text, re.M):
+            defects.append(f'zeroing/{function} clean={clean}: loads and stores (width, offset) {got}, expected {want} and no call')
 for message in errors:
     print('INVALID:', message)
 for message in defects:
@@ -240,6 +284,46 @@ echo "== 2. assert defined, declared, absent, inline and cycle call shapes"
 if ! "$PY" "$(native_path "$WORK/check_shape.py")" "$(native_path "$DRV")" "$(native_path "$WORK")"; then
   fail "MIR target checks"
 fi
+
+# Inline tails and the fill's byte replication, broken on every host: the shapes above catch each copy.
+SHAPE_INVALID="$WORK/shape-mutation.invalid"
+check_shape_mutant() {
+  local mutant="$WORK/mutant.shape$EXE" rc=0
+  if ! build_driver "$mutant"; then
+    cat "$WORK/build.$(basename "$mutant").log"
+    touch "$SHAPE_INVALID"
+    return 2
+  fi
+  "$PY" "$(native_path "$WORK/check_shape.py")" "$(native_path "$mutant")" "$(native_path "$WORK")" || rc=$?
+  [ "$rc" -le 1 ] || touch "$SHAPE_INVALID"
+  return "$rc"
+}
+prove_shape_mutation() {
+  local label=$1 old=$2 new=$3
+  rm -f "$SHAPE_INVALID"
+  if ! prove_mutation "$label" src/compiler/native/aarch64/isel.iyi "$old" "$new" -- check_shape_mutant; then
+    fail "mutation was not caught: $label"
+  fi
+  [ ! -e "$SHAPE_INVALID" ] || fail "mutation check had invalid setup: $label"
+}
+prove_shape_mutation "fill: every chunk is 8 bytes, past the end of a 3-byte fill" \
+  '      size = left >= 8_i64 ? 8 : (left >= 4_i64 ? 4 : (left >= 2_i64 ? 2 : 1))
+      m = mop(MOp::Str)' \
+  '      size = 8
+      m = mop(MOp::Str)'
+prove_shape_mutation "copy: every chunk is 8 bytes, past the end of a 13-byte copy" \
+  '    offs = [] of Int64
+    off = 0_i64
+    while off < n
+      left = n - off
+      size = left >= 8_i64 ? 8 : (left >= 4_i64 ? 4 : (left >= 2_i64 ? 2 : 1))' \
+  '    offs = [] of Int64
+    off = 0_i64
+    while off < n
+      left = n - off
+      size = 8'
+prove_shape_mutation "fill: the replicated word leaves its low byte zero" \
+  'const_gpr(0x0101010101010101_i64)' 'const_gpr(0x0101010101010100_i64)'
 
 echo "== 3. compare native execution with hosted twins"
 if [ "$HOST_ID" = darwin-arm64 ]; then
@@ -278,6 +362,24 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     done
     [ "$parity_ok" -eq 0 ] || echo "parity: $key (clean=0,1)"
   done
+  # R6: a zeroed object reads back zero, against the hosted twin of the zeroing fixture.
+  if ! ./bin/iyi build -o "$(native_path "$WORK/zeroing.hosted$EXE")" "$(native_path "$FIX/zeroing.iyi")" >"$WORK/zeroing.hosted.log" 2>&1; then
+    cat "$WORK/zeroing.hosted.log"
+    fail "zeroing: hosted twin did not build"
+  elif ! bounded_run "$WORK/zeroing.hosted$EXE" "$WORK/expected.zeroing"; then
+    fail "zeroing: hosted twin could not be observed"
+  elif [ "$(cat "$WORK/expected.zeroing.status")" != 0 ]; then
+    fail "zeroing: hosted twin exited nonzero"
+  else
+    parity_ok=1
+    for clean in 0 1; do
+      if ! check_output "$DRV" "$clean" zeroing zeroing; then
+        parity_ok=0
+        fail "zeroing: clean=$clean differs from hosted"
+      fi
+    done
+    [ "$parity_ok" -eq 0 ] || echo "parity: zeroing (clean=0,1)"
+  fi
 else
   host_limited "Darwin objects cannot be linked or executed on $HOST_ID"
 fi
@@ -334,6 +436,29 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_copy_mutation "fill: swap byte and length" \
     '    call_helper(name, dst, value, len) # copy-fill-argument-order' \
     '    call_helper(name, dst, len, value) # copy-fill-argument-order' defined operations
+  # R6: const_len must reduce a constant expression, or the zeroing memset calls the module routine.
+  check_zeroing_mutant() {
+    local mutant="$WORK/zeroing-mutant$EXE"
+    if ! build_driver "$mutant"; then
+      cat "$WORK/build.$(basename "$mutant").log"
+      touch "$MUTATION_INVALID"
+      return 2
+    fi
+    if ! "$mutant" mir "$(native_path "$WORK/zeroing.ir")" clear_point >"$WORK/zeroing-mutant.mir" 2>&1 || ! grep -q '^function clear_point' "$WORK/zeroing-mutant.mir"; then
+      touch "$MUTATION_INVALID"
+      return 2
+    fi
+    if grep -q '^  Bl/' "$WORK/zeroing-mutant.mir"; then
+      echo "decisive: a zeroing memset calls the module routine"
+      return 1
+    fi
+    return 0
+  }
+  rm -f "$MUTATION_INVALID"
+  if ! prove_mutation "zeroing: const_len ignores a constant expression" src/compiler/native/aarch64/isel.iyi 'return -1_i64 unless inst.op == Op::ConstExpr # const-expr-length' 'return -1_i64 # const-expr-length' -- check_zeroing_mutant; then
+    fail "mutation was not caught: zeroing: const_len ignores a constant expression"
+  fi
+  [ ! -e "$MUTATION_INVALID" ] || fail "mutation check had invalid setup: zeroing: const_len ignores a constant expression"
 else
   host_limited "runtime copy/fill mutation proofs (macOS arm64)"
 fi

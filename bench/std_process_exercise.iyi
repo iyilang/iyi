@@ -545,13 +545,20 @@ group do |g|
     # Not UTF-8, an argument has no UTF-16 spelling: the conversion was
     # null, and a null command line is Windows' cue to run the program
     # with no arguments at all - it ran, and the run said it went well. In
-    # `env:`, the block's length was read at address 0.
+    # `env:`, the block's length was read at address 0. Each refusal is a
+    # panic in a task of its own, and the second task starts once the
+    # first has answered: a panic prints its line on the error stream as
+    # it is raised, and two sibling tasks panicking at once printed their
+    # lines in whichever order the threads ran - a run on a busy Windows
+    # runner read them the other way round from the two runs before it
+    # (master run 46607412047, RG2a).
     not_utf8 = "caf\xE9"
     said = [] of String
     group do |h|
       told_arg = h.spawn { Process.run(me, ["argv", "one", not_utf8]); 0 }
+      arg_outcome = told_arg.value
       told_env = h.spawn { Process.run(me, ["env", "IYI_NOT_UTF8"], env: {"IYI_NOT_UTF8" => not_utf8}); 0 }
-      [told_arg.value, told_env.value].each do |outcome|
+      [arg_outcome, told_env.value].each do |outcome|
         said << (outcome.is_a?(Panicked) ? outcome.message.to_s : "ran")
       end
       0

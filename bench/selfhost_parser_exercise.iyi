@@ -16,31 +16,53 @@ module BenchSelfhostParserExercise
     end
   end
 
+  # The value quoted, with newline, return, tab, backslash and quote escaped and every byte from 0x80 up written as the
+  # character of that code point (U+0080 to U+00FF). The pieces are gathered and joined once: appending a byte at a time
+  # to one string copied it whole each time, and a table literal of 48 kB (src/std/unicode.iyi) took seconds.
   def self.escape_s(s : String) : String
-    res = "\""
+    parts = ["\""]
+    start = 0
     i = 0
     while i < s.bytesize
       b = s.byte_at(i)
-      if b == 10_u8
-        res = res + "\\n"
-      elsif b == 13_u8
-        res = res + "\\r"
-      elsif b == 9_u8
-        res = res + "\\t"
-      elsif b == 92_u8
-        res = res + "\\\\"
-      elsif b == 34_u8
-        res = res + "\\\""
-      else
-        res = res + b.unsafe_chr.to_s
+      if b == 10_u8 || b == 13_u8 || b == 9_u8 || b == 92_u8 || b == 34_u8 || b >= 128_u8
+        parts << s[start, i - start] if i > start
+        if b == 10_u8
+          parts << "\\n"
+        elsif b == 13_u8
+          parts << "\\r"
+        elsif b == 9_u8
+          parts << "\\t"
+        elsif b == 92_u8
+          parts << "\\\\"
+        elsif b == 34_u8
+          parts << "\\\""
+        else
+          parts << b.unsafe_chr.to_s
+        end
+        start = i + 1
       end
       i = i + 1
     end
-    res + "\""
+    parts << s[start, s.bytesize - start] if s.bytesize > start
+    parts << "\""
+    parts.join
   end
 
+  # The tree as indented text, one node a line. The pieces go to one array, joined once at the end: each node returned
+  # its text and its parent appended it, so a body of thousands of definitions (src/iyi/prelude.iyi) was copied once
+  # for every definition in it.
   def self.dump_ast(node : ASTNode?, indent : Int32 = 0) : String
-    return ("  " * indent) + "nil\n" if node.nil?
+    parts = [] of String
+    dump_into(parts, node, indent)
+    parts.join
+  end
+
+  def self.dump_into(parts : Array(String), node : ASTNode?, indent : Int32) : Nil
+    if node.nil?
+      parts << ("  " * indent) + "nil\n"
+      return
+    end
     p = "  " * indent
     case node
     when Expressions
@@ -49,589 +71,621 @@ module BenchSelfhostParserExercise
            when Expressions::Keyword::Begin then "begin"
            else                                  "none"
            end
-      s = "#{p}Expressions keyword=#{kw}\n"
-      node.expressions.each { |e| s += dump_ast(e, indent + 1) }
-      s
+      parts << "#{p}Expressions keyword=#{kw}\n"
+      node.expressions.each { |e| dump_into(parts, e, indent + 1) }
     when Nop
-      "#{p}Nop\n"
+      parts << "#{p}Nop\n"
     when NilLiteral
-      "#{p}NilLiteral\n"
+      parts << "#{p}NilLiteral\n"
     when BoolLiteral
-      "#{p}BoolLiteral value=#{node.value}\n"
+      parts << "#{p}BoolLiteral value=#{node.value}\n"
     when NumberLiteral
-      "#{p}NumberLiteral value=\"#{node.value}\" kind=#{node.kind.to_s}\n"
+      parts << "#{p}NumberLiteral value=\"#{node.value}\" kind=#{node.kind.to_s}\n"
     when CharLiteral
-      "#{p}CharLiteral value=#{node.value.ord}\n"
+      parts << "#{p}CharLiteral value=#{node.value.ord}\n"
     when StringLiteral
-      "#{p}StringLiteral value=#{escape_s(node.value)}\n"
+      parts << "#{p}StringLiteral value=#{escape_s(node.value)}\n"
     when StringInterpolation
-      s = "#{p}StringInterpolation\n"
-      node.expressions.each { |e| s += dump_ast(e, indent + 1) }
-      s
+      parts << "#{p}StringInterpolation\n"
+      node.expressions.each { |e| dump_into(parts, e, indent + 1) }
     when SymbolLiteral
-      "#{p}SymbolLiteral value=#{escape_s(node.value)}\n"
+      parts << "#{p}SymbolLiteral value=#{escape_s(node.value)}\n"
     when Var
-      "#{p}Var name=#{escape_s(node.name)}\n"
+      parts << "#{p}Var name=#{escape_s(node.name)}\n"
     when InstanceVar
-      "#{p}InstanceVar name=#{escape_s(node.name)}\n"
+      parts << "#{p}InstanceVar name=#{escape_s(node.name)}\n"
     when ClassVar
-      "#{p}ClassVar name=#{escape_s(node.name)}\n"
+      parts << "#{p}ClassVar name=#{escape_s(node.name)}\n"
     when Global
-      "#{p}Global name=#{escape_s(node.name)}\n"
+      parts << "#{p}Global name=#{escape_s(node.name)}\n"
     when Path
-      "#{p}Path names=#{node.names.join("::")} global=#{node.global}\n"
+      parts << "#{p}Path names=#{node.names.join("::")} global=#{node.global}\n"
     when Generic
-      s = "#{p}Generic\n"
-      s += "#{p}  name:\n" + dump_ast(node.name, indent + 2)
-      s += "#{p}  type_vars:\n"
-      node.type_vars.each { |tv| s += dump_ast(tv, indent + 2) }
-      s
+      parts << "#{p}Generic\n"
+      parts << "#{p}  name:\n"
+      dump_into(parts, node.name, indent + 2)
+      parts << "#{p}  type_vars:\n"
+      node.type_vars.each { |tv| dump_into(parts, tv, indent + 2) }
     when Self
-      "#{p}Self\n"
+      parts << "#{p}Self\n"
     when Underscore
-      "#{p}Underscore\n"
+      parts << "#{p}Underscore\n"
     when ImplicitObj
-      "#{p}ImplicitObj\n"
+      parts << "#{p}ImplicitObj\n"
     when ArrayLiteral
-      s = "#{p}ArrayLiteral\n"
-      node.elements.each { |e| s += dump_ast(e, indent + 1) }
-      s
+      parts << "#{p}ArrayLiteral\n"
+      node.elements.each { |e| dump_into(parts, e, indent + 1) }
     when HashLiteral
-      s = "#{p}HashLiteral\n"
+      parts << "#{p}HashLiteral\n"
       node.entries.each do |entry|
-        s += "#{p}  entry:\n"
-        s += "#{p}    key:\n" + dump_ast(entry.key, indent + 3)
-        s += "#{p}    value:\n" + dump_ast(entry.value, indent + 3)
+        parts << "#{p}  entry:\n"
+        parts << "#{p}    key:\n"
+        dump_into(parts, entry.key, indent + 3)
+        parts << "#{p}    value:\n"
+        dump_into(parts, entry.value, indent + 3)
       end
-      s
     when TupleLiteral
-      s = "#{p}TupleLiteral\n"
-      node.elements.each { |e| s += dump_ast(e, indent + 1) }
-      s
+      parts << "#{p}TupleLiteral\n"
+      node.elements.each { |e| dump_into(parts, e, indent + 1) }
     when NamedTupleLiteral
-      s = "#{p}NamedTupleLiteral\n"
+      parts << "#{p}NamedTupleLiteral\n"
       node.entries.each do |entry|
-        s += "#{p}  entry key=#{escape_s(entry.key)}:\n" + dump_ast(entry.value, indent + 2)
+        parts << "#{p}  entry key=#{escape_s(entry.key)}:\n"
+        dump_into(parts, entry.value, indent + 2)
       end
-      s
     when RangeLiteral
-      s = "#{p}RangeLiteral exclusive=#{node.exclusive}\n"
-      s += "#{p}  from:\n" + dump_ast(node.from, indent + 2)
-      s += "#{p}  to:\n" + dump_ast(node.to, indent + 2)
-      s
+      parts << "#{p}RangeLiteral exclusive=#{node.exclusive}\n"
+      parts << "#{p}  from:\n"
+      dump_into(parts, node.from, indent + 2)
+      parts << "#{p}  to:\n"
+      dump_into(parts, node.to, indent + 2)
     when RegexLiteral
-      s = "#{p}RegexLiteral\n"
-      s += dump_ast(node.value, indent + 1)
-      s
+      parts << "#{p}RegexLiteral\n"
+      dump_into(parts, node.value, indent + 1)
     when Call
-      s = "#{p}Call name=#{escape_s(node.name)}\n"
+      parts << "#{p}Call name=#{escape_s(node.name)}\n"
       if Program.args.size > 0 && Program.args[0].ends_with?("syntax_call_spans.iyi")
         if loc = node.end_location
-          s += "#{p}  end=#{loc.line_number}:#{loc.column_number}\n"
+          parts << "#{p}  end=#{loc.line_number}:#{loc.column_number}\n"
         else
-          s += "#{p}  end=nil\n"
+          parts << "#{p}  end=nil\n"
         end
       end
       if obj = node.obj
-        s += "#{p}  obj:\n" + dump_ast(obj, indent + 2)
+        parts << "#{p}  obj:\n"
+        dump_into(parts, obj, indent + 2)
       end
       if !node.args.empty?
-        s += "#{p}  args:\n"
-        node.args.each { |a| s += dump_ast(a, indent + 2) }
+        parts << "#{p}  args:\n"
+        node.args.each { |a| dump_into(parts, a, indent + 2) }
       end
       if named_args = node.named_args
-        s += "#{p}  named_args:\n"
-        named_args.each { |na| s += dump_ast(na, indent + 2) }
+        parts << "#{p}  named_args:\n"
+        named_args.each { |na| dump_into(parts, na, indent + 2) }
       end
       if block_arg = node.block_arg
-        s += "#{p}  block_arg:\n" + dump_ast(block_arg, indent + 2)
+        parts << "#{p}  block_arg:\n"
+        dump_into(parts, block_arg, indent + 2)
       end
       if block = node.block
-        s += "#{p}  block:\n" + dump_ast(block, indent + 2)
+        parts << "#{p}  block:\n"
+        dump_into(parts, block, indent + 2)
       end
-      s
     when NamedArgument
-      s = "#{p}NamedArgument name=#{escape_s(node.name)}:\n"
-      s += dump_ast(node.value, indent + 1)
-      s
+      parts << "#{p}NamedArgument name=#{escape_s(node.name)}:\n"
+      dump_into(parts, node.value, indent + 1)
     when Block
       arg_names = node.args.map(&.name).join(", ")
       splat = node.splat_index ? node.splat_index.to_s : "none"
-      s = "#{p}Block args=[#{arg_names}] splat=#{splat}:\n"
+      parts << "#{p}Block args=[#{arg_names}] splat=#{splat}:\n"
       if unpacks = node.unpacks
         unpacks.each do |index, expressions|
-          s += "#{p}  unpack[#{index}]:\n" + dump_ast(expressions, indent + 2)
+          parts << "#{p}  unpack[#{index}]:\n"
+          dump_into(parts, expressions, indent + 2)
         end
       end
-      s += dump_ast(node.body, indent + 1)
-      s
+      dump_into(parts, node.body, indent + 1)
     when Assign
-      s = "#{p}Assign\n"
-      s += "#{p}  target:\n" + dump_ast(node.target, indent + 2)
-      s += "#{p}  value:\n" + dump_ast(node.value, indent + 2)
-      s
+      parts << "#{p}Assign\n"
+      parts << "#{p}  target:\n"
+      dump_into(parts, node.target, indent + 2)
+      parts << "#{p}  value:\n"
+      dump_into(parts, node.value, indent + 2)
     when OpAssign
-      s = "#{p}OpAssign op=#{escape_s(node.op)}\n"
-      s += "#{p}  target:\n" + dump_ast(node.target, indent + 2)
-      s += "#{p}  value:\n" + dump_ast(node.value, indent + 2)
-      s
+      parts << "#{p}OpAssign op=#{escape_s(node.op)}\n"
+      parts << "#{p}  target:\n"
+      dump_into(parts, node.target, indent + 2)
+      parts << "#{p}  value:\n"
+      dump_into(parts, node.value, indent + 2)
     when MultiAssign
-      s = "#{p}MultiAssign\n"
-      s += "#{p}  targets:\n"
-      node.targets.each { |t| s += dump_ast(t, indent + 2) }
-      s += "#{p}  values:\n"
-      node.values.each { |v| s += dump_ast(v, indent + 2) }
-      s
+      parts << "#{p}MultiAssign\n"
+      parts << "#{p}  targets:\n"
+      node.targets.each { |t| dump_into(parts, t, indent + 2) }
+      parts << "#{p}  values:\n"
+      node.values.each { |v| dump_into(parts, v, indent + 2) }
     when If
-      s = "#{p}If ternary=#{node.ternary}\n"
-      s += "#{p}  cond:\n" + dump_ast(node.cond, indent + 2)
-      s += "#{p}  then:\n" + dump_ast(node.then, indent + 2)
-      s += "#{p}  else:\n" + dump_ast(node.else, indent + 2)
-      s
+      parts << "#{p}If ternary=#{node.ternary}\n"
+      parts << "#{p}  cond:\n"
+      dump_into(parts, node.cond, indent + 2)
+      parts << "#{p}  then:\n"
+      dump_into(parts, node.then, indent + 2)
+      parts << "#{p}  else:\n"
+      dump_into(parts, node.else, indent + 2)
     when Unless
-      s = "#{p}Unless\n"
-      s += "#{p}  cond:\n" + dump_ast(node.cond, indent + 2)
-      s += "#{p}  then:\n" + dump_ast(node.then, indent + 2)
-      s += "#{p}  else:\n" + dump_ast(node.else, indent + 2)
-      s
+      parts << "#{p}Unless\n"
+      parts << "#{p}  cond:\n"
+      dump_into(parts, node.cond, indent + 2)
+      parts << "#{p}  then:\n"
+      dump_into(parts, node.then, indent + 2)
+      parts << "#{p}  else:\n"
+      dump_into(parts, node.else, indent + 2)
     when While
-      s = "#{p}While\n"
-      s += "#{p}  cond:\n" + dump_ast(node.cond, indent + 2)
-      s += "#{p}  body:\n" + dump_ast(node.body, indent + 2)
-      s
+      parts << "#{p}While\n"
+      parts << "#{p}  cond:\n"
+      dump_into(parts, node.cond, indent + 2)
+      parts << "#{p}  body:\n"
+      dump_into(parts, node.body, indent + 2)
     when Until
-      s = "#{p}Until\n"
-      s += "#{p}  cond:\n" + dump_ast(node.cond, indent + 2)
-      s += "#{p}  body:\n" + dump_ast(node.body, indent + 2)
-      s
+      parts << "#{p}Until\n"
+      parts << "#{p}  cond:\n"
+      dump_into(parts, node.cond, indent + 2)
+      parts << "#{p}  body:\n"
+      dump_into(parts, node.body, indent + 2)
     when Case
-      s = "#{p}Case exhaustive=#{node.exhaustive}\n"
+      parts << "#{p}Case exhaustive=#{node.exhaustive}\n"
       if cond = node.cond
-        s += "#{p}  cond:\n" + dump_ast(cond, indent + 2)
+        parts << "#{p}  cond:\n"
+        dump_into(parts, cond, indent + 2)
       end
-      s += "#{p}  whens:\n"
-      node.whens.each { |w| s += dump_ast(w, indent + 2) }
+      parts << "#{p}  whens:\n"
+      node.whens.each { |w| dump_into(parts, w, indent + 2) }
       if el = node.else
-        s += "#{p}  else:\n" + dump_ast(el, indent + 2)
+        parts << "#{p}  else:\n"
+        dump_into(parts, el, indent + 2)
       end
-      s
     when When
-      s = "#{p}When\n"
-      s += "#{p}  conds:\n"
-      node.conds.each { |c| s += dump_ast(c, indent + 2) }
-      s += "#{p}  body:\n" + dump_ast(node.body, indent + 2)
-      s
+      parts << "#{p}When\n"
+      parts << "#{p}  conds:\n"
+      node.conds.each { |c| dump_into(parts, c, indent + 2) }
+      parts << "#{p}  body:\n"
+      dump_into(parts, node.body, indent + 2)
     when And
-      s = "#{p}And\n"
-      s += "#{p}  left:\n" + dump_ast(node.left, indent + 2)
-      s += "#{p}  right:\n" + dump_ast(node.right, indent + 2)
-      s
+      parts << "#{p}And\n"
+      parts << "#{p}  left:\n"
+      dump_into(parts, node.left, indent + 2)
+      parts << "#{p}  right:\n"
+      dump_into(parts, node.right, indent + 2)
     when Or
-      s = "#{p}Or\n"
-      s += "#{p}  left:\n" + dump_ast(node.left, indent + 2)
-      s += "#{p}  right:\n" + dump_ast(node.right, indent + 2)
-      s
+      parts << "#{p}Or\n"
+      parts << "#{p}  left:\n"
+      dump_into(parts, node.left, indent + 2)
+      parts << "#{p}  right:\n"
+      dump_into(parts, node.right, indent + 2)
     when Not
-      s = "#{p}Not\n"
-      s += dump_ast(node.exp, indent + 1)
-      s
+      parts << "#{p}Not\n"
+      dump_into(parts, node.exp, indent + 1)
     when Splat
-      s = "#{p}Splat\n"
-      s += dump_ast(node.exp, indent + 1)
-      s
+      parts << "#{p}Splat\n"
+      dump_into(parts, node.exp, indent + 1)
     when DoubleSplat
-      s = "#{p}DoubleSplat\n"
-      s += dump_ast(node.exp, indent + 1)
-      s
+      parts << "#{p}DoubleSplat\n"
+      dump_into(parts, node.exp, indent + 1)
     when Return
-      s = "#{p}Return\n"
-      s += dump_ast(node.exp, indent + 1)
-      s
+      parts << "#{p}Return\n"
+      dump_into(parts, node.exp, indent + 1)
     when Break
-      s = "#{p}Break\n"
-      s += dump_ast(node.exp, indent + 1)
-      s
+      parts << "#{p}Break\n"
+      dump_into(parts, node.exp, indent + 1)
     when Next
-      s = "#{p}Next\n"
-      s += dump_ast(node.exp, indent + 1)
-      s
+      parts << "#{p}Next\n"
+      dump_into(parts, node.exp, indent + 1)
     when Yield
-      s = "#{p}Yield\n"
-      node.exps.each { |e| s += dump_ast(e, indent + 1) }
-      s
+      parts << "#{p}Yield\n"
+      node.exps.each { |e| dump_into(parts, e, indent + 1) }
     when Cast
-      s = "#{p}Cast\n"
-      s += "#{p}  obj:\n" + dump_ast(node.obj, indent + 2)
-      s += "#{p}  to:\n" + dump_ast(node.to, indent + 2)
-      s
+      parts << "#{p}Cast\n"
+      parts << "#{p}  obj:\n"
+      dump_into(parts, node.obj, indent + 2)
+      parts << "#{p}  to:\n"
+      dump_into(parts, node.to, indent + 2)
     when NilableCast
-      s = "#{p}NilableCast\n"
-      s += "#{p}  obj:\n" + dump_ast(node.obj, indent + 2)
-      s += "#{p}  to:\n" + dump_ast(node.to, indent + 2)
-      s
+      parts << "#{p}NilableCast\n"
+      parts << "#{p}  obj:\n"
+      dump_into(parts, node.obj, indent + 2)
+      parts << "#{p}  to:\n"
+      dump_into(parts, node.to, indent + 2)
     when IsA
-      s = "#{p}IsA nil_check=#{node.nil_check}\n"
-      s += "#{p}  obj:\n" + dump_ast(node.obj, indent + 2)
-      s += "#{p}  const:\n" + dump_ast(node.const, indent + 2)
-      s
+      parts << "#{p}IsA nil_check=#{node.nil_check}\n"
+      parts << "#{p}  obj:\n"
+      dump_into(parts, node.obj, indent + 2)
+      parts << "#{p}  const:\n"
+      dump_into(parts, node.const, indent + 2)
     when RespondsTo
-      s = "#{p}RespondsTo name=#{escape_s(node.name)}\n"
-      s += "#{p}  obj:\n" + dump_ast(node.obj, indent + 2)
-      s
+      parts << "#{p}RespondsTo name=#{escape_s(node.name)}\n"
+      parts << "#{p}  obj:\n"
+      dump_into(parts, node.obj, indent + 2)
     when Def
       receiver_s = node.receiver ? " receiver" : ""
       abstract_s = node.abstract ? " abstract=true" : ""
       splat_s = node.splat_index ? " splat=#{node.splat_index}" : ""
-      s = "#{p}Def name=#{escape_s(node.name)}#{receiver_s}#{abstract_s}#{splat_s}\n"
+      parts << "#{p}Def name=#{escape_s(node.name)}#{receiver_s}#{abstract_s}#{splat_s}\n"
       if r = node.receiver
-        s += "#{p}  receiver:\n" + dump_ast(r, indent + 2)
+        parts << "#{p}  receiver:\n"
+        dump_into(parts, r, indent + 2)
       end
       if !node.args.empty?
-        s += "#{p}  args:\n"
-        node.args.each { |a| s += dump_ast(a, indent + 2) }
+        parts << "#{p}  args:\n"
+        node.args.each { |a| dump_into(parts, a, indent + 2) }
       end
       if ds = node.double_splat
-        s += "#{p}  double_splat:\n" + dump_ast(ds, indent + 2)
+        parts << "#{p}  double_splat:\n"
+        dump_into(parts, ds, indent + 2)
       end
       if ba = node.block_arg
-        s += "#{p}  block_arg:\n" + dump_ast(ba, indent + 2)
+        parts << "#{p}  block_arg:\n"
+        dump_into(parts, ba, indent + 2)
       end
       if rt = node.return_type
-        s += "#{p}  return_type:\n" + dump_ast(rt, indent + 2)
+        parts << "#{p}  return_type:\n"
+        dump_into(parts, rt, indent + 2)
       end
       if fv = node.free_vars
-        s += "#{p}  free_vars=[#{fv.join(", ")}]\n"
+        parts << "#{p}  free_vars=[#{fv.join(", ")}]\n"
       end
-      s += "#{p}  body:\n" + dump_ast(node.body, indent + 2)
-      s
+      parts << "#{p}  body:\n"
+      dump_into(parts, node.body, indent + 2)
     when Arg
       ext_s = (ext = node.external_name) && ext != node.name ? " external_name=#{escape_s(ext)}" : ""
-      s = "#{p}Arg name=#{escape_s(node.name)}#{ext_s}\n"
+      parts << "#{p}Arg name=#{escape_s(node.name)}#{ext_s}\n"
       if rest = node.restriction
-        s += "#{p}  restriction:\n" + dump_ast(rest, indent + 2)
+        parts << "#{p}  restriction:\n"
+        dump_into(parts, rest, indent + 2)
       end
       if def_val = node.default_value
-        s += "#{p}  default_value:\n" + dump_ast(def_val, indent + 2)
+        parts << "#{p}  default_value:\n"
+        dump_into(parts, def_val, indent + 2)
       end
-      s
     when ClassDef
       splat_s = node.splat_index ? " splat=#{node.splat_index}" : ""
-      s = "#{p}ClassDef struct=#{node.struct} abstract=#{node.abstract}#{splat_s}\n"
-      s += "#{p}  name:\n" + dump_ast(node.name, indent + 2)
+      parts << "#{p}ClassDef struct=#{node.struct} abstract=#{node.abstract}#{splat_s}\n"
+      parts << "#{p}  name:\n"
+      dump_into(parts, node.name, indent + 2)
       if tv = node.type_vars
-        s += "#{p}  type_vars=[#{tv.join(", ")}]\n"
+        parts << "#{p}  type_vars=[#{tv.join(", ")}]\n"
       end
       if sc = node.superclass
-        s += "#{p}  superclass:\n" + dump_ast(sc, indent + 2)
+        parts << "#{p}  superclass:\n"
+        dump_into(parts, sc, indent + 2)
       end
-      s += "#{p}  body:\n" + dump_ast(node.body, indent + 2)
-      s
+      parts << "#{p}  body:\n"
+      dump_into(parts, node.body, indent + 2)
     when ModuleDef
       splat_s = node.splat_index ? " splat=#{node.splat_index}" : ""
-      s = "#{p}ModuleDef#{splat_s}\n"
-      s += "#{p}  name:\n" + dump_ast(node.name, indent + 2)
+      parts << "#{p}ModuleDef#{splat_s}\n"
+      parts << "#{p}  name:\n"
+      dump_into(parts, node.name, indent + 2)
       if tv = node.type_vars
-        s += "#{p}  type_vars=[#{tv.join(", ")}]\n"
+        parts << "#{p}  type_vars=[#{tv.join(", ")}]\n"
       end
-      s += "#{p}  body:\n" + dump_ast(node.body, indent + 2)
-      s
+      parts << "#{p}  body:\n"
+      dump_into(parts, node.body, indent + 2)
     when EnumDef
-      s = "#{p}EnumDef\n"
-      s += "#{p}  name:\n" + dump_ast(node.name, indent + 2)
+      parts << "#{p}EnumDef\n"
+      parts << "#{p}  name:\n"
+      dump_into(parts, node.name, indent + 2)
       if bt = node.base_type
-        s += "#{p}  base_type:\n" + dump_ast(bt, indent + 2)
+        parts << "#{p}  base_type:\n"
+        dump_into(parts, bt, indent + 2)
       end
       if !node.members.empty?
-        s += "#{p}  members:\n"
-        node.members.each { |m| s += dump_ast(m, indent + 2) }
+        parts << "#{p}  members:\n"
+        node.members.each { |m| dump_into(parts, m, indent + 2) }
       end
-      s
     when Alias
-      s = "#{p}Alias\n"
-      s += "#{p}  name:\n" + dump_ast(node.name, indent + 2)
-      s += "#{p}  value:\n" + dump_ast(node.value, indent + 2)
-      s
+      parts << "#{p}Alias\n"
+      parts << "#{p}  name:\n"
+      dump_into(parts, node.name, indent + 2)
+      parts << "#{p}  value:\n"
+      dump_into(parts, node.value, indent + 2)
     when Include
-      s = "#{p}Include\n"
-      s += "#{p}  name:\n" + dump_ast(node.name, indent + 2)
-      s
+      parts << "#{p}Include\n"
+      parts << "#{p}  name:\n"
+      dump_into(parts, node.name, indent + 2)
     when Extend
-      s = "#{p}Extend\n"
-      s += "#{p}  name:\n" + dump_ast(node.name, indent + 2)
-      s
+      parts << "#{p}Extend\n"
+      parts << "#{p}  name:\n"
+      dump_into(parts, node.name, indent + 2)
     when TraitDef
-      s = "#{p}TraitDef\n"
-      s += "#{p}  name:\n" + dump_ast(node.name, indent + 2)
+      parts << "#{p}TraitDef\n"
+      parts << "#{p}  name:\n"
+      dump_into(parts, node.name, indent + 2)
       if tv = node.type_vars
-        s += "#{p}  type_vars=[#{tv.join(", ")}]\n"
+        parts << "#{p}  type_vars=[#{tv.join(", ")}]\n"
       end
       if at = node.assoc_types
-        s += "#{p}  assoc_types=[#{at.join(", ")}]\n"
+        parts << "#{p}  assoc_types=[#{at.join(", ")}]\n"
       end
       if st = node.supertraits
-        s += "#{p}  supertraits:\n"
-        st.each { |st_node| s += dump_ast(st_node, indent + 2) }
+        parts << "#{p}  supertraits:\n"
+        st.each { |st_node| dump_into(parts, st_node, indent + 2) }
       end
-      s += "#{p}  body:\n" + dump_ast(node.body, indent + 2)
-      s
+      parts << "#{p}  body:\n"
+      dump_into(parts, node.body, indent + 2)
     when ImplDef
-      s = "#{p}ImplDef\n"
-      s += "#{p}  trait:\n" + dump_ast(node.trait, indent + 2)
+      parts << "#{p}ImplDef\n"
+      parts << "#{p}  trait:\n"
+      dump_into(parts, node.trait, indent + 2)
       if ta = node.trait_args
-        s += "#{p}  trait_args:\n"
-        ta.each { |arg| s += dump_ast(arg, indent + 2) }
+        parts << "#{p}  trait_args:\n"
+        ta.each { |arg| dump_into(parts, arg, indent + 2) }
       end
-      s += "#{p}  target:\n" + dump_ast(node.target, indent + 2)
+      parts << "#{p}  target:\n"
+      dump_into(parts, node.target, indent + 2)
       if tv = node.type_vars
-        s += "#{p}  type_vars=[#{tv.join(", ")}]\n"
+        parts << "#{p}  type_vars=[#{tv.join(", ")}]\n"
       end
-      s += "#{p}  body:\n" + dump_ast(node.body, indent + 2)
-      s
+      parts << "#{p}  body:\n"
+      dump_into(parts, node.body, indent + 2)
     when AssocTypeDecl
-      s = "#{p}AssocTypeDecl name=#{escape_s(node.name)}\n"
+      parts << "#{p}AssocTypeDecl name=#{escape_s(node.name)}\n"
       if val = node.value
-        s += "#{p}  value:\n" + dump_ast(val, indent + 2)
+        parts << "#{p}  value:\n"
+        dump_into(parts, val, indent + 2)
       end
-      s
     when AnnotationDef
-      s = "#{p}AnnotationDef\n"
-      s += "#{p}  name:\n" + dump_ast(node.name, indent + 2)
-      s
+      parts << "#{p}AnnotationDef\n"
+      parts << "#{p}  name:\n"
+      dump_into(parts, node.name, indent + 2)
     when Annotation
-      s = "#{p}Annotation\n"
-      s += "#{p}  path:\n" + dump_ast(node.path, indent + 2)
+      parts << "#{p}Annotation\n"
+      parts << "#{p}  path:\n"
+      dump_into(parts, node.path, indent + 2)
       if !node.args.empty?
-        s += "#{p}  args:\n"
-        node.args.each { |a| s += dump_ast(a, indent + 2) }
+        parts << "#{p}  args:\n"
+        node.args.each { |a| dump_into(parts, a, indent + 2) }
       end
       if na = node.named_args
-        s += "#{p}  named_args:\n"
-        na.each { |a| s += dump_ast(a, indent + 2) }
+        parts << "#{p}  named_args:\n"
+        na.each { |a| dump_into(parts, a, indent + 2) }
       end
-      s
     when TypeDeclaration
-      s = "#{p}TypeDeclaration\n"
-      s += "#{p}  var:\n" + dump_ast(node.var, indent + 2)
-      s += "#{p}  declared_type:\n" + dump_ast(node.declared_type, indent + 2)
+      parts << "#{p}TypeDeclaration\n"
+      parts << "#{p}  var:\n"
+      dump_into(parts, node.var, indent + 2)
+      parts << "#{p}  declared_type:\n"
+      dump_into(parts, node.declared_type, indent + 2)
       if val = node.value
-        s += "#{p}  value:\n" + dump_ast(val, indent + 2)
+        parts << "#{p}  value:\n"
+        dump_into(parts, val, indent + 2)
       end
-      s
     when UninitializedVar
-      s = "#{p}UninitializedVar\n"
-      s += "#{p}  var:\n" + dump_ast(node.var, indent + 2)
-      s += "#{p}  declared_type:\n" + dump_ast(node.declared_type, indent + 2)
-      s
+      parts << "#{p}UninitializedVar\n"
+      parts << "#{p}  var:\n"
+      dump_into(parts, node.var, indent + 2)
+      parts << "#{p}  declared_type:\n"
+      dump_into(parts, node.declared_type, indent + 2)
     when VisibilityModifier
-      s = "#{p}VisibilityModifier modifier=#{node.modifier.to_s.downcase}\n"
-      s += "#{p}  exp:\n" + dump_ast(node.exp, indent + 2)
-      s
+      parts << "#{p}VisibilityModifier modifier=#{node.modifier.to_s.downcase}\n"
+      parts << "#{p}  exp:\n"
+      dump_into(parts, node.exp, indent + 2)
     when LibDef
-      s = "#{p}LibDef\n"
-      s += "#{p}  name:\n" + dump_ast(node.name, indent + 2)
-      s += "#{p}  body:\n" + dump_ast(node.body, indent + 2)
-      s
+      parts << "#{p}LibDef\n"
+      parts << "#{p}  name:\n"
+      dump_into(parts, node.name, indent + 2)
+      parts << "#{p}  body:\n"
+      dump_into(parts, node.body, indent + 2)
     when FunDef
       real_s = (r = node.real_name) ? " real_name=#{escape_s(r)}" : ""
-      s = "#{p}FunDef name=#{escape_s(node.name)}#{real_s}\n"
+      parts << "#{p}FunDef name=#{escape_s(node.name)}#{real_s}\n"
       if !node.args.empty?
-        s += "#{p}  args:\n"
-        node.args.each { |a| s += dump_ast(a, indent + 2) }
+        parts << "#{p}  args:\n"
+        node.args.each { |a| dump_into(parts, a, indent + 2) }
       end
       if rt = node.return_type
-        s += "#{p}  return_type:\n" + dump_ast(rt, indent + 2)
+        parts << "#{p}  return_type:\n"
+        dump_into(parts, rt, indent + 2)
       end
       if b = node.body
-        s += "#{p}  body:\n" + dump_ast(b, indent + 2)
+        parts << "#{p}  body:\n"
+        dump_into(parts, b, indent + 2)
       end
-      s
     when TypeDef
-      s = "#{p}TypeDef name=#{escape_s(node.name)}\n"
-      s += "#{p}  type_spec:\n" + dump_ast(node.type_spec, indent + 2)
-      s
+      parts << "#{p}TypeDef name=#{escape_s(node.name)}\n"
+      parts << "#{p}  type_spec:\n"
+      dump_into(parts, node.type_spec, indent + 2)
     when CStructOrUnionDef
-      s = "#{p}CStructOrUnionDef name=#{escape_s(node.name)} union=#{node.union}\n"
-      s += "#{p}  body:\n" + dump_ast(node.body, indent + 2)
-      s
+      parts << "#{p}CStructOrUnionDef name=#{escape_s(node.name)} union=#{node.union}\n"
+      parts << "#{p}  body:\n"
+      dump_into(parts, node.body, indent + 2)
     when ExternalVar
       real_s = (r = node.real_name) ? " real_name=#{escape_s(r)}" : ""
-      s = "#{p}ExternalVar name=#{escape_s(node.name)}#{real_s}\n"
-      s += "#{p}  type_spec:\n" + dump_ast(node.type_spec, indent + 2)
-      s
+      parts << "#{p}ExternalVar name=#{escape_s(node.name)}#{real_s}\n"
+      parts << "#{p}  type_spec:\n"
+      dump_into(parts, node.type_spec, indent + 2)
     when ProcNotation
-      s = "#{p}ProcNotation\n"
+      parts << "#{p}ProcNotation\n"
       if inputs = node.inputs
-        s += "#{p}  inputs:\n"
-        inputs.each { |inp| s += dump_ast(inp, indent + 2) }
+        parts << "#{p}  inputs:\n"
+        inputs.each { |inp| dump_into(parts, inp, indent + 2) }
       end
       if o = node.output
-        s += "#{p}  output:\n" + dump_ast(o, indent + 2)
+        parts << "#{p}  output:\n"
+        dump_into(parts, o, indent + 2)
       end
-      s
     when Compiler::Syntax::Ast::Union
-      s = "#{p}Union\n"
-      s += "#{p}  types:\n"
-      node.types.each { |t| s += dump_ast(t, indent + 2) }
-      s
+      parts << "#{p}Union\n"
+      parts << "#{p}  types:\n"
+      node.types.each { |t| dump_into(parts, t, indent + 2) }
     when Metaclass
-      s = "#{p}Metaclass\n"
-      s += "#{p}  name:\n" + dump_ast(node.name, indent + 2)
-      s
+      parts << "#{p}Metaclass\n"
+      parts << "#{p}  name:\n"
+      dump_into(parts, node.name, indent + 2)
     when Macro
-      s = "#{p}Macro name=#{escape_s(node.name)}\n"
+      parts << "#{p}Macro name=#{escape_s(node.name)}\n"
       if !node.args.empty?
-        s += "#{p}  args:\n"
-        node.args.each { |a| s += dump_ast(a, indent + 2) }
+        parts << "#{p}  args:\n"
+        node.args.each { |a| dump_into(parts, a, indent + 2) }
       end
-      s += "#{p}  body:\n" + dump_ast(node.body, indent + 2)
-      s
+      parts << "#{p}  body:\n"
+      dump_into(parts, node.body, indent + 2)
     when MacroIf
-      s = "#{p}MacroIf\n"
-      s += "#{p}  cond:\n" + dump_ast(node.cond, indent + 2)
-      s += "#{p}  then:\n" + dump_ast(node.then, indent + 2)
-      s += "#{p}  else:\n" + dump_ast(node.else, indent + 2)
-      s
+      parts << "#{p}MacroIf\n"
+      parts << "#{p}  cond:\n"
+      dump_into(parts, node.cond, indent + 2)
+      parts << "#{p}  then:\n"
+      dump_into(parts, node.then, indent + 2)
+      parts << "#{p}  else:\n"
+      dump_into(parts, node.else, indent + 2)
     when MacroFor
       vars_s = node.vars.map { |v| v.name }.join(", ")
-      s = "#{p}MacroFor vars=[#{vars_s}]\n"
-      s += "#{p}  exp:\n" + dump_ast(node.exp, indent + 2)
-      s += "#{p}  body:\n" + dump_ast(node.body, indent + 2)
-      s
+      parts << "#{p}MacroFor vars=[#{vars_s}]\n"
+      parts << "#{p}  exp:\n"
+      dump_into(parts, node.exp, indent + 2)
+      parts << "#{p}  body:\n"
+      dump_into(parts, node.body, indent + 2)
     when MacroExpression
-      s = "#{p}MacroExpression output=#{node.output}\n"
-      s += dump_ast(node.exp, indent + 1)
-      s
+      parts << "#{p}MacroExpression output=#{node.output}\n"
+      dump_into(parts, node.exp, indent + 1)
     when MacroLiteral
-      "#{p}MacroLiteral value=#{escape_s(node.value)}\n"
+      parts << "#{p}MacroLiteral value=#{escape_s(node.value)}\n"
     when MacroVar
-      s = "#{p}MacroVar name=#{escape_s(node.name)}\n"
+      parts << "#{p}MacroVar name=#{escape_s(node.name)}\n"
       if exps = node.exps
-        s += "#{p}  exps:\n"
-        exps.each { |e| s += dump_ast(e, indent + 2) }
+        parts << "#{p}  exps:\n"
+        exps.each { |e| dump_into(parts, e, indent + 2) }
       end
-      s
     when MacroVerbatim
-      s = "#{p}MacroVerbatim\n"
-      s += "#{p}  exp:\n" + dump_ast(node.exp, indent + 2)
-      s
+      parts << "#{p}MacroVerbatim\n"
+      parts << "#{p}  exp:\n"
+      dump_into(parts, node.exp, indent + 2)
     when MagicConstant
-      "#{p}MagicConstant name=#{node.name.to_s.downcase}\n"
+      parts << "#{p}MagicConstant name=#{node.name.to_s.downcase}\n"
     when ModuleHeader
-      "#{p}ModuleHeader path=#{escape_s(node.path.join("/"))}\n"
+      parts << "#{p}ModuleHeader path=#{escape_s(node.path.join("/"))}\n"
     when ImportDecl
       names_s = "nil"
       if n = node.names
         names_s = "[" + n.join(", ") + "]"
       end
-      "#{p}ImportDecl path=#{escape_s(node.path.join("/"))} exported=#{node.exported} glob=#{node.glob} names=#{names_s}\n"
+      parts << "#{p}ImportDecl path=#{escape_s(node.path.join("/"))} exported=#{node.exported} glob=#{node.glob} names=#{names_s}\n"
     when UsingDecl
       names_s = "nil"
       if n = node.names
         names_s = "[" + n.join(", ") + "]"
       end
-      "#{p}UsingDecl path=#{escape_s(node.path.join("/"))} names=#{names_s}\n"
+      parts << "#{p}UsingDecl path=#{escape_s(node.path.join("/"))} names=#{names_s}\n"
     when Asm
-      s = "#{p}Asm text=#{escape_s(node.text)} volatile=#{node.volatile} alignstack=#{node.alignstack} intel=#{node.intel} can_throw=#{node.can_throw}\n"
+      parts << "#{p}Asm text=#{escape_s(node.text)} volatile=#{node.volatile} alignstack=#{node.alignstack} intel=#{node.intel} can_throw=#{node.can_throw}\n"
       if outs = node.outputs
-        s += "#{p}  outputs:\n"
-        outs.each { |o| s += dump_ast(o, indent + 2) }
+        parts << "#{p}  outputs:\n"
+        outs.each { |o| dump_into(parts, o, indent + 2) }
       end
       if ins = node.inputs
-        s += "#{p}  inputs:\n"
-        ins.each { |i| s += dump_ast(i, indent + 2) }
+        parts << "#{p}  inputs:\n"
+        ins.each { |i| dump_into(parts, i, indent + 2) }
       end
       if cls = node.clobbers
-        s += "#{p}  clobbers=[" + cls.map { |c| escape_s(c) }.join(", ") + "]\n"
+        parts << "#{p}  clobbers=[" + cls.map { |c| escape_s(c) }.join(", ") + "]\n"
       end
-      s
     when AsmOperand
-      s = "#{p}AsmOperand constraint=#{escape_s(node.constraint)}\n"
-      s += dump_ast(node.exp, indent + 1)
-      s
+      parts << "#{p}AsmOperand constraint=#{escape_s(node.constraint)}\n"
+      dump_into(parts, node.exp, indent + 1)
     when ReadInstanceVar
-      s = "#{p}ReadInstanceVar name=#{escape_s(node.name)}\n"
-      s += "#{p}  obj:\n" + dump_ast(node.obj, indent + 2)
-      s
+      parts << "#{p}ReadInstanceVar name=#{escape_s(node.name)}\n"
+      parts << "#{p}  obj:\n"
+      dump_into(parts, node.obj, indent + 2)
     when TypeOf
-      s = "#{p}TypeOf\n"
-      node.expressions.each { |e| s += dump_ast(e, indent + 1) }
-      s
+      parts << "#{p}TypeOf\n"
+      node.expressions.each { |e| dump_into(parts, e, indent + 1) }
     when PointerOf
-      "#{p}PointerOf\n" + dump_ast(node.exp, indent + 1)
+      parts << "#{p}PointerOf\n"
+      dump_into(parts, node.exp, indent + 1)
     when SizeOf
-      "#{p}SizeOf\n" + dump_ast(node.exp, indent + 1)
+      parts << "#{p}SizeOf\n"
+      dump_into(parts, node.exp, indent + 1)
     when InstanceSizeOf
-      "#{p}InstanceSizeOf\n" + dump_ast(node.exp, indent + 1)
+      parts << "#{p}InstanceSizeOf\n"
+      dump_into(parts, node.exp, indent + 1)
     when AlignOf
-      "#{p}AlignOf\n" + dump_ast(node.exp, indent + 1)
+      parts << "#{p}AlignOf\n"
+      dump_into(parts, node.exp, indent + 1)
     when InstanceAlignOf
-      "#{p}InstanceAlignOf\n" + dump_ast(node.exp, indent + 1)
+      parts << "#{p}InstanceAlignOf\n"
+      dump_into(parts, node.exp, indent + 1)
     when Out
-      "#{p}Out\n" + dump_ast(node.exp, indent + 1)
+      parts << "#{p}Out\n"
+      dump_into(parts, node.exp, indent + 1)
     when Propagate
-      "#{p}Propagate\n" + dump_ast(node.exp, indent + 1)
+      parts << "#{p}Propagate\n"
+      dump_into(parts, node.exp, indent + 1)
     when Defer
-      "#{p}Defer\n" + dump_ast(node.exp, indent + 1)
+      parts << "#{p}Defer\n"
+      dump_into(parts, node.exp, indent + 1)
     when Recover
-      s = "#{p}Recover\n"
-      s += "#{p}  exp:\n" + dump_ast(node.exp, indent + 2)
-      s += "#{p}  default:\n" + dump_ast(node.default, indent + 2)
-      s
+      parts << "#{p}Recover\n"
+      parts << "#{p}  exp:\n"
+      dump_into(parts, node.exp, indent + 2)
+      parts << "#{p}  default:\n"
+      dump_into(parts, node.default, indent + 2)
     when OffsetOf
-      s = "#{p}OffsetOf\n"
-      s += "#{p}  offsetof_type:\n" + dump_ast(node.offsetof_type, indent + 2)
-      s += "#{p}  offset:\n" + dump_ast(node.offset, indent + 2)
-      s
+      parts << "#{p}OffsetOf\n"
+      parts << "#{p}  offsetof_type:\n"
+      dump_into(parts, node.offsetof_type, indent + 2)
+      parts << "#{p}  offset:\n"
+      dump_into(parts, node.offset, indent + 2)
     when Require
-      "#{p}Require string=#{escape_s(node.string)}\n"
+      parts << "#{p}Require string=#{escape_s(node.string)}\n"
     when Select
-      s = "#{p}Select\n"
-      s += "#{p}  whens:\n"
-      node.whens.each { |w| s += dump_ast(w, indent + 2) }
+      parts << "#{p}Select\n"
+      parts << "#{p}  whens:\n"
+      node.whens.each { |w| dump_into(parts, w, indent + 2) }
       if el = node.else
-        s += "#{p}  else:\n" + dump_ast(el, indent + 2)
+        parts << "#{p}  else:\n"
+        dump_into(parts, el, indent + 2)
       end
-      s
     when ExceptionHandler
-      s = "#{p}ExceptionHandler implicit=#{node.implicit} suffix=#{node.suffix}\n"
-      s += "#{p}  body:\n" + dump_ast(node.body, indent + 2)
+      parts << "#{p}ExceptionHandler implicit=#{node.implicit} suffix=#{node.suffix}\n"
+      parts << "#{p}  body:\n"
+      dump_into(parts, node.body, indent + 2)
       if rescues = node.rescues
-        s += "#{p}  rescues:\n"
-        rescues.each { |r| s += dump_ast(r, indent + 2) }
+        parts << "#{p}  rescues:\n"
+        rescues.each { |r| dump_into(parts, r, indent + 2) }
       end
       if el = node.else
-        s += "#{p}  else:\n" + dump_ast(el, indent + 2)
+        parts << "#{p}  else:\n"
+        dump_into(parts, el, indent + 2)
       end
       if en = node.ensure
-        s += "#{p}  ensure:\n" + dump_ast(en, indent + 2)
+        parts << "#{p}  ensure:\n"
+        dump_into(parts, en, indent + 2)
       end
-      s
     when Rescue
       rname = "nil"
       if n = node.name
         rname = escape_s(n)
       end
-      s = "#{p}Rescue name=#{rname}\n"
+      parts << "#{p}Rescue name=#{rname}\n"
       if types = node.types
-        s += "#{p}  types:\n"
-        types.each { |t| s += dump_ast(t, indent + 2) }
+        parts << "#{p}  types:\n"
+        types.each { |t| dump_into(parts, t, indent + 2) }
       end
-      s += "#{p}  body:\n" + dump_ast(node.body, indent + 2)
-      s
+      parts << "#{p}  body:\n"
+      dump_into(parts, node.body, indent + 2)
     when ProcLiteral
-      "#{p}ProcLiteral\n" + dump_ast(node.def, indent + 1)
+      parts << "#{p}ProcLiteral\n"
+      dump_into(parts, node.def, indent + 1)
     when ProcPointer
-      s = "#{p}ProcPointer name=#{escape_s(node.name)} global=#{node.global}\n"
+      parts << "#{p}ProcPointer name=#{escape_s(node.name)} global=#{node.global}\n"
       if o = node.obj
-        s += "#{p}  obj:\n" + dump_ast(o, indent + 2)
+        parts << "#{p}  obj:\n"
+        dump_into(parts, o, indent + 2)
       end
       if !node.args.empty?
-        s += "#{p}  args:\n"
-        node.args.each { |a| s += dump_ast(a, indent + 2) }
+        parts << "#{p}  args:\n"
+        node.args.each { |a| dump_into(parts, a, indent + 2) }
       end
-      s
     else
-      "#{p}ASTNode\n"
+      parts << "#{p}ASTNode\n"
     end
   end
 

@@ -1,0 +1,133 @@
+# The largest process each gate runs, in MB, which bench/selfhost_gates.sh
+# reads to keep its lanes within a host's memory. Each row is the gate name
+# without .sh, then the largest resident size of any one process the gate ran:
+# the largest of four runs of jwaldrip/iyi on GitHub's ubuntu-24.04 with two
+# lanes: 46383941610, 46396609552 and 46408443827 on eight shards, and
+# 46494731480 on nine. The first three agree within 25 MB for 75 of the 83
+# gates there were then. The fourth is within 25 MB of 68 of the 82 rows it
+# met, more than 25 MB under 11 of them and over 3, which rose: by 81, 78 and
+# 585 MB.
+#
+# selfhost_bodies_exercise moved most in the first three, 5.1 to 6.3 GB, and
+# has since been cut into selfhost_bodies_1 and selfhost_bodies_2. The fourth
+# run measured them at 5,106 and 5,102 MB. Their rows are that gate's, 6310:
+# a half runs a part of what the gate ran, and the gate took three runs to
+# show its 6.3 GB.
+#
+# Three measurements are left out. Each is a gate that was the first in a
+# worktree lane to run make, when make there still rebuilt the compiler, a
+# 7.8 to 8.9 GB process that is not the gate's: selfhost_compile_exercise and
+# selfhost_prelude_whole_exercise in the first run, selfhost_prelude_exercise
+# in the second. Their rows are from the runs where they did not rebuild.
+#
+# With SELFHOST_LANES of 2 or more, the gates that share a moment must fit
+# SELFHOST_LANE_MEMORY_MB by these rows (12500 unless set; 0 turns the rule
+# off). A gate goes to lane 1 when the shard's largest gate and one of its own
+# size in every other lane would not fit, and the other gates are then dealt
+# over the lanes by weight. So lane 1 holds the shard's largest gate and
+# whatever cannot run beside it, one after another.
+#
+# The shards are dealt by these rows too. A gate whose row is over half of
+# 12500 is large: two of them never share a moment, so a shard takes at least
+# as long as its large gates one after another. The deal spreads the large
+# gates over the shards first and then the rest by weight, with or without
+# lanes and whatever SELFHOST_LANE_MEMORY_MB says.
+#
+# Why: a 16 GB runner has 15.7 GB, and one of the runners measured had no swap.
+# 21 of the 83 gates then had a process of 6 GB or more, nineteen of them between
+# 7.0 and 7.2 GB. Dealt by weight alone, run 46371685757 ran
+# selfhost_typed_parity_exercise beside selfhost_typed_bodies_exercise and
+# then selfhost_normalizer_exercise in one shard, 7.1 GB each, and that shard
+# was down to 921 MB available with 429 MB of swap in use.
+#
+# A gate with no row is taken at the largest row here, and the run names it.
+# SELFHOST_GATE_PEAKS=1 makes the driver print each gate's largest process when
+# it ends, which is how these were measured (Linux and darwin: it needs
+# python's resource module, which Windows does not have).
+# bench/ci_plan_exercise.py holds the lanes to the rule.
+#
+# gate MB
+native_amd64_codegen_exercise 835
+native_asm_exercise 558
+native_backend_select_exercise 2699
+native_codegen_exercise 747
+native_coff_exercise 790
+native_copy_fill_exercise 744
+native_elf_exercise 799
+native_encode_exercise 761
+native_first_light_exercise 2084
+native_ir_exercise 805
+native_isel_fold_exercise 745
+native_link_exercise 773
+native_llvm_roundtrip_exercise 470
+native_macro_exercise 2816
+native_mir_clean_exercise 744
+native_naked_source_exercise 2091
+native_obj_exercise 773
+native_opt_exercise 745
+native_pe_exercise 791
+native_regalloc_exercise 695
+native_selfcompile_exercise 2859
+native_source_exercise 2819
+native_wasm_exercise 2701
+native_whole_program_exercise 6899
+native_x86_64_exercise 372
+selfhost_arg_arms_exercise 2703
+selfhost_ast_exercise 987
+selfhost_bodies_1_exercise 6310
+selfhost_bodies_2_exercise 6310
+selfhost_call_cover_exercise 1010
+selfhost_closures_exercise 7132
+selfhost_codegen_exercise 5102
+selfhost_command_exercise 7051
+selfhost_compile_exercise 2819
+selfhost_daemon_exercise 5117
+selfhost_default_values_exercise 2699
+selfhost_diagnostic_total_exercise 1254
+selfhost_enum_primitive_exercise 7131
+selfhost_external_address_exercise 7133
+selfhost_formatter_exercise 613
+selfhost_ir_valid_exercise 2120
+selfhost_iyimod_exercise 5109
+selfhost_lexer_exercise 885
+selfhost_linea_corpus_exercise 7137
+selfhost_llvm_exercise 269
+selfhost_lower_asm_exercise 2705
+selfhost_lower_calls_exercise 2699
+selfhost_lower_cast_exercise 2700
+selfhost_lower_closure_exercise 2859
+selfhost_lower_core_exercise 2702
+selfhost_lower_ensure_exercise 2701
+selfhost_lower_gc_barrier_exercise 2778
+selfhost_lower_gc_table_exercise 5116
+selfhost_lower_globals_exercise 2699
+selfhost_lower_group_output_exercise 2778
+selfhost_lower_primitives_exercise 2702
+selfhost_lower_types_exercise 5112
+selfhost_lowering_census_exercise 2698
+selfhost_macros_exercise 7131
+selfhost_native_process_exercise 2752
+selfhost_normalizer_exercise 7146
+selfhost_parser_exercise 1354
+selfhost_pipeline_exercise 2781
+selfhost_platform_exercise 5095
+selfhost_prelude_exercise 2817
+selfhost_prelude_whole_exercise 2798
+selfhost_proc_declaration_exercise 5110
+selfhost_samples_exercise 2839
+selfhost_semantic_calls_exercise 7119
+selfhost_semantic_declarations_exercise 7139
+selfhost_semantic_exercise 7138
+selfhost_semantic_inline_macros_exercise 7204
+selfhost_semantic_new_exercise 7133
+selfhost_semantic_transform_exercise 7169
+selfhost_semantic_type_nodes_exercise 7132
+selfhost_semantic_types_exercise 7115
+selfhost_spawn_share_exercise 2699
+selfhost_stage_one_exercise 2755
+selfhost_streaming_refusals_exercise 2136
+selfhost_stub_refused_exercise 2092
+selfhost_tuple_scalar_exercise 7132
+selfhost_typed_bodies_exercise 7139
+selfhost_typed_parity_exercise 7136
+selfhost_types_exercise 7127

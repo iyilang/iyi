@@ -130,6 +130,7 @@ src/compiler/native/link/pe_imports.iyi semantic
 src/compiler/native/lower.iyi parse
 src/compiler/native/mir.iyi parse
 src/compiler/native/mir_clean.iyi parse
+src/compiler/native/mir_const.iyi parse
 src/compiler/native/obj/coff.iyi parse
 src/compiler/native/obj/elf.iyi parse
 src/compiler/native/obj/macho.iyi parse
@@ -137,6 +138,7 @@ src/compiler/native/obj/object.iyi parse
 src/compiler/native/regalloc.iyi parse
 src/compiler/native/regalloc_linear.iyi parse
 src/compiler/native/rt/builtins_text.iyi semantic
+src/compiler/native/rt/libc_linux_amd64_text.iyi semantic
 src/compiler/native/rt/start_linux_amd64_text.iyi semantic
 src/compiler/native/rt/start_wasm32_text.iyi semantic
 src/compiler/native/rt/start_windows_amd64_text.iyi semantic

@@ -482,9 +482,9 @@ check_accepted_options() {
     { show_failure "accepted options exited $RC"; return 1; }
   execute_native "$WORK/out/accepted$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout" || return 1
-  # An empty-prelude program. darwin's calls libSystem's getpid; an x86_64 Linux program links no libc, so that
-  # fixture is refused there by the symbol's name (check_calls_c), and Linux and Windows build one that calls
-  # nothing.
+  # An empty-prelude program. darwin's calls libSystem's getpid; an x86_64 Linux program links no libc but its
+  # C subset, and the PE linker's import table lists no getpid (check_calls_c holds both refusals), so Linux and
+  # Windows build one that calls nothing.
   local fixture="$REPO/bench/fixtures/lowprim_tuple_metaclass.iyi"
   [ "$HOST_OS" != darwin ] && fixture="$REPO/bench/fixtures/lower_struct_if_join.iyi"
   IYI_PATH="$REPO_NATIVE/src" "$BOOTSTRAP" build --prelude empty -o "$(native_path "$WORK/out/empty.hosted$EXE")" "$(native_path "$fixture")" \
@@ -498,22 +498,27 @@ check_accepted_options() {
     cmp -s "$WORK/empty.expected" "$WORK/native.stdout"
 }
 
-# x86_64 Linux links no libc, and the PE linker's import table lists no getpid: a program that calls a C function
-# is refused at the link by the symbol's name, and nothing is written. On Windows the fixture takes its process id
-# from kernel32's GetCurrentProcessId, which the table lists, so the case writes a program that calls getpid.
+# x86_64 Linux links no libc: a program that calls a C function outside the C subset (rt/libc_linux_x86_64.ir,
+# which has getpid) is refused at the link by the symbol's name; the PE linker's import table lists no getpid, so a
+# Windows program that calls it is refused by that name. Nothing is written. On Windows the fixture takes its
+# process id from kernel32's GetCurrentProcessId, which the table lists, so the case writes a program that calls getpid.
 check_calls_c() {
   rm -f "$WORK/out/calls-c"
-  local program="$REPO/bench/fixtures/lowprim_tuple_metaclass.iyi"
   if [ "$HOST_OS" = windows ]; then
     printf 'lib LibC\n  fun getpid : Int32\nend\n\nLibC.getpid\n' >"$WORK/calls-c.iyi"
-    program="$WORK/calls-c.iyi"
-  fi
-  invoke_stage1 build --prelude empty -o "$WORK/out/calls-c" "$program"
-  if [ "$HOST_OS" = windows ]; then
+    invoke_stage1 build --prelude empty -o "$WORK/out/calls-c" "$WORK/calls-c.iyi"
     printf 'Error: link: undefined symbol getpid, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor\n' >"$WORK/calls-c.expected"
     tr -d '\r' <"$WORK/stderr" >"$WORK/stderr.lf" && cp "$WORK/stderr.lf" "$WORK/stderr"
   else
-    printf 'Error: link: undefined symbol getpid, referenced from object 1\n' >"$WORK/calls-c.expected"
+    cat >"$WORK/calls-c.iyi" <<'IYI'
+lib LibC
+  fun getppid : Int32
+end
+
+LibC.getppid
+IYI
+    invoke_stage1 build --prelude empty -o "$WORK/out/calls-c" "$WORK/calls-c.iyi"
+    printf 'Error: link: undefined symbol getppid, referenced from object 1\n' >"$WORK/calls-c.expected"
   fi
   [ "$RC" -eq 1 ] && [ ! -s "$WORK/stdout" ] && [ ! -e "$WORK/out/calls-c" ] && cmp -s "$WORK/calls-c.expected" "$WORK/stderr" ||
     { show_failure "a program that calls C was not refused by the symbol's name (exit $RC)"; return 1; }

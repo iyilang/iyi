@@ -223,7 +223,12 @@ port_refusal() {
 }
 
 # expected_refusal <status> <stderr-file> <source-file|refuse_port> <message-ERE>
-# A proof may name another refusal path and its expected diagnostic.
+# A proof may name another refusal path and its expected diagnostic. The message
+# reaches grep as a here-string, not through a pipe. body_mutation_check in
+# bench/lib/selfhost_bodies.sh reads the last command of a check's trace as its
+# assertion, and a pipe's two commands trace in either order: with printf last,
+# a proof that was caught read as invalid (job 141843929091 of jwaldrip/iyi,
+# with two gates at a time).
 expected_refusal() {
   local first message site
   [ "$1" -eq 1 ] || return 1
@@ -235,5 +240,5 @@ expected_refusal() {
     site="$(refusal_site "$2")"
     [ "${site%:*}" = "$3" ] || return 1
   fi
-  printf '%s\n' "$message" | grep -Eq -- "$4"
+  grep -Eq -- "$4" <<< "$message"
 }

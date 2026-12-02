@@ -665,6 +665,9 @@ check_abi() { check_twin "$1" win64_abi; }
 check_indirect() { check_twin "$1" win64_indirect; }
 check_frames() { check_twin "$1" win64_frames; }
 check_teb() { check_twin "$1" win64_teb; }
+# check_asm_clobber DRV: x86_asm_clobber, whose template writes rbx and r12..r15 under the caller's live values,
+# runs equal to its hosted twin (Windows only).
+check_asm_clobber() { check_fixture "$1" x86_asm_clobber; }
 # check_fixture DRV BASE: the fixture, compiled by DRV and linked through the PE executable linker, runs equal to
 # the hosted twin of step 5.
 check_fixture() {
@@ -945,9 +948,13 @@ prove_mutation "hidden result pointer: a function with an sret parameter does no
   '      move(phys(@desc.integer_results[0]), vop(const_gpr(0_i64)), false)' \
   check_abi
 prove_mutation "callee-saved xmm: a written xmm6..xmm15 is not saved" "$FRAME" \
-  '    f.callee_saved << reg if written.includes?(reg) && !f.callee_saved.includes?(reg) # win64-xmm-saved' \
-  '    f.callee_saved << reg if false && written.includes?(reg) && !f.callee_saved.includes?(reg) # win64-xmm-saved' \
+  '    f.callee_saved << reg if written.includes?(reg) && !f.callee_saved.includes?(reg) # win64-written-saved' \
+  '    f.callee_saved << reg if false && written.includes?(reg) && !f.callee_saved.includes?(reg) # win64-written-saved' \
   check_abi
+prove_mutation "callee-saved registers: a general register an asm template writes is not saved, so x86_asm_clobber's caller loses rbx" "$FRAME" \
+  '  pool = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a' \
+  '  pool = regs_of(fn).callee_fprs.to_a' \
+  check_asm_clobber
 prove_mutation "callee-saved xmm: the save writes 8 bytes of the register, not 16" "$ENCODE" \
   '        put(with_mem(movaps_store(reg(inst.uses[0]), 0), mem_base(rsp, inst.imm))) # xmm-save-128' \
   '        put(with_mem(sse_store(true, reg(inst.uses[0]), 0), mem_base(rsp, inst.imm))) # xmm-save-128' \
@@ -1045,11 +1052,11 @@ prove_mutation "thread environment block: a load through %gs reads at the pointe
   '      return vop(first_leaf(pointer)) # gs-relative-load-base' \
   check_teb
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 26 ] || fail "the mutation inventory is not 26"
+[ "$mutation_total" -eq 27 ] || fail "the mutation inventory is not 27"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 26 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 27 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 16 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 17 ] || fail "the host-limited mutation inventory is incomplete"
   [ "$mutation_caught" -eq 10 ] || fail "not every mutation whose detector reads the object was caught"
 fi
 

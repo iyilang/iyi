@@ -2523,16 +2523,6 @@ class X64Isel
     acc
   end
 
-  # A callee-saved register an asm body writes must be saved by a function that has a prologue.
-  def note_callee_saved(reg : Int32) : Nil
-    saved = false
-    @desc.regs.callee_gprs.each do |r|
-      saved = true if r == reg
-    end
-    return unless saved
-    @mf.frame.callee_saved << reg unless @mf.frame.callee_saved.includes?(reg)
-  end
-
   # The first register of `pool` that nothing of the asm call has taken yet, or -1. The register is then taken.
   def asm_fixed_register(pool : Array(Int32), taken : Array(Int32)) : Int32
     pool.each do |r|
@@ -2667,7 +2657,6 @@ class X64Isel
         out_regs << -1
         out_phys << reg
         names << "%#{c.register}"
-        note_callee_saved(reg) unless @mf.naked
       else
         fp = c.cls == ConstraintClass::Vector
         if fp != t.float?
@@ -2766,7 +2755,6 @@ class X64Isel
         return
       end
       defs << phys(reg)
-      note_callee_saved(reg) unless @mf.naked
     end
     encoding = assemble_att(aux.template, names)
     if msg = encoding.failure

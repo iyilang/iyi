@@ -4,8 +4,9 @@ target triple = "x86_64-pc-windows-msvc"
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 ; Exception funclets on x86_64 Windows (bench/native_win64_eh_exercise.sh): raise and rescue in one function, across
 ; frames, an ensure that re-raises (the hosted front end's shape), a cleanup funclet, nested rescues, rescue by type
-; and a catch-all, handler order, a try nested in a catch, values kept only by the unwinder's edge, callee-saved
-; registers written in a funclet, a catch object at the bottom of the frame, pads no invoke reaches, and exceptions
+; and a catch-all, handler order, a try nested in a catch, values kept only by the unwinder's edge (two of them loop
+; variables whose phi copies follow the invoke's call), callee-saved registers written in a funclet, a catch object
+; at the bottom of the frame, pads no invoke reaches, and exceptions
 ; that cross clang-compiled C++ frames both ways (eh_core_cpp.cpp). The same module is compiled by LLVM for the
 ; twin, after the gate writes it in LLVM's text: a call inside a funclet is marked `; funclet %pad` at the end of its
 ; line, which becomes LLVM's operand bundle, and the IR text's `\x01` is LLVM's `\01`. eh_core.expected is what both
@@ -61,6 +62,7 @@ target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:
 @fmt_xmm2 = private constant [37 x i8] c"xmm: outer caught %d kept %lld %lld\0A\00"
 @fmt_zero = private constant [15 x i8] c"zero-disp: %d\0A\00"
 @fmt_xr = private constant [28 x i8] c"xmm-ret: in the funclet %d\0A\00"
+@fmt_lv = private constant [29 x i8] c"loopvar: caught %d at %d %d\0A\00"
 
 declare external i32 @printf(ptr, ...)
 declare external void @_CxxThrowException(ptr, ptr)
@@ -646,6 +648,41 @@ after:
   ret i32 %r
 }
 
+; A loop whose invoke's normal edge is its own header: the phis' copies follow the call in the invoking block, so
+; only the unwinder's edge keeps %i and %j live across the call, and the catch's continuation reads the iteration
+; that threw.
+define void @throw_at(i32 %i, i32 %v) {
+entry:
+  %eq = icmp eq i32 %i, %v
+  br i1 %eq, label %t, label %r
+t:
+  call void (i32) @n_throw_int(i32 %i)
+  unreachable
+r:
+  ret void
+}
+
+define void @loopvar(i32 %v) personality ptr @__CxxFrameHandler3 {
+entry:
+  %got = alloca i32, align 4
+  br label %head
+head:
+  %i = phi i32 [ 40, label %entry ], [ %n, label %head ]
+  %j = phi i32 [ 7, label %entry ], [ %m, label %head ]
+  %n = add i32 %i, 1
+  %m = add i32 %j, 7
+  invoke void (i32, i32) @throw_at(i32 %i, i32 %v) to label %head unwind label %rescue
+rescue:
+  %cs = catchswitch within none [label %catch] unwind to caller
+catch:
+  %cp = catchpad within %cs [ptr @"??_R0H@8", i32 0, ptr %got]
+  catchret from %cp to label %after
+after:
+  %g = load i32, ptr %got, align 4
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_lv, i32 %g, i32 %i, i32 %j)
+  ret void
+}
+
 define i32 @main() {
 entry:
   %a = call i32 (i32) @local(i32 5)
@@ -670,6 +707,7 @@ entry:
   %z = call iyicc i32 (i64, i64) @zero_disp(i64 31, i64 11)
   %zp = call i32 (ptr, ...) @printf(ptr @fmt_zero, i32 %z)
   %xr = call i32 (i32) @cpp_xmm_ret(i32 3)
+  call void (i32) @loopvar(i32 43)
   %d = call i32 (ptr, ...) @printf(ptr @fmt_done)
   ret i32 0
 }

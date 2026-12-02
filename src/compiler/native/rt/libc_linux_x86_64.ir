@@ -1,0 +1,354 @@
+; iyi-ir 1
+source_filename = "libc_linux_x86_64"
+target triple = "x86_64-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+; The C subset of a static x86_64 Linux executable (owner's decision, 2026-12-01; AMD64.md "The C subset"), written
+; on raw system calls. It is no libc: the executable still loads nothing. The driver links a function of it only when
+; a program object leaves that function's name undefined and no object defines it, the way a linker takes a member
+; from an archive, so a program that defines one of these names itself keeps its own. malloc, calloc, realloc and free
+; share one block header and are one member: a program that defines one of them and calls another is refused, naming
+; both (cc with glibc would link it, and glibc's realloc would then misread the program's blocks). A name outside this
+; file is still refused at the link by its name. The internal helpers stay in the compiled object whatever is taken.
+;
+; Semantics against glibc, for what a program can observe:
+; - exit: exit_group with the status. glibc's exit first runs atexit/on_exit handlers and .fini_array, then flushes
+;   stdio; none of those can exist here (atexit, on_exit and __cxa_atexit are not in the subset, so a program that
+;   registers a handler is refused at the link, and the backend emits no destructors), and putchar/puts leave no
+;   buffer to flush.
+; - malloc: a bump allocator over anonymous mappings, 16-byte aligned like glibc's; malloc(0) gives a unique non-null
+;   pointer, as glibc's does; memory is never reused (free does nothing, free(NULL) included), so every block starts
+;   zeroed. calloc is malloc with glibc's overflow check (count * size overflowing gives null). realloc(NULL, n) is
+;   malloc(n); realloc(p, 0) gives null, as glibc's does; any other realloc copies into a new block. A lock serializes
+;   the bump between threads.
+; - putchar, puts: write(2) to descriptor 1 at once; putchar gives the byte as unsigned char, puts writes the newline
+;   and gives the length plus one (glibc's value, capped at INT_MAX), and both give -1 (EOF) when the write fails.
+;   glibc buffers stdout (fully to a pipe or file, by line to a tty) and flushes it at exit; the bytes a program
+;   writes through these, and their order, are the same. Only the timing differs: C leaves stdout's buffering to the
+;   implementation, so a program that also writes descriptor 1 another way, or dies with glibc's buffer unflushed,
+;   relies on implementation-defined behaviour (and glibc's own result changes between a tty and a pipe).
+;   Unbuffered is the choice that never loses output: an iyi program on Linux ends by exit_group, not by exit.
+; - time: the time system call (glibc's vDSO gives the same seconds); it stores through a non-null pointer, and
+;   time(NULL) only returns the seconds. getpid: system call 39 (glibc no longer caches the pid).
+; - strchr: finds the terminator for '\0' and compares c as a char, as C says. memset: fills with c as unsigned char
+;   and gives the destination.
+; - memcmp: the difference of the first unequal bytes compared as unsigned char. C defines only the sign; glibc's
+;   magnitude depends on the length and the CPU's variant (glibc 2.43 gives -2 and -1 for the same unequal byte at
+;   different lengths), so a program may rely only on the sign, which is the same.
+; - abs, labs: as C says. abs(INT_MIN) and labs(LONG_MIN) are undefined behaviour in C; both give their argument back
+;   here, which is what glibc's give.
+; - threads: pthread_create is not in the subset, so a second thread is a raw clone, and glibc defines nothing for C
+;   calls from a thread it did not create. Here malloc's bump is locked (by reading only: no gate runs two threads);
+;   puts writes the string and the newline in two writes, so another thread's output can fall between them, where
+;   glibc's stdout lock keeps a line whole.
+
+@iyi_libc_lock = internal global i32 0, align 4
+@iyi_libc_cur = internal global i64 0, align 8
+@iyi_libc_end = internal global i64 0, align 8
+
+define internal i64 @iyi_libc_syscall(i64 %nr, i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5) {
+entry:
+  %r = call i64 (i64, i64, i64, i64, i64, i64, i64) asm sideeffect "syscall", "={rax},0,{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 %nr, i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5)
+  ret i64 %r
+}
+
+; write(2) of all n bytes, retrying a short write and EINTR. 0 when every byte went out, -1 otherwise.
+define internal i32 @iyi_libc_write_all(ptr %buf, i64 %n) {
+entry:
+  %b0 = ptrtoint ptr %buf to i64
+  br label %head
+head:
+  %p = phi i64 [ %b0, label %entry ], [ %p2, label %wrote ], [ %p, label %again ]
+  %left = phi i64 [ %n, label %entry ], [ %left2, label %wrote ], [ %left, label %again ]
+  %more = icmp sgt i64 %left, 0
+  br i1 %more, label %body, label %done
+body:
+  %w = call i64 (i64, i64, i64, i64, i64, i64, i64) @iyi_libc_syscall(i64 1, i64 1, i64 %p, i64 %left, i64 0, i64 0, i64 0)
+  %eintr = icmp eq i64 %w, -4
+  br i1 %eintr, label %again, label %check
+again:
+  br label %head
+check:
+  %ok = icmp sgt i64 %w, 0
+  br i1 %ok, label %wrote, label %fail
+wrote:
+  %p2 = add i64 %p, %w
+  %left2 = sub i64 %left, %w
+  br label %head
+fail:
+  ret i32 -1
+done:
+  ret i32 0
+}
+
+define internal i64 @iyi_libc_strlen(ptr %s) {
+entry:
+  br label %head
+head:
+  %i = phi i64 [ 0, label %entry ], [ %i2, label %next ]
+  %cp = getelementptr i8, ptr %s, i64 %i
+  %c = load i8, ptr %cp, align 1
+  %end = icmp eq i8 %c, 0
+  br i1 %end, label %done, label %next
+next:
+  %i2 = add i64 %i, 1
+  br label %head
+done:
+  ret i64 %i
+}
+
+; The allocation itself. A block is a 16-byte header, whose first word holds the size asked for, and then the bytes.
+define internal ptr @iyi_libc_alloc(i64 %n) {
+entry:
+  %big = icmp ugt i64 %n, 4611686018427387904
+  br i1 %big, label %nomem, label %lock
+lock:
+  %was = atomicrmw xchg ptr @iyi_libc_lock, i32 1, align 4 seq_cst
+  %held = icmp ne i32 %was, 0
+  br i1 %held, label %lock, label %locked
+locked:
+  %n15 = add i64 %n, 15
+  %rounded = and i64 %n15, -16
+  %need = add i64 %rounded, 16
+  %cur = load i64, ptr @iyi_libc_cur, align 8
+  %end = load i64, ptr @iyi_libc_end, align 8
+  %room = sub i64 %end, %cur
+  %fits = icmp ule i64 %need, %room
+  br i1 %fits, label %take, label %grow
+grow:
+  %large = icmp ugt i64 %need, 1048576
+  %want = select i1 %large, i64 %need, i64 1048576
+  %want4 = add i64 %want, 4095
+  %size = and i64 %want4, -4096
+  %m = call i64 (i64, i64, i64, i64, i64, i64, i64) @iyi_libc_syscall(i64 9, i64 0, i64 %size, i64 3, i64 34, i64 -1, i64 0)
+  %bad = icmp ugt i64 %m, -4096
+  br i1 %bad, label %unlock_nomem, label %mapped
+mapped:
+  %mend = add i64 %m, %size
+  store i64 %mend, ptr @iyi_libc_end, align 8
+  br label %take
+take:
+  %base = phi i64 [ %cur, label %locked ], [ %m, label %mapped ]
+  %next = add i64 %base, %need
+  store i64 %next, ptr @iyi_libc_cur, align 8
+  %unlocked = atomicrmw xchg ptr @iyi_libc_lock, i32 0, align 4 seq_cst
+  %hp = inttoptr i64 %base to ptr
+  store i64 %n, ptr %hp, align 8
+  %user = add i64 %base, 16
+  %up = inttoptr i64 %user to ptr
+  ret ptr %up
+unlock_nomem:
+  %unlocked2 = atomicrmw xchg ptr @iyi_libc_lock, i32 0, align 4 seq_cst
+  br label %nomem
+nomem:
+  ret ptr null
+}
+
+define void @exit(i32 %status) {
+entry:
+  %st = sext i32 %status to i64
+  %r = call i64 (i64, i64, i64, i64, i64, i64, i64) @iyi_libc_syscall(i64 231, i64 %st, i64 0, i64 0, i64 0, i64 0, i64 0)
+  unreachable
+}
+
+define ptr @malloc(i64 %n) {
+entry:
+  %p = call ptr (i64) @iyi_libc_alloc(i64 %n)
+  ret ptr %p
+}
+
+define void @free(ptr %p) {
+entry:
+  ret void
+}
+
+define ptr @calloc(i64 %count, i64 %size) {
+entry:
+  %zero = icmp eq i64 %size, 0
+  br i1 %zero, label %fits, label %check
+check:
+  %max = udiv i64 -1, %size
+  %over = icmp ugt i64 %count, %max
+  br i1 %over, label %nomem, label %fits
+fits:
+  %n = mul i64 %count, %size
+  %p = call ptr (i64) @iyi_libc_alloc(i64 %n)
+  ret ptr %p
+nomem:
+  ret ptr null
+}
+
+; realloc(NULL, n) is malloc(n). realloc(p, 0) frees p and gives null, as glibc's does (REALLOC_ZERO_BYTES_FREES):
+; free is a no-op here, so it only gives null. Otherwise a new block, with min(old, new) bytes copied.
+define ptr @realloc(ptr %old, i64 %n) {
+entry:
+  %none = icmp eq ptr %old, null
+  br i1 %none, label %fresh, label %sized
+fresh:
+  %f = call ptr (i64) @iyi_libc_alloc(i64 %n)
+  ret ptr %f
+sized:
+  %empty = icmp eq i64 %n, 0
+  br i1 %empty, label %nomem, label %move
+move:
+  %p = call ptr (i64) @iyi_libc_alloc(i64 %n)
+  %failed = icmp eq ptr %p, null
+  br i1 %failed, label %nomem, label %copy
+copy:
+  %o = ptrtoint ptr %old to i64
+  %ho = sub i64 %o, 16
+  %hop = inttoptr i64 %ho to ptr
+  %had = load i64, ptr %hop, align 8
+  %less = icmp ult i64 %had, %n
+  %len = select i1 %less, i64 %had, i64 %n
+  br label %head
+head:
+  %i = phi i64 [ 0, label %copy ], [ %i2, label %body ]
+  %more = icmp ult i64 %i, %len
+  br i1 %more, label %body, label %done
+body:
+  %sp = getelementptr i8, ptr %old, i64 %i
+  %b = load i8, ptr %sp, align 1
+  %dp = getelementptr i8, ptr %p, i64 %i
+  store i8 %b, ptr %dp, align 1
+  %i2 = add i64 %i, 1
+  br label %head
+done:
+  ret ptr %p
+nomem:
+  ret ptr null
+}
+
+define i32 @putchar(i32 %c) {
+entry:
+  %slot = alloca i8, align 1
+  %b = trunc i32 %c to i8
+  store i8 %b, ptr %slot, align 1
+  %w = call i32 (ptr, i64) @iyi_libc_write_all(ptr %slot, i64 1)
+  %ok = icmp eq i32 %w, 0
+  %u = and i32 %c, 255
+  %r = select i1 %ok, i32 %u, i32 -1
+  ret i32 %r
+}
+
+define i32 @puts(ptr %s) {
+entry:
+  %slot = alloca i8, align 1
+  %len = call i64 (ptr) @iyi_libc_strlen(ptr %s)
+  %w = call i32 (ptr, i64) @iyi_libc_write_all(ptr %s, i64 %len)
+  %ok = icmp eq i32 %w, 0
+  br i1 %ok, label %newline, label %fail
+newline:
+  store i8 10, ptr %slot, align 1
+  %w2 = call i32 (ptr, i64) @iyi_libc_write_all(ptr %slot, i64 1)
+  %ok2 = icmp eq i32 %w2, 0
+  br i1 %ok2, label %done, label %fail
+done:
+  %n1 = add i64 %len, 1
+  %capped = icmp ugt i64 %n1, 2147483647
+  %n2 = select i1 %capped, i64 2147483647, i64 %n1
+  %r = trunc i64 %n2 to i32
+  ret i32 %r
+fail:
+  ret i32 -1
+}
+
+define i32 @getpid() {
+entry:
+  %r = call i64 (i64, i64, i64, i64, i64, i64, i64) @iyi_libc_syscall(i64 39, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
+  %p = trunc i64 %r to i32
+  ret i32 %p
+}
+
+define i64 @time(ptr %out) {
+entry:
+  %t = call i64 (i64, i64, i64, i64, i64, i64, i64) @iyi_libc_syscall(i64 201, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
+  %none = icmp eq ptr %out, null
+  br i1 %none, label %done, label %store
+store:
+  store i64 %t, ptr %out, align 8
+  br label %done
+done:
+  ret i64 %t
+}
+
+define ptr @strchr(ptr %s, i32 %c) {
+entry:
+  %want = trunc i32 %c to i8
+  br label %head
+head:
+  %i = phi i64 [ 0, label %entry ], [ %i2, label %next ]
+  %cp = getelementptr i8, ptr %s, i64 %i
+  %ch = load i8, ptr %cp, align 1
+  %hit = icmp eq i8 %ch, %want
+  br i1 %hit, label %found, label %miss
+miss:
+  %end = icmp eq i8 %ch, 0
+  br i1 %end, label %none, label %next
+next:
+  %i2 = add i64 %i, 1
+  br label %head
+found:
+  ret ptr %cp
+none:
+  ret ptr null
+}
+
+define ptr @memset(ptr %dst, i32 %c, i64 %n) {
+entry:
+  %b = trunc i32 %c to i8
+  br label %head
+head:
+  %i = phi i64 [ 0, label %entry ], [ %i2, label %body ]
+  %more = icmp ult i64 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %dp = getelementptr i8, ptr %dst, i64 %i
+  store i8 %b, ptr %dp, align 1
+  %i2 = add i64 %i, 1
+  br label %head
+done:
+  ret ptr %dst
+}
+
+define i32 @memcmp(ptr %a, ptr %b, i64 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i64 [ 0, label %entry ], [ %i2, label %same ]
+  %more = icmp ult i64 %i, %n
+  br i1 %more, label %body, label %equal
+body:
+  %ap = getelementptr i8, ptr %a, i64 %i
+  %av = load i8, ptr %ap, align 1
+  %bp = getelementptr i8, ptr %b, i64 %i
+  %bv = load i8, ptr %bp, align 1
+  %eq = icmp eq i8 %av, %bv
+  br i1 %eq, label %same, label %differ
+same:
+  %i2 = add i64 %i, 1
+  br label %head
+differ:
+  %a32 = zext i8 %av to i32
+  %b32 = zext i8 %bv to i32
+  %d = sub i32 %a32, %b32
+  ret i32 %d
+equal:
+  ret i32 0
+}
+
+define i32 @abs(i32 %x) {
+entry:
+  %neg = icmp slt i32 %x, 0
+  %m = sub i32 0, %x
+  %r = select i1 %neg, i32 %m, i32 %x
+  ret i32 %r
+}
+
+define i64 @labs(i64 %x) {
+entry:
+  %neg = icmp slt i64 %x, 0
+  %m = sub i64 0, %x
+  %r = select i1 %neg, i64 %m, i64 %x
+  ret i64 %r
+}

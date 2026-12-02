@@ -828,12 +828,12 @@ prove_mutation "a member's call that names no macro stays a port refusal" "$REPO
   -- check_enum_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# A member's folded value is kept in the base type (sem_enum_wide_values): read back as an Int64, a UInt64 member past
-# Int64::MAX prints negative.
+# A member's folded value is kept in the base type (sem_enum_wide_values): read back as an Int64, the @[Flags] enum's
+# B, which doubles A (4611686018427387904) to 9223372036854775808, wraps negative and is refused as an overflow.
 prove_mutation "an enum member's value is kept as an Int64" "$SEM" \
   "    folded.as(MathValue)" \
   "    MathInterpreter.wrap(folded.as(MathValue).bits, NumberKind::I64)" \
-  -- check_decl_outputs_diverge || status=1
+  -- check_decl_outputs_diverge src/compiler/semantic/top_level.iyi '^value of enum member [A-Za-z0-9_]+ would overflow the base type [A-Za-z0-9]+$' || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 ivar_fixture="$REPO/bench/fixtures/sem_bodies_ivar_read.iyi"
@@ -1261,7 +1261,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The path's alias is read as its target in a def body (pathmacro_alias_in_def): without it `F.mac` names no macro.
 prove_mutation "the typing does not read a macro path's alias as its target" "$SEM_MAIN" \
   "      macro_scope = @program.remove_alias(macro_scope) if macro_scope.is_a?(AliasType)" \
-  "      macro_scope = macro_scope" \
+  "      macro_scope = nil if macro_scope.is_a?(AliasType)" \
   -- check_path_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

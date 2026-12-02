@@ -553,25 +553,47 @@ check_case_in_errors_diverge() {
   return 0
 }
 
-# Every path-macro error fixture (a `private macro`, and a macro a module unit leaves unmarked, called through a type's
-# path: hosted semantic_visitor.cr:2096-2107) is rejected by the mutant with the oracle's error. A mutant that accepts
-# one, or words the error otherwise, is caught (returns 1).
+# A macro called through a type's path is refused when it is private (hosted semantic_visitor.cr:2096-2107): written
+# `private`, or left unmarked in a module unit, which the unit's own words name (R-2). The top-level pass refuses a
+# statement (sem_err_private_path_macro, sem_err_unexported_path_macro, also in section 4) and the typing a call in a
+# def body (pathmacro_private_in_def, whose hosted dump begins with the "instantiating 'run()'" trace line, so the
+# message compared is the one the hosted build prints). path_macro_errors_agree DRIVER: 0 when the driver refuses
+# every fixture with the hosted message, 1 when it accepts one or words it otherwise, 2 when hosted accepts one.
+path_macro_errors_agree() {
+  local fixture expected actual
+  for fixture in "$REPO"/bench/fixtures/sem_err_*_path_macro.iyi "$REPO"/bench/fixtures/pathmacro_private_in_def.iyi; do
+    expected=$("$IYI" build --prelude empty -o "$WORK_NATIVE/pathmacro-hosted$EXE" "$(native_path "$fixture")" 2>&1 | grep -m1 '^Error: ' | sed 's/^Error: //')
+    if [ -z "$expected" ]; then
+      echo "INVALID: the hosted build accepts $(basename "$fixture")"
+      return 2
+    fi
+    actual=$("$1" "$(native_path "$fixture")" --expr 2>&1 | grep -m1 "iyi: panic:" | sed 's/.*iyi: panic: //')
+    if [ "$actual" != "$expected" ]; then
+      echo "decisive: $(basename "$fixture"): expected '$expected', the driver gave '${actual:-no refusal}'"
+      return 1
+    fi
+  done
+  return 0
+}
+
+echo
+echo "== 4b. A private macro called through a type's path"
+if path_macro_errors_agree "$WORK/exercise$EXE"; then
+  echo "  the top-level statements and the call in a def body are refused with the hosted message"
+else
+  echo "  FAIL: a private macro called through a type's path is not refused as hosted refuses it"
+  status=1
+fi
+
+# A mutant that accepts a path-macro fixture, or words its error otherwise, is caught (returns 1).
 check_path_macro_errors_diverge() {
   if ! "$IYI" build -o "$WORK_NATIVE/mut-pathmacro$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
     echo "INVALID MUTANT: visitor driver did not build"
     return 0
   fi
-  local fixture expected actual
-  for fixture in "$REPO"/bench/fixtures/sem_err_*_path_macro.iyi; do
-    expected=$("$WORK/dump_hosted$EXE" "$(native_path "$fixture")" --expr 2>&1 | grep "^ERROR:" | head -1 | sed 's/^ERROR: //')
-    [ -n "$expected" ] || return 0
-    "$WORK/mut-pathmacro$EXE" "$(native_path "$fixture")" --expr > "$WORK/mut-pathmacro.out" 2>&1
-    actual=$(grep "iyi: panic:" "$WORK/mut-pathmacro.out" | head -1 | sed 's/.*iyi: panic: //')
-    if [ "$actual" != "$expected" ]; then
-      echo "decisive: $(basename "$fixture"): expected '$expected', the mutant gave '${actual:-no refusal}'"
-      return 1
-    fi
-  done
+  local rc=0
+  path_macro_errors_agree "$WORK/mut-pathmacro$EXE" || rc=$?
+  [ "$rc" -eq 1 ] && return 1
   return 0
 }
 
@@ -1163,6 +1185,18 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a call inside the unit is refused in the words for one outside it" "$SEM" \
   "    return true if current.object_id == unit.object_id" \
   "    return false if current.object_id == unit.object_id" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the top-level pass expands a private path macro statement" "$SEM" \
+  "            raise(message)" \
+  "            nil" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the typing expands a private path macro in a def body" "$SEM_MAIN" \
+  "          if message = macro_scope.as(ModuleType).private_path_macro_error?(found.as(Macro), node, obj.as(Path), @scope || @current_type)" \
+  "          if message = (found.nil? ? \"\" : nil)" \
   -- check_path_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 echo "  $MUTATIONS_RUN mutation proofs run"

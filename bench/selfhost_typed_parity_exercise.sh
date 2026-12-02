@@ -556,8 +556,8 @@ PY
   if [ "$flag_bad" -eq 0 ]; then
     prove_mutation "method-body macro ignores build defines" \
       "$REPO/src/compiler/semantic/main_visitor.iyi" \
-      '        engine = MacroEngine.new(@program.normalizer.macro_flags)' \
-      '        engine = MacroEngine.new' \
+      '    engine = MacroEngine.new(@program.normalizer.macro_flags)' \
+      '    engine = MacroEngine.new' \
       "DEFINE PARITY DIFFERENCE" -- check_flag_site_mutation method || status=1
     prove_mutation "inline macro ignores build defines" \
       "$REPO/src/compiler/semantic/inline_macros.iyi" \
@@ -566,8 +566,8 @@ PY
       "DEFINE PARITY DIFFERENCE" -- check_flag_site_mutation inline || status=1
     prove_mutation "top-level macro ignores build defines" \
       "$REPO/src/compiler/semantic/top_level.iyi" \
-      '        engine = MacroEngine.new(@program.normalizer.macro_flags)' \
-      '        engine = MacroEngine.new' \
+      '    engine = MacroEngine.new(@program.normalizer.macro_flags)' \
+      '    engine = MacroEngine.new' \
       "DEFINE PARITY DIFFERENCE" -- check_flag_site_mutation top || status=1
   else
     echo "  flag mutation proofs not run: a baseline disagrees with the oracle"

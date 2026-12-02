@@ -1,0 +1,75 @@
+lib LibC
+  @[Raises]
+  fun putchar(c : Int32) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+# Compared for x86_64-pc-windows-msvc only (bench/selfhost_lower_core_exercise.sh, section 2w): each def called in
+# the handler's body below raises through one mark site of the hosted cleanup, so the call is an `invoke`.
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(98)
+end
+
+# The once entry a constant read before its assignment is initialised through (hosted run_once, `__crystal_once`
+# with no iyi prelude). The module is compared, not run.
+fun __crystal_once(flag : Bool*, initializer : Void*) : Nil
+end
+
+# A primitive that raises (`Int32#+` is `@[Raises]`) marks its caller.
+def prim(x : Int32) : Int32
+  x + 1
+end
+
+# An `@[Raises]` def with a literal body is inlined, and marks its caller.
+@[Raises]
+def lit(x : Int32) : Int32
+  7
+end
+
+def uses_lit(x : Int32) : Int32
+  lit(x)
+end
+
+# A yielding def's own `@[Raises]` marks its caller; its body and the block raise nothing.
+@[Raises]
+def marked_yield(x : Int32, &)
+  yield x &+ 1
+end
+
+def uses_yield(x : Int32) : Int32
+  marked_yield(x) { |v| v &+ 2 }
+end
+
+# The default-argument wrapper copies `@[Raises]`.
+@[Raises]
+def with_default(x : Int32, y : Int32 = 3) : Int32
+  x &+ y
+end
+
+def uses_default(x : Int32) : Int32
+  with_default(x)
+end
+
+# A constant read before its assignment: the hosted cleanup lowers its initialiser at this read, so the raising call
+# in the initialiser marks this def.
+def make : Int32
+  LibC.putchar(65)
+end
+
+def reads_const : Int32
+  LATE
+end
+
+def work(x : Int32) : Int32
+  defer LibC.putchar(100)
+  a = prim(x)
+  b = uses_lit(a)
+  c = uses_yield(b)
+  d = uses_default(c)
+  reads_const &+ d
+end
+
+r = work(1)
+LATE = make
+LibC.exit(r &- 81)

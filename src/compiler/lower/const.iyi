@@ -17,7 +17,7 @@ import compiler/ir/inst::{Inst, Op, Block, CallConv, CallAux}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{BodyVisit, Lowerer}
-import compiler/lower/helpers::{build_string_constant, int1, llvm_nil, load_aligned, store_aligned}
+import compiler/lower/helpers::{build_string_constant, int1, llvm_nil, load_aligned, note_raises, store_aligned}
 import compiler/lower/pending::{refuse_port}
 import compiler/lower/globals::{ConstState}
 import compiler/lower/symbols::{symbol_index}
@@ -394,7 +394,8 @@ pub def make_const_init_function(low : Lowerer, const : Compiler::Semantic::TopL
       global.initializer = low.builder.const_zero(ir)
       assign(low, global, t, t, val)
     else
-      global.initializer = low.builder.const_null(ir)
+      # The hosted `llvm_type(const_type).null`: LLVM's null of the type, a zero for an integer or a float.
+      global.initializer = ir.int? ? low.builder.const_int(ir, 0_i64) : (ir.float? ? low.builder.const_float(ir, 0.0) : low.builder.const_null(ir))
       assign(low, global, t, t, val)
     end
   end
@@ -404,17 +405,20 @@ pub def make_const_init_function(low : Lowerer, const : Compiler::Semantic::TopL
   fn
 end
 
-# The hosted `run_once` (once.cr:21-47) for the two-parameter `__iyi_once` of the prelude: the flag and the initialiser
-# are passed, and the prelude's function calls the initialiser once. The three-parameter legacy form is refused by name.
-# The function is in the module when the program's own visit declared it (lower.iyi emit_fun_def); a missing one is refused by name.
+# The hosted `run_once` (once.cr:21-47) for the two-parameter once entry (`Program#once_name`: `__iyi_once` with the
+# iyi prelude, which declares IyiRuntimeLock, `__crystal_once` without it, as lower.iyi main_function_name): the flag
+# and the initialiser are passed, and the entry calls the initialiser once. The three-parameter legacy form is refused
+# by name. The function is in the module when the program's own visit declared it (lower.iyi emit_fun_def); a missing
+# one is refused by name.
 pub def run_once(low : Lowerer, flag : Global, fn : Function) : Nil
-  once = low.module.get_function?("__iyi_once")
+  once_name = low.analysed.program.lookup_type("IyiRuntimeLock").nil? ? "__crystal_once" : "__iyi_once"
+  once = low.module.get_function?(once_name)
   if once.nil?
-    refuse_port("lower: __iyi_once is not declared in the module: the prelude's once entry (hosted run_once, once.cr:22) was not visited")
+    refuse_port("lower: #{once_name} is not declared in the module: the program's once entry (hosted run_once, once.cr:22) was not visited")
   end
   once_fn = once.as(Function)
   if once_fn.fn_type.param_types.size != 2
-    refuse_port("lower: __iyi_once does not take the flag and the initialiser: the legacy three-parameter form is refused (hosted once.cr:29-44)")
+    refuse_port("lower: #{once_name} does not take the flag and the initialiser: the legacy three-parameter form is refused (hosted once.cr:29-44)")
   end
   ptr = low.module.types.ptr(0)
   ft = low.module.types.func([ptr, ptr] of IrType, low.module.types.void)
@@ -518,7 +522,14 @@ pub def codegen_path(low : Lowerer, node : Path) : Nil
     end
     return
   end
+  # Hosted cleanup_transformer.cr:594-596 cleans a used constant's value at the first Path that reads it, before its
+  # Assign, with the reading def current: a raising call in the initialiser marks that def. The initialiser lowered
+  # here, by this read, gives the function being lowered its mark.
+  first = st.init_fn.nil?
   fn = const_read_function(low, c, name, st)
+  if first && (init = st.init_fn)
+    note_raises(low, low.raise_calls[init.as(Function).name]? || 0)
+  end
   ft = low.module.types.func([] of IrType, low.module.types.ptr(0))
   addr = low.builder.call(ft, fn.as(Function), [] of Value, "")
   if ir.int? || ir.float? || ir.pointer?

@@ -273,12 +273,12 @@ done
 cross_target_fixtures "$WORK/port$EXE" cross_core_text 0 $e2e || status=1
 # The lowcross_* fixtures are compared here only, module and all, for the targets each names; they are not lower_*
 # fixtures, so the darwin loop above and the pipeline gate do not read them. lowcross_defer_nested,
-# lowcross_defer_invoke, lowcross_defer_rethrow_end and lowens_invoke are MSVC's only: their darwin and Linux modules
-# number blocks past the landing pads the port does not write.
+# lowcross_defer_invoke, lowcross_defer_marks, lowcross_defer_rethrow_end and lowens_invoke are MSVC's only: their
+# darwin and Linux modules number blocks past the landing pads the port does not write.
 # lowcross_utf8_name has a non-ASCII def name, whose UTF-8 bytes LLVM writes as `\C3\A9`, each one byte.
 # lowprim_float_to_int_checked and _sat convert to 128 bits, which for an MSVC target calls the module's own copy of
 # compiler-rt's conversion (lower/primitives.iyi msvc_fixint_fun, msvc_fixint_sat).
-cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_defer_invoke lowcross_defer_rethrow_end lowens_invoke lowcross_utf8_name lowprim_float_to_int_checked lowprim_float_to_int_sat || status=1
+cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_defer_invoke lowcross_defer_marks lowcross_defer_rethrow_end lowens_invoke lowcross_utf8_name lowprim_float_to_int_checked lowprim_float_to_int_sat || status=1
 CROSS_TARGET=x86_64-unknown-linux-gnu cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_utf8_name || status=1
 CROSS_TARGET=aarch64-apple-darwin cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_utf8_name || status=1
 # A def that calls itself has a raise mark its own body cannot settle, so a call to it inside an MSVC handler's body
@@ -1174,6 +1174,42 @@ prove_mutation "a def's @[Raises] is dropped" "$REPO/src/compiler/semantic/top_l
   '        node.raises = true if annotation_type.object_id == @program.types["Raises"].object_id' '        nil' -- cross_core_check lowcross_defer_invoke || status=1
 prove_mutation "a fun's @[Raises] is dropped" "$REPO/src/compiler/semantic/top_level.iyi" \
   'record.raises = true if annotation_type == @program.types["Raises"]' 'nil' -- cross_core_check lowens_invoke || status=1
+# Each mark site of the hosted cleanup a call in a handler's body reads (lowcross_defer_marks).
+prove_mutation "a raising primitive does not mark its caller" "$REPO/src/compiler/lower/call.iyi" \
+  'note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)' 'nil' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "an inlined target that raises does not mark its caller" "$REPO/src/compiler/lower/call.iyi" \
+  '  note_raises(low, 1) if def_raises?(low, def_node)
+  body = def_node.body' '  body = def_node.body' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "a yielding def's own mark does not reach its caller" "$REPO/src/compiler/lower/call.iyi" \
+  '  note_raises(low, 1) if def_raises?(low, def_node)
+  if def_node.uses_block_arg?' '  if def_node.uses_block_arg?' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "a default-argument wrapper drops its def's @[Raises]" "$REPO/src/compiler/semantic/default_arguments.iyi" \
+  '    wrapper.free_vars = DefaultArguments.copy_free_vars(rec_def.free_vars)
+    wrapper.calls_super = rec_def.calls_super
+    wrapper.calls_initialize = rec_def.calls_initialize
+    wrapper.calls_previous_def = rec_def.calls_previous_def
+    wrapper.share_annotated = rec_def.share_annotated
+    wrapper.raises = rec_def.raises' '    wrapper.free_vars = DefaultArguments.copy_free_vars(rec_def.free_vars)
+    wrapper.calls_super = rec_def.calls_super
+    wrapper.calls_initialize = rec_def.calls_initialize
+    wrapper.calls_previous_def = rec_def.calls_previous_def
+    wrapper.share_annotated = rec_def.share_annotated' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "a constant's initialiser lowered at its first read does not mark the reading def" "$REPO/src/compiler/lower/const.iyi" \
+  '    note_raises(low, low.raise_calls[init.as(Function).name]? || 0)' '    nil' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "an integer constant's value global starts as null, not zero" "$REPO/src/compiler/lower/const.iyi" \
+  'ir.int? ? low.builder.const_int(ir, 0_i64) :' 'false ? low.builder.const_int(ir, 0_i64) :' -- cross_module_check lowcross_defer_marks || status=1
+# The once entry is `__crystal_once` without the iyi prelude: one named otherwise is not in the module, and the port
+# refuses the read by that name.
+once_name_check() {
+  local rc=0
+  cross_core_check lowcross_defer_marks || rc=$?
+  if [ "$rc" -eq 2 ] && grep -Fq "__iyi_once is not declared in the module" "$WORK/lowcross_defer_marks.cross.$CROSS_TARGET.err"; then
+    return 1
+  fi
+  return "$rc"
+}
+prove_mutation "a program without the iyi prelude is initialised through __iyi_once" "$REPO/src/compiler/lower/const.iyi" \
+  '? "__crystal_once" : "__iyi_once"' '? "__iyi_once" : "__iyi_once"' -- once_name_check || status=1
 recursive_raises_mutant() {
   if ! "$IYI" build -o "$WORK_NATIVE/cross-m$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/cross-m.build.log" 2>&1; then
     cat "$WORK/cross-m.build.log" | tee "$WORK/m.invalid"

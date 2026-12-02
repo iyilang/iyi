@@ -2249,7 +2249,13 @@ pub class MainVisitor < TypeNodeHost
     # Hosted type_assign(Path) (main_visitor.cr:1114) only binds the constant to its value: the value is typed where
     # a read of the constant first types it (visit(Path)), and never when nothing reads it, so the symbols it holds
     # are numbered there.
+    # The Path is bound to the value (bind_const_target).
     if node.target.is_a?(Path)
+      target = node.target.as(Path)
+      @program.const_targets[node.value.object_id] = target
+      if bound = @program.const_value_types[node.value.object_id]?
+        set_type(target, bound)
+      end
       set_type(node, @program.nil_type)
       return false
     end
@@ -2714,6 +2720,9 @@ pub class MainVisitor < TypeNodeHost
           set_type(node, c_type)
         end
       end
+      if read_type = type_of?(node)
+        bind_const_target(c, read_type)
+      end
     elsif t.is_a?(ModuleType) && @in_type_args == 0 && !t.is_a?(LibType)
       set_type(node, t.as(ModuleType).metaclass)
     elsif @in_type_args == 0 && t.is_a?(GenericInstanceType) && (meta = type_node_metaclass(t))
@@ -2725,6 +2734,16 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, t)
     end
     false
+  end
+
+  # Hosted `target.bind_to value` (type_assign(Path), main_visitor.cr:1114): the Path the constant is assigned
+  # through takes the type its value has once a read types it, whichever of the two is visited first.
+  def bind_const_target(c : Const, type : Type) : Nil
+    @program.const_value_types[c.initializer_id] = type
+    if target = @program.const_targets[c.initializer_id]?
+      set_type(target, type)
+    end
+    nil
   end
 
   # The type of ARGC_UNSAFE and ARGV_UNSAFE, the program's own constants (hosted program.cr 1461-1462: a Primitive of

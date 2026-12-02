@@ -25,7 +25,7 @@ import compiler/ir/values::{Value}
 import compiler/ir/function::{Global}
 import compiler/ir/types::{IrType}
 import compiler/semantic/top_level::{ClassType, NilType, Type, MetaTypeVar}
-import compiler/types/types::{GenericClassInstanceType, TypeQueries, VirtualType}
+import compiler/types/types::{GenericClassInstanceType, ProcInstanceType, TypeQueries, VirtualType}
 import compiler/syntax/ast::{ASTNode, Var}
 import compiler/lower/context::{Lowerer, LowerVar}
 import compiler/lower/typer::{passed_by_value?}

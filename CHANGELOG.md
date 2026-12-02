@@ -804,6 +804,28 @@
   variable `DARWIN_DEBUG_JOBS_ON_MACS` is `true`. Each gate's verdict line
   carries its `seconds=`.
 
+- **The Linux and Windows self-host shards run two gates at a time, within a
+  memory limit (#296).** `SELFHOST_LANES=N` runs a shard's gates N at a time
+  in `bench/selfhost_gates.sh`: lane 1 in the checkout, and every other lane
+  in a git worktree of its commit under `SELFHOST_LANE_ROOT`, with the built
+  compiler copied in, its sources given the checkout's newest source time so
+  make does not rebuild the compiler there, and its own `IYI_CACHE_DIR`. A
+  checkout that differs from its commit is refused. The gates of one moment
+  fit `SELFHOST_LANE_MEMORY_MB` (12,500 unless set, 0 for none) by
+  `bench/selfhost_gates.memory`, each gate's largest process on Linux: a
+  gate that does not fit beside its shard's largest runs in lane 1 with it,
+  and a gate with no row is taken at the largest row. `SELFHOST_GATE_PEAKS=1`
+  prints each gate's largest process, to refresh the rows. On every host the
+  shards are now dealt in two rounds, the large gates (two of them over the
+  limit) first. The workflow runs two lanes on Linux and Windows and one on
+  darwin; the repository variables `SELFHOST_LANES` and
+  `SELFHOST_LANES_DARWIN` change that without a commit. In the pull
+  request's run the Linux shards took 27 to 41 minutes where one gate at a
+  time took 42 to 71, and the Windows shards 42 to 66 where they took 60 to
+  94. `expected_refusal` in `bench/lib/mutation.sh` now hands its message to
+  grep as a here-string: through a pipe, the body gates' trace could end in
+  `printf`, and a caught proof read as invalid.
+
 - **The IR optimizer's inliner budgets by net size and keeps raise paths
   cold (PR 278).** The module budget charged a function every instruction a
   clone added; it now charges the function's net size change once its own

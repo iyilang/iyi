@@ -6076,6 +6076,12 @@ jobs:
           SELFHOST_ARTIFACT_DIR: ${{ runner.temp }}/selfhost-elf
           SELFHOST_GATE_LOGS: ${{ runner.temp }}/selfhost-gate-logs
           SELFHOST_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Two gates at a time, the second in a checkout of its own
+          # (bench/selfhost_gates.sh says how): a gate uses one of the
+          # runner's four cores. The repository variable SELFHOST_LANES, set
+          # to 1, runs them one after another again.
+          SELFHOST_LANES: ${{ vars.SELFHOST_LANES || '2' }}
+          SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
         run: |
           bindir="$("$LLVM_CONFIG" --bindir)"
           LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/9
@@ -6190,6 +6196,13 @@ jobs:
         env:
           SELFHOST_GATE_LOGS: ${{ runner.temp }}/selfhost-gate-logs
           SELFHOST_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          # One gate at a time on darwin. GitHub's macos-15 has three cores
+          # and 7 GB, and one gate's oracle build holds 5 to 7 GB by itself.
+          # The project's Macs have ten cores and 16 GB, and the repository
+          # variable SELFHOST_LANES_DARWIN gives them more lanes once a run
+          # there has measured two.
+          SELFHOST_LANES: ${{ vars.SELFHOST_LANES_DARWIN || '1' }}
+          SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
           LC_ALL: C
         run: LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" LLVM_MC="$LLVM_STATIC/bin/llvm-mc" LLVM_OBJDUMP="$LLVM_STATIC/bin/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/9
 
@@ -6266,6 +6279,9 @@ jobs:
           IR_ORACLE_DIR: ${{ runner.temp }}/selfhost-ir-oracle
           SELFHOST_GATE_LOGS: ${{ runner.temp }}/selfhost-gate-logs
           SELFHOST_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Two gates at a time, as on Linux, and SELFHOST_LANES turns it off.
+          SELFHOST_LANES: ${{ vars.SELFHOST_LANES || '2' }}
+          SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
         run: bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/9
 
       - name: Preserve complete compiler component logs

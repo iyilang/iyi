@@ -1607,11 +1607,14 @@ prove_mutation "a receiverless generated new in a bare generic class method is n
   '            name_owner = ct' '            name_owner = nil' -- lower_calls_check || status=1
 # A `new` written on the bare generic name as its receiver (`Cell.new(6)` in lowcall_generic_bare_path_new, a written
 # `self.new` in lowcall_generic_bare_written_new, `Opt.new(7)` at the top level in lowcall_generic_default_new): the
-# path is the plain metaclass, so hosted passes no self and names the def after the bare class.
+# path is the plain metaclass, so hosted passes no self and names the def after the bare class. A written `self.new`
+# is typed on the bare class, so the receiverless `pick(v)` in its body passes no self either.
 prove_mutation "a new on the bare generic path passes the inferred instance's metaclass as self" "$REPO/src/compiler/lower/call.iyi" \
   '  return nil unless node.name == "new" && obj.is_a?(Path)' '  return nil' -- lower_calls_check || status=1
 prove_mutation "a new on the bare generic path is named after the inferred instance" "$REPO/src/compiler/lower/call.iyi" \
-  '      name_owner = bare' '      name_owner = nil' -- lower_calls_check || status=1
+  '        name_owner = bare' '        name_owner = nil' -- lower_calls_check || status=1
+prove_mutation "a written self.new on the bare generic path is lowered in the inferred instance" "$REPO/src/compiler/lower/call.iyi" \
+  '        class_owner = bare' '        class_owner = recv_type.as(MetaclassType).instance_type' -- lower_calls_check || status=1
 # A generated `new` whose defaulted parameters are left out binds the type variables from the arguments given
 # (lowcall_generic_bare_default_new, lowcall_generic_default_new). Inferring only when every argument is given leaves
 # `T` unbound, the typing failure hosted does not have.

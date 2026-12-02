@@ -1869,7 +1869,14 @@ pub class MainVisitor < TypeNodeHost
       macro_scope = @program.remove_alias(macro_scope) if macro_scope.is_a?(AliasType)
       if macro_scope.is_a?(ModuleType)
         found = macro_scope.as(ModuleType).lookup_path_macro_in_scope?(node)
-        a_macro = found.as(Macro) if found.is_a?(Macro)
+        if found.is_a?(Macro)
+          # Hosted semantic_visitor.cr:2096-2107: a private macro is not called through a path.
+          if message = macro_scope.as(ModuleType).private_path_macro_error?(found.as(Macro), node, obj.as(Path), @scope || @current_type)
+            refuse(node, message)
+            return true
+          end
+          a_macro = found.as(Macro)
+        end
         expansion_scope = macro_scope.as(ModuleType)
       end
     end

@@ -766,6 +766,38 @@ pub abstract class ModuleType < NamedType
     nil
   end
 
+  # The type among this one and its ancestors whose own macros hold `a_macro` (hosted `Macro#owner`).
+  def macro_owner?(a_macro : Macro) : ModuleType?
+    if list = @macros[a_macro.name]?
+      i = 0
+      while i < list.size
+        return self if list[i].object_id == a_macro.object_id
+        i = i + 1
+      end
+    end
+    @parents.each do |parent|
+      if parent.is_a?(ModuleType)
+        found = parent.as(ModuleType).macro_owner?(a_macro)
+        return found unless found.nil?
+      end
+    end
+    nil
+  end
+
+  # Hosted semantic_visitor.cr:2096-2107: a private macro (`private macro`, or one a module unit leaves unmarked,
+  # which hosted top_level_visitor.cr:1617 makes private, R-2) is not called through a path (`Foo.mac`, the macro
+  # found from this type). The hosted error, worded for the scope the call is written in, or nil when the path may
+  # call it.
+  def private_path_macro_error?(a_macro : Macro, call : Call, written : Path, from : Type) : String?
+    owner = macro_owner?(a_macro)
+    return nil if owner.nil?
+    unit = owner.as(ModuleType)
+    visibility = a_macro.visibility
+    return nil unless visibility == Visibility::Private || iyi_unexported?(unit, visibility)
+    return "private macro '#{call.name}' called for #{written.to_s}" unless unit.iyi_unit
+    iyi_not_exported(unit, "'#{call.name}'", call.name, from)
+  end
+
   def include(mod : Type) : Nil
     @program.bump_shape
     @parents.insert(0, mod)
@@ -5925,6 +5957,10 @@ pub class TopLevelVisitor < Visitor
   # MathInterpreter in the enum's base type, a path read from the enum, so `Mix = Green | Blue` takes the values
   # the earlier members were given. A call that may expand as a macro is refused (hosted expands it).
   def enum_member_value(enum_type : EnumType, value : ASTNode) : Int64
+    old_type = @current_type
+    @current_type = enum_type
+    expand_value_macros(value)
+    @current_type = old_type
     folded = MathInterpreter.new(enum_base_kind(enum_type.base_type), EnumPaths.new(@program, enum_type)).interpret(value)
     if folded.is_a?(MathError)
       error = folded.as(MathError)
@@ -5932,6 +5968,26 @@ pub class TopLevelVisitor < Visitor
       raise(error.message)
     end
     folded.as(MathValue).decimal.to_i64
+  end
+
+  # The macros a member's written value calls, expanded before the fold reads them, as hosted `interpret_call_macro?`
+  # (math_interpreter.cr:154-169) expands one while it folds: a call on a type's path (`Foo.mac`) or on no receiver,
+  # among the operands the fold reads, and in turn the calls its expansion makes.
+  def expand_value_macros(node : ASTNode) : Nil
+    if node.is_a?(Call)
+      call = node.as(Call)
+      obj = call.obj
+      if obj.nil? || obj.is_a?(Path)
+        if expanded = call.expanded || expand_top_level_macro?(call)
+          expand_value_macros(expanded)
+          return
+        end
+      end
+      expand_value_macros(obj) if obj
+      call.args.each { |arg| expand_value_macros(arg) }
+    elsif node.is_a?(Expressions)
+      node.as(Expressions).expressions.each { |exp| expand_value_macros(exp) }
+    end
   end
 
   # The number kind of an enum's base type (the hosted `IntegerType#kind`); `visit(EnumDef)` admits only these.
@@ -7096,23 +7152,44 @@ pub class TopLevelVisitor < Visitor
       expand_derive(node)
       return false
     end
-    if node.obj.nil?
-      if a_macro = @current_type.lookup_call_macro?(node)
-        # Hosted top_level_visitor.cr:2784-2785 expands with the current type as the path lookup: a constant the
-        # macro reads (`{{ CONST }}`) is its value.
-        scope = @current_type
-        lookup = ->(path : Path) : ASTNode? do
-          found = @program.lookup_type_path?(path, scope)
-          found.is_a?(Const) ? found.as(Const).value : nil
+    expand_top_level_macro?(node)
+    false
+  end
+
+  # Hosted expand_macro as the top-level pass runs it (top_level_visitor.cr:2784-2785, semantic_visitor.cr:2075-2140,
+  # first pass, a missing path no error): a call on no receiver finds its macro from the current type, one on a type's
+  # path (`Foo.mac`) in that type's macros and its ancestors'. The expansion reads constants (`{{ CONST }}`) from the
+  # path's type, else the current type, and is declared here. The expansion, or nil when the call names no macro.
+  def expand_top_level_macro?(node : Call) : ASTNode?
+    a_macro : Macro? = nil
+    scope : ModuleType = @current_type
+    obj = node.obj
+    if obj.nil?
+      a_macro = @current_type.lookup_call_macro?(node)
+    elsif obj.is_a?(Path)
+      macro_scope = @program.lookup_type_path?(obj.as(Path), @current_type)
+      macro_scope = @program.remove_alias(macro_scope) if macro_scope.is_a?(AliasType)
+      if macro_scope.is_a?(ModuleType)
+        found = macro_scope.as(ModuleType).lookup_path_macro_in_scope?(node)
+        if found.is_a?(Macro)
+          if message = macro_scope.as(ModuleType).private_path_macro_error?(found.as(Macro), node, obj.as(Path), @current_type)
+            raise(message)
+          end
+          a_macro = found.as(Macro)
+          scope = macro_scope.as(ModuleType)
         end
-        engine = MacroEngine.new(@program.normalizer.macro_flags)
-        expanded_ast = engine.expand(a_macro, node, @program.normalizer, lookup)
-        node.expanded = expanded_ast
-        expanded_ast.accept(self)
-        return false
       end
     end
-    false
+    return nil if a_macro.nil?
+    lookup = ->(path : Path) : ASTNode? do
+      found_const = @program.lookup_type_path?(path, scope)
+      found_const.is_a?(Const) ? found_const.as(Const).value : nil
+    end
+    engine = MacroEngine.new(@program.normalizer.macro_flags)
+    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup)
+    node.expanded = expanded_ast
+    expanded_ast.accept(self)
+    expanded_ast
   end
 
   def visit(node : MacroIf) : Bool
@@ -7143,6 +7220,27 @@ pub def iyi_unexported?(scope : ModuleType, visibility : Visibility?) : Bool
   return false unless scope.iyi_unit
   return true if visibility.nil?
   visibility.as(Visibility) != Visibility::Public
+end
+
+# Hosted Iyi.iyi_not_exported (call_error.cr:30-47): the error for a name a module unit does not export, worded for a
+# scope inside the unit, where the bare name reaches it, or outside it.
+pub def iyi_not_exported(unit : ModuleType, name : String, bare : String, scope : Type) : String
+  if iyi_inside?(scope, unit)
+    "#{unit.to_s} does not export #{name}, and a qualified name reaches only what a module exports, from inside it too: write `#{bare}` here, or mark it `pub` — see SPEC.md R-2"
+  else
+    "#{unit.to_s} does not export #{name}. Only what a module marks `pub` is reachable from outside it — see SPEC.md R-2"
+  end
+end
+
+# Whether `scope` is `unit` or is declared somewhere inside it (hosted Iyi.iyi_inside?).
+def iyi_inside?(scope : Type, unit : ModuleType) : Bool
+  type : Type? = scope.is_a?(MetaclassType) ? scope.as(MetaclassType).instance_type : scope
+  while current = type
+    return true if current.object_id == unit.object_id
+    return false if current.is_a?(SemanticProgram)
+    type = current.namespace
+  end
+  false
 end
 
 # The hosted `underscore`: a capital takes an `_` before it when the letter before is a

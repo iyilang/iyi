@@ -553,6 +553,28 @@ check_case_in_errors_diverge() {
   return 0
 }
 
+# Every path-macro error fixture (a `private macro`, and a macro a module unit leaves unmarked, called through a type's
+# path: hosted semantic_visitor.cr:2096-2107) is rejected by the mutant with the oracle's error. A mutant that accepts
+# one, or words the error otherwise, is caught (returns 1).
+check_path_macro_errors_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-pathmacro$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  local fixture expected actual
+  for fixture in "$REPO"/bench/fixtures/sem_err_*_path_macro.iyi; do
+    expected=$("$WORK/dump_hosted$EXE" "$(native_path "$fixture")" --expr 2>&1 | grep "^ERROR:" | head -1 | sed 's/^ERROR: //')
+    [ -n "$expected" ] || return 0
+    "$WORK/mut-pathmacro$EXE" "$(native_path "$fixture")" --expr > "$WORK/mut-pathmacro.out" 2>&1
+    actual=$(grep "iyi: panic:" "$WORK/mut-pathmacro.out" | head -1 | sed 's/.*iyi: panic: //')
+    if [ "$actual" != "$expected" ]; then
+      echo "decisive: $(basename "$fixture"): expected '$expected', the mutant gave '${actual:-no refusal}'"
+      return 1
+    fi
+  done
+  return 0
+}
+
 # Every abstract-def error fixture is rejected by the mutant with the oracle's error, and the
 # accepted control (bench/fixtures/lower_abstract_def_implemented.iyi) is accepted. A mutant
 # that accepts an error fixture, rejects one differently, or refuses the control is caught.
@@ -1115,6 +1137,33 @@ prove_mutation "live code that reaches an instantiation does not reach what it r
   "      reached.each { |callee| make_live(callee) }" \
   "      nil" \
   -- check_case_in_transitive_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A macro called through a type's path (sem_err_private_path_macro, sem_err_unexported_path_macro) is refused when it is
+# private: written `private`, or left unmarked in a module unit, which says so in the unit's own words (R-2), worded for
+# a call written inside the unit.
+prove_mutation "a private macro is called through its type's path" "$SEM" \
+  "    return nil unless visibility == Visibility::Private || iyi_unexported?(unit, visibility)" \
+  "    return nil unless iyi_unexported?(unit, visibility)" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a module unit's unmarked macro is called through the unit's path" "$SEM" \
+  "    return nil unless visibility == Visibility::Private || iyi_unexported?(unit, visibility)" \
+  "    return nil unless visibility == Visibility::Private" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a module unit's unmarked macro is refused as a private one" "$SEM" \
+  "    return \"private macro '#{call.name}' called for #{written.to_s}\" unless unit.iyi_unit" \
+  "    return \"private macro '#{call.name}' called for #{written.to_s}\"" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a call inside the unit is refused in the words for one outside it" "$SEM" \
+  "    return true if current.object_id == unit.object_id" \
+  "    return false if current.object_id == unit.object_id" \
+  -- check_path_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 echo "  $MUTATIONS_RUN mutation proofs run"
 

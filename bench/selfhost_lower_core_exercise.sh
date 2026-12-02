@@ -1084,9 +1084,28 @@ prove_mutation "a macro on a type's path reads constants from the calling scope"
   '        expansion_scope = macro_scope.as(ModuleType)' '        nil' -- fixture_mutant_check lower_macro_const_read \
   src/compiler/semantic/main_visitor.iyi '^undefined constant LIMIT$' || status=1
 prove_mutation "a statement macro the top-level pass expands reads no constant" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '        expanded_ast = engine.expand(a_macro, node, @program.normalizer, lookup)' \
-  '        expanded_ast = engine.expand(a_macro, node, @program.normalizer)' -- fixture_mutant_check lower_macro_const_read \
+  '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup)' \
+  '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer)' -- fixture_mutant_check lower_macro_const_read \
   src/compiler/macros/engine.iyi '^undefined constant CONST$' || status=1
+
+# A macro an enum member's written value calls (lowconst_enum_path_macro), expanded in the top-level pass before the fold
+# reads it, as hosted interpret_call_macro? expands it while folding: on a type's path (`Foo.mac`) or on no receiver,
+# found from the enum (`twice`, the enum's own macro). A `Foo.declare` statement is expanded by the top-level pass too.
+prove_mutation "an enum member's value is folded without expanding the macros it calls" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    expand_value_macros(value)' '    nil' -- fixture_mutant_check lowconst_enum_path_macro \
+  src/compiler/semantic/top_level.iyi '^invalid constant value$' || status=1
+prove_mutation "the top-level pass finds no macro on a type's path" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      macro_scope = @program.lookup_type_path?(obj.as(Path), @current_type)' '      macro_scope = nil' -- fixture_mutant_check lowconst_enum_path_macro \
+  src/compiler/semantic/top_level.iyi '^invalid constant value$' || status=1
+prove_mutation "an enum member's receiverless macro is looked up outside the enum" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @current_type = enum_type' '    nil' -- fixture_mutant_check lowconst_enum_path_macro \
+  refuse_port '^call twice may expand as a macro, which the port cannot run$' || status=1
+prove_mutation "the top-level pass expands only a receiverless macro statement" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    expand_top_level_macro?(node)' '    expand_top_level_macro?(node) if node.obj.nil?' -- fixture_mutant_check lowconst_enum_path_macro \
+  src/compiler/semantic/main_visitor.iyi "^undefined (local variable or )?method 'made'" || status=1
+prove_mutation "an enum body does not declare a macro" "$REPO/src/compiler/syntax/parser.iyi" \
+  '        elsif @token.keyword == Keyword::MACRO' '        elsif false' -- fixture_mutant_check lowconst_enum_path_macro \
+  src/compiler/syntax/parser.iyi '^Syntax error in .*lowconst_enum_path_macro\.iyi:[0-9]+:[0-9]+: unexpected token: "macro"$' || status=1
 
 nested_case_block_check() {
   "$IYI" build -o "$WORK_NATIVE/nested-case-port$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/nested-case.build.log" 2>&1 || { cat "$WORK/nested-case.build.log"; return 2; }

@@ -1694,7 +1694,12 @@
   a generic class's bare name (`Cell.new(6)`) passes no self and is named
   `*Cell(T)::new<Int32>`, as hosted names it, and one that leaves out a
   defaulted parameter infers the class's type variables from the
-  arguments it gives, where the port refused it.
+  arguments it gives, where the port refused it. A macro an enum member's
+  value calls (`Red = Foo.mac`, or one the enum body declares) is expanded
+  before the value is folded, and a `Foo.mac` statement is expanded by the
+  declarations pass, as hosted expands both. Calling a private macro
+  through a type's path, or a module unit's unexported one, is refused
+  with the hosted error.
 
 - **`std/http` bounds what comes beside an answer, and reads a length
   exactly (PR 294).** A client read any number of interim (1xx) answers,

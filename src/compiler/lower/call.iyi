@@ -309,10 +309,16 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
     if recv_type.is_a?(GenericClassInstanceMetaclassType) && (bare = bare_generic_path_new(low, node))
       # A `new` called on the bare generic class's path (`Cell.new(6)`), its instance inferred by typing: the path is
       # the plain metaclass `Cell(T).class`, which hosted passed_as_self? never passes (codegen/types.cr:6-19), so no
-      # self is passed and the path is not evaluated; the def is named after the bare class (`*Cell(T)::new<Int32>`)
-      # and its body is the inferred instance's, as a receiverless generated `new` there is (below).
-      class_owner = recv_type.as(MetaclassType).instance_type
-      name_owner = bare
+      # self is passed and the path is not evaluated; the def is named after the bare class (`*Cell(T)::new<Int32>`).
+      # A generated `new` allocates the inferred instance, as a receiverless one there does (below). A `self.new` the
+      # class writes is typed on the bare class, so its body's self is the plain metaclass too, and a receiverless call
+      # in it (`pick(v)`) passes no self either.
+      if written_generic_new?(low, bare.as(ModuleType).metaclass.as(MetaclassType), node)
+        class_owner = bare
+      else
+        class_owner = recv_type.as(MetaclassType).instance_type
+        name_owner = bare
+      end
     elsif recv_type.is_a?(GenericClassInstanceMetaclassType)
       self_type = recv_type
       inferred_receiver = low.analysed.call_receiver?(node)

@@ -20,8 +20,8 @@
 #
 # Verifies:
 #   1. The oracle and the port's driver build.
-#   2. Every bench/fixtures/seminl_*.iyi is dumped byte-identical by both sides, and
-#      the port's pass refuses none of its sites.
+#   2. Every bench/fixtures/seminl_*.iyi, and seminl_*.fixture (source the formatter must not touch), is dumped
+#      byte-identical by both sides, and the port's pass refuses none of its sites.
 #   3-6. Corpora burn-down: the port's own source (src/compiler), the prelude
 #        (src/iyi), std (src/std) and the samples (samples/iyi). Each file's
 #        agreeing-record count is checked against the committed floor
@@ -109,7 +109,7 @@ echo "== 2. Fixtures: every declaration dumped identically, and no site refused"
 fixture_count=0
 fixture_bad=0
 total_matched=0
-for fixture in "$REPO"/bench/fixtures/seminl_*.iyi; do
+for fixture in "$REPO"/bench/fixtures/seminl_*.iyi "$REPO"/bench/fixtures/seminl_*.fixture; do
   rel="bench/fixtures/$(basename "$fixture")"
   fixture_count=$((fixture_count + 1))
   if ! "$ORACLE" "$REPO_NATIVE/$rel" > "$WORK/fx_o.txt" 2> "$WORK/fx_oe.txt"; then
@@ -400,7 +400,7 @@ check_inline_fixtures_diverge() {
     cat "$WORK/mut_build.log"
     return 2
   fi
-  for fixture in "$REPO"/bench/fixtures/seminl_*.iyi; do
+  for fixture in "$REPO"/bench/fixtures/seminl_*.iyi "$REPO"/bench/fixtures/seminl_*.fixture; do
     rel="bench/fixtures/$(basename "$fixture")"
     if ! "$ORACLE" "$REPO_NATIVE/$rel" > "$WORK/mut_o.txt" 2>"$WORK/mut_o.err" ||
        ! "$PORT" "$REPO_NATIVE/$rel" > "$WORK/base_p.txt" 2>"$WORK/base_p.err" ||
@@ -596,7 +596,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # second pair names no previous def where hosted names the first (seminl_generic_default_new.iyi).
 prove_mutation "a generic type's argless new and initialize are added once" "$REPO/src/compiler/semantic/new.iyi" \
   '  if inits.empty? && news.empty?' \
-  "  if false" \
+  '  if inits.empty? && news.empty? && !type.is_a?(GenericClassType)' \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -647,6 +647,67 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a class under a generic class instance owns no new" "$REPO/src/compiler/semantic/new.iyi" \
   '  return unless generic || generic_class_instance_ancestor?(type.parents)' \
   '  return unless generic' \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The argless `new` of the pair is a generated one, so a class under the generic base does not copy it as a
+# written `new` (SeminlDefaultMadeDerived: its base's argless pair would come back as a copy).
+prove_mutation "the argless pair's new is not recorded as generated" "$REPO/src/compiler/semantic/new.iyi" \
+  '  type.metaclass.add_def(made)
+  program.record_generated_new(made)
+  type.add_def(argless_initialize(loc))' \
+  '  type.metaclass.add_def(made)
+  type.add_def(argless_initialize(loc))' \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A copied `new` keeps its `previous` as hosted clone_without_location does (SeminlDefaultSelfCopied).
+prove_mutation "a copied new loses the def it replaced" "$REPO/src/compiler/semantic/new.iyi" \
+  '    copy.previous = definition.previous' \
+  '    copy.previous = nil' \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A def that yields and one that does not are two overloads (SeminlDefaultYieldingNew keeps the generated `new`).
+prove_mutation "a yielding def replaces a non-yielding one of the same parameters" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return ab.nil? && bb.nil? && DeclarationOrder.yields?(a) == DeclarationOrder.yields?(b)' \
+  '      return ab.nil? && bb.nil?' \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A `new` made from a yielding initialize yields (SeminlDefaultArglessUnderYield keeps both `new`s).
+prove_mutation "a new made from a yielding initialize does not yield" "$REPO/src/compiler/semantic/new.iyi" \
+  '    fill_body_from_initialize(made, type.name, type_vars, type_splat, DeclarationOrder.block_arity(init))' \
+  '    fill_body_from_initialize(made, type.name, type_vars, type_splat, nil)' \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The `new` declared with a yielding initialize yields before its body is filled (SeminlDefaultOwnYieldingInit).
+prove_mutation "a declared new from a yielding initialize does not yield" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      new_def.macro_yields = DeclarationOrder.yields?(node)' \
+  '      new_def.macro_yields = false' \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A `self.new` that only takes a block or yields has arguments for has_default_self_new (SeminlDefaultBlockNew,
+# SeminlDefaultYieldNew get the generic pair).
+prove_mutation "a block-only self.new counts as a default new" "$REPO/src/compiler/semantic/new.iyi" \
+  '  !definition.args.empty? || CallMatch.yields?(definition)' \
+  '  !definition.args.empty?' \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A `new` takes its initialize's visibility: the class's own (SeminlDefaultPrivateInit) and a copied one
+# (SeminlDefaultPrivatePlain).
+prove_mutation "a new from a private initialize is public" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      new_def.visibility = node.visibility' \
+  '      new_def.visibility = Visibility::Public' \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a new copied from a private initialize is public" "$REPO/src/compiler/semantic/new.iyi" \
+  '    made.visibility = program.new_visibility(init)' \
+  '    made.visibility = Visibility::Public' \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

@@ -232,6 +232,12 @@ prove_mutation "the generated new methods are not redone after more declarations
   -- check_cache_stale || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+prove_mutation "a rerun's new takes the protected visibility define_new_methods gave its initialize" "$TOP_LEVEL_FILE" \
+  '    return Visibility::Public if @defaulted_protected.includes?(initialize.node_id)' \
+  '    return Visibility::Public if false' \
+  -- check_cache_stale || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "the call-lookup levels are kept across a shape change" "$TOP_LEVEL_FILE" \
   '    if @arm_levels_epoch != @shape_epoch' \
   '    if @arm_levels_epoch < 0_i64' \

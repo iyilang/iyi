@@ -506,10 +506,10 @@ body_prove prove_mutation "a union's metaclass member is printed in its virtual 
   '    names = members.map(&.member_name)' \
   '    names = members.map(&.full_name)' -- return_mismatch_mutant_at_expected \
   bodies_return_metaclass_union 'method ::bodies_meta_pick must return (BodiesMetaBase.class | Int32) but it is returning String' 'String is not in the declared type' || status=1
-body_prove prove_mutation "a union's members are printed unsorted" "$MAIN_VISITOR" \
-  '    names = members.map(&.member_name).reject { |name| name == "Nil" }.sorted' \
-  '    names = members.map(&.member_name).reject { |name| name == "Nil" }' -- return_mismatch_mutant_at_expected \
-  bodies_return_union_virtual "$RETURN_UNION_LINE" 'String is not in the declared type' || status=1
+# The sort in mismatch_type_name has no mutation proof: the port builds every union with its members sorted by
+# full name (types/unification.iyi sort_types_by_name, semantic/top_level.iyi type_merge), and a member's name
+# without `+` sorts where its full name does ('+' sorts below every character that can follow a type's name), so
+# dropping the sort prints the same text. The fixture writes its declared members out of order all the same.
 body_prove prove_mutation "a union's Nil is sorted with the other members" "$MAIN_VISITOR" \
   '    names = members.map(&.member_name).reject { |name| name == "Nil" }.sorted' \
   '    names = members.map(&.member_name).sorted' -- return_mismatch_mutant_at_expected \

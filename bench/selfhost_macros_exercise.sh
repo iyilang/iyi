@@ -1566,7 +1566,7 @@ prove_mutation "flag? answers the opposite of the target's set" "$REPO/src/compi
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# A node hosted's interpreter has no visit for is refused where it is written (macro_cannot_execute.iyi,
+# A node hosted's interpreter has no visit for is refused where it is written (macro_cannot_execute_*.iyi,
 # interpreter.cr:794-796). Passing every kind through expands the proc literal, the case and the declaration
 # as written where hosted refuses each.
 prove_mutation "a node hosted's macro interpreter cannot execute is expanded" "$INTERP" \

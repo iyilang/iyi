@@ -50,7 +50,8 @@ def formatter_macro_after
   3
 end
 
-# Escaped markers of each kind and a backslash in nested text come back with one more backslash per level.
+# Escaped markers of each kind come back with one more backslash per level; a backslash in a branch the
+# nested formatter writes as code is kept (formatter_macro_backslash.fixture covers one in literal text).
 macro formatter_macro_nested_markers(x)
   class FormatterMacroNested
     def value

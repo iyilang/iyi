@@ -284,6 +284,7 @@ for directory, dirs, names in os.walk(root):
 sources.append("bench/fixtures/formatter_macro_if_branches.fixture")
 sources.append("bench/fixtures/formatter_enum_body.fixture")
 sources.append("bench/fixtures/formatter_macro_def.fixture")
+sources.append("bench/fixtures/formatter_macro_backslash.fixture")
 sources = sorted(rel for rel in sources if planner.is_selfhost(rel))
 
 
@@ -743,7 +744,7 @@ run_fixture_proof "an escaped else is written unescaped in a macro body" \
 run_fixture_proof "a backslash in nested macro text keeps one escape level" \
   "    raw = raw.gsub(\"\\\\\", \"\\\\\" * (@subformat_nesting + 1)) if @subformat_nesting > 0" \
   "    raw = raw.gsub(\"\\\\\", \"\\\\\" * @subformat_nesting) if @subformat_nesting > 0" \
-  "bench/fixtures/formatter_macro_def.fixture"
+  "bench/fixtures/formatter_macro_backslash.fixture"
 
 # Hosted keeps a macro body that does not parse as code as written; the port has no rescue, so it refuses the
 # file by name, at the file's line of the error (the body of `braces_and_e`, `a {b} c`).

@@ -11,31 +11,13 @@ import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/closure::{closure_self_type}
 import compiler/lower/fun::{codegen_fun, safe_mangling}
-import compiler/lower/helpers::{host_filename, load_aligned, store_aligned, windows_host?}
+import compiler/lower/helpers::{host_filename, load_aligned, store_aligned, symbol_text, windows_host?}
 import compiler/lower/pending::{refuse_port}
 import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, ModuleDef, ProcLiteral, Self, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type}
 import compiler/types/types::{ProcInstanceType}
-
-# The hosted `Iyi.symbol_text` (util.cr:59): a text someone else chose, written into a symbol with `%`, `@` and
-# `^` escaped, so that the join `^` is never the text's.
-pub def symbol_text(text : String) : String
-  String.build do |str|
-    text.each_char do |char|
-      if char == '%'
-        str << "%25"
-      elsif char == '@'
-        str << "%40"
-      elsif char == '^'
-        str << "%5E"
-      else
-        str << char.to_s
-      end
-    end
-  end
-end
 
 # The hosted `Iyi.relative_filename` (util.cr:4): the file with the working directory and its separator taken
 # off the front. A file outside the directory, or one that only starts with its text, keeps its full path. Both

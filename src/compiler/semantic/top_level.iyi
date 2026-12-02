@@ -692,6 +692,12 @@ pub abstract class ModuleType < NamedType
     if self != @program
       found = @program.lookup_call_macro_in_scope?(call)
       return found.as(Macro) if found.is_a?(Macro)
+      return nil if found == true
+    end
+    # Hosted Call#in_macro_target (call.cr:1234): the private macros of the call's file come last.
+    if file = @program.file_module?(call.location)
+      found = file.lookup_call_macro_in_scope?(call)
+      return found.as(Macro) if found.is_a?(Macro)
     end
     nil
   end
@@ -1345,6 +1351,14 @@ pub class GenericClassType < ClassType
 end
 
 pub class NonGenericModuleType < ModuleType
+end
+
+# Hosted FileModule (types.cr): the scope of one file's `private def` and `private macro` written at the top level
+# (Program#check_private), named by the file's expanded name as hosted holds it. A call written in that file finds
+# these before the program's (MainVisitor#file_private_level), no other file sees them, and one never replaces the
+# program's or another file's. Its defs are typed and lowered as the program's (their recorded owner is the program);
+# only their symbol carries the file (lower/fun.iyi mangled_name).
+pub class FileModule < NonGenericModuleType
 end
 
 # One fun of a lib, as the top-level pass records it. The argument types and the
@@ -2032,6 +2046,46 @@ pub class SemanticProgram < NonGenericModuleType
   # file's expanded name (`expanded_source`). R-3 names a module's definition by it (TopLevelVisitor#override_refusal).
   getter module_paths : Hash(String, String) = Hash(String, String).new
 
+  # Hosted Program#file_modules: each file's private top-level scope, by the file name its nodes carry (a macro's
+  # expansion carries its call's file, as hosted's original_read_from follows it back).
+  getter file_modules : Hash(String, FileModule) = Hash(String, FileModule).new
+  # The private scope each private top-level def (and each typed clone of one) was declared in, by node id.
+  @private_def_scopes : Hash(UInt64, FileModule) = Hash(UInt64, FileModule).new
+
+  # Hosted Program#file_module: the private scope of *filename*, made on first use.
+  def file_module(filename : String) : FileModule
+    if found = @file_modules[filename]?
+      return found
+    end
+    made = FileModule.new(self, self, TopLevelVisitor.host_spelling(TopLevelVisitor.expanded_source(filename)))
+    @file_modules[filename] = made
+    made
+  end
+
+  # Hosted Program#file_module?(location.original_read_from): the private scope of the file *location* is in, when
+  # that file declared one.
+  def file_module?(location : Location?) : FileModule?
+    if loc = location
+      return @file_modules[loc.filename]?
+    end
+    nil
+  end
+
+  # Hosted Program#add_def with check_private: a `private def` written at the top level of *filename* goes to that
+  # file's scope. The program stays its owner, as a top-level def's, for typing and lowering.
+  def add_private_def(definition : Def, filename : String) : Nil
+    scope = file_module(filename)
+    scope.add_def(definition)
+    record_def_owner(definition, self)
+    @private_def_scopes[definition.node_id] = scope
+    nil
+  end
+
+  # The file scope of a private top-level def, nil for any other def.
+  def private_def_scope(definition : Def) : FileModule?
+    @private_def_scopes[definition.node_id]?
+  end
+
   # `@[Unsafe("why")]`, first in its file: one reason, a string with something in it
   # (hosted Program#iyi_mark_unsafe_file, unsafe_check.cr 35-44).
   def mark_unsafe_file(mark : Annotation) : Nil
@@ -2359,6 +2413,9 @@ pub class SemanticProgram < NonGenericModuleType
     end
     if result = primitive_return_type(original)
       record_primitive_return_type(clone, result)
+    end
+    if scope = private_def_scope(original)
+      @private_def_scopes[clone.node_id] = scope
     end
     nil
   end
@@ -3806,6 +3863,10 @@ pub class TopLevelVisitor < Visitor
     return nil if found == true
     found = @program.lookup_call_macro_in_scope?(call)
     return found.as(Macro) if found.is_a?(Macro)
+    if found != true && (file = @program.file_module?(call.location))
+      found = file.lookup_call_macro_in_scope?(call)
+      return found.as(Macro) if found.is_a?(Macro)
+    end
     units = @import_macros[call.name]?
     return nil if units.nil?
     chosen : Macro? = nil
@@ -6281,7 +6342,12 @@ pub class TopLevelVisitor < Visitor
       end
     end
 
-    target_type.add_def(node)
+    # Hosted Program#add_def (program.cr check_private): a `private def` at the top level is its file's.
+    if target_type.is_a?(SemanticProgram) && node.visibility == Visibility::Private && (written = node.location)
+      @program.add_private_def(node, written.filename)
+    else
+      target_type.add_def(node)
+    end
     if message = impl_method_collision(node, node.previous, target_type)
       return refuse_impl(message)
     end
@@ -6446,7 +6512,12 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : Macro) : Bool
-    if replaced = @current_type.add_macro(node)
+    holder : ModuleType = @current_type
+    # Hosted Program#add_macro (program.cr check_private): a `private macro` at the top level is its file's.
+    if holder.is_a?(SemanticProgram) && node.visibility == Visibility::Private && (written = node.location)
+      holder = @program.file_module(written.filename)
+    end
+    if replaced = holder.add_macro(node)
       # Hosted spells the site by the metaclass the macro lives on, `.class` taken off: the type's own name, and the
       # program's metaclass is `main.class`, so the program's macro is `main.mm`.
       if message = override_refusal("macro", "#{@current_type.to_s}.#{node.name}", node.location, replaced.location)
@@ -6489,10 +6560,18 @@ pub class TopLevelVisitor < Visitor
     "#{site} is #{whose} #{kind}, and this replaces it (#{TopLevelVisitor.host_spelling(file)}:#{prior.expanded_line}). A `.iyi` file may add a #{kind} to a type it did not declare \u{2014} #{example} \u{2014} and may not redefine one it has: the definition that goes is one other code calls, so every program built with it gets this one instead. #{instead} (SPEC.md R-3)"
   end
 
-  # A type as hosted Type#to_s spells it in a message: the program is `<Program>` (its metaclass is `main.class`, as
-  # the port spells it).
+  # A type as hosted Type#to_s spells it in a message: the program is `<Program>`, and so is its metaclass (hosted
+  # Program#metaclass is the program; the port's is `main.class`); a module's metaclass is `Name:Module` (hosted
+  # MetaclassType names it so for a type whose `module?` holds: a module, generic or not, or a trait).
   def self.hosted_type_name(type : Type) : String
     return "<Program>" if type.is_a?(SemanticProgram)
+    if type.is_a?(MetaclassType)
+      instance = type.as(MetaclassType).instance_type
+      return "<Program>" if instance.is_a?(SemanticProgram)
+      if (instance.is_a?(NonGenericModuleType) && !instance.is_a?(LibType)) || instance.is_a?(GenericModuleType) || instance.is_a?(TraitType)
+        return "#{instance.to_s}:Module"
+      end
+    end
     type.to_s
   end
 

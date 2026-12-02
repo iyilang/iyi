@@ -1,0 +1,11 @@
+# R-3 names a module's class method by the module's metaclass, as hosted spells it: `Util:Module#one`
+# (bench/selfhost_pipeline_exercise.sh, section 4k: refused with hosted's sentence).
+require "./pipeline_r3_module_method/util"
+
+module Util
+  def self.one : Int32
+    2
+  end
+end
+
+puts Util.one

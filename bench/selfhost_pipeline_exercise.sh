@@ -1123,10 +1123,12 @@ echo
 echo "== 4k. Declarations in the order hosted reads the program, and R-3"
 # Hosted declares a file where the require or import that first reaches it is written (semantic_visitor.cr
 # visit(Require), visit(ImportDecl)), runs a file a require loads first at that require, though an import names it
-# later, and lets a macro written again take the first one's place (types.cr add_macro). Each fixture below exits with
-# a status only that order gives (its header says why); sections 2 and 3b hold them as rows. Here each is held to that
-# status on this host's own target, so the mutations below are caught on Linux as on darwin.
-DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2"
+# later, and lets a macro written again take the first one's place (types.cr add_macro). A `private def` or `private
+# macro` at the top level is its file's (program.cr check_private): found from that file before the program's, by no
+# other file, and replacing none. Each fixture below exits with a status only that order gives (its header says why);
+# sections 2 and 3b hold them as rows. Here each is held to that status on this host's own target, so the mutations
+# below are caught on Linux as on darwin.
+DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12"
 DECL_TARGET=()
 [ "$CAN_RUN_ELF" -eq 1 ] && DECL_TARGET=(--target "$LINUX_TARGET")
 # decl_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE for this host and it exits STATUS; 1 when the tool refuses
@@ -1183,7 +1185,7 @@ fi
 # fixture is refused by hosted and by the port with one sentence: hosted's first `Error:` line is the port's
 # `declarations` refusal. pipeline_r3_own replaces only its own definitions, which R-3 allows, and is declared. Both
 # compilers run from the checkout, as the sentence names a file by its path from the working directory.
-R3_REFUSALS="pipeline_r3_method pipeline_r3_macro pipeline_r3_prelude pipeline_r3_module"
+R3_REFUSALS="pipeline_r3_method pipeline_r3_macro pipeline_r3_prelude pipeline_r3_module pipeline_r3_module_method"
 # r3_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE in its declarations with hosted's sentence
 # ($WORK/FIXTURE.r3.hosted) and writes nothing; 1 when it writes the executable or says another sentence; 2 otherwise.
 r3_refusal() {
@@ -1240,12 +1242,31 @@ for fixture in $R3_REFUSALS; do
 done
 if "$IYI" build -o "$WORK_NATIVE/pipeline_r3_own.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_r3_own.iyi" > "$WORK/pipeline_r3_own.hosted.log" 2>&1 &&
    r3_own "$WORK/tool$EXE"; then
-  echo "  pipeline_r3_own declared by hosted and native: a file replaces its own definitions"
+  echo "  pipeline_r3_own declared by hosted and native: a file replaces its own definitions, and private ones replace none"
 else
   echo "  FAIL: pipeline_r3_own is not declared by both compilers"
   cat "$WORK/pipeline_r3_own.hosted.log"
   grep -v '^\[phase\]' "$WORK/pipeline_r3_own.r3.log" | head -4
   status=1; r3_baseline=0
+fi
+# A private top-level def is its file's: pipeline_private_other calls the one its required file wrote, which hosted
+# refuses as undefined, and the port refuses in its bodies with hosted's sentence and writes nothing.
+private_hs=0
+(cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/pipeline_private_other.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_other.iyi") \
+  > "$WORK/pipeline_private_other.hosted.log" 2>&1 || private_hs=$?
+grep '^Error: ' "$WORK/pipeline_private_other.hosted.log" | head -1 > "$WORK/pipeline_private_other.hosted"
+rm -f "$WORK/pipeline_private_other.pv$EXE"
+(cd "$REPO" && "$WORK/tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_other.iyi" -o "$WORK_NATIVE/pipeline_private_other.pv$EXE" \
+  --pipeline typed --prelude --probe-phase) > "$WORK/pipeline_private_other.pv.log" 2>&1
+sed -n 's/^iyi-compile-native: bodies: /Error: /p' "$WORK/pipeline_private_other.pv.log" | head -1 > "$WORK/pipeline_private_other.native"
+if [ "$private_hs" -eq 1 ] && grep -qx "Error: undefined local variable or method 'hidden' for top-level" "$WORK/pipeline_private_other.hosted" &&
+   [ ! -e "$WORK/pipeline_private_other.pv$EXE" ] && cmp -s "$WORK/pipeline_private_other.native" "$WORK/pipeline_private_other.hosted"; then
+  echo "  pipeline_private_other refused by hosted and native: $(cut -c8- "$WORK/pipeline_private_other.hosted")"
+else
+  echo "  FAIL: pipeline_private_other is not refused by both compilers with hosted's sentence"
+  cat "$WORK/pipeline_private_other.hosted"
+  grep -v '^\[phase\]' "$WORK/pipeline_private_other.pv.log" | head -4
+  status=1
 fi
 
 TOP_LEVEL_SRC="$REPO/src/compiler/semantic/top_level.iyi"
@@ -1260,6 +1281,12 @@ if [ "$decl_baseline" -eq 1 ]; then
   prove_mutation "a macro written again does not take the first one's place" "$TOP_LEVEL_SRC" \
     '          if macro_overrides?(a_macro, l[i])' '          if false' \
     -- decl_mutation lower_macro_redefined 2 || status=1
+  prove_mutation "a private top-level def is the program's" "$TOP_LEVEL_SRC" \
+    '      @program.add_private_def(node, written.filename)' '      target_type.add_def(node)' \
+    -- decl_mutation lower_decl_private 143 || status=1
+  prove_mutation "a private top-level macro is the program's" "$TOP_LEVEL_SRC" \
+    '      holder = @program.file_module(written.filename)' '      nil' \
+    -- decl_mutation lower_decl_private_macro 12 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2
   status=1
@@ -1280,6 +1307,9 @@ if [ "$r3_baseline" -eq 1 ]; then
     '      writer = @program.module_paths[file]? || TopLevelVisitor.relative_source(file)' \
     '      writer = TopLevelVisitor.relative_source(file)' \
     -- r3_mutation pipeline_r3_module || status=1
+  prove_mutation "a module's class method is named by the port's metaclass name, not hosted's" "$TOP_LEVEL_SRC" \
+    '        return "#{instance.to_s}:Module"' '        return type.to_s' \
+    -- r3_mutation pipeline_r3_module_method || status=1
   prove_mutation "a file may not replace its own definition" "$TOP_LEVEL_SRC" \
     '      return nil if file == here' '      nil' \
     -- r3_mutation own || status=1

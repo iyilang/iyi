@@ -13,7 +13,7 @@ import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, Gene
 import compiler/semantic/top_level::{InstanceVarInitializer}
 import compiler/semantic/top_level::{NoReturnType}
 import compiler/semantic/top_level::{LibFun, LibType}
-import compiler/semantic/top_level::{VoidType}
+import compiler/semantic/top_level::{FileModule, VoidType}
 import compiler/semantic/top_level::{TypeParameterType}
 import compiler/semantic/top_level::{normalize_path}
 import compiler/semantic/normalizer::{NormalizerProgram}
@@ -1940,6 +1940,9 @@ pub class MainVisitor < TypeNodeHost
     visited = Set(String).new
     collect_candidate_defs(rec_type, node.name, all_defs, visited)
     collect_scope_defs(rec_type, node.name, all_defs, visited) if all_defs.empty?
+    if privates = file_private_defs(node, node.name, all_defs)
+      all_defs = privates + all_defs
+    end
     zero_arg = all_defs.find { |d| d.args.empty? || (d.args.first.default_value != nil) }
     if zero_arg
       call = Call.new(nil, node.name).at(node)
@@ -3849,6 +3852,32 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Hosted lookup_matches_with_signature(owner : Program) (call.cr:507-521): a receiverless call whose lookup reaches
+  # the top level asks the private defs of the file it is written in first. These are the private defs of *name* in
+  # *site*'s file, when the scope's own defs (*found*) are none or the program's.
+  def file_private_defs(site : ASTNode, name : String, found : Array(Def)) : Array(Def)?
+    unless found.empty?
+      owner = @program.def_owner(found[0])
+      return nil if owner.nil? || owner.as(ModuleType).object_id != @program.object_id
+    end
+    if file = @program.file_module?(site.location)
+      return file.defs[name]?
+    end
+    nil
+  end
+
+  # The same for the arm lookup: the private scope of *call_node*'s file, when it has a def of *name* and the lookup
+  # reaches the top level (*lookup_in* is the program, or the levels found are none or the program's).
+  def file_private_level(lookup_in : Type, levels : Array(Type), name : String, call_node : Call) : FileModule?
+    return nil unless call_node.obj.nil?
+    file = @program.file_module?(call_node.location)
+    return nil if file.nil?
+    return nil unless file.as(FileModule).defs.has_key?(name)
+    return file if lookup_in.is_a?(SemanticProgram) || levels.empty?
+    return file if levels.size == 1 && levels[0].object_id == @program.object_id
+    nil
+  end
+
   def format_method_display_name(rec_type : Type, name : String) : String
     if rec_type.is_a?(SemanticProgram)
       name
@@ -3871,6 +3900,10 @@ pub class MainVisitor < TypeNodeHost
       s
     end
     method_name = format_method_display_name(rec_type, d.name)
+    # Hosted lists a private top-level def under its file's scope, a metaclass named by the file: `/path/f.iyi.name`.
+    if scope = @program.private_def_scope(d)
+      method_name = "#{scope.name}.#{d.name}"
+    end
     "#{method_name}(#{args_strs.join(", ")})"
   end
 
@@ -4095,8 +4128,19 @@ pub class MainVisitor < TypeNodeHost
         end
       end
     end
-    found = lookup_arm_levels(levels, owner, name, args, call_node, walk, signature)
-    return found if found.error || !found.empty?
+    # A file's private defs come before the program's; the program's are asked when none of those matches, and with
+    # none of the name, the private lookup's answer stands (hosted then finds nothing more).
+    private_level = file_private_level(lookup_in, levels, name, call_node)
+    found = Matches.new([] of Match, false)
+    if file_level = private_level
+      found = lookup_arm_levels([file_level.as(Type)] of Type, @program, name, args, call_node, walk, signature)
+      return found if found.error || !found.empty?
+    end
+    program_asked = private_level.nil? || !levels.empty?
+    if program_asked
+      found = lookup_arm_levels(levels, owner, name, args, call_node, walk, signature)
+      return found if found.error || !found.empty?
+    end
     named_nodes = [] of ASTNode
     named_arg_types = [] of Type
     if named = call_node.named_args
@@ -4110,7 +4154,13 @@ pub class MainVisitor < TypeNodeHost
     end
     signature.autocast_nodes = args
     signature.named_autocast_nodes = named_nodes
-    widened = lookup_arm_levels(levels, owner, name, args, call_node, walk, signature)
+    widened = Matches.new([] of Match, false)
+    if file_level = private_level
+      widened = lookup_arm_levels([file_level.as(Type)] of Type, @program, name, args, call_node, walk, signature)
+    end
+    if program_asked && widened.error.nil? && widened.matches.empty?
+      widened = lookup_arm_levels(levels, owner, name, args, call_node, walk, signature)
+    end
     signature.autocast_nodes = nil
     signature.named_autocast_nodes = nil
     if widened.matches.size > 1
@@ -4496,6 +4546,20 @@ pub class MainVisitor < TypeNodeHost
       if owner = (candidates.empty? ? nil : @program.def_owner(candidates.first))
         diagnostic_type = owner
       end
+    end
+    # Hosted call_error.cr:371-379: the private defs of the call's file follow the program's.
+    if call_node.obj.nil? && (privates = file_private_defs(call_node, name, candidates))
+      diagnostic_type = @program if candidates.empty?
+      privates.each { |d| candidates << d }
+    end
+    if candidates.empty? && call_node.obj.nil?
+      # Hosted raise_undefined_method (call_error.cr:1592-1618): no def of the name reaches a receiverless call. Without
+      # arguments or parentheses it may have meant a local variable; the program's scope is `top-level`.
+      kind = args.empty? && !call_node.has_parentheses ? "undefined local variable or method" : "undefined method"
+      owner_name = TopLevelVisitor.hosted_type_name(diagnostic_type)
+      owner_name = "top-level" if owner_name == "<Program>"
+      refuse_call(call_node, "#{kind} '#{name}' for #{owner_name}")
+      return nil
     end
     # Preserve the unfiltered overloads for arity diagnostics. An empty
     # count_matches means the arguments have the wrong count, not that their
@@ -6312,7 +6376,7 @@ pub class MainVisitor < TypeNodeHost
         seen = Set(String).new
         collect_candidate_defs(rec_type, node.name, own, seen)
         collect_scope_defs(rec_type, node.name, own, seen) if own.empty?
-        return visit_global_fun_call(node, global_fun) if own.empty?
+        return visit_global_fun_call(node, global_fun) if own.empty? && file_private_defs(node, node.name, own).nil?
       end
     end
     if @speculation.depth > 0 && @speculation.recursive_frames.any?(&.cyclic)
@@ -6352,6 +6416,11 @@ pub class MainVisitor < TypeNodeHost
       owner = @program.def_owner(current.as(Def))
       raise "BUG: expansion call has no defining owner" if owner.nil?
       lookup_owner = body_lookup_owner(owner.as(ModuleType), rec_type)
+      # Hosted lookup_matches_checking_expansion: the expansion resolves in its def's original owner, which for a
+      # private top-level def is its file's scope.
+      if scope = @program.private_def_scope(current.as(Def))
+        lookup_owner = scope
+      end
       found = lookup_call_arms(lookup_owner, rec_type, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
       unless found.cover_all?
         if message = found.error

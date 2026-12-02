@@ -1,0 +1,8 @@
+# This file's own `pm`.
+private macro pm
+  2
+end
+
+def other : Int32
+  pm
+end

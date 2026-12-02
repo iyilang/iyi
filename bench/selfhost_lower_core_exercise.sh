@@ -894,8 +894,8 @@ folded_const_check() {
   awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); if (a[2] != b[2] || b[2] == 0 || c[2] != 1) bad=1; n++ } END { exit (bad || n == 0) }' "$WORK/const-fold-mut.out"
 }
 prove_mutation "integer constant expressions are not folded" "$REPO/src/compiler/lower/const.iyi" \
-  '  result = MathInterpreter.new(nil, ConstPaths.new(low, namespace.as(ModuleType))).interpret(const.value)' '  return nil
-  result = MathInterpreter.new(nil, ConstPaths.new(low, namespace.as(ModuleType))).interpret(const.value)' -- folded_const_check || status=1
+  '  result = fold_constant(low, const)' '  return nil
+  result = fold_constant(low, const)' -- folded_const_check || status=1
 
 # An integer constant whose expression reads another module's constant folds through that path, as the hosted
 # MathInterpreter's lookup does. A fold that cannot read paths leaves the operator call to its named refusal.

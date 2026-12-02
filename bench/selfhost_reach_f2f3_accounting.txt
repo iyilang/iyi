@@ -1,0 +1,160 @@
+== hello: old 999 new 994 lost 5 gained 0
+  #__iyi_hash_key()	string.iyi:20 private HASH_KEY = __iyi_hash_key	hosted-IR:absent
+  Atomic(Int32)#initialize(Int32)	prelude.iyi:12759 WRITER = Atomic(Int32).new(0)	hosted-IR:absent
+  Atomic(Int32).class#allocate()	prelude.iyi:12759 WRITER	hosted-IR:absent
+  Atomic(Int32).class#new(Int32)	prelude.iyi:12759 WRITER	hosted-IR:absent
+  GC.class#add_finalizer(Atomic(Int32))	prelude.iyi:12759 WRITER (Atomic.new)	hosted-IR:absent
+== root: old 960 new 955 lost 5 gained 0
+  #__iyi_hash_key()	string.iyi:20 private HASH_KEY = __iyi_hash_key	hosted-IR:absent
+  Atomic(Int32)#initialize(Int32)	prelude.iyi:12759 WRITER = Atomic(Int32).new(0)	hosted-IR:absent
+  Atomic(Int32).class#allocate()	prelude.iyi:12759 WRITER	hosted-IR:absent
+  Atomic(Int32).class#new(Int32)	prelude.iyi:12759 WRITER	hosted-IR:absent
+  GC.class#add_finalizer(Atomic(Int32))	prelude.iyi:12759 WRITER (Atomic.new)	hosted-IR:absent
+== def_body_if: old 964 new 959 lost 5 gained 0
+  #__iyi_hash_key()	string.iyi:20 private HASH_KEY = __iyi_hash_key	hosted-IR:absent
+  Atomic(Int32)#initialize(Int32)	prelude.iyi:12759 WRITER = Atomic(Int32).new(0)	hosted-IR:absent
+  Atomic(Int32).class#allocate()	prelude.iyi:12759 WRITER	hosted-IR:absent
+  Atomic(Int32).class#new(Int32)	prelude.iyi:12759 WRITER	hosted-IR:absent
+  GC.class#add_finalizer(Atomic(Int32))	prelude.iyi:12759 WRITER (Atomic.new)	hosted-IR:absent
+== def_body_seq: old 964 new 959 lost 5 gained 0
+  #__iyi_hash_key()	string.iyi:20 private HASH_KEY = __iyi_hash_key	hosted-IR:absent
+  Atomic(Int32)#initialize(Int32)	prelude.iyi:12759 WRITER = Atomic(Int32).new(0)	hosted-IR:absent
+  Atomic(Int32).class#allocate()	prelude.iyi:12759 WRITER	hosted-IR:absent
+  Atomic(Int32).class#new(Int32)	prelude.iyi:12759 WRITER	hosted-IR:absent
+  GC.class#add_finalizer(Atomic(Int32))	prelude.iyi:12759 WRITER (Atomic.new)	hosted-IR:absent
+== def_if_branch: old 964 new 959 lost 5 gained 0
+  #__iyi_hash_key()	string.iyi:20 private HASH_KEY = __iyi_hash_key	hosted-IR:absent
+  Atomic(Int32)#initialize(Int32)	prelude.iyi:12759 WRITER = Atomic(Int32).new(0)	hosted-IR:absent
+  Atomic(Int32).class#allocate()	prelude.iyi:12759 WRITER	hosted-IR:absent
+  Atomic(Int32).class#new(Int32)	prelude.iyi:12759 WRITER	hosted-IR:absent
+  GC.class#add_finalizer(Atomic(Int32))	prelude.iyi:12759 WRITER (Atomic.new)	hosted-IR:absent
+== def_while_body: old 964 new 959 lost 5 gained 0
+  #__iyi_hash_key()	string.iyi:20 private HASH_KEY = __iyi_hash_key	hosted-IR:absent
+  Atomic(Int32)#initialize(Int32)	prelude.iyi:12759 WRITER = Atomic(Int32).new(0)	hosted-IR:absent
+  Atomic(Int32).class#allocate()	prelude.iyi:12759 WRITER	hosted-IR:absent
+  Atomic(Int32).class#new(Int32)	prelude.iyi:12759 WRITER	hosted-IR:absent
+  GC.class#add_finalizer(Atomic(Int32))	prelude.iyi:12759 WRITER (Atomic.new)	hosted-IR:absent
+== top_if_class: old 959 new 954 lost 5 gained 0
+  #__iyi_hash_key()	string.iyi:20 private HASH_KEY = __iyi_hash_key	hosted-IR:absent
+  Atomic(Int32)#initialize(Int32)	prelude.iyi:12759 WRITER = Atomic(Int32).new(0)	hosted-IR:absent
+  Atomic(Int32).class#allocate()	prelude.iyi:12759 WRITER	hosted-IR:absent
+  Atomic(Int32).class#new(Int32)	prelude.iyi:12759 WRITER	hosted-IR:absent
+  GC.class#add_finalizer(Atomic(Int32))	prelude.iyi:12759 WRITER (Atomic.new)	hosted-IR:absent
+== const_value_if: old 959 new 954 lost 5 gained 0
+  #__iyi_hash_key()	string.iyi:20 private HASH_KEY = __iyi_hash_key	hosted-IR:absent
+  Atomic(Int32)#initialize(Int32)	prelude.iyi:12759 WRITER = Atomic(Int32).new(0)	hosted-IR:absent
+  Atomic(Int32).class#allocate()	prelude.iyi:12759 WRITER	hosted-IR:absent
+  Atomic(Int32).class#new(Int32)	prelude.iyi:12759 WRITER	hosted-IR:absent
+  GC.class#add_finalizer(Atomic(Int32))	prelude.iyi:12759 WRITER (Atomic.new)	hosted-IR:absent
+== fun_body_local_across: old 958 new 953 lost 5 gained 0
+  #__iyi_hash_key()	string.iyi:20 private HASH_KEY = __iyi_hash_key	hosted-IR:absent
+  Atomic(Int32)#initialize(Int32)	prelude.iyi:12759 WRITER = Atomic(Int32).new(0)	hosted-IR:absent
+  Atomic(Int32).class#allocate()	prelude.iyi:12759 WRITER	hosted-IR:absent
+  Atomic(Int32).class#new(Int32)	prelude.iyi:12759 WRITER	hosted-IR:absent
+  GC.class#add_finalizer(Atomic(Int32))	prelude.iyi:12759 WRITER (Atomic.new)	hosted-IR:absent
+== parse: old 5238 new 5134 lost 104 gained 0
+  Atomic(Int32)#initialize(Int32)	prelude.iyi:12759 WRITER = Atomic(Int32).new(0)	hosted-IR:absent
+  Atomic(Int32).class#allocate()	prelude.iyi:12759 WRITER	hosted-IR:absent
+  Atomic(Int32).class#new(Int32)	prelude.iyi:12759 WRITER	hosted-IR:absent
+  Compiler::Foundation::Errors::SyntaxException#column_number()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Foundation::Errors::SyntaxException#filename()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Foundation::Errors::SyntaxException#line_number()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Foundation::Errors::SyntaxException#message()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Foundation::Errors::SyntaxException#size()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Foundation::Location::Location#macro_expansion()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Foundation::Location::Location#site_line()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::ASTNode+#doc()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::ASTNode+#visibility()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Annotation#iyi_file_mark()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Block#fun_literal()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Block#unpacks()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Break#target()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Call#expanded()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Call#expansion()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Call#iyi_group()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Call#iyi_synthetic()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Call#name_location()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Cast#upcast()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Def#always_inline()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Def#calls_initialize()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Def#calls_previous_def()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Def#calls_super()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Def#captured_block()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Def#iyi_defer()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Def#macro_yields()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Def#next()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Def#no_inline()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Def#no_preempt()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Def#previous()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Def#share_annotated()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Def#unsafe_contract()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Def#uses_block_arg()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::ExceptionHandler#else_location()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::ExceptionHandler#ensure_location()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::ExceptionHandler#implicit()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::ExceptionHandler#iyi_defer()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::FunDef#varargs()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::If#falsey()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::If#from_and()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::If#from_or()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::If#iyi_definition_probe()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::If#truthy()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::ImplDef#type_var_bounds()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::ImportDecl#name_locations()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::IsA#error_construct()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::ModuleDef#iyi_unit()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Next#target()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::NilableCast#upcast()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::NumberLiteral#value()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::OpAssign#name_location()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Path#iyi_synthetic()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Primitive#extra()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Return#from_propagate()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Ast::Return#target()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Lexer::Lexer+#column_number()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Lexer::Lexer+#comment_is_doc()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Lexer::Lexer+#comments_enabled()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Lexer::Lexer+#count_whitespace()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Lexer::Lexer+#doc_enabled()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Lexer::Lexer+#filename()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Lexer::Lexer+#iyi()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Lexer::Lexer+#line_number()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Lexer::Lexer+#macro_expansion()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Lexer::Lexer+#macro_site_line()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Lexer::Lexer+#slash_is_regex()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Lexer::Lexer+#source()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Lexer::Lexer+#token()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Lexer::Lexer+#wants_def_or_macro_name()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Lexer::Lexer+#wants_raw()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Lexer::Lexer+#wants_regex()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Lexer::Lexer+#wants_symbol()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::CallArgs#stopped_on_do_after_space()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#assigned_vars()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#block_arg_name()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#call_args_start_locations()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#calls_initialize()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#calls_previous_def()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#calls_super()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#def_nest()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#definition_macro_yields()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#doc_enabled()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#fun_nest()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#in_macro_expression()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#inside_c_struct()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#inside_defer()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#inside_trait_or_impl()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#is_constant_assignment()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#iyi_source_only()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#no_type_declaration()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#stop_on_do()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#stop_on_yield()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#temp_arg_count()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#type_nest()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#unclosed_stack()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#uses_block_arg()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#var_scopes()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#visibility()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Parser::Parser#wants_doc()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  Compiler::Syntax::Token::MacroState#heredocs()	macro-written getter/property (F3: no definition probe)	hosted-IR:absent
+  GC.class#add_finalizer(Atomic(Int32))	prelude.iyi:12759 WRITER (Atomic.new)	hosted-IR:absent
+UNACCOUNTED 0

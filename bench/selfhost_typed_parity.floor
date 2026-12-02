@@ -279,8 +279,8 @@ src/iyi/heap_verify.iyi 0
 src/iyi/io.iyi 63
 # The Windows {% if flag?(:win32) %} arm in IyiIO#initialize introduces a local
 # `handle`: the port then types IyiIO#handle as Int64 where the oracle records Nil.
-# CI's Windows host (x86-64) measures 61 of 75 (run 46081444018).
-src/iyi/io.iyi@windows 61
+# CI's Windows host (x86-64) measures 63 of 75 (run 46961029221).
+src/iyi/io.iyi@windows 63
 src/iyi/macros.iyi 5
 src/iyi/number.iyi 40
 src/iyi/object.iyi 30

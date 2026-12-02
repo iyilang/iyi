@@ -397,7 +397,7 @@ src/std/process.iyi@linux 156
 src/std/process.iyi@windows 152
 src/std/qpack.iyi 91
 src/std/quic.iyi 384
-src/std/random.iyi 65
+src/std/random.iyi 67
 src/std/random.iyi@linux 69
 src/std/reference_storage.iyi 13
 src/std/regex.iyi 194

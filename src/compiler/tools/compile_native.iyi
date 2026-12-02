@@ -2,7 +2,7 @@
 # for aarch64-apple-darwin, the default, a static ELF for x86_64-unknown-linux-gnu, or a PE32+ console executable
 # for x86_64-pc-windows-msvc. The target is chosen by --target on any host: the linkers read nothing of the host.
 #
-#   iyi-compile-native <program.iyi> -o <exe> [--backend native] [--target aarch64-apple-darwin|x86_64-unknown-linux-gnu|x86_64-pc-windows-msvc]
+#   iyi-compile-native <program.iyi> -o <exe> [--backend native] [--target aarch64-apple-darwin|x86_64-unknown-linux-gnu|x86_64-pc-windows-msvc] [-O0|-O3|--release]
 #   iyi-compile-native <program.ir>  -o <exe> [--target aarch64-apple-darwin|x86_64-unknown-linux-gnu|x86_64-pc-windows-msvc]
 #   iyi-compile-native <program.ir>  -o <exe>   with <program.ir>.imports beside it: one library per line, loaded too
 #   iyi-compile-native <program.iyi> -o <exe> --probe-phase   prints the phase each stage reached, and writes no executable on a refusal
@@ -24,6 +24,7 @@ module compiler/tools/compile_native
 import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/module::{Module}
 import compiler/ir/verifier::{verify}
+import compiler/ir/opt/pipeline::{OptTier}
 import compiler/native/driver::{link_native_program, elf_program?, pe_program?, native_runtime_text}
 import compiler/native/rt/start_wasm32_text::{start_wasm32_ir}
 import compiler/native/wasm/codegen::{compile_wasm}
@@ -92,7 +93,7 @@ module CompileNative
     IyiFiber.stack_bytes = PHASE_STACK_BYTES
     args = Program.args
     if args.size < 3 || args[1] != "-o"
-      fail("usage: iyi-compile-native <program.iyi|program.ir> -o <exe> [--backend native] [--target #{TARGET}]")
+      fail("usage: iyi-compile-native <program.iyi|program.ir> -o <exe> [--backend native] [--target #{TARGET}] [-O0|-O3|--release]")
     end
     input = args[0]
     output = args[2]
@@ -106,6 +107,7 @@ module CompileNative
     keep_going = false
     stub_refused = false
     stub_also = [] of String
+    opt_tier = OptTier::None
     i = 3
     while i < args.size
       if args[i] == "--target" && i + 1 < args.size
@@ -150,6 +152,14 @@ module CompileNative
       elsif args[i] == "--emit" && i + 1 < args.size && args[i + 1] == "ir"
         emit_ir = true
         i = i + 2
+      elsif args[i] == "-O0"
+        opt_tier = OptTier::None
+        i = i + 1
+      elsif args[i] == "--release" || args[i] == "-O3"
+        opt_tier = OptTier::Release
+        i = i + 1
+      elsif args[i] == "-O1" || args[i] == "-O2" || args[i] == "-Os" || args[i] == "-Oz"
+        fail("-O #{args[i][2..-1]} is not in the self-hosted compiler yet")
       else
         fail("unknown argument #{args[i]}")
       end
@@ -181,6 +191,7 @@ module CompileNative
       config.keep_going = keep_going
       config.stub_refused = stub_refused
       config.stub_also = stub_also
+      config.opt_tier = opt_tier
       loader = Loader.new
       loader.load_prelude = prelude
       compiler = Compiler.new(config, loader, NativeBackend.new)

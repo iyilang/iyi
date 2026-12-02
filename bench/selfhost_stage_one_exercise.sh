@@ -418,7 +418,6 @@ check_unsupported_options() {
   refuse_build --ll --ll || failed=1
   refuse_build --x86-asm-syntax --x86-asm-syntax intel || failed=1
   refuse_build --debug --debug || failed=1
-  refuse_build --release --release || failed=1
   local flag flag_file
   for flag in stale-key stale-accept stale-block stale-dump-elements stale-inputs; do
     flag_file="$WORK/out/$flag"
@@ -434,7 +433,10 @@ check_unsupported_options() {
       failed=1
     fi
   done
-  refuse_build -O -O 2 || failed=1
+  local level
+  for level in 1 2 s z; do
+    refuse_build "-O $level is not in the self-hosted compiler yet" -O "$level" || failed=1
+  done
   refuse_build -D -D CUSTOM || failed=1
   refuse_build --mcpu --mcpu generic || failed=1
   refuse_build --mattr --mattr +test || failed=1
@@ -482,6 +484,17 @@ check_accepted_options() {
     { show_failure "accepted options exited $RC"; return 1; }
   execute_native "$WORK/out/accepted$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout" || return 1
+  # The release tier: --release and -O 3 build the same program, and it runs as the plain build does.
+  local release_flag
+  for release_flag in --release '-O 3'; do
+    # shellcheck disable=SC2086 # the flag and its level are two arguments
+    invoke_stage1 build -o "$WORK/out/accepted-release$EXE" $release_flag ${static_option[@]+"${static_option[@]}"} "$REPO/samples/iyi/hello.iyi"
+    [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
+      { show_failure "$release_flag build exited $RC"; return 1; }
+    execute_native "$WORK/out/accepted-release$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
+      cmp -s "$WORK/hello.expected" "$WORK/native.stdout" ||
+      { show_failure "$release_flag hello differs from the plain build's output or status"; return 1; }
+  done
   # An empty-prelude program. darwin's calls libSystem's getpid; an x86_64 Linux program links no libc but its
   # C subset, and the PE linker's import table lists no getpid (check_calls_c holds both refusals), so Linux and
   # Windows build one that calls nothing.

@@ -35,6 +35,7 @@ import compiler/lower/proc::{relative_filename}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{LayoutError}
 import compiler/ir/verifier::{verify}
+import compiler/ir/opt/pipeline::{OptTier, PassOptions, tier_passes, run_passes}
 import compiler/ir/printer::{print}
 import std/file
 alias PlatformTarget = ::Compiler::Platform::Target::Target
@@ -59,6 +60,7 @@ pub struct CompilerConfig
   property keep_going : Bool
   property stub_refused : Bool
   property stub_also : Array(String)
+  property opt_tier : OptTier
 
   def initialize(
     @output_filename : String = "a.out",
@@ -73,6 +75,7 @@ pub struct CompilerConfig
     @keep_going : Bool = false,
     @stub_refused : Bool = false,
     @stub_also : Array(String) = [] of String,
+    @opt_tier : OptTier = OptTier::None,
   )
   end
 end
@@ -330,7 +333,7 @@ pub class Compiler
     return CompileResult.new(@config.output_filename, "", [] of ModuleInfo) if built.nil?
     mod = built
     links = @typed_links
-    reached = "verify"
+    reached = tier_passes(@config.opt_tier).empty? ? "verify" : "opt"
     if @emit_ir
       File.write(@config.output_filename, print(mod))
       return CompileResult.new(@config.output_filename, "", resolved_modules)
@@ -465,6 +468,26 @@ pub class Compiler
       return nil
     end
     reached = typed_pass("verify")
+
+    # The optimizer runs between the verifier and the back end. A tier with no passes (the default) is no phase at
+    # all: nothing is printed for it and the module is not verified a second time.
+    passes = tier_passes(@config.opt_tier)
+    unless passes.empty?
+      typed_start("opt")
+      options = PassOptions.from_env
+      if refusal = run_passes(mod, passes, options)
+        typed_refuse("opt", reached, refusal)
+        return nil
+      end
+      unless options.verify_each
+        opt_errors = verify(mod)
+        unless opt_errors.empty?
+          typed_refuse("opt", reached, "the IR verifier refused the module: " + opt_errors[0].to_s)
+          return nil
+        end
+      end
+      reached = typed_pass("opt")
+    end
     if @config.stub_refused
       lines = [] of String
       stubbed_defs.each do |name, reason|

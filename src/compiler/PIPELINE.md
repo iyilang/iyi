@@ -3,12 +3,19 @@
 The typed pipeline takes one program from source to a native executable through the typed analysis
 and the typed lowering, with no LLVM and no host tool. It is `compile_typed` in `compiler/compiler.iyi`
 and the program assembly in `compiler/lower/program.iyi`, reached from `iyi-compile-native <program.iyi>
--o <exe> --pipeline typed [--prelude] [--probe-phase] [--keep-going] [--emit ir]`. The default pipeline is
-still the codegen path; the integrator flips it.
+-o <exe> --pipeline typed [--prelude] [--probe-phase] [--keep-going] [--emit ir] [-O0|-O3|--release]`. The default
+pipeline is still the codegen path; the integrator flips it.
 
-Phases, in order: `parse`, `declarations`, `bodies`, `lower`, `verify`, `native`, `link`. With
+Phases, in order: `parse`, `declarations`, `bodies`, `lower`, `verify`, `opt`, `native`, `link`. With
 `--probe-phase` each phase prints `[phase] X: start`, then `[phase] X: pass` when it passes. A refusal
 prints `X: fail: <message>` and `reached: <last pass>` and writes no output.
+
+The `opt` phase runs the optimizer tier the build names (`tier_passes` in `compiler/ir/opt/pipeline.iyi`), then
+verifies the module again. `--release` and `-O3` name the release tier. With no `-O` flag, and with `-O0`, no pass
+runs: there is no `opt` phase in the trace and the build writes the bytes it wrote before the tiers were wired.
+`-O1`, `-O2`, `-Os` and `-Oz` are refused by name. The command (`iyi build`) takes `--release`, `-O 3` and `-O 0`
+the same way. `IYI_VERIFY_PASSES=1` verifies after every pass and `IYI_TIME_PASSES=1` prints each pass's time.
+`bench/native_opt_pipeline_exercise.sh` holds all of this.
 
 `--keep-going` (probe only) switches the body typer to total mode before the bodies phase: a construct it
 cannot type is recorded on its node with its reason, and typing goes on. After the bodies phase the tool prints

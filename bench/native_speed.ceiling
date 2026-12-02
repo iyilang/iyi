@@ -1,0 +1,29 @@
+# native speed ceilings (bench/native_speed_exercise.sh): <workload> <mode> <metric> <ratio>, ratio = native / hosted LLVM
+# in the matched mode. A ceiling may only fall: NATIVE_SPEED_LOWER=1 lowers each measured row to its measured ratio, and
+# adds an instruction row for a pair whose counts repeat within half a percent over five runs; nothing raises one. A row
+# passes while ratio <= ceiling * (1 + scale * noise[metric]).
+#
+# The rows are instruction ratios: the same on another machine and under another load, and moved only by the LLVM the
+# hosted compiler links (22.1.8 where these were measured). The pairs with no row here are of allocating workloads
+# whose instruction counts differ from run to run by more than half a percent; the gate prints their ratios and
+# judges only their results.
+noise cycles 0.05
+noise cpu 0.10
+noise instructions 0.05
+noise wall 0.10
+noise footprint 0.10
+append default instructions 0.74
+arith default instructions 0.83
+arith release instructions 1.91
+bitset default instructions 0.90
+bitset release instructions 5.38
+copy256 default instructions 0.74
+copy256 release instructions 77.18
+dispatch default instructions 0.81
+dispatch release instructions 4.43
+fannkuch default instructions 0.74
+fannkuch release instructions 2.36
+nbody default instructions 0.69
+nbody release instructions 2.63
+strcmp default instructions 0.80
+strcmp release instructions 2.40

@@ -2,6 +2,7 @@
 module compiler/macros/interpreter
 
 import compiler/syntax/ast::{ASTNode, And, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
+import compiler/foundation/location::{Location, SourceSpan}
 import compiler/syntax/token::{NumberKind}
 import compiler/macros/ast::{MacroId, TypeNode}
 import compiler/macros/type_facts::{MacroTypeFacts}
@@ -67,10 +68,10 @@ pub class MacroInterpreter
   property macro_file : String = ""
   @path_lookup : Proc(Path, ASTNode?)?
   property host_flags : Array(String)? = nil
-  # The byte ranges of the output that are source pasted in place, a yielded block: hosted writes them under
-  # location pragmas (interpreter.cr visit(MacroExpression)), so their nodes read from the source file, not the
+  # The stretches of the output that are source pasted in place (SourceSpan): hosted writes a value written in a
+  # file under location pragmas (interpreter.cr visit(MacroExpression)), so its nodes read from that file, not the
   # expansion's virtual file.
-  getter source_spans : Array(Tuple(Int32, Int32)) = [] of Tuple(Int32, Int32)
+  getter source_spans : Array(SourceSpan) = [] of SourceSpan
 
   # `flags` is the flag set `flag?` answers from. Left out, it is the host's,
   # as the hosted interpreter's default is. `scope_name` is what `@type` and
@@ -1098,6 +1099,22 @@ pub class MacroInterpreter
     Nop.new
   end
 
+  # Where a value `{{ }}` pastes was written, when that is a file: hosted writes such a value under location pragmas
+  # (interpreter.cr visit(MacroExpression): `@last.location` with a String filename, or a yielded block, whose
+  # nodes each set their own). A value a macro's expansion wrote stays in the expansion.
+  def self.pasted_location(val : ASTNode, is_yield : Bool) : Location?
+    loc = val.location
+    if loc.nil? && is_yield && val.is_a?(Expressions)
+      if first = val.as(Expressions).expressions.first?
+        loc = first.location
+      end
+    end
+    return nil unless loc
+    written = loc.as(Location)
+    return nil if written.macro_expansion || written.filename.empty?
+    written
+  end
+
   def interpret(node : ASTNode) : ASTNode
     return @last if halted?
 
@@ -1131,15 +1148,26 @@ pub class MacroInterpreter
         elsif val.is_a?(SymbolLiteral)
           @str << MacroMethods.symbol_text(val.as(SymbolLiteral).value)
         else
-          if me.exp.is_a?(Yield)
-            # The hosted compiler writes a yielded block as `begin ... end`, read from the source file.
-            start = @str.to_s.bytesize
+          is_yield = me.exp.is_a?(Yield)
+          pasted = MacroInterpreter.pasted_location(val, is_yield)
+          start = 0
+          shift = 0
+          if written = pasted
+            out = @str.to_s
+            # A yielded block's own first line follows the `begin` line, which stays the expansion's.
+            start = out.bytesize + (is_yield ? 6 : 0)
+            shift = written.line_number - (out.count('\n') + (is_yield ? 2 : 1))
+          end
+          if is_yield
+            # The hosted compiler writes a yielded block as `begin ... end`.
             @str << "begin\n"
             val.to_s(@str)
             @str << " end"
-            @source_spans << {start, @str.to_s.bytesize}
           else
             val.to_s(@str)
+          end
+          if written = pasted
+            @source_spans << SourceSpan.new(start, @str.to_s.bytesize, written.filename, shift)
           end
         end
       end

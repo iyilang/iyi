@@ -1614,7 +1614,7 @@ prove_mutation "a receiverless generated new in a bare generic class method is n
 # fixtures: initializers typed in full before the definition probes (instance variables, then class variables, the
 # simple literals of every owner first; a def an initializer calls is typed then; a replaced class-variable value never),
 # a constant's symbol numbered at its first read and never when unread, a def a macro writes left unprobed, and a def
-# in the block a macro yields probed.
+# in the block a macro yields or in the argument a macro pastes probed.
 SYMBOL_FIXTURES="lowcall_symbol_ivar_init lowcall_symbol_ivar_call lowcall_symbol_cvar_init lowcall_symbol_const_used lowcall_symbol_const_unused lowcall_symbol_macro_def"
 SYMBOL_FIXTURES="$SYMBOL_FIXTURES lowcall_symbol_cvar_owners lowcall_symbol_cvar_twice lowcall_symbol_macro_yield"
 symbol_table_names() {
@@ -1655,9 +1655,11 @@ if symbol_check; then
     $'    end\n    owners.each do |owner|\n      cvars[owner.object_id].each { |entry| pretype_initializer(entry[1], owner) unless simple_literal?(entry[1]) }' \
     $'      cvars[owner.object_id].each { |entry| pretype_initializer(entry[1], owner) unless simple_literal?(entry[1]) }' -- symbol_check || status=1
   prove_mutation "a class-variable value a later one replaced is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    ' || @program.replaced_initializers.has_key?(value.object_id)' '' -- symbol_check || status=1
-  prove_mutation "a def in the block a macro yields is read as the expansion's, not probed" "$REPO/src/compiler/syntax/lexer.iyi" \
-    '    @token.macro_expansion = @macro_expansion && !@source_spans.any? { |span| span[0] <= @pos && @pos < span[1] }' '    @token.macro_expansion = @macro_expansion' -- symbol_check || status=1
+    '      if @program.replaced_initializers.has_key?(node.value.object_id)' '      if false' -- symbol_check || status=1
+  prove_mutation "a def in the block a macro yields is read as the expansion's, not probed" "$REPO/src/compiler/macros/interpreter.iyi" \
+    '            @source_spans << SourceSpan.new(start, @str.to_s.bytesize, written.filename, shift)' '            nil' -- symbol_check || status=1
+  prove_mutation "a def a macro pastes from its argument (\`{{ definition }}\`) is read as the expansion's, not probed" "$REPO/src/compiler/macros/interpreter.iyi" \
+    '          pasted = MacroInterpreter.pasted_location(val, is_yield)' '          pasted = is_yield ? MacroInterpreter.pasted_location(val, is_yield) : nil' -- symbol_check || status=1
   prove_mutation "an initializer that calls a def is left to the main pass" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    return if @program.pretyped_initializers.has_key?(value.object_id)' '    return if @program.pretyped_initializers.has_key?(value.object_id) || value.is_a?(Call)' -- symbol_check || status=1
   prove_mutation "a constant's value is typed where it is written" "$REPO/src/compiler/semantic/main_visitor.iyi" \

@@ -68,3 +68,18 @@ pub struct Location
     self >= min && self <= max
   end
 end
+
+# A stretch of a macro's expansion that is source pasted in place: a `{{ x }}` whose value was written in a file, a
+# yielded block among them. Hosted writes such a value under location pragmas (interpreter.cr visit(MacroExpression)),
+# so its nodes are read from that file, not the expansion's VirtualFile. Bytes [start, finish) of the expansion; a
+# token there is in *filename*, at its expansion line plus *line_shift* (the value's first line is the line it was
+# written on; the lines after it follow the expansion's layout, where hosted sets each node's own line).
+pub struct SourceSpan
+  getter start : Int32
+  getter finish : Int32
+  getter filename : String
+  getter line_shift : Int32
+
+  def initialize(@start : Int32, @finish : Int32, @filename : String, @line_shift : Int32)
+  end
+end

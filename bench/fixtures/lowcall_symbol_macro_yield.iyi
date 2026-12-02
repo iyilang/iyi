@@ -1,13 +1,22 @@
-# A def written in the block a macro yields (`{{ yield }}`) is pasted from the source file (hosted location
-# pragmas), so it is probed like a def written there: `:wrapped` and `:plain` are numbered before `:first`.
+# A def written in the block a macro yields (`{{ yield }}`), or passed to a macro that pastes it (`{{ definition }}`),
+# is pasted from the source file (hosted location pragmas), so it is probed like a def written there: `:wrapped`,
+# `:pasted` and `:plain` are numbered before `:first`.
 macro wrap
   {{ yield }}
+end
+
+macro paste(definition)
+  {{ definition }}
 end
 
 wrap do
   def wrapped : Symbol
     :wrapped
   end
+end
+
+paste def pasted : Symbol
+  :pasted
 end
 
 def plain : Symbol

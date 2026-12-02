@@ -7,7 +7,7 @@ pub import compiler/foundation/errors
 pub import compiler/foundation/enums
 pub import compiler/foundation/string_pool
 pub import compiler/syntax/token
-import compiler/foundation/location::{Location}
+import compiler/foundation/location::{Location, SourceSpan}
 import compiler/foundation/errors::{SyntaxException}
 import compiler/foundation/string_pool::{StringPool}
 import compiler/syntax/token::{Token, TokenKind, Keyword, NumberKind, DelimiterKind, DelimiterState, MacroState, MacroKeywordState}
@@ -70,9 +70,9 @@ pub class Lexer
   property filename : String
   # Whether the source is a macro's expansion: every location read from it says so.
   property macro_expansion : Bool = false
-  # Byte ranges of an expansion that are source pasted in place (a yielded block): a token in one is read
-  # from the source file, as hosted's location pragmas make it, so it is not marked a macro expansion.
-  property source_spans : Array(Tuple(Int32, Int32)) = [] of Tuple(Int32, Int32)
+  # The stretches of an expansion that are source pasted in place (SourceSpan): a token in one is read from its
+  # source file, as hosted's location pragmas make it, so it is not marked a macro expansion.
+  property source_spans : Array(SourceSpan) = [] of SourceSpan
   # For an expansion, the line of the outermost site that expanded it (Location#site_line).
   property macro_site_line : Int32 = 0
   getter source : String
@@ -274,13 +274,30 @@ pub class Lexer
     @token.line_number = @line_number
     @token.column_number = @column_number
     @token.filename = @filename
-    @token.macro_expansion = @macro_expansion && !@source_spans.any? { |span| span[0] <= @pos && @pos < span[1] }
+    @token.macro_expansion = @macro_expansion
+    if span = source_span_at(@pos)
+      @token.line_number = @line_number + span.line_shift
+      @token.filename = span.filename
+      @token.macro_expansion = false
+    end
     @token.macro_site_line = @macro_site_line
     @token.passed_backslash_newline = false
     @token.invalid_escape = false
     @token.doc = nil
     @token.raw = ""
     @token.start = @pos
+  end
+
+  # The pasted source stretch byte *pos* of an expansion is in, if any.
+  def source_span_at(pos : Int32) : SourceSpan?
+    return nil unless @macro_expansion
+    i = 0
+    while i < @source_spans.size
+      span = @source_spans[i]
+      return span if span.start <= pos && pos < span.finish
+      i = i + 1
+    end
+    nil
   end
 
   # Character sequence helpers

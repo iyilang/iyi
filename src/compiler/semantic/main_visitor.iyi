@@ -2129,8 +2129,8 @@ pub class MainVisitor < TypeNodeHost
     if old_scope.nil? && @current_def.nil? && !@current_type.is_a?(SemanticProgram)
       @scope = @current_type.metaclass
     end
-    # The pre-pass (number_initializer_symbols) already typed it, or it is a value a later one replaced.
-    value.accept(self) unless @program.pretyped_initializers.has_key?(value.object_id) || @program.replaced_initializers.has_key?(value.object_id)
+    # The pre-pass (number_initializer_symbols) already typed it.
+    value.accept(self) unless @program.pretyped_initializers.has_key?(value.object_id)
     @scope = old_scope
     nil
   end
@@ -2271,6 +2271,12 @@ pub class MainVisitor < TypeNodeHost
       end
       type_instance_var_initializer(node.value, @current_type)
     elsif node.target.is_a?(ClassVar)
+      # Hosted keeps a class variable's last value as its initializer and never types the one it replaces: the
+      # assignment that wrote it does nothing.
+      if @program.replaced_initializers.has_key?(node.value.object_id)
+        set_type(node, @program.nil_type)
+        return false
+      end
       type_class_var_initializer(node.value)
     else
       node.value.accept(self)
@@ -2448,6 +2454,8 @@ pub class MainVisitor < TypeNodeHost
        (@current_type.is_a?(GenericClassType) || @current_type.is_a?(GenericModuleType))
       val = nil
     end
+    # A class variable's value a later one replaced is never typed (hosted): the declaration declares the type alone.
+    val = nil if val && @program.replaced_initializers.has_key?(val.object_id)
     if val
       if node.var.is_a?(InstanceVar) && @current_def.nil? && @scope.nil? && !@current_type.is_a?(SemanticProgram)
         type_instance_var_initializer(val, @current_type)

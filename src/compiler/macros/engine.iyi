@@ -10,7 +10,7 @@ import compiler/macros/interpreter::{MacroInterpreter, MacroFailure, MacroFreeBi
 import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/macros/macro_parser::{MacroParser}
 import compiler/macros/confinement::{MacroConfinement}
-import compiler/foundation/location::{Location}
+import compiler/foundation/location::{Location, SourceSpan}
 
 # One `{% %}` or `{{ }}` site at the top of a macro body that ran to its end,
 # with the text it expanded to and where it is written.
@@ -31,8 +31,8 @@ pub class MacroReport
   property output : String
   property skipped : Bool
   property failure : MacroFailure?
-  # The output's byte ranges that are source pasted in place (MacroInterpreter#source_spans).
-  property source_spans : Array(Tuple(Int32, Int32)) = [] of Tuple(Int32, Int32)
+  # The output's stretches that are source pasted in place (MacroInterpreter#source_spans).
+  property source_spans : Array(SourceSpan) = [] of SourceSpan
 
   def initialize(@sites : Array(MacroSite), @output : String, @skipped : Bool, @failure : MacroFailure?)
   end
@@ -177,7 +177,9 @@ pub class MacroEngine
     end
     sites = [] of MacroSite
     sites << MacroSite.new(MacroMethods.node_class_name(site), line, column, interp.to_s)
-    MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
+    rep = MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
+    rep.source_spans = interp.source_spans
+    rep
   end
 
   def expand_to_s(a_macro : Macro, call : Call) : String

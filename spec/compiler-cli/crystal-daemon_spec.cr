@@ -16,7 +16,7 @@ private def daemon_available?
 end
 
 # Starts a daemon on a private socket, yields the socket path, and stops it.
-private def with_daemon(&)
+private def with_daemon(env : Process::Env = nil, &)
   # Reported as pending rather than skipped silently: a daemon spec that passes
   # because it never ran is worse than one that fails.
   pending!("requires #{CRYSTAL_DAEMON_BIN} (`make crystal-daemon`)") unless daemon_available?
@@ -27,7 +27,7 @@ private def with_daemon(&)
     log = File.join(dir, "daemon.log")
 
     process = File.open(log, "w") do |io|
-      Process.new(CRYSTAL_DAEMON_BIN, ["daemon", "start", "--socket", socket],
+      Process.new(CRYSTAL_DAEMON_BIN, ["daemon", "start", "--socket", socket], env: env,
         input: Process::Redirect::Close, output: io, error: io)
     end
 
@@ -53,8 +53,8 @@ private def with_daemon(&)
   end
 end
 
-private def daemon_build(socket : String, *args : String, chdir : String? = nil)
-  Process.capture_result(crystal, "daemon", "build", "--socket", socket, *args, chdir: chdir)
+private def daemon_build(socket : String, *args : String, chdir : String? = nil, env : Process::Env = nil)
+  Process.capture_result(crystal, "daemon", "build", "--socket", socket, *args, chdir: chdir, env: env)
 end
 
 describe "`crystal daemon`" do
@@ -160,6 +160,98 @@ describe "`crystal daemon`" do
         daemon_build(socket, "-o", "out", "hello.cr", chdir: dir).should be_success
         daemon_build(socket, fixture_path("hello-world.cr"), "--no-codegen").should be_success
       end
+    end
+  end
+
+  it "builds into the client's cache directory, not the daemon's" do
+    # The daemon looks its cache directory up before it forks — the prelude
+    # analysis asks for it — and the lookup is remembered for the process. A
+    # child swapped in its client's environment and kept the daemon's answer,
+    # so a client's objects, link templates and up-to-date record went into
+    # the daemon's directory, and `Crystal::CACHE_DIR` named it too.
+    with_tempfile("daemon-cache-dirs") do |dir|
+      daemon_cache = File.join(dir, "daemon-cache")
+      client_cache = File.join(dir, "client-cache")
+      Dir.mkdir_p(daemon_cache)
+      Dir.mkdir_p(client_cache)
+      source = File.join(dir, "where.cr")
+      File.write(source, "puts {{ Crystal::CACHE_DIR }}\n")
+      output = File.join(dir, "where")
+
+      with_daemon(env: {"IYI_CACHE_DIR" => daemon_cache, "CRYSTAL_CACHE_DIR" => nil}) do |socket|
+        daemon_build(socket, "-o", output, source,
+          env: {"IYI_CACHE_DIR" => client_cache, "CRYSTAL_CACHE_DIR" => nil}).should be_success
+      end
+
+      Process.capture_result(output).should(be_success).output.should eq("#{client_cache}\n")
+      Dir.children(client_cache).any?(&.ends_with?("where.cr")).should be_true
+      Dir.children(daemon_cache).any?(&.ends_with?("where.cr")).should be_false
+    end
+  end
+
+  it "requires from the client's IYI_PATH entries, not only the daemon's" do
+    # An adopted prelude kept the search path the daemon made, so an entry the
+    # client's `IYI_PATH` has and the daemon's does not was never searched:
+    # "can't find file 'extra_mod'" through the daemon, a working build
+    # without it. `Crystal::PATH` was the daemon's for the same reason.
+    with_tempfile("daemon-client-path") do |dir|
+      extra = File.join(dir, "extra")
+      Dir.mkdir_p(extra)
+      File.write(File.join(extra, "extra_mod.cr"), %(EXTRA_MOD = "extra"\n))
+      source = File.join(dir, "main.cr")
+      File.write(source, %(require "extra_mod"\nputs EXTRA_MOD\nputs {{ Crystal::PATH }}\n))
+      output = File.join(dir, "main")
+
+      # The library the daemon holds, found the way the daemon finds it, so
+      # the client asks for the same prelude and one entry more.
+      listed = Process.capture_result(crystal, "env").should(be_success).output
+      default = listed.lines.find!(&.matches?(/\A(IYI|CRYSTAL)_PATH=/)).partition('=').last.strip("'")
+      client_path = "#{extra}#{Process::PATH_DELIMITER}#{default}"
+
+      with_daemon do |socket|
+        daemon_build(socket, "-o", output, source,
+          env: {"IYI_PATH" => client_path, "CRYSTAL_PATH" => nil}).should be_success
+      end
+
+      Process.capture_result(output).should(be_success).output.should eq("extra\n#{client_path}\n")
+    end
+  end
+
+  it "links with the client's CC" do
+    # `CC` was a constant read when the daemon loaded, so a daemon build linked
+    # with the daemon's compiler driver whatever the client had set, while
+    # the build's up-to-date record named the client's.
+    with_tempfile("daemon-client-cc") do |dir|
+      Dir.mkdir_p(dir)
+      marker = File.join(dir, "cc-was-run")
+      wrapper = File.join(dir, "client-cc")
+      File.write(wrapper, "#!/bin/sh\ntouch #{Process.quote(marker)}\nexec cc \"$@\"\n")
+      File.chmod(wrapper, 0o755)
+      output = File.join(dir, "hello")
+
+      with_daemon do |socket|
+        daemon_build(socket, "-o", output, fixture_path("hello-world.cr"),
+          env: {"CC" => wrapper}).should be_success
+      end
+
+      File.exists?(marker).should be_true
+      Process.capture_result(output).should(be_success).output.should eq("hello world\n")
+    end
+  end
+
+  it "gives the client's IYI_LIBRARY_PATH as Crystal::LIBRARY_PATH" do
+    with_tempfile("daemon-client-library-path") do |dir|
+      Dir.mkdir_p(dir)
+      source = File.join(dir, "libpath.cr")
+      File.write(source, "puts {{ Crystal::LIBRARY_PATH }}\n")
+      output = File.join(dir, "libpath")
+
+      with_daemon do |socket|
+        daemon_build(socket, "-o", output, source,
+          env: {"IYI_LIBRARY_PATH" => dir, "CRYSTAL_LIBRARY_PATH" => nil}).should be_success
+      end
+
+      Process.capture_result(output).should(be_success).output.should eq("#{dir}\n")
     end
   end
 

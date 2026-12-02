@@ -1674,6 +1674,37 @@
 
 - **An inline asm input in a callee-saved register is saved, and the reference allocator pins no value to one (present since amd64-m3 on x86_64 Linux; on AArch64 the selector had the same staging).** An input the constraints put in a callee-saved register (`{r12}`, `{x19}`) is copied there before the asm, and the frame saved only the registers an output or a clobber named, so code from the linear allocator returned with the caller's registers holding the inputs: `__iyi_thread_clone` on x86_64 Linux handed `rbx` and `r12`–`r15` back changed in every program that starts a thread. A function now saves every callee-saved register it writes. Under `IYI_NATIVE_REGALLOC=pin` the clone's parameters were pinned to those same registers and the copies overwrote each other, so every input became the first and a mark helper started executing at its stack top; pin now leaves out any register an instruction names. `asm_rt.ir` checks both on x86_64 Linux under both allocators against C, `native_regalloc/asm_named.ir` on macOS arm64, and a broken copy of each fix is caught at run time on Linux.
 
+- **A daemon build uses the client's cache directory.** The daemon looks
+  its cache directory up before it forks (the prelude analysis asks for
+  it, and so does the default socket path), and the lookup is remembered
+  for the process. A forked child swapped in the client's environment but
+  kept that answer, so a client with another `IYI_CACHE_DIR`,
+  `XDG_CACHE_HOME` or `HOME` had its objects, link templates and
+  up-to-date record written into the daemon's directory. Its next direct
+  build found nothing to reuse and built again, and the `CACHE_DIR` constant
+  in its program named the daemon's directory. The child now forgets the
+  remembered directory after the environment swap, and an adopted prelude
+  takes the build's `CACHE_DIR`. The daemon is POSIX-only (Windows has no
+  `fork`), so this was never wrong on Windows; Linux and darwin share the
+  code path.
+
+- **A daemon build reads the client's `IYI_PATH` entries, `CC`,
+  `IYI_LIBRARY_PATH` and macOS target.** Like the cache directory, each
+  was worked out in the daemon before it forked. An adopted prelude kept
+  the daemon's search path, so a client with one more `IYI_PATH` entry
+  got "can't find file" for a module a direct build found, and
+  the predefined `PATH` and `LIBRARY_PATH` constants named the daemon's values.
+  `CC` was a constant read when the compiler loaded, so the daemon linked
+  with its own driver while the build's record named the client's. On
+  macOS, `Config.host_target` (which reads `MACOSX_DEPLOYMENT_TARGET` and
+  `SDKROOT`) was remembered for the process. Now an adopted prelude gets a
+  search path and those constants made from the child's environment, `CC`
+  is read at each link, and the macOS target is remembered only for the
+  environment it was worked out under. A client whose `IYI_PATH` finds
+  another prelude is still refused. The test and profiling hooks
+  (`IYI_CUTOFF_BROKEN`, `IYI_SPAWN_BROKEN`, `IYI_FORK_TRACE`, `IYI_PROF`)
+  stay the daemon's, as SPEC.md IV.1d now says.
+
 - **Stage one changes a struct where it is when a method is called on it.**
   A call on a struct reached through a field was lowered on a loaded copy,
   so the change was lost and the program ran on silently: `@wake_word.swap(nonce)`

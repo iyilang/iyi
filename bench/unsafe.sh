@@ -38,8 +38,9 @@
 #   6. A program that faults in its own marked module is told so: the
 #      memory-fault message names the module. A parallel spawn whose block
 #      reaches the program's own marked module only through a cycle of
-#      calls is noted under `--explain-spawn`, entered at either def of
-#      the cycle; a spawn that does not reach it is not.
+#      calls is noted under `--explain-spawn`, whichever def of the cycle
+#      the first such spawn enters, as is one through a def whose reach
+#      was settled before; a spawn that does not reach it is not.
 #   7. `--crystal` and `.cr` files are unaffected: a `.cr` program that
 #      reads through a `Pointer` builds under `--crystal`.
 set -u
@@ -529,7 +530,11 @@ pub def peek(text : String) : Int32
   text.to_unsafe.value.to_i32
 end
 IYI
-cat > reach/main.iyi <<'IYI'
+# Built twice, the first spawn entering the cycle at `walk`, then at
+# `step`; `via` is asked after the cycle is settled.
+for first in walk step; do
+  second=$([ "$first" = walk ] && echo step || echo walk)
+  cat > reach/main.iyi <<IYI
 module main
 
 import raw/peek::{peek}
@@ -542,27 +547,33 @@ def step(n : Int32) : Int32
   walk(n) + 1
 end
 
+def via(n : Int32) : Int32
+  walk(n) * 2
+end
+
 def plain(n : Int32) : Int32
   n * 2
 end
 
 group do |g|
-  g.spawn { walk(3) }
-  g.spawn { step(3) }
+  g.spawn { $first(3) }
+  g.spawn { $second(3) }
+  g.spawn { via(3) }
   g.spawn { plain(3) }
 end
 IYI
-(cd reach && "$IYI" check --explain-spawn main.iyi) > reach.log 2>&1
-tr '\\' '/' < reach.log > reach.said
-for at in 18 19; do
-  if ! grep -qF "main.iyi:$at:5: note: spawn reaches unsafe code in raw/peek" reach.said; then
-    echo "the spawn at line $at was not noted as reaching raw/peek:"; cat reach.log; exit 1
+  (cd reach && "$IYI" check --explain-spawn main.iyi) > reach.log 2>&1
+  tr '\\' '/' < reach.log > reach.said
+  for at in 22 23 24; do
+    if ! grep -qF "main.iyi:$at:5: note: spawn reaches unsafe code in raw/peek" reach.said; then
+      echo "$first first: the spawn at line $at was not noted as reaching raw/peek:"; cat reach.log; exit 1
+    fi
+  done
+  if grep -qF "main.iyi:25:5: note: spawn reaches unsafe code" reach.said; then
+    echo "$first first: the spawn at line 25 reaches no unsafe code, but was noted:"; cat reach.log; exit 1
   fi
+  echo "  noted:    $first first: the spawns at lines 22, 23 and 24, not 25"
 done
-if grep -qF "main.iyi:20:5: note: spawn reaches unsafe code" reach.said; then
-  echo "the spawn at line 20 reaches no unsafe code, but was noted:"; cat reach.log; exit 1
-fi
-echo "  noted:    the spawns at lines 18 and 19, not 20"
 
 # ── 7. Crystal is unaffected ─────────────────────────────────────────────
 step "a .cr program reads through a Pointer under --crystal"

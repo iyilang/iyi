@@ -1068,8 +1068,11 @@ prove_mutation "a macro called on a type's path is not expanded" "$REPO/src/comp
 prove_mutation "a macro called on a type's path is not looked up in its ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
   '        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call)' '        found = nil' -- fixture_mutant_check lowconst_path_macro \
   src/compiler/semantic/main_visitor.iyi "^undefined method 'inc' for Sub\\.class\$" || status=1
+# The mutant expands Other.inc as Base's macro, which the probe of `def self.inc(n : Int32) : Int32` meets in the main
+# pass: hosted's "must be defined before this point" (semantic_visitor.cr:2117-2122).
 prove_mutation "a class method does not hide an ancestor's macro of its name" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      return true if meta.defs.has_key?(call.name)' '      nil' -- fixture_mutant_check lowconst_path_macro || status=1
+  '      return true if meta.defs.has_key?(call.name)' '      nil' -- fixture_mutant_check lowconst_path_macro \
+  src/compiler/semantic/main_visitor.iyi "^macro 'inc' must be defined before this point but is defined later$" || status=1
 prove_mutation "a constant's macro call does not fold as its expansion" "$REPO/src/compiler/semantic/math_interpreter.iyi" \
   '        return interpret(expanded)' '        return MathInterpreter.macro_refusal(node.name)' -- fixture_mutant_check lowconst_path_macro \
   src/compiler/lower/pending.iyi '^lower: (constant X is an operator call: |__iyi_once is not declared in the module)' || status=1
@@ -1099,7 +1102,7 @@ prove_mutation "the top-level pass finds no macro on a type's path" "$REPO/src/c
   src/compiler/semantic/top_level.iyi '^invalid constant value$' || status=1
 prove_mutation "an enum member's receiverless macro is looked up outside the enum" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    @current_type = enum_type # a receiverless macro the value calls is found from the enum' '    nil' -- fixture_mutant_check lowconst_enum_path_macro \
-  refuse_port '^call twice may expand as a macro, which the port cannot run$' || status=1
+  src/compiler/semantic/top_level.iyi '^invalid constant value$' || status=1
 prove_mutation "the top-level pass expands only a receiverless macro statement" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    expand_top_level_macro?(node)' '    expand_top_level_macro?(node) if node.obj.nil?' -- fixture_mutant_check lowconst_enum_path_macro \
   src/compiler/semantic/main_visitor.iyi "^no overload matches 'made'" || status=1

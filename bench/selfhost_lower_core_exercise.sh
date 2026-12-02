@@ -864,12 +864,20 @@ folded_const_check() {
     cat "$WORK/const-fold-mut.log" | tee "$WORK/m.invalid"
     return 2
   fi
-  "$WORK/const-fold-mut$EXE" lower "$REPO_NATIVE/bench/fixtures/lowconst_fold_int.iyi" "$WORK_NATIVE/lowconst_fold_int.oracle.ll" > "$WORK/const-fold-mut.out" 2>&1 || { cat "$WORK/const-fold-mut.out"; return 2; }
+  # An unfolded constant is initialised at run time, which needs the prelude's once entry: the empty prelude's
+  # named refusal of it is the difference.
+  if ! "$WORK/const-fold-mut$EXE" lower "$REPO_NATIVE/bench/fixtures/lowconst_fold_int.iyi" "$WORK_NATIVE/lowconst_fold_int.oracle.ll" > "$WORK/const-fold-mut.out" 2>&1; then
+    if grep -q '__iyi_once is not declared in the module' "$WORK/const-fold-mut.out"; then
+      echo "decisive: the constant is initialised at run time (__iyi_once refused)"
+      return 1
+    fi
+    cat "$WORK/const-fold-mut.out"
+    return 2
+  fi
   awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); if (a[2] != b[2] || b[2] == 0 || c[2] != 1) bad=1; n++ } END { exit (bad || n == 0) }' "$WORK/const-fold-mut.out"
 }
 prove_mutation "integer constant expressions are not folded" "$REPO/src/compiler/lower/const.iyi" \
-  '  result = MathInterpreter.new(nil, ConstPaths.new(low, namespace.as(ModuleType))).interpret(const.value)' '  return nil
-  result = MathInterpreter.new(nil, ConstPaths.new(low, namespace.as(ModuleType))).interpret(const.value)' -- folded_const_check || status=1
+  '  return nil unless result.is_a?(MathValue)' '  return nil unless false && result.is_a?(MathValue)' -- folded_const_check || status=1
 
 # An integer constant whose expression reads another module's constant folds through that path, as the hosted
 # MathInterpreter's lookup does. A fold that cannot read paths leaves the operator call to its named refusal.

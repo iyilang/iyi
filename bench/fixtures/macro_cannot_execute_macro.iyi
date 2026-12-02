@@ -2,6 +2,7 @@
 # (exception.cr:46): the expansion is refused at `foo`, not at its keyword.
 macro macro_value
   {{ macro foo
+       1
      end }}
 end
 

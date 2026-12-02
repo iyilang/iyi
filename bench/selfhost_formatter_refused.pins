@@ -168,6 +168,7 @@ bench/fixtures/lowprim_malloc_program_full.iyi
 bench/fixtures/lowprim_tuple_metaclass.iyi
 bench/fixtures/lowprim_tuple_narrowed.iyi
 bench/fixtures/macro_begin_block.iyi
+bench/fixtures/macro_cannot_execute_fun.iyi
 bench/fixtures/macro_double_splat.iyi
 bench/fixtures/macro_for_array.iyi
 bench/fixtures/macro_for_array_index.iyi
@@ -179,6 +180,7 @@ bench/fixtures/macro_for_tuple_index.iyi
 bench/fixtures/macro_free_vars.iyi
 bench/fixtures/macro_fresh_scope.iyi
 bench/fixtures/macro_fresh_vars.iyi
+bench/fixtures/macro_range_read_for.iyi
 bench/fixtures/macro_site_sequence.iyi
 bench/fixtures/macro_splats.iyi
 bench/fixtures/macro_type_ivars.iyi
@@ -239,7 +241,6 @@ bench/fixtures/sem_bodies_macro_ivars.iyi
 bench/fixtures/sem_bodies_magic_constant.iyi
 bench/fixtures/sem_bodies_module_free_var.iyi
 bench/fixtures/sem_bodies_overload_equivalent.iyi
-bench/fixtures/sem_bodies_static_array_return.iyi
 bench/fixtures/sem_bodies_trait_restriction_unbound.iyi
 bench/fixtures/sem_declaration_order.iyi
 bench/fixtures/sem_err_abstract_def_extend_generic.iyi

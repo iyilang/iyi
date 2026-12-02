@@ -209,7 +209,15 @@ pub class MacroInterpreter
       tuple = true
     elsif receiver.is_a?(RangeLiteral)
       range = receiver.as(RangeLiteral)
-      return Nop.new unless range_ends_read(range)
+      unless range_ends_read(range)
+        # Hosted reports a failure while `map` reads the range at the call (its dump: `map`, 4:22 in
+        # macro_range_read_map.iyi), with the end's message.
+        if failure = @failure
+          @failure = nil
+          fail_at(call, failure.message)
+        end
+        return Nop.new
+      end
       first = range.from
       last = range.to
       if first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral)
@@ -995,10 +1003,11 @@ pub class MacroInterpreter
 
   # Hosted reads a range's ends only where it iterates it (`for`, `map`; interpreter.cr:787,
   # methods.cr interpret_to_range), and refuses there an end it cannot execute. An end range_end kept as
-  # written is evaluated again here, failing as hosted does at that end. False once the expansion stopped.
+  # written (a proc literal, or one in parentheses) is evaluated again here, failing as hosted does at that end;
+  # a number or a char end is a value already. False once the expansion stopped.
   def range_ends_read(rng : RangeLiteral) : Bool
     {rng.from, rng.to}.each do |e|
-      evaluate(e) unless MacroInterpreter.executable_kind?(MacroMethods.node_class_name(e))
+      evaluate(e) unless e.is_a?(NumberLiteral) || e.is_a?(CharLiteral) || halted?
     end
     !halted?
   end

@@ -905,28 +905,16 @@ run_fixture_proof "a multiple assignment's if value is not aligned under its key
   "      @indent = @column if @token.keyword?(Keyword::IF) || @token.keyword?(Keyword::CASE) || value.is_a?(MacroIf)" \
   "      nil" \
   "bench/fixtures/formatter_multi_assign.fixture"
-run_fixture_proof "the space before an uninitialized declaration's = is kept" \
-  "    accept(node.var)
-    skip_space_or_newline
-    write_token(\" \", TokenKind::OP_EQ, \" \")
-    skip_space_or_newline
-    write_keyword(Keyword::UNINITIALIZED, \" \")" \
-  "    accept(node.var)
-    write_token(\" \", TokenKind::OP_EQ, \" \")
-    skip_space_or_newline
-    write_keyword(Keyword::UNINITIALIZED, \" \")" \
-  "bench/fixtures/formatter_multi_assign.fixture"
+# The skip_space_or_newline calls before `=` and after `uninitialized` are hosted's, but no input reaches them
+# with anything to skip: write_token skips the spaces before `=`, write_keyword those after `uninitialized`,
+# and the parser takes no newline between the variable and `=` or after `uninitialized`. Removing either is an
+# equivalent mutant, so neither has a proof; the break after `=` has one below.
 run_fixture_proof "the break after an uninitialized declaration's = is kept" \
   "    write_token(\" \", TokenKind::OP_EQ, \" \")
     skip_space_or_newline
     write_keyword(Keyword::UNINITIALIZED, \" \")" \
   "    write_token(\" \", TokenKind::OP_EQ, \" \")
     write_keyword(Keyword::UNINITIALIZED, \" \")" \
-  "bench/fixtures/formatter_multi_assign.fixture"
-run_fixture_proof "the space after uninitialized is kept" \
-  "    write_keyword(Keyword::UNINITIALIZED, \" \")
-    skip_space_or_newline" \
-  "    write_keyword(Keyword::UNINITIALIZED, \" \")" \
   "bench/fixtures/formatter_multi_assign.fixture"
 run_fixture_proof "T[N] is written as StaticArray" \
   "    if node.suffix == Generic::Suffix::Bracket" \

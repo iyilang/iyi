@@ -1136,7 +1136,8 @@ pipeline_link_cocoa|refused|the native floor does not provide the framework Coco
 pipeline_link_library|refused|the program links the library z, and the native linker links no library but libSystem
 pipeline_link_ldflags|refused|the program links with ldflags: \"-lzzznonexistent\", and the native linker takes no ldflags, pkg_config, dll or static
 pipeline_link_private|unlinked|Security
-pipeline_link_fun_annotation|bothrefuse|funs can only be annotated with: NoInline, AlwaysInline, Naked, ReturnsTwice, Raises, CallConvention"
+pipeline_link_fun_annotation|bothrefuse|funs can only be annotated with: NoInline, AlwaysInline, Naked, ReturnsTwice, Raises, CallConvention
+pipeline_link_fun_raises|loads|"
 
 # link_case_check TOOL FIXTURE KIND DETAIL: 0 as expected, 1 decisive (printed), 2 invalid.
 link_case_check() {
@@ -1274,6 +1275,8 @@ if [ "$link_baseline" -eq 1 ] && link_cases_check "$WORK/tool$EXE"; then
   prove_mutation "a fun takes any annotation" "$REPO/src/compiler/semantic/top_level.iyi" \
     '            raise("funs can only be annotated with: NoInline, AlwaysInline, Naked, ReturnsTwice, Raises, CallConvention")' \
     '            nil' -- link_mutation_check || status=1
+  prove_mutation "a fun's @[Raises] is refused" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '"ReturnsTwice", "Raises", "TargetFeature"' '"ReturnsTwice", "TargetFeature"' -- link_mutation_check || status=1
   prove_mutation "pointerof of a lib variable leaves the lib unused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '                    owner.as(LibType).used = true' '                    nil' -- link_mutation_check || status=1
   prove_mutation "a used lib's ldflags is ignored at the link" "$PROGRAM_SRC" \

@@ -297,6 +297,9 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
   self_type : Type? = nil
   self_value : Value? = nil
   class_owner : Type? = nil
+  # The owner a symbol names when it is not the body's (`*Cell(T)::new<Int32>:Cell(Int32)`: hosted names the generated
+  # `new` after the bare generic class whose method called it, while the body allocates the inferred instance).
+  name_owner : Type? = nil
   program_target = false
   unless node.obj.nil?
     recv_type = single_dispatch ? single_dispatch.as(DispatchTarget).receiver : receiver_owner(low, node)
@@ -358,19 +361,32 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       # (`Mutex.holder_may_run?` inside `Mutex(T)`: its owner is the generic class's plain metaclass, which hosted
       # passed_as_self? never passes). An unqualified call to another method on its own metaclass uses the same class owner.
       if (ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType)
-        # A receiverless generated `new` there infers its instance as receiver_owner says; typing recorded none.
-        if ct.is_a?(GenericClassType) && node.name == "new" && low.analysed.call_receiver?(node).nil? && !written_generic_new?(low, ct.as(ModuleType).metaclass.as(MetaclassType), node)
-          pending_visit_node("the receiver of new is the uninstantiated generic #{ct.as(ModuleType).metaclass.full_name}: typing has not instantiated the owner")
-        end
-        if ct.as(ModuleType).metaclass.defs[node.name]?
-          class_owner = ct
-        elsif target = low.analysed.target_def?(node)
-          if class_defining = low.analysed.program.def_owner(target)
-            class_owner = ct if class_defining
+        # A receiverless generated `new` there: typing infers the instance from the arguments (hosted new.cr
+        # fill_body_from_initialize binds `T`) and records its metaclass as the call's receiver. Hosted passes no self
+        # (the caller's owner is the plain metaclass), names the def after the bare class and allocates the instance.
+        # With none recorded the owner cannot be guessed.
+        inferred = false
+        if ct.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, ct.as(ModuleType).metaclass.as(MetaclassType), node)
+          recorded = low.analysed.call_receiver?(node)
+          if recorded.is_a?(GenericClassInstanceMetaclassType)
+            class_owner = recorded.as(MetaclassType).instance_type
+            name_owner = ct
+            inferred = true
+          else
+            pending_visit_node("the receiver of new is the uninstantiated generic #{ct.as(ModuleType).metaclass.full_name}: typing has not instantiated the owner")
           end
         end
-        if class_owner.nil? && !low.analysed.program.defs[node.name]?
-          pending_visit_node("a class method #{node.name} inherited from a superclass of #{ct.full_name} (hosted call.cr: target_def.owner is the defining type)")
+        unless inferred
+          if ct.as(ModuleType).metaclass.defs[node.name]?
+            class_owner = ct
+          elsif target = low.analysed.target_def?(node)
+            if class_defining = low.analysed.program.def_owner(target)
+              class_owner = ct if class_defining
+            end
+          end
+          if class_owner.nil? && !low.analysed.program.defs[node.name]?
+            pending_visit_node("a class method #{node.name} inherited from a superclass of #{ct.full_name} (hosted call.cr: target_def.owner is the defining type)")
+          end
         end
       elsif class_meta = receiverless_class_metaclass(ct)
         # Hosted call.cr:85-95: a generic metaclass is passed as self. The frame
@@ -424,13 +440,13 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
     low.last = llvm_nil(low)
     return
   end
-  emit_single_call(low, node, def_node, ret, self_type, self_value, class_owner, arg_types, values, address)
+  emit_single_call(low, node, def_node, ret, self_type, self_value, class_owner, arg_types, values, address, name_owner)
 end
 
 # Emit one already-prepared arm, sharing the hosted inline cases with ordinary calls. *address*: the call is a struct
 # receiver whose callee takes its address, so an inlined getter or `self` body answers with that address
 # (hosted `try_inline_call` leaves `call_args.first` or `read_instance_var`'s field address), not a loaded copy.
-def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node : Def, ret : Type, self_type : Type?, self_value : Value?, class_owner : Type?, arg_types : Array(Type), values : Array(Value), address : Bool) : Nil
+def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node : Def, ret : Type, self_type : Type?, self_value : Value?, class_owner : Type?, arg_types : Array(Type), values : Array(Value), address : Bool, name_owner : Type? = nil) : Nil
   body = def_node.body
   if literal_body?(low, body)
     # Hosted try_inline_call: with a value wanted, the literal is visited (a string literal makes its global) and
@@ -492,7 +508,7 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
     end
     return
   end
-  func = target_def_fun(low, def_node, self_type, arg_types, ret, class_owner)
+  func = target_def_fun(low, def_node, self_type, arg_types, ret, class_owner, name_owner)
   emit_def_call(low, node, func, self_value, values, ret)
 end
 

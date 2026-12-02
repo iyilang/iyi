@@ -384,8 +384,8 @@ prove_mutation "a constant passed indirectly is stored as a variable is, its hol
 prove_mutation "the copy into a constant passed indirectly assumes no overlap" "$REPO/src/compiler/lower/const.iyi" \
   "      copy_value(low, global, val, t, false)" "      copy_value(low, global, val, t, true)" -- lowglob_check || status=1
 prove_mutation "an operator constant that calls an ordinary def is refused as foldable" "$REPO/src/compiler/lower/const.iyi" \
-  "      return unless type.nil? || integer_or_enum?(type.as(Type)) || target.nil? || target.as(Def).body.is_a?(Primitive)" \
-  "      return if false" -- lowglob_check lowglob_const_operator_call '^lower: constant SUM is an operator call: ' || status=1
+  "          return unless target.as(Def).body.is_a?(Primitive)" \
+  "          return if false" -- lowglob_check lowglob_const_operator_call '^lower: constant SUM is an operator call: ' || status=1
 prove_mutation "a module class variable is refused as non-class" "$REPO/src/compiler/lower/class_var.iyi" \
   "  if o.full_name.includes?(\"(\")" \
   "  if !o.is_a?(ClassType) || o.full_name.includes?(\"(\")" -- lowglob_check lowglob_cvar_module '^lower: class variable @@value is declared in M, which is generic: its hosted llvm_name is not ported yet \(hosted class_var\.cr: class_var_global_name\)$' || status=1
@@ -428,11 +428,15 @@ prove_mutation "a class variable read is not a load of its global" "$REPO/src/co
   "  low.last = to_lhs(low, class_var_pointer(low, cvar), cvar.type)" "  low.last = llvm_nil(low)" -- lowglob_check || status=1
 prove_mutation "a literal class variable is initialised by a function, not stored at its declaration" "$REPO/src/compiler/lower/class_var.iyi" \
   "  if simple_literal?(node)" "  if false" -- lowglob_check || status=1
+# A string constant a read typed gets its global at the program's start (hosted initialize_simple_constants walks
+# const_initializers); one nothing reads is never typed and gets none (hosted type_assign(Path) only binds it).
 cat > "$WORK/startup-only.iyi" <<'IYI'
 STARTUP_ONLY = "boot"
+STARTUP_UNREAD = "idle"
 lib LibC
   fun exit(status : Int32) : NoReturn
 end
+x = STARTUP_ONLY
 LibC.exit(0)
 IYI
 startup_target=()
@@ -453,6 +457,10 @@ startup_string_check() {
     return 2
   fi
   [ -s "$WORK/startup-mut.ir" ] || { echo 'INVALID: startup-string IR is empty'; return 2; }
+  if grep -Eq '^@("?STARTUP_UNREAD"?) =' "$WORK/startup-mut.ir"; then
+    echo 'decisive: a string constant nothing reads has a global'
+    return 1
+  fi
   if grep -Eq '^@("?STARTUP_ONLY"?) =' "$WORK/startup-mut.ir"; then return 0; fi
   if [ -f "$WORK/startup.baseline" ]; then
     echo 'decisive: STARTUP_ONLY global is absent from startup IR'
@@ -472,7 +480,7 @@ if "$IYI" build ${startup_target[@]+"${startup_target[@]}"} --prelude empty --em
     '        initialize_simple_const(low, const)' \
     '        initialize_simple_const(low, const) unless string_const?(const)' -- startup_string_check || status=1
 else
-  echo 'FAIL: unused startup-string baseline does not match the hosted module'
+  echo 'FAIL: startup-string baseline does not match the hosted module'
   cat "$WORK/startup-host.log" "$WORK/startup-baseline.err" 2>/dev/null
   status=1
 fi

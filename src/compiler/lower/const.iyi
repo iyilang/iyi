@@ -78,11 +78,16 @@ pub def literal_value(low : Lowerer, const : Compiler::Semantic::TopLevel::Const
     return nil
   end
   return nil unless integer_or_enum?(type.as(Type))
-  namespace = const.namespace || low.analysed.program
-  result = MathInterpreter.new(nil, ConstPaths.new(low, namespace.as(ModuleType))).interpret(const.value)
+  result = fold_constant(low, const)
   return nil unless result.is_a?(MathValue)
   # Hosted codegen/types.cr interprets integer and enum initializers.
   folded_integer_constant(low, low.typer.llvm_type(type.as(Type)), result.as(MathValue))
+end
+
+# Hosted MathInterpreter on a constant's value, every path looked up from the constant's namespace.
+def fold_constant(low : Lowerer, const : Compiler::Semantic::TopLevel::Const) : MathValue | MathError
+  namespace = const.namespace || low.analysed.program
+  MathInterpreter.new(nil, ConstPaths.new(low, namespace.as(ModuleType))).interpret(const.value)
 end
 
 # The types whose constants the hosted `compile_time_value` interprets (`IntegerType, EnumType`).
@@ -241,11 +246,11 @@ pub def operator_name?(name : String) : Bool
   false
 end
 
-# Refuses a value the hosted code may turn into a compile-time value. An integer or enum constant the fold above did
-# not settle may still be one (hosted `compile_time_value`, const.cr:220), and a primitive operator on constants is
-# folded by LLVM's builder into the global's initialiser (hosted `create_initialize_const_function`, `@last.constant?`).
-# An operator of any other type that calls an ordinary def is a call, which neither folds: the hosted constant is
-# initialised at run time, as here.
+# Refuses a value the hosted code may turn into a compile-time value. An integer or enum operator constant the fold
+# above did not settle is initialised at run time, as hosted `compile_time_value` (const.cr:220) leaves it, unless the
+# port's fold refused a form it has not ported. A primitive operator on constants is folded by LLVM's builder into the
+# global's initialiser (hosted `create_initialize_const_function`, `@last.constant?`). An operator of any other type
+# that calls an ordinary def is a call, which neither folds: the hosted constant is initialised at run time, as here.
 pub def check_not_compile_time(low : Lowerer, const : Compiler::Semantic::TopLevel::Const) : Nil
   value = const.value
   if value.is_a?(Path)
@@ -256,7 +261,14 @@ pub def check_not_compile_time(low : Lowerer, const : Compiler::Semantic::TopLev
     if operator_name?(call.name)
       type = low.analysed.type_of?(call)
       target = low.analysed.target_def?(call)
-      return unless type.nil? || integer_or_enum?(type.as(Type)) || target.nil? || target.as(Def).body.is_a?(Primitive)
+      if !type.nil? && !target.nil?
+        if integer_or_enum?(type.as(Type))
+          folded = fold_constant(low, const)
+          return unless folded.is_a?(MathError) && folded.as(MathError).refused
+        else
+          return unless target.as(Def).body.is_a?(Primitive)
+        end
+      end
       refuse_port("lower: constant #{const.full_name} is an operator call: the hosted MathInterpreter may inline it (hosted const.cr: compile_time_value)")
     end
   end

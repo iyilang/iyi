@@ -1554,14 +1554,13 @@ if ! lower_calls_check; then
   exit 1
 fi
 # A constructor through the bare generic name (`Hold.new(7)`, where nothing binds `T`) is a typing gap: hosted refuses
-# it ("can't infer the type parameter"), and the port must name the gap rather than guess the owner. So is a
-# receiverless `new` in a class method of the bare generic class (lowcallwait_generic_bare_implicit_new: hosted infers
-# `Cell(Int32)`, typing records no instance). A mutant that loses the diagnostic is caught when a fixture then
-# lowers, or fails on the bare owner it took (`llvm_struct_type of Hold`); any other outcome is an invalid mutant.
+# it ("can't infer the type parameter"), and the port must name the gap rather than guess the owner. A mutant that
+# loses the diagnostic is caught when the fixture then lowers, or fails on the bare owner it took
+# (`llvm_struct_type of Hold`); any other outcome is an invalid mutant.
 generic_gap_check() {
   "$IYI" build -o "$WORK_NATIVE/generic-gap.tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/generic-gap.build.log" 2>&1 || { invalid_mutation "$WORK/generic-gap.build.log"; return 2; }
   local spec name owner result
-  for spec in lowcallwait_uninferred_generic_new:Hold lowcallwait_generic_bare_implicit_new:Cell; do
+  for spec in lowcallwait_uninferred_generic_new:Hold; do
     name="${spec%%:*}" owner="${spec#*:}"
     rm -f "$WORK/generic-gap.ir"
     "$WORK/generic-gap.tool$EXE" "$REPO_NATIVE/bench/fixtures/$name.iyi" -o "$WORK_NATIVE/generic-gap.ir" --pipeline typed --emit ir > "$WORK/generic-gap.log" 2> "$WORK/generic-gap.err"
@@ -1599,8 +1598,16 @@ prove_mutation "a constructor through the bare generic name is taken for one the
   own = meta.defs["new"]?' -- generic_gap_check || status=1
 prove_mutation "the generated new a generic class copies from its superclass is taken for one it writes" "$REPO/src/compiler/lower/call.iyi" \
   '      return !low.analysed.program.generated_new?(d) if dl' '      return true if dl' -- generic_gap_check || status=1
-prove_mutation "a receiverless generated new in a bare generic class method guesses the uninstantiated owner" "$REPO/src/compiler/lower/call.iyi" \
-  '        if ct.is_a?(GenericClassType) && node.name == "new" && low.analysed.call_receiver?(node).nil? && !written_generic_new?(low, ct.as(ModuleType).metaclass.as(MetaclassType), node)' '        if false' -- generic_gap_check || status=1
+# A receiverless generated `new` in a class method of the bare generic class (lowcall_generic_bare_implicit_new):
+# typing infers `Cell(Int32)` and the call passes that metaclass as self, as hosted does.
+prove_mutation "a receiverless generated new in a bare generic class method ignores the instance typing inferred" "$REPO/src/compiler/lower/call.iyi" \
+  '          if recorded.is_a?(GenericClassInstanceMetaclassType)' '          if false' -- lower_calls_check \
+  '^lower: visit\(the receiver of new is the uninstantiated generic Cell\(T\)\.class: typing has not instantiated the owner\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_implicit_new || status=1
+prove_mutation "a receiverless generated new in a bare generic class method takes the uninstantiated owner" "$REPO/src/compiler/lower/call.iyi" \
+  '        if ct.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, ct.as(ModuleType).metaclass.as(MetaclassType), node)' '        if false' -- lower_calls_check \
+  '^BUG: llvm_struct_type of Cell is not ported yet' lowcall_generic_bare_implicit_new src/compiler/lower/typer.iyi || status=1
+prove_mutation "a receiverless generated new in a bare generic class method is named after the inferred instance" "$REPO/src/compiler/lower/call.iyi" \
+  '            name_owner = ct' '            name_owner = nil' -- lower_calls_check || status=1
 # The symbol table: lower_gate.iyi drops every line that names a string constant (`@"'`), the table's initialiser
 # included, so the comparison of section 2 sees only the indexes. symbol_check lowers each fixture (every function
 # identical) and compares the names the `:symbol_table` initialiser lists, in order, with the hosted module. The

@@ -84,7 +84,7 @@ def first(h : Holder) : Large
   Large.new(0_i64)
 end
 
-def with(l : Large, &) : Int64
+def lend(l : Large, &) : Int64
   yield l
 end
 
@@ -104,7 +104,7 @@ b = h.find do |x|
   break Large.new(20_i64) if x.value == 1_i64
 end
 f = first(h)
-w = with(Large.new(3_i64)) do |x|
+w = lend(Large.new(3_i64)) do |x|
   x.value
 end
 LibC.exit((sum &+ m.value &+ n.value &+ b.value &+ f.value &+ w) == 8_i64 ? 7 : 1)

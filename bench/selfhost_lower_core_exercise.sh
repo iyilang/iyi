@@ -889,8 +889,8 @@ path_fold_check() {
   awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); if (a[2] != b[2] || b[2] == 0 || c[2] != 1) bad=1; n++ } END { exit (bad || n == 0) }' "$WORK/const-pathfold-mut.out"
 }
 prove_mutation "an integer constant's fold does not read constant paths" "$REPO/src/compiler/lower/const.iyi" \
-  '  result = MathInterpreter.new(nil, ConstPaths.new(low, namespace.as(ModuleType))).interpret(const.value)' \
-  '  result = MathInterpreter.new.interpret(const.value)' -- path_fold_check || status=1
+  '  MathInterpreter.new(nil, ConstPaths.new(low, namespace.as(ModuleType))).interpret(const.value)' \
+  '  MathInterpreter.new.interpret(const.value)' -- path_fold_check || status=1
 # Every path a fold reads is looked up from the namespace of the constant being folded (hosted math_interpreter.cr:171),
 # also inside another constant's value: lowconst_path_scope (`Y` is not visible from B, so B::Z is initialised at run
 # time by `~B::Z:const_init`) and lowconst_path_scope_fold (`Y` is B::Y, so B::Z folds to 22) are in
@@ -898,28 +898,32 @@ prove_mutation "an integer constant's fold does not read constant paths" "$REPO/
 prove_mutation "a fold resolves a path where it is written, not from the folded constant's namespace" "$REPO/src/compiler/lower/const.iyi" \
   '    target = low.analysed.program.lookup_type_path?(path, namespace)' '    target = low.analysed.target_const?(path)' -- lower_core_check || status=1
 prove_mutation "an integer operator constant whose fold fails is refused as foldable" "$REPO/src/compiler/lower/const.iyi" \
-  '      return unless type.nil? || integer_or_enum?(type.as(Type)) || target.nil?' '      return unless type.nil? || target.nil?' -- lower_core_check lowconst_path_scope '^lower: constant B::Z is an operator call: ' || status=1
+  '          return unless folded.is_a?(MathError) && folded.as(MathError).refused' '          return unless folded.is_a?(MathError)' -- lower_core_check lowconst_path_scope '^lower: constant B::Z is an operator call: ' || status=1
 
 # A primitive operator on constants is folded by LLVM's builder in the hosted initialiser, which the port's builder
-# does not do for a float: the float division stays refused by name even though `/` has a def.
-primitive_operator_check() {
+# does not do for a float: the float division stays refused by name even though `/` has a def. An integer operator
+# constant whose fold the port refused (wait_lowconst_call_operand: hosted may expand the call `two` as a macro) is
+# refused by name too.
+operator_refusal_check() {
+  local fixture="${1:-wait_lowconst_float_fraction}" name="${2:-FRACTION}"
   if ! "$IYI" build -o "$WORK_NATIVE/const-primop-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/const-primop-mut.log" 2>&1; then
     cat "$WORK/const-primop-mut.log" | tee "$WORK/m.invalid"
     return 2
   fi
   local result=0
-  "$WORK/const-primop-mut$EXE" emit "$REPO_NATIVE/bench/fixtures/wait_lowconst_float_fraction.iyi" "$WORK_NATIVE/lowconst_float_nan.oracle.ll" > "$WORK/const-primop-mut.out" 2>"$WORK/const-primop-mut.err" || result=$?
+  "$WORK/const-primop-mut$EXE" emit "$REPO_NATIVE/bench/fixtures/$fixture.iyi" "$WORK_NATIVE/lowconst_float_nan.oracle.ll" > "$WORK/const-primop-mut.out" 2>"$WORK/const-primop-mut.err" || result=$?
   [ "$result" -eq 0 ] && return 1
-  if expected_refusal "$result" "$WORK/const-primop-mut.err" src/compiler/lower/pending.iyi '^lower: constant FRACTION is an operator call: '; then
+  if expected_refusal "$result" "$WORK/const-primop-mut.err" src/compiler/lower/pending.iyi "^lower: constant $name is an operator call: "; then
     return 0
   fi
-  echo 'INVALID: primitive-operator probe failed outside its expected refusal'
+  echo "INVALID: $fixture: operator probe failed outside its expected refusal"
   cat "$WORK/const-primop-mut.err"
   return 2
 }
 prove_mutation "a primitive operator constant is initialised at run time instead of refused" "$REPO/src/compiler/lower/const.iyi" \
-  '      return unless type.nil? || integer_or_enum?(type.as(Type)) || target.nil? || target.as(Def).body.is_a?(Primitive)' \
-  '      return unless type.nil? || integer_or_enum?(type.as(Type)) || target.nil?' -- primitive_operator_check || status=1
+  '          return unless target.as(Def).body.is_a?(Primitive)' '          return' -- operator_refusal_check || status=1
+prove_mutation "an integer operator constant the port's fold refused is initialised at run time" "$REPO/src/compiler/lower/const.iyi" \
+  '          return unless folded.is_a?(MathError) && folded.as(MathError).refused' '          return' -- operator_refusal_check wait_lowconst_call_operand X || status=1
 
 float_zero_division_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/const-float-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/const-float-mut.log" 2>&1; then
@@ -1315,6 +1319,8 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
     '    return false if TypeQueries.extern?(type)' '    nil' -- indirect_mutant_check || status=1
   prove_mutation "a C struct is named without its struct. prefix" "$REPO/src/compiler/lower/typer.iyi" \
     $'    name = "#{TypeQueries.extern_union?(type) ? "union" : "struct"}.#{name}" if TypeQueries.extern?(type)\n' '' -- indirect_mutant_check || status=1
+  prove_mutation "a def's symbol names a C struct without its struct. prefix" "$REPO/src/compiler/lower/fun.iyi" \
+    $'  return "#{TypeQueries.extern_union?(t) ? "union" : "struct"}.#{name}" if TypeQueries.extern?(t)\n' '' -- indirect_mutant_check || status=1
 else
   echo "    FAIL: values passed through memory do not lower to the hosted module (see above)"
   status=1

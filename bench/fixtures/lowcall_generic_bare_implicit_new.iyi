@@ -1,5 +1,5 @@
-# A receiverless generated `new` in a class method of the bare generic class: typing records no instance for it
-# (hosted infers `Cell(Int32)` from the argument), so the port names the typing gap rather than guess `Cell(T)`.
+# A receiverless generated `new` in a class method of the bare generic class: typing infers `Cell(Int32)` from the
+# argument, as hosted does, and the call passes that instance's metaclass as self (hosted call.cr:85-95).
 class Cell(T)
   def initialize(@value : T)
   end

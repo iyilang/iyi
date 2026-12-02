@@ -100,11 +100,11 @@ src/compiler/lower/const.iyi 30
 # file shrank: the file holds 119 declarations and every one agrees; this row was 120 while the file held more
 src/compiler/lower/context.iyi 119
 src/compiler/lower/ensure.iyi 5
-src/compiler/lower/fun.iyi 38
+src/compiler/lower/fun.iyi 39
 src/compiler/lower/gc_table.iyi 8
 src/compiler/lower/globals.iyi 39
 src/compiler/lower/headed.iyi 6
-src/compiler/lower/helpers.iyi 17
+src/compiler/lower/helpers.iyi 18
 src/compiler/lower/instance_var.iyi 18
 src/compiler/lower/layouts.iyi 21
 src/compiler/lower/locals.iyi 17
@@ -114,7 +114,8 @@ src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 17
 src/compiler/lower/preempt.iyi 56
 src/compiler/lower/primitives.iyi 93
-src/compiler/lower/proc.iyi 19
+# file shrank: the file holds 18 declarations and every one agrees; this row was 19 while the file held more
+src/compiler/lower/proc.iyi 18
 src/compiler/lower/program.iyi 59
 src/compiler/lower/symbols.iyi 10
 src/compiler/lower/type_id.iyi 30
@@ -198,7 +199,7 @@ src/compiler/semantic/instance_vars.iyi 80
 src/compiler/semantic/lib_call.iyi 39
 src/compiler/semantic/literal_expander.iyi 71
 src/compiler/semantic/macro_bindings.iyi 9
-src/compiler/semantic/main_visitor.iyi 491
+src/compiler/semantic/main_visitor.iyi 493
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 67
 src/compiler/semantic/method_lookup.iyi 32
@@ -208,7 +209,7 @@ src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 45
 src/compiler/semantic/share.iyi 43
 src/compiler/semantic/spawn_placement.iyi 145
-src/compiler/semantic/top_level.iyi 790
+src/compiler/semantic/top_level.iyi 797
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197

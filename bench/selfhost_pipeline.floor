@@ -341,8 +341,15 @@ bench/fixtures/lower_cond_nil.iyi run-equal
 bench/fixtures/lower_cond_nil.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_dead_tail.iyi run-equal
 bench/fixtures/lower_dead_tail.iyi@linux-x86_64 native
+bench/fixtures/lower_decl_has_constant.iyi run-equal
 bench/fixtures/lower_decl_has_constant.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_decl_private.iyi run-equal
+bench/fixtures/lower_decl_private.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_decl_private_macro.iyi run-equal
+bench/fixtures/lower_decl_private_macro.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_decl_required_module.iyi run-equal
 bench/fixtures/lower_decl_required_module.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_decl_subclass.iyi run-equal
 bench/fixtures/lower_decl_subclass.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_declared_fun_locals.iyi run-equal
 bench/fixtures/lower_declared_fun_locals.iyi@linux-x86_64 native
@@ -420,6 +427,7 @@ bench/fixtures/lower_macro_local_call.iyi run-equal
 bench/fixtures/lower_macro_local_call.iyi@linux-x86_64 native
 bench/fixtures/lower_macro_proc_locations.iyi declarations
 bench/fixtures/lower_macro_proc_locations.iyi@linux-x86_64 declarations
+bench/fixtures/lower_macro_redefined.iyi run-equal
 bench/fixtures/lower_macro_redefined.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_module_order.iyi run-equal
 bench/fixtures/lower_module_order.iyi@linux-x86_64 native

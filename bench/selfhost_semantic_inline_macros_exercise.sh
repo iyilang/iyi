@@ -595,7 +595,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The default `new` of a generic type with neither an initialize nor a `new` in its ancestry: added once, the
 # second pair names no previous def where hosted names the first (seminl_generic_default_new.iyi).
 prove_mutation "a generic type's argless new and initialize are added once" "$REPO/src/compiler/semantic/new.iyi" \
-  '  unless new_in_ancestry?(type)' \
+  '  if inits.empty? && news.empty?' \
   "  if false" \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -603,8 +603,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The lookup for that `new` goes through included modules as hosted's does (instance_type.parents, types.cr:571-577):
 # walking only the superclasses adds the pair twice to a generic struct whose `new` comes from a module.
 prove_mutation "a generic type's ancestry lookup for new skips included modules" "$REPO/src/compiler/semantic/new.iyi" \
-  '    return true if parent.is_a?(ModuleType) && new_in_ancestry?(parent.as(ModuleType))' \
-  '    return true if parent.is_a?(NonGenericClassType) && new_in_ancestry?(parent.as(ModuleType))' \
+  '    next unless parent.is_a?(ModuleType)' \
+  '    next unless parent.is_a?(NonGenericClassType)' \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -622,6 +622,31 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic type's initializer lookup skips generic instance parents" "$REPO/src/compiler/semantic/new.iyi" \
   '    ancestor = listed.as(GenericInstanceType).generic_type if listed.is_a?(GenericInstanceType)' \
   '    ancestor = listed if listed.is_a?(GenericInstanceType)' \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A class that owns its `new`s copies each `new` its ancestry wrote (hosted new.cr:106-111): a generic struct under
+# a base with `self.new(value : Int32)`, a generic class under a class with one, and a generic struct whose own
+# argless `new` the copy replaces, naming it as the previous def (seminl_generic_default_new.iyi).
+prove_mutation "a class that owns its new copies no written new from its ancestry" "$REPO/src/compiler/semantic/new.iyi" \
+  '    next if program.generated_new?(definition)' \
+  '    next' \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Hosted runs the pass once, so the first run's copy of the class's own `new` replaces it; only a rerun leaves a
+# `new` of the same signature in place (seminl_generic_default_new.iyi: `previous: new` on the own argless `new`).
+prove_mutation "the first run leaves the class's own new in place of its copy" "$REPO/src/compiler/semantic/new.iyi" \
+  '    next if rerun && same_signature_new?(type, definition)' \
+  '    next if same_signature_new?(type, definition)' \
+  -- check_inline_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A non-generic class under a generic class instance owns its `new` as a generic class does (hosted new.cr:70-72):
+# a struct under `Base(Int32)` gets a `new` from the base's initialize (seminl_generic_default_new.iyi).
+prove_mutation "a class under a generic class instance owns no new" "$REPO/src/compiler/semantic/new.iyi" \
+  '  return unless generic || generic_class_instance_ancestor?(type.parents)' \
+  '  return unless generic' \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

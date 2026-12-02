@@ -66,3 +66,46 @@ end
 
 struct SeminlDefaultInitDerived(T) < SeminlDefaultInitBase(T)
 end
+
+# A class that owns its `new`s also copies each `new` its ancestry wrote (hosted new.cr:106-111), as here the
+# base's `self.new(value : Int32)`, next to the `new` from the base's argless initialize.
+abstract struct SeminlDefaultMakingBase(T)
+  def self.new(value : Int32)
+  end
+end
+
+struct SeminlDefaultMadeDerived(T) < SeminlDefaultMakingBase(T)
+end
+
+# A generic class under a non-generic class with a `self.new(arg)`: the copy, and a `new` from Reference's
+# initialize, which is the prelude's and not this file's.
+class SeminlDefaultMakingClass
+  def self.new(arg : Int32)
+  end
+end
+
+class SeminlDefaultMadeBox(T) < SeminlDefaultMakingClass
+end
+
+# A non-generic struct under a generic class instance owns its `new` as a generic one does (hosted new.cr:70-72):
+# a `new` from the base's initialize, or the argless pair from the base's.
+struct SeminlDefaultInitInstance < SeminlDefaultInitBase(Int32)
+end
+
+struct SeminlDefaultPlainInstance < SeminlDefaultBase(Int32)
+end
+
+# An argless `new` of its own under a base with two initializes that take arguments: a `new` from each, and the
+# copy of its own `new`, which replaces it and names it as the previous def.
+abstract struct SeminlDefaultTwoInitBase(T)
+  def initialize(@value : Int32)
+  end
+
+  def initialize(@value : Int32, other : Int32)
+  end
+end
+
+struct SeminlDefaultTwoInitDerived(T) < SeminlDefaultTwoInitBase(T)
+  def self.new
+  end
+end

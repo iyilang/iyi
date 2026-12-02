@@ -204,8 +204,8 @@ prove_mutation "a generic receiver does not bind its type parameters in a restri
   -- check_new_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic class inherits its default new instead of owning one" "$NEW_FILE" \
-  '      define_default_generic_new(program, sub.as(GenericClassType))' \
-  '      nil' \
+  '  generic = type.is_a?(GenericClassType)' \
+  '  generic = false' \
   -- check_new_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic receiver does not bind its type parameters in a lookup" "$MAIN_VISITOR_FILE" \

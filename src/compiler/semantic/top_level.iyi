@@ -2055,6 +2055,9 @@ pub class SemanticProgram < NonGenericModuleType
   # def a table records is kept in `@recorded_defs`, and no recorded id can name another object.
   @def_owners : Hash(UInt64, ModuleType)
   @generated_news : Set(UInt64)
+  # The classes define_default_new_single has completed once (by object id; a type lives as long as its
+  # program): a later run finds their `new`s in place and copies only what is missing.
+  @new_defaults_done : Set(UInt64)
   @primitive_return_types : Hash(UInt64, Type)
   @recorded_defs : Array(Def)
   # All unions the program made, keyed by the sorted object ids of their members (hosted program.unions).
@@ -2300,6 +2303,15 @@ pub class SemanticProgram < NonGenericModuleType
 
   def generated_new?(definition : Def) : Bool
     @generated_news.includes?(definition.node_id)
+  end
+
+  def new_defaults_done?(type : Type) : Bool
+    @new_defaults_done.includes?(type.object_id)
+  end
+
+  def record_new_defaults_done(type : Type) : Nil
+    @new_defaults_done.add(type.object_id)
+    nil
   end
 
   # Result types carried by generated primitive definitions, independent of written annotations.
@@ -2576,6 +2588,7 @@ pub class SemanticProgram < NonGenericModuleType
     @lib_funs_by_node = Hash(UInt64, LibFun).new
     @def_owners = Hash(UInt64, ModuleType).new
     @generated_news = Set(UInt64).new
+    @new_defaults_done = Set(UInt64).new
     @primitive_return_types = Hash(UInt64, Type).new
     @recorded_defs = [] of Def
     @unions = Hash(Array(UInt64), Type).new

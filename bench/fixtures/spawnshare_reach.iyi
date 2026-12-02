@@ -353,7 +353,7 @@ class Cut < CutBase
   end
 end
 
-# `a` is an Arg in the first loop and a MetaVar in the second.
+# `a` is an Arg in the first loop and a constant's name in the second.
 class Rebound
   getter n : Int32
 
@@ -362,7 +362,7 @@ class Rebound
   def poke(x = (@n = 5))
     {% if true %}
       {% for a in @def.args %} {{ a }} {% end %}
-      {% for a in @type.instance_vars %} {% end %}
+      {% for a in @type.constants %} {% end %}
     {% end %}
   end
 end
@@ -377,6 +377,170 @@ class Names
     {% for a, i in @def.args %} {{ a.name }}.to_s; {{ i }}.to_s {% end %}
     {{ @type.name.stringify }}
     {% for v in @type.instance_vars %} @{{ v.id }} {% end %}
+  end
+end
+
+# A printed name is code when a macro of the type has it: a bare identifier in a def is a receiverless call, which
+# hosted's scan expands (share.cr macro_called). Another def's parameter name, a name whose case changed, a name
+# pasted onto text, a variable's name not behind `@`, and `.name` when the def's parameter is spelled two ways.
+class OtherArgName
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def other(inc : Int32); end
+
+  def poke
+    {% for m in @type.methods %}{% for a in m.args %} {{ a.name }}; {% end %}{% end %}
+  end
+end
+
+class ConstDowncase
+  INC = 1
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def poke
+    {{ @type.constants[0].downcase }}
+  end
+end
+
+class ConstDowncaseFor
+  INC = 1
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def poke
+    {% for c in @type.constants %} {{ c.downcase.id }} {% end %}
+  end
+end
+
+class PastedName
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro bump0
+    @n += 1
+  end
+
+  def poke
+    {% for i in 0...1 %} bump{{ i }} {% end %}
+  end
+end
+
+# Twice `bump` with nothing between is `bumpbump`.
+class RepeatPaste
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro bumpbump
+    @n += 1
+  end
+
+  def poke
+    {% for i in 0...2 %}bump{% end %}
+  end
+end
+
+class ExtArgName
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def poke(inc x = 1)
+    {{ @def.args[0].name }}
+  end
+end
+
+# The def's own parameter with a block after it is a call.
+class LocalBlock
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def poke(inc = 1)
+    {% for a in @def.args %} {{ a.name }} { 1 } {% end %}
+  end
+end
+
+class IvarBare
+  getter inc : Int32
+
+  def initialize(@inc : Int32); end
+
+  macro inc
+    @inc += 1
+  end
+
+  def poke
+    {% for v in @type.instance_vars %} {{ v.id }}; {% end %}
+  end
+end
+
+# Controls beside a macro of the printed name: an index alone, the def's own parameter (a local), a field behind `@`.
+class IndexAlone
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro bump0
+    @n += 1
+  end
+
+  def poke
+    {% for i in 0...1 %} {{ i }} {% end %}
+  end
+end
+
+class OwnArgName
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def poke(inc = 1)
+    {% for a in @def.args %} {{ a.name }}; {% end %}
+  end
+end
+
+class IvarBehindAt
+  getter inc : Int32
+
+  def initialize(@inc : Int32); end
+
+  macro inc
+    @inc += 1
+  end
+
+  def poke
+    {% for v in @type.instance_vars %} @{{ v.id }}; {% end %}
   end
 end
 
@@ -533,6 +697,28 @@ rebound = Rebound.new(1)
 rebound.poke(2)
 names = Names.new(1)
 names.poke(2)
+other_arg_name = OtherArgName.new(1)
+other_arg_name.poke
+const_downcase = ConstDowncase.new(1)
+const_downcase.poke
+downcase_for = ConstDowncaseFor.new(1)
+downcase_for.poke
+pasted_name = PastedName.new(1)
+pasted_name.poke
+repeat_paste = RepeatPaste.new(1)
+repeat_paste.poke
+ext_arg_name = ExtArgName.new(1)
+ext_arg_name.poke
+local_block = LocalBlock.new(1)
+local_block.poke
+ivar_bare = IvarBare.new(1)
+ivar_bare.poke
+index_alone = IndexAlone.new(1)
+index_alone.poke
+own_arg_name = OwnArgName.new(1)
+own_arg_name.poke
+ivar_behind_at = IvarBehindAt.new(1)
+ivar_behind_at.poke
 
 group do |g|
   g.spawn { LIST.size }           # hosted: stays; site: named_constant
@@ -568,5 +754,16 @@ group do |g|
   g.spawn { cut.n }               # hosted: stays; gap: holds macro code; site: cut_splice
   g.spawn { rebound.n }           # hosted: stays; gap: holds macro code; site: rebound
   g.spawn { names.n }             # hosted: parallel
+  g.spawn { other_arg_name.n }    # hosted: stays; gap: holds macro code; site: other_arg_name
+  g.spawn { const_downcase.n }    # hosted: stays; gap: holds macro code; site: const_downcase
+  g.spawn { downcase_for.n }      # hosted: stays; gap: holds macro code; site: const_downcase_for
+  g.spawn { pasted_name.n }       # hosted: stays; gap: holds macro code; site: pasted_name
+  g.spawn { repeat_paste.n }      # hosted: stays; gap: holds macro code; site: repeat_paste
+  g.spawn { ext_arg_name.n }      # hosted: stays; gap: holds macro code; site: ext_arg_name
+  g.spawn { local_block.n }       # hosted: stays; gap: holds macro code; site: local_block
+  g.spawn { ivar_bare.inc }       # hosted: stays; gap: holds macro code; site: ivar_bare
+  g.spawn { index_alone.n }       # hosted: parallel
+  g.spawn { own_arg_name.n }      # hosted: parallel
+  g.spawn { ivar_behind_at.inc }  # hosted: parallel
   nil
 end

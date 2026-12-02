@@ -329,23 +329,43 @@ prove_mutation 'a class variable an is_a? may fold away is kept when it is not S
 prove_mutation 'a claim on state the port cannot read is read as unclaimed' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      if named.claim && (proof.reason || proof.uncertain)' '      if named.claim && proof.reason' -- check_site_mutation claim_uncertain 'unproven:holds macro code' m-claim-unsure || exit 1
 prove_mutation 'a for-variable over a constant reads as bound to names' "$REPO/src/compiler/semantic/share.iyi" \
-  '        list = expression_kind(iterable, bound) || ""' '        list = expression_kind(iterable, bound) || "list:name"' -- check_site_mutation for_constant pooled m-for-const || exit 1
+  '        list = expression_kind(iterable, bound) || ""' '        list = expression_kind(iterable, bound) || "list:typename"' -- check_site_mutation for_constant pooled m-for-const || exit 1
 prove_mutation "an Arg's default value reads as a name" "$REPO/src/compiler/semantic/share.iyi" \
-  '"arg.name", "arg.internal_name",' '"arg.name", "arg.internal_name", "arg.default_value",' -- check_site_mutation default_value pooled m-default || exit 1
+  '    when "type.name", "type.id", "typename.id"' '    when "type.name", "type.id", "typename.id", "ownarg.default_value"' -- check_site_mutation default_value pooled m-default || exit 1
 prove_mutation "a for-variable's default value reads as a name" "$REPO/src/compiler/semantic/share.iyi" \
-  '"arg.name", "arg.internal_name",' '"arg.name", "arg.internal_name", "arg.default_value",' -- check_site_mutation default_value_for pooled m-default-for || exit 1
+  '    when "type.name", "type.id", "typename.id"' '    when "type.name", "type.id", "typename.id", "ownarg.default_value"' -- check_site_mutation default_value_for pooled m-default-for || exit 1
 prove_mutation 'an Arg printed whole reads as no code' "$REPO/src/compiler/semantic/share.iyi" \
-  '    kind == "type" || kind == "var"' '    kind == "arg" || kind == "type" || kind == "var"' -- check_site_mutation arg_whole pooled m-arg-whole || exit 1
+  '    when "type", "typename", "number", "quoted"' '    when "ownarg", "type", "typename", "number", "quoted"' -- check_site_mutation arg_whole pooled m-arg-whole || exit 1
 prove_mutation "a def's name printed bare reads as no code" "$REPO/src/compiler/semantic/share.iyi" \
-  '    kind == "type" || kind == "var"' '    kind == "defname" || kind == "type" || kind == "var"' -- check_site_mutation def_name pooled m-def-name || exit 1
+  '    when "type", "typename", "number", "quoted"' '    when "defname", "type", "typename", "number", "quoted"' -- check_site_mutation def_name pooled m-def-name || exit 1
 prove_mutation 'a quoted Arg turned back into code reads as a name' "$REPO/src/compiler/semantic/share.iyi" \
-  '      return kind == "quoted" || !splice_safe?(kind) ? "quoted" : "name"' '      return "name"' -- check_site_mutation quoted_id pooled m-quoted || exit 1
+  '      return kind == "quoted" || code_kind?(kind) ? "quoted" : "q:#{kind}"' '      return "q:typename"' -- check_site_mutation quoted_id pooled m-quoted || exit 1
+prove_mutation "another def's parameter name reads as a local" "$REPO/src/compiler/semantic/share.iyi" \
+  '    when "arg.name", "arg.internal_name", "ident.id"
+      "ident"' '    when "arg.name", "arg.internal_name", "ident.id"
+      "local"' -- check_site_mutation other_arg_name pooled m-other-arg || exit 1
+prove_mutation 'a name whose case changed keeps its kind' "$REPO/src/compiler/semantic/share.iyi" \
+  '      return kind.starts_with?("q:") ? "q:ident" : kind == "quoted" ? "quoted" : name_kind?(kind) ? "ident" : nil' '      return kind' -- check_site_mutation const_downcase pooled m-case || exit 1
+prove_mutation 'a for-variable whose case changed keeps its kind' "$REPO/src/compiler/semantic/share.iyi" \
+  '      return kind.starts_with?("q:") ? "q:ident" : kind == "quoted" ? "quoted" : name_kind?(kind) ? "ident" : nil' '      return kind' -- check_site_mutation const_downcase_for pooled m-case-for || exit 1
+prove_mutation 'text glued to a splice reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
+  '    return false if glued?(chars)' '    nil' -- check_site_mutation pasted_name pooled m-glued || exit 1
+prove_mutation 'macro code is read as to_s prints it' "$REPO/src/compiler/semantic/share.iyi" \
+  '    @unexpanded = true unless write_free_text?(macro_text(node))' '    @unexpanded = true unless write_free_text?(node.to_s)' -- check_site_mutation repeat_paste pooled m-to-s || exit 1
+prove_mutation "a parameter's outside spelling reads as its local" "$REPO/src/compiler/semantic/share.iyi" \
+  '      @args_spelled_alike && local_follow?(follow)' '      local_follow?(follow)' -- check_site_mutation ext_arg_name pooled m-ext-arg || exit 1
+prove_mutation 'a local with a block after it reads as a variable' "$REPO/src/compiler/semantic/share.iyi" \
+  '    rest.empty? || "\n;.,)]}+-=<>".includes?(rest[0, 1])' '    true' -- check_site_mutation local_block pooled m-local-block || exit 1
+prove_mutation "a variable's name not behind @ reads as no call" "$REPO/src/compiler/semantic/share.iyi" \
+  '    when "var", "varname"
+      behind_at' '    when "var", "varname"
+      true' -- check_site_mutation ivar_bare pooled m-ivar-bare || exit 1
 prove_mutation 'a read off the allow-list gives names' "$REPO/src/compiler/semantic/share.iyi" \
   '      "number"
     else
       nil' '      "number"
     else
-      "list:name"' -- check_site_mutation annotation_read pooled m-unlisted || exit 1
+      "list:typename"' -- check_site_mutation annotation_read pooled m-unlisted || exit 1
 prove_mutation 'a spelling bound over two reads takes the last' "$REPO/src/compiler/semantic/share.iyi" \
   '        return false if bound.has_key?(name.strip) && bound[name.strip] != kind' '        nil' -- check_site_mutation rebound pooled m-rebound || exit 1
 prove_mutation 'a splice cut short by a `}}` reads as ending there' "$REPO/src/compiler/semantic/share.iyi" \
@@ -378,7 +398,7 @@ prove_mutation 'a literal a defer node holds is an ordinary argument' "$REPO/src
 prove_mutation 'a def calling its own proc parameter reaches every literal of its type' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '    if name = own_param(node.obj)' '    if name = own_param(nil)' -- check_site_mutation own_param_call as-written m-param || exit 1
 prove_mutation 'macro code is never read as write-free' "$REPO/src/compiler/semantic/share.iyi" \
-  '    @unexpanded = true unless write_free_text?(node.to_s)' '    @unexpanded = true' -- check_site_mutation struct_capture unproven m-macro || exit 1
+  '    @unexpanded = true unless write_free_text?(macro_text(node))' '    @unexpanded = true' -- check_site_mutation struct_capture unproven m-macro || exit 1
 prove_mutation 'a variable an is_a? may fold away is a kept capture' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      var_like = var_like?(is_a.obj)' '      var_like = false' -- check_site_mutation isa_fold as-written m-isa || exit 1
 

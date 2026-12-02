@@ -233,21 +233,40 @@ class MutationScanner < Visitor
     word.empty? || !@macro_names.includes?(word)
   end
 
-  # Every `{{ }}` in *text* reads `@type`, `@def`, or a variable a `{% for %}` in *text* binds.
+  # Every `{{ }}` in *text* reads `@type`, `@def`, or a variable a `{% for %}` in *text* binds over such a read.
   def spliced_from_type?(text : String) : Bool
     bound = [] of String
     text.split("{% for ").each_with_index do |part, index|
       next if index == 0
-      head = part.split(" in ").first
-      head.split(',').each { |name| bound << name.strip }
+      pieces = part.split(" in ", 2)
+      return false if pieces.size < 2
+      iterable = pieces[1].split("%}").first.strip
+      return false unless integer_range?(iterable) || read_off_type?(iterable, bound)
+      pieces[0].split(',').each { |name| bound << name.strip }
     end
     text.split("{{").each_with_index do |part, index|
       next if index == 0
-      exp = part.split("}}").first.strip
-      root = exp.split('.').first.split('[').first.strip
-      return false unless root == "@type" || root == "@def" || bound.includes?(root)
+      return false unless read_off_type?(part.split("}}").first.strip, bound)
     end
     true
+  end
+
+  # *exp* is rooted at `@type`, `@def` or a *bound* variable and reads nothing a constant or an annotation carries.
+  def read_off_type?(exp : String, bound : Array(String)) : Bool
+    return false if exp.includes?(".constant") || exp.includes?(".annotation")
+    root = exp.split('.').first.split('[').first.strip
+    root == "@type" || root == "@def" || bound.includes?(root)
+  end
+
+  # `a...b` or `a..b` whose ends are names, numbers or calls without arguments (`0...T.size`): its variable is an
+  # integer, which spliced in writes nothing.
+  def integer_range?(exp : String) : Bool
+    ends = exp.includes?("...") ? exp.split("...") : exp.split("..")
+    return false unless ends.size == 2
+    ends.all? do |side|
+      word = side.strip
+      !word.empty? && word.chars.all? { |char| char.ascii_alphanumeric? || char == '_' || char == '.' || char == '@' }
+    end
   end
 
   def visit(node : MacroExpression) : Bool

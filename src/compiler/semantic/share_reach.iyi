@@ -792,22 +792,14 @@ class ReachScanner < Visitor
     return unless @keys.add(key)
     proven = false
     if claim
-      proven = label == "ARGV_UNSAFE"
+      # The program's own ARGV_UNSAFE (top_level.iyi), not any constant spelled so.
+      if argv = visitor.program.types["ARGV_UNSAFE"]?
+        proven = key == argv.object_id
+      end
       if at = declared
         proven = true if @reach.std_file?(at.filename)
       end
     end
     @named << ReachNamed.new(key, label, type, use, constant, claim, proven)
-  end
-
-  # Where a class variable is declared: its declaration, or its initializer.
-  def class_var_declared(var : MetaTypeVar) : Location?
-    if at = var.location
-      return at
-    end
-    if value = var.initializer
-      return value.location
-    end
-    nil
   end
 end

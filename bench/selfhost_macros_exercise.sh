@@ -1594,8 +1594,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Hosted clones a range without visiting its ends (interpreter.cr:787; macro_range_proc_end.iyi). Evaluating a
 # proc literal end refuses the expansion hosted pastes.
 prove_mutation "a range's ends are executed" "$INTERP" \
-  "      from = MacroInterpreter.executable_kind?(MacroMethods.node_class_name(rng.from)) ? evaluate(rng.from) : rng.from" \
-  "      from = evaluate(rng.from)" \
+  "      if failure.message.starts_with?(\"can't execute \")" \
+  "      if false" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

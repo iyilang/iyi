@@ -807,12 +807,11 @@ pub class MacroInterpreter
     end
 
     # Hosted clones a range as it is (interpreter.cr:787) and evaluates its ends only where it reads them; the
-    # port evaluates them here, but leaves an end hosted could not execute as written instead of refusing it.
+    # port evaluates them here, but leaves an end holding a node hosted could not execute as written instead of
+    # refusing it.
     if node.is_a?(RangeLiteral)
       rng = node.as(RangeLiteral)
-      from = MacroInterpreter.executable_kind?(MacroMethods.node_class_name(rng.from)) ? evaluate(rng.from) : rng.from
-      to = MacroInterpreter.executable_kind?(MacroMethods.node_class_name(rng.to)) ? evaluate(rng.to) : rng.to
-      return RangeLiteral.new(from, to, rng.exclusive)
+      return RangeLiteral.new(range_end(rng.from), range_end(rng.to), rng.exclusive)
     end
 
     if node.is_a?(Assign)
@@ -973,6 +972,20 @@ pub class MacroInterpreter
       return Nop.new
     end
     node
+  end
+
+  # A range's end, evaluated; an end the evaluation refuses as a node hosted cannot execute stays as written,
+  # since hosted never visits it (`(-> { 2 })..3`, macro_range_proc_end.iyi).
+  def range_end(node : ASTNode) : ASTNode
+    return node unless @failure.nil?
+    value = evaluate(node)
+    if failure = @failure
+      if failure.message.starts_with?("can't execute ")
+        @failure = nil
+        return node
+      end
+    end
+    value
   end
 
   # The node kinds hosted MacroInterpreter has a visit for (interpreter.cr: every `def visit(node : ...)`

@@ -536,7 +536,7 @@ body_prove prove_mutation "a def in a module file is named as an instance method
   bodies_return_unit 'method BodiesReturnUnit.pick must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "a return in a block names the yielding method's receiver" "$MAIN_VISITOR" \
   '        @return_owner = owner.return_owner' \
-  '        @return_owner = @return_owner' -- return_mismatch_mutant_at_expected \
+  '        nil' -- return_mismatch_mutant_at_expected \
   bodies_return_block 'method BodiesBlockOwner#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "a private top-level def is named as a public one" "$MAIN_VISITOR" \
   '                  "#{File.expand_path(loc.filename)}.#{definition.name}"' \

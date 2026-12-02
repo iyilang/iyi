@@ -5979,15 +5979,24 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # The ancestor of `receiver` that is `defining`, or the instance of `defining` in the receiver's superclass
-  # chain when `defining` is generic.
+  # chain when `defining` is generic. A class keeps a superclass written as a generic instance as the generic and
+  # the written node (`< P(Int32)`), which the installed type system resolves to the instance.
   def super_owner(receiver : Type, defining : Type?) : Type?
     return nil if defining.nil?
-    current : Type? = receiver
+    current : Type? = receiver.is_a?(VirtualType) ? receiver.as(VirtualType).base_type : receiver
     while current
       type = current.as(Type)
       return type if type.is_a?(GenericClassInstanceType) && type.as(GenericClassInstanceType).generic_type == defining
-      if type.is_a?(NonGenericClassType)
-        current = type.as(NonGenericClassType).superclass
+      if type.is_a?(ClassType)
+        klass = type.as(ClassType)
+        written = klass.superclass_node
+        superclass = klass.superclass
+        if written && superclass && superclass.object_id == defining.object_id
+          type_node_system(@program)
+          resolved = @program.lookup_superclass_node(written, klass.superclass_scope || @program)
+          return resolved if resolved.is_a?(GenericClassInstanceType)
+        end
+        current = superclass
       elsif type.is_a?(GenericClassInstanceType)
         current = type.as(GenericClassInstanceType).superclass
       else

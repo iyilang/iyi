@@ -120,7 +120,7 @@ src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 33
 src/compiler/macros/confinement.iyi 27
 src/compiler/macros/engine.iyi 40
-src/compiler/macros/interpreter.iyi 76
+src/compiler/macros/interpreter.iyi 77
 src/compiler/macros/macro_parser.iyi 23
 src/compiler/macros/methods.iyi 24
 src/compiler/macros/site_scan.iyi 44
@@ -199,7 +199,7 @@ src/compiler/semantic/instance_vars.iyi 80
 src/compiler/semantic/lib_call.iyi 39
 src/compiler/semantic/literal_expander.iyi 71
 src/compiler/semantic/macro_bindings.iyi 9
-src/compiler/semantic/main_visitor.iyi 495
+src/compiler/semantic/main_visitor.iyi 497
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 67
 src/compiler/semantic/method_lookup.iyi 32
@@ -215,8 +215,8 @@ src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 76
 src/compiler/stage1.iyi 4
-src/compiler/syntax/ast.iyi 1302
-src/compiler/syntax/lexer.iyi 135
+src/compiler/syntax/ast.iyi 1303
+src/compiler/syntax/lexer.iyi 136
 src/compiler/syntax/parser.iyi 327
 src/compiler/syntax/token.iyi 263
 src/compiler/syntax/transformer.iyi 112
@@ -225,7 +225,7 @@ src/compiler/tools/bind.iyi 102
 src/compiler/tools/compile.iyi 0
 src/compiler/tools/compile_native.iyi 14
 src/compiler/tools/format.iyi 0
-src/compiler/tools/formatter.iyi 253
+src/compiler/tools/formatter.iyi 254
 src/compiler/tools/ir.iyi 0
 src/compiler/tools/ir_core.iyi 22
 src/compiler/tools/ir_opt.iyi 13

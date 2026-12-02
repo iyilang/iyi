@@ -6,9 +6,9 @@ module compiler/lower/ensure
 # the funclet, the ensure, and the caught object thrown again with `_CxxThrowException`. Another target's handler
 # is a landing pad, which this lowering does not write: iyi unwinds nowhere through it (SPEC 2.2), and its
 # comparisons drop the oracle's unwind edges (Module#drop_unwind_edges). Inside an MSVC handler's body, the raises
-# hosted invokes unconditionally (overflow and cast failure, lower/primitives.iyi call_raise) and the inner rethrow
-# are invoked into its `rescue:` block. A call whose target `raises?` is not: the hosted compiler invokes it, and the
-# port does not track that mark (semantic/type_nodes.iyi).
+# hosted invokes unconditionally (overflow and cast failure, lower/primitives.iyi call_raise; a proc's call), a call
+# whose target raises (`@[Raises]`, a cast, or a call to one that raises: lower/helpers.iyi fun_raises) and the inner
+# rethrow are invoked into its `rescue:` block.
 
 import compiler/syntax/ast::{ASTNode, ExceptionHandler}
 import compiler/ir/function::{Function, Global}
@@ -180,16 +180,20 @@ end
 
 # Hosted codegen_rethrow_caught (exception.cr:335-344): `_CxxThrowException` of the slot the catchpad stored the
 # object to, with `void*`'s throw info, as `raise` throws it. Invoked into the enclosing handler's `rescue:` block
-# when there is one, so that handler's ensure runs too; the call does not return.
+# when there is one, so that handler's ensure runs too; the call does not return. A cleanup that ended its block
+# still declares the throw and its info, and with an enclosing handler still gets the `invoke_out` block, with no
+# predecessor, ending in `unreachable`: the hosted codegen_call_or_invoke makes both when its builder has ended.
 def rethrow_caught(low : Lowerer, slot : Value) : Nil
-  return if at_terminator?(low)
   info = void_ptr_throwinfo(low)
   throw = windows_throw_fun(low)
   args = [slot, info] of Value
+  ended = at_terminator?(low)
   if outer = low.rescue_block
     out_block = low.new_block("invoke_out")
-    low.builder.invoke(throw.fn_type, throw, args, out_block, outer)
+    low.builder.invoke(throw.fn_type, throw, args, out_block, outer) unless ended
     low.builder.position_at_end(out_block)
+  elsif ended
+    return
   else
     low.builder.call(throw.fn_type, throw, args)
   end

@@ -194,6 +194,12 @@ pub class Lowerer
   # Diagnostic builds only: emitted function name to refusal and attribution.
   property stub_defs : Hash(String, String)
   property stubbed_defs : Hash(String, String)
+  # The hosted `Def#raises?` that the cleanup propagates from callee to caller (cleanup_transformer.cr:782-784), per
+  # function name: 1 when a call in its body (or in a proc literal in it) targets a def or fun that raises, 2 when such
+  # a target's mark was not final yet (a recursive def, a fun lowered later), 0 otherwise (helpers.iyi note_raises).
+  property raise_calls : Hash(String, Int32) = Hash(String, Int32).new
+  # Whether a def's body holds a cast (hosted main_visitor.cr:2345-2350), by the body's object_id (helpers.iyi).
+  property body_casts : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
   # The funs with a body the program never calls (hosted @unused_fun_defs): each is declared at its visit and its body is
   # emitted at the end of the module (emit_unused_fun_defs).
   property unused_fun_defs : Array(FunDef)

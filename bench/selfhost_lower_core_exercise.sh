@@ -260,7 +260,8 @@ cross_core_text() {
 # lowcross_defer_nested) are compared like the rest: an MSVC target's handler is funclets under `__CxxFrameHandler3`,
 # with the `_CxxThrowException` type-info globals, and lower/ensure.iyi writes them as the hosted compiler does
 # (NEEDS.md, "MSVC exception handlers"). A nested handler's catchswitch unwinds to the enclosing `rescue:` block, and
-# a raise or rethrow inside a handler's body is an `invoke` there (CALL_TYPES joins LLVM's two-line invoke).
+# a raise or rethrow inside a handler's body is an `invoke` there (CALL_TYPES joins LLVM's two-line invoke), as is a
+# call whose target raises (lowcross_defer_invoke, lowens_invoke).
 msvc_handlers="lower_defer_closure lower_proc_yielded_blocks lowcross_defer_overflow lowcross_defer_nested"
 for name in lower_defer_closure lower_proc_yielded_blocks; do
   case " $e2e " in
@@ -271,12 +272,42 @@ done
 # shellcheck disable=SC2086
 cross_target_fixtures "$WORK/port$EXE" cross_core_text 0 $e2e || status=1
 # The lowcross_* fixtures are compared here only, module and all, for the targets each names; they are not lower_*
-# fixtures, so the darwin loop above and the pipeline gate do not read them. lowcross_defer_nested is MSVC's only:
-# its darwin module numbers blocks past the landing pads the port does not write (the fixture's header).
+# fixtures, so the darwin loop above and the pipeline gate do not read them. lowcross_defer_nested,
+# lowcross_defer_invoke, lowcross_defer_rethrow_end and lowens_invoke are MSVC's only: their darwin and Linux modules
+# number blocks past the landing pads the port does not write.
 # lowcross_utf8_name has a non-ASCII def name, whose UTF-8 bytes LLVM writes as `\C3\A9`, each one byte.
-cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_utf8_name || status=1
+# lowprim_float_to_int_checked and _sat convert to 128 bits, which for an MSVC target calls the module's own copy of
+# compiler-rt's conversion (lower/primitives.iyi msvc_fixint_fun, msvc_fixint_sat).
+cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_defer_invoke lowcross_defer_rethrow_end lowens_invoke lowcross_utf8_name lowprim_float_to_int_checked lowprim_float_to_int_sat || status=1
 CROSS_TARGET=x86_64-unknown-linux-gnu cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_utf8_name || status=1
 CROSS_TARGET=aarch64-apple-darwin cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_utf8_name || status=1
+# A def that calls itself has a raise mark its own body cannot settle, so a call to it inside an MSVC handler's body
+# is refused by name (lower/helpers.iyi invoke_target?): the hosted answer depends on the order its cleanup ran.
+recursive_raises_check() {
+  local driver="$1" fixture stem result=0
+  fixture="$(native_path "$REPO/bench/fixtures/wait_lowcross_defer_recursive.iyi")"
+  stem="wait_lowcross_defer_recursive.cross.x86_64-pc-windows-msvc"
+  if [ ! -s "$WORK/$stem.oracle.ll" ]; then
+    if ! "$IYI" build --cross-compile --target x86_64-pc-windows-msvc --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/$stem.o" "$fixture" > "$WORK/$stem.log" 2>&1 || [ ! -s "$WORK/$stem.ll" ]; then
+      echo "  INVALID: the hosted compiler did not emit the recursive fixture's MSVC module"
+      cat "$WORK/$stem.log"
+      return 2
+    fi
+    cross_core_text "$WORK/$stem.ll" > "$WORK/$stem.oracle.ll" || return 2
+  fi
+  "$driver" lower "$fixture" "$WORK_NATIVE/$stem.oracle.ll" > "$WORK/$stem.out" 2> "$WORK/$stem.err" || result=$?
+  [ "$result" -ne 0 ] || return 1
+  if expected_refusal "$result" "$WORK/$stem.err" src/compiler/lower/pending.iyi "^lower: a call to the def count inside an MSVC handler's body, whose @\[Raises\] mark"; then return 0; fi
+  echo "  INVALID: the recursive fixture failed outside its named refusal"
+  awk 'NR <= 8' "$WORK/$stem.err"
+  return 2
+}
+if recursive_raises_check "$WORK/port$EXE"; then
+  echo "  wait_lowcross_defer_recursive: refused by name"
+else
+  echo "  FAIL: a recursive def called inside an MSVC handler's body did not reach its named refusal"
+  status=1
+fi
 
 echo
 echo "== 2b. End to end: each fixture the port lowers identically, built to a native executable and run"
@@ -1090,7 +1121,11 @@ cross_core_check() {
     cat "$WORK/cross-m.build.log" | tee "$WORK/m.invalid"
     return 2
   fi
-  cross_target_fixtures "$WORK/cross-m$EXE" cross_core_text 0 "$@"
+  cross_target_fixtures "$WORK/cross-m$EXE" cross_core_text "${CROSS_MODULE:-0}" "$@"
+}
+# The same, with the module compared whole: a global's initializer is outside every function.
+cross_module_check() {
+  CROSS_MODULE=1 cross_core_check "$@"
 }
 prove_mutation "an MSVC target's second proc of a name is counted before the escaping" "$REPO/src/compiler/lower/proc.iyi" \
   '    return name[0, 5] + count.to_s + name[5, name.size - 5]' '    return safe_mangling(low.module.target, "~proc" + count.to_s + rest)' -- cross_core_check lower_proc_same_line || status=1
@@ -1103,7 +1138,51 @@ prove_mutation "an MSVC target's nested rethrow is a call, not an invoke into th
 prove_mutation "an MSVC target's nested catchswitch unwinds to the caller" "$REPO/src/compiler/lower/ensure.iyi" \
   '[catch_body] of Block, low.rescue_block)' '[catch_body] of Block, nil)' -- cross_core_check lowcross_defer_nested || status=1
 prove_mutation "an MSVC target's overflow raise in a handler body is a call, not an invoke" "$REPO/src/compiler/lower/primitives.iyi" \
-  '    low.builder.invoke(raise_fn.fn_type, raise_fn, args, out_block, rescue_at)' '    low.builder.call(raise_fn.fn_type, raise_fn, args, "")' -- cross_core_check lowcross_defer_overflow || status=1
+  'call_or_invoke(low, function_aux(raise_fn), raise_fn, args, true)' 'call_or_invoke(low, function_aux(raise_fn), raise_fn, args, false)' -- cross_core_check lowcross_defer_overflow || status=1
+prove_mutation "an MSVC target's 128-bit conversion takes an exponent of 127 past the range" "$REPO/src/compiler/lower/primitives.iyi" \
+  'past = b.icmp(IntPredicate::SGE, exponent, b.const_int(rep, 128_i64))' 'past = b.icmp(IntPredicate::SGE, exponent, b.const_int(rep, 127_i64))' -- cross_core_check lowprim_float_to_int_checked || status=1
+prove_mutation "an MSVC target's saturating 128-bit conversion does not clamp below the range" "$REPO/src/compiler/lower/primitives.iyi" \
+  '    converted = low.builder.select(below, min, converted)' '    nil' -- cross_core_check lowprim_float_to_int_sat || status=1
+# The exceptional exit's pieces, read from an MSVC module on every host.
+prove_mutation 'an MSVC handler catches into no slot' "$REPO/src/compiler/lower/ensure.iyi" \
+  '  slot = low.alloca(exception_ir, "")' '  slot = low.builder.const_null_pointer' -- cross_core_check lowcross_defer_overflow || status=1
+prove_mutation 'an MSVC handler rethrows with no throw info' "$REPO/src/compiler/lower/ensure.iyi" \
+  '  args = [slot, info] of Value' '  args = [slot, low.builder.const_null_pointer] of Value' -- cross_core_check lowcross_defer_overflow || status=1
+prove_mutation 'the void* type descriptor is named for another type' "$REPO/src/compiler/lower/ensure.iyi" \
+  'low.builder.const_string(".PEAX")' 'low.builder.const_string(".PEAH")' -- cross_module_check lowcross_defer_overflow || status=1
+# A rethrow after a cleanup that never returns, with an outer handler open: the `invoke_out` block hosted still writes,
+# in a def the ensure makes NoReturn.
+prove_mutation "an MSVC target's rethrow after a cleanup that ended writes no invoke_out block" "$REPO/src/compiler/lower/ensure.iyi" \
+  '  ended = at_terminator?(low)' '  return if at_terminator?(low)
+  ended = false' -- cross_core_check lowcross_defer_rethrow_end || status=1
+prove_mutation "a handler whose ensure never returns keeps its body's type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'type = cleanup_type if cleanup_type.is_a?(NoReturnType)' 'nil' -- cross_core_check lowcross_defer_rethrow_end || status=1
+# A call whose target raises, inside an MSVC handler's body (hosted codegen_call_or_invoke, `target_def.raises?`).
+prove_mutation "an MSVC target's call to a def that raises is a call, not an invoke" "$REPO/src/compiler/lower/call.iyi" \
+  'invoke_target?(low, mark, "the def #{target.name}")' 'false' -- cross_core_check lowcross_defer_invoke || status=1
+prove_mutation "an MSVC target's call to a fun that raises is a call, not an invoke" "$REPO/src/compiler/lower/call.iyi" \
+  'invoke_target?(low, mark, "the fun #{lib_fun.name}")' 'false' -- cross_core_check lowens_invoke || status=1
+prove_mutation "a call to a target that raises does not mark its caller" "$REPO/src/compiler/lower/helpers.iyi" \
+  '  return if mark == 0' '  return' -- cross_core_check lowcross_defer_invoke || status=1
+prove_mutation "a cast does not mark its def" "$REPO/src/compiler/lower/helpers.iyi" \
+  '  target.raises || body_casts?(low, target.body)' '  target.raises' -- cross_core_check lowcross_defer_invoke || status=1
+prove_mutation "a call in a proc literal does not mark the def it is written in" "$REPO/src/compiler/lower/proc.iyi" \
+  '  note_raises(low, low.raise_calls[name]? || 2)' '  nil' -- cross_core_check lowcross_defer_invoke || status=1
+prove_mutation "an MSVC target's proc call in a handler body is a call, not an invoke" "$REPO/src/compiler/lower/primitives.iyi" \
+  'fun_ptr, args, true)' 'fun_ptr, args, false)' -- cross_core_check lowcross_defer_invoke || status=1
+prove_mutation "a def's @[Raises] is dropped" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        node.raises = true if annotation_type.object_id == @program.types["Raises"].object_id' '        nil' -- cross_core_check lowcross_defer_invoke || status=1
+prove_mutation "a fun's @[Raises] is dropped" "$REPO/src/compiler/semantic/top_level.iyi" \
+  'record.raises = true if annotation_type == @program.types["Raises"]' 'nil' -- cross_core_check lowens_invoke || status=1
+recursive_raises_mutant() {
+  if ! "$IYI" build -o "$WORK_NATIVE/cross-m$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/cross-m.build.log" 2>&1; then
+    cat "$WORK/cross-m.build.log" | tee "$WORK/m.invalid"
+    return 2
+  fi
+  recursive_raises_check "$WORK/cross-m$EXE"
+}
+prove_mutation "a call to a recursive def inside an MSVC handler's body is guessed, not refused" "$REPO/src/compiler/lower/helpers.iyi" \
+  '  if mark == 2' '  if false' -- recursive_raises_mutant || status=1
 linux_core_check() {
   CROSS_TARGET=x86_64-unknown-linux-gnu cross_core_check "$@"
 }

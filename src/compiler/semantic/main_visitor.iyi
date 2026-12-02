@@ -2448,6 +2448,12 @@ pub class MainVisitor < TypeNodeHost
       @unreachable = body_unreachable || cleanup_unreachable
     end
     if type = child_type(node.body)
+      # Hosted ExceptionHandler#map_type (semantic/bindings.cr:442-450): an ensure that never returns makes the
+      # handler NoReturn whatever its body's type.
+      if cleanup = node.ensure
+        cleanup_type = child_type(cleanup)
+        type = cleanup_type if cleanup_type.is_a?(NoReturnType)
+      end
       set_type(node, type)
     end
     false

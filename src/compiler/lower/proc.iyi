@@ -11,7 +11,7 @@ import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/closure::{closure_self_type}
 import compiler/lower/fun::{codegen_fun, safe_mangling}
-import compiler/lower/helpers::{host_filename, load_aligned, store_aligned, windows_host?}
+import compiler/lower/helpers::{host_filename, load_aligned, note_raises, store_aligned, windows_host?}
 import compiler/lower/pending::{refuse_port}
 import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, ModuleDef, ProcLiteral, Self, Var}
 import compiler/syntax/visitor::{Visitor}
@@ -249,6 +249,9 @@ pub def lower_proc_literal(low : Lowerer, node : ProcLiteral) : Nil
   ret_ir = low.typer.llvm_return_type(proc.return_type)
   fn_type = low.module.types.func(params, ret_ir)
   fn = codegen_fun(low, name, node.def, nil, proc.arg_types, fn_type, ret_ir, proc.return_type, class_owner, closure ? source : nil)
+  # Hosted cleanup transforms a proc literal's body as part of the def it is written in (cleanup_transformer.cr:2394,
+  # `@current_def` unchanged), so a call there that raises marks that def; its casts mark the literal's own def.
+  note_raises(low, low.raise_calls[name]? || 2)
   if proc.return_type.is_a?(NoReturnType)
     fn.attrs << Attribute.new("noreturn", 0_u64, nil, nil)
   end

@@ -43,7 +43,7 @@ import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer, LowerVar}
 import compiler/lower/fun::{visit_node}
-import compiler/lower/helpers::{abi_name, int1, llvm_nil, raise_overflow_name}
+import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, llvm_nil, raise_overflow_name}
 import compiler/lower/helpers::{build_string_constant, host_location_text, windows_host?}
 import compiler/lower/pending::{pending_visit_node}
 import compiler/lower/typer::{primitive_kind, primitive_bytes}
@@ -283,7 +283,8 @@ pub def codegen_primitive_proc_call(low : Lowerer, node : Call, receiver_type : 
   phi = TypeQueries.no_return?(result_type) ? nil : LowerPhi.new(wants && !ret_type.void?, phi_type, result_type)
   low.builder.position_at_end(null_block)
   plain_type = low.module.types.func(params, ret_type)
-  plain = low.builder.call_aux(CallAux.new(plain_type, CallConv::Iyi), fun_ptr, args)
+  # Hosted codegen_primitive_proc_call passes `raises = true`: inside an MSVC handler's body both calls are invoked.
+  plain = call_or_invoke(low, CallAux.new(plain_type, CallConv::Iyi), fun_ptr, args, true)
   if merge = phi
     plain_value : Value = plain
     if wants && aggregate
@@ -301,7 +302,7 @@ pub def codegen_primitive_proc_call(low : Lowerer, node : Call, receiver_type : 
   closure_args = [ctx.as(Value)] of Value
   args.each { |arg| closure_args << arg }
   closure_type = low.module.types.func(closure_params, ret_type)
-  closure = low.builder.call_aux(CallAux.new(closure_type, CallConv::Iyi), fun_ptr, closure_args)
+  closure = call_or_invoke(low, CallAux.new(closure_type, CallConv::Iyi), fun_ptr, closure_args, true)
   if merge = phi
     closure_value : Value = closure
     if wants && aggregate
@@ -1394,16 +1395,10 @@ pub def raise_cast_failed(low : Lowerer, type_id : Value, target : Type, node : 
   low.builder.unreachable
 end
 
-# The hosted raise sites (codegen_raise_overflow, codegen_raise_cast_failed): inside an MSVC handler's body the
-# raise is invoked into its `rescue:` block through an `invoke_out` block; elsewhere it is a call.
+# The hosted raise sites (codegen_raise_overflow, codegen_raise_cast_failed) pass `raises = true`: inside an MSVC
+# handler's body the raise is invoked into its `rescue:` block through an `invoke_out` block; elsewhere it is a call.
 def call_raise(low : Lowerer, raise_fn : Function, args : Array(Value)) : Nil
-  if rescue_at = low.rescue_block
-    out_block = low.new_block("invoke_out")
-    low.builder.invoke(raise_fn.fn_type, raise_fn, args, out_block, rescue_at)
-    low.builder.position_at_end(out_block)
-  else
-    low.builder.call(raise_fn.fn_type, raise_fn, args, "")
-  end
+  call_or_invoke(low, function_aux(raise_fn), raise_fn, args, true)
 end
 
 # The hosted `codegen_addsub_with_overflow`: a checked `+` or `-` of two integers. Operands

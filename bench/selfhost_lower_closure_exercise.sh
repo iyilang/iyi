@@ -462,18 +462,8 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
 else
   host_limited "Darwin personality is internal: the defer oracle is built for $HOST_ID, where the personality is internal"
 fi
-# An MSVC handler's exceptional exit (lower/ensure.iyi, lower_msvc_catch): the defer oracle holds it only where it is
-# built for an MSVC target, which is a Windows host's own.
-if [ "$HOST_ID" = windows-x86_64 ]; then
-  prove_mutation 'an MSVC handler catches into no slot' "$REPO/src/compiler/lower/ensure.iyi" \
-    '  slot = low.alloca(exception_ir, "")' '  slot = low.builder.const_null_pointer' -- check_defer_mutant || status=1
-  prove_mutation 'an MSVC handler rethrows with no throw info' "$REPO/src/compiler/lower/ensure.iyi" \
-    '  args = [slot, info] of Value' '  args = [slot, low.builder.const_null_pointer] of Value' -- check_defer_mutant || status=1
-  prove_mutation 'the void* type descriptor is named for another type' "$REPO/src/compiler/lower/ensure.iyi" \
-    'low.builder.const_string(".PEAX")' 'low.builder.const_string(".PEAH")' -- check_defer_mutant || status=1
-else
-  host_limited "MSVC handler funclets: the defer oracle is built for $HOST_ID, whose handlers are landing pads"
-fi
+# An MSVC handler's exceptional exit (lower/ensure.iyi, lower_msvc_catch: the catch slot, the throw info, the type
+# descriptor's name) is proved by mutation in the lower_core gate, which reads an MSVC module on every host.
 prove_mutation 'captured reference store lacks marking barrier' "$REPO/src/compiler/lower/cast.iyi" \
   'if low.analysed.program.types["IyiHeap"]?.nil? || !has_inner_pointers?(target) || stack_pointer?(pointer) || begin_fn.nil? || shade_fn.nil?' \
   'if true || low.analysed.program.types["IyiHeap"]?.nil? || !has_inner_pointers?(target) || stack_pointer?(pointer) || begin_fn.nil? || shade_fn.nil?' -- check_barrier_mutant || status=1

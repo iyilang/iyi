@@ -120,6 +120,7 @@ pub class DefaultArguments
     wrapper.calls_initialize = rec_def.calls_initialize
     wrapper.calls_previous_def = rec_def.calls_previous_def
     wrapper.share_annotated = rec_def.share_annotated
+    wrapper.raises = rec_def.raises
     wrapper
   end
 
@@ -297,6 +298,7 @@ pub class DefaultArguments
     wrapper.calls_initialize = rec_def.calls_initialize
     wrapper.calls_previous_def = rec_def.calls_previous_def
     wrapper.share_annotated = rec_def.share_annotated
+    wrapper.raises = rec_def.raises
     wrapper
   end
 

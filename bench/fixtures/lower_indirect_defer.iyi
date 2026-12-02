@@ -50,11 +50,13 @@ struct Large
     v
   end
 end
+
 lib LibC
   fun malloc(size : UInt64) : Void*
   fun free(ptr : Void*) : Nil
   fun exit(status : Int32) : NoReturn
 end
+
 macro exception_runtime
   fun {{ ("__cry" + "stal_personality").id }}(version : Int32, actions : Int32, exception_class : UInt64, exception_object : Void*, context : Void*) : Int32
     0

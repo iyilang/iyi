@@ -58,6 +58,7 @@ end
 fun __crystal_raise_overflow : NoReturn
   LibC.exit(99)
 end
+
 class Holder
   def initialize(@large : Large)
   end

@@ -90,7 +90,7 @@ src/compiler/loader.iyi 50
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
-src/compiler/lower/call.iyi 52
+src/compiler/lower/call.iyi 54
 src/compiler/lower/cast.iyi 43
 src/compiler/lower/class_var.iyi 36
 src/compiler/lower/closure.iyi 5
@@ -201,7 +201,7 @@ src/compiler/semantic/instance_vars.iyi 80
 src/compiler/semantic/lib_call.iyi 39
 src/compiler/semantic/literal_expander.iyi 71
 src/compiler/semantic/macro_bindings.iyi 9
-src/compiler/semantic/main_visitor.iyi 491
+src/compiler/semantic/main_visitor.iyi 496
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 67
 src/compiler/semantic/method_lookup.iyi 32

@@ -968,6 +968,32 @@ for pair in pipeline_import_shorthand:import_shorthand pipeline_import_return:im
   fi
 done
 
+echo "== 4h2. A C union under the prelude"
+# A C union's fields overlap at its first element, and the GC pointer map of one that can hold a pointer marks every
+# word (hosted gc_scan_offsets); a C struct holds a union field. Before the map was ported every C union panicked.
+extern_union_check() { target_fixture_check "$1" pipeline_extern_union extern_union "${2:-}" "${3:-}"; }
+extern_union_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/extern_union_tool" || return 2
+  extern_union_check "$WORK/extern_union_tool$EXE" "${1:-}" "${2:-}"
+}
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_extern_union.iyi" > "$WORK/extern_union.hosted" 2> "$WORK/extern_union.hosted.err" &&
+   extern_union_check "$WORK/tool$EXE"; then
+  if [ "$CAN_RUN_MACHO" -eq 1 ] && ! cmp -s "$WORK/extern_union.hosted" "$WORK/extern_union.run.out"; then
+    echo "  FAIL: pipeline_extern_union prints differently"
+    diff "$WORK/extern_union.hosted" "$WORK/extern_union.run.out" | head -20
+    status=1
+  else
+    echo "  pipeline_extern_union: hosted prints $(tr '\n' ' ' < "$WORK/extern_union.hosted")and the typed pipeline builds it$([ "$CAN_RUN_MACHO" -eq 1 ] && echo ' and prints the same')"
+    prove_mutation "a C union's pointer map is walked field by field" "$REPO/src/compiler/lower/layouts.iyi" \
+      $'    if TypeQueries.extern_union?(type)\n      # Hosted: a C union' $'    if false\n      # Hosted: a C union' -- extern_union_mutation_check \
+      src/compiler/ir/layout.iyi '^field [0-9]+ is out of range for %"union\.LibW::(Word|Slot)"' || status=1
+  fi
+else
+  echo "  FAIL: pipeline_extern_union"
+  cat "$WORK/extern_union.hosted" "$WORK/extern_union.hosted.err"
+  status=1
+fi
+
 echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables"
 # Each fixture runs as hosted runs it; its broken copy is refused by both compilers, with a message both
 # contain (hosted's sentence where the port writes the same one), so a fix that accepts too much is caught.

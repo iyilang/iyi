@@ -109,26 +109,37 @@ pub class GcLayouts
 
   # The pointer words of one class's own fields, at *base* within the object.
   def gc_scan_offsets(type : Type, struct_type : IrType, base : Int64, into : Array(Int64)) : Nil
+    vars = gc_instance_vars(type)
+    if TypeQueries.extern_union?(type)
+      # Hosted: a C union's fields overlap, so which one is live is runtime business; every
+      # word goes in if any field could hold a pointer.
+      if vars.values.any? { |ivar| (vt = ivar.var_type) && has_inner_pointers?(vt.as(Type)) }
+        gc_conservative_words(struct_type, base, into)
+      end
+      return
+    end
+    extern = TypeQueries.extern?(type)
     index = 0
-    gc_instance_vars(type).each_value do |ivar|
+    vars.each_value do |ivar|
       vt = ivar.var_type
       raise "BUG: gc layout of an untyped instance variable #{ivar.name} (NEEDS.md row 15)" if vt.nil?
-      gc_field_offsets(vt.as(Type), base + @typer.offset_of(struct_type, index), into)
+      gc_field_offsets(vt.as(Type), base + @typer.offset_of(struct_type, index), into, extern)
       index = index + 1
     end
     nil
   end
 
-  # The pointer words inside one field of *field_type*, at *base* within the object.
-  def gc_field_offsets(field_type : Type, base : Int64, into : Array(Int64)) : Nil
+  # The pointer words inside one field of *field_type*, at *base* within the object. *extern*
+  # says the field sits in a C struct, where a proc field is one raw function pointer.
+  def gc_field_offsets(field_type : Type, base : Int64, into : Array(Int64), extern : Bool = false) : Nil
     if field_type.is_a?(AliasType)
       aliased = field_type.as(AliasType).aliased_type
       raise "BUG: unresolved alias in gc layout" if aliased.nil?
-      gc_field_offsets(aliased.as(Type), base, into)
+      gc_field_offsets(aliased.as(Type), base, into, extern)
       return
     end
     if field_type.is_a?(TypeDefType)
-      gc_field_offsets(field_type.as(TypeDefType).typedef, base, into)
+      gc_field_offsets(field_type.as(TypeDefType).typedef, base, into, extern)
       return
     end
     return if field_type.is_a?(MetaclassType) || field_type.is_a?(VirtualMetaclassType) || field_type.is_a?(LibType)
@@ -139,8 +150,9 @@ pub class GcLayouts
       return
     end
     if field_type.is_a?(ProcInstanceType) || field_type.is_a?(NilableProcType)
-      # A proc is {fun, ctx}: the context word retains a closure's captures.
-      into << base + @typer.offset_of(@typer.proc_struct, 1)
+      # A proc is {fun, ctx}: the context word retains a closure's captures. In a C struct
+      # the field is the function pointer alone.
+      into << (extern ? base : base + @typer.offset_of(@typer.proc_struct, 1))
       return
     end
     if field_type.is_a?(StaticArrayInstanceType)
@@ -148,7 +160,7 @@ pub class GcLayouts
       stride = @typer.size_of(@typer.llvm_embedded_type(static.element_type))
       i = 0_i64
       while i < static.size_int
-        gc_field_offsets(static.element_type, base + i * stride, into)
+        gc_field_offsets(static.element_type, base + i * stride, into, extern)
         i = i + 1
       end
       return
@@ -157,7 +169,7 @@ pub class GcLayouts
       llvm = @typer.llvm_type(field_type)
       index = 0
       field_type.as(TupleInstanceType).tuple_types.each do |element|
-        gc_field_offsets(element, base + @typer.offset_of(llvm, index), into)
+        gc_field_offsets(element, base + @typer.offset_of(llvm, index), into, extern)
         index = index + 1
       end
       return
@@ -166,7 +178,7 @@ pub class GcLayouts
       llvm = @typer.llvm_type(field_type)
       index = 0
       field_type.as(NamedTupleInstanceType).entries.each do |entry|
-        gc_field_offsets(entry.type, base + @typer.offset_of(llvm, index), into)
+        gc_field_offsets(entry.type, base + @typer.offset_of(llvm, index), into, extern)
         index += 1
       end
       return
@@ -177,7 +189,7 @@ pub class GcLayouts
       llvm = @typer.llvm_type(field_type)
       value = @typer.offset_of(llvm, 1)
       field_type.as(UnionType).union_types.each do |arm|
-        gc_field_offsets(arm, base + value, into)
+        gc_field_offsets(arm, base + value, into, extern)
       end
       return
     end
@@ -203,6 +215,8 @@ pub class GcLayouts
 
   # The unrounded instance size: the end of the last field, before tail padding.
   def gc_scan_cap(type : Type, struct_type : IrType) : Int64
+    # Hosted: a C union's extent is the whole union.
+    return @typer.size_of(struct_type) if TypeQueries.extern_union?(type)
     count = gc_instance_vars(type).size
     return 0_i64 if count == 0
     last = count - 1

@@ -1611,10 +1611,12 @@ prove_mutation "a receiverless generated new in a bare generic class method is n
 # The symbol table: lower_gate.iyi drops every line that names a string constant (`@"'`), the table's initialiser
 # included, so the comparison of section 2 sees only the indexes. symbol_check lowers each fixture (every function
 # identical) and compares the names the `:symbol_table` initialiser lists, in order, with the hosted module. The
-# fixtures: initializers typed in full before the definition probes (instance variables, then class variables, simple
-# literals first; a def an initializer calls is typed then), a constant's symbol numbered at its first read and never
-# when unread, and a def a macro writes left unprobed.
+# fixtures: initializers typed in full before the definition probes (instance variables, then class variables, the
+# simple literals of every owner first; a def an initializer calls is typed then; a replaced class-variable value never),
+# a constant's symbol numbered at its first read and never when unread, a def a macro writes left unprobed, and a def
+# in the block a macro yields probed.
 SYMBOL_FIXTURES="lowcall_symbol_ivar_init lowcall_symbol_ivar_call lowcall_symbol_cvar_init lowcall_symbol_const_used lowcall_symbol_const_unused lowcall_symbol_macro_def"
+SYMBOL_FIXTURES="$SYMBOL_FIXTURES lowcall_symbol_cvar_owners lowcall_symbol_cvar_twice lowcall_symbol_macro_yield"
 symbol_table_names() {
   awk '/^@":symbol_table" = / { s = $0; while (match(s, /@"\x27[^"]*\x27"/)) { print substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) } }' "$1"
 }
@@ -1648,7 +1650,14 @@ if symbol_check; then
   prove_mutation "class-variable initializers are typed before instance-variable ones" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'    ivars.each { |entry| pretype_initializer(entry[0], entry[1]) }\n    owners.each do |owner|' $'    owners.each do |owner|' -- symbol_check || status=1
   prove_mutation "class-variable initializers are typed in written order, not simple literals first" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      entries.each { |entry| pretype_initializer(entry[1], owner) if simple_literal?(entry[1]) }' '      nil' -- symbol_check || status=1
+    '      cvars[owner.object_id].each { |entry| pretype_initializer(entry[1], owner) if simple_literal?(entry[1]) && !entry[1].is_a?(NilLiteral) }' '      nil' -- symbol_check || status=1
+  prove_mutation "class-variable simple literals are put first per owner, not across all owners" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    end\n    owners.each do |owner|\n      cvars[owner.object_id].each { |entry| pretype_initializer(entry[1], owner) unless simple_literal?(entry[1]) }' \
+    $'      cvars[owner.object_id].each { |entry| pretype_initializer(entry[1], owner) unless simple_literal?(entry[1]) }' -- symbol_check || status=1
+  prove_mutation "a class-variable value a later one replaced is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    ' || @program.replaced_initializers.has_key?(value.object_id)' '' -- symbol_check || status=1
+  prove_mutation "a def in the block a macro yields is read as the expansion's, not probed" "$REPO/src/compiler/syntax/lexer.iyi" \
+    '    @token.macro_expansion = @macro_expansion && !@source_spans.any? { |span| span[0] <= @pos && @pos < span[1] }' '    @token.macro_expansion = @macro_expansion' -- symbol_check || status=1
   prove_mutation "an initializer that calls a def is left to the main pass" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    return if @program.pretyped_initializers.has_key?(value.object_id)' '    return if @program.pretyped_initializers.has_key?(value.object_id) || value.is_a?(Call)' -- symbol_check || status=1
   prove_mutation "a constant's value is typed where it is written" "$REPO/src/compiler/semantic/main_visitor.iyi" \

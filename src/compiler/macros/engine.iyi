@@ -31,6 +31,8 @@ pub class MacroReport
   property output : String
   property skipped : Bool
   property failure : MacroFailure?
+  # The output's byte ranges that are source pasted in place (MacroInterpreter#source_spans).
+  property source_spans : Array(Tuple(Int32, Int32)) = [] of Tuple(Int32, Int32)
 
   def initialize(@sites : Array(MacroSite), @output : String, @skipped : Bool, @failure : MacroFailure?)
   end
@@ -134,7 +136,9 @@ pub class MacroEngine
       i = i + 1
     end
 
-    MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
+    rep = MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
+    rep.source_spans = interp.source_spans
+    rep
   end
 
   # The file a node was written in: the file a macro's confinement is judged
@@ -213,6 +217,7 @@ pub class MacroEngine
     end
     parser = Parser.new(rep.output, file)
     parser.macro_expansion = true
+    parser.source_spans = rep.source_spans
     parser.macro_site_line = site_line
     node = parser.parse
     Normalizer.new(normalizer).normalize(node)

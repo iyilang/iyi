@@ -1,0 +1,21 @@
+# Hosted gathers the class-variable initializers of every owner and then types the simple literals of all of them
+# before any other value (visit_class_vars_initializers: one partition over the whole list). So `:simple_b`, B's
+# literal, is numbered before `:complex_a`, A's parenthesised value, though A is written first.
+class A
+  @@x : Symbol = (:complex_a)
+
+  def self.x : Symbol
+    @@x
+  end
+end
+
+class B
+  @@y : Symbol = :simple_b
+
+  def self.y : Symbol
+    @@y
+  end
+end
+
+a = A.x
+b = B.y

@@ -67,6 +67,10 @@ pub class MacroInterpreter
   property macro_file : String = ""
   @path_lookup : Proc(Path, ASTNode?)?
   property host_flags : Array(String)? = nil
+  # The byte ranges of the output that are source pasted in place, a yielded block: hosted writes them under
+  # location pragmas (interpreter.cr visit(MacroExpression)), so their nodes read from the source file, not the
+  # expansion's virtual file.
+  getter source_spans : Array(Tuple(Int32, Int32)) = [] of Tuple(Int32, Int32)
 
   # `flags` is the flag set `flag?` answers from. Left out, it is the host's,
   # as the hosted interpreter's default is. `scope_name` is what `@type` and
@@ -1128,10 +1132,12 @@ pub class MacroInterpreter
           @str << MacroMethods.symbol_text(val.as(SymbolLiteral).value)
         else
           if me.exp.is_a?(Yield)
-            # The hosted compiler writes a yielded block as `begin ... end`.
+            # The hosted compiler writes a yielded block as `begin ... end`, read from the source file.
+            start = @str.to_s.bytesize
             @str << "begin\n"
             val.to_s(@str)
             @str << " end"
+            @source_spans << {start, @str.to_s.bytesize}
           else
             val.to_s(@str)
           end

@@ -2044,10 +2044,13 @@ pub class MainVisitor < TypeNodeHost
     cvars = Hash(UInt64, Array(Tuple(String, ASTNode))).new
     collect_initializers(root, @program, ivars, owners, cvars)
     ivars.each { |entry| pretype_initializer(entry[0], entry[1]) }
+    # Hosted gathers every owner's initializers (nil values left out), then puts the simple literals of all owners
+    # before the rest (class_vars_initializer_visitor.cr: partition &.node.simple_literal?).
     owners.each do |owner|
-      entries = cvars[owner.object_id]
-      entries.each { |entry| pretype_initializer(entry[1], owner) if simple_literal?(entry[1]) }
-      entries.each { |entry| pretype_initializer(entry[1], owner) unless simple_literal?(entry[1]) || entry[1].is_a?(NilLiteral) }
+      cvars[owner.object_id].each { |entry| pretype_initializer(entry[1], owner) if simple_literal?(entry[1]) && !entry[1].is_a?(NilLiteral) }
+    end
+    owners.each do |owner|
+      cvars[owner.object_id].each { |entry| pretype_initializer(entry[1], owner) unless simple_literal?(entry[1]) }
     end
     nil
   end
@@ -2109,6 +2112,8 @@ pub class MainVisitor < TypeNodeHost
         owners << owner
       end
       if at = entries.index { |entry| entry[0] == name }
+        # Hosted keeps the last value of a name and never types the one it replaces.
+        @program.replaced_initializers[entries[at][1].object_id] = true
         entries[at] = {name, value}
       else
         entries << {name, value}
@@ -2124,8 +2129,8 @@ pub class MainVisitor < TypeNodeHost
     if old_scope.nil? && @current_def.nil? && !@current_type.is_a?(SemanticProgram)
       @scope = @current_type.metaclass
     end
-    # The pre-pass (number_initializer_symbols) already typed it.
-    value.accept(self) unless @program.pretyped_initializers.has_key?(value.object_id)
+    # The pre-pass (number_initializer_symbols) already typed it, or it is a value a later one replaced.
+    value.accept(self) unless @program.pretyped_initializers.has_key?(value.object_id) || @program.replaced_initializers.has_key?(value.object_id)
     @scope = old_scope
     nil
   end

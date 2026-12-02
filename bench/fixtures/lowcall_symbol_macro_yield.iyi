@@ -1,0 +1,17 @@
+# A def written in the block a macro yields (`{{ yield }}`) is pasted from the source file (hosted location
+# pragmas), so it is probed like a def written there: `:wrapped` and `:plain` are numbered before `:first`.
+macro wrap
+  {{ yield }}
+end
+
+wrap do
+  def wrapped : Symbol
+    :wrapped
+  end
+end
+
+def plain : Symbol
+  :plain
+end
+
+a = :first

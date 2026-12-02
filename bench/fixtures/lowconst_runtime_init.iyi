@@ -1,0 +1,45 @@
+# Constants initialised by a `~NAME:const_init` function (hosted create_initialize_const_function): a value that is
+# an LLVM constant becomes the global's initialiser and the global is made constant, a string's address included
+# (SUM, NAME); any other value is stored into a global that starts at its type's null, `i32 0` for an Int32 (X).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+struct Item
+  def initialize(@value : Int32)
+  end
+
+  def +(other : Item) : String
+    "sum"
+  end
+
+  def name : String
+    "nm"
+  end
+
+  def *(other : Item) : Bool
+    true
+  end
+end
+
+module Foo
+  def self.fn(a : Int32) : Int32
+    a &+ 1
+  end
+end
+
+BASE = Item.new(4)
+SUM = BASE + Item.new(3)
+MUL = BASE * Item.new(3)
+NAME = BASE.name
+X = Foo.fn(1)
+
+def eat(a : String, b : String, d : Bool) : Int32
+  d ? 7 : 1
+end
+
+LibC.exit(eat(SUM, NAME, MUL) &+ X)

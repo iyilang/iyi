@@ -765,7 +765,7 @@ echo "== 3. Mutation proofs: the gate must catch each patch to the ported code"
 # to match the hosted module exactly, and the context checks to hold. It returns 0 only
 # on the unmutated behaviour.
 CORE_CHECK_FIXTURES="lower_nil lower_int lower_bool lower_assign lower_if lower_char lower_while lower_while_true lower_break lower_unless lower_fold lower_cond_int lower_return lower_return_bare lower_return_last lower_typedecl lower_typedecl_nil lower_fun_nil lower_fun_unused lower_implicit_self lower_fun_iyi lower_uint64_big lower_proc_literal lower_uninitialized lower_uninitialized_value lower_class_new lower_cast lower_assign_param lower_isa_union lower_trait lower_nilable_reference_union_assign lower_union_consumers lower_union_block_jumps"
-CORE_CHECK_FIXTURES="$CORE_CHECK_FIXTURES lower_trait_assoc lower_negated_is_a lower_sizeof_generic lower_symbol_order lowconst_path_scope lowconst_path_scope_fold"
+CORE_CHECK_FIXTURES="$CORE_CHECK_FIXTURES lower_trait_assoc lower_negated_is_a lower_sizeof_generic lower_symbol_order lowconst_path_scope lowconst_path_scope_fold lowconst_runtime_init"
 # The mutation check: the driver rebuilt from the patched source must still lower each identical fixture to the hosted
 # module (known divergences are left out, so the unmutated check passes and a mutation is caught by a real difference).
 lower_core_check() {
@@ -1358,13 +1358,17 @@ fi
 # A proc that takes or returns a value above 128 bytes: hosted passes it through memory in the literal's function and
 # at its call, which the port does not build. Each of the two refusals must be reached by name (a proc literal;
 # a proc_call with no literal in the program); without it the function is by value while the call passes a pointer.
+# A proc stored into a C struct's proc field: hosted stores its function pointer after ~check_proc_is_not_closure,
+# which the port does not build; without the refusal the {fun, ctx} pair is stored over the 8-byte field.
+PROC_WAIT_FIXTURES="lowwait_proc_indirect_literal lowwait_proc_indirect_call lowwait_proc_c_field"
 proc_indirect_check() {
   "$IYI" build -o "$WORK_NATIVE/port-pi$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/pi.build.log" 2>&1 || { cat "$WORK/pi.build.log"; return 2; }
   local name want result
-  for name in lowwait_proc_indirect_literal lowwait_proc_indirect_call; do
+  for name in $PROC_WAIT_FIXTURES; do
     case "$name" in
       lowwait_proc_indirect_literal) want='a proc literal Proc(Large, Int64) that passes a value above 128 bytes through memory' ;;
       lowwait_proc_indirect_call) want='proc_call on Proc(Large, Int64), which passes a value above 128 bytes through memory' ;;
+      lowwait_proc_c_field) want='a proc stored to the C field @cb of ' ;;
     esac
     result=0
     "$WORK/port-pi$EXE" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/pi.out" 2> "$WORK/pi.err" || result=$?
@@ -1378,9 +1382,9 @@ proc_indirect_check() {
   done
   return 0
 }
-echo "  a proc passing a value above 128 bytes is refused by name, at its literal and at its call:"
+echo "  a proc passing a value above 128 bytes is refused by name, at its literal and at its call; a proc stored into a C field too:"
 pi_oracles=0
-for name in lowwait_proc_indirect_literal lowwait_proc_indirect_call; do
+for name in $PROC_WAIT_FIXTURES; do
   target=() output="$WORK_NATIVE/$name$EXE"
   if [ "$HOST_ID" != darwin-arm64 ]; then target=(--cross-compile --target aarch64-apple-darwin); output="$WORK_NATIVE/$name.o"; fi
   if "$IYI" build ${target[@]+"${target[@]}"} --prelude empty --emit llvm-ir --no-debug -o "$output" "$REPO_NATIVE/bench/fixtures/$name.iyi" > "$WORK/$name.oracle.log" 2>&1 && [ -s "$WORK/$name.ll" ]; then
@@ -1392,13 +1396,15 @@ for name in lowwait_proc_indirect_literal lowwait_proc_indirect_call; do
 done
 if [ "$pi_oracles" -eq 0 ] && proc_indirect_check; then
   : > "$WORK/pi.baseline"
-  echo "    both refusals reached"
+  echo "    every refusal reached"
   prove_mutation "a proc literal passing a value above 128 bytes is not refused" "$REPO/src/compiler/lower/proc.iyi" \
     '  if proc.arg_types.any? { |at| low.typer.passed_indirectly?(at) } || low.typer.passed_indirectly?(proc.return_type)' '  if false' -- proc_indirect_check || status=1
   prove_mutation "a proc_call passing a value above 128 bytes is not refused" "$REPO/src/compiler/lower/primitives.iyi" \
     '  if proc_type.arg_types.any? { |at| low.typer.passed_indirectly?(at) } || low.typer.passed_indirectly?(proc_type.return_type)' '  if false' -- proc_indirect_check || status=1
+  prove_mutation "a proc stored into a C field is stored as its {fun, ctx} pair" "$REPO/src/compiler/lower/primitives.iyi" \
+    $'    if field_type.is_a?(ProcInstanceType)\n      pending_visit_node' $'    if false\n      pending_visit_node' -- proc_indirect_check || status=1
 else
-  echo "    FAIL: a proc passing a value above 128 bytes was not refused by name"
+  echo "    FAIL: a proc passing a value above 128 bytes or stored into a C field was not refused by name"
   status=1
 fi
 # The long-string name: a string constant longer than 18 bytes is named by its first 19 bytes and `...` (hosted
@@ -1688,6 +1694,13 @@ module_baseline="$(core_module_count "$WORK/port$EXE")" || { echo 'FAIL: core mo
 echo "  module-level baseline over the checked fixtures: $module_baseline"
 prove_mutation "the argc global is external, not internal (module-level text only)" "$REPO/src/compiler/lower/lower.iyi" \
   "argc_global.linkage = Linkage::Internal" "argc_global.linkage = Linkage::External" -- module_count_check || status=1
+# lowconst_runtime_init: a string's address is the initialiser of a constant global, and an Int32 constant's global
+# starts at `i32 0` (hosted create_initialize_const_function); each differs only at module level.
+prove_mutation "a constant initialised with a string's address is stored at run time" "$REPO/src/compiler/lower/const.iyi" \
+  '    elsif constant_value?(val)' '    elsif false' -- module_count_check || status=1
+prove_mutation "a run-time-initialised Int constant's global starts as null, not 0" "$REPO/src/compiler/lower/const.iyi" \
+  '      global.initializer = ir.int? ? low.builder.const_int(ir, 0_i64) : (ir.float? ? low.builder.const_float(ir, 0.0) : low.builder.const_null(ir))' \
+  '      global.initializer = low.builder.const_null(ir)' -- module_count_check || status=1
 
 # A class allocated before the use that makes its virtual type. The oracle is built against the
 # minimal arena prelude (IYI_PATH ends so the hosted compiler's iyi_prelude? is true and the

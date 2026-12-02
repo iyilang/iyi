@@ -1875,6 +1875,35 @@
 
 ### Fixed
 
+- **A stale-test miss on a changed toolchain names the component that
+  changed.** The toolchain digest is made of the build inputs, the iyi
+  version and description, the compiler's sha256, the LLVM library's path
+  and sha256 (or static linking) and the linker driver's path, version line
+  and sha256, and a miss said only "toolchain changed": a Windows fresh
+  runner missed every receipt of a producer on another windows-2025 image
+  that way, and which of the linker's path, version line or bytes had moved
+  was never printed. Receipts and key files now keep each component as a
+  digest of its own (`toolchain_parts`), and the miss reads, for example,
+  `toolchain changed (linker version line, linker sha256)`; a receipt
+  written before reads `toolchain changed (the receipt keeps no
+  components)`. An imported record's components must carry those names and
+  64-hex-digit values.
+
+- **The ACME and autocert exercises draw Pebble's DNS port at random, so a
+  Windows runner no longer fails them with "no port free for both TCP and
+  UDP in 100 draws".** The port had to be free for TCP and UDP, and each
+  draw bound TCP's port 0 and tried that port for UDP. Windows hands port
+  0's binds out one after another, so a hundred draws tried one window of a
+  hundred neighbouring ports, and a block refused for UDP there refused
+  every draw (job 142405704991). Ports are now drawn at random from 10000
+  to 32767 and bound for both; if a hundred fail, the refusals are counted
+  by reason and, on Windows, the excluded port ranges are printed.
+
+- **The stale gate's reach check prints a failing build's output.** One
+  build of 141 failed on Windows with only its exit status
+  (`bench/stale_callpath.sh`, job 142454517871); the build's own last 60
+  lines now follow the line that names it.
+
 - **An inline asm input in a callee-saved register is saved, and the reference allocator pins no value to one (present since amd64-m3 on x86_64 Linux; on AArch64 the selector had the same staging).** An input the constraints put in a callee-saved register (`{r12}`, `{x19}`) is copied there before the asm, and the frame saved only the registers an output or a clobber named, so code from the linear allocator returned with the caller's registers holding the inputs: `__iyi_thread_clone` on x86_64 Linux handed `rbx` and `r12`–`r15` back changed in every program that starts a thread. A function now saves every callee-saved register it writes. Under `IYI_NATIVE_REGALLOC=pin` the clone's parameters were pinned to those same registers and the copies overwrote each other, so every input became the first and a mark helper started executing at its stack top; pin now leaves out any register an instruction names. `asm_rt.ir` checks both on x86_64 Linux under both allocators against C, `native_regalloc/asm_named.ir` on macOS arm64, and a broken copy of each fix is caught at run time on Linux.
 
 - **A daemon build uses the client's cache directory.** The daemon looks

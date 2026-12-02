@@ -15,10 +15,13 @@ module Iyi::Stale
       getter link : String
       getter cenv : String
       getter explain : Hash(String, String)
+      # `Toolchain::Identity#parts`: what a toolchain miss names.
+      getter toolchain_parts : Hash(String, String) = {} of String => String
 
       def initialize(@build : String, @toolchain : String, @behavior : String,
                      @callpath : String, @link : String, @cenv : String,
-                     @explain : Hash(String, String))
+                     @explain : Hash(String, String),
+                     @toolchain_parts : Hash(String, String) = {} of String => String)
       end
     end
 
@@ -115,6 +118,7 @@ module Iyi::Stale
               j.object do
                 j.field "build", local.build
                 j.field "toolchain", local.toolchain
+                j.field "toolchain_parts", local.toolchain_parts
                 j.field "behavior", local.behavior
                 j.field "callpath", local.callpath
                 j.field "link", local.link
@@ -132,6 +136,7 @@ module Iyi::Stale
               j.object do
                 j.field "build", portable.build
                 j.field "toolchain", portable.toolchain
+                j.field "toolchain_parts", portable.toolchain_parts
                 j.field "behavior", portable.behavior
                 j.field "callpath", portable.callpath
                 j.field "link", portable.link

@@ -123,8 +123,11 @@ module Iyi::Stale
           File.rename(tmp_dump, dump_path)
         end
 
+        toolchain_parts = {} of String => String
         toolchain_fp = begin
-          Stale::Toolchain.digest(cache_root)
+          identity = Stale::Toolchain.identity(cache_root)
+          toolchain_parts = identity.parts
+          identity.digest
         rescue ex : Stale::Toolchain::ImageChangedError
           toolchain_refusal = ex.message || "running compiler image changed"
           # This domain is never eligible for reuse: the refusal below prevents
@@ -175,7 +178,8 @@ module Iyi::Stale
           callpath: Stale.hex(local_k_callpath),
           link: Stale.hex(local_k_link),
           cenv: Stale.hex(local_k_cenv),
-          explain: local_explain
+          explain: local_explain,
+          toolchain_parts: toolchain_parts
         )
 
         portable_explain = Hash(String, String).new
@@ -190,7 +194,8 @@ module Iyi::Stale
           callpath: Stale.hex(portable_k_callpath),
           link: Stale.hex(portable_k_link),
           cenv: Stale.hex(portable_k_cenv),
-          explain: portable_explain
+          explain: portable_explain,
+          toolchain_parts: toolchain_parts
         )
 
         {cpr, lb, pb, lmb, pmb}

@@ -148,7 +148,7 @@ src/compiler/native/asm/constraints.iyi 24
 src/compiler/native/asm/inventory.iyi 75
 src/compiler/native/const_expr.iyi 22
 # file shrank: the file holds 55 nodes and every one matches; this row was 61 while the file held more
-src/compiler/native/driver.iyi 86
+src/compiler/native/driver.iyi 89
 src/compiler/native/emit.iyi 48
 # file shrank: the file holds 13 nodes and every one matches; this row was 15 while the file held more
 src/compiler/native/frame.iyi 13
@@ -172,6 +172,7 @@ src/compiler/native/regalloc.iyi 14
 # file shrank: the file holds 83 nodes and every one matches; this row was 87 while the file held more
 src/compiler/native/regalloc_linear.iyi 83
 src/compiler/native/rt/builtins_text.iyi 4
+src/compiler/native/rt/libc_linux_amd64_text.iyi 4
 src/compiler/native/rt/start_linux_amd64_text.iyi 4
 src/compiler/native/rt/start_wasm32_text.iyi 4
 src/compiler/native/rt/start_windows_amd64_text.iyi 4
@@ -227,7 +228,7 @@ src/compiler/tools/formatter.iyi 240
 src/compiler/tools/ir.iyi 66
 src/compiler/tools/ir_core.iyi 48
 src/compiler/tools/ir_opt.iyi 29
-src/compiler/tools/link_elf.iyi 32
+src/compiler/tools/link_elf.iyi 34
 src/compiler/tools/link_macho.iyi 37
 src/compiler/tools/link_pe.iyi 29
 src/compiler/tools/mod.iyi 8

@@ -2315,6 +2315,11 @@ pub class SemanticProgram < NonGenericModuleType
   # The constants a read typed, in the order a read first typed each (hosted program.const_initializers,
   # main_visitor.cr:242). A constant nothing reads is not here.
   getter typed_const_initializers : Array(Const) = [] of Const
+  # Hosted type_assign(Path) binds the assignment's Path to the constant's value (main_visitor.cr:1114), so the Path
+  # takes the value's type whenever a read types it. Keyed by the constant's initializer id: the Path of each
+  # assignment visited, and the type a read gave each value.
+  getter const_targets : Hash(UInt64, Path) = Hash(UInt64, Path).new
+  getter const_value_types : Hash(UInt64, Type) = Hash(UInt64, Type).new
 
   # The predefined constant named (ARGC_UNSAFE, ARGV_UNSAFE), or nil for any other name.
   def predefined_const(name : String) : Const?

@@ -93,10 +93,10 @@ src/compiler/lower/block.iyi 46
 src/compiler/lower/call.iyi 130
 src/compiler/lower/cast.iyi 86
 # file shrank: the file holds 66 nodes and every one matches; this row was 70 while the file held more
-src/compiler/lower/class_var.iyi 66
+src/compiler/lower/class_var.iyi 67
 src/compiler/lower/closure.iyi 31
 src/compiler/lower/cond.iyi 25
-src/compiler/lower/const.iyi 73
+src/compiler/lower/const.iyi 75
 # file shrank: the file holds 150 nodes and every one matches; this row was 151 while the file held more
 src/compiler/lower/context.iyi 150
 src/compiler/lower/ensure.iyi 27
@@ -119,7 +119,7 @@ src/compiler/lower/program.iyi 109
 # file shrank: the file holds 18 nodes and every one matches; this row was 25 while the file held more
 src/compiler/lower/symbols.iyi 18
 src/compiler/lower/type_id.iyi 31
-src/compiler/lower/typer.iyi 61
+src/compiler/lower/typer.iyi 62
 src/compiler/lower/unions.iyi 7
 src/compiler/macros/answers.iyi 18
 src/compiler/macros/ast.iyi 37
@@ -206,7 +206,7 @@ src/compiler/semantic/instance_vars.iyi 93
 src/compiler/semantic/lib_call.iyi 54
 src/compiler/semantic/literal_expander.iyi 77
 src/compiler/semantic/macro_bindings.iyi 22
-src/compiler/semantic/main_visitor.iyi 568
+src/compiler/semantic/main_visitor.iyi 572
 src/compiler/semantic/match.iyi 73
 src/compiler/semantic/math_interpreter.iyi 67
 src/compiler/semantic/method_lookup.iyi 44
@@ -247,7 +247,7 @@ src/compiler/tools/obj_coff.iyi 36
 src/compiler/tools/obj_elf.iyi 21
 src/compiler/tools/obj_macho.iyi 23
 src/compiler/tools/parse.iyi 10
-src/compiler/tools/typed_dump.iyi 39
+src/compiler/tools/typed_dump.iyi 47
 src/compiler/types.iyi 8
 src/compiler/types/filtering.iyi 18
 src/compiler/types/filters.iyi 30
@@ -262,31 +262,31 @@ src/compiler/types/to_restriction.iyi 27
 src/compiler/types/type_system.iyi 58
 src/compiler/types/types.iyi 255
 src/compiler/types/unification.iyi 19
-src/iyi/array.iyi 117
-src/iyi/atomic.iyi 9
+src/iyi/array.iyi 118
+src/iyi/atomic.iyi 10
 src/iyi/chaos.iyi 0
 src/iyi/chaos_points.iyi 0
 src/iyi/concurrency.iyi 0
-src/iyi/enum.iyi 16
-src/iyi/file.iyi 12
-src/iyi/float.iyi 70
-src/iyi/hash.iyi 78
+src/iyi/enum.iyi 17
+src/iyi/file.iyi 13
+src/iyi/float.iyi 71
+src/iyi/hash.iyi 79
 src/iyi/heap_partition.iyi 0
 src/iyi/heap_verify.iyi 0
-src/iyi/io.iyi 61
+src/iyi/io.iyi 63
 # The Windows {% if flag?(:win32) %} arm in IyiIO#initialize introduces a local
 # `handle`: the port then types IyiIO#handle as Int64 where the oracle records Nil.
 # CI's Windows host (x86-64) measures 61 of 75 (run 46081444018).
 src/iyi/io.iyi@windows 61
-src/iyi/macros.iyi 4
-src/iyi/number.iyi 39
-src/iyi/object.iyi 29
-src/iyi/prelude.iyi 142
-src/iyi/primitives.iyi 44
-src/iyi/range.iyi 13
-src/iyi/set.iyi 12
-src/iyi/string.iyi 89
-src/iyi/testing.iyi 22
+src/iyi/macros.iyi 5
+src/iyi/number.iyi 40
+src/iyi/object.iyi 30
+src/iyi/prelude.iyi 143
+src/iyi/primitives.iyi 45
+src/iyi/range.iyi 16
+src/iyi/set.iyi 13
+src/iyi/string.iyi 91
+src/iyi/testing.iyi 23
 src/iyi/thread.iyi 0
 src/std/acme.iyi 177
 src/std/aead.iyi 130
@@ -357,7 +357,7 @@ src/std/mime.iyi 52
 src/std/mlkem.iyi 73
 src/std/mutex.iyi 43
 src/std/named_tuple.iyi 27
-src/std/netip.iyi 132
+src/std/netip.iyi 137
 src/std/number.iyi 22
 src/std/number_format.iyi 55
 src/std/oauth.iyi 105

@@ -262,7 +262,7 @@ cross_core_text() {
 # under `__CxxFrameHandler3`, with the `_CxxThrowException` type-info globals), which the port does not lower
 # (NEEDS.md, "Self-host gates on Windows"). An exact list: each must differ only below its functions' define lines,
 # which carry the handler's personality, and one that becomes identical fails until it is taken off.
-CROSS_HANDLER_FIXTURES="lower_defer_closure lower_proc_yielded_blocks"
+CROSS_HANDLER_FIXTURES="lower_defer_closure lower_proc_yielded_blocks lower_indirect_defer"
 cross_names=""
 for name in $e2e; do
   case " $CROSS_HANDLER_FIXTURES " in
@@ -890,12 +890,20 @@ folded_const_check() {
     cat "$WORK/const-fold-mut.log" | tee "$WORK/m.invalid"
     return 2
   fi
-  "$WORK/const-fold-mut$EXE" lower "$REPO_NATIVE/bench/fixtures/lowconst_fold_int.iyi" "$WORK_NATIVE/lowconst_fold_int.oracle.ll" > "$WORK/const-fold-mut.out" 2>&1 || { cat "$WORK/const-fold-mut.out"; return 2; }
+  # An unfolded constant is initialised at run time, which needs the prelude's once entry: the empty prelude's
+  # named refusal of it is the difference.
+  if ! "$WORK/const-fold-mut$EXE" lower "$REPO_NATIVE/bench/fixtures/lowconst_fold_int.iyi" "$WORK_NATIVE/lowconst_fold_int.oracle.ll" > "$WORK/const-fold-mut.out" 2>&1; then
+    if grep -q '__iyi_once is not declared in the module' "$WORK/const-fold-mut.out"; then
+      echo "decisive: the constant is initialised at run time (__iyi_once refused)"
+      return 1
+    fi
+    cat "$WORK/const-fold-mut.out"
+    return 2
+  fi
   awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); if (a[2] != b[2] || b[2] == 0 || c[2] != 1) bad=1; n++ } END { exit (bad || n == 0) }' "$WORK/const-fold-mut.out"
 }
 prove_mutation "integer constant expressions are not folded" "$REPO/src/compiler/lower/const.iyi" \
-  '  result = fold_constant(low, const)' '  return nil
-  result = fold_constant(low, const)' -- folded_const_check || status=1
+  '  return nil unless result.is_a?(MathValue)' '  return nil unless false && result.is_a?(MathValue)' -- folded_const_check || status=1
 
 # An integer constant whose expression reads another module's constant folds through that path, as the hosted
 # MathInterpreter's lookup does. A fold that cannot read paths leaves the operator call to its named refusal.
@@ -1228,11 +1236,15 @@ fi
 # broken copy of any of those steps makes a function differ, and its first differing line decides.
 INDIRECT_FIXTURES="lower_indirect_calls lower_indirect_argument lower_indirect_result lower_indirect_block lower_indirect_widen lower_indirect_defer lower_indirect_holes64 lower_indirect_extern lower_extern_field_set"
 INDIRECT_TARGETS="darwin:aarch64-apple-darwin sysv:x86_64-unknown-linux-gnu win64:x86_64-pc-windows-msvc"
+# A fixture with a handler (`defer`) is not compared for Win64: an MSVC target's handler is written as funclets
+# the port does not lower yet (src/compiler/lower/NEEDS.md, "MSVC exception handlers are not lowered").
+INDIRECT_SKIP="lower_indirect_defer_win64"
 indirect_oracles() {
   local name spec tag
   for name in $INDIRECT_FIXTURES; do
     for spec in $INDIRECT_TARGETS; do
       tag="${spec%%:*}"
+      case " $INDIRECT_SKIP " in *" ${name}_$tag "*) continue ;; esac
       if ! "$IYI" build --cross-compile --target "${spec#*:}" --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/${name}_$tag.o" "$REPO_NATIVE/bench/fixtures/$name.iyi" > "$WORK/${name}_$tag.log" 2>&1 || [ ! -s "$WORK/${name}_$tag.ll" ]; then
         echo "  INVALID: $name: the hosted compiler did not emit its ${spec#*:} module"
         cat "$WORK/${name}_$tag.log"
@@ -1249,6 +1261,7 @@ indirect_lower() {
   for name in $INDIRECT_FIXTURES; do
     for spec in $INDIRECT_TARGETS; do
       tag="${spec%%:*}"
+      case " $INDIRECT_SKIP " in *" ${name}_$tag "*) continue ;; esac
       result=0
       "$driver" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/${name}_$tag.oracle.ll" > "$WORK/indirect.out" 2> "$WORK/indirect.err" || result=$?
       if [ "$result" -ne 0 ]; then
@@ -1262,7 +1275,15 @@ indirect_lower() {
       awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/indirect.out" && continue
       awk -v n="$name ($tag)" '/: differs at line [0-9]+$|: (MISSING from|EXTRA in) the port$/ { sub(/^ +/, ""); at = $0; getline o; getline p; sub(/^ +/, "", o); sub(/^ +/, "", p)
            print "decisive: " n " " at "; " substr(o, 1, 200) "; " substr(p, 1, 200); found = 1; exit } END { exit !found }' "$WORK/indirect.out" && return 1
-      echo "INVALID: $name ($tag) differs at no named function"
+      # Only module-level text differs (a C union's layout, say): decisive when an item other than a type-id
+      # constant differs; name the oracle's first item the port lacks.
+      awk -v n="$name ($tag)" '/^ *module-level: differs \([0-9]+ type-id constant\(s\), [1-9][0-9]* other item\(s\) differ\)$/ {
+           getline o; getline p; sub(/^ +oracle: /, "", o); sub(/^ +port: +/, "", p)
+           np = split(p, pi, / \| /); for (i = 1; i <= np; i++) have[pi[i]] = 1
+           no = split(o, oi, / \| /); for (i = 1; i <= no; i++) if (!(oi[i] in have) && oi[i] !~ /:type_id/) {
+             print "decisive: " n " module-level: the port lacks " substr(oi[i], 1, 200); found = 1; exit } }
+           END { exit !found }' "$WORK/indirect.out" && return 1
+      echo "INVALID: $name ($tag) differs at no named function and in no module-level item"
       cat "$WORK/indirect.out"
       return 2
     done
@@ -1301,7 +1322,7 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
   prove_mutation "a local assign of an indirect value loads it" "$REPO/src/compiler/lower/lower.iyi" \
     ' || low.typer.passed_indirectly?(vt)' '' -- indirect_mutant_check || status=1
   prove_mutation "the instance a generated new allocates is loaded when it is passed indirectly" "$REPO/src/compiler/lower/call.iyi" \
-    '      if passed_by_value?(allocated_type) && !low.typer.passed_indirectly?(allocated_type)' '      if passed_by_value?(allocated_type)' -- indirect_mutant_check || status=1
+    '      if passed_by_value?(allocated_type) && !low.typer.passed_indirectly?(allocated_type)' '      if passed_by_value?(allocated_type)' -- indirect_mutant_check '^lower: visit\(an indirectly passed Large held as a value, not in memory ' || status=1
   prove_mutation "an indirect store leaves its holes" "$REPO/src/compiler/lower/cast.iyi" \
     $'  copy_value(low, pointer, value, type, fresh)\n  clear_holes(low, pointer, type, holes)' '  copy_value(low, pointer, value, type, fresh)' -- indirect_mutant_check || status=1
   prove_mutation "a value with more holes than IYI_HOLES_MAX is not copied over a zeroed slot" "$REPO/src/compiler/lower/cast.iyi" \
@@ -1355,7 +1376,7 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
   prove_mutation "a C union field is addressed at its declaration index" "$REPO/src/compiler/lower/instance_var.iyi" \
     '  index = TypeQueries.extern_union?(owner) ? 0 : instance_var_index_in(owner, name, vars)' '  index = instance_var_index_in(owner, name, vars)' -- indirect_mutant_check || status=1
   prove_mutation "a C union is laid out as a struct of its fields" "$REPO/src/compiler/lower/typer.iyi" \
-    '    if type.is_a?(NonGenericClassType) && TypeQueries.extern_union?(type)' '    if false' -- indirect_mutant_check || status=1
+    '    if type.is_a?(NonGenericClassType) && TypeQueries.extern_union?(type)' '    if type.is_a?(NonGenericClassType) && false' -- indirect_mutant_check || status=1
 else
   echo "    FAIL: values passed through memory do not lower to the hosted module (see above)"
   status=1

@@ -485,7 +485,7 @@ pub class LowerTyper
       field = llvm_embedded_c_type(var_type.as(Type), true)
       size = size_of(field)
       align = align_of(field)
-      max_size = size if size > max_size
+      max_size = size if max_size < size
       if align > max_align
         max_align = align
         max_align_type_size = size

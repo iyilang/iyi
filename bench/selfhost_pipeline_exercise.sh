@@ -1255,8 +1255,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ]; then
       'fn = low.module.define_function(name, fun_def_type(low, rec, ret))' -- imported_array_mutation_check \
       src/compiler/ir/module.iyi '^a function or global named __iyi_new already exists$' || status=1
     # The unit module's class-variable initializer is typed by the initializer pre-pass (hosted
-    # visit_class_vars_initializers, before the main pass); the class-body visit reuses that type, so with the pre-pass
-    # visit gone the class body's type declaration finds its value untyped and the strict typer refuses.
+    # visit_class_vars_initializers, before the main pass); the class-body visit reuses that type, so
+    # without the pre-pass the initializer's first node has no type when the class variable is typed.
     prove_mutation "a pre-typed class-variable initializer of a unit module is never typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
       $'    value.accept(inner)\n    @program.current_imports = saved_imports' \
       $'    @program.current_imports = saved_imports' -- imported_array_mutation_check \

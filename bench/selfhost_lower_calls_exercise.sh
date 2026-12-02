@@ -1616,7 +1616,7 @@ prove_mutation "a receiverless generated new in a bare generic class method is n
 # a constant's symbol numbered at its first read and never when unread, a def a macro writes left unprobed, and a def
 # in the block a macro yields or in the argument a macro pastes probed.
 SYMBOL_FIXTURES="lowcall_symbol_ivar_init lowcall_symbol_ivar_call lowcall_symbol_cvar_init lowcall_symbol_const_used lowcall_symbol_const_unused lowcall_symbol_macro_def"
-SYMBOL_FIXTURES="$SYMBOL_FIXTURES lowcall_symbol_cvar_owners lowcall_symbol_cvar_twice lowcall_symbol_macro_yield"
+SYMBOL_FIXTURES="$SYMBOL_FIXTURES lowcall_symbol_cvar_owners lowcall_symbol_cvar_twice lowcall_symbol_macro_yield lowcall_symbol_cvar_declared"
 symbol_table_names() {
   awk '/^@":symbol_table" = / { s = $0; while (match(s, /@"\x27[^"]*\x27"/)) { print substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) } }' "$1"
 }
@@ -1656,6 +1656,9 @@ if symbol_check; then
     $'      cvars[owner.object_id].each { |entry| pretype_initializer(entry[1], owner) unless simple_literal?(entry[1]) }' -- symbol_check || status=1
   prove_mutation "a class-variable value a later one replaced is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      if @program.replaced_initializers.has_key?(node.value.object_id)' '      if false' -- symbol_check || status=1
+  prove_mutation "a declared class variable whose value a later one replaced is left with no initializer" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, decl_type, kept))' \
+    '          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, decl_type, nil))' -- symbol_check || status=1
   prove_mutation "a def in the block a macro yields is read as the expansion's, not probed" "$REPO/src/compiler/macros/interpreter.iyi" \
     '            @source_spans << SourceSpan.new(start, @str.to_s.bytesize, written.filename, shift)' '            nil' -- symbol_check || status=1
   prove_mutation "a def a macro pastes from its argument (\`{{ definition }}\`) is read as the expansion's, not probed" "$REPO/src/compiler/macros/interpreter.iyi" \

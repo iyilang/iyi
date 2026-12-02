@@ -2113,7 +2113,7 @@ pub class MainVisitor < TypeNodeHost
       end
       if at = entries.index { |entry| entry[0] == name }
         # Hosted keeps the last value of a name and never types the one it replaces.
-        @program.replaced_initializers[entries[at][1].object_id] = true
+        @program.replaced_initializers[entries[at][1].object_id] = value
         entries[at] = {name, value}
       else
         entries << {name, value}
@@ -2454,8 +2454,17 @@ pub class MainVisitor < TypeNodeHost
        (@current_type.is_a?(GenericClassType) || @current_type.is_a?(GenericModuleType))
       val = nil
     end
-    # A class variable's value a later one replaced is never typed (hosted): the declaration declares the type alone.
-    val = nil if val && @program.replaced_initializers.has_key?(val.object_id)
+    # A class variable's value a later one replaced is never typed (hosted): the declaration declares the type, and the
+    # last value of the name stays the class variable's initializer.
+    kept : ASTNode? = nil
+    if val && (replacer = @program.replaced_initializers[val.object_id]?)
+      last = replacer
+      while later = @program.replaced_initializers[last.object_id]?
+        last = later
+      end
+      kept = last
+      val = nil
+    end
     if val
       if node.var.is_a?(InstanceVar) && @current_def.nil? && @scope.nil? && !@current_type.is_a?(SemanticProgram)
         type_instance_var_initializer(val, @current_type)
@@ -2575,7 +2584,7 @@ pub class MainVisitor < TypeNodeHost
         target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
         if target_type.is_a?(ModuleType)
           mod_type = target_type.as(ModuleType)
-          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, decl_type, nil))
+          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, decl_type, kept))
           set_type(cvar_node, decl_type)
         end
       end

@@ -1249,7 +1249,15 @@ indirect_lower() {
       awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/indirect.out" && continue
       awk -v n="$name ($tag)" '/: differs at line [0-9]+$|: (MISSING from|EXTRA in) the port$/ { sub(/^ +/, ""); at = $0; getline o; getline p; sub(/^ +/, "", o); sub(/^ +/, "", p)
            print "decisive: " n " " at "; " substr(o, 1, 200) "; " substr(p, 1, 200); found = 1; exit } END { exit !found }' "$WORK/indirect.out" && return 1
-      echo "INVALID: $name ($tag) differs at no named function"
+      # Only module-level text differs (a C union's layout, say): decisive when an item other than a type-id
+      # constant differs; name the oracle's first item the port lacks.
+      awk -v n="$name ($tag)" '/^ *module-level: differs \([0-9]+ type-id constant\(s\), [1-9][0-9]* other item\(s\) differ\)$/ {
+           getline o; getline p; sub(/^ +oracle: /, "", o); sub(/^ +port: +/, "", p)
+           np = split(p, pi, / \| /); for (i = 1; i <= np; i++) have[pi[i]] = 1
+           no = split(o, oi, / \| /); for (i = 1; i <= no; i++) if (!(oi[i] in have) && oi[i] !~ /:type_id/) {
+             print "decisive: " n " module-level: the port lacks " substr(oi[i], 1, 200); found = 1; exit } }
+           END { exit !found }' "$WORK/indirect.out" && return 1
+      echo "INVALID: $name ($tag) differs at no named function and in no module-level item"
       cat "$WORK/indirect.out"
       return 2
     done

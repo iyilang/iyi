@@ -878,8 +878,8 @@ body_prove prove_mutation "only a def a call named new instantiated calls a priv
   '      in_new = current.name == "new"' \
   '      in_new = true' -- visibility_at_expected bodies_visibility_initialize_outside_new.iyi || status=1
 body_prove prove_mutation "a module unit's unmarked def is refused by R-2's wall" "$MAIN_VISITOR" \
-  '      if owner.iyi_unit' \
-  '      if false' -- visibility_at_expected bodies_visibility_unit/outside.iyi || status=1
+  "        return refuse(node, iyi_not_exported(owner, \"'#{definition.name}'\", definition.name, caller.scope))" \
+  '        nil' -- visibility_at_expected bodies_visibility_unit/outside.iyi || status=1
 body_prove prove_mutation "R-2's wall says when the call is written inside the unit" "$MAIN_VISITOR" \
   '    if iyi_inside?(scope, unit)' \
   '    if false' -- visibility_at_expected bodies_visibility_unit/inside.iyi || status=1
@@ -894,7 +894,7 @@ body_prove prove_mutation "a type in the owner's namespace has protected access"
   '    from.implements?(to) || to.implements?(from)' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
 body_prove prove_mutation "a generic instance asks for protected access as its generic" "$MAIN_VISITOR" \
   '    from = from.as(GenericInstanceType).generic_type if from.is_a?(GenericInstanceType)' \
-  '    from = from' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
+  '    from = from.as(GenericInstanceType).generic_type if from.is_a?(GenericInstanceType) && false' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
 body_prove prove_mutation "a dispatched call checks each arm's visibility" "$MAIN_VISITOR" \
   '    return nil unless check_visibility(node, arm.definition, caller)' \
   '    nil' -- visibility_at_expected bodies_visibility_private_dispatch.iyi || status=1

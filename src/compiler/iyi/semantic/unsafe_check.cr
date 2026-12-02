@@ -146,6 +146,13 @@ module Iyi
     @visited = Set(Def).new.compare_by_identity
     @walked_defs = Set({String, Int32, Int32}).new
     @pointer = {} of Type => Bool
+    # `#pointer_in?`'s: the types whose answer is being worked out, outermost
+    # first; the lowest index into them the answer being worked out met; and
+    # the types answered false while they met one still being worked out,
+    # each with the lowest index it met, until that one is answered.
+    @pointer_open = [] of Type
+    @pointer_low = Int32::MAX
+    @pointer_pending = {} of Type => Int32
     @contracts = {} of Def => String?
     @files = {} of String => Bool
     @headers = {} of String => String?
@@ -293,45 +300,142 @@ module Iyi
     end
 
     # The program's own unsafe modules a plain spawn's block reaches, kept
-    # by the spawn's place for its note and its hint. Walked only in a
-    # program that has such a module.
+    # by the spawn's place for its note and its hint (`SpawnReach`). Read
+    # only in a program that has such a module.
     private def spawn_reach(node : Call) : Nil
       return unless (block = node.block) && (location = node.name_location || node.location)
-      own = @program.iyi_unsafe_files.keys.select { |file| @program.iyi_own_unsafe_file?(file) }
-      return if own.empty?
-      reached = ReachedFiles.new
-      block.accept reached
-      modules = own.select { |file| reached.files.includes?(file) }.map { |file| UnsafeCheck.module_label_of(@program, file) }
+      reach = @spawn_reach ||= SpawnReach.new(@program.iyi_unsafe_files.keys.select { |file| @program.iyi_own_unsafe_file?(file) })
+      return if reach.own.empty?
+      modules = reach.modules_of(block).map { |file| UnsafeCheck.module_label_of(@program, file) }
       return if modules.empty?
       @program.iyi_spawn_unsafe[(location.expanded_location || location).to_s] = modules.sort!.join(", ")
     end
+
+    @spawn_reach : SpawnReach?
 
     # What a spawn's note and hint add when its block reaches unsafe code.
     def self.spawn_reaches(modules : String) : String
       "spawn reaches unsafe code in #{modules}, which the compiler takes at its word (SPEC.md III.13)"
     end
 
-    # The files of every def a block's calls reach, the block's own
-    # included, through each call's targets.
+    # The program's own unsafe modules each spawn's block reaches: the
+    # files of the block and of every def its calls reach, through each
+    # call's targets. Each def's own files are read once, and what a def
+    # reaches is what its strongly connected component of the call graph
+    # reaches, settled once, bottom-up (Tarjan). A walk of the whole reach
+    # for each spawn was 0.7 s of the check's 1.25 s on compile_native.iyi
+    # (debug compiler, Linux).
+    class SpawnReach
+      getter own : Array(String)
+      # Each own module's bit, by file.
+      @bit = {} of String => Int32
+      @words : Int32
+      @local : Hash(Def, ReachedFiles)
+      @reach : Hash(Def, Array(UInt64))
+      # Tarjan's: each def's number, the defs whose component is open, and
+      # what each open def reaches so far.
+      @number : Hash(Def, Int32)
+      @open = [] of Def
+      @open_bits : Hash(Def, Array(UInt64))
+
+      def initialize(@own : Array(String))
+        @own.each_with_index { |file, index| @bit[file] = index }
+        @words = (@own.size + 63) // 64
+        @local = Hash(Def, ReachedFiles).new.compare_by_identity
+        @reach = Hash(Def, Array(UInt64)).new.compare_by_identity
+        @number = Hash(Def, Int32).new.compare_by_identity
+        @open_bits = Hash(Def, Array(UInt64)).new.compare_by_identity
+      end
+
+      # The own modules *block* reaches, in `#own`'s order.
+      def modules_of(block : ASTNode) : Array(String)
+        files = ReachedFiles.new(@bit, @words)
+        block.accept files
+        bits = files.bits
+        files.callees.each { |callee| SpawnReach.join(bits, reach_of(callee)) }
+        @own.select { |file| index = @bit[file]; bits[index // 64].bit(index % 64) == 1 }
+      end
+
+      def self.join(into : Array(UInt64), bits : Array(UInt64)) : Nil
+        bits.each_with_index { |word, index| into[index] |= word }
+      end
+
+      private def local_of(target : Def) : ReachedFiles
+        @local[target] ||= begin
+          files = ReachedFiles.new(@bit, @words)
+          target.accept_children files
+          files
+        end
+      end
+
+      private def reach_of(target : Def) : Array(UInt64)
+        @reach[target]? || begin
+          connect(target)
+          @reach[target]
+        end
+      end
+
+      # Tarjan's step from *target*: answers its low number, and settles
+      # what every def of its component reaches when it is the root.
+      private def connect(target : Def) : Int32
+        number = low = @number.size
+        @number[target] = number
+        @open << target
+        local = local_of(target)
+        bits = @open_bits[target] = local.bits.dup
+        local.callees.each do |callee|
+          if seen = @number[callee]?
+            if done = @reach[callee]?
+              SpawnReach.join(bits, done)
+            else
+              low = Math.min(low, seen)
+            end
+          else
+            low = Math.min(low, connect(callee))
+            @reach[callee]?.try { |done| SpawnReach.join(bits, done) }
+          end
+        end
+        if low == number
+          members = [] of Def
+          while member = @open.pop?
+            members << member
+            break if member.same?(target)
+          end
+          union = Array(UInt64).new(@words, 0_u64)
+          members.each { |member| SpawnReach.join(union, @open_bits.delete(member).not_nil!) }
+          members.each { |member| @reach[member] = union }
+        end
+        low
+      end
+    end
+
+    # The own unsafe modules one def or block touches itself, by bit, and
+    # the targets of its calls.
     class ReachedFiles < Visitor
-      getter files = Set(String).new
-      @visited = Set(Def).new.compare_by_identity
+      getter bits : Array(UInt64)
+      getter callees = [] of Def
+
+      def initialize(@bit : Hash(String, Int32), words : Int32)
+        @bits = Array(UInt64).new(words, 0_u64)
+      end
+
+      private def touch(node : ASTNode) : Nil
+        if (location = node.location) && (file = location.expanded_location.try(&.filename)).is_a?(String)
+          if index = @bit[file]?
+            @bits[index // 64] |= 1_u64 << (index % 64)
+          end
+        end
+      end
 
       def visit(node : ASTNode) : Bool
-        if (location = node.location) && (file = location.expanded_location.try(&.filename)).is_a?(String)
-          @files << file
-        end
+        touch(node)
         true
       end
 
       def visit(node : Call) : Bool
-        if (location = node.location) && (file = location.expanded_location.try(&.filename)).is_a?(String)
-          @files << file
-        end
+        touch(node)
         node.expanded.try { |expanded| expanded.accept self; return false }
-        node.target_defs.try &.each do |target|
-          target.accept_children self if @visited.add?(target)
-        end
+        node.target_defs.try &.each { |target| @callees << target }
         true
       end
     end
@@ -452,11 +556,48 @@ module Iyi
     # says so: a union, a tuple, a proc's parameters or answer, a generic's
     # arguments. A type that keeps one in a field (`Slice`, `Array`) is not:
     # holding one is safe, and only its own module touches the field.
+    #
+    # A type can hold itself (`alias R = Array(R) | Pointer(Int32)`). The
+    # search counts a type whose answer is still being worked out as
+    # holding none, which leaves the outermost answer exact, since that
+    # type's own search goes on through the rest of what it holds; but it
+    # would leave `Array(R)` answering false while `R` is asked. So such a
+    # type waits, and takes the answer of the type its cycle comes back to
+    # once that one is answered (Tarjan's components): each answer is then
+    # the same in whatever order the types are asked, so moving a call in
+    # the source cannot change where a module is refused.
     def pointer_in?(type : Type) : Bool
       cached = @pointer[type]?
       return cached unless cached.nil?
-      @pointer[type] = false
-      @pointer[type] = holds_pointer?(type)
+      if open = @pointer_open.index { |asked| asked.same?(type) } || @pointer_pending[type]?
+        @pointer_low = Math.min(@pointer_low, open)
+        return false
+      end
+      depth = @pointer_open.size
+      outer_low, @pointer_low = @pointer_low, Int32::MAX
+      @pointer_open << type
+      held = holds_pointer?(type)
+      @pointer_open.pop
+      low = @pointer_low
+      if low >= depth
+        # The cycles through *type* are all settled here: every type
+        # waiting on it holds what it holds.
+        @pointer_pending.reject! do |member, met|
+          next false if met < depth
+          @pointer[member] = held
+          true
+        end
+        @pointer[type] = held
+      else
+        @pointer_pending.transform_values! { |met| met >= depth ? low : met }
+        if held
+          @pointer[type] = true
+        else
+          @pointer_pending[type] = low
+        end
+      end
+      @pointer_low = Math.min(outer_low, low)
+      held
     end
 
     private def holds_pointer?(type : Type) : Bool

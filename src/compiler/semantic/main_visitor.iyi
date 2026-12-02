@@ -4926,6 +4926,9 @@ pub class MainVisitor < TypeNodeHost
     if blk = block
       key = key + block_key(origin, blk, call_node)
     end
+    # A generated `new` expanded on the bare generic allocates through `Cell(T)` and on an instance through a bare
+    # `allocate` (expand_new_default_arguments): hosted's two defs (owners Cell.class and Cell(Int32).class).
+    key = key + "|generic" if new_expansion?(call_node, origin) && @call_receivers.has_key?(call_node)
     key
   end
 
@@ -6189,14 +6192,20 @@ pub class MainVisitor < TypeNodeHost
     literal
   end
 
+  # A generated `new` called with fewer or named arguments is expanded to forward them (hosted call.cr:1680-1686).
+  def new_expansion?(node : Call, definition : Def) : Bool
+    @program.generated_new?(definition) && definition.double_splat.nil? && (!node.named_args.nil? || !definition.splat_index.nil? || node.args.size != definition.args.size)
+  end
+
   # Preserve the written call. The expansion takes explicit values in source
   # order; only omitted magic values are materialized at the call site.
   # Generated new forwards written arguments; initialize evaluates its defaults.
+  # A receiver typing inferred (call_receiver?) was the uninstantiated generic class.
   def call_expansion(node : Call, definition : Def) : CallExpansion?
     target = definition
     named = node.named_args
-    if @program.generated_new?(definition) && definition.double_splat.nil? && (named || definition.splat_index || node.args.size != definition.args.size)
-      target = expand_new_default_arguments(definition, node.args.size, named)
+    if new_expansion?(node, definition)
+      target = expand_new_default_arguments(definition, node.args.size, named, @call_receivers.has_key?(node))
       @program.copy_def_owner(definition, target)
     elsif named || definition.splat_index || (node.args.size < definition.args.size && DefaultArguments.supported?(definition, node.args, nil))
       splat_names = [] of String

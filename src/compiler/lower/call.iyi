@@ -257,9 +257,10 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
         pending_visit_node("allocate outside a class method (hosted codegen_primitive_allocate, the instance type)")
       end
       inst = owner.as(Type)
-      # Hosted prepare_call_args reads the generic metaclass self before dispatching
-      # the allocate primitive, even though allocation itself does not use it.
-      type_id_value(low, inst) if inst.is_a?(GenericClassInstanceMetaclassType)
+      # Hosted prepare_call_args reads the generic metaclass self before dispatching the allocate primitive, even
+      # though allocation itself does not use it, when the `new` wrote `Cell(T).allocate` (new.cr:153-163, the
+      # call's receiver was the uninstantiated generic); a bare `allocate` there reads nothing.
+      type_id_value(low, inst) if inst.is_a?(GenericClassInstanceMetaclassType) && node.generic_receiver
       ptr = primitive_allocate(low, inst)
       if block_ended?(low)
         low.last = nil

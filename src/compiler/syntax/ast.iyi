@@ -3128,6 +3128,9 @@ pub class Call < ASTNode
   property iyi_synthetic : Bool = false
   property expanded : ASTNode? = nil
   property expansion : Bool = false
+  # The receiverless `allocate` of a generated `new` stands for hosted's `Cell(T).allocate` (new.cr:153-163):
+  # the `new` was made for the uninstantiated generic class, whose path codegen evaluates (a type id load).
+  property generic_receiver : Bool = false
 
   def initialize(
     @obj : ASTNode? = nil,
@@ -3198,6 +3201,7 @@ pub class Call < ASTNode
     )
     copy.iyi_synthetic = @iyi_synthetic
     copy.expansion = @expansion
+    copy.generic_receiver = @generic_receiver
     copy
   end
 

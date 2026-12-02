@@ -14,7 +14,7 @@ module compiler/compiler
 
 import compiler/syntax/ast::{ASTNode, Annotation, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, Arg, EnumDef, Assign, Path, NumberLiteral, ImportDecl, Require, Call, VisibilityModifier, MacroIf, MacroFor, MacroExpression, Alias, ImplDef}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
-import compiler/semantic/top_level::{SemanticProgram, TopLevelVisitor, dir_of, normalize_path}
+import compiler/semantic/top_level::{LinkAnnotationRecord, SemanticProgram, TopLevelVisitor, dir_of, normalize_path}
 import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
 import compiler/semantic/abstract_def_checker::{check_abstract_defs}
 import compiler/semantic/main_visitor::{MainVisitor}
@@ -30,6 +30,7 @@ import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
 import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
+import compiler/lower/proc::{relative_filename}
 
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{LayoutError}
@@ -96,10 +97,12 @@ pub class Compiler
   property loader : Loader
   property emit_ir : Bool
   property refusal : String?
+  @typed_links : Array(LinkAnnotationRecord)
 
   def initialize(@config : CompilerConfig = CompilerConfig.new, @loader : Loader = Loader.new, @backend : Backend = Backend.new)
     @emit_ir = false
     @refusal = nil
+    @typed_links = [] of LinkAnnotationRecord
   end
 
   def compile(root_filename : String) : CompileResult
@@ -323,6 +326,45 @@ pub class Compiler
         end
       end
     end
+    built = typed_module(root_filename, triple, flags, resolved_modules)
+    return CompileResult.new(@config.output_filename, "", [] of ModuleInfo) if built.nil?
+    mod = built
+    links = @typed_links
+    reached = "verify"
+    if @emit_ir
+      File.write(@config.output_filename, print(mod))
+      return CompileResult.new(@config.output_filename, "", resolved_modules)
+    end
+
+    typed_start("native")
+    objects = native_objects(mod, triple)
+    if objects.is_a?(String)
+      return typed_refuse("native", reached, objects.as(String))
+    end
+    reached = typed_pass("native")
+
+    typed_start("link")
+    output = @config.output_filename
+    parts = output.split('/')
+    refusal = link_program(mod, objects, parts[parts.size - 1], output, links)
+    unless refusal.nil?
+      return typed_refuse("link", reached, refusal.as(String))
+    end
+    typed_pass("link")
+    if @config.probe_phase
+      puts "reached: link"
+      STDOUT.flush
+    end
+    CompileResult.new(output, "", resolved_modules)
+  end
+
+  # The typed pipeline from the declarations to the verified IR module, and the `@[Link]` annotations of the libs the
+  # program uses in `@typed_links` (link_annotations); nil after a refusal, which `typed_refuse` has recorded. The
+  # typed program - the analysis, every instantiated def and the per-node tables - lives only in this frame, so it is
+  # garbage by the time the native back end runs: for the compiler's own source it is most of the live heap, and the
+  # native phase is where the heap peaks.
+  def typed_module(root_filename : String, triple : String, flags : Array(String), resolved_modules : Array(ModuleInfo)) : Module?
+    reached = "parse"
     typed_start("declarations")
 
     declared = group do |g|
@@ -330,7 +372,8 @@ pub class Compiler
       task.value
     end
     if declared.is_a?(Panicked)
-      return typed_refuse("declarations", reached, declared.message)
+      typed_refuse("declarations", reached, declared.message)
+      return nil
     end
     typed = declared
     if @config.keep_going
@@ -364,7 +407,8 @@ pub class Compiler
     end
     if bodies.is_a?(Panicked)
       typed_refusal_site(typed, bodies.message)
-      return typed_refuse("bodies", reached, bodies.message)
+      typed_refuse("bodies", reached, bodies.message)
+      return nil
     end
     reached = typed_pass("bodies")
     if @config.keep_going
@@ -378,7 +422,8 @@ pub class Compiler
       STDOUT.flush
       unless typed.visitor.refusals.empty?
         count = typed.visitor.refusals.size
-        return typed_refuse("lower", reached, "body typing recorded #{count} refusal(s); whole-program lowering is unavailable")
+        typed_refuse("lower", reached, "body typing recorded #{count} refusal(s); whole-program lowering is unavailable")
+        return nil
       end
     end
 
@@ -408,7 +453,8 @@ pub class Compiler
           message = message + "\n  in #{ctx.fun.name}"
         end
       end
-      return typed_refuse("lower", reached, message)
+      typed_refuse("lower", reached, message)
+      return nil
     end
     mod = lowered
     reached = typed_pass("lower")
@@ -416,7 +462,8 @@ pub class Compiler
     typed_start("verify")
     errors = verify(mod)
     unless errors.empty?
-      return typed_refuse("verify", reached, "the IR verifier refused the module: " + errors[0].to_s)
+      typed_refuse("verify", reached, "the IR verifier refused the module: " + errors[0].to_s)
+      return nil
     end
     reached = typed_pass("verify")
     if @config.stub_refused
@@ -428,31 +475,8 @@ pub class Compiler
       end
       File.write(@config.output_filename + ".stubs", lines.join("\n") + "\n")
     end
-    if @emit_ir
-      File.write(@config.output_filename, print(mod))
-      return CompileResult.new(@config.output_filename, "", resolved_modules)
-    end
-
-    typed_start("native")
-    objects = native_objects(mod, triple)
-    if objects.is_a?(String)
-      return typed_refuse("native", reached, objects.as(String))
-    end
-    reached = typed_pass("native")
-
-    typed_start("link")
-    output = @config.output_filename
-    parts = output.split('/')
-    refusal = link_program(mod, objects, parts[parts.size - 1], output, link_annotations(typed.prog))
-    unless refusal.nil?
-      return typed_refuse("link", reached, refusal.as(String))
-    end
-    typed_pass("link")
-    if @config.probe_phase
-      puts "reached: link"
-      STDOUT.flush
-    end
-    CompileResult.new(output, "", resolved_modules)
+    @typed_links = link_annotations(typed.prog)
+    mod
   end
 
   # Records the start of a phase when probing. A phase that exits the process (refuse_port) leaves its start as the last line.
@@ -503,15 +527,49 @@ pub class Compiler
     end
   end
 
+  # The hosted `Program#iyi_unsafe_modules_listed` (unsafe_check.cr:68): the program's own modules marked
+  # `@[Unsafe]`, which is a file's first statement (parser.cr:279-293), sorted and joined with ", ". A module of the
+  # standard library or the runtime is not the program's own: its file lies under the directory that holds the
+  # prelude's (`iyi_own_unsafe_file?`). A module is named by its header's path, or by its file where it has none.
+  def self.unsafe_modules_listed(resolved : Array(ModuleInfo)) : String
+    std_root : String? = nil
+    resolved.each do |mod_info|
+      std_root = dir_of(dir_of(normalize_path(mod_info.filename))) + "/" if mod_info.filename.ends_with?("/iyi/prelude.iyi")
+    end
+    names = [] of String
+    resolved.each do |mod_info|
+      tops = [] of ASTNode
+      Compiler.unit_tops(mod_info.ast, tops)
+      next if tops.empty?
+      first = tops[0]
+      next unless first.is_a?(Annotation) && first.as(Annotation).path.to_s == "Unsafe"
+      named = first.as(Annotation).named_args
+      next if named && named.any? { |arg| arg.name == "call" }
+      if root = std_root
+        next if normalize_path(mod_info.filename).starts_with?(root) # unsafe-modules-own-only
+      end
+      label = relative_filename(mod_info.filename)
+      tops.each do |top|
+        label = top.as(ModuleHeader).path.join("/") if top.is_a?(ModuleHeader)
+      end
+      names << label unless names.includes?(label)
+    end
+    names.sorted.join(", ")
+  end
+
   # The declarations phase of the typed pipeline: each unit is normalised, its declarations are collected as the hosted
   # compiler collects them, and they are declared as one program. The builtin stand-ins apply only when no prelude is loaded.
-  # Its macros answer flag? from the same target flags used to resolve imports.
-  pub def self.typed_declare(resolved : Array(ModuleInfo), flags : Array(String), loader : Loader, prelude : Bool) : TypedProgram
+  # Its macros answer flag? from the same target flags used to resolve imports. With *probes* false no definition probe
+  # is appended, as hosted `top_level_semantic` followed by `semantic_after_top_level` appends none (the typed oracle's
+  # sequence, bench/selfhost_typed_oracle.cr).
+  pub def self.typed_declare(resolved : Array(ModuleInfo), flags : Array(String), loader : Loader, prelude : Bool, probes : Bool = true) : TypedProgram
     resolved.each do |mod_info|
       refuse_exception_handlers(mod_info.ast)
     end
+    unsafe_modules = Compiler.unsafe_modules_listed(resolved)
     prog = SemanticProgram.new
     prog.iyi_prelude = prelude
+    prog.define_unsafe_modules(unsafe_modules)
     prog.normalizer.macro_flags = flags
     prog.normalizer.host_flags = loader.macro_engine.host_flags_now
     host_flags = prog.normalizer.host_flags
@@ -575,7 +633,7 @@ pub class Compiler
         mod_info.user_imports.each { |file| user_files.add(normalize_path(file)) }
       end
     end
-    append_definition_probes(typed.prog, root, user_files)
+    append_definition_probes(typed.prog, root, user_files) if probes
     TypedProgram.new(root, typed.prog, typed.visitor)
   end
 

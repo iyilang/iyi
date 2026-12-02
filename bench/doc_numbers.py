@@ -98,6 +98,7 @@ IYI_SPECS = (
     "spec/compiler/iyi/rx_spec.cr",             # the engine, differential
     "spec/compiler/formatter/iyi_formatter_spec.cr",  # `pub`, which Crystal has no word for
     "spec/compiler/object_header_spec.cr",      # the collector's header, GC_DESIGN.md Stage 1
+    "spec/compiler/iyi/cache_dir_spec.cr",      # builds and rotations sharing one cache
 )
 
 

@@ -24,11 +24,14 @@
 # 4. The tripwire log is empty.
 # 5. Mutation proofs on the pieces a whole program needs that no small fixture did.
 #
-# On Linux x86_64 every step also runs for the host's own target, x86_64-unknown-linux-gnu, the second one the
-# native back end links: the hosted build for the host, the import, `iyi-compile-native --target`, a static ELF
-# that loads nothing, both executables run and compared. Those rows are "<program>@linux-x86_64 <phase>" in the
-# same floor, exact like darwin's, and each host writes only its own rows. The darwin-target object checks every
-# other host makes still run there.
+# On Linux x86_64 and on Windows x86_64 every step also runs for the host's own target, x86_64-unknown-linux-gnu or
+# x86_64-pc-windows-msvc, the other two the native back end links: the hosted build for the host, the import,
+# `iyi-compile-native --target`, a static ELF that loads nothing or a PE image that imports from the floor's DLLs
+# by the linker's table, both executables run and compared. Those rows are "<program>@linux-x86_64 <phase>" and
+# "<program>@windows-x86_64 <phase>" in the same floor, exact like darwin's, and each host writes only its own
+# rows. The darwin-target object checks every other host makes still run there. What a Windows program build
+# refuses, and how it starts, is held on every host by two small IR modules (steps 2f to 2h): the linker reads
+# nothing of the host.
 #
 #   bench/native_whole_program_exercise.sh
 #
@@ -207,19 +210,26 @@ phase_of() {
   fi
 }
 
-# x86_64 Linux, on a Linux x86_64 host: the program built for the host's own target and run.
+# The host's own target, where the native back end links one beside darwin's: x86_64 Linux on a Linux x86_64 host
+# and x86_64 Windows on a Windows x86_64 host. The program is built for it and run.
 LINUX_TARGET=x86_64-unknown-linux-gnu
 LINUX_HOST=linux-x86_64
+WINDOWS_TARGET=x86_64-pc-windows-msvc
+WINDOWS_HOST=windows-x86_64
 runs_linux=0
-[ "$HOST_ID" = "$LINUX_HOST" ] && runs_linux=1
+runs_windows=0
+runs_own=0
+OWN_TARGET=""
+if [ "$HOST_ID" = "$LINUX_HOST" ]; then runs_linux=1; runs_own=1; OWN_TARGET=$LINUX_TARGET; fi
+if [ "$HOST_ID" = "$WINDOWS_HOST" ]; then runs_windows=1; runs_own=1; OWN_TARGET=$WINDOWS_TARGET; fi
 
-# linux_hosted_of SRC DIR: the hosted executable for this host, DIR/hosted, and its IR DIR/hosted.ll, with its run
+# own_hosted_of SRC DIR: the hosted executable for this host, DIR/hosted, and its IR DIR/hosted.ll, with its run
 # recorded.
-linux_hosted_of() {
+own_hosted_of() {
   mkdir -p "$2"
-  "$iyi" build --no-debug --emit llvm-ir -o "$(native_path "$2/hosted")" "$(native_path "$REPO/$1")" >"$2/hosted.log" 2>&1 || return 1
+  "$iyi" build --no-debug --emit llvm-ir -o "$(native_path "$2/hosted$EXE")" "$(native_path "$REPO/$1")" >"$2/hosted.log" 2>&1 || return 1
   [ -f "$2/hosted.ll" ] || return 1
-  run_bounded "$2/hosted" "$2/h.out" "$2/h.err" >"$2/h.status"
+  run_bounded "$2/hosted$EXE" "$2/h.out" "$2/h.err" >"$2/h.status"
 }
 
 # linux_static_ok EXE: an x86_64 ELF executable with no interpreter and no dynamic section: it loads nothing.
@@ -229,15 +239,30 @@ linux_static_ok() {
   ! grep -Eq '^ *(INTERP|DYNAMIC) ' "$1.readelf"
 }
 
-# linux_phase_of TOOLS DIR: phase_of for the x86_64 Linux build of DIR/hosted.ll.
-linux_phase_of() {
+# The first instructions of the Windows start code's `__iyi_start` (rt/start_windows_x86_64.ir): `and rsp, -16;
+# sub rsp, 32; call`. A PE image names no symbol, so its entry is told by the code it holds.
+WINDOWS_ENTRY_CODE=4883e4f04883ec20e8
+# windows_image_ok EXE: a PE32+ image as the own linker writes one (fixtures/native_pe/check_pe.py), which imports
+# only names the linker's table lists, each from the DLL of the dependency floor it is listed under (so neither
+# vcruntime140.dll nor any other C runtime DLL beyond the table's), and is entered at the start code.
+windows_image_ok() {
+  "$PY" "$(native_path "$REPO/bench/fixtures/native_pe/check_pe.py")" "$(native_path "$1")" \
+    --table "$(native_path "$REPO/src/compiler/native/link/pe_imports.iyi")" --entry-code "$WINDOWS_ENTRY_CODE" >"$1.check_pe" 2>&1
+}
+# own_image_ok EXE: the executable is what the host's own target's link writes.
+own_image_ok() {
+  if [ "$runs_windows" -eq 1 ]; then windows_image_ok "$1"; else linux_static_ok "$1"; fi
+}
+
+# own_phase_of TOOLS DIR: phase_of for the build of DIR/hosted.ll for the host's own target.
+own_phase_of() {
   local tools="$1" dir="$2" native_rc ns
   if ! "$tools/iyi-ir$EXE" import "$(native_path "$dir/hosted.ll")" >"$dir/p.ir" 2>"$dir/import.err"; then
     printf 'import\t%s\n' "$(import_refusal "$dir/import.err" "$dir/p.ir")"
     return
   fi
-  rm -f "$dir/p.ir.imports" "$dir/native"
-  PATH="$TRIPWIRE_PATH:$PATH" "$tools/compile_native$EXE" "$(native_path "$dir/p.ir")" -o "$(native_path "$dir/native")" --target "$LINUX_TARGET" >"$dir/native.out" 2>"$dir/native.err"
+  rm -f "$dir/p.ir.imports" "$dir/native$EXE"
+  PATH="$TRIPWIRE_PATH:$PATH" "$tools/compile_native$EXE" "$(native_path "$dir/p.ir")" -o "$(native_path "$dir/native$EXE")" --target "$OWN_TARGET" >"$dir/native.out" 2>"$dir/native.err"
   native_rc=$?
   cat "$dir/native.out" "$dir/native.err" >"$dir/native.log"
   printf '%s\n' "$native_rc" >"$dir/native.rc"
@@ -245,11 +270,15 @@ linux_phase_of() {
     printf 'native\t%s\n' "$(head -n 1 "$dir/native.log")"
     return
   fi
-  if ! linux_static_ok "$dir/native"; then
-    printf 'native\tthe executable is not an x86_64 ELF that loads nothing\n'
+  if ! own_image_ok "$dir/native$EXE"; then
+    if [ "$runs_windows" -eq 1 ]; then
+      printf 'native\tthe executable is not a PE image of the floor entered at the start code: %s\n' "$(head -n 1 "$dir/native$EXE.check_pe")"
+    else
+      printf 'native\tthe executable is not an x86_64 ELF that loads nothing\n'
+    fi
     return
   fi
-  ns=$(run_bounded "$dir/native" "$dir/n.out" "$dir/n.err")
+  ns=$(run_bounded "$dir/native$EXE" "$dir/n.out" "$dir/n.err")
   printf '%s\n' "$ns" >"$dir/n.status"
   case "$ns:$(cat "$dir/h.status")" in
     *[!0-9:]*|:*) printf 'invalid\tabnormal executable termination: native %s, hosted %s\n' "$ns" "$(cat "$dir/h.status")"; return ;;
@@ -291,8 +320,8 @@ measured="$work/measured.floor"
 total=0
 equal=0
 objects=0
-linux_total=0
-linux_equal=0
+own_total=0
+own_equal=0
 for src in samples/iyi/*.iyi "$FIX"/*.iyi src/compiler/tools/parse.iyi; do
   [ -f "$src" ] || continue
   n=$(basename "$src" .iyi)
@@ -313,22 +342,22 @@ for src in samples/iyi/*.iyi "$FIX"/*.iyi src/compiler/tools/parse.iyi; do
   [ "$phase" = "object" ] && objects=$((objects + 1))
   printf '  %-44s %-10s %s\n' "$src" "$phase" "$(printf '%s' "$why" | cut -c1-160)" >>"$table"
   printf '%s %s\n' "$src" "$phase" >>"$measured"
-  [ "$runs_linux" -eq 1 ] || continue
-  if ! linux_hosted_of "$src" "$dir/linux"; then
-    printf '  %-44s HOSTED    the hosted compiler does not build it for this host, or wrote no IR\n' "$src@$LINUX_HOST" >>"$table"
+  [ "$runs_own" -eq 1 ] || continue
+  if ! own_hosted_of "$src" "$dir/own"; then
+    printf '  %-44s HOSTED    the hosted compiler does not build it for this host, or wrote no IR\n' "$src@$HOST_ID" >>"$table"
     continue
   fi
-  linux_total=$((linux_total + 1))
-  result=$(linux_phase_of "$tools" "$dir/linux")
+  own_total=$((own_total + 1))
+  result=$(own_phase_of "$tools" "$dir/own")
   phase=${result%%$'\t'*}
   why=${result#*$'\t'}
   if [ "$phase" = run-equal ]; then
-    linux_equal=$((linux_equal + 1))
-    cp "$dir/linux/n.err" "$dir/linux/baseline-n.err"
-    cp "$dir/linux/n.status" "$dir/linux/baseline-n.status"
+    own_equal=$((own_equal + 1))
+    cp "$dir/own/n.err" "$dir/own/baseline-n.err"
+    cp "$dir/own/n.status" "$dir/own/baseline-n.status"
   fi
-  printf '  %-44s %-10s %s\n' "$src@$LINUX_HOST" "$phase" "$(printf '%s' "$why" | cut -c1-160)" >>"$table"
-  printf '%s %s\n' "$src@$LINUX_HOST" "$phase" >>"$measured"
+  printf '  %-44s %-10s %s\n' "$src@$HOST_ID" "$phase" "$(printf '%s' "$why" | cut -c1-160)" >>"$table"
+  printf '%s %s\n' "$src@$HOST_ID" "$phase" >>"$measured"
 done
 cat "$table"
 if [ "$HOST_ID" = darwin-arm64 ]; then
@@ -336,8 +365,8 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
 else
   echo "   $objects of $total Darwin-target objects emitted and inspected; runtime comparisons are host-limited"
 fi
-if [ "$runs_linux" -eq 1 ]; then
-  echo "   $linux_equal of $linux_total programs built for $LINUX_TARGET run equal to the hosted executable"
+if [ "$runs_own" -eq 1 ]; then
+  echo "   $own_equal of $own_total programs built for $OWN_TARGET run equal to the hosted executable"
 fi
 
 echo "== 2c. parser and AST exercise over the source corpus"
@@ -366,17 +395,21 @@ else
     done
   fi
 fi
-if [ "$runs_linux" -eq 1 ]; then
+if [ "$runs_windows" -eq 1 ]; then
+  # The parser rescues, and the import refuses the exception funclets of an MSVC module by name: its row holds
+  # the phase, and there is no executable to read the corpus with.
+  echo "   $OWN_TARGET: the parser is held by its floor row: $(awk -v key="src/compiler/tools/parse.iyi@$HOST_ID" '$1 == key { print $2 }' "$measured")"
+elif [ "$runs_linux" -eq 1 ]; then
   if ! awk -v key="src/compiler/tools/parse.iyi@$LINUX_HOST" '$1 == key && $2 == "run-equal" { found = 1 } END { exit !found }' "$measured"; then
     fail "the parser built for $LINUX_TARGET did not run equal"
-  elif ! linux_hosted_of bench/selfhost_parser_exercise.iyi "$exercise/linux"; then
+  elif ! own_hosted_of bench/selfhost_parser_exercise.iyi "$exercise/own"; then
     fail "hosted parser exercise build for this host failed"
   else
-    result=$(linux_phase_of "$tools" "$exercise/linux")
+    result=$(own_phase_of "$tools" "$exercise/own")
     if [ "${result%%$'\t'*}" != run-equal ]; then
       fail "parser exercise built for $LINUX_TARGET did not run equal: $result"
     else
-      for pair in "$parser/linux" "$exercise/linux"; do
+      for pair in "$parser/own" "$exercise/own"; do
         if ! bash bench/lib/parse_corpus_diff.sh "$pair/hosted" "$pair/native" >"$pair/corpus.log" 2>&1; then
           grep -E '^(differ |summary:)' "$pair/corpus.log"
           fail "corpus differs for $pair"
@@ -389,9 +422,10 @@ if [ "$runs_linux" -eq 1 ]; then
 fi
 
 echo "== 2a. the floor"
-# A row "<program>" is darwin's verdict and a row "<program>@linux-x86_64" is x86_64 Linux's. A host owns the rows
-# it measures a phase for: it holds them exactly and is the only one that writes them. Every other host holds a
-# plain row to an inspected object and does not read another host's rows.
+# A row "<program>" is darwin's verdict, a row "<program>@linux-x86_64" is x86_64 Linux's and a row
+# "<program>@windows-x86_64" is x86_64 Windows'. A host owns the rows it measures a phase for: it holds them
+# exactly and is the only one that writes them. Every other host holds a plain row to an inspected object and
+# does not read another host's rows.
 row_is_ours() {
   case "$1" in
     *@"$HOST_ID") return 0 ;;
@@ -425,9 +459,9 @@ floor_problems() {
   done <"$1"
 }
 owns_rows=0
-if [ "$HOST_ID" = darwin-arm64 ] || [ "$runs_linux" -eq 1 ]; then owns_rows=1; fi
+if [ "$HOST_ID" = darwin-arm64 ] || [ "$runs_own" -eq 1 ]; then owns_rows=1; fi
 if [ "${NATIVE_WHOLE_PROGRAM_RAISE:-0}" = "1" ] && [ "$owns_rows" -ne 1 ]; then
-  fail "whole-program floors can only be raised on macOS arm64 and on Linux x86_64"
+  fail "whole-program floors can only be raised on macOS arm64, on Linux x86_64 and on Windows x86_64"
 elif [ "${NATIVE_WHOLE_PROGRAM_RAISE:-0}" = "1" ]; then
   # This host's rows from this run, keeping the higher phase; the other host's rows as they are.
   while read -r program phase; do
@@ -441,8 +475,9 @@ elif [ "${NATIVE_WHOLE_PROGRAM_RAISE:-0}" = "1" ]; then
     printf '%s %s\n' "$program" "$phase"
   done <"$measured" >"$work/ours.rows"
   {
-    echo "# whole programs through the native back end: <program> <phase reached>, and <program>@linux-x86_64 <phase reached>"
-    echo "# for the same program built for x86_64 Linux on that host. A phase may only rise."
+    echo "# whole programs through the native back end: <program> <phase reached>, and <program>@linux-x86_64 or"
+    echo "# <program>@windows-x86_64 <phase reached> for the same program built for that host's own target on it."
+    echo "# A phase may only rise."
     echo "# Raise with NATIVE_WHOLE_PROGRAM_RAISE=1 bash bench/native_whole_program_exercise.sh (keeps the higher phase)."
     if [ "$HOST_ID" = darwin-arm64 ]; then
       cat "$work/ours.rows" "$work/kept.rows"
@@ -460,7 +495,7 @@ if [ "$below" -eq 0 ]; then
   if [ "$HOST_ID" = darwin-arm64 ]; then
     echo "   every program is at its floor"
   else
-    [ "$runs_linux" -eq 1 ] && echo "   every program built for $LINUX_TARGET is at its floor"
+    [ "$runs_own" -eq 1 ] && echo "   every program built for $OWN_TARGET is at its floor"
     host_limited "whole-program: darwin's floor rows reached inspected objects; their run-equal floors require macOS arm64"
   fi
 else
@@ -506,7 +541,9 @@ elif [ -f "$hello_p/p.ir" ]; then
 else
   fail "hello has no imported IR to try an unknown library on"
 fi
-linux_hello="$hello_p/linux"
+# The imported IR of hello for the host's own target; the x86_64 Linux checks below read it on a Linux host.
+own_hello="$hello_p/own"
+linux_hello="$own_hello"
 if [ "$runs_linux" -eq 1 ]; then
   if [ -f "$linux_hello/p.ir" ]; then
     mkdir -p "$work/lib-linux"
@@ -525,18 +562,19 @@ if [ "$runs_linux" -eq 1 ]; then
 fi
 
 echo "== 2d. a program that calls a C function is refused for $LINUX_TARGET by the symbol's name"
-# An x86_64 Linux program is a static executable with no libc (SPEC III.9: the prelude issues raw system calls), so
-# a C function has nothing to resolve to. The refusal is the link's, and nothing is written.
+# An x86_64 Linux program is a static executable with no libc (SPEC III.9: the prelude issues raw system calls). A C
+# function outside the C subset the link may take (rt/libc_linux_x86_64.ir) has
+# nothing to resolve to. The refusal is the link's, and nothing is written.
 if [ "$runs_linux" -ne 1 ]; then
   host_limited "whole-program: the x86_64 Linux link is run on Linux x86_64 only"
 else
   mkdir -p "$work/calls_c"
   cat >"$work/calls_c/calls_c.iyi" <<'IYI'
-@[Unsafe("calls getpid in libc, which an x86_64 Linux program does not link")]
+@[Unsafe("calls getppid in libc, which an x86_64 Linux program does not link")]
 lib LibC
-  fun getpid : Int32
+  fun getppid : Int32
 end
-puts LibC.getpid > 0
+puts LibC.getppid > 0
 IYI
   if ! "$iyi" build --no-debug --emit llvm-ir -o "$(native_path "$work/calls_c/hosted")" "$(native_path "$work/calls_c/calls_c.iyi")" >"$work/calls_c/hosted.log" 2>&1 || [ ! -f "$work/calls_c/hosted.ll" ]; then
     cat "$work/calls_c/hosted.log"
@@ -544,9 +582,9 @@ IYI
   elif ! "$tools/iyi-ir$EXE" import "$(native_path "$work/calls_c/hosted.ll")" >"$work/calls_c/p.ir" 2>"$work/calls_c/import.err"; then
     fail "the program that calls C is refused by the import: $(import_refusal "$work/calls_c/import.err" "$work/calls_c/p.ir")"
   elif "$tools/compile_native$EXE" "$(native_path "$work/calls_c/p.ir")" -o "$(native_path "$work/calls_c/exe")" --target "$LINUX_TARGET" >"$work/calls_c/log" 2>&1; then
-    fail "a program that calls getpid was built for $LINUX_TARGET"
-  elif [ "$(cat "$work/calls_c/log")" = "iyi-compile-native: $(native_path "$work/calls_c/p.ir"): undefined symbol getpid, referenced from object 1" ] && [ ! -e "$work/calls_c/exe" ]; then
-    echo "   refused: undefined symbol getpid, referenced from object 1"
+    fail "a program that calls getppid was built for $LINUX_TARGET"
+  elif [ "$(cat "$work/calls_c/log")" = "iyi-compile-native: $(native_path "$work/calls_c/p.ir"): undefined symbol getppid, referenced from object 1" ] && [ ! -e "$work/calls_c/exe" ]; then
+    echo "   refused: undefined symbol getppid, referenced from object 1"
   else
     fail "the refusal does not name the C function: $(head -n 1 "$work/calls_c/log")"
   fi
@@ -575,6 +613,119 @@ if check_other_linux "$tools/compile_native$EXE" >"$work/other_linux.check.log" 
 else
   cat "$work/other_linux.check.log"
   fail "an aarch64 Linux module was taken for an x86_64 Linux program"
+fi
+
+# x86_64 Windows, on every host: the PE linker reads no library and nothing of the host, so what a Windows program
+# build links, refuses and is entered at is read from two small IR modules wherever the tool runs. Each check
+# takes the tool, returns 0 when it holds and 1 with a `decisive:` line when it does not.
+# check_windows_main TOOL: windows_main.ir builds into a PE image that imports by the linker's table and is entered
+# at the start code; on Windows it runs and exits 7. A refusal with nothing written is the other verdict.
+check_windows_main() {
+  local tool=$1 d="$work/windows_main" rc ns
+  rm -rf "$d"
+  mkdir -p "$d"
+  cp "$FIX/windows_main.ir" "$d/p.ir"
+  "$tool" "$(native_path "$d/p.ir")" -o "$(native_path "$d/main.exe")" --target "$WINDOWS_TARGET" >"$d/log" 2>&1
+  rc=$?
+  if [ "$rc" -eq 1 ] && [ ! -e "$d/main.exe" ]; then
+    echo "decisive: the smallest Windows program is refused: $(head -n 1 "$d/log" | tr -d '\r' | sed 's/^.*p\.ir: //')"
+    return 1
+  fi
+  [ "$rc" -eq 0 ] && [ -f "$d/main.exe" ] || { echo "INVALID: unexpected result for the smallest Windows program (exit $rc)"; cat "$d/log"; return 2; }
+  if ! windows_image_ok "$d/main.exe"; then
+    echo "decisive: $(head -n 1 "$d/main.exe.check_pe" | tr -d '\r' | sed 's/^decisive: //')"
+    return 1
+  fi
+  [ "$runs_windows" -eq 1 ] || return 0
+  ns=$(run_bounded "$d/main.exe" "$d/n.out" "$d/n.err")
+  [ "$ns" = 7 ] && return 0
+  echo "decisive: the smallest Windows program exits $ns, not 7"
+  return 1
+}
+# check_windows_triple TOOL: another Windows triple is refused by the tool's own list of targets, by name.
+check_windows_triple() {
+  local tool=$1 d="$work/windows_triple" rc
+  rm -rf "$d"
+  mkdir -p "$d"
+  cp "$FIX/windows_main.ir" "$d/p.ir"
+  "$tool" "$(native_path "$d/p.ir")" -o "$(native_path "$d/main.exe")" --target x86_64-pc-windows-gnu >"$d/log" 2>&1
+  rc=$?
+  if [ "$rc" -eq 1 ] && [ ! -e "$d/main.exe" ] && [ "$(tr -d '\r' <"$d/log")" = "iyi-compile-native: the native backend builds aarch64-apple-darwin, $LINUX_TARGET, $WINDOWS_TARGET and wasm32-wasi only, and x86_64-pc-windows-gnu was asked for" ]; then
+    return 0
+  fi
+  echo "decisive: x86_64-pc-windows-gnu was not refused by name (exit $rc): $(head -n 1 "$d/log" | tr -d '\r')"
+  return 1
+}
+# check_windows_unlisted TOOL: a call of a function the import table lists under no DLL is refused by its name.
+check_windows_unlisted() {
+  local tool=$1 d="$work/windows_unlisted" rc
+  rm -rf "$d"
+  mkdir -p "$d"
+  cp "$FIX/windows_unlisted_import.ir" "$d/p.ir"
+  "$tool" "$(native_path "$d/p.ir")" -o "$(native_path "$d/beep.exe")" --target "$WINDOWS_TARGET" >"$d/log" 2>&1
+  rc=$?
+  if [ "$rc" -eq 1 ] && [ ! -e "$d/beep.exe" ] && [ "$(tr -d '\r' <"$d/log")" = "iyi-compile-native: $(native_path "$d/p.ir"): undefined symbol Beep, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor" ]; then
+    return 0
+  fi
+  if [ "$rc" -eq 0 ] && [ -f "$d/beep.exe" ]; then
+    echo "decisive: a program that calls Beep, which the import table lists under no DLL, was built"
+    return 1
+  fi
+  echo "INVALID: unexpected result for the unlisted import (exit $rc)"; cat "$d/log"; return 2
+}
+# check_windows_library TOOL: a library that is not a DLL of the floor, named beside the IR, is refused by name,
+# and one that is (kernel32) changes nothing.
+check_windows_library() {
+  local tool=$1 d="$work/windows_library" rc
+  rm -rf "$d"
+  mkdir -p "$d"
+  cp "$FIX/windows_main.ir" "$d/p.ir"
+  printf 'kernel32\n' >"$d/p.ir.imports"
+  "$tool" "$(native_path "$d/p.ir")" -o "$(native_path "$d/floor.exe")" --target "$WINDOWS_TARGET" >"$d/floor.log" 2>&1 && [ -f "$d/floor.exe" ] ||
+    { echo "INVALID: a program whose sidecar names kernel32 was not built"; cat "$d/floor.log"; return 2; }
+  printf 'Bogus\n' >"$d/p.ir.imports"
+  "$tool" "$(native_path "$d/p.ir")" -o "$(native_path "$d/bogus.exe")" --target "$WINDOWS_TARGET" >"$d/log" 2>&1
+  rc=$?
+  if [ "$rc" -eq 1 ] && [ ! -e "$d/bogus.exe" ] && grep -q 'the program links the library Bogus, and an x86_64 Windows program imports from kernel32.dll, ucrtbase.dll, advapi32.dll, ws2_32.dll, crypt32.dll only: the dependency floor' "$d/log"; then
+    return 0
+  fi
+  if [ "$rc" -eq 0 ] && [ -f "$d/bogus.exe" ]; then
+    echo "decisive: a Windows program whose sidecar names the library Bogus was built"
+    return 1
+  fi
+  echo "INVALID: unexpected result for a Windows program with a library (exit $rc)"; cat "$d/log"; return 2
+}
+echo "== 2f. another Windows triple is refused for $WINDOWS_TARGET by name"
+if check_windows_triple "$tools/compile_native$EXE" >"$work/windows_triple.check.log" 2>&1; then
+  echo "   refused: x86_64-pc-windows-gnu is not a target the tool builds"
+else
+  cat "$work/windows_triple.check.log"
+  fail "x86_64-pc-windows-gnu was taken for a target the native back end builds"
+fi
+echo "== 2g. for $WINDOWS_TARGET, an import the linker's table does not list and a library outside the floor are refused by name"
+if check_windows_unlisted "$tools/compile_native$EXE" >"$work/windows_unlisted.check.log" 2>&1; then
+  echo "   refused: undefined symbol Beep: the import table lists it under no DLL of the floor"
+else
+  cat "$work/windows_unlisted.check.log"
+  fail "a Windows program that calls a function outside the import table was not refused by the symbol's name"
+fi
+if check_windows_library "$tools/compile_native$EXE" >"$work/windows_library.check.log" 2>&1; then
+  echo "   refused: the library Bogus; kernel32, a DLL of the floor, is accepted"
+else
+  cat "$work/windows_library.check.log"
+  fail "a Windows program that names a library outside the floor was not refused by its name"
+fi
+echo "== 2h. the smallest program for $WINDOWS_TARGET: the start code in front, an image of the floor entered at __iyi_start"
+if check_windows_main "$tools/compile_native$EXE" >"$work/windows_main.check.log" 2>&1; then
+  if [ "$runs_windows" -eq 1 ]; then
+    echo "   built, inspected ($(tail -n 1 "$work/windows_main/main.exe.check_pe" | tr -d '\r' | sed 's/^.*main\.exe: //')), and it exits 7"
+  else
+    echo "   built and inspected: $(tail -n 1 "$work/windows_main/main.exe.check_pe" | sed 's/^.*main\.exe: //')"
+    host_limited "whole-program: an x86_64 Windows program runs on Windows x86_64 only; this host builds and inspects the image"
+  fi
+else
+  cat "$work/windows_main.check.log"
+  fail "the smallest Windows program is not built into an image of the floor entered at the start code"
 fi
 
 echo "== 3. the compiler builds itself in the back half"
@@ -969,8 +1120,8 @@ elif ! awk -v key="samples/iyi/hello.iyi@$LINUX_HOST" '$1 == key && $2 == "run-e
 else
   status=0
   prove_whole_mutation "the runtime is compiled under its own target lines, not the program's" src/compiler/native/driver.iyi \
-    '  return builtins_ir unless elf_program?(mod)
-  text_for_target_of(builtins_ir, mod)' '  builtins_ir' -- check_linux_refusal 'objects for aarch64 and x86_64 cannot link together' || status=1
+    '  return builtins_ir unless elf_program?(mod) || pe_program?(mod) # runtime-target-lines' \
+    '  return builtins_ir unless pe_program?(mod) # runtime-target-lines' -- check_linux_refusal 'objects for aarch64 and x86_64 cannot link together' || status=1
   prove_whole_mutation "the executable's entry is main, not the start code" src/compiler/native/driver.iyi \
     'LinkOptions.new(identifier, "_start", [] of String)' 'LinkOptions.new(identifier, "main", [] of String)' -- check_linux_entry || status=1
   prove_whole_mutation "a library named beside an x86_64 Linux program is not refused" src/compiler/native/driver.iyi \
@@ -982,6 +1133,74 @@ else
     exe_link_names.each do |name|' '  if false
     exe_link_names.each do |name|' -- check_linux_refusal "*IyiTlsImage::ehdr_start:UInt64: the asm symbol __ehdr_start is not in the module's symbol table" || status=1
   [ "$status" -eq 0 ] || fail "an x86_64 Linux mutation was not caught"
+fi
+
+# x86_64 Windows: what the program build adds. windows_rebuilt CHECK rebuilds iyi-compile-native from the tree as it
+# is now and holds it to CHECK, one of the checks of steps 2f to 2h, which read a refusal or the image and so
+# measure on every host.
+windows_rebuilt() {
+  local t="$work/mut-windows"
+  rm -rf "$t"
+  mkdir -p "$t"
+  "$iyi" build -o "$(native_path "$t/compile_native$EXE")" "$REPO_NATIVE/$TOOL_SRC" >"$t/build.log" 2>&1 || { echo "INVALID: the mutant tool did not build"; cat "$t/build.log"; return 2; }
+  "$1" "$t/compile_native$EXE"
+}
+# check_windows_hello [bridge]: the tool, rebuilt (and with `bridge` the bridge too), builds hello's hosted IR for
+# Windows into an image that runs as the hosted hello does. Returns 1 when it does not.
+check_windows_hello() {
+  local t="$work/mut-windows-hello" result
+  rm -rf "$t"
+  mkdir -p "$t/p"
+  "$iyi" build -o "$(native_path "$t/compile_native$EXE")" "$REPO_NATIVE/$TOOL_SRC" >"$t/build.log" 2>&1 || { echo "INVALID: the mutant tool did not build"; cat "$t/build.log"; return 2; }
+  if [ "${1:-}" = bridge ]; then
+    "$iyi" build "${LLVM_BRIDGE_ARGS[@]}" -o "$(native_path "$t/iyi-ir$EXE")" "$REPO_NATIVE/$BRIDGE_SRC" >"$t/build.bridge.log" 2>&1 || { echo "INVALID: the mutant bridge did not build"; cat "$t/build.bridge.log"; return 2; }
+  else
+    cp "$tools/iyi-ir$EXE" "$t/iyi-ir$EXE"
+  fi
+  cp "$own_hello/hosted.ll" "$own_hello/h.out" "$own_hello/h.status" "$t/p/"
+  result=$(own_phase_of "$t" "$t/p")
+  [ "${result%%$'\t'*}" = run-equal ] && return 0
+  echo "decisive: hello for $WINDOWS_TARGET reaches ${result%%$'\t'*}: ${result#*$'\t'}"
+  return 1
+}
+status=0
+prove_whole_mutation "a Windows triple the back end has no description for is taken for a target" src/compiler/tools/compile_native.iyi \
+  '    windows = target == WINDOWS_TARGET || target == WINDOWS_TARGET_HOSTED' \
+  '    windows = target.includes?("windows")' -- windows_rebuilt check_windows_triple || status=1
+prove_whole_mutation "the Windows start code's object is not linked" src/compiler/native/driver.iyi \
+  '  objects = [start.as(ObjectFile), program.as(ObjectFile), rt.as(ObjectFile)]' \
+  '  objects = [program.as(ObjectFile), rt.as(ObjectFile)]' -- windows_rebuilt check_windows_main || status=1
+prove_whole_mutation "a Windows executable's entry is main, not the start code" src/compiler/native/driver.iyi \
+  'LinkOptions.new(identifier, "__iyi_start", [] of String)) # pe-entry-symbol' \
+  'LinkOptions.new(identifier, "main", [] of String)) # pe-entry-symbol' -- windows_rebuilt check_windows_main || status=1
+prove_whole_mutation "a Windows program's runtime is compiled under its own target lines, not the program's" src/compiler/native/driver.iyi \
+  '  return builtins_ir unless elf_program?(mod) || pe_program?(mod) # runtime-target-lines' \
+  '  return builtins_ir unless elf_program?(mod) # runtime-target-lines' -- windows_rebuilt check_windows_main || status=1
+prove_whole_mutation "a library outside the floor named beside a Windows program is not refused" src/compiler/native/driver.iyi \
+  '      unless pe_floor_library?(library) # pe-library-floor' \
+  '      unless true # pe-library-floor' -- windows_rebuilt check_windows_library || status=1
+prove_whole_mutation "an import the linker's table lists under no DLL is linked" src/compiler/native/link/pe_exe.iyi \
+  '            fail("undefined symbol #{name}, referenced from object #{o}: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor")' \
+  '            @rk[f] = PeConst::R_BASE' -- windows_rebuilt check_windows_unlisted || status=1
+[ "$status" -eq 0 ] || fail "an x86_64 Windows mutation that reads the image or the refusal was not caught"
+if [ "$runs_windows" -ne 1 ]; then
+  while IFS= read -r mutation; do
+    mut_limited=$((mut_limited + 1))
+    host_limited "whole-program mutation: $mutation requires an x86_64 Windows run"
+  done <<'LIMITED'
+the thread's array of thread-local blocks is read at the wrong offset of the thread environment block
+a def of an MSVC module is imported with the C convention
+LIMITED
+elif ! awk -v key="samples/iyi/hello.iyi@$WINDOWS_HOST" '$1 == key && $2 == "run-equal" { found = 1 } END { exit !found }' "$measured"; then
+  fail "hello did not run equal for $WINDOWS_TARGET on the unmutated tree, so no x86_64 Windows run mutation was run"
+else
+  status=0
+  prove_whole_mutation "the thread's array of thread-local blocks is read at the wrong offset of the thread environment block" src/compiler/native/amd64/isel.iyi \
+    '    m.imm = 88_i64' '    m.imm = 96_i64' -- check_windows_hello || status=1
+  prove_whole_mutation "a def of an MSVC module is imported with the C convention" src/compiler/backend/llvm/import.iyi \
+    '    return CallConv::Iyi if @ir.target.msvc? && (name.starts_with?(".2A.") || name.starts_with?(".7E.")) # msvc-def-names' \
+    '    return CallConv::C if @ir.target.msvc? && (name.starts_with?(".2A.") || name.starts_with?(".7E.")) # msvc-def-names' -- check_windows_hello bridge || status=1
+  [ "$status" -eq 0 ] || fail "an x86_64 Windows run mutation was not caught"
 fi
 echo "mutation summary: $mut_caught/$mut_checked attempted caught; $mut_limited host-limited"
 

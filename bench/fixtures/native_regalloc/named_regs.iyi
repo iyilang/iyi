@@ -1,0 +1,76 @@
+module named_regs
+
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, AsmBody}
+import compiler/native/target::{isa_amd64, regs_of}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/amd64/regs::{rbx, rsi, rdi, r12, r13, r14, r15}
+import compiler/native/regalloc::{allocate}
+import compiler/native/frame::{lay_out}
+import std/env::{ENV}
+
+# An asm call's inputs in callee-saved registers the constraints name, each parameter one register past the one the
+# reference allocator would pin it to, as the thread start's clone takes its arguments (x19..x23 on AArch64, r12..r15
+# and rbx on System V; Win64's rdi and rsi, which its asm takes when the operands outnumber the scratch registers).
+# Per convention and allocator the fixture prints whether any value's home is a register an instruction names (pin
+# staged the inputs over the pinned parameters) and whether the frame saves every callee-saved register the function
+# writes (the staging copies were not saved).
+def named_fn(conv : String, targets : Array(Int32)) : MFunction
+  fn = MFunction.new("named")
+  amd64 = conv != "aarch64"
+  if amd64
+    fn.isa = isa_amd64
+    fn.regs = x86_64_target(conv == "win64").regs
+  end
+  block = MBlock.new(0, "entry")
+  fn.blocks << block
+  args = regs_of(fn).integer_args.to_a
+  params = [] of Int32
+  k = 0
+  while k < targets.size
+    v = fn.new_vreg(RegClass::Gpr)
+    take = MInst.new(amd64 ? XOp::Mov.value.to_i32 : MOp::Mov.value.to_i32)
+    take.defs << Operand.new(OperandKind::Virtual, v)
+    take.uses << Operand.new(OperandKind::Physical, args[k])
+    block.insts << take
+    params << v
+    k = k + 1
+  end
+  k = 0
+  while k < targets.size
+    stage = MInst.new(amd64 ? XOp::Mov.value.to_i32 : MOp::Mov.value.to_i32)
+    stage.defs << Operand.new(OperandKind::Physical, targets[k])
+    stage.uses << Operand.new(OperandKind::Virtual, params[k])
+    block.insts << stage
+    k = k + 1
+  end
+  body = MInst.new(amd64 ? XOp::InlineAsm.value.to_i32 : MOp::InlineAsm.value.to_i32)
+  body.asm = AsmBody.new("", 0, targets.size, Hash(String, Int32).new, false)
+  targets.each { |r| body.uses << Operand.new(OperandKind::Physical, r) }
+  block.insts << body
+  block.insts << MInst.new(amd64 ? XOp::Ret.value.to_i32 : MOp::Ret.value.to_i32)
+  fn
+end
+
+def verdict(conv : String, targets : Array(Int32), alloc : String) : String
+  ENV["IYI_NATIVE_REGALLOC"] = alloc
+  fn = named_fn(conv, targets)
+  homes = fn.vreg_count
+  allocate(fn)
+  clear = 1
+  v = 0
+  while v < homes
+    clear = 0 if fn.vreg_home[v] >= 0 && targets.includes?(fn.vreg_home[v])
+    v = v + 1
+  end
+  lay_out(fn, 16_i64)
+  saved = 1
+  targets.each { |r| saved = 0 unless fn.frame.callee_saved.includes?(r) }
+  "#{alloc} homes_clear=#{clear} saved=#{saved}"
+end
+
+[{"aarch64", [20, 21, 22, 23, 19]}, {"sysv", [r12, r13, r14, r15, rbx]}, {"win64", [rsi, rdi, rbx]}].each do |pair|
+  conv = pair[0]
+  targets = pair[1]
+  puts "#{conv} #{verdict(conv, targets, "pin")} #{verdict(conv, targets, "linear")}"
+end

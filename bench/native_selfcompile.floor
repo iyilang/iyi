@@ -79,6 +79,7 @@ src/compiler/lower/locals.iyi parse
 src/compiler/lower/lower.iyi parse
 src/compiler/lower/pending.iyi semantic
 src/compiler/lower/phi.iyi parse
+src/compiler/lower/preempt.iyi parse
 src/compiler/lower/primitives.iyi parse
 src/compiler/lower/proc.iyi parse
 src/compiler/lower/program.iyi parse
@@ -110,6 +111,8 @@ src/compiler/native/amd64/encode_fn.iyi parse
 src/compiler/native/amd64/isel.iyi parse
 src/compiler/native/amd64/opcodes.iyi parse
 src/compiler/native/amd64/regs.iyi semantic
+src/compiler/native/amd64/win64.iyi parse
+src/compiler/native/amd64/win64_eh.iyi parse
 src/compiler/native/asm/constraints.iyi semantic
 src/compiler/native/asm/inventory.iyi parse
 src/compiler/native/const_expr.iyi parse
@@ -128,6 +131,7 @@ src/compiler/native/link/pe_imports.iyi semantic
 src/compiler/native/lower.iyi parse
 src/compiler/native/mir.iyi parse
 src/compiler/native/mir_clean.iyi parse
+src/compiler/native/mir_const.iyi parse
 src/compiler/native/obj/coff.iyi parse
 src/compiler/native/obj/elf.iyi parse
 src/compiler/native/obj/macho.iyi parse
@@ -135,8 +139,10 @@ src/compiler/native/obj/object.iyi parse
 src/compiler/native/regalloc.iyi parse
 src/compiler/native/regalloc_linear.iyi parse
 src/compiler/native/rt/builtins_text.iyi semantic
+src/compiler/native/rt/libc_linux_amd64_text.iyi semantic
 src/compiler/native/rt/start_linux_amd64_text.iyi semantic
 src/compiler/native/rt/start_wasm32_text.iyi semantic
+src/compiler/native/rt/start_windows_amd64_text.iyi semantic
 src/compiler/native/target.iyi parse
 src/compiler/native/targets.iyi parse
 src/compiler/native/thread_locals.iyi parse
@@ -216,14 +222,14 @@ src/compiler/types/to_restriction.iyi parse
 src/compiler/types/type_system.iyi parse
 src/compiler/types/types.iyi parse
 src/compiler/types/unification.iyi parse
-src/iyi/array.iyi parse
+src/iyi/array.iyi semantic
 src/iyi/atomic.iyi semantic
 src/iyi/chaos.iyi semantic
 src/iyi/chaos_points.iyi semantic
-src/iyi/concurrency.iyi parse
+src/iyi/concurrency.iyi semantic
 src/iyi/enum.iyi semantic
 src/iyi/file.iyi semantic
-src/iyi/float.iyi parse
+src/iyi/float.iyi semantic
 src/iyi/hash.iyi semantic
 src/iyi/heap_partition.iyi semantic
 src/iyi/heap_verify.iyi semantic
@@ -235,6 +241,6 @@ src/iyi/prelude.iyi semantic
 src/iyi/primitives.iyi semantic
 src/iyi/range.iyi semantic
 src/iyi/set.iyi semantic
-src/iyi/string.iyi parse
+src/iyi/string.iyi semantic
 src/iyi/testing.iyi semantic
 src/iyi/thread.iyi semantic

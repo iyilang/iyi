@@ -593,7 +593,7 @@ end
 # Hosted inlines a yielding def at its call site instead of emitting a standalone
 # function. Captured block functions are real functions and remain probeable.
 def noncapturing_yield?(definition : Def) : Bool
-  return false if definition.captured_block?
+  return false if definition.captured_block? || definition.uses_block_arg?
   finder = YieldFinder.new
   definition.body.accept(finder)
   finder.found

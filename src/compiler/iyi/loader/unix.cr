@@ -217,7 +217,7 @@ class Iyi::Loader
 
   def self.cc_each_library_path(& : String ->) : Nil
     search_dirs = begin
-      `#{Iyi::Compiler::DEFAULT_LINKER} -print-search-dirs`
+      `#{Iyi::Compiler.default_linker} -print-search-dirs`
     rescue IO::Error
       return
     end

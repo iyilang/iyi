@@ -1,0 +1,24 @@
+# A receiverless generated `new` in a class method of the bare generic class: typing infers `Cell(Int32)` from the
+# argument, as hosted does, and the call passes that instance's metaclass as self (hosted call.cr:85-95).
+class Cell(T)
+  def initialize(@value : T)
+  end
+
+  def self.make(n : Int32) : Cell(Int32)
+    new(n &+ 1)
+  end
+
+  def value : T
+    @value
+  end
+
+  def go : Int32
+    Cell.make(4).value
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(Cell(Bool).new(true).go)

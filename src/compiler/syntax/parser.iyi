@@ -880,6 +880,7 @@ pub class Parser < Lexer
     old_pos = @pos
     old_line = @line_number
     old_column = @column_number
+    old_place = location_place
     old_token = @temp_token
     old_token.copy_from(@token)
     next_token_skip_space_or_newline
@@ -887,6 +888,7 @@ pub class Parser < Lexer
     @pos = old_pos
     @line_number = old_line
     @column_number = old_column
+    self.location_place = old_place
     @token.copy_from(old_token)
     is_period
   end
@@ -3659,6 +3661,7 @@ pub class Parser < Lexer
     pos = @pos
     line = @line_number
     col = @column_number
+    place = location_place
     tok = copy_token(@token)
 
     if consume_newlines
@@ -3672,6 +3675,10 @@ pub class Parser < Lexer
     @pos = pos
     @line_number = line
     @column_number = col
+    # The place goes back as hosted's Lexer#lookahead puts it back. A pragma this look reads starts a type a macro
+    # wrote with `{{ }}`, so without it only that type's own place (and the expansion's lines after it) would be
+    # wrong: no proc literal's name reads either, only a diagnostic does, and no gate compares those.
+    self.location_place = place
     @token = tok
     res
   end
@@ -4988,7 +4995,8 @@ pub class Parser < Lexer
     when TokenKind::OP_LPAREN, TokenKind::OP_LCURLY, TokenKind::OP_COLON
       nil
     else
-      return parse_fun_pointer unless @token.keyword == Keyword::DO
+      # A proc pointer stands where its `->` does (hosted parse_atomic: `atomic.location ||= location`).
+      return parse_fun_pointer.at(location) unless @token.keyword == Keyword::DO
     end
 
     params = [] of Arg

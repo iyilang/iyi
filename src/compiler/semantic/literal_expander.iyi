@@ -998,9 +998,10 @@ pub class LiteralExpander < Transformer
       def_args << Arg.new(name, nil, restriction)
       call_args << Var.new(name)
     end
-    body = Call.new(obj, node.name, call_args, nil, nil, nil, false, nil, node.global)
-    # Hosted literal_expander.cr:1243 places the def and the literal at the pointer, so a `->name` written in a runtime
-    # file is a runtime def (lower/preempt.iyi `runtime_def?`) and calls the `$runtime` copies.
+    # The call, the def and the literal stand at the pointer (hosted `.at(node)`, literal_expander.cr:1243): the
+    # literal's function is named by its place (`fun_literal_name`), and a `->name` written in a runtime file is a
+    # runtime def (lower/preempt.iyi `runtime_def?`) and calls the `$runtime` copies.
+    body = Call.new(obj, node.name, call_args, nil, nil, nil, false, nil, node.global).at(node)
     literal = ProcLiteral.new(Def.new("->", def_args, body).at(node)).at(node)
     if a = assign
       return Expressions.new([a, literal] of ASTNode)

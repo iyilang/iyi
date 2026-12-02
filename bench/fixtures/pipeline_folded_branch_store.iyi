@@ -1,0 +1,20 @@
+abstract class Node
+end
+
+class Leaf < Node
+end
+
+class Ledger
+  def self.record(node : Node?) : Int32
+    node ? 1 : 2
+  end
+end
+
+def record_stored(site : Node, lookup : Proc(Int32, Node?)? = nil) : Int32
+  held = lookup.nil? ? nil : site
+  Ledger.record(held)
+end
+
+# A missing conversion can pass IR verification but store a non-nil pointer.
+raise "wrong folded-branch store" unless record_stored(Leaf.new) == 2
+puts "folded branch store ok"

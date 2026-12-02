@@ -1,0 +1,6 @@
+@[Unsafe("prints the list it is named in: selfhost_samples_exercise compares it with the hosted build's")]
+module main
+import helper::{twice}
+
+puts Crystal::IYI_UNSAFE_MODULES
+puts twice(21)

@@ -1,0 +1,17 @@
+class First
+  def capture(&block : -> Int32) : Int32
+    block.call
+  end
+end
+
+class Second
+  def capture(&block : -> Int32) : Int32
+    block.call &+ 1
+  end
+end
+
+def receiver(first : Bool) : First | Second
+  first ? First.new : Second.new
+end
+
+receiver(true).capture { 3 }

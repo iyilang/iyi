@@ -1,0 +1,12 @@
+# A class variable assigned twice in the class body: hosted keeps only the last value as its initializer and never
+# types the one it replaces, so `:first_value` is not in the symbol table.
+class A
+  @@x = :first_value
+  @@x = :last_value
+
+  def self.x : Symbol
+    @@x
+  end
+end
+
+a = A.x

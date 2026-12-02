@@ -17,11 +17,13 @@
 # is never written, and neither is the table floor off macOS arm64. The rows under ROOTS are the
 # prelude programs and the compiler's own tools, measured with --prelude and the iyi prelude on
 # IYI_PATH; they are recorded and must not fall.
-# On Linux x86_64 the fixtures, hello and parse are also built for the host's own target
-# (--target x86_64-unknown-linux-gnu: a static ELF with no libc) and run against the hosted
-# executable. Those rows are "<repo file>@linux-x86_64 <phase>" in the same floor, under the
-# same rule. A fixture that calls a C function stops at native there: the link refuses it by
-# the symbol's name, because an x86_64 Linux program links no libc.
+# On Linux x86_64 and on Windows x86_64 the fixtures, hello and parse are also built for the host's own
+# target (--target x86_64-unknown-linux-gnu: a static ELF with no libc; --target x86_64-pc-windows-msvc: a
+# PE image that imports by the linker's table) and run against the hosted executable. Those rows are
+# "<repo file>@linux-x86_64 <phase>" and "<repo file>@windows-x86_64 <phase>" in the same floor, under
+# the same rule. A fixture that calls a C function stops at native there, on Linux one outside the C subset
+# (native/rt/libc_linux_x86_64.ir): the link refuses it by the symbol's name, because an x86_64 Linux
+# program links no libc and the PE linker's import table lists no C library function a fixture calls.
 #
 # Mutation proofs patch the tool's own code (the typed branch, the program assembly, the tool's
 # refusal path), rebuild the tool, and require the check to fail. prove_mutation refuses a patch
@@ -55,11 +57,15 @@ if [ "$HOST_OS" = darwin ] && [ "$HOST_ARCH" = arm64 ]; then
 else
   host_limited "selfhost_pipeline: arm64 Mach-O execution, signature checks, and run-equal floors require macOS arm64; cross-host emission and IR checks remain enabled"
 fi
-# x86_64 Linux programs are built and run on a Linux x86_64 host, beside the darwin-target checks.
+# x86_64 Linux programs are built and run on a Linux x86_64 host, and x86_64 Windows programs on a Windows x86_64
+# host, beside the darwin-target checks: the host's own target, OWN_TARGET, with the rows OWN_ROWS.
 CAN_RUN_ELF=0
+CAN_RUN_OWN=0
 LINUX_TARGET=x86_64-unknown-linux-gnu
-LINUX_ROWS="@linux-x86_64"
-if [ "$HOST_ID" = linux-x86_64 ]; then CAN_RUN_ELF=1; fi
+OWN_TARGET=""
+OWN_ROWS="@$HOST_ID"
+if [ "$HOST_ID" = linux-x86_64 ]; then CAN_RUN_ELF=1; CAN_RUN_OWN=1; OWN_TARGET=$LINUX_TARGET; fi
+if [ "$HOST_ID" = windows-x86_64 ]; then CAN_RUN_OWN=1; OWN_TARGET=x86_64-pc-windows-msvc; fi
 FLOOR="$REPO/bench/selfhost_pipeline.floor"
 TOOL_SRC="$REPO/src/compiler/tools/compile_native.iyi"
 PROGRAM_SRC="$REPO/src/compiler/lower/program.iyi"
@@ -68,9 +74,16 @@ COMPILER_SRC="$REPO/src/compiler/compiler.iyi"
 LOADER_SRC="$REPO/src/compiler/loader.iyi"
 ROOTS="samples/iyi/hello.iyi src/compiler/tools/parse.iyi src/compiler/tools/compile_native.iyi"
 
-# The compile_native closure reached 31,025 defs and exceeded 64 GB on 2026-11-15.
-# Keep it on hosts with headroom; smaller CI runners still exercise hello and parse.
-ROOT_MIN_GB="${SELFHOST_PIPELINE_ROOT_MIN_GB:-96}"
+# The compile_native root is the compiler's own tool. Built from source as section 3 builds it (--pipeline typed
+# --prelude --probe-phase, for darwin), it reaches link; measured on 2026-12-01 (peak RSS, wall time):
+#   main box, Linux x86_64 (8 GB cap), at b25822e45   root 3.49 GiB, 49.8 s; the tool 2.90 GiB; hosted root 2.13 GiB
+#   tmac, macOS arm64 (16 GB), at 015d50091            root 3.21 GiB, 46.8 s; the tool 2.87 GiB; hosted root 2.00 GiB
+# Section 6 builds it once more with --keep-going, and the gate's steps run one at a time, so its peak is the root's.
+# 12 GB is over three times the larger peak. A host reports whole GB rounded down: GitHub's 16 GB ubuntu-24.04
+# reports 15 and the project's Macs 16, so both run the root (and so does the 16 GB windows-2025, where this gate is
+# a known failure in bench/selfhost_gates.known); GitHub's 7 GB macos-15, where the root would leave the runner and
+# the system under 4 GB, skips it and still exercises hello and parse.
+ROOT_MIN_GB="${SELFHOST_PIPELINE_ROOT_MIN_GB:-12}"
 if [ -n "${SELFHOST_PIPELINE_HOST_GB:-}" ]; then
   HOST_GB="$SELFHOST_PIPELINE_HOST_GB"
 elif [ "$HOST_OS" = darwin ]; then
@@ -349,109 +362,118 @@ elf_static() {
   readelf -hW "$1" 2>/dev/null | grep -q 'Machine: *Advanced Micro Devices X86-64' &&
     ! readelf -lW "$1" 2>/dev/null | grep -Eq '^ *(INTERP|DYNAMIC) '
 }
-# linux_run_equal TYPED HOSTED STEM: both run, and exit status, stdout and stderr are equal.
-linux_run_equal() {
+# own_image FILE: what the host's own target's link writes. Linux: elf_static. Windows: a PE image that imports
+# only names the linker's table lists, each from its DLL of the dependency floor, and is entered at the start
+# code's first instructions (fixtures/native_pe/check_pe.py; `and rsp, -16; sub rsp, 32; call`).
+own_image() {
+  if [ "$CAN_RUN_ELF" -eq 1 ]; then elf_static "$1"; return; fi
+  "$PY" "$(native_path "$REPO/bench/fixtures/native_pe/check_pe.py")" "$(native_path "$1")" \
+    --table "$(native_path "$REPO/src/compiler/native/link/pe_imports.iyi")" --entry-code 4883e4f04883ec20e8 >"$1.check_pe" 2>&1
+}
+# own_run_equal TYPED HOSTED STEM: both run, and exit status, stdout and stderr are equal.
+own_run_equal() {
   local tkind tstat hkind hstat
   run_fixture "$1" "$3.typed" || :
   tkind="$RUN_KIND"; tstat="$RUN_STATUS"
   run_fixture "$2" "$3.hosted" || :
   hkind="$RUN_KIND"; hstat="$RUN_STATUS"
-  LINUX_RUN="typed $tkind $tstat, hosted $hkind $hstat"
+  OWN_RUN="typed $tkind $tstat, hosted $hkind $hstat"
   [ "$tkind" = exit ] && [ "$hkind" = exit ] &&
     pipeline_outputs_equal "$tstat" "$hstat" "$WORK/$3.typed.out" "$WORK/$3.hosted.out" &&
     cmp -s "$WORK/$3.typed.err" "$WORK/$3.hosted.err"
 }
-linux_run_equal_count=0
-linux_link_refused=0
-linux_refused=0
-linux_failed=0
-linux_total=0
+own_run_equal_count=0
+own_link_refused=0
+own_refused=0
+own_failed=0
+own_total=0
 echo
-echo "== 3b. The same fixtures, hello and parse, built for $LINUX_TARGET on this host"
-if [ "$CAN_RUN_ELF" -eq 0 ]; then
-  host_limited "selfhost_pipeline: x86_64 Linux programs are built and run on Linux x86_64 only"
+echo "== 3b. The same fixtures, hello and parse, built for the host's own target on this host"
+if [ "$CAN_RUN_OWN" -eq 0 ]; then
+  host_limited "selfhost_pipeline: x86_64 Linux programs are built and run on Linux x86_64 only, and x86_64 Windows programs on Windows x86_64 only"
 else
-  : >"$WORK/linux.link-refusals"
+  : >"$WORK/own.link-refusals"
   for fixture in $fixtures; do
     name="$(basename "$fixture" .iyi)"
-    rel="bench/fixtures/$name.iyi$LINUX_ROWS"
-    linux_total=$((linux_total + 1))
-    out="$WORK/$name.linux"
-    "$WORK/tool$EXE" "$(native_path "$fixture")" -o "$out" --pipeline typed --probe-phase --target "$LINUX_TARGET" > "$WORK/$name.linux.probe" 2> "$WORK/$name.linux.err"
+    rel="bench/fixtures/$name.iyi$OWN_ROWS"
+    own_total=$((own_total + 1))
+    out="$WORK/$name.own$EXE"
+    "$WORK/tool$EXE" "$(native_path "$fixture")" -o "$(native_path "$out")" --pipeline typed --probe-phase --target "$OWN_TARGET" > "$WORK/$name.own.probe" 2> "$WORK/$name.own.err"
     ts=$?
-    reached="$(probe_phase "$WORK/$name.linux.probe")"
+    reached="$(probe_phase "$WORK/$name.own.probe")"
     if [ "$ts" -eq 0 ] && [ "$reached" = "link" ] && [ -f "$out" ]; then
       if ! hosted_fixture "$name" "$fixture"; then
         echo "  $name: FAILED, the hosted compiler does not build the fixture"
         cat "$WORK/$name.hosted.log"
-        linux_failed=$((linux_failed + 1)); record_phase "$rel" link
-      elif ! elf_static "$out"; then
-        echo "  $name: FAILED, the executable is not an x86_64 ELF that loads nothing"
-        linux_failed=$((linux_failed + 1)); record_phase "$rel" link
-      elif linux_run_equal "$out" "$WORK/$name.hosted$EXE" "$name.linux"; then
-        linux_run_equal_count=$((linux_run_equal_count + 1)); record_phase "$rel" run-equal
+        own_failed=$((own_failed + 1)); record_phase "$rel" link
+      elif ! own_image "$out"; then
+        echo "  $name: FAILED, the executable is not what the link for $OWN_TARGET writes"
+        own_failed=$((own_failed + 1)); record_phase "$rel" link
+      elif own_run_equal "$out" "$WORK/$name.hosted$EXE" "$name.own"; then
+        own_run_equal_count=$((own_run_equal_count + 1)); record_phase "$rel" run-equal
       else
-        echo "  $name: FAILED, $LINUX_RUN, or output differs"
-        echo "  typed stdout/stderr:"; cat "$WORK/$name.linux.typed.out" "$WORK/$name.linux.typed.err"
-        echo "  hosted stdout/stderr:"; cat "$WORK/$name.linux.hosted.out" "$WORK/$name.linux.hosted.err"
-        linux_failed=$((linux_failed + 1)); record_phase "$rel" link
+        echo "  $name: FAILED, $OWN_RUN, or output differs"
+        echo "  typed stdout/stderr:"; cat "$WORK/$name.own.typed.out" "$WORK/$name.own.typed.err"
+        echo "  hosted stdout/stderr:"; cat "$WORK/$name.own.hosted.out" "$WORK/$name.own.hosted.err"
+        own_failed=$((own_failed + 1)); record_phase "$rel" link
       fi
     elif [ "$ts" -eq 1 ] && [ "$reached" != "link" ] && [ ! -e "$out" ] &&
-         { grep -q '^iyi-compile-native: ' "$WORK/$name.linux.err" || port_refusal "$ts" "$WORK/$name.linux.err"; }; then
-      refusal="$(awk '/: fail: / { print; exit }' "$WORK/$name.linux.probe")"
+         { grep -q '^iyi-compile-native: ' "$WORK/$name.own.err" || port_refusal "$ts" "$WORK/$name.own.err"; }; then
+      refusal="$(awk '/: fail: / { print; exit }' "$WORK/$name.own.probe")"
       case "$refusal" in
         "link: fail: undefined symbol "*", referenced from object "*)
-          linux_link_refused=$((linux_link_refused + 1))
-          printf '%s\n' "$refusal" | awk '{ print $5 }' | tr -d ',' >>"$WORK/linux.link-refusals" ;;
-        *) linux_refused=$((linux_refused + 1)) ;;
+          own_link_refused=$((own_link_refused + 1))
+          printf '%s\n' "$refusal" | awk '{ print $5 }' | tr -d ',' >>"$WORK/own.link-refusals" ;;
+        *) own_refused=$((own_refused + 1)) ;;
       esac
       record_phase "$rel" "${reached:-none}"
     else
       echo "  $name: FAILED, exit $ts, reached $reached, output file present: $([ -e "$out" ] && echo yes || echo no)"
-      cat "$WORK/$name.linux.probe" "$WORK/$name.linux.err"
-      linux_failed=$((linux_failed + 1)); record_phase "$rel" "${reached:-none}"
+      cat "$WORK/$name.own.probe" "$WORK/$name.own.err"
+      own_failed=$((own_failed + 1)); record_phase "$rel" "${reached:-none}"
     fi
   done
-  echo "  fixtures: $linux_run_equal_count run-equal of $linux_total, $linux_link_refused refused at the link by an undefined C symbol, $linux_refused refused earlier, $linux_failed failed"
-  echo "  the C symbols the link refused, and the fixtures each stopped: $(sort "$WORK/linux.link-refusals" | uniq -c | sort -rn | awk '{ printf "%s%s %s", sep, $2, $1; sep = ", " }')"
+  echo "  fixtures for $OWN_TARGET: $own_run_equal_count run-equal of $own_total, $own_link_refused refused at the link by an undefined C symbol, $own_refused refused earlier, $own_failed failed"
+  echo "  the C symbols the link refused, and the fixtures each stopped: $(sort "$WORK/own.link-refusals" | uniq -c | sort -rn | awk '{ printf "%s%s %s", sep, $2, $1; sep = ", " }')"
   # hello and parse. The compile_native root stays darwin's row: the tool calls C through its own lib block.
   for root in samples/iyi/hello.iyi src/compiler/tools/parse.iyi; do
     name="$(basename "$root" .iyi)"
-    out="$WORK/$name.linux.root"
-    "$WORK/tool$EXE" "$REPO_NATIVE/$root" -o "$out" --pipeline typed --prelude --probe-phase --target "$LINUX_TARGET" > "$WORK/$name.linux.root.probe" 2> "$WORK/$name.linux.root.err"
+    out="$WORK/$name.own.root$EXE"
+    "$WORK/tool$EXE" "$REPO_NATIVE/$root" -o "$(native_path "$out")" --pipeline typed --prelude --probe-phase --target "$OWN_TARGET" > "$WORK/$name.own.root.probe" 2> "$WORK/$name.own.root.err"
     root_status=$?
-    rphase="$(probe_phase "$WORK/$name.linux.root.probe")"
-    refusal="$(pipeline_first_refusal "$WORK/$name.linux.root.probe")"
-    [ -n "$refusal" ] || refusal="$(awk 'NR==1 { print; exit }' "$WORK/$name.linux.root.err")"
-    echo "  $name for $LINUX_TARGET: reached ${rphase:-none}: ${refusal:-no refusal}"
+    rphase="$(probe_phase "$WORK/$name.own.root.probe")"
+    refusal="$(pipeline_first_refusal "$WORK/$name.own.root.probe")"
+    [ -n "$refusal" ] || refusal="$(awk 'NR==1 { print; exit }' "$WORK/$name.own.root.err")"
+    echo "  $name for $OWN_TARGET: reached ${rphase:-none}: ${refusal:-no refusal}"
     if [ "$root_status" -eq 0 ] && [ "$rphase" = "link" ] && [ -e "$out" ]; then
       if [ ! -x "$WORK/$name.root.hosted$EXE" ] && ! "$IYI" build -o "$WORK_NATIVE/$name.root.hosted$EXE" "$REPO_NATIVE/$root" > "$WORK/$name.root.hosted.log" 2>&1; then
         echo "  $root: FAILED, the hosted compiler does not build the root"
         cat "$WORK/$name.root.hosted.log"
-        linux_failed=$((linux_failed + 1))
-      elif ! elf_static "$out"; then
-        echo "  $root: FAILED, the executable is not an x86_64 ELF that loads nothing"
-        linux_failed=$((linux_failed + 1))
-      elif linux_run_equal "$out" "$WORK/$name.root.hosted$EXE" "$name.linux.root"; then
+        own_failed=$((own_failed + 1))
+      elif ! own_image "$out"; then
+        echo "  $root: FAILED, the executable is not what the link for $OWN_TARGET writes"
+        own_failed=$((own_failed + 1))
+      elif own_run_equal "$out" "$WORK/$name.root.hosted$EXE" "$name.own.root"; then
         rphase="run-equal"
-        echo "  $root: run-equal for $LINUX_TARGET ($LINUX_RUN, stdout and stderr identical)"
+        echo "  $root: run-equal for $OWN_TARGET ($OWN_RUN, stdout and stderr identical)"
       else
-        echo "  $root: FAILED, $LINUX_RUN, or output differs"
-        linux_failed=$((linux_failed + 1))
+        echo "  $root: FAILED, $OWN_RUN, or output differs"
+        own_failed=$((own_failed + 1))
       fi
     elif [ "$root_status" -ne 1 ] || [ "$rphase" = "link" ] || [ -e "$out" ] ||
-         { ! grep -q '^iyi-compile-native: ' "$WORK/$name.linux.root.err" && ! port_refusal "$root_status" "$WORK/$name.linux.root.err"; }; then
+         { ! grep -q '^iyi-compile-native: ' "$WORK/$name.own.root.err" && ! port_refusal "$root_status" "$WORK/$name.own.root.err"; }; then
       echo "  $root: FAILED, exit $root_status, reached ${rphase:-none}, or unexpected output"
-      cat "$WORK/$name.linux.root.probe" "$WORK/$name.linux.root.err"
-      linux_failed=$((linux_failed + 1))
+      cat "$WORK/$name.own.root.probe" "$WORK/$name.own.root.err"
+      own_failed=$((own_failed + 1))
     fi
-    record_phase "$root$LINUX_ROWS" "${rphase:-none}"
+    record_phase "$root$OWN_ROWS" "${rphase:-none}"
   done
 fi
 
 echo
 echo "== 4. The floor: no phase falls"
-# A row "<repo file>" is darwin's verdict and a row "<repo file>@linux-x86_64" is x86_64 Linux's. A host owns the
+# A row "<repo file>" is darwin's verdict, a row "<repo file>@linux-x86_64" is x86_64 Linux's and a row
+# "<repo file>@windows-x86_64" is x86_64 Windows'. A host owns the
 # rows it runs the program for: it holds them as they are written and is the only one that writes them. Every
 # other host builds a plain row's program for darwin as far as the link and holds the row to that, without writing
 # it: what it measured is how far a cross-build goes, not what the program does on darwin.
@@ -475,8 +497,9 @@ other_rows() {
 # small to measure stays; and every row that is not this host's is copied as it is, whatever MEASURED says of it.
 raised_floor() {
   local floor=$1 measured=$2 k keep prev
-  echo "# selfhost pipeline floor: <repo file> <phase reached>, and <repo file>@linux-x86_64 <phase reached> for the same"
-  echo "# file built for x86_64 Linux on that host. A phase may only rise, and a host writes only its own rows."
+  echo "# selfhost pipeline floor: <repo file> <phase reached>, and <repo file>@linux-x86_64 or <repo file>@windows-x86_64"
+  echo "# <phase reached> for the same file built for that host's own target on it. A phase may only rise, and a host"
+  echo "# writes only its own rows."
   echo "# Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh (keeps the higher phase)."
   {
     while read -r k keep; do
@@ -492,9 +515,9 @@ raised_floor() {
   } | sort
 }
 owns_rows=0
-if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then owns_rows=1; fi
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_OWN" -eq 1 ]; then owns_rows=1; fi
 if [ "${SELFHOST_PIPELINE_RAISE:-0}" = "1" ] && [ "$owns_rows" -ne 1 ]; then
-  echo "  FAIL: the pipeline floor can only be raised on macOS arm64 and on Linux x86_64: $HOST_ID runs no row's program"
+  echo "  FAIL: the pipeline floor can only be raised on macOS arm64, on Linux x86_64 and on Windows x86_64: $HOST_ID runs no row's program"
   status=1
 elif [ "${SELFHOST_PIPELINE_RAISE:-0}" = "1" ]; then
   raised_floor "$FLOOR" "$WORK/measured" >"$FLOOR.new"
@@ -533,14 +556,14 @@ else
 fi
 # The check itself, on a copy of the measurement: a program this host ran equal and holds at run-equal, measured one
 # phase lower, must be reported as falling. darwin tries one of its rows and Linux x86_64 one of its own.
-if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_OWN" -eq 1 ]; then
   control_key=""
   while read -r k measured_value; do
     [ "$measured_value" = run-equal ] || continue
     case "$k" in
-      *"$LINUX_ROWS") [ "$CAN_RUN_ELF" -eq 1 ] || continue ;;
+      *"$OWN_ROWS") [ "$CAN_RUN_OWN" -eq 1 ] || continue ;;
       *@*) continue ;;
-      *) [ "$CAN_RUN_ELF" -ne 1 ] || continue ;;
+      *) [ "$CAN_RUN_OWN" -ne 1 ] || continue ;;
     esac
     [ "$(awk -v k="$k" '$1 == k { print $2 }' "$FLOOR")" = run-equal ] || continue
     control_key="$k"
@@ -615,8 +638,8 @@ if [ "$failed" -gt 0 ] || { [ "$CAN_RUN_MACHO" -eq 1 ] && [ "$run_equal" -eq 0 ]
   echo "  FAIL: $failed fixture(s) failed, $run_equal run-equal"
   status=1
 fi
-if [ "$linux_failed" -gt 0 ] || { [ "$CAN_RUN_ELF" -eq 1 ] && [ "$linux_run_equal_count" -eq 0 ]; }; then
-  echo "  FAIL: $linux_failed fixture(s) failed for $LINUX_TARGET, $linux_run_equal_count run-equal"
+if [ "$own_failed" -gt 0 ] || { [ "$CAN_RUN_OWN" -eq 1 ] && [ "$own_run_equal_count" -eq 0 ]; }; then
+  echo "  FAIL: $own_failed fixture(s) failed for $OWN_TARGET, $own_run_equal_count run-equal"
   status=1
 fi
 
@@ -808,6 +831,11 @@ target_fixture_check() {
         echo "decisive: late virtual subclass assertion failed"
         return 1
       fi ;;
+    folded_branch_value:*|folded_branch_store:*|folded_branch_paths:*)
+      if grep -Fq 'wrong folded-branch' "$WORK/$stem.run.out" "$WORK/$stem.run.err"; then
+        echo "decisive: folded branch assertion failed"
+        return 1
+      fi ;;
   esac
   echo "  INVALID: $fixture failed without its expected assertion (exit $rc)" >&2
   cat "$WORK/$stem.run.out" "$WORK/$stem.run.err" >&2
@@ -896,6 +924,19 @@ else
   [ -f "$WORK/virtual_late.run.out" ] && { echo "  native:"; cat "$WORK/virtual_late.run.out"; }
   status=1
 fi
+echo "== 4f2. Folded branch values keep their joined type"
+for name in folded_branch_value folded_branch_store folded_branch_paths; do
+  fixture="pipeline_$name"
+  if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$name.hosted" 2> "$WORK/$name.hosted.err" &&
+     target_fixture_check "$WORK/tool$EXE" "$fixture" "$name" &&
+     { [ "$CAN_RUN_MACHO" -ne 1 ] || cmp -s "$WORK/$name.hosted" "$WORK/$name.run.out"; }; then
+    if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  $name: hosted and native outputs match"; else echo "  $name: hosted runs; native target emitted"; fi
+  else
+    echo "  FAIL: $name"
+    cat "$WORK/$name.hosted" "$WORK/$name.hosted.err"
+    status=1
+  fi
+done
 for bad in pipeline_import_cycle pipeline_import_missing; do
   rm -f "$WORK/$bad$EXE"
   "$IYI" run "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?
@@ -967,6 +1008,32 @@ for pair in pipeline_import_shorthand:import_shorthand pipeline_import_return:im
     status=1
   fi
 done
+
+echo "== 4h2. A C union under the prelude"
+# A C union's fields overlap at its first element, and the GC pointer map of one that can hold a pointer marks every
+# word (hosted gc_scan_offsets); a C struct holds a union field. Before the map was ported every C union panicked.
+extern_union_check() { target_fixture_check "$1" pipeline_extern_union extern_union "${2:-}" "${3:-}"; }
+extern_union_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/extern_union_tool" || return 2
+  extern_union_check "$WORK/extern_union_tool$EXE" "${1:-}" "${2:-}"
+}
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_extern_union.iyi" > "$WORK/extern_union.hosted" 2> "$WORK/extern_union.hosted.err" &&
+   extern_union_check "$WORK/tool$EXE"; then
+  if [ "$CAN_RUN_MACHO" -eq 1 ] && ! cmp -s "$WORK/extern_union.hosted" "$WORK/extern_union.run.out"; then
+    echo "  FAIL: pipeline_extern_union prints differently"
+    diff "$WORK/extern_union.hosted" "$WORK/extern_union.run.out" | head -20
+    status=1
+  else
+    echo "  pipeline_extern_union: hosted prints $(tr '\n' ' ' < "$WORK/extern_union.hosted")and the typed pipeline builds it$([ "$CAN_RUN_MACHO" -eq 1 ] && echo ' and prints the same')"
+    prove_mutation "a C union's pointer map is walked field by field" "$REPO/src/compiler/lower/layouts.iyi" \
+      $'    if TypeQueries.extern_union?(type)\n      # Hosted: a C union' $'    if false\n      # Hosted: a C union' -- extern_union_mutation_check \
+      src/compiler/ir/layout.iyi '^field [0-9]+ is out of range for %"union\.LibW::(Word|Slot)"' || status=1
+  fi
+else
+  echo "  FAIL: pipeline_extern_union"
+  cat "$WORK/extern_union.hosted" "$WORK/extern_union.hosted.err"
+  status=1
+fi
 
 echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables"
 # Each fixture runs as hosted runs it; its broken copy is refused by both compilers, with a message both
@@ -1379,10 +1446,13 @@ if [ "$CAN_RUN_MACHO" -eq 1 ]; then
       'fn = declared_or_defined_fun(low, name, fun_def_type(low, rec, ret))' \
       'fn = low.module.define_function(name, fun_def_type(low, rec, ret))' -- imported_array_mutation_check \
       src/compiler/ir/module.iyi '^a function or global named __iyi_new already exists$' || status=1
-    prove_mutation "a unit module wrapper does not type its class-variable initializer" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-      $'    # semantic_visitor.cr:1811-1828 visits either resolved module body.\n    if t && t.is_a?(ModuleType)' \
-      $'    # semantic_visitor.cr:1811-1828 visits either resolved module body.\n    if t && t.is_a?(ClassType)' -- imported_array_mutation_check \
-      src/compiler/lower/pending.iyi '^lower: visit\(ArrayLiteral\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+    # The unit module's class-variable initializer is typed by the initializer pre-pass (hosted
+    # visit_class_vars_initializers, before the main pass); the class-body visit reuses that type, so
+    # without the pre-pass the initializer's first node has no type when the class variable is typed.
+    prove_mutation "a pre-typed class-variable initializer of a unit module is never typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+      $'    value.accept(inner)\n    @program.current_imports = saved_imports' \
+      $'    @program.current_imports = saved_imports' -- imported_array_mutation_check \
+      src/compiler/semantic/main_visitor.iyi '^BUG: node has no type: 262144_u64$' || status=1
   else
     echo "  INVALID: imported array mutations have no passing baseline" >&2; status=1
   fi
@@ -1520,6 +1590,11 @@ if yield_table_check; then
     'next if noncapturing_yield?(d)' 'next if false' -- yield_table_check || status=1
 else
   echo "    unmutated: FAIL"
+  status=1
+fi
+
+echo "  captured yields retain their proc parameter and ordinary yields stay inline:"
+if ! bash "$REPO/bench/selfhost_captured_yield_exercise.sh" "$WORK/tool$EXE"; then
   status=1
 fi
 
@@ -1748,6 +1823,161 @@ if loader_if_check; then
     'if report.failure.nil? && !report.skipped' 'if false' -- loader_if_check || status=1
 else
   echo "    unmutated: FAIL (the loader if-require check cannot prove anything)"
+  status=1
+fi
+
+# Loader.collapse reads a required file's path as hosted File.expand_path does, lexically: `.` dropped, a `..` takes
+# the segment before it, stays at a root (`/`, and on Windows `C:/` and a UNC share `//srv/share/`), and is kept at
+# the start of a relative path. Each row: the path, then what the loader names it.
+collapse_rows() {
+  printf '%s\t%s\n' \
+    'a/./b/../c' 'a/c' \
+    './a/b/..' 'a' \
+    'a/..' '.' \
+    'a/../../b' '../b' \
+    '../a/../b' '../b' \
+    '/..' '/' \
+    '/a/../../b' '/b' \
+    '/a//b/' '/a/b'
+  if [ "$HOST_OS" = windows ]; then
+    printf '%s\t%s\n' \
+      'C:/..' 'C:/' \
+      'C:\a\..\..\b' 'C:/b' \
+      '\\srv\share\p\..\..' '//srv/share/' \
+      '\\srv\share\p\..\q' '//srv/share/q'
+  fi
+}
+collapse_check() {
+  local rc=0
+  build_tool "$REPO/bench/selfhost_loader_if_exercise.iyi" "$WORK/collapse_drv" || return 2
+  local -a inputs=()
+  while IFS=$'\t' read -r path _; do inputs+=("$path"); done < <(collapse_rows)
+  # Git Bash would rewrite a leading /a/ to the drive A: before the driver sees the path; the table means the path as written.
+  MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$WORK/collapse_drv$EXE" --collapse "${inputs[@]}" > "$WORK/collapse.out" 2> "$WORK/collapse.err" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "  INVALID: collapse driver exited $rc" >&2
+    cat "$WORK/collapse.err" >&2
+    return 2
+  fi
+  collapse_rows | cut -f2 > "$WORK/collapse.want"
+  tr -d '\r' < "$WORK/collapse.out" | cmp -s - "$WORK/collapse.want" && return 0
+  paste "$WORK/collapse.want" "$WORK/collapse.out" | awk 'NR<=12 { print "    want/got: " $0 }'
+  return 1
+}
+echo "  the loader collapses a required path's . and .. as hosted does:"
+if collapse_check; then
+  echo "    unmutated: pass"
+  prove_mutation "a .. at a root climbs above it" "$LOADER_SRC" \
+    '          parts << seg if root.empty?' \
+    '          parts << seg' -- collapse_check || status=1
+  if [ "$HOST_OS" = windows ]; then
+    prove_mutation "a UNC share is not a root" "$LOADER_SRC" \
+      '        root = path[0, k]' \
+      '        root = "/"' -- collapse_check || status=1
+  else
+    host_limited "selfhost_pipeline: the UNC root mutation of Loader.collapse needs a Windows host"
+  fi
+else
+  echo "    unmutated: FAIL (the collapse table cannot prove anything)"
+  status=1
+fi
+
+# Loader.initialiser_order: an imported module's ordering edges are the imports of its own file and of the files it
+# requires (hosted records an import on the module being imported). Hosted runs init_require_edge.iyi as NQMZ under
+# every IYI_INIT_SEED from 0 to 7, and the loader must run its files in that order under each.
+init_edge_hosted() {
+  local seed out
+  for seed in 0 1 2 3 4 5 6 7; do
+    if ! IYI_INIT_SEED=$seed "$IYI" build -o "$WORK_NATIVE/init_edge_hosted$EXE" "$REPO_NATIVE/bench/fixtures/init_require_edge.iyi" > "$WORK/init_edge_hosted.log" 2>&1; then
+      cat "$WORK/init_edge_hosted.log"
+      return 1
+    fi
+    out="$("$WORK/init_edge_hosted$EXE" | tr -d '\r')"
+    [ "$out" = NQMZ ] || { echo "    hosted, IYI_INIT_SEED=$seed: printed $out, not NQMZ"; return 1; }
+  done
+}
+init_edge_check() {
+  local seed rc got want='init_require_edge_n init_require_edge_q init_require_edge_m init_require_edge'
+  build_tool "$REPO/bench/selfhost_loader_if_exercise.iyi" "$WORK/init_edge_drv" || return 2
+  for seed in 0 1 2 3 4 5 6 7; do
+    rc=0
+    IYI_INIT_SEED=$seed "$WORK/init_edge_drv$EXE" --init-order "$REPO_NATIVE/bench/fixtures/init_require_edge.iyi" > "$WORK/init_edge.out" 2> "$WORK/init_edge.err" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      echo "  INVALID: the init-order driver exited $rc" >&2
+      cat "$WORK/init_edge.err" >&2
+      return 2
+    fi
+    got="$(tr -d '\r' < "$WORK/init_edge.out" | awk '{ sub(/.*[\/\\]/, ""); sub(/\.iyi$/, ""); printf "%s%s", (NR > 1 ? " " : ""), $0 }')"
+    [ "$got" = "$want" ] || { echo "    IYI_INIT_SEED=$seed: the loader runs $got"; return 1; }
+  done
+}
+echo "  an imported module runs after the modules the files it requires import, as hosted runs it:"
+if init_edge_hosted && init_edge_check; then
+  echo "    unmutated: pass"
+  prove_mutation "a module's ordering edges leave out the imports of the files it requires" "$LOADER_SRC" \
+    '        group.each { |member| deps.concat(member.imports) }' \
+    '        group.each { |member| deps.concat([] of String) }' -- init_edge_check || status=1
+else
+  echo "    unmutated: FAIL (the initialiser order cannot prove anything)"
+  status=1
+fi
+
+# One file under two spellings is loaded once, named by the first (Loader#spellings; hosted keys a loaded file by its
+# expanded path): loader_spellings.iyi imports preempt_imod through an IYI_PATH entry with lib/../mods, which an import
+# keeps, and then requires it by a relative path, which collapses to the same file.
+spellings_check() {
+  local rc=0 sep=:
+  [ "$HOST_OS" = windows ] && sep=';'
+  build_tool "$REPO/bench/selfhost_loader_if_exercise.iyi" "$WORK/spellings_drv" || return 2
+  IYI_PATH="$REPO_NATIVE/bench/fixtures/preempt_paths/lib/../mods$sep$REPO_NATIVE/src" "$WORK/spellings_drv$EXE" \
+    "$REPO_NATIVE/bench/fixtures/loader_spellings.iyi" > "$WORK/spellings.out" 2> "$WORK/spellings.err" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "  INVALID: the load-list driver exited $rc" >&2
+    cat "$WORK/spellings.err" >&2
+    return 2
+  fi
+  if [ "$(grep -c 'preempt_imod\.iyi' "$WORK/spellings.out")" = 1 ] && grep -q '/preempt_paths/lib/\.\./mods/preempt_imod\.iyi' "$WORK/spellings.out"; then
+    return 0
+  fi
+  awk '{ print "    loaded: " $0 }' "$WORK/spellings.out"
+  return 1
+}
+echo "  a file loaded under two spellings is loaded once, under the first:"
+if spellings_check; then
+  echo "    unmutated: pass"
+  prove_mutation "a loaded file is keyed by its spelling, not its collapsed name" "$LOADER_SRC" \
+    '    key = Loader.collapse(fn)' \
+    '    key = fn' -- spellings_check || status=1
+else
+  echo "    unmutated: FAIL (the load list cannot prove anything)"
+  status=1
+fi
+
+# A single-file build names its root as resolve does: collapsed, as hosted expands the root.
+single_check() {
+  local rc=0 got
+  build_tool "$REPO/bench/selfhost_loader_if_exercise.iyi" "$WORK/single_drv" || return 2
+  "$WORK/single_drv$EXE" --single "$REPO_NATIVE/bench/fixtures/./preempt_paths/../loader_spellings.iyi" > "$WORK/single.out" 2> "$WORK/single.err" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "  INVALID: the single-file driver exited $rc" >&2
+    cat "$WORK/single.err" >&2
+    return 2
+  fi
+  got="$(tr -d '\r' < "$WORK/single.out" | tr '\\' '/')"
+  [ "$got" = "$(printf '%s' "$REPO_NATIVE/bench/fixtures/loader_spellings.iyi" | tr '\\' '/')" ] && return 0
+  echo "    the single-file root is named $got"
+  return 1
+}
+echo "  a single-file build collapses its root's . and ..:"
+if single_check; then
+  echo "    unmutated: pass"
+  prove_mutation "a single-file root keeps its . and .." "$LOADER_SRC" \
+    '    cleaned_root = Loader.collapse(Loader.clean_path(root_file))
+    source = File.read(cleaned_root)' \
+    '    cleaned_root = Loader.clean_path(root_file)
+    source = File.read(cleaned_root)' -- single_check || status=1
+else
+  echo "    unmutated: FAIL (the single-file root cannot prove anything)"
   status=1
 fi
 

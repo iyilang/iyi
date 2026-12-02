@@ -8,6 +8,8 @@ declare external i32 @printf(ptr, ...)
 ; t1 and t2 die while values defined after them are still live, so the allocator's active set loses an entry from
 ; its middle, and the values defined afterwards need more registers than there are: an active set that keeps a dead
 ; interval in place of a live one hands out a live value's register and spills fewer than the table's 6.
+; Each sum reads a product with xor, never add: instruction selection fuses a multiply read once by an add into
+; that add (madd), which moves the product's definition to its use and takes the pressure off the registers.
 define internal i64 @work(i64 %x) {
 entry:
   %t1 = add i64 %x, 101
@@ -36,29 +38,29 @@ entry:
   %l20 = mul i64 %x, 73
   %l21 = add i64 %x, 79
   %l22 = mul i64 %x, 83
-  %s2 = add i64 %u1, %u2
+  %s2 = xor i64 %u1, %u2
   %s3 = add i64 %s2, %l1
-  %s4 = add i64 %s3, %l2
+  %s4 = xor i64 %s3, %l2
   %s5 = add i64 %s4, %l3
-  %s6 = add i64 %s5, %l4
+  %s6 = xor i64 %s5, %l4
   %s7 = add i64 %s6, %l5
-  %s8 = add i64 %s7, %l6
+  %s8 = xor i64 %s7, %l6
   %s9 = add i64 %s8, %l7
-  %s10 = add i64 %s9, %l8
+  %s10 = xor i64 %s9, %l8
   %s11 = add i64 %s10, %l9
-  %s12 = add i64 %s11, %l10
+  %s12 = xor i64 %s11, %l10
   %s13 = add i64 %s12, %l11
-  %s14 = add i64 %s13, %l12
+  %s14 = xor i64 %s13, %l12
   %s15 = add i64 %s14, %l13
-  %s16 = add i64 %s15, %l14
+  %s16 = xor i64 %s15, %l14
   %s17 = add i64 %s16, %l15
-  %s18 = add i64 %s17, %l16
+  %s18 = xor i64 %s17, %l16
   %s19 = add i64 %s18, %l17
-  %s20 = add i64 %s19, %l18
+  %s20 = xor i64 %s19, %l18
   %s21 = add i64 %s20, %l19
-  %s22 = add i64 %s21, %l20
+  %s22 = xor i64 %s21, %l20
   %s23 = add i64 %s22, %l21
-  %s24 = add i64 %s23, %l22
+  %s24 = xor i64 %s23, %l22
   ret i64 %s24
 }
 

@@ -1,0 +1,87 @@
+# A value above 128 bytes held across a `defer`: hosted preserve_across_ensure stores it into a fresh slot with
+# store_value (fresh: true), a memcpy, before the deferred call runs.
+struct Large
+  @tag : Int8
+  @a : Int64
+  @b : Int64
+  @c : Int64
+  @d : Int64
+  @e : Int64
+  @f : Int64
+  @g : Int64
+  @h : Int64
+  @i : Int64
+  @j : Int64
+  @k : Int64
+  @l : Int64
+  @m : Int64
+  @n : Int64
+  @o : Int64
+  @p : Int64
+  @q : Int64
+
+  def initialize(value : Int64)
+    @tag = 1_i8
+    @a = value
+    @b = value
+    @c = value
+    @d = value
+    @e = value
+    @f = value
+    @g = value
+    @h = value
+    @i = value
+    @j = value
+    @k = value
+    @l = value
+    @m = value
+    @n = value
+    @o = value
+    @p = value
+    @q = value
+  end
+
+  def value : Int64
+    @q
+  end
+
+  def set(v : Int64) : Int64
+    @q = v
+    v
+  end
+end
+
+lib LibC
+  fun malloc(size : UInt64) : Void*
+  fun free(ptr : Void*) : Nil
+  fun exit(status : Int32) : NoReturn
+end
+
+macro exception_runtime
+  fun {{ ("__cry" + "stal_personality").id }}(version : Int32, actions : Int32, exception_class : UInt64, exception_object : Void*, context : Void*) : Int32
+    0
+  end
+  fun {{ ("__cry" + "stal_get_exception").id }}(exception : Void*) : UInt64
+    0_u64
+  end
+  fun {{ ("__cry" + "stal_raise").id }}(exception : Void*) : NoReturn
+    LibC.exit(99)
+  end
+end
+
+exception_runtime
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+def side(x : Int32) : Nil
+end
+
+def guarded(seed : Int64) : Large
+  b = Large.new(seed)
+  defer side(1)
+  return b
+end
+
+LibC.exit(guarded(5_i64).value == 5_i64 ? 7 : 1)

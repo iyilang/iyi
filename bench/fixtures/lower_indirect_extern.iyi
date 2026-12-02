@@ -1,0 +1,44 @@
+# A C struct above 128 bytes is never passed indirectly (hosted passed_indirectly?: `return false if type.extern?`):
+# `give` returns the struct and `take` takes it by value, and the struct is named `struct.LibBig::Big`.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+lib LibBig
+  struct Big
+    a : Int64
+    b : Int64
+    c : Int64
+    d : Int64
+    e : Int64
+    f : Int64
+    g : Int64
+    h : Int64
+    i : Int64
+    j : Int64
+    k : Int64
+    l : Int64
+    m : Int64
+    n : Int64
+    o : Int64
+    p : Int64
+    q : Int64
+  end
+end
+
+def take(b : LibBig::Big) : Int64
+  b.a
+end
+
+def give(v : Int64) : LibBig::Big
+  b = uninitialized LibBig::Big
+  b.a = v
+  b
+end
+
+x = give(7_i64)
+LibC.exit(take(x) == 5_i64 ? 7 : 1)

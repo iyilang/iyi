@@ -3,6 +3,7 @@ module compiler/macros/interpreter
 
 import compiler/syntax/ast::{ASTNode, And, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
 import compiler/syntax/token::{NumberKind}
+import compiler/foundation/location::{Location, LocMark}
 import compiler/macros/ast::{MacroId, TypeNode}
 import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/macros/target_flags::{MacroTargetFlags}
@@ -251,6 +252,11 @@ pub class MacroInterpreter
 
   def to_s : String
     @str.to_s
+  end
+
+  # The output's location pragmas, in the order of their bytes.
+  def marks : Array(LocMark)
+    @str.marks
   end
 
   # Whether a `raise` or a `skip_file` has stopped the expansion. Nothing after
@@ -1118,13 +1124,25 @@ pub class MacroInterpreter
       me = node.as(MacroExpression)
       val = evaluate(me.exp)
       if me.output && !halted?
+        # Hosted interpreter.cr visit(MacroExpression): a node with a place in a source file, and a yielded block,
+        # is written between a push and a pop of the lexer's place, each node in it setting its own place
+        # (StringBuilder#mark_node), so a literal passed into the macro keeps its file and line.
+        place = val.location
+        pragmas = (!place.nil? && !place.as(Location).macro_expansion) || (me.exp.is_a?(Yield) && !val.is_a?(Nop))
+        if pragmas
+          @str.add_mark(LocMark.push(@str.bytesize))
+          @str.recording = true
+        end
         if val.is_a?(MacroId)
+          @str.mark_node(place)
           @str << val.as(MacroId).value
         elsif val.is_a?(Nop)
           # nothing
         elsif val.is_a?(StringLiteral)
+          @str.mark_node(place)
           @str << MacroMethods.string_text(val.as(StringLiteral).value)
         elsif val.is_a?(SymbolLiteral)
+          @str.mark_node(place)
           @str << MacroMethods.symbol_text(val.as(SymbolLiteral).value)
         else
           if me.exp.is_a?(Yield)
@@ -1135,6 +1153,10 @@ pub class MacroInterpreter
           else
             val.to_s(@str)
           end
+        end
+        if pragmas
+          @str.recording = false
+          @str.add_mark(LocMark.pop(@str.bytesize))
         end
       end
       @last = val

@@ -382,6 +382,16 @@ pub struct X509
   # more than seven. The other library's path builder in Go stops at the
   # same 100.
   MAX_SIGNATURE_CHECKS = 100
+  @@signature_checks = Atomic(Int64).new(0_i64)
+
+  # Signatures this process has checked in `verify`'s searches, each a
+  # key's work on a certificate that no earlier check in the same search
+  # answered. A search's count is the difference across it, when no other
+  # search runs beside it.
+  def self.signature_checks : Int64
+    @@signature_checks.get
+  end
+
   # An RSA key under this many bits is refused anywhere in a chain, leaf
   # to root: the floor std/rsa signs at and the CA/Browser Forum's for a
   # certificate's key. OpenSSL at its security level 2 (`openssl verify
@@ -701,6 +711,7 @@ pub struct X509
     known.each_with_index do |key, i|
       return search.signatures[child_at][i] if key == issuer.public_key_info
     end
+    @@signature_checks.add(1_i64)
     answer = child.signature_error(issuer)
     known << issuer.public_key_info
     search.signatures[child_at] << answer

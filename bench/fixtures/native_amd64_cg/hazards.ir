@@ -4,7 +4,8 @@ target triple = "x86_64-unknown-linux-gnu"
 target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 ; The x86_64 hazards of bench/native_amd64_codegen_exercise.sh, one function each: two-address destinations,
 ; the fixed registers of division and of variable shifts, flags kept across the constants between a compare and
-; its reader, 32-bit against 8- and 16-bit zero extension, 64-bit immediates, and rip-relative data. The third
+; its reader, 32-bit against 8- and 16-bit zero extension, 64-bit immediates, rip-relative data, and a value live
+; out of its block across a call that writes every caller-saved register. The third
 ; parameter of a function arrives in rdx and the fourth in rcx, so `d3` and `c4` are values that live in the
 ; registers division and shifts take. hazards_twin.c is this module in C; the two must print the same lines.
 declare external i32 @printf(ptr, ...)
@@ -168,6 +169,30 @@ entry:
   ret i64 %r
 }
 
+; Writes every caller-saved general register the allocator gives out, as any real callee may.
+define internal i64 @scrub(i64 %x) {
+entry:
+  call void () asm sideeffect "movq $$99, %rax; movq $$99, %rcx; movq $$99, %rdx; movq $$99, %rsi; movq $$99, %rdi; movq $$99, %r8; movq $$99, %r9; movq $$99, %r10; movq $$99, %r11", "~{rax},~{rcx},~{rdx},~{rsi},~{rdi},~{r8},~{r9},~{r10},~{r11}"()
+  %r = add i64 %x, 1
+  ret i64 %r
+}
+
+; %v is live out of the entry block across the call and read only in a successor: the block's live-out, not a read
+; after the call in the block, is what makes it cross the call, so it must not take a caller-saved register.
+define internal i64 @live_out(i64 %a, i64 %b) {
+entry:
+  %v = mul i64 %a, 7
+  %c = call i64 (i64) @scrub(i64 %b)
+  %t = icmp sgt i64 %c, 0
+  br i1 %t, label %pos, label %neg
+pos:
+  %r = add i64 %v, %c
+  ret i64 %r
+neg:
+  %r2 = sub i64 %v, %c
+  ret i64 %r2
+}
+
 ; Globals reached rip-relative: stores and loads at offsets, a constant struct, an address held in data, and a
 ; function reached through a pointer read from data.
 define internal i64 @ripdata(i64 %a) {
@@ -231,5 +256,9 @@ entry:
   %p12 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %f1)
   %f2 = call i64 (i64) @ripdata(i64 -8)
   %p13 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %f2)
+  %g1 = call i64 (i64, i64) @live_out(i64 6, i64 10)
+  %p14 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %g1)
+  %g2 = call i64 (i64, i64) @live_out(i64 6, i64 -5)
+  %p15 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %g2)
   ret i32 0
 }

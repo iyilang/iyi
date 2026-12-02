@@ -1,0 +1,18 @@
+class First
+  def invoke(&)
+    value = yield 1
+    value &+ 1
+  end
+end
+
+class Second
+  def invoke(&)
+    yield true
+  end
+end
+
+def receiver(first : Bool) : First | Second
+  first ? First.new : Second.new
+end
+
+receiver(true).invoke { |item| item }

@@ -7,10 +7,28 @@ pub import compiler/foundation/errors
 pub import compiler/foundation/enums
 pub import compiler/foundation/string_pool
 pub import compiler/syntax/token
-import compiler/foundation/location::{Location}
+import compiler/foundation/location::{Location, LocMark}
 import compiler/foundation/errors::{SyntaxException}
 import compiler/foundation/string_pool::{StringPool}
 import compiler/syntax/token::{Token, TokenKind, Keyword, NumberKind, DelimiterKind, DelimiterState, MacroState, MacroKeywordState}
+
+# Where a lexer reading a macro's expansion is: its file and the expansion's flags, the place a push saved, and the
+# next location pragma. Hosted Lexer#lookahead puts these back with the position (lexer.cr `old_place`).
+pub class LexPlace
+  getter filename : String
+  getter macro_expansion : Bool
+  getter site_line : Int32
+  getter stacked : Bool
+  getter stacked_filename : String
+  getter stacked_line_number : Int32
+  getter stacked_column_number : Int32
+  getter stacked_macro_expansion : Bool
+  getter stacked_site_line : Int32
+  getter mark_index : Int32
+
+  def initialize(@filename : String, @macro_expansion : Bool, @site_line : Int32, @stacked : Bool, @stacked_filename : String, @stacked_line_number : Int32, @stacked_column_number : Int32, @stacked_macro_expansion : Bool, @stacked_site_line : Int32, @mark_index : Int32)
+  end
+end
 
 pub class Lexer
   property doc_enabled : Bool
@@ -72,6 +90,10 @@ pub class Lexer
   property macro_expansion : Bool = false
   # For an expansion, the line of the outermost site that expanded it (Location#site_line).
   property macro_site_line : Int32 = 0
+  # For an expansion, its location pragmas (hosted macro_expansion_pragmas), and the next one to fire: a cursor,
+  # so that a lookahead can put back the ones it read (location_place).
+  property location_marks : Array(LocMark)? = nil
+  @mark_index : Int32 = 0
   getter source : String
 
   @pos : Int32
@@ -84,6 +106,8 @@ pub class Lexer
   @stacked_filename : String
   @stacked_line_number : Int32
   @stacked_column_number : Int32
+  @stacked_macro_expansion : Bool = false
+  @stacked_site_line : Int32 = 0
 
   def initialize(source : String, filename : String = "", string_pool : StringPool? = nil)
     # Strip UTF-8 BOM if present (0xEF, 0xBB, 0xBF)
@@ -238,6 +262,69 @@ pub class Lexer
       @stacked_line_number = @stacked_line_number + 1
       @stacked_column_number = column_number
     end
+  end
+
+  # Fires the location pragmas at or before *start*, the byte the next token starts at (hosted next_token: one that
+  # starts after a pragma's byte, as `@{{x}}` does, still takes it).
+  def run_location_marks(start : Int32) : Nil
+    marks = @location_marks.as(Array(LocMark))
+    while @mark_index < marks.size && marks[@mark_index].pos <= start
+      mark = marks[@mark_index]
+      @mark_index = @mark_index + 1
+      if mark.kind == LocMark::PUSH
+        unless @stacked
+          @stacked = true
+          @stacked_filename = @filename
+          @stacked_line_number = @line_number
+          @stacked_column_number = @column_number
+          @stacked_macro_expansion = @macro_expansion
+          @stacked_site_line = @macro_site_line
+        end
+      elsif mark.kind == LocMark::SET
+        # A source file's place, not the expansion's: hosted sets a String filename, so its expanded_location is
+        # the place itself.
+        loc = mark.location
+        @filename = loc.filename
+        @line_number = loc.line_number
+        @column_number = loc.column_number
+        @macro_expansion = false
+        @macro_site_line = 0
+      elsif @stacked
+        @stacked = false
+        @filename = @stacked_filename
+        @line_number = @stacked_line_number
+        @column_number = @stacked_column_number
+        @macro_expansion = @stacked_macro_expansion
+        @macro_site_line = @stacked_site_line
+      end
+    end
+    @token.line_number = @line_number
+    @token.column_number = @column_number
+    @token.filename = @filename
+    @token.macro_expansion = @macro_expansion
+    @token.macro_site_line = @macro_site_line
+  end
+
+  # The place a lookahead puts back when it fails (nil when the source has no location pragmas).
+  def location_place : LexPlace?
+    return nil if @location_marks.nil?
+    LexPlace.new(@filename, @macro_expansion, @macro_site_line, @stacked, @stacked_filename, @stacked_line_number, @stacked_column_number, @stacked_macro_expansion, @stacked_site_line, @mark_index)
+  end
+
+  def location_place=(place : LexPlace?) : LexPlace?
+    if p = place
+      @filename = p.filename
+      @macro_expansion = p.macro_expansion
+      @macro_site_line = p.site_line
+      @stacked = p.stacked
+      @stacked_filename = p.stacked_filename
+      @stacked_line_number = p.stacked_line_number
+      @stacked_column_number = p.stacked_column_number
+      @stacked_macro_expansion = p.stacked_macro_expansion
+      @stacked_site_line = p.stacked_site_line
+      @mark_index = p.mark_index
+    end
+    place
   end
 
   def string_range(start_pos : Int32) : String
@@ -418,6 +505,7 @@ pub class Lexer
       end
     end
     start_pos = current_pos
+    run_location_marks(start_pos) unless @location_marks.nil?
     reset_regex_flags = true
 
     case ch = current_char

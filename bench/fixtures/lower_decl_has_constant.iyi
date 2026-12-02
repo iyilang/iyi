@@ -1,0 +1,36 @@
+# `@top_level.has_constant?` answers what is declared where it is written: a constant a required file declares is not
+# there above its require (mark 2, not 1), and one written above the require is there inside the required file (its
+# 6). The required file sees no constant written below its require (no 7). The C entry runs the top-level code and
+# exits with the marks 2, 6, 5, 3: 2653 & 255 = 93 (bench/selfhost_pipeline_exercise.sh, section 4k).
+@[Unsafe("the C entry runs the program's top-level code through its C name, which the compiler does not check")]
+lib LibTop
+  fun __crystal_main(argc : Int32, argv : UInt8**)
+end
+
+fun main(argc : Int32, argv : UInt8**) : Int32
+  LibTop.__crystal_main(argc, argv)
+  Trace.digits
+end
+
+class Trace
+  @@digits : Int32 = 0
+
+  def self.mark(step : Int32) : Nil
+    @@digits = @@digits &* 10 &+ step
+    nil
+  end
+
+  def self.digits : Int32
+    @@digits
+  end
+end
+
+{% if @top_level.has_constant?("LATE") %}
+  Trace.mark(1)
+{% else %}
+  Trace.mark(2)
+{% end %}
+ABOVE = 3
+require "./lower_decl_has_constant/late"
+BELOW = 4
+Trace.mark(ABOVE)

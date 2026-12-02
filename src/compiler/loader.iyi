@@ -641,12 +641,16 @@ pub class Loader
     ordered
   end
 
-  # The files some file `import`s, but for the entry (resolve returns it last): each is a module whose code runs as one
-  # initialiser.
+  # The files some file `import`s first, but for the entry (resolve returns it last): each is a module whose code runs as
+  # one initialiser. A file a `require` loads before any import does (ModuleInfo#loads) runs at that require instead,
+  # as hosted's import of a file already loaded adds no initialiser (semantic_visitor.cr visit(ImportDecl), `unseen`).
   def self.imported_files(modules : Array(ModuleInfo)) : Hash(String, Bool)
     imported = {} of String => Bool
     modules.each do |info|
       info.user_imports.each { |fn| imported[fn] = true }
+    end
+    modules.each do |info|
+      info.loads.each_value { |fn| imported.delete(fn) }
     end
     imported.delete(modules[modules.size - 1].filename) unless modules.empty?
     imported

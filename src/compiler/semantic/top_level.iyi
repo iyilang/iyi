@@ -17,6 +17,7 @@ import compiler/macros/type_facts::{MacroAncestorFact, MacroTypeFacts}
 import compiler/syntax/ast::{ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/normalizer::{NormalizerProgram}
+import compiler/loader::{Loader}
 
 pub class TypeException
   getter message : String
@@ -632,15 +633,55 @@ pub abstract class ModuleType < NamedType
     nil
   end
 
-  def add_macro(a_macro : Macro) : Nil
+  # Hosted add_macro (types.cr:1172-1208): a macro with the signature of one the type has takes its place, and the one
+  # it replaced is answered (R-3, TopLevelVisitor#override_refusal). A hook (`inherited`, `included`, `extended`,
+  # `method_added`) replaces none: hosted keeps it apart from the macros.
+  def add_macro(a_macro : Macro) : Macro?
     list = @macros[a_macro.name]?
     if list.nil?
       list = [] of Macro
       @macros[a_macro.name] = list
     end
     if l = list
+      unless ["inherited", "included", "extended", "method_added"].includes?(a_macro.name)
+        i = 0
+        while i < l.size
+          if macro_overrides?(a_macro, l[i])
+            replaced = l[i]
+            l[i] = a_macro
+            return replaced
+          end
+          i += 1
+        end
+      end
       l << a_macro
     end
+    nil
+  end
+
+  # Hosted Macro#overrides? (restrictions.cr:522-547): the same number of parameters, splat index and double splat,
+  # and the same required named parameters after a splat that is not last (none when there is no such splat).
+  def macro_overrides?(a : Macro, b : Macro) : Bool
+    return false if a.args.size != b.args.size || a.splat_index != b.splat_index || a.double_splat.nil? != b.double_splat.nil?
+    a_named = macro_required_named(a)
+    b_named = macro_required_named(b)
+    return true if a_named.nil? && b_named.nil?
+    return false if a_named.nil? || b_named.nil?
+    a_named == b_named
+  end
+
+  # Hosted Macro#required_named_arguments (restrictions.cr:549-555): the external names of the parameters after a splat
+  # that is not the last one and that have no default value, sorted; nil with no such splat.
+  def macro_required_named(a_macro : Macro) : Array(String)?
+    return nil unless splat = a_macro.splat_index
+    return nil if splat == a_macro.args.size - 1
+    names = [] of String
+    i = splat + 1
+    while i < a_macro.args.size
+      names << a_macro.args[i].external_name if a_macro.args[i].default_value.nil?
+      i += 1
+    end
+    names.sorted
   end
 
   # A local def stops implicit enclosing macro lookup, including at a parent.
@@ -1986,6 +2027,10 @@ pub class SemanticProgram < NonGenericModuleType
   # Hosted Program#iyi_prelude_dir (program.cr, set in semantic_visitor.cr:1815): the directory the prelude's entry was
   # read from, which tells the runtime's defs from a program's (lower/preempt.iyi `runtime_def?`). Nil with no prelude.
   property iyi_prelude_dir : String? = nil
+
+  # Hosted Program#iyi_module_paths (program.cr): the module path each imported file was first named by, keyed by the
+  # file's expanded name (`expanded_source`). R-3 names a module's definition by it (TopLevelVisitor#override_refusal).
+  getter module_paths : Hash(String, String) = Hash(String, String).new
 
   # `@[Unsafe("why")]`, first in its file: one reason, a string with something in it
   # (hosted Program#iyi_mark_unsafe_file, unsafe_check.cr 35-44).
@@ -3688,6 +3733,9 @@ pub class TopLevelVisitor < Visitor
     unless file
       refuse_port("can't find module '#{written}'")
     end
+    # Hosted visit(ImportDecl) names the file by its module path, the first import's, before it loads it.
+    key = TopLevelVisitor.expanded_source(file.as(String))
+    @program.module_paths[key] = written unless @program.module_paths.has_key?(key)
     unit = load_file(file.as(String), true)
     if names = node.names
       if unit.nil?
@@ -6237,6 +6285,11 @@ pub class TopLevelVisitor < Visitor
     if message = impl_method_collision(node, node.previous, target_type)
       return refuse_impl(message)
     end
+    if replaced = node.previous
+      if message = override_refusal("method", "#{TopLevelVisitor.hosted_type_name(target_type)}##{node.name}", node.location, replaced.location)
+        return refuse_impl(message)
+      end
+    end
 
     # An instance `initialize` makes a `self.new` with the same arguments, added now
     # so a later `def self.new` finds it through `previous_def`. Its body is filled
@@ -6393,8 +6446,81 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : Macro) : Bool
-    @current_type.add_macro(node)
+    if replaced = @current_type.add_macro(node)
+      # Hosted spells the site by the metaclass the macro lives on, `.class` taken off: the type's own name, and the
+      # program's metaclass is `main.class`, so the program's macro is `main.mm`.
+      if message = override_refusal("macro", "#{@current_type.to_s}.#{node.name}", node.location, replaced.location)
+        return refuse_impl(message)
+      end
+    end
     false
+  end
+
+  # Hosted iyi_refuse_override (top_level_visitor.cr:2072-2125), SPEC.md R-3: a `.iyi` file may add a method or a
+  # macro to a type it did not declare and may not replace one another file wrote, since the code that calls the one
+  # that goes gets this one instead. *written* is where the new definition is, *replaced_at* where the one it takes the
+  # place of is, each followed back to a macro's site. With iyi's prelude, a prelude file (one in the prelude entry's
+  # directory) may replace anything; a prelude definition is the prelude's, and one in another file is that file's (its
+  # module path when an import named it, else its name relative to the working directory). A file replacing its own
+  # definition is its own business. Without iyi's prelude the rule asks only after a library `.cr` definition, which the
+  # port never reads.
+  def override_refusal(kind : String, site : String, written : Location?, replaced_at : Location?) : String?
+    return nil unless @program.iyi_prelude
+    # Hosted holds the prelude's directory from the prelude's require, before it reads another file (semantic_visitor.cr
+    # require_file). A pass that read no prelude through the pipeline (a gate's own driver) holds none and asks nothing.
+    return nil unless dir = @program.iyi_prelude_dir
+    return nil unless at = written
+    return nil unless prior = replaced_at
+    return nil unless at.filename.ends_with?(".iyi") && prior.filename.ends_with?(".iyi")
+    prelude = "#{TopLevelVisitor.expanded_source(dir)}/"
+    here = TopLevelVisitor.expanded_source(at.filename)
+    return nil if here.starts_with?(prelude)
+    file = TopLevelVisitor.expanded_source(prior.filename)
+    if file.starts_with?(prelude)
+      whose = "the prelude's"
+      instead = "Give it a name the prelude does not use, or add the #{kind} to the prelude itself, where one definition answers for every program"
+    else
+      return nil if file == here
+      writer = @program.module_paths[file]? || TopLevelVisitor.relative_source(file)
+      whose = "#{writer}'s"
+      instead = "Give it a name #{writer} does not use: #{writer}'s own code calls the one it wrote"
+    end
+    example = kind == "macro" ? "a `macro` under a name the prelude does not have is an addition" : "`def blank?` on `::String` is an addition"
+    "#{site} is #{whose} #{kind}, and this replaces it (#{TopLevelVisitor.host_spelling(file)}:#{prior.expanded_line}). A `.iyi` file may add a #{kind} to a type it did not declare \u{2014} #{example} \u{2014} and may not redefine one it has: the definition that goes is one other code calls, so every program built with it gets this one instead. #{instead} (SPEC.md R-3)"
+  end
+
+  # A type as hosted Type#to_s spells it in a message: the program is `<Program>` (its metaclass is `main.class`, as
+  # the port spells it).
+  def self.hosted_type_name(type : Type) : String
+    return "<Program>" if type.is_a?(SemanticProgram)
+    type.to_s
+  end
+
+  # A source file's name as hosted holds it, File.expand_path's: joined to the working directory, then collapsed.
+  def self.expanded_source(filename : String) : String
+    Loader.collapse(Loader.absolute(filename, Program.cwd))
+  end
+
+  # An expanded name with the working directory and its separator taken off its front (hosted Iyi.relative_filename),
+  # spelled as the host spells it.
+  def self.relative_source(file : String) : String
+    spelled = TopLevelVisitor.host_spelling(file)
+    if cwd = Program.cwd
+      base = TopLevelVisitor.host_spelling(Loader.collapse(cwd))
+      if spelled.starts_with?(base)
+        rest = spelled[base.size, spelled.size - base.size]
+        return rest[1, rest.size - 1] if rest.starts_with?("/") || rest.starts_with?("\\")
+      end
+    end
+    spelled
+  end
+
+  # *file* with each `/` a `\` on a Windows host, where hosted File.expand_path writes that separator.
+  def self.host_spelling(file : String) : String
+    {% if flag?(:win32) %}
+      return file.split("/").join("\\")
+    {% end %}
+    file
   end
 
   # The class or struct declaration each `derive` sits inside (hosted @derive_owners).

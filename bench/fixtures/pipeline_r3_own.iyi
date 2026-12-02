@@ -1,0 +1,20 @@
+# R-3 leaves a file its own definitions: a def written again in the file that wrote it, and a def in place of the
+# getter the same file's macro wrote, replace them, as hosted allows (bench/selfhost_pipeline_exercise.sh, section 4k:
+# declared, not refused). Prints 4.
+def answer : Int32
+  1
+end
+
+def answer : Int32
+  2
+end
+
+class Box
+  getter size : Int32 = 1
+
+  def size : Int32
+    2
+  end
+end
+
+puts answer + Box.new.size

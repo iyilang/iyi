@@ -1,0 +1,9 @@
+# R-3 for a macro: a `.iyi` file may not replace a macro another file wrote (bench/selfhost_pipeline_exercise.sh,
+# section 4k: refused with hosted's sentence).
+macro answer
+  1
+end
+
+require "./pipeline_r3_method/macro"
+
+puts answer

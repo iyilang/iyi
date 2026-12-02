@@ -537,8 +537,11 @@ pub class Compiler
     prog.entry_file = entry.filename
     prog.search_path = loader.iyi_path.entries
     prog.project_root = IyiPath.header_root_of(entry.filename, entry.source) || dir_of(entry.filename)
-    # The prelude is declared before every other unit, as the declarations driver loads it first: the prelude's names are
-    # visible to every unit, which the initialiser order alone does not guarantee.
+    # The units are declared as hosted reads the program (semantic_visitor.cr visit(Require), visit(ImportDecl)): the
+    # prelude first, as the program's first require, then the entry, and every other file where the require or import
+    # that first reaches it is written, as the declarations visitor loads it there (top_level.iyi `load_file`). So a
+    # name a required file declares is not there above its require (`has_constant?`), and a class above the require
+    # is there for the file to subclass. A unit no require or import the visitor reads reaches is declared after.
     units = [] of ModuleInfo
     Loader.initialiser_order(resolved).each do |mod_info|
       if mod_info.filename.ends_with?("/iyi/prelude.iyi")
@@ -547,8 +550,9 @@ pub class Compiler
         prog.iyi_prelude_dir = mod_info.filename[0, mod_info.filename.size - "/prelude.iyi".size] if prelude
       end
     end
+    units << entry
     Loader.initialiser_order(resolved).each do |mod_info|
-      units << mod_info unless mod_info.filename.ends_with?("/iyi/prelude.iyi")
+      units << mod_info unless mod_info.filename.ends_with?("/iyi/prelude.iyi") || mod_info.filename == entry.filename
     end
     typed = declare_program(classes, libs, all_defs, funs, top_level, links, !prelude, prog, units)
     # Inline declarations now hold the nodes registered by the declarations pass.

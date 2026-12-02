@@ -5,7 +5,7 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/token::{Token, TokenKind, Keyword, NumberKind, DelimiterKind, DelimiterState, MacroState}
 import compiler/syntax/lexer::{Lexer}
 import compiler/syntax/ast::{ASTNode, Expressions, Nop, NilLiteral, BoolLiteral, NumberLiteral, CharLiteral, StringLiteral, StringInterpolation, SymbolLiteral, ArrayLiteral, HashLiteral, TupleLiteral, NamedTupleLiteral, RangeLiteral, RegexLiteral, Var, InstanceVar, ClassVar, Global, Path, Generic, Self, Underscore, ImplicitObj, Return, Break, Next, Yield, If, Unless, While, Until, Case, When, Assign, OpAssign, MultiAssign, And, Or, Not, Splat, DoubleSplat, Cast, NilableCast, IsA, RespondsTo, TypeOf, NamedArgument, Block, Call, Def, Arg, ClassDef, ModuleDef, EnumDef, Alias, Include, Extend, TraitDef, ImplDef, AssocTypeDecl, AnnotationDef, Annotation, TypeDeclaration, UninitializedVar, VisibilityModifier, LibDef, FunDef, TypeDef, CStructOrUnionDef, ExternalVar, ProcNotation, ProcPointer, ProcLiteral, Union, Metaclass, ModuleHeader, SizeOf, InstanceSizeOf, AlignOf, InstanceAlignOf, OffsetOf, PointerOf, Defer, Recover, ImportDecl, UsingDecl, Propagate, ExceptionHandler, Rescue, Visibility, MacroExpression, MacroIf, MacroLiteral}
-import compiler/syntax/ast::{StringBuilder, ReadInstanceVar}
+import compiler/syntax/ast::{StringBuilder, ReadInstanceVar, Macro}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/parser::{Parser}
 
@@ -141,6 +141,9 @@ pub class Formatter < Visitor
 
   property filename : String
   property indent : Int32
+  # How many formatters this one is nested in, each formatting a macro body's text; the
+  # macro markers it writes take one escaping backslash per level (hosted subformat_nesting).
+  property subformat_nesting : Int32 = 0
 
   def self.format(source : String, filename : String = "") : String
     parser = Parser.new(source, filename)
@@ -1407,6 +1410,50 @@ pub class Formatter < Visitor
     end
   end
 
+  # The parameter list of a def or a macro (hosted format_def_args), with the count of
+  # instance-variable parameters, which the body skips.
+  def format_def_args(args : Array(Arg), splat_index : Int32?, double_splat : Arg?, block_arg : Arg?) : Int32
+    to_skip = 0
+    if @token.type == TokenKind::OP_LPAREN
+      write_token(TokenKind::OP_LPAREN)
+      skip_space_or_newline
+      args.each_with_index do |arg, i|
+        if splat_index == i
+          write_token(TokenKind::OP_STAR)
+          skip_space_or_newline
+        end
+        accept(arg)
+        to_skip = to_skip + 1 if @last_arg_is_skip
+        skip_space_or_newline
+        if @token.type == TokenKind::OP_COMMA
+          write(", ") unless i == args.size - 1 && double_splat.nil? && block_arg.nil?
+          next_token_skip_space_or_newline
+        end
+      end
+      if ds = double_splat
+        write_token(TokenKind::OP_STAR_STAR)
+        skip_space_or_newline
+        to_skip = to_skip + 1 if at_skip?
+        accept(ds)
+        skip_space_or_newline
+        if @token.type == TokenKind::OP_COMMA
+          write(", ") unless block_arg.nil?
+          next_token_skip_space_or_newline
+        end
+      end
+      if ba = block_arg
+        write_token(TokenKind::OP_AMP)
+        skip_space_or_newline
+        to_skip = to_skip + 1 if at_skip?
+        accept(ba)
+        skip_space_or_newline
+      end
+      skip_space_or_newline
+      write_token(TokenKind::OP_RPAREN)
+    end
+    to_skip
+  end
+
   def visit(node : Def) : Bool
     if @token.keyword?(Keyword::PUB)
       write_keyword(Keyword::PUB, " ")
@@ -1434,44 +1481,7 @@ pub class Formatter < Visitor
       next_token
     end
 
-    to_skip = 0
-    if @token.type == TokenKind::OP_LPAREN
-      write_token(TokenKind::OP_LPAREN)
-      skip_space_or_newline
-      node.args.each_with_index do |arg, i|
-        if node.splat_index == i
-          write_token(TokenKind::OP_STAR)
-          skip_space_or_newline
-        end
-        accept(arg)
-        to_skip = to_skip + 1 if @last_arg_is_skip
-        skip_space_or_newline
-        if @token.type == TokenKind::OP_COMMA
-          write(", ") unless i == node.args.size - 1 && node.double_splat.nil? && node.block_arg.nil?
-          next_token_skip_space_or_newline
-        end
-      end
-      if double_splat = node.double_splat
-        write_token(TokenKind::OP_STAR_STAR)
-        skip_space_or_newline
-        to_skip = to_skip + 1 if at_skip?
-        accept(double_splat)
-        skip_space_or_newline
-        if @token.type == TokenKind::OP_COMMA
-          write(", ") unless node.block_arg.nil?
-          next_token_skip_space_or_newline
-        end
-      end
-      if block_arg = node.block_arg
-        write_token(TokenKind::OP_AMP)
-        skip_space_or_newline
-        to_skip = to_skip + 1 if at_skip?
-        accept(block_arg)
-        skip_space_or_newline
-      end
-      skip_space_or_newline
-      write_token(TokenKind::OP_RPAREN)
-    end
+    to_skip = format_def_args(node.args, node.splat_index, node.double_splat, node.block_arg)
 
     if ret_type = node.return_type
       skip_space_or_newline
@@ -1947,6 +1957,7 @@ pub class Formatter < Visitor
   def visit(node : MacroIf) : Bool
     @macro_state = MacroState.default if @inside_macro == 0
     check(@inside_macro == 0 ? TokenKind::OP_LCURLY_PERCENT : TokenKind::MACRO_CONTROL_START)
+    write_macro_slashes
     write("{% ")
     next_token_skip_space_or_newline
 
@@ -1993,6 +2004,7 @@ pub class Formatter < Visitor
       if @token.keyword?(Keyword::ELSIF)
         sub_if = a_else.as(MacroIf)
         next_token_skip_space_or_newline
+        write_macro_slashes
         write("{% elsif ")
         format_macro_condition(sub_if.cond)
         format_macro_if_epilogue(sub_if.then, sub_if.else, macro_state, false)
@@ -2000,6 +2012,7 @@ pub class Formatter < Visitor
         check_keyword(Keyword::ELSE)
         next_token_skip_space_or_newline
         check(TokenKind::OP_PERCENT_RCURLY)
+        write_macro_slashes
         write("{% else %}")
         @macro_state = macro_state
         @macro_state.control_nest = @macro_state.control_nest + 1
@@ -2019,6 +2032,7 @@ pub class Formatter < Visitor
       check_keyword(Keyword::END)
       next_token_skip_space_or_newline
       check(TokenKind::OP_PERCENT_RCURLY)
+      write_macro_slashes
       write("{% end %}")
       if @inside_macro > 0
         check_macro_whitespace
@@ -2030,25 +2044,136 @@ pub class Formatter < Visitor
   end
 
   def visit(node : MacroLiteral) : Bool
-    write(@token.raw)
+    raw = @token.raw
+    # Inside a macro body's own formatter, a backslash in the text was escaped once per level.
+    raw = raw.gsub("\\", "\\" * (@subformat_nesting + 1)) if @subformat_nesting > 0
+    write(raw)
     next_macro_token
     false
+  end
+
+  # Hosted visit(Macro) (formatter.cr): the header as a def's, then a body made only of
+  # literal text formatted as code by a formatter of its own, or else each piece of the body
+  # as it was written. Hosted checks that literal text parses and keeps it as written when it
+  # does not; the port's parser cannot be recovered from, so such a body is refused.
+  def visit(node : Macro) : Bool
+    @macro_state = MacroState.default if @inside_macro == 0
+    if @token.keyword?(Keyword::PUB)
+      write_keyword(Keyword::PUB, " ")
+    end
+    write_keyword(Keyword::MACRO, " ")
+    write(node.name)
+    next_token
+    if @token.type == TokenKind::OP_EQ && node.name.ends_with?('=')
+      next_token
+    end
+    skip_space(false)
+    format_def_args(node.args, node.splat_index, node.double_splat, node.block_arg)
+    if source = macro_literal_contents(node.body)
+      format_macro_literal_only(source)
+    else
+      format_macro_body(node)
+    end
+    false
+  end
+
+  private def format_macro_literal_only(source : String) : Nil
+    value = subformat(source)
+    write_line
+    write(value)
+    next_macro_token
+    until @token.type == TokenKind::MACRO_END
+      next_macro_token
+    end
+    skip_space_or_newline
+    check(TokenKind::MACRO_END)
+    write_indent(@indent)
+    write("end")
+    next_token
+  end
+
+  private def format_macro_body(node : Macro) : Nil
+    if @token.keyword?(Keyword::END)
+      format_macro_end
+      return
+    end
+    # Hosted's lexer, counting whitespace, leaves the blank lines below the header to the body's
+    # first literal, and writes them with it. This port's lexer takes them into its newline
+    # token, so they are counted here and written after the header's line ends.
+    blank_lines = @token.type == TokenKind::NEWLINE ? count(@token.raw, '\n') - 1 : 0
+    next_macro_token
+    if @token.type == TokenKind::MACRO_END
+      format_macro_end
+      return
+    end
+    body = node.body
+    if body.is_a?(Expressions) && body.expressions.empty?
+      until @token.type == TokenKind::MACRO_END
+        next_macro_token
+      end
+      format_macro_end
+      return
+    end
+    old_indent = @indent
+    @indent = 0
+    @inside_macro = @inside_macro + 1
+    # Hosted format_nested without its indent: the header's line ends here.
+    skip_space_write_line
+    skip_space_or_newline
+    while blank_lines > 0
+      write_line
+      blank_lines = blank_lines - 1
+    end
+    if body.is_a?(Expressions)
+      body.expressions.each { |exp| accept(exp) }
+    else
+      accept(body)
+    end
+    @inside_macro = @inside_macro - 1
+    @indent = old_indent
+    skip_space_or_newline
+    check(TokenKind::MACRO_END)
+    write("end")
+    next_token
+  end
+
+  private def format_macro_end : Nil
+    write_line
+    write_indent(@indent)
+    write("end")
+    next_token
+  end
+
+  # Hosted write_macro_slashes: inside a macro body's own formatter a nested macro marker was
+  # escaped with `\` (the body could not be formatted otherwise), so each level writes one back.
+  private def write_macro_slashes : Nil
+    i = 0
+    while i < @subformat_nesting
+      write("\\")
+      i = i + 1
+    end
+  end
+
+  # A macro body's text formatted by a formatter of its own, one level in (hosted subformat).
+  private def subformat(source : String) : String
+    parser = Parser.new(source, @filename)
+    parser.iyi_source_only = true
+    nodes = parser.parse
+    formatter = Formatter.new(source)
+    formatter.filename = @filename
+    formatter.indent = @indent + 2
+    formatter.subformat_nesting = @subformat_nesting + 1
+    formatter.skip_space_or_newline
+    formatter.write_indent(formatter.indent)
+    nodes.accept(formatter)
+    formatter.finish
   end
 
   private def format_macro_contents(node : ASTNode) : Nil
     value = macro_literal_contents(node)
     if @inside_macro == 0 && value && value.includes?("\n")
-      parser = Parser.new(value, @filename)
-      parser.iyi_source_only = true
-      nodes = parser.parse
-      formatter = Formatter.new(value)
-      formatter.filename = @filename
-      formatter.indent = @indent + 2
-      formatter.skip_space_or_newline
-      formatter.write_indent(formatter.indent)
-      nodes.accept(formatter)
       write_line
-      write(formatter.finish)
+      write(subformat(value))
       write_indent(@indent)
       while @token.type == TokenKind::MACRO_LITERAL
         next_macro_token
@@ -2117,11 +2242,13 @@ pub class Formatter < Visitor
     old_column = @column
     if node.output
       check(@inside_macro == 0 ? TokenKind::OP_LCURLY_LCURLY : TokenKind::MACRO_EXPRESSION_START)
+      write_macro_slashes
       write("{{")
     else
       unless @token.type == TokenKind::MACRO_CONTROL_START || @token.type == TokenKind::OP_LCURLY_PERCENT
         check(TokenKind::MACRO_CONTROL_START)
       end
+      write_macro_slashes
       write("{%")
     end
     macro_state = @macro_state

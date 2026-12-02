@@ -39,6 +39,7 @@ CORPUS=(
   "bench/fixtures/formatter_macro_if_branches.fixture"
   "bench/fixtures/formatter_macro_if_nested.iyi"
   "bench/fixtures/formatter_macro_expression.iyi"
+  "bench/fixtures/formatter_macro_def.fixture"
   "bench/fixtures/formatter_ivar_and_semicolons.iyi"
   "bench/fixtures/formatter_proc_literal.iyi"
   "bench/fixtures/formatter_assign_if.iyi"
@@ -277,6 +278,7 @@ for directory, dirs, names in os.walk(root):
     sources.extend((relative / name).as_posix() for name in names if name.endswith(".iyi"))
 sources.append("bench/fixtures/formatter_macro_if_branches.fixture")
 sources.append("bench/fixtures/formatter_enum_body.fixture")
+sources.append("bench/fixtures/formatter_macro_def.fixture")
 sources = sorted(rel for rel in sources if planner.is_selfhost(rel))
 
 
@@ -674,6 +676,27 @@ run_fixture_proof "wrapping operators not written as binary operators" \
   'name == "**" || name == "&+" || name == "&-" || name == "&*" || name == "&**"' \
   'name == "**"' \
   "bench/fixtures/formatter_wrapping_operators.iyi"
+
+run_fixture_proof "macro definition visitor bypassed" \
+  "def visit(node : Macro) : Bool" \
+  "def visit(node : Macro) : Bool
+    return true" \
+  "bench/fixtures/formatter_macro_def.fixture"
+
+run_fixture_proof "macro body of literal text kept as written" \
+  "      format_macro_literal_only(source)" \
+  "      format_macro_body(node)" \
+  "bench/fixtures/formatter_macro_def.fixture"
+
+run_fixture_proof "blank lines below a macro header dropped" \
+  "    blank_lines = @token.type == TokenKind::NEWLINE ? count(@token.raw, '\n') - 1 : 0" \
+  "    blank_lines = 0" \
+  "bench/fixtures/formatter_macro_def.fixture"
+
+run_fixture_proof "a macro body's formatter writes its nested markers unescaped" \
+  "    formatter.subformat_nesting = @subformat_nesting + 1" \
+  "    formatter.subformat_nesting = @subformat_nesting" \
+  "bench/fixtures/formatter_macro_def.fixture"
 echo "  $MUTATIONS_RUN mutation proofs run"
 
 echo

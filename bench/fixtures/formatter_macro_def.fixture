@@ -1,0 +1,38 @@
+# Macro definitions as hosted formats them: a body of literal text is formatted as code by a formatter of its
+# own, one level in, which escapes a nested macro marker again; any other body is kept as written, the
+# blank lines below its header too. A macro in a class body is formatted the same (spawnshare_reach.iyi).
+class FormatterMacroInner
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n  +=   1
+  end
+
+  def bump
+    inc
+  end
+end
+
+macro formatter_macro_sum(a, b = 10)
+
+
+  {{a}} + {{b}}
+end
+
+macro formatter_macro_guard
+  class FormatterMacroGuarded
+    LIMIT   =   4
+
+    \{% if LIMIT > 8 %}
+      \{% raise "too large" %}
+    \{% end %}
+  end
+end
+
+pub macro formatter_macro_exported(name)
+  def {{name.id}}
+    1
+  end
+end

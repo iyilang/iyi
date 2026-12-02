@@ -43,7 +43,7 @@ src/compiler/command/execute.iyi 11
 src/compiler/compiler.iyi 50
 src/compiler/foundation/enums.iyi 12
 src/compiler/foundation/errors.iyi 13
-src/compiler/foundation/location.iyi 22
+src/compiler/foundation/location.iyi 35
 src/compiler/foundation/string_pool.iyi 10
 src/compiler/ir/builder.iyi 124
 src/compiler/ir/function.iyi 80
@@ -86,7 +86,7 @@ src/compiler/llvm/module.iyi 0
 src/compiler/llvm/pass_manager.iyi 0
 src/compiler/llvm/target.iyi 0
 src/compiler/llvm/values.iyi 0
-src/compiler/loader.iyi 51
+src/compiler/loader.iyi 60
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
@@ -123,8 +123,8 @@ src/compiler/lower/unions.iyi 4
 src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 33
 src/compiler/macros/confinement.iyi 27
-src/compiler/macros/engine.iyi 40
-src/compiler/macros/interpreter.iyi 68
+src/compiler/macros/engine.iyi 41
+src/compiler/macros/interpreter.iyi 69
 src/compiler/macros/macro_parser.iyi 23
 src/compiler/macros/methods.iyi 24
 src/compiler/macros/site_scan.iyi 44
@@ -214,8 +214,8 @@ src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 76
 src/compiler/stage1.iyi 4
-src/compiler/syntax/ast.iyi 1302
-src/compiler/syntax/lexer.iyi 133
+src/compiler/syntax/ast.iyi 1310
+src/compiler/syntax/lexer.iyi 154
 src/compiler/syntax/parser.iyi 327
 src/compiler/syntax/token.iyi 264
 src/compiler/syntax/transformer.iyi 112

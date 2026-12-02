@@ -5394,8 +5394,12 @@ pub class MainVisitor < TypeNodeHost
     @vars = new_vars
     @scope = rec_type
     @return_owner = rec_type
+    # A `super` target belongs to the ancestor that defines it, instantiated as the receiver's chain binds it
+    # (hosted `method P(Int32)#f must return Int32`): its declared type resolves there too.
+    contract_owner : Type = rec_type
     if call_node && call_node.obj.nil? && call_node.name == "super"
-      @return_owner = @program.def_owner(target_def) || rec_type
+      @return_owner = super_owner(rec_type, @program.def_owner(target_def)) || rec_type
+      contract_owner = @return_owner.as(Type) if @return_owner.is_a?(GenericClassInstanceType)
     end
     named_owner = @return_owner
     enter_instance(old_def, target_def)
@@ -5622,7 +5626,7 @@ pub class MainVisitor < TypeNodeHost
     # (bench/fixtures/sem_bodies_primitive_add.iyi).
     if bt.nil?
       if rt = target_def.return_type
-        declared_ret = return_contract(rt, rec_type, target_def)
+        declared_ret = return_contract(rt, contract_owner, target_def)
         set_type(target_def, declared_ret)
         remember_def_instance(cache_key, target_def, declared_ret, block_flow)
         return declared_ret
@@ -5631,7 +5635,7 @@ pub class MainVisitor < TypeNodeHost
     end
 
     if rt = target_def.return_type
-      declared_ret = return_contract(rt, rec_type, target_def)
+      declared_ret = return_contract(rt, contract_owner, target_def)
       # A non-returning body retains an error contract, but otherwise gives the
       # def NoReturn (hosted bindings.cr Def#map_type).
       if bt.is_a?(NoReturnType) && !error_contract?(declared_ret)
@@ -5944,6 +5948,9 @@ pub class MainVisitor < TypeNodeHost
                   "#{owner.as(MetaclassType).instance_type.full_name}.#{definition.name}"
                 elsif owner.is_a?(VirtualMetaclassType)
                   "#{owner.as(VirtualMetaclassType).instance_type.full_name}.#{definition.name}"
+                elsif owner.is_a?(ModuleType) && owner.as(ModuleType).iyi_unit
+                  # A def in a `module x` file is the unit module's own method (hosted `D07h.helper`).
+                  "#{owner.full_name}.#{definition.name}"
                 elsif !owner.nil? && owner != @program
                   "#{owner.full_name}##{definition.name}"
                 elsif definition.visibility == Visibility::Private && (loc = definition.location)
@@ -5969,6 +5976,25 @@ pub class MainVisitor < TypeNodeHost
     names = members.map(&.member_name).reject { |name| name == "Nil" }.sorted
     names << "Nil" if names.size < members.size
     "(#{names.join(" | ")})"
+  end
+
+  # The ancestor of `receiver` that is `defining`, or the instance of `defining` in the receiver's superclass
+  # chain when `defining` is generic.
+  def super_owner(receiver : Type, defining : Type?) : Type?
+    return nil if defining.nil?
+    current : Type? = receiver
+    while current
+      type = current.as(Type)
+      return type if type.is_a?(GenericClassInstanceType) && type.as(GenericClassInstanceType).generic_type == defining
+      if type.is_a?(NonGenericClassType)
+        current = type.as(NonGenericClassType).superclass
+      elsif type.is_a?(GenericClassInstanceType)
+        current = type.as(GenericClassInstanceType).superclass
+      else
+        current = nil
+      end
+    end
+    defining
   end
 
   # Hosted checks the body and explicit return values against the annotation.

@@ -1,7 +1,7 @@
 @[Unsafe("Win32 file errors use a bounded UTF-16 buffer passed to FormatMessageW")]
 module compiler/macros/interpreter
 
-import compiler/syntax/ast::{ASTNode, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
+import compiler/syntax/ast::{ASTNode, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
 import compiler/syntax/token::{NumberKind}
 import compiler/macros/ast::{MacroId, TypeNode}
 import compiler/macros/type_facts::{MacroTypeFacts}
@@ -209,6 +209,7 @@ pub class MacroInterpreter
       tuple = true
     elsif receiver.is_a?(RangeLiteral)
       range = receiver.as(RangeLiteral)
+      return Nop.new unless range_ends_read(range)
       first = range.from
       last = range.to
       if first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral)
@@ -281,6 +282,10 @@ pub class MacroInterpreter
         loc = node.as(TraitDef).name.location || loc
       elsif node.is_a?(AnnotationDef)
         loc = node.as(AnnotationDef).name.location || loc
+      elsif node.is_a?(ImplDef)
+        loc = node.as(ImplDef).trait.location || loc
+      elsif node.is_a?(FunDef)
+        loc = node.as(FunDef).name_location || loc
       end
       if loc
         line = loc.line_number
@@ -988,6 +993,16 @@ pub class MacroInterpreter
     value
   end
 
+  # Hosted reads a range's ends only where it iterates it (`for`, `map`; interpreter.cr:787,
+  # methods.cr interpret_to_range), and refuses there an end it cannot execute. An end range_end kept as
+  # written is evaluated again here, failing as hosted does at that end. False once the expansion stopped.
+  def range_ends_read(rng : RangeLiteral) : Bool
+    {rng.from, rng.to}.each do |e|
+      evaluate(e) unless MacroInterpreter.executable_kind?(MacroMethods.node_class_name(e))
+    end
+    !halted?
+  end
+
   # The node kinds hosted MacroInterpreter has a visit for (interpreter.cr: every `def visit(node : ...)`
   # but the ASTNode fallback).
   EXECUTABLE_CODE_KINDS    = ["Expressions", "MacroExpression", "MacroLiteral", "MacroVerbatim", "Var", "StringInterpolation"]
@@ -1130,6 +1145,7 @@ pub class MacroInterpreter
       run_for_body(mf, firsts, seconds, thirds)
     elsif exp_val.is_a?(RangeLiteral)
       rng = exp_val.as(RangeLiteral)
+      return Nop.new unless range_ends_read(rng)
       from_v = MacroMethods.eval_int(rng.from)
       to_v = MacroMethods.eval_int(rng.to)
       limit = rng.exclusive ? to_v : to_v + 1

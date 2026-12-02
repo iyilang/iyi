@@ -44,6 +44,7 @@ CORPUS=(
   "bench/fixtures/formatter_proc_literal.iyi"
   "bench/fixtures/formatter_assign_if.iyi"
   "bench/fixtures/formatter_enum_body.fixture"
+  "bench/fixtures/formatter_multi_assign.fixture"
   "bench/fixtures/formatter_wrapping_operators.iyi"
   "samples/iyi/calc.iyi"
   "samples/iyi/collections.iyi"
@@ -283,6 +284,7 @@ for directory, dirs, names in os.walk(root):
     sources.extend((relative / name).as_posix() for name in names if name.endswith(".iyi"))
 sources.append("bench/fixtures/formatter_macro_if_branches.fixture")
 sources.append("bench/fixtures/formatter_enum_body.fixture")
+sources.append("bench/fixtures/formatter_multi_assign.fixture")
 sources.append("bench/fixtures/formatter_macro_def.fixture")
 sources.append("bench/fixtures/formatter_macro_backslash.fixture")
 sources = sorted(rel for rel in sources if planner.is_selfhost(rel))
@@ -805,10 +807,11 @@ check_refusal_at() {
 }
 check_refusal_rows() {
   local rc=0
-  check_refusal_at "$1" formatter_macro_refuse_header.fixture 'formatter_macro_refuse_header\.fixture:4:[0-9]+: unexpected token: "c"' kept || rc=$?
+  check_refusal_at "$1" formatter_macro_refuse_header.fixture 'formatter_macro_refuse_header\.fixture:4:9: unexpected token: "c"' kept || rc=$?
   [ "$rc" -eq 2 ] && return 2
-  check_refusal_at "$1" formatter_macro_refuse_one.fixture 'formatter_macro_refuse_one\.fixture:1:[0-9]+: unexpected token: "c"' kept || { [ $? -eq 2 ] && return 2; rc=1; }
+  check_refusal_at "$1" formatter_macro_refuse_one.fixture 'formatter_macro_refuse_one\.fixture:1:35: unexpected token: "c"' kept || { [ $? -eq 2 ] && return 2; rc=1; }
   check_refusal_at "$1" formatter_macro_refuse_if.fixture 'formatter_macro_refuse_if\.fixture:3:9: unexpected token: "c"' plain || { [ $? -eq 2 ] && return 2; rc=1; }
+  check_refusal_at "$1" native_elf/addr_main.iyi 'the port formatter cannot format `asm` yet' plain || { [ $? -eq 2 ] && return 2; rc=1; }
   return "$rc"
 }
 if check_refusal_rows "$WORK/exercise$EXE" 3>&1; then
@@ -829,13 +832,27 @@ check_refusal_rows_mutation() {
   return "$rc"
 }
 prove_mutation "a macro body's text is placed on the header's first line" "$FMT" \
-  "    value = subformat(source, @token.line_number, true)" \
-  "    value = subformat(source, 1, true)" \
+  "    value = subformat(source, @token.line_number, true, @token.column_number)" \
+  "    value = subformat(source, 1, true, @token.column_number)" \
   -- check_refusal_rows_mutation || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "every macro body's refusal says hosted keeps it as written" "$FMT" \
   "    parser.macro_body_kept = kept" \
   "    parser.macro_body_kept = true" \
+  -- check_refusal_rows_mutation || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# A one-line macro's body starts after its header: its refusal names the file's column (1:35), not the
+# column in the body's own text.
+prove_mutation "a one-line macro body's refusal names the column in the body's text" "$FMT" \
+  "    parser.macro_body_column = column" \
+  "    parser.macro_body_column = 1" \
+  -- check_refusal_rows_mutation || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# An `asm` is refused until the port writes it as hosted does (native_elf/addr_main.iyi); visiting its children
+# wrote the output's variable alone, `address`, in place of the statement.
+prove_mutation "an asm statement is formatted by visiting its children" "$FMT" \
+  '    raise "the port formatter cannot format `asm` yet"' \
+  "    true" \
   -- check_refusal_rows_mutation || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -863,6 +880,58 @@ run_fixture_proof "an uninitialized declaration declares no variable" \
   "    @vars.last.add(var.name) if var.is_a?(Var)" \
   "    nil" \
   "bench/fixtures/formatter_macro_def.fixture"
+# Multiple assignments and uninitialized declarations as hosted writes them (formatter_multi_assign.fixture).
+run_fixture_proof "a multiple assignment's target comma loses its space" \
+  'write(", ") unless i == node.targets.size - 1' \
+  'write(",") unless i == node.targets.size - 1' \
+  "bench/fixtures/formatter_multi_assign.fixture"
+run_fixture_proof "the space before a multiple assignment's value comma is kept" \
+  "        unless i == node.values.size - 1
+          skip_space_or_newline" \
+  "        unless i == node.values.size - 1
+          nil" \
+  "bench/fixtures/formatter_multi_assign.fixture"
+run_fixture_proof "a break after a multiple assignment's = is joined" \
+  "    if @token.type == TokenKind::NEWLINE
+      next_token_skip_space_or_newline
+      write_line
+      old_indent = @indent" \
+  "    if false
+      next_token_skip_space_or_newline
+      write_line
+      old_indent = @indent" \
+  "bench/fixtures/formatter_multi_assign.fixture"
+run_fixture_proof "a multiple assignment's if value is not aligned under its keyword" \
+  "      @indent = @column if @token.keyword?(Keyword::IF) || @token.keyword?(Keyword::CASE) || value.is_a?(MacroIf)" \
+  "      nil" \
+  "bench/fixtures/formatter_multi_assign.fixture"
+run_fixture_proof "the space before an uninitialized declaration's = is kept" \
+  "    accept(node.var)
+    skip_space_or_newline
+    write_token(\" \", TokenKind::OP_EQ, \" \")
+    skip_space_or_newline
+    write_keyword(Keyword::UNINITIALIZED, \" \")" \
+  "    accept(node.var)
+    write_token(\" \", TokenKind::OP_EQ, \" \")
+    skip_space_or_newline
+    write_keyword(Keyword::UNINITIALIZED, \" \")" \
+  "bench/fixtures/formatter_multi_assign.fixture"
+run_fixture_proof "the break after an uninitialized declaration's = is kept" \
+  "    write_token(\" \", TokenKind::OP_EQ, \" \")
+    skip_space_or_newline
+    write_keyword(Keyword::UNINITIALIZED, \" \")" \
+  "    write_token(\" \", TokenKind::OP_EQ, \" \")
+    write_keyword(Keyword::UNINITIALIZED, \" \")" \
+  "bench/fixtures/formatter_multi_assign.fixture"
+run_fixture_proof "the space after uninitialized is kept" \
+  "    write_keyword(Keyword::UNINITIALIZED, \" \")
+    skip_space_or_newline" \
+  "    write_keyword(Keyword::UNINITIALIZED, \" \")" \
+  "bench/fixtures/formatter_multi_assign.fixture"
+run_fixture_proof "T[N] is written as StaticArray" \
+  "    if node.suffix == Generic::Suffix::Bracket" \
+  "    if false" \
+  "bench/fixtures/formatter_multi_assign.fixture"
 echo "  $MUTATIONS_RUN mutation proofs run"
 
 echo

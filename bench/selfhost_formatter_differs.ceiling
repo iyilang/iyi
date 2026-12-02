@@ -37,8 +37,6 @@ bench/fixtures/lowty_class_layout.iyi
 bench/fixtures/lowty_enums.iyi
 bench/fixtures/lowty_unions.iyi
 bench/fixtures/lowtyid_generic.iyi
-bench/fixtures/native_elf/addr_main.iyi
-bench/fixtures/sem_bodies_macro_uninitialized.iyi
 bench/fixtures/seminl_reach/root.iyi
 bench/fixtures/spawnshare_corpus.iyi
 bench/selfhost_ast_exercise.iyi

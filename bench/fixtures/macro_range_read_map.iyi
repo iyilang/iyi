@@ -1,0 +1,7 @@
+# Hosted reads a range's ends where `map` iterates it (methods.cr interpret_to_range): an end it cannot execute
+# is refused there, at the proc literal, not as a range of the wrong kinds.
+macro range_read_map
+  {{ (1..(-> { 2 })).map { |i| i } }}
+end
+
+range_read_map

@@ -458,6 +458,8 @@ for return_case in \
   'bodies_return_metaclass_union;method ::bodies_meta_pick must return (BodiesMetaBase.class | Int32) but it is returning String;String is not in the declared type' \
   'bodies_return_super;method BodiesSuperBase#label must return Int32 but it is returning String;String is not in the declared type' \
   'bodies_return_block;method BodiesBlockOwner#label must return Int32 but it is returning String;String is not in the declared type' \
+  'bodies_return_super_generic;method BodiesSuperGenericBase(Int32)#label must return Int32 but it is returning String;String is not in the declared type' \
+  'bodies_return_unit;method BodiesReturnUnit.pick must return Int32 but it is returning String;String is not in the declared type' \
   "bodies_return_private;method $REPO_NATIVE/bench/fixtures/bodies_return_private.iyi.bodies_private_pick must return Int32 but it is returning String;String is not in the declared type"; do
   IFS=';' read -r return_fixture return_line return_note <<< "$return_case"
   if "$IYI" build --no-codegen "$REPO_NATIVE/bench/fixtures/$return_fixture.iyi" > "$WORK/$return_fixture.hosted.log" 2>&1 ||
@@ -517,9 +519,21 @@ body_prove prove_mutation "a union's Nil is sorted with the other members" "$MAI
   '    names = members.map(&.member_name).sorted' -- return_mismatch_mutant_at_expected \
   bodies_return_union_virtual "$RETURN_UNION_LINE" 'String is not in the declared type' || status=1
 body_prove prove_mutation "a super target is named by the class that called super" "$MAIN_VISITOR" \
-  '      @return_owner = @program.def_owner(target_def) || rec_type' \
+  '      @return_owner = super_owner(rec_type, @program.def_owner(target_def)) || rec_type' \
   '      @return_owner = rec_type' -- return_mismatch_mutant_at_expected \
   bodies_return_super 'method BodiesSuperBase#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
+body_prove prove_mutation "a super target in a generic parent is named by the uninstantiated parent" "$MAIN_VISITOR" \
+  '      @return_owner = super_owner(rec_type, @program.def_owner(target_def)) || rec_type' \
+  '      @return_owner = @program.def_owner(target_def) || rec_type' -- return_mismatch_mutant_at_expected \
+  bodies_return_super_generic 'method BodiesSuperGenericBase(Int32)#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
+body_prove prove_mutation "a super target in a generic parent reads its declared type in the child" "$MAIN_VISITOR" \
+  '      contract_owner = @return_owner.as(Type) if @return_owner.is_a?(GenericClassInstanceType)' \
+  '      nil' -- return_mismatch_mutant_at_expected \
+  bodies_return_super_generic 'method BodiesSuperGenericBase(Int32)#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
+body_prove prove_mutation "a def in a module file is named as an instance method" "$MAIN_VISITOR" \
+  '                  "#{owner.full_name}.#{definition.name}"' \
+  '                  "#{owner.full_name}##{definition.name}"' -- return_mismatch_mutant_at_expected \
+  bodies_return_unit 'method BodiesReturnUnit.pick must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "a return in a block names the yielding method's receiver" "$MAIN_VISITOR" \
   '        @return_owner = owner.return_owner' \
   '        @return_owner = @return_owner' -- return_mismatch_mutant_at_expected \

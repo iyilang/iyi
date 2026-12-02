@@ -1599,6 +1599,57 @@ prove_mutation "a range's ends are executed" "$INTERP" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# Hosted reads a range's ends where it iterates it and refuses there an end it cannot execute
+# (macro_range_read_for.iyi, macro_range_read_map.iyi, at the proc literal). Skipping the read expands
+# `for` over the range and reports `map`'s as a range of the wrong kinds.
+prove_mutation "a range iterated by for keeps an end hosted cannot execute" "$INTERP" \
+  "      return Nop.new unless range_ends_read(rng)" \
+  "      nil" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a range iterated by map keeps an end hosted cannot execute" "$INTERP" \
+  "      return Nop.new unless range_ends_read(range)" \
+  "      nil" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Each refused definition is reported at its name, as the class is (macro_cannot_execute_<kind>.iyi).
+prove_mutation "a refused macro definition is reported at its keyword, not its name" "$INTERP" \
+  "        loc = node.as(Macro).name_location || loc" \
+  "        loc = node.location" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a refused module definition is reported at its keyword, not its name" "$INTERP" \
+  "        loc = node.as(ModuleDef).name.location || loc" \
+  "        loc = node.location" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a refused lib definition is reported at its keyword, not its name" "$INTERP" \
+  "        loc = node.as(LibDef).name.location || loc" \
+  "        loc = node.location" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a refused trait definition is reported at its keyword, not its name" "$INTERP" \
+  "        loc = node.as(TraitDef).name.location || loc" \
+  "        loc = node.location" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a refused annotation definition is reported at its keyword, not its name" "$INTERP" \
+  "        loc = node.as(AnnotationDef).name.location || loc" \
+  "        loc = node.location" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a refused impl is reported at its keyword, not its trait" "$INTERP" \
+  "        loc = node.as(ImplDef).trait.location || loc" \
+  "        loc = node.location" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a refused fun definition is reported at its keyword, not its name" "$INTERP" \
+  "        loc = node.as(FunDef).name_location || loc" \
+  "        loc = node.location" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 # A free type parameter resolves to its binding (macro_free_vars.iyi). Dropping
 # the lookup leaves T undefined, so the expansion is an error instead of the
 # tuple literal the hosted interpreter prints.

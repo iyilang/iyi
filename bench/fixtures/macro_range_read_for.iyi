@@ -1,0 +1,7 @@
+# Hosted reads a range's ends where `for` iterates it (interpreter.cr:787 clones it as written): an end it
+# cannot execute is refused there, at the proc literal.
+macro range_read_for
+  {% for i in (-> { 2 })..3 %}{{ i }}{% end %}
+end
+
+range_read_for

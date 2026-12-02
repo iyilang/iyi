@@ -215,6 +215,7 @@ bench/fixtures/native_cg/jump_sparse.iyi
 bench/fixtures/native_cg/jump_widths.iyi
 bench/fixtures/native_cg/narrow_switch.iyi
 bench/fixtures/native_copy_fill/benchmark.iyi
+bench/fixtures/native_elf/addr_main.iyi
 bench/fixtures/native_obj/extern_globals.iyi
 bench/fixtures/native_obj/macho/narrow_access.iyi
 bench/fixtures/norm_string_interpolation.iyi

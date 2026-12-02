@@ -402,6 +402,7 @@ Automated in `bench/stale_tests.sh` unless marked CI:
 63. A fixture whose modification time is an hour ahead is `not reusable` with `racy run input`; set an hour back, the run records a receipt and the next run hits.
 64. A partial mask (`<signature>.tmp.*`) does not stop a `--cached` run; a mask named by a signature that does not parse stops it with exit status 1, naming the file and saying to delete it.
 65. Every test a run does not serve names its reason in `--json` without `--explain`: `fresh run` for a passing and a failing test under `--fresh --export-index`, `does not build` for one that does not build. The exported receipt, imported after the store is emptied under a PATH with one more entry, misses with `link changed`; under the producer's PATH it hits. Mutation: leave a recorded miss's `reason` nil: the row fails.
+66. POSIX: a test exported under a linker driver (`CC`) whose `--version` line is read from a file beside it hits when imported under the same driver; with only that line changed it misses with `toolchain changed (linker version line)`, and the same snapshot with its records' `toolchain_parts` removed misses with `toolchain changed (the receipt keeps no components)`. Mutation: write no `toolchain_parts` into the exported receipt, or name no component in the miss: the row fails.
 
 Rows 51 to 59 use the basic fixture unless named. Rows 60 to 64 check the fixes to #147's security review (F1 to F6); the store, snapshot, trace and runner specs in `spec/compiler/stale/` hold each one in-process as well.
 

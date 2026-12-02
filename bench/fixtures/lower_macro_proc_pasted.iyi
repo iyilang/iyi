@@ -1,0 +1,29 @@
+@[Unsafe("declares the external process exit")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+# A proc literal in the block a macro yields, or in a value a macro pastes, is named after the line it was written
+# on (hosted location pragmas), not after the macro site's line or the expansion's.
+macro wrap
+  {{ yield }}
+end
+
+macro paste(value)
+  {{ value }}
+end
+
+def read_both
+  value = 20
+  first = 0
+  wrap do
+    first = 1
+    first = (-> { value &+ 1 }).call
+  end
+  second = paste(
+    -> { value &+ 2 }
+  )
+  first &+ second.call
+end
+
+LibC.exit(read_both &- 43)

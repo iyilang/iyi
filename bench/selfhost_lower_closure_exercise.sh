@@ -275,28 +275,32 @@ ir_agrees() {
     }' "$IR_KNOWN" "$1"
 }
 
+# The proc literals a macro writes, and those in a block it yields or a value it pastes, are named after the lines
+# hosted names them by: the site's line for the expansion's own text, the line written for pasted source (hosted
+# location pragmas). Each fixture's hosted module is built once; the mutants compare against it.
 check_macro_ir() {
-  local fixture=lower_macro_proc_locations
+  local fixture="$1" total="$2"
   "$IYI" build -o "$WORK_NATIVE/core$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/core.log" 2>&1 || return 1
-  "$IYI" build --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/macro$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/macro.log" 2>&1 || return 1
-  awk "$CALL_TYPES" "$WORK/macro.ll" > "$WORK/macro.normalized.ll"
-  "$WORK/core$EXE" lower "$REPO_NATIVE/bench/fixtures/$fixture.iyi" "$WORK_NATIVE/macro.normalized.ll" > "$WORK/macro.out" 2>&1 || return 1
-  ir_agrees "$WORK/macro.out" "$fixture" 19
+  "$IYI" build --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/$fixture$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.macro.log" 2>&1 || return 1
+  awk "$CALL_TYPES" "$WORK/$fixture.ll" > "$WORK/$fixture.normalized.ll"
+  "$WORK/core$EXE" lower "$REPO_NATIVE/bench/fixtures/$fixture.iyi" "$WORK_NATIVE/$fixture.normalized.ll" > "$WORK/$fixture.macro.out" 2>&1 || return 1
+  ir_agrees "$WORK/$fixture.macro.out" "$fixture" "$total"
 }
 
 check_macro_mutant() {
+  local fixture="$1" total="$2"
   if ! "$IYI" build -o "$WORK_NATIVE/core-mutant$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/core-mutant.log" 2>&1; then
     echo 'INVALID: macro mutant driver failed to build'
     cat "$WORK/core-mutant.log"
     return 2
   fi
-  if ! "$WORK/core-mutant$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_macro_proc_locations.iyi" "$WORK_NATIVE/macro.normalized.ll" > "$WORK/macro-mutant.out" 2>&1; then
+  if ! "$WORK/core-mutant$EXE" lower "$REPO_NATIVE/bench/fixtures/$fixture.iyi" "$WORK_NATIVE/$fixture.normalized.ll" > "$WORK/macro-mutant.out" 2>&1; then
     echo 'INVALID: macro mutant could not lower fixture'
     cat "$WORK/macro-mutant.out"
     return 2
   fi
   grep -Eq '^SUMMARY identical=[0-9]+ total=[0-9]+ module=[01]$' "$WORK/macro-mutant.out" || { echo 'INVALID: macro mutant produced no summary'; return 2; }
-  ir_agrees "$WORK/macro-mutant.out" lower_macro_proc_locations 19 1
+  ir_agrees "$WORK/macro-mutant.out" "$fixture" "$total" 1
 }
 
 check_defer_mutant() {
@@ -392,7 +396,8 @@ for fixture in lower_closure_top_level lower_closure_nested_block lower_proc_yie
     exit 1
   fi
 done
-check_macro_ir || { cat "$WORK/macro.out"; exit 1; }
+check_macro_ir lower_macro_proc_locations 19 || { cat "$WORK/lower_macro_proc_locations.macro.out"; exit 1; }
+check_macro_ir lower_macro_proc_pasted 6 || { cat "$WORK/lower_macro_proc_pasted.macro.out"; exit 1; }
 check_self_ir closure_self_class_ir 10 || { cat "$WORK/closure_self_class_ir.ir.out" "$WORK/closure_self_class_ir.ir.log"; exit 1; }
 check_self_ir closure_self_unit_ir 10 || { cat "$WORK/closure_self_unit_ir.ir.out" "$WORK/closure_self_unit_ir.ir.log"; exit 1; }
 "$IYI" build --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/defer$EXE" "$REPO_NATIVE/bench/fixtures/lower_defer_closure.iyi" > "$WORK/defer.log" 2>&1 || { cat "$WORK/defer.log"; exit 1; }
@@ -435,23 +440,28 @@ prove_mutation 'forwarded closure loses its captured environment' "$REPO/src/com
   '  ctx = closure ? source.closure_ptr.as(Value) : low.builder.const_null(low.module.types.ptr(0)).as(Value)' \
   '  ctx = low.builder.const_null(low.module.types.ptr(0)).as(Value)' -- check_self_behavior_mutant closure_forward_recursion || status=1
 prove_mutation 'macro proc loses call-site location' "$REPO/src/compiler/macros/engine.iyi" \
-  '    parser.macro_site_line = site_line' '    parser.macro_site_line = 0' -- check_macro_mutant || status=1
+  '    parser.macro_site_line = site_line' '    parser.macro_site_line = 0' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'a nested macro call names its literal after its line in the outer expansion' "$REPO/src/compiler/macros/engine.iyi" \
-  '      site_line = loc.expanded_line' '      site_line = loc.line_number' -- check_macro_mutant || status=1
+  '      site_line = loc.expanded_line' '      site_line = loc.line_number' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'a literal passed into a macro takes the macro call line' "$REPO/src/compiler/macros/interpreter.iyi" \
   '        pragmas = (!place.nil? && !place.as(Location).macro_expansion) || (me.exp.is_a?(Yield) && !val.is_a?(Nop))' \
-  '        pragmas = false' -- check_macro_mutant || status=1
+  '        pragmas = false' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'a block a macro wrote is yielded with no pragmas' "$REPO/src/compiler/macros/interpreter.iyi" \
-  ' || (me.exp.is_a?(Yield) && !val.is_a?(Nop))' ' || false' -- check_macro_mutant || status=1
+  ' || (me.exp.is_a?(Yield) && !val.is_a?(Nop))' ' || false' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'the place stays a source file'"'"'s after a {{ }}' "$REPO/src/compiler/syntax/lexer.iyi" \
   '      elsif @stacked
         @stacked = false' \
   '      elsif false
-        @stacked = false' -- check_macro_mutant || status=1
+        @stacked = false' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'a look for a . past the line end keeps the place it read' "$REPO/src/compiler/syntax/parser.iyi" \
-  '    self.location_place = old_place' '    self.location_place = nil' -- check_macro_mutant || status=1
+  '    self.location_place = old_place' '    self.location_place = nil' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'an inline site a macro wrote names its literal after its line in the expansion' "$REPO/src/compiler/semantic/inline_macros.iyi" \
-  '    site_line = written.expanded_line' '    site_line = written.line_number' -- check_macro_mutant || status=1
+  '    site_line = written.expanded_line' '    site_line = written.line_number' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
+prove_mutation 'a proc in a yielded block or a pasted value is named after the expansion line' "$REPO/src/compiler/syntax/lexer.iyi" \
+  '        @line_number = loc.line_number' '        @line_number = @line_number' -- check_macro_mutant lower_macro_proc_pasted 6 || status=1
+prove_mutation 'a proc in a value a macro pastes is named after the site line' "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        pragmas = (!place.nil? && !place.as(Location).macro_expansion) || (me.exp.is_a?(Yield) && !val.is_a?(Nop))' \
+  '        pragmas = (me.exp.is_a?(Yield) && !val.is_a?(Nop))' -- check_macro_mutant lower_macro_proc_pasted 6 || status=1
 prove_mutation 'address-taken parameter points to a temporary copy' "$REPO/src/compiler/lower/lower.iyi" \
   '      low.last = var.as(LowerVar).pointer' \
   '      low.last = var.as(LowerVar).pointer

@@ -449,8 +449,14 @@ pub def make_const_init_function(low : Lowerer, const : Compiler::Semantic::TopL
     elsif passed_by_value?(t)
       global.initializer = low.builder.const_zero(ir)
       assign(low, global, t, t, val)
+    elsif constant_value?(val)
+      # Hosted (const.cr:210-212): any other LLVM constant, a string's address say, is the initialiser of a
+      # constant global, and nothing is stored.
+      global.initializer = val
+      global.global_constant = true
     else
-      global.initializer = low.builder.const_null(ir)
+      # Hosted `llvm_type(const_type).null`: 0 for an integer, 0.0 for a float, null for a pointer.
+      global.initializer = ir.int? ? low.builder.const_int(ir, 0_i64) : (ir.float? ? low.builder.const_float(ir, 0.0) : low.builder.const_null(ir))
       assign(low, global, t, t, val)
     end
   end
@@ -458,6 +464,14 @@ pub def make_const_init_function(low : Lowerer, const : Compiler::Semantic::TopL
   low.finish_main_function
   low.leave_main(saved)
   fn
+end
+
+# An LLVM constant (hosted `LLVM::Value#constant?`): a global's or function's address or a constant expression.
+def constant_value?(val : Value) : Bool
+  return true if val.is_a?(Global)
+  return false unless val.is_a?(Inst)
+  op = val.as(Inst).op
+  op == Op::ConstNull || op == Op::ConstUndef || op == Op::ConstPoison || op == Op::ConstZero || op == Op::ConstAggregate || op == Op::ConstBytes || op == Op::ConstExpr || op == Op::GlobalAddr || op == Op::FunctionAddr
 end
 
 # The hosted `run_once` (once.cr:21-47) for the two-parameter `__iyi_once` of the prelude: the flag and the initialiser

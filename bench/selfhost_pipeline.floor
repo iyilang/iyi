@@ -429,12 +429,18 @@ bench/fixtures/lowcall_symbol_const_used.iyi run-equal
 bench/fixtures/lowcall_symbol_const_used.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_symbol_cvar_init.iyi run-equal
 bench/fixtures/lowcall_symbol_cvar_init.iyi@linux-x86_64 native
+bench/fixtures/lowcall_symbol_cvar_owners.iyi run-equal
+bench/fixtures/lowcall_symbol_cvar_owners.iyi@linux-x86_64 run-equal
+bench/fixtures/lowcall_symbol_cvar_twice.iyi run-equal
+bench/fixtures/lowcall_symbol_cvar_twice.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_symbol_ivar_call.iyi run-equal
 bench/fixtures/lowcall_symbol_ivar_call.iyi@linux-x86_64 native
 bench/fixtures/lowcall_symbol_ivar_init.iyi run-equal
 bench/fixtures/lowcall_symbol_ivar_init.iyi@linux-x86_64 native
 bench/fixtures/lowcall_symbol_macro_def.iyi run-equal
 bench/fixtures/lowcall_symbol_macro_def.iyi@linux-x86_64 run-equal
+bench/fixtures/lowcall_symbol_macro_yield.iyi run-equal
+bench/fixtures/lowcall_symbol_macro_yield.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_types.iyi run-equal
 bench/fixtures/lowcall_types.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_types.iyi@windows-x86_64 native
@@ -711,6 +717,8 @@ bench/fixtures/lower_macro_local_call.iyi@windows-x86_64 native
 bench/fixtures/lower_macro_proc_locations.iyi declarations
 bench/fixtures/lower_macro_proc_locations.iyi@linux-x86_64 declarations
 bench/fixtures/lower_macro_proc_locations.iyi@windows-x86_64 declarations
+bench/fixtures/lower_macro_proc_pasted.iyi declarations
+bench/fixtures/lower_macro_proc_pasted.iyi@linux-x86_64 declarations
 bench/fixtures/lower_module_order.iyi run-equal
 bench/fixtures/lower_module_order.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_module_order.iyi@windows-x86_64 native

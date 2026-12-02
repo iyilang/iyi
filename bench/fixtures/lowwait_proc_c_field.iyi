@@ -1,0 +1,29 @@
+# A proc stored into a C struct's proc field: hosted stores its function pointer after
+# ~check_proc_is_not_closure, which the port does not build, so the port refuses the store by name.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+def raise(msg : String) : NoReturn
+  LibC.exit(98)
+end
+
+lib LibX
+  struct S
+    cb : Int32 -> Int32
+    tail : Int32
+  end
+end
+
+def mk : LibX::S
+  s = uninitialized LibX::S
+  s.cb = ->(x : Int32) { x &+ 1 }
+  s.tail = 3
+  s
+end
+
+LibC.exit(mk.tail)

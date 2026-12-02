@@ -783,6 +783,86 @@ prove_mutation "a macro body's syntax error names the body's line" "$FMT" \
   "    parser.macro_body_line = 0" \
   -- check_macro_body_refusal_mutation || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A body is refused at the line its text starts on whatever the header's shape (a header on two lines, a
+# one-line macro), and only a macro definition's literal body says hosted keeps it as written: `{% if %}`
+# contents that are not code are hosted's own syntax error (formatter_macro_refuse_*.fixture).
+check_refusal_at() {
+  local driver="$1" fixture="bench/fixtures/$2" pattern="$3" kept="$4" rc=0
+  "$driver" "$(native_path "$REPO/$fixture")" > "$WORK/refusal.out" 2> "$WORK/refusal.err" || rc=$?
+  case "$rc" in
+    126|127|137|143) echo "INVALID: formatter could not run on $fixture (exit $rc)" >&3; return 2 ;;
+  esac
+  if [ "$rc" -ne 0 ] && grep -qE "$pattern" "$WORK/refusal.err"; then
+    if grep -q 'the self-hosted formatter cannot read as code' "$WORK/refusal.err"; then
+      [ "$kept" = kept ] && return 0
+    else
+      [ "$kept" = plain ] && return 0
+    fi
+  fi
+  echo "  DETECTED: $fixture: not refused as '$pattern' ($kept) (exit $rc): $(head -1 "$WORK/refusal.err")" >&3
+  return 1
+}
+check_refusal_rows() {
+  local rc=0
+  check_refusal_at "$1" formatter_macro_refuse_header.fixture 'formatter_macro_refuse_header\.fixture:4:[0-9]+: unexpected token: "c"' kept || rc=$?
+  [ "$rc" -eq 2 ] && return 2
+  check_refusal_at "$1" formatter_macro_refuse_one.fixture 'formatter_macro_refuse_one\.fixture:1:[0-9]+: unexpected token: "c"' kept || { [ $? -eq 2 ] && return 2; rc=1; }
+  check_refusal_at "$1" formatter_macro_refuse_if.fixture 'formatter_macro_refuse_if\.fixture:3:9: unexpected token: "c"' plain || { [ $? -eq 2 ] && return 2; rc=1; }
+  return "$rc"
+}
+if check_refusal_rows "$WORK/exercise$EXE" 3>&1; then
+  echo "  macro body refusals: named at their lines, the kept-as-written note only for a macro definition"
+else
+  echo "  FAILED: a macro body refusal is not named at its line or with hosted's text"
+  status=1
+fi
+check_refusal_rows_mutation() {
+  rm -f "$WORK/mut-exercise$EXE"
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-exercise$EXE" "$REPO_NATIVE/bench/selfhost_formatter_exercise.iyi" > "$WORK/mut-build.log" 2>&1; then
+    echo "INVALID MUTANT: formatter exercise failed to build" >&3
+    return 0
+  fi
+  local rc=0
+  check_refusal_rows "$WORK/mut-exercise$EXE" || rc=$?
+  [ "$rc" -eq 2 ] && return 0
+  return "$rc"
+}
+prove_mutation "a macro body's text is placed on the header's first line" "$FMT" \
+  "    value = subformat(source, @token.line_number, true)" \
+  "    value = subformat(source, 1, true)" \
+  -- check_refusal_rows_mutation || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "every macro body's refusal says hosted keeps it as written" "$FMT" \
+  "    parser.macro_body_kept = kept" \
+  "    parser.macro_body_kept = true" \
+  -- check_refusal_rows_mutation || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# `a -1` with `a` a variable is a subtraction; the variables in scope follow hosted's (formatter_macro_def.fixture).
+run_fixture_proof "a -1 is not re-read as a subtraction" \
+  "        if @token.type == TokenKind::NUMBER
+          @lexer.current_pos = @token.start + 1" \
+  "        if false
+          @lexer.current_pos = @token.start + 1" \
+  "bench/fixtures/formatter_macro_def.fixture"
+run_fixture_proof "a def's variables stay in scope after it" \
+  "    @vars.pop" \
+  "    nil" \
+  "bench/fixtures/formatter_macro_def.fixture"
+run_fixture_proof "a parameter is not a variable" \
+  "      @vars.last.add(node.name)" \
+  "      nil" \
+  "bench/fixtures/formatter_macro_def.fixture"
+run_fixture_proof "a multiple assignment declares no variable" \
+  "      @vars.last.add(target.name) if target.is_a?(Var)
+      accept(target)" \
+  "      accept(target)" \
+  "bench/fixtures/formatter_macro_def.fixture"
+run_fixture_proof "an uninitialized declaration declares no variable" \
+  "    @vars.last.add(var.name) if var.is_a?(Var)" \
+  "    nil" \
+  "bench/fixtures/formatter_macro_def.fixture"
 echo "  $MUTATIONS_RUN mutation proofs run"
 
 echo

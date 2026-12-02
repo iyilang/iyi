@@ -2095,15 +2095,12 @@ pub class Formatter < Visitor
   end
 
   private def format_macro_literal_only(source : String, node : Macro) : Nil
-    # The body's text starts on the line below the header (the header's line break is not in it).
-    line = 1
-    if location = node.location
-      line = location.line_number + 1
-    end
-    value = subformat(source, line)
+    # The body's text starts on the line of its first literal token (a header may span lines, a one-line
+    # macro's body starts on the header's line), as in format_macro_contents.
+    next_macro_token
+    value = subformat(source, @token.line_number, true)
     write_line
     write(value)
-    next_macro_token
     until @token.type == TokenKind::MACRO_END
       next_macro_token
     end
@@ -2179,11 +2176,12 @@ pub class Formatter < Visitor
   # A macro body's text formatted by a formatter of its own, one level in (hosted subformat).
   # `line` is the line of this formatter's text the macro text starts on, so a syntax error in it names the
   # file's line.
-  private def subformat(source : String, line : Int32) : String
+  private def subformat(source : String, line : Int32, kept : Bool = false) : String
     parser = Parser.new(source, @filename, nil, copied_vars)
     parser.iyi_source_only = true
     first_line = @first_line + line - 1
     parser.macro_body_line = first_line
+    parser.macro_body_kept = kept
     nodes = parser.parse
     formatter = Formatter.new(source)
     formatter.first_line = first_line

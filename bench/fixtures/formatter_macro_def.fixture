@@ -67,3 +67,21 @@ macro formatter_macro_nested_markers(x)
     \{% end %}
   end
 end
+
+# The scopes follow hosted's: a def's parameter and locals leave with the def, a multiple assignment and an
+# `uninitialized` declare variables, so `name -1` is a subtraction only for a variable still in scope.
+def formatter_macro_scoped(formatter_macro_param)
+  formatter_macro_local = formatter_macro_param
+  {% if true %}
+    formatter_macro_param -1
+    formatter_macro_local -1
+  {% end %}
+end
+formatter_macro_ma, formatter_macro_mb = 1, 2
+formatter_macro_mu = uninitialized Int32
+macro formatter_macro_scopes
+  formatter_macro_param -1
+  formatter_macro_local -1
+  formatter_macro_mb -1
+  formatter_macro_mu -1
+end

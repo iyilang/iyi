@@ -2,6 +2,7 @@
 # as the hosted cleanup folds it (cleanup_transformer.cr: transform_is_a_or_responds_to keeps a literal
 # when the filter keeps the whole receiver type or none of it). The status is the number of the first
 # check that read another value, 0 otherwise.
+@[Unsafe("declares the external process exit")]
 lib LibC
   fun exit(status : Int32) : NoReturn
 end

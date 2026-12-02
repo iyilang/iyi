@@ -4093,7 +4093,8 @@ jobs:
             spec\compiler\iyi_import_spec.cr ^
             spec\compiler\semantic\iyi_spec.cr ^
             spec\compiler\iyi_derive_spec.cr ^
-            spec\compiler\compiler_spec.cr
+            spec\compiler\compiler_spec.cr ^
+            spec\compiler\iyi\cache_dir_spec.cr
 
       # Each sample documents a part of the design, and `calc` reads, so
       # every one of them is given nothing on standard input rather than

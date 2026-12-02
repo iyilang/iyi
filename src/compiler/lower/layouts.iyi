@@ -113,7 +113,7 @@ pub class GcLayouts
     if TypeQueries.extern_union?(type)
       # Hosted: a C union's fields overlap, so which one is live is runtime business; every
       # word goes in if any field could hold a pointer.
-      if vars.values.any? { |ivar| (vt = ivar.var_type) && has_inner_pointers?(vt.as(Type)) }
+      if vars.values.any? { |ivar| !ivar.var_type.nil? && has_inner_pointers?(ivar.var_type.as(Type)) }
         gc_conservative_words(struct_type, base, into)
       end
       return

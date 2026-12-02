@@ -176,16 +176,21 @@ def read_pins(path):
     return set(rows)
 
 
-def check_pins(results_path, floor_path, ceiling_path):
+def check_pins(results_path, floor_path, ceiling_path, refused_path):
     rows = json.loads(Path(results_path).read_text(encoding="utf-8"))
     actual_identical = {path for path, verdict, _ in rows if verdict == "identical"}
     actual_differs = {path for path, verdict, _ in rows if verdict == "differs"}
+    actual_refused = {path for path, verdict, _ in rows if verdict == "port_refused"}
     floor = read_pins(floor_path)
     ceiling = read_pins(ceiling_path)
+    refused = read_pins(refused_path)
+    # A file the port refuses is pinned too, so none leaves the ceiling or the floor for a refusal unseen.
     issues = [
         ("BELOW FLOOR", floor - actual_identical),
         ("NOW DIFFERS", actual_differs - ceiling),
         ("LOWER THE CEILING", ceiling - actual_differs),
+        ("NOW REFUSED", actual_refused - refused),
+        ("NO LONGER REFUSED", refused - actual_refused),
     ]
     for path in sorted(actual_identical - floor):
         print(f"  could raise the floor: {path}")
@@ -236,7 +241,7 @@ if sys.argv[1] == "check":
     sys.exit(check_pins(*sys.argv[2:]))
 
 root, driver, hosted, work = map(Path, sys.argv[2:6])
-floor_path, ceiling_path = map(Path, sys.argv[6:8])
+floor_path, ceiling_path, refused_path = map(Path, sys.argv[6:9])
 planner = load_planner(root)
 probes = (
     "src/compiler/syntax/parser.iyi",
@@ -321,9 +326,9 @@ for rel, verdict, message in rows:
         print(f"  {verdict}: {rel}: {message}")
 
 
-def run_check(floor, ceiling):
+def run_check(floor, ceiling, refused=refused_path):
     return subprocess.run([sys.executable, __file__, "check", str(results),
-                           str(floor), str(ceiling)], stdout=subprocess.PIPE,
+                           str(floor), str(ceiling), str(refused)], stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True)
 
 
@@ -335,23 +340,28 @@ if baseline.returncode not in (0, 1):
 failed = baseline.returncode != 0
 floor = read_pins(floor_path)
 ceiling = read_pins(ceiling_path)
+refused = read_pins(refused_path)
 identical = sorted(path for path, verdict, _ in rows if verdict == "identical")
 differs = sorted(path for path, verdict, _ in rows if verdict == "differs")
-if not identical or not differs:
-    print("  FAILED: need a matching file and a differing file for the pin proofs")
+refused_now = sorted(path for path, verdict, _ in rows if verdict == "port_refused")
+if not identical or not differs or not refused_now:
+    print("  FAILED: need a matching, a differing and a refused file for the pin proofs")
     sys.exit(1)
 
 proofs_run = 0
 
 
-def proof(name, mutant_floor, mutant_ceiling, expected, target):
+def proof(name, mutant_floor, mutant_ceiling, expected, target, mutant_refused=None):
     global failed, proofs_run
     proofs_run += 1
     floor_copy = work / "proof.floor"
     ceiling_copy = work / "proof.ceiling"
+    refused_copy = work / "proof.refused"
     floor_copy.write_text("".join(path + "\n" for path in sorted(mutant_floor)), encoding="utf-8")
     ceiling_copy.write_text("".join(path + "\n" for path in sorted(mutant_ceiling)), encoding="utf-8")
-    result = run_check(floor_copy, ceiling_copy)
+    mutant_refused = refused if mutant_refused is None else mutant_refused
+    refused_copy.write_text("".join(path + "\n" for path in sorted(mutant_refused)), encoding="utf-8")
+    result = run_check(floor_copy, ceiling_copy, refused_copy)
     if result.returncode == 1 and f"{expected}: {target}" in result.stdout:
         print(f"  {name}: caught ({expected}: {target}, exit 1)")
     else:
@@ -378,13 +388,17 @@ else:
 proof("differing file added to floor", floor | {differs[0]}, ceiling, "BELOW FLOOR", differs[0])
 proof("ceiling row removed", floor, ceiling - {differs[0]}, "NOW DIFFERS", differs[0])
 proof("matching file added to ceiling", floor, ceiling | {identical[0]}, "LOWER THE CEILING", identical[0])
+# A ceiling file that becomes refused leaves the ceiling only with a refused row of its own.
+proof("refused row removed", floor, ceiling, "NOW REFUSED", refused_now[0], refused - {refused_now[0]})
+proof("matching file pinned as refused", floor, ceiling, "NO LONGER REFUSED", identical[0], refused | {identical[0]})
 print(f"  {proofs_run} blocking pin proofs run")
 sys.exit(1 if failed else 0)
 PY
   if ! "$PY" "$(native_path "$WORK/whole_tree.py")" measure "$REPO_NATIVE" \
     "$WORK_NATIVE/exercise$EXE" "$(native_path "$REPO/.build/iyi$EXE")" "$WORK_NATIVE" \
     "$(native_path "$REPO/bench/selfhost_formatter_parity.floor")" \
-    "$(native_path "$REPO/bench/selfhost_formatter_differs.ceiling")"; then
+    "$(native_path "$REPO/bench/selfhost_formatter_differs.ceiling")" \
+    "$(native_path "$REPO/bench/selfhost_formatter_refused.pins")"; then
     status=1
   fi
 fi
@@ -684,7 +698,7 @@ run_fixture_proof "macro definition visitor bypassed" \
   "bench/fixtures/formatter_macro_def.fixture"
 
 run_fixture_proof "macro body of literal text kept as written" \
-  "      format_macro_literal_only(source)" \
+  "      format_macro_literal_only(source, node)" \
   "      format_macro_body(node)" \
   "bench/fixtures/formatter_macro_def.fixture"
 
@@ -697,6 +711,77 @@ run_fixture_proof "a macro body's formatter writes its nested markers unescaped"
   "    formatter.subformat_nesting = @subformat_nesting + 1" \
   "    formatter.subformat_nesting = @subformat_nesting" \
   "bench/fixtures/formatter_macro_def.fixture"
+
+run_fixture_proof "a macro definition takes no blank line around it" \
+  "    when Def, ClassDef, LibDef, TraitDef, EnumDef, ImplDef, Macro" \
+  "    when Def, ClassDef, LibDef, TraitDef, EnumDef, ImplDef" \
+  "bench/fixtures/formatter_macro_def.fixture"
+
+run_fixture_proof "a macro body's text is parsed without the variables in scope" \
+  "    parser = Parser.new(source, @filename, nil, copied_vars)" \
+  "    parser = Parser.new(source, @filename)" \
+  "bench/fixtures/formatter_macro_def.fixture"
+
+run_fixture_proof "an escaped macro expression is written unescaped in a macro body" \
+  "      write_macro_slashes
+      write(\"{{\")" \
+  "      write(\"{{\")" \
+  "bench/fixtures/formatter_macro_def.fixture"
+
+run_fixture_proof "an escaped elsif is written unescaped in a macro body" \
+  "        write_macro_slashes
+        write(\"{% elsif \")" \
+  "        write(\"{% elsif \")" \
+  "bench/fixtures/formatter_macro_def.fixture"
+
+run_fixture_proof "an escaped else is written unescaped in a macro body" \
+  "        write_macro_slashes
+        write(\"{% else %}\")" \
+  "        write(\"{% else %}\")" \
+  "bench/fixtures/formatter_macro_def.fixture"
+
+run_fixture_proof "a backslash in nested macro text keeps one escape level" \
+  "    raw = raw.gsub(\"\\\\\", \"\\\\\" * (@subformat_nesting + 1)) if @subformat_nesting > 0" \
+  "    raw = raw" \
+  "bench/fixtures/formatter_macro_def.fixture"
+
+# Hosted keeps a macro body that does not parse as code as written; the port has no rescue, so it refuses the
+# file by name, at the file's line of the error (the body of `braces_and_e`, `a {b} c`).
+MACRO_TEXT_FIXTURE="bench/fixtures/syntax_macro_text_splits.iyi"
+check_macro_body_refusal() {
+  local driver="$1" rc=0
+  "$driver" "$(native_path "$REPO/$MACRO_TEXT_FIXTURE")" > "$WORK/refusal.out" 2> "$WORK/refusal.err" || rc=$?
+  case "$rc" in
+    126|127|137|143) echo "INVALID: formatter could not run on $MACRO_TEXT_FIXTURE (exit $rc)" >&3; return 2 ;;
+  esac
+  if [ "$rc" -ne 0 ] && grep -q "syntax_macro_text_splits.iyi:11:9: unexpected token: \"c\" (in a macro body the self-hosted formatter cannot read as code" "$WORK/refusal.err"; then
+    return 0
+  fi
+  echo "  DETECTED: $MACRO_TEXT_FIXTURE: refusal not named at line 11 (exit $rc): $(head -1 "$WORK/refusal.err")" >&3
+  return 1
+}
+if check_macro_body_refusal "$WORK/exercise$EXE" 3>&1; then
+  echo "  macro body refusal: named at $MACRO_TEXT_FIXTURE:11"
+else
+  echo "  FAILED: macro body refusal is not named at $MACRO_TEXT_FIXTURE:11"
+  status=1
+fi
+check_macro_body_refusal_mutation() {
+  rm -f "$WORK/mut-exercise$EXE"
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-exercise$EXE" "$REPO_NATIVE/bench/selfhost_formatter_exercise.iyi" > "$WORK/mut-build.log" 2>&1; then
+    echo "INVALID MUTANT: formatter exercise failed to build" >&3
+    return 0
+  fi
+  local rc=0
+  check_macro_body_refusal "$WORK/mut-exercise$EXE" || rc=$?
+  [ "$rc" -eq 2 ] && return 0
+  return "$rc"
+}
+prove_mutation "a macro body's syntax error names the body's line" "$FMT" \
+  "    parser.macro_body_line = first_line" \
+  "    parser.macro_body_line = 0" \
+  -- check_macro_body_refusal_mutation || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 echo "  $MUTATIONS_RUN mutation proofs run"
 
 echo

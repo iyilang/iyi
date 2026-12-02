@@ -432,28 +432,28 @@ panicked_mutant_at_expected() {
 body_prove prove_mutation "a union body's refusal does not say where Panicked comes from" "$MAIN_VISITOR" \
   '      if extra.any? { |member| member.full_name == "Panicked" }' \
   '      if false' -- panicked_mutant_at_expected || status=1
-# A body that is not a union (bodies_return_mismatch.iyi) and a `return` value (bodies_return_value_mismatch.iyi)
-# outside the declared return type: hosted and the port refuse each with hosted's frozen-type text, the method
-# named by its owner and the type outside the declared one on a line of its own (bindings.cr:162-177).
-return_mismatch_note='String is not in the declared type'
+# A body that is not a union (bodies_return_mismatch.iyi), a `return` value (bodies_return_value_mismatch.iyi) and a
+# union body against a declared class with a subclass (bodies_return_virtual.iyi) outside the declared return type:
+# hosted and the port refuse each with hosted's frozen-type text, the method named by its owner, the declared type
+# as written (not its virtual form) and the types outside it on a line of their own (bindings.cr:162-177).
 return_mismatch_at_expected() {
   if "$1" "$(native_path "$REPO/bench/fixtures/$2.iyi")" -o "$WORK_NATIVE/$2.native" --pipeline typed --prelude --probe-phase > "$WORK/$2.port.log" 2>&1; then
     return 1
   fi
-  grep -Fxq "iyi: panic: $3" "$WORK/$2.port.log" && grep -Fxq "$return_mismatch_note" "$WORK/$2.port.log"
+  grep -Fxq "iyi: panic: $3" "$WORK/$2.port.log" && grep -Fxq "$4" "$WORK/$2.port.log"
 }
 for return_case in \
-  'bodies_return_mismatch|method BodiesReturnOwner#label must return Int32 but it is returning String' \
-  'bodies_return_value_mismatch|method BodiesReturnValue.pick must return Int32 but it is returning String'; do
-  return_fixture="${return_case%%|*}"
-  return_line="${return_case#*|}"
+  'bodies_return_mismatch;method BodiesReturnOwner#label must return Int32 but it is returning String;String is not in the declared type' \
+  'bodies_return_value_mismatch;method BodiesReturnValue.pick must return Int32 but it is returning String;String is not in the declared type' \
+  'bodies_return_virtual;method ::bodies_virtual_pick must return BodiesVirtualBase but it is returning (BodiesVirtualChild | String);BodiesVirtualChild and String are not in the declared type'; do
+  IFS=';' read -r return_fixture return_line return_note <<< "$return_case"
   if "$IYI" build --no-codegen "$REPO_NATIVE/bench/fixtures/$return_fixture.iyi" > "$WORK/$return_fixture.hosted.log" 2>&1 ||
      ! grep -Fxq "Error: $return_line" "$WORK/$return_fixture.hosted.log" ||
-     ! grep -Fxq "$return_mismatch_note" "$WORK/$return_fixture.hosted.log"; then
+     ! grep -Fxq "$return_note" "$WORK/$return_fixture.hosted.log"; then
     echo "  FAIL: hosted did not refuse $return_fixture with its message"
     status=1
   fi
-  if ! return_mismatch_at_expected "$WORK/leaf_bad.compiler$EXE" "$return_fixture" "$return_line"; then
+  if ! return_mismatch_at_expected "$WORK/leaf_bad.compiler$EXE" "$return_fixture" "$return_line" "$return_note"; then
     echo "  FAIL: port did not refuse $return_fixture with hosted's message"
     cat "$WORK/$return_fixture.port.log"
     status=1
@@ -466,11 +466,15 @@ return_mismatch_mutant_at_expected() {
 body_prove prove_mutation "a body that is not a union is refused without the type outside the declared one" "$MAIN_VISITOR" \
   '    members = body.is_a?(UnionType) ? body.as(UnionType).union_types : [body]' \
   '    members = body.is_a?(UnionType) ? body.as(UnionType).union_types : [] of Type' -- return_mismatch_mutant_at_expected \
-  bodies_return_mismatch 'method BodiesReturnOwner#label must return Int32 but it is returning String' || status=1
+  bodies_return_mismatch 'method BodiesReturnOwner#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "a returned value's refusal names its class method as a top-level def" "$MAIN_VISITOR" \
   '            return refuse(node, return_mismatch(cd, @scope, expected_ret, value_t.as(Type)))' \
   '            return refuse(node, return_mismatch(cd, nil, expected_ret, value_t.as(Type)))' -- return_mismatch_mutant_at_expected \
-  bodies_return_value_mismatch 'method BodiesReturnValue.pick must return Int32 but it is returning String' || status=1
+  bodies_return_value_mismatch 'method BodiesReturnValue.pick must return Int32 but it is returning String' 'String is not in the declared type' || status=1
+body_prove prove_mutation "a declared class is named and held in its virtual form" "$MAIN_VISITOR" \
+  '      member.is_a?(VirtualType) ? member.as(VirtualType).base_type : member' \
+  '      member' -- return_mismatch_mutant_at_expected \
+  bodies_return_virtual 'method ::bodies_virtual_pick must return BodiesVirtualBase but it is returning (BodiesVirtualChild | String)' 'BodiesVirtualChild and String are not in the declared type' || status=1
 class_self_return_at_expected() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
   fixture="$REPO/bench/fixtures/sem_bodies_class_self_return.iyi"

@@ -5905,10 +5905,20 @@ pub class MainVisitor < TypeNodeHost
   # The refusal of a body or a `return` value whose type the declared return type does not hold, in the hosted
   # Def#raise_frozen_type text (bindings.cr:162-177): the members outside the declared type (the value itself
   # when it is not a union) are named on their own, and `Panicked` says where it comes from (a group task's value).
+  # Hosted's frozen type is a declared class as written, not its virtual form (`R14Base`, not `R14Base+`), so a
+  # subclass of a declared class is outside it too; a declared metaclass stays virtual (`VBase+.class`) there.
   def return_mismatch(definition : Def, owner : Type?, declared : Type, body : Type) : String
-    held = declared.is_a?(UnionType) ? declared.as(UnionType).union_types : [declared]
+    held = (declared.is_a?(UnionType) ? declared.as(UnionType).union_types : [declared]).map do |member|
+      member.is_a?(VirtualType) ? member.as(VirtualType).base_type : member
+    end
     members = body.is_a?(UnionType) ? body.as(UnionType).union_types : [body]
     extra = members.reject { |member| held.includes?(member) }
+    declared_name = held.first.full_name
+    if held.size > 1
+      names = held.map(&.full_name).reject { |name| name == "Nil" }.sorted
+      names << "Nil" if names.size < held.size
+      declared_name = "(#{names.join(" | ")})"
+    end
     reference = if owner.nil? || owner == @program
                   "::#{definition.name}"
                 elsif owner.is_a?(MetaclassType)
@@ -5918,7 +5928,7 @@ pub class MainVisitor < TypeNodeHost
                 else
                   "#{owner.full_name}##{definition.name}"
                 end
-    message = "method #{reference} must return #{declared.full_name} but it is returning #{body.full_name}"
+    message = "method #{reference} must return #{declared_name} but it is returning #{body.full_name}"
     unless extra.empty?
       message += "\n#{extra.map(&.full_name).join(" and ")} #{extra.size == 1 ? "is" : "are"} not in the declared type"
       if extra.any? { |member| member.full_name == "Panicked" }

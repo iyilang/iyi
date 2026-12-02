@@ -1155,6 +1155,11 @@ if "$IYI" doc --json "$WORK/doc-invalid-type" > doc-invalid-type.out 2>&1; then
 fi
 grep -Fq 'must return Int32 but it is returning String' doc-invalid-type.out || {
   echo "package documentation hid the type error:"; cat doc-invalid-type.out; exit 1; }
+if "$IYI" doc "$WORK/doc-invalid-type/bad.iyi" > doc-invalid-module.out 2>&1; then
+  echo "a module with an invalid return type was accepted"; exit 1
+fi
+grep -Fq 'must return Int32 but it is returning String' doc-invalid-module.out || {
+  echo "module documentation hid the type error:"; cat doc-invalid-module.out; exit 1; }
 
 # A mixed-case module is outside the module grammar, including on a
 # case-insensitive filesystem. It must be refused rather than documented

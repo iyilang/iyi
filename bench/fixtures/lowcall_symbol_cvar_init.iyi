@@ -1,9 +1,10 @@
 # Hosted types every instance-variable initializer, then every class-variable initializer, before the definition
 # probes (InstanceVarsInitializerVisitor, then visit_class_vars_initializers, which types an owner's simple literals
 # before its other values). So the table starts `:ivar_after` (an instance variable written last), `:classvar` (a
-# literal written after `@@pick`), `:complex`, `:other`, and only then `:in_def`, which the probe of `K.other` types.
+# literal written after `@@pick`), `:complex` (a parenthesised value, not a simple literal), and only then `:in_def`,
+# which the probe of `K.other` types.
 class K
-  @@pick : Symbol = 1 > 2 ? :complex : :other
+  @@pick : Symbol = (:complex)
   @@cv : Symbol = :classvar
   @iv : Symbol = :ivar_after
 

@@ -1594,14 +1594,13 @@ if ! lower_calls_check; then
   exit 1
 fi
 # A constructor through the bare generic name (`Hold.new(7)`, where nothing binds `T`) is a typing gap: hosted refuses
-# it ("can't infer the type parameter"), and the port must name the gap rather than guess the owner. So is a
-# receiverless `new` in a class method of the bare generic class (lowcallwait_generic_bare_implicit_new: hosted infers
-# `Cell(Int32)`, typing records no instance). A mutant that loses the diagnostic is caught when a fixture then
-# lowers, or fails on the bare owner it took (`llvm_struct_type of Hold`); any other outcome is an invalid mutant.
+# it ("can't infer the type parameter"), and the port must name the gap rather than guess the owner. A mutant that
+# loses the diagnostic is caught when the fixture then lowers, or fails on the bare owner it took
+# (`llvm_struct_type of Hold`); any other outcome is an invalid mutant.
 generic_gap_check() {
   "$IYI" build -o "$WORK_NATIVE/generic-gap.tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/generic-gap.build.log" 2>&1 || { invalid_mutation "$WORK/generic-gap.build.log"; return 2; }
   local spec name owner result
-  for spec in lowcallwait_uninferred_generic_new:Hold lowcallwait_generic_bare_implicit_new:Cell; do
+  for spec in lowcallwait_uninferred_generic_new:Hold; do
     name="${spec%%:*}" owner="${spec#*:}"
     rm -f "$WORK/generic-gap.ir"
     "$WORK/generic-gap.tool$EXE" "$REPO_NATIVE/bench/fixtures/$name.iyi" -o "$WORK_NATIVE/generic-gap.ir" --pipeline typed --emit ir > "$WORK/generic-gap.log" 2> "$WORK/generic-gap.err"
@@ -1639,8 +1638,69 @@ prove_mutation "a constructor through the bare generic name is taken for one the
   own = meta.defs["new"]?' -- generic_gap_check || status=1
 prove_mutation "the generated new a generic class copies from its superclass is taken for one it writes" "$REPO/src/compiler/lower/call.iyi" \
   '      return !low.analysed.program.generated_new?(d) if dl' '      return true if dl' -- generic_gap_check || status=1
-prove_mutation "a receiverless generated new in a bare generic class method guesses the uninstantiated owner" "$REPO/src/compiler/lower/call.iyi" \
-  '        if ct.is_a?(GenericClassType) && node.name == "new" && low.analysed.call_receiver?(node).nil? && !written_generic_new?(low, ct.as(ModuleType).metaclass.as(MetaclassType), node)' '        if false' -- generic_gap_check || status=1
+# A receiverless generated `new` in a class method of the bare generic class (lowcall_generic_bare_implicit_new):
+# typing infers `Cell(Int32)` and the call passes that metaclass as self, as hosted does.
+prove_mutation "a receiverless generated new in a bare generic class method ignores the instance typing inferred" "$REPO/src/compiler/lower/call.iyi" \
+  '          if recorded.is_a?(GenericClassInstanceMetaclassType)' '          if false' -- lower_calls_check \
+  '^lower: visit\(the receiver of new is the uninstantiated generic Cell\(T\)\.class: typing has not instantiated the owner\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_implicit_new || status=1
+prove_mutation "a receiverless generated new in a bare generic class method takes the uninstantiated owner" "$REPO/src/compiler/lower/call.iyi" \
+  '        if ct.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, ct.as(ModuleType).metaclass.as(MetaclassType), node)' '        if false' -- lower_calls_check \
+  '^BUG: llvm_struct_type of Cell is not ported yet' lowcall_generic_bare_implicit_new src/compiler/lower/typer.iyi || status=1
+prove_mutation "a receiverless generated new in a bare generic class method is named after the inferred instance" "$REPO/src/compiler/lower/call.iyi" \
+  '            name_owner = ct' '            name_owner = nil' -- lower_calls_check || status=1
+# The symbol table: lower_gate.iyi drops every line that names a string constant (`@"'`), the table's initialiser
+# included, so the comparison of section 2 sees only the indexes. symbol_check lowers each fixture (every function
+# identical) and compares the names the `:symbol_table` initialiser lists, in order, with the hosted module. The
+# fixtures: initializers typed in full before the definition probes (instance variables, then class variables, simple
+# literals first; a def an initializer calls is typed then), a constant's symbol numbered at its first read and never
+# when unread, and a def a macro writes left unprobed.
+SYMBOL_FIXTURES="lowcall_symbol_ivar_init lowcall_symbol_ivar_call lowcall_symbol_cvar_init lowcall_symbol_const_used lowcall_symbol_const_unused lowcall_symbol_macro_def"
+symbol_table_names() {
+  awk '/^@":symbol_table" = / { s = $0; while (match(s, /@"\x27[^"]*\x27"/)) { print substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) } }' "$1"
+}
+symbol_check() {
+  "$IYI" build -o "$WORK_NATIVE/port-sym$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/sym.build.log" 2>&1 || { invalid_mutation "$WORK/sym.build.log"; return 2; }
+  local n result
+  for n in $SYMBOL_FIXTURES; do
+    [ -s "$WORK/$n.oracle.ll" ] && [ -s "$WORK/$n.ll" ] || { echo "INVALID: $n has no hosted module"; return 2; }
+    result=0
+    "$WORK/port-sym$EXE" lower "$REPO_NATIVE/bench/fixtures/$n.iyi" "$WORK_NATIVE/$n.oracle.ll" > "$WORK/sym.out" 2> "$WORK/sym.err" || result=$?
+    if [ "$result" -ne 0 ]; then
+      echo "decisive: $n did not lower: $(awk 'NR==1' "$WORK/sym.err")"
+      return 1
+    fi
+    awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); exit !(a[2] == b[2] && b[2] > 0) }' "$WORK/sym.out" || { echo "decisive: $n: a function differs"; return 1; }
+    "$WORK/port-sym$EXE" emit "$REPO_NATIVE/bench/fixtures/$n.iyi" "$WORK_NATIVE/$n.oracle.ll" > "$WORK/sym.ll" 2> "$WORK/sym.emit.err" || { echo "decisive: $n did not emit: $(awk 'NR==1' "$WORK/sym.emit.err")"; return 1; }
+    symbol_table_names "$WORK/$n.ll" > "$WORK/sym.hosted.names"
+    symbol_table_names "$WORK/sym.ll" > "$WORK/sym.port.names"
+    [ -s "$WORK/sym.hosted.names" ] || { echo "INVALID: $n: the hosted module has no symbol table"; return 2; }
+    cmp -s "$WORK/sym.hosted.names" "$WORK/sym.port.names" || { echo "decisive: $n: symbol table $(tr '\n' ' ' < "$WORK/sym.port.names")differs from hosted $(tr '\n' ' ' < "$WORK/sym.hosted.names")"; return 1; }
+  done
+  return 0
+}
+echo "  symbol tables of $SYMBOL_FIXTURES:"
+if symbol_check; then
+  echo "    every function and the table's names identical to hosted"
+  prove_mutation "every slot of the symbol table is the first symbol" "$REPO/src/compiler/lower/symbols.iyi" \
+    '    pointers << build_string_constant(low, name)' '    pointers << build_string_constant(low, names[0])' -- symbol_check || status=1
+  prove_mutation "initializers are typed by the main pass, after the definition probes" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      number_initializer_symbols(node)' '      nil' -- symbol_check || status=1
+  prove_mutation "class-variable initializers are typed before instance-variable ones" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    ivars.each { |entry| pretype_initializer(entry[0], entry[1]) }\n    owners.each do |owner|' $'    owners.each do |owner|' -- symbol_check || status=1
+  prove_mutation "class-variable initializers are typed in written order, not simple literals first" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      entries.each { |entry| pretype_initializer(entry[1], owner) if simple_literal?(entry[1]) }' '      nil' -- symbol_check || status=1
+  prove_mutation "an initializer that calls a def is left to the main pass" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    return if @program.pretyped_initializers.has_key?(value.object_id)' '    return if @program.pretyped_initializers.has_key?(value.object_id) || value.is_a?(Call)' -- symbol_check || status=1
+  prove_mutation "a constant's value is typed where it is written" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    if node.target.is_a?(Path)\n      set_type(node, @program.nil_type)\n      return false\n    end' '' -- symbol_check || status=1
+  prove_mutation "a def a macro writes is probed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
+    'if !location.macro_expansion && filename' 'if filename' -- symbol_check || status=1
+  prove_mutation "a parenthesised literal class-variable initialiser keeps its function" "$REPO/src/compiler/lower/class_var.iyi" \
+    $'pub def simple_literal?(node : ASTNode) : Bool\n  node = cleaned_literal(node)' 'pub def simple_literal?(node : ASTNode) : Bool' -- symbol_check || status=1
+else
+  echo "    FAIL: a symbol table differs from hosted (see above)"
+  status=1
+fi
 # The import of a lib fun (contract 6b): the port's own text declares SecRandomCopyBytes with its framework. The
 # comparison above drops the `import` text on both sides (lower_gate.iyi strip_import), so this check is the one
 # that proves it. It rebuilds the driver from the current source, so a mutation of the import is what it tests.

@@ -1981,8 +1981,10 @@ pub class SemanticProgram < NonGenericModuleType
   # Program#symbols, which MainVisitor#visit(SymbolLiteral) adds to): a symbol's value is its index here.
   getter symbols : Array(String) = [] of String
   @symbol_indexes : Hash(String, Int32) = Hash(String, Int32).new
-  # Set once the initializer pre-pass (MainVisitor#number_initializer_symbols) has numbered its symbols.
+  # Set once the initializer pre-pass (MainVisitor#number_initializer_symbols) has typed the initializers.
   property initializer_symbols_numbered : Bool = false
+  # The initializer values (object_id) that pre-pass typed; the class-body visit reuses their types.
+  getter pretyped_initializers : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
 
   def add_symbol(name : String) : Nil
     return if @symbol_indexes.has_key?(name)
@@ -6127,7 +6129,8 @@ pub class TopLevelVisitor < Visitor
       end
       @pending_ivars << PendingIvar.new(type, var_name, decl.declared_type)
 
-      setter = Def.new("#{field_name}=", [Arg.new("value")], Nop.new)
+      # Hosted type_declaration_visitor.cr:220: the setter is the struct_or_union_set primitive.
+      setter = Def.new("#{field_name}=", [Arg.new("value")], Primitive.new("struct_or_union_set"))
       setter.visibility = Visibility::Public
       setter.location = decl.location
       type.add_def(setter)

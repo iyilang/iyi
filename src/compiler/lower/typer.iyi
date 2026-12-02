@@ -450,6 +450,10 @@ pub class LowerTyper
     else
       @struct_cache[key] = named
     end
+    if type.is_a?(NonGenericClassType) && TypeQueries.extern_union?(type)
+      @table.set_body(named, c_union_fields(type), false)
+      return named
+    end
     id_in_front = !type.struct? && !@iyi_layout
     fields = [] of IrType
     if id_in_front
@@ -461,10 +465,35 @@ pub class LowerTyper
     ivars.each do |ivar_name, ivar|
       var_type = ivar.var_type
       raise "BUG: instance variable #{ivar_name} of #{type.full_name} has no type yet (declarations slice)" if var_type.nil?
-      fields << llvm_embedded_type(var_type.as(Type), wants_size)
+      fields << (TypeQueries.extern?(type) ? llvm_embedded_c_type(var_type.as(Type), wants_size) : llvm_embedded_type(var_type.as(Type), wants_size))
     end
     @table.set_body(named, fields, false)
     named
+  end
+
+  # The hosted `create_llvm_c_union_struct_type`: an array of integers as wide as the most
+  # aligned field's alignment, covering that field's size, then the bytes up to the largest
+  # field's size. A Void field takes no room.
+  def c_union_fields(type : NonGenericClassType) : Array(IrType)
+    max_size = 0_i64
+    max_align = 0
+    max_align_type_size = 0_i64
+    type.all_instance_vars.each do |ivar_name, ivar|
+      var_type = ivar.var_type
+      raise "BUG: field #{ivar_name} of #{type.full_name} has no type yet (declarations slice)" if var_type.nil?
+      next if var_type.is_a?(VoidType)
+      field = llvm_embedded_c_type(var_type.as(Type), true)
+      size = size_of(field)
+      align = align_of(field)
+      max_size = size if size > max_size
+      if align > max_align
+        max_align = align
+        max_align_type_size = size
+      end
+    end
+    fields = [@table.array_of(@table.int(max_align * 8), max_align_type_size // max_align)] of IrType
+    fields << @table.array_of(@table.int(8), max_size - max_align_type_size) if max_align_type_size < max_size
+    fields
   end
 
   # The hosted mixed union (`create_llvm_type(MixedUnionType)`, unions.cr): a struct of

@@ -915,8 +915,8 @@ path_fold_check() {
   awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); if (a[2] != b[2] || b[2] == 0 || c[2] != 1) bad=1; n++ } END { exit (bad || n == 0) }' "$WORK/const-pathfold-mut.out"
 }
 prove_mutation "an integer constant's fold does not read constant paths" "$REPO/src/compiler/lower/const.iyi" \
-  '  result = MathInterpreter.new(nil, ConstPaths.new(low, namespace.as(ModuleType))).interpret(const.value)' \
-  '  result = MathInterpreter.new.interpret(const.value)' -- path_fold_check || status=1
+  '  MathInterpreter.new(nil, ConstPaths.new(low, namespace.as(ModuleType))).interpret(const.value)' \
+  '  MathInterpreter.new.interpret(const.value)' -- path_fold_check || status=1
 # Every path a fold reads is looked up from the namespace of the constant being folded (hosted math_interpreter.cr:171),
 # also inside another constant's value: lowconst_path_scope (`Y` is not visible from B, so B::Z is initialised at run
 # time by `~B::Z:const_init`) and lowconst_path_scope_fold (`Y` is B::Y, so B::Z folds to 22) are in
@@ -924,28 +924,32 @@ prove_mutation "an integer constant's fold does not read constant paths" "$REPO/
 prove_mutation "a fold resolves a path where it is written, not from the folded constant's namespace" "$REPO/src/compiler/lower/const.iyi" \
   '    target = low.analysed.program.lookup_type_path?(path, namespace)' '    target = low.analysed.target_const?(path)' -- lower_core_check || status=1
 prove_mutation "an integer operator constant whose fold fails is refused as foldable" "$REPO/src/compiler/lower/const.iyi" \
-  '      return unless type.nil? || integer_or_enum?(type.as(Type)) || target.nil?' '      return unless type.nil? || target.nil?' -- lower_core_check lowconst_path_scope '^lower: constant B::Z is an operator call: ' || status=1
+  '          return unless folded.is_a?(MathError) && folded.as(MathError).refused' '          return unless folded.is_a?(MathError)' -- lower_core_check lowconst_path_scope '^lower: constant B::Z is an operator call: ' || status=1
 
 # A primitive operator on constants is folded by LLVM's builder in the hosted initialiser, which the port's builder
-# does not do for a float: the float division stays refused by name even though `/` has a def.
-primitive_operator_check() {
+# does not do for a float: the float division stays refused by name even though `/` has a def. An integer operator
+# constant whose fold the port refused (wait_lowconst_call_operand: hosted may expand the call `two` as a macro) is
+# refused by name too.
+operator_refusal_check() {
+  local fixture="${1:-wait_lowconst_float_fraction}" name="${2:-FRACTION}"
   if ! "$IYI" build -o "$WORK_NATIVE/const-primop-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/const-primop-mut.log" 2>&1; then
     cat "$WORK/const-primop-mut.log" | tee "$WORK/m.invalid"
     return 2
   fi
   local result=0
-  "$WORK/const-primop-mut$EXE" emit "$REPO_NATIVE/bench/fixtures/wait_lowconst_float_fraction.iyi" "$WORK_NATIVE/lowconst_float_nan.oracle.ll" > "$WORK/const-primop-mut.out" 2>"$WORK/const-primop-mut.err" || result=$?
+  "$WORK/const-primop-mut$EXE" emit "$REPO_NATIVE/bench/fixtures/$fixture.iyi" "$WORK_NATIVE/lowconst_float_nan.oracle.ll" > "$WORK/const-primop-mut.out" 2>"$WORK/const-primop-mut.err" || result=$?
   [ "$result" -eq 0 ] && return 1
-  if expected_refusal "$result" "$WORK/const-primop-mut.err" src/compiler/lower/pending.iyi '^lower: constant FRACTION is an operator call: '; then
+  if expected_refusal "$result" "$WORK/const-primop-mut.err" src/compiler/lower/pending.iyi "^lower: constant $name is an operator call: "; then
     return 0
   fi
-  echo 'INVALID: primitive-operator probe failed outside its expected refusal'
+  echo "INVALID: $fixture: operator probe failed outside its expected refusal"
   cat "$WORK/const-primop-mut.err"
   return 2
 }
 prove_mutation "a primitive operator constant is initialised at run time instead of refused" "$REPO/src/compiler/lower/const.iyi" \
-  '      return unless type.nil? || integer_or_enum?(type.as(Type)) || target.nil? || target.as(Def).body.is_a?(Primitive)' \
-  '      return unless type.nil? || integer_or_enum?(type.as(Type)) || target.nil?' -- primitive_operator_check || status=1
+  '          return unless target.as(Def).body.is_a?(Primitive)' '          return' -- operator_refusal_check || status=1
+prove_mutation "an integer operator constant the port's fold refused is initialised at run time" "$REPO/src/compiler/lower/const.iyi" \
+  '          return unless folded.is_a?(MathError) && folded.as(MathError).refused' '          return' -- operator_refusal_check wait_lowconst_call_operand X || status=1
 
 float_zero_division_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/const-float-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/const-float-mut.log" 2>&1; then
@@ -1222,7 +1226,7 @@ fi
 # storage, and a store writes the value's holes as zero (over a zeroed slot past IYI_HOLES_MAX holes). Each fixture
 # must lower to the hosted module, every function and the module, for darwin arm64, x86_64 SysV and Win64; a
 # broken copy of any of those steps makes a function differ, and its first differing line decides.
-INDIRECT_FIXTURES="lower_indirect_calls lower_indirect_argument lower_indirect_result lower_indirect_block lower_indirect_widen lower_indirect_defer lower_indirect_holes64 lower_indirect_extern"
+INDIRECT_FIXTURES="lower_indirect_calls lower_indirect_argument lower_indirect_result lower_indirect_block lower_indirect_widen lower_indirect_defer lower_indirect_holes64 lower_indirect_extern lower_extern_field_set"
 INDIRECT_TARGETS="darwin:aarch64-apple-darwin sysv:x86_64-unknown-linux-gnu win64:x86_64-pc-windows-msvc"
 indirect_oracles() {
   local name spec tag
@@ -1341,6 +1345,17 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
     '    return false if TypeQueries.extern?(type)' '    nil' -- indirect_mutant_check || status=1
   prove_mutation "a C struct is named without its struct. prefix" "$REPO/src/compiler/lower/typer.iyi" \
     $'    name = "#{TypeQueries.extern_union?(type) ? "union" : "struct"}.#{name}" if TypeQueries.extern?(type)\n' '' -- indirect_mutant_check || status=1
+  prove_mutation "a def's symbol names a C struct without its struct. prefix" "$REPO/src/compiler/lower/fun.iyi" \
+    $'  return "#{TypeQueries.extern_union?(t) ? "union" : "struct"}.#{name}" if TypeQueries.extern?(t)\n' '' -- indirect_mutant_check || status=1
+  # lower_extern_field_set: a C struct or union field setter stores into the field (hosted struct_or_union_set).
+  prove_mutation "a C struct field setter has an empty body" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '[Arg.new("value")], Primitive.new("struct_or_union_set"))' '[Arg.new("value")], Nop.new)' -- indirect_mutant_check || status=1
+  prove_mutation "nil stored into a C pointer field is not a null pointer" "$REPO/src/compiler/lower/primitives.iyi" \
+    '    if arg_types[0].is_a?(NilType)' '    if false' -- indirect_mutant_check || status=1
+  prove_mutation "a C union field is addressed at its declaration index" "$REPO/src/compiler/lower/instance_var.iyi" \
+    '  index = TypeQueries.extern_union?(owner) ? 0 : instance_var_index_in(owner, name, vars)' '  index = instance_var_index_in(owner, name, vars)' -- indirect_mutant_check || status=1
+  prove_mutation "a C union is laid out as a struct of its fields" "$REPO/src/compiler/lower/typer.iyi" \
+    '    if type.is_a?(NonGenericClassType) && TypeQueries.extern_union?(type)' '    if false' -- indirect_mutant_check || status=1
 else
   echo "    FAIL: values passed through memory do not lower to the hosted module (see above)"
   status=1
@@ -1625,10 +1640,9 @@ prove_mutation "a symbol typed again is numbered again" "$REPO/src/compiler/sema
 # The symbol table itself: lower_gate.iyi drops every line that names a string constant (`@"'`), the table's
 # initialiser included, so the function comparison sees only the indexes. symbol_check compares, for each fixture,
 # every function (lower) and the names the `:symbol_table` initialiser lists, in order, against the hosted module.
-# The fixtures: initializer symbols before the definition probes (instance variables, then class variables, simple
-# literals first), a constant's symbol numbered at its first read and never when unread, and a def a macro writes
-# left unprobed.
-SYMBOL_FIXTURES="lower_symbol_order lower_symbol lower_symbol_ivar_init lower_symbol_cvar_init lower_symbol_const_used lower_symbol_const_unused lower_symbol_macro_def"
+# The initializer, constant and macro orders are checked by the calls gate (lowcall_symbol_*: its driver keeps the
+# instance-variable initializers `new` runs).
+SYMBOL_FIXTURES="lower_symbol_order lower_symbol"
 symbol_table_names() {
   awk '/^@":symbol_table" = / { s = $0; while (match(s, /@"\x27[^"]*\x27"/)) { print substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) } }' "$1"
 }
@@ -1657,16 +1671,6 @@ if symbol_check; then
   echo "    every function and the table's names identical to hosted"
   prove_mutation "every slot of the symbol table is the first symbol" "$REPO/src/compiler/lower/symbols.iyi" \
     '    pointers << build_string_constant(low, name)' '    pointers << build_string_constant(low, names[0])' -- symbol_check || status=1
-  prove_mutation "initializer symbols are numbered by the main pass, after the definition probes" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      number_initializer_symbols(node)' '      nil' -- symbol_check || status=1
-  prove_mutation "class-variable initializers are numbered before instance-variable ones" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    ivars.each { |value| value.accept(numberer) }\n    owners.each do |owner|' $'    owners.each do |owner|' -- symbol_check || status=1
-  prove_mutation "class-variable initializers are numbered in written order, not simple literals first" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      entries.each { |entry| entry[1].accept(numberer) if simple_literal?(entry[1]) }' '      nil' -- symbol_check || status=1
-  prove_mutation "a constant's value is typed where it is written" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    if node.target.is_a?(Path)\n      set_type(node, @program.nil_type)\n      return false\n    end' '' -- symbol_check || status=1
-  prove_mutation "a def a macro writes is probed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
-    'if !location.macro_expansion && filename' 'if filename' -- symbol_check || status=1
 else
   echo "    FAIL: a symbol table differs from hosted (see above)"
   status=1

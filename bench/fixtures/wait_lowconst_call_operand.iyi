@@ -1,0 +1,16 @@
+# An integer operator constant whose operand is a call: hosted MathInterpreter may expand the call as a macro, which
+# the port's fold does not run, so the port refuses the constant by name instead of initialising it at run time.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+def two : Int32
+  2
+end
+
+X = two + 1
+LibC.exit(X)

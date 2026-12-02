@@ -29,7 +29,7 @@ module compiler/lower/class_var
 # address through it, and the caller loads that address. Refused by name: the thread-pointer form the hosted code uses
 # under the iyi prelude on Linux, and the Windows general-dynamic model.
 
-import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, CharLiteral, ClassDef, ModuleDef, NilLiteral, NumberLiteral, SymbolLiteral, TypeDeclaration}
+import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, CharLiteral, ClassDef, Expressions, ModuleDef, NilLiteral, NumberLiteral, SymbolLiteral, TypeDeclaration}
 import compiler/ir/values::{Value}
 import compiler/ir/inst::{Attribute, Inst, Op, CallConv}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
@@ -196,12 +196,22 @@ end
 
 # A literal initialiser the hosted code stores at the declaration with no function (`simple_literal?` with a
 # primitive value): a Bool, Char, number or symbol literal. The hosted initializer discards the function
-# when the value is constant and the node is a simple literal (class_var.cr:169-188).
+# when the value is constant and the node is a simple literal (class_var.cr:169-188). Codegen sees the node cleanup
+# left, so a parenthesised literal `(:a)` is the literal (cleanup_transformer.cr transform(Expressions)).
 pub def simple_literal?(node : ASTNode) : Bool
+  node = cleaned_literal(node)
   if node.is_a?(BoolLiteral) || node.is_a?(CharLiteral) || node.is_a?(SymbolLiteral)
     return true
   end
   node.is_a?(NumberLiteral)
+end
+
+# The one expression a list of one leaves after cleanup (hosted `single_expression?`, applied until none is left).
+pub def cleaned_literal(node : ASTNode) : ASTNode
+  while node.is_a?(Expressions) && node.as(Expressions).expressions.size == 1
+    node = node.as(Expressions).expressions[0]
+  end
+  node
 end
 
 # A nil initializer of a nilable proc needs no initialization function. Its
@@ -321,6 +331,7 @@ pub def simple_cvar_global(low : Lowerer, cvar : MetaTypeVar, name : String, ir 
   if g = st.global
     return g.as(Global)
   end
+  node = cleaned_literal(node)
   value = nil
   if node.is_a?(SymbolLiteral)
     value = low.builder.const_int(ir, symbol_index(low, node.as(SymbolLiteral).value).to_i64)

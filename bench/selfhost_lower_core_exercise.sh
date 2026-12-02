@@ -1050,13 +1050,13 @@ fixture_mutant_check() {
 
 # An enum member's written value is folded as hosted interpret_enum_value folds it (lowconst_enum_sibling): in the
 # enum's base type, its paths read from the enum. The port's old rule, a literal or else the next implicit value, gives
-# Mix 6 instead of 5.
+# Mix 6 instead of 5: the mutant reads a literal and gives any other value the one after the member before it.
 prove_mutation "an enum member's written value is read only when it is a literal" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '          counter = enum_member_value(enum_type, def_val)' \
-  '          counter = def_val.as(NumberLiteral).value.to_i64 if def_val.is_a?(NumberLiteral)' -- fixture_mutant_check lowconst_enum_sibling || status=1
+  '          value = enum_member_value(enum_type, def_val)' \
+  '          value = enum_member_value(enum_type, def_val.is_a?(NumberLiteral) ? def_val : NumberLiteral.new(previous.nil? ? "0" : (previous.as(MathValue).decimal.to_i64 + 1).to_s))' -- fixture_mutant_check lowconst_enum_sibling || status=1
 prove_mutation "an enum member's paths are read from the program, not the enum" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    target = program.lookup_type_path?(path, scope)' '    target = program.lookup_type_path?(path, program)' -- fixture_mutant_check lowconst_enum_sibling \
-  src/compiler/semantic/top_level.iyi '^invalid constant value$' || status=1
+  src/compiler/semantic/top_level.iyi '^undefined constant Green$' || status=1
 prove_mutation "an enum member's value is folded as Int32 whatever the enum's base type" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    when "Int8"    then NumberKind::I8' '    when "Int8"    then NumberKind::I32' -- fixture_mutant_check lowconst_enum_sibling || status=1
 
@@ -1092,7 +1092,7 @@ prove_mutation "a statement macro the top-level pass expands reads no constant" 
 # reads it, as hosted interpret_call_macro? expands it while folding: on a type's path (`Foo.mac`) or on no receiver,
 # found from the enum (`twice`, the enum's own macro). A `Foo.declare` statement is expanded by the top-level pass too.
 prove_mutation "an enum member's value is folded without expanding the macros it calls" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    expand_value_macros(value)' '    nil' -- fixture_mutant_check lowconst_enum_path_macro \
+  '    expand_value_macros(value, not_macros)' '    nil' -- fixture_mutant_check lowconst_enum_path_macro \
   src/compiler/semantic/top_level.iyi '^invalid constant value$' || status=1
 prove_mutation "the top-level pass finds no macro on a type's path" "$REPO/src/compiler/semantic/top_level.iyi" \
   '      macro_scope = @program.lookup_type_path?(obj.as(Path), @current_type)' '      macro_scope = nil' -- fixture_mutant_check lowconst_enum_path_macro \
@@ -2566,13 +2566,15 @@ prove_mutation "a pointer union value stores into a nilable reference union" "$R
 
 # A fully annotated definition is checked even when user code never calls it.
 # A trait argument is checked against exactly its requirements, via the witness.
+# A probe's call that names a macro is hosted's "must be defined before this point" (refuse_definition_macro_later).
 definition_probe_refusals() {
   local tool="$1" kind expected result refused=0
-  for kind in return trait virtual_union; do
+  for kind in return trait virtual_union macro_later; do
     case "$kind" in
       return) expected="type mismatch for return type: expected String, got Int32" ;;
       trait) expected="undefined method 'length' for IyiDefTypeWitness_Sized" ;;
       virtual_union) expected="type mismatch for return type: expected Int32, got String" ;;
+      macro_later) expected="macro 'mac' must be defined before this point but is defined later" ;;
     esac
     rm -f "$WORK/definition-$kind.native"
     timeout 120 "$tool" "$REPO_NATIVE/bench/fixtures/refuse_definition_$kind.iyi" \
@@ -2592,7 +2594,7 @@ definition_probe_refusals() {
       return 2
     fi
   done
-  [ "$refused" -eq 3 ]
+  [ "$refused" -eq 4 ]
 }
 definition_probe_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/definition-probes$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" \
@@ -2608,6 +2610,9 @@ if definition_probe_refusals "$WORK/compile_native$EXE"; then
   prove_mutation "definition-site probes are not prepended" "$REPO/src/compiler/semantic/definition_typing.iyi" \
     '    root.expressions = @probes + root.expressions' \
     '    root.expressions = root.expressions' -- definition_probe_check || status=1
+  prove_mutation "a probe's call expands the macro it names" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    if @in_definition_probe && @current_def.nil?' \
+    '    if false && @in_definition_probe' -- definition_probe_check || status=1
   if [ -e "$WORK/definition-probes.invalid" ]; then
     echo "FAIL: definition-site typing mutation did not produce a valid compiler result"
     status=1

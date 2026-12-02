@@ -644,9 +644,12 @@ pub abstract class ModuleType < NamedType
     end
   end
 
-  # A local def stops implicit enclosing macro lookup, including at a parent.
+  # A local def stops implicit enclosing macro lookup, including at a parent. From a class method's scope (a
+  # metaclass) the macros are the instance type's, as hosted keeps a type's macros on its metaclass (`lookup_macro`,
+  # types.cr:641-667): a class method of the name hides them, and the ancestors' follow (`lookup_path_macro_in_scope?`).
   def lookup_call_macro?(call : Call) : Macro?
-    found = lookup_call_macro_in_scope?(call)
+    instance = self.is_a?(MetaclassType) ? self.as(MetaclassType).instance_type : nil
+    found = instance.is_a?(ModuleType) ? instance.as(ModuleType).lookup_path_macro_in_scope?(call) : lookup_call_macro_in_scope?(call)
     return found.as(Macro) if found.is_a?(Macro)
     return nil if found == true
     if self != @program
@@ -1680,6 +1683,9 @@ end
 impl MathPaths for EnumPaths
   def path_value(path : Path) : ASTNode | MathError
     target = program.lookup_type_path?(path, scope)
+    # Hosted `interpret(Path)` (math_interpreter.cr:171-178) looks the path up with `lookup_type_var`, which raises
+    # "undefined constant" for a name nothing declares (a member written later, `A = B + 1`).
+    return MathError.new("undefined constant #{path.to_s}") if target.nil?
     return MathError.new("invalid constant value") unless target.is_a?(Const)
     target.as(Const).value
   end
@@ -5852,9 +5858,8 @@ pub class TopLevelVisitor < Visitor
     @pending_flags = false
     # Hosted top_level_visitor.cr:2346 marks the type, which the exhaustiveness check reads.
     enum_type.flags = true if @enum_flags
-    counter = @enum_flags ? 1_i64 : 0_i64
     direct_names = [] of String
-    counter = add_enum_members(enum_type, node.members, counter, direct_names, false)
+    add_enum_members(enum_type, node.members, nil, direct_names, false)
 
     if enum_type.members.empty?
       raise("enum #{node.name.names.last} must have at least one member")
@@ -5883,11 +5888,14 @@ pub class TopLevelVisitor < Visitor
         end
       end
       if enum_type.members["All"]?.nil?
-        all_value = 0_i64
+        # Hosted top_level_visitor.cr:2382-2388: every member's value or-ed in the base type.
+        kind = enum_base_kind(enum_type.base_type)
+        all_value = MathValue.new(0_u128, kind)
         enum_type.members.each_value do |member|
-          all_value = all_value | member.value.as(NumberLiteral).value.to_i64
+          bits = MathInterpreter.parse_literal(member.value.as(NumberLiteral).value, kind).as(MathValue).bits
+          all_value = MathInterpreter.wrap(all_value.bits | bits, kind)
         end
-        enum_type.add_member("All", NumberLiteral.new(all_value.to_s))
+        enum_type.add_member("All", NumberLiteral.new(all_value.decimal, kind))
       end
     end
     direct_names.each do |mname|
@@ -5918,8 +5926,11 @@ pub class TopLevelVisitor < Visitor
 
   # The members of an enum body. A `{% if %}` in the body takes the branch its flags
   # choose, as the hosted pass expands it. Implicit values go on across the branches in
-  # the order they are written, and an explicit value starts a new run.
-  def add_enum_members(enum_type : EnumType, nodes : Array(ASTNode), counter : Int64, direct_names : Array(String), in_macro : Bool) : Int64
+  # the order they are written, and an explicit value starts a new run. `previous` is the
+  # last member's value (nil before the first); the result is this run's last value. A
+  # member's literal has the base type's kind, as hosted `EnumType#add_constant` makes it.
+  def add_enum_members(enum_type : EnumType, nodes : Array(ASTNode), previous : MathValue?, direct_names : Array(String), in_macro : Bool) : MathValue?
+    kind = enum_base_kind(enum_type.base_type)
     i = 0
     while i < nodes.size
       node = nodes[i]
@@ -5927,21 +5938,21 @@ pub class TopLevelVisitor < Visitor
         arg = node.as(Arg)
         mname = arg.name
         if def_val = arg.default_value
-          counter = enum_member_value(enum_type, def_val)
-        end
-        enum_type.add_member(mname, NumberLiteral.new(counter.to_s))
-        direct_names << mname unless in_macro
-        if @enum_flags
-          counter = counter == 0 ? 1_i64 : counter * 2_i64
+          value = enum_member_value(enum_type, def_val)
+        elsif last = previous
+          value = enum_next_value(enum_type, last, mname)
         else
-          counter = counter + 1
+          value = MathValue.new(@enum_flags ? 1_u128 : 0_u128, kind)
         end
+        enum_type.add_member(mname, NumberLiteral.new(value.decimal, kind))
+        direct_names << mname unless in_macro
+        previous = value
       elsif node.is_a?(MacroIf)
         mi = node.as(MacroIf)
         branch = iyi_flag_cond?(mi.cond) ? mi.then : mi.else
-        counter = add_enum_members(enum_type, enum_branch_members(branch, node.location), counter, direct_names, true)
+        previous = add_enum_members(enum_type, enum_branch_members(branch, node.location), previous, direct_names, true)
       elsif node.is_a?(Expressions)
-        counter = add_enum_members(enum_type, node.as(Expressions).expressions, counter, direct_names, in_macro)
+        previous = add_enum_members(enum_type, node.as(Expressions).expressions, previous, direct_names, in_macro)
       else
         old_type = @current_type
         @current_type = enum_type
@@ -5950,43 +5961,64 @@ pub class TopLevelVisitor < Visitor
       end
       i = i + 1
     end
-    counter
+    previous
+  end
+
+  # An implicit member's value, as hosted `visit_enum_member` counts it (top_level_visitor.cr:2433-2448) in the base
+  # type: the previous value doubled in a @[Flags] enum (1 after 0), one more otherwise. A count that wraps, so the
+  # value no longer moves away from the previous one, is hosted's overflow error.
+  def enum_next_value(enum_type : EnumType, previous : MathValue, name : String) : MathValue
+    kind = previous.kind
+    if @enum_flags
+      return MathValue.new(1_u128, kind) if previous.zero?
+      value = MathInterpreter.wrap(previous.bits &* 2_u128, kind)
+      wrapped = MathInterpreter.compare(value, previous) != (previous.negative? ? -1 : 1)
+    else
+      value = MathInterpreter.wrap(previous.bits &+ 1_u128, kind)
+      wrapped = MathInterpreter.compare(value, previous) <= 0
+    end
+    raise("value of enum member #{name} would overflow the base type #{enum_type.base_type}") if wrapped
+    value
   end
 
   # A member's written value, folded as hosted `interpret_enum_value` folds it (semantic_visitor.cr:2423): by the
   # MathInterpreter in the enum's base type, a path read from the enum, so `Mix = Green | Blue` takes the values
-  # the earlier members were given. A call that may expand as a macro is refused (hosted expands it).
-  def enum_member_value(enum_type : EnumType, value : ASTNode) : Int64
+  # the earlier members were given. The macros the value calls are expanded first; a call found to name none is
+  # hosted's "invalid constant value" (`C = pick` with `def self.pick`).
+  def enum_member_value(enum_type : EnumType, value : ASTNode) : MathValue
     old_type = @current_type
     @current_type = enum_type # a receiverless macro the value calls is found from the enum
-    expand_value_macros(value)
+    not_macros = Set(UInt64).new
+    expand_value_macros(value, not_macros)
     @current_type = old_type
-    folded = MathInterpreter.new(enum_base_kind(enum_type.base_type), EnumPaths.new(@program, enum_type)).interpret(value)
+    folded = MathInterpreter.new(enum_base_kind(enum_type.base_type), EnumPaths.new(@program, enum_type), not_macros).interpret(value)
     if folded.is_a?(MathError)
       error = folded.as(MathError)
       refuse_port(error.message) if error.refused
       raise(error.message)
     end
-    folded.as(MathValue).decimal.to_i64
+    folded.as(MathValue)
   end
 
   # The macros a member's written value calls, expanded before the fold reads them, as hosted `interpret_call_macro?`
   # (math_interpreter.cr:154-169) expands one while it folds: a call on a type's path (`Foo.mac`) or on no receiver,
-  # among the operands the fold reads, and in turn the calls its expansion makes.
-  def expand_value_macros(node : ASTNode) : Nil
+  # among the operands the fold reads, and in turn the calls its expansion makes. Such a call that names no macro
+  # joins `not_macros`.
+  def expand_value_macros(node : ASTNode, not_macros : Set(UInt64)) : Nil
     if node.is_a?(Call)
       call = node.as(Call)
       obj = call.obj
       if obj.nil? || obj.is_a?(Path)
         if expanded = call.expanded || expand_top_level_macro?(call)
-          expand_value_macros(expanded)
+          expand_value_macros(expanded, not_macros)
           return
         end
+        not_macros.add(call.object_id)
       end
-      expand_value_macros(obj) if obj
-      call.args.each { |arg| expand_value_macros(arg) }
+      expand_value_macros(obj, not_macros) if obj
+      call.args.each { |arg| expand_value_macros(arg, not_macros) }
     elsif node.is_a?(Expressions)
-      node.as(Expressions).expressions.each { |exp| expand_value_macros(exp) }
+      node.as(Expressions).expressions.each { |exp| expand_value_macros(exp, not_macros) }
     end
   end
 
@@ -7472,7 +7504,8 @@ pub def dump_type(t : Type, io : String::Builder, indent : String, entry : Strin
   if t.is_a?(EnumType)
     en = t.as(EnumType)
     members_keys = en.members.keys.dup.sorted
-    members_strs = members_keys.map { |k| "#{k}=#{en.members[k].value.to_s}" }
+    # A member's literal has the base type's kind; the dump prints its digits, as the oracle does.
+    members_strs = members_keys.map { |k| "#{k}=#{en.members[k].value.to_s.split('_').first}" }
     io << indent << "  enum_members: [" << members_strs.join(", ") << "]\n"
   end
 

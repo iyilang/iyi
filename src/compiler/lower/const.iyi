@@ -187,7 +187,9 @@ pub def literal_of_type(low : Lowerer, value : ASTNode, typ : Type, known_ir : I
       end
       return folded_integer_constant(low, ir, result.as(MathValue))
     end
-    if typ.full_name == "UInt64"
+    # A UInt64 literal by its type or by its kind: an enum member of a UInt64 enum has the enum's type and the base
+    # type's kind (hosted codegen.cr visit(NumberLiteral) reads the kind).
+    if typ.full_name == "UInt64" || value.as(NumberLiteral).kind == NumberKind::U64
       unsigned_value = text.to_u64
       if unsigned_value > 9223372036854775807_u64
         # The IR constant holds the bit pattern, as the hosted code's `to_u64` gives it (codegen.cr:682): a value above

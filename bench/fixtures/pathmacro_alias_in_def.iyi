@@ -1,0 +1,16 @@
+# A `private macro` called through an alias of its type inside a def body: the typing reads the alias's target
+# (hosted semantic_visitor.cr:2091 `remove_alias`) and refuses `F.mac` with "private macro 'mac' called for F", as the
+# top-level pass refuses the statement (sem_err_alias_path_macro).
+class Foo
+  private macro mac
+    1
+  end
+end
+
+alias F = Foo
+
+def run : Int32
+  F.mac
+end
+
+run

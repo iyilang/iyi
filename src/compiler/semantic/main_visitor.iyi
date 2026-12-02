@@ -468,6 +468,9 @@ pub class MainVisitor < TypeNodeHost
   # takes them (the hosted cleanup's dead branch, InertLedger).
   property inert_depth : Int32 = 0
   property inert_ledger : InertLedger = InertLedger.new
+  # Set while a definition-site probe (definition_typing.iyi) is typed: a top-level statement the top-level pass
+  # never saw, so a macro its call names is one hosted's main pass meets unexpanded (expand_macro).
+  @in_definition_probe = false
   # The instantiations whose body typing is in progress, by key (receiver, def
   # name, argument types). A key typed again is a recursive call: it takes the
   # declared return type, or is refused. Shared with a fun body's visitor.
@@ -1861,6 +1864,13 @@ pub class MainVisitor < TypeNodeHost
     obj = node.obj
     if obj.nil?
       lookup_type = @scope || @current_type
+      # Hosted Call#in_macro_target (call.cr:1215-1239): a virtual scope is looked up as its base type, and a virtual
+      # metaclass as the base type's metaclass.
+      lookup_type = lookup_type.as(VirtualType).base_type if lookup_type.is_a?(VirtualType)
+      if lookup_type.is_a?(VirtualMetaclassType)
+        base = lookup_type.as(VirtualMetaclassType).instance_type.base_type
+        lookup_type = base.as(ModuleType).metaclass if base.is_a?(ModuleType)
+      end
       a_macro = lookup_type.as(ModuleType).lookup_call_macro?(node) if lookup_type.is_a?(ModuleType)
     elsif obj.is_a?(Path)
       # Hosted semantic_visitor.cr:2087-2094: a macro called on a type's path (`Foo.mac`) is looked up in that
@@ -1881,6 +1891,14 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     return false if a_macro.nil?
+
+    # Hosted semantic_visitor.cr:2117-2122: a macro the main pass meets outside a def and a block, not expanded by
+    # the top-level pass, "must be defined before this point". A probe's call (`Foo.mac` for `def self.mac : Int32`
+    # beside `macro mac`) is such a call: hosted types the probes in its main pass only.
+    if @in_definition_probe && @current_def.nil?
+      refuse(node, "macro '#{node.name}' must be defined before this point but is defined later")
+      return true
+    end
 
     # Hosted semantic_visitor.cr:2124-2132: the macro's paths are looked up from the expansion scope, the path's
     # type or the scope of the call, and a constant (`{{ CONST }}`) reads as its value (macros/interpreter.cr:555-568).
@@ -2916,7 +2934,9 @@ pub class MainVisitor < TypeNodeHost
         saved_ntf = @needs_type_filters
         @vars = @vars.dup
         @needs_type_filters = 0
+        @in_definition_probe = true
         probe.accept(self)
+        @in_definition_probe = false
         @vars = saved_vars
         @needs_type_filters = saved_ntf
         i += 1

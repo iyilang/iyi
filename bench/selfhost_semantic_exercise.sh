@@ -553,15 +553,41 @@ check_case_in_errors_diverge() {
   return 0
 }
 
+# An enum member's value hosted refuses is refused with the oracle's message: an implicit member that wraps its base
+# type (hosted top_level_visitor.cr:2433-2448), counted on past UInt8's 255 (sem_err_enum_overflow) and doubled past it
+# in a @[Flags] enum (sem_err_enum_flags_overflow); a member read before it is declared (sem_err_enum_forward_member);
+# a call that names no macro (sem_err_enum_member_call). A mutant that accepts one, or words it otherwise, is caught
+# (returns 1).
+check_enum_errors_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-enumover$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  local fixture expected actual
+  for fixture in "$REPO"/bench/fixtures/sem_err_enum_*.iyi; do
+    expected=$("$WORK/dump_hosted$EXE" "$(native_path "$fixture")" 2>&1 | grep "^ERROR:" | head -1 | sed 's/^ERROR: //')
+    [ -n "$expected" ] || return 0
+    "$WORK/mut-enumover$EXE" "$(native_path "$fixture")" > "$WORK/mut-enumover.out" 2>&1
+    actual=$(grep "iyi: panic:" "$WORK/mut-enumover.out" | head -1 | sed 's/.*iyi: panic: //')
+    if [ "$actual" != "$expected" ]; then
+      echo "decisive: $(basename "$fixture"): expected '$expected', the mutant gave '${actual:-no refusal}'"
+      return 1
+    fi
+  done
+  return 0
+}
+
 # A macro called through a type's path is refused when it is private (hosted semantic_visitor.cr:2096-2107): written
-# `private`, or left unmarked in a module unit, which the unit's own words name (R-2). The top-level pass refuses a
-# statement (sem_err_private_path_macro, sem_err_unexported_path_macro, also in section 4) and the typing a call in a
-# def body (pathmacro_private_in_def, whose hosted dump begins with the "instantiating 'run()'" trace line, so the
-# message compared is the one the hosted build prints). path_macro_errors_agree DRIVER: 0 when the driver refuses
-# every fixture with the hosted message, 1 when it accepts one or words it otherwise, 2 when hosted accepts one.
+# `private`, or left unmarked in a module unit, which the unit's own words name (R-2), from inside the unit
+# (sem_err_unexported_path_macro) or from a file that imports it (pathmacro_unit/main.iyi). The path may be an alias
+# (sem_err_alias_path_macro) and the macro an included module's (sem_err_included_path_macro). The top-level pass
+# refuses a statement (the sem_err_ fixtures, also in section 4) and the typing a call in a def body
+# (pathmacro_*_in_def, whose hosted dump begins with the "instantiating 'run()'" trace line, so the message compared
+# is the one the hosted build prints). path_macro_errors_agree DRIVER: 0 when the driver refuses every fixture with
+# the hosted message, 1 when it accepts one or words it otherwise, 2 when hosted accepts one.
 path_macro_errors_agree() {
   local fixture expected actual
-  for fixture in "$REPO"/bench/fixtures/sem_err_*_path_macro.iyi "$REPO"/bench/fixtures/pathmacro_private_in_def.iyi; do
+  for fixture in "$REPO"/bench/fixtures/sem_err_*_path_macro.iyi "$REPO"/bench/fixtures/pathmacro_*_in_def.iyi "$REPO"/bench/fixtures/pathmacro_unit/main.iyi; do
     expected=$("$IYI" build --prelude empty -o "$WORK_NATIVE/pathmacro-hosted$EXE" "$(native_path "$fixture")" 2>&1 | grep -m1 '^Error: ' | sed 's/^Error: //')
     if [ -z "$expected" ]; then
       echo "INVALID: the hosted build accepts $(basename "$fixture")"
@@ -773,8 +799,40 @@ prove_mutation_all "struct default superclass switches to Reference" "$SEM" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "enum members start numbering at one instead of zero" "$SEM" \
-  "counter = @enum_flags ? 1_i64 : 0_i64" \
-  "counter = @enum_flags ? 1_i64 : 1_i64" \
+  "value = MathValue.new(@enum_flags ? 1_u128 : 0_u128, kind)" \
+  "value = MathValue.new(@enum_flags ? 1_u128 : 1_u128, kind)" \
+  -- check_decl_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an implicit enum member wraps past its base type" "$SEM" \
+  "      wrapped = MathInterpreter.compare(value, previous) <= 0" \
+  "      wrapped = false" \
+  -- check_enum_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an implicit @[Flags] member doubles past its base type" "$SEM" \
+  "      wrapped = MathInterpreter.compare(value, previous) != (previous.negative? ? -1 : 1)" \
+  "      wrapped = false" \
+  -- check_enum_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a member read before it is declared is an invalid constant value" "$SEM" \
+  "    return MathError.new(\"undefined constant #{path.to_s}\") if target.nil?" \
+  "    nil" \
+  -- check_enum_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a member's call that names no macro stays a port refusal" "$REPO/src/compiler/semantic/math_interpreter.iyi" \
+  "    return result if looked.nil?" \
+  "    return result" \
+  -- check_enum_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A member's folded value is kept in the base type (sem_enum_wide_values): read back as an Int64, a UInt64 member past
+# Int64::MAX prints negative.
+prove_mutation "an enum member's value is kept as an Int64" "$SEM" \
+  "    folded.as(MathValue)" \
+  "    MathInterpreter.wrap(folded.as(MathValue).bits, NumberKind::I64)" \
   -- check_decl_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1197,6 +1255,29 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "the typing expands a private path macro in a def body" "$SEM_MAIN" \
   "          if message = macro_scope.as(ModuleType).private_path_macro_error?(found.as(Macro), node, obj.as(Path), @scope || @current_type)" \
   "          if message = (found.nil? ? \"\" : nil)" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The path's alias is read as its target in a def body (pathmacro_alias_in_def): without it `F.mac` names no macro.
+prove_mutation "the typing does not read a macro path's alias as its target" "$SEM_MAIN" \
+  "      macro_scope = @program.remove_alias(macro_scope) if macro_scope.is_a?(AliasType)" \
+  "      macro_scope = macro_scope" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# An included module is among the ancestors a path macro is found in (sem_err_included_path_macro,
+# pathmacro_included_in_def): looked up only through superclasses, `Host.mm` names no macro.
+prove_mutation "a path macro is not looked up in included modules" "$SEM" \
+  "        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call)" \
+  "        found = parent.is_a?(ClassType) ? parent.as(ModuleType).lookup_path_macro_in_scope?(call) : nil" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A call from a file that imports the unit is outside it (pathmacro_unit/main.iyi): hosted words it "Only what a module
+# marks `pub` is reachable from outside it".
+prove_mutation "a call outside the unit is refused in the words for one inside it" "$SEM" \
+  "    return false if current.is_a?(SemanticProgram)" \
+  "    return true if current.is_a?(SemanticProgram)" \
   -- check_path_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 echo "  $MUTATIONS_RUN mutation proofs run"

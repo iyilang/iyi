@@ -299,15 +299,20 @@ class Tally
   end
 end
 
-# The claim is consumed by `@@a`'s declaration; `@@b` is unclaimed.
+# The claim is consumed by `@@a`'s declaration; `@@b`, reached through a def
+# (where a claim is read), is unclaimed.
 class Pair
   @[SafeReach("set before the first parallel task starts, then only read")]
   @@a = [0]
   @@b = [0]
 
+  def self.b_size : Int32
+    @@b.size
+  end
+
   def self.spawn_reading
     group do |g|
-      g.spawn { @@b } # hosted: stays; site: class_var_claim
+      g.spawn { Pair.b_size } # hosted: stays; site: class_var_claim
       nil
     end
   end

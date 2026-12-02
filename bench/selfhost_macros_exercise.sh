@@ -1578,8 +1578,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The kinds hosted's interpreter visits are listed one by one: a class definition is not among them
 # (macro_cannot_execute_class.iyi). Listing it expands the class where hosted refuses it.
 prove_mutation "a kind hosted's macro interpreter has no visit for is listed as executable" "$INTERP" \
-  '         "RegexLiteral", "MacroId", "TypeNode", "Def"' \
-  '         "RegexLiteral", "MacroId", "TypeNode", "Def", "ClassDef"' \
+  '  EXECUTABLE_NODE_KINDS    = ["RegexLiteral", "MacroId", "TypeNode", "Def"]' \
+  '  EXECUTABLE_NODE_KINDS    = ["RegexLiteral", "MacroId", "TypeNode", "Def", "ClassDef"]' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

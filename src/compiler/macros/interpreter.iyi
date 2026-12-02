@@ -990,18 +990,17 @@ pub class MacroInterpreter
 
   # The node kinds hosted MacroInterpreter has a visit for (interpreter.cr: every `def visit(node : ...)`
   # but the ASTNode fallback).
+  EXECUTABLE_CODE_KINDS    = ["Expressions", "MacroExpression", "MacroLiteral", "MacroVerbatim", "Var", "StringInterpolation"]
+  EXECUTABLE_FLOW_KINDS    = ["MacroIf", "MacroFor", "MacroVar", "Assign", "OpAssign", "MultiAssign", "And", "Or", "Not", "If"]
+  EXECUTABLE_CALL_KINDS    = ["Unless", "Call", "Yield", "Path", "Generic", "SizeOf", "AlignOf", "Splat", "DoubleSplat", "IsA"]
+  EXECUTABLE_LITERAL_KINDS = ["InstanceVar", "TupleLiteral", "ArrayLiteral", "HashLiteral", "NamedTupleLiteral", "Nop", "NilLiteral"]
+  EXECUTABLE_SCALAR_KINDS  = ["BoolLiteral", "NumberLiteral", "CharLiteral", "StringLiteral", "SymbolLiteral", "RangeLiteral"]
+  EXECUTABLE_NODE_KINDS    = ["RegexLiteral", "MacroId", "TypeNode", "Def"]
+
   def self.executable_kind?(kind : String) : Bool
-    case kind
-    when "Expressions", "MacroExpression", "MacroLiteral", "MacroVerbatim", "Var", "StringInterpolation",
-         "MacroIf", "MacroFor", "MacroVar", "Assign", "OpAssign", "MultiAssign", "And", "Or", "Not", "If",
-         "Unless", "Call", "Yield", "Path", "Generic", "SizeOf", "AlignOf", "Splat", "DoubleSplat", "IsA",
-         "InstanceVar", "TupleLiteral", "ArrayLiteral", "HashLiteral", "NamedTupleLiteral", "Nop", "NilLiteral",
-         "BoolLiteral", "NumberLiteral", "CharLiteral", "StringLiteral", "SymbolLiteral", "RangeLiteral",
-         "RegexLiteral", "MacroId", "TypeNode", "Def"
-      true
-    else
-      false
-    end
+    return true if EXECUTABLE_CODE_KINDS.includes?(kind) || EXECUTABLE_FLOW_KINDS.includes?(kind)
+    return true if EXECUTABLE_CALL_KINDS.includes?(kind) || EXECUTABLE_LITERAL_KINDS.includes?(kind)
+    EXECUTABLE_SCALAR_KINDS.includes?(kind) || EXECUTABLE_NODE_KINDS.includes?(kind)
   end
 
   # A generic built-in type (`Tuple(Int32, Bool)`, `NamedTuple(a: Int32)`,

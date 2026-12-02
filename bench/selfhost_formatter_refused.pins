@@ -7,6 +7,7 @@ bench/fixtures/bodies_external_var_address.iyi
 bench/fixtures/bodies_magic_cross.iyi
 bench/fixtures/bodies_magic_output.iyi
 bench/fixtures/bodies_magic_payload.iyi
+bench/fixtures/bodies_return_metaclass_union.iyi
 bench/fixtures/bodies_union_magic_mismatch.iyi
 bench/fixtures/cg_blocks.iyi
 bench/fixtures/cg_call_on_call.iyi

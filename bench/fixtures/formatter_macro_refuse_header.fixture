@@ -1,5 +1,5 @@
 # A macro header spanning two lines: the body that is not code is refused at its own line, 4.
-macro formatter_refuse_header(a,
-                              b)
+macro formatter_refuse_header(x,
+                              y)
   a {b} c
 end

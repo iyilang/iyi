@@ -1067,11 +1067,14 @@ pub class Formatter < Visitor
   end
 
   def visit(node : MultiAssign) : Bool
+    # Hosted formatter.cr visit(MultiAssign): each target, then its comma with the space after it skipped.
     node.targets.each_with_index do |target, i|
       @vars.last.add(target.name) if target.is_a?(Var)
       accept(target)
-      if i < node.targets.size - 1
-        write_token(TokenKind::OP_COMMA, " ")
+      skip_space_or_newline
+      if @token.type == TokenKind::OP_COMMA
+        write(", ") unless i == node.targets.size - 1
+        next_token_skip_space_or_newline
       end
     end
     skip_space
@@ -1079,8 +1082,12 @@ pub class Formatter < Visitor
     skip_space_or_newline
     node.values.each_with_index do |val, i|
       accept(val)
-      if i < node.values.size - 1
-        write_token(TokenKind::OP_COMMA, " ")
+      unless i == node.values.size - 1
+        skip_space_or_newline
+        if @token.type == TokenKind::OP_COMMA
+          write(", ")
+          next_token_skip_space_or_newline
+        end
       end
     end
     false
@@ -2491,7 +2498,9 @@ pub class Formatter < Visitor
     accept(node.var)
     skip_space_or_newline
     write_token(" ", TokenKind::OP_EQ, " ")
+    skip_space_or_newline
     write_keyword(Keyword::UNINITIALIZED, " ")
+    skip_space_or_newline
     accept(node.declared_type)
     false
   end

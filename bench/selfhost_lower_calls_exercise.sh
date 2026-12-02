@@ -1648,7 +1648,7 @@ if symbol_check; then
   prove_mutation "initializers are typed by the main pass, after the definition probes" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      number_initializer_symbols(node)' '      nil' -- symbol_check || status=1
   prove_mutation "class-variable initializers are typed before instance-variable ones" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    ivars.each { |entry| pretype_initializer(entry[0], entry[1]) }\n    owners.each do |owner|' $'    owners.each do |owner|' -- symbol_check || status=1
+    $'    ivars.each { |entry| pretype_initializer(entry[0], entry[1]) }\n    # Hosted gathers every owner' $'    # Hosted gathers every owner' -- symbol_check || status=1
   prove_mutation "class-variable initializers are typed in written order, not simple literals first" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      cvars[owner.object_id].each { |entry| pretype_initializer(entry[1], owner) if simple_literal?(entry[1]) && !entry[1].is_a?(NilLiteral) }' '      nil' -- symbol_check || status=1
   prove_mutation "class-variable simple literals are put first per owner, not across all owners" "$REPO/src/compiler/semantic/main_visitor.iyi" \

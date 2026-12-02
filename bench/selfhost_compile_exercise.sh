@@ -72,6 +72,7 @@ FIXTURES=(
   "bench/fixtures/compile_diamond.iyi"
   "bench/fixtures/compile_order.iyi"
   "bench/fixtures/compile_require_order.iyi"
+  "bench/fixtures/compile_require_order_mark.iyi"
   "bench/fixtures/compile_top_level.iyi"
   "bench/fixtures/compile_no_top_level.iyi"
   "bench/fixtures/compile_cross_const.iyi"
@@ -738,6 +739,15 @@ mutate_compiler_source "required files are reordered by the hash" \
   '      info.user_imports.each { |fn| imported[fn] = true }' \
   '      info.imports.each { |fn| imported[fn] = true }' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_order.iyi" "$WORK/out_cr_compile_require_order.txt"
+
+# Hosted splices the imported modules' initialisers at the entry's first node that is not a require, module, import
+# or using line. compile_require_order_mark starts with an annotation, so its imported module runs before its five
+# required files; counting every require as the entry's header runs them first.
+mutate_compiler_source "an entry's require below its first other node runs before the imported modules" \
+  "$LOADER_SRC" \
+  '      elsif !(node.is_a?(ModuleHeader) || node.is_a?(UsingDecl) || node.is_a?(Nop))' \
+  '      elsif false' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_order_mark.iyi" "$WORK/out_cr_compile_require_order_mark.txt"
 
 
 # The load order decides which of two reopened definitions of one method runs: the later

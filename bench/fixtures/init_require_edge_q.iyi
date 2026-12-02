@@ -1,0 +1,4 @@
+# Required by init_require_edge_m: the module this file imports runs before it (init_require_edge.iyi).
+import init_require_edge_n
+
+print "Q"

@@ -1,0 +1,17 @@
+# compile_require_order.iyi with an annotation as its first node, as a file that declares a lib starts. Hosted splices
+# the imported modules' initialisers at the entry's first node that is not a require, module, import or using line
+# (semantic.cr iyi_module_inits_index), so compile_order_a runs before a, b, c, d and e here: Aabcde, then Z
+# (bench/selfhost_compile_exercise.sh).
+@[Unsafe("declares putchar")]
+require "./compile_require_order/a"
+require "./compile_require_order/b"
+require "./compile_require_order/c"
+require "./compile_require_order/d"
+require "./compile_require_order/e"
+import compile_order_a
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(90)

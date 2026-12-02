@@ -10,7 +10,7 @@
 module compiler/loader
 
 import compiler/syntax/parser::{Parser}
-import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Require, Call, StringLiteral, MacroIf, MacroFor, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier}
+import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Require, Call, StringLiteral, MacroIf, MacroFor, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
 import compiler/macros/engine::{MacroEngine}
 
 lib LibC
@@ -516,14 +516,18 @@ pub class Loader
   # oracle's semantic.cr reorder_iyi_module_initialisers). Only a module some
   # file `import`s is reordered: Kahn's algorithm over the import edges, among
   # the modules whose imports are all placed the one whose path hashes lowest
-  # goes next, a tie going to the lower path. A file reached only by `require`
-  # runs where its first require is written, as hosted splices a required
-  # file's code into the file requiring it: before that file's own code, after
-  # the files it requires itself. The entry's required files (the prelude
-  # first) run before every imported module, as hosted splices the imported
-  # modules' initialisers after the entry's header block. The entry file,
-  # which resolve returns last, is the program's own code and stays last.
-  # IYI_INIT_SEED salts the hash, as it does in the oracle.
+  # goes next, a tie going to the lower path. A module's edges are the imports
+  # of its own file and of every file its code requires, as hosted records an
+  # import on the module being imported (semantic_visitor.cr @iyi_importing,
+  # which only an import pushes). A file reached only by `require` runs where
+  # its first require is written, as hosted splices a required file's code
+  # into the file requiring it: before that file's own code, after the files
+  # it requires itself. Hosted splices the imported modules' initialisers
+  # after the entry's header block (semantic.cr iyi_module_inits_index), so the
+  # entry's required files (the prelude first) written in that block run
+  # before every imported module, and the ones written below it after them.
+  # The entry file, which resolve returns last, is the program's own code and
+  # stays last. IYI_INIT_SEED salts the hash, as it does in the oracle.
   def self.initialiser_order(modules : Array(ModuleInfo)) : Array(ModuleInfo)
     ordered = [] of ModuleInfo
     return ordered if modules.empty?
@@ -549,23 +553,34 @@ pub class Loader
       next if info.filename == entry.filename || reached.has_key?(info.filename) || visited.has_key?(info.filename)
       visited[info.filename] = true
       if imported.has_key?(info.filename)
-        Loader.group_requires(info, all, imported, groups, visited, info.filename)
+        Loader.group_requires(info.imports, all, imported, groups, visited, info.filename)
       else
-        Loader.group_requires(info, all, imported, groups, visited, entry.filename)
+        Loader.group_requires(info.imports, all, imported, groups, visited, entry.filename)
         entry_group << info
       end
     end
-    Loader.group_requires(entry, all, imported, groups, visited, entry.filename)
+    # The entry's dependencies its header block writes, then the rest: the files those require go after the
+    # imported modules. "" names that group, as no file is called that.
+    header = Loader.header_entries(entry.ast)
+    header = entry.imports.size if header > entry.imports.size
+    Loader.group_requires(entry.imports[0, header], all, imported, groups, visited, entry.filename)
+    Loader.group_requires(entry.imports[header, entry.imports.size - header], all, imported, groups, visited, "")
     entry_group.each { |info| ordered << info }
 
     seed = Loader.init_seed
     by_file = {} of String => ModuleInfo
     rank = {} of String => UInt64
+    edges = {} of String => Array(String)
     pending = [] of String
     modules.each do |info|
       next unless imported.has_key?(info.filename)
       by_file[info.filename] = info
       rank[info.filename] = Loader.init_rank(seed, info.name)
+      deps = info.imports.dup
+      if group = groups[info.filename]?
+        group.each { |member| deps.concat(member.imports) }
+      end
+      edges[info.filename] = deps
       pending << info.filename
     end
 
@@ -575,7 +590,7 @@ pub class Loader
       j = 0
       while j < pending.size
         candidate = by_file[pending[j]]
-        if Loader.imports_placed?(candidate, by_file, placed)
+        if Loader.imports_placed?(edges[candidate.filename], by_file, placed)
           if chosen < 0 || Loader.rank_before?(rank[candidate.filename], candidate.name, rank[pending[chosen]], by_file[pending[chosen]].name)
             chosen = j
           end
@@ -593,21 +608,44 @@ pub class Loader
       end
       ordered << by_file[fn]
     end
+    if late = groups[""]?
+      late.each { |info| ordered << info }
+    end
     ordered << entry
     ordered
   end
 
-  # Walks *info*'s requires in the order they are written, depth first: a file reached only by `require` and not
-  # yet run joins *owner*'s group after the files it requires itself. An imported module starts its own group.
-  def self.group_requires(info : ModuleInfo, all : Hash(String, ModuleInfo), imported : Hash(String, Bool), groups : Hash(String, Array(ModuleInfo)), visited : Hash(String, Bool), owner : String) : Nil
-    info.imports.each do |fn|
+  # How many of a file's dependencies (ModuleInfo#imports, in the order they are written) its header block writes:
+  # the leading run of `require`, `module`, `import` and `using` lines, which ends at the first other top-level node
+  # (an annotation, a `lib`, a def or code), as hosted's iyi_module_inits_index ends it.
+  def self.header_entries(ast : ASTNode) : Int32
+    nodes = ast.is_a?(Expressions) ? ast.as(Expressions).expressions : [ast]
+    count = 0
+    i = 0
+    while i < nodes.size
+      node = nodes[i]
+      if node.is_a?(Require) || node.is_a?(ImportDecl)
+        count = count + 1
+      elsif !(node.is_a?(ModuleHeader) || node.is_a?(UsingDecl) || node.is_a?(Nop))
+        return count
+      end
+      i = i + 1
+    end
+    count
+  end
+
+  # Walks *imports* (a file's requires and imports, in the order they are written), depth first: a file reached only
+  # by `require` and not yet run joins *owner*'s group after the files it requires itself. An imported module starts
+  # its own group.
+  def self.group_requires(imports : Array(String), all : Hash(String, ModuleInfo), imported : Hash(String, Bool), groups : Hash(String, Array(ModuleInfo)), visited : Hash(String, Bool), owner : String) : Nil
+    imports.each do |fn|
       next if visited.has_key?(fn)
       next unless dep = all[fn]?
       visited[fn] = true
       if imported.has_key?(fn)
-        Loader.group_requires(dep, all, imported, groups, visited, fn)
+        Loader.group_requires(dep.imports, all, imported, groups, visited, fn)
       else
-        Loader.group_requires(dep, all, imported, groups, visited, owner)
+        Loader.group_requires(dep.imports, all, imported, groups, visited, owner)
         group = groups[owner]? || [] of ModuleInfo
         group << dep
         groups[owner] = group
@@ -615,8 +653,8 @@ pub class Loader
     end
   end
 
-  def self.imports_placed?(info : ModuleInfo, by_file : Hash(String, ModuleInfo), placed : Hash(String, Bool)) : Bool
-    info.imports.all? { |dep| placed.has_key?(dep) || !by_file.has_key?(dep) }
+  def self.imports_placed?(deps : Array(String), by_file : Hash(String, ModuleInfo), placed : Hash(String, Bool)) : Bool
+    deps.all? { |dep| placed.has_key?(dep) || !by_file.has_key?(dep) }
   end
 
   def self.rank_before?(rank_a : UInt64, name_a : String, rank_b : UInt64, name_b : String) : Bool

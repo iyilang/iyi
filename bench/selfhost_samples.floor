@@ -5,7 +5,7 @@ samples/iyi/basics.iyi	same
 samples/iyi/calc.iyi	same
 samples/iyi/collections.iyi	same
 samples/iyi/config.iyi	same
-samples/iyi/cores.iyi	refused	Error: link: undefined symbol SecTrustCopyAnchorCertificates: no object defines it, and this system's libSystem does not export it
+samples/iyi/cores.iyi	same
 samples/iyi/derive.iyi	same
 samples/iyi/enums.iyi	same
 samples/iyi/errors.iyi	same

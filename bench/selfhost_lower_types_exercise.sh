@@ -505,8 +505,8 @@ check_headed_diverges() {
 }
 
 prove_mutation "class instance variables stored as one i8 each" "$TYPER_FILE" \
-  "      fields << llvm_embedded_type(var_type.as(Type), wants_size)" \
-  "      fields << @table.int8" \
+  " : llvm_embedded_type(var_type.as(Type), wants_size))" \
+  " : @table.int8)" \
   -- check_lowering_diverges || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

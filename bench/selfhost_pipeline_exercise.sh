@@ -1611,7 +1611,8 @@ collapse_check() {
   build_tool "$REPO/bench/selfhost_loader_if_exercise.iyi" "$WORK/collapse_drv" || return 2
   local -a inputs=()
   while IFS=$'\t' read -r path _; do inputs+=("$path"); done < <(collapse_rows)
-  "$WORK/collapse_drv$EXE" --collapse "${inputs[@]}" > "$WORK/collapse.out" 2> "$WORK/collapse.err" || rc=$?
+  # Git Bash would rewrite a leading /a/ to the drive A: before the driver sees the path; the table means the path as written.
+  MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$WORK/collapse_drv$EXE" --collapse "${inputs[@]}" > "$WORK/collapse.out" 2> "$WORK/collapse.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     echo "  INVALID: collapse driver exited $rc" >&2
     cat "$WORK/collapse.err" >&2

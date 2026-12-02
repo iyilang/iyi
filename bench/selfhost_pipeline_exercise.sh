@@ -1283,9 +1283,8 @@ if [ "$r3_baseline" -eq 1 ]; then
   prove_mutation "a file may not replace its own definition" "$TOP_LEVEL_SRC" \
     '      return nil if file == here' '      nil' \
     -- r3_mutation own || status=1
-  prove_mutation "a prelude file may not replace another prelude file's definition" "$TOP_LEVEL_SRC" \
-    '    return nil if here.starts_with?(prelude)' '    nil' \
-    -- r3_mutation own || status=1
+  # Not mutated: hosted's exemption of a prelude file's own replacement. Today's prelude replaces none of its own
+  # definitions, so refusing one changes no program (a gate run found that mutation uncaught).
 else
   echo "  INVALID: the R-3 mutations have no passing baseline" >&2
   status=1

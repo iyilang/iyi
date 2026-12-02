@@ -240,7 +240,7 @@ src/compiler/tools/obj_coff.iyi 21
 src/compiler/tools/obj_elf.iyi 10
 src/compiler/tools/obj_macho.iyi 12
 src/compiler/tools/parse.iyi 5
-src/compiler/tools/typed_dump.iyi 25
+src/compiler/tools/typed_dump.iyi 27
 src/compiler/types.iyi 1
 src/compiler/types/filtering.iyi 3
 src/compiler/types/filters.iyi 15

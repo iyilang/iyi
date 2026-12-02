@@ -90,7 +90,7 @@ src/compiler/loader.iyi 64
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
-src/compiler/lower/call.iyi 52
+src/compiler/lower/call.iyi 54
 src/compiler/lower/cast.iyi 43
 src/compiler/lower/class_var.iyi 36
 src/compiler/lower/closure.iyi 5
@@ -111,7 +111,7 @@ src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 15
 src/compiler/lower/primitives.iyi 91
 src/compiler/lower/proc.iyi 17
-src/compiler/lower/program.iyi 51
+src/compiler/lower/program.iyi 52
 src/compiler/lower/symbols.iyi 9
 src/compiler/lower/type_id.iyi 24
 src/compiler/lower/typer.iyi 43
@@ -190,7 +190,7 @@ src/compiler/native/wasm/module.iyi 61
 src/compiler/platform/flags.iyi 5
 src/compiler/platform/linker.iyi 28
 src/compiler/platform/target.iyi 48
-src/compiler/semantic/abstract_def_checker.iyi 27
+src/compiler/semantic/abstract_def_checker.iyi 28
 src/compiler/semantic/call.iyi 25
 src/compiler/semantic/call_error.iyi 18
 src/compiler/semantic/call_nodes.iyi 4
@@ -199,13 +199,13 @@ src/compiler/semantic/closures.iyi 78
 src/compiler/semantic/cover.iyi 6
 src/compiler/semantic/default_arguments.iyi 17
 src/compiler/semantic/definition_typing.iyi 26
-src/compiler/semantic/exhaustiveness.iyi 77
+src/compiler/semantic/exhaustiveness.iyi 80
 src/compiler/semantic/inline_macros.iyi 37
 src/compiler/semantic/instance_vars.iyi 68
 src/compiler/semantic/lib_call.iyi 37
 src/compiler/semantic/literal_expander.iyi 68
 src/compiler/semantic/macro_bindings.iyi 9
-src/compiler/semantic/main_visitor.iyi 544
+src/compiler/semantic/main_visitor.iyi 551
 src/compiler/semantic/match.iyi 58
 src/compiler/semantic/math_interpreter.iyi 59
 src/compiler/semantic/method_lookup.iyi 31
@@ -215,7 +215,7 @@ src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 43
 src/compiler/semantic/share.iyi 35
 src/compiler/semantic/spawn_placement.iyi 112
-src/compiler/semantic/top_level.iyi 786
+src/compiler/semantic/top_level.iyi 788
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197
@@ -223,7 +223,7 @@ src/compiler/semantic/unsafe_check.iyi 59
 src/compiler/stage1.iyi 4
 src/compiler/syntax/ast.iyi 1568
 src/compiler/syntax/lexer.iyi 136
-src/compiler/syntax/parser.iyi 364
+src/compiler/syntax/parser.iyi 365
 src/compiler/syntax/token.iyi 283
 src/compiler/syntax/transformer.iyi 112
 src/compiler/syntax/visitor.iyi 335
@@ -259,7 +259,7 @@ src/compiler/types/rendering.iyi 7
 src/compiler/types/restrictions.iyi 6
 src/compiler/types/to_restriction.iyi 19
 src/compiler/types/type_system.iyi 31
-src/compiler/types/types.iyi 241
+src/compiler/types/types.iyi 243
 src/compiler/types/unification.iyi 7
 src/iyi/array.iyi 104
 src/iyi/atomic.iyi 9

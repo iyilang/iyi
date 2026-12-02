@@ -17,9 +17,12 @@ fi
 
 # The empty hosted prelude already provides Proc#call. The typed pipeline's
 # prelude-free stand-in does not, so declare the same primitive for that path.
+# The fixture's `@[Unsafe("...")]` reason stays the first statement of the file,
+# where the unsafe check requires a module's reason (SPEC.md III.13).
 {
+  awk 'NR == 1 && /^@\[Unsafe\(/' "$REPO/bench/fixtures/pipeline_captured_yield.iyi"
   printf '%s\n' 'struct Proc' '  @[Primitive(:proc_call)]' '  def call(*args : *T) : R' '  end' 'end'
-  awk '1' "$REPO/bench/fixtures/pipeline_captured_yield.iyi"
+  awk 'NR > 1 || !/^@\[Unsafe\(/' "$REPO/bench/fixtures/pipeline_captured_yield.iyi"
 } > "$WORK/native.iyi"
 if ! "$TOOL" "$WORK_NATIVE/native.iyi" -o "$WORK_NATIVE/native$EXE" --pipeline typed --probe-phase --keep-going > "$WORK/native.log" 2> "$WORK/native.err"; then
   echo 'FAIL: typed native captured yield' >&2

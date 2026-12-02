@@ -211,7 +211,7 @@ src/compiler/semantic/normalizer.iyi 80
 src/compiler/semantic/recursive_struct_checker.iyi 14
 src/compiler/semantic/restrictions.iyi 58
 src/compiler/semantic/share.iyi 60
-src/compiler/semantic/share_reach.iyi 138
+src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 205
 src/compiler/semantic/top_level.iyi 813
 src/compiler/semantic/type_node_host.iyi 23

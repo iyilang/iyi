@@ -1127,12 +1127,16 @@ echo "== 4k. The link loads what the called libs' @[Link] annotations name, as h
 #   refused   the link is refused with exactly detail, on every host, and nothing is written.
 #   unlinked  the framework in detail is not linked: on macOS arm64 the link refuses one of its functions, as the
 #             hosted build fails; a cross link (it cannot ask a libSystem) writes an executable that does not name it.
+#   bothrefuse  hosted's build fails and the tool exits 1 before writing anything, each saying detail (any host).
 LINK_CASES="pipeline_framework_link|loads|CoreFoundation Security
 pipeline_link_libsystem|loads|
 pipeline_link_unused|loads|
+pipeline_link_pointerof_var|loads|CoreFoundation
 pipeline_link_cocoa|refused|the native floor does not provide the framework Cocoa
 pipeline_link_library|refused|the program links the library z, and the native linker links no library but libSystem
-pipeline_link_private|unlinked|Security"
+pipeline_link_ldflags|refused|the program links with ldflags: \"-lzzznonexistent\", and the native linker takes no ldflags, pkg_config, dll or static
+pipeline_link_private|unlinked|Security
+pipeline_link_fun_annotation|bothrefuse|funs can only be annotated with: NoInline, AlwaysInline, Naked, ReturnsTwice, Raises, CallConvention"
 
 # link_case_check TOOL FIXTURE KIND DETAIL: 0 as expected, 1 decisive (printed), 2 invalid.
 link_case_check() {
@@ -1141,6 +1145,14 @@ link_case_check() {
   "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture$EXE" --pipeline typed --prelude --probe-phase \
     >"$WORK/$fixture.log" 2>"$WORK/$fixture.build.err" || rc=$?
   first="$(awk 'NR == 1 { print; exit }' "$WORK/$fixture.build.err")"
+  if [ "$kind" = bothrefuse ]; then
+    if [ "$rc" -eq 0 ]; then echo "decisive: $fixture built, and hosted refuses it: $detail"; return 1; fi
+    if [ "$rc" -ne 1 ] || [ -e "$exe" ] || ! grep -Fq -- "$detail" "$WORK/$fixture.build.err"; then
+      echo "decisive: $fixture: refused (exit $rc) without '$detail': $first"
+      return 1
+    fi
+    return 0
+  fi
   if [ "$rc" -ne 0 ]; then
     case "$rc:$first" in
       "1:iyi-compile-native: link: "*) ;;
@@ -1212,25 +1224,30 @@ EOF
 }
 
 link_baseline=1
-if [ "$CAN_RUN_MACHO" -eq 1 ]; then
-  while IFS='|' read -r fixture kind detail; do
-    case "$kind" in
-      loads)
-        if ! "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2> "$WORK/$fixture.hosted.err"; then
-          echo "  FAIL: hosted does not run $fixture"
-          cat "$WORK/$fixture.hosted" "$WORK/$fixture.hosted.err"
-          link_baseline=0
-        fi ;;
-      unlinked)
-        if "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1; then
-          echo "  FAIL: hosted links $fixture, whose framework its link line does not name"
-          link_baseline=0
-        fi ;;
-    esac
-  done <<EOF
+while IFS='|' read -r fixture kind detail; do
+  case "$CAN_RUN_MACHO:$kind" in
+    1:loads)
+      if ! "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2> "$WORK/$fixture.hosted.err"; then
+        echo "  FAIL: hosted does not run $fixture"
+        cat "$WORK/$fixture.hosted" "$WORK/$fixture.hosted.err"
+        link_baseline=0
+      fi ;;
+    1:unlinked)
+      if "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1; then
+        echo "  FAIL: hosted links $fixture, whose framework its link line does not name"
+        link_baseline=0
+      fi ;;
+    *:bothrefuse)
+      if "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
+         ! grep -Fq -- "$detail" "$WORK/$fixture.hosted"; then
+        echo "  FAIL: hosted does not refuse $fixture with '$detail'"
+        cat "$WORK/$fixture.hosted"
+        link_baseline=0
+      fi ;;
+  esac
+done <<EOF
 $LINK_CASES
 EOF
-fi
 if [ "$link_baseline" -eq 1 ] && link_cases_check "$WORK/tool$EXE"; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then
     echo "  every case as expected: the loading ones run equal with hosted, and hosted fails pipeline_link_private's link"
@@ -1254,6 +1271,14 @@ if [ "$link_baseline" -eq 1 ] && link_cases_check "$WORK/tool$EXE"; then
   prove_mutation "a library is handed to the linker as a framework" "$PROGRAM_SRC" \
     '        return "the program links the library #{library}, and the native linker links no library but libSystem"' \
     '        frameworks << library' -- link_mutation_check || status=1
+  prove_mutation "a fun takes any annotation" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '            raise("funs can only be annotated with: NoInline, AlwaysInline, Naked, ReturnsTwice, Raises, CallConvention")' \
+    '            nil' -- link_mutation_check || status=1
+  prove_mutation "pointerof of a lib variable leaves the lib unused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '                    owner.as(LibType).used = true' '                    nil' -- link_mutation_check || status=1
+  prove_mutation "a used lib's ldflags is ignored at the link" "$PROGRAM_SRC" \
+    '      return "the program links with #{argument}, and the native linker takes no ldflags, pkg_config, dll or static"' \
+    '      nil' -- link_mutation_check || status=1
 else
   echo "  FAIL: the link of the called libs' @[Link] annotations"
   status=1

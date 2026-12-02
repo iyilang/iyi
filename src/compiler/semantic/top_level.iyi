@@ -3582,6 +3582,9 @@ class TypeParamRenamer < Transformer
 end
 
 pub class TopLevelVisitor < Visitor
+  # The annotations a fun takes (hosted process_def_annotations, visit(FunDef)).
+  FUN_ANNOTATIONS = ["NoInline", "AlwaysInline", "Naked", "ReturnsTwice", "Raises", "TargetFeature", "CallConvention", "Primitive"]
+
   property program : SemanticProgram
   property current_type : ModuleType
   property exp_nest : Int32
@@ -6032,9 +6035,14 @@ pub class TopLevelVisitor < Visitor
       record.node = node
       record.owner = @current_type
       record.imports = @program.current_imports
+      # Hosted process_def_annotations and visit(FunDef): a fun takes NoInline, AlwaysInline, Naked, ReturnsTwice,
+      # Raises, TargetFeature, CallConvention and Primitive; any other annotation, `@[Link]` among them, is an error.
       annotations.each do |ann|
         annotation_type = @program.lookup_type_path?(ann.path, @current_type)
         if annotation_type
+          unless FUN_ANNOTATIONS.any? { |name| annotation_type == @program.types[name] }
+            raise("funs can only be annotated with: NoInline, AlwaysInline, Naked, ReturnsTwice, Raises, CallConvention")
+          end
           record.naked = true if annotation_type == @program.types["Naked"]
           record.no_inline = true if annotation_type == @program.types["NoInline"]
           record.always_inline = true if annotation_type == @program.types["AlwaysInline"]

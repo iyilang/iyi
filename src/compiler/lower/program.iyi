@@ -192,17 +192,22 @@ end
 # The link phase: the native linker links the objects, with the entry `main` on darwin and the start code's on
 # Linux, and writes the executable, signed on darwin. `annotations` are the used libs' `@[Link]` annotations
 # (link_annotations). They are read last first, as hosted's link line has them (link.cr `lib_flags_posix`), each
-# giving its library and then its framework. A library libSystem already is (`c`, `m`, `pthread`, `dl`, `System`)
-# loads nothing more; any other is refused by name, the first on hosted's link line, because the native linker
-# links no library but libSystem. A framework is loaded on darwin, where the linker refuses one the native floor
-# does not provide, and is refused by name on x86_64 Linux, whose executable is static. The linker orders what it
-# loads by the first import bound to each, so the order shows only in which name a refusal names.
+# giving its library and then its framework. `ldflags:`, `pkg_config:`, `dll:` and `static:` are refused by name,
+# for every used lib whether or not a call of it is lowered: the native linker takes none of them. A library
+# libSystem already is (`c`, `m`, `pthread`, `dl`, `System`) loads nothing more; any other is refused by name, the
+# first on hosted's link line, because the native linker links no library but libSystem. A framework is loaded on
+# darwin, where the linker refuses one the native floor does not provide, and is refused by name on x86_64 Linux,
+# whose executable is static. The linker orders what it loads by the first import bound to each, so the order shows
+# only in which name a refusal names.
 # Returns the refusal, or nil when the executable is written. Nothing is written on a refusal.
 pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord)) : String?
   frameworks = [] of String
   i = annotations.size - 1
   while i >= 0
     ann = annotations[i]
+    if argument = unported_link_argument(ann)
+      return "the program links with #{argument}, and the native linker takes no ldflags, pkg_config, dll or static"
+    end
     if library = ann.library
       unless libsystem_library?(library)
         return "the program links the library #{library}, and the native linker links no library but libSystem"
@@ -232,11 +237,25 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
   nil
 end
 
+# The first of a `@[Link]` annotation's `ldflags:`, `pkg_config:`, `dll:` and `static:` it carries, as written, or nil.
+def unported_link_argument(ann : LinkAnnotationRecord) : String?
+  if flags = ann.ldflags
+    return "ldflags: #{flags.inspect}"
+  end
+  if name = ann.pkg_config
+    return "pkg_config: #{name.inspect}"
+  end
+  if name = ann.dll
+    return "dll: #{name.inspect}"
+  end
+  return "static: true" if ann.is_static
+  nil
+end
+
 # The `@[Link]` annotations of the libs the program calls (hosted link.cr `link_annotations`): every lib a call was
-# typed to (`used`), walking the program's types in declaration order and into each one's nested types. A top-level
-# private type, and every lib under it, is skipped: hosted keeps it in its file's module, which that walk does not
-# enter. `ldflags:`, `pkg_config:`, `dll:` and `static:` are refused where the lib's fun is lowered (lower/call.iyi
-# `lib_import_library`).
+# typed to (`used`) or whose variable `pointerof` reads, walking the program's types in declaration order and into
+# each one's nested types. A top-level private type, and every lib under it, is skipped: hosted keeps it in its
+# file's module, which that walk does not enter.
 pub def link_annotations(prog : SemanticProgram) : Array(LinkAnnotationRecord)
   records = [] of LinkAnnotationRecord
   collect_link_annotations(prog.types, records, true)

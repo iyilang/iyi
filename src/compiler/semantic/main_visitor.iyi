@@ -7205,6 +7205,8 @@ pub class MainVisitor < TypeNodeHost
               if external = owner.as(LibType).lookup_fun(call.name)
                 if external.external_var && external.primitive == "external_var_get"
                   if var_type = external.resolved_return
+                    # Hosted marks the lib used here, so its `@[Link]` reaches the link line.
+                    owner.as(LibType).used = true
                     set_type(call, var_type)
                     set_type(node, type_node_system(@program).pointer_of(var_type))
                     return false

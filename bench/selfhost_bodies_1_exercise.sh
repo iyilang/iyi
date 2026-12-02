@@ -403,6 +403,35 @@ elif "$WORK/leaf_bad.compiler$EXE" "$(native_path "$leaf_bad")" -o "$WORK_NATIVE
   echo "  FAIL: port leaf Self control did not reject"
   status=1
 fi
+# A def that leaves `Panicked` out of its return type and returns a group task's value: hosted and the port
+# refuse it with hosted's frozen-type text and its note on `Panicked` (bindings.cr:162-177).
+panicked_return="$REPO/bench/fixtures/bodies_panicked_return.iyi"
+panicked_line='method ::bodies_panicked_value must return Int32 but it is returning (Int32 | Panicked)'
+panicked_note='Panicked is not in the declared type. `Panicked` is what a task answers when it panics (SPEC.md III.1.4): a def that returns a typed group lists it'
+if "$IYI" build --no-codegen "$(native_path "$panicked_return")" > "$WORK/panicked.hosted.log" 2>&1 ||
+   ! grep -Fq "Error: $panicked_line" "$WORK/panicked.hosted.log" ||
+   ! grep -Fxq "$panicked_note" "$WORK/panicked.hosted.log"; then
+  echo "  FAIL: hosted did not refuse the Panicked return with its message"
+  status=1
+fi
+panicked_return_at_expected() {
+  if "$1" "$(native_path "$panicked_return")" -o "$WORK_NATIVE/panicked.native" --pipeline typed --prelude --probe-phase > "$WORK/panicked.port.log" 2>&1; then
+    return 1
+  fi
+  grep -Fq "iyi: panic: $panicked_line" "$WORK/panicked.port.log" && grep -Fxq "$panicked_note" "$WORK/panicked.port.log"
+}
+if ! panicked_return_at_expected "$WORK/leaf_bad.compiler$EXE"; then
+  echo "  FAIL: port did not refuse the Panicked return with hosted's message"
+  cat "$WORK/panicked.port.log"
+  status=1
+fi
+panicked_mutant_at_expected() {
+  "$IYI" build -o "$WORK_NATIVE/panicked_mut$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/panicked_mut.build.log" 2>&1 || { body_build_failed "$WORK/panicked_mut.build.log"; return $?; }
+  panicked_return_at_expected "$WORK/panicked_mut$EXE"
+}
+body_prove prove_mutation "a union body's refusal does not say where Panicked comes from" "$MAIN_VISITOR" \
+  '      if extra.any? { |member| member.full_name == "Panicked" }' \
+  '      if false' -- panicked_mutant_at_expected || status=1
 class_self_return_at_expected() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
   fixture="$REPO/bench/fixtures/sem_bodies_class_self_return.iyi"

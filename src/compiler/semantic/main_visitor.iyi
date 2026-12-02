@@ -5618,7 +5618,7 @@ pub class MainVisitor < TypeNodeHost
         return bt
       end
       unless return_fits?(bt, declared_ret)
-        mismatch = "type mismatch for return type: expected #{declared_ret.full_name}, got #{bt.full_name}"
+        mismatch = return_mismatch(target_def, rec_type, declared_ret, bt)
         if s = site
           refuse(s, mismatch)
         else
@@ -5900,6 +5900,32 @@ pub class MainVisitor < TypeNodeHost
     return false if error.nil?
     members = declared.is_a?(UnionType) ? declared.as(UnionType).union_types : [declared]
     members.any? { |m| m.implements?(error.as(Type)) }
+  end
+
+  # The refusal of a body whose type the declared return type does not hold. A union body takes the hosted
+  # Def#raise_frozen_type text (bindings.cr:162-177): the members outside the declared type are named on their
+  # own, and `Panicked` says where it comes from (a group task's value). Any other body keeps the port's text.
+  def return_mismatch(definition : Def, owner : Type, declared : Type, body : Type) : String
+    unless body.is_a?(UnionType)
+      return "type mismatch for return type: expected #{declared.full_name}, got #{body.full_name}"
+    end
+    held = declared.is_a?(UnionType) ? declared.as(UnionType).union_types : [declared]
+    extra = body.as(UnionType).union_types.reject { |member| held.includes?(member) }
+    reference = if owner == @program
+                  "::#{definition.name}"
+                elsif owner.is_a?(MetaclassType)
+                  "#{owner.as(MetaclassType).instance_type.full_name}.#{definition.name}"
+                else
+                  "#{owner.full_name}##{definition.name}"
+                end
+    message = "method #{reference} must return #{declared.full_name} but it is returning #{body.full_name}"
+    unless extra.empty?
+      message += "\n#{extra.map(&.full_name).join(" and ")} #{extra.size == 1 ? "is" : "are"} not in the declared type"
+      if extra.any? { |member| member.full_name == "Panicked" }
+        message += ". `Panicked` is what a task answers when it panics (SPEC.md III.1.4): a def that returns a typed group lists it"
+      end
+    end
+    message
   end
 
   # Hosted checks the body and explicit return values against the annotation.

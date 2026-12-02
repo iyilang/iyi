@@ -1,0 +1,12 @@
+# A def whose declared return type leaves out `Panicked` returns a group task's value, which is
+# `Int32 | Panicked`: hosted refuses it with its frozen-type message and the note on `Panicked`.
+def bodies_panicked_value : Int32
+  result = 0
+  group do |g|
+    task = g.spawn { 41 + 1 }
+    result = task.value
+  end
+  result
+end
+
+puts bodies_panicked_value

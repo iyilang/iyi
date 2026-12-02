@@ -612,9 +612,13 @@ body_prove prove_mutation "a named argument key drops its name" "$MAIN_VISITOR" 
 body_prove prove_mutation "program defs use their declared owner" "$MAIN_VISITOR" \
   "        instance_owner = declared_owner if declared_owner.is_a?(SemanticProgram)" \
   "        instance_owner = rec_type if declared_owner.is_a?(SemanticProgram)" -- owner_mutant_at_expected || status=1
+# A class-variable initializer is typed in number_initializer_symbols' pre-pass (pretype_initializer, hosted
+# visit_class_vars_initializers), so type_class_var_initializer's own metaclass scope only meets values that pass
+# untyped (nil) or are already typed. The pre-pass sets the scope for instance-variable initializers too; the class
+# variable fixture is what falls below its floor (`@@value : Int32 = make` finds no instance method make).
 body_prove prove_mutation "class variable initializer uses its owner's metaclass" "$MAIN_VISITOR" \
-  "      @scope = @current_type.metaclass" \
-  "      @scope = @current_type" -- bodies_at_floor || status=1
+  "    inner.scope = owner.metaclass" \
+  "    inner.scope = owner" -- bodies_at_floor || status=1
 body_prove prove_mutation "class variable literal is guessed before body typing" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   "      assign_class_var(target.as(ClassVar), node.value)" \
   "      nil" -- bodies_at_floor || status=1

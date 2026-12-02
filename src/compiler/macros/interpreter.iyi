@@ -945,7 +945,31 @@ pub class MacroInterpreter
       return last_val
     end
 
+    # Hosted MacroInterpreter#visit(ASTNode), interpreter.cr:794-796: a node the interpreter has no visit for
+    # (a proc literal, a `case`, a `while`, ...) is refused. The kinds it does visit and the port leaves as
+    # they are pass through.
+    kind = MacroMethods.node_class_name(node)
+    unless MacroInterpreter.executable_kind?(kind)
+      fail_at(node, "can't execute #{kind} in a macro")
+      return Nop.new
+    end
     node
+  end
+
+  # The node kinds hosted MacroInterpreter has a visit for (interpreter.cr: every `def visit(node : ...)`
+  # but the ASTNode fallback).
+  def self.executable_kind?(kind : String) : Bool
+    case kind
+    when "Expressions", "MacroExpression", "MacroLiteral", "MacroVerbatim", "Var", "StringInterpolation",
+         "MacroIf", "MacroFor", "MacroVar", "Assign", "OpAssign", "MultiAssign", "And", "Or", "Not", "If",
+         "Unless", "Call", "Yield", "Path", "Generic", "SizeOf", "AlignOf", "Splat", "DoubleSplat", "IsA",
+         "InstanceVar", "TupleLiteral", "ArrayLiteral", "HashLiteral", "NamedTupleLiteral", "Nop", "NilLiteral",
+         "BoolLiteral", "NumberLiteral", "CharLiteral", "StringLiteral", "SymbolLiteral", "RangeLiteral",
+         "RegexLiteral", "MacroId", "TypeNode", "Def"
+      true
+    else
+      false
+    end
   end
 
   # A generic built-in type (`Tuple(Int32, Bool)`, `NamedTuple(a: Int32)`,

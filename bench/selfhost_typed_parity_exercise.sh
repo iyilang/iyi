@@ -572,7 +572,8 @@ PY
     bench/fixtures/sem_expr_control.iyi \
     bench/fixtures/sem_expr_vars.iyi \
     bench/fixtures/sem_parity_proc_pointers.iyi \
-    bench/fixtures/sem_expr_calls.iyi > "$PROOF_LIST"
+    bench/fixtures/sem_expr_calls.iyi \
+    bench/fixtures/sem_expr_const_bind.iyi > "$PROOF_LIST"
   PROOF_FLOOR="$WORK/proof.floor"
   child_gate "$PROOF_FLOOR" TYPED_PARITY_RAISE=1 > "$WORK/proof_raise.log" 2>&1
   if child_gate "$PROOF_FLOOR" > "$WORK/proof_base.log" 2>&1; then
@@ -591,6 +592,22 @@ PY
   else
     t.full_name
   end' \
+    "BELOW FLOOR" -- child_gate "$PROOF_FLOOR" || status=1
+
+  prove_mutation "a constant's Path is not typed by a read after its assignment (type_assign(Path) bind_to)" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    if target = @program.const_targets[c.initializer_id]?
+      set_type(target, type)
+    end' \
+    '    # mutated: the assignment Path is not bound' \
+    "BELOW FLOOR" -- child_gate "$PROOF_FLOOR" || status=1
+
+  prove_mutation "a constant's Path is not typed by a read before its assignment (type_assign(Path) bind_to)" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      if bound = @program.const_value_types[node.value.object_id]?
+        set_type(target, bound)
+      end' \
+    '      # mutated: the assignment Path is not bound' \
     "BELOW FLOOR" -- child_gate "$PROOF_FLOOR" || status=1
 
   prove_mutation "a proc pointer on a path is refused, not expanded (main_visitor.cr 1496-1499)" \

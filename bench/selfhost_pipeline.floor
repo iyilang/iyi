@@ -139,6 +139,7 @@ bench/fixtures/lowcall_generic_bare_class_method.iyi run-equal
 bench/fixtures/lowcall_generic_bare_class_method.iyi@linux-x86_64 native
 bench/fixtures/lowcall_generic_bare_implicit.iyi run-equal
 bench/fixtures/lowcall_generic_bare_implicit.iyi@linux-x86_64 native
+bench/fixtures/lowcall_generic_bare_implicit_new.iyi run-equal
 bench/fixtures/lowcall_generic_bare_new.iyi run-equal
 bench/fixtures/lowcall_generic_bare_new.iyi@linux-x86_64 native
 bench/fixtures/lowcall_generic_bare_self_name.iyi run-equal
@@ -267,6 +268,12 @@ bench/fixtures/lowcall_struct_value.iyi run-equal
 bench/fixtures/lowcall_struct_value.iyi@linux-x86_64 native
 bench/fixtures/lowcall_super.iyi run-equal
 bench/fixtures/lowcall_super.iyi@linux-x86_64 native
+bench/fixtures/lowcall_symbol_const_unused.iyi run-equal
+bench/fixtures/lowcall_symbol_const_used.iyi run-equal
+bench/fixtures/lowcall_symbol_cvar_init.iyi run-equal
+bench/fixtures/lowcall_symbol_ivar_call.iyi run-equal
+bench/fixtures/lowcall_symbol_ivar_init.iyi run-equal
+bench/fixtures/lowcall_symbol_macro_def.iyi run-equal
 bench/fixtures/lowcall_types.iyi run-equal
 bench/fixtures/lowcall_types.iyi@linux-x86_64 native
 bench/fixtures/lowcall_untyped_dead_locals.iyi run-equal
@@ -361,6 +368,7 @@ bench/fixtures/lower_expansion_temps.iyi run-equal
 bench/fixtures/lower_expansion_temps.iyi@linux-x86_64 native
 bench/fixtures/lower_extend_hook.iyi parse
 bench/fixtures/lower_extend_hook.iyi@linux-x86_64 parse
+bench/fixtures/lower_extern_field_set.iyi run-equal
 bench/fixtures/lower_float.iyi run-equal
 bench/fixtures/lower_float.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_fold.iyi run-equal
@@ -393,10 +401,15 @@ bench/fixtures/lower_include_hook.iyi parse
 bench/fixtures/lower_include_hook.iyi@linux-x86_64 parse
 bench/fixtures/lower_indirect_argument.iyi declarations
 bench/fixtures/lower_indirect_argument.iyi@linux-x86_64 declarations
+bench/fixtures/lower_indirect_block.iyi run-equal
 bench/fixtures/lower_indirect_calls.iyi run-equal
 bench/fixtures/lower_indirect_calls.iyi@linux-x86_64 native
+bench/fixtures/lower_indirect_defer.iyi run-equal
+bench/fixtures/lower_indirect_extern.iyi run-equal
+bench/fixtures/lower_indirect_holes64.iyi run-equal
 bench/fixtures/lower_indirect_result.iyi run-equal
 bench/fixtures/lower_indirect_result.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_indirect_widen.iyi run-equal
 bench/fixtures/lower_inline_annotations.iyi run-equal
 bench/fixtures/lower_inline_annotations.iyi@linux-x86_64 native
 bench/fixtures/lower_instance_sizeof.iyi bodies

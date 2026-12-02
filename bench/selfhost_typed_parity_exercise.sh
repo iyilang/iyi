@@ -606,7 +606,8 @@ PY
     fi
   fi
 
-  # A valid mutant still dumps io.iyi, but without STDOUT's rows. A build error, a crash or an empty dump is not a catch.
+  # A valid mutant still dumps io.iyi, but loses oracle rows of STDOUT's line: its value is typed only from `fun main`
+  # (the assignment itself is typed by the declarations alone). A build error, a crash or an empty dump is not a catch.
   check_prelude_entry_mutation() {
     local probe="$WORK/prelude_mutant$EXE"
     if ! "$IYI" build -o "$(native_path "$probe")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/prelude_build.log" 2>&1; then
@@ -616,8 +617,10 @@ PY
        ! grep -Eq '^[0-9]+:[0-9]+ ' "$WORK/prelude_mutant.out"; then
       echo "INVALID MUTANT: the mutant dumped no typed row of io.iyi"; return 2
     fi
-    if [ -z "$(rows_at_std "$WORK/prelude_mutant.out")" ]; then
-      echo "PRELUDE ENTRY NOT TYPED: io.iyi:$std_line has no typed row"
+    rows_at_std "$WORK/prelude_mutant.out" > "$WORK/prelude_mutant.rows"
+    lost=$(comm -23 "$WORK/stdout.oracle.rows" "$WORK/prelude_mutant.rows" | wc -l | tr -d ' ')
+    if [ "$lost" -gt 0 ]; then
+      echo "PRELUDE ENTRY NOT TYPED: io.iyi:$std_line lost $lost of $(wc -l < "$WORK/stdout.oracle.rows" | tr -d ' ') oracle rows"
       return 1
     fi
     return 0

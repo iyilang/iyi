@@ -66,7 +66,7 @@ src/compiler/lower/cast.iyi 1
 src/compiler/lower/class_var.iyi 1
 src/compiler/lower/closure.iyi 1
 src/compiler/lower/cond.iyi 1
-src/compiler/lower/const.iyi 1
+src/compiler/lower/const.iyi 2
 src/compiler/lower/context.iyi 7
 src/compiler/lower/ensure.iyi 1
 src/compiler/lower/fun.iyi 2
@@ -80,10 +80,12 @@ src/compiler/lower/locals.iyi 2
 src/compiler/lower/lower.iyi 2
 src/compiler/lower/pending.iyi 3
 src/compiler/lower/phi.iyi 2
+src/compiler/lower/preempt.iyi 2
 src/compiler/lower/primitives.iyi 3
 src/compiler/lower/proc.iyi 2
 src/compiler/lower/program.iyi 6
-src/compiler/lower/symbols.iyi 2
+# file shrank: the file declares 1 types and every one is identical; this row was 2 while the file declared more
+src/compiler/lower/symbols.iyi 1
 src/compiler/lower/type_id.iyi 2
 src/compiler/lower/typer.iyi 2
 src/compiler/lower/unions.iyi 2
@@ -165,15 +167,16 @@ src/compiler/semantic/literal_expander.iyi 3
 src/compiler/semantic/macro_bindings.iyi 2
 src/compiler/semantic/main_visitor.iyi 21
 src/compiler/semantic/match.iyi 7
-src/compiler/semantic/math_interpreter.iyi 7
+src/compiler/semantic/math_interpreter.iyi 8
 src/compiler/semantic/method_lookup.iyi 4
 src/compiler/semantic/new.iyi 1
 src/compiler/semantic/normalizer.iyi 6
 src/compiler/semantic/recursive_struct_checker.iyi 2
 src/compiler/semantic/restrictions.iyi 4
-src/compiler/semantic/share.iyi 4
-src/compiler/semantic/spawn_placement.iyi 8
-src/compiler/semantic/top_level.iyi 50
+src/compiler/semantic/share.iyi 5
+src/compiler/semantic/share_reach.iyi 11
+src/compiler/semantic/spawn_placement.iyi 14
+src/compiler/semantic/top_level.iyi 51
 src/compiler/semantic/type_node_host.iyi 2
 src/compiler/semantic/type_nodes.iyi 1
 src/compiler/semantic/typed.iyi 4

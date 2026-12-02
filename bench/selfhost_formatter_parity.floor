@@ -161,6 +161,7 @@ bench/fixtures/lowcall_dispatch_visitor_self.iyi
 bench/fixtures/lowcall_empty_body.iyi
 bench/fixtures/lowcall_enum_class_methods.iyi
 bench/fixtures/lowcall_exit_pick.iyi
+bench/fixtures/lowcall_generic_default_new.iyi
 bench/fixtures/lowcall_generic_metaclass_probe.iyi
 bench/fixtures/lowcall_generic_restriction.iyi
 bench/fixtures/lowcall_generic_self_new.iyi
@@ -230,7 +231,6 @@ bench/fixtures/lowcallrun_new_default_shapes.iyi
 bench/fixtures/lowcallrun_new_overload_dispatch.iyi
 bench/fixtures/lowcallwait_dispatch_free_vars_block.iyi
 bench/fixtures/lowcallwait_dispatch_uncovered.iyi
-bench/fixtures/lowcallwait_generic_default_new.iyi
 bench/fixtures/lowcallwait_generic_handwritten_make.iyi
 bench/fixtures/lowcallwait_generic_handwritten_new.iyi
 bench/fixtures/lowcallwait_previous_def_refused.iyi

@@ -1681,6 +1681,21 @@
 
 ### Fixed
 
+- **The self-hosted compiler gives enum members, path macros, macro
+  constants and bare generic `new` calls the hosted compiler's meaning.**
+  An enum member written as an expression (`Mix = Green | Blue`) is folded
+  in the enum's base type from the members before it and outer constants,
+  where the port took the next implicit value (6 instead of 5). A macro
+  called on a type's path (`Foo.mac`) is expanded, looked up in that type
+  and its ancestors, and a constant's value that calls one (`X = Foo.mac +
+  1`) folds as hosted folds it, where the port stopped on "undefined
+  method". A macro reads a constant (`{{ CONST }}`) from the scope it is
+  expanded in, where the port said "undefined constant". A `new` called on
+  a generic class's bare name (`Cell.new(6)`) passes no self and is named
+  `*Cell(T)::new<Int32>`, as hosted names it, and one that leaves out a
+  defaulted parameter infers the class's type variables from the
+  arguments it gives, where the port refused it.
+
 - **`std/http` bounds what comes beside an answer, and reads a length
   exactly (PR 294).** A client read any number of interim (1xx) answers,
   trailer lines and bytes after a coded body's stream had ended, so a

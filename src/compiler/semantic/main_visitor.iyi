@@ -1856,25 +1856,43 @@ pub class MainVisitor < TypeNodeHost
       return true
     end
 
-    if node.obj.nil?
+    a_macro : Macro? = nil
+    expansion_scope : ModuleType = @current_type
+    obj = node.obj
+    if obj.nil?
       lookup_type = @scope || @current_type
-      if a_macro = lookup_type.is_a?(ModuleType) ? lookup_type.as(ModuleType).lookup_call_macro?(node) : nil
-        engine = MacroEngine.new(@program.normalizer.macro_flags)
-        expanded_ast = engine.expand_or_failure(a_macro, node, @program.normalizer)
-        if expanded_ast.is_a?(MacroFailure)
-          refuse(node, expanded_ast.message)
-          return true
-        end
-        node.expanded = expanded_ast
-        expanded_ast.accept(self)
-        if et = child_type(expanded_ast)
-          set_type(node, et)
-        end
-        return true
+      a_macro = lookup_type.as(ModuleType).lookup_call_macro?(node) if lookup_type.is_a?(ModuleType)
+    elsif obj.is_a?(Path)
+      # Hosted semantic_visitor.cr:2087-2094: a macro called on a type's path (`Foo.mac`) is looked up in that
+      # type's macros and its ancestors', not in the scope the call is written in.
+      macro_scope = @program.lookup_type_path?(obj.as(Path), @current_type)
+      macro_scope = @program.remove_alias(macro_scope) if macro_scope.is_a?(AliasType)
+      if macro_scope.is_a?(ModuleType)
+        found = macro_scope.as(ModuleType).lookup_path_macro_in_scope?(node)
+        a_macro = found.as(Macro) if found.is_a?(Macro)
+        expansion_scope = macro_scope.as(ModuleType)
       end
     end
+    return false if a_macro.nil?
 
-    false
+    # Hosted semantic_visitor.cr:2124-2132: the macro's paths are looked up from the expansion scope, the path's
+    # type or the scope of the call, and a constant (`{{ CONST }}`) reads as its value (macros/interpreter.cr:555-568).
+    lookup = ->(path : Path) : ASTNode? do
+      found_const = @program.lookup_type_path?(path, expansion_scope)
+      found_const.is_a?(Const) ? found_const.as(Const).value : nil
+    end
+    engine = MacroEngine.new(@program.normalizer.macro_flags)
+    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup)
+    if expanded_ast.is_a?(MacroFailure)
+      refuse(node, expanded_ast.message)
+      return true
+    end
+    node.expanded = expanded_ast
+    expanded_ast.accept(self)
+    if et = child_type(expanded_ast)
+      set_type(node, et)
+    end
+    true
   end
 
   def visit(node : BoolLiteral) : Bool
@@ -6220,7 +6238,7 @@ pub class MainVisitor < TypeNodeHost
   def infer_constructor_receiver(node : Call, owner : Type, definition : Def) : Type?
     defining = @program.def_owner(definition)
     return nil if defining.nil?
-    generic = CallMatch.inferable_generic(@program, owner, defining, definition, node.args.size)
+    generic = CallMatch.inferable_generic(@program, owner, defining, definition)
     return nil if generic.nil?
     arg_types = [] of Type
     node.args.each do |arg|

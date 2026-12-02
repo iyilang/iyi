@@ -188,8 +188,8 @@ pub class MacroEngine
   # are in scope for what the macro writes there (a `getter table : TypeTable` in a file that imports
   # TypeTable). Parsed with no file name, they were in no file, and a def among them was typed with no
   # imports at all.
-  def expand(a_macro : Macro, call : Call, normalizer : NormalizerProgram) : ASTNode
-    expanded = expand_or_failure(a_macro, call, normalizer)
+  def expand(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil) : ASTNode
+    expanded = expand_or_failure(a_macro, call, normalizer, path_lookup)
     if expanded.is_a?(MacroFailure)
       raise expanded.message
     end

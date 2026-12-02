@@ -103,7 +103,10 @@ end
 # splat names undefined: `undefined constant T`), a parameter after the splat, and a
 # double splat with a restriction.
 pub class CallMatch
-  def self.inferable_generic(program : SemanticProgram, owner : Type, defining : ModuleType?, definition : Def, given : Int32) : GenericClassType?
+  # The generic class a generated `new` called on its uninstantiated metaclass infers its type variables for. The
+  # arguments given bind them and a parameter left out takes its default (hosted binds the free variables of the
+  # arguments a call passes).
+  def self.inferable_generic(program : SemanticProgram, owner : Type, defining : ModuleType?, definition : Def) : GenericClassType?
     return nil unless definition.name == "new"
     return nil if defining.nil? || defining.as(ModuleType).object_id != owner.object_id
     return nil unless owner.is_a?(MetaclassType)
@@ -111,7 +114,6 @@ pub class CallMatch
     return nil unless instance.is_a?(GenericClassType)
     generic = instance.as(GenericClassType)
     return nil unless generic.splat_index.nil?
-    return nil unless given == definition.args.size
     return nil unless definition.splat_index.nil? && definition.double_splat.nil?
     generic
   end
@@ -163,7 +165,7 @@ pub class CallMatch
     end
     class_vars : Array(String)? = nil
     if signature.infer_class_vars
-      if generic = CallMatch.inferable_generic(ts.program, owner, defining, definition, given)
+      if generic = CallMatch.inferable_generic(ts.program, owner, defining, definition)
         class_vars = generic.type_vars
       end
     end

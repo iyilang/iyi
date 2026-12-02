@@ -17,6 +17,7 @@ import compiler/macros/type_facts::{MacroAncestorFact, MacroTypeFacts}
 import compiler/syntax/ast::{ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/normalizer::{NormalizerProgram}
+import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
 
 pub class TypeException
   getter message : String
@@ -736,6 +737,29 @@ pub abstract class ModuleType < NamedType
     @parents.each do |parent|
       if parent.is_a?(ModuleType)
         found = parent.as(ModuleType).lookup_call_macro_in_scope?(call)
+        return found unless found.nil?
+      end
+    end
+    nil
+  end
+
+  # The macro a call on this type's path names (`Foo.mac`): hosted `macro_scope.metaclass.lookup_macro`
+  # (types.cr:641-667). The type's own macros (the port keeps them on the type, hosted on its metaclass), then,
+  # unless its metaclass has a def of that name (hosted DefInMacroLookup, true here), each parent's in turn.
+  def lookup_path_macro_in_scope?(call : Call) : Macro | Bool | Nil
+    if list = @macros[call.name]?
+      i = 0
+      while i < list.size
+        return list[i] if macro_matches_call?(list[i], call)
+        i = i + 1
+      end
+    end
+    if meta = @metaclass
+      return true if meta.defs.has_key?(call.name)
+    end
+    @parents.each do |parent|
+      if parent.is_a?(ModuleType)
+        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call)
         return found unless found.nil?
       end
     end
@@ -1602,6 +1626,30 @@ pub class EnumType < ModuleType
     @program.bump_shape
     @members[name] = c
     c
+  end
+end
+
+# The constants a fold of an enum member's written value reads (hosted `interpret_enum_value`,
+# semantic_visitor.cr:2423, whose path lookup is the enum): an earlier member, or a constant of an
+# enclosing namespace. A path that names no constant is hosted's "invalid constant value".
+class EnumPaths
+  def initialize(@program : SemanticProgram, @scope : EnumType)
+  end
+
+  def program : SemanticProgram
+    @program
+  end
+
+  def scope : EnumType
+    @scope
+  end
+end
+
+impl MathPaths for EnumPaths
+  def path_value(path : Path) : ASTNode | MathError
+    target = program.lookup_type_path?(path, scope)
+    return MathError.new("invalid constant value") unless target.is_a?(Const)
+    target.as(Const).value
   end
 end
 
@@ -5847,9 +5895,7 @@ pub class TopLevelVisitor < Visitor
         arg = node.as(Arg)
         mname = arg.name
         if def_val = arg.default_value
-          if def_val.is_a?(NumberLiteral)
-            counter = def_val.as(NumberLiteral).value.to_i64
-          end
+          counter = enum_member_value(enum_type, def_val)
         end
         enum_type.add_member(mname, NumberLiteral.new(counter.to_s))
         direct_names << mname unless in_macro
@@ -5873,6 +5919,35 @@ pub class TopLevelVisitor < Visitor
       i = i + 1
     end
     counter
+  end
+
+  # A member's written value, folded as hosted `interpret_enum_value` folds it (semantic_visitor.cr:2423): by the
+  # MathInterpreter in the enum's base type, a path read from the enum, so `Mix = Green | Blue` takes the values
+  # the earlier members were given. A call that may expand as a macro is refused (hosted expands it).
+  def enum_member_value(enum_type : EnumType, value : ASTNode) : Int64
+    folded = MathInterpreter.new(enum_base_kind(enum_type.base_type), EnumPaths.new(@program, enum_type)).interpret(value)
+    if folded.is_a?(MathError)
+      error = folded.as(MathError)
+      refuse_port(error.message) if error.refused
+      raise(error.message)
+    end
+    folded.as(MathValue).decimal.to_i64
+  end
+
+  # The number kind of an enum's base type (the hosted `IntegerType#kind`); `visit(EnumDef)` admits only these.
+  def enum_base_kind(base : Type) : NumberKind
+    case base.name
+    when "Int8"    then NumberKind::I8
+    when "Int16"   then NumberKind::I16
+    when "Int64"   then NumberKind::I64
+    when "Int128"  then NumberKind::I128
+    when "UInt8"   then NumberKind::U8
+    when "UInt16"  then NumberKind::U16
+    when "UInt32"  then NumberKind::U32
+    when "UInt64"  then NumberKind::U64
+    when "UInt128" then NumberKind::U128
+    else                NumberKind::I32
+    end
   end
 
   def expressions_of(node : ASTNode) : Array(ASTNode)
@@ -7023,8 +7098,15 @@ pub class TopLevelVisitor < Visitor
     end
     if node.obj.nil?
       if a_macro = @current_type.lookup_call_macro?(node)
+        # Hosted top_level_visitor.cr:2784-2785 expands with the current type as the path lookup: a constant the
+        # macro reads (`{{ CONST }}`) is its value.
+        scope = @current_type
+        lookup = ->(path : Path) : ASTNode? do
+          found = @program.lookup_type_path?(path, scope)
+          found.is_a?(Const) ? found.as(Const).value : nil
+        end
         engine = MacroEngine.new(@program.normalizer.macro_flags)
-        expanded_ast = engine.expand(a_macro, node, @program.normalizer)
+        expanded_ast = engine.expand(a_macro, node, @program.normalizer, lookup)
         node.expanded = expanded_ast
         expanded_ast.accept(self)
         return false

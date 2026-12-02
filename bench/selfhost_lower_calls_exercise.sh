@@ -631,10 +631,9 @@ done
 generic_wait_reason() {
   case "$1" in
     lowcallwait_generic_handwritten_make) printf "%s" "expected argument #1 to 'Maker.make' to be T, not Int32" ;;
-    lowcallwait_generic_default_new) printf "%s" "expected argument #1 to 'Opt.new' to be T, not Int32" ;;
   esac
 }
-for name in lowcallwait_uninferred_generic_new lowcallwait_generic_handwritten_make lowcallwait_generic_default_new; do
+for name in lowcallwait_uninferred_generic_new lowcallwait_generic_handwritten_make; do
   fixture="$REPO_NATIVE/bench/fixtures/$name.iyi"
   rm -f "$WORK/$name.native"
   if "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/$name.native" --pipeline typed --emit ir > "$WORK/$name.native.log" 2>&1 || [ -e "$WORK/$name.native" ]; then
@@ -848,7 +847,7 @@ generic_constructor_check() {
     result="$(< "$WORK/constructor.check.status")"
     [ "$result" -eq 7 ] && cmp -s "$WORK/constructor.check.out" "$WORK/$name.hosted.out" || return 1
   done
-  for name in lowcallwait_generic_handwritten_make lowcallwait_generic_default_new; do
+  for name in lowcallwait_generic_handwritten_make; do
     fixture="$REPO_NATIVE/bench/fixtures/$name.iyi"
     rm -f "$WORK/constructor.check.ir"
     "$WORK/constructor.check.tool$EXE" "$fixture" -o "$WORK_NATIVE/constructor.check.ir" --pipeline typed --emit ir > "$WORK/constructor.check.log" 2>&1
@@ -879,8 +878,6 @@ if generic_constructor_check && [ ! -e "$WORK/constructor.invalid" ]; then
   : > "$WORK/constructor.baseline"
   constructor_prove "non-constructor methods infer class variables" "$REPO/src/compiler/semantic/match.iyi" \
     '    return nil unless definition.name == "new"' '    nil' || status=1
-  constructor_prove "omitted arguments infer class variables" "$REPO/src/compiler/semantic/match.iyi" \
-    '    return nil unless given == definition.args.size' '    nil' || status=1
   CONSTRUCTOR_REFUSAL=inferred constructor_prove "lowering ignores the inferred receiver" "$REPO/src/compiler/lower/call.iyi" \
     '  if recorded = low.analysed.call_receiver?(node)' \
     '  if recorded = (node.obj.nil? ? low.analysed.call_receiver?(node) : nil)' || status=1
@@ -1608,6 +1605,19 @@ prove_mutation "a receiverless generated new in a bare generic class method take
   '^BUG: llvm_struct_type of Cell is not ported yet' lowcall_generic_bare_implicit_new src/compiler/lower/typer.iyi || status=1
 prove_mutation "a receiverless generated new in a bare generic class method is named after the inferred instance" "$REPO/src/compiler/lower/call.iyi" \
   '            name_owner = ct' '            name_owner = nil' -- lower_calls_check || status=1
+# A `new` written on the bare generic name as its receiver (`Cell.new(6)` in lowcall_generic_bare_path_new, a written
+# `self.new` in lowcall_generic_bare_written_new, `Opt.new(7)` at the top level in lowcall_generic_default_new): the
+# path is the plain metaclass, so hosted passes no self and names the def after the bare class.
+prove_mutation "a new on the bare generic path passes the inferred instance's metaclass as self" "$REPO/src/compiler/lower/call.iyi" \
+  '  return nil unless node.name == "new" && obj.is_a?(Path)' '  return nil' -- lower_calls_check || status=1
+prove_mutation "a new on the bare generic path is named after the inferred instance" "$REPO/src/compiler/lower/call.iyi" \
+  '      name_owner = bare' '      name_owner = nil' -- lower_calls_check || status=1
+# A generated `new` whose defaulted parameters are left out binds the type variables from the arguments given
+# (lowcall_generic_bare_default_new, lowcall_generic_default_new). Inferring only when every argument is given leaves
+# `T` unbound, the typing failure hosted does not have.
+prove_mutation "a new infers its class's type variables only when every argument is given" "$REPO/src/compiler/semantic/match.iyi" \
+  '        class_vars = generic.type_vars' '        class_vars = generic.type_vars if given == definition.args.size' -- lower_calls_check \
+  "^expected argument #1 to 'Cell\\.new' to be T, not Int32" lowcall_generic_bare_default_new src/compiler/semantic/main_visitor.iyi || status=1
 # The symbol table: lower_gate.iyi drops every line that names a string constant (`@"'`), the table's initialiser
 # included, so the comparison of section 2 sees only the indexes. symbol_check lowers each fixture (every function
 # identical) and compares the names the `:symbol_table` initialiser lists, in order, with the hosted module. The

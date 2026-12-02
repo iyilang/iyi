@@ -1,0 +1,38 @@
+# Hosted interpret_enum_value (semantic_visitor.cr:2423) folds a member's written value with the MathInterpreter in the
+# enum's base type, its paths read from the enum: `Mix = Green | Blue` is 4 | 5 = 5 (not the next implicit value, 6),
+# `Wide = Base::LIMIT << 1` reads an outer constant (8), and `Next` counts on from it (9). In an Int8 enum
+# `Low = 127 &+ 1` wraps to -128. The exit status is 5 + 2 * 8 + 9 = 30.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+module Base
+  LIMIT = 4
+end
+
+enum Color
+  Red
+  Green = 4
+  Blue
+  Mix   = Green | Blue
+  Wide  = Base::LIMIT << 1
+  Next
+
+  def ==(other : Color) : Bool
+    value == other.value
+  end
+end
+
+enum Small : Int8
+  Low = 127 &+ 1
+
+  def ==(other : Small) : Bool
+    value == other.value
+  end
+end
+
+LibC.exit(Small::Low.value == -128_i8 ? Color::Mix.value &+ Color::Wide.value &* 2 &+ Color::Next.value : 1)

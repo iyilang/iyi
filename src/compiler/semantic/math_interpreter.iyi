@@ -156,6 +156,13 @@ pub class MathInterpreter
 
   def interpret_call(node : Call) : MathResult
     obj = node.obj
+    # Hosted `interpret_call_macro?` (math_interpreter.cr:132-148): a call on no receiver or on a path is first
+    # a macro, and one the typing expanded (`mac`, `Foo.mac`) folds as its expansion.
+    if obj.nil? || obj.is_a?(Path)
+      if expanded = node.expanded
+        return interpret(expanded)
+      end
+    end
     return MathInterpreter.macro_refusal(node.name) unless obj
     if node.args.size == 0
       left = interpret(obj)

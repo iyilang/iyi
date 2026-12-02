@@ -1021,6 +1021,73 @@ prove_mutation "constant shifts leave the left operand unchanged" "$REPO/src/com
   '      shift_left(left, right)' '      left' -- shift_constant_check || status=1
 cat "$WORK/const-shift-mut.out"
 
+# A mutant of one fixture that matched the hosted module (every function identical in section 2): caught when the
+# comparison differs, or when the port stops where the mutation sends it (the panic or named refusal at `site` whose
+# message matches `message`); a failed build, a fixture that did not match, or any other stop is invalid.
+fixture_mutant_check() {
+  local name="$1" site="${2:-}" message="${3:-}" result=0
+  if ! awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); if (a[2] == b[2] && b[2] > 0) ok=1 } END { exit !ok }' "$WORK/$name.port.out" 2>/dev/null; then
+    echo "INVALID: $name did not match the hosted module in section 2"
+    return 2
+  fi
+  if ! "$IYI" build -o "$WORK_NATIVE/fixture-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/fixture-mut.log" 2>&1; then
+    cat "$WORK/fixture-mut.log" | tee "$WORK/m.invalid"
+    return 2
+  fi
+  "$WORK/fixture-mut$EXE" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/fixture-mut.out" 2>"$WORK/fixture-mut.err" || result=$?
+  if [ "$result" -ne 0 ]; then
+    if [ -n "$message" ] && core_expected_refusal "$result" "$WORK/fixture-mut.err" "$name" "$site" "$message"; then return 1; fi
+    echo "INVALID: $name: the mutant stopped outside its expected refusal"
+    cat "$WORK/fixture-mut.out" "$WORK/fixture-mut.err"
+    return 2
+  fi
+  if awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); if (a[2] == b[2] && b[2] > 0) ok=1 } END { exit !ok }' "$WORK/fixture-mut.out"; then
+    return 0
+  fi
+  echo "decisive: $name differs from the hosted module"
+  return 1
+}
+
+# An enum member's written value is folded as hosted interpret_enum_value folds it (lowconst_enum_sibling): in the
+# enum's base type, its paths read from the enum. The port's old rule, a literal or else the next implicit value, gives
+# Mix 6 instead of 5.
+prove_mutation "an enum member's written value is read only when it is a literal" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          counter = enum_member_value(enum_type, def_val)' \
+  '          counter = def_val.as(NumberLiteral).value.to_i64 if def_val.is_a?(NumberLiteral)' -- fixture_mutant_check lowconst_enum_sibling || status=1
+prove_mutation "an enum member's paths are read from the program, not the enum" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    target = program.lookup_type_path?(path, scope)' '    target = program.lookup_type_path?(path, program)' -- fixture_mutant_check lowconst_enum_sibling \
+  src/compiler/semantic/top_level.iyi '^invalid constant value$' || status=1
+prove_mutation "an enum member's value is folded as Int32 whatever the enum's base type" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    when "Int8"    then NumberKind::I8' '    when "Int8"    then NumberKind::I32' -- fixture_mutant_check lowconst_enum_sibling || status=1
+
+# A macro called on a type's path (lowconst_path_macro): looked up in the type's macros and its ancestors' unless the
+# type's metaclass defines a method of that name, and a constant's call folds as its expansion.
+prove_mutation "a macro called on a type's path is not expanded" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    elsif obj.is_a?(Path)' '    elsif false' -- fixture_mutant_check lowconst_path_macro \
+  src/compiler/semantic/main_visitor.iyi "^undefined method '(mac|inc)' for (Foo|Sub)\\.class\$" || status=1
+prove_mutation "a macro called on a type's path is not looked up in its ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call)' '        found = nil' -- fixture_mutant_check lowconst_path_macro \
+  src/compiler/semantic/main_visitor.iyi "^undefined method 'inc' for Sub\\.class\$" || status=1
+prove_mutation "a class method does not hide an ancestor's macro of its name" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return true if meta.defs.has_key?(call.name)' '      nil' -- fixture_mutant_check lowconst_path_macro || status=1
+prove_mutation "a constant's macro call does not fold as its expansion" "$REPO/src/compiler/semantic/math_interpreter.iyi" \
+  '        return interpret(expanded)' '        return MathInterpreter.macro_refusal(node.name)' -- fixture_mutant_check lowconst_path_macro \
+  src/compiler/lower/pending.iyi '^lower: (constant X is an operator call: |__iyi_once is not declared in the module)' || status=1
+
+# A constant a macro reads (lower_macro_const_read): its value, looked up from the expansion scope, for a statement the
+# top-level pass expands, a macro on a type's path and a receiverless macro alike.
+prove_mutation "a macro the typing expands reads no constant" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup)' \
+  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer)' -- fixture_mutant_check lower_macro_const_read \
+  src/compiler/semantic/main_visitor.iyi '^undefined constant (LIMIT|CONST)$' || status=1
+prove_mutation "a macro on a type's path reads constants from the calling scope" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        expansion_scope = macro_scope.as(ModuleType)' '        nil' -- fixture_mutant_check lower_macro_const_read \
+  src/compiler/semantic/main_visitor.iyi '^undefined constant LIMIT$' || status=1
+prove_mutation "a statement macro the top-level pass expands reads no constant" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        expanded_ast = engine.expand(a_macro, node, @program.normalizer, lookup)' \
+  '        expanded_ast = engine.expand(a_macro, node, @program.normalizer)' -- fixture_mutant_check lower_macro_const_read \
+  src/compiler/macros/engine.iyi '^undefined constant CONST$' || status=1
+
 nested_case_block_check() {
   "$IYI" build -o "$WORK_NATIVE/nested-case-port$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/nested-case.build.log" 2>&1 || { cat "$WORK/nested-case.build.log"; return 2; }
   local result=0

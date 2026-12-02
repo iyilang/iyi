@@ -273,6 +273,7 @@ bench/fixtures/lowcall_symbol_const_unused.iyi run-equal
 bench/fixtures/lowcall_symbol_const_unused.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_symbol_const_used.iyi run-equal
 bench/fixtures/lowcall_symbol_const_used.iyi@linux-x86_64 run-equal
+bench/fixtures/lowcall_symbol_cvar_declared.iyi run-equal
 bench/fixtures/lowcall_symbol_cvar_init.iyi run-equal
 bench/fixtures/lowcall_symbol_cvar_init.iyi@linux-x86_64 native
 bench/fixtures/lowcall_symbol_cvar_owners.iyi run-equal

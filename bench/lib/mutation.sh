@@ -235,5 +235,7 @@ expected_refusal() {
     site="$(refusal_site "$2")"
     [ "${site%:*}" = "$3" ] || return 1
   fi
-  printf '%s\n' "$message" | grep -Eq -- "$4"
+  # A here-string, not `printf | grep`: under `set -x` a pipeline's two trace lines come in either order, and
+  # selfhost_bodies.sh takes the last traced command as the proof's assertion.
+  grep -Eq -- "$4" <<< "$message"
 }

@@ -4,6 +4,30 @@
 
 ### Added
 
+- **An x86_64 Linux program the native backend builds may call a small C
+  subset, still with no libc** (decided by the owner, 2026-12-01).
+  `src/compiler/native/rt/libc_linux_x86_64.ir` holds `exit`, `malloc`,
+  `free`, `calloc`, `realloc`, `putchar`, `puts`, `getpid`, `time`,
+  `strchr`, `memset`, `memcmp`, `abs` and `labs`, written in IR on raw
+  system calls. The driver compiles a function of it into the executable
+  only when the program leaves its name undefined and defines no function
+  of that name, the way a linker takes an archive member, so the
+  executable still loads nothing and names no library (SPEC III.9), and a
+  program that calls none of them is byte-identical to before. Any other C
+  name is still refused at the link by its name, and so is a program that
+  defines one of `malloc`, `calloc`, `realloc` and `free` and calls
+  another, since the subset's four share one block header. With it 314 of the typed
+  pipeline's fixtures and hello run equal on x86_64 Linux, up from 63 and
+  hello; 251 `@linux-x86_64` rows of `bench/selfhost_pipeline.floor` rose
+  from native to run-equal. Each function's results match glibc's for what
+  C defines (`malloc` 16-byte aligned, `malloc(0)` and `realloc(NULL, n)`
+  give a block, `realloc(p, 0)` gives null, `calloc` refuses an overflowing
+  size, `puts` gives the length plus one); output is written at once rather
+  than buffered, and memory is never reused. The IR file lists every
+  difference a program can observe, and
+  `bench/native_amd64_codegen_exercise.sh` (7e) runs each function against
+  cc and glibc with 17 mutations caught (112 in all).
+
 - **Module proxy and checksum log support is opt-in.** `IYI_PROXY` selects
   proxies, direct git or cache-only mode; `IYI_SUMDB` enables verification
   against a signed checksum log. `IYI_PRIVATE` keeps matching modules off
@@ -1650,6 +1674,28 @@
 
 - **An inline asm input in a callee-saved register is saved, and the reference allocator pins no value to one (present since amd64-m3 on x86_64 Linux; on AArch64 the selector had the same staging).** An input the constraints put in a callee-saved register (`{r12}`, `{x19}`) is copied there before the asm, and the frame saved only the registers an output or a clobber named, so code from the linear allocator returned with the caller's registers holding the inputs: `__iyi_thread_clone` on x86_64 Linux handed `rbx` and `r12`–`r15` back changed in every program that starts a thread. A function now saves every callee-saved register it writes. Under `IYI_NATIVE_REGALLOC=pin` the clone's parameters were pinned to those same registers and the copies overwrote each other, so every input became the first and a mark helper started executing at its stack top; pin now leaves out any register an instruction names. `asm_rt.ir` checks both on x86_64 Linux under both allocators against C, `native_regalloc/asm_named.ir` on macOS arm64, and a broken copy of each fix is caught at run time on Linux.
 
+- **Stage one changes a struct where it is when a method is called on it.**
+  A call on a struct reached through a field was lowered on a loaded copy,
+  so the change was lost and the program ran on silently: `@wake_word.swap(nonce)`
+  on an `Atomic` instance variable never woke a parked Channel receive, for
+  example. Hosted codegen carries a struct as the address it lives at and
+  passes that address as self (`prepare_call_args`), and the port now does the
+  same for these receivers, as it already did for locals, class variables and
+  `self`:
+  - `@x.m` and `obj.@x.m` (`read_instance_var`, `end_visit(ReadInstanceVar)`);
+  - `obj.x.m` and an implicit-self `x.m`, where `def x` is a bare `@x`
+    (`try_inline_call` inlines it to the field's address);
+  - `obj.me.m`, where `def me` is `self` (`try_inline_call` answers with the
+    receiver's own address);
+  - `@w.@c.m` and `obj.@w.@c.m`, a struct field of a struct field;
+  - `@x.m(v)`, `obj.@x.m(v)` and `obj.x.m(v)` where the call dispatches on
+    its argument.
+  A getter with any other body, a method returning a struct, and
+  `Counter.new(3).m` still hand the call a copy, in hosted and here.
+  `bench/fixtures/lower_struct_receiver.iyi` lowers to the hosted module and
+  runs the same as hosted (exit 68); the lower-core gate catches each of the
+  six receiver kinds going back to the copy.
+
 - **`std/http` bounds what comes beside an answer, and reads a length
   exactly (PR 294).** A client read any number of interim (1xx) answers,
   trailer lines and bytes after a coded body's stream had ended, so a
@@ -1669,6 +1715,31 @@
   report at one of the two checks, and a run whose report differs from the
   first is named in the row and printed whole above the table. Every other
   row keeps one check and one word.
+
+- **The fetch gates' test certificates pass a strict verifier on the
+  project's Mac.** `bench/fetch_helper/certs.sh` signs with the system
+  `openssl`, which on the Mac is LibreSSL: it gave each leaf no authority or
+  subject key identifier and signed it with SHA-1. Homebrew's Python 3.14,
+  first on that Mac's PATH, verifies with `VERIFY_X509_STRICT`, so
+  `bench/packages_proxy.sh` failed with "Missing Authority Key Identifier".
+  Each leaf now carries both identifiers and a SHA-256 signature, as
+  OpenSSL 3 writes by default.
+
+- **The std/process exercise's two Windows UTF-8 refusals print in one
+  order.** Each is a panic in a task of its own, and a panic prints its line
+  as it is raised; the two tasks were started together, so on a busy runner
+  the lines could reach stderr either way round, and the stale gates' RG2a
+  (and RG2) read that as a changed output. The second task now starts once
+  the first has answered; both refusals and their messages are still checked.
+
+- **The fetch gate puts a file at the output path while the server holds
+  the request, not after a fixed 0.3 s.** The helper refuses an output
+  path that already holds something before it sends anything, so a helper
+  slow to start on a busy Mac runner met the planted file at that first
+  check and never reached the rename the no-replace proof breaks: the proof
+  reported its own guard as missing. The gate now waits until the TLS
+  server has counted the request. A helper made to start 0.6 s late misses
+  the proof under the old wait and is caught under the new one.
 
 - **A pull request that changes a bench script no longer selects the
   self-host jobs for it** (#295). `bench/selfhost_gates.sh` spelled the

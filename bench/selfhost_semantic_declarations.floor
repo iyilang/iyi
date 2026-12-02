@@ -90,20 +90,20 @@ src/compiler/loader.iyi 50
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
-src/compiler/lower/call.iyi 45
+src/compiler/lower/call.iyi 48
 src/compiler/lower/cast.iyi 43
 src/compiler/lower/class_var.iyi 36
 src/compiler/lower/closure.iyi 5
 src/compiler/lower/cond.iyi 3
 src/compiler/lower/const.iyi 30
-src/compiler/lower/context.iyi 112
+src/compiler/lower/context.iyi 113
 src/compiler/lower/ensure.iyi 5
 src/compiler/lower/fun.iyi 38
 src/compiler/lower/gc_table.iyi 8
 src/compiler/lower/globals.iyi 36
 src/compiler/lower/headed.iyi 6
 src/compiler/lower/helpers.iyi 16
-src/compiler/lower/instance_var.iyi 17
+src/compiler/lower/instance_var.iyi 18
 src/compiler/lower/layouts.iyi 21
 src/compiler/lower/locals.iyi 17
 src/compiler/lower/lower.iyi 64
@@ -148,7 +148,7 @@ src/compiler/native/amd64/win64_eh.iyi 74
 src/compiler/native/asm/constraints.iyi 31
 src/compiler/native/asm/inventory.iyi 88
 src/compiler/native/const_expr.iyi 12
-src/compiler/native/driver.iyi 26
+src/compiler/native/driver.iyi 27
 src/compiler/native/emit.iyi 31
 src/compiler/native/frame.iyi 8
 src/compiler/native/jump_table.iyi 13
@@ -172,6 +172,7 @@ src/compiler/native/regalloc.iyi 5
 # file shrank: the file holds 78 declarations and every one agrees; this row was 80 while the file held more
 src/compiler/native/regalloc_linear.iyi 100
 src/compiler/native/rt/builtins_text.iyi 5
+src/compiler/native/rt/libc_linux_amd64_text.iyi 5
 src/compiler/native/rt/start_linux_amd64_text.iyi 5
 src/compiler/native/rt/start_wasm32_text.iyi 5
 src/compiler/native/rt/start_windows_amd64_text.iyi 5

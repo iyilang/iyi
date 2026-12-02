@@ -1,0 +1,23 @@
+; iyi-ir 1
+module "libc_alloc_own"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; A program that defines malloc itself and calls realloc. The C subset's realloc reads the block header its own
+; malloc writes, so it would read garbage in front of this malloc's block: the link is refused, naming both.
+@pool = internal global [64 x i8] zeroinitializer, align 16
+
+declare ptr @realloc(ptr, i64)
+declare void @exit(i32)
+
+define ptr @malloc(i64 %n) {
+entry:
+  ret ptr @pool
+}
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %m = call ptr (i64) @malloc(i64 8)
+  %r = call ptr (ptr, i64) @realloc(ptr %m, i64 32)
+  call void (i32) @exit(i32 0)
+  unreachable
+}

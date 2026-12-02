@@ -582,6 +582,10 @@ pub abstract class ModuleType < NamedType
     # A splat is a different overload: `push(value)` does not replace `push(*values)`.
     # Hosted compare_strictness keeps both. Text of the restriction is not enough.
     return false unless a.splat_index == b.splat_index
+    # Hosted old_restriction_of? (restrictions.cr:380-381): a def that yields and one that does not are neither
+    # stricter than the other, so a written `def self.new(x : T, &)` whose unused `&` the normalizer dropped keeps the
+    # `new` its initialize made.
+    return false unless DeclarationOrder.yields?(a) == DeclarationOrder.yields?(b)
     a_double = a.double_splat
     b_double = b.double_splat
     return false if a_double.nil? != b_double.nil?
@@ -5888,12 +5892,15 @@ pub class TopLevelVisitor < Visitor
         end
       end
       if enum_type.members["All"]?.nil?
-        # Hosted top_level_visitor.cr:2382-2388: every member's value or-ed in the base type.
+        # Hosted top_level_visitor.cr:2382-2388: every member's value or-ed in the base type. A member literal the
+        # base type cannot hold is hosted's `interpret_enum_value` refusal (math_interpreter.cr:20-27, "invalid UInt8:
+        # 256"): a @[Flags] member counted on in Int32 after a zero.
         kind = enum_base_kind(enum_type.base_type)
         all_value = MathValue.new(0_u128, kind)
         enum_type.members.each_value do |member|
-          bits = MathInterpreter.parse_literal(member.value.as(NumberLiteral).value, kind).as(MathValue).bits
-          all_value = MathInterpreter.wrap(all_value.bits | bits, kind)
+          parsed = MathInterpreter.parse_literal(member.value.as(NumberLiteral).value, kind)
+          raise(parsed.as(MathError).message) if parsed.is_a?(MathError)
+          all_value = MathInterpreter.wrap(all_value.bits | parsed.as(MathValue).bits, kind)
         end
         enum_type.add_member("All", NumberLiteral.new(all_value.decimal, kind))
       end
@@ -5965,12 +5972,13 @@ pub class TopLevelVisitor < Visitor
   end
 
   # An implicit member's value, as hosted `visit_enum_member` counts it (top_level_visitor.cr:2433-2448) in the base
-  # type: the previous value doubled in a @[Flags] enum (1 after 0), one more otherwise. A count that wraps, so the
-  # value no longer moves away from the previous one, is hosted's overflow error.
+  # type: the previous value doubled in a @[Flags] enum, one more otherwise. After a zero a @[Flags] member is 1 as an
+  # Int32 (hosted `counter = 1`), so the members after it double in Int32, whatever the base type. A count that wraps,
+  # so the value no longer moves away from the previous one, is hosted's overflow error.
   def enum_next_value(enum_type : EnumType, previous : MathValue, name : String) : MathValue
     kind = previous.kind
     if @enum_flags
-      return MathValue.new(1_u128, kind) if previous.zero?
+      return MathValue.new(1_u128, NumberKind::I32) if previous.zero?
       value = MathInterpreter.wrap(previous.bits &* 2_u128, kind)
       wrapped = MathInterpreter.compare(value, previous) != (previous.negative? ? -1 : 1)
     else

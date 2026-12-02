@@ -27,6 +27,7 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Arg, Assign, Call, Def, DoubleSplat, Expressions, Generic, If, NamedArgument, Nop, Path, RespondsTo, Splat, Var, Visibility}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/top_level::{GenericClassType, ModuleType, NamedType, NonGenericClassType, SemanticProgram, Type}
+import compiler/types/types::{GenericInstanceType}
 
 # The receiverless allocation uses the instantiated constructor scope, so its
 # result is the same instance type as an explicit generic receiver. Hosted
@@ -214,14 +215,17 @@ pub def define_default_new_single(program : SemanticProgram, type : NonGenericCl
 end
 
 # Hosted new.cr:87-104 copies initializers only from the first ancestor that
-# defines them, not from every ancestor with an initializer.
+# defines them, not from every ancestor with an initializer. A generic ancestor
+# is a parent as an instance (`Cell(T)` of `Kid(T) < Cell(T)`), whose defs are
+# its generic type's (hosted `lookup_defs` through the instance's generic type).
 pub def first_initializer_defs(type : ModuleType) : Array(Def)
   if own = type.defs["initialize"]?
     return own unless own.empty?
   end
   MethodLookup.parents_of(type).each do |parent|
-    next unless parent.is_a?(ModuleType)
-    found = first_initializer_defs(parent.as(ModuleType))
+    declaring = parent.is_a?(GenericInstanceType) ? parent.as(GenericInstanceType).generic_type : parent
+    next unless declaring.is_a?(ModuleType)
+    found = first_initializer_defs(declaring.as(ModuleType))
     return found unless found.empty?
   end
   [] of Def

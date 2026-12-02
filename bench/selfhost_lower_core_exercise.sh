@@ -1105,7 +1105,7 @@ prove_mutation "an enum member's receiverless macro is looked up outside the enu
   src/compiler/semantic/top_level.iyi '^invalid constant value$' || status=1
 prove_mutation "the top-level pass expands only a receiverless macro statement" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    expand_top_level_macro?(node)' '    expand_top_level_macro?(node) if node.obj.nil?' -- fixture_mutant_check lowconst_enum_path_macro \
-  src/compiler/semantic/main_visitor.iyi "^no overload matches 'made'" || status=1
+  src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'made' for top-level\$" || status=1
 prove_mutation "an enum body does not declare a macro" "$REPO/src/compiler/syntax/parser.iyi" \
   '        elsif @token.keyword == Keyword::MACRO' '        elsif false' -- fixture_mutant_check lowconst_enum_path_macro \
   src/compiler/syntax/parser.iyi '^Syntax error in .*lowconst_enum_path_macro\.iyi:[0-9]+:[0-9]+: unexpected token: "macro"$' || status=1
@@ -1122,6 +1122,62 @@ prove_mutation "a new expanded on the bare generic shares the instance's expansi
   '    key = key + "|generic" if new_expansion?(call_node, origin) && @call_receivers.has_key?(call_node)' '    nil' -- fixture_mutant_check lowconst_new_instance_default || status=1
 prove_mutation "a cloned call forgets that its allocate names the generic class" "$REPO/src/compiler/syntax/ast.iyi" \
   '    copy.generic_receiver = @generic_receiver' '    nil' -- fixture_mutant_check lowconst_new_instance_default || status=1
+
+# A receiverless macro in a class method and in a virtual scope (lowconst_scope_macro): from a metaclass the macros
+# looked up are the instance type's and its ancestors' (Admin.more reaches User's `mine`), and a virtual scope (User+,
+# where `inst` is typed for the subclasses too) is looked up as its base type.
+prove_mutation "a class method's receiverless macro is looked up in the metaclass's own macros" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    found = instance.is_a?(ModuleType) ? instance.as(ModuleType).lookup_path_macro_in_scope?(call) : lookup_call_macro_in_scope?(call)' \
+  '    found = lookup_call_macro_in_scope?(call)' -- fixture_mutant_check lowconst_scope_macro \
+  src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'mine' for Admin\\.class\$" || status=1
+prove_mutation "a virtual scope's receiverless macro is not looked up in its base type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      lookup_type = lookup_type.as(VirtualType).base_type if lookup_type.is_a?(VirtualType)' '      nil' -- fixture_mutant_check lowconst_scope_macro \
+  src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'mine' for User\\+\$" || status=1
+
+# A UInt64 enum's members past Int64::MAX (lower_enum_u64, also in the pipeline's run-equal set): the member literal has
+# the enum's type and the base type's kind, and the constant is read by that kind. Either mutant reads the literal as
+# an Int64, which stops at the text `to_i64` cannot hold: a library panic, so the check names it exactly instead of by
+# a refusal site.
+u64_member_check() {
+  local result=0
+  awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); if (a[2] == b[2] && b[2] > 0) ok=1 } END { exit !ok }' "$WORK/lower_enum_u64.port.out" 2>/dev/null ||
+    { echo "INVALID: lower_enum_u64 did not match the hosted module in section 2"; return 2; }
+  "$IYI" build -o "$WORK_NATIVE/u64-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/u64-mut.log" 2>&1 || { cat "$WORK/u64-mut.log"; return 2; }
+  "$WORK/u64-mut$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_enum_u64.iyi" "$WORK_NATIVE/lower_enum_u64.oracle.ll" > "$WORK/u64-mut.out" 2> "$WORK/u64-mut.err" || result=$?
+  if [ "$result" -ne 0 ]; then
+    if [ "$(awk 'NR == 1 { print; exit }' "$WORK/u64-mut.err")" = 'iyi: panic: not a number: "18446744073709551615"' ]; then
+      echo "decisive: lower_enum_u64: the mutant reads Top's literal as an Int64"
+      return 1
+    fi
+    echo "INVALID: lower_enum_u64: the mutant stopped otherwise"; cat "$WORK/u64-mut.err"
+    return 2
+  fi
+  awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); if (a[2] == b[2] && b[2] > 0) ok=1 } END { exit !ok }' "$WORK/u64-mut.out" && return 0
+  echo "decisive: lower_enum_u64 differs from the hosted module"
+  return 1
+}
+prove_mutation "an enum member's UInt64 literal is lowered by its type only" "$REPO/src/compiler/lower/const.iyi" \
+  '    if typ.full_name == "UInt64" || value.as(NumberLiteral).kind == NumberKind::U64' \
+  '    if typ.full_name == "UInt64"' -- u64_member_check || status=1
+prove_mutation "an enum member's literal is made without the base type's kind" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        enum_type.add_member(mname, NumberLiteral.new(value.decimal, kind))' \
+  '        enum_type.add_member(mname, NumberLiteral.new(value.decimal))' -- u64_member_check || status=1
+
+# A generic subclass with no initialize (lower_new_inherited_generic) takes its `new` from the superclass written as an
+# instance, and the inherited initialize is named after the generic type that declares it. Without the copied `new`
+# the call is refused by overload (compile_native: "expected argument #1 to 'Kid.new' to be T, not Int32"); the core
+# driver records no import tables, so its overload diagnostic stops where it reads the def's file's imports.
+prove_mutation "a generic subclass finds no initializer through a superclass written as an instance" "$REPO/src/compiler/semantic/new.iyi" \
+  '    declaring = parent.is_a?(GenericInstanceType) ? parent.as(GenericInstanceType).generic_type : parent' \
+  '    declaring = parent' -- fixture_mutant_check lower_new_inherited_generic \
+  src/compiler/semantic/main_visitor.iyi '^missing import table for .*lower_new_inherited_generic\.iyi$' || status=1
+prove_mutation "a def inherited through a generic superclass is named without its declaring type" "$REPO/src/compiler/lower/fun.iyi" \
+  '    return true if walk_reaches?(declaring_parent(parent), target, seen)' \
+  '    return true if walk_reaches?(parent, target, seen)' -- fixture_mutant_check lower_new_inherited_generic || status=1
+# A written yielding `new` beside the one an initialize made (lower_new_block_overload): neither replaces the other.
+prove_mutation "a yielding def replaces a non-yielding one of the same parameters" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return false unless DeclarationOrder.yields?(a) == DeclarationOrder.yields?(b)' '    nil' -- fixture_mutant_check lower_new_block_overload \
+  src/compiler/semantic/main_visitor.iyi "^wrong number of arguments for '(Blk\\(Int32\\)|Box)\\.new' \\(given 1, expected 0\\)\$" || status=1
 
 nested_case_block_check() {
   "$IYI" build -o "$WORK_NATIVE/nested-case-port$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/nested-case.build.log" 2>&1 || { cat "$WORK/nested-case.build.log"; return 2; }

@@ -1864,14 +1864,14 @@ pub class MainVisitor < TypeNodeHost
     obj = node.obj
     if obj.nil?
       lookup_type = @scope || @current_type
-      # Hosted Call#in_macro_target (call.cr:1215-1239): a virtual scope is looked up as its base type, and a virtual
-      # metaclass as the base type's metaclass.
+      # Hosted Call#in_macro_target (call.cr:1215-1239): a virtual scope is looked up as its base type. A virtual
+      # metaclass has no macros and no parents of its own (types.cr:641-667), so only the top-level macros answer it.
       lookup_type = lookup_type.as(VirtualType).base_type if lookup_type.is_a?(VirtualType)
       if lookup_type.is_a?(VirtualMetaclassType)
-        base = lookup_type.as(VirtualMetaclassType).instance_type.base_type
-        lookup_type = base.as(ModuleType).metaclass if base.is_a?(ModuleType)
+        a_macro = @program.lookup_call_macro?(node)
+      elsif lookup_type.is_a?(ModuleType)
+        a_macro = lookup_type.as(ModuleType).lookup_call_macro?(node)
       end
-      a_macro = lookup_type.as(ModuleType).lookup_call_macro?(node) if lookup_type.is_a?(ModuleType)
     elsif obj.is_a?(Path)
       # Hosted semantic_visitor.cr:2087-2094: a macro called on a type's path (`Foo.mac`) is looked up in that
       # type's macros and its ancestors', not in the scope the call is written in.
@@ -4739,6 +4739,15 @@ pub class MainVisitor < TypeNodeHost
       end
       return nil
     end
+    if candidates.empty?
+      # Hosted call_error.cr raise_undefined_method (1594-1613): a receiverless call that names no def in its scope or
+      # the program is "undefined local variable or method" written bare, and "undefined method" written with
+      # arguments or parentheses, or as `and`, `or` or `not`.
+      scope_name = rec_type.is_a?(SemanticProgram) ? "top-level" : rec_type.full_name
+      bare = args.empty? && !call_node.has_parentheses && name != "and" && name != "or" && name != "not"
+      refuse_call(call_node, "#{bare ? "undefined local variable or method" : "undefined method"} '#{name}' for #{scope_name}")
+      return nil
+    end
     count_matches = [] of Def
     candidates.each do |definition|
       if args.size >= min_args_count(definition) && args.size <= definition.args.size
@@ -6684,7 +6693,9 @@ pub class MainVisitor < TypeNodeHost
       return base_matches.matches
     end
     if !base.abstract? && !base_matches.cover_all?
-      refuse_uncovered(node, receiver, node.name, node.args)
+      # Hosted VirtualTypeLookup#lookup_matches (method_lookup.cr:497-499) answers this failure with the base type's
+      # lookup as the owner, so a virtual metaclass's error names the base type's metaclass (`for User.class`).
+      refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args)
       return nil
     end
     covered = Hash(String, Bool).new

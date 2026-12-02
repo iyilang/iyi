@@ -1,0 +1,16 @@
+# A @[Flags] member after an explicit zero counts on in Int32 (hosted top_level_visitor.cr:2437-2438), so I is 256 in
+# a UInt8 enum. The member literal is made in the base type's kind (types.cr add_constant), and reading it back for
+# All (top_level_visitor.cr:2382-2388, math_interpreter.cr:21) is hosted's refusal "invalid UInt8: 256".
+@[Flags]
+enum FZ : UInt8
+  Z = 0
+  A
+  B
+  C
+  D
+  E
+  F
+  G
+  H
+  I
+end

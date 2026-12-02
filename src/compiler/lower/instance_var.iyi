@@ -25,7 +25,7 @@ import compiler/ir/values::{Value}
 import compiler/ir/function::{Global}
 import compiler/ir/types::{IrType}
 import compiler/semantic/top_level::{ClassType, NilType, Type, MetaTypeVar}
-import compiler/types/types::{GenericClassInstanceType, TypeQueries, VirtualType}
+import compiler/types/types::{GenericClassInstanceType, ProcInstanceType, TypeQueries, VirtualType}
 import compiler/syntax/ast::{ASTNode, Var}
 import compiler/lower/context::{Lowerer, LowerVar}
 import compiler/lower/typer::{passed_by_value?}
@@ -167,6 +167,11 @@ end
 pub def read_instance_var(low : Lowerer, node_type : Type, owner : Type, name : String, pointer : Value) : Value
   vars = owner_instance_vars(owner)
   ivar_t = instance_var_type_in(owner, name, vars)
+  # Hosted read_instance_var ends in check_c_fun for a C struct or union (codegen.cr 1978-1984): a proc field
+  # holds only a function pointer, rebuilt as {fun, null}. The port loads the {fun, ctx} pair, over-reading it.
+  if TypeQueries.extern?(owner) && ivar_t.is_a?(ProcInstanceType)
+    pending_visit_node("a proc read from the C field #{name} of #{owner.full_name} (hosted read_instance_var, check_c_fun)")
+  end
   ptr = instance_var_pointer_in(low, owner, name, pointer, vars)
   # The hosted downcast of a field read at its own type leaves the field's address (to_lhs), which a value passed
   # indirectly is copied from.
@@ -240,6 +245,12 @@ pub def store_instance_var(low : Lowerer, name : String, value : Value, value_ty
   end
   vars = owner_instance_vars(owner.as(Type))
   ivar_t = instance_var_type_in(owner.as(Type), name, vars)
+  # Hosted codegen_assign stores a proc into an instance variable of an extern type as its function pointer,
+  # after ~check_proc_is_not_closure (codegen.cr 1619-1621); the port has neither, and the {fun, ctx} pair
+  # overruns the field.
+  if TypeQueries.extern?(owner.as(Type)) && ivar_t.is_a?(ProcInstanceType)
+    pending_visit_node("a proc stored to the C field #{name} of #{owner.as(Type).full_name} (hosted codegen_assign, check_proc_is_not_closure)")
+  end
   ptr = instance_var_pointer_in(low, owner.as(Type), name, self_var.as(LowerVar).pointer, vars)
   assign(low, ptr, ivar_t, value_type, value)
 end

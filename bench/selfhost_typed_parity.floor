@@ -205,7 +205,7 @@ src/compiler/semantic/main_visitor.iyi 567
 src/compiler/semantic/match.iyi 73
 src/compiler/semantic/math_interpreter.iyi 65
 src/compiler/semantic/method_lookup.iyi 44
-src/compiler/semantic/new.iyi 24
+src/compiler/semantic/new.iyi 26
 src/compiler/semantic/normalizer.iyi 80
 src/compiler/semantic/recursive_struct_checker.iyi 14
 src/compiler/semantic/restrictions.iyi 58

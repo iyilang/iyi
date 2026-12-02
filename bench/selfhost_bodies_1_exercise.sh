@@ -283,8 +283,13 @@ alias_members_at_expected() {
   diff -q "$WORK/alias.oracle" "$WORK/alias.port" >/dev/null
 }
 alias_members_at_expected || status=1
+# The mutant keeps the remove_alias call and drops only its result. Replacing the call with `nil` (or `c = c`)
+# changes the order in which the hosted compiler types lookup_path_names' callees (remove_alias? is then
+# instantiated first), and that order refuses AliasType#process_value's proc-alias block: "type must be Bool, not
+# (Array(String) | Bool)" at `inputs.each do |input|` (job 143750182906). The proof is about the walk using the
+# alias's target, which the mutant still loses.
 body_prove prove_mutation "qualified alias members resolve through their target" "$REPO/src/compiler/semantic/top_level.iyi" \
-  "        c = remove_alias(c)" "        nil" -- alias_members_at_expected || status=1
+  "          c = remove_alias(c)" "          remove_alias(c)" -- alias_members_at_expected || status=1
 body_prove prove_mutation "an alias expression has its target's metaclass" "$MAIN_VISITOR" \
   "    t = @program.remove_alias(t) if t.is_a?(AliasType)" \
   "    nil" -- alias_members_at_expected || status=1
@@ -302,11 +307,16 @@ const_owner_at_expected || status=1
 body_prove prove_mutation "a constant initializer uses its declaring scope" "$MAIN_VISITOR" \
   "        inner.current_type = c.namespace || @program" \
   "        inner.current_type = @current_type" -- const_owner_at_expected || status=1
+# visit(Assign) answers a constant's assignment before the value is typed (the value is typed where a read of the
+# constant first types it), so the later Path branch, which once typed it, is never reached. The mutant types the
+# assignment as its value instead of Nil; the value is not typed yet there, so the assignment loses its type.
 body_prove prove_mutation "a constant assignment has type Nil" "$MAIN_VISITOR" \
-  "      # Hosted main_visitor.cr:1084-1087: the assignment itself is Nil.
+  "        set_type(target, bound)
+      end
       set_type(node, @program.nil_type)" \
-  "      # Hosted main_visitor.cr:1084-1087: the assignment itself is Nil.
-      set_type(node, val_type)" -- const_owner_at_expected || status=1
+  "        set_type(target, bound)
+      end
+      set_type(node, bound) if bound" -- const_owner_at_expected || status=1
 # Check one fixture's typed records rather than letting an unrelated prelude
 # body make a semantic mutation panic before the fixture is observed.
 typed_fixture_at_floor() {

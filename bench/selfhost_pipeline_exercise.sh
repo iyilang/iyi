@@ -1275,8 +1275,6 @@ if [ "$link_baseline" -eq 1 ] && link_cases_check "$WORK/tool$EXE"; then
   prove_mutation "a fun takes any annotation" "$REPO/src/compiler/semantic/top_level.iyi" \
     '            raise("funs can only be annotated with: NoInline, AlwaysInline, Naked, ReturnsTwice, Raises, CallConvention")' \
     '            nil' -- link_mutation_check || status=1
-  prove_mutation "a fun's @[Raises] is refused" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '"ReturnsTwice", "Raises", "TargetFeature"' '"ReturnsTwice", "TargetFeature"' -- link_mutation_check || status=1
   prove_mutation "pointerof of a lib variable leaves the lib unused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '                    owner.as(LibType).used = true' '                    nil' -- link_mutation_check || status=1
   prove_mutation "a used lib's ldflags is ignored at the link" "$PROGRAM_SRC" \

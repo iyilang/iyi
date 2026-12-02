@@ -16,6 +16,7 @@ branch="$REPO/bench/fixtures/spawnshare_dead_branch.iyi"
 process="$REPO/bench/fixtures/spawnshare_process.iyi"
 names="$REPO/bench/fixtures/spawnshare_names.iyi"
 reach="$REPO/bench/fixtures/spawnshare_reach.iyi"
+argv="$REPO/bench/fixtures/spawnshare_argv.iyi"
 
 run_monitored() {
   if [ -n "${IYI_MEMORY_MONITOR:-}" ]; then
@@ -170,6 +171,36 @@ check_fixture "$branch" "$branch" branch || exit 1
 reach_is "$WORK/branch.refusals" live_else || exit 1
 check_fixture "$reach" "$reach" reach || exit 1
 
+# Hosted refuses the argv fixture at compile (a claim on a constant spelled
+# ARGV_UNSAFE), so only the native sidecar is read: each `# native: P` row is P.
+check_native_rows() {
+  "$PY" - "$(native_path "$1")" "$(native_path "$2")" <<'PY'
+import pathlib, re, sys
+source, refusals = map(pathlib.Path, sys.argv[1:])
+wanted = {i: m.group(1) for i, line in enumerate(source.read_text().splitlines(), 1)
+          if (m := re.search(r'# native: (pooled|as-written|unproven)', line))}
+if not wanted:
+    raise SystemExit(f'FAIL {source.name}: no native sites')
+found = {}
+for line in refusals.read_text().splitlines():
+    cols = line.split('\t')
+    if len(cols) < 5 or cols[0] != 'spawn':
+        continue
+    match = re.match(r'^(.*):(\d+):(\d+)$', cols[1])
+    if match and pathlib.Path(match.group(1)).name == source.name:
+        found.setdefault(int(match.group(2)), []).append(cols[2])
+for number, placement in wanted.items():
+    if not found.get(number) or any(item != placement for item in found[number]):
+        raise SystemExit(f'FAIL {source.name}:{number}: native {found.get(number)!r}, expected {placement}')
+    print(f'{source.name}:{number}: native={placement}')
+PY
+}
+native_probe "$WORK/compiler$EXE" "$argv" "$WORK/argv" > "$WORK/argv.native" 2>&1
+if [ ! -f "$WORK/argv.refusals" ]; then
+  echo 'FAIL: native probe did not finish its sidecar (argv)'; tail -n 30 "$WORK/argv.native"; exit 1
+fi
+check_native_rows "$argv" "$WORK/argv.refusals" || exit 1
+
 # A broken compiler build or interrupted probe is invalid, not a caught mutant.
 # The check returns nonzero only after the mutant compiled and the exact Assign
 # site's placement changed from the already-checked as-written to pooled.
@@ -212,21 +243,23 @@ prove_mutation 'instance assignment witness removed' "$REPO/src/compiler/semanti
 
 # One placement proof's mutation: caught only if the compiler builds, the
 # sidecar completes, and every spawn row on the line marked `site: <site>` in
-# the reach fixture moved to <placement>.
+# the fixture (the reach fixture unless a fourth argument names one) moved to
+# <placement>; `unproven:words` also wants *words* in the row's reason.
 check_site_mutation() {
-  local site="$1" placement="$2" tag="$3"
+  local site="$1" placement="$2" tag="$3" source="${4:-$reach}"
   if ! build_compiler "$WORK/$tag-compiler$EXE" "$WORK/$tag.build"; then
     echo "INVALID: $tag compiler did not build"; cat "$WORK/$tag.build"; return 2
   fi
   local rc=0
-  native_probe "$WORK/$tag-compiler$EXE" "$reach" "$WORK/$tag" > "$WORK/$tag.log" 2>&1 || rc=$?
+  native_probe "$WORK/$tag-compiler$EXE" "$source" "$WORK/$tag" > "$WORK/$tag.log" 2>&1 || rc=$?
   if [ "$rc" -gt 1 ] || [ ! -f "$WORK/$tag.names" ] || [ ! -f "$WORK/$tag.refusals" ]; then
     echo "INVALID: $tag crashed or did not produce a complete sidecar"; tail -n 30 "$WORK/$tag.log"; return 2
   fi
-  if "$PY" - "$(native_path "$reach")" "$(native_path "$WORK/$tag.refusals")" "$site" "$placement" <<'PY'
+  if "$PY" - "$(native_path "$source")" "$(native_path "$WORK/$tag.refusals")" "$site" "$placement" <<'PY'
 import pathlib, re, sys
 source, refusals = map(pathlib.Path, sys.argv[1:3])
 site, placement = sys.argv[3:5]
+placement, _, words = placement.partition(':')
 lines = [i for i, line in enumerate(source.read_text().splitlines(), 1) if re.search(r'; site: ' + re.escape(site) + r'\s*$', line)]
 if len(lines) != 1:
     raise SystemExit(1)
@@ -237,8 +270,8 @@ for line in refusals.read_text().splitlines():
         continue
     match = re.match(r'^(.*):(\d+):(\d+)$', cols[1])
     if match and pathlib.Path(match.group(1)).name == source.name and int(match.group(2)) == lines[0]:
-        found.append(cols[2])
-if not found or any(item != placement for item in found):
+        found.append((cols[2], cols[4]))
+if not found or any(item != placement or words not in reason for item, reason in found):
     print(f'{site}: {found!r}, predicted {placement}')
     raise SystemExit(1)
 print(f'mutant compiled and moved {site} to {placement}')
@@ -262,9 +295,37 @@ prove_mutation 'a user @[SafeReach] is trusted unproven' "$REPO/src/compiler/sem
 prove_mutation 'a std @[SafeReach] is refused' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      next if named.claim && named.proven' '      next if false && named.claim' -- check_site_mutation std_claim unproven m-std-claim || exit 1
 prove_mutation 'a claim outlives the declaration it precedes' "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      const.safe_reach = reach_claim(@pending_annotations)
-      @pending_annotations = [] of Annotation' \
-  '      const.safe_reach = reach_claim(@pending_annotations)' -- check_site_mutation stale_claim unproven m-stale || exit 1
+  '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop)' \
+  '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop) || node.is_a?(Assign)' -- check_site_mutation stale_claim unproven m-stale || exit 1
+prove_mutation 'a class variable claim outlives the declaration it precedes' "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop)' \
+  '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop) || node.is_a?(Assign)' -- check_site_mutation class_var_claim unproven m-stale-cvar || exit 1
+prove_mutation 'a claim outlives a statement that is not a declaration' "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return if node.is_a?(Call) && node.as(Call).expanded' \
+  '    return if node.is_a?(Call)' -- check_site_mutation claim_dropped unproven m-claim-call || exit 1
+prove_mutation "the program's ARGV_UNSAFE claim is refused" "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '        proven = key == argv.object_id' '        proven = false' -- check_site_mutation argv_claim unproven m-argv || exit 1
+prove_mutation 'a constant spelled ARGV_UNSAFE is trusted' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '        proven = key == argv.object_id' '        proven = label == "ARGV_UNSAFE"' -- check_site_mutation user_argv pooled m-argv-name "$argv" || exit 1
+prove_mutation 'a class variable written in a class body reads as unwritten' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      if root_written(node.name)' '      if false && root_written(node.name)' -- check_site_mutation class_body_write pooled m-root || exit 1
+prove_mutation 'a splat handing on a proc is read as no hand' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  "          unsure(\"a splat at #{arg.location} hands on a proc, which hosted's cleaned call matches to a parameter\") if type.to_s.includes?(\"Proc(\")" \
+  '          nil' -- check_site_mutation splat_proc pooled m-splat || exit 1
+prove_mutation 'a proc handed to a C function reaches nothing' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '          else
+            @passes << member
+          end' '          else
+            nil
+          end' -- check_site_mutation lib_pass pooled m-lib-pass || exit 1
+prove_mutation 'a class variable an is_a? may fold away is kept when it is not Share' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      if why = proof.reason
+        return uncertain("the class variable `#{node.name}` may be dropped by hosted cleanup") if tentative' \
+  '      if why = proof.reason' -- check_site_mutation tentative_class_var as-written m-tentative || exit 1
+prove_mutation 'a claim on state the port cannot read is read as unclaimed' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      if named.claim && (proof.reason || proof.uncertain)' '      if named.claim && proof.reason' -- check_site_mutation claim_uncertain 'unproven:holds macro code' m-claim-unsure || exit 1
+prove_mutation 'a for-variable over a constant reads as bound to the type' "$REPO/src/compiler/semantic/share.iyi" \
+  '      return false unless integer_range?(iterable) || read_off_type?(iterable, bound)' '      nil' -- check_site_mutation for_constant pooled m-for-const || exit 1
 prove_mutation 'what self cannot be read for is read as Share' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      if why = proof.uncertain
         return uncertain(why)

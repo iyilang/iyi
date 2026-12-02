@@ -1,0 +1,19 @@
+# Hosted refuses this file: a `@[SafeReach]` on a constant spelled `ARGV_UNSAFE`
+# is refused (only the program's own ARGV_UNSAFE is held robust). The native
+# sidecar alone is checked: the claim stays unproven, never trusted by spelling.
+module bench/spawnshare_argv
+
+class Holder
+  @[SafeReach("set before the first parallel task starts, then only read")]
+  ARGV_UNSAFE = [1, 2, 3]
+
+  def self.push : Int32
+    ARGV_UNSAFE << 4
+    ARGV_UNSAFE.size
+  end
+end
+
+group do |g|
+  g.spawn { Holder.push } # native: unproven; site: user_argv
+  nil
+end

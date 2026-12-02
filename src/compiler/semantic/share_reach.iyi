@@ -607,12 +607,7 @@ class ReachScanner < Visitor
       @procs << ReachProcCall.new(type.as(Type), @home, name) if @depth > 0
       return
     end
-    found = false
-    concrete_procs(type.as(Type)) do |member|
-      @procs << ReachProcCall.new(member)
-      found = true
-    end
-    unsure("a proc call at #{node.location} has a receiver with no proc type") unless found
+    concrete_procs(type.as(Type)) { |member| @procs << ReachProcCall.new(member) }
   end
 
   def concrete_procs(type : Type, & : Type ->) : Nil
@@ -636,13 +631,8 @@ class ReachScanner < Visitor
     @reach.note_open(target) if splat || implicit
     deferred = false
     if target.name == "new"
-      # Hosted reads `target.owner`; a generated `new` may have no owner recorded, and its receiver says the same.
-      owner : Type? = visitor.program.def_owner(target)
-      if owner.nil?
-        if obj = node.obj
-          owner = visitor.type_of?(obj)
-        end
-      end
+      # Hosted reads `target.owner`.
+      owner = visitor.program.def_owner(target)
       if owner.is_a?(MetaclassType)
         deferred = owner.as(MetaclassType).instance_type.to_s == "IyiDeferNode" && !@reach.prelude_at?(@home)
       end

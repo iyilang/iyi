@@ -5709,6 +5709,16 @@ pub class TopLevelVisitor < Visitor
     base
   end
 
+  # Annotations stand only for the statement right after them (hosted semantic_visitor.cr end_visit_any): any other
+  # statement drops them, except a list, an annotation, a Nop, a call a macro expanded, and macro code.
+  def end_visit_any(node : ASTNode) : Nil
+    return if @pending_annotations.empty?
+    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop)
+    return if node.is_a?(MacroExpression) || node.is_a?(MacroIf) || node.is_a?(MacroFor)
+    return if node.is_a?(Call) && node.as(Call).expanded
+    @pending_annotations = [] of Annotation
+  end
+
   # `@[Flags]` marks the enum that follows it: its members are bits, and it gets None and All.
   # Every annotation is also kept for the declaration after it (hosted process_annotations).
   def visit(node : Annotation) : Bool
@@ -6347,8 +6357,6 @@ pub class TopLevelVisitor < Visitor
       end
       unsafe_reach_site(@pending_annotations, node.target.as(ClassVar).name)
       @program.note_class_var_claim(@current_type, node.target.as(ClassVar).name, reach_claim(@pending_annotations))
-      # Hosted consumes the annotations at the declaration they precede (semantic_visitor.cr end_visit_any).
-      @pending_annotations = [] of Annotation
     end
     if node.target.is_a?(Path)
       path = node.target.as(Path)
@@ -6362,7 +6370,6 @@ pub class TopLevelVisitor < Visitor
 
       const = Const.new(@program, scope, name, node.value)
       const.safe_reach = reach_claim(@pending_annotations)
-      @pending_annotations = [] of Annotation
       @program.const_initializers << const
       if loc = node.location
         const.add_location(loc)

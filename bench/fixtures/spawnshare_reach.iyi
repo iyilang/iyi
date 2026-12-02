@@ -2,7 +2,7 @@
 # cleanup_transformer.cr spawn_serial_reason): the constants and class
 # variables it names, what it captures, and the module state it reaches
 # through the defs it calls (share_reach.cr). Each `site:` is one mutation's.
-@[Unsafe("a lib call converting its argument by `to_unsafe`, and a class holding a defer node claimed Share")]
+@[Unsafe("a lib call converting its argument by `to_unsafe`, a lib call handed a proc, and a class holding a defer node claimed Share")]
 module bench/spawnshare_reach
 
 LIST = [1, 2, 3]
@@ -11,6 +11,23 @@ LIST = [1, 2, 3]
 CLAIMED = [4, 5, 6]
 STALE   = [7, 8, 9]
 SPLICE  = "@n = 1"
+WRITES  = ["@n = 1"]
+
+# A claim stands only for the statement right after it (hosted end_visit_any):
+# `puts 1` drops it, so AFTER is unclaimed.
+@[SafeReach("set before the first parallel task starts, then only read")]
+puts 1
+AFTER = [1]
+
+def after_size : Int32
+  AFTER.size
+end
+
+# The program's own ARGV_UNSAFE is held robust (hosted ReachProof).
+def argv_read : Int32
+  ARGV_UNSAFE[0]
+  1
+end
 
 def list_size : Int32
   LIST.size
@@ -24,8 +41,50 @@ def stale_size : Int32
   STALE.size
 end
 
+# A literal handed to a C function is handed on: every literal of its type is
+# reached, and `make_cb`'s reaches LIST.
+def make_cb : Int32 -> Int32
+  ->(x : Int32) { LIST.size + x }
+end
+
+def pass_local : Int32
+  f = ->(x : Int32) { x }
+  LibSpawnshare.register(f)
+end
+
+# A splat hands a proc to a parameter hosted's cleaned call matches.
+def run_it(f : -> Int32) : Int32
+  f.call
+end
+
+def splat_proc : Int32
+  args = {-> { 3 }}
+  run_it(*args)
+end
+
+# A claim on a struct the port cannot read for its writes.
+struct Marked
+  getter x : Int32
+
+  def initialize(@x : Int32); end
+
+  def bump
+    {% if true %}
+      @x += 1
+    {% end %}
+  end
+end
+
+@[SafeReach("set before the first parallel task starts, then only read")]
+MARK = Marked.new(1)
+
+def mark_x : Int32
+  MARK.x
+end
+
 lib LibSpawnshare
   fun abs(x : Int32) : Int32
+  fun register(cb : Int32 -> Int32) : Int32
 end
 
 # A lib call's argument becomes a call of its `to_unsafe`, which the walk enters.
@@ -138,6 +197,39 @@ class Spliced
   end
 end
 
+# A `{% for %}` over a constant splices text the constant holds: `@n = 1`.
+class Texts
+  TEXTS = ["@n = 1"]
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke
+    {% for w in TEXTS %} {{ w.id }} {% end %}
+  end
+end
+
+class TopTexts
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke
+    {% for w in WRITES %} {{ w.id }} {% end %}
+  end
+end
+
+class TypeTexts
+  TEXTS = ["@n = 1"]
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke
+    {% for w in @type.constant(:TEXTS) %} {{ w.id }} {% end %}
+  end
+end
+
 # A def calling its own proc parameter reaches nothing of its own: the literal
 # behind it is reached by whoever made it. `helper` hands a literal reaching
 # nothing; `other` hands one reaching LIST, and a spawn calling `helper` runs
@@ -207,11 +299,52 @@ class Tally
   end
 end
 
+# The claim is consumed by `@@a`'s declaration; `@@b` is unclaimed.
+class Pair
+  @[SafeReach("set before the first parallel task starts, then only read")]
+  @@a = [0]
+  @@b = [0]
+
+  def self.spawn_reading
+    group do |g|
+      g.spawn { @@b } # hosted: stays; site: class_var_claim
+      nil
+    end
+  end
+end
+
+class Ticker
+  @@n = 0
+  3.times { @@n += 1 }
+
+  def self.spawn_reading
+    group do |g|
+      g.spawn { @@n } # hosted: stays; gap: class body outside its initializer; site: class_body_write
+      nil
+    end
+  end
+end
+
+class Folded
+  @@items = [1]
+
+  def self.spawn_reading
+    group do |g|
+      g.spawn { @@items.is_a?(Array(Int32)) } # hosted: parallel; gap: may be dropped by hosted cleanup; site: tentative_class_var
+      nil
+    end
+  end
+end
+
 Counter.bump
 Counter.spawn_reading
 Latch.bumper
 Latch.spawn_reading
 Tally.new.spawn_bumping
+Pair.spawn_reading
+Ticker.spawn_reading
+Folded.spawn_reading
+made = make_cb
 Outer.new(Inner.new(1)).go
 shapes = [Shape.new, Square.new] of Shape
 shapes[0].go
@@ -222,6 +355,9 @@ flagged = Flagged.new(1)
 bits = Bits.new(1)
 spliced = Spliced.new(1)
 cleanup = Cleanup.new
+texts = Texts.new(1)
+top_texts = TopTexts.new(1)
+type_texts = TypeTexts.new(1)
 
 group do |g|
   g.spawn { LIST.size }           # hosted: stays; site: named_constant
@@ -237,5 +373,13 @@ group do |g|
   g.spawn { flagged.n }           # hosted: stays; gap: holds macro code; site: macro_if_macro_call
   g.spawn { bits.bits }           # hosted: stays; gap: holds macro code; site: shift_assign
   g.spawn { spliced.n }           # hosted: stays; gap: holds macro code; site: spliced_text
+  g.spawn { after_size }          # hosted: stays; site: claim_dropped
+  g.spawn { argv_read }           # hosted: parallel; site: argv_claim
+  g.spawn { pass_local }          # hosted: stays; site: lib_pass
+  g.spawn { splat_proc }          # hosted: parallel; gap: hands on a proc; site: splat_proc
+  g.spawn { mark_x }              # hosted: parallel; gap: ReachProof; site: claim_uncertain
+  g.spawn { texts.n }             # hosted: stays; gap: holds macro code; site: for_constant
+  g.spawn { top_texts.n }         # hosted: stays; gap: holds macro code
+  g.spawn { type_texts.n }        # hosted: stays; gap: holds macro code
   nil
 end

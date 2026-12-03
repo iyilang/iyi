@@ -102,8 +102,13 @@ pub class AbstractDefChecker
     nil
   end
 
+  # A module, generic module or trait passes the abstract-def question to its own subtypes (hosted `module?`).
+  def module_like?(type : ModuleType) : Bool
+    hosted_module?(type)
+  end
+
   def check_single(type : ModuleType) : Nil
-    if type.abstract? || hosted_module?(type)
+    if type.abstract? || module_like?(type)
       type.defs.each_value do |list|
         list.each do |a_def|
           check_implemented_in_subtypes(type, type, a_def) if a_def.abstract
@@ -124,7 +129,7 @@ pub class AbstractDefChecker
       if verdict < 0
         raise "not ported: whether #{label(subtype)} implements abstract `def #{def_full_name(base, method)}` (hosted AbstractDefChecker#implements?)"
       end
-      if subtype.abstract? || hosted_module?(subtype)
+      if subtype.abstract? || module_like?(subtype)
         check_implemented_in_subtypes(base, subtype, method)
       else
         raise "abstract `def #{def_full_name(base, method)}` must be implemented by #{label(subtype)}"

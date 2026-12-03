@@ -1334,20 +1334,20 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # private: written `private`, or left unmarked in a module unit, which says so in the unit's own words (R-2), worded for
 # a call written inside the unit.
 prove_mutation "a private macro is called through its type's path" "$SEM" \
-  "    return nil unless visibility == Visibility::Private || iyi_unexported?(unit, visibility)" \
-  "    return nil unless iyi_unexported?(unit, visibility)" \
+  "  return nil unless visibility == Visibility::Private || iyi_unexported?(unit, visibility)" \
+  "  return nil unless iyi_unexported?(unit, visibility)" \
   -- check_path_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module unit's unmarked macro is called through the unit's path" "$SEM" \
-  "    return nil unless visibility == Visibility::Private || iyi_unexported?(unit, visibility)" \
-  "    return nil unless visibility == Visibility::Private" \
+  "  return nil unless visibility == Visibility::Private || iyi_unexported?(unit, visibility)" \
+  "  return nil unless visibility == Visibility::Private" \
   -- check_path_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module unit's unmarked macro is refused as a private one" "$SEM" \
-  "    return \"private macro '#{call.name}' called for #{written.to_s}\" unless unit.iyi_unit" \
-  "    return \"private macro '#{call.name}' called for #{written.to_s}\"" \
+  "  return \"private macro '#{call.name}' called for #{written.to_s}\" unless unit.iyi_unit" \
+  "  return \"private macro '#{call.name}' called for #{written.to_s}\"" \
   -- check_path_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1364,7 +1364,7 @@ prove_mutation "the top-level pass expands a private path macro statement" "$SEM
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "the typing expands a private path macro in a def body" "$SEM_MAIN" \
-  "          if message = macro_scope.as(ModuleType).private_path_macro_error?(found.as(Macro), node, obj.as(Path), @scope || @current_type)" \
+  "          if message = private_path_macro_error?(macro_scope.as(ModuleType), found.as(Macro), node, obj.as(Path), @scope || @current_type)" \
   "          if message = (found.nil? ? \"\" : nil)" \
   -- check_path_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

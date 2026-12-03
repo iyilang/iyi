@@ -1378,8 +1378,8 @@ inherited_generic_mutation_check() {
 case "$(measured_phase bench/fixtures/lower_new_inherited_generic.iyi)" in
   link|run-equal)
     prove_mutation "a generic subclass finds no initializer through a superclass written as an instance" "$REPO/src/compiler/semantic/new.iyi" \
-      '    declaring = parent.is_a?(GenericInstanceType) ? parent.as(GenericInstanceType).generic_type : parent' \
-      '    declaring = parent' -- inherited_generic_mutation_check || status=1 ;;
+      '    ancestor = listed.as(GenericInstanceType).generic_type if listed.is_a?(GenericInstanceType)' \
+      '    nil' -- inherited_generic_mutation_check || status=1 ;;
   *)
     echo "  INVALID: the inherited generic new mutation has no passing baseline" >&2
     status=1 ;;

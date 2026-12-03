@@ -16,7 +16,7 @@ import compiler/semantic/top_level::{NoReturnType}
 import compiler/semantic/top_level::{LibFun, LibType}
 import compiler/semantic/top_level::{VoidType}
 import compiler/semantic/top_level::{TypeParameterType}
-import compiler/semantic/top_level::{normalize_path, module_metaclass_label}
+import compiler/semantic/top_level::{normalize_path, module_metaclass_label, private_path_macro_error?}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
@@ -1917,7 +1917,7 @@ pub class MainVisitor < TypeNodeHost
         found = macro_scope.as(ModuleType).lookup_path_macro_in_scope?(node)
         if found.is_a?(Macro)
           # Hosted semantic_visitor.cr:2096-2107: a private macro is not called through a path.
-          if message = macro_scope.as(ModuleType).private_path_macro_error?(found.as(Macro), node, obj.as(Path), @scope || @current_type)
+          if message = private_path_macro_error?(macro_scope.as(ModuleType), found.as(Macro), node, obj.as(Path), @scope || @current_type)
             refuse(node, message)
             return true
           end

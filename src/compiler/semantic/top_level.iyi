@@ -805,20 +805,6 @@ pub abstract class ModuleType < NamedType
     nil
   end
 
-  # Hosted semantic_visitor.cr:2096-2107: a private macro (`private macro`, or one a module unit leaves unmarked,
-  # which hosted top_level_visitor.cr:1617 makes private, R-2) is not called through a path (`Foo.mac`, the macro
-  # found from this type). The hosted error, worded for the scope the call is written in, or nil when the path may
-  # call it.
-  def private_path_macro_error?(a_macro : Macro, call : Call, written : Path, from : Type) : String?
-    owner = macro_owner?(a_macro)
-    return nil if owner.nil?
-    unit = owner.as(ModuleType)
-    visibility = a_macro.visibility
-    return nil unless visibility == Visibility::Private || iyi_unexported?(unit, visibility)
-    return "private macro '#{call.name}' called for #{written.to_s}" unless unit.iyi_unit
-    iyi_not_exported(unit, "'#{call.name}'", call.name, from)
-  end
-
   def include(mod : Type) : Nil
     @program.bump_shape
     @parents.insert(0, mod)
@@ -7303,7 +7289,7 @@ pub class TopLevelVisitor < Visitor
       if macro_scope.is_a?(ModuleType)
         found = macro_scope.as(ModuleType).lookup_path_macro_in_scope?(node)
         if found.is_a?(Macro)
-          if message = macro_scope.as(ModuleType).private_path_macro_error?(found.as(Macro), node, obj.as(Path), @current_type)
+          if message = private_path_macro_error?(macro_scope.as(ModuleType), found.as(Macro), node, obj.as(Path), @current_type)
             raise(message)
           end
           a_macro = found.as(Macro)
@@ -7362,6 +7348,21 @@ pub def iyi_not_exported(unit : ModuleType, name : String, bare : String, scope 
   else
     "#{unit.to_s} does not export #{name}. Only what a module marks `pub` is reachable from outside it — see SPEC.md R-2"
   end
+end
+
+# Hosted semantic_visitor.cr:2096-2107: a private macro (`private macro`, or one a module unit leaves unmarked,
+# which hosted top_level_visitor.cr:1617 makes private, R-2) is not called through a path (`Foo.mac`, the macro
+# found from `scope`, the path's type). The hosted error, worded for the scope the call is written in, or nil when
+# the path may call it. A module function, not a ModuleType method: there self is a virtual ModuleType, and its
+# iyi_unexported? call lowers as a call dispatched on this module, which the lowering refuses.
+pub def private_path_macro_error?(scope : ModuleType, a_macro : Macro, call : Call, written : Path, from : Type) : String?
+  owner = scope.macro_owner?(a_macro)
+  return nil if owner.nil?
+  unit = owner.as(ModuleType)
+  visibility = a_macro.visibility
+  return nil unless visibility == Visibility::Private || iyi_unexported?(unit, visibility)
+  return "private macro '#{call.name}' called for #{written.to_s}" unless unit.iyi_unit
+  iyi_not_exported(unit, "'#{call.name}'", call.name, from)
 end
 
 # Whether `scope` is `unit` or is declared somewhere inside it (hosted Iyi.iyi_inside?).

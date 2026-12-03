@@ -1232,9 +1232,6 @@ literal_read_check() {
 }
 prove_mutation "a literal constant a fun body not lowered yet reads leaves the fun's mark unsettled" "$REPO/src/compiler/lower/const.iyi" \
   '    return folded_value_raises?(low, c) ? 2 : 0' '    return 2' -- literal_read_check || status=1
-# A folded constant whose value raises, read in a fun body not lowered yet, leaves the fun's mark unsettled.
-prove_mutation "a folded constant a fun body not lowered yet reads marks nothing, as a bare literal does" "$REPO/src/compiler/lower/const.iyi" \
-  '    return folded_value_raises?(low, c) ? 2 : 0' '    return 0' -- const_order_mutant wait_lowcross_defer_constfunfolded "fun late" || status=1
 # The once entry is `__crystal_once` without the iyi prelude: one named otherwise is not in the module, and the port
 # refuses the read by that name.
 once_name_check() {
@@ -1288,6 +1285,9 @@ prove_mutation "a fun body not lowered yet takes no mark from the funs it calls"
 prove_mutation "a well-known fun lowered on entry settles the reads it reaches" "$REPO/src/compiler/lower/lower.iyi" \
   '      unsettle_fun_consts(low, node)
       codegen_fun_def(low, node, false)' '      codegen_fun_def(low, node, false)' -- const_order_mutant wait_lowcross_defer_constwellknown || status=1
+# A folded constant whose value raises, read in a fun body not lowered yet, leaves the fun's mark unsettled.
+prove_mutation "a folded constant a fun body not lowered yet reads marks nothing, as a bare literal does" "$REPO/src/compiler/lower/const.iyi" \
+  '    return folded_value_raises?(low, c) ? 2 : 0' '    return 0' -- const_order_mutant wait_lowcross_defer_constfunfolded "fun late" || status=1
 linux_core_check() {
   CROSS_TARGET=x86_64-unknown-linux-gnu cross_core_check "$@"
 }

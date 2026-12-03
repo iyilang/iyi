@@ -1499,7 +1499,7 @@ pub def lib_import_library(low : Lowerer, node : Compiler::Syntax::Ast::Call) : 
 end
 
 # True when every word of an `ldflags:` argument names an import library (`name.lib`), and there is at least one.
-def import_libraries_only?(flags : String) : Bool
+pub def import_libraries_only?(flags : String) : Bool
   words = flags.split(' ').reject { |word| word.empty? }
   !words.empty? && words.all? { |word| word.ends_with?(".lib") && !word.starts_with?("-") && !word.starts_with?("/") }
 end

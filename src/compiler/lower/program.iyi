@@ -44,6 +44,7 @@ import compiler/lower/type_id::{LowerTypeIds}
 import compiler/lower/lower::{codegen_program, emit_probe_well_known, lower_def_probe}
 import compiler/lower/primitives::{primitive_name}
 import compiler/lower/fun::{mangled_name, next_depth, private_scope_name, safe_mangling, discard_probe_functions}
+import compiler/lower/call::{import_libraries_only?}
 import compiler/native/driver::{native_program?, native_program_targets, native_program_objects, link_native_objects, libsystem_library?, elf_program?}
 import compiler/native/obj/object::{ObjectFile}
 import compiler/native/link/link::{LinkedImage}

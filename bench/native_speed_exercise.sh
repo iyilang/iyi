@@ -314,32 +314,59 @@ PY
 }
 
 # Without cycle counts a host judges results only: a ratio over its ceiling passes there, and a result mismatch
-# still fails.
+# still fails. Such a host (a virtual machine) counts no instructions either, and the ceiling file holds instruction
+# rows: a row held in a metric the host did not count is left out there, not refused as an invalid measurement.
+# Checked twice: on a ceiling written here that holds a cycle, a CPU and an instruction row, and on the committed
+# file with a run of every pair it names, so a row of a new kind there cannot break that host unseen.
 check_results_only() {
-  "$PY" - "$(native_path "$WORK")" <<'PY' || return 2
+  "$PY" - "$(native_path "$WORK")" "$(native_path "$CEILING")" <<'PY' || return 2
 import json, pathlib, sys
-work = pathlib.Path(sys.argv[1])
-def rows(native_result, native_cpu):
-    def sample(cpu, result):
-        return {"cycles": 0, "cpu": cpu, "instructions": 0, "footprint": 1048576, "result": result}
-    return {"rows": [{"workload": "probe", "mode": "default",
-                      "hosted": [sample(1.0, "42")], "native": [sample(native_cpu, native_result)]}]}
-(work / "results-only-slow.json").write_text(json.dumps(rows("42", 9.0)), encoding="utf-8")
-(work / "results-only-wrong.json").write_text(json.dumps(rows("43", 1.0)), encoding="utf-8")
-(work / "results-only.ceiling").write_text("noise cycles 0.05\nnoise cpu 0.10\nprobe default cpu 1.00\n", encoding="utf-8")
+work, committed = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+def sample(cpu, result):
+    return {"cycles": 0, "cpu": cpu, "instructions": 0, "footprint": 1048576, "result": result}
+def rows(pairs, native_result, native_cpu):
+    # Every pair runs native_cpu times as long as its hosted twin, and the first pair prints native_result.
+    return {"rows": [{"workload": workload, "mode": mode, "hosted": [sample(1.0, "42")],
+                      "native": [sample(native_cpu, native_result if (workload, mode) == pairs[0] else "42")]}
+                     for workload, mode in pairs]}
+held = sorted({tuple(line.split()[:2]) for line in committed.read_text(encoding="utf-8").splitlines()
+               if len(line.split()) == 4 and not line.startswith(("#", "noise"))})
+if not held:
+    sys.exit("the committed ceiling names no pair")
+(work / "results-only.ceiling").write_text(
+    "noise cycles 0.05\nnoise cpu 0.10\nnoise instructions 0.05\n"
+    "probe default cycles 1.00\nprobe default cpu 1.00\nprobe default instructions 1.00\n", encoding="utf-8")
+for name, pairs in (("written", [("probe", "default")]), ("committed", held)):
+    (work / ("results-only-%s-slow.json" % name)).write_text(json.dumps(rows(pairs, "42", 9.0)), encoding="utf-8")
+    (work / ("results-only-%s-wrong.json" % name)).write_text(json.dumps(rows(pairs, "43", 1.0)), encoding="utf-8")
 PY
-  local rc=0
-  "$PY" "$(native_path "$HELPER")" judge --ceiling "$(native_path "$WORK/results-only.ceiling")" \
-    --measurements "$(native_path "$WORK/results-only-slow.json")" --scale 1 --results-only >"$WORK/results-only-slow.log" 2>&1 || rc=$?
-  if [ "$rc" -ne 0 ] || ! grep -Fq 'NOT JUDGED' "$WORK/results-only-slow.log"; then cat "$WORK/results-only-slow.log"; return 2; fi
-  "$PY" "$(native_path "$HELPER")" judge --ceiling "$(native_path "$WORK/results-only.ceiling")" \
-    --measurements "$(native_path "$WORK/results-only-wrong.json")" --scale 1 --results-only >"$WORK/results-only-wrong.log" 2>&1 || rc=$?
-  if [ "$rc" -eq 0 ]; then
-    echo 'decisive: a result mismatch passed on a host without cycle counts'
-    cat "$WORK/results-only-wrong.log"
-    return 1
-  fi
-  if [ "$rc" -ne 1 ]; then cat "$WORK/results-only-wrong.log"; return 2; fi
+  local name ceiling rc
+  for name in written committed; do
+    ceiling="$WORK/results-only.ceiling"
+    [ "$name" = committed ] && ceiling="$CEILING"
+    rc=0
+    "$PY" "$(native_path "$HELPER")" judge --ceiling "$(native_path "$ceiling")" \
+      --measurements "$(native_path "$WORK/results-only-$name-slow.json")" --scale 1 --results-only >"$WORK/results-only-slow.log" 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ] || ! grep -Fq 'NOT JUDGED' "$WORK/results-only-slow.log"; then
+      if grep -Fq 'native speed: invalid ' "$WORK/results-only-slow.log"; then
+        echo "decisive: on a host with no counts, a row the $name ceiling holds in a metric that host did not count was refused as an invalid measurement"
+        cat "$WORK/results-only-slow.log"
+        return 1
+      fi
+      echo "the $name ceiling, on a host with no counts: a slow pair with the same results exited $rc"
+      cat "$WORK/results-only-slow.log"; return 2
+    fi
+    rc=0
+    "$PY" "$(native_path "$HELPER")" judge --ceiling "$(native_path "$ceiling")" \
+      --measurements "$(native_path "$WORK/results-only-$name-wrong.json")" --scale 1 --results-only >"$WORK/results-only-wrong.log" 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo 'decisive: a result mismatch passed on a host without cycle counts'
+      cat "$WORK/results-only-wrong.log"
+      return 1
+    fi
+    # The run must fail for the result: an error exit is not that verdict.
+    if [ "$rc" -ne 1 ] || ! grep -Eq ' RESULT$' "$WORK/results-only-wrong.log"; then cat "$WORK/results-only-wrong.log"; return 2; fi
+  done
   return 0
 }
 
@@ -516,10 +543,13 @@ prove_mutation "wrong signed comparison changes the result" "$REPO/src/compiler/
 prove_mutation "a host without cycle counts still compares results" "$HELPER" \
   '                failure = verdict in ("RESULT", "COSMETIC")' \
   '                failure = False' -- check_results_only || fail "results-only mutation was not proven"
+prove_mutation "a row held in a metric the host did not count is left out where results are compared" "$HELPER" \
+  '        held = key in ceilings and (counted or not results_only)' \
+  '        held = key in ceilings' -- check_results_only || fail "uncounted-row mutation was not proven"
 prove_mutation "judge detects an exceeded ceiling" "$HELPER" 'if ratio > bound:' 'if False:' -- check_judge_fixtures || fail "judge mutation was not proven"
 prove_mutation "judge detects an exceeded instruction ceiling" "$HELPER" \
-  '        for metric in metrics_for(row, ceilings):' \
-  $'        for metric in metrics_for(row, ceilings):\n            if metric == "instructions":\n                continue' \
+  '        for metric in metrics_for(row, ceilings, results_only):' \
+  $'        for metric in metrics_for(row, ceilings, results_only):\n            if metric == "instructions":\n                continue' \
   -- check_instruction_judge || fail "instruction judge mutation was not proven"
 prove_mutation "a row without a ceiling is reported, not failed" "$HELPER" \
   '                failure = verdict not in ("PASS", "NO CEILING")' \

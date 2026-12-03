@@ -198,9 +198,12 @@ def repeats(row):
     return min(len(row["native"]), len(row["hosted"])) >= 5 and instruction_spread(row) <= 1.005
 
 
-def metrics_for(row, ceilings):
+def metrics_for(row, ceilings, results_only=False):
     """The metrics a row is reported in: its own when it names one, else cycles (CPU time where a host counts none),
-    instructions wherever they are counted, and any other metric the ceiling file has a row for."""
+    instructions wherever they are counted, and any other metric the ceiling file has a row for.
+    A host that compares results only counts no cycles and no instructions (a virtual machine reports 0 for both):
+    a row the ceiling file holds in a metric that host did not count has no ratio to print and is left out there.
+    Where rows are judged, such a row stays in and is refused as invalid: a held ceiling must be measured."""
     if "metric" in row:
         return [row["metric"]]
     metrics = [metric_of(row)]
@@ -209,9 +212,9 @@ def metrics_for(row, ceilings):
         if metric in metrics:
             continue
         key = (row["workload"], row["mode"], metric)
-        counted = metric == "instructions" and all(
-            number(sample.get(metric, 0), metric, zero=True) > 0 for sample in samples)
-        if key in ceilings or counted:
+        counted = metric == "cpu" or all(number(sample.get(metric, 0), metric, zero=True) > 0 for sample in samples)
+        held = key in ceilings and (counted or not results_only)
+        if held or (metric == "instructions" and counted):
             metrics.append(metric)
     return metrics
 
@@ -330,7 +333,7 @@ def evaluate(data, noise, ceilings, scale, target=False, results_only=False):
                     references.setdefault(name, result)
     evaluated = []
     for row in rows:
-        for metric in metrics_for(row, ceilings):
+        for metric in metrics_for(row, ceilings, results_only):
             key = (row["workload"], row["mode"], metric)
             if metric == "instructions" and key not in ceilings and (target or metric not in noise):
                 # Instructions without a ceiling are shown beside one; the target check and a file with no

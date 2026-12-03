@@ -262,7 +262,7 @@ bench/fixtures/lowcall_ivar_initializer_noreturn_struct.iyi@windows-x86_64 nativ
 bench/fixtures/lowcall_ivar_initializers.iyi run-equal
 bench/fixtures/lowcall_ivar_initializers.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_ivar_initializers.iyi@windows-x86_64 native
-bench/fixtures/lowcall_link_framework.iyi native
+bench/fixtures/lowcall_link_framework.iyi run-equal
 bench/fixtures/lowcall_link_framework.iyi@linux-x86_64 native
 bench/fixtures/lowcall_link_framework.iyi@windows-x86_64 native
 bench/fixtures/lowcall_macro_type_class_body.iyi run-equal

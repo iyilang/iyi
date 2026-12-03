@@ -3086,6 +3086,13 @@ pub class Parser < Lexer
     result
   end
 
+  # A `macro method_missing` is refused at its name (parser.cr check_iyi_method_missing, SPEC.md III.3): it answers
+  # calls nobody declared, and R-3 closes a type's method set.
+  def check_iyi_method_missing(name : String) : Nil
+    return unless name == "method_missing"
+    syntax_error("`method_missing` doesn't exist in iyi\n\nIt needs a method set that is open to names nobody declared, and R-3\ncloses that: a type's methods are what its module declares plus its\nimpls. Use compile-time `responds_to?`, which is what Crystal code\nreaches for anyway — see SPEC.md III.3.", @token.location)
+  end
+
   def check_valid_def_name : Nil
     if kw = @token.keyword
       case kw
@@ -4404,7 +4411,7 @@ pub class Parser < Lexer
 
   def parse_macro : ASTNode
     location = @token.location
-    consume_def_or_macro_name("macro")
+    check_iyi_method_missing(consume_def_or_macro_name("macro"))
     name_location = @token.location
 
     name = ""

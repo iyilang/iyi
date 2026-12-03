@@ -90,7 +90,7 @@ src/compiler/loader.iyi 77
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
-src/compiler/lower/call.iyi 58
+src/compiler/lower/call.iyi 59
 src/compiler/lower/cast.iyi 49
 # file shrank: the file holds 32 declarations and every one agrees; this row was 36 while the file held more
 src/compiler/lower/class_var.iyi 33
@@ -125,7 +125,7 @@ src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 36
 src/compiler/macros/confinement.iyi 25
 src/compiler/macros/engine.iyi 45
-src/compiler/macros/interpreter.iyi 98
+src/compiler/macros/interpreter.iyi 99
 src/compiler/macros/interpreter.iyi@windows 89
 src/compiler/macros/macro_parser.iyi 26
 src/compiler/macros/methods.iyi 24
@@ -210,9 +210,9 @@ src/compiler/semantic/instance_vars.iyi 68
 src/compiler/semantic/lib_call.iyi 37
 src/compiler/semantic/literal_expander.iyi 68
 src/compiler/semantic/macro_bindings.iyi 9
-src/compiler/semantic/main_visitor.iyi 563
+src/compiler/semantic/main_visitor.iyi 583
 src/compiler/semantic/match.iyi 58
-src/compiler/semantic/math_interpreter.iyi 62
+src/compiler/semantic/math_interpreter.iyi 63
 src/compiler/semantic/method_lookup.iyi 31
 src/compiler/semantic/new.iyi 17
 src/compiler/semantic/normalizer.iyi 63
@@ -220,14 +220,14 @@ src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 43
 src/compiler/semantic/share.iyi 35
 src/compiler/semantic/spawn_placement.iyi 115
-src/compiler/semantic/top_level.iyi 819
+src/compiler/semantic/top_level.iyi 834
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 59
 src/compiler/stage1.iyi 4
-src/compiler/syntax/ast.iyi 1577
-src/compiler/syntax/lexer.iyi 156
+src/compiler/syntax/ast.iyi 1584
+src/compiler/syntax/lexer.iyi 163
 src/compiler/syntax/parser.iyi 365
 src/compiler/syntax/token.iyi 285
 src/compiler/syntax/transformer.iyi 112
@@ -236,7 +236,7 @@ src/compiler/tools/bind.iyi 133
 src/compiler/tools/compile.iyi 0
 src/compiler/tools/compile_native.iyi 14
 src/compiler/tools/format.iyi 3
-src/compiler/tools/formatter.iyi 227
+src/compiler/tools/formatter.iyi 228
 src/compiler/tools/ir.iyi 0
 src/compiler/tools/ir_core.iyi 22
 src/compiler/tools/ir_opt.iyi 13

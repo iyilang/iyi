@@ -98,6 +98,7 @@ bench/fixtures/linea/parser/recv.iyi
 bench/fixtures/linea/parser/strings.iyi
 bench/fixtures/linea/semantic/infer.iyi
 bench/fixtures/linea/semantic/infer_calls.iyi
+bench/fixtures/linea/semantic/infer_prelude.iyi
 bench/fixtures/linea/semantic/infer_types.iyi
 bench/fixtures/loader_if_a.iyi
 bench/fixtures/loader_if_b.iyi
@@ -350,7 +351,6 @@ bench/fixtures/lower_ivar_struct_twice.iyi
 bench/fixtures/lower_keyword_predicates.iyi
 bench/fixtures/lower_loop_carried_narrowing.iyi
 bench/fixtures/lower_macro_closure.iyi
-bench/fixtures/lower_macro_proc_locations.iyi
 bench/fixtures/lower_module_order.iyi
 bench/fixtures/lower_name_generic.iyi
 bench/fixtures/lower_name_metaclass.iyi
@@ -367,6 +367,8 @@ bench/fixtures/lower_nilable_reference_union_assign.iyi
 bench/fixtures/lower_not.iyi
 bench/fixtures/lower_or.iyi
 bench/fixtures/lower_or_nil_left.iyi
+bench/fixtures/lower_overflow_required/float_int.iyi
+bench/fixtures/lower_overflow_required/main.iyi
 bench/fixtures/lower_pointer_malloc.iyi
 bench/fixtures/lower_pointer_of.iyi
 bench/fixtures/lower_pointer_receiver_param.iyi
@@ -1034,6 +1036,7 @@ bench/fixtures/semcall_match_union_generic.iyi
 bench/fixtures/semcall_new.iyi
 bench/fixtures/semcall_numeric_autocast.iyi
 bench/fixtures/semcall_overload_id.iyi
+bench/fixtures/semcall_overloads.iyi
 bench/fixtures/semcall_pointer_generic.iyi
 bench/fixtures/semcall_prelude.iyi
 bench/fixtures/semcall_private.iyi
@@ -1112,6 +1115,7 @@ bench/fixtures/semdecl_ivar_typed_explicit_first.iyi
 bench/fixtures/semdecl_ivar_typed_generic.iyi
 bench/fixtures/semdecl_ivar_typed_guess_import/holder.iyi
 bench/fixtures/semdecl_ivar_typed_guess_import/inventory.iyi
+bench/fixtures/semdecl_ivar_typed_guess_import/semdecl_ivar_typed_guess_import.iyi
 bench/fixtures/semdecl_ivar_typed_guessed_generic.iyi
 bench/fixtures/semdecl_ivar_typed_hash_new.iyi
 bench/fixtures/semdecl_ivar_typed_instances.iyi
@@ -1140,6 +1144,7 @@ bench/fixtures/semdecl_order_superclass/main.iyi
 bench/fixtures/semdecl_order_superclass/valueunit.iyi
 bench/fixtures/semdecl_order_trait/enumerable.iyi
 bench/fixtures/semdecl_order_trait/main.iyi
+bench/fixtures/semdecl_prelude_chain.iyi
 bench/fixtures/semdecl_previous_def.iyi
 bench/fixtures/semdecl_previous_external.iyi
 bench/fixtures/semdecl_previous_free_restriction.iyi

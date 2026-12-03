@@ -25,10 +25,16 @@
 # bench/fixtures/syntax_macro_text_splits.iyi is refused: a macro body of literal text that is not code
 # (`a {b} c`) is kept as written by hosted after its parse fails, and the port's parser cannot recover from
 # a failed parse.
+# Formatted since the port reads macros and multiple assignments, differing on layout only (program unchanged):
+# call arguments on their own lines and an operator's continuation line joined (follow-up FmtLayout). Three
+# files: lower_macro_proc_locations.iyi leaves the parity floor because master's 6f790b085 rewrote its calls on
+# several lines, not for a formatter change; lower_macro_proc_pasted.iyi and lower/call.iyi were refused before.
 bench/fixtures/bodies_forward_block_key_probe.iyi
 bench/fixtures/expr_collections.iyi
 bench/fixtures/expr_hashes_and_arrays.iyi
 bench/fixtures/lowcast_tuple_narrow.iyi
+bench/fixtures/lower_macro_proc_locations.iyi
+bench/fixtures/lower_macro_proc_pasted.iyi
 bench/fixtures/lowhead_builtins.iyi
 bench/fixtures/lowhead_string.iyi
 bench/fixtures/lowty_class_assigned.iyi
@@ -49,6 +55,7 @@ src/compiler/ir/module.iyi
 src/compiler/llvm/llvm.iyi
 src/compiler/llvm/pass_manager.iyi
 src/compiler/loader.iyi
+src/compiler/lower/call.iyi
 src/compiler/lower/const.iyi
 src/compiler/lower/helpers.iyi
 src/compiler/macros/macro_parser.iyi

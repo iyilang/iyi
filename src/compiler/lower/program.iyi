@@ -207,7 +207,7 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
   i = annotations.size - 1
   while i >= 0
     ann = annotations[i]
-    if argument = unported_link_argument(ann)
+    if argument = unported_link_argument(ann, mod.target.msvc?)
       return "the program links with #{argument}, and the native linker takes no ldflags, pkg_config, dll or static"
     end
     if library = ann.library
@@ -240,9 +240,11 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
 end
 
 # The first of a `@[Link]` annotation's `ldflags:`, `pkg_config:`, `dll:` and `static:` it carries, as written, or nil.
-def unported_link_argument(ann : LinkAnnotationRecord) : String?
+# An MSVC target's `ldflags:` that only names import libraries (call.iyi `import_libraries_only?`, the prelude LibC's
+# C runtime) is not one: the native PE linker binds each import by its own table and reads no library.
+def unported_link_argument(ann : LinkAnnotationRecord, msvc : Bool) : String?
   if flags = ann.ldflags
-    return "ldflags: #{flags.inspect}"
+    return "ldflags: #{flags.inspect}" unless msvc && import_libraries_only?(flags)
   end
   if name = ann.pkg_config
     return "pkg_config: #{name.inspect}"

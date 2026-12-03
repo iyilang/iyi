@@ -205,7 +205,7 @@ src/compiler/semantic/default_arguments.iyi 24
 src/compiler/semantic/definition_typing.iyi 50
 src/compiler/semantic/exhaustiveness.iyi 90
 src/compiler/semantic/inline_macros.iyi 57
-src/compiler/semantic/instance_vars.iyi 108
+src/compiler/semantic/instance_vars.iyi 109
 src/compiler/semantic/lib_call.iyi 54
 src/compiler/semantic/literal_expander.iyi 77
 src/compiler/semantic/macro_bindings.iyi 22

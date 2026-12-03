@@ -404,9 +404,7 @@ prove_mutation "a class variable whose value hosted guesses from a method body i
   -- lowglob_check lowglob_cvar_unsigned_compare "^can't infer the type of class variable '@@z' of C$" src/compiler/semantic/main_visitor.iyi || status=1
 # A class-body value that is a macro call is guessed from its expansion in hosted (lowglob_cvar_macro_value). The
 # declaration pass expands it (it reads an assignment's value as hosted's top-level pass does; the pipeline gate proves
-# that read), so the guess reads the expansion (guess_call). The guess's own macro lookup in hosted_guess_nil? is then
-# reached only for a call the declaration pass left unexpanded with a macro found now, one defined later, which the
-# main pass refuses as hosted whatever the guess says; no mutant of it can be caught.
+# that read), so the variable is declared from the expansion (guess_call) before any typed reader (T.t) is typed.
 # A macro written in a class body is found from its class methods and class-variable values (hosted keeps it on the
 # metaclass): M's `@@m = inner` and `def self.y; inner; end`. A class method's lookup goes through the instance type
 # (lookup_call_macro?, proved by lower_core's lowconst_scope_macro); MetaclassType#lookup_call_macro_in_scope? is not

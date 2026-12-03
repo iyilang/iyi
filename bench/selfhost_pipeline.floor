@@ -1,6 +1,5 @@
-# selfhost pipeline floor: <repo file> <phase reached>, and <repo file>@linux-x86_64 or <repo file>@windows-x86_64
-# <phase reached> for the same file built for that host's own target on it. A phase may only rise, and a host
-# writes only its own rows.
+# selfhost pipeline floor: <repo file> <phase reached>, and <repo file>@linux-x86_64 <phase reached> for the same
+# file built for x86_64 Linux on that host. A phase may only rise, and a host writes only its own rows.
 # Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh (keeps the higher phase).
 bench/fixtures/lowcall_bare_splat_new.iyi run-equal
 bench/fixtures/lowcall_bare_splat_new.iyi@linux-x86_64 run-equal
@@ -1091,18 +1090,26 @@ bench/fixtures/lowglob_cvar_decl.iyi@windows-x86_64 native
 bench/fixtures/lowglob_cvar_float.iyi run-equal
 bench/fixtures/lowglob_cvar_float.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_float.iyi@windows-x86_64 native
+bench/fixtures/lowglob_cvar_generic_instance.iyi run-equal
+bench/fixtures/lowglob_cvar_generic_instance.iyi@linux-x86_64 native
 bench/fixtures/lowglob_cvar_generic_struct.iyi run-equal
 bench/fixtures/lowglob_cvar_generic_struct.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_generic_struct.iyi@windows-x86_64 native
+bench/fixtures/lowglob_cvar_guess_class_method.iyi run-equal
+bench/fixtures/lowglob_cvar_guess_class_method.iyi@linux-x86_64 native
 bench/fixtures/lowglob_cvar_lazy.iyi run-equal
 bench/fixtures/lowglob_cvar_lazy.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_lazy.iyi@windows-x86_64 native
 bench/fixtures/lowglob_cvar_lazy_aggregate.iyi run-equal
 bench/fixtures/lowglob_cvar_lazy_aggregate.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_lazy_aggregate.iyi@windows-x86_64 native
+bench/fixtures/lowglob_cvar_lazy_inherited.iyi run-equal
+bench/fixtures/lowglob_cvar_lazy_inherited.iyi@linux-x86_64 native
 bench/fixtures/lowglob_cvar_literal.iyi run-equal
 bench/fixtures/lowglob_cvar_literal.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_literal.iyi@windows-x86_64 native
+bench/fixtures/lowglob_cvar_macro_value.iyi run-equal
+bench/fixtures/lowglob_cvar_macro_value.iyi@linux-x86_64 native
 bench/fixtures/lowglob_cvar_module.iyi run-equal
 bench/fixtures/lowglob_cvar_module.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_module.iyi@windows-x86_64 native
@@ -1115,6 +1122,12 @@ bench/fixtures/lowglob_cvar_nil_init.iyi@windows-x86_64 native
 bench/fixtures/lowglob_cvar_nilable.iyi run-equal
 bench/fixtures/lowglob_cvar_nilable.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_nilable.iyi@windows-x86_64 native
+bench/fixtures/lowglob_cvar_nilable_bool.iyi run-equal
+bench/fixtures/lowglob_cvar_nilable_bool.iyi@linux-x86_64 native
+bench/fixtures/lowglob_cvar_nilable_literal.iyi run-equal
+bench/fixtures/lowglob_cvar_nilable_literal.iyi@linux-x86_64 native
+bench/fixtures/lowglob_cvar_nilable_order.iyi run-equal
+bench/fixtures/lowglob_cvar_nilable_order.iyi@linux-x86_64 native
 bench/fixtures/lowglob_cvar_nilable_pointer.iyi run-equal
 bench/fixtures/lowglob_cvar_nilable_pointer.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_nilable_pointer.iyi@windows-x86_64 native
@@ -1124,12 +1137,22 @@ bench/fixtures/lowglob_cvar_nilable_proc.iyi@windows-x86_64 native
 bench/fixtures/lowglob_cvar_nilable_proc_uninit.iyi run-equal
 bench/fixtures/lowglob_cvar_nilable_proc_uninit.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_nilable_proc_uninit.iyi@windows-x86_64 native
+bench/fixtures/lowglob_cvar_nilable_tls_nil.iyi run-equal
+bench/fixtures/lowglob_cvar_nilable_tls_nil.iyi@linux-x86_64 native
 bench/fixtures/lowglob_cvar_pointer.iyi run-equal
 bench/fixtures/lowglob_cvar_pointer.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_pointer.iyi@windows-x86_64 native
 bench/fixtures/lowglob_cvar_pointerof.iyi run-equal
 bench/fixtures/lowglob_cvar_pointerof.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_pointerof.iyi@windows-x86_64 native
+bench/fixtures/lowglob_cvar_replaced_assign.iyi run-equal
+bench/fixtures/lowglob_cvar_replaced_assign.iyi@linux-x86_64 native
+bench/fixtures/lowglob_cvar_replaced_complex.iyi run-equal
+bench/fixtures/lowglob_cvar_replaced_complex.iyi@linux-x86_64 native
+bench/fixtures/lowglob_cvar_replaced_decl.iyi run-equal
+bench/fixtures/lowglob_cvar_replaced_decl.iyi@linux-x86_64 native
+bench/fixtures/lowglob_cvar_replaced_order.iyi run-equal
+bench/fixtures/lowglob_cvar_replaced_order.iyi@linux-x86_64 native
 bench/fixtures/lowglob_cvar_string.iyi run-equal
 bench/fixtures/lowglob_cvar_string.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_string.iyi@windows-x86_64 native
@@ -1139,6 +1162,8 @@ bench/fixtures/lowglob_cvar_struct.iyi@windows-x86_64 native
 bench/fixtures/lowglob_cvar_struct_value.iyi run-equal
 bench/fixtures/lowglob_cvar_struct_value.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_struct_value.iyi@windows-x86_64 native
+bench/fixtures/lowglob_cvar_subclass_copy.iyi run-equal
+bench/fixtures/lowglob_cvar_subclass_copy.iyi@linux-x86_64 native
 bench/fixtures/lowglob_cvar_symbol.iyi run-equal
 bench/fixtures/lowglob_cvar_symbol.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_symbol.iyi@windows-x86_64 native
@@ -1154,6 +1179,12 @@ bench/fixtures/lowglob_cvar_tls_uint64.iyi@windows-x86_64 native
 bench/fixtures/lowglob_cvar_tuple.iyi run-equal
 bench/fixtures/lowglob_cvar_tuple.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_tuple.iyi@windows-x86_64 native
+bench/fixtures/lowglob_cvar_unsigned.iyi run-equal
+bench/fixtures/lowglob_cvar_unsigned.iyi@linux-x86_64 native
+bench/fixtures/lowglob_cvar_unsigned_compare.iyi run-equal
+bench/fixtures/lowglob_cvar_unsigned_compare.iyi@linux-x86_64 native
+bench/fixtures/lowglob_cvar_widened_literal.iyi run-equal
+bench/fixtures/lowglob_cvar_widened_literal.iyi@linux-x86_64 native
 bench/fixtures/lowglob_nested_body_scope.iyi run-equal
 bench/fixtures/lowglob_nested_body_scope.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_nested_body_scope.iyi@windows-x86_64 native

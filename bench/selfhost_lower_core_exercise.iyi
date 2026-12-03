@@ -72,7 +72,7 @@ def analyse(source : String, filename : String, prelude : String? = nil) : Analy
   tl.finish
   prog.resolve_declared_types
   mv = MainVisitor.new(prog)
-  stand_in_primitive_types(root, prog, mv)
+  stand_in_primitive_types(root, prog)
   append_definition_probes(prog, root, files)
   root.accept(mv)
   RecursiveStructChecker.new(prog).run
@@ -480,7 +480,7 @@ def run_probe_required(runtime : String, entry : String, oracle : String, names 
   tl.finish
   prog.resolve_declared_types
   mv = MainVisitor.new(prog)
-  stand_in_primitive_types(entry_root, prog, mv)
+  stand_in_primitive_types(entry_root, prog)
   required_root.accept(mv)
   entry_root.accept(mv)
   RecursiveStructChecker.new(prog).run

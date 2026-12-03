@@ -84,8 +84,12 @@ import compiler/types/types::{GenericModuleInstanceType}
 # A body that is a literal or nothing (`Nop`, an empty def), which the hosted call inlines (`try_inline_call`:
 # `when Nop, NilLiteral, BoolLiteral, CharLiteral, StringLiteral, NumberLiteral, SymbolLiteral`). A folded `sizeof`
 # counts: hosted typing expands it to a NumberLiteral and cleanup puts the literal in its place (cleanup_transformer.cr
-# transform(ExpandableNode)), so `def width; sizeof(T); end` is inlined at each call and defines no function.
+# transform(ExpandableNode)), so `def width; sizeof(T); end` is inlined at each call and defines no function. A macro
+# call counts by its expansion, which cleanup puts in its place too (transform(Call)).
 pub def literal_body?(low : Lowerer, body : ASTNode) : Bool
+  while body.is_a?(Compiler::Syntax::Ast::Call) && (expanded = body.as(Compiler::Syntax::Ast::Call).expanded)
+    body = expanded.as(ASTNode)
+  end
   body.is_a?(Nop) || body.is_a?(NilLiteral) || body.is_a?(BoolLiteral) || body.is_a?(NumberLiteral) || body.is_a?(CharLiteral) ||
     body.is_a?(StringLiteral) || body.is_a?(SymbolLiteral) || (body.is_a?(SizeOf) && folded_size_of?(low, body.as(SizeOf)))
 end

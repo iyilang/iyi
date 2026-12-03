@@ -1,0 +1,42 @@
+# Untyped class variables whose class-body values call a class method: hosted guesses their type from the method's
+# declared return type (type_guess_visitor.cr guess_type_from_class_method), so a def with a declared return type may
+# read them before the main pass reaches the class body. B's value is written twice, in a class and in its reopening:
+# the last one is kept.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Cnt
+  @@n : Int32 = 0
+
+  def self.bump : Int32
+    @@n = @@n &+ 1
+    @@n
+  end
+
+  def self.n : Int32
+    @@n
+  end
+end
+
+class A
+  @@x = (Cnt.bump &+ 3)
+
+  def self.x : Int32
+    @@x
+  end
+end
+
+class B
+  @@y = (Cnt.bump &+ 0)
+end
+
+class B
+  @@y = (Cnt.bump &+ 50)
+
+  def self.y : Int32
+    @@y
+  end
+end
+
+LibC.exit(A.x &* 10 &+ B.y &+ Cnt.n)

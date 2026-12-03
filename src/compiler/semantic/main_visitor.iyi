@@ -2157,13 +2157,16 @@ pub class MainVisitor < TypeNodeHost
                     target_scope
                   end
     target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
+    # Hosted class_var_owner (types.cr:2386-2388): a generic instance's class variables are its generic type's.
+    target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)
     if target_type.is_a?(ModuleType)
       if cvar = target_type.as(ModuleType).lookup_class_var?(node.name)
         set_type(node, cvar.type)
         return false
       end
     end
-    refuse(node, "undefined class variable '#{node.name}' for #{target_type.full_name}")
+    # Hosted lookup_class_var (main_visitor.cr 4110-4121): the message's first line.
+    refuse(node, "can't infer the type of class variable '#{node.name}' of #{target_type.full_name}")
   end
 
   # Hosted types every instance-variable initializer (InstanceVarsInitializerVisitor, in tree order, generic owners
@@ -2465,6 +2468,8 @@ pub class MainVisitor < TypeNodeHost
       if target_type.is_a?(ModuleType)
         mod_type = target_type.as(ModuleType)
         if ivar = mod_type.lookup_instance_var?(ivar_node.name)
+          val_type = assign_autocast(node.value, val_type, ivar.type)
+          return false if val_type.nil?
           unless val_type.subtype_of?(ivar.type)
             return refuse(node, "instance variable '#{ivar_node.name}' of #{mod_type.full_name} must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})")
           end
@@ -2478,6 +2483,8 @@ pub class MainVisitor < TypeNodeHost
       elsif target_type.is_a?(GenericClassInstanceType)
         gen_type = target_type.as(GenericClassInstanceType)
         if ivar = gen_type.lookup_instance_var?(ivar_node.name)
+          val_type = assign_autocast(node.value, val_type, ivar.type)
+          return false if val_type.nil?
           unless val_type.subtype_of?(ivar.type)
             return refuse(node, "instance variable '#{ivar_node.name}' of #{gen_type.full_name} must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})")
           end
@@ -2502,14 +2509,22 @@ pub class MainVisitor < TypeNodeHost
                       target_scope
                     end
       target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
+      target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)
       if target_type.is_a?(ModuleType)
         mod_type = target_type.as(ModuleType)
         if cvar = mod_type.lookup_class_var?(cvar_node.name)
+          val_type = assign_autocast(node.value, val_type, cvar.type)
+          return false if val_type.nil?
           unless val_type.subtype_of?(cvar.type) || (cvar.type.is_a?(UnionType) && TypeRestrictions.matches_restriction?(@program, val_type, cvar.type))
             return refuse(node, "type mismatch for class variable '#{cvar_node.name}': expected #{cvar.type.full_name}, got #{val_type.full_name}")
           end
           set_type(cvar_node, cvar.type)
         else
+          # Hosted declares a class variable only from a written type or a guess (class_vars_initializer_visitor.cr
+          # 95-97, lookup_class_var): no guess reads this value, so hosted refuses the assignment.
+          if @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")
+            return refuse(node, "can't infer the type of class variable '#{cvar_node.name}' of #{mod_type.full_name}")
+          end
           cvar = MetaTypeVar.new(cvar_node.name, val_type, node.value)
           replace_class_var(mod_type, cvar_node.name, cvar)
           set_type(cvar_node, val_type)
@@ -2527,6 +2542,19 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, val_type)
     end
     false
+  end
+
+  # Hosted type_assign of an instance or class variable (main_visitor.cr 1063, 1147): a number literal that is not the
+  # variable's type takes it where it fits (check_automatic_cast), as a declaration's does. Nil after a refusal.
+  def assign_autocast(value : ASTNode, val_type : Type, declared : Type) : Type?
+    return val_type if val_type.subtype_of?(declared)
+    autocast = autocast_number_literal(value, declared)
+    if autocast.is_a?(String)
+      refuse(value, autocast)
+      return nil
+    end
+    return set_type(value, autocast) if autocast.is_a?(Type)
+    val_type
   end
 
   # A local's storage includes the types written to it.
@@ -2574,6 +2602,26 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The hosted check_automatic_cast (main_visitor.cr 1171-1181) of a declaration's value: a number literal that is
+  # not of the declared type takes the declared integer or float type it is representable in (`@@u : UInt8 = 200`),
+  # or the one such member of a declared union. Nil when nothing casts; the refusal text when several union members
+  # could (hosted keeps the first in its own union order, not ported).
+  def autocast_number_literal(value : ASTNode, declared : Type) : Type | String | Nil
+    return nil unless value.is_a?(NumberLiteral)
+    literal = value.as(NumberLiteral)
+    members = declared.is_a?(UnionType) ? declared.as(UnionType).union_types : [declared]
+    found : Type? = nil
+    members.each do |member|
+      numeric = NumericAutocast.integer_bits(member) > 0 || member.full_name == "Float32" || member.full_name == "Float64"
+      next unless numeric && NumericAutocast.value_fits?(literal, member)
+      if first = found
+        return "the number literal #{literal.value} fits both #{first.full_name} and #{member.full_name} of #{declared.full_name} (hosted check_automatic_cast keeps the first in its union order, not ported)"
+      end
+      found = member
+    end
+    found
+  end
+
   def visit(node : TypeDeclaration) : Bool
     # Declarations must resolve generic arguments even before any expression
     # has caused the lazy type system to be installed.
@@ -2612,6 +2660,14 @@ pub class MainVisitor < TypeNodeHost
       vt = child_type(val)
       return false if vt.nil?
       val_type = vt.as(Type)
+      unless val_type.subtype_of?(decl_type)
+        autocast = autocast_number_literal(val, decl_type)
+        if autocast.is_a?(String)
+          return refuse(node, autocast)
+        elsif autocast.is_a?(Type)
+          val_type = set_type(val, autocast)
+        end
+      end
       proc_compatible = val_type.is_a?(ProcInstanceType) && decl_type.is_a?(ProcInstanceType) &&
                         TypeIntersect.compatible_proc?(val_type.as(ProcInstanceType), decl_type.as(ProcInstanceType))
       class_var_union = node.var.is_a?(ClassVar) && decl_type.is_a?(UnionType) &&
@@ -2671,6 +2727,7 @@ pub class MainVisitor < TypeNodeHost
                         target_scope
                       end
         target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
+        target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)
         if target_type.is_a?(ModuleType)
           mod_type = target_type.as(ModuleType)
           replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, decl_type, val))
@@ -2718,6 +2775,7 @@ pub class MainVisitor < TypeNodeHost
                         target_scope
                       end
         target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
+        target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)
         if target_type.is_a?(ModuleType)
           mod_type = target_type.as(ModuleType)
           replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, decl_type, kept))

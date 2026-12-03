@@ -443,7 +443,7 @@ prove_mutation 'a class variable written in a proc literal reads as unwritten' "
 prove_mutation 'a class variable an is_a? may fold away is a kept name' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      tentative = walk.tentative_class_var?(node.name)' '      tentative = false' -- check_site_mutation isa_fold_class_var as-written m-isa-cvar || exit 1
 prove_mutation 'macro text calling a macro reads as write-free' "$REPO/src/compiler/semantic/share.iyi" \
-  '        return false if !word.empty? && @macro_names.includes?(word)' '        nil' -- check_site_mutation macro_if_macro_call pooled m-text-macro || exit 1
+  '      return true if @macro_names.includes?(word)' '      nil' -- check_site_mutation macro_if_macro_call pooled m-text-macro || exit 1
 prove_mutation 'a shift assignment in macro text reads as write-free' "$REPO/src/compiler/semantic/share.iyi" \
   "      next if (before == '<' || before == '>') && earlier != before" "      next if before == '<' || before == '>'" -- check_site_mutation shift_assign pooled m-text-shift || exit 1
 prove_mutation 'text spliced from a constant reads as write-free' "$REPO/src/compiler/semantic/share.iyi" \

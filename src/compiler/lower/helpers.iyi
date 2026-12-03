@@ -219,13 +219,13 @@ end
 pub def invoke_target?(low : Lowerer, mark : Int32, what : String) : Bool
   return false if low.rescue_block.nil?
   if mark == 2
-    refuse_port("lower: a call to #{what} inside an MSVC handler's body, whose @[Raises] mark (an invoke or a call, hosted call.cr:651) the hosted cleanup settles in an order this lowering does not follow: a recursive def, a fun lowered later, or a constant a fun body reads where the cleanup may not clean it (cleanup_transformer.cr:782-784, 2643-2652)")
+    refuse_port("lower: a call to #{what} inside an MSVC handler's body, whose @[Raises] mark (an invoke or a call, hosted call.cr:651) the hosted cleanup settles in an order this lowering does not follow: a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)")
   end
   mark == 1
 end
 
 # The union of two raise marks: one that raises (1) wins, then one not settled (2).
-def raise_union(a : Int32, b : Int32) : Int32
+pub def raise_union(a : Int32, b : Int32) : Int32
   return 1 if a == 1 || b == 1
   return 2 if a == 2 || b == 2
   0

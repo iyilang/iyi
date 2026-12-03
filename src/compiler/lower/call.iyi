@@ -44,7 +44,7 @@ module compiler/lower/call
 # The AST node is named `Compiler::Syntax::Ast::Call` because this module is itself
 # `compiler/lower/call`, and inside it the name `Call` means this module.
 
-import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, Def, Generic, InstanceVar, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, SymbolLiteral, Var}
+import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, Def, FunDef, Generic, InstanceVar, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, SymbolLiteral, Var}
 import compiler/ir/function::{Function, Global, TlsModel}
 import compiler/ir/inst::{CallAux, CallConv, Inst}
 import compiler/ir/intrinsics::{IntrinsicId, IntrinsicMatch, intrinsic_match, intrinsic_signature}
@@ -58,7 +58,8 @@ import compiler/lower/cast::{assign, clear_value_holes, to_rhs, type_id_value, u
 import compiler/lower/ensure::{set_ensure_exception_handler}
 import compiler/semantic/closures::{ClosureFacts}
 import compiler/lower/fun::{block_ended?, def_context_type, target_def_fun, visit_node}
-import compiler/lower/helpers::{call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, llvm_nil, load_aligned, note_raises, store_aligned}
+import compiler/lower/helpers::{call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, llvm_nil, load_aligned, note_raises, raise_union, store_aligned}
+import compiler/lower/const::{fun_const_mark, unsettle_fun_consts}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/proc::{make_fun}
@@ -1360,7 +1361,13 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
   end
 
   real = lib_fun.real_name
-  mark = lib_fun_raises(low, lib_fun)
+  # Hosted transform(Call) cleans a fun's body at the first call it meets, with the fun current: one met before the main
+  # code reaches the fun's definition is cleaned in an order this lowering does not follow (const.iyi
+  # unsettle_fun_consts). A body not lowered yet takes its mark from its calls and its constant reads.
+  if fun_node = lib_fun.node
+    unsettle_fun_consts(low, fun_node.as(FunDef)) unless low.fun_defs_done[real]?
+  end
+  mark = raise_union(lib_fun_raises(low, lib_fun), fun_const_mark(low, lib_fun, [] of String))
   note_raises(low, mark)
   if real.starts_with?("llvm.")
     inst = codegen_lib_intrinsic(low, lib_fun, params, values, ret)

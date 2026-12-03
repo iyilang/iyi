@@ -200,6 +200,9 @@ pub class Lowerer
   property raise_calls : Hash(String, Int32) = Hash(String, Int32).new
   # Whether a def's body holds a cast (hosted main_visitor.cr:2345-2350), by the body's object_id (helpers.iyi).
   property body_casts : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
+  # The defs and funs whose bodies a constant scan walked already, every read in them unsettled (const.iyi
+  # clean_body_consts), by object_id: a walk is not repeated.
+  property const_scan_seen : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
   # The funs with a body the program never calls (hosted @unused_fun_defs): each is declared at its visit and its body is
   # emitted at the end of the module (emit_unused_fun_defs).
   property unused_fun_defs : Array(FunDef)

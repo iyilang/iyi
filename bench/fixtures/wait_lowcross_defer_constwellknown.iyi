@@ -1,0 +1,39 @@
+lib LibC
+  @[Raises]
+  fun putchar(c : Int32) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_exercise.sh, section 2w): the overflow fun is
+# lowered on entry, before the main code, but the hosted cleanup cleans it where it is written, after the main code
+# reads LATE through reads_dead (cleanup_transformer.cr:2643-2652): LATE's raising initialiser marks reads_dead there.
+# The fun's reach is unsettled, and the call to reads_dead inside the handler's body is refused rather than guessed.
+fun __crystal_once(flag : Bool*, initializer : Void*) : Nil
+end
+
+def make : Int32
+  LibC.putchar(65)
+end
+
+def helper : Int32
+  LATE
+end
+
+def reads_dead : Int32
+  LATE
+end
+
+first = reads_dead
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(helper)
+end
+
+def work(x : Int32) : Int32
+  defer LibC.putchar(100)
+  reads_dead + x
+end
+
+r = work(first)
+LATE = make
+LibC.exit(r)

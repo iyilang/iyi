@@ -77,10 +77,19 @@ def work(x : Int32) : Int32
   b = uses_lit(a)
   c = uses_yield(b)
   d = uses_default(c)
-  reads_const &+ d &+ reads_seen
+  reads_const &+ d &+ reads_seen &+ later_lit
 end
 
 r = work(1)
+
+# A fun the handler's body calls before it is written: its body is not lowered at that call, and a literal constant
+# it reads marks nothing (lower/const.iyi const_read_mark), so the call is a call.
+fun later_lit : Int32
+  LIT
+end
+
+LIT = 3
+
 LATE = make
 SEEN = make
-LibC.exit(r &- 81)
+LibC.exit(r &- 84)

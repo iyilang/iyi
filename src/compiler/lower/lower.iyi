@@ -62,7 +62,7 @@ import compiler/lower/cast::{assign, clear_value_holes, downcast, match_type_id,
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/semantic/top_level::{Type, NilType, MetaclassType, UnionType, TopLevelVisitor}
 import compiler/semantic/top_level::{LibType, VoidType}
-import compiler/lower/const::{clean_fun_consts, codegen_path, codegen_path_assign, initialize_program_constants, path_const, literal_of_type}
+import compiler/lower/const::{clean_fun_consts, codegen_path, codegen_path_assign, initialize_program_constants, path_const, literal_of_type, unsettle_fun_consts}
 import compiler/lower/class_var::{class_body_enter, class_body_leave, module_body_enter, codegen_class_var_read, codegen_class_var_assign, codegen_pointerof_class_var, codegen_type_declaration_class_var, in_class_body?, store_class_var}
 import compiler/lower/instance_var::{read_instance_var, self_argument}
 import compiler/lower/instance_var::{codegen_instance_var_read, codegen_pointerof_instance_var, store_instance_var}
@@ -342,6 +342,8 @@ pub def emit_well_known_funs(low : Lowerer, census : Bool = false) : Nil
     next unless well_known_fun?(low, record.name)
     next if record.name == "__iyi_preempt"
     if node = record.node
+      # Lowered here, not where the hosted cleanup cleans it (cleanup_transformer.cr:2643-2652): its reads are unsettled.
+      unsettle_fun_consts(low, node)
       codegen_fun_def(low, node, false)
     end
   end

@@ -281,13 +281,18 @@ cross_target_fixtures "$WORK/port$EXE" cross_core_text 0 $e2e || status=1
 cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_defer_invoke lowcross_defer_marks lowcross_defer_rethrow_end lowens_invoke lowcross_utf8_name lowprim_float_to_int_checked lowprim_float_to_int_sat || status=1
 CROSS_TARGET=x86_64-unknown-linux-gnu cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_utf8_name || status=1
 CROSS_TARGET=aarch64-apple-darwin cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_utf8_name || status=1
-# A def whose raise mark the lowering cannot settle has a call to it inside an MSVC handler's body refused by name
-# (lower/helpers.iyi invoke_target?): the hosted answer depends on the order its cleanup ran. A def that calls itself
-# (recursive); a def that reads a constant a fun body written before reads where the hosted cleanup may not clean it:
-# in a branch it drops (constdead), after a call that never returns (constexit), in a def the fun calls (consthelper).
+# A def or fun whose raise mark the lowering cannot settle has a call to it inside an MSVC handler's body refused by
+# name (lower/helpers.iyi invoke_target?): the hosted answer depends on the order its cleanup ran. A def that calls
+# itself (recursive); a def that reads a constant a fun body written before reads where the hosted cleanup may not
+# clean it: in a branch it drops (constdead), after a call that never returns (constexit), in a def the fun calls
+# (consthelper); every reader of a constant a fun body reaches through a def (constfunreach, also after the
+# constant's assignment: constfunassign) or a fun written after (constfunafter) or before (constfunfun); a fun whose
+# body the hosted cleanup cleans at a call met before the fun is written, lowered where it is written
+# (constfunearly) or not lowered yet at a call inside the handler (constfunlater, and through a second fun:
+# constfunnested); a well-known fun lowered on entry (constwellknown). *what* is `def NAME` or `fun NAME`.
 # Returns 0 refused by name, 1 lowered (the mark guessed), 2 anything else.
 unsettled_raises_check() {
-  local driver="$1" name="$2" def="$3" fixture stem result=0
+  local driver="$1" name="$2" what="$3" fixture stem result=0
   fixture="$(native_path "$REPO/bench/fixtures/$name.iyi")"
   stem="$name.cross.x86_64-pc-windows-msvc"
   if [ ! -s "$WORK/$stem.oracle.ll" ]; then
@@ -300,19 +305,21 @@ unsettled_raises_check() {
   fi
   "$driver" lower "$fixture" "$WORK_NATIVE/$stem.oracle.ll" > "$WORK/$stem.out" 2> "$WORK/$stem.err" || result=$?
   [ "$result" -ne 0 ] || return 1
-  if expected_refusal "$result" "$WORK/$stem.err" src/compiler/lower/pending.iyi "^lower: a call to the def $def inside an MSVC handler's body, whose @\[Raises\] mark"; then return 0; fi
+  if expected_refusal "$result" "$WORK/$stem.err" src/compiler/lower/pending.iyi "^lower: a call to the $what inside an MSVC handler's body, whose @\[Raises\] mark"; then return 0; fi
   echo "  INVALID: $name failed outside its named refusal"
   awk 'NR <= 8' "$WORK/$stem.err"
   return 2
 }
 recursive_raises_check() {
-  unsettled_raises_check "$1" wait_lowcross_defer_recursive count
+  unsettled_raises_check "$1" wait_lowcross_defer_recursive "def count"
 }
-for unsettled in wait_lowcross_defer_recursive:count wait_lowcross_defer_constdead:reads_dead wait_lowcross_defer_constexit:reads_dead wait_lowcross_defer_consthelper:reads_dead; do
-  if unsettled_raises_check "$WORK/port$EXE" "${unsettled%%:*}" "${unsettled#*:}"; then
+for unsettled in wait_lowcross_defer_recursive:def:count wait_lowcross_defer_constdead:def:reads_dead wait_lowcross_defer_constexit:def:reads_dead wait_lowcross_defer_consthelper:def:reads_dead wait_lowcross_defer_constfunreach:def:helper wait_lowcross_defer_constfunassign:def:helper wait_lowcross_defer_constfunafter:def:reads_dead wait_lowcross_defer_constfunfun:fun:late_reader wait_lowcross_defer_constfunearly:fun:early wait_lowcross_defer_constfunlater:fun:late wait_lowcross_defer_constfunnested:fun:late wait_lowcross_defer_constwellknown:def:reads_dead; do
+  what="${unsettled#*:}"
+  what="${what/:/ }"
+  if unsettled_raises_check "$WORK/port$EXE" "${unsettled%%:*}" "$what"; then
     echo "  ${unsettled%%:*}: refused by name"
   else
-    echo "  FAIL: ${unsettled%%:*}: the call to ${unsettled#*:} inside an MSVC handler's body did not reach its named refusal"
+    echo "  FAIL: ${unsettled%%:*}: the call to the $what inside an MSVC handler's body did not reach its named refusal"
     status=1
   fi
 done
@@ -1203,11 +1210,23 @@ prove_mutation "a default-argument wrapper drops its def's @[Raises]" "$REPO/src
     wrapper.calls_previous_def = rec_def.calls_previous_def
     wrapper.share_annotated = rec_def.share_annotated' -- cross_core_check lowcross_defer_marks || status=1
 prove_mutation "a constant's initialiser lowered at its first read does not mark the reading def" "$REPO/src/compiler/lower/const.iyi" \
-  '    note_raises(low, st.unsettled && mark != 0 ? 2 : mark)' '    nil' -- cross_core_check lowcross_defer_marks || status=1
+  '  note_raises(low, st.unsettled && mark != 0 ? 2 : mark)' '  nil' -- cross_core_check lowcross_defer_marks || status=1
 prove_mutation "a constant first read in a fun body written before still marks the def that reads it next" "$REPO/src/compiler/lower/const.iyi" \
   '  first = st.init_fn.nil? && !st.cleaned' '  first = st.init_fn.nil?' -- cross_core_check lowcross_defer_marks || status=1
 prove_mutation "an integer constant's value global starts as null, not zero" "$REPO/src/compiler/lower/const.iyi" \
   'ir.int? ? low.builder.const_int(ir, 0_i64) :' 'false ? low.builder.const_int(ir, 0_i64) :' -- cross_module_check lowcross_defer_marks || status=1
+# A literal constant a fun body not lowered yet reads marks nothing: the call to later_lit is a call, not refused.
+literal_read_check() {
+  local rc=0
+  cross_core_check lowcross_defer_marks || rc=$?
+  if [ "$rc" -eq 2 ] && grep -Fq "a call to the fun later_lit inside an MSVC handler's body" "$WORK/lowcross_defer_marks.cross.$CROSS_TARGET.err"; then
+    return 1
+  fi
+  return "$rc"
+}
+prove_mutation "a literal constant a fun body not lowered yet reads leaves the fun's mark unsettled" "$REPO/src/compiler/lower/const.iyi" \
+  '  return 0 if !literal_value(low, c).nil? || string_const?(c) || float_const?(c) || symbol_const?(c)
+  2' '  2' -- literal_read_check || status=1
 # The once entry is `__crystal_once` without the iyi prelude: one named otherwise is not in the module, and the port
 # refuses the read by that name.
 once_name_check() {
@@ -1234,7 +1253,7 @@ const_order_mutant() {
     cat "$WORK/cross-m.build.log" | tee "$WORK/m.invalid"
     return 2
   fi
-  unsettled_raises_check "$WORK/cross-m$EXE" "$1" reads_dead
+  unsettled_raises_check "$WORK/cross-m$EXE" "$1" "${2:-def reads_dead}"
 }
 prove_mutation "a constant read in a branch of a fun body is cleaned there, as if the branch were kept" "$REPO/src/compiler/lower/const.iyi" \
   '      @now = false
@@ -1245,6 +1264,22 @@ prove_mutation "a constant a fun body reaches through a def call is not recorded
   '    record_targets(node.as(Call)) if node.is_a?(Call)' '    nil' -- const_order_mutant wait_lowcross_defer_consthelper || status=1
 prove_mutation "an unsettled constant's raising initialiser marks its later reader as raising" "$REPO/src/compiler/lower/const.iyi" \
   'st.unsettled && mark != 0 ? 2 : mark' 'mark' -- const_order_mutant wait_lowcross_defer_consthelper || status=1
+prove_mutation "a fun a fun body calls is not followed" "$REPO/src/compiler/lower/const.iyi" \
+  '            @items << node.as(FunDef)
+            @live << false' '            nil' -- const_order_mutant wait_lowcross_defer_constfunafter || status=1
+prove_mutation "only the first reader of an unsettled constant is marked" "$REPO/src/compiler/lower/const.iyi" \
+  '  return if init.nil? || !(first || st.unsettled)' '  return if init.nil? || !first' -- const_order_mutant wait_lowcross_defer_constfunreach "def helper" || status=1
+prove_mutation "a read of an unsettled constant after its assignment marks nothing" "$REPO/src/compiler/lower/const.iyi" \
+  '    note_const_read(low, st, false)' '    nil' -- const_order_mutant wait_lowcross_defer_constfunassign "def helper" || status=1
+prove_mutation "a fun called before it is written is cleaned where it is written" "$REPO/src/compiler/lower/call.iyi" \
+  '    unsettle_fun_consts(low, fun_node.as(FunDef)) unless low.fun_defs_done[real]?' '    nil' -- const_order_mutant wait_lowcross_defer_constfunearly "fun early" || status=1
+prove_mutation "a fun body not lowered yet takes no mark from its constant reads" "$REPO/src/compiler/lower/call.iyi" \
+  'fun_const_mark(low, lib_fun, [] of String))' '0)' -- const_order_mutant wait_lowcross_defer_constfunlater "fun late" || status=1
+prove_mutation "a fun body not lowered yet takes no mark from the funs it calls" "$REPO/src/compiler/lower/const.iyi" \
+  '        mark = raise_union(mark, fun_const_mark(low, callee.as(LibFun), seen))' '        nil' -- const_order_mutant wait_lowcross_defer_constfunnested "fun late" || status=1
+prove_mutation "a well-known fun lowered on entry settles the reads it reaches" "$REPO/src/compiler/lower/lower.iyi" \
+  '      unsettle_fun_consts(low, node)
+      codegen_fun_def(low, node, false)' '      codegen_fun_def(low, node, false)' -- const_order_mutant wait_lowcross_defer_constwellknown || status=1
 linux_core_check() {
   CROSS_TARGET=x86_64-unknown-linux-gnu cross_core_check "$@"
 }

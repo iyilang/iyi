@@ -284,8 +284,17 @@ rescue ex : Iyi::TypeException
   first_line = ex.message.to_s.lines.first? || ""
   # An error in an imported file arrives wrapped in `while importing "X"`, and one in a def's body or a yielded
   # block in `instantiating 'f()'` frames; the port is compared with the diagnostic itself, as `iyi doc` reports it.
+  # Iyi.deepest_error would go one step further on a frozen-type refusal: hosted's set_type_from hangs the owner
+  # trace on it (a MethodTraceException, which has no message), so the walk stops at the error carrying a trace.
   if first_line.starts_with?("while importing ") || first_line.starts_with?("instantiating ")
-    first_line = Iyi.deepest_error(ex).message.to_s.lines.first? || ""
+    diagnostic : Exception = ex
+    loop do
+      nested = diagnostic.responds_to?(:inner) ? diagnostic.inner : nil
+      nested ||= diagnostic.cause
+      break unless nested.is_a?(Iyi::Error | Iyi::CodeError) && !nested.is_a?(Iyi::MethodTraceException)
+      diagnostic = nested
+    end
+    first_line = diagnostic.message.to_s.lines.first? || ""
   end
   puts "ERROR: #{first_line}"
 rescue ex : Exception

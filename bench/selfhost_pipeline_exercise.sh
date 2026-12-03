@@ -1932,16 +1932,17 @@ else
 fi
 
 # A generic subclass with no initialize takes its `new` from the superclass written as an instance (hosted new.cr:87-104,
-# lower_new_inherited_generic: `Kid(T) < Cell(T)`). Without the copied `new`, compile_native refuses `Kid.new(8)` with
-# hosted's overload words: "expected argument #1 to 'Kid.new' to be T, not Int32". inherited_generic_check TOOL: 0 when
-# the tool builds the fixture, 1 when it refuses it with that message, 2 otherwise.
+# lower_new_inherited_generic: `Kid(T) < Cell(T)`). Without the copied `new`, Kid gets the argless pair, and a `new`
+# lookup stops at a generic class's own (hosted lookup_new_in_ancestors?, method_lookup.cr:233), so compile_native
+# refuses `Kid.new(8)`: "wrong number of arguments for 'Kid.new' (given 1, expected 0)". inherited_generic_check TOOL:
+# 0 when the tool builds the fixture, 1 when it refuses it with that message, 2 otherwise.
 inherited_generic_check() {
   local rc=0
   rm -f "$WORK/geninit$EXE"
   "$1" "$REPO_NATIVE/bench/fixtures/lower_new_inherited_generic.iyi" -o "$WORK_NATIVE/geninit$EXE" --pipeline typed --probe-phase >"$WORK/geninit.log" 2>"$WORK/geninit.err" || rc=$?
   [ "$rc" -eq 0 ] && [ -f "$WORK/geninit$EXE" ] && return 0
-  if expected_refusal "$rc" "$WORK/geninit.err" src/compiler/semantic/main_visitor.iyi "^expected argument #1 to 'Kid\\.new' to be T, not Int32\$"; then
-    echo "decisive: compile_native refuses Kid.new(8) with hosted's words for the uncopied new"
+  if expected_refusal "$rc" "$WORK/geninit.err" src/compiler/semantic/main_visitor.iyi "^wrong number of arguments for 'Kid\\.new' \\(given 1, expected 0\\)\$"; then
+    echo "decisive: compile_native refuses Kid.new(8): the argless new is the only one Kid's lookup reads"
     return 1
   fi
   echo "  INVALID: lower_new_inherited_generic stopped otherwise (exit $rc)" >&2

@@ -367,15 +367,27 @@ prove_mutation 'a splice right before a tag reads as its own word' "$REPO/src/co
   "        return true if after == '{' && index + 3 <= last && (chars[index + 3] == '{' || chars[index + 3] == '%')" \
   "        return true if after == '{' && index + 3 <= last && chars[index + 3] == '{'" -- check_site_mutation glue_tag pooled m-glue-tag || exit 1
 prove_mutation 'a splice right before text reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
-  "        return true if word_char?(after) || after == '?'" "        return true if after == '?'" -- check_site_mutation glue_word pooled m-glue-word || exit 1
+  "        return true if Lexer.ident_part?(after) || after == '?'" "        return true if after == '?'" -- check_site_mutation glue_word pooled m-glue-word || exit 1
 prove_mutation 'a splice right before `?` reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
-  "        return true if word_char?(after) || after == '?'" "        return true if word_char?(after)" -- check_site_mutation glue_ask pooled m-glue-ask || exit 1
+  "        return true if Lexer.ident_part?(after) || after == '?'" "        return true if Lexer.ident_part?(after)" -- check_site_mutation glue_ask pooled m-glue-ask || exit 1
 prove_mutation 'text right before a tag reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
-  "        return true if index > 0 && word_char?(chars[index - 1])" \
-  "        return true if index > 0 && word_char?(chars[index - 1]) && following == '{'" -- check_site_mutation word_tag pooled m-word-tag || exit 1
+  "        return true if index > 0 && Lexer.ident_part?(chars[index - 1])" \
+  "        return true if index > 0 && Lexer.ident_part?(chars[index - 1]) && following == '{'" -- check_site_mutation word_tag pooled m-word-tag || exit 1
 prove_mutation 'text right before a splice reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
-  "        return true if index > 0 && word_char?(chars[index - 1])" \
-  "        return true if index > 0 && word_char?(chars[index - 1]) && following == '%'" -- check_site_mutation pasted_name pooled m-word-splice || exit 1
+  "        return true if index > 0 && Lexer.ident_part?(chars[index - 1])" \
+  "        return true if index > 0 && Lexer.ident_part?(chars[index - 1]) && following == '%'" -- check_site_mutation pasted_name pooled m-word-splice || exit 1
+prove_mutation 'a word of the macro text is ASCII alone' "$REPO/src/compiler/semantic/share.iyi" \
+  "      if Lexer.ident_part?(char) || char == '?' || char == '!'" \
+  "      if char.ascii_alphanumeric? || char == '_' || char == '?' || char == '!'" -- check_site_mutation ident_word pooled m-ident-word || exit 1
+prove_mutation 'text glued to a splice is ASCII alone' "$REPO/src/compiler/semantic/share.iyi" \
+  "        return true if index > 0 && Lexer.ident_part?(chars[index - 1])" \
+  "        return true if index > 0 && (chars[index - 1].ascii_alphanumeric? || chars[index - 1] == '_')" -- check_site_mutation ident_glue pooled m-ident-glue || exit 1
+prove_mutation 'text a splice is glued to is ASCII alone' "$REPO/src/compiler/semantic/share.iyi" \
+  "        return true if Lexer.ident_part?(after) || after == '?'" \
+  "        return true if after.ascii_alphanumeric? || after == '_' || after == '?'" -- check_site_mutation ident_after pooled m-ident-after || exit 1
+prove_mutation 'a macro variable never names a macro' "$REPO/src/compiler/semantic/share.iyi" \
+  '    return false if text.includes?("__temp_") && @macro_names.any? { |name| name.includes?("__temp_") }' \
+  '    nil' -- check_site_mutation temp_macro pooled m-temp-macro || exit 1
 prove_mutation 'a macro variable prints as written' "$REPO/src/compiler/semantic/share.iyi" \
   '      sb << "__temp_"' '      node.to_s(sb)' -- check_site_mutation glue_macro_var pooled m-macro-var || exit 1
 prove_mutation 'a quoted name turned back into code reads as a type name' "$REPO/src/compiler/semantic/share.iyi" \

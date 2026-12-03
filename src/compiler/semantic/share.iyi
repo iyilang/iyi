@@ -2,6 +2,7 @@ module compiler/semantic/share
 
 import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, Expressions, InstanceVar, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, OpAssign, PointerOf, StringBuilder}
 import compiler/syntax/visitor::{Visitor}
+import compiler/syntax/lexer::{Lexer}
 import compiler/semantic/top_level::{AliasType, ClassType, EnumType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, Type, TypeDefType, TypeParameterType, UnionType, VoidType}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, NamedTupleInstanceType, PointerInstanceType, PrimitiveType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 
@@ -257,9 +258,12 @@ class MutationScanner < Visitor
 
   # Text that writes no field whatever it expands to: no assignment of any spelling (`<<=` and `>>=` included), no
   # `pointerof`, no name of a macro it could call - written, or made by joining pieces (`glued?`) - nothing spliced
-  # in (`yield`, a `.body`, a `{{ }}` that may print code: `spliced_from_type?`).
+  # in (`yield`, a `.body`, a `{{ }}` that may print code: `spliced_from_type?`). A word is what the lexer reads as
+  # one (`Lexer.ident_part?`: any char above 0x9F too). A macro variable prints a fresh `__temp_<n>` whose number
+  # is hosted's to pick, so beside a macro whose name holds `__temp_` the text may call it.
   def write_free_text?(text : String) : Bool
     return false if text.includes?("pointerof") || text.includes?("macro") || text.includes?("yield") || text.includes?(".body")
+    return false if text.includes?("__temp_") && @macro_names.any? { |name| name.includes?("__temp_") }
     chars = text.chars
     chars.each_with_index do |char, index|
       next unless char == '='
@@ -275,7 +279,7 @@ class MutationScanner < Visitor
     return false unless spliced_from_type?(text)
     word = ""
     chars.each do |char|
-      if char.ascii_letter? || char.ascii_number? || char == '_' || char == '?' || char == '!'
+      if Lexer.ident_part?(char) || char == '?' || char == '!'
         word = word + char.to_s
       else
         return false if !word.empty? && @macro_names.includes?(word)
@@ -295,18 +299,14 @@ class MutationScanner < Visitor
       next if index == last
       following = chars[index + 1]
       if char == '{' && (following == '{' || following == '%')
-        return true if index > 0 && word_char?(chars[index - 1])
+        return true if index > 0 && Lexer.ident_part?(chars[index - 1])
       elsif char == '}' && following == '}' && index + 2 <= last
         after = chars[index + 2]
-        return true if word_char?(after) || after == '?'
+        return true if Lexer.ident_part?(after) || after == '?'
         return true if after == '{' && index + 3 <= last && (chars[index + 3] == '{' || chars[index + 3] == '%')
       end
     end
     false
-  end
-
-  def word_char?(char : Char) : Bool
-    char.ascii_alphanumeric? || char == '_'
   end
 
   # Every `{{ }}` in *text* prints no code (`printed_safe?`): a value read off `@type`, `@def`, or a variable a

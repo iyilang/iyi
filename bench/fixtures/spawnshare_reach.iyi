@@ -590,6 +590,66 @@ class GlueMacroVar
   end
 end
 
+# A macro variable alone beside macros named `__temp_<n>`, whatever number hosted picks. Words past ASCII: the lexer
+# reads any char above 0x9F as part of a name, written (`artı`), glued before a splice (`é{{ i }}`) or after one.
+class TempMacro
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  {% for i in 0...3000 %}
+    macro __temp_{{ i }}
+      @n += 1
+    end
+  {% end %}
+
+  def poke
+    {% if true %} %x {% end %}
+  end
+end
+
+class IdentWord
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro artı
+    @n += 1
+  end
+
+  def poke
+    {% if true %} artı {% end %}
+  end
+end
+
+class IdentGlue
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro é0
+    @n += 1
+  end
+
+  def poke
+    {% for i in 0...1 %} é{{ i }} {% end %}
+  end
+end
+
+class IdentAfter
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro falseı
+    @n += 1
+  end
+
+  def poke
+    {% if true %} {{ @def.abstract? }}ı {% end %}
+  end
+end
+
 # A quoted name turned back into code is the name; a list prints its elements bare (`[inc]`); what follows a local
 # runs on into the next splice (`inc 0` is a call); the def's own parameter with a block after it is a call.
 class QuotedName
@@ -889,6 +949,14 @@ word_tag = WordTag.new(1)
 word_tag.poke
 glue_macro_var = GlueMacroVar.new(1)
 glue_macro_var.poke
+temp_macro = TempMacro.new(1)
+temp_macro.poke
+ident_word = IdentWord.new(1)
+ident_word.poke
+ident_glue = IdentGlue.new(1)
+ident_glue.poke
+ident_after = IdentAfter.new(1)
+ident_after.poke
 quoted_name = QuotedName.new(1)
 quoted_name.poke
 list_bare = ListBare.new(1)
@@ -954,6 +1022,10 @@ group do |g|
   g.spawn { glue_ask.n }          # hosted: stays; gap: holds macro code; site: glue_ask
   g.spawn { word_tag.n }          # hosted: stays; gap: holds macro code; site: word_tag
   g.spawn { glue_macro_var.n }    # hosted: stays; gap: holds macro code; site: glue_macro_var
+  g.spawn { temp_macro.n }        # hosted: stays; gap: holds macro code; site: temp_macro
+  g.spawn { ident_word.n }        # hosted: stays; gap: holds macro code; site: ident_word
+  g.spawn { ident_glue.n }        # hosted: stays; gap: holds macro code; site: ident_glue
+  g.spawn { ident_after.n }       # hosted: stays; gap: holds macro code; site: ident_after
   g.spawn { quoted_name.n }       # hosted: stays; gap: holds macro code; site: quoted_name
   g.spawn { list_bare.inc }       # hosted: stays; gap: holds macro code; site: list_bare
   g.spawn { local_splice.n }      # hosted: stays; gap: holds macro code; site: local_splice

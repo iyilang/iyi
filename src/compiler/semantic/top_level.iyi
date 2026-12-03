@@ -609,12 +609,11 @@ pub abstract class ModuleType < NamedType
       i = i + 1
     end
     # A block parameter is part of the signature: `fetch(key)` and `fetch(key, &block)` are two overloads.
-    # So is yielding without one: hosted compare_strictness keeps a def that yields and one that does
-    # not side by side (restrictions.cr:380-381), as a `self.new` that yields and a generated `new`.
+    # Yielding without one was compared above (restrictions.cr:380-381).
     ab = a.block_arg
     bb = b.block_arg
     if ab.nil? || bb.nil?
-      return ab.nil? && bb.nil? && DeclarationOrder.yields?(a) == DeclarationOrder.yields?(b)
+      return ab.nil? && bb.nil?
     end
     restrictions_match?(ab.restriction, bb.restriction, a.free_vars, b.free_vars)
   end
@@ -7317,8 +7316,8 @@ pub class TopLevelVisitor < Visitor
       found_const = @program.lookup_type_path?(path, scope)
       found_const.is_a?(Const) ? found_const.as(Const).value : nil
     end
-    engine = MacroEngine.new(@program.normalizer.macro_flags)
     # `@type` names the expansion scope (hosted `macro_scope || @scope || current_type`, semantic_visitor.cr:2124).
+    engine = MacroEngine.new(@program.normalizer.macro_flags)
     expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts)
     node.expanded = expanded_ast
     expanded_ast.accept(self)

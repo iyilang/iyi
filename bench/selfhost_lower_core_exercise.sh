@@ -1106,15 +1106,15 @@ prove_mutation "a constant's macro call does not fold as its expansion" "$REPO/s
 # A constant a macro reads (lower_macro_const_read): its value, looked up from the expansion scope, for a statement the
 # top-level pass expands, a macro on a type's path and a receiverless macro alike.
 prove_mutation "a macro the typing expands reads no constant" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup)' \
-  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer)' -- fixture_mutant_check lower_macro_const_read \
+  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts)' \
+  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, scope_name, facts)' -- fixture_mutant_check lower_macro_const_read \
   src/compiler/semantic/main_visitor.iyi '^undefined constant (LIMIT|CONST)$' || status=1
 prove_mutation "a macro on a type's path reads constants from the calling scope" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        expansion_scope = macro_scope.as(ModuleType)' '        nil' -- fixture_mutant_check lower_macro_const_read \
   src/compiler/semantic/main_visitor.iyi '^undefined constant LIMIT$' || status=1
 prove_mutation "a statement macro the top-level pass expands reads no constant" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup)' \
-  '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer)' -- fixture_mutant_check lower_macro_const_read \
+  '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts)' \
+  '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, nil, scope.macro_scope_name, scope.macro_name_facts)' -- fixture_mutant_check lower_macro_const_read \
   src/compiler/macros/engine.iyi '^undefined constant CONST$' || status=1
 
 # A macro an enum member's written value calls (lowconst_enum_path_macro), expanded in the top-level pass before the fold

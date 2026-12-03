@@ -678,15 +678,15 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # A def that yields and one that does not are two overloads (SeminlDefaultYieldingNew keeps the generated `new`).
 prove_mutation "a yielding def replaces a non-yielding one of the same parameters" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      return ab.nil? && bb.nil? && DeclarationOrder.yields?(a) == DeclarationOrder.yields?(b)' \
-  '      return ab.nil? && bb.nil?' \
+  '    return false unless DeclarationOrder.yields?(a) == DeclarationOrder.yields?(b)' \
+  '    nil' \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # A `new` made from a yielding initialize yields (SeminlDefaultArglessUnderYield keeps both `new`s).
 prove_mutation "a new made from a yielding initialize does not yield" "$REPO/src/compiler/semantic/new.iyi" \
-  '    fill_body_from_initialize(made, type.name, type_vars, type_splat, DeclarationOrder.block_arity(init))' \
-  '    fill_body_from_initialize(made, type.name, type_vars, type_splat, nil)' \
+  '    fill_body_from_initialize(made, generic, DeclarationOrder.block_arity(init))' \
+  '    fill_body_from_initialize(made, generic, nil)' \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

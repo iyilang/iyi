@@ -201,18 +201,20 @@ end
 # first on hosted's link line, because the native linker links no library but libSystem. A framework is loaded on
 # darwin, where the linker refuses one the native floor does not provide, and is refused by name on x86_64 Linux,
 # whose executable is static. The linker orders what it loads by the first import bound to each, so the order shows
-# only in which name a refusal names.
+# only in which name a refusal names. An MSVC target's library is not refused: the native PE linker binds each import
+# by its own table (native/link/pe_imports.iyi), whatever DLL a lib names, and refuses a name outside it.
 # Returns the refusal, or nil when the executable is written. Nothing is written on a refusal.
 pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord)) : String?
+  msvc = mod.target.msvc?
   frameworks = [] of String
   i = annotations.size - 1
   while i >= 0
     ann = annotations[i]
-    if argument = unported_link_argument(ann, mod.target.msvc?)
+    if argument = unported_link_argument(ann, msvc)
       return "the program links with #{argument}, and the native linker takes no ldflags, pkg_config, dll or static"
     end
     if library = ann.library
-      unless libsystem_library?(library)
+      unless msvc || libsystem_library?(library)
         return "the program links the library #{library}, and the native linker links no library but libSystem"
       end
     end

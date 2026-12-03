@@ -35,3 +35,16 @@ x.y = if c
       else
         2
       end
+
+def f(a, \
+      b)
+  a + b
+end
+
+def g(a, \
+      b,
+      c)
+  if a
+    b
+  end
+end

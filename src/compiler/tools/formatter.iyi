@@ -7,7 +7,7 @@ import compiler/syntax/lexer::{Lexer}
 import compiler/syntax/ast::{ASTNode, Expressions, Nop, NilLiteral, BoolLiteral, NumberLiteral, CharLiteral, StringLiteral, StringInterpolation, SymbolLiteral, ArrayLiteral, HashLiteral, TupleLiteral, NamedTupleLiteral, RangeLiteral, RegexLiteral, Var, InstanceVar, ClassVar, Global, Path, Generic, Self, Underscore, ImplicitObj, Return, Break, Next, Yield, If, Unless, While, Until, Case, When, Assign, OpAssign, MultiAssign, And, Or, Not, Splat, DoubleSplat, Cast, NilableCast, IsA, RespondsTo, TypeOf, NamedArgument, Block, Call, Def, Arg, ClassDef, ModuleDef, EnumDef, Alias, Include, Extend, TraitDef, ImplDef, AssocTypeDecl, AnnotationDef, Annotation, TypeDeclaration, UninitializedVar, VisibilityModifier, LibDef, FunDef, TypeDef, CStructOrUnionDef, ExternalVar, ProcNotation, ProcPointer, ProcLiteral, Union, Metaclass, ModuleHeader, SizeOf, InstanceSizeOf, AlignOf, InstanceAlignOf, OffsetOf, PointerOf, Defer, Recover, ImportDecl, UsingDecl, Propagate, ExceptionHandler, Rescue, Visibility, MacroExpression, MacroIf, MacroLiteral}
 import compiler/syntax/ast::{StringBuilder, ReadInstanceVar, Macro, Asm}
 import compiler/syntax/visitor::{Visitor}
-import compiler/syntax/parser::{Parser}
+import compiler/syntax/parser::{Parser, PendingHeredoc}
 
 pub struct AlignInfo
   property id : UInt64
@@ -141,6 +141,8 @@ pub class Formatter < Visitor
   @current_doc_comment : CommentInfo?
   @shebang : Bool
   @heredoc_fixes : Array(HeredocFix)
+  @heredocs : Array(PendingHeredoc)
+  @consuming_heredocs : Bool
   @last_is_heredoc : Bool
   @last_arg_is_skip : Bool
   @string_continuation : Int32
@@ -209,6 +211,8 @@ pub class Formatter < Visitor
     @current_doc_comment = nil
     @shebang = @token.type == TokenKind::COMMENT && @token.value.starts_with?("#!")
     @heredoc_fixes = [] of HeredocFix
+    @heredocs = [] of PendingHeredoc
+    @consuming_heredocs = false
     @last_is_heredoc = false
     @last_arg_is_skip = false
     @string_continuation = 0
@@ -265,7 +269,22 @@ pub class Formatter < Visitor
     @token = @lexer.next_string_token(@token.delimiter_state)
   end
 
+  # Hosted space_slash_newline?: only blanks between a literal's closing quote and a backslash, so the
+  # literal on the next line continues this one (`"a" \` / `"b"` is one string).
+  def space_slash_newline? : Bool
+    source = @lexer.source
+    pos = @lexer.current_pos
+    while pos < source.bytesize
+      b = source.byte_at(pos)
+      return b == 92_u8 unless b == 32_u8 || b == 9_u8
+      pos = pos + 1
+    end
+    false
+  end
+
   def visit(node : StringLiteral) : Bool
+    column = @column
+
     if @token.type == TokenKind::MAGIC_FILE || @token.type == TokenKind::MAGIC_DIR
       write(@token.raw)
       next_token
@@ -281,6 +300,18 @@ pub class Formatter < Visitor
         when TokenKind::STRING
           write(@token.raw)
           next_string_token
+        when TokenKind::INTERPOLATION_START
+          # Hosted visit_string_body: a literal written as an interpolation (`"a#{"b"}c"`, `#{__DIR__}`)
+          # folds into this string; its own tokens are written in the braces.
+          delimiter_state = @token.delimiter_state
+          write(@token.raw)
+          next_token_skip_space_or_newline
+          accept_at(@column, node)
+          skip_space_or_newline
+          check(TokenKind::OP_RCURLY)
+          write("}")
+          @token.delimiter_state = delimiter_state
+          next_string_token
         else
           break
         end
@@ -288,7 +319,22 @@ pub class Formatter < Visitor
 
       if @token.type == TokenKind::DELIMITER_END
         write(@token.raw)
-        next_token
+        if space_slash_newline?
+          # Hosted: each literal of a backslash continuation on its own line, under the first one's quote.
+          @string_continuation = @string_continuation + 1
+          @indent = column
+          @passed_backslash_newline = true
+          next_token
+          found_comment = skip_space
+          # The parser takes the next literal in only when it starts right after the line break.
+          continued = !found_comment && @token.type == TokenKind::DELIMITER_START && @token.delimiter_state.kind == DelimiterKind::STRING
+          write_line if @token.type == TokenKind::NEWLINE
+          skip_space_or_newline
+          visit(node) if continued
+          @string_continuation = @string_continuation - 1
+        else
+          next_token
+        end
       end
     else
       write(@token.raw.empty? ? node.value.inspect : @token.raw)
@@ -299,35 +345,30 @@ pub class Formatter < Visitor
   end
 
   def visit(node : StringInterpolation) : Bool
+    if @token.type == TokenKind::DELIMITER_START && @token.delimiter_state.kind == DelimiterKind::HEREDOC
+      # Hosted: only the opener is written here; the body is written at the NEWLINE that ends this line
+      # (next_token), after the rest of the line.
+      @heredocs << PendingHeredoc.new(@token.delimiter_state, node)
+      @lexer.heredocs_waiting = @heredocs.size
+      write(@token.raw)
+      next_token
+      return false
+    end
+
     if @token.type == TokenKind::DELIMITER_START
+      column = @column
+      old_indent = @indent
+      old_string_continuation = @string_continuation
+      @last_is_heredoc = false
       write(@token.raw)
       next_string_token
-
-      node.expressions.each do |exp|
-        if exp.is_a?(StringLiteral)
-          while @token.type == TokenKind::STRING
-            write(@token.raw)
-            next_string_token
-          end
-        else
-          if @token.type == TokenKind::INTERPOLATION_START
-            write(@token.raw)
-            next_token_skip_space_or_newline
-            accept(exp)
-            skip_space_or_newline
-            check(TokenKind::OP_RCURLY)
-            write("}")
-            next_string_token
-          else
-            accept(exp)
-          end
-        end
-      end
-
+      visit_string_interpolation_body(node, column, false)
       if @token.type == TokenKind::DELIMITER_END
         write(@token.raw)
         next_token
       end
+      @string_continuation = old_string_continuation
+      @indent = old_indent
     else
       node.expressions.each do |exp|
         accept(exp)
@@ -335,6 +376,92 @@ pub class Formatter < Visitor
     end
 
     false
+  end
+
+  # Hosted visit_string_interpolation_body: the literal's pieces in order. A closing quote before the last
+  # piece is a backslash continuation (`"a#{x}" \` / `"b"`): the next literal goes on its own line under the
+  # first one's quote. A heredoc has no continuation.
+  private def visit_string_interpolation_body(node : StringInterpolation, column : Int32, is_heredoc : Bool) : Nil
+    node.expressions.each do |exp|
+      if @token.type == TokenKind::DELIMITER_END
+        break if is_heredoc
+        @indent = column if @string_continuation == 0
+        @string_continuation = @string_continuation + 1
+        write(@token.raw)
+        write(" \\")
+        write_line
+        next_token_skip_space_or_newline
+        check(TokenKind::DELIMITER_START)
+        write_indent(@indent)
+        write(@token.raw)
+        next_string_token
+      end
+
+      if exp.is_a?(StringLiteral)
+        if @token.type == TokenKind::INTERPOLATION_START
+          # A string written as an interpolation (`#{"x"}`, or `#{__DIR__}`).
+          delimiter_state = @token.delimiter_state
+          write(@token.raw)
+          next_token_skip_space_or_newline
+          accept_at(@column, exp)
+          skip_space_or_newline
+          check(TokenKind::OP_RCURLY)
+          write("}")
+          @token.delimiter_state = delimiter_state
+          next_string_token
+        elsif is_heredoc
+          # A heredoc's text between interpolations is one piece, its lines' tokens together.
+          while @token.type == TokenKind::STRING
+            write(@token.raw)
+            next_string_token
+          end
+        else
+          # Each piece of a string is one token: a closing quote between two is a continuation.
+          check(TokenKind::STRING)
+          write(@token.raw)
+          next_string_token
+        end
+      else
+        if @token.type == TokenKind::INTERPOLATION_START
+          delimiter_state = @token.delimiter_state
+          write(@token.raw)
+          next_token_skip_space_or_newline
+          accept(exp)
+          skip_space_or_newline
+          check(TokenKind::OP_RCURLY)
+          write("}")
+          @token.delimiter_state = delimiter_state
+          next_string_token
+        else
+          accept(exp)
+        end
+      end
+    end
+  end
+
+  # Hosted consume_heredocs: the bodies of the heredocs opened on the line just ended, in order, each
+  # written as it is, its terminator ending a line.
+  private def consume_heredocs : Nil
+    @consuming_heredocs = true
+    heredocs = @heredocs
+    @heredocs = [] of PendingHeredoc
+    heredocs.each_with_index do |heredoc, index|
+      @lexer.heredocs_waiting = heredocs.size - 1 - index
+      @last_is_heredoc = true
+      node = heredoc.node
+      @token = @lexer.next_string_token(heredoc.delimiter_state)
+      # A first piece that is only the removed indent comes before an interpolation that starts the line.
+      if @token.type == TokenKind::STRING && @token.raw.bytesize == node.heredoc_indent && blank?(@token.raw)
+        write(@token.raw)
+        next_string_token
+      end
+      visit_string_interpolation_body(node, @column, true)
+      check(TokenKind::DELIMITER_END)
+      write(@token.raw)
+      write_line
+      next_token
+    end
+    @consuming_heredocs = false
   end
 
   def visit(node : RegexLiteral) : Bool
@@ -1908,6 +2035,8 @@ pub class Formatter < Visitor
     end
     write_indent(found_first_newline ? old_indent : @indent) if wrote_newline
     write_token(TokenKind::OP_RPAREN)
+    # A backslash break between parameters ends with them: hosted's body is indented as without it.
+    @passed_backslash_newline = false
     @indent = old_indent
     to_skip
   end
@@ -3250,7 +3379,22 @@ pub class Formatter < Visitor
 
   def next_token : Token
     @token = @lexer.next_token
+    # Hosted: the NEWLINE that ends a heredoc opener's line ends the output line, then the bodies follow.
+    if @token.type == TokenKind::NEWLINE && !@heredocs.empty? && !@consuming_heredocs
+      write_line
+      consume_heredocs
+    end
     @token
+  end
+
+  private def blank?(text : String) : Bool
+    i = 0
+    while i < text.bytesize
+      b = text.byte_at(i)
+      return false unless b == 32_u8 || b == 9_u8
+      i = i + 1
+    end
+    true
   end
 
   def next_token_skip_space : Token

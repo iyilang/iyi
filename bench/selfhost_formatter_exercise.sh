@@ -52,6 +52,8 @@ CORPUS=(
   "bench/fixtures/formatter_control_values.fixture"
   "bench/fixtures/formatter_backslash_assign.fixture"
   "bench/fixtures/formatter_args_comments.fixture"
+  "bench/fixtures/formatter_heredoc_lines.fixture"
+  "bench/fixtures/formatter_string_continuation.fixture"
   "samples/iyi/calc.iyi"
   "samples/iyi/collections.iyi"
   "samples/iyi/derive.iyi"
@@ -298,6 +300,8 @@ sources.append("bench/fixtures/formatter_binop_wrap.fixture")
 sources.append("bench/fixtures/formatter_control_values.fixture")
 sources.append("bench/fixtures/formatter_backslash_assign.fixture")
 sources.append("bench/fixtures/formatter_args_comments.fixture")
+sources.append("bench/fixtures/formatter_heredoc_lines.fixture")
+sources.append("bench/fixtures/formatter_string_continuation.fixture")
 sources = sorted(rel for rel in sources if planner.is_selfhost(rel))
 
 
@@ -823,7 +827,6 @@ check_refusal_rows() {
   check_refusal_at "$1" formatter_macro_refuse_one.fixture 'formatter_macro_refuse_one\.fixture:1:35: unexpected token: "c"' kept || { [ $? -eq 2 ] && return 2; rc=1; }
   check_refusal_at "$1" formatter_macro_refuse_if.fixture 'formatter_macro_refuse_if\.fixture:3:9: unexpected token: "c"' plain || { [ $? -eq 2 ] && return 2; rc=1; }
   check_refusal_at "$1" native_elf/addr_main.iyi 'the port formatter cannot format `asm` yet' plain || { [ $? -eq 2 ] && return 2; rc=1; }
-  check_refusal_at "$1" formatter_heredoc_after_opener.fixture "formatter_heredoc_after_opener\.fixture:1:5: code after a heredoc's opener on its line is not ported" plain || { [ $? -eq 2 ] && return 2; rc=1; }
   return "$rc"
 }
 if check_refusal_rows "$WORK/exercise$EXE" 3>&1; then
@@ -865,14 +868,6 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an asm statement is formatted by visiting its children" "$FMT" \
   '    raise "the port formatter cannot format `asm` yet"' \
   "    true" \
-  -- check_refusal_rows_mutation || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-# The port's parser reads a heredoc's body right after its opener, where hosted reads it after the opener's line:
-# code after the opener on its line (`foo(<<-A, 1)`) is refused at the opener (formatter_heredoc_after_opener.fixture),
-# so format_args_simple's heredoc branch (an argument after a heredoc) cannot be reached until that is ported.
-prove_mutation "code after a heredoc's opener is read as its body" "$PARSER_SRC" \
-  "      raise_syntax_error(\"code after a heredoc's opener on its line is not ported: end the line at the opener\", opener.line_number, opener.column_number)" \
-  "      nil" \
   -- check_refusal_rows_mutation || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1205,11 +1200,26 @@ run_fixture_proof "an index assignment's value bypasses the assigned value's rul
         write(\" \")
         accept(node.args.last)" \
   "$BA"
-# Hosted's backslash bookkeeping is ported as written but has no proof: equivalent mutants on every input tried
-# (formatter_backslash_assign.fixture's chained continuations). write_line clears the flag before skip_space adds
-# the indent, so its `unless @passed_backslash_newline` never sees it set; write_line's `@indent - 2` and the flag
-# resets in format_binary, the binary operator call, skip_space(indent) and skip_space_or_newline(indent) all happen
-# inside an indent that is restored right after, as each statement's own is (accept_at).
+# The rest of hosted's backslash bookkeeping is ported as written but has no proof: equivalent mutants on every input
+# tried (formatter_backslash_assign.fixture's chained continuations). write_line clears the flag before skip_space adds
+# the indent, so its `unless @passed_backslash_newline` never sees it set; the flag resets in format_binary, the binary
+# operator call, skip_space(indent) and skip_space_or_newline(indent) all happen inside an indent that is restored
+# right after, as each statement's own is (accept_at). write_line's `@indent - 2` is seen where a parameter list's
+# line ends after a backslash break (`def g(a, \` / `b,` / `c)`).
+run_fixture_proof "a backslash continuation's indent outlives its line" \
+  '    @last_write = ""
+    if @passed_backslash_newline
+      @passed_backslash_newline = false
+      @indent = @indent - 2' \
+  '    @last_write = ""
+    if @passed_backslash_newline
+      @passed_backslash_newline = false' \
+  "$BA"
+run_fixture_proof "a backslash break between parameters shifts the def's body" \
+  "    # A backslash break between parameters ends with them: hosted's body is indented as without it.
+    @passed_backslash_newline = false" \
+  "    # A backslash break between parameters ends with them: hosted's body is indented as without it." \
+  "$BA"
 # Comments after an argument's comma or an operand's operator, and a blank line before named arguments
 # (formatter_args_comments.fixture).
 run_fixture_proof "a comment after a call's trailing comma loses the comma" \
@@ -1240,6 +1250,85 @@ run_fixture_proof "a blank line before named arguments is dropped" \
   "      if false
         consume_newlines" \
   "$AC"
+# Heredoc bodies after the opener's line, in order (formatter_heredoc_lines.fixture).
+HL="bench/fixtures/formatter_heredoc_lines.fixture"
+run_fixture_proof "a heredoc's body is not written after its opener's line" \
+  "    if @token.type == TokenKind::NEWLINE && !@heredocs.empty? && !@consuming_heredocs" \
+  "    if false && @token.type == TokenKind::NEWLINE && !@heredocs.empty? && !@consuming_heredocs" \
+  "$HL"
+run_fixture_proof "a heredoc's body starts on its opener's line" \
+  "      write_line
+      consume_heredocs" \
+  "      consume_heredocs" \
+  "$HL"
+run_fixture_proof "two heredocs opened on one line are written in reverse" \
+  "    heredocs.each_with_index do |heredoc, index|
+      @lexer.heredocs_waiting = heredocs.size - 1 - index
+      @last_is_heredoc = true" \
+  "    heredocs.reverse.each_with_index do |heredoc, index|
+      @lexer.heredocs_waiting = heredocs.size - 1 - index
+      @last_is_heredoc = true" \
+  "$HL"
+run_fixture_proof "a heredoc's terminator does not end its line" \
+  "      write(@token.raw)
+      write_line
+      next_token
+    end
+    @consuming_heredocs = false" \
+  "      write(@token.raw)
+      next_token
+    end
+    @consuming_heredocs = false" \
+  "$HL"
+run_fixture_proof "the line break after a heredoc's opener takes the blank lines after it" \
+  "      @lexer.heredocs_waiting = @heredocs.size
+      write(@token.raw)" \
+  "      @lexer.heredocs_waiting = 0
+      write(@token.raw)" \
+  "$HL"
+run_fixture_proof "a heredoc line's removed indent before an interpolation is not taken first" \
+  "      if @token.type == TokenKind::STRING && @token.raw.bytesize == node.heredoc_indent && blank?(@token.raw)" \
+  "      if false" \
+  "$HL"
+# A backslash between string literals (formatter_string_continuation.fixture).
+SC="bench/fixtures/formatter_string_continuation.fixture"
+run_fixture_proof "a string's backslash continuation is not followed" \
+  "        if space_slash_newline?" \
+  "        if false" \
+  "$SC"
+run_fixture_proof "a continued string's next literal is not under its first quote" \
+  "          @string_continuation = @string_continuation + 1
+          @indent = column" \
+  "          @string_continuation = @string_continuation + 1" \
+  "$SC"
+run_fixture_proof "a literal after a comment is taken into the continued string" \
+  "          continued = !found_comment && @token.type == TokenKind::DELIMITER_START" \
+  "          continued = @token.type == TokenKind::DELIMITER_START" \
+  "$SC"
+run_fixture_proof "an interpolated string's continuation is not followed" \
+  "      if @token.type == TokenKind::DELIMITER_END
+        break if is_heredoc" \
+  "      if false
+        break if is_heredoc" \
+  "$SC"
+run_fixture_proof "an interpolated string's continued literal is not under its first quote" \
+  "        @indent = column if @string_continuation == 0" \
+  "        nil" \
+  "$SC"
+run_fixture_proof "a string written as an interpolation loses its braces" \
+  "          # A string written as an interpolation (\`#{\"x\"}\`, or \`#{__DIR__}\`).
+          delimiter_state = @token.delimiter_state
+          write(@token.raw)" \
+  "          # A string written as an interpolation (\`#{\"x\"}\`, or \`#{__DIR__}\`).
+          delimiter_state = @token.delimiter_state" \
+  "$SC"
+run_fixture_proof "a literal written as an interpolation in a string loses its braces" \
+  "          # folds into this string; its own tokens are written in the braces.
+          delimiter_state = @token.delimiter_state
+          write(@token.raw)" \
+  "          # folds into this string; its own tokens are written in the braces.
+          delimiter_state = @token.delimiter_state" \
+  "$SC"
 # A wrapped operand's column is 2 at column 0 inside an argument list or an assigned value (`column == 0 ? 2`), as
 # hosted's; no input reaches it there (every such operand starts at an indent of at least 2), so it has no proof.
 echo "  $MUTATIONS_RUN mutation proofs run"

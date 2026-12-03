@@ -807,6 +807,7 @@ for fixture in \
   "$REPO"/bench/fixtures/syntax_control_keyword_names.iyi \
   "$REPO"/bench/fixtures/syntax_type_list_then_call.iyi \
   "$REPO"/bench/fixtures/syntax_heredoc_command_and_folds.iyi \
+  "$REPO"/bench/fixtures/syntax_heredoc_lines.iyi \
   "$REPO"/bench/fixtures/syntax_block_unpacks.iyi \
   "$REPO"/bench/fixtures/syntax_named_forward_block.iyi \
   "$REPO"/bench/fixtures/syntax_call_spans.iyi \
@@ -1246,6 +1247,7 @@ refusal_text_sources=(
   '->Foo.'
   'def 1'
   'macro 1'
+  'x = "a#{<<-A}b"'
 )
 refusal_texts=(
   "a space is mandatory between ':' and return type"
@@ -1253,6 +1255,7 @@ refusal_texts=(
   "expecting a name after 'def', not the end of the file"
   "expecting a name after 'def', not '1'"
   "expecting a name after 'macro', not '1'"
+  "heredoc cannot be used inside interpolation"
 )
 for i in "${!refusal_text_sources[@]}"; do
   bad="${refusal_text_sources[$i]}"
@@ -2011,6 +2014,7 @@ new_fixtures_match() {
     "$REPO"/bench/fixtures/syntax_type_list_then_call.iyi \
     "$REPO"/bench/fixtures/syntax_control_keyword_names.iyi \
     "$REPO"/bench/fixtures/syntax_heredoc_command_and_folds.iyi \
+    "$REPO"/bench/fixtures/syntax_heredoc_lines.iyi \
     "$REPO"/bench/fixtures/syntax_call_spans.iyi \
     "$REPO"/bench/fixtures/syntax_begin_shorthand_and_comma_lines.iyi; do
     if ! fixture_native="$(native_path "$fixture")"; then
@@ -2067,8 +2071,8 @@ run_proof_in "mutation 22: a literal interpolation is not folded into the string
 run_proof_in "mutation 23: a command literal is not a backtick call" "$PARSER" \
   "    return node unless kind == DelimiterKind::COMMAND" "    return node"
 run_proof_in "mutation 24: a heredoc is not read with its indent removed" "$PARSER" \
-  $'if delimiter_state.kind == DelimiterKind::HEREDOC\n      return StringInterpolation' \
-  $'if false && delimiter_state.kind == DelimiterKind::HEREDOC\n      return StringInterpolation'
+  "      expressions = remove_heredoc_indent(pieces, delimiter_state.heredoc_indent)" \
+  "      expressions = remove_heredoc_indent(pieces, 0)"
 run_proof_in "mutation 25: a begin block gets the paren keyword" "$PARSER" \
   "      node.keyword = Expressions::Keyword::Begin" "      node.keyword = Expressions::Keyword::Paren"
 run_proof_in "mutation 26: &.name with a local of that name reads the local" "$PARSER" \
@@ -2396,6 +2400,27 @@ prove_mutation "mutation 70: in patterns are not validated" "$PARSER" \
 prove_mutation "mutation 71: a tuple subject takes a splat" "$PARSER" \
   '          if cond.as(TupleLiteral).elements.any?(&.is_a?(Splat))' \
   '          if false' -- caseparse_hold || status=1
+# Mutations 72-77: a heredoc's body is read after its opener's line, in order (hosted Parser#next_token and
+# consume_heredocs), with the line break that ends that line kept apart from the body, an empty body ended at once,
+# its terminator's letters read as text inside it, and no heredoc inside an interpolation.
+run_proof_in "mutation 72: a heredoc's body is not read after its opener's line" "$PARSER" \
+  "    if @token.type == TokenKind::NEWLINE && !@consuming_heredocs && !@heredocs.empty?" \
+  "    if false"
+run_proof_in "mutation 73: two heredocs opened on one line are read in reverse" "$PARSER" \
+  "    heredocs.each_with_index do |heredoc, index|" \
+  "    heredocs.reverse.each_with_index do |heredoc, index|"
+run_proof_in "mutation 74: the line break after a heredoc's opener takes the blank lines after it" "$LEXER" \
+  "    return unless @heredocs_waiting == 0" \
+  "    nil"
+run_proof_in "mutation 75: an empty heredoc's terminator is read as its text" "$LEXER" \
+  "    if @token.type == TokenKind::NEWLINE && delimiter_state.kind == DelimiterKind::HEREDOC && check_heredoc_end(delimiter_state)" \
+  "    if false"
+run_proof_in "mutation 76: a heredoc's terminator letters inside its body end it" "$LEXER" \
+  $'      if delimiter_state.kind == DelimiterKind::HEREDOC\n        # A heredoc ends only' \
+  $'      if false\n        # A heredoc ends only'
+prove_mutation "mutation 77: a heredoc inside an interpolation is taken" "$PARSER" \
+  '      syntax_error("heredoc cannot be used inside interpolation", location) if @inside_interpolation' \
+  '      nil' -- refusal_text_hold || status=1
 echo
 echo "== Rebuilding and running restored parser exercise"
 "$IYI" build --release -o "$WORK_NATIVE/exercise-restored$EXE" "$REPO_NATIVE/bench/selfhost_parser_exercise.iyi"

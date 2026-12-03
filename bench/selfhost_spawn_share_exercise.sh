@@ -394,6 +394,9 @@ prove_mutation 'a command literal calls no macro' "$REPO/src/compiler/semantic/s
 prove_mutation 'a command literal is written in backticks alone' "$REPO/src/compiler/semantic/share.iyi" \
   '    return true if @macro_names.includes?("`") && (text.includes?("`") || text.includes?("%x"))' \
   '    return true if @macro_names.includes?("`") && text.includes?("`")' -- check_site_mutation command_percent pooled m-command-percent || exit 1
+prove_mutation "a call hosted's normalizer builds by name calls no macro" "$REPO/src/compiler/semantic/share.iyi" \
+  '    return true if NORMALIZED_CALLS.any? { |name| @macro_names.includes?(name) }' \
+  '    nil' -- check_site_mutation normalized_raise pooled m-normalized || exit 1
 prove_mutation 'text glued to a splice is ASCII alone' "$REPO/src/compiler/semantic/share.iyi" \
   "        return true if index > 0 && Lexer.ident_part?(chars[index - 1])" \
   "        return true if index > 0 && (chars[index - 1].ascii_alphanumeric? || chars[index - 1] == '_')" -- check_site_mutation ident_glue pooled m-ident-glue || exit 1

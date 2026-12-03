@@ -725,6 +725,36 @@ class CommandPercent
   end
 end
 
+# Hosted reads an expansion normalized: `.or_panic` becomes a call of `raise`, which a macro of that name answers.
+struct ReachErr
+  def initialize; end
+end
+
+impl Error for ReachErr
+  def message : String
+    "bad"
+  end
+end
+
+def reach_number(x : Int32) : Int32 | ReachErr
+  return ReachErr.new if x == 0
+  x
+end
+
+class NormalizedRaise
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro raise(m)
+    @n += 1
+  end
+
+  def poke
+    {% if true %} reach_number(1).or_panic {% end %}
+  end
+end
+
 # A quoted name turned back into code is the name; a list prints its elements bare (`[inc]`); what follows a local
 # runs on into the next splice (`inc 0` is a call); the def's own parameter with a block after it is a call.
 class QuotedName
@@ -1042,6 +1072,8 @@ command_call = CommandCall.new(1)
 command_call.poke
 command_percent = CommandPercent.new(1)
 command_percent.poke
+normalized_raise = NormalizedRaise.new(1)
+normalized_raise.poke
 quoted_name = QuotedName.new(1)
 quoted_name.poke
 list_bare = ListBare.new(1)
@@ -1116,6 +1148,7 @@ group do |g|
   g.spawn { word_bang_eq.n }      # hosted: stays; gap: holds macro code; site: word_bang_eq
   g.spawn { command_call.n }      # hosted: stays; gap: holds macro code; site: command_call
   g.spawn { command_percent.n }   # hosted: stays; gap: holds macro code; site: command_percent
+  g.spawn { normalized_raise.n }  # hosted: stays; gap: holds macro code; site: normalized_raise
   g.spawn { quoted_name.n }       # hosted: stays; gap: holds macro code; site: quoted_name
   g.spawn { list_bare.inc }       # hosted: stays; gap: holds macro code; site: list_bare
   g.spawn { local_splice.n }      # hosted: stays; gap: holds macro code; site: local_splice

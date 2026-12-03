@@ -137,6 +137,10 @@ class MutationScanner < Visitor
   getter addressed : Set(String)
   getter unexpanded : Bool = false
 
+  # The receiverless calls hosted's normalizer builds by name while an expansion is read: `defer` pushes and runs its
+  # cleanup (normalizer.cr 178-179), `.or_panic` raises (normalizer.cr 639).
+  NORMALIZED_CALLS = ["raise", "__iyi_defer_push", "__iyi_defer_pop_run"]
+
   # *args_spelled_alike*: every parameter of the def read has one spelling outside and inside (`def f(x)`, not
   # `def f(inc x)`), so a parameter's `.name` is one of the def's locals (`printed_safe?`).
   def initialize(@scope : Type, @macro_names : Set(String), @args_spelled_alike : Bool)
@@ -280,13 +284,16 @@ class MutationScanner < Visitor
     !calls_macro?(text, chars)
   end
 
-  # Whether *text* may call a macro without a receiver. Hosted's parser builds such a call only from an identifier
-  # (parser.cr parse_var_or_call) and from a command literal (`` `ls` `` or `%x(ls)`: a call of `` ` ``); every other
-  # name check_valid_def_op_name lets a macro take is called on a receiver. An identifier is a run of
-  # `Lexer.ident_part?` chars with no such char before it (a number or a regex's options glued before it is a parse
-  # error in hosted), and the one `?` or `!` behind it may be its own (scan_ident). A `?` or `!` before a run (`!inc`,
-  # `c ?inc : 2`) is no part of it.
+  # Whether *text* may call a macro without a receiver. Hosted reads an expansion parsed and normalized
+  # (macros.cr parse_macro_source). Its parser builds such a call only from an identifier (parser.cr
+  # parse_var_or_call) and from a command literal (`` `ls` `` or `%x(ls)`: a call of `` ` ``); every other name
+  # check_valid_def_op_name lets a macro take is called on a receiver. Its normalizer builds such calls by names no
+  # text spells (`NORMALIZED_CALLS`), so beside a macro of one of those names any text may call it. An identifier is a
+  # run of `Lexer.ident_part?` chars with no such char before it (a number or a regex's options glued before it is a
+  # parse error in hosted), and the one `?` or `!` behind it may be its own (scan_ident). A `?` or `!` before a run
+  # (`!inc`, `c ?inc : 2`) is no part of it.
   def calls_macro?(text : String, chars : Array(Char)) : Bool
+    return true if NORMALIZED_CALLS.any? { |name| @macro_names.includes?(name) }
     return true if @macro_names.includes?("`") && (text.includes?("`") || text.includes?("%x"))
     chars.each_with_index do |char, start|
       next unless Lexer.ident_part?(char) && (start == 0 || !Lexer.ident_part?(chars[start - 1]))

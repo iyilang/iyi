@@ -72,8 +72,6 @@ bench/fixtures/ivar_initializer_generic_module.iyi
 bench/fixtures/ivar_initializer_module_shadow.iyi
 bench/fixtures/lexmode_macro_tokens.iyi
 bench/fixtures/lexmode_string_concat_and_magic.iyi
-bench/fixtures/linea/parser/case.iyi
-bench/fixtures/linea/semantic/infer_prelude.iyi
 bench/fixtures/lowasm_fixed.iyi
 bench/fixtures/lowasm_reg_io.iyi
 bench/fixtures/lowasm_reg_out.iyi
@@ -120,7 +118,6 @@ bench/fixtures/lower_decl_required_module/c_entry.iyi
 bench/fixtures/lower_decl_subclass.iyi
 bench/fixtures/lower_defer_closure.iyi
 bench/fixtures/lower_extern_field_set.iyi
-bench/fixtures/lower_folded_paths.iyi
 bench/fixtures/lower_fun_body.iyi
 bench/fixtures/lower_fun_default_nil.iyi
 bench/fixtures/lower_fun_iyi.iyi
@@ -231,7 +228,6 @@ bench/fixtures/native_elf/addr_main.iyi
 bench/fixtures/native_obj/extern_globals.iyi
 bench/fixtures/native_obj/macho/narrow_access.iyi
 bench/fixtures/pipeline_extern_union.iyi
-bench/fixtures/pipeline_folded_branch_paths.iyi
 bench/fixtures/pipeline_forall_new.iyi
 bench/fixtures/pipeline_forall_new_broken.iyi
 bench/fixtures/pipeline_framework_link.iyi

@@ -576,7 +576,14 @@ pub class Compiler
     prog.normalizer.host_flags = loader.macro_engine.host_flags_now
     host_flags = prog.normalizer.host_flags
     resolved.each do |mod_info|
-      mod_info.ast = prog.normalizer.normalize(mod_info.ast)
+      ast = prog.normalizer.normalize(mod_info.ast)
+      # A file that is one inline macro site parses to that site alone. The declarations pass splices a site in
+      # place only among an Expressions' children, so wrap it: the unit's tree then holds the expansion the pass
+      # declared, not the site, whose branch text would be sorted as runtime code (or a `for` dropped).
+      if ast.is_a?(MacroIf) || ast.is_a?(MacroFor) || ast.is_a?(MacroExpression)
+        ast = Expressions.new([ast] of ASTNode)
+      end
+      mod_info.ast = ast
     end
     classes = [] of ClassDef
     funs = [] of FunDef

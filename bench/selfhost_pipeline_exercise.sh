@@ -1035,7 +1035,7 @@ else
   status=1
 fi
 
-echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables, heredocs in macro text, statement-level macro expressions at the top level and in a def body"
+echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables, heredocs in macro text, statement-level macro expressions at the top level and in a def body, a file that is one macro site"
 # Each fixture runs as hosted runs it; its broken copy is refused by both compilers, with a message both
 # contain (hosted's sentence where the port writes the same one), so a fix that accepts too much is caught.
 for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
@@ -1051,7 +1051,9 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
               "pipeline_default_free_var:default_free_var:undefined method 'size' for Nil" \
               "pipeline_macro_heredoc:macro_heredoc:undefined method 'nope' for String" \
               "pipeline_macro_statement:macro_statement:undefined macro variable 'foo'" \
-              "pipeline_macro_def_statement:macro_def_statement:undefined macro variable 'foo'"; do
+              "pipeline_macro_def_statement:macro_def_statement:undefined macro variable 'foo'" \
+              "pipeline_macro_lone_if:macro_lone_if:undefined method 'nope' for String" \
+              "pipeline_macro_lone_for:macro_lone_for:undefined method 'nope' for String"; do
   fixture="${triple%%:*}"
   rest="${triple#*:}"
   stem="${rest%%:*}"
@@ -2414,6 +2416,37 @@ prove_mutation_all "a macro site whose expansion fails is left untyped" "$REPO/s
 prove_mutation "a top-level macro site the declarations pass refused is dropped" "$REPO/src/compiler/compiler.iyi" \
   '        elsif Compiler.refused_site?(top)' \
   '        elsif false' -- macro_statement_mutation_check pipeline_macro_statement_broken || status=1
+
+# A file that is one macro site (pipeline_macro_lone_if, pipeline_macro_lone_for) is wrapped so the declarations pass
+# splices it in place. Unwrapped, the `if` branch's text is sorted as runtime code ("BUG: node has no type") and the
+# `for` is dropped, so its broken copy builds. lone_site_mutation_check: 0 when the tool rebuilt from the patched
+# source refuses both broken copies with hosted's sentence, 1 when it builds either or refuses either otherwise
+# with the untyped text, 2 for anything else.
+lone_site_mutation_check() {
+  local stem rc caught=0
+  build_tool "$TOOL_SRC" "$WORK/lone_site_tool" || return 2
+  for stem in pipeline_macro_lone_if_broken pipeline_macro_lone_for_broken; do
+    rc=0
+    rm -f "$WORK/lone_site_mut$EXE"
+    "$WORK/lone_site_tool$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" \
+      -o "$WORK_NATIVE/lone_site_mut$EXE" --pipeline typed --prelude --probe-phase > "$WORK/lone_site_mut.log" 2>&1 || rc=$?
+    if [ -e "$WORK/lone_site_mut$EXE" ]; then
+      echo "decisive: $stem is built"
+      caught=1
+    elif [ "$rc" -eq 1 ] && grep -Fq "BUG: node has no type" "$WORK/lone_site_mut.log"; then
+      echo "decisive: $stem is refused as an untyped node, not with hosted's sentence"
+      caught=1
+    elif [ "$rc" -ne 1 ] || ! grep -Fq "undefined method 'nope' for String" "$WORK/lone_site_mut.log"; then
+      cat "$WORK/lone_site_mut.log"
+      return 2
+    fi
+  done
+  [ "$caught" -eq 1 ] && return 1
+  return 0
+}
+prove_mutation "a file that is one macro site is not wrapped for the declarations pass" "$REPO/src/compiler/compiler.iyi" \
+  '      if ast.is_a?(MacroIf) || ast.is_a?(MacroFor) || ast.is_a?(MacroExpression)' \
+  '      if false' -- lone_site_mutation_check || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

@@ -74,6 +74,7 @@ FIXTURES=(
   "bench/fixtures/compile_require_order.iyi"
   "bench/fixtures/compile_require_order_mark.iyi"
   "bench/fixtures/compile_require_late.iyi"
+  "bench/fixtures/compile_require_macro_if.iyi"
   "bench/fixtures/compile_top_level.iyi"
   "bench/fixtures/compile_no_top_level.iyi"
   "bench/fixtures/compile_cross_const.iyi"
@@ -821,6 +822,14 @@ mutate_compiler_source "the imported modules run after the entry's code" \
   '    while header > 0 && cut < nodes.size' \
   '    while cut < nodes.size' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_late.iyi" "$WORK/out_cr_compile_require_late.txt"
+
+# A require inside a top-level `{% if %}` or `{% else %}` runs where it is written: compile_require_macro_if prints
+# arbsZ. Putting the expanded branch's requires first runs s and r before a.
+mutate_compiler_source "a require in a top-level {% if %} runs before the code written above it" \
+  "$COMPILER_SRC" \
+  '          expanded.each { |e| top_level << e if e.is_a?(Require) }' \
+  '          expanded.each { |e| top_level.unshift(e) if e.is_a?(Require) }' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_if.iyi" "$WORK/out_cr_compile_require_macro_if.txt"
 
 # Hosted keys a loaded file by its expanded path: keying it by its collapsed spelling alone loads compile_cwd_spelling's
 # module twice, once by its absolute and once by its relative name, and runs its code twice.

@@ -1069,7 +1069,8 @@ prove_mutation "a site among the top level's code names no type" "$REPO/src/comp
   '    ""' -- lower_calls_check || status=1
 # A def's body is inlined at its call as hosted when cleanup turns it into a literal or nothing (it replaces a
 # macro site or macro call by its expansion and a lone expression by itself before try_inline_call). In
-# lowcall_macro_type_top_level each rule leaves a def with a function hosted does not make.
+# lowcall_macro_type_top_level each rule leaves a def with a function hosted does not make: a macro call's expansion is
+# read by the same rules (`thirty_two` expands to a parenthesized literal, a lone expression in a sequence).
 prove_mutation "a def whose body is one literal in a sequence is called, not inlined" "$REPO/src/compiler/lower/call.iyi" \
   "    elsif body.is_a?(Expressions) && body.as(Expressions).expressions.size == 1" \
   "    elsif false" -- lower_calls_check || status=1
@@ -1550,7 +1551,7 @@ lexical_owner_check() {
     cat "$WORK/lexical-mut.build.log" | tee "$WORK/lexical.invalid"
     return 2
   fi
-  calls_run_lower "$WORK/lexical-mut$EXE" lowcall_inherited_lexical_owner "$WORK/lexical-mut.out" "$WORK/lexical-mut.err" src/compiler/semantic/main_visitor.iyi "^undefined method 'code' for Scanner\\.class$" || return $?
+  calls_run_lower "$WORK/lexical-mut$EXE" lowcall_inherited_lexical_owner "$WORK/lexical-mut.out" "$WORK/lexical-mut.err" src/compiler/semantic/main_visitor.iyi "^undefined method 'code' for Scanner:Module$" || return $?
   summary_check "$WORK/lexical-mut.out"
 }
 if lexical_owner_check; then

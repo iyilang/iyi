@@ -179,12 +179,16 @@ pub class RecursiveFrame
   end
 end
 
-# The calls of a literal and of its expansion (MainVisitor#carry_late_macro_calls).
+# The calls of a literal and of its expansion (MainVisitor#carry_late_macro_calls). A macro call's first-pass expansion
+# is read too: the literal's copy of the call carries a copy of it, whose calls the main pass expands in its place.
 pub class LateCallCollector < Visitor
   getter calls : Array(Call) = [] of Call
 
   def visit(node : Call) : Bool
     @calls << node
+    if expanded = node.expanded
+      expanded.accept(self)
+    end
     true
   end
 end

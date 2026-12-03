@@ -40,7 +40,7 @@ src/compiler/codegen/codegen.iyi 258
 src/compiler/command/daemon.iyi 79
 src/compiler/command/driver.iyi 204
 src/compiler/command/execute.iyi 11
-src/compiler/compiler.iyi 54
+src/compiler/compiler.iyi 55
 src/compiler/foundation/enums.iyi 12
 src/compiler/foundation/errors.iyi 13
 src/compiler/foundation/location.iyi 35

@@ -1260,6 +1260,12 @@ pub class Formatter < Visitor
   end
 
   def visit(node : Yield) : Bool
+    if scope = node.scope
+      write_keyword(Keyword::WITH, " ")
+      scope.accept(self)
+      skip_space_or_newline
+      write(" ")
+    end
     write_keyword(Keyword::YIELD)
     if @token.type == TokenKind::OP_LPAREN
       format_parenthesized_args(node.exps)

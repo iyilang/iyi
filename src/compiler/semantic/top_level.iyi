@@ -711,6 +711,14 @@ pub abstract class ModuleType < NamedType
     found = instance.is_a?(ModuleType) ? instance.as(ModuleType).lookup_path_macro_in_scope?(call) : lookup_call_macro_in_scope?(call)
     return found.as(Macro) if found.is_a?(Macro)
     return nil if found == true
+    # Hosted Call#in_macro_target (call.cr:1226-1230): a scope whose instance type is a module (the program is one)
+    # looks in Object too, so `getter` and the other macros Object defines work in a module's body.
+    scope_instance = instance || self
+    if scope_instance.is_a?(ModuleType) && hosted_module?(scope_instance.as(ModuleType))
+      found = @program.object_type.lookup_call_macro_in_scope?(call)
+      return found.as(Macro) if found.is_a?(Macro)
+      return nil if found == true
+    end
     if self != @program
       found = @program.lookup_call_macro_in_scope?(call)
       return found.as(Macro) if found.is_a?(Macro)
@@ -3533,6 +3541,24 @@ pub class SemanticProgram < NonGenericModuleType
     else
       t
     end
+  end
+
+  # Hosted lookup_path (path_lookup.cr:53-58, 118-126): an item after a path's first is not found when it is private,
+  # and Path#raise_undefined_constant (call_error.cr:51-63) then names what the path reaches with private items
+  # included. That type, when an item after the first is private (`A::Inn` for `private class Inn`); nil otherwise.
+  def private_path_target?(path : Path, current_type : ModuleType) : Type?
+    return nil if path.names.size < 2
+    target = lookup_type_path?(path, current_type)
+    return nil if target.nil?
+    names = [path.names[0]]
+    i = 1
+    while i < path.names.size
+      names << path.names[i]
+      item = lookup_type_path?(Path.new(names.dup, path.global), current_type)
+      return target if item && item.private?
+      i += 1
+    end
+    nil
   end
 
   # Both lookups follow the same path; only the treatment of a miss differs.

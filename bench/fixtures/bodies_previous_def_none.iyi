@@ -1,0 +1,8 @@
+# previous_def in a def that redefined nothing is refused, as hosted.
+class TcNoPrev
+  def p : Int32
+    previous_def
+  end
+end
+
+puts TcNoPrev.new.p

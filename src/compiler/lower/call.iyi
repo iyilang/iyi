@@ -32,7 +32,7 @@ module compiler/lower/call
 # analysed program instantiates a def (main_visitor.iyi, type_method_body). A restriction
 # is honoured only when it names the argument's own type.
 #
-# Refused by name, at the call that reaches them (pending.iyi): previous_def, a call with no receiver inside a class
+# Refused by name, at the call that reaches them (pending.iyi): previous_def dispatched over a union, a call with no receiver inside a class
 # method, a call to a method inherited by an implicit self (hosted target_def.owner), nil or metaclass cases
 # not handled below, a method inherited from a superclass (the hosted owner is the
 # defining type, and the port does not record it), a getter whose body reads an instance variable
@@ -307,9 +307,6 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
     return
   end
 
-  if node.previous_def?
-    pending_visit_node("previous_def (hosted call.cr: lookup_previous_def_matches)")
-  end
   if node.obj.nil? && node.super? && low.current_context.vars["self"]?.nil?
     pending_visit_node("super with no instance self (hosted call.cr:30: a super call's owner is the scope)")
   end

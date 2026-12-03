@@ -1,0 +1,19 @@
+# A type a macro call made private is refused through its namespace's path, as hosted.
+macro tc_make_class(name)
+  class {{name.id}}
+    def inner : Int32
+      2
+    end
+  end
+end
+
+class TcMade
+  private tc_make_class Inn
+
+  def self.run : Int32
+    Inn.new.inner
+  end
+end
+
+puts TcMade.run
+puts TcMade::Inn.new.inner

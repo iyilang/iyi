@@ -1,0 +1,7 @@
+# The unit's own qualified path to its unmarked type: hosted says to write the bare name
+# (call_error.cr:30-36, 57-61).
+module app/inside_type
+
+import app/selftype
+
+puts App::Selftype.open_qualified

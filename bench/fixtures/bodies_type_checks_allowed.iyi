@@ -1,0 +1,86 @@
+# What hosted builds of the type checks bodies_2 proves: Object's macros in a module's
+# body, a macro a macro wrote called bare from a class method, a private type named
+# without its namespace, and previous_def through a redefinition chain.
+module TcAccess
+  getter ma : Int32 = 5
+  property mb : Int32 = 6
+end
+
+module TcAccessGen(T)
+  getter mg : Int32 = 7
+end
+
+class TcAccessUser(T)
+  include TcAccess
+  include TcAccessGen(T)
+end
+
+macro tc_make_macro(name)
+  macro {{name.id}}
+    8
+  end
+end
+
+class TcMacroMaker
+  private tc_make_macro eight
+
+  def self.run : Int32
+    eight
+  end
+end
+
+class TcInside
+  private class Inn
+    def inner : Int32
+      9
+    end
+  end
+
+  def self.run : Int32
+    Inn.new.inner
+  end
+end
+
+class TcPrev
+  def initialize(@v : Int32)
+  end
+
+  def p(k : Int32) : Int32
+    @v * k
+  end
+
+  def p(k : Int32) : Int32
+    k > 100 ? k : previous_def(k + 1000) + 1
+  end
+
+  def p(k : Int32) : Int32
+    k > 100 ? k : previous_def * 2
+  end
+
+  def self.m(x : Int32) : Int32
+    x - 3
+  end
+
+  def self.m(x : Int32) : Int32
+    x > 100 ? x : previous_def(x + 1000) * 10
+  end
+end
+
+def tc_top(x : Int32) : Int32
+  x + 11
+end
+
+def tc_top(x : Int32) : Int32
+  x > 100 ? x : previous_def(x + 1000) + 1
+end
+
+u = TcAccessUser(Int32).new
+u.mb = 12
+puts u.ma
+puts u.mb
+puts u.mg
+puts TcMacroMaker.run
+puts TcInside.run
+puts TcPrev.new(5).p(2)
+puts TcPrev.m(9)
+puts tc_top(4)

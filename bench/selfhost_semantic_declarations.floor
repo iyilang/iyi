@@ -216,8 +216,8 @@ src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 76
 src/compiler/stage1.iyi 4
 src/compiler/syntax/ast.iyi 1303
-src/compiler/syntax/lexer.iyi 136
-src/compiler/syntax/parser.iyi 327
+src/compiler/syntax/lexer.iyi 137
+src/compiler/syntax/parser.iyi 338
 src/compiler/syntax/token.iyi 263
 src/compiler/syntax/transformer.iyi 112
 src/compiler/syntax/visitor.iyi 337
@@ -225,7 +225,7 @@ src/compiler/tools/bind.iyi 102
 src/compiler/tools/compile.iyi 0
 src/compiler/tools/compile_native.iyi 14
 src/compiler/tools/format.iyi 0
-src/compiler/tools/formatter.iyi 254
+src/compiler/tools/formatter.iyi 282
 src/compiler/tools/ir.iyi 0
 src/compiler/tools/ir_core.iyi 22
 src/compiler/tools/ir_opt.iyi 13

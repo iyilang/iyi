@@ -605,14 +605,14 @@ PY
 
   prove_mutation "a proc pointer's expansion calls the top-level def, not its receiver (literal_expander.cr 1242)" \
     "$REPO/src/compiler/semantic/literal_expander.iyi" \
-    '    body = Call.new(obj, node.name, call_args, nil, nil, nil, false, nil, node.global)' \
-    '    body = Call.new(nil, node.name, call_args, nil, nil, nil, false, nil, node.global)' \
+    '    body = Call.new(obj, node.name, call_args, nil, nil, nil, false, nil, node.global).at(node)' \
+    '    body = Call.new(nil, node.name, call_args, nil, nil, nil, false, nil, node.global).at(node)' \
     "BELOW FLOOR" -- child_gate "$PROOF_FLOOR" || status=1
 
   prove_mutation "a proc pointer's expansion loses an argument type (literal_expander.cr 1235)" \
     "$REPO/src/compiler/semantic/literal_expander.iyi" \
-    '      def_args << Arg.new(name, nil, restriction)' \
-    '      def_args << Arg.new(name)' \
+    '      def_arg = Arg.new(name, nil, restriction).at(restriction)' \
+    '      def_arg = Arg.new(name).at(restriction)' \
     "BELOW FLOOR" -- child_gate "$PROOF_FLOOR" || status=1
 
   prove_mutation "a proc pointer with no receiver is refused, not expanded (main_visitor.cr 1487-1490)" \

@@ -2097,7 +2097,7 @@ run_proof_in "mutation 32: a global path after a type list starts a type whateve
 # Mutation 33: an arrow followed by an identifier goes back to the proc-literal path,
 # which refuses it for want of `do` or `{`.
 run_proof_in "mutation 33: an arrow followed by an identifier goes back to the proc-literal path" "$PARSER" \
-  "      return parse_fun_pointer unless @token.keyword == Keyword::DO" \
+  "      return parse_fun_pointer.at(location) unless @token.keyword == Keyword::DO" \
   "      nil"
 # Mutation 34: a proc pointer drops its argument type list, so the typed pointers lose their args.
 run_proof_in "mutation 34: a proc pointer drops its argument type list" "$PARSER" \

@@ -425,6 +425,8 @@ bench/fixtures/lower_macro_expansions.iyi run-equal
 bench/fixtures/lower_macro_expansions.iyi@linux-x86_64 native
 bench/fixtures/lower_macro_local_call.iyi run-equal
 bench/fixtures/lower_macro_local_call.iyi@linux-x86_64 native
+bench/fixtures/lower_macro_nested.iyi run-equal
+bench/fixtures/lower_macro_nested.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_macro_proc_locations.iyi declarations
 bench/fixtures/lower_macro_proc_locations.iyi@linux-x86_64 declarations
 bench/fixtures/lower_macro_redefined.iyi run-equal

@@ -282,9 +282,9 @@ begin
   end
 rescue ex : Iyi::TypeException
   first_line = ex.message.to_s.lines.first? || ""
-  # An error in an imported file arrives wrapped in `while importing "X"`; the port
-  # is compared with the diagnostic itself, as `iyi doc` reports it.
-  if first_line.starts_with?("while importing ")
+  # An error in an imported file arrives wrapped in `while importing "X"`, and one in a def's body or a yielded
+  # block in `instantiating 'f()'` frames; the port is compared with the diagnostic itself, as `iyi doc` reports it.
+  if first_line.starts_with?("while importing ") || first_line.starts_with?("instantiating ")
     first_line = Iyi.deepest_error(ex).message.to_s.lines.first? || ""
   end
   puts "ERROR: #{first_line}"

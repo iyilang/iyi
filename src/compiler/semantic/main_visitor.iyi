@@ -1066,6 +1066,14 @@ pub class MainVisitor < TypeNodeHost
     end
   end
 
+  # The literal kind of a number type, nil for another type: hosted check_automatic_cast writes it on the literal it
+  # casts (`value.kind = restricted.kind`), so `c = 2` to a Float64 local prints and reads as `2_f64`.
+  def literal_kind_of(type : Type) : NumberKind?
+    kinds = [NumberKind::I8, NumberKind::I16, NumberKind::I32, NumberKind::I64, NumberKind::I128, NumberKind::U8,
+             NumberKind::U16, NumberKind::U32, NumberKind::U64, NumberKind::U128, NumberKind::F32, NumberKind::F64]
+    kinds.find { |kind| type_from_literal_kind(kind) == type }
+  end
+
   def visit(node : NilLiteral) : Bool
     set_type(node, @program.nil_type)
     false
@@ -8084,7 +8092,15 @@ pub def dump_typed_node(node : ASTNode, visitor : MainVisitor, sb : String::Buil
   elsif node.is_a?(NumberLiteral)
     num = node.as(NumberLiteral)
     sb << indent << "  value: " << num.value
-    case num.kind
+    # A literal a written type cast (check_automatic_cast) has that type's kind in hosted, which writes the kind
+    # on the node; the port keeps the node and records the type.
+    kind = num.kind
+    if literal_type = visitor.type_of?(num)
+      if cast_kind = visitor.literal_kind_of(literal_type)
+        kind = cast_kind
+      end
+    end
+    case kind
     when NumberKind::I32
       # no suffix
     when NumberKind::F64
@@ -8099,10 +8115,10 @@ pub def dump_typed_node(node : ASTNode, visitor : MainVisitor, sb : String::Buil
         dot_i = dot_i + 1
       end
       unless has_dot
-        sb << "_" << num.kind.to_s
+        sb << "_" << kind.to_s
       end
     else
-      sb << "_" << num.kind.to_s
+      sb << "_" << kind.to_s
     end
     sb << "\n"
   elsif node.is_a?(StringLiteral) || node.is_a?(BoolLiteral) || node.is_a?(CharLiteral) || node.is_a?(SymbolLiteral) || node.is_a?(NilLiteral)

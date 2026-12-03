@@ -93,7 +93,7 @@ src/compiler/lower/block.iyi 11
 src/compiler/lower/call.iyi 54
 src/compiler/lower/cast.iyi 49
 # file shrank: the file holds 32 declarations and every one agrees; this row was 34 while the file held more
-src/compiler/lower/class_var.iyi 32
+src/compiler/lower/class_var.iyi 33
 src/compiler/lower/closure.iyi 5
 src/compiler/lower/cond.iyi 3
 src/compiler/lower/const.iyi 42
@@ -195,11 +195,11 @@ src/compiler/semantic/default_arguments.iyi 17
 src/compiler/semantic/definition_typing.iyi 35
 src/compiler/semantic/exhaustiveness.iyi 92
 src/compiler/semantic/inline_macros.iyi 35
-src/compiler/semantic/instance_vars.iyi 91
+src/compiler/semantic/instance_vars.iyi 92
 src/compiler/semantic/lib_call.iyi 39
 src/compiler/semantic/literal_expander.iyi 71
 src/compiler/semantic/macro_bindings.iyi 9
-src/compiler/semantic/main_visitor.iyi 500
+src/compiler/semantic/main_visitor.iyi 501
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 71
 src/compiler/semantic/method_lookup.iyi 32
@@ -209,7 +209,7 @@ src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 45
 src/compiler/semantic/share.iyi 43
 src/compiler/semantic/spawn_placement.iyi 145
-src/compiler/semantic/top_level.iyi 795
+src/compiler/semantic/top_level.iyi 796
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197

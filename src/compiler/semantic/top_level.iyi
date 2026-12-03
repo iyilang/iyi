@@ -1949,6 +1949,9 @@ pub class SemanticProgram < NonGenericModuleType
   # The class-variable values (object_id) a later value of the same name replaced, each with the value that replaced
   # it: hosted never types them, and keeps the last value of the name as the class variable's initializer.
   getter replaced_initializers : Hash(UInt64, ASTNode) = Hash(UInt64, ASTNode).new
+  # The class variables (owner full name, space, name) whose assigned values no guess reads in hosted either
+  # (declare_guessed_instance_vars): hosted refuses their assignment, "can't infer the type of class variable".
+  getter uninferable_class_vars : Set(String) = Set(String).new
 
   def add_symbol(name : String) : Nil
     return if @symbol_indexes.has_key?(name)

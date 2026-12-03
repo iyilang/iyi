@@ -367,7 +367,7 @@ prove_mutation "a generic class's variable is named by its bare name, not its ll
 prove_mutation "a class variable read through a generic instance is looked up on the instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'    # Hosted class_var_owner (types.cr:2386-2388): a generic instance\'s class variables are its generic type\'s.\n    target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)' \
   $'    # Hosted class_var_owner (types.cr:2386-2388): a generic instance\'s class variables are its generic type\'s.' \
-  -- lowglob_check lowglob_cvar_generic_instance "^undefined class variable '@@g' for G\(Int32\)$" src/compiler/semantic/main_visitor.iyi || status=1
+  -- lowglob_check lowglob_cvar_generic_instance "^can't infer the type of class variable '@@g' of G\(Int32\)$" src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "a generic instance's class method looks its class variable up on the instance's metaclass" "$REPO/src/compiler/lower/class_var.iyi" \
   $'    if it.is_a?(GenericInstanceType)\n      it = it.as(GenericInstanceType).generic_type' \
   $'    if false && it.is_a?(GenericInstanceType)\n      it = it.as(GenericInstanceType).generic_type' \
@@ -385,7 +385,23 @@ prove_mutation "a narrow integer constant prints unsigned, not as LLVM's signed 
 prove_mutation "a class-method call's declared return type is not a guess" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   "        guessed = guess_from_class_method(obj_type, node)" \
   "        guessed = obj_type.is_a?(LibType) ? guess_from_class_method(obj_type, node) : nil" \
-  -- lowglob_check lowglob_cvar_guess_class_method "^undefined class variable '@@(x|y)' for (A|B)$" src/compiler/semantic/main_visitor.iyi || status=1
+  -- lowglob_check lowglob_cvar_guess_class_method "^can't infer the type of class variable '@@(x|y)' of (A|B)$" src/compiler/semantic/main_visitor.iyi || status=1
+# A mixed-signedness comparison with a literal tests the literal against zero; the hosted builder folds that to an i1
+# constant (lowglob_cvar_unsigned_compare).
+prove_mutation "a comparison of two integer constants is an instruction, not hosted's folded constant" "$REPO/src/compiler/ir/builder.iyi" \
+  $'    b = right.aux_int\n    if bits < 64\n      padding = 64 - bits' \
+  $'    b = right.aux_int\n    return nil if bits > 0\n    if bits < 64\n      padding = 64 - bits' -- lowglob_check || status=1
+# A number literal without a suffix takes the declared type it fits (`@@b : UInt8 = 200`, hosted check_automatic_cast).
+prove_mutation "a declared class variable's unsuffixed literal keeps Int32" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'        elsif autocast.is_a?(Type)\n          val_type = set_type(val, autocast)' \
+  $'        elsif autocast.is_a?(Type) && false\n          val_type = set_type(val, autocast)' \
+  -- lowglob_check lowglob_cvar_unsigned_compare '^expected type UInt8, got Int32$' src/compiler/semantic/main_visitor.iyi || status=1
+# A class method with no declared return type is guessed from its body in hosted (C's `@@z = Cnt.five`): the class
+# variable is declared, not refused as one no guess reads.
+prove_mutation "a class variable whose value hosted guesses from a method body is refused" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      answer = nodes.any? { |n| hosted_guess_nil?(n, checking) }" \
+  "      answer = true" \
+  -- lowglob_check lowglob_cvar_unsigned_compare "^can't infer the type of class variable '@@z' of C$" src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "a generic aggregate class variable is refused" "$REPO/src/compiler/lower/class_var.iyi" \
   '  if passed_by_value?(cvar.type)'$'\n''    if low.typer.passed_indirectly?(cvar.type)' \
   '  if cvar.type.is_a?(ClassType) && cvar.type.struct?'$'\n''    if low.typer.passed_indirectly?(cvar.type)' -- lowglob_check lowglob_cvar_generic_struct '^lower: class variable @@zero has an unsupported non-scalar type \(hosted class_var\.cr: initialize_class_var\)$' || status=1

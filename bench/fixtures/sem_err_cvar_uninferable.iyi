@@ -1,0 +1,18 @@
+class Cnt
+  @@n : Int32 = 0
+
+  def self.tick
+    @@n = 100
+    @@n
+  end
+end
+
+class B
+  @@y = Cnt.tick
+
+  def self.y
+    @@y
+  end
+end
+
+B.y

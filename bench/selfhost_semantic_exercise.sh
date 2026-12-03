@@ -890,6 +890,14 @@ prove_mutation "class variable non-nilable initializer check is bypassed" "$SEM_
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# sem_err_cvar_uninferable: no hosted guess reads the class variable's value (a class method whose body ends in a
+# class variable read), so hosted refuses it, "can't infer the type of class variable".
+prove_mutation "a class variable no guess reads is declared from its value's type" "$SEM_MAIN" \
+  "          if @program.uninferable_class_vars.includes?(\"#{mod_type.full_name} #{cvar_node.name}\")" \
+  "          if false && @program.uninferable_class_vars.includes?(\"#{mod_type.full_name} #{cvar_node.name}\")" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "recursive struct check cycle detection is bypassed" "$SEM_REC" \
   "if target.full_name == current.full_name" \
   "if false && target.full_name == current.full_name" \

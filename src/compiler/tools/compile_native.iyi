@@ -1,15 +1,17 @@
 # iyi-compile-native: compiles one program to an executable, with no LLVM and no host tool: a signed arm64 Mach-O
-# for aarch64-apple-darwin, the default, or a static ELF for x86_64-unknown-linux-gnu.
+# for aarch64-apple-darwin, the default, a static ELF for x86_64-unknown-linux-gnu, or a PE32+ console executable
+# for x86_64-pc-windows-msvc. The target is chosen by --target on any host: the linkers read nothing of the host.
 #
-#   iyi-compile-native <program.iyi> -o <exe> [--backend native] [--target aarch64-apple-darwin|x86_64-unknown-linux-gnu]
-#   iyi-compile-native <program.ir>  -o <exe> [--target aarch64-apple-darwin|x86_64-unknown-linux-gnu]
+#   iyi-compile-native <program.iyi> -o <exe> [--backend native] [--target aarch64-apple-darwin|x86_64-unknown-linux-gnu|x86_64-pc-windows-msvc]
+#   iyi-compile-native <program.ir>  -o <exe> [--target aarch64-apple-darwin|x86_64-unknown-linux-gnu|x86_64-pc-windows-msvc]
 #   iyi-compile-native <program.ir>  -o <exe>   with <program.ir>.imports beside it: one library per line, loaded too
 #   iyi-compile-native <program.iyi> -o <exe> --probe-phase   prints the phase each stage reached, and writes no executable on a refusal
 #
 # A .iyi program is compiled from source by the compiler pipeline with the native backend (compiler/backend/native).
 # A .ir program is IR text: it is parsed and verified, then compiled by the native backend the same way. Either way the
 # object is linked with the native runtime (rt/builtins.ir) by the native linker, which writes the signature too on
-# darwin; on Linux the start code (rt/start_linux_x86_64.ir) is linked first and no library is. No host tool takes
+# darwin; on Linux the start code (rt/start_linux_x86_64.ir) is linked first and no library is, and on Windows the
+# start code (rt/start_windows_x86_64.ir) is linked first and the imports bind to the floor's DLLs. No host tool takes
 # part: no ld, cc, clang, codesign or LLVM. A refusal names the function, construct or symbol, and the tool exits 1
 # with no output written.
 #
@@ -22,7 +24,7 @@ module compiler/tools/compile_native
 import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/module::{Module}
 import compiler/ir/verifier::{verify}
-import compiler/native/driver::{link_native_program, elf_program?, native_runtime_text}
+import compiler/native/driver::{link_native_program, elf_program?, pe_program?, native_runtime_text}
 import compiler/native/rt/start_wasm32_text::{start_wasm32_ir}
 import compiler/native/wasm/codegen::{compile_wasm}
 import compiler/native/emit::{to_bytes}
@@ -40,6 +42,9 @@ end
 module CompileNative
   TARGET       = "aarch64-apple-darwin"
   LINUX_TARGET = "x86_64-unknown-linux-gnu"
+  # x86_64 Windows, and the same target as the hosted compiler spells it.
+  WINDOWS_TARGET        = "x86_64-pc-windows-msvc"
+  WINDOWS_TARGET_HOSTED = "x86_64-windows-msvc"
   # Headroom for the compiler pipeline's nested body typing.
   PHASE_STACK_BYTES = 1073741824_u64
 
@@ -159,8 +164,9 @@ module CompileNative
       print "#{Backend.backend_for(target)}\n"
       return nil
     end
-    unless target == TARGET || target == LINUX_TARGET || target == "wasm32-wasi"
-      fail("the native backend builds #{TARGET}, #{LINUX_TARGET} and wasm32-wasi only, and #{target} was asked for")
+    windows = target == WINDOWS_TARGET || target == WINDOWS_TARGET_HOSTED
+    unless target == TARGET || target == LINUX_TARGET || windows || target == "wasm32-wasi"
+      fail("the native backend builds #{TARGET}, #{LINUX_TARGET}, #{WINDOWS_TARGET} and wasm32-wasi only, and #{target} was asked for")
     end
     unless File.exists?(input)
       fail("no such file: #{input}")
@@ -168,8 +174,8 @@ module CompileNative
     if input.ends_with?(".iyi")
       # Source mode: the pipeline runs with the native backend, so the build links no LLVM. A refusal raises here, by
       # name, before the output is written.
-      unless target == TARGET || target == LINUX_TARGET
-        fail("source programs build for #{TARGET} and #{LINUX_TARGET} with the native backend, and #{target} was asked for")
+      unless target == TARGET || target == LINUX_TARGET || windows
+        fail("source programs build for #{TARGET}, #{LINUX_TARGET} and #{WINDOWS_TARGET} with the native backend, and #{target} was asked for")
       end
       config = CompilerConfig.new(output, false, nil, false, target, probe, false, false, typed)
       config.keep_going = keep_going
@@ -204,9 +210,11 @@ module CompileNative
       print "BUILT #{output} #{bytes.size}\n"
       return nil
     end
-    # The module is built for the target asked for, which is darwin's when none is: IR for the other is refused.
+    # The module is built for the target asked for, which is darwin's when none is: IR for another is refused.
     if target == LINUX_TARGET
       fail("#{input}: the module's target is not #{LINUX_TARGET}") unless elf_program?(mod)
+    elsif windows
+      fail("#{input}: the module's target is not #{WINDOWS_TARGET}") unless pe_program?(mod)
     else
       unless mod.target.architecture == "aarch64" && mod.target.darwin?
         fail("#{input}: the module's target is not #{TARGET}")

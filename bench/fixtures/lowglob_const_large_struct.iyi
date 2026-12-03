@@ -1,0 +1,64 @@
+# A constant above 128 bytes is copied from memory into its zeroed global (hosted const.cr: copy_value), with no
+# store into the hole after `@tag`, which a variable's store would clear.
+struct Large
+  @tag : Int8
+  @a : Int64
+  @b : Int64
+  @c : Int64
+  @d : Int64
+  @e : Int64
+  @f : Int64
+  @g : Int64
+  @h : Int64
+  @i : Int64
+  @j : Int64
+  @k : Int64
+  @l : Int64
+  @m : Int64
+  @n : Int64
+  @o : Int64
+  @p : Int64
+  @q : Int64
+
+  def initialize(value : Int64)
+    @tag = 1_i8
+    @a = value
+    @b = value
+    @c = value
+    @d = value
+    @e = value
+    @f = value
+    @g = value
+    @h = value
+    @i = value
+    @j = value
+    @k = value
+    @l = value
+    @m = value
+    @n = value
+    @o = value
+    @p = value
+    @q = value
+  end
+
+  def value : Int64
+    @q
+  end
+end
+
+VALUE = Large.new(7_i64)
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+# The constant is read by address and passed as a pointer to its bytes, which the callee copies.
+def seven?(value : Large) : Bool
+  value.value == 7_i64
+end
+
+if seven?(VALUE)
+  LibC.exit(7)
+else
+  LibC.exit(1)
+end

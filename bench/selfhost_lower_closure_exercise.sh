@@ -116,6 +116,24 @@ check_specific_refusal() {
   cat "$WORK/$fixture.refusal.out" "$WORK/$fixture.refusal.err"
   return 2
 }
+# A broken copy that a later phase refuses by name writes no program: it is caught.
+check_later_refusal() {
+  local fixture="$1" message="$2" result=0
+  if ! build_compiler; then
+    echo 'INVALID: mutated compiler failed to build'
+    cat "$WORK/build.log"
+    return 2
+  fi
+  "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.later.ir" --pipeline typed --prelude --emit ir > "$WORK/$fixture.later.out" 2>"$WORK/$fixture.later.err" || result=$?
+  if [ "$result" -eq 0 ]; then return 0; fi
+  if expected_refusal "$result" "$WORK/$fixture.later.err" src/compiler/lower/pending.iyi "$message"; then
+    echo "decisive: $fixture: $(refusal_note "$result" "$WORK/$fixture.later.err")"
+    return 1
+  fi
+  echo "INVALID: $fixture failed outside its expected refusal"
+  cat "$WORK/$fixture.later.out" "$WORK/$fixture.later.err"
+  return 2
+}
 
 # Self mutants must build both the compiler and a runnable native fixture.
 check_self_behavior_mutant() {
@@ -147,12 +165,12 @@ check_self_behavior_mutant() {
 
 check_refusal() {
   local fixture="$1" message="$2" result phase=lower
-  [ "$fixture" = noreturn_dead_instance_refuse ] && phase=bodies
+  case "$fixture" in noreturn_dead_instance_refuse|union_dispatch_invalid_refuse|closure_yield_in_proc_refuse|closure_yield_in_defer_refuse|closure_break_captured_refuse) phase=bodies ;; esac
   rm -f "$WORK/refused"
   "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/refused" --pipeline typed --prelude --probe-phase --emit ir > "$WORK/refused.log" 2>&1
   result=$?
   if [ "$result" -eq 1 ] && [ ! -e "$WORK/refused" ] && grep -Fxq "$phase: fail: $message" "$WORK/refused.log"; then
-    if [ "$phase" = bodies ] && ! tr '\\' '/' < "$WORK/refused.log" | grep -Eq 'bodies: refused at .*noreturn_dead_instance_refuse\.iyi:3:[0-9]+'; then
+    if [ "$fixture" = noreturn_dead_instance_refuse ] && ! tr '\\' '/' < "$WORK/refused.log" | grep -Eq 'bodies: refused at .*noreturn_dead_instance_refuse\.iyi:3:[0-9]+'; then
       echo 'INVALID: semantic refusal did not name the expected source site'
       cat "$WORK/refused.log"
       return 2
@@ -164,7 +182,6 @@ check_refusal() {
   cat "$WORK/refused.log"
   return 2
 }
-
 check_refusal_mutant() {
   if ! build_compiler; then
     echo 'INVALID: refusal mutant compiler failed to build'
@@ -275,28 +292,32 @@ ir_agrees() {
     }' "$IR_KNOWN" "$1"
 }
 
+# The proc literals a macro writes, and those in a block it yields or a value it pastes, are named after the lines
+# hosted names them by: the site's line for the expansion's own text, the line written for pasted source (hosted
+# location pragmas). Each fixture's hosted module is built once; the mutants compare against it.
 check_macro_ir() {
-  local fixture=lower_macro_proc_locations
+  local fixture="$1" total="$2"
   "$IYI" build -o "$WORK_NATIVE/core$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/core.log" 2>&1 || return 1
-  "$IYI" build --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/macro$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/macro.log" 2>&1 || return 1
-  awk "$CALL_TYPES" "$WORK/macro.ll" > "$WORK/macro.normalized.ll"
-  "$WORK/core$EXE" lower "$REPO_NATIVE/bench/fixtures/$fixture.iyi" "$WORK_NATIVE/macro.normalized.ll" > "$WORK/macro.out" 2>&1 || return 1
-  ir_agrees "$WORK/macro.out" "$fixture" 19
+  "$IYI" build --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/$fixture$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.macro.log" 2>&1 || return 1
+  awk "$CALL_TYPES" "$WORK/$fixture.ll" > "$WORK/$fixture.normalized.ll"
+  "$WORK/core$EXE" lower "$REPO_NATIVE/bench/fixtures/$fixture.iyi" "$WORK_NATIVE/$fixture.normalized.ll" > "$WORK/$fixture.macro.out" 2>&1 || return 1
+  ir_agrees "$WORK/$fixture.macro.out" "$fixture" "$total"
 }
 
 check_macro_mutant() {
+  local fixture="$1" total="$2"
   if ! "$IYI" build -o "$WORK_NATIVE/core-mutant$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/core-mutant.log" 2>&1; then
     echo 'INVALID: macro mutant driver failed to build'
     cat "$WORK/core-mutant.log"
     return 2
   fi
-  if ! "$WORK/core-mutant$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_macro_proc_locations.iyi" "$WORK_NATIVE/macro.normalized.ll" > "$WORK/macro-mutant.out" 2>&1; then
+  if ! "$WORK/core-mutant$EXE" lower "$REPO_NATIVE/bench/fixtures/$fixture.iyi" "$WORK_NATIVE/$fixture.normalized.ll" > "$WORK/macro-mutant.out" 2>&1; then
     echo 'INVALID: macro mutant could not lower fixture'
     cat "$WORK/macro-mutant.out"
     return 2
   fi
   grep -Eq '^SUMMARY identical=[0-9]+ total=[0-9]+ module=[01]$' "$WORK/macro-mutant.out" || { echo 'INVALID: macro mutant produced no summary'; return 2; }
-  ir_agrees "$WORK/macro-mutant.out" lower_macro_proc_locations 19 1
+  ir_agrees "$WORK/macro-mutant.out" "$fixture" "$total" 1
 }
 
 check_defer_mutant() {
@@ -376,7 +397,7 @@ status=0
 if [ "$HOST_ID" != darwin-arm64 ]; then
   host_limited "closure: AArch64 Mach-O codesign, runtime output, GC marking and panic cleanup execution require macOS arm64; typed IR and Mach-O emission run on $HOST_ID"
 fi
-for fixture in lower_closure_top_level lower_closure_nested_block lower_proc_yielded_blocks lowcall_recursive_named_mixed_inferred lowcall_noreturn_operand lower_pointerof_arg lower_pointerof_proc_arg lower_macro_closure lower_macro_proc_locations lower_closure_self_class lower_closure_self_struct lower_closure_self_nested lower_closure_self_unit_call closure_forward_recursion; do
+for fixture in lower_closure_top_level lower_closure_nested_block lower_proc_yielded_blocks lower_union_block_dispatch lower_union_block_join lowcall_recursive_named_mixed_inferred lowcall_noreturn_operand lower_pointerof_arg lower_pointerof_proc_arg lower_macro_closure lower_macro_proc_locations lower_closure_self_class lower_closure_self_struct lower_closure_self_nested lower_closure_self_unit_call closure_forward_recursion; do
   host_flags=(--prelude empty)
   "$IYI" build "${host_flags[@]}" -o "$WORK_NATIVE/host$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/host.build.log" 2>&1 || { cat "$WORK/host.build.log"; exit 1; }
   "$WORK/host$EXE" > "$WORK/host.out" 2>&1 || exit 1
@@ -392,7 +413,8 @@ for fixture in lower_closure_top_level lower_closure_nested_block lower_proc_yie
     exit 1
   fi
 done
-check_macro_ir || { cat "$WORK/macro.out"; exit 1; }
+check_macro_ir lower_macro_proc_locations 19 || { cat "$WORK/lower_macro_proc_locations.macro.out"; exit 1; }
+check_macro_ir lower_macro_proc_pasted 6 || { cat "$WORK/lower_macro_proc_pasted.macro.out"; exit 1; }
 check_self_ir closure_self_class_ir 10 || { cat "$WORK/closure_self_class_ir.ir.out" "$WORK/closure_self_class_ir.ir.log"; exit 1; }
 check_self_ir closure_self_unit_ir 10 || { cat "$WORK/closure_self_unit_ir.ir.out" "$WORK/closure_self_unit_ir.ir.log"; exit 1; }
 "$IYI" build --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/defer$EXE" "$REPO_NATIVE/bench/fixtures/lower_defer_closure.iyi" > "$WORK/defer.log" 2>&1 || { cat "$WORK/defer.log"; exit 1; }
@@ -425,7 +447,35 @@ fi
 check_refusal closure_self_refuse_primitive 'closure over self of Int32: only a class or a struct passed by pointer is ported (hosted malloc_closure, codegen.cr:2661-2668)' || { cat "$WORK/refused.log"; exit 1; }
 check_refusal closure_self_refuse_nested 'proc literal: a nested proc, def or class inside a proc literal (hosted closure)' || { cat "$WORK/refused.log"; exit 1; }
 check_refusal closure_refuse_nested_in_defer 'proc literal: a nested proc, def or class inside a proc literal (hosted closure)' || { cat "$WORK/refused.log"; exit 1; }
+check_refusal union_dispatch_captured_refuse 'lower: visit(a dispatched call to a def with a &block parameter (hosted call.cr: codegen_call_with_block_as_fun_literal, closures)) (hosted codegen.cr) is not ported yet' || { cat "$WORK/refused.log"; exit 1; }
+if "$IYI" build --prelude empty -o "$WORK_NATIVE/invalid-dispatch$EXE" "$REPO_NATIVE/bench/fixtures/union_dispatch_invalid_refuse.iyi" > "$WORK/invalid-dispatch.log" 2>&1 ||
+   ! grep -Fq "undefined method '&+' for Bool" "$WORK/invalid-dispatch.log"; then
+  echo 'INVALID: hosted compiler did not reject the widened block result'
+  cat "$WORK/invalid-dispatch.log"
+  exit 1
+fi
+check_refusal union_dispatch_invalid_refuse "undefined method '&+' for Bool (compile-time type is (Bool | Int32))" || { cat "$WORK/refused.log"; exit 1; }
 check_refusal noreturn_dead_instance_refuse "undefined method 'missing_method' for Int32" || { cat "$WORK/refused.log"; exit 1; }
+# A yield inside a proc literal or a defer's cleanup, and a break in a block the def also calls as a
+# proc, are hosted compile errors (main_visitor.cr visit(Yield) and visit(Break)); the port refuses
+# each by name. The defer needs the full prelude in the hosted compiler.
+for hosted_error in "closure_yield_in_proc_refuse:can't use \`yield\` inside a proc literal or captured block" \
+                    "closure_yield_in_defer_refuse:\`yield\` can't run in a \`defer\`" \
+                    "closure_break_captured_refuse:can't break from captured block, try using \`next\`."; do
+  if "$IYI" build -o "$WORK_NATIVE/invalid-closure$EXE" "$REPO_NATIVE/bench/fixtures/${hosted_error%%:*}.iyi" > "$WORK/invalid-closure.log" 2>&1 ||
+     ! grep -Fq "Error: ${hosted_error#*:}" "$WORK/invalid-closure.log"; then
+    echo "INVALID: hosted compiler did not reject ${hosted_error%%:*}"
+    cat "$WORK/invalid-closure.log"
+    exit 1
+  fi
+  check_refusal "${hosted_error%%:*}" "${hosted_error#*:}" || { cat "$WORK/refused.log"; exit 1; }
+done
+# Both broken copies are refused by lowering rather than miscompiled; the proofs pin that refusal.
+prove_mutation 'break in a captured block is accepted' "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "      return refuse(node, \"can't break from captured block, try using \`next\`.\")" '      node.target = nil' -- check_later_refusal closure_break_captured_refuse '^lower: visit\(break outside a while or a block ' || status=1
+prove_mutation 'dispatched block call joins the first target result' "$REPO/src/compiler/lower/call.iyi" \
+  '    arm_type = low.analysed.call_result(node, arm.return_type)' \
+  '    arm_type = low.analysed.call_result(node, targets[0].return_type)' -- check_later_refusal lower_union_block_join '^lower: visit\(assign Int32 to \(Bool \| UInt8\): not a member ' || status=1
 echo 'unsupported primitive self and nested proc: refused without an output binary'
 prove_mutation 'program closure facts omitted' "$REPO/src/compiler/lower/lower.iyi" \
   'low.current_context.closure_facts = facts' 'low.current_context.closure_facts = nil' -- check_mutant lower_closure_top_level || status=1
@@ -435,23 +485,28 @@ prove_mutation 'forwarded closure loses its captured environment' "$REPO/src/com
   '  ctx = closure ? source.closure_ptr.as(Value) : low.builder.const_null(low.module.types.ptr(0)).as(Value)' \
   '  ctx = low.builder.const_null(low.module.types.ptr(0)).as(Value)' -- check_self_behavior_mutant closure_forward_recursion || status=1
 prove_mutation 'macro proc loses call-site location' "$REPO/src/compiler/macros/engine.iyi" \
-  '    parser.macro_site_line = site_line' '    parser.macro_site_line = 0' -- check_macro_mutant || status=1
+  '    parser.macro_site_line = site_line' '    parser.macro_site_line = 0' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'a nested macro call names its literal after its line in the outer expansion' "$REPO/src/compiler/macros/engine.iyi" \
-  '      site_line = loc.expanded_line' '      site_line = loc.line_number' -- check_macro_mutant || status=1
+  '      site_line = loc.expanded_line' '      site_line = loc.line_number' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'a literal passed into a macro takes the macro call line' "$REPO/src/compiler/macros/interpreter.iyi" \
   '        pragmas = (!place.nil? && !place.as(Location).macro_expansion) || (me.exp.is_a?(Yield) && !val.is_a?(Nop))' \
-  '        pragmas = false' -- check_macro_mutant || status=1
+  '        pragmas = false' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'a block a macro wrote is yielded with no pragmas' "$REPO/src/compiler/macros/interpreter.iyi" \
-  ' || (me.exp.is_a?(Yield) && !val.is_a?(Nop))' ' || false' -- check_macro_mutant || status=1
+  ' || (me.exp.is_a?(Yield) && !val.is_a?(Nop))' ' || false' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'the place stays a source file'"'"'s after a {{ }}' "$REPO/src/compiler/syntax/lexer.iyi" \
   '      elsif @stacked
         @stacked = false' \
   '      elsif false
-        @stacked = false' -- check_macro_mutant || status=1
+        @stacked = false' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'a look for a . past the line end keeps the place it read' "$REPO/src/compiler/syntax/parser.iyi" \
-  '    self.location_place = old_place' '    self.location_place = nil' -- check_macro_mutant || status=1
+  '    self.location_place = old_place' '    self.location_place = nil' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'an inline site a macro wrote names its literal after its line in the expansion' "$REPO/src/compiler/semantic/inline_macros.iyi" \
-  '    site_line = written.expanded_line' '    site_line = written.line_number' -- check_macro_mutant || status=1
+  '    site_line = written.expanded_line' '    site_line = written.line_number' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
+prove_mutation 'a proc in a yielded block or a pasted value is named after the expansion line' "$REPO/src/compiler/syntax/lexer.iyi" \
+  '        @line_number = loc.line_number' '        @line_number = loc.line_number &+ 1' -- check_macro_mutant lower_macro_proc_pasted 6 || status=1
+prove_mutation 'a proc in a value a macro pastes is named after the site line' "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        pragmas = (!place.nil? && !place.as(Location).macro_expansion) || (me.exp.is_a?(Yield) && !val.is_a?(Nop))' \
+  '        pragmas = (me.exp.is_a?(Yield) && !val.is_a?(Nop))' -- check_macro_mutant lower_macro_proc_pasted 6 || status=1
 prove_mutation 'address-taken parameter points to a temporary copy' "$REPO/src/compiler/lower/lower.iyi" \
   '      low.last = var.as(LowerVar).pointer' \
   '      low.last = var.as(LowerVar).pointer

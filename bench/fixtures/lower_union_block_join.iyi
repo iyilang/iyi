@@ -1,0 +1,50 @@
+@[Unsafe("declares the external process exit")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+# The targets return different by-value types and the shared block breaks with a
+# third, so each arm joins its own return type with the break values before that
+# result is widened to the type of the whole call. The argument is narrower than
+# the parameter, so each arm upcasts it.
+class Ints
+  def run(base : Int32 | Bool, &)
+    yield 1
+    base.is_a?(Int32) ? base &+ 10 : 0
+  end
+end
+
+class Checks
+  def run(base : Int32 | Bool, &)
+    yield 2
+    base.is_a?(Int32) ? base > 3 : false
+  end
+end
+
+def receiver(ints : Bool) : Ints | Checks
+  ints ? Ints.new : Checks.new
+end
+
+def joined(ints : Bool, stop : Bool, base : Int32) : Int32
+  seen = 0
+  value = receiver(ints).run(base) do |item|
+    seen = item
+    break 7_u8 if stop
+    item
+  end
+  code = 0
+  if value.is_a?(Int32)
+    code = value
+  elsif value.is_a?(Bool)
+    code = value ? 30 : 31
+  else
+    code = value == 7_u8 ? 47 : 41
+  end
+  code &+ seen &* 100
+end
+
+LibC.exit(1) unless joined(true, false, 5) == 115
+LibC.exit(2) unless joined(false, false, 5) == 230
+LibC.exit(3) unless joined(false, false, 2) == 231
+LibC.exit(4) unless joined(true, true, 5) == 147
+LibC.exit(5) unless joined(false, true, 5) == 247

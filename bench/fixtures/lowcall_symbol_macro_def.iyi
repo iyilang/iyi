@@ -1,0 +1,11 @@
+# A def a macro's expansion writes is in no source file (hosted VirtualFile), so no definition probe types it: `:made`
+# is numbered where the call of `zed` types it, after `:first`.
+macro mk(name)
+  def {{name.id}} : Symbol
+    :made
+  end
+end
+
+mk(zed)
+a = :first
+b = zed

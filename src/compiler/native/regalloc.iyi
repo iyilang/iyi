@@ -11,8 +11,15 @@ module compiler/native/regalloc
 #
 # Under pin, no floating-point register holds a value across a call, and no pointer lives in a floating-point
 # register at all: every floating-point vreg is a frame slot.
+#
+# Pin's frames are large: every vreg past the ten keeps its own slot for the whole function. The parser exercise's
+# dump_ast takes an 86 KiB frame under pin and 2.3 KiB under linear (89 KiB and 2.4 KiB before the PR 287 wave), so
+# a deep recursion runs out of an 8 MiB main stack under pin alone: the natively built parser exercise panics with a
+# stack overflow on src/compiler/native/aarch64/encode.iyi and src/compiler/semantic/main_visitor.iyi, and with
+# `ulimit -s 16384` prints what linear and the hosted build print, byte for byte. No gate and no CI job builds a
+# whole program under pin; pin runs the gates' fixtures (native_regalloc, native_amd64_codegen, native_isel_fold).
 
-import compiler/native/mir::{MFunction, RegClass}
+import compiler/native/mir::{MFunction, OperandKind, RegClass}
 import compiler/native/target::{regs_of}
 import compiler/native/regalloc_linear::{allocate_linear, rewrite_spills}
 import std/env::{ENV}
@@ -42,12 +49,18 @@ def linear_selected? : Bool
   false
 end
 
-# The reference allocator: pins the first ten gpr vregs to x19..x28 and gives every other vreg a frame slot.
+# The reference allocator: pins the first ten gpr vregs to x19..x28 and gives every other vreg a frame slot. A
+# register an instruction names is no home: the copies that stage an asm call's inputs write their registers one
+# after another, so a value pinned in one of them would be overwritten before the copy that reads it.
 def allocate_pinned(fn : MFunction) : Nil
   n = fn.vreg_count
   fn.vreg_home = [] of Int32
   fn.vreg_slot = [] of Int32
-  pool = regs_of(fn).callee_gprs
+  named = named_registers(fn)
+  pool = [] of Int32
+  regs_of(fn).callee_gprs.each do |r|
+    pool << r unless named[r] # pin-skips-named-register
+  end
   pinned = 0
   v = 0
   while v < n
@@ -63,4 +76,23 @@ def allocate_pinned(fn : MFunction) : Nil
     v = v + 1
   end
   rewrite_spills(fn)
+end
+
+# Every physical register an instruction of the function reads, writes or clobbers.
+def named_registers(fn : MFunction) : Array(Bool)
+  named = Array(Bool).new(64, false)
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      inst.uses.each do |op|
+        named[op.reg] = true if op.kind == OperandKind::Physical && op.reg >= 0 && op.reg < 64
+      end
+      inst.defs.each do |op|
+        named[op.reg] = true if op.kind == OperandKind::Physical && op.reg >= 0 && op.reg < 64
+      end
+      inst.clobbers.each do |r|
+        named[r] = true if r >= 0 && r < 64
+      end
+    end
+  end
+  named
 end

@@ -505,14 +505,14 @@ check_headed_diverges() {
 }
 
 prove_mutation "class instance variables stored as one i8 each" "$TYPER_FILE" \
-  "      fields << llvm_embedded_type(var_type.as(Type), wants_size)" \
-  "      fields << @table.int8" \
+  " : llvm_embedded_type(var_type.as(Type), wants_size))" \
+  " : @table.int8)" \
   -- check_lowering_diverges || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a generic instance's fields ignore their type arguments" "$TYPER_FILE" \
-  "      fields << llvm_embedded_type(var_type.as(Type), wants_size)" \
-  "      fields << (type.is_a?(GenericClassInstanceType) ? @table.int8 : llvm_embedded_type(var_type.as(Type), wants_size))" \
+  " : llvm_embedded_type(var_type.as(Type), wants_size))" \
+  " : (type.is_a?(GenericClassInstanceType) ? @table.int8 : llvm_embedded_type(var_type.as(Type), wants_size)))" \
   -- check_lowering_diverges || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -610,8 +610,8 @@ prove_mutation "scan cap ignores the last field" "$LAYOUTS_FILE" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "pointer map reads field offsets by the wrong index" "$LAYOUTS_FILE" \
-  "      gc_field_offsets(vt.as(Type), base + @typer.offset_of(struct_type, index), into)" \
-  "      gc_field_offsets(vt.as(Type), base + @typer.offset_of(struct_type, 0), into)" \
+  "      gc_field_offsets(vt.as(Type), base + @typer.offset_of(struct_type, index), into, extern)" \
+  "      gc_field_offsets(vt.as(Type), base + @typer.offset_of(struct_type, 0), into, extern)" \
   -- check_lowering_diverges || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

@@ -58,6 +58,8 @@ DIR="$WORK/o"
 OUT="$DIR/out"
 count=0
 plain_hits() { "$PY" -c 'import http.client,sys; c=http.client.HTTPConnection("127.0.0.1",int(sys.argv[1])); c.request("GET","/hits"); print(c.getresponse().read().decode())' "$PLAIN"; }
+# The TLS server's request count, as plain_hits counts the plain server's.
+good_hits() { "$PY" -c 'import http.client,ssl,sys; c=http.client.HTTPSConnection("127.0.0.1",int(sys.argv[1]),context=ssl.create_default_context(cafile=sys.argv[2])); c.request("GET","/hits"); print(c.getresponse().read().decode())' "$GOOD" "$WORK/root.pem"; }
 
 # The helper run with "$@", its stdout and stderr in WORK; its status in RC,
 # 124 when it ran past LIMIT seconds and was killed.
@@ -130,17 +132,30 @@ usage() {
 # planted WHAT ROUTE: WHAT (file, directory, partial, or partialdir - a
 # directory at PATH.partial, which Windows refuses an exclusive create of
 # as ERROR_ACCESS_DENIED rather than "exists") put at the output
-# path, or at PATH.partial, a moment into a fetch of ROUTE, which answers a
-# second late. 0 when the helper leaves it as it was and exits as the
-# contract says - 1 for a 404, 64 for an existing output - with nothing of
-# its own left; 1 when it exits 0 or replaces what was put there.
+# path, or at PATH.partial, while the server holds the helper's request for
+# ROUTE, which it answers a second late. 0 when the helper leaves it as it
+# was and exits as the contract says - 1 for a 404, 64 for an existing
+# output - with nothing of its own left; 1 when it exits 0 or replaces what
+# was put there.
+# The thing is put there once the request has reached the server, not after
+# a fixed sleep: the helper refuses an output path that already holds
+# something before it sends anything, so a helper slow to start (a busy Mac
+# runner, master run 46645879577) met the planted file at that first check,
+# never reached the rename the no-replace proof breaks, and the proof read
+# its own guard as missing.
 planted() {
   local what="$1" route="$2" pid rc=0 want=64 target="$OUT"
   [ "$route" = ok ] || want=1
   fresh_dir
+  local before waited=0
+  before="$(good_hits)"
   "$HELPER" --contract 1 --output "$OUT" --max-bytes 1000 --idle-timeout-ms 3000 --deadline-ms 5000 --user-agent gate -- "$BASE/slow/$route" >"$WORK/stdout" 2>"$WORK/stderr" &
   pid=$!
-  sleep 0.3
+  while [ "$(good_hits)" = "$before" ] && kill -0 "$pid" 2>/dev/null; do
+    waited=$((waited + 1))
+    [ "$waited" -le 200 ] || { kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; echo "FAIL: the helper's request for /slow/$route never reached the server"; return 2; }
+    sleep 0.05
+  done
   case "$what" in
     file) printf theirs > "$OUT" ;;
     directory) mkdir "$OUT" ;;

@@ -1,4 +1,7 @@
+# A proc literal that takes a value above 128 bytes: hosted passes it through memory in the literal's function
+# (codegen_fun_signature_non_external, is_fun_literal), which the port does not build, so it refuses by name.
 struct Large
+  @tag : Int8
   @a : Int64
   @b : Int64
   @c : Int64
@@ -18,6 +21,7 @@ struct Large
   @q : Int64
 
   def initialize(value : Int64)
+    @tag = 1_i8
     @a = value
     @b = value
     @c = value
@@ -40,16 +44,20 @@ struct Large
   def value : Int64
     @q
   end
-end
 
-VALUE = Large.new(7_i64)
+  def set(v : Int64) : Int64
+    @q = v
+    v
+  end
+end
 
 lib LibC
   fun exit(status : Int32) : NoReturn
 end
 
-if VALUE.value == 7_i64
-  LibC.exit(7)
-else
-  LibC.exit(1)
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
 end
+
+f = ->(l : Large) { l.value }
+LibC.exit(7)

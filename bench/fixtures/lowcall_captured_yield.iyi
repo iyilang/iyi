@@ -1,0 +1,26 @@
+# A yield in a def whose block is captured (the def names `block` in its body) calls that block: hosted
+# main_visitor.cr visit(Yield) expands it to `block.call(...)`, also inside a block the def passes to a yielding def
+# (`Std::Dir.glob_single`). A `&block` forwarded to a yielding def (`bump`) still yields there. The exit status is
+# (10 + 1) + (1 + 1) + (2 + 1) + (5 + 1) = 22.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+def twice(&)
+  yield 1
+  yield 2
+end
+
+def bump(v : Int32, &block : Int32 -> Int32) : Int32
+  yield v
+end
+
+def sum(&block : Int32 -> Int32) : Int32
+  total = yield 10
+  twice do |i|
+    total = total &+ (yield i)
+  end
+  total &+ bump(5, &block)
+end
+
+LibC.exit(sum { |v| v &+ 1 })

@@ -28,6 +28,11 @@ fail() { echo "FAIL: $*"; failed=1; }
 export NATIVE_SIGNATURE_FAILURE_FILE="$WORK/signature-failure"
 FIX=bench/fixtures/native_isel_fold
 DRV="$WORK/native_cg$EXE"
+export S10_DIVISION_IR="$WORK/division.ir"
+if ! "$PY" "$(native_path "$FIX/division_table.py")" "$(native_path "$WORK")"; then
+  echo "SOME NATIVE ISEL FOLD CHECKS FAILED"
+  exit 1
+fi
 
 build_driver() {
   ./bin/iyi build -o "$(native_path "$1")" "$(native_path src/compiler/tools/native_cg.iyi)" >"$WORK/build.$(basename "$1").log" 2>&1
@@ -50,9 +55,10 @@ run_obj() {
 
 # A mismatch or a timeout is a detected behavioral defect; setup failures are invalid.
 check_output() {
-  local drv=$1 clean=$2 key=$3 prefix="$WORK/check.$3.$2" rc ext
+  local drv=$1 clean=$2 key=$3 prefix="$WORK/check.$3.$2" rc ext ir="$FIX/$3.ir"
+  [ "$key" != division ] || ir="$WORK/division.ir"
   [ -f "$WORK/expected.$key.out" ] && [ -f "$WORK/expected.$key.status" ] || return 2
-  emit_obj "$drv" "$clean" "$FIX/$key.ir" "$prefix" || { cat "$prefix.obj.log" 2>/dev/null || true; return 2; }
+  emit_obj "$drv" "$clean" "$ir" "$prefix" || { cat "$prefix.obj.log" 2>/dev/null || true; return 2; }
   run_obj "$prefix"
   rc=$?
   [ "$rc" -ne 1 ] || { echo "decisive: $key timed out"; return 1; }
@@ -173,7 +179,8 @@ checks = 0
 def dump(fixture, function, clean):
     env = dict(os.environ, IYI_NATIVE_MIR_CLEAN=str(clean))
     try:
-        proc = subprocess.run([drv, "mir", str(fixture_dir / (fixture + ".ir")), function],
+        ir = Path(os.environ["S10_DIVISION_IR"]) if fixture == "division" else fixture_dir / (fixture + ".ir")
+        proc = subprocess.run([drv, "mir", str(ir), function],
                               env=env, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as exc:
         errors.append(f"{function}: cannot run MIR driver: {exc}")
@@ -224,6 +231,9 @@ for fn, arithmetic in [("sadd64", "Adds"), ("ssub64", "Subs"), ("uadd64", "Adds"
                        ("sadd8", "Add"), ("uadd8", "Add")]:
     expect("overflow", fn, [op(arithmetic), op("Bcond")], [op("Cset")])
 expect("overflow", "early_value", [op("Cset"), op("Cbz")])
+# An unsigned i32 add or subtract reads the carry of the 64-bit result, never the signed 32-bit V flag.
+expect("overflow", "uadd32", [op("Add"), op("Cmp")], [op("Adds")])
+expect("overflow", "usub32", [op("Sub"), op("Cmp")], [op("Subs")])
 for fn in ("overflow_zero", "overflow_narrow_zero"):
     expect("deferred", fn, [op("Bcond"), r"^  Cb(n)?z/"], [op("Tbz"), op("Tbnz"), op("Cset")])
 expect("deferred", "overflow_compare", [op("Adds"), op("CmnImm"), op("Bcond")], [op("Cset")])
@@ -231,6 +241,64 @@ expect("deferred", "multi_bit", [op("AndImm"), r"^  Cb(n)?z/"], [op("Tbz"), op("
 for fn in ("nested_compare", "hint_compare"):
     expect("deferred", fn, [op("Cset"), r"^  Cb(n)?z/"], [op("Tbz"), op("Tbnz")])
 expect("deferred", "gep_other", [op("AddImm"), op("Ldr"), r"^  Cb(n)?z/"], [op("Tbz"), op("Tbnz")])
+for fn in ("load64", "load32", "load16", "load8"):
+    expect("indexed", fn, [op("LdrReg")], [op("Mul")])
+for fn in ("store64", "store32", "store16", "store8"):
+    expect("indexed", fn, [op("StrReg")], [op("Mul")])
+expect("indexed", "wrong_scale", [op("Mul"), op("Ldr")], [op("LdrReg")])
+expect("indexed", "shared_address", [op("Mul"), op("Ldr"), op("Str")], [op("LdrReg"), op("StrReg")])
+for fn in ("s8_p3", "s16_m7", "s32_p10", "s64_p7", "u8_p3", "u16_p7", "u32_p10", "u64_p7"):
+    expect("division", fn, [op("Umulh"), op("Msub")], [op("Sdiv"), op("Udiv")])
+for fn in ("u8_p2", "u16_p64", "u32_p2", "u64_p64"):
+    expect("division", fn, [op("LsrImm"), op("Msub")], [op("Sdiv"), op("Udiv"), op("Umulh")])
+# A negative signed divisor flips the quotient's sign mask: the magnitude quotient of |d| is negated once more.
+for bits in (8, 16, 32, 64):
+    for d in (3, 7, 10):
+        expect("division", f"s{bits}_m{d}", [r"^  MovImm/64 x\d+ #imm=-1$"])
+        expect("division", f"s{bits}_p{d}", [], [r"^  MovImm/64 x\d+ #imm=-1$"])
+for fn in ("add_left", "add_right", "narrow"):
+    expect("mulacc", fn, [op("Madd")], [op("Mul")])
+expect("mulacc", "sub_left", [op("Neg"), op("Madd")], [op("Mul")])
+expect("mulacc", "sub_right", [op("Msub")], [op("Mul")])
+expect("mulacc", "shared_mul", [op("Mul")], [op("Madd"), op("Msub")])
+expect("mulacc", "constant_add", [op("Mul"), op("AddImm")], [op("Madd"), op("Msub")])
+expect("mulacc", "constant_sub", [op("Mul"), op("SubImm")], [op("Madd"), op("Msub")])
+for fn in ("choose", "choose_hint"):
+    expect("select", fn, [op("CmpImm"), op("Csel")], [op("Cset")])
+expect("select", "choose_shared", [op("Cset"), op("Csel")])
+for fn in ("float_ordered", "float_unordered"):
+    expect("select", fn, [op("FCmp"), op("Csel")], [op("Cset")])
+expect("select", "float_composite", [op("FCmp"), op("Cset"), op("Csel")])
+for fn in ("load_pair", "interleaved", "reverse_pair", "narrow_pair", "float_pair"):
+    expect("pairs", fn, [op("Ldp")], [op("Ldr")])
+expect("pairs", "store_pair", [op("Stp")], [op("Str")])
+for fn in ("load_gap", "different_bases"):
+    expect("pairs", fn, [op("Ldr")], [op("Ldp")])
+# Volatile and atomic loads, and an integer load beside a floating one, are never combined.
+for fn in ("volatile_pair", "mixed_pair"):
+    expect("pairs", fn, [op("Ldr")], [op("Ldp")])
+expect("pairs", "atomic_pair", [op("Ldar")], [op("Ldp")])
+expect("leaf", "plain_leaf", [op("Ret")], [op("StpFpLr"), op("MovFp"), op("LdpFpLr"), op("SpAdjust")])
+expect("leaf", "slot_leaf", [op("StpFpLr"), op("LdrFrame"), op("StrFrame"), op("LdpFpLr")])
+expect("leaf", "stack_arg", [op("StpFpLr"), r"Ldr/64 .*x29", op("LdpFpLr")])
+expect("leaf", "asm_leaf", [op("StpFpLr"), op("InlineAsm"), op("LdpFpLr")])
+expect("leaf", "saved_leaf", [op("StpFpLr"), op("SpStore"), op("SpLoad"), op("LdpFpLr")])
+expect("leaf", "nonleaf", [op("StpFpLr"), op("Bl"), op("LdpFpLr")])
+# R6, narrow selection: a signed i32 checked add or subtract uses the 32-bit flag-setting form and branches on vs;
+# nsw and unsigned constant division skip the canonicalising extension. The entry canonicalisation of the parameters
+# comes before each operation, so each forbidden shape looks after the operation.
+for clean in (0, 1):
+    expect("narrow", "sadd32", [r"^  Adds/32 ", op("Bcond")], [r"^  Adds/64", op("Cmp"), op("Cset")], clean)
+    expect("narrow", "ssub32", [r"^  Subs/32 ", op("Bcond")], [r"^  Subs/64", op("Cmp"), op("Cset")], clean)
+    expect("narrow", "sadd32_value", [r"^  Adds/32 ", op("Cset")], [r"^  Adds/64", op("Cmp")], clean)
+    expect("narrow", "ssub32_value", [r"^  Subs/32 ", op("Cset")], [r"^  Subs/64", op("Cmp")], clean)
+    expect("narrow", "wrap_add32", [r"^  Add/64[\s\S]*^  Sbfm/"], [], clean)
+    expect("narrow", "nsw_add32", [r"^  Add/64"], [r"^  Add/64[\s\S]*^  Sbfm/"], clean)
+    expect("narrow", "nsw_mul16", [r"^  Mul/64"], [r"^  Mul/64[\s\S]*^  Sbfm/"], clean)
+    expect("narrow", "nsw_sub8", [r"^  Sub/64"], [r"^  Sub/64[\s\S]*^  Sbfm/"], clean)
+    expect("narrow", "urem7", [r"^  Msub/64"], [r"^  Msub/64[\s\S]*^  Sbfm/"], clean)
+    expect("narrow", "udiv3", [r"^  Umulh/64"], [r"^  Umulh/64[\s\S]*^  Sbfm/"], clean)
+    expect("narrow", "udiv1", [r"^  Ubfm/64[\s\S]*^  Sbfm/"], [], clean)
 for problem in errors:
     print("INVALID: " + problem)
 for problem in defects:
@@ -320,8 +388,10 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
       exit 1
     fi
   done
-  for key in branches memory immediates overflow deferred; do
-    if ! ./bin/iyi build -o "$(native_path "$WORK/$key.hosted$EXE")" "$(native_path "$FIX/$key.iyi")" >"$WORK/$key.hosted.log" 2>&1; then
+  for key in branches memory immediates overflow deferred indexed division mulacc select pairs leaf; do
+    source="$FIX/$key.iyi"
+    [ "$key" != division ] || source="$WORK/division.iyi"
+    if ! ./bin/iyi build -o "$(native_path "$WORK/$key.hosted$EXE")" "$(native_path "$source")" >"$WORK/$key.hosted.log" 2>&1; then
       cat "$WORK/$key.hosted.log"
       fail "$key: hosted twin did not build"
       continue
@@ -340,9 +410,31 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
         parity_ok=0
         fail "$key: clean=$mode differs from hosted"
       fi
+      if [ "$key" = pairs ] && ! IYI_NATIVE_REGALLOC=pin check_output "$DRV" "$mode" "$key"; then
+        parity_ok=0
+        fail "$key: pin allocator clean=$mode differs from hosted"
+      fi
     done
     [ "$parity_ok" -eq 0 ] || echo "parity: $key (clean=0,1)"
   done
+  # R6: narrow overflow, wrap, nsw and unsigned constant division, against the hosted twin.
+  if ! ./bin/iyi build -o "$(native_path "$WORK/narrow.hosted$EXE")" "$(native_path "$FIX/narrow.iyi")" >"$WORK/narrow.hosted.log" 2>&1; then
+    cat "$WORK/narrow.hosted.log"
+    fail "narrow: hosted twin did not build"
+  elif ! bounded_run 20 "$WORK/narrow.hosted$EXE" "$WORK/expected.narrow"; then
+    fail "narrow: hosted twin could not be observed"
+  elif [ "$(cat "$WORK/expected.narrow.status")" != 0 ]; then
+    fail "narrow: hosted twin exited nonzero"
+  else
+    parity_ok=1
+    for mode in 0 1; do
+      if ! check_output "$DRV" "$mode" narrow; then
+        parity_ok=0
+        fail "narrow: clean=$mode differs from hosted"
+      fi
+    done
+    [ "$parity_ok" -eq 0 ] || echo "parity: narrow (clean=0,1)"
+  fi
 else
   host_limited "Darwin objects cannot be linked or executed on $HOST_ID"
 fi
@@ -408,6 +500,36 @@ if ! prove_mutation "unsigned immediate shift: omit zero-extension" \
 fi
 [ ! -e "$MUTATION_INVALID" ] || fail "unsigned immediate shift mutation had invalid setup"
 
+# Broken copies that hosted parity cannot see (paired volatile, acquire or mixed-class loads) or that only macOS runs
+# (the unsigned i32 overflow form, a negative divisor's sign): each changes a MIR shape the checks hold on every host.
+check_shape_mutant() {
+  local mutant="$WORK/mutant.shape$EXE" rc=0
+  if ! build_driver "$mutant"; then
+    cat "$WORK/build.$(basename "$mutant").log"
+    touch "$MUTATION_INVALID"
+    return 2
+  fi
+  "$PY" "$(native_path "$WORK/check_mir.py")" "$(native_path "$mutant")" "$(native_path "$FIX")" || rc=$?
+  [ "$rc" -le 1 ] || touch "$MUTATION_INVALID"
+  return "$rc"
+}
+prove_shape_mutation() {
+  local label=$1 old=$2 new=$3
+  rm -f "$MUTATION_INVALID"
+  if ! prove_mutation "$label" src/compiler/native/aarch64/isel.iyi "$old" "$new" -- check_shape_mutant; then
+    fail "mutation was not caught: $label"
+  fi
+  [ ! -e "$MUTATION_INVALID" ] || fail "mutation check had invalid setup: $label"
+}
+prove_shape_mutation "pair: two volatile loads become one Ldp" 'a.volatile || b.volatile || ' ''
+prove_shape_mutation "pair: two acquire loads become one Ldp" \
+  ' || a.ordering != Ordering::NotAtomic || b.ordering != Ordering::NotAtomic' ''
+prove_shape_mutation "pair: an integer load and a floating load share one Ldp" ' && ta.float? == tb.float?' ''
+prove_shape_mutation "narrow overflow: an unsigned i32 add tests the signed V flag" \
+  'elsif t.bits == 32 && form.signed && !form.mul' 'elsif t.bits == 32 && !form.mul'
+prove_shape_mutation "division: a negative divisor leaves the quotient's sign unflipped" \
+  'sign = binop(MOp::Eor, sign, const_gpr(-1_i64)) if raw < 0_i64' 'sign = binop(MOp::Eor, sign, const_gpr(0_i64)) if raw < 0_i64'
+
 echo "== 4. mutation proofs"
 if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_fold_mutation "fusion: wrong comparison condition" src/compiler/native/aarch64/isel.iyi '        bc.cond = int_cond(cmp.aux_int) # fold-compare-condition' '        bc.cond = cond_eq # fold-compare-condition' branches
@@ -415,6 +537,15 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_fold_mutation "immediate: accept an out-of-range value" src/compiler/native/aarch64/fold.iyi '  value >= -4095_i64 && value <= 4095_i64 # fold-immediate-range' '  value >= -4095_i64 && value <= 4096_i64 # fold-immediate-range' immediates
   prove_fold_mutation "inversion: leave zero branch unchanged" src/compiler/native/target.iyi '      inst.opcode = MOp::Cbnz.value.to_i32 # invert-zero-branch' '      inst.opcode = inst.opcode # invert-zero-branch' branches
   prove_fold_mutation "deferred: overflow leaf is not a bit test" src/compiler/native/aarch64/isel.iyi '          if other.is_a?(Inst) && @deferred[other]? == DeferredKind::BitTest && bit_test(other) >= 0 # deferred-bit-test' '          if other.is_a?(Inst) && @deferred.has_key?(other) # deferred-bit-test' deferred
+  prove_fold_mutation "indexed: omit access-size scale" src/compiler/native/aarch64/encode.iyi '    base = base | 0x1000_i64 if inst.size > 8 # indexed-access-scale' '    base = base | 0_i64 if inst.size > 8 # indexed-access-scale' indexed
+  prove_fold_mutation "division: reciprocal constant off by one" src/compiler/native/aarch64/fold.iyi '  multiplier = quotient &+ 1_u64 # division-magic' '  multiplier = quotient &+ 2_u64 # division-magic' division
+  prove_fold_mutation "multiply-subtract: exchange the addend" src/compiler/native/aarch64/isel.iyi '    m.uses << vop(addend) # fused-mul-addend' '    m.uses << vop(a)
+    a = addend # fused-mul-addend' mulacc
+  prove_fold_mutation "select: exchange conditional arms" src/compiler/native/aarch64/isel.iyi '        regs << csel_cond(tv[k], fv[k], cond) # select-arms' '        regs << csel_cond(fv[k], tv[k], cond) # select-arms' select
+  prove_fold_mutation "pair: accept the wrong second offset" src/compiler/native/aarch64/isel.iyi '    return false unless high == low + scale # pair-adjacent-offset' '    return false unless high == low + scale * 2_i64 # pair-adjacent-offset' pairs
+  prove_fold_mutation "narrow overflow: branch on the wrong flag" src/compiler/native/aarch64/isel.iyi 'cond = cond_vs # narrow-overflow-cond' 'cond = cond_vc # narrow-overflow-cond' narrow
+  prove_fold_mutation "narrow wrap: skip the extension of a plain add" src/compiler/native/aarch64/isel.iyi 'if (op == Op::Add || op == Op::Sub || op == Op::Mul) && i.aux_int & 2_i64 != 0_i64 && t.int? && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon' 'if (op == Op::Add || op == Op::Sub || op == Op::Mul) # nsw-skip-canon' narrow
+  prove_fold_mutation "leaf: discard a required slot frame" src/compiler/native/frame.iyi '  return false unless f.slots.empty? # frameless-no-slots' '  return false unless true # frameless-no-slots' leaf
 else
   host_limited "runtime selector mutation proofs (macOS arm64)"
 fi

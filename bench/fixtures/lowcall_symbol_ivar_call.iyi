@@ -1,0 +1,22 @@
+# Hosted types each instance-variable initializer in full before the definition probes, the defs its calls reach
+# included (InstanceVarsInitializerVisitor), so `:from_def`, which `K.made` holds, is numbered before `:in_def`,
+# which the probe of `K.other` (written first) types.
+class K
+  @iv : Symbol = K.made
+
+  def iv : Symbol
+    @iv
+  end
+
+  def self.other : Symbol
+    :in_def
+  end
+
+  def self.made : Symbol
+    x = :from_def
+    x
+  end
+end
+
+e = K.new.iv
+f = K.other

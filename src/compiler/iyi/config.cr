@@ -84,9 +84,19 @@ module Iyi
     end
 
     @@host_target : Iyi::Codegen::Target?
+    @@host_target_env : {String?, String?}?
 
+    # Remembered, but only for the environment it was worked out under: a
+    # macOS target reads `MACOSX_DEPLOYMENT_TARGET` and `SDKROOT`, and a build
+    # daemon works it out before it forks a child that takes its client's
+    # environment. The child then compiled for the daemon's deployment target
+    # and looked for the daemon's prelude analysis under it.
     def self.host_target : Iyi::Codegen::Target
-      @@host_target ||= begin
+      if (target = @@host_target) && (!target.macos? || @@host_target_env == macos_target_env)
+        return target
+      end
+
+      @@host_target = target = begin
         target = Iyi::Codegen::Target.new({{env("IYI_CONFIG_TARGET")}} || LLVM.default_target_triple)
 
         if target.linux?
@@ -115,7 +125,7 @@ module Iyi
           # override first, else the component-wise minimum of the resolved macOS
           # SDK version and OS product version. If neither is available, LLVM's
           # default triple is kept.
-          if min_version = ENV["MACOSX_DEPLOYMENT_TARGET"]?
+          if min_version = macos_target_env[0]
             triple = "#{target.architecture}-#{target.vendor}-macosx#{min_version}"
             target = Iyi::Codegen::Target.new(triple)
           else
@@ -130,6 +140,15 @@ module Iyi
 
         target
       end
+      @@host_target_env = macos_target_env if target.macos?
+      target
+    end
+
+    # Past the build's recorder, as `Compiler.default_linker` reads `CC`: both
+    # are the linker's environment (`BuildInputs::CHILD_ENV`), which a stale
+    # recorder keeps out of the compiler's fingerprint.
+    private def self.macos_target_env : {String?, String?}
+      {Crystal::System::Env.get("MACOSX_DEPLOYMENT_TARGET"), Crystal::System::Env.get("SDKROOT")}
     end
 
     def self.linux_runtime_libc

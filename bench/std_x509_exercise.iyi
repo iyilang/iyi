@@ -542,26 +542,14 @@ cost_refused X509.verify(made("ring leaf", "Ring", leaf_key.public_key_info, rin
   "no chain from CN=ring leaf within 100 signature checks", "five intermediates signing each other under 200 constraints each"
 # The seven intermediates above hold one key, so their 100 candidates are
 # eight signatures to check - the leaf's and each intermediate's, under
-# that key - and the rest are answered from those. Nothing counts them
-# but the clock: the search is held to 40 times one check, the quickest
-# of three against the quickest of five, where 100 checks took 100 times.
+# that key - and the rest are answered from those, whatever the order the
+# search weighs them in. `X509.signature_checks` counts the checks made.
 fan_leaf = cert(FAN_LEAF)
 fan_certs = FAN.map { |h| cert(h) }
-one = 0.0
-5.times do |i|
-  started = Time.monotonic
-  fan_leaf.signed_by?(fan_certs[0])
-  took = (Time.monotonic - started).total_milliseconds
-  one = took if i == 0 || took < one
-end
-all = 0.0
-3.times do |i|
-  started = Time.monotonic
-  X509.verify(fan_leaf, fan_certs, [cert(FAN_ROOT)], "www.example.com", NOW)
-  took = (Time.monotonic - started).total_milliseconds
-  all = took if i == 0 || took < all
-end
-check all < one * 40.0, "seven intermediates under one key, answered together: the search took #{all} ms, one signature check #{one} ms"
+before = X509.signature_checks
+X509.verify(fan_leaf, fan_certs, [cert(FAN_ROOT)], "www.example.com", NOW)
+checked = X509.signature_checks - before
+check checked == 8, "seven intermediates under one key, answered together: the search checked #{checked} signatures, not 8"
 # An RSA key past 8192 bits, in the leaf and in an issuer; one of 8192
 # bits is held.
 cost_refused X509.verify(made("big leaf", "Work Root", rsa_info(8193), root_key, 30, [alt_names(["big.example"])]), [] of Certificate, [work_root], "big.example", NOW),

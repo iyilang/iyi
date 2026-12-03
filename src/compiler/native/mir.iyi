@@ -153,6 +153,12 @@ pub enum MOp
   Cbnz       # branch to target when uses[0] is nonzero
   Tbz        # branch when bit imm of uses[0] is zero
   Tbnz       # branch when bit imm of uses[0] is one
+  LdrReg     # dst <- [uses[0] + uses[1] * access size]
+  StrReg     # [uses[1] + uses[2] * access size] <- uses[0]
+  Madd       # dst <- uses[0] + uses[1] * uses[2]
+  Neg        # dst <- -uses[0]
+  Ldp        # two defs <- [uses[0] + imm], then the adjacent element
+  Stp        # [uses[2] + imm] <- uses[0], then uses[1]
 end
 
 pub class Operand
@@ -272,6 +278,7 @@ pub class MInst
   property call : Bool
   property terminator : Bool
   property asm : AsmBody?
+  property eh_state : Int32 # an invoke's call: its state in the Windows C++ exception tables; -1 for any other
 
   def initialize(@opcode : Int32)
     @size = 64
@@ -289,16 +296,21 @@ pub class MInst
     @call = false
     @terminator = false
     @asm = nil
+    @eh_state = -1
   end
 end
 
 pub class MBlock
-  getter index : Int32
+  property index : Int32
   getter name : String
   property insts : Array(MInst)
+  property funclet : Int32         # -1: the function's own code; k: the Windows exception funclet k (MFunction#eh)
+  property eh_succs : Array(Int32) # where control resumes after the unwinder takes it from an invoke here: liveness only
 
   def initialize(@index : Int32, @name : String)
     @insts = [] of MInst
+    @funclet = -1
+    @eh_succs = [] of Int32
   end
 end
 
@@ -342,6 +354,61 @@ pub class JumpTable
   end
 end
 
+# The Windows exception data of a function whose handlers are funclets (AMD64.md, "Exception funclets"). The
+# selector fills the funclets, the handlers, the unwind map and the try map; the frame layout fills each funclet's
+# saves, allocation and ParentFrameOffset, and the rbp offset of the parent's body.
+pub class EhFunclet
+  property entry : Int32               # its first MIR block
+  getter catch : Bool                  # a catch funclet, else a cleanup
+  getter base_state : Int32            # the state of its own code: its handler's for a catch, -1 for a cleanup
+  property gprs : Array(Int32)         # the callee-saved general registers its prologue pushes after rbp
+  property fprs : Array(Int32)         # the callee-saved xmm registers it stores
+  property alloc : Int64               # what its prologue subtracts from rsp
+  property parent_frame_offset : Int64 # where its prologue stored rdx, above its rsp after the prologue
+
+  def initialize(@entry : Int32, @catch : Bool, @base_state : Int32)
+    @gprs = [] of Int32
+    @fprs = [] of Int32
+    @alloc = 0_i64
+    @parent_frame_offset = 0_i64
+  end
+end
+
+# One handler of a try: a catchpad's adjectives, type descriptor (the symbol, or -1 for a catch-all), catch object
+# (a frame slot, or -1) and funclet.
+pub class EhHandler
+  getter adjectives : Int64
+  getter type_sym : Int32
+  getter catch_slot : Int32
+  getter funclet : Int32
+
+  def initialize(@adjectives : Int64, @type_sym : Int32, @catch_slot : Int32, @funclet : Int32)
+  end
+end
+
+# One row of the try map: a catchswitch's try states, the last state of its handlers, and the handlers.
+pub class EhTry
+  getter try_low : Int32
+  getter try_high : Int32
+  getter catch_high : Int32
+  getter handlers : Array(EhHandler)
+
+  def initialize(@try_low : Int32, @try_high : Int32, @catch_high : Int32, @handlers : Array(EhHandler))
+  end
+end
+
+pub class EhInfo
+  getter funclets : Array(EhFunclet)
+  getter unwind_map : Array({Int32, Int32}) # per state: the state it unwinds to, and the cleanup funclet or -1
+  getter tries : Array(EhTry)
+  getter unwind_help : Int32  # the frame slot the prologue sets to -2
+  property parent_rbp : Int64 # rbp minus rsp in the parent's body
+
+  def initialize(@funclets : Array(EhFunclet), @unwind_map : Array({Int32, Int32}), @tries : Array(EhTry), @unwind_help : Int32)
+    @parent_rbp = 0_i64
+  end
+end
+
 pub class MFunction
   getter name : String
   property blocks : Array(MBlock)
@@ -354,6 +421,13 @@ pub class MFunction
   property naked : Bool               # a naked body: no prologue, epilogue, probe or callee-saved save
   property isa : Int32                # the target whose opcode enum MInst#opcode holds (target.iyi)
   property regs : RegFile?            # the target's register sets, set by the selector (target.iyi: regs_of)
+  property eh : EhInfo?               # Windows exception funclets and their tables, or nil
+
+  # Hoisted literals can be rebuilt at each use instead of occupying a spill slot.
+  property vreg_remat : Array(Int64)
+  property vreg_rematerializable : Array(Bool)
+  # A negative count retains every target scratch register until allocation chooses a count.
+  property spill_count : Int32
 
   def initialize(@name : String)
     @blocks = [] of MBlock
@@ -366,11 +440,17 @@ pub class MFunction
     @naked = false
     @isa = 0
     @regs = nil
+    @vreg_remat = [] of Int64
+    @vreg_rematerializable = [] of Bool
+    @spill_count = -1
+    @eh = nil
   end
 
   def new_vreg(cls : RegClass) : Int32
     @vreg_classes << cls
     @vreg_pointer << false
+    @vreg_remat << 0_i64
+    @vreg_rematerializable << false
     @vreg_classes.size - 1
   end
 

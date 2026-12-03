@@ -1,0 +1,6 @@
+@[Unsafe("a second marked module, which sorts before main")]
+module helper
+
+pub def twice(n : Int32) : Int32
+  n * 2
+end

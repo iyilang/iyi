@@ -99,15 +99,12 @@ module Iyi
 
     property entries : Array(String)
 
-    # The directory a relative entry — `lib`, above all — is resolved against.
-    #
-    # Captured at construction, and settable because of the daemon: a
-    # preanalysed prelude is built in the daemon's directory and adopted by a
-    # build running somewhere else, and it carried this with it. `require
-    # "kemal"` then looked for `lib/kemal` beside the daemon and reported "can't
-    # find file", which is every shard-using project built from anywhere but the
-    # daemon's own directory.
-    property current_dir : String
+    # The directory a relative entry — `lib`, above all — is resolved against,
+    # captured at construction. A build that adopts a daemon's preanalysed
+    # prelude makes its own path rather than keep the daemon's, whose
+    # directory is the daemon's: `require "kemal"` looked for `lib/kemal`
+    # beside the daemon and reported "can't find file".
+    getter current_dir : String
 
     # What was searched, in order. A "can't find file" that does not name
     # the path it looked down is a question rather than an answer.

@@ -1,0 +1,13 @@
+# A constant's assignment Path is bound to its value (hosted type_assign(Path)): it takes the value's type when a
+# read types the value, before or after the assignment is visited, and stays untyped when nothing reads it.
+def early : Int32
+  LATE
+end
+
+first = LATER
+LATE   = 3
+NAME   = "n"
+LATER  = 4_i64
+UNREAD =  5_u8
+x = NAME
+y = early

@@ -28,7 +28,7 @@ import compiler/lower/typer::{LowerTyper}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{Type}
 import compiler/lower/type_id::{LowerTypeIds}
-import compiler/semantic/closures::{ClosureFacts}
+import compiler/semantic/closures::{ClosureFacts, ClosureFrame}
 import compiler/lower/globals::{LowerGlobals}
 import compiler/semantic/spawn_placement::{SpawnAnalysis}
 
@@ -68,6 +68,9 @@ pub class LowerContext
   getter type : Type?
   getter vars : Hash(String, LowerVar)
   property return_type : Type?
+  # The caller's slot a result passed indirectly is written into, the function's last parameter (hosted
+  # Context#indirect_return); nil when the function returns its value. A block inlined here keeps it.
+  property indirect_return : Value?
   # True for the unit that begin_main_function makes (`__crystal_main`): a return there has no def to leave.
   property top_level : Bool
   # The union type of each variable the function's body assigns more than one type (the analysis's
@@ -90,6 +93,10 @@ pub class LowerContext
   property next_phi : BranchPhi?
   property block_node : ASTNode?
   property block_context : LowerContext?
+  # On a block's context (the call's `block_ctx`): the block's closure frame, whose captured variables each yield
+  # allocates anew, and the context that closure's parent pointer reads (hosted Context#closure_parent_context).
+  property block_closure : ClosureFrame?
+  property closure_parent_context : LowerContext?
   # AST identities mark the ensure boundary for the corresponding control exit.
   property return_target : ASTNode?
   property break_target : ASTNode?
@@ -103,6 +110,7 @@ pub class LowerContext
 
   def initialize(@fun : Function, @fun_type : IrType, @type : Type?, @vars : Hash(String, LowerVar))
     @return_type = nil
+    @indirect_return = nil
     @top_level = false
     @var_unions = nil
     @nil_resets = nil
@@ -118,6 +126,8 @@ pub class LowerContext
     @next_phi = nil
     @block_node = nil
     @block_context = nil
+    @block_closure = nil
+    @closure_parent_context = nil
     @return_target = nil
     @break_target = nil
     @next_target = nil
@@ -190,8 +200,6 @@ pub class Lowerer
   # The hosted `@strings`: the program's pointer to each literal, by text. Under iyi's
   # layout that pointer is the object past the header word, not the global.
   property strings : Hash(String, Value)
-  # The hosted `@symbols_by_index`: the program's symbol names in index order (a symbol literal is its index).
-  property symbol_names : Array(String)
   # The type id of String, which its constants carry first (the hosted `llvm_id.type_id(program.string)`).
   property string_type_id : Int32
   # The type ids of the program (the hosted `llvm_id`), numbered by codegen_program before any function is lowered.
@@ -259,7 +267,6 @@ pub class Lowerer
     @loop_break = nil
     @loop_target = nil
     @strings = Hash(String, Value).new
-    @symbol_names = [] of String
     @string_type_id = 0
     @type_ids = LowerTypeIds.new
     @globals = LowerGlobals.new

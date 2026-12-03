@@ -1,0 +1,63 @@
+# `responds_to?` of a receiver that is not a variable still runs the receiver, once: as a folded
+# condition, as a value, and as a statement (hosted cleanup_transformer.cr:
+# transform_is_a_or_responds_to keeps the receiver ahead of the literal the test becomes).
+# The status is the number of the first check that read another value, that number plus 100
+# when the count of calls differs, 0 otherwise.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Node
+  def available : Bool
+    true
+  end
+end
+
+class Counter
+  def initialize(@calls : Int32)
+  end
+
+  def node : Node
+    @calls = @calls &+ 1
+    Node.new
+  end
+
+  def calls : Int32
+    @calls
+  end
+end
+
+def seen(node : Node?) : Int32
+  node ? 1 : 2
+end
+
+def as_condition(counter : Counter, spare : Node) : Int32
+  seen(counter.node.responds_to?(:available) ? nil : spare)
+end
+
+def as_missing_condition(counter : Counter, spare : Node) : Int32
+  seen(counter.node.responds_to?(:missing) ? spare : nil)
+end
+
+def as_value(counter : Counter) : Int32
+  can = counter.node.responds_to?(:available)
+  can ? 1 : 2
+end
+
+def as_statement(counter : Counter) : Int32
+  counter.node.responds_to?(:available)
+  3
+end
+
+def expect(code : Int32, got : Int32, want : Int32, counter : Counter, calls : Int32) : Nil
+  LibC.exit(code) unless got == want
+  LibC.exit(code &+ 100) unless counter.calls == calls
+end
+
+spare = Node.new
+counter = Counter.new(0)
+expect(1, as_condition(counter, spare), 2, counter, 1)
+expect(2, as_missing_condition(counter, spare), 2, counter, 2)
+expect(3, as_value(counter), 1, counter, 3)
+expect(4, as_statement(counter), 3, counter, 4)
+LibC.exit(0)

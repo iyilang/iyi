@@ -98,14 +98,24 @@ end
 
 # The registers that carry a result. The C rule is rax then rdx, and xmm0 then xmm1 (psABI 3.2.3); Win64 returns in
 # rax or xmm0 alone. The internal convention (lower.iyi) returns one leaf per register and takes as many result
-# registers of a class as the convention has argument registers of it, so System V lists six and eight: the C
-# registers first, then caller-saved registers in a fixed order.
+# registers of a class as the convention has argument registers of it, so System V lists six and eight, and Win64
+# four and four: the C registers first, then caller-saved registers in a fixed order.
 pub def sysv_integer_results : Array(Int32)
   return [rax, rdx, rcx, rsi, rdi, r8]
 end
 
 pub def sysv_sse_results : Array(Int32)
   return [xmm(0), xmm(1), xmm(2), xmm(3), xmm(4), xmm(5), xmm(6), xmm(7)]
+end
+
+# Win64's volatile registers that are not the spill scratch registers: rax, then rdx, rcx and r8. xmm0..xmm3 are
+# the volatile xmm registers that are not scratch.
+pub def win64_integer_results : Array(Int32)
+  return [rax, rdx, rcx, r8]
+end
+
+pub def win64_sse_results : Array(Int32)
+  return [xmm(0), xmm(1), xmm(2), xmm(3)]
 end
 
 # Never allocated and not spill scratch: the stack pointer and the frame pointer.
@@ -122,7 +132,7 @@ pub def x86_64_target(windows : Bool) : TargetDesc
   format = windows ? ObjFormat::Coff : ObjFormat::Elf
   tls = windows ? TlsForm::WindowsTlsIndex : TlsForm::LocalExec
   if windows
-    return TargetDesc.new(name, false, format, 64, 16_i64, win64_integer_args, win64_sse_args, rcx, 8_i64, 0, false, win64_callee_saved, win64_caller_saved, scratch_gprs, win64_scratch_fprs, rbp, -1, tls, isa_amd64, [rax], [xmm(0)], rax, reserved_regs, 16_i64)
+    return TargetDesc.new(name, false, format, 64, 16_i64, win64_integer_args, win64_sse_args, rcx, 8_i64, 0, false, win64_callee_saved, win64_caller_saved, scratch_gprs, win64_scratch_fprs, rbp, -1, tls, isa_amd64, win64_integer_results, win64_sse_results, rax, reserved_regs, 16_i64)
   end
   TargetDesc.new(name, false, format, 64, 16_i64, sysv_integer_args, sysv_sse_args, rdi, 16_i64, 0, false, sysv_callee_saved, sysv_caller_saved, scratch_gprs, sysv_scratch_fprs, rbp, -1, tls, isa_amd64, sysv_integer_results, sysv_sse_results, rax, reserved_regs, 16_i64)
 end
@@ -244,6 +254,22 @@ end
 
 pub def loc_memory : Int32
   5
+end
+
+# The kinds the Win64 walk adds. `loc_win64_ref` is an argument passed by reference: the caller copies the value
+# into its own frame and passes the copy's address, in `reg` or, when `reg` is -1, in the 8-byte stack slot at
+# `offset`. `loc_win64_xmm128` is an i128 result: the 16 bytes of xmm0, low half first.
+pub def loc_win64_ref : Int32
+  6
+end
+
+pub def loc_win64_xmm128 : Int32
+  7
+end
+
+# The bytes above the return address that a Win64 caller reserves for the callee, whatever the callee takes.
+pub def win64_shadow_bytes : Int64
+  32_i64
 end
 
 def round_up8(n : Int64) : Int64
@@ -379,4 +405,83 @@ pub def sysv_assign_return(layout : DataLayout, desc : TargetDesc, t : IrType) :
     k = k + 1
   end
   acc
+end
+
+# ---- the Win64 C-convention walk ----------------------------------------------------------------------------
+
+# Assigns every argument of a C call under Win64 (Microsoft x64 calling convention, "Parameter passing"). Argument
+# i has slot i, whatever came before it: the first four slots are rcx rdx r8 r9 for an integer or a pointer and
+# xmm0..xmm3 for a float or a double, and slot i from the fifth on is the 8 bytes at 8 * i in the outgoing area.
+# The first four slots have 32 bytes there too, which the caller reserves and the callee may write (the shadow
+# space), so the area is never under 32 bytes and every offset here counts from its start.
+#   - an aggregate of 1, 2, 4 or 8 bytes travels by value in its slot, in the integer register even when it holds
+#     a float; any other aggregate, and an i128, by the address of a copy the caller makes (loc_win64_ref)
+#   - an sret pointer is the first argument: rcx, slot 0
+#   - a byval argument is the address of a copy the caller makes; here it is the pointer it is typed as, and the
+#     selector makes the copy (LLVM, X86CallingConv.td: CCIfByVal<CCPassIndirect<i64>> for Win64)
+#   - a floating-point argument of a variadic call is also copied into its slot's integer register, by the
+#     selector (amd64/isel.iyi)
+# An integer over 128 bits is refused by name.
+pub def win64_assign_call(layout : DataLayout, desc : TargetDesc, params : Array(IrType), sret_first : Bool) : CallAssignment | String
+  args = [] of Array(LeafLoc)
+  i = 0
+  while i < params.size
+    t = params[i]
+    in_reg = i < desc.integer_args.size
+    off = 8_i64 * i.to_i64 # win64-stack-slot
+    if t.float?
+      if in_reg
+        args << [LeafLoc.new(1, desc.fp_args[i], -1_i64, t.bits, true, t)] # win64-positional-xmm
+      else
+        args << [LeafLoc.new(2, -1, off, t.bits, true, t)]
+      end
+    elsif (t.int? && t.bits == 128) || (aggregate?(t) && !win64_by_value(layout.alloc_size(t))) # win64-by-reference
+      args << [LeafLoc.new(loc_win64_ref, in_reg ? desc.integer_args[i] : -1, in_reg ? -1_i64 : off, 64, false, t)]
+    elsif t.int? && t.bits > 64
+      return "an #{t} argument is not lowered for x86_64"
+    elsif t.int? || t.pointer?
+      bits = t.int? ? t.bits : 64
+      if in_reg
+        args << [LeafLoc.new(0, desc.integer_args[i], -1_i64, bits, false, t)]
+      else
+        args << [LeafLoc.new(2, -1, off, bits, false, t)]
+      end
+    elsif aggregate?(t)
+      if in_reg
+        args << [LeafLoc.new(loc_eightbyte_gpr, desc.integer_args[i], 0_i64, 64, false, t)]
+      else
+        args << [LeafLoc.new(loc_memory, -1, off, 0, false, t)]
+      end
+    else
+      return "an argument of type #{t} is not lowered for x86_64"
+    end
+    i = i + 1
+  end
+  stack = 8_i64 * params.size.to_i64
+  stack = win64_shadow_bytes if stack < win64_shadow_bytes # win64-shadow-space
+  CallAssignment.new(args, stack, sret_first)
+end
+
+# The return convention of a C result under Win64: rax for an integer, a pointer and an aggregate of 1, 2, 4 or 8
+# bytes, and xmm0 for a float or a double. An i128 comes back in xmm0 whole, which is what clang returns an
+# `__int128` in for this target (clang, lib/CodeGen/Targets/X86.cpp, WinX86_64ABIInfo::classify). Any other
+# aggregate is returned through sret, which the IR states with an sret parameter; asking for its register is a
+# refusal.
+pub def win64_assign_return(layout : DataLayout, desc : TargetDesc, t : IrType) : Array(LeafLoc) | String
+  return [] of LeafLoc if t.void?
+  if t.float?
+    return [LeafLoc.new(1, desc.fp_results[0], -1_i64, t.bits, true, t)]
+  end
+  if t.int? && t.bits == 128
+    return [LeafLoc.new(loc_win64_xmm128, desc.fp_results[0], -1_i64, 128, false, t)]
+  end
+  return "an #{t} result is not lowered for x86_64" if t.int? && t.bits > 64
+  if t.int? || t.pointer?
+    return [LeafLoc.new(0, desc.integer_results[0], -1_i64, t.int? ? t.bits : 64, false, t)]
+  end
+  return "a result of type #{t} is not lowered for x86_64" unless aggregate?(t)
+  unless win64_by_value(layout.alloc_size(t))
+    return "a result of #{layout.alloc_size(t)} bytes is returned through sret: Win64 returns 1, 2, 4 or 8 bytes in rax"
+  end
+  [LeafLoc.new(loc_eightbyte_gpr, desc.integer_results[0], 0_i64, 64, false, t)]
 end

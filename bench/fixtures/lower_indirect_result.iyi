@@ -16,6 +16,10 @@ struct Large
   @o : Int64
   @p : Int64
   @q : Int64
+
+  def initialize(value : Int64)
+    @a = @b = @c = @d = @e = @f = @g = @h = @i = @j = @k = @l = @m = @n = @o = @p = @q = value
+  end
 end
 
 def make_large : Large

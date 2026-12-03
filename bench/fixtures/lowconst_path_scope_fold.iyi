@@ -1,0 +1,22 @@
+# Hosted MathInterpreter looks every path up from the namespace of the constant being folded (math_interpreter.cr:171):
+# folding B::Z reads A::X's value `Y + 1` from B, where `Y` is B::Y, so B::Z folds to 22, not 4, and the program exits
+# with 22.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+module A
+  Y = 1
+  X = Y + 1
+end
+
+module B
+  Y = 10
+  Z = A::X * 2
+end
+
+LibC.exit(B::Z)

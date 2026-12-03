@@ -1,0 +1,17 @@
+# Instance variables that only a def assigns, with no getter and no written type: the
+# hosted declarations pass guesses them from the assignments (type_guess_visitor.cr), so
+# the dump lists them after those a getter or an initialize argument declares.
+class SeminlIvarInit
+  getter kept : Int32
+
+  def initialize(source : String, @kept : Int32)
+    @source = source
+    @index = Hash(String, Int32).new
+    @slot = -1
+    @name = "seminl"
+  end
+
+  def later : Nil
+    @late = 1.5
+  end
+end

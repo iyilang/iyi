@@ -1535,8 +1535,8 @@ prove_mutation "@type names the wrong class" "$INTERP" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "TypeNode#name appends a character" "$METHODS" \
-  "return MacroId.new(rec.as(TypeNode).name)" \
-  "return MacroId.new(rec.as(TypeNode).name + \"X\")" \
+  "        return MacroId.new(name)" \
+  "        return MacroId.new(name + \"X\")" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

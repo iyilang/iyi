@@ -1704,12 +1704,9 @@ module Iyi
     getter(literal_expander) { LiteralExpander.new self }
 
     # Returns a `IyiPath` for this program.
-    # Settable, not only readable, and the reason is that this is a **struct**.
-    # A build that adopts a preanalysed prelude has to move the path's working
-    # directory to its own (see `compile_with_preanalysed_prelude`), and
-    # `program.iyi_path.current_dir = ...` through a getter mutates the copy
-    # the getter returned and throws it away — silently, with the daemon still
-    # resolving `lib` beside itself.
+    # Settable, not only readable: a build that adopts a preanalysed prelude
+    # replaces the path the daemon made with one from its own environment and
+    # directory (see `compile_with_preanalysed_prelude`).
     property(iyi_path) { IyiPath.new(codegen_target: codegen_target) }
 
     # Returns a `Var` that has `Nil` as a type.
@@ -1793,6 +1790,21 @@ module Iyi
 
       predefined_constants << const
       const
+    end
+
+    # iyi: the predefined constants that copy the environment, given this
+    # process's values. A daemon makes the program from its environment and a
+    # forked build adopts it under its client's (`compile_with_preanalysed_prelude`).
+    def adopt_environment_constants : Nil
+      {
+        "CACHE_DIR"    => CacheDir.instance.dir,
+        "PATH"         => Iyi::IyiPath.default_path,
+        "LIBRARY_PATH" => Iyi::IyiLibraryPath.default_path,
+      }.each do |name, value|
+        if (const = crystal.types[name]?).is_a?(Const)
+          const.value = StringLiteral.new(value).tap(&.set_type(string))
+        end
+      end
     end
 
     # iyi: `sizeof` and its neighbours are answered from LLVM's data layout,

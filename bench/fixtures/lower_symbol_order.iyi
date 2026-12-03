@@ -1,0 +1,18 @@
+# Symbols are numbered in the order typing first meets them (hosted Program#symbols), not the order the program writes
+# them: the definition-site probes (R-2c), which stand before the program's own code, type `picked` before the class
+# method `Order.late` written above it, and both before `a = :early`. A class method's symbols are numbered too, as
+# cores' `Std::Http::Server.spawn_handler` writes `unit: :same`.
+class Order
+  def self.late(now : Bool) : Symbol
+    now ? :soon : :late
+  end
+end
+
+def picked(first : Bool) : Symbol
+  first ? :picked : :early
+end
+
+a = :early
+b = Order.late(false)
+c = picked(true)
+d = :early

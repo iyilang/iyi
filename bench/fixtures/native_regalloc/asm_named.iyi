@@ -1,0 +1,3 @@
+module asm_named
+# asm_named.ir: 0x12345 from the five named inputs, under the weighted sum 1001 of the values kept across the call.
+puts "#{1001_i64 * 1000000_i64 + 0x12345_i64}"

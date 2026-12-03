@@ -37,6 +37,7 @@ import compiler/lower/typer::{passed_by_value?}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/types::{TupleInstanceType}
 import compiler/lower/locals::{reset_nilable_locals}
+import compiler/lower/closure::{allocate_closure}
 
 # The phi of a branch whose value never arrives: a block call or a yield whose type is NoReturn. The
 # hosted `Phi#add` with a NoReturn node type (phi.cr:40-55) emits `unreachable` for every value added, and
@@ -107,6 +108,15 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
     pending_visit_node("a block with a splat argument (hosted codegen.cr: visit(Yield), splat_index)")
   end
 
+  # Hosted `malloc_closure closured_vars, block_context, block_context.closure_parent_context`: each yield makes the
+  # block's closure anew, so a proc the block body makes captures this yield's variables, not one cell every yield
+  # shares.
+  if own = caller.block_closure
+    low.context = caller
+    allocate_closure(low, own, caller.closure_parent_context)
+    low.context = frame
+  end
+
   wants = low.needs_value
   exp_values = [] of Value
   exp_types = [] of Type
@@ -161,6 +171,7 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   body.top_level = caller.top_level
   body.inherit_preempt(caller)
   body.return_type = caller.return_type
+  body.indirect_return = caller.indirect_return
   body.return_phi = caller.return_phi
   body.break_phi = frame.return_phi
   body.return_target = caller.return_target

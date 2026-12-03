@@ -1,0 +1,34 @@
+# A proc assigned to an instance variable of an @[Extern] struct: hosted codegen_assign stores its function
+# pointer after ~check_proc_is_not_closure, which the port does not build, so the port refuses the store by name.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+def raise(msg : String) : NoReturn
+  LibC.exit(98)
+end
+
+@[Extern]
+struct Cb
+  @cb : Int32 -> Int32
+  @tail : Int64
+
+  def initialize(@cb : Int32 -> Int32, @tail : Int64)
+  end
+
+  def cb=(v : Int32 -> Int32)
+    @cb = v
+  end
+
+  def tail : Int64
+    @tail
+  end
+end
+
+c = Cb.new(->(x : Int32) { x &+ 1 }, 7_i64)
+c.cb = ->(x : Int32) { x &+ 2 }
+LibC.exit(c.tail == 7_i64 ? 7 : 1)

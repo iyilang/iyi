@@ -1,0 +1,13 @@
+# A declared class variable whose declared value a later assignment replaces: hosted never types the replaced value
+# and keeps the last one as the initializer, so the non-nilable declaration has one (table: kept_x in_def first).
+class A
+  @@x : Symbol = :replaced_lit
+  @@x = :kept_x
+
+  def self.x : Symbol
+    :in_def
+  end
+end
+
+a = A.x
+x = :first

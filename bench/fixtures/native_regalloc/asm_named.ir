@@ -1,0 +1,64 @@
+; iyi-ir 1
+module "asm_named"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external i32 @printf(ptr, ...)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+@seen = internal global [5 x i64] zeroinitializer, align 16
+
+; Five inputs in the callee-saved registers the constraints name, as the thread start's clone names x19..x23 on
+; Linux (src/iyi/thread.iyi), each parameter one register past the one the reference allocator pins it to: the first
+; in x20, the last in x19. The template stores the five registers in order. Each input must reach its own register,
+; which pin broke by staging the inputs over the pinned parameters; and the five registers must be saved, since the
+; caller keeps five values in callee-saved registers across the call.
+define internal i64 @named(i64 %a, i64 %b, i64 %c, i64 %d, i64 %e) {
+entry:
+  call void (ptr, i64, i64, i64, i64, i64) asm sideeffect "stp x20, x21, [x0]; stp x22, x23, [x0, #16]; str x19, [x0, #32]", "{x0},{x20},{x21},{x22},{x23},{x19},~{memory}"(ptr @seen, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e)
+  %p1 = getelementptr [5 x i64], ptr @seen, i64 0, i64 1
+  %p2 = getelementptr [5 x i64], ptr @seen, i64 0, i64 2
+  %p3 = getelementptr [5 x i64], ptr @seen, i64 0, i64 3
+  %p4 = getelementptr [5 x i64], ptr @seen, i64 0, i64 4
+  %s0 = load i64, ptr @seen, align 8
+  %s1 = load i64, ptr %p1, align 8
+  %s2 = load i64, ptr %p2, align 8
+  %s3 = load i64, ptr %p3, align 8
+  %s4 = load i64, ptr %p4, align 8
+  %h0 = mul i64 %s0, 16
+  %h1 = add i64 %h0, %s1
+  %h2 = mul i64 %h1, 16
+  %h3 = add i64 %h2, %s2
+  %h4 = mul i64 %h3, 16
+  %h5 = add i64 %h4, %s3
+  %h6 = mul i64 %h5, 16
+  %h7 = add i64 %h6, %s4
+  ret i64 %h7
+}
+
+; 0x12345 from @named, under the weighted sum of five values that live across its call: 1001074565 for 7.
+define internal i64 @caller(i64 %x) {
+entry:
+  %v1 = mul i64 %x, 3
+  %v2 = mul i64 %x, 5
+  %v3 = mul i64 %x, 7
+  %v4 = mul i64 %x, 11
+  %v5 = mul i64 %x, 13
+  %r = call i64 (i64, i64, i64, i64, i64) @named(i64 1, i64 2, i64 3, i64 4, i64 5)
+  %w2 = mul i64 %v2, 2
+  %w3 = mul i64 %v3, 3
+  %w4 = mul i64 %v4, 4
+  %w5 = mul i64 %v5, 5
+  %s1 = add i64 %v1, %w2
+  %s2 = add i64 %s1, %w3
+  %s3 = add i64 %s2, %w4
+  %s4 = add i64 %s3, %w5
+  %big = mul i64 %s4, 1000000
+  %t = add i64 %big, %r
+  ret i64 %t
+}
+
+define i32 @main() {
+entry:
+  %r = call i64 (i64) @caller(i64 7)
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r)
+  ret i32 0
+}

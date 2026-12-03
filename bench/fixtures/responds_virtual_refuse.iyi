@@ -1,0 +1,23 @@
+# Only the subclass `Leaf` defines `available`: the hosted compiler matches the receiver's type id at
+# run time (codegen.cr: visit(RespondsTo), codegen_type_filter), which the port has not ported. It must
+# refuse by name, not fold the test to the base class's answer.
+@[Unsafe("declares the external process exit")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Plain
+end
+
+class Leaf < Plain
+  def available : Bool
+    true
+  end
+end
+
+def pick(flag : Bool) : Plain
+  flag ? Leaf.new : Plain.new
+end
+
+value = pick(true)
+LibC.exit(value.responds_to?(:available) ? 0 : 1)

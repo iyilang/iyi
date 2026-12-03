@@ -1,0 +1,18 @@
+# `@type` in a splat generic's body stars the splat variable (hosted types.cr:2231):
+# `Pack(K, *T)`, bare `Pack`. Hosted exits 15.
+class Pack(K, *T)
+  TO_S = {% if "#{@type}" == "Pack(K, *T)" %}1{% else %}0{% end %}
+  {% if @type.name.stringify == "Pack(K, *T)" %}
+    NAME = 2
+  {% else %}
+    NAME = 0
+  {% end %}
+  STRINGIFY = {% if @type.stringify == "Pack(K, *T)" %}4{% else %}0{% end %}
+  BARE      = {% if @type.name(generic_args: false).stringify == "Pack" %}8{% else %}0{% end %}
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(Pack::TO_S &+ Pack::NAME &+ Pack::STRINGIFY &+ Pack::BARE)

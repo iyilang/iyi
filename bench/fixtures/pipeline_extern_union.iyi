@@ -1,0 +1,39 @@
+# A C union under the prelude: its fields overlap at the union's first element, and the GC pointer map of a
+# union that can hold a pointer marks every word (hosted gc_scan_offsets). A C struct holds a union field.
+@[Unsafe("a C union and struct, written and read back field by field")]
+lib LibW
+  union Word
+    i : Int32
+    f : Float32
+  end
+
+  union Slot
+    p : Void*
+    n : Int64
+  end
+
+  struct Holder
+    w : Word
+    s : Slot
+    n : Int32
+  end
+end
+
+w = LibW::Word.new
+w.i = 7
+puts w.i
+s = LibW::Slot.new
+s.n = 42_i64
+puts s.n
+h = LibW::Holder.new
+h.w = w
+h.s = s
+h.n = 3
+total = 0
+3.times do |k|
+  w.i = k + 1
+  total += w.i
+end
+puts total
+puts h.w.i + h.n
+puts h.s.n

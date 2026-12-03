@@ -7,8 +7,8 @@ module compiler/semantic/math_interpreter
 # shifts past the width answer zero (or the sign). Values are kind-tagged
 # 128-bit patterns, sign-extended for signed kinds and zero-extended otherwise.
 #
-# The port refuses paths that need the program's types, calls that may expand
-# as macros, and unary negation of an unsigned kind.
+# Without a `MathPaths` the port refuses paths, which need the program's types;
+# it refuses calls that may expand as macros, and unary negation of an unsigned kind.
 #
 # Checked + - * must fit the left kind ("Arithmetic overflow"); wrapping
 # arithmetic and bitwise operators wrap to that kind. Mixed-signed division
@@ -102,10 +102,17 @@ class MathExact
   end
 end
 
+# The constants of a typed program, which a fold of a constant's value reads (the hosted `path_lookup`,
+# `lookup_type_var`): the value of the constant a path names, or an error when the path names none.
+pub trait MathPaths
+  abstract def path_value(path : Path) : ASTNode | MathError
+end
+
 pub class MathInterpreter
   getter target : NumberKind?
 
-  def initialize(@target : NumberKind? = nil)
+  def initialize(@target : NumberKind? = nil, @paths : MathPaths? = nil)
+    @open = [] of UInt64
   end
 
   def interpret(node : ASTNode) : MathResult
@@ -116,7 +123,17 @@ pub class MathInterpreter
       return interpret_call(node.as(Call))
     end
     if node.is_a?(Path)
-      return MathError.new("a constant path needs the program's types, which the port does not carry", true)
+      paths = @paths
+      return MathError.new("a constant path needs the program's types, which the port does not carry", true) if paths.nil?
+      # Hosted `interpret(Path)`: the named constant's value, interpreted in turn. A value that reaches itself is refused.
+      value = paths.as(MathPaths).path_value(node.as(Path))
+      return value.as(MathError) if value.is_a?(MathError)
+      id = value.object_id
+      return MathError.new("a constant's value reaches itself", true) if @open.includes?(id)
+      @open << id
+      result = interpret(value.as(ASTNode))
+      @open.pop
+      return result
     end
     if node.is_a?(Expressions)
       expressions = node.as(Expressions).expressions

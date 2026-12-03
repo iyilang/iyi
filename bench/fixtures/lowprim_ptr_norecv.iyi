@@ -1,0 +1,29 @@
+# A pointer primitive with no written receiver uses the frame's self, the pointer value
+# (hosted prepare_call_args, llvm_self), as the prelude's Pointer#== does with
+# `address == other.address`. Status 6: p is the same address as p (1), not as p + 1,
+# and its first element is 5.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+struct Pointer(T)
+  def same?(other : self) : Bool
+    address == other.address
+  end
+
+  def first : T
+    value
+  end
+end
+
+def go : Int32
+  p = Pointer(Int32).malloc(2_u64)
+  p.value = 5
+  q = p + 1_i64
+  r = 0
+  r = r &+ 1 if p.same?(p)
+  r = r &+ 2 if p.same?(q)
+  r &+ p.first
+end
+
+LibC.exit(go)

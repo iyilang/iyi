@@ -1,0 +1,106 @@
+module cross_target
+
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, AsmBody}
+import compiler/native/target::{isa_amd64}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/regalloc_linear::{allocate_linear, coalesce_copies, rewrite_spills}
+
+# An earlier early-clobber instruction uses the source and defines the destination. Both die there,
+# then the source is redefined and copied to the destination. The later copy must not merge the pair.
+def constrained_merge(amd64 : Bool, atomic : Bool) : Int32
+  fn = MFunction.new("constrained")
+  if amd64
+    fn.isa = isa_amd64
+    fn.regs = x86_64_target(false).regs
+  end
+  block = MBlock.new(0, "entry")
+  fn.blocks << block
+  src = fn.new_vreg(RegClass::Gpr)
+  dst = fn.new_vreg(RegClass::Gpr)
+  init = MInst.new(amd64 ? XOp::MovImm.value.to_i32 : MOp::MovImm.value.to_i32)
+  init.defs << Operand.new(OperandKind::Virtual, src)
+  block.insts << init
+  constrained = MInst.new(amd64 ? XOp::InlineAsm.value.to_i32 : (atomic ? MOp::Stxr.value.to_i32 : MOp::InlineAsm.value.to_i32))
+  constrained.defs << Operand.new(OperandKind::Virtual, dst)
+  constrained.uses << Operand.new(OperandKind::Virtual, src)
+  if atomic
+    constrained.uses << Operand.new(OperandKind::Physical, 0)
+  else
+    constrained.asm = AsmBody.new("", 1, 1, Hash(String, Int32).new, false)
+  end
+  block.insts << constrained
+  reinit = MInst.new(amd64 ? XOp::MovImm.value.to_i32 : MOp::MovImm.value.to_i32)
+  reinit.defs << Operand.new(OperandKind::Virtual, src)
+  block.insts << reinit
+  copy = MInst.new(amd64 ? XOp::Mov.value.to_i32 : MOp::Mov.value.to_i32)
+  copy.defs << Operand.new(OperandKind::Virtual, dst)
+  copy.uses << Operand.new(OperandKind::Virtual, src)
+  block.insts << copy
+  coalesce_copies(fn)
+end
+
+# An x86 two-address operation keeps its tied destination separate from its other live input.
+def tied_overlap(windows : Bool) : Int32
+  fn = MFunction.new("tied")
+  fn.isa = isa_amd64
+  fn.regs = x86_64_target(windows).regs
+  block = MBlock.new(0, "entry")
+  fn.blocks << block
+  src = fn.new_vreg(RegClass::Gpr)
+  dst = fn.new_vreg(RegClass::Gpr)
+  init = MInst.new(XOp::MovImm.value.to_i32)
+  init.defs << Operand.new(OperandKind::Virtual, src)
+  block.insts << init
+  copy = MInst.new(XOp::Mov.value.to_i32)
+  copy.defs << Operand.new(OperandKind::Virtual, dst)
+  copy.uses << Operand.new(OperandKind::Virtual, src)
+  block.insts << copy
+  add = MInst.new(XOp::Add.value.to_i32)
+  add.defs << Operand.new(OperandKind::Virtual, dst)
+  add.uses << Operand.new(OperandKind::Virtual, dst)
+  add.uses << Operand.new(OperandKind::Virtual, src)
+  block.insts << add
+  consume = MInst.new(XOp::Mov.value.to_i32)
+  consume.defs << Operand.new(OperandKind::Physical, 0)
+  consume.uses << Operand.new(OperandKind::Virtual, dst)
+  block.insts << consume
+  allocate_linear(fn)
+  return 1 if add.defs[0].reg != add.uses[0].reg || add.defs[0].reg == add.uses[1].reg
+  0
+end
+
+# Return the instruction counts for both directions through a spilled slot. An ordinary fixed GPR
+# uses a direct slot transfer; rsp and rbp must take the existing scratch-register path instead.
+def spill_copy_count(windows : Bool, reg : Int32, to_fixed : Bool) : Int32
+  fn = MFunction.new("spill")
+  fn.isa = isa_amd64
+  fn.regs = x86_64_target(windows).regs
+  block = MBlock.new(0, "entry")
+  fn.blocks << block
+  value = fn.new_vreg(RegClass::Gpr)
+  fn.vreg_home << -1
+  fn.vreg_slot << fn.frame.add_slot(8_i64, 8)
+  copy = MInst.new(XOp::Mov.value.to_i32)
+  if to_fixed
+    copy.defs << Operand.new(OperandKind::Physical, reg)
+    copy.uses << Operand.new(OperandKind::Virtual, value)
+  else
+    copy.defs << Operand.new(OperandKind::Virtual, value)
+    copy.uses << Operand.new(OperandKind::Physical, reg)
+  end
+  block.insts << copy
+  unless to_fixed
+    consume = MInst.new(XOp::Mov.value.to_i32)
+    consume.defs << Operand.new(OperandKind::Physical, 1)
+    consume.uses << Operand.new(OperandKind::Virtual, value)
+    block.insts << consume
+  end
+  rewrite_spills(fn)
+  block.insts.size
+end
+
+puts "constraints #{constrained_merge(false, true)} #{constrained_merge(false, false)} #{constrained_merge(true, false)}"
+puts "tied #{tied_overlap(false)} #{tied_overlap(true)}"
+puts "sysv #{spill_copy_count(false, 4, true)} #{spill_copy_count(false, 5, true)} #{spill_copy_count(false, 0, true)} #{spill_copy_count(false, 4, false)} #{spill_copy_count(false, 5, false)} #{spill_copy_count(false, 0, false)}"
+puts "win64 #{spill_copy_count(true, 4, true)} #{spill_copy_count(true, 5, true)} #{spill_copy_count(true, 0, true)} #{spill_copy_count(true, 4, false)} #{spill_copy_count(true, 5, false)} #{spill_copy_count(true, 0, false)}"

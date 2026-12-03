@@ -132,6 +132,11 @@ for files, what in [
     (["bench/selfhost_lexer_exercise.sh"], "a self-host gate"),
     (["bench/native_elf_run.sh"], "the native Linux ELF execution gate"),
     (["bench/native_pe_exercise.sh"], "the native PE linker gate"),
+    (["bench/native_win64_codegen_exercise.sh"], "the x86_64 Windows codegen gate"),
+    (["bench/native_win64_eh_exercise.sh"], "the x86_64 Windows exception funclet gate"),
+    (["bench/fixtures/native_win64_eh/eh_core.ir"], "the Windows exception funclet fixture"),
+    (["bench/fixtures/native_win64_cg/win64_abi.ir"], "a Win64 conformance fixture"),
+    (["src/compiler/native/amd64/win64.iyi"], "the Win64 frame of the native backend"),
     (["bench/lib/native_pe.sh"], "the helper the COFF and PE gates share"),
     (["src/compiler/native/rt/start_windows_x86_64.ir"], "the Windows start code"),
     (["bench/native_ir_exercise.sh"], "a native compiler gate"),
@@ -467,6 +472,16 @@ for job in ["selfhost", "selfhost-darwin", "selfhost-windows"]:
     check(f"{job} runs shard K of N for each shard of its matrix, with N the driver's default",
           shards >= 1 and listed == list(range(1, shards + 1)) and run is not None and int(run.group(1)) == shards,
           f"matrix {listed}, run {run.group(0) if run else 'none'}, driver default {shards}")
+    # Lanes: the job says how many gates run at a time and where the other
+    # lanes' checkouts go, and a variable can set the count without a commit.
+    lanes = re.search(r"^          SELFHOST_LANES: \$\{\{ vars\.(SELFHOST_LANES(?:_DARWIN)?) \|\| '(\d+)' \}\}$", block, re.M)
+    check(f"{job} takes its lane count from a repository variable, with a default",
+          lanes is not None and int(lanes.group(2)) >= 1
+          and lanes.group(1) == ("SELFHOST_LANES_DARWIN" if job == "selfhost-darwin" else "SELFHOST_LANES"),
+          f"got {lanes.group(0).strip() if lanes else 'no SELFHOST_LANES line'}")
+    check(f"{job} puts the lanes' checkouts under the runner's temporary directory",
+          "          SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes\n" in block + "\n",
+          "no SELFHOST_LANE_ROOT line under runner.temp")
 
 listing = subprocess.run(["bash", str(driver), "--list", str(shards)], cwd=ROOT,
                          capture_output=True, text=True, encoding="utf-8")
@@ -485,10 +500,137 @@ check("a deal that drops one gate is refused", bool(deal_problems(rows[1:], on_d
       "the check accepted a deal with a gate dropped")
 check("a deal that puts one gate in two shards is refused", bool(deal_problems(rows + rows[:1], on_disk, shards)),
       "the check accepted a gate in two shards")
+
+# The lanes hold a memory limit. bench/selfhost_gates.memory is each gate's largest process, and what a shard's
+# lanes can hold at one moment, the largest gate of each lane, is within SELFHOST_LANE_MEMORY_MB.
+memory_file = ROOT / "bench" / "selfhost_gates.memory"
+memory_rows = [line.split() for line in memory_file.read_text(encoding="utf-8").splitlines()
+               if line.split() and not line.startswith("#")] if memory_file.is_file() else []
+memory = {row[0]: int(row[1]) for row in memory_rows if len(row) == 2 and re.fullmatch(r"[1-9]\d*", row[1])}
+check("bench/selfhost_gates.memory gives gates on disk a whole number of MB, one row a gate",
+      bool(memory_rows) and len(memory) == len(memory_rows) and all(gate in on_disk for gate in memory),
+      "\n".join(" ".join(row) for row in memory_rows if len(row) != 2 or row[0] not in on_disk
+                or not re.fullmatch(r"[1-9]\d*", row[1])) or f"{len(memory_rows)} rows, {len(memory)} gates")
+largest_row = max(memory.values(), default=0)
+limit_line = re.search(r"^DEFAULT_LANE_MEMORY=(\d+)$", driver.read_text(encoding="utf-8"), re.M)
+lane_limit = int(limit_line.group(1)) if limit_line else 0
+check("the lanes' memory limit is DEFAULT_LANE_MEMORY unless SELFHOST_LANE_MEMORY_MB sets one",
+      lane_limit > 0 and 'LANE_MEMORY="${SELFHOST_LANE_MEMORY_MB:-$DEFAULT_LANE_MEMORY}"' in driver.read_text(encoding="utf-8"),
+      "bench/selfhost_gates.sh does not set LANE_MEMORY that way")
+
+
+def is_large(gate, peaks, unmeasured, limit):
+    """Whether two of *gate*'s largest process are over *limit*: the gates the deal spreads first."""
+    return 2 * peaks.get(gate, unmeasured) > limit
+
+
+def deal_uneven(rows, shards, peaks, unmeasured, limit):
+    """What is uneven in a deal, as *rows* of (shard, weight, gate) say it. The large gates are dealt first,
+    each to the shard with the least weight of them so far, so no two shards differ in that weight by more
+    than the heaviest large gate. The rest then go by all the weight so far, so no two shards differ in
+    weight by more than the heaviest gate."""
+    uneven = []
+    for what, chosen in (("large gates", [row for row in rows if is_large(row[2], peaks, unmeasured, limit)]),
+                         ("gates", rows)):
+        load = [sum(weight for shard, weight, _ in chosen if shard == k) for k in range(1, shards + 1)]
+        heaviest = max((weight for _, weight, _ in chosen), default=0)
+        if max(load) - min(load) > heaviest:
+            uneven.append(f"the {what}: shard {load.index(max(load)) + 1} holds {max(load)} s and shard "
+                          f"{load.index(min(load)) + 1} holds {min(load)} s, more than the heaviest of them apart ({heaviest} s)")
+    return uneven
+
+
+check("the deal's evenness check sees every large gate in one shard, and passes them spread",
+      bool(deal_uneven([(1, 9, "a"), (1, 9, "b"), (2, 9, "c"), (2, 9, "d")], 2, {"a": 7, "b": 7, "c": 1, "d": 1}, 7, 10))
+      and not deal_uneven([(1, 9, "a"), (2, 9, "b"), (1, 9, "c"), (2, 9, "d")], 2, {"a": 7, "b": 7, "c": 1, "d": 1}, 7, 10)
+      and bool(deal_uneven([(1, 9, "a"), (1, 9, "c"), (1, 9, "d"), (2, 9, "b")], 2, {"a": 7, "b": 7, "c": 1, "d": 1}, 7, 10)),
+      "the check that holds the deal to its two rounds does not tell those apart")
+uneven = deal_uneven(rows, shards, memory, largest_row, lane_limit)
+large_gates = [gate for _, _, gate in rows if is_large(gate, memory, largest_row, lane_limit)]
+check(f"the deal spreads its {len(large_gates)} large gates over the shards first, and then the rest by weight",
+      bool(large_gates) and not uneven, "\n".join(uneven) or "no gate is large by bench/selfhost_gates.memory")
+
+
+def lanes_uneven(rows, weights, lanes, limit, peaks, unmeasured):
+    """The shards of *rows*, (shard, lane, gate), whose heaviest lane holds more than the lane deal allows.
+    The gates that must be in lane 1 are placed first and every other gate then goes to the lightest lane,
+    so the heaviest lane holds at most what lane 1 must, or an even share of the shard and the heaviest
+    free gate's place in it."""
+    uneven = []
+    for shard in sorted({row[0] for row in rows}):
+        held_here = [(lane, gate) for s, lane, gate in rows if s == shard]
+        top = max(peaks.get(gate, unmeasured) for _, gate in held_here)
+        must = [gate for _, gate in held_here if top + (lanes - 1) * peaks.get(gate, unmeasured) > limit]
+        free = [gate for _, gate in held_here if gate not in must]
+        held = sum(weights[gate] for gate in must)
+        allowed = max(held, (sum(weights[gate] for _, gate in held_here)
+                             + (lanes - 1) * max((weights[gate] for gate in free), default=0)) / lanes)
+        heaviest = max(sum(weights[gate] for lane, gate in held_here if lane == k) for k in range(1, lanes + 1))
+        if heaviest > allowed:
+            uneven.append(f"shard {shard}: its heaviest lane holds {heaviest} s, and the deal allows {allowed:.0f}")
+    return uneven
+
+
+check("the lanes' evenness check sees a free gate piled on the lane that holds the large ones, and passes it beside them",
+      bool(lanes_uneven([(1, 1, "a"), (1, 1, "b"), (1, 2, "c")], {"a": 9, "b": 9, "c": 1}, 2, 10, {"a": 7, "b": 1, "c": 1}, 7))
+      and not lanes_uneven([(1, 1, "a"), (1, 2, "b"), (1, 2, "c")], {"a": 9, "b": 9, "c": 1}, 2, 10, {"a": 7, "b": 1, "c": 1}, 7),
+      "the check that holds the lane deal to its order does not tell those apart")
+
+
+def over_limit(rows, lanes, limit, peaks, unmeasured):
+    """The shards of *rows*, (shard, lane, gate), whose lanes can hold more than *limit* MB at one moment by
+    *peaks*: the largest gate of each lane together. A gate with no peak counts as *unmeasured*."""
+    over = []
+    for shard in sorted({row[0] for row in rows}):
+        tops = [max((peaks.get(gate, unmeasured) for s, lane, gate in rows if s == shard and lane == k),
+                    default=0) for k in range(1, lanes + 1)]
+        if sum(tops) > limit:
+            over.append(f"shard {shard}: {' + '.join(map(str, tops))} = {sum(tops)} MB, over {limit}")
+    return over
+
+
+check("the limit's check sees two gates that do not fit in two lanes of one shard, and passes two that do",
+      bool(over_limit([(1, 1, "a"), (1, 2, "b")], 2, 10, {"a": 6, "b": 5}, 9))
+      and not over_limit([(1, 1, "a"), (1, 2, "b")], 2, 10, {"a": 5, "b": 5}, 9)
+      and bool(over_limit([(1, 1, "a"), (1, 2, "b")], 2, 10, {"a": 2}, 9))
+      and not over_limit([(1, 1, "a"), (2, 2, "b")], 2, 10, {"a": 6, "b": 5}, 9),
+      "the check that holds the lanes to the limit does not tell those apart")
+for lanes in (2, 3):
+    laned = subprocess.run(["bash", str(driver), "--list", str(shards)], cwd=ROOT,
+                           capture_output=True, text=True, encoding="utf-8",
+                           env={**{k: v for k, v in os.environ.items() if k != "SELFHOST_LANE_MEMORY_MB"},
+                                "SELFHOST_LANES": str(lanes)})
+    lane_rows, stated = [], []
+    for line in laned.stdout.splitlines():
+        found = re.fullmatch(r"(\d+)/(\d+) (\d+) (\S+)( unmeasured)?", line)
+        if found:
+            lane_rows.append((int(found.group(1)), int(found.group(2)), found.group(4)))
+            stated.append((found.group(4), int(found.group(3))))
+    named = Counter(row[2] for row in lane_rows)
+    problems = [f"{gate} is in {named[gate]} lanes, not one" for gate in on_disk if named[gate] != 1]
+    problems += [f"{gate} is not a gate on disk" for gate in named if gate not in on_disk]
+    problems += [f"{gate} is in lane {lane}, not 1 to {lanes}" for _, lane, gate in lane_rows if not 1 <= lane <= lanes]
+    problems += [f"{gate}: listed at {mb} MB, and its row says {memory.get(gate, largest_row)}"
+                 for gate, mb in stated if mb != memory.get(gate, largest_row)]
+    problems += over_limit(lane_rows, lanes, lane_limit, memory, largest_row)
+    problems += lanes_uneven(lane_rows, {gate: weight for _, weight, gate in rows}, lanes, lane_limit, memory, largest_row)
+    check(f"with {lanes} lanes every gate is in one lane, and a shard's lanes hold at most {lane_limit} MB at one moment",
+          laned.returncode == 0 and lane_limit > 0 and bool(lane_rows) and not problems,
+          "\n".join(problems[:8]) or f"exit {laned.returncode}: {laned.stderr.strip()}")
 for args, named in [(["--shard", "5/4"], "--shard 5/4"), (["--shard", "x"], "--shard x"), (["--frob"], "'--frob'")]:
     refused = subprocess.run(["bash", str(driver), *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
     check(f"bash bench/selfhost_gates.sh {' '.join(args)} is refused by name, with exit 2",
           refused.returncode == 2 and named in refused.stderr, refused.stdout + refused.stderr)
+for value in ("0", "x", "1.5"):
+    refused = subprocess.run(["bash", str(driver), "--shard", f"1/{shards}"], cwd=ROOT, capture_output=True, text=True,
+                             encoding="utf-8", env={**os.environ, "SELFHOST_LANES": value})
+    check(f"SELFHOST_LANES={value} is refused by name, with exit 2",
+          refused.returncode == 2 and f"SELFHOST_LANES={value}" in refused.stderr, refused.stdout + refused.stderr)
+for value in ("x", "1.5", "-1"):
+    refused = subprocess.run(["bash", str(driver), "--list"], cwd=ROOT, capture_output=True, text=True,
+                             encoding="utf-8", env={**os.environ, "SELFHOST_LANE_MEMORY_MB": value})
+    check(f"SELFHOST_LANE_MEMORY_MB={value} is refused by name, with exit 2",
+          refused.returncode == 2 and f"SELFHOST_LANE_MEMORY_MB={value}" in refused.stderr, refused.stdout + refused.stderr)
 
 print()
 if failures:

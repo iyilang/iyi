@@ -178,6 +178,23 @@ pub enum XOp
   Mfence
   # the bytes of an inline asm template (see AsmBody and amd64/asm.iyi); its operands are named registers
   InlineAsm
+  # push uses[0]: a callee-saved register, in the Win64 prologue (amd64/win64.iyi)
+  Push
+  # pop defs[0]: its restore, in the Win64 epilogue
+  Pop
+  # gpr <- gs:[imm], 64 bits: a field of the Windows thread environment block (0x58 holds the address of the
+  # thread's array of thread-local blocks)
+  LoadGs
+  # dst <- uses[0] + sym's offset in the image's thread-local template (lea, with the COFF SECREL relocation)
+  LeaSecRel
+  # a catch funclet's return (Windows): `ret`, after `LeaCont` and the funclet's epilogue. The C++ runtime resumes
+  # the parent at the address in rax (AMD64.md, "Exception funclets"); `target` is the continuation block
+  CatchRet
+  # a cleanup funclet's return (Windows): `ret`, after the funclet's epilogue; the unwinder goes on
+  CleanupRet
+  # rax <- the address of block `target`: `lea rax, [rip + target]`, before a catch funclet's epilogue, so that
+  # the epilogue is the form the unwinder recognises, ending in `ret` (amd64/win64.iyi)
+  LeaCont
 end
 
 pub def amd64_op(v : Int32) : XOp
@@ -263,6 +280,13 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::Xchg if v == XOp::Xchg.value.to_i32
   return XOp::Mfence if v == XOp::Mfence.value.to_i32
   return XOp::InlineAsm if v == XOp::InlineAsm.value.to_i32
+  return XOp::Push if v == XOp::Push.value.to_i32
+  return XOp::Pop if v == XOp::Pop.value.to_i32
+  return XOp::LoadGs if v == XOp::LoadGs.value.to_i32
+  return XOp::LeaSecRel if v == XOp::LeaSecRel.value.to_i32
+  return XOp::CatchRet if v == XOp::CatchRet.value.to_i32
+  return XOp::CleanupRet if v == XOp::CleanupRet.value.to_i32
+  return XOp::LeaCont if v == XOp::LeaCont.value.to_i32
   raise "amd64: opcode #{v} is not an XOp member"
 end
 
@@ -274,7 +298,7 @@ pub def amd64_role(op : XOp) : Role
   return Role::CondBranch if op == XOp::Jcc
   return Role::IndirectBranch if op == XOp::JmpInd
   return Role::TableBranch if op == XOp::JmpTable
-  return Role::Return if op == XOp::Ret
+  return Role::Return if op == XOp::Ret || op == XOp::CatchRet || op == XOp::CleanupRet
   return Role::Trap if op == XOp::Ud2
   return Role::PushRecord if op == XOp::PushFp
   return Role::SetFramePointer if op == XOp::MovFp

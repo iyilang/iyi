@@ -14,7 +14,7 @@ src/compiler/command/execute.iyi 2
 src/compiler/compiler.iyi 5
 src/compiler/foundation/enums.iyi 4
 src/compiler/foundation/errors.iyi 2
-src/compiler/foundation/location.iyi 4
+src/compiler/foundation/location.iyi 5
 src/compiler/foundation/string_pool.iyi 4
 src/compiler/ir/builder.iyi 2
 src/compiler/ir/function.iyi 7
@@ -57,7 +57,7 @@ src/compiler/llvm/module.iyi 0
 src/compiler/llvm/pass_manager.iyi 0
 src/compiler/llvm/target.iyi 0
 src/compiler/llvm/values.iyi 0
-src/compiler/loader.iyi 5
+src/compiler/loader.iyi 6
 src/compiler/lower/abi/aarch64.iyi 2
 src/compiler/lower/asm.iyi 2
 src/compiler/lower/block.iyi 2
@@ -66,7 +66,7 @@ src/compiler/lower/cast.iyi 1
 src/compiler/lower/class_var.iyi 1
 src/compiler/lower/closure.iyi 1
 src/compiler/lower/cond.iyi 1
-src/compiler/lower/const.iyi 1
+src/compiler/lower/const.iyi 2
 src/compiler/lower/context.iyi 7
 src/compiler/lower/ensure.iyi 1
 src/compiler/lower/fun.iyi 2
@@ -80,10 +80,12 @@ src/compiler/lower/locals.iyi 2
 src/compiler/lower/lower.iyi 2
 src/compiler/lower/pending.iyi 3
 src/compiler/lower/phi.iyi 2
+src/compiler/lower/preempt.iyi 2
 src/compiler/lower/primitives.iyi 3
 src/compiler/lower/proc.iyi 2
 src/compiler/lower/program.iyi 6
-src/compiler/lower/symbols.iyi 2
+# file shrank: the file declares 1 types and every one is identical; this row was 2 while the file declared more
+src/compiler/lower/symbols.iyi 1
 src/compiler/lower/type_id.iyi 2
 src/compiler/lower/typer.iyi 2
 src/compiler/lower/unions.iyi 2
@@ -101,7 +103,7 @@ src/compiler/native/aarch64/abi.iyi 1
 src/compiler/native/aarch64/asm.iyi 6
 # file shrank: the file declares 3 types and every one is identical; this row was 5 while the file declared more
 src/compiler/native/aarch64/encode.iyi 3
-src/compiler/native/aarch64/fold.iyi 3
+src/compiler/native/aarch64/fold.iyi 4
 src/compiler/native/aarch64/isel.iyi 4
 src/compiler/native/aarch64/opcodes.iyi 2
 src/compiler/native/aarch64/regs.iyi 4
@@ -112,6 +114,8 @@ src/compiler/native/amd64/encode_fn.iyi 3
 src/compiler/native/amd64/isel.iyi 2
 src/compiler/native/amd64/opcodes.iyi 2
 src/compiler/native/amd64/regs.iyi 4
+src/compiler/native/amd64/win64.iyi 1
+src/compiler/native/amd64/win64_eh.iyi 6
 src/compiler/native/asm/constraints.iyi 7
 src/compiler/native/asm/inventory.iyi 9
 src/compiler/native/const_expr.iyi 3
@@ -128,17 +132,20 @@ src/compiler/native/link/macho_exe.iyi 9
 src/compiler/native/link/pe_exe.iyi 4
 src/compiler/native/link/pe_imports.iyi 4
 src/compiler/native/lower.iyi 5
-src/compiler/native/mir.iyi 14
+src/compiler/native/mir.iyi 18
 src/compiler/native/mir_clean.iyi 1
+src/compiler/native/mir_const.iyi 1
 src/compiler/native/obj/coff.iyi 5
 src/compiler/native/obj/elf.iyi 5
 src/compiler/native/obj/macho.iyi 6
 src/compiler/native/obj/object.iyi 21
 src/compiler/native/regalloc.iyi 1
-src/compiler/native/regalloc_linear.iyi 2
+src/compiler/native/regalloc_linear.iyi 3
 src/compiler/native/rt/builtins_text.iyi 4
+src/compiler/native/rt/libc_linux_amd64_text.iyi 4
 src/compiler/native/rt/start_linux_amd64_text.iyi 4
 src/compiler/native/rt/start_wasm32_text.iyi 4
+src/compiler/native/rt/start_windows_amd64_text.iyi 4
 src/compiler/native/target.iyi 3
 src/compiler/native/targets.iyi 1
 src/compiler/native/thread_locals.iyi 1
@@ -165,7 +172,7 @@ src/compiler/semantic/literal_expander.iyi 3
 src/compiler/semantic/macro_bindings.iyi 2
 src/compiler/semantic/main_visitor.iyi 21
 src/compiler/semantic/match.iyi 7
-src/compiler/semantic/math_interpreter.iyi 7
+src/compiler/semantic/math_interpreter.iyi 8
 src/compiler/semantic/method_lookup.iyi 4
 src/compiler/semantic/new.iyi 1
 src/compiler/semantic/normalizer.iyi 6
@@ -180,7 +187,7 @@ src/compiler/semantic/typed.iyi 4
 src/compiler/semantic/unsafe_check.iyi 3
 src/compiler/stage1.iyi 2
 src/compiler/syntax/ast.iyi 119
-src/compiler/syntax/lexer.iyi 2
+src/compiler/syntax/lexer.iyi 3
 src/compiler/syntax/parser.iyi 7
 src/compiler/syntax/token.iyi 10
 src/compiler/syntax/transformer.iyi 2

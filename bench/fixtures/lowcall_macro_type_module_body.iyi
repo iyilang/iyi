@@ -1,0 +1,18 @@
+# `@type` in a generic module body is the module with its type variables (hosted types.cr:2480-2482,
+# GenericModuleType prints as GenericClassType does): `Mod(T, U)`, bare `Mod`. Hosted exits 15.
+module Mod(T, U)
+  TO_S = {% if "#{@type}" == "Mod(T, U)" %}1{% else %}0{% end %}
+  {% if @type.name.stringify == "Mod(T, U)" %}
+    NAME = 2
+  {% else %}
+    NAME = 0
+  {% end %}
+  STRINGIFY = {% if @type.stringify == "Mod(T, U)" %}4{% else %}0{% end %}
+  BARE      = {% if @type.name(generic_args: false).stringify == "Mod" %}8{% else %}0{% end %}
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(Mod::TO_S &+ Mod::NAME &+ Mod::STRINGIFY &+ Mod::BARE)

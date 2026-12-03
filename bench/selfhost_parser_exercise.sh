@@ -1768,6 +1768,45 @@ else
   status=1
 fi
 
+echo "== macro method_missing: both parsers refuse it at its name with the same line, column and text"
+# parser.cr check_iyi_method_missing (SPEC.md III.3). A def of that name, and a macro whose name only starts with it, parse.
+# The verdict lines (message joined onto one line, after the line and column) must be byte-equal between the two parsers.
+mm_sources=(
+  $'class A\n  macro method_missing(call)\n  end\nend\n'
+  $'macro method_missing\nend\n'
+  $'class A\n  macro method_missing2(call)\n  end\nend\n'
+  $'def method_missing(call)\nend\n'
+)
+mm_expect=(
+  "REFUSE 2 \`method_missing\` doesn't exist in iyi  It needs a method set that is open to names nobody declared, and R-3 closes that"
+  "REFUSE 1 \`method_missing\` doesn't exist in iyi"
+  ACCEPT ACCEPT
+)
+mm_dir="$WORK/methodmissing"
+rm -rf "$mm_dir" && mkdir -p "$mm_dir"
+: > "$mm_dir/list.txt"
+for i in "${!mm_sources[@]}"; do
+  printf '%s\n' "${mm_sources[$i]}" > "$mm_dir/row_$i.iyi"
+  echo "$WORK_NATIVE/methodmissing/row_$i.iyi" >> "$mm_dir/list.txt"
+done
+"$WORK/exercise-plain$EXE" --verdicts "$WORK_NATIVE/methodmissing/list.txt" > "$mm_dir/port.all" 2> "$mm_dir/port.err" || true
+awk '/^(ACCEPT|REFUSE) /' "$mm_dir/port.all" > "$mm_dir/port.txt"
+"$WORK/dump_hosted$EXE" --verdicts "$WORK_NATIVE/methodmissing/list.txt" > "$mm_dir/hosted.all" 2> "$mm_dir/hosted.err" || true
+awk '/^(ACCEPT|REFUSE) /' "$mm_dir/hosted.all" > "$mm_dir/hosted.txt"
+if verdict_rows_check "$mm_dir/hosted.txt" mm_sources mm_expect; then
+  echo "  hosted: each of ${#mm_sources[@]} rows has its expected verdict and first error line"
+else
+  echo "  hosted method_missing rows do not hold: the expectations are wrong"
+  status=1
+fi
+if verdict_rows_check "$mm_dir/port.txt" mm_sources mm_expect && cmp -s "$mm_dir/port.txt" "$mm_dir/hosted.txt"; then
+  echo "  port: the same rows, byte-equal to hosted's verdict lines"
+else
+  echo "  port method_missing rows differ from the hosted parser"
+  diff "$mm_dir/hosted.txt" "$mm_dir/port.txt"
+  status=1
+fi
+
 echo "== Whole corpus: every tracked .iyi under src, samples and bench, by both parsers' verdicts (accepted or refused only)"
 # No other check in this gate runs the port's parser over the tracked corpus: the parity loops use a fixed list, and the
 # sample gates compile samples/iyi with the hosted compiler. One process per parser covers the whole list.
@@ -2396,6 +2435,19 @@ prove_mutation "mutation 70: in patterns are not validated" "$PARSER" \
 prove_mutation "mutation 71: a tuple subject takes a splat" "$PARSER" \
   '          if cond.as(TupleLiteral).elements.any?(&.is_a?(Splat))' \
   '          if false' -- caseparse_hold || status=1
+# Mutation 72: `macro method_missing` parses (parser.cr check_iyi_method_missing).
+methodmissing_hold() {
+  if ! build_mutant_exercise; then
+    invalid_mutant "parser exercise failed to build"
+    return $?
+  fi
+  "$WORK/mut-exercise$EXE" --verdicts "$WORK_NATIVE/methodmissing/list.txt" > "$WORK/methodmissing-mut.all" 2> "$WORK/methodmissing-mut.err" || true
+  awk '/^(ACCEPT|REFUSE) /' "$WORK/methodmissing-mut.all" > "$WORK/methodmissing-mut.txt"
+  verdict_rows_check "$WORK/methodmissing-mut.txt" mm_sources mm_expect
+}
+prove_mutation "mutation 72: macro method_missing parses" "$PARSER" \
+  '    return unless name == "method_missing"' \
+  '    return' -- methodmissing_hold || status=1
 echo
 echo "== Rebuilding and running restored parser exercise"
 "$IYI" build --release -o "$WORK_NATIVE/exercise-restored$EXE" "$REPO_NATIVE/bench/selfhost_parser_exercise.iyi"

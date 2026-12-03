@@ -2408,7 +2408,7 @@ run_proof_in "mutation 72: a heredoc's body is not read after its opener's line"
   "    if false"
 run_proof_in "mutation 73: two heredocs opened on one line are read in reverse" "$PARSER" \
   "    heredocs.each_with_index do |heredoc, index|" \
-  "    heredocs.reverse.each_with_index do |heredoc, index|"
+  "    heredocs.reversed.each_with_index do |heredoc, index|"
 run_proof_in "mutation 74: the line break after a heredoc's opener takes the blank lines after it" "$LEXER" \
   "    return unless @heredocs_waiting == 0" \
   "    nil"

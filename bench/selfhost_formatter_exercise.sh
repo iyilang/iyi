@@ -1265,7 +1265,7 @@ run_fixture_proof "two heredocs opened on one line are written in reverse" \
   "    heredocs.each_with_index do |heredoc, index|
       @lexer.heredocs_waiting = heredocs.size - 1 - index
       @last_is_heredoc = true" \
-  "    heredocs.reverse.each_with_index do |heredoc, index|
+  "    heredocs.reversed.each_with_index do |heredoc, index|
       @lexer.heredocs_waiting = heredocs.size - 1 - index
       @last_is_heredoc = true" \
   "$HL"

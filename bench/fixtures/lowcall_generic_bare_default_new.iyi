@@ -1,0 +1,26 @@
+# A receiverless generated `new(n)` in a class method of the bare generic class, whose `initialize` has a defaulted
+# parameter: typing infers `Cell(Int32)` from the arguments given (hosted binds `T` from them, the default fills the
+# rest), and the call is the generated `*Cell(T)::new<Int32>`. The exit status is 5 + 3.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Cell(T)
+  def initialize(@value : T, @extra : Int32 = 3)
+  end
+
+  def self.make(n : Int32) : Cell(Int32)
+    new(n)
+  end
+
+  def value : T
+    @value
+  end
+
+  def extra : Int32
+    @extra
+  end
+end
+
+c = Cell.make(5)
+LibC.exit(c.value &+ c.extra)

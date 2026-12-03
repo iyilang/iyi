@@ -1,0 +1,20 @@
+# A top-level macro called from a class method typed through a virtual metaclass (`pick(true).own` on User+.class):
+# hosted Call#in_macro_target finds no macro in the virtual metaclass and then looks in the program, which has `topm`.
+macro topm
+  70
+end
+
+class User
+  def self.own : Int32
+    topm
+  end
+end
+
+class Admin < User
+end
+
+def pick(flag : Bool) : User.class
+  flag ? User : Admin
+end
+
+pick(true).own

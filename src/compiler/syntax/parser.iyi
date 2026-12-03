@@ -5747,6 +5747,13 @@ pub class Parser < Lexer
             member = VisibilityModifier.new(vis, member).at(location)
           end
           members << member
+        elsif @token.keyword == Keyword::MACRO
+          # Hosted parse_enum_body: a macro in an enum body, which its members' values may call.
+          member = parse_macro.at(def_location)
+          if vis = visibility
+            member = VisibilityModifier.new(vis, member).at(location)
+          end
+          members << member
         else
           unexpected_token
         end

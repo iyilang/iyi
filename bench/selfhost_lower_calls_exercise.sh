@@ -650,10 +650,9 @@ done
 generic_wait_reason() {
   case "$1" in
     lowcallwait_generic_handwritten_make) printf "%s" "expected argument #1 to 'Maker.make' to be T, not Int32" ;;
-    lowcallwait_generic_default_new) printf "%s" "expected argument #1 to 'Opt.new' to be T, not Int32" ;;
   esac
 }
-for name in lowcallwait_uninferred_generic_new lowcallwait_generic_handwritten_make lowcallwait_generic_default_new; do
+for name in lowcallwait_uninferred_generic_new lowcallwait_generic_handwritten_make; do
   fixture="$REPO_NATIVE/bench/fixtures/$name.iyi"
   rm -f "$WORK/$name.native"
   if "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/$name.native" --pipeline typed --emit ir > "$WORK/$name.native.log" 2>&1 || [ -e "$WORK/$name.native" ]; then
@@ -867,7 +866,7 @@ generic_constructor_check() {
     result="$(< "$WORK/constructor.check.status")"
     [ "$result" -eq 7 ] && cmp -s "$WORK/constructor.check.out" "$WORK/$name.hosted.out" || return 1
   done
-  for name in lowcallwait_generic_handwritten_make lowcallwait_generic_default_new; do
+  for name in lowcallwait_generic_handwritten_make; do
     fixture="$REPO_NATIVE/bench/fixtures/$name.iyi"
     rm -f "$WORK/constructor.check.ir"
     "$WORK/constructor.check.tool$EXE" "$fixture" -o "$WORK_NATIVE/constructor.check.ir" --pipeline typed --emit ir > "$WORK/constructor.check.log" 2>&1
@@ -898,8 +897,6 @@ if generic_constructor_check && [ ! -e "$WORK/constructor.invalid" ]; then
   : > "$WORK/constructor.baseline"
   constructor_prove "non-constructor methods infer class variables" "$REPO/src/compiler/semantic/match.iyi" \
     '    return nil unless definition.name == "new"' '    nil' || status=1
-  constructor_prove "omitted arguments infer class variables" "$REPO/src/compiler/semantic/match.iyi" \
-    '    return nil unless given == definition.args.size' '    nil' || status=1
   CONSTRUCTOR_REFUSAL=inferred constructor_prove "lowering ignores the inferred receiver" "$REPO/src/compiler/lower/call.iyi" \
     '  if recorded = low.analysed.call_receiver?(node)' \
     '  if recorded = (node.obj.nil? ? low.analysed.call_receiver?(node) : nil)' || status=1
@@ -1057,7 +1054,7 @@ lower_calls_check() {
 }
 
 prove_mutation "a generated new evaluates defaults before allocating" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if @program.generated_new?(definition) && definition.double_splat.nil? && (named || definition.splat_index || node.args.size != definition.args.size)' \
+  '    if new_expansion?(node, definition)' \
   '    if false' -- lower_calls_check || status=1
 prove_mutation "a forwarded initialize loses its definition location" "$REPO/src/compiler/semantic/new.iyi" \
   '    init.at(anchor)' '    anchor' -- lower_calls_check || status=1
@@ -1638,16 +1635,33 @@ prove_mutation "a constructor through the bare generic name is taken for one the
   own = meta.defs["new"]?' -- generic_gap_check || status=1
 prove_mutation "the generated new a generic class copies from its superclass is taken for one it writes" "$REPO/src/compiler/lower/call.iyi" \
   '      return !low.analysed.program.generated_new?(d) if dl' '      return true if dl' -- generic_gap_check || status=1
-# A receiverless generated `new` in a class method of the bare generic class (lowcall_generic_bare_implicit_new):
-# typing infers `Cell(Int32)` and the call passes that metaclass as self, as hosted does.
+# A receiverless generated `new` in a class method of the bare generic class (lowcall_generic_bare_implicit_new, and
+# lowcall_generic_bare_default_new, the first fixture a mutant of it stops at): typing infers `Cell(Int32)` and the
+# call passes that metaclass as self, as hosted does.
 prove_mutation "a receiverless generated new in a bare generic class method ignores the instance typing inferred" "$REPO/src/compiler/lower/call.iyi" \
   '          if recorded.is_a?(GenericClassInstanceMetaclassType)' '          if false' -- lower_calls_check \
-  '^lower: visit\(the receiver of new is the uninstantiated generic Cell\(T\)\.class: typing has not instantiated the owner\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_implicit_new || status=1
+  '^lower: visit\(the receiver of new is the uninstantiated generic Cell\(T\)\.class: typing has not instantiated the owner\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_default_new || status=1
 prove_mutation "a receiverless generated new in a bare generic class method takes the uninstantiated owner" "$REPO/src/compiler/lower/call.iyi" \
   '        if ct.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, ct.as(ModuleType).metaclass.as(MetaclassType), node)' '        if false' -- lower_calls_check \
-  '^BUG: llvm_struct_type of Cell is not ported yet' lowcall_generic_bare_implicit_new src/compiler/lower/typer.iyi || status=1
+  '^BUG: llvm_struct_type of Cell is not ported yet' lowcall_generic_bare_default_new src/compiler/lower/typer.iyi || status=1
 prove_mutation "a receiverless generated new in a bare generic class method is named after the inferred instance" "$REPO/src/compiler/lower/call.iyi" \
   '            name_owner = ct' '            name_owner = nil' -- lower_calls_check || status=1
+# A `new` written on the bare generic name as its receiver (`Cell.new(6)` in lowcall_generic_bare_path_new, a written
+# `self.new` in lowcall_generic_bare_written_new, `Opt.new(7)` at the top level in lowcall_generic_default_new): the
+# path is the plain metaclass, so hosted passes no self and names the def after the bare class. A written `self.new`
+# is typed on the bare class, so the receiverless `pick(v)` in its body passes no self either.
+prove_mutation "a new on the bare generic path passes the inferred instance's metaclass as self" "$REPO/src/compiler/lower/call.iyi" \
+  '  return nil unless node.name == "new" && obj.is_a?(Path)' '  return nil' -- lower_calls_check || status=1
+prove_mutation "a new on the bare generic path is named after the inferred instance" "$REPO/src/compiler/lower/call.iyi" \
+  '        name_owner = bare' '        name_owner = nil' -- lower_calls_check || status=1
+prove_mutation "a written self.new on the bare generic path is lowered in the inferred instance" "$REPO/src/compiler/lower/call.iyi" \
+  '        class_owner = bare' '        class_owner = recv_type.as(MetaclassType).instance_type' -- lower_calls_check || status=1
+# A generated `new` whose defaulted parameters are left out binds the type variables from the arguments given
+# (lowcall_generic_bare_default_new, lowcall_generic_default_new). Inferring only when every argument is given leaves
+# `T` unbound, the typing failure hosted does not have.
+prove_mutation "a new infers its class's type variables only when every argument is given" "$REPO/src/compiler/semantic/match.iyi" \
+  '        class_vars = generic.type_vars' '        class_vars = generic.type_vars if given == definition.args.size' -- lower_calls_check \
+  "^expected argument #1 to 'Cell\\.new' to be T, not Int32" lowcall_generic_bare_default_new src/compiler/semantic/main_visitor.iyi || status=1
 # The symbol table: lower_gate.iyi drops every line that names a string constant (`@"'`), the table's initialiser
 # included, so the comparison of section 2 sees only the indexes. symbol_check lowers each fixture (every function
 # identical) and compares the names the `:symbol_table` initialiser lists, in order, with the hosted module. The
@@ -1741,7 +1755,7 @@ prove_mutation "a call's result is discarded for nil" "$REPO/src/compiler/lower/
 prove_mutation "a class method through the bare generic name is refused" "$REPO/src/compiler/lower/call.iyi" \
   "inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)" "inst.is_a?(TraitType)) && !inst.is_a?(NilType)" -- lower_calls_check '^lower: visit\(a class method call on Cell\(T\)\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_class_method || status=1
 prove_mutation "a receiverless call inside a class method of the bare generic name is refused" "$REPO/src/compiler/lower/call.iyi" \
-  " || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType)" " || ct.is_a?(EnumType)) && !ct.is_a?(NilType)" -- lower_calls_check '^lower: visit\(a call to base with no receiver inside a generic or builtin class method \(hosted call\.cr: prepare_call_args, the metaclass owner\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_implicit || status=1
+  " || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType)" " || ct.is_a?(EnumType)) && !ct.is_a?(NilType)" -- lower_calls_check '^lower: visit\(a call to new with no receiver inside a generic or builtin class method \(hosted call\.cr: prepare_call_args, the metaclass owner\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_default_new || status=1
 prove_mutation "a self.new the generic class writes is refused through the bare name" "$REPO/src/compiler/lower/call.iyi" \
   '      return !low.analysed.program.generated_new?(d) if dl == at.as(Location)' '      return false if dl == at.as(Location)' -- lower_calls_check '^lower: visit\(the receiver of new is the uninstantiated generic Cell\(T\)\.class: typing has not instantiated the owner\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_new || status=1
 # A yield in a def whose block is captured is `block.call` (lowcall_captured_yield, as Std::Dir.glob_single yields
@@ -1936,7 +1950,7 @@ end" -- lower_calls_check || status=1
 prove_mutation "an instantiated generic parameter is resolved in program scope" "$REPO/src/compiler/lower/call.iyi" \
   '    param_type = low.analysed.type_of?(def_node.args[i])' '    param_type = def_node.args[i].restriction ? low.analysed.program.lookup_type_node(def_node.args[i].restriction.as(ASTNode), low.analysed.program) : low.analysed.type_of?(def_node.args[i])' -- lower_calls_check || status=1
 prove_mutation "generic allocation skips preparing its metaclass receiver" "$REPO/src/compiler/lower/call.iyi" \
-  '      type_id_value(low, inst) if inst.is_a?(GenericClassInstanceMetaclassType)' '      type_id_value(low, inst) if false' -- lower_calls_check || status=1
+  '      type_id_value(low, inst) if inst.is_a?(GenericClassInstanceMetaclassType) && node.generic_receiver' '      type_id_value(low, inst) if false' -- lower_calls_check || status=1
 prove_mutation "a computed metaclass receiver is not evaluated" "$REPO/src/compiler/lower/call.iyi" \
   '      unless node.obj.as(ASTNode).is_a?(Path)' '      if false' -- lower_calls_check || status=1
 prove_mutation "an inherited call loses its defining owner" "$REPO/src/compiler/lower/call.iyi" \

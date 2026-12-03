@@ -977,8 +977,8 @@ prove_mutation_all "struct default superclass switches to Reference" "$MUT_SEM" 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "enum members start numbering at one instead of zero" "$MUT_SEM" \
-  "counter = @enum_flags ? 1_i64 : 0_i64" \
-  "counter = @enum_flags ? 1_i64 : 1_i64" \
+  "value = MathValue.new(@enum_flags ? 1_u128 : 0_u128, kind)" \
+  "value = MathValue.new(@enum_flags ? 1_u128 : 1_u128, kind)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

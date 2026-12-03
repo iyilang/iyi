@@ -1,0 +1,27 @@
+# A constant a macro reads (`{{ CONST }}`) is its value (hosted macros/interpreter.cr:555-568), looked up from the
+# expansion scope: the program for a statement the top-level pass expands (top_level_visitor.cr:2784-2785), the path's
+# type for `Inner.limit` and the calling scope for `seven` (semantic_visitor.cr:2124-2132). The exit status is
+# 7 + 30 + 7 = 44.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+CONST = 7
+
+module Inner
+  LIMIT = 30
+
+  macro limit
+    {{ LIMIT }}
+  end
+end
+
+macro seven
+  {{ CONST }}
+end
+
+macro finish
+  LibC.exit({{ CONST }} &+ Inner.limit &+ seven)
+end
+
+finish

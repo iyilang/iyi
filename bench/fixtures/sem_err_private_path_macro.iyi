@@ -1,0 +1,9 @@
+# A `private macro` is not called through its type's path (hosted semantic_visitor.cr:2096-2107): the top-level pass
+# refuses the `Foo.mac` statement with "private macro 'mac' called for Foo".
+class Foo
+  private macro mac
+    1
+  end
+end
+
+Foo.mac

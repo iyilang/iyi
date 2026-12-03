@@ -31,9 +31,13 @@ import compiler/semantic/top_level::{DeclarationOrder, GenericClassType, ModuleT
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType}
 
 # The receiverless allocation uses the instantiated constructor scope, so its
-# result is the same instance type as an explicit generic receiver.
-pub def allocate_call(type_name : String, type_vars : Array(String)?, splat_index : Int32?) : Call
-  Call.new(nil, "allocate")
+# result is the same instance type as an explicit generic receiver. Hosted
+# writes `Cell(T).allocate` when the `new` is made for the generic class itself
+# (new.cr:153-163) and a bare `allocate` otherwise; *generic_receiver* records which.
+pub def allocate_call(generic_receiver : Bool) : Call
+  call = Call.new(nil, "allocate")
+  call.generic_receiver = generic_receiver
+  call
 end
 
 # The body of a generated `new` (the hosted fill_body_from_initialize): allocate,
@@ -41,8 +45,8 @@ end
 # arguments after a splat go to initialize by name. A `new` whose initialize yields
 # (`yield_arity` is the initialize's hosted block_arity) and has no block parameter to
 # forward calls it with a block that yields what it is given (new.cr:201-206).
-pub def fill_body_from_initialize(new_def : Def, type_name : String, type_vars : Array(String)?, type_splat_index : Int32?, yield_arity : Int32?, located : ASTNode? = nil) : Nil
-  alloc = allocate_call(type_name, type_vars, type_splat_index)
+pub def fill_body_from_initialize(new_def : Def, generic_receiver : Bool, yield_arity : Int32?, located : ASTNode? = nil) : Nil
+  alloc = allocate_call(generic_receiver)
   splat_index = new_def.splat_index
   new_vars = [] of ASTNode
   named_args : Array(NamedArgument)? = nil
@@ -107,7 +111,9 @@ end
 
 # Hosted Def#expand_new_default_arguments (new.cr:255-344). Allocate first,
 # then forward the written arguments; initialize evaluates omitted defaults.
-pub def expand_new_default_arguments(definition : Def, given : Int32, named_args : Array(NamedArgument)?) : Def
+# *generic_receiver*: the call's receiver is the uninstantiated generic class
+# (hosted passes `self_type.instance_type`, a GenericClassType, call.cr:1686).
+pub def expand_new_default_arguments(definition : Def, given : Int32, named_args : Array(NamedArgument)?, generic_receiver : Bool) : Def
   args = [] of Arg
   splat_index = definition.splat_index
   before = given
@@ -151,7 +157,7 @@ pub def expand_new_default_arguments(definition : Def, given : Int32, named_args
   expansion.visibility = definition.visibility
   # Hosted new.cr:323 copies the annotations: `@[NoPreempt]` stays on the expansion.
   expansion.no_preempt = definition.no_preempt
-  fill_body_from_initialize(expansion, "", nil, nil, DeclarationOrder.block_arity(definition), definition)
+  fill_body_from_initialize(expansion, generic_receiver, DeclarationOrder.block_arity(definition), definition)
   if index = forward_index
     expansion.splat_index = nil
     expansion.args.delete_at(index)
@@ -316,12 +322,6 @@ pub def define_default_new_single(program : SemanticProgram, type : ModuleType) 
     add_argless_pair(program, type) unless has_default_self_new
     return
   end
-  type_vars : Array(String)? = nil
-  type_splat : Int32? = nil
-  if generic
-    type_vars = type.as(GenericClassType).type_vars
-    type_splat = type.as(GenericClassType).splat_index
-  end
   inits.each do |init|
     next if has_default_self_new && !has_any_args?(init)
     next if rerun && same_signature_new?(type, init)
@@ -339,7 +339,7 @@ pub def define_default_new_single(program : SemanticProgram, type : ModuleType) 
     made.unsafe_contract = init.unsafe_contract
     made.no_preempt = init.no_preempt
     made.visibility = program.new_visibility(init)
-    fill_body_from_initialize(made, type.name, type_vars, type_splat, DeclarationOrder.block_arity(init))
+    fill_body_from_initialize(made, generic, DeclarationOrder.block_arity(init))
     type.metaclass.add_def(made)
     program.record_generated_new(made)
   end
@@ -378,13 +378,7 @@ pub def define_new_methods(program : SemanticProgram) : Nil
   return if program.new_methods_epoch == program.shape_epoch && program.new_expansions.empty?
   expansions = program.new_expansions
   expansions.each do |ex|
-    owner = ex.owner
-    if owner.is_a?(GenericClassType)
-      generic = owner.as(GenericClassType)
-      fill_body_from_initialize(ex.expanded, generic.name, generic.type_vars, generic.splat_index, DeclarationOrder.block_arity(ex.original))
-    else
-      fill_body_from_initialize(ex.expanded, owner.name, nil, nil, DeclarationOrder.block_arity(ex.original))
-    end
+    fill_body_from_initialize(ex.expanded, ex.owner.is_a?(GenericClassType), DeclarationOrder.block_arity(ex.original))
   end
 
   define_default_new(program, program)

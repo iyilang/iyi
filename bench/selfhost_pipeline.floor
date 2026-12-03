@@ -1,6 +1,5 @@
-# selfhost pipeline floor: <repo file> <phase reached>, and <repo file>@linux-x86_64 or <repo file>@windows-x86_64
-# <phase reached> for the same file built for that host's own target on it. A phase may only rise, and a host
-# writes only its own rows.
+# selfhost pipeline floor: <repo file> <phase reached>, and <repo file>@linux-x86_64 <phase reached> for the same
+# file built for x86_64 Linux on that host. A phase may only rise, and a host writes only its own rows.
 # Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh (keeps the higher phase).
 bench/fixtures/lowcall_bare_splat_new.iyi run-equal
 bench/fixtures/lowcall_bare_splat_new.iyi@linux-x86_64 run-equal
@@ -206,6 +205,8 @@ bench/fixtures/lowcall_fun_body.iyi@windows-x86_64 native
 bench/fixtures/lowcall_generic_bare_class_method.iyi run-equal
 bench/fixtures/lowcall_generic_bare_class_method.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_generic_bare_class_method.iyi@windows-x86_64 native
+bench/fixtures/lowcall_generic_bare_default_new.iyi run-equal
+bench/fixtures/lowcall_generic_bare_default_new.iyi@linux-x86_64 native
 bench/fixtures/lowcall_generic_bare_implicit.iyi run-equal
 bench/fixtures/lowcall_generic_bare_implicit.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_generic_bare_implicit.iyi@windows-x86_64 native
@@ -215,9 +216,15 @@ bench/fixtures/lowcall_generic_bare_implicit_new.iyi@windows-x86_64 native
 bench/fixtures/lowcall_generic_bare_new.iyi run-equal
 bench/fixtures/lowcall_generic_bare_new.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_generic_bare_new.iyi@windows-x86_64 native
+bench/fixtures/lowcall_generic_bare_path_new.iyi run-equal
+bench/fixtures/lowcall_generic_bare_path_new.iyi@linux-x86_64 native
 bench/fixtures/lowcall_generic_bare_self_name.iyi run-equal
 bench/fixtures/lowcall_generic_bare_self_name.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_generic_bare_self_name.iyi@windows-x86_64 native
+bench/fixtures/lowcall_generic_bare_written_new.iyi run-equal
+bench/fixtures/lowcall_generic_bare_written_new.iyi@linux-x86_64 native
+bench/fixtures/lowcall_generic_default_new.iyi run-equal
+bench/fixtures/lowcall_generic_default_new.iyi@linux-x86_64 native
 bench/fixtures/lowcall_generic_metaclass_probe.iyi run-equal
 bench/fixtures/lowcall_generic_metaclass_probe.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_generic_metaclass_probe.iyi@windows-x86_64 native
@@ -587,6 +594,8 @@ bench/fixtures/lower_defer_closure.iyi@windows-x86_64 native
 bench/fixtures/lower_dispatch_block.iyi run-equal
 bench/fixtures/lower_dispatch_block.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_dispatch_block.iyi@windows-x86_64 native
+bench/fixtures/lower_enum_u64.iyi run-equal
+bench/fixtures/lower_enum_u64.iyi@linux-x86_64 native
 bench/fixtures/lower_exit.iyi run-equal
 bench/fixtures/lower_exit.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_exit.iyi@windows-x86_64 native
@@ -725,6 +734,8 @@ bench/fixtures/lower_loop_carried_narrowing.iyi@windows-x86_64 native
 bench/fixtures/lower_macro_closure.iyi declarations
 bench/fixtures/lower_macro_closure.iyi@linux-x86_64 declarations
 bench/fixtures/lower_macro_closure.iyi@windows-x86_64 declarations
+bench/fixtures/lower_macro_const_read.iyi run-equal
+bench/fixtures/lower_macro_const_read.iyi@linux-x86_64 native
 bench/fixtures/lower_macro_declarations.iyi run-equal
 bench/fixtures/lower_macro_declarations.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_macro_declarations.iyi@windows-x86_64 native
@@ -767,6 +778,10 @@ bench/fixtures/lower_named_tuple.iyi@windows-x86_64 native
 bench/fixtures/lower_negated_is_a.iyi run-equal
 bench/fixtures/lower_negated_is_a.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_negated_is_a.iyi@windows-x86_64 native
+bench/fixtures/lower_new_block_overload.iyi run-equal
+bench/fixtures/lower_new_block_overload.iyi@linux-x86_64 native
+bench/fixtures/lower_new_inherited_generic.iyi run-equal
+bench/fixtures/lower_new_inherited_generic.iyi@linux-x86_64 native
 bench/fixtures/lower_next.iyi run-equal
 bench/fixtures/lower_next.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_next.iyi@windows-x86_64 run-equal

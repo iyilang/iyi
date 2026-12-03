@@ -16,7 +16,7 @@ import compiler/semantic/top_level::{NoReturnType}
 import compiler/semantic/top_level::{LibFun, LibType}
 import compiler/semantic/top_level::{VoidType}
 import compiler/semantic/top_level::{TypeParameterType}
-import compiler/semantic/top_level::{normalize_path}
+import compiler/semantic/top_level::{normalize_path, module_metaclass_label}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
@@ -483,6 +483,9 @@ pub class MainVisitor < TypeNodeHost
   # takes them (the hosted cleanup's dead branch, InertLedger).
   property inert_depth : Int32 = 0
   property inert_ledger : InertLedger = InertLedger.new
+  # Set while a definition-site probe (definition_typing.iyi) is typed: a top-level statement the top-level pass
+  # never saw, so a macro its call names is one hosted's main pass meets unexpanded (expand_macro).
+  @in_definition_probe = false
   # The instantiations whose body typing is in progress, by key (receiver, def
   # name, argument types). A key typed again is a recursive call: it takes the
   # declared return type, or is refused. Shared with a fun body's visitor.
@@ -1871,26 +1874,73 @@ pub class MainVisitor < TypeNodeHost
       return true
     end
 
-    if node.obj.nil?
+    a_macro : Macro? = nil
+    expansion_scope : ModuleType = @current_type
+    obj = node.obj
+    if obj.nil?
       lookup_type = @scope || @current_type
-      if a_macro = lookup_type.is_a?(ModuleType) ? lookup_type.as(ModuleType).lookup_call_macro?(node) : nil
-        engine = MacroEngine.new(@program.normalizer.macro_flags)
-        # Hosted expands the call with `@scope || current_type` as `@type` (semantic_visitor.cr:2124).
-        expanded_ast = engine.expand_or_failure(a_macro, node, @program.normalizer, nil, def_inline_scope_name, def_inline_facts)
-        if expanded_ast.is_a?(MacroFailure)
-          refuse(node, expanded_ast.message)
-          return true
+      # Hosted Call#in_macro_target (call.cr:1215-1239): a virtual scope is looked up as its base type. A virtual
+      # metaclass has no macros and no parents of its own (types.cr:641-667), so only the top-level macros answer it.
+      lookup_type = lookup_type.as(VirtualType).base_type if lookup_type.is_a?(VirtualType)
+      if lookup_type.is_a?(VirtualMetaclassType)
+        a_macro = @program.lookup_call_macro?(node)
+      elsif lookup_type.is_a?(ModuleType)
+        a_macro = lookup_type.as(ModuleType).lookup_call_macro?(node)
+      end
+    elsif obj.is_a?(Path)
+      # Hosted semantic_visitor.cr:2087-2094: a macro called on a type's path (`Foo.mac`) is looked up in that
+      # type's macros and its ancestors', not in the scope the call is written in.
+      macro_scope = @program.lookup_type_path?(obj.as(Path), @current_type)
+      macro_scope = @program.remove_alias(macro_scope) if macro_scope.is_a?(AliasType)
+      if macro_scope.is_a?(ModuleType)
+        found = macro_scope.as(ModuleType).lookup_path_macro_in_scope?(node)
+        if found.is_a?(Macro)
+          # Hosted semantic_visitor.cr:2096-2107: a private macro is not called through a path.
+          if message = macro_scope.as(ModuleType).private_path_macro_error?(found.as(Macro), node, obj.as(Path), @scope || @current_type)
+            refuse(node, message)
+            return true
+          end
+          a_macro = found.as(Macro)
         end
-        node.expanded = expanded_ast
-        expanded_ast.accept(self)
-        if et = child_type(expanded_ast)
-          set_type(node, et)
-        end
-        return true
+        expansion_scope = macro_scope.as(ModuleType)
       end
     end
+    return false if a_macro.nil?
 
-    false
+    # Hosted semantic_visitor.cr:2117-2122: a macro the main pass meets outside a def and a block, not expanded by
+    # the top-level pass, "must be defined before this point". A probe's call (`Foo.mac` for `def self.mac : Int32`
+    # beside `macro mac`) is such a call: hosted types the probes in its main pass only.
+    if @in_definition_probe && @current_def.nil?
+      refuse(node, "macro '#{node.name}' must be defined before this point but is defined later")
+      return true
+    end
+
+    # Hosted semantic_visitor.cr:2124-2132: the macro's paths are looked up from the expansion scope, the path's
+    # type or the scope of the call, and a constant (`{{ CONST }}`) reads as its value (macros/interpreter.cr:555-568).
+    lookup = ->(path : Path) : ASTNode? do
+      found_const = @program.lookup_type_path?(path, expansion_scope)
+      found_const.is_a?(Const) ? found_const.as(Const).value : nil
+    end
+    # Hosted expands the call with `macro_scope || @scope || current_type` as `@type` (semantic_visitor.cr:2124):
+    # the path's type for `Foo.mac`, else the scope of the call.
+    scope_name = def_inline_scope_name
+    facts = def_inline_facts
+    if obj.is_a?(Path)
+      scope_name = expansion_scope.macro_scope_name
+      facts = MacroBindings.facts(expansion_scope)
+    end
+    engine = MacroEngine.new(@program.normalizer.macro_flags)
+    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts)
+    if expanded_ast.is_a?(MacroFailure)
+      refuse(node, expanded_ast.message)
+      return true
+    end
+    node.expanded = expanded_ast
+    expanded_ast.accept(self)
+    if et = child_type(expanded_ast)
+      set_type(node, et)
+    end
+    true
   end
 
   def visit(node : BoolLiteral) : Bool
@@ -1995,7 +2045,7 @@ pub class MainVisitor < TypeNodeHost
     end
 
     scope_name = if sc = @scope
-                   sc.full_name
+                   undefined_owner_name(sc)
                  else
                    "top-level"
                  end
@@ -2936,7 +2986,9 @@ pub class MainVisitor < TypeNodeHost
         saved_ntf = @needs_type_filters
         @vars = @vars.dup
         @needs_type_filters = 0
+        @in_definition_probe = true
         probe.accept(self)
+        @in_definition_probe = false
         @vars = saved_vars
         @needs_type_filters = saved_ntf
         i += 1
@@ -4082,6 +4134,12 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The owner an "undefined …" refusal names: hosted writes a module's metaclass `M:Module` (shared with the
+  # abstract-def checker's words), any other type by its full name.
+  def undefined_owner_name(owner : Type) : String
+    module_metaclass_label(owner) || owner.full_name
+  end
+
   def format_method_display_name(rec_type : Type, name : String) : String
     if rec_type.is_a?(SemanticProgram)
       name
@@ -4589,20 +4647,20 @@ pub class MainVisitor < TypeNodeHost
 
     if candidates.empty?
       unless pinned.nil?
-        return refuse_call(call_node, "undefined method '#{name}' for #{rec_type.full_name}")
+        return refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)}")
       end
       if obj_node = call_node.obj
         obj_t = type_of(obj_node)
         if obj_t.is_a?(UnionType)
-          return refuse_call(call_node, "undefined method '#{name}' for #{rec_type.full_name} (compile-time type is #{obj_t.full_name})")
+          return refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)} (compile-time type is #{obj_t.full_name})")
         else
-          return refuse_call(call_node, "undefined method '#{name}' for #{rec_type.full_name}")
+          return refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)}")
         end
       else
         scope_name = if rec_type.is_a?(SemanticProgram)
                        "top-level"
                      else
-                       rec_type.full_name
+                       undefined_owner_name(rec_type)
                      end
         return refuse_call(call_node, "undefined local variable or method '#{name}' for #{scope_name}")
       end
@@ -4748,10 +4806,19 @@ pub class MainVisitor < TypeNodeHost
       # `undefined method`, not `no overload matches` (the same text lookup_method_matching_impl gives).
       obj_t = type_of?(obj_node)
       if obj_t.is_a?(UnionType)
-        refuse_call(call_node, "undefined method '#{name}' for #{rec_type.full_name} (compile-time type is #{obj_t.full_name})")
+        refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)} (compile-time type is #{obj_t.full_name})")
       else
-        refuse_call(call_node, "undefined method '#{name}' for #{rec_type.full_name}")
+        refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)}")
       end
+      return nil
+    end
+    if candidates.empty?
+      # Hosted call_error.cr raise_undefined_method (1594-1613): a receiverless call that names no def in its scope or
+      # the program is "undefined local variable or method" written bare, and "undefined method" written with
+      # arguments or parentheses, or as `and`, `or` or `not`.
+      scope_name = rec_type.is_a?(SemanticProgram) ? "top-level" : undefined_owner_name(rec_type)
+      bare = args.empty? && !call_node.has_parentheses && name != "and" && name != "or" && name != "not"
+      refuse_call(call_node, "#{bare ? "undefined local variable or method" : "undefined method"} '#{name}' for #{scope_name}")
       return nil
     end
     count_matches = [] of Def
@@ -4941,6 +5008,9 @@ pub class MainVisitor < TypeNodeHost
     if blk = block
       key = key + block_key(origin, blk, call_node)
     end
+    # A generated `new` expanded on the bare generic allocates through `Cell(T)` and on an instance through a bare
+    # `allocate` (expand_new_default_arguments): hosted's two defs (owners Cell.class and Cell(Int32).class).
+    key = key + "|generic" if new_expansion?(call_node, origin) && @call_receivers.has_key?(call_node)
     key
   end
 
@@ -6301,14 +6371,20 @@ pub class MainVisitor < TypeNodeHost
     literal
   end
 
+  # A generated `new` called with fewer or named arguments is expanded to forward them (hosted call.cr:1680-1686).
+  def new_expansion?(node : Call, definition : Def) : Bool
+    @program.generated_new?(definition) && definition.double_splat.nil? && (!node.named_args.nil? || !definition.splat_index.nil? || node.args.size != definition.args.size)
+  end
+
   # Preserve the written call. The expansion takes explicit values in source
   # order; only omitted magic values are materialized at the call site.
   # Generated new forwards written arguments; initialize evaluates its defaults.
+  # A receiver typing inferred (call_receiver?) was the uninstantiated generic class.
   def call_expansion(node : Call, definition : Def) : CallExpansion?
     target = definition
     named = node.named_args
-    if @program.generated_new?(definition) && definition.double_splat.nil? && (named || definition.splat_index || node.args.size != definition.args.size)
-      target = expand_new_default_arguments(definition, node.args.size, named)
+    if new_expansion?(node, definition)
+      target = expand_new_default_arguments(definition, node.args.size, named, @call_receivers.has_key?(node))
       @program.copy_def_owner(definition, target)
     elsif named || definition.splat_index || (node.args.size < definition.args.size && DefaultArguments.supported?(definition, node.args, nil))
       splat_names = [] of String
@@ -6377,7 +6453,7 @@ pub class MainVisitor < TypeNodeHost
   def infer_constructor_receiver(node : Call, owner : Type, definition : Def) : Type?
     defining = @program.def_owner(definition)
     return nil if defining.nil?
-    generic = CallMatch.inferable_generic(@program, owner, defining, definition, node.args.size)
+    generic = CallMatch.inferable_generic(@program, owner, defining, definition)
     return nil if generic.nil?
     arg_types = [] of Type
     node.args.each do |arg|
@@ -6787,7 +6863,9 @@ pub class MainVisitor < TypeNodeHost
       return base_matches.matches
     end
     if !base.abstract? && !base_matches.cover_all?
-      refuse_uncovered(node, receiver, node.name, node.args)
+      # Hosted VirtualTypeLookup#lookup_matches (method_lookup.cr:497-499) answers this failure with the base type's
+      # lookup as the owner, so a virtual metaclass's error names the base type's metaclass (`for User.class`).
+      refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args)
       return nil
     end
     covered = Hash(String, Bool).new
@@ -8053,8 +8131,10 @@ pub def dump_typed_node(node : ASTNode, visitor : MainVisitor, sb : String::Buil
                      end
       sb << indent << "  target_def: " << td.name << ": " << ret_type_str << "\n"
       if body = td.body
+        # Hosted CleanupTransformer#transform(Call) cleans each target def's body (cleanup_transformer.cr:772-776),
+        # so a macro call in it is dumped as its expansion (cleanup_transformer.cr:632-633).
         sb << indent << "  target_body:\n"
-        dump_typed_node(body, visitor, sb, "#{indent}    ")
+        dump_typed_node(CleanupTransformer.new.transform(body), visitor, sb, "#{indent}    ")
       end
     end
   elsif node.is_a?(Block)

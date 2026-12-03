@@ -1,0 +1,14 @@
+# The definition-site probe of `def self.mac : Int32` calls `Foo.mac`, which names the macro beside the def. Hosted
+# types the probes in its main pass, where a macro the top-level pass did not expand outside a def or a block "must be
+# defined before this point" (semantic_visitor.cr:2117-2122), so the program is refused though nothing calls either.
+class Foo
+  macro mac
+    1
+  end
+
+  def self.mac : Int32
+    2
+  end
+end
+
+0

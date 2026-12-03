@@ -1,0 +1,14 @@
+# A generated `new` called on the bare generic name, whose `initialize` has a defaulted parameter: the argument given
+# binds `T` (hosted binds the free variables of the arguments a call passes; the default fills the rest), and the call
+# is the generated `*Opt(T)::new<Int32>`, with no self (lowcall_generic_bare_path_new). The exit status is 7.
+class Opt(T)
+  def initialize(v : T, n : Int32 = 1)
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+Opt.new(7)
+LibC.exit(7)

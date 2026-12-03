@@ -25,7 +25,8 @@ module compiler/semantic/abstract_def_checker
 # a warning: the port reports no warnings, and it changes no verdict.
 
 import compiler/syntax/ast::{ASTNode, Arg, Def, Generic, Metaclass, Path, Self, Union}
-import compiler/semantic/top_level::{ClassType, GenericClassType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeParameterType, UnionType}
+import compiler/semantic/top_level::{ClassType, GenericClassType, MetaclassType, ModuleType, NamedType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeParameterType, UnionType}
+import compiler/semantic/top_level::{hosted_module?, module_metaclass_label}
 import compiler/semantic/type_nodes::{type_node_system}
 import compiler/types/types::{GenericInstanceType}
 
@@ -79,16 +80,9 @@ pub class AbstractDefChecker
     nil
   end
 
-  # A type as the hosted messages name it: a module's metaclass is `M:Module`
-  # (types.cr MetaclassType#initialize), a class's `C.class`.
+  # A type as the hosted messages name it (`M:Module` for a module's metaclass).
   def label(type : ModuleType) : String
-    if type.is_a?(MetaclassType)
-      inst = type.as(MetaclassType).instance_type
-      if inst.is_a?(ModuleType) && module_like?(inst.as(ModuleType))
-        return "#{inst}:Module"
-      end
-    end
-    type.to_s
+    module_metaclass_label(type) || type.to_s
   end
 
   def holder_of(type : Type) : ModuleType?
@@ -108,8 +102,9 @@ pub class AbstractDefChecker
     nil
   end
 
+  # A module, generic module or trait passes the abstract-def question to its own subtypes (hosted `module?`).
   def module_like?(type : ModuleType) : Bool
-    type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleType) || type.is_a?(TraitType)
+    hosted_module?(type)
   end
 
   def check_single(type : ModuleType) : Nil

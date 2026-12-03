@@ -170,9 +170,16 @@ def walk_reaches?(start : Type, target : Type, seen : Array(UInt64)) : Bool
   seen << id
   return false unless start.is_a?(ModuleType)
   start.as(ModuleType).parents.each do |parent|
-    return true if walk_reaches?(parent, target, seen)
+    return true if walk_reaches?(declaring_parent(parent), target, seen)
   end
   false
+end
+
+# A superclass written as a generic instance (`Cell(T)` of `Kid(T) < Cell(T)`) declares its defs on its generic type,
+# which is the hosted original_owner (`*Kid(Int32)^Cell(T)#initialize`).
+def declaring_parent(parent : Type) : Type
+  return parent.as(GenericClassInstanceType).generic_type if parent.is_a?(GenericClassInstanceType)
+  parent
 end
 
 # The first type on the parent walk whose own defs declare *name* (hosted original_owner: the type

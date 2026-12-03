@@ -1,0 +1,31 @@
+# A receiverless macro called in a class method and in an instance method of the class that declares it: hosted
+# `Call#lookup_macro` (call.cr:1161, types.cr:641-667) keeps a type's macros on its metaclass and finds them from either
+# scope, and from a subclass's class method through the ancestors. The expansion reads the class's LIMIT. The exit
+# status is 70 + 70 + 71 = 211.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class User
+  LIMIT = 70
+
+  macro mine
+    LIMIT
+  end
+
+  def self.own : Int32
+    mine
+  end
+
+  def inst : Int32
+    mine
+  end
+end
+
+class Admin < User
+  def self.more : Int32
+    mine &+ 1
+  end
+end
+
+LibC.exit(User.own &+ User.new.inst &+ Admin.more)

@@ -279,9 +279,10 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
         pending_visit_node("allocate outside a class method (hosted codegen_primitive_allocate, the instance type)")
       end
       inst = owner.as(Type)
-      # Hosted prepare_call_args reads the generic metaclass self before dispatching
-      # the allocate primitive, even though allocation itself does not use it.
-      type_id_value(low, inst) if inst.is_a?(GenericClassInstanceMetaclassType)
+      # Hosted prepare_call_args reads the generic metaclass self before dispatching the allocate primitive, even
+      # though allocation itself does not use it, when the `new` wrote `Cell(T).allocate` (new.cr:153-163, the
+      # call's receiver was the uninstantiated generic); a bare `allocate` there reads nothing.
+      type_id_value(low, inst) if inst.is_a?(GenericClassInstanceMetaclassType) && node.generic_receiver
       ptr = primitive_allocate(low, inst)
       if block_ended?(low)
         low.last = nil
@@ -328,7 +329,20 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
     if single_dispatch && !recv_type.is_a?(VirtualType)
       recv_type = checked_dispatch_receiver(low, node, recv_type, single_dispatch.as(DispatchTarget).definition)
     end
-    if recv_type.is_a?(GenericClassInstanceMetaclassType)
+    if recv_type.is_a?(GenericClassInstanceMetaclassType) && (bare = bare_generic_path_new(low, node))
+      # A `new` called on the bare generic class's path (`Cell.new(6)`), its instance inferred by typing: the path is
+      # the plain metaclass `Cell(T).class`, which hosted passed_as_self? never passes (codegen/types.cr:6-19), so no
+      # self is passed and the path is not evaluated; the def is named after the bare class (`*Cell(T)::new<Int32>`).
+      # A generated `new` allocates the inferred instance, as a receiverless one there does (below). A `self.new` the
+      # class writes is typed on the bare class, so its body's self is the plain metaclass too, and a receiverless call
+      # in it (`pick(v)`) passes no self either.
+      if written_generic_new?(low, bare.as(ModuleType).metaclass.as(MetaclassType), node)
+        class_owner = bare
+      else
+        class_owner = recv_type.as(MetaclassType).instance_type
+        name_owner = bare
+      end
+    elsif recv_type.is_a?(GenericClassInstanceMetaclassType)
       self_type = recv_type
       inferred_receiver = low.analysed.call_receiver?(node)
       if inferred_receiver || node.obj.as(ASTNode).is_a?(Generic)
@@ -1017,6 +1031,17 @@ pub def implicit_self_value(low : Lowerer) : Value
   sv = low.current_context.vars["self"]?
   raise "BUG: an implicit self call with no self variable (hosted llvm_self)" if sv.nil?
   sv.as(LowerVar).pointer
+end
+
+# The bare generic class a `new` is called on through its path (`Cell.new(6)`, where `Cell` is the plain metaclass
+# `Cell(T).class`) when typing inferred the instance from the arguments, or nil for any other receiver.
+def bare_generic_path_new(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Type?
+  obj = node.obj
+  return nil unless node.name == "new" && obj.is_a?(Path)
+  t = low.analysed.type_of?(obj.as(ASTNode))
+  return nil unless t.is_a?(MetaclassType) && !t.is_a?(GenericClassInstanceMetaclassType)
+  instance = t.as(MetaclassType).instance_type
+  instance.is_a?(GenericClassType) ? instance : nil
 end
 
 # Whether the call's target is a `self.new` the generic class writes itself: one of its plain metaclass's own defs, and

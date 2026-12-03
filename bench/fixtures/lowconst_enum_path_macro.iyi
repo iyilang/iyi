@@ -1,0 +1,42 @@
+# Hosted interpret_enum_value folds a member's written value with the MathInterpreter, which expands a macro the value
+# calls as it folds (math_interpreter.cr:154-169) in the top-level pass: `Red = Foo.mac`, on a type's path, is 6;
+# `Green = twice(5)`, on no receiver, finds the enum's own macro and is 10; `Blue` counts on from it (11). A
+# `Foo.declare` statement at the top level is expanded there too (top_level_visitor.cr:2784-2785), so `made` is
+# declared before anything is typed. The exit status is 6 + 10 + 11 + 7 = 34.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+module Foo
+  macro mac
+    6
+  end
+
+  macro declare
+    def made : Int32
+      7
+    end
+  end
+end
+
+Foo.declare
+
+enum Color
+  macro twice(n)
+    {{ n }} * 2
+  end
+
+  Red   = Foo.mac
+  Green = twice(5)
+  Blue
+
+  def ==(other : Color) : Bool
+    value == other.value
+  end
+end
+
+LibC.exit(Color::Red.value &+ Color::Green.value &+ Color::Blue.value &+ made)

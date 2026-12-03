@@ -1,0 +1,7 @@
+# An implicit member counts on from the one before it in the enum's base type (hosted top_level_visitor.cr:2443-2447):
+# after 255 a UInt8 wraps to 0, which is not past 255, so hosted refuses B with "value of enum member B would overflow
+# the base type UInt8".
+enum Over : UInt8
+  A = 255
+  B
+end

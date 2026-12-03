@@ -314,7 +314,7 @@ compare_all() {
       sem_expr_*)
         continue
         ;;
-      sem_err_wrong_arg_count*|sem_err_type_mismatch*|sem_err_undefined_method*|sem_err_cvar_*|sem_err_recursive_*|sem_err_ivar_*|sem_err_top_level_*|sem_err_ambiguous_call*|sem_err_no_overload_matches*|sem_err_class_nil*|sem_err_class_symbol*|sem_err_static_array_*)
+      sem_err_wrong_arg_count*|sem_err_type_mismatch*|sem_err_undefined_method*|sem_err_cvar_*|sem_err_recursive_*|sem_err_ivar_*|sem_err_top_level_*|sem_err_ambiguous_call*|sem_err_no_overload_matches*|sem_err_class_nil*|sem_err_class_symbol*|sem_err_static_array_*|sem_err_local_*)
         continue
         ;;
       sem_err_*)
@@ -373,7 +373,7 @@ compare_expr_all() {
   done
   for err_fixture in "$REPO"/bench/fixtures/sem_err_*.iyi; do
     case "$(basename "$err_fixture")" in
-      sem_err_wrong_arg_count*|sem_err_type_mismatch*|sem_err_undefined_method*|sem_err_cvar_*|sem_err_recursive_*|sem_err_ivar_*|sem_err_top_level_*|sem_err_ambiguous_call*|sem_err_no_overload_matches*|sem_err_class_nil*|sem_err_class_symbol*|sem_err_static_array_*)
+      sem_err_wrong_arg_count*|sem_err_type_mismatch*|sem_err_undefined_method*|sem_err_cvar_*|sem_err_recursive_*|sem_err_ivar_*|sem_err_top_level_*|sem_err_ambiguous_call*|sem_err_no_overload_matches*|sem_err_class_nil*|sem_err_class_symbol*|sem_err_static_array_*|sem_err_local_*)
         if "$1" "$(native_path "$err_fixture")" --expr >/dev/null 2>&1; then
           echo "decisive: $(basename "$err_fixture"): the mutant accepts a program the port rejects"
           return 1
@@ -470,6 +470,18 @@ for err_fixture in "$REPO"/bench/fixtures/sem_err_*.iyi; do
 done
 echo "  Parity summary: $matched_err_count/$total_err_count error fixtures rejected with identical errors"
 
+# Hosted check_automatic_cast turns a symbol written to a local of an enum type into the member; the port does not,
+# and refuses by name rather than with the mismatch text hosted never gives.
+SYMBOL_ENUM_REFUSAL="a symbol literal written to a local of type Color is autocast to its enum member by hosted check_automatic_cast, not ported"
+"$WORK/exercise$EXE" "$REPO_NATIVE/bench/fixtures/sem_local_symbol_enum.iyi" --expr > "$WORK/symbol_enum.out" 2>&1
+symbol_enum_err=$(grep "iyi: panic:" "$WORK/symbol_enum.out" | head -1 | sed 's/.*iyi: panic: //')
+if [ "$symbol_enum_err" = "$SYMBOL_ENUM_REFUSAL" ]; then
+  echo "  bench/fixtures/sem_local_symbol_enum.iyi: refused by name ($symbol_enum_err)"
+else
+  echo "  bench/fixtures/sem_local_symbol_enum.iyi: NOT REFUSED BY NAME: ${symbol_enum_err:-accepted}"
+  status=1
+fi
+
 # A build or oracle failure is not a behavioral catch. Each comparison runs even when the
 # other could not decide, so one input the mutant dies on does not hide another that tells it apart.
 # check_decl_outputs_diverge [SOURCE MESSAGE-ERE]: the refusal compare_all may read as decisive.
@@ -521,6 +533,24 @@ check_wrong_arity_diverge() {
   "$WORK/mut-error$EXE" "$(native_path "$fixture")" --expr > "$WORK/mut-error.out" 2>&1
   actual=$(grep "iyi: panic:" "$WORK/mut-error.out" | head -1 | sed 's/.*iyi: panic: //')
   [ -n "$expected" ] && [ -n "$actual" ] || return 0
+  [ "$actual" = "$expected" ]
+}
+
+# check_err_text_diverge FIXTURE [TEXT]: the mutant's first refusal of FIXTURE (bench/fixtures) is not TEXT, by
+# default the hosted error of the fixture.
+check_err_text_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-text$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  local fixture="$REPO/bench/fixtures/$1"
+  local expected="${2:-}" actual
+  if [ -z "$expected" ]; then
+    expected=$("$WORK/dump_hosted$EXE" "$(native_path "$fixture")" --expr 2>&1 | grep "^ERROR:" | head -1 | sed 's/^ERROR: //')
+  fi
+  [ -n "$expected" ] || return 0
+  "$WORK/mut-text$EXE" "$(native_path "$fixture")" --expr > "$WORK/mut-text.out" 2>&1
+  actual=$(grep "iyi: panic:" "$WORK/mut-text.out" | head -1 | sed 's/.*iyi: panic: //')
   [ "$actual" = "$expected" ]
 }
 
@@ -1123,6 +1153,82 @@ prove_mutation "a StaticArray of a negative size is accepted" "$REPO/src/compile
   "    if size < 0 # static-array-negative-size" \
   "    if false # static-array-negative-size" \
   -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Locals with a written type (hosted MetaVar#freeze_type): sem_err_local_* carry hosted's refusals,
+# sem_expr_declared_locals what hosted types, sem_local_symbol_enum the refusal by name.
+prove_mutation "an assignment to a declared local is not held to its written type" "$SEM_MAIN" \
+  "    unless merged.subtype_of?(frozen)" \
+  "    unless true || merged.subtype_of?(frozen)" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a number literal written to a declared local keeps its own type" "$SEM_MAIN" \
+  "    cast = assign_autocast(value, val_type, frozen)" \
+  "    cast = val_type" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a number literal declared to a float type keeps its own type" "$SEM_MAIN" \
+  "        autocast = autocast_number_literal(val, decl_type)" \
+  "        autocast = nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a local declared over an existing one is accepted" "$SEM_MAIN" \
+  "    if node.var.is_a?(Var) && local_already_declared?(node.var.as(Var).name, node)" \
+  "    if false && node.var.is_a?(Var) && local_already_declared?(node.var.as(Var).name, node)" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a declaration a loop types again counts as a second one" "$SEM_MAIN" \
+  "      return existing.node.object_id != node.object_id" \
+  "      return true" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a declared local read before any assignment is looked up as a method" "$SEM_MAIN" \
+  "    if declared_local(node.name)
+      return refuse(node, \"read before assignment" \
+  "    if false && declared_local(node.name)
+      return refuse(node, \"read before assignment" \
+  -- check_err_text_diverge sem_err_local_unassigned.iyi || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a Nil a branch merge adds to a declared local is accepted" "$SEM_MAIN" \
+  "      unless declared.type.nilable?" \
+  "      unless true || declared.type.nilable?" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a yielded block writes a captured declared local unchecked" "$SEM_MAIN" \
+  "        writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets, old_var_declared)" \
+  "        writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets, Hash(String, DeclaredLocal).new)" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a proc literal writes a captured declared local unchecked" "$SEM_MAIN" \
+  "    inner.var_declared = proc_declared" \
+  "    inner.var_declared = Hash(String, DeclaredLocal).new" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an uninitialized local takes any later value" "$SEM_MAIN" \
+  "    declare_local(name, node, declared.as(Type), declared, var)" \
+  "    nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a declaration's value of another type is refused without hosted's text" "$SEM_MAIN" \
+  "        return refuse(node.var, \"type must be #{decl_type.full_name}, not #{val_type.full_name}\") if node.var.is_a?(Var)" \
+  "        nil" \
+  -- check_err_text_diverge sem_err_local_value.iyi || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a symbol declared to an enum local is refused with a mismatch hosted never gives" "$SEM_MAIN" \
+  "    return nil unless value.is_a?(SymbolLiteral) && has_enum_type?(frozen)" \
+  "    return nil unless false && value.is_a?(SymbolLiteral) && has_enum_type?(frozen)" \
+  -- check_err_text_diverge sem_local_symbol_enum.iyi "$SYMBOL_ENUM_REFUSAL" || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 echo "  $MUTATIONS_RUN mutation proofs run"
 

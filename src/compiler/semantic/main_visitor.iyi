@@ -274,7 +274,7 @@ pub class BlockOwner
   getter exits : Array(Hash(String, Type))
 
   def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil)
-    @local_storage = LocalStorage.new(Hash(String, Type).new, Set(String).new, Set(String).new)
+    @local_storage = LocalStorage.new(Hash(String, Type).new, Set(String).new, Set(String).new, Hash(String, DeclaredLocal).new)
     @exits = [] of Hash(String, Type)
   end
 end
@@ -283,8 +283,25 @@ pub class LocalStorage
   getter unions : Hash(String, Type)
   getter nil_candidates : Set(String)
   getter nil_resets : Set(String)
+  getter declared : Hash(String, DeclaredLocal)
 
-  def initialize(@unions : Hash(String, Type), @nil_candidates : Set(String), @nil_resets : Set(String))
+  def initialize(@unions : Hash(String, Type), @nil_candidates : Set(String), @nil_resets : Set(String), @declared : Hash(String, DeclaredLocal))
+  end
+end
+
+# A local with a written type (`c : Int32 = 1`, `c = uninitialized Int32`): hosted MetaVar#freeze_type
+# (main_visitor.cr visit(TypeDeclaration), visit(UninitializedVar)). `assigned` is the hosted MetaVar's type, the
+# union of the values written to it, which an assignment must keep inside `type` (bindings.cr set_type,
+# raise_frozen_type: "type must be T, not U"); `site` is the MetaVar's location, its first written target, where a
+# Nil the flow adds is reported. A block or a proc literal sees its writer's entries (hosted `@meta_vars.dup`), and
+# its own declarations stay its own.
+pub class DeclaredLocal
+  getter type : Type
+  getter node : ASTNode
+  property assigned : Type?
+  property site : ASTNode?
+
+  def initialize(@type : Type, @node : ASTNode, @assigned : Type?, @site : ASTNode?)
   end
 end
 
@@ -598,6 +615,8 @@ pub class MainVisitor < TypeNodeHost
   property def_var_unions : NodeMap(Hash(String, Type))
   property nil_candidates : Set(String)
   property nil_resets : Set(String)
+  # The locals of the storage being typed that have a written type (see DeclaredLocal), routed as var_unions is.
+  property var_declared : Hash(String, DeclaredLocal)
   property def_nil_resets : NodeMap(Set(String))
   property var_owners : Hash(String, LocalStorage)
   # The free variables of each instantiated def as its call's arguments bound them (hosted
@@ -629,6 +648,7 @@ pub class MainVisitor < TypeNodeHost
     @def_var_unions = NodeMap(Hash(String, Type)).new
     @nil_candidates = Set(String).new
     @nil_resets = Set(String).new
+    @var_declared = Hash(String, DeclaredLocal).new
     @def_nil_resets = NodeMap(Set(String)).new
     @var_owners = Hash(String, LocalStorage).new
     @def_free_types = NodeMap(Hash(String, Type)).new
@@ -1955,6 +1975,10 @@ pub class MainVisitor < TypeNodeHost
       return untyped(node, reason)
     end
 
+    # Hosted visit(Var) (main_visitor.cr 424): a declared local with no value on this path yet.
+    if declared_local(node.name)
+      return refuse(node, "read before assignment to local variable '#{node.name}'")
+    end
     if node.name == "self"
       if sc = @scope
         set_type(node, sc)
@@ -2314,6 +2338,11 @@ pub class MainVisitor < TypeNodeHost
 
     if node.target.is_a?(Var)
       v = node.target.as(Var)
+      if declared = declared_local(v.name)
+        kept_type = assign_declared(declared, v, node.value, val_type)
+        return false if kept_type.nil?
+        val_type = kept_type.as(Type)
+      end
       # The target and the later reads take the type of this assignment: the
       # oracle prints flow types (bench/fixtures/sem_bodies_union.iyi). The
       # variable's storage type is the union over the body's assignments, kept
@@ -2405,6 +2434,19 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # Hosted type_assign of an instance or class variable (main_visitor.cr 1063, 1147): a number literal that is not the
+  # variable's type takes it where it fits (check_automatic_cast), as a declaration's does. Nil after a refusal.
+  def assign_autocast(value : ASTNode, val_type : Type, declared : Type) : Type?
+    return val_type if val_type.subtype_of?(declared)
+    autocast = autocast_number_literal(value, declared)
+    if autocast.is_a?(String)
+      refuse(value, autocast)
+      return nil
+    end
+    return set_type(value, autocast) if autocast.is_a?(Type)
+    val_type
+  end
+
   # A local's storage includes the types written to it.
   def merge_var_union(name : String, type : Type) : Nil
     # A yielded block writes captured locals in the caller's storage, not the
@@ -2426,12 +2468,102 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The written type of local `name` in the storage being typed (hosted MetaVar#freeze_type), routed as
+  # merge_var_union routes the storage.
+  def declared_local(name : String) : DeclaredLocal?
+    if owner = @var_owners[name]?
+      return owner.declared[name]?
+    end
+    @var_declared[name]?
+  end
+
+  # Hosted visit(TypeDeclaration) and visit(UninitializedVar) record the written type on the MetaVar; typing the
+  # same declaration again (a loop's next pass, a block's next yield) keeps the entry, as hosted visits it once.
+  def declare_local(name : String, node : ASTNode, type : Type, assigned : Type?, site : ASTNode?) : Nil
+    if existing = declared_local(name)
+      if existing.node.object_id == node.object_id
+        if written = assigned
+          existing.assigned = (before = existing.assigned) ? @program.type_merge(before, written) : written
+        end
+        return nil
+      end
+    end
+    declared = @var_declared
+    if owner = @var_owners[name]?
+      declared = owner.declared
+    end
+    declared[name] = DeclaredLocal.new(type, node, assigned, site)
+    nil
+  end
+
+  # Hosted visit(TypeDeclaration) of a local (main_visitor.cr 432-434): a name the scope already has, an argument or
+  # a local written before, cannot be declared ("variable 'x' already declared"). The declaration typed again is not
+  # another one.
+  def local_already_declared?(name : String, node : ASTNode) : Bool
+    if existing = declared_local(name)
+      return existing.node.object_id != node.object_id
+    end
+    unions = @var_unions
+    if owner = @var_owners[name]?
+      unions = owner.unions
+    end
+    @vars.has_key?(name) || unions.has_key?(name) || @untyped_locals.has_key?(name)
+  end
+
+  # Hosted type_assign of a local with a written type (main_visitor.cr 958-1015, bindings.cr bind/set_type): a
+  # number literal takes the written type where it fits (check_automatic_cast); the MetaVar's type, every value
+  # written to the local so far and this one, must stay inside the written type, or the target reports
+  # "type must be T, not U". A proc of the written proc type's arguments keeps the written type
+  # (restrict_type_to_freeze_type), and reads see it. The type later reads see, nil after a refusal.
+  def assign_declared(declared : DeclaredLocal, target : ASTNode, value : ASTNode, val_type : Type) : Type?
+    frozen = declared.type
+    cast = assign_autocast(value, val_type, frozen)
+    return nil if cast.nil?
+    written = cast.as(Type)
+    return written if written.is_a?(NoReturnType)
+    if refusal = symbol_enum_autocast_refusal(value, written, frozen)
+      refuse(value, refusal)
+      return nil
+    end
+    if written.is_a?(ProcInstanceType) && frozen.is_a?(ProcInstanceType) &&
+       TypeIntersect.compatible_proc?(written.as(ProcInstanceType), frozen.as(ProcInstanceType))
+      declared.assigned = frozen
+      declared.site = target if declared.site.nil?
+      return frozen
+    end
+    merged = (before = declared.assigned) ? @program.type_merge(before, written) : written
+    unless merged.subtype_of?(frozen)
+      refuse(target, "type must be #{frozen.full_name}, not #{merged.full_name}")
+      return nil
+    end
+    declared.assigned = merged
+    declared.site = target if declared.site.nil?
+    written
+  end
+
+  # Hosted check_automatic_cast also turns a symbol literal into the member of a written enum type
+  # (`c : Color = :red`); the port does not, and says so rather than refuse with the mismatch text hosted never gives.
+  def symbol_enum_autocast_refusal(value : ASTNode, written : Type, frozen : Type) : String?
+    return nil unless value.is_a?(SymbolLiteral) && has_enum_type?(frozen) && !written.subtype_of?(frozen)
+    "a symbol literal written to a local of type #{frozen.full_name} is autocast to its enum member by hosted check_automatic_cast, not ported"
+  end
+
   def storage_owner(name : String) : LocalStorage?
     @var_owners[name]?
   end
 
   def observe_nil_if_read(name : String, flow : Type) : Nil
     return unless flow.nilable?
+    # Hosted binds the MetaVar to Nil where a read finds the local unassigned on a path (nil_if_read): a written
+    # type without Nil refuses that at the MetaVar's location, its first written target.
+    if declared = declared_local(name)
+      unless declared.type.nilable?
+        merged = (before = declared.assigned) ? @program.type_merge(before, @program.nil_type) : @program.nil_type
+        site = declared.site || declared.node
+        refuse(site, "type must be #{declared.type.full_name}, not #{merged.full_name}")
+        return nil
+      end
+    end
     if owner = storage_owner(name)
       unions = owner.unions
       candidates = owner.nil_candidates
@@ -2450,10 +2582,33 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The hosted check_automatic_cast (main_visitor.cr 1171-1181) of a declaration's value: a number literal that is
+  # not of the declared type takes the declared integer or float type it is representable in (`@@u : UInt8 = 200`),
+  # or the one such member of a declared union. Nil when nothing casts; the refusal text when several union members
+  # could (hosted keeps the first in its own union order, not ported).
+  def autocast_number_literal(value : ASTNode, declared : Type) : Type | String | Nil
+    return nil unless value.is_a?(NumberLiteral)
+    literal = value.as(NumberLiteral)
+    members = declared.is_a?(UnionType) ? declared.as(UnionType).union_types : [declared]
+    found : Type? = nil
+    members.each do |member|
+      numeric = NumericAutocast.integer_bits(member) > 0 || member.full_name == "Float32" || member.full_name == "Float64"
+      next unless numeric && NumericAutocast.value_fits?(literal, member)
+      if first = found
+        return "the number literal #{literal.value} fits both #{first.full_name} and #{member.full_name} of #{declared.full_name} (hosted check_automatic_cast keeps the first in its union order, not ported)"
+      end
+      found = member
+    end
+    found
+  end
+
   def visit(node : TypeDeclaration) : Bool
     # Declarations must resolve generic arguments even before any expression
     # has caused the lazy type system to be installed.
     type_node_system(@program)
+    if node.var.is_a?(Var) && local_already_declared?(node.var.as(Var).name, node)
+      return refuse(node, "variable '#{node.var.as(Var).name}' already declared")
+    end
     decl_found = lookup_declared?(node.declared_type, @scope)
     if decl_found.nil?
       return refuse(node, "undefined constant #{declared_base_name(node.declared_type)}")
@@ -2488,6 +2643,14 @@ pub class MainVisitor < TypeNodeHost
       vt = child_type(val)
       return false if vt.nil?
       val_type = vt.as(Type)
+      unless val_type.subtype_of?(decl_type)
+        autocast = autocast_number_literal(val, decl_type)
+        if autocast.is_a?(String)
+          return refuse(node, autocast)
+        elsif autocast.is_a?(Type)
+          val_type = set_type(val, autocast)
+        end
+      end
       proc_compatible = val_type.is_a?(ProcInstanceType) && decl_type.is_a?(ProcInstanceType) &&
                         TypeIntersect.compatible_proc?(val_type.as(ProcInstanceType), decl_type.as(ProcInstanceType))
       class_var_union = node.var.is_a?(ClassVar) && decl_type.is_a?(UnionType) &&
@@ -2502,6 +2665,11 @@ pub class MainVisitor < TypeNodeHost
                         end
           return refuse(node, "instance variable '#{node.var.as(InstanceVar).name}' of #{target_type.full_name} must be #{decl_type.full_name}, not (#{decl_type.full_name} | #{val_type.full_name})")
         end
+        if node.var.is_a?(Var) && (refusal = symbol_enum_autocast_refusal(val, val_type, decl_type))
+          return refuse(val, refusal)
+        end
+        # Hosted type_assign: the fresh MetaVar's type is the value's (bindings.cr raise_frozen_type).
+        return refuse(node.var, "type must be #{decl_type.full_name}, not #{val_type.full_name}") if node.var.is_a?(Var)
         return refuse(node, "expected type #{decl_type.full_name}, got #{val_type.full_name}")
       end
       if node.var.is_a?(Var)
@@ -2512,6 +2680,7 @@ pub class MainVisitor < TypeNodeHost
         # at the initializer's type, as hosted type_assign does.
         set_type(v, decl_type)
         merge_var_union(v.name, stored) unless stored.is_a?(NoReturnType)
+        declare_local(v.name, node, decl_type, stored.is_a?(NoReturnType) ? nil : stored, v)
       elsif node.var.is_a?(InstanceVar)
         ivar_node = node.var.as(InstanceVar)
         if @scope.nil? && (@current_type.is_a?(SemanticProgram) || @current_type.nil?)
@@ -2556,10 +2725,13 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, val_type)
     else
       if node.var.is_a?(Var)
+        # Hosted declares the MetaVar only: the local has no value to read until it is assigned ("read before
+        # assignment"), its storage is what is written to it, and the declaration is Nil.
         v = node.var.as(Var)
-        @vars[v.name] = decl_type
         set_type(v, decl_type)
-        merge_var_union(v.name, decl_type)
+        declare_local(v.name, node, decl_type, nil, nil)
+        set_type(node, @program.nil_type)
+        return false
       elsif node.var.is_a?(InstanceVar)
         ivar_node = node.var.as(InstanceVar)
         if @scope.nil? && (@current_type.is_a?(SemanticProgram) || @current_type.nil?)
@@ -2940,6 +3112,7 @@ pub class MainVisitor < TypeNodeHost
         @untyped_locals.keys.each { |name| @untyped_locals.delete(name) if name.starts_with?("__iyi_dt_") }
         @nil_candidates.to_a.each { |name| @nil_candidates.delete(name) if name.starts_with?("__iyi_dt_") }
         @nil_resets.to_a.each { |name| @nil_resets.delete(name) if name.starts_with?("__iyi_dt_") }
+        @var_declared.keys.each { |name| @var_declared.delete(name) if name.starts_with?("__iyi_dt_") }
       end
       # What follows an `if` whose one branch ends the flow and whose other the filters left unreachable is dead
       # (`if type.is_a?(A); return; end` with `type` already an A): the hosted pass types it, with the variable the
@@ -3778,6 +3951,7 @@ pub class MainVisitor < TypeNodeHost
       callee_var_unions = @var_unions
       callee_nil_candidates = @nil_candidates
       callee_nil_resets = @nil_resets
+      callee_var_declared = @var_declared
       callee_untyped_locals = @untyped_locals
       if owner = @block_owners[blk]?
         if writer_untyped = owner.untyped_locals
@@ -3792,6 +3966,7 @@ pub class MainVisitor < TypeNodeHost
         @var_unions = owner.local_storage.unions
         @nil_candidates = owner.local_storage.nil_candidates
         @nil_resets = owner.local_storage.nil_resets
+        @var_declared = owner.local_storage.declared
         blk.args.each do |arg|
           if arg_type = type_of?(arg)
             merge_var_union(arg.name, arg_type)
@@ -3874,6 +4049,7 @@ pub class MainVisitor < TypeNodeHost
       @var_unions = callee_var_unions
       @nil_candidates = callee_nil_candidates
       @nil_resets = callee_nil_resets
+      @var_declared = callee_var_declared
       @untyped_locals = callee_untyped_locals
       @jump_block = saved_jump_block
       @jump_block_context = saved_jump_block_context
@@ -5296,6 +5472,7 @@ pub class MainVisitor < TypeNodeHost
                 saved_proc_var_unions = @var_unions
                 saved_proc_nil_candidates = @nil_candidates
                 saved_proc_nil_resets = @nil_resets
+                saved_proc_var_declared = @var_declared
                 saved_proc_whiles = @jump_whiles
                 saved_proc_next_types = @next_types
                 saved_proc_break_types = @break_types
@@ -5314,6 +5491,8 @@ pub class MainVisitor < TypeNodeHost
                 @var_unions = Hash(String, Type).new
                 @nil_candidates = Set(String).new
                 @nil_resets = Set(String).new
+                # Hosted visit(ProcLiteral) types the body with `@meta_vars.dup`.
+                @var_declared = @var_declared.dup
                 @jump_whiles = [] of While
                 @next_types = proc_nexts
                 @break_types = nil
@@ -5335,6 +5514,7 @@ pub class MainVisitor < TypeNodeHost
                 @var_unions = saved_proc_var_unions
                 @nil_candidates = saved_proc_nil_candidates
                 @nil_resets = saved_proc_nil_resets
+                @var_declared = saved_proc_var_declared
                 @jump_whiles = saved_proc_whiles
                 @next_types = saved_proc_next_types
                 @break_types = saved_proc_break_types
@@ -5480,12 +5660,14 @@ pub class MainVisitor < TypeNodeHost
     old_var_unions = @var_unions
     old_nil_candidates = @nil_candidates
     old_nil_resets = @nil_resets
+    old_var_declared = @var_declared
     old_var_owners = @var_owners
     old_untyped_locals = @untyped_locals
     @untyped_locals = Hash(String, String).new
     @var_unions = Hash(String, Type).new
     @nil_candidates = Set(String).new
     @nil_resets = Set(String).new
+    @var_declared = Hash(String, DeclaredLocal).new
     @var_owners = Hash(String, LocalStorage).new
     old_break_types = @break_types
     old_next_types = @next_types
@@ -5510,7 +5692,7 @@ pub class MainVisitor < TypeNodeHost
       @current_yield_nodes = [] of Yield
       if blk = block
         writer_owners = old_var_owners.dup
-        writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets)
+        writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets, old_var_declared)
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc)
       end
@@ -5671,6 +5853,7 @@ pub class MainVisitor < TypeNodeHost
         @var_unions = Hash(String, Type).new
         @nil_candidates = Set(String).new
         @nil_resets = Set(String).new
+        @var_declared = Hash(String, DeclaredLocal).new
         @var_owners = Hash(String, LocalStorage).new
         @untyped_locals = Hash(String, String).new
         @return_types = [] of Type?
@@ -5788,6 +5971,7 @@ pub class MainVisitor < TypeNodeHost
     @var_unions = old_var_unions
     @nil_candidates = old_nil_candidates
     @nil_resets = old_nil_resets
+    @var_declared = old_var_declared
     @var_owners = old_var_owners
     @untyped_locals = old_untyped_locals
     @type_filters = old_type_filters
@@ -5951,6 +6135,7 @@ pub class MainVisitor < TypeNodeHost
     saved_var_unions = @var_unions
     saved_nil_candidates = @nil_candidates
     saved_nil_resets = @nil_resets
+    saved_var_declared = @var_declared
     saved_var_owners = @var_owners
     saved_untyped_locals = @untyped_locals
     saved_while_break_vars = @while_break_vars
@@ -5976,6 +6161,7 @@ pub class MainVisitor < TypeNodeHost
     @var_unions = Hash(String, Type).new
     @nil_candidates = Set(String).new
     @nil_resets = Set(String).new
+    @var_declared = Hash(String, DeclaredLocal).new
     @var_owners = Hash(String, LocalStorage).new
     @untyped_locals = Hash(String, String).new
     @while_break_vars = [] of Array(Hash(String, Type))
@@ -6006,6 +6192,7 @@ pub class MainVisitor < TypeNodeHost
     @var_unions = saved_var_unions
     @nil_candidates = saved_nil_candidates
     @nil_resets = saved_nil_resets
+    @var_declared = saved_var_declared
     @var_owners = saved_var_owners
     @untyped_locals = saved_untyped_locals
     @while_break_vars = saved_while_break_vars
@@ -7365,6 +7552,14 @@ pub class MainVisitor < TypeNodeHost
     declared = proc_literal_return(def_node)
     body = def_node.body
     inner = sub_visitor(fun_vars).as(MainVisitor)
+    # Hosted types the body with `@meta_vars.dup`: a captured local keeps its written type.
+    proc_declared = @var_declared.dup
+    @var_owners.each do |name, owner|
+      if routed = owner.declared[name]?
+        proc_declared[name] = routed
+      end
+    end
+    inner.var_declared = proc_declared
     # Unlike a fun body, the literal's body inherits its enclosing scope
     # (hosted main_visitor.cr 1416-1423).
     inner.scope = @scope
@@ -7532,7 +7727,27 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : UninitializedVar) : Bool
     var = node.var
     return visit_uninitialized_ivar(node, var.as(InstanceVar)) if var.is_a?(InstanceVar)
+    return visit_uninitialized_var(self, node) unless var.is_a?(Var)
+    # Hosted visit(UninitializedVar) of a local (main_visitor.cr 490-524): the MetaVar takes the written type as
+    # its freeze_type, and one that already has another type refuses. Typed again (a loop's next pass), it is the
+    # same declaration, which hosted visits once.
+    name = var.as(Var).name
+    existing = declared_local(name)
+    revisit = !existing.nil? && existing.as(DeclaredLocal).node.object_id == node.object_id
+    @vars.delete(name) if revisit
+    unions = @var_unions
+    if owner = @var_owners[name]?
+      unions = owner.unions
+    end
+    stored = unions[name]?
     visit_uninitialized_var(self, node)
+    declared = type_of?(var)
+    return false if declared.nil?
+    if !revisit && (existing_type = stored) && existing_type != declared
+      return refuse(node, "variable '#{name}' already declared with type #{existing_type.full_name}")
+    end
+    declare_local(name, node, declared.as(Type), declared, var)
+    false
   end
 
   # `@got = uninitialized T` (hosted main_visitor.cr 537-567). In a def being typed the

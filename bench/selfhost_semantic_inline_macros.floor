@@ -41,7 +41,7 @@ src/compiler/command/daemon.iyi 133
 src/compiler/command/daemon.iyi@darwin 141
 src/compiler/command/driver.iyi 249
 src/compiler/command/execute.iyi 11
-src/compiler/compiler.iyi 67
+src/compiler/compiler.iyi 68
 src/compiler/foundation/enums.iyi 8
 src/compiler/foundation/errors.iyi 12
 src/compiler/foundation/location.iyi 33
@@ -126,7 +126,7 @@ src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 36
 src/compiler/macros/confinement.iyi 25
 src/compiler/macros/engine.iyi 45
-src/compiler/macros/interpreter.iyi 100
+src/compiler/macros/interpreter.iyi 101
 src/compiler/macros/interpreter.iyi@windows 89
 src/compiler/macros/macro_parser.iyi 31
 src/compiler/macros/methods.iyi 24

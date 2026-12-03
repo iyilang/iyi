@@ -1350,6 +1350,21 @@ run_fixture_proof "a line break after a when's comma is dropped" \
   "            if found_comment
               write_line unless found_comment" \
   "$WV"
+# `with <scope> yield` (bodies_with_yield.iyi), a metaclass restriction `T.class`
+# (bodies_undefined_virtual_metaclass.iyi) and a generic module's type variables (bodies_module_getter_generic.iyi),
+# as hosted's visit(Yield), visit(Metaclass) and format_type_vars.
+run_fixture_proof "a with yield's scope is written without the space after with" \
+  '      write_keyword(Keyword::WITH, " ")' \
+  '      write_keyword(Keyword::WITH)' \
+  "bench/fixtures/bodies_with_yield.iyi"
+run_fixture_proof "a metaclass restriction has no visit" \
+  "  def visit(node : Metaclass) : Bool" \
+  "  def visit_unported(node : Metaclass) : Bool" \
+  "bench/fixtures/bodies_undefined_virtual_metaclass.iyi"
+run_fixture_proof "a generic module's type variables are not written" \
+  "    format_type_vars(node.type_vars, node.splat_index)" \
+  "    nil" \
+  "bench/fixtures/bodies_module_getter_generic.iyi"
 # A wrapped operand's column is 2 at column 0 inside an argument list or an assigned value (`column == 0 ? 2`), as
 # hosted's; no input reaches it there (every such operand starts at an indent of at least 2), so it has no proof.
 echo "  $MUTATIONS_RUN mutation proofs run"

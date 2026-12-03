@@ -26,6 +26,9 @@ pub class ConstState
   property init_fn : Function?
   # The read function (`~NAME:const_read`), made by the first read of the constant before its assignment (hosted create_read_const_function).
   property read_fn : Function?
+  # Hosted `Const#cleaned_up` set where no def is current: a `fun` body written before the constant's first read
+  # (lower/const.iyi clean_fun_consts). The read that lowers the initialiser then marks nothing.
+  property cleaned : Bool
 
   def initialize
     @read = false
@@ -34,6 +37,7 @@ pub class ConstState
     @global = nil
     @flag = nil
     @read_fn = nil
+    @cleaned = false
   end
 end
 

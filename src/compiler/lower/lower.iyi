@@ -62,7 +62,7 @@ import compiler/lower/cast::{assign, clear_value_holes, downcast, match_type_id,
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/semantic/top_level::{Type, NilType, MetaclassType, UnionType, TopLevelVisitor}
 import compiler/semantic/top_level::{LibType, VoidType}
-import compiler/lower/const::{codegen_path, codegen_path_assign, initialize_program_constants, path_const, literal_of_type}
+import compiler/lower/const::{clean_fun_consts, codegen_path, codegen_path_assign, initialize_program_constants, path_const, literal_of_type}
 import compiler/lower/class_var::{class_body_enter, class_body_leave, module_body_enter, codegen_class_var_read, codegen_class_var_assign, codegen_pointerof_class_var, codegen_type_declaration_class_var, in_class_body?, store_class_var}
 import compiler/lower/instance_var::{read_instance_var, self_argument}
 import compiler/lower/instance_var::{codegen_instance_var_read, codegen_pointerof_instance_var, store_instance_var}
@@ -700,6 +700,9 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(FunDef)
+    if fun_body = node.as(FunDef).body
+      clean_fun_consts(low, fun_body.as(ASTNode))
+    end
     codegen_fun_def(low, node.as(FunDef), false)
     low.last = llvm_nil(low)
     return

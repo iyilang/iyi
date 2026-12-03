@@ -61,15 +61,26 @@ def reads_const : Int32
   LATE
 end
 
+# A constant a fun body written before any def reads it: the hosted cleanup cleans the fun body where it is written,
+# with no def current, so the initialiser marks nothing and the def that reads the constant next is called.
+fun early_reader : Int32
+  SEEN
+end
+
+def reads_seen : Int32
+  SEEN
+end
+
 def work(x : Int32) : Int32
   defer LibC.putchar(100)
   a = prim(x)
   b = uses_lit(a)
   c = uses_yield(b)
   d = uses_default(c)
-  reads_const &+ d
+  reads_const &+ d &+ reads_seen
 end
 
 r = work(1)
 LATE = make
+SEEN = make
 LibC.exit(r &- 81)

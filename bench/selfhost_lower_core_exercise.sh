@@ -1196,6 +1196,8 @@ prove_mutation "a default-argument wrapper drops its def's @[Raises]" "$REPO/src
     wrapper.share_annotated = rec_def.share_annotated' -- cross_core_check lowcross_defer_marks || status=1
 prove_mutation "a constant's initialiser lowered at its first read does not mark the reading def" "$REPO/src/compiler/lower/const.iyi" \
   '    note_raises(low, low.raise_calls[init.as(Function).name]? || 0)' '    nil' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "a constant first read in a fun body written before still marks the def that reads it next" "$REPO/src/compiler/lower/const.iyi" \
+  '  first = st.init_fn.nil? && !st.cleaned' '  first = st.init_fn.nil?' -- cross_core_check lowcross_defer_marks || status=1
 prove_mutation "an integer constant's value global starts as null, not zero" "$REPO/src/compiler/lower/const.iyi" \
   'ir.int? ? low.builder.const_int(ir, 0_i64) :' 'false ? low.builder.const_int(ir, 0_i64) :' -- cross_module_check lowcross_defer_marks || status=1
 # The once entry is `__crystal_once` without the iyi prelude: one named otherwise is not in the module, and the port

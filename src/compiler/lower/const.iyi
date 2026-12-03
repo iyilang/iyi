@@ -10,7 +10,9 @@ module compiler/lower/const
 # Still refused by name: generic-owner constants, compile-time values that cannot be folded here,
 # nil literals, and indirectly passed aggregates.
 
-import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, NilLiteral, NumberLiteral, Path, StringLiteral, SymbolLiteral}
+import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, ClassDef, Def, ModuleDef, NilLiteral, NumberLiteral, Path, ProcLiteral, StringLiteral, SymbolLiteral}
+import compiler/syntax/visitor::{Visitor}
+import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/syntax/token::{NumberKind}
 import compiler/ir/values::{Value, u64_as_i64}
 import compiler/ir/inst::{Inst, Op, Block, CallConv, CallAux}
@@ -524,8 +526,9 @@ pub def codegen_path(low : Lowerer, node : Path) : Nil
   end
   # Hosted cleanup_transformer.cr:594-596 cleans a used constant's value at the first Path that reads it, before its
   # Assign, with the reading def current: a raising call in the initialiser marks that def. The initialiser lowered
-  # here, by this read, gives the function being lowered its mark.
-  first = st.init_fn.nil?
+  # here, by this read, gives the function being lowered its mark, unless a fun body written before had the first
+  # read (clean_fun_consts).
+  first = st.init_fn.nil? && !st.cleaned
   fn = const_read_function(low, c, name, st)
   if first && (init = st.init_fn)
     note_raises(low, low.raise_calls[init.as(Function).name]? || 0)
@@ -586,5 +589,52 @@ pub def initialize_program_constants(low : Lowerer) : Nil
         check_not_simple_literal(const)
       end
     end
+  end
+end
+
+# Hosted cleanup_transformer.cr:2643-2652 cleans a `fun` body where the fun is written, with no def current: a used
+# constant first read there is cleaned (cleanup_transformer.cr:594-596), the constants its value reads with it, and
+# no def takes the initialiser's mark. Called where the main code reaches the fun (lower.iyi, visit of a FunDef); the
+# body itself may be lowered later (emit_unused_fun_defs) or by a def's read first.
+pub def clean_fun_consts(low : Lowerer, body : ASTNode) : Nil
+  scan = ConstPathScan.new(low.analysed)
+  body.accept(scan)
+  scan.paths.each do |path|
+    const = path_const(low, path)
+    next if const.nil?
+    c = const.as(Compiler::Semantic::TopLevel::Const)
+    st = low.globals.const_state(program_const_name(c))
+    next if st.cleaned || !st.init_fn.nil?
+    st.cleaned = true
+    clean_fun_consts(low, c.value)
+  end
+end
+
+# The paths in a body, through its blocks, proc literals and macro expansions, not into a nested def.
+private class ConstPathScan < Visitor
+  getter paths : Array(Path)
+
+  def initialize(@analysed : MainVisitor)
+    @paths = [] of Path
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if node.is_a?(Def) || node.is_a?(ClassDef) || node.is_a?(ModuleDef)
+    if node.is_a?(ProcLiteral)
+      node.as(ProcLiteral).def.body.accept(self)
+      return false
+    end
+    if expanded = @analysed.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    if node.is_a?(Call)
+      if expanded = node.as(Call).expanded
+        expanded.accept(self)
+        return false
+      end
+    end
+    @paths << node.as(Path) if node.is_a?(Path)
+    true
   end
 end

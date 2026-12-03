@@ -1857,7 +1857,7 @@ prove_mutation "a raising primitive does not mark its caller" "$REPO/src/compile
   'note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)' 'nil' -- cross_core_check lowcross_defer_marks || status=1
 prove_mutation "an inlined target that raises does not mark its caller" "$REPO/src/compiler/lower/call.iyi" \
   '  note_raises(low, 1) if def_raises?(low, def_node)
-  body = def_node.body' '  body = def_node.body' -- cross_core_check lowcross_defer_marks || status=1
+  body = inline_body(low, def_node)' '  body = inline_body(low, def_node)' -- cross_core_check lowcross_defer_marks || status=1
 prove_mutation "a yielding def's own mark does not reach its caller" "$REPO/src/compiler/lower/call.iyi" \
   '  note_raises(low, 1) if def_raises?(low, def_node)
   if def_node.uses_block_arg?' '  if def_node.uses_block_arg?' -- cross_core_check lowcross_defer_marks || status=1

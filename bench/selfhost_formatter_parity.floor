@@ -109,6 +109,7 @@ bench/fixtures/linea/semantic/infer_prelude.iyi
 bench/fixtures/linea/semantic/infer_types.iyi
 bench/fixtures/loader_if_a.iyi
 bench/fixtures/loader_if_b.iyi
+bench/fixtures/loader_if_entry.iyi
 bench/fixtures/low_gc_barrier.iyi
 bench/fixtures/lowcall_bare_splat_new.iyi
 bench/fixtures/lowcall_block_arg_kept.iyi
@@ -360,6 +361,8 @@ bench/fixtures/lower_ivar_struct_twice.iyi
 bench/fixtures/lower_keyword_predicates.iyi
 bench/fixtures/lower_loop_carried_narrowing.iyi
 bench/fixtures/lower_macro_closure.iyi
+bench/fixtures/lower_macro_proc_locations.iyi
+bench/fixtures/lower_macro_proc_pasted.iyi
 bench/fixtures/lower_module_order.iyi
 bench/fixtures/lower_name_generic.iyi
 bench/fixtures/lower_name_metaclass.iyi
@@ -709,6 +712,7 @@ bench/fixtures/norm_unless.iyi
 bench/fixtures/norm_until.iyi
 bench/fixtures/ownty_generic_arg.iyi
 bench/fixtures/ownty_trait_union.iyi
+bench/fixtures/pipeline_captured_yield.iyi
 bench/fixtures/pipeline_emptied_branch_call.iyi
 bench/fixtures/pipeline_folded_branch_store.iyi
 bench/fixtures/pipeline_folded_branch_value.iyi

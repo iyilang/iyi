@@ -297,9 +297,11 @@ prove_mutation 'a std @[SafeReach] is refused' "$REPO/src/compiler/semantic/spaw
 prove_mutation 'a claim outlives the declaration it precedes' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop)' \
   '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop) || node.is_a?(Assign)' -- check_site_mutation stale_claim unproven m-stale || exit 1
+# The declaration pass reads a class variable's value too (`@@a = [0]`'s elements), and a nested node drops a claim
+# as any statement does, so the mutant keeps the claim past the declaration and the nodes inside it.
 prove_mutation 'a class variable claim outlives the declaration it precedes' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop)' \
-  '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop) || node.is_a?(Assign)' -- check_site_mutation class_var_claim unproven m-stale-cvar || exit 1
+  '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop) || node.is_a?(Assign) || @exp_nest > 0' -- check_site_mutation class_var_claim unproven m-stale-cvar || exit 1
 prove_mutation 'a claim outlives a statement that is not a declaration' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(Call) && node.as(Call).expanded' \
   '    return if node.is_a?(Call)' -- check_site_mutation claim_dropped unproven m-claim-call || exit 1

@@ -1130,7 +1130,7 @@ prove_mutation "an enum member's receiverless macro is looked up outside the enu
   '    @current_type = enum_type # a receiverless macro the value calls is found from the enum' '    nil' -- fixture_mutant_check lowconst_enum_path_macro \
   src/compiler/semantic/top_level.iyi '^invalid constant value$' || status=1
 prove_mutation "the top-level pass expands only a receiverless macro statement" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    expand_top_level_macro?(node)' '    expand_top_level_macro?(node) if node.obj.nil?' -- fixture_mutant_check lowconst_enum_path_macro \
+  '    return false if expand_top_level_macro?(node)' '    return false if node.obj.nil? && expand_top_level_macro?(node)' -- fixture_mutant_check lowconst_enum_path_macro \
   src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'made' for top-level\$" || status=1
 prove_mutation "an enum body does not declare a macro" "$REPO/src/compiler/syntax/parser.iyi" \
   '        elsif @token.keyword == Keyword::MACRO' '        elsif false' -- fixture_mutant_check lowconst_enum_path_macro \

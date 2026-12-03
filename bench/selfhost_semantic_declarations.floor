@@ -86,7 +86,7 @@ src/compiler/llvm/module.iyi 0
 src/compiler/llvm/pass_manager.iyi 0
 src/compiler/llvm/target.iyi 0
 src/compiler/llvm/values.iyi 0
-src/compiler/loader.iyi 61
+src/compiler/loader.iyi 67
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
@@ -103,7 +103,7 @@ src/compiler/lower/fun.iyi 42
 src/compiler/lower/gc_table.iyi 8
 src/compiler/lower/globals.iyi 39
 src/compiler/lower/headed.iyi 6
-src/compiler/lower/helpers.iyi 17
+src/compiler/lower/helpers.iyi 18
 src/compiler/lower/instance_var.iyi 18
 src/compiler/lower/layouts.iyi 21
 src/compiler/lower/locals.iyi 17
@@ -114,7 +114,8 @@ src/compiler/lower/phi.iyi 17
 src/compiler/lower/preempt.iyi 56
 # file shrank: the file holds 92 declarations and every one agrees; this row was 93 while the file held more
 src/compiler/lower/primitives.iyi 92
-src/compiler/lower/proc.iyi 19
+# file shrank: the file holds 18 declarations and every one agrees; this row was 19 while the file held more
+src/compiler/lower/proc.iyi 18
 src/compiler/lower/program.iyi 59
 # file shrank: the file holds 4 declarations and every one agrees; this row was 10 while the file held more
 src/compiler/lower/symbols.iyi 4

@@ -6,7 +6,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/ast::{ASTNode, Alias, And, Annotation, Arg, Assign, AssocTypeDecl, BoolLiteral, Call, CStructOrUnionDef, ClassDef, ClassVar, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, Generic, ImplDef, Include, ImportDecl, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, ModuleDef, ModuleHeader, Nop, Not, NumberLiteral, Or, Path, Primitive, ProcNotation, Require, Self, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, TypeDef, Union, Var, Visibility, VisibilityModifier}
 import compiler/syntax/ast::{Splat, Underscore, Yield}
-import compiler/syntax/ast::{HashLiteral, MacroVerbatim, OffsetOf, ProcLiteral, ProcPointer, ReadInstanceVar, RegexLiteral, Rescue}
+import compiler/syntax/ast::{HashLiteral, MacroVerbatim, NodeMap, OffsetOf, ProcLiteral, ProcPointer, ReadInstanceVar, RegexLiteral, Rescue}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/transformer::{Transformer}
 import compiler/macros/engine::{MacroEngine}
@@ -18,6 +18,7 @@ import compiler/syntax/ast::{ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
+import compiler/loader::{Loader}
 
 pub class TypeException
   getter message : String
@@ -651,15 +652,55 @@ pub abstract class ModuleType < NamedType
     nil
   end
 
-  def add_macro(a_macro : Macro) : Nil
+  # Hosted add_macro (types.cr:1172-1208): a macro with the signature of one the type has takes its place, and the one
+  # it replaced is answered (R-3, TopLevelVisitor#override_refusal). A hook (`inherited`, `included`, `extended`,
+  # `method_added`) replaces none: hosted keeps it apart from the macros.
+  def add_macro(a_macro : Macro) : Macro?
     list = @macros[a_macro.name]?
     if list.nil?
       list = [] of Macro
       @macros[a_macro.name] = list
     end
     if l = list
+      unless ["inherited", "included", "extended", "method_added"].includes?(a_macro.name)
+        i = 0
+        while i < l.size
+          if macro_overrides?(a_macro, l[i])
+            replaced = l[i]
+            l[i] = a_macro
+            return replaced
+          end
+          i += 1
+        end
+      end
       l << a_macro
     end
+    nil
+  end
+
+  # Hosted Macro#overrides? (restrictions.cr:522-547): the same number of parameters, splat index and double splat,
+  # and the same required named parameters after a splat that is not last (none when there is no such splat).
+  def macro_overrides?(a : Macro, b : Macro) : Bool
+    return false if a.args.size != b.args.size || a.splat_index != b.splat_index || a.double_splat.nil? != b.double_splat.nil?
+    a_named = macro_required_named(a)
+    b_named = macro_required_named(b)
+    return true if a_named.nil? && b_named.nil?
+    return false if a_named.nil? || b_named.nil?
+    a_named == b_named
+  end
+
+  # Hosted Macro#required_named_arguments (restrictions.cr:549-555): the external names of the parameters after a splat
+  # that is not the last one and that have no default value, sorted; nil with no such splat.
+  def macro_required_named(a_macro : Macro) : Array(String)?
+    return nil unless splat = a_macro.splat_index
+    return nil if splat == a_macro.args.size - 1
+    names = [] of String
+    i = splat + 1
+    while i < a_macro.args.size
+      names << a_macro.args[i].external_name if a_macro.args[i].default_value.nil?
+      i += 1
+    end
+    names.sorted
   end
 
   # A local def stops implicit enclosing macro lookup, including at a parent. From a class method's scope (a
@@ -672,6 +713,12 @@ pub abstract class ModuleType < NamedType
     return nil if found == true
     if self != @program
       found = @program.lookup_call_macro_in_scope?(call)
+      return found.as(Macro) if found.is_a?(Macro)
+      return nil if found == true
+    end
+    # Hosted Call#in_macro_target (call.cr:1234): the private macros of the call's file come last.
+    if file = @program.file_module?(call.location)
+      found = file.lookup_call_macro_in_scope?(call)
       return found.as(Macro) if found.is_a?(Macro)
     end
     nil
@@ -1385,6 +1432,14 @@ pub class GenericClassType < ClassType
 end
 
 pub class NonGenericModuleType < ModuleType
+end
+
+# Hosted FileModule (types.cr): the scope of one file's `private def` and `private macro` written at the top level
+# (Program#check_private), named by the file's expanded name as hosted holds it. A call written in that file finds
+# these before the program's (MainVisitor#file_private_level), no other file sees them, and one never replaces the
+# program's or another file's. Its defs are typed and lowered as the program's (their recorded owner is the program);
+# only their symbol carries the file (lower/fun.iyi mangled_name).
+pub class FileModule < NonGenericModuleType
 end
 
 # One fun of a lib, as the top-level pass records it. The argument types and the
@@ -2130,6 +2185,54 @@ pub class SemanticProgram < NonGenericModuleType
   # read from, which tells the runtime's defs from a program's (lower/preempt.iyi `runtime_def?`). Nil with no prelude.
   property iyi_prelude_dir : String? = nil
 
+  # Hosted Program#iyi_module_paths (program.cr): the module path each imported file was first named by, keyed by the
+  # file's expanded name (`expanded_source`). R-3 names a module's definition by it (TopLevelVisitor#override_refusal).
+  getter module_paths : Hash(String, String) = Hash(String, String).new
+
+  # Hosted Program#file_modules: each file's private top-level scope, by the file name its nodes carry (a macro's
+  # expansion carries its call's file, as hosted's original_read_from follows it back).
+  getter file_modules : Hash(String, FileModule) = Hash(String, FileModule).new
+  # The private scope each private top-level def (and each typed clone of one) was declared in, by node id.
+  @private_def_scopes : Hash(UInt64, FileModule) = Hash(UInt64, FileModule).new
+  # Hosted SemanticVisitor#expand_macro (semantic_visitor.cr:2117-2122): each receiverless call the declaration pass
+  # read in top-level code without finding a macro for it, with the type it is written in. A macro the main pass finds
+  # for one of them is defined after the call, which is refused.
+  getter late_macro_calls : NodeMap(ModuleType) = NodeMap(ModuleType).new
+
+  # Hosted Program#file_module: the private scope of *filename*, made on first use.
+  def file_module(filename : String) : FileModule
+    if found = @file_modules[filename]?
+      return found
+    end
+    made = FileModule.new(self, self, TopLevelVisitor.host_spelling(TopLevelVisitor.expanded_source(filename)))
+    @file_modules[filename] = made
+    made
+  end
+
+  # Hosted Program#file_module?(location.original_read_from): the private scope of the file *location* is in, when
+  # that file declared one.
+  def file_module?(location : Location?) : FileModule?
+    if loc = location
+      return @file_modules[loc.filename]?
+    end
+    nil
+  end
+
+  # Hosted Program#add_def with check_private: a `private def` written at the top level of *filename* goes to that
+  # file's scope. The program stays its owner, as a top-level def's, for typing and lowering.
+  def add_private_def(definition : Def, filename : String) : Nil
+    scope = file_module(filename)
+    scope.add_def(definition)
+    record_def_owner(definition, self)
+    @private_def_scopes[definition.node_id] = scope
+    nil
+  end
+
+  # The file scope of a private top-level def, nil for any other def.
+  def private_def_scope(definition : Def) : FileModule?
+    @private_def_scopes[definition.node_id]?
+  end
+
   # `@[Unsafe("why")]`, first in its file: one reason, a string with something in it
   # (hosted Program#iyi_mark_unsafe_file, unsafe_check.cr 35-44).
   def mark_unsafe_file(mark : Annotation) : Nil
@@ -2504,6 +2607,9 @@ pub class SemanticProgram < NonGenericModuleType
     end
     if result = primitive_return_type(original)
       record_primitive_return_type(clone, result)
+    end
+    if scope = private_def_scope(original)
+      @private_def_scopes[clone.node_id] = scope
     end
     nil
   end
@@ -3886,6 +3992,9 @@ pub class TopLevelVisitor < Visitor
     unless file
       refuse_port("can't find module '#{written}'")
     end
+    # Hosted visit(ImportDecl) names the file by its module path, the first import's, before it loads it.
+    key = TopLevelVisitor.expanded_source(file.as(String))
+    @program.module_paths[key] = written unless @program.module_paths.has_key?(key)
     unit = load_file(file.as(String), true)
     if names = node.names
       if unit.nil?
@@ -3956,6 +4065,10 @@ pub class TopLevelVisitor < Visitor
     return nil if found == true
     found = @program.lookup_call_macro_in_scope?(call)
     return found.as(Macro) if found.is_a?(Macro)
+    if found != true && (file = @program.file_module?(call.location))
+      found = file.lookup_call_macro_in_scope?(call)
+      return found.as(Macro) if found.is_a?(Macro)
+    end
     units = @import_macros[call.name]?
     return nil if units.nil?
     chosen : Macro? = nil
@@ -6523,9 +6636,19 @@ pub class TopLevelVisitor < Visitor
       end
     end
 
-    target_type.add_def(node)
+    # Hosted Program#add_def (program.cr check_private): a `private def` at the top level is its file's.
+    if target_type.is_a?(SemanticProgram) && node.visibility == Visibility::Private && (written = node.location)
+      @program.add_private_def(node, written.filename)
+    else
+      target_type.add_def(node)
+    end
     if message = impl_method_collision(node, node.previous, target_type)
       return refuse_impl(message)
+    end
+    if replaced = node.previous
+      if message = override_refusal("method", "#{TopLevelVisitor.hosted_type_name(target_type)}##{node.name}", node.location, replaced.location)
+        return refuse_impl(message)
+      end
     end
 
     # An instance `initialize` makes a `self.new` with the same arguments, added now
@@ -6570,6 +6693,9 @@ pub class TopLevelVisitor < Visitor
       end
       unsafe_reach_site(@pending_annotations, node.target.as(ClassVar).name)
     end
+    # Hosted type_assign (top_level_visitor.cr:2550-2554, 2609-2611): the value of any assignment but a constant's is
+    # read here, for the macro calls in it.
+    accept_nested(node.value) unless node.target.is_a?(Path)
     if node.target.is_a?(Path)
       path = node.target.as(Path)
       scope = lookup_type_def_scope(node, path)
@@ -6601,6 +6727,10 @@ pub class TopLevelVisitor < Visitor
     # class variable takes @[ThreadLocal] from them, and each declaration consumes them.
     annotations = @pending_annotations
     @pending_annotations = [] of Annotation
+    # Hosted visit(TypeDeclaration) (2730-2743): the value is read here, for its macro calls, unless it is a constant's.
+    if (value = node.value) && !node.var.is_a?(Path)
+      accept_nested(value)
+    end
     if node.var.is_a?(InstanceVar)
       if @current_type.is_a?(SemanticProgram)
         raise("can only declare instance variables of a non-generic class, not a main (<Program>)")
@@ -6686,8 +6816,94 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : Macro) : Bool
-    @current_type.add_macro(node)
+    holder : ModuleType = @current_type
+    # Hosted Program#add_macro (program.cr check_private): a `private macro` at the top level is its file's.
+    if holder.is_a?(SemanticProgram) && node.visibility == Visibility::Private && (written = node.location)
+      holder = @program.file_module(written.filename)
+    end
+    if replaced = holder.add_macro(node)
+      # Hosted spells the site by the metaclass the macro lives on, `.class` taken off: the type's own name, and the
+      # program's metaclass is `main.class`, so the program's macro is `main.mm`.
+      if message = override_refusal("macro", "#{@current_type.to_s}.#{node.name}", node.location, replaced.location)
+        return refuse_impl(message)
+      end
+    end
     false
+  end
+
+  # Hosted iyi_refuse_override (top_level_visitor.cr:2072-2125), SPEC.md R-3: a `.iyi` file may add a method or a
+  # macro to a type it did not declare and may not replace one another file wrote, since the code that calls the one
+  # that goes gets this one instead. *written* is where the new definition is, *replaced_at* where the one it takes the
+  # place of is, each followed back to a macro's site. With iyi's prelude, a prelude file (one in the prelude entry's
+  # directory) may replace anything; a prelude definition is the prelude's, and one in another file is that file's (its
+  # module path when an import named it, else its name relative to the working directory). A file replacing its own
+  # definition is its own business. Without iyi's prelude the rule asks only after a library `.cr` definition, which the
+  # port never reads.
+  def override_refusal(kind : String, site : String, written : Location?, replaced_at : Location?) : String?
+    return nil unless @program.iyi_prelude
+    # Hosted holds the prelude's directory from the prelude's require, before it reads another file (semantic_visitor.cr
+    # require_file). A pass that read no prelude through the pipeline (a gate's own driver) holds none and asks nothing.
+    return nil unless dir = @program.iyi_prelude_dir
+    return nil unless at = written
+    return nil unless prior = replaced_at
+    return nil unless at.filename.ends_with?(".iyi") && prior.filename.ends_with?(".iyi")
+    prelude = "#{TopLevelVisitor.expanded_source(dir)}/"
+    here = TopLevelVisitor.expanded_source(at.filename)
+    return nil if here.starts_with?(prelude)
+    file = TopLevelVisitor.expanded_source(prior.filename)
+    if file.starts_with?(prelude)
+      whose = "the prelude's"
+      instead = "Give it a name the prelude does not use, or add the #{kind} to the prelude itself, where one definition answers for every program"
+    else
+      return nil if file == here
+      writer = @program.module_paths[file]? || TopLevelVisitor.relative_source(file)
+      whose = "#{writer}'s"
+      instead = "Give it a name #{writer} does not use: #{writer}'s own code calls the one it wrote"
+    end
+    example = kind == "macro" ? "a `macro` under a name the prelude does not have is an addition" : "`def blank?` on `::String` is an addition"
+    "#{site} is #{whose} #{kind}, and this replaces it (#{TopLevelVisitor.host_spelling(file)}:#{prior.expanded_line}). A `.iyi` file may add a #{kind} to a type it did not declare \u{2014} #{example} \u{2014} and may not redefine one it has: the definition that goes is one other code calls, so every program built with it gets this one instead. #{instead} (SPEC.md R-3)"
+  end
+
+  # A type as hosted Type#to_s spells it in a message: the program is `<Program>`, and so is its metaclass (hosted
+  # Program#metaclass is the program; the port's is `main.class`); a module's metaclass is `Name:Module` (hosted
+  # MetaclassType names it so for a type whose `module?` holds: a module, generic or not, or a trait).
+  def self.hosted_type_name(type : Type) : String
+    return "<Program>" if type.is_a?(SemanticProgram)
+    if type.is_a?(MetaclassType)
+      instance = type.as(MetaclassType).instance_type
+      return "<Program>" if instance.is_a?(SemanticProgram)
+      if (instance.is_a?(NonGenericModuleType) && !instance.is_a?(LibType)) || instance.is_a?(GenericModuleType) || instance.is_a?(TraitType)
+        return "#{instance.to_s}:Module"
+      end
+    end
+    type.to_s
+  end
+
+  # A source file's name as hosted holds it, File.expand_path's: joined to the working directory, then collapsed.
+  def self.expanded_source(filename : String) : String
+    Loader.collapse(Loader.absolute(filename, Program.cwd))
+  end
+
+  # An expanded name with the working directory and its separator taken off its front (hosted Iyi.relative_filename),
+  # spelled as the host spells it.
+  def self.relative_source(file : String) : String
+    spelled = TopLevelVisitor.host_spelling(file)
+    if cwd = Program.cwd
+      base = TopLevelVisitor.host_spelling(Loader.collapse(cwd))
+      if spelled.starts_with?(base)
+        rest = spelled[base.size, spelled.size - base.size]
+        return rest[1, rest.size - 1] if rest.starts_with?("/") || rest.starts_with?("\\")
+      end
+    end
+    spelled
+  end
+
+  # *file* with each `/` a `\` on a Windows host, where hosted File.expand_path writes that separator.
+  def self.host_spelling(file : String) : String
+    {% if flag?(:win32) %}
+      return file.split("/").join("\\")
+    {% end %}
+    file
   end
 
   # The class or struct declaration each `derive` sits inside (hosted @derive_owners).
@@ -7269,7 +7485,23 @@ pub class TopLevelVisitor < Visitor
       expand_derive(node)
       return false
     end
-    expand_top_level_macro?(node)
+    return false if expand_top_level_macro?(node)
+    @program.late_macro_calls[node] = @current_type if node.obj.nil?
+    # Hosted `!expand_macro(node, first_pass: true)` (2775-2786): a call that is not a macro has its receiver, arguments
+    # and block read here too, so a macro defined above is expanded wherever top-level code calls it.
+    if obj = node.obj
+      accept_nested(obj)
+    end
+    node.args.each { |arg| accept_nested(arg) }
+    if named = node.named_args
+      named.each { |named_arg| accept_nested(named_arg.value) }
+    end
+    if block = node.block
+      accept_nested(block.body)
+    end
+    if block_arg = node.block_arg
+      accept_nested(block_arg)
+    end
     false
   end
 
@@ -7308,6 +7540,35 @@ pub class TopLevelVisitor < Visitor
     node.expanded = expanded_ast
     expanded_ast.accept(self)
     expanded_ast
+  end
+
+  # Hosted visit(ProcLiteral) (2659-2674): the literal's body is read for its macro calls; the literal declares nothing.
+  def visit(node : ProcLiteral) : Bool
+    accept_nested(node.def.body)
+    false
+  end
+
+  # Hosted reads a literal's elements for their macro calls (its default visit); the literal declares nothing.
+  def visit(node : ArrayLiteral) : Bool
+    node.elements.each { |element| accept_nested(element) }
+    false
+  end
+
+  def visit(node : HashLiteral) : Bool
+    node.entries.each do |entry|
+      accept_nested(entry.key)
+      accept_nested(entry.value)
+    end
+    false
+  end
+
+  # A node inside a top-level expression, read for its macro calls. It is not a statement of the file, so its
+  # expressions do not end the file's declarations (`finish`).
+  def accept_nested(node : ASTNode) : Nil
+    @exp_nest = @exp_nest + 1
+    node.accept(self)
+    @exp_nest = @exp_nest - 1
+    nil
   end
 
   def visit(node : MacroIf) : Bool

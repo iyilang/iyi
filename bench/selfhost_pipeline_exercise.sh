@@ -1187,6 +1187,315 @@ unsafe_skip_check() {
 prove_mutation "the unsafe check is skipped" "$COMPILER_SRC" 'check_unsafe(typed)' 'nil' -- unsafe_skip_check || status=1
 
 echo
+echo "== 4k. Declarations in the order hosted reads the program, and R-3"
+# Hosted declares a file where the require or import that first reaches it is written (semantic_visitor.cr
+# visit(Require), visit(ImportDecl)), runs a file a require loads first at that require, though an import names it
+# later, and lets a macro written again take the first one's place (types.cr add_macro). A `private def` or `private
+# macro` at the top level is its file's (program.cr check_private): found from that file before the program's, by no
+# other file, and replacing none. Each fixture below exits with a status only that order gives (its header says why);
+# sections 2 and 3b hold them as rows. Here each is held to that status on this host's own target, so the mutations
+# below are caught on Linux as on darwin.
+DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125"
+DECL_TARGET=()
+[ "$CAN_RUN_ELF" -eq 1 ] && DECL_TARGET=(--target "$LINUX_TARGET")
+# decl_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE for this host and it exits STATUS; 1 when the tool refuses
+# it by name or the program exits with another status; 2 when either fails another way.
+decl_run() {
+  local tool="$1" fixture="$2" want="$3" rc=0
+  rm -f "$WORK/$fixture.decl$EXE"
+  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.decl$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+    --pipeline typed --probe-phase > "$WORK/$fixture.decl.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$fixture.decl$EXE" ] && grep -q '^iyi-compile-native: ' "$WORK/$fixture.decl.log"; then
+      echo "decisive: $fixture refused: $(grep '^iyi-compile-native: ' "$WORK/$fixture.decl.log" | head -1 | cut -c1-160)"
+      return 1
+    fi
+    return 2
+  fi
+  run_fixture "$WORK/$fixture.decl$EXE" "$fixture.decl" || return 2
+  [ "$RUN_KIND" = exit ] || return 2
+  [ "$RUN_STATUS" = "$want" ] && return 0
+  echo "decisive: $fixture exits $RUN_STATUS, hosted's status is $want"
+  return 1
+}
+# decl_mutation FIXTURE STATUS: decl_run with the tool rebuilt from the patched source.
+decl_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/decl_tool" || return 2
+  decl_run "$WORK/decl_tool$EXE" "$1" "$2"
+}
+decl_baseline=0
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  decl_baseline=1
+  for pair in $DECL_RUNS; do
+    fixture="${pair%%:*}"
+    want="${pair##*:}"
+    if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.decl.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.decl.hosted.log" 2>&1 ||
+       ! run_fixture "$WORK/$fixture.decl.hosted$EXE" "$fixture.decl.hosted" || [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != "$want" ]; then
+      echo "  FAIL: the hosted build of $fixture does not exit $want ($RUN_KIND $RUN_STATUS)"
+      cat "$WORK/$fixture.decl.hosted.log"
+      status=1; decl_baseline=0; continue
+    fi
+    rc=0; decl_run "$WORK/tool$EXE" "$fixture" "$want" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "  $fixture exits $want, as hosted"
+    else
+      echo "  FAIL: $fixture does not exit $want as hosted does (rc $rc)"
+      cat "$WORK/$fixture.decl.log"
+      status=1; decl_baseline=0
+    fi
+  done
+else
+  host_limited "selfhost_pipeline: the declaration-order programs run on macOS arm64 and Linux x86_64 only"
+fi
+
+# R-3 (SPEC.md): a `.iyi` file may not replace a method or a macro another file or the prelude wrote. Each refusal
+# fixture is refused by hosted and by the port with one sentence: hosted's first `Error:` line is the port's
+# `declarations` refusal. pipeline_r3_own replaces only its own definitions, which R-3 allows, and is declared. Both
+# compilers run from the checkout, as the sentence names a file by its path from the working directory.
+R3_REFUSALS="pipeline_r3_method pipeline_r3_macro pipeline_r3_prelude pipeline_r3_module pipeline_r3_module_method"
+# r3_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE in its declarations with hosted's sentence
+# ($WORK/FIXTURE.r3.hosted) and writes nothing; 1 when it writes the executable or says another sentence; 2 otherwise.
+r3_refusal() {
+  local tool="$1" fixture="$2" rc=0
+  rm -f "$WORK/$fixture.r3$EXE"
+  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.r3$EXE" --pipeline typed --prelude --probe-phase) \
+    > "$WORK/$fixture.r3.log" 2>&1 || rc=$?
+  if [ -e "$WORK/$fixture.r3$EXE" ]; then
+    echo "decisive: $fixture is not refused"
+    return 1
+  fi
+  [ "$rc" -eq 1 ] || return 2
+  sed -n 's/^iyi-compile-native: declarations: /Error: /p' "$WORK/$fixture.r3.log" > "$WORK/$fixture.r3.native"
+  [ -s "$WORK/$fixture.r3.native" ] || return 2
+  cmp -s "$WORK/$fixture.r3.native" "$WORK/$fixture.r3.hosted" && return 0
+  echo "decisive: $fixture is refused with: $(cut -c1-160 "$WORK/$fixture.r3.native")"
+  return 1
+}
+# r3_own TOOL: 0 when TOOL declares pipeline_r3_own, 1 when it refuses it in its declarations, 2 otherwise.
+r3_own() {
+  local tool="$1"
+  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_r3_own.iyi" -o "$WORK_NATIVE/pipeline_r3_own.r3$EXE" --pipeline typed --prelude --probe-phase) \
+    > "$WORK/pipeline_r3_own.r3.log" 2>&1
+  grep -q '^\[phase\] declarations: pass$' "$WORK/pipeline_r3_own.r3.log" && return 0
+  if grep -q '^declarations: fail: ' "$WORK/pipeline_r3_own.r3.log"; then
+    echo "decisive: pipeline_r3_own is refused: $(sed -n 's/^declarations: fail: //p' "$WORK/pipeline_r3_own.r3.log" | head -1 | cut -c1-160)"
+    return 1
+  fi
+  return 2
+}
+r3_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/r3_tool" || return 2
+  if [ "$1" = own ]; then r3_own "$WORK/r3_tool$EXE"; else r3_refusal "$WORK/r3_tool$EXE" "$1"; fi
+}
+r3_baseline=1
+for fixture in $R3_REFUSALS; do
+  hs=0
+  (cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/$fixture.r3.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") > "$WORK/$fixture.r3.hosted.log" 2>&1 || hs=$?
+  grep '^Error: ' "$WORK/$fixture.r3.hosted.log" | head -1 > "$WORK/$fixture.r3.hosted"
+  if [ "$hs" -ne 1 ] || ! grep -q '(SPEC.md R-3)$' "$WORK/$fixture.r3.hosted"; then
+    echo "  FAIL: hosted does not refuse $fixture by R-3"
+    head -8 "$WORK/$fixture.r3.hosted.log"
+    status=1; r3_baseline=0; continue
+  fi
+  rc=0; r3_refusal "$WORK/tool$EXE" "$fixture" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "  $fixture refused by hosted and native: $(cut -c8-90 "$WORK/$fixture.r3.hosted")..."
+  else
+    echo "  FAIL: the native tool does not refuse $fixture with hosted's sentence (rc $rc)"
+    cat "$WORK/$fixture.r3.hosted"
+    grep -v '^\[phase\]' "$WORK/$fixture.r3.log" | head -4
+    status=1; r3_baseline=0
+  fi
+done
+if "$IYI" build -o "$WORK_NATIVE/pipeline_r3_own.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_r3_own.iyi" > "$WORK/pipeline_r3_own.hosted.log" 2>&1 &&
+   r3_own "$WORK/tool$EXE"; then
+  echo "  pipeline_r3_own declared by hosted and native: a file replaces its own definitions, and private ones replace none"
+else
+  echo "  FAIL: pipeline_r3_own is not declared by both compilers"
+  cat "$WORK/pipeline_r3_own.hosted.log"
+  grep -v '^\[phase\]' "$WORK/pipeline_r3_own.r3.log" | head -4
+  status=1; r3_baseline=0
+fi
+# A private top-level def is its file's: pipeline_private_other calls the one its required file wrote, which hosted
+# refuses as undefined, and the port refuses in its bodies with hosted's sentence and writes nothing.
+private_hs=0
+(cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/pipeline_private_other.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_other.iyi") \
+  > "$WORK/pipeline_private_other.hosted.log" 2>&1 || private_hs=$?
+grep '^Error: ' "$WORK/pipeline_private_other.hosted.log" | head -1 > "$WORK/pipeline_private_other.hosted"
+rm -f "$WORK/pipeline_private_other.pv$EXE"
+(cd "$REPO" && "$WORK/tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_other.iyi" -o "$WORK_NATIVE/pipeline_private_other.pv$EXE" \
+  --pipeline typed --prelude --probe-phase) > "$WORK/pipeline_private_other.pv.log" 2>&1
+sed -n 's/^iyi-compile-native: bodies: /Error: /p' "$WORK/pipeline_private_other.pv.log" | head -1 > "$WORK/pipeline_private_other.native"
+if [ "$private_hs" -eq 1 ] && grep -qx "Error: undefined local variable or method 'hidden' for top-level" "$WORK/pipeline_private_other.hosted" &&
+   [ ! -e "$WORK/pipeline_private_other.pv$EXE" ] && cmp -s "$WORK/pipeline_private_other.native" "$WORK/pipeline_private_other.hosted"; then
+  echo "  pipeline_private_other refused by hosted and native: $(cut -c8- "$WORK/pipeline_private_other.hosted")"
+else
+  echo "  FAIL: pipeline_private_other is not refused by both compilers with hosted's sentence"
+  cat "$WORK/pipeline_private_other.hosted"
+  grep -v '^\[phase\]' "$WORK/pipeline_private_other.pv.log" | head -4
+  status=1
+fi
+# A proc pointer to a private top-level def calls the def its file wrote: hosted builds pipeline_private_proc_pointer,
+# and the port types it (its bodies pass) before it refuses the pointer's lowering by name.
+# private_pointer TOOL: 0 when TOOL's bodies pass on the fixture, 1 when its bodies refuse it, 2 otherwise.
+private_pointer() {
+  "$1" "$REPO_NATIVE/bench/fixtures/pipeline_private_proc_pointer.iyi" -o "$WORK_NATIVE/pipeline_private_proc_pointer.pp$EXE" \
+    --pipeline typed --prelude --probe-phase > "$WORK/pipeline_private_proc_pointer.pp.log" 2>&1
+  grep -q '^\[phase\] bodies: pass$' "$WORK/pipeline_private_proc_pointer.pp.log" && return 0
+  if grep -q '^bodies: fail: ' "$WORK/pipeline_private_proc_pointer.pp.log"; then
+    echo "decisive: pipeline_private_proc_pointer is refused: $(sed -n 's/^bodies: fail: //p' "$WORK/pipeline_private_proc_pointer.pp.log" | head -1 | cut -c1-160)"
+    return 1
+  fi
+  return 2
+}
+pointer_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/pointer_tool" || return 2
+  private_pointer "$WORK/pointer_tool$EXE"
+}
+pointer_baseline=0
+if "$IYI" build -o "$WORK_NATIVE/pipeline_private_proc_pointer.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_proc_pointer.iyi" \
+     > "$WORK/pipeline_private_proc_pointer.hosted.log" 2>&1 && private_pointer "$WORK/tool$EXE"; then
+  pointer_baseline=1
+  echo "  pipeline_private_proc_pointer built by hosted and typed by native"
+else
+  echo "  FAIL: pipeline_private_proc_pointer is not built by hosted and typed by native"
+  cat "$WORK/pipeline_private_proc_pointer.hosted.log"
+  grep -v '^\[phase\]' "$WORK/pipeline_private_proc_pointer.pp.log" | head -4
+  status=1
+fi
+# A macro defined below the top-level code that calls it is refused (hosted semantic_visitor.cr 2117-2122): each
+# fixture is refused by hosted, and in the port's bodies with hosted's sentence, and the port writes nothing.
+LATE_MACROS="pipeline_macro_later pipeline_macro_later_private pipeline_macro_later_array pipeline_macro_later_hash"
+# late_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE in its bodies with hosted's sentence ($WORK/FIXTURE.late.hosted)
+# and writes nothing; 1 when it writes the executable or says another sentence; 2 otherwise.
+late_refusal() {
+  local tool="$1" fixture="$2" rc=0
+  rm -f "$WORK/$fixture.late$EXE"
+  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.late$EXE" --pipeline typed --prelude --probe-phase \
+    > "$WORK/$fixture.late.log" 2>&1 || rc=$?
+  if [ -e "$WORK/$fixture.late$EXE" ]; then
+    echo "decisive: $fixture is not refused"
+    return 1
+  fi
+  [ "$rc" -eq 1 ] || return 2
+  sed -n 's/^iyi-compile-native: bodies: /Error: /p' "$WORK/$fixture.late.log" | head -1 > "$WORK/$fixture.late.native"
+  [ -s "$WORK/$fixture.late.native" ] || return 2
+  cmp -s "$WORK/$fixture.late.native" "$WORK/$fixture.late.hosted" && return 0
+  echo "decisive: $fixture is refused with: $(cut -c1-160 "$WORK/$fixture.late.native")"
+  return 1
+}
+late_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/late_tool" || return 2
+  late_refusal "$WORK/late_tool$EXE" "$1"
+}
+late_baseline=1
+for fixture in $LATE_MACROS; do
+  hs=0
+  "$IYI" build -o "$WORK_NATIVE/$fixture.late.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.late.hosted.log" 2>&1 || hs=$?
+  grep '^Error: ' "$WORK/$fixture.late.hosted.log" | head -1 > "$WORK/$fixture.late.hosted"
+  if [ "$hs" -ne 1 ] || ! grep -qx "Error: macro 'pm' must be defined before this point but is defined later" "$WORK/$fixture.late.hosted"; then
+    echo "  FAIL: hosted does not refuse $fixture as a macro defined later"
+    head -8 "$WORK/$fixture.late.hosted.log"
+    status=1; late_baseline=0; continue
+  fi
+  rc=0; late_refusal "$WORK/tool$EXE" "$fixture" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "  $fixture refused by hosted and native: $(cut -c8- "$WORK/$fixture.late.hosted")"
+  else
+    echo "  FAIL: the native tool does not refuse $fixture with hosted's sentence (rc $rc)"
+    grep -v '^\[phase\]' "$WORK/$fixture.late.log" | head -4
+    status=1; late_baseline=0
+  fi
+done
+
+TOP_LEVEL_SRC="$REPO/src/compiler/semantic/top_level.iyi"
+if [ "$decl_baseline" -eq 1 ]; then
+  prove_mutation "a required file is declared before the file that requires it" "$COMPILER_SRC" \
+    '      units << mod_info unless mod_info.filename.ends_with?("/iyi/prelude.iyi") || mod_info.filename == entry.filename' \
+    '      units.insert(units.size - 1, mod_info) unless mod_info.filename.ends_with?("/iyi/prelude.iyi") || mod_info.filename == entry.filename' \
+    -- decl_mutation lower_decl_has_constant 93 || status=1
+  prove_mutation "a file a require loads first runs as an initialiser when an import names it later" "$LOADER_SRC" \
+    '      info.loads.each_value { |fn| imported.delete(fn) }' '      nil' \
+    -- decl_mutation lower_decl_required_module 123 || status=1
+  prove_mutation "a macro written again does not take the first one's place" "$TOP_LEVEL_SRC" \
+    '          if macro_overrides?(a_macro, l[i])' '          if false' \
+    -- decl_mutation lower_macro_redefined 2 || status=1
+  prove_mutation "a private top-level def is the program's" "$TOP_LEVEL_SRC" \
+    '      @program.add_private_def(node, written.filename)' '      target_type.add_def(node)' \
+    -- decl_mutation lower_decl_private 143 || status=1
+  prove_mutation "a private top-level macro is the program's" "$TOP_LEVEL_SRC" \
+    '      holder = @program.file_module(written.filename)' '      nil' \
+    -- decl_mutation lower_decl_private_macro 12 || status=1
+  prove_mutation "the declaration pass does not read a top-level call's block" "$TOP_LEVEL_SRC" \
+    '      accept_nested(block.body)' '      nil' \
+    -- decl_mutation lower_macro_nested 125 || status=1
+elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  echo "  INVALID: the declaration-order mutations have no passing baseline" >&2
+  status=1
+fi
+if [ "$pointer_baseline" -eq 1 ]; then
+  prove_mutation "a proc pointer's call is not placed at the pointer" "$REPO/src/compiler/semantic/literal_expander.iyi" \
+    '    body = Call.new(obj, node.name, call_args, nil, nil, nil, false, nil, node.global).at(node)' \
+    '    body = Call.new(obj, node.name, call_args, nil, nil, nil, false, nil, node.global)' \
+    -- pointer_mutation || status=1
+  prove_mutation "a proc pointer has no location" "$REPO/src/compiler/syntax/parser.iyi" \
+    '      return parse_fun_pointer.at(location) unless @token.keyword == Keyword::DO' \
+    '      return parse_fun_pointer unless @token.keyword == Keyword::DO' \
+    -- pointer_mutation || status=1
+fi
+if [ "$late_baseline" -eq 1 ]; then
+  prove_mutation "a macro defined after its top-level call is expanded" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        if written_in.lookup_call_macro?(node)' '        if false' \
+    -- late_mutation pipeline_macro_later || status=1
+  prove_mutation "the declaration pass does not read a top-level call's arguments" "$TOP_LEVEL_SRC" \
+    '    node.args.each { |arg| accept_nested(arg) }' '    nil' \
+    -- late_mutation pipeline_macro_later || status=1
+  prove_mutation "the declaration pass does not read an assignment's value" "$TOP_LEVEL_SRC" \
+    '    accept_nested(node.value) unless node.target.is_a?(Path)' '    nil' \
+    -- late_mutation pipeline_macro_later_private || status=1
+  prove_mutation "the declaration pass does not read an array literal's elements" "$TOP_LEVEL_SRC" \
+    '    node.elements.each { |element| accept_nested(element) }' '    nil' \
+    -- late_mutation pipeline_macro_later_array || status=1
+  prove_mutation "the declaration pass does not read a hash literal's values" "$TOP_LEVEL_SRC" \
+    '      accept_nested(entry.value)' '      nil' \
+    -- late_mutation pipeline_macro_later_hash || status=1
+  prove_mutation "a literal's expansion drops the declaration pass's record of its calls" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      carry_late_macro_calls(node, tree)' '      nil' \
+    -- late_mutation pipeline_macro_later_array || status=1
+else
+  echo "  INVALID: the macro-defined-later mutations have no passing baseline" >&2
+  status=1
+fi
+if [ "$r3_baseline" -eq 1 ]; then
+  prove_mutation "a method another file wrote is replaced without a word" "$TOP_LEVEL_SRC" \
+    '"method", "#{TopLevelVisitor.hosted_type_name(target_type)}##{node.name}", node.location, replaced.location)' \
+    '"method", "#{TopLevelVisitor.hosted_type_name(target_type)}##{node.name}", node.location, nil)' \
+    -- r3_mutation pipeline_r3_method || status=1
+  prove_mutation "a macro another file wrote is replaced without a word" "$TOP_LEVEL_SRC" \
+    '"macro", "#{@current_type.to_s}.#{node.name}", node.location, replaced.location)' \
+    '"macro", "#{@current_type.to_s}.#{node.name}", node.location, nil)' \
+    -- r3_mutation pipeline_r3_macro || status=1
+  prove_mutation "a prelude method is named as its file's, not the prelude's" "$TOP_LEVEL_SRC" \
+    '    if file.starts_with?(prelude)' '    if false' \
+    -- r3_mutation pipeline_r3_prelude || status=1
+  prove_mutation "an imported module's method is named by its file, not its module path" "$TOP_LEVEL_SRC" \
+    '      writer = @program.module_paths[file]? || TopLevelVisitor.relative_source(file)' \
+    '      writer = TopLevelVisitor.relative_source(file)' \
+    -- r3_mutation pipeline_r3_module || status=1
+  prove_mutation "a module's class method is named by the port's metaclass name, not hosted's" "$TOP_LEVEL_SRC" \
+    '        return "#{instance.to_s}:Module"' '        return type.to_s' \
+    -- r3_mutation pipeline_r3_module_method || status=1
+  prove_mutation "a file may not replace its own definition" "$TOP_LEVEL_SRC" \
+    '      return nil if file == here' '      nil' \
+    -- r3_mutation own || status=1
+  # Not mutated: hosted's exemption of a prelude file's own replacement. Today's prelude replaces none of its own
+  # definitions, so refusing one changes no program (a gate run found that mutation uncaught).
+else
+  echo "  INVALID: the R-3 mutations have no passing baseline" >&2
+  status=1
+fi
+
+echo
 echo "== 5. Mutation proofs: the gate must catch each patch"
 # The check rebuilds the tool from the patched source and requires: one fixture that links and runs equal, a
 # fixture that must exit nonzero and write nothing (the refusal), and the typed build of a program with its
@@ -1789,13 +2098,14 @@ fi
 
 # One file under two spellings is loaded once, named by the first (Loader#spellings; hosted keys a loaded file by its
 # expanded path): loader_spellings.iyi imports preempt_imod through an IYI_PATH entry with lib/../mods, which an import
-# keeps, and then requires it by a relative path, which collapses to the same file.
-spellings_check() {
+# keeps, and then requires it by a relative path, which collapses to the same file. Run from the checkout with a
+# relative root, the require's name is relative and the import's absolute: hosted joins a relative name to the working
+# directory, so that is still one file.
+spellings_list() {
   local rc=0 sep=:
   [ "$HOST_OS" = windows ] && sep=';'
-  build_tool "$REPO/bench/selfhost_loader_if_exercise.iyi" "$WORK/spellings_drv" || return 2
-  IYI_PATH="$REPO_NATIVE/bench/fixtures/preempt_paths/lib/../mods$sep$REPO_NATIVE/src" "$WORK/spellings_drv$EXE" \
-    "$REPO_NATIVE/bench/fixtures/loader_spellings.iyi" > "$WORK/spellings.out" 2> "$WORK/spellings.err" || rc=$?
+  (cd "$REPO" && IYI_PATH="$REPO_NATIVE/bench/fixtures/preempt_paths/lib/../mods$sep$REPO_NATIVE/src" "$WORK/spellings_drv$EXE" \
+    "$1") > "$WORK/spellings.out" 2> "$WORK/spellings.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     echo "  INVALID: the load-list driver exited $rc" >&2
     cat "$WORK/spellings.err" >&2
@@ -1804,15 +2114,26 @@ spellings_check() {
   if [ "$(grep -c 'preempt_imod\.iyi' "$WORK/spellings.out")" = 1 ] && grep -q '/preempt_paths/lib/\.\./mods/preempt_imod\.iyi' "$WORK/spellings.out"; then
     return 0
   fi
+  echo "    root $1:"
   awk '{ print "    loaded: " $0 }' "$WORK/spellings.out"
   return 1
+}
+spellings_check() {
+  local rc=0
+  build_tool "$REPO/bench/selfhost_loader_if_exercise.iyi" "$WORK/spellings_drv" || return 2
+  spellings_list "$REPO_NATIVE/bench/fixtures/loader_spellings.iyi" || rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
+  spellings_list bench/fixtures/loader_spellings.iyi
 }
 echo "  a file loaded under two spellings is loaded once, under the first:"
 if spellings_check; then
   echo "    unmutated: pass"
   prove_mutation "a loaded file is keyed by its spelling, not its collapsed name" "$LOADER_SRC" \
-    '    key = Loader.collapse(fn)' \
+    '    key = Loader.collapse(Loader.absolute(fn, @working_dir))' \
     '    key = fn' -- spellings_check || status=1
+  prove_mutation "a loaded file's relative name is not joined to the working directory" "$LOADER_SRC" \
+    '    key = Loader.collapse(Loader.absolute(fn, @working_dir))' \
+    '    key = Loader.collapse(fn)' -- spellings_check || status=1
 else
   echo "    unmutated: FAIL (the load list cannot prove anything)"
   status=1
@@ -1873,7 +2194,7 @@ if pipeline_loader_if_check; then
   echo "    unmutated: pass"
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then
     prove_mutation "post-splice runtime code is dropped" "$COMPILER_SRC" \
-      'top_level.concat(runtime_by_unit[mod_info.filename])' 'top_level.concat([] of ASTNode)' -- pipeline_loader_if_check || status=1
+      'Loader.run_order(resolved, runtime_by_unit, top_level)' 'Loader.run_order(resolved, runtime_by_unit, [] of ASTNode)' -- pipeline_loader_if_check || status=1
   else
     host_limited "selfhost_pipeline: post-splice runtime mutation requires macOS arm64"
   fi

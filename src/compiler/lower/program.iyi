@@ -5,8 +5,8 @@ module compiler/lower/program
 #
 # The compiler pipeline (compiler/compiler.iyi, `compile_typed`) calls these in order:
 #   declare_program  the declarations of every unit, each read by the semantic pass the way the declarations
-#                    gate loads a program (semantic/top_level.iyi `declare_unit`): one visitor per file, in
-#                    initialiser order, with that file's imports bound to the units already declared. Then
+#                    gate loads a program (semantic/top_level.iyi `declare_unit`): the prelude, then the entry, each
+#                    other file where the require or import that first reaches it is written. Then
 #                    the guessed instance variables, the root expression of the program, and the body visitor.
 #   type_bodies      the body typer over that root, then the recursive struct check.
 #   lower_program    the typed lowering (lower/lower.iyi) into one IR module for the target.
@@ -43,7 +43,7 @@ import compiler/lower/context::{Lowerer}
 import compiler/lower/type_id::{LowerTypeIds}
 import compiler/lower/lower::{codegen_program, emit_probe_well_known, lower_def_probe}
 import compiler/lower/primitives::{primitive_name}
-import compiler/lower/fun::{mangled_name, safe_mangling, discard_probe_functions}
+import compiler/lower/fun::{mangled_name, private_scope_name, safe_mangling, discard_probe_functions}
 import compiler/native/driver::{native_program?, native_program_targets, native_program_objects, link_native_objects}
 import compiler/native/obj/object::{ObjectFile}
 import compiler/native/link/link::{LinkedImage}
@@ -106,8 +106,10 @@ pub def declare_unit(prog : SemanticProgram, file : String, node : ASTNode) : Ni
   end
 end
 
-# The declarations phase: every unit declared in initialiser order (dependencies first, the entry last), the
-# guessed instance variables, then the root and the body visitor. Bare primitives precede source declarations.
+# The declarations phase: every unit declared in the order given (the prelude, the entry, then any unit the visitor
+# did not reach from those), the guessed instance variables, then the root and the body visitor. A unit a require or
+# import reaches is declared there by the visitor, and its own turn finds it declared. Bare primitives precede source
+# declarations.
 pub def declare_program(classes : Array(ClassDef), libs : Array(LibDef), defs : Array(Def), funs : Array(FunDef), top_level : Array(ASTNode), links : Array(String), stand_in : Bool, prog : SemanticProgram, units : Array(ModuleInfo)) : TypedProgram
   # Every unit's tree is registered before any unit is declared: a require that reaches a unit early reads this tree.
   units.each do |mod_info|
@@ -640,7 +642,7 @@ pub def lowering_table(typed : TypedProgram, triple : String, root : String, nam
             self_for = nil
           end
         end
-        name = safe_mangling(m.target, mangled_name(d.name, self_for, inst.arg_types, result_t.as(Type), class_owner, nil, typed.visitor.program.def_owner(d)))
+        name = safe_mangling(m.target, mangled_name(d.name, self_for, inst.arg_types, result_t.as(Type), class_owner, nil, typed.visitor.program.def_owner(d), private_scope_name(typed.visitor.program, d)))
         # A body that is one instance variable is read where the call stands (hosted try_inline_call, call.cr 614; the
         # port's call.iyi 207): the lowering defines its function here only to lower it alone, and no call emits it.
         # Counted as lowered clean above, but not as a function the program defines.
@@ -737,7 +739,7 @@ def probe_function_name(typed : TypedProgram, d : Def, self_type : Type?, args :
   if block_arg = d.block_arg
     block_type = typed.visitor.type_of?(block_arg.as(ASTNode)) if d.uses_block_arg?
   end
-  mangled_name(d.name, self_type, args, ret.as(Type), nil, block_type, typed.visitor.program.def_owner(d))
+  mangled_name(d.name, self_type, args, ret.as(Type), nil, block_type, typed.visitor.program.def_owner(d), private_scope_name(typed.visitor.program, d))
 end
 
 # Where a lowering refusal is, for one table row: its def, with the receiver type it was lowered for.

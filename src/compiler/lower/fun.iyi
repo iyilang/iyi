@@ -34,14 +34,22 @@ import compiler/lower/locals::{preallocate_locals}
 import compiler/lower/closure::{allocate_closure, closure_self_type, setup_closure_vars}
 import compiler/semantic/closures::{ClosureFacts, ClosureFrame}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/lower/helpers::{load_aligned, store_aligned, unique_global_name}
+import compiler/lower/helpers::{load_aligned, store_aligned, symbol_text, unique_global_name}
 import compiler/lower/instance_var::{self_by_pointer?}
 import compiler/lower/typer::{passed_by_value?}
 import compiler/lower/preempt::{preempt_fun, preempt_on?, preemptible?, runtime_copy?, runtime_def?}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/rendering::{TypeRenderer}
-import compiler/semantic/top_level::{GenericClassType, GenericModuleType, MetaclassType, ModuleType, NilType, NoReturnType, Type, VoidType}
+import compiler/semantic/top_level::{GenericClassType, GenericModuleType, MetaclassType, ModuleType, NilType, NoReturnType, SemanticProgram, Type, VoidType}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, PointerInstanceType, VirtualType, TypeQueries}
+
+# The expanded name of a private top-level def's file (SemanticProgram#private_def_scope), nil for any other def.
+pub def private_scope_name(program : SemanticProgram, definition : Def) : String?
+  if scope = program.private_def_scope(definition)
+    return scope.name
+  end
+  nil
+end
 
 # The hosted `Def#mangled_name` (codegen/ast.cr:13-31): `*`, then for a method the receiver's
 # name, `^` and the defining owner when that owner is not the receiver, then `#` (or `::` for a
@@ -52,7 +60,10 @@ import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, Gen
 # top-level def. A caller that still passes a metaclass as `self_type` and no `class_owner` is
 # the hosted metaclass owner: the instance type and `::`, not `Owner.class#`.
 # The recorded defining owner overrides the nearest name match when it lies on the receiver's walk.
-pub def mangled_name(name : String, self_type : Type?, arg_types : Array(Type), ret : Type, class_owner : Type? = nil, block_type : Type? = nil, defining : Type? = nil) : String
+# A private top-level def's owner is its file's scope (hosted FileModule, a metaclass of itself): *file_scope*, the
+# file's expanded name as `private_scope_name` gives it, is written as that owner, `*file::name`, so two files' private
+# defs of one name are two functions.
+pub def mangled_name(name : String, self_type : Type?, arg_types : Array(Type), ret : Type, class_owner : Type? = nil, block_type : Type? = nil, defining : Type? = nil, file_scope : String? = nil) : String
   named_self = self_type
   named_class = class_owner
   if named_class.nil?
@@ -67,6 +78,8 @@ pub def mangled_name(name : String, self_type : Type?, arg_types : Array(Type), 
     text << "*"
     if co = named_class
       text << owner_segment(co, name, true, defining) << "::"
+    elsif file = file_scope
+      text << symbol_text(file) << "::" if named_self.nil?
     end
     if st = named_self
       text << owner_segment(st, name, false, defining) << "#"
@@ -263,7 +276,7 @@ pub def target_def_fun(low : Lowerer, target : Def, self_type : Type?, arg_types
     block_type = low.analysed.type_of?(block_arg.as(ASTNode))
     raise "BUG: captured block parameter has no type" if block_type.nil?
   end
-  name = safe_mangling(low.module.target, mangled_name(target.name, self_type, arg_types, ret, name_owner || class_owner, block_type, low.analysed.program.def_owner(target)))
+  name = safe_mangling(low.module.target, mangled_name(target.name, self_type, arg_types, ret, name_owner || class_owner, block_type, low.analysed.program.def_owner(target), private_scope_name(low.analysed.program, target)))
   # Hosted target_def_fun (fun.cr:24-29): a library def the runtime calls is compiled a second time for it, under a name
   # of its own and with no check in it; a program's own calls reach the checked one.
   runtime_copy = runtime_copy?(low, target)

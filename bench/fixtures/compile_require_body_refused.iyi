@@ -1,0 +1,11 @@
+# The module compile_require_body/m writes a require below its first code, so it is in the module's body: hosted reads
+# the required file there and runs its code at the require (M, R, m, then Z), the file's declarations becoming the
+# module's. The port runs a required file's code only at a top-level require, so it refuses the program by name
+# (bench/selfhost_compile_exercise.sh, section 5).
+import compile_require_body/m
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(90)

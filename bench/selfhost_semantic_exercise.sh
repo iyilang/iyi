@@ -524,6 +524,28 @@ check_wrong_arity_diverge() {
   [ "$actual" = "$expected" ]
 }
 
+# check_err_text_diverge NAME: decisive (1) when the mutant refuses bench/fixtures/NAME.iyi with other text than
+# hosted's, read as section 4 reads both (expression mode first, then declarations).
+check_err_text_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-error$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  local fixture="$REPO/bench/fixtures/$1.iyi"
+  local expected actual
+  expected=$("$WORK/dump_hosted$EXE" "$(native_path "$fixture")" --expr 2>&1 | grep "^ERROR:" | head -1 | sed 's/^ERROR: //')
+  "$WORK/mut-error$EXE" "$(native_path "$fixture")" --expr > "$WORK/mut-error.out" 2>&1
+  actual=$(grep "iyi: panic:" "$WORK/mut-error.out" | head -1 | sed 's/.*iyi: panic: //')
+  if [ -z "$actual" ]; then
+    "$WORK/mut-error$EXE" "$(native_path "$fixture")" > "$WORK/mut-error.out" 2>&1
+    actual=$(grep "iyi: panic:" "$WORK/mut-error.out" | head -1 | sed 's/.*iyi: panic: //')
+  fi
+  [ -n "$expected" ] && [ -n "$actual" ] || return 0
+  [ "$actual" = "$expected" ] && return 0
+  echo "decisive: $1: refused with \"$actual\", hosted \"$expected\""
+  return 1
+}
+
 check_declaration_order_diverge() {
   if ! "$IYI" build -o "$WORK_NATIVE/mut-order$EXE" "$REPO_NATIVE/bench/selfhost_semantic_declarations_exercise.iyi" >/dev/null 2>&1; then
     echo "INVALID MUTANT: visitor driver did not build"
@@ -1114,8 +1136,31 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # sem_err_cvar_subclass_assign: a subclass's guessed class variable whose type does not implement the superclass's
 # is refused as hosted's check_class_var_errors, "already defined as Int32 in Base".
 prove_mutation "a subclass's class variable of another type than its superclass's is accepted" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "      next if ancestor.nil?" \
-  "      next" \
+  "    if var.type.implements?(ancestor_var.type)" \
+  "    if true" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# sem_err_cvar_nearest_ancestor: the refusal names the nearest ancestor that has the variable, Mid, which holds its
+# own copy of Base's in hosted, not Base that declares it.
+prove_mutation "a class variable's refusal names the ancestor that declares it, not the nearest one" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "    ancestor_var = inherited_class_var?(ancestor, name)" \
+  "    ancestor_var = ancestor.class_vars[name]?" \
+  -- check_err_text_diverge sem_err_cvar_nearest_ancestor || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# sem_err_cvar_subclass_declared: a declared subclass class variable is checked against its ancestors too.
+prove_mutation "a declared subclass class variable of another type than its superclass's is accepted" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      check_class_var_ancestors(dc.owner, dc.name, var, true)" \
+  "      nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# sem_err_cvar_subclass_declared_wider: a declared class variable keeps its written type, Int32, where the
+# superclass's Int32? would widen it.
+prove_mutation "a declared class variable takes its ancestor's wider type" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      if declared && !ancestor_var.type.implements?(written)" \
+  "      if false" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

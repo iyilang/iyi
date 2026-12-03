@@ -1024,11 +1024,7 @@ pub def codegen_number(low : Lowerer, node : NumberLiteral) : Nil
   elsif node.kind == NumberKind::U64
     low.last = low.builder.const_int(ir, uint64_bits(node.value.to_u64))
   else
-    # Hosted `int8(node.value.to_u8)` and the other widths (codegen.cr:929-942): LLVM holds the constant in the
-    # type's width and prints it signed, so a UInt8 255 (`255_u8`, or a `255` a declared UInt8 local retyped) is -1.
-    value = node.value.to_i64
-    padding = 64 - ir.bits
-    low.last = low.builder.const_int(ir, value.unsafe_shl(padding).unsafe_shr(padding))
+    low.last = low.builder.const_int(ir, node.value.to_i64)
   end
 end
 

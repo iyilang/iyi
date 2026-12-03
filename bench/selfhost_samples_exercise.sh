@@ -430,8 +430,8 @@ mutation_miscompiles() {
   return 1
 }
 if ! prove_mutation 'stage-one miscompilation of a same sample' "$REPO/src/compiler/lower/lower.iyi" \
-  'value = node.value.to_i64' \
-  'value = node.value == "42" ? 43_i64 : node.value.to_i64' -- mutation_miscompiles; then
+  'low.last = low.builder.const_int(ir, node.value.to_i64)' \
+  'low.last = low.builder.const_int(ir, node.value == "42" ? 43_i64 : node.value.to_i64)' -- mutation_miscompiles; then
   status=1
 fi
 

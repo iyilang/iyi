@@ -1775,8 +1775,8 @@ prove_mutation "an asm-referenced runtime fun is internal, not external" "$REPO/
   'if asm_referenced_fun?(name) || name == "__iyi_new"' 'if name == "__iyi_new"' -- lower_core_check || status=1
 prove_mutation "a UInt64 literal past Int64 max loses its high bit" "$REPO/src/compiler/lower/lower.iyi" \
   "const_int(ir, uint64_bits(node.value.to_u64))" "const_int(ir, uint64_bits(node.value.to_u64 & 9223372036854775807_u64))" -- lower_core_check || status=1
-prove_mutation "a UInt8 literal past Int8 max is printed unsigned, not as LLVM's signed i8" "$REPO/src/compiler/lower/lower.iyi" \
-  "const_int(ir, value.unsafe_shl(padding).unsafe_shr(padding))" "const_int(ir, value)" -- lower_core_check || status=1
+prove_mutation "a UInt8 constant past Int8 max is printed unsigned, not as LLVM's signed i8" "$REPO/src/compiler/ir/printer.iyi" \
+  "      return signed_at_width(i.aux_int, i.type.bits).to_s unless i.type.bits == 1" "      return i.aux_int.to_s unless i.type.bits == 1" -- lower_core_check || status=1
 prove_mutation "a proc literal's name uses the file as given, not relative to the working directory" "$REPO/src/compiler/lower/proc.iyi" \
   'symbol_text(relative_filename(loc.filename))' 'symbol_text(loc.filename)' -- lower_core_check || status=1
 cross_core_check() {

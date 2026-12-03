@@ -1818,9 +1818,9 @@ prove_mutation "hash for loop binds the value to the key variable" "$INTERP" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "range for loop drops its inclusive end" "$INTERP" \
-  "limit = rng.exclusive ? to_v : to_v + 1" \
-  "limit = rng.exclusive ? to_v : to_v" \
+prove_mutation "a range walk drops its inclusive integer end" "$INTERP" \
+  "    exclusive ? finish : finish + 1" \
+  "    finish" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

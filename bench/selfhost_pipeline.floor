@@ -582,6 +582,7 @@ bench/fixtures/lower_declared_fun_locals.iyi run-equal
 bench/fixtures/lower_declared_fun_locals.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_declared_fun_locals.iyi@windows-x86_64 native
 bench/fixtures/lower_declared_local_autocast.iyi run-equal
+bench/fixtures/lower_declared_local_autocast.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_defer_closure.iyi run-equal
 bench/fixtures/lower_defer_closure.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_defer_closure.iyi@windows-x86_64 native

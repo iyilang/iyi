@@ -185,6 +185,8 @@ bench/fixtures/macro_for_array_index.iyi
 bench/fixtures/macro_for_hash_pairs.iyi
 bench/fixtures/macro_for_named_tuple.iyi
 bench/fixtures/macro_for_range.iyi
+bench/fixtures/macro_for_range_float.iyi
+bench/fixtures/macro_for_range_float_end.iyi
 bench/fixtures/macro_for_range_index.iyi
 bench/fixtures/macro_for_tuple_index.iyi
 bench/fixtures/macro_free_vars.iyi
@@ -239,6 +241,8 @@ bench/fixtures/pipeline_link_libsystem.iyi
 bench/fixtures/pipeline_link_pointerof_var.iyi
 bench/fixtures/pipeline_link_private.iyi
 bench/fixtures/pipeline_link_unused.iyi
+bench/fixtures/pipeline_macro_lone_for.iyi
+bench/fixtures/pipeline_macro_lone_for_broken.iyi
 bench/fixtures/pipeline_overload_equivalent.iyi
 bench/fixtures/pipeline_unsafe_asm.iyi
 bench/fixtures/pipeline_unsafe_fun.iyi

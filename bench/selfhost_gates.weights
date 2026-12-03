@@ -52,13 +52,13 @@ native_mir_clean_exercise 26                   # linux 25.7: run 46323532423 job
 native_naked_source_exercise 33                # linux 32.5: run 46347826920 job 141614801303; darwin 6, windows 38
 native_obj_exercise 33                         # linux 32.4: run 46323532423 job 141537587752; darwin 84, windows 71
 native_opt_exercise 291                        # linux 290.7: run 46347826920 job 141614801294; darwin 175, windows 428
-native_opt_pipeline_exercise 1                 # linux: host-limited, exits at once; darwin 323 on GitHub's macos-15 with the release bootstrap skipped by its memory rule (jwaldrip/iyi run 47018806439 job 143964714874), 368 on an M5 Max with it; windows: host-limited
+native_opt_pipeline_exercise 303               # linux 302.9: jwaldrip/iyi run 47166335042 job 144468733785, sections 1 to 5, the gate alone in a probe job and not beside a second lane; darwin 307 on GitHub's macos-15 with the release bootstrap skipped by its memory rule (the same run, job 144505713458), 329 on an M5 Max with it; windows: host-limited
 native_pe_exercise 96                          # linux 95.3: run 46347826920 job 141614801361; darwin 40, windows 241
 native_regalloc_exercise 179                   # linux 178.6: run 46347826920 job 141614801361; darwin 324, windows 317
-native_release_exercise 1                      # linux: host-limited, exits at once; darwin 167 on GitHub's macos-15 (jwaldrip/iyi run 47018806439 job 143964714874), 60 on an M5 Max; windows: host-limited
+native_release_exercise 1                      # linux: host-limited, exits at once; darwin 185 on GitHub's macos-15 (jwaldrip/iyi run 47166335042 job 144505713458), 61 on an M5 Max; windows: host-limited
 native_selfcompile_exercise 129                # linux 128.0: run 46323532423 job 141537587844; darwin 121, windows 268
 native_source_exercise 157                     # linux 156.6: run 46347826920 job 141614801303; darwin 110, windows 231
-native_speed_exercise 1                        # linux: host-limited, exits at once; darwin 593 on GitHub's macos-15, comparing results only (jwaldrip/iyi run 47018806439 job 143964714874), 593 on an M5 Max judging its rows; windows: host-limited
+native_speed_exercise 1                        # linux: host-limited, exits at once; darwin 564 on GitHub's macos-15, comparing results only (jwaldrip/iyi run 47166335042 job 144505713458), 311 on an M5 Max judging its rows; windows: host-limited
 native_wasm_exercise 17                        # linux 16.8: run 46323532423 job 141537587752; darwin 7, windows 40
 native_whole_program_exercise 1488             # linux 1487.8: run 46347826920 job 141614801349; darwin 916, windows 2819
 native_win64_codegen_exercise 40               # linux 40 local, 13 of its mutation proofs host-limited; windows 450 local with all 23 (not CI runs)

@@ -186,8 +186,8 @@ pub class LateCallCollector < Visitor
 
   def visit(node : Call) : Bool
     @calls << node
-    if expanded = node.expanded
-      expanded.accept(self)
+    if first_pass = node.expanded
+      first_pass.accept(self)
     end
     true
   end

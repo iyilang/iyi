@@ -1466,7 +1466,7 @@ if [ "$late_baseline" -eq 1 ]; then
     '      accept_nested(entry.key)' '      nil' \
     -- late_mutation pipeline_macro_later_hkey || status=1
   prove_mutation "a literal's copy of a macro call loses the record of the calls in its expansion" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    if expanded = node.expanded' '    if false' \
+    '      first_pass.accept(self)' '      nil' \
     -- late_mutation pipeline_macro_later_wrap || status=1
 else
   echo "  INVALID: the macro-defined-later mutations have no passing baseline" >&2

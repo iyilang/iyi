@@ -1287,6 +1287,37 @@ else
   status=1
 fi
 
+# A generic subclass with no initialize takes its `new` from the superclass written as an instance (hosted new.cr:87-104,
+# lower_new_inherited_generic: `Kid(T) < Cell(T)`). Without the copied `new`, compile_native refuses `Kid.new(8)` with
+# hosted's overload words: "expected argument #1 to 'Kid.new' to be T, not Int32". inherited_generic_check TOOL: 0 when
+# the tool builds the fixture, 1 when it refuses it with that message, 2 otherwise.
+inherited_generic_check() {
+  local rc=0
+  rm -f "$WORK/geninit$EXE"
+  "$1" "$REPO_NATIVE/bench/fixtures/lower_new_inherited_generic.iyi" -o "$WORK_NATIVE/geninit$EXE" --pipeline typed --probe-phase >"$WORK/geninit.log" 2>"$WORK/geninit.err" || rc=$?
+  [ "$rc" -eq 0 ] && [ -f "$WORK/geninit$EXE" ] && return 0
+  if expected_refusal "$rc" "$WORK/geninit.err" src/compiler/semantic/main_visitor.iyi "^expected argument #1 to 'Kid\\.new' to be T, not Int32\$"; then
+    echo "decisive: compile_native refuses Kid.new(8) with hosted's words for the uncopied new"
+    return 1
+  fi
+  echo "  INVALID: lower_new_inherited_generic stopped otherwise (exit $rc)" >&2
+  cat "$WORK/geninit.err" >&2
+  return 2
+}
+inherited_generic_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/geninit_tool" || return 2
+  inherited_generic_check "$WORK/geninit_tool$EXE"
+}
+case "$(measured_phase bench/fixtures/lower_new_inherited_generic.iyi)" in
+  link|run-equal)
+    prove_mutation "a generic subclass finds no initializer through a superclass written as an instance" "$REPO/src/compiler/semantic/new.iyi" \
+      '    declaring = parent.is_a?(GenericInstanceType) ? parent.as(GenericInstanceType).generic_type : parent' \
+      '    declaring = parent' -- inherited_generic_mutation_check || status=1 ;;
+  *)
+    echo "  INVALID: the inherited generic new mutation has no passing baseline" >&2
+    status=1 ;;
+esac
+
 # The lowering table names and counts no Primitive-annotated def. The hosted compiler lowers a primitive at its call
 # site, so a probe of such a def's body is a refusal row for a def that is never a function of its own. The hello
 # root with its prelude reaches them; the table must name none. Prelude-free fixtures reach only the stand-in's

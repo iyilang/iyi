@@ -1164,13 +1164,8 @@ prove_mutation "an enum member's literal is made without the base type's kind" "
   '        enum_type.add_member(mname, NumberLiteral.new(value.decimal))' -- u64_member_check || status=1
 
 # A generic subclass with no initialize (lower_new_inherited_generic) takes its `new` from the superclass written as an
-# instance, and the inherited initialize is named after the generic type that declares it. Without the copied `new`
-# the call is refused by overload (compile_native: "expected argument #1 to 'Kid.new' to be T, not Int32"); the core
-# driver records no import tables, so its overload diagnostic stops where it reads the def's file's imports.
-prove_mutation "a generic subclass finds no initializer through a superclass written as an instance" "$REPO/src/compiler/semantic/new.iyi" \
-  '    declaring = parent.is_a?(GenericInstanceType) ? parent.as(GenericInstanceType).generic_type : parent' \
-  '    declaring = parent' -- fixture_mutant_check lower_new_inherited_generic \
-  src/compiler/semantic/main_visitor.iyi '^missing import table for .*lower_new_inherited_generic\.iyi$' || status=1
+# instance (proved by the pipeline gate, where compile_native gives hosted's overload words), and the inherited
+# initialize is named after the generic type that declares it.
 prove_mutation "a def inherited through a generic superclass is named without its declaring type" "$REPO/src/compiler/lower/fun.iyi" \
   '    return true if walk_reaches?(declaring_parent(parent), target, seen)' \
   '    return true if walk_reaches?(parent, target, seen)' -- fixture_mutant_check lower_new_inherited_generic || status=1

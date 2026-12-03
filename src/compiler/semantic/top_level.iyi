@@ -7283,6 +7283,24 @@ def iyi_inside?(scope : Type, unit : ModuleType) : Bool
   false
 end
 
+# A module as the hosted `module?` reads it: a module, a generic module or a trait (a trait's metaclass takes the
+# module rule, SPEC II.6).
+pub def hosted_module?(type : ModuleType) : Bool
+  type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleType) || type.is_a?(TraitType)
+end
+
+# The hosted name of a module's metaclass, `M:Module` (types.cr MetaclassType#initialize), where the port's
+# MetaclassType#full_name writes `M.class`; nil for any other type.
+pub def module_metaclass_label(type : Type) : String?
+  if type.is_a?(MetaclassType)
+    inst = type.as(MetaclassType).instance_type
+    if inst.is_a?(ModuleType) && hosted_module?(inst.as(ModuleType))
+      return "#{inst}:Module"
+    end
+  end
+  nil
+end
+
 # The hosted `underscore`: a capital takes an `_` before it when the letter before is a
 # lower-case letter or a digit, or when it ends an acronym (`HTTPServer` is `http_server`,
 # `ALRM` is `alrm`, `E2BIG` is `e2_big`).

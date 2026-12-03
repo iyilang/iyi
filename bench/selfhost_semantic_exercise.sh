@@ -626,7 +626,8 @@ check_path_macro_errors_diverge() {
 # A receiverless call the scope's macros do not answer (hosted Call#in_macro_target, types.cr:641-667): through a
 # virtual metaclass, which has no macros of its own (scopemacro_virtual_metaclass_in_def), and from a class nested in
 # the module that declares the macro (scopemacro_nested*_in_def). The call then names no def either, which hosted words
-# by how it is written (call_error.cr raise_undefined_method). Each call is in a def body, so the hosted dump begins
+# by how it is written (call_error.cr raise_undefined_method), naming a module's metaclass `M:Module`
+# (scopemacro_module_metaclass_in_def). Each call is in a def body, so the hosted dump begins
 # with the "instantiating" trace line and the message compared is the one the hosted build prints (as
 # path_macro_errors_agree). The control sem_expr_virtual_metaclass_top_macro, a top-level macro through the virtual
 # metaclass, is typed by hosted and must be by the driver. scope_macro_errors_agree DRIVER: 0 when the driver refuses
@@ -919,6 +920,14 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a virtual metaclass's uncovered call names the virtual instance type" "$SEM_MAIN" \
   "      refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args)" \
   "      refuse_uncovered(node, receiver, node.name, node.args)" \
+  -- check_scope_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# An "undefined …" refusal names a module's metaclass as hosted does, "M:Module" (scopemacro_module_metaclass_in_def);
+# the mutant names it by the port's MetaclassType#full_name, "M.class".
+prove_mutation "an undefined call in a module's class method names the metaclass M.class" "$SEM_MAIN" \
+  "    module_metaclass_label(owner) || owner.full_name" \
+  "    owner.full_name" \
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

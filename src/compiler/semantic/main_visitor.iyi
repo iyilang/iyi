@@ -15,7 +15,7 @@ import compiler/semantic/top_level::{NoReturnType}
 import compiler/semantic/top_level::{LibFun, LibType}
 import compiler/semantic/top_level::{VoidType}
 import compiler/semantic/top_level::{TypeParameterType}
-import compiler/semantic/top_level::{normalize_path}
+import compiler/semantic/top_level::{normalize_path, module_metaclass_label}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
@@ -2022,7 +2022,7 @@ pub class MainVisitor < TypeNodeHost
     end
 
     scope_name = if sc = @scope
-                   sc.full_name
+                   undefined_owner_name(sc)
                  else
                    "top-level"
                  end
@@ -4067,6 +4067,12 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The owner an "undefined …" refusal names: hosted writes a module's metaclass `M:Module` (shared with the
+  # abstract-def checker's words), any other type by its full name.
+  def undefined_owner_name(owner : Type) : String
+    module_metaclass_label(owner) || owner.full_name
+  end
+
   def format_method_display_name(rec_type : Type, name : String) : String
     if rec_type.is_a?(SemanticProgram)
       name
@@ -4574,20 +4580,20 @@ pub class MainVisitor < TypeNodeHost
 
     if candidates.empty?
       unless pinned.nil?
-        return refuse_call(call_node, "undefined method '#{name}' for #{rec_type.full_name}")
+        return refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)}")
       end
       if obj_node = call_node.obj
         obj_t = type_of(obj_node)
         if obj_t.is_a?(UnionType)
-          return refuse_call(call_node, "undefined method '#{name}' for #{rec_type.full_name} (compile-time type is #{obj_t.full_name})")
+          return refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)} (compile-time type is #{obj_t.full_name})")
         else
-          return refuse_call(call_node, "undefined method '#{name}' for #{rec_type.full_name}")
+          return refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)}")
         end
       else
         scope_name = if rec_type.is_a?(SemanticProgram)
                        "top-level"
                      else
-                       rec_type.full_name
+                       undefined_owner_name(rec_type)
                      end
         return refuse_call(call_node, "undefined local variable or method '#{name}' for #{scope_name}")
       end
@@ -4733,9 +4739,9 @@ pub class MainVisitor < TypeNodeHost
       # `undefined method`, not `no overload matches` (the same text lookup_method_matching_impl gives).
       obj_t = type_of?(obj_node)
       if obj_t.is_a?(UnionType)
-        refuse_call(call_node, "undefined method '#{name}' for #{rec_type.full_name} (compile-time type is #{obj_t.full_name})")
+        refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)} (compile-time type is #{obj_t.full_name})")
       else
-        refuse_call(call_node, "undefined method '#{name}' for #{rec_type.full_name}")
+        refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)}")
       end
       return nil
     end
@@ -4743,7 +4749,7 @@ pub class MainVisitor < TypeNodeHost
       # Hosted call_error.cr raise_undefined_method (1594-1613): a receiverless call that names no def in its scope or
       # the program is "undefined local variable or method" written bare, and "undefined method" written with
       # arguments or parentheses, or as `and`, `or` or `not`.
-      scope_name = rec_type.is_a?(SemanticProgram) ? "top-level" : rec_type.full_name
+      scope_name = rec_type.is_a?(SemanticProgram) ? "top-level" : undefined_owner_name(rec_type)
       bare = args.empty? && !call_node.has_parentheses && name != "and" && name != "or" && name != "not"
       refuse_call(call_node, "#{bare ? "undefined local variable or method" : "undefined method"} '#{name}' for #{scope_name}")
       return nil

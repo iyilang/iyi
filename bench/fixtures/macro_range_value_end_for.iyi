@@ -1,0 +1,7 @@
+# Hosted reads a range's ends once, where `for` iterates it (interpreter.cr:264): an end bound to a call stays
+# that call, and the range is refused for its kinds, not by reading the call again.
+macro range_value_end_for(x)
+  {% for i in (0..x) %}{{ i }}{% end %}
+end
+
+range_value_end_for(n)

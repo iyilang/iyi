@@ -87,6 +87,7 @@ pub class MacroInterpreter
       @flags = host_flags_now
     end
     @free_bindings = Hash(String, MacroFreeBinding).new
+    @unread_ends = Set(UInt64).new
   end
 
   def host_flags_now : Array(String)
@@ -238,7 +239,7 @@ pub class MacroInterpreter
           current = current + 1
         end
       else
-        fail_at(call, "range begin and end must be both NumberLiteral or both CharLiteral")
+        fail_at(call, range_kinds_message(first, last))
       end
     end
     collection_block(elements, block, call.name, tuple)
@@ -988,13 +989,15 @@ pub class MacroInterpreter
   end
 
   # A range's end, evaluated; an end the evaluation refuses as a node hosted cannot execute stays as written,
-  # since hosted never visits it (`(-> { 2 })..3`, macro_range_proc_end.iyi).
+  # since hosted never visits it (`(-> { 2 })..3`, macro_range_proc_end.iyi). Such an end is remembered as
+  # unread.
   def range_end(node : ASTNode) : ASTNode
     return node unless @failure.nil?
     value = evaluate(node)
     if failure = @failure
       if failure.message.starts_with?("can't execute ")
         @failure = nil
+        @unread_ends.add(node.object_id)
         return node
       end
     end
@@ -1004,12 +1007,18 @@ pub class MacroInterpreter
   # Hosted reads a range's ends only where it iterates it (`for`, `map`; interpreter.cr:787,
   # methods.cr interpret_to_range), and refuses there an end it cannot execute. An end range_end kept as
   # written (a proc literal, or one in parentheses) is evaluated again here, failing as hosted does at that end;
-  # a number or a char end is a value already. False once the expansion stopped.
+  # every other end is a value already and is not read again (`(0..x)` with `x` bound to a call keeps that
+  # call, macro_range_value_end_map.iyi). False once the expansion stopped.
   def range_ends_read(rng : RangeLiteral) : Bool
     {rng.from, rng.to}.each do |e|
-      evaluate(e) unless e.is_a?(NumberLiteral) || e.is_a?(CharLiteral) || halted?
+      evaluate(e) if @unread_ends.includes?(e.object_id) && !halted?
     end
     !halted?
+  end
+
+  # Hosted interpret_to_range(from, to), methods.cr:1723: an iterated range holds two numbers or two chars.
+  def range_kinds_message(first : ASTNode, last : ASTNode) : String
+    "range begin and end must be both NumberLiteral or both CharLiteral, not #{MacroMethods.node_class_name(first)}..#{MacroMethods.node_class_name(last)}"
   end
 
   # The node kinds hosted MacroInterpreter has a visit for (interpreter.cr: every `def visit(node : ...)`
@@ -1155,6 +1164,13 @@ pub class MacroInterpreter
     elsif exp_val.is_a?(RangeLiteral)
       rng = exp_val.as(RangeLiteral)
       return Nop.new unless range_ends_read(rng)
+      first = rng.from
+      last = rng.to
+      # Hosted raises this without a node (interpreter.cr:264, methods.cr:1724), so it has no location.
+      unless (first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral)) || (first.is_a?(CharLiteral) && last.is_a?(CharLiteral))
+        fail_at(Nop.new, range_kinds_message(first, last))
+        return Nop.new
+      end
       from_v = MacroMethods.eval_int(rng.from)
       to_v = MacroMethods.eval_int(rng.to)
       limit = rng.exclusive ? to_v : to_v + 1

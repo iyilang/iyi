@@ -180,7 +180,10 @@ bench/fixtures/macro_for_tuple_index.iyi
 bench/fixtures/macro_free_vars.iyi
 bench/fixtures/macro_fresh_scope.iyi
 bench/fixtures/macro_fresh_vars.iyi
+bench/fixtures/macro_range_kinds_for.iyi
 bench/fixtures/macro_range_read_for.iyi
+bench/fixtures/macro_range_read_for_utf8.iyi
+bench/fixtures/macro_range_value_end_for.iyi
 bench/fixtures/macro_site_sequence.iyi
 bench/fixtures/macro_splats.iyi
 bench/fixtures/macro_type_ivars.iyi

@@ -1618,8 +1618,43 @@ prove_mutation "a failure while map reads its range is reported at the end, not 
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a for collection is located in its own text, not the file" "$REPO/src/compiler/macros/macro_parser.iyi" \
-  "            iter_parser.column_number = tag_loc.column_number + tag_text.bytesize - iter_part.bytesize" \
+  "            iter_parser.column_number = tag_loc.column_number + tag_text.size - iter_part.size" \
   "            iter_parser.column_number = 1" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# Hosted counts the column in characters (macro_range_read_for_utf8.iyi, 4:16 after `é`).
+prove_mutation "a for collection's column counts bytes" "$REPO/src/compiler/macros/macro_parser.iyi" \
+  "            iter_parser.column_number = tag_loc.column_number + tag_text.size - iter_part.size" \
+  "            iter_parser.column_number = tag_loc.column_number + tag_text.bytesize - iter_part.bytesize" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Hosted reads each end once, where it iterates the range (methods.cr interpret_to_range): an end bound to a
+# call stays the call and the range is refused for its kinds (macro_range_value_end_map.iyi,
+# macro_range_value_end_for.iyi). Reading every non-number end again evaluates the call and reports
+# `undefined macro variable 'n'`.
+prove_mutation "a range end that is already a value is read again" "$INTERP" \
+  "      evaluate(e) if @unread_ends.includes?(e.object_id) && !halted?" \
+  "      evaluate(e) unless e.is_a?(NumberLiteral) || e.is_a?(CharLiteral) || halted?" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# Hosted's refusal names the kinds it found (`, not NumberLiteral..Call`).
+prove_mutation "a range of the wrong kinds is refused without the kinds found" "$INTERP" \
+  '    "range begin and end must be both NumberLiteral or both CharLiteral, not #{MacroMethods.node_class_name(first)}..#{MacroMethods.node_class_name(last)}"' \
+  '    "range begin and end must be both NumberLiteral or both CharLiteral"' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# Hosted's `for` refuses a range that is not two numbers or two chars (macro_range_kinds_for.iyi: `1.."a"`);
+# without the check the port iterates it as nothing.
+prove_mutation "for iterates a range of the wrong kinds" "$INTERP" \
+  "      unless (first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral)) || (first.is_a?(CharLiteral) && last.is_a?(CharLiteral))" \
+  "      if false" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# Hosted raises it without a node: its dump says 0:0, not the collection's 4:15.
+prove_mutation "for's range of the wrong kinds is refused at the collection" "$INTERP" \
+  "        fail_at(Nop.new, range_kinds_message(first, last))" \
+  "        fail_at(mf.exp, range_kinds_message(first, last))" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

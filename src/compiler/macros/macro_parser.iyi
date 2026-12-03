@@ -336,10 +336,11 @@ pub class MacroParser
               loop_vars << Var.new(v.strip)
             end
             # The collection is read where it is written (hosted refuses a proc literal end at 4:16,
-            # macro_range_read_for.iyi): it ends the stripped tag, on the tag's line.
+            # macro_range_read_for.iyi): it ends the stripped tag, on the tag's line. Hosted counts columns in
+            # characters (macro_range_read_for_utf8.iyi).
             iter_parser = Parser.new(iter_part)
             iter_parser.line_number = tag_loc.line_number
-            iter_parser.column_number = tag_loc.column_number + tag_text.bytesize - iter_part.bytesize
+            iter_parser.column_number = tag_loc.column_number + tag_text.size - iter_part.size
             iter_exp = iter_parser.parse
             body_nodes, _ = parse_macro_body_pieces(scanner, ["end"])
             for_node = MacroFor.new(loop_vars, iter_exp, Expressions.new(body_nodes))

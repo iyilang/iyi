@@ -3448,9 +3448,11 @@ pub class MainVisitor < TypeNodeHost
     end
     # A bare `return` is checked as Nil. Hosted binds each return value into the def's type as it goes, so the
     # refusal names the union of the values returned so far, this one included.
+    # In a `super` target the declared type resolves in the generic ancestor's instance, as at the body.
     if cd = @current_def
       if rt = cd.return_type
-        expected_ret = return_contract(rt, @scope, cd)
+        contract_owner = @return_owner.is_a?(GenericClassInstanceType) ? @return_owner : @scope
+        expected_ret = return_contract(rt, contract_owner, cd)
         unless return_fits?(value_t.as(Type), expected_ret)
           so_far = value_t.as(Type)
           if rts = @return_types
@@ -5421,7 +5423,7 @@ pub class MainVisitor < TypeNodeHost
       # object, whose parameters already carry their instantiated types, not a fresh clone.
       provisional : Type = @program.no_return_type
       if declared = target_def.return_type
-        provisional = return_contract(declared, rec_type, target_def)
+        provisional = return_contract(declared, contract_owner, target_def)
       end
       set_type(target_def, provisional)
       remember_def_instance(cache_key, target_def, provisional)

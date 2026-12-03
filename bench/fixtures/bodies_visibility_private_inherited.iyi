@@ -1,0 +1,12 @@
+# A private def inherited from a base, called with a receiver: hosted names the def's owner,
+# the base, not the receiver's type (call_error.cr:2071-2076).
+class VisPrivateBase
+  private def sec : Int32
+    1
+  end
+end
+
+class VisPrivateChild < VisPrivateBase
+end
+
+puts VisPrivateChild.new.sec

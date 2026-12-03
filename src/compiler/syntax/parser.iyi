@@ -1220,7 +1220,7 @@ pub class Parser < Lexer
     when TokenKind::OP_COLON_COLON
       next_token_skip_space_or_newline
       if @token.type == TokenKind::IDENT
-        parse_var_or_call(location, true)
+        set_visibility(parse_var_or_call(location, true))
       else
         parse_const(true, location)
       end
@@ -1381,16 +1381,16 @@ pub class Parser < Lexer
               parse_assoc_type
             end
           else
-            check_type_declaration { parse_var_or_call(location) }
+            check_type_declaration { set_visibility(parse_var_or_call(location)) }
           end
         else
-          check_type_declaration { parse_var_or_call(location) }
+          check_type_declaration { set_visibility(parse_var_or_call(location)) }
         end
       else
         if @token.value == "defer"
           parse_defer
         else
-          check_type_declaration { parse_var_or_call(location) }
+          check_type_declaration { set_visibility(parse_var_or_call(location)) }
         end
       end
     else
@@ -2982,10 +2982,12 @@ pub class Parser < Lexer
     syntax_error("can't define def inside def: the `def` above it has no `end`\n\nA method a trait requires of its implementers has no body and says\nso - `abstract def name : Type` (SPEC.md II.6). A `def` with a body\nends with `end`.", @token.location)
   end
 
+  # A macro expansion's parser holds the visibility its call was written with
+  # (hosted macros.cr parse_macro_source): every def, macro, type and call the
+  # expansion writes outside a type body takes it.
   def set_visibility(node : ASTNode) : ASTNode
     if vis = @visibility
       node.visibility = vis
-      @visibility = nil
     end
     node
   end

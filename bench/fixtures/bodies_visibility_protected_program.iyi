@@ -1,0 +1,15 @@
+# A protected top-level def reached from a class: its owner is the program, which hosted
+# names `<Program>` (Program#to_s).
+protected def vis_top_prot : Int32
+  5
+end
+
+puts vis_top_prot
+
+class VisProgCaller
+  def go : Int32
+    vis_top_prot
+  end
+end
+
+puts VisProgCaller.new.go

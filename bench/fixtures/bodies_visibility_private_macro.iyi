@@ -1,0 +1,18 @@
+# `private` on a user macro's call makes the def it writes private.
+macro vis_mkdef(name)
+  def {{name.id}} : Int32
+    1
+  end
+end
+
+class VisMacroHidden
+  private vis_mkdef hid
+
+  def open : Int32
+    hid
+  end
+end
+
+a = VisMacroHidden.new
+puts a.open
+puts a.hid

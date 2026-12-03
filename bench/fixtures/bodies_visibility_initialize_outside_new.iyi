@@ -1,0 +1,14 @@
+# A private initialize called with a receiver outside a `new`: only the def a call named
+# `new` instantiated may (hosted call_error.cr:2066-2069).
+class VisSelfMade
+  private def initialize(@a : Int32)
+  end
+
+  def self.make : VisSelfMade
+    made = allocate
+    made.initialize(1)
+    made
+  end
+end
+
+puts VisSelfMade.make

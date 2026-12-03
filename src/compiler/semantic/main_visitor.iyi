@@ -20,6 +20,7 @@ import compiler/semantic/top_level::{normalize_path, module_metaclass_label}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
+import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
 import compiler/semantic/cleanup::{literal_truthiness}
 import compiler/syntax/ast::{Unreachable, Visibility}
 import compiler/semantic/default_arguments::{DefaultArguments}
@@ -29,6 +30,7 @@ import compiler/semantic/type_nodes::{tuple_type_of, named_tuple_type_of, type_n
 import compiler/types/types::{NamedArgumentType, GenericInstanceType, GenericClassInstanceType, PointerInstanceType, ProcInstanceType, TypeQueries, NamedTupleInstanceType, TupleInstanceType, VirtualType}
 import compiler/types/types::{GenericModuleInstanceType, GenericTraitInstanceType}
 import compiler/types/types::{VirtualMetaclassType}
+import compiler/syntax/ast::{Visibility}
 import compiler/types/filters::{TypeFilter, TypeFilterSpec}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/indirection::{TypeIndirection}
@@ -116,8 +118,22 @@ pub class SubclassCallSite
   getter trait_type : TraitType?
   getter receiver : Type
   property subclasses : Int32
+  getter caller : CallerScope
 
-  def initialize(@call : Call, @trait_type : TraitType?, @receiver : Type, @subclasses : Int32)
+  def initialize(@call : Call, @trait_type : TraitType?, @receiver : Type, @subclasses : Int32, @caller : CallerScope)
+  end
+end
+
+# Where a call is written, as hosted Call#check_visibility reads it (call_error.cr:2050-2089):
+# *scope* is the instance type of the call's scope (`@scope || current_type.metaclass`,
+# main_visitor.cr:1680), and *in_new* says that the def being typed was instantiated by a
+# call named `new`, the one place a private `initialize` is called with a receiver. A call
+# recalculated after the program is typed keeps the scope it was written in.
+pub class CallerScope
+  getter scope : Type
+  getter in_new : Bool
+
+  def initialize(@scope : Type, @in_new : Bool)
   end
 end
 
@@ -275,8 +291,10 @@ pub class BlockOwner
   getter local_storage : LocalStorage
   # Break flow joins the caller only after every yield has been typed.
   getter exits : Array(Hash(String, Type))
+  # The writer's def was instantiated by a call named `new` (CallerScope#in_new).
+  getter in_new : Bool
 
-  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil, @return_owner : Type? = nil)
+  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil, @return_owner : Type? = nil, @in_new : Bool = false)
     @local_storage = LocalStorage.new(Hash(String, Type).new, Set(String).new, Set(String).new)
     @exits = [] of Hash(String, Type)
   end
@@ -459,6 +477,9 @@ pub class MainVisitor < TypeNodeHost
   # The calls whose receiver can gain types, in typing order (recalculate_subclass_calls).
   property subclass_call_sites : Array(SubclassCallSite) = [] of SubclassCallSite
   property current_def : Def?
+  # The def being typed was instantiated by a call named `new` (hosted
+  # `parent_visitor.call.try(&.name) == "new"`); `super` into a `def new` is not.
+  property current_in_new : Bool = false
   property super_barrier : String? = nil
   # While typing a proc literal's or captured block's body (hosted @fun_literal_context, and
   # @typed_def.iyi_defer? for a defer's cleanup proc): the refusal a yield there gets.
@@ -3833,6 +3854,7 @@ pub class MainVisitor < TypeNodeHost
       old_next_types = @next_types
       old_return_types = @return_types
       old_def_node = @current_def
+      old_in_new = @current_in_new
       old_jump_proc = @jump_proc
       @break_types = @block_breaks[blk]?
       @next_types = [] of Type?
@@ -3866,14 +3888,15 @@ pub class MainVisitor < TypeNodeHost
         end
         @current_def = owner.def_node
         @return_owner = owner.return_owner
+        @current_in_new = owner.in_new
         @jump_proc = owner.jump_proc
         @return_types = owner.return_types
         @current_call_block = owner.call_block
         @current_block_context_vars = owner.context_vars
         @current_yield_nodes = owner.yield_nodes
-        if writer_scope = owner.scope
-          @scope = writer_scope
-        end
+        # A block written outside any def (top level, a class body, a constant's value) has
+        # no scope: it is typed in its writer's, never the yielding method's.
+        @scope = owner.scope
         if writer_type = owner.writer_type
           @current_type = writer_type
         end
@@ -3981,6 +4004,7 @@ pub class MainVisitor < TypeNodeHost
       @next_types = old_next_types
       @return_types = old_return_types
       @current_def = old_def_node
+      @current_in_new = old_in_new
       @jump_proc = old_jump_proc
       @vars = old_vars
       @scope = old_scope
@@ -5561,6 +5585,7 @@ pub class MainVisitor < TypeNodeHost
     @handler_direct_exit = false
     old_scope = @scope
     old_def = @current_def
+    old_in_new = @current_in_new
     old_block_call = @current_call_block
     old_return_owner = @return_owner
     old_block_context_vars = @current_block_context_vars
@@ -5600,7 +5625,7 @@ pub class MainVisitor < TypeNodeHost
         writer_owners = old_var_owners.dup
         writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets)
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
-        @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner)
+        @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new)
       end
     end
 
@@ -5688,6 +5713,7 @@ pub class MainVisitor < TypeNodeHost
     named_owner = @return_owner
     enter_instance(old_def, target_def)
     @current_def = target_def
+    @current_in_new = !call_node.nil? && call_node.as(Call).name == "new"
     # The body's own dead branches are counted from its start (InertLedger).
     old_inert_depth = @inert_depth
     @inert_depth = 0
@@ -5877,6 +5903,7 @@ pub class MainVisitor < TypeNodeHost
     @scope = old_scope
     @return_owner = old_return_owner
     @current_def = old_def
+    @current_in_new = old_in_new
     @inert_depth = old_inert_depth
     @current_call_block = old_block_call
     @current_block_context_vars = old_block_context_vars
@@ -6703,7 +6730,7 @@ pub class MainVisitor < TypeNodeHost
     trait_receiver = false
     unless node.obj.nil?
       if rec_type.is_a?(TraitType) && !rec_type.is_a?(GenericTraitType)
-        @subclass_call_sites << SubclassCallSite.new(node, rec_type.as(TraitType), rec_type, -1)
+        @subclass_call_sites << SubclassCallSite.new(node, rec_type.as(TraitType), rec_type, -1, caller_scope)
       end
       concrete = TypeIndirection.trait_value_type(rec_type)
       unless concrete.object_id == rec_type.object_id
@@ -6798,7 +6825,7 @@ pub class MainVisitor < TypeNodeHost
     if matches.size > 1 || (!node.expansion && (rec_type.is_a?(UnionType) || rec_type.is_a?(VirtualType) || rec_type.is_a?(VirtualMetaclassType)))
       # A trait receiver is kept above, over the trait whose implementers it reads.
       if !trait_receiver && !node.expansion && virtual_receiver?(rec_type)
-        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, virtual_subclass_count(rec_type, nil))
+        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, virtual_subclass_count(rec_type, nil), caller_scope)
       end
       return dispatch_call(node, matches)
     end
@@ -7038,9 +7065,10 @@ pub class MainVisitor < TypeNodeHost
     if blk = node.block
       @block_breaks[blk] = [] of Type?
     end
+    caller = caller_scope
     i = 0
     while i < arms.size
-      typed = type_dispatch_arm(node, arms[i], expanded_args)
+      typed = type_dispatch_arm(node, arms[i], expanded_args, caller)
       return false if typed.nil?
       arm_typing = typed.as(DispatchArm)
       expanded_args = arm_typing.arguments if expanded_args.nil?
@@ -7083,7 +7111,8 @@ pub class MainVisitor < TypeNodeHost
   # arguments the call expanded to. Each arm sees the same written nodes; expansion only adds
   # magic values, so an arm that expands differently from *previous_args* (an earlier arm's) is
   # refused. Leaves the arm's bound types in matched_call_args, which the caller clears.
-  def type_dispatch_arm(node : Call, arm : Match, previous_args : Array(ASTNode)?) : DispatchArm?
+  def type_dispatch_arm(node : Call, arm : Match, previous_args : Array(ASTNode)?, caller : CallerScope) : DispatchArm?
+    return nil unless check_visibility(node, arm.definition, caller)
     supplied_args = node.args
     written_count = supplied_args.size
     written_count += node.named_args.as(Array(NamedArgument)).size unless node.named_args.nil?
@@ -7179,7 +7208,7 @@ pub class MainVisitor < TypeNodeHost
           seen.add(site.call.object_id)
           receiver = TypeIndirection.trait_value_type(trait_type)
           next if receiver.object_id == trait_type.object_id
-          if recalculate_subclass_call(site.call, receiver, trait_type)
+          if recalculate_subclass_call(site.call, receiver, trait_type, site.caller)
             changed = true
             counts.clear
           end
@@ -7188,7 +7217,7 @@ pub class MainVisitor < TypeNodeHost
           next if count == site.subclasses
           seen.add(site.call.object_id)
           site.subclasses = count
-          if recalculate_subclass_call(site.call, site.receiver, nil)
+          if recalculate_subclass_call(site.call, site.receiver, nil, site.caller)
             changed = true
             counts.clear
           end
@@ -7234,7 +7263,7 @@ pub class MainVisitor < TypeNodeHost
   # Whether the call gained an arm for an owner its lookup over *receiver* now gives (an
   # implementer of *trait_type* when set, a subclass of a virtual receiver otherwise) and it
   # lacked.
-  def recalculate_subclass_call(node : Call, receiver : Type, trait_type : TraitType?) : Bool
+  def recalculate_subclass_call(node : Call, receiver : Type, trait_type : TraitType?, caller : CallerScope) : Bool
     current = type_of?(node)
     return false if current.nil?
     existing = @call_dispatch_targets[node]? || [] of DispatchTarget
@@ -7276,7 +7305,7 @@ pub class MainVisitor < TypeNodeHost
       found : DispatchTarget? = nil
       existing.each { |target| found = target if found.nil? && same_dispatch_owner?(target.receiver, arm.owner) }
       if found.nil?
-        typed = type_dispatch_arm(node, arm, previous)
+        typed = type_dispatch_arm(node, arm, previous, caller)
         @matched_call_args.delete(node)
         return false if typed.nil?
         found = typed.as(DispatchArm).target
@@ -7378,6 +7407,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def instantiate_call_target(node : Call, rec_type : Type, instance_owner : Type, original_def : Def, trait_receiver : Bool) : Bool
+    return false unless check_visibility(node, original_def, nil)
     dkey = def_instance_key(original_def, instance_owner, node)
     expanded = call_expansion(node, original_def)
     return false if expanded.nil?
@@ -7415,6 +7445,104 @@ pub class MainVisitor < TypeNodeHost
     end
     @type_filters = nil
     false
+  end
+
+  # The scope the call being visited is written in (CallerScope).
+  def caller_scope : CallerScope
+    CallerScope.new(visibility_instance_type(@scope || @current_type), @current_in_new)
+  end
+
+  # Hosted Call#check_visibility (call_error.cr:2050-2089), asked of each match before its
+  # def is typed (call.cr:581). A private def takes no receiver but `self`, apart from a
+  # definition probe's own call and the `initialize` a `new` calls; one a module unit left
+  # unmarked is refused by R-2's wall instead. A protected def is reached only from a type
+  # with protected access to its owner. Refuses the call and answers false otherwise.
+  # A nil *written* is the call being visited, its scope built only for a def to check.
+  def check_visibility(node : Call, definition : Def, written : CallerScope?) : Bool
+    visibility = definition.visibility
+    return true unless visibility == Visibility::Private || visibility == Visibility::Protected
+    return true if node.iyi_synthetic
+    recorded = @program.def_owner(definition)
+    raise "BUG: a def with a visibility to check has no owner: #{definition.name}" if recorded.nil?
+    owner = recorded.as(ModuleType)
+    caller = written || caller_scope
+    if visibility == Visibility::Private
+      obj = node.obj
+      return true if obj.nil?
+      return true if obj.is_a?(Var) && obj.as(Var).name == "self"
+      return true if node.name == "initialize" && caller.in_new
+      if owner.iyi_unit
+        return refuse(node, iyi_not_exported(owner, "'#{definition.name}'", definition.name, caller.scope))
+      end
+      return refuse(node, "private method '#{definition.name}' called for #{AbstractDefChecker.label(owner)}")
+    end
+    unless protected_access?(caller.scope, visibility_instance_type(owner))
+      return refuse(node, "protected method '#{definition.name}' called for #{AbstractDefChecker.label(owner)}")
+    end
+    true
+  end
+
+  # Hosted Type#instance_type: a metaclass's instance type, any other type itself.
+  def visibility_instance_type(type : Type) : Type
+    return type.as(MetaclassType).instance_type if type.is_a?(MetaclassType)
+    return type.as(VirtualMetaclassType).instance_type if type.is_a?(VirtualMetaclassType)
+    type
+  end
+
+  # Hosted Type#has_protected_access_to? (types.cr:474-486): a type in the hierarchy of the
+  # owner, either way up, or in the owner's namespace. Two instances of one generic count as
+  # their generic.
+  def protected_access?(scope : Type, owner : Type) : Bool
+    from = scope.devirtualize
+    to = owner.devirtualize
+    to = to.as(GenericInstanceType).generic_type if to.is_a?(GenericInstanceType)
+    from = from.as(GenericInstanceType).generic_type if from.is_a?(GenericInstanceType)
+    from.implements?(to) || to.implements?(from) || same_namespace?(from, to)
+  end
+
+  # Hosted Type#same_namespace? (types.cr:489-492).
+  def same_namespace?(type : Type, other : Type) : Bool
+    return true if top_namespace(type) == top_namespace(other)
+    parents = [] of Type
+    if type.is_a?(ModuleType)
+      parents = type.as(ModuleType).parents
+    elsif type.is_a?(GenericInstanceType)
+      parents = type.as(GenericInstanceType).parents
+    end
+    parents.any? { |parent| same_namespace?(parent, other) }
+  end
+
+  # Hosted Type#top_namespace (types.cr:494-519): the outermost namespace below the program
+  # that holds *type*; a module unit is a namespace of its own.
+  def top_namespace(type : Type) : Type
+    type = type.as(GenericInstanceType).generic_type if type.is_a?(GenericInstanceType)
+    return type if type.is_a?(ModuleType) && type.as(ModuleType).iyi_unit
+    namespace = type.namespace
+    return type if namespace.nil? || namespace.is_a?(SemanticProgram)
+    top_namespace(namespace.as(Type))
+  end
+
+  # Hosted Iyi.iyi_not_exported (call_error.cr:30-36): R-2's refusal of *name*, which *unit*
+  # did not mark `pub`, reached by a qualified name written in *scope*.
+  def iyi_not_exported(unit : Type, name : String, bare : String, scope : Type) : String
+    if iyi_inside?(scope, unit)
+      "#{unit.to_s} does not export #{name}, and a qualified name reaches only what a module exports, from inside it too: write `#{bare}` here, or mark it `pub` \u{2014} see SPEC.md R-2"
+    else
+      "#{unit.to_s} does not export #{name}. Only what a module marks `pub` is reachable from outside it \u{2014} see SPEC.md R-2"
+    end
+  end
+
+  # Hosted Iyi.iyi_inside? (call_error.cr:39-47): whether *scope* is *unit* or is declared
+  # somewhere inside it.
+  def iyi_inside?(scope : Type, unit : Type) : Bool
+    target = visibility_instance_type(unit)
+    type = visibility_instance_type(scope)
+    until type == target
+      namespace = type.namespace
+      return false if type.is_a?(SemanticProgram) || namespace.nil?
+      type = visibility_instance_type(namespace.as(Type))
+    end
+    true
   end
 
   # A tuple literal is the tuple of its elements' types (hosted visit(TupleLiteral)).

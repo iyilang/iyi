@@ -202,10 +202,17 @@ port_differs=0
 : >"$WORK/p_measured.txt"
 : >"$WORK/u_measured.txt"
 # The hosted reference of a fixture the hosted source checker refuses for a C fun is built from a copy of EVERY fixture
-# with the same @[Unsafe] header, so each sibling module the fixture imports is marked too. Only the header is added.
-mkdir -p "$WORK/marked"
-for g in "$FIX"/*.iyi; do
-  { printf '@[Unsafe("fixture declares C functions for the runtime test")]\n'; cat "$g"; } >"$WORK/marked/$(basename "$g")"
+# with the same @[Unsafe] header, so each sibling module the fixture imports is marked too, and so is each file the
+# fixtures require from compile_require_order/. Only the header is added, and not to a file whose first statement is
+# already its @[Unsafe] mark.
+mkdir -p "$WORK/marked/compile_require_order"
+for g in "$FIX"/*.iyi "$FIX"/compile_require_order/*.iyi; do
+  rel=${g#"$FIX"/}
+  if awk '!/^#/ && NF { found = 1; exit !/^@\[Unsafe\(/ } END { if (!found) exit 1 }' "$g"; then
+    cp "$g" "$WORK/marked/$rel"
+  else
+    { printf '@[Unsafe("fixture declares C functions for the runtime test")]\n'; cat "$g"; } >"$WORK/marked/$rel"
+  fi
 done
 cp -R "$FIX/compile_search_roots" "$WORK/marked/" 2>/dev/null || true
 # The first refusal line of a build's log, with the checkout and the scratch copies written as <repo> and <marked>.
@@ -225,9 +232,11 @@ for f in "$FIX"/compile_*.iyi "$FIX"/cg_*.iyi; do
   # -Dgc_none, whose bump allocator needs no start.
   ref_gc=
   grep -q '^fun main' "$f" && ref_gc=-Dgc_none
+  # compile_require_order has no marked reference: an @[Unsafe] header above its requires ends the entry's header block
+  # at line 1, so hosted runs the imported module before the required files (that program is compile_require_order_mark).
   if "$IYI" build $ref_gc -o "$(native_path "$ref")" "$(native_path "$f")" >"$WORK/ref/$n.log" 2>&1; then
     ref_ok=1
-  elif IYI_PATH="$REPO_NATIVE/src$path_sep$(native_path "$FIX")" "$IYI" build $ref_gc -o "$(native_path "$ref")" "$WORK_NATIVE/marked/$n.iyi" >"$WORK/ref/$n.marked.log" 2>&1; then
+  elif [ "$n" != compile_require_order ] && IYI_PATH="$REPO_NATIVE/src$path_sep$(native_path "$FIX")" "$IYI" build $ref_gc -o "$(native_path "$ref")" "$WORK_NATIVE/marked/$n.iyi" >"$WORK/ref/$n.marked.log" 2>&1; then
     ref_ok=1
     ref_how="copy with @[Unsafe] header"
     marked_refs=$((marked_refs + 1))
@@ -251,9 +260,10 @@ for f in "$FIX"/compile_*.iyi "$FIX"/cg_*.iyi; do
   if [ "$ref_ok" = 0 ]; then
     # The hosted compiler refuses this even with the header. A fixture the port or the native back end accepts is
     # P, named in bench/native_source.ceiling. A fixture that nothing accepts is S, a shared refusal.
-    # The hosted compiler's first refusal. Its @[Unsafe] banner is not the program's refusal, so the marked copy's is used then.
+    # The hosted compiler's first refusal. Its @[Unsafe] banner is not the program's refusal, so the marked copy's is used
+    # then, when a marked copy was built.
     err=$(hosted_error "$WORK/ref/$n.log")
-    case "$err" in *"does not check"*) err=$(hosted_error "$WORK/ref/$n.marked.log") ;; esac
+    case "$err" in *"does not check"*) [ -f "$WORK/ref/$n.marked.log" ] && err=$(hosted_error "$WORK/ref/$n.marked.log") ;; esac
     if [ "$port_ok" = 1 ] || [ "$nat_ok" = 1 ]; then
       p_accepts=$((p_accepts + 1))
       echo "$n $err" >>"$WORK/p_measured.txt"

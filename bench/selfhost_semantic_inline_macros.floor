@@ -236,7 +236,7 @@ src/compiler/tools/bind.iyi 133
 src/compiler/tools/compile.iyi 0
 src/compiler/tools/compile_native.iyi 14
 src/compiler/tools/format.iyi 3
-src/compiler/tools/formatter.iyi 214
+src/compiler/tools/formatter.iyi 215
 src/compiler/tools/ir.iyi 0
 src/compiler/tools/ir_core.iyi 22
 src/compiler/tools/ir_opt.iyi 13
@@ -395,7 +395,7 @@ src/std/process.iyi@linux 156
 src/std/process.iyi@windows 152
 src/std/qpack.iyi 91
 src/std/quic.iyi 384
-src/std/random.iyi 65
+src/std/random.iyi 67
 src/std/random.iyi@linux 69
 src/std/reference_storage.iyi 13
 src/std/regex.iyi 194

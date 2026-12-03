@@ -64,8 +64,10 @@ printf '\x13\x14\x28\x19\x0c\x0d\x07\x1b\x0b\x1c\x0c\x21\x1e\x1e' > "$WORK/cross
 "$WORK/native$EXE" "$caller_native" -o "$WORK_NATIVE/cross.ir" --pipeline typed --emit ir
 grep -F "$caller_native" "$WORK/cross.ir"
 grep -F "$caller_dir_native\\00" "$WORK/cross.ir"
-helper_file="$caller_dir_native/./magic_site/helper.iyi"
-helper_dir_magic="$caller_dir_native/./magic_site"
+# Hosted names a required file by its expanded path: `require "./magic_site/helper"` gives
+# .../fixtures/magic_site/helper.iyi for __FILE__, with no `./` left in it.
+helper_file="$caller_dir_native/magic_site/helper.iyi"
+helper_dir_magic="$caller_dir_native/magic_site"
 grep -F "$helper_file" "$WORK/cross.ir"
 grep -F "$helper_dir_magic\\00" "$WORK/cross.ir"
 grep -F 'kept' "$WORK/cross.ir"

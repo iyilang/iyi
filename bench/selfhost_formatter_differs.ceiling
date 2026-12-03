@@ -26,7 +26,6 @@
 bench/fixtures/bodies_forward_block_key_probe.iyi
 bench/fixtures/expr_collections.iyi
 bench/fixtures/expr_hashes_and_arrays.iyi
-bench/fixtures/loader_if_entry.iyi
 bench/fixtures/lowcast_tuple_narrow.iyi
 bench/fixtures/lowhead_builtins.iyi
 bench/fixtures/lowhead_string.iyi
@@ -38,7 +37,6 @@ bench/fixtures/lowtyid_generic.iyi
 bench/fixtures/native_release/d1_dispatch.iyi
 bench/fixtures/native_release/d2_dispatch.iyi
 bench/fixtures/native_speed/workloads/dispatch.iyi
-bench/fixtures/seminl_reach/root.iyi
 bench/fixtures/seminl_reach/type_const_raise_escaped.iyi
 bench/fixtures/syntax_macro_text_splits.iyi
 bench/fixtures/syntax_scope_locals.iyi

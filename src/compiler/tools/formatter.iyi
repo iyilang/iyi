@@ -2380,7 +2380,7 @@ pub class Formatter < Visitor
 
     skip_space_or_newline
     write(" ") if node.inputs
-    # write_token(TokenKind::OP_MINUS_GT)
+    write_token(TokenKind::OP_MINUS_GT)
 
     if output = node.output
       write(" ")

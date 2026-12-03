@@ -672,6 +672,44 @@ check_scope_macro_errors_diverge() {
   return 0
 }
 
+# A class under a generic instance reads the instance's type parameters through it (hosted path_lookup.cr 70-93,
+# 159-162; method_lookup.cr 93), and its overload refusals say so: `T` is Int32 in the `new` SemGpFixed and
+# SemGpRen(Int32) are given and in SemGpBase(T)#put reached through SemGpKid, and the `new` hosted lists for SemGpFixed
+# is its own, not Cell's and Reference's besides (types.cr lookup_defs). generic_parent_errors_agree DRIVER: 0 when the
+# driver refuses every sem_err_generic_parent fixture with the hosted build's message, 1 when it words one otherwise
+# or accepts it, 2 when hosted accepts one.
+generic_parent_errors_agree() {
+  local fixture expected actual
+  for fixture in "$REPO"/bench/fixtures/sem_err_generic_parent_*.iyi; do
+    expected=$("$IYI" build --prelude empty -o "$WORK_NATIVE/generic-parent-hosted$EXE" "$(native_path "$fixture")" 2>&1 | grep -m1 '^Error: ' | sed 's/^Error: //')
+    [ -n "$expected" ] || { echo "INVALID: the hosted build accepts $(basename "$fixture")"; return 2; }
+    actual=$("$1" "$(native_path "$fixture")" --expr 2>&1 | grep -m1 "iyi: panic:" | sed 's/.*iyi: panic: //')
+    if [ "$actual" != "$expected" ]; then
+      echo "decisive: $(basename "$fixture"): expected '$expected', the driver gave '${actual:-no refusal}'"
+      return 1
+    fi
+  done
+  return 0
+}
+
+if generic_parent_errors_agree "$WORK/exercise$EXE"; then
+  echo "  a call through a class under a generic instance is refused with the hosted message"
+else
+  echo "  FAIL: a call through a class under a generic instance is not refused as hosted refuses it"
+  status=1
+fi
+
+check_generic_parent_errors_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-genericparent$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  local rc=0
+  generic_parent_errors_agree "$WORK/mut-genericparent$EXE" || rc=$?
+  [ "$rc" -eq 1 ] && return 1
+  return 0
+}
+
 # Every abstract-def error fixture is rejected by the mutant with the oracle's error, and the
 # accepted control (bench/fixtures/lower_abstract_def_implemented.iyi) is accepted. A mutant
 # that accepts an error fixture, rejects one differently, or refuses the control is caught.
@@ -929,6 +967,34 @@ prove_mutation "an undefined call in a module's class method names the metaclass
   "    module_metaclass_label(owner) || owner.full_name" \
   "    owner.full_name" \
   -- check_scope_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A class under a generic instance (sem_err_generic_parent_*). The first mutant leaves a non-generic class under the
+# bare generic, whose `T` stays unbound ("to be T"); the second reads `U` of `SemGpCell(U)` unsolved in
+# SemGpRen(Int32); the third reads SemGpBase(T)#put's `x : T` without SemGpKid's instance of SemGpBase; the fourth
+# lists Reference's argless `new` beside the one SemGpFixed was given ("expected 0..1").
+prove_mutation "a non-generic class under a generic instance keeps the bare generic as its superclass" "$SEM" \
+  "      if node.superclass.is_a?(Generic) && @program.merge_hook.nil?" \
+  "      if type.is_a?(GenericClassType) && node.superclass.is_a?(Generic) && @program.merge_hook.nil?" \
+  -- check_generic_parent_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a generic parent's type parameter is not solved in the subclass's instance" "$REPO/src/compiler/semantic/restrictions.iyi" \
+  "    if found.is_a?(TypeParameterType) && binding.is_a?(GenericInstanceType)" \
+  "    if false" \
+  -- check_generic_parent_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an overload refusal reads an inherited generic def's restriction unbound" "$SEM_MAIN" \
+  "      inherited = ArgRestriction.defining_instance(owner, receiver)" \
+  "      inherited = nil" \
+  -- check_generic_parent_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a new found on a class is looked up in its parents too" "$SEM_MAIN" \
+  "      return if initializer && !result.empty?" \
+  "      nil" \
+  -- check_generic_parent_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # A target def's body is dumped as hosted's cleanup leaves it (sem_expr_virtual_metaclass_top_macro: `topm` in `own`

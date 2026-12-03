@@ -1670,6 +1670,100 @@ else
 fi
 
 echo
+echo "== 4l. Classes under a generic instance read its type parameters through it"
+# A class written under a generic instance (`class Fixed < Cell(Int32)`, `class Ren(U) < Cell(U)`) has the instance
+# among its parents, and a def of the generic reached through it reads `T` there (hosted path_lookup.cr 159-162,
+# method_lookup.cr 93): the `new` the class is given, the parent's defs, `super`, a virtual call over the instance's
+# subclasses. Each fixture runs as hosted's build does, with the hosted exit status written in the fixture.
+GENERIC_PARENT_RUNS="lower_generic_parent_fixed:33 lower_generic_parent_renamed:18 lower_generic_parent_inherited:28 lower_generic_parent_super:7 lower_generic_parent_virtual:28 lower_generic_parent_wrap:21"
+# generic_parent_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE for this host and it exits STATUS; 1 when the
+# tool refuses it (a refusal or an error that names what it could not type, and no executable) or the program exits
+# with another status; 2 when either fails another way.
+generic_parent_run() {
+  local tool="$1" fixture="$2" want="$3" rc=0 said
+  rm -f "$WORK/$fixture.gp$EXE"
+  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.gp$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+    --pipeline typed --probe-phase > "$WORK/$fixture.gp.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    said=$(grep -m1 -E '^(iyi-compile-native|Error): ' "$WORK/$fixture.gp.log")
+    if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$fixture.gp$EXE" ] && [ -n "$said" ]; then
+      echo "decisive: $fixture refused: $(echo "$said" | cut -c1-160)"
+      return 1
+    fi
+    return 2
+  fi
+  run_fixture "$WORK/$fixture.gp$EXE" "$fixture.gp" || return 2
+  [ "$RUN_KIND" = exit ] || return 2
+  [ "$RUN_STATUS" = "$want" ] && return 0
+  echo "decisive: $fixture exits $RUN_STATUS, hosted's status is $want"
+  return 1
+}
+# generic_parent_mutation FIXTURE STATUS: generic_parent_run with the tool rebuilt from the patched source.
+generic_parent_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/gp_tool" || return 2
+  generic_parent_run "$WORK/gp_tool$EXE" "$1" "$2"
+}
+generic_parent_baseline=0
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  generic_parent_baseline=1
+  for pair in $GENERIC_PARENT_RUNS; do
+    fixture="${pair%%:*}"
+    want="${pair##*:}"
+    if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gp.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.gp.hosted.log" 2>&1 ||
+       ! run_fixture "$WORK/$fixture.gp.hosted$EXE" "$fixture.gp.hosted" || [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != "$want" ]; then
+      echo "  FAIL: the hosted build of $fixture does not exit $want ($RUN_KIND $RUN_STATUS)"
+      cat "$WORK/$fixture.gp.hosted.log"
+      status=1; generic_parent_baseline=0; continue
+    fi
+    rc=0; generic_parent_run "$WORK/tool$EXE" "$fixture" "$want" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "  $fixture exits $want, as hosted"
+    else
+      echo "  FAIL: $fixture does not exit $want as hosted does (rc $rc)"
+      cat "$WORK/$fixture.gp.log"
+      status=1; generic_parent_baseline=0
+    fi
+  done
+else
+  host_limited "selfhost_pipeline: the generic-parent programs run on macOS arm64 and Linux x86_64 only"
+fi
+SEMANTIC_MAIN_SRC="$REPO/src/compiler/semantic/main_visitor.iyi"
+RESTRICTIONS_SRC="$REPO/src/compiler/semantic/restrictions.iyi"
+if [ "$generic_parent_baseline" -eq 1 ]; then
+  # The non-generic class keeps the bare generic as its superclass: K's own `h : T` is refused as `T`.
+  prove_mutation "a non-generic class under a generic instance keeps the bare generic as its superclass" "$TOP_LEVEL_SRC" \
+    '      if node.superclass.is_a?(Generic) && @program.merge_hook.nil?' \
+    '      if type.is_a?(GenericClassType) && node.superclass.is_a?(Generic) && @program.merge_hook.nil?' \
+    -- generic_parent_mutation lower_generic_parent_inherited 28 || status=1
+  # Cell's initialize, called from the `new` Fixed was given, reads `T` in Cell and refuses Int32.
+  prove_mutation "a parent generic's def reads its type parameters unbound" "$RESTRICTIONS_SRC" \
+    '    ArgRestriction.ancestor_instance(receiver, declared, Set(UInt64).new)' '    nil' \
+    -- generic_parent_mutation lower_generic_parent_fixed 33 || status=1
+  # Cell's `value : T` typed for Wrap(Int32) reads Wrap's own T, Int32, where the body returns Box(Int32).
+  prove_mutation "a parent generic's body reads its type parameters by name in the receiver" "$SEMANTIC_MAIN_SRC" \
+    '        return ArgRestriction.defining_instance(defining, owner)' '        return nil' \
+    -- generic_parent_mutation lower_generic_parent_wrap 21 || status=1
+  prove_mutation "super does not read a generic instance ancestor's defs" "$SEMANTIC_MAIN_SRC" \
+    '      return generic.as(ModuleType) if generic.is_a?(ModuleType)' '      return nil' \
+    -- generic_parent_mutation lower_generic_parent_super 7 || status=1
+  # Under a virtual receiver the instance binds nothing, its generic is not the body's scope, and a local declared `T`
+  # reads the virtual type: each is refused (`T`, `Inner`).
+  prove_mutation "a virtual receiver's generic instance does not bind the body's type parameters" "$SEMANTIC_MAIN_SRC" \
+    $'    if o.is_a?(VirtualType)\n      o = o.as(VirtualType).base_type\n    end\n' '' \
+    -- generic_parent_mutation lower_generic_parent_virtual 28 || status=1
+  prove_mutation "a virtual receiver's body keeps the caller's scope" "$SEMANTIC_MAIN_SRC" \
+    $'    if owner.is_a?(VirtualType)\n      owner = owner.as(VirtualType).base_type\n    end\n' '' \
+    -- generic_parent_mutation lower_generic_parent_virtual 28 || status=1
+  prove_mutation "a declared local reads the virtual receiver instead of its instance" "$SEMANTIC_MAIN_SRC" \
+    '    found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance, TypeQueries.instance_type(owner.as(Type)))' \
+    '    found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, owner)' \
+    -- generic_parent_mutation lower_generic_parent_virtual 28 || status=1
+elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  echo "  INVALID: the generic-parent mutations have no passing baseline" >&2
+  status=1
+fi
+
+echo
 echo "== 5. Mutation proofs: the gate must catch each patch"
 # The check rebuilds the tool from the patched source and requires: one fixture that links and runs equal, a
 # fixture that must exit nonzero and write nothing (the refusal), and the typed build of a program with its

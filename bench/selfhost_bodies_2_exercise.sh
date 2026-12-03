@@ -1039,8 +1039,8 @@ body_prove prove_mutation "a private getter a module writes is refused with a re
   '    if scope_instance.is_a?(ModuleType) && hosted_module?(scope_instance.as(ModuleType))' \
   '    if false' -- typecheck_at_expected bodies_module_getter_private.iyi || status=1
 body_prove prove_mutation "a bare undefined name may have meant a local variable" "$MAIN_VISITOR" \
-  '      kind = args.empty? && !call_node.has_parentheses ? "undefined local variable or method" : "undefined method"' \
-  '      kind = "undefined method"' -- typecheck_at_expected bodies_undefined_bare.iyi || status=1
+  '      bare = args.empty? && !call_node.has_parentheses && name != "and" && name != "or" && name != "not"' \
+  '      bare = false' -- typecheck_at_expected bodies_undefined_bare.iyi || status=1
 body_prove prove_mutation "previous_def types the def its enclosing def redefined" "$MAIN_VISITOR" \
   '      return visit_previous_def(node)' \
   '      nil' -- typecheck_at_expected bodies_previous_def_private_new.iyi || status=1

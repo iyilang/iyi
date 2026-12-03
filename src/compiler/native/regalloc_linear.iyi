@@ -56,27 +56,17 @@ def member?(list : RegList, x : Int32) : Bool
   false
 end
 
+# The rows below are made at their size in one allocation. Grown an element at a time, a row of several thousand
+# was reallocated and copied a dozen times, and a function makes dozens of rows: compiling the compiler's own
+# source that was 1.4 GB of the 10.1 GB the compile allocated.
 def bool_row(n : Int32) : Array(Bool)
-  acc = [] of Bool
-  i = 0
-  while i < n
-    acc << false
-    i = i + 1
-  end
-  acc
+  Array(Bool).new(n, false)
 end
 
 # A set of virtual registers as bits, 64 to a word: the liveness rows. A dense row of Bool per block per pass made
 # liveness the slowest part of a large program (the compiler's own tool: several thousand registers in a function).
 def bit_row(n : Int32) : Array(UInt64)
-  acc = [] of UInt64
-  words = (n + 63) >> 6
-  i = 0
-  while i < words
-    acc << 0_u64
-    i = i + 1
-  end
-  acc
+  Array(UInt64).new((n + 63) >> 6, 0_u64)
 end
 
 def bit_set(row : Array(UInt64), v : Int32) : Nil
@@ -92,13 +82,7 @@ def bit?(row : Array(UInt64), v : Int32) : Bool
 end
 
 def int_row(n : Int32, value : Int32) : Array(Int32)
-  acc = [] of Int32
-  i = 0
-  while i < n
-    acc << value
-    i = i + 1
-  end
-  acc
+  Array(Int32).new(n, value)
 end
 
 # The blocks a block can transfer control to: its branch targets, the next block when control can fall through
@@ -937,6 +921,24 @@ class LinearScan
     @ends[v] = p if p > @ends[v]
   end
 
+  # Extends every register in a liveness row to position p. The rows are sparse: compiling the compiler's own
+  # source, 2.2 million of the 585 million block and register pairs are live, one in 263. A zero word is skipped
+  # whole and a word is left at its highest set bit. Testing every register of every block bit by bit was 16% of
+  # the instructions of the whole compile.
+  def extend_row(row : Array(UInt64), p : Int32) : Nil
+    w = 0
+    while w < row.size
+      bits = row[w]
+      v = w << 6
+      while bits != 0_u64
+        extend_at(v, p) if (bits & 1_u64) != 0_u64
+        bits = bits >> 1
+        v = v + 1
+      end
+      w = w + 1
+    end
+  end
+
   # Interval hulls, the crossing flags, and the pointer-carrying flags.
   def build_intervals : Nil
     n = @vcount
@@ -959,12 +961,8 @@ class LinearScan
     b = 0
     while b < @fn.blocks.size
       if @block_last[b] >= @block_first[b]
-        v = 0
-        while v < n
-          extend_at(v, @block_first[b]) if bit?(@live_in[b], v)
-          extend_at(v, @block_last[b]) if bit?(@live_out[b], v)
-          v = v + 1
-        end
+        extend_row(@live_in[b], @block_first[b])
+        extend_row(@live_out[b], @block_last[b])
       end
       b = b + 1
     end
@@ -987,7 +985,7 @@ class LinearScan
     across = bit_row(@vcount)
     b = 0
     while b < @fn.blocks.size
-      live = [] of UInt64
+      live = Array(UInt64).new(words)
       w = 0
       while w < words
         live << @live_out[b][w]
@@ -1503,7 +1501,7 @@ pub def coalesce_copies(fn : MFunction) : Int32
   b = 0
   while b < fn.blocks.size
     insts = fn.blocks[b].insts
-    live = [] of UInt64
+    live = Array(UInt64).new(words)
     w = 0
     while w < words
       live << scan.live_out[b][w]

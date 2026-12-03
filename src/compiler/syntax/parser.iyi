@@ -2566,46 +2566,31 @@ pub class Parser < Lexer
   def parse_return : ASTNode
     location = @token.location
     next_token
-    call_args = preserve_stop_on_do { parse_call_args(allow_curly: true, control: true) }
-    exp : ASTNode? = nil
-    if call_args
-      if a = call_args.args
-        if !a.empty?
-          exp = a.first
-        end
-      end
-    end
-    Return.new(exp).at(location)
+    Return.new(parse_control_value).at(location)
   end
 
   def parse_break : ASTNode
     location = @token.location
     next_token
-    call_args = preserve_stop_on_do { parse_call_args(allow_curly: true, control: true) }
-    exp : ASTNode? = nil
-    if call_args
-      if a = call_args.args
-        if !a.empty?
-          exp = a.first
-        end
-      end
-    end
-    Break.new(exp).at(location)
+    Break.new(parse_control_value).at(location)
   end
 
   def parse_next : ASTNode
     location = @token.location
     next_token
+    Next.new(parse_control_value).at(location)
+  end
+
+  # Hosted parse_control_expression: several values (or one splat) are one tuple, as `return {1, 2}`.
+  def parse_control_value : ASTNode?
     call_args = preserve_stop_on_do { parse_call_args(allow_curly: true, control: true) }
-    exp : ASTNode? = nil
-    if call_args
-      if a = call_args.args
-        if !a.empty?
-          exp = a.first
-        end
-      end
-    end
-    Next.new(exp).at(location)
+    return nil unless call_args
+    a = call_args.args
+    return nil unless a
+    return nil if a.empty?
+    first = a.first
+    return first if a.size == 1 && !first.is_a?(Splat)
+    TupleLiteral.new(a).at(first).at_end(a.last)
   end
 
   def parse_yield : ASTNode
@@ -6530,7 +6515,7 @@ pub class Parser < Lexer
       end
     end
     if delimiter_state.kind == DelimiterKind::HEREDOC
-      return StringInterpolation.new(remove_heredoc_indent(pieces, delimiter_state.heredoc_indent)).at(location)
+      return StringInterpolation.new(remove_heredoc_indent(pieces, delimiter_state.heredoc_indent, location)).at(location)
     end
 
     has_interp = false
@@ -6601,24 +6586,27 @@ pub class Parser < Lexer
   end
 
   # The heredoc body starts on the line after the opener, so the newline that ends the
-  # opener line is not part of the body.
-  def heredoc_body(pieces : Array(Piece)) : Array(Piece)
+  # opener line is not part of the body. The body is read right after the opener, so code
+  # after it on its line (`foo(<<-A, 1)`, which hosted reads after the body) is refused:
+  # taken as body text, that code became the string's first line (with an indent of 0) or a
+  # misleading "heredoc line must have an indent" error.
+  def heredoc_body(pieces : Array(Piece), opener : Location) : Array(Piece)
     body = [] of Piece
     return body if pieces.size == 0
     first = pieces[0]
     first_value = first.value
-    if first_value.is_a?(String) && (first_value.starts_with?("\n") || first_value.starts_with?("\r\n"))
-      cut = first_value.starts_with?("\n") ? 1 : 2
-      if cut < first_value.bytesize
-        body << Piece.new(first_value[cut, first_value.bytesize - cut], first.line_number)
-      end
-      idx = 1
-      while idx < pieces.size
-        body << pieces[idx]
-        idx = idx + 1
-      end
-    else
-      pieces.each { |piece| body << piece }
+    unless first_value.is_a?(String) && (first_value.starts_with?("\n") || first_value.starts_with?("\r\n"))
+      raise_syntax_error("code after a heredoc's opener on its line is not ported: end the line at the opener", opener.line_number, opener.column_number)
+    end
+    text = first_value.as(String)
+    cut = text.starts_with?("\n") ? 1 : 2
+    if cut < text.bytesize
+      body << Piece.new(text[cut, text.bytesize - cut], first.line_number)
+    end
+    idx = 1
+    while idx < pieces.size
+      body << pieces[idx]
+      idx = idx + 1
     end
     body
   end
@@ -6632,8 +6620,8 @@ pub class Parser < Lexer
   # The heredoc body without the indent of its terminator, as the hosted parser reads it:
   # each line loses `indent` leading characters, and the text between interpolations is one
   # string piece. Interpolations pass through unchanged.
-  def remove_heredoc_indent(pieces : Array(Piece), indent : Int32) : Array(ASTNode)
-    pieces = heredoc_body(pieces)
+  def remove_heredoc_indent(pieces : Array(Piece), indent : Int32, opener : Location) : Array(ASTNode)
+    pieces = heredoc_body(pieces, opener)
     current_line = StringBuilder.new
     remove_indent = true
     new_pieces = [] of ASTNode | String

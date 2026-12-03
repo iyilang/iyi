@@ -1,0 +1,17 @@
+# Comments after a call argument's comma or operand's operator, and a blank line before named arguments, as
+# hosted writes them.
+foo(
+  1, # trailing
+)
+bar(1, # first
+  &.baz)
+qux(
+  1 # last
+)
+x = a || # c
+  b
+y = 1 + # c
+  2
+named(1,
+
+  a: 2)

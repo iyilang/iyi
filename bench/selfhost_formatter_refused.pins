@@ -84,7 +84,6 @@ bench/fixtures/lowasm_reg_out.iyi
 bench/fixtures/lowasm_svc.iyi
 bench/fixtures/lowasm_tied.iyi
 bench/fixtures/lowasm_yield.iyi
-bench/fixtures/lowcall_block_pair.iyi
 bench/fixtures/lowcall_clib_intrinsics.iyi
 bench/fixtures/lowcall_dispatch_free_vars.iyi
 bench/fixtures/lowcall_dispatch_virtual_global_shadow.iyi
@@ -139,12 +138,9 @@ bench/fixtures/lower_overflow_required/runtime.iyi
 bench/fixtures/lower_preempt_off.iyi
 bench/fixtures/lower_proc_literal.iyi
 bench/fixtures/lower_proc_same_line.iyi
-bench/fixtures/lower_proc_yielded_blocks.iyi
 bench/fixtures/lower_static_array_return.iyi
 bench/fixtures/lower_string_fields.iyi
 bench/fixtures/lower_tuple_local.iyi
-bench/fixtures/lower_union_block_jumps.iyi
-bench/fixtures/lower_union_consumers.iyi
 bench/fixtures/lower_wide_literal.iyi
 bench/fixtures/lowglob_cvar_lazy.iyi
 bench/fixtures/lowglob_cvar_lazy_aggregate.iyi
@@ -249,13 +245,11 @@ bench/fixtures/sem_declaration_order.iyi
 bench/fixtures/sem_err_abstract_def_extend_generic.iyi
 bench/fixtures/sem_err_case_in_nested.iyi
 bench/fixtures/sem_err_impl_forall_alias_metaclass.iyi
-bench/fixtures/sem_err_impl_requirement_block_arity.iyi
 bench/fixtures/sem_generic_types.iyi
 bench/fixtures/semcall_default_scope.iyi
 bench/fixtures/semcall_default_wrapper.iyi
 bench/fixtures/semcall_lib.iyi
 bench/fixtures/semcall_overloads.iyi
-bench/fixtures/semclos_literal_order.iyi
 bench/fixtures/semdecl_classvar_generic.iyi
 bench/fixtures/semdecl_ivar_order.iyi
 bench/fixtures/semdecl_ivar_typed_guess_import/semdecl_ivar_typed_guess_import.iyi

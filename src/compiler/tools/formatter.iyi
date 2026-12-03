@@ -100,6 +100,16 @@ pub class FormatterBuffer
   end
 end
 
+# Finds a `yield` in a def's body, as hosted's parser notes one in the def's block_arity.
+class FormatterYieldFinder < Visitor
+  getter found : Bool = false
+
+  def visit(node : Yield) : Bool
+    @found = true
+    false
+  end
+end
+
 pub class Formatter < Visitor
   @lexer : Lexer
   @comment_columns : Array(Int32?)
@@ -385,6 +395,7 @@ pub class Formatter < Visitor
   def visit(node : HashLiteral) : Bool
     write_token(TokenKind::OP_LCURLY)
     skip_space_or_newline
+    space_at_end = write_space_before_brace(!node.entries.empty?)
     node.entries.each_with_index do |entry, i|
       accept(entry.key)
       skip_space_or_newline
@@ -398,6 +409,7 @@ pub class Formatter < Visitor
       end
     end
     skip_space_or_newline
+    write(" ") if space_at_end
     write_token(TokenKind::OP_RCURLY)
     if of_entry = node.of
       write_keyword(" ", Keyword::OF, " ")
@@ -409,9 +421,23 @@ pub class Formatter < Visitor
     false
   end
 
+  # Hosted format_literal_elements: a space after `{` when the first element starts with `{` or `%`, so the output
+  # does not open `{{` or `{%` (macro code); the space is written before the closing `}` too.
+  private def write_space_before_brace(has_elements : Bool) : Bool
+    return false unless has_elements
+    type = @token.type
+    if type == TokenKind::OP_LCURLY || type == TokenKind::OP_LCURLY_LCURLY || type == TokenKind::OP_LCURLY_PERCENT ||
+       type == TokenKind::OP_PERCENT || @token.raw.starts_with?("%")
+      write(" ")
+      return true
+    end
+    false
+  end
+
   def visit(node : TupleLiteral) : Bool
     write_token(TokenKind::OP_LCURLY)
     skip_space_or_newline
+    space_at_end = write_space_before_brace(!node.elements.empty?)
     node.elements.each_with_index do |elem, i|
       accept(elem)
       skip_space_or_newline
@@ -421,6 +447,7 @@ pub class Formatter < Visitor
       end
     end
     skip_space_or_newline
+    write(" ") if space_at_end
     write_token(TokenKind::OP_RCURLY)
     false
   end
@@ -670,7 +697,8 @@ pub class Formatter < Visitor
       end
       @assign_length = max_length
       write_indent(@indent) if @line_output.empty?
-      accept(exp)
+      # Hosted indent(@indent, exp): a backslash continuation's indent ends with its statement.
+      accept_at(@indent, exp)
       skip_space(consume_newline: false)
       if @token.type == TokenKind::OP_SEMICOLON
         if needs_two
@@ -1017,35 +1045,101 @@ pub class Formatter < Visitor
     false
   end
 
+  # Hosted format_control_expression: `return(…)` keeps its parentheses, and the values the parser made one tuple
+  # of (`return 1, 2`) stay a list unless the source wrote that tuple's braces.
   private def format_control_keyword(kw : Keyword, exp : ASTNode?) : Nil
     write_keyword(kw)
-    if exp && !exp.is_a?(Nop)
-      skip_space
-      write(" ")
-      accept(exp)
+    has_parentheses = false
+    if @token.type == TokenKind::OP_LPAREN
+      has_parentheses = true
+      write("(")
+      next_token_skip_space_or_newline
     end
+    if exp && !exp.is_a?(Nop)
+      write(" ") unless has_parentheses
+      skip_space
+      if exp.is_a?(TupleLiteral) && opening_curly_brace_count < leading_tuple_depth(exp)
+        format_args(exp.as(TupleLiteral).elements)
+        skip_space if has_parentheses
+      else
+        accept_at(@indent, exp)
+        skip_space
+      end
+    end
+    write_token(TokenKind::OP_RPAREN) if has_parentheses
+  end
+
+  # Hosted opening_curly_brace_count: the `{`s from the current token on, spaces and line breaks between them
+  # (`{{` and `{%` open macro code, not a tuple).
+  private def opening_curly_brace_count : Int32
+    return 0 unless @token.type == TokenKind::OP_LCURLY
+    count = 1
+    source = @lexer.source
+    pos = @lexer.current_pos
+    while pos < source.bytesize
+      b = source.byte_at(pos)
+      if b == 32_u8 || b == 9_u8 || b == 10_u8 || b == 13_u8
+        pos = pos + 1
+      elsif b == 123_u8
+        if pos + 1 < source.bytesize
+          after = source.byte_at(pos + 1)
+          break if after == 123_u8 || after == 37_u8
+        end
+        count = count + 1
+        pos = pos + 1
+      else
+        break
+      end
+    end
+    count
+  end
+
+  # Hosted leading_tuple_depth: how many tuples open at the start of `exp`.
+  private def leading_tuple_depth(exp : ASTNode) : Int32
+    count = 0
+    node = exp
+    while node.is_a?(TupleLiteral)
+      count = count + 1
+      first = node.as(TupleLiteral).elements.first?
+      break unless first
+      node = first
+    end
+    count
+  end
+
+  # Hosted format_args over positional values only: a control expression's or a yield's.
+  private def format_args(args : Array(ASTNode)) : Tuple(Bool, Bool)
+    return {false, false} if args.empty?
+    @inside_call_or_assign = @inside_call_or_assign + 1
+    result = format_args_simple(args, nil, @indent + 2, false)
+    @inside_call_or_assign = @inside_call_or_assign - 1
+    result
+  end
+
+  # Hosted format_parenthesized_args: `(` … `)` around positional values, kept on their lines as a call's.
+  private def format_parenthesized_args(args : Array(ASTNode)) : Nil
+    write("(")
+    next_token
+    skip_space
+    has_newlines, found_comment = format_args(args)
+    skip_space
+    ends_with_newline = false
+    if @token.type == TokenKind::NEWLINE
+      ends_with_newline = true
+      next_token
+    end
+    skip_space_or_newline
+    finish_args(has_newlines, ends_with_newline, found_comment, @indent)
   end
 
   def visit(node : Yield) : Bool
     write_keyword(Keyword::YIELD)
-    if node.has_parentheses
-      write_token(TokenKind::OP_LPAREN)
-      node.exps.each_with_index do |exp, i|
-        accept(exp)
-        if i < node.exps.size - 1
-          write_token(TokenKind::OP_COMMA, " ")
-        end
-      end
-      write_token(TokenKind::OP_RPAREN)
-    elsif !node.exps.empty?
+    if @token.type == TokenKind::OP_LPAREN
+      format_parenthesized_args(node.exps)
+    else
+      write(" ") unless node.exps.empty?
       skip_space
-      write(" ")
-      node.exps.each_with_index do |exp, i|
-        accept(exp)
-        if i < node.exps.size - 1
-          write_token(TokenKind::OP_COMMA, " ")
-        end
-      end
+      format_args(node.exps)
     end
     false
   end
@@ -1174,6 +1268,7 @@ pub class Formatter < Visitor
       @indent = next_indent
       skip_space_write_line
       skip_space_or_newline
+      @passed_backslash_newline = false
       @indent = old_indent
       write_indent(next_indent, right)
       return
@@ -1181,6 +1276,25 @@ pub class Formatter < Visitor
     skip_space_or_newline
     write(" ")
     accept(right)
+  end
+
+  # Hosted accept_assign_value_after_equals: a value on the next line two past the indent, else after a space;
+  # an `if` or `case` aligned at its column, any other value continued under its start (as an assigned value).
+  private def accept_assign_value_after_equals(value : ASTNode) : Nil
+    if @token.type == TokenKind::NEWLINE
+      next_token
+      write_line
+      skip_space_or_newline(@indent + 2)
+      write_indent(@indent + 2, value)
+    elsif @token.keyword?(Keyword::IF) || @token.keyword?(Keyword::CASE) || value.is_a?(MacroIf)
+      write(" ")
+      accept_at(@column, value)
+    else
+      write(" ")
+      @inside_call_or_assign = @inside_call_or_assign + 1
+      accept(value)
+      @inside_call_or_assign = @inside_call_or_assign - 1
+    end
   end
 
   def visit(node : Not) : Bool
@@ -1231,6 +1345,7 @@ pub class Formatter < Visitor
           @lexer.current_pos = @token.start + 1
         end
         next_token
+        passed_backslash_newline = @token.passed_backslash_newline
         found_comment = skip_space
         if found_comment || @token.type == TokenKind::NEWLINE
           # Hosted: two past the line's indent, or the left side's column inside a call's arguments or an
@@ -1244,10 +1359,11 @@ pub class Formatter < Visitor
           @indent = next_indent
           skip_space_write_line
           skip_space_or_newline
+          @passed_backslash_newline = false
           @indent = old_indent
           write_indent(next_indent, node.args[0])
         else
-          write(" ")
+          write(" ") unless passed_backslash_newline
           @inside_call_or_assign = @inside_call_or_assign + 1
           accept(node.args[0])
           @inside_call_or_assign = @inside_call_or_assign - 1
@@ -1294,10 +1410,12 @@ pub class Formatter < Visitor
         end
         skip_space_or_newline
         write_token(TokenKind::OP_RSQUARE)
-        skip_space
-        write_token(" ", TokenKind::OP_EQ, " ")
         skip_space_or_newline
-        accept(node.args.last)
+        check(TokenKind::OP_EQ)
+        write(" =")
+        next_token
+        skip_space
+        accept_assign_value_after_equals(node.args.last)
         return false
       else
         accept(obj)
@@ -1321,16 +1439,7 @@ pub class Formatter < Visitor
       next_token
       write(" =")
       skip_space
-      if @token.type == TokenKind::NEWLINE
-        next_token_skip_space_or_newline
-        write_line
-        @indent = @indent + 2
-        accept(node.args.last)
-        @indent = @indent - 2
-      else
-        write(" ")
-        accept(node.args.last)
-      end
+      accept_assign_value_after_equals(node.args.last)
       return false
     end
 
@@ -1731,47 +1840,119 @@ pub class Formatter < Visitor
   end
 
   # The parameter list of a def or a macro (hosted format_def_args), with the count of
-  # instance-variable parameters, which the body skips.
-  def format_def_args(args : Array(Arg), splat_index : Int32?, double_splat : Arg?, block_arg : Arg?) : Int32
-    to_skip = 0
-    if @token.type == TokenKind::OP_LPAREN
-      write_token(TokenKind::OP_LPAREN)
-      skip_space_or_newline
-      args.each_with_index do |arg, i|
-        if splat_index == i
-          write_token(TokenKind::OP_STAR)
-          skip_space_or_newline
-        end
-        accept(arg)
-        to_skip = to_skip + 1 if @last_arg_is_skip
-        skip_space_or_newline
-        if @token.type == TokenKind::OP_COMMA
-          write(", ") unless i == args.size - 1 && double_splat.nil? && block_arg.nil?
-          next_token_skip_space_or_newline
-        end
+  # instance-variable parameters, which the body skips. A parameter's lines continue from the column after
+  # `(`, or two past the indent when a line break follows `(`; a def that yields takes a `&` (`yields`).
+  def format_def_args(args : Array(Arg), splat_index : Int32?, double_splat : Arg?, block_arg : Arg?, yields : Bool) : Int32
+    if args.empty? && block_arg.nil? && double_splat.nil?
+      if @token.type == TokenKind::OP_LPAREN
+        next_token_skip_space_or_newline
+        check(TokenKind::OP_RPAREN)
+        next_token
       end
-      if ds = double_splat
-        write_token(TokenKind::OP_STAR_STAR)
-        skip_space_or_newline
-        to_skip = to_skip + 1 if at_skip?
-        accept(ds)
-        skip_space_or_newline
-        if @token.type == TokenKind::OP_COMMA
-          write(", ") unless block_arg.nil?
-          next_token_skip_space_or_newline
-        end
-      end
-      if ba = block_arg
-        write_token(TokenKind::OP_AMP)
-        skip_space_or_newline
-        to_skip = to_skip + 1 if at_skip?
-        accept(ba)
-        skip_space_or_newline
-      end
-      skip_space_or_newline
-      write_token(TokenKind::OP_RPAREN)
+      return 0
     end
+
+    to_skip = 0
+    wrote_newline = false
+    found_first_newline = false
+    old_indent = @indent
+    @indent = @column + 1
+    write_token(TokenKind::OP_LPAREN)
+    skip_space(consume_newline: false)
+    if @token.type == TokenKind::NEWLINE
+      @indent = old_indent + 2
+      found_first_newline = true
+      wrote_newline = true
+      write_line
+      next_token_skip_space_or_newline
+    end
+
+    args.each_with_index do |arg, i|
+      has_more = i < args.size - 1 || !double_splat.nil? || !block_arg.nil? || yields
+      write_indent(@indent) if wrote_newline
+      if splat_index == i
+        write_token(TokenKind::OP_STAR)
+        skip_space_or_newline
+      end
+      accept(arg)
+      to_skip = to_skip + 1 if @last_arg_is_skip
+      wrote_newline = finish_def_arg(wrote_newline, has_more, found_first_newline && !has_more)
+    end
+
+    if ds = double_splat
+      write_indent(@indent) if wrote_newline
+      write_token(TokenKind::OP_STAR_STAR)
+      skip_space_or_newline
+      to_skip = to_skip + 1 if at_skip?
+      accept(ds)
+      wrote_newline = finish_def_arg(wrote_newline, !block_arg.nil? || yields, found_first_newline)
+    end
+
+    if ba = block_arg
+      write_indent(@indent) if wrote_newline
+      write_token(TokenKind::OP_AMP)
+      skip_space_or_newline
+      to_skip = to_skip + 1 if at_skip?
+      accept(ba)
+      wrote_newline = finish_def_arg(wrote_newline, false, false)
+    elsif yields
+      write_indent(@indent) if wrote_newline
+      write("&")
+      skip_space_or_newline
+      wrote_newline = finish_def_arg(wrote_newline, false, false)
+    end
+
+    if found_first_newline && !wrote_newline
+      write_line
+      wrote_newline = true
+    end
+    write_indent(found_first_newline ? old_indent : @indent) if wrote_newline
+    write_token(TokenKind::OP_RPAREN)
+    @indent = old_indent
     to_skip
+  end
+
+  # Hosted format_def_arg after a parameter: its comma (written before a comment can come between), and the
+  # line break or space after it. Returns whether a line was ended.
+  private def finish_def_arg(wrote_newline : Bool, has_more : Bool, write_trailing_comma : Bool) : Bool
+    write(",") if has_more || (wrote_newline && @token.type == TokenKind::OP_COMMA) || write_trailing_comma
+    just_wrote_newline = skip_space
+    if @token.type == TokenKind::NEWLINE
+      if has_more
+        consume_newlines
+        just_wrote_newline = true
+      else
+        just_wrote_newline = skip_space_or_newline(last: true)
+      end
+    end
+    if @token.type == TokenKind::OP_COMMA
+      next_token
+      found_comment = skip_space
+      if found_comment
+        just_wrote_newline = true
+      elsif @token.type == TokenKind::NEWLINE
+        if has_more && !just_wrote_newline
+          consume_newlines
+          just_wrote_newline = true
+        else
+          found = skip_space_or_newline(last: true)
+          just_wrote_newline = just_wrote_newline || found
+        end
+      elsif has_more && !just_wrote_newline
+        write(" ")
+      end
+    elsif @token.type == TokenKind::OP_RPAREN && has_more && !just_wrote_newline
+      # A `)` with parameters still to write: the `&` of a def that yields.
+      write(" ")
+    end
+    just_wrote_newline
+  end
+
+  # Whether a def's body has a `yield` (hosted parse_yield setting the def's block_arity).
+  private def body_yields?(body : ASTNode) : Bool
+    finder = FormatterYieldFinder.new
+    body.accept(finder)
+    finder.found
   end
 
   def visit(node : Def) : Bool
@@ -1802,7 +1983,13 @@ pub class Formatter < Visitor
       next_token
     end
 
-    to_skip = format_def_args(node.args, node.splat_index, node.double_splat, node.block_arg)
+    # Hosted: a def that yields (the parser's block_arity) takes a `&` parameter, `def foo` becoming `def foo(&)`.
+    yields = node.block_arg.nil? && (node.macro_yields || body_yields?(node.body))
+    if yields && node.args.empty? && node.double_splat.nil?
+      write("(&)")
+    end
+
+    to_skip = format_def_args(node.args, node.splat_index, node.double_splat, node.block_arg, yields)
 
     if ret_type = node.return_type
       skip_space_or_newline
@@ -2391,7 +2578,7 @@ pub class Formatter < Visitor
       next_token
     end
     skip_space(false)
-    format_def_args(node.args, node.splat_index, node.double_splat, node.block_arg)
+    format_def_args(node.args, node.splat_index, node.double_splat, node.block_arg, false)
     if source = macro_literal_contents(node.body)
       format_macro_literal_only(source, node)
     else
@@ -3078,10 +3265,25 @@ pub class Formatter < Visitor
     @token
   end
 
+  # Hosted skip_space: a space with a backslash line break keeps the backslash and the break, the next line
+  # two past the indent until a line ends (write_line).
   def skip_space(consume_newline : Bool = true, write_comma : Bool = false) : Bool
     has_space = false
     base_column = @column
     while @token.type == TokenKind::SPACE
+      if @token.passed_backslash_newline
+        write(write_comma ? ", " : " ")
+        write("\\")
+        write_line
+        @indent = @indent + 2 unless @passed_backslash_newline
+        write_indent(@indent)
+        next_token
+        @passed_backslash_newline = true
+        if @token.type == TokenKind::SPACE || @token.type == TokenKind::COMMENT
+          return skip_space(consume_newline, write_comma)
+        end
+        return false
+      end
       next_token
       has_space = true
     end
@@ -3103,6 +3305,7 @@ pub class Formatter < Visitor
     old_indent = @indent
     @indent = indent
     found_comment = skip_space(write_comma: write_comma)
+    @passed_backslash_newline = false
     @indent = old_indent
     found_comment
   end
@@ -3151,6 +3354,7 @@ pub class Formatter < Visitor
     old_indent = @indent
     @indent = indent
     found_comment = skip_space_or_newline(last, at_least_one, next_comes_end)
+    @passed_backslash_newline = false
     @indent = old_indent
     found_comment
   end
@@ -3316,6 +3520,10 @@ pub class Formatter < Visitor
     @wrote_double_newlines = false
     increment_line
     @last_write = ""
+    if @passed_backslash_newline
+      @passed_backslash_newline = false
+      @indent = @indent - 2
+    end
   end
 
   def increment_line : Nil

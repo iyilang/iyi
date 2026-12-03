@@ -685,6 +685,10 @@ bench/fixtures/lowglob_cvar_nil_init.iyi run-equal
 bench/fixtures/lowglob_cvar_nil_init.iyi@linux-x86_64 native
 bench/fixtures/lowglob_cvar_nilable.iyi run-equal
 bench/fixtures/lowglob_cvar_nilable.iyi@linux-x86_64 native
+bench/fixtures/lowglob_cvar_nilable_bool.iyi run-equal
+bench/fixtures/lowglob_cvar_nilable_bool.iyi@linux-x86_64 native
+bench/fixtures/lowglob_cvar_nilable_literal.iyi run-equal
+bench/fixtures/lowglob_cvar_nilable_literal.iyi@linux-x86_64 native
 bench/fixtures/lowglob_cvar_nilable_pointer.iyi run-equal
 bench/fixtures/lowglob_cvar_nilable_pointer.iyi@linux-x86_64 native
 bench/fixtures/lowglob_cvar_nilable_proc.iyi run-equal
@@ -695,6 +699,14 @@ bench/fixtures/lowglob_cvar_pointer.iyi run-equal
 bench/fixtures/lowglob_cvar_pointer.iyi@linux-x86_64 native
 bench/fixtures/lowglob_cvar_pointerof.iyi run-equal
 bench/fixtures/lowglob_cvar_pointerof.iyi@linux-x86_64 native
+bench/fixtures/lowglob_cvar_replaced_assign.iyi run-equal
+bench/fixtures/lowglob_cvar_replaced_assign.iyi@linux-x86_64 native
+bench/fixtures/lowglob_cvar_replaced_complex.iyi run-equal
+bench/fixtures/lowglob_cvar_replaced_complex.iyi@linux-x86_64 native
+bench/fixtures/lowglob_cvar_replaced_decl.iyi run-equal
+bench/fixtures/lowglob_cvar_replaced_decl.iyi@linux-x86_64 native
+bench/fixtures/lowglob_cvar_replaced_order.iyi run-equal
+bench/fixtures/lowglob_cvar_replaced_order.iyi@linux-x86_64 native
 bench/fixtures/lowglob_cvar_string.iyi run-equal
 bench/fixtures/lowglob_cvar_string.iyi@linux-x86_64 native
 bench/fixtures/lowglob_cvar_struct.iyi run-equal

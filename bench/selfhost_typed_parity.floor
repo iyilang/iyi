@@ -93,7 +93,7 @@ src/compiler/lower/block.iyi 46
 src/compiler/lower/call.iyi 128
 src/compiler/lower/cast.iyi 86
 # file shrank: the file holds 66 nodes and every one matches; this row was 70 while the file held more
-src/compiler/lower/class_var.iyi 67
+src/compiler/lower/class_var.iyi 68
 src/compiler/lower/closure.iyi 31
 src/compiler/lower/cond.iyi 25
 src/compiler/lower/const.iyi 76

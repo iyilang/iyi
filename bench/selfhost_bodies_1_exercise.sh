@@ -659,7 +659,7 @@ body_prove prove_mutation "an imported name is not in scope in its def's body" "
   "enter_file_scope(target_def)" \
   "nil" -- bodies_at_floor || status=1
 body_prove prove_mutation "a block body is typed in the scope of the call that owns it" "$MAIN_VISITOR" \
-  "@scope = writer_scope" \
+  "@scope = owner.scope" \
   "@scope = @program" -- bodies_at_floor || status=1
 body_prove prove_mutation "a call to a top-level fun with a body is refused" "$MAIN_VISITOR" \
   "return visit_global_fun_call(node, global_fun) if own.empty?" \

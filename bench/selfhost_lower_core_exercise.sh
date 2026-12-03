@@ -1867,11 +1867,13 @@ prove_mutation "a default-argument wrapper drops its def's @[Raises]" "$REPO/src
     wrapper.calls_initialize = rec_def.calls_initialize
     wrapper.calls_previous_def = rec_def.calls_previous_def
     wrapper.share_annotated = rec_def.share_annotated
+    wrapper.no_preempt = rec_def.no_preempt
     wrapper.raises = rec_def.raises' '    wrapper.free_vars = DefaultArguments.copy_free_vars(rec_def.free_vars)
     wrapper.calls_super = rec_def.calls_super
     wrapper.calls_initialize = rec_def.calls_initialize
     wrapper.calls_previous_def = rec_def.calls_previous_def
-    wrapper.share_annotated = rec_def.share_annotated' -- cross_core_check lowcross_defer_marks || status=1
+    wrapper.share_annotated = rec_def.share_annotated
+    wrapper.no_preempt = rec_def.no_preempt' -- cross_core_check lowcross_defer_marks || status=1
 prove_mutation "a constant's initialiser lowered at its first read does not mark the reading def" "$REPO/src/compiler/lower/const.iyi" \
   '  note_raises(low, st.unsettled && mark != 0 ? 2 : mark)' '  nil' -- cross_core_check lowcross_defer_marks || status=1
 prove_mutation "a constant first read in a fun body written before still marks the def that reads it next" "$REPO/src/compiler/lower/const.iyi" \

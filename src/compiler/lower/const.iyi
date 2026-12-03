@@ -10,7 +10,7 @@ module compiler/lower/const
 # Still refused by name: generic-owner constants, compile-time values that cannot be folded here,
 # nil literals, and indirectly passed aggregates.
 
-import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, ClassDef, Def, ModuleDef, NilLiteral, NumberLiteral, Path, ProcLiteral, StringLiteral, SymbolLiteral}
+import compiler/syntax/ast::{And, ASTNode, Assign, BoolLiteral, Break, Call, Case, CharLiteral, ClassDef, Def, Defer, ExceptionHandler, If, ModuleDef, Next, NilLiteral, NumberLiteral, Or, Path, ProcLiteral, Return, Select, StringLiteral, SymbolLiteral, Unless, Until, While}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/syntax/token::{NumberKind}
@@ -28,7 +28,7 @@ import compiler/lower/typer::{passed_by_value?}
 import compiler/types/types::{TupleInstanceType}
 import compiler/types/types::{IntegerType}
 import compiler/semantic/math_interpreter::{MathInterpreter, MathValue}
-import compiler/semantic/top_level::{EnumType, ModuleType, SemanticProgram, Type}
+import compiler/semantic/top_level::{EnumType, ModuleType, NoReturnType, SemanticProgram, Type}
 
 # The type of self in the function being lowered, or the program at the top level:
 # class_var_scope uses this when no class body is open. Constants use path_const.
@@ -527,11 +527,13 @@ pub def codegen_path(low : Lowerer, node : Path) : Nil
   # Hosted cleanup_transformer.cr:594-596 cleans a used constant's value at the first Path that reads it, before its
   # Assign, with the reading def current: a raising call in the initialiser marks that def. The initialiser lowered
   # here, by this read, gives the function being lowered its mark, unless a fun body written before had the first
-  # read (clean_fun_consts).
+  # read (clean_fun_consts), or a mark not settled (2) when that fun body's read is one the hosted cleanup may not
+  # clean there.
   first = st.init_fn.nil? && !st.cleaned
   fn = const_read_function(low, c, name, st)
   if first && (init = st.init_fn)
-    note_raises(low, low.raise_calls[init.as(Function).name]? || 0)
+    mark = low.raise_calls[init.as(Function).name]? || 0
+    note_raises(low, st.unsettled && mark != 0 ? 2 : mark)
   end
   ft = low.module.types.func([] of IrType, low.module.types.ptr(0))
   addr = low.builder.call(ft, fn.as(Function), [] of Value, "")
@@ -596,45 +598,121 @@ end
 # constant first read there is cleaned (cleanup_transformer.cr:594-596), the constants its value reads with it, and
 # no def takes the initialiser's mark. Called where the main code reaches the fun (lower.iyi, visit of a FunDef); the
 # body itself may be lowered later (emit_unused_fun_defs) or by a def's read first.
+# Two reads are not settled here: one in code the hosted cleanup drops (a branch, a loop's body, code after a call
+# that never returns, a return, break or next: cleanup_transformer.cr:311-327, 2481-2515, its truthiness included),
+# and one in a def the body calls (cleaned with that def current). Their constants are recorded as unsettled: the
+# read that later lowers the initialiser gives a raising initialiser's mark as not settled (2), and a call to that
+# def inside an MSVC handler's body is refused by name (helpers.iyi invoke_target?).
 pub def clean_fun_consts(low : Lowerer, body : ASTNode) : Nil
-  scan = ConstPathScan.new(low.analysed)
+  clean_body_consts(low, body, true, [] of UInt64)
+end
+
+# The constants a body reads, in the order the hosted cleanup meets them: cleaned when *live*, else unsettled; a def
+# the body calls is walked once (*seen*), every read in it unsettled.
+def clean_body_consts(low : Lowerer, body : ASTNode, live : Bool, seen : Array(UInt64)) : Nil
+  scan = ConstPathScan.new(low.analysed, live)
   body.accept(scan)
-  scan.paths.each do |path|
-    const = path_const(low, path)
-    next if const.nil?
-    c = const.as(Compiler::Semantic::TopLevel::Const)
-    st = low.globals.const_state(program_const_name(c))
-    next if st.cleaned || !st.init_fn.nil?
-    st.cleaned = true
-    clean_fun_consts(low, c.value)
+  i = 0
+  while i < scan.items.size
+    item = scan.items[i]
+    if item.is_a?(Def)
+      unless seen.includes?(item.object_id)
+        seen << item.object_id
+        clean_body_consts(low, item.as(Def).body, false, seen)
+      end
+    else
+      settle_const(low, item.as(Path), scan.live[i], seen)
+    end
+    i += 1
   end
 end
 
-# The paths in a body, through its blocks, proc literals and macro expansions, not into a nested def.
-private class ConstPathScan < Visitor
-  getter paths : Array(Path)
+def settle_const(low : Lowerer, path : Path, live : Bool, seen : Array(UInt64)) : Nil
+  const = path_const(low, path)
+  return if const.nil?
+  c = const.as(Compiler::Semantic::TopLevel::Const)
+  st = low.globals.const_state(program_const_name(c))
+  return if st.cleaned || st.unsettled || !st.init_fn.nil?
+  if live
+    st.cleaned = true
+  else
+    st.unsettled = true
+  end
+  clean_body_consts(low, c.value, live, seen)
+end
 
-  def initialize(@analysed : MainVisitor)
-    @paths = [] of Path
+# The paths in a body and the defs its calls reach, in order, through its blocks, proc literals and macro expansions,
+# not into a nested def. A path is live unless it is under a construct the hosted cleanup may drop a part of, or
+# after a node that never returns.
+private class ConstPathScan < Visitor
+  getter items : Array(ASTNode)
+  getter live : Array(Bool)
+
+  def initialize(@analysed : MainVisitor, @now : Bool)
+    @items = [] of ASTNode
+    @live = [] of Bool
   end
 
   def visit_any(node : ASTNode) : Bool
     return false if node.is_a?(Def) || node.is_a?(ClassDef) || node.is_a?(ModuleDef)
+    walk(node)
+    @now = false if node.is_a?(Return) || node.is_a?(Break) || node.is_a?(Next) || @analysed.type_of?(node).is_a?(NoReturnType)
+    false
+  end
+
+  private def walk(node : ASTNode) : Nil
     if node.is_a?(ProcLiteral)
       node.as(ProcLiteral).def.body.accept(self)
-      return false
+      return
     end
     if expanded = @analysed.expansions[node]?
       expanded.accept(self)
-      return false
+      return
     end
     if node.is_a?(Call)
       if expanded = node.as(Call).expanded
         expanded.accept(self)
-        return false
+        return
       end
     end
-    @paths << node.as(Path) if node.is_a?(Path)
-    true
+    if node.is_a?(If)
+      node.as(If).cond.accept(self)
+      save = @now
+      @now = false
+      node.as(If).then.accept(self)
+      node.as(If).else.accept(self)
+      @now = save
+      return
+    end
+    if node.is_a?(Unless) || node.is_a?(While) || node.is_a?(Until) || node.is_a?(Case) || node.is_a?(Select) || node.is_a?(ExceptionHandler) || node.is_a?(And) || node.is_a?(Or) || node.is_a?(Defer)
+      save = @now
+      @now = false
+      node.accept_children(self)
+      @now = save
+      return
+    end
+    if node.is_a?(Path)
+      @items << node
+      @live << @now
+    end
+    node.accept_children(self)
+    record_targets(node.as(Call)) if node.is_a?(Call)
+  end
+
+  # The defs a call reaches, after its receiver and arguments (hosted transform(Call)); a lib fun's body is cleaned
+  # where it is written.
+  private def record_targets(call : Call) : Nil
+    return unless @analysed.lib_call_target?(call).nil?
+    if dispatch = @analysed.dispatch_targets?(call)
+      dispatch.each do |target|
+        @items << target.definition
+        @live << false
+      end
+      return
+    end
+    if target = @analysed.target_def?(call)
+      @items << target.as(Def)
+      @live << false
+    end
   end
 end

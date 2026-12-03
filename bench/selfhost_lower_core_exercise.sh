@@ -281,15 +281,18 @@ cross_target_fixtures "$WORK/port$EXE" cross_core_text 0 $e2e || status=1
 cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_defer_invoke lowcross_defer_marks lowcross_defer_rethrow_end lowens_invoke lowcross_utf8_name lowprim_float_to_int_checked lowprim_float_to_int_sat || status=1
 CROSS_TARGET=x86_64-unknown-linux-gnu cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_utf8_name || status=1
 CROSS_TARGET=aarch64-apple-darwin cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_utf8_name || status=1
-# A def that calls itself has a raise mark its own body cannot settle, so a call to it inside an MSVC handler's body
-# is refused by name (lower/helpers.iyi invoke_target?): the hosted answer depends on the order its cleanup ran.
-recursive_raises_check() {
-  local driver="$1" fixture stem result=0
-  fixture="$(native_path "$REPO/bench/fixtures/wait_lowcross_defer_recursive.iyi")"
-  stem="wait_lowcross_defer_recursive.cross.x86_64-pc-windows-msvc"
+# A def whose raise mark the lowering cannot settle has a call to it inside an MSVC handler's body refused by name
+# (lower/helpers.iyi invoke_target?): the hosted answer depends on the order its cleanup ran. A def that calls itself
+# (recursive); a def that reads a constant a fun body written before reads where the hosted cleanup may not clean it:
+# in a branch it drops (constdead), after a call that never returns (constexit), in a def the fun calls (consthelper).
+# Returns 0 refused by name, 1 lowered (the mark guessed), 2 anything else.
+unsettled_raises_check() {
+  local driver="$1" name="$2" def="$3" fixture stem result=0
+  fixture="$(native_path "$REPO/bench/fixtures/$name.iyi")"
+  stem="$name.cross.x86_64-pc-windows-msvc"
   if [ ! -s "$WORK/$stem.oracle.ll" ]; then
     if ! "$IYI" build --cross-compile --target x86_64-pc-windows-msvc --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/$stem.o" "$fixture" > "$WORK/$stem.log" 2>&1 || [ ! -s "$WORK/$stem.ll" ]; then
-      echo "  INVALID: the hosted compiler did not emit the recursive fixture's MSVC module"
+      echo "  INVALID: the hosted compiler did not emit $name's MSVC module"
       cat "$WORK/$stem.log"
       return 2
     fi
@@ -297,17 +300,22 @@ recursive_raises_check() {
   fi
   "$driver" lower "$fixture" "$WORK_NATIVE/$stem.oracle.ll" > "$WORK/$stem.out" 2> "$WORK/$stem.err" || result=$?
   [ "$result" -ne 0 ] || return 1
-  if expected_refusal "$result" "$WORK/$stem.err" src/compiler/lower/pending.iyi "^lower: a call to the def count inside an MSVC handler's body, whose @\[Raises\] mark"; then return 0; fi
-  echo "  INVALID: the recursive fixture failed outside its named refusal"
+  if expected_refusal "$result" "$WORK/$stem.err" src/compiler/lower/pending.iyi "^lower: a call to the def $def inside an MSVC handler's body, whose @\[Raises\] mark"; then return 0; fi
+  echo "  INVALID: $name failed outside its named refusal"
   awk 'NR <= 8' "$WORK/$stem.err"
   return 2
 }
-if recursive_raises_check "$WORK/port$EXE"; then
-  echo "  wait_lowcross_defer_recursive: refused by name"
-else
-  echo "  FAIL: a recursive def called inside an MSVC handler's body did not reach its named refusal"
-  status=1
-fi
+recursive_raises_check() {
+  unsettled_raises_check "$1" wait_lowcross_defer_recursive count
+}
+for unsettled in wait_lowcross_defer_recursive:count wait_lowcross_defer_constdead:reads_dead wait_lowcross_defer_constexit:reads_dead wait_lowcross_defer_consthelper:reads_dead; do
+  if unsettled_raises_check "$WORK/port$EXE" "${unsettled%%:*}" "${unsettled#*:}"; then
+    echo "  ${unsettled%%:*}: refused by name"
+  else
+    echo "  FAIL: ${unsettled%%:*}: the call to ${unsettled#*:} inside an MSVC handler's body did not reach its named refusal"
+    status=1
+  fi
+done
 
 echo
 echo "== 2b. End to end: each fixture the port lowers identically, built to a native executable and run"
@@ -1195,7 +1203,7 @@ prove_mutation "a default-argument wrapper drops its def's @[Raises]" "$REPO/src
     wrapper.calls_previous_def = rec_def.calls_previous_def
     wrapper.share_annotated = rec_def.share_annotated' -- cross_core_check lowcross_defer_marks || status=1
 prove_mutation "a constant's initialiser lowered at its first read does not mark the reading def" "$REPO/src/compiler/lower/const.iyi" \
-  '    note_raises(low, low.raise_calls[init.as(Function).name]? || 0)' '    nil' -- cross_core_check lowcross_defer_marks || status=1
+  '    note_raises(low, st.unsettled && mark != 0 ? 2 : mark)' '    nil' -- cross_core_check lowcross_defer_marks || status=1
 prove_mutation "a constant first read in a fun body written before still marks the def that reads it next" "$REPO/src/compiler/lower/const.iyi" \
   '  first = st.init_fn.nil? && !st.cleaned' '  first = st.init_fn.nil?' -- cross_core_check lowcross_defer_marks || status=1
 prove_mutation "an integer constant's value global starts as null, not zero" "$REPO/src/compiler/lower/const.iyi" \
@@ -1221,6 +1229,22 @@ recursive_raises_mutant() {
 }
 prove_mutation "a call to a recursive def inside an MSVC handler's body is guessed, not refused" "$REPO/src/compiler/lower/helpers.iyi" \
   '  if mark == 2' '  if false' -- recursive_raises_mutant || status=1
+const_order_mutant() {
+  if ! "$IYI" build -o "$WORK_NATIVE/cross-m$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/cross-m.build.log" 2>&1; then
+    cat "$WORK/cross-m.build.log" | tee "$WORK/m.invalid"
+    return 2
+  fi
+  unsettled_raises_check "$WORK/cross-m$EXE" "$1" reads_dead
+}
+prove_mutation "a constant read in a branch of a fun body is cleaned there, as if the branch were kept" "$REPO/src/compiler/lower/const.iyi" \
+  '      @now = false
+      node.as(If).then.accept(self)' '      node.as(If).then.accept(self)' -- const_order_mutant wait_lowcross_defer_constdead || status=1
+prove_mutation "a constant read after a call that never returns in a fun body is cleaned there" "$REPO/src/compiler/lower/const.iyi" \
+  '    @now = false if node.is_a?(Return)' '    nil if node.is_a?(Return)' -- const_order_mutant wait_lowcross_defer_constexit || status=1
+prove_mutation "a constant a fun body reaches through a def call is not recorded" "$REPO/src/compiler/lower/const.iyi" \
+  '    record_targets(node.as(Call)) if node.is_a?(Call)' '    nil' -- const_order_mutant wait_lowcross_defer_consthelper || status=1
+prove_mutation "an unsettled constant's raising initialiser marks its later reader as raising" "$REPO/src/compiler/lower/const.iyi" \
+  'st.unsettled && mark != 0 ? 2 : mark' 'mark' -- const_order_mutant wait_lowcross_defer_consthelper || status=1
 linux_core_check() {
   CROSS_TARGET=x86_64-unknown-linux-gnu cross_core_check "$@"
 }

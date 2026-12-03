@@ -13,19 +13,23 @@
 #   1. the hosted compiler builds the tool, the optimizer tool (tools/ir_opt.iyi) and stage one
 #   2. the tool's IR for two fixtures at each flag: no flag and -O0 are byte-identical and run no opt phase;
 #      --release and -O3 are byte-identical, run the opt phase after verify, and equal `iyi-opt run --verify-each
-#      release` applied to the unoptimized IR; the four other levels are refused
+#      release` applied to the unoptimized IR; the four other levels are refused. Outside the typed pipeline (the
+#      codegen pipeline, an IR input) the tool refuses --release and -O3 by name. A program that reads the `release`
+#      compile-time flag prints true built with --release, and false built with no flag, -O0 or -O3
 #   3. stage one builds the same fixtures: no flag and -O 0 are one executable, --release and -O 3 are one
 #      executable and a different one, and each exits as the fixture computes
 #   4. every samples/iyi/*.iyi program: stage one builds it plain and at --release, the release build verifying the
 #      IR after every pass (IYI_VERIFY_PASSES=1). The two builds refuse with the same first diagnostic, or both build
 #      and the two executables give the same exit status, stdout and stderr. Which samples build is the samples
 #      gate's floor (bench/selfhost_samples.floor), not this gate's.
-#   5. mutation proofs, one for each place a tier is chosen or run
+#   5. mutation proofs, one for each place a tier is chosen or run, one for the refusal outside the typed pipeline
+#      and one for the release flag
 #   6. the release tier compiles the compiler: the tool builds its own source at --release, that compiler builds it
 #      again, and the two are byte-identical
 #
-# It builds and runs darwin arm64 executables, so it measures on macOS arm64 only; every other host reports itself
-# host-limited and exits 0. Section 6 is the build of the compile_native root, at the release tier, and takes the
+# Sections 1 to 5 build and run this host's own executables, and are measured on macOS arm64 and on Linux x86_64;
+# every other host reports itself host-limited and exits 0. Section 6 builds the compile_native root at the release
+# tier and runs what it built, a darwin arm64 executable, so it is measured on macOS arm64 only. It takes the
 # fixed-point gate's memory rule: a host with less than SELFHOST_PIPELINE_ROOT_MIN_GB (12) GB skips it.
 #
 #   bash bench/native_opt_pipeline_exercise.sh
@@ -35,10 +39,13 @@ export LC_ALL=C
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)" || exit 1
 . "$REPO/bench/lib/host.sh" || exit 1
 require_test_host || exit 1
-if [ "$HOST_ID" != darwin-arm64 ]; then
-  host_limited 'native_opt_pipeline: the tier checks build and run darwin arm64 executables; they are measured on macOS arm64 only'
-  exit 0
-fi
+case "$HOST_ID" in
+  darwin-arm64|linux-x86_64) ;;
+  *)
+    host_limited 'native_opt_pipeline: the tier checks build and run executables of macOS arm64 or Linux x86_64; they are measured on those two hosts only'
+    exit 0
+    ;;
+esac
 [ -n "$PY" ] || { echo 'FAIL: a working Python interpreter is required' >&2; exit 1; }
 . "$REPO/bench/lib/mutation.sh" || exit 1
 cd "$REPO" || exit 1
@@ -183,6 +190,52 @@ for level in 1 2 s z; do
     cat "$WORK/refused.err"
   else
     echo "  -O$level: refused by name, nothing written"
+  fi
+done
+# A tier flag names a tier of the typed pipeline. The codegen pipeline and an IR input run no optimizer pass, so the
+# tool refuses the flag there by name and writes nothing, as it refuses --stub-refused.
+for flag in --release -O3; do
+  for input in "$FIX/tier.iyi" "$WORK/ir/tier.plain.ir"; do
+    rm -f "$WORK/untyped.out"
+    rc=0
+    "$TOOL" "$input" -o "$WORK/untyped.out" "$flag" >"$WORK/untyped.stdout" 2>"$WORK/untyped.err" || rc=$?
+    if [ "$rc" -ne 1 ] || [ -e "$WORK/untyped.out" ] ||
+       ! grep -Fxq "iyi-compile-native: $flag requires --pipeline typed" "$WORK/untyped.err"; then
+      fail "the tool did not refuse $flag outside the typed pipeline for $(basename "$input") (exit $rc)"
+      cat "$WORK/untyped.err"
+    else
+      echo "  $flag on $(basename "$input") with no --pipeline typed: refused by name, nothing written"
+    fi
+  done
+done
+# --release also sets the `release` compile-time flag, as the hosted compiler's does, and a tier named by -O3 alone
+# leaves it unset. The program is bench/native_release_exercise.sh's twin; the tool builds it for this host.
+FLAG_FIXTURE="$REPO/bench/fixtures/native_release/f1_release_flag.iyi"
+TOOL_TARGET=()
+[ "$HOST_ID" = linux-x86_64 ] && TOOL_TARGET=(--target x86_64-unknown-linux-gnu)
+# flag_printed <tool> <dir> [flag]: the tool builds the program into <dir>, it is run there, and its stdout is printed.
+flag_printed() {
+  local tool="$1" dir="$2"
+  shift 2
+  mkdir -p "$dir" || return 1
+  rm -f "$dir/probe"
+  "$tool" "$FLAG_FIXTURE" -o "$dir/probe" --pipeline typed --prelude ${TOOL_TARGET[@]+"${TOOL_TARGET[@]}"} "$@" >"$dir/build.log" 2>&1 || return 1
+  [ "$(run_program "$dir/probe" "$dir")" = 0 ] || return 1
+  cat "$dir/stdout"
+}
+for spec in 'plain:false' 'o0:false' 'o3:false' 'release:true'; do
+  flag_args=()
+  case "${spec%%:*}" in
+    o0) flag_args=(-O0) ;;
+    o3) flag_args=(-O3) ;;
+    release) flag_args=(--release) ;;
+  esac
+  printed="$(flag_printed "$TOOL" "$WORK/flag/${spec%%:*}" ${flag_args[@]+"${flag_args[@]}"})" || printed='(the program was not built or did not exit 0)'
+  if [ "$printed" != "release flag: ${spec##*:}" ]; then
+    fail "the tool's ${spec%%:*} build of the program that reads the release flag printed '$printed'; expected 'release flag: ${spec##*:}'"
+    cat "$WORK/flag/${spec%%:*}/build.log" 2>/dev/null
+  else
+    echo "  the release flag, built ${spec%%:*}: $printed"
   fi
 done
 
@@ -356,14 +409,52 @@ prove_mutation 'the command runs the release tier with no flag' "$EXECUTE_SRC" \
 prove_mutation 'a configuration that names no tier gets the release tier' "$COMPILER_SRC" \
   '    @opt_tier : OptTier = OptTier::None,' \
   '    @opt_tier : OptTier = OptTier::Release,' -- check_plain_exe_optimized || fail 'mutation: a configuration that names no tier gets the release tier'
+check_untyped_tier_taken() {
+  hosted_build "$WORK/mutant/tool" tools/compile_native.iyi "$WORK/mutant/tool.build.log" || { cat "$WORK/mutant/tool.build.log"; return 2; }
+  rm -f "$WORK/mutant/untyped.out"
+  local rc=0
+  "$WORK/mutant/tool" "$FIX/tier.iyi" -o "$WORK/mutant/untyped.out" --release >"$WORK/mutant/untyped.stdout" 2>"$WORK/mutant/untyped.err" || rc=$?
+  if [ "$rc" -eq 0 ] && [ -e "$WORK/mutant/untyped.out" ]; then
+    echo 'decisive: the codegen pipeline took --release and built'
+    return 1
+  fi
+  [ "$rc" -eq 1 ] && [ ! -e "$WORK/mutant/untyped.out" ] &&
+    grep -Fxq 'iyi-compile-native: --release requires --pipeline typed' "$WORK/mutant/untyped.err" && return 0
+  echo "INVALID: the mutant neither built nor refused by name (exit $rc)"
+  cat "$WORK/mutant/untyped.err"
+  return 2
+}
+check_release_flag_unset() {
+  hosted_build "$WORK/mutant/tool" tools/compile_native.iyi "$WORK/mutant/tool.build.log" || { cat "$WORK/mutant/tool.build.log"; return 2; }
+  local printed
+  printed="$(flag_printed "$WORK/mutant/tool" "$WORK/mutant/flag" --release)" || { echo 'INVALID: the mutant did not build the program'; cat "$WORK/mutant/flag/build.log" 2>/dev/null; return 2; }
+  if [ "$printed" = 'release flag: false' ]; then
+    echo 'decisive: built with --release, the program read the release flag as unset'
+    return 1
+  fi
+  [ "$printed" = 'release flag: true' ] && return 0
+  echo "INVALID: the program printed '$printed'"
+  return 2
+}
+prove_mutation 'the tool takes a tier flag outside the typed pipeline' "$TOOL_SRC" \
+  '    fail("#{tier_flag} requires --pipeline typed") if !tier_flag.empty? && !typed' \
+  '    fail("#{tier_flag} requires --pipeline typed") if false' -- check_untyped_tier_taken || fail 'mutation: the tool takes a tier flag outside the typed pipeline'
+prove_mutation 'the tool does not pass --release on as the flag' "$TOOL_SRC" \
+  '      config.release = release' \
+  '      config.release = false' -- check_release_flag_unset || fail 'mutation: the tool does not pass --release on as the flag'
 
 echo '== 6. the release tier compiles the compiler'
 ROOT_MIN_GB="${SELFHOST_PIPELINE_ROOT_MIN_GB:-12}"
-HOST_GB="$({ /usr/sbin/sysctl -n hw.memsize 2>/dev/null || sysctl -n hw.memsize; } | awk '{ printf "%.0f", int($1 / 1073741824) }')"
-case "$HOST_GB:$ROOT_MIN_GB" in
-  *[!0-9:]*|:*|*:) fail 'cannot determine the host memory or the required memory in GB'; HOST_GB=0; ROOT_MIN_GB=0 ;;
-esac
-if [ "$HOST_GB" -lt "$ROOT_MIN_GB" ]; then
+HOST_GB=0
+if [ "$HOST_ID" = darwin-arm64 ]; then
+  HOST_GB="$({ /usr/sbin/sysctl -n hw.memsize 2>/dev/null || sysctl -n hw.memsize; } | awk '{ printf "%.0f", int($1 / 1073741824) }')"
+  case "$HOST_GB:$ROOT_MIN_GB" in
+    *[!0-9:]*|:*|*:) fail 'cannot determine the host memory or the required memory in GB'; HOST_GB=0; ROOT_MIN_GB=0 ;;
+  esac
+fi
+if [ "$HOST_ID" != darwin-arm64 ]; then
+  host_limited 'native_opt_pipeline: section 6 runs the compile_native root it builds at the release tier, a darwin arm64 executable; it is measured on macOS arm64 only'
+elif [ "$HOST_GB" -lt "$ROOT_MIN_GB" ]; then
   echo "SKIPPED by host: the stages build src/compiler/tools/compile_native.iyi, which needs $ROOT_MIN_GB GB; this host has $HOST_GB GB"
 elif [ "$failures" -eq 0 ]; then
   # As bench/selfhost_fixed_point_exercise.sh builds its stages: one source path (a symlink to this checkout), one

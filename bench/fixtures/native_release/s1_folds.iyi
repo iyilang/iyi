@@ -32,7 +32,7 @@ def run : Nil
   i = 0
   while i < values.size
     x = values[i]
-    puts "#{x} #{even(x)} #{maximum(x, -1_i64)} #{x + 0_i64}"
+    puts "#{x} #{even(x)} #{maximum(x, -1_i64)} #{x + 0_i64} #{x ^ x}"
     i = i + 1
   end
   puts "tree=#{tree(5).count}"

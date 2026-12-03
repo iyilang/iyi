@@ -5,11 +5,14 @@
 #   2. every bench/fixtures/native_release/*.iyi program is built three times with --release: by the hosted compiler
 #      (LLVM), and by stage one under each register allocator (IYI_NATIVE_REGALLOC=linear, the default, and pin, the
 #      reference). The three executables must give the same stdout and exit status.
-#   3. mutation proof: a wrong signed comparison in the arm64 instruction selector changes a twin
+#   3. mutation proof: a wrong fold in the optimizer (`x ^ x` folded to one, compiler/ir/opt/simplify) changes what
+#      a twin prints. The proof counts when both programs exit by themselves: a twin killed by a signal is an
+#      invalid proof, not a caught one.
 #
 # The fixtures: calls dispatched over many subclasses, a `case` over constant arms chosen at run time, array, hash
 # and field loads around stores (one store made through a closure), arithmetic identities at the 64-bit boundaries,
-# a count over a tree of nilable nodes, and signed 32-bit comparisons at their boundaries.
+# a count over a tree of nilable nodes, signed 32-bit comparisons at their boundaries, and a def that reads the
+# `release` compile-time flag, which `--release` sets in both compilers.
 #
 # It builds and runs darwin arm64 executables, so it measures on macOS arm64 only; every other host reports itself
 # host-limited and exits 0.
@@ -42,8 +45,9 @@ build() {
   "$compiler" build --release -o "$(native_path "$output")" "$(native_path "$source")" >"$log" 2>&1
 }
 
-# Status 1 means an observed stdout or exit-status difference. A timeout or
-# inability to launch either program is a setup failure, not a mutation proof.
+# Status 1 means an observed stdout or exit-status difference between two programs that both exited by
+# themselves. A timeout, a program that cannot be launched and a program killed by a signal are status 2: a failed
+# twin in section 2, and in section 3 an invalid proof.
 compare_twins() {
   "$PY" - "$1" "$2" <<'PY'
 import subprocess, sys
@@ -53,8 +57,12 @@ try:
 except (OSError, subprocess.TimeoutExpired) as exc:
     print('cannot run release twin:', exc, file=sys.stderr)
     sys.exit(2)
+for side, run in (('hosted', hosted), ('native', native)):
+    if run.returncode < 0:
+        print('the %s release twin was killed by signal %d' % (side, -run.returncode), file=sys.stderr)
+        sys.exit(2)
 if hosted.stdout != native.stdout or hosted.returncode != native.returncode:
-    print('decisive: hosted exit %s stdout %r, native exit %s stdout %r' %
+    print('decisive: both exited by themselves: hosted exit %s stdout %r, native exit %s stdout %r' %
           (hosted.returncode, hosted.stdout, native.returncode, native.stdout))
     sys.exit(1)
 PY
@@ -114,10 +122,11 @@ for source in "$FIX"/*.iyi; do
 done
 echo "  checked $checked release twins"
 
-echo '== 3. wrong-code mutation'
-prove_mutation 'W0: signed less-than wrong code changes a release twin' "$REPO/src/compiler/native/aarch64/isel.iyi" \
-  $'  elsif ordinal == 8_i64\n    return cond_lt' $'  elsif ordinal == 8_i64\n    return cond_le' \
-  -- check_wrong_code || fail 'release twin wrong-code mutation was not caught'
+echo '== 3. wrong-fold mutation'
+prove_mutation 'S1: x ^ x folded to one changes what a release twin prints' "$REPO/src/compiler/ir/opt/simplify.iyi" \
+  $'      return a if zero_b\n      return @builder.const_int(inst.type, 0_i64) if same && !pointer_derived?(a)\n    when Op::Shl, Op::LShr, Op::AShr' \
+  $'      return a if zero_b\n      return @builder.const_int(inst.type, 1_i64) if same && !pointer_derived?(a)\n    when Op::Shl, Op::LShr, Op::AShr' \
+  -- check_wrong_code || fail 'release twin wrong-fold mutation was not caught'
 
 if [ "$failed" -eq 0 ]; then
   echo 'ALL NATIVE RELEASE CHECKS PASSED!'

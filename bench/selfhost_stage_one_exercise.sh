@@ -484,17 +484,29 @@ check_accepted_options() {
     { show_failure "accepted options exited $RC"; return 1; }
   execute_native "$WORK/out/accepted$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout" || return 1
-  # The release tier: --release and -O 3 build the same program, and it runs as the plain build does.
-  local release_flag
-  for release_flag in --release '-O 3'; do
-    # shellcheck disable=SC2086 # the flag and its level are two arguments
-    invoke_stage1 build -o "$WORK/out/accepted-release$EXE" $release_flag ${static_option[@]+"${static_option[@]}"} "$REPO/samples/iyi/hello.iyi"
+  # The release tier. The plain hello, the --release hello and the -O 3 hello are each written under one name in a
+  # directory of its own: the darwin linker signs an executable under its name, so another name alone changes the
+  # bytes. A tier's hello runs as the plain one does and is not the plain one, on every host stage one builds for.
+  local tier
+  local -a tier_flags
+  mkdir -p "$WORK/tier/plain" "$WORK/tier/release" "$WORK/tier/o3" || return 1
+  for tier in plain release o3; do
+    tier_flags=()
+    [ "$tier" = release ] && tier_flags=(--release)
+    [ "$tier" = o3 ] && tier_flags=(-O 3)
+    invoke_stage1 build -o "$WORK/tier/$tier/hello$EXE" ${tier_flags[@]+"${tier_flags[@]}"} ${static_option[@]+"${static_option[@]}"} "$REPO/samples/iyi/hello.iyi"
     [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
-      { show_failure "$release_flag build exited $RC"; return 1; }
-    execute_native "$WORK/out/accepted-release$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
+      { show_failure "the $tier hello build exited $RC"; return 1; }
+    execute_native "$WORK/tier/$tier/hello$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
       cmp -s "$WORK/hello.expected" "$WORK/native.stdout" ||
-      { show_failure "$release_flag hello differs from the plain build's output or status"; return 1; }
+      { show_failure "the $tier hello differs from the hosted output or status"; return 1; }
   done
+  if cmp -s "$WORK/tier/plain/hello$EXE" "$WORK/tier/release/hello$EXE"; then
+    echo "  FAIL: --release built the plain hello"; return 1
+  fi
+  if cmp -s "$WORK/tier/plain/hello$EXE" "$WORK/tier/o3/hello$EXE"; then
+    echo "  FAIL: -O 3 built the plain hello"; return 1
+  fi
   # An empty-prelude program. darwin's calls libSystem's getpid; an x86_64 Linux program links no libc but its
   # C subset, and the PE linker's import table lists no getpid (check_calls_c holds both refusals), so Linux and
   # Windows build one that calls nothing.
@@ -509,6 +521,28 @@ check_accepted_options() {
     { show_failure "empty-prelude fixture exited $RC"; return 1; }
   execute_native "$WORK/out/empty$EXE" && [ "$NATIVE_RC" -eq "$expected_rc" ] &&
     cmp -s "$WORK/empty.expected" "$WORK/native.stdout"
+}
+
+# `--release` sets the `release` compile-time flag, as the hosted compiler's does, and a tier named by -O 3 alone
+# leaves it unset, as the hosted compiler leaves it. The program is bench/native_release_exercise.sh's twin, which
+# holds the hosted compiler's answer on macOS arm64; this holds stage one's on every host it builds for.
+check_release_flag() {
+  local fixture="$REPO/bench/fixtures/native_release/f1_release_flag.iyi" spec want printed
+  local -a flag_args
+  for spec in 'plain:false' 'o3:false' 'release:true'; do
+    want="${spec##*:}"
+    flag_args=()
+    [ "${spec%%:*}" = release ] && flag_args=(--release)
+    [ "${spec%%:*}" = o3 ] && flag_args=(-O 3)
+    rm -f "$WORK/out/flag$EXE"
+    invoke_stage1 build -o "$WORK/out/flag$EXE" ${flag_args[@]+"${flag_args[@]}"} "$fixture"
+    [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
+      { show_failure "the release flag program (${spec%%:*}) exited $RC"; return 1; }
+    execute_native "$WORK/out/flag$EXE" && [ "$NATIVE_RC" -eq 0 ] || return 1
+    printed="$(tr -d '\r' <"$WORK/native.stdout")"
+    [ "$printed" = "release flag: $want" ] ||
+      { echo "  FAIL: built ${spec%%:*}, the program printed '$printed'; expected 'release flag: $want'"; return 1; }
+  done
 }
 
 # x86_64 Linux links no libc: a program that calls a C function outside the C subset (rt/libc_linux_x86_64.ir,
@@ -631,6 +665,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
   if [ "$primary_ok" -eq 1 ]; then
     case_run "output directories and new-inode rebuild" check_hello_paths
     case_run "accepted options and empty prelude" check_accepted_options
+    case_run "--release sets the release flag and -O 3 does not" check_release_flag
   else
     echo "  NOT PROVEN: output paths, rebuild and accepted-options execution need a working hello build"
   fi
@@ -716,6 +751,32 @@ check_run_regresses() {
   return 0
 }
 
+# A stage one that gives --release no tier builds the plain hello for it.
+check_tier_regresses() {
+  build_mutant || return 2
+  [ "$primary_ok" -eq 1 ] || { echo "  hello baseline failed; mutation detection is unproven"; return 2; }
+  mkdir -p "$WORK/mut-tier/plain" "$WORK/mut-tier/release" || return 2
+  rm -f "$WORK/mut-tier/plain/hello$EXE" "$WORK/mut-tier/release/hello$EXE"
+  invoke_stage1 build -o "$WORK/mut-tier/plain/hello$EXE" "$REPO/samples/iyi/hello.iyi"
+  [ "$RC" -eq 0 ] && [ -e "$WORK/mut-tier/plain/hello$EXE" ] || return 2
+  invoke_stage1 build --release -o "$WORK/mut-tier/release/hello$EXE" "$REPO/samples/iyi/hello.iyi"
+  [ "$RC" -eq 0 ] && [ -e "$WORK/mut-tier/release/hello$EXE" ] || return 2
+  if cmp -s "$WORK/mut-tier/plain/hello$EXE" "$WORK/mut-tier/release/hello$EXE"; then return 1; fi
+  return 0
+}
+
+# A stage one that does not pass --release on as the flag compiles the program with `release` unset.
+check_release_flag_regresses() {
+  build_mutant || return 2
+  [ "$primary_ok" -eq 1 ] || { echo "  hello baseline failed; mutation detection is unproven"; return 2; }
+  rm -f "$WORK/out/mut-flag$EXE"
+  invoke_stage1 build --release -o "$WORK/out/mut-flag$EXE" "$REPO/bench/fixtures/native_release/f1_release_flag.iyi"
+  [ "$RC" -eq 0 ] && [ -e "$WORK/out/mut-flag$EXE" ] || return 2
+  "$WORK/out/mut-flag$EXE" >"$WORK/mut-flag.stdout" 2>/dev/null || return 2
+  if [ "$(tr -d '\r' <"$WORK/mut-flag.stdout")" = 'release flag: false' ]; then return 1; fi
+  return 0
+}
+
 # Windows: `--target` with another Windows triple must be refused. A stage one that takes it builds this host's
 # MSVC program under the other triple's name.
 check_windows_triple_regresses() {
@@ -748,6 +809,23 @@ if [ "$STAGE1_FLOOR" = run ]; then
   if prove_mutation "run drops the child exit status" "$REPO/src/compiler/command/execute.iyi" \
     '      return child.exit_code' '      return 0' \
     -- check_run_regresses; then
+    mutations_caught=$((mutations_caught + 1))
+  else
+    status=1
+  fi
+  mutations_run=$((mutations_run + 1))
+  if prove_mutation "--release is given no tier" "$REPO/src/compiler/command/execute.iyi" \
+    '    config.opt_tier = OptTier::Release if opts.optimization_mode == "3"' \
+    '    config.opt_tier = OptTier::None if opts.optimization_mode == "3"' \
+    -- check_tier_regresses; then
+    mutations_caught=$((mutations_caught + 1))
+  else
+    status=1
+  fi
+  mutations_run=$((mutations_run + 1))
+  if prove_mutation "--release does not set the release flag" "$REPO/src/compiler/command/execute.iyi" \
+    '    config.release = opts.release' '    config.release = false' \
+    -- check_release_flag_regresses; then
     mutations_caught=$((mutations_caught + 1))
   else
     status=1

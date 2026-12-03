@@ -19,7 +19,7 @@ import compiler/ir/inst::{Inst, Op, Block, CallConv, CallAux}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{BodyVisit, Lowerer}
-import compiler/lower/helpers::{build_string_constant, int1, llvm_nil, load_aligned, note_raises, raise_union, store_aligned}
+import compiler/lower/helpers::{build_string_constant, int1, llvm_nil, load_aligned, note_raises, raise_union, store_aligned, value_calls_mark}
 import compiler/lower/pending::{refuse_port}
 import compiler/lower/globals::{ConstState}
 import compiler/lower/symbols::{symbol_index}

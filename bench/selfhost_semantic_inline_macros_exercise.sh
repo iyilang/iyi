@@ -1260,10 +1260,11 @@ check_type_const_mutation() {
     elif [ "$rc" -eq 0 ] && [ -s "$WORK/mut_guard_${style}.ir" ] &&
          grep -Fxq '[phase] verify: pass' "$WORK/mut_guard_${style}.out"; then
       caught=$((caught + 1))
+    # A forgotten declaration-time failure is expanded again by the main pass, which has no constant lookup:
+    # the guard's first constant, REC_HEAP, is then undefined instead of the forward TAKEN.
     elif [ "$mutation" = forward ] &&
-         expected_refusal "$rc" "$WORK/mut_guard_${style}.err" src/compiler/lower/pending.iyi \
-           '^lower: visit\(an unexpanded MacroIf after body typing\)' &&
-         grep -Fxq 'reached: bodies' "$WORK/mut_guard_${style}.out"; then
+         expected_refusal "$rc" "$WORK/mut_guard_${style}.err" src/compiler/semantic/main_visitor.iyi \
+           '^macro control expansion: undefined constant REC_HEAP$'; then
       caught=$((caught + 1))
     elif expected_refusal "$rc" "$WORK/mut_guard_${style}.err" src/compiler/semantic/main_visitor.iyi \
            "^macro control expansion: $([ "$mutation" = forward ] && echo 'undefined constant TAKEN' || echo "$style type guard caught invalid layout")$"; then

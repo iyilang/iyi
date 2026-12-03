@@ -19,6 +19,7 @@ import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
 import compiler/semantic/abstract_def_checker::{check_abstract_defs}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/definition_typing::{append_definition_probes}
+import compiler/semantic/inline_macros::{InlineMacroLedger}
 import compiler/backend/backend::{Backend, BuildRequest}
 import compiler/codegen/codegen::{append_entry_point, compile_declarations_to_module, refuse_exception_handlers, register_primitive_operators}
 import compiler/platform/target
@@ -619,6 +620,11 @@ pub class Compiler
           parts = Compiler.module_parts(md, flags, host_flags)
           classes << ClassDef.new(md.name, Expressions.from(parts[0]), nil, md.type_vars, false, false)
           runtime << ModuleDef.new(md.name, Expressions.from(parts[1])) unless parts[1].empty?
+        elsif Compiler.refused_site?(top)
+          # A site the declarations pass could not expand stays in the tree (splice_inline_sites). Hosted raises
+          # there, so it runs where it is written and the body typer refuses it with the pass's reason; sorted as a
+          # declaration it would be dropped and the program would build.
+          runtime << top
         else
           Compiler.extract_declarations(top, classes, funs, defs, libs, runtime, flags, host_flags, true)
           Compiler.typed_top_defs([top] of ASTNode, all_defs)
@@ -672,6 +678,12 @@ pub class Compiler
     else
       nil
     end
+  end
+
+  # Whether a top-level node is an inline macro site whose expansion the declarations pass refused.
+  def self.refused_site?(node : ASTNode) : Bool
+    return false unless node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
+    !InlineMacroLedger.sites(node).empty?
   end
 
   # A file header is also a ModuleDef. Keep its declarations in the hoisted

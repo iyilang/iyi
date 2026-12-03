@@ -1,0 +1,29 @@
+lib LibC
+  @[Raises]
+  fun putchar(c : Int32) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_exercise.sh, section 2w): the handler's body
+# calls late before the fun is written, so its body is not lowered yet; the hosted cleanup cleans it at that call
+# (cleanup_transformer.cr:767-784), and inner through it, and the folded constant SUM's value is cleaned at inner's
+# read: `Int32#+` (`@[Raises]`) marks inner, and inner marks late. Though SUM is inlined, whether that read is the
+# first one is not known where the call is lowered (lower/const.iyi const_read_mark), and the call is refused rather
+# than guessed.
+def work(x : Int32) : Int32
+  defer LibC.putchar(100)
+  late &+ x
+end
+
+r = work(1)
+
+fun late : Int32
+  inner
+end
+
+fun inner : Int32
+  SUM
+end
+
+SUM = 1 + 2
+LibC.exit(r)

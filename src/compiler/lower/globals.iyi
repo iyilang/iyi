@@ -27,7 +27,8 @@ pub class ConstState
   # The read function (`~NAME:const_read`), made by the first read of the constant before its assignment (hosted create_read_const_function).
   property read_fn : Function?
   # Hosted `Const#cleaned_up` set where no def is current: a `fun` body written before the constant's first read
-  # (lower/const.iyi clean_fun_consts). The read that lowers the initialiser then marks nothing.
+  # (lower/const.iyi clean_fun_consts). The read that lowers the initialiser then marks nothing. A folded constant's
+  # value is cleaned at its first read or assignment too (lower/const.iyi note_folded_read).
   property cleaned : Bool
   # A `fun` body written before reads the constant where the hosted cleanup may not clean it there: in code it drops,
   # or in a def the body calls (lower/const.iyi clean_fun_consts). A raising initialiser's mark is then not settled.

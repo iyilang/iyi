@@ -502,6 +502,7 @@ pub def codegen_path(low : Lowerer, node : Path) : Nil
   c = const.as(Compiler::Semantic::TopLevel::Const)
   v = literal_value(low, c)
   if !v.nil?
+    note_folded_read(low, c, true)
     low.last = v.as(Value)
     return
   end
@@ -554,6 +555,47 @@ def note_const_read(low : Lowerer, st : ConstState, first : Bool) : Nil
   note_raises(low, st.unsettled && mark != 0 ? 2 : mark)
 end
 
+# Hosted cleanup_transformer.cr:594-596 cleans a folded constant's value too, at its first read or assignment: a
+# raising call in it (`SUM = 1 + 2`, `Int32#+` is `@[Raises]`) marks the def current there, though the value is
+# inlined. A path value cleans the constant it names the same way (`ALIAS = BASE`). With *note*, the function being
+# lowered takes the mark (a mark not settled, 2, when a fun body left the read unsettled: note_const_read); an
+# assignment cleans it with no def current.
+def note_folded_read(low : Lowerer, const : Compiler::Semantic::TopLevel::Const, note : Bool) : Nil
+  current = const
+  seen = [] of UInt64
+  while true
+    return if seen.includes?(current.object_id)
+    seen << current.object_id
+    st = low.globals.const_state(program_const_name(current))
+    return if st.cleaned
+    st.cleaned = true unless st.unsettled
+    value = current.value
+    if value.is_a?(Path)
+      target = low.analysed.target_const?(value.as(Path))
+      return if target.nil?
+      current = target.as(Compiler::Semantic::TopLevel::Const)
+    else
+      mark = value_calls_mark(low, value)
+      note_raises(low, st.unsettled && mark != 0 ? 2 : mark) if note
+      return
+    end
+  end
+end
+
+# Whether any value a folded constant's path chain reaches has a call that may raise (note_folded_read).
+def folded_value_raises?(low : Lowerer, const : Compiler::Semantic::TopLevel::Const) : Bool
+  current = const
+  seen = [] of UInt64
+  while current.value.is_a?(Path)
+    return false if seen.includes?(current.object_id)
+    seen << current.object_id
+    target = low.analysed.target_const?(current.value.as(Path))
+    return false if target.nil?
+    current = target.as(Compiler::Semantic::TopLevel::Const)
+  end
+  value_calls_mark(low, current.value) != 0
+end
+
 # The hosted `codegen_assign(Path)` (codegen.cr:1516): a literal constant is initialised where it is read, so
 # its assignment emits nothing; a constant that is never used emits nothing; any other used constant is
 # initialised by `initialize_const`. The value of the assignment is nil.
@@ -564,6 +606,7 @@ pub def codegen_path_assign(low : Lowerer, node : Assign) : Nil
   end
   c = const.as(Compiler::Semantic::TopLevel::Const)
   if !literal_value(low, c).nil?
+    note_folded_read(low, c, false)
     low.last = llvm_nil(low)
     return
   end
@@ -691,14 +734,18 @@ pub def fun_const_mark(low : Lowerer, lib_fun : LibFun, seen : Array(String)) : 
   mark
 end
 
-# The mark a read of *path* in a fun body not lowered yet will give that fun: none for a literal, or a string, float
-# or symbol constant (initialised at the start, initialize_program_constants); a mark not settled (2) for any other
-# constant: whether this read is the hosted cleanup's first, and whether that initialiser raises, is not known here.
+# The mark a read of *path* in a fun body not lowered yet will give that fun: none for a folded constant with no
+# raising call in its value (a bare literal, `1 &+ 2`, or a path chain ending in one), or a string, float or symbol
+# constant (initialised at the start, initialize_program_constants); a mark not settled (2) for any other constant,
+# a folded `1 + 2` too: whether this read is the hosted cleanup's first, and so marks the fun, is not known here.
 def const_read_mark(low : Lowerer, path : Path) : Int32
   const = path_const(low, path)
   return 0 if const.nil?
   c = const.as(Compiler::Semantic::TopLevel::Const)
-  return 0 if !literal_value(low, c).nil? || string_const?(c) || float_const?(c) || symbol_const?(c)
+  if !literal_value(low, c).nil?
+    return folded_value_raises?(low, c) ? 2 : 0
+  end
+  return 0 if string_const?(c) || float_const?(c) || symbol_const?(c)
   2
 end
 

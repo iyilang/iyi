@@ -305,6 +305,18 @@ pub def lib_fun_raises(low : Lowerer, lib_fun : LibFun, seen : Array(String) = [
   mark
 end
 
+# The mark the calls in a folded constant's value give the def current where the hosted cleanup cleans it
+# (cleanup_transformer.cr:594-596, 782-784): `1 + 2` raises through `Int32#+`, `1 &+ 2` marks nothing.
+pub def value_calls_mark(low : Lowerer, value : ASTNode) : Int32
+  scan = CallScan.new(low.analysed)
+  value.accept(scan)
+  mark = 0
+  scan.calls.each do |call|
+    mark = raise_union(mark, call_target_raises(low, call, [] of String)) if call_kept?(low, call)
+  end
+  mark
+end
+
 # The mark a call in a fun's body not lowered yet gives that fun (lib_fun_raises).
 def call_target_raises(low : Lowerer, call : Call, seen : Array(String)) : Int32
   if record = low.analysed.lib_call_target(call)

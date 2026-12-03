@@ -71,13 +71,29 @@ def reads_seen : Int32
   SEEN
 end
 
+# A folded constant read before its assignment: its value is inlined, but the hosted cleanup cleans it at this read,
+# and `Int32#+` (`@[Raises]`) marks this def.
+def reads_sum : Int32
+  SUM
+end
+
+# The same through a path: cleaning ALIAS cleans BASE, whose `Int32#*` marks this def.
+def reads_alias : Int32
+  ALIAS
+end
+
+# A folded value whose call does not raise (`&+`) marks nothing: the call to this def is a call.
+def reads_wrap : Int32
+  WRAP
+end
+
 def work(x : Int32) : Int32
   defer LibC.putchar(100)
   a = prim(x)
   b = uses_lit(a)
   c = uses_yield(b)
   d = uses_default(c)
-  reads_const &+ d &+ reads_seen &+ later_lit
+  reads_const &+ d &+ reads_seen &+ later_lit &+ reads_sum &+ reads_alias &+ reads_wrap
 end
 
 r = work(1)
@@ -88,7 +104,11 @@ fun later_lit : Int32
   LIT
 end
 
-LIT = 3
+LIT   = 3
+SUM   = 1 + 2
+ALIAS = BASE
+BASE  = 3 * 4
+WRAP  = 1 &+ 2
 
 LATE = make
 SEEN = make

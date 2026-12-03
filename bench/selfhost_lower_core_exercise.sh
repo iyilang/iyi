@@ -313,7 +313,7 @@ unsettled_raises_check() {
 recursive_raises_check() {
   unsettled_raises_check "$1" wait_lowcross_defer_recursive "def count"
 }
-for unsettled in wait_lowcross_defer_recursive:def:count wait_lowcross_defer_constdead:def:reads_dead wait_lowcross_defer_constexit:def:reads_dead wait_lowcross_defer_consthelper:def:reads_dead wait_lowcross_defer_constfunreach:def:helper wait_lowcross_defer_constfunassign:def:helper wait_lowcross_defer_constfunafter:def:reads_dead wait_lowcross_defer_constfunfun:fun:late_reader wait_lowcross_defer_constfunearly:fun:early wait_lowcross_defer_constfunlater:fun:late wait_lowcross_defer_constfunnested:fun:late wait_lowcross_defer_constwellknown:def:reads_dead; do
+for unsettled in wait_lowcross_defer_recursive:def:count wait_lowcross_defer_constdead:def:reads_dead wait_lowcross_defer_constexit:def:reads_dead wait_lowcross_defer_consthelper:def:reads_dead wait_lowcross_defer_constfunreach:def:helper wait_lowcross_defer_constfunassign:def:helper wait_lowcross_defer_constfunafter:def:reads_dead wait_lowcross_defer_constfunfun:fun:late_reader wait_lowcross_defer_constfunearly:fun:early wait_lowcross_defer_constfunlater:fun:late wait_lowcross_defer_constfunnested:fun:late wait_lowcross_defer_constwellknown:def:reads_dead wait_lowcross_defer_constfunfolded:fun:late; do
   what="${unsettled#*:}"
   what="${what/:/ }"
   if unsettled_raises_check "$WORK/port$EXE" "${unsettled%%:*}" "$what"; then
@@ -1213,6 +1213,12 @@ prove_mutation "a constant's initialiser lowered at its first read does not mark
   '  note_raises(low, st.unsettled && mark != 0 ? 2 : mark)' '  nil' -- cross_core_check lowcross_defer_marks || status=1
 prove_mutation "a constant first read in a fun body written before still marks the def that reads it next" "$REPO/src/compiler/lower/const.iyi" \
   '  first = st.init_fn.nil? && !st.cleaned' '  first = st.init_fn.nil?' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "a folded constant's raising value does not mark the def that first reads it" "$REPO/src/compiler/lower/const.iyi" \
+  '    note_folded_read(low, c, true)' '    nil' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "a folded constant's path value does not clean the constant it names" "$REPO/src/compiler/lower/const.iyi" \
+  '      return if target.nil?' '      return' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "a folded constant's call that does not raise marks its reader" "$REPO/src/compiler/lower/helpers.iyi" \
+  'call_target_raises(low, call, [] of String)' '1' -- cross_core_check lowcross_defer_marks || status=1
 prove_mutation "an integer constant's value global starts as null, not zero" "$REPO/src/compiler/lower/const.iyi" \
   'ir.int? ? low.builder.const_int(ir, 0_i64) :' 'false ? low.builder.const_int(ir, 0_i64) :' -- cross_module_check lowcross_defer_marks || status=1
 # A literal constant a fun body not lowered yet reads marks nothing: the call to later_lit is a call, not refused.
@@ -1225,8 +1231,10 @@ literal_read_check() {
   return "$rc"
 }
 prove_mutation "a literal constant a fun body not lowered yet reads leaves the fun's mark unsettled" "$REPO/src/compiler/lower/const.iyi" \
-  '  return 0 if !literal_value(low, c).nil? || string_const?(c) || float_const?(c) || symbol_const?(c)
-  2' '  2' -- literal_read_check || status=1
+  '    return folded_value_raises?(low, c) ? 2 : 0' '    return 2' -- literal_read_check || status=1
+# A folded constant whose value raises, read in a fun body not lowered yet, leaves the fun's mark unsettled.
+prove_mutation "a folded constant a fun body not lowered yet reads marks nothing, as a bare literal does" "$REPO/src/compiler/lower/const.iyi" \
+  '    return folded_value_raises?(low, c) ? 2 : 0' '    return 0' -- const_order_mutant wait_lowcross_defer_constfunfolded "fun late" || status=1
 # The once entry is `__crystal_once` without the iyi prelude: one named otherwise is not in the module, and the port
 # refuses the read by that name.
 once_name_check() {

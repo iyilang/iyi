@@ -415,13 +415,14 @@ prove_mutation "a class method's macro lookup misses its class's own macros" "$R
   "    if false && inst.is_a?(ModuleType) && (list = inst.as(ModuleType).macros[call.name]?)" \
   -- lowglob_check lowglob_cvar_macro_value "^no overload matches 'M\.inner'" src/compiler/semantic/main_visitor.iyi || status=1
 # Cleanup puts a macro call's expansion in its place: a literal expansion is a class variable's simple literal (T's
-# `@@x = lit` has no initialiser function) and a def body that expands to a literal is inlined (M.y).
+# `@@x = lit` has no initialiser function) and a def body that expands to a literal is inlined (M.y). Both inline_body
+# and literal_body? read the call's expansion, so the mutant turns off both readings: either alone answers for the other.
 prove_mutation "a class variable whose macro call expands to a literal gets an initialiser function" "$REPO/src/compiler/lower/class_var.iyi" \
   "    elsif node.is_a?(Call) && (expanded = node.as(Call).expanded)" \
   "    elsif false && node.is_a?(Call) && (expanded = node.as(Call).expanded)" -- lowglob_check || status=1
-prove_mutation "a def whose body is a macro call expanding to a literal is called, not inlined" "$REPO/src/compiler/lower/call.iyi" \
-  "  while body.is_a?(Compiler::Syntax::Ast::Call) && (expanded = body.as(Compiler::Syntax::Ast::Call).expanded)" \
-  "  while false && body.is_a?(Compiler::Syntax::Ast::Call) && (expanded = body.as(Compiler::Syntax::Ast::Call).expanded)" -- lowglob_check || status=1
+prove_mutation_all "a def whose body is a macro call expanding to a literal is called, not inlined" "$REPO/src/compiler/lower/call.iyi" \
+  "body.is_a?(Compiler::Syntax::Ast::Call) && (expanded" \
+  "false && body.is_a?(Compiler::Syntax::Ast::Call) && (expanded" -- lowglob_check || status=1
 # An integer literal a float type takes is a float constant (lowglob_cvar_widened_literal): in a class variable's
 # global initializer, and where codegen visits it (a nilable class variable's initialiser, an instance variable, a local).
 prove_mutation "an integer literal retyped to Float64 is a class variable's integer constant" "$REPO/src/compiler/lower/const.iyi" \

@@ -1104,7 +1104,8 @@ prove_mutation "a constant's macro call does not fold as its expansion" "$REPO/s
   src/compiler/lower/pending.iyi '^lower: (constant X is an operator call: |__iyi_once is not declared in the module)' || status=1
 
 # A constant a macro reads (lower_macro_const_read): its value, looked up from the expansion scope, for a statement the
-# top-level pass expands, a macro on a type's path and a receiverless macro alike.
+# top-level pass expands, a macro on a type's path and a receiverless macro alike. The top-level pass expands the calls
+# in `finish`'s expansion (it reads a call's arguments, as hosted); the typing expands those in `typed`'s body.
 prove_mutation "a macro the typing expands reads no constant" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts)' \
   '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, scope_name, facts)' -- fixture_mutant_check lower_macro_const_read \
@@ -1116,6 +1117,9 @@ prove_mutation "a statement macro the top-level pass expands reads no constant" 
   '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts)' \
   '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, nil, scope.macro_scope_name, scope.macro_name_facts)' -- fixture_mutant_check lower_macro_const_read \
   src/compiler/macros/engine.iyi '^undefined constant CONST$' || status=1
+prove_mutation "a macro on a type's path the top-level pass expands reads constants from the calling scope" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          scope = macro_scope.as(ModuleType)' '          nil' -- fixture_mutant_check lower_macro_const_read \
+  src/compiler/macros/engine.iyi '^undefined constant LIMIT$' || status=1
 
 # A macro an enum member's written value calls (lowconst_enum_path_macro), expanded in the top-level pass before the fold
 # reads it, as hosted interpret_call_macro? expands it while folding: on a type's path (`Foo.mac`) or on no receiver,
@@ -1150,12 +1154,13 @@ prove_mutation "a cloned call forgets that its allocate names the generic class"
   '    copy.generic_receiver = @generic_receiver' '    nil' -- fixture_mutant_check lowconst_new_instance_default || status=1
 
 # A receiverless macro in a class method and in a virtual scope (lowconst_scope_macro): from a metaclass the macros
-# looked up are the instance type's and its ancestors' (Admin.more reaches User's `mine`), and a virtual scope (User+,
-# where `inst` is typed for the subclasses too) is looked up as its base type.
+# looked up are the instance type's and its ancestors' (Admin.more reaches User's `mine` and Tagged's `tag`, a module
+# User includes, which the metaclass's own ancestors do not hold), and a virtual scope (User+, where `inst` is typed for
+# the subclasses too) is looked up as its base type.
 prove_mutation "a class method's receiverless macro is looked up in the metaclass's own macros" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    found = instance.is_a?(ModuleType) ? instance.as(ModuleType).lookup_path_macro_in_scope?(call) : lookup_call_macro_in_scope?(call)' \
   '    found = lookup_call_macro_in_scope?(call)' -- fixture_mutant_check lowconst_scope_macro \
-  src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'mine' for Admin\\.class\$" || status=1
+  src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'tag' for Admin\\.class\$" || status=1
 prove_mutation "a virtual scope's receiverless macro is not looked up in its base type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      lookup_type = lookup_type.as(VirtualType).base_type if lookup_type.is_a?(VirtualType)' '      nil' -- fixture_mutant_check lowconst_scope_macro \
   src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'mine' for User\\+\$" || status=1

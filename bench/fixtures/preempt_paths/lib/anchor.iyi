@@ -1,0 +1,2 @@
+# Keeps the directory bench/fixtures/preempt_paths/lib, which bench/fixtures/preempt_paths.iyi requires through
+# (`./preempt_paths/lib/../worker`); nothing requires this file.

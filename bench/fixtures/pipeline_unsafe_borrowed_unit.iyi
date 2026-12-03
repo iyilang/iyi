@@ -1,0 +1,11 @@
+module pipeline_unsafe_borrowed_unit
+
+# Not marked: written for any type, it is handed a Pointer by pipeline_unsafe_borrowed.iyi,
+# whose module is marked.
+pub def keep(value : T) : T forall T
+  value
+end
+
+pub def first(values : Array(T)) : T forall T
+  values[0]
+end

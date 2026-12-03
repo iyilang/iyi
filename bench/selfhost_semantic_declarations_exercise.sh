@@ -749,6 +749,20 @@ check_reopen_superclass_diverge() {
   return 0
 }
 
+# The overloads the oracle keeps of each pair in this one fixture: the later of two that
+# are each as strict as the other. A mutant that keeps both, or the other one, differs here.
+check_overload_equivalent_diverge() {
+  local probe="$WORK/mut_overload_port$EXE" rel="bench/fixtures/semdecl_overload_equivalent.iyi" rc
+  "$IYI" build -o "$(native_path "$probe")" "$REPO_NATIVE/bench/selfhost_semantic_declarations_exercise.iyi" > "$WORK/mut_build.log" 2>&1 || { echo "INVALID MUTANT: declaration driver did not build"; cat "$WORK/mut_build.log"; return 0; }
+  "$ORACLE" "$REPO_NATIVE/$rel" > "$WORK/mut_vo.txt" 2>/dev/null || { echo "INVALID MUTANT: declaration oracle failed on $rel"; return 0; }
+  "$probe" "$REPO_NATIVE/$rel" > "$WORK/mut_vp.txt" 2> "$WORK/mut_vp.err"
+  rc=$?
+  DECL_DIED=""
+  _decl_outcome "$rel" "$WORK/mut_vo.txt" "$rc" "$WORK/mut_vp.txt" "$WORK/mut_vp.err" || return 1
+  [ -z "$DECL_DIED" ] || echo "INVALID MUTANT: the mutant died on $DECL_DIED"
+  return 0
+}
+
 check_lib_types_diverge() {
   # Compare the lib fun pin after a successful mutant build.
   local probe="$WORK/mut_lib_port$EXE"
@@ -963,8 +977,8 @@ prove_mutation_all "struct default superclass switches to Reference" "$MUT_SEM" 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "enum members start numbering at one instead of zero" "$MUT_SEM" \
-  "counter = @enum_flags ? 1_i64 : 0_i64" \
-  "counter = @enum_flags ? 1_i64 : 1_i64" \
+  "value = MathValue.new(@enum_flags ? 1_u128 : 0_u128, kind)" \
+  "value = MathValue.new(@enum_flags ? 1_u128 : 1_u128, kind)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -980,8 +994,8 @@ prove_mutation "module path segments keep their written case" "$MUT_SEM" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "generated new is private instead of public" "$MUT_SEM" \
-  "new_def.visibility = Visibility::Public" \
+prove_mutation "a public initialize's generated new is private" "$MUT_SEM" \
+  "new_def.visibility = node.visibility" \
   "new_def.visibility = Visibility::Private" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1290,6 +1304,26 @@ prove_mutation "a type-variable restriction replaces a prelude def of the same t
   "      return vars.includes?(path.names[0])" \
   "      return false" \
   -- check_decl_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an impl's forall name is not renamed to its target's parameter" "$MUT_SEM" \
+  '      return Path.new([renamed]).at(node)' \
+  '      return node' \
+  -- check_decl_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an impl's answers are not bound to the trait it includes" "$MUT_SEM" \
+  '      next if index < 0' \
+  '      next' \
+  -- check_decl_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a generic owner's own type variable is looked up as a path when overloads are ordered: T and T | String are two overloads" "$MUT_SEM" \
+  '        return nil if vars.includes?(path.names[0])' \
+  '        return nil if false' \
+  -- check_overload_equivalent_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "two overloads each as strict as the other are both kept, and the first one written answers" "$MUT_SEM" \
+  '          if DeclarationOrder.equivalent?(a_def, l[at], self, yields)' \
+  '          if false' \
+  -- check_overload_equivalent_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an external variable's setter is not added" "$MUT_SEM" \
   "    lib_type.funs << setter_fun" \

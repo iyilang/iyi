@@ -1,0 +1,19 @@
+# An alias of a union is that union, not a generic: hosted lookup_type resolves
+# it to (Box(Int32) | Box(String)), which binds no parameters.
+trait Show
+  abstract def show : String
+end
+
+struct Box(T)
+end
+
+struct Pair(A, B)
+end
+
+alias U = Box(Int32) | Box(String)
+
+impl Show for U(T) forall T
+  def show : String
+    "shown"
+  end
+end

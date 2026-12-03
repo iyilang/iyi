@@ -1,0 +1,10 @@
+# A constant's value is typed where a read first types it (hosted type_assign(Path) only binds it), so its symbol is
+# numbered after `:first`, not where the constant is written.
+USED = :used_const
+
+def f : Symbol
+  :in_def
+end
+
+a = :first
+c = USED

@@ -1,0 +1,13 @@
+# A lib whose call is typed but never lowered is still used, and its `ldflags:` is still on hosted's link
+# line: the native linker, which takes no ldflags, refuses it by name.
+@[Unsafe("declares a C function the compiler does not check")]
+@[Link(ldflags: "-lzzznonexistent")]
+lib LibLinkFlags
+  fun getpid : Int32
+end
+
+x = nil
+if x
+  LibLinkFlags.getpid
+end
+puts "typed, not lowered"

@@ -1,0 +1,24 @@
+# `self` in a written return type is the receiver (hosted call.cr 1609-1617 reads it with
+# `self_type: context.instantiated_type.instance_type`): an inherited class method's
+# `Array(self)` is the subclass's array, and the prelude's `Enum.values : Array(self)` is
+# the enum's own. The port read it in the defining type and refused both.
+class Base
+  def self.all : Array(self)
+    list = [] of self
+    list
+  end
+end
+
+class Child < Base
+end
+
+enum Level
+  Debug
+  Info
+  Warn
+end
+
+puts Child.all.size
+puts Base.all.size
+Level.values.each { |level| puts level.to_s }
+puts Level.names.size

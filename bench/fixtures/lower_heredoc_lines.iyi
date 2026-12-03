@@ -1,0 +1,48 @@
+# Heredoc bodies follow the line their openers are on, in the openers' order, and a body's text may hold its
+# terminator's letters; a backslash between string literals continues one string.
+@[Unsafe("the fixture prints string literals through LibC.puts")]
+class String
+  def bytesize : Int32
+    value = @bytesize
+    value
+  end
+
+  def to_unsafe : UInt8*
+    pointerof(@c)
+  end
+end
+
+lib LibC
+  fun puts(s : UInt8*) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+def show(a : String, b : String) : Nil
+  LibC.puts(a.to_unsafe)
+  LibC.puts(b.to_unsafe)
+end
+
+LibC.puts(<<-B.to_unsafe)
+  code after the opener
+  B
+show(<<-A, <<-D)
+  first body
+  A
+  second body
+  D
+LibC.puts(<<-A.to_unsafe)
+  An apple A day
+  A
+LibC.puts(<<-USAGE.to_unsafe)
+  see USAGE here
+  USAGE
+LibC.puts(<<-W.to_unsafe)
+
+  a blank first line
+  W
+s = "con" \
+    "tin" \
+    "ued"
+LibC.puts(s.to_unsafe)
+LibC.exit(<<-E.bytesize &+ s.bytesize)
+E

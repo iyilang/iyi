@@ -1,0 +1,9 @@
+# `extend M` includes M in the class's metaclass, which must then implement M's abstract
+# defs as class methods (hosted checker: the metaclass is one of M's including types).
+module Greeter
+  abstract def greet : Int32
+end
+
+class Host
+  extend Greeter
+end

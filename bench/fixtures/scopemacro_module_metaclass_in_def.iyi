@@ -1,0 +1,10 @@
+# A receiverless call in a module's class method that neither the module's macros nor any def answers: hosted
+# call_error.cr raise_undefined_method names the scope, a module's metaclass, as types.cr MetaclassType#initialize
+# names it, "M:Module" (a class's metaclass is "C.class"): "undefined method 'absent' for M:Module".
+module M
+  def self.go : Int32
+    absent 1, 2
+  end
+end
+
+M.go

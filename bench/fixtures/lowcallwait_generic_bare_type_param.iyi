@@ -1,0 +1,22 @@
+# A class method called through the bare generic name (`Cell.width` inside `Cell(T)`) has no instance, so `T` is
+# bound to nothing there. Hosted refuses the read (type_lookup.cr check_cant_infer_generic_type_parameter):
+# "can't infer the type parameter T for the generic class Cell(T). Please provide it explicitly". The port refuses
+# it by the same name.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Cell(T)
+  def initialize(@value : T)
+  end
+
+  def self.width : Int32
+    sizeof(T)
+  end
+
+  def width : Int32
+    Cell.width
+  end
+end
+
+LibC.exit(Cell(Int32).new(1).width)

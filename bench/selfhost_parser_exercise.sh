@@ -783,6 +783,7 @@ for fixture in \
   "$REPO"/bench/fixtures/expr_blocks.iyi \
   "$REPO"/bench/fixtures/expr_multi_assign.iyi \
   "$REPO"/bench/fixtures/expr_case_when.iyi \
+  "$REPO"/bench/fixtures/expr_case_in_predicate.iyi \
   "$REPO"/bench/fixtures/expr_asm.iyi \
   "$REPO"/bench/fixtures/expr_select.iyi \
   "$REPO"/bench/fixtures/decl_classes_and_structs.iyi \
@@ -806,6 +807,7 @@ for fixture in \
   "$REPO"/bench/fixtures/syntax_control_keyword_names.iyi \
   "$REPO"/bench/fixtures/syntax_type_list_then_call.iyi \
   "$REPO"/bench/fixtures/syntax_heredoc_command_and_folds.iyi \
+  "$REPO"/bench/fixtures/syntax_heredoc_lines.iyi \
   "$REPO"/bench/fixtures/syntax_block_unpacks.iyi \
   "$REPO"/bench/fixtures/syntax_named_forward_block.iyi \
   "$REPO"/bench/fixtures/syntax_call_spans.iyi \
@@ -1245,6 +1247,7 @@ refusal_text_sources=(
   '->Foo.'
   'def 1'
   'macro 1'
+  'x = "a#{<<-A}b"'
 )
 refusal_texts=(
   "a space is mandatory between ':' and return type"
@@ -1252,6 +1255,7 @@ refusal_texts=(
   "expecting a name after 'def', not the end of the file"
   "expecting a name after 'def', not '1'"
   "expecting a name after 'macro', not '1'"
+  "heredoc cannot be used inside interpolation"
 )
 for i in "${!refusal_text_sources[@]}"; do
   bad="${refusal_text_sources[$i]}"
@@ -1707,6 +1711,105 @@ else
   status=1
 fi
 
+echo "== Case arms: both parsers give each row the same verdict and the hosted first error line"
+# Each row is a source and its expectation (parse_case, parser.cr 4344-4459; check_valid_exhaustive_expression 4461-4486;
+# add_when_exp and when_exp_constant? 4488-4520). A constant arm written twice is refused by value (`1.0` and `1.00`).
+caseparse_sources=(
+  $'x = 1\ncase x\nin Int32 then 1\nelse 2\nend\n'
+  $'x = 1\ncase x\nwhen 1 then 1\nin Int32 then 2\nend\n'
+  $'x = 1\ncase x\nin Int32 then 1\nwhen 1 then 2\nend\n'
+  $'x = 1\ncase x\nin Int32 then 1\nin Int32 then 2\nend\n'
+  $'x = 1\ncase x\nwhen 1 then 1\nwhen 1 then 2\nend\n'
+  $'x = 1\ncase x\nwhen 1.0 then 1\nwhen 1.00 then 2\nend\n'
+  $'x = 1\ncase x\nin 1 then 1\nend\n'
+  $'x = 1\ny = 2\ncase x\nin y.foo then 1\nend\n'
+  $'x = 1\ncase x\nin Int32 | Char then 1\nend\n'
+  $'x = 1\ncase x\nin .foo then 1\nend\n'
+  $'x = 1\ny = [1]\ncase {x, *y}\nin {Int32, Int32} then 1\nend\n'
+  $'case\nin Int32 then 1\nend\n'
+  $'x = 1\ny = 2\ncase {x, y}\nin {Int32, Char} then 1\nin {Int32, Char} then 2\nend\n'
+  $'x = 1\ncase x\nin Int32 then 1\nin .red? then 2\nin Char.class, Array(Int32), true, nil then 3\nend\n'
+  $'x = 1\ncase x\nwhen 1, 2 then 1\nwhen 1.0 then 2\nend\n'
+)
+caseparse_expect=(
+  "REFUSE 4 exhaustive case (case ... in) doesn't allow an 'else'"
+  "REFUSE 4 expected 'when', not 'in'"
+  "REFUSE 4 expected 'in', not 'when'"
+  "REFUSE 4 duplicate when Int32 in case"
+  "REFUSE 4 duplicate when 1 in case"
+  "REFUSE 4 duplicate when 1.00 in case"
+  "REFUSE 3 \`in 1\` matches a value, and \`in\` matches types"
+  "REFUSE 4 expression of exhaustive case (case ... in) must be a constant"
+  "REFUSE 3 expression of exhaustive case (case ... in) must be a constant"
+  "REFUSE 3 expression of exhaustive case (case ... in) must be a constant"
+  "REFUSE 4 splat is not allowed inside case expression"
+  "REFUSE 2 exhaustive case (case ... in) requires a case expression (case exp; in ..)"
+  "REFUSE 5 duplicate when {Int32, Char} in case"
+  ACCEPT ACCEPT
+)
+caseparse_dir="$WORK/caseparse"
+rm -rf "$caseparse_dir" && mkdir -p "$caseparse_dir"
+: > "$caseparse_dir/list.txt"
+for i in "${!caseparse_sources[@]}"; do
+  printf '%s\n' "${caseparse_sources[$i]}" > "$caseparse_dir/row_$i.iyi"
+  echo "$WORK_NATIVE/caseparse/row_$i.iyi" >> "$caseparse_dir/list.txt"
+done
+"$WORK/exercise-plain$EXE" --verdicts "$WORK_NATIVE/caseparse/list.txt" > "$caseparse_dir/port.all" 2> "$caseparse_dir/port.err" || true
+awk '/^(ACCEPT|REFUSE) /' "$caseparse_dir/port.all" > "$caseparse_dir/port.txt"
+"$WORK/dump_hosted$EXE" --verdicts "$WORK_NATIVE/caseparse/list.txt" > "$caseparse_dir/hosted.all" 2> "$caseparse_dir/hosted.err" || true
+awk '/^(ACCEPT|REFUSE) /' "$caseparse_dir/hosted.all" > "$caseparse_dir/hosted.txt"
+if verdict_rows_check "$caseparse_dir/port.txt" caseparse_sources caseparse_expect; then
+  echo "  port: each of ${#caseparse_sources[@]} case rows has its expected verdict and first error line"
+else
+  echo "  port case rows disagree with the expectations"
+  status=1
+fi
+if verdict_rows_check "$caseparse_dir/hosted.txt" caseparse_sources caseparse_expect; then
+  echo "  hosted: the same rows hold"
+else
+  echo "  hosted case rows do not hold: the expectations are wrong"
+  status=1
+fi
+
+echo "== macro method_missing: both parsers refuse it at its name with the same line, column and text"
+# parser.cr check_iyi_method_missing (SPEC.md III.3). A def of that name, and a macro whose name only starts with it, parse.
+# The verdict lines (message joined onto one line, after the line and column) must be byte-equal between the two parsers.
+mm_sources=(
+  $'class A\n  macro method_missing(call)\n  end\nend\n'
+  $'macro method_missing\nend\n'
+  $'class A\n  macro method_missing2(call)\n  end\nend\n'
+  $'def method_missing(call)\nend\n'
+)
+mm_expect=(
+  "REFUSE 2 \`method_missing\` doesn't exist in iyi  It needs a method set that is open to names nobody declared, and R-3 closes that"
+  "REFUSE 1 \`method_missing\` doesn't exist in iyi"
+  ACCEPT ACCEPT
+)
+mm_dir="$WORK/methodmissing"
+rm -rf "$mm_dir" && mkdir -p "$mm_dir"
+: > "$mm_dir/list.txt"
+for i in "${!mm_sources[@]}"; do
+  printf '%s\n' "${mm_sources[$i]}" > "$mm_dir/row_$i.iyi"
+  echo "$WORK_NATIVE/methodmissing/row_$i.iyi" >> "$mm_dir/list.txt"
+done
+"$WORK/exercise-plain$EXE" --verdicts "$WORK_NATIVE/methodmissing/list.txt" > "$mm_dir/port.all" 2> "$mm_dir/port.err" || true
+awk '/^(ACCEPT|REFUSE) /' "$mm_dir/port.all" > "$mm_dir/port.txt"
+"$WORK/dump_hosted$EXE" --verdicts "$WORK_NATIVE/methodmissing/list.txt" > "$mm_dir/hosted.all" 2> "$mm_dir/hosted.err" || true
+awk '/^(ACCEPT|REFUSE) /' "$mm_dir/hosted.all" > "$mm_dir/hosted.txt"
+if verdict_rows_check "$mm_dir/hosted.txt" mm_sources mm_expect; then
+  echo "  hosted: each of ${#mm_sources[@]} rows has its expected verdict and first error line"
+else
+  echo "  hosted method_missing rows do not hold: the expectations are wrong"
+  status=1
+fi
+if verdict_rows_check "$mm_dir/port.txt" mm_sources mm_expect && cmp -s "$mm_dir/port.txt" "$mm_dir/hosted.txt"; then
+  echo "  port: the same rows, byte-equal to hosted's verdict lines"
+else
+  echo "  port method_missing rows differ from the hosted parser"
+  diff "$mm_dir/hosted.txt" "$mm_dir/port.txt"
+  status=1
+fi
+
 echo "== Whole corpus: every tracked .iyi under src, samples and bench, by both parsers' verdicts (accepted or refused only)"
 # No other check in this gate runs the port's parser over the tracked corpus: the parity loops use a fixed list, and the
 # sample gates compile samples/iyi with the hosted compiler. One process per parser covers the whole list.
@@ -1950,6 +2053,7 @@ new_fixtures_match() {
     "$REPO"/bench/fixtures/syntax_type_list_then_call.iyi \
     "$REPO"/bench/fixtures/syntax_control_keyword_names.iyi \
     "$REPO"/bench/fixtures/syntax_heredoc_command_and_folds.iyi \
+    "$REPO"/bench/fixtures/syntax_heredoc_lines.iyi \
     "$REPO"/bench/fixtures/syntax_call_spans.iyi \
     "$REPO"/bench/fixtures/syntax_begin_shorthand_and_comma_lines.iyi; do
     if ! fixture_native="$(native_path "$fixture")"; then
@@ -2006,8 +2110,8 @@ run_proof_in "mutation 22: a literal interpolation is not folded into the string
 run_proof_in "mutation 23: a command literal is not a backtick call" "$PARSER" \
   "    return node unless kind == DelimiterKind::COMMAND" "    return node"
 run_proof_in "mutation 24: a heredoc is not read with its indent removed" "$PARSER" \
-  $'if delimiter_state.kind == DelimiterKind::HEREDOC\n      return StringInterpolation' \
-  $'if false && delimiter_state.kind == DelimiterKind::HEREDOC\n      return StringInterpolation'
+  "      expressions = remove_heredoc_indent(pieces, delimiter_state.heredoc_indent)" \
+  "      expressions = remove_heredoc_indent(pieces, 0)"
 run_proof_in "mutation 25: a begin block gets the paren keyword" "$PARSER" \
   "      node.keyword = Expressions::Keyword::Begin" "      node.keyword = Expressions::Keyword::Paren"
 run_proof_in "mutation 26: &.name with a local of that name reads the local" "$PARSER" \
@@ -2305,6 +2409,70 @@ prove_mutation "mutation 66: a string-keyed named tuple is refused, found by the
   '        return parse_named_tuple(location, first_key.value)' \
   '        syntax_error("a named tuple has no string name", @token.location)' -- corpus_hold || status=1
 
+# caseparse_hold: a mutant's verdicts over the case rows. Caught when a row disagrees with its expectation.
+caseparse_hold() {
+  if ! build_mutant_exercise; then
+    invalid_mutant "parser exercise failed to build"
+    return $?
+  fi
+  "$WORK/mut-exercise$EXE" --verdicts "$WORK_NATIVE/caseparse/list.txt" > "$WORK/caseparse-mut.all" 2> "$WORK/caseparse-mut.err" || true
+  awk '/^(ACCEPT|REFUSE) /' "$WORK/caseparse-mut.all" > "$WORK/caseparse-mut.txt"
+  verdict_rows_check "$WORK/caseparse-mut.txt" caseparse_sources caseparse_expect
+}
+# Mutation 67: an exhaustive case takes an `else` (parser.cr 4436-4438).
+prove_mutation "mutation 67: an exhaustive case takes an else" "$PARSER" \
+  '        if exhaustive == true' \
+  '        if false' -- caseparse_hold || status=1
+# Mutation 68: an `in` arm after a `when` arm is taken (parser.cr 4361-4362).
+prove_mutation "mutation 68: in and when arms mix" "$PARSER" \
+  '        elsif !exhaustive && @token.keyword == Keyword::IN' \
+  '        elsif false' -- caseparse_hold || status=1
+# Mutation 69: a constant arm written twice is taken (add_when_exp, parser.cr 4488-4497).
+prove_mutation "mutation 69: a duplicate arm is taken" "$PARSER" \
+  '    return unless when_exp_constant?(exp)' \
+  '    return' -- caseparse_hold || status=1
+# Mutation 70: any expression is an `in` pattern (check_valid_exhaustive_expression, parser.cr 4461-4486).
+prove_mutation "mutation 70: in patterns are not validated" "$PARSER" \
+  '  def check_valid_exhaustive_expression(exp : ASTNode) : Nil' \
+  $'  def check_valid_exhaustive_expression(exp : ASTNode) : Nil\n    return' -- caseparse_hold || status=1
+# Mutation 71: a splat in a tuple subject is taken (parser.cr 4375).
+prove_mutation "mutation 71: a tuple subject takes a splat" "$PARSER" \
+  '          if cond.as(TupleLiteral).elements.any?(&.is_a?(Splat))' \
+  '          if false' -- caseparse_hold || status=1
+# Mutations 72-77: a heredoc's body is read after its opener's line, in order (hosted Parser#next_token and
+# consume_heredocs), with the line break that ends that line kept apart from the body, an empty body ended at once,
+# its terminator's letters read as text inside it, and no heredoc inside an interpolation.
+run_proof_in "mutation 72: a heredoc's body is not read after its opener's line" "$PARSER" \
+  "    if @token.type == TokenKind::NEWLINE && !@consuming_heredocs && !@heredocs.empty?" \
+  "    if false"
+run_proof_in "mutation 73: two heredocs opened on one line are read in reverse" "$PARSER" \
+  "    heredocs.each_with_index do |heredoc, index|" \
+  "    heredocs.reversed.each_with_index do |heredoc, index|"
+run_proof_in "mutation 74: the line break after a heredoc's opener takes the blank lines after it" "$LEXER" \
+  "    return unless @heredocs_waiting == 0" \
+  "    nil"
+run_proof_in "mutation 75: an empty heredoc's terminator is read as its text" "$LEXER" \
+  "    if @token.type == TokenKind::NEWLINE && delimiter_state.kind == DelimiterKind::HEREDOC && check_heredoc_end(delimiter_state)" \
+  "    if false"
+run_proof_in "mutation 76: a heredoc's terminator letters inside its body end it" "$LEXER" \
+  $'      if delimiter_state.kind == DelimiterKind::HEREDOC\n        # A heredoc ends only' \
+  $'      if false\n        # A heredoc ends only'
+prove_mutation "mutation 77: a heredoc inside an interpolation is taken" "$PARSER" \
+  '      syntax_error("heredoc cannot be used inside interpolation", location) if @inside_interpolation' \
+  '      nil' -- refusal_text_hold || status=1
+# Mutation 78: `macro method_missing` parses (parser.cr check_iyi_method_missing).
+methodmissing_hold() {
+  if ! build_mutant_exercise; then
+    invalid_mutant "parser exercise failed to build"
+    return $?
+  fi
+  "$WORK/mut-exercise$EXE" --verdicts "$WORK_NATIVE/methodmissing/list.txt" > "$WORK/methodmissing-mut.all" 2> "$WORK/methodmissing-mut.err" || true
+  awk '/^(ACCEPT|REFUSE) /' "$WORK/methodmissing-mut.all" > "$WORK/methodmissing-mut.txt"
+  verdict_rows_check "$WORK/methodmissing-mut.txt" mm_sources mm_expect
+}
+prove_mutation "mutation 78: macro method_missing parses" "$PARSER" \
+  '    return unless name == "method_missing"' \
+  '    return' -- methodmissing_hold || status=1
 echo
 echo "== Rebuilding and running restored parser exercise"
 "$IYI" build --release -o "$WORK_NATIVE/exercise-restored$EXE" "$REPO_NATIVE/bench/selfhost_parser_exercise.iyi"

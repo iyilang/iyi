@@ -1,0 +1,210 @@
+@[Unsafe("declares the external process exit")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class First
+  def visit(&)
+    yield 4
+    11
+  end
+
+  def yielded(&)
+    yield 4
+  end
+
+  def yield_number(&)
+    yield 4
+  end
+
+  def visit_with(value : Int32 | Bool, &)
+    yield value
+    value
+  end
+
+  def plain : Int32
+    3
+  end
+end
+
+class Second
+  def visit(&)
+    yield true
+    false
+  end
+
+  def yielded(&)
+    yield true
+  end
+
+  def yield_number(&)
+    yield 8
+  end
+
+  def visit_with(value : Int32 | Bool, &)
+    yield value
+    value.is_a?(Int32) ? 9 : true
+  end
+
+  def plain : Int32
+    5
+  end
+end
+
+def union_receiver(first : Bool) : First | Second
+  first ? First.new : Second.new
+end
+
+def union_visit(first : Bool, stop : Bool) : Int32
+  value = union_receiver(first).visit do |item|
+    if item.is_a?(Int32)
+      break 42 if stop
+      item
+    else
+      break 99 if stop
+      item
+    end
+  end
+  value.is_a?(Int32) ? value : (value ? 88 : 22)
+end
+
+class Trace
+  def initialize
+    @steps = 0
+  end
+
+  def receiver(first : Bool) : First | Second
+    @steps = @steps &* 10 &+ 1
+    union_receiver(first)
+  end
+
+  def argument(integer : Bool) : Int32 | Bool
+    @steps = @steps &* 10 &+ 2
+    integer ? 5 : false
+  end
+
+  def steps : Int32
+    @steps
+  end
+end
+
+def union_with_argument(first : Bool, integer : Bool) : Int32
+  trace = Trace.new
+  seen = 0
+  value = trace.receiver(first).visit_with(trace.argument(integer)) do |item|
+    seen = item.is_a?(Int32) ? item : 70
+  end
+  return 0 unless trace.steps == 12
+  code = value.is_a?(Int32) ? value : (value ? 80 : 60)
+  seen &+ code
+end
+
+def union_discarded(first : Bool) : Int32
+  count = 0
+  union_receiver(first).visit { count = count &+ 1 }
+  count
+end
+
+def union_yielded(first : Bool) : Int32
+  value = union_receiver(first).yielded do |item|
+    next item &+ 1 if item.is_a?(Int32)
+    next 6
+  end
+  value
+end
+
+def union_yielded_type(first : Bool) : Int32
+  value = union_receiver(first).yielded { |item| item }
+  value.is_a?(Int32) ? value : (value ? 90 : 0)
+end
+
+def recursive_yield(count : Int32, first : Bool) : Int32
+  if count == 0
+    union_yielded_type(first)
+  else
+    recursive_yield(count &- 1, first)
+  end
+end
+
+def union_forward(first : Bool, &block : Int32 -> Int32) : Int32
+  union_receiver(first).yield_number(&block)
+end
+
+def union_nil_break(first : Bool, stop : Bool) : Int32
+  value = union_receiver(first).visit { break if stop }
+  return 40 if value.nil?
+  value.is_a?(Int32) ? value : (value ? 33 : 22)
+end
+
+class Parent
+  def visit(&)
+    yield 7
+    13
+  end
+end
+
+class Child < Parent
+  def visit(&)
+    yield 8
+    true
+  end
+end
+
+def virtual_receiver(parent : Bool) : Parent
+  parent ? Parent.new : Child.new
+end
+
+def virtual_visit(parent : Bool, stop : Bool) : Int32
+  value = virtual_receiver(parent).visit do |item|
+    break 30 &+ item if stop
+    item &+ 1
+  end
+  value.is_a?(Int32) ? value : (value ? 44 : 0)
+end
+
+def early_return(parent : Bool) : Int32
+  virtual_receiver(parent).visit do |item|
+    return item &+ 50 if item > 0
+    item
+  end
+  0
+end
+
+def only_return(parent : Bool) : Int32
+  virtual_receiver(parent).visit { |item| return item &+ 60 }
+  0
+end
+
+LibC.exit(1) unless union_visit(true, false) == 11
+LibC.exit(2) unless union_visit(false, false) == 22
+LibC.exit(3) unless union_visit(true, true) == 42
+LibC.exit(4) unless union_visit(false, true) == 99
+LibC.exit(5) unless virtual_visit(true, false) == 13
+LibC.exit(6) unless virtual_visit(false, false) == 44
+LibC.exit(7) unless virtual_visit(true, true) == 37
+LibC.exit(8) unless virtual_visit(false, true) == 38
+LibC.exit(9) unless early_return(true) == 57
+LibC.exit(13) unless union_with_argument(true, true) == 10
+LibC.exit(14) unless union_with_argument(true, false) == 130
+LibC.exit(15) unless union_with_argument(false, true) == 14
+LibC.exit(16) unless union_with_argument(false, false) == 150
+LibC.exit(17) unless union_discarded(true) == 1
+LibC.exit(18) unless union_discarded(false) == 1
+LibC.exit(19) unless only_return(true) == 67
+LibC.exit(20) unless only_return(false) == 68
+LibC.exit(21) unless union_yielded(true) == 5
+LibC.exit(22) unless union_yielded(false) == 6
+LibC.exit(23) unless union_nil_break(true, true) == 40
+LibC.exit(24) unless union_nil_break(false, true) == 40
+LibC.exit(25) unless union_nil_break(true, false) == 11
+LibC.exit(26) unless union_nil_break(false, false) == 22
+LibC.exit(27) unless union_yielded_type(true) == 4
+LibC.exit(28) unless union_yielded_type(false) == 90
+LibC.exit(29) unless recursive_yield(1, true) == 4
+LibC.exit(30) unless recursive_yield(1, false) == 90
+LibC.exit(31) unless union_forward(true) { |item| item &+ 1 } == 5
+LibC.exit(32) unless union_forward(false) { |item| item &+ 2 } == 10
+LibC.exit(10) unless early_return(false) == 58
+LibC.exit(11) unless union_receiver(true).plain == 3
+LibC.exit(12) unless union_receiver(false).plain == 5
+LibC.exit(0)

@@ -1,0 +1,17 @@
+# A replaced declaration declares nothing: the kept literal of @@x is declared at its assignment, after @@y, so the
+# hosted module lists A::y before A::x.
+class A
+  @@x : Int32 = 1
+  @@y : Int32 = @@x &+ 10
+  @@x = 2
+
+  def self.y : Int32
+    @@y
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(A.y)

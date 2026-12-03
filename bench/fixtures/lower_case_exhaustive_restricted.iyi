@@ -1,0 +1,18 @@
+# An exhaustive case on a parameter restricted to part of a union. The definition
+# probe types `g` with the whole restriction, and the `if false` below with a Char;
+# the hosted cleanup walks neither (cleanup_transformer.cr:2175-2217), so only the
+# live `g(Int32)` is checked, and its `in Int32` covers the subject.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+def g(v : Int32 | Char) : Int32
+  case v
+  in Int32 then v
+  end
+end
+
+if false
+  g('a')
+end
+LibC.exit(g(5))

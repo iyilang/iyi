@@ -24,21 +24,29 @@ module compiler/semantic/new
 # imports it (iyi refuses the cycle). The main visitor calls define_new_methods.
 
 import compiler/foundation/location::{Location}
-import compiler/syntax/ast::{ASTNode, Arg, Assign, Call, Def, DoubleSplat, Expressions, Generic, If, NamedArgument, Nop, Path, RespondsTo, Splat, Var, Visibility}
+import compiler/syntax/ast::{ASTNode, Arg, Assign, Block, Call, Def, DoubleSplat, Expressions, Generic, If, NamedArgument, Nop, Path, RespondsTo, Splat, Var, Visibility, Yield}
+import compiler/semantic/match::{CallMatch}
 import compiler/semantic/method_lookup::{MethodLookup}
-import compiler/semantic/top_level::{GenericClassType, ModuleType, NamedType, NonGenericClassType, SemanticProgram, Type}
+import compiler/semantic/top_level::{DeclarationOrder, GenericClassType, ModuleType, NamedType, NonGenericClassType, SemanticProgram, Type}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType}
 
 # The receiverless allocation uses the instantiated constructor scope, so its
-# result is the same instance type as an explicit generic receiver.
-pub def allocate_call(type_name : String, type_vars : Array(String)?, splat_index : Int32?) : Call
-  Call.new(nil, "allocate")
+# result is the same instance type as an explicit generic receiver. Hosted
+# writes `Cell(T).allocate` when the `new` is made for the generic class itself
+# (new.cr:153-163) and a bare `allocate` otherwise; *generic_receiver* records which.
+pub def allocate_call(generic_receiver : Bool) : Call
+  call = Call.new(nil, "allocate")
+  call.generic_receiver = generic_receiver
+  call
 end
 
 # The body of a generated `new` (the hosted fill_body_from_initialize): allocate,
 # call initialize with the arguments, add the finalizer, and yield the object. The
-# arguments after a splat go to initialize by name.
-pub def fill_body_from_initialize(new_def : Def, type_name : String, type_vars : Array(String)?, type_splat_index : Int32?, located : ASTNode? = nil) : Nil
-  alloc = allocate_call(type_name, type_vars, type_splat_index)
+# arguments after a splat go to initialize by name. A `new` whose initialize yields
+# (`yield_arity` is the initialize's hosted block_arity) and has no block parameter to
+# forward calls it with a block that yields what it is given (new.cr:201-206).
+pub def fill_body_from_initialize(new_def : Def, generic_receiver : Bool, yield_arity : Int32?, located : ASTNode? = nil) : Nil
+  alloc = allocate_call(generic_receiver)
   splat_index = new_def.splat_index
   new_vars = [] of ASTNode
   named_args : Array(NamedArgument)? = nil
@@ -67,6 +75,15 @@ pub def fill_body_from_initialize(new_def : Def, type_name : String, type_vars :
 
   init = Call.new(Var.new("_"), "initialize", new_vars)
   init.named_args = named_args
+  if (arity = yield_arity) && new_def.block_arg.nil?
+    block_args = [] of Var
+    yielded = [] of ASTNode
+    arity.times do |i|
+      block_args << Var.new("_arg#{i}")
+      yielded << Var.new("_arg#{i}")
+    end
+    init.block = Block.new(block_args, Yield.new(yielded))
+  end
   if ba = new_def.block_arg
     init.block_arg = Var.new(ba.name)
   end
@@ -94,7 +111,9 @@ end
 
 # Hosted Def#expand_new_default_arguments (new.cr:255-344). Allocate first,
 # then forward the written arguments; initialize evaluates omitted defaults.
-pub def expand_new_default_arguments(definition : Def, given : Int32, named_args : Array(NamedArgument)?) : Def
+# *generic_receiver*: the call's receiver is the uninstantiated generic class
+# (hosted passes `self_type.instance_type`, a GenericClassType, call.cr:1686).
+pub def expand_new_default_arguments(definition : Def, given : Int32, named_args : Array(NamedArgument)?, generic_receiver : Bool) : Def
   args = [] of Arg
   splat_index = definition.splat_index
   before = given
@@ -132,9 +151,13 @@ pub def expand_new_default_arguments(definition : Def, given : Int32, named_args
     block_arg = ba.clone.as(Arg)
   end
   expansion = Def.new(name, args, Nop.new, nil, block_arg, nil, false, false, forward_index, nil, nil, definition.uses_block_arg)
+  # Hosted expand_default_arguments keeps the def's free variables (default_arguments.cr 154).
+  expansion.free_vars = definition.free_vars
   expansion.at(definition)
   expansion.visibility = definition.visibility
-  fill_body_from_initialize(expansion, "", nil, nil, definition)
+  # Hosted new.cr:323 copies the annotations: `@[NoPreempt]` stays on the expansion.
+  expansion.no_preempt = definition.no_preempt
+  fill_body_from_initialize(expansion, generic_receiver, DeclarationOrder.block_arity(definition), definition)
   if index = forward_index
     expansion.splat_index = nil
     expansion.args.delete_at(index)
@@ -184,90 +207,158 @@ pub def builtin_for_new?(program : SemanticProgram, type : Type) : Bool
   end
 end
 
-# The default `new` for one non-generic class with no initialize in its ancestry. A
-# class whose ancestry has an initialize takes that one through the lookup walk, so
-# nothing is added. A generic class is handled by its own expansion (see
-# define_new_methods) and not given a default here.
-pub def define_default_new_single(program : SemanticProgram, type : NonGenericClassType) : Nil
-  return if builtin_for_new?(program, type)
-  inits = MethodLookup.all_defs(type, "initialize", [] of Def)
-  news = MethodLookup.all_defs(type.metaclass, "new", [] of Def)
-  if inits.empty? && news.empty?
-    loc : Location? = nil
-    if locs = type.locations
-      loc = locs[0] if locs.size > 0
-    end
-    type.metaclass.add_def(argless_new(loc))
-    type.add_def(argless_initialize(loc))
+# The `new`s a type's ancestry defines, as the hosted lookup for a default `new` walks it
+# (`lookup_defs("new", lookup_ancestors_for_new: true)`, types.cr:562-585): the type's own metaclass,
+# then each parent of the instance type, included modules too, through its metaclass, up to the first
+# that has any. A generic instance parent (`< Base(T)`, `include Mod(T)`) reads its generic type's
+# metaclass defs. The type's own list is copied: the caller adds to it while it reads the result.
+def ancestry_news(type : ModuleType) : Array(Def)
+  if news = type.metaclass.defs["new"]?
+    return news.dup unless news.empty?
   end
-  nil
-end
-
-# Hosted new.cr:87-104 copies initializers only from the first ancestor that
-# defines them, not from every ancestor with an initializer.
-pub def first_initializer_defs(type : ModuleType) : Array(Def)
-  if own = type.defs["initialize"]?
-    return own unless own.empty?
-  end
-  MethodLookup.parents_of(type).each do |parent|
+  type.parents.each do |listed|
+    parent = listed
+    parent = listed.as(GenericInstanceType).generic_type if listed.is_a?(GenericInstanceType)
     next unless parent.is_a?(ModuleType)
-    found = first_initializer_defs(parent.as(ModuleType))
+    found = ancestry_news(parent.as(ModuleType))
     return found unless found.empty?
   end
   [] of Def
 end
 
-# Hosted define_default_new_single gives a generic class its own new, even
-# when an ancestor already has one, by copying inherited initializers.
-pub def define_default_generic_new(program : SemanticProgram, type : GenericClassType) : Nil
-  return if builtin_for_new?(program, type)
-  own_inits = type.defs["initialize"]?
-  return if own_inits && !own_inits.empty?
-  inits = first_initializer_defs(type)
-  if !inits.empty?
-    inits.each do |init|
-      existing = type.metaclass.defs["new"]?
-      skip = false
-      if existing
-        existing.each do |definition|
-          skip = true if type.metaclass.same_def_signature?(definition, init)
-        end
-      end
-      next if skip
-      made = Def.new("new", init.args.map { |arg| arg.clone.as(Arg) }, Nop.new)
-      made.location = init.location
-      made.splat_index = init.splat_index
-      made.double_splat = init.double_splat
-      made.block_arg = init.block_arg
-      made.visibility = Visibility::Public
-      fill_body_from_initialize(made, type.name, type.type_vars, type.splat_index)
-      type.metaclass.add_def(made)
-      program.record_generated_new(made)
-    end
-    return
-  end
-  own_news = type.metaclass.defs["new"]?
-  if own_news
-    own_news.each do |definition|
-      return if definition.args.empty?
+# Whether a generic class instance is among the ancestors (hosted `type.ancestors.any?(GenericClassInstanceType)`,
+# new.cr:71): `< Base(Int32)`, directly or through a superclass. Before a type system is installed the program
+# holds such a superclass as the generic class itself (lookup_generic_superclass), which is never a parent
+# otherwise. An included `Mod(T)` is a module instance and does not count.
+def generic_class_instance_ancestor?(parents : Array(Type)) : Bool
+  parents.each do |parent|
+    return true if parent.is_a?(GenericClassInstanceType) || parent.is_a?(GenericClassType)
+    if parent.is_a?(ModuleType)
+      return true if generic_class_instance_ancestor?(parent.as(ModuleType).parents)
+    elsif parent.is_a?(GenericInstanceType)
+      return true if generic_class_instance_ancestor?(parent.as(GenericInstanceType).parents)
     end
   end
+  false
+end
+
+# Hosted Def#has_any_args? (ast.cr): a parameter, or a block (a block parameter or a yield).
+def has_any_args?(definition : Def) : Bool
+  !definition.args.empty? || CallMatch.yields?(definition)
+end
+
+# Whether the type's metaclass already has a `new` of this signature.
+def same_signature_new?(type : ModuleType, definition : Def) : Bool
+  if existing = type.metaclass.defs["new"]?
+    existing.each do |other|
+      return true if type.metaclass.same_def_signature?(other, definition)
+    end
+  end
+  false
+end
+
+# The argless `new` and `initialize` (hosted new.cr:52-59 and 81-84). The `new` is a generated one, as the
+# hosted Def.argless_new sets `new`, so no subclass copies it as a written `new`.
+def add_argless_pair(program : SemanticProgram, type : ModuleType) : Nil
   loc : Location? = nil
   if locs = type.locations
     loc = locs[0] if locs.size > 0
   end
-  type.metaclass.add_def(argless_new(loc))
+  made = argless_new(loc)
+  type.metaclass.add_def(made)
+  program.record_generated_new(made)
   type.add_def(argless_initialize(loc))
+  nil
+end
+
+# Hosted new.cr:87-104 copies initializers only from the first ancestor that
+# defines them, not from every ancestor with an initializer. A generic instance
+# parent reads its generic type's defs (hosted delegates `defs` to generic_type).
+pub def first_initializer_defs(type : ModuleType) : Array(Def)
+  if own = type.defs["initialize"]?
+    return own unless own.empty?
+  end
+  MethodLookup.parents_of(type).each do |listed|
+    ancestor = listed
+    ancestor = listed.as(GenericInstanceType).generic_type if listed.is_a?(GenericInstanceType)
+    next unless ancestor.is_a?(ModuleType)
+    found = first_initializer_defs(ancestor.as(ModuleType))
+    return found unless found.empty?
+  end
+  [] of Def
+end
+
+# The default `new` of one class (the hosted define_default_new_single, new.cr:30-120). With neither an
+# initialize nor a `new` in its ancestry, the class gets the argless `new` and `initialize`. A class with no
+# initialize of its own that is generic, or has a generic class instance among its ancestors, owns its `new`s
+# besides (the generated one names `Box(T)`, which an ancestor's cannot): with no initialize in its ancestry,
+# the argless pair (again, for a class that got the first) unless it has an argless `new` of its own; else a
+# `new` from each initialize of the first ancestor that has one, and a copy of each `new` the ancestry lookup
+# found that was written, not generated (new.cr:106-111), its own included, so the copy names its original as
+# the previous def. Any other class reaches its ancestors' `new` through the lookup walk.
+#
+# Hosted runs this once per class; the port reruns it when the program's shape moves (define_new_methods). A
+# rerun leaves a `new` the class already has of that signature in place, so it only adds what is missing.
+pub def define_default_new_single(program : SemanticProgram, type : ModuleType) : Nil
+  return if builtin_for_new?(program, type)
+  rerun = program.new_defaults_done?(type)
+  program.record_new_defaults_done(type)
+  own_inits = type.defs["initialize"]?
+  has_default_self_new = false
+  if own_news = type.metaclass.defs["new"]?
+    own_news.each do |definition|
+      has_default_self_new = true unless has_any_args?(definition)
+    end
+  end
+  inits = first_initializer_defs(type)
+  news = ancestry_news(type)
+  if inits.empty? && news.empty?
+    add_argless_pair(program, type)
+  end
+  return if own_inits && !own_inits.empty?
+  generic = type.is_a?(GenericClassType)
+  return unless generic || generic_class_instance_ancestor?(type.parents)
+  if inits.empty?
+    add_argless_pair(program, type) unless has_default_self_new
+    return
+  end
+  inits.each do |init|
+    next if has_default_self_new && !has_any_args?(init)
+    next if rerun && same_signature_new?(type, init)
+    made = Def.new("new", init.args.map { |arg| arg.clone.as(Arg) }, Nop.new)
+    made.location = init.location
+    made.splat_index = init.splat_index
+    made.double_splat = init.double_splat
+    made.block_arg = init.block_arg
+    # Hosted new.cr 144-148: a captured block (`&source : -> String?` read in the body) is forwarded
+    # as captured, so the `new` binds `source` as its own block argument.
+    made.uses_block_arg = init.uses_block_arg?
+    # Hosted expand_new_signature_from_initialize (new.cr 130-142): the initialize's free variables
+    # and annotations.
+    made.free_vars = init.free_vars
+    made.unsafe_contract = init.unsafe_contract
+    made.no_preempt = init.no_preempt
+    made.visibility = program.new_visibility(init)
+    fill_body_from_initialize(made, generic, DeclarationOrder.block_arity(init))
+    type.metaclass.add_def(made)
+    program.record_generated_new(made)
+  end
+  news.each do |definition|
+    next if program.generated_new?(definition)
+    next if rerun && same_signature_new?(type, definition)
+    # Hosted copies with clone_without_location, which carries `previous` (semantic/ast.cr:245-247).
+    copy = definition.clone.as(Def)
+    copy.previous = definition.previous
+    type.metaclass.add_def(copy)
+  end
   nil
 end
 
 # The default `new` for every class in a namespace and in its nested namespaces.
 pub def define_default_new(program : SemanticProgram, namespace : NamedType) : Nil
   namespace.types.each_value do |sub|
-    if sub.is_a?(NonGenericClassType)
-      define_default_new_single(program, sub.as(NonGenericClassType))
-    elsif sub.is_a?(GenericClassType)
-      define_default_generic_new(program, sub.as(GenericClassType))
+    if sub.is_a?(NonGenericClassType) || sub.is_a?(GenericClassType)
+      define_default_new_single(program, sub.as(ModuleType))
     end
     if sub.is_a?(NamedType)
       define_default_new(program, sub.as(NamedType))
@@ -287,13 +378,7 @@ pub def define_new_methods(program : SemanticProgram) : Nil
   return if program.new_methods_epoch == program.shape_epoch && program.new_expansions.empty?
   expansions = program.new_expansions
   expansions.each do |ex|
-    owner = ex.owner
-    if owner.is_a?(GenericClassType)
-      generic = owner.as(GenericClassType)
-      fill_body_from_initialize(ex.expanded, generic.name, generic.type_vars, generic.splat_index)
-    else
-      fill_body_from_initialize(ex.expanded, owner.name, nil, nil)
-    end
+    fill_body_from_initialize(ex.expanded, ex.owner.is_a?(GenericClassType), DeclarationOrder.block_arity(ex.original))
   end
 
   define_default_new(program, program)
@@ -301,6 +386,7 @@ pub def define_new_methods(program : SemanticProgram) : Nil
   expansions.each do |ex|
     if ex.original.visibility == Visibility::Public
       ex.original.visibility = Visibility::Protected
+      program.record_defaulted_protected(ex.original)
     end
   end
   expansions.clear

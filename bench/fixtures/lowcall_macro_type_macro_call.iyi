@@ -1,0 +1,27 @@
+# `@type` in a macro called in a type body is that type: `Plain`, and `Box(T)` in a generic one
+# (hosted expands the call with the body's type as its scope). Hosted exits 63.
+macro type_bits(plain)
+  {% if plain %}
+    TO_S = {% if "#{@type}" == "Plain" %}1{% else %}0{% end %}
+    BARE = {% if @type.name(generic_args: false).stringify == "Plain" %}2{% else %}0{% end %}
+  {% else %}
+    TO_S = {% if "#{@type}" == "Box(T)" %}4{% else %}0{% end %}
+    NAME = {% if @type.name.stringify == "Box(T)" %}8{% else %}0{% end %}
+    STRINGIFY = {% if @type.stringify == "Box(T)" %}16{% else %}0{% end %}
+    BARE = {% if @type.name(generic_args: false).stringify == "Box" %}32{% else %}0{% end %}
+  {% end %}
+end
+
+class Plain
+  type_bits(true)
+end
+
+class Box(T)
+  type_bits(false)
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(Plain::TO_S &+ Plain::BARE &+ Box::TO_S &+ Box::NAME &+ Box::STRINGIFY &+ Box::BARE)

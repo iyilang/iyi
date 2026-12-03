@@ -1,0 +1,85 @@
+@[Unsafe("declares a C function of the program's own, whose loop must not check")]
+# The other places a loop is lowered, in a program whose kept code starts the pool: a program file's
+# `fun` never checks; a proc literal's loop checks as its own def, closure or not; a class variable's
+# initialiser and an instance variable's initialiser keep the answer of the code they are made from.
+fun spin(n : Int32) : Int32
+  s = 0
+  while s < n
+    s = s &+ 1
+  end
+  s
+end
+
+def with_proc(n : Int32) : Int32
+  base = 1
+  closure = ->(k : Int32) do
+    i = 0
+    while i < k
+      i = i &+ base
+    end
+    i
+  end
+  plain = ->(k : Int32) do
+    j = 0
+    while j < k
+      j = j &+ 1
+    end
+    j
+  end
+  closure.call(n) &+ plain.call(n)
+end
+
+class Holder
+  @@total : Int32 = begin
+    t = 0
+    while t < 4
+      t = t &+ 1
+    end
+    t
+  end
+
+  def self.total : Int32
+    @@total
+  end
+end
+
+class Box
+  @value : Int32 = begin
+    v = 0
+    while v < 5
+      v = v &+ 1
+    end
+    v
+  end
+
+  def value : Int32
+    @value
+  end
+end
+
+# The `new` an `@[NoPreempt] initialize` makes keeps the annotation (hosted new.cr:141), so the initialiser's
+# loop, lowered in that `new`, does not check.
+class QuietBox
+  @value : Int32 = begin
+    v = 0
+    while v < 6
+      v = v &+ 1
+    end
+    v
+  end
+
+  @[NoPreempt]
+  def initialize
+  end
+
+  def value : Int32
+    @value
+  end
+end
+
+def read_all : Int32
+  Holder.total &+ Box.new.value &+ QuietBox.new.value
+end
+
+IyiWorkers.start
+finish(spin(2) &+ with_proc(3) &+ read_all &+ IyiWorkers.started)

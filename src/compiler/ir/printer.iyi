@@ -17,6 +17,44 @@ end
 
 class IrPrinter
   def initialize(@module : Module)
+    @loop_numbers = Hash(Int32, Int32).new
+    @loop_order = [] of Int32
+    @loop_property = -1
+    number_loop_ids
+  end
+
+  # The metadata number of each loop ID the module's back-edges carry, as LLVM's slot tracker gives them: in function
+  # and instruction order, a loop ID first and the property it holds, `!{!"iyi.preempt"}` (one node, uniqued), right
+  # after the first (hosted `iyi_loop_id`, codegen.cr:3190-3201). The module has no other metadata.
+  def number_loop_ids : Nil
+    @module.functions.each do |f|
+      f.blocks.each do |b|
+        b.insts.each do |i|
+          mark = i.loop_mark
+          next if mark == 0 || @loop_numbers.has_key?(mark)
+          @loop_numbers[mark] = @loop_numbers.size + (@loop_property < 0 ? 0 : 1)
+          @loop_order << mark
+          @loop_property = @loop_numbers[mark] + 1 if @loop_property < 0
+        end
+      end
+    end
+  end
+
+  # `, !llvm.loop !N` after a marked back-edge.
+  def loop_text(i : Inst) : String
+    return "" if i.loop_mark == 0
+    ", !llvm.loop !#{@loop_numbers[i.loop_mark]}"
+  end
+
+  # The loop IDs and their property, in number order, as LLVM writes metadata after the functions.
+  def metadata_text : String
+    lines = [] of String
+    @loop_order.each do |mark|
+      n = @loop_numbers[mark]
+      lines << "!#{n} = distinct !{!#{n}, !#{@loop_property}}"
+      lines << "!#{@loop_property} = !{!\"iyi.preempt\"}" if n + 1 == @loop_property
+    end
+    lines.empty? ? "" : lines.join("\n") + "\n"
   end
 
   def module_text : String
@@ -33,6 +71,7 @@ class IrPrinter
       end
       @module.globals.each { |g| io << global_text(g) << "\n" }
       @module.functions.each { |f| io << function_text(f) << "\n" }
+      io << metadata_text
     end
   end
 
@@ -297,11 +336,19 @@ class IrPrinter
     end
   end
 
+  # LLVM prints an integer constant as a signed value of its width (APInt::print): a UInt8 200 is `i8 -56`, a UInt32
+  # 4000000000 is `i32 -294967296`. The value is kept as written; only its text is the signed reading.
+  def signed_at_width(value : Int64, bits : Int32) : Int64
+    return value if bits >= 64
+    low = value & ((1_i64 << bits) &- 1_i64)
+    low >= (1_i64 << (bits - 1)) ? low &- (1_i64 << bits) : low
+  end
+
   def const_text(i : Inst, numbers : Hash(Value, Int32)) : String
     case i.op
     when Op::ConstInt
       return int_words_text(i.int_words(i.type.bits), i.type.bits) if i.type.bits > 64
-      return i.aux_int.to_s unless i.type.bits == 1
+      return signed_at_width(i.aux_int, i.type.bits).to_s unless i.type.bits == 1
       i.aux_int == 0 ? "false" : "true"
     when Op::ConstFloat
       digits = i.type.float32? ? 8 : 16
@@ -322,6 +369,9 @@ class IrPrinter
       end
       elements.empty? ? "[]" : "[ #{elements} ]"
     when Op::ConstBytes
+      # LLVM keeps byte data that is all zeros, or empty, as a zero aggregate (ConstantDataSequential::getImpl), so
+      # an empty string literal's `[1 x i8]` prints as `zeroinitializer`.
+      return "zeroinitializer" if i.args.all? { |a| a.as(Inst).aux_int == 0 }
       bytes = String.build do |io|
         io << "c\""
         i.args.each do |a|
@@ -461,9 +511,9 @@ class IrPrinter
       return "ret void" if i.args.empty?
       return "ret #{typed(i.args[0], numbers)}"
     when Op::Br
-      return "br label %#{ir_name_text(i.targets[0].name)}"
+      return "br label %#{ir_name_text(i.targets[0].name)}" + loop_text(i)
     when Op::CondBr
-      return "br #{typed(i.args[0], numbers)}, label %#{ir_name_text(i.targets[0].name)}, label %#{ir_name_text(i.targets[1].name)}"
+      return "br #{typed(i.args[0], numbers)}, label %#{ir_name_text(i.targets[0].name)}, label %#{ir_name_text(i.targets[1].name)}" + loop_text(i)
     when Op::Switch
       cases = [] of String
       i.cases.each_with_index do |c, k|
@@ -575,6 +625,8 @@ class IrPrinter
       if a.name == "uwtable"
         return s == "async" ? "uwtable" : "uwtable(" + s + ")"
       end
+      # LLVM's memory effects, `memory(none)` or `memory(inaccessiblemem: readwrite)`, as written.
+      return "memory(" + s + ")" if a.name == "memory"
       return ir_name_text(a.name) + "=" + ir_quote(s)
     end
     return ir_name_text(a.name) + "(" + a.int_value.to_s + ")" unless a.int_value == 0_u64

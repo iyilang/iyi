@@ -1,0 +1,71 @@
+# Which of two equally strict overloads runs: the one written last.
+class UnionFirst(T)
+  def same(value : T | String) : String
+    "union"
+  end
+
+  def same(value : T) : Int32
+    1
+  end
+end
+
+class ParamFirst(T)
+  def same(value : T) : Int32
+    1
+  end
+
+  def same(value : T | String) : String
+    "union"
+  end
+end
+
+class NilableFirst(T)
+  def same(value : T?) : String
+    "nilable"
+  end
+
+  def same(value : T) : Int32
+    1
+  end
+end
+
+class NilableLast(T)
+  def same(value : T) : Int32
+    1
+  end
+
+  def same(value : T?) : String
+    "nilable"
+  end
+end
+
+module Mixin(T)
+  def pick(value : T | String) : String
+    "union"
+  end
+
+  def pick(value : T) : Int32
+    1
+  end
+end
+
+class Holder
+  include Mixin(Int32)
+end
+
+class Free
+  def same(value : U | String) : String forall U
+    "union"
+  end
+
+  def same(value : U) : Int32 forall U
+    1
+  end
+end
+
+puts UnionFirst(Int32).new.same(1)
+puts ParamFirst(Int32).new.same(1)
+puts NilableFirst(Int32).new.same(1)
+puts NilableLast(Int32).new.same(1)
+puts Holder.new.pick(1)
+puts Free.new.same(1)

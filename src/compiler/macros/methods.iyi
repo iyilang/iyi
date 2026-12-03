@@ -419,6 +419,26 @@ pub class MacroMethods
 
     if rec.is_a?(TypeNode)
       tn = rec.as(TypeNode)
+      # Hosted TypeNode#interpret `<=` (methods.cr:2542-2549): whether the type implements the
+      # other. Asked of the type when the caller keyed both nodes, else answered from the
+      # ancestors a caller supplied; without either it is not answered.
+      if method == "<=" && args.size == 1 && args[0].is_a?(TypeNode)
+        other = args[0].as(TypeNode)
+        if (mine = tn.facts) && (theirs = other.facts)
+          if (query = mine.implements) && theirs.type_key != 0_u64
+            return BoolLiteral.new(query.call(theirs.type_key))
+          end
+        end
+        return BoolLiteral.new(true) if tn.name == other.name
+        if known = tn.facts
+          if known.ancestors_known
+            known.ancestors.each do |ancestor|
+              return BoolLiteral.new(true) if ancestor.name == other.name
+            end
+            return BoolLiteral.new(false)
+          end
+        end
+      end
       # Hosted methods.cr:2301-2311, 2618-2640: names are identifiers and
       # `constant` returns the constant's syntax, not its string value.
       if facts = tn.facts
@@ -448,6 +468,12 @@ pub class MacroMethods
           facts.constants.each_key { |name| names << MacroId.new(name) }
           return ArrayLiteral.new(names)
         end
+        # Hosted to_string takes a StringLiteral, SymbolLiteral or MacroId and refuses any
+        # other argument; that one is left unanswered here, so the site is refused too.
+        if (has_type = facts.has_type) && method == "has_constant?" && args.size == 1 &&
+           (args[0].is_a?(StringLiteral) || args[0].is_a?(SymbolLiteral) || args[0].is_a?(MacroId))
+          return BoolLiteral.new(has_type.call(to_macro_id(args[0])))
+        end
         if facts.constants_known && method == "has_constant?" && args.size == 1
           return BoolLiteral.new(facts.constants.has_key?(to_macro_id(args[0])))
         end
@@ -465,11 +491,30 @@ pub class MacroMethods
           return ArrayLiteral.new(variables)
         end
       end
-      # `name(generic_args:)` changes only a generic type's name. The scan never
-      # answers a generic type from its name (MacroSiteRef.generic), so the name
-      # is the same with or without the argument.
+      # Hosted `name(generic_args: true)` (methods.cr:2412-2414) is `type.devirtualize.to_s(generic_args:)`.
+      # Without generic arguments a generic type prints its bare name (`Box` for `Box(T)` and `Box(Int32)`),
+      # which the caller's facts carry; a name with no parentheses has no generic arguments to drop.
       if method == "name"
-        return MacroId.new(rec.as(TypeNode).name)
+        generic_args = true
+        if named = named_args
+          named.each do |key, value|
+            return refuse("no parameter named '#{key}'") unless key == "generic_args"
+            return refuse("named argument 'generic_args' to TypeNode#name must be a BoolLiteral, not #{MacroMethods.node_class_name(value)}") unless value.is_a?(BoolLiteral)
+            generic_args = value.as(BoolLiteral).value
+          end
+        end
+        name = rec.as(TypeNode).name
+        unless generic_args
+          if known = tn.facts
+            if bare = known.bare_name
+              return MacroId.new(bare)
+            end
+          end
+          if name.includes?("(")
+            return refuse("TypeNode#name(generic_args: false) on #{name}: the port does not know its name without generic arguments (hosted types.cr to_s_with_options)")
+          end
+        end
+        return MacroId.new(name)
       end
       # Hosted `TypeNode#size`: the type argument count of a tuple or named
       # tuple instance. Any other type, a union included, is refused.

@@ -1,0 +1,11 @@
+# Refused by both: the program has no such type, so the branch that defines `kind` is
+# not taken.
+class Box
+  {% if @top_level.has_constant?("NoSuchTypeAnywhere") %}
+    def self.kind : String
+      "never"
+    end
+  {% end %}
+end
+
+puts Box.kind

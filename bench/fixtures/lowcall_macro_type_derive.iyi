@@ -1,0 +1,28 @@
+# A derive macro expands with the declaration's type as `@type` (hosted expand_derive -> expand_macro, scope
+# `current_type`): `Plain`, and `Box(T)` for a generic one. Hosted exits 15.
+pub macro type_bits(declaration)
+  {% if "#{@type}" == "Plain" || "#{@type}" == "Box(T)" %}
+    def self.to_s_bit : Int32
+      1
+    end
+  {% end %}
+  {% if @type.name(generic_args: false).stringify == "Plain" || @type.name(generic_args: false).stringify == "Box" %}
+    def self.bare_bit : Int32
+      2
+    end
+  {% end %}
+end
+
+class Plain
+  derive type_bits
+end
+
+class Box(T)
+  derive type_bits
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(Plain.to_s_bit &+ Plain.bare_bit &+ (Box(Int32).to_s_bit &+ Box(Int32).bare_bit) &* 4)

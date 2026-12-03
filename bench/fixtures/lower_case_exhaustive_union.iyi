@@ -1,0 +1,25 @@
+# An exhaustive case over a union by type: its value returned from a def with a
+# non-Nil return type, and discarded as a statement. The arm the expansion adds
+# is `Unreachable` (literal_expander.cr:813-815), lowered to `unreachable` (codegen.cr:2396-2399).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+def flag : Bool
+  true
+end
+
+def pick(v : Int32 | Char) : Int32
+  case v
+  in Int32 then 7
+  in Char  then 3
+  end
+end
+
+x = flag ? 1 : 'a'
+total = pick(x)
+case x
+in Int32 then total = total &+ 1
+in Char  then total = total &+ 2
+end
+LibC.exit(total)

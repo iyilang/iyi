@@ -1,0 +1,9 @@
+trait Show
+end
+
+struct Ints
+end
+
+impl Show for Ints
+  type Elem = Int32
+end

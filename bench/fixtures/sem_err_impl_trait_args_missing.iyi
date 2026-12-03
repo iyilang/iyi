@@ -1,0 +1,8 @@
+trait Into(T)
+end
+
+struct Ints
+end
+
+impl Into for Ints
+end

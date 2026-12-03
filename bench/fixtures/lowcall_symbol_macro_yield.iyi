@@ -1,0 +1,39 @@
+# A def written in the block a macro yields (`{{ yield }}`), also through a second macro that yields into the first,
+# or passed to a macro that pastes it (`{{ definition }}`), is pasted from the source file (hosted location pragmas),
+# so it is probed like a def written there: `:wrapped`, `:wrapped_twice`, `:pasted` and `:plain` are numbered before
+# `:first`.
+macro wrap
+  {{ yield }}
+end
+
+macro wrap2
+  wrap do
+    {{ yield }}
+  end
+end
+
+macro paste(definition)
+  {{ definition }}
+end
+
+wrap do
+  def wrapped : Symbol
+    :wrapped
+  end
+end
+
+wrap2 do
+  def wrapped_twice : Symbol
+    :wrapped_twice
+  end
+end
+
+paste def pasted : Symbol
+  :pasted
+end
+
+def plain : Symbol
+  :plain
+end
+
+a = :first

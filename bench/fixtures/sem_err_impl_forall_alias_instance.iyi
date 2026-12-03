@@ -1,0 +1,16 @@
+# An alias of a generic instance is that instance, not the generic: hosted
+# lookup_type unwraps it to Box(Int32), which binds no parameters.
+trait Show
+  abstract def show : String
+end
+
+struct Box(T)
+end
+
+alias Fixed = Box(Int32)
+
+impl Show for Fixed(T) forall T
+  def show : String
+    "shown"
+  end
+end

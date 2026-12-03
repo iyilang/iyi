@@ -28,6 +28,32 @@
   `bench/native_amd64_codegen_exercise.sh` (7e) runs each function against
   cc and glibc with 17 mutations caught (112 in all).
 
+- **Stage one emits loop back-edge preemption checks, as hosted does.**
+  `src/compiler/lower/preempt.iyi` ports `iyi_preempt_on?`,
+  `iyi_preemptible?`, the runtime-file rule and `$runtime` copies, the
+  marked back-edge of every `while` and `next`, the recursion entry checks
+  and the checks pass itself (Linux's TP-offset anchor, darwin's TLV
+  accessor and its anchors outside the loop, x86-64 Windows' TEB slot). A
+  reached pool is no longer refused, so a group with
+  `spawn(unit: :new)` lowers, links and runs (merged with `port-spawn`).
+  The lower-core gate compares `bench/fixtures/lowpre_*.iyi` (a checked
+  loop and a `next`, `@[NoPreempt]` on a def, on an inlined yielding def
+  and on the expansion a call with an omitted default or a splat goes to,
+  recursion, the program's top level, a program file's `fun`, proc
+  literals with and without a closure, class and instance variable
+  initialisers, and a runtime file's loop left unchecked) with hosted,
+  function by function, with the loop IDs and the preemption globals, for
+  aarch64-apple-darwin and x86_64 Linux. Two functions are compared by
+  their checks, loop IDs and callees only: `main` everywhere and, on x86_64
+  Linux, `IyiWorkers.start`, whose thread-local write the port makes
+  through the accessor. Each rule a fixture tells apart has a broken copy
+  the gate catches. x86_64-pc-windows-msvc, aarch64 Linux and x86_64 darwin are not
+  compared: no port driver emits them with a prelude. `@[NoPreempt]` now
+  stays on default-argument, splat and `new` expansions, as hosted copies
+  the annotations. The IR parser reads `load volatile`, `store
+  volatile`, `memory(...)` call attributes and LLVM's `\HH` escapes (each
+  one byte, as `origin/win-known` reads them).
+
 - **Module proxy and checksum log support is opt-in.** `IYI_PROXY` selects
   proxies, direct git or cache-only mode; `IYI_SUMDB` enables verification
   against a signed checksum log. `IYI_PRIVATE` keeps matching modules off
@@ -728,6 +754,104 @@
   `bench/native_opt_exercise.sh` gains sections 2g and 2h and goes from 25
   to 101 broken copies caught.
 
+- **Stage one compiles an exhaustive `case` (`case ... in`).** The port's
+  literal expander gives one written without an `else` the hosted
+  `Unreachable` arm, which types NoReturn and lowers to `unreachable`, so a
+  def whose last expression is such a `case` has the arms' type and not one
+  with Nil. The body typer runs the hosted exhaustiveness check
+  (`src/compiler/semantic/exhaustiveness.iyi`, a port of
+  `exhaustiveness_checker.cr` for single and tuple subjects, with the same
+  messages) and, when the subject has an enum type, replaces the arm with
+  `raise "Unhandled case: enum value outside of defined enum members"` as
+  the hosted cleanup does. A nested exhaustive `case` is left for its own
+  visit, so it is checked too. `samples/iyi/config.iyi` and
+  `samples/iyi/errors.iyi` now build and run the same under stage one.
+  Fixtures: `lower_case_exhaustive_{union,bool,enum}` and
+  `sem_err_case_in_{union,enum,bool,constant,nested}`.
+
+- **Stage one checks abstract defs.** A concrete class that left an inherited
+  abstract def unwritten was built and run; the port now runs the hosted
+  `AbstractDefChecker` after the declarations
+  (`src/compiler/semantic/abstract_def_checker.iyi`): every abstract class,
+  module and trait, each type that inherits or includes it, an implementation
+  matched by name, block arity, positional parameters, named parameters,
+  splats, defaults and restrictions, a generic base read in the subtype's
+  instance, and the implementation's return type, with the hosted messages
+  ("abstract `def Base#visit(&)` must be implemented by One", "this method
+  must return ..."). A comparison the pass cannot read is refused by name.
+  The hosted positional-parameter-name warning changes no verdict and is not
+  reported. Fixtures: `sem_err_abstract_def_*` (13 rules) and the accepted
+  `lower_abstract_def_implemented`; `bench/selfhost_semantic_exercise.sh`
+  gains three broken copies (checker skipped, arity ignored, restriction
+  ignored).
+
+- **An exhaustive `case` is checked only where the hosted cleanup reaches
+  it.** A def whose parameter is restricted to part of a union and whose
+  exhaustive `case` covers what live calls pass was refused under stage one:
+  the definition probe, typed under `if false`, instantiated it with the
+  whole restriction. The body typer now leaves a branch a literal condition
+  never takes unchecked, as the hosted cleanup does not walk it, and keeps
+  an instantiation first typed there waiting until live code reaches it.
+  Fixture: `lower_case_exhaustive_restricted`, with two broken copies in
+  `bench/selfhost_semantic_exercise.sh`.
+
+- **The port's parser reads `in .red?`.** A `.name` condition under a
+  `case` with a subject is a call on the implicit object, as in the hosted
+  `parse_when_expression`, also inside a tuple condition, and a keyword that
+  ends an expression (`then`) ends a call's arguments without parentheses.
+  Fixture: `expr_case_in_predicate` in `bench/selfhost_parser_exercise.sh`.
+
+- **The port's abstract-def check reads `extend` and looks return types up
+  where they are written.** `extend M` (and `extend self`, and a module
+  extending a module) makes the metaclass one of M's including types, so
+  `class C; extend M; end` without `def self.f` is refused as hosted refuses
+  it ("must be implemented by C.class", "M:Module"). Return types were
+  compared by spelling for a generic base: each is now looked up in its own
+  def's scope, the base's parameters bound by the subtype's instance, so
+  `Foo` against a nested `Sub::Foo`, or `U | Nil` against a nested `Nil`, is
+  refused with the hosted message; "can't resolve return type X" takes the
+  hosted text. Defaults compare by value as hosted `NumberLiteral#==` does
+  (`1.0` and `1.00`, `1e2` and `100.0`). A superclass's `macro inherited`,
+  which the port does not expand, is refused by name. Fixtures:
+  `sem_err_abstract_def_{extend,extend_self,return_scope,return_nested_nil,return_generic,return_unresolved}`
+  and new accepted controls in `lower_abstract_def_implemented`.
+
+- **The port's `parse_case` takes the hosted rules.** The first arm decides
+  whether a case is exhaustive: a later `in` after `when`, or `when` after
+  `in`, is refused ("expected 'when', not 'in'"), as is an `else` in
+  `case ... in`, an `in` without a subject, a splat in a tuple subject, an
+  `in` pattern that is not a type, bool, nil or `.question?`, and a constant
+  arm written twice ("duplicate when X in case", for `when` too, by value).
+  Rows and five broken copies in `bench/selfhost_parser_exercise.sh`.
+
+- **`in .red?` types.** A condition on the implicit object is that
+  condition on the subject (hosted `check_implicit_obj`), so `.red?` arms
+  reach the enum exhaustiveness check ("case is not exhaustive for enum
+  Color"). Fixtures: `lower_case_exhaustive_enum_predicate`,
+  `sem_err_case_in_enum_predicate`, `sem_err_case_in_tuple`.
+
+- **The body typer leaves unchecked what the hosted cleanup never walks.**
+  Besides a literal condition, the branch an `unless`, a parenthesized
+  literal, an `&&` or `||` of literals, an `is_a?` or `responds_to?` the
+  type decides, or a Nil-typed condition never takes, and what follows a
+  `return`, `break`, `next` or NoReturn expression. The lowering folds a
+  parenthesized literal condition (`if (false)`) as well, so the branch it
+  never takes is not lowered and the module is the hosted one. Fixture:
+  `lower_case_exhaustive_dead`; a transitive dead-branch probe; broken
+  copies in `bench/selfhost_semantic_exercise.sh` and
+  `bench/selfhost_lower_core_exercise.sh`.
+
+- **A port pass that runs after the files are visited reads each name with
+  the imports of the file that wrote it.** A `&.` block took no location, so
+  its body was typed with the callee's imports: `items.any?(&.is_a?(Marker))`
+  with `Marker` imported was "undefined constant Marker" (it stopped the
+  port's own `parse_case` at "undefined constant Splat"); the block now sits
+  at its `&`, as hosted puts it. The abstract-def check looked up return
+  types and restrictions with whichever file's imports were in force last,
+  so `std/slice`'s `SliceIterator#next : T | Stop` was "can't resolve return
+  type". Fixtures: `pipeline_import_shorthand`, `pipeline_import_return`
+  (pipeline section 4h).
+
 ### Changed
 
 - **The AArch64 native backend folds addressing and drops the frame of a
@@ -779,6 +903,16 @@
   out of its block across a call, read only in a successor, crosses that
   call (`hazards.ir` run on x86_64 Linux, `native_regalloc/live_out_call.ir`
   on macOS arm64, both allocators).
+
+- **Whether a type holds a `Pointer` no longer depends on which type the
+  unsafe check asks about first, and a spawn's reach of unsafe code is
+  settled once per call-graph cycle.** `alias R = Array(R) |
+  Pointer(Int32)` was refused at one place or six depending on the order
+  of the module's calls; each answer is now settled per cycle of types
+  (`bench/unsafe.sh` holds both orders). A spawn's reach of the program's
+  own unsafe modules reads each def once and settles each strongly
+  connected component of the call graph once, instead of walking the
+  whole reach for every spawn.
 
 - **The self-host gates run as nine shards on each host, the body-typing
   gate is two, and the Windows shards start from one Linux job (#293,
@@ -1098,6 +1232,94 @@
   typed pipeline. `bench/fixtures/lowcall_block_arg_kept.iyi` holds the
   name of a def that takes an argument and keeps its block, which no
   fixture had.
+
+- **The self-hosted front end binds traits and impls as the hosted
+  compiler does.** An impl binds its `forall` names to the target's
+  parameters, answers its trait's associated types once (resolved beside a
+  free variable, under one and through a supertrait, with `self` read as the
+  receiver), and may name an alias of the generic type itself as its target;
+  an alias of anything else (an instance, a union, a proc) is refused with
+  the hosted text, and a plain target names the type its alias stands for.
+  Impls are checked
+  where they are written: the orphan rule, supertraits, requirements
+  (compared as the hosted lookup reads them, block arities included) and
+  collisions between traits, where a type's own method answers every trait
+  that defaults it. A type is accepted where a trait it implements is
+  expected, generic implementers included, and a call through a trait-typed
+  value, or on a virtual receiver, gains an arm for every implementer or
+  subclass made after it was typed (hosted `Call#on_new_subclass`), which
+  also fixes an older stage-one miscompile where a late subclass's override
+  was never called; lowering refuses by name a dispatched call whose targets
+  miss an implementer or a concrete subclass. `derive` runs its macro on the
+  declaration's name and its
+  fields' types as hosted names them, and macro output is in no file for the
+  declaration dumps. Two overloads each as strict as the other are one
+  signature, the later replacing the earlier. In stage one, a call with no
+  receiver inside a class method is dispatched against the metaclass's type
+  id, so `"#{x}"` with `x : String?` no longer traps;
+  `samples/iyi/collections.iyi`, `generics.iyi` and `derive.iyi` now run equal
+  to hosted on macOS arm64. Ninety-six new `bench/fixtures/sem_*`,
+  `semdecl_impl_*`, `lowcall_dispatch_class_method_arg`,
+  `pipeline_trait_late_implementer` and `pipeline_virtual_late_subclass`
+  fixtures hold this, and the semantic gate
+  gains proofs that an impl the hosted pass refuses is not accepted (its
+  mutation detector no longer counts three error fixtures as accepted by the
+  unmutated driver). What is still refused by name is listed in
+  `src/compiler/semantic/CALLS_PARITY.md`.
+
+- **The self-hosted front end reads `self`, type parameters, aliases and
+  `@top_level` where hosted reads them.** A `self` inside a def's annotation
+  (`def self.values : Array(self)` on `Enum`, a superclass's class method)
+  is the receiver the def is typed for, not the type that defines it (hosted
+  `Call#lookup_node_type`, `TypeLookup#lookup(Self)`); a proc restriction
+  that names a generic's type parameter (`@func : T -> Bool` of
+  `SelectIterator(I, T)`) is read at the receiver instance's arguments; an
+  alias of a generic instance written as a value (`Bytes.new(n)`) names the
+  instance's metaclass; `@top_level.has_constant?` answers from the
+  program's types in a type body, a def body and a macro's body, so
+  `std/socket`'s waits are declared; `@ivar = uninitialized T` is typed in a
+  def body; a trait's class method passes no self in the lowering;
+  `algorithm : H.class forall H` binds `H`; and the `new` generated from an
+  `initialize` (and its default-argument version) keeps the initialize's
+  `forall` names and caller promise (hosted `new.cr` 130-142,
+  `default_arguments.cr` 154). `samples/iyi/enums.iyi` and
+  `std_iterator.iyi` run under stage one as hosted runs them; `socket.iyi`
+  and `cores.iyi` stop at their next refusal by name. Pipeline section 4i
+  holds each fix with a fixture and a broken copy both compilers refuse,
+  and four `bench/fixtures/sem_bodies_*` fixtures hold the typed tree
+  against hosted's.
+
+- **The self-hosted front end runs `samples/iyi/webapp.iyi` and takes
+  `cores.iyi` through its semantic passes.** A proc type alias
+  (`alias Handler = Context -> String`) names Proc(Context, String), not
+  the bare Proc (hosted `AliasType#process_value`, `type_lookup.cr`
+  394-442), and a variable declared with an alias has the type it names
+  (`type_lookup.cr` 170-176); the `new` generated from an `initialize` that
+  captures its block forwards the block as captured (`new.cr` 144-148); a
+  later path item is looked up in the type's parents as well
+  (`TlsClient::HANDSHAKE_TIMEOUT_MS`, `path_lookup.cr` 156-162); and a
+  parameter the call leaves to its default binds its restriction's free
+  variables (`tls : C = nil` binds `C` to Nil, hosted
+  `AssignWithRestriction`) instead of refusing `undefined constant C`.
+  `cores.iyi` now stops in the lowering, at loop back-edge preemption.
+  Pipeline section 4i holds each fix with a fixture and a broken copy.
+
+- **The self-hosted front end refuses unsafe code in a module not marked
+  `@[Unsafe]`, as hosted does (SPEC.md III.13).** The port of hosted's
+  `UnsafeCheck` (`src/compiler/semantic/unsafe_check.iyi`) walks the typed
+  program before it is lowered and refuses, with hosted's sentence, a value
+  whose type is or holds a `Pointer`, `uninitialized`, a `lib`, a call into
+  one, a `fun`, `asm`, `@[Primitive]`, a call to a def whose caller keeps an
+  `@[Unsafe(call: "...")]` promise (its own or the abstract def's it
+  implements), `@[Extern]`, a type's `@[Share]` and `@[UnsafeReach]`, in a
+  `.iyi` module without `@[Unsafe("why")]`; what the compiler wrote (an
+  array literal's expansion, a definition-site probe) and a def typed with
+  a `Pointer` its caller chose are exempt, as in hosted. A module's mark
+  without one reason, a misplaced `@[Unsafe("why")]` and `@[Unsafe(call:)]`
+  on a type are refused too. Stage one built such a program before.
+  Pipeline section 4j holds one fixture per rule against hosted's message,
+  two controls that run as hosted runs them, and a broken copy with the
+  check skipped that the gate catches.
 
 - **A freestanding wasm `--release` drops DWARF and keeps function names
   (#221).** The link adds `wasm-ld --strip-debug` when `--release` was given
@@ -1437,6 +1659,24 @@
   `unicode.iyi`, 0.09 s for `prelude.iyi`, 0.23 s for `math.iyi`, now the
   slowest file. Its output is byte-identical on all 1,842 corpus files.
 
+- **CI builds the compiler's own tool with itself, and checks the fixed
+  point.** The pipeline gate's `src/compiler/tools/compile_native.iyi`
+  root needs 12 GB of the host, down from 96: built the way the gate
+  builds it, it reaches the link at a 3.49 GiB peak in 50 s on Linux
+  x86_64 and 3.21 GiB in 47 s on macOS arm64. GitHub's ubuntu-24.04 and
+  the project's Macs now build it, and the Macs run it against the hosted
+  build (its `run-equal` row); GitHub's 7 GB macos-15 still skips it.
+  `bench/selfhost_fixed_point.sh` is now
+  `bench/selfhost_fixed_point_exercise.sh`, a self-host gate: the hosted
+  compiler builds the tool (stage one), stage one builds it again (stage
+  two), stage two builds it once more (stage three), and stages two and
+  three must be byte-identical. It runs on macOS arm64 hosts with 12 GB
+  (176 s on tmac, stages peaking at 3.58 GiB) and is host-limited
+  elsewhere. With the root built, `src/compiler/PIPELINE.md`'s
+  generated table is current again: the typed pipeline reaches and
+  types 39,336 defs of the tool with no refusal and lowers 35,066, with
+  18 lowering refusal sites left, all loop back-edge preemption checks.
+
 - **Stage one is gated on every sample.**
   `bench/selfhost_samples_exercise.sh` builds each of the 28 programs of
   `samples/iyi` with the hosted compiler and with stage one, runs both and
@@ -1729,6 +1969,76 @@
   gates' tools expand a fixture's `flag?` for the oracle's target rather
   than the host, so a Windows host still compares them with the darwin
   module that calls `getpid`.
+
+- **The self-hosted compiler gives enum members, path macros, macro
+  constants and bare generic `new` calls the hosted compiler's meaning.**
+  An enum member written as an expression (`Mix = Green | Blue`) is folded
+  in the enum's base type from the members before it and outer constants,
+  where the port took the next implicit value (6 instead of 5). A macro
+  called on a type's path (`Foo.mac`) is expanded, looked up in that type
+  and its ancestors, and a constant's value that calls one (`X = Foo.mac +
+  1`) folds as hosted folds it, where the port stopped on "undefined
+  method". A macro reads a constant (`{{ CONST }}`) from the scope it is
+  expanded in, where the port said "undefined constant". A `new` called on
+  a generic class's bare name (`Cell.new(6)`) passes no self and is named
+  `*Cell(T)::new<Int32>`, as hosted names it, and one that leaves out a
+  defaulted parameter infers the class's type variables from the
+  arguments it gives, where the port refused it. A macro an enum member's
+  value calls (`Red = Foo.mac`, or one the enum body declares) is expanded
+  before the value is folded, and a `Foo.mac` statement is expanded by the
+  declarations pass, as hosted expands both. Calling a private macro
+  through a type's path, or a module unit's unexported one, is refused
+  with the hosted error.
+
+- **Stage one lowers `sizeof(T)` and a class method called through a
+  generic's bare name, so Channel's `send`, `receive` and `close` lower.**
+  `IyiScheduler.forget(slot)` measures `sizeof(T)`, and `Channel(T)#send`
+  calls `Channel.wake(woken)`. Both were refused by name, and every Channel
+  program with them. Hosted typing folds `sizeof` to an Int32 literal
+  measured on the instance's `T` (`visit_size_or_align_of`), and the port
+  now emits the same number from its own layout. A def whose body is such
+  a `sizeof` is inlined at each call, as hosted inlines the literal
+  (`try_inline_call`), so the port's module defines no function for it
+  either. It still refuses by name the cases hosted leaves unfolded:
+  `typeof`, a module, an abstract struct. A class method reached through
+  the bare generic name gets no self, which is what hosted
+  `passed_as_self?` says for every metaclass; a constructor reached that
+  way (`Hold.new(7)` with nothing to bind `T`) is still refused as a
+  typing gap. `lower_sizeof_generic` (exit 17) and
+  `lowcall_generic_bare_class_method` (exit 28) lower to the hosted module
+  and run the same as hosted on darwin. The lowering gates catch a
+  `sizeof` that measures the alignment, a `sizeof` body called instead of
+  inlined, the bare call refused again, and the constructor's typing-gap
+  diagnostic lost.
+
+- **A stale-test miss on a changed toolchain names the component that
+  changed.** The toolchain digest is made of the build inputs, the iyi
+  version and description, the compiler's sha256, the LLVM library's path
+  and sha256 (or static linking) and the linker driver's path, version line
+  and sha256, and a miss said only "toolchain changed": a Windows fresh
+  runner missed every receipt of a producer on another windows-2025 image
+  that way, and which of the linker's path, version line or bytes had moved
+  was never printed. Receipts and key files now keep each component as a
+  digest of its own (`toolchain_parts`), and the miss reads, for example,
+  `toolchain changed (linker version line, linker sha256)`; a receipt
+  written before reads `toolchain changed (the receipt keeps no
+  components)`. An imported record's components must carry those names and
+  64-hex-digit values.
+
+- **The ACME and autocert exercises draw Pebble's DNS port at random, so a
+  Windows runner no longer fails them with "no port free for both TCP and
+  UDP in 100 draws".** The port had to be free for TCP and UDP, and each
+  draw bound TCP's port 0 and tried that port for UDP. Windows hands port
+  0's binds out one after another, so a hundred draws tried one window of a
+  hundred neighbouring ports, and a block refused for UDP there refused
+  every draw (job 142405704991). Ports are now drawn at random from 10000
+  to 32767 and bound for both; if a hundred fail, the refusals are counted
+  by reason and, on Windows, the excluded port ranges are printed.
+
+- **The stale gate's reach check prints a failing build's output.** One
+  build of 141 failed on Windows with only its exit status
+  (`bench/stale_callpath.sh`, job 142454517871); the build's own last 60
+  lines now follow the line that names it.
 
 - **An inline asm input in a callee-saved register is saved, and the reference allocator pins no value to one (present since amd64-m3 on x86_64 Linux; on AArch64 the selector had the same staging).** An input the constraints put in a callee-saved register (`{r12}`, `{x19}`) is copied there before the asm, and the frame saved only the registers an output or a clobber named, so code from the linear allocator returned with the caller's registers holding the inputs: `__iyi_thread_clone` on x86_64 Linux handed `rbx` and `r12`–`r15` back changed in every program that starts a thread. A function now saves every callee-saved register it writes. Under `IYI_NATIVE_REGALLOC=pin` the clone's parameters were pinned to those same registers and the copies overwrote each other, so every input became the first and a mark helper started executing at its stack top; pin now leaves out any register an instruction names. `asm_rt.ir` checks both on x86_64 Linux under both allocators against C, `native_regalloc/asm_named.ir` on macOS arm64, and a broken copy of each fix is caught at run time on Linux.
 
@@ -2038,10 +2348,44 @@
   hosted cleanup keeps a receiver that is not a variable ahead of the
   literal the test becomes; lowering now does the same
   (`bench/fixtures/lower_responds_receiver.iyi`). Found while reviewing
-  #281. A `responds_to?` whose receiver is a union or a virtual type is
-  still folded to the static answer where the hosted compiler tests the
-  type id at run time
-  (`src/compiler/lower/NEEDS.md`).
+  #281.
+- **Stage one refuses `responds_to?` of a union or virtual receiver whose
+  types answer differently.** Lowering answered such a test from the
+  static type alone: `false` for every union, and the base class's answer
+  for a virtual receiver whose subclass alone has the method, so the
+  program linked and gave the wrong answer. The hosted compiler folds the
+  test only when every run-time type answers alike and otherwise matches
+  the type id at run time (`codegen.cr`, `codegen_type_filter`). Lowering
+  now folds the alike cases the same way
+  (`bench/fixtures/lower_responds_union.iyi`, the hosted module function
+  for function) and refuses the others by name
+  (`bench/fixtures/responds_union_refuse.iyi`,
+  `responds_virtual_refuse.iyi`); the lowering-core gate holds three
+  broken copies, the old fold among them. The run-time test itself is not
+  ported (`src/compiler/lower/NEEDS.md`).
+- **A yield in a def that also captures or forwards its block calls the
+  captured proc** (#282, @jwaldrip). The port refused such a yield ("yield
+  with no block in scope"). As in the hosted `visit(Yield)`, the yield is
+  now typed and lowered as `block.call(...)` on the def's block parameter;
+  a def whose named block is never referenced keeps the inlined yield
+  (`bench/fixtures/pipeline_captured_yield.iyi`,
+  `bench/selfhost_captured_yield_exercise.sh`). A yield inside a proc
+  literal or captured block is refused with the hosted message, as is a
+  `break` in a block the def calls as a proc
+  (`bench/fixtures/closure_yield_in_proc_refuse.iyi`,
+  `closure_break_captured_refuse.iyi`).
+- **Block calls on a union or virtual receiver dispatch per target**
+  (#284, @jwaldrip). Lowering refused them. The receiver and arguments are
+  evaluated once, before the dispatch; each target inlines the block and
+  joins its own return type with the block's break values before the join
+  of the whole call, as the hosted `codegen_dispatch` does. The semantic
+  pass retypes earlier targets when a later yield widens the shared block's
+  input type, bounded at ten passes. A dispatched call to a def that
+  captures its block stays refused by name
+  (`bench/fixtures/lower_union_block_dispatch.iyi`,
+  `lower_union_block_join.iyi`). The closure gate holds two broken copies
+  no fixture reached before, the first target's join in every arm and an
+  accepted captured `break`; lowering refuses both by name.
 
 ## 0.22.0 — 2026-11-22
 

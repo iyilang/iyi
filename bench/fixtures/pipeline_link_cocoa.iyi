@@ -1,0 +1,9 @@
+# A called lib's framework reaches the native linker, which refuses Cocoa: the native floor provides
+# CoreFoundation and Security only.
+@[Unsafe("calls Cocoa through a C function the compiler does not check")]
+@[Link(framework: "Cocoa")]
+lib LibUsedCocoa
+  fun NSApplicationLoad : Bool
+end
+
+puts LibUsedCocoa.NSApplicationLoad

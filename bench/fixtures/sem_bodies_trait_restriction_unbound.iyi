@@ -1,0 +1,70 @@
+# A restriction that names a trait with an associated type, or a generic module, without
+# arguments: a type whose parent instantiates it matches (hosted restrictions.cr:841-856,
+# 1152-1155).
+trait Container
+  type Elem
+
+  abstract def first : Elem
+
+  def twice : Elem
+    first
+  end
+end
+
+module Bag(T)
+  def held : Int32
+    1
+  end
+end
+
+struct Ints
+  def initialize(@value : Int32)
+  end
+end
+
+impl Container for Ints
+  type Elem = Int32
+
+  def first : Int32
+    @value
+  end
+end
+
+struct Words
+  include Bag(String)
+
+  def initialize(@word : String)
+  end
+end
+
+impl Container for Words
+  type Elem = String
+
+  def first : String
+    @word
+  end
+end
+
+class Shelf(T)
+  include Bag(T)
+end
+
+def describe(c : Container) : Int32
+  1
+end
+
+def describe(c) : String
+  "other"
+end
+
+def weigh(b : Bag) : Int32
+  b.held
+end
+
+a = describe(Ints.new(1))
+b = describe(Words.new("w"))
+c = describe(3)
+d = weigh(Words.new("w"))
+e = weigh(Shelf(Int32).new)
+f = Ints.new(2).twice
+g = Words.new("x").twice

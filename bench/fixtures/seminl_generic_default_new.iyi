@@ -1,0 +1,149 @@
+# The default `new` of a generic type (hosted new.cr:52-84). With neither an initialize nor a `new` in its
+# ancestry, a generic struct gets the argless pair twice: as any class, then as a generic one from the lookups
+# made before the first, so the second `new` and `initialize` each name the first as their previous def.
+struct SeminlDefaultPair(K, V)
+end
+
+# A generic class inherits Reference's argless initialize, so it gets one `new` copied from it.
+class SeminlDefaultBox(T)
+end
+
+# A `new` of its own with an argument: no first pair, and the generic pair once.
+struct SeminlDefaultMade(T)
+  def self.new(value : Int32)
+  end
+end
+
+# An argless `new` of its own: neither pair.
+struct SeminlDefaultArgless(T)
+  def self.new
+  end
+end
+
+# A `new` from an included module counts as in the ancestry, as hosted looks `new` up through the
+# instance type's parents (types.cr:571-577): no first pair, and the generic pair once.
+module SeminlDefaultMakes
+  def self.new(value : Int32)
+  end
+end
+
+struct SeminlDefaultIncluded(T)
+  include SeminlDefaultMakes
+end
+
+module SeminlDefaultMakesArgless
+  def self.new
+  end
+end
+
+struct SeminlDefaultIncludedArgless(T)
+  include SeminlDefaultMakesArgless
+end
+
+# A `new` reached through a generic instance parent counts too: hosted reads the generic type's metaclass defs
+# through `include Mod(T)`, so this gets the generic pair once.
+module SeminlDefaultGenericMakes(T)
+  def self.new(value : Int32)
+  end
+end
+
+struct SeminlDefaultGenericIncluded(T)
+  include SeminlDefaultGenericMakes(T)
+end
+
+# Through a generic base: the base's argless pair is the `new` in the ancestry, and with an initialize in the
+# base the derived type copies it (hosted reads the generic type's defs through `Base(T)`).
+abstract struct SeminlDefaultBase(T)
+end
+
+struct SeminlDefaultDerived(T) < SeminlDefaultBase(T)
+end
+
+abstract struct SeminlDefaultInitBase(T)
+  def initialize(@value : Int32)
+  end
+end
+
+struct SeminlDefaultInitDerived(T) < SeminlDefaultInitBase(T)
+end
+
+# A class that owns its `new`s also copies each `new` its ancestry wrote (hosted new.cr:106-111), as here the
+# base's `self.new(value : Int32)`, next to the `new` from the base's argless initialize.
+abstract struct SeminlDefaultMakingBase(T)
+  def self.new(value : Int32)
+  end
+end
+
+struct SeminlDefaultMadeDerived(T) < SeminlDefaultMakingBase(T)
+end
+
+# A generic class under a non-generic class with a `self.new(arg)`: the copy, and a `new` from Reference's
+# initialize, which is the prelude's and not this file's.
+class SeminlDefaultMakingClass
+  def self.new(arg : Int32)
+  end
+end
+
+class SeminlDefaultMadeBox(T) < SeminlDefaultMakingClass
+end
+
+# A non-generic struct under a generic class instance owns its `new` as a generic one does (hosted new.cr:70-72):
+# a `new` from the base's initialize, or the argless pair from the base's.
+struct SeminlDefaultInitInstance < SeminlDefaultInitBase(Int32)
+end
+
+struct SeminlDefaultPlainInstance < SeminlDefaultBase(Int32)
+end
+
+# An argless `new` of its own under a base with two initializes that take arguments: a `new` from each, and the
+# copy of its own `new`, which replaces it and names it as the previous def.
+abstract struct SeminlDefaultTwoInitBase(T)
+  def initialize(@value : Int32)
+  end
+
+  def initialize(@value : Int32, other : Int32)
+  end
+end
+
+struct SeminlDefaultTwoInitDerived(T) < SeminlDefaultTwoInitBase(T)
+  def self.new
+  end
+end
+
+# A copied `new` keeps the def it replaced (hosted clone_without_location carries `previous`): the generic base
+# copies its own `self.new` onto itself, so the copy in the derived class names `new` as its previous def.
+class SeminlDefaultSelfCopying(T)
+  def self.new(value : Int32)
+  end
+end
+
+class SeminlDefaultSelfCopied(T) < SeminlDefaultSelfCopying(T)
+end
+
+# A `self.new` that only takes a block is no default `new` (has_any_args?), so the base's argless initialize
+# still gives the class a `new` next to it. The defs that yield without a block parameter are in
+# seminl_default_new_yields.fixture.
+class SeminlDefaultArglessInitClass(T)
+  def initialize
+  end
+end
+
+class SeminlDefaultBlockNew(T) < SeminlDefaultArglessInitClass(T)
+  def self.new(&block)
+  end
+end
+
+# A `new` takes its initialize's visibility (hosted expand_new_signature_from_initialize): private here, for
+# the class's own initialize and for one a class under a generic instance copies.
+class SeminlDefaultPrivateInit
+  private def initialize(x : Int32)
+  end
+end
+
+class SeminlDefaultPrivateBase(T)
+  private def initialize(x : Int32)
+  end
+end
+
+class SeminlDefaultPrivatePlain < SeminlDefaultPrivateBase(Int32)
+end

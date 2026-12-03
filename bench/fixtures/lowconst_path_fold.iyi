@@ -1,0 +1,19 @@
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+module Records
+  MAX = 40 &+ 2
+end
+
+# An integer expression that reads another module's constant: the hosted MathInterpreter
+# looks the path up and folds it, so every read is the value itself.
+module Connection
+  SIZE = 2 &* (5 &+ Records::MAX)
+end
+
+def inbox_size : Int32
+  Connection::SIZE
+end
+
+LibC.exit(inbox_size)

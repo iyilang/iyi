@@ -1,4 +1,5 @@
 # The required file: one top-level fun with a body, which the root calls.
+@[Unsafe("declares a fun, a C function the compiler does not check")]
 fun seminl_reach_value : Int32
   41 + 1
 end

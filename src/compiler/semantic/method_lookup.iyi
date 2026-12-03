@@ -97,6 +97,7 @@ pub class MethodLookup
       made.block_arg = init.block_arg
       made.double_splat = init.double_splat
       made.free_vars = init.free_vars
+      made.no_preempt = init.no_preempt
       out << made
     end
     return nil if out.empty?

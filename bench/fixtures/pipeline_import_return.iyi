@@ -1,0 +1,40 @@
+# An implementation's return type names `Stop`, which this file imports from the trait's
+# module: the abstract-def check reads it with this file's imports (hosted
+# AbstractDefChecker#check_return_type looks it up in the implementing type's scope),
+# for a generic implementer (`T | Stop` against `Elem | Stop`, Elem = T) and a plain one.
+import std/iterator::{Iterator, Stop}
+
+class Countdown(T)
+  def initialize(@value : T, @left : Int32)
+  end
+
+  def next : T | Stop
+    return Stop.new if @left == 0
+    @left = @left - 1
+    @value
+  end
+end
+
+impl Iterator for Countdown(T) forall T
+  type Elem = T
+end
+
+class Twice
+  def initialize
+    @left = 2
+  end
+
+  def next : Int32 | Stop
+    return Stop.new if @left == 0
+    @left = @left - 1
+    7
+  end
+end
+
+impl Iterator for Twice
+  type Elem = Int32
+end
+
+raise "wrong generic count" unless Countdown.new('x', 3).to_a.size == 3
+raise "wrong plain count" unless Twice.new.to_a == [7, 7]
+puts "return ok"

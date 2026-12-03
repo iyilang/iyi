@@ -1,0 +1,10 @@
+module sem_err_unexported_path_macro
+
+# A macro a module unit leaves unmarked is the unit's own (R-2; hosted top_level_visitor.cr:1617 makes it private),
+# and a qualified name reaches only what a module exports, from inside it too: hosted semantic_visitor.cr:2096-2104
+# refuses the `SemErrUnexportedPathMacro.twice(3)` statement with the inside wording.
+macro twice(n)
+  {{ n }} * 2
+end
+
+SemErrUnexportedPathMacro.twice(3)

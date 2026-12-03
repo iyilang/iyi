@@ -1,0 +1,5 @@
+module init_require_edge_m
+
+require "./init_require_edge_q"
+
+print "M"

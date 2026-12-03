@@ -1,0 +1,44 @@
+# At the top level `@type` is the program, which hosted prints `<Program>` (interpreter.cr:736): in a site
+# among the top level's code, in a top-level def and in a macro called there.
+macro top_bits
+  {% if @type.stringify == "<Program>" %}4{% else %}0{% end %}
+end
+
+def top_def_bits : Int32
+  {% if "#{@type}" == "<Program>" %}2{% else %}0{% end %}
+end
+
+# Hosted cleanup replaces a def body's macro site or macro call by its expansion before try_inline_call, so
+# each of these is inlined at its call: a site that expands to nothing, a verbatim block, a macro call.
+def top_nothing : Nil
+  {% if false %}5{% end %}
+end
+
+def top_verbatim : Int32
+  {% verbatim do %}8{% end %}
+end
+
+macro sixteen
+  16
+end
+
+def top_via_call : Int32
+  sixteen
+end
+
+# Cleanup puts the expansion's lone parenthesized expression in its place too, so this def is inlined.
+macro thirty_two
+  (32)
+end
+
+def top_via_paren_call : Int32
+  thirty_two
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+# Hosted exits 63.
+top_nothing
+LibC.exit({% if @type.stringify == "<Program>" %}1{% else %}0{% end %} &+ top_def_bits &+ top_bits &+ top_verbatim &+ top_via_call &+ top_via_paren_call)

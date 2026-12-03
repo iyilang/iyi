@@ -1,0 +1,5 @@
+# Refused by both: no `Slice(UInt8).new` takes a String.
+import std/slice::{Bytes}
+
+bytes = Bytes.new("four")
+puts bytes.size

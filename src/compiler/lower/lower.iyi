@@ -19,19 +19,20 @@ module compiler/lower/lower
 import compiler/syntax/ast::{ASTNode, Alias, And, Assign, BoolLiteral, Break, Cast, CharLiteral, Call, ClassDef, ClassVar, Def, Expressions, If, ImportDecl, InstanceVar, LibDef, Macro, ModuleDef, Next, Nop, Not, NilLiteral, NilableCast, NumberLiteral, Or, Path, PointerOf, Primitive, ProcLiteral, RespondsTo, Return, StringLiteral, SymbolLiteral, TypeDeclaration, Unless, UninitializedVar, Var, While, IsA, Yield}
 import compiler/syntax/ast::{VisibilityModifier, ArrayLiteral, HashLiteral, RangeLiteral, MultiAssign, Select, StringInterpolation}
 import compiler/syntax/ast::{NamedTupleLiteral, EnumDef}
-import compiler/syntax/ast::{Underscore}
+import compiler/syntax/ast::{Underscore, Global}
 import compiler/syntax/ast::{AssocTypeDecl, ImplDef, TraitDef}
 import compiler/types/types::{NamedTupleInstanceType}
 import compiler/syntax/ast::{TupleLiteral, Splat, Generic}
 import compiler/syntax/ast::{ReadInstanceVar}
-import compiler/syntax/ast::{ExceptionHandler, Case}
+import compiler/syntax/ast::{ExceptionHandler, Case, Unreachable}
 import compiler/syntax/ast::{MacroIf, MacroFor, MacroExpression, MacroVerbatim}
 import compiler/syntax/ast::{Include, Extend}
 import compiler/syntax/ast::{ModuleHeader, UsingDecl}
+import compiler/syntax/ast::{SizeOf}
 import compiler/types/types::{TupleInstanceType}
 import compiler/types/types::{GenericClassInstanceMetaclassType}
 import compiler/lower/helpers::{build_string_constant}
-import compiler/lower/symbols::{SymbolCollector, emit_symbol_table, codegen_symbol}
+import compiler/lower/symbols::{emit_symbol_table, codegen_symbol}
 import compiler/lower/type_id::{LowerTypeIds}
 import compiler/ir/module::{Module}
 import compiler/ir/function::{Function, Linkage}
@@ -46,7 +47,7 @@ import compiler/lower/helpers::{abi_name, int1, llvm_nil, load_aligned, store_al
 import compiler/lower/cond::{cond_bool, nil_condition?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/pending::{refuse_port, pending_visit_node}
-import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var}
+import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?}
 import compiler/lower/block::{branch_to_phi, lower_yield}
 import compiler/lower/ensure::{lower_exception_handler, execute_ensures_until, set_ensure_exception_handler}
 import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done}
@@ -57,7 +58,7 @@ import compiler/lower/gc_table::{define_gc_layouts}
 import compiler/lower/proc::{lower_proc_literal}
 import compiler/lower/closure::{allocate_closure}
 import compiler/semantic/closures::{ClosureFacts}
-import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, spawn_call?}
+import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, spawn_call?, spawn_retarget}
 import compiler/lower/cast::{assign, clear_value_holes, downcast, match_type_id, mixed_union_type?, pointer_of_value, to_lhs, to_rhs, type_id_of_value, type_id_value, union_temp, upcast}
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/semantic/top_level::{Type, NilType, MetaclassType, UnionType, TopLevelVisitor}
@@ -74,8 +75,10 @@ import compiler/lower/asm::{codegen_asm}
 import compiler/semantic/top_level::{LibFun}
 import compiler/ir/inst::{Attribute}
 import compiler/syntax/token::{NumberKind}
-import compiler/lower/fun::{codegen_fun}
+import compiler/lower/fun::{codegen_fun, return_indirect}
+import compiler/lower/preempt::{back_edge, finish_preemption, pool_reached?, preempt_on?}
 import compiler/semantic/top_level::{NoReturnType}
+import compiler/semantic/top_level::{VoidType}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/intersect::{TypeIntersect}
 
@@ -169,9 +172,7 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   ids.assign_all(program.object_type)
   low.type_ids = ids
   low.string_type_id = ids.type_id(program.string_type)
-  collector = SymbolCollector.new
-  root.accept(collector)
-  emit_symbol_table(low, collector.names)
+  emit_symbol_table(low)
 
   initialize_probe_constants(low)
   argc_global = m.get_global?("ARGC_UNSAFE") || raise "BUG: missing ARGC_UNSAFE"
@@ -225,6 +226,8 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   # The arena's table and headed bytes are emitted together after all defs.
   define_gc_layouts(low) if iyi_gc_arena?(low)
   function_attributes(m)
+  # The recursion marks and the checks (hosted compiler.cr:3866-3872, 5320-5326), once every function is lowered.
+  finish_preemption(low)
 end
 
 # The hosted `visit(FunDef)` with a body (codegen.cr:842) for a fun the analysis recorded (lib_fun_of): its arguments and
@@ -234,8 +237,8 @@ end
 # as the hosted visit does (codegen.cr:864), and its body waits for emit_unused_fun_defs (the hosted @unused_fun_defs pass,
 # codegen.cr:747). A `well_known` fun is emitted on entry (see emit_well_known_funs).
 pub def codegen_fun_def(low : Lowerer, node : FunDef, well_known : Bool) : Nil
-  # Hosted visit(FunDef) (codegen.cr:849): a program with no pool neither calls __iyi_preempt nor carries it.
-  if node.name == "__iyi_preempt" && !pool_reached?(low)
+  # Hosted visit(FunDef) (codegen.cr:858-861): a program with no pool neither calls __iyi_preempt nor carries it.
+  if node.name == "__iyi_preempt" && !preempt_on?(low)
     return
   end
   rec_opt = low.analysed.program.lib_fun_of(node)
@@ -284,8 +287,9 @@ pub def emit_fun_def(low : Lowerer, node : FunDef, rec : LibFun, ret : Type) : N
   name = rec.real_name
   body = node.body
   raise "BUG: fun #{name} has no body (hosted visit(FunDef))" if body.nil?
-  target = Def.new(node.name, node.args, body.as(ASTNode))
-  fn = codegen_fun(low, name, target, nil, rec.arg_types, fun_def_type(low, rec, ret), low.typer.llvm_return_type(ret), ret)
+  target = Def.new(node.name, node.args, body.as(ASTNode)).at(node.location)
+  # A fun is the hosted External: it never checks for preemption, and its location says whether it is the runtime's.
+  fn = codegen_fun(low, name, target, nil, rec.arg_types, fun_def_type(low, rec, ret), low.typer.llvm_return_type(ret), ret, nil, nil, false, true)
   # Hosted fun.cr:842-855 propagates External annotations to the IR function.
   fn.attrs << Attribute.new("naked", 0_u64, nil, nil) if rec.naked
   fn.attrs << Attribute.new("noinline", 0_u64, nil, nil) if rec.no_inline
@@ -335,12 +339,9 @@ pub def emit_well_known_funs(low : Lowerer, census : Bool = false) : Nil
         return
       end
     end
-    refuse_reached_pool(low)
-    return
   end
   low.analysed.program.global_funs.each do |record|
     next unless well_known_fun?(low, record.name)
-    next if record.name == "__iyi_preempt"
     if node = record.node
       # Lowered here, not where the hosted cleanup cleans it (cleanup_transformer.cr:2643-2652): its reads are unsettled.
       unsettle_fun_consts(low, node)
@@ -349,25 +350,16 @@ pub def emit_well_known_funs(low : Lowerer, census : Bool = false) : Nil
   end
 end
 
-# The probe module runs the same pre-visit once, before its per-def loop (program.iyi lowering_table).
+# The probe module runs the same pre-visit once, before its per-def loop (program.iyi lowering_table). In a census, a
+# reached pool whose spawns the classification has not proven is the module's refusal, named by its site.
 pub def emit_probe_well_known(m : Module, typer : LowerTyper, analysed : MainVisitor, census : Bool = false, analysis : SpawnAnalysis? = nil) : String?
   low = Lowerer.new(m, typer, analysed)
   low.body_visitor = CoreBody.new
   low.spawn_analysis = analysis
   example : String? = nil
   if census
-    if analysis
-      example = analysis.pool_site
-    else
-      analysed.typed_instances.each do |inst|
-        if pool_start?(low, inst.definition, inst.self_type)
-          example = "IyiWorkers.start"
-          if loc = inst.definition.location
-            example = "#{loc.filename}:#{loc.line_number} in IyiWorkers.start"
-          end
-          break
-        end
-      end
+    if a = analysis
+      example = a.pool_site unless a.pool_proven
     end
   end
   emit_well_known_funs(low, census)
@@ -378,42 +370,22 @@ def well_known_fun?(low : Lowerer, name : String) : Bool
   name == abi_name(low, "malloc64") || name == abi_name(low, "malloc_atomic64") || name == abi_name(low, "realloc64") || name == abi_name(low, "raise") || name == abi_name(low, "personality") || name == abi_name(low, "get_exception") || name == abi_name(low, "raise_overflow") || name == abi_name(low, "raise_cast_failed") || name == abi_name(low, "once_init") || name == abi_name(low, "once") || name == "__iyi_write_barrier_begin" || name == "__iyi_write_barrier" || name == "__iyi_preempt"
 end
 
-def refuse_reached_pool(low : Lowerer) : Nil
-  pending_visit_node("loop back-edge preemption checks are not ported (hosted iyi_preempt_on?)")
-end
-
-def pool_reached?(low : Lowerer) : Bool
-  if analysis = low.spawn_analysis
-    return analysis.reached?
+# `sizeof(T)`: hosted typing folds it to an Int32 literal (main_visitor.cr:3231-3259) whenever its operand has a
+# type, is not a `typeof`, a module, or an abstract struct (call.iyi folded_size_of?), measuring `sizeof_type`
+# (types.cr:888-896: a struct itself, anything else devirtualized) with `Program#size_of` (codegen.cr:176-185: Void is
+# one byte, any other type its LLVM type's size in bytes, which this port's typer measures the same way). Each
+# instantiation is typed on its own, so `T` is bound by the instance. An unfolded `sizeof` reaches hosted codegen's
+# visit(SizeOf) (codegen.cr:1325-1328) and is refused here by name.
+def codegen_size_of(low : Lowerer, node : SizeOf) : Nil
+  measured = low.analysed.type_of?(node.exp)
+  raise "BUG: the analysed program has no type for the operand of sizeof (hosted main_visitor.cr: visit(SizeOf))" if measured.nil?
+  type = measured.as(Type)
+  unless folded_size_of?(low, node)
+    pending_visit_node("sizeof of #{type.full_name}, which hosted typing leaves unfolded (hosted codegen.cr: visit(SizeOf))")
   end
-  low.analysed.typed_instances.each do |inst|
-    return true if pool_start?(low, inst.definition, inst.self_type)
-  end
-  false
-end
-
-def pool_start?(low : Lowerer, definition : Def, self_type : Type?) : Bool
-  return false unless definition.name == "start"
-  if st = self_type
-    if st.is_a?(MetaclassType) && st.as(MetaclassType).instance_type.to_s == "IyiWorkers"
-      return true
-    end
-  end
-  if owner = low.analysed.program.def_owner(definition)
-    if owner.is_a?(MetaclassType) && owner.as(MetaclassType).instance_type.to_s == "IyiWorkers"
-      return true
-    end
-  end
-  false
-end
-
-def pool_start_call?(low : Lowerer, call : Call) : Bool
-  return false unless call.name == "start"
-  obj = call.obj
-  return false unless obj
-  t = low.analysed.type_of?(obj.as(ASTNode))
-  return false unless t
-  t.is_a?(MetaclassType) && t.as(MetaclassType).instance_type.to_s == "IyiWorkers"
+  subject = type.struct? ? type : type.devirtualize
+  size = subject.is_a?(VoidType) ? 1_i64 : low.typer.size_of(low.typer.llvm_type(subject))
+  low.last = low.builder.const_int(low.module.types.int(32), size)
 end
 
 # The hosted cleanup follows expansions and constant values before folding an interpolation
@@ -515,11 +487,9 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(Case)
-    # Hosted cleanup transforms the recorded expansion (cleanup_transformer.cr:323-335).
-    # Exhaustive cases also need its unreachable replacement, not yet ported here.
-    if node.as(Case).exhaustive
-      pending_visit_node("an exhaustive case (hosted cleanup_transformer.cr: replace_unreachable_if_needed)")
-    end
+    # Hosted cleanup checks an exhaustive case and transforms the recorded expansion
+    # (cleanup_transformer.cr:345-357). The body typer already ran the check and the
+    # Unreachable replacement on that expansion (MainVisitor#check_exhaustive_case).
     if expanded = low.analysed.expansions[node]?
       codegen_node(low, expanded)
       return
@@ -721,19 +691,28 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     codegen_responds_to(low, node.as(RespondsTo))
     return
   end
+  if node.is_a?(SizeOf)
+    codegen_size_of(low, node.as(SizeOf))
+    return
+  end
   if node.is_a?(Call)
     # The hosted cleanup replaces expanded calls before codegen (call.cr:4-7).
     # Body typing also records bare local reads that arrived as Call syntax.
     call = node.as(Call)
-    if pool_start_call?(low, call)
-      refuse_reached_pool(low)
-      return
-    end
     if analysis = low.spawn_analysis
       if spawn_call?(low.analysed, call)
         verdict = analysis.verdicts[call]?
         if verdict.nil?
           pending_visit_node("spawn classification of #{call.name} is not ported (hosted cleanup_transformer.cr classify_spawn)")
+          return
+        end
+        if verdict.target == SpawnTarget::Pooled
+          # Hosted classify_spawn (cleanup_transformer.cr:1020-1033): the call now names the def typed beside it.
+          if beside = spawn_retarget(low.analysed, call, verdict)
+            codegen_call_node(low, call, beside)
+            return
+          end
+          pending_visit_node("spawn classification of #{verdict.placement}: the def hosted classify_spawn points it at is not typed beside it")
           return
         end
         if verdict.target != SpawnTarget::AsWritten
@@ -744,18 +723,20 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     end
     expanded = low.analysed.expansions[call]? || call.expanded
     if expanded
-      context = low.current_context
-      previous = context.macro_origin
-      context.macro_origin = previous || call.location
       codegen_node(low, expanded)
-      context.macro_origin = previous
     else
       codegen_call_node(low, call)
     end
     return
   end
   if node.is_a?(Yield)
-    lower_yield(low, node.as(Yield))
+    # A yield to a captured block is the `block.call` typing expanded it to (hosted cleanup_transformer.cr
+    # transform(Yield) returns `node.expanded`).
+    if block_call = low.analysed.expansions[node]?
+      codegen_node(low, block_call)
+    else
+      lower_yield(low, node.as(Yield))
+    end
     return
   end
   if node.is_a?(ProcLiteral)
@@ -873,6 +854,12 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   if node.is_a?(Nop)
     # The hosted `visit(Nop)`: an empty body (an empty class or module) emits nothing and its value is nil.
     low.last = llvm_nil(low)
+    return
+  end
+  if node.is_a?(Unreachable)
+    # The hosted `visit(Unreachable)` (codegen.cr:2396-2399): the arm an exhaustive case adds ends its block.
+    low.builder.unreachable
+    low.last = nil
     return
   end
   if node.is_a?(PointerOf)
@@ -1027,12 +1014,13 @@ pub def bool_bit(value : Bool) : Int64
 end
 
 # The hosted `visit(NumberLiteral)`: a constant of the analysed type. Wide integers
-# retain both words; a fractional literal is read as a float from its text.
+# retain both words; a fractional literal, or one a declaration retyped to a float type
+# (hosted check_automatic_cast sets its kind), is read as a float from its text.
 pub def codegen_number(low : Lowerer, node : NumberLiteral) : Nil
   t = low.analysed.type_of?(node)
   raise "BUG: the analysed program has no type for a number literal (hosted codegen.cr: visit(NumberLiteral))" if t.nil?
   ir = low.typer.llvm_type(t.as(Type))
-  if node.value.includes?(".")
+  if ir.float? || node.value.includes?(".")
     low.last = low.builder.const_float(ir, node.value.to_f)
   elsif ir.int? && ir.bits == 128
     wide = literal_of_type(low, node, t.as(Type), ir)
@@ -1166,8 +1154,10 @@ pub def codegen_assign(low : Lowerer, node : Assign) : Nil
   end
   var = low.current_context.vars[target.name]?
   v_var = var.as(LowerVar)
-  if v_var.closure_slot || v_var.type.full_name != vt.full_name
-    # A value of another type than the variable goes through the casts slice (the hosted upcast into a union).
+  if v_var.closure_slot || v_var.type.full_name != vt.full_name || low.typer.passed_indirectly?(vt)
+    # A value of another type than the variable goes through the casts slice (the hosted upcast into a union), and a
+    # value passed indirectly is copied from memory to memory there (hosted store_value), which names one that
+    # arrives in no memory.
     assign(low, v_var.pointer, v_var.type, vt, v)
   elsif !vt.is_a?(NilType)
     # Passed-by-value aggregates can be represented by their address while
@@ -1282,21 +1272,6 @@ def codegen_responds_to_receiver(low : Lowerer, node : RespondsTo) : Nil
   low.needs_value = wants
 end
 
-# A folded branch still has the type of the whole expression, not just the
-# selected arm. Consumers use that joined type for calls, returns and stores.
-def codegen_folded_branch(low : Lowerer, node : ASTNode, branch : ASTNode) : Nil
-  codegen_node(low, branch)
-  return unless low.needs_value
-  return if at_terminator?(low)
-  value = low.last
-  return if value.nil?
-  joined_type = low.analysed.type_of?(node)
-  branch_type = low.analysed.type_of?(branch)
-  return if joined_type.nil? || branch_type.nil?
-  return if joined_type.is_a?(NilType) || joined_type.is_a?(VoidType)
-  low.last = upcast(low, value.as(Value), branch_type.as(Type), joined_type.as(Type))
-end
-
 # True for the call `IyiThread.program_calls_c?`, whose def is the primitive `iyi_calls_c`. The hosted cleanup
 # replaces it with a literal before codegen (cleanup_transformer.cr:636-646), so an `if` on it compiles one branch
 # and the other names nothing. Only the Linux runtime asks, to choose between libc's thread and a raw `clone`.
@@ -1313,7 +1288,7 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
     # The answer is no for every program this pipeline links: an x86_64 Linux executable links no libc, so a program
     # that calls C is refused at the link by the symbol's name, and one that links calls none. The hosted compiler's
     # count of C calls outside the prelude (Program#iyi_calls_c?) is not ported, and nothing here needs it.
-    codegen_node(low, else_node)
+    codegen_folded_branch(low, node, else_node)
     return
   end
   if cond_node.is_a?(BoolLiteral) || cond_node.is_a?(NilLiteral)
@@ -1357,7 +1332,7 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
   # their temporary assignments (cleanup_transformer.cr:208-240,444-476,
   # 2175-2227). Still evaluate the condition for its effects before taking the
   # sole reachable branch.
-  settled = static_condition(low, cond_node)
+  settled = static_if_condition(low, cond_node)
   unless settled.nil?
     wants = low.needs_value
     low.needs_value = false
@@ -1402,9 +1377,6 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
     raise "BUG: the analysed program has no type for a branch (hosted codegen.cr: visit(If))" if merged.nil?
     merged_t = merged.as(Type)
     union_join = joins_by_pointer?(merged_t.as(Type))
-    if union_join && low.typer.passed_indirectly?(merged_t.as(Type))
-      pending_visit_node("a join of an indirectly passed #{merged_t.as(Type).full_name} (hosted copy_value)")
-    end
     if union_join
       merge_type = low.module.types.ptr(0)
     else
@@ -1425,6 +1397,36 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
   phi.close(low)
 end
 
+# The one branch a decided condition takes, as the `if`'s value. The analysis types the `if` as the join
+# of both branches, and a consumer converts from that type. The hosted cleanup keeps the `if` and marks it
+# truthy or falsey (cleanup_transformer.cr: transform(If)); hosted visit(If) (codegen.cr:1363-1381)
+# lowers the condition and the taken branch, then upcasts the branch's value to the `if`'s type. Converted
+# here as `branch_value` converts a branch at the join: a `nil` branch reaching a consumer of
+# `(Node+ | Nil)` is the null pointer, not the nil value.
+def codegen_folded_branch(low : Lowerer, node : ASTNode, branch : ASTNode) : Nil
+  codegen_node(low, branch)
+  return unless low.needs_value
+  return if at_terminator?(low) || low.last.nil?
+  merged = low.analysed.type_of?(node)
+  bt = low.analysed.type_of?(branch)
+  return if merged.nil? || bt.nil?
+  m = merged.as(Type)
+  b = bt.as(Type)
+  return if b.full_name == m.full_name || b.is_a?(NoReturnType)
+  # Hosted upcast has no rule that keeps a value of a type outside the `if`'s: upcast_distinct converts it or
+  # raises "BUG: trying to upcast" (cast.cr:694-696). Neither is skipped silently here.
+  unless b.implements?(m)
+    refuse_port("lower: a decided condition takes a branch of #{b.full_name}, which is not a #{m.full_name}, the type of its `if`: hosted visit(If) upcasts it (codegen.cr:1363-1381, cast.cr:543-552), not ported")
+  end
+  value = low.last.as(Value)
+  if joins_by_pointer?(m)
+    return if value.type.pointer? && TypeIndirection.remove_indirection(b) == TypeIndirection.remove_indirection(m)
+    low.last = union_temp(low, m, b, value)
+  else
+    low.last = upcast(low, value, b, m)
+  end
+end
+
 # Whether the analysed types decide a type test: true when the object's type is what the test narrows it to,
 # false when nothing of it is, nil when the value decides (a union, or a virtual type with other subclasses). The
 # object and the tested type must both be typed.
@@ -1443,9 +1445,40 @@ pub def static_is_a(low : Lowerer, node : IsA) : Bool?
   nil
 end
 
+# An `if`'s condition as hosted transform(If) reads it (cleanup_transformer.cr:2481-2505): a lone parenthesized
+# expression is replaced by its transformed child (`transform(Expressions)` returns `single_expression?`, :311-314),
+# so the `if` is decided by the literal the child becomes, a BoolLiteral or a type test on a variable
+# (transform_is_a_or_responds_to, :2558-2588), or by a Nil type: `if (false)` folds. The truthiness the child
+# carried does not decide it, because after_transform(Expressions) resets it (:231-262).
+pub def static_if_condition(low : Lowerer, cond : ASTNode) : Bool?
+  inner = cond
+  unwrapped = false
+  while inner.is_a?(Expressions) && inner.as(Expressions).expressions.size == 1
+    inner = inner.as(Expressions).expressions.first
+    unwrapped = true
+  end
+  return static_condition(low, cond) unless unwrapped
+  return inner.as(BoolLiteral).value if inner.is_a?(BoolLiteral)
+  if inner.is_a?(IsA) && low.analysed.expansions[inner]?.nil?
+    obj = inner.as(IsA).obj
+    if obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || obj.is_a?(Global)
+      return static_is_a(low, inner.as(IsA))
+    end
+  end
+  static_condition(low, cond)
+end
+
 # The truthiness carried by hosted cleanup through logical expansions. Nil
-# means the expression still needs its runtime branch.
+# means the expression still needs its runtime branch. A lone parenthesized
+# expression carries none of its child's: after_transform(Expressions) resets it
+# and marks it falsey only for a Nil type (cleanup_transformer.cr:231-262), so
+# `a && (false)` still branches at runtime.
 pub def static_condition(low : Lowerer, node : ASTNode) : Bool?
+  if node.is_a?(Expressions) && node.as(Expressions).expressions.size == 1
+    paren_t = low.analysed.type_of?(node) || low.analysed.type_of?(node.as(Expressions).expressions.first)
+    return false if paren_t && paren_t.nil_type?
+    return nil
+  end
   return node.as(BoolLiteral).value if node.is_a?(BoolLiteral)
   return false if node.is_a?(NilLiteral) || node.is_a?(Nop)
   if node.is_a?(Not)
@@ -1576,9 +1609,7 @@ pub def codegen_while(low : Lowerer, node : While) : Nil
     low.builder.position_at_end(while_block)
     low.needs_value = false
     codegen_node(low, node.body)
-    unless at_terminator?(low)
-      low.builder.br(while_block)
-    end
+    back_edge(low, while_block)
     if exit_block = low.loop_break
       low.builder.position_at_end(exit_block.as(Block))
     end
@@ -1605,9 +1636,7 @@ pub def codegen_while(low : Lowerer, node : While) : Nil
   low.builder.position_at_end(body_block)
   low.needs_value = false
   codegen_node(low, node.body)
-  if !at_terminator?(low)
-    low.builder.br(while_block)
-  end
+  back_edge(low, while_block)
 
   low.builder.position_at_end(fail_block)
   if exit_block = low.loop_break
@@ -1683,7 +1712,8 @@ pub def codegen_next(low : Lowerer, node : Next) : Nil
   if target.nil?
     pending_visit_node("next outside a while (hosted codegen.cr: visit(Next))")
   end
-  low.builder.br(target.as(Block))
+  # Hosted visit(Next) of a `while` (codegen.cr:1512-1517): a back-edge, checked as the body's own.
+  back_edge(low, target.as(Block))
   low.last = llvm_nil(low)
 end
 
@@ -1720,7 +1750,7 @@ pub def codegen_return_node(low : Lowerer, node : Return | Next) : Nil
     low.last = llvm_nil(low)
     execute_ensures_until(low, jump_target(node, low.current_context.return_target), nil)
     return if block_ended?(low)
-    if ret_ir.void?
+    if ret_ir.void? && low.current_context.indirect_return.nil?
       low.builder.ret_void
       return
     end
@@ -1728,6 +1758,10 @@ pub def codegen_return_node(low : Lowerer, node : Return | Next) : Nil
     raise "BUG: the function has no analysed return type (hosted codegen_return)" if ret_type.nil?
     nil_type = low.analysed.program.nil_type
     returned = upcast(low, llvm_nil(low), nil_type, ret_type.as(Type))
+    if slot = low.current_context.indirect_return
+      return_indirect(low, returned, ret_type.as(Type), slot)
+      return
+    end
     returned = to_rhs(low, returned, ret_type.as(Type)) if returned.type.pointer?
     low.builder.ret(returned)
     return
@@ -1741,7 +1775,7 @@ pub def codegen_return_node(low : Lowerer, node : Return | Next) : Nil
   raise "BUG: the analysed program has no type for a return's value (hosted codegen.cr: visit(Return))" if exp_t.nil?
   execute_ensures_until(low, jump_target(node, low.current_context.return_target), exp_t)
   return if block_ended?(low)
-  if ret_ir.void?
+  if ret_ir.void? && low.current_context.indirect_return.nil?
     low.builder.ret_void
     return
   end
@@ -1750,6 +1784,10 @@ pub def codegen_return_node(low : Lowerer, node : Return | Next) : Nil
   ret_type = low.current_context.return_type
   raise "BUG: the function has no analysed return type (hosted codegen_return)" if ret_type.nil?
   returned = upcast(low, value.as(Value), exp_t.as(Type), ret_type.as(Type))
+  if slot = low.current_context.indirect_return
+    return_indirect(low, returned, ret_type.as(Type), slot)
+    return
+  end
   returned = to_rhs(low, returned, ret_type.as(Type)) if returned.type.pointer?
   low.builder.ret(returned)
 end

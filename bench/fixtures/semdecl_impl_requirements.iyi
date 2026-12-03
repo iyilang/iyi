@@ -1,0 +1,98 @@
+trait Cmp
+  abstract def cmp(other : self) : Int32
+  abstract def self.zero : self
+
+  def same?(other : self) : Bool
+    cmp(other) == 0
+  end
+end
+
+trait Ord : Cmp
+  def less?(other : self) : Bool
+    cmp(other) < 0
+  end
+
+  # Layered on Cmp: the default stands for both.
+  def same?(other : self) : Bool
+    !less?(other) && !other.less?(self)
+  end
+end
+
+trait Named
+  abstract def label : String
+
+  def title : String
+    label
+  end
+end
+
+# Named's default `title` answers this trait's requirement, so the two are layered
+# where they meet on `label`.
+trait Titled
+  abstract def title : String
+
+  def label : String
+    "titled"
+  end
+end
+
+struct Score
+  def initialize(@n : Int32)
+  end
+
+  # The type's own method answers every trait that defaults or requires it.
+  def label : String
+    "score"
+  end
+end
+
+impl Cmp for Score
+  # `self` in the requirement is the implementing type.
+  def cmp(other : Score) : Int32
+    @n - other.@n
+  end
+
+  def self.zero : Score
+    Score.new(0)
+  end
+end
+
+impl Ord for Score
+end
+
+impl Named for Score
+end
+
+impl Titled for Score
+end
+
+struct Wide
+end
+
+impl Cmp for Wide
+  # No restriction takes whatever the requirement takes.
+  def cmp(other) : Int32
+    0
+  end
+
+  def self.zero : Wide
+    Wide.new
+  end
+end
+
+class Base
+  def cmp(other : Base) : Int32
+    0
+  end
+
+  def self.zero : Base
+    Base.new
+  end
+end
+
+class Derived < Base
+end
+
+# Answered by the superclass, at a type the implementer is.
+impl Cmp for Derived
+end

@@ -1,0 +1,9 @@
+# A default the abstract def gives must be given by the implementation too.
+abstract class Counter
+  abstract def step(by = 1)
+end
+
+class Plain < Counter
+  def step(by)
+  end
+end

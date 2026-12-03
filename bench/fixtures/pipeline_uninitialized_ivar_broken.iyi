@@ -1,0 +1,11 @@
+# Refused by both: a variable can't be declared of the uninstantiated generic Array(T).
+@[Unsafe("the slot is never read")]
+class Slot(T)
+  @got : T
+
+  def initialize
+    @got = uninitialized Array
+  end
+end
+
+Slot(Int32).new

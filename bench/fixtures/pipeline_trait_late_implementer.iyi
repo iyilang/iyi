@@ -1,0 +1,93 @@
+# A call through a trait-typed value dispatches over every implementer: the instances of a
+# generic implementer made after the call's body was typed (each declared def is typed first,
+# by its definition probe), an impl written after the call, and a trait whose only implementer
+# is generic (hosted semantic/call.cr Call#on_new_subclass). A call that reached one
+# implementer only would read every value as an `A`.
+trait Show
+  abstract def show : String
+end
+
+trait Named
+  abstract def name : String
+end
+
+struct A
+  def initialize(@v : Int32)
+  end
+end
+
+impl Show for A
+  def show : String
+    "A#{@v}"
+  end
+end
+
+struct Box(T)
+  def initialize(@v : T)
+  end
+end
+
+struct Tag(T)
+  def initialize(@v : T)
+  end
+end
+
+impl Named for Tag(T) forall T
+  def name : String
+    "Tag(#{@v})"
+  end
+end
+
+class Holder
+  def initialize(@item : Show)
+  end
+
+  def say : String
+    @item.show
+  end
+end
+
+class Label
+  def initialize(@named : Named)
+  end
+
+  def text : String
+    @named.name
+  end
+end
+
+def run(items : Array(Show)) : Nil
+  items.each { |item| puts item.show }
+end
+
+early = Box(Int32).new(7)
+first = Holder.new(A.new(1)).say
+puts first
+raise "wrong late implementer: #{first}" unless first == "A1"
+
+impl Show for Box(T) forall T
+  def show : String
+    "Box(#{@v})"
+  end
+end
+
+boxed = Holder.new(early).say
+puts boxed
+raise "wrong late implementer: #{boxed}" unless boxed == "Box(7)"
+late = Holder.new(Box(String).new("late")).say
+puts late
+raise "wrong late implementer: #{late}" unless late == "Box(late)"
+
+items = [] of Show
+items << A.new(2)
+run(items)
+items << Box(Int32).new(3)
+items << Box(String).new("s")
+run(items)
+
+tagged = Label.new(Tag(Int32).new(4)).text
+puts tagged
+raise "wrong late implementer: #{tagged}" unless tagged == "Tag(4)"
+named = Label.new(Tag(String).new("n")).text
+puts named
+raise "wrong late implementer: #{named}" unless named == "Tag(n)"

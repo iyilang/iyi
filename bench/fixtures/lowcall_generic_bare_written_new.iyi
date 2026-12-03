@@ -1,0 +1,22 @@
+# A `self.new` the generic class writes, called on the bare generic name (`Maker.new(1, 4)`): typing infers
+# `Maker(Int32)` from the argument its `T` restricts, and the path is still the plain metaclass `Maker(T).class`, so
+# hosted passes no self and names the def after the bare class (`*Maker(T)::new<Int32, Int32>`). The exit status is
+# 3 + 4.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Maker(T)
+  def initialize(@v : T)
+  end
+
+  def self.new(v : T, w : Int32) : Int32
+    pick(v) &+ w
+  end
+
+  def self.pick(v : T) : Int32
+    3
+  end
+end
+
+LibC.exit(Maker.new(1, 4))

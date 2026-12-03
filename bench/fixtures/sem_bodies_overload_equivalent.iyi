@@ -1,0 +1,72 @@
+# The overload a call selects when two are each as strict as the other: the one written
+# last, which replaced the first. The two candidates return different types.
+class UnionFirst(T)
+  def same(value : T | String) : String
+    "union"
+  end
+
+  def same(value : T) : Int32
+    1
+  end
+end
+
+class ParamFirst(T)
+  def same(value : T) : Int32
+    1
+  end
+
+  def same(value : T | String) : String
+    "union"
+  end
+end
+
+class NilableFirst(T)
+  def same(value : T?) : String
+    "nilable"
+  end
+
+  def same(value : T) : Int32
+    1
+  end
+end
+
+class NilableLast(T)
+  def same(value : T) : Int32
+    1
+  end
+
+  def same(value : T?) : String
+    "nilable"
+  end
+end
+
+module Mixin(T)
+  def pick(value : T | String) : String
+    "union"
+  end
+
+  def pick(value : T) : Int32
+    1
+  end
+end
+
+class Holder
+  include Mixin(Int32)
+end
+
+class Free
+  def same(value : U | String) : String forall U
+    "union"
+  end
+
+  def same(value : U) : Int32 forall U
+    1
+  end
+end
+
+a = UnionFirst(Int32).new.same(1)
+b = ParamFirst(Int32).new.same(1)
+c = NilableFirst(Int32).new.same(1)
+d = NilableLast(Int32).new.same(1)
+e = Holder.new.pick(1)
+f = Free.new.same(1)

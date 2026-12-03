@@ -50,11 +50,13 @@ def declares_runtime_lock?(root : ASTNode) : Bool
 end
 
 # The analysis of a fixture alone, with no prelude, in the order the typed-dump tool runs
-# the passes. `stand_in_libs` runs the primitive stand-in between the declarations and the
-# main visitor. With `triple` (the oracle's), `flag?` reads that target's flags, as the hosted
-# build that wrote the oracle read them; without it, the host's. The lowering gates pass the triple, so they no
-# longer go through MacroTargetFlags.host_triple: the macro gate holds host detection (bench/selfhost_macros_exercise.sh,
-# `--host-target` against the hosted compiler, and its mutation "the host's flags come from a compile-time triple").
+# the passes. `stand_in_libs` runs the primitive stand-in right after the declarations, where the
+# prelude's primitives.cr would have declared them: the guess pass reads their declared return types
+# (`@@x = (A.f &+ 0)`, hosted type_guess_visitor.cr guess_type_from_method). With `triple` (the oracle's), `flag?`
+# reads that target's flags, as the hosted build that wrote the oracle read them; without it, the host's. The lowering
+# gates pass the triple, so they no longer go through MacroTargetFlags.host_triple: the macro gate holds host detection
+# (bench/selfhost_macros_exercise.sh, `--host-target` against the hosted compiler, and its mutation "the host's flags
+# come from a compile-time triple").
 pub def analyse(source : String, filename : String, stand_in_libs : Bool, triple : String? = nil) : Analysis
   parser = Parser.new(source, filename)
   root = parser.parse
@@ -78,17 +80,18 @@ pub def analyse(source : String, filename : String, stand_in_libs : Bool, triple
   root.accept(tl)
   tl.finish
   prog.resolve_declared_types
+  if stand_in_libs
+    stand_in_primitive_types(root, prog)
+  end
   # The explicit and guessed instance and class variables are declared before the body pass, as every
   # other driver does (typed_dump, the pipeline). The definition probes below type a def ahead of its class body.
   declare_guessed_instance_vars(prog)
   mv = MainVisitor.new(prog)
-  if stand_in_libs
-    stand_in_primitive_types(root, prog, mv)
-  end
   files = Set(String).new
   files.add(normalize_path(filename))
   append_definition_probes(prog, root, files)
   root.accept(mv)
+  mv.recalculate_subclass_calls
   RecursiveStructChecker.new(prog).run
   # The full compiler consumes imports while assembling units. This bare gate
   # has already resolved them during declarations, so they are not runtime nodes.

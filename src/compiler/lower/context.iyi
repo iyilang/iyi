@@ -17,7 +17,6 @@ module compiler/lower/context
 # alloca block with allocas branches to the entry block.
 
 import compiler/ir/module::{Module}
-import compiler/foundation/location::{Location}
 import compiler/ir/function::{Function}
 import compiler/syntax/ast::{ASTNode, ExceptionHandler, FunDef}
 import compiler/ir/inst::{Block, Inst}
@@ -29,7 +28,7 @@ import compiler/lower/typer::{LowerTyper}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{Type}
 import compiler/lower/type_id::{LowerTypeIds}
-import compiler/semantic/closures::{ClosureFacts}
+import compiler/semantic/closures::{ClosureFacts, ClosureFrame}
 import compiler/lower/globals::{LowerGlobals}
 import compiler/semantic/spawn_placement::{SpawnAnalysis}
 
@@ -69,6 +68,9 @@ pub class LowerContext
   getter type : Type?
   getter vars : Hash(String, LowerVar)
   property return_type : Type?
+  # The caller's slot a result passed indirectly is written into, the function's last parameter (hosted
+  # Context#indirect_return); nil when the function returns its value. A block inlined here keeps it.
+  property indirect_return : Value?
   # True for the unit that begin_main_function makes (`__crystal_main`): a return there has no def to leave.
   property top_level : Bool
   # The union type of each variable the function's body assigns more than one type (the analysis's
@@ -85,21 +87,30 @@ pub class LowerContext
   property closure_parent : LowerContext?
   # The self value stored in this context's own heap block, if any.
   property closure_self : Type?
-  # Original source location while lowering a macro expansion.
-  property macro_origin : Location?
   # The block frame and the phis of the context (hosted Context#return_phi, break_phi, next_phi, block, block_context).
   property return_phi : BranchPhi?
   property break_phi : BranchPhi?
   property next_phi : BranchPhi?
   property block_node : ASTNode?
   property block_context : LowerContext?
+  # On a block's context (the call's `block_ctx`): the block's closure frame, whose captured variables each yield
+  # allocates anew, and the context that closure's parent pointer reads (hosted Context#closure_parent_context).
+  property block_closure : ClosureFrame?
+  property closure_parent_context : LowerContext?
   # AST identities mark the ensure boundary for the corresponding control exit.
   property return_target : ASTNode?
   property break_target : ASTNode?
   property next_target : ASTNode?
+  # Hosted Context#iyi_preempt (context.cr:22-25): whether a loop's back-edge here checks the worker's preemption word
+  # (preempt.iyi `back_edge`). Set per function in `codegen_fun`, kept through the blocks inlined into it.
+  property iyi_preempt : Bool
+  # Hosted Context#iyi_runtime (context.cr:26-29): the code emitted here is the runtime's, or a library def compiled for
+  # the runtime to call, so a library def called from here is that def's `$runtime` copy (fun.iyi `target_def_fun`).
+  property iyi_runtime : Bool
 
   def initialize(@fun : Function, @fun_type : IrType, @type : Type?, @vars : Hash(String, LowerVar))
     @return_type = nil
+    @indirect_return = nil
     @top_level = false
     @var_unions = nil
     @nil_resets = nil
@@ -110,15 +121,27 @@ pub class LowerContext
     @closure_facts = nil
     @closure_parent = nil
     @closure_self = nil
-    @macro_origin = nil
     @return_phi = nil
     @break_phi = nil
     @next_phi = nil
     @block_node = nil
     @block_context = nil
+    @block_closure = nil
+    @closure_parent_context = nil
     @return_target = nil
     @break_target = nil
     @next_target = nil
+    @iyi_preempt = false
+    @iyi_runtime = false
+  end
+
+  # The preemption and runtime answers of *other*, which a context cloned from it keeps (hosted `with_cloned_context`,
+  # `in_main` and `define_main_function` keep the current context's, codegen.cr:2492-2535; context.cr:67-68).
+  def inherit_preempt(other : LowerContext?) : Nil
+    if o = other
+      @iyi_preempt = o.iyi_preempt
+      @iyi_runtime = o.iyi_runtime
+    end
   end
 
   def copy_closure_from(other : LowerContext) : Nil
@@ -178,8 +201,6 @@ pub class Lowerer
   # The hosted `@strings`: the program's pointer to each literal, by text. Under iyi's
   # layout that pointer is the object past the header word, not the global.
   property strings : Hash(String, Value)
-  # The hosted `@symbols_by_index`: the program's symbol names in index order (a symbol literal is its index).
-  property symbol_names : Array(String)
   # The type id of String, which its constants carry first (the hosted `llvm_id.type_id(program.string)`).
   property string_type_id : Int32
   # The type ids of the program (the hosted `llvm_id`), numbered by codegen_program before any function is lowered.
@@ -234,6 +255,16 @@ pub class Lowerer
   property rescue_block : Block?
   # Only per-def total-mode probes may classify a recorded body refusal here.
   property probe_untyped_refusals : Bool = false
+  # Hosted `@iyi_preempt_on` (codegen.cr:3071-3075), asked once (preempt.iyi `preempt_on?`): -1 not yet, 0 off, 1 on.
+  property preempt_on_state : Int32 = -1
+  # Hosted Program#iyi_preempt_flag (program.cr:742-746): the preemption word's global, named at the first back-edge
+  # that checks (preempt.iyi `preempt_fun`); nil while none has.
+  property preempt_flag : String? = nil
+  # Hosted Program#iyi_preempt_funs (program.cr:747-751): the functions whose loops check, for `mark_recursion`.
+  property preempt_funs : Array(String) = [] of String
+  # Hosted `@iyi_loop_ids` (codegen.cr:3185): how many `while`s have taken a loop ID; each keeps its own on its header
+  # block (`Block#loop_id`).
+  property loop_count : Int32 = 0
 
   def initialize(@module : Module, @typer : LowerTyper, @analysed : MainVisitor)
     @builder = Builder.new(@module)
@@ -250,7 +281,6 @@ pub class Lowerer
     @loop_break = nil
     @loop_target = nil
     @strings = Hash(String, Value).new
-    @symbol_names = [] of String
     @string_type_id = 0
     @type_ids = LowerTypeIds.new
     @globals = LowerGlobals.new
@@ -367,6 +397,9 @@ pub class Lowerer
     fn = @module.define_function(name, fun_type)
     ctx = LowerContext.new(fn, fun_type, nil, Hash(String, LowerVar).new)
     ctx.top_level = true
+    # Hosted define_main_function changes only the context's function, so an initialiser keeps the answers of the code
+    # it is made from (the program's own main starts with both off: codegen.cr:410, outside `-Diyi_chaos`).
+    ctx.inherit_preempt(@context)
     @context = ctx
     @alloca_block = nil
     @entry_block = nil

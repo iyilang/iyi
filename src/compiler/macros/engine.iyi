@@ -1,6 +1,7 @@
 module compiler/macros/engine
 
 import compiler/syntax/ast::{ASTNode, Call, Expressions, Macro, MacroLiteral, Path}
+import compiler/foundation/location::{LocMark}
 import compiler/syntax/parser::{Parser}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
 import compiler/macros/ast
@@ -31,6 +32,8 @@ pub class MacroReport
   property output : String
   property skipped : Bool
   property failure : MacroFailure?
+  # The output's location pragmas (LocMark), in the order of their bytes.
+  property marks : Array(LocMark) = [] of LocMark
 
   def initialize(@sites : Array(MacroSite), @output : String, @skipped : Bool, @failure : MacroFailure?)
   end
@@ -42,6 +45,10 @@ pub class MacroEngine
   @host_flags : Array(String)?
   @target_from_host : Bool
   property confinement : MacroConfinement? = nil
+  # Answers `@top_level.has_constant?` in a macro call's body, as site_report's
+  # `top_level_names` does at an inline site (hosted interpreter.cr 739-740: `@top_level`
+  # is the program's TypeNode wherever a macro runs). Set from the normalizer by expand_or_failure.
+  property top_level_names : Proc(String, Bool)? = nil
 
   # Resolve the default target only when a report needs it. A normalizer can
   # supply its per-program host flags before the first expansion.
@@ -95,9 +102,13 @@ pub class MacroEngine
   # Expands one call of a macro and reports each top-level site with the text
   # it expanded to. The sites share one interpreter, so variables and fresh
   # names carry from one site to the next, as they do within one expansion.
-  def report(a_macro : Macro, call : Call) : MacroReport
-    interp = MacroInterpreter.new(call.block, flags, "<Program>", host_flags_now)
+  # `scope_name` and `facts` are the expansion scope's, what `@type` names: hosted
+  # semantic_visitor.cr:2124 expands a call with `macro_scope || @scope || current_type`.
+  def report(a_macro : Macro, call : Call, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil) : MacroReport
+    interp = MacroInterpreter.new(call.block, flags, scope_name, host_flags_now, path_lookup)
+    interp.type_facts = facts
     interp.confinement = @confinement
+    interp.top_level_names = @top_level_names
     interp.macro_file = MacroEngine.file_of(a_macro.location)
     interp.bind_args(a_macro, call)
 
@@ -129,7 +140,9 @@ pub class MacroEngine
       i = i + 1
     end
 
-    MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
+    rep = MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
+    rep.marks = interp.marks
+    rep
   end
 
   # The file a node was written in: the file a macro's confinement is judged
@@ -148,12 +161,13 @@ pub class MacroEngine
   # parameters in scope at the site: the instantiated owner's and the free
   # variables of the def the site is written in (hosted macros.cr 143-147:
   # expand_macro(node, scope, path_lookup, free_vars, a_def)). None at the top
-  # level and in a type body.
-  def site_report(site : ASTNode, scope_name : String = "<Program>", bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil) : MacroReport
+  # level and in a type body. `top_level_names` answers `@top_level.has_constant?`.
+  def site_report(site : ASTNode, scope_name : String = "<Program>", bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, top_level_names : Proc(String, Bool)? = nil) : MacroReport
     interp = MacroInterpreter.new(nil, flags, scope_name, host_flags_now, path_lookup)
     interp.confinement = @confinement
     interp.macro_file = MacroEngine.file_of(site.location)
     interp.type_facts = facts
+    interp.top_level_names = top_level_names
     if bound = bindings
       interp.bind_free_vars(bound)
     end
@@ -167,7 +181,9 @@ pub class MacroEngine
     end
     sites = [] of MacroSite
     sites << MacroSite.new(MacroMethods.node_class_name(site), line, column, interp.to_s)
-    MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
+    rep = MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
+    rep.marks = interp.marks
+    rep
   end
 
   def expand_to_s(a_macro : Macro, call : Call) : String
@@ -182,8 +198,8 @@ pub class MacroEngine
   # are in scope for what the macro writes there (a `getter table : TypeTable` in a file that imports
   # TypeTable). Parsed with no file name, they were in no file, and a def among them was typed with no
   # imports at all.
-  def expand(a_macro : Macro, call : Call, normalizer : NormalizerProgram) : ASTNode
-    expanded = expand_or_failure(a_macro, call, normalizer)
+  def expand(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil) : ASTNode
+    expanded = expand_or_failure(a_macro, call, normalizer, path_lookup, scope_name, facts)
     if expanded.is_a?(MacroFailure)
       raise expanded.message
     end
@@ -192,17 +208,25 @@ pub class MacroEngine
 
   # The expansion, or the failure that stopped it: a macro that raises, or one that calls a macro method this
   # engine does not port. A caller that can refuse the call where it is written answers with this.
-  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram) : ASTNode | MacroFailure
+  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil) : ASTNode | MacroFailure
     use_host_flags(normalizer.host_flags)
-    rep = report(a_macro, call)
+    @top_level_names = normalizer.top_level_names
+    rep = report(a_macro, call, path_lookup, scope_name, facts)
     if f = rep.failure
       return f
     end
     file = ""
+    site_line = 0
     if loc = call.location
       file = loc.filename
+      site_line = loc.expanded_line
     end
     parser = Parser.new(rep.output, file)
+    parser.macro_expansion = true
+    parser.macro_site_line = site_line
+    parser.location_marks = rep.marks
+    # Hosted expand_macro(visibility: node.visibility): `private getter x` writes a private def.
+    parser.visibility = call.visibility
     node = parser.parse
     Normalizer.new(normalizer).normalize(node)
   end

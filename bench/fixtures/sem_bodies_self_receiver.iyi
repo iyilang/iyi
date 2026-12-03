@@ -1,0 +1,48 @@
+# A `self` written inside a def's annotation is the receiver the def is typed for, not the
+# type that defines it. The hosted call reads a return annotation in the defining type with
+# self_type: the match's instantiated type's instance type (semantic/call.cr
+# lookup_node_type), and TypeLookup answers `self` with that type's virtual type
+# (type_lookup.cr lookup(Self)). So `Sub.make` answers `Array(Sub)`, and `Level.listed`,
+# a class method every enum gets from `Enum`, answers `Array(Level)`: read in the definer
+# they would be `Array(Base)` and `Array(Enum)`, and the body would not fit them.
+class Base
+  def self.make : Array(self)
+    Array(self).new
+  end
+
+  def self.keyed : Hash(String, self)
+    Hash(String, self).new
+  end
+
+  def self.maybe : self | Nil
+    nil
+  end
+
+  def pair : Tuple(self, Int32)
+    {self, 1}
+  end
+end
+
+class Sub < Base
+end
+
+enum Level
+  Debug
+  Info
+end
+
+struct Enum
+  def self.listed : Array(self)
+    all = Array(self).new
+    all << self.new(0)
+    all
+  end
+end
+
+made = Sub.make
+keyed = Sub.keyed
+maybe = Sub.maybe
+pair = Sub.new.pair
+levels = Level.listed
+made.size + keyed.size + pair[1] + levels.size
+maybe.nil?

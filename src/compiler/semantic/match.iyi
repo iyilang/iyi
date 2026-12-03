@@ -1,6 +1,6 @@
 module compiler/semantic/match
 
-import compiler/syntax/ast::{ASTNode, Call, Def, Generic, NumberLiteral, ProcNotation, Splat, Yield}
+import compiler/syntax/ast::{ASTNode, Call, Def, Generic, NilLiteral, NumberLiteral, ProcNotation, Splat, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{GenericClassType, MetaclassType, ModuleType, NoReturnType, SemanticProgram, Type}
 import compiler/semantic/restrictions::{ArgRestriction, FreeBindings}
@@ -103,7 +103,10 @@ end
 # splat names undefined: `undefined constant T`), a parameter after the splat, and a
 # double splat with a restriction.
 pub class CallMatch
-  def self.inferable_generic(program : SemanticProgram, owner : Type, defining : ModuleType?, definition : Def, given : Int32) : GenericClassType?
+  # The generic class a generated `new` called on its uninstantiated metaclass infers its type variables for. The
+  # arguments given bind them and a parameter left out takes its default (hosted binds the free variables of the
+  # arguments a call passes).
+  def self.inferable_generic(program : SemanticProgram, owner : Type, defining : ModuleType?, definition : Def) : GenericClassType?
     return nil unless definition.name == "new"
     return nil if defining.nil? || defining.as(ModuleType).object_id != owner.object_id
     return nil unless owner.is_a?(MetaclassType)
@@ -111,7 +114,6 @@ pub class CallMatch
     return nil unless instance.is_a?(GenericClassType)
     generic = instance.as(GenericClassType)
     return nil unless generic.splat_index.nil?
-    return nil unless given == definition.args.size
     return nil unless definition.splat_index.nil? && definition.double_splat.nil?
     generic
   end
@@ -163,7 +165,7 @@ pub class CallMatch
     end
     class_vars : Array(String)? = nil
     if signature.infer_class_vars
-      if generic = CallMatch.inferable_generic(ts.program, owner, defining, definition, given)
+      if generic = CallMatch.inferable_generic(ts.program, owner, defining, definition)
         class_vars = generic.type_vars
       end
     end
@@ -361,6 +363,27 @@ pub class CallMatch
       k += 1
     end
 
+    # A parameter the call leaves to its default binds its restriction's free variables from the
+    # default's type: hosted default_arguments.cr 186-192 assigns the default through an
+    # AssignWithRestriction, whose restrict (main_visitor.cr 968-972) binds `C` in `tls : C = nil`
+    # to Nil. A nil default is bound here; another default leaves the variable to the body.
+    defaulted_free = [] of String
+    if free_names.size > 0
+      k = 0
+      while k < count
+        defaulted_param = definition.args[k]
+        if !mandatory[k] && (default_node = defaulted_param.default_value) && (default_restriction = defaulted_param.restriction)
+          defaulted_unbound = [] of String
+          free_names.each { |name| defaulted_unbound << name if bound[name]?.nil? && FreeBindings.mentions?(default_restriction, [name]) }
+          unless defaulted_unbound.empty?
+            FreeBindings.bind(default_restriction, ts.program.nil_type, defaulted_unbound, bound) if default_node.is_a?(NilLiteral)
+            defaulted_unbound.each { |name| defaulted_free << name }
+          end
+        end
+        k += 1
+      end
+    end
+
     # A free variable the arguments never bound is the hosted "undefined constant",
     # and only after every written restriction matched. A generic that does not
     # match the argument is no match, not that error (restrict returns nil).
@@ -368,13 +391,14 @@ pub class CallMatch
       j = 0
       while j < free_names.size
         if bound[free_names[j]]?.nil?
-          deferred = false
+          # A variable only a defaulted parameter names is the body's (see above).
+          deferred = defaulted_free.includes?(free_names[j])
           if signature.block
             if block_arg = definition.block_arg
               if restriction = block_arg.restriction
                 if restriction.is_a?(ProcNotation)
                   if output = restriction.as(ProcNotation).output
-                    deferred = FreeBindings.mentions?(output, [free_names[j]])
+                    deferred = true if FreeBindings.mentions?(output, [free_names[j]])
                   end
                 end
               end

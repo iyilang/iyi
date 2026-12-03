@@ -79,6 +79,7 @@ src/compiler/lower/locals.iyi parse
 src/compiler/lower/lower.iyi parse
 src/compiler/lower/pending.iyi semantic
 src/compiler/lower/phi.iyi parse
+src/compiler/lower/preempt.iyi parse
 src/compiler/lower/primitives.iyi parse
 src/compiler/lower/proc.iyi parse
 src/compiler/lower/program.iyi parse
@@ -151,6 +152,7 @@ src/compiler/native/wasm/module.iyi parse
 src/compiler/platform/flags.iyi semantic
 src/compiler/platform/linker.iyi semantic
 src/compiler/platform/target.iyi semantic
+src/compiler/semantic/abstract_def_checker.iyi parse
 src/compiler/semantic/call.iyi parse
 src/compiler/semantic/call_error.iyi parse
 src/compiler/semantic/call_nodes.iyi parse
@@ -159,6 +161,7 @@ src/compiler/semantic/closures.iyi parse
 src/compiler/semantic/cover.iyi parse
 src/compiler/semantic/default_arguments.iyi parse
 src/compiler/semantic/definition_typing.iyi parse
+src/compiler/semantic/exhaustiveness.iyi parse
 src/compiler/semantic/inline_macros.iyi parse
 src/compiler/semantic/instance_vars.iyi parse
 src/compiler/semantic/lib_call.iyi parse
@@ -178,6 +181,7 @@ src/compiler/semantic/top_level.iyi parse
 src/compiler/semantic/type_node_host.iyi parse
 src/compiler/semantic/type_nodes.iyi parse
 src/compiler/semantic/typed.iyi semantic
+src/compiler/semantic/unsafe_check.iyi parse
 src/compiler/stage1.iyi parse
 src/compiler/syntax/ast.iyi parse
 src/compiler/syntax/lexer.iyi parse
@@ -218,14 +222,14 @@ src/compiler/types/to_restriction.iyi parse
 src/compiler/types/type_system.iyi parse
 src/compiler/types/types.iyi parse
 src/compiler/types/unification.iyi parse
-src/iyi/array.iyi parse
+src/iyi/array.iyi semantic
 src/iyi/atomic.iyi semantic
 src/iyi/chaos.iyi semantic
 src/iyi/chaos_points.iyi semantic
-src/iyi/concurrency.iyi parse
+src/iyi/concurrency.iyi semantic
 src/iyi/enum.iyi semantic
 src/iyi/file.iyi semantic
-src/iyi/float.iyi parse
+src/iyi/float.iyi semantic
 src/iyi/hash.iyi semantic
 src/iyi/heap_partition.iyi semantic
 src/iyi/heap_verify.iyi semantic
@@ -237,6 +241,6 @@ src/iyi/prelude.iyi semantic
 src/iyi/primitives.iyi semantic
 src/iyi/range.iyi semantic
 src/iyi/set.iyi semantic
-src/iyi/string.iyi parse
+src/iyi/string.iyi semantic
 src/iyi/testing.iyi semantic
 src/iyi/thread.iyi semantic

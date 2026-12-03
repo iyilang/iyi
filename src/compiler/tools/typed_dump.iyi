@@ -1,13 +1,16 @@
 # The typed-node dump the typed parity gate compares with
 # `bench/selfhost_typed_oracle.cr` (bench/selfhost_typed_parity_exercise.sh).
 #
-#   typed_dump [-Dname ...] [--instances] <file.iyi> [root ...]
+#   typed_dump [-Dname ...] [--with-prelude | --prelude-only] [--iyi-defer] [--instances] <file.iyi> [root ...]
 #
 # Prints one line per expression node of the file that the iyi semantic port
 # typed, as "<line>:<col> <Kind> <type>", in tree order. A node the port cannot
 # type prints "untyped: <reason>" in its place and never counts as matched; the
 # gate totals those reasons, which is the work list for the semantic port. The
-# program is the file alone: the port has no prelude yet. The root block of the
+# program is the file alone; with --with-prelude the prelude is declared before
+# it; with --prelude-only (a file of the prelude itself, which cannot be its own
+# entry) the program is the whole prelude from its entry, as the oracle's
+# --prelude-only builds it, and the rows are the file's. The root block of the
 # program is not counted, and neither is a prelude require (the oracle's dump
 # skips the same nodes). A file the port cannot analyse at all raises, which
 # exits non-zero with the message on stderr; the gate records that file as zero
@@ -24,14 +27,17 @@
 
 module compiler/tools/typed_dump
 
-import compiler/syntax/ast::{ASTNode, Expressions}
+import compiler/syntax/ast::{ASTNode, Expressions, Require}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{NamedType, SemanticProgram, TopLevelVisitor, Type}
 import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/macros/target_flags::{MacroTargetFlags}
+import compiler/macros/engine::{MacroEngine}
 import compiler/semantic/recursive_struct_checker::{RecursiveStructChecker}
+import compiler/loader::{Loader, IyiPath, ModuleInfo}
+import compiler/compiler::{Compiler}
 
 # The type label one typed node is printed with. The gate's mutation proof
 # replaces this body to print a wrong type for one node kind.
@@ -135,6 +141,7 @@ module TypedDump
     mv = MainVisitor.new(prog)
     mv.total = true
     node.accept(mv)
+    mv.recalculate_subclass_calls
     RecursiveStructChecker.new(prog).run
     walk = TypedNodeWalk.new(mv, filename, node)
     node.accept(walk)
@@ -143,6 +150,72 @@ module TypedDump
 
   def self.dump(source : String, filename : String, roots : Array(String)) : Array(String)
     analyse(source, filename, roots).lines
+  end
+
+  # A file of the prelude, typed as `bench/selfhost_typed_oracle.cr --prelude-only` types it: the program is the
+  # prelude alone, from its entry `iyi/prelude`. The Loader loads it as the typed pipeline does, and its units are
+  # declared as Compiler.typed_declare declares them. The body typer then runs over the tree hosted types: the
+  # entry's tree with each `require` preceded by the tree of the file it loads the first time (hosted
+  # visit(Require) types `expanded`, main_visitor.cr). Every required file's top-level code, the prelude's
+  # `fun main` and what it calls are typed, so a constant read only from there gets its value typed, and the
+  # declarations the pipeline's assembled root holds apart (a require, a module, an impl) keep their place and their
+  # Nil type. No definition probe is appended, as the oracle's sequence appends none. The rows are the file's own;
+  # a file the prelude does not load has none, as in the oracle.
+  def self.analyse_prelude(filename : String, roots : Array(String), macro_flags : Array(String)) : TypedDumpResult
+    loader = Loader.new(IyiPath.new(roots))
+    loader.macro_engine = MacroEngine.new(macro_flags)
+    found = loader.iyi_path.find("iyi/prelude", ".", nil)
+    raise "cannot find iyi/prelude" if found.nil?
+    resolved = loader.resolve(found.as(String))
+    typed = Compiler.typed_declare(resolved, macro_flags, loader, true, false)
+    expanded = Set(String).new
+    program = Expressions.new
+    entry = resolved[resolved.size - 1]
+    expanded.add(entry.filename)
+    program.expressions << TypedDump.expand_requires(entry, loader, expanded)
+    # A unit no top-level `require` reached (one loaded from inside a macro branch) is typed after the entry.
+    resolved.each do |mod_info|
+      unless expanded.includes?(mod_info.filename)
+        expanded.add(mod_info.filename)
+        program.expressions << TypedDump.expand_requires(mod_info, loader, expanded)
+      end
+    end
+    mv = typed.visitor
+    mv.total = true
+    typed.prog.total_mode = true
+    program.accept(mv)
+    mv.recalculate_subclass_calls
+    RecursiveStructChecker.new(typed.prog).run
+    walk = TypedNodeWalk.new(mv, Loader.collapse(Loader.clean_path(filename)), program)
+    program.accept(walk)
+    TypedDumpResult.new(walk.lines, mv.typed_instances.size)
+  end
+
+  # The unit's tree with each top-level `require` of a unit not yet expanded preceded by that unit's tree, expanded
+  # the same way (hosted Require#expanded, typed before the require).
+  def self.expand_requires(unit : ModuleInfo, loader : Loader, expanded : Set(String)) : ASTNode
+    tree = unit.ast
+    exps = tree.is_a?(Expressions) ? tree.as(Expressions).expressions : [tree]
+    nodes = [] of ASTNode
+    exps.each do |exp|
+      if exp.is_a?(Require)
+        if found = loader.iyi_path.find(exp.as(Require).string, Loader.dirname(unit.filename), loader.header_root)
+          if required = loader.modules[Loader.clean_path(found)]?
+            unless expanded.includes?(required.filename)
+              expanded.add(required.filename)
+              nodes << TypedDump.expand_requires(required, loader, expanded)
+            end
+          end
+        end
+      end
+      nodes << exp
+    end
+    if tree.is_a?(Expressions)
+      tree.as(Expressions).expressions = nodes
+      tree
+    else
+      Expressions.new(nodes)
+    end
   end
 end
 
@@ -153,6 +226,7 @@ module TypedDumpTool
     instances = false
     iyi_defer = false
     with_prelude = false
+    prelude_only = false
     defines = [] of String
     while first < args.size && args[first].starts_with?("-D")
       define = args[first][2, args[first].size - 2]
@@ -162,6 +236,9 @@ module TypedDumpTool
     end
     if args.size > first && args[first] == "--with-prelude"
       with_prelude = true
+      first = first + 1
+    elsif args.size > first && args[first] == "--prelude-only"
+      prelude_only = true
       first = first + 1
     end
     if args.size > first && args[first] == "--iyi-defer"
@@ -173,7 +250,7 @@ module TypedDumpTool
       first = first + 1
     end
     if args.size <= first
-      raise "usage: typed_dump [-Dname ...] [--iyi-defer] [--instances] <file.iyi> [root ...]"
+      raise "usage: typed_dump [-Dname ...] [--with-prelude | --prelude-only] [--iyi-defer] [--instances] <file.iyi> [root ...]"
     end
     path = args[first]
     roots = [] of String
@@ -182,8 +259,13 @@ module TypedDumpTool
       roots << args[i]
       i = i + 1
     end
-    source = File.read(path)
-    result = TypedDump.analyse(source, path, roots, iyi_defer, with_prelude, MacroTargetFlags.host(defines))
+    flags = MacroTargetFlags.host(defines)
+    result = if prelude_only
+               raise "--prelude-only types the prelude itself: --iyi-defer does not apply" if iyi_defer
+               TypedDump.analyse_prelude(path, roots, flags)
+             else
+               TypedDump.analyse(File.read(path), path, roots, iyi_defer, with_prelude, flags)
+             end
     result.lines.each { |line| puts line }
     if instances
       puts "typed instances: #{result.instances}"

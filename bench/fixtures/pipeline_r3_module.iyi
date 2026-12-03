@@ -1,0 +1,11 @@
+# R-3 names a module's method by its module path: the imported module's `String#tag` is replaced here
+# (bench/selfhost_pipeline_exercise.sh, section 4k: refused with hosted's sentence, naming the module).
+import pipeline_r3_module/tag
+
+class String
+  def tag : String
+    "E"
+  end
+end
+
+puts "x".tag

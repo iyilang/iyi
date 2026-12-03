@@ -1,0 +1,6 @@
+# `extend self` includes a module in its own metaclass, named `M:Module` in the message.
+module Counter
+  extend self
+
+  abstract def count : Int32
+end

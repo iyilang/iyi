@@ -1,0 +1,13 @@
+# An impl's method is exported, and a block it takes says what it is.
+trait Go
+  abstract def go(x : Int32, &) : Nil
+end
+
+struct Y
+end
+
+impl Go for Y
+  def go(x : Int32, &) : Nil
+    yield
+  end
+end

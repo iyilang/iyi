@@ -1,0 +1,58 @@
+# An exhaustive case in instantiations only code the hosted cleanup never walks types:
+# the branch a literal, a parenthesized literal, an `&&` or `||` of literals, or an
+# `is_a?` / `responds_to?` the type decides never takes (cleanup_transformer.cr
+# 2481-2588), and what follows a `return` or a NoReturn call (flatten_collect,
+# 308-321). Only the live `g(Int32)` is checked, and its `in Int32` covers the subject.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+def g(v : Int32 | Char) : Int32
+  case v
+  in Int32 then v
+  end
+end
+
+def stop : NoReturn
+  LibC.exit(3)
+end
+
+def off : Bool
+  false
+end
+
+def after_return(v : Int32 | Char) : Int32
+  return 1
+  g(v)
+end
+
+def after_stop(v : Int32 | Char) : Int32
+  if off
+    stop
+    g(v)
+  end
+  2
+end
+
+unless true
+  g('a')
+end
+g('b') unless true
+if (false)
+  g('c')
+end
+if false && true
+  g('d')
+end
+false && g('e')
+true || g('f')
+x = 1
+if x.responds_to?(:no_such_method)
+  g('g')
+end
+if x.is_a?(Char)
+  g('h')
+end
+after_stop('j')
+g(4)
+LibC.exit(after_return('i'))

@@ -1,0 +1,29 @@
+# Heredoc bodies are read after the line their openers are on, in the openers' order: code after an opener on its
+# line belongs to the statement, a body's text may hold its terminator's letters, a blank first line is kept, and
+# an empty body is an empty string.
+puts(<<-B)
+  hello
+  B
+x = [<<-C, 2]
+  in array
+  C
+foo(<<-A, <<-D)
+  first
+  A
+  second
+  D
+y = <<-A
+  An apple A day, #{x}A day
+  A
+z = <<-USAGE
+  see #{x}USAGE here, USAGE
+  USAGE
+e = <<-E
+E
+w = <<-W
+
+  blank first
+  W
+v = <<-V
+  #{x} starts
+  V

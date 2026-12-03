@@ -488,7 +488,49 @@ pub class Builder
   end
 
   def icmp(predicate : IntPredicate, lhs : Value, rhs : Value, name : String = "") : Inst
+    if folded = fold_icmp(predicate, lhs, rhs)
+      return folded
+    end
     emit(Op::ICmp, types.int1, [lhs, rhs] of Value, predicate.value.to_i64, nil, nil, nil, name)
+  end
+
+  # Match the hosted IRBuilder's folding of a comparison of two integer constants to an i1 constant (the mixed
+  # signedness comparisons test a literal operand against zero: `@@w > 3000000000` on a UInt32).
+  private def fold_icmp(predicate : IntPredicate, lhs : Value, rhs : Value) : Inst?
+    return nil unless lhs.type.int? && lhs.type == rhs.type
+    return nil unless lhs.is_a?(Inst) && rhs.is_a?(Inst)
+    left = lhs.as(Inst)
+    right = rhs.as(Inst)
+    return nil unless left.op == Op::ConstInt && right.op == Op::ConstInt
+    bits = lhs.type.bits
+    return nil unless bits >= 1 && bits <= 64
+    a = left.aux_int
+    b = right.aux_int
+    if bits < 64
+      padding = 64 - bits
+      a = a.unsafe_shl(padding).unsafe_shr(padding)
+      b = b.unsafe_shl(padding).unsafe_shr(padding)
+    end
+    ua = a.unsafe_to_u64
+    ub = b.unsafe_to_u64
+    if bits < 64
+      mask = 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr(64 - bits)
+      ua &= mask
+      ub &= mask
+    end
+    result = case predicate
+             when IntPredicate::EQ  then a == b
+             when IntPredicate::NE  then a != b
+             when IntPredicate::UGT then ua > ub
+             when IntPredicate::UGE then ua >= ub
+             when IntPredicate::ULT then ua < ub
+             when IntPredicate::ULE then ua <= ub
+             when IntPredicate::SGT then a > b
+             when IntPredicate::SGE then a >= b
+             when IntPredicate::SLT then a < b
+             else                        a <= b
+             end
+    const_int(types.int1, result ? 1_i64 : 0_i64)
   end
 
   def fcmp(predicate : RealPredicate, lhs : Value, rhs : Value, name : String = "") : Inst

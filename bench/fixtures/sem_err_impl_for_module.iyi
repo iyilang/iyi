@@ -1,0 +1,8 @@
+trait Show
+end
+
+module Helpers
+end
+
+impl Show for Helpers
+end

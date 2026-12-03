@@ -1,0 +1,4 @@
+trait Top
+end
+
+import impl_orphan/bare::*

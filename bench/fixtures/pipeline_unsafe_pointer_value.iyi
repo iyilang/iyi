@@ -1,0 +1,5 @@
+# A value whose type is a Pointer: every place that holds or answers one is counted in the
+# refusal (SPEC.md III.13).
+buffer = Pointer(UInt8).malloc(4)
+buffer[0] = 65_u8
+puts buffer[0]

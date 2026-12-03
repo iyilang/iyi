@@ -13,6 +13,25 @@ if args[0] == "--show-build-path"
   puts path.entries.join("|")
   exit 0
 end
+# `--collapse P...`: each path as the loader names a required file, Loader.collapse(Loader.clean_path(P)), one a line.
+if args[0] == "--collapse"
+  i = 1
+  while i < args.size
+    puts Loader.collapse(Loader.clean_path(args[i]))
+    i = i + 1
+  end
+  exit 0
+end
+# `--init-order ENTRY`: the files whose top-level code runs, in the order Loader.initialiser_order runs them.
+if args[0] == "--init-order"
+  Loader.initialiser_order(Loader.new.resolve(args[1])).each { |mod| puts mod.filename }
+  exit 0
+end
+# `--single ROOT`: the name a single-file build (Loader#resolve_single) gives its root.
+if args[0] == "--single"
+  puts Loader.new.resolve_single(args[1])[0].filename
+  exit 0
+end
 
 loader = Loader.new
 modules = loader.resolve(args[0])

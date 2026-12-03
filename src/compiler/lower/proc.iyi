@@ -11,31 +11,13 @@ import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/closure::{closure_self_type}
 import compiler/lower/fun::{codegen_fun, safe_mangling}
-import compiler/lower/helpers::{host_filename, load_aligned, note_raises, store_aligned, windows_host?}
+import compiler/lower/helpers::{host_filename, load_aligned, note_raises, store_aligned, symbol_text, windows_host?}
 import compiler/lower/pending::{refuse_port}
 import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, ModuleDef, ProcLiteral, Self, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type}
 import compiler/types/types::{ProcInstanceType}
-
-# The hosted `Iyi.symbol_text` (util.cr:59): a text someone else chose, written into a symbol with `%`, `@` and
-# `^` escaped, so that the join `^` is never the text's.
-pub def symbol_text(text : String) : String
-  String.build do |str|
-    text.each_char do |char|
-      if char == '%'
-        str << "%25"
-      elsif char == '@'
-        str << "%40"
-      elsif char == '^'
-        str << "%5E"
-      else
-        str << char.to_s
-      end
-    end
-  end
-end
 
 # The hosted `Iyi.relative_filename` (util.cr:4): the file with the working directory and its separator taken
 # off the front. A file outside the directory, or one that only starts with its text, keeps its full path. Both
@@ -59,7 +41,9 @@ end
 
 # The hosted `fun_literal_name` (codegen.cr:1094-1130) for a literal of this proc type, at its place. The name
 # is `~proc` and the type's text, `^`, the place's file and `:` and its line, spelled for the target
-# (`safe_mangling`). The second literal of one name in the module is `~proc2...`, the third `~proc3...`, as the
+# (`safe_mangling`). The place is hosted's `expanded_location`: a literal a macro's expansion wrote is at the
+# outermost site that expanded it (Location#expanded_line), as a `{% if %}` in the prelude names its literals.
+# The second literal of one name in the module is `~proc2...`, the third `~proc3...`, as the
 # hosted proc counts give them: the count goes after the spelled name's first five characters, which for an MSVC
 # target are `.7E.p` (`.7E.p2rocProc...`, the hosted `fun_literal_name[0...5]` taken after the escaping).
 #
@@ -67,12 +51,12 @@ end
 # (program.iyi lowering_table). A name the module already defines is therefore skipped, so a literal two probes
 # both reach is not defined twice. With one lowerer per module no name is ever taken, and the counts are the hosted ones.
 pub def proc_literal_name(low : Lowerer, node : ProcLiteral, proc_type : Type) : String
-  place = low.current_context.macro_origin || node.location
+  place = node.location
   if place.nil?
     refuse_port("a proc literal with no location (hosted fun_literal_name, the name ~fun_literal)")
   end
   loc = place.as(Location)
-  rest = symbol_text(proc_type.full_name) + "^" + symbol_text(relative_filename(loc.filename)) + ":" + loc.line_number.to_s
+  rest = symbol_text(proc_type.full_name) + "^" + symbol_text(relative_filename(loc.filename)) + ":" + loc.expanded_line.to_s
   count = 1
   previous = low.proc_counts[rest]?
   if p = previous
@@ -234,12 +218,13 @@ pub def lower_proc_literal(low : Lowerer, node : ProcLiteral) : Nil
     end
   end
 
-  body_t = low.analysed.type_of?(node.def.body)
-  raise "BUG: the analysed program has no type for a proc literal's body (hosted codegen.cr: visit(ProcLiteral))" if body_t.nil?
-  if body_t.as(Type).full_name != proc.return_type.full_name && !proc.return_type.nil_type? && !body_t.as(Type).is_a?(NoReturnType)
-    refuse_port("a proc literal whose body is #{body_t.as(Type).full_name} and returns #{proc.return_type.full_name} (hosted upcast of the return, not ported)")
-  end
+  # The body's value reaches the proc's return type through codegen_fun_return's upcast: hosted visit(ProcLiteral)
+  # types the def as the literal's return type (codegen.cr:1066-1075), and codegen_return upcasts the body to it
+  # (codegen.cr:1226-1244, cast.cr:543-552). A conversion upcast has not ported is refused there by name.
 
+  if proc.arg_types.any? { |at| low.typer.passed_indirectly?(at) } || low.typer.passed_indirectly?(proc.return_type)
+    refuse_port("a proc literal #{proc_type.full_name} that passes a value above 128 bytes through memory (hosted fun.cr: codegen_fun_signature_non_external, is_fun_literal)")
+  end
   name = proc_literal_name(low, node, proc_type)
   params = [] of IrType
   params << low.module.types.ptr(0) if closure

@@ -1,0 +1,9 @@
+# One file under two spellings is loaded once, named by the first: preempt_imod is imported through the IYI_PATH
+# entry bench/fixtures/preempt_paths/lib/../mods, which an import keeps as written, and then required as
+# ./preempt_paths/mods/preempt_imod, which collapses to the same file. Hosted keys a loaded file by its expanded
+# path (semantic_visitor.cr `requires`); the load list names preempt_imod once, with lib/../mods
+# (bench/selfhost_pipeline_exercise.sh).
+import preempt_imod::{imod_work}
+require "./preempt_paths/mods/preempt_imod"
+
+puts imod_work(3)

@@ -1557,8 +1557,8 @@ prove_mutation "@type names the wrong class" "$INTERP" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "TypeNode#name appends a character" "$METHODS" \
-  "return MacroId.new(rec.as(TypeNode).name)" \
-  "return MacroId.new(rec.as(TypeNode).name + \"X\")" \
+  "        return MacroId.new(name)" \
+  "        return MacroId.new(name + \"X\")" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1585,6 +1585,135 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "flag? answers the opposite of the target's set" "$REPO/src/compiler/macros/interpreter.iyi" \
   "return BoolLiteral.new(MacroMethods.has_flag?(@flags, flag_name_of(node)))" \
   "return BoolLiteral.new(!MacroMethods.has_flag?(@flags, flag_name_of(node)))" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A node hosted's interpreter has no visit for is refused where it is written (macro_cannot_execute_*.iyi,
+# interpreter.cr:794-796). Passing every kind through expands the proc literal, the case and the declaration
+# as written where hosted refuses each.
+prove_mutation "a node hosted's macro interpreter cannot execute is expanded" "$INTERP" \
+  "    unless MacroInterpreter.executable_kind?(kind)" \
+  "    unless true" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The kinds hosted's interpreter visits are listed one by one: a class definition is not among them
+# (macro_cannot_execute_class.iyi). Listing it expands the class where hosted refuses it.
+prove_mutation "a kind hosted's macro interpreter has no visit for is listed as executable" "$INTERP" \
+  '  EXECUTABLE_NODE_KINDS    = ["RegexLiteral", "MacroId", "TypeNode", "Def"]' \
+  '  EXECUTABLE_NODE_KINDS    = ["RegexLiteral", "MacroId", "TypeNode", "Def", "ClassDef"]' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Hosted reports a refused definition at its name (exception.cr:46; macro_cannot_execute_class.iyi refuses at
+# `Foo`, 4:12). Reporting it at the node's own location says 4:6.
+prove_mutation "a refused class definition is reported at its keyword, not its name" "$INTERP" \
+  "        loc = node.as(ClassDef).name.location || loc" \
+  "        loc = node.location" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Hosted clones a range without visiting its ends (interpreter.cr:787; macro_range_proc_end.iyi). Evaluating a
+# proc literal end refuses the expansion hosted pastes.
+prove_mutation "a range's ends are executed" "$INTERP" \
+  "      if failure.message.starts_with?(\"can't execute \")" \
+  "      if false" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Hosted reads a range's ends where it iterates it and refuses there an end it cannot execute
+# (macro_range_read_for.iyi, macro_range_read_map.iyi, at the proc literal). Skipping the read expands
+# `for` over the range and reports `map`'s as a range of the wrong kinds.
+prove_mutation "a range iterated by for keeps an end hosted cannot execute" "$INTERP" \
+  "      return Nop.new unless range_ends_read(rng)" \
+  "      nil" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a range iterated by map keeps an end hosted cannot execute" "$INTERP" \
+  "      unless range_ends_read(range)" \
+  "      if false" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a failure while map reads its range is reported at the end, not the call" "$INTERP" \
+  "          fail_at(call, failure.message)" \
+  "          @failure = failure" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a for collection is located in its own text, not the file" "$REPO/src/compiler/macros/macro_parser.iyi" \
+  "            iter_parser.column_number = tag_loc.column_number + tag_text.size - iter_part.size" \
+  "            iter_parser.column_number = 1" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# Hosted counts the column in characters (macro_range_read_for_utf8.iyi, 4:16 after `é`).
+prove_mutation "a for collection's column counts bytes" "$REPO/src/compiler/macros/macro_parser.iyi" \
+  "            iter_parser.column_number = tag_loc.column_number + tag_text.size - iter_part.size" \
+  "            iter_parser.column_number = tag_loc.column_number + tag_text.bytesize - iter_part.bytesize" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Hosted reads each end once, where it iterates the range (methods.cr interpret_to_range): an end bound to a
+# call stays the call and the range is refused for its kinds (macro_range_value_end_map.iyi,
+# macro_range_value_end_for.iyi). Reading every non-number end again evaluates the call and reports
+# `undefined macro variable 'n'`.
+prove_mutation "a range end that is already a value is read again" "$INTERP" \
+  "      evaluate(e) if @unread_ends.includes?(e.object_id) && !halted?" \
+  "      evaluate(e) unless e.is_a?(NumberLiteral) || e.is_a?(CharLiteral) || halted?" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# Hosted's refusal names the kinds it found (`, not NumberLiteral..Call`).
+prove_mutation "a range of the wrong kinds is refused without the kinds found" "$INTERP" \
+  '    "range begin and end must be both NumberLiteral or both CharLiteral, not #{MacroMethods.node_class_name(first)}..#{MacroMethods.node_class_name(last)}"' \
+  '    "range begin and end must be both NumberLiteral or both CharLiteral"' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# Hosted's `for` refuses a range that is not two numbers or two chars (macro_range_kinds_for.iyi: `1.."a"`);
+# without the check the port iterates it as nothing.
+prove_mutation "for iterates a range of the wrong kinds" "$INTERP" \
+  "      unless (first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral)) || (first.is_a?(CharLiteral) && last.is_a?(CharLiteral))" \
+  "      if false" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# Hosted raises it without a node: its dump says 0:0, not the collection's 4:15.
+prove_mutation "for's range of the wrong kinds is refused at the collection" "$INTERP" \
+  "        fail_at(Nop.new, range_kinds_message(first, last))" \
+  "        fail_at(mf.exp, range_kinds_message(first, last))" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Each refused definition is reported at its name, as the class is (macro_cannot_execute_<kind>.iyi).
+prove_mutation "a refused macro definition is reported at its keyword, not its name" "$INTERP" \
+  "        loc = node.as(Macro).name_location || loc" \
+  "        loc = node.location" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a refused module definition is reported at its keyword, not its name" "$INTERP" \
+  "        loc = node.as(ModuleDef).name.location || loc" \
+  "        loc = node.location" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a refused lib definition is reported at its keyword, not its name" "$INTERP" \
+  "        loc = node.as(LibDef).name.location || loc" \
+  "        loc = node.location" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a refused trait definition is reported at its keyword, not its name" "$INTERP" \
+  "        loc = node.as(TraitDef).name.location || loc" \
+  "        loc = node.location" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a refused annotation definition is reported at its keyword, not its name" "$INTERP" \
+  "        loc = node.as(AnnotationDef).name.location || loc" \
+  "        loc = node.location" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a refused impl is reported at its keyword, not its trait" "$INTERP" \
+  "        loc = node.as(ImplDef).trait.location || loc" \
+  "        loc = node.location" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a refused fun definition is reported at its keyword, not its name" "$INTERP" \
+  "        loc = node.as(FunDef).name_location || loc" \
+  "        loc = node.location" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

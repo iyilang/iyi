@@ -1,0 +1,10 @@
+trait Container
+  type Elem
+  type Key
+end
+
+struct Ints
+end
+
+impl Container for Ints
+end

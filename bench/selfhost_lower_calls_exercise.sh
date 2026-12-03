@@ -343,18 +343,20 @@ else
 fi
 
 
-# An uninstantiated generic receiver is a typing gap, not an owner that lowering
-# may guess. The hosted compiler still accepts the source and emits its module.
+# A class method called through an uninstantiated generic's bare name (`Range.probe` with no type arguments) is a
+# call on the generic class's plain metaclass, which hosted passes no self (codegen/types.cr passed_as_self?): the
+# port lowers it to the hosted module. (A constructor through the bare name is the typing gap proved below.)
 generic_fixture="$REPO/bench/fixtures/lowcallwait_uninstantiated_generic.iyi"
 if "$IYI" build --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/uninstantiated$EXE" "$(native_path "$generic_fixture")" > "$WORK/uninstantiated.oracle.log" 2>&1; then
   awk "$CALL_TYPES" "$WORK/uninstantiated.ll" > "$WORK/uninstantiated.oracle.ll"
-  if "$WORK/port$EXE" lower "$(native_path "$generic_fixture")" "$WORK_NATIVE/uninstantiated.oracle.ll" > "$WORK/uninstantiated.out" 2> "$WORK/uninstantiated.err"; then
-    echo "  uninstantiated generic: unexpectedly lowered"
+  if ! "$WORK/port$EXE" lower "$(native_path "$generic_fixture")" "$WORK_NATIVE/uninstantiated.oracle.ll" > "$WORK/uninstantiated.out" 2> "$WORK/uninstantiated.err"; then
+    echo "  uninstantiated generic: class method refused: $(awk 'NR==1' "$WORK/uninstantiated.err")"
     status=1
-  elif awk 'index($0, "the receiver of probe is the uninstantiated generic Range(B, E).class: typing has not instantiated the owner") { found = 1 } END { exit !found }' "$WORK/uninstantiated.err"; then
-    echo "  uninstantiated generic: typing gap identified"
+  elif summary_check "$WORK/uninstantiated.out" > /dev/null; then
+    echo "  uninstantiated generic: class method through the bare name lowers to the hosted module"
   else
-    echo "  uninstantiated generic: unexpected refusal: $(awk 'NR==1' "$WORK/uninstantiated.err")"
+    echo "  uninstantiated generic: class method differs from the hosted module"
+    awk 'NR<=12' "$WORK/uninstantiated.out"
     status=1
   fi
 else
@@ -395,7 +397,56 @@ elif ! grep -Fq 'not ported: a dispatch whose arms bind free variables from the 
 else
   echo "  block-bound free-variable dispatch: hosted accepted; port explicitly refused"
 fi
+# `@type` in an `inherited` and an `included` hook run for a generic class names it `Box(T)` in hosted (exit 255).
+# The port does not run either hook yet; it refuses the program by the hook's name, never expanding it wrongly.
+hooks_fixture="$REPO/bench/fixtures/lowcallwait_macro_type_hooks.iyi"
+hooks_message="the 'inherited' hook of Base (hosted top_level_visitor.cr run_hooks) is not ported yet"
+if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/macro_type_hooks.hosted$EXE" "$(native_path "$hooks_fixture")" > "$WORK/macro_type_hooks.hosted.log" 2>&1; then
+  echo "  generic type name in hooks: hosted compiler unexpectedly refused"
+  status=1
+elif "$WORK/macro_type_hooks.hosted$EXE"; [ "$?" -ne 255 ]; then
+  echo "  generic type name in hooks: the hosted program does not exit 255"
+  status=1
+elif "$WORK/port$EXE" emit "$(native_path "$hooks_fixture")" "$WORK_NATIVE/lowcall_super.oracle.ll" > "$WORK/macro_type_hooks.out" 2> "$WORK/macro_type_hooks.err"; then
+  echo "  generic type name in hooks: port unexpectedly accepted"
+  status=1
+elif ! grep -Fq "$hooks_message" "$WORK/macro_type_hooks.err"; then
+  echo "  generic type name in hooks: the refusal does not name the hook"
+  cat "$WORK/macro_type_hooks.err"
+  status=1
+else
+  echo "  generic type name in hooks: hosted accepted; port refused by the hook's name"
+fi
 
+# `T` read in a class method called through the bare generic name: both compilers refuse it by hosted's name.
+bare_type_param_message="can't infer the type parameter T for the generic class Cell(T). Please provide it explicitly"
+bare_type_param_check() {
+  local driver="$1" fixture="$REPO/bench/fixtures/lowcallwait_generic_bare_type_param.iyi"
+  "$driver" emit "$(native_path "$fixture")" "$WORK_NATIVE/lowcall_super.oracle.ll" > "$WORK/bare_type_param.out" 2> "$WORK/bare_type_param.err"
+  local result=$?
+  if port_refusal "$result" "$WORK/bare_type_param.err" && grep -Fq "$bare_type_param_message" "$WORK/bare_type_param.err"; then return 0; fi
+  echo "decisive: a type parameter read through the bare generic name is not refused by name (exit $result: $(awk 'NR == 1' "$WORK/bare_type_param.err"))"
+  return 1
+}
+bare_type_param_mutant() {
+  if ! "$IYI" build -o "$WORK_NATIVE/bare_type_param_mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/bare_type_param_mut.build.log" 2>&1; then
+    invalid_mutation "$WORK/bare_type_param_mut.build.log"
+    return $?
+  fi
+  bare_type_param_check "$WORK/bare_type_param_mut$EXE"
+}
+if "$IYI" build --prelude empty -o "$WORK_NATIVE/bare_type_param.hosted$EXE" "$REPO_NATIVE/bench/fixtures/lowcallwait_generic_bare_type_param.iyi" > "$WORK/bare_type_param.hosted.log" 2>&1; then
+  echo "  bare generic type parameter: hosted compiler unexpectedly accepted"
+  status=1
+elif ! grep -Fq "$bare_type_param_message" "$WORK/bare_type_param.hosted.log" || ! bare_type_param_check "$WORK/port$EXE"; then
+  echo "  bare generic type parameter: the refusal is not named as hosted names it"
+  cat "$WORK/bare_type_param.err" "$WORK/bare_type_param.hosted.log" 2>/dev/null | head -20
+  status=1
+else
+  echo "  bare generic type parameter: hosted and port refuse it by the same name"
+fi
+prove_mutation "a type parameter read through the bare generic name is not refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if vars.includes?(first) && @program.lookup_type_path?(node, @current_type).is_a?(TypeParameterType)' '        if false' -- bare_type_param_mutant || status=1
 
 echo
 echo "== 3. End to end: each fixture the port lowers identically, built natively and run"
@@ -556,9 +607,8 @@ meta_name_mutation_check() {
   return 2
 }
 prove_mutation "metaclass macro scope uses its instance type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  "      return TypeQueries.instance_type(scope).devirtualize.full_name" \
-  "      return scope.full_name" -- meta_name_mutation_check || status=1
-
+  "      return TypeQueries.instance_type(scope).devirtualize.macro_scope_name" \
+  "      return scope.macro_scope_name" -- meta_name_mutation_check || status=1
 
 echo
 echo "== 3a. Generic constructor inference and refusal boundaries"
@@ -600,10 +650,9 @@ done
 generic_wait_reason() {
   case "$1" in
     lowcallwait_generic_handwritten_make) printf "%s" "expected argument #1 to 'Maker.make' to be T, not Int32" ;;
-    lowcallwait_generic_default_new) printf "%s" "expected argument #1 to 'Opt.new' to be T, not Int32" ;;
   esac
 }
-for name in lowcallwait_uninferred_generic_new lowcallwait_generic_handwritten_make lowcallwait_generic_default_new; do
+for name in lowcallwait_uninferred_generic_new lowcallwait_generic_handwritten_make; do
   fixture="$REPO_NATIVE/bench/fixtures/$name.iyi"
   rm -f "$WORK/$name.native"
   if "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/$name.native" --pipeline typed --emit ir > "$WORK/$name.native.log" 2>&1 || [ -e "$WORK/$name.native" ]; then
@@ -817,7 +866,7 @@ generic_constructor_check() {
     result="$(< "$WORK/constructor.check.status")"
     [ "$result" -eq 7 ] && cmp -s "$WORK/constructor.check.out" "$WORK/$name.hosted.out" || return 1
   done
-  for name in lowcallwait_generic_handwritten_make lowcallwait_generic_default_new; do
+  for name in lowcallwait_generic_handwritten_make; do
     fixture="$REPO_NATIVE/bench/fixtures/$name.iyi"
     rm -f "$WORK/constructor.check.ir"
     "$WORK/constructor.check.tool$EXE" "$fixture" -o "$WORK_NATIVE/constructor.check.ir" --pipeline typed --emit ir > "$WORK/constructor.check.log" 2>&1
@@ -848,8 +897,6 @@ if generic_constructor_check && [ ! -e "$WORK/constructor.invalid" ]; then
   : > "$WORK/constructor.baseline"
   constructor_prove "non-constructor methods infer class variables" "$REPO/src/compiler/semantic/match.iyi" \
     '    return nil unless definition.name == "new"' '    nil' || status=1
-  constructor_prove "omitted arguments infer class variables" "$REPO/src/compiler/semantic/match.iyi" \
-    '    return nil unless given == definition.args.size' '    nil' || status=1
   CONSTRUCTOR_REFUSAL=inferred constructor_prove "lowering ignores the inferred receiver" "$REPO/src/compiler/lower/call.iyi" \
     '  if recorded = low.analysed.call_receiver?(node)' \
     '  if recorded = (node.obj.nil? ? low.analysed.call_receiver?(node) : nil)' || status=1
@@ -1007,10 +1054,32 @@ lower_calls_check() {
 }
 
 prove_mutation "a generated new evaluates defaults before allocating" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if @program.generated_new?(definition) && definition.double_splat.nil? && (named || definition.splat_index || node.args.size != definition.args.size)' \
+  '    if new_expansion?(node, definition)' \
   '    if false' -- lower_calls_check || status=1
 prove_mutation "a forwarded initialize loses its definition location" "$REPO/src/compiler/semantic/new.iyi" \
   '    init.at(anchor)' '    anchor' -- lower_calls_check || status=1
+# The old naming in the bodies pass: a constant's macro value in a generic body named its type without the type
+# variables (lowcall_macro_type_class_body, _module_body, _splat_body), and a site among the top level's code named
+# no type at all where hosted names `<Program>` (lowcall_macro_type_top_level).
+prove_mutation_all "a generic body's constant names its type without type variables" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    "#{full_name}(#{printed.join(", ")})"' \
+  "    full_name" -- lower_calls_check || status=1
+prove_mutation "a site among the top level's code names no type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "    @current_type.macro_scope_name" \
+  '    ""' -- lower_calls_check || status=1
+# A def's body is inlined at its call as hosted when cleanup turns it into a literal or nothing (it replaces a
+# macro site or macro call by its expansion and a lone expression by itself before try_inline_call). In
+# lowcall_macro_type_top_level each rule leaves a def with a function hosted does not make: a macro call's expansion is
+# read by the same rules (`thirty_two` expands to a parenthesized literal, a lone expression in a sequence).
+prove_mutation "a def whose body is one literal in a sequence is called, not inlined" "$REPO/src/compiler/lower/call.iyi" \
+  "    elsif body.is_a?(Expressions) && body.as(Expressions).expressions.size == 1" \
+  "    elsif false" -- lower_calls_check || status=1
+prove_mutation "a def whose macro site expands to nothing or a verbatim literal is called, not inlined" "$REPO/src/compiler/lower/call.iyi" \
+  "      return body if expanded.nil?" \
+  "      return body" -- lower_calls_check || status=1
+prove_mutation "a def whose body is a macro call expanding to a literal is called, not inlined" "$REPO/src/compiler/lower/call.iyi" \
+  "      body = expanded_call.as(ASTNode)" \
+  "      return body" -- lower_calls_check || status=1
 
 # The spelling rules. A target's rule is proved through the cross-target comparison of section 2w, which a Linux or
 # macOS run makes too; a host's through the driver's `spelling` mode, which gives the host as an argument.
@@ -1399,11 +1468,12 @@ free_dispatch_check() {
 }
 if free_dispatch_check; then
   prove_mutation "dispatch arms share a cached definition" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      dkey = def_instance_key(target_def, union_instance_owner, node)' \
-    '      dkey = def_instance_key(arms[0].definition, arms[0].owner, node)' -- free_dispatch_check identity || status=1
+    '    dkey = def_instance_key(target_def, union_instance_owner, node)' \
+    '    dkey = def_instance_key(target_def, union_instance_owner, node)
+    dkey = "#{node.node_id}|dispatch(#{node.args.map { |arg| child_type(arg).as(Type).full_name }.join(",")})" if dkey' -- free_dispatch_check identity || status=1
   prove_mutation "dispatch arms share the first arm's argument bindings" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      bound_types = match_bound_types(arm)' \
-    '      bound_types = match_bound_types(arms[0])' -- free_dispatch_check binding || status=1
+    '    bound_types = match_bound_types(arm)' \
+    '    bound_types = @matched_call_args[node]? || match_bound_types(arm)' -- free_dispatch_check binding || status=1
 else
   echo "  FAIL: free-variable dispatch baseline differs from the hosted module"
   status=1
@@ -1481,7 +1551,7 @@ lexical_owner_check() {
     cat "$WORK/lexical-mut.build.log" | tee "$WORK/lexical.invalid"
     return 2
   fi
-  calls_run_lower "$WORK/lexical-mut$EXE" lowcall_inherited_lexical_owner "$WORK/lexical-mut.out" "$WORK/lexical-mut.err" src/compiler/semantic/main_visitor.iyi "^undefined method 'code' for Scanner\\.class$" || return $?
+  calls_run_lower "$WORK/lexical-mut$EXE" lowcall_inherited_lexical_owner "$WORK/lexical-mut.out" "$WORK/lexical-mut.err" src/compiler/semantic/main_visitor.iyi "^undefined method 'code' for Scanner:Module$" || return $?
   summary_check "$WORK/lexical-mut.out"
 }
 if lexical_owner_check; then
@@ -1521,36 +1591,145 @@ if ! lower_calls_check; then
   echo "  baseline: the unmutated port does not match the hosted module, so no mutation below is counted"
   exit 1
 fi
+# A constructor through the bare generic name (`Hold.new(7)`, where nothing binds `T`) is a typing gap: hosted refuses
+# it ("can't infer the type parameter"), and the port must name the gap rather than guess the owner. A mutant that
+# loses the diagnostic is caught when the fixture then lowers, or fails on the bare owner it took
+# (`llvm_struct_type of Hold`); any other outcome is an invalid mutant.
 generic_gap_check() {
-  "$IYI" build -o "$WORK_NATIVE/mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/mut.build.log" 2>&1 || { invalid_mutation "$WORK/mut.build.log"; return 2; }
-  "$WORK/mut$EXE" lower "$(native_path "$generic_fixture")" "$WORK_NATIVE/uninstantiated.oracle.ll" > "$WORK/generic.mut.out" 2> "$WORK/generic.mut.err"
-  local result=$?
-  if [ "$result" -eq 0 ]; then
-    if [ -f "$WORK/generic.baseline" ] && grep -Eq '^SUMMARY identical=[0-9]+ total=[0-9]+ module=[01]$' "$WORK/generic.mut.out"; then
-      echo 'decisive: uninstantiated generic was lowered'
+  "$IYI" build -o "$WORK_NATIVE/generic-gap.tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/generic-gap.build.log" 2>&1 || { invalid_mutation "$WORK/generic-gap.build.log"; return 2; }
+  local spec name owner result
+  for spec in lowcallwait_uninferred_generic_new:Hold; do
+    name="${spec%%:*}" owner="${spec#*:}"
+    rm -f "$WORK/generic-gap.ir"
+    "$WORK/generic-gap.tool$EXE" "$REPO_NATIVE/bench/fixtures/$name.iyi" -o "$WORK_NATIVE/generic-gap.ir" --pipeline typed --emit ir > "$WORK/generic-gap.log" 2> "$WORK/generic-gap.err"
+    result=$?
+    if expected_refusal "$result" "$WORK/generic-gap.err" src/compiler/lower/pending.iyi "^lower: visit\\(the receiver of new is the uninstantiated generic $owner\\(T\\)\\.class: typing has not instantiated the owner\\) \\(hosted codegen\\.cr\\) is not ported yet\$"; then continue; fi
+    if [ ! -f "$WORK/generic.baseline" ]; then
+      echo "INVALID: $name: uninstantiated generic constructor did not reach its named refusal"
+      cat "$WORK/generic-gap.log" "$WORK/generic-gap.err"
+      return 2
+    fi
+    if [ "$result" -eq 0 ]; then
+      echo "decisive: $name: an uninstantiated generic constructor was lowered"
       return 1
     fi
-    echo 'INVALID: uninstantiated generic was accepted without a baseline or comparison'
+    if ! grep -Fq 'typing has not instantiated the owner' "$WORK/generic-gap.err" &&
+       OWNER="$owner" awk 'NR == 1 { exit !($0 ~ ("^iyi: panic: .*[^A-Za-z_(]" ENVIRON["OWNER"] "([^A-Za-z_(]|$)")) }' "$WORK/generic-gap.err"; then
+      echo "decisive: $name: the typing-gap diagnostic was replaced by a failure on the guessed owner: $(refusal_note "$result" "$WORK/generic-gap.err")"
+      return 1
+    fi
+    echo "INVALID: $name: the typing-gap diagnostic changed its text"
+    cat "$WORK/generic-gap.err"
     return 2
-  fi
-  if expected_refusal "$result" "$WORK/generic.mut.err" src/compiler/lower/pending.iyi '^lower: visit\(the receiver of probe is the uninstantiated generic Range\(B, E\)\.class: typing has not instantiated the owner\) \(hosted codegen\.cr\) is not ported yet$'; then return 0; fi
-  if [ -f "$WORK/generic.baseline" ] &&
-     expected_refusal "$result" "$WORK/generic.mut.err" src/compiler/lower/pending.iyi '^lower: visit\(a class method call on Range\(B, E\)\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' &&
-     ! grep -Fq 'typing has not instantiated the owner' "$WORK/generic.mut.err"; then
-    echo "decisive: the typing-gap diagnostic was replaced: $(refusal_note "$result" "$WORK/generic.mut.err")"
-    return 1
-  fi
-  echo 'INVALID: uninstantiated generic did not reach its named refusal'
-  cat "$WORK/generic.mut.err"
-  return 2
+  done
+  return 0
 }
 if ! generic_gap_check; then
   echo "  baseline: uninstantiated generic diagnostic did not match"
   exit 1
 fi
 : > "$WORK/generic.baseline"
-prove_mutation "an uninstantiated generic loses its typing-gap diagnostic" "$REPO/src/compiler/lower/call.iyi" \
-  '    if inst.is_a?(GenericClassType)' '    if false' -- generic_gap_check || status=1
+prove_mutation "an uninstantiated generic constructor loses its typing-gap diagnostic" "$REPO/src/compiler/lower/call.iyi" \
+  '    if inst.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, owner.as(MetaclassType), node)' '    if false' -- generic_gap_check || status=1
+prove_mutation "a constructor through the bare generic name is taken for one the class writes" "$REPO/src/compiler/lower/call.iyi" \
+  '  own = meta.defs["new"]?' '  return true
+  own = meta.defs["new"]?' -- generic_gap_check || status=1
+prove_mutation "the generated new a generic class copies from its superclass is taken for one it writes" "$REPO/src/compiler/lower/call.iyi" \
+  '      return !low.analysed.program.generated_new?(d) if dl' '      return true if dl' -- generic_gap_check || status=1
+# A receiverless generated `new` in a class method of the bare generic class (lowcall_generic_bare_implicit_new, and
+# lowcall_generic_bare_default_new, the first fixture a mutant of it stops at): typing infers `Cell(Int32)` and the
+# call passes that metaclass as self, as hosted does.
+prove_mutation "a receiverless generated new in a bare generic class method ignores the instance typing inferred" "$REPO/src/compiler/lower/call.iyi" \
+  '          if recorded.is_a?(GenericClassInstanceMetaclassType)' '          if false' -- lower_calls_check \
+  '^lower: visit\(the receiver of new is the uninstantiated generic Cell\(T\)\.class: typing has not instantiated the owner\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_default_new || status=1
+prove_mutation "a receiverless generated new in a bare generic class method takes the uninstantiated owner" "$REPO/src/compiler/lower/call.iyi" \
+  '        if ct.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, ct.as(ModuleType).metaclass.as(MetaclassType), node)' '        if false' -- lower_calls_check \
+  '^BUG: llvm_struct_type of Cell is not ported yet' lowcall_generic_bare_default_new src/compiler/lower/typer.iyi || status=1
+prove_mutation "a receiverless generated new in a bare generic class method is named after the inferred instance" "$REPO/src/compiler/lower/call.iyi" \
+  '            name_owner = ct' '            name_owner = nil' -- lower_calls_check || status=1
+# A `new` written on the bare generic name as its receiver (`Cell.new(6)` in lowcall_generic_bare_path_new, a written
+# `self.new` in lowcall_generic_bare_written_new, `Opt.new(7)` at the top level in lowcall_generic_default_new): the
+# path is the plain metaclass, so hosted passes no self and names the def after the bare class. A written `self.new`
+# is typed on the bare class, so the receiverless `pick(v)` in its body passes no self either.
+prove_mutation "a new on the bare generic path passes the inferred instance's metaclass as self" "$REPO/src/compiler/lower/call.iyi" \
+  '  return nil unless node.name == "new" && obj.is_a?(Path)' '  return nil' -- lower_calls_check || status=1
+prove_mutation "a new on the bare generic path is named after the inferred instance" "$REPO/src/compiler/lower/call.iyi" \
+  '        name_owner = bare' '        name_owner = nil' -- lower_calls_check || status=1
+prove_mutation "a written self.new on the bare generic path is lowered in the inferred instance" "$REPO/src/compiler/lower/call.iyi" \
+  '        class_owner = bare' '        class_owner = recv_type.as(MetaclassType).instance_type' -- lower_calls_check || status=1
+# A generated `new` whose defaulted parameters are left out binds the type variables from the arguments given
+# (lowcall_generic_bare_default_new, lowcall_generic_default_new). Inferring only when every argument is given leaves
+# `T` unbound, the typing failure hosted does not have.
+prove_mutation "a new infers its class's type variables only when every argument is given" "$REPO/src/compiler/semantic/match.iyi" \
+  '        class_vars = generic.type_vars' '        class_vars = generic.type_vars if given == definition.args.size' -- lower_calls_check \
+  "^expected argument #1 to 'Cell\\.new' to be T, not Int32" lowcall_generic_bare_default_new src/compiler/semantic/main_visitor.iyi || status=1
+# The symbol table: lower_gate.iyi drops every line that names a string constant (`@"'`), the table's initialiser
+# included, so the comparison of section 2 sees only the indexes. symbol_check lowers each fixture (every function
+# identical) and compares the names the `:symbol_table` initialiser lists, in order, with the hosted module. The
+# fixtures: initializers typed in full before the definition probes (instance variables, then class variables, the
+# simple literals of every owner first; a def an initializer calls is typed then; a replaced class-variable value never),
+# a constant's symbol numbered at its first read and never when unread, a def a macro writes left unprobed, and a def
+# in the block a macro yields or in the argument a macro pastes probed.
+SYMBOL_FIXTURES="lowcall_symbol_ivar_init lowcall_symbol_ivar_call lowcall_symbol_cvar_init lowcall_symbol_const_used lowcall_symbol_const_unused lowcall_symbol_macro_def"
+SYMBOL_FIXTURES="$SYMBOL_FIXTURES lowcall_symbol_cvar_owners lowcall_symbol_cvar_twice lowcall_symbol_macro_yield lowcall_symbol_cvar_declared"
+symbol_table_names() {
+  awk '/^@":symbol_table" = / { s = $0; while (match(s, /@"\x27[^"]*\x27"/)) { print substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) } }' "$1"
+}
+symbol_check() {
+  "$IYI" build -o "$WORK_NATIVE/port-sym$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/sym.build.log" 2>&1 || { invalid_mutation "$WORK/sym.build.log"; return 2; }
+  local n result
+  for n in $SYMBOL_FIXTURES; do
+    [ -s "$WORK/$n.oracle.ll" ] && [ -s "$WORK/$n.ll" ] || { echo "INVALID: $n has no hosted module"; return 2; }
+    result=0
+    "$WORK/port-sym$EXE" lower "$REPO_NATIVE/bench/fixtures/$n.iyi" "$WORK_NATIVE/$n.oracle.ll" > "$WORK/sym.out" 2> "$WORK/sym.err" || result=$?
+    if [ "$result" -ne 0 ]; then
+      echo "decisive: $n did not lower: $(awk 'NR==1' "$WORK/sym.err")"
+      return 1
+    fi
+    awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); exit !(a[2] == b[2] && b[2] > 0) }' "$WORK/sym.out" || { echo "decisive: $n: a function differs"; return 1; }
+    "$WORK/port-sym$EXE" emit "$REPO_NATIVE/bench/fixtures/$n.iyi" "$WORK_NATIVE/$n.oracle.ll" > "$WORK/sym.ll" 2> "$WORK/sym.emit.err" || { echo "decisive: $n did not emit: $(awk 'NR==1' "$WORK/sym.emit.err")"; return 1; }
+    symbol_table_names "$WORK/$n.ll" > "$WORK/sym.hosted.names"
+    symbol_table_names "$WORK/sym.ll" > "$WORK/sym.port.names"
+    [ -s "$WORK/sym.hosted.names" ] || { echo "INVALID: $n: the hosted module has no symbol table"; return 2; }
+    cmp -s "$WORK/sym.hosted.names" "$WORK/sym.port.names" || { echo "decisive: $n: symbol table $(tr '\n' ' ' < "$WORK/sym.port.names")differs from hosted $(tr '\n' ' ' < "$WORK/sym.hosted.names")"; return 1; }
+  done
+  return 0
+}
+echo "  symbol tables of $SYMBOL_FIXTURES:"
+if symbol_check; then
+  echo "    every function and the table's names identical to hosted"
+  prove_mutation "every slot of the symbol table is the first symbol" "$REPO/src/compiler/lower/symbols.iyi" \
+    '    pointers << build_string_constant(low, name)' '    pointers << build_string_constant(low, names[0])' -- symbol_check || status=1
+  prove_mutation "initializers are typed by the main pass, after the definition probes" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      number_initializer_symbols(node)' '      nil' -- symbol_check || status=1
+  prove_mutation "class-variable initializers are typed before instance-variable ones" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    ivars.each { |entry| pretype_initializer(entry[0], entry[1]) }\n    # Hosted gathers every owner' $'    # Hosted gathers every owner' -- symbol_check || status=1
+  prove_mutation "class-variable initializers are typed in written order, not simple literals first" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      cvars[owner.object_id].each { |entry| pretype_initializer(entry[1], owner) if simple_literal?(entry[1]) && !entry[1].is_a?(NilLiteral) }' '      nil' -- symbol_check || status=1
+  prove_mutation "class-variable simple literals are put first per owner, not across all owners" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    end\n    owners.each do |owner|\n      cvars[owner.object_id].each { |entry| pretype_initializer(entry[1], owner) unless simple_literal?(entry[1]) }' \
+    $'      cvars[owner.object_id].each { |entry| pretype_initializer(entry[1], owner) unless simple_literal?(entry[1]) }' -- symbol_check || status=1
+  prove_mutation "a class-variable value a later one replaced is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      if @program.replaced_initializers.has_key?(node.value.object_id)' '      if false' -- symbol_check || status=1
+  prove_mutation "a declared class variable whose value a later one replaced is left with no initializer" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, decl_type, kept))' \
+    '          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, decl_type, nil))' -- symbol_check || status=1
+  prove_mutation "a def in the block a macro yields is read as the expansion's, not probed" "$REPO/src/compiler/macros/interpreter.iyi" \
+    ' || (me.exp.is_a?(Yield) && !val.is_a?(Nop))' ' || false' -- symbol_check || status=1
+  prove_mutation "a def a macro pastes from its argument (\`{{ definition }}\`) is read as the expansion's, not probed" "$REPO/src/compiler/macros/interpreter.iyi" \
+    '        pragmas = (!place.nil? && !place.as(Location).macro_expansion) || (me.exp.is_a?(Yield) && !val.is_a?(Nop))' '        pragmas = (me.exp.is_a?(Yield) && !val.is_a?(Nop))' -- symbol_check || status=1
+  prove_mutation "an initializer that calls a def is left to the main pass" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    return if @program.pretyped_initializers.has_key?(value.object_id)' '    return if @program.pretyped_initializers.has_key?(value.object_id) || value.is_a?(Call)' -- symbol_check || status=1
+  prove_mutation "a constant's value is typed where it is written" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    if node.target.is_a?(Path)\n      target = node.target.as(Path)' $'    if false\n      target = node.target.as(Path)' -- symbol_check || status=1
+  prove_mutation "a def a macro writes is probed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
+    'if !location.macro_expansion && filename' 'if filename' -- symbol_check || status=1
+  prove_mutation "a parenthesised literal class-variable initialiser keeps its function" "$REPO/src/compiler/lower/class_var.iyi" \
+    $'  end\n  node = cleaned_literal(node)\n  if node.is_a?(BoolLiteral)' $'  end\n  if node.is_a?(BoolLiteral)' -- symbol_check || status=1
+else
+  echo "    FAIL: a symbol table differs from hosted (see above)"
+  status=1
+fi
 # The import of a lib fun (contract 6b): the port's own text declares SecRandomCopyBytes with its framework. The
 # comparison above drops the `import` text on both sides (lower_gate.iyi strip_import), so this check is the one
 # that proves it. It rebuilds the driver from the current source, so a mutation of the import is what it tests.
@@ -1574,6 +1753,30 @@ prove_mutation "a mangled argument list has no separator" "$REPO/src/compiler/lo
   '        text << ", " if i > 0' '        text << "," if i > 0' -- lower_calls_check || status=1
 prove_mutation "a call's result is discarded for nil" "$REPO/src/compiler/lower/call.iyi" \
   "    low.last = inst" "    low.last = llvm_nil(low)" -- lower_calls_check '^lower: visit\(binary &\+ with operand IR types %Nil and %Nil inconsistent with Int32 and Int32 \(hosted codegen_binary_op\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_bare_splat_new || status=1
+prove_mutation "a class method through the bare generic name is refused" "$REPO/src/compiler/lower/call.iyi" \
+  "inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)" "inst.is_a?(TraitType)) && !inst.is_a?(NilType)" -- lower_calls_check '^lower: visit\(a class method call on Cell\(T\)\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_class_method || status=1
+prove_mutation "a receiverless call inside a class method of the bare generic name is refused" "$REPO/src/compiler/lower/call.iyi" \
+  " || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType)" " || ct.is_a?(EnumType)) && !ct.is_a?(NilType)" -- lower_calls_check '^lower: visit\(a call to new with no receiver inside a generic or builtin class method \(hosted call\.cr: prepare_call_args, the metaclass owner\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_default_new || status=1
+prove_mutation "a self.new the generic class writes is refused through the bare name" "$REPO/src/compiler/lower/call.iyi" \
+  '      return !low.analysed.program.generated_new?(d) if dl == at.as(Location)' '      return false if dl == at.as(Location)' -- lower_calls_check '^lower: visit\(the receiver of new is the uninstantiated generic Cell\(T\)\.class: typing has not instantiated the owner\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_new || status=1
+# A yield in a def whose block is captured is `block.call` (lowcall_captured_yield, as Std::Dir.glob_single yields
+# inside `expanded.each do`); a `&block` forwarded to a yielding def still yields there.
+prove_mutation "a yield to a captured block is typed as a yielded block" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil if blk.nil? || blk.fun_literal.nil?' '    return nil' -- lower_calls_check '^lower: visit\(yield with no block in scope \(hosted codegen\.cr: visit\(Yield\), a block of an enclosing block body\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_captured_yield || status=1
+prove_mutation "a yield in a def a &block is forwarded to calls the block" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil unless owner.uses_block_arg?' '    nil' -- lower_calls_check "^undefined local variable or method 'block' for main$" lowcall_captured_yield src/compiler/semantic/main_visitor.iyi || status=1
+prove_mutation "the lowering of a yield to a captured block ignores its block.call" "$REPO/src/compiler/lower/lower.iyi" \
+  '      codegen_node(low, block_call)' '      lower_yield(low, node.as(Yield))' -- lower_calls_check '^lower: visit\(yield with no block in scope \(hosted codegen\.cr: visit\(Yield\), a block of an enclosing block body\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_captured_yield || status=1
+# Each yield makes the block's closure anew, its parent the call's context (lowcall_yield_closure).
+prove_mutation "only the first yield makes the block's closure" "$REPO/src/compiler/lower/block.iyi" \
+  '    allocate_closure(low, own, caller.closure_parent_context)' '    allocate_closure(low, own, caller.closure_parent_context)
+    caller.block_closure = nil' -- lower_calls_check || status=1
+prove_mutation "the block's closure has no parent pointer" "$REPO/src/compiler/lower/block.iyi" \
+  '    allocate_closure(low, own, caller.closure_parent_context)' '    allocate_closure(low, own)' -- lower_calls_check '^BUG: variable base is read before it is assigned \(hosted codegen\.cr: visit\(Var\)\)$' lowcall_yield_closure src/compiler/lower/lower.iyi || status=1
+prove_mutation "a class method through the bare generic name names its scope without type variables" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    "#{full_name}(#{printed.join(", ")})"' '    full_name' -- lower_calls_check || status=1
+prove_mutation "TypeNode#name(generic_args: false) keeps the generic arguments" "$REPO/src/compiler/macros/methods.iyi" \
+  '              return MacroId.new(bare)' '              return MacroId.new(name)' -- lower_calls_check || status=1
 prove_mutation "a lib call omits the unreachable after NoReturn" "$REPO/src/compiler/lower/call.iyi" \
   "    low.builder.unreachable" "    low.last = llvm_nil(low)" -- lower_calls_check || status=1
 prove_mutation "the return after a terminated block is not skipped" "$REPO/src/compiler/lower/fun.iyi" \
@@ -1589,7 +1792,7 @@ prove_mutation "the printer writes uwtable as an attribute, not uwtable(sync)" "
 prove_mutation "a NoReturn def carries no noreturn attribute" "$REPO/src/compiler/lower/fun.iyi" \
   'Attribute.new("noreturn", 0_u64, nil, nil)' 'Attribute.new("nounwind", 0_u64, nil, nil)' -- lower_calls_check || status=1
 prove_mutation "a call to a def passes no arguments" "$REPO/src/compiler/lower/call.iyi" \
-  'inst = low.builder.call(func.fn_type, func, call_arguments(self_value, values), "")' 'inst = low.builder.call(func.fn_type, func, [] of Value, "")' -- lower_calls_check || status=1
+  'inst = low.builder.call(func.fn_type, func, args, "")' 'inst = low.builder.call(func.fn_type, func, [] of Value, "")' -- lower_calls_check || status=1
 prove_mutation "a NoReturn def call is not followed by unreachable" "$REPO/src/compiler/lower/call.iyi" \
   "  if ret.is_a?(NoReturnType)
     low.builder.unreachable" "  if ret.is_a?(NilType)
@@ -1748,7 +1951,7 @@ end" -- lower_calls_check || status=1
 prove_mutation "an instantiated generic parameter is resolved in program scope" "$REPO/src/compiler/lower/call.iyi" \
   '    param_type = low.analysed.type_of?(def_node.args[i])' '    param_type = def_node.args[i].restriction ? low.analysed.program.lookup_type_node(def_node.args[i].restriction.as(ASTNode), low.analysed.program) : low.analysed.type_of?(def_node.args[i])' -- lower_calls_check || status=1
 prove_mutation "generic allocation skips preparing its metaclass receiver" "$REPO/src/compiler/lower/call.iyi" \
-  '      type_id_value(low, inst) if inst.is_a?(GenericClassInstanceMetaclassType)' '      type_id_value(low, inst) if false' -- lower_calls_check || status=1
+  '      type_id_value(low, inst) if inst.is_a?(GenericClassInstanceMetaclassType) && node.generic_receiver' '      type_id_value(low, inst) if false' -- lower_calls_check || status=1
 prove_mutation "a computed metaclass receiver is not evaluated" "$REPO/src/compiler/lower/call.iyi" \
   '      unless node.obj.as(ASTNode).is_a?(Path)' '      if false' -- lower_calls_check || status=1
 prove_mutation "an inherited call loses its defining owner" "$REPO/src/compiler/lower/call.iyi" \
@@ -1767,7 +1970,7 @@ prove_mutation "a repeated block loses its narrowed-out entry locals" "$REPO/src
 prove_mutation "a nil receiver is not accepted" "$REPO/src/compiler/lower/call.iyi" \
   '  return owner if owner.is_a?(NilType)' '  pending_visit_node("nil receiver") if owner.is_a?(NilType)' -- lower_calls_check '^lower: visit\(nil receiver\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 prove_mutation "an aggregate dispatch argument remains a pointer" "$REPO/src/compiler/lower/call.iyi" \
-  '      passed = to_rhs(low, passed, params[i]) if passed_by_value?(params[i]) && passed.type.pointer?' '      passed = values[i]' -- lower_calls_check || status=1
+  '        passed = to_rhs(low, passed, params[i])' '        passed = values[i]' -- lower_calls_check || status=1
 nil_phi_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/nil_phi$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/nil_phi.build.log" 2>&1; then
     invalid_mutation "$WORK/nil_phi.build.log"
@@ -1860,9 +2063,9 @@ prove_mutation "an unqualified class-method call loses its class owner" "$REPO/s
 prove_mutation "a generic metaclass call passes no self type id" "$REPO/src/compiler/lower/call.iyi" \
   '      self_value = type_id_value(low, recv_type)' '      self_value = nil' -- lower_calls_check || status=1
 prove_mutation "a builtin metaclass receiver is refused" "$REPO/src/compiler/lower/call.iyi" \
-  '    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType)) && !inst.is_a?(NilType)' '    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType)) && !inst.is_a?(NilType) && primitive_kind(inst) == ""' -- lower_calls_check '^lower: visit\(a class method call on Int32\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+  '    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)' '    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType) && primitive_kind(inst) == ""' -- lower_calls_check '^lower: visit\(a class method call on Int32\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 prove_mutation "an implicit builtin class call is refused" "$REPO/src/compiler/lower/call.iyi" \
-  '      if (ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType)) && !ct.is_a?(NilType)' '      if (ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType)) && !ct.is_a?(NilType) && primitive_kind(ct) == ""' -- lower_calls_check '^lower: visit\(a call to identity with no receiver inside a generic or builtin class method \(hosted call\.cr: prepare_call_args, the metaclass owner\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_meta_builtin_implicit || status=1
+  '      if (ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType)' '      if (ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType) && primitive_kind(ct) == ""' -- lower_calls_check '^lower: visit\(a call to identity with no receiver inside a generic or builtin class method \(hosted call\.cr: prepare_call_args, the metaclass owner\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_meta_builtin_implicit || status=1
 prove_mutation "a computed metaclass receiver is not evaluated" "$REPO/src/compiler/lower/call.iyi" \
   '      unless node.obj.as(ASTNode).is_a?(Path)' '      if false' -- lower_calls_check || status=1
 prove_mutation "a captured block precedes self in the call" "$REPO/src/compiler/lower/call.iyi" \

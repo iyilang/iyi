@@ -4,8 +4,20 @@ pub struct Location
   getter filename : String
   getter line_number : Int32
   getter column_number : Int32
+  # Written by a macro's expansion. Hosted gives such a node a VirtualFile for a filename
+  # (macros.cr:171), so it is in no source file; here the filename stays the calling file's,
+  # which the expansion's imports resolve against, and this marks the difference.
+  getter macro_expansion : Bool
+  # For a location a macro's expansion wrote, the line of the outermost site that expanded it, in the file the
+  # filename names (0 when it is not known). Hosted Location#expanded_location answers that site for a VirtualFile.
+  getter site_line : Int32
 
-  def initialize(@filename : String = "", @line_number : Int32 = 0, @column_number : Int32 = 0)
+  def initialize(@filename : String = "", @line_number : Int32 = 0, @column_number : Int32 = 0, @macro_expansion : Bool = false, @site_line : Int32 = 0)
+  end
+
+  # The line hosted `expanded_location` reads: a macro expansion's site, otherwise the line written.
+  def expanded_line : Int32
+    @macro_expansion && @site_line > 0 ? @site_line : @line_number
   end
 
   def to_s : String
@@ -54,5 +66,34 @@ pub struct Location
 
   def between?(min : Location, max : Location) : Bool
     self >= min && self <= max
+  end
+end
+
+# A location pragma of a macro's expansion text (hosted Lexer::LocPushPragma, LocSetPragma, LocPopPragma): at byte
+# *pos* the lexer saves its place (PUSH), takes *location*'s file, line and column as a source file's, not the
+# expansion's (SET), or goes back to the saved place (POP). Hosted's macro interpreter writes them around each `{{ }}`
+# whose node has a place in a source file, so a literal passed into a macro keeps its own line.
+pub class LocMark
+  PUSH = 0
+  SET  = 1
+  POP  = 2
+
+  getter pos : Int32
+  getter kind : Int32
+  getter location : Location
+
+  def initialize(@pos : Int32, @kind : Int32, @location : Location = Location.new)
+  end
+
+  def self.push(pos : Int32) : LocMark
+    LocMark.new(pos, PUSH)
+  end
+
+  def self.set(pos : Int32, location : Location) : LocMark
+    LocMark.new(pos, SET, location)
+  end
+
+  def self.pop(pos : Int32) : LocMark
+    LocMark.new(pos, POP)
   end
 end

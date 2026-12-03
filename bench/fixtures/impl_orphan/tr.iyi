@@ -1,0 +1,4 @@
+module impl_orphan/tr
+
+pub trait Show
+end

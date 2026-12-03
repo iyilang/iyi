@@ -1,0 +1,9 @@
+# An implementation whose restriction is narrower than the abstract def's.
+abstract class Sink
+  abstract def put(value : Int32 | String)
+end
+
+class Ints < Sink
+  def put(value : Int32)
+  end
+end

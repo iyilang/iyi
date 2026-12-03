@@ -1,0 +1,6 @@
+# Broken: the omitted `tls` is nil, so C is Nil, and Nil has no `size`.
+def serve(port : Int32, tls : C = nil) : Int32 forall C
+  port + tls.size
+end
+
+puts serve(1)

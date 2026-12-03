@@ -1,0 +1,3 @@
+trait Into(T)
+  type T
+end

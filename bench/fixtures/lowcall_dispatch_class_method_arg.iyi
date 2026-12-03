@@ -1,0 +1,21 @@
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+# A call with no receiver inside a class method, dispatched over its argument: each arm's
+# owner is the metaclass, and the call is matched against the metaclass's type id.
+class Pick
+  def self.code(value : Int32) : Int32
+    value
+  end
+
+  def self.code(value : Bool) : Int32
+    7
+  end
+
+  def self.both(flag : Bool) : Int32
+    code(flag ? 40 : true)
+  end
+end
+
+LibC.exit(Pick.both(true) &+ Pick.both(false))

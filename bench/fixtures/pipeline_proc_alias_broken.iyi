@@ -1,0 +1,23 @@
+# Broken: a Handler takes a Ctx, and an Int32 is not one.
+struct Ctx
+  getter path : String
+
+  def initialize(@path : String)
+  end
+end
+
+alias Handler = Ctx -> String
+
+class Router
+  @fallback : Handler
+
+  def initialize
+    @fallback = ->(ctx : Ctx) { ctx.path }
+  end
+
+  def dispatch(code : Int32) : String
+    @fallback.call(code)
+  end
+end
+
+puts Router.new.dispatch(5)

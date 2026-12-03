@@ -68,7 +68,7 @@ module Iyi::Stale
         return @@image_refusal if @@image_refusal
         image = @@running_image
         unless image
-          return @@image_refusal = "running compiler image cannot be identified"
+          return @@image_refusal = image_unidentified
         end
         path, original = image
         current = FileStamp.of(path, with_digest: false)
@@ -106,14 +106,42 @@ module Iyi::Stale
       @@image_refusal = "running compiler image cannot be identified"
     end
 
+    # The refusal for an image the startup stamp could not identify. It names
+    # the file and its volume when the volume rule is what refused it: a
+    # compiler on a ReFS Dev Drive is refused for every test, by design.
+    private def self.image_unidentified : String
+      reason = "running compiler image cannot be identified"
+      if (path = Process.executable_path) && (why = FileStamp.untrusted_why(path))
+        reason += ": #{path} has no trusted change time (#{why})"
+      end
+      reason
+    end
+
     private def self.check_running_image! : Nil
       if reason = running_image_refusal
         raise ImageChangedError.new(reason)
       end
     end
 
+    # The digest and its components, each a digest of its own under the name
+    # a miss gives it: a receipt keeps the components, and a toolchain miss
+    # names the ones that differ (`differing`). A Windows fresh runner missed
+    # every receipt of a producer on another image as "toolchain changed",
+    # and which of the linker's path, version line or bytes had moved was
+    # never said.
+    record Identity, digest : Digest, parts : Hash(String, String)
+
+    # Every component's name, in the order a miss lists them.
+    PART_NAMES = {"build inputs", "iyi version", "compiler description", "compiler sha256",
+                  "LLVM library path", "LLVM library sha256", "LLVM linked static",
+                  "linker path", "linker version line", "linker sha256"}
+
     # Digest of compiler, LLVM and linker driver metadata, cached via C4 memo.
     def self.digest(cache_root : String, executable_path : String? = nil, linker_override : String? = nil) : Digest
+      identity(cache_root, executable_path, linker_override).digest
+    end
+
+    def self.identity(cache_root : String, executable_path : String? = nil, linker_override : String? = nil) : Identity
       check_running_image! unless executable_path
       compiler_path = resolve_compiler_path(executable_path)
       llvm_path, llvm_is_shared = resolve_llvm_lib(compiler_path)
@@ -138,10 +166,11 @@ module Iyi::Stale
         memo_file = File.join(memo_dir, "#{Stale.hex(memo_key)}.json")
         if File.file?(memo_file)
           begin
-            content = File.read(memo_file)
-            if hex_val = extract_json_field(content, "toolchain")
+            # A memo written before the components were kept is recomputed.
+            memo = JSON.parse(File.read(memo_file))
+            if (hex_val = memo["toolchain"]?.try(&.as_s?)) && (parts = memo["parts"]?.try(&.as_h?))
               check_running_image! unless executable_path
-              return Stale.parse_hex(hex_val)
+              return Identity.new(Stale.parse_hex(hex_val), parts.transform_values(&.as_s))
             end
           rescue ex : ImageChangedError
             raise ex
@@ -155,6 +184,17 @@ module Iyi::Stale
       llvm_sha = llvm_is_shared ? file_sha256(llvm_path) : nil
       linker_ver = linker_version_first_line(linker_path)
       linker_sha = file_sha256(linker_path)
+      parts = {} of String => String
+      part = ->(name : String, value : String | Digest | Nil) do
+        parts[name] = Stale.hex(Stale.d("toolchain_part") do |enc|
+          enc.str(name)
+          case value
+          in String then enc.str(value)
+          in Digest then enc.digest(value)
+          in Nil    then enc.absent
+          end
+        end)
+      end
 
       toolchain_digest = Stale.d("toolchain") do |enc|
         if bi = Config.build_inputs
@@ -162,12 +202,16 @@ module Iyi::Stale
         else
           enc.absent
         end
+        part.call("build inputs", Config.build_inputs)
 
         enc.str(Config.iyi_version)
         enc.str(Config.description)
+        part.call("iyi version", Config.iyi_version)
+        part.call("compiler description", Config.description)
 
         if EXECUTABLE_IN_TOOLCHAIN
           enc.digest(compiler_sha)
+          part.call("compiler sha256", compiler_sha)
         else
           enc.absent
         end
@@ -175,21 +219,35 @@ module Iyi::Stale
         if llvm_is_shared && llvm_sha
           enc.str(llvm_path)
           enc.digest(llvm_sha)
+          part.call("LLVM library path", llvm_path)
+          part.call("LLVM library sha256", llvm_sha)
         else
           enc.str("static")
+          part.call("LLVM linked static", "static")
         end
 
         enc.str(linker_path)
         enc.str(linker_ver)
         enc.digest(linker_sha)
+        part.call("linker path", linker_path)
+        part.call("linker version line", linker_ver)
+        part.call("linker sha256", linker_sha)
       end
       check_running_image! unless executable_path
 
       if memo_file
-        write_memo_atomic(memo_dir, memo_file, toolchain_digest, compiler_sha, llvm_path, llvm_sha, linker_path, linker_ver, linker_sha)
+        write_memo_atomic(memo_dir, memo_file, toolchain_digest, parts, compiler_sha, llvm_path, llvm_sha, linker_path, linker_ver, linker_sha)
       end
 
-      toolchain_digest
+      Identity.new(toolchain_digest, parts)
+    end
+
+    # The names of the components that differ between two receipts' or key
+    # files' `toolchain_parts`, in `PART_NAMES` order: one either side lacks
+    # differs. Empty when either kept none (a receipt from before they were).
+    def self.differing(a : Hash(String, String), b : Hash(String, String)) : Array(String)
+      return [] of String if a.empty? || b.empty?
+      PART_NAMES.select { |name| a[name]? != b[name]? }
     end
 
     def self.file_sha256(path : String) : Digest
@@ -319,6 +377,7 @@ module Iyi::Stale
     end
 
     private def self.write_memo_atomic(memo_dir : String, memo_file : String, toolchain_digest : Digest,
+                                       parts : Hash(String, String),
                                        compiler_sha : Digest, llvm_path : String, llvm_sha : Digest?,
                                        linker_path : String, linker_ver : String, linker_sha : Digest)
       Dir.mkdir_p(memo_dir, 0o700)
@@ -327,6 +386,7 @@ module Iyi::Stale
         JSON.build(f) do |json|
           json.object do
             json.field "toolchain", Stale.hex(toolchain_digest)
+            json.field "parts", parts
             json.field "compiler_sha256", Stale.hex(compiler_sha)
             json.field "llvm_path", llvm_path
             json.field "llvm_sha256", llvm_sha.try { |sha| Stale.hex(sha) }
@@ -344,15 +404,6 @@ module Iyi::Stale
       File.rename(tmp_file, memo_file)
     rescue
       File.delete(tmp_file) if tmp_file rescue nil
-    end
-
-    # The memo is JSON this module wrote. Parsed as JSON rather than matched
-    # with a regex: a Regex links pcre2 into the compiler, which
-    # bench/dependency_floor.sh forbids.
-    private def self.extract_json_field(json : String, field : String) : String?
-      JSON.parse(json)[field]?.try(&.as_s?)
-    rescue JSON::ParseException
-      nil
     end
   end
 end

@@ -46,14 +46,8 @@ pub class TypeInstances
     end
     # The instance includes what its generic type includes, so each such module
     # records the instance as an includer (the hosted instance's `include`).
-    inst.parents.each do |parent|
-      if parent.is_a?(NonGenericModuleType)
-        inst.included_modules << parent
-        parent.as(NonGenericModuleType).add_including_type(inst)
-      elsif parent.is_a?(GenericModuleInstanceType) || parent.is_a?(GenericTraitInstanceType)
-        inst.included_modules << parent
-      end
-    end
+    inst.tracks_includes = true
+    inst.included_modules
     generic_type.instantiated_types << inst
     inst
   end

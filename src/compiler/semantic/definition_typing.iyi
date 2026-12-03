@@ -77,8 +77,10 @@ class DefinitionProbeRunner
     owner.defs.each_value do |overloads|
       overloads.each do |definition|
         if location = definition.location
+          # Hosted reads `location.read_from.as?(String)` (definition_typing.cr:176): a def a macro's expansion
+          # wrote is in a VirtualFile and is never probed.
           filename = location.filename
-          synthesize(owner, definition, location) if filename.ends_with?(".iyi") && @files.includes?(normalize_path(filename))
+          synthesize(owner, definition, location) if !location.macro_expansion && filename.ends_with?(".iyi") && @files.includes?(normalize_path(filename))
         end
       end
     end
@@ -88,6 +90,7 @@ class DefinitionProbeRunner
   def flush(root : Expressions) : Nil
     unless @witness_nodes.empty?
       visitor = TopLevelVisitor.new(@program)
+      visitor.witness_impls = true
       @witness_nodes.each { |node| node.accept(visitor) }
       visitor.finish
     end

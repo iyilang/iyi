@@ -1,0 +1,12 @@
+# An alias of a generic instance names the instance's metaclass in an expression, as
+# any type name does (hosted main_visitor.cr 249-261): `Bytes.new(4)` is
+# `Slice(UInt8).new(4)`, not a call on a slice value.
+import std/slice::{Bytes}
+
+alias Numbers = Array(Int32)
+
+bytes = Bytes.new(4)
+puts bytes.size
+numbers = Numbers.new
+numbers << 7
+puts numbers

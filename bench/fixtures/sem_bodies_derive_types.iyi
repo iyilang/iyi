@@ -1,0 +1,107 @@
+# What a derive's `field[:type].stringify` prints: the type the written type names, as hosted
+# derive_field_type resolves it with lookup_type? (top_level_visitor.cr:2933-2938) and a TypeNode
+# prints it (semantic/to_s.cr:64-67). An alias is the type it names, a generic instance keeps its
+# arguments, a tuple, named tuple or proc is its instance, a union is merged. Each field's macro
+# output is a class method typed Int32 when the printed name is the one listed, else String, so
+# the entry's calls show each answer.
+struct Name
+  def initialize(@text : String)
+  end
+end
+
+class Ref
+end
+
+class Kid < Ref
+end
+
+struct Box(T)
+  def initialize(@v : T)
+  end
+end
+
+alias NameAlias = Name
+alias Fixed = Box(Int32)
+
+macro typed_kinds(declaration)
+  {% expected = ["Int32", "Name", "Box(Int32)", "Box(Name)", "Box(Int32)", "Tuple(Name, Int32)", "NamedTuple(a: Int32, b: Name)", "(Name | Nil)", "(Ref | Nil)", "(Name | Ref)", "Ref", "Box(Int32 | String)", "Proc(Int32, String)"] %}
+  {% for field, index in declaration[:fields] %}
+    {% if field[:type].stringify == expected[index] %}
+      def self.typed_{{index}} : Int32
+        {{index}}
+      end
+    {% else %}
+      def self.typed_{{index}} : String
+        {{field[:type].stringify}}
+      end
+    {% end %}
+  {% end %}
+end
+
+macro typed_gen(declaration)
+  {% expected = ["T", "Box(T)", "Box(Box(T))", "(T | Nil)", "(Box(T) | Ref)"] %}
+  {% for field, index in declaration[:fields] %}
+    {% if field[:type].stringify == expected[index] %}
+      def self.typed_{{index}} : Int32
+        {{index}}
+      end
+    {% else %}
+      def self.typed_{{index}} : String
+        {{field[:type].stringify}}
+      end
+    {% end %}
+  {% end %}
+end
+
+struct Kinds
+  @plain : Int32
+  @ali : NameAlias
+  @boxed : Box(Int32)
+  @boxed_ali : Box(NameAlias)
+  @fixed : Fixed
+  @tup : {Name, Int32}
+  @named : NamedTuple(a: Int32, b: NameAlias)
+  @opt : NameAlias?
+  @ref_opt : Ref?
+  @uni : Ref | Name
+  @family : Ref | Kid
+  @arg_union : Box(String | Int32)
+  @fn : Int32 -> String
+
+  def initialize(@plain : Int32, @ali : NameAlias, @boxed : Box(Int32), @boxed_ali : Box(NameAlias), @fixed : Fixed, @tup : {Name, Int32}, @named : NamedTuple(a: Int32, b: NameAlias), @opt : NameAlias?, @ref_opt : Ref?, @uni : Ref | Name, @family : Ref | Kid, @arg_union : Box(String | Int32), @fn : Int32 -> String)
+  end
+
+  derive typed_kinds
+end
+
+struct Gen(T)
+  @v : T
+  @b : Box(T)
+  @n : Box(Box(T))
+  @o : T?
+  @x : Box(T) | Ref
+
+  def initialize(@v : T, @b : Box(T), @n : Box(Box(T)), @o : T?, @x : Box(T) | Ref)
+  end
+
+  derive typed_gen
+end
+
+k0 = Kinds.typed_0
+k1 = Kinds.typed_1
+k2 = Kinds.typed_2
+k3 = Kinds.typed_3
+k4 = Kinds.typed_4
+k5 = Kinds.typed_5
+k6 = Kinds.typed_6
+k7 = Kinds.typed_7
+k8 = Kinds.typed_8
+k9 = Kinds.typed_9
+k10 = Kinds.typed_10
+k11 = Kinds.typed_11
+k12 = Kinds.typed_12
+g0 = Gen(Int32).typed_0
+g1 = Gen(Int32).typed_1
+g2 = Gen(Int32).typed_2
+g3 = Gen(Int32).typed_3
+g4 = Gen(Int32).typed_4

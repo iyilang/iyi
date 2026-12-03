@@ -1,0 +1,9 @@
+# A double splat in the abstract def is not answered without one.
+abstract class Options
+  abstract def apply(**settings)
+end
+
+class Fixed < Options
+  def apply
+  end
+end

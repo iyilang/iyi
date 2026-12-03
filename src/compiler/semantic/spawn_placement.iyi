@@ -1,11 +1,12 @@
 module compiler/semantic/spawn_placement
 
-import compiler/syntax/ast::{ASTNode, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, Def, Expressions, FunDef, If, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, Next, NilableCast, NilLiteral, NodeMap, Nop, Not, NumberLiteral, Path, Primitive, ProcLiteral, Return, Self, StringLiteral, SymbolLiteral, Var, While, Yield}
+import compiler/syntax/ast::{ASTNode, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, Expressions, FunDef, If, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, Next, NilableCast, NilLiteral, NodeMap, Nop, Not, NumberLiteral, OpAssign, Path, PointerOf, Primitive, ProcLiteral, Return, Self, StringLiteral, SymbolLiteral, Unreachable, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{MetaclassType, ModuleType, NilType, NoReturnType, SemanticProgram, Type}
+import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, SemanticProgram, Type}
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/semantic/closures::{ClosureFacts, ClosureFrame}
-import compiler/semantic/share::{ShareFacts}
+import compiler/semantic/share::{ShareFacts, ShareProof}
+import compiler/semantic/share_reach::{ShareReach}
 import compiler/types/types::{VirtualMetaclassType}
 
 pub enum SpawnTarget
@@ -137,6 +138,7 @@ end
 # expansions. A name without a typed target is not evidence of that target.
 class BesideFinder < Visitor
   getter found : Def? = nil
+  getter found_call : Call? = nil
 
   def initialize(@visitor : MainVisitor, @name : String)
   end
@@ -156,11 +158,21 @@ class BesideFinder < Visitor
     true
   end
 
+  # Hosted TypedBesideFinder (cleanup_transformer.cr:1241-1249): a call naming a `pinned:` argument is the
+  # `-Dheap_partitions` instance, never the plain one.
   def visit(node : Call) : Bool
-    if node.name == @name
+    if node.name == @name && !pinned_call?(node)
       @found = @visitor.target_def?(node)
+      @found_call = node unless @found.nil?
     end
     @found.nil?
+  end
+
+  def pinned_call?(node : Call) : Bool
+    if named = node.named_args
+      return named.any? { |arg| arg.name == "pinned" }
+    end
+    false
   end
 
   def visit(node : Def) : Bool
@@ -217,17 +229,31 @@ def typed_beside(visitor : MainVisitor, definition : Def, name : String) : Def?
   finder.found
 end
 
+# The call typed beside a spawn that hosted classify_spawn points the spawn at (cleanup_transformer.cr:1022, 1031):
+# `spawn_pooled(&block)` in `IyiGroup#spawn`'s body for a plain spawn, `spawn_new(&block)` in `spawn(*, unit)`'s.
+pub def spawn_retarget(visitor : MainVisitor, call : Call, verdict : SpawnVerdict) : Call?
+  return nil unless verdict.target == SpawnTarget::Pooled
+  target = call_target(visitor, call)
+  return nil if target.nil?
+  finder = BesideFinder.new(visitor, verdict.placement == "spawn" ? "spawn_pooled" : "spawn_new")
+  target.as(Def).body.accept(finder)
+  finder.found_call
+end
+
 pub class SpawnAnalysis
   getter verdicts : NodeMap(SpawnVerdict)
   getter ordered : Array(SpawnVerdict)
   getter pool_site : String?
   getter pool_proven : Bool
+  # The first spawn the walk reaches that is not kept as written, whatever proves the pool after it (sidecar only).
+  getter first_site : String?
 
   def initialize
     @verdicts = NodeMap(SpawnVerdict).new
     @ordered = [] of SpawnVerdict
     @pool_site = nil
     @pool_proven = false
+    @first_site = nil
   end
 
   def reached? : Bool
@@ -242,6 +268,7 @@ pub class SpawnAnalysis
 
   def unproven(site : String) : Nil
     @pool_site = site if @pool_site.nil?
+    @first_site = site if @first_site.nil?
   end
 
   def proven(site : String) : Nil
@@ -253,7 +280,7 @@ pub class SpawnAnalysis
 
   def self.analyse(visitor : MainVisitor, root : ASTNode) : SpawnAnalysis
     analysis = SpawnAnalysis.new
-    share = ShareFacts.new
+    share = SpawnProofs.new(visitor, root)
     threads = false
     if group = visitor.program.types["IyiGroup"]?
       if group.is_a?(ModuleType)
@@ -302,7 +329,7 @@ end
 class SpawnSiteCollector < Visitor
   @facts : ClosureFacts? = nil
 
-  def initialize(@visitor : MainVisitor, @analysis : SpawnAnalysis, @share : ShareFacts, @root : ASTNode, @in_def : Def?, @self_type : Type?, @threads : Bool, @root_scope : Bool)
+  def initialize(@visitor : MainVisitor, @analysis : SpawnAnalysis, @share : SpawnProofs, @root : ASTNode, @in_def : Def?, @self_type : Type?, @threads : Bool, @root_scope : Bool)
   end
 
   def visit_any(node : ASTNode) : Bool
@@ -472,30 +499,366 @@ class SpawnSiteCollector < Visitor
     if frame.nil?
       return SpawnVerdict.new(SpawnTarget::Unproven, placement, "the spawn block has no closure frame", site)
     end
-    walk = SpawnWitnessWalk.new(@visitor, facts.as(ClosureFacts), @share, frame.as(ClosureFrame), @in_def, @self_type)
-    walk.walk(literal.as(ProcLiteral).def.body)
-    if reason = walk.reason
+    proc_def = literal.as(ProcLiteral).def
+    walk = SpawnWitnessWalk.new(@visitor, facts.as(ClosureFacts), frame.as(ClosureFrame), @in_def, @self_type)
+    walk.walk(proc_def.body)
+    if unsupported = walk.unsupported
+      return SpawnVerdict.new(SpawnTarget::Unproven, placement, "the cleaned block is not known: unsupported AST path #{unsupported}", site)
+    end
+    proof = @share.serial_reason(walk, proc_def, @in_def)
+    if reason = proof.reason
       return SpawnVerdict.new(SpawnTarget::AsWritten, placement, reason, site)
     end
-    reason = "no capture is proven non-Share"
-    if unsupported = walk.unsupported
-      reason = "#{reason}; unsupported AST path #{unsupported}"
+    if uncertain = proof.uncertain
+      return SpawnVerdict.new(SpawnTarget::Unproven, placement, uncertain, site)
     end
-    SpawnVerdict.new(SpawnTarget::Unproven, placement, reason, site)
+    SpawnVerdict.new(SpawnTarget::Pooled, placement, "every capture is Share, and nothing it reaches is module state that is not (SPEC.md III.4.15)", site)
+  end
+end
+
+pub class SpawnCapture
+  getter name : String
+  getter type : Type
+  getter mutably : Bool
+  property tentative : Bool
+
+  def initialize(@name : String, @type : Type, @mutably : Bool, @tentative : Bool)
+  end
+end
+
+pub class SpawnConstant
+  getter path : Path
+  getter key : UInt64
+  getter type : Type
+  property tentative : Bool
+
+  def initialize(@path : Path, @key : UInt64, @type : Type, @tentative : Bool)
+  end
+end
+
+# The checks hosted spawn_serial_reason (cleanup_transformer.cr:1482-1511) asks a plain spawn's block, in its order:
+# the constants it names, the class variables it names, its captures and self, then the module state it reaches
+# through the defs it calls (ShareReach). An answer this port cannot read as hosted does is `uncertain`, and the
+# spawn is refused rather than placed.
+pub class SpawnProofs
+  getter share : ShareFacts
+  @reach : ShareReach
+  @written : Hash(UInt64, String)? = nil
+  @unresolved_writes : Set(String)
+
+  def initialize(@visitor : MainVisitor, @root : ASTNode)
+    @share = ShareFacts.new
+    @reach = ShareReach.new(@visitor, @root)
+    @unresolved_writes = Set(String).new
+  end
+
+  def serial_reason(walk : SpawnWitnessWalk, proc_def : Def, in_def : Def?) : ShareProof
+    # check_thread_constants_share (cleanup_transformer.cr:1836).
+    walk.constants.each do |constant|
+      proof = @share.proof(constant.type)
+      if why = proof.reason
+        return uncertain("a constant the block names may be dropped by hosted cleanup (`#{constant.path}`)") if constant.tentative
+        return ShareProof.new("the block names the constant `#{constant.path} : #{constant.type}`, which is not Share: #{why} (SPEC.md III.4.5)", nil)
+      end
+      if why = proof.uncertain
+        return uncertain(why)
+      end
+    end
+    # check_thread_class_vars_share (cleanup_transformer.cr:1872).
+    advice = "so every thread that reaches it shares one mutable cell: safe within one unit and a data race across two (SPEC.md III.4.5). To run it in a unit of its own, keep the value in an `Atomic`, or behind a `Mutex` (std/mutex)"
+    walk.class_vars.each do |node|
+      var = resolve_class_var(node, in_def)
+      return uncertain("the class variable #{node.name} the block names is not resolved to its declaration") if var.nil?
+      cvar = var.as(MetaTypeVar)
+      next if cvar.thread_local
+      # Hosted cleanup folds `@@x.is_a?(T)` it can answer to a literal, and NamedClassVars never meets @@x there.
+      tentative = walk.tentative_class_var?(node.name)
+      if walk.assigned_class_vars.includes?(node.name)
+        return ShareProof.new("the block assigns `#{node.name}`, a class variable, #{advice}", nil)
+      end
+      if where = written(cvar)
+        return uncertain("the class variable `#{node.name}` may be dropped by hosted cleanup") if tentative
+        return ShareProof.new("the block names the class variable `#{node.name}`, which is written after its initializer (#{where}), #{advice}", nil)
+      end
+      if root_written(node.name)
+        return uncertain("the class variable `#{node.name}` is written in a class body outside its initializer, which this port does not resolve")
+      end
+      type = cvar.type?
+      next unless type
+      proof = @share.proof(type.as(Type))
+      if why = proof.reason
+        return uncertain("the class variable `#{node.name}` may be dropped by hosted cleanup") if tentative
+        return ShareProof.new("the block names the class variable `#{node.name} : #{type}`, which is not Share: #{why} (SPEC.md III.4.5)", nil)
+      end
+      if why = proof.uncertain
+        return uncertain(why)
+      end
+    end
+    # check_block_captures (cleanup_transformer.cr:942).
+    walk.captures.each do |capture|
+      proof = @share.proof(capture.type)
+      if why = proof.reason
+        return uncertain("the capture of `#{capture.name}` may be dropped by hosted cleanup") if capture.tentative
+        return ShareProof.new("the block captures `#{capture.name} : #{capture.type}`, which is not Share: #{why} (SPEC.md III.4.4)", nil)
+      end
+      if why = proof.uncertain
+        return uncertain(why)
+      end
+      if capture.mutably
+        return uncertain("the block captures `#{capture.name}`, which is assigned again; hosted check_thread_capture_assigned_once is not ported")
+      end
+    end
+    # Hosted asks Share.reason of the def's owner (cleanup_transformer.cr:986-994): the type self is typed as, a
+    # virtual base only where the def was typed once for the base and its subclasses, as hosted's owner is.
+    if self_type = walk.self_capture
+      proof = @share.proof(self_type)
+      if why = proof.reason
+        return uncertain("the capture of self may be dropped by hosted cleanup") if walk.self_tentative
+        return ShareProof.new("the block captures `self : #{self_type}`, which is not Share: #{why} (SPEC.md III.4.4)", nil)
+      end
+      if why = proof.uncertain
+        return uncertain(why)
+      end
+    end
+    # ShareReach#reach (cleanup_transformer.cr:1490-1509).
+    unsure = [] of String
+    found = @reach.reach(proc_def, unsure)
+    found.each do |item|
+      named = item.named
+      # A claim on state that is Share changes nothing; one hosted proved (ReachProof) is reached as Share state is.
+      next if named.claim && named.proven
+      proof = @share.proof(named.type)
+      if named.claim && (proof.reason || proof.uncertain)
+        return uncertain("`#{named.label}`'s @[SafeReach] stands only once hosted ReachProof proves it, which is not ported")
+      end
+      if why = proof.reason
+        path = item.path.map { |step| "`#{@reach.called(step)}`" }
+        path << "`#{named.use}`"
+        where = named.constant ? "the constant" : "the class variable"
+        return ShareProof.new("the block reaches #{where} `#{named.label} : #{named.type}` through #{path.join(" → ")}, and it is not Share: #{why}; if every thread may reach it safely - every write is before the first parallel task starts, or behind one `Mutex#lock` on a constant or a class variable - say why on it with `@[SafeReach(\"...\")]`, which the compiler proves (SPEC.md III.4.4)", nil)
+      end
+      if why = proof.uncertain
+        return uncertain("the block reaches `#{named.label}`: #{why}")
+      end
+    end
+    return uncertain(unsure.first) unless unsure.empty?
+    ShareProof.new(nil, nil)
+  end
+
+  def uncertain(why : String) : ShareProof
+    ShareProof.new(nil, why)
+  end
+
+  def resolve_class_var(node : ClassVar, in_def : Def?) : MetaTypeVar?
+    definition = in_def
+    return nil unless definition
+    owner = @visitor.program.def_owner(definition)
+    return nil unless owner
+    owner.as(ModuleType).lookup_class_var?(node.name)
+  end
+
+  # Hosted MetaTypeVar#iyi_written (main_visitor.cr:1145, 3148): the first typed write to a class variable after its
+  # initializer, an assignment or a `pointerof`, in a def body; `in \`name\`` for a def's, `at line N` for a proc
+  # literal's (hosted's typed def is then the literal's `->`).
+  def written(var : MetaTypeVar) : String?
+    table = @written
+    if table.nil?
+      found = Hash(UInt64, String).new
+      @visitor.typed_instances.each do |instance|
+        definition = instance.definition
+        owner = @visitor.program.def_owner(definition)
+        next unless owner
+        scan = ClassVarWrites.new(@visitor, owner.as(ModuleType))
+        definition.body.accept(scan)
+        scan.writes.each do |write|
+          key = write.var.object_id
+          next if found.has_key?(key)
+          found[key] = write.in_proc ? "at line #{write.line}" : "in `#{definition.name}`"
+        end
+        scan.unresolved.each { |name| @unresolved_writes.add(name) }
+      end
+      scan = RootClassVarWrites.new(@visitor)
+      @root.accept(scan)
+      scan.names.each { |name| @unresolved_writes.add(name) }
+      @written = found
+      table = found
+    end
+    table.as(Hash(UInt64, String))[var.object_id]?
+  end
+
+  # A class variable of this name written where this port does not resolve which one it is: in a class body outside
+  # its initializer (hosted main_visitor.cr:1131 records those too), or in a def whose owner has no such variable.
+  def root_written(name : String) : Bool
+    @unresolved_writes.includes?(name)
+  end
+end
+
+class ClassVarWrite
+  getter var : MetaTypeVar
+  getter line : Int32
+  getter in_proc : Bool
+
+  def initialize(@var : MetaTypeVar, @line : Int32, @in_proc : Bool)
+  end
+end
+
+# The class variables a typed body assigns or takes the address of, its typed expansions and its proc literals read
+# in place.
+class ClassVarWrites < Visitor
+  getter writes : Array(ClassVarWrite)
+  getter unresolved : Set(String)
+  @in_proc : Int32 = 0
+
+  def initialize(@visitor : MainVisitor, @owner : ModuleType)
+    @writes = [] of ClassVarWrite
+    @unresolved = Set(String).new
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    if expanded = @visitor.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    if node.is_a?(Call)
+      if expanded = node.as(Call).expanded
+        expanded.accept(self)
+        return false
+      end
+    end
+    true
+  end
+
+  def note(target : ASTNode, at : ASTNode) : Nil
+    return unless target.is_a?(ClassVar)
+    name = target.as(ClassVar).name
+    if var = @owner.lookup_class_var?(name)
+      line = 0
+      if loc = at.location
+        line = loc.line_number
+      end
+      @writes << ClassVarWrite.new(var, line, @in_proc > 0)
+    else
+      @unresolved.add(name)
+    end
+  end
+
+  def visit(node : Assign) : Bool
+    note(node.target, node)
+    true
+  end
+
+  def visit(node : OpAssign) : Bool
+    note(node.target, node)
+    true
+  end
+
+  def visit(node : PointerOf) : Bool
+    note(node.exp, node)
+    true
+  end
+
+  def visit(node : ProcLiteral) : Bool
+    @in_proc += 1
+    node.def.body.accept(self)
+    @in_proc -= 1
+    false
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+end
+
+# The class variables the program's top level writes other than by a class body's own initializer statement.
+class RootClassVarWrites < Visitor
+  getter names : Set(String)
+
+  def initialize(@visitor : MainVisitor)
+    @names = Set(String).new
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    if expanded = @visitor.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    true
+  end
+
+  def note(target : ASTNode) : Nil
+    @names.add(target.as(ClassVar).name) if target.is_a?(ClassVar)
+  end
+
+  def statements(body : ASTNode) : Nil
+    list = body.is_a?(Expressions) ? body.as(Expressions).expressions : [body]
+    list.each do |statement|
+      if statement.is_a?(Assign) && statement.as(Assign).target.is_a?(ClassVar)
+        statement.as(Assign).value.accept(self)
+      else
+        statement.accept(self)
+      end
+    end
+  end
+
+  def visit(node : ClassDef) : Bool
+    statements(node.body)
+    false
+  end
+
+  def visit(node : ModuleDef) : Bool
+    statements(node.body)
+    false
+  end
+
+  def visit(node : Assign) : Bool
+    note(node.target)
+    true
+  end
+
+  def visit(node : OpAssign) : Bool
+    note(node.target)
+    true
+  end
+
+  def visit(node : PointerOf) : Bool
+    note(node.exp)
+    true
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+
+  def visit(node : Macro) : Bool
+    false
   end
 end
 
 # This whitelist follows references retained by hosted cleanup. Its Cast and
 # NilableCast transforms keep the runtime operand, not the target type syntax.
-# A missing witness is not a Share proof.
+# It lists, in the order hosted's walks meet them, the constants, class
+# variables and captures of the cleaned block; `SpawnProofs` asks about them.
+# What hosted cleanup may fold away (an `is_a?` on a variable) is `tentative`.
 class SpawnWitnessWalk
-  getter reason : String? = nil
   getter unsupported : String? = nil
+  getter constants : Array(SpawnConstant)
+  getter class_vars : Array(ClassVar)
+  getter assigned_class_vars : Set(String)
+  getter captures : Array(SpawnCapture)
+  getter self_capture : Type? = nil
+  getter self_tentative : Bool = false
   @frames : Array(ClosureFrame)
   @allow_expansions : Bool = true
+  @tentative : Int32 = 0
+  @definite_class_vars : Set(String)
 
-  def initialize(@visitor : MainVisitor, @facts : ClosureFacts, @share : ShareFacts, @proc_frame : ClosureFrame, @in_def : Def?, @self_type : Type?)
+  def initialize(@visitor : MainVisitor, @facts : ClosureFacts, @proc_frame : ClosureFrame, @in_def : Def?, @self_type : Type?)
     @frames = [@proc_frame] of ClosureFrame
+    @constants = [] of SpawnConstant
+    @class_vars = [] of ClassVar
+    @assigned_class_vars = Set(String).new
+    @captures = [] of SpawnCapture
+    @definite_class_vars = Set(String).new
   end
 
   def no_return?(node : ASTNode) : Bool
@@ -549,10 +912,12 @@ class SpawnWitnessWalk
     if parent = @proc_frame.parent
       if binding = parent.resolve?(node.name)
         return unless binding.captured
-        type = binding.variable.type
-        if witness = @share.witness(type)
-          @reason = "the block captures `#{node.name} : #{type}`, which is not Share: #{witness}"
+        tentative = @tentative > 0
+        if known = @captures.find { |capture| capture.name == node.name }
+          known.tentative = false unless tentative
+          return
         end
+        @captures << SpawnCapture.new(node.name, binding.variable.type, binding.variable.mutably, tentative)
       end
     end
   end
@@ -564,8 +929,50 @@ class SpawnWitnessWalk
     return unless definition && type
     return if type.is_a?(MetaclassType) || type.is_a?(VirtualMetaclassType)
     return if @visitor.program.def_owner(definition).is_a?(SemanticProgram)
-    if witness = @share.witness_for_self(type)
-      @reason = "the block captures `self : #{type}`, which is not Share: #{witness}"
+    if @self_capture.nil?
+      @self_capture = type
+      @self_tentative = @tentative > 0
+    elsif @tentative == 0
+      @self_tentative = false
+    end
+  end
+
+  def note_constant(path : Path) : Nil
+    constant = @visitor.target_const?(path)
+    return unless constant
+    type = @visitor.type_of?(path)
+    return unless type
+    key = constant.object_id
+    if known = @constants.find { |item| item.key == key }
+      known.tentative = false if @tentative == 0
+      return
+    end
+    @constants << SpawnConstant.new(path, key, type.as(Type), @tentative > 0)
+  end
+
+  def note_class_var(node : ClassVar) : Nil
+    @definite_class_vars.add(node.name) if @tentative == 0
+    @class_vars << node unless @class_vars.any? { |known| known.name == node.name }
+  end
+
+  # Named only where hosted cleanup may fold the name away (an `is_a?` it can answer).
+  def tentative_class_var?(name : String) : Bool
+    !@definite_class_vars.includes?(name)
+  end
+
+  # Hosted ReceiverlessSelfCalls (cleanup_transformer.cr:2273): a receiverless call to a method that takes self.
+  def receiverless_self?(node : Call) : Bool
+    return false if node.obj
+    targets = [] of Def
+    if target = @visitor.target_def?(node)
+      targets << target
+    end
+    if dispatched = @visitor.dispatch_targets?(node)
+      dispatched.each { |item| targets << item.definition }
+    end
+    targets.any? do |target|
+      owner = @visitor.program.def_owner(target)
+      !owner.nil? && !owner.is_a?(SemanticProgram) && !(owner.is_a?(ModuleType) && owner.as(ModuleType).iyi_unit)
     end
   end
 
@@ -604,24 +1011,25 @@ class SpawnWitnessWalk
         end
       end
     end
+    capture_self if receiverless_self?(node)
     if obj = node.obj
       walk(obj)
-      return if @reason || no_return?(obj)
+      return if no_return?(obj)
     end
     if arguments = @visitor.call_arguments[node]?
       arguments.each do |arg|
         walk(arg)
-        return if @reason || no_return?(arg)
+        return if no_return?(arg)
       end
     else
       node.args.each do |arg|
         walk(arg)
-        return if @reason || no_return?(arg)
+        return if no_return?(arg)
       end
       if named = node.named_args
         named.each do |arg|
           walk(arg.value)
-          return if @reason || no_return?(arg.value)
+          return if no_return?(arg.value)
         end
       end
     end
@@ -633,7 +1041,6 @@ class SpawnWitnessWalk
   end
 
   def walk(node : ASTNode) : Nil
-    return if @reason
     if expanded = @visitor.expansions[node]?
       if @allow_expansions
         walk(expanded)
@@ -659,7 +1066,7 @@ class SpawnWitnessWalk
           break
         end
         walk(child)
-        break if @reason || child.is_a?(Return) || child.is_a?(Break) || child.is_a?(Next) || no_return?(child)
+        break if child.is_a?(Return) || child.is_a?(Break) || child.is_a?(Next) || no_return?(child)
       end
     elsif node.is_a?(If)
       branch = node.as(If)
@@ -668,7 +1075,7 @@ class SpawnWitnessWalk
         return
       end
       walk(branch.cond)
-      unless @reason || no_return?(branch.cond)
+      unless no_return?(branch.cond)
         truth = literal_truthiness(branch.cond)
         if truth == 1
           walk(branch.then)
@@ -678,11 +1085,15 @@ class SpawnWitnessWalk
           unavailable("literal-dead If branch") unless branch.then.is_a?(Nop)
         else
           # Hosted may fold a typed nonliteral condition and leave its dead
-          # branch untransformed. An expansion there is not a kept reference.
+          # branch untransformed. An expansion there is not a kept reference,
+          # and behind a foldable `is_a?` a capture is not a kept one.
           previous = @allow_expansions
           @allow_expansions = false
+          foldable = foldable_is_a?(branch.cond)
+          @tentative += 1 if foldable
           walk(branch.then)
           walk(branch.else)
+          @tentative -= 1 if foldable
           @allow_expansions = previous
         end
       end
@@ -693,7 +1104,7 @@ class SpawnWitnessWalk
         return
       end
       walk(loop_node.cond)
-      walk(loop_node.body) unless @reason || no_return?(loop_node.cond)
+      walk(loop_node.body) unless no_return?(loop_node.cond)
     elsif node.is_a?(Assign)
       assign = node.as(Assign)
       unless @visitor.type_of?(assign.value)
@@ -704,6 +1115,10 @@ class SpawnWitnessWalk
         walk(assign.value)
       else
         walk(assign.target) if assign.target.is_a?(Var)
+        if assign.target.is_a?(ClassVar)
+          @assigned_class_vars.add(assign.target.as(ClassVar).name)
+          note_class_var(assign.target.as(ClassVar))
+        end
         walk(assign.value)
       end
     elsif node.is_a?(Return)
@@ -725,7 +1140,7 @@ class SpawnWitnessWalk
           break
         end
         walk(exp)
-        break if @reason || no_return?(exp)
+        break if no_return?(exp)
       end
     elsif node.is_a?(ProcLiteral)
       proc_def = node.as(ProcLiteral).def
@@ -743,25 +1158,37 @@ class SpawnWitnessWalk
     elsif node.is_a?(Not)
       walk(node.as(Not).exp)
     elsif node.is_a?(Path)
-      path = node.as(Path)
-      if @visitor.target_const?(path)
-        if type = @visitor.type_of?(path)
-          if witness = @share.witness(type)
-            @reason = "the block names the constant `#{path} : #{type}`, which is not Share: #{witness}"
-          end
-        end
-      end
+      note_constant(node.as(Path))
+    elsif node.is_a?(ClassVar)
+      note_class_var(node.as(ClassVar))
+    elsif node.is_a?(IsA)
+      # Hosted transform(IsA) (cleanup_transformer.cr:2558) folds a test it can answer to a literal, and drops a
+      # variable operand with it.
+      is_a = node.as(IsA)
+      var_like = var_like?(is_a.obj)
+      @tentative += 1 if var_like
+      walk(is_a.obj)
+      @tentative -= 1 if var_like
     elsif node.is_a?(Var)
       variable(node.as(Var))
     elsif node.is_a?(InstanceVar) || node.is_a?(Self)
       capture_self
-    elsif node.is_a?(BoolLiteral) || node.is_a?(NilLiteral) || node.is_a?(Nop) || node.is_a?(NumberLiteral) || node.is_a?(StringLiteral) || node.is_a?(CharLiteral) || node.is_a?(SymbolLiteral) || node.is_a?(Primitive)
+    elsif node.is_a?(BoolLiteral) || node.is_a?(NilLiteral) || node.is_a?(Nop) || node.is_a?(NumberLiteral) || node.is_a?(StringLiteral) || node.is_a?(CharLiteral) || node.is_a?(SymbolLiteral) || node.is_a?(Primitive) || node.is_a?(Unreachable)
       # These leaves do not contain a captured reference.
     else
       if @unsupported.nil?
         @unsupported = node_class_name(node)
       end
     end
+  end
+
+  def var_like?(node : ASTNode) : Bool
+    node.is_a?(Var) || node.is_a?(InstanceVar) || node.is_a?(ClassVar)
+  end
+
+  def foldable_is_a?(cond : ASTNode) : Bool
+    return foldable_is_a?(cond.as(Not).exp) if cond.is_a?(Not)
+    cond.is_a?(IsA) && var_like?(cond.as(IsA).obj)
   end
 end
 
@@ -956,10 +1383,12 @@ class PoolReachWalk < Visitor
         @analysis.unproven(verdict.site)
       elsif verdict.target == SpawnTarget::Pooled
         # A missing or incomplete reachable body is not proof that this
-        # explicitly pooled placement avoids preemption.
+        # pooled placement avoids preemption. The def classify_spawn points
+        # the call at: `spawn_pooled` for a plain spawn, `spawn_new` for
+        # `unit: :new`.
         @analysis.unproven(verdict.site)
         if target = call_target(@visitor, node)
-          if beside = typed_beside(@visitor, target, "spawn_new")
+          if beside = typed_beside(@visitor, target, verdict.placement == "spawn" ? "spawn_pooled" : "spawn_new")
             follow(beside, nil, node, node)
           end
         end

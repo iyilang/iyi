@@ -12,12 +12,17 @@ module compiler/lower/class_var
 #     `lazy_initialize_class_var`, class_var.cr:227-244 and 413-430): the flag `Owner::name:init`, the read function
 #     `~Owner::name:read` which calls `run_once` (`__iyi_once`, the two-parameter form), and the declaration's own
 #     call to `run_once` when the block has not already ended.
-# The global is named `Owner::name` with the variable's `@` signs turned into `:` (hosted `class_var_global_name`).
+# The global is named `Owner::name` with the variable's `@` signs turned into `:` (hosted `class_var_global_name`), the
+# owner spelled by its `llvm_name`: a generic class's variable is its generic type's (`G(T)::name`, read through `G` or
+# through an instance such as `G(Int32)`), as hosted `class_var_owner` gives it.
+# A nil value is no initializer (hosted class_vars_initializer_visitor.cr:26): the declaration emits nothing, and the
+# global is declared where the variable is first read or assigned.
 #
 # Refused by name, with the hosted function each stands for, until ported:
 #   - a read before the declaration when `__iyi_once` is not declared (hosted `run_once`, once.cr:22);
-#   - a class variable declared without an initialiser, unless it is a nilable reference or proc (its global starts as null or a zero pair);
-#   - a class variable whose owner is generic, or a module some type includes (its hosted `llvm_name`; an includer reads its own copy, types.cr lookup_class_var?);
+#   - a class variable declared without an initialiser, unless it is a nilable reference or proc (its global starts as null or a zero pair), or
+#     with a nil value, unless it is one of those or a mixed union with Nil (a zero aggregate);
+#   - a class variable whose owner is a module some type includes (an includer reads its own copy, types.cr lookup_class_var?);
 #   - a read through a virtual owner (the hosted `read_virtual_class_var_ptr` function).
 # Thread-local class variables: a `@[ThreadLocal]` variable's global is local-exec (hosted `declare_thread_local`,
 # class_var.cr:27-34), the model every non-Windows target uses, and `declare_cvar_global` sets it from the variable's
@@ -29,28 +34,32 @@ module compiler/lower/class_var
 # address through it, and the caller loads that address. Refused by name: the thread-pointer form the hosted code uses
 # under the iyi prelude on Linux, and the Windows general-dynamic model.
 
-import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, CharLiteral, ClassDef, ModuleDef, NilLiteral, NumberLiteral, SymbolLiteral, TypeDeclaration}
+import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, ClassDef, Expressions, ModuleDef, NilLiteral, NumberLiteral, SymbolLiteral, TypeDeclaration}
 import compiler/ir/values::{Value}
 import compiler/ir/inst::{Attribute, Inst, Op, CallConv}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVar}
-import compiler/lower/helpers::{llvm_nil, load_aligned, store_aligned}
+import compiler/lower/helpers::{llvm_nil, load_aligned, store_aligned, thread_local_accessor}
 import compiler/lower/pending::{refuse_port}
-import compiler/lower/globals::{ClassVarState}
+import compiler/lower/globals::{ClassVarState, cvar_global_name, cvar_key, cvar_suffix}
 import compiler/lower/const::{const_scope, literal_node_value, literal_of_type, run_once}
 import compiler/lower/fun::{block_ended?}
 import compiler/lower/cast::{assign, nilable_reference_type?, to_lhs}
 import compiler/lower/symbols::{symbol_index}
-import compiler/lower/typer::{passed_by_value?, module_implementors}
+import compiler/lower/typer::{passed_by_value?, module_implementors, primitive_kind}
 import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, SemanticProgram, Type, UnionType}
-import compiler/types/types::{MixedUnionType, NilableProcType}
+import compiler/types/types::{GenericInstanceType, MixedUnionType, NilableProcType}
 
 # The scope a class variable name is looked up in: the type of the function being lowered, or else the class
 # whose body is being lowered (a declaration is visited in its class body, where the context is the program),
 # or else the program. The analysis looks the name up in the scope it typed it in (main_visitor.iyi `visit(ClassVar)`).
 pub def class_var_scope(low : Lowerer) : ModuleType
   ct = low.current_context.type
+  # Hosted class_var_owner (types.cr:2386-2388): a generic instance's class variables are its generic type's.
+  if ct.is_a?(GenericInstanceType) && ct.as(GenericInstanceType).generic_type.is_a?(ModuleType)
+    return ct.as(GenericInstanceType).generic_type.as(ModuleType)
+  end
   if ct.is_a?(ModuleType) && !ct.is_a?(SemanticProgram)
     return ct.as(ModuleType)
   end
@@ -123,17 +132,26 @@ pub def class_var_of(low : Lowerer, node : Compiler::Syntax::Ast::ClassVar) : Me
   cvar.as(MetaTypeVar)
 end
 
+# The class a lookup from `scope` starts at: a metaclass's instance type, a generic instance's generic type (hosted
+# class_var_owner, types.cr:2386-2388), or the scope itself.
+pub def class_var_start(scope : ModuleType) : ModuleType
+  if scope.is_a?(MetaclassType)
+    it = scope.as(MetaclassType).instance_type
+    if it.is_a?(GenericInstanceType)
+      it = it.as(GenericInstanceType).generic_type
+    end
+    if it.is_a?(ModuleType)
+      return it.as(ModuleType)
+    end
+  end
+  scope
+end
+
 # The class that declares the variable `name` as seen from `scope`: the first class from the scope up its superclasses
 # whose own table holds the name, which is the walk `lookup_class_var?` makes. The analysis sets `owner` only on a
 # declaration with a type; a variable declared by an assignment has none, so the owner is found here.
 pub def class_var_declarer(scope : ModuleType, name : String) : ModuleType?
-  start = scope
-  if scope.is_a?(MetaclassType)
-    it = scope.as(MetaclassType).instance_type
-    if it.is_a?(ModuleType)
-      start = it.as(ModuleType)
-    end
-  end
+  start = class_var_start(scope)
   if start.class_vars[name]?
     return start
   end
@@ -147,16 +165,18 @@ pub def class_var_declarer(scope : ModuleType, name : String) : ModuleType?
 end
 
 # The owner of a class variable named `name` from the scope it is looked up in, named from its
-# llvm_name (hosted class_var.cr:433-435). A module's own variable read from the module is the
-# module's (types.cr:1255-1256). A type that includes the module reads its own copy instead
-# (types.cr:1258-1280), which is not ported, so a module some type includes still refuses by name,
-# as generic owners do.
+# llvm_name (hosted class_var.cr:433-435). A class that inherits the variable from a superclass has its own copy,
+# with the superclass's initializer (hosted lookup_class_var?, types.cr:1263-1296: the copy's owner is the class
+# looked up from), so a superclass's method typed for a subclass reads and writes the subclass's global. A
+# module's own variable read from the module is the module's (types.cr:1255-1256). A type that includes the module
+# reads its own copy instead (types.cr:1258-1280), which is not ported, so a module some type includes still
+# refuses by name, as generic owners do.
 pub def cvar_owner(low : Lowerer, name : String) : ModuleType
-  declarer = class_var_declarer(class_var_scope(low), name)
-  if declarer.nil?
+  scope = class_var_scope(low)
+  if class_var_declarer(scope, name).nil?
     raise "BUG: no class declares class variable #{name} from this scope (hosted class_var.cr: class_var_global_name)"
   end
-  o = declarer.as(ModuleType)
+  o = class_var_start(scope)
   if !o.is_a?(ClassType) && !module_implementors(o).empty?
     refuse_port("lower: class variable #{name} is declared in #{o.full_name}, which is not a class: its owner is not ported yet (hosted class_var.cr: class_var_global_name)")
   end
@@ -164,24 +184,6 @@ pub def cvar_owner(low : Lowerer, name : String) : ModuleType
     refuse_port("lower: class variable #{name} is declared in #{o.full_name}, which is generic: its hosted llvm_name is not ported yet (hosted class_var.cr: class_var_global_name)")
   end
   o
-end
-
-# The variable's name with its `@` signs turned into `:` (hosted `name.gsub('@', ':')`): `::v` for `@@v`.
-pub def cvar_suffix(name : String) : String
-  out = ""
-  name.each_char do |c|
-    out = out + (c == '@' ? ":" : c.to_s)
-  end
-  out
-end
-
-# The hosted `class_var_global_name` of a variable, and the key its state is kept under.
-pub def cvar_global_name(owner : ModuleType, name : String) : String
-  owner.full_name + cvar_suffix(name)
-end
-
-pub def cvar_key(owner : ModuleType, name : String) : String
-  owner.full_name + "::" + name
 end
 
 # The IR type of the variable (hosted `llvm_type(class_var.type)`).
@@ -196,7 +198,7 @@ pub def cvar_ir_type(low : Lowerer, cvar : MetaTypeVar) : IrType
   if cvar.type.is_a?(NilableProcType)
     return low.typer.llvm_type(cvar.type)
   end
-  if nilable_aggregate_initializer?(cvar)
+  if zero_aggregate_cvar?(cvar)
     return low.typer.llvm_type(cvar.type)
   end
   if passed_by_value?(cvar.type)
@@ -213,37 +215,49 @@ pub def cvar_ir_type(low : Lowerer, cvar : MetaTypeVar) : IrType
 end
 
 # A literal initialiser the hosted code stores at the declaration with no function (`simple_literal?` with a
-# primitive value): a Bool, Char, number or symbol literal. The hosted initializer discards the function
-# when the value is constant and the node is a simple literal (class_var.cr:169-188).
-pub def simple_literal?(node : ASTNode) : Bool
+# primitive value): a Bool, Char, number or symbol literal of a variable whose type is primitive. The hosted
+# initializer discards the function when the value is constant, the variable's type primitive and the node a simple
+# literal (class_var.cr:169-188); a literal of a union-typed variable (`@@a : Int32? = 30`) is stored by its
+# function. Codegen sees the node cleanup left, so a parenthesised literal `(:a)` is the literal
+# (cleanup_transformer.cr transform(Expressions)).
+pub def simple_literal?(cvar : MetaTypeVar, node : ASTNode) : Bool
+  declared = cvar.type?
+  if !declared.nil? && primitive_kind(declared.as(Type)) == ""
+    return false
+  end
+  node = cleaned_literal(node)
   if node.is_a?(BoolLiteral) || node.is_a?(CharLiteral) || node.is_a?(SymbolLiteral)
     return true
   end
   node.is_a?(NumberLiteral)
 end
 
-# A nil initializer of a nilable proc needs no initialization function. Its
-# zeroed proc pair is the hosted null value (class_var.cr:169-171).
-pub def nilable_proc_initializer?(cvar : MetaTypeVar, node : ASTNode) : Bool
-  node.is_a?(NilLiteral) && cvar.type.is_a?(NilableProcType)
+# The node cleanup leaves: a list of one is its expression (hosted `single_expression?`) and a macro call its
+# expansion (cleanup_transformer.cr transform(Call)), applied until neither is left.
+pub def cleaned_literal(node : ASTNode) : ASTNode
+  while true
+    if node.is_a?(Expressions) && node.as(Expressions).expressions.size == 1
+      node = node.as(Expressions).expressions[0]
+    elsif node.is_a?(Call) && (expanded = node.as(Call).expanded)
+      node = expanded.as(ASTNode)
+    else
+      return node
+    end
+  end
+  node
 end
 
-# A mixed union initialized to nil is its zero aggregate, discarded by the
-# hosted initializer in the same branch as a nilable Proc (class_var.cr:169-171).
-pub def nilable_aggregate_initializer?(cvar : MetaTypeVar) : Bool
-  if !cvar.initializer.is_a?(NilLiteral) || !cvar.type.is_a?(MixedUnionType)
+# A mixed union with Nil that has no initializer (no value, or nil, which hosted does not keep): its global is the zero
+# aggregate hosted get_global gives (codegen.cr get_global_var), declared where it is first read or assigned.
+pub def zero_aggregate_cvar?(cvar : MetaTypeVar) : Bool
+  init = cvar.initializer
+  if !(init.nil? || init.is_a?(NilLiteral)) || !cvar.type.is_a?(MixedUnionType)
     return false
   end
   cvar.type.as(UnionType).union_types.each do |member|
     return true if member.nil_type?
   end
   false
-end
-
-# A nil reference initializer is likewise the type's null value; the hosted
-# initializer discards its function (class_var.cr:169-171, 185-188).
-pub def nilable_reference_initializer?(cvar : MetaTypeVar, node : ASTNode) : Bool
-  node.is_a?(NilLiteral) && nilable_reference_type?(cvar.type)
 end
 
 pub def nilable_proc_global(low : Lowerer, cvar : MetaTypeVar, name : String, ir : IrType, st : ClassVarState) : Global
@@ -339,6 +353,7 @@ pub def simple_cvar_global(low : Lowerer, cvar : MetaTypeVar, name : String, ir 
   if g = st.global
     return g.as(Global)
   end
+  node = cleaned_literal(node)
   value = nil
   if node.is_a?(SymbolLiteral)
     value = low.builder.const_int(ir, symbol_index(low, node.as(SymbolLiteral).value).to_i64)
@@ -371,6 +386,7 @@ pub def make_cvar_init_function(low : Lowerer, cvar : MetaTypeVar, init_name : S
   # Hosted class_var.cr:156-163 evaluates the initializer in its declaring
   # class, with fresh locals, even when another function triggered a lazy read.
   context = LowerContext.new(fn, fun_type, owner, Hash(String, LowerVar).new)
+  context.inherit_preempt(low.context)
   context.top_level = true
   low.context = context
   low.needs_value = true
@@ -411,7 +427,9 @@ end
 pub def initialize_class_var(low : Lowerer, cvar : MetaTypeVar) : Nil
   take_thread_local_annotation(low, cvar)
   init = cvar.initializer
-  if init.nil?
+  # Hosted keeps no initializer for a nil value (class_vars_initializer_visitor.cr:26), so its declaration emits
+  # nothing: the global is declared where the variable is first read or assigned (read_class_var_ptr, get_global).
+  if init.nil? || init.is_a?(NilLiteral)
     return
   end
   node = init.as(ASTNode)
@@ -419,15 +437,7 @@ pub def initialize_class_var(low : Lowerer, cvar : MetaTypeVar) : Nil
   name = cvar_global_name(owner, cvar.name)
   st = low.globals.class_var_state(cvar_key(owner, cvar.name))
   ir = cvar_ir_type(low, cvar)
-  if nilable_proc_initializer?(cvar, node) || nilable_aggregate_initializer?(cvar)
-    nilable_proc_global(low, cvar, name, ir, st)
-    return
-  end
-  if nilable_reference_initializer?(cvar, node)
-    uninitialised_cvar_global(low, cvar, name, st)
-    return
-  end
-  if simple_literal?(node)
+  if simple_literal?(cvar, node)
     st.simple = true
     st.no_init_flag = true
     simple_cvar_global(low, cvar, name, ir, node, st)
@@ -454,16 +464,17 @@ pub def initialize_class_var(low : Lowerer, cvar : MetaTypeVar) : Nil
   low.builder.call(ft, fn.as(Function), [] of Value, "")
 end
 
-# A class variable declared without an initialiser is read or stored directly, with no initialiser function
-# or flag (hosted read_class_var_ptr, class_var.cr:227-231). get_global_var (codegen.cr:1722-1735) supplies its
-# zero initializer: null for a nilable reference, a zero aggregate for a nilable proc.
+# A class variable without an initialiser (declared without a value, or with nil, which hosted does not keep) is read or
+# stored directly, with no initialiser function or flag (hosted read_class_var_ptr, class_var.cr:227-231), its global
+# declared at that first use. get_global_var (codegen.cr:1722-1735) supplies its zero initializer: null for a nilable
+# reference, a zero aggregate for a nilable proc or a mixed union with Nil.
 pub def uninitialised_cvar_global(low : Lowerer, cvar : MetaTypeVar, name : String, st : ClassVarState) : Global
   take_thread_local_annotation(low, cvar)
-  if cvar.type.is_a?(NilableProcType)
+  if cvar.type.is_a?(NilableProcType) || zero_aggregate_cvar?(cvar)
     return nilable_proc_global(low, cvar, name, cvar_ir_type(low, cvar), st)
   end
   if !nilable_reference_type?(cvar.type)
-    refuse_port("lower: class variable #{cvar.name} is declared without an initialiser and is not a nilable reference or proc: its zero value is not ported yet (hosted class_var.cr: declare_class_var)")
+    refuse_port("lower: class variable #{cvar.name} is declared without an initialiser and is not a nilable reference, proc or union: its zero value is not ported yet (hosted class_var.cr: declare_class_var)")
   end
   ir = cvar_ir_type(low, cvar)
   g = declare_cvar_global(low, cvar, name, ir, st)
@@ -485,18 +496,12 @@ pub def class_var_global(low : Lowerer, cvar : MetaTypeVar) : Global
   st = low.globals.class_var_state(cvar_key(owner, cvar.name))
   st.read = true
   init = cvar.initializer
-  if init.nil?
+  if init.nil? || init.is_a?(NilLiteral)
     return uninitialised_cvar_global(low, cvar, name, st)
   end
   ir = cvar_ir_type(low, cvar)
   node_init = init.as(ASTNode)
-  if nilable_proc_initializer?(cvar, node_init) || nilable_aggregate_initializer?(cvar)
-    return nilable_proc_global(low, cvar, name, ir, st)
-  end
-  if nilable_reference_initializer?(cvar, node_init)
-    return uninitialised_cvar_global(low, cvar, name, st)
-  end
-  if simple_literal?(node_init)
+  if simple_literal?(cvar, node_init)
     return simple_cvar_global(low, cvar, name, ir, node_init, st)
   end
   check_cvar_initializer(cvar, node_init)
@@ -514,7 +519,7 @@ pub def class_var_pointer(low : Lowerer, cvar : MetaTypeVar) : Value
   name = cvar_global_name(owner, cvar.name)
   st = low.globals.class_var_state(cvar_key(owner, cvar.name))
   init = cvar.initializer
-  if !init.nil? && !simple_literal?(init.as(ASTNode)) && !nilable_proc_initializer?(cvar, init.as(ASTNode)) && !nilable_aggregate_initializer?(cvar) && !nilable_reference_initializer?(cvar, init.as(ASTNode)) && !st.no_init_flag
+  if !init.nil? && !init.is_a?(NilLiteral) && !simple_literal?(cvar, init.as(ASTNode)) && !st.no_init_flag
     st.read = true
     fn = create_cvar_read_function(low, cvar, name, st)
     ptr = low.module.types.ptr(0)
@@ -549,27 +554,6 @@ pub def thread_local_address(low : Lowerer, cvar : MetaTypeVar, name : String, g
   load_aligned(low, ptr, indirection)
 end
 
-# The hosted `declare_thread_local_fun` (codegen.cr:1784-1798): the main module's accessor `*Owner::name`, void, taking the
-# pointer to the pointer to store the global's address in. Internal and noinline, as the hosted function is. Defined the
-# first time the variable is read, and reused after that.
-pub def thread_local_accessor(low : Lowerer, name : String, global : Global) : Function
-  fun_name = "*" + name
-  if existing = low.module.get_function?(fun_name)
-    return existing.as(Function)
-  end
-  saved = low.enter_main
-  ptr = low.module.types.ptr
-  fun_type = low.module.types.func([ptr] of IrType, low.module.types.void)
-  fn = low.begin_main_function(fun_name, fun_type, false)
-  fn.linkage = Linkage::Internal
-  fn.attrs << Attribute.new("noinline", 0_u64, nil, nil)
-  store_aligned(low, global, fn.param(0))
-  low.builder.ret_void
-  low.finish_main_function
-  low.leave_main(saved)
-  fn
-end
-
 # The hosted `read_class_var` (class_var.cr:200-203) keeps aggregate values as
 # pointers and loads scalar values through `to_lhs`.
 pub def codegen_class_var_read(low : Lowerer, node : Compiler::Syntax::Ast::ClassVar) : Nil
@@ -597,18 +581,31 @@ pub def store_class_var(low : Lowerer, node : Compiler::Syntax::Ast::ClassVar, v
 end
 
 # The hosted `visit(TypeDeclaration)` for a class variable (codegen.cr:1814-1816): the declaration initialises the
-# variable; a declaration without an initialiser emits nothing. The value is nil.
+# variable; a declaration without an initialiser emits nothing. A declaration whose value a later one of the same
+# name replaced is discarded and emits nothing (codegen.cr:1843, class_vars_initializer_visitor.cr: discarded). The
+# value is nil.
 pub def codegen_type_declaration_class_var(low : Lowerer, node : TypeDeclaration) : Nil
-  cvar = class_var_of(low, node.var.as(Compiler::Syntax::Ast::ClassVar))
-  initialize_class_var(low, cvar)
+  value = node.value
+  if value.nil? || !replaced_cvar_initializer?(low, value.as(ASTNode))
+    cvar = class_var_of(low, node.var.as(Compiler::Syntax::Ast::ClassVar))
+    initialize_class_var(low, cvar)
+  end
   low.last = llvm_nil(low)
 end
 
 # The hosted `codegen_assign` for a class variable target whose type is not known (codegen.cr:1530-1536): a class
-# body assignment is the variable's initialiser, and it emits nothing of its own. The value is nil.
+# body assignment is the variable's initialiser, and it emits nothing of its own; a discarded one (replaced by a
+# later value of the same name) emits nothing at all (codegen.cr:1539). The value is nil.
 pub def codegen_class_var_assign(low : Lowerer, node : Assign) : Nil
-  target = node.target.as(Compiler::Syntax::Ast::ClassVar)
-  cvar = class_var_of(low, target)
-  initialize_class_var(low, cvar)
+  if !replaced_cvar_initializer?(low, node.value)
+    target = node.target.as(Compiler::Syntax::Ast::ClassVar)
+    cvar = class_var_of(low, target)
+    initialize_class_var(low, cvar)
+  end
   low.last = llvm_nil(low)
+end
+
+# True when a later class-body value of the same class variable replaced this one: hosted marks its node discarded.
+pub def replaced_cvar_initializer?(low : Lowerer, value : ASTNode) : Bool
+  low.analysed.program.replaced_initializers.has_key?(value.object_id)
 end

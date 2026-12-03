@@ -1,0 +1,9 @@
+# A fun takes Raises (hosted process_def_annotations): only an annotation outside the list is refused, so
+# pipeline_link_fun_annotation's refusal comes from its `@[Link]`.
+@[Unsafe("defines a C function the compiler does not check")]
+@[Raises]
+fun link_raises_fun : Int32
+  1
+end
+
+puts link_raises_fun

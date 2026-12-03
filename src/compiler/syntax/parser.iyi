@@ -68,6 +68,16 @@ pub struct Piece
   end
 end
 
+# A heredoc whose opener was read (hosted parser @heredocs): its node stays an empty interpolation until the
+# NEWLINE that ends the opener's line, where the bodies are read in the order their openers were written.
+pub class PendingHeredoc
+  property delimiter_state : DelimiterState
+  property node : StringInterpolation
+
+  def initialize(@delimiter_state : DelimiterState, @node : StringInterpolation)
+  end
+end
+
 # A construct the parser has opened and not yet closed. The stack is innermost
 # last; a failed parse abandons it with the parser.
 pub class Unclosed
@@ -107,6 +117,9 @@ pub class Parser < Lexer
   property uses_block_arg : Bool
   property block_arg_name : String?
   property unclosed_stack : Array(Unclosed)
+  @heredocs : Array(PendingHeredoc)
+  @consuming_heredocs : Bool
+  @inside_interpolation : Bool
 
   # iyi: true when the caller wants the tree of the source as written and
   # nothing synthesised for scoping (the formatter): imported names get no
@@ -143,11 +156,14 @@ pub class Parser < Lexer
     @uses_block_arg = false
     @block_arg_name = nil
     @unclosed_stack = [] of Unclosed
+    @heredocs = [] of PendingHeredoc
+    @consuming_heredocs = false
+    @inside_interpolation = false
     @iyi_module_headers = [] of ModuleHeader
   end
 
   def token_end_location : Location
-    Location.new(@filename, @line_number, @column_number > 0 ? @column_number - 1 : 0)
+    Location.new(@filename, @line_number, @column_number > 0 ? @column_number - 1 : 0, @macro_expansion, @macro_site_line)
   end
 
   def set_slash_is_regex(val : Bool) : Nil
@@ -158,6 +174,16 @@ pub class Parser < Lexer
     node.end_location = token_end_location
     next_token
     node
+  end
+
+  # Hosted Parser#next_token: the NEWLINE that ends a heredoc opener's line reads the waiting bodies; the
+  # token is then the one after the last body's terminator.
+  def next_token : Token
+    super
+    if @token.type == TokenKind::NEWLINE && !@consuming_heredocs && !@heredocs.empty?
+      consume_heredocs
+    end
+    @token
   end
 
   def parse : ASTNode
@@ -220,6 +246,8 @@ pub class Parser < Lexer
     val
   end
 
+  # Hosted end_token? (parser.cr 8306-8322): a keyword that ends an expression, unless it is
+  # the name of a named argument (`then: 1`).
   def end_token? : Bool
     case @token.type
     when TokenKind::OP_RCURLY, TokenKind::OP_RSQUARE, TokenKind::OP_PERCENT_RCURLY, TokenKind::EOF
@@ -228,8 +256,8 @@ pub class Parser < Lexer
 
     if kw = @token.keyword
       case kw
-      when Keyword::DO, Keyword::END, Keyword::ELSE, Keyword::ELSIF, Keyword::WHEN, Keyword::IN, Keyword::RESCUE, Keyword::ENSURE
-        return true
+      when Keyword::DO, Keyword::END, Keyword::ELSE, Keyword::ELSIF, Keyword::WHEN, Keyword::IN, Keyword::RESCUE, Keyword::ENSURE, Keyword::THEN
+        return !next_comes_colon_space?
       end
     end
 
@@ -878,6 +906,7 @@ pub class Parser < Lexer
     old_pos = @pos
     old_line = @line_number
     old_column = @column_number
+    old_place = location_place
     old_token = @temp_token
     old_token.copy_from(@token)
     next_token_skip_space_or_newline
@@ -885,6 +914,7 @@ pub class Parser < Lexer
     @pos = old_pos
     @line_number = old_line
     @column_number = old_column
+    self.location_place = old_place
     @token.copy_from(old_token)
     is_period
   end
@@ -1216,7 +1246,7 @@ pub class Parser < Lexer
     when TokenKind::OP_COLON_COLON
       next_token_skip_space_or_newline
       if @token.type == TokenKind::IDENT
-        parse_var_or_call(location, true)
+        set_visibility(parse_var_or_call(location, true))
       else
         parse_const(true, location)
       end
@@ -1261,15 +1291,17 @@ pub class Parser < Lexer
         when Keyword::SELF
           node_and_next_token(Var.new("self").at(location))
         when Keyword::ABSTRACT
+          # Hosted parser.cr:1542-1546, 1653-1669: the declaration is located where
+          # `abstract` is written, not at the `def`, `class` or `struct` after it.
           check_not_inside_def("can't use abstract") do
             next_token_skip_space_or_newline
             case @token.keyword
             when Keyword::DEF
-              parse_def(is_abstract: true)
+              parse_def(is_abstract: true).at(location)
             when Keyword::CLASS
-              parse_class_def(is_abstract: true)
+              parse_class_def(is_abstract: true).at(location)
             when Keyword::STRUCT
-              parse_class_def(is_abstract: true, is_struct: true)
+              parse_class_def(is_abstract: true, is_struct: true).at(location)
             else
               unexpected_token("expected def, class, or struct after abstract")
             end
@@ -1375,16 +1407,16 @@ pub class Parser < Lexer
               parse_assoc_type
             end
           else
-            check_type_declaration { parse_var_or_call(location) }
+            check_type_declaration { set_visibility(parse_var_or_call(location)) }
           end
         else
-          check_type_declaration { parse_var_or_call(location) }
+          check_type_declaration { set_visibility(parse_var_or_call(location)) }
         end
       else
         if @token.value == "defer"
           parse_defer
         else
-          check_type_declaration { parse_var_or_call(location) }
+          check_type_declaration { set_visibility(parse_var_or_call(location)) }
         end
       end
     else
@@ -1532,11 +1564,14 @@ pub class Parser < Lexer
 
       while @token.type != TokenKind::OP_RPAREN
         if @token.type == TokenKind::OP_AMP
+          # Hosted parse_call_block_arg: a `&.` block is at its `&`, so its body is typed with
+          # the imports of the file that wrote it, not the callee's.
+          amp_location = @token.location
           next_token_skip_space
           if @token.type == TokenKind::OP_PERIOD
             next_token_skip_space
             temp_arg = Var.new(temp_arg_name)
-            block = Block.new([temp_arg], parse_block_arg_call(temp_arg))
+            block = Block.new([temp_arg], parse_block_arg_call(temp_arg)).at(amp_location)
             skip_space_or_newline
             check(TokenKind::OP_RPAREN)
             break
@@ -1669,14 +1704,17 @@ pub class Parser < Lexer
     block : Block? = nil
     end_location : Location? = nil
 
-    while true
+    # Hosted parser.cr 6810: the arguments end at a line or statement end, a `)` or `:`,
+    # or a keyword that ends an expression (`when .red? then 1`).
+    while @token.type != TokenKind::NEWLINE && @token.type != TokenKind::OP_SEMICOLON && @token.type != TokenKind::OP_RPAREN && @token.type != TokenKind::OP_COLON && !end_token?
       if @token.type == TokenKind::OP_AMP
+        amp_location = @token.location
         next_token_skip_space
         if @token.type == TokenKind::OP_PERIOD
           next_token_skip_space
           temp_arg = Var.new(temp_arg_name)
           call = parse_block_arg_call(temp_arg)
-          block = Block.new([temp_arg], call)
+          block = Block.new([temp_arg], call).at(amp_location)
           end_location = call.end_location
           break
         else
@@ -2092,7 +2130,8 @@ pub class Parser < Lexer
       next_token_skip_space
     end
     cond : ASTNode? = nil
-    unless @token.keyword == Keyword::WHEN || @token.keyword == Keyword::ELSE || @token.keyword == Keyword::END
+    # Hosted parse_case: `in` starts an arm as `when` does, so `case` / `in` has no subject.
+    unless @token.keyword == Keyword::WHEN || @token.keyword == Keyword::IN || @token.keyword == Keyword::ELSE || @token.keyword == Keyword::END
       cond = parse_op_assign_no_control
       skip_statement_end
     end
@@ -2106,27 +2145,86 @@ pub class Parser < Lexer
 
     whens = [] of When
     a_else : ASTNode? = nil
-    is_exhaustive = false
+    # Hosted parse_case (parser.cr 4344-4459): the first arm decides whether the case is
+    # exhaustive (`in`) or not (`when`), and every later arm must use the same keyword.
+    exhaustive : Bool? = nil
+    when_exps = [] of ASTNode
     while true
       case @token.keyword
       when Keyword::WHEN, Keyword::IN
+        if exhaustive.nil?
+          exhaustive = @token.keyword == Keyword::IN
+          if exhaustive && cond.nil?
+            syntax_error("exhaustive case (case ... in) requires a case expression (case exp; in ..)", @token.location)
+          end
+        elsif exhaustive && @token.keyword == Keyword::WHEN
+          syntax_error("expected 'in', not 'when'", @token.location)
+        elsif !exhaustive && @token.keyword == Keyword::IN
+          syntax_error("expected 'when', not 'in'", @token.location)
+        end
+        is_in = exhaustive == true
         when_loc = @token.location
-        exhaustive = @token.keyword == Keyword::IN
-        is_exhaustive = is_exhaustive || exhaustive
         set_slash_is_regex(true)
         next_token_skip_space_or_newline
 
         when_conds = [] of ASTNode
-        while true
-          when_conds << parse_op_assign_no_control
-          skip_space
-          break if when_expression_end
+        if cond.is_a?(TupleLiteral)
+          if cond.as(TupleLiteral).elements.any?(&.is_a?(Splat))
+            syntax_error("splat is not allowed inside case expression", @token.location)
+          end
+          # Hosted parser.cr 4374-4414: a `{...}` condition of a tuple subject takes one
+          # when expression per element, as many as the subject has.
+          while true
+            if @token.type == TokenKind::OP_LCURLY
+              curly_location = @token.location
+              next_token_skip_space_or_newline
+              tuple_elements = [] of ASTNode
+              while true
+                exp = parse_when_expression(cond, false, is_in)
+                check_valid_exhaustive_expression(exp) if is_in
+                tuple_elements << exp
+                skip_space
+                if @token.type == TokenKind::OP_COMMA
+                  next_token_skip_space_or_newline
+                else
+                  break
+                end
+              end
+              expected = cond.as(TupleLiteral).elements.size
+              if tuple_elements.size != expected
+                syntax_error("wrong number of tuple elements (given #{tuple_elements.size}, expected #{expected})", curly_location)
+              end
+              tuple = TupleLiteral.new(tuple_elements).at(curly_location)
+              when_conds << tuple
+              add_when_exp(when_exps, tuple)
+              check(TokenKind::OP_RCURLY)
+              next_token_skip_space
+            else
+              exp = parse_when_expression(cond, true, is_in)
+              when_conds << exp
+              add_when_exp(when_exps, exp)
+              skip_space
+            end
+            break if when_expression_end
+          end
+        else
+          while true
+            exp = parse_when_expression(cond, true, is_in)
+            check_valid_exhaustive_expression(exp) if is_in
+            when_conds << exp
+            add_when_exp(when_exps, exp)
+            skip_space
+            break if when_expression_end
+          end
         end
 
         when_body = parse_expressions
         skip_statement_end
-        whens << When.new(when_conds, when_body, exhaustive).at(when_loc)
+        whens << When.new(when_conds, when_body, is_in).at(when_loc)
       when Keyword::ELSE
+        if exhaustive == true
+          syntax_error("exhaustive case (case ... in) doesn't allow an 'else'", @token.location)
+        end
         next_token_skip_statement_end
         a_else = parse_expressions
         skip_statement_end
@@ -2141,7 +2239,100 @@ pub class Parser < Lexer
       end
     end
 
-    Case.new(cond, whens, a_else, is_exhaustive).at(location)
+    Case.new(cond, whens, a_else, exhaustive == true).at(location)
+  end
+
+  # Hosted check_valid_exhaustive_expression (parser.cr 4461-4486): what an `in` arm takes.
+  def check_valid_exhaustive_expression(exp : ASTNode) : Nil
+    case exp
+    when NilLiteral, BoolLiteral, Path, Generic, Underscore
+      return
+    when Call
+      if exp.obj.is_a?(ImplicitObj) && exp.name.ends_with?('?') && exp.args.empty? && exp.named_args.nil? && exp.block.nil?
+        return
+      end
+      obj = exp.obj
+      if (obj.is_a?(Path) || obj.is_a?(Generic)) && exp.name == "class" && exp.args.empty? && exp.named_args.nil? && exp.block.nil?
+        return
+      end
+    end
+    loc = exp.location || @token.location
+    if iyi? && (exp.is_a?(NumberLiteral) || exp.is_a?(StringLiteral) || exp.is_a?(CharLiteral) || exp.is_a?(SymbolLiteral) || exp.is_a?(RangeLiteral))
+      syntax_error("`in #{exp}` matches a value, and `in` matches types: a value is matched with `when #{exp} then ...`, and `else` takes the rest (`_` is no pattern here)", loc)
+    end
+    syntax_error("expression of exhaustive case (case ... in) must be a constant (like `IO::Memory`), a generic (like `Array(Int32)`), a bool literal (true or false), a nil literal (nil) or a question method (like `.red?`)", loc)
+  end
+
+  # Hosted add_when_exp (parser.cr 4488-4497): a constant arm written twice is refused.
+  def add_when_exp(when_exps : Array(ASTNode), exp : ASTNode) : Nil
+    return unless when_exp_constant?(exp)
+    if when_exps.any? { |seen| seen == exp }
+      syntax_error("duplicate when #{exp} in case", exp.location || @token.location)
+    end
+    when_exps << exp
+  end
+
+  # Hosted when_exp_constant? (parser.cr 4499-4520): only constant values, since a call may
+  # answer differently the second time.
+  def when_exp_constant?(exp : ASTNode) : Bool
+    case exp
+    when NilLiteral, BoolLiteral, CharLiteral, NumberLiteral, StringLiteral, SymbolLiteral, Path
+      true
+    when ArrayLiteral
+      exp.elements.all? { |e| when_exp_constant?(e) }
+    when TupleLiteral
+      exp.elements.all? { |e| when_exp_constant?(e) }
+    when RegexLiteral
+      when_exp_constant?(exp.value)
+    when RangeLiteral
+      when_exp_constant?(exp.from) && when_exp_constant?(exp.to)
+    else
+      false
+    end
+  end
+
+  # Hosted parse_when_expression (parser.cr 4544-4570): `.name` under a subject is a call on
+  # the value matched (`in .red?`, `when .empty?`), its receiver the implicit object; `_`
+  # alone is refused.
+  def parse_when_expression(cond : ASTNode?, single : Bool, exhaustive : Bool) : ASTNode
+    if cond && @token.type == TokenKind::OP_PERIOD
+      location = @token.location
+      next_token
+      obj = ImplicitObj.new
+      if @token.type == TokenKind::OP_BANG
+        end_location = token_end_location
+        next_token
+        if @token.type == TokenKind::OP_LPAREN
+          next_token_skip_space_or_newline
+          check(TokenKind::OP_RPAREN)
+          end_location = token_end_location
+          next_token_skip_space
+        end
+        return Not.new(obj).at(location).at_end(end_location)
+      end
+      case @token.keyword
+      when Keyword::IS_A_QUESTION
+        return parse_is_a(obj).at(location)
+      when Keyword::AS
+        return parse_as(obj, false).at(location)
+      when Keyword::AS_QUESTION
+        return parse_as(obj, true).at(location)
+      when Keyword::RESPONDS_TO_QUESTION
+        return parse_responds_to(obj).at(location)
+      when Keyword::NIL_QUESTION
+        return parse_nil_question(obj).at(location) unless @in_macro_expression
+      end
+      call = parse_var_or_call(@token.location, false, true)
+      unless call.is_a?(Call)
+        syntax_error("BUG: expected Call, RespondsTo, IsA, Cast or NilableCast", location)
+      end
+      call.as(Call).obj = obj
+      return call.at(location)
+    end
+    if single && @token.type == TokenKind::UNDERSCORE
+      syntax_error(exhaustive ? "'when _' is not supported" : "'when _' is not supported, use 'else' block instead", @token.location)
+    end
+    parse_op_assign_no_control
   end
 
   # iyi: `select` takes one concurrent operation per `when`: an assignment of a
@@ -2403,46 +2594,31 @@ pub class Parser < Lexer
   def parse_return : ASTNode
     location = @token.location
     next_token
-    call_args = preserve_stop_on_do { parse_call_args(allow_curly: true, control: true) }
-    exp : ASTNode? = nil
-    if call_args
-      if a = call_args.args
-        if !a.empty?
-          exp = a.first
-        end
-      end
-    end
-    Return.new(exp).at(location)
+    Return.new(parse_control_value).at(location)
   end
 
   def parse_break : ASTNode
     location = @token.location
     next_token
-    call_args = preserve_stop_on_do { parse_call_args(allow_curly: true, control: true) }
-    exp : ASTNode? = nil
-    if call_args
-      if a = call_args.args
-        if !a.empty?
-          exp = a.first
-        end
-      end
-    end
-    Break.new(exp).at(location)
+    Break.new(parse_control_value).at(location)
   end
 
   def parse_next : ASTNode
     location = @token.location
     next_token
+    Next.new(parse_control_value).at(location)
+  end
+
+  # Hosted parse_control_expression: several values (or one splat) are one tuple, as `return {1, 2}`.
+  def parse_control_value : ASTNode?
     call_args = preserve_stop_on_do { parse_call_args(allow_curly: true, control: true) }
-    exp : ASTNode? = nil
-    if call_args
-      if a = call_args.args
-        if !a.empty?
-          exp = a.first
-        end
-      end
-    end
-    Next.new(exp).at(location)
+    return nil unless call_args
+    a = call_args.args
+    return nil unless a
+    return nil if a.empty?
+    first = a.first
+    return first if a.size == 1 && !first.is_a?(Splat)
+    TupleLiteral.new(a).at(first).at_end(a.last)
   end
 
   def parse_yield : ASTNode
@@ -2817,10 +2993,12 @@ pub class Parser < Lexer
     syntax_error("can't define def inside def: the `def` above it has no `end`\n\nA method a trait requires of its implementers has no body and says\nso - `abstract def name : Type` (SPEC.md II.6). A `def` with a body\nends with `end`.", @token.location)
   end
 
+  # A macro expansion's parser holds the visibility its call was written with
+  # (hosted macros.cr parse_macro_source): every def, macro, type and call the
+  # expansion writes outside a type body takes it.
   def set_visibility(node : ASTNode) : ASTNode
     if vis = @visibility
       node.visibility = vis
-      @visibility = nil
     end
     node
   end
@@ -2919,6 +3097,13 @@ pub class Parser < Lexer
     result
   end
 
+  # A `macro method_missing` is refused at its name (parser.cr check_iyi_method_missing, SPEC.md III.3): it answers
+  # calls nobody declared, and R-3 closes a type's method set.
+  def check_iyi_method_missing(name : String) : Nil
+    return unless name == "method_missing"
+    syntax_error("`method_missing` doesn't exist in iyi\n\nIt needs a method set that is open to names nobody declared, and R-3\ncloses that: a type's methods are what its module declares plus its\nimpls. Use compile-time `responds_to?`, which is what Crystal code\nreaches for anyway — see SPEC.md III.3.", @token.location)
+  end
+
   def check_valid_def_name : Nil
     if kw = @token.keyword
       case kw
@@ -2966,6 +3151,8 @@ pub class Parser < Lexer
     t.line_number = tok.line_number
     t.column_number = tok.column_number
     t.filename = tok.filename
+    t.macro_expansion = tok.macro_expansion
+    t.macro_site_line = tok.macro_site_line
     t.delimiter_state = tok.delimiter_state
     t.macro_state = tok.macro_state
     t.passed_backslash_newline = tok.passed_backslash_newline
@@ -2997,6 +3184,7 @@ pub class Parser < Lexer
     first_node = expressions.first?
     if first_node && first_node.is_a?(Annotation) && iyi_unsafe_file_mark?(first_node)
       mark = first_node.as(Annotation)
+      mark.iyi_file_mark = true
       expressions = expressions[1..]
     end
 
@@ -3369,7 +3557,7 @@ pub class Parser < Lexer
   end
 
   def make_static_array_type(type : ASTNode, size : ASTNode) : ASTNode
-    Generic.new(Path.new(["StaticArray"], true).at(type), [type, size] of ASTNode).at(type)
+    Generic.new(Path.new(["StaticArray"], true).at(type), [type, size] of ASTNode, nil, Generic::Suffix::Bracket).at(type)
   end
 
   def make_tuple_type(types : Array(ASTNode)) : ASTNode
@@ -3493,6 +3681,7 @@ pub class Parser < Lexer
     pos = @pos
     line = @line_number
     col = @column_number
+    place = location_place
     tok = copy_token(@token)
 
     if consume_newlines
@@ -3506,6 +3695,10 @@ pub class Parser < Lexer
     @pos = pos
     @line_number = line
     @column_number = col
+    # The place goes back as hosted's Lexer#lookahead puts it back. A pragma this look reads starts a type a macro
+    # wrote with `{{ }}`, so without it only that type's own place (and the expansion's lines after it) would be
+    # wrong: no proc literal's name reads either, only a diagnostic does, and no gate compares those.
+    self.location_place = place
     @token = tok
     res
   end
@@ -4229,7 +4422,8 @@ pub class Parser < Lexer
 
   def parse_macro : ASTNode
     location = @token.location
-    consume_def_or_macro_name("macro")
+    check_iyi_method_missing(consume_def_or_macro_name("macro"))
+    name_location = @token.location
 
     name = ""
     if @token.type == TokenKind::CONST
@@ -4297,6 +4491,7 @@ pub class Parser < Lexer
     end
 
     node = Macro.new(name, params, body, double_splat: double_splat, block_arg: block_arg, splat_index: splat_index).at(location)
+    node.name_location = name_location
     set_visibility(node)
     node
   end
@@ -5572,6 +5767,13 @@ pub class Parser < Lexer
             member = VisibilityModifier.new(vis, member).at(location)
           end
           members << member
+        elsif @token.keyword == Keyword::MACRO
+          # Hosted parse_enum_body: a macro in an enum body, which its members' values may call.
+          member = parse_macro.at(def_location)
+          if vis = visibility
+            member = VisibilityModifier.new(vis, member).at(location)
+          end
+          members << member
         else
           unexpected_token
         end
@@ -5676,16 +5878,21 @@ pub class Parser < Lexer
     skip_space
 
     type_vars : Array(String)? = nil
+    type_var_bounds : Hash(String, ASTNode)? = nil
     if @token.type == TokenKind::IDENT && @token.value == "forall"
       next_token_skip_space
       tv = [] of String
       while true
         check(TokenKind::CONST)
-        tv << @token.value
+        bound_name = @token.value
+        tv << bound_name
         next_token_skip_space
+        # Hosted parser.cr:3160-3167: the bound is kept, so the declaration pass can refuse it by name.
         if @token.type == TokenKind::OP_COLON
           next_token_skip_space_or_newline
-          parse_path(false, @token.location)
+          bounds = type_var_bounds || Hash(String, ASTNode).new
+          bounds[bound_name] = parse_generic(false, @token.location)
+          type_var_bounds = bounds
           skip_space
         end
         if @token.type == TokenKind::OP_COMMA
@@ -5717,6 +5924,7 @@ pub class Parser < Lexer
       assoc_types << decl
     end
     impl_def = ImplDef.new(trait_path, target, body, type_vars, trait_args, assoc_types.empty? ? nil : assoc_types).at(location).at_end(end_location)
+    impl_def.type_var_bounds = type_var_bounds
     impl_def
   end
 
@@ -6037,6 +6245,7 @@ pub class Parser < Lexer
 
       fun_def = FunDef.new(name, params, return_type, body, real_name).at(location).at_end(fun_end)
       fun_def.varargs = varargs
+      fun_def.name_location = name_location
       fun_def
     end
   end
@@ -6339,6 +6548,15 @@ pub class Parser < Lexer
     delimiter_state = @token.delimiter_state
     check(TokenKind::DELIMITER_START)
 
+    if delimiter_state.kind == DelimiterKind::HEREDOC
+      syntax_error("heredoc cannot be used inside interpolation", location) if @inside_interpolation
+      node = StringInterpolation.new([] of ASTNode).at(location)
+      @heredocs << PendingHeredoc.new(delimiter_state, node)
+      @heredocs_waiting = @heredocs.size
+      next_token
+      return node
+    end
+
     pieces = [] of Piece
     delimiter_state = consume_delimiter(pieces, delimiter_state)
 
@@ -6354,9 +6572,6 @@ pub class Parser < Lexer
           break
         end
       end
-    end
-    if delimiter_state.kind == DelimiterKind::HEREDOC
-      return StringInterpolation.new(remove_heredoc_indent(pieces, delimiter_state.heredoc_indent)).at(location)
     end
 
     has_interp = false
@@ -6408,7 +6623,10 @@ pub class Parser < Lexer
         pieces << Piece.new(@token.value, @token.line_number)
       when TokenKind::INTERPOLATION_START
         next_token_skip_space_or_newline
+        old_inside_interpolation = @inside_interpolation
+        @inside_interpolation = true
         interp_exp = parse_expression
+        @inside_interpolation = old_inside_interpolation
         skip_space_or_newline
         check(TokenKind::OP_RCURLY)
         if interp_exp.is_a?(StringLiteral) && delimiter_state.kind != DelimiterKind::HEREDOC
@@ -6426,27 +6644,27 @@ pub class Parser < Lexer
     delimiter_state
   end
 
-  # The heredoc body starts on the line after the opener, so the newline that ends the
-  # opener line is not part of the body.
-  def heredoc_body(pieces : Array(Piece)) : Array(Piece)
-    body = [] of Piece
-    return body if pieces.size == 0
-    first = pieces[0]
-    first_value = first.value
-    if first_value.is_a?(String) && (first_value.starts_with?("\n") || first_value.starts_with?("\r\n"))
-      cut = first_value.starts_with?("\n") ? 1 : 2
-      if cut < first_value.bytesize
-        body << Piece.new(first_value[cut, first_value.bytesize - cut], first.line_number)
+  # Hosted consume_heredocs/consume_heredoc: each waiting body in order, its terminator's indent removed
+  # from every line. While one is read, the ones after it still wait, so the NEWLINE after its terminator
+  # stays one line break.
+  def consume_heredocs : Nil
+    @consuming_heredocs = true
+    heredocs = @heredocs
+    @heredocs = [] of PendingHeredoc
+    heredocs.each_with_index do |heredoc, index|
+      @heredocs_waiting = heredocs.size - 1 - index
+      pieces = [] of Piece
+      delimiter_state = consume_delimiter(pieces, heredoc.delimiter_state)
+      node = heredoc.node
+      expressions = remove_heredoc_indent(pieces, delimiter_state.heredoc_indent)
+      if expressions.empty?
+        node.expressions << StringLiteral.new("").at(node)
+      else
+        expressions.each { |exp| node.expressions << exp }
       end
-      idx = 1
-      while idx < pieces.size
-        body << pieces[idx]
-        idx = idx + 1
-      end
-    else
-      pieces.each { |piece| body << piece }
+      node.heredoc_indent = delimiter_state.heredoc_indent
     end
-    body
+    @consuming_heredocs = false
   end
 
   # A command literal is a call to the backtick, as the hosted parser builds it.
@@ -6459,7 +6677,6 @@ pub class Parser < Lexer
   # each line loses `indent` leading characters, and the text between interpolations is one
   # string piece. Interpolations pass through unchanged.
   def remove_heredoc_indent(pieces : Array(Piece), indent : Int32) : Array(ASTNode)
-    pieces = heredoc_body(pieces)
     current_line = StringBuilder.new
     remove_indent = true
     new_pieces = [] of ASTNode | String
@@ -6673,7 +6890,6 @@ pub class Parser < Lexer
 
   def syntax_error(msg : String, loc : Location? = nil) : NoReturn
     l = loc || @token.location
-    ex = SyntaxException.new(msg, l.line_number, l.column_number, l.filename)
-    raise ex.to_s
+    raise syntax_error_text(msg, l.line_number, l.column_number, l.filename)
   end
 end

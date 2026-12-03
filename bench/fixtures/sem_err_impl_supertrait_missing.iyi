@@ -1,0 +1,11 @@
+trait Cmp
+end
+
+trait Ord : Cmp
+end
+
+struct N
+end
+
+impl Ord for N
+end

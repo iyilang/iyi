@@ -36,7 +36,7 @@ import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, MacroLite
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/inst::{IntPredicate, RealPredicate, Attribute, Inst, Op, CallAux, CallConv, Ordering, Block}
 import compiler/types/unification::{TypeUnification}
-import compiler/lower/cast::{assign, downcast, type_id_value, type_id_of_value, to_lhs, to_rhs, upcast}
+import compiler/lower/cast::{assign, copy_value, downcast, type_id_value, type_id_of_value, to_lhs, to_rhs, upcast}
 import compiler/lower/cast::{type_id_global}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/types::{IrType}
@@ -47,7 +47,7 @@ import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, ll
 import compiler/lower/helpers::{build_string_constant, host_location_text, windows_host?}
 import compiler/lower/pending::{pending_visit_node}
 import compiler/lower/typer::{primitive_kind, primitive_bytes}
-import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, Type}
+import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, NilType, Type}
 import compiler/semantic/top_level::{InstanceVarInitializer}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/types::{GenericClassInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, TupleInstanceType, TypeQueries, VirtualType, VirtualMetaclassType}
@@ -179,6 +179,29 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
     low.last = values[0]
     return
   end
+  if name == "struct_or_union_set"
+    # Hosted codegen_primitive_struct_or_union_set / set_aggregate_field (primitives.cr 1031-1072):
+    # the field of a C struct (a union: the struct pointer itself) is stored under the write
+    # barrier; nil to a pointer field stores a null pointer. The value is the argument.
+    owner = TypeIndirection.remove_indirection(t1)
+    field = "@" + target.name.rchop
+    field_type = instance_var_type(owner, field)
+    # Hosted stores a proc into a C field as its function pointer, after ~check_proc_is_not_closure
+    # (primitives.cr 1063-1064); the port has neither, and the {fun, ctx} pair overruns the field.
+    if field_type.is_a?(ProcInstanceType)
+      pending_visit_node("a proc stored to the C field #{field} of #{owner.full_name} (hosted codegen_primitive_struct_or_union_set, check_proc_is_not_closure)")
+    end
+    field_pointer = instance_var_pointer(low, owner, field, recv)
+    stored = values[1]
+    if arg_types[0].is_a?(NilType)
+      stored = low.builder.const_null(low.module.types.ptr(0)).as(Value)
+    end
+    # Typing admits only the field's own type, nil to a pointer and a pointer to a void pointer,
+    # each stored as is at the field's type (hosted store_value, no conversion).
+    assign(low, field_pointer, field_type, field_type, stored)
+    low.last = values[1]
+    return
+  end
   if name == "object_id"
     # Hosted codegen_primitive_object_id (primitives.cr 1055-1057).
     low.last = low.builder.ptr_to_int(values[0], low.module.types.int64)
@@ -262,6 +285,9 @@ pub def codegen_primitive_proc_call(low : Lowerer, node : Call, receiver_type : 
   end
   proc_type = receiver_type.as(ProcInstanceType)
   raise "BUG: proc_call argument count mismatch" unless arg_types.size == proc_type.arg_types.size
+  if proc_type.arg_types.any? { |at| low.typer.passed_indirectly?(at) } || low.typer.passed_indirectly?(proc_type.return_type)
+    pending_visit_node("proc_call on #{proc_type.full_name}, which passes a value above 128 bytes through memory (hosted primitives.cr: codegen_primitive_proc_call)")
+  end
   args = [] of Value
   params = [] of IrType
   arg_types.each_with_index do |arg_type, index|
@@ -583,12 +609,20 @@ pub def lower_pointer_primitive(low : Lowerer, node : Call, name : String) : Nil
     pt = low.analysed.type_of?(node)
   else
     obj = node.obj
-    raise "BUG: a pointer primitive has no receiver (hosted call.cr: codegen_primitive)" if obj.nil?
-    visit_node(low, obj.as(ASTNode))
-    recv = low.last
-    raise "BUG: the receiver of a pointer primitive left no value (hosted call.cr: prepare_call_args)" if recv.nil?
-    values << recv.as(Value)
-    pt = receiver_type(low, obj.as(ASTNode))
+    if obj.nil?
+      # Hosted prepare_call_args (call.cr 84-96): no written receiver is llvm_self, the Pointer value the
+      # method was called on (Pointer#== is `address == other.address`).
+      sv = low.current_context.vars["self"]?
+      raise "BUG: a pointer primitive has no receiver and no self (hosted call.cr: prepare_call_args, llvm_self)" if sv.nil?
+      values << sv.as(LowerVar).pointer
+      pt = sv.as(LowerVar).type
+    else
+      visit_node(low, obj.as(ASTNode))
+      recv = low.last
+      raise "BUG: the receiver of a pointer primitive left no value (hosted call.cr: prepare_call_args)" if recv.nil?
+      values << recv.as(Value)
+      pt = receiver_type(low, obj.as(ASTNode))
+    end
   end
   node.args.each do |arg_node|
     visit_node(low, arg_node)
@@ -682,9 +716,8 @@ end
 # Hosted store_value / copy_value (codegen.cr 3323-3349). An indirect aggregate
 # is copied without assuming the source and destination do not overlap.
 pub def store_pointer_value(low : Lowerer, dest : Value, value : Value, type : Type) : Nil
-  ir = low.typer.llvm_type(type)
   if low.typer.passed_indirectly?(type)
-    copy_pointer_value(low, dest, value, ir, false)
+    copy_value(low, dest, value, type, false)
   else
     stored = value
     if value.type == low.module.types.ptr(0)
@@ -692,15 +725,6 @@ pub def store_pointer_value(low : Lowerer, dest : Value, value : Value, type : T
     end
     store_aligned(low, stored, dest)
   end
-end
-
-pub def copy_pointer_value(low : Lowerer, dest : Value, src : Value, ir : IrType, fresh : Bool) : Nil
-  size = low.builder.const_int(low.typer.size_t, low.typer.size_of(ir))
-  align = Attribute.new("align", low.typer.access_align(ir).to_u64, nil, nil)
-  attrs = [[align] of Attribute, [align] of Attribute, [] of Attribute, [] of Attribute] of Array(Attribute)
-  id = fresh ? IntrinsicId::Memcpy : IntrinsicId::Memmove
-  ptr = low.module.types.ptr(0)
-  low.builder.intrinsic_with(id, [ptr, ptr, low.typer.size_t] of IrType, [dest, src, size, int1(low, 0_i64)] of Value, attrs)
 end
 
 # The element type of a pointer's analysed type (`Pointer(T)` gives `T`).
@@ -1841,6 +1865,7 @@ pub def run_instance_vars_initializers(low : Lowerer, real : Type, ptr : Value) 
                real.as(ClassType).metaclass
              end
       low.context = LowerContext.new(cur.fun, cur.fun_type, meta, Hash(String, LowerVar).new)
+      low.current_context.inherit_preempt(cur)
       preallocate_locals(low, init.value, [] of String)
       low.needs_value = true
       low.body_visitor.as(BodyVisit).visit_body(low, init.value)

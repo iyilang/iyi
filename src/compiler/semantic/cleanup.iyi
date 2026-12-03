@@ -37,23 +37,24 @@ module compiler/semantic/cleanup
 import compiler/syntax/ast::{ASTNode, BoolLiteral, If, Nop, NilLiteral, Not}
 import compiler/syntax/transformer::{Transformer}
 
+# 1 when the condition is a literal truthy form, -1 a falsey one, else 0. A
+# `!` inverts its operand, as the hosted status does. The body typer reads it
+# too: what it types in a branch this marks dead, the hosted cleanup never walks.
+pub def literal_truthiness(node : ASTNode) : Int32
+  if node.is_a?(BoolLiteral)
+    return node.as(BoolLiteral).value ? 1 : -1
+  end
+  if node.is_a?(NilLiteral) || node.is_a?(Nop)
+    return -1
+  end
+  if node.is_a?(Not)
+    return 0 - literal_truthiness(node.as(Not).exp)
+  end
+  0
+end
+
 pub class CleanupTransformer < Transformer
   def initialize
-  end
-
-  # 1 when the condition is a literal truthy form, -1 a falsey one, else 0. A
-  # `!` inverts its operand, as the hosted status does.
-  def literal_truthiness(node : ASTNode) : Int32
-    if node.is_a?(BoolLiteral)
-      return node.as(BoolLiteral).value ? 1 : -1
-    end
-    if node.is_a?(NilLiteral) || node.is_a?(Nop)
-      return -1
-    end
-    if node.is_a?(Not)
-      return 0 - literal_truthiness(node.as(Not).exp)
-    end
-    0
   end
 
   # The condition is transformed first, then marked. A marked branch that

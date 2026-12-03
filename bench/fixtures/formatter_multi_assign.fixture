@@ -1,0 +1,17 @@
+# Multiple assignments and uninitialized declarations as hosted formats them: the spaces around a comma and
+# `=` are normalized, a break after `=` is kept with the values two columns in, an `if` value has its body
+# aligned under the keyword, and `T[N]` stays as written.
+def formatter_multi_assign(c : Int32)
+  a ,  b = 1 ,  2
+  e, f =
+      3, 4
+  k, l = if c > 0
+    {5, 6}
+  else
+    {7, 8}
+  end
+  x  =  uninitialized   UInt8[4]
+  y =
+    uninitialized Int32
+  a + b + e + f + k + l + x[0] + y
+end

@@ -1,0 +1,9 @@
+# A named parameter of the abstract def that the implementation does not take.
+abstract class Writer
+  abstract def write(text : String, *, flush : Bool)
+end
+
+class Console < Writer
+  def write(text : String)
+  end
+end

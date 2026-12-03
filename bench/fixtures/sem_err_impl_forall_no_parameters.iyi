@@ -1,0 +1,8 @@
+trait Show
+end
+
+struct Plain
+end
+
+impl Show for Plain forall T
+end

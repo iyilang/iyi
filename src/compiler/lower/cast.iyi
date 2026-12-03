@@ -62,17 +62,23 @@ pub def type_id_value(low : Lowerer, t : Type) : Value
   load_aligned(low, low.module.types.int32, type_id_global(low, t))
 end
 
-# The pointer to a mixed union's type id word (hosted `union_type_id`: field 0).
+# The pointer to a mixed union's type id word (hosted `union_type_id`: field 0). LLVM folds the constant GEP to a
+# global's first field to the global address (a class variable's union, `@@a : Int32? = 30`).
 pub def union_type_id_ptr(low : Lowerer, struct_type : IrType, union_pointer : Value) : Value
+  return union_pointer if union_pointer.is_a?(Global)
   zero = low.builder.const_int(low.module.types.int32, 0_i64)
   index = low.builder.const_int(low.module.types.int32, 0_i64)
   low.builder.inbounds_gep(struct_type, union_pointer, [zero, index] of Value)
 end
 
-# The pointer to a mixed union's value area (hosted `union_value`: field 1).
+# The pointer to a mixed union's value area (hosted `union_value`: field 1). Of a global, the hosted builder folds
+# the GEP to a constant expression.
 pub def union_value_ptr(low : Lowerer, struct_type : IrType, union_pointer : Value) : Value
   zero = low.builder.const_int(low.module.types.int32, 0_i64)
   index = low.builder.const_int(low.module.types.int32, 1_i64)
+  if union_pointer.is_a?(Global)
+    return low.builder.const_gep(struct_type, union_pointer, [zero, index] of Value, true)
+  end
   low.builder.inbounds_gep(struct_type, union_pointer, [zero, index] of Value)
 end
 
@@ -133,12 +139,12 @@ def clear_union_holes(low : Lowerer, struct_type : IrType, pointer : Value, payl
   end
 end
 
-# Visit written ranges in address order, clearing gaps as they are found.
-# Scalar arrays with no stride padding form one range.
-def clear_aggregate_holes(low : Lowerer, pointer : Value, ir : IrType, base : Int64, next_byte : Int64, alignment : Int32) : Int64
+# Collect the holes in address order, as flat from/to pairs: the gaps between the ranges a store writes (hosted
+# `iyi_holes`). Scalar arrays with no stride padding form one range.
+def collect_aggregate_holes(low : Lowerer, ir : IrType, base : Int64, next_byte : Int64, holes : Array(Int64)) : Int64
   if ir.struct?
     ir.struct_element_types.each_with_index do |field, index|
-      next_byte = clear_aggregate_holes(low, pointer, field, base + low.typer.offset_of(ir, index), next_byte, alignment)
+      next_byte = collect_aggregate_holes(low, field, base + low.typer.offset_of(ir, index), next_byte, holes)
     end
     return next_byte
   end
@@ -148,31 +154,99 @@ def clear_aggregate_holes(low : Lowerer, pointer : Value, ir : IrType, base : In
     if !element.struct? && !element.array? && stride == low.typer.size_of(element)
       finish = base + stride * ir.count
       return next_byte if finish <= base
-      clear_hole_range(low, pointer, next_byte, base, alignment) if base > next_byte
+      add_hole(holes, next_byte, base)
       return finish > next_byte ? finish : next_byte
     end
     i = 0_i64
     while i < ir.count
-      next_byte = clear_aggregate_holes(low, pointer, element, base + i * stride, next_byte, alignment)
+      next_byte = collect_aggregate_holes(low, element, base + i * stride, next_byte, holes)
       i += 1
     end
     return next_byte
   end
   finish = base + low.typer.size_of(ir)
   return next_byte if finish <= base
-  clear_hole_range(low, pointer, next_byte, base, alignment) if base > next_byte
+  add_hole(holes, next_byte, base)
   finish > next_byte ? finish : next_byte
+end
+
+def add_hole(holes : Array(Int64), from : Int64, to : Int64) : Nil
+  return unless to > from
+  holes << from
+  holes << to
+end
+
+# The holes of a slot of *type* (hosted `CodeGenVisitor#iyi_holes`): none for a value not passed by value, nor for a
+# C type's, whose padding can overlap fields.
+def value_holes(low : Lowerer, type : Type) : Array(Int64)
+  holes = [] of Int64
+  return holes unless passed_by_value?(type)
+  return holes if TypeQueries.extern?(type) || TypeQueries.extern_union?(type)
+  ir = low.typer.llvm_type(type)
+  next_byte = collect_aggregate_holes(low, ir, 0_i64, 0_i64, holes)
+  add_hole(holes, next_byte, low.typer.size_of(ir))
+  holes
 end
 
 # The hosted `store_value` clears holes in a passed-by-value aggregate after
 # its store. C aggregates are excluded because their padding can overlap fields.
 pub def clear_value_holes(low : Lowerer, pointer : Value, type : Type) : Nil
-  return unless passed_by_value?(type)
-  return if TypeQueries.extern?(type) || TypeQueries.extern_union?(type)
+  clear_holes(low, pointer, type, value_holes(low, type))
+end
+
+def clear_holes(low : Lowerer, pointer : Value, type : Type, holes : Array(Int64)) : Nil
+  return if holes.empty?
+  alignment = low.typer.align_of(low.typer.llvm_type(type))
+  i = 0
+  while i < holes.size
+    clear_hole_range(low, pointer, holes[i], holes[i + 1], alignment)
+    i += 2
+  end
+end
+
+# The hosted `IYI_HOLES_MAX`: a value passed indirectly with more holes than this is copied over a zeroed slot.
+IYI_HOLES_MAX = 64
+
+# The hosted `store_value` (codegen.cr) of a value passed indirectly (`passed_indirectly?`), which *value* points at:
+# its bytes are copied from memory to memory, then the slot's holes are written as zero. With more than
+# `IYI_HOLES_MAX` holes the slot is zeroed and the value copied over it, through a temporary when the two may
+# overlap. *fresh* says *pointer* is a slot made for this value, which nothing can point into.
+pub def store_indirect_value(low : Lowerer, value : Value, type : Type, pointer : Value, fresh : Bool) : Nil
+  unless value.type.pointer?
+    pending_visit_node("an indirectly passed #{type.full_name} held as a value, not in memory (hosted store_value, copy_value)")
+  end
+  holes = value_holes(low, type)
+  if holes.size // 2 > IYI_HOLES_MAX
+    source = value
+    unless fresh
+      temporary = low.alloca(low.typer.llvm_type(type), "")
+      copy_value(low, temporary, value, type, true)
+      source = temporary
+    end
+    ir = low.typer.llvm_type(type)
+    zero = low.builder.const_int(low.module.types.int8, 0_i64)
+    count = low.builder.const_int(low.typer.size_t, low.typer.size_of(ir))
+    align = Attribute.new("align", low.typer.align_of(ir).to_u64, nil, nil)
+    attrs = [[align] of Attribute, [] of Attribute, [] of Attribute, [] of Attribute] of Array(Attribute)
+    low.builder.intrinsic_with(IntrinsicId::Memset, [low.module.types.ptr(0), low.typer.size_t] of IrType, [pointer, zero.as(Value), count.as(Value), low.builder.const_int(low.module.types.int1, 0_i64).as(Value)] of Value, attrs)
+    copy_value(low, pointer, source, type, true)
+    return
+  end
+  copy_value(low, pointer, value, type, fresh)
+  clear_holes(low, pointer, type, holes)
+end
+
+# The hosted `copy_value` (codegen.cr): the bytes of a *type* at *src* copied to *dest*. Into a *fresh* slot the two
+# cannot overlap and the copy is a `memcpy`; anywhere else it is a `memmove`. Both ends use the access alignment.
+pub def copy_value(low : Lowerer, dest : Value, src : Value, type : Type, fresh : Bool) : Nil
+  return if at_terminator?(low)
   ir = low.typer.llvm_type(type)
-  alignment = low.typer.align_of(ir)
-  next_byte = clear_aggregate_holes(low, pointer, ir, 0_i64, 0_i64, alignment)
-  clear_hole_range(low, pointer, next_byte, low.typer.size_of(ir), alignment)
+  size = low.builder.const_int(low.typer.size_t, low.typer.size_of(ir))
+  align = Attribute.new("align", low.typer.access_align(ir).to_u64, nil, nil)
+  attrs = [[align] of Attribute, [align] of Attribute, [] of Attribute, [] of Attribute] of Array(Attribute)
+  ptr = low.module.types.ptr(0)
+  id = fresh ? IntrinsicId::Memcpy : IntrinsicId::Memmove
+  low.builder.intrinsic_with(id, [ptr, ptr, low.typer.size_t] of IrType, [dest, src, size.as(Value), low.builder.const_int(low.module.types.int1, 0_i64).as(Value)] of Value, attrs)
 end
 
 # The hosted `to_lhs`: a value of a type that is not passed by value is read from its pointer;
@@ -282,6 +356,12 @@ def assign_unbarriered(low : Lowerer, pointer : Value, target : Type, value_type
   value_type = specialize_mixed_union(TypeIndirection.remove_indirection(value_type))
   if target.full_name == value_type.full_name
     return if target.nil_type?
+    # Hosted store_value: a value passed indirectly is copied from memory to memory (store_indirect_value names a
+    # value that arrives in no memory).
+    if low.typer.passed_indirectly?(target)
+      store_indirect_value(low, value, target, pointer, false)
+      return
+    end
     stored = value.type.pointer? ? to_rhs(low, value, target) : value
     store_aligned(low, stored, pointer)
     clear_value_holes(low, pointer, target)
@@ -462,12 +542,18 @@ pub def assign_union_in_union(low : Lowerer, pointer : Value, target : MixedUnio
     pending_visit_node("assign #{value_type.full_name} to #{target.full_name}: different alignment (hosted store_union_in_union, memcpy)")
     return
   end
-  if value.type == low.module.types.ptr(0)
-    store_aligned(low, load_aligned(low, from_ir, value), pointer)
+  # Hosted assign_distinct_union_types: `store_value from_pointer, from_type, ...`, a memory copy for a union passed
+  # indirectly.
+  if low.typer.passed_indirectly?(value_type)
+    store_indirect_value(low, value, value_type, pointer, false)
   else
-    store_aligned(low, value, pointer)
+    if value.type == low.module.types.ptr(0)
+      store_aligned(low, load_aligned(low, from_ir, value), pointer)
+    else
+      store_aligned(low, value, pointer)
+    end
+    clear_value_holes(low, pointer, value_type)
   end
-  clear_value_holes(low, pointer, value_type)
   clear_union_holes(low, to_ir, pointer, low.typer.size_of(mixed_union_value_area(from_ir)))
 end
 
@@ -506,8 +592,10 @@ pub def bool_widened(low : Lowerer, value : Value, int_type : IrType) : Value
 end
 
 # The hosted `store_in_union` writes a runtime type id and then the value area. A Bool is
-# widened, Nil zeroes the area, and numbers, enums and references retain their own width.
-pub def store_in_union(low : Lowerer, union_type : Type, union_pointer : Value, value_type : Type, value : Value) : Nil
+# widened, Nil zeroes the area, and numbers, enums and references retain their own width. A
+# member passed indirectly is copied from memory (hosted store_value); *fresh* says the union is a
+# slot made for this value (hosted upcast_distinct), which nothing can point into.
+pub def store_in_union(low : Lowerer, union_type : Type, union_pointer : Value, value_type : Type, value : Value, fresh : Bool = false) : Nil
   struct_ir = low.typer.llvm_type(union_type)
   area = mixed_union_value_area(struct_ir)
   store_aligned(low, nonmixed_type_id_of_value(low, value, value_type), union_type_id_ptr(low, struct_ir, union_pointer))
@@ -540,7 +628,8 @@ pub def store_in_union(low : Lowerer, union_type : Type, union_pointer : Value, 
   end
   if value_type.struct? && passed_by_value?(value_type)
     if low.typer.passed_indirectly?(value_type)
-      pending_visit_node("store of indirectly passed #{value_type.full_name} in #{union_type.full_name} (hosted store_value, copy_value)")
+      store_indirect_value(low, value, value_type, field, fresh)
+      clear_union_holes(low, struct_ir, union_pointer, low.typer.size_of(low.typer.llvm_type(value_type)))
       return
     end
     stored = value
@@ -559,6 +648,12 @@ end
 # `if` whose type is a union writes its value into one of these, and joins the pointers).
 pub def union_temp(low : Lowerer, union_type : Type, value_type : Type, value : Value) : Value
   temp = low.alloca(low.typer.llvm_type(union_type), "")
+  # Hosted upcast_distinct stores into its fresh union with `fresh: true`: a member passed indirectly is a memcpy.
+  target = specialize_mixed_union(TypeIndirection.remove_indirection(union_type))
+  if target.is_a?(MixedUnionType) && low.typer.passed_indirectly?(value_type) && value.type.pointer? && target.as(MixedUnionType).union_types.any? { |ut| ut.full_name == value_type.full_name }
+    store_in_union(low, target, temp, value_type, value, true)
+    return temp
+  end
   assign(low, temp, union_type, value_type, value)
   temp
 end
@@ -595,6 +690,8 @@ pub def upcast(low : Lowerer, value : Value, from : Type, to : Type) : Value
   end
   if t.is_a?(MixedUnionType)
     temp = union_temp(low, t, f, value)
+    # Hosted upcast_distinct leaves the union's storage, which a union passed indirectly is copied from.
+    return temp if low.typer.passed_indirectly?(t)
     return load_aligned(low, low.typer.llvm_type(t), temp)
   end
   pending_visit_node("upcast #{f.full_name} to #{t.full_name} (hosted cast.cr: upcast_distinct)")

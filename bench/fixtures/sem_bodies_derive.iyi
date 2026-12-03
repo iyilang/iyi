@@ -1,0 +1,74 @@
+# `derive` in a type body: each named macro is handed the declaration's name and its
+# fields with their written types, and what it generates is declared in the type
+# (hosted top_level_visitor.cr:2788-2952).
+trait Show
+  abstract def show : String
+end
+
+struct Name
+  @text : String
+
+  def initialize(@text : String)
+  end
+end
+
+impl Show for Name
+  def show : String
+    @text
+  end
+end
+
+macro described(declaration)
+  def described : String
+    result = {{declaration[:name]}} + "("
+    {% for field in declaration[:fields] %}
+      result = result + {{field[:name]}} + " "
+    {% end %}
+    result + ")"
+  end
+end
+
+# Only the fields whose type implements the trait are read.
+macro shown(declaration)
+  def shown : String
+    result = ""
+    {% for field in declaration[:fields] %}
+      {% if field[:type] && field[:type] <= Show %}
+        result = result + {{field[:name].id}}.show
+      {% end %}
+    {% end %}
+    result
+  end
+end
+
+macro counted(declaration)
+  def field_count : Int32
+    {{declaration[:fields].size}}
+  end
+end
+
+struct Point
+  @x : Int32
+  @y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  derive described
+end
+
+struct Tag
+  @name : Name
+  @weight : Int32
+
+  def initialize(@name : Name, @weight : Int32)
+  end
+
+  derive described, shown
+  derive counted
+end
+
+a = Point.new(3, 4).described
+b = Tag.new(Name.new("hi"), 2).described
+c = Tag.new(Name.new("hi"), 2).shown
+d = Tag.new(Name.new("hi"), 2).field_count

@@ -204,8 +204,8 @@ prove_mutation "a generic receiver does not bind its type parameters in a restri
   -- check_new_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic class inherits its default new instead of owning one" "$NEW_FILE" \
-  '      define_default_generic_new(program, sub.as(GenericClassType))' \
-  '      nil' \
+  '  generic = type.is_a?(GenericClassType)' \
+  '  generic = false' \
   -- check_new_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic receiver does not bind its type parameters in a lookup" "$MAIN_VISITOR_FILE" \
@@ -232,6 +232,12 @@ prove_mutation "the generated new methods are not redone after more declarations
   -- check_cache_stale || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+prove_mutation "a rerun's new takes the protected visibility define_new_methods gave its initialize" "$TOP_LEVEL_FILE" \
+  '    return Visibility::Public if @defaulted_protected.includes?(initialize.node_id)' \
+  '    return Visibility::Public if false' \
+  -- check_cache_stale || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "the call-lookup levels are kept across a shape change" "$TOP_LEVEL_FILE" \
   '    if @arm_levels_epoch != @shape_epoch' \
   '    if @arm_levels_epoch < 0_i64' \
@@ -241,6 +247,12 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "adding a def does not change the shape" "$TOP_LEVEL_FILE" \
   $'  def add_def(a_def : Def) : Nil\n    @program.bump_shape\n' \
   $'  def add_def(a_def : Def) : Nil\n' \
+  -- check_cache_stale || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an impl's trait is instantiated in the parents without a shape change" "$TOP_LEVEL_FILE" \
+  $'      parents[index] = hook.as(TypeHook).instantiate_type(generic, args)\n      bump_shape\n' \
+  $'      parents[index] = hook.as(TypeHook).instantiate_type(generic, args)\n' \
   -- check_cache_stale || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

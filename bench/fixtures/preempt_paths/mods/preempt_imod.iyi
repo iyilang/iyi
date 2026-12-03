@@ -1,0 +1,19 @@
+module preempt_imod
+
+# Imported by bench/fixtures/preempt_imports.iyi through the IYI_PATH entry bench/fixtures/preempt_paths/lib/../mods.
+pub def imod_work(n : Int32) : Int32
+  step = ->(k : Int32) do
+    j = 0
+    while j < k
+      j = j &+ 1
+    end
+    j
+  end
+  s = 0
+  i = 0
+  while i < n
+    s = s &+ step.call(i)
+    i += 1
+  end
+  s
+end

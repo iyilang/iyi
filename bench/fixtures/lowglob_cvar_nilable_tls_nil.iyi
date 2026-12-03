@@ -1,0 +1,22 @@
+# A @[ThreadLocal] class variable whose value is nil: no initializer (class_vars_initializer_visitor.cr:26), so its
+# thread-local global is declared at its first read, after @@b's.
+class A
+  @[ThreadLocal]
+  @@a : Int32? = nil
+  @@b : Int32? = 5
+
+  def self.sum : Int32
+    t = 0
+    t = t &+ 3 if @@a.nil?
+    if b = @@b
+      t = t &+ b
+    end
+    t
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(A.sum)

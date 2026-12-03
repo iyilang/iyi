@@ -1,0 +1,44 @@
+trait Show
+  abstract def show : String
+end
+
+struct Pair(A, B)
+  def initialize(@first : A, @second : B)
+  end
+
+  def first : A
+    @first
+  end
+
+  def second : B
+    @second
+  end
+end
+
+impl Show for Pair(X, Y) forall X, Y
+  def show : String
+    label(first)
+  end
+
+  def label(value : X) : String
+    "first"
+  end
+
+  def label(value : Y) : String
+    "second"
+  end
+
+  def swap : Pair(Y, X)
+    Pair(Y, X).new(second, first)
+  end
+
+  def both(& : X -> Y) : Tuple(X, Y)
+    {first, yield first}
+  end
+end
+
+pair = Pair(Int32, String).new(1, "two")
+shown = pair.show
+swapped = pair.swap
+other = swapped.label(2)
+both = pair.both { |value| "three" }

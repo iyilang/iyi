@@ -1,0 +1,3 @@
+module lower_decl_required_module/n
+
+Trace.mark(1)

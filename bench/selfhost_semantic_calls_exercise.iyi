@@ -419,9 +419,12 @@ module BenchSelfhostSemanticCallsExercise
     prog = SemanticProgram.new
     prog.search_path = search_path
     prog.project_root = dir_of(filename)
-    # The prelude is the first statement of every fixture, as a compile prepends it.
+    # The prelude comes first, as a compile loads it, but it is not part of the fixture's file: the
+    # fixture is parsed on its own, so its module `@[Unsafe("why")]` is the first statement of its
+    # file (the parser's iyi_file_mark), as hosted's oracle sees it. Prepending the require to the
+    # source made the mark the second statement, which the port refuses as a misplaced contract.
     # Fixtures live in bench/fixtures, so the prelude is two levels up, in src.
-    node = Parser.new("require \"../../src/iyi/prelude\"\n" + src, filename).parse
+    node = Expressions.new([Parser.new("require \"../../src/iyi/prelude\"", filename).parse, Parser.new(src, filename).parse] of ASTNode)
     visitor = TopLevelVisitor.new(prog, filename)
     node.accept(visitor)
     visitor.finish

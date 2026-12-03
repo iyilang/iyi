@@ -1,0 +1,18 @@
+# An impl's target written through an alias of the generic without `forall`: hosted
+# lookup_type unwraps the alias to Box, which the impl reopens.
+trait Show
+  abstract def show : String
+end
+
+class Box(T)
+  def initialize(@value : T)
+  end
+end
+
+alias B = Box
+
+impl Show for B
+  def show : String
+    "box"
+  end
+end

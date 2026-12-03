@@ -1,0 +1,10 @@
+trait Container
+  type Elem
+end
+
+struct Ints
+end
+
+impl Container(Int32) for Ints
+  type Elem = Int32
+end

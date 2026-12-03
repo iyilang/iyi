@@ -1,0 +1,53 @@
+trait Seq
+  type Elem
+
+  abstract def first : Elem
+
+  def keyed(& : Elem -> U) : Tuple(Elem, U) forall U
+    {first, yield first}
+  end
+
+  def maybe(& : Elem -> U) : Tuple(Elem?, U?) forall U
+    {first, yield first}
+  end
+
+  def pair_with(other : O) : Tuple(Elem, O::Elem) forall O : Seq
+    {first, other.first}
+  end
+
+  def zip(other : O) : Array(Tuple(Elem, O::Elem)) forall O : Seq
+    result = [] of Tuple(Elem, O::Elem)
+    result << {first, other.first}
+    result
+  end
+end
+
+struct Holder(T)
+  def initialize(@value : T)
+  end
+
+  def first : T
+    @value
+  end
+end
+
+impl Seq for Holder(T) forall T
+  type Elem = T
+end
+
+struct Ints
+  def first : Int32
+    1
+  end
+end
+
+impl Seq for Ints
+  type Elem = Int32
+end
+
+holder = Holder(String).new("x")
+keyed = holder.keyed { |value| 1 }
+maybe = Ints.new.maybe { |value| "y" }
+left = holder.pair_with(Ints.new)
+right = Ints.new.pair_with(holder)
+zipped = Ints.new.zip(holder)

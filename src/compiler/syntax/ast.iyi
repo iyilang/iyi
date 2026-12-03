@@ -1,8 +1,9 @@
 module compiler/syntax/ast
 
-import compiler/foundation/location::{Location}
+import compiler/foundation/location::{Location, LocMark}
 import compiler/foundation/enums
 import compiler/syntax/token::{Keyword, TokenKind, NumberKind}
+import std/text
 
 pub enum Visibility : Int32
   Public    = 0
@@ -39,34 +40,62 @@ end
 
 pub class StringBuilder
   @parts : Array(String)
+  @size : Int32
+  # While a macro's `{{ }}` writes a node, the location pragmas of its text (hosted ToSVisitor's
+  # macro_expansion_pragmas): each node with a place in a source file marks the byte its text starts at.
+  @marks : Array(LocMark)?
+  property recording : Bool
 
   def initialize
     @parts = [] of String
+    @size = 0
+    @marks = nil
+    @recording = false
   end
 
   def <<(str : String) : self
     @parts << str
+    @size = @size + str.bytesize
     self
   end
 
   def <<(ch : Char) : self
-    @parts << ch.to_s
-    self
+    self << ch.to_s
   end
 
   def <<(num : Int32) : self
-    @parts << num.to_s
-    self
+    self << num.to_s
   end
 
   def <<(num : Int64) : self
-    @parts << num.to_s
-    self
+    self << num.to_s
   end
 
   def append(str : String) : self
-    @parts << str
-    self
+    self << str
+  end
+
+  # The bytes written so far: where the next text starts.
+  def bytesize : Int32
+    @size
+  end
+
+  def marks : Array(LocMark)
+    @marks || [] of LocMark
+  end
+
+  def add_mark(mark : LocMark) : Nil
+    marks = @marks || [] of LocMark
+    marks << mark
+    @marks = marks
+  end
+
+  # Hosted ToSVisitor#visit_any: a node written from a source file sets the place of the text that follows.
+  def mark_node(loc : Location?) : Nil
+    return unless @recording
+    if l = loc
+      add_mark(LocMark.set(@size, l)) unless l.macro_expansion
+    end
   end
 
   def to_s : String
@@ -220,7 +249,14 @@ pub abstract class ASTNode
     false
   end
 
-  abstract def to_s(sb : StringBuilder) : Nil
+  # The node's source text. Each node class writes its own (to_s_text); a node's children are written through
+  # to_s, so a macro's `{{ }}` marks where each child with a source place starts (StringBuilder#mark_node).
+  abstract def to_s_text(sb : StringBuilder) : Nil
+
+  def to_s(sb : StringBuilder) : Nil
+    sb.mark_node(@location)
+    to_s_text(sb)
+  end
 
   def to_s : String
     sb = StringBuilder.new
@@ -399,7 +435,37 @@ pub class Nop < ASTNode
     0
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
+  end
+end
+
+# The `else` the hosted literal expander gives an exhaustive `case` written without one
+# (literal_expander.cr:813-815). No source text parses to it. It is typed NoReturn
+# (main_visitor.cr:3851-3854) and lowered to `unreachable` (codegen.cr:2396-2399), unless the
+# hosted cleanup replaced it with a raise because the subject has an enum type
+# (cleanup_transformer.cr:361-385). It prints as the hosted to_s.cr:101-104 prints it.
+pub class Unreachable < ASTNode
+  def initialize
+  end
+
+  def clone_without_location : self
+    Unreachable.new
+  end
+
+  def ==(other : self) : Bool
+    true
+  end
+
+  def ==(other : ASTNode) : Bool
+    other.is_a?(Unreachable)
+  end
+
+  def hash : Int32
+    0
+  end
+
+  def to_s_text(sb : StringBuilder) : Nil
+    sb << "raise \"unreachable\""
   end
 end
 
@@ -460,7 +526,7 @@ pub class Primitive < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "# primitive: "
     sb << @name
   end
@@ -486,7 +552,7 @@ pub class NilLiteral < ASTNode
     1
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "nil"
   end
 end
@@ -527,7 +593,7 @@ pub class BoolLiteral < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << (@value ? "true" : "false")
   end
 end
@@ -543,8 +609,14 @@ pub class NumberLiteral < ASTNode
     NumberLiteral.new(@value, @kind)
   end
 
+  # Hosted ast.cr NumberLiteral#== and #hash: literals of one kind are equal by value, an
+  # integer read exactly off its text, a float as a Float64 (`1.0 == 1.00`, `1e2 == 100.0`).
+  # An integer wider than Int64 and UInt64 read here, or a text that does not read, is
+  # compared as text, never as a float, so two distinct integers are never one. The hash
+  # follows the same key.
   def ==(other : self) : Bool
-    (@value == other.value) && (@kind == other.kind)
+    return false unless @kind == other.kind
+    value_key == other.value_key
   end
 
   def ==(other : ASTNode) : Bool
@@ -557,12 +629,29 @@ pub class NumberLiteral < ASTNode
 
   def hash : Int32
     h = 17
-    h = 31 &* h &+ hash_val(@value)
+    h = 31 &* h &+ hash_val(value_key)
     h = 31 &* h &+ hash_val(@kind)
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  # The value the literal's text names, in one spelling per value: an integer in decimal,
+  # a float as Float64 prints it, else the text.
+  def value_key : String
+    if @kind.signed? || @kind.unsigned?
+      if signed = @value.to_i64?
+        return signed.to_s
+      end
+      if unsigned = @value.to_u64?
+        return unsigned.to_s
+      end
+    elsif float = @value.to_f?
+      # -0.0 == 0.0 as Float64 compares them.
+      return float == 0.0 ? "0.0" : float.to_s
+    end
+    @value
+  end
+
+  def to_s_text(sb : StringBuilder) : Nil
     sb << @value
     # Hosted syntax/to_s.cr:75-100 preserves non-default numeric kinds.
     if @kind != NumberKind::I32
@@ -601,7 +690,7 @@ pub class CharLiteral < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "'" << @value << "'"
   end
 end
@@ -634,7 +723,7 @@ pub class StringLiteral < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << @value.inspect
   end
 end
@@ -673,7 +762,7 @@ pub class StringInterpolation < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << '"'
     @expressions.each do |e|
       if e.is_a?(StringLiteral)
@@ -717,7 +806,7 @@ pub class SymbolLiteral < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << ":" << @value
   end
 end
@@ -764,7 +853,7 @@ pub class ArrayLiteral < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     if n = @name
       n.to_s(sb)
     end
@@ -855,7 +944,7 @@ pub class HashLiteral < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     if n = @name
       n.to_s(sb)
     end
@@ -930,7 +1019,7 @@ pub class NamedTupleLiteral < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "{"
     i = 0
     while i < @entries.size
@@ -980,7 +1069,7 @@ pub class RangeLiteral < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     @from.to_s(sb)
     sb << (@exclusive ? "..." : "..")
     @to.to_s(sb)
@@ -1021,7 +1110,7 @@ pub class RegexLiteral < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "/"
     @value.to_s(sb)
     sb << "/"
@@ -1062,7 +1151,7 @@ pub class TupleLiteral < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "{"
     i = 0
     while i < @elements.size
@@ -1140,7 +1229,7 @@ pub class MagicConstant < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     case @name
     when TokenKind::MAGIC_LINE
       sb << "__LINE__"
@@ -1184,7 +1273,7 @@ pub class Var < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << @name
   end
 end
@@ -1217,7 +1306,7 @@ pub class InstanceVar < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << @name
   end
 end
@@ -1256,7 +1345,7 @@ pub class ReadInstanceVar < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     @obj.to_s(sb)
     sb << "." << @name
   end
@@ -1290,7 +1379,7 @@ pub class ClassVar < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << @name
   end
 end
@@ -1323,7 +1412,7 @@ pub class Global < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << @name
   end
 end
@@ -1373,7 +1462,7 @@ pub class Path < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "::" if @global
     i = 0
     while i < @names.size
@@ -1389,6 +1478,7 @@ pub class Generic < ASTNode
     None
     Question
     Bang
+    Bracket # T[N], StaticArray(T, N) as written
   end
 
   property name : ASTNode
@@ -1416,8 +1506,10 @@ pub class Generic < ASTNode
     end
   end
 
+  # Hosted def_equals_and_hash @name, @type_vars, @named_args: the suffix is how the type was written, not
+  # what it is (`UInt8[4]` is `StaticArray(UInt8, 4)`).
   def ==(other : self) : Bool
-    (@name == other.name) && (@type_vars == other.type_vars) && (@named_args == other.named_args) && (@suffix == other.suffix)
+    (@name == other.name) && (@type_vars == other.type_vars) && (@named_args == other.named_args)
   end
 
   def ==(other : ASTNode) : Bool
@@ -1433,11 +1525,10 @@ pub class Generic < ASTNode
     h = 31 &* h &+ hash_val(@name)
     h = 31 &* h &+ hash_val(@type_vars)
     h = 31 &* h &+ hash_val(@named_args)
-    h = 31 &* h &+ hash_val(@suffix)
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     @name.to_s(sb)
     sb << "("
     i = 0
@@ -1485,7 +1576,7 @@ pub class Self < ASTNode
     42
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "self"
   end
 end
@@ -1510,7 +1601,7 @@ pub class Underscore < ASTNode
     43
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "_"
   end
 end
@@ -1535,7 +1626,7 @@ pub class ImplicitObj < ASTNode
     44
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
   end
 end
 
@@ -1556,7 +1647,7 @@ pub class Return < ControlExpression
     ret
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "return"
     if e = @exp
       sb << " "
@@ -1579,7 +1670,7 @@ pub class Break < ControlExpression
     Break.new(clone_node(@exp))
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "break"
     if e = @exp
       sb << " "
@@ -1602,7 +1693,7 @@ pub class Next < ControlExpression
     Next.new(clone_node(@exp))
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "next"
     if e = @exp
       sb << " "
@@ -1650,7 +1741,7 @@ pub class Yield < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     if s = @scope
       sb << "with "
       s.to_s(sb)
@@ -1757,7 +1848,7 @@ pub class Expressions < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     case @keyword
     when Keyword::Paren
       sb << "("
@@ -1842,7 +1933,7 @@ pub class If < ASTNode
     31 &* (31 &* (31 &* (31 &* 17 &+ @cond.hash) &+ @then.hash) &+ @else.hash) &+ (@ternary ? 1 : 0)
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     if @ternary
       @cond.to_s(sb)
       sb << " ? "
@@ -1903,7 +1994,7 @@ pub class Unless < ASTNode
     31 &* (31 &* (31 &* 17 &+ @cond.hash) &+ @then.hash) &+ @else.hash
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "unless "
     @cond.to_s(sb)
     sb << "
@@ -1956,7 +2047,7 @@ pub class While < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "while "
     @cond.to_s(sb)
     sb << "
@@ -2003,7 +2094,7 @@ pub class Until < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "until "
     @cond.to_s(sb)
     sb << "
@@ -2052,7 +2143,7 @@ pub class When < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "when "
     i = 0
     while i < @conds.size
@@ -2111,7 +2202,7 @@ pub class Case < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "case"
     if c = @cond
       sb << " "
@@ -2170,7 +2261,7 @@ pub class Select < ASTNode
     31 &* (31 &* 17 &+ @whens.hash) &+ hash_val(@else)
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "select
 "
     @whens.each do |w|
@@ -2230,7 +2321,7 @@ pub class Rescue < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "rescue "
     if n = @name
       sb << n << " : "
@@ -2318,7 +2409,7 @@ pub class ExceptionHandler < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "begin
   "
     @body.to_s(sb)
@@ -2384,7 +2475,7 @@ pub class Assign < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     @target.to_s(sb)
     sb << " = "
     @value.to_s(sb)
@@ -2431,7 +2522,7 @@ pub class OpAssign < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     @target.to_s(sb)
     sb << " " << @op << "= "
     @value.to_s(sb)
@@ -2473,7 +2564,7 @@ pub class MultiAssign < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     i = 0
     while i < @targets.size
       sb << ", " if i > 0
@@ -2499,7 +2590,7 @@ pub class And < BinaryOp
     And.new(@left.clone, @right.clone)
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     print_expression_operand(@left, sb)
     sb << " && "
     print_expression_operand(@right, sb)
@@ -2515,7 +2606,7 @@ pub class Or < BinaryOp
     Or.new(@left.clone, @right.clone)
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     print_expression_operand(@left, sb)
     sb << " || "
     print_expression_operand(@right, sb)
@@ -2531,7 +2622,7 @@ pub class Not < UnaryExpression
     Not.new(@exp.clone)
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "!"
     @exp.to_s(sb)
   end
@@ -2546,7 +2637,7 @@ pub class PointerOf < UnaryExpression
     PointerOf.new(@exp.clone)
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "pointerof("
     @exp.to_s(sb)
     sb << ")"
@@ -2562,7 +2653,7 @@ pub class SizeOf < UnaryExpression
     SizeOf.new(@exp.clone)
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "sizeof("
     @exp.to_s(sb)
     sb << ")"
@@ -2578,7 +2669,7 @@ pub class InstanceSizeOf < UnaryExpression
     InstanceSizeOf.new(@exp.clone)
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "instance_sizeof("
     @exp.to_s(sb)
     sb << ")"
@@ -2594,7 +2685,7 @@ pub class AlignOf < UnaryExpression
     AlignOf.new(@exp.clone)
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "alignof("
     @exp.to_s(sb)
     sb << ")"
@@ -2610,7 +2701,7 @@ pub class InstanceAlignOf < UnaryExpression
     InstanceAlignOf.new(@exp.clone)
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "instance_alignof("
     @exp.to_s(sb)
     sb << ")"
@@ -2626,7 +2717,7 @@ pub class Out < UnaryExpression
     Out.new(@exp.clone)
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "out "
     @exp.to_s(sb)
   end
@@ -2667,7 +2758,7 @@ pub class OffsetOf < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "offsetof("
     @offsetof_type.to_s(sb)
     sb << ", "
@@ -2685,7 +2776,7 @@ pub class Splat < UnaryExpression
     Splat.new(@exp.clone)
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "*"
     @exp.to_s(sb)
   end
@@ -2700,7 +2791,7 @@ pub class DoubleSplat < UnaryExpression
     DoubleSplat.new(@exp.clone)
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "**"
     @exp.to_s(sb)
   end
@@ -2746,7 +2837,7 @@ pub class Cast < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     @obj.to_s(sb)
     sb << ".as("
     @to.to_s(sb)
@@ -2794,7 +2885,7 @@ pub class NilableCast < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     @obj.to_s(sb)
     sb << ".as?("
     @to.to_s(sb)
@@ -2842,7 +2933,7 @@ pub class IsA < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     @obj.to_s(sb)
     sb << ".is_a?("
     @const.to_s(sb)
@@ -2884,7 +2975,7 @@ pub class RespondsTo < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     @obj.to_s(sb)
     sb << ".responds_to?(" << @name.inspect << ")"
   end
@@ -2922,7 +3013,7 @@ pub class TypeOf < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "typeof("
     i = 0
     while i < @expressions.size
@@ -2968,7 +3059,7 @@ pub class NamedArgument < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << @name << ": "
     @value.to_s(sb)
   end
@@ -3025,7 +3116,7 @@ pub class Block < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "do"
     if @args.size > 0
       sb << " |"
@@ -3074,6 +3165,9 @@ pub class Call < ASTNode
   property iyi_synthetic : Bool = false
   property expanded : ASTNode? = nil
   property expansion : Bool = false
+  # The receiverless `allocate` of a generated `new` stands for hosted's `Cell(T).allocate` (new.cr:153-163):
+  # the `new` was made for the uninstantiated generic class, whose path codegen evaluates (a type id load).
+  property generic_receiver : Bool = false
 
   def initialize(
     @obj : ASTNode? = nil,
@@ -3144,6 +3238,7 @@ pub class Call < ASTNode
     )
     copy.iyi_synthetic = @iyi_synthetic
     copy.expansion = @expansion
+    copy.generic_receiver = @generic_receiver
     copy
   end
 
@@ -3186,7 +3281,7 @@ pub class Call < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     if (o = @obj) && @args.size == 1 && @named_args.nil? && @block_arg.nil? && @block.nil? && ["+", "-", "*", "/", "//", "%", "**", "==", "!=", "<", "<=", ">", ">=", "&", "|", "^", "<<", ">>", "&+", "&-", "&*"].includes?(@name)
       print_expression_operand(o, sb)
       sb << " " << @name << " "
@@ -3281,7 +3376,7 @@ pub class Arg < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     write_arg(sb, false)
   end
 
@@ -3351,7 +3446,7 @@ pub class ProcNotation < ASTNode
   end
 
   # The hosted printer's form: `(T, U -> V)`, `(-> V)`, `(T ->)`.
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "("
     to_s_bare(sb)
     sb << ")"
@@ -3407,7 +3502,7 @@ pub class ProcLiteral < ASTNode
     31 &* 17 &+ @def.hash
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "->"
     if @def.args.size > 0
       sb << "("
@@ -3468,7 +3563,7 @@ pub class ProcPointer < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "->"
     sb << "::" if @global
     if o = @obj
@@ -3514,6 +3609,9 @@ pub class Def < ASTNode
   # `@[Raises]` (hosted semantic/ast.cr 169, set by top_level_visitor.cr 3159): a call to the def is invoked inside
   # an MSVC handler's body (lower/helpers.iyi def_raises?).
   property raises : Bool = false
+  # `@[NoPreempt]` (hosted Program#no_preempt_annotation, read by `iyi_preemptible?` and the inlining of a block call):
+  # no loop of this def gives its worker up.
+  property no_preempt : Bool = false
   # The def this one replaced, and the def that replaced this one.
   # Hosted `Def#previous` is a DefWithMetadata; the port keeps the def itself.
   property previous : Def? = nil
@@ -3523,6 +3621,9 @@ pub class Def < ASTNode
   # The `->` def of the proc a `defer` registers under the iyi prelude (hosted syntax/ast.cr 1658): it runs
   # only when its frame will never resume.
   property iyi_defer : Bool = false
+  # The promise each caller keeps, from the def's `@[Unsafe(call: "...")]` (hosted
+  # UnsafeCheck.written_contract reads the def's annotation; SPEC.md III.13). A clone keeps it.
+  property unsafe_contract : String? = nil
 
   def calls_super? : Bool
     @calls_super
@@ -3597,9 +3698,11 @@ pub class Def < ASTNode
     d.always_inline = @always_inline
     d.share_annotated = @share_annotated
     d.raises = @raises
+    d.no_preempt = @no_preempt
     # Hosted syntax Def#clone_without_location does not copy previous or next.
     # The semantic reopening copies previous only; iyi cannot reopen that class.
     d.iyi_defer = @iyi_defer
+    d.unsafe_contract = @unsafe_contract
     d
   end
 
@@ -3645,7 +3748,7 @@ pub class Def < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "abstract " if @abstract
     sb << "def "
     if r = @receiver
@@ -3753,7 +3856,7 @@ pub class ClassDef < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "abstract " if @abstract
     sb << (@struct ? "struct " : "class ")
     @name.to_s(sb)
@@ -3836,7 +3939,7 @@ pub class ModuleDef < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "module "
     @name.to_s(sb)
     if tv = @type_vars
@@ -3916,7 +4019,7 @@ pub class TraitDef < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "trait "
     @name.to_s(sb)
     if tv = @type_vars
@@ -3937,6 +4040,8 @@ pub class ImplDef < ASTNode
   property body : ASTNode
   property type_vars : Array(String)?
   property assoc_types : Array(AssocTypeDecl)?
+  # Hosted ast.cr:2508: the bound written after a `forall` name, `forall T : Show`.
+  property type_var_bounds : Hash(String, ASTNode)? = nil
 
   def initialize(
     @trait : Path = Path.new(""),
@@ -3957,7 +4062,7 @@ pub class ImplDef < ASTNode
     else
       cloned_assoc_types = nil
     end
-    ImplDef.new(
+    copy = ImplDef.new(
       @trait.clone.as(Path),
       @target.clone,
       @body.clone,
@@ -3965,6 +4070,12 @@ pub class ImplDef < ASTNode
       cloned_trait_args,
       cloned_assoc_types
     )
+    if bounds = @type_var_bounds
+      cloned_bounds = Hash(String, ASTNode).new
+      bounds.each { |name, bound| cloned_bounds[name] = bound.clone }
+      copy.type_var_bounds = cloned_bounds
+    end
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -3998,7 +4109,7 @@ pub class ImplDef < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "impl "
     @trait.to_s(sb)
     if ta = @trait_args
@@ -4057,7 +4168,7 @@ pub class AssocTypeDecl < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "type " << @name
     if v = @value
       sb << " = "
@@ -4098,7 +4209,7 @@ pub class Propagate < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     @exp.to_s(sb)
     sb << "!"
   end
@@ -4136,7 +4247,7 @@ pub class Defer < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "defer "
     @exp.to_s(sb)
   end
@@ -4183,7 +4294,7 @@ pub class Recover < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "recover "
     @exp.to_s(sb)
     if d = @default
@@ -4221,7 +4332,7 @@ pub class ModuleHeader < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "module " << @path.join("/")
   end
 end
@@ -4266,7 +4377,7 @@ pub class ImportDecl < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "pub " if @exported
     sb << "import " << @path.join("/")
   end
@@ -4302,7 +4413,7 @@ pub class UsingDecl < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "using " << @path.join("/")
     if n = @names
       sb << "::{" << n.join(", ") << "}"
@@ -4342,7 +4453,7 @@ pub class Include < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "include "
     @name.to_s(sb)
   end
@@ -4380,7 +4491,7 @@ pub class Extend < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "extend "
     @name.to_s(sb)
   end
@@ -4422,7 +4533,7 @@ pub class LibDef < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "lib "
     @name.to_s(sb)
     sb << "
@@ -4440,6 +4551,7 @@ pub class FunDef < ASTNode
   property body : ASTNode?
   property real_name : String?
   property varargs : Bool = false
+  property name_location : Location? = nil
 
   def initialize(@name : String, @args : Array(Arg) = [] of Arg, @return_type : ASTNode? = nil, body : ASTNode? = nil, @real_name : String? = nil)
     @body = body
@@ -4449,6 +4561,7 @@ pub class FunDef < ASTNode
     cloned_args = @args.map { |a| a.clone.as(Arg) }
     cloned = FunDef.new(@name, cloned_args, clone_node(@return_type), clone_node(@body), @real_name)
     cloned.varargs = @varargs
+    cloned.name_location = @name_location
     cloned
   end
 
@@ -4484,7 +4597,7 @@ pub class FunDef < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "fun " << @name
     if rn = @real_name
       sb << " = " << rn
@@ -4547,7 +4660,7 @@ pub class TypeDef < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "type " << @name << " = "
     @type_spec.to_s(sb)
   end
@@ -4590,7 +4703,7 @@ pub class CStructOrUnionDef < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << (@union ? "union " : "struct ") << @name << "
   "
     @body.to_s(sb)
@@ -4639,7 +4752,7 @@ pub class EnumDef < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "enum "
     @name.to_s(sb)
     if bt = @base_type
@@ -4694,7 +4807,7 @@ pub class ExternalVar < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "$" << @name
     if rn = @real_name
       sb << " = " << rn
@@ -4739,7 +4852,7 @@ pub class Alias < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "alias "
     @name.to_s(sb)
     sb << " = "
@@ -4779,7 +4892,7 @@ pub class Metaclass < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     @name.to_s(sb)
     sb << ".class"
   end
@@ -4789,6 +4902,9 @@ pub class Annotation < ASTNode
   property path : Path
   property args : Array(ASTNode)
   property named_args : Array(NamedArgument)?
+  # The module's `@[Unsafe("why")]`, first in its file (hosted ast.cr `iyi_file_mark?`, set by
+  # the parser): it belongs to the file, not to the declaration after it.
+  property iyi_file_mark : Bool = false
 
   def initialize(@path : Path, @args : Array(ASTNode) = [] of ASTNode, @named_args : Array(NamedArgument)? = nil)
   end
@@ -4830,7 +4946,7 @@ pub class Annotation < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "@["
     @path.to_s(sb)
     if @args.size > 0 || @named_args
@@ -4887,7 +5003,7 @@ pub class AnnotationDef < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "annotation "
     @name.to_s(sb)
     sb << "
@@ -4935,7 +5051,7 @@ pub class TypeDeclaration < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     @var.to_s(sb)
     sb << " : "
     @declared_type.to_s(sb)
@@ -4981,7 +5097,7 @@ pub class UninitializedVar < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     @var.to_s(sb)
     sb << " = uninitialized "
     @declared_type.to_s(sb)
@@ -5024,7 +5140,7 @@ pub class Union < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     if @types.size == 1
       print_dropping_proc_parens(@types[0], sb)
       return
@@ -5072,7 +5188,7 @@ pub class VisibilityModifier < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     case @modifier
     when Visibility::Public
       sb << "pub "
@@ -5113,7 +5229,7 @@ pub class Require < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "require " << @string.inspect
   end
 end
@@ -5125,6 +5241,7 @@ pub class Macro < ASTNode
   property double_splat : Arg?
   property block_arg : Arg?
   property splat_index : Int32?
+  property name_location : Location? = nil
 
   def initialize(
     @name : String = "",
@@ -5139,7 +5256,7 @@ pub class Macro < ASTNode
 
   def clone_without_location : self
     cloned_args = @args.map { |a| a.clone.as(Arg) }
-    Macro.new(
+    cloned = Macro.new(
       @name,
       cloned_args,
       @body.clone,
@@ -5155,6 +5272,8 @@ pub class Macro < ASTNode
       end),
       @splat_index
     )
+    cloned.name_location = @name_location
+    cloned
   end
 
   def accept_children(visitor) : Nil
@@ -5191,7 +5310,7 @@ pub class Macro < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "macro " << @name
     if @args.size > 0 || @double_splat || @block_arg
       sb << "("
@@ -5256,7 +5375,7 @@ pub class MacroExpression < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "{{ "
     @exp.to_s(sb)
     sb << " }}"
@@ -5291,7 +5410,7 @@ pub class MacroLiteral < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << @value
   end
 end
@@ -5305,7 +5424,7 @@ pub class MacroVerbatim < UnaryExpression
     MacroVerbatim.new(@exp.clone)
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "{% verbatim do %}"
     @exp.to_s(sb)
     sb << "{% end %}"
@@ -5348,7 +5467,7 @@ pub class MacroIf < ASTNode
     31 &* (31 &* (31 &* 17 &+ @cond.hash) &+ @then.hash) &+ @else.hash
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     current = self
     first = true
     loop do
@@ -5412,7 +5531,7 @@ pub class MacroFor < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "{% for "
     i = 0
     while i < @vars.size
@@ -5467,7 +5586,7 @@ pub class MacroVar < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "%" << @name
     if e = @exps
       sb << "{"
@@ -5516,7 +5635,7 @@ pub class AsmOperand < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << @constraint.inspect << "("
     @exp.to_s(sb)
     sb << ")"
@@ -5602,7 +5721,7 @@ pub class Asm < ASTNode
     h
   end
 
-  def to_s(sb : StringBuilder) : Nil
+  def to_s_text(sb : StringBuilder) : Nil
     sb << "asm(" << @text.inspect
     if @outputs || @inputs || @clobbers
       sb << " : "

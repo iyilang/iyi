@@ -1,0 +1,6 @@
+# `@[UnsafeReach]` on a constant is the claim the compiler takes on trust (SPEC.md III.4.4,
+# III.13).
+@[UnsafeReach("written once before the first spawn and only read after")]
+LIMIT = [4]
+
+puts LIMIT[0]

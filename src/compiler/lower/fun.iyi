@@ -12,9 +12,8 @@ module compiler/lower/fun
 # they arrive, the body, the return), and the lowering state the caller keeps (saved and put
 # back around the body).
 #
-# Not ported, and refused by name at the call that reaches them (lower/call.iyi): indirect
-# arguments and results above 128 bytes, the closure, the `@[Naked]` and `@[Raises]`
-# annotations, the debug metadata, and every
+# Not ported, and refused by name at the call that reaches them (lower/call.iyi): the closure,
+# the `@[Naked]` and `@[Raises]` annotations, the debug metadata, and every
 # `in artifact`, runtime copy, preemption and closure-host branch of the hosted code: the iyi
 # artifact, runtime and preemption machinery does not apply to a single-module unit.
 #
@@ -29,19 +28,28 @@ import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param}
 import compiler/ir/module::{Module}
 import compiler/platform/target::{Target}
-import compiler/lower/cast::{assign, clear_value_holes, to_rhs, upcast}
+import compiler/lower/cast::{assign, clear_value_holes, copy_value, store_indirect_value, to_rhs, upcast}
 import compiler/lower/context::{BodyVisit, Lowerer, LowerContext, LowerSavedState, LowerVar}
 import compiler/lower/locals::{preallocate_locals}
 import compiler/lower/closure::{allocate_closure, closure_self_type, setup_closure_vars}
 import compiler/semantic/closures::{ClosureFacts, ClosureFrame}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/lower/helpers::{load_aligned, store_aligned, unique_global_name}
+import compiler/lower/helpers::{load_aligned, store_aligned, symbol_text, unique_global_name}
 import compiler/lower/instance_var::{self_by_pointer?}
 import compiler/lower/typer::{passed_by_value?}
+import compiler/lower/preempt::{preempt_fun, preempt_on?, preemptible?, runtime_copy?, runtime_def?}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/rendering::{TypeRenderer}
-import compiler/semantic/top_level::{GenericClassType, GenericModuleType, MetaclassType, ModuleType, NilType, NoReturnType, Type, VoidType}
-import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, PointerInstanceType, VirtualType}
+import compiler/semantic/top_level::{GenericClassType, GenericModuleType, MetaclassType, ModuleType, NilType, NoReturnType, SemanticProgram, Type, VoidType}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, PointerInstanceType, VirtualType, TypeQueries}
+
+# The expanded name of a private top-level def's file (SemanticProgram#private_def_scope), nil for any other def.
+pub def private_scope_name(program : SemanticProgram, definition : Def) : String?
+  if scope = program.private_def_scope(definition)
+    return scope.name
+  end
+  nil
+end
 
 # The hosted `Def#mangled_name` (codegen/ast.cr:13-31): `*`, then for a method the receiver's
 # name, `^` and the defining owner when that owner is not the receiver, then `#` (or `::` for a
@@ -52,7 +60,10 @@ import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, Gen
 # top-level def. A caller that still passes a metaclass as `self_type` and no `class_owner` is
 # the hosted metaclass owner: the instance type and `::`, not `Owner.class#`.
 # The recorded defining owner overrides the nearest name match when it lies on the receiver's walk.
-pub def mangled_name(name : String, self_type : Type?, arg_types : Array(Type), ret : Type, class_owner : Type? = nil, block_type : Type? = nil, defining : Type? = nil) : String
+# A private top-level def's owner is its file's scope (hosted FileModule, a metaclass of itself): *file_scope*, the
+# file's expanded name as `private_scope_name` gives it, is written as that owner, `*file::name`, so two files' private
+# defs of one name are two functions.
+pub def mangled_name(name : String, self_type : Type?, arg_types : Array(Type), ret : Type, class_owner : Type? = nil, block_type : Type? = nil, defining : Type? = nil, file_scope : String? = nil) : String
   named_self = self_type
   named_class = class_owner
   if named_class.nil?
@@ -67,6 +78,8 @@ pub def mangled_name(name : String, self_type : Type?, arg_types : Array(Type), 
     text << "*"
     if co = named_class
       text << owner_segment(co, name, true, defining) << "::"
+    elsif file = file_scope
+      text << symbol_text(file) << "::" if named_self.nil?
     end
     if st = named_self
       text << owner_segment(st, name, false, defining) << "#"
@@ -122,12 +135,15 @@ end
 
 # Hosted llvm_name omits the union's own parentheses inside Pointer(...), but keeps
 # virtual types in generic arguments, unlike the user-facing full_name.
+# A C struct or union is `struct.Name` or `union.Name` (hosted NonGenericClassType#llvm_name, codegen/types.cr).
 def symbol_type(t : Type) : String
   if t.is_a?(PointerInstanceType)
     element = t.as(PointerInstanceType).element_type
     return "Pointer(#{TypeRenderer.render(element, skip_union_parens: true, codegen: true)})"
   end
-  TypeRenderer.render(t, codegen: true)
+  name = TypeRenderer.render(t, codegen: true)
+  return "#{TypeQueries.extern_union?(t) ? "union" : "struct"}.#{name}" if TypeQueries.extern?(t)
+  name
 end
 
 # Where the walk for the defining owner starts. A generic instance's methods live on the generic
@@ -167,9 +183,16 @@ def walk_reaches?(start : Type, target : Type, seen : Array(UInt64)) : Bool
   seen << id
   return false unless start.is_a?(ModuleType)
   start.as(ModuleType).parents.each do |parent|
-    return true if walk_reaches?(parent, target, seen)
+    return true if walk_reaches?(declaring_parent(parent), target, seen)
   end
   false
+end
+
+# A superclass written as a generic instance (`Cell(T)` of `Kid(T) < Cell(T)`) declares its defs on its generic type,
+# which is the hosted original_owner (`*Kid(Int32)^Cell(T)#initialize`).
+def declaring_parent(parent : Type) : Type
+  return parent.as(GenericClassInstanceType).generic_type if parent.is_a?(GenericClassInstanceType)
+  parent
 end
 
 # The first type on the parent walk whose own defs declare *name* (hosted original_owner: the type
@@ -245,17 +268,7 @@ end
 # The hosted `target_def_fun` for a def at these self and argument types, and its return type: the
 # function already in the module when there is one, otherwise a new one, emitted now. A method's
 # self is the first parameter, of the owner's type (hosted `codegen_fun_signature_non_external`).
-pub def target_def_fun(low : Lowerer, target : Def, self_type : Type?, arg_types : Array(Type), ret : Type, class_owner : Type? = nil) : Function
-  # Hosted fun.cr:635-681 passes these values through memory. Refuse rather
-  # than emit a direct signature until that ABI is lowered here.
-  if low.typer.passed_indirectly?(ret)
-    raise "lower: indirect result above 128 bytes is not ported (hosted fun.cr:679)"
-  end
-  arg_types.each do |arg_type|
-    if low.typer.passed_indirectly?(arg_type)
-      raise "lower: indirect argument above 128 bytes is not ported (hosted fun.cr:644)"
-    end
-  end
+pub def target_def_fun(low : Lowerer, target : Def, self_type : Type?, arg_types : Array(Type), ret : Type, class_owner : Type? = nil, name_owner : Type? = nil) : Function
   block_type : Type? = nil
   if target.uses_block_arg?
     block_arg = target.block_arg
@@ -263,11 +276,16 @@ pub def target_def_fun(low : Lowerer, target : Def, self_type : Type?, arg_types
     block_type = low.analysed.type_of?(block_arg.as(ASTNode))
     raise "BUG: captured block parameter has no type" if block_type.nil?
   end
-  name = safe_mangling(low.module.target, mangled_name(target.name, self_type, arg_types, ret, class_owner, block_type, low.analysed.program.def_owner(target)))
+  name = safe_mangling(low.module.target, mangled_name(target.name, self_type, arg_types, ret, name_owner || class_owner, block_type, low.analysed.program.def_owner(target), private_scope_name(low.analysed.program, target)))
+  # Hosted target_def_fun (fun.cr:24-29): a library def the runtime calls is compiled a second time for it, under a name
+  # of its own and with no check in it; a program's own calls reach the checked one.
+  runtime_copy = runtime_copy?(low, target)
+  name = name + "$runtime" if runtime_copy
   if existing = low.module.get_function?(name)
     expected = arg_types.size
     expected += 1 unless self_type.nil?
     expected += 1 unless block_type.nil?
+    expected += 1 if low.typer.passed_indirectly?(ret)
     if existing.as(Function).function_type.params.size != expected
       raise "BUG: incompatible arity reusing #{name}"
     end
@@ -284,19 +302,36 @@ pub def target_def_fun(low : Lowerer, target : Def, self_type : Type?, arg_types
     end
   end
   arg_types.each do |t|
-    params << low.typer.llvm_type(t)
+    params << def_param_type(low, t)
   end
   if bt = block_type
-    params << low.typer.llvm_type(bt)
+    params << def_param_type(low, bt)
   end
-  ret_ir = low.typer.llvm_return_type(ret)
-  fn_type = low.module.types.func(params, ret_ir)
-  fn = codegen_fun(low, name, target, self_type, arg_types, fn_type, ret_ir, ret, class_owner)
+  fn_type = def_function_type(low, params, ret)
+  ret_ir = fn_type.return_type
+  fn = codegen_fun(low, name, target, self_type, arg_types, fn_type, ret_ir, ret, class_owner, nil, runtime_copy)
   # Hosted codegen_fun: a def whose analysed return type is NoReturn carries `noreturn` (fun.cr).
   if ret.is_a?(NoReturnType)
     fn.attrs << Attribute.new("noreturn", 0_u64, nil, nil)
   end
   fn
+end
+
+# The hosted `codegen_fun_signature_non_external` (fun.cr:672-729): an iyi function takes a value passed
+# indirectly (`passed_indirectly?`, above 128 bytes) as a pointer to the caller's bytes.
+pub def def_param_type(low : Lowerer, t : Type) : IrType
+  low.typer.passed_indirectly?(t) ? low.module.types.ptr(0) : low.typer.llvm_type(t)
+end
+
+# The function type of an iyi function: a result passed indirectly is written into a slot of the caller's
+# frame, passed last, and the function returns void (hosted fun.cr:715-719).
+pub def def_function_type(low : Lowerer, params : Array(IrType), ret : Type) : IrType
+  if low.typer.passed_indirectly?(ret)
+    with_slot = params.dup
+    with_slot << low.module.types.ptr(0)
+    return low.module.types.func(with_slot, low.module.types.void)
+  end
+  low.module.types.func(params, low.typer.llvm_return_type(ret))
 end
 
 # The function a fun body goes into. A fun the program never calls was declared at its visit (hosted codegen.cr:864
@@ -352,7 +387,9 @@ end
 # `new_entry_block` makes them, `self` (when the owner is passed as self) and each parameter a value
 # read where it arrives (hosted `already_loaded`), the body, and the return. The caller's state is put
 # back afterwards (hosted `old_position`, `old_alloca_block`, `old_needs_value`).
-pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type?, arg_types : Array(Type), fn_type : IrType, ret_ir : IrType, ret : Type, class_owner : Type? = nil, closure_source : LowerContext? = nil) : Function
+# A `fun` (*external*, hosted External) never checks for preemption; a `$runtime` copy (*runtime_copy*) neither, and the
+# library defs it calls are copies too (hosted fun.cr:329-330).
+pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type?, arg_types : Array(Type), fn_type : IrType, ret_ir : IrType, ret : Type, class_owner : Type? = nil, closure_source : LowerContext? = nil, runtime_copy : Bool = false, external : Bool = false) : Function
   fn = declared_or_defined_fun(low, name, fn_type)
   low.emitting[name] = true
   fn.call_convention = def_convention(low.module.target, name)
@@ -371,7 +408,19 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   low.raise_calls[name] = 0
 
   # Hosted codegen_fun_signature names parameters before any block, local
-  # alloca or captured-variable GEP can claim the same name.
+  # alloca or captured-variable GEP can claim the same name. A result passed
+  # indirectly arrives in the caller's slot, the last parameter, which nothing
+  # else reaches (hosted fun.cr:723-729: `return`, noalias).
+  return_slot : Value? = nil
+  if !external && low.typer.passed_indirectly?(ret)
+    last = fn.param_count - 1
+    fn.name_param(fn.param(last), "return")
+    while fn.param_attrs.size <= last
+      fn.param_attrs << [] of Attribute
+    end
+    fn.param_attrs[last] << Attribute.new("noalias", 0_u64, nil, nil)
+    return_slot = fn.param(last)
+  end
   first = closure_source.nil? ? 0 : 1
   if self_type
     fn.name_param(fn.param(0), "self")
@@ -397,12 +446,20 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
     end
   end
   low.context = LowerContext.new(fn, fn_type, ctx_type, Hash(String, LowerVar).new)
+  low.current_context.iyi_preempt = !runtime_copy && preemptible?(low, target, external)
+  low.current_context.iyi_runtime = runtime_copy || (preempt_on?(low) && runtime_def?(low, target))
   low.current_context.return_type = ret
+  low.current_context.indirect_return = return_slot
   low.current_context.var_unions = low.analysed.def_var_unions[target]?
   low.current_context.nil_resets = low.analysed.def_nil_resets[target]?
   low.alloca_block = nil
   low.entry_block = nil
   low.new_entry_block
+  # Hosted fun.cr:489-492: a function that checks at its back-edges, for the recursion pass (preempt.iyi
+  # `mark_recursion`). Asking for the slow half names the word, as the hosted call does here.
+  if low.current_context.iyi_preempt && !preempt_fun(low).nil?
+    low.preempt_funs << fn.name
+  end
 
   facts = if source = closure_source
             source.closure_facts.as(ClosureFacts)
@@ -527,7 +584,8 @@ end
 # function's semantic result before returning it (fun.cr:579-604, codegen.cr:1192-1209).
 pub def codegen_fun_return(low : Lowerer, ret_ir : IrType, body : ASTNode) : Nil
   return if block_ended?(low)
-  if ret_ir.void?
+  indirect = low.current_context.indirect_return
+  if ret_ir.void? && indirect.nil?
     low.builder.ret_void
     return
   end
@@ -538,9 +596,20 @@ pub def codegen_fun_return(low : Lowerer, ret_ir : IrType, body : ASTNode) : Nil
   return_type = low.current_context.return_type
   raise "BUG: the function has no analysed return type (hosted codegen_return)" if return_type.nil?
   converted = upcast(low, value.as(Value), body_type.as(Type), return_type.as(Type))
+  if slot = indirect
+    return_indirect(low, converted, return_type.as(Type), slot)
+    return
+  end
   # The port's upcast may already return an SSA aggregate rather than its storage.
   converted = to_rhs(low, converted, return_type.as(Type)) if converted.type.pointer?
   low.builder.ret(converted)
+end
+
+# Hosted codegen_return (codegen.cr:1238-1240): a result passed indirectly is copied into the caller's slot,
+# which nothing else reaches, and the function returns void.
+pub def return_indirect(low : Lowerer, value : Value, return_type : Type, slot : Value) : Nil
+  store_indirect_value(low, value, return_type, slot, true)
+  low.builder.ret_void
 end
 
 # The unwind table kind of a function with a body (hosted fun.cr:437-441): sync on aarch64,
@@ -663,9 +732,12 @@ pub def create_local_copy_of_arg(low : Lowerer, name : String, arg_type : Type, 
     end
   end
   return if var_type.is_a?(VoidType)
+  # Hosted fun.cr:999-1003: a value passed indirectly arrives as a pointer to the caller's bytes, the form `assign`
+  # takes it in, and is copied from there into this function's own slot.
+  in_memory = passed_by_value?(arg_type) && param.type.pointer?
   if slot = low.current_context.vars[name]?
     value = param
-    if passed_by_value?(arg_type)
+    if passed_by_value?(arg_type) && !in_memory
       spill = low.alloca(low.typer.llvm_type(arg_type), "")
       store_aligned(low, param, spill)
       value = spill
@@ -678,12 +750,12 @@ pub def create_local_copy_of_arg(low : Lowerer, name : String, arg_type : Type, 
     pointer = low.alloca(low.typer.llvm_type(var_type), name)
     low.current_context.vars[name] = LowerVar.new(pointer, var_type, false)
     val = param
-    if passed_by_value?(arg_type)
+    if passed_by_value?(arg_type) && !in_memory
       pointer2 = low.alloca(low.typer.llvm_type(arg_type), "")
       store_aligned(low, param, pointer2)
       val = pointer2
     end
-    if var_type.full_name == arg_type.full_name
+    if var_type.full_name == arg_type.full_name && !in_memory
       unless arg_type.is_a?(NilType)
         if passed_by_value?(arg_type)
           store_aligned(low, load_aligned(low, low.typer.llvm_type(arg_type), val), pointer)
@@ -699,7 +771,11 @@ pub def create_local_copy_of_arg(low : Lowerer, name : String, arg_type : Type, 
   end
   if passed_by_value?(arg_type)
     pointer = low.alloca(low.typer.llvm_type(var_type), name)
-    store_aligned(low, param, pointer)
+    if in_memory
+      copy_value(low, pointer, param, arg_type, true)
+    else
+      store_aligned(low, param, pointer)
+    end
     low.current_context.vars[name] = LowerVar.new(pointer, var_type, false)
     return
   end

@@ -17,6 +17,7 @@ compile_order_a
 compile_order_b
 compile_pointers
 compile_reopen_class
+compile_require_order_mark
 compile_stdout
 compile_struct
 compile_top_level

@@ -237,8 +237,8 @@ status=0
 prove_mutation 'cover requires a matching arm for each combination' "$REPO/src/compiler/semantic/cover.iyi" \
   '        return true if accepted' '        return false if accepted' -- check_arms || status=1
 prove_mutation 'stricter overload is inserted before broader overload' "$REPO/src/compiler/semantic/top_level.iyi" \
-  '            break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
-  '            break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' -- check_arms || status=1
+  '          break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
+  '          break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' -- check_arms || status=1
 prove_mutation 'generic metaclass restrictions use the bound instance' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          match_owner = instance if instance.is_a?(GenericInstanceType)' \
   '          match_owner = owner if instance.is_a?(GenericInstanceType)' -- check_arms || status=1
@@ -276,8 +276,8 @@ prove_mutation 'autocast stops after the first matching owner level' "$REPO/src/
   '      if signature.autocast_nodes && matches.size > level_start' \
   '      if false' -- check_arms || status=1
 prove_mutation 'a supplied block can bind free names in its output' "$REPO/src/compiler/semantic/match.iyi" \
-  '                    deferred = FreeBindings.mentions?(output, [free_names[j]])' \
-  '                    deferred = false' -- check_arms || status=1
+  '                    deferred = true if FreeBindings.mentions?(output, [free_names[j]])' \
+  '                    nil' -- check_arms || status=1
 prove_mutation 'bare splats allow named-only trailing parameters' "$REPO/src/compiler/semantic/match.iyi" \
   '      if count > k + 1 && !definition.args[k].name.empty?' \
   '      if count > k + 1' -- check_arms || status=1

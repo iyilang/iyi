@@ -145,6 +145,13 @@ function cc_define(line,   at, head, p, rest, sp, kw) {
   }
   return substr(head, 1, p) "iyicc " rest substr(line, at)
 }
+# LLVM writes the attribute of a parameter after its type, `ptr noalias %return` (the slot of a result passed
+# through memory); the IR text writes it first, `noalias ptr %return`.
+function define_params(line) {
+  gsub(/\(ptr noalias %/, "(noalias ptr %", line)
+  gsub(/, ptr noalias %/, ", noalias ptr %", line)
+  return line
+}
 # LLVM writes `load atomic T, ptr %p acquire, align N`; the IR text puts
 # `atomic acquire` after the alignment. Volatile precedes the operation.
 function atomic_memory(line,   p, suffix, prefix, words) {
@@ -258,6 +265,7 @@ function emit(line,   clause) {
     if (index(line, " personality ") > 0) { personality = line; sub(/^.* personality /, "", personality); sub(/ *\{$/, "", personality) }
   }
   if (personality != "" && line ~ /= landingpad / && index(line, " personality ") == 0) { pad = line " personality " personality; return }
+  if (line ~ /^define /) line = define_params(line)
   if (line ~ /^define .* @"[*~]/ || line ~ /^define .* @\.(2A|7E)\./ || line ~ /^define .* @(__crystal_main|__iyi_main)\(/) line = cc_define(line)
   if (line ~ /^declare .*@llvm\./) return
   if (index(line, " phi ") > 0) gsub(/, %/, ", label %", line)

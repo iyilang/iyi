@@ -1,0 +1,21 @@
+# A proc restriction written with a generic's parameters (`@func : T -> Bool` in
+# `Sel(I, T)`) binds them to the instance's arguments, as every other restriction does
+# (hosted reads it in the instance, type_lookup.cr 394-441): std/iterator's
+# SelectIterator is this shape, and `select` was refused at its `new`.
+struct Sel(I, T)
+  def initialize(@iter : I, @func : T -> Bool)
+  end
+
+  def run(value : T) : Bool
+    @func.call(value)
+  end
+end
+
+class Box
+  def pick(&func : Int32 -> Bool) : Sel(self, Int32)
+    Sel(self, Int32).new(self, func)
+  end
+end
+
+puts Sel(Box, Int32).new(Box.new, ->(x : Int32) { x > 1 }).run(2)
+puts Box.new.pick { |x| x > 5 }.run(2)

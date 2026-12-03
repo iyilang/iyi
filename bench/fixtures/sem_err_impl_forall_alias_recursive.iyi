@@ -1,0 +1,18 @@
+# A recursive alias is its own type: hosted prints it by name, R.
+trait Show
+  abstract def show : String
+end
+
+struct Box(T)
+end
+
+struct Pair(A, B)
+end
+
+alias R = Box(R) | Int32
+
+impl Show for R(T) forall T
+  def show : String
+    "shown"
+  end
+end

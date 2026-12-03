@@ -1,0 +1,11 @@
+trait Show
+end
+
+struct Ints
+end
+
+impl Show for Ints
+end
+
+impl Show for Ints
+end

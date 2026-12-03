@@ -20,6 +20,28 @@ describe Iyi::Stale::FileStamp do
     end
   end
 
+  it "names why a volume cannot vouch for change times" do
+    {
+      {"NTFS", false, 26100, 3_u32, nil},
+      {"ReFS", false, 26100, 3_u32, "on a ReFS volume, not NTFS"},
+      {"", false, 26100, 3_u32, "on an unknown volume, not NTFS"},
+      {"NTFS", true, 26100, 3_u32, "on a remote volume"},
+      {"NTFS", false, 26100, 2_u32, "on drive type 2, not a fixed drive"},
+      {"NTFS", false, 17134, 3_u32, "on Windows build 17134, older than 17763"},
+    }.each do |filesystem, remote, build, drive_type, expected|
+      Iyi::Stale::FileStamp.untrusted_volume_reason(filesystem, remote, build, drive_type).should eq(expected)
+    end
+  end
+
+  it "gives a reason exactly for a file whose stamp has no change time" do
+    with_tempfile("stale-stamp-why.txt") do |path|
+      File.write(path, "x")
+      [path, Process.executable_path.not_nil!].each do |file|
+        Iyi::Stale::FileStamp.untrusted_why(file).nil?.should eq(Iyi::Stale::FileStamp.of(file).ctime > 0)
+      end
+    end
+  end
+
   it "names the DOS devices the kernel resolves in any directory, and only those" do
     %w(NUL nul C:\\work\\NUL c:/work/nul.txt CON PRN AUX COM1 com9 LPT3 CONIN$ CONOUT$ NUL.tar.gz).each do |name|
       Iyi::BuildInputs.dos_device?(name).should be_true

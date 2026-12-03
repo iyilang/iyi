@@ -1,0 +1,7 @@
+trait Show
+end
+
+LIMIT = 3
+
+impl Show for LIMIT(T) forall T
+end

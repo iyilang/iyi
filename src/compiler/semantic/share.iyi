@@ -1,36 +1,50 @@
 module compiler/semantic/share
 
-import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, OpAssign, PointerOf}
+import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, Expressions, InstanceVar, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, OpAssign, PointerOf, StringBuilder}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, NilType, NonGenericClassType, Type, TypeDefType, UnionType}
-import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, PointerInstanceType, PrimitiveType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
+import compiler/syntax/lexer::{Lexer}
+import compiler/semantic/top_level::{AliasType, ClassType, EnumType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, Type, TypeDefType, TypeParameterType, UnionType, VoidType}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, NamedTupleInstanceType, PointerInstanceType, PrimitiveType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 
 # A nil answer means no witness was found, not that the type is Share. This
 # subset does not expand macros per type, scan typed-instance fallbacks, track
-# artifact provenance, or add the declaring-module suffix to a reason.
+# artifact provenance, or add the declaring-module suffix to a reason. Where it
+# skipped what hosted Share.reason reads, `proof` says so: a spawn's placement
+# rests on a nil answer only when nothing was skipped.
+pub class ShareProof
+  getter reason : String?
+  getter uncertain : String?
+
+  def initialize(@reason : String?, @uncertain : String?)
+  end
+end
+
 pub class ShareFacts
   @mutations : Hash(UInt64, Hash(String, String))
+  @unexpanded : Hash(UInt64, String)
 
   def initialize
     @mutations = Hash(UInt64, Hash(String, String)).new
+    @unexpanded = Hash(UInt64, String).new
+  end
+
+  # Hosted Iyi::Share.reason, with what this subset could not read: the witness, or nil with the first
+  # type whose answer is not exact (macro code in a def that hosted expands on the type, a type kind
+  # without a rule here).
+  def proof(type : Type) : ShareProof
+    walk = ShareWitness.new(self)
+    reason = walk.witness(type)
+    ShareProof.new(reason, reason ? nil : walk.uncertain)
+  end
+
+  # The def of *type* or an ancestor whose macro code the mutation scan skipped, as words; nil when none.
+  def unexpanded(type : Type) : String?
+    mutations(type)
+    @unexpanded[type.object_id]?
   end
 
   def witness(type : Type) : String?
     ShareWitness.new(self).witness(type)
-  end
-
-  # Typing an inherited def can give self the owner's virtual type. A witness
-  # on its base is safe only if no possible dynamic subclass is trusted.
-  def witness_for_self(type : Type) : String?
-    if type.is_a?(VirtualType)
-      base = type.as(VirtualType).base_type
-      return nil if share_trusted_type?(base)
-      TypeQueries.all_subclasses(base).each do |subclass|
-        return nil if share_trusted_type?(subclass)
-      end
-      return ShareWitness.new(self).structural(base)
-    end
-    witness(type)
   end
 
   def mutations(type : Type) : Hash(String, String)
@@ -59,8 +73,11 @@ pub class ShareFacts
               found[field] = "given a setter `#{name}`" unless found.has_key?(field)
             end
             next if name == "initialize"
-            scanner = MutationScanner.new(type, macro_names)
+            scanner = MutationScanner.new(type, macro_names, definition.args.all? { |arg| arg.external_name == arg.name })
             definition.body.accept(scanner)
+            if scanner.unexpanded && !@unexpanded.has_key?(id)
+              @unexpanded[id] = "#{owner}##{name} holds macro code hosted expands on #{type} to find its writes"
+            end
             scanner.fields.each do |field|
               found[field] = "assigned in `#{name}`" unless found.has_key?(field)
             end
@@ -118,8 +135,15 @@ end
 class MutationScanner < Visitor
   getter fields : Set(String)
   getter addressed : Set(String)
+  getter unexpanded : Bool = false
 
-  def initialize(@scope : Type, @macro_names : Set(String))
+  # The receiverless calls hosted's normalizer builds by name while an expansion is read: `defer` pushes and runs its
+  # cleanup (normalizer.cr 178-179), `.or_panic` raises (normalizer.cr 639).
+  NORMALIZED_CALLS = ["raise", "__iyi_defer_push", "__iyi_defer_pop_run"]
+
+  # *args_spelled_alike*: every parameter of the def read has one spelling outside and inside (`def f(x)`, not
+  # `def f(inc x)`), so a parameter's `.name` is one of the def's locals (`printed_safe?`).
+  def initialize(@scope : Type, @macro_names : Set(String), @args_spelled_alike : Bool)
     @fields = Set(String).new
     @addressed = Set(String).new
   end
@@ -153,10 +177,16 @@ class MutationScanner < Visitor
   def visit(node : Call) : Bool
     return false if node.expanded
     if node.obj.nil? && !node.super? && !node.previous_def?
-      return false if @macro_names.includes?(node.name)
+      if @macro_names.includes?(node.name)
+        @unexpanded = true
+        return false
+      end
       scope = @scope
       scope = scope.as(GenericInstanceType).generic_type if scope.is_a?(GenericInstanceType)
-      return false if scope.is_a?(ModuleType) && scope.as(ModuleType).lookup_call_macro?(node)
+      if scope.is_a?(ModuleType) && scope.as(ModuleType).lookup_call_macro?(node)
+        @unexpanded = true
+        return false
+      end
     end
     true
   end
@@ -173,15 +203,336 @@ class MutationScanner < Visitor
     false
   end
 
+  # Macro code hosted expands on the type before reading it (share.cr:317-325). This port does not expand it here;
+  # it reads the code's text (`macro_text`), and code whose text can write nothing - no assignment of any spelling,
+  # no `pointerof`, nothing that splices code in (`yield`, a `.body`, a macro) - writes no field whatever it expands
+  # to. Anything else is not known.
+  def macro_code(node : ASTNode) : Nil
+    @unexpanded = true unless write_free_text?(macro_text(node))
+  end
+
+  # *node* as written: its pieces joined as hosted joins what they expand to. `to_s` puts a newline between a macro
+  # body's pieces and around a `{% for %}` body, which would part text glued to a splice or a tag (`glued?`). A macro
+  # variable prints as the fresh name hosted gives it (`__temp_<n>`; the number is hosted's to pick), so text glued
+  # to it is glued to a word.
+  def macro_text(node : ASTNode) : String
+    sb = StringBuilder.new
+    print_macro(node, sb)
+    sb.to_s
+  end
+
+  def print_macro(node : ASTNode, sb : StringBuilder) : Nil
+    if node.is_a?(Expressions)
+      node.as(Expressions).expressions.each { |piece| print_macro(piece, sb) }
+    elsif node.is_a?(MacroLiteral)
+      sb << node.as(MacroLiteral).value
+    elsif node.is_a?(MacroExpression)
+      splice = node.as(MacroExpression)
+      sb << (splice.output ? "{{ " : "{% ")
+      splice.exp.to_s(sb)
+      sb << (splice.output ? " }}" : " %}")
+    elsif node.is_a?(MacroIf)
+      branch = node.as(MacroIf)
+      sb << "{% if "
+      branch.cond.to_s(sb)
+      sb << " %}"
+      print_macro(branch.then, sb)
+      sb << "{% else %}"
+      print_macro(branch.else, sb)
+      sb << "{% end %}"
+    elsif node.is_a?(MacroFor)
+      repeat = node.as(MacroFor)
+      sb << "{% for "
+      repeat.vars.each_with_index do |var, index|
+        sb << ", " if index > 0
+        var.to_s(sb)
+      end
+      sb << " in "
+      repeat.exp.to_s(sb)
+      sb << " %}"
+      print_macro(repeat.body, sb)
+      sb << "{% end %}"
+    elsif node.is_a?(MacroVar)
+      sb << "__temp_"
+    else
+      node.to_s(sb)
+    end
+    nil
+  end
+
+  # Text that writes no field whatever it expands to: no assignment of any spelling (`<<=` and `>>=` included), no
+  # `pointerof`, no name of a macro it could call - written (`calls_macro?`), or made by joining pieces (`glued?`) -
+  # nothing spliced in (`yield`, a `.body`, a `{{ }}` that may print code: `spliced_from_type?`). A macro variable
+  # prints a fresh `__temp_<n>` whose number is hosted's to pick, so beside a macro whose name holds `__temp_` the
+  # text may call it.
+  def write_free_text?(text : String) : Bool
+    return false if text.includes?("pointerof") || text.includes?("macro") || text.includes?("yield") || text.includes?(".body")
+    return false if text.includes?("__temp_") && @macro_names.any? { |name| name.includes?("__temp_") }
+    chars = text.chars
+    chars.each_with_index do |char, index|
+      next unless char == '='
+      before = index > 0 ? chars[index - 1] : ' '
+      earlier = index > 1 ? chars[index - 2] : ' '
+      after = index + 1 < chars.size ? chars[index + 1] : ' '
+      next if after == '=' || after == '>' || after == '~'
+      next if before == '=' || before == '!'
+      next if (before == '<' || before == '>') && earlier != before
+      return false
+    end
+    return false if glued?(chars)
+    return false unless spliced_from_type?(text)
+    !calls_macro?(text, chars)
+  end
+
+  # Whether *text* may call a macro without a receiver. Hosted reads an expansion parsed and normalized
+  # (macros.cr parse_macro_source). Its parser builds such a call only from an identifier (parser.cr
+  # parse_var_or_call) and from a command literal (`` `ls` `` or `%x(ls)`: a call of `` ` ``); every other name
+  # check_valid_def_op_name lets a macro take is called on a receiver. Its normalizer builds such calls by names no
+  # text spells (`NORMALIZED_CALLS`), so beside a macro of one of those names any text may call it. An identifier is a
+  # run of `Lexer.ident_part?` chars with no such char before it (a number or a regex's options glued before it is a
+  # parse error in hosted), and the one `?` or `!` behind it may be its own (scan_ident). A `?` or `!` before a run
+  # (`!inc`, `c ?inc : 2`) is no part of it.
+  def calls_macro?(text : String, chars : Array(Char)) : Bool
+    return true if NORMALIZED_CALLS.any? { |name| @macro_names.includes?(name) }
+    return true if @macro_names.includes?("`") && (text.includes?("`") || text.includes?("%x"))
+    chars.each_with_index do |char, start|
+      next unless Lexer.ident_part?(char) && (start == 0 || !Lexer.ident_part?(chars[start - 1]))
+      word = ""
+      stop = start
+      while stop < chars.size && Lexer.ident_part?(chars[stop])
+        word = word + chars[stop].to_s
+        stop += 1
+      end
+      return true if @macro_names.includes?(word)
+      return true if stop < chars.size && (chars[stop] == '?' || chars[stop] == '!') && @macro_names.includes?(word + chars[stop].to_s)
+    end
+    false
+  end
+
+  # Text glued to a splice or a tag (`bump{{ i }}`, `{% for i in 0...2 %}bump{% end %}`): its expansion joins pieces
+  # into one word, which may name a macro no word of the text spells. Pieces join across tags, which print nothing,
+  # so it is enough to look where a piece ends: a word, or a splice, right before a splice or a tag, and a splice
+  # right before a word or a `?` (a macro's name may end in `?`, not in `!`).
+  def glued?(chars : Array(Char)) : Bool
+    last = chars.size - 1
+    chars.each_with_index do |char, index|
+      next if index == last
+      following = chars[index + 1]
+      if char == '{' && (following == '{' || following == '%')
+        return true if index > 0 && Lexer.ident_part?(chars[index - 1])
+      elsif char == '}' && following == '}' && index + 2 <= last
+        after = chars[index + 2]
+        return true if Lexer.ident_part?(after) || after == '?'
+        return true if after == '{' && index + 3 <= last && (chars[index + 3] == '{' || chars[index + 3] == '%')
+      end
+    end
+    false
+  end
+
+  # Every `{{ }}` in *text* prints no code (`printed_safe?`): a value read off `@type`, `@def`, or a variable a
+  # `{% for %}` in *text* binds over such a read or over an integer range. The reads taken are an allow-list
+  # (`read_kind`): any other read - a default value, a restriction, an annotation, a constant - may print code the
+  # user wrote elsewhere, and so does a def or an Arg printed whole.
+  def spliced_from_type?(text : String) : Bool
+    bound = Hash(String, String).new
+    text.split("{% for ").each_with_index do |part, index|
+      next if index == 0
+      head, _, rest = part.partition(" in ")
+      iterable = rest.split("%}").first.strip
+      element = "number"
+      unless integer_range?(iterable)
+        list = expression_kind(iterable, bound) || ""
+        return false unless list.starts_with?("list:")
+        element = list[5, list.size - 5]
+      end
+      head.split(',').each_with_index do |name, position|
+        kind = position == 0 ? element : "number"
+        # One spelling bound twice over different reads: this text scan cannot tell which a `{{ }}` sees.
+        return false if bound.has_key?(name.strip) && bound[name.strip] != kind
+        bound[name.strip] = kind
+      end
+    end
+    parts = text.split("{{")
+    parts.each_with_index do |part, index|
+      next if index == 0
+      exp, _, after = part.partition("}}")
+      kind = expression_kind(exp.strip, bound)
+      # Only spaces before the next `{{`: what follows is another splice.
+      follow = index == parts.size - 1 ? after : after + "{{"
+      return false unless kind && printed_safe?(kind, parts[index - 1].ends_with?('@'), follow)
+    end
+    true
+  end
+
+  # Whether a `{{ }}` printing a value of *kind* (`read_kind`) prints no code: no call a macro of the type could
+  # answer (share.cr macro_called). A type's name, a number and a quoted literal are no call. A variable's name is
+  # one only right behind `@` (`@{{ v.id }}`). A parameter's name is a local of the def, which hosted parses the
+  # expansion with (share.cr read_expansion), unless what follows makes it a call (`local_follow?`); `.name` is its
+  # outside spelling, a local only when every parameter spells both alike. Any other identifier - another def's
+  # parameter, a name whose case changed - may be a macro's name. A list prints its elements between `[` and `]`.
+  def printed_safe?(kind : String, behind_at : Bool, follow : String) : Bool
+    return printed_safe?(kind[5, kind.size - 5], false, "]") if kind.starts_with?("list:")
+    case kind
+    when "type", "typename", "number", "quoted"
+      true
+    when "var", "varname"
+      behind_at
+    when "local"
+      local_follow?(follow)
+    when "extlocal"
+      @args_spelled_alike && local_follow?(follow)
+    else
+      kind.starts_with?("q:")
+    end
+  end
+
+  # What may follow a local and leave it a variable: the end, a newline, `;`, `.`, `,`, a closing bracket or an
+  # operator. A block (`{`, `do`, `&.`) makes it a call (parser.cr parse_var_or_call).
+  def local_follow?(follow : String) : Bool
+    rest = follow.lstrip(" \t")
+    rest.empty? || "\n;.,)]}+-=<>".includes?(rest[0, 1])
+  end
+
+  # The kind *exp* gives when it is `@type`, `@def` or a *bound* variable followed by reads (`.read`, `.read(...)`;
+  # an index prints as `.[](n)`, a receiver called with arguments as `(...)`) each of which `read_kind` takes; nil
+  # for anything else.
+  def expression_kind(exp : String, bound : Hash(String, String)) : String?
+    chars = exp.chars
+    index = 0
+    kind = nil
+    if chars.size > 0 && chars[0] == '('
+      index = past_brackets(chars, 0)
+      kind = expression_kind(exp[1, index - 2], bound)
+    else
+      root = ""
+      while index < chars.size && (chars[index] == '@' || chars[index].ascii_alphanumeric? || chars[index] == '_')
+        root = root + chars[index].to_s
+        index += 1
+      end
+      kind = root == "@type" ? "type" : root == "@def" ? "owndef" : bound[root]?
+    end
+    while kind && index < chars.size && chars[index] == '.'
+      index += 1
+      name = ""
+      if index + 1 < chars.size && chars[index] == '[' && chars[index + 1] == ']'
+        name = "[]"
+        index += 2
+      end
+      while index < chars.size && (chars[index].ascii_alphanumeric? || chars[index] == '_' || chars[index] == '?')
+        name = name + chars[index].to_s
+        index += 1
+      end
+      index = past_brackets(chars, index) if index < chars.size && chars[index] == '('
+      kind = read_kind(kind, name)
+    end
+    index == chars.size ? kind : nil
+  end
+
+  # The index just past the parenthesized arguments opening at *start*; past the end when they never close (a `}}`
+  # inside them cut the splice short), so the read chain does not end where *exp* does.
+  def past_brackets(chars : Array(Char), start : Int32) : Int32
+    depth = 0
+    index = start
+    while index < chars.size
+      char = chars[index]
+      depth += 1 if char == '(' || char == '['
+      depth -= 1 if char == ')' || char == ']'
+      index += 1
+      return index if depth == 0
+    end
+    chars.size + 1
+  end
+
+  # What hosted's macro method *name* (macros/methods.cr) gives on a value of *kind*: "type" (a TypeNode), "var" (a
+  # MetaVar), "owndef" (`@def`) or "def" (another), "ownarg" (an Arg of `@def`) or "arg", a name - "typename" (a
+  # type's or constant's, capitalised), "varname" (a variable's, bare), "local" (an Arg of `@def`'s inside
+  # spelling), "extlocal" (its outside spelling), "ident" (any other identifier), "defname" (a def's, which may be
+  # `x=`) -, "q:<kind>" (a string or symbol literal holding that), "quoted" (one of any text), "number" (a number
+  # or boolean), or "list:<kind>". A read not listed - `default_value`, `restriction`, `annotation(s)`, `constant`,
+  # `body`, `return_type` and every other - is nil: it may give code.
+  def read_kind(kind : String, name : String) : String?
+    if kind.starts_with?("list:")
+      return kind[5, kind.size - 5] if name == "[]" || name == "first" || name == "last"
+      return name == "size" ? "number" : nil
+    end
+    return "number" if name == "size"
+    return "q:typename" if name == "class_name"
+    if name == "stringify" || name == "symbolize"
+      return kind == "quoted" || code_kind?(kind) ? "quoted" : "q:#{kind}"
+    end
+    if name == "downcase" || name == "upcase" || name == "capitalize" || name == "camelcase" || name == "underscore"
+      # A changed case may turn a constant's name into a macro's: `INC` into `inc`.
+      return kind.starts_with?("q:") ? "q:ident" : kind == "quoted" ? "quoted" : name_kind?(kind) ? "ident" : nil
+    end
+    return kind[2, kind.size - 2] if name == "id" && kind.starts_with?("q:")
+    case "#{kind}.#{name}"
+    when "type.name", "type.id", "typename.id"
+      "typename"
+    when "var.name", "var.id", "varname.id"
+      "varname"
+    when "ownarg.internal_name", "local.id"
+      "local"
+    when "ownarg.name", "extlocal.id"
+      "extlocal"
+    when "arg.name", "arg.internal_name", "ident.id"
+      "ident"
+    when "type.superclass", "type.class", "type.instance", "var.type"
+      "type"
+    when "type.type_vars", "type.ancestors", "type.union_types", "type.subclasses", "type.all_subclasses", "type.includers"
+      "list:type"
+    when "type.instance_vars", "type.class_vars"
+      "list:var"
+    when "type.constants", "owndef.free_vars", "def.free_vars"
+      "list:typename"
+    when "type.methods", "type.all_methods"
+      "list:def"
+    when "owndef.args"
+      "list:ownarg"
+    when "def.args"
+      "list:arg"
+    when "owndef.name", "def.name", "defname.id"
+      "defname"
+    when "owndef.splat_index", "def.splat_index", "owndef.abstract?", "def.abstract?", "owndef.accepts_block?",
+         "def.accepts_block?", "var.has_default_value?"
+      "number"
+    else
+      nil
+    end
+  end
+
+  # A kind whose printed form is code: a def or an Arg (its default value, its restriction).
+  def code_kind?(kind : String) : Bool
+    return code_kind?(kind[5, kind.size - 5]) if kind.starts_with?("list:")
+    kind == "def" || kind == "owndef" || kind == "arg" || kind == "ownarg"
+  end
+
+  def name_kind?(kind : String) : Bool
+    kind == "typename" || kind == "varname" || kind == "local" || kind == "extlocal" || kind == "ident" || kind == "defname"
+  end
+
+  # `a...b` or `a..b` whose ends are names, numbers or calls without arguments (`0...T.size`): its variable is an
+  # integer, which spliced in writes nothing.
+  def integer_range?(exp : String) : Bool
+    ends = exp.includes?("...") ? exp.split("...") : exp.split("..")
+    return false unless ends.size == 2
+    ends.all? do |side|
+      word = side.strip
+      !word.empty? && word.chars.all? { |char| char.ascii_alphanumeric? || char == '_' || char == '.' || char == '@' }
+    end
+  end
+
   def visit(node : MacroExpression) : Bool
+    macro_code(node)
     false
   end
 
   def visit(node : MacroFor) : Bool
+    macro_code(node)
     false
   end
 
   def visit(node : MacroIf) : Bool
+    macro_code(node)
     false
   end
 
@@ -194,6 +545,7 @@ class MutationScanner < Visitor
   end
 
   def visit(node : MacroVerbatim) : Bool
+    @unexpanded = true
     false
   end
 end
@@ -207,9 +559,14 @@ end
 
 class ShareWitness
   @visited : Set(UInt64)
+  getter uncertain : String? = nil
 
   def initialize(@facts : ShareFacts)
     @visited = Set(UInt64).new
+  end
+
+  def unsure(why : String) : Nil
+    @uncertain = why if @uncertain.nil?
   end
 
   def witness(type : Type) : String?
@@ -218,6 +575,8 @@ class ShareWitness
     @visited.add(id)
 
     if type.is_a?(NilType) || type.is_a?(PrimitiveType) || type.is_a?(MetaclassType) || type.is_a?(VirtualMetaclassType)
+      return nil
+    elsif type.is_a?(VoidType) || type.is_a?(NoReturnType) || type.is_a?(EnumType) || type.is_a?(TypeParameterType)
       return nil
     elsif type.is_a?(AliasType)
       return witness(type.as(AliasType).process_value)
@@ -271,12 +630,32 @@ class ShareWitness
         return structural(type)
       end
     elsif type.is_a?(GenericClassType)
+      return nil if type.share_trusted
+      unsure("#{type} is an uninstantiated generic, which hosted reads structurally")
       return nil
     elsif type.is_a?(NonGenericClassType)
       return nil if type.share_trusted || type.object_id == type.program.string_type.object_id
+      return nil if primitive_class?(type)
       return structural(type)
+    elsif type.is_a?(GenericModuleInstanceType) || type.is_a?(ModuleType)
+      # Hosted share.cr: a module as a value's type is its including types; a bare module has no fields.
+      return nil
+    else
+      unsure("#{type} has no Share rule in this port")
     end
     nil
+  end
+
+  # The program's built-in value types hosted types as IntegerType, FloatType, CharType, BoolType, SymbolType and
+  # UInt64x2Type (share.cr:57), which this port declares as plain struct types.
+  def primitive_class?(type : Type) : Bool
+    ["Bool", "Char", "Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128", "Float32", "Float64", "Symbol", "UInt64x2"].any? do |name|
+      if builtin = type.program.types[name]?
+        builtin.object_id == type.object_id
+      else
+        false
+      end
+    end
   end
 
   def structural(type : Type) : String?
@@ -299,6 +678,9 @@ class ShareWitness
           return "#{type}'s field #{name} : #{var_type} is not shareable: #{why}"
         end
       end
+    end
+    if why = @facts.unexpanded(type)
+      unsure(why)
     end
     nil
   end

@@ -37,15 +37,15 @@ body_prove prove_mutation_all "a refused body with declared return is cached" "$
   "remember_def_instance(cache_key, target_def," \
   "nil # " -- bodies_at_floor || status=1
 body_prove prove_mutation "a generic pointer restriction is not bound from the receiver" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  "            arg = ArgRestriction.lookup_bound(ts, scope, arg_node, owner)" \
-  "            arg = ArgRestriction.lookup_bound(ts, scope, arg_node, owner)
+  "            arg = ArgRestriction.lookup_bound(ts, scope, arg_node, owner, self_type)" \
+  "            arg = ArgRestriction.lookup_bound(ts, scope, arg_node, owner, self_type)
             arg = LookupError.new(\"unbound\") if arg.is_a?(Type)" -- bodies_at_floor || status=1
 body_prove prove_mutation "a splat call is not resolved by the calls lookup" "$REPO/src/compiler/semantic/match.iyi" \
   "    splat = definition.splat_index" \
   "    splat = definition.splat_index
     return MatchAttempt.none unless splat.nil?" -- bodies_at_floor || status=1
 body_prove prove_mutation "a union restriction is not instantiated from its members" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  "      return ArgRestriction.lookup_union(ts, scope, node.as(Union), owner)" \
+  "      return ArgRestriction.lookup_union(ts, scope, node.as(Union), owner, self_type)" \
   "      return LookupError.new(\"unbound union\")" -- bodies_at_floor || status=1
 body_prove prove_mutation "pointer_set types the assigned value" "$MAIN_VISITOR" \
   "set_type(node, pst)" \
@@ -83,10 +83,10 @@ CRYSTAL_PATH="$REPO_NATIVE/src" "$CRYSTAL" build -Di_know_what_im_doing -o "$WOR
 "$WORK/union_calls_oracle$EXE" "$REPO_NATIVE/bench/fixtures/semcall_match_union_generic.iyi" > "$WORK/union_calls.hosted" || exit 1
 generic_union_matches_hosted || status=1
 body_prove prove_mutation "a generic union member retains its arguments" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  "      member = ArgRestriction.lookup_bound(ts, scope, node.types[i], owner)" \
+  "      member = ArgRestriction.lookup_bound(ts, scope, node.types[i], owner, self_type)" \
   "      member_node = node.types[i]
       member_node = member_node.as(Generic).name if member_node.is_a?(Generic)
-      member = ArgRestriction.lookup_bound(ts, scope, member_node, owner)" -- generic_union_matches_hosted || status=1
+      member = ArgRestriction.lookup_bound(ts, scope, member_node, owner, self_type)" -- generic_union_matches_hosted || status=1
 type_lookup_at_expected() {
   if ! "$IYI" build -o "$WORK_NATIVE/type_lookup_probe$EXE" "$REPO_NATIVE/bench/selfhost_type_lookup_probe.iyi" > "$WORK/type_lookup_probe.build.log" 2>&1; then
     body_build_failed "$WORK/type_lookup_probe.build.log"
@@ -298,8 +298,8 @@ macro_enum_facts_at_floor() {
   [ "$matched" -ge 6 ]
 }
 body_prove prove_mutation_all "enum macro facts are not passed to the body splice" "$MAIN_VISITOR" \
-  "MacroBindings.facts(@scope)" \
-  "nil" -- macro_enum_facts_at_floor || status=1
+  "      return MacroBindings.facts(scope)" \
+  "      return nil" -- macro_enum_facts_at_floor || status=1
 macro_ivars_at_floor() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return 2; }
   fixture="$REPO/bench/fixtures/sem_bodies_macro_ivars.iyi"
@@ -388,10 +388,12 @@ free_types_at_floor() {
   [ -n "$floor" ] && [ "$matched" -ge "$floor" ]
 }
 body_prove prove_mutation "a callee's free types are unavailable to body and return lookup" "$MAIN_VISITOR" \
-  "      if bound = @def_free_types[cd]?
-        found = ArgRestriction.lookup_free(type_node_system(@program), @current_type, node, owner, bound)" \
-  "      if bound = @def_free_types[cd]?
-        found = LookupError.new(\"unbound\")" -- free_types_at_floor || status=1
+  "    if cd = @current_def
+      free = @def_free_types[cd]?
+    end" \
+  "    if cd = @current_def
+      free = nil
+    end" -- free_types_at_floor || status=1
 block_free_output_at_floor() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
   for name in sem_bodies_block_free_output sem_bodies_block_free_body; do
@@ -728,4 +730,212 @@ restriction_scope_at_floor || status=1
 body_prove prove_mutation "a restriction resolves in its definition owner scope" "$MAIN_VISITOR" \
   "        enter_file_scope(definition)" \
   "        nil" -- restriction_scope_at_floor || status=1
+# Visibility, as hosted Call#check_visibility (call_error.cr:2050-2089): each refusal fixture is
+# refused by hosted and by the port with hosted's message, and the allowed fixture builds with
+# both and the port's program prints what hosted's prints. The port's compiler is built once
+# per text of src/compiler, so a proof's clean run reuses the clean build.
+VISIBILITY_FIXTURES="$REPO/bench/fixtures"
+VISIBILITY_ROWS="$WORK/visibility_rows.tsv"
+cat > "$VISIBILITY_ROWS" <<'ROWS'
+bodies_visibility_private_new.iyi	private method 'new' called for VisHidden.class
+bodies_visibility_private_class_method.iyi	private method 'sec' called for VisClassSecret.class
+bodies_visibility_private_inherited.iyi	private method 'sec' called for VisPrivateBase
+bodies_visibility_private_dispatch.iyi	private method 'foo' called for VisArmChild
+bodies_visibility_initialize_outside_new.iyi	private method 'initialize' called for VisSelfMade
+bodies_visibility_protected_unrelated.iyi	protected method 'prot' called for VisGuarded
+bodies_visibility_protected_top_level.iyi	protected method 'prot' called for VisGuardedTop
+bodies_visibility_unit/outside.iyi	App::Dep does not export 'helper'. Only what a module marks `pub` is reachable from outside it — see SPEC.md R-2
+bodies_visibility_unit/inside.iyi	App::Selfref does not export 'helper', and a qualified name reaches only what a module exports, from inside it too: write `helper` here, or mark it `pub` — see SPEC.md R-2
+bodies_visibility_unit/top_block.iyi	App::Blockref does not export 'helper', and a qualified name reaches only what a module exports, from inside it too: write `helper` here, or mark it `pub` — see SPEC.md R-2
+bodies_visibility_protected_block_top_level.iyi	protected method 'p' called for VisBlockHeld
+bodies_visibility_private_module_method.iyi	private method 'sec' called for VisModSecret:Module
+bodies_visibility_protected_program.iyi	protected method 'vis_top_prot' called for <Program>
+bodies_visibility_initialize_from_super.iyi	private method 'initialize' called for VisSuperNew
+bodies_visibility_private_getter.iyi	private method 'y' called for VisPrivGetter
+bodies_visibility_protected_getter.iyi	protected method 'z' called for VisProtGetter
+bodies_visibility_private_macro.iyi	private method 'hid' called for VisMacroHidden
+bodies_visibility_private_property.iyi	private method 'w' called for VisPropHidden
+bodies_visibility_private_setter.iyi	private method 'z=' called for VisSetterHidden
+ROWS
+VISIBILITY_ALLOWED=bodies_visibility_allowed.iyi
+VISIBILITY_ALLOWED_OUTPUT="$(printf '%s\n' 18 4 6 7 8 7 7 9 10 1 2 11)"
+VISIBILITY_TOOL="$WORK/visibility_tool$EXE"
+# The host's own target, whose program this host runs; none where the port has no target the
+# host can run, which then checks the allowed fixture's IR instead.
+VISIBILITY_TARGET=()
+VISIBILITY_RUNS=1
+case "$HOST_ID" in
+  darwin-arm64) ;;
+  linux-x86_64) VISIBILITY_TARGET=(--target x86_64-unknown-linux-gnu) ;;
+  windows-x86_64) VISIBILITY_TARGET=(--target x86_64-pc-windows-msvc) ;;
+  *) VISIBILITY_RUNS=0 ;;
+esac
+
+echo
+echo "== Visibility: hosted's refusals and acceptances"
+while IFS=$'\t' read -r rel message; do
+  if "$IYI" build --no-codegen "$(native_path "$VISIBILITY_FIXTURES/$rel")" > "$WORK/visibility.hosted.log" 2>&1 ||
+     ! grep -Fxq "Error: $message" "$WORK/visibility.hosted.log"; then
+    echo "  FAIL: hosted did not refuse $rel with: $message"
+    cat "$WORK/visibility.hosted.log"
+    status=1
+  fi
+done < "$VISIBILITY_ROWS"
+if ! hosted_output="$("$IYI" run "$(native_path "$VISIBILITY_FIXTURES/$VISIBILITY_ALLOWED")" 2> "$WORK/visibility.hosted.err")" ||
+   [ "$hosted_output" != "$VISIBILITY_ALLOWED_OUTPUT" ]; then
+  echo "  FAIL: hosted did not run $VISIBILITY_ALLOWED to its output"
+  cat "$WORK/visibility.hosted.err"
+  status=1
+fi
+
+# Builds the port's compiler unless the current src/compiler is the text it was built from.
+visibility_tool() {
+  local key
+  key="$(find "$REPO/src/compiler" -type f -name '*.iyi' | LC_ALL=C sort | xargs cat | cksum)"
+  if [ ! -f "$WORK/visibility_tool.key" ] || [ "$(cat "$WORK/visibility_tool.key")" != "$key" ]; then
+    rm -f "$WORK/visibility_tool.key"
+    "$IYI" build -o "$(native_path "$VISIBILITY_TOOL")" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/visibility_build.log" 2>&1 ||
+      { body_build_failed "$WORK/visibility_build.log"; return $?; }
+    printf '%s\n' "$key" > "$WORK/visibility_tool.key"
+  fi
+}
+
+# visibility_refused <fixture> <message>: the port refuses the fixture with hosted's message.
+visibility_refused() {
+  local rc=0 first
+  "$VISIBILITY_TOOL" "$(native_path "$VISIBILITY_FIXTURES/$1")" -o "$WORK_NATIVE/visibility_refused$EXE" \
+    --pipeline typed --prelude --probe-phase > "$WORK/visibility.port.log" 2>&1 || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "decisive: the port builds $1, which hosted refuses: $2"
+    return 1
+  fi
+  first="$(grep -m 1 '^iyi: panic: ' "$WORK/visibility.port.log")"
+  if [ -z "$first" ]; then
+    echo "INVALID PROOF: $1 failed without a refusal" >&9
+    cat "$WORK/visibility.port.log" >&9
+    return 2
+  fi
+  if [ "$first" != "iyi: panic: $2" ]; then
+    echo "decisive: the port refuses $1 with: ${first#iyi: panic: }"
+    return 1
+  fi
+}
+
+# visibility_allowed: the port builds the allowed fixture and its program prints hosted's output.
+visibility_allowed() {
+  local rc=0 first output out="$WORK/visibility_allowed$EXE"
+  if [ "$VISIBILITY_RUNS" = 0 ]; then
+    host_limited "the port has no target $HOST_ID runs; inspecting the allowed fixture's IR instead"
+    out="$WORK/visibility_allowed.ll"
+    "$VISIBILITY_TOOL" "$(native_path "$VISIBILITY_FIXTURES/$VISIBILITY_ALLOWED")" -o "$(native_path "$out")" \
+      --pipeline typed --prelude --probe-phase --emit ir > "$WORK/visibility.allowed.log" 2>&1 || rc=$?
+  else
+    "$VISIBILITY_TOOL" "$(native_path "$VISIBILITY_FIXTURES/$VISIBILITY_ALLOWED")" -o "$(native_path "$out")" \
+      --pipeline typed --prelude --probe-phase ${VISIBILITY_TARGET[@]+"${VISIBILITY_TARGET[@]}"} > "$WORK/visibility.allowed.log" 2>&1 || rc=$?
+  fi
+  if [ "$rc" -ne 0 ]; then
+    first="$(grep -m 1 '^iyi: panic: ' "$WORK/visibility.allowed.log")"
+    if [ -n "$first" ]; then
+      echo "decisive: the port refuses $VISIBILITY_ALLOWED, which hosted builds: ${first#iyi: panic: }"
+      return 1
+    fi
+    echo "INVALID PROOF: $VISIBILITY_ALLOWED failed without a refusal" >&9
+    cat "$WORK/visibility.allowed.log" >&9
+    return 2
+  fi
+  if [ "$VISIBILITY_RUNS" = 0 ]; then
+    [ -s "$out" ] && grep -Fq '[phase] verify: pass' "$WORK/visibility.allowed.log"
+    return $?
+  fi
+  output="$("$out" 2> "$WORK/visibility.allowed.err")" || { cat "$WORK/visibility.allowed.err" >&9; return 2; }
+  if [ "$output" != "$VISIBILITY_ALLOWED_OUTPUT" ]; then
+    echo "decisive: the port's $VISIBILITY_ALLOWED prints $(printf '%s' "$output" | tr '\n' ' '), hosted's $(printf '%s' "$VISIBILITY_ALLOWED_OUTPUT" | tr '\n' ' ')"
+    return 1
+  fi
+}
+
+# visibility_at_expected [fixture]: the port matches hosted on the one fixture named, every
+# fixture without one.
+visibility_at_expected() {
+  local only="${1:-}" rel message rc
+  visibility_tool || return $?
+  while IFS=$'\t' read -r rel message; do
+    [ -z "$only" ] || [ "$only" = "$rel" ] || continue
+    rc=0
+    visibility_refused "$rel" "$message" || rc=$?
+    [ "$rc" -eq 0 ] || return "$rc"
+  done < "$VISIBILITY_ROWS"
+  if [ -z "$only" ] || [ "$only" = "$VISIBILITY_ALLOWED" ]; then
+    visibility_allowed || return $?
+  fi
+}
+if visibility_at_expected; then
+  echo "  the port refuses $(wc -l < "$VISIBILITY_ROWS" | tr -d ' ') fixtures with hosted's text and runs $VISIBILITY_ALLOWED as hosted does"
+else
+  echo "  FAIL: the port's visibility differs from hosted's"
+  status=1
+fi
+body_prove prove_mutation "a private def called with a receiver is refused" "$MAIN_VISITOR" \
+  "      return refuse(node, \"private method '#{definition.name}' called for #{AbstractDefChecker.label(owner)}\")" \
+  "      return true" -- visibility_at_expected bodies_visibility_private_class_method.iyi || status=1
+body_prove prove_mutation "a private def takes self as its receiver" "$MAIN_VISITOR" \
+  '      return true if obj.is_a?(Var) && obj.as(Var).name == "self"' \
+  '      return true if false' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
+body_prove prove_mutation "the initialize a new calls may be private" "$MAIN_VISITOR" \
+  '      return true if node.name == "initialize" && caller.in_new' \
+  '      return true if false' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
+body_prove prove_mutation "only a def a call named new instantiated calls a private initialize" "$MAIN_VISITOR" \
+  '    @current_in_new = !call_node.nil? && call_node.as(Call).name == "new"' \
+  '    @current_in_new = true' -- visibility_at_expected bodies_visibility_initialize_outside_new.iyi || status=1
+body_prove prove_mutation "a def new reached through super is not instantiated by new" "$MAIN_VISITOR" \
+  '    @current_in_new = !call_node.nil? && call_node.as(Call).name == "new"' \
+  '    @current_in_new = target_def.name == "new"' -- visibility_at_expected bodies_visibility_initialize_from_super.iyi || status=1
+body_prove prove_mutation "a module unit's unmarked def is refused by R-2's wall" "$MAIN_VISITOR" \
+  "        return refuse(node, iyi_not_exported(owner, \"'#{definition.name}'\", definition.name, caller.scope))" \
+  '        nil' -- visibility_at_expected bodies_visibility_unit/outside.iyi || status=1
+body_prove prove_mutation "R-2's wall says when the call is written inside the unit" "$MAIN_VISITOR" \
+  '    if iyi_inside?(scope, unit)' \
+  '    if false' -- visibility_at_expected bodies_visibility_unit/inside.iyi || status=1
+body_prove prove_mutation "a protected def is refused without protected access" "$MAIN_VISITOR" \
+  '    unless protected_access?(caller.scope, visibility_instance_type(owner))' \
+  '    if false' -- visibility_at_expected bodies_visibility_protected_unrelated.iyi || status=1
+body_prove prove_mutation "a superclass has protected access to its subclass's def" "$MAIN_VISITOR" \
+  '    from.implements?(to) || to.implements?(from) || same_namespace?(from, to)' \
+  '    from.implements?(to) || same_namespace?(from, to)' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
+body_prove prove_mutation "a type in the owner's namespace has protected access" "$MAIN_VISITOR" \
+  '    from.implements?(to) || to.implements?(from) || same_namespace?(from, to)' \
+  '    from.implements?(to) || to.implements?(from)' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
+body_prove prove_mutation "a generic instance asks for protected access as its generic" "$MAIN_VISITOR" \
+  '    from = from.as(GenericInstanceType).generic_type if from.is_a?(GenericInstanceType)' \
+  '    from = from.as(GenericInstanceType).generic_type if from.is_a?(GenericInstanceType) && false' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
+body_prove prove_mutation "a dispatched call checks each arm's visibility" "$MAIN_VISITOR" \
+  '    return nil unless check_visibility(node, arm.definition, caller)' \
+  '    nil' -- visibility_at_expected bodies_visibility_private_dispatch.iyi || status=1
+body_prove prove_mutation "a recalculated call keeps the scope it was written in" "$MAIN_VISITOR" \
+  '          if recalculate_subclass_call(site.call, site.receiver, nil, site.caller)' \
+  '          if recalculate_subclass_call(site.call, site.receiver, nil, caller_scope)' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
+body_prove prove_mutation "a block written outside a def is typed in its writer's scope" "$MAIN_VISITOR" \
+  '        @scope = owner.scope' \
+  '        @scope = owner.scope || @scope' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
+body_prove prove_mutation "a top-level block's protected call is refused in the program's scope" "$MAIN_VISITOR" \
+  '        @scope = owner.scope' \
+  '        @scope = owner.scope || @scope' -- visibility_at_expected bodies_visibility_protected_block_top_level.iyi || status=1
+body_prove prove_mutation "a unit's top-level block is inside the unit" "$MAIN_VISITOR" \
+  '        @scope = owner.scope' \
+  '        @scope = owner.scope || @scope' -- visibility_at_expected bodies_visibility_unit/top_block.iyi || status=1
+body_prove prove_mutation "a private def's owner is named as hosted names it" "$MAIN_VISITOR" \
+  "      return refuse(node, \"private method '#{definition.name}' called for #{AbstractDefChecker.label(owner)}\")" \
+  "      return refuse(node, \"private method '#{definition.name}' called for #{owner.to_s}\")" -- visibility_at_expected bodies_visibility_private_module_method.iyi || status=1
+body_prove prove_mutation "a protected def's owner is named as hosted names it" "$MAIN_VISITOR" \
+  "      return refuse(node, \"protected method '#{definition.name}' called for #{AbstractDefChecker.label(owner)}\")" \
+  "      return refuse(node, \"protected method '#{definition.name}' called for #{owner.to_s}\")" -- visibility_at_expected bodies_visibility_protected_program.iyi || status=1
+body_prove prove_mutation "a macro call's visibility reaches the defs it writes" "$REPO/src/compiler/macros/engine.iyi" \
+  '    parser.visibility = call.visibility' \
+  '    parser.visibility = nil' -- visibility_at_expected bodies_visibility_private_getter.iyi || status=1
+body_prove prove_mutation "every def a macro writes takes its call's visibility" "$REPO/src/compiler/syntax/parser.iyi" \
+  '      node.visibility = vis' \
+  "$(printf '      node.visibility = vis\n      @visibility = nil')" -- visibility_at_expected bodies_visibility_private_setter.iyi || status=1
+body_prove prove_mutation_all "a call a macro writes takes its call's visibility" "$REPO/src/compiler/syntax/parser.iyi" \
+  'check_type_declaration { set_visibility(parse_var_or_call(location)) }' \
+  'check_type_declaration { parse_var_or_call(location) }' -- visibility_at_expected bodies_visibility_private_property.iyi || status=1
 bodies_verdict

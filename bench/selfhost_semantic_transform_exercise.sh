@@ -445,6 +445,8 @@ LIT_MUTATIONS=$((LIT_MUTATIONS + 1))
 prove_mutation "a definition's argument defaults are not lowered" "$LITERAL" 'transform_many(node.args)' 'node.args.size' -- check_literals_agree || status=1
 LIT_MUTATIONS=$((LIT_MUTATIONS + 1))
 prove_mutation "an enum's members are not lowered" "$LITERAL" 'transform_many(node.members)' 'node.members.size' -- check_literals_agree || status=1
+LIT_MUTATIONS=$((LIT_MUTATIONS + 1))
+prove_mutation "a proc literal's body is not lowered" "$LITERAL" 'node.def.body = node.def.body.transform(self)' 'node.def.body' -- check_literals_agree || status=1
 echo "  $LIT_MUTATIONS literal mutation proofs run"
 
 echo

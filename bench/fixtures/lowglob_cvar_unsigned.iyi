@@ -1,0 +1,28 @@
+# Unsigned class variables above their signed range: LLVM prints an integer constant as a signed value of its width,
+# so hosted's module has `i8 -56` for a UInt8 200, `i16 -5536` and `i32 -294967296`, and the nilable UInt8's store
+# `i8 -55`.
+class A
+  @@u : UInt8 = 200_u8
+  @@v : UInt16 = 60000_u16
+  @@s : Int8 = -3_i8
+  @@w : UInt32 = 4000000000_u32
+  @@q : UInt8? = 201_u8
+
+  def self.sum : Int32
+    t = 0
+    t = t &+ 1 if @@u == 200_u8
+    t = t &+ 2 if @@v == 60000_u16
+    t = t &+ 4 if @@w == 4000000000_u32
+    t = t &+ 8 if @@s == -3_i8
+    if q = @@q
+      t = t &+ 16 if q == 201_u8
+    end
+    t
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(A.sum)

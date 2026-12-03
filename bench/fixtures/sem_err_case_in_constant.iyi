@@ -1,0 +1,16 @@
+# A constant value as an exhaustive case's pattern (exhaustiveness_checker.cr:219-226).
+struct Int32
+  def ===(other : Int32) : Bool
+    true
+  end
+end
+
+LIMIT = 1
+
+def number : Int32
+  2
+end
+
+case number
+in LIMIT then 1
+end

@@ -1,0 +1,15 @@
+# An alias of a proc type is a function, which no impl can target.
+trait Show
+  abstract def show : String
+end
+
+struct Box(T)
+end
+
+alias Fixed = Int32 -> String
+
+impl Show for Fixed
+  def show : String
+    "shown"
+  end
+end

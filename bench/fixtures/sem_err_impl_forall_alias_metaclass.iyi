@@ -1,0 +1,18 @@
+# An alias of a metaclass is that metaclass, Box(Int32).class, not a generic.
+trait Show
+  abstract def show : String
+end
+
+struct Box(T)
+end
+
+struct Pair(A, B)
+end
+
+alias M = Box(Int32).class
+
+impl Show for M(T) forall T
+  def show : String
+    "shown"
+  end
+end

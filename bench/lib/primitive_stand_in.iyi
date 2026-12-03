@@ -15,8 +15,7 @@ module bench/lib/primitive_stand_in
 
 import compiler/syntax/ast::{ASTNode, Arg, Def, Expressions, Metaclass, Path, Primitive, Self, Splat}
 import compiler/semantic/top_level::{GenericClassType, NonGenericClassType, SemanticProgram}
-import compiler/semantic/main_visitor::{MainVisitor}
-pub def stand_in_primitive_types(root : ASTNode, prog : SemanticProgram, mv : MainVisitor) : Nil
+pub def stand_in_primitive_types(root : ASTNode, prog : SemanticProgram) : Nil
   int_names = ["Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128"]
   int_names.each do |tn|
     owner = prog.lookup_type_node(Path.new(tn), prog).as(NonGenericClassType)

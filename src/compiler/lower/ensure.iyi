@@ -15,7 +15,7 @@ import compiler/ir/function::{Function, Global}
 import compiler/ir/inst::{Block, CallConv, Op}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
-import compiler/lower/cast::{clear_value_holes, type_id_of_value, union_temp}
+import compiler/lower/cast::{clear_value_holes, store_indirect_value, type_id_of_value, union_temp}
 import compiler/lower/context::{LowerContext, Lowerer}
 import compiler/lower/fun::{visit_node}
 import compiler/lower/helpers::{abi_name, at_terminator?, llvm_nil, load_aligned, store_aligned, windows_personality_fun}
@@ -34,6 +34,12 @@ pub def preserve_across_ensure(low : Lowerer, value : Value?, type : Type?) : Va
   return value unless passed_by_value?(t) && v.type.pointer?
   ir = low.typer.llvm_type(t)
   copy = low.alloca(ir, "")
+  # Hosted `store_value value, type, copy, fresh: true` (exception.cr:386): a value passed indirectly is copied
+  # through memory into the fresh slot.
+  if low.typer.passed_indirectly?(t)
+    store_indirect_value(low, v, t, copy, true)
+    return copy
+  end
   store_aligned(low, load_aligned(low, ir, v), copy)
   clear_value_holes(low, copy, t)
   copy

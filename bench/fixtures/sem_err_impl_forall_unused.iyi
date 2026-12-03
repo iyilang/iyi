@@ -1,0 +1,8 @@
+trait Show
+end
+
+struct Box(T)
+end
+
+impl Show for Box(U) forall U, V
+end

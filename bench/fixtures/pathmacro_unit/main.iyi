@@ -1,0 +1,6 @@
+import unitm
+
+# A macro a module unit leaves unmarked, called through the unit's path from outside the unit: hosted
+# semantic_visitor.cr:2096-2104 refuses the statement in the outside wording ("Only what a module marks `pub` is
+# reachable from outside it"); sem_err_unexported_path_macro is the call from inside it.
+Unitm.twice(2)

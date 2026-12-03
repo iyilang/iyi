@@ -1,0 +1,31 @@
+module Mapper(T)
+  def best(& : T -> U) : Tuple(T, U) forall U
+    k = yield first
+    {first, k}
+  end
+end
+
+struct Holder(T)
+  include Mapper(Array(T))
+
+  def initialize(@value : T)
+  end
+
+  def first : Array(T)
+    [@value]
+  end
+end
+
+struct Other(V)
+  include Mapper(V)
+
+  def initialize(@value : V)
+  end
+
+  def first : V
+    @value
+  end
+end
+
+b = Holder(Int32).new(42).best { |e| "x" }
+c = Other(Int32).new(42).best { |e| "x" }

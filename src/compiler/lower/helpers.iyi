@@ -9,7 +9,7 @@ module compiler/lower/helpers
 # Helpers the core does not call yet (the call and cast families, the string and
 # symbol constants) are not here: each is ported by the slice that reads it.
 
-import compiler/ir/inst::{Block, CallAux, CallConv, Inst}
+import compiler/ir/inst::{Attribute, Block, CallAux, CallConv, Inst}
 import compiler/ir/values::{Value}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/lower/pending::{refuse_port}
@@ -19,6 +19,24 @@ import compiler/syntax/ast::{ASTNode, Call, Cast, ClassDef, Def, FunDef, ModuleD
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{LibFun, NoReturnType}
+
+# The hosted `Iyi.symbol_text` (util.cr:59): a text someone else chose, written into a symbol with `%`, `@` and
+# `^` escaped, so that the join `^` is never the text's.
+pub def symbol_text(text : String) : String
+  String.build do |str|
+    text.each_char do |char|
+      if char == '%'
+        str << "%25"
+      elsif char == '@'
+        str << "%40"
+      elsif char == '^'
+        str << "%5E"
+      else
+        str << char.to_s
+      end
+    end
+  end
+end
 
 # The hosted `Program#raise_overflow_name` uses the runtime ABI prefix.
 pub def raise_overflow_name(low : Lowerer) : String
@@ -394,4 +412,25 @@ private class CastScan < Visitor
     end
     true
   end
+end
+
+# The hosted `declare_thread_local_fun` (codegen.cr:1784-1798): the main module's accessor `*Owner::name`, void, taking the
+# pointer to the pointer to store the global's address in. Internal and noinline, as the hosted function is. Defined the
+# first time the variable is read, and reused after that.
+pub def thread_local_accessor(low : Lowerer, name : String, global : Global) : Function
+  fun_name = "*" + name
+  if existing = low.module.get_function?(fun_name)
+    return existing.as(Function)
+  end
+  saved = low.enter_main
+  ptr = low.module.types.ptr
+  fun_type = low.module.types.func([ptr] of IrType, low.module.types.void)
+  fn = low.begin_main_function(fun_name, fun_type, false)
+  fn.linkage = Linkage::Internal
+  fn.attrs << Attribute.new("noinline", 0_u64, nil, nil)
+  store_aligned(low, global, fn.param(0))
+  low.builder.ret_void
+  low.finish_main_function
+  low.leave_main(saved)
+  fn
 end

@@ -304,7 +304,7 @@ prove_mutation 'a class variable claim outlives the declaration it precedes' "$R
   '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop) || node.is_a?(Assign) || @exp_nest > 0' -- check_site_mutation class_var_claim unproven m-stale-cvar || exit 1
 prove_mutation 'a claim outlives a statement that is not a declaration' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(Call) && node.as(Call).expanded' \
-  '    return if node.is_a?(Call)' -- check_site_mutation claim_dropped unproven m-claim-call || exit 1
+  '    return if node.is_a?(Call) || @exp_nest > 0' -- check_site_mutation claim_dropped unproven m-claim-call || exit 1
 prove_mutation 'a claim is dropped by a call a macro expanded' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(Call) && node.as(Call).expanded' '    nil' -- check_site_mutation claim_macro_call as-written m-claim-expanded || exit 1
 prove_mutation 'a claim is dropped by macro code' "$REPO/src/compiler/semantic/top_level.iyi" \

@@ -350,14 +350,14 @@ prove_mutation "lazy initializer ignores the once flag" "$REPO/bench/fixtures/lo
 prove_mutation "a class variable without an initialiser gets an internal global, not hosted's external one" "$REPO/src/compiler/lower/class_var.iyi" \
   $'  global.linkage = Linkage::External\n  global.initializer = low.builder.const_zero(ir)' \
   $'  global.linkage = Linkage::Internal\n  global.initializer = low.builder.const_zero(ir)' -- lowglob_check || status=1
-# A nil value is no initializer (lowglob_cvar_nil_order, _nil_tls): the global is declared at the first read.
+# A nil value is no initializer (lowglob_cvar_nilable_order, _nilable_tls_nil): the global is declared at the first read.
 prove_mutation "a nil-valued class variable's global is declared at its declaration, not at its first read" "$REPO/src/compiler/lower/class_var.iyi" \
   $'  if init.nil? || init.is_a?(NilLiteral)\n    return\n  end\n  node = init.as(ASTNode)' \
   $'  if init.nil? || init.is_a?(NilLiteral)\n    class_var_global(low, cvar) unless init.nil?\n    return\n  end\n  node = init.as(ASTNode)' -- lowglob_check || status=1
 prove_mutation "a nilable union declared with no value is refused, not its zero union" "$REPO/src/compiler/lower/class_var.iyi" \
   "  if !(init.nil? || init.is_a?(NilLiteral)) || !cvar.type.is_a?(MixedUnionType)" \
   "  if !init.is_a?(NilLiteral) || !cvar.type.is_a?(MixedUnionType)" \
-  -- lowglob_check lowglob_cvar_nil_order '^lower: class variable @@w is declared without an initialiser and is not a nilable reference, proc or union: its zero value is not ported yet \(hosted class_var\.cr: declare_class_var\)$' || status=1
+  -- lowglob_check lowglob_cvar_nilable_order '^lower: class variable @@w is declared without an initialiser and is not a nilable reference, proc or union: its zero value is not ported yet \(hosted class_var\.cr: declare_class_var\)$' || status=1
 prove_mutation "a pointer class variable is refused" "$REPO/src/compiler/lower/class_var.iyi" \
   "  if !(ir.int? || ir.float? || ir.pointer?)" "  if !(ir.int? || ir.float?)" -- lowglob_check lowglob_cvar_pointer '^lower: class variable @@ptr has an unsupported non-scalar type \(hosted class_var\.cr: initialize_class_var\)$' || status=1
 # A generic class's variable is its generic type's (lowglob_cvar_generic_instance): named G(T)::g, and found from an instance.

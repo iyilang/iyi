@@ -126,6 +126,7 @@ bench/fixtures/lower_fun_main.iyi
 bench/fixtures/lower_fun_nil.iyi
 bench/fixtures/lower_fun_unused.iyi
 bench/fixtures/lower_headed_prelude/iyi/prelude.iyi
+bench/fixtures/lower_heredoc_lines.iyi
 bench/fixtures/lower_macro_declarations.iyi
 bench/fixtures/lower_macro_expansions.iyi
 bench/fixtures/lower_macro_local_call.iyi
@@ -219,7 +220,6 @@ bench/fixtures/native_copy_fill/benchmark.iyi
 bench/fixtures/native_elf/addr_main.iyi
 bench/fixtures/native_obj/extern_globals.iyi
 bench/fixtures/native_obj/macho/narrow_access.iyi
-bench/fixtures/norm_string_interpolation.iyi
 bench/fixtures/pipeline_folded_branch_paths.iyi
 bench/fixtures/pipeline_forall_new.iyi
 bench/fixtures/pipeline_forall_new_broken.iyi
@@ -284,7 +284,6 @@ bench/fixtures/semtx_lit_case_types.iyi
 bench/fixtures/semtx_lit_case_var.iyi
 bench/fixtures/semtx_lit_enum_members.iyi
 bench/fixtures/semtx_lit_hash_named.iyi
-bench/fixtures/semtx_lit_interp_adjacent.iyi
 bench/fixtures/semtx_lit_select_else.iyi
 bench/fixtures/semtx_lit_select_forms.iyi
 bench/fixtures/semtx_lit_select_names.iyi

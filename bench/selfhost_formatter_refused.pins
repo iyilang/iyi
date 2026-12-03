@@ -166,6 +166,7 @@ bench/fixtures/lower_union_consumers.iyi
 bench/fixtures/lower_wide_literal.iyi
 bench/fixtures/lowglob_cvar_lazy.iyi
 bench/fixtures/lowglob_cvar_lazy_aggregate.iyi
+bench/fixtures/lowglob_cvar_lazy_inherited.iyi
 bench/fixtures/lowglob_cvar_lazy_ir.iyi
 bench/fixtures/lowglob_cvar_nilable_proc.iyi
 bench/fixtures/lowglob_type_path.iyi

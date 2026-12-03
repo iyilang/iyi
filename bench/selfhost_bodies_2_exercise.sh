@@ -1014,6 +1014,9 @@ fi
 body_prove prove_mutation "a private type after a path's first name is refused" "$REPO/src/compiler/semantic/top_level.iyi" \
   '      return target if item && item.private?' \
   '      return target if false' -- typecheck_at_expected bodies_private_type_path.iyi || status=1
+body_prove prove_mutation "a definition probe's own path to a private type is not the program's" "$MAIN_VISITOR" \
+  '    if !node.iyi_synthetic && (hidden = @program.private_path_target?(node, @current_type))' \
+  '    if hidden = @program.private_path_target?(node, @current_type)' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a private constant after a path's first name is refused" "$REPO/src/compiler/semantic/top_level.iyi" \
   '      return target if item && item.private?' \
   '      return target if item && item.private? && !item.const?' -- typecheck_at_expected bodies_private_const_path.iyi || status=1
@@ -1035,9 +1038,15 @@ body_prove prove_mutation "a module's body expands Object's macros" "$REPO/src/c
 body_prove prove_mutation "a private getter a module writes is refused with a receiver" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if scope_instance.is_a?(ModuleType) && hosted_module?(scope_instance.as(ModuleType))' \
   '    if false' -- typecheck_at_expected bodies_module_getter_private.iyi || status=1
+body_prove prove_mutation "a bare undefined name may have meant a local variable" "$MAIN_VISITOR" \
+  '      kind = args.empty? && !call_node.has_parentheses ? "undefined local variable or method" : "undefined method"' \
+  '      kind = "undefined method"' -- typecheck_at_expected bodies_undefined_bare.iyi || status=1
 body_prove prove_mutation "previous_def types the def its enclosing def redefined" "$MAIN_VISITOR" \
   '      return visit_previous_def(node)' \
   '      nil' -- typecheck_at_expected bodies_previous_def_private_new.iyi || status=1
+body_prove prove_mutation "a def previous_def reaches is not a recursive call of the def that redefined it" "$MAIN_VISITOR" \
+  '    key = key + "|redefines=#{redefined}" if redefined > 0' \
+  '    nil' -- typecheck_at_expected bodies_previous_def_private_new.iyi || status=1
 body_prove prove_mutation_all "a def instance keeps the def its written def redefined" "$MAIN_VISITOR" \
   '      instantiated_def.previous = target_def.previous' \
   '      instantiated_def.previous = nil' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1

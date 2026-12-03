@@ -2902,7 +2902,8 @@ pub class MainVisitor < TypeNodeHost
         end
       end
     end
-    if hidden = @program.private_path_target?(node, @current_type)
+    # A definition probe names a def's owner by its full name (definition_typing.iyi); the program never wrote it.
+    if !node.iyi_synthetic && (hidden = @program.private_path_target?(node, @current_type))
       # Hosted call_error.cr:57-63: a module unit's unmarked type is closed by R-2's wall, any other by `private`.
       unit = hidden.namespace
       if unit.is_a?(ModuleType) && unit.as(ModuleType).iyi_unit
@@ -5172,6 +5173,15 @@ pub class MainVisitor < TypeNodeHost
     if owner = @program.def_owner(target_def)
       key = key + "^#{owner.full_name}"
     end
+    # Hosted keys a typed def by the def itself (call.cr DefInstanceKey's def_object_id). A def `previous_def` reaches
+    # has the signature of the def that redefined it, so the number of defs it redefined tells the two apart.
+    redefined = 0
+    earlier = target_def.previous
+    while e = earlier
+      redefined += 1
+      earlier = e.previous
+    end
+    key = key + "|redefines=#{redefined}" if redefined > 0
     if blk = block
       key = key + block_key(target_def, blk, call_node)
     end

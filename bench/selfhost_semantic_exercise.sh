@@ -581,10 +581,13 @@ check_enum_errors_diverge() {
 # `private`, or left unmarked in a module unit, which the unit's own words name (R-2), from inside the unit
 # (sem_err_unexported_path_macro) or from a file that imports it (pathmacro_unit/main.iyi). The path may be an alias
 # (sem_err_alias_path_macro) and the macro an included module's (sem_err_included_path_macro). The top-level pass
-# refuses a statement (the sem_err_ fixtures, also in section 4) and the typing a call in a def body
-# (pathmacro_*_in_def, whose hosted dump begins with the "instantiating 'run()'" trace line, so the message compared
-# is the one the hosted build prints). path_macro_errors_agree DRIVER: 0 when the driver refuses every fixture with
-# the hosted message, 1 when it accepts one or words it otherwise, 2 when hosted accepts one.
+# refuses those statements; a path macro it did not expand, because the type or its macro is declared below the
+# statement, the main pass refuses as a macro defined later (hosted semantic_visitor.cr:2117-2122): beside a class
+# method of its name (sem_err_late_path_macro), in a reopening after the def (sem_err_reopened_path_macro) or in a
+# parent's (sem_err_inherited_late_path_macro). The sem_err_ fixtures are also in section 4. The typing refuses a call
+# in a def body (pathmacro_*_in_def, whose hosted dump begins with the "instantiating 'run()'" trace line, so the
+# message compared is the one the hosted build prints). path_macro_errors_agree DRIVER: 0 when the driver refuses
+# every fixture with the hosted message, 1 when it accepts one or words it otherwise, 2 when hosted accepts one.
 path_macro_errors_agree() {
   local fixture expected actual
   for fixture in "$REPO"/bench/fixtures/sem_err_*_path_macro.iyi "$REPO"/bench/fixtures/pathmacro_*_in_def.iyi "$REPO"/bench/fixtures/pathmacro_unit/main.iyi; do
@@ -1397,6 +1400,21 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a call outside the unit is refused in the words for one inside it" "$SEM" \
   "    return false if current.is_a?(SemanticProgram)" \
   "    return true if current.is_a?(SemanticProgram)" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A `Foo.mac` statement the top-level pass read before Foo or its macro was declared (sem_err_late_path_macro,
+# sem_err_reopened_path_macro, sem_err_inherited_late_path_macro) is refused by the main pass: without the record the
+# main pass expands the macro, and without the check it expands it though the record is there.
+prove_mutation "the top-level pass does not record a path call it expands no macro for" "$SEM" \
+  "    @program.late_macro_calls[node] = @current_type if node.obj.nil? || node.obj.is_a?(Path)" \
+  "    @program.late_macro_calls[node] = @current_type if node.obj.nil?" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the typing expands a path macro defined after its top-level call" "$SEM_MAIN" \
+  "          if @program.late_macro_calls.has_key?(node)" \
+  "          if false" \
   -- check_path_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

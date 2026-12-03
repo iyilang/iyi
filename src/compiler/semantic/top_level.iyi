@@ -2237,9 +2237,9 @@ pub class SemanticProgram < NonGenericModuleType
   getter file_modules : Hash(String, FileModule) = Hash(String, FileModule).new
   # The private scope each private top-level def (and each typed clone of one) was declared in, by node id.
   @private_def_scopes : Hash(UInt64, FileModule) = Hash(UInt64, FileModule).new
-  # Hosted SemanticVisitor#expand_macro (semantic_visitor.cr:2117-2122): each receiverless call the declaration pass
-  # read in top-level code without finding a macro for it, with the type it is written in. A macro the main pass finds
-  # for one of them is defined after the call, which is refused.
+  # Hosted SemanticVisitor#expand_macro (semantic_visitor.cr:2117-2122): each call on no receiver or on a type's path
+  # (`Foo.mac`) the declaration pass read in top-level code without finding a macro for it, with the type it is
+  # written in. A macro the main pass finds for one of them is defined after the call, which is refused.
   getter late_macro_calls : NodeMap(ModuleType) = NodeMap(ModuleType).new
 
   # Hosted Program#file_module: the private scope of *filename*, made on first use.
@@ -7575,7 +7575,7 @@ pub class TopLevelVisitor < Visitor
       return false
     end
     return false if expand_top_level_macro?(node)
-    @program.late_macro_calls[node] = @current_type if node.obj.nil?
+    @program.late_macro_calls[node] = @current_type if node.obj.nil? || node.obj.is_a?(Path)
     # Hosted `!expand_macro(node, first_pass: true)` (2775-2786): a call that is not a macro has its receiver, arguments
     # and block read here too, so a macro defined above is expanded wherever top-level code calls it.
     if obj = node.obj

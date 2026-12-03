@@ -52,9 +52,15 @@ bench/fixtures/expr_operators.iyi
 bench/fixtures/expr_precedence.iyi
 bench/fixtures/expr_ranges_and_tuples.iyi
 bench/fixtures/expr_variables_and_paths.iyi
+bench/fixtures/formatter_args_comments.fixture
 bench/fixtures/formatter_assign_if.iyi
+bench/fixtures/formatter_backslash_assign.fixture
+bench/fixtures/formatter_binop_wrap.fixture
 bench/fixtures/formatter_branch_comment.iyi
+bench/fixtures/formatter_call_args_newline.fixture
+bench/fixtures/formatter_control_values.fixture
 bench/fixtures/formatter_enum_body.fixture
+bench/fixtures/formatter_heredoc_lines.fixture
 bench/fixtures/formatter_ivar_and_semicolons.iyi
 bench/fixtures/formatter_macro_backslash.fixture
 bench/fixtures/formatter_macro_def.fixture
@@ -64,6 +70,7 @@ bench/fixtures/formatter_macro_if_branches.fixture
 bench/fixtures/formatter_macro_if_def.iyi
 bench/fixtures/formatter_macro_if_nested.iyi
 bench/fixtures/formatter_proc_literal.iyi
+bench/fixtures/formatter_string_continuation.fixture
 bench/fixtures/formatter_tuple_type.iyi
 bench/fixtures/formatter_wrapping_operators.iyi
 bench/fixtures/fwd_generic_probe.iyi
@@ -125,6 +132,7 @@ bench/fixtures/lowcall_block_nil_if_read.iyi
 bench/fixtures/lowcall_block_nil_upcast.iyi
 bench/fixtures/lowcall_block_nilable_rw.iyi
 bench/fixtures/lowcall_block_noreturn_break.iyi
+bench/fixtures/lowcall_block_pair.iyi
 bench/fixtures/lowcall_block_return.iyi
 bench/fixtures/lowcall_block_return_def.iyi
 bench/fixtures/lowcall_block_return_if.iyi
@@ -256,6 +264,7 @@ bench/fixtures/lowcast_proc_result.iyi
 bench/fixtures/lowcast_reference_union_virtual.iyi
 bench/fixtures/lowcast_struct_union.iyi
 bench/fixtures/lowcast_struct_union_nil.iyi
+bench/fixtures/lowcast_tuple_narrow.iyi
 bench/fixtures/lowcast_tuple_parser_shape.iyi
 bench/fixtures/lowcast_tuple_upcast.iyi
 bench/fixtures/lowcast_union_realign.iyi
@@ -378,6 +387,7 @@ bench/fixtures/lower_pointerof_proc_arg.iyi
 bench/fixtures/lower_probe_reuse.iyi
 bench/fixtures/lower_proc_class_scope.iyi
 bench/fixtures/lower_proc_implicit_self.iyi
+bench/fixtures/lower_proc_yielded_blocks.iyi
 bench/fixtures/lower_responds_receiver.iyi
 bench/fixtures/lower_return.iyi
 bench/fixtures/lower_return_bare.iyi
@@ -406,6 +416,8 @@ bench/fixtures/lower_typedecl.iyi
 bench/fixtures/lower_typedecl_nil.iyi
 bench/fixtures/lower_typeof.iyi
 bench/fixtures/lower_uint64_big.iyi
+bench/fixtures/lower_union_block_jumps.iyi
+bench/fixtures/lower_union_consumers.iyi
 bench/fixtures/lower_union_dispatch_block.iyi
 bench/fixtures/lower_union_read.iyi
 bench/fixtures/lower_unit_module_order.iyi
@@ -691,6 +703,7 @@ bench/fixtures/norm_defer.iyi
 bench/fixtures/norm_group.iyi
 bench/fixtures/norm_op_assign.iyi
 bench/fixtures/norm_recover.iyi
+bench/fixtures/norm_string_interpolation.iyi
 bench/fixtures/norm_super.iyi
 bench/fixtures/norm_unless.iyi
 bench/fixtures/norm_until.iyi
@@ -939,6 +952,7 @@ bench/fixtures/sem_err_impl_non_trait.iyi
 bench/fixtures/sem_err_impl_orphan.iyi
 bench/fixtures/sem_err_impl_orphan_foreign_type.iyi
 bench/fixtures/sem_err_impl_orphan_no_module.iyi
+bench/fixtures/sem_err_impl_requirement_block_arity.iyi
 bench/fixtures/sem_err_impl_requirement_class.iyi
 bench/fixtures/sem_err_impl_requirement_generic_instance.iyi
 bench/fixtures/sem_err_impl_requirement_generic_target.iyi
@@ -1062,6 +1076,7 @@ bench/fixtures/semclos_literal_block.iyi
 bench/fixtures/semclos_literal_changing.iyi
 bench/fixtures/semclos_literal_loop.iyi
 bench/fixtures/semclos_literal_mutable.iyi
+bench/fixtures/semclos_literal_order.iyi
 bench/fixtures/semclos_literal_self.iyi
 bench/fixtures/semclos_local.iyi
 bench/fixtures/semclos_macro_capture.iyi
@@ -1198,6 +1213,7 @@ bench/fixtures/semtx_lit_def_defaults.iyi
 bench/fixtures/semtx_lit_hash_complex.iyi
 bench/fixtures/semtx_lit_hash_plain.iyi
 bench/fixtures/semtx_lit_hash_typed.iyi
+bench/fixtures/semtx_lit_interp_adjacent.iyi
 bench/fixtures/semtx_lit_interp_plain.iyi
 bench/fixtures/semtx_lit_or_forms.iyi
 bench/fixtures/semtx_lit_proc_body.iyi
@@ -1233,6 +1249,7 @@ bench/fixtures/spawnshare_process.iyi
 bench/fixtures/stub_refused.iyi
 bench/fixtures/syntax_call_arg_starts.iyi
 bench/fixtures/syntax_control_keyword_names.iyi
+bench/fixtures/syntax_heredoc_lines.iyi
 bench/fixtures/syntax_index_tuples_and_keyword_names.iyi
 bench/fixtures/syntax_macro_escaped_close.iyi
 bench/fixtures/syntax_proc_literals.iyi
@@ -1289,6 +1306,7 @@ bench/selfhost_ensure_refusal.iyi
 bench/selfhost_ensure_targets.iyi
 bench/selfhost_formatter_exercise.iyi
 bench/selfhost_front_cache_probe.iyi
+bench/selfhost_llvm_exercise.iyi
 bench/selfhost_loader_if_exercise.iyi
 bench/selfhost_lower_asm_exercise.iyi
 bench/selfhost_lower_calls_exercise.iyi
@@ -1307,9 +1325,11 @@ bench/selfhost_semantic_types_exercise.iyi
 bench/selfhost_tuple_index_cache_exercise.iyi
 bench/selfhost_type_id_fork_probe.iyi
 bench/selfhost_type_lookup_probe.iyi
+src/compiler/backend/backend.iyi
 src/compiler/backend/llvm/emit.iyi
 src/compiler/backend/native.iyi
 src/compiler/command/execute.iyi
+src/compiler/compiler.iyi
 src/compiler/foundation/enums.iyi
 src/compiler/foundation/errors.iyi
 src/compiler/foundation/string_pool.iyi
@@ -1327,14 +1347,19 @@ src/compiler/ir/opt/prove.iyi
 src/compiler/ir/opt/sroa.iyi
 src/compiler/llvm.iyi
 src/compiler/llvm/context.iyi
+src/compiler/llvm/llvm.iyi
 src/compiler/llvm/module.iyi
+src/compiler/llvm/pass_manager.iyi
+src/compiler/loader.iyi
 src/compiler/lower/abi/aarch64.iyi
 src/compiler/lower/asm.iyi
 src/compiler/lower/block.iyi
+src/compiler/lower/call.iyi
 src/compiler/lower/cast.iyi
 src/compiler/lower/class_var.iyi
 src/compiler/lower/closure.iyi
 src/compiler/lower/cond.iyi
+src/compiler/lower/const.iyi
 src/compiler/lower/context.iyi
 src/compiler/lower/ensure.iyi
 src/compiler/lower/fun.iyi
@@ -1355,6 +1380,7 @@ src/compiler/lower/unions.iyi
 src/compiler/macros/ast.iyi
 src/compiler/macros/confinement.iyi
 src/compiler/macros/interpreter.iyi
+src/compiler/macros/macro_parser.iyi
 src/compiler/macros/site_scan.iyi
 src/compiler/macros/type_facts.iyi
 src/compiler/native/aarch64/abi.iyi
@@ -1399,6 +1425,7 @@ src/compiler/native/thread_locals.iyi
 src/compiler/native/wasm/leb.iyi
 src/compiler/native/wasm/module.iyi
 src/compiler/platform/flags.iyi
+src/compiler/platform/linker.iyi
 src/compiler/semantic/call.iyi
 src/compiler/semantic/call_error.iyi
 src/compiler/semantic/call_nodes.iyi

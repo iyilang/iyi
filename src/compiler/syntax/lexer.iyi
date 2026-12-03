@@ -104,6 +104,10 @@ pub class Lexer
   # so that a lookahead can put back the ones it read (location_place).
   property location_marks : Array(LocMark)? = nil
   @mark_index : Int32 = 0
+  # How many heredoc openers on the current line still wait for their bodies (hosted's lexer `heredocs`):
+  # the parser and the formatter read the bodies at the NEWLINE that ends the opener's line, so that
+  # NEWLINE stays one line break (the next line is the first body's text).
+  property heredocs_waiting : Int32 = 0
   getter source : String
 
   @pos : Int32
@@ -1352,6 +1356,7 @@ pub class Lexer
   end
 
   private def consume_newlines
+    return unless @heredocs_waiting == 0
     while true
       if current_char == '\n'
         next_char
@@ -2151,6 +2156,12 @@ pub class Lexer
     @token.delimiter_state = delimiter_state
 
     start_pos = current_pos
+    # Hosted: a heredoc's body is read after the NEWLINE that ends its opener's line (or the line of the
+    # heredoc before it), so an empty body's terminator comes first.
+    if @token.type == TokenKind::NEWLINE && delimiter_state.kind == DelimiterKind::HEREDOC && check_heredoc_end(delimiter_state)
+      set_token_raw_from_start(start_pos)
+      return @token
+    end
     str_end = delimiter_state.the_end
     str_nest = delimiter_state.nest
     open_count = delimiter_state.open_count
@@ -2159,7 +2170,15 @@ pub class Lexer
     when '\0'
       raise_unterminated_quoted(delimiter_state)
     when str_end[0]
-      # Check if multi-char delimiter (heredoc)
+      if delimiter_state.kind == DelimiterKind::HEREDOC
+        # A heredoc ends only at its terminator's own line (check_heredoc_end): hosted's end is a String there,
+        # which its Char case never matches, so a body's `A` (or `USAGE` within a line) is text.
+        next_char
+        next_string_token_noescape(delimiter_state)
+        @token.value = string_range(start_pos)
+        set_token_raw_from_start(start_pos)
+        return @token
+      end
       if str_end.bytesize > 1
         if matches_string?(str_end)
           advance_bytes(str_end.bytesize)

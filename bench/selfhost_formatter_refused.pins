@@ -83,7 +83,6 @@ bench/fixtures/lowasm_reg_out.iyi
 bench/fixtures/lowasm_svc.iyi
 bench/fixtures/lowasm_tied.iyi
 bench/fixtures/lowasm_yield.iyi
-bench/fixtures/lowcall_block_pair.iyi
 bench/fixtures/lowcall_clib_intrinsics.iyi
 bench/fixtures/lowcall_dispatch_free_vars.iyi
 bench/fixtures/lowcall_dispatch_virtual_global_shadow.iyi
@@ -138,6 +137,7 @@ bench/fixtures/lower_fun_main.iyi
 bench/fixtures/lower_fun_nil.iyi
 bench/fixtures/lower_fun_unused.iyi
 bench/fixtures/lower_headed_prelude/iyi/prelude.iyi
+bench/fixtures/lower_heredoc_lines.iyi
 bench/fixtures/lower_indirect_argument.iyi
 bench/fixtures/lower_indirect_block.iyi
 bench/fixtures/lower_indirect_calls.iyi
@@ -157,12 +157,9 @@ bench/fixtures/lower_preempt_off.iyi
 bench/fixtures/lower_preempt_prelude/iyi/prelude.iyi
 bench/fixtures/lower_proc_literal.iyi
 bench/fixtures/lower_proc_same_line.iyi
-bench/fixtures/lower_proc_yielded_blocks.iyi
 bench/fixtures/lower_static_array_return.iyi
 bench/fixtures/lower_string_fields.iyi
 bench/fixtures/lower_tuple_local.iyi
-bench/fixtures/lower_union_block_jumps.iyi
-bench/fixtures/lower_union_consumers.iyi
 bench/fixtures/lower_wide_literal.iyi
 bench/fixtures/lowglob_cvar_lazy.iyi
 bench/fixtures/lowglob_cvar_lazy_aggregate.iyi
@@ -283,6 +280,7 @@ bench/fixtures/sem_generic_types.iyi
 bench/fixtures/semcall_default_scope.iyi
 bench/fixtures/semcall_default_wrapper.iyi
 bench/fixtures/semcall_lib.iyi
+bench/fixtures/semcall_overloads.iyi
 bench/fixtures/semclos_literal_order.iyi
 bench/fixtures/semdecl_classvar_generic.iyi
 bench/fixtures/semdecl_ivar_order.iyi
@@ -316,7 +314,6 @@ bench/fixtures/semtx_lit_case_types.iyi
 bench/fixtures/semtx_lit_case_var.iyi
 bench/fixtures/semtx_lit_enum_members.iyi
 bench/fixtures/semtx_lit_hash_named.iyi
-bench/fixtures/semtx_lit_interp_adjacent.iyi
 bench/fixtures/semtx_lit_select_else.iyi
 bench/fixtures/semtx_lit_select_forms.iyi
 bench/fixtures/semtx_lit_select_names.iyi
@@ -343,7 +340,6 @@ bench/fixtures/types_tuples.iyi
 bench/fixtures/types_unions.iyi
 bench/fixtures/wait_lowconst_call_operand.iyi
 bench/fixtures/wait_lower_pointerof_lib_var.iyi
-bench/selfhost_iyimod_exercise.iyi
 bench/selfhost_normalizer_exercise.iyi
 bench/selfhost_parser_exercise.iyi
 bench/selfhost_semantic_math_exercise.iyi

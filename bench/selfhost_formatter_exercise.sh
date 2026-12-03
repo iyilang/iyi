@@ -20,6 +20,7 @@ fi
 IYI="$REPO/bin/iyi"
 . "$REPO/bench/lib/mutation.sh" || exit 1
 FMT="$REPO/src/compiler/tools/formatter.iyi"
+PARSER_SRC="$REPO/src/compiler/syntax/parser.iyi"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
@@ -47,6 +48,13 @@ CORPUS=(
   "bench/fixtures/formatter_multi_assign.fixture"
   "bench/fixtures/formatter_wrapping_operators.iyi"
   "bench/fixtures/formatter_require.fixture"
+  "bench/fixtures/formatter_call_args_newline.fixture"
+  "bench/fixtures/formatter_binop_wrap.fixture"
+  "bench/fixtures/formatter_control_values.fixture"
+  "bench/fixtures/formatter_backslash_assign.fixture"
+  "bench/fixtures/formatter_args_comments.fixture"
+  "bench/fixtures/formatter_heredoc_lines.fixture"
+  "bench/fixtures/formatter_string_continuation.fixture"
   "samples/iyi/calc.iyi"
   "samples/iyi/collections.iyi"
   "samples/iyi/derive.iyi"
@@ -288,6 +296,13 @@ sources.append("bench/fixtures/formatter_enum_body.fixture")
 sources.append("bench/fixtures/formatter_multi_assign.fixture")
 sources.append("bench/fixtures/formatter_macro_def.fixture")
 sources.append("bench/fixtures/formatter_macro_backslash.fixture")
+sources.append("bench/fixtures/formatter_call_args_newline.fixture")
+sources.append("bench/fixtures/formatter_binop_wrap.fixture")
+sources.append("bench/fixtures/formatter_control_values.fixture")
+sources.append("bench/fixtures/formatter_backslash_assign.fixture")
+sources.append("bench/fixtures/formatter_args_comments.fixture")
+sources.append("bench/fixtures/formatter_heredoc_lines.fixture")
+sources.append("bench/fixtures/formatter_string_continuation.fixture")
 sources = sorted(rel for rel in sources if planner.is_selfhost(rel))
 
 
@@ -908,8 +923,12 @@ run_fixture_proof "a break after a multiple assignment's = is joined" \
       old_indent = @indent" \
   "bench/fixtures/formatter_multi_assign.fixture"
 run_fixture_proof "a multiple assignment's if value is not aligned under its keyword" \
-  "      @indent = @column if @token.keyword?(Keyword::IF) || @token.keyword?(Keyword::CASE) || value.is_a?(MacroIf)" \
-  "      nil" \
+  "      if @token.keyword?(Keyword::IF) || @token.keyword?(Keyword::CASE) || value.is_a?(MacroIf)
+        @indent = @column
+        accept(value)" \
+  "      if false
+        @indent = @column
+        accept(value)" \
   "bench/fixtures/formatter_multi_assign.fixture"
 # The skip_space_or_newline calls before `=` and after `uninitialized` are hosted's, but no input reaches them
 # with anything to skip: write_token skips the spaces before `=`, write_keyword those after `uninitialized`,
@@ -926,6 +945,398 @@ run_fixture_proof "T[N] is written as StaticArray" \
   "    if node.suffix == Generic::Suffix::Bracket" \
   "    if false" \
   "bench/fixtures/formatter_multi_assign.fixture"
+# A call's arguments on their own lines and a line broken after a binary operator, as hosted writes them
+# (formatter_call_args_newline.fixture, formatter_binop_wrap.fixture).
+run_fixture_proof "a break after a call's ( is joined" \
+  "    skip_space(consume_newline: false)
+    if @token.type == TokenKind::NEWLINE
+      old_indent = @indent" \
+  "    skip_space(consume_newline: false)
+    if false
+      old_indent = @indent" \
+  "bench/fixtures/formatter_call_args_newline.fixture"
+run_fixture_proof "a break after a call argument's comma is joined" \
+  "          elsif @token.type == TokenKind::NEWLINE
+            old_indent = @indent
+            @indent = needed_indent
+            consume_newlines" \
+  "          elsif false
+            old_indent = @indent
+            @indent = needed_indent
+            consume_newlines" \
+  "bench/fixtures/formatter_call_args_newline.fixture"
+run_fixture_proof "a call's ) on its own line is joined" \
+  "    check(TokenKind::OP_RPAREN)
+    if ends_with_newline" \
+  "    check(TokenKind::OP_RPAREN)
+    if false" \
+  "bench/fixtures/formatter_call_args_newline.fixture"
+run_fixture_proof "a trailing comma before a call's ) on its own line is dropped" \
+  "      if @token.type == TokenKind::NEWLINE && has_newlines
+        write(\",\")" \
+  "      if false
+        write(\",\")" \
+  "bench/fixtures/formatter_call_args_newline.fixture"
+run_fixture_proof "the line a named argument breaks keeps a trailing space" \
+  "      elsif @token.type != TokenKind::NEWLINE
+        write(\" \")" \
+  "      else
+        write(\" \")" \
+  "bench/fixtures/formatter_call_args_newline.fixture"
+run_fixture_proof "a break before a &block argument is joined" \
+  "      if @token.type == TokenKind::NEWLINE
+        write_line
+        write_indent(needed_indent)
+        has_newlines = true" \
+  "      if false
+        write_line
+        write_indent(needed_indent)
+        has_newlines = true" \
+  "bench/fixtures/formatter_call_args_newline.fixture"
+run_fixture_proof "a break before a call's &.x block is joined" \
+  "          if wrote_newline || @token.type == TokenKind::NEWLINE" \
+  "          if wrote_newline" \
+  "bench/fixtures/formatter_call_args_newline.fixture"
+run_fixture_proof "a break after || or && is joined" \
+  "    if found_comment || @token.type == TokenKind::NEWLINE
+      if @inside_call_or_assign == 0
+        next_indent = @inside_cond == 0 ? @indent + 2 : @indent" \
+  "    if false
+      if @inside_call_or_assign == 0
+        next_indent = @inside_cond == 0 ? @indent + 2 : @indent" \
+  "bench/fixtures/formatter_binop_wrap.fixture"
+run_fixture_proof "a condition's wrapped && is indented two past the condition" \
+  "next_indent = @inside_cond == 0 ? @indent + 2 : @indent" \
+  "next_indent = @indent + 2" \
+  "bench/fixtures/formatter_binop_wrap.fixture"
+run_fixture_proof "an assigned value's wrapped || is not under its left side" \
+  "      @inside_call_or_assign = @inside_call_or_assign + 1
+      accept(node.value)" \
+  "      accept(node.value)" \
+  "bench/fixtures/formatter_binop_wrap.fixture"
+run_fixture_proof "a wrapped || inside a call's arguments is not under its left side" \
+  "    @inside_call_or_assign = @inside_call_or_assign + 1
+    unless node.args.empty?" \
+  "    unless node.args.empty?" \
+  "bench/fixtures/formatter_binop_wrap.fixture"
+run_fixture_proof "a block body inside an assigned call keeps the value's column" \
+  "    @inside_call_or_assign = 0
+    format_block_parts" \
+  "    format_block_parts" \
+  "bench/fixtures/formatter_binop_wrap.fixture"
+run_fixture_proof "a wrapped binary operator call ignores the assigned value's column" \
+  "          if @inside_call_or_assign == 0
+            next_indent = @indent + 2" \
+  "          if true
+            next_indent = @indent + 2" \
+  "bench/fixtures/formatter_binop_wrap.fixture"
+# Several values after return, next, break and yield, a def that yields, parameter lists on their lines and a
+# parameter's continuation (formatter_control_values.fixture). The parser makes one tuple of several values as
+# hosted's parse_control_expression does; the formatter writes them back as a list unless the source wrote the
+# tuple's braces. Keeping a single splat value out of a tuple is hosted's too, but the formatter writes `*a` either
+# way, so that condition has no proof here.
+CV="bench/fixtures/formatter_control_values.fixture"
+BA="bench/fixtures/formatter_backslash_assign.fixture"
+AC="bench/fixtures/formatter_args_comments.fixture"
+prove_mutation "several values after return keep only the first" "$PARSER_SRC" \
+  "    return first if a.size == 1 && !first.is_a?(Splat)" \
+  "    return first" \
+  -- check_fixture_mutation "$CV" || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+run_fixture_proof "several values after return are written with a tuple's braces" \
+  "      if exp.is_a?(TupleLiteral) && opening_curly_brace_count < leading_tuple_depth(exp)" \
+  "      if false" \
+  "$CV"
+run_fixture_proof "a second { after return is not counted" \
+  "      elsif b == 123_u8
+        if pos + 1 < source.bytesize" \
+  "      elsif false
+        if pos + 1 < source.bytesize" \
+  "$CV"
+run_fixture_proof "a {{ after return's { is counted as a tuple's" \
+  "          break if after == 123_u8 || after == 37_u8" \
+  "          nil" \
+  "$CV"
+run_fixture_proof "return( loses its parentheses" \
+  "    if @token.type == TokenKind::OP_LPAREN
+      has_parentheses = true" \
+  "    if false
+      has_parentheses = true" \
+  "$CV"
+run_fixture_proof "a space before return's ) is kept" \
+  "        skip_space if has_parentheses" \
+  "        nil" \
+  "$CV"
+run_fixture_proof "a wrapped value after return is not under its start" \
+  "    @inside_call_or_assign = @inside_call_or_assign + 1
+    result = format_args_simple(args, nil, @indent + 2, false)" \
+  "    result = format_args_simple(args, nil, @indent + 2, false)" \
+  "$CV"
+run_fixture_proof "yield( loses its parentheses" \
+  "    if @token.type == TokenKind::OP_LPAREN
+      format_parenthesized_args(node.exps)" \
+  "    if false
+      format_parenthesized_args(node.exps)" \
+  "$CV"
+run_fixture_proof "a yield's ) on its own line is joined" \
+  "    if @token.type == TokenKind::NEWLINE
+      ends_with_newline = true" \
+  "    if false
+      ends_with_newline = true" \
+  "$CV"
+run_fixture_proof "a def that yields gets no (&)" \
+  '      write("(&)")' \
+  "      nil" \
+  "$CV"
+run_fixture_proof "a def with parameters that yields gets no &" \
+  "    elsif yields
+      write_indent(@indent) if wrote_newline" \
+  "    elsif false
+      write_indent(@indent) if wrote_newline" \
+  "$CV"
+run_fixture_proof "a yield in a def's body is not seen" \
+  "    @found = true" \
+  "    nil" \
+  "$CV"
+run_fixture_proof "a yield in a def's macro code is not seen" \
+  "node.block_arg.nil? && (node.macro_yields || body_yields?(node.body))" \
+  "node.block_arg.nil? && body_yields?(node.body)" \
+  "$CV"
+run_fixture_proof "a parameter's lines do not continue from the column after (" \
+  "    @indent = @column + 1
+    write_token(TokenKind::OP_LPAREN)" \
+  "    write_token(TokenKind::OP_LPAREN)" \
+  "$CV"
+run_fixture_proof "a break after a def's ( is joined" \
+  "    if @token.type == TokenKind::NEWLINE
+      @indent = old_indent + 2" \
+  "    if false
+      @indent = old_indent + 2" \
+  "$CV"
+run_fixture_proof "a parameter list broken after ( loses its trailing comma" \
+  'write(",") if has_more || (wrote_newline && @token.type == TokenKind::OP_COMMA) || write_trailing_comma' \
+  'write(",") if has_more || (wrote_newline && @token.type == TokenKind::OP_COMMA)' \
+  "$CV"
+run_fixture_proof "a comment after a parameter's comma loses its line" \
+  "      if found_comment
+        just_wrote_newline = true" \
+  "      if false
+        just_wrote_newline = true" \
+  "$CV"
+run_fixture_proof "a yielding def's & follows the last parameter without a space" \
+  "    elsif @token.type == TokenKind::OP_RPAREN && has_more && !just_wrote_newline" \
+  "    elsif false" \
+  "$CV"
+run_fixture_proof "empty parameter parentheses are kept" \
+  "    if args.empty? && block_arg.nil? && double_splat.nil?" \
+  "    if false" \
+  "$CV"
+run_fixture_proof "a nested tuple's { opens {{" \
+  "    space_at_end = write_space_before_brace(!node.elements.empty?)" \
+  "    space_at_end = false" \
+  "$CV"
+run_fixture_proof "a hash's nested { opens {{" \
+  "    space_at_end = write_space_before_brace(!node.entries.empty?)" \
+  "    space_at_end = false" \
+  "$CV"
+run_fixture_proof "a %-literal after { opens {%" \
+  '       type == TokenKind::OP_PERCENT || @token.raw.starts_with?("%")' \
+  "       type == TokenKind::OP_PERCENT" \
+  "$CV"
+run_fixture_proof "a {{ after a tuple's { is written against it" \
+  "    if type == TokenKind::OP_LCURLY || type == TokenKind::OP_LCURLY_LCURLY || type == TokenKind::OP_LCURLY_PERCENT ||" \
+  "    if type == TokenKind::OP_LCURLY || type == TokenKind::OP_LCURLY_PERCENT ||" \
+  "$CV"
+# Backslash line continuations and a setter's or an index's value (formatter_backslash_assign.fixture).
+run_fixture_proof "a backslash line continuation is joined" \
+  '      if @token.passed_backslash_newline
+        write(write_comma ? ", " : " ")' \
+  '      if false
+        write(write_comma ? ", " : " ")' \
+  "$BA"
+run_fixture_proof "a backslash continuation's indent outlives its statement" \
+  "      accept_at(@indent, exp)
+      skip_space(consume_newline: false)" \
+  "      accept(exp)
+      skip_space(consume_newline: false)" \
+  "$BA"
+run_fixture_proof "a binary operator call's right side gets a space after a backslash" \
+  '          write(" ") unless passed_backslash_newline' \
+  '          write(" ")' \
+  "$BA"
+run_fixture_proof "a call's argument gets a space after a backslash" \
+  '      write(" ") unless passed_backslash_newline
+      skip_space
+      format_call_args(node, base_indent)' \
+  '      write(" ")
+      skip_space
+      format_call_args(node, base_indent)' \
+  "$BA"
+run_fixture_proof "a backslash after an argument's comma is kept" \
+  "        if @token.passed_backslash_newline
+          write_line" \
+  "        if false
+          write_line" \
+  "$BA"
+run_fixture_proof "a setter's wrapped value is not under its start" \
+  '      write(" ")
+      @inside_call_or_assign = @inside_call_or_assign + 1
+      accept(value)' \
+  '      write(" ")
+      accept(value)' \
+  "$BA"
+run_fixture_proof "a setter's value on the next line is joined" \
+  "  private def accept_assign_value_after_equals(value : ASTNode) : Nil
+    if @token.type == TokenKind::NEWLINE" \
+  "  private def accept_assign_value_after_equals(value : ASTNode) : Nil
+    if false" \
+  "$BA"
+run_fixture_proof "a setter's if value is not aligned under its keyword" \
+  "    elsif @token.keyword?(Keyword::IF) || @token.keyword?(Keyword::CASE) || value.is_a?(MacroIf)
+      write(\" \")
+      accept_at(@column, value)" \
+  "    elsif false
+      write(\" \")
+      accept_at(@column, value)" \
+  "$BA"
+run_fixture_proof "an index assignment's value bypasses the assigned value's rules" \
+  "        skip_space
+        accept_assign_value_after_equals(node.args.last)" \
+  "        skip_space
+        write(\" \")
+        accept(node.args.last)" \
+  "$BA"
+# The rest of hosted's backslash bookkeeping is ported as written but has no proof: equivalent mutants on every input
+# tried (formatter_backslash_assign.fixture's chained continuations). write_line clears the flag before skip_space adds
+# the indent, so its `unless @passed_backslash_newline` never sees it set; the flag resets in format_binary, the binary
+# operator call, skip_space(indent) and skip_space_or_newline(indent) all happen inside an indent that is restored
+# right after, as each statement's own is (accept_at). write_line's `@indent - 2` is seen where a parameter list's
+# line ends after a backslash break (`def g(a, \` / `b,` / `c)`).
+run_fixture_proof "a backslash continuation's indent outlives its line" \
+  '    @last_write = ""
+    if @passed_backslash_newline
+      @passed_backslash_newline = false
+      @indent = @indent - 2' \
+  '    @last_write = ""
+    if @passed_backslash_newline
+      @passed_backslash_newline = false' \
+  "$BA"
+run_fixture_proof "a backslash break between parameters shifts the def's body" \
+  "    # A backslash break between parameters ends with them: hosted's body is indented as without it.
+    @passed_backslash_newline = false" \
+  "    # A backslash break between parameters ends with them: hosted's body is indented as without it." \
+  "$BA"
+# Comments after an argument's comma or an operand's operator, and a blank line before named arguments
+# (formatter_args_comments.fixture).
+run_fixture_proof "a comment after a call's trailing comma loses the comma" \
+  "      found_comment = skip_space(column + 2, true) || found_comment" \
+  "      found_comment = skip_space(column + 2) || found_comment" \
+  "$AC"
+run_fixture_proof "a comment after the comma before &.x loses the comma" \
+  "          wrote_newline = skip_space(block_indent, true)" \
+  "          wrote_newline = skip_space(block_indent)" \
+  "$AC"
+run_fixture_proof "a comment after || does not break the line" \
+  "    if found_comment || @token.type == TokenKind::NEWLINE
+      if @inside_call_or_assign == 0
+        next_indent = @inside_cond == 0 ? @indent + 2 : @indent" \
+  "    if @token.type == TokenKind::NEWLINE
+      if @inside_call_or_assign == 0
+        next_indent = @inside_cond == 0 ? @indent + 2 : @indent" \
+  "$AC"
+run_fixture_proof "a comment after a binary operator call does not break the line" \
+  "        if found_comment || @token.type == TokenKind::NEWLINE
+          # Hosted: two past" \
+  "        if @token.type == TokenKind::NEWLINE
+          # Hosted: two past" \
+  "$AC"
+run_fixture_proof "a blank line before named arguments is dropped" \
+  "      if do_consume_newlines
+        consume_newlines" \
+  "      if false
+        consume_newlines" \
+  "$AC"
+# Heredoc bodies after the opener's line, in order (formatter_heredoc_lines.fixture).
+HL="bench/fixtures/formatter_heredoc_lines.fixture"
+run_fixture_proof "a heredoc's body is not written after its opener's line" \
+  "    if @token.type == TokenKind::NEWLINE && !@heredocs.empty? && !@consuming_heredocs" \
+  "    if false && @token.type == TokenKind::NEWLINE && !@heredocs.empty? && !@consuming_heredocs" \
+  "$HL"
+run_fixture_proof "a heredoc's body starts on its opener's line" \
+  "      write_line
+      consume_heredocs" \
+  "      consume_heredocs" \
+  "$HL"
+run_fixture_proof "two heredocs opened on one line are written in reverse" \
+  "    heredocs.each_with_index do |heredoc, index|
+      @lexer.heredocs_waiting = heredocs.size - 1 - index
+      @last_is_heredoc = true" \
+  "    heredocs.reversed.each_with_index do |heredoc, index|
+      @lexer.heredocs_waiting = heredocs.size - 1 - index
+      @last_is_heredoc = true" \
+  "$HL"
+run_fixture_proof "a heredoc's terminator does not end its line" \
+  "      write(@token.raw)
+      write_line
+      next_token
+    end
+    @consuming_heredocs = false" \
+  "      write(@token.raw)
+      next_token
+    end
+    @consuming_heredocs = false" \
+  "$HL"
+run_fixture_proof "the line break after a heredoc's opener takes the blank lines after it" \
+  "      @lexer.heredocs_waiting = @heredocs.size
+      write(@token.raw)" \
+  "      @lexer.heredocs_waiting = 0
+      write(@token.raw)" \
+  "$HL"
+run_fixture_proof "a heredoc line's removed indent before an interpolation is not taken first" \
+  "      if @token.type == TokenKind::STRING && @token.raw.bytesize == node.heredoc_indent && blank?(@token.raw)" \
+  "      if false" \
+  "$HL"
+# A backslash between string literals (formatter_string_continuation.fixture).
+SC="bench/fixtures/formatter_string_continuation.fixture"
+run_fixture_proof "a string's backslash continuation is not followed" \
+  "        if space_slash_newline?" \
+  "        if false" \
+  "$SC"
+run_fixture_proof "a continued string's next literal is not under its first quote" \
+  "          @string_continuation = @string_continuation + 1
+          @indent = column" \
+  "          @string_continuation = @string_continuation + 1" \
+  "$SC"
+run_fixture_proof "a literal after a comment is taken into the continued string" \
+  "          continued = !found_comment && @token.type == TokenKind::DELIMITER_START" \
+  "          continued = @token.type == TokenKind::DELIMITER_START" \
+  "$SC"
+run_fixture_proof "an interpolated string's continuation is not followed" \
+  "      if @token.type == TokenKind::DELIMITER_END
+        break if is_heredoc" \
+  "      if false
+        break if is_heredoc" \
+  "$SC"
+run_fixture_proof "an interpolated string's continued literal is not under its first quote" \
+  "        @indent = column if @string_continuation == 0" \
+  "        nil" \
+  "$SC"
+run_fixture_proof "a string written as an interpolation loses its braces" \
+  "          # A string written as an interpolation (\`#{\"x\"}\`, or \`#{__DIR__}\`).
+          delimiter_state = @token.delimiter_state
+          write(@token.raw)" \
+  "          # A string written as an interpolation (\`#{\"x\"}\`, or \`#{__DIR__}\`).
+          delimiter_state = @token.delimiter_state" \
+  "$SC"
+run_fixture_proof "a literal written as an interpolation in a string loses its braces" \
+  "          # folds into this string; its own tokens are written in the braces.
+          delimiter_state = @token.delimiter_state
+          write(@token.raw)" \
+  "          # folds into this string; its own tokens are written in the braces.
+          delimiter_state = @token.delimiter_state" \
+  "$SC"
+# A wrapped operand's column is 2 at column 0 inside an argument list or an assigned value (`column == 0 ? 2`), as
+# hosted's; no input reaches it there (every such operand starts at an indent of at least 2), so it has no proof.
 echo "  $MUTATIONS_RUN mutation proofs run"
 
 echo

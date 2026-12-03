@@ -1156,6 +1156,13 @@ prove_mutation "a declared subclass class variable of another type than its supe
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# sem_err_cvar_imported_subclass: an imported file's declared class variables are checked in the same pass.
+prove_mutation "an imported file's declared class variables are declared after the class-variable check" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "  program.resolve_deferred_class_vars" \
+  "  nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 # sem_err_cvar_subclass_declared_wider: a declared class variable keeps its written type, Int32, where the
 # superclass's Int32? would widen it.
 prove_mutation "a declared class variable takes its ancestor's wider type" "$REPO/src/compiler/semantic/instance_vars.iyi" \

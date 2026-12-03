@@ -910,14 +910,21 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
     end
   end
   # Hosted check_class_var_errors (type_declaration_processor.cr:783-806): the declared class variables, then the
-  # guessed ones, are checked against each ancestor that has the variable.
+  # guessed ones, are checked against each ancestor that has the variable. An imported file's declared class
+  # variables, deferred by the declaration pass, are declared first (hosted declares them with the entry's); a
+  # declared one takes the place of a guess for the same variable.
+  program.resolve_deferred_class_vars
   program.declared_cvars.each do |dc|
     if var = dc.owner.class_vars[dc.name]?
       check_class_var_ancestors(dc.owner, dc.name, var, true)
     end
   end
   owners.each do |og|
-    og.class_guesses.each { |name, var| check_class_var_ancestors(og.owner, name, var, false) }
+    og.class_guesses.each do |name, var|
+      if (installed = og.owner.class_vars[name]?) && installed.object_id == var.object_id
+        check_class_var_ancestors(og.owner, name, var, false)
+      end
+    end
   end
 
   max_depth = 0

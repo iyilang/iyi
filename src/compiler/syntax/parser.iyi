@@ -3537,7 +3537,7 @@ pub class Parser < Lexer
   end
 
   def make_static_array_type(type : ASTNode, size : ASTNode) : ASTNode
-    Generic.new(Path.new(["StaticArray"], true).at(type), [type, size] of ASTNode).at(type)
+    Generic.new(Path.new(["StaticArray"], true).at(type), [type, size] of ASTNode, nil, Generic::Suffix::Bracket).at(type)
   end
 
   def make_tuple_type(types : Array(ASTNode)) : ASTNode
@@ -4403,6 +4403,7 @@ pub class Parser < Lexer
   def parse_macro : ASTNode
     location = @token.location
     consume_def_or_macro_name("macro")
+    name_location = @token.location
 
     name = ""
     if @token.type == TokenKind::CONST
@@ -4470,6 +4471,7 @@ pub class Parser < Lexer
     end
 
     node = Macro.new(name, params, body, double_splat: double_splat, block_arg: block_arg, splat_index: splat_index).at(location)
+    node.name_location = name_location
     set_visibility(node)
     node
   end
@@ -6216,6 +6218,7 @@ pub class Parser < Lexer
 
       fun_def = FunDef.new(name, params, return_type, body, real_name).at(location).at_end(fun_end)
       fun_def.varargs = varargs
+      fun_def.name_location = name_location
       fun_def
     end
   end
@@ -6852,7 +6855,6 @@ pub class Parser < Lexer
 
   def syntax_error(msg : String, loc : Location? = nil) : NoReturn
     l = loc || @token.location
-    ex = SyntaxException.new(msg, l.line_number, l.column_number, l.filename)
-    raise ex.to_s
+    raise syntax_error_text(msg, l.line_number, l.column_number, l.filename)
   end
 end

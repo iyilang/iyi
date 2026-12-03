@@ -125,7 +125,7 @@ src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 33
 src/compiler/macros/confinement.iyi 27
 src/compiler/macros/engine.iyi 41
-src/compiler/macros/interpreter.iyi 69
+src/compiler/macros/interpreter.iyi 79
 src/compiler/macros/macro_parser.iyi 23
 src/compiler/macros/methods.iyi 24
 src/compiler/macros/site_scan.iyi 44
@@ -210,7 +210,7 @@ src/compiler/semantic/main_visitor.iyi 505
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 71
 src/compiler/semantic/method_lookup.iyi 32
-src/compiler/semantic/new.iyi 14
+src/compiler/semantic/new.iyi 17
 src/compiler/semantic/normalizer.iyi 68
 src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 45
@@ -232,7 +232,7 @@ src/compiler/tools/bind.iyi 102
 src/compiler/tools/compile.iyi 0
 src/compiler/tools/compile_native.iyi 14
 src/compiler/tools/format.iyi 0
-src/compiler/tools/formatter.iyi 243
+src/compiler/tools/formatter.iyi 254
 src/compiler/tools/ir.iyi 0
 src/compiler/tools/ir_core.iyi 22
 src/compiler/tools/ir_opt.iyi 13
@@ -363,7 +363,7 @@ src/std/mail.iyi 231
 src/std/math.iyi 646
 src/std/mime.iyi 20
 src/std/mlkem.iyi 61
-src/std/mutex.iyi 37
+src/std/mutex.iyi 38
 src/std/named_tuple.iyi 22
 src/std/netip.iyi 133
 src/std/number.iyi 24
@@ -392,7 +392,7 @@ src/std/rsa.iyi 78
 src/std/secure_dns.iyi 48
 src/std/semantic_version.iyi 39
 src/std/set.iyi 20
-src/std/shared_proc.iyi 8
+src/std/shared_proc.iyi 9
 src/std/shlex.iyi 19
 src/std/signal.iyi 20
 src/std/slice.iyi 81
@@ -419,10 +419,10 @@ src/std/traits.iyi 18
 src/std/tuple.iyi 32
 src/std/udp.iyi 60
 src/std/unicode.iyi 182
-src/std/unit.iyi 8
+src/std/unit.iyi 10
 src/std/uri.iyi 87
 src/std/user.iyi 37
-src/std/uuid.iyi 20
+src/std/uuid.iyi 21
 src/std/weak_ref.iyi 10
 src/std/websocket.iyi 113
 src/std/webtransport.iyi 0
@@ -430,5 +430,5 @@ src/std/x509.iyi 255
 src/std/xml.iyi 444
 src/std/xz.iyi 193
 src/std/yaml.iyi 203
-src/std/zip.iyi 139
+src/std/zip.iyi 140
 src/std/zstd.iyi 238

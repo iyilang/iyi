@@ -604,10 +604,12 @@ pub abstract class ModuleType < NamedType
       i = i + 1
     end
     # A block parameter is part of the signature: `fetch(key)` and `fetch(key, &block)` are two overloads.
+    # So is yielding without one: hosted compare_strictness keeps a def that yields and one that does
+    # not side by side (restrictions.cr:380-381), as a `self.new` that yields and a generated `new`.
     ab = a.block_arg
     bb = b.block_arg
     if ab.nil? || bb.nil?
-      return ab.nil? && bb.nil?
+      return ab.nil? && bb.nil? && DeclarationOrder.yields?(a) == DeclarationOrder.yields?(b)
     end
     restrictions_match?(ab.restriction, bb.restriction, a.free_vars, b.free_vars)
   end
@@ -852,7 +854,7 @@ end
 # Hosted types.cr:1129-1155 inserts each overload before the first one that
 # compare_strictness_old calls less strict. Compare at insertion, not dump time:
 # an unresolved type or a later include must not change an earlier decision.
-class DeclarationOrder
+pub class DeclarationOrder
   def self.before?(first : Def, second : Def, owner : ModuleType, first_yields : Bool) : Bool
     return false unless first_yields == yields?(second)
     stricter?(first, second, owner) && !stricter?(second, first, owner)
@@ -2117,6 +2119,13 @@ pub class SemanticProgram < NonGenericModuleType
   # def a table records is kept in `@recorded_defs`, and no recorded id can name another object.
   @def_owners : Hash(UInt64, ModuleType)
   @generated_news : Set(UInt64)
+  # The classes define_default_new_single has completed once (by object id; a type lives as long as its
+  # program): a later run finds their `new`s in place and copies only what is missing.
+  @new_defaults_done : Set(UInt64)
+  # The initializes define_new_methods made protected because they had no visibility of their own (by
+  # node id). A `new` copies its initialize's visibility as hosted, and a rerun must see such an
+  # initialize as the public one hosted's single run saw.
+  @defaulted_protected : Set(UInt64)
   @primitive_return_types : Hash(UInt64, Type)
   @recorded_defs : Array(Def)
   # All unions the program made, keyed by the sorted object ids of their members (hosted program.unions).
@@ -2372,6 +2381,28 @@ pub class SemanticProgram < NonGenericModuleType
 
   def generated_new?(definition : Def) : Bool
     @generated_news.includes?(definition.node_id)
+  end
+
+  def record_defaulted_protected(definition : Def) : Nil
+    keep_recorded(definition)
+    @defaulted_protected.add(definition.node_id)
+    nil
+  end
+
+  # The visibility hosted's `new` takes from this initialize (new.cr:137), as it was before
+  # define_new_methods made it protected.
+  def new_visibility(initialize : Def) : Visibility
+    return Visibility::Public if @defaulted_protected.includes?(initialize.node_id)
+    initialize.visibility || Visibility::Public
+  end
+
+  def new_defaults_done?(type : Type) : Bool
+    @new_defaults_done.includes?(type.object_id)
+  end
+
+  def record_new_defaults_done(type : Type) : Nil
+    @new_defaults_done.add(type.object_id)
+    nil
   end
 
   # Result types carried by generated primitive definitions, independent of written annotations.
@@ -2648,6 +2679,8 @@ pub class SemanticProgram < NonGenericModuleType
     @lib_funs_by_node = Hash(UInt64, LibFun).new
     @def_owners = Hash(UInt64, ModuleType).new
     @generated_news = Set(UInt64).new
+    @new_defaults_done = Set(UInt64).new
+    @defaulted_protected = Set(UInt64).new
     @primitive_return_types = Hash(UInt64, Type).new
     @recorded_defs = [] of Def
     @unions = Hash(Array(UInt64), Type).new
@@ -6350,7 +6383,10 @@ pub class TopLevelVisitor < Visitor
       new_def.block_arg = node.block_arg
       # Hosted new.cr 144-148: a captured block is forwarded as captured (see new.iyi).
       new_def.uses_block_arg = node.uses_block_arg?
-      new_def.visibility = Visibility::Public
+      # Hosted copies the initialize's visibility (new.cr:137) and whether it takes a block
+      # (block_arity, new.cr:135), which keeps it apart from a `self.new` that differs only in that.
+      new_def.visibility = node.visibility
+      new_def.macro_yields = DeclarationOrder.yields?(node)
       # Hosted expand_new_signature_from_initialize (new.cr 130-142) keeps the initialize's free
       # variables (`algorithm : H.class ... forall H` is read in the `new` too) and its annotations
       # (an `@[Unsafe(call: "...")]` promise holds for the `new` that forwards to it).

@@ -1,0 +1,43 @@
+# Unformatted on purpose: the formatter writes `(&)` on a def that yields, so only source it has not touched has a
+# def that yields without a block parameter. Hosted compiles such source, and the yield still keeps the def apart.
+
+# A `self.new` that yields and a generated `new` that does not are two overloads (hosted compare_strictness
+# keeps a yielding def apart), and so are the mirror pair, an argless `self.new` under a yielding initialize.
+abstract struct SeminlDefaultArglessInitBase(T)
+  def initialize
+  end
+end
+
+struct SeminlDefaultYieldingNew < SeminlDefaultArglessInitBase(Int32)
+  def self.new
+    yield 1
+  end
+end
+
+class SeminlDefaultYieldingInit(T)
+  def initialize
+    yield 1
+  end
+end
+
+class SeminlDefaultArglessUnderYield(T) < SeminlDefaultYieldingInit(T)
+  def self.new
+  end
+end
+
+# Its own yielding initialize and an argless `self.new`: both `new`s, from the declaration on.
+class SeminlDefaultOwnYieldingInit
+  def initialize
+    yield 1
+  end
+
+  def self.new
+  end
+end
+
+# A `self.new` that only yields is no default `new` (has_any_args?): the generic pair is added next to it.
+class SeminlDefaultYieldNew(T)
+  def self.new
+    yield
+  end
+end

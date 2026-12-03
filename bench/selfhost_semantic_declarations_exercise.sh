@@ -994,8 +994,8 @@ prove_mutation "module path segments keep their written case" "$MUT_SEM" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "generated new is private instead of public" "$MUT_SEM" \
-  "new_def.visibility = Visibility::Public" \
+prove_mutation "a public initialize's generated new is private" "$MUT_SEM" \
+  "new_def.visibility = node.visibility" \
   "new_def.visibility = Visibility::Private" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

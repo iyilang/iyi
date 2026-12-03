@@ -409,10 +409,178 @@ if ! "$IYI" build -o "$WORK_NATIVE/leaf_bad.compiler$EXE" "$REPO_NATIVE/src/comp
   echo "  FAIL: leaf Self control compiler did not build"
   status=1
 elif "$WORK/leaf_bad.compiler$EXE" "$(native_path "$leaf_bad")" -o "$WORK_NATIVE/leaf_bad.native" --pipeline typed --prelude --probe-phase > "$WORK/leaf_bad.port.log" 2>&1 ||
-     ! grep -Fq 'expected LeafItem, got String' "$WORK/leaf_bad.port.log"; then
+     ! grep -Fq 'iyi: panic: method LeafItem#bad must return LeafItem but it is returning String' "$WORK/leaf_bad.port.log"; then
   echo "  FAIL: port leaf Self control did not reject"
   status=1
 fi
+# A def that leaves `Panicked` out of its return type and returns a group task's value: hosted and the port
+# refuse it with hosted's frozen-type text and its note on `Panicked` (bindings.cr:162-177).
+panicked_return="$REPO/bench/fixtures/bodies_panicked_return.iyi"
+panicked_line='method ::bodies_panicked_value must return Int32 but it is returning (Int32 | Panicked)'
+panicked_note='Panicked is not in the declared type. `Panicked` is what a task answers when it panics (SPEC.md III.1.4): a def that returns a typed group lists it'
+if "$IYI" build --no-codegen "$(native_path "$panicked_return")" > "$WORK/panicked.hosted.log" 2>&1 ||
+   ! grep -Fq "Error: $panicked_line" "$WORK/panicked.hosted.log" ||
+   ! grep -Fxq "$panicked_note" "$WORK/panicked.hosted.log"; then
+  echo "  FAIL: hosted did not refuse the Panicked return with its message"
+  status=1
+fi
+panicked_return_at_expected() {
+  if "$1" "$(native_path "$panicked_return")" -o "$WORK_NATIVE/panicked.native" --pipeline typed --prelude --probe-phase > "$WORK/panicked.port.log" 2>&1; then
+    return 1
+  fi
+  grep -Fq "iyi: panic: $panicked_line" "$WORK/panicked.port.log" && grep -Fxq "$panicked_note" "$WORK/panicked.port.log"
+}
+if ! panicked_return_at_expected "$WORK/leaf_bad.compiler$EXE"; then
+  echo "  FAIL: port did not refuse the Panicked return with hosted's message"
+  cat "$WORK/panicked.port.log"
+  status=1
+fi
+panicked_mutant_at_expected() {
+  "$IYI" build -o "$WORK_NATIVE/panicked_mut$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/panicked_mut.build.log" 2>&1 || { body_build_failed "$WORK/panicked_mut.build.log"; return $?; }
+  panicked_return_at_expected "$WORK/panicked_mut$EXE"
+}
+body_prove prove_mutation "a union body's refusal does not say where Panicked comes from" "$MAIN_VISITOR" \
+  '      if extra.any? { |member| member.full_name == "Panicked" }' \
+  '      if false' -- panicked_mutant_at_expected || status=1
+# A body that is not a union (bodies_return_mismatch.iyi), a `return` value (bodies_return_value_mismatch.iyi) and a
+# union body against a declared class with a subclass (bodies_return_virtual.iyi) outside the declared return type:
+# hosted and the port refuse each with hosted's frozen-type text, the method named by its owner, the declared type
+# as written (not its virtual form) and the types outside it on a line of their own (bindings.cr:162-177).
+# A later `return` names the values returned so far (bodies_return_so_far.iyi), a bare one Nil
+# (bodies_return_bare.iyi); a declared union keeps its classes virtual and prints its members sorted, Nil last,
+# without `+` (bodies_return_union_virtual.iyi, bodies_return_metaclass_union.iyi); a `super` target is named by
+# its def's owner (bodies_return_super.iyi), a private top-level def by its file (bodies_return_private.iyi), a
+# `return` in a block by the def the block is written in, not the yielding method's receiver (bodies_return_block.iyi).
+return_mismatch_at_expected() {
+  if "$1" "$(native_path "$REPO/bench/fixtures/$2.iyi")" -o "$WORK_NATIVE/$2.native" --pipeline typed --prelude --probe-phase > "$WORK/$2.port.log" 2>&1; then
+    return 1
+  fi
+  grep -Fxq "iyi: panic: $3" "$WORK/$2.port.log" && grep -Fxq "$4" "$WORK/$2.port.log"
+}
+RETURN_UNION_LINE='method ::bodies_union_pick must return (BodiesUnionBase | Int32 | Symbol | Nil) but it is returning (BodiesUnionBase | String)'
+for return_case in \
+  'bodies_return_mismatch;method BodiesReturnOwner#label must return Int32 but it is returning String;String is not in the declared type' \
+  'bodies_return_value_mismatch;method BodiesReturnValue.pick must return Int32 but it is returning String;String is not in the declared type' \
+  'bodies_return_virtual;method ::bodies_virtual_pick must return BodiesVirtualBase but it is returning (BodiesVirtualChild | String);BodiesVirtualChild and String are not in the declared type' \
+  'bodies_return_so_far;method ::bodies_so_far_pick must return Int32 but it is returning (Int32 | String);String is not in the declared type' \
+  'bodies_return_bare;method ::bodies_bare_pick must return Int32 but it is returning Nil;Nil is not in the declared type' \
+  "bodies_return_union_virtual;$RETURN_UNION_LINE;String is not in the declared type" \
+  'bodies_return_metaclass_union;method ::bodies_meta_pick must return (BodiesMetaBase.class | Int32) but it is returning String;String is not in the declared type' \
+  'bodies_return_super;method BodiesSuperBase#label must return Int32 but it is returning String;String is not in the declared type' \
+  'bodies_return_block;method BodiesBlockOwner#label must return Int32 but it is returning String;String is not in the declared type' \
+  'bodies_return_super_generic;method BodiesSuperGenericBase(Int32)#label must return Int32 but it is returning String;String is not in the declared type' \
+  'bodies_return_super_generic_return;method BodiesSuperReturnBase(Int32)#label must return Int32 but it is returning String;String is not in the declared type' \
+  'bodies_return_super_grandparent;method BodiesSuperGrandBase(Int32)#label must return Int32 but it is returning String;String is not in the declared type' \
+  'bodies_return_unit;method BodiesReturnUnit.pick must return Int32 but it is returning String;String is not in the declared type' \
+  "bodies_return_private;method $REPO_NATIVE/bench/fixtures/bodies_return_private.iyi.bodies_private_pick must return Int32 but it is returning String;String is not in the declared type"; do
+  IFS=';' read -r return_fixture return_line return_note <<< "$return_case"
+  if "$IYI" build --no-codegen "$REPO_NATIVE/bench/fixtures/$return_fixture.iyi" > "$WORK/$return_fixture.hosted.log" 2>&1 ||
+     ! grep -Fxq "Error: $return_line" "$WORK/$return_fixture.hosted.log" ||
+     ! grep -Fxq "$return_note" "$WORK/$return_fixture.hosted.log"; then
+    echo "  FAIL: hosted did not refuse $return_fixture with its message"
+    status=1
+  fi
+  if ! return_mismatch_at_expected "$WORK/leaf_bad.compiler$EXE" "$return_fixture" "$return_line" "$return_note"; then
+    echo "  FAIL: port did not refuse $return_fixture with hosted's message"
+    cat "$WORK/$return_fixture.port.log"
+    status=1
+  fi
+done
+return_mismatch_mutant_at_expected() {
+  "$IYI" build -o "$WORK_NATIVE/return_mut$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/return_mut.build.log" 2>&1 || { body_build_failed "$WORK/return_mut.build.log"; return $?; }
+  return_mismatch_at_expected "$WORK/return_mut$EXE" "$@"
+}
+body_prove prove_mutation "a body that is not a union is refused without the type outside the declared one" "$MAIN_VISITOR" \
+  '    members = body.is_a?(UnionType) ? body.as(UnionType).union_types : [body]' \
+  '    members = body.is_a?(UnionType) ? body.as(UnionType).union_types : [] of Type' -- return_mismatch_mutant_at_expected \
+  bodies_return_mismatch 'method BodiesReturnOwner#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
+body_prove prove_mutation "a returned value's refusal names its class method as a top-level def" "$MAIN_VISITOR" \
+  'return_mismatch(cd, @return_owner || @scope, expected_ret, so_far)' \
+  'return_mismatch(cd, nil, expected_ret, so_far)' -- return_mismatch_mutant_at_expected \
+  bodies_return_value_mismatch 'method BodiesReturnValue.pick must return Int32 but it is returning String' 'String is not in the declared type' || status=1
+body_prove prove_mutation "a declared class is named and held in its virtual form" "$MAIN_VISITOR" \
+  '      held = [declared.as(VirtualType).base_type] of Type' \
+  '      held = [declared] of Type' -- return_mismatch_mutant_at_expected \
+  bodies_return_virtual 'method ::bodies_virtual_pick must return BodiesVirtualBase but it is returning (BodiesVirtualChild | String)' 'BodiesVirtualChild and String are not in the declared type' || status=1
+body_prove prove_mutation "a later return names only its own value" "$MAIN_VISITOR" \
+  '            rts.each { |earlier| so_far = @program.type_merge(earlier, so_far) if earlier }' \
+  '            nil' -- return_mismatch_mutant_at_expected \
+  bodies_return_so_far 'method ::bodies_so_far_pick must return Int32 but it is returning (Int32 | String)' 'String is not in the declared type' || status=1
+body_prove prove_mutation "a bare return is not checked" "$MAIN_VISITOR" \
+  '        unless return_fits?(value_t.as(Type), expected_ret)' \
+  '        unless node.exp.nil? || return_fits?(value_t.as(Type), expected_ret)' -- return_mismatch_mutant_at_expected \
+  bodies_return_bare 'method ::bodies_bare_pick must return Int32 but it is returning Nil' 'Nil is not in the declared type' || status=1
+body_prove prove_mutation "a declared union's classes are held devirtualized" "$MAIN_VISITOR" \
+  '      held = declared.as(UnionType).union_types' \
+  '      held = declared.as(UnionType).union_types.map(&.devirtualize)' -- return_mismatch_mutant_at_expected \
+  bodies_return_union_virtual "$RETURN_UNION_LINE" 'String is not in the declared type' || status=1
+body_prove prove_mutation "a union's members are printed in their virtual form" "$MAIN_VISITOR" \
+  '    names = members.map(&.member_name)' \
+  '    names = members.map(&.full_name)' -- return_mismatch_mutant_at_expected \
+  bodies_return_union_virtual "$RETURN_UNION_LINE" 'String is not in the declared type' || status=1
+body_prove prove_mutation "a union's metaclass member is printed in its virtual form" "$MAIN_VISITOR" \
+  '    names = members.map(&.member_name)' \
+  '    names = members.map(&.full_name)' -- return_mismatch_mutant_at_expected \
+  bodies_return_metaclass_union 'method ::bodies_meta_pick must return (BodiesMetaBase.class | Int32) but it is returning String' 'String is not in the declared type' || status=1
+# The sort in mismatch_type_name has no mutation proof: the port builds every union with its members sorted by
+# full name (types/unification.iyi sort_types_by_name, semantic/top_level.iyi type_merge), and a member's name
+# without `+` sorts where its full name does ('+' sorts below every character that can follow a type's name), so
+# dropping the sort prints the same text. The fixture writes its declared members out of order all the same.
+body_prove prove_mutation "a union's Nil is sorted with the other members" "$MAIN_VISITOR" \
+  '    names = members.map(&.member_name).reject { |name| name == "Nil" }.sorted' \
+  '    names = members.map(&.member_name).sorted' -- return_mismatch_mutant_at_expected \
+  bodies_return_union_virtual "$RETURN_UNION_LINE" 'String is not in the declared type' || status=1
+body_prove prove_mutation "a super target is named by the class that called super" "$MAIN_VISITOR" \
+  '      @return_owner = super_owner(rec_type, @program.def_owner(target_def)) || rec_type' \
+  '      @return_owner = rec_type' -- return_mismatch_mutant_at_expected \
+  bodies_return_super 'method BodiesSuperBase#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
+body_prove prove_mutation "a super target in a generic parent is named by the uninstantiated parent" "$MAIN_VISITOR" \
+  '      @return_owner = super_owner(rec_type, @program.def_owner(target_def)) || rec_type' \
+  '      @return_owner = @program.def_owner(target_def) || rec_type' -- return_mismatch_mutant_at_expected \
+  bodies_return_super_generic 'method BodiesSuperGenericBase(Int32)#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
+body_prove prove_mutation "a super target in a generic parent reads its declared type in the child" "$MAIN_VISITOR" \
+  '      contract_owner = @return_owner.as(Type) if @return_owner.is_a?(GenericClassInstanceType)' \
+  '      nil' -- return_mismatch_mutant_at_expected \
+  bodies_return_super_generic 'method BodiesSuperGenericBase(Int32)#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
+body_prove prove_mutation "a return in a super target in a generic parent reads its declared type in the child" "$MAIN_VISITOR" \
+  '        contract_owner = @return_owner.is_a?(GenericClassInstanceType) ? @return_owner : @scope' \
+  '        contract_owner = @scope' -- return_mismatch_mutant_at_expected \
+  bodies_return_super_generic_return 'method BodiesSuperReturnBase(Int32)#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
+# Through a non-generic class into a generic grandparent the receiver's own scope does not see `T`: the
+# provisional type registered before the body is read in the ancestor's instance too (hosted: `method
+# BodiesSuperGrandBase(Int32)#label must return Int32`; read in the child the port stops on `undefined constant T`).
+body_prove prove_mutation "a super target's provisional type is read in the child" "$MAIN_VISITOR" \
+  '        provisional = return_contract(declared, contract_owner, target_def)' \
+  '        provisional = return_contract(declared, rec_type, target_def)' -- return_mismatch_mutant_at_expected \
+  bodies_return_super_grandparent 'method BodiesSuperGrandBase(Int32)#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
+body_prove prove_mutation "a def in a module file is named as an instance method" "$MAIN_VISITOR" \
+  '                  "#{owner.full_name}.#{definition.name}"' \
+  '                  "#{owner.full_name}##{definition.name}"' -- return_mismatch_mutant_at_expected \
+  bodies_return_unit 'method BodiesReturnUnit.pick must return Int32 but it is returning String' 'String is not in the declared type' || status=1
+body_prove prove_mutation "a return in a block names the yielding method's receiver" "$MAIN_VISITOR" \
+  '        @return_owner = owner.return_owner' \
+  '        nil' -- return_mismatch_mutant_at_expected \
+  bodies_return_block 'method BodiesBlockOwner#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
+body_prove prove_mutation "a private top-level def is named as a public one" "$MAIN_VISITOR" \
+  '                  "#{File.expand_path(loc.filename)}.#{definition.name}"' \
+  '                  "::#{definition.name}"' -- return_mismatch_mutant_at_expected \
+  bodies_return_private "method $REPO_NATIVE/bench/fixtures/bodies_return_private.iyi.bodies_private_pick must return Int32 but it is returning String" 'String is not in the declared type' || status=1
+body_prove prove_mutation "an instance method's refusal names it with a dot" "$MAIN_VISITOR" \
+  '                  "#{owner.full_name}##{definition.name}"' \
+  '                  "#{owner.full_name}.#{definition.name}"' -- return_mismatch_mutant_at_expected \
+  bodies_return_mismatch 'method BodiesReturnOwner#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
+body_prove prove_mutation "a class method's refusal names it with a hash" "$MAIN_VISITOR" \
+  '                  "#{owner.as(MetaclassType).instance_type.full_name}.#{definition.name}"' \
+  '                  "#{owner.as(MetaclassType).instance_type.full_name}##{definition.name}"' -- return_mismatch_mutant_at_expected \
+  bodies_return_value_mismatch 'method BodiesReturnValue.pick must return Int32 but it is returning String' 'String is not in the declared type' || status=1
+body_prove prove_mutation "two types outside the declared one are named as one" "$MAIN_VISITOR" \
+  '#{extra.size == 1 ? "is" : "are"} not in the declared type' \
+  '#{"is"} not in the declared type' -- return_mismatch_mutant_at_expected \
+  bodies_return_virtual 'method ::bodies_virtual_pick must return BodiesVirtualBase but it is returning (BodiesVirtualChild | String)' 'BodiesVirtualChild and String are not in the declared type' || status=1
+body_prove prove_mutation "the types outside the declared one are listed with commas" "$MAIN_VISITOR" \
+  'extra.map(&.full_name).join(" and ")' \
+  'extra.map(&.full_name).join(", ")' -- return_mismatch_mutant_at_expected \
+  bodies_return_virtual 'method ::bodies_virtual_pick must return BodiesVirtualBase but it is returning (BodiesVirtualChild | String)' 'BodiesVirtualChild and String are not in the declared type' || status=1
 class_self_return_at_expected() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
   fixture="$REPO/bench/fixtures/sem_bodies_class_self_return.iyi"

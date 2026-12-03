@@ -1,0 +1,7 @@
+# Hosted MacroInterpreter has no visit for a type declaration (interpreter.cr:794-796): the expansion is refused
+# at the declaration with "can't execute TypeDeclaration in a macro".
+macro declared_value
+  {{ x : Int32 }}
+end
+
+declared_value

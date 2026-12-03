@@ -1,0 +1,7 @@
+# Hosted MacroInterpreter has no visit for a module definition (interpreter.cr:794-796) and reports a node at its name
+# (exception.cr:46): the expansion is refused at `Foo`, not at its keyword.
+macro module_value
+  {{ module Foo; end }}
+end
+
+module_value

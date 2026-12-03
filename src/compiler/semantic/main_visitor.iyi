@@ -21,7 +21,7 @@ import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
 import compiler/semantic/cleanup::{literal_truthiness}
-import compiler/syntax/ast::{Unreachable}
+import compiler/syntax/ast::{Unreachable, Visibility}
 import compiler/semantic/default_arguments::{DefaultArguments}
 import compiler/semantic/type_node_host::{TypeNodeHost}
 import compiler/semantic/type_nodes::{visit_generic, visit_union, visit_proc_notation, visit_metaclass, visit_fun_def, visit_self, visit_cast, visit_nilable_cast, visit_type_of, visit_size_of, visit_align_of, visit_instance_size_of, visit_instance_align_of, visit_pointer_of, visit_enum_def, visit_uninitialized_var}
@@ -268,12 +268,15 @@ pub class BlockOwner
   getter var_owners : Hash(String, LocalStorage)?
   getter untyped_locals : Hash(String, String)?
   getter jump_proc : Def?
+  # The owner a `return` in the block names in a return-type refusal: the def the block is written in, not
+  # the yielding method's receiver (hosted: `method ::f` for a block passed to `[1].each` in `f`).
+  getter return_owner : Type?
   # Storage belongs to the block, including writes from its nested blocks.
   getter local_storage : LocalStorage
   # Break flow joins the caller only after every yield has been typed.
   getter exits : Array(Hash(String, Type))
 
-  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil)
+  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil, @return_owner : Type? = nil)
     @local_storage = LocalStorage.new(Hash(String, Type).new, Set(String).new, Set(String).new)
     @exits = [] of Hash(String, Type)
   end
@@ -460,6 +463,9 @@ pub class MainVisitor < TypeNodeHost
   # While typing a proc literal's or captured block's body (hosted @fun_literal_context, and
   # @typed_def.iyi_defer? for a defer's cleanup proc): the refusal a yield there gets.
   property fun_literal_context : String? = nil
+  # The owner a return-type refusal names for the body being typed: the receiver, or for a `super` target the
+  # def's own owner (hosted Def#short_reference reads the owner of the def instance lookup_super_matches found).
+  @return_owner : Type? = nil
   property current_call_block : Block?
   @clash_call : Call?
   property current_block_context_vars : Hash(String, Type)?
@@ -3617,13 +3623,21 @@ pub class MainVisitor < TypeNodeHost
         @unreachable = true
         return false
       end
-      if cd = @current_def
-        if rt = cd.return_type
-          expected_ret = return_contract(rt, @scope, cd)
-          unless return_fits?(value_t.as(Type), expected_ret)
-            @unreachable = true
-            return refuse(node, "type mismatch for return type: expected #{expected_ret.full_name}, got #{value_t.as(Type).full_name}")
+    end
+    # A bare `return` is checked as Nil. Hosted binds each return value into the def's type as it goes, so the
+    # refusal names the union of the values returned so far, this one included.
+    # In a `super` target the declared type resolves in the generic ancestor's instance, as at the body.
+    if cd = @current_def
+      if rt = cd.return_type
+        contract_owner = @return_owner.is_a?(GenericClassInstanceType) ? @return_owner : @scope
+        expected_ret = return_contract(rt, contract_owner, cd)
+        unless return_fits?(value_t.as(Type), expected_ret)
+          so_far = value_t.as(Type)
+          if rts = @return_types
+            rts.each { |earlier| so_far = @program.type_merge(earlier, so_far) if earlier }
           end
+          @unreachable = true
+          return refuse(node, return_mismatch(cd, @return_owner || @scope, expected_ret, so_far))
         end
       end
     end
@@ -3779,6 +3793,7 @@ pub class MainVisitor < TypeNodeHost
       callee_nil_candidates = @nil_candidates
       callee_nil_resets = @nil_resets
       callee_untyped_locals = @untyped_locals
+      callee_return_owner = @return_owner
       if owner = @block_owners[blk]?
         if writer_untyped = owner.untyped_locals
           @untyped_locals = writer_untyped.dup
@@ -3798,6 +3813,7 @@ pub class MainVisitor < TypeNodeHost
           end
         end
         @current_def = owner.def_node
+        @return_owner = owner.return_owner
         @jump_proc = owner.jump_proc
         @return_types = owner.return_types
         @current_call_block = owner.call_block
@@ -3889,6 +3905,7 @@ pub class MainVisitor < TypeNodeHost
       @current_block_context_vars = callee_context_vars
       @current_yield_nodes = callee_yield_nodes
       @scope = old_scope
+      @return_owner = callee_return_owner
       blk_type = merge_jump_values(child_type(blk.body), @next_types)
       if bt = blk_type
         set_type(blk, bt)
@@ -5475,6 +5492,7 @@ pub class MainVisitor < TypeNodeHost
     old_scope = @scope
     old_def = @current_def
     old_block_call = @current_call_block
+    old_return_owner = @return_owner
     old_block_context_vars = @current_block_context_vars
     old_yield_nodes = @current_yield_nodes
     old_var_unions = @var_unions
@@ -5512,7 +5530,7 @@ pub class MainVisitor < TypeNodeHost
         writer_owners = old_var_owners.dup
         writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets)
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
-        @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc)
+        @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner)
       end
     end
 
@@ -5589,6 +5607,15 @@ pub class MainVisitor < TypeNodeHost
     end
     @vars = new_vars
     @scope = rec_type
+    @return_owner = rec_type
+    # A `super` target belongs to the ancestor that defines it, instantiated as the receiver's chain binds it
+    # (hosted `method P(Int32)#f must return Int32`): its declared type resolves there too.
+    contract_owner : Type = rec_type
+    if call_node && call_node.obj.nil? && call_node.name == "super"
+      @return_owner = super_owner(rec_type, @program.def_owner(target_def)) || rec_type
+      contract_owner = @return_owner.as(Type) if @return_owner.is_a?(GenericClassInstanceType)
+    end
+    named_owner = @return_owner
     enter_instance(old_def, target_def)
     @current_def = target_def
     # The body's own dead branches are counted from its start (InertLedger).
@@ -5608,7 +5635,7 @@ pub class MainVisitor < TypeNodeHost
       # object, whose parameters already carry their instantiated types, not a fresh clone.
       provisional : Type = @program.no_return_type
       if declared = target_def.return_type
-        provisional = return_contract(declared, rec_type, target_def)
+        provisional = return_contract(declared, contract_owner, target_def)
       end
       set_type(target_def, provisional)
       remember_def_instance(cache_key, target_def, provisional)
@@ -5778,6 +5805,7 @@ pub class MainVisitor < TypeNodeHost
     @handler_inside_defer = old_handler_inside_defer
     @handler_direct_exit = old_handler_direct_exit
     @scope = old_scope
+    @return_owner = old_return_owner
     @current_def = old_def
     @inert_depth = old_inert_depth
     @current_call_block = old_block_call
@@ -5817,7 +5845,7 @@ pub class MainVisitor < TypeNodeHost
     # (bench/fixtures/sem_bodies_primitive_add.iyi).
     if bt.nil?
       if rt = target_def.return_type
-        declared_ret = return_contract(rt, rec_type, target_def)
+        declared_ret = return_contract(rt, contract_owner, target_def)
         set_type(target_def, declared_ret)
         remember_def_instance(cache_key, target_def, declared_ret, block_flow)
         return declared_ret
@@ -5826,7 +5854,7 @@ pub class MainVisitor < TypeNodeHost
     end
 
     if rt = target_def.return_type
-      declared_ret = return_contract(rt, rec_type, target_def)
+      declared_ret = return_contract(rt, contract_owner, target_def)
       # A non-returning body retains an error contract, but otherwise gives the
       # def NoReturn (hosted bindings.cr Def#map_type).
       if bt.is_a?(NoReturnType) && !error_contract?(declared_ret)
@@ -5835,7 +5863,7 @@ pub class MainVisitor < TypeNodeHost
         return bt
       end
       unless return_fits?(bt, declared_ret)
-        mismatch = "type mismatch for return type: expected #{declared_ret.full_name}, got #{bt.full_name}"
+        mismatch = return_mismatch(target_def, named_owner, declared_ret, bt)
         if s = site
           refuse(s, mismatch)
         else
@@ -6117,6 +6145,84 @@ pub class MainVisitor < TypeNodeHost
     return false if error.nil?
     members = declared.is_a?(UnionType) ? declared.as(UnionType).union_types : [declared]
     members.any? { |m| m.implements?(error.as(Type)) }
+  end
+
+  # The refusal of a body or a `return` value whose type the declared return type does not hold, in the hosted
+  # Def#raise_frozen_type text (bindings.cr:162-177): the members outside the declared type (the value itself
+  # when it is not a union) are named on their own, and `Panicked` says where it comes from (a group task's value).
+  # Hosted's frozen type is a non-union declared class as written, not its virtual form (`R14Base`, not
+  # `R14Base+`), so a subclass of it is outside it too; a declared union keeps its virtual members, and a declared
+  # metaclass stays virtual (`VBase+.class`). A union prints its members devirtualized (types.cr UnionType
+  # #to_s_with_options), a member named alone keeps its `+`.
+  def return_mismatch(definition : Def, owner : Type?, declared : Type, body : Type) : String
+    held = [declared]
+    if declared.is_a?(UnionType)
+      held = declared.as(UnionType).union_types
+    elsif declared.is_a?(VirtualType)
+      held = [declared.as(VirtualType).base_type] of Type
+    end
+    members = body.is_a?(UnionType) ? body.as(UnionType).union_types : [body]
+    extra = members.reject { |member| held.includes?(member) }
+    reference = if owner.is_a?(MetaclassType)
+                  "#{owner.as(MetaclassType).instance_type.full_name}.#{definition.name}"
+                elsif owner.is_a?(VirtualMetaclassType)
+                  "#{owner.as(VirtualMetaclassType).instance_type.full_name}.#{definition.name}"
+                elsif owner.is_a?(ModuleType) && owner.as(ModuleType).iyi_unit
+                  # A def in a `module x` file is the unit module's own method (hosted `D07h.helper`).
+                  "#{owner.full_name}.#{definition.name}"
+                elsif !owner.nil? && owner != @program
+                  "#{owner.full_name}##{definition.name}"
+                elsif definition.visibility == Visibility::Private && (loc = definition.location)
+                  # A private top-level def belongs to its file's module, which hosted names by the file's path.
+                  "#{File.expand_path(loc.filename)}.#{definition.name}"
+                else
+                  "::#{definition.name}"
+                end
+    message = "method #{reference} must return #{mismatch_type_name(held)} but it is returning #{mismatch_type_name(members)}"
+    unless extra.empty?
+      message += "\n#{extra.map(&.full_name).join(" and ")} #{extra.size == 1 ? "is" : "are"} not in the declared type"
+      if extra.any? { |member| member.full_name == "Panicked" }
+        message += ". `Panicked` is what a task answers when it panics (SPEC.md III.1.4): a def that returns a typed group lists it"
+      end
+    end
+    message
+  end
+
+  # A type in a return-type refusal: one member by its full name, several as hosted prints a union, each member
+  # devirtualized, sorted, Nil last.
+  def mismatch_type_name(members : Array(Type)) : String
+    return members.first.full_name if members.size == 1
+    names = members.map(&.member_name).reject { |name| name == "Nil" }.sorted
+    names << "Nil" if names.size < members.size
+    "(#{names.join(" | ")})"
+  end
+
+  # The ancestor of `receiver` that is `defining`, or the instance of `defining` in the receiver's superclass
+  # chain when `defining` is generic. A class keeps a superclass written as a generic instance as the generic and
+  # the written node (`< P(Int32)`), which the installed type system resolves to the instance.
+  def super_owner(receiver : Type, defining : Type?) : Type?
+    return nil if defining.nil?
+    current : Type? = receiver.is_a?(VirtualType) ? receiver.as(VirtualType).base_type : receiver
+    while current
+      type = current.as(Type)
+      return type if type.is_a?(GenericClassInstanceType) && type.as(GenericClassInstanceType).generic_type == defining
+      if type.is_a?(ClassType)
+        klass = type.as(ClassType)
+        written = klass.superclass_node
+        superclass = klass.superclass
+        if written && superclass && superclass.object_id == defining.object_id
+          type_node_system(@program)
+          resolved = @program.lookup_superclass_node(written, klass.superclass_scope || @program)
+          return resolved if resolved.is_a?(GenericClassInstanceType)
+        end
+        current = superclass
+      elsif type.is_a?(GenericClassInstanceType)
+        current = type.as(GenericClassInstanceType).superclass
+      else
+        current = nil
+      end
+    end
+    defining
   end
 
   # Hosted checks the body and explicit return values against the annotation.

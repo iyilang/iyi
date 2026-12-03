@@ -1478,6 +1478,7 @@ pub class Generic < ASTNode
     None
     Question
     Bang
+    Bracket # T[N], StaticArray(T, N) as written
   end
 
   property name : ASTNode
@@ -1505,8 +1506,10 @@ pub class Generic < ASTNode
     end
   end
 
+  # Hosted def_equals_and_hash @name, @type_vars, @named_args: the suffix is how the type was written, not
+  # what it is (`UInt8[4]` is `StaticArray(UInt8, 4)`).
   def ==(other : self) : Bool
-    (@name == other.name) && (@type_vars == other.type_vars) && (@named_args == other.named_args) && (@suffix == other.suffix)
+    (@name == other.name) && (@type_vars == other.type_vars) && (@named_args == other.named_args)
   end
 
   def ==(other : ASTNode) : Bool
@@ -1522,7 +1525,6 @@ pub class Generic < ASTNode
     h = 31 &* h &+ hash_val(@name)
     h = 31 &* h &+ hash_val(@type_vars)
     h = 31 &* h &+ hash_val(@named_args)
-    h = 31 &* h &+ hash_val(@suffix)
     h
   end
 
@@ -4541,6 +4543,7 @@ pub class FunDef < ASTNode
   property body : ASTNode?
   property real_name : String?
   property varargs : Bool = false
+  property name_location : Location? = nil
 
   def initialize(@name : String, @args : Array(Arg) = [] of Arg, @return_type : ASTNode? = nil, body : ASTNode? = nil, @real_name : String? = nil)
     @body = body
@@ -4550,6 +4553,7 @@ pub class FunDef < ASTNode
     cloned_args = @args.map { |a| a.clone.as(Arg) }
     cloned = FunDef.new(@name, cloned_args, clone_node(@return_type), clone_node(@body), @real_name)
     cloned.varargs = @varargs
+    cloned.name_location = @name_location
     cloned
   end
 
@@ -5229,6 +5233,7 @@ pub class Macro < ASTNode
   property double_splat : Arg?
   property block_arg : Arg?
   property splat_index : Int32?
+  property name_location : Location? = nil
 
   def initialize(
     @name : String = "",
@@ -5243,7 +5248,7 @@ pub class Macro < ASTNode
 
   def clone_without_location : self
     cloned_args = @args.map { |a| a.clone.as(Arg) }
-    Macro.new(
+    cloned = Macro.new(
       @name,
       cloned_args,
       @body.clone,
@@ -5259,6 +5264,8 @@ pub class Macro < ASTNode
       end),
       @splat_index
     )
+    cloned.name_location = @name_location
+    cloned
   end
 
   def accept_children(visitor) : Nil

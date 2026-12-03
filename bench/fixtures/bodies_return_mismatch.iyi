@@ -1,0 +1,9 @@
+# A def whose body is not a union and leaves its declared return type: hosted names the method by its owner
+# and the body's type on its own line (bindings.cr:162-177).
+class BodiesReturnOwner
+  def label : Int32
+    "label"
+  end
+end
+
+puts BodiesReturnOwner.new.label

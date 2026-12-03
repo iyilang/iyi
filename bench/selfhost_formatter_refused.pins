@@ -123,6 +123,11 @@ bench/fixtures/lower_case_nilable_struct.iyi
 bench/fixtures/lower_cast.iyi
 bench/fixtures/lower_class_self.iyi
 bench/fixtures/lower_closure_counter.iyi
+bench/fixtures/lower_decl_has_constant.iyi
+bench/fixtures/lower_decl_private.iyi
+bench/fixtures/lower_decl_private_macro.iyi
+bench/fixtures/lower_decl_required_module/c_entry.iyi
+bench/fixtures/lower_decl_subclass.iyi
 bench/fixtures/lower_defer_closure.iyi
 bench/fixtures/lower_extern_field_set.iyi
 bench/fixtures/lower_folded_paths.iyi
@@ -142,6 +147,8 @@ bench/fixtures/lower_indirect_widen.iyi
 bench/fixtures/lower_macro_declarations.iyi
 bench/fixtures/lower_macro_expansions.iyi
 bench/fixtures/lower_macro_local_call.iyi
+bench/fixtures/lower_macro_nested/c_entry.iyi
+bench/fixtures/lower_macro_redefined.iyi
 bench/fixtures/lower_nullable_conditions.iyi
 bench/fixtures/lower_out.iyi
 bench/fixtures/lower_overflow_required/prelude/iyi/prelude.iyi

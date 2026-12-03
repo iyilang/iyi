@@ -187,7 +187,7 @@ src/compiler/native/wasm/module.iyi 67
 src/compiler/platform/flags.iyi 10
 src/compiler/platform/linker.iyi 34
 src/compiler/platform/target.iyi 49
-src/compiler/semantic/abstract_def_checker.iyi 38
+src/compiler/semantic/abstract_def_checker.iyi 40
 src/compiler/semantic/call.iyi 50
 src/compiler/semantic/call_error.iyi 29
 src/compiler/semantic/call_nodes.iyi 7
@@ -202,7 +202,7 @@ src/compiler/semantic/instance_vars.iyi 93
 src/compiler/semantic/lib_call.iyi 54
 src/compiler/semantic/literal_expander.iyi 77
 src/compiler/semantic/macro_bindings.iyi 22
-src/compiler/semantic/main_visitor.iyi 574
+src/compiler/semantic/main_visitor.iyi 575
 src/compiler/semantic/match.iyi 73
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 44
@@ -212,7 +212,7 @@ src/compiler/semantic/recursive_struct_checker.iyi 14
 src/compiler/semantic/restrictions.iyi 58
 src/compiler/semantic/share.iyi 45
 src/compiler/semantic/spawn_placement.iyi 132
-src/compiler/semantic/top_level.iyi 829
+src/compiler/semantic/top_level.iyi 831
 src/compiler/semantic/type_node_host.iyi 23
 src/compiler/semantic/type_nodes.iyi 42
 src/compiler/semantic/typed.iyi 198

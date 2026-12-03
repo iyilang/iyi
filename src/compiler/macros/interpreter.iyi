@@ -222,7 +222,9 @@ pub class MacroInterpreter
       end
       first = range.from
       last = range.to
-      if first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral)
+      if first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral) && (float = range_float_message(first.as(NumberLiteral)))
+        fail_at(call, float)
+      elsif first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral)
         current = MacroMethods.eval_int(first)
         finish = MacroMethods.eval_int(last)
         kind = first.as(NumberLiteral).kind
@@ -1027,6 +1029,15 @@ pub class MacroInterpreter
     "range begin and end must be both NumberLiteral or both CharLiteral, not #{MacroMethods.node_class_name(first)}..#{MacroMethods.node_class_name(last)}"
   end
 
+  # Hosted interpret_to_range(from : NumberLiteral, to : NumberLiteral), methods.cr:1710-1715: the walk steps from
+  # the begin, and a float has no next value, so a float begin is refused (a float end only bounds the walk). The
+  # ends' kinds are matched first, and that never turns a float begin into an integer.
+  def range_float_message(first : NumberLiteral) : String?
+    kind = first.kind
+    return nil unless kind == NumberKind::F32 || kind == NumberKind::F64
+    "a macro range steps from an integer, and #{first} is a float"
+  end
+
   # The node kinds hosted MacroInterpreter has a visit for (interpreter.cr: every `def visit(node : ...)`
   # but the ASTNode fallback).
   EXECUTABLE_CODE_KINDS    = ["Expressions", "MacroExpression", "MacroLiteral", "MacroVerbatim", "Var", "StringInterpolation"]
@@ -1175,6 +1186,10 @@ pub class MacroInterpreter
       # Hosted raises this without a node (interpreter.cr:264, methods.cr:1724), so it has no location.
       unless (first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral)) || (first.is_a?(CharLiteral) && last.is_a?(CharLiteral))
         fail_at(Nop.new, range_kinds_message(first, last))
+        return Nop.new
+      end
+      if first.is_a?(NumberLiteral) && (float = range_float_message(first.as(NumberLiteral)))
+        fail_at(Nop.new, float)
         return Nop.new
       end
       from_v = MacroMethods.eval_int(rng.from)

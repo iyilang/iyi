@@ -816,6 +816,7 @@ for fixture in \
   "$REPO"/bench/fixtures/syntax_call_arg_starts.iyi \
   "$REPO"/bench/fixtures/syntax_string_keys.iyi \
   "$REPO"/bench/fixtures/syntax_macro_escaped_close.iyi \
+  "$REPO"/bench/fixtures/syntax_macro_heredoc.iyi \
   "$REPO"/bench/fixtures/syntax_implicit_rescue.iyi; do
   fixture_name="${fixture#"$REPO/"}"
   fixture_native="$(native_path "$fixture")"
@@ -2055,7 +2056,8 @@ new_fixtures_match() {
     "$REPO"/bench/fixtures/syntax_heredoc_command_and_folds.iyi \
     "$REPO"/bench/fixtures/syntax_heredoc_lines.iyi \
     "$REPO"/bench/fixtures/syntax_call_spans.iyi \
-    "$REPO"/bench/fixtures/syntax_begin_shorthand_and_comma_lines.iyi; do
+    "$REPO"/bench/fixtures/syntax_begin_shorthand_and_comma_lines.iyi \
+    "$REPO"/bench/fixtures/syntax_macro_heredoc.iyi; do
     if ! fixture_native="$(native_path "$fixture")"; then
       invalid_mutant "could not convert fixture path: $fixture"
       return $?
@@ -2457,6 +2459,12 @@ run_proof_in "mutation 75: an empty heredoc's terminator is read as its text" "$
 run_proof_in "mutation 76: a heredoc's terminator letters inside its body end it" "$LEXER" \
   $'      if delimiter_state.kind == DelimiterKind::HEREDOC\n        # A heredoc ends only' \
   $'      if false\n        # A heredoc ends only'
+run_proof_in "mutation 79: a heredoc opener in macro text queues no body, so its quote opens a string" "$LEXER" \
+  '        if delimiter_state.nil? && @delimiter_state_stack.empty?' \
+  '        if false && @delimiter_state_stack.empty?'
+run_proof_in "mutation 80: a heredoc in macro text never reaches its terminator" "$LEXER" \
+  '        if ds && ds.kind == DelimiterKind::HEREDOC && check_heredoc_end(ds)' \
+  '        if false && ds && ds.kind == DelimiterKind::HEREDOC && check_heredoc_end(ds)'
 prove_mutation "mutation 77: a heredoc inside an interpolation is taken" "$PARSER" \
   '      syntax_error("heredoc cannot be used inside interpolation", location) if @inside_interpolation' \
   '      nil' -- refusal_text_hold || status=1

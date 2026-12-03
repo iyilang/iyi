@@ -1035,7 +1035,7 @@ else
   status=1
 fi
 
-echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables"
+echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables, heredocs in macro text, statement-level macro expressions"
 # Each fixture runs as hosted runs it; its broken copy is refused by both compilers, with a message both
 # contain (hosted's sentence where the port writes the same one), so a fix that accepts too much is caught.
 for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
@@ -1048,7 +1048,9 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
               "pipeline_proc_alias:proc_alias:no overload matches 'Proc(Ctx, String)#call' with type Int32" \
               "pipeline_block_new:block_new:undefined method 'upcase' for Int32" \
               "pipeline_inherited_constant:inherited_constant:undefined constant Kid::DEPTH" \
-              "pipeline_default_free_var:default_free_var:undefined method 'size' for Nil"; do
+              "pipeline_default_free_var:default_free_var:undefined method 'size' for Nil" \
+              "pipeline_macro_heredoc:macro_heredoc:undefined method 'nope' for String" \
+              "pipeline_macro_statement:macro_statement:undefined macro variable 'foo'"; do
   fixture="${triple%%:*}"
   rest="${triple#*:}"
   stem="${rest%%:*}"
@@ -2376,6 +2378,29 @@ else
   echo "    unmutated: FAIL"
   status=1
 fi
+
+# A macro site whose expansion fails is refused where it is typed, as hosted raises there (section 4i's
+# pipeline_macro_statement_broken: a statement-level `{{ foo }}` whose value nothing reads). Left untyped instead,
+# the statement is dropped and the program builds. macro_statement_mutation_check: 0 when the tool rebuilt from the
+# patched source refuses the broken copy with hosted's sentence and writes nothing, 1 when it writes the
+# executable, 2 otherwise.
+macro_statement_mutation_check() {
+  local rc=0
+  build_tool "$TOOL_SRC" "$WORK/macro_statement_tool" || return 2
+  rm -f "$WORK/macro_statement_mut$EXE"
+  "$WORK/macro_statement_tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_macro_statement_broken.iyi" \
+    -o "$WORK_NATIVE/macro_statement_mut$EXE" --pipeline typed --prelude --probe-phase > "$WORK/macro_statement_mut.log" 2>&1 || rc=$?
+  if [ -e "$WORK/macro_statement_mut$EXE" ]; then
+    echo "decisive: pipeline_macro_statement_broken is built"
+    return 1
+  fi
+  [ "$rc" -eq 1 ] && grep -Fq "undefined macro variable 'foo'" "$WORK/macro_statement_mut.log" && return 0
+  cat "$WORK/macro_statement_mut.log"
+  return 2
+}
+prove_mutation_all "a macro site whose expansion fails is left untyped" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          return refuse(node, "macro control expansion: #{reason}")' \
+  '          return untyped(node, "macro control expansion: #{reason}")' -- macro_statement_mutation_check || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

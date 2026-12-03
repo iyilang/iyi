@@ -1657,6 +1657,42 @@ prove_mutation "for's range of the wrong kinds is refused at the collection" "$I
   "        fail_at(mf.exp, range_kinds_message(first, last))" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# A macro range steps from an integer (hosted methods.cr interpret_to_range): `for` and `map` refuse a float
+# begin (macro_for_range_float.iyi, macro_map_range_float.iyi); without the check both walk it from 1.
+prove_mutation "a range steps from a float begin" "$INTERP" \
+  "    return nil unless kind == NumberKind::F32 || kind == NumberKind::F64" \
+  "    return nil" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# Hosted raises it without a node in `for`: its dump says 0:0, not the collection's place.
+prove_mutation "for's float range is refused at the collection" "$INTERP" \
+  "        fail_at(Nop.new, float)" \
+  "        fail_at(mf.exp, float)" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# Hosted counts a macro body's columns in characters and copies its text as written (macro_utf8_splice_column.iyi:
+# `nope` at 4:12 after `"é"`, whose text stays "é"); `{% if %}` and `{% elsif %}` conditions are read where they
+# are written (macro_utf8_if_column.iyi 4:14, macro_utf8_elsif_column.iyi 3:32), not at the start of the file.
+prove_mutation "a macro body's column counts bytes" "$PARSER" \
+  "      i = i + char_bytes(i)" \
+  "      i = i + 1" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a macro body's text is read a byte at a time" "$PARSER" \
+  "      @pos = @pos + char_bytes(@pos)" \
+  "      @pos = @pos + 1" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an if condition is read on the file's first line" "$PARSER" \
+  $'    parser.line_number = tag_loc.line_number\n    parser.column_number = tag_loc.column_number + tag_text.size - cond_str.size' \
+  $'    parser.column_number = tag_loc.column_number + tag_text.size - cond_str.size' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an elsif condition is read at the start of the file" "$PARSER" \
+  "      elsif_cond = parse_tag_condition(stop_tag, elsif_cond_str, stop_loc)" \
+  "      elsif_cond = Parser.new(elsif_cond_str).parse" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # Each refused definition is reported at its name, as the class is (macro_cannot_execute_<kind>.iyi).
 prove_mutation "a refused macro definition is reported at its keyword, not its name" "$INTERP" \

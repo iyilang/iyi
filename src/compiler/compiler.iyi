@@ -638,6 +638,7 @@ pub class Compiler
         mod_info.user_imports.each { |file| user_files.add(normalize_path(file)) }
       end
     end
+    typed.prog.user_files = user_files
     append_definition_probes(typed.prog, root, user_files) if probes
     TypedProgram.new(root, typed.prog, typed.visitor, typed.links)
   end

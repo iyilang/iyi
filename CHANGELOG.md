@@ -1934,6 +1934,28 @@
 
 ### Fixed
 
+- **Stage one no longer runs the initialiser of a constant that only a
+  def nothing calls reads.** The definition probes type every declared
+  def, so such a constant is used, and stage one called its `~NAME:const_init`
+  from main: `UNREAD = make` with `UNREAD` read only in an uncalled def ran
+  `make` where hosted does not. Hosted initialises a used constant at its
+  declaration only when code that runs reads it
+  (`Program#iyi_mark_reached_constants`): the body typer now notes each
+  constant read and call under the def, constant initialiser or top-level
+  code that makes it, and the lowering walks them from the top level, the
+  fun bodies and the variable initialisers before it writes the
+  declarations. A constant outside the build's own files, or one a macro
+  wrote, is initialised as before. `lowglob_const_unreached` (prints `RF`,
+  exits 152; master printed `UDBIRF`) and `lowglob_const_unreached_proc`
+  lower to the hosted module, and the first runs the same as hosted on
+  x86_64 Linux. Four of the samples and pipeline programs lose extra
+  initialisers of `std` constants the same way (`Std::Time::DayOfWeek::Monday`
+  and others): stage one's main now calls exactly hosted's initialisers in
+  all 62 programs of `samples/iyi` and `bench/fixtures/pipeline_*` it
+  compiles, where master called extra ones in those four.
+  The lower-globals gate catches the declaration initialising an
+  unreached constant, a probe's call counted as code that runs, and a proc
+  literal's body counted as the top level.
 - **Stage one lowers `sizeof(T)` and a class method called through a
   generic's bare name, so Channel's `send`, `receive` and `close` lower.**
   `IyiScheduler.forget(slot)` measures `sizeof(T)`, and `Channel(T)#send`

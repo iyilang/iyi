@@ -9,8 +9,11 @@
 # dispatch release 4.09 and nbody release 2.50. A row lowered on one LLVM must still pass on the other, so those two
 # stay at their 22.1.8 measurement. The pairs with no row here are of allocating workloads whose instruction counts
 # differ from run to run by more than half a percent; the gate prints their ratios and judges only their results.
-# The instruction noise term is one percent: a ratio is of each side's least run, and across eight runs on an M5 Max,
-# with either LLVM, the most any row measured over its ceiling was 0.63 percent.
+# The instruction noise term is one percent and bounds the ratio, which is of each side's least run: across ten runs
+# on an M5 Max, with either LLVM, the most any row measured over its ceiling was 0.65 percent. How far a side's counts
+# may spread is a limit of its own, two percent (INSTRUCTION_SPREAD in bench/lib/native_speed.py): in seven of those
+# ten runs a judged pair's counts spread by more than one percent on one side, the widest by 1.7, on a machine
+# running other work.
 noise cycles 0.05
 noise cpu 0.10
 noise instructions 0.01

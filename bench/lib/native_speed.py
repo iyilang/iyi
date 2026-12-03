@@ -187,8 +187,12 @@ def instruction_spread(row):
     return worst
 
 
+# How far an arm's instruction counts may spread, median over least, before the pair is too noisy to judge.
+INSTRUCTION_SPREAD = 1.02
+
+
 def instruction_five_run_noisy(row):
-    return instruction_spread(row) > 1.02
+    return instruction_spread(row) > INSTRUCTION_SPREAD
 
 
 def repeats(row):
@@ -354,7 +358,11 @@ def evaluate(data, noise, ceilings, scale, target=False, results_only=False):
             else:
                 if ratio > bound:
                     verdict = "FAIL"
-            spread_limit = 1 + noise[metric] * (1 if metric == "instructions" else 2)
+            # How far an arm's runs may spread before the pair is too noisy to judge: twice the noise term for a time
+            # metric, INSTRUCTION_SPREAD for instructions. The instruction noise term bounds the ratio alone, which
+            # is of each arm's least run. Counts move with the machine's load by more than a term that holds the ratio
+            # to a percent, and that is not a regression: a tighter term must not tighten this limit with it.
+            spread_limit = INSTRUCTION_SPREAD if metric == "instructions" else 1 + 2 * noise[metric]
             noisy = max(stats["spread_native"], stats["spread_hosted"]) > spread_limit
             if metric == "instructions" and min(len(row["native"]), len(row["hosted"])) >= 5:
                 noisy = noisy or instruction_five_run_noisy(row)

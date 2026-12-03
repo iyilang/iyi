@@ -12,7 +12,8 @@
 # What is judged is the rows bench/native_speed.ceiling holds, and it holds instruction rows: an instruction ratio is
 # the same on another machine and under another load, and a cycle or CPU-time ratio is not (two runs here, minutes
 # apart on a busy machine, put one pair's cycle ratio at 4.85 and at 3.42). A ceiling may only fall. A row fails when
-# its ratio is over its ceiling by more than the metric's noise term or its runs spread too far to judge; a pair fails
+# its ratio is over its ceiling by more than the metric's noise term or its runs spread too far to judge (for an
+# instruction row, either side's counts by more than two percent, whatever the noise term); a pair fails
 # when its two sides print different `result=` lines or when --release built the default executable. A row the file
 # does not hold is reported and judged by nothing.
 #
@@ -547,6 +548,10 @@ prove_mutation "judge detects an exceeded instruction ceiling" "$HELPER" \
   '        for metric in metrics_for(row, ceilings, results_only):' \
   $'        for metric in metrics_for(row, ceilings, results_only):\n            if metric == "instructions":\n                continue' \
   -- check_instruction_judge || fail "instruction judge mutation was not proven"
+prove_mutation "an instruction row's spread limit is its own, not the noise term" "$HELPER" \
+  '            spread_limit = INSTRUCTION_SPREAD if metric == "instructions" else 1 + 2 * noise[metric]' \
+  '            spread_limit = 1 + noise[metric] * (1 if metric == "instructions" else 2)' \
+  -- check_judge_fixtures || fail "instruction spread limit mutation was not proven"
 prove_mutation "a row without a ceiling is reported, not failed" "$HELPER" \
   '                failure = verdict not in ("PASS", "NO CEILING")' \
   '                failure = verdict != "PASS"' -- check_missing_row || fail "missing-row mutation was not proven"

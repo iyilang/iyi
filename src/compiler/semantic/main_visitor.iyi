@@ -173,6 +173,16 @@ pub class RecursiveFrame
   end
 end
 
+# The calls of a literal and of its expansion (MainVisitor#carry_late_macro_calls).
+pub class LateCallCollector < Visitor
+  getter calls : Array(Call) = [] of Call
+
+  def visit(node : Call) : Bool
+    @calls << node
+    true
+  end
+end
+
 # Types and call bindings from a speculative body must not survive a re-visit.
 pub class RecursiveClear < Visitor
   def initialize(@visitor : MainVisitor)
@@ -1249,6 +1259,7 @@ pub class MainVisitor < TypeNodeHost
         tree = node.transform(@literal_expander)
         @literal_expander.root = nil
       end
+      carry_late_macro_calls(node, tree)
       @expansions[node] = tree
     end
     tree.accept(self)
@@ -1256,6 +1267,27 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, et)
     end
     false
+  end
+
+  # The expansion copies a literal's elements, so a call the declaration pass recorded as calling no macro has a new
+  # node in it. Each copy (same name, same place) carries the record, so the main pass refuses it as hosted does.
+  def carry_late_macro_calls(node : ASTNode, tree : ASTNode) : Nil
+    late = @program.late_macro_calls
+    return if late.empty?
+    written = LateCallCollector.new
+    node.accept(written)
+    copies = LateCallCollector.new
+    tree.accept(copies)
+    written.calls.each do |call|
+      if written_in = late[call]?
+        copies.calls.each do |copy|
+          next unless copy.name == call.name
+          if (at = copy.location) && (written_at = call.location)
+            late[copy] = written_in if at == written_at
+          end
+        end
+      end
+    end
   end
 
   def visit(node : ArrayLiteral) : Bool

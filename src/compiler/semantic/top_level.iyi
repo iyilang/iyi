@@ -7226,6 +7226,20 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
+  # Hosted reads a literal's elements for their macro calls (its default visit); the literal declares nothing.
+  def visit(node : ArrayLiteral) : Bool
+    node.elements.each { |element| accept_nested(element) }
+    false
+  end
+
+  def visit(node : HashLiteral) : Bool
+    node.entries.each do |entry|
+      accept_nested(entry.key)
+      accept_nested(entry.value)
+    end
+    false
+  end
+
   # A node inside a top-level expression, read for its macro calls. It is not a statement of the file, so its
   # expressions do not end the file's declarations (`finish`).
   def accept_nested(node : ASTNode) : Nil

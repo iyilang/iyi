@@ -962,7 +962,8 @@ module Iyi::Stale
                     behavior: mode_build.behavior,
                     callpath: mode_build.callpath,
                     link: mode_build.link,
-                    cenv: mode_build.cenv
+                    cenv: mode_build.cenv,
+                    toolchain_parts: mode_build.toolchain_parts
                   )
                   r_trace = ReceiptTrace.new(
                     fp: Stale.hex(Trace.compute_trace_fp(trace_res.observations)),
@@ -992,7 +993,8 @@ module Iyi::Stale
                           behavior: portable_build.behavior,
                           callpath: portable_build.callpath,
                           link: portable_build.link,
-                          cenv: portable_build.cenv
+                          cenv: portable_build.cenv,
+                          toolchain_parts: portable_build.toolchain_parts
                         ),
                         portable_build.explain,
                         ReceiptTrace.new(
@@ -1113,8 +1115,12 @@ module Iyi::Stale
         return "does not build"
       end
 
-      # Order per §2.9 / §9: toolchain, behavior, compiler environment, link, call path, profile, run
+      # Order per §2.9 / §9: toolchain, behavior, compiler environment, link, call path, profile, run.
+      # A toolchain miss names the components that differ (`Toolchain.differing`).
       if local.toolchain != newest.build.toolchain
+        differing = Toolchain.differing(local.toolchain_parts, newest.build.toolchain_parts)
+        return "toolchain changed (#{differing.join(", ")})" unless differing.empty?
+        return "toolchain changed (the receipt keeps no components)" if newest.build.toolchain_parts.empty?
         return "toolchain changed"
       end
 

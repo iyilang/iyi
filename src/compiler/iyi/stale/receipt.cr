@@ -3,6 +3,7 @@ require "./encoding"
 require "./trace"
 require "./machine_key"
 require "./roots"
+require "./toolchain"
 
 module Iyi::Stale
   FORMAT_VERSION = 2
@@ -55,6 +56,9 @@ module Iyi::Stale
     property callpath : String
     property link : String
     property cenv : String
+    # `Toolchain::Identity#parts`, by which a toolchain miss names what
+    # differs; empty in a receipt written before they were kept.
+    property toolchain_parts : Hash(String, String) = {} of String => String
 
     def initialize(
       @build : String,
@@ -63,6 +67,7 @@ module Iyi::Stale
       @callpath : String,
       @link : String,
       @cenv : String,
+      @toolchain_parts : Hash(String, String) = {} of String => String,
     )
     end
   end
@@ -371,6 +376,10 @@ module Iyi::Stale
         "build.cenv" => build.cenv, "profile.fp" => rec.profile.fp, "trace.fp" => rec.trace.fp,
       }.each do |field, value|
         return "#{field} is not 64 lowercase hex characters" unless Stale.hex64?(value)
+      end
+      build.toolchain_parts.each do |name, value|
+        return "build.toolchain_parts holds #{name.inspect}, which names no toolchain component" unless Toolchain::PART_NAMES.includes?(name)
+        return "build.toolchain_parts[#{name.inspect}] is not 64 lowercase hex characters" unless Stale.hex64?(value)
       end
       unless rec.trace.fp == Stale.hex(Trace.compute_trace_fp(rec.trace.observations))
         return "trace.fp is not the fingerprint of its observations"

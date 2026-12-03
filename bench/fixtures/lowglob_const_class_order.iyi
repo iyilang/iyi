@@ -1,8 +1,8 @@
 # Hosted visits a class or a module where it is written (codegen.cr visit(ClassDef)): the constants, the class
 # variables and the calls of its body run in the order written, among the program's own code. The typed pipeline
 # hoists a type's declarations and keeps what runs at the type's place (compiler.iyi class_parts, module_parts),
-# a nested class or module too, and a constant a macro call writes in a class body. The program prints
-# "abc-idefghj" and exits 55.
+# a nested class or module too, and what a macro call writes in a class body, annotated or not (the annotation goes
+# to the expansion's first node). The program prints "abc-idefghjk" and exits 55.
 lib LibC
   fun putchar(c : Int32) : Int32
   fun exit(status : Int32) : NoReturn
@@ -15,6 +15,13 @@ end
 
 macro defconst(name, value)
   {{name}} = mk({{value}})
+end
+
+macro defcount(value)
+  def self.count : Int32
+    @@count
+  end
+  @@count : Int32 = mk({{value}})
 end
 
 A = mk(97)
@@ -46,7 +53,9 @@ G = mk(103)
 class P
   H = mk(104)
   defconst(J, 106)
+  @[AlwaysInline]
+  defcount(107)
 end
 
 LibC.putchar(10)
-LibC.exit(A &+ M::B &+ M::K::C &+ M::K.i &+ M::K::L::D &+ M::K::E &+ M::F &+ G &+ P::H &+ P::J &- 960)
+LibC.exit(A &+ M::B &+ M::K::C &+ M::K.i &+ M::K::L::D &+ M::K::E &+ M::F &+ G &+ P::H &+ P::J &+ P.count &- 1067)

@@ -757,7 +757,7 @@ pub class Compiler
       if Compiler.runs_in_class_body?(child)
         runtime.concat(annotations)
         runtime << child
-      elsif annotations.empty? && (written = Compiler.expansion_parts(child, flags, host_flags))
+      elsif (written = Compiler.expansion_parts(child, annotations, flags, host_flags))
         declarations.concat(written[0])
         runtime.concat(written[1])
       else
@@ -770,14 +770,17 @@ pub class Compiler
   end
 
   # The expansion of a macro call written in a class body, split as the body is, when some of it runs; nil for any
-  # other node, and for an expansion with nothing that runs, which stays one call.
-  def self.expansion_parts(node : ASTNode, flags : Array(String), host_flags : Array(String)) : {Array(ASTNode), Array(ASTNode)}?
+  # other node, and for an expansion with nothing that runs, which stays one call. The annotations written before the
+  # call go before the expansion's first node, which hosted applies them to (top_level_visitor.cr @annotations).
+  def self.expansion_parts(node : ASTNode, annotations : Array(ASTNode), flags : Array(String), host_flags : Array(String)) : {Array(ASTNode), Array(ASTNode)}?
     return nil unless node.is_a?(Call)
     expansion = node.as(Call).expanded
     return nil if expansion.nil?
     declarations = [] of ASTNode
     runtime = [] of ASTNode
-    Compiler.split_class_body(expansion.as(ASTNode), declarations, runtime, flags, host_flags)
+    body = annotations.dup
+    body << expansion.as(ASTNode)
+    Compiler.split_class_body(Expressions.from(body), declarations, runtime, flags, host_flags)
     return nil if runtime.empty?
     {declarations, runtime}
   end

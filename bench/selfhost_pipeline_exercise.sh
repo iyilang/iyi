@@ -1080,8 +1080,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     prove_mutation "a class written at a file's top level runs its initialisers before the program's code" "$COMPILER_SRC" \
       '          if parts[1].empty?' '          if true' -- class_order_mutation_check lowglob_const_class_order || status=1
     prove_mutation "a constant a macro call writes in a class body runs before the program's code" "$COMPILER_SRC" \
-      '      elsif annotations.empty? && (written = Compiler.expansion_parts(child, flags, host_flags))' \
-      '      elsif false && (written = Compiler.expansion_parts(child, flags, host_flags))' -- class_order_mutation_check lowglob_const_class_order || status=1
+      '      elsif (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' \
+      '      elsif false && (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' -- class_order_mutation_check lowglob_const_class_order || status=1
+    prove_mutation "an annotated macro call in a class body runs what it writes before the program's code" "$COMPILER_SRC" \
+      '      elsif (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' \
+      '      elsif annotations.empty? && (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' -- class_order_mutation_check lowglob_const_class_order || status=1
   else
     echo "  FAIL: a type's initialisers do not run in hosted's order"
     status=1
@@ -1331,10 +1334,8 @@ virtual_late_mutation_check() {
 }
 if [ "$CAN_RUN_MACHO" -eq 1 ]; then
   if [ "$array_baseline" -eq 1 ]; then
-    prove_mutation "an existing allocator declaration is defined a second time" "$LOWER_SRC" \
-      'fn = declared_or_defined_fun(low, name, fun_def_type(low, rec, ret))' \
-      'fn = low.module.define_function(name, fun_def_type(low, rec, ret))' -- imported_array_mutation_check \
-      src/compiler/ir/module.iyi '^a function or global named __iyi_new already exists$' || status=1
+    # No program declares __iyi_new before the prelude's fun (lower.iyi codegen_fun_def defines it plainly): the
+    # imported class variable here reached that only while a class body's initialisers ran before the prelude.
     # The unit module's class-variable initializer is typed by the initializer pre-pass (hosted
     # visit_class_vars_initializers, before the main pass); the class-body visit reuses that type, so
     # without the pre-pass the initializer's first node has no type when the class variable is typed.

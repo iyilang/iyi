@@ -403,11 +403,15 @@ prove_mutation "a class variable whose value hosted guesses from a method body i
   "      answer = true" \
   -- lowglob_check lowglob_cvar_unsigned_compare "^can't infer the type of class variable '@@z' of C$" src/compiler/semantic/main_visitor.iyi || status=1
 # A class-body value that is a macro call is guessed from its expansion in hosted (lowglob_cvar_macro_value): the
-# guess pass must not take an unexpanded receiverless macro call for a value no guess reads.
-prove_mutation "a class variable whose value is a macro call is refused as one no guess reads" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "      return !expanded_by_hosted || @og.owner.lookup_call_macro?(call).nil? if obj.nil?" \
-  "      return true if obj.nil?" \
-  -- lowglob_check lowglob_cvar_macro_value "^can't infer the type of class variable '@@(x|y|w|m)' of (T|M)$" src/compiler/semantic/main_visitor.iyi || status=1
+# top-level pass expands it before the guess, so the variable is declared before any typed reader (T.t) is typed.
+prove_mutation "a class variable's macro-call value is not expanded before the type guess" "$REPO/src/compiler/semantic/top_level.iyi" \
+  "    unless node.target.is_a?(Path)"$'\n'"      @in_value = @in_value + 1" \
+  "    if false"$'\n'"      @in_value = @in_value + 1" \
+  -- lowglob_check lowglob_cvar_macro_value "^can't infer the type of class variable '@@(x|y|w|t|m)' of (T|M)$" src/compiler/semantic/main_visitor.iyi || status=1
+# Inside the value, a call's receiver and arguments are visited too: `@@y = (lit &+ 1)`.
+prove_mutation "a macro call that is a call's receiver in a class variable's value is not expanded before the guess" "$REPO/src/compiler/semantic/top_level.iyi" \
+  "    @in_value > 0" "    false" \
+  -- lowglob_check lowglob_cvar_macro_value "^can't infer the type of class variable '@@y' of T$" src/compiler/semantic/main_visitor.iyi || status=1
 # A macro written in a class body is found from its class methods and class-variable values (hosted keeps it on the
 # metaclass): M's `@@m = inner` and `def self.y; inner; end`.
 prove_mutation "a class method's macro lookup misses its class's own macros" "$REPO/src/compiler/semantic/top_level.iyi" \

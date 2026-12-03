@@ -6362,6 +6362,20 @@ pub class TopLevelVisitor < Visitor
       end
       scope.add_type(name, const)
     end
+    # Hosted type_assign (top_level_visitor.cr:2550, 2609) visits a variable's value, which expands its receiverless
+    # macro calls, receivers and arguments included, before the type guess (`@@a = (lit &+ 1)` is guessed from lit's
+    # expansion).
+    unless node.target.is_a?(Path)
+      @in_value = @in_value + 1
+      node.value.accept(self)
+      @in_value = @in_value - 1
+    end
+    false
+  end
+
+  # Hosted visit(ProcLiteral) (top_level_visitor.cr:2659): a proc literal's body is visited, its def is not declared.
+  def visit(node : ProcLiteral) : Bool
+    node.def.body.accept(self)
     false
   end
 
@@ -6461,6 +6475,8 @@ pub class TopLevelVisitor < Visitor
 
   # The class or struct declaration each `derive` sits inside (hosted @derive_owners).
   @derive_owners : Array(ClassDef) = [] of ClassDef
+  # How deep this pass is in a variable assignment's value (visit(Assign)), where a call's operands are visited.
+  @in_value : Int32 = 0
 
   # Hosted expand_derive (top_level_visitor.cr:2788-2837): `derive described` in a type
   # body. One expansion per name, left to right; each macro is handed a description of
@@ -7047,7 +7063,9 @@ pub class TopLevelVisitor < Visitor
         return false
       end
     end
-    false
+    # Hosted visits a call that is not a macro's receiver and arguments (semantic_visitor.cr:1974); this pass does so
+    # inside a variable's value.
+    @in_value > 0
   end
 
   def visit(node : MacroIf) : Bool

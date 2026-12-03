@@ -377,8 +377,23 @@ prove_mutation 'text right before a splice reads as its own word' "$REPO/src/com
   "        return true if index > 0 && Lexer.ident_part?(chars[index - 1])" \
   "        return true if index > 0 && Lexer.ident_part?(chars[index - 1]) && following == '%'" -- check_site_mutation pasted_name pooled m-word-splice || exit 1
 prove_mutation 'a word of the macro text is ASCII alone' "$REPO/src/compiler/semantic/share.iyi" \
-  "      if Lexer.ident_part?(char) || char == '?' || char == '!'" \
-  "      if char.ascii_alphanumeric? || char == '_' || char == '?' || char == '!'" -- check_site_mutation ident_word pooled m-ident-word || exit 1
+  "      while stop < chars.size && Lexer.ident_part?(chars[stop])" \
+  "      while stop < chars.size && (chars[stop].ascii_alphanumeric? || chars[stop] == '_')" -- check_site_mutation ident_word pooled m-ident-word || exit 1
+prove_mutation 'a `!` before a word is part of it' "$REPO/src/compiler/semantic/share.iyi" \
+  "      next unless Lexer.ident_part?(char) && (start == 0 || !Lexer.ident_part?(chars[start - 1]))" \
+  "      next unless Lexer.ident_part?(char) && (start == 0 || !(Lexer.ident_part?(chars[start - 1]) || chars[start - 1] == '!'))" -- check_site_mutation bang_word pooled m-bang-word || exit 1
+prove_mutation 'a `?` before a word is part of it' "$REPO/src/compiler/semantic/share.iyi" \
+  "      next unless Lexer.ident_part?(char) && (start == 0 || !Lexer.ident_part?(chars[start - 1]))" \
+  "      next unless Lexer.ident_part?(char) && (start == 0 || !(Lexer.ident_part?(chars[start - 1]) || chars[start - 1] == '?'))" -- check_site_mutation ask_word pooled m-ask-word || exit 1
+prove_mutation 'a `!` behind a word is always part of it' "$REPO/src/compiler/semantic/share.iyi" \
+  '      return true if @macro_names.includes?(word)' \
+  "      return true if (stop == chars.size || chars[stop] != '!') && @macro_names.includes?(word)" -- check_site_mutation word_bang_eq pooled m-word-bang-eq || exit 1
+prove_mutation 'a command literal calls no macro' "$REPO/src/compiler/semantic/share.iyi" \
+  '    return true if @macro_names.includes?("`") && (text.includes?("`") || text.includes?("%x"))' \
+  '    nil' -- check_site_mutation command_call pooled m-command-call || exit 1
+prove_mutation 'a command literal is written in backticks alone' "$REPO/src/compiler/semantic/share.iyi" \
+  '    return true if @macro_names.includes?("`") && (text.includes?("`") || text.includes?("%x"))' \
+  '    return true if @macro_names.includes?("`") && text.includes?("`")' -- check_site_mutation command_percent pooled m-command-percent || exit 1
 prove_mutation 'text glued to a splice is ASCII alone' "$REPO/src/compiler/semantic/share.iyi" \
   "        return true if index > 0 && Lexer.ident_part?(chars[index - 1])" \
   "        return true if index > 0 && (chars[index - 1].ascii_alphanumeric? || chars[index - 1] == '_')" -- check_site_mutation ident_glue pooled m-ident-glue || exit 1

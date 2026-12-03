@@ -257,10 +257,10 @@ class MutationScanner < Visitor
   end
 
   # Text that writes no field whatever it expands to: no assignment of any spelling (`<<=` and `>>=` included), no
-  # `pointerof`, no name of a macro it could call - written, or made by joining pieces (`glued?`) - nothing spliced
-  # in (`yield`, a `.body`, a `{{ }}` that may print code: `spliced_from_type?`). A word is what the lexer reads as
-  # one (`Lexer.ident_part?`: any char above 0x9F too). A macro variable prints a fresh `__temp_<n>` whose number
-  # is hosted's to pick, so beside a macro whose name holds `__temp_` the text may call it.
+  # `pointerof`, no name of a macro it could call - written (`calls_macro?`), or made by joining pieces (`glued?`) -
+  # nothing spliced in (`yield`, a `.body`, a `{{ }}` that may print code: `spliced_from_type?`). A macro variable
+  # prints a fresh `__temp_<n>` whose number is hosted's to pick, so beside a macro whose name holds `__temp_` the
+  # text may call it.
   def write_free_text?(text : String) : Bool
     return false if text.includes?("pointerof") || text.includes?("macro") || text.includes?("yield") || text.includes?(".body")
     return false if text.includes?("__temp_") && @macro_names.any? { |name| name.includes?("__temp_") }
@@ -277,16 +277,29 @@ class MutationScanner < Visitor
     end
     return false if glued?(chars)
     return false unless spliced_from_type?(text)
-    word = ""
-    chars.each do |char|
-      if Lexer.ident_part?(char) || char == '?' || char == '!'
-        word = word + char.to_s
-      else
-        return false if !word.empty? && @macro_names.includes?(word)
-        word = ""
+    !calls_macro?(text, chars)
+  end
+
+  # Whether *text* may call a macro without a receiver. Hosted's parser builds such a call only from an identifier
+  # (parser.cr parse_var_or_call) and from a command literal (`` `ls` `` or `%x(ls)`: a call of `` ` ``); every other
+  # name check_valid_def_op_name lets a macro take is called on a receiver. An identifier is a run of
+  # `Lexer.ident_part?` chars with no such char before it (a number or a regex's options glued before it is a parse
+  # error in hosted), and the one `?` or `!` behind it may be its own (scan_ident). A `?` or `!` before a run (`!inc`,
+  # `c ?inc : 2`) is no part of it.
+  def calls_macro?(text : String, chars : Array(Char)) : Bool
+    return true if @macro_names.includes?("`") && (text.includes?("`") || text.includes?("%x"))
+    chars.each_with_index do |char, start|
+      next unless Lexer.ident_part?(char) && (start == 0 || !Lexer.ident_part?(chars[start - 1]))
+      word = ""
+      stop = start
+      while stop < chars.size && Lexer.ident_part?(chars[stop])
+        word = word + chars[stop].to_s
+        stop += 1
       end
+      return true if @macro_names.includes?(word)
+      return true if stop < chars.size && (chars[stop] == '?' || chars[stop] == '!') && @macro_names.includes?(word + chars[stop].to_s)
     end
-    word.empty? || !@macro_names.includes?(word)
+    false
   end
 
   # Text glued to a splice or a tag (`bump{{ i }}`, `{% for i in 0...2 %}bump{% end %}`): its expansion joins pieces

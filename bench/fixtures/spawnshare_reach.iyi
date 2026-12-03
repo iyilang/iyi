@@ -650,6 +650,81 @@ class IdentAfter
   end
 end
 
+# A `?` or `!` before a name is no part of it (`!inc`, `true ?inc : 2`), and a `!` behind it may be the start of
+# `!=`. A command literal, written in backticks or as `%x(...)`, calls a macro named by the backtick.
+class BangWord
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+    1
+  end
+
+  def poke
+    {% if true %} !inc {% end %}
+  end
+end
+
+class AskWord
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+    1
+  end
+
+  def poke
+    {% if true %} true ?inc : 2 {% end %}
+  end
+end
+
+class WordBangEq
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+    1
+  end
+
+  def poke
+    {% if true %} inc!=2 {% end %}
+  end
+end
+
+class CommandCall
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro `(cmd)
+    @n += 1
+  end
+
+  def poke
+    {% if true %} `ls` {% end %}
+  end
+end
+
+class CommandPercent
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro `(cmd)
+    @n += 1
+  end
+
+  def poke
+    {% if true %} %x(ls) {% end %}
+  end
+end
+
 # A quoted name turned back into code is the name; a list prints its elements bare (`[inc]`); what follows a local
 # runs on into the next splice (`inc 0` is a call); the def's own parameter with a block after it is a call.
 class QuotedName
@@ -957,6 +1032,16 @@ ident_glue = IdentGlue.new(1)
 ident_glue.poke
 ident_after = IdentAfter.new(1)
 ident_after.poke
+bang_word = BangWord.new(1)
+bang_word.poke
+ask_word = AskWord.new(1)
+ask_word.poke
+word_bang_eq = WordBangEq.new(1)
+word_bang_eq.poke
+command_call = CommandCall.new(1)
+command_call.poke
+command_percent = CommandPercent.new(1)
+command_percent.poke
 quoted_name = QuotedName.new(1)
 quoted_name.poke
 list_bare = ListBare.new(1)
@@ -1026,6 +1111,11 @@ group do |g|
   g.spawn { ident_word.n }        # hosted: stays; gap: holds macro code; site: ident_word
   g.spawn { ident_glue.n }        # hosted: stays; gap: holds macro code; site: ident_glue
   g.spawn { ident_after.n }       # hosted: stays; gap: holds macro code; site: ident_after
+  g.spawn { bang_word.n }         # hosted: stays; gap: holds macro code; site: bang_word
+  g.spawn { ask_word.n }          # hosted: stays; gap: holds macro code; site: ask_word
+  g.spawn { word_bang_eq.n }      # hosted: stays; gap: holds macro code; site: word_bang_eq
+  g.spawn { command_call.n }      # hosted: stays; gap: holds macro code; site: command_call
+  g.spawn { command_percent.n }   # hosted: stays; gap: holds macro code; site: command_percent
   g.spawn { quoted_name.n }       # hosted: stays; gap: holds macro code; site: quoted_name
   g.spawn { list_bare.inc }       # hosted: stays; gap: holds macro code; site: list_bare
   g.spawn { local_splice.n }      # hosted: stays; gap: holds macro code; site: local_splice

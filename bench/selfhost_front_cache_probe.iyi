@@ -133,6 +133,22 @@ module SelfhostFrontCacheProbe
     end
     failed += 1 unless check("generated new methods on Late", count.to_s, "1")
 
+    # A class declared after a main visitor gets its `new` from a base whose initialize define_new_methods has
+    # since made protected: hosted's single run saw that initialize public, so the `new` is public.
+    declare(prog, "class ProbeInitBase(T)\n  def initialize(x : Int32)\n  end\nend\n", "shape_h.iyi")
+    typed(prog, "1\n", "shape_h_use.iyi")
+    declare(prog, "class ProbeInitLate < ProbeInitBase(Int32)\nend\n", "shape_i.iyi")
+    typed(prog, "1\n", "shape_i_use.iyi")
+    visibility = "none"
+    if late_init = prog.types["ProbeInitLate"]?
+      if late_init.is_a?(ModuleType)
+        if news = late_init.as(ModuleType).metaclass.defs["new"]?
+          visibility = news.map { |made| made.visibility.to_s }.join(", ")
+        end
+      end
+    end
+    failed += 1 unless check("ProbeInitLate's new from a base initialize made protected", visibility, "Public")
+
     declare(prog, "trait ProbeSeq\n  type Elem\n\n  abstract def first : Elem\n\n  def again : Elem\n    first\n  end\nend\n\nstruct ProbeOnes\n  def first : Int32\n    1\n  end\nend\n", "shape_e.iyi")
     failed += 1 unless check("ProbeOnes.new.again before its impl", typed(prog, "ProbeOnes.new.again\n", "shape_e_use.iyi")[0], "untyped")
     declare(prog, "impl ProbeSeq for ProbeOnes\n  type Elem = Int32\nend\n", "shape_f.iyi")

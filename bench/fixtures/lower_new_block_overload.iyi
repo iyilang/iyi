@@ -1,0 +1,45 @@
+# A written `def self.new(x, &)` beside an initialize of the same parameters: the normalizer drops the unused `&`, and
+# the written `new` yields while the one the initialize made does not, so neither replaces the other (hosted
+# old_restriction_of?, restrictions.cr:380-381). The written one calls the made one (`new(x)`), and a call without a
+# block reaches the made one directly, on a generic instance and on a plain class. The exit status is
+# (3 + 5) + 3 + 5 + 6 + 7 = 29.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Blk(T)
+  def initialize(@v : T)
+  end
+
+  def v : T
+    @v
+  end
+
+  def self.new(x : T, &) : Blk(T)
+    b = new(x)
+    yield b
+    b
+  end
+end
+
+class Box
+  def initialize(@v : Int32)
+  end
+
+  def v : Int32
+    @v
+  end
+
+  def self.new(x : Int32, &) : Box
+    b = new(x &+ 1)
+    yield b
+    b
+  end
+end
+
+total = 0
+b = Blk(Int32).new(3) { |z| total = total &+ z.v }
+c = Box.new(4) { |z| total = total &+ z.v }
+d = Blk(Int32).new(6)
+e = Box.new(7)
+LibC.exit(total &+ b.v &+ c.v &+ d.v &+ e.v)

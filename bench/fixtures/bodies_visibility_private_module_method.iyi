@@ -1,0 +1,14 @@
+# A module's private class method called with a receiver: hosted names the module's
+# metaclass `M:Module` (types.cr MetaclassType#initialize).
+module VisModSecret
+  private def self.sec : Int32
+    1
+  end
+
+  def self.open : Int32
+    sec
+  end
+end
+
+puts VisModSecret.open
+puts VisModSecret.sec

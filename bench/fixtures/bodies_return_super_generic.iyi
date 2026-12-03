@@ -1,0 +1,15 @@
+# A `super` into a generic parent is named by the parent as the child instantiates it, and its declared type is
+# read there (hosted: `method BodiesSuperGenericBase(Int32)#label must return Int32`, not `...Base#label ... T`).
+class BodiesSuperGenericBase(T)
+  def label : T
+    "s"
+  end
+end
+
+class BodiesSuperGenericKid < BodiesSuperGenericBase(Int32)
+  def label : Int32
+    super
+  end
+end
+
+puts BodiesSuperGenericKid.new.label

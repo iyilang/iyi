@@ -1,0 +1,18 @@
+# A nilable Bool class variable with a Bool literal value: its type is a union, not a primitive, so hosted stores the
+# literal through the initialiser function and never makes it the global's constant (class_var.cr:169-188).
+class A
+  @@f : Bool? = true
+
+  def self.on : Int32
+    if f = @@f
+      return 5
+    end
+    3
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(A.on)

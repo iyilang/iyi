@@ -1,0 +1,8 @@
+# A private class method called with its class as the receiver (hosted call_error.cr:2076).
+class VisClassSecret
+  private def self.sec : Int32
+    1
+  end
+end
+
+puts VisClassSecret.sec

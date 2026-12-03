@@ -5,8 +5,8 @@ module compiler/lower/program
 #
 # The compiler pipeline (compiler/compiler.iyi, `compile_typed`) calls these in order:
 #   declare_program  the declarations of every unit, each read by the semantic pass the way the declarations
-#                    gate loads a program (semantic/top_level.iyi `declare_unit`): one visitor per file, in
-#                    initialiser order, with that file's imports bound to the units already declared. Then
+#                    gate loads a program (semantic/top_level.iyi `declare_unit`): the prelude, then the entry, each
+#                    other file where the require or import that first reaches it is written. Then
 #                    the guessed instance variables, the root expression of the program, and the body visitor.
 #   type_bodies      the body typer over that root, then the recursive struct check.
 #   lower_program    the typed lowering (lower/lower.iyi) into one IR module for the target.
@@ -23,8 +23,8 @@ module compiler/lower/program
 # Symbol, Pointer, Object and Proc primitives are not declared here. A real prelude
 # owns its declarations instead.
 
-import compiler/syntax/ast::{ASTNode, ClassDef, Def, Expressions, FunDef, LibDef, Nop, Primitive, Arg, Path, Annotation, StringLiteral, InstanceVar, And, Assign, Call, Case, ClassVar, If, Not, Or, Unless, Var, While}
-import compiler/semantic/top_level::{AliasType, LibType, MetaclassType, NamedType, NonGenericClassType, SemanticProgram, TopLevelVisitor, Type, normalize_path}
+import compiler/syntax/ast::{ASTNode, ClassDef, Def, Expressions, FunDef, LibDef, Nop, Primitive, Arg, Path, InstanceVar, And, Assign, Call, Case, ClassVar, If, Not, Or, Unless, Var, While}
+import compiler/semantic/top_level::{AliasType, LibType, LinkAnnotationRecord, MetaclassType, NamedType, NonGenericClassType, SemanticProgram, TopLevelVisitor, Type, normalize_path}
 import compiler/types/types::{GenericClassInstanceMetaclassType}
 import compiler/semantic/main_visitor::{MainVisitor, Refusal, TypedInstance, node_class_name}
 import compiler/semantic/match::{YieldFinder}
@@ -43,8 +43,9 @@ import compiler/lower/context::{Lowerer}
 import compiler/lower/type_id::{LowerTypeIds}
 import compiler/lower/lower::{codegen_program, emit_probe_well_known, lower_def_probe}
 import compiler/lower/primitives::{primitive_name}
-import compiler/lower/fun::{mangled_name, safe_mangling, discard_probe_functions}
-import compiler/native/driver::{native_program?, native_program_targets, native_program_objects, link_native_objects}
+import compiler/lower/fun::{mangled_name, private_scope_name, safe_mangling, discard_probe_functions}
+import compiler/lower/call::{import_libraries_only?}
+import compiler/native/driver::{native_program?, native_program_targets, native_program_objects, link_native_objects, libsystem_library?, elf_program?}
 import compiler/native/obj/object::{ObjectFile}
 import compiler/native/link/link::{LinkedImage}
 import compiler/backend/native::{NativeBackend}
@@ -54,15 +55,13 @@ import std/path
 
 alias OutputPath = ::Std::Path::Path
 
-# The declared program: its one root expression, the semantic pass that declared its types, the body visitor
-# and the names of the libraries its `@[Link]` annotations ask for.
+# The declared program: its one root expression, the semantic pass that declared its types and the body visitor.
 pub class TypedProgram
   getter root : ASTNode
   getter prog : SemanticProgram
   getter visitor : MainVisitor
-  getter links : Array(String)
 
-  def initialize(@root : ASTNode, @prog : SemanticProgram, @visitor : MainVisitor, @links : Array(String))
+  def initialize(@root : ASTNode, @prog : SemanticProgram, @visitor : MainVisitor)
   end
 end
 
@@ -106,9 +105,11 @@ pub def declare_unit(prog : SemanticProgram, file : String, node : ASTNode) : Ni
   end
 end
 
-# The declarations phase: every unit declared in initialiser order (dependencies first, the entry last), the
-# guessed instance variables, then the root and the body visitor. Bare primitives precede source declarations.
-pub def declare_program(classes : Array(ClassDef), libs : Array(LibDef), defs : Array(Def), funs : Array(FunDef), top_level : Array(ASTNode), links : Array(String), stand_in : Bool, prog : SemanticProgram, units : Array(ModuleInfo)) : TypedProgram
+# The declarations phase: every unit declared in the order given (the prelude, the entry, then any unit the visitor
+# did not reach from those), the guessed instance variables, then the root and the body visitor. A unit a require or
+# import reaches is declared there by the visitor, and its own turn finds it declared. Bare primitives precede source
+# declarations.
+pub def declare_program(classes : Array(ClassDef), libs : Array(LibDef), defs : Array(Def), funs : Array(FunDef), top_level : Array(ASTNode), stand_in : Bool, prog : SemanticProgram, units : Array(ModuleInfo)) : TypedProgram
   # Every unit's tree is registered before any unit is declared: a require that reaches a unit early reads this tree.
   units.each do |mod_info|
     prog.unit_trees[normalize_path(mod_info.filename)] = mod_info.ast
@@ -121,7 +122,7 @@ pub def declare_program(classes : Array(ClassDef), libs : Array(LibDef), defs : 
   check_abstract_defs(prog)
   root = assemble_root(classes, libs, defs, funs, top_level)
   mv = MainVisitor.new(prog)
-  TypedProgram.new(root, prog, mv, links)
+  TypedProgram.new(root, prog, mv)
 end
 
 # Strict typed programs validate every alias after declarations, including
@@ -192,14 +193,40 @@ pub def native_objects(mod : Module, triple : String) : Array(ObjectFile) | Stri
 end
 
 # The link phase: the native linker links the objects, with the entry `main` on darwin and the start code's on
-# Linux, and writes the executable, signed on darwin.
-# A library the program names with `@[Link]` is refused by name, because the native linker links no library.
+# Linux, and writes the executable, signed on darwin. `annotations` are the used libs' `@[Link]` annotations
+# (link_annotations). They are read last first, as hosted's link line has them (link.cr `lib_flags_posix`), each
+# giving its library and then its framework. `ldflags:`, `pkg_config:`, `dll:` and `static:` are refused by name,
+# for every used lib whether or not a call of it is lowered: the native linker takes none of them. A library
+# libSystem already is (`c`, `m`, `pthread`, `dl`, `System`) loads nothing more; any other is refused by name, the
+# first on hosted's link line, because the native linker links no library but libSystem. A framework is loaded on
+# darwin, where the linker refuses one the native floor does not provide, and is refused by name on x86_64 Linux,
+# whose executable is static. The linker orders what it loads by the first import bound to each, so the order shows
+# only in which name a refusal names. An MSVC target's library is not refused: the native PE linker binds each import
+# by its own table (native/link/pe_imports.iyi), whatever DLL a lib names, and refuses a name outside it.
 # Returns the refusal, or nil when the executable is written. Nothing is written on a refusal.
-pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, links : Array(String)) : String?
-  unless links.empty?
-    return "the program links the library #{links[0]}, and the native linker links no libraries"
+pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord)) : String?
+  msvc = mod.target.msvc?
+  frameworks = [] of String
+  i = annotations.size - 1
+  while i >= 0
+    ann = annotations[i]
+    if argument = unported_link_argument(ann, msvc)
+      return "the program links with #{argument}, and the native linker takes no ldflags, pkg_config, dll or static"
+    end
+    if library = ann.library
+      unless msvc || libsystem_library?(library)
+        return "the program links the library #{library}, and the native linker links no library but libSystem"
+      end
+    end
+    if framework = ann.framework
+      frameworks << framework unless frameworks.includes?(framework)
+    end
+    i -= 1
   end
-  result = link_native_objects(mod, objects, identifier, [] of String)
+  if elf_program?(mod) && !frameworks.empty?
+    return "the program links the framework #{frameworks[0]}, and an x86_64 Linux program links none: it is a static executable with no libc"
+  end
+  result = link_native_objects(mod, objects, identifier, frameworks)
   return result.as(String) if result.is_a?(String)
   image = result.as(LinkedImage)
   # Create a fresh inode in the output directory. A previously executed inode
@@ -215,18 +242,41 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
   nil
 end
 
-# The library names of the `@[Link("name")]` annotations among the top-level nodes of the units.
-pub def link_names(nodes : Array(ASTNode)) : Array(String)
-  names = [] of String
-  nodes.each do |node|
-    next unless node.is_a?(Annotation)
-    ann = node.as(Annotation)
-    next unless ann.path.to_s == "Link"
-    if ann.args.size > 0 && ann.args[0].is_a?(StringLiteral)
-      names << ann.args[0].as(StringLiteral).value
-    end
+# The first of a `@[Link]` annotation's `ldflags:`, `pkg_config:`, `dll:` and `static:` it carries, as written, or nil.
+# An MSVC target's `ldflags:` that only names import libraries (call.iyi `import_libraries_only?`, the prelude LibC's
+# C runtime) is not one: the native PE linker binds each import by its own table and reads no library.
+def unported_link_argument(ann : LinkAnnotationRecord, msvc : Bool) : String?
+  if flags = ann.ldflags
+    return "ldflags: #{flags.inspect}" unless msvc && import_libraries_only?(flags)
   end
-  names
+  if name = ann.pkg_config
+    return "pkg_config: #{name.inspect}"
+  end
+  if name = ann.dll
+    return "dll: #{name.inspect}"
+  end
+  return "static: true" if ann.is_static
+  nil
+end
+
+# The `@[Link]` annotations of the libs the program calls (hosted link.cr `link_annotations`): every lib a call was
+# typed to (`used`) or whose variable `pointerof` reads, walking the program's types in declaration order and into
+# each one's nested types. A top-level private type, and every lib under it, is skipped: hosted keeps it in its
+# file's module, which that walk does not enter.
+pub def link_annotations(prog : SemanticProgram) : Array(LinkAnnotationRecord)
+  records = [] of LinkAnnotationRecord
+  collect_link_annotations(prog.types, records, true)
+  records
+end
+
+private def collect_link_annotations(types : Hash(String, Type), records : Array(LinkAnnotationRecord), top : Bool) : Nil
+  types.each_value do |type|
+    next if top && type.private?
+    if type.is_a?(LibType) && type.as(LibType).used
+      type.as(LibType).link_annotations.each { |ann| records << ann }
+    end
+    collect_link_annotations(type.as(NamedType).types, records, false) if type.is_a?(NamedType)
+  end
 end
 
 # The selected hosted primitive declarations used without a prelude. Type and operator
@@ -583,6 +633,11 @@ pub def lowering_table(typed : TypedProgram, triple : String, root : String, nam
     end
     refused << "spawn\t#{verdict.site}\t#{placement}\t#{verdict.placement}\t#{verdict.reason}"
   end
+  # The first spawn the pool reach walk reaches that is not kept as written, and whether the pool was proven
+  # (sidecar only).
+  if first_site = spawn_analysis.first_site
+    refused << "pool\t#{first_site}\t#{spawn_analysis.pool_proven ? "proven" : "unproven"}"
+  end
   if example = emit_probe_well_known(m, typer, typed.visitor, census, spawn_analysis)
     reason = "spawn classification is not ported (hosted cleanup_transformer.cr classify_spawn)"
     reasons << reason
@@ -640,7 +695,7 @@ pub def lowering_table(typed : TypedProgram, triple : String, root : String, nam
             self_for = nil
           end
         end
-        name = safe_mangling(m.target, mangled_name(d.name, self_for, inst.arg_types, result_t.as(Type), class_owner, nil, typed.visitor.program.def_owner(d)))
+        name = safe_mangling(m.target, mangled_name(d.name, self_for, inst.arg_types, result_t.as(Type), class_owner, nil, typed.visitor.program.def_owner(d), private_scope_name(typed.visitor.program, d)))
         # A body that is one instance variable is read where the call stands (hosted try_inline_call, call.cr 614; the
         # port's call.iyi 207): the lowering defines its function here only to lower it alone, and no call emits it.
         # Counted as lowered clean above, but not as a function the program defines.
@@ -737,7 +792,7 @@ def probe_function_name(typed : TypedProgram, d : Def, self_type : Type?, args :
   if block_arg = d.block_arg
     block_type = typed.visitor.type_of?(block_arg.as(ASTNode)) if d.uses_block_arg?
   end
-  mangled_name(d.name, self_type, args, ret.as(Type), nil, block_type, typed.visitor.program.def_owner(d))
+  mangled_name(d.name, self_type, args, ret.as(Type), nil, block_type, typed.visitor.program.def_owner(d), private_scope_name(typed.visitor.program, d))
 end
 
 # Where a lowering refusal is, for one table row: its def, with the receiver type it was lowered for.

@@ -807,6 +807,7 @@ for fixture in \
   "$REPO"/bench/fixtures/syntax_control_keyword_names.iyi \
   "$REPO"/bench/fixtures/syntax_type_list_then_call.iyi \
   "$REPO"/bench/fixtures/syntax_heredoc_command_and_folds.iyi \
+  "$REPO"/bench/fixtures/syntax_heredoc_lines.iyi \
   "$REPO"/bench/fixtures/syntax_block_unpacks.iyi \
   "$REPO"/bench/fixtures/syntax_named_forward_block.iyi \
   "$REPO"/bench/fixtures/syntax_call_spans.iyi \
@@ -1246,6 +1247,7 @@ refusal_text_sources=(
   '->Foo.'
   'def 1'
   'macro 1'
+  'x = "a#{<<-A}b"'
 )
 refusal_texts=(
   "a space is mandatory between ':' and return type"
@@ -1253,6 +1255,7 @@ refusal_texts=(
   "expecting a name after 'def', not the end of the file"
   "expecting a name after 'def', not '1'"
   "expecting a name after 'macro', not '1'"
+  "heredoc cannot be used inside interpolation"
 )
 for i in "${!refusal_text_sources[@]}"; do
   bad="${refusal_text_sources[$i]}"
@@ -1768,6 +1771,45 @@ else
   status=1
 fi
 
+echo "== macro method_missing: both parsers refuse it at its name with the same line, column and text"
+# parser.cr check_iyi_method_missing (SPEC.md III.3). A def of that name, and a macro whose name only starts with it, parse.
+# The verdict lines (message joined onto one line, after the line and column) must be byte-equal between the two parsers.
+mm_sources=(
+  $'class A\n  macro method_missing(call)\n  end\nend\n'
+  $'macro method_missing\nend\n'
+  $'class A\n  macro method_missing2(call)\n  end\nend\n'
+  $'def method_missing(call)\nend\n'
+)
+mm_expect=(
+  "REFUSE 2 \`method_missing\` doesn't exist in iyi  It needs a method set that is open to names nobody declared, and R-3 closes that"
+  "REFUSE 1 \`method_missing\` doesn't exist in iyi"
+  ACCEPT ACCEPT
+)
+mm_dir="$WORK/methodmissing"
+rm -rf "$mm_dir" && mkdir -p "$mm_dir"
+: > "$mm_dir/list.txt"
+for i in "${!mm_sources[@]}"; do
+  printf '%s\n' "${mm_sources[$i]}" > "$mm_dir/row_$i.iyi"
+  echo "$WORK_NATIVE/methodmissing/row_$i.iyi" >> "$mm_dir/list.txt"
+done
+"$WORK/exercise-plain$EXE" --verdicts "$WORK_NATIVE/methodmissing/list.txt" > "$mm_dir/port.all" 2> "$mm_dir/port.err" || true
+awk '/^(ACCEPT|REFUSE) /' "$mm_dir/port.all" > "$mm_dir/port.txt"
+"$WORK/dump_hosted$EXE" --verdicts "$WORK_NATIVE/methodmissing/list.txt" > "$mm_dir/hosted.all" 2> "$mm_dir/hosted.err" || true
+awk '/^(ACCEPT|REFUSE) /' "$mm_dir/hosted.all" > "$mm_dir/hosted.txt"
+if verdict_rows_check "$mm_dir/hosted.txt" mm_sources mm_expect; then
+  echo "  hosted: each of ${#mm_sources[@]} rows has its expected verdict and first error line"
+else
+  echo "  hosted method_missing rows do not hold: the expectations are wrong"
+  status=1
+fi
+if verdict_rows_check "$mm_dir/port.txt" mm_sources mm_expect && cmp -s "$mm_dir/port.txt" "$mm_dir/hosted.txt"; then
+  echo "  port: the same rows, byte-equal to hosted's verdict lines"
+else
+  echo "  port method_missing rows differ from the hosted parser"
+  diff "$mm_dir/hosted.txt" "$mm_dir/port.txt"
+  status=1
+fi
+
 echo "== Whole corpus: every tracked .iyi under src, samples and bench, by both parsers' verdicts (accepted or refused only)"
 # No other check in this gate runs the port's parser over the tracked corpus: the parity loops use a fixed list, and the
 # sample gates compile samples/iyi with the hosted compiler. One process per parser covers the whole list.
@@ -2011,6 +2053,7 @@ new_fixtures_match() {
     "$REPO"/bench/fixtures/syntax_type_list_then_call.iyi \
     "$REPO"/bench/fixtures/syntax_control_keyword_names.iyi \
     "$REPO"/bench/fixtures/syntax_heredoc_command_and_folds.iyi \
+    "$REPO"/bench/fixtures/syntax_heredoc_lines.iyi \
     "$REPO"/bench/fixtures/syntax_call_spans.iyi \
     "$REPO"/bench/fixtures/syntax_begin_shorthand_and_comma_lines.iyi; do
     if ! fixture_native="$(native_path "$fixture")"; then
@@ -2067,8 +2110,8 @@ run_proof_in "mutation 22: a literal interpolation is not folded into the string
 run_proof_in "mutation 23: a command literal is not a backtick call" "$PARSER" \
   "    return node unless kind == DelimiterKind::COMMAND" "    return node"
 run_proof_in "mutation 24: a heredoc is not read with its indent removed" "$PARSER" \
-  $'if delimiter_state.kind == DelimiterKind::HEREDOC\n      return StringInterpolation' \
-  $'if false && delimiter_state.kind == DelimiterKind::HEREDOC\n      return StringInterpolation'
+  "      expressions = remove_heredoc_indent(pieces, delimiter_state.heredoc_indent)" \
+  "      expressions = remove_heredoc_indent(pieces, 0)"
 run_proof_in "mutation 25: a begin block gets the paren keyword" "$PARSER" \
   "      node.keyword = Expressions::Keyword::Begin" "      node.keyword = Expressions::Keyword::Paren"
 run_proof_in "mutation 26: &.name with a local of that name reads the local" "$PARSER" \
@@ -2396,6 +2439,40 @@ prove_mutation "mutation 70: in patterns are not validated" "$PARSER" \
 prove_mutation "mutation 71: a tuple subject takes a splat" "$PARSER" \
   '          if cond.as(TupleLiteral).elements.any?(&.is_a?(Splat))' \
   '          if false' -- caseparse_hold || status=1
+# Mutations 72-77: a heredoc's body is read after its opener's line, in order (hosted Parser#next_token and
+# consume_heredocs), with the line break that ends that line kept apart from the body, an empty body ended at once,
+# its terminator's letters read as text inside it, and no heredoc inside an interpolation.
+run_proof_in "mutation 72: a heredoc's body is not read after its opener's line" "$PARSER" \
+  "    if @token.type == TokenKind::NEWLINE && !@consuming_heredocs && !@heredocs.empty?" \
+  "    if false"
+run_proof_in "mutation 73: two heredocs opened on one line are read in reverse" "$PARSER" \
+  "    heredocs.each_with_index do |heredoc, index|" \
+  "    heredocs.reversed.each_with_index do |heredoc, index|"
+run_proof_in "mutation 74: the line break after a heredoc's opener takes the blank lines after it" "$LEXER" \
+  "    return unless @heredocs_waiting == 0" \
+  "    nil"
+run_proof_in "mutation 75: an empty heredoc's terminator is read as its text" "$LEXER" \
+  "    if @token.type == TokenKind::NEWLINE && delimiter_state.kind == DelimiterKind::HEREDOC && check_heredoc_end(delimiter_state)" \
+  "    if false"
+run_proof_in "mutation 76: a heredoc's terminator letters inside its body end it" "$LEXER" \
+  $'      if delimiter_state.kind == DelimiterKind::HEREDOC\n        # A heredoc ends only' \
+  $'      if false\n        # A heredoc ends only'
+prove_mutation "mutation 77: a heredoc inside an interpolation is taken" "$PARSER" \
+  '      syntax_error("heredoc cannot be used inside interpolation", location) if @inside_interpolation' \
+  '      nil' -- refusal_text_hold || status=1
+# Mutation 78: `macro method_missing` parses (parser.cr check_iyi_method_missing).
+methodmissing_hold() {
+  if ! build_mutant_exercise; then
+    invalid_mutant "parser exercise failed to build"
+    return $?
+  fi
+  "$WORK/mut-exercise$EXE" --verdicts "$WORK_NATIVE/methodmissing/list.txt" > "$WORK/methodmissing-mut.all" 2> "$WORK/methodmissing-mut.err" || true
+  awk '/^(ACCEPT|REFUSE) /' "$WORK/methodmissing-mut.all" > "$WORK/methodmissing-mut.txt"
+  verdict_rows_check "$WORK/methodmissing-mut.txt" mm_sources mm_expect
+}
+prove_mutation "mutation 78: macro method_missing parses" "$PARSER" \
+  '    return unless name == "method_missing"' \
+  '    return' -- methodmissing_hold || status=1
 echo
 echo "== Rebuilding and running restored parser exercise"
 "$IYI" build --release -o "$WORK_NATIVE/exercise-restored$EXE" "$REPO_NATIVE/bench/selfhost_parser_exercise.iyi"

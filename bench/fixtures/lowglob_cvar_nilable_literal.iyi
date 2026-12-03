@@ -1,0 +1,24 @@
+# Nilable integer class variables with integer literal values: the value is a union, so hosted stores it through the
+# initialiser function rather than as a constant integer global (class_var.cr: simple_initializer needs the
+# literal's own type).
+class A
+  @@a : Int32? = 30
+  @@b : Int32? = 2
+
+  def self.sum : Int32
+    total = 0
+    if a = @@a
+      total = total &+ a
+    end
+    if b = @@b
+      total = total &+ b
+    end
+    total
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(A.sum)

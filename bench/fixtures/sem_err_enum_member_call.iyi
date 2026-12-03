@@ -1,0 +1,11 @@
+# A member's value that calls a method: hosted's fold looks the call up as a macro (math_interpreter.cr:150-169), finds
+# none, and refuses C with "invalid constant value"; a method is not run to give a member its value.
+enum Pick
+  A = 1
+
+  def self.pick : Int32
+    7
+  end
+
+  C = pick
+end

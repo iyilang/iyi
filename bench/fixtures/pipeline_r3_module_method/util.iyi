@@ -1,0 +1,6 @@
+# The class method the entry replaces.
+module Util
+  def self.one : Int32
+    1
+  end
+end

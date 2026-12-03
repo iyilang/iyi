@@ -1,0 +1,87 @@
+# Macro definitions as hosted formats them: a body of literal text is formatted as code by a formatter of its
+# own, one level in, which escapes a nested macro marker again; any other body is kept as written, the
+# blank lines below its header too. A macro in a class body is formatted the same (spawnshare_reach.iyi).
+class FormatterMacroInner
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n  +=   1
+  end
+
+  def bump
+    inc
+  end
+end
+
+macro formatter_macro_sum(a, b = 10)
+
+
+  {{a}} + {{b}}
+end
+
+macro formatter_macro_guard
+  class FormatterMacroGuarded
+    LIMIT   =   4
+
+    \{% if LIMIT > 8 %}
+      \{% raise "too large" %}
+    \{% end %}
+  end
+end
+
+pub macro formatter_macro_exported(name)
+  def {{name.id}}
+    1
+  end
+end
+
+# A macro definition takes a blank line above and below as a def does (needs_two_lines?). Its body's text is
+# parsed with the variables in scope, so `x -1` is a subtraction when `x` is a variable.
+formatter_macro_x = 1
+macro formatter_macro_minus
+  formatter_macro_x -1
+end
+macro formatter_macro_next
+  2
+end
+def formatter_macro_after
+  3
+end
+
+# Escaped markers of each kind come back with one more backslash per level; a backslash in a branch the
+# nested formatter writes as code is kept (formatter_macro_backslash.fixture covers one in literal text).
+macro formatter_macro_nested_markers(x)
+  class FormatterMacroNested
+    def value
+      \{{ x }}
+    end
+
+    \{% if x == 1 %}
+      ONE   =  1
+    \{% elsif x == 2 %}
+      TWO = "a\\b"
+    \{% else %}
+      OTHER = "c\\d"
+    \{% end %}
+  end
+end
+
+# The scopes follow hosted's: a def's parameter and locals leave with the def, a multiple assignment and an
+# `uninitialized` declare variables, so `name -1` is a subtraction only for a variable still in scope.
+def formatter_macro_scoped(formatter_macro_param)
+  formatter_macro_local = formatter_macro_param
+  {% if true %}
+    formatter_macro_param -1
+    formatter_macro_local -1
+  {% end %}
+end
+formatter_macro_ma, formatter_macro_mb = 1, 2
+formatter_macro_mu = uninitialized Int32
+macro formatter_macro_scopes
+  formatter_macro_param -1
+  formatter_macro_local -1
+  formatter_macro_mb -1
+  formatter_macro_mu -1
+end

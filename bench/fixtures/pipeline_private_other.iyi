@@ -1,0 +1,5 @@
+# A `private def` at the top level is its file's: another file that calls it finds nothing, as hosted says
+# (bench/selfhost_pipeline_exercise.sh, section 4k: refused with hosted's sentence).
+require "./pipeline_private_other/helper"
+
+puts hidden + shown

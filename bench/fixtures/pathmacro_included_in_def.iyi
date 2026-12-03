@@ -1,0 +1,18 @@
+# A `private macro` of an included module, called through the includer's path inside a def body: the typing finds
+# it among Host's ancestors (hosted types.cr:641-667) and refuses `Host.mm` with "private macro 'mm' called for
+# Host", as the top-level pass refuses the statement (sem_err_included_path_macro).
+module Mixin
+  private macro mm
+    11
+  end
+end
+
+class Host
+  include Mixin
+end
+
+def run : Int32
+  Host.mm
+end
+
+run

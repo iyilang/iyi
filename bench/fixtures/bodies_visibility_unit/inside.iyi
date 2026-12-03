@@ -1,0 +1,7 @@
+# The unit's own qualified call to its unmarked def: hosted says to write the bare name
+# (call_error.cr:30-36).
+module app/inside
+
+import app/selfref
+
+puts App::Selfref.open_qualified

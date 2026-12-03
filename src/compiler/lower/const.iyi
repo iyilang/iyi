@@ -174,12 +174,13 @@ pub def literal_of_type(low : Lowerer, value : ASTNode, typ : Type, known_ir : I
   end
   if value.is_a?(NumberLiteral)
     text = value.as(NumberLiteral).value
-    if text.includes?(".")
+    ir = known_ir || low.typer.llvm_type(typ)
+    if ir.float? || text.includes?(".")
       # Hosted `visit(NumberLiteral)` reads the text with `to_f64`. The point is the float; the lexer has
-      # already dropped a suffix, so `1.5` and `1.5_f32` both parse. The declared type picks double or float.
+      # already dropped a suffix, so `1.5` and `1.5_f32` both parse, and an integer literal a declaration retyped to a
+      # float type (hosted check_automatic_cast) is the same number. The declared type picks double or float.
       return low.builder.const_float(low.typer.llvm_type(typ), text.to_f)
     end
-    ir = known_ir || low.typer.llvm_type(typ)
     if ir.int? && ir.bits == 128
       result = MathInterpreter.new.interpret(value)
       unless result.is_a?(MathValue)
@@ -187,7 +188,9 @@ pub def literal_of_type(low : Lowerer, value : ASTNode, typ : Type, known_ir : I
       end
       return folded_integer_constant(low, ir, result.as(MathValue))
     end
-    if typ.full_name == "UInt64"
+    # A UInt64 literal by its type or by its kind: an enum member of a UInt64 enum has the enum's type and the base
+    # type's kind (hosted codegen.cr visit(NumberLiteral) reads the kind).
+    if typ.full_name == "UInt64" || value.as(NumberLiteral).kind == NumberKind::U64
       unsigned_value = text.to_u64
       if unsigned_value > 9223372036854775807_u64
         # The IR constant holds the bit pattern, as the hosted code's `to_u64` gives it (codegen.cr:682): a value above

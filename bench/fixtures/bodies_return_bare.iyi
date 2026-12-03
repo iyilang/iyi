@@ -1,0 +1,8 @@
+# A bare `return` returns Nil, and hosted refuses it at once when Nil is outside the declared type: the def is
+# returning Nil, not the (Int32 | Nil) its whole body would have.
+def bodies_bare_pick(flag : Bool) : Int32
+  return if flag
+  1
+end
+
+puts bodies_bare_pick(true)

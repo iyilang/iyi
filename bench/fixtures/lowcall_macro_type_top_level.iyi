@@ -26,10 +26,19 @@ def top_via_call : Int32
   sixteen
 end
 
+# Cleanup puts the expansion's lone parenthesized expression in its place too, so this def is inlined.
+macro thirty_two
+  (32)
+end
+
+def top_via_paren_call : Int32
+  thirty_two
+end
+
 lib LibC
   fun exit(status : Int32) : NoReturn
 end
 
-# Hosted exits 31.
+# Hosted exits 63.
 top_nothing
-LibC.exit({% if @type.stringify == "<Program>" %}1{% else %}0{% end %} &+ top_def_bits &+ top_bits &+ top_verbatim &+ top_via_call)
+LibC.exit({% if @type.stringify == "<Program>" %}1{% else %}0{% end %} &+ top_def_bits &+ top_bits &+ top_verbatim &+ top_via_call &+ top_via_paren_call)

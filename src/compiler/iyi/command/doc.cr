@@ -131,8 +131,8 @@ class Iyi::Command
       begin
         compiler.compile(Compiler::Source.new(entry, File.read(entry)), File.join(scratch, "unused"))
       rescue ex : Iyi::Error | Iyi::CodeError
-        deepest = Iyi.deepest_error(ex)
-        raise Mod::ModError.new("#{Iyi.relative_filename(package)} does not compile: #{deepest.message.to_s.lines.first?}")
+        detail = ex.is_a?(Iyi::CodeError) ? ex.deepest_error_message : Iyi.deepest_error(ex).message
+        raise Mod::ModError.new("#{Iyi.relative_filename(package)} does not compile: #{detail.to_s.strip}")
       end
 
       JSON.build do |json|
@@ -518,12 +518,12 @@ class Iyi::Command
         # `iyi doc twoheaders.iyi` answered `does not compile alone: while
         # importing "twoheaders"` where `iyi run` answered `a file declares
         # one module, and this one already declares 'main'`.
-        deepest = Iyi.deepest_error(ex)
+        detail = ex.is_a?(Iyi::CodeError) ? ex.deepest_error_message : Iyi.deepest_error(ex).message
         # Removed here: `abort!` exits, and an exit runs no `ensure`, so
         # every `iyi doc` of a module that does not compile left an
         # `iyi-doc-*` directory in the temporary directory.
         FileUtils.rm_rf(emit_dir)
-        abort! "#{filename} does not compile alone: #{deepest.message.to_s.lines.first?}", :USAGE_ERROR
+        abort! "#{filename} does not compile alone: #{detail.to_s.strip}", :USAGE_ERROR
       end
 
       Dir.glob(Iyi.glob_root(emit_dir).join("**", "*.iyimod")) do |candidate|

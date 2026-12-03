@@ -1,0 +1,72 @@
+# A subclass has its own copy of a class variable it inherits (hosted lookup_class_var?, types.cr: the copy's owner is
+# the class looked up from, with the superclass's initializer): Base's methods typed for T read and write `T::inh`,
+# not `Base::inh`, and U's copy is apart from T's. A literal copy is a global with the literal as its initializer;
+# a nil-valued nilable copy starts as its zero union. Late's `@@x` is assigned only in a def: hosted guesses Int32
+# from the argument and makes it nilable (no guessed assignment outside a def), so it needs no initializer.
+class Base
+  @@inh = 1
+  @@n : Int32? = nil
+
+  def self.inh
+    @@inh
+  end
+
+  def self.set_base(v : Int32)
+    @@inh = v
+  end
+
+  def self.n
+    @@n
+  end
+
+  def self.put(v : Int32)
+    @@n = v
+  end
+
+  def get
+    @@inh
+  end
+
+  def bump
+    @@inh = @@inh &+ 10
+  end
+end
+
+class T < Base
+end
+
+class U < T
+end
+
+class Late
+  def self.set(v : Int32)
+    @@x = v
+  end
+
+  def self.x
+    @@x
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+r = 0
+T.set_base(7)
+r = r | 1 if Base.inh == 1
+r = r | 2 if T.inh == 7
+Base.set_base(3)
+r = r | 4 if T.inh == 7 && Base.inh == 3
+u = U.new
+u.bump
+r = r | 8 if u.get == 11 && T.new.get == 7
+T.put(6)
+r = r | 16 if Base.n.nil?
+n = T.n
+r = r | 32 if n.is_a?(Int32) && n == 6
+r = r | 64 if U.n.nil? && Late.x.nil?
+Late.set(3)
+x = Late.x
+r = r | 128 if x.is_a?(Int32) && x == 3
+LibC.exit(r)

@@ -1,0 +1,15 @@
+# A `private macro` called through its type's path inside a def body: the typing refuses `Foo.mac` with "private macro
+# 'mac' called for Foo" (hosted semantic_visitor.cr:2096-2107), as the top-level pass refuses the statement
+# (sem_err_private_path_macro). Not a sem_err_ fixture: the hosted dump's first error line is the trace's
+# "instantiating 'run()'", so bench/selfhost_semantic_exercise.sh compares the message the hosted build prints.
+class Foo
+  private macro mac
+    1
+  end
+end
+
+def run : Int32
+  Foo.mac
+end
+
+run

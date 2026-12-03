@@ -1,0 +1,1161 @@
+# What a plain spawn's block names and reaches decides where it runs (hosted
+# cleanup_transformer.cr spawn_serial_reason): the constants and class
+# variables it names, what it captures, and the module state it reaches
+# through the defs it calls (share_reach.cr). Each `site:` is one mutation's.
+@[Unsafe("a lib call converting its argument by `to_unsafe`, a lib call handed a proc, and a class holding a defer node claimed Share")]
+module bench/spawnshare_reach
+
+LIST = [1, 2, 3]
+
+@[SafeReach("set before the first parallel task starts, then only read")]
+CLAIMED = [4, 5, 6]
+STALE   = [7, 8, 9]
+SPLICE  = "@n = 1"
+WRITES  = ["@n = 1"]
+
+# A claim stands only for the statement right after it (hosted end_visit_any):
+# `puts 1` drops it, so AFTER is unclaimed.
+@[SafeReach("set before the first parallel task starts, then only read")]
+puts 1
+AFTER = [1]
+
+def after_size : Int32
+  AFTER.size
+end
+
+# A call a macro expanded and macro code keep a claim for the statement after them (hosted end_visit_any), so
+# AFTER_CALL and AFTER_IF are claimed. `later_if` expands to a `{% if %}` of its own, which is visited as macro code.
+macro noop
+end
+
+macro later_if
+  \{% if true %}\{% end %}
+end
+
+@[SafeReach("set before the first parallel task starts, then only read")]
+noop
+AFTER_CALL = [1]
+
+@[SafeReach("set before the first parallel task starts, then only read")]
+later_if
+AFTER_IF = [1]
+
+def after_call_size : Int32
+  AFTER_CALL.size
+end
+
+def after_if_size : Int32
+  AFTER_IF.size
+end
+
+# The program's own ARGV_UNSAFE is held robust (hosted ReachProof).
+def argv_read : Int32
+  ARGV_UNSAFE[0]
+  1
+end
+
+def list_size : Int32
+  LIST.size
+end
+
+def claimed_size : Int32
+  CLAIMED.size
+end
+
+def stale_size : Int32
+  STALE.size
+end
+
+# A literal handed to a C function is handed on: every literal of its type is
+# reached, and `make_cb`'s reaches LIST.
+def make_cb : Int32 -> Int32
+  ->(x : Int32) { LIST.size + x }
+end
+
+def pass_local : Int32
+  f = ->(x : Int32) { x }
+  LibSpawnshare.register(f)
+end
+
+# A splat hands a proc to a parameter hosted's cleaned call matches.
+def run_it(f : -> Int32) : Int32
+  f.call
+end
+
+def splat_proc : Int32
+  args = {-> { 3 }}
+  run_it(*args)
+end
+
+# A claim on a struct the port cannot read for its writes.
+struct Marked
+  getter x : Int32
+
+  def initialize(@x : Int32); end
+
+  def bump
+    {% if true %}
+      @x += 1
+    {% end %}
+  end
+end
+
+@[SafeReach("set before the first parallel task starts, then only read")]
+MARK = Marked.new(1)
+
+def mark_x : Int32
+  MARK.x
+end
+
+lib LibSpawnshare
+  fun abs(x : Int32) : Int32
+  fun register(cb : Int32 -> Int32) : Int32
+end
+
+# A lib call's argument becomes a call of its `to_unsafe`, which the walk enters.
+struct Handle
+  def to_unsafe : Int32
+    LIST.size
+  end
+end
+
+def send_handle : Int32
+  LibSpawnshare.abs(Handle.new)
+end
+
+# A literal a `defer` node holds runs when the node is popped: code that
+# pushes a node it did not make reaches every such literal (hosted
+# `@defer_literals`).
+@[Share]
+class Cleanup
+  def initialize
+    @node = IyiDeferNode.new(-> { LIST.size; nil })
+  end
+
+  def arm : Nil
+    __iyi_defer_push_node(@node)
+  end
+end
+
+# `go` is typed once for `Shape+`: self may be a Square, which writes `@n`.
+class Shape
+  @n = 0
+
+  def n : Int32
+    @n
+  end
+
+  def go
+    group do |g|
+      g.spawn { n } # hosted: stays; site: virtual_self
+      nil
+    end
+  end
+end
+
+class Square < Shape
+  def bump : Int32
+    @n += 1
+  end
+end
+
+class Inner
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def bump
+    inc
+  end
+end
+
+class Outer
+  def initialize(@inner : Inner); end
+
+  def go
+    group do |g|
+      g.spawn { @inner.n } # hosted: stays; gap: holds macro code; site: self_field_macro
+      nil
+    end
+  end
+end
+
+class Flagged
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def bump
+    {% if true %}
+      inc
+    {% end %}
+  end
+end
+
+class Bits
+  getter bits : Int32
+
+  def initialize(@bits : Int32); end
+
+  def shift
+    {% if true %}
+      @bits <<= 1
+    {% end %}
+  end
+end
+
+class Spliced
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke
+    {{ SPLICE.id }}
+  end
+end
+
+# A `{% for %}` over a constant splices text the constant holds: `@n = 1`.
+class Texts
+  TEXTS = ["@n = 1"]
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke
+    {% for w in TEXTS %} {{ w.id }} {% end %}
+  end
+end
+
+class TopTexts
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke
+    {% for w in WRITES %} {{ w.id }} {% end %}
+  end
+end
+
+class TypeTexts
+  TEXTS = ["@n = 1"]
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke
+    {% for w in @type.constant(:TEXTS) %} {{ w.id }} {% end %}
+  end
+end
+
+# What a `{{ }}` splices is code when it reads a default value, an annotation's argument or a constant, prints an
+# Arg whole, prints a def's name bare (`x=`), or turns a quoted Arg back into code.
+class DefaultValue
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(x = (@n = 5))
+    {{ @def.args[0].default_value }}
+  end
+end
+
+class DefaultValueFor
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(x = (@n = 5))
+    {% for a in @def.args %} {{ a.default_value }} {% end %}
+  end
+end
+
+class ArgWhole
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(x = (@n = 5))
+    {{ @def.args[0] }}
+  end
+end
+
+class Box
+  def x=(v : Int32)
+  end
+end
+
+# `@{{ m.name }} 1` over Box's one def `x=` is `@x= 1`.
+class DefName
+  getter x : Int32
+
+  def initialize(@x : Int32, @box : Box); end
+
+  def poke
+    {% for m in @type.instance_vars[1].type.methods %} @{{ m.name }} 1 {% end %}
+  end
+end
+
+class QuotedId
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(x = (@n = 5))
+    {{ @def.args[0].stringify.id }}
+  end
+end
+
+annotation Note
+end
+
+class Noted
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  @[Note(@n = 5)]
+  def poke
+    {{ @def.annotation(Note)[0].id }}
+  end
+end
+
+class NotedFor
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  @[Note(@n = 5)]
+  def poke
+    {% for a in @def.annotation(Note).args %} {{ a.id }} {% end %}
+  end
+end
+
+# The hash literal's `}}` ends the splice's text early: what follows it is not read.
+class CutBase
+  TEXT = "@n = 5"
+end
+
+class Cut < CutBase
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke
+    {{ @type.ancestors[{0 => {0 => 0}}[0][0]].constant(:TEXT).id }}
+  end
+end
+
+# `a` is an Arg in the first loop and a constant's name in the second.
+class Rebound
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(x = (@n = 5))
+    {% if true %}
+      {% for a in @def.args %} {{ a }} {% end %}
+      {% for a in @type.constants %} {% end %}
+    {% end %}
+  end
+end
+
+# Names, an index and a type's name are no code.
+class Names
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(x = 1)
+    {% for a, i in @def.args %} {{ a.name }}.to_s; {{ i }}.to_s {% end %}
+    {{ @type.name.stringify }}
+    {% for v in @type.instance_vars %} @{{ v.id }} {% end %}
+  end
+end
+
+# A printed name is code when a macro of the type has it: a bare identifier in a def is a receiverless call, which
+# hosted's scan expands (share.cr macro_called). Another def's parameter name, a name whose case changed, a name
+# pasted onto text, a variable's name not behind `@`, and `.name` when the def's parameter is spelled two ways.
+class OtherArgName
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def other(inc : Int32); end
+
+  def poke
+    {% for m in @type.methods %}{% for a in m.args %} {{ a.name }}; {% end %}{% end %}
+  end
+end
+
+class ConstDowncase
+  INC = 1
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def poke
+    {{ @type.constants[0].downcase }}
+  end
+end
+
+class ConstDowncaseFor
+  INC = 1
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def poke
+    {% for c in @type.constants %} {{ c.downcase.id }} {% end %}
+  end
+end
+
+class PastedName
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro bump0
+    @n += 1
+  end
+
+  def poke
+    {% for i in 0...1 %} bump{{ i }} {% end %}
+  end
+end
+
+# Twice `bump` with nothing between is `bumpbump`.
+class RepeatPaste
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro bumpbump
+    @n += 1
+  end
+
+  def poke
+    {% for i in 0...2 %}bump{% end %}
+  end
+end
+
+class ExtArgName
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def poke(inc x = 1)
+    {{ @def.args[0].name }}
+  end
+end
+
+# The def's own parameter with a block after it is a call.
+class LocalBlock
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def poke(inc = 1)
+    {% for a in @def.args %} {{ a.name }} { 1 } {% end %}
+  end
+end
+
+class IvarBare
+  getter inc : Int32
+
+  def initialize(@inc : Int32); end
+
+  macro inc
+    @inc += 1
+  end
+
+  def poke
+    {% for v in @type.instance_vars %} {{ v.id }}; {% end %}
+  end
+end
+
+# Pieces glued across a splice or a tag. `false` (`abstract?`) is a word: a splice right before a splice, before a
+# tag that prints nothing and then text, before text, before `?`; text right before such a tag; a macro variable
+# (`__temp_<n>`, whatever number hosted picks) right after a splice.
+class GlueSplices
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro falsefalse
+    @n += 1
+  end
+
+  def poke
+    {% if true %} {{ @def.abstract? }}{{ @def.abstract? }} {% end %}
+  end
+end
+
+class GlueTag
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro false_inc
+    @n += 1
+  end
+
+  def poke
+    {% if true %} {{ @def.abstract? }}{% if true %}{% end %}_inc {% end %}
+  end
+end
+
+class GlueWord
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro false_inc
+    @n += 1
+  end
+
+  def poke
+    {% if true %} {{ @def.abstract? }}_inc {% end %}
+  end
+end
+
+class GlueAsk
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro false?
+    @n += 1
+  end
+
+  def poke
+    {% if true %} {{ @def.abstract? }}? {% end %}
+  end
+end
+
+class WordTag
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro false_inc
+    @n += 1
+  end
+
+  def poke
+    {% if true %} false{% if true %}{% end %}_inc {% end %}
+  end
+end
+
+class GlueMacroVar
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  {% for i in 0...3000 %}
+    macro false__temp_{{ i }}
+      @n += 1
+    end
+  {% end %}
+
+  def poke
+    {% if true %} {{ @def.abstract? }}%x {% end %}
+  end
+end
+
+# A macro variable alone beside macros named `__temp_<n>`, whatever number hosted picks. Words past ASCII: the lexer
+# reads any char above 0x9F as part of a name, written (`artı`), glued before a splice (`é{{ i }}`) or after one.
+class TempMacro
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  {% for i in 0...3000 %}
+    macro __temp_{{ i }}
+      @n += 1
+    end
+  {% end %}
+
+  def poke
+    {% if true %} %x {% end %}
+  end
+end
+
+class IdentWord
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro artı
+    @n += 1
+  end
+
+  def poke
+    {% if true %} artı {% end %}
+  end
+end
+
+class IdentGlue
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro é0
+    @n += 1
+  end
+
+  def poke
+    {% for i in 0...1 %} é{{ i }} {% end %}
+  end
+end
+
+class IdentAfter
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro falseı
+    @n += 1
+  end
+
+  def poke
+    {% if true %} {{ @def.abstract? }}ı {% end %}
+  end
+end
+
+# A `?` or `!` before a name is no part of it (`!inc`, `true ?inc : 2`), and a `!` behind it may be the start of
+# `!=`. A command literal, written in backticks or as `%x(...)`, calls a macro named by the backtick.
+class BangWord
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+    1
+  end
+
+  def poke
+    {% if true %} !inc {% end %}
+  end
+end
+
+class AskWord
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+    1
+  end
+
+  def poke
+    {% if true %} true ?inc : 2 {% end %}
+  end
+end
+
+class WordBangEq
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+    1
+  end
+
+  def poke
+    {% if true %} inc!=2 {% end %}
+  end
+end
+
+class CommandCall
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro `(cmd)
+    @n += 1
+  end
+
+  def poke
+    {% if true %} `ls` {% end %}
+  end
+end
+
+class CommandPercent
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro `(cmd)
+    @n += 1
+  end
+
+  def poke
+    {% if true %} %x(ls) {% end %}
+  end
+end
+
+# Hosted reads an expansion normalized: `.or_panic` becomes a call of `raise`, which a macro of that name answers.
+struct ReachErr
+  def initialize; end
+end
+
+impl Error for ReachErr
+  def message : String
+    "bad"
+  end
+end
+
+def reach_number(x : Int32) : Int32 | ReachErr
+  return ReachErr.new if x == 0
+  x
+end
+
+class NormalizedRaise
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro raise(m)
+    @n += 1
+  end
+
+  def poke
+    {% if true %} reach_number(1).or_panic {% end %}
+  end
+end
+
+# A quoted name turned back into code is the name; a list prints its elements bare (`[inc]`); what follows a local
+# runs on into the next splice (`inc 0` is a call); the def's own parameter with a block after it is a call.
+class QuotedName
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def other(inc : Int32); end
+
+  def poke
+    {% for m in @type.methods %}{% for a in m.args %} {{ a.name.stringify.id }}; {% end %}{% end %}
+  end
+end
+
+class ListBare
+  getter inc : Int32
+
+  def initialize(@inc : Int32); end
+
+  macro inc
+    @inc += 1
+  end
+
+  def poke
+    {{ @type.instance_vars }}
+  end
+end
+
+class LocalSplice
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc(by = 1)
+    @n += 1
+  end
+
+  def poke(inc = 1)
+    {% for i in 0...1 %} {{ @def.args[0].internal_name }} {{ i }} {% end %}
+  end
+end
+
+class OwnLocalBlock
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def poke(inc = 1)
+    {% if true %} {{ @def.args[0].internal_name }} { 1 } {% end %}
+  end
+end
+
+# Controls beside a macro of the printed name: an index alone, the def's own parameter (a local), a field behind `@`,
+# a local right after a tag that prints nothing.
+class IndexAlone
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro bump0
+    @n += 1
+  end
+
+  def poke
+    {% for i in 0...1 %} {{ i }} {% end %}
+  end
+end
+
+class OwnArgName
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def poke(inc = 1)
+    {% for a in @def.args %} {{ a.name }}; {% end %}
+  end
+end
+
+class IvarBehindAt
+  getter inc : Int32
+
+  def initialize(@inc : Int32); end
+
+  macro inc
+    @inc += 1
+  end
+
+  def poke
+    {% for v in @type.instance_vars %} @{{ v.id }}; {% end %}
+  end
+end
+
+class TagThenLocal
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  macro inc
+    @n += 1
+  end
+
+  def poke(inc = 1)
+    {% if true %}{{ @def.args[0].internal_name }}; {% end %}
+  end
+end
+
+# A def calling its own proc parameter reaches nothing of its own: the literal
+# behind it is reached by whoever made it. `helper` hands a literal reaching
+# nothing; `other` hands one reaching LIST, and a spawn calling `helper` runs
+# in parallel.
+def apply_later(f : -> Int32) : Int32
+  f.call
+end
+
+def helper : Int32
+  apply_later(-> { 3 })
+end
+
+def other : Int32
+  apply_later(-> { LIST.size })
+end
+
+struct Point
+  getter x : Int32
+
+  def initialize(@x : Int32)
+  end
+end
+
+class Counter
+  @@count = 0
+
+  def self.bump : Int32
+    @@count += 1
+  end
+
+  def self.spawn_reading
+    group do |g|
+      g.spawn { @@count }              # hosted: stays; site: class_var_written
+      g.spawn { @@count.is_a?(Int32) } # hosted: parallel; gap: may be dropped by hosted cleanup; site: isa_fold_class_var
+      nil
+    end
+  end
+end
+
+class Latch
+  @@count = 0
+
+  def self.bumper : -> Int32
+    -> { @@count += 1 }
+  end
+
+  def self.spawn_reading
+    group do |g|
+      g.spawn { @@count } # hosted: stays; site: class_var_proc_write
+      nil
+    end
+  end
+end
+
+class Tally
+  @n = 0
+
+  def bump : Int32
+    @n += 1
+  end
+
+  def spawn_bumping
+    group do |g|
+      g.spawn { bump } # hosted: stays; site: receiverless_self
+      nil
+    end
+  end
+end
+
+# The claim is consumed by `@@a`'s declaration; `@@b`, reached through a def
+# (where a claim is read), is unclaimed.
+class Pair
+  @[SafeReach("set before the first parallel task starts, then only read")]
+  @@a = [0]
+  @@b = [0]
+
+  def self.b_size : Int32
+    @@b.size
+  end
+
+  def self.spawn_reading
+    group do |g|
+      g.spawn { Pair.b_size } # hosted: stays; site: class_var_claim
+      nil
+    end
+  end
+end
+
+class Ticker
+  @@n = 0
+  3.times { @@n += 1 }
+
+  def self.spawn_reading
+    group do |g|
+      g.spawn { @@n } # hosted: stays; gap: class body outside its initializer; site: class_body_write
+      nil
+    end
+  end
+end
+
+class Folded
+  @@items = [1]
+
+  def self.spawn_reading
+    group do |g|
+      g.spawn { @@items.is_a?(Array(Int32)) } # hosted: parallel; gap: may be dropped by hosted cleanup; site: tentative_class_var
+      nil
+    end
+  end
+end
+
+Counter.bump
+Counter.spawn_reading
+Latch.bumper
+Latch.spawn_reading
+Tally.new.spawn_bumping
+Pair.spawn_reading
+Ticker.spawn_reading
+Folded.spawn_reading
+made = make_cb
+Outer.new(Inner.new(1)).go
+shapes = [Shape.new, Square.new] of Shape
+shapes[0].go
+other
+point = Point.new(1)
+holder = [1]
+flagged = Flagged.new(1)
+bits = Bits.new(1)
+spliced = Spliced.new(1)
+cleanup = Cleanup.new
+texts = Texts.new(1)
+top_texts = TopTexts.new(1)
+type_texts = TypeTexts.new(1)
+default_value = DefaultValue.new(1)
+default_value.poke(2)
+default_value_for = DefaultValueFor.new(1)
+default_value_for.poke(2)
+arg_whole = ArgWhole.new(1)
+arg_whole.poke(2)
+def_name = DefName.new(1, Box.new)
+def_name.poke
+quoted_id = QuotedId.new(1)
+quoted_id.poke(2)
+noted = Noted.new(1)
+noted.poke
+noted_for = NotedFor.new(1)
+noted_for.poke
+cut = Cut.new(1)
+cut.poke
+rebound = Rebound.new(1)
+rebound.poke(2)
+names = Names.new(1)
+names.poke(2)
+other_arg_name = OtherArgName.new(1)
+other_arg_name.poke
+const_downcase = ConstDowncase.new(1)
+const_downcase.poke
+downcase_for = ConstDowncaseFor.new(1)
+downcase_for.poke
+pasted_name = PastedName.new(1)
+pasted_name.poke
+repeat_paste = RepeatPaste.new(1)
+repeat_paste.poke
+ext_arg_name = ExtArgName.new(1)
+ext_arg_name.poke
+local_block = LocalBlock.new(1)
+local_block.poke
+ivar_bare = IvarBare.new(1)
+ivar_bare.poke
+glue_splices = GlueSplices.new(1)
+glue_splices.poke
+glue_tag = GlueTag.new(1)
+glue_tag.poke
+glue_word = GlueWord.new(1)
+glue_word.poke
+glue_ask = GlueAsk.new(1)
+glue_ask.poke
+word_tag = WordTag.new(1)
+word_tag.poke
+glue_macro_var = GlueMacroVar.new(1)
+glue_macro_var.poke
+temp_macro = TempMacro.new(1)
+temp_macro.poke
+ident_word = IdentWord.new(1)
+ident_word.poke
+ident_glue = IdentGlue.new(1)
+ident_glue.poke
+ident_after = IdentAfter.new(1)
+ident_after.poke
+bang_word = BangWord.new(1)
+bang_word.poke
+ask_word = AskWord.new(1)
+ask_word.poke
+word_bang_eq = WordBangEq.new(1)
+word_bang_eq.poke
+command_call = CommandCall.new(1)
+command_call.poke
+command_percent = CommandPercent.new(1)
+command_percent.poke
+normalized_raise = NormalizedRaise.new(1)
+normalized_raise.poke
+quoted_name = QuotedName.new(1)
+quoted_name.poke
+list_bare = ListBare.new(1)
+list_bare.poke
+local_splice = LocalSplice.new(1)
+local_splice.poke
+own_local_block = OwnLocalBlock.new(1)
+own_local_block.poke
+index_alone = IndexAlone.new(1)
+index_alone.poke
+own_arg_name = OwnArgName.new(1)
+own_arg_name.poke
+ivar_behind_at = IvarBehindAt.new(1)
+ivar_behind_at.poke
+tag_then_local = TagThenLocal.new(1)
+tag_then_local.poke
+
+group do |g|
+  g.spawn { LIST.size }           # hosted: stays; site: named_constant
+  g.spawn { list_size }           # hosted: stays; site: reached_constant
+  g.spawn { claimed_size }        # hosted: parallel; gap: ReachProof; site: safe_reach
+  g.spawn { stale_size }          # hosted: stays; site: stale_claim
+  g.spawn { puts 1 }              # hosted: parallel; site: std_claim
+  g.spawn { send_handle }         # hosted: stays; gap: to_unsafe method, which the port does not type; site: lib_to_unsafe
+  g.spawn { cleanup.arm }         # hosted: stays; site: defer_literal
+  g.spawn { helper }              # hosted: parallel; site: own_param_call
+  g.spawn { point.x }             # hosted: parallel; site: struct_capture
+  g.spawn { holder.is_a?(Int32) } # hosted: parallel; gap: may be dropped by hosted cleanup; site: isa_fold
+  g.spawn { flagged.n }           # hosted: stays; gap: holds macro code; site: macro_if_macro_call
+  g.spawn { bits.bits }           # hosted: stays; gap: holds macro code; site: shift_assign
+  g.spawn { spliced.n }           # hosted: stays; gap: holds macro code; site: spliced_text
+  g.spawn { after_size }          # hosted: stays; site: claim_dropped
+  g.spawn { argv_read }           # hosted: parallel; site: argv_claim
+  g.spawn { pass_local }          # hosted: stays; site: lib_pass
+  g.spawn { splat_proc }          # hosted: parallel; gap: hands on a proc; site: splat_proc
+  g.spawn { mark_x }              # hosted: parallel; gap: ReachProof; site: claim_uncertain
+  g.spawn { texts.n }             # hosted: stays; gap: holds macro code; site: for_constant
+  g.spawn { top_texts.n }         # hosted: stays; gap: holds macro code
+  g.spawn { type_texts.n }        # hosted: stays; gap: holds macro code
+  g.spawn { after_call_size }     # hosted: parallel; gap: ReachProof; site: claim_macro_call
+  g.spawn { after_if_size }       # hosted: parallel; gap: ReachProof; site: claim_macro_if
+  g.spawn { default_value.n }     # hosted: stays; gap: holds macro code; site: default_value
+  g.spawn { default_value_for.n } # hosted: stays; gap: holds macro code; site: default_value_for
+  g.spawn { arg_whole.n }         # hosted: stays; gap: holds macro code; site: arg_whole
+  g.spawn { def_name.x }          # hosted: stays; gap: holds macro code; site: def_name
+  g.spawn { quoted_id.n }         # hosted: stays; gap: holds macro code; site: quoted_id
+  g.spawn { noted.n }             # hosted: stays; gap: holds macro code; site: annotation_read
+  g.spawn { noted_for.n }         # hosted: stays; gap: holds macro code
+  g.spawn { cut.n }               # hosted: stays; gap: holds macro code; site: cut_splice
+  g.spawn { rebound.n }           # hosted: stays; gap: holds macro code; site: rebound
+  g.spawn { names.n }             # hosted: parallel
+  g.spawn { other_arg_name.n }    # hosted: stays; gap: holds macro code; site: other_arg_name
+  g.spawn { const_downcase.n }    # hosted: stays; gap: holds macro code; site: const_downcase
+  g.spawn { downcase_for.n }      # hosted: stays; gap: holds macro code; site: const_downcase_for
+  g.spawn { pasted_name.n }       # hosted: stays; gap: holds macro code; site: pasted_name
+  g.spawn { repeat_paste.n }      # hosted: stays; gap: holds macro code; site: repeat_paste
+  g.spawn { ext_arg_name.n }      # hosted: stays; gap: holds macro code; site: ext_arg_name
+  g.spawn { local_block.n }       # hosted: stays; gap: holds macro code; site: local_block
+  g.spawn { ivar_bare.inc }       # hosted: stays; gap: holds macro code; site: ivar_bare
+  g.spawn { glue_splices.n }      # hosted: stays; gap: holds macro code; site: glue_splices
+  g.spawn { glue_tag.n }          # hosted: stays; gap: holds macro code; site: glue_tag
+  g.spawn { glue_word.n }         # hosted: stays; gap: holds macro code; site: glue_word
+  g.spawn { glue_ask.n }          # hosted: stays; gap: holds macro code; site: glue_ask
+  g.spawn { word_tag.n }          # hosted: stays; gap: holds macro code; site: word_tag
+  g.spawn { glue_macro_var.n }    # hosted: stays; gap: holds macro code; site: glue_macro_var
+  g.spawn { temp_macro.n }        # hosted: stays; gap: holds macro code; site: temp_macro
+  g.spawn { ident_word.n }        # hosted: stays; gap: holds macro code; site: ident_word
+  g.spawn { ident_glue.n }        # hosted: stays; gap: holds macro code; site: ident_glue
+  g.spawn { ident_after.n }       # hosted: stays; gap: holds macro code; site: ident_after
+  g.spawn { bang_word.n }         # hosted: stays; gap: holds macro code; site: bang_word
+  g.spawn { ask_word.n }          # hosted: stays; gap: holds macro code; site: ask_word
+  g.spawn { word_bang_eq.n }      # hosted: stays; gap: holds macro code; site: word_bang_eq
+  g.spawn { command_call.n }      # hosted: stays; gap: holds macro code; site: command_call
+  g.spawn { command_percent.n }   # hosted: stays; gap: holds macro code; site: command_percent
+  g.spawn { normalized_raise.n }  # hosted: stays; gap: holds macro code; site: normalized_raise
+  g.spawn { quoted_name.n }       # hosted: stays; gap: holds macro code; site: quoted_name
+  g.spawn { list_bare.inc }       # hosted: stays; gap: holds macro code; site: list_bare
+  g.spawn { local_splice.n }      # hosted: stays; gap: holds macro code; site: local_splice
+  g.spawn { own_local_block.n }   # hosted: stays; gap: holds macro code; site: own_local_block
+  g.spawn { index_alone.n }       # hosted: parallel
+  g.spawn { own_arg_name.n }      # hosted: parallel
+  g.spawn { ivar_behind_at.inc }  # hosted: parallel
+  g.spawn { tag_then_local.n }    # hosted: parallel
+  nil
+end

@@ -49,8 +49,9 @@ def declares_runtime_lock?(root : ASTNode) : Bool
 end
 
 # The analysis of a fixture alone, with no prelude, in the order the typed-dump tool runs
-# the passes. `stand_in_libs` runs the primitive stand-in between the declarations and the
-# main visitor.
+# the passes. `stand_in_libs` runs the primitive stand-in right after the declarations, where the
+# prelude's primitives.cr would have declared them: the guess pass reads their declared return types
+# (`@@x = (A.f &+ 0)`, hosted type_guess_visitor.cr guess_type_from_method).
 pub def analyse(source : String, filename : String, stand_in_libs : Bool) : Analysis
   parser = Parser.new(source, filename)
   root = parser.parse
@@ -71,13 +72,13 @@ pub def analyse(source : String, filename : String, stand_in_libs : Bool) : Anal
   root.accept(tl)
   tl.finish
   prog.resolve_declared_types
+  if stand_in_libs
+    stand_in_primitive_types(root, prog)
+  end
   # The explicit and guessed instance and class variables are declared before the body pass, as every
   # other driver does (typed_dump, the pipeline). The definition probes below type a def ahead of its class body.
   declare_guessed_instance_vars(prog)
   mv = MainVisitor.new(prog)
-  if stand_in_libs
-    stand_in_primitive_types(root, prog, mv)
-  end
   files = Set(String).new
   files.add(normalize_path(filename))
   append_definition_probes(prog, root, files)

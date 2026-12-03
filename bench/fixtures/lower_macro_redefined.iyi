@@ -1,0 +1,14 @@
+# A macro written again with the same parameters takes the first one's place, as hosted's add_macro replaces it
+# (types.cr): the call runs the second. Exit 2 (bench/selfhost_pipeline_exercise.sh, section 4k).
+@[Unsafe("the C entry takes argc and argv, which the compiler does not check")]
+macro answer
+  1
+end
+
+macro answer
+  2
+end
+
+fun main(argc : Int32, argv : UInt8**) : Int32
+  answer
+end

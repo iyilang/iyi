@@ -1047,6 +1047,164 @@ prove_mutation "constant shifts leave the left operand unchanged" "$REPO/src/com
   '      shift_left(left, right)' '      left' -- shift_constant_check || status=1
 cat "$WORK/const-shift-mut.out"
 
+# A mutant of one fixture that matched the hosted module (every function identical in section 2): caught when the
+# comparison differs, or when the port stops where the mutation sends it (the panic or named refusal at `site` whose
+# message matches `message`); a failed build, a fixture that did not match, or any other stop is invalid.
+fixture_mutant_check() {
+  local name="$1" site="${2:-}" message="${3:-}" result=0
+  if ! awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); if (a[2] == b[2] && b[2] > 0) ok=1 } END { exit !ok }' "$WORK/$name.port.out" 2>/dev/null; then
+    echo "INVALID: $name did not match the hosted module in section 2"
+    return 2
+  fi
+  if ! "$IYI" build -o "$WORK_NATIVE/fixture-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/fixture-mut.log" 2>&1; then
+    cat "$WORK/fixture-mut.log" | tee "$WORK/m.invalid"
+    return 2
+  fi
+  "$WORK/fixture-mut$EXE" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/fixture-mut.out" 2>"$WORK/fixture-mut.err" || result=$?
+  if [ "$result" -ne 0 ]; then
+    if [ -n "$message" ] && core_expected_refusal "$result" "$WORK/fixture-mut.err" "$name" "$site" "$message"; then return 1; fi
+    echo "INVALID: $name: the mutant stopped outside its expected refusal"
+    cat "$WORK/fixture-mut.out" "$WORK/fixture-mut.err"
+    return 2
+  fi
+  if awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); if (a[2] == b[2] && b[2] > 0) ok=1 } END { exit !ok }' "$WORK/fixture-mut.out"; then
+    return 0
+  fi
+  echo "decisive: $name differs from the hosted module"
+  return 1
+}
+
+# An enum member's written value is folded as hosted interpret_enum_value folds it (lowconst_enum_sibling): in the
+# enum's base type, its paths read from the enum. The port's old rule, a literal or else the next implicit value, gives
+# Mix 6 instead of 5: the mutant reads a literal and gives any other value the one after the member before it.
+prove_mutation "an enum member's written value is read only when it is a literal" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          value = enum_member_value(enum_type, def_val)' \
+  '          value = enum_member_value(enum_type, def_val.is_a?(NumberLiteral) ? def_val : NumberLiteral.new(previous.nil? ? "0" : (previous.as(MathValue).decimal.to_i64 + 1).to_s))' -- fixture_mutant_check lowconst_enum_sibling || status=1
+prove_mutation "an enum member's paths are read from the program, not the enum" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    target = program.lookup_type_path?(path, scope)' '    target = program.lookup_type_path?(path, program)' -- fixture_mutant_check lowconst_enum_sibling \
+  src/compiler/semantic/top_level.iyi '^undefined constant Green$' || status=1
+prove_mutation "an enum member's value is folded as Int32 whatever the enum's base type" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    when "Int8"    then NumberKind::I8' '    when "Int8"    then NumberKind::I32' -- fixture_mutant_check lowconst_enum_sibling || status=1
+
+# A macro called on a type's path (lowconst_path_macro): looked up in the type's macros and its ancestors' unless the
+# type's metaclass defines a method of that name, and a constant's call folds as its expansion.
+prove_mutation "a macro called on a type's path is not expanded" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    elsif obj.is_a?(Path)' '    elsif false' -- fixture_mutant_check lowconst_path_macro \
+  src/compiler/semantic/main_visitor.iyi "^undefined method '(mac|inc)' for (Foo|Sub)\\.class\$" || status=1
+prove_mutation "a macro called on a type's path is not looked up in its ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call)' '        found = nil' -- fixture_mutant_check lowconst_path_macro \
+  src/compiler/semantic/main_visitor.iyi "^undefined method 'inc' for Sub\\.class\$" || status=1
+# The mutant expands Other.inc as Base's macro, which the probe of `def self.inc(n : Int32) : Int32` meets in the main
+# pass: hosted's "must be defined before this point" (semantic_visitor.cr:2117-2122).
+prove_mutation "a class method does not hide an ancestor's macro of its name" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return true if meta.defs.has_key?(call.name)' '      nil' -- fixture_mutant_check lowconst_path_macro \
+  src/compiler/semantic/main_visitor.iyi "^macro 'inc' must be defined before this point but is defined later$" || status=1
+prove_mutation "a constant's macro call does not fold as its expansion" "$REPO/src/compiler/semantic/math_interpreter.iyi" \
+  '        return interpret(expanded)' '        return MathInterpreter.macro_refusal(node.name)' -- fixture_mutant_check lowconst_path_macro \
+  src/compiler/lower/pending.iyi '^lower: (constant X is an operator call: |__iyi_once is not declared in the module)' || status=1
+
+# A constant a macro reads (lower_macro_const_read): its value, looked up from the expansion scope, for a statement the
+# top-level pass expands, a macro on a type's path and a receiverless macro alike. The top-level pass expands the calls
+# in `finish`'s expansion (it reads a call's arguments, as hosted); the typing expands those in `typed`'s body.
+prove_mutation "a macro the typing expands reads no constant" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts)' \
+  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, scope_name, facts)' -- fixture_mutant_check lower_macro_const_read \
+  src/compiler/semantic/main_visitor.iyi '^undefined constant (LIMIT|CONST)$' || status=1
+prove_mutation "a macro on a type's path reads constants from the calling scope" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        expansion_scope = macro_scope.as(ModuleType)' '        nil' -- fixture_mutant_check lower_macro_const_read \
+  src/compiler/semantic/main_visitor.iyi '^undefined constant LIMIT$' || status=1
+prove_mutation "a statement macro the top-level pass expands reads no constant" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts)' \
+  '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, nil, scope.macro_scope_name, scope.macro_name_facts)' -- fixture_mutant_check lower_macro_const_read \
+  src/compiler/macros/engine.iyi '^undefined constant CONST$' || status=1
+prove_mutation "a macro on a type's path the top-level pass expands reads constants from the calling scope" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          scope = macro_scope.as(ModuleType)' '          nil' -- fixture_mutant_check lower_macro_const_read \
+  src/compiler/macros/engine.iyi '^undefined constant LIMIT$' || status=1
+
+# A macro an enum member's written value calls (lowconst_enum_path_macro), expanded in the top-level pass before the fold
+# reads it, as hosted interpret_call_macro? expands it while folding: on a type's path (`Foo.mac`) or on no receiver,
+# found from the enum (`twice`, the enum's own macro). A `Foo.declare` statement is expanded by the top-level pass too.
+prove_mutation "an enum member's value is folded without expanding the macros it calls" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    expand_value_macros(value, not_macros)' '    nil' -- fixture_mutant_check lowconst_enum_path_macro \
+  src/compiler/semantic/top_level.iyi '^invalid constant value$' || status=1
+prove_mutation "the top-level pass finds no macro on a type's path" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      macro_scope = @program.lookup_type_path?(obj.as(Path), @current_type)' '      macro_scope = nil' -- fixture_mutant_check lowconst_enum_path_macro \
+  src/compiler/semantic/top_level.iyi '^invalid constant value$' || status=1
+prove_mutation "an enum member's receiverless macro is looked up outside the enum" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @current_type = enum_type # a receiverless macro the value calls is found from the enum' '    nil' -- fixture_mutant_check lowconst_enum_path_macro \
+  src/compiler/semantic/top_level.iyi '^invalid constant value$' || status=1
+prove_mutation "the top-level pass expands only a receiverless macro statement" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return false if expand_top_level_macro?(node)' '    return false if node.obj.nil? && expand_top_level_macro?(node)' -- fixture_mutant_check lowconst_enum_path_macro \
+  src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'made' for top-level\$" || status=1
+prove_mutation "an enum body does not declare a macro" "$REPO/src/compiler/syntax/parser.iyi" \
+  '        elsif @token.keyword == Keyword::MACRO' '        elsif false' -- fixture_mutant_check lowconst_enum_path_macro \
+  src/compiler/syntax/parser.iyi '^Syntax error in .*lowconst_enum_path_macro\.iyi:[0-9]+:[0-9]+: unexpected token: "macro"$' || status=1
+
+# A generated `new` with a default omitted (lowconst_new_instance_default) is expanded as hosted
+# expand_new_default_arguments expands it: on an explicit instance (`Cell(Int32).new(1)`) its `allocate` is bare and
+# reads no type id; on the bare generic (`Cell.new(2)`) it is `Cell(T).allocate`, whose path loads the class's type id.
+prove_mutation "a generated new's bare allocate reads the generic metaclass's type id" "$REPO/src/compiler/lower/call.iyi" \
+  '      type_id_value(low, inst) if inst.is_a?(GenericClassInstanceMetaclassType) && node.generic_receiver' \
+  '      type_id_value(low, inst) if inst.is_a?(GenericClassInstanceMetaclassType)' -- fixture_mutant_check lowconst_new_instance_default || status=1
+prove_mutation "a generated new's allocate never names the generic class" "$REPO/src/compiler/semantic/new.iyi" \
+  '  call.generic_receiver = generic_receiver' '  call.generic_receiver = false' -- fixture_mutant_check lowconst_new_instance_default || status=1
+prove_mutation "a new expanded on the bare generic shares the instance's expansion" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    key = key + "|generic" if new_expansion?(call_node, origin) && @call_receivers.has_key?(call_node)' '    nil' -- fixture_mutant_check lowconst_new_instance_default || status=1
+prove_mutation "a cloned call forgets that its allocate names the generic class" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    copy.generic_receiver = @generic_receiver' '    nil' -- fixture_mutant_check lowconst_new_instance_default || status=1
+
+# A receiverless macro in a class method and in a virtual scope (lowconst_scope_macro): from a metaclass the macros
+# looked up are the instance type's and its ancestors' (Admin.more reaches User's `mine` and Tagged's `tag`, a module
+# User includes, which the metaclass's own ancestors do not hold), and a virtual scope (User+, where `inst` is typed for
+# the subclasses too) is looked up as its base type.
+prove_mutation "a class method's receiverless macro is looked up in the metaclass's own macros" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    found = instance.is_a?(ModuleType) ? instance.as(ModuleType).lookup_path_macro_in_scope?(call) : lookup_call_macro_in_scope?(call)' \
+  '    found = lookup_call_macro_in_scope?(call)' -- fixture_mutant_check lowconst_scope_macro \
+  src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'tag' for Admin\\.class\$" || status=1
+prove_mutation "a virtual scope's receiverless macro is not looked up in its base type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      lookup_type = lookup_type.as(VirtualType).base_type if lookup_type.is_a?(VirtualType)' '      nil' -- fixture_mutant_check lowconst_scope_macro \
+  src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'mine' for User\\+\$" || status=1
+
+# A UInt64 enum's members past Int64::MAX (lower_enum_u64, also in the pipeline's run-equal set): the member literal has
+# the enum's type and the base type's kind, and the constant is read by that kind. Either mutant reads the literal as
+# an Int64, which stops at the text `to_i64` cannot hold: a library panic, so the check names it exactly instead of by
+# a refusal site.
+u64_member_check() {
+  local result=0
+  awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); if (a[2] == b[2] && b[2] > 0) ok=1 } END { exit !ok }' "$WORK/lower_enum_u64.port.out" 2>/dev/null ||
+    { echo "INVALID: lower_enum_u64 did not match the hosted module in section 2"; return 2; }
+  "$IYI" build -o "$WORK_NATIVE/u64-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/u64-mut.log" 2>&1 || { cat "$WORK/u64-mut.log"; return 2; }
+  "$WORK/u64-mut$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_enum_u64.iyi" "$WORK_NATIVE/lower_enum_u64.oracle.ll" > "$WORK/u64-mut.out" 2> "$WORK/u64-mut.err" || result=$?
+  if [ "$result" -ne 0 ]; then
+    if [ "$(awk 'NR == 1 { print; exit }' "$WORK/u64-mut.err")" = 'iyi: panic: not a number: "18446744073709551615"' ]; then
+      echo "decisive: lower_enum_u64: the mutant reads Top's literal as an Int64"
+      return 1
+    fi
+    echo "INVALID: lower_enum_u64: the mutant stopped otherwise"; cat "$WORK/u64-mut.err"
+    return 2
+  fi
+  awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); if (a[2] == b[2] && b[2] > 0) ok=1 } END { exit !ok }' "$WORK/u64-mut.out" && return 0
+  echo "decisive: lower_enum_u64 differs from the hosted module"
+  return 1
+}
+prove_mutation "an enum member's UInt64 literal is lowered by its type only" "$REPO/src/compiler/lower/const.iyi" \
+  '    if typ.full_name == "UInt64" || value.as(NumberLiteral).kind == NumberKind::U64' \
+  '    if typ.full_name == "UInt64"' -- u64_member_check || status=1
+prove_mutation "an enum member's literal is made without the base type's kind" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        enum_type.add_member(mname, NumberLiteral.new(value.decimal, kind))' \
+  '        enum_type.add_member(mname, NumberLiteral.new(value.decimal))' -- u64_member_check || status=1
+
+# A generic subclass with no initialize (lower_new_inherited_generic) takes its `new` from the superclass written as an
+# instance (proved by the pipeline gate, where compile_native gives hosted's overload words), and the inherited
+# initialize is named after the generic type that declares it.
+prove_mutation "a def inherited through a generic superclass is named without its declaring type" "$REPO/src/compiler/lower/fun.iyi" \
+  '    return true if walk_reaches?(declaring_parent(parent), target, seen)' \
+  '    return true if walk_reaches?(parent, target, seen)' -- fixture_mutant_check lower_new_inherited_generic || status=1
+# A written yielding `new` beside the one an initialize made (lower_new_block_overload): neither replaces the other.
+prove_mutation "a yielding def replaces a non-yielding one of the same parameters" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return false unless DeclarationOrder.yields?(a) == DeclarationOrder.yields?(b)' '    nil' -- fixture_mutant_check lower_new_block_overload \
+  src/compiler/semantic/main_visitor.iyi "^wrong number of arguments for '(Blk\\(Int32\\)|Box)\\.new' \\(given 1, expected 0\\)\$" || status=1
+
 nested_case_block_check() {
   "$IYI" build -o "$WORK_NATIVE/nested-case-port$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/nested-case.build.log" 2>&1 || { cat "$WORK/nested-case.build.log"; return 2; }
   local result=0
@@ -1135,7 +1293,7 @@ program.resolve_declared_types
 declare_guessed_instance_vars(program)
 visitor = MainVisitor.new(program)
 visitor.total = true
-stand_in_primitive_types(root, program, visitor)
+stand_in_primitive_types(root, program)
 root.accept(visitor)
 walk = NilLeftWalk.new
 visitor.typed_instances.each do |instance|
@@ -2619,13 +2777,15 @@ prove_mutation "a pointer union value stores into a nilable reference union" "$R
 
 # A fully annotated definition is checked even when user code never calls it.
 # A trait argument is checked against exactly its requirements, via the witness.
+# A probe's call that names a macro is hosted's "must be defined before this point" (refuse_definition_macro_later).
 definition_probe_refusals() {
   local tool="$1" kind expected result refused=0
-  for kind in return trait virtual_union; do
+  for kind in return trait virtual_union macro_later; do
     case "$kind" in
-      return) expected="type mismatch for return type: expected String, got Int32" ;;
+      return) expected="method ::bad must return String but it is returning Int32" ;;
       trait) expected="undefined method 'length' for IyiDefTypeWitness_Sized" ;;
-      virtual_union) expected="type mismatch for return type: expected Int32, got String" ;;
+      virtual_union) expected="method ::bad must return Int32 but it is returning String" ;;
+      macro_later) expected="macro 'mac' must be defined before this point but is defined later" ;;
     esac
     rm -f "$WORK/definition-$kind.native"
     timeout 120 "$tool" "$REPO_NATIVE/bench/fixtures/refuse_definition_$kind.iyi" \
@@ -2645,7 +2805,7 @@ definition_probe_refusals() {
       return 2
     fi
   done
-  [ "$refused" -eq 3 ]
+  [ "$refused" -eq 4 ]
 }
 definition_probe_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/definition-probes$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" \
@@ -2661,6 +2821,9 @@ if definition_probe_refusals "$WORK/compile_native$EXE"; then
   prove_mutation "definition-site probes are not prepended" "$REPO/src/compiler/semantic/definition_typing.iyi" \
     '    root.expressions = @probes + root.expressions' \
     '    root.expressions = root.expressions' -- definition_probe_check || status=1
+  prove_mutation "a probe's call expands the macro it names" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    if @in_definition_probe && @current_def.nil?' \
+    '    if false && @in_definition_probe' -- definition_probe_check || status=1
   if [ -e "$WORK/definition-probes.invalid" ]; then
     echo "FAIL: definition-site typing mutation did not produce a valid compiler result"
     status=1

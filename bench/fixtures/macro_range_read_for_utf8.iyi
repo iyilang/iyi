@@ -1,0 +1,7 @@
+# Hosted counts a `for` collection's column in characters: the proc literal end is refused at 4:16 after a
+# two-byte loop variable.
+macro range_read_for_utf8
+  {% for é in (-> { 2 })..3 %}{{ é }}{% end %}
+end
+
+range_read_for_utf8

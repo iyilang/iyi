@@ -1,0 +1,8 @@
+# A module unit's unmarked def reached from another module: refused by R-2's wall, not as a
+# private method (hosted call_error.cr:2071-2074).
+module app/outside
+
+import app/dep
+
+puts App::Dep.open_one
+puts App::Dep.helper

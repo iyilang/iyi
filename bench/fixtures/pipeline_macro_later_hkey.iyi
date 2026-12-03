@@ -1,0 +1,8 @@
+# A macro defined below the top-level code that calls it is refused (hosted semantic_visitor.cr 2117-2122). Here the
+# call is a hash literal's key (bench/selfhost_pipeline_exercise.sh, section 4k).
+h = {pm => 1}
+puts h[3]
+
+macro pm
+  3
+end

@@ -1,0 +1,9 @@
+module compile_require_body/m
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(77)
+require "./r"
+LibC.putchar(109)

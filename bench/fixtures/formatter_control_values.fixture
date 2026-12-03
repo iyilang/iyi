@@ -1,0 +1,112 @@
+# Several values after return, next, break and yield, as hosted writes them; a def that yields takes `&`.
+def pair
+  return 1, 2
+end
+
+def splat_back(a)
+  return *a
+end
+
+def braced
+  return {1, 2}, 3
+end
+
+def nested_braces
+  return { {1, 2}, 3 }
+end
+
+def wrapped
+  return(5, 6)
+end
+
+def wrapped_one
+  return(7)
+end
+
+def each_pair
+  yield 1, 2
+  yield(3, 4)
+  yield *pairs
+  yield
+end
+
+def each_with(a, b)
+  yield a
+end
+
+def with_double_splat(**opts)
+  yield opts
+end
+
+def with_block(&block)
+  block.call
+end
+
+def multiline_yield
+  yield 1,
+    2
+end
+
+def multiline_yield_parens
+  yield(
+    1,
+    2
+  )
+end
+
+def in_block
+  [1, 2].each do |i|
+    next 1, 2 if i == 1
+    break 3, *rest if i == 2
+  end
+end
+
+def broken_params(
+  a,
+  b = 1
+)
+  yield a
+end
+
+def defaults(a = bar(
+  1
+), b = c ||
+  d)
+end
+
+def comment_params(a, # first
+                   b)
+end
+def wrapped_value
+  return a ||
+         b, 2
+end
+
+def spaced_parens
+  return( 5, 6 )
+end
+
+def macro_braces
+  return { {{1}}, 2 }, 3
+end
+
+def macro_yields
+  {% if true %}
+    yield
+  {% end %}
+end
+
+def broken_plain(
+  a,
+  b
+)
+end
+
+def empty_parens()
+end
+
+h = { {1, 2} => 3 }
+s = { %(a), 1 }
+t = { %[b] => 1 }
+
+return 1, 2

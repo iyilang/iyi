@@ -1,0 +1,13 @@
+# A declared class with a subclass is hosted's frozen type as written, not its virtual form: the message names
+# `BodiesVirtualBase`, and the subclass is outside it too (bindings.cr:162-177).
+class BodiesVirtualBase
+end
+
+class BodiesVirtualChild < BodiesVirtualBase
+end
+
+def bodies_virtual_pick(flag : Bool) : BodiesVirtualBase
+  flag ? BodiesVirtualChild.new : "neither"
+end
+
+puts bodies_virtual_pick(true)

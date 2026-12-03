@@ -204,8 +204,8 @@ prove_mutation "a generic receiver does not bind its type parameters in a restri
   -- check_new_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic class inherits its default new instead of owning one" "$NEW_FILE" \
-  '      define_default_generic_new(program, sub.as(GenericClassType))' \
-  '      nil' \
+  '  generic = type.is_a?(GenericClassType)' \
+  '  generic = false' \
   -- check_new_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic receiver does not bind its type parameters in a lookup" "$MAIN_VISITOR_FILE" \
@@ -229,6 +229,12 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "the generated new methods are not redone after more declarations" "$NEW_FILE" \
   '  return if program.new_methods_epoch == program.shape_epoch && program.new_expansions.empty?' \
   '  return if program.new_methods_epoch >= 0_i64 && program.new_expansions.empty?' \
+  -- check_cache_stale || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a rerun's new takes the protected visibility define_new_methods gave its initialize" "$TOP_LEVEL_FILE" \
+  '    return Visibility::Public if @defaulted_protected.includes?(initialize.node_id)' \
+  '    return Visibility::Public if false' \
   -- check_cache_stale || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

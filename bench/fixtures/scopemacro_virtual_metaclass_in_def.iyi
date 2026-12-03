@@ -1,0 +1,22 @@
+# A receiverless macro call in a class method typed through a virtual metaclass (`pick(true).own` on User+.class): hosted
+# Call#in_macro_target looks the macro up in the scope, and a virtual metaclass has no macros and no parents of its own
+# (types.cr:641-667), so User's `mine` is not found and the call is "undefined local variable or method 'mine' for
+# User.class", named by the concrete type the method lookup reports.
+class User
+  macro mine
+    70
+  end
+
+  def self.own : Int32
+    mine
+  end
+end
+
+class Admin < User
+end
+
+def pick(flag : Bool) : User.class
+  flag ? User : Admin
+end
+
+pick(true).own

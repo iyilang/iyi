@@ -1145,6 +1145,22 @@ done
 grep -q 'no exporting modules' doc-empty.out || { cat doc-empty.out; exit 1; }
 grep -q 'no iyi.mod' doc-no-manifest.out || { cat doc-no-manifest.out; exit 1; }
 
+# A definition-site error is an aggregate; documentation must report the
+# underlying type error instead of an empty message or an instantiation frame.
+mkdir -p doc-invalid-type
+printf 'module example.test/user/invalid\n' > doc-invalid-type/iyi.mod
+printf 'module bad\n\npub def broken : Int32\n  "wrong"\nend\n' > doc-invalid-type/bad.iyi
+if "$IYI" doc --json "$WORK/doc-invalid-type" > doc-invalid-type.out 2>&1; then
+  echo "an invalid return type was accepted"; exit 1
+fi
+grep -Fq 'must return Int32 but it is returning String' doc-invalid-type.out || {
+  echo "package documentation hid the type error:"; cat doc-invalid-type.out; exit 1; }
+if "$IYI" doc "$WORK/doc-invalid-type/bad.iyi" > doc-invalid-module.out 2>&1; then
+  echo "a module with an invalid return type was accepted"; exit 1
+fi
+grep -Fq 'must return Int32 but it is returning String' doc-invalid-module.out || {
+  echo "module documentation hid the type error:"; cat doc-invalid-module.out; exit 1; }
+
 # A mixed-case module is outside the module grammar, including on a
 # case-insensitive filesystem. It must be refused rather than documented
 # under a differently cased path.

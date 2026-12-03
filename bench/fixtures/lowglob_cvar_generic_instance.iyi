@@ -1,0 +1,36 @@
+# The class variables of a generic class belong to the generic type (hosted class_var_owner, types.cr:2386-2388): one
+# global named by the generic's llvm_name, `G(T)::g`, read and written through an instance (`G(Int32).g`), through
+# another instance and through the bare name alike.
+class G(T)
+  @@g = 7
+  @@h : Int32 = (Cnt.bump &+ 20)
+
+  def self.g : Int32
+    @@g
+  end
+
+  def self.bump_g : Nil
+    @@g = @@g &+ 30
+  end
+
+  def h : Int32
+    @@h
+  end
+end
+
+class Cnt
+  @@n : Int32 = 0
+
+  def self.bump : Int32
+    @@n = @@n &+ 1
+    @@n
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+G(Int32).bump_g
+G(String).bump_g
+LibC.exit(G(Int32).g &+ G.g &+ G(Int32).new.h)

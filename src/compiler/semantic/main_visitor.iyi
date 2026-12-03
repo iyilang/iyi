@@ -4971,15 +4971,6 @@ pub class MainVisitor < TypeNodeHost
       diagnostic_type = @program if candidates.empty?
       privates.each { |d| candidates << d }
     end
-    if candidates.empty? && call_node.obj.nil?
-      # Hosted raise_undefined_method (call_error.cr:1592-1618): no def of the name reaches a receiverless call. Without
-      # arguments or parentheses it may have meant a local variable; the program's scope is `top-level`.
-      kind = args.empty? && !call_node.has_parentheses ? "undefined local variable or method" : "undefined method"
-      owner_name = TopLevelVisitor.hosted_type_name(diagnostic_type)
-      owner_name = "top-level" if owner_name == "<Program>"
-      refuse_call(call_node, "#{kind} '#{name}' for #{owner_name}")
-      return nil
-    end
     # Preserve the unfiltered overloads for arity diagnostics. An empty
     # count_matches means the arguments have the wrong count, not that their
     # types failed to match. The hosted error excludes overloads with a

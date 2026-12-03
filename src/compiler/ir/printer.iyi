@@ -369,6 +369,9 @@ class IrPrinter
       end
       elements.empty? ? "[]" : "[ #{elements} ]"
     when Op::ConstBytes
+      # LLVM keeps byte data that is all zeros, or empty, as a zero aggregate (ConstantDataSequential::getImpl), so
+      # an empty string literal's `[1 x i8]` prints as `zeroinitializer`.
+      return "zeroinitializer" if i.args.all? { |a| a.as(Inst).aux_int == 0 }
       bytes = String.build do |io|
         io << "c\""
         i.args.each do |a|

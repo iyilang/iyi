@@ -1079,6 +1079,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       $'        declarations.concat(annotations)\n        declarations << child' -- class_order_mutation_check lowunit_init_order || status=1
     prove_mutation "a class written at a file's top level runs its initialisers before the program's code" "$COMPILER_SRC" \
       '          if parts[1].empty?' '          if true' -- class_order_mutation_check lowglob_const_class_order || status=1
+    prove_mutation "a constant a macro call writes in a class body runs before the program's code" "$COMPILER_SRC" \
+      '      elsif annotations.empty? && (written = Compiler.expansion_parts(child, flags, host_flags))' \
+      '      elsif false && (written = Compiler.expansion_parts(child, flags, host_flags))' -- class_order_mutation_check lowglob_const_class_order || status=1
   else
     echo "  FAIL: a type's initialisers do not run in hosted's order"
     status=1

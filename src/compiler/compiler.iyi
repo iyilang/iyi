@@ -736,13 +736,19 @@ pub class Compiler
   # visit(ClassDef)), so what runs when the program reaches it, in the order written, stays at the class's place:
   # a constant's initialiser (codegen_assign(Path)), a class variable's (initialize_class_var) and a call no macro
   # expanded. The rest (defs, instance variables, macro calls, nested declarations) goes into the hoisted class the
-  # semantic pass visits before the program's code. A nested class or module is split the same way.
+  # semantic pass visits before the program's code. A nested class or module is split the same way, and so is the
+  # expansion of a macro call that writes something that runs (hosted visits the expansion where the call is).
   def self.class_parts(cd : ClassDef, flags : Array(String), host_flags : Array(String)) : {Array(ASTNode), Array(ASTNode)}
     declarations = [] of ASTNode
     runtime = [] of ASTNode
+    Compiler.split_class_body(cd.body, declarations, runtime, flags, host_flags)
+    {declarations, runtime}
+  end
+
+  def self.split_class_body(body : ASTNode, declarations : Array(ASTNode), runtime : Array(ASTNode), flags : Array(String), host_flags : Array(String)) : Nil
     annotations = [] of ASTNode
     children = [] of ASTNode
-    Compiler.unit_tops(cd.body, children)
+    Compiler.unit_tops(body, children)
     children.each do |child|
       if child.is_a?(Annotation)
         annotations << child
@@ -751,6 +757,9 @@ pub class Compiler
       if Compiler.runs_in_class_body?(child)
         runtime.concat(annotations)
         runtime << child
+      elsif annotations.empty? && (written = Compiler.expansion_parts(child, flags, host_flags))
+        declarations.concat(written[0])
+        runtime.concat(written[1])
       else
         declarations.concat(annotations)
         declarations << child unless Compiler.split_nested_type(child, declarations, runtime, flags, host_flags)
@@ -758,6 +767,18 @@ pub class Compiler
       annotations.clear
     end
     declarations.concat(annotations)
+  end
+
+  # The expansion of a macro call written in a class body, split as the body is, when some of it runs; nil for any
+  # other node, and for an expansion with nothing that runs, which stays one call.
+  def self.expansion_parts(node : ASTNode, flags : Array(String), host_flags : Array(String)) : {Array(ASTNode), Array(ASTNode)}?
+    return nil unless node.is_a?(Call)
+    expansion = node.as(Call).expanded
+    return nil if expansion.nil?
+    declarations = [] of ASTNode
+    runtime = [] of ASTNode
+    Compiler.split_class_body(expansion.as(ASTNode), declarations, runtime, flags, host_flags)
+    return nil if runtime.empty?
     {declarations, runtime}
   end
 

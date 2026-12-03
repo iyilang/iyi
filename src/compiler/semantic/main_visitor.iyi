@@ -7894,8 +7894,10 @@ pub def dump_typed_node(node : ASTNode, visitor : MainVisitor, sb : String::Buil
                      end
       sb << indent << "  target_def: " << td.name << ": " << ret_type_str << "\n"
       if body = td.body
+        # Hosted CleanupTransformer#transform(Call) cleans each target def's body (cleanup_transformer.cr:772-776),
+        # so a macro call in it is dumped as its expansion (cleanup_transformer.cr:632-633).
         sb << indent << "  target_body:\n"
-        dump_typed_node(body, visitor, sb, "#{indent}    ")
+        dump_typed_node(CleanupTransformer.new.transform(body), visitor, sb, "#{indent}    ")
       end
     end
   elsif node.is_a?(Block)

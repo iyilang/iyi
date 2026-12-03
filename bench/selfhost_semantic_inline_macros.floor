@@ -99,7 +99,7 @@ src/compiler/lower/cond.iyi 3
 src/compiler/lower/const.iyi 38
 src/compiler/lower/context.iyi 182
 src/compiler/lower/ensure.iyi 5
-src/compiler/lower/fun.iyi 39
+src/compiler/lower/fun.iyi 40
 src/compiler/lower/gc_table.iyi 7
 src/compiler/lower/globals.iyi 51
 src/compiler/lower/headed.iyi 6

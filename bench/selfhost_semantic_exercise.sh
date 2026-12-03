@@ -922,6 +922,14 @@ prove_mutation "a virtual metaclass's uncovered call names the virtual instance 
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# A target def's body is dumped as hosted's cleanup leaves it (sem_expr_virtual_metaclass_top_macro: `topm` in `own`
+# is the NumberLiteral 70); the mutant dumps the macro call as written.
+prove_mutation "a target def's body is dumped without the cleanup" "$SEM_MAIN" \
+  "        dump_typed_node(CleanupTransformer.new.transform(body), visitor, sb, \"#{indent}    \")" \
+  "        dump_typed_node(body, visitor, sb, \"#{indent}    \")" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 # A member's folded value is kept in the base type (sem_enum_wide_values): read back as an Int64, the @[Flags] enum's
 # B, which doubles A (4611686018427387904) to 9223372036854775808, wraps negative and is refused as an overflow.
 prove_mutation "an enum member's value is kept as an Int64" "$SEM" \

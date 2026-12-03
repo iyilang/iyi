@@ -100,7 +100,7 @@ src/compiler/lower/const.iyi 75
 # file shrank: the file holds 150 nodes and every one matches; this row was 151 while the file held more
 src/compiler/lower/context.iyi 150
 src/compiler/lower/ensure.iyi 27
-src/compiler/lower/fun.iyi 87
+src/compiler/lower/fun.iyi 88
 src/compiler/lower/gc_table.iyi 24
 src/compiler/lower/globals.iyi 43
 src/compiler/lower/headed.iyi 16
@@ -206,7 +206,7 @@ src/compiler/semantic/main_visitor.iyi 574
 src/compiler/semantic/match.iyi 73
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 44
-src/compiler/semantic/new.iyi 23
+src/compiler/semantic/new.iyi 25
 src/compiler/semantic/normalizer.iyi 80
 src/compiler/semantic/recursive_struct_checker.iyi 14
 src/compiler/semantic/restrictions.iyi 58

@@ -1365,7 +1365,7 @@ else
 fi
 # A macro defined below the top-level code that calls it is refused (hosted semantic_visitor.cr 2117-2122): each
 # fixture is refused by hosted, and in the port's bodies with hosted's sentence, and the port writes nothing.
-LATE_MACROS="pipeline_macro_later pipeline_macro_later_private pipeline_macro_later_array pipeline_macro_later_hash"
+LATE_MACROS="pipeline_macro_later pipeline_macro_later_private pipeline_macro_later_array pipeline_macro_later_hash pipeline_macro_later_hkey pipeline_macro_later_wrap"
 # late_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE in its bodies with hosted's sentence ($WORK/FIXTURE.late.hosted)
 # and writes nothing; 1 when it writes the executable or says another sentence; 2 otherwise.
 late_refusal() {
@@ -1462,6 +1462,12 @@ if [ "$late_baseline" -eq 1 ]; then
   prove_mutation "a literal's expansion drops the declaration pass's record of its calls" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      carry_late_macro_calls(node, tree)' '      nil' \
     -- late_mutation pipeline_macro_later_array || status=1
+  prove_mutation "the declaration pass does not read a hash literal's keys" "$TOP_LEVEL_SRC" \
+    '      accept_nested(entry.key)' '      nil' \
+    -- late_mutation pipeline_macro_later_hkey || status=1
+  prove_mutation "a literal's copy of a macro call loses the record of the calls in its expansion" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      first_pass.accept(self)' '      nil' \
+    -- late_mutation pipeline_macro_later_wrap || status=1
 else
   echo "  INVALID: the macro-defined-later mutations have no passing baseline" >&2
   status=1

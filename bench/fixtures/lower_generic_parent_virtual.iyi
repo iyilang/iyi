@@ -2,9 +2,19 @@
 # reaches is typed in the instance under the virtual type (hosted: the virtual type's base is the instance): its
 # `T`, a local declared `T` and a type nested in the generic (`Inner`) read P(Int32) for the classes under
 # `P(Int32)`, and A(Int32) for B(Int32) and C(Int32). Exit 3 + 1 + 3 + 1 + 20 = 28
-# (bench/selfhost_pipeline_exercise.sh, section 4l).
+# (bench/selfhost_pipeline_exercise.sh, section 4l). Inner is declared where P is reopened: hosted adds a class to
+# its superclass's subclasses after its body (top_level_visitor.cr force_add_subclass) and the port when it is
+# declared, so a class nested in the body that creates P would be numbered before P's tree by hosted and after it
+# by the port (its type ids, which the lower_core gate compares); that ordering is not what this fixture is about.
 lib LibC
   fun exit(status : Int32) : NoReturn
+end
+
+class P(T)
+  def g : T
+    y : T = Inner.new.n &- 1
+    y
+  end
 end
 
 class P(T)
@@ -12,11 +22,6 @@ class P(T)
     def n : Int32
       2
     end
-  end
-
-  def g : T
-    y : T = Inner.new.n &- 1
-    y
   end
 end
 

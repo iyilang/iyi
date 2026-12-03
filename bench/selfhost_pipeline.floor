@@ -1013,6 +1013,9 @@ bench/fixtures/lowglob_const_bool.iyi@windows-x86_64 native
 bench/fixtures/lowglob_const_call.iyi run-equal
 bench/fixtures/lowglob_const_call.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_const_call.iyi@windows-x86_64 native
+bench/fixtures/lowglob_const_class_order.iyi run-equal
+bench/fixtures/lowglob_const_class_order.iyi@linux-x86_64 run-equal
+bench/fixtures/lowglob_const_class_order.iyi@windows-x86_64 native
 bench/fixtures/lowglob_const_float.iyi run-equal
 bench/fixtures/lowglob_const_float.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_const_float.iyi@windows-x86_64 native
@@ -1304,6 +1307,9 @@ bench/fixtures/lowprim_tuple_narrowed.iyi@windows-x86_64 native
 bench/fixtures/lowprim_virtual_class_identity.iyi declarations
 bench/fixtures/lowprim_virtual_class_identity.iyi@linux-x86_64 declarations
 bench/fixtures/lowprim_virtual_class_identity.iyi@windows-x86_64 declarations
+bench/fixtures/lowunit_init_order.iyi run-equal
+bench/fixtures/lowunit_init_order.iyi@linux-x86_64 run-equal
+bench/fixtures/lowunit_init_order.iyi@windows-x86_64 native
 samples/iyi/hello.iyi run-equal
 samples/iyi/hello.iyi@linux-x86_64 run-equal
 samples/iyi/hello.iyi@windows-x86_64 run-equal

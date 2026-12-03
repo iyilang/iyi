@@ -1,0 +1,46 @@
+# Hosted visits a class or a module where it is written (codegen.cr visit(ClassDef)): the constants, the class
+# variables and the calls of its body run in the order written, among the program's own code. The typed pipeline
+# hoists a type's declarations and keeps what runs at the type's place (compiler.iyi class_parts, module_parts),
+# a nested class or module too. The program prints "abc-idefgh" and exits 49.
+lib LibC
+  fun putchar(c : Int32) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+def mk(c : Int32) : Int32
+  LibC.putchar(c)
+  c
+end
+
+A = mk(97)
+
+module M
+  B = mk(98)
+
+  class K
+    C = mk(99)
+    LibC.putchar(45)
+    @@i : Int32 = mk(105)
+
+    class L
+      D = mk(100)
+    end
+
+    E = mk(101)
+
+    def self.i : Int32
+      @@i
+    end
+  end
+
+  F = mk(102)
+end
+
+G = mk(103)
+
+class P
+  H = mk(104)
+end
+
+LibC.putchar(10)
+LibC.exit(A &+ M::B &+ M::K::C &+ M::K.i &+ M::K::L::D &+ M::K::E &+ M::F &+ G &+ P::H &- 860)

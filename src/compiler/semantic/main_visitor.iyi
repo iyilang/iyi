@@ -464,8 +464,8 @@ pub class MainVisitor < TypeNodeHost
   # program starts (the top level, a fun body, an instance or class variable initializer). A proc literal's body is
   # its enclosing code's: hosted reaches the literal's def exactly when it reaches that code.
   property reach_owner : UInt64 = 0_u64
-  # iyi: while a definition-site probe's own statements are typed (hosted @iyi_probing): they never run, so what they
-  # read and call at the top level is not noted.
+  # iyi: while a definition-site probe's own statements are typed (hosted @iyi_probing): they never run, so the calls
+  # they make at the top level are not noted.
   property reach_probing : Bool = false
   property super_barrier : String? = nil
   # While typing a proc literal's or captured block's body (hosted @fun_literal_context, and
@@ -6992,12 +6992,14 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # iyi: one constant read or one call of the body being typed, for mark_reached_constants (hosted
-  # MainVisitor#iyi_note_reach). A definition-site probe's own statements are left out: they stand under `if false`.
+  # MainVisitor#iyi_note_reach). A constant read needs no probe guard: a definition-site probe's own statements
+  # (definition_typing.iyi synthesize) name only variables, rendered types and the receiver's type path, so none of
+  # them reads a constant; what the probed call's def reads is noted under that def.
   def note_reach_const(const : Const) : Nil
-    return if @reach_probing && @reach_owner == 0_u64
     @program.note_reach_const(@reach_owner, const)
   end
 
+  # A definition-site probe's own call is left out: it stands under `if false`.
   def note_reach_call(call : Call) : Nil
     return if @reach_probing && @reach_owner == 0_u64
     @program.note_reach_call(@reach_owner, call)

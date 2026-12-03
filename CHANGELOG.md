@@ -1934,6 +1934,22 @@
 
 ### Fixed
 
+- **Stage one runs a class's or module's initialisers where the type is
+  written, as hosted does.** Unit assembly hoisted every class to the top
+  of the program, so a class body's constants, class variables and calls
+  ran before the code written above the class. An imported unit declaring
+  `HA` and `HE` at its top level and `HF` in a class written after them
+  printed `faeA` where hosted prints `aefA`, and a class constant reading
+  a constant written above it was refused (`__iyi_once is not declared`)
+  where hosted runs it. A class body is now split as a module's already
+  was: its declarations stay hoisted, and its constants, class variables
+  and calls no macro expanded stay at the class's place, in classes and
+  modules nested in others too. `lowglob_const_class_order` (one file,
+  prints `abc-idefgh`) and `lowunit_init_order` (two imported units,
+  prints `bdrslaefoA`; stage one refused it before) run the same as hosted on
+  macOS arm64 and x86_64 Linux; the pipeline gate reads `lowunit_*`
+  fixtures, programs of more than one unit, and catches a class body,
+  a class in a module and a class at a file's top level hoisted again.
 - **Stage one no longer runs the initialiser of a constant that only a
   def nothing calls reads.** The definition probes type every declared
   def, so such a constant is used, and stage one called its `~NAME:const_init`

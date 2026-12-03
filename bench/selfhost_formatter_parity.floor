@@ -72,6 +72,7 @@ bench/fixtures/formatter_macro_if_nested.iyi
 bench/fixtures/formatter_proc_literal.iyi
 bench/fixtures/formatter_string_continuation.fixture
 bench/fixtures/formatter_tuple_type.iyi
+bench/fixtures/formatter_when_values.fixture
 bench/fixtures/formatter_wrapping_operators.iyi
 bench/fixtures/fwd_generic_probe.iyi
 bench/fixtures/glob_import/unit.iyi

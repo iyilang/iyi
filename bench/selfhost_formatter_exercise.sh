@@ -54,6 +54,7 @@ CORPUS=(
   "bench/fixtures/formatter_args_comments.fixture"
   "bench/fixtures/formatter_heredoc_lines.fixture"
   "bench/fixtures/formatter_string_continuation.fixture"
+  "bench/fixtures/formatter_when_values.fixture"
   "samples/iyi/calc.iyi"
   "samples/iyi/collections.iyi"
   "samples/iyi/derive.iyi"
@@ -302,6 +303,7 @@ sources.append("bench/fixtures/formatter_backslash_assign.fixture")
 sources.append("bench/fixtures/formatter_args_comments.fixture")
 sources.append("bench/fixtures/formatter_heredoc_lines.fixture")
 sources.append("bench/fixtures/formatter_string_continuation.fixture")
+sources.append("bench/fixtures/formatter_when_values.fixture")
 sources = sorted(rel for rel in sources if planner.is_selfhost(rel))
 
 
@@ -1329,6 +1331,19 @@ run_fixture_proof "a literal written as an interpolation in a string loses its b
   "          # folds into this string; its own tokens are written in the braces.
           delimiter_state = @token.delimiter_state" \
   "$SC"
+# A when with several values (formatter_when_values.fixture): the space after a comma, a line break and a comment
+# after it, the next value under the first.
+WV="bench/fixtures/formatter_when_values.fixture"
+run_fixture_proof "a when's next value is not written under the first after a line break" \
+  "        write_indent(base_indent) if next_needs_indent" \
+  "        nil" \
+  "$WV"
+run_fixture_proof "a line break after a when's comma is dropped" \
+  "            if found_comment || @token.type == TokenKind::NEWLINE
+              write_line unless found_comment" \
+  "            if found_comment
+              write_line unless found_comment" \
+  "$WV"
 # A wrapped operand's column is 2 at column 0 inside an argument list or an assigned value (`column == 0 ? 2`), as
 # hosted's; no input reaches it there (every such operand starts at an indent of at least 2), so it has no proof.
 echo "  $MUTATIONS_RUN mutation proofs run"

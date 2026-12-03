@@ -1084,7 +1084,7 @@ pub class Formatter < Visitor
       write(" ")
       accept(cond)
     end
-    write_line
+    skip_space_write_line
     # Each case gets its own id, so the `then` columns of a nested case align
     # apart from the rows around it (the hosted formatter's object_id).
     @case_count = @case_count + 1
@@ -1095,12 +1095,30 @@ pub class Formatter < Visitor
       write_indent(@indent)
       kw = w.exhaustive ? Keyword::IN : Keyword::WHEN
       write_keyword(kw, " ")
+      base_indent = @column
       when_start_line = @line
       when_start_column = @column
+      # Hosted format_when: a condition after a comma keeps its line break (written under the first one), and a
+      # comment after the comma stays on its line.
+      next_needs_indent = false
       w.conds.each_with_index do |c, i|
+        write_indent(base_indent) if next_needs_indent
         accept(c)
+        next_needs_indent = false
         if i < w.conds.size - 1
-          write_token(TokenKind::OP_COMMA, " ")
+          skip_space_or_newline
+          if @token.type == TokenKind::OP_COMMA
+            write(",")
+            next_token
+            found_comment = skip_space
+            if found_comment || @token.type == TokenKind::NEWLINE
+              write_line unless found_comment
+              skip_space_or_newline
+              next_needs_indent = true
+            else
+              write(" ")
+            end
+          end
         end
       end
       when_column_middle = @column
@@ -1129,28 +1147,33 @@ pub class Formatter < Visitor
           write_line unless found_comment || wrote_newline
         end
       else
-        write_line
-        @indent = @indent + 2
-        accept(w.body)
-        @indent = @indent - 2
+        format_nested(w.body, @indent)
       end
       skip_space_or_newline(@indent + 2)
     end
 
+    skip_space_or_newline
     if a_else = node.else
-      skip_space_or_newline
-      write_line unless @wrote_newline
       write_indent(@indent)
       write_keyword(Keyword::ELSE)
-      write_line
-      @indent = @indent + 2
-      accept(a_else)
-      @indent = @indent - 2
-      skip_space_or_newline(@indent + 2)
+      found_comment = skip_space(@indent + 2)
+      if @token.type == TokenKind::NEWLINE || found_comment
+        write_line unless found_comment
+        format_nested(a_else)
+        skip_space_or_newline(@indent + 2)
+      else
+        while @token.type == TokenKind::OP_SEMICOLON
+          next_token_skip_space
+        end
+        @when_infos << AlignInfo.new(case_id, @line, @column, @column, @column, false)
+        write(" ")
+        accept(a_else)
+        wrote_newline = @wrote_newline
+        found_comment = skip_space_or_newline
+        write_line unless found_comment || wrote_newline
+      end
     end
 
-    skip_space_or_newline
-    write_line unless @wrote_newline
     write_indent(@indent)
     check_keyword(Keyword::END)
     write_keyword(Keyword::END)
@@ -2357,7 +2380,7 @@ pub class Formatter < Visitor
 
     skip_space_or_newline
     write(" ") if node.inputs
-    write_token(TokenKind::OP_MINUS_GT)
+    # write_token(TokenKind::OP_MINUS_GT)
 
     if output = node.output
       write(" ")

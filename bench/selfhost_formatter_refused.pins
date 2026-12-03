@@ -317,7 +317,6 @@ bench/fixtures/types_tuples.iyi
 bench/fixtures/types_unions.iyi
 bench/fixtures/wait_lower_indirect_argument.iyi
 bench/fixtures/wait_lower_pointerof_lib_var.iyi
-bench/selfhost_iyimod_exercise.iyi
 bench/selfhost_normalizer_exercise.iyi
 bench/selfhost_parser_exercise.iyi
 bench/selfhost_semantic_math_exercise.iyi

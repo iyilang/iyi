@@ -1,0 +1,37 @@
+# A line broken after `||`, `&&` or a binary operator keeps its break, as hosted writes it: the right side two
+# past the line's indent, at the condition's column in an `if`, or under the left side in an assigned value or
+# a call's arguments.
+def literal?(body, low)
+  body.nil? || body.is_a?(Int32) || body.is_a?(Bool) ||
+    body.is_a?(String) || (body.is_a?(Char) && low)
+end
+
+def check(a, b)
+  if a &&
+     b
+    1
+  end
+  while a &&
+        !b
+    b = true
+  end
+  c = a ||
+      b
+  d = literal?(a ||
+               b, b)
+  literal?(a ||
+           b, b)
+  e = 1 +
+      2
+  f = 3 &+
+      4
+  a ||
+    b
+end
+
+check(true, false)
+
+squares = [1, 2].map do |v|
+  v > 0 ||
+    v < 2
+end

@@ -53,7 +53,9 @@ bench/fixtures/expr_precedence.iyi
 bench/fixtures/expr_ranges_and_tuples.iyi
 bench/fixtures/expr_variables_and_paths.iyi
 bench/fixtures/formatter_assign_if.iyi
+bench/fixtures/formatter_binop_wrap.fixture
 bench/fixtures/formatter_branch_comment.iyi
+bench/fixtures/formatter_call_args_newline.fixture
 bench/fixtures/formatter_enum_body.fixture
 bench/fixtures/formatter_ivar_and_semicolons.iyi
 bench/fixtures/formatter_macro_backslash.fixture
@@ -1264,6 +1266,7 @@ bench/selfhost_ensure_refusal.iyi
 bench/selfhost_ensure_targets.iyi
 bench/selfhost_formatter_exercise.iyi
 bench/selfhost_front_cache_probe.iyi
+bench/selfhost_llvm_exercise.iyi
 bench/selfhost_loader_if_exercise.iyi
 bench/selfhost_lower_asm_exercise.iyi
 bench/selfhost_lower_calls_exercise.iyi
@@ -1306,10 +1309,12 @@ src/compiler/llvm/module.iyi
 src/compiler/lower/abi/aarch64.iyi
 src/compiler/lower/asm.iyi
 src/compiler/lower/block.iyi
+src/compiler/lower/call.iyi
 src/compiler/lower/cast.iyi
 src/compiler/lower/class_var.iyi
 src/compiler/lower/closure.iyi
 src/compiler/lower/cond.iyi
+src/compiler/lower/const.iyi
 src/compiler/lower/context.iyi
 src/compiler/lower/ensure.iyi
 src/compiler/lower/fun.iyi

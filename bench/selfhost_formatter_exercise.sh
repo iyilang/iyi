@@ -46,6 +46,8 @@ CORPUS=(
   "bench/fixtures/formatter_enum_body.fixture"
   "bench/fixtures/formatter_multi_assign.fixture"
   "bench/fixtures/formatter_wrapping_operators.iyi"
+  "bench/fixtures/formatter_call_args_newline.fixture"
+  "bench/fixtures/formatter_binop_wrap.fixture"
   "samples/iyi/calc.iyi"
   "samples/iyi/collections.iyi"
   "samples/iyi/derive.iyi"
@@ -287,6 +289,8 @@ sources.append("bench/fixtures/formatter_enum_body.fixture")
 sources.append("bench/fixtures/formatter_multi_assign.fixture")
 sources.append("bench/fixtures/formatter_macro_def.fixture")
 sources.append("bench/fixtures/formatter_macro_backslash.fixture")
+sources.append("bench/fixtures/formatter_call_args_newline.fixture")
+sources.append("bench/fixtures/formatter_binop_wrap.fixture")
 sources = sorted(rel for rel in sources if planner.is_selfhost(rel))
 
 
@@ -902,8 +906,12 @@ run_fixture_proof "a break after a multiple assignment's = is joined" \
       old_indent = @indent" \
   "bench/fixtures/formatter_multi_assign.fixture"
 run_fixture_proof "a multiple assignment's if value is not aligned under its keyword" \
-  "      @indent = @column if @token.keyword?(Keyword::IF) || @token.keyword?(Keyword::CASE) || value.is_a?(MacroIf)" \
-  "      nil" \
+  "      if @token.keyword?(Keyword::IF) || @token.keyword?(Keyword::CASE) || value.is_a?(MacroIf)
+        @indent = @column
+        accept(value)" \
+  "      if false
+        @indent = @column
+        accept(value)" \
   "bench/fixtures/formatter_multi_assign.fixture"
 # The skip_space_or_newline calls before `=` and after `uninitialized` are hosted's, but no input reaches them
 # with anything to skip: write_token skips the spaces before `=`, write_keyword those after `uninitialized`,
@@ -920,6 +928,91 @@ run_fixture_proof "T[N] is written as StaticArray" \
   "    if node.suffix == Generic::Suffix::Bracket" \
   "    if false" \
   "bench/fixtures/formatter_multi_assign.fixture"
+# A call's arguments on their own lines and a line broken after a binary operator, as hosted writes them
+# (formatter_call_args_newline.fixture, formatter_binop_wrap.fixture).
+run_fixture_proof "a break after a call's ( is joined" \
+  "    skip_space(consume_newline: false)
+    if @token.type == TokenKind::NEWLINE
+      old_indent = @indent" \
+  "    skip_space(consume_newline: false)
+    if false
+      old_indent = @indent" \
+  "bench/fixtures/formatter_call_args_newline.fixture"
+run_fixture_proof "a break after a call argument's comma is joined" \
+  "          elsif @token.type == TokenKind::NEWLINE
+            old_indent = @indent
+            @indent = needed_indent
+            consume_newlines" \
+  "          elsif false
+            old_indent = @indent
+            @indent = needed_indent
+            consume_newlines" \
+  "bench/fixtures/formatter_call_args_newline.fixture"
+run_fixture_proof "a call's ) on its own line is joined" \
+  "    check(TokenKind::OP_RPAREN)
+    if ends_with_newline" \
+  "    check(TokenKind::OP_RPAREN)
+    if false" \
+  "bench/fixtures/formatter_call_args_newline.fixture"
+run_fixture_proof "a trailing comma before a call's ) on its own line is dropped" \
+  "      if @token.type == TokenKind::NEWLINE && has_newlines
+        write(\",\")" \
+  "      if false
+        write(\",\")" \
+  "bench/fixtures/formatter_call_args_newline.fixture"
+run_fixture_proof "the line a named argument breaks keeps a trailing space" \
+  "      elsif @token.type != TokenKind::NEWLINE
+        write(\" \")" \
+  "      else
+        write(\" \")" \
+  "bench/fixtures/formatter_call_args_newline.fixture"
+run_fixture_proof "a break before a &block argument is joined" \
+  "      if @token.type == TokenKind::NEWLINE
+        write_line
+        write_indent(needed_indent)
+        has_newlines = true" \
+  "      if false
+        write_line
+        write_indent(needed_indent)
+        has_newlines = true" \
+  "bench/fixtures/formatter_call_args_newline.fixture"
+run_fixture_proof "a break before a call's &.x block is joined" \
+  "          if wrote_newline || @token.type == TokenKind::NEWLINE" \
+  "          if wrote_newline" \
+  "bench/fixtures/formatter_call_args_newline.fixture"
+run_fixture_proof "a break after || or && is joined" \
+  "    if found_comment || @token.type == TokenKind::NEWLINE
+      if @inside_call_or_assign == 0
+        next_indent = @inside_cond == 0 ? @indent + 2 : @indent" \
+  "    if false
+      if @inside_call_or_assign == 0
+        next_indent = @inside_cond == 0 ? @indent + 2 : @indent" \
+  "bench/fixtures/formatter_binop_wrap.fixture"
+run_fixture_proof "a condition's wrapped && is indented two past the condition" \
+  "next_indent = @inside_cond == 0 ? @indent + 2 : @indent" \
+  "next_indent = @indent + 2" \
+  "bench/fixtures/formatter_binop_wrap.fixture"
+run_fixture_proof "an assigned value's wrapped || is not under its left side" \
+  "      @inside_call_or_assign = @inside_call_or_assign + 1
+      accept(node.value)" \
+  "      accept(node.value)" \
+  "bench/fixtures/formatter_binop_wrap.fixture"
+run_fixture_proof "a wrapped || inside a call's arguments is not under its left side" \
+  "    @inside_call_or_assign = @inside_call_or_assign + 1
+    unless node.args.empty?" \
+  "    unless node.args.empty?" \
+  "bench/fixtures/formatter_binop_wrap.fixture"
+run_fixture_proof "a block body inside an assigned call keeps the value's column" \
+  "    @inside_call_or_assign = 0
+    format_block_parts" \
+  "    format_block_parts" \
+  "bench/fixtures/formatter_binop_wrap.fixture"
+run_fixture_proof "a wrapped binary operator call ignores the assigned value's column" \
+  "          if @inside_call_or_assign == 0
+            next_indent = @indent + 2" \
+  "          if true
+            next_indent = @indent + 2" \
+  "bench/fixtures/formatter_binop_wrap.fixture"
 echo "  $MUTATIONS_RUN mutation proofs run"
 
 echo

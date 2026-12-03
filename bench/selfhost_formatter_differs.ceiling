@@ -25,6 +25,9 @@
 # bench/fixtures/syntax_macro_text_splits.iyi is refused: a macro body of literal text that is not code
 # (`a {b} c`) is kept as written by hosted after its parse fails, and the port's parser cannot recover from
 # a failed parse.
+# Since the port keeps a call's arguments on their own lines and a break after a binary operator as hosted
+# does, two files that differed match (on the floor), and bench/selfhost_iyimod_exercise.iyi, refused for a
+# trailing comma before a call's `)` until then, is formatted and differs: its multiline arrays are collapsed.
 bench/fixtures/bodies_forward_block_key_probe.iyi
 bench/fixtures/expr_collections.iyi
 bench/fixtures/expr_hashes_and_arrays.iyi
@@ -41,8 +44,8 @@ bench/fixtures/seminl_reach/root.iyi
 bench/fixtures/spawnshare_corpus.iyi
 bench/selfhost_ast_exercise.iyi
 bench/selfhost_ir_fold_exercise.iyi
+bench/selfhost_iyimod_exercise.iyi
 bench/selfhost_lexer_exercise.iyi
-bench/selfhost_llvm_exercise.iyi
 bench/selfhost_lower_name_owner.iyi
 bench/selfhost_platform_exercise.iyi
 src/compiler/backend/backend.iyi
@@ -51,7 +54,6 @@ src/compiler/ir/module.iyi
 src/compiler/llvm/llvm.iyi
 src/compiler/llvm/pass_manager.iyi
 src/compiler/loader.iyi
-src/compiler/lower/const.iyi
 src/compiler/lower/helpers.iyi
 src/compiler/macros/macro_parser.iyi
 src/compiler/native/amd64/encode.iyi

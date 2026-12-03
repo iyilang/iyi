@@ -1109,7 +1109,7 @@ program.resolve_declared_types
 declare_guessed_instance_vars(program)
 visitor = MainVisitor.new(program)
 visitor.total = true
-stand_in_primitive_types(root, program, visitor)
+stand_in_primitive_types(root, program)
 root.accept(visitor)
 walk = NilLeftWalk.new
 visitor.typed_instances.each do |instance|

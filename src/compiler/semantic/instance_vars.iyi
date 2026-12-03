@@ -4,8 +4,9 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, CharLiteral, Call, Cast, ClassDef, ClassVar, Def, Expressions, FunDef, Generic, If, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, NilLiteral, Nop, Not, NumberLiteral, Path, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TypeDeclaration, Unless, Var}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{ClassType, DeclaredIvar, GenericClassType, MetaTypeVar, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeBody}
+import compiler/semantic/top_level::{ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, LibType, MetaTypeVar, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeBody}
 import compiler/semantic/top_level::{InstanceVarInitializer, MetaclassType, PendingIvar, UnionType}
+import compiler/semantic/call_error::{CallError}
 import compiler/syntax/ast::{VisibilityModifier}
 import compiler/semantic/type_nodes::{type_node_system}
 import compiler/semantic/method_lookup::{MethodLookup}
@@ -391,13 +392,67 @@ class GuessVisitor < Visitor
         end
       end
     end
-    # Hosted type_guess_visitor.cr:741-760 (guess_type_call_with_type_annotation): a call on a receiver
-    # that is an expression is answered with the types its matching defs declare for their return.
-    # A global call takes the class-method path, which this pass does not port.
+    # Hosted type_guess_visitor.cr:741-760 (guess_type_call_with_type_annotation): a call on a type path is answered
+    # by the class methods it names (guess_type_from_class_method); a call on a receiver that is an expression, with
+    # the types its matching defs declare for their return. A global call (`::f`) takes the class-method path on the
+    # program, which this pass does not port.
+    if obj && !node.global && (obj.is_a?(Path) || obj.is_a?(Generic))
+      if obj_type = @program.lookup_type_node?(obj, @og.owner)
+        guessed = guess_from_class_method(obj_type, node)
+        # Hosted type_guess_visitor.cr:687-692: an unbound result is no guess unless the receiver is a generic.
+        return nil if guessed && !obj.is_a?(Generic) && TypeQueries.unbound?(guessed)
+        return guessed
+      end
+      return nil
+    end
     if obj && !obj.is_a?(Path) && !obj.is_a?(Generic) && !node.global
       if receiver = guess_type(obj)
         return guess_from_method(receiver, node)
       end
+    end
+    nil
+  end
+
+  # Hosted type_guess_visitor.cr:782-833 (guess_type_from_class_method): the class methods of that name
+  # (Type#lookup_defs on the metaclass, ancestors included) that take a block exactly when the call has one and
+  # take its number of arguments. When every one declares its return type and they all name one type, that type is
+  # the guess. Otherwise there is none: hosted then guesses a single def's body, which is not ported (no guess, as
+  # before). A lib's functions (guess_type_call_lib_fun) and `new` are answered before this path in hosted and are
+  # left out here.
+  def guess_from_class_method(obj_type : Type, node : Call) : Type?
+    return nil if node.name == "new"
+    return nil if obj_type.is_a?(LibType)
+    return nil unless obj_type.is_a?(ModuleType)
+    defs = [] of Def
+    collect_class_defs(obj_type.as(ModuleType).metaclass, node.name, defs, Set(UInt64).new)
+    call_has_block = !node.block.nil? || !node.block_arg.nil?
+    defs = defs.select { |d| DeclarationOrder.yields?(d) == call_has_block && !CallError.arity_mismatch(d, node.args.size) }
+    return nil if defs.empty?
+    found : Type? = nil
+    defs.each do |d|
+      declared = d.return_type
+      return nil if declared.nil?
+      resolved = @program.lookup_type_node?(declared.as(ASTNode), obj_type.as(ModuleType))
+      return nil if resolved.nil?
+      if previous = found
+        return nil unless previous == resolved
+      else
+        found = resolved
+      end
+    end
+    found
+  end
+
+  # Hosted Type#lookup_defs for a name other than `new` or `initialize` (types.cr:562-588): the type's own defs, then
+  # each parent's, each def once.
+  def collect_class_defs(type : ModuleType, name : String, defs : Array(Def), seen : Set(UInt64)) : Nil
+    return nil if seen.includes?(type.object_id)
+    seen.add(type.object_id)
+    if list = type.defs[name]?
+      list.each { |d| defs << d unless defs.any? { |known| known.object_id == d.object_id } }
+    end
+    type.parents.each do |parent|
+      collect_class_defs(parent.as(ModuleType), name, defs, seen) if parent.is_a?(ModuleType)
     end
     nil
   end

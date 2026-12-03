@@ -839,7 +839,7 @@ end
 # Hosted types.cr:1129-1155 inserts each overload before the first one that
 # compare_strictness_old calls less strict. Compare at insertion, not dump time:
 # an unresolved type or a later include must not change an earlier decision.
-class DeclarationOrder
+pub class DeclarationOrder
   def self.before?(first : Def, second : Def, owner : ModuleType, first_yields : Bool) : Bool
     return false unless first_yields == yields?(second)
     stricter?(first, second, owner) && !stricter?(second, first, owner)

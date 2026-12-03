@@ -2023,6 +2023,8 @@ pub class MainVisitor < TypeNodeHost
                     target_scope
                   end
     target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
+    # Hosted class_var_owner (types.cr:2386-2388): a generic instance's class variables are its generic type's.
+    target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)
     if target_type.is_a?(ModuleType)
       if cvar = target_type.as(ModuleType).lookup_class_var?(node.name)
         set_type(node, cvar.type)
@@ -2366,6 +2368,7 @@ pub class MainVisitor < TypeNodeHost
                       target_scope
                     end
       target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
+      target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)
       if target_type.is_a?(ModuleType)
         mod_type = target_type.as(ModuleType)
         if cvar = mod_type.lookup_class_var?(cvar_node.name)
@@ -2535,6 +2538,7 @@ pub class MainVisitor < TypeNodeHost
                         target_scope
                       end
         target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
+        target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)
         if target_type.is_a?(ModuleType)
           mod_type = target_type.as(ModuleType)
           replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, decl_type, val))
@@ -2582,6 +2586,7 @@ pub class MainVisitor < TypeNodeHost
                         target_scope
                       end
         target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
+        target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)
         if target_type.is_a?(ModuleType)
           mod_type = target_type.as(ModuleType)
           replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, decl_type, kept))

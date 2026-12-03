@@ -336,11 +336,19 @@ class IrPrinter
     end
   end
 
+  # LLVM prints an integer constant as a signed value of its width (APInt::print): a UInt8 200 is `i8 -56`, a UInt32
+  # 4000000000 is `i32 -294967296`. The value is kept as written; only its text is the signed reading.
+  def signed_at_width(value : Int64, bits : Int32) : Int64
+    return value if bits >= 64
+    low = value & ((1_i64 << bits) &- 1_i64)
+    low >= (1_i64 << (bits - 1)) ? low &- (1_i64 << bits) : low
+  end
+
   def const_text(i : Inst, numbers : Hash(Value, Int32)) : String
     case i.op
     when Op::ConstInt
       return int_words_text(i.int_words(i.type.bits), i.type.bits) if i.type.bits > 64
-      return i.aux_int.to_s unless i.type.bits == 1
+      return signed_at_width(i.aux_int, i.type.bits).to_s unless i.type.bits == 1
       i.aux_int == 0 ? "false" : "true"
     when Op::ConstFloat
       digits = i.type.float32? ? 8 : 16

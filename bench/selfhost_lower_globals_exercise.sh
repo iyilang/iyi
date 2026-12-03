@@ -285,8 +285,9 @@ echo
 echo "== 4. Mutation proofs: the gate must catch each patch to the ported code"
 # The check rebuilds the driver from the patched source and requires every fixture to match the
 # hosted module exactly. A build failure marks the gate invalid and cannot count as a caught mutation.
+# A mutation proved by a refusal names the fixture, the message and, when it is not refuse_port's, the site.
 lowglob_check() {
-  local refused_fixture="${1:-}" refused_message="${2:-}" rc
+  local refused_fixture="${1:-}" refused_message="${2:-}" refused_site="${3:-src/compiler/lower/pending.iyi}" rc
   if ! "$IYI" build -o "$WORK_NATIVE/port_m$EXE" "$REPO_NATIVE/bench/selfhost_lower_globals_exercise.iyi" > "$WORK/port_m.build.log" 2>&1; then
     echo "INVALID PROOF: global-lowering driver did not compile"
     cat "$WORK/port_m.build.log"
@@ -322,7 +323,7 @@ lowglob_check() {
     "$WORK/port_m$EXE" lower "$(native_path "$fixture")" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/m.out" 2>"$WORK/m.err" || rc=$?
     if [ "$rc" -ne 0 ]; then
       if [ "$name" = "$refused_fixture" ] &&
-         expected_refusal "$rc" "$WORK/m.err" src/compiler/lower/pending.iyi "$refused_message"; then
+         expected_refusal "$rc" "$WORK/m.err" "$refused_site" "$refused_message"; then
         echo "decisive: $name: $(refusal_note "$rc" "$WORK/m.err")"
         return 1
       fi
@@ -346,13 +347,45 @@ prove_mutation "indirect calls are left without a function type" "$REPO/bench/li
   "  if (at == 0) return line" "  if (indirect || at == 0) return line" -- lowglob_check || status=1
 prove_mutation "lazy initializer ignores the once flag" "$REPO/bench/fixtures/lowglob_cvar_lazy.iyi" \
   "  if !flag.value" "  if true" -- hosted_once_check || status=1
-prove_mutation "a nilable Proc initializer is not discarded" "$REPO/src/compiler/lower/class_var.iyi" \
-  "  node.is_a?(NilLiteral) && cvar.type.is_a?(NilableProcType)" "  false" -- lowglob_check || status=1
+prove_mutation "a class variable without an initialiser gets an internal global, not hosted's external one" "$REPO/src/compiler/lower/class_var.iyi" \
+  $'  global.linkage = Linkage::External\n  global.initializer = low.builder.const_zero(ir)' \
+  $'  global.linkage = Linkage::Internal\n  global.initializer = low.builder.const_zero(ir)' -- lowglob_check || status=1
+# A nil value is no initializer (lowglob_cvar_nil_order, _nil_tls): the global is declared at the first read.
+prove_mutation "a nil-valued class variable's global is declared at its declaration, not at its first read" "$REPO/src/compiler/lower/class_var.iyi" \
+  $'  if init.nil? || init.is_a?(NilLiteral)\n    return\n  end\n  node = init.as(ASTNode)' \
+  $'  if init.nil? || init.is_a?(NilLiteral)\n    class_var_global(low, cvar) unless init.nil?\n    return\n  end\n  node = init.as(ASTNode)' -- lowglob_check || status=1
+prove_mutation "a nilable union declared with no value is refused, not its zero union" "$REPO/src/compiler/lower/class_var.iyi" \
+  "  if !(init.nil? || init.is_a?(NilLiteral)) || !cvar.type.is_a?(MixedUnionType)" \
+  "  if !init.is_a?(NilLiteral) || !cvar.type.is_a?(MixedUnionType)" \
+  -- lowglob_check lowglob_cvar_nil_order '^lower: class variable @@w is declared without an initialiser and is not a nilable reference, proc or union: its zero value is not ported yet \(hosted class_var\.cr: declare_class_var\)$' || status=1
 prove_mutation "a pointer class variable is refused" "$REPO/src/compiler/lower/class_var.iyi" \
   "  if !(ir.int? || ir.float? || ir.pointer?)" "  if !(ir.int? || ir.float?)" -- lowglob_check lowglob_cvar_pointer '^lower: class variable @@ptr has an unsupported non-scalar type \(hosted class_var\.cr: initialize_class_var\)$' || status=1
-prove_mutation "a nil aggregate initializer is not discarded" "$REPO/src/compiler/lower/class_var.iyi" \
-  "  if nilable_proc_initializer?(cvar, node) || nilable_aggregate_initializer?(cvar)" \
-  "  if nilable_proc_initializer?(cvar, node)" -- lowglob_check || status=1
+# A generic class's variable is its generic type's (lowglob_cvar_generic_instance): named G(T)::g, and found from an instance.
+prove_mutation "a generic class's variable is named by its bare name, not its llvm_name G(T)" "$REPO/src/compiler/lower/globals.iyi" \
+  "  spelled = TypeRenderer.render(owner, codegen: true)" \
+  "  spelled = owner.full_name" -- lowglob_check || status=1
+prove_mutation "a class variable read through a generic instance is looked up on the instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    # Hosted class_var_owner (types.cr:2386-2388): a generic instance\'s class variables are its generic type\'s.\n    target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)' \
+  $'    # Hosted class_var_owner (types.cr:2386-2388): a generic instance\'s class variables are its generic type\'s.' \
+  -- lowglob_check lowglob_cvar_generic_instance "^undefined class variable '@@g' for G\(Int32\)$" src/compiler/semantic/main_visitor.iyi || status=1
+prove_mutation "a generic instance's class method looks its class variable up on the instance's metaclass" "$REPO/src/compiler/lower/class_var.iyi" \
+  $'    if it.is_a?(GenericInstanceType)\n      it = it.as(GenericInstanceType).generic_type' \
+  $'    if false && it.is_a?(GenericInstanceType)\n      it = it.as(GenericInstanceType).generic_type' \
+  -- lowglob_check lowglob_cvar_generic_instance '^BUG: no class declares class variable @@g from this scope' src/compiler/lower/class_var.iyi || status=1
+prove_mutation "a generic instance's method looks its class variable up outside the generic type" "$REPO/src/compiler/lower/class_var.iyi" \
+  "  if ct.is_a?(GenericInstanceType) && ct.as(GenericInstanceType).generic_type.is_a?(ModuleType)" \
+  "  if false && ct.is_a?(GenericInstanceType) && ct.as(GenericInstanceType).generic_type.is_a?(ModuleType)" \
+  -- lowglob_check lowglob_cvar_generic_instance '^BUG: .*@@h' src/compiler/lower/class_var.iyi || status=1
+# An unsigned constant above its signed range prints as LLVM prints it, signed (lowglob_cvar_unsigned).
+prove_mutation "a narrow integer constant prints unsigned, not as LLVM's signed reading" "$REPO/src/compiler/ir/printer.iyi" \
+  "      return signed_at_width(i.aux_int, i.type.bits).to_s unless i.type.bits == 1" \
+  "      return i.aux_int.to_s unless i.type.bits == 1" -- lowglob_check || status=1
+# An untyped class variable whose value calls a class method takes the method's declared return type
+# (lowglob_cvar_guess_class_method); without that guess a def with a declared return type cannot read it.
+prove_mutation "a class-method call's declared return type is not a guess" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "        guessed = guess_from_class_method(obj_type, node)" \
+  "        guessed = obj_type.is_a?(LibType) ? guess_from_class_method(obj_type, node) : nil" \
+  -- lowglob_check lowglob_cvar_guess_class_method "^undefined class variable '@@(x|y)' for (A|B)$" src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "a generic aggregate class variable is refused" "$REPO/src/compiler/lower/class_var.iyi" \
   '  if passed_by_value?(cvar.type)'$'\n''    if low.typer.passed_indirectly?(cvar.type)' \
   '  if cvar.type.is_a?(ClassType) && cvar.type.struct?'$'\n''    if low.typer.passed_indirectly?(cvar.type)' -- lowglob_check lowglob_cvar_generic_struct '^lower: class variable @@zero has an unsupported non-scalar type \(hosted class_var\.cr: initialize_class_var\)$' || status=1
@@ -401,12 +434,9 @@ prove_mutation "a symbol constant global has the wrong index" "$REPO/src/compile
 prove_mutation "a symbol class variable does not retain its literal index" "$REPO/src/compiler/lower/class_var.iyi" \
   "    value = low.builder.const_int(ir, symbol_index(low, node.as(SymbolLiteral).value).to_i64)" \
   "    value = low.builder.const_int(ir, symbol_index(low, node.as(SymbolLiteral).value).to_i64 + 1_i64)" -- lowglob_check || status=1
-prove_mutation "a nil reference initializer is not discarded" "$REPO/src/compiler/lower/class_var.iyi" \
-  "  node.is_a?(NilLiteral) && nilable_reference_type?(cvar.type)" \
-  "  false" -- lowglob_check || status=1
 prove_mutation "a namespaced class variable loses its qualified owner" "$REPO/src/compiler/lower/globals.iyi" \
-  "  owner.full_name + cvar_suffix(name)" \
-  "  owner.name + cvar_suffix(name)" -- lowglob_check || status=1
+  "  spelled = TypeRenderer.render(owner, codegen: true)" \
+  "  spelled = owner.name" -- lowglob_check || status=1
 prove_mutation "a literal integer constant is one more than its value" "$REPO/src/compiler/lower/const.iyi" \
   "    return low.builder.const_int(ir, text.to_i64)" \
   "    return low.builder.const_int(ir, text.to_i64 + 1_i64)" -- lowglob_check || status=1

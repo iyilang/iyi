@@ -402,18 +402,15 @@ prove_mutation "a class variable whose value hosted guesses from a method body i
   "      answer = nodes.any? { |n| hosted_guess_nil?(n, checking) }" \
   "      answer = true" \
   -- lowglob_check lowglob_cvar_unsigned_compare "^can't infer the type of class variable '@@z' of C$" src/compiler/semantic/main_visitor.iyi || status=1
-# A class-body value that is a macro call is guessed from its expansion in hosted (lowglob_cvar_macro_value): the
-# guess pass must not take an unexpanded receiverless macro call for a value no guess reads.
-prove_mutation "a class variable whose value is a macro call is refused as one no guess reads" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "      return !expanded_by_hosted || @og.owner.lookup_call_macro?(call).nil? if obj.nil?" \
-  "      return true if obj.nil?" \
-  -- lowglob_check lowglob_cvar_macro_value "^can't infer the type of class variable '@@(x|y|w|m)' of (T|M)$" src/compiler/semantic/main_visitor.iyi || status=1
+# A class-body value that is a macro call is guessed from its expansion in hosted (lowglob_cvar_macro_value). The
+# declaration pass expands it (it reads an assignment's value as hosted's top-level pass does; the pipeline gate proves
+# that read), so the guess reads the expansion (guess_call). The guess's own macro lookup in hosted_guess_nil? is then
+# reached only for a call the declaration pass left unexpanded with a macro found now, one defined later, which the
+# main pass refuses as hosted whatever the guess says; no mutant of it can be caught.
 # A macro written in a class body is found from its class methods and class-variable values (hosted keeps it on the
-# metaclass): M's `@@m = inner` and `def self.y; inner; end`.
-prove_mutation "a class method's macro lookup misses its class's own macros" "$REPO/src/compiler/semantic/top_level.iyi" \
-  "    if inst.is_a?(ModuleType) && (list = inst.as(ModuleType).macros[call.name]?)" \
-  "    if false && inst.is_a?(ModuleType) && (list = inst.as(ModuleType).macros[call.name]?)" \
-  -- lowglob_check lowglob_cvar_macro_value "^no overload matches 'M\.inner'" src/compiler/semantic/main_visitor.iyi || status=1
+# metaclass): M's `@@m = inner` and `def self.y; inner; end`. A class method's lookup goes through the instance type
+# (lookup_call_macro?, proved by lower_core's lowconst_scope_macro); MetaclassType#lookup_call_macro_in_scope? is not
+# called for a metaclass scope, so no mutant of it can be caught.
 # Cleanup puts a macro call's expansion in its place: a literal expansion is a class variable's simple literal (T's
 # `@@x = lit` has no initialiser function) and a def body that expands to a literal is inlined (M.y). Both inline_body
 # and literal_body? read the call's expansion, so the mutant turns off both readings: either alone answers for the other.

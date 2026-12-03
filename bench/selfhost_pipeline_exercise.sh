@@ -1531,7 +1531,7 @@ else
 fi
 # A macro defined below the top-level code that calls it is refused (hosted semantic_visitor.cr 2117-2122): each
 # fixture is refused by hosted, and in the port's bodies with hosted's sentence, and the port writes nothing.
-LATE_MACROS="pipeline_macro_later pipeline_macro_later_private pipeline_macro_later_array pipeline_macro_later_hash pipeline_macro_later_hkey pipeline_macro_later_wrap"
+LATE_MACROS="pipeline_macro_later pipeline_macro_later_private pipeline_macro_later_array pipeline_macro_later_hash pipeline_macro_later_hkey pipeline_macro_later_wrap pipeline_macro_later_block"
 # late_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE in its bodies with hosted's sentence ($WORK/FIXTURE.late.hosted)
 # and writes nothing; 1 when it writes the executable or says another sentence; 2 otherwise.
 late_refusal() {
@@ -1592,9 +1592,6 @@ if [ "$decl_baseline" -eq 1 ]; then
   prove_mutation "a private top-level macro is the program's" "$TOP_LEVEL_SRC" \
     '      holder = @program.file_module(written.filename)' '      nil' \
     -- decl_mutation lower_decl_private_macro 12 || status=1
-  prove_mutation "the declaration pass does not read a top-level call's block" "$TOP_LEVEL_SRC" \
-    '      accept_nested(block.body)' '      nil' \
-    -- decl_mutation lower_macro_nested 125 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2
   status=1
@@ -1634,6 +1631,11 @@ if [ "$late_baseline" -eq 1 ]; then
   prove_mutation "a literal's copy of a macro call loses the record of the calls in its expansion" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      first_pass.accept(self)' '      nil' \
     -- late_mutation pipeline_macro_later_wrap || status=1
+  # The main pass expands a macro called in a top-level block itself (lower_macro_nested runs the same without the
+  # declaration pass's read), so the read shows in the record it leaves: a macro defined later is refused.
+  prove_mutation "the declaration pass does not read a top-level call's block" "$TOP_LEVEL_SRC" \
+    '      accept_nested(block.body)' '      nil' \
+    -- late_mutation pipeline_macro_later_block || status=1
 else
   echo "  INVALID: the macro-defined-later mutations have no passing baseline" >&2
   status=1

@@ -1,0 +1,79 @@
+# A subclass's copy of an inherited class variable whose value is not a literal (hosted lookup_class_var? copies the
+# initializer): T's copy is initialised lazily by its own `~T::inh:read`, apart from Base's, which its declaration
+# initialises. The gate builds this file with --prelude iyi/prelude (bench/fixtures/lowglob_abi), as
+# lowglob_cvar_lazy.iyi, whose runtime declarations follow.
+@[Unsafe("declares __iyi_once, the runtime the compiler calls by name, and the C entry")]
+class IyiRuntimeLock
+end
+
+struct Pointer(T)
+  @[Primitive(:pointer_get)]
+  def value : T
+  end
+
+  @[Primitive(:pointer_set)]
+  def value=(value : T)
+  end
+
+  @[Primitive(:pointer_address)]
+  def address : UInt64
+  end
+end
+
+struct Proc
+  @[Primitive(:proc_call)]
+  def call(*args : *T) : R
+  end
+end
+
+fun __iyi_once(flag : Bool*, initializer : Void*) : Nil
+  if !flag.value
+    cell = {initializer.address, 0_u64}
+    pointerof(cell).as(Pointer(Proc(Nil))).value.call
+    flag.value = true
+  end
+end
+
+# An MSVC program names its C runtime, as the hosted empty prelude does (src/empty.cr): `mainCRTStartup`, which
+# calls `main`, and `exit` are there. Every other target's linker driver adds its own.
+{% if flag?(:msvc) %}
+  @[Link("msvcrt")]
+{% end %}
+lib LibIyiMain
+  fun __iyi_main(argc : Int32, argv : UInt8**)
+end
+
+fun main(argc : Int32, argv : UInt8**) : Int32
+  LibIyiMain.__iyi_main(argc, argv)
+  0
+end
+
+class Cnt
+  def self.f : Int32
+    4
+  end
+end
+
+class Base
+  @@inh = Cnt.f
+
+  def self.inh
+    @@inh
+  end
+
+  def self.set_base(v : Int32)
+    @@inh = v
+  end
+end
+
+class T < Base
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+first = T.inh
+T.set_base(7)
+Base.set_base(9)
+LibC.exit(T.inh)

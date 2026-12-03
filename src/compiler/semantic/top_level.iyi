@@ -1184,6 +1184,17 @@ pub class MetaclassType < ClassType
     nil
   end
 
+  # Hosted keeps a class body's macros on its metaclass (top_level_visitor.cr visit(Macro)) and looks a macro up there
+  # from the class and its metaclass alike (Type#lookup_macro's `macros_scope`), before the scope's own defs. The port
+  # keeps them on the type, so a class method's lookup reads the instance type's macros first.
+  def lookup_call_macro_in_scope?(call : Call) : Macro | Bool | Nil
+    inst = @instance_type
+    if inst.is_a?(ModuleType) && (list = inst.as(ModuleType).macros[call.name]?)
+      list.each { |a_macro| return a_macro if macro_matches_call?(a_macro, call) }
+    end
+    super
+  end
+
   def initialize(program : SemanticProgram, namespace : ModuleType?, name : String, @instance_type : Type)
     super(program, namespace, name)
     # The hosted rule: a class's metaclass inherits from its superclass's metaclass, an

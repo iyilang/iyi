@@ -2332,6 +2332,8 @@ pub class MainVisitor < TypeNodeHost
       if target_type.is_a?(ModuleType)
         mod_type = target_type.as(ModuleType)
         if ivar = mod_type.lookup_instance_var?(ivar_node.name)
+          val_type = assign_autocast(node.value, val_type, ivar.type)
+          return false if val_type.nil?
           unless val_type.subtype_of?(ivar.type)
             return refuse(node, "instance variable '#{ivar_node.name}' of #{mod_type.full_name} must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})")
           end
@@ -2345,6 +2347,8 @@ pub class MainVisitor < TypeNodeHost
       elsif target_type.is_a?(GenericClassInstanceType)
         gen_type = target_type.as(GenericClassInstanceType)
         if ivar = gen_type.lookup_instance_var?(ivar_node.name)
+          val_type = assign_autocast(node.value, val_type, ivar.type)
+          return false if val_type.nil?
           unless val_type.subtype_of?(ivar.type)
             return refuse(node, "instance variable '#{ivar_node.name}' of #{gen_type.full_name} must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})")
           end
@@ -2373,6 +2377,8 @@ pub class MainVisitor < TypeNodeHost
       if target_type.is_a?(ModuleType)
         mod_type = target_type.as(ModuleType)
         if cvar = mod_type.lookup_class_var?(cvar_node.name)
+          val_type = assign_autocast(node.value, val_type, cvar.type)
+          return false if val_type.nil?
           unless val_type.subtype_of?(cvar.type) || (cvar.type.is_a?(UnionType) && TypeRestrictions.matches_restriction?(@program, val_type, cvar.type))
             return refuse(node, "type mismatch for class variable '#{cvar_node.name}': expected #{cvar.type.full_name}, got #{val_type.full_name}")
           end
@@ -2400,6 +2406,19 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, val_type)
     end
     false
+  end
+
+  # Hosted type_assign of an instance or class variable (main_visitor.cr 1063, 1147): a number literal that is not the
+  # variable's type takes it where it fits (check_automatic_cast), as a declaration's does. Nil after a refusal.
+  def assign_autocast(value : ASTNode, val_type : Type, declared : Type) : Type?
+    return val_type if val_type.subtype_of?(declared)
+    autocast = autocast_number_literal(value, declared)
+    if autocast.is_a?(String)
+      refuse(value, autocast)
+      return nil
+    end
+    return set_type(value, autocast) if autocast.is_a?(Type)
+    val_type
   end
 
   # A local's storage includes the types written to it.

@@ -1,0 +1,57 @@
+# Integer literals a declared float or unsigned type takes (hosted check_automatic_cast): the literal becomes a
+# Float64 constant, `2.0` in the global's initializer and `4.0` in the nilable variable's initialiser function, as
+# hosted's visit(NumberLiteral) reads a literal of a float kind. An assignment after the declaration casts the same
+# way (type_assign of a class or instance variable): `@@u = 201` stores a UInt8 and `@kv = 3` a Float64. The local
+# `c : Float64 = 1` is a declaration too.
+class T
+  @@f : Float64 = 2
+  @@q : Float64? = 4
+  @@u : UInt8 = 200
+
+  def self.f
+    @@f
+  end
+
+  def self.q
+    @@q
+  end
+
+  def self.bump
+    @@u = 201
+  end
+
+  def self.u
+    @@u
+  end
+end
+
+class K
+  @kv : Float64 = 1
+
+  def kv
+    @kv
+  end
+
+  def three
+    @kv = 3
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+r = 0
+r = r | 1 if T.f > 1.5
+r = r | 2 if T.f < 2.5
+q = T.q
+r = r | 4 if q.is_a?(Float64) && q > 3.5
+T.bump
+r = r | 8 if T.u == 201
+c : Float64 = 1
+r = r | 16 if c > 0.5 && c < 1.5
+k = K.new
+r = r | 32 if k.kv > 0.5 && k.kv < 1.5
+k.three
+r = r | 64 if k.kv > 2.5
+LibC.exit(r)

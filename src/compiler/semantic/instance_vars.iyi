@@ -59,6 +59,9 @@ pub class OwnerGuesses
   # whose value hosted may read where this pass does not.
   getter class_unguessed : Array(String)
   getter class_unsure : Array(String)
+  # Guessed class variables with a guessed assignment outside a def (hosted TypeInfo#outside_def); the others are
+  # nilable.
+  getter class_outside : Array(String)
   getter order : Array(String)
   getter init_infos : Array(InitializeInfo)
   getter outside : Array(String)
@@ -69,6 +72,7 @@ pub class OwnerGuesses
     @class_guesses = Hash(String, MetaTypeVar).new
     @class_unguessed = [] of String
     @class_unsure = [] of String
+    @class_outside = [] of String
     @order = [] of String
     @init_infos = [] of InitializeInfo
     @outside = [] of String
@@ -191,6 +195,9 @@ class GuessVisitor < Visitor
   def assign_class_var(target : ClassVar, value : ASTNode) : Nil
     return nil if @og.owner.class_vars[target.name]?
     if type = guess_type(value)
+      if @outside_def && !@og.class_outside.includes?(target.name)
+        @og.class_outside << target.name
+      end
       if existing = @og.class_guesses[target.name]?
         existing.var_type = @program.type_merge(existing.type, type)
         existing.initializer = value if @outside_def
@@ -212,9 +219,9 @@ class GuessVisitor < Visitor
 
   # Whether hosted's guess (type_guess_visitor.cr guess_type) of *node* is certainly nil, for a value this pass did
   # not guess. False wherever hosted guesses more than this pass ports: a literal kind it leaves out, a variable, a
-  # constructor, a lib function, a global call. A call on a type is answered by its class methods: none that match,
-  # or several that do not all declare their return type, give no guess; one with no declared return type is
-  # guessed from its body (guess_type_in_method_body: each `return`'s value and the body's last expression must
+  # constructor, a lib function, a global call, a macro call. A call on a type is answered by its class methods: none
+  # that match, or several that do not all declare their return type, give no guess; one with no declared return type
+  # is guessed from its body (guess_type_in_method_body: each `return`'s value and the body's last expression must
   # be guessed), and a def already being checked gives none. *checking* holds those defs' object ids.
   def hosted_guess_nil?(node : ASTNode, checking : Array(UInt64)) : Bool
     if node.is_a?(Call)
@@ -222,7 +229,11 @@ class GuessVisitor < Visitor
       return hosted_guess_nil?(call.expanded.as(ASTNode), checking) if call.expanded
       return false if call.name == "new" || call.global
       obj = call.obj
-      return true if obj.nil?
+      # Hosted's top-level pass expands a class body's macro calls (not a def body's) before the guess, which reads
+      # the expansion; this pass runs before the port expands them, so a class-body call a macro answers is not
+      # certain to give no guess.
+      expanded_by_hosted = @outside_def && checking.empty?
+      return !expanded_by_hosted || @og.owner.lookup_call_macro?(call).nil? if obj.nil?
       return false if obj.is_a?(Generic)
       return hosted_guess_nil?(obj, checking) unless obj.is_a?(Path)
       return false if call.name == "malloc"
@@ -890,7 +901,11 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
   program.current_imports = saved_imports
   owners.each do |og|
     og.class_guesses.each do |name, var|
-      og.owner.class_vars[name] = var unless og.owner.class_vars[name]?
+      next if og.owner.class_vars[name]?
+      # Hosted declare_meta_type_var (type_declaration_processor.cr:212-216): a class variable no guessed assignment
+      # outside a def sets may be read before any def runs, so it is nilable.
+      var.var_type = program.type_merge(var.type, program.nil_type) unless og.class_outside.includes?(name)
+      og.owner.class_vars[name] = var
     end
     og.class_unguessed.each do |name|
       next if og.owner.class_vars[name]? || og.class_unsure.includes?(name)

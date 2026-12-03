@@ -174,12 +174,13 @@ pub def literal_of_type(low : Lowerer, value : ASTNode, typ : Type, known_ir : I
   end
   if value.is_a?(NumberLiteral)
     text = value.as(NumberLiteral).value
-    if text.includes?(".")
+    ir = known_ir || low.typer.llvm_type(typ)
+    if ir.float? || text.includes?(".")
       # Hosted `visit(NumberLiteral)` reads the text with `to_f64`. The point is the float; the lexer has
-      # already dropped a suffix, so `1.5` and `1.5_f32` both parse. The declared type picks double or float.
+      # already dropped a suffix, so `1.5` and `1.5_f32` both parse, and an integer literal a declaration retyped to a
+      # float type (hosted check_automatic_cast) is the same number. The declared type picks double or float.
       return low.builder.const_float(low.typer.llvm_type(typ), text.to_f)
     end
-    ir = known_ir || low.typer.llvm_type(typ)
     if ir.int? && ir.bits == 128
       result = MathInterpreter.new.interpret(value)
       unless result.is_a?(MathValue)

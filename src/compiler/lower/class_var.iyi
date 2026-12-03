@@ -34,7 +34,7 @@ module compiler/lower/class_var
 # address through it, and the caller loads that address. Refused by name: the thread-pointer form the hosted code uses
 # under the iyi prelude on Linux, and the Windows general-dynamic model.
 
-import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, CharLiteral, ClassDef, Expressions, ModuleDef, NilLiteral, NumberLiteral, SymbolLiteral, TypeDeclaration}
+import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, ClassDef, Expressions, ModuleDef, NilLiteral, NumberLiteral, SymbolLiteral, TypeDeclaration}
 import compiler/ir/values::{Value}
 import compiler/ir/inst::{Attribute, Inst, Op, CallConv}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
@@ -132,20 +132,26 @@ pub def class_var_of(low : Lowerer, node : Compiler::Syntax::Ast::ClassVar) : Me
   cvar.as(MetaTypeVar)
 end
 
-# The class that declares the variable `name` as seen from `scope`: the first class from the scope up its superclasses
-# whose own table holds the name, which is the walk `lookup_class_var?` makes. The analysis sets `owner` only on a
-# declaration with a type; a variable declared by an assignment has none, so the owner is found here.
-pub def class_var_declarer(scope : ModuleType, name : String) : ModuleType?
-  start = scope
+# The class a lookup from `scope` starts at: a metaclass's instance type, a generic instance's generic type (hosted
+# class_var_owner, types.cr:2386-2388), or the scope itself.
+pub def class_var_start(scope : ModuleType) : ModuleType
   if scope.is_a?(MetaclassType)
     it = scope.as(MetaclassType).instance_type
     if it.is_a?(GenericInstanceType)
       it = it.as(GenericInstanceType).generic_type
     end
     if it.is_a?(ModuleType)
-      start = it.as(ModuleType)
+      return it.as(ModuleType)
     end
   end
+  scope
+end
+
+# The class that declares the variable `name` as seen from `scope`: the first class from the scope up its superclasses
+# whose own table holds the name, which is the walk `lookup_class_var?` makes. The analysis sets `owner` only on a
+# declaration with a type; a variable declared by an assignment has none, so the owner is found here.
+pub def class_var_declarer(scope : ModuleType, name : String) : ModuleType?
+  start = class_var_start(scope)
   if start.class_vars[name]?
     return start
   end
@@ -159,16 +165,18 @@ pub def class_var_declarer(scope : ModuleType, name : String) : ModuleType?
 end
 
 # The owner of a class variable named `name` from the scope it is looked up in, named from its
-# llvm_name (hosted class_var.cr:433-435). A module's own variable read from the module is the
-# module's (types.cr:1255-1256). A type that includes the module reads its own copy instead
-# (types.cr:1258-1280), which is not ported, so a module some type includes still refuses by name,
-# as generic owners do.
+# llvm_name (hosted class_var.cr:433-435). A class that inherits the variable from a superclass has its own copy,
+# with the superclass's initializer (hosted lookup_class_var?, types.cr:1263-1296: the copy's owner is the class
+# looked up from), so a superclass's method typed for a subclass reads and writes the subclass's global. A
+# module's own variable read from the module is the module's (types.cr:1255-1256). A type that includes the module
+# reads its own copy instead (types.cr:1258-1280), which is not ported, so a module some type includes still
+# refuses by name, as generic owners do.
 pub def cvar_owner(low : Lowerer, name : String) : ModuleType
-  declarer = class_var_declarer(class_var_scope(low), name)
-  if declarer.nil?
+  scope = class_var_scope(low)
+  if class_var_declarer(scope, name).nil?
     raise "BUG: no class declares class variable #{name} from this scope (hosted class_var.cr: class_var_global_name)"
   end
-  o = declarer.as(ModuleType)
+  o = class_var_start(scope)
   if !o.is_a?(ClassType) && !module_implementors(o).empty?
     refuse_port("lower: class variable #{name} is declared in #{o.full_name}, which is not a class: its owner is not ported yet (hosted class_var.cr: class_var_global_name)")
   end
@@ -224,10 +232,17 @@ pub def simple_literal?(cvar : MetaTypeVar, node : ASTNode) : Bool
   node.is_a?(NumberLiteral)
 end
 
-# The one expression a list of one leaves after cleanup (hosted `single_expression?`, applied until none is left).
+# The node cleanup leaves: a list of one is its expression (hosted `single_expression?`) and a macro call its
+# expansion (cleanup_transformer.cr transform(Call)), applied until neither is left.
 pub def cleaned_literal(node : ASTNode) : ASTNode
-  while node.is_a?(Expressions) && node.as(Expressions).expressions.size == 1
-    node = node.as(Expressions).expressions[0]
+  while true
+    if node.is_a?(Expressions) && node.as(Expressions).expressions.size == 1
+      node = node.as(Expressions).expressions[0]
+    elsif node.is_a?(Call) && (expanded = node.as(Call).expanded)
+      node = expanded.as(ASTNode)
+    else
+      return node
+    end
   end
   node
 end

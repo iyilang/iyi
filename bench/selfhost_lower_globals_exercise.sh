@@ -402,6 +402,48 @@ prove_mutation "a class variable whose value hosted guesses from a method body i
   "      answer = nodes.any? { |n| hosted_guess_nil?(n, checking) }" \
   "      answer = true" \
   -- lowglob_check lowglob_cvar_unsigned_compare "^can't infer the type of class variable '@@z' of C$" src/compiler/semantic/main_visitor.iyi || status=1
+# A class-body value that is a macro call is guessed from its expansion in hosted (lowglob_cvar_macro_value): the
+# guess pass must not take an unexpanded receiverless macro call for a value no guess reads.
+prove_mutation "a class variable whose value is a macro call is refused as one no guess reads" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      return !expanded_by_hosted || @og.owner.lookup_call_macro?(call).nil? if obj.nil?" \
+  "      return true if obj.nil?" \
+  -- lowglob_check lowglob_cvar_macro_value "^can't infer the type of class variable '@@(x|y|w|m)' of (T|M)$" src/compiler/semantic/main_visitor.iyi || status=1
+# A macro written in a class body is found from its class methods and class-variable values (hosted keeps it on the
+# metaclass): M's `@@m = inner` and `def self.y; inner; end`.
+prove_mutation "a class method's macro lookup misses its class's own macros" "$REPO/src/compiler/semantic/top_level.iyi" \
+  "    if inst.is_a?(ModuleType) && (list = inst.as(ModuleType).macros[call.name]?)" \
+  "    if false && inst.is_a?(ModuleType) && (list = inst.as(ModuleType).macros[call.name]?)" \
+  -- lowglob_check lowglob_cvar_macro_value "^no overload matches 'M\.inner'" src/compiler/semantic/main_visitor.iyi || status=1
+# Cleanup puts a macro call's expansion in its place: a literal expansion is a class variable's simple literal (T's
+# `@@x = lit` has no initialiser function) and a def body that expands to a literal is inlined (M.y).
+prove_mutation "a class variable whose macro call expands to a literal gets an initialiser function" "$REPO/src/compiler/lower/class_var.iyi" \
+  "    elsif node.is_a?(Call) && (expanded = node.as(Call).expanded)" \
+  "    elsif false && node.is_a?(Call) && (expanded = node.as(Call).expanded)" -- lowglob_check || status=1
+prove_mutation "a def whose body is a macro call expanding to a literal is called, not inlined" "$REPO/src/compiler/lower/call.iyi" \
+  "  while body.is_a?(Compiler::Syntax::Ast::Call) && (expanded = body.as(Compiler::Syntax::Ast::Call).expanded)" \
+  "  while false && body.is_a?(Compiler::Syntax::Ast::Call) && (expanded = body.as(Compiler::Syntax::Ast::Call).expanded)" -- lowglob_check || status=1
+# An integer literal a float type takes is a float constant (lowglob_cvar_float_autocast): in a class variable's
+# global initializer, and where codegen visits it (a nilable class variable's initialiser, an instance variable, a local).
+prove_mutation "an integer literal retyped to Float64 is a class variable's integer constant" "$REPO/src/compiler/lower/const.iyi" \
+  '    if ir.float? || text.includes?(".")' '    if text.includes?(".")' \
+  -- lowglob_check lowglob_cvar_float_autocast '^a ConstInt needs an integer type, not double$' src/compiler/ir/builder.iyi || status=1
+prove_mutation "an integer literal retyped to Float64 lowers as an integer constant" "$REPO/src/compiler/lower/lower.iyi" \
+  '  if ir.float? || node.value.includes?(".")' '  if node.value.includes?(".")' \
+  -- lowglob_check lowglob_cvar_float_autocast '^a ConstInt needs an integer type, not double$' src/compiler/ir/builder.iyi || status=1
+# An assignment after the declaration casts a literal too (hosted type_assign): `@@u = 201` to UInt8, `@kv = 3` to Float64.
+prove_mutation "an assignment's literal keeps Int32 against a declared variable" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "    return set_type(value, autocast) if autocast.is_a?(Type)" \
+  "    return set_type(value, autocast) if autocast.is_a?(Type) && false" \
+  -- lowglob_check lowglob_cvar_float_autocast "^(type mismatch for class variable '@@u': expected UInt8, got Int32|instance variable '@kv' of K must be Float64, not \(Float64 \| Int32\))$" src/compiler/semantic/main_visitor.iyi || status=1
+# A subclass reads and writes its own copy of an inherited class variable (lowglob_cvar_inherited, and the lazy copy
+# in lowglob_cvar_lazy_inherited).
+prove_mutation "a superclass's method typed for a subclass uses the superclass's global" "$REPO/src/compiler/lower/class_var.iyi" \
+  "  o = class_var_start(scope)" "  o = class_var_declarer(scope, name).as(ModuleType)" -- lowglob_check || status=1
+# A guessed class variable assigned only in a def is nilable (Late's `@@x`), so it needs no initializer.
+prove_mutation "a class variable guessed only in a def is not nilable" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      var.var_type = program.type_merge(var.type, program.nil_type) unless og.class_outside.includes?(name)" \
+  "      var.var_type = program.type_merge(var.type, program.nil_type) if false" \
+  -- lowglob_check lowglob_cvar_inherited "^class variable '@@x' of Late is not nilable \(it's Int32\) so it must have an initializer$" src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "a generic aggregate class variable is refused" "$REPO/src/compiler/lower/class_var.iyi" \
   '  if passed_by_value?(cvar.type)'$'\n''    if low.typer.passed_indirectly?(cvar.type)' \
   '  if cvar.type.is_a?(ClassType) && cvar.type.struct?'$'\n''    if low.typer.passed_indirectly?(cvar.type)' -- lowglob_check lowglob_cvar_generic_struct '^lower: class variable @@zero has an unsupported non-scalar type \(hosted class_var\.cr: initialize_class_var\)$' || status=1

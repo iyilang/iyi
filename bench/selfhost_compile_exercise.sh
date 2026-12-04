@@ -406,11 +406,17 @@ check_compile_rc() {
   fi
   local build_rc=0
   port_compile "$WORK_NATIVE/mut_bin$EXE" "$(native_path "$fixture")" > "$WORK/mut_compile.log" 2>&1 || build_rc=$?
+  # Without the import the declarations pass still reads diamond_a.iyi (top_level.iyi load_file), but the loader never
+  # resolved it, so its code is never built: the link refuses the call by name where the shipped compiler builds the
+  # program (each native linker words the rest of the line its own way).
   if [ "$build_rc" -eq 1 ] && [ "${_PM_ARMED:-0}" = 1 ] &&
-     [ "$(basename "$fixture")" = compile_diamond.iyi ] && [ ! -e "$WORK/mut_bin$EXE" ] &&
-     [ "$(port_message "$WORK/mut_compile.log")" = "undefined method 'diamond_a_val' for top-level" ]; then
-    set_why "missing diamond import was refused at its call"
-    return 1
+     [ "$(basename "$fixture")" = compile_diamond.iyi ] && [ ! -e "$WORK/mut_bin$EXE" ]; then
+    case "$(port_message "$WORK/mut_compile.log")" in
+      "undefined symbol diamond_a_val, "* | "undefined symbol diamond_a_val: "*)
+        set_why "missing diamond import was refused at link: $(port_message "$WORK/mut_compile.log")"
+        return 1
+        ;;
+    esac
   fi
   if [ "$build_rc" -ne 0 ]; then
     echo "INVALID MUTANT: fixture compilation exited $build_rc" >&2
@@ -699,12 +705,15 @@ mutate_compiler_source "the imported modules run after the entry's code" \
   '    while cut < nodes.size' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_late.iyi" "$WORK/out_cr_compile_require_late.txt"
 
-# A require inside a top-level `{% if %}` or `{% else %}` runs where it is written: compile_require_macro_if prints
-# arbsZ. Putting the expanded branch's requires first runs s and r before a.
+# A require inside a top-level `{% if %}` or `{% else %}` runs where it is written (compile_require_macro_if prints
+# arbsZ, as hosted). The typed pipeline's declarations pass splices the branch in place before the units are sorted, so
+# the branch's requires are placed as written ones are (the codegen-era placement of a branch's requires in
+# Compiler.extract_declarations was dead under the typed pipeline and went with it). Putting them first runs s and r
+# before a.
 mutate_compiler_source "a require in a top-level {% if %} runs before the code written above it" \
   "$COMPILER_SRC" \
-  '            written.each { |e| top_level << e if e.is_a?(Require) }' \
-  '            written.each { |e| top_level.unshift(e) if e.is_a?(Require) }' \
+  '      top_level << node if marks' \
+  '      top_level.unshift(node) if marks' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_if.iyi" "$WORK/out_cr_compile_require_macro_if.txt"
 
 # Hosted keys a loaded file by its expanded path: keying it by its collapsed spelling alone loads compile_cwd_spelling's
@@ -739,21 +748,13 @@ mutate_compiler_source "a required file with no place for its code is not refuse
   '          if false' \
   -- check_require_body_refused
 
-# A macro branch's requires are placed only when the branch holds nothing else; placing compile_require_macro_mixed's
-# require runs r before the branch's own code, not where hosted runs it (a1r2Z).
-mutate_compiler_source "a require in a macro branch that also holds code is placed" \
-  "$COMPILER_SRC" \
-  '          if written.all? { |e| e.is_a?(Require) || e.is_a?(Nop) }' \
-  '          if true' \
-  -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_mixed_refused.iyi" "$WORK/out_cr_compile_require_macro_mixed_refused.txt"
-
-# The load order decides which of two reopened definitions of one method runs: the later
-# import wins. Reversing the load order (@order) makes the earlier import win, so the
-# program exits 10 instead of 20.
-mutate_compiler_source "wrong resolver resolution order" \
-  "$LOADER_SRC" \
-  '@order << clean_fn' \
-  '@order = [clean_fn] + @order' \
+# The later of two reopened definitions of one method runs (compile_resolve_order exits 20, as hosted): the
+# declarations pass loads the imports where they are written and the later def replaces the earlier. Keeping the
+# earlier one runs 10. (The loader's @order does not decide this in the typed pipeline: it only lists the units.)
+mutate_compiler_source "a reopened method keeps its earlier definition" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          l[i] = a_def' \
+  '          l[i] = old' \
   -- check_compile_rc "$REPO/bench/fixtures/compile_resolve_order.iyi" 20
 
 mutate_compiler_source "missed import in resolver" \

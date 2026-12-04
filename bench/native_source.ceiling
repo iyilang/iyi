@@ -7,3 +7,5 @@ cg_strings Error: String#to_unsafe is the prelude's method, and this replaces it
 # compile_require_order: the port does not make the SPEC III.13 @[Unsafe] check, and the fixture has no marked reference
 # (a header above its requires changes its run order; the marked program is compile_require_order_mark, a U row).
 compile_require_order Error: `lib LibC` declares C functions the compiler does not check, and `bench/fixtures/compile_require_order.iyi` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+# compile_require_late: the same, for the same reason (its marked program is compile_require_late_mark, a U row).
+compile_require_late Error: `lib LibC` declares C functions the compiler does not check, and `bench/fixtures/compile_require_late.iyi` is not marked unsafe (2 more places in this module do the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

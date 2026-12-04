@@ -1,0 +1,16 @@
+# A `return` in a `super` target in a generic parent reads the declared type where the child instantiates the
+# parent (hosted: `method BodiesSuperReturnBase(Int32)#label must return Int32`, not `... must return T`).
+class BodiesSuperReturnBase(T)
+  def label(early : Bool) : T
+    return "s" if early
+    2
+  end
+end
+
+class BodiesSuperReturnKid < BodiesSuperReturnBase(Int32)
+  def label(early : Bool) : Int32
+    super
+  end
+end
+
+puts BodiesSuperReturnKid.new.label(true)

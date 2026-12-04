@@ -1,0 +1,53 @@
+# A heredoc's body follows the line its opener is on, after the rest of that line; several bodies follow in their
+# openers' order. A body's text may hold its terminator's letters.
+puts(<<-B)
+  hello
+  B
+x = [<<-C, 2]
+  in array
+  C
+foo(<<-A, <<-D)
+  first
+  A
+  second
+  D
+y = <<-A
+  An apple A day, #{x}A day
+  A
+z = <<-USAGE
+  see #{x}USAGE here, USAGE
+  USAGE
+e = <<-E
+E
+w = <<-W
+
+  blank first
+  W
+
+def m
+  x = foo(<<-A, 1) # note
+    in def
+    A
+  bar <<-B
+    #{x} starts
+      and #{y} mid
+    B
+
+
+  h = {"k" => <<-'C', "j" => 2}
+    raw #{no}
+    C
+  y = <<-D.strip
+    trimmed
+    D
+end
+
+call(1,
+  <<-E,
+  text
+  E
+  2)
+v = <<-F
+  a
+  F
+  # trailing comment

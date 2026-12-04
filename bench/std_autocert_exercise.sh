@@ -233,28 +233,53 @@ else
     # UDP bind on one was refused ("An attempt was made to access a socket
     # in a way forbidden by its access permissions"; netstat named the
     # Dnscache svchost), logged, and its DNS never answered the wait below.
-    # So the DNS port is drawn free for both.
+    # So the DNS port is drawn free for both - and drawn at random, not by
+    # binding port 0: Windows hands port 0's binds out one after another,
+    # TCP's and UDP's each from its own counter (on a Windows 11 machine 25
+    # TCP binds got 62746 to 62770, 25 UDP binds 64423 to 64447), so a
+    # hundred draws of TCP's next port tried one window of a hundred
+    # neighbours for UDP, and a block of them refused for UDP refused every
+    # draw: "no port free for both TCP and UDP in 100 draws" on a Windows
+    # runner (job 142405704991). Ports drawn at random from 10000 to 32767,
+    # below the range each platform hands port 0's binds from, all fail
+    # only if most of that range is refused; if they do, the refusals are
+    # named, with Windows' excluded port ranges.
     if ! "$PY" - "$WORK/pebble" "$certs" <<'PY'
-import json, socket, sys
+import json, random, socket, subprocess, sys
 out, certs = sys.argv[1], sys.argv[2]
 held = []
 def draw(udp=False):
-    for _ in range(100):
+    if not udp:
         s = socket.socket()
         s.bind(("127.0.0.1", 0))
         held.append(s)
-        port = s.getsockname()[1]
-        if not udp:
-            return port
+        return s.getsockname()[1]
+    refused = {}
+    for _ in range(100):
+        port = random.randrange(10000, 32768)
+        s = socket.socket()
         u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
+            which = "TCP"
+            s.bind(("127.0.0.1", port))
+            which = "UDP"
             u.bind(("127.0.0.1", port))
-        except OSError:
+        except OSError as error:
+            s.close()
             u.close()
+            refused[f"{which}: {error}"] = refused.get(f"{which}: {error}", 0) + 1
             continue
-        held.append(u)
+        held.extend((s, u))
         return port
-    sys.exit("no port free for both TCP and UDP in 100 draws")
+    print("no port free for both TCP and UDP in 100 random draws from 10000 to 32767, refused:")
+    for why, n in sorted(refused.items(), key=lambda r: -r[1]):
+        print(f"    {n} x {why}")
+    if sys.platform == "win32":
+        for proto in ("tcp", "udp"):
+            ranges = subprocess.run(["netsh", "int", "ipv4", "show", "excludedportrange", f"protocol={proto}"],
+                                    capture_output=True, text=True).stdout
+            print(f"  Windows' excluded {proto.upper()} ranges:", " ".join(ranges.split()))
+    sys.exit(1)
 acme_a, mgmt_a, acme_b, mgmt_b, http01, tlsalpn = (draw() for _ in range(6))
 dns = draw(udp=True)
 for s in held:

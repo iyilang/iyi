@@ -1,0 +1,9 @@
+module bodies_return_unit
+
+# A def in a `module x` file is the unit module's own method: hosted names it `BodiesReturnUnit.pick`, not
+# `BodiesReturnUnit#pick`.
+pub def pick : Int32
+  "s"
+end
+
+puts pick

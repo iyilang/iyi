@@ -73,6 +73,9 @@ FIXTURES=(
   "bench/fixtures/compile_order.iyi"
   "bench/fixtures/compile_require_order.iyi"
   "bench/fixtures/compile_require_order_mark.iyi"
+  "bench/fixtures/compile_require_late.iyi"
+  "bench/fixtures/compile_require_late_mark.iyi"
+  "bench/fixtures/compile_require_macro_if.iyi"
   "bench/fixtures/compile_top_level.iyi"
   "bench/fixtures/compile_no_top_level.iyi"
   "bench/fixtures/compile_cross_const.iyi"
@@ -151,6 +154,43 @@ else
   echo "  FAIL: search order diverged: shipped build=$shipped_search_build rc=$shipped_search_rc, pure build=$selfhost_search_build rc=$selfhost_search_rc (expected 11)"
   status=1
 fi
+
+echo
+echo "== 2c. One file under a relative and an absolute spelling is loaded once"
+# Built from the checkout by its relative path, compile_cwd_spelling imports its module through an absolute IYI_PATH
+# entry and then requires it by a relative path. Hosted keys a loaded file by File.expand_path, the name joined to the
+# working directory, so the module's code runs once (MZ); a loader keying the name as written loads it twice.
+CWD_SPELLING_PATH="$REPO_NATIVE/bench/fixtures/compile_cwd_spelling${path_separator}$REPO_NATIVE/src"
+# Builds compile_cwd_spelling with the pure compiler from the checkout, runs it, and requires its stdout to equal the
+# shipped compiler's ($WORK/out_cr_cwd_spelling.txt).
+check_cwd_spelling_run() {
+  local run_rc=0
+  rm -f "$WORK/iyi_cwd_spelling$EXE"
+  if ! (cd "$REPO" && IYI_PATH="$CWD_SPELLING_PATH" "$COMPILE" -o "$WORK_NATIVE/iyi_cwd_spelling$EXE" bench/fixtures/compile_cwd_spelling.iyi) > "$WORK/iyi_cwd_spelling.log" 2>&1; then
+    echo "INVALID: compile_cwd_spelling did not compile" >&2
+    cat "$WORK/iyi_cwd_spelling.log" >&2
+    return 2
+  fi
+  "$WORK/iyi_cwd_spelling$EXE" > "$WORK/out_iyi_cwd_spelling.txt" 2> /dev/null || run_rc=$?
+  if [ "$run_rc" -ge 128 ]; then echo "INVALID: compile_cwd_spelling crashed (rc=$run_rc)" >&2; return 2; fi
+  [ "$run_rc" -eq 0 ] && cmp -s "$WORK/out_iyi_cwd_spelling.txt" "$WORK/out_cr_cwd_spelling.txt" && return 0
+  printf '%s\n' "compile_cwd_spelling printed $(cat "$WORK/out_iyi_cwd_spelling.txt") (rc=$run_rc), the shipped compiler's build $(cat "$WORK/out_cr_cwd_spelling.txt")" > "$WORK/why"
+  return 1
+}
+set +e
+(cd "$REPO" && IYI_PATH="$CWD_SPELLING_PATH" "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_cwd_spelling$EXE" bench/fixtures/compile_cwd_spelling.iyi) > "$WORK/cr_cwd_spelling.log" 2>&1
+shipped_cwd_build=$?
+"$WORK/cr_cwd_spelling$EXE" > "$WORK/out_cr_cwd_spelling.txt" 2> /dev/null
+shipped_cwd_rc=$?
+set -e
+if [ "$shipped_cwd_build" -eq 0 ] && [ "$shipped_cwd_rc" -eq 0 ] && check_cwd_spelling_run; then
+  echo "  compile_cwd_spelling.iyi: identical stdout ($(cat "$WORK/out_cr_cwd_spelling.txt")) from a relative root"
+else
+  echo "  FAIL: compile_cwd_spelling diverged: shipped build=$shipped_cwd_build rc=$shipped_cwd_rc; $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_cwd_spelling.log"
+  status=1
+fi
+rm -f "$WORK/why"
 
 echo
 echo "== 3. Dependency floor verification: pure iyi compiler produces dependency-floor binaries"
@@ -384,6 +424,42 @@ if [ "$selfhost_ivar_rc" -ne 0 ] && grep -q "instance variable @v has no type th
   echo "  properly refused: untyped instance variable store, by name (rc=$selfhost_ivar_rc)"
 else
   echo "  FAIL: untyped instance variable store: pure iyi rc=$selfhost_ivar_rc"
+  status=1
+fi
+
+# 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
+# runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
+# elsewhere. Not compared with the shipped compiler (it accepts this program), and not counted in the refusal summary.
+require_body_refused() {
+  local rc=0
+  rm -f "$WORK/body$EXE"
+  "$COMPILE" -o "$WORK_NATIVE/body$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_body_refused.iyi" > "$WORK/body.log" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -e "$WORK/body$EXE" ] &&
+    grep -q "can't run .*compile_require_body/r\.iyi's top-level code where hosted runs it: .*compile_require_body/m\.iyi requires \"\./r\" inside a class or module body" "$WORK/body.log"
+}
+if require_body_refused; then
+  echo "  properly refused: a require in a module's body, by name"
+else
+  echo "  FAIL: a require in a module's body was not refused by name"
+  cat "$WORK/body.log"
+  status=1
+fi
+
+# 10. A require in a top-level `{% if %}` whose branch also holds other code. Hosted prints a1r2Z; the port runs no
+# code of a macro branch's own, so it places no require of that branch either (placing it printed arZ) and refuses r
+# by name. Not compared with the shipped compiler (it accepts this program), and not counted in the refusal summary.
+require_macro_mixed_refused() {
+  local rc=0
+  rm -f "$WORK/mixed$EXE"
+  "$COMPILE" -o "$WORK_NATIVE/mixed$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_macro_mixed_refused.iyi" > "$WORK/mixed.log" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -e "$WORK/mixed$EXE" ] &&
+    grep -q "can't run .*compile_require_macro_mixed/r\.iyi's top-level code where hosted runs it: .*compile_require_macro_mixed_refused\.iyi requires \"\./compile_require_macro_mixed/r\" inside" "$WORK/mixed.log"
+}
+if require_macro_mixed_refused; then
+  echo "  properly refused: a require in a top-level {% if %} branch that also holds code, by name"
+else
+  echo "  FAIL: a require in a top-level {% if %} branch that also holds code was not refused by name"
+  cat "$WORK/mixed.log"
   status=1
 fi
   echo "  Refusal summary: $refusals/7 malformed scenarios refused properly"
@@ -733,11 +809,12 @@ mutate_compiler_source "initialiser order ignores the path hash" \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_order.iyi" "$WORK/out_cr_compile_order.txt"
 
 # Only an imported module's initialiser is reordered: a required file runs where its require is written. Ranking
-# every loaded file by the hash runs compile_require_order's five required files out of their written order.
+# every loaded file by the hash (each file a require or an import reaches, a require's first load not left out) runs
+# compile_require_order's five required files out of their written order.
 mutate_compiler_source "required files are reordered by the hash" \
   "$LOADER_SRC" \
-  '      info.user_imports.each { |fn| imported[fn] = true }' \
-  '      info.imports.each { |fn| imported[fn] = true }' \
+  $'      info.user_imports.each { |fn| imported[fn] = true }\n    end\n    modules.each do |info|\n      info.loads.each_value { |fn| imported.delete(fn) }\n    end' \
+  $'      info.imports.each { |fn| imported[fn] = true }\n    end' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_order.iyi" "$WORK/out_cr_compile_require_order.txt"
 
 # Hosted splices the imported modules' initialisers at the entry's first node that is not a require, module, import
@@ -749,6 +826,79 @@ mutate_compiler_source "an entry's require below its first other node runs befor
   '      elsif false' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_order_mark.iyi" "$WORK/out_cr_compile_require_order_mark.txt"
 
+# A require written below code runs where it is written (Loader.run_order): compile_require_late prints aMdm1bcBZ.
+# Putting each require's place before the code of its file runs b's c before b, and the entry's b before its 1.
+mutate_compiler_source "a required file's code runs before the code written above its require" \
+  "$COMPILER_SRC" \
+  '      top_level << node if marks' \
+  '      top_level.unshift(node) if marks' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_late.iyi" "$WORK/out_cr_compile_require_late.txt"
+
+# The imported modules' code goes after the entry's header block, and the rest of the entry's code after it: running
+# them after the whole entry puts M, d and m after Z.
+mutate_compiler_source "the imported modules run after the entry's code" \
+  "$LOADER_SRC" \
+  '    while header > 0 && cut < nodes.size' \
+  '    while cut < nodes.size' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_late.iyi" "$WORK/out_cr_compile_require_late.txt"
+
+# A require inside a top-level `{% if %}` or `{% else %}` runs where it is written: compile_require_macro_if prints
+# arbsZ. Putting the expanded branch's requires first runs s and r before a.
+mutate_compiler_source "a require in a top-level {% if %} runs before the code written above it" \
+  "$COMPILER_SRC" \
+  '            written.each { |e| top_level << e if e.is_a?(Require) }' \
+  '            written.each { |e| top_level.unshift(e) if e.is_a?(Require) }' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_if.iyi" "$WORK/out_cr_compile_require_macro_if.txt"
+
+# Hosted keys a loaded file by its expanded path: keying it by its collapsed spelling alone loads compile_cwd_spelling's
+# module twice, once by its absolute and once by its relative name, and runs its code twice.
+check_cwd_spelling() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  check_cwd_spelling_run
+}
+mutate_compiler_source "a loaded file is keyed by its spelling, not joined to the working directory" \
+  "$LOADER_SRC" \
+  '    key = Loader.collapse(Loader.absolute(fn, @working_dir))' \
+  '    key = Loader.collapse(fn)' \
+  -- check_cwd_spelling
+
+# A required file whose code has no place is refused by name: without the refusal, compile_require_body_refused
+# compiles and its r never runs.
+check_require_body_refused() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  require_body_refused && return 0
+  set_why "compile_require_body_refused is not refused by name"
+  return 1
+}
+mutate_compiler_source "a required file with no place for its code is not refused" \
+  "$LOADER_SRC" \
+  '          if code.any? { |node| !node.is_a?(Require) }' \
+  '          if false' \
+  -- check_require_body_refused
+
+
+# A macro branch's requires are placed only when the branch holds nothing else: placing compile_require_macro_mixed's
+# compiles it to arZ, its branch's 1 and 2 dropped, instead of refusing r by name.
+check_require_macro_mixed_refused() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  require_macro_mixed_refused && return 0
+  set_why "compile_require_macro_mixed_refused is not refused by name"
+  return 1
+}
+mutate_compiler_source "a require in a macro branch that also holds code is placed" \
+  "$COMPILER_SRC" \
+  '          if written.all? { |e| e.is_a?(Require) || e.is_a?(Nop) }' \
+  '          if true' \
+  -- check_require_macro_mixed_refused
 
 # The load order decides which of two reopened definitions of one method runs: the later
 # import wins. Reversing the load order (@order) makes the earlier import win, so the

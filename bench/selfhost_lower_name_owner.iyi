@@ -30,7 +30,7 @@ def analyse(source : String, filename : String) : MainVisitor
   root.accept(tl)
   tl.finish
   mv = MainVisitor.new(prog)
-  stand_in_primitive_types(root, prog, mv)
+  stand_in_primitive_types(root, prog)
   root.accept(mv)
   RecursiveStructChecker.new(prog).run
   mv

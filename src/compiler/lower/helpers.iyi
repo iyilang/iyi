@@ -16,6 +16,24 @@ import compiler/lower/pending::{refuse_port}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{Lowerer}
 
+# The hosted `Iyi.symbol_text` (util.cr:59): a text someone else chose, written into a symbol with `%`, `@` and
+# `^` escaped, so that the join `^` is never the text's.
+pub def symbol_text(text : String) : String
+  String.build do |str|
+    text.each_char do |char|
+      if char == '%'
+        str << "%25"
+      elsif char == '@'
+        str << "%40"
+      elsif char == '^'
+        str << "%5E"
+      else
+        str << char.to_s
+      end
+    end
+  end
+end
+
 # The hosted `Program#raise_overflow_name` uses the runtime ABI prefix.
 pub def raise_overflow_name(low : Lowerer) : String
   if low.analysed.program.lookup_type("IyiRuntimeLock").nil?

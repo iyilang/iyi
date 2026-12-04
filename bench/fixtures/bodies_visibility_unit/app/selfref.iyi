@@ -1,0 +1,9 @@
+module app/selfref
+
+def helper : Int32
+  41
+end
+
+pub def open_qualified : Int32
+  App::Selfref.helper + 1
+end

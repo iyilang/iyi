@@ -1,0 +1,795 @@
+module compiler/semantic/share_reach
+
+import compiler/syntax/ast::{ASTNode, AnnotationDef, Assign, Block, Call, ClassVar, Def, DoubleSplat, LibDef, Macro, MultiAssign, Path, Primitive, ProcLiteral, Splat, TypeOf, Var}
+import compiler/syntax/visitor::{Visitor}
+import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, SemanticProgram, Type, UnionType}
+import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/semantic/lib_call::{LibCallTarget}
+import compiler/foundation/location::{Location}
+import compiler/types/types::{ProcInstanceType, VirtualMetaclassType}
+
+# A constant or class variable a body names (hosted ShareReach::Named): *key* is the state's identity,
+# *label* how the source spells it, *use* the expression it is used in, *claim* its `@[SafeReach]` reason.
+# *proven* says the claim stands without hosted ReachProof, which this port does not have: a claim in std or
+# the prelude, which hosted proves on every build of them, and ARGV_UNSAFE's, which hosted holds robust.
+pub class ReachNamed
+  getter key : UInt64
+  getter label : String
+  getter type : Type
+  getter use : String
+  getter constant : Bool
+  getter claim : String?
+  getter proven : Bool
+
+  def initialize(@key : UInt64, @label : String, @type : Type, @use : String, @constant : Bool, @claim : String?, @proven : Bool)
+  end
+end
+
+# A named thing the walk found and the defs leading to it from the block (hosted ShareReach::Found).
+pub class ReachFound
+  getter named : ReachNamed
+  getter path : Array(Def)
+
+  def initialize(@named : ReachNamed, @path : Array(Def))
+  end
+end
+
+# A proc call in a body: of a parameter *param* of *home* from inside a literal made there, or of any
+# other proc of *type* (hosted ShareReach::ProcCall).
+class ReachProcCall
+  getter type : Type
+  getter home : Def?
+  getter param : String?
+
+  def initialize(@type : Type, @home : Def? = nil, @param : String? = nil)
+  end
+end
+
+# A proc a call hands a def's parameter (hosted ShareReach::Arg).
+class ReachArg
+  getter target : Def
+  getter param : String?
+  getter literal : Def?
+  getter from_def : Def?
+  getter from_param : String?
+  getter type : Type?
+  getter deferred : Bool
+
+  def initialize(@target : Def, @param : String?, @literal : Def? = nil, @from_def : Def? = nil, @from_param : String? = nil, @type : Type? = nil, @deferred : Bool = false)
+  end
+end
+
+# One body's facts (hosted ShareReach::Facts); *defer_pass* is a `nil` among hosted's passes, an
+# `IyiDeferNode` handed on. *uncertain* names what the scan met that it could not read as hosted does.
+class ReachFacts
+  getter named : Array(ReachNamed)
+  getter calls : Array(Def)
+  getter procs : Array(ReachProcCall)
+  getter passes : Array(Type)
+  getter defer_pass : Bool
+  getter dropped : Bool
+  getter uncertain : String?
+
+  def initialize(@named : Array(ReachNamed), @calls : Array(Def), @procs : Array(ReachProcCall), @passes : Array(Type), @defer_pass : Bool, @dropped : Bool, @uncertain : String?)
+  end
+end
+
+class ReachBinding
+  getter literals : Array(Def)
+  getter types : Array(Type)
+
+  def initialize
+    @literals = [] of Def
+    @types = [] of Type
+  end
+
+  def add_literal(literal : Def) : Bool
+    return false if @literals.any? { |known| known.node_id == literal.node_id }
+    @literals << literal
+    true
+  end
+
+  def add_type(type : Type) : Bool
+    return false if @types.any? { |known| known.to_s == type.to_s }
+    @types << type
+    true
+  end
+end
+
+class ReachHome
+  getter home : Def?
+  getter bound : Array(String)
+
+  def initialize(@home : Def?, @bound : Array(String))
+  end
+end
+
+# The runtime's proc calls the walk does not follow (hosted ShareReach::DROPPED), by file and def.
+REACH_DROPPED = ["prelude.iyi run", "thread.iyi run", "concurrency.iyi run_spawned_fiber", "concurrency.iyi spawn", "concurrency.iyi in_unit", "concurrency.iyi pooled", "concurrency.iyi on_main", "concurrency.iyi on_pool", "concurrency.iyi spawn_new", "concurrency.iyi spawn_pooled", "concurrency.iyi crossing_task", "concurrency.iyi unit_work", "concurrency.iyi spawn_in", "testing.iyi test", "testing.iyi assert_panics", "shared_proc.iyi call"]
+
+# Hosted ShareReach (share_reach.cr), the reach rule's walk: the module state a block reaches through
+# the typed defs it calls, each piece once, by the shortest path. Not ported: artifacts' reach records
+# (this compiler reads no artifact), pins, IYI_SPAWN_BROKEN, and the class variable initializers'
+# share of the bindings index.
+pub class ShareReach
+  @facts : Hash(UInt64, ReachFacts)
+  @literals : Hash(String, Array(Def))
+  @literal_home : Hash(UInt64, ReachHome)
+  @args : Array(ReachArg)
+  @bindings : Hash(String, ReachBinding)
+  @open : Set(UInt64)
+  @assigned : Hash(UInt64, Set(String))
+  @defer_literals : Array(Def)
+  @defer_types : Array(Type)
+  @parent : Hash(UInt64, Def?)
+  @std_dirs : Hash(String, Bool)
+  @indexed : Bool = false
+
+  def initialize(@visitor : MainVisitor, @root : ASTNode)
+    @facts = Hash(UInt64, ReachFacts).new
+    @literals = Hash(String, Array(Def)).new
+    @literal_home = Hash(UInt64, ReachHome).new
+    @args = [] of ReachArg
+    @bindings = Hash(String, ReachBinding).new
+    @open = Set(UInt64).new
+    @assigned = Hash(UInt64, Set(String)).new
+    @defer_literals = [] of Def
+    @defer_types = [] of Type
+    @parent = Hash(UInt64, Def?).new
+    @std_dirs = Hash(String, Bool).new
+  end
+
+  def visitor : MainVisitor
+    @visitor
+  end
+
+  # Everything the block whose body is *block_def*'s reaches through the defs it calls, each once, by
+  # the shortest path; what the block names in its own text is left out. *uncertain* receives the
+  # first fact the walk could not read as hosted does.
+  def reach(block_def : Def, uncertain : Array(String)) : Array(ReachFound)
+    index
+    start = facts_of(block_def)
+    seen = Set(UInt64).new
+    start.named.each { |named| seen.add(named.key) }
+    found = [] of ReachFound
+    @parent.clear
+    queue = [] of Def
+    if why = start.uncertain
+      uncertain << why
+    end
+    enqueue(start, nil, queue)
+    i = 0
+    while i < queue.size
+      a_def = queue[i]
+      i += 1
+      facts = facts_of(a_def)
+      if why = facts.uncertain
+        uncertain << why
+      end
+      facts.named.each do |named|
+        unless seen.includes?(named.key)
+          seen.add(named.key)
+          found << ReachFound.new(named, path_to(a_def))
+        end
+      end
+      enqueue(facts, a_def, queue)
+    end
+    found
+  end
+
+  def path_to(a_def : Def) : Array(Def)
+    path = [a_def] of Def
+    while step = @parent[path.last.node_id]?
+      path << step
+    end
+    path.reversed
+  end
+
+  def meet(target : Def, from : Def?, queue : Array(Def)) : Nil
+    return if @parent.has_key?(target.node_id)
+    @parent[target.node_id] = from
+    queue << target
+  end
+
+  def enqueue(facts : ReachFacts, from : Def?, queue : Array(Def)) : Nil
+    facts.calls.each { |target| meet(target, from, queue) }
+    return if facts.dropped
+    facts.procs.each do |call|
+      home = call.home
+      param = call.param
+      if home && param
+        bound(home, param) { |literal| meet(literal, from, queue) }
+      elsif literals = @literals[call.type.to_s]?
+        literals.each { |literal| meet(literal, from, queue) }
+      end
+    end
+    facts.passes.each { |type| passed(type) { |literal| meet(literal, from, queue) } }
+    if facts.defer_pass
+      passed_defer { |literal| meet(literal, from, queue) }
+    end
+  end
+
+  def passed(type : Type, & : Def ->) : Nil
+    if literals = @literals[type.to_s]?
+      literals.each { |literal| yield literal }
+    end
+  end
+
+  def passed_defer(& : Def ->) : Nil
+    @defer_literals.each { |literal| yield literal }
+    @defer_types.each do |defer_type|
+      if literals = @literals[defer_type.to_s]?
+        literals.each { |literal| yield literal }
+      end
+    end
+  end
+
+  def binding_key(home : Def, param : String) : String
+    "#{home.node_id}:#{param}"
+  end
+
+  # The literals *home*'s parameter *param* may be bound to (hosted ShareReach#bound, the reach rule's
+  # walk: a `@[Share]` def's kept block is bound to none).
+  def bound(home : Def, param : String, & : Def ->) : Nil
+    if home.share_annotated
+      if block_arg = home.block_arg
+        return if block_arg.name == param
+      end
+    end
+    if @open.includes?(home.node_id)
+      types = [] of Type
+      home.args.each do |arg|
+        if arg.name == param
+          if type = @visitor.type_of?(arg)
+            types << type
+          end
+        end
+      end
+      if block_arg = home.block_arg
+        if block_arg.name == param
+          if type = @visitor.type_of?(block_arg)
+            types << type
+          end
+        end
+      end
+      types.each do |type|
+        concrete(type) do |member|
+          passed(member) { |literal| yield literal } if member.is_a?(ProcInstanceType)
+        end
+      end
+      return
+    end
+    if binding = @bindings[binding_key(home, param)]?
+      binding.literals.each { |literal| yield literal }
+      binding.types.each { |type| passed(type) { |literal| yield literal } }
+    end
+  end
+
+  def concrete(type : Type, & : Type ->) : Nil
+    if type.is_a?(UnionType)
+      type.as(UnionType).union_types.each { |member| yield member }
+    else
+      yield type
+    end
+  end
+
+  # Every literal of the program by its type, where each was made, and what each def's proc parameters
+  # are bound to: read once, from the typed top level and the used constants through every def they call.
+  def index : Nil
+    return if @indexed
+    @indexed = true
+    queue = [] of Def
+    seen = Set(UInt64).new
+    first = scan(@root, nil, 0, [] of String)
+    first.calls.each { |target| queue << target if seen.add(target.node_id) }
+    @visitor.target_consts.values.each do |constant|
+      facts = scan(constant.value, nil, 0, [] of String)
+      facts.calls.each { |target| queue << target if seen.add(target.node_id) }
+    end
+    i = 0
+    while i < queue.size
+      a_def = queue[i]
+      i += 1
+      facts_of(a_def).calls.each { |target| queue << target if seen.add(target.node_id) }
+    end
+    resolve
+  end
+
+  def resolve : Nil
+    forwards = Hash(String, Array(String)).new
+    @args.each do |arg|
+      if arg.deferred
+        if literal = arg.literal
+          @defer_literals << literal
+        elsif type = arg.type
+          @defer_types << type unless @defer_types.any? { |known| known.to_s == type.to_s }
+        end
+        next
+      end
+      param = arg.param
+      next unless param
+      key = binding_key(arg.target, param)
+      from_def = arg.from_def
+      from_param = arg.from_param
+      if from_def && from_param
+        from = binding_key(from_def, from_param)
+        list = forwards[from]? || [] of String
+        list << key
+        forwards[from] = list
+        next
+      end
+      binding = @bindings[key]? || ReachBinding.new
+      @bindings[key] = binding
+      if literal = arg.literal
+        binding.add_literal(literal)
+      end
+      if type = arg.type
+        binding.add_type(type)
+      end
+    end
+    @args.clear
+    queue = [] of String
+    forwards.each { |from, _| queue << from }
+    i = 0
+    while i < queue.size
+      from = queue[i]
+      i += 1
+      source = @bindings[from]?
+      next unless source
+      if targets = forwards[from]?
+        targets.each do |to|
+          into = @bindings[to]? || ReachBinding.new
+          @bindings[to] = into
+          grew = false
+          source.literals.each { |literal| grew = true if into.add_literal(literal) }
+          source.types.each { |type| grew = true if into.add_type(type) }
+          queue << to if grew
+        end
+      end
+    end
+  end
+
+  def note_literal(literal : Def, type : Type?, home : Def?, bound : Array(String)) : Nil
+    return if @literal_home.has_key?(literal.node_id)
+    names = bound.dup
+    literal.args.each { |arg| names << arg.name }
+    @literal_home[literal.node_id] = ReachHome.new(home, names)
+    if type.is_a?(ProcInstanceType)
+      key = type.to_s
+      list = @literals[key]? || [] of Def
+      list << literal
+      @literals[key] = list
+    end
+  end
+
+  def note_arg(arg : ReachArg) : Nil
+    @args << arg
+  end
+
+  def note_open(target : Def) : Nil
+    @open.add(target.node_id)
+  end
+
+  # Whether *name* is a parameter of *a_def* its body never assigns.
+  def param?(a_def : Def, name : String) : Bool
+    named = a_def.args.any? { |arg| arg.name == name }
+    if block_arg = a_def.block_arg
+      named = true if block_arg.name == name
+    end
+    return false unless named
+    assigned = @assigned[a_def.node_id]?
+    if assigned.nil?
+      scan = AssignedNames.new
+      a_def.body.accept(scan)
+      assigned = scan.names
+      @assigned[a_def.node_id] = assigned
+    end
+    !assigned.includes?(name)
+  end
+
+  def dropped?(home : Def?) : Bool
+    return false unless home
+    location = home.location
+    return false unless location
+    file = location.filename
+    return false unless std_file?(file)
+    REACH_DROPPED.includes?("#{File.basename(file)} #{home.name.split(':').first}")
+  end
+
+  # Hosted ShareReach#std_at?: a file in a directory, or under one, that holds `iyi/prelude.iyi`.
+  def std_file?(file : String) : Bool
+    std_dir?(File.dirname(File.expand_path(file)))
+  end
+
+  def std_dir?(dir : String) : Bool
+    if known = @std_dirs[dir]?
+      return known
+    end
+    parent = File.dirname(dir)
+    answer = File.exists?(File.join(dir, "iyi", "prelude.iyi")) || (parent != dir && std_dir?(parent))
+    @std_dirs[dir] = answer
+    answer
+  end
+
+  # Hosted ShareReach#prelude_at?: the prelude's own directory.
+  def prelude_at?(home : Def?) : Bool
+    return false unless home
+    location = home.location
+    return false unless location
+    File.exists?(File.join(File.dirname(File.expand_path(location.filename)), "prelude.iyi"))
+  end
+
+  def facts_of(a_def : Def) : ReachFacts
+    if known = @facts[a_def.node_id]?
+      return known
+    end
+    facts = if made = @literal_home[a_def.node_id]?
+              scan(a_def.body, made.home, 1, made.bound)
+            else
+              scan(a_def.body, a_def, 0, [] of String)
+            end
+    @facts[a_def.node_id] = facts
+    facts
+  end
+
+  def scan(body : ASTNode, home : Def?, depth : Int32, bound : Array(String)) : ReachFacts
+    scanner = ReachScanner.new(self, home, depth, bound)
+    body.accept(scanner)
+    ReachFacts.new(scanner.named, scanner.calls, scanner.procs, scanner.passes, scanner.defer_pass, dropped?(home), scanner.uncertain)
+  end
+
+  # The def as a path names it (hosted ShareReach.called): `ask`, `Model.find`, `Pool#checkout`.
+  def called(a_def : Def) : String
+    name = a_def.name.split(':').first
+    if a_def.name == "->"
+      if loc = a_def.location
+        return "the block at #{File.basename(loc.filename)}:#{loc.line_number}"
+      end
+      return "the block at "
+    end
+    owner = @visitor.program.def_owner(a_def)
+    return name if owner.nil? || owner.is_a?(SemanticProgram)
+    metaclass = owner.is_a?(MetaclassType) || owner.is_a?(VirtualMetaclassType)
+    type = owner.as(Type)
+    if owner.is_a?(MetaclassType)
+      type = owner.as(MetaclassType).instance_type
+    end
+    return name if type.is_a?(SemanticProgram)
+    return name if type.is_a?(ModuleType) && type.as(ModuleType).iyi_unit
+    short = type.to_s.split('(').first.split("::").last
+    metaclass ? "#{short}.#{name}" : "#{short}##{name}"
+  end
+end
+
+# The names a body assigns (hosted ShareReach::Assigned).
+class AssignedNames < Visitor
+  getter names : Set(String)
+
+  def initialize
+    @names = Set(String).new
+  end
+
+  def visit(node : Assign) : Bool
+    target = node.target
+    @names.add(target.as(Var).name) if target.is_a?(Var)
+    true
+  end
+
+  def visit(node : MultiAssign) : Bool
+    node.targets.each { |target| @names.add(target.as(Var).name) if target.is_a?(Var) }
+    true
+  end
+end
+
+# One body's facts (hosted ShareReach::Scanner): every constant and class variable it names, the defs
+# it calls, its proc calls and the procs it hands on. Typed expansions are read in place of what they
+# expand, blocks and literals as part of the body.
+class ReachScanner < Visitor
+  getter named : Array(ReachNamed)
+  getter calls : Array(Def)
+  getter procs : Array(ReachProcCall)
+  getter passes : Array(Type)
+  getter defer_pass : Bool = false
+  getter uncertain : String? = nil
+  @keys : Set(UInt64)
+  @defs : Set(UInt64)
+  @bound : Array(String)
+
+  def initialize(@reach : ShareReach, @home : Def?, @depth : Int32, bound : Array(String))
+    @named = [] of ReachNamed
+    @calls = [] of Def
+    @procs = [] of ReachProcCall
+    @passes = [] of Type
+    @keys = Set(UInt64).new
+    @defs = Set(UInt64).new
+    @bound = bound.dup
+  end
+
+  def visitor : MainVisitor
+    @reach.visitor
+  end
+
+  def unsure(why : String) : Nil
+    @uncertain = why if @uncertain.nil?
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    if expanded = visitor.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    if node.is_a?(Call)
+      if expanded = node.as(Call).expanded
+        expanded.accept(self)
+        return false
+      end
+    end
+    true
+  end
+
+  def targets_of(node : Call) : Array(Def)
+    found = [] of Def
+    if target = visitor.target_def?(node)
+      found << target
+    end
+    if targets = visitor.dispatch_targets?(node)
+      targets.each do |target|
+        found << target.definition unless found.any? { |known| known.node_id == target.definition.node_id }
+      end
+    end
+    found
+  end
+
+  def visit(node : Call) : Bool
+    targets_of(node).each do |target|
+      body = target.body
+      if body.is_a?(Primitive) && body.as(Primitive).name == "proc_call"
+        proc_call(node, target)
+        next
+      end
+      @calls << target if @defs.add(target.node_id)
+      hands(node, target)
+    end
+    if lib_target = visitor.lib_call_target?(node)
+      lib_call(node, lib_target)
+    end
+    obj = node.obj
+    if obj.is_a?(Path)
+      if constant = visitor.target_const?(obj.as(Path))
+        if type = visitor.type_of?(obj)
+          note(constant.object_id, obj.to_s, type, "#{obj}.#{node.name}", true, constant.safe_reach, constant.value.location)
+        end
+      end
+    elsif obj.is_a?(ClassVar)
+      class_var(obj.as(ClassVar), "#{obj.as(ClassVar).name}.#{node.name}")
+    end
+    true
+  end
+
+  # A lib call (hosted target_defs = [external]): hosted replaces each argument a `to_unsafe` method converts with
+  # a typed call of it, which the walk enters; the port records only the lookup (`LibCall.to_unsafe_target`) and
+  # never types that body, so its facts are unknown. A proc handed to the C function is handed on (hosted `hands`
+  # on the external: a pass, or a forwarded parameter of the def around).
+  def lib_call(node : Call, lib_target : LibCallTarget) : Nil
+    unless lib_target.to_unsafe_index.empty?
+      unsure("a lib call at #{node.location} converts an argument by its to_unsafe method, which the port does not type")
+    end
+    lib_target.arg_nodes.each do |arg|
+      next if arg.is_a?(ProcLiteral)
+      type = visitor.type_of?(arg)
+      next unless type
+      @reach.concrete(type) do |member|
+        if member.is_a?(ProcInstanceType)
+          if name = own_param(arg)
+            @procs << ReachProcCall.new(member, @home, name) if @depth > 0
+          else
+            @passes << member
+          end
+        end
+      end
+    end
+  end
+
+  # A call of the def's own parameter adds nothing; of one captured by a literal made in the def, what
+  # the parameter is bound to; of any other proc, every literal of its type.
+  def proc_call(node : Call, target : Def) : Nil
+    type = visitor.call_receiver?(node)
+    if type.nil?
+      if obj = node.obj
+        type = visitor.type_of?(obj)
+      end
+    end
+    if type.nil?
+      unsure("a proc call at #{node.location} has no typed receiver")
+      return
+    end
+    if name = own_param(node.obj)
+      @procs << ReachProcCall.new(type.as(Type), @home, name) if @depth > 0
+      return
+    end
+    concrete_procs(type.as(Type)) { |member| @procs << ReachProcCall.new(member) }
+  end
+
+  def concrete_procs(type : Type, & : Type ->) : Nil
+    @reach.concrete(type) { |member| yield member if member.is_a?(ProcInstanceType) }
+  end
+
+  def own_param(exp : ASTNode?) : String?
+    home = @home
+    return nil unless home && exp
+    # A parameter a macro left as call syntax reads as the variable the typer expanded it to.
+    exp = visitor.expansions[exp]? || exp
+    return nil unless exp.is_a?(Var)
+    name = exp.as(Var).name
+    return nil if @bound.includes?(name)
+    @reach.param?(home, name) ? name : nil
+  end
+
+  def hands(node : Call, target : Def) : Nil
+    splat = !target.splat_index.nil? || !target.double_splat.nil? || node.args.any? { |arg| arg.is_a?(Splat) || arg.is_a?(DoubleSplat) }
+    implicit = (node.name == "super" || node.name == "previous_def") && node.args.empty? && !target.args.empty?
+    @reach.note_open(target) if splat || implicit
+    deferred = false
+    if target.name == "new"
+      # Hosted reads `target.owner`.
+      owner = visitor.program.def_owner(target)
+      if owner.is_a?(MetaclassType)
+        deferred = owner.as(MetaclassType).instance_type.to_s == "IyiDeferNode" && !@reach.prelude_at?(@home)
+      end
+    end
+    node.args.each do |arg|
+      if arg.is_a?(Splat) || arg.is_a?(DoubleSplat)
+        if type = visitor.type_of?(arg)
+          unsure("a splat at #{arg.location} hands on a proc, which hosted's cleaned call matches to a parameter") if type.to_s.includes?("Proc(")
+        end
+      end
+    end
+    node.args.each_with_index do |arg, index|
+      param : String? = nil
+      unless splat
+        param = target.args[index].name if index < target.args.size
+      end
+      hand(target, param, arg, deferred)
+    end
+    if named = node.named_args
+      named.each do |named_arg|
+        param : String? = nil
+        target.args.each { |arg| param = arg.name if param.nil? && arg.external_name == named_arg.name }
+        hand(target, param, named_arg.value, deferred)
+      end
+    end
+    target_block = target.block_arg
+    block_param = target_block ? target_block.name : nil
+    if block_arg = node.block_arg
+      hand(target, block_param, block_arg, deferred)
+    elsif block = node.block
+      literal = block.fun_literal
+      if literal.is_a?(ProcLiteral)
+        @reach.note_arg(ReachArg.new(target, block_param, literal: literal.as(ProcLiteral).def))
+      end
+    end
+  end
+
+  def hand(target : Def, param : String?, arg : ASTNode, deferred : Bool) : Nil
+    if arg.is_a?(ProcLiteral)
+      @reach.note_arg(ReachArg.new(target, param, literal: arg.as(ProcLiteral).def, deferred: deferred))
+      return
+    end
+    type = visitor.type_of?(arg)
+    return unless type
+    @reach.concrete(type) do |member|
+      if member.is_a?(ProcInstanceType)
+        name = deferred ? nil : own_param(arg)
+        if name
+          @reach.note_arg(ReachArg.new(target, param, from_def: @home, from_param: name))
+          @procs << ReachProcCall.new(member, @home, name) if @depth > 0
+        else
+          @reach.note_arg(ReachArg.new(target, param, type: member, deferred: deferred))
+          @passes << member unless deferred
+        end
+      elsif member.to_s == "IyiDeferNode" && !@reach.prelude_at?(@home)
+        @defer_pass = true
+      end
+    end
+  end
+
+  def visit(node : Path) : Bool
+    if constant = visitor.target_const?(node)
+      if type = visitor.type_of?(node)
+        note(constant.object_id, node.to_s, type, node.to_s, true, constant.safe_reach, constant.value.location)
+      end
+    end
+    false
+  end
+
+  def visit(node : ClassVar) : Bool
+    class_var(node, node.name)
+    false
+  end
+
+  # The class variable a node names, resolved from the type the body is a def of; a thread-local one
+  # is each thread's own and left out (hosted Scanner#note, *locals*).
+  def class_var(node : ClassVar, use : String) : Nil
+    var = resolve_class_var(node)
+    if var.nil?
+      unsure("the class variable #{node.name} at #{node.location} is not resolved to its declaration")
+      return
+    end
+    cvar = var.as(MetaTypeVar)
+    return if cvar.thread_local
+    type = cvar.type?
+    return unless type
+    note(cvar.object_id, node.name, type.as(Type), use, false, visitor.program.class_var_claim?(node.name, cvar), node.location)
+  end
+
+  def resolve_class_var(node : ClassVar) : MetaTypeVar?
+    home = @home
+    return nil unless home
+    owner = visitor.program.def_owner(home)
+    return nil unless owner
+    owner.as(ModuleType).lookup_class_var?(node.name)
+  end
+
+  def visit(node : ProcLiteral) : Bool
+    proc_def = node.def
+    @reach.note_literal(proc_def, visitor.type_of?(node), @home, @bound)
+    inside(proc_def.args.map { |arg| arg.name }, true) { proc_def.body.accept(self) }
+    false
+  end
+
+  def visit(node : Block) : Bool
+    literal = node.fun_literal
+    names = node.args.map { |arg| arg.name }
+    if literal.is_a?(ProcLiteral)
+      proc_def = literal.as(ProcLiteral).def
+      @reach.note_literal(proc_def, visitor.type_of?(literal), @home, @bound)
+      inside(names, true) { proc_def.body.accept(self) }
+    else
+      inside(names, false) { node.body.accept(self) }
+    end
+    false
+  end
+
+  def inside(names : Array(String), literal : Bool, & : ->) : Nil
+    names.each { |name| @bound << name }
+    @depth += 1 if literal
+    yield
+    @depth -= 1 if literal
+    names.size.times { @bound.pop }
+  end
+
+  def visit(node : TypeOf) : Bool
+    false
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+
+  def visit(node : Macro) : Bool
+    false
+  end
+
+  def visit(node : LibDef) : Bool
+    false
+  end
+
+  def visit(node : AnnotationDef) : Bool
+    false
+  end
+
+  def note(key : UInt64, label : String, type : Type, use : String, constant : Bool, claim : String?, declared : Location?) : Nil
+    return unless @keys.add(key)
+    proven = false
+    if claim
+      # The program's own ARGV_UNSAFE (top_level.iyi), not any constant spelled so.
+      if argv = visitor.program.types["ARGV_UNSAFE"]?
+        proven = key == argv.object_id
+      end
+      if at = declared
+        proven = true if @reach.std_file?(at.filename)
+      end
+    end
+    @named << ReachNamed.new(key, label, type, use, constant, claim, proven)
+  end
+end

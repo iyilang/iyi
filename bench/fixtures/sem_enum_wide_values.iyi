@@ -1,0 +1,14 @@
+# Members of a UInt64 enum past Int64::MAX keep their values: hosted folds each in the base type (top_level_visitor.cr
+# visit_enum_member). Top is 18446744073709551615, High 9223372036854775808 and Next counts on from it; in the
+# @[Flags] enum B doubles A to 9223372036854775808, which is past A in UInt64, and All ors both.
+enum Big : UInt64
+  Top  = 18446744073709551615_u64
+  High =  9223372036854775808_u64
+  Next
+end
+
+@[Flags]
+enum WideBits : UInt64
+  A = 4611686018427387904_u64
+  B
+end

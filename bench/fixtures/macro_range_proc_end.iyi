@@ -1,0 +1,7 @@
+# Hosted MacroInterpreter clones a range as it is (interpreter.cr:787) and never visits its ends, so a proc
+# literal end is not refused: the range is pasted as written.
+macro range_value
+  {{ (-> { 2 })..3 }}
+end
+
+range_value

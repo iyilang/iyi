@@ -1,0 +1,51 @@
+# A call whose arguments sit on their own lines keeps them there, as hosted writes it: the break after `(`,
+# after a comma or before `)`, a trailing comma where the lines break, named and block arguments.
+macro paste(value)
+  {{ value }}
+end
+
+def read_both(value)
+  second = paste(
+    -> { value &+ 2 }
+  )
+  second.call
+end
+
+def pair(a, b = 0, c = 0, &block : Int32 -> Int32)
+  block.call(a &+ b &+ c)
+end
+
+def one(a, b = 0)
+  a &+ b
+end
+
+one(
+  1
+)
+one(1,
+  2)
+one(
+  1,
+  2,
+  # a comment keeps the comma before it
+)
+one(
+  1, 2
+)
+one(1,
+  b: 2)
+x = one(
+  1, b: 2
+)
+total = pair(1,
+  &.succ)
+pair 1,
+  2 do |v|
+  v
+end
+read_both(x &+ total)
+
+def relay(&block : Int32 -> Int32)
+  pair(1,
+    &block)
+end

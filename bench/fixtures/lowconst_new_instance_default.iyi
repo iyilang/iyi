@@ -1,0 +1,25 @@
+# A generated `new` called with a default omitted is expanded for the call's receiver (hosted
+# expand_new_default_arguments, call.cr:1686). On an explicit instance (`Cell(Int32).new(1)`) the expansion
+# allocates with a bare `allocate`, which reads no type id; on the bare generic (`Cell.new(2)`) it writes
+# `Cell(T).allocate`, whose path is evaluated (a `Cell(Int32).class:type_id` load), as the full `new` does.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Cell(T)
+  def initialize(@value : T, @extra : Int32 = 3)
+  end
+
+  def value : T
+    @value
+  end
+
+  def extra : Int32
+    @extra
+  end
+end
+
+a = Cell(Int32).new(1)
+b = Cell.new(2)
+c = Cell(Int32).new(4, 5)
+LibC.exit(a.value &+ b.value &+ c.value &+ a.extra &+ c.extra)

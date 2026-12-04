@@ -1,0 +1,6 @@
+# A private top-level def belongs to its file's module, which hosted names by the file's absolute path.
+private def bodies_private_pick : Int32
+  "hidden"
+end
+
+puts bodies_private_pick

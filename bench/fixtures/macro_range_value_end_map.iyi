@@ -1,0 +1,7 @@
+# Hosted reads a range's ends once, where `map` iterates it (methods.cr interpret_to_range): an end bound to a
+# call stays that call, and the range is refused for its kinds, not by reading the call again.
+macro range_value_end_map(x)
+  {{ (0..x).map { |i| i } }}
+end
+
+range_value_end_map(n)

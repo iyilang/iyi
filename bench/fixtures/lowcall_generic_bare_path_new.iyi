@@ -1,0 +1,22 @@
+# `Cell.new(6)` written with the bare generic name as its receiver, in a class method of the bare generic class: the
+# path is the plain metaclass `Cell(T).class`, which hosted passed_as_self? never passes (codegen/types.cr:6-19), and
+# the call is the generated `*Cell(T)::new<Int32>`, whose body allocates the inferred `Cell(Int32)`, as a receiverless
+# `new` there is (lowcall_generic_bare_implicit_new). The exit status is 6 + 1.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Cell(T)
+  def initialize(@value : T)
+  end
+
+  def self.make : Cell(Int32)
+    Cell.new(6)
+  end
+
+  def value : T
+    @value
+  end
+end
+
+LibC.exit(Cell.make.value &+ 1)

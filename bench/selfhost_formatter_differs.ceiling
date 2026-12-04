@@ -21,10 +21,20 @@
 # Refused by the port, so in neither list (the gate prints them as port_refused): among them a file with a
 # multiple assignment (`a, b = ...`), which the port formatter does not parse (`expecting =, not IDENT`):
 # bench/fixtures/typed_bodies_flow_multi_assign.iyi.
+# Since the port formats a macro definition as hosted does, two files that differed match (on the floor), and
+# bench/fixtures/syntax_macro_text_splits.iyi is refused: a macro body of literal text that is not code
+# (`a {b} c`) is kept as written by hosted after its parse fails, and the port's parser cannot recover from
+# a failed parse.
+# Since the port keeps a call's arguments on their own lines and a break after a binary operator as hosted
+# does, two files that differed match (on the floor), and bench/selfhost_iyimod_exercise.iyi, refused for a
+# trailing comma before a call's `)` until then, is formatted and differs: its multiline arrays are collapsed.
+# Since the port writes several values after return/next/break/yield, a def's `(&)`, parameter lists on their
+# lines and a tuple's nested `{ {` as hosted does, eight files that differed match (on the floor), and six files
+# it refused are formatted and match (on the floor).
 bench/fixtures/bodies_forward_block_key_probe.iyi
 bench/fixtures/expr_collections.iyi
+bench/fixtures/expr_combined.iyi
 bench/fixtures/expr_hashes_and_arrays.iyi
-bench/fixtures/lowcast_tuple_narrow.iyi
 bench/fixtures/lowhead_builtins.iyi
 bench/fixtures/lowhead_string.iyi
 bench/fixtures/lowty_class_assigned.iyi
@@ -32,21 +42,23 @@ bench/fixtures/lowty_class_layout.iyi
 bench/fixtures/lowty_enums.iyi
 bench/fixtures/lowty_unions.iyi
 bench/fixtures/lowtyid_generic.iyi
-bench/fixtures/seminl_reach/type_const_raise_escaped.iyi
-bench/fixtures/syntax_macro_text_splits.iyi
-bench/fixtures/syntax_scope_locals.iyi
+bench/fixtures/spawnshare_corpus.iyi
 bench/selfhost_ast_exercise.iyi
 bench/selfhost_ir_fold_exercise.iyi
+bench/selfhost_iyimod_exercise.iyi
 bench/selfhost_lexer_exercise.iyi
 bench/selfhost_lower_name_owner.iyi
+bench/selfhost_normalizer_exercise.iyi
+bench/selfhost_parser_exercise.iyi
 bench/selfhost_platform_exercise.iyi
-src/compiler/backend/backend.iyi
-src/compiler/compiler.iyi
+bench/selfhost_types_exercise.iyi
+src/compiler/command/driver.iyi
+src/compiler/ir/inst.iyi
+src/compiler/ir/intrinsics.iyi
 src/compiler/ir/module.iyi
-src/compiler/llvm/llvm.iyi
-src/compiler/llvm/pass_manager.iyi
-src/compiler/loader.iyi
-src/compiler/lower/const.iyi
+src/compiler/ir/opt/barrier.iyi
+src/compiler/ir/opt/pipeline.iyi
+src/compiler/ir/types.iyi
 src/compiler/lower/helpers.iyi
 src/compiler/native/amd64/encode.iyi
 src/compiler/native/asm/constraints.iyi
@@ -56,6 +68,6 @@ src/compiler/native/lower.iyi
 src/compiler/native/mir.iyi
 src/compiler/native/obj/object.iyi
 src/compiler/native/target.iyi
-src/compiler/platform/linker.iyi
+src/compiler/semantic/top_level.iyi
 src/compiler/tools/obj_elf.iyi
 src/compiler/tools/obj_macho.iyi

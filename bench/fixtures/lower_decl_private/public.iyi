@@ -1,0 +1,8 @@
+# The program's `hidden`, which a file with a private one of the name does not call.
+def hidden : Int32
+  100
+end
+
+def via_public : Int32
+  hidden
+end

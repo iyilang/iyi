@@ -1,12 +1,13 @@
 @[Unsafe("declares the C function main for the runtime test")]
-class Gadget
+struct Gadget
   def label_size : Int32
     {{ @type.name.stringify.size }}
   end
 end
 
 # The macro site expands with the enclosing type as @type, so the name is "Gadget" and the program exits with its
-# length, 6. No String method is called, so the native tool builds it without the prelude.
+# length, 6. No String method is called, so the native tool builds it without the prelude, and Gadget is a struct, so
+# nothing is allocated: the program calls no C function, and links on Windows, whose PE import floor has no malloc.
 fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
   g = Gadget.new
   g.label_size

@@ -1136,8 +1136,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # sem_err_cvar_subclass_assign: a subclass's guessed class variable whose type does not implement the superclass's
 # is refused as hosted's check_class_var_errors, "already defined as Int32 in Base".
 prove_mutation "a subclass's class variable of another type than its superclass's is accepted" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "        check_class_var_ancestors(og.owner, name, var, false)" \
-  "        nil" \
+  "      check_class_var_ancestors(og.owner, name, var, false)" \
+  "      nil" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

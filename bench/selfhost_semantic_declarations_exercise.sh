@@ -1371,8 +1371,8 @@ prove_mutation "class variable generic arguments are not re-resolved" "$MUT_SEM"
   -- check_classvar_generic_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a redeclared external loses its previous link" "$MUT_SEM" \
-  '            record.previous = old' \
-  '            record.previous = nil' \
+  '          record.previous = old' \
+  '          record.previous = nil' \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 if cmp -s "$WORK/enum_annotations_oracle" "$WORK/enum_annotations_port"; then

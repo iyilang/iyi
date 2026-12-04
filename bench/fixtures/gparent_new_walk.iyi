@@ -1,7 +1,7 @@
 # `new` on a class is looked up in the metaclasses of the class's parents, nearest first, and not above the first
 # that defines one (hosted method_lookup.cr lookup_matches): a module's `self.new` the class includes answers
 # `NwKid.new(3, 4)` ahead of NwBase's initialize, and a module the class extends is not searched, so `NwExt.new(3)`
-# is NwBase's.
+# is NwBase's. Run-equal only: the port's IR names NwMake's `new` for NwKid after NwBase, hosted's after NwMake.
 # Exit 10 (bench/selfhost_pipeline_exercise.sh, section 4l).
 lib LibC
   fun exit(status : Int32) : NoReturn

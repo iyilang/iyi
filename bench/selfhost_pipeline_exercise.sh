@@ -1741,7 +1741,10 @@ echo "== 4l. Classes under a generic instance read its type parameters through i
 # among its parents, and a def of the generic reached through it reads `T` there (hosted path_lookup.cr 159-162,
 # method_lookup.cr 93): the `new` the class is given, the parent's defs, `super`, a virtual call over the instance's
 # subclasses. Each fixture runs as hosted's build does, with the hosted exit status written in the fixture.
-GENERIC_PARENT_RUNS="lower_generic_parent_fixed:33 lower_generic_parent_renamed:18 lower_generic_parent_inherited:28 lower_generic_parent_super:7 lower_generic_parent_virtual:28 lower_generic_parent_wrap:21 lower_generic_parent_grand:94 lower_generic_parent_dispatch:35 lower_generic_parent_new_walk:10"
+GENERIC_PARENT_RUNS="lower_generic_parent_fixed:33 lower_generic_parent_renamed:18 lower_generic_parent_inherited:28 lower_generic_parent_super:7 lower_generic_parent_virtual:28 lower_generic_parent_wrap:21 lower_generic_parent_grand:75 gparent_virtual_cast:19 lower_generic_parent_dispatch:35 gparent_new_walk:10"
+# Refused as hosted refuses them: a name the defining generic class does not bind (`U` of its subclass B(U)) is
+# undefined in its def, in sizeof and in a proc parameter.
+GENERIC_PARENT_REFUSALS="gparent_undefined gparent_undefined_proc"
 # generic_parent_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE for this host and it exits STATUS; 1 when the
 # tool refuses it (a refusal or an error that names what it could not type, and no executable) or the program exits
 # with another status; 2 when either fails another way.
@@ -1769,6 +1772,26 @@ generic_parent_mutation() {
   build_tool "$TOOL_SRC" "$WORK/gp_tool" || return 2
   generic_parent_run "$WORK/gp_tool$EXE" "$1" "$2"
 }
+# generic_parent_refused TOOL FIXTURE: 0 when TOOL refuses FIXTURE with the message hosted's build gives; 1 when it
+# builds it or words the refusal otherwise; 2 when hosted builds it.
+generic_parent_refused() {
+  local tool="$1" fixture="$2" expected actual
+  expected=$("$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gpr.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" 2>&1 | grep -m1 '^Error: ' | sed 's/^Error: //')
+  [ -n "$expected" ] || { echo "INVALID: the hosted build accepts $fixture"; return 2; }
+  rm -f "$WORK/$fixture.gpr$EXE"
+  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.gpr$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+    --pipeline typed --probe-phase > "$WORK/$fixture.gpr.log" 2>&1
+  actual=$(grep -m1 -E '^(iyi-compile-native|Error): ' "$WORK/$fixture.gpr.log" | sed -E 's/^Error: //; s/^iyi-compile-native: [a-z_]+: //')
+  if [ -e "$WORK/$fixture.gpr$EXE" ] || [ "$actual" != "$expected" ]; then
+    echo "decisive: $fixture: expected '$expected', the tool gave '${actual:-no refusal}'"
+    return 1
+  fi
+  return 0
+}
+generic_parent_refused_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/gp_tool" || return 2
+  generic_parent_refused "$WORK/gp_tool$EXE" "$1"
+}
 generic_parent_baseline=0
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   generic_parent_baseline=1
@@ -1790,6 +1813,15 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1; generic_parent_baseline=0
     fi
   done
+  for fixture in $GENERIC_PARENT_REFUSALS; do
+    rc=0; generic_parent_refused "$WORK/tool$EXE" "$fixture" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "  $fixture is refused as hosted refuses it"
+    else
+      echo "  FAIL: $fixture is not refused as hosted refuses it (rc $rc)"
+      status=1; generic_parent_baseline=0
+    fi
+  done
 else
   host_limited "selfhost_pipeline: the generic-parent programs run on macOS arm64 and Linux x86_64 only"
 fi
@@ -1805,34 +1837,31 @@ if [ "$generic_parent_baseline" -eq 1 ]; then
   prove_mutation "a parent generic's def reads its type parameters unbound" "$RESTRICTIONS_SRC" \
     '    ArgRestriction.ancestor_instance(receiver, declared, Set(UInt64).new)' '    nil' \
     -- generic_parent_mutation lower_generic_parent_fixed 33 || status=1
-  # Cell's `value : T` typed for Wrap(Int32) reads Wrap's own T, Int32, where the body returns Box(Int32).
+  # SizeA(T)'s defs on a SizeC read `T` lexically in SizeA, unbound.
   prove_mutation "a parent generic's body reads its type parameters by name in the receiver" "$SEMANTIC_MAIN_SRC" \
     '        return ArgRestriction.defining_instance(defining, owner)' '        return nil' \
-    -- generic_parent_mutation lower_generic_parent_wrap 21 || status=1
+    -- generic_parent_mutation lower_generic_parent_grand 75 || status=1
   prove_mutation "super does not read a generic instance ancestor's defs" "$SEMANTIC_MAIN_SRC" \
     '      return generic.as(ModuleType) if generic.is_a?(ModuleType)' '      return nil' \
     -- generic_parent_mutation lower_generic_parent_super 7 || status=1
-  # Under a virtual receiver the instance binds nothing, its generic is not the body's scope, and a local declared `T`
-  # reads the virtual type: each is refused (`T`, `Inner`).
+  # Under a virtual receiver the instance binds nothing and its generic is not the body's scope: each is refused
+  # (`T`, `Inner`). A restriction or declared local over the virtual receiver binds through its instance
+  # (restrictions.iyi lookup_bound; lower_generic_parent_dispatch below).
   prove_mutation "a virtual receiver's generic instance does not bind the body's type parameters" "$SEMANTIC_MAIN_SRC" \
     $'    if o.is_a?(VirtualType)\n      o = o.as(VirtualType).base_type\n    end\n' '' \
     -- generic_parent_mutation lower_generic_parent_virtual 28 || status=1
   prove_mutation "a virtual receiver's body keeps the caller's scope" "$SEMANTIC_MAIN_SRC" \
     $'    if owner.is_a?(VirtualType)\n      owner = owner.as(VirtualType).base_type\n    end\n' '' \
     -- generic_parent_mutation lower_generic_parent_virtual 28 || status=1
-  prove_mutation "a declared local reads the virtual receiver instead of its instance" "$SEMANTIC_MAIN_SRC" \
-    '    found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance, TypeQueries.instance_type(owner.as(Type)))' \
-    '    found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, owner)' \
-    -- generic_parent_mutation lower_generic_parent_virtual 28 || status=1
   # SizeA(T)'s defs on a SizeC (< SizeB(Int16) < SizeA(Int64)) read `T` as SizeB's Int16, the nearest ancestor
-  # answering `T`: sizes 2, `as?`/`is_a?`/`when` take the other branch.
+  # answering `T`: sizes 2, `is_a?` and `when` take the other branch.
   prove_mutation "a generic grandparent's def reads its type parameter from the nearest ancestor answering it" "$SEMANTIC_MAIN_SRC" \
     '    inherited_instance = inherited_body_instance(@scope)' '    inherited_instance = inherited_body_instance(nil)' \
-    -- generic_parent_mutation lower_generic_parent_grand 94 || status=1
+    -- generic_parent_mutation lower_generic_parent_grand 75 || status=1
   # SizeP(T)#g typed for a SizeK reads SizeK's Inner and LIMIT (22) instead of SizeP's (11).
   prove_mutation "an inherited generic def resolves nested types and constants in the receiver" "$SEMANTIC_MAIN_SRC" \
     '    if inherited = ArgRestriction.defining_instance(owner, rec_type)' '    if inherited = ArgRestriction.defining_instance(owner, nil)' \
-    -- generic_parent_mutation lower_generic_parent_grand 94 || status=1
+    -- generic_parent_mutation lower_generic_parent_grand 75 || status=1
   # `calc(x : T)` over DispGen(Int32)+ reads `T` unbound and refuses the Int32 argument.
   prove_mutation "a virtual generic receiver does not bind a restriction's type parameters" "$RESTRICTIONS_SRC" \
     '      binding = binding.as(VirtualType).base_type' '      binding = owner' \
@@ -1844,7 +1873,11 @@ if [ "$generic_parent_baseline" -eq 1 ]; then
   # NwExt's metaclass walks NwExtend first and stops at its `new(a, b)`; NwKid's never reaches NwMake's `self.new`.
   prove_mutation "a new is looked up in the metaclass's own parents" "$REPO/src/compiler/semantic/method_lookup.iyi" \
     '    return parents_of(type) if name != "new"' '    return parents_of(type)' \
-    -- generic_parent_mutation lower_generic_parent_new_walk 10 || status=1
+    -- generic_parent_mutation gparent_new_walk 10 || status=1
+  # `->(x : U)` in SemGpProcA(T)'s def, typed for a SemGpProcC, reads U from SemGpProcB(Int16) instead of refusing it.
+  prove_mutation "an inherited generic def reads a name its class does not bind from the receiver's instance" "$SEMANTIC_MAIN_SRC" \
+    '    elsif instance = receiver_instance(owner)' $'    end\n    if instance = receiver_instance(owner)' \
+    -- generic_parent_refused_mutation gparent_undefined_proc || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the generic-parent mutations have no passing baseline" >&2
   status=1

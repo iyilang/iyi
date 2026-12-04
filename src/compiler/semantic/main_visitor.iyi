@@ -812,11 +812,11 @@ pub class MainVisitor < TypeNodeHost
       return found.as(Type) unless found.is_a?(LookupError)
       return nil
     end
-    instance = receiver_instance(owner)
-    if instance.nil?
+    if receiver_instance(owner).nil?
       return @program.lookup_type_node?(node, @current_type)
     end
-    found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance, TypeQueries.instance_type(owner.as(Type)))
+    # A virtual receiver binds through its instance, `self` staying the receiver (lookup_bound).
+    found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, owner)
     return found.as(Type) unless found.is_a?(LookupError)
     nil
   end

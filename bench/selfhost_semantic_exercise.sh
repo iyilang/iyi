@@ -1012,13 +1012,6 @@ prove_mutation "an overload refusal lists a new from above the first parent that
   -- check_generic_parent_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# `->(x : U)` in SemGpProcA(T)'s def, typed for a SemGpProcC, reads U from SemGpProcB(Int16) instead of refusing it.
-prove_mutation "an inherited generic def reads a name its class does not bind from the receiver's instance" "$SEM_MAIN" \
-  "    elsif instance = receiver_instance(owner)" \
-  $'    end\n    if instance = receiver_instance(owner)' \
-  -- check_generic_parent_errors_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 # A target def's body is dumped as hosted's cleanup leaves it (sem_expr_virtual_metaclass_top_macro: `topm` in `own`
 # is the NumberLiteral 70); the mutant dumps the macro call as written.
 prove_mutation "a target def's body is dumped without the cleanup" "$SEM_MAIN" \

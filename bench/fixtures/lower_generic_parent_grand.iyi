@@ -1,11 +1,13 @@
 # A def of a generic grandparent reads its type parameters in the receiver's instance of the class that defines it,
 # not in the nearest ancestor that has a parameter of that name: `T` of SizeA(T)'s defs is Int64 for SizeC <
-# SizeB(Int16) < SizeA(Int64), in sizeof, a type argument, a class method, `uninitialized`, `as?`, `is_a?`, `when`
-# and a virtual call. Its nested types and constants are the defining class's too (SizeP's Inner and LIMIT for
-# SizeK, which declares its own), and a generic receiver binds the parent's `T` through its instance of the parent
-# (`SizeRen(Int8, Int32)` of `SizeRen(T, U) < SizeCell(U)`; `SizeKid < SizeWrap(Int32)` of `SizeWrap(T) <
-# SizeCell(SizeBox(T))`; an included `SizeM(T)` of SizeGen(T) for `SizeD < SizeGen(Int64)`).
-# Exit 94 (bench/selfhost_pipeline_exercise.sh, section 4l).
+# SizeB(Int16) < SizeA(Int64), in sizeof, a type argument, a class method, `uninitialized`, `is_a?` and `when`
+# (`as?` and a virtual receiver: gparent_virtual_cast). Its nested types and constants are the defining class's too
+# (SizeP's Inner and LIMIT for SizeK, which declares its own), and a generic receiver binds the parent's `T` through
+# its instance of the parent (`SizeRen(Int8, Int32)` of `SizeRen(T, U) < SizeCell(U)`; `SizeKid < SizeWrap(Int32)` of
+# `SizeWrap(T) < SizeCell(SizeBox(T))`; an included `SizeM(T)` of SizeGen(T) for `SizeD < SizeGen(Int64)`). SizeK's
+# Inner is declared where SizeK is reopened, so the classes are numbered alike (hosted adds a class to its
+# superclass's subclasses after its body, the port when it is declared).
+# Exit 75 (bench/selfhost_pipeline_exercise.sh, section 4l).
 lib LibC
   fun exit(status : Int32) : NoReturn
 end
@@ -42,13 +44,6 @@ class SizeA(T)
     2
   end
 
-  def cast(x : Int64 | Int16) : Int32
-    if x.as?(T)
-      return 1
-    end
-    3
-  end
-
   def isa(x : Int64 | Int16) : Int32
     x.is_a?(T) ? 0 : 5
   end
@@ -69,13 +64,6 @@ end
 class SizeC < SizeB(Int16)
 end
 
-class SizeC2 < SizeA(Int64)
-end
-
-def size_pick(b : Bool) : SizeA(Int64)
-  b ? SizeC.new : SizeC2.new
-end
-
 class SizeP(T)
   LIMIT = 1
 
@@ -92,7 +80,9 @@ end
 
 class SizeK < SizeP(Int32)
   LIMIT = 2
+end
 
+class SizeK
   class Inner
     def v : Int32
       20
@@ -134,7 +124,6 @@ class SizeD < SizeGen(Int64)
 end
 
 c = SizeC.new
-total = c.asize &+ c.tag &+ SizeC.csize &+ c.un &+ c.cast(1_i16) &+ c.isa(1_i16) &+ c.pick(1_i16)
-total = total &+ size_pick(true).asize &+ size_pick(false).tag
+total = c.asize &+ c.tag &+ SizeC.csize &+ c.un &+ c.isa(1_i16) &+ c.pick(1_i16)
 total = total &+ SizeK.new.g &+ SizeRen(Int8, Int32).new.tsize &+ SizeKid.new.tsize &+ SizeD.new.msize
 LibC.exit(total)

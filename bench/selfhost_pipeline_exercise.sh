@@ -1685,7 +1685,7 @@ else
 fi
 # A macro defined below the top-level code that calls it is refused (hosted semantic_visitor.cr 2117-2122): each
 # fixture is refused by hosted, and in the port's bodies with hosted's sentence, and the port writes nothing.
-LATE_MACROS="pipeline_macro_later pipeline_macro_later_private pipeline_macro_later_array pipeline_macro_later_hash pipeline_macro_later_hkey pipeline_macro_later_wrap pipeline_macro_later_block"
+LATE_MACROS="pipeline_macro_later pipeline_macro_later_private pipeline_macro_later_array pipeline_macro_later_hash pipeline_macro_later_hkey pipeline_macro_later_wrap pipeline_macro_later_block pipeline_macro_later_path"
 # late_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE in its bodies with hosted's sentence ($WORK/FIXTURE.late.hosted)
 # and writes nothing; 1 when it writes the executable or says another sentence; 2 otherwise.
 late_refusal() {

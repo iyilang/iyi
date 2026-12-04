@@ -1977,6 +1977,12 @@ pub class MainVisitor < TypeNodeHost
             return true
           end
           a_macro = found.as(Macro)
+          # Hosted semantic_visitor.cr:2117-2122: a `Foo.mac` in top-level code that the declaration pass read without
+          # a macro to expand (Foo, or its macro, declared after the call) calls a macro defined after it.
+          if @program.late_macro_calls.has_key?(node)
+            refuse(node, "macro '#{node.name}' must be defined before this point but is defined later")
+            return true
+          end
         end
         expansion_scope = macro_scope.as(ModuleType)
       end

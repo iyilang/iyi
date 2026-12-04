@@ -1019,11 +1019,11 @@ private def match_any_type_id_with_function(low : Lowerer, type : Type, tid : Va
         next if sub.is_a?(GenericClassType) || TypeQueries.unbound?(sub)
         meta = sub.is_a?(GenericClassInstanceType) ? sub.as(GenericClassInstanceType).metaclass : TypeUnification.metaclass_of(sub)
         raise "BUG: no metaclass for #{sub.full_name} in a virtual metaclass match" if meta.nil?
-        cond = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)
-        if cur = acc
-          acc = low.builder.bitwise_or(cur, cond)
+        is_meta = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)
+        if prior = acc
+          acc = low.builder.bitwise_or(prior, is_meta)
         else
-          acc = cond
+          acc = is_meta
         end
       end
     else

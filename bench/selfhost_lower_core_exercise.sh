@@ -486,8 +486,8 @@ echo "== 2c1. A virtual metaclass match is each subtype's metaclass id, identica
 if virtual_metaclass_match_check; then
   echo "  lower_virtual_metaclass_macro: IR identical to hosted"
   prove_mutation "a virtual metaclass match compares the metaclass ids for inequality" "$REPO/src/compiler/lower/cast.iyi" \
-    '        cond = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)' \
-    '        cond = low.builder.icmp(IntPredicate::NE, type_id_value(low, meta.as(Type)), param_tid)' -- virtual_metaclass_match_check || status=1
+    '        is_meta = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)' \
+    '        is_meta = low.builder.icmp(IntPredicate::NE, type_id_value(low, meta.as(Type)), param_tid)' -- virtual_metaclass_match_check || status=1
 else
   echo "FAIL: the virtual metaclass fixture differs from hosted"
   awk 'NR<=12' "$WORK/vmeta.err" "$WORK/vmeta.out" "$WORK/vmeta.build.log"

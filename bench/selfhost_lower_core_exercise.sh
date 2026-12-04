@@ -1201,9 +1201,11 @@ prove_mutation "a def inherited through a generic superclass is named without it
   '    return true if walk_reaches?(declaring_parent(parent), target, seen)' \
   '    return true if walk_reaches?(parent, target, seen)' -- fixture_mutant_check lower_new_inherited_generic || status=1
 # A written yielding `new` beside the one an initialize made (lower_new_block_overload): neither replaces the other.
+# Under the mutant the made `new(x)` is gone, so the written one's `new(x)` finds only itself (the lookup stops at the
+# class whose initialize made a `new`) and the call without a block is refused.
 prove_mutation "a yielding def replaces a non-yielding one of the same parameters" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return false unless DeclarationOrder.yields?(a) == DeclarationOrder.yields?(b)' '    nil' -- fixture_mutant_check lower_new_block_overload \
-  src/compiler/semantic/main_visitor.iyi "^wrong number of arguments for '(Blk\\(Int32\\)|Box)\\.new' \\(given 1, expected 0\\)\$" || status=1
+  src/compiler/semantic/main_visitor.iyi "^no overload matches '(Blk\\(Int32\\)|Box)\\.new' with type Int32\$" || status=1
 
 nested_case_block_check() {
   "$IYI" build -o "$WORK_NATIVE/nested-case-port$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/nested-case.build.log" 2>&1 || { cat "$WORK/nested-case.build.log"; return 2; }

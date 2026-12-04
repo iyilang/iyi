@@ -36,7 +36,7 @@ src/compiler/backend/llvm/import.iyi 0
 src/compiler/backend/llvm/llvm_backend.iyi 0
 src/compiler/backend/llvm/translate.iyi 0
 src/compiler/backend/native.iyi 6
-src/compiler/codegen/codegen.iyi 258
+src/compiler/codegen/codegen.iyi 276
 src/compiler/command/daemon.iyi 79
 src/compiler/command/driver.iyi 204
 src/compiler/command/execute.iyi 11

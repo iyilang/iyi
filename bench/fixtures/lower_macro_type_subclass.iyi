@@ -6,10 +6,10 @@
 @[Unsafe("the C entry takes argc and argv, which the compiler does not check")]
 class Base
   def tag : Int32
-    {% if @type < Base %}
-      2
-    {% else %}
+    {% if @type.name.stringify == "Base" %}
       1
+    {% else %}
+      2
     {% end %}
   end
 

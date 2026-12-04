@@ -207,14 +207,14 @@ src/compiler/semantic/instance_vars.iyi 92
 src/compiler/semantic/lib_call.iyi 39
 src/compiler/semantic/literal_expander.iyi 71
 src/compiler/semantic/macro_bindings.iyi 9
-src/compiler/semantic/main_visitor.iyi 539
+src/compiler/semantic/main_visitor.iyi 541
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 74
 src/compiler/semantic/method_lookup.iyi 32
 src/compiler/semantic/new.iyi 17
 src/compiler/semantic/normalizer.iyi 68
 src/compiler/semantic/recursive_struct_checker.iyi 11
-src/compiler/semantic/restrictions.iyi 45
+src/compiler/semantic/restrictions.iyi 47
 src/compiler/semantic/share.iyi 72
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150

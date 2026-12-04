@@ -1,0 +1,50 @@
+# A call on a virtual metaclass (`pick(i).class`, Base+.class) reaches a def reading `@type` in a macro, an instance
+# def of Object as `to_s` is, and a class method of Base. Hosted copies each onto the subclass's metaclass (method_lookup.cr
+# 526-569) and the dispatch matches the runtime metaclass (match.cr, VirtualMetaclassType#each_concrete_type), so
+# `@type` is P1, Kid22 and Base by turn: name sizes 2, 5, 4 twice. Expanding for Base only gives 4 six times. The
+# marks are 254254 & 255 = 46 (bench/selfhost_pipeline_exercise.sh, section 4k).
+@[Unsafe("calls C exit to report the name sizes")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Object
+  def name_size : Int32
+    {{ @type.name.size }}
+  end
+end
+
+class Base
+  def self.own_size : Int32
+    {{ @type.name.size }}
+  end
+end
+
+class P1 < Base
+end
+
+class Kid22 < Base
+end
+
+def pick(i : Int32) : Base
+  if i == 0
+    P1.new
+  elsif i == 1
+    Kid22.new
+  else
+    Base.new
+  end
+end
+
+marks = 0
+i = 0
+while i < 3
+  marks = marks &* 10 &+ pick(i).class.name_size
+  i = i &+ 1
+end
+j = 0
+while j < 3
+  marks = marks &* 10 &+ pick(j).class.own_size
+  j = j &+ 1
+end
+LibC.exit(marks)

@@ -1199,10 +1199,11 @@ prove_mutation "an enum member's literal is made without the base type's kind" "
 
 # A generic subclass with no initialize (lower_new_inherited_generic) takes its `new` from the superclass written as an
 # instance (proved by the pipeline gate, where compile_native gives hosted's overload words), and the inherited
-# initialize is named after the generic type that declares it.
+# initialize is named after the generic type that declares it. The mutant leaves a superclass instance as it is on both
+# walks (the recorded owner's and the name's), as the port did before it stepped to the generic type.
 prove_mutation "a def inherited through a generic superclass is named without its declaring type" "$REPO/src/compiler/lower/fun.iyi" \
-  '    return true if walk_reaches?(declaring_parent(parent), target, seen)' \
-  '    return true if walk_reaches?(parent, target, seen)' -- fixture_mutant_check lower_new_inherited_generic || status=1
+  '  return parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericInstanceType)' \
+  '  return parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericInstanceType) && !parent.is_a?(GenericClassInstanceType)' -- fixture_mutant_check lower_new_inherited_generic || status=1
 # A written yielding `new` beside the one an initialize made (lower_new_block_overload): neither replaces the other.
 prove_mutation "a yielding def replaces a non-yielding one of the same parameters" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return false unless DeclarationOrder.yields?(a) == DeclarationOrder.yields?(b)' '    nil' -- fixture_mutant_check lower_new_block_overload \

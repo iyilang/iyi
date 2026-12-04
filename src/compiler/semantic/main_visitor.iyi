@@ -1060,8 +1060,8 @@ pub class MainVisitor < TypeNodeHost
       found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance)
       return found.as(Type) unless found.is_a?(LookupError)
     end
-    if inherited = inherited_body_instance(owner)
-      found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, inherited, TypeQueries.instance_type(owner.as(Type)))
+    if (inherited = inherited_body_instance(owner)) && owner.is_a?(Type)
+      found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, inherited, TypeQueries.instance_type(owner))
       return found.as(Type) unless found.is_a?(LookupError)
     end
     if instance = receiver_instance(owner)

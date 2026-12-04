@@ -432,7 +432,7 @@ prove_mutation "an integer literal retyped to Float64 lowers as an integer const
 prove_mutation "an assignment's literal keeps Int32 against a declared variable" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   "    return set_type(value, autocast) if autocast.is_a?(Type)" \
   "    return set_type(value, autocast) if autocast.is_a?(Type) && false" \
-  -- lowglob_check lowglob_cvar_widened_literal "^(type mismatch for class variable '@@u': expected UInt8, got Int32|instance variable '@kv' of K must be Float64, not \(Float64 \| Int32\))$" src/compiler/semantic/main_visitor.iyi || status=1
+  -- lowglob_check lowglob_cvar_widened_literal "^(type mismatch for class variable '@@u': expected UInt8, got Int32|instance variable '@kv' of K must be Float64, not Int32)$" src/compiler/semantic/main_visitor.iyi || status=1
 # A subclass reads and writes its own copy of an inherited class variable (lowglob_cvar_subclass_copy, and the lazy copy
 # in lowglob_cvar_lazy_inherited).
 prove_mutation "a superclass's method typed for a subclass uses the superclass's global" "$REPO/src/compiler/lower/class_var.iyi" \

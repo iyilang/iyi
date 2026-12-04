@@ -503,12 +503,9 @@ else
   status=1
 fi
 
-# A return, yield or instance variable write after a declared local is read, before a later write widens it: hosted
-# widens the value sent out with the local; the port typed it with the narrower type, and refuses by name. 35 locals
-# each widened by the next one's write need more passes than the port types, and are refused by name too.
-DECLARED_ESCAPE_REFUSAL="a value sent out of the def (a return, a yield, an instance, class or global variable write) after local 'c' is read as Int32 before a later write widens it to (Int32 | String) (hosted widens the value with the local), not ported"
+# 35 locals each widened by the next one's write need more passes than the port types, and are refused by name.
 DECLARED_UNSETTLED_REFUSAL="the types of the locals declared from here did not settle after 32 passes"
-for named in "sem_local_declared_escape:$DECLARED_ESCAPE_REFUSAL" "sem_local_declared_ivar:$DECLARED_ESCAPE_REFUSAL" "sem_local_declared_unsettled:$DECLARED_UNSETTLED_REFUSAL"; do
+for named in "sem_local_declared_unsettled:$DECLARED_UNSETTLED_REFUSAL"; do
   named_fixture=${named%%:*}
   named_reason=${named#*:}
   "$WORK/exercise$EXE" "$REPO_NATIVE/bench/fixtures/$named_fixture.iyi" --expr > "$WORK/$named_fixture.out" 2>&1
@@ -1596,21 +1593,53 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Hosted types a statement once and reports what fails there; a later widening write does not undo the refusal
 # (sem_err_local_declared_{return,first_visit}).
 prove_mutation "a refusal in statements typed again after a widening declaration is dropped" "$SEM_MAIN" \
-  "        settled_refusal = @refusals.size > pass.refusal_mark" \
+  "        settled_refusal = kept_to > pass.refusal_mark" \
   "        settled_refusal = false" \
   -- check_err_text_diverge sem_err_local_declared_return.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "a yield typed before a declared local widens keeps the narrower type" "$SEM_MAIN" \
-  "        if widened && !settled_refusal && @settle_escapes > pass.escape_mark" \
-  "        if false && widened && !settled_refusal && @settle_escapes > pass.escape_mark" \
-  -- check_err_text_diverge sem_local_declared_escape.iyi "$DECLARED_ESCAPE_REFUSAL" || status=1
+# Hosted checks a value written to a declared instance variable before binding it, and names the value's type alone
+# (sem_err_local_declared_ivar).
+prove_mutation "an instance variable's refusal names the declared type joined to the value's" "$SEM_MAIN" \
+  "must be #{ivar.type.full_name}, not #{val_type.full_name}\")"$'\n'"          end"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
+  "must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})\")"$'\n'"          end"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
+  -- check_err_text_diverge sem_err_local_declared_ivar.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "an instance variable written before a declared local widens keeps the narrower type" "$SEM_MAIN" \
-  "    @settle_escapes = @settle_escapes + 1 if node.target.is_a?(InstanceVar) || node.target.is_a?(ClassVar) || node.target.is_a?(Global)" \
-  "    nil" \
-  -- check_err_text_diverge sem_local_declared_ivar.iyi "$DECLARED_ESCAPE_REFUSAL" || status=1
+# What hosted types after the widening write sees the wider type: a refusal the narrower pass met there is not
+# hosted's (sem_expr_declared_later_write).
+prove_mutation "a refusal met after the widening write in a pass thrown away is kept" "$SEM_MAIN" \
+  "        kept_to = declared_widened_at(pass.log_mark, @declared_log.size, kept_to) if widened" \
+  "        nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A pass thrown away takes back what it yielded, returned and wrote (sem_expr_declared_escape: Box(Int32 | String)
+# only, as hosted widens them with the local).
+prove_mutation "a pass thrown away leaves its writes in block parameters, storage and return values" "$SEM_MAIN" \
+  "          undo_settle_writes(pass.undo_mark)" \
+  "          nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a yield in a pass thrown away keeps its argument in the block's parameter" "$SEM_MAIN" \
+  "            note_settle_type(b_arg)" \
+  "            nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a return in a pass thrown away keeps its value in the def's type" "$SEM_MAIN" \
+  "      note_settle_list(rts)"$'\n'"      rts << value_t" \
+  "      rts << value_t" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# An instance the pass typed is typed again with it: a cached one would replay its block without typing the
+# block's parameters, which the pass's undo took back (`twice` in sem_expr_declared_escape).
+prove_mutation "a pass thrown away keeps the instances it typed that saw no refusal" "$SEM_MAIN" \
+  "          discard_loop_pass(pass.entry_mark, pass.refusal_mark, true)" \
+  "          discard_loop_pass(pass.entry_mark, pass.refusal_mark)" \
+  -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "declarations still widening after 32 passes are accepted" "$SEM_MAIN" \

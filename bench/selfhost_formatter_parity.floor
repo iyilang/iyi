@@ -744,6 +744,7 @@ bench/fixtures/pipeline_import_leaf_b.iyi
 bench/fixtures/pipeline_import_middle.iyi
 bench/fixtures/pipeline_import_missing.iyi
 bench/fixtures/pipeline_import_nested.iyi
+bench/fixtures/pipeline_link_msvc_crt.iyi
 bench/fixtures/pipeline_refusal_origin.iyi
 bench/fixtures/pipeline_streamed_refusal.iyi
 bench/fixtures/pipeline_top_level_constant.iyi

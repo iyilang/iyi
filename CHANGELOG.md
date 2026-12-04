@@ -1934,6 +1934,23 @@
 
 ### Fixed
 
+- **`iyi-compile-native`'s default pipeline runs `||`, `&&`, `||=`, `&&=`
+  and `!` as the hosted compiler does, and refuses by name what it cannot
+  run exactly.** It had no lowering for them: both sides always ran, so
+  `a = 1; a ||= 2` left 2 (hosted keeps 1) and `!x` was `x`; and an `if` or
+  `while` tested a number as `!= 0`, where a number is always true. The
+  left side now runs once and only `false`, `nil` and a null pointer are
+  false. Refused by name instead of compiled differently: class variables
+  (their initializers were dropped, a read before the first store gave nil,
+  two classes' same-named variables shared one value), a non-zero instance
+  variable initializer (dropped), a number stored in a nil-able local
+  (stored as nil), a `||`/`&&` whose sides differ in type, and a condition
+  that is an integer the pipeline only guessed the type of (it holds some
+  Bools that way). `--pipeline typed` runs each refused fixture as hosted.
+  `bench/native_source_exercise.sh` 3c runs `compile_logical_truth` equal
+  to the hosted build and checks the six refusals' words, with 10
+  mutations.
+
 - **The self-hosted compiler gives enum members, path macros, macro
   constants and bare generic `new` calls the hosted compiler's meaning.**
   An enum member written as an expression (`Mix = Green | Blue`) is folded

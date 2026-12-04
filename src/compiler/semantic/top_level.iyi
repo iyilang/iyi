@@ -3995,11 +3995,16 @@ pub class TopLevelVisitor < Visitor
     @exp_nest = @exp_nest + 1
     has_inline = node.expressions.any? { |exp| exp.is_a?(MacroIf) || exp.is_a?(MacroFor) || exp.is_a?(MacroExpression) }
     if has_inline
-      # Resolve constants in the site's lexical scope, in declaration order.
+      # Resolve paths in the site's lexical scope, in declaration order: a constant reads as its value and a type as
+      # a TypeNode (hosted interpreter.cr resolve?), so `{% if A::Inn %}` is true for a declared type.
       scope = @current_type
       lookup = ->(path : Path) : ASTNode? do
         found = @program.lookup_type_path?(path, scope)
-        found.is_a?(Const) ? found.as(Const).value : nil
+        if found.is_a?(Const)
+          found.as(Const).value
+        elsif found.is_a?(ModuleType)
+          TypeNode.new(found.as(ModuleType).macro_scope_name)
+        end
       end
       node.expressions = splice_inline_sites(node.expressions, @current_type.macro_scope_name, @file || "", @current_type.is_a?(LibType), @program.normalizer, [] of String, nil, @current_type.macro_name_facts, false, lookup, self)
     else

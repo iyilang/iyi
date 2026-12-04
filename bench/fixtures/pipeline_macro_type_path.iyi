@@ -1,0 +1,19 @@
+# A macro condition on a declared type's path is true, as hosted reads the path as a TypeNode (interpreter.cr
+# resolve?): the top-level `{% if A::Inn %}` and `{% if Foo %}` branches run and `{% unless A::Inn %}` is skipped.
+class Foo
+end
+
+module A
+  class Inn
+  end
+end
+
+{% if A::Inn %}
+  puts 1
+{% end %}
+{% if Foo %}
+  puts 2
+{% end %}
+{% unless A::Inn %}
+  puts 3
+{% end %}

@@ -1035,7 +1035,7 @@ else
   status=1
 fi
 
-echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables, heredocs in macro text, statement-level macro expressions at the top level and in a def body, a file that is one macro site, a top-level macro raise"
+echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables, heredocs in macro text, statement-level macro expressions at the top level and in a def body, a file that is one macro site, a top-level macro raise, a macro condition on a type's path"
 # Each fixture runs as hosted runs it; its broken copy is refused by both compilers, with a message both
 # contain (hosted's sentence where the port writes the same one), so a fix that accepts too much is caught.
 for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
@@ -1054,7 +1054,8 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
               "pipeline_macro_def_statement:macro_def_statement:undefined macro variable 'foo'" \
               "pipeline_macro_lone_if:macro_lone_if:undefined method 'nope' for String" \
               "pipeline_macro_lone_for:macro_lone_for:undefined method 'nope' for String" \
-              "pipeline_macro_raise:macro_raise:boom"; do
+              "pipeline_macro_raise:macro_raise:boom" \
+              "pipeline_macro_type_path:macro_type_path:undefined constant A::B"; do
   fixture="${triple%%:*}"
   rest="${triple#*:}"
   stem="${rest%%:*}"
@@ -2422,6 +2423,27 @@ prove_mutation "a top-level macro site the declarations pass refused is dropped"
 prove_mutation "a top-level macro raise the declarations pass refused is dropped" "$REPO/src/compiler/compiler.iyi" \
   '        elsif Compiler.refused_site?(top)' \
   '        elsif false' -- macro_statement_mutation_check pipeline_macro_raise_broken boom || status=1
+
+# A top-level site reads a declared type's path as a TypeNode (pipeline_macro_type_path: `{% if A::Inn %}` is true).
+# type_path_mutation_check: 0 when the tool rebuilt from the patched source builds the fixture, 1 when it refuses
+# it with "undefined constant A::Inn" (the path read as a constant only), 2 otherwise.
+type_path_mutation_check() {
+  local rc=0
+  build_tool "$TOOL_SRC" "$WORK/type_path_tool" || return 2
+  rm -f "$WORK/type_path_mut$EXE"
+  "$WORK/type_path_tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_macro_type_path.iyi" \
+    -o "$WORK_NATIVE/type_path_mut$EXE" --pipeline typed --prelude --probe-phase > "$WORK/type_path_mut.log" 2>&1 || rc=$?
+  [ -e "$WORK/type_path_mut$EXE" ] && return 0
+  if [ "$rc" -eq 1 ] && grep -Fq "undefined constant A::Inn" "$WORK/type_path_mut.log"; then
+    echo "decisive: pipeline_macro_type_path is refused: undefined constant A::Inn"
+    return 1
+  fi
+  cat "$WORK/type_path_mut.log"
+  return 2
+}
+prove_mutation "a macro path naming a type is not a TypeNode" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        elsif found.is_a?(ModuleType)' \
+  '        elsif false' -- type_path_mutation_check || status=1
 
 # A file that is one macro site (pipeline_macro_lone_if, pipeline_macro_lone_for) is wrapped so the declarations pass
 # splices it in place. Unwrapped, the `if` branch's text is sorted as runtime code ("BUG: node has no type") and the

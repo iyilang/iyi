@@ -167,16 +167,9 @@ The gate (bench/selfhost_lower_globals_exercise.sh) compares each constant fixtu
 
 Each row is held at its measured verdict in the gate's exact known list: a row that starts to pass, or changes, fails its gate until the entry is removed. The gate keeps the claimed floor, so removing the entry restores it.
 
-### The ir_valid gate's four prelude rows
+### The ir_valid gate's four prelude rows (closed: the gate is retired)
 
-`bench/selfhost_ir_valid_exercise.sh` (`known_verdict`) claims `heap_partition.iyi` and `heap_verify.iyi` verify and `concurrency.iyi` and `prelude.iyi` fail only in the verifier. In every #219 run and in run 46018941138 the probe never reached the verifier for them:
-
-| File | Measured verdict | Gap |
-|---|---|---|
-| `concurrency.iyi` | absent: `undefined constant Atomic` | the single-file probe does not see std's `Atomic` |
-| `heap_partition.iyi` | refused: `__iyi_mmap.address` in `IyiHeap#pcentre` | a call on a lib function's struct result is not typed |
-| `heap_verify.iyi` | refused: `an expression.set` in `IyiHeapVerify#start` | a call on an untyped receiver expression |
-| `prelude.iyi` | refused: `an expression.size` in `Object#in?` | `size` on `Object#in?`'s untyped collection argument |
+`bench/selfhost_ir_valid_exercise.sh` verified with LLVM the modules the codegen pipeline built for each prelude file, and held four rows (`concurrency.iyi`, `heap_partition.iyi`, `heap_verify.iyi`, `prelude.iyi`) at verdicts no CI run met. The codegen pipeline and the gate were retired on 2026-12-04; the typed pipeline runs the IR verifier on every module it builds (its `verify` phase), and `bench/selfhost_prelude_exercise.sh` holds each prelude file's phase.
 
 ### Pipeline rows held below run-equal
 

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Removed
+
+- **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`
+  builds a source program through the typed pipeline by default, the
+  pipeline `iyi build` in the self-hosted compiler already used; the
+  prelude stays opt-in with `--prelude`. `--pipeline typed` is still
+  accepted, and `--pipeline codegen` is refused by name. The LLVM-backed
+  `iyi-compile` tool (`make iyi-compile`) is gone with it. The codegen
+  pipeline ran no prelude program and miscompiled some empty-prelude ones
+  (unsigned comparisons, `case`, checked arithmetic).
+
 ### Added
 
 - **An x86_64 Linux program the native backend builds may call a small C

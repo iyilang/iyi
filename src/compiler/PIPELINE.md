@@ -1,10 +1,11 @@
 # The typed pipeline: status and refusal table
 
 The typed pipeline takes one program from source to a native executable through the typed analysis
-and the typed lowering, with no LLVM and no host tool. It is `compile_typed` in `compiler/compiler.iyi`
+and the typed lowering, with no LLVM and no host tool. It is `Compiler#compile` in `compiler/compiler.iyi`
 and the program assembly in `compiler/lower/program.iyi`, reached from `iyi-compile-native <program.iyi>
--o <exe> --pipeline typed [--prelude] [--probe-phase] [--keep-going] [--emit ir]`. The default pipeline is
-still the codegen path; the integrator flips it.
+-o <exe> [--prelude] [--probe-phase] [--keep-going] [--emit ir]`. It is the only pipeline: the integrator
+flipped the default to it and retired the codegen pipeline (`compiler/codegen/codegen.iyi`) on 2026-12-04.
+`--pipeline typed` is still accepted and names it; any other pipeline is refused by name.
 
 Phases, in order: `parse`, `declarations`, `bodies`, `lower`, `verify`, `native`, `link`. With
 `--probe-phase` each phase prints `[phase] X: start`, then `[phase] X: pass` when it passes. A refusal

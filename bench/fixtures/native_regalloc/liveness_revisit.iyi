@@ -1,0 +1,83 @@
+module liveness_revisit
+
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass}
+import compiler/native/regalloc_linear::{allocate_linear}
+
+# Layout order is entry, reader, later. Control flows from entry to later to reader. The first backward sweep reaches
+# later before reader becomes live-in, so a second evaluation must keep v live across later's use of w.
+def check_revisit : Bool
+  fn = MFunction.new("revisit")
+  entry = MBlock.new(0, "entry")
+  reader = MBlock.new(1, "reader")
+  later = MBlock.new(2, "later")
+  fn.blocks << entry
+  fn.blocks << reader
+  fn.blocks << later
+  v = fn.new_vreg(RegClass::Gpr)
+  w = fn.new_vreg(RegClass::Gpr)
+  result = fn.new_vreg(RegClass::Gpr)
+  sink = fn.new_vreg(RegClass::Gpr)
+  make_v = MInst.new(MOp::MovImm.value.to_i32)
+  make_v.defs << Operand.new(OperandKind::Virtual, v)
+  entry.insts << make_v
+  jump_later = MInst.new(MOp::B.value.to_i32)
+  jump_later.target = 2
+  entry.insts << jump_later
+  read_v = MInst.new(MOp::AddImm.value.to_i32)
+  read_v.defs << Operand.new(OperandKind::Virtual, result)
+  read_v.uses << Operand.new(OperandKind::Virtual, v)
+  reader.insts << read_v
+  reader.insts << MInst.new(MOp::Ret.value.to_i32)
+  make_w = MInst.new(MOp::MovImm.value.to_i32)
+  make_w.defs << Operand.new(OperandKind::Virtual, w)
+  later.insts << make_w
+  use_w = MInst.new(MOp::AddImm.value.to_i32)
+  use_w.defs << Operand.new(OperandKind::Virtual, sink)
+  use_w.uses << Operand.new(OperandKind::Virtual, w)
+  later.insts << use_w
+  jump_reader = MInst.new(MOp::B.value.to_i32)
+  jump_reader.target = 1
+  later.insts << jump_reader
+  allocate_linear(fn, false)
+  fn.vreg_home[v] >= 0 && fn.vreg_home[w] >= 0 && fn.vreg_home[v] != fn.vreg_home[w]
+end
+
+# The block's own live-in changes during evaluation, so its self-edge requires another evaluation too.
+def check_self_edge : Bool
+  fn = MFunction.new("self_edge")
+  loop_block = MBlock.new(0, "loop")
+  fn.blocks << loop_block
+  v = fn.new_vreg(RegClass::Gpr)
+  w = fn.new_vreg(RegClass::Gpr)
+  result = fn.new_vreg(RegClass::Gpr)
+  sink = fn.new_vreg(RegClass::Gpr)
+  read_v = MInst.new(MOp::AddImm.value.to_i32)
+  read_v.defs << Operand.new(OperandKind::Virtual, result)
+  read_v.uses << Operand.new(OperandKind::Virtual, v)
+  loop_block.insts << read_v
+  make_v = MInst.new(MOp::MovImm.value.to_i32)
+  make_v.defs << Operand.new(OperandKind::Virtual, v)
+  loop_block.insts << make_v
+  make_w = MInst.new(MOp::MovImm.value.to_i32)
+  make_w.defs << Operand.new(OperandKind::Virtual, w)
+  loop_block.insts << make_w
+  use_w = MInst.new(MOp::AddImm.value.to_i32)
+  use_w.defs << Operand.new(OperandKind::Virtual, sink)
+  use_w.uses << Operand.new(OperandKind::Virtual, w)
+  loop_block.insts << use_w
+  jump_loop = MInst.new(MOp::B.value.to_i32)
+  jump_loop.target = 0
+  loop_block.insts << jump_loop
+  allocate_linear(fn, false)
+  fn.vreg_home[v] >= 0 && fn.vreg_home[w] >= 0 && fn.vreg_home[v] != fn.vreg_home[w]
+end
+
+if !check_revisit
+  puts "successor revisit lost a live register"
+  exit(1)
+end
+if !check_self_edge
+  puts "self-edge revisit lost a live register"
+  exit(1)
+end
+puts "successor and self-edge revisits keep registers distinct"

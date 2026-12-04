@@ -8,6 +8,8 @@ module compiler/native/regalloc
 #   linear                                linear scan over live intervals with callee-saved and caller-saved
 #       pools, spill slots for the rest, and the collector's constraint asserted. See regalloc_linear.iyi.
 # Any other value is refused. Both write their code through rewrite_spills.
+# IYI_NATIVE_LIVENESS=carry retains the coalescer's solved rows (the default);
+# solve recomputes the rows as a reference. Any other value is refused.
 #
 # Under pin, no floating-point register holds a value across a call, and no pointer lives in a floating-point
 # register at all: every floating-point vreg is a frame slot.
@@ -26,8 +28,9 @@ import std/env::{ENV}
 
 # Assigns homes and rewrites every instruction so that it names only physical registers and frame slots.
 pub def allocate(fn : MFunction) : Nil
+  carry = carry_liveness?
   if linear_selected?
-    allocate_linear(fn)
+    allocate_linear(fn, carry)
   else
     allocate_pinned(fn)
   end
@@ -45,6 +48,18 @@ def linear_selected? : Bool
   end
   unless name == "pin"
     raise "IYI_NATIVE_REGALLOC is #{name}; the choices are pin and linear"
+  end
+  false
+end
+
+# Whether to carry the coalescer's liveness rows into linear scan.
+def carry_liveness? : Bool
+  choice = ENV["IYI_NATIVE_LIVENESS"]?
+  return true if choice.nil?
+  name = choice.as(String)
+  return true if name == "carry"
+  unless name == "solve"
+    raise "IYI_NATIVE_LIVENESS is #{name}; the choices are carry and solve"
   end
   false
 end

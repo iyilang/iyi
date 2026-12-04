@@ -1,0 +1,59 @@
+module liveness_changed_fallthrough
+
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass}
+import compiler/native/regalloc_linear::{allocate_linear}
+import compiler/native/driver::{dump_mfunction}
+
+# A trailing identity copy can hide a branch from block_successors' fall-through test. A separate merge removes it,
+# exposing the branch, so the allocator must build the graph again rather than carry rows for the old edge.
+def output(carry : Bool) : String
+  fn = MFunction.new("graph_change")
+  entry = MBlock.new(0, "entry")
+  ghost_block = MBlock.new(1, "ghost")
+  target = MBlock.new(2, "target")
+  fn.blocks << entry
+  fn.blocks << ghost_block
+  fn.blocks << target
+  ghost = fn.new_vreg(RegClass::Gpr)
+  src = fn.new_vreg(RegClass::Gpr)
+  dst = fn.new_vreg(RegClass::Gpr)
+  result = fn.new_vreg(RegClass::Gpr)
+  dead = fn.new_vreg(RegClass::Gpr)
+  literal = MInst.new(MOp::MovImm.value.to_i32)
+  literal.defs << Operand.new(OperandKind::Virtual, src)
+  literal.imm = 7_i64
+  entry.insts << literal
+  copy = MInst.new(MOp::Mov.value.to_i32)
+  copy.defs << Operand.new(OperandKind::Virtual, dst)
+  copy.uses << Operand.new(OperandKind::Virtual, src)
+  entry.insts << copy
+  jump = MInst.new(MOp::B.value.to_i32)
+  jump.target = 2
+  entry.insts << jump
+  identity = MInst.new(MOp::Mov.value.to_i32)
+  identity.defs << Operand.new(OperandKind::Virtual, ghost)
+  identity.uses << Operand.new(OperandKind::Virtual, ghost)
+  entry.insts << identity
+  consume_ghost = MInst.new(MOp::AddImm.value.to_i32)
+  consume_ghost.defs << Operand.new(OperandKind::Virtual, dead)
+  consume_ghost.uses << Operand.new(OperandKind::Virtual, ghost)
+  ghost_block.insts << consume_ghost
+  ghost_block.insts << MInst.new(MOp::Ret.value.to_i32)
+  use_dst = MInst.new(MOp::AddImm.value.to_i32)
+  use_dst.defs << Operand.new(OperandKind::Virtual, result)
+  use_dst.uses << Operand.new(OperandKind::Virtual, dst)
+  target.insts << use_dst
+  target.insts << MInst.new(MOp::Ret.value.to_i32)
+  allocate_linear(fn, carry)
+  dump_mfunction(fn)
+end
+
+carried = output(true)
+solved = output(false)
+if carried != solved
+  puts "carry and solve differ"
+  puts carried
+  puts solved
+  exit(1)
+end
+puts "graph-change carry and solve match"

@@ -30,16 +30,20 @@ samples/iyi/visited.iyi 3
 samples/iyi/webapp.iyi 0
 samples/iyi/workers.iyi 8
 src/compiler/artifact/iyimod.iyi 608
-src/compiler/backend/backend.iyi 18
+# file shrank: the file holds 7 declarations and every one agrees; this row was 18 while the file held more
+src/compiler/backend/backend.iyi 7
 src/compiler/backend/llvm/emit.iyi 0
 src/compiler/backend/llvm/import.iyi 0
 src/compiler/backend/llvm/translate.iyi 0
-src/compiler/backend/native.iyi 6
+# file shrank: the file holds 4 declarations and every one agrees; this row was 6 while the file held more
+src/compiler/backend/native.iyi 4
 src/compiler/command/daemon.iyi 133
 src/compiler/command/daemon.iyi@darwin 141
 src/compiler/command/driver.iyi 249
 src/compiler/command/execute.iyi 11
-src/compiler/compiler.iyi 67
+# file shrank: the file holds 49 declarations and every one agrees; this row was 67 while the file held more
+src/compiler/compiler.iyi 49
+src/compiler/exception_handlers.iyi 12
 src/compiler/foundation/enums.iyi 8
 src/compiler/foundation/errors.iyi 12
 src/compiler/foundation/location.iyi 33
@@ -209,7 +213,7 @@ src/compiler/semantic/instance_vars.iyi 79
 src/compiler/semantic/lib_call.iyi 37
 src/compiler/semantic/literal_expander.iyi 68
 src/compiler/semantic/macro_bindings.iyi 9
-src/compiler/semantic/main_visitor.iyi 591
+src/compiler/semantic/main_visitor.iyi 593
 src/compiler/semantic/match.iyi 58
 src/compiler/semantic/math_interpreter.iyi 63
 src/compiler/semantic/method_lookup.iyi 31
@@ -221,7 +225,8 @@ src/compiler/semantic/share.iyi 61
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 184
-src/compiler/semantic/top_level.iyi 868
+# file shrank: SemanticProgram#optional_alias_probe and #optional_alias_probe= went (agreed); the one record that does not agree (ImplTerm) is the same as at c202c79c4; this row was 868 while the file held 869
+src/compiler/semantic/top_level.iyi 866
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197

@@ -5,11 +5,13 @@ src/compiler/backend/backend.iyi 4
 src/compiler/backend/llvm/emit.iyi 4
 src/compiler/backend/llvm/import.iyi 0
 src/compiler/backend/llvm/translate.iyi 2
-src/compiler/backend/native.iyi 2
+src/compiler/backend/native.iyi 3
 src/compiler/command/daemon.iyi 4
 src/compiler/command/driver.iyi 7
 src/compiler/command/execute.iyi 2
-src/compiler/compiler.iyi 5
+# file shrank: the file declares 4 types and every one is identical; this row was 5 while the file declared more
+src/compiler/compiler.iyi 4
+src/compiler/exception_handlers.iyi 2
 src/compiler/foundation/enums.iyi 4
 src/compiler/foundation/errors.iyi 2
 src/compiler/foundation/location.iyi 5

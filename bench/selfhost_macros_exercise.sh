@@ -1887,8 +1887,8 @@ check_plain_exercise_passes() {
 }
 
 prove_mutation "a macro call's expansion is parsed with no file name" "$ENGINE" \
-  "parser = Parser.new(rep.output, file)" \
-  "parser = Parser.new(rep.output)" \
+  "parser = Parser.new(rep.output, file, nil, scopes)" \
+  "parser = Parser.new(rep.output, \"\", nil, scopes)" \
   -- check_plain_exercise_passes || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

@@ -692,7 +692,6 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   end
   if node.is_a?(Call)
     # The hosted cleanup replaces expanded calls before codegen (call.cr:4-7).
-    # Body typing also records bare local reads that arrived as Call syntax.
     call = node.as(Call)
     if analysis = low.spawn_analysis
       if spawn_call?(low.analysed, call)

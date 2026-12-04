@@ -986,6 +986,21 @@ for row in "$TYPECHECK_ALLOWED:$TYPECHECK_ALLOWED_OUTPUT" "$TYPECHECK_WITH:$TYPE
     status=1
   fi
 done
+# The functions of the defs previous_def reaches: one ' after the name per later def (codegen/ast.cr:36-40), as
+# hosted's IR defines them for the allowed fixture.
+previous_def_names() {
+  grep -o "define [^@]*@\"[^\"]*'[^\"]*\"" "$1" | sed 's/.*@//' | LC_ALL=C sort -u
+}
+TYPECHECK_HOSTED_NAMES="$WORK/typecheck_previous.hosted"
+if "$IYI" build --emit llvm-ir --no-debug -o "$(native_path "$WORK/typecheck_hosted")" \
+     "$(native_path "$VISIBILITY_FIXTURES/$TYPECHECK_ALLOWED")" > "$WORK/typecheck.hosted.log" 2>&1 &&
+   previous_def_names "$WORK/typecheck_hosted.ll" > "$TYPECHECK_HOSTED_NAMES" && [ -s "$TYPECHECK_HOSTED_NAMES" ]; then
+  :
+else
+  echo "  FAIL: hosted's IR for $TYPECHECK_ALLOWED defines no function previous_def reaches"
+  cat "$WORK/typecheck.hosted.log"
+  status=1
+fi
 
 # typecheck_at_expected [fixture]: the port matches hosted on the one fixture named, every
 # fixture without one (and refuses the `with ... yield` fixture by name).
@@ -1005,8 +1020,31 @@ typecheck_at_expected() {
     visibility_allowed "$TYPECHECK_ALLOWED" "$TYPECHECK_ALLOWED_OUTPUT" || return $?
   fi
 }
-if typecheck_at_expected; then
-  echo "  the port refuses $(wc -l < "$TYPECHECK_ROWS" | tr -d ' ') fixtures with hosted's text, refuses $TYPECHECK_WITH by name and runs $TYPECHECK_ALLOWED as hosted does"
+
+# typecheck_previous_def_names: the port's IR for the allowed fixture defines the functions previous_def reaches
+# under hosted's names.
+typecheck_previous_def_names() {
+  local rc=0 ir="$WORK/typecheck_previous.ll"
+  visibility_tool || return $?
+  "$VISIBILITY_TOOL" "$(native_path "$VISIBILITY_FIXTURES/$TYPECHECK_ALLOWED")" -o "$(native_path "$ir")" \
+    --pipeline typed --prelude --probe-phase --emit ir > "$WORK/typecheck_previous.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if grep -q '^iyi: panic: ' "$WORK/typecheck_previous.log"; then
+      echo "decisive: the port refuses $TYPECHECK_ALLOWED: $(grep -m 1 '^iyi: panic: ' "$WORK/typecheck_previous.log")"
+      return 1
+    fi
+    echo "INVALID PROOF: the port's IR for $TYPECHECK_ALLOWED failed without a refusal" >&9
+    cat "$WORK/typecheck_previous.log" >&9
+    return 2
+  fi
+  previous_def_names "$ir" > "$WORK/typecheck_previous.port"
+  if ! cmp -s "$TYPECHECK_HOSTED_NAMES" "$WORK/typecheck_previous.port"; then
+    echo "decisive: the port defines $(tr '\n' ' ' < "$WORK/typecheck_previous.port")for the defs previous_def reaches, hosted $(tr '\n' ' ' < "$TYPECHECK_HOSTED_NAMES")"
+    return 1
+  fi
+}
+if typecheck_at_expected && typecheck_previous_def_names; then
+  echo "  the port refuses $(wc -l < "$TYPECHECK_ROWS" | tr -d ' ') fixtures with hosted's text, refuses $TYPECHECK_WITH by name, runs $TYPECHECK_ALLOWED as hosted does and names its previous_def functions as hosted"
 else
   echo "  FAIL: the port's type checks differ from hosted's"
   status=1
@@ -1052,10 +1090,10 @@ body_prove prove_mutation_all "a def instance keeps the def its written def rede
   '      instantiated_def.previous = nil' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a def previous_def reached is its own function" "$MAIN_VISITOR" \
   '      instance.next = current' \
-  '      nil' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
+  '      nil' -- typecheck_previous_def_names || status=1
 body_prove prove_mutation "a def previous_def reached is named with one ' per later def" "$REPO/src/compiler/lower/fun.iyi" \
   "    next_depth.times { text << \"'\" }" \
-  '    nil' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
+  '    nil' -- typecheck_previous_def_names || status=1
 body_prove prove_mutation "with ... yield parses its scope" "$REPO/src/compiler/syntax/parser.iyi" \
   '          parse_yield_with_scope' \
   '          parse_yield' -- typecheck_at_expected "$TYPECHECK_WITH" || status=1

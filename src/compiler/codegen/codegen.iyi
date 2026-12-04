@@ -968,7 +968,8 @@ pub class CodeGenVisitor < Visitor
   BOOL_OPERATORS       = ["==", "!=", "<", "<=", ">", ">=", "nil?", "is_a?"]
 
   # Records what a local's slot holds when every value assigned to it says so: numbers (`@int_slots`) or Bools
-  # (`@bool_slots`). truthy reads it for a local whose slot is an integer.
+  # (`@bool_slots`). truthy reads it for a local whose slot is an integer. A function's or method's locals are
+  # noted as their slots are allocated, in order, so a value that is another local reads the slot noted before it.
   def note_slot_kind(slot : Value, assigns : Array(ASTNode)) : Nil
     values = assigns.map { |a| a.is_a?(TypeDeclaration) ? (a.as(TypeDeclaration).value || a) : a }
     if values.all? { |v| numeric_operand?(v) }
@@ -1810,7 +1811,8 @@ pub class CodeGenVisitor < Visitor
             ptr = @builder.alloca(llvm_t, mvname)
             set_align(ptr, 4)
             ctx.method_local_allocas[mvname] = ptr
-            note_slot_kind(ptr, m_assigns[mvname]? || [mvnode] of ASTNode)
+            # An inlined method's locals are not noted: they are allocated in the caller, whose locals of the same
+            # names a value that is a local would read, so an integer one is refused where it is tested.
           end
 
           @inlined_block_contexts << ctx

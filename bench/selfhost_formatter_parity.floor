@@ -605,6 +605,7 @@ bench/fixtures/lowglob_nested_body_scope.iyi
 bench/fixtures/lowglob_type_path.iyi
 bench/fixtures/lowhead_census.iyi
 bench/fixtures/lowpool_generic_group_forward.iyi
+bench/fixtures/lowpre_cover.iyi
 bench/fixtures/lowprim_add.iyi
 bench/fixtures/lowprim_alloc_class.iyi
 bench/fixtures/lowprim_alloc_program_atomic.iyi
@@ -693,6 +694,7 @@ bench/fixtures/macro_array_find.iyi
 bench/fixtures/macro_array_map.iyi
 bench/fixtures/macro_ascii_inline_numeric_index.iyi
 bench/fixtures/macro_ast_methods.iyi
+bench/fixtures/macro_begin_block.iyi
 bench/fixtures/macro_block_yield.iyi
 bench/fixtures/macro_cannot_execute_fun.iyi
 bench/fixtures/macro_channel_wait.iyi
@@ -1482,6 +1484,7 @@ bench/fixtures/spawnshare_dead_branch.iyi
 bench/fixtures/spawnshare_names.iyi
 bench/fixtures/spawnshare_process.iyi
 bench/fixtures/stub_refused.iyi
+bench/fixtures/syntax_begin_shorthand_and_comma_lines.iyi
 bench/fixtures/syntax_call_arg_starts.iyi
 bench/fixtures/syntax_control_keyword_names.iyi
 bench/fixtures/syntax_heredoc_lines.iyi

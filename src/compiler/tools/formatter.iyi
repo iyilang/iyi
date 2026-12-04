@@ -824,6 +824,7 @@ pub class Formatter < Visitor
       end
     elsif node.keyword == Expressions::Keyword::Begin && @token.keyword?(Keyword::BEGIN)
       write("begin")
+      has_begin = true
       @indent = @indent + 2
       write_line
       next_token

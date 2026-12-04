@@ -36,9 +36,7 @@ bench/fixtures/lower_macro_expansions.iyi
 bench/fixtures/lower_macro_local_call.iyi
 bench/fixtures/lower_out.iyi
 bench/fixtures/lownaked_return.iyi
-bench/fixtures/lowpre_cover.iyi
 bench/fixtures/lowprim_tuple_narrowed.iyi
-bench/fixtures/macro_begin_block.iyi
 bench/fixtures/macro_fresh_scope.iyi
 bench/fixtures/macro_fresh_vars.iyi
 bench/fixtures/macro_typenode_size.iyi
@@ -96,7 +94,6 @@ bench/fixtures/semtx_lit_select_forms.iyi
 bench/fixtures/semtx_lit_select_names.iyi
 bench/fixtures/semtx_math_unary.iyi
 bench/fixtures/spawnshare_reach.iyi
-bench/fixtures/syntax_begin_shorthand_and_comma_lines.iyi
 bench/fixtures/syntax_block_unpacks.iyi
 bench/fixtures/syntax_call_spans.iyi
 bench/fixtures/syntax_heredoc_command_and_folds.iyi

@@ -1354,7 +1354,7 @@ run_fixture_proof "a line break after a when's comma is dropped" \
   "$WV"
 # Macro control in a lib body (formatter_lib_macro.fixture): a branch's text is read as a lib body, its funs without
 # a body, by a formatter that knows it is in a lib (`fun write(Int32, UInt8*, UInt64)`); a fun's `...`, `T*` as
-# written, a macro for's body and a C struct's fields that share a type.
+# written, a macro for's body, a C struct's fields that share a type, and a `begin` block's `end`.
 LM="bench/fixtures/formatter_lib_macro.fixture"
 run_fixture_proof "a lib's macro body is read as top-level code" \
   "    nodes = @inside_lib > 0 ? parser.parse_lib_body : parser.parse" \
@@ -1390,6 +1390,11 @@ run_fixture_proof "a C struct's fields that share a type are refused" \
       @exp_needs_indent = false" \
   "    if false
       @exp_needs_indent = false" \
+  "$LM"
+run_fixture_proof "a begin block loses its end" \
+  "      write(\"begin\")
+      has_begin = true" \
+  "      write(\"begin\")" \
   "$LM"
 # A wrapped operand's column is 2 at column 0 inside an argument list or an assigned value (`column == 0 ? 2`), as
 # hosted's; no input reaches it there (every such operand starts at an indent of at least 2), so it has no proof.

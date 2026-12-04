@@ -31,7 +31,9 @@ lib LibC
 end
 
 fun main_entry(argc : Int32, argv : UInt8**) : Int32
-  LibC.getpid
+  begin
+    LibC.getpid
+  end
   0
 end
 

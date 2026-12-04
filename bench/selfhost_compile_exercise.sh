@@ -74,6 +74,7 @@ FIXTURES=(
   "bench/fixtures/compile_require_order.iyi"
   "bench/fixtures/compile_require_order_mark.iyi"
   "bench/fixtures/compile_require_late.iyi"
+  "bench/fixtures/compile_require_late_mark.iyi"
   "bench/fixtures/compile_require_macro_if.iyi"
   "bench/fixtures/compile_top_level.iyi"
   "bench/fixtures/compile_no_top_level.iyi"

@@ -40,7 +40,7 @@ src/compiler/codegen/codegen.iyi 291
 src/compiler/command/daemon.iyi 85
 src/compiler/command/driver.iyi 266
 src/compiler/command/execute.iyi 29
-src/compiler/compiler.iyi 99
+src/compiler/compiler.iyi 101
 src/compiler/foundation/enums.iyi 9
 src/compiler/foundation/errors.iyi 16
 src/compiler/foundation/location.iyi 33
@@ -116,7 +116,7 @@ src/compiler/lower/preempt.iyi 75
 src/compiler/lower/primitives.iyi 150
 # file shrank: the file holds 47 nodes and every one matches; this row was 48 while the file held more
 src/compiler/lower/proc.iyi 47
-src/compiler/lower/program.iyi 113
+src/compiler/lower/program.iyi 115
 # file shrank: the file holds 18 nodes and every one matches; this row was 25 while the file held more
 src/compiler/lower/symbols.iyi 18
 src/compiler/lower/type_id.iyi 31

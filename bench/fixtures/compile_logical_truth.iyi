@@ -106,3 +106,45 @@ say(Box.new.fill &+ 64)
 e = nil || 70
 say(e)
 say(10)
+
+def either(a : Int32, b : Int32) : Int32
+  a || b
+end
+
+def both(a : Int32, b : Int32) : Int32
+  a && b
+end
+
+say(either(3, 4) &+ 48)
+say(both(3, 4) &+ 48)
+say(10)
+
+g = f
+i = 3
+if g || i == 3
+  say(65)
+end
+if g && !(i == 2)
+  say(66)
+else
+  say(67)
+end
+if (m = zero) && m > 0
+  say(68)
+else
+  say(69)
+end
+while g || i < 5
+  i = i &+ 1
+end
+say(i &+ 48)
+say(10)
+
+u = 200.to_u8
+w = u &+ 100
+if w == 44
+  say(89)
+else
+  say(78)
+end
+say(10)

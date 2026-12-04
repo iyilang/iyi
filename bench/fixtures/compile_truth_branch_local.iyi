@@ -1,0 +1,21 @@
+@[Unsafe("fixture declares C functions for the runtime test")]
+# A local first assigned under an `if` is nil-able in hosted (`Int32 | Nil`): `if n` is false when the branch did not
+# run. The codegen pipeline holds it as a bare Int32, so its truth is refused by name rather than taken as a number.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+def f : Bool
+  false
+end
+
+c = f
+if c
+  n = 0
+end
+if n
+  LibC.putchar(65)
+else
+  LibC.putchar(66)
+end
+LibC.putchar(10)

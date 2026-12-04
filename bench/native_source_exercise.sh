@@ -363,6 +363,13 @@ TRUTH_REFUSALS=(
   "compile_ivar_initializer|Error: port limitation: the port does not run the initializer of @x in Cell (1), so it refuses instead of leaving @x zero (no IR is written)"
   "compile_if_union|Error: port limitation: the port has no value for the 'if' in '__crystal_main': its branches give i32 and ptr, and the value is their union (no IR is written)"
   "compile_narrow_literal|Error: port limitation: the port does not lower the u8 literal 200_u8 in '__crystal_main', so it refuses instead of computing it as an Int32 (no IR is written)"
+  "compile_truth_branch_local|Error: port limitation: the port cannot tell whether the condition of 'if' 'n' in '__crystal_main' is a number or a Bool it holds as an integer, so it refuses instead of testing it either way (no IR is written)"
+  "compile_truth_nilable_decl|Error: port limitation: the port cannot tell whether the condition of 'if' 'x' in '__crystal_main' is a number or a Bool it holds as an integer, so it refuses instead of testing it either way (no IR is written)"
+  "compile_truth_inlined_local|Error: port limitation: the port cannot tell whether the condition of 'if' 'k' in '__crystal_main' is a number or a Bool it holds as an integer, so it refuses instead of testing it either way (no IR is written)"
+  "compile_ivar_nilable_zero|Error: port limitation: the port does not run the initializer of @x in Holder (0), so it refuses instead of leaving @x zero (no IR is written)"
+  "compile_narrow_mixed|Error: port limitation: the port cannot lower 'u &+ k' in '__crystal_main': its left side is i8 and its right side the wider i32, and hosted's result has the left side's type (no IR is written)"
+  "compile_cvar_read|Error: port limitation: the port does not lower class variables (@@n in 'Tally#get'), so it refuses instead of running the program without them (no IR is written)"
+  "compile_cvar_pointerof|Error: port limitation: the port does not lower class variables (@@v in 'Slot#ptr'), so it refuses instead of running the program without them (no IR is written)"
 )
 # check_truth_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE with its line in TRUTH_REFUSALS, 1 when it builds it or
 # refuses it in other words.
@@ -501,9 +508,16 @@ build_truth_mutant() {
     cat "$WORK/mut-truth.build.log"; return 2
   fi
 }
+# A mutant that refuses compile_logical_truth (check_logical_truth's 2 once the mutant tool is built) is caught too: the
+# pristine tool builds and runs it.
 check_truth_run_mutant() {
+  local rc=0
   build_truth_mutant || return 2
-  check_logical_truth "$WORK/mut-truth-tool$EXE" mut
+  check_logical_truth "$WORK/mut-truth-tool$EXE" mut || rc=$?
+  if [ "$rc" = 2 ]; then
+    echo "decisive: the mutant refuses compile_logical_truth"; return 1
+  fi
+  return "$rc"
 }
 check_truth_refusal_mutant() {
   build_truth_mutant || return 2
@@ -524,15 +538,21 @@ if [ "$truth_runs" = 1 ]; then
   truth_mutation "\`&&\` runs its right side when the left is false" \
     "@builder.cond_br(cond, right_bb, exit_bb)" "@builder.cond_br(cond, exit_bb, right_bb)" check_truth_run_mutant
   truth_mutation "\`!\` keeps its operand's truth" \
-    "@last = @builder.build_not(truthy(node.exp, value, \"operand of '!'\"))" \
-    "@last = truthy(node.exp, value, \"operand of '!'\")" check_truth_run_mutant
+    "@last = @builder.build_not(condition_value(node.exp, \"operand of '!'\"))" \
+    "@last = condition_value(node.exp, \"operand of '!'\")" check_truth_run_mutant
   truth_mutation "a zero number tests false" \
     "if numeric_operand?(node)
         @builder.const_int(@types.int1, 1)" \
     "if numeric_operand?(node)
         @builder.icmp(IntPredicate::NE, value, @builder.const_int(t, 0))" check_truth_run_mutant
+  truth_mutation "a condition asks \`||\` and \`&&\` for their value, not their truth" \
+    "truth = (tn = @truth_node) ? tn.object_id == node.object_id : false" "truth = false" check_truth_run_mutant
+  truth_mutation "a parameter declared as a number is not one" \
+    "@number_params.includes?(param)" "false" check_truth_run_mutant
+  truth_mutation "an 8-bit value plus a literal is computed as an Int32" \
+    "rhs = @builder.trunc(rhs, lhs.type)" "lhs = @builder.zext(lhs, rhs.type)" check_truth_run_mutant
 else
-  mut_limited=$((mut_limited + 4))
+  mut_limited=$((mut_limited + 7))
   host_limited "native source: the truth and logic run mutations need compile_logical_truth to run (darwin, Linux)"
 fi
 truth_mutation "an integer the pipeline cannot type is tested as a Bool" \
@@ -549,7 +569,7 @@ truth_mutation "a class variable store is dropped" \
   "refuse_class_var(node.target.as(ClassVar), scope_name)" "node.value.accept(self)" \
   check_truth_refusal_mutant compile_cvar_method
 truth_mutation "an instance variable initializer is dropped" \
-  "return if value.nil? || zero_literal?(value)" "return" \
+  "return if value.nil? || value.is_a?(NilLiteral)" "return" \
   check_truth_refusal_mutant compile_ivar_initializer
 truth_mutation "an \`if\` whose branches differ in type gives no value" \
   "elsif !then_val.type.void? && !else_val.type.void?" "elsif false" \
@@ -557,6 +577,28 @@ truth_mutation "an \`if\` whose branches differ in type gives no value" \
 truth_mutation "an 8-bit literal is emitted as an Int32" \
   "elsif kind == NumberKind::I32 || kind == NumberKind::U32" "elsif true" \
   check_truth_refusal_mutant compile_narrow_literal
+truth_mutation "a local first assigned under an \`if\` is taken as a number" \
+  "&& body && top_statement?(body, first)" "&& body" \
+  check_truth_refusal_mutant compile_truth_branch_local
+truth_mutation "a local declared nil-able is classified by the values assigned to it" \
+  "declared = decl.declared_type.to_s" "declared = \"Int32\"" \
+  check_truth_refusal_mutant compile_truth_nilable_decl
+truth_mutation "an inlined method's local is classified in its caller" \
+  "ctx.method_local_allocas[mvname] = ptr" "ctx.method_local_allocas[mvname] = ptr
+            note_slot_kind(ptr, mvname, b_locals, b_def.body)" \
+  check_truth_refusal_mutant compile_truth_inlined_local
+truth_mutation "a zero initializer of a nil-able instance variable is taken as done" \
+  "(declared.empty? || [" "(true || [" \
+  check_truth_refusal_mutant compile_ivar_nilable_zero
+truth_mutation "an 8-bit value plus a wider local is narrowed silently" \
+  "unless node.args[0].is_a?(NumberLiteral)" "unless true" \
+  check_truth_refusal_mutant compile_narrow_mixed
+truth_mutation "a class variable read gives no value" \
+  "refuse_class_var(node, scope_name)" "return false" \
+  check_truth_refusal_mutant compile_cvar_read
+truth_mutation "a pointer to a class variable is not taken" \
+  "refuse_class_var(exp.as(ClassVar), scope_name)" "return false" \
+  check_truth_refusal_mutant compile_cvar_pointerof
 
 # (c) the native linker writes no code signature: codesign must reject the executable it builds.
 check_unsigned_executable() {

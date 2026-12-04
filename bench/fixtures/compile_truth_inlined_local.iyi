@@ -1,0 +1,18 @@
+@[Unsafe("fixture declares C functions for the runtime test")]
+# A local of a method that takes a block is lowered inside its caller, which does not know what it holds: `if k` on
+# its Int32 slot is refused by name rather than tested as a number or as a Bool.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+def twice(&)
+  k = 0
+  if k
+    LibC.putchar(65)
+  end
+  yield
+  yield
+end
+
+twice { LibC.putchar(66) }
+LibC.putchar(10)

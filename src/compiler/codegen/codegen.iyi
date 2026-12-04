@@ -205,14 +205,21 @@ class InlinedBlockCallCollector < Visitor
   end
 end
 
+# A body's locals: the first node naming each (`vars`), the values assigned to each (`assigns`), the first
+# assignment or initialised declaration of each (`firsts`, the Assign or TypeDeclaration node itself) and the
+# declaration of each (`decls`).
 class LocalVarCollector < Visitor
   getter vars : Hash(String, ASTNode)
   getter assigns : Hash(String, Array(ASTNode))
+  getter firsts : Hash(String, ASTNode)
+  getter decls : Hash(String, TypeDeclaration)
   getter excluded : Set(String)
 
   def initialize(@excluded : Set(String))
     @vars = Hash(String, ASTNode).new
     @assigns = Hash(String, Array(ASTNode)).new
+    @firsts = Hash(String, ASTNode).new
+    @decls = Hash(String, TypeDeclaration).new
   end
 
   def visit(node : Assign) : Bool
@@ -220,6 +227,7 @@ class LocalVarCollector < Visitor
       v = node.target.as(Var)
       unless @excluded.includes?(v.name)
         @vars[v.name] ||= node.value
+        @firsts[v.name] ||= node
         list = @assigns[v.name]? || [] of ASTNode
         list << node.value
         @assigns[v.name] = list
@@ -233,6 +241,8 @@ class LocalVarCollector < Visitor
       v = node.var.as(Var)
       unless @excluded.includes?(v.name)
         @vars[v.name] ||= node
+        @decls[v.name] ||= node
+        @firsts[v.name] ||= node if node.value
       end
     end
     true
@@ -363,14 +373,17 @@ end
 
 # A class body's variable initializer, which this pipeline does not run: an instance variable's (`@x : Int32 = 1`,
 # `property x : Int32 = 1`) or a class variable's (`@@c = 5`, refused as every class variable is). An object starts
-# zeroed, so a zero-literal instance variable initializer stores what is already there; any other is refused by name,
-# as leaving it out ran the program without it.
+# zeroed, so `nil`, and a zero initializer of a plain number, Bool or Char, stores what is already there; any other
+# is refused by name, as leaving it out ran the program without it. A zeroed nil-able or union field is nil, where
+# hosted's `@x : Int32? = 0` holds 0.
 def check_body_initializer(type_name : String, exp : ASTNode, in_property : Bool = false) : Nil
   if exp.is_a?(Call) && ["property", "getter", "setter"].includes?(exp.as(Call).name)
     exp.as(Call).args.each { |arg| check_body_initializer(type_name, arg, true) }
     return
   end
+  declared = ""
   target, value = if exp.is_a?(TypeDeclaration)
+                    declared = exp.as(TypeDeclaration).declared_type.to_s
                     {exp.as(TypeDeclaration).var, exp.as(TypeDeclaration).value}
                   elsif exp.is_a?(Assign)
                     {exp.as(Assign).target, exp.as(Assign).value}
@@ -381,12 +394,14 @@ def check_body_initializer(type_name : String, exp : ASTNode, in_property : Bool
     refuse_class_var(target.as(ClassVar), "the body of #{type_name}")
   end
   return unless target.is_a?(InstanceVar) || (in_property && target.is_a?(Var))
-  return if value.nil? || zero_literal?(value)
+  return if value.nil? || value.is_a?(NilLiteral)
+  # With no declared type, the zero literal alone gives the field its plain type.
+  return if zero_literal?(value) && (declared.empty? || ["Int8", "Int16", "Int32", "Int64", "Int128", "UInt8", "UInt16", "UInt32", "UInt64", "UInt128", "Float32", "Float64", "Char", "Bool"].includes?(declared))
   name = target.is_a?(InstanceVar) ? target.as(InstanceVar).name : "@#{target.as(Var).name}"
   refuse_port("port limitation: the port does not run the initializer of #{name} in #{type_name} (#{value}), so it refuses instead of leaving #{name} zero (no IR is written)")
 end
 
-# A literal whose value is all zero bits: `0`, `0.0`, `false`, `nil`, `'\0'`.
+# A number, Bool or Char literal whose value is all zero bits: `0`, `0.0`, `false`, `'\0'`.
 def zero_literal?(node : ASTNode) : Bool
   if node.is_a?(NumberLiteral)
     text = node.as(NumberLiteral).value.delete('_')
@@ -396,7 +411,7 @@ def zero_literal?(node : ASTNode) : Bool
   elsif node.is_a?(CharLiteral)
     node.as(CharLiteral).value.ord == 0
   else
-    node.is_a?(NilLiteral)
+    false
   end
 end
 
@@ -701,6 +716,7 @@ pub class CodeGenVisitor < Visitor
   property block_methods : Hash(String, Def)
   property constructed_classes : Set(String)
   property current_inlined_block : InlinedBlockContext?
+  property truth_node : ASTNode?
   property inlined_block_contexts : Array(InlinedBlockContext)
   property inlined_block_index : Int32
   property lib_funs : Hash(Tuple(String, String), Tuple(String, IrType, Bool))
@@ -741,6 +757,7 @@ pub class CodeGenVisitor < Visitor
     @block_methods = Hash(String, Def).new
     @constructed_classes = Set(String).new
     @current_inlined_block = nil
+    @truth_node = nil
     @inlined_block_contexts = [] of InlinedBlockContext
     @inlined_block_index = 0
     @lib_funs = Hash(Tuple(String, String), Tuple(String, IrType, Bool)).new
@@ -759,6 +776,7 @@ pub class CodeGenVisitor < Visitor
     @loop_continue_blocks = [] of Block
     @int_slots = Set(Value).new
     @bool_slots = Set(Value).new
+    @number_params = Set(Value).new
   end
 
   def proc_type : IrType
@@ -967,16 +985,44 @@ pub class CodeGenVisitor < Visitor
   NUMBER_TYPES         = ["Int8", "Int16", "Int32", "Int64", "Int128", "UInt8", "UInt16", "UInt32", "UInt64", "UInt128", "Float32", "Float64", "Char"]
   BOOL_OPERATORS       = ["==", "!=", "<", "<=", ">", ">=", "nil?", "is_a?"]
 
-  # Records what a local's slot holds when every value assigned to it says so: numbers (`@int_slots`) or Bools
-  # (`@bool_slots`). truthy reads it for a local whose slot is an integer. A function's or method's locals are
-  # noted as their slots are allocated, in order, so a value that is another local reads the slot noted before it.
-  def note_slot_kind(slot : Value, assigns : Array(ASTNode)) : Nil
-    values = assigns.map { |a| a.is_a?(TypeDeclaration) ? (a.as(TypeDeclaration).value || a) : a }
+  # Records what a local's slot holds, numbers (`@int_slots`) or Bools (`@bool_slots`), when it is certain: the
+  # local's first assignment (or initialised declaration) is a statement of the body itself, so it has run before
+  # any read, and the declared type, or else every value assigned to it, says so. A local first assigned under an
+  # `if`, a loop or a block is nil-able in hosted (`Int32 | Nil`), and one declared nil-able or as a union is never
+  # a number, so neither is noted and truthy refuses it by name. truthy reads this for a local whose slot is an
+  # integer. A function's or method's locals are noted as their slots are allocated, in order, so a value that is
+  # another local reads the slot noted before it.
+  def note_slot_kind(slot : Value, name : String, locals : LocalVarCollector, body : ASTNode?) : Nil
+    return unless (first = locals.firsts[name]?) && body && top_statement?(body, first)
+    if decl = locals.decls[name]?
+      declared = decl.declared_type.to_s
+      if NUMBER_TYPES.includes?(declared)
+        @int_slots.add(slot)
+      elsif declared == "Bool"
+        @bool_slots.add(slot)
+      end
+      return
+    end
+    return unless values = locals.assigns[name]?
     if values.all? { |v| numeric_operand?(v) }
       @int_slots.add(slot)
     elsif values.all? { |v| bool_operand?(v) }
       @bool_slots.add(slot)
     end
+  end
+
+  # Whether `node` is the body itself or one of its statements (by identity, not by equal text).
+  def top_statement?(body : ASTNode, node : ASTNode) : Bool
+    if body.is_a?(Expressions)
+      body.as(Expressions).expressions.any? { |e| e.object_id == node.object_id }
+    else
+      body.object_id == node.object_id
+    end
+  end
+
+  # A parameter declared as a number (`a : Int32`) is one. An unrestricted one is not: this pipeline guesses `Int32`.
+  def note_param_kind(value : Value, restriction : ASTNode?) : Nil
+    @number_params.add(value) if restriction && NUMBER_TYPES.includes?(restriction.to_s)
   end
 
   # The slot a local is read from, as visit(Var) reads it; nil for a closure's captured local or a parameter.
@@ -1028,7 +1074,14 @@ pub class CodeGenVisitor < Visitor
     elsif node.is_a?(InstanceVar)
       NUMBER_TYPES.includes?(field_type(node.as(InstanceVar)) || "")
     elsif node.is_a?(Var)
-      (slot = local_slot(node.as(Var).name)) ? @int_slots.includes?(slot) : false
+      name = node.as(Var).name
+      if slot = local_slot(name)
+        @int_slots.includes?(slot)
+      elsif !@closure_env_slots.has_key?(name) && (param = @param_values[name]?)
+        @number_params.includes?(param)
+      else
+        false
+      end
     elsif node.is_a?(Assign)
       numeric_operand?(node.as(Assign).value)
     elsif node.is_a?(Expressions)
@@ -1582,20 +1635,12 @@ pub class CodeGenVisitor < Visitor
     end
   end
 
-  def collect_local_vars(body : ASTNode?, excluded : Set(String)) : Hash(String, ASTNode)
+  def collect_locals(body : ASTNode?, excluded : Set(String)) : LocalVarCollector
     collector = LocalVarCollector.new(excluded)
     if b = body
       b.accept(collector)
     end
-    collector.vars
-  end
-
-  def collect_local_assigns(body : ASTNode?, excluded : Set(String)) : Hash(String, Array(ASTNode))
-    collector = LocalVarCollector.new(excluded)
-    if b = body
-      b.accept(collector)
-    end
-    collector.assigns
+    collector
   end
 
   # A local's slot type comes from its assignments. The first value that is
@@ -1700,6 +1745,7 @@ pub class CodeGenVisitor < Visitor
       p = fn.param(i)
       fn.name_param(p, arg.name)
       @param_values[arg.name] = p
+      note_param_kind(p, arg.restriction)
       excluded_names.add(arg.name)
       arg_tname = if r = arg.restriction
                     r.to_s
@@ -1710,8 +1756,9 @@ pub class CodeGenVisitor < Visitor
       i = i + 1
     end
 
-    local_vars = collect_local_vars(node.body, excluded_names)
-    local_assigns = collect_local_assigns(node.body, excluded_names)
+    local_info = collect_locals(node.body, excluded_names)
+    local_vars = local_info.vars
+    local_assigns = local_info.assigns
 
     # First pass: infer all variable type names
     local_vars.each do |vname, vnode|
@@ -1760,7 +1807,7 @@ pub class CodeGenVisitor < Visitor
           set_align(ptr, 4)
         end
         @vars[vname] = ptr
-        note_slot_kind(ptr, local_assigns[vname]? || [vnode] of ASTNode)
+        note_slot_kind(ptr, vname, local_info, node.body)
       end
 
       # 1b. Proc literal temporary allocas
@@ -1802,8 +1849,9 @@ pub class CodeGenVisitor < Visitor
           end
 
           # 2c. Inlined method local variables
-          m_locals = collect_local_vars(b_def.body, Set(String).new)
-          m_assigns = collect_local_assigns(b_def.body, Set(String).new)
+          b_locals = collect_locals(b_def.body, Set(String).new)
+          m_locals = b_locals.vars
+          m_assigns = b_locals.assigns
           m_locals.each do |mvname, mvnode|
             next if ctx.method_param_allocas.has_key?(mvname)
             mv_tname = local_slot_type(mvname, m_assigns[mvname]? || [mvnode] of ASTNode)
@@ -2243,6 +2291,7 @@ pub class CodeGenVisitor < Visitor
       p_val = proc_fn.param(is_closure ? aidx + 1 : aidx)
       proc_fn.name_param(p_val, a.name)
       @param_values[a.name] = p_val
+      note_param_kind(p_val, a.restriction)
       @var_type_names[a.name] = a.restriction ? a.restriction.to_s : "Int32"
     end
 
@@ -2449,21 +2498,29 @@ pub class CodeGenVisitor < Visitor
 
   # `!a`: true when `a` is false (truthy).
   def visit(node : Not) : Bool
-    old_needs = @needs_value
-    @needs_value = true
-    value = operand_value(node.exp, "operand of '!'")
-    @needs_value = old_needs
-    @last = @builder.build_not(truthy(node.exp, value, "operand of '!'"))
+    @last = @builder.build_not(condition_value(node.exp, "operand of '!'"))
     @terminated = false
     false
   end
 
+  # The truth of a condition (`if`, `while`, `!`) as an `i1`. Only its truth is asked, so a `&&` or `||` there joins
+  # the truth of its two sides (emit_logical), which needs no value of their union.
+  def condition_value(cond : ASTNode, role : String) : Value
+    old_needs = @needs_value
+    @needs_value = true
+    @truth_node = cond
+    value = operand_value(cond, role)
+    @truth_node = nil
+    @needs_value = old_needs
+    truthy(cond, value, role)
+  end
+
   def visit(node : Or) : Bool
-    emit_logical(node.left, node.right, true)
+    emit_logical(node, node.left, node.right, true)
   end
 
   def visit(node : And) : Bool
-    emit_logical(node.left, node.right, false)
+    emit_logical(node, node.left, node.right, false)
   end
 
   # `a || b` and `a && b`, and the `a ||= b` and `a &&= b` the normaliser writes as `a || (a = b)` and
@@ -2472,15 +2529,20 @@ pub class CodeGenVisitor < Visitor
   # (truthy); `||` keeps it when it is true and runs the right side otherwise, `&&` runs the right side only when it
   # is true and keeps it otherwise. A `nil` left side is never true, and its type drops out of `||`'s, as hosted
   # filters it. Two sides of different IR types have a union type in hosted, which this pipeline has no value for,
-  # so a value asked of them is refused by name.
-  def emit_logical(left : ASTNode, right : ASTNode, is_or : Bool) : Bool
+  # so a value asked of them is refused by name. A condition (`@truth_node`, set by condition_value) asks only for
+  # the truth: the `i1` of each side's truthy is joined instead, and each side is a condition in turn.
+  def emit_logical(node : ASTNode, left : ASTNode, right : ASTNode, is_or : Bool) : Bool
     return false unless fn = @current_fn
     op = is_or ? "||" : "&&"
     needs = @needs_value
+    truth = (tn = @truth_node) ? tn.object_id == node.object_id : false
+    @truth_node = nil
     if left.is_a?(NilLiteral)
       if is_or
         @last = nil
+        @truth_node = right if truth
         right.accept(self)
+        @truth_node = nil
       else
         @last = @builder.const_null_pointer
         @terminated = false
@@ -2488,8 +2550,11 @@ pub class CodeGenVisitor < Visitor
       return false
     end
     @needs_value = true
+    @truth_node = left if truth
     left_val = operand_value(left, "left side of '#{op}'")
+    @truth_node = nil
     cond = truthy(left, left_val, "left side of '#{op}'")
+    left_val = cond if truth
     left_end = @builder.insert_block
     right_bb = fn.append_basic_block(is_or ? "or_else" : "and_then")
     exit_bb = fn.append_basic_block(is_or ? "or_exit" : "and_exit")
@@ -2502,10 +2567,18 @@ pub class CodeGenVisitor < Visitor
     @builder.position_at_end(right_bb)
     @terminated = false
     @last = nil
+    @truth_node = right if truth
     right.accept(self)
+    @truth_node = nil
     @needs_value = needs
     right_terminated = @terminated
     right_val = @last
+    if truth && !right_terminated
+      unless rv = right_val
+        refuse_port("port limitation: the port cannot type the right side of '#{op}' '#{operand_text(right)}' in #{scope_name}, so it refuses instead of leaving the block unterminated (no IR is written)")
+      end
+      right_val = truthy(right, rv, "right side of '#{op}'")
+    end
     right_end = @builder.insert_block || right_bb
     @builder.br(exit_bb) unless right_terminated
 
@@ -2540,7 +2613,7 @@ pub class CodeGenVisitor < Visitor
     then_bb = fn.append_basic_block("then")
     else_bb = fn.append_basic_block("else")
 
-    cond_val = truthy(node.cond, operand_value(node.cond, "condition of 'if'"), "condition of 'if'")
+    cond_val = condition_value(node.cond, "condition of 'if'")
     @builder.cond_br(cond_val, then_bb, else_bb)
 
     if node.else.nil? || node.else.is_a?(Nop)
@@ -2653,7 +2726,7 @@ pub class CodeGenVisitor < Visitor
 
     @builder.position_at_end(while_bb)
     @terminated = false
-    cond_val = truthy(node.cond, operand_value(node.cond, "loop condition"), "loop condition")
+    cond_val = condition_value(node.cond, "loop condition")
     @builder.cond_br(cond_val, body_bb, fail_bb)
 
     @builder.position_at_end(body_bb)
@@ -4062,7 +4135,14 @@ pub class CodeGenVisitor < Visitor
         is_float = (lhs.type.to_s == "double" || lhs.type.to_s == "float")
         is_signed = true
         if lhs.type.int? && rhs.type.int?
-          if lhs.type.int_width < rhs.type.int_width
+          if lhs.type.int_width < rhs.type.int_width && (ARITHMETIC_OPERATORS.includes?(node.name) || node.name == "&" || node.name == "|" || node.name == "^")
+            # Hosted's result has the left side's type (`200.to_u8 &+ 100` is a UInt8, 44): a number literal on the
+            # right is that type too. Widening the left gave a wider result (300); any other right side is refused.
+            unless node.args[0].is_a?(NumberLiteral)
+              refuse_port("port limitation: the port cannot lower '#{operand_text(obj)} #{node.name} #{operand_text(node.args[0])}' in #{scope_name}: its left side is #{lhs.type} and its right side the wider #{rhs.type}, and hosted's result has the left side's type (no IR is written)")
+            end
+            rhs = @builder.trunc(rhs, lhs.type)
+          elsif lhs.type.int_width < rhs.type.int_width
             lhs = @builder.zext(lhs, rhs.type)
           elsif rhs.type.int_width < lhs.type.int_width
             rhs = @builder.zext(rhs, lhs.type)
@@ -4347,12 +4427,14 @@ def emit_custom_types_code(cg : CodeGenVisitor) : Nil
           byval_args << {aidx, a, a_info}
         else
           cg.param_values[a.name] = init_fn.param(aidx + 1)
+          cg.note_param_kind(init_fn.param(aidx + 1), a.restriction)
           excluded_names.add(a.name)
         end
       end
 
-      m_locals = cg.collect_local_vars(init_def.body, excluded_names)
-      m_assigns = cg.collect_local_assigns(init_def.body, excluded_names)
+      m_info = cg.collect_locals(init_def.body, excluded_names)
+      m_locals = m_info.vars
+      m_assigns = m_info.assigns
       m_locals.each do |vname, vnode|
         cg.var_type_names[vname] = cg.local_slot_type(vname, m_assigns[vname]? || [vnode] of ASTNode)
       end
@@ -4381,7 +4463,7 @@ def emit_custom_types_code(cg : CodeGenVisitor) : Nil
           ptr = builder.alloca(lt, vname)
           set_align(ptr, cg.align_of_type(vt))
           cg.vars[vname] = ptr
-          cg.note_slot_kind(ptr, m_assigns[vname]? || [vnode] of ASTNode)
+          cg.note_slot_kind(ptr, vname, m_info, init_def.body)
         end
 
         m_struct_calls.each do |sname|
@@ -4721,13 +4803,15 @@ def emit_custom_types_code(cg : CodeGenVisitor) : Nil
           byval_args << {aidx, a, a_info}
         else
           cg.param_values[a.name] = m_fn.param(aidx + 1)
+          cg.note_param_kind(m_fn.param(aidx + 1), a.restriction)
           excluded_names.add(a.name)
         end
       end
 
       # Local variables
-      m_locals = cg.collect_local_vars(mdef.body, excluded_names)
-      m_assigns = cg.collect_local_assigns(mdef.body, excluded_names)
+      m_info = cg.collect_locals(mdef.body, excluded_names)
+      m_locals = m_info.vars
+      m_assigns = m_info.assigns
       m_locals.each do |vname, vnode|
         cg.var_type_names[vname] = cg.local_slot_type(vname, m_assigns[vname]? || [vnode] of ASTNode)
       end
@@ -4758,7 +4842,7 @@ def emit_custom_types_code(cg : CodeGenVisitor) : Nil
           ptr = builder.alloca(lt, vname)
           set_align(ptr, cg.align_of_type(vt))
           cg.vars[vname] = ptr
-          cg.note_slot_kind(ptr, m_assigns[vname]? || [vnode] of ASTNode)
+          cg.note_slot_kind(ptr, vname, m_info, mdef.body)
         end
 
         # Struct call temporaries

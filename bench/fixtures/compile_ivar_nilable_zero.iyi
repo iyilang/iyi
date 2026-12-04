@@ -1,0 +1,21 @@
+@[Unsafe("fixture declares C functions for the runtime test")]
+# A zero initializer on a nil-able instance variable: hosted's `@x` holds 0, which is true, where a zeroed field of
+# the codegen pipeline is nil. Only a plain number, Bool or Char field may take its zero initializer as already done.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+class Holder
+  @x : Int32? = 0
+
+  def test : Int32
+    if @x
+      65
+    else
+      66
+    end
+  end
+end
+
+LibC.putchar(Holder.new.test)
+LibC.putchar(10)

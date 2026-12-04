@@ -1,0 +1,22 @@
+@[Unsafe("fixture declares C functions for the runtime test")]
+# A pointer to a class variable, taken in a method emitted before any store to it: refused by name, as the codegen
+# pipeline keeps no storage of the class's own for it.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+class Slot
+  def self.ptr : Pointer(Int32?)
+    pointerof(@@v)
+  end
+
+  def self.set : Nil
+    @@v = 3
+  end
+end
+
+Slot.set
+if v = Slot.ptr.value
+  LibC.putchar(v &+ 62)
+end
+LibC.putchar(10)

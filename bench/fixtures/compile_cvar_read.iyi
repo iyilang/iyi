@@ -1,0 +1,22 @@
+@[Unsafe("fixture declares C functions for the runtime test")]
+# A class variable read in a method emitted before any store to it: refused by name at the read, as the codegen
+# pipeline keeps no storage of the class's own for it.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+class Tally
+  def self.get : Int32?
+    @@n
+  end
+
+  def self.set : Nil
+    @@n = 4
+  end
+end
+
+Tally.set
+if v = Tally.get
+  LibC.putchar(v &+ 61)
+end
+LibC.putchar(10)

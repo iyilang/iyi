@@ -1,0 +1,22 @@
+@[Unsafe("fixture declares C functions for the runtime test")]
+# A local declared nil-able (`x : Int32? = nil`) is never a number to the truth test, even when every later value
+# assigned to it is: `if x` is false when the assignment did not run. Refused by name, as the pipeline holds it as an
+# Int32.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+def f : Bool
+  false
+end
+
+x : Int32? = nil
+if f
+  x = 3
+end
+if x
+  LibC.putchar(65)
+else
+  LibC.putchar(66)
+end
+LibC.putchar(10)

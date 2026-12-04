@@ -1,0 +1,16 @@
+@[Unsafe("fixture declares C functions for the runtime test")]
+# A UInt8 plus a wider Int32 local: hosted's result is a UInt8 (`200 &+ 100` wraps to 44). The codegen pipeline has
+# no way to narrow a value it cannot see, so it refuses by name instead of computing it as an Int32 (300).
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+u = 200.to_u8
+k = 100
+w = u &+ k
+if w == 44
+  LibC.putchar(89)
+else
+  LibC.putchar(78)
+end
+LibC.putchar(10)

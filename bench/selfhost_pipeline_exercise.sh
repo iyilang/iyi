@@ -725,7 +725,7 @@ if [ "$table_ok" -eq 1 ]; then
     echo "  table floor left as it is: its rows are darwin's"
   elif [ "${SELFHOST_PIPELINE_RAISE:-0}" = "1" ]; then
     : > "$TFLOOR.new"
-    echo "# selfhost pipeline table floor: <root> <defs reached by the body typer> <defs typed with no refusal> <defs lowered with no refusal>. A count may only rise. Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh." >> "$TFLOOR.new"
+    echo "# selfhost pipeline table floor: <root> <defs reached by the body typer> <defs typed with no refusal> <defs lowered with no refusal> <defs the lowering probes>. A count may only rise. Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh." >> "$TFLOOR.new"
     for root in $ROOTS; do
       if [ "$SKIP_COMPILE_NATIVE" -eq 1 ] && [ "$root" = "$COMPILE_NATIVE_ROOT" ]; then
         awk '$1 == "compile_native" {print}' "$TFLOOR" >> "$TFLOOR.new"
@@ -735,26 +735,33 @@ if [ "$table_ok" -eq 1 ]; then
       r="$(table_value "$name" defs-reached)"
       c="$(table_value "$name" defs-typed-clean)"
       l="$(table_value "$name" defs-lowered-clean)"
+      p="$(table_value "$name" defs-probed)"
       pr="$(awk -v n="$name" '$1 == n { print $2 }' "$TFLOOR" 2>/dev/null)"
       pc="$(awk -v n="$name" '$1 == n { print $3 }' "$TFLOOR" 2>/dev/null)"
       pl="$(awk -v n="$name" '$1 == n { print $4 }' "$TFLOOR" 2>/dev/null)"
+      pp="$(awk -v n="$name" '$1 == n { print $5 }' "$TFLOOR" 2>/dev/null)"
       [ "${pr:-0}" -gt "$r" ] && r="$pr"
       [ "${pc:-0}" -gt "$c" ] && c="$pc"
       [ "${pl:-0}" -gt "${l:-0}" ] && l="$pl"
-      echo "$name $r $c ${l:-0}" >> "$TFLOOR.new"
+      [ "${pp:-0}" -gt "${p:-0}" ] && p="$pp"
+      echo "$name $r $c ${l:-0} ${p:-0}" >> "$TFLOOR.new"
     done
     mv "$TFLOOR.new" "$TFLOOR"
     echo "  table floor written"
   fi
   tbad=0
-  while read -r name fr fc fl; do
+  while read -r name fr fc fl fp; do
     case "$name" in ""|\#*) continue ;; esac
     if [ "$SKIP_COMPILE_NATIVE" -eq 1 ] && [ "$name" = compile_native ]; then continue; fi
     gr="$(table_value "$name" defs-reached)"
     gc="$(table_value "$name" defs-typed-clean)"
     gl="$(table_value "$name" defs-lowered-clean)"
-    if [ "${gr:-0}" -lt "$fr" ] || [ "${gc:-0}" -lt "$fc" ] || [ "${gl:-0}" -lt "${fl:-0}" ]; then
-      echo "  $name: table count FALLS below the floor (reached ${gr:-none} < $fr, clean ${gc:-none} < $fc or lowered ${gl:-none} < ${fl:-0})"
+    gp="$(table_value "$name" defs-probed)"
+    if [ "${gr:-0}" -lt "$fr" ] || [ "${gc:-0}" -lt "$fc" ] || [ "${gl:-0}" -lt "${fl:-0}" ] || [ "${gp:-0}" -lt "${fp:-0}" ]; then
+      echo "  $name: table count FALLS below the floor (reached ${gr:-none} < $fr, clean ${gc:-none} < $fc, lowered ${gl:-none} < ${fl:-0} or probed ${gp:-none} < ${fp:-0})"
+      tbad=$((tbad + 1))
+    elif [ "${gl:-0}" -gt "${gp:-0}" ]; then
+      echo "  $name: more defs lowered clean (${gl:-none}) than probed (${gp:-none})"
       tbad=$((tbad + 1))
     fi
   done < "$TFLOOR"
@@ -2002,6 +2009,38 @@ if yield_table_check; then
   echo "    unmutated: pass"
   prove_mutation "the table probes a noncapturing yielding def" "$PROGRAM_SRC" \
     'next if noncapturing_yield?(d)' 'next if false' -- yield_table_check || status=1
+else
+  echo "    unmutated: FAIL"
+  status=1
+fi
+
+# `defs-probed` counts the labels the lowering probes; it is the denominator of defs-lowered-clean. On hello, with no
+# lowering refusal, the two must be equal and nonzero. A probed count that drops its labels, or a clean count that
+# takes in a noncapturing yielding def the probe skips, breaks the equality.
+probed_table_check() {
+  build_tool "$TOOL_SRC" "$WORK/probed_tool" || return 2
+  run_table_probe "$WORK/probed_tool$EXE" "$REPO_NATIVE/samples/iyi/hello.iyi" probed_hello yes || return 2
+  awk '$1 == "table:" && $2 == "hello" && $3 ~ /^defs-lowered-clean=/ {
+         line = 1
+         for (i = 3; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] }
+       }
+       END {
+         if (!line) exit 2
+         exit !(v["lowering-refusal-sites"] == 0 && v["defs-probed"] > 0 && v["defs-probed"] == v["defs-lowered-clean"])
+       }' "$WORK/probed_hello.log"
+  case $? in
+    0) return 0 ;;
+    2) echo "  INVALID: probed table probe emitted no lowering summary" >&2; cat "$WORK/probed_hello.log" >&2; return 2 ;;
+    *) grep '^table: hello defs-lowered-clean=' "$WORK/probed_hello.log" >&2; return 1 ;;
+  esac
+}
+echo "  the probed-def count matches the clean count on hello:"
+if probed_table_check; then
+  echo "    unmutated: pass"
+  prove_mutation "the probed count drops its labels" "$PROGRAM_SRC" \
+    '    probed_label[instance_label(d, inst.self_type, inst.arg_types)] = true' '    nil' -- probed_table_check || status=1
+  prove_mutation "the clean count takes in a noncapturing yielding def" "$PROGRAM_SRC" \
+    'next if noncapturing_yield?(inst.definition)' 'next if false' -- probed_table_check || status=1
 else
   echo "    unmutated: FAIL"
   status=1

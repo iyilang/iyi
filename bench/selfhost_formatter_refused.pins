@@ -170,6 +170,13 @@ bench/fixtures/lowprim_float_to_int_overflow.iyi
 bench/fixtures/lowprim_malloc_program_atomic.iyi
 bench/fixtures/lowprim_malloc_program_fallback.iyi
 bench/fixtures/lowprim_malloc_program_full.iyi
+bench/fixtures/lowprim_mul_mixed.iyi
+bench/fixtures/lowprim_mul_mixed_boundary.iyi
+bench/fixtures/lowprim_mul_mixed_inner_overflow.iyi
+bench/fixtures/lowprim_mul_mixed_negative.iyi
+bench/fixtures/lowprim_mul_mixed_negative_overflow.iyi
+bench/fixtures/lowprim_mul_mixed_positive_overflow.iyi
+bench/fixtures/lowprim_mul_mixed_wide_overflow.iyi
 bench/fixtures/lowprim_tuple_metaclass.iyi
 bench/fixtures/lowprim_tuple_narrowed.iyi
 bench/fixtures/lowwait_proc_c_field.iyi

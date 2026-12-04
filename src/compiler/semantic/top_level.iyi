@@ -218,6 +218,16 @@ pub abstract class Type
     nil
   end
 
+  # A class body's two registrations (hosted top_level_visitor.cr 222-226 and force_add_subclass): at the
+  # declaration only a generic instance's generic type takes the class; after the body, the superclass.
+  def register_declared_subclass(sub : Type) : Nil
+    nil
+  end
+
+  def register_subclass_after_body(sub : Type) : Nil
+    register_subclass(sub)
+  end
+
   def ==(other : Type) : Bool
     return true if object_id == other.object_id
     full_name == other.full_name
@@ -1258,13 +1268,15 @@ pub abstract class ClassType < ModuleType
     @struct ? "struct" : "class"
   end
 
-  def set_superclass(sc : Type?, display_name : String? = nil) : Nil
+  # *register* false leaves the subclass list to the caller: a class body registers its class only
+  # after the body (hosted top_level_visitor.cr force_add_subclass), which orders the type ids.
+  def set_superclass(sc : Type?, display_name : String? = nil, register : Bool = true) : Nil
     @program.bump_shape
     @superclass = sc
     @superclass_display = display_name || (sc ? sc.to_s : nil)
     if sc
       @parents << sc
-      sc.register_subclass(self)
+      sc.register_subclass(self) if register
     end
   end
 end
@@ -4374,6 +4386,7 @@ pub class TopLevelVisitor < Visitor
     # Superclass handling
     superclass : Type? = nil
     superclass_display : String? = nil
+    subclass_of : Type? = nil
     if sc_node = node.superclass
       if sc_node.is_a?(Generic)
         g = sc_node.as(Generic)
@@ -4427,7 +4440,12 @@ pub class TopLevelVisitor < Visitor
         raise("can't extend non-abstract struct #{sc_cls.full_name}")
       end
 
-      type.set_superclass(superclass, superclass_display)
+      # Hosted adds the class to its superclass's subclasses after the body (top_level_visitor.cr
+      # force_add_subclass), so a class nested in the body comes first in the list and in the type
+      # ids; only a generic instance's generic type takes it here (top_level_visitor.cr 222-226).
+      type.set_superclass(superclass, superclass_display, false)
+      subclass_of = superclass
+      superclass.register_declared_subclass(type)
       if node.superclass.is_a?(Generic)
         type.superclass_node = node.superclass.as(Generic)
         type.superclass_scope = @current_type
@@ -4462,6 +4480,9 @@ pub class TopLevelVisitor < Visitor
     @program.type_bodies << TypeBody.new(type, node.body, @program.current_imports)
     @derive_owners << node
     node.body.accept(self)
+    if parent = subclass_of
+      parent.register_subclass_after_body(type)
+    end
     @derive_owners.pop
     @current_type = old_type
     false

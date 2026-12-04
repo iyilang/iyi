@@ -220,6 +220,15 @@ pub class GenericClassInstanceType < GenericInstanceType
     nil
   end
 
+  def register_declared_subclass(sub : Type) : Nil
+    @generic_type.register_subclass(sub)
+  end
+
+  def register_subclass_after_body(sub : Type) : Nil
+    @subclasses << sub
+    nil
+  end
+
   # The modules and traits this instance includes: what its generic type includes now,
   # each at this instance's arguments, in the generic's order. The hosted include reaches
   # every existing instance (GenericType#include, each_instantiated_type), so an impl

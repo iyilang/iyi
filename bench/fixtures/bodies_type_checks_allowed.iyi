@@ -41,6 +41,37 @@ class TcInside
   end
 end
 
+class TcReopen
+  private class Inn
+    def inner : Int32
+      1
+    end
+  end
+
+  private module Mod
+    def self.mm : Int32
+      2
+    end
+  end
+
+  def self.run : Int32
+    Inn.new.more + Mod.extra
+  end
+end
+
+# A definition's own name reaches a private item: reopening is not a reference.
+class TcReopen::Inn
+  def more : Int32
+    40
+  end
+end
+
+module TcReopen::Mod
+  def self.extra : Int32
+    mm + 30
+  end
+end
+
 class TcPrev
   def initialize(@v : Int32)
   end
@@ -171,3 +202,4 @@ virt = 1 > 0 ? TcPrevVirtKid.new : TcPrevVirt.new
 puts virt.p
 base = 1 > 2 ? TcPrevVirtKid.new : TcPrevVirt.new
 puts base.p
+puts TcReopen.run

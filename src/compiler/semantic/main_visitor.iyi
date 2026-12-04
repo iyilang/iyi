@@ -2222,10 +2222,10 @@ pub class MainVisitor < TypeNodeHost
         collect_initializers(expanded, owner, ivars, owners, cvars)
       end
     elsif node.is_a?(ClassDef)
-      t = @program.lookup_type_path?(node.as(ClassDef).name, owner)
+      t = @program.lookup_type_path_any?(node.as(ClassDef).name, owner)
       collect_initializers(node.as(ClassDef).body, t.as(ModuleType), ivars, owners, cvars) if t.is_a?(ModuleType)
     elsif node.is_a?(ModuleDef)
-      t = @program.lookup_type_path?(node.as(ModuleDef).name, owner)
+      t = @program.lookup_type_path_any?(node.as(ModuleDef).name, owner)
       collect_initializers(node.as(ModuleDef).body, t.as(ModuleType), ivars, owners, cvars) if t.is_a?(ModuleType)
     elsif node.is_a?(Assign)
       collect_initializer(node.as(Assign).target, node.as(Assign).value, owner, ivars, owners, cvars)
@@ -3832,8 +3832,10 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # A definition's name resolves with private items included (hosted lookup_type_def_name_creating_modules,
+  # include_private: true), so reopening `A::Inn` of a private Inn is not refused.
   def visit(node : ClassDef) : Bool
-    t = @program.lookup_type_path?(node.name, @current_type)
+    t = @program.lookup_type_path_any?(node.name, @current_type)
     # Unit assembly uses ClassDef wrappers for module headers. Hosted
     # semantic_visitor.cr:1811-1828 visits either resolved module body.
     if t && t.is_a?(ModuleType)
@@ -3854,7 +3856,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : ModuleDef) : Bool
-    t = @program.lookup_type_path?(node.name, @current_type)
+    t = @program.lookup_type_path_any?(node.name, @current_type)
     if t && t.is_a?(ModuleType)
       old_type = @current_type
       @current_type = t.as(ModuleType)
@@ -3874,7 +3876,7 @@ pub class MainVisitor < TypeNodeHost
 
   # A trait's body is typed in the trait's own type (hosted semantic_visitor.cr 1849-1856).
   def visit(node : TraitDef) : Bool
-    t = @program.lookup_type_path?(node.name, @current_type)
+    t = @program.lookup_type_path_any?(node.name, @current_type)
     if t && t.is_a?(TraitType)
       old_type = @current_type
       @current_type = t.as(TraitType)

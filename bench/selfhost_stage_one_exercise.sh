@@ -736,7 +736,7 @@ make_test_fixtures() {
   mkdir -p "$WORK/base" "$WORK/htmp" "$WORK/tests/mixed/sub" "$WORK/tests/mixed/lib" \
     "$WORK/tests/mixed/.hidden" "$WORK/tests/mixed/mod" "$WORK/tests/runs" "$WORK/tests/flags" \
     "$WORK/tests/dups" "$WORK/tests/stored" "$WORK/tests/miscased" "$WORK/tests/empty" \
-    "$WORK/tests/hung" "$WORK/tests/sig" "$WORK/tests/reports"
+    "$WORK/tests/hung" "$WORK/tests/sig" "$WORK/tests/reports" "$WORK/tests/plain/sub"
   cat >"$WORK/tests/mixed/a_pass_test.iyi" <<'IYI'
 test "first" do
   assert_eq 1, 1
@@ -796,6 +796,14 @@ IYI
     ln -s a_pass_test.iyi "$WORK/tests/mixed/alias_test.iyi"
     ln -s sub "$WORK/tests/mixed/sub_alias"
   fi
+  # The same walk with no named test in it: programs that only print and exit, which stage one builds on every host.
+  cp "$WORK/tests/mixed/c_plain_test.iyi" "$WORK/tests/mixed/d_nobuild_test.iyi" "$WORK/tests/plain/"
+  cat >"$WORK/tests/plain/f_segv_test.iyi" <<'IYI'
+@[Unsafe("this test exercises a memory fault")]
+module plain/f_segv_test
+Pointer(Int32).new(8_u64).value = 1
+IYI
+  printf 'exit 0\n' >"$WORK/tests/plain/sub/g_pass_test.iyi"
   cat >"$WORK/tests/runs/r_cases_test.iyi" <<'IYI'
 test "good" do
   assert_eq 1, 1
@@ -863,6 +871,15 @@ check_test_walk() {
     grep -q 'd_nobuild_test.iyi: does not build' "$WORK/base/walk_abs.out" &&
     grep -q 'err two' "$WORK/base/walk_abs.out" || return 1
   same_as_hosted walk_dot "$WORK/tests/mixed"
+}
+
+# The walk and the report on programs with no named test.
+check_test_walk_plain() {
+  same_as_hosted walk_plain "$WORK/tests" "$WORK/tests/plain" || return 1
+  grep -q '^1 passed, 3 failed' "$WORK/base/walk_plain.out" &&
+    grep -q 'c_plain_test.iyi: fail' "$WORK/base/walk_plain.out" &&
+    grep -q 'err two' "$WORK/base/walk_plain.out" &&
+    grep -q 'd_nobuild_test.iyi: does not build' "$WORK/base/walk_plain.out"
 }
 
 check_test_run_text() {
@@ -992,6 +1009,8 @@ check_test_hung() {
 measured_phase="$(probe_stage1)"
 primary_ok=0
 run_ok=0
+# Whether stage one builds a program with a named test on this host: every host but x86_64 Windows, for now.
+NAMED_TESTS=1
 if [ "$STAGE1_FLOOR" = run ]; then
   if check_hello_build; then
     echo "  PASS: stage-one builds and runs hello"
@@ -1014,9 +1033,30 @@ if [ "$STAGE1_FLOOR" = run ]; then
     case_run "accepted options and empty prelude" check_accepted_options
     case_run "--release sets the release flag and -O 3 does not" check_release_flag
     make_test_fixtures
-    case_run "test runs the four standard-library tests" check_test_bench
-    case_run "test walks and reports mixed results" check_test_walk
-    case_run "test selects named cases" check_test_run_text
+    # A named test starts a task. For an x86_64 Windows target the lowering still refuses a function every task
+    # reaches (a checked multiplication of mixed signedness, lower/primitives.iyi), so there stage one builds no
+    # program with a named test, and the checks that need one are measured on the other hosts. A Windows host that
+    # builds one runs them all; one that refuses for any other reason fails here.
+    if [ "$HOST_OS" = windows ]; then
+      rm -f "$WORK/out/named$EXE"
+      invoke_stage1 build -o "$WORK/out/named$EXE" "$WORK/tests/mixed/a_pass_test.iyi"
+      if [ "$RC" -eq 0 ] && [ -e "$WORK/out/named$EXE" ]; then
+        echo "  stage one builds a named test on this host: every test check runs"
+      elif grep -Fq 'checked * of mixed signedness' "$WORK/stderr" "$WORK/stdout"; then
+        NAMED_TESTS=0
+        host_limited 'stage one builds no program with a named test for x86_64 Windows yet: the lowering refuses a checked * of mixed signedness that every task reaches. The test checks that need a named test are measured on macOS arm64 and Linux x86_64'
+      else
+        NAMED_TESTS=0
+        show_failure "a named test neither built nor was refused for the known reason (exit $RC)" || true
+        status=1
+      fi
+    fi
+    case_run "test walks and reports programs with no named test" check_test_walk_plain
+    if [ "$NAMED_TESTS" -eq 1 ]; then
+      case_run "test runs the four standard-library tests" check_test_bench
+      case_run "test walks and reports mixed results" check_test_walk
+      case_run "test selects named cases" check_test_run_text
+    fi
     case_run "test creates the report only for a named case" check_test_report
     case_run "test passes build flags" check_test_build_flags
     case_run "test discovers and deduplicates paths" check_test_discovery
@@ -1175,7 +1215,7 @@ check_test_mutant() {
 }
 
 check_refusal_mutant() {
-  [ -f "$WORK/base/bench.ok" ] || return 2
+  [ -f "$WORK/base/walk_plain.ok" ] || return 2
   build_mutant || return 2
   check_test_json_refusal
 }
@@ -1241,23 +1281,30 @@ if [ "$STAGE1_FLOOR" = run ]; then
   DRIVER="$REPO/src/compiler/command/driver.iyi"
   prove_test_mutation "nonzero test exit reported as pass" "$RUNNER" \
     '    TestVerdict.new(file, "fail", evidence, cases)' '    TestVerdict.new(file, "pass", evidence, cases)' \
-    -- check_test_mutant walk_abs "$WORK/tests" "$WORK/tests/mixed"
+    -- check_test_mutant walk_plain "$WORK/tests" "$WORK/tests/plain"
   prove_test_mutation "test stderr discarded" "$RUNNER" \
     'error: Redirect::Output, env: environment' 'error: Redirect::Null, env: environment' \
-    -- check_test_mutant walk_abs "$WORK/tests" "$WORK/tests/mixed"
-  prove_test_mutation "test selection omitted" "$RUNNER" \
-    '    environment["IYI_TEST_RUN"] = only if only' '    nil' \
-    -- check_test_mutant run_good "$WORK/tests" --run good runs/r_cases_test.iyi
+    -- check_test_mutant walk_plain "$WORK/tests" "$WORK/tests/plain"
+  if [ "$NAMED_TESTS" -eq 1 ]; then
+    prove_test_mutation "test selection omitted" "$RUNNER" \
+      '    environment["IYI_TEST_RUN"] = only if only' '    nil' \
+      -- check_test_mutant run_good "$WORK/tests" --run good runs/r_cases_test.iyi
+    prove_test_mutation "test death sentence omitted" "$RUNNER" \
+      '      evidence += sentence + "\n"' '      evidence += ""' \
+      -- check_test_mutant walk_abs "$WORK/tests" "$WORK/tests/mixed"
+    prove_test_mutation "nilable type answered false" "$REPO/src/compiler/macros/methods.iyi" \
+      '          return BoolLiteral.new(answer) unless answer.nil?' '          return BoolLiteral.new(false) unless answer.nil?' \
+      -- check_test_mutant bench "$WORK/tests" "$REPO/bench/std_bool_test.iyi" "$REPO/bench/std_box_test.iyi" \
+        "$REPO/bench/std_heap_test.iyi" "$REPO/bench/std_string_pool_test.iyi"
+  else
+    host_limited "mutations: test selection omitted, test death sentence omitted, nilable type answered false: each detector runs a named test"
+  fi
   prove_test_mutation "test build flags omitted" "$RUNNER" \
     '    arguments = ["build", file, "-o", binary] + build_flags' '    arguments = ["build", file, "-o", binary]' \
     -- check_test_mutant flags_both "$WORK/tests" --release -D custom_test_flag flags/flag_test.iyi
-  prove_test_mutation "test death sentence omitted" "$RUNNER" \
-    '      evidence += sentence + "\n"' '      evidence += ""' \
-    -- check_test_mutant walk_abs "$WORK/tests" "$WORK/tests/mixed"
   prove_test_mutation "test executable left in temp" "$RUNNER" \
     '    File.delete(binary) if File.exists?(binary)' '    nil' \
-    -- check_test_mutant bench "$WORK/tests" "$REPO/bench/std_bool_test.iyi" "$REPO/bench/std_box_test.iyi" \
-      "$REPO/bench/std_heap_test.iyi" "$REPO/bench/std_string_pool_test.iyi"
+    -- check_test_mutant walk_plain "$WORK/tests" "$WORK/tests/plain"
   prove_test_mutation "default test deadline changed" "$DRIVER" \
     '    timeout = 60.0' '    timeout = 1.0' \
     -- check_test_mutant hung "$WORK/tests" hung/h_test.iyi
@@ -1276,10 +1323,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
   else
     host_limited "stored filename mutation needs darwin or Windows"
   fi
-  prove_test_mutation "nilable type answered false" "$REPO/src/compiler/macros/methods.iyi" \
-    '          return BoolLiteral.new(answer) unless answer.nil?' '          return BoolLiteral.new(false) unless answer.nil?' \
-    -- check_test_mutant bench "$WORK/tests" "$REPO/bench/std_bool_test.iyi" "$REPO/bench/std_box_test.iyi" \
-      "$REPO/bench/std_heap_test.iyi" "$REPO/bench/std_string_pool_test.iyi"
+  # "nilable type answered false" is proven above, beside the other proofs that run a named test.
   prove_test_mutation "build does not pass its defines" "$REPO/src/compiler/command/execute.iyi" \
     '    config.flags = opts.flags' '    config.flags = [] of String' \
     -- check_define_mutant

@@ -217,9 +217,17 @@ pub class MacroEngine
     end
     file = ""
     site_line = 0
+    site_column = 0
     if loc = call.location
       file = loc.filename
       site_line = loc.expanded_line
+      site_column = loc.column_number
+    end
+    # Hosted ends the body that holds the call at a `skip_file` in its expansion: top_level_visitor.cr
+    # visit(Expressions) drops the call's statement and every statement after it. The port does not, so the call is
+    # refused by name rather than expanded to what it wrote before the skip with the rest of the body kept.
+    if rep.skipped
+      return MacroFailure.new("can't expand the call of macro '#{a_macro.name}' at #{file}:#{site_line}:#{site_column}: its expansion runs skip_file, which ends the body that holds the call in hosted, and the port does not end a body at a macro call", site_line, site_column)
     end
     parser = Parser.new(rep.output, file)
     parser.macro_expansion = true

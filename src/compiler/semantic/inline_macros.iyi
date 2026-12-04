@@ -57,6 +57,32 @@ pub class InlineMacroLedger
     @@declaration_failures = NodeMap(InlineMacroSite).new
     nil
   end
+
+  # The sites the loader could not expand (Loader.collect_import_paths), each with why, and those of them below which
+  # the rest of their body requires or imports a file. The loader read on past such a site and loaded those files;
+  # if the declarations pass then finds the site ends the body (`skip_file`), hosted loads none of them.
+  @@loader_guesses = NodeMap(String).new
+  @@loaded_past = NodeMap(Bool).new
+
+  def self.loader_guess(node : ASTNode, reason : String) : Nil
+    @@loader_guesses[node] = reason
+    nil
+  end
+
+  def self.loader_guess?(node : ASTNode) : Bool
+    @@loader_guesses.has_key?(node)
+  end
+
+  def self.loaded_past(node : ASTNode) : Nil
+    @@loaded_past[node] = true
+    nil
+  end
+
+  # Why the loader could not expand *node*, when it loaded files written after it in its body; nil otherwise.
+  def self.loaded_past?(node : ASTNode) : String?
+    return nil unless @@loaded_past.has_key?(node)
+    @@loader_guesses[node]?
+  end
 end
 
 # Expands one inline macro site (`{% if %}`, `{% for %}` or `{{ }}` at the top
@@ -217,6 +243,9 @@ pub def splice_inline_sites(nodes : Array(ASTNode), scope_name : String, filenam
       sites = InlineMacroLedger.sites
       last = sites[sites.size - 1]
       if last.skipped && !declarations.nil?
+        if guess = InlineMacroLedger.loaded_past?(n)
+          raise "can't expand the #{last.kind} site at #{last.file}:#{last.line}:#{last.column}: its skip_file ends the body here, but the loader could not expand it (#{guess}) and loaded the files the rest of the body requires or imports, which hosted never loads"
+        end
         last.reason = nil
         skipped = true
       elsif last.reason.nil?

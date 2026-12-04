@@ -11,7 +11,7 @@ module compiler/loader
 
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Require, Call, StringLiteral, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
-import compiler/semantic/inline_macros::{collect_local_names}
+import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger}
 import compiler/macros/engine::{MacroEngine}
 
 lib LibC
@@ -290,7 +290,9 @@ pub class Loader
           into << ImportEntry.new(call_node.args[0].as(StringLiteral).value, false)
         end
       end
-    elsif node.is_a?(MacroIf) || node.is_a?(MacroFor)
+    elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
+      # A statement `{{ }}` is expanded as a branch is: what it writes (`{{ "import m".id }}`) is read, as hosted
+      # reads the expansion of every top-level site.
       report = engine.site_report(node)
       if report.failure.nil? && !report.skipped
         text = report.output
@@ -304,13 +306,19 @@ pub class Loader
         end
       elsif report.skipped
         return true
-      elsif node.is_a?(MacroIf)
-        # The engine refused the site (a macro method it has not ported): what the loader did before, the
-        # first branch's text, so a file loaded until now is not dropped.
-        collect_import_paths(node.as(MacroIf).then, into, engine, filename, user_imports)
+      else
+        # The engine could not expand the site (it reads what only the declarations pass knows, a constant, or calls a
+        # macro method not ported): the loader goes on loading, and the declarations pass refuses the site by name if
+        # it then ends the body there (InlineMacroLedger.loader_guess).
+        if failed = report.failure
+          InlineMacroLedger.loader_guess(node, failed.message)
+        end
+        if node.is_a?(MacroIf)
+          # The engine refused the site (a macro method it has not ported): what the loader did before, the
+          # first branch's text, so a file loaded until now is not dropped.
+          collect_import_paths(node.as(MacroIf).then, into, engine, filename, user_imports)
+        end
       end
-    elsif node.is_a?(MacroExpression)
-      return true if engine.site_report(node).skipped
     elsif node.is_a?(MacroLiteral)
       ml = node.as(MacroLiteral)
       lines = ml.value.split('\n')
@@ -323,9 +331,17 @@ pub class Loader
       end
     elsif node.is_a?(Expressions)
       body = node.as(Expressions).expressions
+      # Sites above whose expansion the loader could not decide: what the rest of the body loads is marked on them.
+      guesses = [] of ASTNode
       i = 0
       while i < body.size
-        return false if collect_import_paths(body[i], into, engine, filename, user_imports, locals)
+        loaded = into.size
+        stop = collect_import_paths(body[i], into, engine, filename, user_imports, locals)
+        if into.size > loaded
+          guesses.each { |site| InlineMacroLedger.loaded_past(site) }
+        end
+        return false if stop
+        guesses << body[i] if InlineMacroLedger.loader_guess?(body[i])
         collect_local_names(body[i], locals)
         i = i + 1
       end

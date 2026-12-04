@@ -935,10 +935,10 @@
   last evaluated. The allocator decides nothing differently: the
   compiler's own source compiled to the same bytes before and after the
   change, by the LLVM-built compiler and by the self-built one. On macOS
-  arm64 that compile took 4.8 % fewer instructions on the compile thread
-  when the LLVM-built compiler did it (87.29 to 83.10 billion, the native
-  phase 33.81 to 30.45) and 5.7 % fewer when the self-built one did
-  (428.02 to 403.62 billion, the native phase 160.96 to 136.24).
+  arm64 that compile took 3.7 % fewer instructions on the compile thread
+  when the LLVM-built compiler did it (91.84 to 88.41 billion, the native
+  phase 35.26 to 32.32) and 5.8 % fewer when the self-built one did
+  (447.91 to 422.02 billion, the native phase 166.32 to 139.78).
   `IYI_NATIVE_LIVENESS=solve` keeps the second solve as the reference.
   `bench/native_regalloc_exercise.sh` emits each of its 71 fixtures under
   both settings and requires the same object, and catches five broken

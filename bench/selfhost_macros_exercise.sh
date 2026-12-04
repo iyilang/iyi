@@ -1686,7 +1686,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # `for` over `'a'..'c'` yields its chars up to and including the end.
 prove_mutation "for's inclusive char range stops before its end" "$INTERP" \
   "        stop = stop + 1 unless rng.exclusive" \
-  "        stop = stop" \
+  "        stop = stop + 0 unless rng.exclusive" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Hosted counts a macro body's columns in characters and copies its text as written (macro_utf8_splice_column.iyi:

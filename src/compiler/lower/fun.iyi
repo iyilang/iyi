@@ -188,10 +188,12 @@ def walk_reaches?(start : Type, target : Type, seen : Array(UInt64)) : Bool
   false
 end
 
-# A superclass written as a generic instance (`Cell(T)` of `Kid(T) < Cell(T)`) declares its defs on its generic type,
-# which is the hosted original_owner (`*Kid(Int32)^Cell(T)#initialize`).
+# A parent written as a generic instance declares its defs on its generic type, which is the hosted
+# original_owner: a superclass (`Cell(T)` of `Kid(T) < Cell(T)`, `*Kid(Int32)^Cell(T)#initialize`), an
+# included module, or a trait an impl stands for (`impl Enumerable for Array(T)`, whose associated type
+# makes it the instance `Enumerable(T)`: `*Array(Int32)^Enumerable#max`).
 def declaring_parent(parent : Type) : Type
-  return parent.as(GenericClassInstanceType).generic_type if parent.is_a?(GenericClassInstanceType)
+  return parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericInstanceType)
   parent
 end
 
@@ -211,7 +213,7 @@ def defining_type(start : Type, name : String, seen : Array(UInt64)) : Type?
   parents = mod.parents
   pi = 0
   while pi < parents.size
-    found = defining_type(parents[pi], name, seen)
+    found = defining_type(declaring_parent(parents[pi]), name, seen)
     return found if found
     pi += 1
   end

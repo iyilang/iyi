@@ -5,6 +5,7 @@ require "./compile_require_late/a"
   require "./compile_require_late/b"
 {% end %}
 import compile_require_late/m
+
 lib LibC
   fun putchar(c : Int32) : Int32
 end

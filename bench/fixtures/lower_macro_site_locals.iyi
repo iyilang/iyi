@@ -1,6 +1,7 @@
 # The loader parses a site's expansion knowing the locals above it, as hosted reads it in the body's scope:
 # `x = x &- 1` assigns the local `x`, and a local a one-statement expansion declares (`y = 49`) is a local below.
-# Hosted prints 321a2Z.
+# Hosted prints 321a2Z. The second `y` site writes its text from a string: the hosted formatter parses a site's body
+# without the first site's local and would refuse `y = y &+ 1` written there.
 lib LibC
   fun putchar(c : Int32) : Int32
 end
@@ -15,7 +16,7 @@ x = 3
 LibC.putchar(97)
 {% if true %} y = 49 {% end %}
 {% if true %}
-  y = y &+ 1
+  {{ "y = y &+ 1".id }}
   LibC.putchar(y)
 {% end %}
 LibC.putchar(90)

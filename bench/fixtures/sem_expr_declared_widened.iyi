@@ -1,8 +1,8 @@
 # A local declared with a value is read, wherever its declaration reaches, with every value the scope writes to it,
 # later writes too (hosted binds the reads to the MetaVar): `g(c)` binds T to (Int32 | String), not Int32, as do the
 # read before a loop that widens the local and the read before a block that does.
-def g(x : T) : Int32 forall T
-  sizeof(T)
+def g(x : T) forall T
+  x
 end
 
 def run(&)
@@ -24,7 +24,7 @@ run do
   w = nil
 end
 
-def in_def(a : Int32) : Int32
+def in_def(a : Int32)
   z : Int32 | Char = a
   n = g(z)
   z = 'z'

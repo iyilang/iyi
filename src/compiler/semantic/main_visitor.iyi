@@ -3425,7 +3425,8 @@ pub class MainVisitor < TypeNodeHost
           refuse(widened.node, "the types of the locals declared from here did not settle after 32 passes")
         elsif @speculation.depth == 0
           if !@total && @refusals.size > pass.refusal_mark
-            raise(@refusals[pass.refusal_mark].reason)
+            reason = @refusals[pass.refusal_mark].reason
+            raise(reason)
           end
           @speculation.entries.each { |entry| @speculation.dirty_keys.delete(entry.key) }
           @speculation.entries.truncate(0, 0)

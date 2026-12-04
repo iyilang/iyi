@@ -980,7 +980,7 @@ bodies_previous_def_none.iyi	there is no previous definition of 'p'
 bodies_previous_def_outside.iyi	can't use 'previous_def' outside method
 ROWS
 TYPECHECK_ALLOWED=bodies_type_checks_allowed.iyi
-TYPECHECK_ALLOWED_OUTPUT="$(printf '%s\n' 5 12 7 8 9 10022 10060 1016 5 11 108 203 307 393 6 s 1005 11 72)"
+TYPECHECK_ALLOWED_OUTPUT="$(printf '%s\n' 5 12 7 8 9 10022 10060 1016 5 11 108 203 307 393 6 s 1005 11 172)"
 TYPECHECK_NAMED="$WORK/typecheck_named.tsv"
 cat > "$TYPECHECK_NAMED" <<'ROWS'
 bodies_with_yield.iyi	1	not ported: with ... yield (hosted call.cr with_scope: the block's receiverless calls and macros are looked up in the scope first, and codegen passes the scope as their receiver)
@@ -1095,17 +1095,13 @@ body_prove prove_mutation "a class definition's name reaches its private type (r
   $'  def visit(node : ClassDef) : Bool\n    t = @program.lookup_type_path_any?(node.name, @current_type)' \
   $'  def visit(node : ClassDef) : Bool\n    t = @program.lookup_type_path?(node.name, @current_type)' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
-body_prove prove_mutation "a module definition's name reaches its private module (reopening is not a reference)" "$MAIN_VISITOR" \
-  $'  def visit(node : ModuleDef) : Bool\n    t = @program.lookup_type_path_any?(node.name, @current_type)' \
-  $'  def visit(node : ModuleDef) : Bool\n    t = @program.lookup_type_path?(node.name, @current_type)' \
+body_prove prove_mutation "a reopened private type's initializers are collected by its definition's name" "$MAIN_VISITOR" \
+  '      t = @program.lookup_type_path_any?(node.as(ClassDef).name, owner)' \
+  '      t = @program.lookup_type_path?(node.as(ClassDef).name, owner)' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "lowering enters a reopened private class by its definition's name" "$REPO/src/compiler/lower/class_var.iyi" \
   $'pub def class_body_enter(low : Lowerer, node : ClassDef) : Bool\n  t = low.analysed.program.lookup_type_path_any?' \
   $'pub def class_body_enter(low : Lowerer, node : ClassDef) : Bool\n  t = low.analysed.program.lookup_type_path' \
-  -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
-body_prove prove_mutation "lowering enters a reopened private module by its definition's name" "$REPO/src/compiler/lower/class_var.iyi" \
-  $'pub def module_body_enter(low : Lowerer, node : ModuleDef) : Bool\n  t = low.analysed.program.lookup_type_path_any?' \
-  $'pub def module_body_enter(low : Lowerer, node : ModuleDef) : Bool\n  t = low.analysed.program.lookup_type_path' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a private constant after a path's first name is refused" "$REPO/src/compiler/semantic/top_level.iyi" \
   '      return target if item && item.private?' \

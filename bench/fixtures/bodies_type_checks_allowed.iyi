@@ -55,14 +55,16 @@ class TcReopen
   end
 
   def self.run : Int32
-    Inn.new.more + Mod.extra
+    Inn.new.more + Mod.extra + TcReopen.new.inc
   end
 end
 
 # A definition's own name reaches a private item: reopening is not a reference.
 class TcReopen::Inn
+  @k = 3
+
   def more : Int32
-    40
+    37 + @k
   end
 end
 
@@ -70,6 +72,14 @@ module TcReopen::Mod
   def self.extra : Int32
     mm + 30
   end
+
+  def inc : Int32
+    100
+  end
+end
+
+class TcReopen
+  include Mod
 end
 
 class TcPrev

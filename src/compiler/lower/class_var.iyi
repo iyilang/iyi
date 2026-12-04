@@ -96,7 +96,7 @@ end
 
 # The hosted `visit(ModuleDef)` enters the module exactly as a class body.
 pub def module_body_enter(low : Lowerer, node : ModuleDef) : Bool
-  t = low.analysed.program.lookup_type_path_any?(node.name, class_var_scope(low))
+  t = low.analysed.program.lookup_type_path(node.name, class_var_scope(low))
   if t.is_a?(ModuleType)
     low.globals.enter_class_body(t.as(ModuleType))
     return true

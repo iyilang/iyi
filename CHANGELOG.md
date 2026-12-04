@@ -4,18 +4,37 @@
 
 ### Added
 
-- **The self-hosted compiler runs plain `iyi test`.** It discovers and
-  deduplicates test files, builds and runs them, and reports against the
-  hosted command's output and status. `--release`, `-D NAME`, and `--run`
-  are supported. Other test options are refused by name, as are valued
-  defines and nonempty `IYI_OPTS` or `CRYSTAL_OPTS` when they would affect
-  the build. Self-hosted `build` also accepts unvalued `-D NAME`.
-  `Redirect::Output` joins a child's errors to its output, and macro
-  `TypeNode#nilable?` answers for bound type parameters. The process exercise
-  holds merged output in write order, while the stage-one gate compares the
-  test command with the hosted compiler and proves the checks with mutations.
-  Tests run sequentially. On POSIX a timed-out test's children can outlive it,
-  and a signal sent only to `iyi test` does not stop the child.
+- **The self-hosted compiler runs `iyi test`.** `iyi test [--release]
+  [-D NAME]... [--run TEXT] [paths]` finds the test files as the hosted
+  command does, builds each with this compiler, runs it, and prints the
+  hosted command's report and exit status. That is: the walk from `.` that
+  skips dot directories, `lib`, a directory holding `iyi.mod` and linked
+  directories; a file named twice counted once, by its real path; on macOS
+  and Windows a typed name replaced by the name the directory stores; a
+  test's output and errors read from one pipe in the order it wrote them;
+  the 60 s deadline, after which the test is killed and reported `hung`;
+  the sentence for a test that died of a signal or a Windows exception;
+  and `--run`, with its line when no named case matched. Tests run one at
+  a time. Every other flag of the hosted command (`--json`, `--timeout`,
+  `--affected`, `--cached`, `--fresh`, `--explain`, `--shard`, the import
+  indexes, `--chaos`, `-p`, `-v`) is refused by name before anything is
+  built, and so are a valued `-D NAME=VALUE` and a non-empty `IYI_OPTS` or
+  `CRYSTAL_OPTS`. Three things came with it. `build` and `run` take `-D
+  NAME`, which reaches `flag?` as the hosted compiler's does. `std/process`
+  has `Redirect::Output` for `error:`, which sends a child's errors where
+  its output goes, as one stream in the order the child wrote it. The
+  macro interpreter answers `TypeNode#nilable?` for a type bound to a
+  def's free variable, which `bench/std_box_test.iyi` needed.
+  `bench/selfhost_stage_one_exercise.sh` runs the hosted command and this
+  one on the same test files from the same directory and requires the same
+  output, errors and exit status, setting aside only the compilers' own
+  diagnostics, backtrace frames and the directory of a panic's site; 12
+  more broken copies are caught there, 17 in all on macOS arm64, and
+  `bench/std_process_exercise.sh` holds the joined stream with one more.
+  Two differences from the hosted command are kept. It runs several tests
+  at once and this runs one. It puts each test in a process group of its
+  own, so on Linux and macOS a hung test's own children outlive the kill
+  here, and a signal sent to `iyi test` alone does not reach the test.
 
 - **The self-hosted compiler runs its optimizer when a build asks for it.**
   The passes of `src/compiler/ir/opt` were reached only by the `iyi-opt`

@@ -1,0 +1,39 @@
+# A @[Flags] member after an explicit zero is 1 as an Int32 (hosted top_level_visitor.cr:2437-2438 `counter = 1`), and
+# the members after it double in Int32 whatever the base type: M31 is 1073741824, and M32 doubles it past Int32::MAX,
+# so hosted refuses M32 with "value of enum member M32 would overflow the base type Int64" although Int64 holds 2^31.
+@[Flags]
+enum W : Int64
+  Z   = 0
+  M1
+  M2
+  M3
+  M4
+  M5
+  M6
+  M7
+  M8
+  M9
+  M10
+  M11
+  M12
+  M13
+  M14
+  M15
+  M16
+  M17
+  M18
+  M19
+  M20
+  M21
+  M22
+  M23
+  M24
+  M25
+  M26
+  M27
+  M28
+  M29
+  M30
+  M31
+  M32
+end

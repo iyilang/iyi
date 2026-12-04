@@ -1,0 +1,16 @@
+# compile_require_late.iyi with an annotation as its first node, as a file that declares a lib starts. Hosted splices
+# the imported modules' initialisers at the entry's first node that is not a require, module, import or using line
+# (semantic.cr iyi_module_inits_index), so the module m (M, its d, m) runs before a here: Mdma1bcBZ
+# (bench/selfhost_compile_exercise.sh). It stands for compile_require_late in bench/native_source_exercise.sh, which
+# builds no marked copy of that fixture: a header above its requires would change its run order.
+@[Unsafe("declares putchar")]
+require "./compile_require_late/a"
+import compile_require_late/m
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(49)
+require "./compile_require_late/b"
+LibC.putchar(90)

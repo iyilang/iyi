@@ -1,0 +1,14 @@
+# This file's own `hidden`: its top-level def and its class method call this one.
+private def hidden : Int32
+  41
+end
+
+struct Other
+  def self.shown : Int32
+    hidden &+ 1
+  end
+end
+
+def shown : Int32
+  Other.shown
+end

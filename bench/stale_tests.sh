@@ -2232,10 +2232,66 @@ expect_eq "$(printf '%s' "$row65_fresh" | json_test build_test.iyi reason)" "doe
 expect_eq "$(printf '%s' "$row65_other" | json_test pass_test.iyi reason)" "link changed" "an exported receipt read under another PATH misses as a link change"
 expect_eq "$(printf '%s' "$row65_same" | json_test pass_test.iyi reuse)" hit "and read under the producer's PATH it hits"
 
+# Row 66: a toolchain miss names the component that changed. The linker
+# driver is a script whose `--version` line is the file beside it, so the
+# line changes and nothing else does; the receipt goes out and back through
+# a snapshot, as row 65's, because a local store drops another toolchain's
+# receipts when it opens. The toolchain memo is keyed by the driver's stamp,
+# which the version file does not move, so the store is emptied with it.
+# The same snapshot with its records' `toolchain_parts` taken out is a
+# receipt from before they were kept. Mutation: write no `toolchain_parts`
+# into the receipt (runner.cr, the recorded receipt's portable twin): the
+# version miss reads "(the receipt keeps no components)". Mutation: name no
+# component in the miss (runner.cr, compute_explain_reason): both read
+# "toolchain changed".
+step 66 "a toolchain miss names the component that changed"
+if [ "$WINDOWS" -eq 1 ]; then
+  platform_skips="${platform_skips:+$platform_skips; }row 66: the linker driver is not a shell script on Windows"
+else
+  r66="$WORK/r66"
+  mkdir -p "$r66/driver"
+  printf 'assert 1 + 1 == 2\n' > "$r66/pass_test.iyi"
+  r66_cc="$(command -v "${CC:-cc}")"
+  cat > "$r66/driver/cc" <<SH
+#!/bin/sh
+if [ "\$1" = --version ]; then cat "\$(dirname "\$0")/version"; exit 0; fi
+exec "$r66_cc" "\$@"
+SH
+  chmod +x "$r66/driver/cc"
+  echo "cc 1.0 (stale row 66)" > "$r66/driver/version"
+  r66_id=666666
+  r66_import() { # r66_import <snapshot>: the --json document of a run that imports it
+    (cd "$r66" && CC="$r66/driver/cc" GITHUB_RUN_ID="$r66_id" "$IYI" test --cached --json --import-index "run:$r66_id=$1" .)
+  }
+  rm -rf "$CACHE/tests-v1"
+  set +e
+  (cd "$r66" && CC="$r66/driver/cc" IYI_CI_PRODUCER=1 GITHUB_RUN_ID="$r66_id" "$IYI" test --fresh --json --export-index "run:$r66_id=$r66/run.json" .) >/dev/null
+  rm -rf "$CACHE/tests-v1"
+  row66_same="$(r66_import "$r66/run.json")"
+  echo "cc 1.1 (stale row 66)" > "$r66/driver/version"
+  rm -rf "$CACHE/tests-v1"
+  row66_version="$(r66_import "$r66/run.json")"
+  python3 - "$r66/run.json" "$r66/old.json" <<'PY'
+import json, sys
+snapshot = json.load(open(sys.argv[1]))
+for record in snapshot["records"]:
+    del record["build"]["toolchain_parts"]
+json.dump(snapshot, open(sys.argv[2], "w"))
+PY
+  rm -rf "$CACHE/tests-v1"
+  row66_old="$(r66_import "$r66/old.json")"
+  set -e
+  expect_eq "$(printf '%s' "$row66_same" | json_test pass_test.iyi reuse)" hit "under the producer's linker driver the receipt hits"
+  expect_eq "$(printf '%s' "$row66_version" | json_test pass_test.iyi reason)" "toolchain changed (linker version line)" \
+    "a linker driver whose version line changed names that line"
+  expect_eq "$(printf '%s' "$row66_old" | json_test pass_test.iyi reason)" "toolchain changed (the receipt keeps no components)" \
+    "a receipt from before the components were kept says so"
+fi
+
 if [ "$FAILURES" -ne 0 ]; then
   echo "stale_tests: $FAILURES failing check(s), collected because STALE_TESTS_KEEP_GOING=1:" >&2
   printf '%s\n' "${FAILED_CHECKS[@]}" >&2
   exit 1
 fi
-echo "stale_tests PASSED: $rows_run/65 rows executed here; separate specs or gates: $rows_external"
+echo "stale_tests PASSED: $rows_run/66 rows executed here; separate specs or gates: $rows_external"
 echo "Platform skips: ${platform_skips:-none}"

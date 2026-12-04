@@ -1,0 +1,17 @@
+# A module's macro is not found from an instance method of a class nested in the module: hosted looks a receiverless
+# macro up in the scope's own macros and its ancestors (types.cr:641-667), not in the enclosing namespace. The call
+# names no def either, and written bare it is hosted's "undefined local variable or method 'mk' for Mod::Kl"
+# (call_error.cr raise_undefined_method).
+module Mod
+  macro mk
+    5
+  end
+
+  class Kl
+    def v : Int32
+      mk
+    end
+  end
+end
+
+Mod::Kl.new.v

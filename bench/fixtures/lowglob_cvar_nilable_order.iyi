@@ -1,0 +1,69 @@
+# Class variables whose value is nil: hosted keeps no initializer for a nil value (class_vars_initializer_visitor.cr:26),
+# so a declaration with nil emits nothing and the global is declared where the variable is first read. A's @@a is
+# declared before @@b but read after @@b's initialiser ran, so hosted lists A::b first; the same for a literal a later
+# nil replaced (B's @@c) and for a nilable pointer (C's @@p, a mixed union with Nil). D's @@w is declared with no value
+# at all: its global, the zero union, is declared where a method first assigns it.
+class A
+  @@a : Int32? = nil
+  @@b : Int32? = 5
+
+  def self.sum : Int32
+    t = 0
+    t = t &+ 1 if @@a.nil?
+    if b = @@b
+      t = t &+ b
+    end
+    t
+  end
+end
+
+class B
+  @@c : Int32? = 4
+  @@d : Int32? = 10
+  @@c = nil
+
+  def self.sum : Int32
+    t = 0
+    t = t &+ 20 if @@c.nil?
+    if d = @@d
+      t = t &+ d
+    end
+    t
+  end
+end
+
+class C
+  @@p : Pointer(Int32)? = nil
+  @@e : Int32? = 30
+
+  def self.sum : Int32
+    t = 0
+    t = t &+ 100 if @@p.nil?
+    if e = @@e
+      t = t &+ e
+    end
+    t
+  end
+end
+
+class D
+  @@w : Int32?
+
+  def self.set : Nil
+    @@w = 7
+  end
+
+  def self.w : Int32
+    if w = @@w
+      return w
+    end
+    0
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+D.set
+LibC.exit(A.sum &+ B.sum &+ C.sum &+ D.w)

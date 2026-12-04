@@ -1,0 +1,7 @@
+module app/blockref
+
+def helper : Int32
+  41
+end
+
+[1].each { |v| puts App::Blockref.helper + v }

@@ -1,0 +1,29 @@
+# A non-literal assignment that a later non-literal typed declaration replaces: only the kept value runs, once, at
+# the declaration (class_vars_initializer_visitor.cr: discarded).
+class Cnt
+  @@n : Int32 = 0
+
+  def self.bump : Int32
+    @@n = @@n &+ 1
+    @@n
+  end
+
+  def self.n : Int32
+    @@n
+  end
+end
+
+class A
+  @@x = (Cnt.bump &+ 5)
+  @@x : Int32 = (Cnt.bump &+ 1)
+
+  def self.x : Int32
+    @@x
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(A.x &* 10 &+ Cnt.n)

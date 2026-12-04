@@ -1,0 +1,10 @@
+# The C entry, in a file of its own so that the program's leading requires and import stay its header block.
+@[Unsafe("the C entry runs the program's top-level code through its C name, which the compiler does not check")]
+lib LibTop
+  fun __crystal_main(argc : Int32, argv : UInt8**)
+end
+
+fun main(argc : Int32, argv : UInt8**) : Int32
+  LibTop.__crystal_main(argc, argv)
+  Trace.digits
+end

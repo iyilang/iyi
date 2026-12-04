@@ -1,0 +1,7 @@
+# Hosted's `for` iterates a range of two numbers or two chars only (methods.cr:1723): a number and a string
+# are refused, not iterated as nothing.
+macro range_kinds_for
+  {% for i in 1.."a" %}{{ i }}{% end %}
+end
+
+range_kinds_for

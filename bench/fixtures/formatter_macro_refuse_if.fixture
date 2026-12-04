@@ -1,0 +1,5 @@
+x = 1
+{% if true %}
+  a {b} c
+{% end %}
+# `{% if %}` contents that are not code: hosted refuses at 3:9 too, without keeping them as written.

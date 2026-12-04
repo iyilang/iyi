@@ -1,0 +1,15 @@
+# A `private def` at the top level is its file's (hosted Program#add_def, check_private): a call written in that file
+# finds it before the program's, no other file sees it, and none replaces another. The entry and other.iyi each have a
+# private `hidden` and public.iyi a public one; each file's calls, a class method's too, reach its own: 1 + 42 + 100.
+# Exit 143 (bench/selfhost_pipeline_exercise.sh, section 4k).
+@[Unsafe("the C entry takes argc and argv, which the compiler does not check")]
+private def hidden : Int32
+  1
+end
+
+require "./lower_decl_private/other"
+require "./lower_decl_private/public"
+
+fun main(argc : Int32, argv : UInt8**) : Int32
+  hidden &+ shown &+ via_public
+end

@@ -1,0 +1,7 @@
+# Hosted MacroInterpreter has no visit for a lib definition (interpreter.cr:794-796) and reports a node at its name
+# (exception.cr:46): the expansion is refused at `LibFoo`, not at its keyword.
+macro lib_value
+  {{ lib LibFoo; end }}
+end
+
+lib_value

@@ -1,11 +1,13 @@
 module compiler/semantic/instance_vars
 
 import compiler/foundation/location::{Location}
-import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, CharLiteral, Call, Cast, ClassDef, ClassVar, Def, Expressions, FunDef, Generic, If, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, NilLiteral, Nop, Not, NumberLiteral, Path, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TypeDeclaration, Unless, Var}
+import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, CharLiteral, Call, Cast, ClassDef, ClassVar, Def, Expressions, FunDef, Generic, If, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, NilLiteral, Nop, Not, NumberLiteral, Path, Return, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TypeDeclaration, Unless, Var}
+import compiler/syntax/ast::{AlignOf, And, Case, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, NilableCast, OffsetOf, Or, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{ClassType, DeclaredIvar, GenericClassType, MetaTypeVar, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeBody}
+import compiler/semantic/top_level::{ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, LibType, MetaTypeVar, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeBody}
 import compiler/semantic/top_level::{InstanceVarInitializer, MetaclassType, PendingIvar, UnionType}
+import compiler/semantic/call_error::{CallError}
 import compiler/syntax/ast::{VisibilityModifier}
 import compiler/semantic/type_nodes::{type_node_system}
 import compiler/semantic/method_lookup::{MethodLookup}
@@ -53,6 +55,13 @@ pub class OwnerGuesses
   getter owner : ModuleType
   getter guesses : Hash(String, GuessedIvar)
   getter class_guesses : Hash(String, MetaTypeVar)
+  # Class variables with an assignment whose value no hosted guess reads (hosted_guess_nil?), and those with one
+  # whose value hosted may read where this pass does not.
+  getter class_unguessed : Array(String)
+  getter class_unsure : Array(String)
+  # Guessed class variables with a guessed assignment outside a def (hosted TypeInfo#outside_def); the others are
+  # nilable.
+  getter class_outside : Array(String)
   getter order : Array(String)
   getter init_infos : Array(InitializeInfo)
   getter outside : Array(String)
@@ -61,6 +70,9 @@ pub class OwnerGuesses
   def initialize(@owner : ModuleType)
     @guesses = Hash(String, GuessedIvar).new
     @class_guesses = Hash(String, MetaTypeVar).new
+    @class_unguessed = [] of String
+    @class_unsure = [] of String
+    @class_outside = [] of String
     @order = [] of String
     @init_infos = [] of InitializeInfo
     @outside = [] of String
@@ -177,9 +189,15 @@ class GuessVisitor < Visitor
 
   # Hosted type_guess_visitor.cr:296-307 records only guesses for class
   # variables that have no written declaration. Multiple guesses are merged.
+  # The initializer is the last class-body value, guessed or not: hosted
+  # takes it from the class body (class_vars_initializer_visitor.cr), not
+  # from the guess, so a later `@@x = (A.f &+ 0)` replaces an earlier `@@x = 1`.
   def assign_class_var(target : ClassVar, value : ASTNode) : Nil
     return nil if @og.owner.class_vars[target.name]?
     if type = guess_type(value)
+      if @outside_def && !@og.class_outside.includes?(target.name)
+        @og.class_outside << target.name
+      end
       if existing = @og.class_guesses[target.name]?
         existing.var_type = @program.type_merge(existing.type, type)
         existing.initializer = value if @outside_def
@@ -189,8 +207,77 @@ class GuessVisitor < Visitor
         var.owner = @og.owner
         @og.class_guesses[target.name] = var
       end
+    elsif @outside_def && (unguessed = @og.class_guesses[target.name]?)
+      unguessed.initializer = value
+    elsif hosted_guess_nil?(value, [] of UInt64)
+      @og.class_unguessed << target.name unless @og.class_unguessed.includes?(target.name)
+    else
+      @og.class_unsure << target.name unless @og.class_unsure.includes?(target.name)
     end
     nil
+  end
+
+  # Whether hosted's guess (type_guess_visitor.cr guess_type) of *node* is certainly nil, for a value this pass did
+  # not guess. False wherever hosted guesses more than this pass ports: a literal kind it leaves out, a variable, a
+  # constructor, a lib function, a global call, a macro call. A call on a type is answered by its class methods: none
+  # that match, or several that do not all declare their return type, give no guess; one with no declared return type
+  # is guessed from its body (guess_type_in_method_body: each `return`'s value and the body's last expression must
+  # be guessed), and a def already being checked gives none. *checking* holds those defs' object ids.
+  def hosted_guess_nil?(node : ASTNode, checking : Array(UInt64)) : Bool
+    if node.is_a?(Call)
+      call = node.as(Call)
+      return hosted_guess_nil?(call.expanded.as(ASTNode), checking) if call.expanded
+      return false if call.name == "new" || call.global
+      obj = call.obj
+      # Hosted's top-level pass expands a class body's macro calls (not a def body's) before the guess, which reads
+      # the expansion; this pass runs before the port expands them, so a class-body call a macro answers is not
+      # certain to give no guess.
+      expanded_by_hosted = @outside_def && checking.empty?
+      return !expanded_by_hosted || @og.owner.lookup_call_macro?(call).nil? if obj.nil?
+      return false if obj.is_a?(Generic)
+      return hosted_guess_nil?(obj, checking) unless obj.is_a?(Path)
+      return false if call.name == "malloc"
+      obj_type = @program.lookup_type_node?(obj, @og.owner)
+      return false unless obj_type.is_a?(ModuleType) && !obj_type.is_a?(LibType)
+      defs = [] of Def
+      collect_class_defs(obj_type.as(ModuleType).metaclass, call.name, defs, Set(UInt64).new)
+      call_has_block = !call.block.nil? || !call.block_arg.nil?
+      defs = defs.select { |d| DeclarationOrder.yields?(d) == call_has_block && !CallError.arity_mismatch(d, call.args.size) }
+      return true if defs.empty?
+      return guess_from_class_method(obj_type.as(Type), call).nil? if defs.all? { |d| !d.return_type.nil? }
+      return true if defs.size > 1
+      body_def = defs[0]
+      return true if checking.includes?(body_def.object_id)
+      checking << body_def.object_id
+      gatherer = ReturnGatherer.new
+      body_def.body.accept(gatherer)
+      nodes = gatherer.returns
+      nodes << body_def.body
+      answer = nodes.any? { |n| hosted_guess_nil?(n, checking) }
+      checking.pop
+      return answer
+    end
+    if node.is_a?(If)
+      return hosted_guess_nil?(node.as(If).then, checking) && hosted_guess_nil?(node.as(If).else, checking)
+    end
+    if node.is_a?(Unless)
+      return hosted_guess_nil?(node.as(Unless).then, checking) && hosted_guess_nil?(node.as(Unless).else, checking)
+    end
+    if node.is_a?(Expressions)
+      exps = node.as(Expressions).expressions
+      return true if exps.empty?
+      return hosted_guess_nil?(exps[exps.size - 1], checking)
+    end
+    return false if node.is_a?(NumberLiteral) || node.is_a?(CharLiteral) || node.is_a?(BoolLiteral) || node.is_a?(NilLiteral)
+    return false if node.is_a?(StringLiteral) || node.is_a?(StringInterpolation) || node.is_a?(SymbolLiteral) || node.is_a?(ArrayLiteral)
+    return false if node.is_a?(HashLiteral) || node.is_a?(RangeLiteral) || node.is_a?(RegexLiteral) || node.is_a?(TupleLiteral)
+    return false if node.is_a?(NamedTupleLiteral) || node.is_a?(ProcLiteral) || node.is_a?(Cast) || node.is_a?(NilableCast)
+    return false if node.is_a?(UninitializedVar) || node.is_a?(Var) || node.is_a?(InstanceVar) || node.is_a?(And) || node.is_a?(Or)
+    return false if node.is_a?(Case) || node.is_a?(Path) || node.is_a?(Assign) || node.is_a?(Not) || node.is_a?(IsA)
+    return false if node.is_a?(RespondsTo) || node.is_a?(SizeOf) || node.is_a?(InstanceSizeOf) || node.is_a?(AlignOf)
+    return false if node.is_a?(InstanceAlignOf) || node.is_a?(OffsetOf) || node.is_a?(Nop)
+    # Hosted guess_type(node : ASTNode) is nil for every other node (a class variable read, a loop, a yield).
+    true
   end
 
   def assign_instance_var(target : InstanceVar, value : ASTNode) : Nil
@@ -386,13 +473,67 @@ class GuessVisitor < Visitor
         end
       end
     end
-    # Hosted type_guess_visitor.cr:741-760 (guess_type_call_with_type_annotation): a call on a receiver
-    # that is an expression is answered with the types its matching defs declare for their return.
-    # A global call takes the class-method path, which this pass does not port.
+    # Hosted type_guess_visitor.cr:741-760 (guess_type_call_with_type_annotation): a call on a type path is answered
+    # by the class methods it names (guess_type_from_class_method); a call on a receiver that is an expression, with
+    # the types its matching defs declare for their return. A global call (`::f`) takes the class-method path on the
+    # program, which this pass does not port.
+    if obj && !node.global && (obj.is_a?(Path) || obj.is_a?(Generic))
+      if obj_type = @program.lookup_type_node?(obj, @og.owner)
+        guessed = guess_from_class_method(obj_type, node)
+        # Hosted type_guess_visitor.cr:687-692: an unbound result is no guess unless the receiver is a generic.
+        return nil if guessed && !obj.is_a?(Generic) && TypeQueries.unbound?(guessed)
+        return guessed
+      end
+      return nil
+    end
     if obj && !obj.is_a?(Path) && !obj.is_a?(Generic) && !node.global
       if receiver = guess_type(obj)
         return guess_from_method(receiver, node)
       end
+    end
+    nil
+  end
+
+  # Hosted type_guess_visitor.cr:782-833 (guess_type_from_class_method): the class methods of that name
+  # (Type#lookup_defs on the metaclass, ancestors included) that take a block exactly when the call has one and
+  # take its number of arguments. When every one declares its return type and they all name one type, that type is
+  # the guess. Otherwise there is none: hosted then guesses a single def's body, which is not ported (no guess, as
+  # before). A lib's functions (guess_type_call_lib_fun) and `new` are answered before this path in hosted and are
+  # left out here.
+  def guess_from_class_method(obj_type : Type, node : Call) : Type?
+    return nil if node.name == "new"
+    return nil if obj_type.is_a?(LibType)
+    return nil unless obj_type.is_a?(ModuleType)
+    defs = [] of Def
+    collect_class_defs(obj_type.as(ModuleType).metaclass, node.name, defs, Set(UInt64).new)
+    call_has_block = !node.block.nil? || !node.block_arg.nil?
+    defs = defs.select { |d| DeclarationOrder.yields?(d) == call_has_block && !CallError.arity_mismatch(d, node.args.size) }
+    return nil if defs.empty?
+    found : Type? = nil
+    defs.each do |d|
+      declared = d.return_type
+      return nil if declared.nil?
+      resolved = @program.lookup_type_node?(declared.as(ASTNode), obj_type.as(ModuleType))
+      return nil if resolved.nil?
+      if previous = found
+        return nil unless previous == resolved
+      else
+        found = resolved
+      end
+    end
+    found
+  end
+
+  # Hosted Type#lookup_defs for a name other than `new` or `initialize` (types.cr:562-588): the type's own defs, then
+  # each parent's, each def once.
+  def collect_class_defs(type : ModuleType, name : String, defs : Array(Def), seen : Set(UInt64)) : Nil
+    return nil if seen.includes?(type.object_id)
+    seen.add(type.object_id)
+    if list = type.defs[name]?
+      list.each { |d| defs << d unless defs.any? { |known| known.object_id == d.object_id } }
+    end
+    type.parents.each do |parent|
+      collect_class_defs(parent.as(ModuleType), name, defs, seen) if parent.is_a?(ModuleType)
     end
     nil
   end
@@ -473,6 +614,20 @@ class GuessVisitor < Visitor
     else
       @program.int32_type
     end
+  end
+end
+
+# Hosted ReturnGatherer (type_guess_visitor.cr 1374-1389): the value of every `return` in a body, a bare one as nil.
+class ReturnGatherer < Visitor
+  getter returns : Array(ASTNode)
+
+  def initialize
+    @returns = [] of ASTNode
+  end
+
+  def visit(node : Return) : Bool
+    @returns << (node.exp || NilLiteral.new)
+    true
   end
 end
 
@@ -746,7 +901,15 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
   program.current_imports = saved_imports
   owners.each do |og|
     og.class_guesses.each do |name, var|
-      og.owner.class_vars[name] = var unless og.owner.class_vars[name]?
+      next if og.owner.class_vars[name]?
+      # Hosted declare_meta_type_var (type_declaration_processor.cr:212-216): a class variable no guessed assignment
+      # outside a def sets may be read before any def runs, so it is nilable.
+      var.var_type = program.type_merge(var.type, program.nil_type) unless og.class_outside.includes?(name)
+      og.owner.class_vars[name] = var
+    end
+    og.class_unguessed.each do |name|
+      next if og.owner.class_vars[name]? || og.class_unsure.includes?(name)
+      program.uninferable_class_vars.add("#{og.owner.full_name} #{name}")
     end
   end
 

@@ -553,6 +553,125 @@ check_case_in_errors_diverge() {
   return 0
 }
 
+# An enum member's value hosted refuses is refused with the oracle's message: an implicit member that wraps its base
+# type (hosted top_level_visitor.cr:2433-2448), counted on past UInt8's 255 (sem_err_enum_overflow) and doubled past it
+# in a @[Flags] enum (sem_err_enum_flags_overflow); a member read before it is declared (sem_err_enum_forward_member);
+# a call that names no macro (sem_err_enum_member_call). A mutant that accepts one, or words it otherwise, is caught
+# (returns 1).
+check_enum_errors_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-enumover$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  local fixture expected actual
+  for fixture in "$REPO"/bench/fixtures/sem_err_enum_*.iyi; do
+    expected=$("$WORK/dump_hosted$EXE" "$(native_path "$fixture")" 2>&1 | grep "^ERROR:" | head -1 | sed 's/^ERROR: //')
+    [ -n "$expected" ] || return 0
+    "$WORK/mut-enumover$EXE" "$(native_path "$fixture")" > "$WORK/mut-enumover.out" 2>&1
+    actual=$(grep "iyi: panic:" "$WORK/mut-enumover.out" | head -1 | sed 's/.*iyi: panic: //')
+    if [ "$actual" != "$expected" ]; then
+      echo "decisive: $(basename "$fixture"): expected '$expected', the mutant gave '${actual:-no refusal}'"
+      return 1
+    fi
+  done
+  return 0
+}
+
+# A macro called through a type's path is refused when it is private (hosted semantic_visitor.cr:2096-2107): written
+# `private`, or left unmarked in a module unit, which the unit's own words name (R-2), from inside the unit
+# (sem_err_unexported_path_macro) or from a file that imports it (pathmacro_unit/main.iyi). The path may be an alias
+# (sem_err_alias_path_macro) and the macro an included module's (sem_err_included_path_macro). The top-level pass
+# refuses a statement (the sem_err_ fixtures, also in section 4) and the typing a call in a def body
+# (pathmacro_*_in_def, whose hosted dump begins with the "instantiating 'run()'" trace line, so the message compared
+# is the one the hosted build prints). path_macro_errors_agree DRIVER: 0 when the driver refuses every fixture with
+# the hosted message, 1 when it accepts one or words it otherwise, 2 when hosted accepts one.
+path_macro_errors_agree() {
+  local fixture expected actual
+  for fixture in "$REPO"/bench/fixtures/sem_err_*_path_macro.iyi "$REPO"/bench/fixtures/pathmacro_*_in_def.iyi "$REPO"/bench/fixtures/pathmacro_unit/main.iyi; do
+    expected=$("$IYI" build --prelude empty -o "$WORK_NATIVE/pathmacro-hosted$EXE" "$(native_path "$fixture")" 2>&1 | grep -m1 '^Error: ' | sed 's/^Error: //')
+    if [ -z "$expected" ]; then
+      echo "INVALID: the hosted build accepts $(basename "$fixture")"
+      return 2
+    fi
+    actual=$("$1" "$(native_path "$fixture")" --expr 2>&1 | grep -m1 "iyi: panic:" | sed 's/.*iyi: panic: //')
+    if [ "$actual" != "$expected" ]; then
+      echo "decisive: $(basename "$fixture"): expected '$expected', the driver gave '${actual:-no refusal}'"
+      return 1
+    fi
+  done
+  return 0
+}
+
+echo
+echo "== 4b. A private macro called through a type's path"
+if path_macro_errors_agree "$WORK/exercise$EXE"; then
+  echo "  the top-level statements and the call in a def body are refused with the hosted message"
+else
+  echo "  FAIL: a private macro called through a type's path is not refused as hosted refuses it"
+  status=1
+fi
+
+# A mutant that accepts a path-macro fixture, or words its error otherwise, is caught (returns 1).
+check_path_macro_errors_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-pathmacro$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  local rc=0
+  path_macro_errors_agree "$WORK/mut-pathmacro$EXE" || rc=$?
+  [ "$rc" -eq 1 ] && return 1
+  return 0
+}
+
+# A receiverless call the scope's macros do not answer (hosted Call#in_macro_target, types.cr:641-667): through a
+# virtual metaclass, which has no macros of its own (scopemacro_virtual_metaclass_in_def), and from a class nested in
+# the module that declares the macro (scopemacro_nested*_in_def). The call then names no def either, which hosted words
+# by how it is written (call_error.cr raise_undefined_method), naming a module's metaclass `M:Module`
+# (scopemacro_module_metaclass_in_def). Each call is in a def body, so the hosted dump begins
+# with the "instantiating" trace line and the message compared is the one the hosted build prints (as
+# path_macro_errors_agree). The control sem_expr_virtual_metaclass_top_macro, a top-level macro through the virtual
+# metaclass, is typed by hosted and must be by the driver. scope_macro_errors_agree DRIVER: 0 when the driver refuses
+# every fixture with the hosted message and types the control, 1 when it accepts a fixture, words it otherwise or
+# refuses the control, 2 when hosted accepts a fixture or refuses the control.
+scope_macro_errors_agree() {
+  local fixture expected actual
+  for fixture in "$REPO"/bench/fixtures/scopemacro_*_in_def.iyi; do
+    expected=$("$IYI" build --prelude empty -o "$WORK_NATIVE/scopemacro-hosted$EXE" "$(native_path "$fixture")" 2>&1 | grep -m1 '^Error: ' | sed 's/^Error: //')
+    [ -n "$expected" ] || { echo "INVALID: the hosted build accepts $(basename "$fixture")"; return 2; }
+    actual=$("$1" "$(native_path "$fixture")" --expr 2>&1 | grep -m1 "iyi: panic:" | sed 's/.*iyi: panic: //')
+    if [ "$actual" != "$expected" ]; then
+      echo "decisive: $(basename "$fixture"): expected '$expected', the driver gave '${actual:-no refusal}'"
+      return 1
+    fi
+  done
+  fixture="$REPO/bench/fixtures/sem_expr_virtual_metaclass_top_macro.iyi"
+  "$WORK/dump_hosted$EXE" "$(native_path "$fixture")" --expr >/dev/null 2>&1 || { echo "INVALID: the oracle refuses $(basename "$fixture")"; return 2; }
+  actual=$("$1" "$(native_path "$fixture")" --expr 2>&1 | grep -m1 "iyi: panic:" | sed 's/.*iyi: panic: //')
+  if [ -n "$actual" ]; then
+    echo "decisive: $(basename "$fixture"): the oracle types it, the driver refused '$actual'"
+    return 1
+  fi
+  return 0
+}
+
+if scope_macro_errors_agree "$WORK/exercise$EXE"; then
+  echo "  a receiverless macro outside the scope's reach is refused with the hosted message"
+else
+  echo "  FAIL: a receiverless macro outside the scope's reach is not refused as hosted refuses it"
+  status=1
+fi
+
+check_scope_macro_errors_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-scopemacro$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  local rc=0
+  scope_macro_errors_agree "$WORK/mut-scopemacro$EXE" || rc=$?
+  [ "$rc" -eq 1 ] && return 1
+  return 0
+}
+
 # Every abstract-def error fixture is rejected by the mutant with the oracle's error, and the
 # accepted control (bench/fixtures/lower_abstract_def_implemented.iyi) is accepted. A mutant
 # that accepts an error fixture, rejects one differently, or refuses the control is caught.
@@ -729,9 +848,103 @@ prove_mutation_all "struct default superclass switches to Reference" "$SEM" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "enum members start numbering at one instead of zero" "$SEM" \
-  "counter = @enum_flags ? 1_i64 : 0_i64" \
-  "counter = @enum_flags ? 1_i64 : 1_i64" \
+  "value = MathValue.new(@enum_flags ? 1_u128 : 0_u128, kind)" \
+  "value = MathValue.new(@enum_flags ? 1_u128 : 1_u128, kind)" \
   -- check_decl_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an implicit enum member wraps past its base type" "$SEM" \
+  "      wrapped = MathInterpreter.compare(value, previous) <= 0" \
+  "      wrapped = false" \
+  -- check_enum_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an implicit @[Flags] member doubles past its base type" "$SEM" \
+  "      wrapped = MathInterpreter.compare(value, previous) != (previous.negative? ? -1 : 1)" \
+  "      wrapped = false" \
+  -- check_enum_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a member read before it is declared is an invalid constant value" "$SEM" \
+  "    return MathError.new(\"undefined constant #{path.to_s}\") if target.nil?" \
+  "    nil" \
+  -- check_enum_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a member's call that names no macro stays a port refusal" "$REPO/src/compiler/semantic/math_interpreter.iyi" \
+  "    return result if looked.nil?" \
+  "    return result" \
+  -- check_enum_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A @[Flags] member after an explicit zero counts on in Int32 (hosted top_level_visitor.cr:2437-2438): an Int64 enum's
+# 32nd member after `Z = 0` overflows (sem_err_enum_flags_zero_overflow), and a UInt8 enum's I is 256, a literal the
+# base type cannot hold, refused when All reads it back (sem_err_enum_flags_zero_literal).
+prove_mutation "a @[Flags] member after a zero counts on in the base type" "$SEM" \
+  "      return MathValue.new(1_u128, NumberKind::I32) if previous.zero?" \
+  "      return MathValue.new(1_u128, kind) if previous.zero?" \
+  -- check_enum_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a member literal its base type cannot hold is left out of All" "$SEM" \
+  "          raise(parsed.as(MathError).message) if parsed.is_a?(MathError)" \
+  "          next if parsed.is_a?(MathError)" \
+  -- check_enum_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A receiverless macro through a virtual metaclass: only the program's macros answer it (hosted Call#in_macro_target).
+# The first mutant looks in the base type's metaclass and accepts scopemacro_virtual_metaclass_in_def; the second
+# finds no top-level macro and refuses the control sem_expr_virtual_metaclass_top_macro, which hosted types.
+prove_mutation "a virtual metaclass scope finds its base type's macros" "$SEM_MAIN" \
+  "        a_macro = @program.lookup_call_macro?(node)" \
+  "        a_macro = lookup_type.as(VirtualMetaclassType).instance_type.base_type.as(ModuleType).metaclass.as(ModuleType).lookup_call_macro?(node)" \
+  -- check_scope_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a virtual metaclass scope finds no top-level macro" "$SEM_MAIN" \
+  "        a_macro = @program.lookup_call_macro?(node)" \
+  "        a_macro = nil" \
+  -- check_scope_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A receiverless call that names no def is worded by how it is written (scopemacro_nested*_in_def): the mutant gives
+# the overload text instead.
+prove_mutation "a receiverless call that names no def is worded as an overload mismatch" "$SEM_MAIN" \
+  $'    if candidates.empty?\n      # Hosted call_error.cr raise_undefined_method' \
+  $'    if false\n      # Hosted call_error.cr raise_undefined_method' \
+  -- check_scope_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The failure names the base type's metaclass, as hosted's virtual lookup reports it (scopemacro_virtual_metaclass_in_def:
+# "for User.class"); the mutant names the virtual instance type.
+prove_mutation "a virtual metaclass's uncovered call names the virtual instance type" "$SEM_MAIN" \
+  "      refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args)" \
+  "      refuse_uncovered(node, receiver, node.name, node.args)" \
+  -- check_scope_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# An "undefined …" refusal names a module's metaclass as hosted does, "M:Module" (scopemacro_module_metaclass_in_def);
+# the mutant names it by the port's MetaclassType#full_name, "M.class".
+prove_mutation "an undefined call in a module's class method names the metaclass M.class" "$SEM_MAIN" \
+  "    module_metaclass_label(owner) || owner.full_name" \
+  "    owner.full_name" \
+  -- check_scope_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A target def's body is dumped as hosted's cleanup leaves it (sem_expr_virtual_metaclass_top_macro: `topm` in `own`
+# is the NumberLiteral 70); the mutant dumps the macro call as written.
+prove_mutation "a target def's body is dumped without the cleanup" "$SEM_MAIN" \
+  "        dump_typed_node(CleanupTransformer.new.transform(body), visitor, sb, \"#{indent}    \")" \
+  "        dump_typed_node(body, visitor, sb, \"#{indent}    \")" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A member's folded value is kept in the base type (sem_enum_wide_values): read back as an Int64, the @[Flags] enum's
+# B, which doubles A (4611686018427387904) to 9223372036854775808, wraps negative and is refused as an overflow.
+prove_mutation "an enum member's value is kept as an Int64" "$SEM" \
+  "    folded.as(MathValue)" \
+  "    MathInterpreter.wrap(folded.as(MathValue).bits, NumberKind::I64)" \
+  -- check_decl_outputs_diverge src/compiler/semantic/top_level.iyi '^value of enum member [A-Za-z0-9_]+ would overflow the base type [A-Za-z0-9]+$' || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 ivar_fixture="$REPO/bench/fixtures/sem_bodies_ivar_read.iyi"
@@ -887,6 +1100,14 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "class variable non-nilable initializer check is bypassed" "$SEM_MAIN" \
   "if cvar.initializer.nil? && !cvar.type.nilable?" \
   "if false && cvar.initializer.nil?" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# sem_err_cvar_uninferable: no hosted guess reads the class variable's value (a class method whose body ends in a
+# class variable read), so hosted refuses it, "can't infer the type of class variable".
+prove_mutation "a class variable no guess reads is declared from its value's type" "$SEM_MAIN" \
+  "          if @program.uninferable_class_vars.includes?(\"#{mod_type.full_name} #{cvar_node.name}\")" \
+  "          if false && @program.uninferable_class_vars.includes?(\"#{mod_type.full_name} #{cvar_node.name}\")" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1115,6 +1336,68 @@ prove_mutation "live code that reaches an instantiation does not reach what it r
   "      reached.each { |callee| make_live(callee) }" \
   "      nil" \
   -- check_case_in_transitive_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A macro called through a type's path (sem_err_private_path_macro, sem_err_unexported_path_macro) is refused when it is
+# private: written `private`, or left unmarked in a module unit, which says so in the unit's own words (R-2), worded for
+# a call written inside the unit.
+prove_mutation "a private macro is called through its type's path" "$SEM" \
+  "  return nil unless visibility == Visibility::Private || iyi_unexported?(unit, visibility)" \
+  "  return nil unless iyi_unexported?(unit, visibility)" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a module unit's unmarked macro is called through the unit's path" "$SEM" \
+  "  return nil unless visibility == Visibility::Private || iyi_unexported?(unit, visibility)" \
+  "  return nil unless visibility == Visibility::Private" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a module unit's unmarked macro is refused as a private one" "$SEM" \
+  "  return \"private macro '#{call.name}' called for #{written.to_s}\" unless unit.iyi_unit" \
+  "  return \"private macro '#{call.name}' called for #{written.to_s}\"" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a call inside the unit is refused in the words for one outside it" "$SEM" \
+  "    return true if current.object_id == unit.object_id" \
+  "    return false if current.object_id == unit.object_id" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the top-level pass expands a private path macro statement" "$SEM" \
+  "            raise(message)" \
+  "            nil" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the typing expands a private path macro in a def body" "$SEM_MAIN" \
+  "          if message = private_path_macro_error?(macro_scope.as(ModuleType), found.as(Macro), node, obj.as(Path), @scope || @current_type)" \
+  "          if message = (found.nil? ? \"\" : nil)" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The path's alias is read as its target in a def body (pathmacro_alias_in_def): without it `F.mac` names no macro.
+prove_mutation "the typing does not read a macro path's alias as its target" "$SEM_MAIN" \
+  "      macro_scope = @program.remove_alias(macro_scope) if macro_scope.is_a?(AliasType)" \
+  "      macro_scope = nil if macro_scope.is_a?(AliasType)" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# An included module is among the ancestors a path macro is found in (sem_err_included_path_macro,
+# pathmacro_included_in_def): looked up only through superclasses, `Host.mm` names no macro.
+prove_mutation "a path macro is not looked up in included modules" "$SEM" \
+  "        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call)" \
+  "        found = parent.is_a?(ClassType) ? parent.as(ModuleType).lookup_path_macro_in_scope?(call) : nil" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A call from a file that imports the unit is outside it (pathmacro_unit/main.iyi): hosted words it "Only what a module
+# marks `pub` is reachable from outside it".
+prove_mutation "a call outside the unit is refused in the words for one inside it" "$SEM" \
+  "    return false if current.is_a?(SemanticProgram)" \
+  "    return true if current.is_a?(SemanticProgram)" \
+  -- check_path_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # Both written sizes of a StaticArray, a literal and a constant, meet in static_array_size; without its check a

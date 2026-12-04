@@ -1,0 +1,22 @@
+# A module file a require loads before an import names it runs at that require, not as an initialiser: hosted's
+# import of a file already loaded adds no initialiser (semantic_visitor.cr visit(ImportDecl)). The C entry runs the
+# top-level code and exits with the marks 1 (the module), 2, 3: 123 (bench/selfhost_pipeline_exercise.sh, section 4k).
+require "./lower_decl_required_module/n"
+require "./lower_decl_required_module/a"
+import lower_decl_required_module/n
+require "./lower_decl_required_module/c_entry"
+
+class Trace
+  @@digits : Int32 = 0
+
+  def self.mark(step : Int32) : Nil
+    @@digits = @@digits &* 10 &+ step
+    nil
+  end
+
+  def self.digits : Int32
+    @@digits
+  end
+end
+
+Trace.mark(3)

@@ -1,0 +1,7 @@
+module pipeline_r3_module/tag
+
+class ::String
+  def tag : String
+    "M"
+  end
+end

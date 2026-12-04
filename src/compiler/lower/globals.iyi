@@ -11,6 +11,8 @@ module compiler/lower/globals
 import compiler/ir/values::{Value}
 import compiler/ir/function::{Function, Global}
 import compiler/semantic/top_level::{ModuleType}
+import compiler/types/rendering::{TypeRenderer}
+import compiler/types/types::{TypeQueries}
 
 # The hosted fields `read`, `no_init_flag` and `initializer` of one constant, and the globals the
 # lowering made for it.
@@ -121,9 +123,13 @@ pub def cvar_suffix(name : String) : String
   out
 end
 
-# The hosted `class_var_global_name` of a variable, and the key its state is kept under.
+# The hosted `class_var_global_name` of a variable (class_var.cr:433-435): the owner's `llvm_name`, which spells a generic
+# owner with its parameters (`G(T)::v`) and a C struct or union with its `struct.`/`union.` prefix (codegen/types.cr),
+# and the key its state is kept under.
 pub def cvar_global_name(owner : ModuleType, name : String) : String
-  owner.full_name + cvar_suffix(name)
+  spelled = TypeRenderer.render(owner, codegen: true)
+  spelled = "#{TypeQueries.extern_union?(owner) ? "union" : "struct"}.#{spelled}" if TypeQueries.extern?(owner)
+  spelled + cvar_suffix(name)
 end
 
 pub def cvar_key(owner : ModuleType, name : String) : String

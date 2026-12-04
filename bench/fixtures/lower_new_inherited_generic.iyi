@@ -1,0 +1,22 @@
+# A generic class with no initialize of its own gets a `new` copied from the first ancestor's initialize (hosted
+# define_default_new_single, new.cr:66-104), found through the superclass written as an instance (`Cell(T)` of
+# `Kid(T) < Cell(T)`), whose defs are its generic type's. `Kid.new(8)` then infers Kid's T from the argument, and the
+# inherited initialize is named after the generic type that declares it (`*Kid(Int32)^Cell(T)#initialize`). The exit
+# status is 8 + 5 = 13.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Cell(T)
+  def initialize(@value : T)
+  end
+
+  def value : T
+    @value
+  end
+end
+
+class Kid(T) < Cell(T)
+end
+
+LibC.exit(Kid.new(8).value &+ Kid.new(5).value)

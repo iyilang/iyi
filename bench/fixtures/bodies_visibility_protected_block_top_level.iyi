@@ -1,0 +1,15 @@
+# A block written at the top level, outside any def, is typed in the program's scope, not
+# the yielding method's: the protected def it calls is refused (call_error.cr:2081-2087).
+class VisBlockHeld
+  protected def p : Int32
+    1
+  end
+
+  def each_self(&)
+    yield self
+  end
+end
+
+t = 0
+VisBlockHeld.new.each_self { |x| t += x.p }
+puts t

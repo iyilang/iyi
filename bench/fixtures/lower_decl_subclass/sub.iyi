@@ -1,0 +1,3 @@
+# Inherits from the type written above the require that reaches this file.
+struct Sub < Base
+end

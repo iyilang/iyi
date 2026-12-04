@@ -1,0 +1,9 @@
+# Declares LATE, and asks for the constants written above and below the require that reaches it.
+LATE = 5
+{% if @top_level.has_constant?("ABOVE") %}
+  Trace.mark(6)
+{% end %}
+{% if @top_level.has_constant?("BELOW") %}
+  Trace.mark(7)
+{% end %}
+Trace.mark(LATE)

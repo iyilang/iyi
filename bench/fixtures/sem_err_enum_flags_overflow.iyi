@@ -1,0 +1,9 @@
+# An implicit @[Flags] member doubles the one before it in the base type (hosted top_level_visitor.cr:2433-2440): 128
+# doubled wraps a UInt8 to 0, which does not move away from 128, so hosted refuses C with "value of enum member C would
+# overflow the base type UInt8".
+@[Flags]
+enum Bits : UInt8
+  A = 64
+  B
+  C
+end

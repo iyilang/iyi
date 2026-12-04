@@ -1,0 +1,9 @@
+# On an MSVC target a library is a DLL, and the native PE linker binds imports from the floor's DLLs only
+# (native/link/pe_imports.iyi pe_floor_dlls): a called lib's library z is refused by name (hosted passes z.lib).
+@[Unsafe("calls zlib through a C function the compiler does not check")]
+@[Link("z")]
+lib LibMsvcZ
+  fun zlibVersion : UInt8*
+end
+
+puts LibMsvcZ.zlibVersion.address != 0

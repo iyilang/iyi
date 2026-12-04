@@ -851,14 +851,18 @@ pub class Compiler
       text = branch.is_a?(MacroLiteral) || (branch.is_a?(Expressions) && branch.as(Expressions).expressions.any? { |e| e.is_a?(MacroLiteral) })
       if marks && text
         # A top-level `{% if %}`/`{% begin %}` whose branch is macro text: hosted expands it and runs a `require` in it
-        # where it is written (top_level_visitor.cr visit(MacroIf)), as Loader.collect_import_paths loads it. Its
-        # expansion's requires are the places the required files' code runs at, in the order written.
+        # where it is written (top_level_visitor.cr visit(MacroIf)), as Loader.collect_import_paths loads it. A branch
+        # of requires alone (the prelude's) leaves each where it is written, the place the required file's code runs
+        # at. A branch that also holds other code leaves none: that code stays macro text the port does not run, so
+        # placing its requires would drop the code between them, and Loader.run_order refuses the required files by
+        # name instead.
         interp.interpret(mif)
         if interp.failure.nil? && !interp.skipped
-          expanded = [] of ASTNode
-          scratch_defs = Hash(String, Def).new
-          extract_declarations(Parser.new(interp.to_s).parse, [] of ClassDef, [] of FunDef, scratch_defs, [] of LibDef, expanded, target_flags, shared_host, true)
-          expanded.each { |e| top_level << e if e.is_a?(Require) }
+          expansion = Parser.new(interp.to_s).parse
+          written = expansion.is_a?(Expressions) ? expansion.as(Expressions).expressions : [expansion]
+          if written.all? { |e| e.is_a?(Require) || e.is_a?(Nop) }
+            written.each { |e| top_level << e if e.is_a?(Require) }
+          end
         end
         extract_declarations(branch, classes, funs, defs, libs, top_level, target_flags, shared_host, false)
       else

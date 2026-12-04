@@ -217,8 +217,21 @@ for d in $(sed -n -e 's|^[[:space:]]*require "\./\([A-Za-z0-9_]*\)/.*|\1|p' -e '
 done
 cp -R "$FIX/compile_search_roots" "$WORK/marked/" 2>/dev/null || true
 # The first refusal line of a build's log, with the checkout and the scratch copies written as <repo> and <marked>.
+# The tool is given native paths, so on Windows it prints the checkout as C:/... or C:\...: separators are written as /
+# and both the POSIX and the native form of each path is replaced (paths are read from the environment, so awk does
+# not take a backslash as an escape).
 hosted_error() {
-  awk '/^(Error|iyi-compile-native:)/ { print; exit }' "$1" | awk -v repo="$REPO" -v work="$WORK" '{ gsub(repo, "<repo>"); gsub(work "/marked", "<marked>"); print }'
+  awk '/^(Error|iyi-compile-native:)/ { print; exit }' "$1" |
+    HE_REPO="$REPO" HE_REPO_NATIVE="$REPO_NATIVE" HE_WORK="$WORK/marked" HE_WORK_NATIVE="$WORK_NATIVE/marked" awk '
+    function sub_all(s, from, to,    i, out) {
+      gsub(/\\/, "/", from)
+      out = ""
+      while (from != "" && (i = index(s, from)) > 0) { out = out substr(s, 1, i - 1) to; s = substr(s, i + length(from)) }
+      return out s
+    }
+    { line = $0; gsub(/\\/, "/", line)
+      line = sub_all(line, ENVIRON["HE_WORK_NATIVE"], "<marked>"); line = sub_all(line, ENVIRON["HE_WORK"], "<marked>")
+      line = sub_all(line, ENVIRON["HE_REPO_NATIVE"], "<repo>"); print sub_all(line, ENVIRON["HE_REPO"], "<repo>") }'
 }
 for f in "$FIX"/compile_*.iyi "$FIX"/cg_*.iyi; do
   [ -f "$f" ] || continue

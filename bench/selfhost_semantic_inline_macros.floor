@@ -33,10 +33,8 @@ src/compiler/artifact/iyimod.iyi 608
 src/compiler/backend/backend.iyi 18
 src/compiler/backend/llvm/emit.iyi 0
 src/compiler/backend/llvm/import.iyi 0
-src/compiler/backend/llvm/llvm_backend.iyi 0
 src/compiler/backend/llvm/translate.iyi 0
 src/compiler/backend/native.iyi 6
-src/compiler/codegen/codegen.iyi 309
 src/compiler/command/daemon.iyi 133
 src/compiler/command/daemon.iyi@darwin 141
 src/compiler/command/driver.iyi 249
@@ -236,7 +234,6 @@ src/compiler/syntax/token.iyi 285
 src/compiler/syntax/transformer.iyi 112
 src/compiler/syntax/visitor.iyi 335
 src/compiler/tools/bind.iyi 133
-src/compiler/tools/compile.iyi 0
 src/compiler/tools/compile_native.iyi 14
 src/compiler/tools/format.iyi 3
 src/compiler/tools/formatter.iyi 253

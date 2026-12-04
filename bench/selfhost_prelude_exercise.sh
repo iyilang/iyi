@@ -1,21 +1,19 @@
 #!/usr/bin/env bash
-# Proves that the pure iyi self-host compiler tool (iyi-compile) compiles
-# the real prelude files (src/iyi/*.iyi), measures the compilation phase
-# reached by each file (parse, semantic, codegen, object, link), enforces
-# a committed floor per file to prevent regressions, and proves the gate can
-# fail under guarded mutation.
+# Proves that the self-host compiler (iyi-compile-native, the typed pipeline) compiles the real prelude files
+# (src/iyi/*.iyi), measures the compilation phase reached by each file (parse, declarations, bodies, lower, verify,
+# native, link), enforces a committed floor per file to prevent regressions, and proves the gate can fail under guarded
+# mutation.
 #
-# Each file is probed as the root of its own require closure, as the shipped
-# compiler compiles it: `iyi-compile --probe-phase <file>`, with no
-# --single-file. prelude.iyi's row is therefore the whole prelude, the same
-# probe selfhost_prelude_whole_exercise.sh measures, and shares its floor. A
-# file that needs a type another prelude file provides cannot be probed alone;
-# its floor is for the alone probe and its reason is printed.
+# Each file is probed as the root of its own require closure, with no prelude, as the shipped compiler compiles it
+# with --prelude=empty: `iyi-compile-native <file> --probe-phase --target <host's own target>`. prelude.iyi's row is
+# therefore the whole prelude, the same probe selfhost_prelude_whole_exercise.sh measures, and shares its floor. A
+# file that needs a type another prelude file provides cannot be probed alone; its floor is for the alone probe and
+# its reason is printed.
 #
-# The Oracle column is the shipped compiler's verdict on the same file as root
-# (--prelude=empty): link (full build passes), semantic (--no-codegen passes),
-# or refused. Below each row that misses its floor, the gate prints the first
-# failure in the probe's own log and the component that owns it.
+# The Oracle column is the shipped compiler's verdict on the same file as root (--prelude=empty): link (full build
+# passes), semantic (--no-codegen passes), or refused. Below each row that misses its floor, the gate prints the first
+# failure in the probe's own log and the component that owns it. A file both compilers refuse is checked against the
+# shipped compiler's refusal (section 2b).
 #
 #   bash bench/selfhost_prelude_exercise.sh
 #
@@ -26,131 +24,126 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 require_test_host || exit 1
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
-TOOL="$REPO/.build/iyi-compile$EXE"
 IYI="$REPO/bin/iyi"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
+TOOL="$WORK/compile_native$EXE"
 
 . "$REPO/bench/lib/mutation.sh"
 
-if command -v brew >/dev/null 2>&1; then
-  LIBRARY_PATH="$(brew --prefix bdw-gc)/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
-  export LIBRARY_PATH
-fi
-export CRYSTAL_CACHE_DIR="${CRYSTAL_CACHE_DIR:-$(native_path "${TMPDIR:-/tmp}/iyi-pdr-cache")}"
+# The native back end links for the host's own target, so a probe reaches link on every host.
+case "$HOST_ID" in
+  darwin-arm64) PORT_TARGET=aarch64-apple-darwin ;;
+  linux-x86_64) PORT_TARGET=x86_64-unknown-linux-gnu ;;
+  windows-x86_64) PORT_TARGET=x86_64-pc-windows-msvc ;;
+  *) echo "FAIL: the native back end has no target for $HOST_ID"; exit 1 ;;
+esac
 
-echo "== 1. Building self-host compile tool"
+echo "== 1. Building the self-host compiler"
 cd "$REPO" || exit 1
-rm -f "$TOOL"
-if [ "$HOST_OS" = windows ]; then
-  make -f Makefile.win iyi-compile || exit 1
-else
-  make iyi-compile || exit 1
-fi
-if [ ! -x "$TOOL" ]; then
-  echo "  ERROR: .build/iyi-compile$EXE was not built" >&2
+if ! "$IYI" build -o "$WORK_NATIVE/compile_native$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/tool.build.log" 2>&1 || [ ! -x "$TOOL" ]; then
+  cat "$WORK/tool.build.log"
+  echo "  ERROR: iyi-compile-native was not built" >&2
   exit 1
 fi
-echo "  built .build/iyi-compile$EXE successfully"
+echo "  built iyi-compile-native, probing for $PORT_TARGET"
 
 echo
 echo "== 2. Measuring prelude compilation phases against committed floor"
 
-# Committed floor per prelude file, for the alone probe: each file is the root of
-# its own require closure. 0 = none, 1 = parse, 2 = semantic, 3 = codegen, 4 = object, 5 = link
+# Committed floor per prelude file, for the alone probe: each file is the root of its own require closure.
+# 0 = none, 1 = parse, 2 = declarations, 3 = bodies, 4 = lower, 5 = verify, 6 = native, 7 = link
 #
-# A floor is lowered only when the port's old figure came from silently skipping
-# an unresolved call. Before commit bcbf7818d (refuse unresolved operands by name),
-# an unresolved function call emitted nothing: codegen.iyi's function-call path
-# was `if fn_val = fn` with no else, so the call was dropped and @last kept a
-# stale value. Every row lowered here failed at the first such call (see the
-# reason printed under the row, and the commit message for the evidence).
-# Rows at their floor keep it: atomic, chaos_points, concurrency, macros, range, thread.
+# Set on the typed pipeline when the codegen pipeline was retired. range.iyi and thread.iyi stood at link under the
+# codegen pipeline, which built them although the shipped compiler refuses both alone; their refusal is compared with
+# the shipped compiler's in section 2b.
 file_floor() {
   case "$1" in
-    "array.iyi")        echo "semantic" ;;
-    "atomic.iyi")       echo "link" ;;
-    "chaos.iyi")        echo "semantic" ;;
-    "chaos_points.iyi") echo "link" ;;
-    "concurrency.iyi")  echo "parse" ;;
-    "enum.iyi")         echo "semantic" ;;
-    "file.iyi")         echo "semantic" ;;
-    "float.iyi")        echo "semantic" ;;
-    "hash.iyi")         echo "semantic" ;;
-    "io.iyi")           echo "semantic" ;;
-    "macros.iyi")       echo "link" ;;
-    "number.iyi")       echo "semantic" ;;
-    "object.iyi")       echo "semantic" ;;
-    "prelude.iyi")      echo "semantic" ;;
-    "primitives.iyi")   echo "semantic" ;;
-    "range.iyi")        echo "link" ;;
-    "set.iyi")          echo "semantic" ;;
-    "string.iyi")       echo "semantic" ;;
-    "testing.iyi")      echo "semantic" ;;
-    "thread.iyi")       echo "link" ;;
-    *)                  echo "none" ;;
+    "array.iyi")          echo "link" ;;
+    "atomic.iyi")         echo "link" ;;
+    "chaos.iyi")          echo "declarations" ;;
+    "chaos_points.iyi")   echo "link" ;;
+    "concurrency.iyi")    echo "parse" ;;
+    "enum.iyi")           echo "link" ;;
+    "file.iyi")           echo "declarations" ;;
+    "float.iyi")          echo "declarations" ;;
+    "hash.iyi")           echo "link" ;;
+    "heap_partition.iyi") echo "declarations" ;;
+    "heap_verify.iyi")    echo "declarations" ;;
+    "io.iyi")             echo "declarations" ;;
+    "macros.iyi")         echo "link" ;;
+    "number.iyi")         echo "declarations" ;;
+    "object.iyi")         echo "declarations" ;;
+    "prelude.iyi")        echo "link" ;;
+    "primitives.iyi")     echo "link" ;;
+    "range.iyi")          echo "declarations" ;;
+    "set.iyi")            echo "link" ;;
+    "string.iyi")         echo "declarations" ;;
+    "testing.iyi")        echo "declarations" ;;
+    "thread.iyi")         echo "parse" ;;
+    *)                    echo "none" ;;
   esac
 }
 
 # Why a floor is for the alone probe, printed beside the row.
 file_reason() {
   case "$1" in
-    "concurrency.iyi") echo "needs Atomic, which atomic.iyi provides and prelude.iyi requires before this file; the shipped compiler refuses it alone too. Its phase in place is measured by selfhost_prelude_whole_exercise.sh" ;;
-    "array.iyi")       echo "raise is defined in prelude.iyi, which this alone probe does not load; the port refuses the call by name" ;;
-    "file.iyi")        echo "raise is defined in prelude.iyi, which this alone probe does not load; the port refuses the call by name" ;;
-    "io.iyi")          echo "raise is defined in prelude.iyi, which this alone probe does not load; the port refuses the call by name" ;;
-    "number.iyi")      echo "raise is defined in prelude.iyi, which this alone probe does not load; the port refuses the call by name" ;;
-    "chaos.iyi")       echo "String is defined in string.iyi, which this alone probe does not load" ;;
-    "set.iyi")         echo "Hash is defined in hash.iyi, which this alone probe does not load" ;;
-    "string.iyi")      echo "Array is defined in array.iyi, which this alone probe does not load" ;;
-    "testing.iyi")     echo "__iyi_env_forget is defined in prelude.iyi only, which this alone probe does not load" ;;
-    "enum.iyi")        echo "value is supplied by the compiler's predefined enum type, which this file does not define" ;;
-    "float.iyi")       echo "the tuple from IyiFloatText.product is destructured into a local the port does not type" ;;
-    "hash.iyi")        echo "Hash#initialize has a block overload; the method table holds one definition per name, so the no-argument call finds the wrong overload" ;;
-    "object.iyi")      echo "{{ @type.name.stringify }} needs @type, which the macro engine does not bind; the port cannot expand it" ;;
-    "prelude.iyi")     echo "the whole prelude: the same probe as selfhost_prelude_whole_exercise.sh, with the same floor. It stops at object.iyi's {{ @type.name.stringify }}, which the macro engine does not bind" ;;
-    "primitives.iyi")  echo "Class has no superclass in the port, so the receiverless crystal_type_id defined on Object is not found" ;;
-    *)                 echo "" ;;
+    "concurrency.iyi")    echo "needs Atomic, which atomic.iyi provides and prelude.iyi requires before this file; the shipped compiler refuses it alone too. Its phase in place is measured by selfhost_prelude_whole_exercise.sh" ;;
+    "thread.iyi")         echo "needs Atomic, which atomic.iyi provides; the shipped compiler refuses it alone too (section 2b)" ;;
+    "chaos.iyi")          echo "names Program and IyiFiber, which other prelude files define; the shipped compiler refuses it alone too" ;;
+    "file.iyi")           echo "needs IyiIO, which io.iyi provides; the shipped compiler refuses it alone too" ;;
+    "float.iyi"|"heap_verify.iyi"|"io.iyi") echo "String#to_unsafe is defined in string.iyi, which this alone probe does not load; the shipped compiler refuses it alone too" ;;
+    "string.iyi")         echo "Pointer(UInt8)#[] is defined in primitives.iyi, which this alone probe does not load; the shipped compiler refuses it alone too" ;;
+    "testing.iyi")        echo "String#+ is defined in string.iyi, which this alone probe does not load; the shipped compiler refuses it alone too" ;;
+    "heap_partition.iyi") echo "the class variable @@collecting has no type the alone probe can infer; the shipped compiler refuses it alone too" ;;
+    "number.iyi")         echo "UInt64#unsafe_to_i32 is a primitive the builtin stand-ins do not define; the shipped compiler types it (--no-codegen)" ;;
+    "object.iyi")         echo "Symbol#to_i is a primitive the builtin stand-ins do not define; the shipped compiler types it (--no-codegen)" ;;
+    "range.iyi")          echo "getter is the prelude's macro, which this alone probe does not load; the shipped compiler refuses the same line (section 2b)" ;;
+    *)                    echo "" ;;
   esac
 }
 
 phase_rank() {
   case "$1" in
-    none)     echo 0 ;;
-    parse)    echo 1 ;;
-    semantic) echo 2 ;;
-    codegen)  echo 3 ;;
-    object)   echo 4 ;;
-    link)     echo 5 ;;
-    *)        echo -1 ;;
+    none)         echo 0 ;;
+    parse)        echo 1 ;;
+    declarations) echo 2 ;;
+    bodies)       echo 3 ;;
+    lower)        echo 4 ;;
+    verify)       echo 5 ;;
+    native)       echo 6 ;;
+    link)         echo 7 ;;
+    *)            echo -1 ;;
   esac
+}
+
+# The message of the port's refusal in a probe's stderr: the tool's last line names the phase; a refusal made outside
+# a phase task (an undefined constant in a declaration) is an Error line.
+port_message() {
+  local line
+  line=$(grep '^iyi-compile-native: ' "$1" | tail -n 1)
+  if [ -n "$line" ]; then
+    line="${line#iyi-compile-native: }"
+    printf '%s\n' "${line#*: }"
+    return
+  fi
+  line=$(grep -m1 '^Error: ' "$1" || true)
+  printf '%s\n' "${line#Error: }"
 }
 
 probe_one_file() {
   local target="$1" base rc=0
   base="$(basename "$target")"
   local log="$WORK/probe_${base}.log"
-  (cd "$WORK" && "$TOOL" --probe-phase -o "$WORK_NATIVE/prelude_${base}$EXE" "$(native_path "$target")" > "$log" 2> "$log.err") || rc=$?
+  (cd "$WORK" && "$TOOL" "$(native_path "$target")" -o "$WORK_NATIVE/prelude_${base}$EXE" --probe-phase --target "$PORT_TARGET" > "$log" 2> "$log.err") || rc=$?
   printf '%s\n' "$rc" > "$log.status"
-  if [ "$rc" -ne 0 ] && ! port_refusal "$rc" "$log.err"; then
-    echo "  INVALID: prelude probe failed unexpectedly (exit $rc): $target" >&2
+  if [ "$rc" -ne 0 ] && { [ "$rc" -ne 1 ] || [ -z "$(port_message "$log.err")" ]; }; then
+    echo "  INVALID: prelude probe failed with no refusal by name (exit $rc): $target" >&2
     cat "$log" "$log.err" >&2
     return 2
   fi
-  if grep -qF "[phase] link: pass" "$log"; then
-    echo "link"
-  elif grep -qF "[phase] object: pass" "$log"; then
-    echo "object"
-  elif grep -qF "[phase] codegen: pass" "$log"; then
-    echo "codegen"
-  elif grep -qF "[phase] semantic: pass" "$log"; then
-    echo "semantic"
-  elif grep -qF "[phase] parse: pass" "$log"; then
-    echo "parse"
-  else
-    echo "none"
-  fi
+  awk '/^\[phase\] [a-z]+: pass/ { r = $2; sub(":", "", r) } END { print (r == "" ? "none" : r) }' "$log"
 }
 
 # The shipped compiler's verdict on the same file as root.
@@ -175,32 +168,21 @@ oracle_phase() {
 
 # The first failure in a probe's log, and the component that owns that phase.
 probe_cause() {
-  local log="$1" target="$2" line verdict
-  line="$(grep -m1 -E '(parse|semantic|codegen|object|link): fail:' "$log" || true)"
-  if [ -z "$line" ]; then
-    # Object emission ended without a phase line. The LLVM verifier says why.
-    verdict="$("$TOOL" --probe-phase --probe-verify "$(native_path "$target")" 2>&1 | grep -m1 '\[verify\] fail' || true)"
-    echo "object emission ends without a phase line; ${verdict:-the verifier passes}"
-    return
-  fi
+  local log="$1" line
+  line="$(grep -m1 -E '^[a-z]+: fail:' "$log" || true)"
+  [ -n "$line" ] || line="$(grep -m1 -E '^(Error|iyi-compile-native):' "$log.err" || true)"
   case "$line" in
-    parse:*)    echo "$line (owner: lexer or parser; smallest input needed)" ;;
-    semantic:*) echo "$line (owner: semantic, top_level or main_visitor)" ;;
-    codegen:*)  echo "$line (owner: emitter, codegen.iyi)" ;;
-    object:*)   echo "$line (owner: emitter, codegen.iyi)" ;;
-    link:*)
-      if grep -q '___crystal_' "$log"; then
-        echo "$line (owner: codegen.iyi, whose raise lowering references the runtime that pipeline no longer supplies; retiring that lowering is A3's)"
-      else
-        echo "$line (owner: the platform linker step; see the probe log)"
-      fi
-      ;;
-    *)          echo "$line (owner: see the probe log)" ;;
+    parse:*)        echo "$line (owner: lexer or parser; smallest input needed)" ;;
+    declarations:*) echo "$line (owner: the declarations pass, compiler.iyi typed_declare and semantic/top_level)" ;;
+    bodies:*)       echo "$line (owner: the body typer, semantic/main_visitor)" ;;
+    lower:*|verify:*) echo "$line (owner: the typed lowering, compiler/lower)" ;;
+    native:*|link:*) echo "$line (owner: the native back end and linker, compiler/native)" ;;
+    *)              echo "$line (owner: see the probe log)" ;;
   esac
 }
 
-printf "  %-18s %-6s %-10s %-10s %-9s %s\n" "File" "Lines" "Floor" "Measured" "Oracle" "Status"
-printf "  %-18s %-6s %-10s %-10s %-9s %s\n" "----------------" "-----" "----------" "----------" "---------" "------"
+printf "  %-18s %-6s %-12s %-12s %-9s %s\n" "File" "Lines" "Floor" "Measured" "Oracle" "Status"
+printf "  %-18s %-6s %-12s %-12s %-9s %s\n" "----------------" "-----" "------------" "------------" "---------" "------"
 
 matched=0
 total=0
@@ -219,16 +201,16 @@ for file_path in "$REPO"/src/iyi/*.iyi; do
   oracle="$(oracle_phase "$file_path")" || { oracle=invalid; status=1; }
 
   if [ "$measured_rank" -lt "$floor_rank" ]; then
-    printf "  %-18s %-6s %-10s %-10s %-9s %s\n" "$base" "$lines" "$floor" "$measured" "$oracle" "REGRESSION"
+    printf "  %-18s %-6s %-12s %-12s %-9s %s\n" "$base" "$lines" "$floor" "$measured" "$oracle" "REGRESSION"
     regressions=$((regressions + 1))
     status=1
-    causes="${causes}  $base: $(probe_cause "$WORK/probe_${base}.log" "$file_path")
+    causes="${causes}  $base: $(probe_cause "$WORK/probe_${base}.log")
 "
   elif [ "$measured_rank" -gt "$floor_rank" ]; then
-    printf "  %-18s %-6s %-10s %-10s %-9s %s\n" "$base" "$lines" "$floor" "$measured" "$oracle" "IMPROVED"
+    printf "  %-18s %-6s %-12s %-12s %-9s %s\n" "$base" "$lines" "$floor" "$measured" "$oracle" "IMPROVED"
     matched=$((matched + 1))
   else
-    printf "  %-18s %-6s %-10s %-10s %-9s %s\n" "$base" "$lines" "$floor" "$measured" "$oracle" "matched"
+    printf "  %-18s %-6s %-12s %-12s %-9s %s\n" "$base" "$lines" "$floor" "$measured" "$oracle" "matched"
     matched=$((matched + 1))
   fi
   reason="$(file_reason "$base")"
@@ -242,6 +224,31 @@ if [ -n "$causes" ]; then
   printf "%s" "$causes"
 fi
 echo "  Phase summary: $matched/$total prelude files match or exceed committed floor ($regressions regressions)"
+
+echo
+echo "== 2b. Files both compilers refuse alone: the port's refusal against the shipped compiler's"
+# shared_refusal FILE PORT_MESSAGE HOSTED_MESSAGE LINE: both compilers refuse FILE alone, each with its message, and the
+# shipped compiler at LINE. The port's message is the shipped compiler's where they agree.
+shared_refusal() {
+  local base="$1" port_expected="$2" hosted_expected="$3" line="$4" hosted_log port_got hosted_got
+  hosted_log="$WORK/oracle_ns_${base%.iyi}.log"
+  port_got="$(port_message "$WORK/probe_${base}.log.err")"
+  hosted_got="$(grep -m1 '^Error: ' "$hosted_log" || true)"
+  hosted_got="${hosted_got#Error: }"
+  if [ "$(cat "$WORK/probe_${base}.log.status")" = 1 ] && [ "$port_got" = "$port_expected" ] &&
+     [ "$hosted_got" = "$hosted_expected" ] && grep -q "src/iyi/$base:$line:" "$hosted_log"; then
+    echo "  $base: the port refuses it ($port_got); the shipped compiler refuses it at line $line ($hosted_got)"
+  else
+    echo "  FAIL: $base: the port said '$port_got' (expected '$port_expected'), the shipped compiler '$hosted_got' (expected '$hosted_expected' at line $line)"
+    status=1
+  fi
+}
+shared_refusal thread.iyi "undefined constant Atomic" "undefined constant Atomic" 116
+shared_refusal range.iyi "undefined method 'getter' for Range" "undefined constant B" 9
+if ! grep -q "src/iyi/range.iyi:9:" "$WORK/probe_range.iyi.log"; then
+  echo "  FAIL: range.iyi: the port's refusal is not at line 9, where the shipped compiler refuses it"
+  status=1
+fi
 
 echo
 echo "== 3. Guarded mutation proofs: verifying the gate goes red when a file regresses"
@@ -259,23 +266,22 @@ check_at_or_above_floor() {
   log="$WORK/probe_${base}.log"
   rc="$(cat "$log.status")"
   case "$replacement" in
-    *UndefinedType12345*) expected='^undefined constant UndefinedType12345$' ;;
-    *UndefinedType9876*) expected='^undefined constant UndefinedType9876$' ;;
+    *UndefinedType12345*) expected='undefined constant UndefinedType12345' ;;
+    *UndefinedType9876*) expected='undefined constant UndefinedType9876' ;;
     'require %%%') expected="expecting token 'DELIMITER_START', not '%'" ;;
     *) expected="expecting token 'CONST', not '%'" ;;
   esac
   case "$replacement" in
     *UndefinedType*)
-      if ! expected_refusal "$rc" "$log.err" refuse_port "$expected"; then
+      if [ "$rc" -ne 1 ] || [ "$(port_message "$log.err")" != "$expected" ]; then
         echo "  INVALID: expected injected type refusal in $target" >&2
         cat "$log" "$log.err" >&2
         return 2
       fi
       ;;
     *)
-      # The phase probe catches SyntaxException and returns 0. Require its
-      # diagnostic, the exact parser error, and the mutated source location.
-      if [ "$rc" -ne 0 ] ||
+      # The probe names a syntax error as a parse failure: require the exact parser error at the mutated source.
+      if [ "$rc" -ne 1 ] ||
          ! grep -F "parse: fail: Syntax error in $(native_path "$target"):" "$log" | grep -Fq "$expected"; then
         echo "  INVALID: expected injected syntax refusal in $target" >&2
         cat "$log" "$log.err" >&2
@@ -304,40 +310,41 @@ run_proof() {
   fi
 }
 
-run_proof "syntax corruption in set regresses below semantic floor" "set.iyi" 'class Set' 'class %%%' "semantic"
+run_proof "syntax corruption in set regresses below link floor" "set.iyi" 'class Set' 'class %%%' "link"
 
-run_proof "semantic corruption in set regresses below semantic floor" "set.iyi" '@entries : Hash(T, Bool)' '@entries : UndefinedType12345' "semantic"
+run_proof "declaration corruption in set regresses below link floor" "set.iyi" '@entries : Hash(T, Bool)' '@entries : UndefinedType12345' "link"
 
-run_proof "syntax corruption in hash regresses below semantic floor" "hash.iyi" 'class Hash' 'class %%%' "semantic"
+run_proof "syntax corruption in hash regresses below link floor" "hash.iyi" 'class Hash' 'class %%%' "link"
 
-run_proof "syntax corruption in range regresses below link floor" "range.iyi" 'struct Range' 'struct %%%' "link"
+run_proof "syntax corruption in range regresses below declarations floor" "range.iyi" 'struct Range' 'struct %%%' "declarations"
 
-run_proof "syntax corruption in enum regresses below semantic floor" "enum.iyi" 'struct Enum' 'struct %%%' "semantic"
+run_proof "syntax corruption in enum regresses below link floor" "enum.iyi" 'struct Enum' 'struct %%%' "link"
 
-run_proof "syntax corruption in primitives regresses below semantic floor" "primitives.iyi" 'struct Symbol' 'struct %%%' "semantic"
+run_proof "syntax corruption in primitives regresses below link floor" "primitives.iyi" 'struct Symbol' 'struct %%%' "link"
 
 run_proof "syntax corruption in atomic regresses below link floor" "atomic.iyi" 'struct Atomic' 'struct %%%' "link"
 
-run_proof "syntax corruption in prelude regresses below semantic floor" "prelude.iyi" 'require "./primitives"' 'require %%%' "semantic"
+run_proof "syntax corruption in prelude regresses below link floor" "prelude.iyi" 'require "./primitives"' 'require %%%' "link"
 
-run_proof "semantic corruption in prelude regresses below semantic floor" "prelude.iyi" '@proc : Proc(Nil)' '@proc : UndefinedType9876' "semantic"
+run_proof "declaration corruption in prelude regresses below link floor" "prelude.iyi" '@proc : Proc(Nil)' '@proc : UndefinedType9876' "link"
 
 run_proof "syntax corruption in concurrency regresses below parse floor" "concurrency.iyi" 'class IyiFiber' 'class %%%' "parse"
 
-run_proof "syntax corruption in float regresses below semantic floor" "float.iyi" 'struct Float64' 'struct %%%' "semantic"
+run_proof "syntax corruption in float regresses below declarations floor" "float.iyi" 'struct Float64' 'struct %%%' "declarations"
 
-run_proof "syntax corruption in array regresses below semantic floor" "array.iyi" 'class Array' 'class %%%' "semantic"
+run_proof "syntax corruption in array regresses below link floor" "array.iyi" 'class Array' 'class %%%' "link"
 
-run_proof "syntax corruption in file regresses below semantic floor" "file.iyi" 'class File' 'class %%%' "semantic"
+run_proof "syntax corruption in file regresses below declarations floor" "file.iyi" 'class File' 'class %%%' "declarations"
 
-run_proof "syntax corruption in string regresses below semantic floor" "string.iyi" 'class String' 'class %%%' "semantic"
+run_proof "syntax corruption in string regresses below declarations floor" "string.iyi" 'class String' 'class %%%' "declarations"
 
-run_proof "syntax corruption in number regresses below semantic floor" "number.iyi" 'struct Int32' 'struct %%%' "semantic"
+run_proof "syntax corruption in number regresses below declarations floor" "number.iyi" 'struct Int32' 'struct %%%' "declarations"
 
-run_proof "syntax corruption in object regresses below semantic floor" "object.iyi" 'class Object' 'class %%%' "semantic"
+run_proof "syntax corruption in object regresses below declarations floor" "object.iyi" 'class Object' 'class %%%' "declarations"
 
-run_proof "syntax corruption in io regresses below semantic floor" "io.iyi" 'class IyiIO' 'class %%%' "semantic"
+run_proof "syntax corruption in io regresses below declarations floor" "io.iyi" 'class IyiIO' 'class %%%' "declarations"
 echo "  Mutation summary: $mutations_caught/$mutations_run regressions caught"
+if [ "$mutations_caught" -ne "$mutations_run" ]; then status=1; fi
 
 echo
 if [ "$status" -eq 0 ]; then

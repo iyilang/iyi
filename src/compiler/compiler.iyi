@@ -1,28 +1,20 @@
-# The top-level compiler pipeline orchestrator in pure iyi.
+# The top-level compiler pipeline orchestrator in pure iyi: the typed pipeline (SPEC 2.1, S3), one program from
+# source to a native executable with no LLVM and no host tool.
 #
-# Coordinates the full end-to-end compilation chain:
-# 1. Resolve: recursive import graph traversal, cycle detection, topological order
-# 2. Parse: AST parsing of root and all dependencies (performed during resolve)
-# 3. Normalise: AST transformations via Normalizer
-# 4. Semantic: declaration extraction, type registration, semantic analysis
-# 5. Codegen: LLVM code generation across all modules
-# 6. Emit: native object file emission
-# 7. Link: platform linker command construction and execution
+# 1. Parse: the loader resolves the import graph and parses every unit
+# 2. Declarations: each unit is normalised and its declarations are declared as one program
+# 3. Bodies: the body typer types every body reached
+# 4. Lower: the typed lowering builds the IR module
+# 5. Verify: the IR verifier checks it
+# 6. Native and link: the native back end writes the objects and the native linker the executable
 
-@[Unsafe("reads string bytes through to_unsafe in its substring search, which the compiler does not check")]
 module compiler/compiler
 
-import compiler/syntax/ast::{ASTNode, Annotation, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, Arg, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, MacroIf, MacroFor, MacroExpression, MacroLiteral, Alias, ImplDef}
+import compiler/syntax/ast::{ASTNode, Annotation, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, MacroIf, MacroFor, MacroExpression, MacroLiteral, Alias, ImplDef}
 import compiler/syntax/parser::{Parser}
-import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
-import compiler/semantic/top_level::{LinkAnnotationRecord, SemanticProgram, TopLevelVisitor, dir_of, normalize_path}
-import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
-import compiler/semantic/abstract_def_checker::{check_abstract_defs}
-import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/semantic/top_level::{LinkAnnotationRecord, SemanticProgram, dir_of, normalize_path}
 import compiler/semantic/definition_typing::{append_definition_probes}
-import compiler/backend/backend::{Backend, BuildRequest}
-import compiler/codegen/codegen::{append_entry_point, compile_declarations_to_module, refuse_exception_handlers, register_primitive_operators}
-import compiler/platform/target
+import compiler/exception_handlers::{refuse_exception_handlers}
 import compiler/loader::{Loader, ModuleInfo, IyiPath}
 import compiler/syntax/token::{NumberKind}
 import compiler/macros/interpreter::{MacroInterpreter}
@@ -34,27 +26,16 @@ import compiler/lower/context::{Lowerer}
 import compiler/lower/proc::{relative_filename}
 
 import compiler/ir/module::{Module}
-import compiler/ir/layout::{LayoutError}
 import compiler/ir/verifier::{verify}
 import compiler/ir/printer::{print}
 import std/file
-alias PlatformTarget = ::Compiler::Platform::Target::Target
 
 # Configuration options for the compiler pipeline.
 pub struct CompilerConfig
   property output_filename : String
-  property emit_obj_only : Bool
-  property obj_output_filename : String?
-  property verbose : Bool
-  property target_triple : String?
+  # The target the program is built for; its flags answer `flag?` in macros and imports.
+  property target_triple : String
   property probe_phase : Bool
-  property single_file : Bool
-  # Verify the module with LLVM and report, instead of emitting. The shipped
-  # compiler does not verify in its emit path and neither does this one: the
-  # check belongs to bench/selfhost_ir_valid_exercise.sh, which drives this.
-  property probe_verify : Bool
-  # The typed pipeline (compile_typed): declarations, bodies and typed lowering, with no LLVM. Off unless asked for.
-  property typed_pipeline : Bool
   # Total body typing records refusals for the probe. Whole-program lowering
   # refuses rather than entering any body left incomplete by that pass.
   property keep_going : Bool
@@ -62,15 +43,9 @@ pub struct CompilerConfig
   property stub_also : Array(String)
 
   def initialize(
-    @output_filename : String = "a.out",
-    @emit_obj_only : Bool = false,
-    @obj_output_filename : String? = nil,
-    @verbose : Bool = false,
-    @target_triple : String? = nil,
+    @output_filename : String,
+    @target_triple : String,
     @probe_phase : Bool = false,
-    @single_file : Bool = false,
-    @probe_verify : Bool = false,
-    @typed_pipeline : Bool = false,
     @keep_going : Bool = false,
     @stub_refused : Bool = false,
     @stub_also : Array(String) = [] of String,
@@ -81,12 +56,10 @@ end
 # Result metadata returned after a successful compilation.
 pub class CompileResult
   property output_filename : String
-  property object_filename : String
   property resolved_modules : Array(ModuleInfo)
 
   def initialize(
     @output_filename : String,
-    @object_filename : String,
     @resolved_modules : Array(ModuleInfo),
   )
   end
@@ -100,216 +73,22 @@ pub class Compiler
   property refusal : String?
   @typed_links : Array(LinkAnnotationRecord)
 
-  def initialize(@config : CompilerConfig = CompilerConfig.new, @loader : Loader = Loader.new, @backend : Backend = Backend.new)
+  def initialize(@config : CompilerConfig, @loader : Loader = Loader.new)
     @emit_ir = false
     @refusal = nil
     @typed_links = [] of LinkAnnotationRecord
   end
 
+  # One program from source to a native executable, through the typed analysis and the typed lowering, with no LLVM.
+  # Each phase is a spawned task, so a raise inside a phase is caught and named by phase. A refusal writes no output
+  # and records its phase and reason in `refusal`. The output is written at the link.
   def compile(root_filename : String) : CompileResult
-    return compile_typed(root_filename) if @config.typed_pipeline
-    # Resolve imports, declarations and bodies against one target. host_flag? remains host-bound.
-    triple = @config.target_triple || @backend.default_triple
-    flags = MacroTargetFlags.for_triple(triple, [] of String)
-    @loader.macro_engine = MacroEngine.new(flags)
-    # 1. Resolve: discover all dependencies, detect cycles, produce topological order
-    parsed = group do |g|
-      task = g.spawn do
-        if @config.single_file
-          @loader.resolve_single(root_filename)
-        else
-          @loader.resolve(root_filename)
-        end
-      end
-      task.value
-    end
-    if parsed.is_a?(Panicked)
-      if @config.probe_phase
-        puts "parse: fail: #{parsed.message}"
-        puts "reached: none"
-        return CompileResult.new(@config.output_filename, "", [] of ModuleInfo)
-      end
-      raise parsed.message
-    end
-    resolved_modules = parsed
-    if @config.probe_phase
-      puts "[phase] parse: pass"
-      STDOUT.flush
-    end
-
-    # Exception handling is refused by name, before any lowering (SPEC.md III.1).
-    resolved_modules.each do |mod_info|
-      refuse_exception_handlers(mod_info.ast)
-    end
-
-    # 3. Normalise: run normalizer over each resolved module's AST
-    norm_prog = NormalizerProgram.new
-    norm_prog.host_flags = @loader.macro_engine.host_flags_now
-    normalizer = Normalizer.new(norm_prog)
-    resolved_modules.each do |mod_info|
-      mod_info.ast = mod_info.ast.transform(normalizer)
-    end
-    # 4. Semantic: extract declarations in topological order and type-check
-    prog = SemanticProgram.new
-    prog.optional_alias_probe = @config.single_file
-    prog.normalizer.macro_flags = flags
-    prog.normalizer.host_flags = norm_prog.host_flags
-    host_flags = prog.normalizer.host_flags
-    register_primitive_operators(prog)
-
-    classes = [] of ClassDef
-    funs = [] of FunDef
-    defs = Hash(String, Def).new
-    libs = [] of LibDef
-    top_level = [] of ASTNode
-
-    # Declarations are collected in load order. The files' top-level code runs
-    # as the oracle runs it (Loader.run_order): a required file's at its require,
-    # the imported modules' in the oracle's initialiser order after the entry's
-    # header block, the entry file's own last.
-    module_tops = {} of String => Array(ASTNode)
-    resolved_modules.each do |mod_info|
-      mod_top = [] of ASTNode
-      Compiler.extract_declarations(mod_info.ast, classes, funs, defs, libs, mod_top, flags, host_flags, true)
-      module_tops[mod_info.filename] = mod_top
-    end
-    if refusal = Loader.run_order(resolved_modules, module_tops, top_level)
-      raise refusal
-    end
-    # A plain top-level def is a function, as a fun is: a receiver-less call reaches it through
-    # the program's defs and its body is emitted. The block table still serves inlining. The
-    # defs come first, as the oracle checks them before the funs' bodies.
-    def_funs = [] of FunDef
-    defs.each_value do |d|
-      # A def taking a block is inlined at each block call, and a generic def is instantiated at
-      # each call: neither has a body of its own to emit.
-      next if d.block_arg || !d.free_vars.nil?
-      def_funs << FunDef.new(d.name, d.args, d.return_type, d.body)
-    end
-    funs = def_funs + funs
-    if top_level.empty? && funs.none? { |f| f.name == "main" }
-      top_level << Nop.new
-    end
-    append_entry_point(funs, top_level)
-
-    # Register funs in program
-    funs.each do |fd|
-      cloned_args = fd.args.map { |a| a.clone.as(Arg) }
-      d = Def.new(fd.name, cloned_args, fd.body, nil, nil, fd.return_type)
-      prog.add_def(d)
-    end
-
-    semantic = group do |g|
-      task = g.spawn do
-        tl = TopLevelVisitor.new(prog)
-        tl.declare_types(classes)
-        classes.each do |cd|
-          cd.accept(tl)
-        end
-        tl.finish
-        declare_guessed_instance_vars(prog)
-        check_abstract_defs(prog)
-
-        mv = MainVisitor.new(prog)
-        funs.each do |fd|
-          ret_type = if rt = fd.return_type
-                       prog.lookup_type_node(rt, prog)
-                     else
-                       prog.int32_type
-                     end
-          mv.set_type(fd, ret_type)
-        end
-        mv
-      end
-      task.value
-    end
-    if semantic.is_a?(Panicked)
-      if @config.probe_phase
-        puts "semantic: fail: #{semantic.message}"
-        puts "reached: parse"
-        return CompileResult.new(@config.output_filename, "", resolved_modules)
-      end
-      raise semantic.message
-    end
-    mv = semantic
-
-    if @config.probe_phase
-      puts "[phase] semantic: pass"
-      STDOUT.flush
-    end
-
-    # 5. Codegen: build the IR module for the target, then compile into it
-    mod_name = Compiler.module_name_from_path(root_filename)
-    built = Module.for_target(mod_name, PlatformTarget.new(triple))
-    if built.is_a?(LayoutError)
-      raise built.as(LayoutError).to_s
-    end
-    mod = built.as(Module)
-
-    roots = resolved_modules.map { |mi| mi.ast.as(ASTNode) }
-    compiled = group do |g|
-      task = g.spawn { compile_declarations_to_module(classes, funs, defs, libs, root_filename, mod, prog, mv, roots) }
-      task.value
-    end
-    if compiled.is_a?(Panicked)
-      if @config.probe_phase
-        puts "codegen: fail: #{compiled.message}"
-        puts "reached: semantic"
-        return CompileResult.new(@config.output_filename, "", resolved_modules)
-      end
-      raise compiled.message
-    end
-
-    if @config.probe_phase
-      puts "[phase] codegen: pass"
-      STDOUT.flush
-    end
-
-    # The IR verifier decides first: an IR module it refuses never reaches a backend.
-    errors = verify(mod)
-    if @config.probe_verify
-      if errors.empty?
-        puts "[verify] pass"
-      else
-        puts "[verify] fail: " + errors[0].to_s
-      end
-      STDOUT.flush
-      return CompileResult.new(@config.output_filename, "", resolved_modules)
-    end
-    unless errors.empty?
-      raise "IR verifier refused the module: " + errors[0].to_s
-    end
-    # --emit ir: the verified module is written to the output as IR text, and no backend runs.
-    if @emit_ir
-      File.write(@config.output_filename, print(mod))
-      return CompileResult.new(@config.output_filename, "", resolved_modules)
-    end
-    # 6. Emit and link: the backend writes the output. A refusal is raised here, by name, and nothing is written.
-    obj_path = @config.obj_output_filename || (@config.output_filename + ".o")
-    request = BuildRequest.new(@config.output_filename, obj_path, !@config.obj_output_filename.nil?, @config.emit_obj_only, @config.verbose, @config.probe_phase, triple)
-    refusal = @backend.build(mod, request)
-    unless refusal.nil?
-      raise refusal.as(String)
-    end
-    CompileResult.new(@config.output_filename, obj_path, resolved_modules)
-  end
-
-  # The typed pipeline (SPEC 2.1, S3): one program from source to a native executable, through the typed analysis and
-  # the typed lowering, with no LLVM. Each phase is a spawned task, so a raise inside a phase is caught and named by
-  # phase. A refusal writes no output and records its phase and reason in `refusal`. The output is written at the link.
-  def compile_typed(root_filename : String) : CompileResult
-    triple = @config.target_triple || @backend.default_triple
+    triple = @config.target_triple
     flags = MacroTargetFlags.for_triple(triple, [] of String)
     @loader.macro_engine = MacroEngine.new(flags)
     typed_start("parse")
     parsed = group do |g|
-      task = g.spawn do
-        if @config.single_file
-          @loader.resolve_single(root_filename)
-        else
-          @loader.resolve(root_filename)
-        end
-      end
+      task = g.spawn { @loader.resolve(root_filename) }
       task.value
     end
     if parsed.is_a?(Panicked)
@@ -329,13 +108,13 @@ pub class Compiler
       end
     end
     built = typed_module(root_filename, triple, flags, resolved_modules)
-    return CompileResult.new(@config.output_filename, "", [] of ModuleInfo) if built.nil?
+    return CompileResult.new(@config.output_filename, [] of ModuleInfo) if built.nil?
     mod = built
     links = @typed_links
     reached = "verify"
     if @emit_ir
       File.write(@config.output_filename, print(mod))
-      return CompileResult.new(@config.output_filename, "", resolved_modules)
+      return CompileResult.new(@config.output_filename, resolved_modules)
     end
 
     typed_start("native")
@@ -357,7 +136,7 @@ pub class Compiler
       puts "reached: link"
       STDOUT.flush
     end
-    CompileResult.new(output, "", resolved_modules)
+    CompileResult.new(output, resolved_modules)
   end
 
   # The typed pipeline from the declarations to the verified IR module, and the `@[Link]` annotations of the libs the
@@ -506,7 +285,7 @@ pub class Compiler
       puts "reached: #{reached}"
       STDOUT.flush
     end
-    CompileResult.new(@config.output_filename, "", [] of ModuleInfo)
+    CompileResult.new(@config.output_filename, [] of ModuleInfo)
   end
 
   # When probing, names the source site of the refusal the bodies phase stopped at: the last refusal recorded with
@@ -734,37 +513,6 @@ pub class Compiler
       base[0, base.size - 4]
     else
       base
-    end
-  end
-
-  def self.find_sub(s : String, sub : String) : Int32?
-    return nil if sub.size > s.size
-    limit = s.size - sub.size
-    i = 0
-    while i <= limit
-      matched = true
-      j = 0
-      while j < sub.size
-        if s.to_unsafe[i + j] != sub.to_unsafe[j]
-          matched = false
-          break
-        end
-        j = j + 1
-      end
-      return i if matched
-      i = i + 1
-    end
-    nil
-  end
-
-  def self.substitute_placeholder(cmd : String, placeholder : String, replacement : String) : String
-    if idx = find_sub(cmd, placeholder)
-      prefix = cmd[0, idx]
-      suffix_start = idx + placeholder.size
-      suffix = cmd[suffix_start, cmd.size - suffix_start]
-      prefix + replacement + suffix
-    else
-      cmd
     end
   end
 

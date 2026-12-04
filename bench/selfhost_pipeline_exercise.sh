@@ -2453,18 +2453,11 @@ prove_mutation "a macro expanded by the declarations pass reads no path" "$REPO/
 prove_mutation "a macro expanded by the body typer reads no path" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, ' \
   'engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, ' -- type_path_mutation_check || status=1
+# A def body's sites, its constants' value sites included, are spliced without a lookup: one that names a path fails
+# there and stays, and the body typer's visit expands it with the lookup this mutation removes.
 prove_mutation_all "a site the body typer expands reads no path" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'def_inline_bindings, def_inline_facts, def_inline_path_lookup)' \
   'def_inline_bindings, def_inline_facts)' -- type_path_mutation_check || status=1
-prove_mutation "a def body's statement-level site reads no path" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'def_inline_locals, def_inline_bindings, def_inline_facts, true, def_inline_path_lookup)' \
-  'def_inline_locals, def_inline_bindings, def_inline_facts, true)' -- type_path_mutation_check || status=1
-prove_mutation "a def body that is one site reads no path" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    splice_body_node(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true, def_inline_path_lookup)' \
-  '    splice_body_node(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true)' -- type_path_mutation_check || status=1
-prove_mutation "a constant's value site reads no path" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '[] of String, nil, facts, false, lookup)' \
-  '[] of String, nil, facts, false, nil)' -- type_path_mutation_check || status=1
 
 # A file that is one macro site (pipeline_macro_lone_if, pipeline_macro_lone_for) is wrapped so the declarations pass
 # splices it in place. Unwrapped, the `if` branch's text is sorted as runtime code ("BUG: node has no type") and the

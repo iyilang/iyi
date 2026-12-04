@@ -7,8 +7,9 @@
 #    moves the exit, it calls no String method, so the builtin stand-ins build it, and it allocates nothing, so it
 #    calls no C function and links on every host (Windows' PE import floor has no malloc).
 # B: the declaration pass and the typed pipeline evaluate `flag?` against the TARGET's flags. The same source,
-#    macro_target_flag, built to IR for aarch64-apple-darwin and x86_64-unknown-linux-gnu takes each target's branch: the
-#    linux IR holds "linux-branch" and the darwin IR holds "other-branch".
+#    macro_target_flag, built to IR with no prelude for aarch64-apple-darwin and x86_64-unknown-linux-gnu takes each
+#    target's branch: the linux IR holds "linux-branch" and the darwin IR holds "other-branch". With no prelude the
+#    mutation below is decisive on every host: given the host's flags, one of the two targets takes the other's branch.
 #
 # Mutations are made to the SOURCE with bench/lib/mutation.sh; each must be caught: B takes the host's flags for the
 # target (one target's IR takes the other's branch).
@@ -109,7 +110,7 @@ target_branches() {
   for triple in aarch64-apple-darwin x86_64-unknown-linux-gnu; do
     ir="$WORK/target_$triple.ir"
     rm -f "$ir"
-    "$tool" "$(native_path "$TARGET_FIX")" -o "$(native_path "$ir")" --prelude --emit ir --target "$triple" >"$ir.log" 2>&1
+    "$tool" "$(native_path "$TARGET_FIX")" -o "$(native_path "$ir")" --emit ir --target "$triple" >"$ir.log" 2>&1
     if [ ! -s "$ir" ]; then
       echo "no IR for $triple: $(awk '/fail:|Error|iyi-compile-native/ { print; exit }' "$ir.log")"
       return 2

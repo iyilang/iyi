@@ -228,7 +228,8 @@ echo "  Phase summary: $matched/$total prelude files match or exceed committed f
 echo
 echo "== 2b. Files both compilers refuse alone: the port's refusal against the shipped compiler's"
 # shared_refusal FILE PORT_MESSAGE HOSTED_MESSAGE LINE: both compilers refuse FILE alone, each with its message, and the
-# shipped compiler at LINE. The port's message is the shipped compiler's where they agree.
+# shipped compiler at LINE. The port's message is the shipped compiler's where they agree. The shipped compiler names
+# the file with the host's separator (src\iyi\range.iyi on Windows), so its log is read with / for \.
 shared_refusal() {
   local base="$1" port_expected="$2" hosted_expected="$3" line="$4" hosted_log port_got hosted_got
   hosted_log="$WORK/oracle_ns_${base%.iyi}.log"
@@ -236,7 +237,7 @@ shared_refusal() {
   hosted_got="$(grep -m1 '^Error: ' "$hosted_log" || true)"
   hosted_got="${hosted_got#Error: }"
   if [ "$(cat "$WORK/probe_${base}.log.status")" = 1 ] && [ "$port_got" = "$port_expected" ] &&
-     [ "$hosted_got" = "$hosted_expected" ] && grep -q "src/iyi/$base:$line:" "$hosted_log"; then
+     [ "$hosted_got" = "$hosted_expected" ] && tr '\\' '/' < "$hosted_log" | grep -q "src/iyi/$base:$line:"; then
     echo "  $base: the port refuses it ($port_got); the shipped compiler refuses it at line $line ($hosted_got)"
   else
     echo "  FAIL: $base: the port said '$port_got' (expected '$port_expected'), the shipped compiler '$hosted_got' (expected '$hosted_expected' at line $line)"

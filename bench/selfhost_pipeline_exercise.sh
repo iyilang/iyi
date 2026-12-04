@@ -1685,7 +1685,7 @@ else
 fi
 # A macro defined below the top-level code that calls it is refused (hosted semantic_visitor.cr 2117-2122): each
 # fixture is refused by hosted, and in the port's bodies with hosted's sentence, and the port writes nothing.
-LATE_MACROS="pipeline_macro_later pipeline_macro_later_private pipeline_macro_later_array pipeline_macro_later_hash pipeline_macro_later_hkey pipeline_macro_later_wrap pipeline_macro_later_block pipeline_macro_later_path"
+LATE_MACROS="pipeline_macro_later pipeline_macro_later_private pipeline_macro_later_array pipeline_macro_later_hash pipeline_macro_later_hkey pipeline_macro_later_wrap pipeline_macro_later_block pipeline_macro_later_path pipeline_macro_later_proc"
 # late_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE in its bodies with hosted's sentence ($WORK/FIXTURE.late.hosted)
 # and writes nothing; 1 when it writes the executable or says another sentence; 2 otherwise.
 late_refusal() {
@@ -1790,6 +1790,10 @@ if [ "$late_baseline" -eq 1 ]; then
   prove_mutation "the declaration pass does not read a top-level call's block" "$TOP_LEVEL_SRC" \
     '      accept_nested(block.body)' '      nil' \
     -- late_mutation pipeline_macro_later_block || status=1
+  # The same for a proc literal's body (hosted visit(ProcLiteral), top_level_visitor.cr 2659-2674).
+  prove_mutation "the declaration pass does not read a proc literal's body" "$TOP_LEVEL_SRC" \
+    '    accept_nested(node.def.body)' '    nil' \
+    -- late_mutation pipeline_macro_later_proc || status=1
 else
   echo "  INVALID: the macro-defined-later mutations have no passing baseline" >&2
   status=1

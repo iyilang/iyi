@@ -20,6 +20,7 @@ import compiler/semantic/top_level::{normalize_path, module_metaclass_label, pri
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
+import compiler/semantic/instance_vars::{check_class_var_ancestors}
 import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
 import compiler/semantic/cleanup::{literal_truthiness}
 import compiler/syntax/ast::{Unreachable, Visibility}
@@ -665,7 +666,11 @@ pub class MainVisitor < TypeNodeHost
   @literal_expander : LiteralExpander
 
   def initialize(@program : SemanticProgram, @speculation : SpeculationLedger = SpeculationLedger.new)
-    @program.resolve_deferred_class_vars
+    # An imported file's declared class variables are declared here, and checked against their ancestors as the
+    # entry's are (declare_guessed_instance_vars, hosted check_class_var_errors).
+    @program.resolve_deferred_class_vars.each do |dc|
+      check_class_var_ancestors(dc.owner, dc.name, dc.owner.class_vars[dc.name], true)
+    end
     @literal_expander = LiteralExpander.new(@program.normalizer)
     # The generated `new` methods are completed before any body is typed: the
     # declarations pass has recorded the expansions, and this consumes them. It returns

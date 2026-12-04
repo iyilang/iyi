@@ -909,18 +909,19 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
       program.uninferable_class_vars.add("#{og.owner.full_name} #{name}")
     end
   end
-  # Hosted check_class_var_errors (type_declaration_processor.cr:783-806): a guessed class variable an ancestor also
-  # has takes the ancestor's type when its own implements it, and is refused when it does not.
+  # Hosted check_class_var_errors (type_declaration_processor.cr:783-806): the declared class variables, then the
+  # guessed ones, are checked against each ancestor that has the variable. An imported file's declared class
+  # variables are declared later (resolve_deferred_class_vars, where MainVisitor checks them); a guess one of them
+  # replaces is not checked.
+  program.declared_cvars.each do |dc|
+    if var = dc.owner.class_vars[dc.name]?
+      check_class_var_ancestors(dc.owner, dc.name, var, true)
+    end
+  end
   owners.each do |og|
     og.class_guesses.each do |name, var|
-      ancestor = class_var_ancestor(og.owner, name)
-      next if ancestor.nil?
-      ancestor_var = ancestor.class_vars[name]
-      if var.type.implements?(ancestor_var.type)
-        var.var_type = ancestor_var.type
-      else
-        raise "class variable '#{name}' of #{og.owner.full_name} is already defined as #{ancestor_var.type} in #{ancestor.full_name}"
-      end
+      next if program.deferred_cvars.any? { |dc| dc.name == name && dc.owner.object_id == og.owner.object_id }
+      check_class_var_ancestors(og.owner, name, var, false)
     end
   end
 
@@ -972,14 +973,49 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
   nil
 end
 
-# The nearest ancestor of *type* (superclass first, then the included modules) that has its own class variable *name*.
-def class_var_ancestor(type : ModuleType, name : String) : ModuleType?
+# Hosted check_class_var_errors's loop over `owner.ancestors`: *var* (*owner*'s class variable *name*) takes an
+# ancestor's type when its own implements it, and is refused, naming that ancestor, when it does not. An ancestor
+# that inherits the variable holds its own copy in hosted (lookup_class_var?), so the nearest one is named. A
+# *declared* variable's type is frozen to the written one (declare_meta_type_var), so taking an ancestor's wider type
+# is refused as hosted's MetaTypeVar#set_type does (bindings.cr:111-114, 160).
+pub def check_class_var_ancestors(owner : ModuleType, name : String, var : MetaTypeVar, declared : Bool) : Nil
+  written = var.type
+  class_var_ancestors(owner, [] of ModuleType).each do |ancestor|
+    ancestor_var = inherited_class_var?(ancestor, name)
+    next if ancestor_var.nil?
+    if var.type.implements?(ancestor_var.type)
+      if declared && !ancestor_var.type.implements?(written)
+        raise "class variable '#{name}' of #{owner.full_name} must be #{written}, not #{ancestor_var.type}"
+      end
+      var.var_type = ancestor_var.type
+    else
+      raise "class variable '#{name}' of #{owner.full_name} is already defined as #{ancestor_var.type} in #{ancestor.full_name}"
+    end
+  end
+  nil
+end
+
+# Hosted Type#ancestors: each parent (the included modules, latest first, then the superclass), followed by that
+# parent's own ancestors, each type once.
+def class_var_ancestors(type : ModuleType, found : Array(ModuleType)) : Array(ModuleType)
   type.parents.each do |parent|
     next unless parent.is_a?(ModuleType)
     holder = parent.as(ModuleType)
-    return holder if holder.class_vars[name]?
-    if found = class_var_ancestor(holder, name)
-      return found
+    next if found.includes?(holder)
+    found << holder
+    class_var_ancestors(holder, found)
+  end
+  found
+end
+
+# Hosted ClassVarContainer#lookup_class_var?: *type*'s own class variable *name*, else its nearest ancestor's.
+def inherited_class_var?(type : ModuleType, name : String) : MetaTypeVar?
+  if own = type.class_vars[name]?
+    return own
+  end
+  class_var_ancestors(type, [] of ModuleType).each do |ancestor|
+    if own = ancestor.class_vars[name]?
+      return own
     end
   end
   nil

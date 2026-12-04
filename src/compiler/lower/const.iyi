@@ -601,9 +601,11 @@ pub def codegen_path(low : Lowerer, node : Path) : Nil
   end
 end
 
-# The hosted `codegen_assign(Path)` (codegen.cr:1516): a literal constant is initialised where it is read, so
-# its assignment emits nothing; a constant that is never used emits nothing; any other used constant is
-# initialised by `initialize_const`. The value of the assignment is nil.
+# The hosted `codegen_assign(Path)` (codegen.cr:1549-1559): a literal constant is initialised where it is read, so
+# its assignment emits nothing; a constant that is never used emits nothing, and neither does one that no code that
+# runs reads (Const#reached: only a definition probe or a def nothing calls reads it), which its first read
+# initialises if anything reads it; any other used constant is initialised by `initialize_const`. The value of the
+# assignment is nil.
 pub def codegen_path_assign(low : Lowerer, node : Assign) : Nil
   const = assigned_const(low, node)
   if const.nil?
@@ -627,7 +629,7 @@ pub def codegen_path_assign(low : Lowerer, node : Assign) : Nil
     low.last = llvm_nil(low)
     return
   end
-  if c.used?
+  if c.used? && low.analysed.program.const_reached?(c)
     check_not_simple_literal(c)
     initialize_const(low, c)
   end

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # The typed pipeline, one program at a time (SPEC 2.1, S3): the tool built from source with
 # `--pipeline typed` (src/compiler/compiler.iyi `compile_typed`, src/compiler/lower/program.iyi),
-# measured against the hosted compiler on the fixtures the four lowering gates read.
+# measured against the hosted compiler on the fixtures the four lowering gates read, and on the
+# programs of more than one unit (lowunit_*), which only this pipeline assembles: an imported unit's
+# code runs in the program, and the lowering gates read one file.
 #
-# For each fixture (bench/fixtures/lower_*, lowcall_*, lowprim_*, lowglob_*):
+# For each fixture (bench/fixtures/lower_*, lowcall_*, lowprim_*, lowglob_*, lowunit_*):
 #   - the tool runs with --probe-phase and reaches a phase: parse, declarations, bodies, lower,
 #     verify, native, link. A refusal names its phase on stdout and exits 1 with no output file.
 #   - a fixture that reaches link is run; its stdout and exit status must equal the hosted
@@ -224,7 +226,7 @@ refused=0
 failed=0
 total=0
 fixtures=""
-for g in lower_ lowcall_ lowprim_ lowglob_; do
+for g in lower_ lowcall_ lowprim_ lowglob_ lowunit_; do
   for f in "$REPO"/bench/fixtures/${g}*.iyi; do
     [ "$(basename "$f")" = "lowglob_cvar_lazy_ir.iyi" ] && continue # Structural IR fixture, not a standalone program.
     [ -f "$f" ] && fixtures="$fixtures $f"
@@ -1035,6 +1037,62 @@ else
   status=1
 fi
 
+echo "== 4h3. A type's initialisers run where the type is written, in the entry and in an imported unit"
+# Hosted visits a class or a module where it is written (codegen.cr visit(ClassDef)) and splices each imported unit's
+# whole tree (semantic.cr splice_iyi_module_initialisers): the constants, class variables and calls of a type's body
+# run in the order written, among the code around it. The typed pipeline hoists a type's declarations and keeps what
+# runs at its place (compiler.iyi class_parts, module_parts). lowglob_const_class_order nests classes and modules in
+# one file; lowunit_init_order imports two units, each with a class written after top-level constants (the order that
+# ran the class's constant first), and its own class's constant reads a constant of an imported unit (which the
+# hoisted class read before the unit's code ran, a read the empty prelude cannot make lazily). Each runs as hosted.
+class_order_check() {
+  local tool="$1" name="$2" out="$WORK/$2.order$EXE" rc=0 target=()
+  [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
+  rm -f "$out"
+  "$tool" "$REPO_NATIVE/bench/fixtures/$name.iyi" -o "$(native_path "$out")" --pipeline typed ${target[@]+"${target[@]}"} > "$WORK/$name.order.log" 2> "$WORK/$name.order.err" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "  INVALID: the typed pipeline did not build $name (exit $rc)" >&2
+    cat "$WORK/$name.order.log" "$WORK/$name.order.err" >&2
+    return 2
+  fi
+  [ -f "$out" ] || { echo "  INVALID: $name reported success without an executable" >&2; return 2; }
+  if ! hosted_fixture "$name" "$REPO/bench/fixtures/$name.iyi"; then
+    echo "  INVALID: the hosted compiler does not build $name" >&2
+    cat "$WORK/$name.hosted.log" >&2
+    return 2
+  fi
+  own_run_equal "$out" "$WORK/$name.hosted$EXE" "$name.order" && return 0
+  echo "  $name: $OWN_RUN; typed prints $(tr '\n' ' ' < "$WORK/$name.order.typed.out")and hosted $(tr '\n' ' ' < "$WORK/$name.order.hosted.out")"
+  return 1
+}
+class_order_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/class_order_tool" || return 2
+  class_order_check "$WORK/class_order_tool$EXE" "$1"
+}
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if class_order_check "$WORK/tool$EXE" lowglob_const_class_order && class_order_check "$WORK/tool$EXE" lowunit_init_order; then
+    echo "  lowglob_const_class_order prints $(tr '\n' ' ' < "$WORK/lowglob_const_class_order.order.typed.out")and lowunit_init_order $(tr '\n' ' ' < "$WORK/lowunit_init_order.order.typed.out")as hosted does"
+    prove_mutation "a class body's initialisers run before the program's code" "$COMPILER_SRC" \
+      '      if Compiler.runs_in_class_body?(child)' '      if false' -- class_order_mutation_check lowglob_const_class_order || status=1
+    prove_mutation "a class written in a module runs its initialisers before the module's own" "$COMPILER_SRC" \
+      $'        declarations.concat(annotations)\n        declarations << child unless Compiler.split_nested_type(child, declarations, runtime, flags, host_flags)' \
+      $'        declarations.concat(annotations)\n        declarations << child' -- class_order_mutation_check lowunit_init_order || status=1
+    prove_mutation "a class written at a file's top level runs its initialisers before the program's code" "$COMPILER_SRC" \
+      '          if parts[1].empty?' '          if true' -- class_order_mutation_check lowglob_const_class_order || status=1
+    prove_mutation "a constant a macro call writes in a class body runs before the program's code" "$COMPILER_SRC" \
+      '      elsif (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' \
+      '      elsif false && (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' -- class_order_mutation_check lowglob_const_class_order || status=1
+    prove_mutation "an annotated macro call in a class body runs what it writes before the program's code" "$COMPILER_SRC" \
+      '      elsif (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' \
+      '      elsif annotations.empty? && (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' -- class_order_mutation_check lowglob_const_class_order || status=1
+  else
+    echo "  FAIL: a type's initialisers do not run in hosted's order"
+    status=1
+  fi
+else
+  host_limited "selfhost_pipeline: the class-order fixtures run on macOS arm64 and x86_64 Linux only"
+fi
+
 echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables"
 # Each fixture runs as hosted runs it; its broken copy is refused by both compilers, with a message both
 # contain (hosted's sentence where the port writes the same one), so a fix that accepts too much is caught.
@@ -1825,10 +1883,8 @@ virtual_late_mutation_check() {
 }
 if [ "$CAN_RUN_MACHO" -eq 1 ]; then
   if [ "$array_baseline" -eq 1 ]; then
-    prove_mutation "an existing allocator declaration is defined a second time" "$LOWER_SRC" \
-      'fn = declared_or_defined_fun(low, name, fun_def_type(low, rec, ret))' \
-      'fn = low.module.define_function(name, fun_def_type(low, rec, ret))' -- imported_array_mutation_check \
-      src/compiler/ir/module.iyi '^a function or global named __iyi_new already exists$' || status=1
+    # No program declares __iyi_new before the prelude's fun (lower.iyi codegen_fun_def defines it plainly): the
+    # imported class variable here reached that only while a class body's initialisers ran before the prelude.
     # The unit module's class-variable initializer is typed by the initializer pre-pass (hosted
     # visit_class_vars_initializers, before the main pass); the class-body visit reuses that type, so
     # without the pre-pass the initializer's first node has no type when the class variable is typed.

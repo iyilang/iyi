@@ -1954,6 +1954,46 @@
   through a type's path, or a module unit's unexported one, is refused
   with the hosted error.
 
+- **Stage one runs a class's or module's initialisers where the type is
+  written, as hosted does.** Unit assembly hoisted every class to the top
+  of the program, so a class body's constants, class variables and calls
+  ran before the code written above the class. An imported unit declaring
+  `HA` and `HE` at its top level and `HF` in a class written after them
+  printed `faeA` where hosted prints `aefA`, and a class constant reading
+  a constant written above it was refused (`__iyi_once is not declared`)
+  where hosted runs it. A class body is now split as a module's already
+  was: its declarations stay hoisted, and its constants, class variables
+  and calls no macro expanded stay at the class's place, in classes and
+  modules nested in others too, and so does what a macro call in a class
+  body writes that runs. `lowglob_const_class_order` (one file, prints
+  `abc-idefghj`) and `lowunit_init_order` (two imported units, prints
+  `bdrslaefoA`; stage one refused it before) run the same as hosted on
+  macOS arm64 and x86_64 Linux; the pipeline gate reads `lowunit_*`
+  fixtures, programs of more than one unit, and catches a class body, a
+  class in a module, a class at a file's top level and a macro-written
+  constant hoisted again.
+- **Stage one no longer runs the initialiser of a constant that only a
+  def nothing calls reads.** The definition probes type every declared
+  def, so such a constant is used, and stage one called its `~NAME:const_init`
+  from main: `UNREAD = make` with `UNREAD` read only in an uncalled def ran
+  `make` where hosted does not. Hosted initialises a used constant at its
+  declaration only when code that runs reads it
+  (`Program#iyi_mark_reached_constants`): the body typer now notes each
+  constant read and call under the def, constant initialiser or top-level
+  code that makes it, and the lowering walks them from the top level, the
+  fun bodies and the variable initialisers before it writes the
+  declarations. A constant outside the build's own files, or one a macro
+  wrote, is initialised as before. `lowglob_const_unreached` (prints `RF`,
+  exits 152; master printed `UDBIRF`) and `lowglob_const_unreached_proc`
+  lower to the hosted module, and the first runs the same as hosted on
+  x86_64 Linux. Four of the samples and pipeline programs lose extra
+  initialisers of `std` constants the same way (`Std::Time::DayOfWeek::Monday`
+  and others): stage one's main now calls exactly hosted's initialisers in
+  all 62 programs of `samples/iyi` and `bench/fixtures/pipeline_*` it
+  compiles, where master called extra ones in those four.
+  The lower-globals gate catches the declaration initialising an
+  unreached constant, a probe's call counted as code that runs, and a proc
+  literal's body counted as the top level.
 - **Stage one lowers `sizeof(T)` and a class method called through a
   generic's bare name, so Channel's `send`, `receive` and `close` lower.**
   `IyiScheduler.forget(slot)` measures `sizeof(T)`, and `Channel(T)#send`

@@ -1,0 +1,20 @@
+# Each imported unit's code runs in the order it is written, its classes' constants where the class is (hosted
+# splices each unit's whole tree, and visits a class where it is written: semantic.cr
+# splice_iyi_module_initialisers, codegen.cr visit(ClassDef)). unit_order_b runs before unit_order_a, which
+# imports it, and both before the entry's own code, whose class constant reads a constant unit_order_b initialised.
+# The program prints "bdrslaefoA" and exits 48.
+import unit_order_a::{total}
+import unit_order_b::{BASE, Holder}
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+class Mine
+  OWN = BASE &+ Holder.d &+ LibC.putchar(111) &- 111
+end
+
+A = LibC.putchar(65)
+LibC.putchar(10)
+LibC.exit(total &+ Mine::OWN &+ A &- 950)

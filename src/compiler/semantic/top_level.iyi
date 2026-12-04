@@ -1703,6 +1703,10 @@ pub class Const < NamedType
   # iyi: the reason a `@[SafeReach("...")]` or `@[UnsafeReach("...")]` on the constant gives (hosted
   # Const#iyi_safe_reach, semantic_visitor.cr iyi_mark_reach); nil without one.
   property safe_reach : String? = nil
+  # iyi: whether code that runs reads this constant (hosted Const#iyi_reached?, set by
+  # MainVisitor#mark_reached_constants). A used constant nothing reached reads is initialised at its first read, not
+  # at its declaration.
+  property reached : Bool = false
 
   def used? : Bool
     @used
@@ -2553,6 +2557,50 @@ pub class SemanticProgram < NonGenericModuleType
   # assignment visited, and the type a read gave each value.
   getter const_targets : Hash(UInt64, Path) = Hash(UInt64, Path).new
   getter const_value_types : Hash(UInt64, Type) = Hash(UInt64, Type).new
+  # iyi: the files this build is responsible for, the entry and every module it imported (hosted
+  # DefinitionTyping#user_files and Program#iyi_mark_reached_constants); nil when the driver names none, and then no
+  # constant is left to its first read.
+  property user_files : Set(String)? = nil
+  # Whether MainVisitor#mark_reached_constants ran (hosted Program#iyi_reached_marked?).
+  property reached_marked : Bool = false
+  # The constant reads and the calls of each body the analysis typed, keyed by the reach owner (MainVisitor#reach_owner):
+  # a def's object id, a constant's for its initializer, 0 for the code that runs as the program starts (hosted
+  # Program#iyi_note_reach). The defs named `finalize`, which the collector calls (hosted iyi_called_from_outside?).
+  getter reach_consts : Hash(UInt64, Array(Const)) = Hash(UInt64, Array(Const)).new
+  getter reach_calls : Hash(UInt64, Array(Call)) = Hash(UInt64, Array(Call)).new
+  getter reach_outside : Set(UInt64) = Set(UInt64).new
+
+  def note_reach_const(owner : UInt64, const : Const) : Nil
+    if list = @reach_consts[owner]?
+      list << const
+    else
+      @reach_consts[owner] = [const] of Const
+    end
+    nil
+  end
+
+  def note_reach_call(owner : UInt64, call : Call) : Nil
+    if list = @reach_calls[owner]?
+      list << call
+    else
+      @reach_calls[owner] = [call] of Call
+    end
+    nil
+  end
+
+  # Whether a constant's declaration initialises it (hosted codegen_assign(Path): `const.iyi_reached? ||
+  # !@program.iyi_reached_marked?`). A constant outside the build's own files, or one a macro wrote, is always
+  # initialised there, as hosted marks every such constant of its initializers reached.
+  def const_reached?(const : Const) : Bool
+    return true unless @reached_marked
+    return true if const.reached
+    files = @user_files
+    return true if files.nil?
+    locations = const.locations
+    return true if locations.nil? || locations.empty?
+    location = locations[0]
+    location.macro_expansion || !files.includes?(normalize_path(location.filename))
+  end
 
   # The predefined constant named (ARGC_UNSAFE, ARGV_UNSAFE), or nil for any other name.
   def predefined_const(name : String) : Const?

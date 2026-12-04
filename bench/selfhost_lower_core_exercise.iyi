@@ -73,6 +73,7 @@ def analyse(source : String, filename : String, prelude : String? = nil) : Analy
   prog.resolve_declared_types
   mv = MainVisitor.new(prog)
   stand_in_primitive_types(root, prog)
+  prog.user_files = files
   append_definition_probes(prog, root, files)
   root.accept(mv)
   RecursiveStructChecker.new(prog).run

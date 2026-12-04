@@ -50,7 +50,7 @@ import compiler/lower/pending::{refuse_port, pending_visit_node}
 import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?}
 import compiler/lower/block::{branch_to_phi, lower_yield}
 import compiler/lower/ensure::{lower_exception_handler, execute_ensures_until, set_ensure_exception_handler}
-import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done}
+import compiler/lower/fun::{block_ended?, function_attributes, target_def_fun, clear_fun_emission_done}
 import compiler/ir/verifier::{verify_function}
 import compiler/lower/primitives::{iyi_gc_arena?}
 import compiler/lower/primitives::{raise_cast_failed, primitive_name}
@@ -150,6 +150,9 @@ end
 # The hosted `codegen` of a program into `m`: the entry of the unit. `root` is the program's
 # parsed tree, `analysed` the semantic pass that typed it.
 pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyper, m : Module, stub_defs : Hash(String, String)? = nil, stubbed_defs : Hash(String, String)? = nil, context_out : Array(Lowerer)? = nil) : Nil
+  # Hosted marks the constants code that runs reads once the program is typed (semantic.cr:78); a declaration
+  # initialises only those (codegen_path_assign).
+  analysed.mark_reached_constants
   low = Lowerer.new(m, typer, analysed)
   if contexts = context_out
     contexts << low
@@ -263,9 +266,10 @@ pub def codegen_fun_def(low : Lowerer, node : FunDef, well_known : Bool) : Nil
   low.fun_defs_done[name] = true
   ret = rt.as(Type)
   if !well_known && !rec.used
-    # The allocator can have declared __iyi_new already. Hosted codegen_fun (fun.cr:717-725)
-    # reuses that declaration before the unused-fun pass fills in its body.
-    fn = declared_or_defined_fun(low, name, fun_def_type(low, rec, ret))
+    # Declared here and filled in by the unused-fun pass. Hosted codegen_fun (fun.cr:717-725) would reuse a declaration
+    # an earlier allocation made of __iyi_new; no program reaches one (the prelude's fun comes before any program code),
+    # so such a program fails by name here ("a function or global named __iyi_new already exists").
+    fn = low.module.define_function(name, fun_def_type(low, rec, ret))
     fn.call_convention = CallConv::C
     low.unused_fun_defs << node
     return

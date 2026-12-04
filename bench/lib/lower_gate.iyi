@@ -81,6 +81,7 @@ pub def analyse(source : String, filename : String, stand_in_libs : Bool) : Anal
   mv = MainVisitor.new(prog)
   files = Set(String).new
   files.add(normalize_path(filename))
+  prog.user_files = files
   append_definition_probes(prog, root, files)
   root.accept(mv)
   mv.recalculate_subclass_calls

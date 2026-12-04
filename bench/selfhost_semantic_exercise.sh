@@ -1156,10 +1156,11 @@ prove_mutation "a declared subclass class variable of another type than its supe
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# sem_err_cvar_imported_subclass: an imported file's declared class variables are checked in the same pass.
-prove_mutation "an imported file's declared class variables are declared after the class-variable check" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "  program.resolve_deferred_class_vars" \
-  "  nil" \
+# sem_err_cvar_imported_subclass: an imported file's declared class variables, declared when the main pass starts,
+# are checked against their ancestors there.
+prove_mutation "an imported file's declared class variables are not checked against their ancestors" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "      check_class_var_ancestors(dc.owner, dc.name, dc.owner.class_vars[dc.name], true)" \
+  "      nil" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

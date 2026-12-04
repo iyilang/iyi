@@ -911,9 +911,8 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
   end
   # Hosted check_class_var_errors (type_declaration_processor.cr:783-806): the declared class variables, then the
   # guessed ones, are checked against each ancestor that has the variable. An imported file's declared class
-  # variables, deferred by the declaration pass, are declared first (hosted declares them with the entry's); a
-  # declared one takes the place of a guess for the same variable.
-  program.resolve_deferred_class_vars
+  # variables are declared later (resolve_deferred_class_vars, where MainVisitor checks them); a guess one of them
+  # replaces is not checked.
   program.declared_cvars.each do |dc|
     if var = dc.owner.class_vars[dc.name]?
       check_class_var_ancestors(dc.owner, dc.name, var, true)
@@ -921,9 +920,8 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
   end
   owners.each do |og|
     og.class_guesses.each do |name, var|
-      if (installed = og.owner.class_vars[name]?) && installed.object_id == var.object_id
-        check_class_var_ancestors(og.owner, name, var, false)
-      end
+      next if program.deferred_cvars.any? { |dc| dc.name == name && dc.owner.object_id == og.owner.object_id }
+      check_class_var_ancestors(og.owner, name, var, false)
     end
   end
 
@@ -980,7 +978,7 @@ end
 # that inherits the variable holds its own copy in hosted (lookup_class_var?), so the nearest one is named. A
 # *declared* variable's type is frozen to the written one (declare_meta_type_var), so taking an ancestor's wider type
 # is refused as hosted's MetaTypeVar#set_type does (bindings.cr:111-114, 160).
-def check_class_var_ancestors(owner : ModuleType, name : String, var : MetaTypeVar, declared : Bool) : Nil
+pub def check_class_var_ancestors(owner : ModuleType, name : String, var : MetaTypeVar, declared : Bool) : Nil
   written = var.type
   class_var_ancestors(owner, [] of ModuleType).each do |ancestor|
     ancestor_var = inherited_class_var?(ancestor, name)

@@ -2658,8 +2658,10 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   # Imported units are spliced into the program after the top-level pass. Resolve
-  # their class variables at the type-declaration phase, with their own imports.
-  def resolve_deferred_class_vars : Nil
+  # their class variables at the type-declaration phase, with their own imports. The
+  # declarations made, for the caller's ancestor check.
+  def resolve_deferred_class_vars : Array(DeclaredIvar)
+    resolved_vars = [] of DeclaredIvar
     saved = @current_imports
     @deferred_cvars.each do |dc|
       @current_imports = dc.imports
@@ -2668,11 +2670,13 @@ pub class SemanticProgram < NonGenericModuleType
       mv.owner = dc.owner
       mv.thread_local = dc.thread_local
       dc.owner.class_vars[dc.name] = mv
-      @declared_cvars << DeclaredIvar.new(dc.owner, dc.name, dc.restriction, dc.initializer, true, dc.imports)
+      declared = DeclaredIvar.new(dc.owner, dc.name, dc.restriction, dc.initializer, true, dc.imports)
+      @declared_cvars << declared
+      resolved_vars << declared
     end
     @deferred_cvars.clear
     @current_imports = saved
-    nil
+    resolved_vars
   end
 
   # iyi: the declaration pass resolves a generic type node to its base only, since no type system is

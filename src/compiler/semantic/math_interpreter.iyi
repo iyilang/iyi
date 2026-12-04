@@ -111,7 +111,9 @@ end
 pub class MathInterpreter
   getter target : NumberKind?
 
-  def initialize(@target : NumberKind? = nil, @paths : MathPaths? = nil)
+  # `not_macros`: the calls on no receiver or on a path that the caller looked up as macros and found none
+  # (`call_macro`); nil when nothing was looked up.
+  def initialize(@target : NumberKind? = nil, @paths : MathPaths? = nil, @not_macros : Set(UInt64)? = nil)
     @open = [] of UInt64
   end
 
@@ -156,19 +158,39 @@ pub class MathInterpreter
 
   def interpret_call(node : Call) : MathResult
     obj = node.obj
-    return MathInterpreter.macro_refusal(node.name) unless obj
+    # Hosted `interpret_call_macro?` (math_interpreter.cr:132-148): a call on no receiver or on a path is first
+    # a macro, and one the typing expanded (`mac`, `Foo.mac`) folds as its expansion.
+    if obj.nil? || obj.is_a?(Path)
+      if expanded = node.expanded
+        return interpret(expanded)
+      end
+    end
+    return call_macro(node, MathInterpreter.macro_refusal(node.name)) unless obj
     if node.args.size == 0
       left = interpret(obj)
       return left if left.is_a?(MathError)
-      return MathInterpreter.unary(left.as(MathValue), node.name)
+      return call_macro(node, MathInterpreter.unary(left.as(MathValue), node.name))
     end
     if node.args.size == 1
       left = interpret(obj)
       return left if left.is_a?(MathError)
       right = interpret(node.args[0])
       return right if right.is_a?(MathError)
-      return MathInterpreter.binary(left.as(MathValue), right.as(MathValue), node.name)
+      return call_macro(node, MathInterpreter.binary(left.as(MathValue), right.as(MathValue), node.name))
     end
+    MathError.new("invalid constant value")
+  end
+
+  # Hosted `interpret_call_macro` with a visitor (math_interpreter.cr:150-153): a call the fold cannot read that names
+  # no macro is "invalid constant value". The port answers so for a call the caller looked up and found no macro for
+  # (`not_macros`), and for one on any other receiver, which hosted `expand_macro` never takes for a macro; a call
+  # nobody looked up stays refused.
+  def call_macro(node : Call, result : MathResult) : MathResult
+    return result unless result.is_a?(MathError) && result.as(MathError).refused
+    looked = @not_macros
+    return result if looked.nil?
+    obj = node.obj
+    return result if (obj.nil? || obj.is_a?(Path)) && !looked.includes?(node.object_id)
     MathError.new("invalid constant value")
   end
 
@@ -365,6 +387,16 @@ pub class MathInterpreter
   # integer it runs in.
   def self.exact_of(value : MathValue) : MathExact
     MathExact.new(value.negative?, value.magnitude)
+  end
+
+  # The order of two values of one kind: -1, 0 or 1, as `<=>` on the integers they stand for.
+  def self.compare(left : MathValue, right : MathValue) : Int32
+    if left.negative? != right.negative?
+      return left.negative? ? -1 : 1
+    end
+    return 0 if left.magnitude == right.magnitude
+    larger = left.magnitude > right.magnitude
+    larger == left.negative? ? -1 : 1
   end
 
   def self.negate(value : MathExact) : MathExact

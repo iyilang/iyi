@@ -1,0 +1,50 @@
+# A break after an operator in a setter's or an index's value, and backslash line continuations, as hosted
+# writes them.
+h[1] = a ||
+  b
+x.y = c &&
+  d
+h[2] = a +
+  b
+h[3] =
+  4
+x.y =
+  5
+x = a || \
+  b
+y = 1 + \
+  2
+w = a || \
+  b || \
+  c
+v = foo(1, \
+  2)
+
+def f
+  z = a && \
+    b
+end
+
+foo \
+  1
+foo 1, \
+  2
+
+x.y = if c
+        1
+      else
+        2
+      end
+
+def f(a, \
+      b)
+  a + b
+end
+
+def g(a, \
+      b,
+      c)
+  if a
+    b
+  end
+end

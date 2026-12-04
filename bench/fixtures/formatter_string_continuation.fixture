@@ -1,0 +1,29 @@
+# A backslash between string literals continues one string: each literal is written on its own line, under the
+# first one's quote, as hosted writes it.
+x = "a" \
+    "b" \
+    "c"
+y = "a#{x}" \
+  "b"
+z = foo("a" \
+  "b", 1)
+w = "x" \
+  # comment
+  "y"
+s = "p#{1}" \
+      "q#{2}" \
+  "r"
+t = "#{1}" \
+  "#{2}"
+u = "a#{"b"}#{x}c"
+v = "a#{"b"}c#{__DIR__}"
+
+class A
+  def g
+    log "one " \
+        "two " \
+            "three"
+    x = ["a" \
+         "b", "c"]
+  end
+end

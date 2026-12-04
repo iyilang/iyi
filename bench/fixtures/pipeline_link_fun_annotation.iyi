@@ -1,0 +1,9 @@
+# A fun takes NoInline, AlwaysInline, Naked, ReturnsTwice, Raises, TargetFeature, CallConvention and
+# Primitive only (hosted visit(FunDef)): `@[Link]` above a top-level fun is an error in both compilers.
+@[Unsafe("defines a C function the compiler does not check")]
+@[Link("zzznonexistent")]
+fun link_annotated_fun : Int32
+  1
+end
+
+puts link_annotated_fun

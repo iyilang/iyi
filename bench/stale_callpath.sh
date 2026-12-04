@@ -548,8 +548,15 @@ def check_prog(prog):
     extra_flags = os.environ.get('IYI_BUILD_FLAGS', '').split()
     cmd = [iyi, 'build'] + extra_flags + ['--stale-key', key_file, '-o', out_file, prog]
     res = subprocess.run(cmd, capture_output=True, text=True)
+    # The build's own words, at once and in one write, as eight builds run
+    # side by side: a Windows run failed one build of 141 with its exit
+    # status alone (job 142454517871), and the reason was gone with it.
     if res.returncode != 0:
-        print(f'  Reach build FAILED: {name} (exit {res.returncode})', file=sys.stderr)
+        said = (res.stdout + res.stderr).rstrip().splitlines() or ['(it printed nothing)']
+        if len(said) > 60:
+            said = [f'(its last 60 lines of {len(said)})'] + said[-60:]
+        sys.stderr.write(f'  Reach build FAILED: {name} (exit {res.returncode}), its output:\n' +
+                         ''.join(f'    {line}\n' for line in said))
         return False
     if not os.path.exists(key_file):
         print(f'  Reach key missing: {name}', file=sys.stderr)

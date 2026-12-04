@@ -1,0 +1,9 @@
+# A macro defined below the top-level code that calls it is refused (hosted semantic_visitor.cr 2117-2122): the
+# declaration pass read the call before the macro, so the main pass may not expand it there. Here the call is an
+# array literal's element (bench/selfhost_pipeline_exercise.sh, section 4k).
+a = [pm, 2]
+puts a[0]
+
+macro pm
+  3
+end

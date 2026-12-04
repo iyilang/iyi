@@ -1,0 +1,9 @@
+# `protected getter z` writes a protected def, refused from the top level.
+class VisProtGetter
+  getter x : Int32 = 1
+  protected getter z : Int32 = 3
+end
+
+a = VisProtGetter.new
+puts a.x
+puts a.z

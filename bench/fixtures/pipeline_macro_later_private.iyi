@@ -1,0 +1,9 @@
+# A `private macro` defined below the top-level code that calls it is refused as a public one is (hosted
+# semantic_visitor.cr 2117-2122). Here the call is in a block, in an assignment's value
+# (bench/selfhost_pipeline_exercise.sh, section 4k).
+total = [1, 2].map { |v| v + pm }.sum
+puts total
+
+private macro pm
+  3
+end

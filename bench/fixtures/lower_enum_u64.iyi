@@ -1,0 +1,29 @@
+# Members of a UInt64 enum past Int64::MAX keep their values when lowered: a member's literal has the enum's type and
+# the base type's kind, and hosted codegen reads a literal by its kind (codegen.cr visit(NumberLiteral)), so Top
+# (18446744073709551615) and High (9223372036854775808) are emitted as their 64-bit patterns and Next counts on to
+# 9223372036854775809. The values reach `check` as arguments, so no comparison of two constants is folded. The exit
+# status is 1 + 2 + 4 + 8 = 15.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+enum Big : UInt64
+  Top  = 18446744073709551615_u64
+  High =  9223372036854775808_u64
+  Next
+
+  def ==(other : Big) : Bool
+    value == other.value
+  end
+end
+
+def check(top : UInt64, high : UInt64, after : UInt64) : Int32
+  r = 0
+  r = r &+ 1 if top == 18446744073709551615_u64
+  r = r &+ 2 if high > 9223372036854775807_u64
+  r = r &+ 4 if after == 9223372036854775809_u64
+  r = r &+ 8 if after > high
+  r
+end
+
+LibC.exit(check(Big::Top.value, Big::High.value, Big::Next.value))

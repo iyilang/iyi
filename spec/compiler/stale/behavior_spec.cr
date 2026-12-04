@@ -243,6 +243,54 @@ describe "Iyi::Stale S2: behavior key, toolchain digest, refused modes" do
         end
       end
     end
+
+    # A Windows fresh runner missed a producer's receipts as "toolchain
+    # changed" and never said which of the linker's path, version line or
+    # bytes had moved. Each changes here alone, and the miss names it alone.
+    # A shell script for a linker, so POSIX only.
+    {% unless flag?(:win32) %}
+      it "names the one toolchain component that differs: a linker's path, version line or bytes" do
+        with_tempfile("stale_toolchain_parts") do |dir|
+          Dir.mkdir_p(dir)
+          # Its version line is read from a file beside it, so the line can
+          # change while its bytes do not.
+          linker = File.join(dir, "ld")
+          File.write(linker, "#!/bin/sh\ncat \"$(dirname \"$0\")/version\"\n")
+          File.chmod(linker, 0o755)
+          File.write(File.join(dir, "version"), "GNU ld 2.41\n")
+          sleep 250.milliseconds
+          # A cache of its own for each look: the memo is keyed by the
+          # linker's stamp, which the version file does not move.
+          look = ->(name : String, path : String) do
+            Iyi::Stale::Toolchain.identity(File.join(dir, "cache-#{name}"), linker_override: path)
+          end
+          first = look.call("first", linker)
+          first.parts.keys.should contain("linker version line")
+
+          # The memo keeps them: a second look reads it and answers the same.
+          look.call("first", linker).should eq(first)
+          memo_dir = File.join(dir, "cache-first", "tests-v1", "toolchain")
+          memo = JSON.parse(File.read(File.join(memo_dir, Dir.children(memo_dir).first)))
+          memo["parts"].as_h.transform_values(&.as_s).should eq(first.parts)
+
+          File.write(File.join(dir, "version"), "GNU ld 2.42\n")
+          version = look.call("version", linker)
+          version.digest.should_not eq(first.digest)
+          Iyi::Stale::Toolchain.differing(version.parts, first.parts).should eq(["linker version line"])
+          File.write(File.join(dir, "version"), "GNU ld 2.41\n")
+
+          moved = File.join(dir, "ld-moved")
+          File.copy(linker, moved)
+          Iyi::Stale::Toolchain.differing(look.call("moved", moved).parts, first.parts).should eq(["linker path"])
+
+          File.write(linker, "#!/bin/sh\n# rebuilt\ncat \"$(dirname \"$0\")/version\"\n")
+          Iyi::Stale::Toolchain.differing(look.call("bytes", linker).parts, first.parts).should eq(["linker sha256"])
+
+          # A receipt written before the components were kept names none.
+          Iyi::Stale::Toolchain.differing(first.parts, {} of String => String).should be_empty
+        end
+      end
+    {% end %}
   end
 
   describe "Config.build_inputs" do

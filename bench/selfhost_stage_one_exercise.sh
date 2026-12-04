@@ -575,13 +575,15 @@ IYI
     { show_failure "a program that calls C was not refused by the symbol's name (exit $RC)"; return 1; }
 }
 
+# A used lib's library that is not libSystem is refused by its name (only a used lib's `@[Link]` is linked, as
+# hosted links it), and nothing is written.
 check_link_annotation() {
   cat >"$WORK/library.iyi" <<'IYI'
 @[Link("z")]
 lib LibZ
   fun zlibVersion : UInt8*
 end
-1
+LibZ.zlibVersion
 IYI
   rm -f "$WORK/out/library"
   invoke_stage1 build --prelude empty -o "$WORK/out/library" "$WORK/library.iyi"

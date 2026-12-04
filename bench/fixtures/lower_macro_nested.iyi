@@ -1,0 +1,45 @@
+# Hosted's declaration pass reads the arguments and the block of each top-level call and the value of each
+# assignment (top_level_visitor.cr 2545-2554, 2775-2786), so a macro defined above is expanded wherever top-level code
+# calls it; one defined below is refused (pipeline_macro_later). Each call marks a digit: 1 from an argument, 2 from an
+# assignment's value, 5 from a block a generic instance's method yields to. Exit 125 (bench/selfhost_pipeline_exercise.sh,
+# section 4k).
+require "./lower_macro_nested/c_entry"
+
+macro one
+  1
+end
+
+macro two
+  2
+end
+
+macro five
+  5
+end
+
+class Trace
+  @@digits : Int32 = 0
+
+  def self.mark(step : Int32) : Nil
+    @@digits = @@digits &* 10 &+ step
+    nil
+  end
+
+  def self.digits : Int32
+    @@digits
+  end
+end
+
+struct Box(T)
+  def initialize(@value : T)
+  end
+
+  def each(&)
+    yield @value
+  end
+end
+
+Trace.mark(one)
+step = two
+Trace.mark(step)
+Box(Int32).new(0).each { |v| Trace.mark(v &+ five) }

@@ -1,0 +1,10 @@
+# A `return` in a block leaves the def the block is written in, so the refusal names that def's owner, not the
+# receiver of the method that yields to the block (hosted: `method BodiesBlockOwner#label`, not `Int32#label`).
+class BodiesBlockOwner
+  def label : Int32
+    3.times { |i| return "s" }
+    1
+  end
+end
+
+puts BodiesBlockOwner.new.label

@@ -1,0 +1,13 @@
+# A macro defined below the top-level code that calls it is refused (hosted semantic_visitor.cr 2117-2122). Here the
+# call is in the expansion of `wrap`, a macro defined above, written as an array literal's element: the literal's copy
+# of `wrap` carries its first-pass expansion, so its `pm` keeps the record (bench/selfhost_pipeline_exercise.sh, 4k).
+macro wrap
+  pm
+end
+
+a = [wrap, 1]
+puts a[0]
+
+macro pm
+  7
+end

@@ -1,0 +1,51 @@
+# Class variables whose value is a macro call. Hosted's top-level pass expands a class body's macro calls before the
+# type guess, which reads the expansion, so each variable below is declared from its guess, not refused as one no
+# guess reads. Cleanup puts the expansion in the call's place: T's `@@x = lit` is a literal stored in the global's
+# initializer (no initialiser function). M's macro is written in the class body (hosted keeps it on the metaclass,
+# where a class method's lookup finds it) and M.y's body, a call of it that expands to a literal, is inlined at its
+# call (try_inline_call).
+macro lit
+  5
+end
+
+class Cnt
+  def self.typed : Int32
+    40
+  end
+end
+
+macro wrapcall(x)
+  Cnt.typed &+ {{ x }}
+end
+
+class T
+  @@x = lit
+  @@y = (lit &+ 1)
+  @@w = wrapcall(1)
+
+  def self.sum
+    @@x &+ @@y &+ @@w
+  end
+end
+
+class M
+  macro inner
+    9
+  end
+
+  @@m = inner
+
+  def self.m
+    @@m
+  end
+
+  def self.y
+    inner
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(T.sum &+ M.m &+ M.y)

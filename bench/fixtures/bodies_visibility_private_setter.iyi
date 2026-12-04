@@ -1,0 +1,12 @@
+# Every def a macro writes takes the visibility of its call, the second as well as the
+# first: `private property z : Int32` writes a private `z=`.
+class VisSetterHidden
+  private property z : Int32
+
+  def initialize
+    @z = 3
+  end
+end
+
+a = VisSetterHidden.new
+a.z = 4

@@ -1,0 +1,32 @@
+# A `def new` reached through `super` is instantiated by a call named `super`, not `new`:
+# the private initialize it calls with a receiver is refused (hosted MainVisitor checks
+# `parent_visitor.call.try(&.name) == "new"`).
+class VisSuperNew
+  private def initialize(@a : Int32)
+  end
+
+  def self.mk : VisSuperNew
+    new(1)
+  end
+
+  def a : Int32
+    @a
+  end
+
+  def new(o : VisSuperNew) : Int32
+    o.initialize(3)
+    o.a
+  end
+end
+
+class VisSuperNewSub < VisSuperNew
+  def self.mk2 : VisSuperNewSub
+    new(2)
+  end
+
+  def new(o : VisSuperNew) : Int32
+    super
+  end
+end
+
+puts VisSuperNewSub.mk2.new(VisSuperNew.mk)

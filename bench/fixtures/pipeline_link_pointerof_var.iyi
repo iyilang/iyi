@@ -1,0 +1,10 @@
+# A lib reached only by `pointerof` of its variable is used (hosted visit(PointerOf)): its framework is
+# linked, and kCFAllocatorDefault binds to CoreFoundation.
+@[Unsafe("reads CoreFoundation's default allocator through a C variable the compiler does not check")]
+@[Link(framework: "CoreFoundation")]
+lib LibVariableCF
+  $kCFAllocatorDefault : Void*
+end
+
+allocator = pointerof(LibVariableCF.kCFAllocatorDefault)
+puts allocator.address != 0

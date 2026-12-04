@@ -1,0 +1,17 @@
+# A macro whose expansion is a `getter` call: that call takes the visibility of the call
+# that wrote it (hosted Parser#set_visibility on a call), so the getter is private.
+macro vis_field(name)
+  getter {{name.id}} : Int32 = 4
+end
+
+class VisPropHidden
+  private vis_field w
+
+  def open : Int32
+    w
+  end
+end
+
+a = VisPropHidden.new
+puts a.open
+puts a.w

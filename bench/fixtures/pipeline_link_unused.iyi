@@ -1,0 +1,14 @@
+# Libs no call reaches add nothing to the link (hosted links only the libs a call was typed to): neither
+# zlib, which the native linker would refuse as a library, nor Cocoa, a framework it does not provide.
+@[Unsafe("declares zlib and Cocoa functions the compiler does not check, and calls neither")]
+@[Link(lib: "z")]
+lib LibUnusedZ
+  fun zlibVersion : UInt8*
+end
+
+@[Link(framework: "Cocoa")]
+lib LibUnusedCocoa
+  fun NSApplicationLoad : Bool
+end
+
+puts "neither lib is called"

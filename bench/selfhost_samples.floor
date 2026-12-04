@@ -6,7 +6,7 @@ samples/iyi/basics.iyi	same
 samples/iyi/calc.iyi	same
 samples/iyi/collections.iyi	same
 samples/iyi/config.iyi	same
-samples/iyi/cores.iyi	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): no capture is proven non-Share; unsupported AST path IsA) (hosted codegen.cr) is not ported yet
+samples/iyi/cores.iyi	same
 samples/iyi/derive.iyi	same
 samples/iyi/enums.iyi	same
 samples/iyi/errors.iyi	same
@@ -29,12 +29,12 @@ samples/iyi/std_text.iyi	same
 samples/iyi/std_time.iyi	same
 samples/iyi/visited.iyi	same
 samples/iyi/webapp.iyi	same
-samples/iyi/workers.iyi	refused	iyi: panic: lower: visit(spawn classification of samples/iyi/workers.iyi:19:7 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
+samples/iyi/workers.iyi	same
 samples/iyi/basics.iyi@linux-x86_64	same
 samples/iyi/calc.iyi@linux-x86_64	same
 samples/iyi/collections.iyi@linux-x86_64	same
 samples/iyi/config.iyi@linux-x86_64	same
-samples/iyi/cores.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): no capture is proven non-Share; unsupported AST path IsA) (hosted codegen.cr) is not ported yet
+samples/iyi/cores.iyi@linux-x86_64	same
 samples/iyi/derive.iyi@linux-x86_64	same
 samples/iyi/enums.iyi@linux-x86_64	same
 samples/iyi/errors.iyi@linux-x86_64	same
@@ -57,7 +57,7 @@ samples/iyi/std_text.iyi@linux-x86_64	same
 samples/iyi/std_time.iyi@linux-x86_64	same
 samples/iyi/visited.iyi@linux-x86_64	same
 samples/iyi/webapp.iyi@linux-x86_64	same
-samples/iyi/workers.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of samples/iyi/workers.iyi:19:7 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
+samples/iyi/workers.iyi@linux-x86_64	same
 samples/iyi/basics.iyi@windows-x86_64	same
 samples/iyi/calc.iyi@windows-x86_64	same
 samples/iyi/collections.iyi@windows-x86_64	same
@@ -85,4 +85,4 @@ samples/iyi/std_text.iyi@windows-x86_64	same
 samples/iyi/std_time.iyi@windows-x86_64	same
 samples/iyi/visited.iyi@windows-x86_64	same
 samples/iyi/webapp.iyi@windows-x86_64	same
-samples/iyi/workers.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of samples/iyi/workers.iyi:19:7 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
+samples/iyi/workers.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet

@@ -1,0 +1,49 @@
+# Unsigned class variables compared with literals of another width or signedness. A literal written without a suffix
+# takes the declared type when it fits (hosted check_automatic_cast): `@@b : UInt8 = 200` and the nilable `@@q`. A
+# mixed comparison tests the signed operand against zero first (primitives.cr codegen_binary_op_gt and the rest);
+# when that operand is a literal the hosted builder folds the test to an i1 constant, so `@@w > 3000000000` is a
+# zext, a signed compare and `or i1 false`. C's value calls a class method with no declared return type whose body
+# hosted guesses from (a literal): that class variable is declared from the guess, not refused.
+class A
+  @@w : UInt32 = 4000000000_u32
+  @@b : UInt8 = 200
+  @@s : Int8 = -3_i8
+  @@l : UInt64 = 5_u64
+  @@q : UInt8? = 201
+
+  def self.bits : Int32
+    t = 0
+    t = t | 1 if @@w > 3000000000
+    t = t | 2 if 3000000000 < @@w
+    t = t | 4 if @@w >= -1
+    t = t | 8 if @@b < -1
+    t = t | 16 if @@s < @@b
+    t = t | 32 if @@l > -7
+    t = t | 64 if -7 <= @@l
+    t = t | 128 if @@w != 4000000000
+    if q = @@q
+      t = t | 256 if q == 201
+    end
+    t
+  end
+end
+
+class Cnt
+  def self.five
+    5
+  end
+end
+
+class C
+  @@z = Cnt.five
+
+  def self.z
+    @@z
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit((A.bits &+ C.z) & 255)

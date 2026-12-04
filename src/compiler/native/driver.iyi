@@ -384,7 +384,7 @@ end
 
 # True for a library name that is libSystem on darwin: libSystem is every program's first library and carries what
 # other systems split into libc, libm, libpthread and libdl, so naming one of them loads nothing more.
-def libsystem_library?(name : String) : Bool
+pub def libsystem_library?(name : String) : Bool
   name == "System" || name == "c" || name == "m" || name == "pthread" || name == "dl"
 end
 

@@ -1,7 +1,7 @@
 @[Unsafe("Win32 file errors use a bounded UTF-16 buffer passed to FormatMessageW")]
 module compiler/macros/interpreter
 
-import compiler/syntax/ast::{ASTNode, And, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
+import compiler/syntax/ast::{ASTNode, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
 import compiler/syntax/token::{NumberKind}
 import compiler/foundation/location::{Location, LocMark}
 import compiler/macros/ast::{MacroId, TypeNode}
@@ -89,6 +89,7 @@ pub class MacroInterpreter
       @flags = host_flags_now
     end
     @free_bindings = Hash(String, MacroFreeBinding).new
+    @unread_ends = Set(UInt64).new
   end
 
   def host_flags_now : Array(String)
@@ -217,6 +218,15 @@ pub class MacroInterpreter
       tuple = true
     elsif receiver.is_a?(RangeLiteral)
       range = receiver.as(RangeLiteral)
+      unless range_ends_read(range)
+        # Hosted reports a failure while `map` reads the range at the call (its dump: `map`, 4:22 in
+        # macro_range_read_map.iyi), with the end's message.
+        if failure = @failure
+          @failure = nil
+          fail_at(call, failure.message)
+        end
+        return Nop.new
+      end
       first = range.from
       last = range.to
       if first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral)
@@ -237,7 +247,7 @@ pub class MacroInterpreter
           current = current + 1
         end
       else
-        fail_at(call, "range begin and end must be both NumberLiteral or both CharLiteral")
+        fail_at(call, range_kinds_message(first, last))
       end
     end
     collection_block(elements, block, call.name, tuple)
@@ -273,13 +283,32 @@ pub class MacroInterpreter
   end
 
   # Records the first failure, at the node that failed. A later one is not
-  # reported: the expansion stopped at the first.
+  # reported: the expansion stopped at the first. Hosted reports a node at its
+  # name when it has one (exception.cr:46, `node.name_location || node.location`).
   def fail_at(node : ASTNode, message : String) : Nil
     if @failure.nil?
       line = 0
       column = 0
       loc = node.location
-      loc = node.as(Call).name_location || loc if node.is_a?(Call)
+      if node.is_a?(Call)
+        loc = node.as(Call).name_location || loc
+      elsif node.is_a?(Macro)
+        loc = node.as(Macro).name_location || loc
+      elsif node.is_a?(ClassDef)
+        loc = node.as(ClassDef).name.location || loc
+      elsif node.is_a?(ModuleDef)
+        loc = node.as(ModuleDef).name.location || loc
+      elsif node.is_a?(LibDef)
+        loc = node.as(LibDef).name.location || loc
+      elsif node.is_a?(TraitDef)
+        loc = node.as(TraitDef).name.location || loc
+      elsif node.is_a?(AnnotationDef)
+        loc = node.as(AnnotationDef).name.location || loc
+      elsif node.is_a?(ImplDef)
+        loc = node.as(ImplDef).trait.location || loc
+      elsif node.is_a?(FunDef)
+        loc = node.as(FunDef).name_location || loc
+      end
       if loc
         line = loc.line_number
         column = loc.column_number
@@ -804,9 +833,12 @@ pub class MacroInterpreter
       return HashLiteral.new(new_entries)
     end
 
+    # Hosted clones a range as it is (interpreter.cr:787) and evaluates its ends only where it reads them; the
+    # port evaluates them here, but leaves an end holding a node hosted could not execute as written instead of
+    # refusing it.
     if node.is_a?(RangeLiteral)
       rng = node.as(RangeLiteral)
-      return RangeLiteral.new(evaluate(rng.from), evaluate(rng.to), rng.exclusive)
+      return RangeLiteral.new(range_end(rng.from), range_end(rng.to), rng.exclusive)
     end
 
     if node.is_a?(Assign)
@@ -958,7 +990,63 @@ pub class MacroInterpreter
       return last_val
     end
 
+    # Hosted MacroInterpreter#visit(ASTNode), interpreter.cr:794-796: a node the interpreter has no visit for
+    # (a proc literal, a `case`, a `while`, ...) is refused. The kinds it does visit and the port leaves as
+    # they are pass through.
+    kind = MacroMethods.node_class_name(node)
+    unless MacroInterpreter.executable_kind?(kind)
+      fail_at(node, "can't execute #{kind} in a macro")
+      return Nop.new
+    end
     node
+  end
+
+  # A range's end, evaluated; an end the evaluation refuses as a node hosted cannot execute stays as written,
+  # since hosted never visits it (`(-> { 2 })..3`, macro_range_proc_end.iyi). Such an end is remembered as
+  # unread.
+  def range_end(node : ASTNode) : ASTNode
+    return node unless @failure.nil?
+    value = evaluate(node)
+    if failure = @failure
+      if failure.message.starts_with?("can't execute ")
+        @failure = nil
+        @unread_ends.add(node.object_id)
+        return node
+      end
+    end
+    value
+  end
+
+  # Hosted reads a range's ends only where it iterates it (`for`, `map`; interpreter.cr:787,
+  # methods.cr interpret_to_range), and refuses there an end it cannot execute. An end range_end kept as
+  # written (a proc literal, or one in parentheses) is evaluated again here, failing as hosted does at that end;
+  # every other end is a value already and is not read again (`(0..x)` with `x` bound to a call keeps that
+  # call, macro_range_value_end_map.iyi). False once the expansion stopped.
+  def range_ends_read(rng : RangeLiteral) : Bool
+    {rng.from, rng.to}.each do |e|
+      evaluate(e) if @unread_ends.includes?(e.object_id) && !halted?
+    end
+    !halted?
+  end
+
+  # Hosted interpret_to_range(from, to), methods.cr:1723: an iterated range holds two numbers or two chars.
+  def range_kinds_message(first : ASTNode, last : ASTNode) : String
+    "range begin and end must be both NumberLiteral or both CharLiteral, not #{MacroMethods.node_class_name(first)}..#{MacroMethods.node_class_name(last)}"
+  end
+
+  # The node kinds hosted MacroInterpreter has a visit for (interpreter.cr: every `def visit(node : ...)`
+  # but the ASTNode fallback).
+  EXECUTABLE_CODE_KINDS    = ["Expressions", "MacroExpression", "MacroLiteral", "MacroVerbatim", "Var", "StringInterpolation"]
+  EXECUTABLE_FLOW_KINDS    = ["MacroIf", "MacroFor", "MacroVar", "Assign", "OpAssign", "MultiAssign", "And", "Or", "Not", "If"]
+  EXECUTABLE_CALL_KINDS    = ["Unless", "Call", "Yield", "Path", "Generic", "SizeOf", "AlignOf", "Splat", "DoubleSplat", "IsA"]
+  EXECUTABLE_LITERAL_KINDS = ["InstanceVar", "TupleLiteral", "ArrayLiteral", "HashLiteral", "NamedTupleLiteral", "Nop", "NilLiteral"]
+  EXECUTABLE_SCALAR_KINDS  = ["BoolLiteral", "NumberLiteral", "CharLiteral", "StringLiteral", "SymbolLiteral", "RangeLiteral"]
+  EXECUTABLE_NODE_KINDS    = ["RegexLiteral", "MacroId", "TypeNode", "Def"]
+
+  def self.executable_kind?(kind : String) : Bool
+    return true if EXECUTABLE_CODE_KINDS.includes?(kind) || EXECUTABLE_FLOW_KINDS.includes?(kind)
+    return true if EXECUTABLE_CALL_KINDS.includes?(kind) || EXECUTABLE_LITERAL_KINDS.includes?(kind)
+    EXECUTABLE_SCALAR_KINDS.includes?(kind) || EXECUTABLE_NODE_KINDS.includes?(kind)
   end
 
   # A generic built-in type (`Tuple(Int32, Bool)`, `NamedTuple(a: Int32)`,
@@ -1088,6 +1176,14 @@ pub class MacroInterpreter
       run_for_body(mf, firsts, seconds, thirds)
     elsif exp_val.is_a?(RangeLiteral)
       rng = exp_val.as(RangeLiteral)
+      return Nop.new unless range_ends_read(rng)
+      first = rng.from
+      last = rng.to
+      # Hosted raises this without a node (interpreter.cr:264, methods.cr:1724), so it has no location.
+      unless (first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral)) || (first.is_a?(CharLiteral) && last.is_a?(CharLiteral))
+        fail_at(Nop.new, range_kinds_message(first, last))
+        return Nop.new
+      end
       from_v = MacroMethods.eval_int(rng.from)
       to_v = MacroMethods.eval_int(rng.to)
       limit = rng.exclusive ? to_v : to_v + 1

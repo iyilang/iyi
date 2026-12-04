@@ -1115,6 +1115,24 @@ describe "Iyi::Stale S8: Portable Snapshots" do
         forged.trace = Iyi::Stale::ReceiptTrace.new(fp: Iyi::Stale.hex(Iyi::Stale::ReceiptTrace.compute_fp([] of Iyi::Stale::Observation)),
           observations: forged.trace.observations)
         import_one(cache_root, forged).error.not_nil!.should contain("trace.fp is not the fingerprint of its observations")
+
+        # A component's name is printed in a miss, so only the names the
+        # toolchain gives are taken, each with a digest.
+        {
+          {"linker version line" => "a" * 64} => nil,
+          {"\e[2Jnothing changed" => "a" * 64} => "which names no toolchain component",
+          {"linker sha256" => "x"} => %(build.toolchain_parts["linker sha256"] is not 64 lowercase hex characters),
+        }.each do |parts, error|
+          receipt = make_receipt(make_test_id("f1_test.iyi"), mode: "portable")
+          build = receipt.build
+          build.toolchain_parts = parts
+          receipt.build = build
+          if error
+            import_one(cache_root, receipt).error.not_nil!.should contain(error)
+          else
+            import_one(cache_root, receipt).error.should be_nil
+          end
+        end
       end
     end
 

@@ -1,0 +1,10 @@
+# R-3: a `.iyi` file may not replace a method another file wrote. The required file's `answer` replaces this one,
+# which is declared first because hosted declares a required file at its require (bench/selfhost_pipeline_exercise.sh,
+# section 4k: refused with hosted's sentence, naming this file).
+def answer : Int32
+  1
+end
+
+require "./pipeline_r3_method/other"
+
+puts answer

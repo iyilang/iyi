@@ -199,7 +199,7 @@ bodies slice, which uses this lookup; the lookup is measured by the calls gate i
     @item` through a trait value (`undefined instance variable '@v' for Box(Int32)`,
     the same without a trait), `@item.class` (`primitive class without a declared
     return type`), and a parameterised trait value with a generic implementer
-    (`@c : Conv(Int32)`: `type mismatch for return type: expected Int32, got T`). A lib
+    (`@c : Conv(Int32)`: `must return Int32 but it is returning T`). A lib
     fun written by `{% if %}` in a lib body is dumped where hosted leaves it out, and
     enum members written by an inline `{% for %}` are missing from the dump. `"#{@v}"`
     with `@v : Ref` holding a `Kid` prints `Ref` where hosted prints `Kid` (`to_s` on a

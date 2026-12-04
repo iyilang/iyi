@@ -12,9 +12,10 @@
 @[Unsafe("reads string bytes through to_unsafe in its substring search, which the compiler does not check")]
 module compiler/compiler
 
-import compiler/syntax/ast::{ASTNode, Annotation, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, Arg, EnumDef, Assign, Path, NumberLiteral, ImportDecl, Require, Call, VisibilityModifier, MacroIf, MacroFor, MacroExpression, Alias, ImplDef}
+import compiler/syntax/ast::{ASTNode, Annotation, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, Arg, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, MacroIf, MacroFor, MacroExpression, MacroLiteral, Alias, ImplDef}
+import compiler/syntax/parser::{Parser}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
-import compiler/semantic/top_level::{SemanticProgram, TopLevelVisitor, dir_of, normalize_path}
+import compiler/semantic/top_level::{LinkAnnotationRecord, SemanticProgram, TopLevelVisitor, dir_of, normalize_path}
 import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
 import compiler/semantic/abstract_def_checker::{check_abstract_defs}
 import compiler/semantic/main_visitor::{MainVisitor}
@@ -28,7 +29,7 @@ import compiler/macros/interpreter::{MacroInterpreter}
 import compiler/macros/engine::{MacroEngine}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
-import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_names, refusal_table, lowering_table}
+import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/proc::{relative_filename}
 
@@ -106,12 +107,12 @@ pub class Compiler
   property loader : Loader
   property emit_ir : Bool
   property refusal : String?
-  @typed_links : Array(String)
+  @typed_links : Array(LinkAnnotationRecord)
 
   def initialize(@config : CompilerConfig = CompilerConfig.new, @loader : Loader = Loader.new, @backend : Backend = Backend.new)
     @emit_ir = false
     @refusal = nil
-    @typed_links = [] of String
+    @typed_links = [] of LinkAnnotationRecord
   end
 
   def compile(root_filename : String) : CompileResult
@@ -171,17 +172,18 @@ pub class Compiler
     libs = [] of LibDef
     top_level = [] of ASTNode
 
-    # Declarations are collected in load order. Each module's own top-level code
-    # runs in the initialiser order the oracle uses (Loader.initialiser_order),
-    # with the entry file's last.
+    # Declarations are collected in load order. The files' top-level code runs
+    # as the oracle runs it (Loader.run_order): a required file's at its require,
+    # the imported modules' in the oracle's initialiser order after the entry's
+    # header block, the entry file's own last.
     module_tops = {} of String => Array(ASTNode)
     resolved_modules.each do |mod_info|
       mod_top = [] of ASTNode
-      Compiler.extract_declarations(mod_info.ast, classes, funs, defs, libs, mod_top, flags, host_flags)
+      Compiler.extract_declarations(mod_info.ast, classes, funs, defs, libs, mod_top, flags, host_flags, true)
       module_tops[mod_info.filename] = mod_top
     end
-    Loader.initialiser_order(resolved_modules).each do |mod_info|
-      module_tops[mod_info.filename].each { |node| top_level << node }
+    if refusal = Loader.run_order(resolved_modules, module_tops, top_level)
+      raise refusal
     end
     # A plain top-level def is a function, as a fun is: a receiver-less call reaches it through
     # the program's defs and its body is emitted. The block table still serves inlining. The
@@ -369,10 +371,11 @@ pub class Compiler
     CompileResult.new(output, "", resolved_modules)
   end
 
-  # The typed pipeline from the declarations to the verified IR module, and the libraries the program links in
-  # `@typed_links`; nil after a refusal, which `typed_refuse` has recorded. The typed program - the analysis, every
-  # instantiated def and the per-node tables - lives only in this frame, so it is garbage by the time the native back
-  # end runs: for the compiler's own source it is most of the live heap, and the native phase is where the heap peaks.
+  # The typed pipeline from the declarations to the verified IR module, and the `@[Link]` annotations of the libs the
+  # program uses in `@typed_links` (link_annotations); nil after a refusal, which `typed_refuse` has recorded. The
+  # typed program - the analysis, every instantiated def and the per-node tables - lives only in this frame, so it is
+  # garbage by the time the native back end runs: for the compiler's own source it is most of the live heap, and the
+  # native phase is where the heap peaks.
   def typed_module(root_filename : String, triple : String, flags : Array(String), resolved_modules : Array(ModuleInfo)) : Module?
     reached = "parse"
     typed_start("declarations")
@@ -505,7 +508,7 @@ pub class Compiler
       end
       File.write(@config.output_filename + ".stubs", lines.join("\n") + "\n")
     end
-    @typed_links = typed.links
+    @typed_links = link_annotations(typed.prog)
     mod
   end
 
@@ -603,14 +606,8 @@ pub class Compiler
     prog.normalizer.macro_flags = flags
     prog.normalizer.host_flags = loader.macro_engine.host_flags_now
     host_flags = prog.normalizer.host_flags
-    links = [] of String
     resolved.each do |mod_info|
       mod_info.ast = prog.normalizer.normalize(mod_info.ast)
-      tops = [mod_info.ast]
-      if mod_info.ast.is_a?(Expressions)
-        tops = mod_info.ast.as(Expressions).expressions
-      end
-      link_names(tops).each { |name| links << name }
     end
     classes = [] of ClassDef
     funs = [] of FunDef
@@ -624,8 +621,11 @@ pub class Compiler
     prog.entry_file = entry.filename
     prog.search_path = loader.iyi_path.entries
     prog.project_root = IyiPath.header_root_of(entry.filename, entry.source) || dir_of(entry.filename)
-    # The prelude is declared before every other unit, as the declarations driver loads it first: the prelude's names are
-    # visible to every unit, which the initialiser order alone does not guarantee.
+    # The units are declared as hosted reads the program (semantic_visitor.cr visit(Require), visit(ImportDecl)): the
+    # prelude first, as the program's first require, then the entry, and every other file where the require or import
+    # that first reaches it is written, as the declarations visitor loads it there (top_level.iyi `load_file`). So a
+    # name a required file declares is not there above its require (`has_constant?`), and a class above the require
+    # is there for the file to subclass. A unit no require or import the visitor reads reaches is declared after.
     units = [] of ModuleInfo
     Loader.initialiser_order(resolved).each do |mod_info|
       if mod_info.filename.ends_with?("/iyi/prelude.iyi")
@@ -634,10 +634,11 @@ pub class Compiler
         prog.iyi_prelude_dir = mod_info.filename[0, mod_info.filename.size - "/prelude.iyi".size] if prelude
       end
     end
+    units << entry
     Loader.initialiser_order(resolved).each do |mod_info|
-      units << mod_info unless mod_info.filename.ends_with?("/iyi/prelude.iyi")
+      units << mod_info unless mod_info.filename.ends_with?("/iyi/prelude.iyi") || mod_info.filename == entry.filename
     end
-    typed = declare_program(classes, libs, all_defs, funs, top_level, links, !prelude, prog, units)
+    typed = declare_program(classes, libs, all_defs, funs, top_level, !prelude, prog, units)
     # Inline declarations now hold the nodes registered by the declarations pass.
     # Classify each unit once, hoisting declarations and keeping its runtime order.
     runtime_by_unit = Hash(String, Array(ASTNode)).new
@@ -651,14 +652,14 @@ pub class Compiler
           classes << ClassDef.new(md.name, Expressions.from(parts[0]), nil, md.type_vars, false, false)
           runtime << ModuleDef.new(md.name, Expressions.from(parts[1])) unless parts[1].empty?
         else
-          Compiler.extract_declarations(top, classes, funs, defs, libs, runtime, flags, host_flags)
+          Compiler.extract_declarations(top, classes, funs, defs, libs, runtime, flags, host_flags, true)
           Compiler.typed_top_defs([top] of ASTNode, all_defs)
         end
       end
       runtime_by_unit[mod_info.filename] = runtime
     end
-    Loader.initialiser_order(resolved).each do |mod_info|
-      top_level.concat(runtime_by_unit[mod_info.filename])
+    if refusal = Loader.run_order(resolved, runtime_by_unit, top_level)
+      raise refusal
     end
     root = assemble_root(classes, libs, all_defs, funs, top_level)
     user_files = Set(String).new
@@ -670,7 +671,7 @@ pub class Compiler
       end
     end
     append_definition_probes(typed.prog, root, user_files) if probes
-    TypedProgram.new(root, typed.prog, typed.visitor, typed.links)
+    TypedProgram.new(root, typed.prog, typed.visitor)
   end
 
   # The top-level defs among the given nodes, in order, unwrapping visibility modifiers and expression sequences.
@@ -798,6 +799,8 @@ pub class Compiler
     end
   end
 
+  # Sorts *node*'s top-level nodes: declarations into their lists, code that runs into *top_level*. With *marks*, a
+  # `require` also goes into *top_level*, where it is written, for Loader.run_order to put the required file's code at.
   pub def self.extract_declarations(
     node : ASTNode,
     classes : Array(ClassDef),
@@ -807,12 +810,13 @@ pub class Compiler
     top_level : Array(ASTNode) = [] of ASTNode,
     flags : Array(String)? = nil,
     host_flags : Array(String)? = nil,
+    marks : Bool = false,
   ) : Nil
     shared_host = host_flags || MacroTargetFlags.host([] of String)
     target_flags = flags || shared_host
     if node.is_a?(Expressions)
       node.as(Expressions).expressions.each do |e|
-        extract_declarations(e, classes, funs, defs, libs, top_level, target_flags, shared_host)
+        extract_declarations(e, classes, funs, defs, libs, top_level, target_flags, shared_host, marks)
       end
     elsif node.is_a?(ClassDef)
       classes << node.as(ClassDef)
@@ -850,19 +854,45 @@ pub class Compiler
       cdef.body = Expressions.new(body_nodes)
       classes << cdef
     elsif node.is_a?(VisibilityModifier)
-      extract_declarations(node.as(VisibilityModifier).exp, classes, funs, defs, libs, top_level, target_flags, shared_host)
+      extract_declarations(node.as(VisibilityModifier).exp, classes, funs, defs, libs, top_level, target_flags, shared_host, marks)
     elsif node.is_a?(MacroIf)
       mif = node.as(MacroIf)
       interp = MacroInterpreter.new(nil, target_flags, "<Program>", shared_host)
       cond_val = interp.evaluate(mif.cond)
       branch = MacroMethods.truthy?(cond_val) ? mif.then : mif.else
-      extract_declarations(branch, classes, funs, defs, libs, top_level, target_flags, shared_host)
+      text = branch.is_a?(MacroLiteral) || (branch.is_a?(Expressions) && branch.as(Expressions).expressions.any? { |e| e.is_a?(MacroLiteral) })
+      if marks && text
+        # A top-level `{% if %}`/`{% begin %}` whose branch is macro text: hosted expands it and runs a `require` in it
+        # where it is written (top_level_visitor.cr visit(MacroIf)), as Loader.collect_import_paths loads it. A branch
+        # of requires alone (the prelude's) leaves each where it is written, the place the required file's code runs
+        # at. A branch that also holds other code leaves none: that code stays macro text the port does not run, so
+        # placing its requires would drop the code between them, and Loader.run_order refuses the required files by
+        # name instead.
+        interp.interpret(mif)
+        if interp.failure.nil? && !interp.skipped
+          expansion = Parser.new(interp.to_s).parse
+          written = expansion.is_a?(Expressions) ? expansion.as(Expressions).expressions : [expansion]
+          if written.all? { |e| e.is_a?(Require) || e.is_a?(Nop) }
+            written.each { |e| top_level << e if e.is_a?(Require) }
+          end
+        end
+        extract_declarations(branch, classes, funs, defs, libs, top_level, target_flags, shared_host, false)
+      else
+        extract_declarations(branch, classes, funs, defs, libs, top_level, target_flags, shared_host, marks)
+      end
     elsif node.is_a?(Alias) || node.is_a?(ImplDef) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
       # Declarations or compile-time constructs, not top-level runtime code
-    elsif node.is_a?(ImportDecl) || node.is_a?(Require) || node.is_a?(ModuleHeader)
+    elsif node.is_a?(Require)
+      # A module loader directive; with *marks*, the place the required file's code runs at.
+      top_level << node if marks
+    elsif node.is_a?(ImportDecl) || node.is_a?(ModuleHeader)
       # Module loader directives and compilation-unit metadata
     elsif node.is_a?(Call) && node.as(Call).name == "require"
-      # Module loader directives
+      # A module loader directive, as a Require.
+      call = node.as(Call)
+      if marks && call.args.size == 1 && call.args[0].is_a?(StringLiteral)
+        top_level << Require.new(call.args[0].as(StringLiteral).value)
+      end
     elsif !node.is_a?(Annotation) && !node.is_a?(Nop)
       top_level << node
     end

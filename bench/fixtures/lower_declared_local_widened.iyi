@@ -1,0 +1,28 @@
+# Reads of a local declared with a value have the type of every value its scope writes to it, later writes too
+# (hosted MetaVar binding): `g(c)` takes T = (Int32 | String), whose size is 16, before `c = "s"` is typed, and in a
+# def the same.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+def g(x : T) : Int32 forall T
+  sizeof(T)
+end
+
+def run(&)
+  yield
+end
+
+def in_def(a : Int32) : Int32
+  z : Int32 | Float64 = a
+  n = g(z)
+  z = 2.5 if a > 5
+  n
+end
+
+r = 0
+c : Int32 | String = 1
+r = r | 1 if g(c) == 16
+c = "s"
+r = r | 2 if in_def(3) == 16
+LibC.exit(r)

@@ -491,6 +491,18 @@ else
   status=1
 fi
 
+# A write to a declared local that only a macro expanded while typing makes, after a read: hosted types the read with
+# every value written to the local; the port meets the write too late to type the read again, and refuses by name.
+DECLARED_MACRO_REFUSAL="local 'c' is read as Int32 before a write the port met only while typing widens it to (Int32 | String) (hosted types the reads its declaration reaches with every value written to it), not ported"
+"$WORK/exercise$EXE" "$REPO_NATIVE/bench/fixtures/sem_local_declared_macro_write.iyi" --expr > "$WORK/declared_macro.out" 2>&1
+declared_macro_err=$(grep "iyi: panic:" "$WORK/declared_macro.out" | head -1 | sed 's/.*iyi: panic: //')
+if [ "$declared_macro_err" = "$DECLARED_MACRO_REFUSAL" ]; then
+  echo "  bench/fixtures/sem_local_declared_macro_write.iyi: refused by name ($declared_macro_err)"
+else
+  echo "  bench/fixtures/sem_local_declared_macro_write.iyi: NOT REFUSED BY NAME: ${declared_macro_err:-accepted}"
+  status=1
+fi
+
 # A build or oracle failure is not a behavioral catch. Each comparison runs even when the
 # other could not decide, so one input the mutant dies on does not hide another that tells it apart.
 # check_decl_outputs_diverge [SOURCE MESSAGE-ERE]: the refusal compare_all may read as decisive.
@@ -1521,6 +1533,46 @@ prove_mutation "a symbol declared to an enum local is refused with a mismatch ho
   "    return nil unless value.is_a?(SymbolLiteral) && has_enum_type?(frozen)" \
   "    return nil unless false && value.is_a?(SymbolLiteral) && has_enum_type?(frozen)" \
   -- check_err_text_diverge sem_local_symbol_enum.iyi "$SYMBOL_ENUM_REFUSAL" || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A local declared without a value is in no flow until written; a yielded block's first write must still reach its
+# written type (sem_err_local_block_unassigned, sem_err_local_block_redeclared, sem_expr_declared_widened).
+prove_mutation "a block's write to a local declared without a value is not held to its written type" "$SEM_MAIN" \
+  "        old_var_declared.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }" \
+  "        nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an uninitialized local over a local declared without a value is accepted" "$SEM_MAIN" \
+  "    stored = @program.no_return_type if stored.nil? && !existing.nil? && !revisit" \
+  "    nil" \
+  -- check_err_text_diverge sem_err_local_uninitialized_declared.iyi || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an integer literal one past Int64's maximum overflows while it is checked" "$REPO/src/compiler/semantic/match.iyi" \
+  "      return nil if n < -922337203685477580_i64 || (n == -922337203685477580_i64 && digit > last_digit)" \
+  "      return nil if n < -922337203685477580_i64" \
+  -- check_err_text_diverge sem_err_local_overflow.iyi || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Reads a declaration with a value reaches have every value the scope writes to the local (hosted MetaVar binding;
+# sem_expr_declared_widened).
+prove_mutation "a declaration typed again starts its reads from its value's type" "$SEM_MAIN" \
+  "            flow = merge_flow(before, stored)" \
+  "            flow = stored" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the statements after a declaration a later write widens are not typed again" "$SEM_MAIN" \
+  "      settle_from = declared_settle_index(node)" \
+  "      settle_from = -1" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a declaration a write met only while typing widens is accepted" "$SEM_MAIN" \
+  "      if unforeseen = declared_widened(log_mark, unforeseen_to)" \
+  "      if unforeseen = declared_widened(log_mark, 0)" \
+  -- check_err_text_diverge sem_local_declared_macro_write.iyi "$DECLARED_MACRO_REFUSAL" || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 echo "  $MUTATIONS_RUN mutation proofs run"
 

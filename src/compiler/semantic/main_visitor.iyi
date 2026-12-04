@@ -273,6 +273,43 @@ pub class BlockNames < Visitor
   end
 end
 
+# The locals a statement declares with a value (`c : T = v`) and the locals it writes (an assignment, an operator
+# assignment, a multiple assignment, an `out` argument), its blocks, procs and macro expansions included, not the
+# defs and types written in it. visit(Expressions) reads them to find a declaration a later write can widen.
+pub class DeclaredWrites < Visitor
+  getter declared : Array(String) = [] of String
+  getter written : Set(String) = Set(String).new
+
+  def visit_any(node : ASTNode) : Bool
+    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
+    if node.is_a?(ProcLiteral)
+      node.as(ProcLiteral).def.body.accept(self)
+      return false
+    elsif node.is_a?(TypeDeclaration)
+      decl = node.as(TypeDeclaration)
+      @declared << decl.var.as(Var).name if decl.var.is_a?(Var) && decl.value
+    elsif node.is_a?(Assign)
+      add_target(node.as(Assign).target)
+    elsif node.is_a?(OpAssign)
+      add_target(node.as(OpAssign).target)
+    elsif node.is_a?(MultiAssign)
+      node.as(MultiAssign).targets.each { |target| add_target(target) }
+    elsif node.is_a?(Out)
+      add_target(node.as(Out).exp)
+    elsif node.is_a?(Call)
+      if macro_expansion = node.as(Call).expanded
+        macro_expansion.accept(self)
+      end
+    end
+    true
+  end
+
+  def add_target(target : ASTNode) : Nil
+    @written.add(target.as(Var).name) if target.is_a?(Var)
+    nil
+  end
+end
+
 pub class SpeculationLedger
   property depth : Int32 = 0
   property taint : Int32 = 0
@@ -335,8 +372,33 @@ pub class DeclaredLocal
   getter node : ASTNode
   property assigned : Type?
   property site : ASTNode?
+  # A local declared with a value: the type its declaration gave the reads it reaches, when it was last typed. Hosted
+  # binds those reads to the MetaVar (visit(TypeDeclaration), var.bind_to(meta_var)), whose type is every value the
+  # scope writes to the local; `assigned` different from it after the scope is typed means the reads were too narrow.
+  property flow : Type?
 
   def initialize(@type : Type, @node : ASTNode, @assigned : Type?, @site : ASTNode?)
+    @flow = nil
+  end
+end
+
+# The state visit(Expressions) types its statements again from, while a declaration in them widens (DeclaredLocal#flow).
+pub class DeclaredSettle
+  getter vars : Hash(String, Type)
+  getter untyped : Hash(String, String)
+  getter unreachable : Bool
+  getter flow_dead : Bool
+  getter dead_here : Bool
+  getter cut_here : Bool
+  getter dead_depth : Int32
+  getter inert_depth : Int32
+  getter refusal_mark : Int32
+  getter entry_mark : Int32
+  getter log_mark : Int32
+  property passes : Int32
+
+  def initialize(@vars : Hash(String, Type), @untyped : Hash(String, String), @unreachable : Bool, @flow_dead : Bool, @dead_here : Bool, @cut_here : Bool, @dead_depth : Int32, @inert_depth : Int32, @refusal_mark : Int32, @entry_mark : Int32, @log_mark : Int32)
+    @passes = 1
   end
 end
 
@@ -661,6 +723,10 @@ pub class MainVisitor < TypeNodeHost
   property nil_resets : Set(String)
   # The locals of the storage being typed that have a written type (see DeclaredLocal), routed as var_unions is.
   property var_declared : Hash(String, DeclaredLocal)
+  # Every local declared with a value, in the order first typed (DeclaredLocal#flow), and the first statement of each
+  # statement list from which a later write can widen one of its declarations (declared_settle_index, -1 for none).
+  getter declared_log : Array(DeclaredLocal)
+  getter declared_settle_from : NodeMap(Int32)
   property def_nil_resets : NodeMap(Set(String))
   property var_owners : Hash(String, LocalStorage)
   # The free variables of each instantiated def as its call's arguments bound them (hosted
@@ -693,6 +759,8 @@ pub class MainVisitor < TypeNodeHost
     @nil_candidates = Set(String).new
     @nil_resets = Set(String).new
     @var_declared = Hash(String, DeclaredLocal).new
+    @declared_log = [] of DeclaredLocal
+    @declared_settle_from = NodeMap(Int32).new
     @def_nil_resets = NodeMap(Set(String)).new
     @var_owners = Hash(String, LocalStorage).new
     @def_free_types = NodeMap(Hash(String, Type)).new
@@ -2822,12 +2890,23 @@ pub class MainVisitor < TypeNodeHost
       if node.var.is_a?(Var)
         v = node.var.as(Var)
         stored = proc_compatible ? decl_type : val_type
-        @vars[v.name] = stored
-        # The declaration node keeps its written type; flow and storage start
-        # at the initializer's type, as hosted type_assign does.
+        # Typed again (a loop's next pass, a block's next yield, a settling pass of visit(Expressions)), the
+        # declaration's reads start from every value written to the local so far, as hosted's MetaVar holds them.
+        flow = stored
+        if (existing = declared_local(v.name)) && existing.node.object_id == node.object_id
+          if before = existing.assigned
+            flow = merge_flow(before, stored)
+          end
+        end
+        @vars[v.name] = flow
+        # The declaration node keeps its written type; storage starts at the initializer's type.
         set_type(v, decl_type)
         merge_var_union(v.name, stored) unless stored.is_a?(NoReturnType)
         declare_local(v.name, node, decl_type, stored.is_a?(NoReturnType) ? nil : stored, v)
+        if (declared = declared_local(v.name)) && !flow.is_a?(NoReturnType)
+          @declared_log << declared if declared.flow.nil?
+          declared.flow = flow
+        end
       elsif node.var.is_a?(InstanceVar)
         ivar_node = node.var.as(InstanceVar)
         if @scope.nil? && (@current_type.is_a?(SemanticProgram) || @current_type.nil?)
@@ -3274,41 +3353,93 @@ pub class MainVisitor < TypeNodeHost
       # Hosted flatten_collect (cleanup_transformer.cr 308-321): the cleanup stops at a
       # `break`, `next`, `return` or NoReturn expression, and never walks what follows.
       cut_here = false
-      while i < node.expressions.size
-        if @flow_dead && !dead_here
-          @dead_depth = @dead_depth + 1
-          dead_here = true
-        end
-        if i > 0 && !cut_here
-          ended = node.expressions[i - 1]
-          if ended.is_a?(Break) || ended.is_a?(Next) || ended.is_a?(Return) || type_of?(ended).is_a?(NoReturnType)
-            @inert_depth = @inert_depth + 1
-            cut_here = true
+      # Hosted binds the reads a declaration with a value reaches to the local's MetaVar, whose type is every value
+      # the scope writes to it, later writes too. The port types forward, so from the first statement whose
+      # declaration a later write can widen, the rest of the list is typed in passes, as a loop body is, each pass's
+      # declarations starting from what the last one wrote, until none widens.
+      settle_from = declared_settle_index(node)
+      log_mark = @declared_log.size
+      settle : DeclaredSettle? = nil
+      while true
+        while i < node.expressions.size
+          if i == settle_from && settle.nil?
+            settle = DeclaredSettle.new(@vars.dup, @untyped_locals.dup, @unreachable, @flow_dead, dead_here, cut_here, @dead_depth, @inert_depth, @refusals.size, @speculation.entries.size, @declared_log.size)
+            @speculation.depth = @speculation.depth + 1
           end
-        end
-        @flow_dead = false
-        exp = node.expressions[i]
-        # iyi: an annotation sits beside the def it annotates and is neither typed
-        # nor walked (the hosted pass does not), so it does not end the list's type.
-        unless exp.is_a?(Annotation)
-          # Code outside a def reads its own file's imports (SPEC.md R-2b).
-          # declare_unit restores the prior table, so none is in force at the root.
-          outer_imports = @program.current_imports
-          outer_import_defs = @program.current_import_defs
-          enter_file_scope(exp) if @current_def.nil?
-          if i == node.expressions.size - 1
-            exp.accept(self)
-            last_type = child_type(exp)
-          else
-            saved_ntf = @needs_type_filters
-            @needs_type_filters = 0
-            exp.accept(self)
-            @needs_type_filters = saved_ntf
+          if @flow_dead && !dead_here
+            @dead_depth = @dead_depth + 1
+            dead_here = true
           end
-          @program.current_imports = outer_imports
-          @program.current_import_defs = outer_import_defs
+          if i > 0 && !cut_here
+            ended = node.expressions[i - 1]
+            if ended.is_a?(Break) || ended.is_a?(Next) || ended.is_a?(Return) || type_of?(ended).is_a?(NoReturnType)
+              @inert_depth = @inert_depth + 1
+              cut_here = true
+            end
+          end
+          @flow_dead = false
+          exp = node.expressions[i]
+          # iyi: an annotation sits beside the def it annotates and is neither typed
+          # nor walked (the hosted pass does not), so it does not end the list's type.
+          unless exp.is_a?(Annotation)
+            # Code outside a def reads its own file's imports (SPEC.md R-2b).
+            # declare_unit restores the prior table, so none is in force at the root.
+            outer_imports = @program.current_imports
+            outer_import_defs = @program.current_import_defs
+            enter_file_scope(exp) if @current_def.nil?
+            if i == node.expressions.size - 1
+              exp.accept(self)
+              last_type = child_type(exp)
+            else
+              saved_ntf = @needs_type_filters
+              @needs_type_filters = 0
+              exp.accept(self)
+              @needs_type_filters = saved_ntf
+            end
+            @program.current_imports = outer_imports
+            @program.current_import_defs = outer_import_defs
+          end
+          i = i + 1
         end
-        i = i + 1
+        break unless pass = settle
+        @speculation.depth = @speculation.depth - 1
+        widened = declared_widened(pass.log_mark, @declared_log.size)
+        if widened && pass.passes < 32
+          discard_loop_pass(pass.entry_mark, pass.refusal_mark)
+          @vars = pass.vars.dup
+          @untyped_locals = pass.untyped.dup
+          @unreachable = pass.unreachable
+          @type_filters = nil
+          @flow_dead = pass.flow_dead
+          dead_here = pass.dead_here
+          cut_here = pass.cut_here
+          @dead_depth = pass.dead_depth
+          @inert_depth = pass.inert_depth
+          last_type = nil
+          pass.passes = pass.passes + 1
+          @speculation.depth = @speculation.depth + 1
+          i = settle_from
+          next
+        end
+        if widened
+          refuse(widened.node, "the types of the locals declared from here did not settle after 32 passes")
+        elsif @speculation.depth == 0
+          if !@total && @refusals.size > pass.refusal_mark
+            raise(@refusals[pass.refusal_mark].reason)
+          end
+          @speculation.entries.each { |entry| @speculation.dirty_keys.delete(entry.key) }
+          @speculation.entries.truncate(0, 0)
+        end
+        break
+      end
+      # A declaration no write in this list was found to widen, widened by one the port met only while typing (a
+      # macro expanded then): its reads were typed narrower than hosted's, and are not typed again.
+      unforeseen_to = @declared_log.size
+      if settled = settle
+        unforeseen_to = settled.log_mark
+      end
+      if unforeseen = declared_widened(log_mark, unforeseen_to)
+        refuse(unforeseen.node, "local '#{unforeseen.node.as(TypeDeclaration).var.as(Var).name}' is read as #{unforeseen.flow.as(Type).full_name} before a write the port met only while typing widens it to #{unforeseen.assigned.as(Type).full_name} (hosted types the reads its declaration reaches with every value written to it), not ported")
       end
       @dead_depth = @dead_depth - 1 if dead_here
       @inert_depth = @inert_depth - 1 if cut_here
@@ -3321,6 +3452,39 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     false
+  end
+
+  # The first statement of `node` that declares a local with a value which the statement itself or a later one
+  # writes (DeclaredWrites), or -1. Computed once per list.
+  def declared_settle_index(node : Expressions) : Int32
+    if cached = @declared_settle_from[node]?
+      return cached
+    end
+    found = -1
+    written = Set(String).new
+    j = node.expressions.size - 1
+    while j >= 0
+      scan = DeclaredWrites.new
+      node.expressions[j].accept(scan)
+      scan.written.each { |name| written.add(name) }
+      found = j if scan.declared.any? { |name| written.includes?(name) }
+      j = j - 1
+    end
+    @declared_settle_from[node] = found
+    found
+  end
+
+  # The first declaration logged in [from, to) whose writes went past the type its reads were given.
+  def declared_widened(from : Int32, to : Int32) : DeclaredLocal?
+    i = from
+    while i < to
+      declared = @declared_log[i]
+      if (flow = declared.flow) && (assigned = declared.assigned)
+        return declared if assigned != flow
+      end
+      i = i + 1
+    end
+    nil
   end
 
   # The type where two branches meet. A branch that never completes (NoReturn) adds
@@ -5931,6 +6095,8 @@ pub class MainVisitor < TypeNodeHost
         writer_owners = old_var_owners.dup
         writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets, old_var_declared)
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
+        # A local declared without a value is not in @vars until its first write, which may be the block's.
+        old_var_declared.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new)
       end
     end
@@ -8183,6 +8349,9 @@ pub class MainVisitor < TypeNodeHost
       unions = owner.unions
     end
     stored = unions[name]?
+    # Hosted visit(TypeDeclaration) starts the MetaVar at NoReturn (main_visitor.cr 448-449): a local declared without
+    # a value and not written since has that type.
+    stored = @program.no_return_type if stored.nil? && !existing.nil? && !revisit
     visit_uninitialized_var(self, node)
     declared = type_of?(var)
     return false if declared.nil?

@@ -1,0 +1,39 @@
+# A local declared with a value is read, wherever its declaration reaches, with every value the scope writes to it,
+# later writes too (hosted binds the reads to the MetaVar): `g(c)` binds T to (Int32 | String), not Int32, as do the
+# read before a loop that widens the local and the read before a block that does.
+def g(x : T) : Int32 forall T
+  sizeof(T)
+end
+
+def run(&)
+  yield
+end
+
+c : Int32 | String = 1
+r = g(c)
+c = "s"
+v : Int32 | Bool = 1
+k = g(v)
+while true
+  v = true
+  break
+end
+w : Int32 | Nil = 1
+s = g(w)
+run do
+  w = nil
+end
+
+def in_def(a : Int32) : Int32
+  z : Int32 | Char = a
+  n = g(z)
+  z = 'z'
+  n
+end
+
+in_def(3)
+e : Float64
+run do
+  e = 2
+  f = e
+end

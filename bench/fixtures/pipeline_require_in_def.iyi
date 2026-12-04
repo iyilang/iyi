@@ -1,19 +1,15 @@
 # A require a macro writes in a def body, and the same file required at the top level. Hosted refuses the program
-# (can't require inside def); the typed pipeline built abrZ, so it refuses it with hosted's sentence
+# (can't require inside def), and the typed pipeline refuses it with hosted's sentence instead of failing in lower
 # (bench/selfhost_pipeline_exercise.sh).
-lib LibC
-  fun putchar(c : Int32) : Int32
-end
-
 def ff
   {% begin %}
-    require "./compile_require_again/r"
+    require "./pipeline_require_again/r"
   {% end %}
   1
 end
 
-LibC.putchar(97)
+print "a"
 ff
-LibC.putchar(98)
-require "./compile_require_again/r"
-LibC.putchar(90)
+print "b"
+require "./pipeline_require_again/r"
+print "Z"

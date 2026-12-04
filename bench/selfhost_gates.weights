@@ -117,7 +117,7 @@ selfhost_semantic_transform_exercise 306       # linux 305.1: run 46347826920 jo
 selfhost_semantic_type_nodes_exercise 221      # linux 221.0: run 46347826920 job 141614801294; darwin 78, windows 268
 selfhost_semantic_types_exercise 192           # linux 191.5: run 46323532423 job 141537587844; darwin 71, windows 471
 selfhost_spawn_share_exercise 54               # linux 54.0: run 46347826920 job 141614801294; darwin 18, windows 55
-selfhost_stage_one_exercise 82                 # linux 81.8: run 46347826920 job 141614801361; darwin 27, windows 61
+selfhost_stage_one_exercise 439                # linux 439: jwaldrip/iyi run 47388038557 job 145234764276 at 9cbe78a5f8; darwin 450 and windows 680: run 47281982985 at affb93cc2c
 selfhost_streaming_refusals_exercise 40        # linux 39.5: run 46323532423 job 141537587844; darwin 15, windows 76
 selfhost_stub_refused_exercise 23              # linux 22.4: run 46323532423 job 141537587734; darwin 7, windows 34
 selfhost_tuple_scalar_exercise 50              # linux 49.2: run 46347826920 job 141614801294; darwin 18, windows 65

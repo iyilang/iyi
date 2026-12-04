@@ -733,7 +733,7 @@ prove_mutation "the expansion is parsed with no file, so its declarations are no
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation_all "no spliced inline macro expansion is ever declared (top-level and type-body sites)" "$MUT_INL" \
-  "out.concat(splice_inline_sites(inner, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup, declarations))" \
+  "out.concat(splice_inline_sites(inner, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup, declarations, in_def))" \
   "out.concat([] of ASTNode)" \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1312,7 +1312,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # Not "wrapped but not spliced": visit(Expressions) splices the wrapper again, so that mutant is equivalent.
 prove_mutation "a single macro node body loses its expansion: the wrapper is empty" "$MUT_INL" \
-  "Expressions.new(splice_inline_sites([body] of ASTNode, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup))" \
+  "Expressions.new(splice_inline_sites([body] of ASTNode, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup, nil, in_def))" \
   "Expressions.new([] of ASTNode)" -- check_splice_probe --spliced-body splice_body.iyi expanded:42 empty || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1332,8 +1332,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # The recursive splice must return names an expansion declared to later sites.
 prove_mutation "a recursive splice drops names an earlier expansion declared" "$MUT_INL" \
-  "out.concat(splice_inline_sites(inner, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup, declarations))" \
-  "out.concat(splice_inline_sites(inner, scope_name, filename, in_lib, normalizer, locals.dup, bindings, facts, keep_empty, path_lookup, declarations))" -- check_splice_probe --spliced-local splice_expanded_local.iyi var:s3_local call:s3_local || status=1
+  "out.concat(splice_inline_sites(inner, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup, declarations, in_def))" \
+  "out.concat(splice_inline_sites(inner, scope_name, filename, in_lib, normalizer, locals.dup, bindings, facts, keep_empty, path_lookup, declarations, in_def))" -- check_splice_probe --spliced-local splice_expanded_local.iyi var:s3_local call:s3_local || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 echo "  $MUTATIONS_RUN mutation proofs run"

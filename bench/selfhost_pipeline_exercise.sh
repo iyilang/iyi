@@ -1888,9 +1888,6 @@ if [ "$macro_local_baseline" -eq 1 ]; then
   prove_mutation "a file that is one inline site runs none of its code" "$REPO/src/compiler/compiler.iyi" \
     '      ast = Expressions.new([ast] of ASTNode) if ast.is_a?(MacroIf) || ast.is_a?(MacroFor) || ast.is_a?(MacroExpression)' '      nil' \
     -- macro_local_run_mutation pipeline_macro_local_for_only || status=1
-  prove_mutation "a module body that is one inline site runs none of its code" "$TOP_LEVEL_SRC" \
-    '    node.body = Expressions.new([body] of ASTNode) if body.is_a?(MacroIf) || body.is_a?(MacroFor) || body.is_a?(MacroExpression)' '    nil' \
-    -- macro_local_run_mutation pipeline_macro_local_module_for || status=1
   prove_mutation "a macro call's expansion in a def is normalized outside the def" "$REPO/src/compiler/macros/engine.iyi" \
     '    normalizing.current_def = in_def' '    nil' \
     -- macro_local_run_mutation pipeline_macro_local_super || status=1

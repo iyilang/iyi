@@ -126,7 +126,7 @@ src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 33
 src/compiler/macros/confinement.iyi 27
 src/compiler/macros/engine.iyi 41
-src/compiler/macros/interpreter.iyi 82
+src/compiler/macros/interpreter.iyi 84
 src/compiler/macros/macro_parser.iyi 26
 src/compiler/macros/methods.iyi 24
 src/compiler/macros/site_scan.iyi 44

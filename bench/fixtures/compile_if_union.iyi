@@ -1,0 +1,17 @@
+@[Unsafe("fixture declares C functions for the runtime test")]
+# An `if` whose branches give two types: hosted's value is their union (x becomes 7), which the codegen pipeline has
+# no value for. It left the assignment out (x stayed 3), so the `if` is refused by name.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+def yes : Bool
+  true
+end
+
+x = 3
+x = yes ? 7 : "s"
+if x.is_a?(Int32)
+  LibC.putchar(x &+ 64)
+end
+LibC.putchar(10)

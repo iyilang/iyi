@@ -1,0 +1,15 @@
+@[Unsafe("fixture declares C functions for the runtime test")]
+# An 8-bit literal: hosted's `200_u8 &+ 100` wraps to 44 in a UInt8. The codegen pipeline emitted every such literal
+# as an Int32 (300), so it is refused by name.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+x = 200_u8
+y = x &+ 100
+if y == 44
+  LibC.putchar(89)
+else
+  LibC.putchar(78)
+end
+LibC.putchar(10)

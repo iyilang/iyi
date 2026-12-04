@@ -1944,12 +1944,14 @@
   (their initializers were dropped, a read before the first store gave nil,
   two classes' same-named variables shared one value), a non-zero instance
   variable initializer (dropped), a number stored in a nil-able local
-  (stored as nil), a `||`/`&&` whose sides differ in type, and a condition
-  that is an integer the pipeline only guessed the type of (it holds some
-  Bools that way). `--pipeline typed` runs each refused fixture as hosted.
-  `bench/native_source_exercise.sh` 3c runs `compile_logical_truth` equal
-  to the hosted build and checks the six refusals' words, with 10
-  mutations.
+  (stored as nil), a `||`/`&&` or an `if` whose two values differ in type
+  (an `if` widened two integer widths or left the assignment out), an 8-,
+  16- or 128-bit literal (emitted as an Int32, so `200_u8 &+ 100` gave 300),
+  and a condition that is an integer the pipeline only guessed the type of
+  (it holds some Bools that way). `--pipeline typed` runs each refused
+  fixture as hosted. `bench/native_source_exercise.sh` 3c runs
+  `compile_logical_truth` equal to the hosted build and checks the eight
+  refusals' words, with 12 mutations.
 
 - **The self-hosted compiler gives enum members, path macros, macro
   constants and bare generic `new` calls the hosted compiler's meaning.**

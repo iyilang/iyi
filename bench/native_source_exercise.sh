@@ -361,6 +361,8 @@ TRUTH_REFUSALS=(
   "compile_cvar_initializer|Error: port limitation: the port does not lower class variables (@@count in the body of Counter), so it refuses instead of running the program without them (no IR is written)"
   "compile_cvar_method|Error: port limitation: the port does not lower class variables (@@kept in 'Store#put'), so it refuses instead of running the program without them (no IR is written)"
   "compile_ivar_initializer|Error: port limitation: the port does not run the initializer of @x in Cell (1), so it refuses instead of leaving @x zero (no IR is written)"
+  "compile_if_union|Error: port limitation: the port has no value for the 'if' in '__crystal_main': its branches give i32 and ptr, and the value is their union (no IR is written)"
+  "compile_narrow_literal|Error: port limitation: the port does not lower the u8 literal 200_u8 in '__crystal_main', so it refuses instead of computing it as an Int32 (no IR is written)"
 )
 # check_truth_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE with its line in TRUTH_REFUSALS, 1 when it builds it or
 # refuses it in other words.
@@ -549,6 +551,12 @@ truth_mutation "a class variable store is dropped" \
 truth_mutation "an instance variable initializer is dropped" \
   "return if value.nil? || zero_literal?(value)" "return" \
   check_truth_refusal_mutant compile_ivar_initializer
+truth_mutation "an \`if\` whose branches differ in type gives no value" \
+  "elsif !then_val.type.void? && !else_val.type.void?" "elsif false" \
+  check_truth_refusal_mutant compile_if_union
+truth_mutation "an 8-bit literal is emitted as an Int32" \
+  "elsif kind == NumberKind::I32 || kind == NumberKind::U32" "elsif true" \
+  check_truth_refusal_mutant compile_narrow_literal
 
 # (c) the native linker writes no code signature: codesign must reject the executable it builds.
 check_unsigned_executable() {

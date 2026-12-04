@@ -2327,8 +2327,11 @@ pub class CodeGenVisitor < Visitor
       u_val = CodeGenVisitor.parse_u64(node.value)
       i_val = node.value.to_i64? || pointerof(u_val).as(Int64*).value
       @last = @builder.const_int(@types.int64, i_val)
-    else
+    elsif kind == NumberKind::I32 || kind == NumberKind::U32
       @last = @builder.const_int(@types.int32, node.value.to_i? || (CodeGenVisitor.parse_u64(node.value).to_i))
+    else
+      # An 8-, 16- or 128-bit literal was emitted as an Int32, so `200_u8 &+ 100` gave 300 where hosted wraps to 44.
+      refuse_port("port limitation: the port does not lower the #{kind.to_s.downcase} literal #{node} in #{scope_name}, so it refuses instead of computing it as an Int32 (no IR is written)")
     end
     @terminated = false
     false
@@ -2600,21 +2603,10 @@ pub class CodeGenVisitor < Visitor
         phi = @builder.phi(then_val.type)
         @builder.add_incoming(phi, [then_val, else_val], [then_end, else_end])
         @last = phi
-      elsif then_val.type.int? && else_val.type.int?
-        target_t = then_val.type.int_width >= else_val.type.int_width ? then_val.type : else_val.type
-        tv = then_val
-        if then_val.type.int_width < target_t.int_width
-          @builder.position_before(then_br)
-          tv = @builder.zext(then_val, target_t)
-          @builder.position_at_end(else_end)
-        end
-        ev = else_val.type.int_width < target_t.int_width ? @builder.zext(else_val, target_t) : else_val
-        @builder.br(exit_bb)
-        else_end = @builder.insert_block || else_end
-        @builder.position_at_end(exit_bb)
-        phi = @builder.phi(target_t)
-        @builder.add_incoming(phi, [tv, ev], [then_end, else_end])
-        @last = phi
+      elsif !then_val.type.void? && !else_val.type.void?
+        # Two types (`c ? 7 : "s"`, or two integer widths): hosted's value is their union, which this pipeline has no
+        # value for. Widening one integer ran a different program, and no value at all left the assignment out.
+        refuse_port("port limitation: the port has no value for the 'if' in #{scope_name}: its branches give #{then_val.type} and #{else_val.type}, and the value is their union (no IR is written)")
       else
         @builder.br(exit_bb)
         @builder.position_at_end(exit_bb)

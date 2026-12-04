@@ -80,10 +80,18 @@ pub class ArgRestriction
         self_type = TypeQueries.instance_type(o)
       end
     end
+    # A virtual receiver over a generic instance (`Gen(Int32)+`, a call dispatched over its subclasses) binds the
+    # instance's type parameters; `self` stays the virtual receiver.
+    keep_self = !inherited.nil?
+    if binding.is_a?(VirtualType) && binding.as(VirtualType).base_type.is_a?(GenericInstanceType)
+      binding = binding.as(VirtualType).base_type
+      keep_self = true
+      self_type = owner if self_type.nil?
+    end
     if binding.is_a?(GenericInstanceType)
       instance = binding.as(GenericInstanceType)
       if node.is_a?(Self)
-        return self_type.as(Type) if inherited && self_type
+        return self_type.as(Type) if keep_self && self_type
         return instance
       end
       if node.is_a?(Path)

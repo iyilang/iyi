@@ -1061,10 +1061,10 @@ pub class MainVisitor < TypeNodeHost
       return found.as(Type) unless found.is_a?(LookupError)
     end
     if (inherited = inherited_body_instance(owner)) && owner.is_a?(Type)
+      # A name the defining class does not bind is not read from the receiver's own instance.
       found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, inherited, TypeQueries.instance_type(owner))
       return found.as(Type) unless found.is_a?(LookupError)
-    end
-    if instance = receiver_instance(owner)
+    elsif instance = receiver_instance(owner)
       found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance)
       return found.as(Type) unless found.is_a?(LookupError)
     end
@@ -2900,7 +2900,23 @@ pub class MainVisitor < TypeNodeHost
         end
       end
     end
-    if inst = receiver_instance(@scope)
+    # A def of a generic class reached through a receiver that inherits it reads the class's type parameters in the
+    # receiver's instance of that class (hosted path_lookup = match.context.defining_type, call.cr; method_lookup.cr 93):
+    # `T` of A(T)'s def is Int64 for `class B(T) < A(Int64)` and `class C < B(Int16)`, not B's Int16. A name the class
+    # does not bind is read lexically in the class (body_lookup_owner), never in the receiver's own instance.
+    inherited_instance = inherited_body_instance(@scope)
+    if (inherited = inherited_instance) && !node.global && node.names.size == 1
+      if bound = inherited.type_vars[node.names.first]?
+        if @in_type_args == 0 && bound.is_a?(ModuleType)
+          set_type(node, bound.as(ModuleType).metaclass)
+        else
+          set_type(node, bound)
+        end
+        return false
+      end
+    end
+    inst = inherited_instance.nil? ? receiver_instance(@scope) : nil
+    if inst
       path = node
       if !path.global && path.names.size == 1
         if bound = inst.type_vars[path.names.first]?
@@ -5431,8 +5447,11 @@ pub class MainVisitor < TypeNodeHost
   # (hosted call.cr: path_lookup = match.context.defining_type). A trait's default method
   # does too, so a name its unit declares (TakeIterator in std/iterator) resolves for an
   # implementer in another unit; its parameters and associated types still bind from the
-  # receiver (lookup_under: current_trait_instance). Other parameterized owners still need
-  # the receiver's bindings; resolving their instantiated ancestor is not implemented here.
+  # receiver (lookup_under: current_trait_instance). Other parameterized owners read the
+  # receiver's bindings, except as below.
+  # A def of a generic class reached through a receiver that inherits it (`class C < B(Int16)`, `class B(T) <
+  # A(Int64)`) resolves in that class too, at the receiver's instance of it (hosted call.cr path_lookup =
+  # match.context.defining_type): its nested types and constants are the class's, its type parameters the instance's.
   def body_lookup_owner(owner : ModuleType, rec_type : Type) : Type
     declared : Type = owner
     if declared.is_a?(MetaclassType)
@@ -5440,6 +5459,9 @@ pub class MainVisitor < TypeNodeHost
     end
     return rec_type if declared.is_a?(SemanticProgram) || declared.is_a?(LibType)
     return owner if declared.is_a?(NonGenericClassType) || declared.is_a?(NonGenericModuleType) || declared.is_a?(TraitType)
+    if inherited = ArgRestriction.defining_instance(owner, rec_type)
+      return inherited
+    end
     rec_type
   end
 

@@ -1,0 +1,22 @@
+# The loader parses a site's expansion knowing the locals above it, as hosted reads it in the body's scope:
+# `x = x &- 1` assigns the local `x`, and a local a one-statement expansion declares (`y = 49`) is a local below.
+# Hosted prints 321a2Z.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+x = 3
+{% if true %}
+  while x > 0
+    LibC.putchar(48 &+ x)
+    x = x &- 1
+  end
+{% end %}
+LibC.putchar(97)
+{% if true %} y = 49 {% end %}
+{% if true %}
+  y = y &+ 1
+  LibC.putchar(y)
+{% end %}
+LibC.putchar(90)
+LibC.putchar(10)

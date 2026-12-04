@@ -11,6 +11,7 @@ module compiler/loader
 
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Require, Call, StringLiteral, MacroIf, MacroFor, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
+import compiler/semantic/inline_macros::{collect_local_names}
 import compiler/macros/engine::{MacroEngine}
 
 lib LibC
@@ -160,6 +161,10 @@ pub class ModuleInfo
   # and a file only the first time (semantic_visitor.cr visit(Require)), so a file's top-level code runs at the require
   # that loads it first (Loader.run_order).
   property loads : Hash(String, String)
+  # Loader.header_entries of the tree as written, all entries and requires only: hosted's header block ends at a
+  # macro site, and the typed pipeline splices the sites into `ast` before Loader.run_order reads it.
+  property header : Int32
+  property header_requires : Int32
 
   def initialize(
     @name : String,
@@ -170,6 +175,8 @@ pub class ModuleInfo
     @user_imports : Array(String) = [] of String,
   )
     @loads = {} of String => String
+    @header = Loader.header_entries(@ast)
+    @header_requires = Loader.header_entries(@ast, true)
   end
 end
 
@@ -265,8 +272,11 @@ pub class Loader
   # `require` in a branch the target's flags do not pick is never loaded, and one in an `{% else %}` is. Taking
   # every `{% if %}`'s first branch instead loaded `iyi/chaos` and `iyi/chaos_points` into every program
   # (src/iyi/prelude.iyi, under `flag?(:iyi_chaos)`), and with them a second `Atomic#get` that no build without
-  # `-Diyi_chaos` has.
-  def self.collect_import_paths(node : ASTNode, into : Array(ImportEntry), engine : MacroEngine, filename : String, user_imports : Array(String)) : Nil
+  # `-Diyi_chaos` has. An expansion is parsed knowing `locals`, the locals declared above it in its body, as the
+  # hosted parser reads it in that body's scope (expand_inline_macro): `x = x &- 1` there assigns the local `x`.
+  # Returns whether a `skip_file` ended *node*'s body: hosted drops the site and everything after it in the body
+  # (top_level_visitor.cr visit(Expressions)), so the requires there load nothing.
+  def self.collect_import_paths(node : ASTNode, into : Array(ImportEntry), engine : MacroEngine, filename : String, user_imports : Array(String), locals : Array(String) = [] of String) : Bool
     if node.is_a?(ImportDecl)
       path = node.as(ImportDecl).path.join("/")
       into << ImportEntry.new(path, true)
@@ -285,8 +295,15 @@ pub class Loader
       if report.failure.nil? && !report.skipped
         text = report.output
         if text.bytesize > 0
-          collect_import_paths(Parser.new(text, filename).parse, into, engine, filename, user_imports)
+          scopes = [Set(String).new] of Set(String)
+          locals.each { |name| scopes[0].add(name) }
+          parsed = Parser.new(text, filename, nil, scopes).parse
+          collect_import_paths(parsed, into, engine, filename, user_imports, locals)
+          # A one-statement expansion is no Expressions: its locals are added here, an Expressions' below.
+          collect_local_names(parsed, locals) unless parsed.is_a?(Expressions)
         end
+      elsif report.skipped
+        return true
       elsif node.is_a?(MacroIf)
         # The engine refused the site (a macro method it has not ported): what the loader did before, the
         # first branch's text, so a file loaded until now is not dropped.
@@ -303,8 +320,12 @@ pub class Loader
         end
       end
     elsif node.is_a?(Expressions)
-      node.as(Expressions).expressions.each do |e|
-        collect_import_paths(e, into, engine, filename, user_imports)
+      body = node.as(Expressions).expressions
+      i = 0
+      while i < body.size
+        return false if collect_import_paths(body[i], into, engine, filename, user_imports, locals)
+        collect_local_names(body[i], locals)
+        i = i + 1
       end
     elsif node.is_a?(ClassDef)
       collect_import_paths(node.as(ClassDef).body, into, engine, filename, user_imports)
@@ -317,6 +338,7 @@ pub class Loader
     elsif node.is_a?(VisibilityModifier)
       collect_import_paths(node.as(VisibilityModifier).exp, into, engine, filename, user_imports)
     end
+    false
   end
 
   # Computes a display name for diagnostics by stripping project root and extension.
@@ -587,7 +609,7 @@ pub class Loader
     end
     # The entry's dependencies its header block writes, then the rest: the files those require go after the
     # imported modules. "" names that group, as no file is called that.
-    header = Loader.header_entries(entry.ast)
+    header = entry.header
     header = entry.imports.size if header > entry.imports.size
     Loader.group_requires(entry.imports[0, header], all, imported, groups, visited, entry.filename)
     Loader.group_requires(entry.imports[header, entry.imports.size - header], all, imported, groups, visited, "")
@@ -682,7 +704,7 @@ pub class Loader
       Loader.splice(info, 0, -1, all, imported, runtime, placed, into)
     end
     nodes = runtime[entry.filename]? || [] of ASTNode
-    header = Loader.header_entries(entry.ast, true)
+    header = entry.header_requires
     cut = 0
     while header > 0 && cut < nodes.size
       header = header - 1 if nodes[cut].is_a?(Require)

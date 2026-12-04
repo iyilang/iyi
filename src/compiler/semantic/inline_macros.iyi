@@ -18,8 +18,12 @@ pub class InlineMacroSite
   property line : Int32
   property column : Int32
   property reason : String?
+  # A `skip_file` ended the expansion (reason says the port refuses it unless the body is spliced by the
+  # declarations pass, which drops the site and the rest of the body as hosted does).
+  property skipped : Bool
 
   def initialize(@file : String, @kind : String, @line : Int32, @column : Int32, @reason : String?)
+    @skipped = false
   end
 end
 
@@ -87,7 +91,9 @@ pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : Stri
     return nil
   end
   if report.skipped
-    InlineMacroLedger.record(InlineMacroSite.new(filename, kind, line, column, "skip_file ends the file's expansion early, which the port does not expand"), path_lookup.nil? ? nil : site)
+    skip = InlineMacroSite.new(filename, kind, line, column, "skip_file ends the file's expansion early, which the port does not expand")
+    skip.skipped = true
+    InlineMacroLedger.record(skip, path_lookup.nil? ? nil : site)
     return nil
   end
 
@@ -193,7 +199,11 @@ end
 # A declarations visitor visits ordinary nodes before expanding the next site.
 pub def splice_inline_sites(nodes : Array(ASTNode), scope_name : String, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String) = [] of String, bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, keep_empty : Bool = false, path_lookup : Proc(Path, ASTNode?)? = nil, declarations : Visitor? = nil) : Array(ASTNode)
   out = [] of ASTNode
+  # A `skip_file` in the declarations pass (`declarations` given) drops its site and the rest of the body, as
+  # hosted's TopLevelVisitor visit(Expressions) does.
+  skipped = false
   nodes.each do |n|
+    next if skipped
     unless n.is_a?(MacroIf) || n.is_a?(MacroFor) || n.is_a?(MacroExpression)
       collect_local_names(n, locals)
       if visitor = declarations
@@ -206,7 +216,10 @@ pub def splice_inline_sites(nodes : Array(ASTNode), scope_name : String, filenam
     if expanded.nil?
       sites = InlineMacroLedger.sites
       last = sites[sites.size - 1]
-      if last.reason.nil?
+      if last.skipped && !declarations.nil?
+        last.reason = nil
+        skipped = true
+      elsif last.reason.nil?
         out << n if keep_empty
       else
         out << n

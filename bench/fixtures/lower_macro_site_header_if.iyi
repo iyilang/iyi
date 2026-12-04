@@ -1,0 +1,15 @@
+# Hosted's header block ends at a macro site, counted on the tree as written: the require in the site and the one
+# below the code run after the imported module's initialiser (Mdm), as hosted prints Mdma1bcBZ. Counting the
+# header on the spliced tree ran `a` before the initialiser.
+{% if true %}
+  require "./compile_require_late/a"
+{% end %}
+import compile_require_late/m
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(49)
+require "./compile_require_late/b"
+LibC.putchar(90)
+LibC.putchar(10)

@@ -2425,8 +2425,9 @@ prove_mutation "a top-level macro raise the declarations pass refused is dropped
   '        elsif false' -- macro_statement_mutation_check pipeline_macro_raise_broken boom || status=1
 
 # A macro reads a declared type's path as a TypeNode and a constant's as its value wherever it is expanded
-# (pipeline_macro_type_path). type_path_mutation_check: 0 when the tool rebuilt from the patched source builds the
-# fixture, 1 when it refuses it with an "undefined constant" (a path the mutant no longer reads), 2 otherwise.
+# (pipeline_macro_type_path, which hosted runs). type_path_mutation_check: 0 when the tool rebuilt from the patched
+# source builds the fixture, 1 when it refuses it (an "undefined constant" for a path the mutant no longer reads, or
+# a site the mutant leaves unexpanded refused later), 2 when it fails otherwise.
 type_path_mutation_check() {
   local rc=0
   build_tool "$TOOL_SRC" "$WORK/type_path_tool" || return 2
@@ -2434,8 +2435,8 @@ type_path_mutation_check() {
   "$WORK/type_path_tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_macro_type_path.iyi" \
     -o "$WORK_NATIVE/type_path_mut$EXE" --pipeline typed --prelude --probe-phase > "$WORK/type_path_mut.log" 2>&1 || rc=$?
   [ -e "$WORK/type_path_mut$EXE" ] && return 0
-  if [ "$rc" -eq 1 ] && grep -q "undefined constant [A-Za-z:]*$" "$WORK/type_path_mut.log"; then
-    echo "decisive: pipeline_macro_type_path is refused: $(grep -o "undefined constant [A-Za-z:]*$" "$WORK/type_path_mut.log" | head -1)"
+  if [ "$rc" -eq 1 ] && grep -Eq "panic: |^iyi-compile-native: " "$WORK/type_path_mut.log"; then
+    echo "decisive: pipeline_macro_type_path is refused: $(grep -E "panic: |^iyi-compile-native: " "$WORK/type_path_mut.log" | head -1 | cut -c1-140)"
     return 1
   fi
   cat "$WORK/type_path_mut.log"

@@ -14,6 +14,7 @@ bench/fixtures/bodies_proc_decl_compatible.iyi
 bench/fixtures/bodies_proc_decl_incompatible.iyi
 bench/fixtures/bodies_program_owner.iyi
 bench/fixtures/bodies_refused_cache.iyi
+bench/fixtures/bodies_return_metaclass_union.iyi
 bench/fixtures/bodies_scope_helper.iyi
 bench/fixtures/bodies_scope_leak_b.iyi
 bench/fixtures/bodies_scope_user.iyi
@@ -40,6 +41,7 @@ bench/fixtures/cvar_import/missing_entry.iyi
 bench/fixtures/decl_def.iyi
 bench/fixtures/decl_enums.iyi
 bench/fixtures/decl_getter_type_leak.iyi
+bench/fixtures/decl_modules_and_inclusion.iyi
 bench/fixtures/decl_traits_and_impls.iyi
 bench/fixtures/decl_visibility_and_annotations.iyi
 bench/fixtures/deep_class_chain.iyi
@@ -92,8 +94,10 @@ bench/fixtures/inherited_unit_name/inhname/scanner.iyi
 bench/fixtures/inherited_unit_name/main.iyi
 bench/fixtures/ir/layout/shapes.iyi
 bench/fixtures/ivar_initializer_early.iyi
+bench/fixtures/ivar_initializer_generic_module.iyi
 bench/fixtures/ivar_initializer_invalid.iyi
 bench/fixtures/ivar_initializer_late.iyi
+bench/fixtures/ivar_initializer_module_shadow.iyi
 bench/fixtures/ivar_initializer_noreturn_arena.iyi
 bench/fixtures/ivar_initializer_specializations.iyi
 bench/fixtures/lexmode_octal_escapes.iyi
@@ -193,10 +197,13 @@ bench/fixtures/lowcall_ivar_initializer_noreturn_struct.iyi
 bench/fixtures/lowcall_ivar_initializers.iyi
 bench/fixtures/lowcall_macro_type_derive.iyi
 bench/fixtures/lowcall_macro_type_macro_call.iyi
+bench/fixtures/lowcall_macro_type_module_body.iyi
 bench/fixtures/lowcall_meta_args.iyi
 bench/fixtures/lowcall_meta_builtin.iyi
+bench/fixtures/lowcall_meta_builtin_dynamic.iyi
 bench/fixtures/lowcall_meta_builtin_implicit.iyi
 bench/fixtures/lowcall_meta_class.iyi
+bench/fixtures/lowcall_meta_dynamic.iyi
 bench/fixtures/lowcall_meta_generic.iyi
 bench/fixtures/lowcall_meta_generic_dynamic.iyi
 bench/fixtures/lowcall_meta_generic_implicit.iyi
@@ -313,6 +320,7 @@ bench/fixtures/lowens_prelude/prelude.iyi
 bench/fixtures/lowens_return.iyi
 bench/fixtures/lowens_union.iyi
 bench/fixtures/lowens_value.iyi
+bench/fixtures/lower_abstract_def_implemented.iyi
 bench/fixtures/lower_and.iyi
 bench/fixtures/lower_and_effect.iyi
 bench/fixtures/lower_and_nested.iyi
@@ -332,6 +340,7 @@ bench/fixtures/lower_case_exhaustive_union.iyi
 bench/fixtures/lower_case_nilable_struct.iyi
 bench/fixtures/lower_char.iyi
 bench/fixtures/lower_class_new.iyi
+bench/fixtures/lower_class_self.iyi
 bench/fixtures/lower_closure_block_shadow.iyi
 bench/fixtures/lower_closure_nested_block.iyi
 bench/fixtures/lower_closure_self_class.iyi
@@ -482,6 +491,7 @@ bench/fixtures/lowglob_cvar_tls_typed.iyi
 bench/fixtures/lowglob_cvar_tls_uint64.iyi
 bench/fixtures/lowglob_cvar_tuple.iyi
 bench/fixtures/lowglob_nested_body_scope.iyi
+bench/fixtures/lowglob_type_path.iyi
 bench/fixtures/lowhead_census.iyi
 bench/fixtures/lowpool_generic_group_forward.iyi
 bench/fixtures/lowprim_add.iyi
@@ -522,6 +532,7 @@ bench/fixtures/lowprim_ptr_store_struct.iyi
 bench/fixtures/lowprim_ptr_struct.iyi
 bench/fixtures/lowprim_runtime_type_id.iyi
 bench/fixtures/lowprim_tuple_call.iyi
+bench/fixtures/lowprim_tuple_metaclass.iyi
 bench/fixtures/lowprim_virtual_class_identity.iyi
 bench/fixtures/lowty_class_explicit.iyi
 bench/fixtures/lowty_class_pointers.iyi
@@ -735,6 +746,8 @@ bench/fixtures/pipeline_emptied_branch_call.iyi
 bench/fixtures/pipeline_folded_branch_paths.iyi
 bench/fixtures/pipeline_folded_branch_store.iyi
 bench/fixtures/pipeline_folded_branch_value.iyi
+bench/fixtures/pipeline_forall_new.iyi
+bench/fixtures/pipeline_forall_new_broken.iyi
 bench/fixtures/pipeline_import_cycle.iyi
 bench/fixtures/pipeline_import_cycle_a.iyi
 bench/fixtures/pipeline_import_cycle_b.iyi
@@ -744,6 +757,7 @@ bench/fixtures/pipeline_import_leaf_b.iyi
 bench/fixtures/pipeline_import_middle.iyi
 bench/fixtures/pipeline_import_missing.iyi
 bench/fixtures/pipeline_import_nested.iyi
+bench/fixtures/pipeline_overload_equivalent.iyi
 bench/fixtures/pipeline_refusal_origin.iyi
 bench/fixtures/pipeline_streamed_refusal.iyi
 bench/fixtures/pipeline_top_level_constant.iyi
@@ -766,6 +780,7 @@ bench/fixtures/s1h_scope/box.iyi
 bench/fixtures/s1h_scope/box_user.iyi
 bench/fixtures/s1h_scope/holder.iyi
 bench/fixtures/s1h_scope/types.iyi
+bench/fixtures/scopemacro_virtual_metaclass_in_def.iyi
 bench/fixtures/sem_aliases.iyi
 bench/fixtures/sem_arms_bare_splat_excess.iyi
 bench/fixtures/sem_arms_bare_splat_missing.iyi
@@ -864,12 +879,14 @@ bench/fixtures/sem_bodies_macro_enum_facts.iyi
 bench/fixtures/sem_bodies_macro_value.iyi
 bench/fixtures/sem_bodies_match_atomics.iyi
 bench/fixtures/sem_bodies_match_import.iyi
+bench/fixtures/sem_bodies_module_free_var.iyi
 bench/fixtures/sem_bodies_named_instance_cache.iyi
 bench/fixtures/sem_bodies_named_recursion_fanout.iyi
 bench/fixtures/sem_bodies_narrowed_block_capture.iyi
 bench/fixtures/sem_bodies_nil_return.iyi
 bench/fixtures/sem_bodies_noreturn_declared.iyi
 bench/fixtures/sem_bodies_numeric_autocast.iyi
+bench/fixtures/sem_bodies_overload_equivalent.iyi
 bench/fixtures/sem_bodies_owner_typeof.iyi
 bench/fixtures/sem_bodies_pack_splat.iyi
 bench/fixtures/sem_bodies_primitive_add.iyi
@@ -900,6 +917,7 @@ bench/fixtures/sem_bodies_trait_dispatch.iyi
 bench/fixtures/sem_bodies_trait_generic_implementer.iyi
 bench/fixtures/sem_bodies_trait_late_implementer.iyi
 bench/fixtures/sem_bodies_trait_requirement.iyi
+bench/fixtures/sem_bodies_trait_restriction_unbound.iyi
 bench/fixtures/sem_bodies_trait_self_receiver.iyi
 bench/fixtures/sem_bodies_trait_supertrait_associated.iyi
 bench/fixtures/sem_bodies_trait_unit_name.iyi
@@ -914,8 +932,10 @@ bench/fixtures/sem_bodies_untyped_call_argument.iyi
 bench/fixtures/sem_bodies_virtual_lookup.iyi
 bench/fixtures/sem_bodies_virtual_metaclass.iyi
 bench/fixtures/sem_constants.iyi
+bench/fixtures/sem_declaration_order.iyi
 bench/fixtures/sem_declaration_parity.iyi
 bench/fixtures/sem_enums.iyi
+bench/fixtures/sem_err_abstract_def_extend_generic.iyi
 bench/fixtures/sem_err_abstract_def_non_abstract.iyi
 bench/fixtures/sem_err_alias_redef.iyi
 bench/fixtures/sem_err_ambiguous_call.iyi
@@ -952,6 +972,7 @@ bench/fixtures/sem_err_impl_for_module.iyi
 bench/fixtures/sem_err_impl_forall_alias_arity.iyi
 bench/fixtures/sem_err_impl_forall_alias_instance.iyi
 bench/fixtures/sem_err_impl_forall_alias_instance_pair.iyi
+bench/fixtures/sem_err_impl_forall_alias_metaclass.iyi
 bench/fixtures/sem_err_impl_forall_alias_nilable.iyi
 bench/fixtures/sem_err_impl_forall_alias_paren.iyi
 bench/fixtures/sem_err_impl_forall_alias_proc.iyi
@@ -1038,6 +1059,8 @@ bench/fixtures/sem_expr_super_inherited_overload.iyi
 bench/fixtures/sem_expr_super_overload.iyi
 bench/fixtures/sem_expr_union_dispatch.iyi
 bench/fixtures/sem_expr_vars.iyi
+bench/fixtures/sem_expr_virtual_metaclass_top_macro.iyi
+bench/fixtures/sem_generic_types.iyi
 bench/fixtures/sem_inheritance.iyi
 bench/fixtures/sem_module_inclusion.iyi
 bench/fixtures/sem_nested_namespaces.iyi
@@ -1183,6 +1206,8 @@ bench/fixtures/semdecl_order_superclass/main.iyi
 bench/fixtures/semdecl_order_superclass/valueunit.iyi
 bench/fixtures/semdecl_order_trait/enumerable.iyi
 bench/fixtures/semdecl_order_trait/main.iyi
+bench/fixtures/semdecl_overload_equivalent.iyi
+bench/fixtures/semdecl_owner_type_var_order.iyi
 bench/fixtures/semdecl_prelude_chain.iyi
 bench/fixtures/semdecl_previous_def.iyi
 bench/fixtures/semdecl_previous_external.iyi
@@ -1193,6 +1218,8 @@ bench/fixtures/semdecl_reopen_superclass.iyi
 bench/fixtures/semdecl_shadow_builtin/lib.iyi
 bench/fixtures/semdecl_shadow_builtin/main.iyi
 bench/fixtures/semdecl_virtual_subtype.iyi
+bench/fixtures/seminl_generic_default_new.iyi
+bench/fixtures/seminl_generic_type_name.iyi
 bench/fixtures/seminl_if_flag.iyi
 bench/fixtures/seminl_ivar_generic.iyi
 bench/fixtures/seminl_ivar_virtual.iyi

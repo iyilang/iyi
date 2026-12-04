@@ -176,6 +176,7 @@ src/compiler/semantic/normalizer.iyi parse
 src/compiler/semantic/recursive_struct_checker.iyi parse
 src/compiler/semantic/restrictions.iyi parse
 src/compiler/semantic/share.iyi parse
+src/compiler/semantic/share_reach.iyi parse
 src/compiler/semantic/spawn_placement.iyi parse
 src/compiler/semantic/top_level.iyi parse
 src/compiler/semantic/type_node_host.iyi parse

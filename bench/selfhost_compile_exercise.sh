@@ -74,6 +74,8 @@ FIXTURES=(
   "bench/fixtures/compile_require_order.iyi"
   "bench/fixtures/compile_require_order_mark.iyi"
   "bench/fixtures/compile_require_late.iyi"
+  "bench/fixtures/compile_require_late_mark.iyi"
+  "bench/fixtures/compile_require_macro_if.iyi"
   "bench/fixtures/compile_top_level.iyi"
   "bench/fixtures/compile_no_top_level.iyi"
   "bench/fixtures/compile_cross_const.iyi"
@@ -440,6 +442,24 @@ if require_body_refused; then
 else
   echo "  FAIL: a require in a module's body was not refused by name"
   cat "$WORK/body.log"
+  status=1
+fi
+
+# 10. A require in a top-level `{% if %}` whose branch also holds other code. Hosted prints a1r2Z; the port runs no
+# code of a macro branch's own, so it places no require of that branch either (placing it printed arZ) and refuses r
+# by name. Not compared with the shipped compiler (it accepts this program), and not counted in the refusal summary.
+require_macro_mixed_refused() {
+  local rc=0
+  rm -f "$WORK/mixed$EXE"
+  "$COMPILE" -o "$WORK_NATIVE/mixed$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_macro_mixed_refused.iyi" > "$WORK/mixed.log" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -e "$WORK/mixed$EXE" ] &&
+    grep -q "can't run .*compile_require_macro_mixed/r\.iyi's top-level code where hosted runs it: .*compile_require_macro_mixed_refused\.iyi requires \"\./compile_require_macro_mixed/r\" inside" "$WORK/mixed.log"
+}
+if require_macro_mixed_refused; then
+  echo "  properly refused: a require in a top-level {% if %} branch that also holds code, by name"
+else
+  echo "  FAIL: a require in a top-level {% if %} branch that also holds code was not refused by name"
+  cat "$WORK/mixed.log"
   status=1
 fi
   echo "  Refusal summary: $refusals/7 malformed scenarios refused properly"
@@ -822,6 +842,14 @@ mutate_compiler_source "the imported modules run after the entry's code" \
   '    while cut < nodes.size' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_late.iyi" "$WORK/out_cr_compile_require_late.txt"
 
+# A require inside a top-level `{% if %}` or `{% else %}` runs where it is written: compile_require_macro_if prints
+# arbsZ. Putting the expanded branch's requires first runs s and r before a.
+mutate_compiler_source "a require in a top-level {% if %} runs before the code written above it" \
+  "$COMPILER_SRC" \
+  '            written.each { |e| top_level << e if e.is_a?(Require) }' \
+  '            written.each { |e| top_level.unshift(e) if e.is_a?(Require) }' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_if.iyi" "$WORK/out_cr_compile_require_macro_if.txt"
+
 # Hosted keys a loaded file by its expanded path: keying it by its collapsed spelling alone loads compile_cwd_spelling's
 # module twice, once by its absolute and once by its relative name, and runs its code twice.
 check_cwd_spelling() {
@@ -854,6 +882,23 @@ mutate_compiler_source "a required file with no place for its code is not refuse
   '          if false' \
   -- check_require_body_refused
 
+
+# A macro branch's requires are placed only when the branch holds nothing else: placing compile_require_macro_mixed's
+# compiles it to arZ, its branch's 1 and 2 dropped, instead of refusing r by name.
+check_require_macro_mixed_refused() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  require_macro_mixed_refused && return 0
+  set_why "compile_require_macro_mixed_refused is not refused by name"
+  return 1
+}
+mutate_compiler_source "a require in a macro branch that also holds code is placed" \
+  "$COMPILER_SRC" \
+  '          if written.all? { |e| e.is_a?(Require) || e.is_a?(Nop) }' \
+  '          if true' \
+  -- check_require_macro_mixed_refused
 
 # The load order decides which of two reopened definitions of one method runs: the later
 # import wins. Reversing the load order (@order) makes the earlier import win, so the

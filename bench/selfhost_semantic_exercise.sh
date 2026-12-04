@@ -910,8 +910,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # A receiverless call that names no def is worded by how it is written (scopemacro_nested*_in_def): the mutant gives
 # the overload text instead.
 prove_mutation "a receiverless call that names no def is worded as an overload mismatch" "$SEM_MAIN" \
-  $'    if candidates.empty?\n      # Hosted call_error.cr raise_undefined_method' \
-  $'    if false\n      # Hosted call_error.cr raise_undefined_method' \
+  $'    if candidates.empty?\n      refuse_call(call_node, undefined_receiverless(' \
+  $'    if false\n      refuse_call(call_node, undefined_receiverless(' \
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

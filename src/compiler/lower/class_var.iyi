@@ -28,20 +28,22 @@ module compiler/lower/class_var
 # class_var.cr:27-34), the model every non-Windows target uses, and `declare_cvar_global` sets it from the variable's
 # `thread_local` flag. The analysis sets that flag on a typed declaration only (main_visitor.iyi replace_class_var). The
 # annotation is lowered just before its declaration and leaves a mark that the declaration takes
-# (`take_thread_local_annotation`), so an untyped `@[ThreadLocal] @@v = value` is refused by name. A read or an assignment
-# of a thread-local variable reaches it through the accessor `*Owner::name` (hosted `get_thread_local`, codegen.cr:1752),
-# which the main module defines on first use: the caller keeps a pointer in an alloca, the accessor stores the global's
-# address through it, and the caller loads that address. Refused by name: the thread-pointer form the hosted code uses
-# under the iyi prelude on Linux, and the Windows general-dynamic model.
+# (`take_thread_local_annotation`), so an untyped `@[ThreadLocal] @@v = value` is refused by name. Under the iyi prelude
+# on x86_64 Linux a read or an assignment reads the thread pointer where it stands and adds the variable's local-exec
+# offset (hosted `iyi_thread_local_address`, codegen.cr:1715). Anywhere else it reaches the variable through the
+# accessor `*Owner::name` (hosted `get_thread_local`, codegen.cr:1752), which the main module defines on first use: the
+# caller keeps a pointer in an alloca, the accessor stores the global's address through it, and the caller loads that
+# address. Refused by name: aarch64 Linux, and the Windows general-dynamic model.
 
 import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, ClassDef, Expressions, ModuleDef, NilLiteral, NumberLiteral, SymbolLiteral, TypeDeclaration}
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Attribute, Inst, Op, CallConv}
+import compiler/ir/inst::{Attribute, Inst, Op, CallConv, Ordering}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVar}
 import compiler/lower/helpers::{llvm_nil, load_aligned, store_aligned, thread_local_accessor}
 import compiler/lower/pending::{refuse_port}
+import compiler/lower/preempt::{pure_asm}
 import compiler/lower/globals::{ClassVarState, cvar_global_name, cvar_key, cvar_suffix}
 import compiler/lower/const::{const_scope, literal_node_value, literal_of_type, run_once}
 import compiler/lower/fun::{block_ended?}
@@ -533,25 +535,35 @@ pub def class_var_pointer(low : Lowerer, cvar : MetaTypeVar) : Value
   thread_local_address(low, cvar, name, g)
 end
 
-# The hosted `get_global` for a thread-local (codegen.cr:1647-1656) on the path without the iyi prelude's thread pointer:
-# the address of the global on this thread, which the accessor hands back. The caller keeps the pointer in an alloca
-# (hosted `get_thread_local`), the accessor stores the global's address through it, and the caller loads the address.
-# On Linux the hosted compiler reads the thread pointer inline at each access and adds the variable's local-exec
-# offset (`iyi_thread_local_address`, codegen.cr:1700-1740). x86_64 Linux takes the accessor here as darwin does: the
-# accessor's body names the thread-local global, which the native back end turns into the thread pointer plus the
-# offset where the instruction stands, and the address the caller loads is an ordinary pointer. An inline
-# `threadlocaladdr` in the caller would be refused by the verifier wherever the store's own calls follow it
-# (`tls-fresh`). aarch64 Linux has no native program target and stays refused.
+# The hosted `get_global` for a thread-local (codegen.cr:1689-1693): under the iyi prelude on Linux the address comes
+# from the thread pointer read at the access (`thread_pointer_address`); anywhere else the accessor hands it back
+# (hosted `get_thread_local`): the caller keeps the pointer in an alloca, the accessor stores the global's address
+# through it, and the caller loads the address. aarch64 Linux has no native program target, and its thread pointer
+# (`mrs tpidr_el0`) stays refused.
 pub def thread_local_address(low : Lowerer, cvar : MetaTypeVar, name : String, global : Global) : Value
   if low.module.target.linux? && low.module.target.architecture != "x86_64"
     refuse_port("lower: thread-local class variable #{cvar.name} on Linux reads the thread pointer (hosted get_global, codegen.cr:1648), not ported yet")
   end
+  return thread_pointer_address(low, global) if low.module.target.linux? && low.analysed.program.iyi_prelude?
   accessor = thread_local_accessor(low, name, global)
   ptr = low.module.types.ptr
   indirection = low.alloca(ptr, "")
   ft = low.module.types.func([ptr] of IrType, low.module.types.void)
   low.builder.call(ft, accessor, [indirection] of Value, "")
   load_aligned(low, ptr, indirection)
+end
+
+# Hosted `iyi_thread_local_address` (codegen.cr:1715-1735) on x86_64: the address of *global* on the thread executing
+# this access. The offset is a link-time constant from a pure asm the linker fills in (`$sym@TPOFF`, `memory(none)`,
+# so it may be shared and hoisted); the thread pointer is a volatile load of `%fs:0`, which no pass removes, merges or
+# moves past a call or a back-edge, where a parallel task may park on one worker and resume on another.
+def thread_pointer_address(low : Lowerer, global : Global) : Value
+  b = low.builder
+  i64 = low.module.types.int64
+  offset = pure_asm(low.module, b, "movq $$${1:P}@TPOFF, $0", global)
+  pointer = b.atomic_load(i64, b.const_null(low.module.types.ptr(257)), Ordering::NotAtomic, true)
+  pointer.alignment = 8
+  b.int_to_ptr(b.add(pointer, offset), low.module.types.ptr)
 end
 
 # The hosted `read_class_var` (class_var.cr:200-203) keeps aggregate values as

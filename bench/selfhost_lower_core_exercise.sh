@@ -547,10 +547,10 @@ echo "== 2c3b. Loop back-edge preemption checks, under the iyi prelude"
 # x86_64-unknown-linux-gnu. The hosted module is written in the port's text form (bench/lib/preempt_norm.sh)
 # and both are printed through the port's oracle; bench/lib/preempt_compare.py judges them. Every function
 # must be identical, and the loop-ID metadata and the preemption globals too, except what is known to differ
-# outside preemption: `main` (the prelude's __iyi_main declaration), and on x86_64 Linux the thread-local word,
-# which the port reads through the accessor `*IyiWorkers::preempt` where hosted reads the thread pointer
-# inline (lower/NEEDS.md, globals row 7): the accessor is the port's alone, and `*IyiWorkers::start:Nil`, which
-# writes the word. An exempt function must still have hosted's checks, loop IDs and callees. The fixtures'
+# outside preemption: `main` (the prelude's __iyi_main declaration), which must still have hosted's checks, loop
+# IDs and callees. On x86_64 Linux both read the thread-local word through the thread pointer plus its @TPOFF
+# offset (lower/class_var.iyi `thread_pointer_address`, hosted `iyi_thread_local_address`), so
+# `*IyiWorkers::start:Nil`, which writes the word, is compared whole. The fixtures'
 # intent is checked in hosted's module: which functions check (a `preempt_resume` block) and which do not.
 # x86_64-pc-windows-msvc is not compared: compile_native emits darwin, Linux and wasm only, and no other
 # port driver reads a prelude. Neither are aarch64 Linux (`mrs tpidr_el0`) and x86_64 darwin (the accessor at
@@ -626,6 +626,12 @@ elif preempt_check; then
   prove_mutation "the Linux anchor reads a GOT offset, not the TP offset" "$REPO/src/compiler/lower/preempt.iyi" \
     '"movq $$${1:P}@TPOFF, $0"' \
     '"movq $$${1:P}@GOTTPOFF, $0"' -- preempt_check || status=1
+  prove_mutation "an x86_64 Linux thread-local under the iyi prelude is read through the accessor" "$REPO/src/compiler/lower/class_var.iyi" \
+    '  return thread_pointer_address(low, global) if low.module.target.linux? && low.analysed.program.iyi_prelude?' \
+    '  return thread_pointer_address(low, global) if false' -- preempt_check || status=1
+  prove_mutation "a thread-local's thread pointer is a plain load, which may be kept across a call" "$REPO/src/compiler/lower/class_var.iyi" \
+    '  pointer = b.atomic_load(i64, b.const_null(low.module.types.ptr(257)), Ordering::NotAtomic, true)' \
+    '  pointer = b.atomic_load(i64, b.const_null(low.module.types.ptr(257)), Ordering::NotAtomic, false)' -- preempt_check || status=1
   prove_mutation "darwin anchors every check at the entry, not outside its loop" "$REPO/src/compiler/lower/preempt.iyi" \
     '    return nil if header < 0' \
     '    return nil' -- preempt_check || status=1

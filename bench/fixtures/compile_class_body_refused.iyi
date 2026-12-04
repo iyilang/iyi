@@ -1,0 +1,12 @@
+# Hosted runs the code in a class's body where the body is written: this program prints 1 then 2. The default pipeline
+# took a class body for its declarations only and dropped `puts 1` (printing 2 alone), so it refuses the program by name
+# (bench/selfhost_compile_exercise.sh, section 5).
+class Counter
+  puts 1
+
+  def self.two : Int32
+    2
+  end
+end
+
+puts Counter.two

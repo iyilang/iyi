@@ -12,7 +12,7 @@
 @[Unsafe("reads string bytes through to_unsafe in its substring search, which the compiler does not check")]
 module compiler/compiler
 
-import compiler/syntax/ast::{ASTNode, Annotation, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, Arg, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, MacroIf, MacroFor, MacroExpression, MacroLiteral, Alias, ImplDef}
+import compiler/syntax/ast::{ASTNode, Annotation, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, Arg, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, MacroIf, MacroFor, MacroExpression, MacroLiteral, MacroVerbatim, Alias, ImplDef, TraitDef, AssocTypeDecl, AnnotationDef, Macro, Include, Extend, UsingDecl, TypeDeclaration, TypeDef, CStructOrUnionDef, ExternalVar, InstanceVar, ClassVar, Var}
 import compiler/syntax/parser::{Parser}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
 import compiler/semantic/top_level::{LinkAnnotationRecord, SemanticProgram, TopLevelVisitor, dir_of, normalize_path}
@@ -174,6 +174,10 @@ pub class Compiler
       module_tops[mod_info.filename] = mod_top
     end
     if refusal = Loader.run_order(resolved_modules, module_tops, top_level)
+      raise refusal
+    end
+    # This pipeline runs the files' own top-level code only, so code in a class's or module's body is refused by name.
+    if refusal = Compiler.type_body_code(resolved_modules, flags, host_flags)
       raise refusal
     end
     # A plain top-level def is a function, as a fun is: a receiver-less call reaches it through
@@ -861,5 +865,112 @@ pub class Compiler
     elsif !node.is_a?(Annotation) && !node.is_a?(Nop)
       top_level << node
     end
+  end
+
+  # The first code in a class's or module's body, named, or nil. extract_declarations takes a body for its
+  # declarations only, and this pipeline runs the files' top-level code alone; hosted runs a body's code where the body
+  # is written (Crystal's class and module bodies are code), and below a file's `module` line the rest of the file is
+  # the module's body (Parser iyi_unit), so a module file's code is body code too. Leaving it out ran another program,
+  # so it is refused. Declarations are not code: a type, def, macro, lib, alias, annotation, include or extend, a
+  # constant, a variable's declaration or initializer, a require or import, and a call naming a macro the program
+  # defines or an accessor codegen declares (`property`, `getter`). Macro text in a body is not judged here.
+  def self.type_body_code(modules : Array(ModuleInfo), flags : Array(String)? = nil, host_flags : Array(String)? = nil) : String?
+    shared_host = host_flags || MacroTargetFlags.host([] of String)
+    target_flags = flags || shared_host
+    macros = {} of String => Bool
+    modules.each { |info| Compiler.collect_macro_names(info.ast, macros) }
+    modules.each do |info|
+      if found = Compiler.body_code(info.ast, info.filename, nil, "", macros, target_flags, shared_host)
+        return found
+      end
+    end
+    nil
+  end
+
+  # The names of the macros *node* defines, at the top level and in type bodies, both branches of a `{% if %}`.
+  def self.collect_macro_names(node : ASTNode, into : Hash(String, Bool)) : Nil
+    if node.is_a?(Expressions)
+      node.as(Expressions).expressions.each { |e| Compiler.collect_macro_names(e, into) }
+    elsif node.is_a?(Macro)
+      into[node.as(Macro).name] = true
+    elsif node.is_a?(ClassDef)
+      Compiler.collect_macro_names(node.as(ClassDef).body, into)
+    elsif node.is_a?(ModuleDef)
+      Compiler.collect_macro_names(node.as(ModuleDef).body, into)
+    elsif node.is_a?(VisibilityModifier)
+      Compiler.collect_macro_names(node.as(VisibilityModifier).exp, into)
+    elsif node.is_a?(MacroIf)
+      Compiler.collect_macro_names(node.as(MacroIf).then, into)
+      Compiler.collect_macro_names(node.as(MacroIf).else, into)
+    end
+  end
+
+  # The refusal of the first code in a type body under *node*. *owner* names the type whose body *node* is in, nil at the
+  # top level, and *body* says where that body is.
+  def self.body_code(node : ASTNode, filename : String, owner : String?, body : String, macros : Hash(String, Bool), flags : Array(String), host_flags : Array(String)) : String?
+    if node.is_a?(Expressions)
+      node.as(Expressions).expressions.each do |e|
+        if found = Compiler.body_code(e, filename, owner, body, macros, flags, host_flags)
+          return found
+        end
+      end
+      return nil
+    end
+    if node.is_a?(VisibilityModifier)
+      return Compiler.body_code(node.as(VisibilityModifier).exp, filename, owner, body, macros, flags, host_flags)
+    end
+    if node.is_a?(MacroIf)
+      # The branch the target's flags take, as extract_declarations and codegen's expand_body_nodes take it.
+      mif = node.as(MacroIf)
+      interp = MacroInterpreter.new(nil, flags, "<Program>", host_flags)
+      branch = MacroMethods.truthy?(interp.evaluate(mif.cond)) ? mif.then : mif.else
+      return Compiler.body_code(branch, filename, owner, body, macros, flags, host_flags)
+    end
+    if node.is_a?(ClassDef)
+      cd = node.as(ClassDef)
+      name = owner.nil? ? cd.name.to_s : "#{owner}::#{cd.name}"
+      return Compiler.body_code(cd.body, filename, name, "the body of #{name}", macros, flags, host_flags)
+    end
+    if node.is_a?(ModuleDef)
+      md = node.as(ModuleDef)
+      name = owner.nil? ? md.name.to_s : "#{owner}::#{md.name}"
+      inside = if md.iyi_unit
+                 "the body of module #{name}, the rest of its file below the `module` line (every line after a module file's leading requires and imports is the module's body)"
+               else
+                 "the body of #{name}"
+               end
+      return Compiler.body_code(md.body, filename, name, inside, macros, flags, host_flags)
+    end
+    return nil if owner.nil? || Compiler.body_declaration?(node, macros)
+    text = node.to_s.split('\n')[0]
+    where = if loc = node.location
+              "#{loc.filename}:#{loc.line_number}:#{loc.column_number}"
+            else
+              filename
+            end
+    "port limitation: `#{text}` (#{where}) is code in #{body}. Hosted runs it where it is written, and this pipeline runs no code written in a class or module body, so it refuses the program instead of leaving that code out (a call in a body is code unless it names a macro the program defines)"
+  end
+
+  # Whether *node*, in a type body, declares rather than runs code.
+  def self.body_declaration?(node : ASTNode, macros : Hash(String, Bool)) : Bool
+    return true if node.is_a?(Def) || node.is_a?(Macro) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(EnumDef)
+    return true if node.is_a?(Alias) || node.is_a?(Annotation) || node.is_a?(AnnotationDef) || node.is_a?(Include) || node.is_a?(Extend)
+    return true if node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(AssocTypeDecl) || node.is_a?(TypeDef) || node.is_a?(CStructOrUnionDef) || node.is_a?(ExternalVar)
+    return true if node.is_a?(Require) || node.is_a?(ImportDecl) || node.is_a?(UsingDecl) || node.is_a?(ModuleHeader) || node.is_a?(Nop)
+    return true if node.is_a?(MacroFor) || node.is_a?(MacroExpression) || node.is_a?(MacroLiteral) || node.is_a?(MacroVerbatim)
+    if node.is_a?(Assign)
+      target = node.as(Assign).target
+      return target.is_a?(Path) || target.is_a?(ClassVar) || target.is_a?(InstanceVar)
+    end
+    if node.is_a?(TypeDeclaration)
+      td = node.as(TypeDeclaration)
+      return !(td.var.is_a?(Var) && !td.value.nil?)
+    end
+    if node.is_a?(Call)
+      call = node.as(Call)
+      return false unless call.obj.nil?
+      return call.name == "require" || call.name == "property" || call.name == "getter" || macros.has_key?(call.name)
+    end
+    false
   end
 end

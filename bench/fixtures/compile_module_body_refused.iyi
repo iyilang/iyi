@@ -1,0 +1,18 @@
+# Below a file's `module` line every line after its leading requires and imports is the module's body, and hosted runs
+# the code in that body where it is written: this program prints 2 and 3. The default pipeline runs only a file's own
+# top-level code, and left this file's out (an empty main, exit 0, no output), so it refuses the program by name
+# (bench/selfhost_compile_exercise.sh, section 5).
+module compile_module_body_refused
+
+class Two
+  def self.value : Int32
+    2
+  end
+end
+
+def three : Int32
+  3
+end
+
+puts Two.value
+puts three

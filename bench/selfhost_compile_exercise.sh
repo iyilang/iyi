@@ -443,6 +443,30 @@ else
   cat "$WORK/body.log"
   status=1
 fi
+
+# 10. Code in a class's or a module's body: hosted runs it where the body is written, and below a file's `module` line
+# the rest of the file is the module's body. This pipeline runs a file's own top-level code only, and dropped both (an
+# empty main for the module file), so it refuses each program by name. Not compared with the shipped compiler (it
+# accepts both programs), and not counted in the refusal summary.
+type_body_refused() {
+  local name rc ok=0
+  for name in compile_module_body_refused compile_class_body_refused; do
+    rc=0
+    rm -f "$WORK/$name$EXE"
+    "$COMPILE" -o "$WORK_NATIVE/$name$EXE" "$REPO_NATIVE/bench/fixtures/$name.iyi" > "$WORK/$name.log" 2>&1 || rc=$?
+    [ "$rc" -ne 0 ] && [ ! -e "$WORK/$name$EXE" ] || ok=1
+  done
+  [ "$ok" -eq 0 ] &&
+    grep -q 'port limitation: `puts(Two.value)` (.*compile_module_body_refused\.iyi:17:1) is code in the body of module CompileModuleBodyRefused, the rest of its file below the `module` line' "$WORK/compile_module_body_refused.log" &&
+    grep -q 'port limitation: `puts(1)` (.*compile_class_body_refused\.iyi:5:3) is code in the body of Counter\. Hosted runs it where it is written' "$WORK/compile_class_body_refused.log"
+}
+if type_body_refused; then
+  echo "  properly refused: code in a module file's body and in a class body, by name"
+else
+  echo "  FAIL: code in a module file's body or in a class body was not refused by name"
+  cat "$WORK/compile_module_body_refused.log" "$WORK/compile_class_body_refused.log"
+  status=1
+fi
   echo "  Refusal summary: $refusals/7 malformed scenarios refused properly"
 
 echo
@@ -862,6 +886,29 @@ mutate_compiler_source "a required file with no place for its code is not refuse
   '          if code.any? { |node| !node.is_a?(Require) }' \
   '          if false' \
   -- check_require_body_refused
+
+# Code in a type body is refused by name: without the refusal, compile_module_body_refused compiles to an empty main and
+# compile_class_body_refused drops its `puts 1`.
+check_type_body_refused() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  type_body_refused && return 0
+  local name ran=""
+  for name in compile_module_body_refused compile_class_body_refused; do
+    if [ -x "$WORK/$name$EXE" ]; then
+      ran="$ran $name printed '$("$WORK/$name$EXE" 2>&1 | tr '\n' ' ')' (hosted prints the body's code too);"
+    fi
+  done
+  set_why "code in a module file's body or in a class body is not refused by name:${ran:- no refusal line}"
+  return 1
+}
+mutate_compiler_source "code in a type body is taken for a declaration" \
+  "$COMPILER_SRC" \
+  '    return nil if owner.nil? || Compiler.body_declaration?(node, macros)' \
+  '    return nil' \
+  -- check_type_body_refused
 
 
 # The load order decides which of two reopened definitions of one method runs: the later

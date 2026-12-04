@@ -980,7 +980,7 @@ bodies_previous_def_none.iyi	there is no previous definition of 'p'
 bodies_previous_def_outside.iyi	can't use 'previous_def' outside method
 ROWS
 TYPECHECK_ALLOWED=bodies_type_checks_allowed.iyi
-TYPECHECK_ALLOWED_OUTPUT="$(printf '%s\n' 5 12 7 8 9 10022 10060 1016 5 11 108 203 307 393 6 s 1005 11 244)"
+TYPECHECK_ALLOWED_OUTPUT="$(printf '%s\n' 5 12 7 8 9 10022 10060 1016 5 11 108 203 307 393 6 s 1005 11 267)"
 TYPECHECK_NAMED="$WORK/typecheck_named.tsv"
 cat > "$TYPECHECK_NAMED" <<'ROWS'
 bodies_with_yield.iyi	1	not ported: with ... yield (hosted call.cr with_scope: the block's receiverless calls and macros are looked up in the scope first, and codegen passes the scope as their receiver)

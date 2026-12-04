@@ -3,8 +3,8 @@
 #
 # A: `{{ @type.name.stringify }}` in a def body is expanded by the macro engine with the enclosing type as @type, as the
 #    hosted compiler expands it. The native tool (the typed pipeline, no prelude, the host's own target) must run
-#    cg_macro_site equal to the hosted build, or refuse it by the one name it cannot build yet (String#bytesize, which the
-#    builtin stand-ins do not define): a gap, printed as one.
+#    typename_site equal to the hosted build: it exits with the size of the stringified name, so a wrong @type
+#    moves the exit, and it calls no String method, so the builtin stand-ins build it.
 # B: the declaration pass and the typed pipeline evaluate `flag?` against the TARGET's flags. The same source,
 #    macro_target_flag, built to IR for aarch64-apple-darwin and x86_64-unknown-linux-gnu takes each target's branch: the
 #    linux IR holds "linux-branch" and the darwin IR holds "other-branch".
@@ -61,11 +61,12 @@ fi
 echo "   built the native tool from $NATIVE_SRC"
 
 echo "== 2. A: {{ @type.name.stringify }} in a def body: hosted build and the native tool"
+SITE_FIX="$REPO_NATIVE/bench/fixtures/typename_site.iyi"
 # The fixture carries its own @[Unsafe] header (the hosted checker requires it for a C fun), so the reference is built as written.
 # Its fun main replaces the runtime's start, so the owned collector's heap is never set up and the first
 # allocation faults; the reference takes -Dgc_none, whose bump allocator needs no start.
 hosted_rc="missing"
-if "$IYI" build -Dgc_none -o "$WORK_NATIVE/site_hosted$EXE" "$REPO_NATIVE/bench/fixtures/cg_macro_site.iyi" >"$WORK/site_hosted.log" 2>&1; then
+if "$IYI" build -Dgc_none -o "$WORK_NATIVE/site_hosted$EXE" "$SITE_FIX" >"$WORK/site_hosted.log" 2>&1; then
   hosted_rc=$(site_exit "$WORK/site_hosted$EXE")
 else
   echo "FAIL: the hosted compiler could not build the fixture: $(awk '/^Error/ { print; exit }' "$WORK/site_hosted.log")"
@@ -80,7 +81,7 @@ case "$hosted_rc" in
 esac
 native_rc="missing"
 site_rc=0
-(cd "$WORK" && "$WORK/bin/native$EXE" "$REPO_NATIVE/bench/fixtures/cg_macro_site.iyi" -o "$WORK_NATIVE/site_native$EXE" --target "$NATIVE_TARGET" >"$WORK/site_native.log" 2>&1) || site_rc=$?
+(cd "$WORK" && "$WORK/bin/native$EXE" "$SITE_FIX" -o "$WORK_NATIVE/site_native$EXE" --target "$NATIVE_TARGET" >"$WORK/site_native.log" 2>&1) || site_rc=$?
 if [ "$site_rc" -eq 0 ]; then
   if [ "$HOST_OS" = darwin ] && ! native_signature_ok "$WORK/site_native"; then
     status=1
@@ -88,17 +89,14 @@ if [ "$site_rc" -eq 0 ]; then
     native_rc=$(site_exit "$WORK/site_native$EXE")
   fi
   echo "   hosted exit $hosted_rc, native exit $native_rc"
-  if [ "$hosted_rc" != "missing" ] && [ "$native_rc" = "$hosted_rc" ]; then
-    echo "   native run equal to the hosted build: cg_macro_site"
+  if [ "$hosted_rc" = 6 ] && [ "$native_rc" = "$hosted_rc" ]; then
+    echo "   native run equal to the hosted build: typename_site (exit 6, the size of \"Gadget\")"
   else
-    echo "FAIL: native run differs from the hosted build: cg_macro_site"
+    echo "FAIL: native run differs from the hosted build's exit 6: typename_site"
     status=1
   fi
-elif [ "$site_rc" -eq 1 ] && [ ! -e "$WORK/site_native$EXE" ] &&
-     [ "$(grep '^iyi-compile-native: ' "$WORK/site_native.log" | tail -n 1)" = "iyi-compile-native: bodies: undefined method 'bytesize' for String" ]; then
-  echo "   gap refused by name: cg_macro_site (undefined method 'bytesize' for String; hosted exit $hosted_rc)"
 else
-  echo "FAIL: the native tool neither built cg_macro_site nor refused it by name (exit $site_rc)"
+  echo "FAIL: the native tool did not build typename_site (exit $site_rc)"
   cat "$WORK/site_native.log"
   status=1
 fi

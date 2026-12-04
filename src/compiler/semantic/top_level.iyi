@@ -3300,7 +3300,7 @@ pub class SemanticProgram < NonGenericModuleType
       return false if gc.full_name == "NamedTuple" || gc.full_name == "StaticArray"
       # iyi: Tuple's splat takes every argument it is written with. Its arguments resolve through
       # lookup_type_node, which sees this file's imports; the hook's own lookup does not, so a
-      # Tuple(String, IrType, Bool) named in an imported file stays unresolved there (codegen.iyi 651).
+      # Tuple(String, IrType, Bool) named in an imported file stays unresolved there.
       if !gc.splat_index.nil?
         return (gc.full_name == "Tuple" || (gc.full_name == "Proc" && !g.type_vars.empty?)) && g.type_vars.all? { |t| type_node?(t) }
       end

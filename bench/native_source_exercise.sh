@@ -8,10 +8,11 @@
 #
 # Every fixture lands in exactly one category:
 #   N  run equal to the hosted compiler's build (native vs hosted)
-#   G  port gap: the hosted compiler builds and runs it, and the port cannot compile it yet (its first error is shown)
+#   G  port gap: the hosted compiler builds and runs it, and the port refuses it by name (exit 1, no executable, an
+#      `iyi-compile-native:` line); named with that line in bench/native_source_gaps.ceiling, which may only fall
 #   S  refused by the hosted compiler too: a shared refusal, not parity with the port
 #   P  the port accepts what the hosted compiler refuses: named in bench/native_source.ceiling, which may only fall
-#   F  failed: the port's run differs from the hosted build
+#   F  failed: the port's run differs from the hosted build, or the port fails it in any other way than a named refusal
 #
 # Mutations are made to the SOURCE with bench/lib/mutation.sh, and each must be caught by a check that fails on it.
 # A self-check of compare_run is labelled separately: it is not a compiler mutation.
@@ -58,6 +59,8 @@ if ! "$IYI" build -o "$WORK_NATIVE/bin/iyi-compile-native$EXE" "$REPO_NATIVE/src
   build_failed "iyi-compile-native" "$WORK/build.tool.log"
 fi
 echo "   built iyi-compile-native (native backend) from $TOOL_SRC"
+# The gap self-check (section 6) stands a tool that fails without a name in for the port.
+if [ -n "${NATIVE_SOURCE_TOOL:-}" ]; then tool="$NATIVE_SOURCE_TOOL"; fi
 
 echo "== 2. the native tool links libSystem alone and carries no LLVM symbol"
 if [ "$HOST_OS" = darwin ]; then
@@ -189,6 +192,7 @@ s_shared=0
 p_accepts=0
 f_failed=0
 : >"$WORK/p_measured.txt"
+: >"$WORK/g_measured.txt"
 : >"$WORK/u_measured.txt"
 # The hosted reference of a fixture the hosted source checker refuses for a C fun is built from a copy of EVERY fixture
 # with the same @[Unsafe] header, so each sibling module the fixture imports is marked too, and so is every file of each
@@ -242,7 +246,10 @@ for f in "$FIX"/compile_*.iyi "$FIX"/cg_*.iyi; do
   else
     ref_ok=0
   fi
-  if PATH="$tripwire_path$PATH" "$tool" "$(native_path "$f")" -o "$(native_path "$nexe")" --target "$NATIVE_TARGET" >"$WORK/nat/$n.log" 2>&1; then nat_ok=1; else nat_ok=0; fi
+  rm -f "$nexe"
+  PATH="$tripwire_path$PATH" "$tool" "$(native_path "$f")" -o "$(native_path "$nexe")" --target "$NATIVE_TARGET" >"$WORK/nat/$n.log" 2>&1
+  nat_rc=$?
+  if [ "$nat_rc" = 0 ]; then nat_ok=1; else nat_ok=0; fi
 
   if [ "$ref_ok" = 0 ]; then
     # The hosted compiler refuses this even with the header. A fixture the port or the native back end accepts is
@@ -271,8 +278,19 @@ for f in "$FIX"/compile_*.iyi "$FIX"/cg_*.iyi; do
       echo "FAIL: $n: native run differs from the hosted build ($ref_how)"
     fi
   else
-    g_gaps=$((g_gaps + 1))
-    echo "   G port gap (hosted builds and runs it; the port refuses): $n: $(hosted_error "$WORK/nat/$n.log")"
+    gap_err=$(hosted_error "$WORK/nat/$n.log")
+    # A gap is a refusal by name: exit 1, no executable, and the tool's own error line. A crash, a signal, a partly
+    # written executable or an unnamed failure is F.
+    case "$gap_err" in iyi-compile-native:*) gap_named=1 ;; *) gap_named=0 ;; esac
+    if [ "$nat_rc" = 1 ] && [ ! -e "$nexe" ] && [ "$gap_named" = 1 ]; then
+      g_gaps=$((g_gaps + 1))
+      echo "$n $gap_err" >>"$WORK/g_measured.txt"
+      echo "   G port gap (hosted builds and runs it; the port refuses): $n: $gap_err"
+    else
+      f_failed=$((f_failed + 1))
+      echo "FAIL: $n: the port fails it without a named refusal (exit $nat_rc; executable $([ -e "$nexe" ] && echo written || echo absent)); its log ends:"
+      tail -n 5 "$WORK/nat/$n.log" | sed 's/^/    /'
+    fi
   fi
 done
 
@@ -286,7 +304,8 @@ fi
 if [ "$f_failed" -ne 0 ]; then status=1; fi
 echo "  Native source summary: $n_equal of $total run equal to the hosted compiler's build (native vs hosted); $g_gaps port gaps; $s_shared refused by the hosted compiler too; $p_accepts port accepts what the hosted compiler refuses (P); $f_failed failed; $marked_refs need the @[Unsafe] header in the hosted reference (U)"
 
-echo "== 3b. ceilings: a count may only fall (P: the port accepts what the hosted compiler refuses; U: the hosted reference needs the @[Unsafe] header)"
+echo "== 3b. ceilings: a count may only fall (G: port gaps; P: the port accepts what the hosted compiler refuses; U: the hosted reference needs the @[Unsafe] header)"
+check_ceiling "$WORK/g_measured.txt" "$REPO/bench/native_source_gaps.ceiling" "G" || status=1
 check_ceiling "$WORK/p_measured.txt" "$REPO/bench/native_source.ceiling" "P" || status=1
 check_ceiling "$WORK/u_measured.txt" "$REPO/bench/native_source_unsafe.ceiling" "U" || status=1
 if [ -n "${NATIVE_SOURCE_NO_SELFCHECK:-}" ]; then exit "$status"; fi
@@ -470,6 +489,34 @@ if [ -z "${NATIVE_SOURCE_NO_SELFCHECK:-}" ]; then
     echo "  caught: the ceiling refused the unlisted fixture cg_mutant_unlisted"
   else
     echo "  FAIL: the gate failed, but not on the unlisted fixture"
+    status=1
+  fi
+
+  echo "== 6. gap self-check: a gap the port stops refusing by name fails the gate, and so does a gap the ceiling does not name"
+  # A tool that exits 1 with no iyi-compile-native: line stands in for a port that loses a gap's named refusal.
+  mkdir -p "$WORK/gapfix"
+  cp "$FIXTURES/cg_closures.iyi" "$WORK/gapfix/cg_closures.iyi"
+  printf '#!/bin/sh\necho "segmentation fault" >&2\nexit 1\n' >"$WORK/gap-tool"
+  chmod +x "$WORK/gap-tool"
+  if NATIVE_SOURCE_FIXTURES="$WORK/gapfix" NATIVE_SOURCE_TOOL="$WORK/gap-tool" NATIVE_SOURCE_NO_SELFCHECK=1 bash "$0" >"$WORK/gapcheck.log" 2>&1; then
+    echo "  FAIL: the gate exited 0 with a gap refused without its name"
+    status=1
+  elif awk '/FAIL: cg_closures: the port fails it without a named refusal/ { found = 1 } END { exit !found }' "$WORK/gapcheck.log"; then
+    echo "  caught: cg_closures failed without a named refusal is F"
+  else
+    echo "  FAIL: the gate failed, but not on the unnamed gap"
+    status=1
+  fi
+  # The same gap under a name the ceiling does not list: the port newly refuses a fixture.
+  rm "$WORK/gapfix/cg_closures.iyi"
+  cp "$FIXTURES/cg_closures.iyi" "$WORK/gapfix/cg_mutant_gap.iyi"
+  if NATIVE_SOURCE_FIXTURES="$WORK/gapfix" NATIVE_SOURCE_NO_SELFCHECK=1 bash "$0" >"$WORK/gapcheck2.log" 2>&1; then
+    echo "  FAIL: the gate exited 0 with a gap the ceiling does not name"
+    status=1
+  elif awk '/NEW cg_mutant_gap/ { found = 1 } END { exit !found }' "$WORK/gapcheck2.log"; then
+    echo "  caught: the gap ceiling refused the unlisted gap cg_mutant_gap"
+  else
+    echo "  FAIL: the gate failed, but not on the unlisted gap"
     status=1
   fi
 fi

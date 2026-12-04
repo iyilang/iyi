@@ -102,7 +102,7 @@ FIXTURES=(
   "bench/fixtures/compile_require_late.iyi"
   "bench/fixtures/compile_require_late_mark.iyi"
   "bench/fixtures/compile_require_macro_if.iyi"
-  "bench/fixtures/compile_require_macro_mixed_refused.iyi"
+  "bench/fixtures/compile_require_macro_mixed.iyi"
   "bench/fixtures/compile_top_level.iyi"
   "bench/fixtures/compile_no_top_level.iyi"
   "bench/fixtures/compile_cross_const.iyi"
@@ -644,7 +644,7 @@ clean_must_pass "stdout fixture matches hosted" check_stdout_parity "$REPO/bench
 clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_rescue_refused.iyi"
 clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iyi"
 clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi"
-clean_must_pass "a require in a macro branch that also holds code runs where hosted runs it" check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_mixed_refused.iyi" "$WORK/out_cr_compile_require_macro_mixed_refused.txt"
+clean_must_pass "a require in a macro branch that also holds code runs where hosted runs it" check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_mixed.iyi" "$WORK/out_cr_compile_require_macro_mixed.txt"
 
 if [ "$baseline_ok" -eq 1 ]; then
 
@@ -750,7 +750,11 @@ mutate_compiler_source "a required file with no place for its code is not refuse
 
 # The later of two reopened definitions of one method runs (compile_resolve_order exits 20, as hosted): the
 # declarations pass loads the imports where they are written and the later def replaces the earlier. Keeping the
-# earlier one runs 10. (The loader's @order does not decide this in the typed pipeline: it only lists the units.)
+# earlier one runs 10. (The loader's @order does not decide this in the typed pipeline: it only lists the units. The
+# old "wrong resolver resolution order" mutation, loader.iyi `@order << clean_fn` to `@order = [clean_fn] + @order`,
+# was measured at fdb115908 on Linux: compile_resolve_order still exits 20, compile_order, compile_diamond,
+# compile_arith and compile_top_level run as before, and compile_require_order is refused at load, which a check
+# counts as an invalid mutant; it is not decisive, so it is not kept.)
 mutate_compiler_source "a reopened method keeps its earlier definition" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '          l[i] = a_def' \

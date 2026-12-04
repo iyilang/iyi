@@ -664,8 +664,8 @@ pub class Loader
   # last require of its header block, every imported module in initialiser_order's order, and the rest of the entry's
   # code; and a required file's code runs at the require that loads it first (ModuleInfo#loads), wherever that is
   # written. Answers why the program cannot run as hosted runs it, or nil: a required file with code of its own whose
-  # first require has no place here (written inside a class or module body, a `{% for %}`, or a top-level macro branch
-  # that also holds other code: Compiler.extract_declarations).
+  # first require has no place here (written inside a class or module body, or a `{% for %}` or another macro construct
+  # Compiler.extract_declarations does not expand; a top-level `{% if %}` branch is expanded in place, code and all).
   def self.run_order(modules : Array(ModuleInfo), runtime : Hash(String, Array(ASTNode)), into : Array(ASTNode)) : String?
     return nil if modules.empty?
     entry = modules[modules.size - 1]
@@ -699,7 +699,7 @@ pub class Loader
         next if placed.has_key?(fn) || imported.has_key?(fn)
         if code = runtime[fn]?
           if code.any? { |node| !node.is_a?(Require) }
-            return "can't run #{fn}'s top-level code where hosted runs it: #{info.filename} requires \"#{text}\" inside a class or module body (below a file's `module` line, every line after its leading requires and imports is the module's body), a `{% for %}`, or a top-level `{% if %}`/`{% begin %}` branch that also holds other code, and the port runs a required file's code only at a require written at the top level or in a branch of requires alone"
+            return "can't run #{fn}'s top-level code where hosted runs it: #{info.filename} requires \"#{text}\" inside a class or module body (below a file's `module` line, every line after its leading requires and imports is the module's body), or a `{% for %}` or another macro construct other than a top-level `{% if %}` branch, and the port runs a required file's code only at a require written at the top level or in a top-level `{% if %}` branch"
           end
         end
       end

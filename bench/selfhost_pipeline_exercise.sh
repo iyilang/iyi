@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The typed pipeline, one program at a time (SPEC 2.1, S3): the tool built from source with
-# `--pipeline typed` (src/compiler/compiler.iyi `compile_typed`, src/compiler/lower/program.iyi),
+# `--pipeline typed` (src/compiler/compiler.iyi `Compiler#compile` and `typed_module`, src/compiler/lower/program.iyi),
 # measured against the hosted compiler on the fixtures the four lowering gates read.
 #
 # For each fixture (bench/fixtures/lower_*, lowcall_*, lowprim_*, lowglob_*):

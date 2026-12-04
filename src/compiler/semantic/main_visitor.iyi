@@ -2506,6 +2506,8 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, @program.nil_type)
       return false
     end
+    # A write to an instance, class or global variable gives it the value's type for good (visit(Expressions) passes).
+    @settle_escapes = @settle_escapes + 1 if node.target.is_a?(InstanceVar) || node.target.is_a?(ClassVar) || node.target.is_a?(Global)
     if node.target.is_a?(InstanceVar) && @current_def.nil? && @scope.nil? && !@current_type.is_a?(SemanticProgram)
       if @current_type.is_a?(GenericClassType) || @current_type.is_a?(GenericModuleType)
         set_type(node, @program.nil_type)
@@ -3413,7 +3415,7 @@ pub class MainVisitor < TypeNodeHost
         # A return or yield in a pass already gave the def's return type or the block's argument its narrower type,
         # which discarding the pass does not take back (hosted widens them with the binding).
         if widened && !settled_refusal && @settle_escapes > pass.escape_mark
-          refuse(widened.node, "a return or yield after local '#{widened.node.as(TypeDeclaration).var.as(Var).name}' is read as #{widened.flow.as(Type).full_name} before a later write widens it to #{widened.assigned.as(Type).full_name} (hosted widens the value it sends out with the local), not ported")
+          refuse(widened.node, "a value sent out of the def (a return, a yield, an instance, class or global variable write) after local '#{widened.node.as(TypeDeclaration).var.as(Var).name}' is read as #{widened.flow.as(Type).full_name} before a later write widens it to #{widened.assigned.as(Type).full_name} (hosted widens the value with the local), not ported")
           widened = nil
           settled_refusal = true
         end

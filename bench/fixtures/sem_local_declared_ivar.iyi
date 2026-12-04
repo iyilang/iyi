@@ -1,0 +1,18 @@
+# An instance variable written with a value built from a declared local before a later write widens the local: hosted
+# refuses `Box(Int32)` for `@b : Box(Int32 | String)`; the port, whose ivar keeps every pass's type, refuses by name.
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+class K
+  @b : Box(Int32 | String)
+
+  def initialize
+    c : Int32 | String = 1
+    @b = Box.new(c)
+    c = "s"
+  end
+end
+
+K.new

@@ -671,6 +671,41 @@ else
   status=1
 fi
 
+echo "== 2c3b2. A thread-local outside the iyi prelude on x86_64 Linux: the accessor, as hosted"
+# Hosted reads a thread-local through the thread pointer only under the iyi prelude (codegen.cr get_global:
+# `iyi_prelude? && has_flag?("linux")`); under any other prelude it calls the accessor `*Owner::name` on Linux as on
+# darwin. bench/fixtures/lowglob_cvar_tls_typed.iyi is built with the empty prelude for x86_64-unknown-linux-gnu by
+# hosted (--prelude empty --emit llvm-ir) and by the port (compile_native --pipeline typed --emit ir, no --prelude):
+# both modules must define the accessor `*Tls::count`, and neither may read a `@TPOFF` offset.
+tls_prelude_check() {
+  local t=x86_64-unknown-linux-gnu f="$REPO_NATIVE/bench/fixtures/lowglob_cvar_tls_typed.iyi" side
+  mkdir -p "$WORK/tlsp"
+  "$IYI" build --cross-compile --target "$t" --prelude empty --single-module --emit llvm-ir --no-debug \
+    -o "$WORK_NATIVE/tlsp/hosted.o" "$f" > "$WORK/tlsp/hosted.log" 2>&1 || { cat "$WORK/tlsp/hosted.log"; return 2; }
+  "$IYI" build -o "$WORK_NATIVE/tlsp-cn$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/tlsp/cn.log" 2>&1 || { cat "$WORK/tlsp/cn.log"; return 2; }
+  if ! "$WORK/tlsp-cn$EXE" "$f" -o "$WORK_NATIVE/tlsp/port.ll" --pipeline typed --emit ir --target "$t" > "$WORK/tlsp/port.log" 2>&1; then
+    echo "decisive: the port did not lower: $(awk 'NR==1' "$WORK/tlsp/port.log")"
+    return 1
+  fi
+  for side in hosted port; do
+    if grep -q '^define [^@]*@"\*Tls::count"(' "$WORK/tlsp/$side.ll" && ! grep -q '@TPOFF' "$WORK/tlsp/$side.ll"; then
+      continue
+    fi
+    [ "$side" = port ] || { echo "hosted's module does not read @@count through the accessor *Tls::count"; return 2; }
+    echo "decisive: the port's module does not read @@count through the accessor *Tls::count, as hosted's does"
+    return 1
+  done
+  echo "  lowglob_cvar_tls_typed $t: hosted and the port read @@count through the accessor *Tls::count"
+}
+if tls_prelude_check; then
+  prove_mutation "an x86_64 Linux thread-local outside the iyi prelude is read through the thread pointer" "$REPO/src/compiler/lower/class_var.iyi" \
+    '  return thread_pointer_address(low, global) if low.module.target.linux? && low.analysed.program.iyi_prelude?' \
+    '  return thread_pointer_address(low, global) if low.module.target.linux?' -- tls_prelude_check || status=1
+else
+  echo "FAIL: a thread-local outside the iyi prelude on x86_64 Linux"
+  status=1
+fi
+
 echo "== 2c3c. Preemption against the real prelude: which functions check, the runtime copies, the proc literals"
 # The 2c3b fixtures use a minimal pool prelude. Here two programs that run a pooled spawn whose loop checks are built
 # against the real one, src/iyi, by hosted (--single-module --emit llvm-ir) and by the port (compile_native

@@ -921,6 +921,19 @@
   that ends a value before the end of a block it is live out of runs a
   fixture wrong on macOS arm64.
 
+- **The linear allocator carries solved liveness through copy merging.**
+  The coalescer clears renamed source columns and recomputes only columns
+  whose uses or definitions changed. The scan adopts those rows rather than
+  solving the whole function again. If dropping a trailing identity copy
+  changes a block's fall-through, the scan rebuilds the graph and solves it.
+  `IYI_NATIVE_LIVENESS=solve` selects the fresh-solve reference; `carry` is
+  the default. The solver also revisits a block only after a successor's
+  live-in changes. On macOS arm64, compiling the compiler's own source took
+  30.37 billion native-phase compile-thread instructions with carry and
+  31.78 billion with solve, 4.43% fewer; both emitted identical bytes.
+  The register-allocation gate compares both modes on every fixture and
+  catches broken column repair, propagation, graph changes and revisits.
+
 - **Whether a type holds a `Pointer` no longer depends on which type the
   unsafe check asks about first, and a spawn's reach of unsafe code is
   settled once per call-graph cycle.** `alias R = Array(R) |

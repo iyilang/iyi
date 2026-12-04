@@ -1154,9 +1154,10 @@ prove_mutation "the top-level pass finds no macro on a type's path" "$REPO/src/c
 prove_mutation "an enum member's receiverless macro is looked up outside the enum" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    @current_type = enum_type # a receiverless macro the value calls is found from the enum' '    nil' -- fixture_mutant_check lowconst_enum_path_macro \
   src/compiler/semantic/top_level.iyi '^invalid constant value$' || status=1
+# The main pass meets a `Foo.declare` the top-level pass did not expand as hosted does (semantic_visitor.cr:2117-2122).
 prove_mutation "the top-level pass expands only a receiverless macro statement" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return false if expand_top_level_macro?(node)' '    return false if node.obj.nil? && expand_top_level_macro?(node)' -- fixture_mutant_check lowconst_enum_path_macro \
-  src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'made' for top-level\$" || status=1
+  src/compiler/semantic/main_visitor.iyi "^macro 'declare' must be defined before this point but is defined later\$" || status=1
 prove_mutation "an enum body does not declare a macro" "$REPO/src/compiler/syntax/parser.iyi" \
   '        elsif @token.keyword == Keyword::MACRO' '        elsif false' -- fixture_mutant_check lowconst_enum_path_macro \
   src/compiler/syntax/parser.iyi '^Syntax error in .*lowconst_enum_path_macro\.iyi:[0-9]+:[0-9]+: unexpected token: "macro"$' || status=1

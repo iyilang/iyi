@@ -402,11 +402,16 @@ prove_mutation "a class variable whose value hosted guesses from a method body i
   "      answer = nodes.any? { |n| hosted_guess_nil?(n, checking) }" \
   "      answer = true" \
   -- lowglob_check lowglob_cvar_unsigned_compare "^can't infer the type of class variable '@@z' of C$" src/compiler/semantic/main_visitor.iyi || status=1
-# A class-body value that is a macro call is guessed from its expansion in hosted (lowglob_cvar_macro_value). The
-# declaration pass expands it (it reads an assignment's value as hosted's top-level pass does; the pipeline gate proves
-# that read), so the guess reads the expansion (guess_call). The guess's own macro lookup in hosted_guess_nil? is then
-# reached only for a call the declaration pass left unexpanded with a macro found now, one defined later, which the
-# main pass refuses as hosted whatever the guess says; no mutant of it can be caught.
+# A class-body value that is a macro call is guessed from its expansion in hosted (lowglob_cvar_macro_value): the
+# declaration pass reads an assignment's value as hosted's top-level pass does (the pipeline gate proves that read for
+# a top-level call), so the variable is declared from its expansion before any typed reader (T.t) is typed.
+prove_mutation "a class variable's macro-call value is not expanded before the type guess" "$REPO/src/compiler/semantic/top_level.iyi" \
+  "    accept_nested(node.value) unless node.target.is_a?(Path)" "    nil" \
+  -- lowglob_check lowglob_cvar_macro_value "^can't infer the type of class variable '@@(x|y|w|t|m)' of (T|M)$" src/compiler/semantic/main_visitor.iyi || status=1
+# Inside the value, a call's receiver is read too: `@@y = (lit &+ 1)`.
+prove_mutation "a macro call that is a call's receiver in a class variable's value is not expanded before the guess" "$REPO/src/compiler/semantic/top_level.iyi" \
+  "      accept_nested(obj)" "      nil" \
+  -- lowglob_check lowglob_cvar_macro_value "^can't infer the type of class variable '@@y' of T$" src/compiler/semantic/main_visitor.iyi || status=1
 # A macro written in a class body is found from its class methods and class-variable values (hosted keeps it on the
 # metaclass): M's `@@m = inner` and `def self.y; inner; end`. A class method's lookup goes through the instance type
 # (lookup_call_macro?, proved by lower_core's lowconst_scope_macro); MetaclassType#lookup_call_macro_in_scope? is not

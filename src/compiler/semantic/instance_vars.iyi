@@ -219,21 +219,18 @@ class GuessVisitor < Visitor
 
   # Whether hosted's guess (type_guess_visitor.cr guess_type) of *node* is certainly nil, for a value this pass did
   # not guess. False wherever hosted guesses more than this pass ports: a literal kind it leaves out, a variable, a
-  # constructor, a lib function, a global call, a macro call. A call on a type is answered by its class methods: none
-  # that match, or several that do not all declare their return type, give no guess; one with no declared return type
-  # is guessed from its body (guess_type_in_method_body: each `return`'s value and the body's last expression must
-  # be guessed), and a def already being checked gives none. *checking* holds those defs' object ids.
+  # constructor, a lib function, a global call. A call on a type is answered by its class methods: none that match,
+  # or several that do not all declare their return type, give no guess; one with no declared return type is
+  # guessed from its body (guess_type_in_method_body: each `return`'s value and the body's last expression must
+  # be guessed), and a def already being checked gives none. *checking* holds those defs' object ids. A class-body
+  # macro call is expanded by the top-level pass (as hosted's), so it is guessed through its expansion.
   def hosted_guess_nil?(node : ASTNode, checking : Array(UInt64)) : Bool
     if node.is_a?(Call)
       call = node.as(Call)
       return hosted_guess_nil?(call.expanded.as(ASTNode), checking) if call.expanded
       return false if call.name == "new" || call.global
       obj = call.obj
-      # Hosted's top-level pass expands a class body's macro calls (not a def body's) before the guess, which reads
-      # the expansion; this pass runs before the port expands them, so a class-body call a macro answers is not
-      # certain to give no guess.
-      expanded_by_hosted = @outside_def && checking.empty?
-      return !expanded_by_hosted || @og.owner.lookup_call_macro?(call).nil? if obj.nil?
+      return true if obj.nil?
       return false if obj.is_a?(Generic)
       return hosted_guess_nil?(obj, checking) unless obj.is_a?(Path)
       return false if call.name == "malloc"
@@ -912,6 +909,20 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
       program.uninferable_class_vars.add("#{og.owner.full_name} #{name}")
     end
   end
+  # Hosted check_class_var_errors (type_declaration_processor.cr:783-806): a guessed class variable an ancestor also
+  # has takes the ancestor's type when its own implements it, and is refused when it does not.
+  owners.each do |og|
+    og.class_guesses.each do |name, var|
+      ancestor = class_var_ancestor(og.owner, name)
+      next if ancestor.nil?
+      ancestor_var = ancestor.class_vars[name]
+      if var.type.implements?(ancestor_var.type)
+        var.var_type = ancestor_var.type
+      else
+        raise "class variable '#{name}' of #{og.owner.full_name} is already defined as #{ancestor_var.type} in #{ancestor.full_name}"
+      end
+    end
+  end
 
   max_depth = 0
   owners.each do |og|
@@ -958,5 +969,18 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
   end
   program.current_imports = saved_imports
   program.pending_ivars.clear
+  nil
+end
+
+# The nearest ancestor of *type* (superclass first, then the included modules) that has its own class variable *name*.
+def class_var_ancestor(type : ModuleType, name : String) : ModuleType?
+  type.parents.each do |parent|
+    next unless parent.is_a?(ModuleType)
+    holder = parent.as(ModuleType)
+    return holder if holder.class_vars[name]?
+    if found = class_var_ancestor(holder, name)
+      return found
+    end
+  end
   nil
 end

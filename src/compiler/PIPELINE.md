@@ -160,6 +160,8 @@ The floor on 6fc731844 counts distinct instantiations, not clones. The rows it r
 
 Merging inline macros a0a16fc2b drops 11 compile_native reached labels. They are not hosted functions (hosted-filtered reached stayed 348, 0 labels unmapped). The 11 are Array or Pointer of a metaclass (`Module.class`, `ObjectFile.class`) plus `Array(Int32)#count`. Hosted has 0 of those names and 12 methods on `Array(Compiler::Ir::Module::Module)`, the instance type. That drop is a correction. `Array(Compiler::Ir::Module::Module)#<<`, `#empty?`, and `#first` were already unreached before the merge.
 
+Retiring the codegen pipeline lowers the compile_native row from 41770 reached (37799 lowered) to 37708 (33846), measured the same on Linux and darwin. The tool no longer holds the code: 4,399 labels left and 337 came. 4,144 of those that left name a deleted type (`Compiler::Codegen::*`, `LlvmBackend`, `BuildRequest`). The other 255 were reached only through the deleted codegen branch of `Compiler#compile`: its `TopLevelVisitor` per class, its `MainVisitor` task, `Normalizer.new`, `register_primitive_operators` into `SemanticProgram#add_def`, and `NativeBackend#build` into `link_native_program`. Some were instances only that code made, or signatures the retirement changed (`CompilerConfig`, `Compiler#initialize`). Of the 337 that came, 329 are the rescue/ensure refuser under its new module `Compiler::ExceptionHandlers`. The rest are the new signatures and `MainVisitor#unbound_in`/`#unbound_type_parameter?`.
+
 ## Headline: coverage against the hosted compiler
 
 The number that says how far stage 1 is: which functions the hosted compiler emits for a root, and how many of them the
@@ -221,7 +223,7 @@ table: hello defs-reached=994 defs-typed-clean=994 root-refusals=0 refusal-sites
 table: hello defs-lowered-clean=811 lowering-refusal-sites=0
 table: parse defs-reached=5254 defs-typed-clean=5254 root-refusals=0 refusal-sites=0
 table: parse defs-lowered-clean=4540 lowering-refusal-sites=0
-table: compile_native defs-reached=41770 defs-typed-clean=41770 root-refusals=0 refusal-sites=0
-table: compile_native defs-lowered-clean=37799 lowering-refusal-sites=0
+table: compile_native defs-reached=37708 defs-typed-clean=37708 root-refusals=0 refusal-sites=0
+table: compile_native defs-lowered-clean=33846 lowering-refusal-sites=0
 ```
 <!-- table:end -->

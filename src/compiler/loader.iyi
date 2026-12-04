@@ -10,7 +10,7 @@
 module compiler/loader
 
 import compiler/syntax/parser::{Parser}
-import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Require, Call, StringLiteral, MacroIf, MacroFor, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
+import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Require, Call, StringLiteral, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
 import compiler/semantic/inline_macros::{collect_local_names}
 import compiler/macros/engine::{MacroEngine}
 
@@ -309,6 +309,8 @@ pub class Loader
         # first branch's text, so a file loaded until now is not dropped.
         collect_import_paths(node.as(MacroIf).then, into, engine, filename, user_imports)
       end
+    elsif node.is_a?(MacroExpression)
+      return true if engine.site_report(node).skipped
     elsif node.is_a?(MacroLiteral)
       ml = node.as(MacroLiteral)
       lines = ml.value.split('\n')

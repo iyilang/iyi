@@ -718,6 +718,12 @@ pub class MacroInterpreter
       if val = @vars[v.name]?
         return val
       end
+      # The parser reads a bare `skip_file` (`{% skip_file %}`, `{% skip_file unless ... %}`) as a variable; hosted
+      # calls the macro method (macros.cr `def skip_file`).
+      if v.name == "skip_file"
+        @skipped = true
+        return Nop.new
+      end
       fail_at(v, "undefined macro variable '#{v.name}'")
       return Nop.new
     end

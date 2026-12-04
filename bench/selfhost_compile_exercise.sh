@@ -279,6 +279,30 @@ fi
 rm -f "$WORK/why"
 
 echo
+echo "== 2d. Host-limited fixtures: the set may only fall"
+# The fixtures whose link needs a C function the PE import floor does not list, measured on windows-x86_64 (tssh) at
+# 42128e3dc. A fixture this run host-limits that the list does not name fails the gate (a run that stopped linking);
+# a listed one that links again is printed for removal from the list.
+case "$HOST_ID" in
+  windows-x86_64) expected_limited="compile_class compile_order compile_require_order compile_require_order_mark
+    compile_require_late compile_require_late_mark compile_require_macro_if compile_require_macro_mixed compile_top_level
+    compile_reopen_class compile_resolve_order compile_ivar_infer compile_stdout compile_cwd_spelling" ;;
+  *) expected_limited="" ;;
+esac
+new_limited=$(awk -v want="$(echo $expected_limited)" 'BEGIN { n = split(want, w, " "); for (i = 1; i <= n; i++) listed[w[i]] = 1 }
+  !($1 in listed) { print "   NEW " $0 }' "$WORK/floor_limited")
+for name in $expected_limited; do
+  awk -v b="$name" '$1 == b { found = 1 } END { exit !found }' "$WORK/floor_limited" ||
+    echo "   ratchet: $name links on $HOST_ID now; remove it from this gate's list for $HOST_ID"
+done
+echo "  $(awk 'END { print NR }' "$WORK/floor_limited") host-limited, $(echo $expected_limited | wc -w | tr -d ' ') listed for $HOST_ID"
+if [ -n "$new_limited" ]; then
+  echo "$new_limited"
+  echo "  FAIL: a fixture is host-limited that the list for $HOST_ID does not name (above); the list may only fall"
+  status=1
+fi
+
+echo
 echo "== 3. Dependency floor verification: the native linker's executables link no libgc and nothing beyond the floor"
 floor_matched=0
 for fixture in "${FIXTURES[@]}"; do

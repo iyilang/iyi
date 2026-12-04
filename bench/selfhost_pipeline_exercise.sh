@@ -1660,8 +1660,8 @@ if [ "$decl_baseline" -eq 1 ]; then
     -- decl_mutation lower_decl_private_macro 12 || status=1
   # A def that reads `@type` in a macro is copied onto each subclass a virtual call reaches; without the copy, or
   # without the parser's mark on such a def, `@type` expands for the base only (Kid's tag 1, Grandkid's width 4).
-  prove_mutation "a macro def is not copied onto a subclass a virtual call reaches" "$REPO/src/compiler/semantic/method_lookup.iyi" \
-    '      if sub_found.empty? && base_found.matches.any? { |m| m.definition.macro_def }' '      if false' \
+  prove_mutation "a macro def is not copied onto a subclass a virtual call reaches" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      if copies_macro_defs && found.empty?' '      if false' \
     -- decl_mutation lower_macro_type_subclass 11 || status=1
   prove_mutation "a def reading @type in a macro is not marked as a macro def" "$REPO/src/compiler/syntax/parser.iyi" \
     '      @is_macro_def = true if @in_macro_expression && @token.value == "@type"' '      nil' \

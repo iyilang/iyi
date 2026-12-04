@@ -243,7 +243,9 @@ shared_refusal() {
     status=1
   fi
 }
-shared_refusal thread.iyi "undefined constant Atomic" "undefined constant Atomic" 116
+# thread.iyi's refusal is inside the expansion of the top-level `{% if %}` at line 74: hosted names that line (and the
+# expanded line, which differs per target); the port names the expanded line only.
+shared_refusal thread.iyi "undefined constant Atomic" "undefined constant Atomic" 74
 shared_refusal range.iyi "undefined constant B" "undefined constant B" 9
 if ! grep -q "src/iyi/range.iyi:9:" "$WORK/probe_range.iyi.log"; then
   echo "  FAIL: range.iyi: the port's refusal is not at line 9, where the shipped compiler refuses it"

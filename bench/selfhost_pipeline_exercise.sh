@@ -1671,12 +1671,6 @@ if [ "$decl_baseline" -eq 1 ]; then
   prove_mutation "a class joins its superclass's subclasses at the declaration" "$TOP_LEVEL_SRC" \
     '      subclass_of = superclass' '      superclass.register_subclass_after_body(type)' \
     -- decl_mutation lower_subclass_order 8 || status=1
-  # A call on Base+.class reaches Kid22's copy through a Kid22+.class arm, matched against Kid22's and Gnd's metaclass
-  # ids; matching on any other id runs that copy for P1 and Base too.
-  prove_mutation "a virtual metaclass match compares the metaclass ids for inequality" "$REPO/src/compiler/lower/cast.iyi" \
-    '        cond = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)' \
-    '        cond = low.builder.icmp(IntPredicate::NE, type_id_value(low, meta.as(Type)), param_tid)' \
-    -- decl_mutation lower_virtual_metaclass_macro 70 || status=1
   # The macro def is copied onto each subclass's metaclass too; without that copy `@type` is Base for all (28).
   prove_mutation "a macro def is not copied onto a subclass's metaclass a virtual metaclass call reaches" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    copies_macro_defs = base_matches.matches.any?' '    copies_macro_defs = !metaclass && base_matches.matches.any?' \

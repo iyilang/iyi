@@ -473,6 +473,27 @@ else
   status=1
 fi
 
+# Hosted match.cr create_match_fun_body over VirtualMetaclassType#each_concrete_type: `~match<Base+.class>` compares
+# the runtime id with the metaclass id of Base, then of each subclass depth first. The dispatch on `pick(i).klass` calls
+# it for its last (Base's) arm, so the program's status cannot tell; the module can.
+virtual_metaclass_match_check() {
+  "$IYI" build -o "$WORK_NATIVE/port-vmeta$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/vmeta.build.log" 2>&1 || { cat "$WORK/vmeta.build.log"; return 2; }
+  "$WORK/port-vmeta$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_virtual_metaclass_macro.iyi" "$WORK_NATIVE/lower_virtual_metaclass_macro.oracle.ll" > "$WORK/vmeta.out" 2> "$WORK/vmeta.err" || { cat "$WORK/vmeta.err"; return 2; }
+  grep -Eq '^define .*@"~match<Base\+\.class>"' "$WORK/lower_virtual_metaclass_macro.oracle.ll" || { echo "INVALID: the hosted module has no ~match<Base+.class>"; return 2; }
+  awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/vmeta.out"
+}
+echo "== 2c1. A virtual metaclass match is each subtype's metaclass id, identical to hosted"
+if virtual_metaclass_match_check; then
+  echo "  lower_virtual_metaclass_macro: IR identical to hosted"
+  prove_mutation "a virtual metaclass match compares the metaclass ids for inequality" "$REPO/src/compiler/lower/cast.iyi" \
+    '        cond = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)' \
+    '        cond = low.builder.icmp(IntPredicate::NE, type_id_value(low, meta.as(Type)), param_tid)' -- virtual_metaclass_match_check || status=1
+else
+  echo "FAIL: the virtual metaclass fixture differs from hosted"
+  awk 'NR<=12' "$WORK/vmeta.err" "$WORK/vmeta.out" "$WORK/vmeta.build.log"
+  status=1
+fi
+
 and_effect_check() {
   "$IYI" build -o "$WORK_NATIVE/port-and-effect$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/and-effect.build.log" 2>&1 || { cat "$WORK/and-effect.build.log"; return 2; }
   local result=0

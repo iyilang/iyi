@@ -1,9 +1,9 @@
 # A call on a virtual metaclass (`pick(i).klass`, Base+.class) reaches a def reading `@type` in a macro, an instance
 # def of Object as `to_s` is, and a class method of Base. Hosted copies each onto the subclass's metaclass (method_lookup.cr
-# 526-569) and the dispatch matches the runtime metaclass: Kid22's arm is Kid22+.class, which matches Kid22's and Gnd's
-# metaclass ids (match.cr, VirtualMetaclassType#each_concrete_type). So `@type` is P1, Kid22, Gnd and Base by turn:
-# name sizes 2, 5, 3, 4 twice. Expanding for Base only gives 4 eight times. The marks are 25342534 & 255 = 70
-# (bench/selfhost_pipeline_exercise.sh, section 4k).
+# 526-569), so `@type` is P1, Kid22, Gnd and Base by turn: name sizes 2, 5, 3, 4 twice. Expanding for Base only gives 4
+# eight times. The marks are 25342534 & 255 = 70 (bench/selfhost_pipeline_exercise.sh, section 4k). Base's own arm
+# matches the runtime metaclass with `~match<Base+.class>`: Base's metaclass id, then P1's, Kid22's and Gnd's, depth
+# first (match.cr, VirtualMetaclassType#each_concrete_type; bench/selfhost_lower_core_exercise.sh, section 2c1).
 @[Unsafe("calls C exit to report the name sizes")]
 lib LibC
   fun exit(status : Int32) : NoReturn

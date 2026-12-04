@@ -306,6 +306,15 @@ echo "  Native source summary: $n_equal of $total run equal to the hosted compil
 
 echo "== 3b. ceilings: a count may only fall (G: port gaps; P: the port accepts what the hosted compiler refuses; U: the hosted reference needs the @[Unsafe] header)"
 check_ceiling "$WORK/g_measured.txt" "$REPO/bench/native_source_gaps.ceiling" "G" || status=1
+# A listed gap must still be refused with the line the G ceiling gives (paths compared with / as the separator).
+g_changed=$(awk 'NR == FNR { if (NF && $1 !~ /^#/) { gsub(/\\/, "/"); want[$1] = $0 }; next }
+  { line = $0; gsub(/\\/, "/", line) } ($1 in want) && want[$1] != line { print "   CHANGED " $0 "\n     (ceiling: " want[$1] ")" }' \
+  "$REPO/bench/native_source_gaps.ceiling" "$WORK/g_measured.txt")
+if [ -n "$g_changed" ]; then
+  echo "$g_changed"
+  echo "  FAIL: G: a listed gap is refused with another line than the ceiling's (above)"
+  status=1
+fi
 check_ceiling "$WORK/p_measured.txt" "$REPO/bench/native_source.ceiling" "P" || status=1
 check_ceiling "$WORK/u_measured.txt" "$REPO/bench/native_source_unsafe.ceiling" "U" || status=1
 if [ -n "${NATIVE_SOURCE_NO_SELFCHECK:-}" ]; then exit "$status"; fi
@@ -507,16 +516,31 @@ if [ -z "${NATIVE_SOURCE_NO_SELFCHECK:-}" ]; then
     echo "  FAIL: the gate failed, but not on the unnamed gap"
     status=1
   fi
-  # The same gap under a name the ceiling does not list: the port newly refuses a fixture.
+  # The same gap under a name the ceiling does not list: the port newly refuses a fixture. cg_call_on_call needs no
+  # @[Unsafe] header, so the copy is new to the G ceiling alone.
   rm "$WORK/gapfix/cg_closures.iyi"
-  cp "$FIXTURES/cg_closures.iyi" "$WORK/gapfix/cg_mutant_gap.iyi"
+  cp "$FIXTURES/cg_call_on_call.iyi" "$WORK/gapfix/cg_mutant_gap.iyi"
   if NATIVE_SOURCE_FIXTURES="$WORK/gapfix" NATIVE_SOURCE_NO_SELFCHECK=1 bash "$0" >"$WORK/gapcheck2.log" 2>&1; then
     echo "  FAIL: the gate exited 0 with a gap the ceiling does not name"
     status=1
-  elif awk '/NEW cg_mutant_gap/ { found = 1 } END { exit !found }' "$WORK/gapcheck2.log"; then
+  elif awk '/NEW cg_mutant_gap iyi-compile-native:/ { found = 1 } END { exit !found }' "$WORK/gapcheck2.log"; then
     echo "  caught: the gap ceiling refused the unlisted gap cg_mutant_gap"
   else
     echo "  FAIL: the gate failed, but not on the unlisted gap"
+    status=1
+  fi
+  # A listed gap refused by name, but with another line than the ceiling's.
+  rm "$WORK/gapfix/cg_mutant_gap.iyi"
+  cp "$FIXTURES/cg_call_on_call.iyi" "$WORK/gapfix/cg_call_on_call.iyi"
+  printf '#!/bin/sh\necho "iyi-compile-native: bodies: BUG: node has no type" >&2\nexit 1\n' >"$WORK/gap-tool2"
+  chmod +x "$WORK/gap-tool2"
+  if NATIVE_SOURCE_FIXTURES="$WORK/gapfix" NATIVE_SOURCE_TOOL="$WORK/gap-tool2" NATIVE_SOURCE_NO_SELFCHECK=1 bash "$0" >"$WORK/gapcheck3.log" 2>&1; then
+    echo "  FAIL: the gate exited 0 with a gap refused by another line"
+    status=1
+  elif awk '/CHANGED cg_call_on_call iyi-compile-native: bodies: BUG/ { found = 1 } END { exit !found }' "$WORK/gapcheck3.log"; then
+    echo "  caught: cg_call_on_call refused with another line than the ceiling's"
+  else
+    echo "  FAIL: the gate failed, but not on the changed refusal line"
     status=1
   fi
 fi

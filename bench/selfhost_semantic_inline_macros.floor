@@ -86,7 +86,7 @@ src/compiler/llvm/module.iyi 0
 src/compiler/llvm/pass_manager.iyi 0
 src/compiler/llvm/target.iyi 0
 src/compiler/llvm/values.iyi 0
-src/compiler/loader.iyi 85
+src/compiler/loader.iyi 89
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
@@ -206,7 +206,7 @@ src/compiler/semantic/cover.iyi 6
 src/compiler/semantic/default_arguments.iyi 17
 src/compiler/semantic/definition_typing.iyi 26
 src/compiler/semantic/exhaustiveness.iyi 80
-src/compiler/semantic/inline_macros.iyi 37
+src/compiler/semantic/inline_macros.iyi 39
 src/compiler/semantic/instance_vars.iyi 79
 src/compiler/semantic/lib_call.iyi 37
 src/compiler/semantic/literal_expander.iyi 68

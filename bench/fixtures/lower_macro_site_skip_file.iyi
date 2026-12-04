@@ -1,5 +1,6 @@
 # `skip_file` drops its site and the rest of the file, the requires there included (top_level_visitor.cr
-# visit(Expressions)); what comes before it runs. Hosted prints asb.
+# visit(Expressions)); what comes before it runs. Here it is in an `{% if %}`, in s.iyi a `{% skip_file unless %}`
+# expression. Hosted prints asb.
 lib LibC
   fun putchar(c : Int32) : Int32
 end
@@ -8,6 +9,8 @@ LibC.putchar(97)
 require "./lower_macro_site_skip_file/s"
 LibC.putchar(98)
 LibC.putchar(10)
-{% skip_file %}
+{% if true %}
+  {% skip_file %}
+{% end %}
 LibC.putchar(120)
 require "./lower_macro_site_skip_file/t"

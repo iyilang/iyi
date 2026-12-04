@@ -357,6 +357,30 @@ dead_return_tail_at_expected() {
     return 2
   fi
 }
+# A `return`/`next`/`break` in an `is_a?` branch that the argument's type rules out carries an untyped value.
+# Hosted binds nothing from it, so the def, the block and the call keep the types of the other exits
+# (`dead_isa_return<DeadMod+>:DeadMod+`, not the declared DeadTy+).
+dead_isa_jump_at_expected() {
+  "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
+  local fixture="$REPO/bench/fixtures/bodies_dead_isa_jump.iyi" record
+  "$ORACLE" "$(native_path "$fixture")" > "$WORK/dead_isa.hosted" 2>"$WORK/dead_isa.err" || { cat "$WORK/dead_isa.err" >&9; return 2; }
+  "$MUT_TD" "$(native_path "$fixture")" "$REPO_NATIVE/src" > "$WORK/dead_isa.port" 2>"$WORK/dead_isa.err" || { cat "$WORK/dead_isa.err" >&9; return 2; }
+  for record in "$@"; do
+    if ! grep -Fxq "$record" "$WORK/dead_isa.hosted"; then
+      echo "INVALID PROOF: hosted has no record '$record'" >&9
+      return 2
+    fi
+    if ! grep -Fxq "$record" "$WORK/dead_isa.port"; then
+      echo "decisive: a narrowed-out branch's untyped jump changed '$record'"
+      return 1
+    fi
+  done
+  if ! diff -q "$WORK/dead_isa.hosted" "$WORK/dead_isa.port" >/dev/null; then
+    echo "INVALID PROOF: dead is_a? records differ outside the checked calls" >&9
+    diff -u "$WORK/dead_isa.hosted" "$WORK/dead_isa.port" >&9
+    return 2
+  fi
+}
 
 
 strict_typing_at_expected() {
@@ -392,6 +416,15 @@ body_prove prove_mutation "virtual metaclass calls dispatch to concrete metaclas
 body_prove prove_mutation "an untyped unreachable tail does not erase returns" "$MAIN_VISITOR" \
   "      last_type = @program.no_return_type if dead_here && last_type.nil?" \
   "      nil" -- dead_return_tail_at_expected || status=1
+body_prove prove_mutation "a narrowed-out branch's untyped return does not widen the def" "$MAIN_VISITOR" \
+  "        if (rts = @return_types) && @dead_depth == 0" \
+  "        if rts = @return_types" -- dead_isa_jump_at_expected '41:5 Call DeadMod+' || status=1
+body_prove prove_mutation "a narrowed-out branch's untyped next does not widen the block" "$MAIN_VISITOR" \
+  "      nts << value_t if value_t || @dead_depth == 0" \
+  "      nts << value_t" -- dead_isa_jump_at_expected '42:5 Call Array(DeadMod+)' || status=1
+body_prove prove_mutation "a narrowed-out branch's untyped break does not widen the call" "$MAIN_VISITOR" \
+  "      bts << value_t if value_t || @dead_depth == 0" \
+  "      bts << value_t" -- dead_isa_jump_at_expected '43:5 Call Nil' || status=1
 strict_fixture="$REPO/bench/fixtures/sem_bodies_digest_reach.iyi"
 body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
   "    written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)" \

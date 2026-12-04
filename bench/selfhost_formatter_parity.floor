@@ -4,6 +4,7 @@ bench/fixtures/aggregate_cvar_atomic.iyi
 bench/fixtures/bodies_capture_wildcard.iyi
 bench/fixtures/bodies_const_owner_lib.iyi
 bench/fixtures/bodies_cycle_helper.iyi
+bench/fixtures/bodies_dead_isa_jump.iyi
 bench/fixtures/bodies_dead_return_tail.iyi
 bench/fixtures/bodies_digest_leaf_bad.iyi
 bench/fixtures/bodies_digest_reach_helper.iyi

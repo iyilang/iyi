@@ -4262,14 +4262,15 @@ pub class MainVisitor < TypeNodeHost
     if rec_type.is_a?(ModuleType)
       mod = rec_type.as(ModuleType)
       if list = mod.defs[name]?
-        list.each { |d| result << d unless result.any? { |seen| seen.object_id == d.object_id } }
+        list.each { |d| result << d }
       end
       # Hosted lookup_defs (types.cr 562-588): a `new` or `initialize` is not looked up in the parents once one is
       # found, and the parent walk stops at the first parent that has one, so `Fixed.new` of `class Fixed <
-      # Cell(Int32)` lists the `new` Fixed was given and not Cell's and Reference's besides.
+      # Cell(Int32)` lists the `new` Fixed was given and not Cell's and Reference's besides. A `new` walks the
+      # metaclasses of the instance's parents (MethodLookup.lookup_parents).
       initializer = name == "new" || name == "initialize"
       return if initializer && !result.empty?
-      mod.parents.each do |p|
+      MethodLookup.lookup_parents(mod, name).each do |p|
         before = result.size
         collect_candidate_defs(p, name, result, visited)
         break if initializer && result.size > before
@@ -4543,14 +4544,19 @@ pub class MainVisitor < TypeNodeHost
     visited.add(actual.object_id)
     levels << actual
     return nil unless MethodLookup.walks_parents?(mod, name)
-    parents = actual.is_a?(GenericInstanceType) ? actual.as(GenericInstanceType).parents : mod.parents
+    parents = actual.is_a?(GenericInstanceType) ? actual.as(GenericInstanceType).parents : MethodLookup.lookup_parents(mod, name)
     if walk == ArmWalk::Modules
       parents.each do |parent|
         break unless parent.is_a?(NonGenericModuleType) || parent.is_a?(GenericModuleType) || parent.is_a?(GenericModuleInstanceType) || parent.is_a?(GenericTraitInstanceType) || parent.is_a?(TraitType)
         collect_arm_levels(parent, name, walk, levels, visited)
       end
     else
-      parents.each { |parent| collect_arm_levels(parent, name, walk, levels, visited) }
+      # Hosted method_lookup.cr lookup_matches: a `new` is not looked up above the first parent that defines one.
+      is_new = name == "new" && !MethodLookup.instance_module(mod).nil?
+      parents.each do |parent|
+        collect_arm_levels(parent, name, walk, levels, visited)
+        break if is_new && parent.is_a?(ModuleType) && MethodLookup.own_defs(parent.as(ModuleType), name)
+      end
     end
     nil
   end

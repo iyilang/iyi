@@ -1741,7 +1741,7 @@ echo "== 4l. Classes under a generic instance read its type parameters through i
 # among its parents, and a def of the generic reached through it reads `T` there (hosted path_lookup.cr 159-162,
 # method_lookup.cr 93): the `new` the class is given, the parent's defs, `super`, a virtual call over the instance's
 # subclasses. Each fixture runs as hosted's build does, with the hosted exit status written in the fixture.
-GENERIC_PARENT_RUNS="lower_generic_parent_fixed:33 lower_generic_parent_renamed:18 lower_generic_parent_inherited:28 lower_generic_parent_super:7 lower_generic_parent_virtual:28 lower_generic_parent_wrap:21"
+GENERIC_PARENT_RUNS="lower_generic_parent_fixed:33 lower_generic_parent_renamed:18 lower_generic_parent_inherited:28 lower_generic_parent_super:7 lower_generic_parent_virtual:28 lower_generic_parent_wrap:21 lower_generic_parent_grand:94 lower_generic_parent_dispatch:35 lower_generic_parent_new_walk:10"
 # generic_parent_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE for this host and it exits STATUS; 1 when the
 # tool refuses it (a refusal or an error that names what it could not type, and no executable) or the program exits
 # with another status; 2 when either fails another way.
@@ -1824,6 +1824,27 @@ if [ "$generic_parent_baseline" -eq 1 ]; then
     '    found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance, TypeQueries.instance_type(owner.as(Type)))' \
     '    found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, owner)' \
     -- generic_parent_mutation lower_generic_parent_virtual 28 || status=1
+  # SizeA(T)'s defs on a SizeC (< SizeB(Int16) < SizeA(Int64)) read `T` as SizeB's Int16, the nearest ancestor
+  # answering `T`: sizes 2, `as?`/`is_a?`/`when` take the other branch.
+  prove_mutation "a generic grandparent's def reads its type parameter from the nearest ancestor answering it" "$SEMANTIC_MAIN_SRC" \
+    '    inherited_instance = inherited_body_instance(@scope)' '    inherited_instance = inherited_body_instance(nil)' \
+    -- generic_parent_mutation lower_generic_parent_grand 94 || status=1
+  # SizeP(T)#g typed for a SizeK reads SizeK's Inner and LIMIT (22) instead of SizeP's (11).
+  prove_mutation "an inherited generic def resolves nested types and constants in the receiver" "$SEMANTIC_MAIN_SRC" \
+    '    if inherited = ArgRestriction.defining_instance(owner, rec_type)' '    if inherited = ArgRestriction.defining_instance(owner, nil)' \
+    -- generic_parent_mutation lower_generic_parent_grand 94 || status=1
+  # `calc(x : T)` over DispGen(Int32)+ reads `T` unbound and refuses the Int32 argument.
+  prove_mutation "a virtual generic receiver does not bind a restriction's type parameters" "$RESTRICTIONS_SRC" \
+    '      binding = binding.as(VirtualType).base_type' '      binding = owner' \
+    -- generic_parent_mutation lower_generic_parent_dispatch 35 || status=1
+  # DispShape(Int32) is not abstract: its abstract `area` alone covers nothing and the call is refused.
+  prove_mutation "a generic class instance is not abstract when its generic is" "$REPO/src/compiler/types/types.iyi" \
+    '    @generic_type.abstract?' '    false' \
+    -- generic_parent_mutation lower_generic_parent_dispatch 35 || status=1
+  # NwExt's metaclass walks NwExtend first and stops at its `new(a, b)`; NwKid's never reaches NwMake's `self.new`.
+  prove_mutation "a new is looked up in the metaclass's own parents" "$REPO/src/compiler/semantic/method_lookup.iyi" \
+    '    return parents_of(type) if name != "new"' '    return parents_of(type)' \
+    -- generic_parent_mutation lower_generic_parent_new_walk 10 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the generic-parent mutations have no passing baseline" >&2
   status=1

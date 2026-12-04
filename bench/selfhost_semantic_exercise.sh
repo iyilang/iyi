@@ -997,6 +997,28 @@ prove_mutation "a new found on a class is looked up in its parents too" "$SEM_MA
   -- check_generic_parent_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# SemGpMakeKid.new(3): the metaclass walk goes on past SemGpMake's `self.new(a, b)` to SemGpMakeBase's initialize,
+# and the call is accepted where hosted refuses it.
+prove_mutation "a new is looked up above the first parent metaclass that defines one" "$SEM_MAIN" \
+  "        break if is_new && parent.is_a?(ModuleType) && MethodLookup.own_defs(parent.as(ModuleType), name)" \
+  "        nil" \
+  -- check_generic_parent_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The refusal of SemGpMakeKid.new(3) lists SemGpMakeBase's `new` beside SemGpMake's ("expected 1..2").
+prove_mutation "an overload refusal lists a new from above the first parent that defines one" "$SEM_MAIN" \
+  "        break if initializer && result.size > before" \
+  "        nil" \
+  -- check_generic_parent_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# `->(x : U)` in SemGpProcA(T)'s def, typed for a SemGpProcC, reads U from SemGpProcB(Int16) instead of refusing it.
+prove_mutation "an inherited generic def reads a name its class does not bind from the receiver's instance" "$SEM_MAIN" \
+  "    elsif instance = receiver_instance(owner)" \
+  $'    end\n    if instance = receiver_instance(owner)' \
+  -- check_generic_parent_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 # A target def's body is dumped as hosted's cleanup leaves it (sem_expr_virtual_metaclass_top_macro: `topm` in `own`
 # is the NumberLiteral 70); the mutant dumps the macro call as written.
 prove_mutation "a target def's body is dumped without the cleanup" "$SEM_MAIN" \

@@ -299,6 +299,36 @@ done
 echo "  fixtures: $run_equal run-equal of $total, $refused refused with no output, $failed failed"
 
 echo
+echo "== 2b. A float to a 128-bit integer: the hosted build's answers are compiler-rt's"
+# bench/fixtures/fixint128/values.iyi exits with the number of the first of its 50 conversions whose answer is not
+# compiler-rt's. On Linux and darwin LLVM calls compiler-rt (or libgcc) for each, which is what the expected values
+# were measured against; an MSVC link has neither, and the conversion is the module's own `__iyi_fix*ti`
+# (codegen/primitives.cr, iyi_fixint_fun), so on Windows this is what holds that copy to compiler-rt.
+fixint_check() {
+  local fixint_status
+  if ! IYI_PATH="$REPO_NATIVE/src" "$IYI" build --prelude empty -o "$WORK_NATIVE/fixint128$EXE" "$(native_path "$REPO/bench/fixtures/fixint128/values.iyi")" > "$WORK/fixint128.log" 2>&1; then
+    echo "  INVALID: the hosted compiler does not build bench/fixtures/fixint128/values.iyi"
+    cat "$WORK/fixint128.log"
+    return 2
+  fi
+  "$WORK/fixint128$EXE" > /dev/null 2>&1
+  fixint_status=$?
+  if [ "$fixint_status" -ne 0 ]; then
+    echo "  conversion $fixint_status of bench/fixtures/fixint128/values.iyi is not compiler-rt's answer"
+    return 1
+  fi
+}
+if fixint_check; then
+  echo "  50 conversions, checked and saturating, from Float32 and Float64: every answer is compiler-rt's"
+  # The program's answer is what the section reads: one expected value moved off compiler-rt's must fail it.
+  prove_mutation "a conversion's answer is not compared with compiler-rt's" "$REPO/bench/fixtures/fixint128/values.iyi" \
+    'expect(1, d_chk_i(1.5) == 1_i128)' 'expect(1, d_chk_i(1.5) == 2_i128)' -- fixint_check || status=1
+else
+  echo "  FAIL: the hosted build's 128-bit conversions are not compiler-rt's"
+  status=1
+fi
+
+echo
 echo "== 3. The prelude programs and the compiler's own tools: the phase each reaches"
 for root in $ROOTS; do
   if [ "$SKIP_COMPILE_NATIVE" -eq 1 ] && [ "$root" = "$COMPILE_NATIVE_ROOT" ]; then

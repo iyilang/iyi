@@ -10,14 +10,16 @@ module compiler/lower/const
 # Still refused by name: generic-owner constants, compile-time values that cannot be folded here,
 # nil literals, and indirectly passed aggregates.
 
-import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, Def, NilLiteral, NumberLiteral, Path, Primitive, StringLiteral, SymbolLiteral}
+import compiler/syntax/ast::{And, ASTNode, Assign, BoolLiteral, Break, Call, Case, CharLiteral, ClassDef, Def, Defer, ExceptionHandler, FunDef, If, ModuleDef, Next, NilLiteral, NumberLiteral, Or, Path, Primitive, ProcLiteral, Return, Select, StringLiteral, SymbolLiteral, Unless, Until, While}
+import compiler/syntax/visitor::{Visitor}
+import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/syntax/token::{NumberKind}
 import compiler/ir/values::{Value, u64_as_i64}
 import compiler/ir/inst::{Inst, Op, Block, CallConv, CallAux}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{BodyVisit, Lowerer}
-import compiler/lower/helpers::{build_string_constant, int1, llvm_nil, load_aligned, store_aligned}
+import compiler/lower/helpers::{build_string_constant, int1, llvm_nil, load_aligned, note_raises, raise_union, store_aligned, value_calls_mark}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/globals::{ConstState}
 import compiler/lower/symbols::{symbol_index}
@@ -26,7 +28,7 @@ import compiler/lower/typer::{passed_by_value?}
 import compiler/types/types::{TupleInstanceType}
 import compiler/types/types::{IntegerType}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
-import compiler/semantic/top_level::{EnumType, ModuleType, SemanticProgram, Type}
+import compiler/semantic/top_level::{EnumType, LibFun, ModuleType, NoReturnType, SemanticProgram, Type}
 
 # The type of self in the function being lowered, or the program at the top level:
 # class_var_scope uses this when no class body is open. Constants use path_const.
@@ -477,17 +479,20 @@ def constant_value?(val : Value) : Bool
   op == Op::ConstNull || op == Op::ConstUndef || op == Op::ConstPoison || op == Op::ConstZero || op == Op::ConstAggregate || op == Op::ConstBytes || op == Op::ConstExpr || op == Op::GlobalAddr || op == Op::FunctionAddr
 end
 
-# The hosted `run_once` (once.cr:21-47) for the two-parameter `__iyi_once` of the prelude: the flag and the initialiser
-# are passed, and the prelude's function calls the initialiser once. The three-parameter legacy form is refused by name.
-# The function is in the module when the program's own visit declared it (lower.iyi emit_fun_def); a missing one is refused by name.
+# The hosted `run_once` (once.cr:21-47) for the two-parameter once entry (`Program#once_name`: `__iyi_once` with the
+# iyi prelude, which declares IyiRuntimeLock, `__crystal_once` without it, as lower.iyi main_function_name): the flag
+# and the initialiser are passed, and the entry calls the initialiser once. The three-parameter legacy form is refused
+# by name. The function is in the module when the program's own visit declared it (lower.iyi emit_fun_def); a missing
+# one is refused by name.
 pub def run_once(low : Lowerer, flag : Global, fn : Function) : Nil
-  once = low.module.get_function?("__iyi_once")
+  once_name = low.analysed.program.lookup_type("IyiRuntimeLock").nil? ? "__crystal_once" : "__iyi_once"
+  once = low.module.get_function?(once_name)
   if once.nil?
-    refuse_port("lower: __iyi_once is not declared in the module: the prelude's once entry (hosted run_once, once.cr:22) was not visited")
+    refuse_port("lower: #{once_name} is not declared in the module: the program's once entry (hosted run_once, once.cr:22) was not visited")
   end
   once_fn = once.as(Function)
   if once_fn.fn_type.param_types.size != 2
-    refuse_port("lower: __iyi_once does not take the flag and the initialiser: the legacy three-parameter form is refused (hosted once.cr:29-44)")
+    refuse_port("lower: #{once_name} does not take the flag and the initialiser: the legacy three-parameter form is refused (hosted once.cr:29-44)")
   end
   ptr = low.module.types.ptr(0)
   ft = low.module.types.func([ptr, ptr] of IrType, low.module.types.void)
@@ -569,6 +574,7 @@ pub def codegen_path(low : Lowerer, node : Path) : Nil
   c = const.as(Compiler::Semantic::TopLevel::Const)
   v = literal_value(low, c)
   if !v.nil?
+    note_folded_read(low, c, true)
     low.last = v.as(Value)
     return
   end
@@ -589,9 +595,16 @@ pub def codegen_path(low : Lowerer, node : Path) : Nil
     else
       low.last = to_lhs(low, g.as(Global), low.analysed.type_of?(c.value).as(Type))
     end
+    note_const_read(low, st, false)
     return
   end
+  # Hosted cleanup_transformer.cr:594-596 cleans a used constant's value at the first Path that reads it, before its
+  # Assign, with the reading def current: a raising call in the initialiser marks that def. The initialiser lowered
+  # here, by this read, gives the function being lowered its mark, unless a fun body written before had the first
+  # read (clean_fun_consts); an unsettled constant marks every reader (note_const_read).
+  first = st.init_fn.nil? && !st.cleaned
   fn = const_read_function(low, c, name, st)
+  note_const_read(low, st, first)
   ft = low.module.types.func([] of IrType, low.module.types.ptr(0))
   addr = low.builder.call(ft, fn.as(Function), [] of Value, "")
   if ir.int? || ir.float? || ir.pointer?
@@ -599,6 +612,60 @@ pub def codegen_path(low : Lowerer, node : Path) : Nil
   else
     low.last = to_lhs(low, addr, low.analysed.type_of?(c.value).as(Type))
   end
+end
+
+# The mark a read of a constant with an initialiser function gives the function being lowered: a raising initialiser
+# lowered at this, the first, read marks it (hosted cleanup_transformer.cr:594-596). A constant whose first read in
+# the hosted cleanup's order this lowering cannot prove (unsettled: clean_body_consts) gives EVERY reader, directly or
+# through the calls that reach it (helpers.iyi note_raises), a mark not settled (2) when its initialiser raises: which
+# def the hosted cleanup marked depends on an order this lowering does not follow, and a call to any of them inside
+# an MSVC handler's body is refused by name (helpers.iyi invoke_target?).
+def note_const_read(low : Lowerer, st : ConstState, first : Bool) : Nil
+  init = st.init_fn
+  return if init.nil? || !(first || st.unsettled)
+  mark = low.raise_calls[init.as(Function).name]? || 0
+  note_raises(low, st.unsettled && mark != 0 ? 2 : mark)
+end
+
+# Hosted cleanup_transformer.cr:594-596 cleans a folded constant's value too, at its first read or assignment: a
+# raising call in it (`SUM = 1 + 2`, `Int32#+` is `@[Raises]`) marks the def current there, though the value is
+# inlined. A path value cleans the constant it names the same way (`ALIAS = BASE`). With *note*, the function being
+# lowered takes the mark (a mark not settled, 2, when a fun body left the read unsettled: note_const_read); an
+# assignment cleans it with no def current.
+def note_folded_read(low : Lowerer, const : Compiler::Semantic::TopLevel::Const, note : Bool) : Nil
+  current = const
+  seen = [] of UInt64
+  while true
+    return if seen.includes?(current.object_id)
+    seen << current.object_id
+    st = low.globals.const_state(program_const_name(current))
+    return if st.cleaned
+    st.cleaned = true unless st.unsettled
+    value = current.value
+    if value.is_a?(Path)
+      target = low.analysed.target_const?(value.as(Path))
+      return if target.nil?
+      current = target.as(Compiler::Semantic::TopLevel::Const)
+    else
+      mark = value_calls_mark(low, value)
+      note_raises(low, st.unsettled && mark != 0 ? 2 : mark) if note
+      return
+    end
+  end
+end
+
+# Whether any value a folded constant's path chain reaches has a call that may raise (note_folded_read).
+def folded_value_raises?(low : Lowerer, const : Compiler::Semantic::TopLevel::Const) : Bool
+  current = const
+  seen = [] of UInt64
+  while current.value.is_a?(Path)
+    return false if seen.includes?(current.object_id)
+    seen << current.object_id
+    target = low.analysed.target_const?(current.value.as(Path))
+    return false if target.nil?
+    current = target.as(Compiler::Semantic::TopLevel::Const)
+  end
+  value_calls_mark(low, current.value) != 0
 end
 
 # The hosted `codegen_assign(Path)` (codegen.cr:1549-1559): a literal constant is initialised where it is read, so
@@ -613,6 +680,7 @@ pub def codegen_path_assign(low : Lowerer, node : Assign) : Nil
   end
   c = const.as(Compiler::Semantic::TopLevel::Const)
   if !literal_value(low, c).nil?
+    note_folded_read(low, c, false)
     low.last = llvm_nil(low)
     return
   end
@@ -649,6 +717,194 @@ pub def initialize_program_constants(low : Lowerer) : Nil
       else
         check_not_simple_literal(const)
       end
+    end
+  end
+end
+
+# Hosted cleanup_transformer.cr:2643-2652 cleans a `fun` body where the fun is written, with no def current: a used
+# constant first read there is cleaned (cleanup_transformer.cr:594-596), the constants its value reads with it, and
+# no def takes the initialiser's mark. Called where the main code reaches the fun (lower.iyi, visit of a FunDef); the
+# body itself may be lowered later (emit_unused_fun_defs) or by a def's read first.
+# Only those reads are settled here. Every other read the body reaches is unsettled: one in code the hosted cleanup
+# drops (a branch, a loop's body, code after a call that never returns, a return, break or next:
+# cleanup_transformer.cr:311-327, 2481-2515, its truthiness included), and every read in a def or a fun with a body
+# that the body calls, transitively (hosted transform(Call), cleanup_transformer.cr:767-784, cleans each at the first
+# call it meets, with that def or fun current, in an order this lowering does not follow). A raising initialiser of
+# an unsettled constant marks every function that reads it as not settled (note_const_read).
+pub def clean_fun_consts(low : Lowerer, body : ASTNode) : Nil
+  clean_body_consts(low, body, true)
+end
+
+# A fun body the lowering does not lower in the hosted cleanup's order: a call to the fun met before the main code
+# reaches its definition (call.iyi; hosted transform(Call) cleans the body there, with the fun current), or a
+# well-known fun lowered on entry (lower.iyi emit_well_known_funs). Every read in it, and in what it reaches, is
+# unsettled.
+pub def unsettle_fun_consts(low : Lowerer, node : FunDef) : Nil
+  walk_unsettled(low, node)
+end
+
+# The body of a def or a fun with a body (*item*), walked once: every read in it, and in what it reaches, unsettled.
+def walk_unsettled(low : Lowerer, item : ASTNode) : Nil
+  return if low.const_scan_seen[item.object_id]?
+  low.const_scan_seen[item.object_id] = true
+  body = item.is_a?(FunDef) ? item.as(FunDef).body : item.as(Def).body
+  clean_body_consts(low, body.as(ASTNode), false) unless body.nil?
+end
+
+# The constants a body reads, in the order the hosted cleanup meets them: cleaned when *live*, else unsettled; a def
+# or fun the body calls is walked once (walk_unsettled), every read in it unsettled.
+def clean_body_consts(low : Lowerer, body : ASTNode, live : Bool) : Nil
+  scan = ConstPathScan.new(low.analysed, live)
+  body.accept(scan)
+  i = 0
+  while i < scan.items.size
+    item = scan.items[i]
+    if item.is_a?(Path)
+      settle_const(low, item.as(Path), scan.live[i])
+    else
+      walk_unsettled(low, item)
+    end
+    i += 1
+  end
+end
+
+def settle_const(low : Lowerer, path : Path, live : Bool) : Nil
+  const = path_const(low, path)
+  return if const.nil?
+  c = const.as(Compiler::Semantic::TopLevel::Const)
+  st = low.globals.const_state(program_const_name(c))
+  return if st.cleaned || st.unsettled || !st.init_fn.nil?
+  if live
+    st.cleaned = true
+  else
+    st.unsettled = true
+  end
+  clean_body_consts(low, c.value, live)
+end
+
+# The mark the constant reads of a fun body not lowered yet give that fun (call.iyi, joined with helpers.iyi
+# lib_fun_raises, which reads its calls), through the funs it calls that are not lowered either (const_read_mark). A
+# fun lowered, or being lowered, holds its reads in its own mark.
+pub def fun_const_mark(low : Lowerer, lib_fun : LibFun, seen : Array(String)) : Int32
+  node = lib_fun.node
+  return 0 if node.nil?
+  body = node.as(FunDef).body
+  return 0 if body.nil?
+  real = lib_fun.real_name
+  return 0 if seen.includes?(real) || low.raise_calls.has_key?(real)
+  seen << real
+  scan = ConstPathScan.new(low.analysed, true)
+  body.as(ASTNode).accept(scan)
+  mark = 0
+  scan.items.each do |item|
+    if item.is_a?(Path)
+      mark = raise_union(mark, const_read_mark(low, item.as(Path)))
+    elsif item.is_a?(FunDef)
+      if callee = low.analysed.program.lib_fun_of(item.as(FunDef))
+        mark = raise_union(mark, fun_const_mark(low, callee.as(LibFun), seen))
+      end
+    end
+  end
+  mark
+end
+
+# The mark a read of *path* in a fun body not lowered yet will give that fun: none for a folded constant with no
+# raising call in its value (a bare literal, `1 &+ 2`, or a path chain ending in one), or a string, float or symbol
+# constant (initialised at the start, initialize_program_constants); a mark not settled (2) for any other constant,
+# a folded `1 + 2` too: whether this read is the hosted cleanup's first, and so marks the fun, is not known here.
+def const_read_mark(low : Lowerer, path : Path) : Int32
+  const = path_const(low, path)
+  return 0 if const.nil?
+  c = const.as(Compiler::Semantic::TopLevel::Const)
+  if !literal_value(low, c).nil?
+    return folded_value_raises?(low, c) ? 2 : 0
+  end
+  return 0 if string_const?(c) || float_const?(c) || symbol_const?(c)
+  2
+end
+
+# The paths in a body and the defs and funs with a body its calls reach, in order, through its blocks, proc literals
+# and macro expansions, not into a nested def. A path is live unless it is under a construct the hosted cleanup may
+# drop a part of, or after a node that never returns.
+private class ConstPathScan < Visitor
+  getter items : Array(ASTNode)
+  getter live : Array(Bool)
+
+  def initialize(@analysed : MainVisitor, @now : Bool)
+    @items = [] of ASTNode
+    @live = [] of Bool
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if node.is_a?(Def) || node.is_a?(ClassDef) || node.is_a?(ModuleDef)
+    walk(node)
+    @now = false if node.is_a?(Return) || node.is_a?(Break) || node.is_a?(Next) || @analysed.type_of?(node).is_a?(NoReturnType)
+    false
+  end
+
+  private def walk(node : ASTNode) : Nil
+    if node.is_a?(ProcLiteral)
+      node.as(ProcLiteral).def.body.accept(self)
+      return
+    end
+    if expanded = @analysed.expansions[node]?
+      expanded.accept(self)
+      return
+    end
+    if node.is_a?(Call)
+      if expanded = node.as(Call).expanded
+        expanded.accept(self)
+        return
+      end
+    end
+    if node.is_a?(If)
+      node.as(If).cond.accept(self)
+      save = @now
+      @now = false
+      node.as(If).then.accept(self)
+      node.as(If).else.accept(self)
+      @now = save
+      return
+    end
+    if node.is_a?(Unless) || node.is_a?(While) || node.is_a?(Until) || node.is_a?(Case) || node.is_a?(Select) || node.is_a?(ExceptionHandler) || node.is_a?(And) || node.is_a?(Or) || node.is_a?(Defer)
+      save = @now
+      @now = false
+      node.accept_children(self)
+      @now = save
+      return
+    end
+    if node.is_a?(Path)
+      @items << node
+      @live << @now
+    end
+    node.accept_children(self)
+    record_targets(node.as(Call)) if node.is_a?(Call)
+  end
+
+  # The defs and the funs with a body a call reaches, after its receiver and arguments: hosted transform(Call)
+  # (cleanup_transformer.cr:767-784) cleans either target's body at the first call it meets, with that target current.
+  private def record_targets(call : Call) : Nil
+    if record = @analysed.lib_call_target?(call)
+      if lib_fun = record.lib_fun
+        if node = lib_fun.node
+          unless node.as(FunDef).body.nil?
+            @items << node.as(FunDef)
+            @live << false
+          end
+        end
+      end
+      return
+    end
+    if dispatch = @analysed.dispatch_targets?(call)
+      dispatch.each do |target|
+        @items << target.definition
+        @live << false
+      end
+      return
+    end
+    if target = @analysed.target_def?(call)
+      @items << target.as(Def)
+      @live << false
     end
   end
 end

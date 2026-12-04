@@ -1484,6 +1484,7 @@ pub class LibFun
   property no_inline : Bool = false
   property always_inline : Bool = false
   property returns_twice : Bool = false
+  property raises : Bool = false
   property primitive : String? = nil
   property previous : LibFun? = nil
 
@@ -6493,6 +6494,7 @@ pub class TopLevelVisitor < Visitor
           record.no_inline = true if annotation_type == @program.types["NoInline"]
           record.always_inline = true if annotation_type == @program.types["AlwaysInline"]
           record.returns_twice = true if annotation_type == @program.types["ReturnsTwice"]
+          record.raises = true if annotation_type == @program.types["Raises"]
         end
       end
       # iyi: the argument and return types resolved here, as the hosted pass resolves them when it
@@ -6686,6 +6688,7 @@ pub class TopLevelVisitor < Visitor
         node.always_inline = true if annotation_type == @program.types["AlwaysInline"]
       end
       if annotation_type = @program.lookup_type_path?(ann.path, @current_type)
+        node.raises = true if annotation_type.object_id == @program.types["Raises"].object_id
         if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["Share"].object_id
           node.share_annotated = true
         end

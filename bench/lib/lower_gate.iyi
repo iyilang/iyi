@@ -29,6 +29,7 @@ import compiler/lower/typer::{LowerTyper}
 import compiler/lower/lower::{codegen_program}
 import bench/lib/primitive_stand_in::{stand_in_primitive_types}
 import compiler/types/type_system::{TypeSystem}
+import compiler/macros/target_flags::{MacroTargetFlags}
 
 # The parsed and analysed fixture: the tree and the semantic pass that typed it.
 pub class Analysis
@@ -51,14 +52,21 @@ end
 # The analysis of a fixture alone, with no prelude, in the order the typed-dump tool runs
 # the passes. `stand_in_libs` runs the primitive stand-in right after the declarations, where the
 # prelude's primitives.cr would have declared them: the guess pass reads their declared return types
-# (`@@x = (A.f &+ 0)`, hosted type_guess_visitor.cr guess_type_from_method).
-pub def analyse(source : String, filename : String, stand_in_libs : Bool) : Analysis
+# (`@@x = (A.f &+ 0)`, hosted type_guess_visitor.cr guess_type_from_method). With `triple` (the oracle's), `flag?`
+# reads that target's flags, as the hosted build that wrote the oracle read them; without it, the host's. The lowering
+# gates pass the triple, so they no longer go through MacroTargetFlags.host_triple: the macro gate holds host detection
+# (bench/selfhost_macros_exercise.sh, `--host-target` against the hosted compiler, and its mutation "the host's flags
+# come from a compile-time triple").
+pub def analyse(source : String, filename : String, stand_in_libs : Bool, triple : String? = nil) : Analysis
   parser = Parser.new(source, filename)
   root = parser.parse
   normalizer = NormalizerProgram.new
   normalizer.iyi_prelude = false
+  flags = triple.nil? ? nil : MacroTargetFlags.for_triple(triple.as(String), [] of String)
+  normalizer.macro_flags = flags
   root = normalizer.normalize(root)
   prog = SemanticProgram.new
+  prog.normalizer.macro_flags = flags
   # A fixture declaring IyiRuntimeLock is the one whose oracle is built against a prelude named iyi/prelude
   # (bench/fixtures/lowglob_abi), and the hosted driver sets iyi_prelude= by that name: the program then has
   # the UInt64x2 primitive before any declaration, so the type ids number it as the oracle does.
@@ -213,9 +221,39 @@ pub def oracle_attr_map(raw : String) : Hash(String, String)
     tokens.each do |token|
       ref = token if token.starts_with?("#")
     end
-    out[function_name(line)] = groups[ref]? || ""
+    out[printed_name_text(function_name(line))] = groups[ref]? || ""
   end
   out
+end
+
+# A quoted name as LLVM writes it (`*caf\C3\A9<Int32>:Int32`, each `\HH` one byte) in the printer's spelling
+# (`*caf\xc3\xa9<Int32>:Int32`, compiler/ir/types.iyi ir_quote), so the oracle's attributes are found by the
+# name the printed define line has.
+def printed_name_text(name : String) : String
+  digits = "0123456789abcdef"
+  String.build do |io|
+    i = 0
+    while i < name.bytesize
+      high = i + 2 < name.bytesize ? digits.index(name[i + 1].downcase) : nil
+      low = i + 2 < name.bytesize ? digits.index(name[i + 2].downcase) : nil
+      if name.byte_at(i) == 92_u8 && !high.nil? && !low.nil?
+        b = high.as(Int32) * 16 + low.as(Int32)
+        if b == 34
+          io << "\\\""
+        elsif b == 92
+          io << "\\\\"
+        elsif b < 32 || b >= 127
+          io << "\\x" << digits[high.as(Int32)] << digits[low.as(Int32)]
+        else
+          io << b.unsafe_chr
+        end
+        i = i + 3
+      else
+        io << name[i]
+        i = i + 1
+      end
+    end
+  end
 end
 
 # The printer's attribute list of each define line, from the bracket after its parameters.

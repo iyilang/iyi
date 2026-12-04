@@ -112,8 +112,7 @@ src/compiler/lower/lower.iyi 194
 src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 31
 src/compiler/lower/preempt.iyi 75
-# file shrank: the file holds 150 nodes and every one matches; this row was 151 while the file held more
-src/compiler/lower/primitives.iyi 150
+src/compiler/lower/primitives.iyi 152
 # file shrank: the file holds 47 nodes and every one matches; this row was 48 while the file held more
 src/compiler/lower/proc.iyi 47
 src/compiler/lower/program.iyi 115

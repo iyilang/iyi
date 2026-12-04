@@ -1,0 +1,17 @@
+@[Unsafe("fixture declares C functions for the runtime test")]
+# A class variable with an initializer: the codegen pipeline dropped the initializer (hosted prints F, it printed A),
+# so every class variable is refused by name.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+class Counter
+  @@count = 5
+
+  def self.count : Int32
+    @@count
+  end
+end
+
+LibC.putchar(Counter.count &+ 65)
+LibC.putchar(10)

@@ -1,0 +1,13 @@
+@[Unsafe("fixture declares C functions for the runtime test")]
+# A number stored in a nil-able local: the codegen pipeline's slot is a pointer and cannot hold it (it stored nil),
+# refused by name. Hosted prints A.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+a = nil
+a ||= 3
+if a
+  LibC.putchar(65)
+end
+LibC.putchar(10)

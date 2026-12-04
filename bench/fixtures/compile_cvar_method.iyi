@@ -1,0 +1,16 @@
+@[Unsafe("fixture declares C functions for the runtime test")]
+# A class variable written only in a method: refused by name where the method uses it, as the codegen pipeline keeps
+# no storage of the class's own for it.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+class Store
+  def self.put : Nil
+    @@kept = 5
+  end
+end
+
+Store.put
+LibC.putchar(65)
+LibC.putchar(10)

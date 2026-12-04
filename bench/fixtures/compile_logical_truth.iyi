@@ -1,0 +1,108 @@
+@[Unsafe("fixture declares C functions for the runtime test")]
+# `||`, `&&`, `||=`, `&&=`, `!` and the truth an `if` or `while` tests, as hosted runs them: the left side runs once,
+# the right side only when it decides the value, and only `false`, `nil` and a null pointer are false. A number,
+# zero included, is true.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+def say(c : Int32) : Nil
+  LibC.putchar(c)
+end
+
+def yes(b : Bool) : Nil
+  if b
+    say(89)
+  else
+    say(78)
+  end
+end
+
+def zero : Int32
+  say(122)
+  0
+end
+
+def t : Bool
+  say(116)
+  true
+end
+
+def f : Bool
+  say(102)
+  false
+end
+
+class Box
+  @n : Int32
+
+  def initialize
+    @n = 0
+  end
+
+  def fill : Int32
+    @n ||= 7
+    @n &&= @n &+ 2
+    @n
+  end
+end
+
+a = 1
+a ||= 2
+say(a &+ 64)
+b = 1
+b &&= 2
+say(b &+ 64)
+c = 0
+c ||= 5
+say(c &+ 65)
+d = 0
+d &&= 5
+say(d &+ 65)
+say(10)
+
+x = zero || 5
+say(x &+ 65)
+y = zero && 7
+say(y &+ 65)
+say(10)
+
+yes(f || t)
+yes(t || f)
+yes(t && f)
+yes(f && t)
+yes(!t)
+yes(!(f || f))
+yes(t && f || t)
+say(10)
+
+n = 0
+if n
+  say(65)
+end
+if !n
+  say(66)
+end
+unless n
+  say(67)
+end
+while n
+  say(68)
+  break
+end
+say(10)
+
+p = Pointer(Int32).malloc(1)
+p.value = 3
+q = p
+q ||= Pointer(Int32).malloc(1)
+say(q.value &+ 64)
+if q
+  say(80)
+end
+say(10)
+
+say(Box.new.fill &+ 64)
+e = nil || 70
+say(e)
+say(10)

@@ -330,6 +330,73 @@ check_ceiling "$WORK/p_measured.txt" "$REPO/bench/native_source.ceiling" "P" || 
 check_ceiling "$WORK/u_measured.txt" "$REPO/bench/native_source_unsafe.ceiling" "U" || status=1
 if [ -n "${NATIVE_SOURCE_NO_SELFCHECK:-}" ]; then exit "$status"; fi
 
+echo "== 3c. truth and logic: compile_logical_truth runs equal to the hosted build, and what this pipeline cannot lower exactly is refused by name"
+# The default pipeline of iyi-compile-native (compiler/codegen): `||`, `&&`, `||=`, `&&=`, `!` and the truth `if` and
+# `while` test, as hosted runs them, and the refusals that stand where a value's type cannot be decided or storage is
+# not kept (a silently different program is never written). The tool builds for the host it runs on: darwin's own target
+# is its default; Linux runs the ELF it builds. Windows checks the refusals only.
+truth_target=()
+truth_runs=1
+case "$HOST_ID" in
+  darwin-arm64) ;;
+  linux-x86_64) truth_target=(--target x86_64-unknown-linux-gnu) ;;
+  *) truth_runs=0 ;;
+esac
+# check_logical_truth TOOL TAG: 0 when TOOL's build of compile_logical_truth runs equal to the hosted build, 1 when it
+# runs differently, 2 when TOOL does not build it.
+check_logical_truth() {
+  local exe="$WORK/truth-$2$EXE"
+  if ! "$1" "$REPO_NATIVE/bench/fixtures/compile_logical_truth.iyi" -o "$(native_path "$exe")" "${truth_target[@]}" >"$WORK/truth-$2.log" 2>&1; then
+    cat "$WORK/truth-$2.log"; return 2
+  fi
+  if compare_run "$WORK/ref/compile_logical_truth$EXE" "$exe" "native" "compile_logical_truth"; then return 0; fi
+  echo "decisive: compile_logical_truth runs differently from the hosted build"
+  return 1
+}
+# Each refusal: the fixture, then the first line the tool must print for it. The hosted compiler builds and runs every one.
+TRUTH_REFUSALS=(
+  "compile_truth_unknown_int|Error: port limitation: the port cannot tell whether the condition of 'if' 'h' in '__crystal_main' is a number or a Bool it holds as an integer, so it refuses instead of testing it either way (no IR is written)"
+  "compile_logical_union|Error: port limitation: the port has no value for 'a || 4' in '__crystal_main': its two sides differ in type, and the value is their union (no IR is written)"
+  "compile_nilable_store|Error: port limitation: the port cannot store '3' in the local 'a' (Int32?) in '__crystal_main', so it refuses instead of storing nil (no IR is written)"
+  "compile_cvar_initializer|Error: port limitation: the port does not lower class variables (@@count in the body of Counter), so it refuses instead of running the program without them (no IR is written)"
+  "compile_cvar_method|Error: port limitation: the port does not lower class variables (@@kept in 'Store#put'), so it refuses instead of running the program without them (no IR is written)"
+  "compile_ivar_initializer|Error: port limitation: the port does not run the initializer of @x in Cell (1), so it refuses instead of leaving @x zero (no IR is written)"
+)
+# check_truth_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE with its line in TRUTH_REFUSALS, 1 when it builds it or
+# refuses it in other words.
+check_truth_refusal() {
+  local entry want="" got
+  for entry in "${TRUTH_REFUSALS[@]}"; do
+    if [ "${entry%%|*}" = "$2" ]; then want="${entry#*|}"; fi
+  done
+  if "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$WORK_NATIVE/refuse-$2.ir" --emit ir >"$WORK/refuse-$2.log" 2>&1; then
+    echo "decisive: $2 builds; its refusal is gone"; return 1
+  fi
+  got=$(head -n 1 "$WORK/refuse-$2.log" | tr -d '\r')
+  if [ "$got" = "$want" ]; then return 0; fi
+  echo "decisive: $2 is refused in other words: $got"
+  return 1
+}
+if [ "$truth_runs" = 1 ]; then
+  if check_logical_truth "$tool" base; then
+    echo "   compile_logical_truth runs equal to the hosted build"
+  else
+    echo "FAIL: compile_logical_truth (above)"; status=1
+  fi
+else
+  host_limited "native source: compile_logical_truth is built and run on darwin and Linux; the refusals are checked here"
+fi
+for entry in "${TRUTH_REFUSALS[@]}"; do
+  n="${entry%%|*}"
+  if [ ! -f "$WORK/ref/$n$EXE" ]; then
+    echo "FAIL: $n: the hosted compiler does not build it, so its refusal stands for no program"; status=1
+  elif check_truth_refusal "$tool" "$n"; then
+    echo "   refused by name: $n"
+  else
+    echo "FAIL: $n (above)"; status=1
+  fi
+done
+
 echo "== 4. source mutations: each must be caught by a check that fails on the mutated source"
 mut_run=0
 mut_caught=0
@@ -424,6 +491,64 @@ if prove_mutation "codegen swaps subtraction operands" \
 else
   status=1
 fi
+
+# (e) truth and logic (section 3c): each mutation of the default pipeline's lowering must change compile_logical_truth's
+# run, and each mutation that removes a refusal must make its fixture build or be refused in other words.
+build_truth_mutant() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-truth-tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" >"$WORK/mut-truth.build.log" 2>&1; then
+    cat "$WORK/mut-truth.build.log"; return 2
+  fi
+}
+check_truth_run_mutant() {
+  build_truth_mutant || return 2
+  check_logical_truth "$WORK/mut-truth-tool$EXE" mut
+}
+check_truth_refusal_mutant() {
+  build_truth_mutant || return 2
+  check_truth_refusal "$WORK/mut-truth-tool$EXE" "$1"
+}
+# truth_mutation LABEL OLD NEW CHECK [ARG]: one proof against compiler/codegen/codegen.iyi.
+truth_mutation() {
+  mut_run=$((mut_run + 1))
+  if prove_mutation "codegen: $1" "$REPO/src/compiler/codegen/codegen.iyi" "$2" "$3" -- "${@:4}"; then
+    mut_caught=$((mut_caught + 1))
+  else
+    status=1
+  fi
+}
+if [ "$truth_runs" = 1 ]; then
+  truth_mutation "\`||\` runs its right side when the left is true" \
+    "@builder.cond_br(cond, exit_bb, right_bb)" "@builder.cond_br(cond, right_bb, exit_bb)" check_truth_run_mutant
+  truth_mutation "\`&&\` runs its right side when the left is false" \
+    "@builder.cond_br(cond, right_bb, exit_bb)" "@builder.cond_br(cond, exit_bb, right_bb)" check_truth_run_mutant
+  truth_mutation "\`!\` keeps its operand's truth" \
+    "@last = @builder.build_not(truthy(node.exp, value, \"operand of '!'\"))" \
+    "@last = truthy(node.exp, value, \"operand of '!'\")" check_truth_run_mutant
+  truth_mutation "a zero number tests false" \
+    "if numeric_operand?(node)
+        @builder.const_int(@types.int1, 1)" \
+    "if numeric_operand?(node)
+        @builder.icmp(IntPredicate::NE, value, @builder.const_int(t, 0))" check_truth_run_mutant
+else
+  mut_limited=$((mut_limited + 4))
+  host_limited "native source: the truth and logic run mutations need compile_logical_truth to run (darwin, Linux)"
+fi
+truth_mutation "an integer the pipeline cannot type is tested as a Bool" \
+  "elsif bool_operand?(node)" "elsif true" check_truth_refusal_mutant compile_truth_unknown_int
+truth_mutation "a union value of \`||\` is dropped" \
+  "elsif !needs" "elsif true" check_truth_refusal_mutant compile_logical_union
+truth_mutation "a number stored in a nil-able local is stored as nil" \
+  "if (expected_llvm_ty.pointer? && val.type.int?) || (expected_llvm_ty.int? && val.type.pointer?)" "if false" \
+  check_truth_refusal_mutant compile_nilable_store
+truth_mutation "a class variable initializer is dropped" \
+  "refuse_class_var(target.as(ClassVar), \"the body of #{type_name}\")" "nil" \
+  check_truth_refusal_mutant compile_cvar_initializer
+truth_mutation "a class variable store is dropped" \
+  "refuse_class_var(node.target.as(ClassVar), scope_name)" "node.value.accept(self)" \
+  check_truth_refusal_mutant compile_cvar_method
+truth_mutation "an instance variable initializer is dropped" \
+  "return if value.nil? || zero_literal?(value)" "return" \
+  check_truth_refusal_mutant compile_ivar_initializer
 
 # (c) the native linker writes no code signature: codesign must reject the executable it builds.
 check_unsigned_executable() {

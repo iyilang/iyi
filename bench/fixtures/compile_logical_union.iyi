@@ -1,0 +1,10 @@
+@[Unsafe("fixture declares C functions for the runtime test")]
+# `a || 4` with `a` nil-able: hosted's value is a union the codegen pipeline has no value for, refused by name.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+a = nil
+b = a || 4
+LibC.putchar(b &+ 64)
+LibC.putchar(10)

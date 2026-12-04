@@ -1,0 +1,18 @@
+@[Unsafe("fixture declares C functions for the runtime test")]
+# An instance variable initializer: the codegen pipeline does not run it (hosted prints B, it printed A), so a
+# non-zero one is refused by name. A zero one stores what the zeroed object already holds.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+class Cell
+  @zero : Int32 = 0
+  @x : Int32 = 1
+
+  def x : Int32
+    @x &+ @zero
+  end
+end
+
+LibC.putchar(Cell.new.x &+ 65)
+LibC.putchar(10)

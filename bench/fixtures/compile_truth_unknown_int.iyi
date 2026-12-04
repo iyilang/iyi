@@ -1,0 +1,15 @@
+@[Unsafe("fixture declares C functions for the runtime test")]
+# A def with no return type: the codegen pipeline guesses Int32 for its value and also holds a Bool that way, so an
+# `if` on it cannot be tested as hosted tests it (a number is true) and is refused by name.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+def h
+  0
+end
+
+if h
+  LibC.putchar(65)
+end
+LibC.putchar(10)

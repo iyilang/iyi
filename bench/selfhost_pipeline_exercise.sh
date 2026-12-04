@@ -1677,6 +1677,10 @@ if [ "$decl_baseline" -eq 1 ]; then
     '        cond = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)' \
     '        cond = low.builder.icmp(IntPredicate::NE, type_id_value(low, meta.as(Type)), param_tid)' \
     -- decl_mutation lower_virtual_metaclass_macro 46 || status=1
+  # The macro def is copied onto each subclass's metaclass too; without that copy `@type` is Base for all (28).
+  prove_mutation "a macro def is not copied onto a subclass's metaclass a virtual metaclass call reaches" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    copies_macro_defs = base_matches.matches.any?' '    copies_macro_defs = !metaclass && base_matches.matches.any?' \
+    -- decl_mutation lower_virtual_metaclass_macro 46 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2
   status=1

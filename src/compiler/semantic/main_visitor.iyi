@@ -7065,9 +7065,7 @@ pub class MainVisitor < TypeNodeHost
     covered = Hash(String, Bool).new
     groups = [] of Array(Match)
     copies = [] of {ModuleType, Def}
-    # A virtual metaclass receiver (`Base+.class`) is not copied yet: its per-subtype arms need the lowering's
-    # match_type_id against a virtual metaclass, which is not ported (samples/iyi/cores.iyi would be refused).
-    copies_macro_defs = !metaclass && base_matches.matches.any? { |match| match.definition.macro_def }
+    copies_macro_defs = base_matches.matches.any? { |match| match.definition.macro_def }
     i = 0
     while i < subtypes.size
       subtype = subtypes[i]

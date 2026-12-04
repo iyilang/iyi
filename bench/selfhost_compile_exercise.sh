@@ -75,6 +75,8 @@ FIXTURES=(
   "bench/fixtures/compile_require_order_mark.iyi"
   "bench/fixtures/compile_require_late.iyi"
   "bench/fixtures/compile_require_macro_if.iyi"
+  "bench/fixtures/compile_require_macro_mixed.iyi"
+  "bench/fixtures/compile_macro_top_code.iyi"
   "bench/fixtures/compile_top_level.iyi"
   "bench/fixtures/compile_no_top_level.iyi"
   "bench/fixtures/compile_cross_const.iyi"
@@ -444,21 +446,20 @@ else
   status=1
 fi
 
-# 10. A require in a top-level `{% if %}` whose branch also holds other code. Hosted prints a1r2Z; the port runs no
-# code of a macro branch's own, so it places no require of that branch either (placing it printed arZ) and refuses r
-# by name. Not compared with the shipped compiler (it accepts this program), and not counted in the refusal summary.
-require_macro_mixed_refused() {
+# 10. A top-level `{% if %}` whose branch raises. Hosted stops with the macro's message, boom; the port refuses the site
+# by name and writes no program. Not compared with the shipped compiler's words, and not counted in the refusal summary.
+macro_top_raise_refused() {
   local rc=0
-  rm -f "$WORK/mixed$EXE"
-  "$COMPILE" -o "$WORK_NATIVE/mixed$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_macro_mixed_refused.iyi" > "$WORK/mixed.log" 2>&1 || rc=$?
-  [ "$rc" -ne 0 ] && [ ! -e "$WORK/mixed$EXE" ] &&
-    grep -q "can't run .*compile_require_macro_mixed/r\.iyi's top-level code where hosted runs it: .*compile_require_macro_mixed_refused\.iyi requires \"\./compile_require_macro_mixed/r\" inside" "$WORK/mixed.log"
+  rm -f "$WORK/raise_top$EXE"
+  "$COMPILE" -o "$WORK_NATIVE/raise_top$EXE" "$REPO_NATIVE/bench/fixtures/compile_macro_top_raise_refused.iyi" > "$WORK/raise_top.log" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -e "$WORK/raise_top$EXE" ] &&
+    grep -q "the top-level macro site at .*compile_macro_top_raise_refused\.iyi:8:1 fails to expand: boom" "$WORK/raise_top.log"
 }
-if require_macro_mixed_refused; then
-  echo "  properly refused: a require in a top-level {% if %} branch that also holds code, by name"
+if macro_top_raise_refused; then
+  echo "  properly refused: a top-level {% if %} branch that raises, by name"
 else
-  echo "  FAIL: a require in a top-level {% if %} branch that also holds code was not refused by name"
-  cat "$WORK/mixed.log"
+  echo "  FAIL: a top-level {% if %} branch that raises was not refused by name"
+  cat "$WORK/raise_top.log"
   status=1
 fi
   echo "  Refusal summary: $refusals/7 malformed scenarios refused properly"
@@ -760,6 +761,7 @@ clean_must_pass "object emission honors its path" check_object_path
 clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_rescue_refused.iyi" "iyi has no exceptions to rescue"
 clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi" "undefined method 'raise' for top-level"
 clean_must_pass "untyped ivar refusal" check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_untyped_refused.iyi" "instance variable @v has no type the port can read"
+clean_must_pass "top-level macro raise refusal" macro_top_raise_refused
 
 if [ "$baseline_ok" -eq 1 ]; then
 
@@ -842,12 +844,67 @@ mutate_compiler_source "the imported modules run after the entry's code" \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_late.iyi" "$WORK/out_cr_compile_require_late.txt"
 
 # A require inside a top-level `{% if %}` or `{% else %}` runs where it is written: compile_require_macro_if prints
-# arbsZ. Putting the expanded branch's requires first runs s and r before a.
+# arbsZ. Putting the expanded sites' requires first runs r and s before a.
 mutate_compiler_source "a require in a top-level {% if %} runs before the code written above it" \
   "$COMPILER_SRC" \
-  '            written.each { |e| top_level << e if e.is_a?(Require) }' \
-  '            written.each { |e| top_level.unshift(e) if e.is_a?(Require) }' \
+  '    Expressions.new(spliced)' \
+  '    Expressions.new(spliced.select { |n| n.is_a?(Require) } + spliced.reject { |n| n.is_a?(Require) })' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_if.iyi" "$WORK/out_cr_compile_require_macro_if.txt"
+
+# Rebuilds the pure compiler and builds compile_macro_top_code with it. A refusal of the program (hosted builds it) or
+# a stdout other than the shipped compiler's build is caught; a crash of the compiler or of the program is invalid.
+check_macro_top_code() {
+  local build_rc=0 run_rc=0
+  rm -f "$WORK/mut_top$EXE"
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  "$COMPILE" -o "$WORK_NATIVE/mut_top$EXE" "$REPO_NATIVE/bench/fixtures/compile_macro_top_code.iyi" > "$WORK/mut_top.log" 2>&1 || build_rc=$?
+  if [ "$build_rc" -ge 128 ]; then cat "$WORK/mut_top.log" >&2; return 2; fi
+  if [ "$build_rc" -ne 0 ]; then
+    set_why "the mutated compiler refuses compile_macro_top_code: $(grep -m1 -E 'Error|panic' "$WORK/mut_top.log")"
+    return 1
+  fi
+  "$WORK/mut_top$EXE" > "$WORK/mut_top.txt" 2> /dev/null || run_rc=$?
+  if [ "$run_rc" -ge 128 ]; then return 2; fi
+  [ "$run_rc" -eq 0 ] && cmp -s "$WORK/mut_top.txt" "$WORK/out_cr_compile_macro_top_code.txt" && return 0
+  set_why "compile_macro_top_code printed $(cat "$WORK/mut_top.txt") (rc=$run_rc), the shipped compiler's build $(cat "$WORK/out_cr_compile_macro_top_code.txt")"
+  return 1
+}
+
+# A top-level macro site's code runs where it is written: compile_macro_top_code prints a1234567bcd321Z. Leaving the
+# sites unexpanded drops their code, and the class Mark declared in a branch with it.
+mutate_compiler_source "top-level macro sites are not expanded" \
+  "$COMPILER_SRC" \
+  '    return ast unless nodes.any? { |n| n.is_a?(MacroIf) || n.is_a?(MacroFor) || n.is_a?(MacroExpression) }' \
+  '    return ast' \
+  -- check_macro_top_code
+
+# The loader parses a site's expansion knowing the locals above it, as hosted's parser does: compile_macro_top_code's
+# `x = x &- 1` in a branch assigns the local x. Parsed without them it is a syntax error, and the program is refused.
+mutate_compiler_source "a top-level expansion is parsed without the locals above it" \
+  "$LOADER_SRC" \
+  '        collect_local_names(e, locals)' \
+  '        locals.size' \
+  -- check_macro_top_code
+
+# A top-level site the macro engine refuses is refused by name: without the refusal, compile_macro_top_raise_refused
+# compiles its branch away and prints a.
+check_macro_top_raise_refused() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  macro_top_raise_refused && return 0
+  set_why "compile_macro_top_raise_refused is not refused by name"
+  return 1
+}
+mutate_compiler_source "a top-level macro site that fails to expand is dropped" \
+  "$COMPILER_SRC" \
+  '    i = first' \
+  '    i = sites.size' \
+  -- check_macro_top_raise_refused
 
 # Hosted keys a loaded file by its expanded path: keying it by its collapsed spelling alone loads compile_cwd_spelling's
 # module twice, once by its absolute and once by its relative name, and runs its code twice.
@@ -881,23 +938,6 @@ mutate_compiler_source "a required file with no place for its code is not refuse
   '          if false' \
   -- check_require_body_refused
 
-
-# A macro branch's requires are placed only when the branch holds nothing else: placing compile_require_macro_mixed's
-# compiles it to arZ, its branch's 1 and 2 dropped, instead of refusing r by name.
-check_require_macro_mixed_refused() {
-  if ! rebuild_mutated_compile; then
-    set_why "the mutated compiler did not build"
-    return 2
-  fi
-  require_macro_mixed_refused && return 0
-  set_why "compile_require_macro_mixed_refused is not refused by name"
-  return 1
-}
-mutate_compiler_source "a require in a macro branch that also holds code is placed" \
-  "$COMPILER_SRC" \
-  '          if written.all? { |e| e.is_a?(Require) || e.is_a?(Nop) }' \
-  '          if true' \
-  -- check_require_macro_mixed_refused
 
 # The load order decides which of two reopened definitions of one method runs: the later
 # import wins. Reversing the load order (@order) makes the earlier import win, so the

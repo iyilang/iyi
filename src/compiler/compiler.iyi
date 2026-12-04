@@ -861,12 +861,13 @@ pub class Compiler
       branch = MacroMethods.truthy?(cond_val) ? mif.then : mif.else
       text = branch.is_a?(MacroLiteral) || (branch.is_a?(Expressions) && branch.as(Expressions).expressions.any? { |e| e.is_a?(MacroLiteral) })
       if marks && text
-        # A top-level `{% if %}`/`{% begin %}` whose branch is macro text: hosted expands it and runs a `require` in it
-        # where it is written (top_level_visitor.cr visit(MacroIf)), as Loader.collect_import_paths loads it. A branch
-        # of requires alone (the prelude's) leaves each where it is written, the place the required file's code runs
-        # at. A branch that also holds other code leaves none: that code stays macro text the port does not run, so
-        # placing its requires would drop the code between them, and Loader.run_order refuses the required files by
-        # name instead.
+        # A top-level `{% if %}`/`{% begin %}` left unexpanded: the default pipeline expands every top-level site first
+        # (expand_top_sites), and the typed pipeline's declarations pass splices a unit's sites in place, so this is a
+        # typed unit that is one site alone. Hosted runs a `require` in it where it is written (top_level_visitor.cr
+        # visit(MacroIf)), as Loader.collect_import_paths loads it. A branch of requires alone leaves each where it is
+        # written, the place the required file's code runs at. A branch that also holds other code leaves none: that
+        # code stays macro text here, so placing its requires would drop the code between them, and Loader.run_order
+        # refuses the required files by name instead.
         interp.interpret(mif)
         if interp.failure.nil? && !interp.skipped
           expansion = Parser.new(interp.to_s).parse

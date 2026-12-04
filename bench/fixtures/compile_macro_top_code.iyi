@@ -1,0 +1,53 @@
+# Top-level macro code runs where it is written, as hosted expands each site in place (top_level_visitor.cr
+# visit(MacroIf), visit(MacroFor)): `{% if %}`, `{% begin %}`, `{% else %}`, a nested `{% if %}` and `{% unless %}`,
+# `{% unless %}` with `{% else %}`, `{% for %}`, a statement `{{ }}`, a class declared in a branch, and a loop on a
+# local written above its site. Hosted prints a1234567bcd321Z (bench/selfhost_compile_exercise.sh).
+@[Unsafe("declares putchar")]
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(97)
+{% if true %}
+  LibC.putchar(49)
+{% end %}
+{% begin %}
+  LibC.putchar(50)
+{% end %}
+{% if false %}
+  LibC.putchar(120)
+{% else %}
+  LibC.putchar(51)
+  {% if true %}
+    LibC.putchar(52)
+    {% unless false %}
+      LibC.putchar(53)
+    {% end %}
+  {% end %}
+{% end %}
+{% unless true %}
+  LibC.putchar(121)
+{% else %}
+  LibC.putchar(54)
+{% end %}
+{% for c in [55, 98] %}
+  LibC.putchar({{c}})
+{% end %}
+{{ "LibC.putchar(99)".id }}
+{% if true %}
+  class Mark
+    def code : Int32
+      100
+    end
+  end
+{% end %}
+LibC.putchar(Mark.new.code)
+x = 3
+{% if true %}
+  while x > 0
+    LibC.putchar(48 &+ x)
+    x = x &- 1
+  end
+{% end %}
+LibC.putchar(90)
+LibC.putchar(10)

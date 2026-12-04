@@ -1,0 +1,11 @@
+# A top-level `{% if %}` whose branch raises: hosted stops the build with the macro's message (boom). The port refuses
+# the site by name; it once dropped the branch and built a program that printed a (bench/selfhost_compile_exercise.sh).
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(97)
+{% if true %}
+  {% raise "boom" %}
+{% end %}
+LibC.putchar(10)

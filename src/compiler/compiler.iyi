@@ -29,6 +29,7 @@ import compiler/macros/interpreter::{MacroInterpreter}
 import compiler/macros/engine::{MacroEngine}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
+import compiler/foundation/location::{Location}
 import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/proc::{relative_filename}
@@ -769,7 +770,9 @@ pub class Compiler
   end
 
   # Sorts *node*'s top-level nodes: declarations into their lists, code that runs into *top_level*. With *marks*, a
-  # `require` also goes into *top_level*, where it is written, for Loader.run_order to put the required file's code at.
+  # `require` also goes into *top_level*, where it is written, for Loader.run_order to put the required file's code at;
+  # it keeps its place in the source (the outermost macro's, *site*, for one a macro's expansion writes), the place
+  # Loader.collect_import_paths records for the require that loads a file first.
   pub def self.extract_declarations(
     node : ASTNode,
     classes : Array(ClassDef),
@@ -780,12 +783,13 @@ pub class Compiler
     flags : Array(String)? = nil,
     host_flags : Array(String)? = nil,
     marks : Bool = false,
+    site : Location? = nil,
   ) : Nil
     shared_host = host_flags || MacroTargetFlags.host([] of String)
     target_flags = flags || shared_host
     if node.is_a?(Expressions)
       node.as(Expressions).expressions.each do |e|
-        extract_declarations(e, classes, funs, defs, libs, top_level, target_flags, shared_host, marks)
+        extract_declarations(e, classes, funs, defs, libs, top_level, target_flags, shared_host, marks, site)
       end
     elsif node.is_a?(ClassDef)
       classes << node.as(ClassDef)
@@ -826,6 +830,7 @@ pub class Compiler
       extract_declarations(node.as(VisibilityModifier).exp, classes, funs, defs, libs, top_level, target_flags, shared_host, marks)
     elsif node.is_a?(MacroIf)
       mif = node.as(MacroIf)
+      at = site || mif.location
       interp = MacroInterpreter.new(nil, target_flags, "<Program>", shared_host)
       cond_val = interp.evaluate(mif.cond)
       branch = MacroMethods.truthy?(cond_val) ? mif.then : mif.else
@@ -842,12 +847,12 @@ pub class Compiler
           expansion = Parser.new(interp.to_s).parse
           written = expansion.is_a?(Expressions) ? expansion.as(Expressions).expressions : [expansion]
           if written.all? { |e| e.is_a?(Require) || e.is_a?(Nop) }
-            written.each { |e| top_level << e if e.is_a?(Require) }
+            written.each { |e| top_level << e.at(at) if e.is_a?(Require) }
           end
         end
         extract_declarations(branch, classes, funs, defs, libs, top_level, target_flags, shared_host, false)
       else
-        extract_declarations(branch, classes, funs, defs, libs, top_level, target_flags, shared_host, marks)
+        extract_declarations(branch, classes, funs, defs, libs, top_level, target_flags, shared_host, marks, at)
       end
     elsif node.is_a?(Alias) || node.is_a?(ImplDef) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
       # Declarations or compile-time constructs, not top-level runtime code
@@ -860,7 +865,7 @@ pub class Compiler
       # A module loader directive, as a Require.
       call = node.as(Call)
       if marks && call.args.size == 1 && call.args[0].is_a?(StringLiteral)
-        top_level << Require.new(call.args[0].as(StringLiteral).value)
+        top_level << Require.new(call.args[0].as(StringLiteral).value).at(call)
       end
     elsif !node.is_a?(Annotation) && !node.is_a?(Nop)
       top_level << node

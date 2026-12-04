@@ -1,0 +1,14 @@
+# A file first required in a top-level `{% for %}`, and required again at the top level: hosted runs r's code at the
+# first require, in the loop, and nothing at the second, printing arbZ. The port has no place for a `{% for %}`'s
+# require, and placing r at the second one printed abrZ, so it refuses r by name (bench/selfhost_compile_exercise.sh).
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(97)
+{% for n in ["r"] %}
+  require "./compile_require_again/{{ n.id }}"
+{% end %}
+LibC.putchar(98)
+require "./compile_require_again/r"
+LibC.putchar(90)

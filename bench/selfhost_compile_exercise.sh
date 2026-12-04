@@ -462,6 +462,27 @@ else
   cat "$WORK/mixed.log"
   status=1
 fi
+
+# 11. A file first required where the port has no place for its code (a top-level `{% if %}` branch that also holds
+# code, a `{% for %}`) and required again at the top level. Hosted runs the file's code at the first require only
+# (a1rbZ, arbZ); placing it at the second printed abrZ, so the port refuses r by name. Not compared with the shipped
+# compiler (it accepts these programs), and not counted in the refusal summary.
+require_again_refused() {
+  local rc=0
+  rm -f "$WORK/again_$1$EXE"
+  "$COMPILE" -o "$WORK_NATIVE/again_$1$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_again_$1_refused.iyi" > "$WORK/again_$1.log" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -e "$WORK/again_$1$EXE" ] &&
+    grep -q "can't run .*compile_require_again/r\.iyi's top-level code where hosted runs it: .*compile_require_again_$1_refused\.iyi requires \"\./compile_require_again/r\" inside" "$WORK/again_$1.log"
+}
+for shape in if for; do
+  if require_again_refused "$shape"; then
+    echo "  properly refused: a file first required in a top-level {% $shape %} and again at the top level, by name"
+  else
+    echo "  FAIL: a file first required in a top-level {% $shape %} and again at the top level was not refused by name"
+    cat "$WORK/again_$shape.log"
+    status=1
+  fi
+done
   echo "  Refusal summary: $refusals/7 malformed scenarios refused properly"
 
 echo
@@ -846,8 +867,8 @@ mutate_compiler_source "the imported modules run after the entry's code" \
 # arbsZ. Putting the expanded branch's requires first runs s and r before a.
 mutate_compiler_source "a require in a top-level {% if %} runs before the code written above it" \
   "$COMPILER_SRC" \
-  '            written.each { |e| top_level << e if e.is_a?(Require) }' \
-  '            written.each { |e| top_level.unshift(e) if e.is_a?(Require) }' \
+  '            written.each { |e| top_level << e.at(at) if e.is_a?(Require) }' \
+  '            written.each { |e| top_level.unshift(e.at(at)) if e.is_a?(Require) }' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_if.iyi" "$WORK/out_cr_compile_require_macro_if.txt"
 
 # Hosted keys a loaded file by its expanded path: keying it by its collapsed spelling alone loads compile_cwd_spelling's
@@ -899,6 +920,25 @@ mutate_compiler_source "a require in a macro branch that also holds code is plac
   '          if written.all? { |e| e.is_a?(Require) || e.is_a?(Nop) }' \
   '          if true' \
   -- check_require_macro_mixed_refused
+
+# A file runs at the require that loads it first and nowhere else: placing compile_require_again's r at its second,
+# top-level require compiles both fixtures to abrZ (hosted a1rbZ and arbZ) instead of refusing r by name. Caught only
+# when both fixtures see it.
+check_require_again_refused() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  require_again_refused if && { set_why "compile_require_again_if_refused is still refused by name"; return 0; }
+  require_again_refused for && { set_why "compile_require_again_for_refused is still refused by name"; return 0; }
+  set_why "compile_require_again_if_refused and compile_require_again_for_refused are not refused by name"
+  return 1
+}
+mutate_compiler_source "a file runs at a later require of it" \
+  "$LOADER_SRC" \
+  '          unless placed.has_key?(fn) || imported.has_key?(fn) || !Loader.loading_require?(info, node.as(Require))' \
+  '          unless placed.has_key?(fn) || imported.has_key?(fn)' \
+  -- check_require_again_refused
 
 # The load order decides which of two reopened definitions of one method runs: the later
 # import wins. Reversing the load order (@order) makes the earlier import win, so the

@@ -569,10 +569,10 @@ startup_string_check() {
     return 2
   fi
   if ! "$WORK/startup-mut$EXE" emit "$WORK_NATIVE/startup-only.iyi" "$WORK_NATIVE/startup.oracle.ll" > "$WORK/startup-mut.ir" 2>"$WORK/startup-mut.err"; then
-    # A string constant left out of the program's start is initialised at its read, which needs the prelude's
-    # once entry: the empty prelude's named refusal of it is the difference.
-    if [ -f "$WORK/startup.baseline" ] && grep -q '__iyi_once is not declared in the module' "$WORK/startup-mut.err"; then
-      echo 'decisive: STARTUP_ONLY is initialised at its read (__iyi_once refused)'
+    # A string constant left out of the program's start is initialised at its read, which needs the program's once
+    # entry: the empty prelude's (`__crystal_once`, lower/const.iyi run_once) named refusal of it is the difference.
+    if [ -f "$WORK/startup.baseline" ] && grep -q '__crystal_once is not declared in the module' "$WORK/startup-mut.err"; then
+      echo 'decisive: STARTUP_ONLY is initialised at its read (__crystal_once refused)'
       return 1
     fi
     echo 'INVALID: startup-string fixture did not lower'

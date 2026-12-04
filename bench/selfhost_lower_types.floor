@@ -11,6 +11,7 @@ src/compiler/codegen/codegen.iyi 16
 src/compiler/command/daemon.iyi 4
 src/compiler/command/driver.iyi 7
 src/compiler/command/execute.iyi 2
+src/compiler/command/test_runner.iyi 4
 src/compiler/compiler.iyi 5
 src/compiler/foundation/enums.iyi 4
 src/compiler/foundation/errors.iyi 2

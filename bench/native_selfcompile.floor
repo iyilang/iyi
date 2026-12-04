@@ -11,6 +11,7 @@ src/compiler/codegen/codegen.iyi parse
 src/compiler/command/daemon.iyi parse
 src/compiler/command/driver.iyi parse
 src/compiler/command/execute.iyi parse
+src/compiler/command/test_runner.iyi parse
 src/compiler/compiler.iyi parse
 src/compiler/foundation/enums.iyi semantic
 src/compiler/foundation/errors.iyi semantic

@@ -38,9 +38,10 @@ src/compiler/backend/llvm/translate.iyi 0
 src/compiler/backend/native.iyi 6
 src/compiler/codegen/codegen.iyi 258
 src/compiler/command/daemon.iyi 79
-src/compiler/command/driver.iyi 204
-src/compiler/command/execute.iyi 11
-src/compiler/compiler.iyi 55
+src/compiler/command/driver.iyi 218
+src/compiler/command/execute.iyi 15
+src/compiler/command/test_runner.iyi 19
+src/compiler/compiler.iyi 56
 src/compiler/foundation/enums.iyi 12
 src/compiler/foundation/errors.iyi 13
 src/compiler/foundation/location.iyi 35
@@ -126,7 +127,7 @@ src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 33
 src/compiler/macros/confinement.iyi 27
 src/compiler/macros/engine.iyi 41
-src/compiler/macros/interpreter.iyi 80
+src/compiler/macros/interpreter.iyi 81
 src/compiler/macros/macro_parser.iyi 23
 src/compiler/macros/methods.iyi 24
 src/compiler/macros/site_scan.iyi 44
@@ -206,7 +207,7 @@ src/compiler/semantic/inline_macros.iyi 35
 src/compiler/semantic/instance_vars.iyi 92
 src/compiler/semantic/lib_call.iyi 39
 src/compiler/semantic/literal_expander.iyi 71
-src/compiler/semantic/macro_bindings.iyi 9
+src/compiler/semantic/macro_bindings.iyi 10
 src/compiler/semantic/main_visitor.iyi 539
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 74
@@ -383,8 +384,8 @@ src/std/parallel.iyi 28
 src/std/password.iyi 24
 src/std/path.iyi 74
 src/std/png.iyi 130
-src/std/process.iyi 116
-src/std/process.iyi@windows 118
+src/std/process.iyi 118
+src/std/process.iyi@windows 120
 src/std/qpack.iyi 0
 src/std/quic.iyi 0
 src/std/random.iyi 72

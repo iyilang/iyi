@@ -115,6 +115,9 @@ pub class Parser < Lexer
   property calls_initialize : Bool
   property calls_previous_def : Bool
   property uses_block_arg : Bool
+  # A def whose body reads `@type` inside a macro expression (hosted parser.cr 1838-1839); the def is
+  # then copied onto each subtype a virtual call reaches (method_lookup.iyi lookup_virtual).
+  property is_macro_def : Bool
   property block_arg_name : String?
   property unclosed_stack : Array(Unclosed)
   @heredocs : Array(PendingHeredoc)
@@ -154,6 +157,7 @@ pub class Parser < Lexer
     @calls_initialize = false
     @calls_previous_def = false
     @uses_block_arg = false
+    @is_macro_def = false
     @block_arg_name = nil
     @unclosed_stack = [] of Unclosed
     @heredocs = [] of PendingHeredoc
@@ -1236,6 +1240,7 @@ pub class Parser < Lexer
     when TokenKind::OP_AT_LSQUARE
       parse_annotation
     when TokenKind::INSTANCE_VAR
+      @is_macro_def = true if @in_macro_expression && @token.value == "@type"
       parse_instance_var_or_type_decl
     when TokenKind::CLASS_VAR
       parse_class_var_or_type_decl
@@ -4818,6 +4823,7 @@ pub class Parser < Lexer
     @calls_previous_def = false
     @uses_block_arg = false
     @block_arg_name = nil
+    @is_macro_def = false
   end
 
   # A read of the def's block parameter by its name: the def keeps the parameter and a block passed to it
@@ -4981,7 +4987,7 @@ pub class Parser < Lexer
 
     @def_nest = @def_nest - 1
 
-    node = Def.new(name, params, body, receiver, block_param, return_type, false, is_abstract, splat_index, double_splat, free_vars)
+    node = Def.new(name, params, body, receiver, block_param, return_type, @is_macro_def, is_abstract, splat_index, double_splat, free_vars)
     node.at(location).at_end(end_location)
     set_visibility(node)
     node

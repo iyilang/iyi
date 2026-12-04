@@ -1,0 +1,70 @@
+# A def whose body reads `@type` in a macro is copied onto each subclass a virtual call reaches (hosted
+# method_lookup.cr 526-569), so the macro expands for that subclass: `tag` is 2 below Base and 1 on Base itself,
+# `width` is the size of the receiver's own name. A subclass with its own `tag` keeps it. The marks are 1 (Base
+# through Base+), 2 (Kid through Base+), 8 (Grandkid's name through Base+), 5 (Own), 2 (Kid through Kid+), 3 (Kid's
+# name on a concrete Kid): 1285223 & 255 = 103 (bench/selfhost_pipeline_exercise.sh, section 4k).
+@[Unsafe("the C entry takes argc and argv, which the compiler does not check")]
+class Base
+  def tag : Int32
+    {% if @type < Base %}
+      2
+    {% else %}
+      1
+    {% end %}
+  end
+
+  def width : Int32
+    {{ @type.name.size }}
+  end
+end
+
+class Kid < Base
+end
+
+class Grandkid < Kid
+end
+
+class Own < Base
+  def tag : Int32
+    5
+  end
+end
+
+class Trace
+  @@digits : Int32 = 0
+
+  def self.mark(step : Int32) : Nil
+    @@digits = @@digits &* 10 &+ step
+    nil
+  end
+
+  def self.digits : Int32
+    @@digits
+  end
+end
+
+# A class variable declared `Base` holds a Base+, so a call on what it reads dispatches virtually.
+class Slot
+  @@base : Base = Base.new
+  @@kid : Kid = Kid.new
+
+  def self.base(value : Base) : Base
+    @@base = value
+    @@base
+  end
+
+  def self.kid(value : Kid) : Kid
+    @@kid = value
+    @@kid
+  end
+end
+
+fun main(argc : Int32, argv : UInt8**) : Int32
+  Trace.mark(Slot.base(Base.new).tag)
+  Trace.mark(Slot.base(Kid.new).tag)
+  Trace.mark(Slot.base(Grandkid.new).width)
+  Trace.mark(Slot.base(Own.new).tag)
+  Trace.mark(Slot.kid(Kid.new).tag)
+  Trace.mark(Kid.new.width)
+  Trace.digits
+end

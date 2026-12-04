@@ -253,6 +253,12 @@ pub class MethodLookup
   # matches go ahead of the matches collected so far. The result covers when any
   # match exists. Subtypes' parents are not walked (the hosted walk is over their
   # included modules, which the port does not record yet).
+  #
+  # A subtype with no match of its own, when a base match is a macro def (its body
+  # reads `@type` in a macro), gets a copy of each def its full lookup finds, owned
+  # by the subtype, so `@type` expands for that subtype (hosted method_lookup.cr
+  # 526-569). The copies are added to the subtypes after the walk, so a later
+  # lookup, virtual or concrete, finds them as the subtype's own defs.
   def self.lookup_virtual(receiver : VirtualType, ts : TypeSystem, signature : CallSignature) : Matches
     base = receiver.base_type
     return Matches.new([] of Match, false) if !base.is_a?(ModuleType)
@@ -263,6 +269,7 @@ pub class MethodLookup
     return Matches.new(base_found.matches, false) if !base_module.abstract? && !covers
 
     matches = [] of Match
+    copies = [] of {ModuleType, Def}
     base_found.matches.each do |m|
       matches << m
     end
@@ -273,6 +280,10 @@ pub class MethodLookup
       sub_owner = virtual_of(sub_module)
       sub_found = lookup_without_parents(sub_module, ts, signature, sub_owner, sub_module, [] of Match)
       return sub_found if sub_found.error
+      if sub_found.empty? && base_found.matches.any? { |m| m.definition.macro_def }
+        sub_found = copy_macro_defs(sub_module, ts, signature, sub_owner, copies)
+        return sub_found if sub_found.error
+      end
       if !sub_module.abstract? && !covers && !sub_found.cover_all?
         return Matches.new(sub_found.matches, false)
       end
@@ -287,7 +298,31 @@ pub class MethodLookup
         matches = joined
       end
     end
+    copies.each do |copy|
+      copy[0].add_def(copy[1])
+    end
     Matches.new(matches, !matches.empty?)
+  end
+
+  # The matches of *signature* on *sub* through its parents, each def copied with
+  # *sub* as its owner and recorded in *copies* to be added after the walk. A
+  # generic instance's copy goes onto its generic type, where the instance's
+  # lookup finds it.
+  def self.copy_macro_defs(sub : ModuleType, ts : TypeSystem, signature : CallSignature, sub_owner : Type, copies : Array({ModuleType, Def})) : Matches
+    full = lookup_matches(sub, ts, signature, sub_owner, sub, [] of Match)
+    return full if full.error
+    change_owner : Type = sub
+    change_owner = sub.as(GenericInstanceType).generic_type if sub.is_a?(GenericInstanceType)
+    copied = [] of Match
+    full.matches.each do |m|
+      cloned = m.definition.clone
+      if change_owner.is_a?(ModuleType)
+        sub.program.copy_def_owner(m.definition, cloned)
+        copies << {change_owner.as(ModuleType), cloned}
+      end
+      copied << Match.new(cloned, m.arg_types, sub, m.defining, m.exact, m.named_arg_types, m.declared, m.bound)
+    end
+    Matches.new(copied, CallCover.all?(signature, copied))
   end
 
   # The matches of *signature* on a receiver of any form. A union receiver is one

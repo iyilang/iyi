@@ -68,6 +68,12 @@ def analyse(source : String, filename : String, prelude : String? = nil) : Analy
   prog = SemanticProgram.new
   ts = TypeSystem.new(prog)
   tl = TopLevelVisitor.new(prog)
+  # The fixture and its prelude share one scope; each file names it as its import table, as the pipeline's
+  # declare_unit does, so a diagnostic that reads a def's restriction in its own file finds the table.
+  files.each do |file|
+    prog.file_imports[file] = prog.current_imports
+    prog.file_import_defs[file] = prog.current_import_defs
+  end
   root.accept(tl)
   tl.finish
   prog.resolve_declared_types

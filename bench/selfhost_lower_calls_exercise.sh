@@ -295,12 +295,14 @@ super_refusal_checks() {
   "$driver" lower "$(native_path "$fixture")" "$WORK_NATIVE/super_default.oracle.ll" > "$WORK/super_default.out" 2> "$WORK/super_default.err" || return 1
   summary_check "$WORK/super_default.out" || return $?
 
+  # previous_def is typed (main_visitor visit_previous_def) and lowered as a call; one in a def that redefined
+  # nothing is refused at typing with hosted's text (call.cr:1117-1119).
   fixture="$REPO/bench/fixtures/lowcallwait_previous_def_refused.iyi"
   if "$driver" emit "$(native_path "$fixture")" "$WORK_NATIVE/lowcall_super.oracle.ll" > "$WORK/previous_def.out" 2> "$WORK/previous_def.err"; then
     echo "  previous_def: port unexpectedly accepted"
     return 1
   fi
-  grep -Fq "previous_def" "$WORK/previous_def.err" || return 1
+  grep -Fq "there is no previous definition of 'size'" "$WORK/previous_def.err" || return 1
 
   fixture="$REPO/bench/fixtures/lowcallwait_super_argument_dispatch.iyi"
   if "$driver" emit "$(native_path "$fixture")" "$WORK_NATIVE/lowcall_super.oracle.ll" > "$WORK/super_args.out" 2> "$WORK/super_args.err"; then
@@ -1515,8 +1517,10 @@ else
     '      if arms.matches.size > 1' '      if false' -- super_check || status=1
   prove_mutation "an expansion call dispatches on self" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    if node.expansion && node.obj.nil?' '    if false' -- super_check || status=1
-  prove_mutation "lowering refuses super as previous_def" "$REPO/src/compiler/lower/call.iyi" \
-    '  if node.previous_def?' '  if node.previous_def? || node.super?' -- super_check src/compiler/lower/pending.iyi '^lower: visit\(previous_def \(hosted call\.cr: lookup_previous_def_matches\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+  # The lowering no longer refuses previous_def (it is typed and lowered as a call); a super refused at lowering is
+  # proved through the refusal that remains for super there.
+  prove_mutation "lowering refuses super with no instance self" "$REPO/src/compiler/lower/call.iyi" \
+    '  if node.obj.nil? && node.super? && low.current_context.vars["self"]?.nil?' '  if node.obj.nil? && node.super?' -- super_check src/compiler/lower/pending.iyi "^lower: visit\\(super with no instance self \\(hosted call\\.cr:30: a super call's owner is the scope\\)\\) \\(hosted codegen\\.cr\\) is not ported yet\$" || status=1
 fi
 if [ -e "$WORK/super.invalid" ]; then
   echo "  FAIL: a super mutation did not compile; no behavioral detection was proved"

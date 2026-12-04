@@ -3464,12 +3464,29 @@ pub class SemanticProgram < NonGenericModuleType
     found.full_name
   end
 
+  # The type a written *path* names. Hosted lookup_path (path_lookup.cr:53-58) does not find an item after the first
+  # that is private, and every type position then refuses the path (Path#raise_undefined_constant,
+  # call_error.cr:51-63), so a path the program wrote that reaches one is refused here, once for every position
+  # (`private_path_error?`). A path the compiler made (no location, or a definition probe's) is not checked.
   def lookup_type_path?(path : Path, current_type : ModuleType) : Type?
+    found = lookup_type_path_any?(path, current_type)
+    return nil if found.nil?
+    if path.names.size > 1 && !path.iyi_synthetic && path.location
+      if message = private_path_error?(path, current_type)
+        return nil if @total_mode
+        raise message
+      end
+    end
+    found
+  end
+
+  # The type *path* names, private items after the first included.
+  def lookup_type_path_any?(path : Path, current_type : ModuleType) : Type?
     # A metaclass resolves names in its instance type's scope.
     if current_type.is_a?(MetaclassType)
       instance = current_type.as(MetaclassType).instance_type
       if instance.is_a?(ModuleType)
-        return lookup_type_path?(path, instance.as(ModuleType))
+        return lookup_type_path_any?(path, instance.as(ModuleType))
       end
     end
     if path.global
@@ -3550,17 +3567,29 @@ pub class SemanticProgram < NonGenericModuleType
   # included. That type, when an item after the first is private (`A::Inn` for `private class Inn`); nil otherwise.
   def private_path_target?(path : Path, current_type : ModuleType) : Type?
     return nil if path.names.size < 2
-    target = lookup_type_path?(path, current_type)
+    target = lookup_type_path_any?(path, current_type)
     return nil if target.nil?
     names = [path.names[0]]
     i = 1
     while i < path.names.size
       names << path.names[i]
-      item = lookup_type_path?(Path.new(names.dup, path.global), current_type)
+      item = lookup_type_path_any?(Path.new(names.dup, path.global), current_type)
       return target if item && item.private?
       i += 1
     end
     nil
+  end
+
+  # The refusal of a path that reaches a private item after its first (private_path_target?), or nil. Hosted
+  # call_error.cr:57-63: a module unit's unmarked item is closed by R-2's wall, any other by `private`.
+  def private_path_error?(path : Path, current_type : ModuleType) : String?
+    hidden = private_path_target?(path, current_type)
+    return nil if hidden.nil?
+    unit = hidden.namespace
+    if unit.is_a?(ModuleType) && unit.as(ModuleType).iyi_unit
+      return iyi_not_exported(unit.as(ModuleType), hidden.to_s, path.names.last, current_type)
+    end
+    "private constant #{hidden.to_s} referenced"
   end
 
   # Both lookups follow the same path; only the treatment of a miss differs.

@@ -940,33 +940,55 @@ body_prove prove_mutation "every def a macro writes takes its call's visibility"
 body_prove prove_mutation_all "a call a macro writes takes its call's visibility" "$REPO/src/compiler/syntax/parser.iyi" \
   'check_type_declaration { set_visibility(parse_var_or_call(location)) }' \
   'check_type_declaration { parse_var_or_call(location) }' -- visibility_at_expected bodies_visibility_private_property.iyi || status=1
-# Type checks, as hosted: a private type or constant reached through its namespace's path
-# (path_lookup.cr:118-126, call_error.cr:51-63), an undefined method on a virtual receiver
-# (call_error.cr:1611-1626), Object's macros in a module's body (call.cr:1226-1230), a bare
-# undefined name, and previous_def (call.cr:1113-1141). Each refusal fixture is refused by
-# hosted and by the port with hosted's message; the allowed fixture builds with both and the
-# port's program prints what hosted's prints. `with ... yield` parses as hosted and is refused
-# by name, where hosted runs it. The port's compiler is the visibility section's build.
+# Type checks, as hosted: a private type or constant reached through its namespace's path, in
+# every type position (path_lookup.cr:118-126, call_error.cr:51-63), an undefined method on a
+# virtual receiver (call_error.cr:1611-1626), Object's macros in a module's body
+# (call.cr:1226-1230), a bare undefined name, and previous_def (call.cr:1113-1141). Each refusal
+# fixture is refused by hosted and by the port with hosted's message; the allowed fixture builds
+# with both and the port's program prints what hosted's prints. Each fixture of the named rows
+# is refused by the port by name, where hosted runs it to the output given, builds it (`-`: its
+# program overflows its stack) or refuses it (`!`). The port's compiler is the visibility
+# section's build.
 TYPECHECK_ROWS="$WORK/typecheck_rows.tsv"
 cat > "$TYPECHECK_ROWS" <<'ROWS'
 bodies_private_type_path.iyi	private constant TcHidden::Inn referenced
 bodies_private_const_path.iyi	private constant TcConsts::LIMIT referenced
 bodies_private_type_macro.iyi	private constant TcMade::Inn referenced
+bodies_private_pos_decl.iyi	private constant TcPos::Inn referenced
+bodies_private_pos_decl_uncalled.iyi	private constant TcPos::Inn referenced
+bodies_private_pos_return.iyi	private constant TcPos::Inn referenced
+bodies_private_pos_ivar.iyi	private constant TcPos::Inn referenced
+bodies_private_pos_cvar.iyi	private constant TcPos::Inn referenced
+bodies_private_pos_getter.iyi	private constant TcPos::Inn referenced
+bodies_private_pos_super.iyi	private constant TcPos::Inn referenced
+bodies_private_pos_include.iyi	private constant TcPos::Mod referenced
+bodies_private_pos_alias.iyi	private constant TcPos::Inn referenced
+bodies_private_pos_proc.iyi	private constant TcPos::Inn referenced
+bodies_private_pos_block.iyi	private constant TcPos::Inn referenced
+bodies_private_pos_alias_decl.iyi	private constant TcPosMod::N referenced
 bodies_visibility_unit/outside_type.iyi	App::HiddenType does not export App::HiddenType::Inner. Only what a module marks `pub` is reachable from outside it — see SPEC.md R-2
+bodies_visibility_unit/outside_alias.iyi	App::HiddenType does not export App::HiddenType::Num. Only what a module marks `pub` is reachable from outside it — see SPEC.md R-2
 bodies_visibility_unit/inside_type.iyi	App::Selftype does not export App::Selftype::Inner, and a qualified name reaches only what a module exports, from inside it too: write `Inner` here, or mark it `pub` — see SPEC.md R-2
 bodies_undefined_virtual.iyi	undefined method 'zzz' for TcBase (compile-time type is TcBase+)
+bodies_undefined_virtual_abstract.iyi	undefined method 'zzz' for TcAbsK (compile-time type is TcAbsBase+)
 bodies_undefined_virtual_metaclass.iyi	undefined method 'zzz' for TcMetaBase.class (compile-time type is TcMetaBase+.class)
 bodies_module_getter_private.iyi	private method 'mv' called for TcGetMod
 bodies_module_getter_generic.iyi	private method 'mv' called for TcGenMod(T)
 bodies_undefined_bare.iyi	undefined local variable or method 'undefined_thing' for TcBare
 bodies_previous_def_private_new.iyi	private method 'initialize' called for TcPrevNew
 bodies_previous_def_none.iyi	there is no previous definition of 'p'
+bodies_previous_def_outside.iyi	can't use 'previous_def' outside method
 ROWS
 TYPECHECK_ALLOWED=bodies_type_checks_allowed.iyi
-TYPECHECK_ALLOWED_OUTPUT="$(printf '%s\n' 5 12 7 8 9 10022 10060 1016)"
-TYPECHECK_WITH=bodies_with_yield.iyi
-TYPECHECK_WITH_OUTPUT=1
-TYPECHECK_WITH_REFUSAL="not ported: with ... yield (hosted call.cr with_scope: the block's receiverless calls and macros are looked up in the scope first, and codegen passes the scope as their receiver)"
+TYPECHECK_ALLOWED_OUTPUT="$(printf '%s\n' 5 12 7 8 9 10022 10060 1016 5 11 108 203 307 393 6 s 1005 11)"
+TYPECHECK_NAMED="$WORK/typecheck_named.tsv"
+cat > "$TYPECHECK_NAMED" <<'ROWS'
+bodies_with_yield.iyi	1	not ported: with ... yield (hosted call.cr with_scope: the block's receiverless calls and macros are looked up in the scope first, and codegen passes the scope as their receiver)
+bodies_previous_def_block.iyi	3	not ported: previous_def inside a block (hosted call.cr enclosing_def types it through the enclosing def)
+bodies_previous_def_proc.iyi	1	not ported: previous_def inside a proc literal (hosted call.cr enclosing_def types it through the enclosing def)
+bodies_previous_def_forwards.iyi	-	not ported: previous_def through a default-argument expansion that forwards its arguments (hosted default_arguments.cr: the expansion calls the def by name, and that reaches the newest def, not the previous one)
+bodies_previous_def_named_mismatch.iyi	!	not ported: previous_def with named arguments the previous def does not match (hosted call.cr:1128-1130 raise_matches_not_found)
+ROWS
 
 echo
 echo "== Type checks: hosted's refusals and acceptances"
@@ -978,14 +1000,24 @@ while IFS=$'\t' read -r rel message; do
     status=1
   fi
 done < "$TYPECHECK_ROWS"
-for row in "$TYPECHECK_ALLOWED:$TYPECHECK_ALLOWED_OUTPUT" "$TYPECHECK_WITH:$TYPECHECK_WITH_OUTPUT"; do
-  if ! hosted_output="$("$IYI" run "$(native_path "$VISIBILITY_FIXTURES/${row%%:*}")" 2> "$WORK/typecheck.hosted.err")" ||
-     [ "$hosted_output" != "${row#*:}" ]; then
-    echo "  FAIL: hosted did not run ${row%%:*} to its output"
+if ! hosted_output="$("$IYI" run "$(native_path "$VISIBILITY_FIXTURES/$TYPECHECK_ALLOWED")" 2> "$WORK/typecheck.hosted.err")" ||
+   [ "$hosted_output" != "$TYPECHECK_ALLOWED_OUTPUT" ]; then
+  echo "  FAIL: hosted did not run $TYPECHECK_ALLOWED to its output"
+  cat "$WORK/typecheck.hosted.err"
+  status=1
+fi
+while IFS=$'\t' read -r rel expected message; do
+  case "$expected" in
+    -) "$IYI" build --no-codegen "$(native_path "$VISIBILITY_FIXTURES/$rel")" > "$WORK/typecheck.hosted.err" 2>&1 ;;
+    !) ! "$IYI" build --no-codegen "$(native_path "$VISIBILITY_FIXTURES/$rel")" > "$WORK/typecheck.hosted.err" 2>&1 ;;
+    *) hosted_output="$("$IYI" run "$(native_path "$VISIBILITY_FIXTURES/$rel")" 2> "$WORK/typecheck.hosted.err")" &&
+         [ "$hosted_output" = "$expected" ] ;;
+  esac || {
+    echo "  FAIL: hosted did not take $rel as its row says ($expected)"
     cat "$WORK/typecheck.hosted.err"
     status=1
-  fi
-done
+  }
+done < "$TYPECHECK_NAMED"
 # The functions of the defs previous_def reaches: one ' after the name per later def (codegen/ast.cr:36-40), as
 # hosted's IR defines them for the allowed fixture.
 previous_def_names() {
@@ -1002,21 +1034,25 @@ else
   status=1
 fi
 
-# typecheck_at_expected [fixture]: the port matches hosted on the one fixture named, every
-# fixture without one (and refuses the `with ... yield` fixture by name).
+# typecheck_at_expected [pattern]: the port matches hosted on the fixtures the glob pattern names,
+# every fixture without one: refused with hosted's text, refused by name (the named rows), or built
+# to hosted's output (the allowed fixture).
 typecheck_at_expected() {
-  local only="${1:-}" rel message rc
+  local only="${1:-*}" rel expected message rc
   visibility_tool || return $?
   while IFS=$'\t' read -r rel message; do
-    [ -z "$only" ] || [ "$only" = "$rel" ] || continue
+    [[ "$rel" == $only ]] || continue
     rc=0
     visibility_refused "$rel" "$message" || rc=$?
     [ "$rc" -eq 0 ] || return "$rc"
   done < "$TYPECHECK_ROWS"
-  if [ -z "$only" ] || [ "$only" = "$TYPECHECK_WITH" ]; then
-    visibility_refused "$TYPECHECK_WITH" "$TYPECHECK_WITH_REFUSAL" || return $?
-  fi
-  if [ -z "$only" ] || [ "$only" = "$TYPECHECK_ALLOWED" ]; then
+  while IFS=$'\t' read -r rel expected message; do
+    [[ "$rel" == $only ]] || continue
+    rc=0
+    visibility_refused "$rel" "$message" || rc=$?
+    [ "$rc" -eq 0 ] || return "$rc"
+  done < "$TYPECHECK_NAMED"
+  if [[ "$TYPECHECK_ALLOWED" == $only ]]; then
     visibility_allowed "$TYPECHECK_ALLOWED" "$TYPECHECK_ALLOWED_OUTPUT" || return $?
   fi
 }
@@ -1044,7 +1080,7 @@ typecheck_previous_def_names() {
   fi
 }
 if typecheck_at_expected && typecheck_previous_def_names; then
-  echo "  the port refuses $(wc -l < "$TYPECHECK_ROWS" | tr -d ' ') fixtures with hosted's text, refuses $TYPECHECK_WITH by name, runs $TYPECHECK_ALLOWED as hosted does and names its previous_def functions as hosted"
+  echo "  the port refuses $(wc -l < "$TYPECHECK_ROWS" | tr -d ' ') fixtures with hosted's text, refuses $(wc -l < "$TYPECHECK_NAMED" | tr -d ' ') by name, runs $TYPECHECK_ALLOWED as hosted does and names its previous_def functions as hosted"
 else
   echo "  FAIL: the port's type checks differ from hosted's"
   status=1
@@ -1053,17 +1089,27 @@ body_prove prove_mutation "a private type after a path's first name is refused" 
   '      return target if item && item.private?' \
   '      return target if false' -- typecheck_at_expected bodies_private_type_path.iyi || status=1
 body_prove prove_mutation "a definition probe's own path to a private type is not the program's" "$MAIN_VISITOR" \
-  '    if !node.iyi_synthetic && (hidden = @program.private_path_target?(node, @current_type))' \
-  '    if hidden = @program.private_path_target?(node, @current_type)' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
+  '    if !node.iyi_synthetic && (message = @program.private_path_error?(node, @current_type))' \
+  '    if message = @program.private_path_error?(node, @current_type)' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a private constant after a path's first name is refused" "$REPO/src/compiler/semantic/top_level.iyi" \
   '      return target if item && item.private?' \
   '      return target if item && item.private? && !item.const?' -- typecheck_at_expected bodies_private_const_path.iyi || status=1
-body_prove prove_mutation "a unit's unmarked type reached through its path meets R-2's wall" "$MAIN_VISITOR" \
-  '        return refuse(node, iyi_not_exported(unit.as(ModuleType), hidden.to_s, node.names.last, @current_type))' \
-  '        nil' -- typecheck_at_expected bodies_visibility_unit/outside_type.iyi || status=1
+body_prove prove_mutation "a unit's unmarked type reached through its path meets R-2's wall" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return iyi_not_exported(unit.as(ModuleType), hidden.to_s, path.names.last, current_type)' \
+  '      nil' -- typecheck_at_expected bodies_visibility_unit/outside_type.iyi || status=1
+# One check on the program's type path lookup refuses a written path to a private item in every type position.
+body_prove prove_mutation "every type position refuses a path to a private item" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if path.names.size > 1 && !path.iyi_synthetic && path.location' \
+  '    if false' -- typecheck_at_expected 'bodies_private_pos_*' || status=1
+body_prove prove_mutation "a block parameter's type refuses a path to a private item at a call with a block" "$MAIN_VISITOR" \
+  '        if message = private_path_in_type?(restriction, writer_type)' \
+  '        if (message = private_path_in_type?(restriction, writer_type)) && false' -- typecheck_at_expected bodies_private_pos_block.iyi || status=1
 body_prove prove_mutation "a virtual receiver's undefined method names its base type" "$MAIN_VISITOR" \
-  '    owner = rec_type.as(VirtualType).base_type if rec_type.is_a?(VirtualType)' \
-  '    owner = rec_type' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
+  '      owner = virtual.base_type' \
+  '      owner = rec_type' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
+body_prove prove_mutation "an abstract virtual base's undefined method names its first concrete subtype" "$MAIN_VISITOR" \
+  '      if owner.abstract?' \
+  '      if false' -- typecheck_at_expected bodies_undefined_virtual_abstract.iyi || status=1
 body_prove prove_mutation "a virtual receiver's undefined method names its compile-time type" "$MAIN_VISITOR" \
   '    if obj_t.is_a?(UnionType) || obj_t.is_a?(VirtualType) || obj_t.is_a?(VirtualMetaclassType)' \
   '    if obj_t.is_a?(UnionType)' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
@@ -1085,9 +1131,34 @@ body_prove prove_mutation "previous_def types the def its enclosing def redefine
 body_prove prove_mutation "a def previous_def reaches is not a recursive call of the def that redefined it" "$MAIN_VISITOR" \
   '    key = key + "|redefines=#{redefined}" if redefined > 0' \
   '    nil' -- typecheck_at_expected bodies_previous_def_private_new.iyi || status=1
-body_prove prove_mutation_all "a def instance keeps the def its written def redefined" "$MAIN_VISITOR" \
-  '      instantiated_def.previous = target_def.previous' \
-  '      instantiated_def.previous = nil' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
+# The two places a def instance is made record the written def it came from; previous_def asks that def.
+body_prove prove_mutation "a dispatched call's def instance keeps its written def" "$MAIN_VISITOR" \
+  "$(printf '%s\n' '      # Hosted call.cr:702: the instance is typed with the written def as its untyped def (`previous_def`).' '      instantiated_def.origin = original_def')" \
+  '      nil' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
+body_prove prove_mutation "a call's def instance keeps its written def" "$MAIN_VISITOR" \
+  "$(printf '%s\n' '      instantiated_def.origin = original_def' '      defaults_bind_splat(original_def, instantiated_def, node.args)')" \
+  '      defaults_bind_splat(original_def, instantiated_def, node.args)' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
+body_prove prove_mutation "previous_def in a default-argument expansion asks the written def" "$MAIN_VISITOR" \
+  '    enclosing = current.origin || current' \
+  '    enclosing = current' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
+body_prove prove_mutation "previous_def matches the previous def with its named arguments and free variables" "$MAIN_VISITOR" \
+  '    match = previous_def_match(node, scope, previous)' \
+  '    match = nil' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
+body_prove prove_mutation "previous_def in a def that redefined nothing is refused" "$MAIN_VISITOR" \
+  '    previous = enclosing.previous' \
+  '    previous = enclosing.previous || enclosing' -- typecheck_at_expected bodies_previous_def_none.iyi || status=1
+body_prove prove_mutation "previous_def outside a def is refused" "$MAIN_VISITOR" \
+  "      refuse_call(node, \"can't use 'previous_def' outside method\")" \
+  '      refuse_call(node, "previous_def outside a def")' -- typecheck_at_expected bodies_previous_def_outside.iyi || status=1
+body_prove prove_mutation "previous_def inside a block or a proc literal is refused by name" "$MAIN_VISITOR" \
+  "$(printf '%s\n' '    if barrier = @super_barrier' '      refuse_call(node, "not ported: previous_def inside')" \
+  "$(printf '%s\n' '    if (barrier = @super_barrier) && false' '      refuse_call(node, "not ported: previous_def inside')" -- typecheck_at_expected 'bodies_previous_def_[bp]*' || status=1
+body_prove prove_mutation "previous_def through a forwarding expansion is refused by name" "$MAIN_VISITOR" \
+  '    if previous_def_forwards?(node, previous)' \
+  '    if false' -- typecheck_at_expected bodies_previous_def_forwards.iyi || status=1
+body_prove prove_mutation "previous_def with named arguments the previous def does not match is refused by name" "$MAIN_VISITOR" \
+  '    elsif node.named_args' \
+  '    elsif false' -- typecheck_at_expected bodies_previous_def_named_mismatch.iyi || status=1
 body_prove prove_mutation "a def previous_def reached is its own function" "$MAIN_VISITOR" \
   '      instance.next = current' \
   '      nil' -- typecheck_previous_def_names || status=1
@@ -1096,11 +1167,11 @@ body_prove prove_mutation "a def previous_def reached is named with one ' per la
   '    nil' -- typecheck_previous_def_names || status=1
 body_prove prove_mutation "with ... yield parses its scope" "$REPO/src/compiler/syntax/parser.iyi" \
   '          parse_yield_with_scope' \
-  '          parse_yield' -- typecheck_at_expected "$TYPECHECK_WITH" || status=1
+  '          parse_yield' -- typecheck_at_expected bodies_with_yield.iyi || status=1
 body_prove prove_mutation "a with scope that is a call ends at yield" "$REPO/src/compiler/syntax/parser.iyi" \
   '        return nil if @stop_on_yield > 0 && !next_comes_colon_space?' \
-  '        nil' -- typecheck_at_expected "$TYPECHECK_WITH" || status=1
+  '        nil' -- typecheck_at_expected bodies_with_yield.iyi || status=1
 body_prove prove_mutation "with ... yield is refused by name" "$MAIN_VISITOR" \
   '    if node.scope' \
-  '    if false' -- typecheck_at_expected "$TYPECHECK_WITH" || status=1
+  '    if false' -- typecheck_at_expected bodies_with_yield.iyi || status=1
 bodies_verdict

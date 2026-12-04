@@ -6,6 +6,8 @@ class Inner
   end
 end
 
+alias Num = Int32
+
 pub def open_one : Int32
   Inner.new.v + 1
 end

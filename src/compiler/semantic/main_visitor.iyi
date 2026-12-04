@@ -2225,7 +2225,7 @@ pub class MainVisitor < TypeNodeHost
       t = @program.lookup_type_path_any?(node.as(ClassDef).name, owner)
       collect_initializers(node.as(ClassDef).body, t.as(ModuleType), ivars, owners, cvars) if t.is_a?(ModuleType)
     elsif node.is_a?(ModuleDef)
-      t = @program.lookup_type_path?(node.as(ModuleDef).name, owner)
+      t = @program.lookup_type_path_any?(node.as(ModuleDef).name, owner)
       collect_initializers(node.as(ModuleDef).body, t.as(ModuleType), ivars, owners, cvars) if t.is_a?(ModuleType)
     elsif node.is_a?(Assign)
       collect_initializer(node.as(Assign).target, node.as(Assign).value, owner, ivars, owners, cvars)
@@ -3833,8 +3833,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # A definition's name resolves with private items included (hosted lookup_type_def_name_creating_modules,
-  # include_private: true), so reopening `A::Inn` of a private Inn is not refused. A reopened module arrives
-  # here too (unit assembly wraps module headers in ClassDef), so visit(ModuleDef) needs no such lookup.
+  # include_private: true), so reopening `A::Inn` of a private Inn is not refused.
   def visit(node : ClassDef) : Bool
     t = @program.lookup_type_path_any?(node.name, @current_type)
     # Unit assembly uses ClassDef wrappers for module headers. Hosted
@@ -3857,7 +3856,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : ModuleDef) : Bool
-    t = @program.lookup_type_path?(node.name, @current_type)
+    t = @program.lookup_type_path_any?(node.name, @current_type)
     if t && t.is_a?(ModuleType)
       old_type = @current_type
       @current_type = t.as(ModuleType)

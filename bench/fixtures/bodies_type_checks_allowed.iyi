@@ -55,7 +55,7 @@ class TcReopen
   end
 
   def self.run : Int32
-    Inn.new.more + Mod.extra + TcReopen.new.inc
+    Inn.new.more + Mod.extra + TcReopen.new.inc + Mod.cx + TcReopen.new.iv
   end
 end
 
@@ -75,6 +75,22 @@ module TcReopen::Mod
 
   def inc : Int32
     100
+  end
+end
+
+# A module definition written inside another type, with its own initializers.
+class TcReopenHolder
+  module ::TcReopen::Mod
+    @@c = 20
+    @iv : Int32 = 50
+
+    def self.cx : Int32
+      mm + @@c
+    end
+
+    def iv : Int32
+      @iv
+    end
   end
 end
 

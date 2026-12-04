@@ -1071,10 +1071,10 @@ body_prove prove_mutation "a virtual metaclass receiver's undefined method names
   '    if obj_t.is_a?(UnionType) || obj_t.is_a?(VirtualType) || obj_t.is_a?(VirtualMetaclassType)' \
   '    if obj_t.is_a?(UnionType) || obj_t.is_a?(VirtualType)' -- typecheck_at_expected bodies_undefined_virtual_metaclass.iyi || status=1
 body_prove prove_mutation "a module's body expands Object's macros" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    if scope_instance.is_a?(ModuleType) && hosted_module?(scope_instance.as(ModuleType))' \
+  '    if scope_instance.is_a?(NonGenericModuleType) || scope_instance.is_a?(GenericModuleType) || scope_instance.is_a?(TraitType)' \
   '    if false' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a private getter a module writes is refused with a receiver" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    if scope_instance.is_a?(ModuleType) && hosted_module?(scope_instance.as(ModuleType))' \
+  '    if scope_instance.is_a?(NonGenericModuleType) || scope_instance.is_a?(GenericModuleType) || scope_instance.is_a?(TraitType)' \
   '    if false' -- typecheck_at_expected bodies_module_getter_private.iyi || status=1
 body_prove prove_mutation "a bare undefined name may have meant a local variable" "$MAIN_VISITOR" \
   '      bare = args.empty? && !call_node.has_parentheses && name != "and" && name != "or" && name != "not"' \

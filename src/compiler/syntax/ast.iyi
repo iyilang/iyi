@@ -1478,7 +1478,8 @@ pub class Generic < ASTNode
     None
     Question
     Bang
-    Bracket # T[N], StaticArray(T, N) as written
+    Bracket  # T[N], StaticArray(T, N) as written
+    Asterisk # T*, Pointer(T) as written
   end
 
   property name : ASTNode

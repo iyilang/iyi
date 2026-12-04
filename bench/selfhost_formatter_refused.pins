@@ -227,6 +227,10 @@ bench/fixtures/native_copy_fill/benchmark.iyi
 bench/fixtures/native_elf/addr_main.iyi
 bench/fixtures/native_obj/extern_globals.iyi
 bench/fixtures/native_obj/macho/narrow_access.iyi
+bench/fixtures/native_opt_pipeline/release.iyi
+bench/fixtures/native_opt_pipeline/tier.iyi
+bench/fixtures/native_speed/workloads/escape.iyi
+bench/fixtures/native_speed/workloads/trees.iyi
 bench/fixtures/pipeline_extern_union.iyi
 bench/fixtures/pipeline_forall_new.iyi
 bench/fixtures/pipeline_forall_new_broken.iyi

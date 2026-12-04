@@ -741,8 +741,8 @@ run_fixture_proof "a macro body's formatter writes its nested markers unescaped"
   "bench/fixtures/formatter_macro_def.fixture"
 
 run_fixture_proof "a macro definition takes no blank line around it" \
-  "    when Def, ClassDef, LibDef, TraitDef, EnumDef, ImplDef, Macro" \
-  "    when Def, ClassDef, LibDef, TraitDef, EnumDef, ImplDef" \
+  "    when Def, ClassDef, LibDef, CStructOrUnionDef, TraitDef, EnumDef, ImplDef, Macro" \
+  "    when Def, ClassDef, LibDef, CStructOrUnionDef, TraitDef, EnumDef, ImplDef" \
   "bench/fixtures/formatter_macro_def.fixture"
 
 run_fixture_proof "a macro body's text is parsed without the variables in scope" \
@@ -1395,6 +1395,10 @@ run_fixture_proof "a begin block loses its end" \
   "      write(\"begin\")
       has_begin = true" \
   "      write(\"begin\")" \
+  "$LM"
+run_fixture_proof "a C struct takes no blank line around it" \
+  "    when Def, ClassDef, LibDef, CStructOrUnionDef, TraitDef, EnumDef, ImplDef, Macro" \
+  "    when Def, ClassDef, LibDef, TraitDef, EnumDef, ImplDef, Macro" \
   "$LM"
 # A wrapped operand's column is 2 at column 0 inside an argument list or an assigned value (`column == 0 ? 2`), as
 # hosted's; no input reaches it there (every such operand starts at an indent of at least 2), so it has no proof.

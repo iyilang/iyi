@@ -1897,6 +1897,19 @@ literal_read_check() {
 }
 prove_mutation "a literal constant a fun body not lowered yet reads leaves the fun's mark unsettled" "$REPO/src/compiler/lower/const.iyi" \
   '    return folded_value_raises?(low, c) ? 2 : 0' '    return 2' -- literal_read_check || status=1
+# A fun the main code calls before its definition is lowered (later_lit) was declared at that call: the deferred-fun path
+# reuses the declaration as hosted codegen_fun does (fun.cr:717-725), so defining it afresh panics by its name.
+redeclared_fun_check() {
+  local rc=0
+  cross_core_check lowcross_defer_marks || rc=$?
+  if [ "$rc" -eq 2 ] && grep -Fq "a function or global named later_lit already exists" "$WORK/lowcross_defer_marks.cross.$CROSS_TARGET.err"; then
+    echo "decisive: the port panicked: a function or global named later_lit already exists"
+    return 1
+  fi
+  return "$rc"
+}
+prove_mutation "a deferred fun's body does not reuse the declaration an earlier call made" "$REPO/src/compiler/lower/lower.iyi" \
+  '    fn = declared_or_defined_fun(low, name, fun_def_type(low, rec, ret))' '    fn = low.module.define_function(name, fun_def_type(low, rec, ret))' -- redeclared_fun_check || status=1
 # The once entry is `__crystal_once` without the iyi prelude: one named otherwise is not in the module, and the port
 # refuses the read by that name.
 once_name_check() {

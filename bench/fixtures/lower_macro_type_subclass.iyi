@@ -43,28 +43,33 @@ class Trace
   end
 end
 
-# A class variable declared `Base` holds a Base+, so a call on what it reads dispatches virtually.
-class Slot
-  @@base : Base = Base.new
-  @@kid : Kid = Kid.new
-
-  def self.base(value : Base) : Base
-    @@base = value
-    @@base
+# The branches' classes merge to Base+ (Kid+ in kid_or_grandkid), so a call on the value dispatches virtually.
+def any_base(first : Bool, second : Bool, third : Bool) : Base
+  if first
+    Base.new
+  elsif second
+    Kid.new
+  elsif third
+    Grandkid.new
+  else
+    Own.new
   end
+end
 
-  def self.kid(value : Kid) : Kid
-    @@kid = value
-    @@kid
+def kid_or_grandkid(first : Bool) : Kid
+  if first
+    Kid.new
+  else
+    Grandkid.new
   end
 end
 
 fun main(argc : Int32, argv : UInt8**) : Int32
-  Trace.mark(Slot.base(Base.new).tag)
-  Trace.mark(Slot.base(Kid.new).tag)
-  Trace.mark(Slot.base(Grandkid.new).width)
-  Trace.mark(Slot.base(Own.new).tag)
-  Trace.mark(Slot.kid(Kid.new).tag)
+  Trace.mark(any_base(true, false, false).tag)
+  Trace.mark(any_base(false, true, false).tag)
+  Trace.mark(any_base(false, false, true).width)
+  Trace.mark(any_base(false, false, false).tag)
+  Trace.mark(kid_or_grandkid(true).tag)
   Trace.mark(Kid.new.width)
   Trace.digits
 end

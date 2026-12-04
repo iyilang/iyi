@@ -202,17 +202,25 @@ port_differs=0
 : >"$WORK/p_measured.txt"
 : >"$WORK/u_measured.txt"
 # The hosted reference of a fixture the hosted source checker refuses for a C fun is built from a copy of EVERY fixture
-# with the same @[Unsafe] header, so each sibling module the fixture imports is marked too, and so is each file the
-# fixtures require from compile_require_order/. Only the header is added, and not to a file whose first statement is
-# already its @[Unsafe] mark.
-mkdir -p "$WORK/marked/compile_require_order"
-for g in "$FIX"/*.iyi "$FIX"/compile_require_order/*.iyi; do
-  rel=${g#"$FIX"/}
-  if awk '!/^#/ && NF { found = 1; exit !/^@\[Unsafe\(/ } END { if (!found) exit 1 }' "$g"; then
-    cp "$g" "$WORK/marked/$rel"
+# with the same @[Unsafe] header, so each sibling module the fixture imports is marked too, and so is every file of each
+# directory a compile_* or cg_* fixture requires or imports from (`require "./<dir>/..."`, `import <dir>/...`, written
+# anywhere in it, a `{% if %}` branch too). Only the header is added, and not to a file whose first statement is already
+# its @[Unsafe] mark.
+mark_fixture() {
+  local rel=${1#"$FIX"/}
+  if awk '!/^#/ && NF { found = 1; exit !/^@\[Unsafe\(/ } END { if (!found) exit 1 }' "$1"; then
+    cp "$1" "$WORK/marked/$rel"
   else
-    { printf '@[Unsafe("fixture declares C functions for the runtime test")]\n'; cat "$g"; } >"$WORK/marked/$rel"
+    { printf '@[Unsafe("fixture declares C functions for the runtime test")]\n'; cat "$1"; } >"$WORK/marked/$rel"
   fi
+}
+mkdir -p "$WORK/marked"
+for g in "$FIX"/*.iyi; do mark_fixture "$g"; done
+for d in $(sed -n -e 's|^[[:space:]]*require "\./\([A-Za-z0-9_]*\)/.*|\1|p' -e 's|^[[:space:]]*import \([A-Za-z0-9_]*\)/.*|\1|p' \
+  "$FIX"/compile_*.iyi "$FIX"/cg_*.iyi | sort -u); do
+  [ -d "$FIX/$d" ] || continue
+  mkdir -p "$WORK/marked/$d"
+  for g in "$FIX/$d"/*.iyi; do mark_fixture "$g"; done
 done
 cp -R "$FIX/compile_search_roots" "$WORK/marked/" 2>/dev/null || true
 # The first refusal line of a build's log, with the checkout and the scratch copies written as <repo> and <marked>.
@@ -232,11 +240,12 @@ for f in "$FIX"/compile_*.iyi "$FIX"/cg_*.iyi; do
   # -Dgc_none, whose bump allocator needs no start.
   ref_gc=
   grep -q '^fun main' "$f" && ref_gc=-Dgc_none
-  # compile_require_order has no marked reference: an @[Unsafe] header above its requires ends the entry's header block
-  # at line 1, so hosted runs the imported module before the required files (that program is compile_require_order_mark).
+  # A fixture with a <name>_mark companion has no marked reference: an @[Unsafe] header above its requires ends the
+  # entry's header block at line 1, so hosted runs the imported module before the required files. The companion is that
+  # marked program, written as a fixture of its own (compile_require_order_mark, compile_require_late_mark).
   if "$IYI" build $ref_gc -o "$(native_path "$ref")" "$(native_path "$f")" >"$WORK/ref/$n.log" 2>&1; then
     ref_ok=1
-  elif [ "$n" != compile_require_order ] && IYI_PATH="$REPO_NATIVE/src$path_sep$(native_path "$FIX")" "$IYI" build $ref_gc -o "$(native_path "$ref")" "$WORK_NATIVE/marked/$n.iyi" >"$WORK/ref/$n.marked.log" 2>&1; then
+  elif [ ! -f "$FIX/${n}_mark.iyi" ] && IYI_PATH="$REPO_NATIVE/src$path_sep$(native_path "$FIX")" "$IYI" build $ref_gc -o "$(native_path "$ref")" "$WORK_NATIVE/marked/$n.iyi" >"$WORK/ref/$n.marked.log" 2>&1; then
     ref_ok=1
     ref_how="copy with @[Unsafe] header"
     marked_refs=$((marked_refs + 1))

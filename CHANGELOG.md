@@ -915,7 +915,11 @@
   same 14,080,847 bytes as before. On macOS arm64 that compile takes 19.7 %
   fewer instructions on the compile thread when the LLVM-built compiler does
   it (108.23 to 86.94 billion) and 24.1 % fewer when the self-built one does
-  (566.45 to 429.82 billion).
+  (566.45 to 429.82 billion). Two broken copies hold the walk in
+  `bench/native_regalloc_exercise.sh`: one that numbers a later word's
+  registers wrongly is rejected by the spill table on every host, and one
+  that ends a value before the end of a block it is live out of runs a
+  fixture wrong on macOS arm64.
 
 - **Whether a type holds a `Pointer` no longer depends on which type the
   unsafe check asks about first, and a spawn's reach of unsafe code is

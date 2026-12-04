@@ -56,6 +56,7 @@ CORPUS=(
   "bench/fixtures/formatter_heredoc_lines.fixture"
   "bench/fixtures/formatter_string_continuation.fixture"
   "bench/fixtures/formatter_when_values.fixture"
+  "bench/fixtures/formatter_lib_macro.fixture"
   "samples/iyi/calc.iyi"
   "samples/iyi/collections.iyi"
   "samples/iyi/derive.iyi"
@@ -305,6 +306,7 @@ sources.append("bench/fixtures/formatter_args_comments.fixture")
 sources.append("bench/fixtures/formatter_heredoc_lines.fixture")
 sources.append("bench/fixtures/formatter_string_continuation.fixture")
 sources.append("bench/fixtures/formatter_when_values.fixture")
+sources.append("bench/fixtures/formatter_lib_macro.fixture")
 sources = sorted(rel for rel in sources if planner.is_selfhost(rel))
 
 
@@ -1350,6 +1352,45 @@ run_fixture_proof "a line break after a when's comma is dropped" \
   "            if found_comment
               write_line unless found_comment" \
   "$WV"
+# Macro control in a lib body (formatter_lib_macro.fixture): a branch's text is read as a lib body, its funs without
+# a body, by a formatter that knows it is in a lib (`fun write(Int32, UInt8*, UInt64)`); a fun's `...`, `T*` as
+# written, a macro for's body and a C struct's fields that share a type.
+LM="bench/fixtures/formatter_lib_macro.fixture"
+run_fixture_proof "a lib's macro body is read as top-level code" \
+  "    nodes = @inside_lib > 0 ? parser.parse_lib_body : parser.parse" \
+  "    nodes = parser.parse" \
+  "$LM"
+run_fixture_proof "a lib's macro body is formatted as if outside the lib" \
+  "    formatter.inside_lib = @inside_lib" \
+  "    formatter.inside_lib = 0" \
+  "$LM"
+run_fixture_proof "a lib fun's parameter given only as a type is read as a name" \
+  "    if @inside_lib > 0 && @token.type != TokenKind::IDENT" \
+  "    if false" \
+  "$LM"
+run_fixture_proof "a fun's variadic ... is dropped" \
+  "    format_def_args(node.args, nil, nil, nil, false, node.varargs)" \
+  "    format_def_args(node.args, nil, nil, nil, false)" \
+  "$LM"
+run_fixture_proof "T* is written as a generic" \
+  "    if node.suffix == Generic::Suffix::Asterisk" \
+  "    if false" \
+  "$LM"
+prove_mutation "the parser does not mark T* as written" "$PARSER_SRC" \
+  "[type] of ASTNode, nil, Generic::Suffix::Asterisk)" \
+  "[type] of ASTNode)" \
+  -- check_fixture_mutation "$LM" || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+run_fixture_proof "a macro for's body is written as it was typed" \
+  "    format_macro_contents(node.body)" \
+  "    accept(node.body)" \
+  "$LM"
+run_fixture_proof "a C struct's fields that share a type are refused" \
+  "    if @token.type == TokenKind::OP_COMMA
+      @exp_needs_indent = false" \
+  "    if false
+      @exp_needs_indent = false" \
+  "$LM"
 # A wrapped operand's column is 2 at column 0 inside an argument list or an assigned value (`column == 0 ? 2`), as
 # hosted's; no input reaches it there (every such operand starts at an indent of at least 2), so it has no proof.
 echo "  $MUTATIONS_RUN mutation proofs run"

@@ -1,0 +1,40 @@
+# Macro control in a lib body (bench/selfhost_formatter_exercise.sh): a branch's text is formatted as
+# a lib body is, its funs declarations without a body.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+  {% if flag?(:win32) %}
+    fun getpid = GetCurrentProcessId : Int32
+    fun   write(Int32,UInt8*, UInt64) : Int64
+  {% elsif flag?(:darwin) %}
+    fun getpid : Int32
+  {% else %}
+    # The C library's own.
+    fun   getpid   :   Int32
+  {% end %}
+  {% unless flag?(:win32) %}
+    fun printf(format : UInt8*,   ...) : Int32
+    $errno   : Int32
+  {% end %}
+  {% for name in [:abs, :labs] %}
+    fun {{ name.id }}(x : Int32) : Int32
+  {% end %}
+  {% for i in [1, 2] %}
+    fun   twice(x : Int32) : Int32
+  {% end %}
+  {% if true %}
+    type Handle   =   Void**
+    struct Point
+      x,y : Int32
+    end
+  {% end %}
+  {{ "fun z : Int32".id }}
+end
+
+fun main_entry(argc : Int32, argv : UInt8**) : Int32
+  LibC.getpid
+  0
+end
+
+def pick : Int32.class
+  Int32
+end

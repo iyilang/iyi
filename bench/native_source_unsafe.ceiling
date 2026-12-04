@@ -17,8 +17,6 @@ compile_order_a
 compile_order_b
 compile_pointers
 compile_reopen_class
-compile_require_again_for_refused
-compile_require_again_if_refused
 compile_require_body_refused
 compile_require_late_mark
 compile_require_macro_if

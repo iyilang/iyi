@@ -11,6 +11,7 @@ module compiler/loader
 
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Require, Call, StringLiteral, MacroIf, MacroFor, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
+import compiler/semantic/inline_macros::{collect_local_names}
 import compiler/macros/engine::{MacroEngine}
 
 lib LibC
@@ -265,8 +266,9 @@ pub class Loader
   # `require` in a branch the target's flags do not pick is never loaded, and one in an `{% else %}` is. Taking
   # every `{% if %}`'s first branch instead loaded `iyi/chaos` and `iyi/chaos_points` into every program
   # (src/iyi/prelude.iyi, under `flag?(:iyi_chaos)`), and with them a second `Atomic#get` that no build without
-  # `-Diyi_chaos` has.
-  def self.collect_import_paths(node : ASTNode, into : Array(ImportEntry), engine : MacroEngine, filename : String, user_imports : Array(String)) : Nil
+  # `-Diyi_chaos` has. An expansion is parsed knowing `locals`, the locals declared above it in its body, as the
+  # hosted parser reads it in that body's scope (expand_inline_macro): `x = x &- 1` there assigns the local `x`.
+  def self.collect_import_paths(node : ASTNode, into : Array(ImportEntry), engine : MacroEngine, filename : String, user_imports : Array(String), locals : Array(String) = [] of String) : Nil
     if node.is_a?(ImportDecl)
       path = node.as(ImportDecl).path.join("/")
       into << ImportEntry.new(path, true)
@@ -285,7 +287,9 @@ pub class Loader
       if report.failure.nil? && !report.skipped
         text = report.output
         if text.bytesize > 0
-          collect_import_paths(Parser.new(text, filename).parse, into, engine, filename, user_imports)
+          scopes = [Set(String).new] of Set(String)
+          locals.each { |name| scopes[0].add(name) }
+          collect_import_paths(Parser.new(text, filename, nil, scopes).parse, into, engine, filename, user_imports, locals)
         end
       elsif node.is_a?(MacroIf)
         # The engine refused the site (a macro method it has not ported): what the loader did before, the
@@ -304,7 +308,8 @@ pub class Loader
       end
     elsif node.is_a?(Expressions)
       node.as(Expressions).expressions.each do |e|
-        collect_import_paths(e, into, engine, filename, user_imports)
+        collect_import_paths(e, into, engine, filename, user_imports, locals)
+        collect_local_names(e, locals)
       end
     elsif node.is_a?(ClassDef)
       collect_import_paths(node.as(ClassDef).body, into, engine, filename, user_imports)

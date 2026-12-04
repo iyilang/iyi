@@ -15,6 +15,7 @@ module compiler/compiler
 import compiler/syntax/ast::{ASTNode, Annotation, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, Arg, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, MacroIf, MacroFor, MacroExpression, MacroLiteral, Alias, ImplDef}
 import compiler/syntax/parser::{Parser}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
+import compiler/semantic/inline_macros::{InlineMacroLedger, splice_inline_sites}
 import compiler/semantic/top_level::{LinkAnnotationRecord, SemanticProgram, TopLevelVisitor, dir_of, normalize_path}
 import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
 import compiler/semantic/abstract_def_checker::{check_abstract_defs}
@@ -148,6 +149,14 @@ pub class Compiler
     normalizer = Normalizer.new(norm_prog)
     resolved_modules.each do |mod_info|
       mod_info.ast = mod_info.ast.transform(normalizer)
+    end
+    # A file's top-level macro sites (`{% if %}`/`{% else %}`/`{% begin %}`/`{% unless %}`, `{% for %}`, a statement
+    # `{{ }}`) are expanded where they are written, as hosted's top-level visitor expands them (top_level_visitor.cr
+    # visit(MacroIf), through expand_inline_macro), and as the typed pipeline splices them: the expansion's code runs
+    # in written order with the code around it, a `require` in it included, and its declarations are the program's.
+    norm_prog.macro_flags = flags
+    resolved_modules.each do |mod_info|
+      mod_info.ast = Compiler.expand_top_sites(mod_info.ast, mod_info.filename, norm_prog)
     end
     # 4. Semantic: extract declarations in topological order and type-check
     prog = SemanticProgram.new
@@ -766,6 +775,27 @@ pub class Compiler
     else
       cmd
     end
+  end
+
+  # The unit `ast` with each top-level macro site replaced by its expansion, recursively (splice_inline_sites), parsed
+  # in `filename` knowing the locals declared above it and normalised with `normalizer`, which numbers the file's
+  # temporaries. A site the macro engine refuses (a `{% raise %}`, `skip_file`, a macro method the engine has not
+  # ported) is refused by name: hosted stops at it, and leaving it unexpanded would drop its code from the program.
+  def self.expand_top_sites(ast : ASTNode, filename : String, normalizer : NormalizerProgram) : ASTNode
+    nodes = ast.is_a?(Expressions) ? ast.as(Expressions).expressions : [ast] of ASTNode
+    return ast unless nodes.any? { |n| n.is_a?(MacroIf) || n.is_a?(MacroFor) || n.is_a?(MacroExpression) }
+    first = InlineMacroLedger.sites.size
+    spliced = splice_inline_sites(nodes, "<Program>", filename, false, normalizer)
+    sites = InlineMacroLedger.sites
+    i = first
+    while i < sites.size
+      site = sites[i]
+      if reason = site.reason
+        raise "the top-level macro site at #{site.file}:#{site.line}:#{site.column} fails to expand: #{reason} (no IR is written)"
+      end
+      i = i + 1
+    end
+    Expressions.new(spliced)
   end
 
   # Sorts *node*'s top-level nodes: declarations into their lists, code that runs into *top_level*. With *marks*, a

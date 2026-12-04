@@ -64,6 +64,8 @@ pub struct CompilerConfig
   # `--release` was asked for: the program is compiled with the `release` compile-time flag set, as the hosted
   # compiler sets it, so `flag?(:release)` answers the same in both. A tier named by `-O 3` alone leaves it unset.
   property release : Bool
+  # Hosted compiler.cr:3731 adds each -D flag to the program's flags.
+  property flags : Array(String) = [] of String
 
   def initialize(
     @output_filename : String = "a.out",
@@ -304,7 +306,9 @@ pub class Compiler
   # phase. A refusal writes no output and records its phase and reason in `refusal`. The output is written at the link.
   def compile_typed(root_filename : String) : CompileResult
     triple = @config.target_triple || @backend.default_triple
-    flags = MacroTargetFlags.for_triple(triple, @config.release ? ["release"] : [] of String)
+    defines = @config.release ? ["release"] : [] of String
+    @config.flags.each { |flag| defines << flag }
+    flags = MacroTargetFlags.for_triple(triple, defines)
     @loader.macro_engine = MacroEngine.new(flags)
     typed_start("parse")
     parsed = group do |g|

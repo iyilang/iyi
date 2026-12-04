@@ -128,6 +128,7 @@ for phrase in "arguments came back as they went" \
               "one variable given and one removed, for the child alone" \
               "none read, and this program carries on" \
               "written straight to the terminal" \
+              "stdout and stderr arrived together in write order" \
               "a sibling ticked while the child slept" \
               "answered Cancelled, with its child ended" \
               "three lines answered one at a time while the child ran" \
@@ -203,6 +204,10 @@ when "closed"
   child.stdin.write("late").or_panic
 when "missing"
   Process.spawn("no-such-program-iyi-spawn").or_panic
+when "input-output"
+  Process.spawn(me, ["child"], input: Redirect::Output)
+when "output-output"
+  Process.spawn(me, ["child"], output: Redirect::Output)
 end
 IYI
 if ! "$IYI" build -o "$WORK/refuse" "$WORK/refuse.iyi" >"$WORK/refuse.log" 2>&1; then
@@ -212,7 +217,9 @@ if ! "$IYI" build -o "$WORK/refuse" "$WORK/refuse.iyi" >"$WORK/refuse.log" 2>&1;
 else
   for case_and_sentence in "unpiped|ChildProcess#stdout: process [0-9]*'s output was not asked for as Redirect::Pipe" \
                            "closed|panic: process [0-9]* closed its input" \
-                           "missing|cannot run no-such-program-iyi-spawn: no such program"; do
+                           "missing|cannot run no-such-program-iyi-spawn: no such program" \
+                           "input-output|Redirect::Output is only for error" \
+                           "output-output|Redirect::Output is only for error"; do
     which="${case_and_sentence%%|*}"
     sentence="${case_and_sentence#*|}"
     "$WORK/refuse" "$which" >"$WORK/refuse-$which.out" 2>&1
@@ -294,6 +301,22 @@ holds() {
 if [ -z "$PY" ]; then
   echo "  no python on this machine, so the broken-module proofs are unmeasured"
 else
+  case "$PLATFORM" in
+    windows)
+      prove joined "stderr detached from output" "joined output did not preserve write order" \
+        "      info[12] = error == OUTPUT ? theirs[1].address : theirs[2].address" \
+        "      info[12] = theirs[2].address"
+      ;;
+    darwin)
+      prove joined "stderr detached from output" "joined output did not preserve write order" \
+        "        LibC.posix_spawn_file_actions_adddup2(actions.as(Void*), 1, 2) if error == OUTPUT" ""
+      ;;
+    linux)
+      prove joined "stderr detached from output" "joined output did not preserve write order" \
+        "        __iyi_conc_syscall3(SYS_DUP3, 1_i64, 2_i64, 0_i64) if theirs[2] == -2" ""
+      ;;
+  esac
+
   if [ "$PLATFORM" = windows ]; then
     prove misquoted "a quote's backslash dropped" "the child heard" \
       "(slashes * 2 + 1).times { into << '\\\\' }" "slashes.times { into << '\\\\' }"

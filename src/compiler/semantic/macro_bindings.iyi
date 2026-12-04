@@ -163,6 +163,12 @@ pub class MacroBindings
   # One type parameter: a tuple, named tuple or union keeps its members, anything
   # else is its printed name.
   def self.binding(name : String, type : Type, splat : Bool) : MacroFreeBinding
+    made = binding_of(name, type, splat)
+    made.nilable = type.nil_type? || type.program.nil_type.implements?(type)
+    made
+  end
+
+  def self.binding_of(name : String, type : Type, splat : Bool) : MacroFreeBinding
     if type.is_a?(NamedTupleInstanceType)
       entries = [] of String
       type.as(NamedTupleInstanceType).entries.each { |entry| entries << "#{entry.name}:#{entry.type.to_s}" }

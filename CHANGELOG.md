@@ -4,6 +4,19 @@
 
 ### Added
 
+- **The self-hosted compiler runs plain `iyi test`.** It discovers and
+  deduplicates test files, builds and runs them, and reports against the
+  hosted command's output and status. `--release`, `-D NAME`, and `--run`
+  are supported. Other test options are refused by name, as are valued
+  defines and nonempty `IYI_OPTS` or `CRYSTAL_OPTS` when they would affect
+  the build. Self-hosted `build` also accepts unvalued `-D NAME`.
+  `Redirect::Output` joins a child's errors to its output, and macro
+  `TypeNode#nilable?` answers for bound type parameters. The process exercise
+  holds merged output in write order, while the stage-one gate compares the
+  test command with the hosted compiler and proves the checks with mutations.
+  Tests run sequentially. On POSIX a timed-out test's children can outlive it,
+  and a signal sent only to `iyi test` does not stop the child.
+
 - **The self-hosted compiler runs its optimizer when a build asks for it.**
   The passes of `src/compiler/ir/opt` were reached only by the `iyi-opt`
   tool; `compile_typed` now runs a tier between the verifier and the back

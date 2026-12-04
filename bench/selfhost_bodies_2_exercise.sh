@@ -1099,6 +1099,14 @@ body_prove prove_mutation "a module definition's name reaches its private module
   $'  def visit(node : ModuleDef) : Bool\n    t = @program.lookup_type_path_any?(node.name, @current_type)' \
   $'  def visit(node : ModuleDef) : Bool\n    t = @program.lookup_type_path?(node.name, @current_type)' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
+body_prove prove_mutation "lowering enters a reopened private class by its definition's name" "$REPO/src/compiler/lower/class_var.iyi" \
+  $'pub def class_body_enter(low : Lowerer, node : ClassDef) : Bool\n  t = low.analysed.program.lookup_type_path_any?' \
+  $'pub def class_body_enter(low : Lowerer, node : ClassDef) : Bool\n  t = low.analysed.program.lookup_type_path' \
+  -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
+body_prove prove_mutation "lowering enters a reopened private module by its definition's name" "$REPO/src/compiler/lower/class_var.iyi" \
+  $'pub def module_body_enter(low : Lowerer, node : ModuleDef) : Bool\n  t = low.analysed.program.lookup_type_path_any?' \
+  $'pub def module_body_enter(low : Lowerer, node : ModuleDef) : Bool\n  t = low.analysed.program.lookup_type_path' \
+  -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a private constant after a path's first name is refused" "$REPO/src/compiler/semantic/top_level.iyi" \
   '      return target if item && item.private?' \
   '      return target if item && item.private? && !item.const?' -- typecheck_at_expected bodies_private_const_path.iyi || status=1

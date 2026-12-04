@@ -223,6 +223,7 @@ bench/fixtures/pipeline_link_fun_annotation.iyi
 bench/fixtures/pipeline_link_fun_raises.iyi
 bench/fixtures/pipeline_link_library.iyi
 bench/fixtures/pipeline_link_libsystem.iyi
+bench/fixtures/pipeline_link_msvc_library.iyi
 bench/fixtures/pipeline_link_pointerof_var.iyi
 bench/fixtures/pipeline_link_private.iyi
 bench/fixtures/pipeline_link_unused.iyi

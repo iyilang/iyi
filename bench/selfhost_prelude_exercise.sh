@@ -99,7 +99,7 @@ file_reason() {
     "heap_partition.iyi") echo "the class variable @@collecting has no type the alone probe can infer; the shipped compiler refuses it alone too" ;;
     "number.iyi")         echo "UInt64#unsafe_to_i32 is a primitive the builtin stand-ins do not define; the shipped compiler types it (--no-codegen)" ;;
     "object.iyi")         echo "Symbol#to_i is a primitive the builtin stand-ins do not define; the shipped compiler types it (--no-codegen)" ;;
-    "range.iyi")          echo "getter is the prelude's macro, which this alone probe does not load; the shipped compiler refuses the same line (section 2b)" ;;
+    "range.iyi")          echo "main code in Range(B, E)'s body does not find B (getter is the prelude's macro, which this alone probe does not load); the shipped compiler refuses the same line with the same message (section 2b)" ;;
     *)                    echo "" ;;
   esac
 }
@@ -244,7 +244,7 @@ shared_refusal() {
   fi
 }
 shared_refusal thread.iyi "undefined constant Atomic" "undefined constant Atomic" 116
-shared_refusal range.iyi "undefined method 'getter' for Range" "undefined constant B" 9
+shared_refusal range.iyi "undefined constant B" "undefined constant B" 9
 if ! grep -q "src/iyi/range.iyi:9:" "$WORK/probe_range.iyi.log"; then
   echo "  FAIL: range.iyi: the port's refusal is not at line 9, where the shipped compiler refuses it"
   status=1
@@ -343,6 +343,29 @@ run_proof "syntax corruption in number regresses below declarations floor" "numb
 run_proof "syntax corruption in object regresses below declarations floor" "object.iyi" 'class Object' 'class %%%' "declarations"
 
 run_proof "syntax corruption in io regresses below declarations floor" "io.iyi" 'class IyiIO' 'class %%%' "declarations"
+
+# The port refuses range.iyi alone with the shipped compiler's message (section 2b) because main code in a generic
+# type's body does not find the type's own parameters (main_visitor.iyi, unbound_type_parameter?): `getter begin : B`
+# is refused at B before the undefined getter call. Without that the port refuses the call.
+range_refusal_at_hosted() {
+  local log="$WORK/range_mut.log"
+  if ! "$IYI" build -o "$WORK_NATIVE/compile_native_mut$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/range_mut.build.log" 2>&1; then
+    echo "  INVALID MUTANT: the self-host compiler did not build" >&2
+    cat "$WORK/range_mut.build.log" >&2
+    return 2
+  fi
+  (cd "$WORK" && "$WORK/compile_native_mut$EXE" "$(native_path "$REPO/src/iyi/range.iyi")" -o "$WORK_NATIVE/range_mut$EXE" --probe-phase --target "$PORT_TARGET" > "$log" 2> "$log.err")
+  [ "$(port_message "$log.err")" = "undefined constant B" ] && return 0
+  echo "decisive: the port refuses range.iyi with '$(port_message "$log.err")', not the shipped compiler's 'undefined constant B'"
+  return 1
+}
+mutations_run=$((mutations_run + 1))
+if prove_mutation "main code in a generic type's body finds the type's own parameters" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+     '      unbound_in(node, generic.as(GenericClassType).type_vars, outer)' '      unbound_in(node, [] of String, outer)' -- range_refusal_at_hosted; then
+  mutations_caught=$((mutations_caught + 1))
+else
+  status=1
+fi
 echo "  Mutation summary: $mutations_caught/$mutations_run regressions caught"
 if [ "$mutations_caught" -ne "$mutations_run" ]; then status=1; fi
 

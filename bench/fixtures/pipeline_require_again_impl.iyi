@@ -1,0 +1,24 @@
+# A file first required by a `{% begin %}` in an impl body, and again at the top level. Hosted refuses the program
+# (can't require inside type declarations). The typed pipeline has no place for a require in a body: placing r at the
+# second require built abrZ, so it refuses r by name (bench/selfhost_pipeline_exercise.sh).
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+trait Tr
+end
+
+struct Foo
+end
+
+LibC.putchar(97)
+
+impl Tr for Foo
+  {% begin %}
+    require "./compile_require_again/r"
+  {% end %}
+end
+
+LibC.putchar(98)
+require "./compile_require_again/r"
+LibC.putchar(90)

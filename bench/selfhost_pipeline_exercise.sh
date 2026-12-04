@@ -1706,6 +1706,65 @@ else
   echo "  INVALID: the macro-defined-later mutations have no passing baseline" >&2
   status=1
 fi
+# A require a macro writes in a body. Hosted refuses both fixtures (can't require inside type declarations; can't
+# require inside def). pipeline_require_again_impl requires r in an impl body and again at the top level: the port
+# has no place for a require in a body (loader.iyi body_loads), and placing r at the second require built abrZ, so
+# it refuses r by name. pipeline_require_in_def has the require in a def body: the port refuses it with hosted's
+# sentence (inline_macros.iyi splice_inline_sites); placing it built abrZ too.
+# require_body_refusal TOOL FIXTURE PATTERN: 0 when TOOL refuses FIXTURE, writes nothing and says PATTERN (an ERE);
+# 1 when it writes the executable or says something else; 2 otherwise.
+require_body_refusal() {
+  local tool="$1" fixture="$2" pattern="$3" rc=0
+  rm -f "$WORK/$fixture.req$EXE"
+  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.req$EXE" --pipeline typed --prelude --probe-phase \
+    > "$WORK/$fixture.req.log" 2>&1 || rc=$?
+  if [ -e "$WORK/$fixture.req$EXE" ]; then
+    echo "decisive: $fixture is not refused"
+    return 1
+  fi
+  [ "$rc" -eq 1 ] || return 2
+  grep -Eq "$pattern" "$WORK/$fixture.req.log" && return 0
+  echo "decisive: $fixture is refused with: $(grep -v '^\[phase\]' "$WORK/$fixture.req.log" | head -1 | cut -c1-160)"
+  return 1
+}
+require_body_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/req_tool" || return 2
+  require_body_refusal "$WORK/req_tool$EXE" "$@"
+}
+REQ_IMPL_PATTERN="^iyi-compile-native: declarations: can't run .*compile_require_again/r\.iyi's top-level code where hosted runs it: .*pipeline_require_again_impl\.iyi requires \"\./compile_require_again/r\" inside a class or module body"
+REQ_DEF_PATTERN="^iyi-compile-native: bodies: can't require inside def$"
+req_baseline=1
+for spec in "pipeline_require_again_impl|can't require inside type declarations|$REQ_IMPL_PATTERN" \
+  "pipeline_require_in_def|can't require inside def|$REQ_DEF_PATTERN"; do
+  fixture="${spec%%|*}"; rest="${spec#*|}"; hosted_sentence="${rest%%|*}"; pattern="${rest#*|}"
+  hs=0
+  "$IYI" build -o "$WORK_NATIVE/$fixture.req.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.req.hosted.log" 2>&1 || hs=$?
+  if [ "$hs" -ne 1 ] || ! grep -qx "Error: $hosted_sentence" "$WORK/$fixture.req.hosted.log"; then
+    echo "  FAIL: hosted does not refuse $fixture: $hosted_sentence"
+    head -8 "$WORK/$fixture.req.hosted.log"
+    status=1; req_baseline=0; continue
+  fi
+  rc=0; require_body_refusal "$WORK/tool$EXE" "$fixture" "$pattern" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "  $fixture refused by hosted ($hosted_sentence) and by name in the typed pipeline"
+  else
+    echo "  FAIL: the native tool does not refuse $fixture by name (rc $rc)"
+    grep -v '^\[phase\]' "$WORK/$fixture.req.log" | head -4
+    status=1; req_baseline=0
+  fi
+done
+if [ "$req_baseline" -eq 1 ]; then
+  prove_mutation "a file first required in a body runs at a later top-level require" "$LOADER_SRC" \
+    '          unless placed.has_key?(fn) || imported.has_key?(fn) || info.body_loads.has_key?(node.as(Require).string)' \
+    '          unless placed.has_key?(fn) || imported.has_key?(fn)' \
+    -- require_body_mutation pipeline_require_again_impl "$REQ_IMPL_PATTERN" || status=1
+  prove_mutation "a require a macro writes in a def body is placed" "$REPO/src/compiler/semantic/inline_macros.iyi" \
+    '      raise "can'\''t require inside def" if finder.found' '      nil' \
+    -- require_body_mutation pipeline_require_in_def "$REQ_DEF_PATTERN" || status=1
+else
+  echo "  INVALID: the require-in-a-body mutations have no passing baseline" >&2
+  status=1
+fi
 if [ "$r3_baseline" -eq 1 ]; then
   prove_mutation "a method another file wrote is replaced without a word" "$TOP_LEVEL_SRC" \
     '"method", "#{TopLevelVisitor.hosted_type_name(target_type)}##{node.name}", node.location, replaced.location)' \

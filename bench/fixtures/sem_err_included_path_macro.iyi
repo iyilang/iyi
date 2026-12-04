@@ -1,0 +1,14 @@
+# A `private macro` of an included module, called through the includer's path: the macro is found among the
+# includer's ancestors (hosted types.cr:641-667), and it is private, so the top-level pass refuses the `Host.mm`
+# statement with "private macro 'mm' called for Host".
+module Mixin
+  private macro mm
+    11
+  end
+end
+
+class Host
+  include Mixin
+end
+
+Host.mm

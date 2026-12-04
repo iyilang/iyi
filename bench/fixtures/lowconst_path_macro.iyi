@@ -1,0 +1,42 @@
+# A macro called on a type's path (`Foo.mac`) is expanded where it is typed, looked up in that type's macros and its
+# ancestors' (hosted semantic_visitor.cr:2087-2094, types.cr:641-667): `Sub.inc` finds Base's, while `Other.inc` is the
+# class method Other defines, which hides Base's macro. The MathInterpreter folds a constant's call as the expansion
+# (hosted math_interpreter.cr interpret_call_macro?): X = Foo.mac + 1 is 41 and Y = Foo.mac is 40, both inlined. The
+# exit status is 41 - 40 + 4 + 40 + 13 = 58.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+module Foo
+  macro mac
+    40
+  end
+end
+
+class Base
+  macro inc(n)
+    {{ n }} &+ 1
+  end
+end
+
+class Sub < Base
+end
+
+class Other < Base
+  def self.inc(n : Int32) : Int32
+    n &+ 10
+  end
+end
+
+X = Foo.mac + 1
+Y = Foo.mac
+
+def local : Int32
+  Sub.inc(3) &+ Foo.mac &+ Other.inc(3)
+end
+
+LibC.exit(X &- Y &+ local)

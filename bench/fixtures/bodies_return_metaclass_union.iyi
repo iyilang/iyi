@@ -1,0 +1,13 @@
+# A declared union holding a class's metaclass prints it devirtualized (`BodiesMetaBase.class`), as hosted
+# prints every union member.
+class BodiesMetaBase
+end
+
+class BodiesMetaKid < BodiesMetaBase
+end
+
+def bodies_meta_pick : BodiesMetaBase.class | Int32
+  "class"
+end
+
+puts bodies_meta_pick

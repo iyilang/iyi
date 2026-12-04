@@ -1,0 +1,10 @@
+# A visibility modifier on a macro call reaches the defs it writes (hosted
+# expand_macro(visibility: node.visibility)): `private getter y` is a private def.
+class VisPrivGetter
+  getter x : Int32 = 1
+  private getter y : Int32 = 2
+end
+
+a = VisPrivGetter.new
+puts a.x
+puts a.y

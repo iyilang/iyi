@@ -1,0 +1,14 @@
+# A require written below code runs where it is written: hosted expands a require in place the first time it loads a
+# file (semantic_visitor.cr visit(Require)) and splices the imported modules' initialisers after the header block. So
+# a runs, then the module m (M, its own late require's d, m), then 1, then b (b, its late require's c, B), then Z:
+# aMdm1bcBZ (bench/selfhost_compile_exercise.sh).
+require "./compile_require_late/a"
+import compile_require_late/m
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(49)
+require "./compile_require_late/b"
+LibC.putchar(90)

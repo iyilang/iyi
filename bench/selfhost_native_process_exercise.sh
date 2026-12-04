@@ -240,23 +240,37 @@ if ! run_timed 600 "$WORK/stage1$EXE" run "$(native_path "$fixture")" > "$WORK/r
 fi
 fi
 
+# The placement of the process spawn whose block casts `child.read_all`: every
+# sidecar spawn row at that site, as `placement` words, or nothing.
+cast_site_placements() {
+  local compiler="$1" out="$2" site
+  site="$(grep -n 'g\.spawn.*\.as(String | Cancelled)' "$REPO/src/std/process.iyi" | cut -d: -f1)"
+  [ -n "$site" ] || return 0
+  run_monitored "$compiler" "$probe" -o "$out" --pipeline typed --prelude --probe-phase --keep-going >"$out.log" 2>&1
+  [ -f "$out.refusals" ] || return 0
+  awk -F '\t' -v site="$site" '$1 == "spawn" && $2 ~ ("std[/\\\\]process\\.iyi:" site ":[0-9]+$") { print $3 }' "$out.refusals" | sort -u
+}
+
+# Unmutated, the block captures `child`, which is not Share: kept as written.
+if [ "$(cast_site_placements "$WORK/typed$EXE" "$WORK/cast-base")" != "as-written" ]; then
+  echo 'FAIL: the process cast spawn is not kept as written'; tail -n 30 "$WORK/cast-base.log"; exit 1
+fi
+
 # A build error in the mutated compiler is invalid. A catch requires that it
-# builds, then rejects the exact process spawn previously shown to compile.
+# builds and moves the exact process spawn from as written to pooled: without
+# the cast's operand the walk never sees the capture of `child`.
 check_cast_mutation() {
   if ! run_monitored "$IYI" build -o "$WORK/mutant-typed$EXE" "$REPO/src/compiler/tools/compile_native.iyi" > "$WORK/mutant.build" 2>&1; then
     echo 'INVALID: mutant typed compiler did not build'; cat "$WORK/mutant.build"; return 2
   fi
-  local rc=0 site
-  run_monitored "$WORK/mutant-typed$EXE" "$probe" -o "$WORK/mutant-probe.ir" --pipeline typed --prelude --emit ir \
-    >"$WORK/mutant.out" 2>"$WORK/mutant.err" || rc=$?
-  site="$(grep -n 'g\.spawn.*\.as(String | Cancelled)' "$REPO/src/std/process.iyi" | cut -d: -f1)"
-  if [ -n "$site" ] &&
-     expected_refusal "$rc" "$WORK/mutant.err" src/compiler/lower/pending.iyi "^lower: visit\\(spawn classification of .*std/process\\.iyi:${site}:[0-9]+ is not ported \\(hosted cleanup_transformer\\.cr classify_spawn\\)\\) \\(hosted codegen\\.cr\\) is not ported yet$"; then
-    echo 'decisive: mutant compiler refused the exact cast spawn'
+  local placements
+  placements="$(cast_site_placements "$WORK/mutant-typed$EXE" "$WORK/cast-mutant")"
+  if [ "$placements" = pooled ]; then
+    echo 'decisive: mutant compiler pooled the exact cast spawn'
     return 1
   fi
-  if [ "$rc" -eq 0 ] && [ -s "$WORK/mutant-probe.ir" ]; then return 0; fi
-  echo 'INVALID: cast mutant did not produce the expected refusal'; cat "$WORK/mutant.out" "$WORK/mutant.err"
+  if [ "$placements" = as-written ]; then return 0; fi
+  echo "INVALID: cast mutant gave no single placement for the cast spawn: ${placements:-none}"; tail -n 30 "$WORK/cast-mutant.log"
   return 2
 }
 prove_mutation 'cast operand is not traversed' "$REPO/src/compiler/semantic/spawn_placement.iyi" \

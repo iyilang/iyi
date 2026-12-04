@@ -1,0 +1,12 @@
+# A `private macro` called through an alias of its type: the path's type is the alias's target (hosted
+# semantic_visitor.cr:2091 `remove_alias`), whose macro is private, so the top-level pass refuses the `F.mac`
+# statement with "private macro 'mac' called for F".
+class Foo
+  private macro mac
+    1
+  end
+end
+
+alias F = Foo
+
+F.mac

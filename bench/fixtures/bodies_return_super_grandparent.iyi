@@ -1,0 +1,19 @@
+# A `super` through a non-generic class into a generic grandparent is named by the grandparent as the chain
+# instantiates it, and its declared type is read there (hosted: `method BodiesSuperGrandBase(Int32)#label must
+# return Int32`).
+class BodiesSuperGrandBase(T)
+  def label : T
+    "s"
+  end
+end
+
+class BodiesSuperGrandMid < BodiesSuperGrandBase(Int32)
+end
+
+class BodiesSuperGrandKid < BodiesSuperGrandMid
+  def label : Int32
+    super
+  end
+end
+
+puts BodiesSuperGrandKid.new.label

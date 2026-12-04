@@ -1,0 +1,9 @@
+# A called lib's library that is not libSystem is refused by its own name: the native linker links no
+# library but libSystem (hosted passes `-lz`).
+@[Unsafe("calls zlib through a C function the compiler does not check")]
+@[Link(lib: "z")]
+lib LibUsedZ
+  fun zlibVersion : UInt8*
+end
+
+puts LibUsedZ.zlibVersion.address != 0

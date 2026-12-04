@@ -1,0 +1,13 @@
+# A protected def called from a top-level def: the program has no protected access to any
+# type (hosted call_error.cr:2080-2085).
+class VisGuardedTop
+  protected def prot : Int32
+    7
+  end
+end
+
+def vis_top_peek(o : VisGuardedTop) : Int32
+  o.prot
+end
+
+puts vis_top_peek(VisGuardedTop.new)

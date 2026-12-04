@@ -1,0 +1,9 @@
+# A macro defined below the top-level code that calls it is refused (hosted semantic_visitor.cr 2117-2122): the
+# declaration pass read the call before the macro, so the main pass may not expand it there. Here the call is a hash
+# literal's value (bench/selfhost_pipeline_exercise.sh, section 4k).
+h = {"a" => pm}
+puts h["a"]
+
+macro pm
+  3
+end

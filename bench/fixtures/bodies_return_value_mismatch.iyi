@@ -1,0 +1,10 @@
+# A `return` whose value leaves the def's declared return type: hosted names the class method and the
+# values returned so far, here only this first one, not the def's whole type (bindings.cr:162-177).
+class BodiesReturnValue
+  def self.pick(flag : Bool) : Int32
+    return "early" if flag
+    1
+  end
+end
+
+puts BodiesReturnValue.pick(true)

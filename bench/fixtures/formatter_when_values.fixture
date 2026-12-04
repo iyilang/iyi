@@ -1,0 +1,41 @@
+# A when with several values, as hosted writes them: a comma's line break and comment stay, the next value goes
+# under the first one, and `then`/`in` follow the last value.
+def kind(k)
+  case k
+  when "type", "typename", "number", "quoted"
+    true
+  when "var","varname"   then false
+  when 1,
+       2,
+    3
+    :wrapped
+  when 4, # four
+5
+    :commented
+  else
+    nil
+  end
+end
+
+def number(n)
+  case n
+  when 1, 2 then :low
+  when 3    then :mid
+  end
+end
+
+def tagged(t)
+  case t
+  in Int32, String
+    1
+  in Bool
+    2
+  end
+end
+
+def inline_else(n)
+  case n # pick
+  when 1, 2 then :one
+  else :other
+  end
+end

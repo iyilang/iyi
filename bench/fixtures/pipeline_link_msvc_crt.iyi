@@ -1,0 +1,9 @@
+# On an MSVC target an `ldflags:` that names import libraries only (the C runtime's, as the prelude's LibC carries) is
+# not a link argument the native PE linker refuses: it binds each import by its own table and reads no library.
+@[Unsafe("calls a kernel32 function the compiler does not check")]
+@[Link(ldflags: "msvcrt.lib ucrt.lib vcruntime.lib")]
+lib LibMsvcCrt
+  fun GetCurrentProcessId : UInt32
+end
+
+puts LibMsvcCrt.GetCurrentProcessId != 0

@@ -1,0 +1,7 @@
+# Hosted MacroInterpreter has no visit for a class definition (interpreter.cr:794-796) and reports a node at its
+# name (exception.cr:46): the expansion is refused at `Foo`, not at `class`.
+macro class_value
+  {{ class Foo; end }}
+end
+
+class_value

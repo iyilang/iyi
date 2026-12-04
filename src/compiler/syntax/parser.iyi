@@ -68,6 +68,16 @@ pub struct Piece
   end
 end
 
+# A heredoc whose opener was read (hosted parser @heredocs): its node stays an empty interpolation until the
+# NEWLINE that ends the opener's line, where the bodies are read in the order their openers were written.
+pub class PendingHeredoc
+  property delimiter_state : DelimiterState
+  property node : StringInterpolation
+
+  def initialize(@delimiter_state : DelimiterState, @node : StringInterpolation)
+  end
+end
+
 # A construct the parser has opened and not yet closed. The stack is innermost
 # last; a failed parse abandons it with the parser.
 pub class Unclosed
@@ -107,6 +117,9 @@ pub class Parser < Lexer
   property uses_block_arg : Bool
   property block_arg_name : String?
   property unclosed_stack : Array(Unclosed)
+  @heredocs : Array(PendingHeredoc)
+  @consuming_heredocs : Bool
+  @inside_interpolation : Bool
 
   # iyi: true when the caller wants the tree of the source as written and
   # nothing synthesised for scoping (the formatter): imported names get no
@@ -143,6 +156,9 @@ pub class Parser < Lexer
     @uses_block_arg = false
     @block_arg_name = nil
     @unclosed_stack = [] of Unclosed
+    @heredocs = [] of PendingHeredoc
+    @consuming_heredocs = false
+    @inside_interpolation = false
     @iyi_module_headers = [] of ModuleHeader
   end
 
@@ -158,6 +174,16 @@ pub class Parser < Lexer
     node.end_location = token_end_location
     next_token
     node
+  end
+
+  # Hosted Parser#next_token: the NEWLINE that ends a heredoc opener's line reads the waiting bodies; the
+  # token is then the one after the last body's terminator.
+  def next_token : Token
+    super
+    if @token.type == TokenKind::NEWLINE && !@consuming_heredocs && !@heredocs.empty?
+      consume_heredocs
+    end
+    @token
   end
 
   def parse : ASTNode
@@ -1220,7 +1246,7 @@ pub class Parser < Lexer
     when TokenKind::OP_COLON_COLON
       next_token_skip_space_or_newline
       if @token.type == TokenKind::IDENT
-        parse_var_or_call(location, true)
+        set_visibility(parse_var_or_call(location, true))
       else
         parse_const(true, location)
       end
@@ -1381,16 +1407,16 @@ pub class Parser < Lexer
               parse_assoc_type
             end
           else
-            check_type_declaration { parse_var_or_call(location) }
+            check_type_declaration { set_visibility(parse_var_or_call(location)) }
           end
         else
-          check_type_declaration { parse_var_or_call(location) }
+          check_type_declaration { set_visibility(parse_var_or_call(location)) }
         end
       else
         if @token.value == "defer"
           parse_defer
         else
-          check_type_declaration { parse_var_or_call(location) }
+          check_type_declaration { set_visibility(parse_var_or_call(location)) }
         end
       end
     else
@@ -2568,46 +2594,31 @@ pub class Parser < Lexer
   def parse_return : ASTNode
     location = @token.location
     next_token
-    call_args = preserve_stop_on_do { parse_call_args(allow_curly: true, control: true) }
-    exp : ASTNode? = nil
-    if call_args
-      if a = call_args.args
-        if !a.empty?
-          exp = a.first
-        end
-      end
-    end
-    Return.new(exp).at(location)
+    Return.new(parse_control_value).at(location)
   end
 
   def parse_break : ASTNode
     location = @token.location
     next_token
-    call_args = preserve_stop_on_do { parse_call_args(allow_curly: true, control: true) }
-    exp : ASTNode? = nil
-    if call_args
-      if a = call_args.args
-        if !a.empty?
-          exp = a.first
-        end
-      end
-    end
-    Break.new(exp).at(location)
+    Break.new(parse_control_value).at(location)
   end
 
   def parse_next : ASTNode
     location = @token.location
     next_token
+    Next.new(parse_control_value).at(location)
+  end
+
+  # Hosted parse_control_expression: several values (or one splat) are one tuple, as `return {1, 2}`.
+  def parse_control_value : ASTNode?
     call_args = preserve_stop_on_do { parse_call_args(allow_curly: true, control: true) }
-    exp : ASTNode? = nil
-    if call_args
-      if a = call_args.args
-        if !a.empty?
-          exp = a.first
-        end
-      end
-    end
-    Next.new(exp).at(location)
+    return nil unless call_args
+    a = call_args.args
+    return nil unless a
+    return nil if a.empty?
+    first = a.first
+    return first if a.size == 1 && !first.is_a?(Splat)
+    TupleLiteral.new(a).at(first).at_end(a.last)
   end
 
   def parse_yield : ASTNode
@@ -2982,10 +2993,12 @@ pub class Parser < Lexer
     syntax_error("can't define def inside def: the `def` above it has no `end`\n\nA method a trait requires of its implementers has no body and says\nso - `abstract def name : Type` (SPEC.md II.6). A `def` with a body\nends with `end`.", @token.location)
   end
 
+  # A macro expansion's parser holds the visibility its call was written with
+  # (hosted macros.cr parse_macro_source): every def, macro, type and call the
+  # expansion writes outside a type body takes it.
   def set_visibility(node : ASTNode) : ASTNode
     if vis = @visibility
       node.visibility = vis
-      @visibility = nil
     end
     node
   end
@@ -3082,6 +3095,13 @@ pub class Parser < Lexer
     result = consume_def_equals_sign
     skip_space
     result
+  end
+
+  # A `macro method_missing` is refused at its name (parser.cr check_iyi_method_missing, SPEC.md III.3): it answers
+  # calls nobody declared, and R-3 closes a type's method set.
+  def check_iyi_method_missing(name : String) : Nil
+    return unless name == "method_missing"
+    syntax_error("`method_missing` doesn't exist in iyi\n\nIt needs a method set that is open to names nobody declared, and R-3\ncloses that: a type's methods are what its module declares plus its\nimpls. Use compile-time `responds_to?`, which is what Crystal code\nreaches for anyway — see SPEC.md III.3.", @token.location)
   end
 
   def check_valid_def_name : Nil
@@ -3537,7 +3557,7 @@ pub class Parser < Lexer
   end
 
   def make_static_array_type(type : ASTNode, size : ASTNode) : ASTNode
-    Generic.new(Path.new(["StaticArray"], true).at(type), [type, size] of ASTNode).at(type)
+    Generic.new(Path.new(["StaticArray"], true).at(type), [type, size] of ASTNode, nil, Generic::Suffix::Bracket).at(type)
   end
 
   def make_tuple_type(types : Array(ASTNode)) : ASTNode
@@ -4402,7 +4422,8 @@ pub class Parser < Lexer
 
   def parse_macro : ASTNode
     location = @token.location
-    consume_def_or_macro_name("macro")
+    check_iyi_method_missing(consume_def_or_macro_name("macro"))
+    name_location = @token.location
 
     name = ""
     if @token.type == TokenKind::CONST
@@ -4470,6 +4491,7 @@ pub class Parser < Lexer
     end
 
     node = Macro.new(name, params, body, double_splat: double_splat, block_arg: block_arg, splat_index: splat_index).at(location)
+    node.name_location = name_location
     set_visibility(node)
     node
   end
@@ -5745,6 +5767,13 @@ pub class Parser < Lexer
             member = VisibilityModifier.new(vis, member).at(location)
           end
           members << member
+        elsif @token.keyword == Keyword::MACRO
+          # Hosted parse_enum_body: a macro in an enum body, which its members' values may call.
+          member = parse_macro.at(def_location)
+          if vis = visibility
+            member = VisibilityModifier.new(vis, member).at(location)
+          end
+          members << member
         else
           unexpected_token
         end
@@ -6216,6 +6245,7 @@ pub class Parser < Lexer
 
       fun_def = FunDef.new(name, params, return_type, body, real_name).at(location).at_end(fun_end)
       fun_def.varargs = varargs
+      fun_def.name_location = name_location
       fun_def
     end
   end
@@ -6518,6 +6548,15 @@ pub class Parser < Lexer
     delimiter_state = @token.delimiter_state
     check(TokenKind::DELIMITER_START)
 
+    if delimiter_state.kind == DelimiterKind::HEREDOC
+      syntax_error("heredoc cannot be used inside interpolation", location) if @inside_interpolation
+      node = StringInterpolation.new([] of ASTNode).at(location)
+      @heredocs << PendingHeredoc.new(delimiter_state, node)
+      @heredocs_waiting = @heredocs.size
+      next_token
+      return node
+    end
+
     pieces = [] of Piece
     delimiter_state = consume_delimiter(pieces, delimiter_state)
 
@@ -6533,9 +6572,6 @@ pub class Parser < Lexer
           break
         end
       end
-    end
-    if delimiter_state.kind == DelimiterKind::HEREDOC
-      return StringInterpolation.new(remove_heredoc_indent(pieces, delimiter_state.heredoc_indent)).at(location)
     end
 
     has_interp = false
@@ -6587,7 +6623,10 @@ pub class Parser < Lexer
         pieces << Piece.new(@token.value, @token.line_number)
       when TokenKind::INTERPOLATION_START
         next_token_skip_space_or_newline
+        old_inside_interpolation = @inside_interpolation
+        @inside_interpolation = true
         interp_exp = parse_expression
+        @inside_interpolation = old_inside_interpolation
         skip_space_or_newline
         check(TokenKind::OP_RCURLY)
         if interp_exp.is_a?(StringLiteral) && delimiter_state.kind != DelimiterKind::HEREDOC
@@ -6605,27 +6644,27 @@ pub class Parser < Lexer
     delimiter_state
   end
 
-  # The heredoc body starts on the line after the opener, so the newline that ends the
-  # opener line is not part of the body.
-  def heredoc_body(pieces : Array(Piece)) : Array(Piece)
-    body = [] of Piece
-    return body if pieces.size == 0
-    first = pieces[0]
-    first_value = first.value
-    if first_value.is_a?(String) && (first_value.starts_with?("\n") || first_value.starts_with?("\r\n"))
-      cut = first_value.starts_with?("\n") ? 1 : 2
-      if cut < first_value.bytesize
-        body << Piece.new(first_value[cut, first_value.bytesize - cut], first.line_number)
+  # Hosted consume_heredocs/consume_heredoc: each waiting body in order, its terminator's indent removed
+  # from every line. While one is read, the ones after it still wait, so the NEWLINE after its terminator
+  # stays one line break.
+  def consume_heredocs : Nil
+    @consuming_heredocs = true
+    heredocs = @heredocs
+    @heredocs = [] of PendingHeredoc
+    heredocs.each_with_index do |heredoc, index|
+      @heredocs_waiting = heredocs.size - 1 - index
+      pieces = [] of Piece
+      delimiter_state = consume_delimiter(pieces, heredoc.delimiter_state)
+      node = heredoc.node
+      expressions = remove_heredoc_indent(pieces, delimiter_state.heredoc_indent)
+      if expressions.empty?
+        node.expressions << StringLiteral.new("").at(node)
+      else
+        expressions.each { |exp| node.expressions << exp }
       end
-      idx = 1
-      while idx < pieces.size
-        body << pieces[idx]
-        idx = idx + 1
-      end
-    else
-      pieces.each { |piece| body << piece }
+      node.heredoc_indent = delimiter_state.heredoc_indent
     end
-    body
+    @consuming_heredocs = false
   end
 
   # A command literal is a call to the backtick, as the hosted parser builds it.
@@ -6638,7 +6677,6 @@ pub class Parser < Lexer
   # each line loses `indent` leading characters, and the text between interpolations is one
   # string piece. Interpolations pass through unchanged.
   def remove_heredoc_indent(pieces : Array(Piece), indent : Int32) : Array(ASTNode)
-    pieces = heredoc_body(pieces)
     current_line = StringBuilder.new
     remove_indent = true
     new_pieces = [] of ASTNode | String
@@ -6852,7 +6890,6 @@ pub class Parser < Lexer
 
   def syntax_error(msg : String, loc : Location? = nil) : NoReturn
     l = loc || @token.location
-    ex = SyntaxException.new(msg, l.line_number, l.column_number, l.filename)
-    raise ex.to_s
+    raise syntax_error_text(msg, l.line_number, l.column_number, l.filename)
   end
 end

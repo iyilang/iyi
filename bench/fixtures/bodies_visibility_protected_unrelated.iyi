@@ -1,0 +1,15 @@
+# A protected def called from a type outside its owner's hierarchy and namespace (hosted
+# call_error.cr:2078-2085, types.cr:474-486).
+class VisGuarded
+  protected def prot : Int32
+    7
+  end
+end
+
+class VisStranger
+  def peek(o : VisGuarded) : Int32
+    o.prot
+  end
+end
+
+puts VisStranger.new.peek(VisGuarded.new)

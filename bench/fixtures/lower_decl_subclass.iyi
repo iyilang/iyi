@@ -1,0 +1,15 @@
+# A required file's declarations land at its require: hosted declares a file where the require that first reaches it
+# is written (semantic_visitor.cr visit(Require)), so the type above the require is there for the required file to
+# inherit from. Exit 7 (bench/selfhost_pipeline_exercise.sh, section 4k).
+@[Unsafe("the C entry takes argc and argv, which the compiler does not check")]
+abstract struct Base
+  def v : Int32
+    7
+  end
+end
+
+require "./lower_decl_subclass/sub"
+
+fun main(argc : Int32, argv : UInt8**) : Int32
+  Sub.new.v
+end

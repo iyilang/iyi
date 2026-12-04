@@ -1,0 +1,13 @@
+# A `private def` and a `private macro` of the names the entry's private ones have: each file's own, so neither
+# replaces the other.
+private def secret : Int32
+  30
+end
+
+private macro tag
+  40
+end
+
+def other_secret : Int32
+  secret + tag
+end

@@ -1,0 +1,9 @@
+module app/dep
+
+def helper : Int32
+  41
+end
+
+pub def open_one : Int32
+  helper + 1
+end

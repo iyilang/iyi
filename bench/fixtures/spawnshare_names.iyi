@@ -21,7 +21,7 @@ group do |g|
 
   g.spawn(unit: :new) { 1 } # hosted: own
 
-  g.spawn(in: counter) { |n| n + 1 } # hosted: unit
+  g.spawn(in: counter) { |n| n + 1 } # hosted: unit; gap: the spawn target was not typed
 
   g.spawn_count { 1 } # hosted: none
 

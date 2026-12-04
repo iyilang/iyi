@@ -86,6 +86,16 @@ pub class Lexer
   property line_number : Int32
   property column_number : Int32
   property filename : String
+  # Set by the formatter when this text is in a macro body: the file line the text starts on. A syntax
+  # error then names the file's line.
+  property macro_body_line : Int32 = 0
+  # The file column the text's first character is at: an error on the text's first line (a one-line macro's
+  # body, after its header) names the file's column.
+  property macro_body_column : Int32 = 1
+  # Set when the text is a macro definition's literal body: the error also says the body is not code (the
+  # hosted formatter rescues that error and keeps the body as written; the port has no rescue, so it refuses
+  # by name). `{% if %}` contents are not rescued by hosted, so their error is hosted's own.
+  property macro_body_kept : Bool = false
   # Whether the source is a macro's expansion: every location read from it says so.
   property macro_expansion : Bool = false
   # For an expansion, the line of the outermost site that expanded it (Location#site_line).
@@ -94,6 +104,10 @@ pub class Lexer
   # so that a lookahead can put back the ones it read (location_place).
   property location_marks : Array(LocMark)? = nil
   @mark_index : Int32 = 0
+  # How many heredoc openers on the current line still wait for their bodies (hosted's lexer `heredocs`):
+  # the parser and the formatter read the bodies at the NEWLINE that ends the opener's line, so that
+  # NEWLINE stays one line break (the next line is the first body's text).
+  property heredocs_waiting : Int32 = 0
   getter source : String
 
   @pos : Int32
@@ -474,8 +488,16 @@ pub class Lexer
   end
 
   def raise_syntax_error(msg : String, line : Int32 = @line_number, col : Int32 = @column_number) : NoReturn
-    ex = SyntaxException.new(msg, line, col, @filename)
-    raise ex.to_s
+    raise syntax_error_text(msg, line, col, @filename)
+  end
+
+  def syntax_error_text(msg : String, line : Int32, col : Int32, filename : String) : String
+    if @macro_body_line > 0
+      text = msg
+      text = "#{msg} (in a macro body the self-hosted formatter cannot read as code; the hosted formatter keeps such a body as written)" if @macro_body_kept
+      return SyntaxException.new(text, line + @macro_body_line - 1, line == 1 ? col + @macro_body_column - 1 : col, filename).to_s
+    end
+    SyntaxException.new(msg, line, col, filename).to_s
   end
 
   def unknown_token : NoReturn
@@ -1334,6 +1356,7 @@ pub class Lexer
   end
 
   private def consume_newlines
+    return unless @heredocs_waiting == 0
     while true
       if current_char == '\n'
         next_char
@@ -2133,6 +2156,12 @@ pub class Lexer
     @token.delimiter_state = delimiter_state
 
     start_pos = current_pos
+    # Hosted: a heredoc's body is read after the NEWLINE that ends its opener's line (or the line of the
+    # heredoc before it), so an empty body's terminator comes first.
+    if @token.type == TokenKind::NEWLINE && delimiter_state.kind == DelimiterKind::HEREDOC && check_heredoc_end(delimiter_state)
+      set_token_raw_from_start(start_pos)
+      return @token
+    end
     str_end = delimiter_state.the_end
     str_nest = delimiter_state.nest
     open_count = delimiter_state.open_count
@@ -2141,7 +2170,15 @@ pub class Lexer
     when '\0'
       raise_unterminated_quoted(delimiter_state)
     when str_end[0]
-      # Check if multi-char delimiter (heredoc)
+      if delimiter_state.kind == DelimiterKind::HEREDOC
+        # A heredoc ends only at its terminator's own line (check_heredoc_end): hosted's end is a String there,
+        # which its Char case never matches, so a body's `A` (or `USAGE` within a line) is text.
+        next_char
+        next_string_token_noescape(delimiter_state)
+        @token.value = string_range(start_pos)
+        set_token_raw_from_start(start_pos)
+        return @token
+      end
       if str_end.bytesize > 1
         if matches_string?(str_end)
           advance_bytes(str_end.bytesize)

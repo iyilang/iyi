@@ -1,0 +1,6 @@
+# A member's value reads the enum's members declared before it: hosted `interpret(Path)` (math_interpreter.cr:171-178)
+# looks B up with `lookup_type_var`, and B is not declared yet, so hosted refuses A with "undefined constant B".
+enum Fwd
+  A = B + 1
+  B = 2
+end

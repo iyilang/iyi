@@ -1009,12 +1009,13 @@ pub def bool_bit(value : Bool) : Int64
 end
 
 # The hosted `visit(NumberLiteral)`: a constant of the analysed type. Wide integers
-# retain both words; a fractional literal is read as a float from its text.
+# retain both words; a fractional literal, or one a declaration retyped to a float type
+# (hosted check_automatic_cast sets its kind), is read as a float from its text.
 pub def codegen_number(low : Lowerer, node : NumberLiteral) : Nil
   t = low.analysed.type_of?(node)
   raise "BUG: the analysed program has no type for a number literal (hosted codegen.cr: visit(NumberLiteral))" if t.nil?
   ir = low.typer.llvm_type(t.as(Type))
-  if node.value.includes?(".")
+  if ir.float? || node.value.includes?(".")
     low.last = low.builder.const_float(ir, node.value.to_f)
   elsif ir.int? && ir.bits == 128
     wide = literal_of_type(low, node, t.as(Type), ir)

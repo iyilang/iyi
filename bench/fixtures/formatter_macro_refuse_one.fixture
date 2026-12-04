@@ -1,0 +1,2 @@
+macro formatter_refuse_one; a {b} c; end
+# A one-line macro: the body that is not code is refused on the header's line, 1.

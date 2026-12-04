@@ -1,0 +1,12 @@
+# A private initialize makes its new private: `new` with a receiver is refused (hosted
+# call_error.cr:2076, the new copying its initialize's visibility, new.cr:137).
+class VisHidden
+  def initialize(@a : Int32, @b : Int32)
+  end
+
+  private def initialize(@a : Int32)
+    @b = 0
+  end
+end
+
+puts VisHidden.new(3)

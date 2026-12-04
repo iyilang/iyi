@@ -1172,10 +1172,11 @@ class ProcessChild
       Pointer(Int32).new(info.address + 60_u64).value = 0x100
       info[10] = theirs[0].address
       info[11] = theirs[1].address
-      info[12] = theirs[2].address
+      # Errors joined to the output are the output's own handle, which the list above names once.
+      info[12] = error == OUTPUT ? theirs[1].address : theirs[2].address
       info[13] = attributes.address
       answer = Pointer(UInt64).malloc(3_u64)
-      info[12] = error == OUTPUT ? theirs[1].address : theirs[2].address
+      # bInheritHandles, EXTENDED_STARTUPINFO_PRESENT, and CREATE_SUSPENDED
       # until the child is in its job, breakaway and all (below). The
       # environment is this process's own block, which `ENV[]=` writes,
       # unless `env:` gave one, which is UTF-16 (CREATE_UNICODE_ENVIRONMENT).

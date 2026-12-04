@@ -12,7 +12,8 @@
 @[Unsafe("reads string bytes through to_unsafe in its substring search, which the compiler does not check")]
 module compiler/compiler
 
-import compiler/syntax/ast::{ASTNode, Annotation, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, Arg, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, MacroIf, MacroFor, MacroExpression, Alias, ImplDef}
+import compiler/syntax/ast::{ASTNode, Annotation, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, Arg, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, MacroIf, MacroFor, MacroExpression, MacroLiteral, Alias, ImplDef}
+import compiler/syntax/parser::{Parser}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
 import compiler/semantic/top_level::{LinkAnnotationRecord, SemanticProgram, TopLevelVisitor, dir_of, normalize_path}
 import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
@@ -828,7 +829,26 @@ pub class Compiler
       interp = MacroInterpreter.new(nil, target_flags, "<Program>", shared_host)
       cond_val = interp.evaluate(mif.cond)
       branch = MacroMethods.truthy?(cond_val) ? mif.then : mif.else
-      extract_declarations(branch, classes, funs, defs, libs, top_level, target_flags, shared_host, marks)
+      text = branch.is_a?(MacroLiteral) || (branch.is_a?(Expressions) && branch.as(Expressions).expressions.any? { |e| e.is_a?(MacroLiteral) })
+      if marks && text
+        # A top-level `{% if %}`/`{% begin %}` whose branch is macro text: hosted expands it and runs a `require` in it
+        # where it is written (top_level_visitor.cr visit(MacroIf)), as Loader.collect_import_paths loads it. A branch
+        # of requires alone (the prelude's) leaves each where it is written, the place the required file's code runs
+        # at. A branch that also holds other code leaves none: that code stays macro text the port does not run, so
+        # placing its requires would drop the code between them, and Loader.run_order refuses the required files by
+        # name instead.
+        interp.interpret(mif)
+        if interp.failure.nil? && !interp.skipped
+          expansion = Parser.new(interp.to_s).parse
+          written = expansion.is_a?(Expressions) ? expansion.as(Expressions).expressions : [expansion]
+          if written.all? { |e| e.is_a?(Require) || e.is_a?(Nop) }
+            written.each { |e| top_level << e if e.is_a?(Require) }
+          end
+        end
+        extract_declarations(branch, classes, funs, defs, libs, top_level, target_flags, shared_host, false)
+      else
+        extract_declarations(branch, classes, funs, defs, libs, top_level, target_flags, shared_host, marks)
+      end
     elsif node.is_a?(Alias) || node.is_a?(ImplDef) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
       # Declarations or compile-time constructs, not top-level runtime code
     elsif node.is_a?(Require)

@@ -1,0 +1,18 @@
+# A require inside a top-level `{% if %}` or its `{% else %}` runs where it is written, as hosted expands the branch
+# in place (top_level_visitor.cr visit(MacroIf)): a, then r, then b, then s, then Z: arbsZ
+# (bench/selfhost_compile_exercise.sh). The prelude requires its concurrency files this way.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(97)
+{% if true %}
+  require "./compile_require_macro_if/r"
+{% end %}
+LibC.putchar(98)
+{% if false %}
+  LibC.putchar(120)
+{% else %}
+  require "./compile_require_macro_if/s"
+{% end %}
+LibC.putchar(90)

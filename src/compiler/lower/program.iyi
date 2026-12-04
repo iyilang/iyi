@@ -45,6 +45,7 @@ import compiler/lower/lower::{codegen_program, emit_probe_well_known, lower_def_
 import compiler/lower/primitives::{primitive_name}
 import compiler/lower/fun::{mangled_name, private_scope_name, safe_mangling, discard_probe_functions}
 import compiler/lower/call::{import_libraries_only?}
+import compiler/native/link/pe_imports::{pe_floor_dlls}
 import compiler/native/driver::{native_program?, native_program_targets, native_program_objects, link_native_objects, libsystem_library?, elf_program?}
 import compiler/native/obj/object::{ObjectFile}
 import compiler/native/link/link::{LinkedImage}
@@ -201,18 +202,25 @@ end
 # first on hosted's link line, because the native linker links no library but libSystem. A framework is loaded on
 # darwin, where the linker refuses one the native floor does not provide, and is refused by name on x86_64 Linux,
 # whose executable is static. The linker orders what it loads by the first import bound to each, so the order shows
-# only in which name a refusal names.
+# only in which name a refusal names. On an MSVC target a library is a DLL: one of the floor's
+# (native/link/pe_imports.iyi `pe_floor_dlls`, kernel32 and the like) loads nothing more, as the PE linker binds each
+# import by its own table; any other is refused by name.
 # Returns the refusal, or nil when the executable is written. Nothing is written on a refusal.
 pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord)) : String?
+  msvc = mod.target.msvc?
   frameworks = [] of String
   i = annotations.size - 1
   while i >= 0
     ann = annotations[i]
-    if argument = unported_link_argument(ann, mod.target.msvc?)
+    if argument = unported_link_argument(ann, msvc)
       return "the program links with #{argument}, and the native linker takes no ldflags, pkg_config, dll or static"
     end
     if library = ann.library
-      unless libsystem_library?(library)
+      if msvc
+        unless pe_floor_dlls.includes?("#{library.downcase}.dll")
+          return "the program links the library #{library}, and the native linker links no DLL but the floor's (#{pe_floor_dlls.join(", ")})"
+        end
+      elsif !libsystem_library?(library)
         return "the program links the library #{library}, and the native linker links no library but libSystem"
       end
     end

@@ -1333,7 +1333,7 @@ if [ "$link_baseline" -eq 1 ] && link_cases_check "$WORK/tool$EXE"; then
   prove_mutation "a lib no call reaches is linked" "$PROGRAM_SRC" \
     '    if type.is_a?(LibType) && type.as(LibType).used' '    if type.is_a?(LibType)' -- link_mutation_check || status=1
   prove_mutation "a library libSystem already is is refused" "$PROGRAM_SRC" \
-    '      unless libsystem_library?(library)' '      unless false' -- link_mutation_check || status=1
+    '      elsif !libsystem_library?(library)' '      elsif false' -- link_mutation_check || status=1
   prove_mutation "a top-level private lib is linked" "$PROGRAM_SRC" \
     '    next if top && type.private?' '    nil' -- link_mutation_check || status=1
   prove_mutation "a library is handed to the linker as a framework" "$PROGRAM_SRC" \
@@ -1349,6 +1349,72 @@ if [ "$link_baseline" -eq 1 ] && link_cases_check "$WORK/tool$EXE"; then
     '      nil' -- link_mutation_check || status=1
 else
   echo "  FAIL: the link of the called libs' @[Link] annotations"
+  status=1
+fi
+
+echo
+echo "== 4k. An MSVC target's link: a library is one of the floor's DLLs, and the C runtime's import libraries load nothing"
+# lower/program.iyi link_program (pe_floor_dlls) and unported_link_argument (import_libraries_only?), cross-linked for
+# x86_64-pc-windows-msvc on every host. Each case is fixture|kind|detail:
+#   refused  the link is refused with exactly detail, and nothing is written.
+#   writes   the tool writes the PE executable.
+MSVC_LINK_CASES="pipeline_link_msvc_library|refused|the program links the library z, and the native linker links no DLL but the floor's (kernel32.dll, ucrtbase.dll, advapi32.dll, ws2_32.dll, crypt32.dll)
+pipeline_link_msvc_crt|writes|"
+
+# msvc_link_cases_check TOOL: every case; 2 when one is invalid, else 1 when one is decisive (printed).
+msvc_link_cases_check() {
+  local tool="$1" worst=0 r fixture kind detail rc first exe
+  while IFS='|' read -r fixture kind detail; do
+    r=0 rc=0 exe="$WORK/$fixture.msvc.exe"
+    rm -f "$exe"
+    "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.msvc.exe" --pipeline typed --prelude --probe-phase \
+      --target x86_64-pc-windows-msvc >"$WORK/$fixture.msvc.log" 2>"$WORK/$fixture.msvc.err" || rc=$?
+    first="$(awk 'NR == 1 { print; exit }' "$WORK/$fixture.msvc.err")"
+    case "$rc:$first" in
+      0:*)
+        if [ ! -f "$exe" ]; then
+          echo "  INVALID: $fixture: the tool reported success without an executable" >&2
+          r=2
+        elif [ "$kind" = refused ]; then
+          echo "decisive: $fixture linked instead of refusing: $detail"
+          r=1
+        fi ;;
+      "1:iyi-compile-native: link: "*)
+        if [ -e "$exe" ]; then
+          echo "  INVALID: $fixture: a refused link wrote an executable" >&2
+          r=2
+        elif [ "$kind" = writes ]; then
+          echo "decisive: $fixture: the link was refused: ${first#iyi-compile-native: }"
+          r=1
+        elif [ "$first" != "iyi-compile-native: link: $detail" ]; then
+          echo "decisive: $fixture: refused as '${first#iyi-compile-native: }', not 'link: $detail'"
+          r=1
+        fi ;;
+      *)
+        echo "  INVALID: $fixture: the tool failed before the link (exit $rc)" >&2
+        cat "$WORK/$fixture.msvc.log" "$WORK/$fixture.msvc.err" >&2
+        r=2 ;;
+    esac
+    if [ "$r" -eq 2 ]; then worst=2; elif [ "$r" -eq 1 ] && [ "$worst" -eq 0 ]; then worst=1; fi
+  done <<EOF
+$MSVC_LINK_CASES
+EOF
+  return "$worst"
+}
+
+if msvc_link_cases_check "$WORK/tool$EXE"; then
+  echo "  every case as expected: z is refused by name, and the C runtime's import libraries link"
+  msvc_link_mutation_check() {
+    build_tool "$TOOL_SRC" "$WORK/msvc_link_tool" || return 2
+    msvc_link_cases_check "$WORK/msvc_link_tool$EXE"
+  }
+  prove_mutation "an MSVC target links a DLL the floor does not have" "$PROGRAM_SRC" \
+    '        unless pe_floor_dlls.includes?("#{library.downcase}.dll")' '        if false' -- msvc_link_mutation_check || status=1
+  prove_mutation "an MSVC target's import-library ldflags is refused" "$PROGRAM_SRC" \
+    '    return "ldflags: #{flags.inspect}" unless msvc && import_libraries_only?(flags)' \
+    '    return "ldflags: #{flags.inspect}"' -- msvc_link_mutation_check || status=1
+else
+  echo "  FAIL: an MSVC target's link of the called libs' @[Link] annotations"
   status=1
 fi
 

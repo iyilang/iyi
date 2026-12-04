@@ -1427,7 +1427,7 @@ echo "== 4k. Declarations in the order hosted reads the program, and R-3"
 # other file, and replacing none. Each fixture below exits with a status only that order gives (its header says why);
 # sections 2 and 3b hold them as rows. Here each is held to that status on this host's own target, so the mutations
 # below are caught on Linux as on darwin.
-DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125 lower_macro_type_subclass:11 lower_subclass_order:8 lower_virtual_metaclass_macro:46"
+DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125 lower_macro_type_subclass:11 lower_subclass_order:8 lower_virtual_metaclass_macro:70"
 DECL_TARGET=()
 [ "$CAN_RUN_ELF" -eq 1 ] && DECL_TARGET=(--target "$LINUX_TARGET")
 # decl_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE for this host and it exits STATUS; 1 when the tool refuses
@@ -1671,16 +1671,16 @@ if [ "$decl_baseline" -eq 1 ]; then
   prove_mutation "a class joins its superclass's subclasses at the declaration" "$TOP_LEVEL_SRC" \
     '      subclass_of = superclass' '      superclass.register_subclass_after_body(type)' \
     -- decl_mutation lower_subclass_order 8 || status=1
-  # A call on Base+.class matches the runtime metaclass against each subtype's metaclass id; matching on any other
-  # id runs the wrong subclass's copy.
+  # A call on Base+.class reaches Kid22's copy through a Kid22+.class arm, matched against Kid22's and Gnd's metaclass
+  # ids; matching on any other id runs that copy for P1 and Base too.
   prove_mutation "a virtual metaclass match compares the metaclass ids for inequality" "$REPO/src/compiler/lower/cast.iyi" \
     '        cond = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)' \
     '        cond = low.builder.icmp(IntPredicate::NE, type_id_value(low, meta.as(Type)), param_tid)' \
-    -- decl_mutation lower_virtual_metaclass_macro 46 || status=1
+    -- decl_mutation lower_virtual_metaclass_macro 70 || status=1
   # The macro def is copied onto each subclass's metaclass too; without that copy `@type` is Base for all (28).
   prove_mutation "a macro def is not copied onto a subclass's metaclass a virtual metaclass call reaches" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    copies_macro_defs = base_matches.matches.any?' '    copies_macro_defs = !metaclass && base_matches.matches.any?' \
-    -- decl_mutation lower_virtual_metaclass_macro 46 || status=1
+    -- decl_mutation lower_virtual_metaclass_macro 70 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2
   status=1

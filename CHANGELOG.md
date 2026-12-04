@@ -921,18 +921,31 @@
   that ends a value before the end of a block it is live out of runs a
   fixture wrong on macOS arm64.
 
-- **The linear allocator carries solved liveness through copy merging.**
-  The coalescer clears renamed source columns and recomputes only columns
-  whose uses or definitions changed. The scan adopts those rows rather than
-  solving the whole function again. If dropping a trailing identity copy
-  changes a block's fall-through, the scan rebuilds the graph and solves it.
-  `IYI_NATIVE_LIVENESS=solve` selects the fresh-solve reference; `carry` is
-  the default. The solver also revisits a block only after a successor's
-  live-in changes. On macOS arm64, compiling the compiler's own source took
-  30.37 billion native-phase compile-thread instructions with carry and
-  31.78 billion with solve, 4.43% fewer; both emitted identical bytes.
-  The register-allocation gate compares both modes on every fixture and
-  catches broken column repair, propagation, graph changes and revisits.
+- **The shared linear register allocator solves a function's liveness
+  once.** A function with a copy to merge had it solved twice: once to
+  find the copies that do not interfere, and once more by the scan after
+  they were merged. The scan now takes the first solve's rows. A merge
+  changes only the columns of the registers it touched (a merged source,
+  a merged destination, a register whose `x = x` copy was dropped), so
+  those are cleared and worked out again from the rewritten blocks, and
+  every other column is kept. When the dropped copy was a block's last
+  instruction and the block's fall-through changes with it, the scan
+  solves from nothing as before. The solve itself evaluates a block again
+  only when a successor's live-in set has changed since the block was
+  last evaluated. The allocator decides nothing differently: the
+  compiler's own source compiled to the same bytes before and after the
+  change, by the LLVM-built compiler and by the self-built one. On macOS
+  arm64 that compile took 4.8 % fewer instructions on the compile thread
+  when the LLVM-built compiler did it (87.29 to 83.10 billion, the native
+  phase 33.81 to 30.45) and 5.7 % fewer when the self-built one did
+  (428.02 to 403.62 billion, the native phase 160.96 to 136.24).
+  `IYI_NATIVE_LIVENESS=solve` keeps the second solve as the reference.
+  `bench/native_regalloc_exercise.sh` emits each of its 71 fixtures under
+  both settings and requires the same object, and catches five broken
+  copies: a merged source's column left as it was, a definition that does
+  not stop the propagation, rows carried across a changed fall-through,
+  and a block not evaluated again after its successor, or after itself,
+  changed.
 
 - **Whether a type holds a `Pointer` no longer depends on which type the
   unsafe check asks about first, and a spawn's reach of unsafe code is

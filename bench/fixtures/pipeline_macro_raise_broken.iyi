@@ -1,0 +1,5 @@
+# Broken: a top-level `{% raise "boom" %}` between two statements. Hosted refuses the program with "boom"; dropped
+# as a declaration, the port would build it and print both.
+puts "a"
+{% raise "boom" %}
+puts "Z"

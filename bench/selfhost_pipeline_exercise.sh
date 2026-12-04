@@ -1035,7 +1035,7 @@ else
   status=1
 fi
 
-echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables, heredocs in macro text, statement-level macro expressions at the top level and in a def body, a file that is one macro site"
+echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables, heredocs in macro text, statement-level macro expressions at the top level and in a def body, a file that is one macro site, a top-level macro raise"
 # Each fixture runs as hosted runs it; its broken copy is refused by both compilers, with a message both
 # contain (hosted's sentence where the port writes the same one), so a fix that accepts too much is caught.
 for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
@@ -1053,7 +1053,8 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
               "pipeline_macro_statement:macro_statement:undefined macro variable 'foo'" \
               "pipeline_macro_def_statement:macro_def_statement:undefined macro variable 'foo'" \
               "pipeline_macro_lone_if:macro_lone_if:undefined method 'nope' for String" \
-              "pipeline_macro_lone_for:macro_lone_for:undefined method 'nope' for String"; do
+              "pipeline_macro_lone_for:macro_lone_for:undefined method 'nope' for String" \
+              "pipeline_macro_raise:macro_raise:boom"; do
   fixture="${triple%%:*}"
   rest="${triple#*:}"
   stem="${rest%%:*}"
@@ -2383,11 +2384,12 @@ else
 fi
 
 # A macro site whose expansion fails is refused where it is typed, as hosted raises there (section 4i's broken
-# copies: a statement-level `{{ foo }}` whose value nothing reads). macro_statement_mutation_check STEM: 0 when the
-# tool rebuilt from the patched source refuses bench/fixtures/STEM.iyi with hosted's sentence and writes nothing,
-# 1 when it writes the executable or the lowering refuses the site it was handed unexpanded, 2 otherwise.
+# copies: a statement-level `{{ foo }}` whose value nothing reads, a top-level `{% raise %}`).
+# macro_statement_mutation_check STEM [SENTENCE]: 0 when the tool rebuilt from the patched source refuses
+# bench/fixtures/STEM.iyi with hosted's sentence (default "undefined macro variable 'foo'") and writes nothing, 1 when
+# it writes the executable or the lowering refuses the site it was handed unexpanded, 2 otherwise.
 macro_statement_mutation_check() {
-  local stem="$1" rc=0
+  local stem="$1" sentence="${2:-undefined macro variable 'foo'}" rc=0
   build_tool "$TOOL_SRC" "$WORK/macro_statement_tool" || return 2
   rm -f "$WORK/macro_statement_mut$EXE"
   "$WORK/macro_statement_tool$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" \
@@ -2396,7 +2398,7 @@ macro_statement_mutation_check() {
     echo "decisive: $stem is built"
     return 1
   fi
-  if [ "$rc" -eq 1 ] && grep -Fq "undefined macro variable 'foo'" "$WORK/macro_statement_mut.log"; then
+  if [ "$rc" -eq 1 ] && grep -Fq -- "$sentence" "$WORK/macro_statement_mut.log"; then
     return 0
   fi
   if [ "$rc" -eq 1 ] && grep -Fq "visit(an unexpanded MacroExpression after body typing)" "$WORK/macro_statement_mut.log"; then
@@ -2416,6 +2418,10 @@ prove_mutation_all "a macro site whose expansion fails is left untyped" "$REPO/s
 prove_mutation "a top-level macro site the declarations pass refused is dropped" "$REPO/src/compiler/compiler.iyi" \
   '        elsif Compiler.refused_site?(top)' \
   '        elsif false' -- macro_statement_mutation_check pipeline_macro_statement_broken || status=1
+# The same routing holds a top-level `{% raise "boom" %}` (pipeline_macro_raise_broken): dropped, the program builds.
+prove_mutation "a top-level macro raise the declarations pass refused is dropped" "$REPO/src/compiler/compiler.iyi" \
+  '        elsif Compiler.refused_site?(top)' \
+  '        elsif false' -- macro_statement_mutation_check pipeline_macro_raise_broken boom || status=1
 
 # A file that is one macro site (pipeline_macro_lone_if, pipeline_macro_lone_for) is wrapped so the declarations pass
 # splices it in place. Unwrapped, the `if` branch's text is sorted as runtime code ("BUG: node has no type") and the

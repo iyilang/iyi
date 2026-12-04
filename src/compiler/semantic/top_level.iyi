@@ -1486,9 +1486,41 @@ pub class LibFun
   property returns_twice : Bool = false
   property primitive : String? = nil
   property previous : LibFun? = nil
+  # Hosted External#dead?: a later fun of the same real name took this one's place (`SemanticProgram#add_external`),
+  # so the lowering emits no body for it.
+  property dead : Bool = false
+  # The fun of the same real name this one took the place of, whose signature it must have.
+  property replaced : LibFun? = nil
 
   def varargs? : Bool
     @varargs
+  end
+
+  # Hosted External#compatible_with? (ast.cr:883-892), asked when a fun takes the place of another of its real name:
+  # as many arguments, both varargs or neither, and the same argument and return types. A return written Void, or
+  # none, is Nil (type_declaration_visitor.cr:146-148), and an alias is the type it stands for (hosted lookup_type's
+  # remove_alias_if_simple).
+  def compatible_with?(other : LibFun, program : SemanticProgram) : Bool
+    return false if @args.size != other.args.size
+    return false if @varargs != other.varargs
+    i = 0
+    while i < @args.size
+      return false unless same_fun_type?(@arg_types[i], other.arg_types[i], program)
+      i += 1
+    end
+    same_fun_type?(fun_return(program), other.fun_return(program), program)
+  end
+
+  # The fun's return type as hosted's External carries it: Nil for Void or for none written.
+  def fun_return(program : SemanticProgram) : Type
+    if ret = @resolved_return
+      return ret.as(Type) unless ret.is_a?(VoidType)
+    end
+    program.nil_type
+  end
+
+  private def same_fun_type?(a : Type, b : Type, program : SemanticProgram) : Bool
+    a == b || program.remove_alias(a) == program.remove_alias(b)
   end
 
   def initialize(@name : String, @real_name : String, @args : Array(String), @varargs : Bool, @return_type : ASTNode?)
@@ -2331,6 +2363,11 @@ pub class SemanticProgram < NonGenericModuleType
   @const_initializers : Array(Const)
   # The records of the funs the pass declared, by the node's id (`lib_fun_of`).
   @lib_funs_by_node : Hash(UInt64, LibFun)
+  # Every fun declared, in a lib or at the top level, by its real name: the last one (hosted
+  # TypeDeclarationVisitor @externals).
+  @externals : Hash(String, LibFun)
+  # The funs that took the place of one declared before them under their real name, in declaration order.
+  @replacing_funs : Array(LibFun)
   # External variables have no FunDef node, but their written type also needs
   # resolution after the type system is installed.
   getter external_var_funs : Array(LibFun) = [] of LibFun
@@ -2583,6 +2620,38 @@ pub class SemanticProgram < NonGenericModuleType
     @lib_funs_by_node[node.node_id] = record
   end
 
+  # Hosted TypeDeclarationVisitor#add_external (type_declaration_visitor.cr:183-192): a fun takes the place of the
+  # one declared before it under its real name, in a lib or at the top level, which is then dead (no body is emitted
+  # for it). That its signature is the earlier one's is checked once the funs' types are resolved
+  # (`check_fun_redefinitions`).
+  def add_external(record : LibFun) : Nil
+    if existing = @externals[record.real_name]?
+      existing.dead = true
+      record.replaced = existing
+      @replacing_funs << record
+    end
+    @externals[record.real_name] = record
+  end
+
+  # Hosted add_external's check, in the order the funs were declared: a fun that took the place of another of its real
+  # name with another signature is refused, naming the earlier one and where it is.
+  def check_fun_redefinitions : Nil
+    @replacing_funs.each do |record|
+      existing = record.replaced.as(LibFun)
+      next if existing.compatible_with?(record, self)
+      written = existing.name
+      if node = existing.node
+        written = node.to_s
+      end
+      # Hosted Location#to_s, whose file is the expanded name the source was read under.
+      where = ""
+      if loc = existing.location
+        where = "#{TopLevelVisitor.host_spelling(TopLevelVisitor.expanded_source(loc.filename))}:#{loc.line_number}:#{loc.column_number}"
+      end
+      raise("fun redefinition with different signature (was `#{written}` at #{where})")
+    end
+  end
+
   # The scope which registered a definition (hosted Def#owner).
   def def_owner(definition : Def) : ModuleType?
     @def_owners[definition.node_id]?
@@ -2713,6 +2782,8 @@ pub class SemanticProgram < NonGenericModuleType
         end
       end
     end
+    # Hosted checks a fun redefined under its real name as it declares the funs' types (TypeDeclarationVisitor).
+    check_fun_redefinitions
     @external_var_funs.each do |f|
       if owner = f.owner
         if imports = f.imports
@@ -2901,6 +2972,8 @@ pub class SemanticProgram < NonGenericModuleType
     @global_funs = [] of LibFun
     @const_initializers = [] of Const
     @lib_funs_by_node = Hash(UInt64, LibFun).new
+    @externals = Hash(String, LibFun).new
+    @replacing_funs = [] of LibFun
     @def_owners = Hash(UInt64, ModuleType).new
     @generated_news = Set(UInt64).new
     @new_defaults_done = Set(UInt64).new
@@ -6463,24 +6536,24 @@ pub class TopLevelVisitor < Visitor
         record.resolved_return = @program.nil_type
       end
       @program.record_lib_fun(node, record)
-      if @current_type.is_a?(LibType)
-        funs = @current_type.as(LibType).funs
-        replaced = false
-        i = 0
-        while i < funs.size
-          old = funs[i]
-          if old.name == record.name && old.args.size == record.args.size && old.varargs == record.varargs
-            record.previous = old
-            funs[i] = record
-            replaced = true
-            break
-          end
-          i = i + 1
+      @program.add_external(record)
+      # Hosted add_def (types.cr:1138), into the lib or the program: a fun of the same name and number of arguments
+      # takes the earlier one's place, so a call finds the later one. The earlier one is also dead (add_external): a
+      # program's own `fun main` replaces the prelude's.
+      funs = @current_type.is_a?(LibType) ? @current_type.as(LibType).funs : @program.global_funs
+      replaced = false
+      i = 0
+      while i < funs.size
+        old = funs[i]
+        if old.name == record.name && old.args.size == record.args.size && old.varargs == record.varargs
+          record.previous = old
+          funs[i] = record
+          replaced = true
+          break
         end
-        funs << record unless replaced
-      else
-        @program.global_funs << record
+        i = i + 1
       end
+      funs << record unless replaced
     end
     false
   end

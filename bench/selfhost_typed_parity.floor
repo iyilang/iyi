@@ -40,7 +40,7 @@ src/compiler/codegen/codegen.iyi 291
 src/compiler/command/daemon.iyi 85
 src/compiler/command/driver.iyi 266
 src/compiler/command/execute.iyi 29
-src/compiler/compiler.iyi 98
+src/compiler/compiler.iyi 101
 src/compiler/foundation/enums.iyi 9
 src/compiler/foundation/errors.iyi 16
 src/compiler/foundation/location.iyi 33
@@ -86,7 +86,7 @@ src/compiler/llvm/module.iyi 45
 src/compiler/llvm/pass_manager.iyi 27
 src/compiler/llvm/target.iyi 58
 src/compiler/llvm/values.iyi 109
-src/compiler/loader.iyi 71
+src/compiler/loader.iyi 73
 src/compiler/lower/abi/aarch64.iyi 11
 src/compiler/lower/asm.iyi 28
 src/compiler/lower/block.iyi 46

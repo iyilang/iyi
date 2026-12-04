@@ -41,7 +41,7 @@ src/compiler/command/daemon.iyi 133
 src/compiler/command/daemon.iyi@darwin 141
 src/compiler/command/driver.iyi 249
 src/compiler/command/execute.iyi 11
-src/compiler/compiler.iyi 67
+src/compiler/compiler.iyi 68
 src/compiler/foundation/enums.iyi 8
 src/compiler/foundation/errors.iyi 12
 src/compiler/foundation/location.iyi 33

@@ -359,24 +359,40 @@ dead_return_tail_at_expected() {
 }
 # A `return`/`next`/`break` in an `is_a?` branch that the argument's type rules out carries an untyped value.
 # Hosted binds nothing from it, so the def, the block and the call keep the types of the other exits
-# (`dead_isa_return<DeadMod+>:DeadMod+`, not the declared DeadTy+).
+# (`dead_isa_return<DeadMod+>:DeadMod+`, not the declared DeadTy+). Checked on the functions both compilers emit
+# for the fixture: the typed dump leaves the block calls of lines 42-43 untyped either way.
+dead_isa_names() {
+  grep '^define' "$1" | sed -E 's/^define [^@]*@("([^"]*)"|([^( ]*))\(.*/\2\3/' | grep '^\*dead_' | sort -u
+}
 dead_isa_jump_at_expected() {
-  "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
-  local fixture="$REPO/bench/fixtures/bodies_dead_isa_jump.iyi" record
-  "$ORACLE" "$(native_path "$fixture")" > "$WORK/dead_isa.hosted" 2>"$WORK/dead_isa.err" || { cat "$WORK/dead_isa.err" >&9; return 2; }
-  "$MUT_TD" "$(native_path "$fixture")" "$REPO_NATIVE/src" > "$WORK/dead_isa.port" 2>"$WORK/dead_isa.err" || { cat "$WORK/dead_isa.err" >&9; return 2; }
-  for record in "$@"; do
-    if ! grep -Fxq "$record" "$WORK/dead_isa.hosted"; then
-      echo "INVALID PROOF: hosted has no record '$record'" >&9
+  "$IYI" build -o "$WORK_NATIVE/dead_isa_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/dead_isa_build.log" 2>&1 || { body_build_failed "$WORK/dead_isa_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/dead_isa_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local fixture="$REPO/bench/fixtures/bodies_dead_isa_jump.iyi" name
+  rm -f "$WORK/dead_isa_hosted.ll" "$WORK/dead_isa.port.ll"
+  ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/dead_isa_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/dead_isa.err" 2>&1 || { cat "$WORK/dead_isa.err" >&9; return 2; }
+  # A mutant may leave a block untyped, and the port then refuses the fixture (the hosted compiler built it).
+  if ! "$WORK/dead_isa_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_isa.port.ll" --pipeline typed --prelude --emit ir > "$WORK/dead_isa.err" 2>&1; then
+    echo "decisive: the port refused the fixture: $(grep -m1 -E 'Error|panic|refused' "$WORK/dead_isa.err")"
+    return 1
+  fi
+  dead_isa_names "$WORK/dead_isa_hosted.ll" > "$WORK/dead_isa.hosted"
+  dead_isa_names "$WORK/dead_isa.port.ll" > "$WORK/dead_isa.port"
+  for name in "$@"; do
+    if ! grep -Fxq "$name" "$WORK/dead_isa.hosted"; then
+      echo "INVALID PROOF: hosted emits no function '$name'" >&9
+      cat "$WORK/dead_isa.hosted" >&9
       return 2
     fi
-    if ! grep -Fxq "$record" "$WORK/dead_isa.port"; then
-      echo "decisive: a narrowed-out branch's untyped jump changed '$record'"
+    if ! grep -Fxq "$name" "$WORK/dead_isa.port"; then
+      echo "decisive: a narrowed-out branch's untyped jump changed '$name'"
       return 1
     fi
   done
   if ! diff -q "$WORK/dead_isa.hosted" "$WORK/dead_isa.port" >/dev/null; then
-    echo "INVALID PROOF: dead is_a? records differ outside the checked calls" >&9
+    echo "INVALID PROOF: the fixture's functions differ outside the checked names" >&9
     diff -u "$WORK/dead_isa.hosted" "$WORK/dead_isa.port" >&9
     return 2
   fi
@@ -418,13 +434,13 @@ body_prove prove_mutation "an untyped unreachable tail does not erase returns" "
   "      nil" -- dead_return_tail_at_expected || status=1
 body_prove prove_mutation "a narrowed-out branch's untyped return does not widen the def" "$MAIN_VISITOR" \
   "        if (rts = @return_types) && @dead_depth == 0" \
-  "        if rts = @return_types" -- dead_isa_jump_at_expected '41:5 Call DeadMod+' || status=1
+  "        if rts = @return_types" -- dead_isa_jump_at_expected '*dead_isa_return<DeadMod+>:DeadMod+' || status=1
 body_prove prove_mutation "a narrowed-out branch's untyped next does not widen the block" "$MAIN_VISITOR" \
   "      nts << value_t if value_t || @dead_depth == 0" \
-  "      nts << value_t" -- dead_isa_jump_at_expected '42:5 Call Array(DeadMod+)' || status=1
+  "      nts << value_t" -- dead_isa_jump_at_expected '*dead_isa_next<DeadMod+>:Array(DeadMod+)' || status=1
 body_prove prove_mutation "a narrowed-out branch's untyped break does not widen the call" "$MAIN_VISITOR" \
   "      bts << value_t if value_t || @dead_depth == 0" \
-  "      bts << value_t" -- dead_isa_jump_at_expected '43:5 Call Nil' || status=1
+  "      bts << value_t" -- dead_isa_jump_at_expected '*dead_isa_break<DeadMod+>:Nil' || status=1
 strict_fixture="$REPO/bench/fixtures/sem_bodies_digest_reach.iyi"
 body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
   "    written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)" \

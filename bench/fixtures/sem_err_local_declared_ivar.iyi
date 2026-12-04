@@ -1,0 +1,18 @@
+# Hosted checks an instance variable's write with what the declared local holds where the write is: a later write
+# that widens the local does not make `Box.new(c)` a Box(Int32 | String) there.
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+class K
+  @b : Box(Int32 | String)
+
+  def initialize
+    c : Int32 | String = 1
+    @b = Box.new(c)
+    c = "s"
+  end
+end
+
+K.new

@@ -1,0 +1,22 @@
+# A yield sends a value built from a declared local before a later write widens the local: hosted widens the block's
+# argument with the local (exit 16); the port, which typed the yield with the narrower type, refuses by name.
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+def g(x : Box(T)) : Int32 forall T
+  sizeof(T)
+end
+
+def run(&)
+  c : Int32 | String = 1
+  yield Box.new(c)
+  c = "s"
+end
+
+n = 0
+run do |b|
+  n = g(b)
+end
+n

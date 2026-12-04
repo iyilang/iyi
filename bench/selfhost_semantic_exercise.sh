@@ -503,6 +503,24 @@ else
   status=1
 fi
 
+# A yield after a declared local is read, before a later write widens it: hosted widens the block's argument with the
+# local; the port typed the yield with the narrower type, and refuses by name. 35 locals each widened by the next one's
+# write need more passes than the port types, and are refused by name too.
+DECLARED_ESCAPE_REFUSAL="a return or yield after local 'c' is read as Int32 before a later write widens it to (Int32 | String) (hosted widens the value it sends out with the local), not ported"
+DECLARED_UNSETTLED_REFUSAL="the types of the locals declared from here did not settle after 32 passes"
+for named in "sem_local_declared_escape:$DECLARED_ESCAPE_REFUSAL" "sem_local_declared_unsettled:$DECLARED_UNSETTLED_REFUSAL"; do
+  named_fixture=${named%%:*}
+  named_reason=${named#*:}
+  "$WORK/exercise$EXE" "$REPO_NATIVE/bench/fixtures/$named_fixture.iyi" --expr > "$WORK/$named_fixture.out" 2>&1
+  named_err=$(grep "iyi: panic:" "$WORK/$named_fixture.out" | head -1 | sed 's/.*iyi: panic: //')
+  if [ "$named_err" = "$named_reason" ]; then
+    echo "  bench/fixtures/$named_fixture.iyi: refused by name ($named_err)"
+  else
+    echo "  bench/fixtures/$named_fixture.iyi: NOT REFUSED BY NAME: ${named_err:-accepted}"
+    status=1
+  fi
+done
+
 # A build or oracle failure is not a behavioral catch. Each comparison runs even when the
 # other could not decide, so one input the mutant dies on does not hide another that tells it apart.
 # check_decl_outputs_diverge [SOURCE MESSAGE-ERE]: the refusal compare_all may read as decisive.
@@ -1573,6 +1591,26 @@ prove_mutation "a declaration a write met only while typing widens is accepted" 
   "      if unforeseen = declared_widened(log_mark, unforeseen_to)" \
   "      if unforeseen = declared_widened(log_mark, 0)" \
   -- check_err_text_diverge sem_local_declared_macro_write.iyi "$DECLARED_MACRO_REFUSAL" || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Hosted types a statement once and reports what fails there; a later widening write does not undo the refusal
+# (sem_err_local_declared_{ivar,return,first_visit}).
+prove_mutation "a refusal in statements typed again after a widening declaration is dropped" "$SEM_MAIN" \
+  "        settled_refusal = @refusals.size > pass.refusal_mark" \
+  "        settled_refusal = false" \
+  -- check_err_text_diverge sem_err_local_declared_ivar.iyi || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a yield typed before a declared local widens keeps the narrower type" "$SEM_MAIN" \
+  "        if widened && !settled_refusal && @settle_escapes > pass.escape_mark" \
+  "        if false && widened && !settled_refusal && @settle_escapes > pass.escape_mark" \
+  -- check_err_text_diverge sem_local_declared_escape.iyi "$DECLARED_ESCAPE_REFUSAL" || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "declarations still widening after 32 passes are accepted" "$SEM_MAIN" \
+  "          refuse(widened.node, \"the types of the locals declared from here did not settle after 32 passes\")" \
+  "          nil" \
+  -- check_err_text_diverge sem_local_declared_unsettled.iyi "$DECLARED_UNSETTLED_REFUSAL" || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 echo "  $MUTATIONS_RUN mutation proofs run"
 

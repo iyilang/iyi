@@ -395,9 +395,10 @@ pub class DeclaredSettle
   getter refusal_mark : Int32
   getter entry_mark : Int32
   getter log_mark : Int32
+  getter escape_mark : Int32
   property passes : Int32
 
-  def initialize(@vars : Hash(String, Type), @untyped : Hash(String, String), @unreachable : Bool, @flow_dead : Bool, @dead_here : Bool, @cut_here : Bool, @dead_depth : Int32, @inert_depth : Int32, @refusal_mark : Int32, @entry_mark : Int32, @log_mark : Int32)
+  def initialize(@vars : Hash(String, Type), @untyped : Hash(String, String), @unreachable : Bool, @flow_dead : Bool, @dead_here : Bool, @cut_here : Bool, @dead_depth : Int32, @inert_depth : Int32, @refusal_mark : Int32, @entry_mark : Int32, @log_mark : Int32, @escape_mark : Int32)
     @passes = 1
   end
 end
@@ -761,6 +762,8 @@ pub class MainVisitor < TypeNodeHost
     @var_declared = Hash(String, DeclaredLocal).new
     @declared_log = [] of DeclaredLocal
     @declared_settle_from = NodeMap(Int32).new
+    # Returns and yields typed so far: a pass visit(Expressions) discards must not have sent a value out of the def.
+    @settle_escapes = 0
     @def_nil_resets = NodeMap(Set(String)).new
     @var_owners = Hash(String, LocalStorage).new
     @def_free_types = NodeMap(Hash(String, Type)).new
@@ -3363,7 +3366,7 @@ pub class MainVisitor < TypeNodeHost
       while true
         while i < node.expressions.size
           if i == settle_from && settle.nil?
-            settle = DeclaredSettle.new(@vars.dup, @untyped_locals.dup, @unreachable, @flow_dead, dead_here, cut_here, @dead_depth, @inert_depth, @refusals.size, @speculation.entries.size, @declared_log.size)
+            settle = DeclaredSettle.new(@vars.dup, @untyped_locals.dup, @unreachable, @flow_dead, dead_here, cut_here, @dead_depth, @inert_depth, @refusals.size, @speculation.entries.size, @declared_log.size, @settle_escapes)
             @speculation.depth = @speculation.depth + 1
           end
           if @flow_dead && !dead_here
@@ -3404,7 +3407,17 @@ pub class MainVisitor < TypeNodeHost
         break unless pass = settle
         @speculation.depth = @speculation.depth - 1
         widened = declared_widened(pass.log_mark, @declared_log.size)
-        if widened && pass.passes < 32
+        # Hosted types a statement once, with what its locals hold when it is reached, and reports what fails there;
+        # the later write widens only the binding. A pass that refused keeps its refusal, as hosted does.
+        settled_refusal = @refusals.size > pass.refusal_mark
+        # A return or yield in a pass already gave the def's return type or the block's argument its narrower type,
+        # which discarding the pass does not take back (hosted widens them with the binding).
+        if widened && !settled_refusal && @settle_escapes > pass.escape_mark
+          refuse(widened.node, "a return or yield after local '#{widened.node.as(TypeDeclaration).var.as(Var).name}' is read as #{widened.flow.as(Type).full_name} before a later write widens it to #{widened.assigned.as(Type).full_name} (hosted widens the value it sends out with the local), not ported")
+          widened = nil
+          settled_refusal = true
+        end
+        if widened && !settled_refusal && pass.passes < 32
           discard_loop_pass(pass.entry_mark, pass.refusal_mark)
           @vars = pass.vars.dup
           @untyped_locals = pass.untyped.dup
@@ -3421,7 +3434,7 @@ pub class MainVisitor < TypeNodeHost
           i = settle_from
           next
         end
-        if widened
+        if widened && !settled_refusal
           refuse(widened.node, "the types of the locals declared from here did not settle after 32 passes")
         elsif @speculation.depth == 0
           if !@total && @refusals.size > pass.refusal_mark
@@ -4084,6 +4097,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : Return) : Bool
+    @settle_escapes = @settle_escapes + 1
     if @handler_inside_defer || (@current_def && @current_def.as(Def).iyi_defer?)
       return handler_defer_exit(node, node.from_propagate ? "!" : "return")
     end
@@ -4205,6 +4219,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : Yield) : Bool
+    @settle_escapes = @settle_escapes + 1
     # Hosted main_visitor.cr visit(Yield): no yield inside a proc literal, captured block or defer.
     if reason = @fun_literal_context
       return refuse(node, reason)

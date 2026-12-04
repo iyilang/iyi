@@ -458,6 +458,9 @@ return_mismatch_at_expected() {
   grep -Fxq "iyi: panic: $3" "$WORK/$2.port.log" && grep -Fxq "$4" "$WORK/$2.port.log"
 }
 RETURN_UNION_LINE='method ::bodies_union_pick must return (BodiesUnionBase | Int32 | Symbol | Nil) but it is returning (BodiesUnionBase | String)'
+# A private top-level def is named by File.expand_path of its file, which Windows writes with backslashes.
+RETURN_PRIVATE_FILE="$REPO_NATIVE/bench/fixtures/bodies_return_private.iyi"
+[ "$HOST_OS" = windows ] && RETURN_PRIVATE_FILE="${RETURN_PRIVATE_FILE//\//\\}"
 for return_case in \
   'bodies_return_mismatch;method BodiesReturnOwner#label must return Int32 but it is returning String;String is not in the declared type' \
   'bodies_return_value_mismatch;method BodiesReturnValue.pick must return Int32 but it is returning String;String is not in the declared type' \
@@ -472,7 +475,7 @@ for return_case in \
   'bodies_return_super_generic_return;method BodiesSuperReturnBase(Int32)#label must return Int32 but it is returning String;String is not in the declared type' \
   'bodies_return_super_grandparent;method BodiesSuperGrandBase(Int32)#label must return Int32 but it is returning String;String is not in the declared type' \
   'bodies_return_unit;method BodiesReturnUnit.pick must return Int32 but it is returning String;String is not in the declared type' \
-  "bodies_return_private;method $REPO_NATIVE/bench/fixtures/bodies_return_private.iyi.bodies_private_pick must return Int32 but it is returning String;String is not in the declared type"; do
+  "bodies_return_private;method $RETURN_PRIVATE_FILE.bodies_private_pick must return Int32 but it is returning String;String is not in the declared type"; do
   IFS=';' read -r return_fixture return_line return_note <<< "$return_case"
   if "$IYI" build --no-codegen "$REPO_NATIVE/bench/fixtures/$return_fixture.iyi" > "$WORK/$return_fixture.hosted.log" 2>&1 ||
      ! grep -Fxq "Error: $return_line" "$WORK/$return_fixture.hosted.log" ||
@@ -564,7 +567,7 @@ body_prove prove_mutation "a return in a block names the yielding method's recei
 body_prove prove_mutation "a private top-level def is named as a public one" "$MAIN_VISITOR" \
   '                  "#{File.expand_path(loc.filename)}.#{definition.name}"' \
   '                  "::#{definition.name}"' -- return_mismatch_mutant_at_expected \
-  bodies_return_private "method $REPO_NATIVE/bench/fixtures/bodies_return_private.iyi.bodies_private_pick must return Int32 but it is returning String" 'String is not in the declared type' || status=1
+  bodies_return_private "method $RETURN_PRIVATE_FILE.bodies_private_pick must return Int32 but it is returning String" 'String is not in the declared type' || status=1
 body_prove prove_mutation "an instance method's refusal names it with a dot" "$MAIN_VISITOR" \
   '                  "#{owner.full_name}##{definition.name}"' \
   '                  "#{owner.full_name}.#{definition.name}"' -- return_mismatch_mutant_at_expected \

@@ -1192,7 +1192,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, nil, !@current_def.nil?)
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, nil, @current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return untyped(node, "macro control expansion: #{reason}")
@@ -1216,7 +1216,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, nil, !@current_def.nil?)
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, nil, @current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return untyped(node, "macro control expansion: #{reason}")
@@ -1240,7 +1240,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, nil, !@current_def.nil?)
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, nil, @current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return untyped(node, "macro control expansion: #{reason}")
@@ -1259,7 +1259,7 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : MacroVerbatim) : Bool
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, nil, !@current_def.nil?)
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, nil, @current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return untyped(node, "macro control expansion: #{reason}")
@@ -1991,7 +1991,7 @@ pub class MainVisitor < TypeNodeHost
       facts = MacroBindings.facts(expansion_scope)
     end
     engine = MacroEngine.new(@program.normalizer.macro_flags)
-    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, !@current_def.nil?)
+    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def)
     if expanded_ast.is_a?(MacroFailure)
       refuse(node, expanded_ast.message)
       return true
@@ -2081,39 +2081,10 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
-    rec_type : Type = @scope || @current_type
-    if rec_type.is_a?(VirtualType) || rec_type.is_a?(UnionType)
-      call = Call.new(nil, node.name).at(node)
-      @expansions[node] = call
-      call.accept(self)
-      if ret_type = child_type(call)
-        set_type(node, ret_type)
-      end
-      return false
-    end
-    all_defs = [] of Def
-    visited = Set(String).new
-    collect_candidate_defs(rec_type, node.name, all_defs, visited)
-    collect_scope_defs(rec_type, node.name, all_defs, visited) if all_defs.empty?
-    if privates = file_private_defs(node, node.name, all_defs)
-      all_defs = privates + all_defs
-    end
-    zero_arg = all_defs.find { |d| d.args.empty? || (d.args.first.default_value != nil) }
-    if zero_arg
-      call = Call.new(nil, node.name).at(node)
-      @call_target_defs[call] = zero_arg
-      if ret_type = type_method_body(zero_arg, rec_type, [] of ASTNode, nil, node)
-        set_type(node, ret_type)
-      end
-      return false
-    end
-
-    scope_name = if sc = @scope
-                   undefined_owner_name(sc)
-                 else
-                   "top-level"
-                 end
-    refuse(node, "undefined local variable or method '#{node.name}' for #{scope_name}")
+    # Hosted main_visitor.cr:435-436: a variable no local of this scope holds, which the declarations pass made a
+    # variable (a local a proc literal's body assigns stays one for a macro expanded after it), is read before it is
+    # assigned.
+    refuse(node, "read before assignment to local variable '#{node.name}'")
   end
 
   def visit(node : InstanceVar) : Bool
@@ -3051,14 +3022,14 @@ pub class MainVisitor < TypeNodeHost
   def splice_def_inline_sites(node : Expressions) : Nil
     return nil if @current_def.nil?
     return nil unless node.expressions.any? { |exp| inline_site?(exp) }
-    node.expressions = splice_inline_sites(node.expressions, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true, nil, nil, true)
+    node.expressions = splice_inline_sites(node.expressions, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true, nil, nil, @current_def)
     nil
   end
 
   def splice_def_body(node : ASTNode) : ASTNode
     return node if @current_def.nil?
     return node unless inline_site?(node)
-    splice_body_node(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true, nil, true)
+    splice_body_node(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true, nil, @current_def)
   end
 
   # An inline macro site that is the whole value of a constant (`CHANNEL_WAIT = {% if ... %}512{% else %}2048{% end %}`)
@@ -4876,9 +4847,6 @@ pub class MainVisitor < TypeNodeHost
     end
 
     if candidates.empty?
-      unless pinned.nil?
-        return refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)}")
-      end
       if obj_node = call_node.obj
         obj_t = type_of(obj_node)
         if obj_t.is_a?(UnionType)

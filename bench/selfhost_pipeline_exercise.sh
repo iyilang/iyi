@@ -1644,11 +1644,15 @@ fi
 # assigned above the site: semantic_visitor.cr expand_macro, macros.cr parse_macro_source, top_level_visitor.cr @vars):
 # a name assigned only in an expansion is a call in code parsed outside it, which hosted refuses as an undefined
 # method (call_error.cr raise_undefined_method). The port refuses each MACRO_LOCAL_REFUSED fixture in its bodies with
-# hosted's sentence at hosted's line and column, and writes nothing. Each MACRO_LOCAL_RUNS fixture (a local read in
-# the expansion that assigns it or assigned before it, a def named like an expansion's local, and macro expansions
-# that read the caller's locals) builds and runs as hosted's does, on the host's own target.
-MACRO_LOCAL_REFUSED="pipeline_macro_local_if pipeline_macro_local_else pipeline_macro_local_near_def pipeline_macro_local_suffix_if pipeline_macro_local_def pipeline_macro_local_method pipeline_macro_local_def_macro"
-MACRO_LOCAL_RUNS="pipeline_macro_local_branch pipeline_macro_local_macro_reads"
+# hosted's sentence at hosted's line and column, and writes nothing; one refused inside a macro's expansion
+# (pipeline_macro_local_proc_body: a proc literal's body local stays a variable for a later macro, which hosted reads
+# before assignment) is compared by its sentence, since hosted reports the expansion's line there. Each
+# MACRO_LOCAL_RUNS fixture (a local read in the expansion that assigns it or assigned before it, a def named like an
+# expansion's local, macro expansions that read the caller's locals, a macro call that reads only the locals assigned
+# above it, the locals the declarations pass reads in a file with no inline site, a file or module body that is one
+# inline site, and a bare `super` in macro text in a def) builds and runs as hosted's does, on the host's own target.
+MACRO_LOCAL_REFUSED="pipeline_macro_local_if pipeline_macro_local_else pipeline_macro_local_near_def pipeline_macro_local_suffix_if pipeline_macro_local_def pipeline_macro_local_method pipeline_macro_local_def_macro pipeline_macro_local_proc_body"
+MACRO_LOCAL_RUNS="pipeline_macro_local_branch pipeline_macro_local_macro_reads pipeline_macro_local_order pipeline_macro_local_declared pipeline_macro_local_for_only pipeline_macro_local_module_for pipeline_macro_local_super"
 # The line and column of a refusal: hosted's `In FILE:LINE:COLUMN`, the port's `bodies: refused at FILE:LINE:COLUMN`.
 refusal_position() {
   awk -v key="$2" 'index($0, key) == 1 { s = $(key == "In " ? 2 : 4); n = split(s, p, ":"); print p[n - 1] ":" p[n]; exit }' "$1"
@@ -1669,7 +1673,11 @@ macro_local_refusal() {
   { refusal_position "$WORK/$fixture.ml.log" "bodies: refused at "
     sed -n 's/^iyi-compile-native: bodies: /Error: /p' "$WORK/$fixture.ml.log" | head -1; } > "$WORK/$fixture.ml.native"
   [ "$(grep -c . "$WORK/$fixture.ml.native")" -eq 2 ] || return 2
-  cmp -s "$WORK/$fixture.ml.native" "$WORK/$fixture.ml.hosted" && return 0
+  if [ "$(grep -c . "$WORK/$fixture.ml.hosted")" -eq 1 ]; then
+    tail -n 1 "$WORK/$fixture.ml.native" | cmp -s - "$WORK/$fixture.ml.hosted" && return 0
+  else
+    cmp -s "$WORK/$fixture.ml.native" "$WORK/$fixture.ml.hosted" && return 0
+  fi
   echo "decisive: $fixture is refused with: $(tr '\n' ' ' < "$WORK/$fixture.ml.native" | cut -c1-160)"
   return 1
 }
@@ -1707,7 +1715,7 @@ for fixture in $MACRO_LOCAL_REFUSED; do
   hs=0
   "$IYI" build -o "$WORK_NATIVE/$fixture.ml.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.ml.hosted.log" 2>&1 || hs=$?
   { refusal_position "$WORK/$fixture.ml.hosted.log" "In "; grep '^Error: ' "$WORK/$fixture.ml.hosted.log" | head -1; } > "$WORK/$fixture.ml.hosted"
-  if [ "$hs" -ne 1 ] || ! grep -q "^Error: undefined \(local variable or \)\{0,1\}method '[a-z]*' for " "$WORK/$fixture.ml.hosted"; then
+  if [ "$hs" -ne 1 ] || ! grep -q "^Error: \(undefined \(local variable or \)\{0,1\}method '[a-z]*' for \|read before assignment to local variable '[a-z]*'$\)" "$WORK/$fixture.ml.hosted"; then
     echo "  FAIL: hosted does not refuse $fixture as an undefined method"
     head -8 "$WORK/$fixture.ml.hosted.log"
     status=1; macro_local_baseline=0; continue
@@ -1772,6 +1780,57 @@ if [ "$macro_local_baseline" -eq 1 ]; then
   prove_mutation "a def body's macro text is parsed outside the def" "$REPO/src/compiler/semantic/inline_macros.iyi" \
     '  parser.def_nest = 1 if in_def' '  nil' \
     -- macro_local_run_mutation pipeline_macro_local_macro_reads || status=1
+  prove_mutation "a macro call in a statement reads the locals the statement assigns after it" "$REPO/src/compiler/semantic/inline_macros.iyi" \
+    '      collect_local_names(n, locals) if declarations.nil?' '      collect_local_names(n, locals)' \
+    -- macro_local_run_mutation pipeline_macro_local_order || status=1
+  prove_mutation "a top-level assignment declares no local" "$TOP_LEVEL_SRC" \
+    '    declare_local(node.target)
+    accept_nested(node.value) unless node.target.is_a?(Path)' '    accept_nested(node.value) unless node.target.is_a?(Path)' \
+    -- macro_local_run_mutation pipeline_macro_local_declared || status=1
+  prove_mutation "a top-level typed declaration declares no local" "$TOP_LEVEL_SRC" \
+    '    declare_local(node.var)
+    if (value = node.value) && !node.var.is_a?(Path)' '    if (value = node.value) && !node.var.is_a?(Path)' \
+    -- macro_local_run_mutation pipeline_macro_local_declared || status=1
+  prove_mutation "a top-level multiple assignment declares no local" "$TOP_LEVEL_SRC" \
+    '    node.targets.each { |target| declare_local(target) }' '    nil' \
+    -- macro_local_run_mutation pipeline_macro_local_declared || status=1
+  prove_mutation "a top-level uninitialized variable declares no local" "$TOP_LEVEL_SRC" \
+    '  def visit(node : UninitializedVar) : Bool
+    declare_local(node.var)' '  def visit(node : UninitializedVar) : Bool
+    nil' \
+    -- macro_local_run_mutation pipeline_macro_local_declared || status=1
+  prove_mutation "a top-level out argument declares no local" "$TOP_LEVEL_SRC" \
+    '    declare_local(node.exp)' '    nil' \
+    -- macro_local_run_mutation pipeline_macro_local_declared || status=1
+  prove_mutation "a top-level block's locals outlive its body" "$TOP_LEVEL_SRC" \
+    '      while locals.size > before
+        locals.pop
+      end' '      nil' \
+    -- macro_local_run_mutation pipeline_macro_local_declared || status=1
+  prove_mutation "a top-level proc literal's parameters are not locals of its body" "$TOP_LEVEL_SRC" \
+    '    added.each { |name| locals << name }' '    nil' \
+    -- macro_local_run_mutation pipeline_macro_local_declared || status=1
+  prove_mutation "a top-level proc literal's parameters outlive its body" "$TOP_LEVEL_SRC" \
+    '    added.each { |name| locals.delete(name) }' '    nil' \
+    -- macro_local_run_mutation pipeline_macro_local_declared || status=1
+  prove_mutation "a macro call's expansion in a def is parsed outside the def" "$REPO/src/compiler/macros/engine.iyi" \
+    '    parser.def_nest = 1 if in_def' '    nil' \
+    -- macro_local_run_mutation pipeline_macro_local_declared || status=1
+  prove_mutation "a variable no local holds is left to a later phase" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    refuse(node, "read before assignment to local variable '"'"'#{node.name}'"'"'")' '    untyped(node, "a variable no local holds")' \
+    -- macro_local_refused_mutation pipeline_macro_local_proc_body || status=1
+  prove_mutation "a file that is one inline site runs none of its code" "$REPO/src/compiler/compiler.iyi" \
+    '      ast = Expressions.new([ast] of ASTNode) if ast.is_a?(MacroIf) || ast.is_a?(MacroFor) || ast.is_a?(MacroExpression)' '      nil' \
+    -- macro_local_run_mutation pipeline_macro_local_for_only || status=1
+  prove_mutation "a module body that is one inline site runs none of its code" "$TOP_LEVEL_SRC" \
+    '    node.body = Expressions.new([body] of ASTNode) if body.is_a?(MacroIf) || body.is_a?(MacroFor) || body.is_a?(MacroExpression)' '    nil' \
+    -- macro_local_run_mutation pipeline_macro_local_module_for || status=1
+  prove_mutation "a macro call's expansion in a def is normalized outside the def" "$REPO/src/compiler/macros/engine.iyi" \
+    '    normalizing.current_def = in_def' '    nil' \
+    -- macro_local_run_mutation pipeline_macro_local_super || status=1
+  prove_mutation "a def body's macro text is normalized outside the def" "$REPO/src/compiler/semantic/inline_macros.iyi" \
+    '  normalizing.current_def = in_def' '  nil' \
+    -- macro_local_run_mutation pipeline_macro_local_super || status=1
 else
   echo "  INVALID: the macro-local mutations have no passing baseline" >&2
   status=1

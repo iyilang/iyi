@@ -1,0 +1,41 @@
+# A macro call in top-level code reads only the locals assigned above it: in a file with an inline macro site, a
+# `while`, `case` or `begin` whose macro call reads `count` or `lim` before a later statement of the same body
+# assigns that local reads the def of that name, as hosted's declarations pass reads it (top_level_visitor.cr @vars).
+def count : Int32
+  3
+end
+
+def lim : Int32
+  4
+end
+
+macro count_of
+  count
+end
+
+macro lim_of
+  lim
+end
+
+{% if true %}
+  puts 60
+{% end %}
+i = 0
+while i < 2
+  puts count_of
+  count = 7 + i
+  i += 1
+end
+k = 1
+case k
+when 1
+  puts lim_of
+  lim = 9
+  puts lim
+end
+r = begin
+  a = lim_of
+  lim = 10
+  a + lim
+end
+puts r

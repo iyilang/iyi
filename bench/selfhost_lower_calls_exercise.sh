@@ -1507,15 +1507,10 @@ else
     '    found = recorded if start.as(Type).object_id == recorded.object_id || walk_reaches?(start.as(Type), recorded, [] of UInt64)' '    found = start if start.as(Type).object_id == recorded.object_id || walk_reaches?(start.as(Type), recorded, [] of UInt64)' -- super_check || status=1
   prove_mutation "bare super stops forwarding arguments" "$REPO/src/compiler/semantic/normalizer.iyi" \
     '                node.args << Var.new(arg.name)' '                node.args.size' -- super_check src/compiler/semantic/main_visitor.iyi "^wrong number of arguments for 'Child#pick' \\(given 0, expected 1\\)$" || status=1
-  # A super call is never written bare, so since the receiverless refusal says hosted's "undefined method" for a call
-  # with arguments or parentheses, skipping the super branch (`unless true`) says the same words: the proof words the
-  # super branch as the bare receiverless sentence instead.
-  prove_mutation "missing super loses its method diagnostic" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      unless pinned.nil?
-        return refuse_call(call_node, "undefined method '"'"'#{name}'"'"' for #{undefined_owner_name(rec_type)}")' \
-    '      unless pinned.nil?
-        return refuse_call(call_node, "undefined local variable or method '"'"'#{name}'"'"' for #{undefined_owner_name(rec_type)}")' \
-    -- super_check || status=1
+  # A super that names no method is refused by the receiverless sentence, which is hosted's "undefined method" because
+  # the normalizer writes a bare super's forwarded call with parentheses (a super is never a bare call).
+  prove_mutation "missing super loses its method diagnostic" "$REPO/src/compiler/semantic/normalizer.iyi" \
+    '          node.has_parentheses = true' '          nil' -- super_check || status=1
   prove_mutation "super types its body with static self" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    instantiate_call_target(node, scope, scope, target_def, false)' '    instantiate_call_target(node, @program.def_owner(target_def).as(Type), @program.def_owner(target_def).as(Type), target_def, false)' -- super_check || status=1
   prove_mutation "super permits argument dispatch" "$REPO/src/compiler/semantic/main_visitor.iyi" \

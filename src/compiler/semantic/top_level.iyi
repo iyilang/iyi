@@ -4575,6 +4575,10 @@ pub class TopLevelVisitor < Visitor
 
     old_type = @current_type
     @current_type = type
+    # A body that is one inline macro site is wrapped, so the site's expansion is spliced into the body the runtime
+    # code of a file's module is read from (Compiler.module_parts), as a site among other code is.
+    body = node.body
+    node.body = Expressions.new([body] of ASTNode) if body.is_a?(MacroIf) || body.is_a?(MacroFor) || body.is_a?(MacroExpression)
     @program.type_bodies << TypeBody.new(type, node.body, @program.current_imports)
     node.body.accept(self)
     @current_type = old_type

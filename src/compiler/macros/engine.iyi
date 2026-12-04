@@ -1,6 +1,6 @@
 module compiler/macros/engine
 
-import compiler/syntax/ast::{ASTNode, Call, Expressions, Macro, MacroLiteral, Path}
+import compiler/syntax/ast::{ASTNode, Call, Def, Expressions, Macro, MacroLiteral, Path}
 import compiler/foundation/location::{LocMark}
 import compiler/syntax/parser::{Parser}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
@@ -209,9 +209,10 @@ pub class MacroEngine
   # The expansion, or the failure that stopped it: a macro that raises, or one that calls a macro method this
   # engine does not port. A caller that can refuse the call where it is written answers with this. *locals* are the
   # caller's local names, which the expansion reads as variables (hosted semantic_visitor.cr expand_macro parses it
-  # with `@vars`' names as its var scope); a name no local has stays a call. *in_def* is a call in a def's body, whose
-  # expansion is parsed as a def body (hosted parse_macro_source `def_nest = 1`).
-  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, locals : Array(String) = [] of String, in_def : Bool = false) : ASTNode | MacroFailure
+  # with `@vars`' names as its var scope); a name no local has stays a call. *in_def* is the def whose body holds the
+  # call: the expansion is parsed as a def body (hosted parse_macro_source `def_nest = 1`) and normalized in that def
+  # (macros.cr:197 `current_def:`), so a bare `super` or `previous_def` it writes passes the def's parameters on.
+  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, locals : Array(String) = [] of String, in_def : Def? = nil) : ASTNode | MacroFailure
     use_host_flags(normalizer.host_flags)
     @top_level_names = normalizer.top_level_names
     rep = report(a_macro, call, path_lookup, scope_name, facts)
@@ -234,7 +235,9 @@ pub class MacroEngine
     # Hosted expand_macro(visibility: node.visibility): `private getter x` writes a private def.
     parser.visibility = call.visibility
     node = parser.parse
-    Normalizer.new(normalizer).normalize(node)
+    normalizing = Normalizer.new(normalizer)
+    normalizing.current_def = in_def
+    normalizing.normalize(node)
   end
 
   def expand(source : String) : ASTNode

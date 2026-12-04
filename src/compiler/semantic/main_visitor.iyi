@@ -176,8 +176,10 @@ pub class SpeculativeEntry
   getter instance : TypedInstance
   property window_end : Int32
   property dirty : Bool
+  # The instance was typed with its call's block, which its yields typed.
+  getter with_block : Bool
 
-  def initialize(@key : String, @instance : TypedInstance, @window_end : Int32, @dirty : Bool = false)
+  def initialize(@key : String, @instance : TypedInstance, @window_end : Int32, @dirty : Bool = false, @with_block : Bool = false)
   end
 end
 
@@ -3501,8 +3503,9 @@ pub class MainVisitor < TypeNodeHost
         kept_to = declared_widened_at(pass.log_mark, @declared_log.size, kept_to) if widened
         settled_refusal = kept_to > pass.refusal_mark
         if widened && !settled_refusal && pass.passes < 32
-          # The pass is thrown away with every instance it typed (one may have yielded the pass's narrower types to a
-          # block) and what it added to block parameters, storage, returns, breaks and nexts.
+          # The pass is thrown away with what it added to block parameters, storage, returns, breaks and nexts, and
+          # with each instance it typed that yielded to a block: reused, it would replay the block without typing its
+          # parameters again. Another instance is keyed by its argument types and kept, so a callee is typed once.
           discard_loop_pass(pass.entry_mark, pass.refusal_mark, true)
           undo_settle_writes(pass.undo_mark)
           @vars = pass.vars.dup
@@ -4022,9 +4025,9 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # Discard dirty instances and their descendants without replacing the shared array; with `every`, each instance
-  # typed since `entry_mark`.
-  def discard_loop_pass(entry_mark : Int32, refusal_mark : Int32, every : Bool = false) : Nil
+  # Discard dirty instances and their descendants without replacing the shared array; with `blocks`, also each
+  # instance typed since `entry_mark` with its call's block (SpeculativeEntry#with_block).
+  def discard_loop_pass(entry_mark : Int32, refusal_mark : Int32, blocks : Bool = false) : Nil
     entries = @speculation.entries
     if entries.size == entry_mark
       truncate_refusals(refusal_mark)
@@ -4035,7 +4038,7 @@ pub class MainVisitor < TypeNodeHost
     through = entry_mark
     while i < entries.size
       entry = entries[i]
-      if (every || entry.dirty) && entry.window_end > through
+      if (entry.dirty || (blocks && entry.with_block)) && entry.window_end > through
         through = entry.window_end
       end
       if i < through
@@ -5790,7 +5793,11 @@ pub class MainVisitor < TypeNodeHost
     enter_owner_scope(lookup_owner)
     entry_mark = @speculation.entries.size
     taint_mark = @speculation.taint
+    undo_mark = @settle_undo.size
     result = type_method_body_in_file(target_def, body_receiver, args, block, site, cache_key, old_current_type, call_node, retyping)
+    # An instance typed without a block wrote only to its own body: a pass of visit(Expressions) thrown away keeps
+    # the instance (it is keyed by its argument types), so the pass must not take those writes back.
+    @settle_undo.truncate(0, undo_mark) if block.nil? && @settle_undo.size > undo_mark
     # A failed inference must not leave the recursive seed in the cache.
     if result.nil? && target_def.return_type.nil?
       if abandoned = cache_key
@@ -6334,7 +6341,7 @@ pub class MainVisitor < TypeNodeHost
       if k = cache_key
         if @speculation.depth > 0 && !retyping
           entries = @speculation.entries
-          entries << SpeculativeEntry.new(k, @typed_instances.last, entries.size + 1)
+          entries << SpeculativeEntry.new(k, @typed_instances.last, entries.size + 1, false, !block.nil?)
         end
       end
     end
@@ -8318,6 +8325,8 @@ pub class MainVisitor < TypeNodeHost
     end
     if final = ret
       set_type(def_node, final)
+      # A pass of visit(Expressions) thrown away types the literal again, with the captured locals' wider types.
+      note_settle_type(node)
       set_type(node, ProcInstanceType.new(@program, arg_types, final))
     else
       return refuse(node, "the body of the Proc literal was not typed")

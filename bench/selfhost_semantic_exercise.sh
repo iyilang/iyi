@@ -1634,11 +1634,27 @@ prove_mutation "a return in a pass thrown away keeps its value in the def's type
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# An instance the pass typed is typed again with it: a cached one would replay its block without typing the
-# block's parameters, which the pass's undo took back (`twice` in sem_expr_declared_escape).
-prove_mutation "a pass thrown away keeps the instances it typed that saw no refusal" "$SEM_MAIN" \
+# An instance the pass typed with its call's block is typed again with it: a cached one would replay its block without
+# typing the block's parameters, which the pass's undo took back (`twice` in sem_expr_declared_escape).
+prove_mutation "a pass thrown away keeps the instances it typed with a block" "$SEM_MAIN" \
   "          discard_loop_pass(pass.entry_mark, pass.refusal_mark, true)" \
   "          discard_loop_pass(pass.entry_mark, pass.refusal_mark)" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A proc literal reading a declared local before the widening write is typed again with the wider type
+# (sem_expr_declared_proc: Proc((Int32 | String)), as hosted binds the captured read to the MetaVar).
+prove_mutation "a proc literal typed in a pass thrown away keeps its narrower type" "$SEM_MAIN" \
+  "      note_settle_type(node)"$'\n'"      set_type(node, ProcInstanceType.new" \
+  "      set_type(node, ProcInstanceType.new" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# An instance typed without a block in a pass thrown away is kept, so its own writes stay (`with_twice` in
+# sem_expr_declared_escape, `in_def` in sem_expr_declared_proc).
+prove_mutation "a pass thrown away takes back the writes of an instance it keeps" "$SEM_MAIN" \
+  "    @settle_undo.truncate(0, undo_mark) if block.nil? && @settle_undo.size > undo_mark" \
+  "    nil" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

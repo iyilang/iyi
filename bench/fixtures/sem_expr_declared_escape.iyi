@@ -1,7 +1,8 @@
 # Statements typed again after a declared local widens (visit(Expressions) passes) keep nothing of the pass the port
 # throws away: hosted widens the yielded value, the block's parameter, the returned value and the storage of a local
 # written from them with the local, so `b` and `r` are Box(Int32 | String), never also Box(Int32). The block given to
-# `twice` in the passes is typed again too, as its instance is.
+# `twice` in the passes is typed again too, as its instance is; `with_twice`, typed once and kept, keeps its block's
+# parameter type.
 class Box(T)
   def initialize(@v : T)
   end
@@ -30,6 +31,12 @@ def twice(&)
   yield 2
 end
 
+def with_twice
+  t = 0
+  twice { |y| t = y }
+  t
+end
+
 n = nil
 each do |b|
   n = g(b)
@@ -39,4 +46,5 @@ d : Int32 | String = 1
 k = 0
 twice { |x| k = x }
 e = Box.new(d)
+w = with_twice
 d = "s"

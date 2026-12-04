@@ -1,7 +1,8 @@
 # `map` walks a range as `for` does: a float end bounds the walk from an integer begin, `(1..2.5)` being
-# [1, 2] and `(-3..-1.5)` [-3, -2] (hosted interpret_to_range and Range#each, which compares the numbers).
+# [1, 2] and `(-3..-1.5)` [-3, -2] (hosted interpret_to_range and Range#each, which compares the numbers). An
+# inclusive whole-number float end is not reached (never `==` an integer): `(1..2.0)` is [1], `(-1..0.0)` [-1].
 macro map_range_float_end
-  {{ (1..2.5).map { |x| x } }} + {{ (-3..-1.5).map { |x| x } }}
+  {{ (1..2.5).map { |x| x } }} + {{ (-3..-1.5).map { |x| x } }} + {{ (1..2.0).map { |x| x } }} + {{ (-1..0.0).map { |x| x } }}
 end
 
 map_range_float_end

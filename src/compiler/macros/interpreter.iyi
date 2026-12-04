@@ -3,6 +3,7 @@ module compiler/macros/interpreter
 
 import compiler/syntax/ast::{ASTNode, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
 import compiler/syntax/token::{NumberKind}
+import compiler/semantic/math_interpreter::{MathInterpreter}
 import compiler/foundation/location::{Location, LocMark}
 import compiler/macros/ast::{MacroId, TypeNode}
 import compiler/macros/type_facts::{MacroTypeFacts}
@@ -226,8 +227,8 @@ pub class MacroInterpreter
         fail_at(call, float)
       elsif first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral)
         current = MacroMethods.eval_int(first)
+        kind = range_walk_kind(first.as(NumberLiteral), last.as(NumberLiteral))
         limit = range_walk_limit(last.as(NumberLiteral), range.exclusive)
-        kind = first.as(NumberLiteral).kind
         while current < limit
           elements << NumberLiteral.new(current.to_s, kind)
           current = current + 1
@@ -1037,15 +1038,31 @@ pub class MacroInterpreter
     "a macro range steps from an integer, and #{first} is a float"
   end
 
+  # Hosted interpret_to_range (methods.cr:1703-1709) matches the ends' kinds before the walk: an integer end that fits
+  # the begin's kind is read in it, or else a begin that fits the end's kind is read in the end's, which the walk then
+  # yields (`250_u8..257` walks Int32s).
+  def range_walk_kind(first : NumberLiteral, last : NumberLiteral) : NumberKind
+    return first.kind if first.kind == last.kind || integer_in?(last, first.kind)
+    integer_in?(first, last.kind) ? last.kind : first.kind
+  end
+
+  # Hosted NumberLiteral#integer_in? (methods.cr:867-883): whether an integer literal's value fits *kind*; never for a
+  # float literal or a float kind.
+  def integer_in?(literal : NumberLiteral, kind : NumberKind) : Bool
+    return false if literal.kind.float? || kind.float?
+    text = literal.value
+    negative = text.starts_with?("-")
+    magnitude = (negative ? text[1, text.size - 1] : text).to_u64?
+    return false unless magnitude
+    MathInterpreter.literal_fits(kind, negative, magnitude.to_u128)
+  end
+
   # The first integer the walk of an integer-begun range stops at. Hosted steps the begin by `succ` while it is below
-  # the end, or at most the end when inclusive, comparing the numbers (Range#each over NumberLiteral, `<=>` by
-  # to_number), so a float end bounds the walk: `1..2.5` and `1...3.0` are 1, 2.
+  # the end (`<=>` by to_number), then yields it once more when inclusive and it `==` the end, which compares kinds
+  # too. A float end is never `==` an integer, so it bounds the walk alike either way: `1..2.5` is 1, 2; `1..2.0` and
+  # `1...2.0` are 1; `0..0.0` is nothing.
   def range_walk_limit(last : NumberLiteral, exclusive : Bool) : Int64
-    kind = last.kind
-    if kind == NumberKind::F32 || kind == NumberKind::F64
-      bound = last.value.to_f
-      return exclusive ? bound.ceil.to_i64 : bound.floor.to_i64 + 1
-    end
+    return last.value.to_f.ceil.to_i64 if last.kind.float?
     finish = MacroMethods.eval_int(last)
     exclusive ? finish : finish + 1
   end
@@ -1217,8 +1234,8 @@ pub class MacroInterpreter
           idx = idx + 1
         end
       else
-        kind = first.as(NumberLiteral).kind
         current = MacroMethods.eval_int(first)
+        kind = range_walk_kind(first.as(NumberLiteral), last.as(NumberLiteral))
         limit = range_walk_limit(last.as(NumberLiteral), rng.exclusive)
         while current < limit
           firsts << NumberLiteral.new(current.to_s, kind)

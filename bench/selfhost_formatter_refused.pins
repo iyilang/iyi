@@ -188,6 +188,7 @@ bench/fixtures/macro_for_range.iyi
 bench/fixtures/macro_for_range_float.iyi
 bench/fixtures/macro_for_range_float_end.iyi
 bench/fixtures/macro_for_range_index.iyi
+bench/fixtures/macro_for_range_widen.iyi
 bench/fixtures/macro_for_tuple_index.iyi
 bench/fixtures/macro_free_vars.iyi
 bench/fixtures/macro_fresh_scope.iyi

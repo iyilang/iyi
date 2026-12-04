@@ -1673,8 +1673,22 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # A float end bounds the walk (macro_for_range_float_end.iyi, macro_map_range_float_end.iyi: `1..2.5` is 1, 2);
 # read as an integer it was 0, and both walked nothing.
 prove_mutation "a float range end is read as an integer" "$INTERP" \
-  "    if kind == NumberKind::F32 || kind == NumberKind::F64" \
-  "    if false" \
+  "    return last.value.to_f.ceil.to_i64 if last.kind.float?" \
+  "    return last.value.to_f.ceil.to_i64 if false" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# An inclusive whole-number float end is not reached, a float never being `==` an integer (`1..2.0` is 1, `0..0.0`
+# nothing, `(1..2.0).map` [1], `(-1..0.0).map` [-1]); the mutant walks to it as to an integer end.
+prove_mutation "an inclusive range reaches its whole-number float end" "$INTERP" \
+  "    return last.value.to_f.ceil.to_i64 if last.kind.float?" \
+  "    return (exclusive ? last.value.to_f.ceil : last.value.to_f.floor + 1).to_i64 if last.kind.float?" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# An end the begin's kind cannot hold reads the begin in the end's kind (macro_for_range_widen.iyi: `250_u8..257`
+# walks Int32s in `for` and `map`); the mutant keeps UInt8 and refuses 256.
+prove_mutation "a range walk keeps the begin's kind when the end does not fit it" "$INTERP" \
+  "    integer_in?(first, last.kind) ? last.kind : first.kind" \
+  "    first.kind" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # `for` yields numbers of the begin's kind (`1_u8..2` writes 1_u8, 2_u8), as `map` does.

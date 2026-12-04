@@ -9,7 +9,8 @@
 # Every fixture lands in exactly one category:
 #   N  run equal to the hosted compiler's build (native vs hosted)
 #   G  port gap: the hosted compiler builds and runs it, and the port refuses it by name (exit 1, no executable, an
-#      `iyi-compile-native:` line); named with that line in bench/native_source_gaps.ceiling, which may only fall
+#      `iyi-compile-native:` line); named with that line in bench/native_source_gaps.<host>.ceiling (each host's native
+#      linker has its own gaps), which may only fall
 #   S  refused by the hosted compiler too: a shared refusal, not parity with the port
 #   P  the port accepts what the hosted compiler refuses: named in bench/native_source.ceiling, which may only fall
 #   F  failed: the port's run differs from the hosted build, or the port fails it in any other way than a named refusal
@@ -318,11 +319,12 @@ if [ "$f_failed" -ne 0 ]; then status=1; fi
 echo "  Native source summary: $n_equal of $total run equal to the hosted compiler's build (native vs hosted); $g_gaps port gaps; $s_shared refused by the hosted compiler too; $p_accepts port accepts what the hosted compiler refuses (P); $f_failed failed; $marked_refs need the @[Unsafe] header in the hosted reference (U)"
 
 echo "== 3b. ceilings: a count may only fall (G: port gaps; P: the port accepts what the hosted compiler refuses; U: the hosted reference needs the @[Unsafe] header)"
-check_ceiling "$WORK/g_measured.txt" "$REPO/bench/native_source_gaps.ceiling" "G" || status=1
+G_CEILING="$REPO/bench/native_source_gaps.$HOST_ID.ceiling"
+check_ceiling "$WORK/g_measured.txt" "$G_CEILING" "G" || status=1
 # A listed gap must still be refused with the line the G ceiling gives (paths compared with / as the separator).
 g_changed=$(awk 'NR == FNR { if (NF && $1 !~ /^#/) { gsub(/\\/, "/"); want[$1] = $0 }; next }
   { line = $0; gsub(/\\/, "/", line) } ($1 in want) && want[$1] != line { print "   CHANGED " $0 "\n     (ceiling: " want[$1] ")" }' \
-  "$REPO/bench/native_source_gaps.ceiling" "$WORK/g_measured.txt")
+  "$G_CEILING" "$WORK/g_measured.txt")
 if [ -n "$g_changed" ]; then
   echo "$g_changed"
   echo "  FAIL: G: a listed gap is refused with another line than the ceiling's (above)"

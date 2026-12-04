@@ -2,6 +2,7 @@
 # 1, writes no executable, and prints the line given here (checkout written as <repo>). The list may only fall: a gap the
 # run finds that is not named here fails the gate, a gap the port fails without its name is F, and a name the run no
 # longer finds is printed as a ratchet.
+# Measured on linux-x86_64 (tev) at 56d106437.
 compile_pointers iyi-compile-native: bodies: undefined method 'value' for Pointer(Int32)
 compile_require_body_refused iyi-compile-native: declarations: can't run <repo>/bench/fixtures/compile_require_body/r.iyi's top-level code where hosted runs it: <repo>/bench/fixtures/compile_require_body/m.iyi requires "./r" inside a class or module body (below a file's `module` line, every line after its leading requires and imports is the module's body), or a `{% for %}` or another macro construct other than a top-level `{% if %}` branch, and the port runs a required file's code only at a require written at the top level or in a top-level `{% if %}` branch
 cg_call_on_call iyi-compile-native: bodies: undefined method 'bytesize' for String

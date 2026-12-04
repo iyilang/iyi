@@ -75,7 +75,10 @@ end
 #
 # `bindings` are the type parameters a site in a def body sees (macro_bindings.iyi): the receiver's
 # and the def's free variables. A site at the top level or in a type body has none.
-pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String) = [] of String, bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil) : ASTNode?
+#
+# `path_lookup` reads the paths the site names (SemanticProgram#macro_path_lookup). A failure in the declarations
+# pass (`declaration_pass`) is kept for the site's node, as that pass cannot retry it with later declarations.
+pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String) = [] of String, bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, declaration_pass : Bool = false) : ASTNode?
   report = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags).site_report(site, scope_name, bindings, facts, path_lookup, normalizer.top_level_names)
   first = report.sites.first
   kind = first.kind
@@ -83,11 +86,11 @@ pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : Stri
   column = first.column
 
   if f = report.failure
-    InlineMacroLedger.record(InlineMacroSite.new(filename, kind, line, column, f.message), path_lookup.nil? ? nil : site)
+    InlineMacroLedger.record(InlineMacroSite.new(filename, kind, line, column, f.message), declaration_pass ? site : nil)
     return nil
   end
   if report.skipped
-    InlineMacroLedger.record(InlineMacroSite.new(filename, kind, line, column, "skip_file ends the file's expansion early, which the port does not expand"), path_lookup.nil? ? nil : site)
+    InlineMacroLedger.record(InlineMacroSite.new(filename, kind, line, column, "skip_file ends the file's expansion early, which the port does not expand"), declaration_pass ? site : nil)
     return nil
   end
 
@@ -202,7 +205,7 @@ pub def splice_inline_sites(nodes : Array(ASTNode), scope_name : String, filenam
       out << n
       next
     end
-    expanded = expand_inline_macro(n, scope_name, filename, in_lib, normalizer, locals, bindings, facts, path_lookup)
+    expanded = expand_inline_macro(n, scope_name, filename, in_lib, normalizer, locals, bindings, facts, path_lookup, !declarations.nil?)
     if expanded.nil?
       sites = InlineMacroLedger.sites
       last = sites[sites.size - 1]

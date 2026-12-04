@@ -2424,9 +2424,9 @@ prove_mutation "a top-level macro raise the declarations pass refused is dropped
   '        elsif Compiler.refused_site?(top)' \
   '        elsif false' -- macro_statement_mutation_check pipeline_macro_raise_broken boom || status=1
 
-# A top-level site reads a declared type's path as a TypeNode (pipeline_macro_type_path: `{% if A::Inn %}` is true).
-# type_path_mutation_check: 0 when the tool rebuilt from the patched source builds the fixture, 1 when it refuses
-# it with "undefined constant A::Inn" (the path read as a constant only), 2 otherwise.
+# A macro reads a declared type's path as a TypeNode and a constant's as its value wherever it is expanded
+# (pipeline_macro_type_path). type_path_mutation_check: 0 when the tool rebuilt from the patched source builds the
+# fixture, 1 when it refuses it with an "undefined constant" (a path the mutant no longer reads), 2 otherwise.
 type_path_mutation_check() {
   local rc=0
   build_tool "$TOOL_SRC" "$WORK/type_path_tool" || return 2
@@ -2434,16 +2434,37 @@ type_path_mutation_check() {
   "$WORK/type_path_tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_macro_type_path.iyi" \
     -o "$WORK_NATIVE/type_path_mut$EXE" --pipeline typed --prelude --probe-phase > "$WORK/type_path_mut.log" 2>&1 || rc=$?
   [ -e "$WORK/type_path_mut$EXE" ] && return 0
-  if [ "$rc" -eq 1 ] && grep -Fq "undefined constant A::Inn" "$WORK/type_path_mut.log"; then
-    echo "decisive: pipeline_macro_type_path is refused: undefined constant A::Inn"
+  if [ "$rc" -eq 1 ] && grep -q "undefined constant [A-Za-z:]*$" "$WORK/type_path_mut.log"; then
+    echo "decisive: pipeline_macro_type_path is refused: $(grep -o "undefined constant [A-Za-z:]*$" "$WORK/type_path_mut.log" | head -1)"
     return 1
   fi
   cat "$WORK/type_path_mut.log"
   return 2
 }
 prove_mutation "a macro path naming a type is not a TypeNode" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '        elsif found.is_a?(ModuleType)' \
-  '        elsif false' -- type_path_mutation_check || status=1
+  '      elsif found.is_a?(ModuleType)' \
+  '      elsif false' -- type_path_mutation_check || status=1
+prove_mutation "a top-level site reads no path" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '@current_type.macro_name_facts, false, lookup, self)' \
+  '@current_type.macro_name_facts, false, nil, self)' -- type_path_mutation_check || status=1
+prove_mutation "a macro expanded by the declarations pass reads no path" "$REPO/src/compiler/semantic/top_level.iyi" \
+  'expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, ' \
+  'expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, nil, ' -- type_path_mutation_check || status=1
+prove_mutation "a macro expanded by the body typer reads no path" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, ' \
+  'engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, ' -- type_path_mutation_check || status=1
+prove_mutation_all "a site the body typer expands reads no path" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'def_inline_bindings, def_inline_facts, def_inline_path_lookup)' \
+  'def_inline_bindings, def_inline_facts)' -- type_path_mutation_check || status=1
+prove_mutation "a def body's statement-level site reads no path" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'def_inline_locals, def_inline_bindings, def_inline_facts, true, def_inline_path_lookup)' \
+  'def_inline_locals, def_inline_bindings, def_inline_facts, true)' -- type_path_mutation_check || status=1
+prove_mutation "a def body that is one site reads no path" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    splice_body_node(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true, def_inline_path_lookup)' \
+  '    splice_body_node(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true)' -- type_path_mutation_check || status=1
+prove_mutation "a constant's value site reads no path" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '[] of String, nil, facts, false, lookup)' \
+  '[] of String, nil, facts, false, nil)' -- type_path_mutation_check || status=1
 
 # A file that is one macro site (pipeline_macro_lone_if, pipeline_macro_lone_for) is wrapped so the declarations pass
 # splices it in place. Unwrapped, the `if` branch's text is sorted as runtime code ("BUG: node has no type") and the

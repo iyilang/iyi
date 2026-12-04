@@ -91,7 +91,7 @@ src/compiler/lower/abi/aarch64.iyi 11
 src/compiler/lower/asm.iyi 28
 src/compiler/lower/block.iyi 46
 src/compiler/lower/call.iyi 133
-src/compiler/lower/cast.iyi 86
+src/compiler/lower/cast.iyi 88
 # file shrank: the file holds 66 nodes and every one matches; this row was 70 while the file held more
 src/compiler/lower/class_var.iyi 67
 src/compiler/lower/closure.iyi 31
@@ -209,7 +209,7 @@ src/compiler/semantic/instance_vars.iyi 108
 src/compiler/semantic/lib_call.iyi 54
 src/compiler/semantic/literal_expander.iyi 77
 src/compiler/semantic/macro_bindings.iyi 22
-src/compiler/semantic/main_visitor.iyi 618
+src/compiler/semantic/main_visitor.iyi 619
 src/compiler/semantic/match.iyi 73
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 44
@@ -220,7 +220,7 @@ src/compiler/semantic/restrictions.iyi 58
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 205
-src/compiler/semantic/top_level.iyi 884
+src/compiler/semantic/top_level.iyi 886
 src/compiler/semantic/type_node_host.iyi 23
 src/compiler/semantic/type_nodes.iyi 42
 src/compiler/semantic/typed.iyi 198
@@ -228,7 +228,7 @@ src/compiler/semantic/unsafe_check.iyi 78
 src/compiler/stage1.iyi 8
 src/compiler/syntax/ast.iyi 1292
 src/compiler/syntax/lexer.iyi 203
-src/compiler/syntax/parser.iyi 345
+src/compiler/syntax/parser.iyi 346
 src/compiler/syntax/token.iyi 79
 src/compiler/syntax/transformer.iyi 119
 src/compiler/syntax/visitor.iyi 342
@@ -264,7 +264,7 @@ src/compiler/types/rendering.iyi 21
 src/compiler/types/restrictions.iyi 22
 src/compiler/types/to_restriction.iyi 27
 src/compiler/types/type_system.iyi 58
-src/compiler/types/types.iyi 255
+src/compiler/types/types.iyi 257
 src/compiler/types/unification.iyi 19
 src/iyi/array.iyi 118
 src/iyi/atomic.iyi 10

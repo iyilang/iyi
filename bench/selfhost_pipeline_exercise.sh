@@ -1881,11 +1881,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ]; then
   fi
   if [ "$nested_baseline" -eq 1 ]; then
     prove_mutation "the loader omits class-scoped imports" "$REPO/src/compiler/loader.iyi" \
-      'collect_import_paths(node.as(ClassDef).body, into, engine, filename, user_imports)' \
+      'collect_import_paths(node.as(ClassDef).body, into, engine, filename, user_imports, true)' \
       'nil' -- nested_import_mutation_check \
       src/compiler/lower/pending.iyi '^lower: visit\(import pipeline_import_leaf_b without its resolved unit\) \(hosted codegen\.cr\) is not ported yet$' || status=1
     prove_mutation "the loader omits module-scoped imports" "$REPO/src/compiler/loader.iyi" \
-      'collect_import_paths(node.as(ModuleDef).body, into, engine, filename, user_imports)' \
+      'collect_import_paths(node.as(ModuleDef).body, into, engine, filename, user_imports, true)' \
       'nil' -- nested_import_mutation_check \
       src/compiler/lower/pending.iyi '^lower: visit\(import pipeline_import_leaf without its resolved unit\) \(hosted codegen\.cr\) is not ported yet$' || status=1
   else

@@ -1766,7 +1766,7 @@ prove_mutation "a self.new the generic class writes is refused through the bare 
 prove_mutation "a yield to a captured block is typed as a yielded block" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return nil if blk.nil? || blk.fun_literal.nil?' '    return nil' -- lower_calls_check '^lower: visit\(yield with no block in scope \(hosted codegen\.cr: visit\(Yield\), a block of an enclosing block body\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_captured_yield || status=1
 prove_mutation "a yield in a def a &block is forwarded to calls the block" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return nil unless owner.uses_block_arg?' '    nil' -- lower_calls_check "^undefined local variable or method 'block' for main$" lowcall_captured_yield src/compiler/semantic/main_visitor.iyi || status=1
+  '    return nil unless owner.uses_block_arg?' '    nil' -- lower_calls_check "^read before assignment to local variable 'block'$" lowcall_captured_yield src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "the lowering of a yield to a captured block ignores its block.call" "$REPO/src/compiler/lower/lower.iyi" \
   '      codegen_node(low, block_call)' '      lower_yield(low, node.as(Yield))' -- lower_calls_check '^lower: visit\(yield with no block in scope \(hosted codegen\.cr: visit\(Yield\), a block of an enclosing block body\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_captured_yield || status=1
 # Each yield makes the block's closure anew, its parent the call's context (lowcall_yield_closure).
@@ -1966,9 +1966,9 @@ prove_mutation "a named argument key drops its name" "$REPO/src/compiler/semanti
   '        entries << "#{arg_name.bytesize}:#{arg_name}=#{text.bytesize}:#{text}"' \
   '        entries << "#{text.bytesize}:#{text}"' -- lower_calls_check || status=1
 prove_mutation "a yielded block loses its writer's narrowed-out locals" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '@untyped_locals = writer_untyped.dup' '@untyped_locals = Hash(String, String).new' -- lower_calls_check "^undefined local variable or method 'other' for main$" lowcall_narrowed_block_capture src/compiler/semantic/main_visitor.iyi || status=1
+  '@untyped_locals = writer_untyped.dup' '@untyped_locals = Hash(String, String).new' -- lower_calls_check "^read before assignment to local variable 'other'$" lowcall_narrowed_block_capture src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "a repeated block loses its narrowed-out entry locals" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '@untyped_locals = entry_untyped_locals.dup' '@untyped_locals = Hash(String, String).new' -- lower_calls_check "^undefined local variable or method 'other' for main$" lowcall_narrowed_block_capture src/compiler/semantic/main_visitor.iyi || status=1
+  '@untyped_locals = entry_untyped_locals.dup' '@untyped_locals = Hash(String, String).new' -- lower_calls_check "^read before assignment to local variable 'other'$" lowcall_narrowed_block_capture src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "a nil receiver is not accepted" "$REPO/src/compiler/lower/call.iyi" \
   '  return owner if owner.is_a?(NilType)' '  pending_visit_node("nil receiver") if owner.is_a?(NilType)' -- lower_calls_check '^lower: visit\(nil receiver\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 prove_mutation "an aggregate dispatch argument remains a pointer" "$REPO/src/compiler/lower/call.iyi" \

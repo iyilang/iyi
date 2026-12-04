@@ -680,7 +680,7 @@ bench/fixtures/lower_generic_ivar.iyi@windows-x86_64 native
 bench/fixtures/lower_headed_late.iyi run-equal
 bench/fixtures/lower_headed_late.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_headed_late.iyi@windows-x86_64 native
-bench/fixtures/lower_heredoc_lines.iyi link
+bench/fixtures/lower_heredoc_lines.iyi run-equal
 bench/fixtures/lower_heredoc_lines.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_heredoc_lines.iyi@windows-x86_64 native
 bench/fixtures/lower_if.iyi run-equal

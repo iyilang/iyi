@@ -1363,7 +1363,7 @@ if [ "$link_baseline" -eq 1 ] && link_cases_check "$WORK/tool$EXE"; then
   prove_mutation "a lib no call reaches is linked" "$PROGRAM_SRC" \
     '    if type.is_a?(LibType) && type.as(LibType).used' '    if type.is_a?(LibType)' -- link_mutation_check || status=1
   prove_mutation "a library libSystem already is is refused" "$PROGRAM_SRC" \
-    '      unless libsystem_library?(library)' '      unless false' -- link_mutation_check || status=1
+    '      elsif !libsystem_library?(library)' '      elsif false' -- link_mutation_check || status=1
   prove_mutation "a top-level private lib is linked" "$PROGRAM_SRC" \
     '    next if top && type.private?' '    nil' -- link_mutation_check || status=1
   prove_mutation "a library is handed to the linker as a framework" "$PROGRAM_SRC" \

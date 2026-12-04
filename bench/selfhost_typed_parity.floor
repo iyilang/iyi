@@ -40,7 +40,7 @@ src/compiler/codegen/codegen.iyi 291
 src/compiler/command/daemon.iyi 85
 src/compiler/command/driver.iyi 266
 src/compiler/command/execute.iyi 29
-src/compiler/compiler.iyi 96
+src/compiler/compiler.iyi 98
 src/compiler/foundation/enums.iyi 9
 src/compiler/foundation/errors.iyi 16
 src/compiler/foundation/location.iyi 33
@@ -100,7 +100,7 @@ src/compiler/lower/const.iyi 76
 # file shrank: the file holds 150 nodes and every one matches; this row was 151 while the file held more
 src/compiler/lower/context.iyi 150
 src/compiler/lower/ensure.iyi 27
-src/compiler/lower/fun.iyi 89
+src/compiler/lower/fun.iyi 90
 src/compiler/lower/gc_table.iyi 24
 src/compiler/lower/globals.iyi 47
 src/compiler/lower/headed.iyi 16
@@ -116,7 +116,7 @@ src/compiler/lower/preempt.iyi 75
 src/compiler/lower/primitives.iyi 150
 # file shrank: the file holds 47 nodes and every one matches; this row was 48 while the file held more
 src/compiler/lower/proc.iyi 47
-src/compiler/lower/program.iyi 113
+src/compiler/lower/program.iyi 115
 # file shrank: the file holds 18 nodes and every one matches; this row was 25 while the file held more
 src/compiler/lower/symbols.iyi 18
 src/compiler/lower/type_id.iyi 31
@@ -209,7 +209,7 @@ src/compiler/semantic/instance_vars.iyi 108
 src/compiler/semantic/lib_call.iyi 54
 src/compiler/semantic/literal_expander.iyi 77
 src/compiler/semantic/macro_bindings.iyi 22
-src/compiler/semantic/main_visitor.iyi 618
+src/compiler/semantic/main_visitor.iyi 620
 src/compiler/semantic/match.iyi 73
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 44
@@ -220,7 +220,7 @@ src/compiler/semantic/restrictions.iyi 58
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 205
-src/compiler/semantic/top_level.iyi 884
+src/compiler/semantic/top_level.iyi 885
 src/compiler/semantic/type_node_host.iyi 23
 src/compiler/semantic/type_nodes.iyi 42
 src/compiler/semantic/typed.iyi 198
@@ -228,7 +228,7 @@ src/compiler/semantic/unsafe_check.iyi 78
 src/compiler/stage1.iyi 8
 src/compiler/syntax/ast.iyi 1292
 src/compiler/syntax/lexer.iyi 203
-src/compiler/syntax/parser.iyi 345
+src/compiler/syntax/parser.iyi 346
 src/compiler/syntax/token.iyi 79
 src/compiler/syntax/transformer.iyi 119
 src/compiler/syntax/visitor.iyi 342
@@ -236,7 +236,7 @@ src/compiler/tools/bind.iyi 76
 src/compiler/tools/compile.iyi 15
 src/compiler/tools/compile_native.iyi 51
 src/compiler/tools/format.iyi 8
-src/compiler/tools/formatter.iyi 304
+src/compiler/tools/formatter.iyi 306
 src/compiler/tools/ir.iyi 66
 src/compiler/tools/ir_core.iyi 48
 src/compiler/tools/ir_opt.iyi 29

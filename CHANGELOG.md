@@ -35,6 +35,13 @@
   at once and this runs one. It puts each test in a process group of its
   own, so on Linux and macOS a hung test's own children outlive the kill
   here, and a signal sent to `iyi test` alone does not reach the test.
+  One limit is Windows's alone. On x86_64 Windows this compiler builds no
+  program that starts a task yet: its lowering refuses a checked `*` of
+  mixed signedness that every task reaches, and a test with a named case
+  starts one. Such a test file does not build there, so the gate runs its
+  walk, report, flag, refusal and deadline checks on Windows with test
+  files that have no named case, and measures the named-case checks on
+  macOS arm64 and Linux x86_64 only.
 
 - **The self-hosted compiler runs its optimizer when a build asks for it.**
   The passes of `src/compiler/ir/opt` were reached only by the `iyi-opt`

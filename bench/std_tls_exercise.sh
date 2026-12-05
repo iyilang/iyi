@@ -223,6 +223,30 @@ else
   fi
 fi
 
+if [ "$scripted" = yes ]; then
+  for curve in 256 384; do
+    case "$curve" in
+      256) group=SecP256r1MLKEM768 ;;
+      384) group=SecP384r1MLKEM1024 ;;
+    esac
+    for defect in short-share long-share bad-point; do
+      scenario="p${curve}-${defect}"
+      got="$(TLS_GROUPS="$group" "$WORK/tls-release" get "$(cat "$SERVER_DIR/port")" "$SERVER_DIR/roots.pem" "$scenario.tls.test" 2>&1)"
+      for _ in $(seq 1 100); do
+        grep -qF "$scenario: received fatal illegal_parameter" "$WORK/server.log" && break
+        sleep 0.05
+      done
+      if printf '%s' "$got" | grep -qF '(illegal_parameter)' &&
+        grep -qF "$scenario: received fatal illegal_parameter" "$WORK/server.log"; then
+        echo "  $scenario: client and scripted server observed illegal_parameter"
+      else
+        echo "  FAIL $scenario: $got"
+        status=1
+      fi
+    done
+  done
+fi
+
 # await_alert <s_server log>: until s_server has written the alert it
 # read, five seconds at most. It writes it after it reads it, and a check
 # that kills s_server the moment the client returns reads whether it got
@@ -253,16 +277,20 @@ esac
 # is asked where it is installed. And every certificate is made from a
 # configuration written here, so its extensions are the ones below and
 # no library's defaults.
-OPENSSL=openssl
-for candidate in /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do
-  if [ -x "$candidate" ]; then
-    OPENSSL="$candidate"
-    break
-  fi
-done
+if [ -z "${OPENSSL:-}" ]; then
+  OPENSSL=openssl
+  for candidate in /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do
+    if [ -x "$candidate" ]; then
+      OPENSSL="$candidate"
+      break
+    fi
+  done
+fi
+PQ_OPENSSL="${PQ_OPENSSL:-$OPENSSL}"
 if [ "$windows" = yes ] || ! command -v "$OPENSSL" >/dev/null 2>&1 || [ -z "$PY" ]; then
   echo "  no openssl and python here (or Windows, whose s_server this gate does not drive), so OpenSSL goes unasked"
 else
+  echo "  hybrid interop: $("$PQ_OPENSSL" version)"
   echo "  $("$OPENSSL" version)"
   PKI="$WORK/pki"
   mkdir -p "$PKI"
@@ -557,6 +585,43 @@ else
     echo "  FAIL s_server -groups X25519MLKEM768: $got"
     return 1
   }
+
+  # A direct first share and a retry after an X25519 share for each
+  # RFC 10024 group, checked at both the client and OpenSSL.
+  client_pq_hybrid() {
+    local binary="$1" group="$2" mode="$3" offered="$2" port pid got count named
+    [ "$mode" = retry ] && offered="X25519:$group"
+    port="$("$PY" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+    "$PQ_OPENSSL" s_server -accept "127.0.0.1:$port" -www -tls1_3 -cert "$PKI/p256.pem" -key "$PKI/p256.key" \
+      -groups "$group" -trace >"$CW/s_server-pq.log" 2>&1 </dev/null &
+    pid=$!
+    for _ in $(seq 1 50); do
+      "$PY" -c "import socket; socket.create_connection(('127.0.0.1', $port), 1).close()" 2>/dev/null && break
+      sleep 0.1
+    done
+    got="$(TLS_GROUPS="$offered" "$binary" get "$port" "$PKI/ca.pem" localhost 2>&1)"
+    for _ in $(seq 1 50); do
+      grep -q 'ServerHello, Length=' "$CW/s_server-pq.log" && break
+      sleep 0.05
+    done
+    stop_server "$pid"
+    count="$(grep -c 'ServerHello, Length=' "$CW/s_server-pq.log")"
+    named="$(awk -v group="$group" '/ServerHello, Length=/{inside=1; next} inside && /NamedGroup:/{if (index($0, "NamedGroup: " group " (")) n++; inside=0} END {print n+0}' "$CW/s_server-pq.log")"
+    if printf '%s' "$got" | grep -qF "group=$group" && [ "$named" = "$count" ] &&
+      { { [ "$mode" = direct ] && [ "$count" = 1 ]; } || { [ "$mode" = retry ] && [ "$count" = 2 ]; }; }; then
+      echo "  OpenSSL server $group $mode: $got"
+      return 0
+    fi
+    echo "  FAIL OpenSSL server $group $mode: $got; ServerHellos=$count"
+    return 1
+  }
+  for group in X25519MLKEM768 SecP256r1MLKEM768 SecP384r1MLKEM1024; do
+    if "$PQ_OPENSSL" list -kem-algorithms 2>/dev/null | grep -qF "$group"; then
+      for mode in direct retry; do
+        client_pq_hybrid "$WORK/tls-release" "$group" "$mode" || status=1
+      done
+    fi
+  done
   hybrid_openssl=no
   if "$OPENSSL" list -kem-algorithms 2>/dev/null | grep -q 'X25519MLKEM768'; then
     hybrid_openssl=yes
@@ -1242,9 +1307,9 @@ print("session_reused=%s peer=%s %s" % (reused, peer, said[said.index("resumed="
   # the server, preferring the hybrid, asks for it by HelloRetryRequest -
   # a line each, "FAIL" on a miss.
   hybrid_served() {
-    local port="$1" kind="$2" out failed=0
+    local port="$1" kind="$2" out group mode offered count failed=0
     hybrid_client() {
-      printf 'GET / HTTP/1.0\r\n\r\n' | "$OPENSSL" s_client -connect "127.0.0.1:$port" -servername localhost \
+      printf 'GET / HTTP/1.0\r\n\r\n' | "$PQ_OPENSSL" s_client -connect "127.0.0.1:$port" -servername localhost \
         -CAfile "$SRV/roots.pem" -verify_return_error -ign_eof -tls1_3 "$@" 2>&1 | tr -d '\r'
     }
     out="$(hybrid_client -groups X25519MLKEM768)"
@@ -1263,12 +1328,31 @@ print("session_reused=%s peer=%s %s" % (reused, peer, said[said.index("resumed="
     fi
     out="$(hybrid_client -groups X25519:X25519MLKEM768 -msg)"
     if [ "$(printf '%s' "$out" | grep -c '<<< TLS 1.3, Handshake \[length [0-9a-f]*\], ServerHello')" = 2 ] &&
+      printf '%s' "$out" | grep -qF "Negotiated TLS1.3 group: X25519MLKEM768" &&
       printf '%s' "$out" | grep -qF "group=X25519MLKEM768"; then
       echo "  OpenSSL, $kind, an X25519 share, X25519MLKEM768 listed: a HelloRetryRequest for the hybrid, then a ServerHello in it"
     else
       echo "  FAIL OpenSSL, $kind, an X25519 share, X25519MLKEM768 listed: $(printf '%s' "$out" | grep -c 'ServerHello') ServerHellos, $(printf '%s' "$out" | grep -o 'group=[A-Za-z0-9]*' | head -1)"
       failed=1
     fi
+    for group in SecP256r1MLKEM768 SecP384r1MLKEM1024; do
+      if "$PQ_OPENSSL" list -kem-algorithms 2>/dev/null | grep -qF "$group"; then
+        for mode in direct retry; do
+          offered="$group"
+          [ "$mode" = retry ] && offered="X25519:$group"
+          out="$(hybrid_client -groups "$offered" -msg)"
+          count="$(printf '%s' "$out" | grep -c '<<< TLS 1.3, Handshake \[length [0-9a-f]*\], ServerHello')"
+          if printf '%s' "$out" | grep -qF "Negotiated TLS1.3 group: $group" &&
+            printf '%s' "$out" | grep -qF "group=$group" &&
+            { { [ "$mode" = direct ] && [ "$count" = 1 ]; } || { [ "$mode" = retry ] && [ "$count" = 2 ]; }; }; then
+            echo "  OpenSSL, $kind, $group $mode: negotiated $group"
+          else
+            echo "  FAIL OpenSSL, $kind, $group $mode: ServerHellos=$count $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
+            failed=1
+          fi
+        done
+      fi
+    done
     return $failed
   }
   # serve_and_ask <dir> <ed25519|p256|rsa2048|rsa4096>: the exercise serving
@@ -2926,11 +3010,11 @@ prove_broken "a share of small order taken" "zero-share:" \
   '      return TlsError.new("the server'"'"'s X25519 share gives no secret", TlsAlert::ILLEGAL_PARAMETER) if shared.is_a?(CurveError)' \
   '      shared = X25519.public_key(private_key) if shared.is_a?(CurveError)' scenarios
 prove_broken "a HelloRetryRequest for secp256r1 answered with X25519 again" "hrr-p256: refused" \
-  '      if reply.named_group == GROUP_SECP256R1 || reply.named_group == GROUP_SECP384R1' '      if reply.named_group == GROUP_SECP384R1' scenarios
+  '      if reply.named_group != 0' '      if reply.named_group != 0 && reply.named_group != GROUP_SECP256R1' scenarios
 prove_broken "a HelloRetryRequest for secp384r1 answered with X25519 again" "hrr-p384: refused" \
-  '      if reply.named_group == GROUP_SECP256R1 || reply.named_group == GROUP_SECP384R1' '      if reply.named_group == GROUP_SECP256R1' scenarios
+  '      if reply.named_group != 0' '      if reply.named_group != 0 && reply.named_group != GROUP_SECP384R1' scenarios
 prove_broken "a HelloRetryRequest for secp384r1 refused as a group not offered" "hrr-p384: refused" \
-  'unless group == GROUP_SECP256R1 || group == GROUP_SECP384R1' 'unless group == GROUP_SECP256R1' scenarios
+  'return TlsError.new("a HelloRetryRequest for group #{group}, which was not offered", TlsAlert::ILLEGAL_PARAMETER) unless @offered_groups.includes?(group)' 'return TlsError.new("a HelloRetryRequest for group #{group}, which was not offered", TlsAlert::ILLEGAL_PARAMETER) unless @offered_groups.includes?(group) && group != GROUP_SECP384R1' scenarios
 prove_broken "the server's secp384r1 share taken off the curve" "FAILED: hrr-p384-bad: " \
   '      return TlsError.new("the server'"'"'s #{group_name(reply.named_group)} share: #{got.message}", TlsAlert::ILLEGAL_PARAMETER) if got.is_a?(EcdsaError)
       secret = got
@@ -2943,20 +3027,20 @@ prove_broken "a ServerHello's share taken in a group its ClientHello did not sen
 # Without the hybrid's share the first scenario to tell is sh-wrong-group,
 # whose refusal names the shares sent: X25519's alone.
 prove_broken "no X25519MLKEM768 share sent by default" "sh-wrong-group: refused with" \
-  '    if @config.post_quantum
-      pq' '    if false
-      pq' scenarios
+  '    initial = @offered_groups[0]' '    initial = GROUP_X25519' scenarios
 prove_broken "a ServerHello's X25519MLKEM768 share of any size taken" "hybrid-short-ct: refused with" \
-  '          if group == GROUP_X25519MLKEM768 && share.size != HYBRID_SERVER_SHARE' '          if false' scenarios
+  '          if expected > 0 && share.size != expected' '          if false' scenarios
 prove_broken "a HelloRetryRequest for the X25519MLKEM768 share already sent taken as a group not offered" "hrr-hybrid: refused with" \
-  '          if group == GROUP_X25519 || (group == GROUP_X25519MLKEM768 && @config.post_quantum)' '          if group == GROUP_X25519' scenarios
+  '          if shares.any? { |sent| sent[0] == group }' '          if group == GROUP_X25519' scenarios
 prove_broken "a hybrid secret whose X25519 half is taken however small its key" "hybrid-zero-x25519: refused with" \
   '      return TlsError.new("the server'"'"'s X25519MLKEM768 share: its X25519 key gives no secret", TlsAlert::ILLEGAL_PARAMETER) if shared.is_a?(CurveError)' \
   '      shared = X25519.public_key(private_key) if shared.is_a?(CurveError)' scenarios
 prove_broken "the client's hybrid secret in the wrong order, X25519's first" "FAIL s_server -groups X25519MLKEM768" \
   '      secret = opened + TlsBytes.of(shared)' '      secret = TlsBytes.of(shared) + opened' client-hybrid
 prove_broken "the client's hybrid share with its X25519 key first" "FAIL s_server -groups X25519MLKEM768" \
-  '      shares << {GROUP_X25519MLKEM768, pq.encapsulation_key + public_key}' '      shares << {GROUP_X25519MLKEM768, public_key + pq.encapsulation_key}' client-hybrid
+  '      {kem.encapsulation_key + x25519, nil, kem, nil}' '      {x25519 + kem.encapsulation_key, nil, kem, nil}' client-hybrid
+prove_broken "the P-curve hybrid secret with ML-KEM first" "SecP256r1MLKEM768 as the only offered group" \
+  '      secret = got + opened' '      secret = opened + got'
 # TLS 1.2: opt-in, so the default must be 1.3 alone; then the ServerHello's
 # rules against the scripted server's 1.2 ServerHellos, the rest against
 # OpenSSL, Python and the man in the middle.
@@ -3098,14 +3182,14 @@ prove_broken "an alert in the clear after the server's keys" "FAIL bad-finished 
 prove_broken "a private key that is not the certificate's taken" "FAIL another key" \
   '    return TlsError.new("the private key is not the certificate'"'"'s") unless TlsBytes.of(Ed25519.public_key(seed)) == key.bytes' '' config
 prove_broken "a secp256r1 share taken before an X25519 one" "FAIL both-shares " \
-  'property groups : Array(String) = ["X25519MLKEM768", "X25519", "secp256r1", "secp384r1"]' 'property groups : Array(String) = ["X25519MLKEM768", "secp256r1", "X25519", "secp384r1"]' server
+  'property groups : Array(String) = ["X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "X25519", "secp256r1", "secp384r1"]' 'property groups : Array(String) = ["X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "secp256r1", "X25519", "secp384r1"]' server
 # X25519MLKEM768 at the server: preferred, its share's size, the modulus
 # check's alert, and the secret's and the share's order against OpenSSL.
 prove_broken "an X25519 share taken before X25519MLKEM768 is asked for" "FAIL OpenSSL, ed25519, an X25519 share, X25519MLKEM768 listed" \
-  '      return group if group == TlsConnection::GROUP_X25519MLKEM768 || !share(group).nil?' \
+  '      return group if group == TlsConnection::GROUP_X25519MLKEM768 || group == TlsConnection::GROUP_SECP256R1MLKEM768 || group == TlsConnection::GROUP_SECP384R1MLKEM1024 || !share(group).nil?' \
   '      return group unless share(group).nil?' server-hybrid
 prove_broken "X25519 taken before X25519MLKEM768 when both shares come" "FAIL OpenSSL, ed25519, its default groups" \
-  'property groups : Array(String) = ["X25519MLKEM768", "X25519", "secp256r1", "secp384r1"]' 'property groups : Array(String) = ["X25519", "X25519MLKEM768", "secp256r1", "secp384r1"]' server-hybrid
+  'property groups : Array(String) = ["X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "X25519", "secp256r1", "secp384r1"]' 'property groups : Array(String) = ["X25519", "X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "secp256r1", "secp384r1"]' server-hybrid
 prove_broken "the server's hybrid secret in the wrong order, X25519's first" "FAIL OpenSSL, ed25519, X25519MLKEM768 alone" \
   '      secret = sent_kem[1] + TlsBytes.of(shared)' '      secret = TlsBytes.of(shared) + sent_kem[1]' server-hybrid
 prove_broken "the server's hybrid share with its X25519 key first" "FAIL OpenSSL, ed25519, X25519MLKEM768 alone" \
@@ -3125,7 +3209,7 @@ prove_broken "a secp384r1 share passed over" "FAIL p384-share " \
 prove_broken "secp384r1 not among the server's groups" "FAIL p384-share " \
   '  GROUPS12 = [GROUP_X25519, GROUP_SECP256R1, GROUP_SECP384R1]' '  GROUPS12 = [GROUP_X25519, GROUP_SECP256R1]' server
 prove_broken "a secp384r1 share taken before a secp256r1 one" "FAIL ec-shares " \
-  'property groups : Array(String) = ["X25519MLKEM768", "X25519", "secp256r1", "secp384r1"]' 'property groups : Array(String) = ["X25519MLKEM768", "X25519", "secp384r1", "secp256r1"]' server
+  'property groups : Array(String) = ["X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "X25519", "secp256r1", "secp384r1"]' 'property groups : Array(String) = ["X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "X25519", "secp384r1", "secp256r1"]' server
 prove_broken "the server's secp384r1 share made in secp256r1" "FAIL p384-share " \
   '      ephemeral = ec_ephemeral(group)
       got = ephemeral.shared_secret(peer)

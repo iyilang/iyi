@@ -46,6 +46,8 @@ import std/file::{File}
 import std/env::{ENV}
 import std/hpke::{HpkeSuite, HpkeKem, HpkeKdf, HpkeAead, HpkeSender}
 import std/curve25519::{X25519}
+import std/p256::{P256PrivateKey}
+import std/p384::{P384PrivateKey}
 import std/mlkem::{MlKem768PrivateKey}
 import std/random::{Random}
 
@@ -943,6 +945,9 @@ if args.size > 0 && args[0] == "get"
   config.identity = TlsIdentity.from_pem(File.read(args[5]), File.read(args[6])).or_panic if args.size > 6
   config.min_version = TlsVersion::TLS12 if ENV["TLS_MIN_VERSION"]? == "1.2"
   config.post_quantum = false if ENV["TLS_POST_QUANTUM"]? == "0"
+  if groups = ENV["TLS_GROUPS"]?
+    config.groups = groups.split(':')
+  end
   config.require_staple = true if ENV["TLS_REQUIRE_STAPLE"]? == "1"
   socket = IyiSocket.connect("127.0.0.1", args[1].to_i)
   unless socket.is_a?(IyiSocket)
@@ -1230,6 +1235,9 @@ if args.size > 0 && args[0] == "serve"
   config = TlsServerConfig.from_pem(File.read(args[1] + "/chain.pem"), File.read(args[1] + "/key.pem")).or_panic
   config.alpn = ["h2", "http/1.1"]
   config.min_version = TlsVersion::TLS12 if ENV["TLS_MIN_VERSION"]? == "1.2"
+  if groups = ENV["TLS_GROUPS"]?
+    config.groups = groups.split(':')
+  end
   # Early data taken, up to 16 KiB, unless DIR/no-early says not.
   config.max_early_data = 16384 unless File.file?(args[1] + "/no-early")
   # A second identity, for other.test, shown to a client that asks for it.
@@ -1845,6 +1853,45 @@ choosy.groups = ["secp384r1"]
 said, served, _ = ech_pair(choosy, ech_client(list))
 check said == "ech=true alpn=h2 group=secp384r1 resumed=false early=Unused got=echo:hello" && served.starts_with?("ech=true name=inner.test outer=public.test"),
   "a server taking secp384r1 alone asks again, and ECH is taken through the HelloRetryRequest at both ends: #{said}"
+["X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"].each do |name|
+  direct = ech_client(nil)
+  direct.groups = [name]
+  server = ech_server([] of TlsEchKey)
+  server.groups = [name]
+  said, _, _ = ech_pair(server, direct)
+  check said.includes?("group=#{name} ") && said.ends_with?("got=echo:hello"), "#{name} as the only offered group: #{said}"
+  retrying = ech_client(nil)
+  retrying.groups = ["X25519", name]
+  said, _, _ = ech_pair(server, retrying)
+  check said.includes?("group=#{name} ") && said.ends_with?("got=echo:hello"), "#{name} requested after an X25519 share: #{said}"
+end
+preferred = ech_server([key])
+preferred.groups = ["SecP384r1MLKEM1024", "SecP256r1MLKEM768"]
+offering = ech_client(list)
+offering.groups = ["SecP256r1MLKEM768", "SecP384r1MLKEM1024"]
+said, _, _ = ech_pair(preferred, offering)
+check said.starts_with?("ech=true alpn=h2 group=SecP384r1MLKEM1024 ") && said.ends_with?("got=echo:hello"),
+  "the server's preferred hybrid is requested despite the other hybrid's share, with ECH: #{said}"
+selected = ech_client(nil)
+selected.groups = ["X25519", "SecP384r1MLKEM1024"]
+wire = captured(selected, "inner.test")
+check extension_of(wire, 10) == [0_u8, 4_u8, 0_u8, 0x1d_u8, 0x11_u8, 0xed_u8],
+  "an explicit group list is sent exactly and in order"
+wire_share = extension_of(wire, 51) || [] of UInt8
+check wire_share.size == 38 && wire_share[0, 6] == [0_u8, 36_u8, 0_u8, 0x1d_u8, 0_u8, 32_u8],
+  "only the first explicit group has a share"
+cloned = selected.dup
+check cloned.groups == selected.groups, "a copied client config retains its groups"
+cloned.groups = ["SecP256r1MLKEM768"]
+check selected.groups == ["X25519", "SecP384r1MLKEM1024"], "a copied client config does not change its source"
+selected.groups = [] of String
+check selected.group_codes.is_a?(TlsError), "an empty client group list is refused"
+selected.groups = ["X25519", "X25519"]
+check selected.group_codes.is_a?(TlsError), "a duplicate client group is refused"
+bad_groups = ech_client(nil)
+bad_groups.groups = ["X448"]
+said, _, _ = ech_pair(ech_server([] of TlsEchKey), bad_groups)
+check said.includes?("unknown or duplicate key exchange group X448"), "an unknown client group is refused: #{said}"
 choosy.groups = ["X448"]
 said, served, _ = ech_pair(choosy, ech_client(list))
 check served == "refused: tls: this server takes no key exchange group: its groups name none this module has (handshake_failure)", "a server whose groups name none it has refuses: #{served}"
@@ -1959,6 +2006,26 @@ puts "  resumed by the inner's ticket, held to its name, port and configuration,
 # ClientHellos written here from the RFC's text, to the server.
 x_share = bytes_of(X25519.public_key(Random::Secure.random_bytes(32)))
 common = shared_extensions([0x1d], [{0x1d, x_share}])
+point256 = P256PrivateKey.from_bytes(Array(UInt8).new(31, 0_u8) + [1_u8]).or_panic.public_point
+point384 = P384PrivateKey.from_bytes(Array(UInt8).new(47, 0_u8) + [1_u8]).or_panic.public_point
+[
+  {0x11eb, point256, 1184, "SecP256r1MLKEM768"},
+  {0x11ed, point384, 1568, "SecP384r1MLKEM1024"},
+].each do |code, point, kem_size, name|
+  malformed = point + Array(UInt8).new(kem_size, 0xff_u8)
+  [malformed[0, malformed.size - 1], malformed + [0_u8]].each do |share|
+    extensions = shared_extensions([code], [{code, share}])
+    answers, said = crafted(ech_server([] of TlsEchKey), [message(1, hello_body(Random::Secure.random_bytes(32), [] of UInt8, extensions))])
+    check answered(answers[0]) == "alert 47" && said.includes?("#{name} share of"), "#{name}: wrong share size: #{said}"
+  end
+  extensions = shared_extensions([code], [{code, malformed}])
+  answers, said = crafted(ech_server([] of TlsEchKey), [message(1, hello_body(Random::Secure.random_bytes(32), [] of UInt8, extensions))])
+  check answered(answers[0]) == "alert 47" && said.includes?("modulus check"), "#{name}: invalid encapsulation key: #{said}"
+  bad_point = [4_u8] + Array(UInt8).new(point.size - 1 + kem_size, 0_u8)
+  extensions = shared_extensions([code], [{code, bad_point}])
+  answers, said = crafted(ech_server([] of TlsEchKey), [message(1, hello_body(Random::Secure.random_bytes(32), [] of UInt8, extensions))])
+  check answered(answers[0]) == "alert 47" && said.includes?("point"), "#{name}: invalid curve point: #{said}"
+end
 before = public_name + common
 marker = ext(0xfe0d, [1_u8])
 refs = outer_refs([10, 13, 43, 51])

@@ -4,6 +4,13 @@
 
 ### Added
 
+- **std/tls: RFC 10024 P-curve and ML-KEM hybrid groups.**
+  TLS 1.3 clients and servers support SecP256r1MLKEM768 and
+  SecP384r1MLKEM1024, including HelloRetryRequest and peer key checks.
+  `TlsConfig#groups` chooses the exact client offer; by default the
+  ClientHello sends the same X25519MLKEM768 and X25519 shares as before.
+  The server prefers the three hybrids in `TlsServerConfig#groups` order.
+
 - **std/mldsa: ML-DSA (FIPS 204), the post-quantum signature, in iyi.**
   ML-DSA-44, ML-DSA-65 and ML-DSA-87: key generation from a 32-byte seed
   (Algorithm 6), the key read back from its 2,560, 4,032 or 4,896 bytes

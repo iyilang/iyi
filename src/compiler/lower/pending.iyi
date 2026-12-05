@@ -4,7 +4,7 @@ module compiler/lower/pending
 # hosted function it stands for and the slice that replaces it (SPEC.md 1128-1136).
 # A visit that reaches one raises a named refusal at the point the hosted generator
 # would emit that code, so the lowering never writes a silently wrong module. The
-# gate (bench/selfhost_lower_core_exercise.sh) reports a fixture that reaches one as
+# gate (bench/selfhost_lower_core_1_exercise.sh) reports a fixture that reaches one as
 # waiting, by this message.
 #
 # A slice that ports a hosted function removes its entry here and calls the port at

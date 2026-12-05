@@ -113,7 +113,7 @@ src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 15
 src/compiler/lower/preempt.iyi 49
 # file shrank: the file holds 94 declarations and every one agrees; this row was 95 while the file held more
-src/compiler/lower/primitives.iyi 94
+src/compiler/lower/primitives.iyi 96
 # file shrank: the file holds 16 declarations and every one agrees; this row was 17 while the file held more
 src/compiler/lower/proc.iyi 16
 src/compiler/lower/program.iyi 53

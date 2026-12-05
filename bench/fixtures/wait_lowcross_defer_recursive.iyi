@@ -4,7 +4,7 @@ lib LibC
   fun exit(status : Int32) : NoReturn
 end
 
-# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_exercise.sh, section 2w): `count` calls itself,
+# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_1_exercise.sh, section 2w): `count` calls itself,
 # so its raise mark is not settled when its own body reads it, and the hosted answer (here a call) depends on the order
 # its cleanup visited the defs in. The call to it inside the handler's body is refused rather than guessed.
 def count(n : Int32) : Int32

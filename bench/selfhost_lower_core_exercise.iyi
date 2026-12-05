@@ -1,6 +1,6 @@
 module bench/selfhost_lower_core_exercise
 
-# The port's side of the lowering-core gate (bench/selfhost_lower_core_exercise.sh).
+# The port's side of the lowering-core gates (bench/selfhost_lower_core_{1,2}_exercise.sh).
 #
 #   port oracle <oracle.ll>                 the oracle module, normalised, one line each
 #   port lower <fixture.iyi> <oracle.ll>    lowers the fixture and compares it with the oracle

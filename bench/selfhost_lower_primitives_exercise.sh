@@ -98,6 +98,14 @@ e2e_waiting_on() {
   case "$1" in
   esac
 }
+# These fixtures assert a specific result as well as agreement with the hosted executable.
+expected_status() {
+  case "$1" in
+    lowprim_mul_mixed) echo 10 ;;
+    lowprim_mul_mixed_boundary) echo 3 ;;
+    lowprim_mul_mixed_negative|lowprim_mul_mixed_positive_overflow|lowprim_mul_mixed_negative_overflow|lowprim_mul_mixed_inner_overflow|lowprim_mul_mixed_wide_overflow) echo 99 ;;
+  esac
+}
 for fixture in "$REPO"/bench/fixtures/lowprim_*.iyi; do
   name="$(basename "$fixture" .iyi)"
   oracle_options=(--prelude empty)
@@ -211,7 +219,8 @@ if "$IYI" build -o "$WORK_NATIVE/compile_native$EXE" "$REPO_NATIVE/src/compiler/
     fi
     timeout 30 "$WORK/$name.native" > "$WORK/$name.native.out" 2>&1; ns=$?
     timeout 30 "$WORK/$name$EXE" > "$WORK/$name.hosted.out" 2>&1; hs=$?
-    if [ "$ns" = "$hs" ] && cmp -s "$WORK/$name.native.out" "$WORK/$name.hosted.out"; then
+    expected="$(expected_status "$name")"
+    if [ "$ns" = "$hs" ] && { [ -z "$expected" ] || [ "$hs" = "$expected" ]; } && cmp -s "$WORK/$name.native.out" "$WORK/$name.hosted.out"; then
       echo "  $name: native executable runs to the hosted result (status $hs, stdout identical)"
       e2e_pass=$((e2e_pass + 1))
       if [ -n "$(e2e_waiting_on "$name")" ]; then
@@ -219,7 +228,7 @@ if "$IYI" build -o "$WORK_NATIVE/compile_native$EXE" "$REPO_NATIVE/src/compiler/
         e2e_fail=$((e2e_fail + 1))
       fi
     else
-      echo "  $name: native status $ns, hosted $hs; stdout differs or status differs"
+      echo "  $name: native status $ns, hosted $hs, expected ${expected:-hosted}; stdout or status differs"
       e2e_fail=$((e2e_fail + 1))
     fi
   done
@@ -301,6 +310,25 @@ lower_primitives_check() {
   : > "$WORK/primitives.baseline"
   return 0
 }
+# Check only the fixture that distinguishes each mixed-multiply mutation.
+mixed_mul_check() {
+  local name="$1"
+  if ! "$IYI" build -o "$WORK_NATIVE/mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_primitives_exercise.iyi" > "$WORK/mut.build.log" 2>&1; then
+    echo 'INVALID: mixed-multiply mutant driver failed to build'
+    cat "$WORK/mut.build.log"
+    return 2
+  fi
+  if ! "$WORK/mut$EXE" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/mut.out" 2>"$WORK/mut.err"; then
+    echo "INVALID: mixed-multiply mutant could not compare $name"
+    cat "$WORK/mut.out" "$WORK/mut.err"
+    return 2
+  fi
+  awk -v name="$name" '/^SUMMARY identical=[0-9]+ total=[0-9]+ module=[01]$/ {
+    split($2, a, "="); split($3, b, "="); n++
+    if (b[2] == 0) invalid = 1
+    if (a[2] != b[2]) { print "decisive: " name ": " $0; different = 1 }
+  } END { if (n != 1 || invalid) exit 2; if (different) exit 1 }' "$WORK/mut.out"
+}
 pointer_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/pointer_mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_primitives_exercise.iyi" > "$WORK/pointer_mut.build.log" 2>&1; then
     echo 'INVALID: pointer mutant driver failed to build'
@@ -356,6 +384,17 @@ prove_mutation "Pointer#malloc falls back to the other program allocator kind wh
 if [ ! -f "$WORK/alloc_mut_built" ]; then echo "  NOT PROVEN: fallback-to-other-kind mutant failed to build"; status=1; fi
 # The baseline: the unmutated port must pass the check, or every mutation below is caught for the wrong reason.
 lower_primitives_check || { echo "  baseline: the unmutated primitives do not pass the check"; status=1; }
+prove_mutation "mixed multiplication ignores a negative signed factor" "$REPO/src/compiler/lower/primitives.iyi" \
+  '  overflow = low.builder.build_and(nonzero, negative)' '  overflow = low.builder.build_and(nonzero, int1(low, 0_i64))' -- mixed_mul_check lowprim_mul_mixed_negative || status=1
+prove_mutation "mixed multiplication drops the extra negative-result value" "$REPO/src/compiler/lower/primitives.iyi" \
+  '  extra = low.builder.zext(negative, t1.ir)' '  extra = int_const(low, 0_i64, t1)' -- mixed_mul_check lowprim_mul_mixed_boundary || status=1
+prove_mutation "mixed multiplication swaps the signedness arms" "$REPO/src/compiler/lower/primitives.iyi" \
+  '    return mul_unsigned_signed_with_overflow(low, t1, t2, p1, p2)
+  elsif t1.signed && !t2.signed
+    return mul_signed_unsigned_with_overflow(low, t1, t2, p1, p2)' \
+  '    return mul_signed_unsigned_with_overflow(low, t1, t2, p1, p2)
+  elsif t1.signed && !t2.signed
+    return mul_unsigned_signed_with_overflow(low, t1, t2, p1, p2)' -- mixed_mul_check lowprim_mul_mixed || status=1
 prove_mutation "a concrete metaclass type id is replaced by zero" "$REPO/src/compiler/lower/primitives.iyi" \
   '    if t1.is_a?(MetaclassType) || t1.is_a?(VirtualMetaclassType)
       low.last = recv' '    if t1.is_a?(MetaclassType) || t1.is_a?(VirtualMetaclassType)

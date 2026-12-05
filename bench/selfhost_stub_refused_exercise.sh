@@ -45,11 +45,11 @@ check_stub() {
     echo 'INVALID: diagnostic stub has no expected exit instruction'; return 2
   fi
   # darwin links libSystem's write and exit; Windows imports ucrtbase's _write and exit. The x86_64 Linux C subset has
-  # no write, so a Linux stub is refused at the link. The tool's default target is darwin's, so Windows names its own.
+  # no write, so a Linux stub is refused at the link. The tool's default target is darwin's, so each host names its own.
   if [ "$HOST_ID" = darwin-arm64 ] || [ "$HOST_ID" = windows-x86_64 ]; then
-    local own_target=()
-    [ "$HOST_ID" = windows-x86_64 ] && own_target=(--target x86_64-pc-windows-msvc)
-    if ! "$WORK/stage1$EXE" "$FIXTURE" -o "$WORK_NATIVE/model$EXE" --pipeline typed --stub-refused "${own_target[@]}" >"$WORK/native-stub.log" 2>&1 ||
+    local own_target=aarch64-apple-darwin
+    [ "$HOST_ID" = windows-x86_64 ] && own_target=x86_64-pc-windows-msvc
+    if ! "$WORK/stage1$EXE" "$FIXTURE" -o "$WORK_NATIVE/model$EXE" --pipeline typed --stub-refused --target "$own_target" >"$WORK/native-stub.log" 2>&1 ||
        { [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/model"; }; then
       echo 'INVALID: diagnostic native executable did not build'; cat "$WORK/native-stub.log"; return 2
     fi

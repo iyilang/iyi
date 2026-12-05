@@ -4,9 +4,9 @@
 # (`as?` and a virtual receiver: gparent_virtual_cast). Its nested types and constants are the defining class's too
 # (SizeP's Inner and LIMIT for SizeK, which declares its own), and a generic receiver binds the parent's `T` through
 # its instance of the parent (`SizeRen(Int8, Int32)` of `SizeRen(T, U) < SizeCell(U)`; `SizeKid < SizeWrap(Int32)` of
-# `SizeWrap(T) < SizeCell(SizeBox(T))`; an included `SizeM(T)` of SizeGen(T) for `SizeD < SizeGen(Int64)`). SizeK's
-# Inner is declared where SizeK is reopened, so the classes are numbered alike (hosted adds a class to its
-# superclass's subclasses after its body, the port when it is declared).
+# `SizeWrap(T) < SizeCell(SizeBox(T))`; an included `SizeM(T)` of SizeGen(T) for `SizeD < SizeGen(Int64)`). SizeP's
+# and SizeK's Inners are declared where the classes are reopened, so the classes are numbered alike (hosted adds a
+# class to its superclass's subclasses after its body, the port when it is declared).
 # Exit 75 (bench/selfhost_pipeline_exercise.sh, section 4l).
 lib LibC
   fun exit(status : Int32) : NoReturn
@@ -67,14 +67,16 @@ end
 class SizeP(T)
   LIMIT = 1
 
+  def g : Int32
+    Inner.new.v &+ LIMIT
+  end
+end
+
+class SizeP(T)
   class Inner
     def v : Int32
       10
     end
-  end
-
-  def g : Int32
-    Inner.new.v &+ LIMIT
   end
 end
 

@@ -100,6 +100,7 @@ bench/fixtures/syntax_string_concat_and_magic.iyi
 bench/fixtures/syntax_string_keys.iyi
 bench/fixtures/types_tuples.iyi
 bench/fixtures/types_unions.iyi
+
 src/compiler/foundation/location.iyi
 src/compiler/syntax/ast.iyi
 src/compiler/syntax/lexer.iyi

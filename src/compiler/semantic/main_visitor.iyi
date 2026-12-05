@@ -2644,10 +2644,58 @@ pub class MainVisitor < TypeNodeHost
     found
   end
 
+  # Hosted main_visitor.cr:198-212: main code in a generic type's body does not find the type's own type parameters
+  # (`struct Range(B, E); getter begin : B; end` with no getter macro: "undefined constant B", before the call is
+  # looked up). The first such name a declared type writes, unless a type outside the generic answers it.
+  def unbound_type_parameter?(node : ASTNode) : String?
+    return nil unless @current_def.nil? && @scope.nil?
+    generic = @current_type
+    outer = generic.namespace || @program
+    if generic.is_a?(GenericClassType)
+      unbound_in(node, generic.as(GenericClassType).type_vars, outer)
+    elsif generic.is_a?(GenericModuleType)
+      unbound_in(node, generic.as(GenericModuleType).type_vars, outer)
+    else
+      nil
+    end
+  end
+
+  def unbound_in(node : ASTNode, type_vars : Array(String), outer : ModuleType) : String?
+    if node.is_a?(Path)
+      path = node.as(Path)
+      name = path.names.first
+      if !path.global && type_vars.includes?(name) && @program.lookup_type_path?(path, outer).nil?
+        return name
+      end
+    elsif node.is_a?(Generic)
+      g = node.as(Generic)
+      if found = unbound_in(g.name, type_vars, outer)
+        return found
+      end
+      g.type_vars.each do |t|
+        if found = unbound_in(t, type_vars, outer)
+          return found
+        end
+      end
+    elsif node.is_a?(Union)
+      node.as(Union).types.each do |t|
+        if found = unbound_in(t, type_vars, outer)
+          return found
+        end
+      end
+    elsif node.is_a?(Metaclass)
+      return unbound_in(node.as(Metaclass).name, type_vars, outer)
+    end
+    nil
+  end
+
   def visit(node : TypeDeclaration) : Bool
     # Declarations must resolve generic arguments even before any expression
     # has caused the lazy type system to be installed.
     type_node_system(@program)
+    if node.var.is_a?(Var) && (unbound = unbound_type_parameter?(node.declared_type))
+      return refuse(node, "undefined constant #{unbound}")
+    end
     decl_found = lookup_declared?(node.declared_type, @scope)
     if decl_found.nil?
       return refuse(node, "undefined constant #{declared_base_name(node.declared_type)}")

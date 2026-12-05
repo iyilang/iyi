@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The typed pipeline, one program at a time (SPEC 2.1, S3): the tool built from source with
-# `--pipeline typed` (src/compiler/compiler.iyi `compile_typed`, src/compiler/lower/program.iyi),
+# `--pipeline typed` (src/compiler/compiler.iyi `Compiler#compile` and `typed_module`, src/compiler/lower/program.iyi),
 # measured against the hosted compiler on the fixtures the four lowering gates read, and on the
 # programs of more than one unit (lowunit_*), which only this pipeline assembles: an imported unit's
 # code runs in the program, and the lowering gates read one file.
@@ -2494,8 +2494,8 @@ if pipeline_check; then
   else
     host_limited "selfhost_pipeline: detecting dropped top-level runtime code requires macOS arm64"
   fi
-  prove_mutation "the tool falls back to the codegen pipeline when the typed one refuses" "$TOOL_SRC" \
-    "fail(refusal.as(String))" "compiler.config.typed_pipeline = false; compiler.refusal = nil; compiler.compile(input)" -- pipeline_check || status=1
+  prove_mutation "the tool swallows the typed pipeline's refusal and exits 0" "$TOOL_SRC" \
+    "fail(refusal.as(String))" "nil" -- pipeline_check || status=1
 else
   echo "    unmutated: FAIL (the mutation check cannot prove anything)"
   status=1

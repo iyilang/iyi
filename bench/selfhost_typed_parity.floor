@@ -29,18 +29,21 @@ samples/iyi/visited.iyi 77
 samples/iyi/webapp.iyi 75
 samples/iyi/workers.iyi 94
 src/compiler/artifact/iyimod.iyi 424
-src/compiler/backend/backend.iyi 22
+# file shrank: the file holds 8 nodes and every one matches; this row was 22 while the file held more
+src/compiler/backend/backend.iyi 8
 src/compiler/backend/llvm/emit.iyi 18
 src/compiler/backend/llvm/import.iyi 168
 src/compiler/backend/llvm/llvm_backend.iyi 24
 src/compiler/backend/llvm/translate.iyi 66
-# file shrank: the file holds 22 nodes and every one matches; this row was 24 while the file held more
-src/compiler/backend/native.iyi 22
+# file shrank: the file holds 13 nodes and every one matches; this row was 22 while the file held more
+src/compiler/backend/native.iyi 13
 src/compiler/codegen/codegen.iyi 291
 src/compiler/command/daemon.iyi 85
 src/compiler/command/driver.iyi 266
-src/compiler/command/execute.iyi 29
-src/compiler/compiler.iyi 105
+# file shrank: the file holds 27 nodes and every one matches; this row was 29 while the file held more
+src/compiler/command/execute.iyi 27
+src/compiler/compiler.iyi 72
+src/compiler/exception_handlers.iyi 24
 src/compiler/foundation/enums.iyi 9
 src/compiler/foundation/errors.iyi 16
 src/compiler/foundation/location.iyi 33
@@ -220,7 +223,7 @@ src/compiler/semantic/restrictions.iyi 58
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 205
-src/compiler/semantic/top_level.iyi 894
+src/compiler/semantic/top_level.iyi 883
 src/compiler/semantic/type_node_host.iyi 23
 src/compiler/semantic/type_nodes.iyi 42
 src/compiler/semantic/typed.iyi 198
@@ -234,7 +237,8 @@ src/compiler/syntax/transformer.iyi 119
 src/compiler/syntax/visitor.iyi 342
 src/compiler/tools/bind.iyi 76
 src/compiler/tools/compile.iyi 15
-src/compiler/tools/compile_native.iyi 51
+# file shrank: 2 nodes went with the codegen arguments (NativeBackend.new, the CompilerConfig flags; matched); the 2 unmatched nodes (Path, FunDef) are the same as at c202c79c4; this row was 51 while the file held 53
+src/compiler/tools/compile_native.iyi 49
 src/compiler/tools/format.iyi 8
 src/compiler/tools/formatter.iyi 311
 src/compiler/tools/ir.iyi 66

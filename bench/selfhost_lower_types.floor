@@ -4,14 +4,14 @@ src/compiler/artifact/iyimod.iyi 30
 src/compiler/backend/backend.iyi 4
 src/compiler/backend/llvm/emit.iyi 4
 src/compiler/backend/llvm/import.iyi 0
-src/compiler/backend/llvm/llvm_backend.iyi 0
 src/compiler/backend/llvm/translate.iyi 2
-src/compiler/backend/native.iyi 2
-src/compiler/codegen/codegen.iyi 16
+src/compiler/backend/native.iyi 3
 src/compiler/command/daemon.iyi 4
 src/compiler/command/driver.iyi 7
 src/compiler/command/execute.iyi 2
-src/compiler/compiler.iyi 5
+# file shrank: the file declares 4 types and every one is identical; this row was 5 while the file declared more
+src/compiler/compiler.iyi 4
+src/compiler/exception_handlers.iyi 2
 src/compiler/foundation/enums.iyi 4
 src/compiler/foundation/errors.iyi 2
 src/compiler/foundation/location.iyi 5
@@ -194,7 +194,6 @@ src/compiler/syntax/token.iyi 10
 src/compiler/syntax/transformer.iyi 2
 src/compiler/syntax/visitor.iyi 4
 src/compiler/tools/bind.iyi 8
-src/compiler/tools/compile.iyi 4
 src/compiler/tools/compile_native.iyi 4
 src/compiler/tools/format.iyi 2
 src/compiler/tools/formatter.iyi 8

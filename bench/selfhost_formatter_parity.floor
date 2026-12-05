@@ -1578,7 +1578,6 @@ bench/selfhost_bodies_atomic_probe.iyi
 bench/selfhost_call_cover_probe.iyi
 bench/selfhost_cast_upcast_dump.iyi
 bench/selfhost_closures_exercise.iyi
-bench/selfhost_codegen_exercise.iyi
 bench/selfhost_command_exercise.iyi
 bench/selfhost_daemon_exercise.iyi
 bench/selfhost_ensure_refusal.iyi
@@ -1765,7 +1764,6 @@ src/compiler/stage1.iyi
 src/compiler/syntax/token.iyi
 src/compiler/syntax/transformer.iyi
 src/compiler/syntax/visitor.iyi
-src/compiler/tools/compile.iyi
 src/compiler/tools/compile_native.iyi
 src/compiler/tools/format.iyi
 src/compiler/tools/formatter.iyi

@@ -67,7 +67,6 @@ selfhost_bodies_1_exercise 1897                # linux 1897: run 46402299001 job
 selfhost_bodies_2_exercise 1478                # linux 1478: run 46402299001 job 141792519156; darwin 1060, windows 2930 (estimates, see the header)
 selfhost_call_cover_exercise 31                # linux 30.7: run 46347826920 job 141614801361; darwin 7, windows 49
 selfhost_closures_exercise 142                 # linux 141.1: run 46347826920 job 141614801294; darwin 51, windows 172
-selfhost_codegen_exercise 398                  # linux 397.1: run 46347826920 job 141614801303; darwin 121, windows 442
 selfhost_command_exercise 77                   # linux 76.7: run 46323532423 job 141537587752; darwin 41, windows 124
 selfhost_compile_exercise 408                  # linux 407.3: run 46347826920 job 141614801294; darwin 142, windows 437
 selfhost_daemon_exercise 64                    # linux 63.1: run 46323532423 job 141537587713; darwin 25, windows 82
@@ -77,7 +76,6 @@ selfhost_enum_primitive_exercise 65            # linux 64.4: run 46323532423 job
 selfhost_external_address_exercise 50          # linux 49.2: run 46323532423 job 141537587844; darwin 19, windows 110
 selfhost_fixed_point_exercise 1                # linux: host-limited, exits at once; darwin 175 on tmac (2026-12-01, not yet a CI run); windows: host-limited
 selfhost_formatter_exercise 95                 # linux 94.0: run 46347826920 job 141614801303; darwin 47, windows 161
-selfhost_ir_valid_exercise 39                  # linux 38.7: run 46323532423 job 141537587752; darwin 13, windows 80
 selfhost_iyimod_exercise 113                   # linux 112.1: run 46347826920 job 141614801294; darwin 48, windows 107
 selfhost_lexer_exercise 14                     # linux 13.4: run 46347826920 job 141614801294; darwin 10, windows 24
 selfhost_linea_corpus_exercise 221             # linux 220.0: run 46323532423 job 141537587752; darwin 212, windows 504

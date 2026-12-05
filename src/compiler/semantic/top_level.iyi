@@ -2150,7 +2150,6 @@ pub class SemanticProgram < NonGenericModuleType
   @object_type : ClassType?
   # Non-raising alias probes can recurse through generic arguments.
   @optional_aliases : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
-  property optional_alias_probe : Bool = false
   # Every module marked `@[Unsafe("why")]` this compile read, by file: the reason (hosted
   # Program#iyi_unsafe_files). The unsafe check allows a module's unsafe operations here.
   getter unsafe_files : Hash(String, String) = Hash(String, String).new
@@ -3437,7 +3436,7 @@ pub class SemanticProgram < NonGenericModuleType
       return false if gc.full_name == "NamedTuple" || gc.full_name == "StaticArray"
       # iyi: Tuple's splat takes every argument it is written with. Its arguments resolve through
       # lookup_type_node, which sees this file's imports; the hook's own lookup does not, so a
-      # Tuple(String, IrType, Bool) named in an imported file stays unresolved there (codegen.iyi 651).
+      # Tuple(String, IrType, Bool) named in an imported file stays unresolved there.
       if !gc.splat_index.nil?
         return (gc.full_name == "Tuple" || (gc.full_name == "Proc" && !g.type_vars.empty?)) && g.type_vars.all? { |t| type_node?(t) }
       end
@@ -3485,14 +3484,7 @@ pub class SemanticProgram < NonGenericModuleType
             g.type_vars.each do |t|
               arg = lookup_type_node?(t, current_type)
               return nil unless arg
-              # Only bare-file probes defer unresolved external aliases.
-              if @optional_alias_probe
-                resolved = remove_alias?(arg)
-                return nil if resolved.nil?
-                type_args << resolved.as(Type)
-              else
-                type_args << remove_alias(arg)
-              end
+              type_args << remove_alias(arg)
             end
             return hook.instantiate_type(base_type, type_args)
           end

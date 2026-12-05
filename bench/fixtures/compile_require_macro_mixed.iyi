@@ -1,6 +1,5 @@
 # A require in a top-level `{% if %}` whose branch also holds other code: hosted expands the branch in place and prints
-# a1r2Z. The port runs no code of a macro branch's own, so it does not place the require either (placing it printed
-# arZ, the 1 and 2 dropped) and refuses r by name (bench/selfhost_compile_exercise.sh).
+# a1r2Z, and so does the port (bench/selfhost_compile_exercise.sh). The retired codegen pipeline refused r by name.
 lib LibC
   fun putchar(c : Int32) : Int32
 end

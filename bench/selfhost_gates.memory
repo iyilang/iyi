@@ -84,7 +84,6 @@ selfhost_bodies_1_exercise 6310
 selfhost_bodies_2_exercise 6310
 selfhost_call_cover_exercise 1010
 selfhost_closures_exercise 7132
-selfhost_codegen_exercise 5102
 selfhost_command_exercise 7051
 selfhost_compile_exercise 2819
 selfhost_daemon_exercise 5117
@@ -93,7 +92,6 @@ selfhost_diagnostic_total_exercise 1254
 selfhost_enum_primitive_exercise 7131
 selfhost_external_address_exercise 7133
 selfhost_formatter_exercise 613
-selfhost_ir_valid_exercise 2120
 selfhost_iyimod_exercise 5109
 selfhost_lexer_exercise 885
 selfhost_linea_corpus_exercise 7137

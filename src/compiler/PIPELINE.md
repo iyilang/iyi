@@ -1,10 +1,11 @@
 # The typed pipeline: status and refusal table
 
 The typed pipeline takes one program from source to a native executable through the typed analysis
-and the typed lowering, with no LLVM and no host tool. It is `compile_typed` in `compiler/compiler.iyi`
+and the typed lowering, with no LLVM and no host tool. It is `Compiler#compile` in `compiler/compiler.iyi`
 and the program assembly in `compiler/lower/program.iyi`, reached from `iyi-compile-native <program.iyi>
--o <exe> --pipeline typed [--prelude] [--probe-phase] [--keep-going] [--emit ir]`. The default pipeline is
-still the codegen path; the integrator flips it.
+-o <exe> [--prelude] [--probe-phase] [--keep-going] [--emit ir]`. It is the only pipeline: the integrator
+flipped the default to it and retired the codegen pipeline (`compiler/codegen/codegen.iyi`) on 2026-12-04.
+`--pipeline typed` is still accepted and names it; any other pipeline is refused by name.
 
 Phases, in order: `parse`, `declarations`, `bodies`, `lower`, `verify`, `native`, `link`. With
 `--probe-phase` each phase prints `[phase] X: start`, then `[phase] X: pass` when it passes. A refusal
@@ -161,6 +162,8 @@ All four may only rise, and the gate fails when one falls below its floor or whe
 The floor on 6fc731844 counts distinct instantiations, not clones. The rows it replaced (hello 601 375 194, parse 913 505 272, compile_native 2905 1839 1492) counted one instantiation once per call site. They are not a higher value of this measure. Of 62 labels a bodies merge no longer reaches under the lane's receiver, 50 moved off a bogus metaclass receiver (`Array(Some.class)#meth` and the same shape on `Pointer`). That move is a correction, not a loss, and it is not a reason to read the old number as ahead. 12 name and argument pairs are absent entirely; that remainder is a bodies regression (a splat restriction refused before the autocast retry), not a floor.
 
 Merging inline macros a0a16fc2b drops 11 compile_native reached labels. They are not hosted functions (hosted-filtered reached stayed 348, 0 labels unmapped). The 11 are Array or Pointer of a metaclass (`Module.class`, `ObjectFile.class`) plus `Array(Int32)#count`. Hosted has 0 of those names and 12 methods on `Array(Compiler::Ir::Module::Module)`, the instance type. That drop is a correction. `Array(Compiler::Ir::Module::Module)#<<`, `#empty?`, and `#first` were already unreached before the merge.
+
+Retiring the codegen pipeline lowers the compile_native row from 41770 reached (37799 lowered) to 37708 (33846), measured the same on Linux and darwin. The tool no longer holds the code: 4,399 labels left and 337 came. 4,144 of those that left name a deleted type (`Compiler::Codegen::*`, `LlvmBackend`, `BuildRequest`). The other 255 were reached only through the deleted codegen branch of `Compiler#compile`: its `TopLevelVisitor` per class, its `MainVisitor` task, `Normalizer.new`, `register_primitive_operators` into `SemanticProgram#add_def`, and `NativeBackend#build` into `link_native_program`. Some were instances only that code made, or signatures the retirement changed (`CompilerConfig`, `Compiler#initialize`). Of the 337 that came, 329 are the rescue/ensure refuser under its new module `Compiler::ExceptionHandlers`. The rest are the new signatures and `MainVisitor#unbound_in`/`#unbound_type_parameter?`.
 
 ## Headline: coverage against the hosted compiler
 

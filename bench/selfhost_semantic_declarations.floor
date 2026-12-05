@@ -30,17 +30,20 @@ samples/iyi/visited.iyi 3
 samples/iyi/webapp.iyi 2
 samples/iyi/workers.iyi 10
 src/compiler/artifact/iyimod.iyi 472
-src/compiler/backend/backend.iyi 19
+# file shrank: the file holds 7 declarations and every one agrees; this row was 19 while the file held more
+src/compiler/backend/backend.iyi 7
 src/compiler/backend/llvm/emit.iyi 0
 src/compiler/backend/llvm/import.iyi 0
 src/compiler/backend/llvm/llvm_backend.iyi 0
 src/compiler/backend/llvm/translate.iyi 0
-src/compiler/backend/native.iyi 6
+# file shrank: the file holds 4 declarations and every one agrees; this row was 6 while the file held more
+src/compiler/backend/native.iyi 4
 src/compiler/codegen/codegen.iyi 258
 src/compiler/command/daemon.iyi 79
 src/compiler/command/driver.iyi 204
 src/compiler/command/execute.iyi 11
-src/compiler/compiler.iyi 60
+src/compiler/compiler.iyi 41
+src/compiler/exception_handlers.iyi 13
 src/compiler/foundation/enums.iyi 12
 src/compiler/foundation/errors.iyi 13
 src/compiler/foundation/location.iyi 35
@@ -219,7 +222,7 @@ src/compiler/semantic/share.iyi 72
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150
 src/compiler/semantic/spawn_placement.iyi 228
-src/compiler/semantic/top_level.iyi 874
+src/compiler/semantic/top_level.iyi 863
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197

@@ -9,4 +9,4 @@ class Branch
   end
 end
 
-tag = Branch.new.tag
+Branch.new.tag

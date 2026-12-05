@@ -28,9 +28,10 @@ POSIX loading preserves literal backslashes.
 
 The argument-arm, abstract-requirement, procedure-scope, program-owner and
 recursion-target probes require fixture and search-path arguments.
-`selfhost_arg_arms_exercise.sh` and the two halves of the body-typing gate,
-`selfhost_bodies_1_exercise.sh` and `selfhost_bodies_2_exercise.sh`, supply those
-arguments and check their semantic results on each selected native host.
+`selfhost_arg_arms_exercise.sh` and the three parts of the body-typing gate,
+`selfhost_bodies_1_exercise.sh`, `selfhost_bodies_2_exercise.sh` and
+`selfhost_bodies_3_exercise.sh`, supply those arguments and check their semantic
+results on each selected native host.
 The no-argument Windows runtime sweep leaves these probes to those gates.
 
 On macOS the native compiler honors `MACOSX_DEPLOYMENT_TARGET` first, otherwise
@@ -220,7 +221,7 @@ table: hello defs-reached=994 defs-typed-clean=994 root-refusals=0 refusal-sites
 table: hello defs-lowered-clean=811 lowering-refusal-sites=0
 table: parse defs-reached=5256 defs-typed-clean=5256 root-refusals=0 refusal-sites=0
 table: parse defs-lowered-clean=4542 lowering-refusal-sites=0
-table: compile_native defs-reached=42922 defs-typed-clean=42922 root-refusals=0 refusal-sites=0
-table: compile_native defs-lowered-clean=38930 lowering-refusal-sites=0
+table: compile_native defs-reached=42924 defs-typed-clean=42924 root-refusals=0 refusal-sites=0
+table: compile_native defs-lowered-clean=38932 lowering-refusal-sites=0
 ```
 <!-- table:end -->

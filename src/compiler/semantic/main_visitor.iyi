@@ -191,6 +191,8 @@ pub class RecursiveFrame
   property cyclic : Bool = false
   property estimating : Bool = false
   property estimate : Type? = nil
+  # A def with a declared return type whose body reached it again (it answered the declared type there).
+  property reentered : Bool = false
 
   def initialize(@key : String?, @definition : Def, @stack_key : String)
   end
@@ -5265,12 +5267,18 @@ pub class MainVisitor < TypeNodeHost
     if k = key
       if instance = @def_instances[k]?
         @speculation.recursive_frames.each do |frame|
-          if frame.key == k && frame.definition.return_type.nil?
-            unless frame.cyclic
-              frame.cyclic = true
-              @speculation.depth = @speculation.depth + 1
+          if frame.key == k
+            if frame.definition.return_type.nil?
+              unless frame.cyclic
+                frame.cyclic = true
+                @speculation.depth = @speculation.depth + 1
+              end
+              return DefInstance.new(instance.definition, nil) unless frame.estimating
+            else
+              # The cached instance answers the declared type until the body is typed (hosted
+              # `type?` is `@type || freeze_type`), then the frame's estimate.
+              frame.reentered = true
             end
-            return DefInstance.new(instance.definition, nil) unless frame.estimating
             break
           end
         end
@@ -5964,6 +5972,26 @@ pub class MainVisitor < TypeNodeHost
     @fun_literal_context = saved_fun_literal_context
     body_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)
     recursive_error : String? = nil
+    # A def with a declared return type that its own body reached again read that type while the body
+    # was typed. Hosted binds the recursive call to the def, so once the body is typed the call reads the
+    # body's type (bindings.cr `type_from_dependencies`): `def parse_if : ASTNode` whose body answers an
+    # `If` is `parse_if:If` and so is every call in the cycle. A body that answers the declared type is
+    # already that fixpoint; a narrower one settles below, from the body's type, as an undeclared cycle does.
+    declared_contract : Type? = nil
+    if recursive_frame.reentered && !recursive_frame.cyclic
+      if (rt = target_def.return_type) && (first = body_type)
+        contract = return_contract(rt, contract_owner, target_def)
+        if return_fits?(first, contract)
+          answered = retained_return(first, contract)
+          if answered.full_name != contract.full_name
+            declared_contract = contract
+            body_type = answered
+            recursive_frame.cyclic = true
+            @speculation.depth = @speculation.depth + 1
+          end
+        end
+      end
+    end
     if recursive_frame.cyclic
       # Hosted call.cr installs the instance before visiting its body, and
       # bindings.cr propagates the inferred type to dependent calls. Revisit
@@ -6023,6 +6051,9 @@ pub class MainVisitor < TypeNodeHost
         @super_barrier = saved_super_barrier
         @fun_literal_context = saved_fun_literal_context
         next_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)
+        if (contract = declared_contract) && (typed = next_type) && return_fits?(typed, contract)
+          next_type = retained_return(typed, contract)
+        end
         if commit_pass
           committed = true
           body_type = next_type

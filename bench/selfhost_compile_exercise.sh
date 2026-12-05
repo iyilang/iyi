@@ -8,10 +8,7 @@
 #   4. The native back end and linker for the host's own target (compiler/native)
 #
 # Compares execution exit codes and stdout, the executables' dependency floor and the refusals against the shipped
-# compiler across the compile fixtures. A fixture that calls a C function the PE import floor does not list (malloc,
-# putchar, exit) does not link on Windows: there the port builds its IR, which must declare that function, and the
-# fixture's run, and each baseline and mutation proof that runs it, is host-limited; the refusals are compared as
-# everywhere.
+# compiler across the compile fixtures.
 #
 #   bash bench/selfhost_compile_exercise.sh
 #
@@ -45,37 +42,6 @@ esac
 # port_compile OUT SOURCE: the self-host compiler builds SOURCE into OUT for the host's target.
 port_compile() {
   "$COMPILE" "$2" -o "$1" --target "$PORT_TARGET"
-}
-
-# The PE import floor (compiler/native/link/pe_imports) has no malloc, putchar or exit, so on Windows the native link
-# refuses a fixture that calls one (with no prelude, a program allocates through malloc). floor_limited LOG BASE SOURCE:
-# when LOG holds that refusal and the port builds SOURCE's IR to $WORK/BASE.ll, which declares the C function, prints
-# the function's name: the program itself calls it, so its link and its run are left to Linux and darwin. Returns 1
-# for any other refusal, and when the IR is not written or does not declare the function.
-floor_limited() {
-  local line sym
-  line=$(grep -m1 '^iyi-compile-native: link: undefined symbol ' "$1" | tr -d '\r')
-  case "$line" in
-    "iyi-compile-native: link: undefined symbol "*", referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor") ;;
-    *) return 1 ;;
-  esac
-  sym=${line#iyi-compile-native: link: undefined symbol }
-  sym=${sym%%,*}
-  "$COMPILE" "$3" -o "$WORK_NATIVE/$2.ll" --target "$PORT_TARGET" --emit ir > "$WORK/$2.ir.log" 2>&1 || return 1
-  grep -Eq "^declare .*@$sym\(" "$WORK/$2.ll" 2>/dev/null || return 1
-  printf '%s\n' "$sym"
-}
-
-# floor_limited_args ARGS...: the first fixture among ARGS that section 2 host-limited, printed as "<fixture>
-# <function>"; returns 1 when there is none. A check that builds and runs such a fixture cannot run on this host.
-floor_limited_args() {
-  local a
-  for a in "$@"; do
-    case "$a" in
-      *.iyi) awk -v b="$(basename "$a" .iyi)" '$1 == b { print; found = 1; exit } END { exit !found }' "$WORK/floor_limited" && return 0 ;;
-    esac
-  done
-  return 1
 }
 
 # The message of the port's refusal in a build log: the tool's last line names the phase, and a refusal made before
@@ -147,23 +113,18 @@ FIXTURES=(
 )
 
 matched=0
-limited=0
 total=${#FIXTURES[@]}
-: > "$WORK/floor_limited"
 
 for fixture in "${FIXTURES[@]}"; do
   base="$(basename "$fixture" .iyi)"
   iyi_bin="$WORK/iyi_${base}$EXE"
   cr_bin="$WORK/cr_${base}$EXE"
 
-  limited_by=
   if ! port_compile "$WORK_NATIVE/iyi_${base}$EXE" "$REPO_NATIVE/$fixture" > "$WORK/compile_iyi_${base}.log" 2>&1; then
-    if ! limited_by=$(floor_limited "$WORK/compile_iyi_${base}.log" "iyi_${base}" "$REPO_NATIVE/$fixture"); then
-      echo "  FAIL: pure iyi compiler failed to compile $fixture"
-      cat "$WORK/compile_iyi_${base}.log"
-      status=1
-      continue
-    fi
+    echo "  FAIL: pure iyi compiler failed to compile $fixture"
+    cat "$WORK/compile_iyi_${base}.log"
+    status=1
+    continue
   fi
 
   if ! "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_${base}$EXE" "$REPO_NATIVE/$fixture" > "$WORK/compile_cr_${base}.log" 2>&1; then
@@ -174,18 +135,10 @@ for fixture in "${FIXTURES[@]}"; do
   fi
 
   set +e
-  # The shipped compiler's run is an oracle for the mutation proofs, so it runs for a host-limited fixture too.
-  "$cr_bin" > "$WORK/out_cr_${base}.txt" 2> "$WORK/err_cr_${base}.txt"
-  cr_rc=$?
-  if [ -n "$limited_by" ]; then
-    set -e
-    echo "$base $limited_by" >> "$WORK/floor_limited"
-    limited=$((limited + 1))
-    host_limited "$fixture: its link needs $limited_by, a C function the PE import floor (compiler/native/link/pe_imports) does not list; the port built its IR, which declares $limited_by, and the run is compared on Linux and darwin"
-    continue
-  fi
   "$iyi_bin" > "$WORK/out_iyi_${base}.txt" 2> "$WORK/err_iyi_${base}.txt"
   iyi_rc=$?
+  "$cr_bin" > "$WORK/out_cr_${base}.txt" 2> "$WORK/err_cr_${base}.txt"
+  cr_rc=$?
   set -e
 
   if [ "$iyi_rc" -eq "$cr_rc" ] && cmp -s "$WORK/out_iyi_${base}.txt" "$WORK/out_cr_${base}.txt"; then
@@ -202,7 +155,7 @@ if ! cp "$WORK/out_cr_compile_stdout.txt" "$WORK/oracle_stdout.txt"; then
   echo "  FAIL: the hosted stdout oracle is unavailable"
   status=1
 fi
-echo "  Parity summary: $matched/$((total - limited)) compile fixtures match 100% across execution; $limited host-limited by the PE import floor"
+echo "  Parity summary: $matched/$total compile fixtures match 100% across execution"
 
 echo
 echo "== 2b. Module search order: the first search root that holds a module wins"
@@ -236,15 +189,11 @@ echo "== 2c. One file under a relative and an absolute spelling is loaded once"
 # working directory, so the module's code runs once (MZ); a loader keying the name as written loads it twice.
 CWD_SPELLING_PATH="$REPO_NATIVE/bench/fixtures/compile_cwd_spelling${path_separator}$REPO_NATIVE/src"
 # Builds compile_cwd_spelling with the pure compiler from the checkout, runs it, and requires its stdout to equal the
-# shipped compiler's ($WORK/out_cr_cwd_spelling.txt). Returns 3 when the build is host-limited by the PE import floor.
+# shipped compiler's ($WORK/out_cr_cwd_spelling.txt).
 check_cwd_spelling_run() {
-  local run_rc=0 sym
+  local run_rc=0
   rm -f "$WORK/iyi_cwd_spelling$EXE"
   if ! (cd "$REPO" && IYI_PATH="$CWD_SPELLING_PATH" port_compile "$WORK_NATIVE/iyi_cwd_spelling$EXE" bench/fixtures/compile_cwd_spelling.iyi) > "$WORK/iyi_cwd_spelling.log" 2>&1; then
-    if sym=$(cd "$REPO" && IYI_PATH="$CWD_SPELLING_PATH" floor_limited "$WORK/iyi_cwd_spelling.log" iyi_cwd_spelling bench/fixtures/compile_cwd_spelling.iyi); then
-      echo "compile_cwd_spelling $sym" >> "$WORK/floor_limited"
-      return 3
-    fi
     echo "INVALID: compile_cwd_spelling did not compile" >&2
     cat "$WORK/iyi_cwd_spelling.log" >&2
     return 2
@@ -261,46 +210,14 @@ shipped_cwd_build=$?
 "$WORK/cr_cwd_spelling$EXE" > "$WORK/out_cr_cwd_spelling.txt" 2> /dev/null
 shipped_cwd_rc=$?
 set -e
-cwd_rc=1
-if [ "$shipped_cwd_build" -eq 0 ] && [ "$shipped_cwd_rc" -eq 0 ]; then
-  cwd_rc=0
-  check_cwd_spelling_run || cwd_rc=$?
-fi
-if [ "$cwd_rc" -eq 0 ]; then
+if [ "$shipped_cwd_build" -eq 0 ] && [ "$shipped_cwd_rc" -eq 0 ] && check_cwd_spelling_run; then
   echo "  compile_cwd_spelling.iyi: identical stdout ($(cat "$WORK/out_cr_cwd_spelling.txt")) from a relative root"
-elif [ "$cwd_rc" -eq 3 ]; then
-  cwd_sym=$(awk '$1 == "compile_cwd_spelling" { print $2; exit }' "$WORK/floor_limited")
-  host_limited "compile_cwd_spelling.iyi: its link needs $cwd_sym, a C function the PE import floor (compiler/native/link/pe_imports) does not list; the port built its IR, which declares $cwd_sym, and the run is compared on Linux and darwin"
 else
   echo "  FAIL: compile_cwd_spelling diverged: shipped build=$shipped_cwd_build rc=$shipped_cwd_rc; $(cat "$WORK/why" 2>/dev/null)"
   cat "$WORK/cr_cwd_spelling.log"
   status=1
 fi
 rm -f "$WORK/why"
-
-echo
-echo "== 2d. Host-limited fixtures: the set may only fall"
-# The fixtures whose link needs a C function the PE import floor does not list, measured on windows-x86_64 (tssh) at
-# 42128e3dc. A fixture this run host-limits that the list does not name fails the gate (a run that stopped linking);
-# a listed one that links again is printed for removal from the list.
-case "$HOST_ID" in
-  windows-x86_64) expected_limited="compile_class compile_order compile_require_order compile_require_order_mark
-    compile_require_late compile_require_late_mark compile_require_macro_if compile_require_macro_mixed compile_top_level
-    compile_reopen_class compile_resolve_order compile_ivar_infer compile_stdout compile_cwd_spelling" ;;
-  *) expected_limited="" ;;
-esac
-new_limited=$(awk -v want="$(echo $expected_limited)" 'BEGIN { n = split(want, w, " "); for (i = 1; i <= n; i++) listed[w[i]] = 1 }
-  !($1 in listed) { print "   NEW " $0 }' "$WORK/floor_limited")
-for name in $expected_limited; do
-  awk -v b="$name" '$1 == b { found = 1 } END { exit !found }' "$WORK/floor_limited" ||
-    echo "   ratchet: $name links on $HOST_ID now; remove it from this gate's list for $HOST_ID"
-done
-echo "  $(awk 'END { print NR }' "$WORK/floor_limited") host-limited, $(echo $expected_limited | wc -w | tr -d ' ') listed for $HOST_ID"
-if [ -n "$new_limited" ]; then
-  echo "$new_limited"
-  echo "  FAIL: a fixture is host-limited that the list for $HOST_ID does not name (above); the list may only fall"
-  status=1
-fi
 
 echo
 echo "== 3. Dependency floor verification: the native linker's executables link no libgc and nothing beyond the floor"
@@ -362,7 +279,7 @@ for fixture in "${FIXTURES[@]}"; do
   esac
   floor_matched=$((floor_matched + 1))
 done
-echo "  Dependency floor summary: $floor_matched/$((total - limited)) binaries link no libgc and nothing beyond the platform floor; $limited host-limited by the PE import floor (no binary)"
+echo "  Dependency floor summary: $floor_matched/$total binaries link no libgc and nothing beyond the platform floor"
 
 echo
 echo "== 5. Malformed input and error refusal checks"
@@ -690,13 +607,7 @@ rebuild_clean_compile() {
   fi
 }
 
-# A proof or a baseline whose check builds and runs a fixture section 2 host-limited cannot run on this host.
 mutate_compiler_source() {
-  local lim
-  if lim=$(floor_limited_args "$@"); then
-    host_limited "mutation \"$1\": its check runs ${lim% *}, whose link needs ${lim#* }, a C function outside the PE import floor"
-    return
-  fi
   rm -f "$WORK/why"
   prove_mutation "$@" || status=1
   if [ -s "$WORK/why" ]; then
@@ -709,12 +620,8 @@ mutate_compiler_source() {
 # The clean compiler must pass every check a mutation below relies on, or a
 # failure under mutation would be caught for the wrong reason.
 clean_must_pass() {
-  local label="$1" lim
+  local label="$1"
   shift
-  if lim=$(floor_limited_args "$@"); then
-    host_limited "clean baseline \"$label\": its check runs ${lim% *}, whose link needs ${lim#* }, a C function outside the PE import floor"
-    return
-  fi
   rm -f "$WORK/why"
   if "$@"; then
     echo "  clean baseline ok: $label"
@@ -818,15 +725,11 @@ check_cwd_spelling() {
   fi
   check_cwd_spelling_run
 }
-if lim=$(floor_limited_args "$REPO/bench/fixtures/compile_cwd_spelling.iyi"); then
-  host_limited "mutation \"a loaded file is keyed by its spelling\": its check runs compile_cwd_spelling, whose link needs ${lim#* }, a C function outside the PE import floor"
-else
-  mutate_compiler_source "a loaded file is keyed by its spelling, not joined to the working directory" \
-    "$LOADER_SRC" \
-    '    key = Loader.collapse(Loader.absolute(fn, @working_dir))' \
-    '    key = Loader.collapse(fn)' \
-    -- check_cwd_spelling
-fi
+mutate_compiler_source "a loaded file is keyed by its spelling, not joined to the working directory" \
+  "$LOADER_SRC" \
+  '    key = Loader.collapse(Loader.absolute(fn, @working_dir))' \
+  '    key = Loader.collapse(fn)' \
+  -- check_cwd_spelling
 
 # A required file whose code has no place is refused by name: without the refusal, compile_require_body_refused
 # compiles and its r never runs.
@@ -903,15 +806,11 @@ prove_mutation "explicit raise refusal names the wrong method" \
 
 # A stdout difference must fail the stdout parity. The shipped compiler's stdout
 # for the unmutated fixture is the oracle; the mutation prints a different letter.
-if lim=$(floor_limited_args "$REPO/bench/fixtures/compile_stdout.iyi"); then
-  host_limited "mutation \"a stdout difference fails the stdout parity check\": its check runs compile_stdout, whose link needs ${lim#* }, a C function outside the PE import floor"
-else
-  prove_mutation "a stdout difference fails the stdout parity check" \
-    "$REPO/bench/fixtures/compile_stdout.iyi" \
-    'LibC.putchar(107)' \
-    'LibC.putchar(108)' \
-    -- check_stdout_parity "$REPO/bench/fixtures/compile_stdout.iyi" "$WORK/oracle_stdout.txt" || status=1
-fi
+prove_mutation "a stdout difference fails the stdout parity check" \
+  "$REPO/bench/fixtures/compile_stdout.iyi" \
+  'LibC.putchar(107)' \
+  'LibC.putchar(108)' \
+  -- check_stdout_parity "$REPO/bench/fixtures/compile_stdout.iyi" "$WORK/oracle_stdout.txt" || status=1
 else
   echo "  FAIL: mutation proofs require their clean baselines"
   status=1

@@ -144,13 +144,14 @@ strict whole-program checks.
  
 Lowering per instantiation runs `lower_def_probe` (lower/lower.iyi) on each reached clone, alone, into one
  module. Its refusals are ranked as the body rows are, with the lowering's owner. An instantiation is lowered
- clean when every probe of that label succeeds. `defs-probed` counts the labels the lowering probes: the reached
- instantiations less Primitive-bodied defs (lowered at the call, hosted codegen/primitives.cr) and yielding defs
- with no captured block (inlined at the call, hosted codegen/call.cr), for which hosted emits no function. The
- lowering ratio is `defs-lowered-clean` / `defs-probed`, not / `defs-reached`. `defs-lowered-clean` counts those labels, not clones and not
- the lines of `.names`. A lowering refusal names its def, not a node, since the lowering carries no location
- yet. `.names` lists each clean function name once (`names.uniq` at the write). It used to repeat a name once
- per clean instance; the coverage comparison is on the set of names either way.
+ clean when every probe of that label succeeds. `defs-lowered-clean` counts those labels, not clones and not
+ the lines of `.names`. `defs-probed` counts the labels the lowering probes: the reached instantiations less
+ Primitive-bodied defs (lowered at the call, hosted codegen/primitives.cr) and yielding defs with no captured
+ block (inlined at the call, hosted codegen/call.cr), for which hosted emits no function. The lowering ratio is
+ `defs-lowered-clean` / `defs-probed`, not / `defs-reached`. A lowering refusal names its def, not a node,
+ since the lowering carries no location yet. `.names` lists each clean function name once (`names.uniq` at the
+ write). It used to repeat a name once per clean instance; the coverage comparison is on the set of names
+ either way.
 
 ## Gate
 

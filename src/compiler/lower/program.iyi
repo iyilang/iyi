@@ -658,12 +658,15 @@ pub def lowering_table(typed : TypedProgram, triple : String, root : String, nam
   origin_probes = Hash(String, Bool).new
   base_ids = LowerTypeIds.new
   base_ids.assign_all(typed.prog.object_type)
+  # The labels this loop probes, counted apart from the clean count below so `defs-probed` is the ratio's denominator.
+  probed_label = Hash(String, Bool).new
   typed.visitor.typed_instances.each do |inst|
     d = inst.definition
     # A Primitive-annotated def is lowered at the call site (hosted codegen_call), never as a def of its own: the table
     # neither probes it nor counts it, so it is no refusal row and no clean def.
     next unless primitive_name(d.body).nil?
     next if noncapturing_yield?(d)
+    probed_label[instance_label(d, inst.self_type, inst.arg_types)] = true
     refused << "reached\t#{lowering_example(d, inst.self_type)}\t-\t-"
     before = [] of String
     m.functions.each { |fn| before << fn.name }
@@ -783,7 +786,7 @@ pub def lowering_table(typed : TypedProgram, triple : String, root : String, nam
     clean += 1 unless failed_label.has_key?(label)
   end
   lines = [] of String
-  lines << "table: #{root} defs-lowered-clean=#{clean} lowering-refusal-sites=#{sites.size}"
+  lines << "table: #{root} defs-lowered-clean=#{clean} defs-probed=#{probed_label.size} lowering-refusal-sites=#{sites.size}"
   ranked_rows(root, "lowering", reasons, counts, examples).each { |line| lines << line }
   ranked_rows(root, "origin", origin_reasons, origin_counts, origin_examples).each { |line| lines << line }
   lines

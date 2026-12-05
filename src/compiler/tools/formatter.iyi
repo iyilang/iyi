@@ -3416,15 +3416,6 @@ pub class Formatter < Visitor
     false
   end
 
-  def visit(node : Metaclass) : Bool
-    accept(node.name)
-    skip_space
-    write_token(TokenKind::OP_PERIOD)
-    skip_space_or_newline
-    write_keyword(Keyword::CLASS)
-    false
-  end
-
   def visit(node : TypeDef) : Bool
     write_keyword(Keyword::TYPE, " ")
     write(node.name)

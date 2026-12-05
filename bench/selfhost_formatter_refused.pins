@@ -36,13 +36,6 @@ bench/fixtures/lower_macro_expansions.iyi
 bench/fixtures/lower_macro_local_call.iyi
 bench/fixtures/lower_out.iyi
 bench/fixtures/lownaked_return.iyi
-bench/fixtures/lowprim_mul_mixed.iyi
-bench/fixtures/lowprim_mul_mixed_boundary.iyi
-bench/fixtures/lowprim_mul_mixed_inner_overflow.iyi
-bench/fixtures/lowprim_mul_mixed_negative.iyi
-bench/fixtures/lowprim_mul_mixed_negative_overflow.iyi
-bench/fixtures/lowprim_mul_mixed_positive_overflow.iyi
-bench/fixtures/lowprim_mul_mixed_wide_overflow.iyi
 bench/fixtures/lowprim_tuple_narrowed.iyi
 bench/fixtures/macro_fresh_scope.iyi
 bench/fixtures/macro_fresh_vars.iyi

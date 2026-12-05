@@ -12,7 +12,8 @@
 #      `iyi-compile-native:` line); named with that line in bench/native_source_gaps.<host>.ceiling (each host's native
 #      linker has its own gaps), which may only fall
 #   S  refused by the hosted compiler too: a shared refusal, not parity with the port. The port's refusal is held to the
-#      G rule (exit 1, no executable, an `iyi-compile-native:` line); a port that fails such a fixture any other way is F
+#      G rule (exit 1, no executable, an `iyi-compile-native:` line, or the hosted compiler's own refusal line, which the
+#      port prints in the hosted form for a refusal made before its phases); a port that fails it any other way is F
 #   P  the port accepts what the hosted compiler refuses: named in bench/native_source.ceiling, which may only fall
 #   F  failed: the port's run differs from the hosted build, or the port fails it in any other way than a named refusal
 #
@@ -237,12 +238,18 @@ hosted_error() {
       line = sub_all(line, ENVIRON["HE_WORK_NATIVE"], "<marked>"); line = sub_all(line, ENVIRON["HE_WORK"], "<marked>")
       line = sub_all(line, ENVIRON["HE_REPO_NATIVE"], "<repo>"); print sub_all(line, ENVIRON["HE_REPO"], "<repo>") }'
 }
-# named_refusal NAME: the port refused NAME by name: exit 1, no executable, and the tool's own error line first in its
-# log; prints that line. A crash, a signal, a partly written executable or an unnamed failure returns 1.
+# named_refusal NAME [HOSTED]: the port refused NAME by name: exit 1, no executable, and first in its log the tool's own
+# `iyi-compile-native:` line or, when HOSTED is given, HOSTED itself (the hosted compiler's first refusal line, which the
+# port prints in the hosted form for a refusal it makes before its phases); prints that line. A crash, a signal, a
+# partly written executable or any other failure returns 1.
 named_refusal() {
   local line
   line=$(hosted_error "$WORK/nat/$1.log")
-  case "$line" in iyi-compile-native:*) ;; *) return 1 ;; esac
+  line=${line%$'\r'}
+  case "$line" in
+    iyi-compile-native:*) ;;
+    *) [ -n "${2:-}" ] && [ "$line" = "${2%$'\r'}" ] || return 1 ;;
+  esac
   [ "$nat_rc" = 1 ] && [ ! -e "$nexe" ] || return 1
   printf '%s\n' "$line"
 }
@@ -288,7 +295,7 @@ for f in "$FIX"/compile_*.iyi "$FIX"/cg_*.iyi; do
       p_accepts=$((p_accepts + 1))
       echo "$n $err" >>"$WORK/p_measured.txt"
       echo "   P port accepts what the hosted compiler refuses: $n: $err"
-    elif named_refusal "$n" >/dev/null; then
+    elif named_refusal "$n" "$err" >/dev/null; then
       s_shared=$((s_shared + 1))
       echo "   S refused by the hosted compiler and the port: $n: $err"
     else
@@ -609,24 +616,28 @@ if [ -z "${NATIVE_SOURCE_NO_SELFCHECK:-}" ]; then
   fi
 
   echo "== 7. shared refusal self-check: a fixture the hosted compiler refuses is S only when the port refuses it by name"
-  # Three copies of cg_strings, which the hosted compiler refuses (a P row). The stand-in refuses each: by name (exit 1,
-  # an iyi-compile-native: line), with no name (a crash's text, exit 1), or with the name and a crash's exit status.
+  # Copies of cg_strings, which the hosted compiler refuses (a P row). The stand-in refuses each: by name (exit 1, an
+  # iyi-compile-native: line), in the hosted form (it runs the hosted compiler on the copy with the @[Unsafe] header, as
+  # the gate's reference does, so it prints the hosted refusal line), with no name (a crash's text, exit 1), with the
+  # name and a crash's exit status, or with an Error line the hosted compiler did not print.
   mkdir -p "$WORK/sharedfix"
-  for s in named unnamed signal; do cp "$FIXTURES/cg_strings.iyi" "$WORK/sharedfix/cg_mutant_shared_$s.iyi"; done
+  for s in named hosted unnamed signal other; do cp "$FIXTURES/cg_strings.iyi" "$WORK/sharedfix/cg_mutant_shared_$s.iyi"; done
   cat >"$WORK/shared-tool" <<'SH'
 #!/bin/sh
 case "$1" in
   *_named.iyi) echo "iyi-compile-native: bodies: refused by name" >&2; exit 1 ;;
+  *_hosted.iyi) { printf '@[Unsafe("stand-in")]\n'; cat "$1"; } >"$SHARED_OUT.iyi"; "$SHARED_IYI" build -o "$SHARED_OUT" "$SHARED_OUT.iyi"; exit $? ;;
   *_unnamed.iyi) echo "segmentation fault" >&2; exit 1 ;;
+  *_other.iyi) echo "Error: a refusal the hosted compiler did not make" >&2; exit 1 ;;
   *) echo "iyi-compile-native: bodies: refused by name" >&2; exit 139 ;;
 esac
 SH
   chmod +x "$WORK/shared-tool"
-  if NATIVE_SOURCE_FIXTURES="$WORK/sharedfix" NATIVE_SOURCE_TOOL="$WORK/shared-tool" NATIVE_SOURCE_NO_SELFCHECK=1 bash "$0" >"$WORK/sharedcheck.log" 2>&1; then
+  if SHARED_IYI="$IYI" SHARED_OUT="$WORK_NATIVE/shared-hosted$EXE" NATIVE_SOURCE_FIXTURES="$WORK/sharedfix" NATIVE_SOURCE_TOOL="$WORK/shared-tool" NATIVE_SOURCE_NO_SELFCHECK=1 bash "$0" >"$WORK/sharedcheck.log" 2>&1; then
     echo "  FAIL: the gate exited 0 with a shared refusal the port made without its name"
     status=1
   else
-    for s in unnamed signal; do
+    for s in unnamed signal other; do
       if awk -v n="cg_mutant_shared_$s" 'index($0, "FAIL: " n ": the hosted compiler refuses it, and the port fails it without a named refusal") == 1 { found = 1 } END { exit !found }' "$WORK/sharedcheck.log"; then
         echo "  caught: cg_mutant_shared_$s, refused by the hosted compiler and failed by the port without a named refusal, is F"
       else
@@ -634,12 +645,14 @@ SH
         status=1
       fi
     done
-    if grep -q '^   S refused by the hosted compiler and the port: cg_mutant_shared_named: ' "$WORK/sharedcheck.log"; then
-      echo "  control: cg_mutant_shared_named, refused by name, is S"
-    else
-      echo "  FAIL: cg_mutant_shared_named, refused by name, was not counted as S"
-      status=1
-    fi
+    for s in named hosted; do
+      if grep -q "^   S refused by the hosted compiler and the port: cg_mutant_shared_$s: " "$WORK/sharedcheck.log"; then
+        echo "  control: cg_mutant_shared_$s, refused by name, is S"
+      else
+        echo "  FAIL: cg_mutant_shared_$s, refused by name, was not counted as S"
+        status=1
+      fi
+    done
   fi
 fi
 

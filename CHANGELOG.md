@@ -24,8 +24,12 @@
   forwarder, so a program with no prelude that allocates, prints or exits
   through C links and runs on Windows as on Linux. `getpid` and `time`,
   which ucrtbase exports only as `_getpid` and `_time64`, are still refused
-  at the link by name. A `--stub-refused` build's stub writes its message
-  with ucrtbase's `_write` on Windows, where there is no `write`.
+  at the link by name. With it 311 `@windows-x86_64` rows of
+  `bench/selfhost_pipeline.floor` rose from native to run-equal (391 of the
+  typed pipeline's 464 fixtures run equal on Windows), and every compile
+  fixture of `bench/selfhost_compile_exercise.sh` runs equal to the hosted
+  build there. A `--stub-refused` build's stub writes its message with
+  ucrtbase's `_write` on Windows, where there is no `write`.
 
 - **An x86_64 Linux program the native backend builds may call a small C
   subset, still with no libc** (decided by the owner, 2026-12-01).

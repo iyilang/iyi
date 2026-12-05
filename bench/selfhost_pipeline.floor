@@ -1034,6 +1034,7 @@ bench/fixtures/lower_virtual_ivar_read.iyi run-equal
 bench/fixtures/lower_virtual_ivar_read.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_virtual_ivar_read.iyi@windows-x86_64 native
 bench/fixtures/lower_virtual_metaclass_macro.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_virtual_metaclass_name.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_virtual_self_fields.iyi run-equal
 bench/fixtures/lower_virtual_self_fields.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_virtual_self_fields.iyi@windows-x86_64 native

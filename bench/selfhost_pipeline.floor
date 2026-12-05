@@ -723,6 +723,7 @@ bench/fixtures/lower_inline_annotations.iyi run-equal
 bench/fixtures/lower_inline_annotations.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_inline_annotations.iyi@windows-x86_64 native
 bench/fixtures/lower_inline_decided_is_a.iyi run-equal
+bench/fixtures/lower_inline_decided_is_a.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_instance_sizeof.iyi bodies
 bench/fixtures/lower_instance_sizeof.iyi@linux-x86_64 bodies
 bench/fixtures/lower_instance_sizeof.iyi@windows-x86_64 bodies
@@ -784,6 +785,7 @@ bench/fixtures/lower_macro_redefined.iyi run-equal
 bench/fixtures/lower_macro_redefined.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_macro_redefined.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_match_generic_virtual_arg.iyi run-equal
+bench/fixtures/lower_match_generic_virtual_arg.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_module_order.iyi run-equal
 bench/fixtures/lower_module_order.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_module_order.iyi@windows-x86_64 native
@@ -887,10 +889,12 @@ bench/fixtures/lower_proc_same_line.iyi run-equal
 bench/fixtures/lower_proc_same_line.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_proc_same_line.iyi@windows-x86_64 native
 bench/fixtures/lower_proc_union_name.iyi declarations
+bench/fixtures/lower_proc_union_name.iyi@linux-x86_64 declarations
 bench/fixtures/lower_proc_yielded_blocks.iyi declarations
 bench/fixtures/lower_proc_yielded_blocks.iyi@linux-x86_64 declarations
 bench/fixtures/lower_proc_yielded_blocks.iyi@windows-x86_64 declarations
 bench/fixtures/lower_recursive_declared_return.iyi run-equal
+bench/fixtures/lower_recursive_declared_return.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_responds_receiver.iyi run-equal
 bench/fixtures/lower_responds_receiver.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_responds_receiver.iyi@windows-x86_64 native

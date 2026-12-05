@@ -1,0 +1,28 @@
+# Checked `*` of mixed signedness on literal operands. The hosted IRBuilder folds the sign tests, the
+# absolute value's select, the zero extension of the sign and the 128-bit constant arithmetic before it
+# emits IR, so only the overflow intrinsic and its checks remain (hosted primitives.cr 250-277).
+# Signed and unsigned left operands, at 8, 64 and 128 bits, at top level and in a def.
+# The status is 1 + 2 + 4 + 8 + 16 = 31.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+def wide_literal : Int128
+  -3_i128 * 11_u128
+end
+
+a = -5_i8 * 9_u32
+b = 7_u16 * 3_i8
+c = -2_i64 * 4_u8
+d = 6_u128 * 5_i128
+r = 0
+r = r &+ 1 if a == -45_i8
+r = r &+ 2 if b == 21_u16
+r = r &+ 4 if c == -8_i64
+r = r &+ 8 if d == 30_u128
+r = r &+ 16 if wide_literal == -33_i128
+LibC.exit(r)

@@ -1049,20 +1049,6 @@ pub def extend_int(low : Lowerer, from : IntShape, to : IntShape, value : Value)
   if from.bytes == to.bytes
     return value
   end
-  # LLVM folds extensions of constants before emitting IR.
-  if value.is_a?(Inst) && value.as(Inst).op == Op::ConstInt && from.bytes < 8
-    bits = from.bytes * 8
-    mask = unsigned_max_value(from.bytes)
-    n = value.as(Inst).aux_int & mask
-    if from.signed && (n & 1_i64.unsafe_shl((bits - 1).to_i64)) != 0_i64
-      n = n | (mask ^ -1_i64)
-    end
-    return low.builder.const_int(to.ir, n)
-  end
-  if value.is_a?(Inst) && value.as(Inst).op == Op::ConstInt && from.bytes == 8 && to.bytes == 16
-    n = value.as(Inst).aux_int
-    return low.builder.const_wide(to.ir, from.signed && n < 0_i64 ? -1_i64 : 0_i64, n)
-  end
   if from.signed
     return low.builder.sext(value, to.ir)
   end

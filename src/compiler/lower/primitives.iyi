@@ -41,7 +41,7 @@ import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer, LowerVar}
 import compiler/lower/fun::{visit_node}
-import compiler/lower/helpers::{abi_name, int1, llvm_nil, raise_overflow_name}
+import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, llvm_nil, raise_overflow_name}
 import compiler/lower/helpers::{build_string_constant, host_location_text, windows_host?}
 import compiler/lower/pending::{pending_visit_node}
 import compiler/lower/typer::{primitive_kind, primitive_bytes}
@@ -307,7 +307,8 @@ pub def codegen_primitive_proc_call(low : Lowerer, node : Call, receiver_type : 
   phi = TypeQueries.no_return?(result_type) ? nil : LowerPhi.new(wants && !ret_type.void?, phi_type, result_type)
   low.builder.position_at_end(null_block)
   plain_type = low.module.types.func(params, ret_type)
-  plain = low.builder.call_aux(CallAux.new(plain_type, CallConv::Iyi), fun_ptr, args)
+  # Hosted codegen_primitive_proc_call passes `raises = true`: inside an MSVC handler's body both calls are invoked.
+  plain = call_or_invoke(low, CallAux.new(plain_type, CallConv::Iyi), fun_ptr, args, true)
   if merge = phi
     plain_value : Value = plain
     if wants && aggregate
@@ -325,7 +326,7 @@ pub def codegen_primitive_proc_call(low : Lowerer, node : Call, receiver_type : 
   closure_args = [ctx.as(Value)] of Value
   args.each { |arg| closure_args << arg }
   closure_type = low.module.types.func(closure_params, ret_type)
-  closure = low.builder.call_aux(CallAux.new(closure_type, CallConv::Iyi), fun_ptr, closure_args)
+  closure = call_or_invoke(low, CallAux.new(closure_type, CallConv::Iyi), fun_ptr, closure_args, true)
   if merge = phi
     closure_value : Value = closure
     if wants && aggregate
@@ -1327,7 +1328,7 @@ pub def raise_overflow(low : Lowerer) : Nil
     fn = low.module.add_function(name, fn_type, CallConv::C)
   end
   raise_fn = fn.as(Function)
-  low.builder.call(raise_fn.fn_type, raise_fn, [] of Value, "")
+  call_raise(low, raise_fn, [] of Value)
   low.builder.unreachable
 end
 
@@ -1412,9 +1413,14 @@ pub def raise_cast_failed(low : Lowerer, type_id : Value, target : Type, node : 
     location = build_string_constant(low, host_location_text(loc.filename, loc.line_number, loc.column_number, windows_host?), "str")
   end
   raise_fn = fn.as(Function)
-  # iyi has no rescue state; like raise_overflow, emit call after oracle unwind normalization.
-  low.builder.call(raise_fn.fn_type, raise_fn, [from_name, to_name, location] of Value, "")
+  call_raise(low, raise_fn, [from_name, to_name, location] of Value)
   low.builder.unreachable
+end
+
+# The hosted raise sites (codegen_raise_overflow, codegen_raise_cast_failed) pass `raises = true`: inside an MSVC
+# handler's body the raise is invoked into its `rescue:` block through an `invoke_out` block; elsewhere it is a call.
+def call_raise(low : Lowerer, raise_fn : Function, args : Array(Value)) : Nil
+  call_or_invoke(low, function_aux(raise_fn), raise_fn, args, true)
 end
 
 # The hosted `codegen_addsub_with_overflow`: a checked `+` or `-` of two integers. Operands
@@ -1640,17 +1646,100 @@ pub def integer_bound(low : Lowerer, shape : IntShape, maximum : Bool) : Value
   int_const(low, maximum ? -1_i64 : 0_i64, shape)
 end
 
-# Hosted primitives.cr:815-839: checked truncation raises out of range;
-# unchecked conversion saturates and maps NaN to zero.
+# Hosted primitives.cr:858-882: checked truncation raises out of range;
+# unchecked conversion saturates and maps NaN to zero. For an MSVC target a
+# 128-bit result is a call of the module's own copy of compiler-rt's
+# conversion (`msvc_fixint_fun`), as the hosted compiler writes it.
 pub def codegen_convert_float_int(low : Lowerer, from : Type, to : Type, value : Value, checked : Bool) : Value
   to_ir = low.typer.llvm_type(to)
   signed = is_signed?(to)
+  msvc_wide = primitive_bytes(to) == 16 && low.module.target.msvc?
   if checked
     raise_overflow_cond(low, codegen_float_out_of_range(low, from, to, value))
+    return msvc_fixint(low, from, to, value) if msvc_wide
     return signed ? low.builder.fp_to_si(value, to_ir) : low.builder.fp_to_ui(value, to_ir)
   end
+  return msvc_fixint_sat(low, from, to, value) if msvc_wide
   id = signed ? IntrinsicId::FPToSISat : IntrinsicId::FPToUISat
   low.builder.intrinsic(id, [to_ir, low.typer.llvm_type(from)] of IrType, [value] of Value)
+end
+
+# Hosted iyi_msvc_fixint (primitives.cr): the checked form, the range already refused.
+def msvc_fixint(low : Lowerer, from : Type, to : Type, value : Value) : Value
+  f = msvc_fixint_fun(low, from, to)
+  low.builder.call(f.fn_type, f, [value] of Value)
+end
+
+# Hosted iyi_msvc_fixint_sat (primitives.cr): the saturating form, as LLVM expands `llvm.fpto[su]i.sat.i128`
+# around the same call. NaN is 0 and a value past the signed range is its bound.
+def msvc_fixint_sat(low : Lowerer, from : Type, to : Type, value : Value) : Value
+  f = msvc_fixint_fun(low, from, to)
+  converted = low.builder.call(f.fn_type, f, [value] of Value).as(Value)
+  wide = low.typer.llvm_type(to)
+  float_ir = low.typer.llvm_type(from)
+  nan = low.builder.fcmp(RealPredicate::UNO, value, value)
+  if is_signed?(to)
+    min = low.builder.const_wide(wide, -9223372036854775807_i64 - 1_i64, 0_i64)
+    max = low.builder.const_wide(wide, 9223372036854775807_i64, -1_i64)
+    below = low.builder.fcmp(RealPredicate::OLT, value, low.builder.const_float(float_ir, 0.0 - pow2_f64(127)))
+    above = low.builder.fcmp(RealPredicate::OGE, value, low.builder.const_float(float_ir, pow2_f64(127)))
+    converted = low.builder.select(above, max, converted)
+    converted = low.builder.select(below, min, converted)
+  end
+  low.builder.select(nan, low.builder.const_int(wide, 0_i64), converted)
+end
+
+# Hosted iyi_fixint_fun (primitives.cr): `__iyi_fixdfti`, `__iyi_fixsfti`, `__iyi_fixunsdfti` or `__iyi_fixunssfti`,
+# compiler-rt's fp_fixint_impl.inc and fp_fixuint_impl.inc as straight-line code, internal to the module and
+# written where it is first asked for. The fraction rounds toward zero, a negative exponent is 0, an exponent of
+# 128 or more is the bound of the value's sign, and an unsigned form takes any negative value to 0.
+def msvc_fixint_fun(low : Lowerer, from : Type, to : Type) : Function
+  signed = is_signed?(to)
+  bytes = primitive_bytes(from)
+  name = "__iyi_fix#{signed ? "" : "uns"}#{bytes == 4 ? "s" : "d"}fti"
+  if existing = low.module.get_function?(name)
+    return existing
+  end
+  types = low.module.types
+  rep = types.int(bytes * 8)
+  wide = low.typer.llvm_type(to)
+  significand_bits = bytes == 4 ? 23_i64 : 52_i64
+  bias = bytes == 4 ? 127_i64 : 1023_i64
+  abs_mask = bytes == 4 ? 2147483647_i64 : 9223372036854775807_i64
+  implicit_bit = 1_i64 << (bytes == 4 ? 23 : 52)
+  saved = low.enter_main
+  f = low.begin_main_function(name, types.func([low.typer.llvm_type(from)] of IrType, wide), false)
+  f.call_convention = CallConv::C
+  f.linkage = Linkage::Internal
+  b = low.builder
+  a_rep = b.bit_cast(f.param(0), rep)
+  a_abs = b.build_and(a_rep, b.const_int(rep, abs_mask))
+  negative = b.icmp(IntPredicate::SLT, a_rep, b.const_int(rep, 0_i64))
+  exponent = b.sub(b.lshr(a_abs, b.const_int(rep, significand_bits)), b.const_int(rep, bias))
+  significand = b.build_or(b.build_and(a_abs, b.const_int(rep, implicit_bit - 1_i64)), b.const_int(rep, implicit_bit))
+  significand = b.zext(significand, wide)
+  right = b.build_and(b.sub(b.const_int(rep, significand_bits), exponent), b.const_int(rep, 127_i64))
+  left = b.build_and(b.sub(exponent, b.const_int(rep, significand_bits)), b.const_int(rep, 127_i64))
+  shifts_right = b.icmp(IntPredicate::SLT, exponent, b.const_int(rep, significand_bits))
+  shifted_right = b.lshr(significand, b.zext(right, wide))
+  shifted_left = b.shl(significand, b.zext(left, wide))
+  magnitude = b.select(shifts_right, shifted_right, shifted_left)
+  past = b.icmp(IntPredicate::SGE, exponent, b.const_int(rep, 128_i64))
+  zero_wide = b.const_int(wide, 0_i64)
+  if signed
+    value = b.select(negative, b.sub(zero_wide, magnitude), magnitude)
+    min = b.const_wide(wide, -9223372036854775807_i64 - 1_i64, 0_i64)
+    max = b.const_wide(wide, 9223372036854775807_i64, -1_i64)
+    value = b.select(past, b.select(negative, min, max), value)
+    zero = b.icmp(IntPredicate::SLT, exponent, b.const_int(rep, 0_i64))
+  else
+    value = b.select(past, b.const_wide(wide, -1_i64, -1_i64), magnitude)
+    zero = b.build_or(negative, b.icmp(IntPredicate::SLT, exponent, b.const_int(rep, 0_i64)))
+  end
+  b.ret(b.select(zero, zero_wide, value))
+  low.finish_main_function
+  low.leave_main(saved)
+  f
 end
 
 # Hosted primitives.cr:329-418 chooses bounds for the prelude in use.

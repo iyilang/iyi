@@ -173,6 +173,11 @@ pub class Builder
     Inst.new(Op::ConstExpr, dest, [value] of Value, op.value.to_i64, nil, nil, nil)
   end
 
+  # `add`, `sub` or `mul` over two constants of one type: `sub (i64 ptrtoint (...), i64 ptrtoint (...))`.
+  def const_binop(op : Op, lhs : Value, rhs : Value) : Inst
+    Inst.new(Op::ConstExpr, lhs.type, [lhs, rhs] of Value, op.value.to_i64, nil, nil, nil)
+  end
+
   # ---- terminators --------------------------------------------------------------------
 
   def ret(value : Value) : Inst
@@ -207,10 +212,15 @@ pub class Builder
   end
 
   def invoke(fn_type : IrType, callee : Value, args : Array(Value), normal : Block, unwind : Block, name : String = "") : Inst
+    invoke_aux(CallAux.new(fn_type), callee, args, normal, unwind, name)
+  end
+
+  # An invoke with explicit attributes and calling convention, as `call_aux` is for a call.
+  def invoke_aux(aux : CallAux, callee : Value, args : Array(Value), normal : Block, unwind : Block, name : String = "") : Inst
     call_args = Array(Value).new(args.size + 1)
     call_args << callee
     args.each { |a| call_args << a }
-    emit(Op::Invoke, fn_type.return_type, call_args, 0_i64, CallAux.new(fn_type), [normal, unwind], nil, name)
+    emit(Op::Invoke, aux.fn_type.return_type, call_args, 0_i64, aux, [normal, unwind], nil, name)
   end
 
   def resume(value : Value) : Inst

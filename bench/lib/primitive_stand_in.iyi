@@ -108,13 +108,20 @@ pub def stand_in_primitive_types(root : ASTNode, prog : SemanticProgram) : Nil
   end
 end
 
-# A builtin's binary operator: one operand, the result type, and a Primitive body.
+# A builtin's binary operator: one operand, the result type, and a Primitive body. An integer's checked `+`, `-` and
+# `*` with an integer operand are `@[Raises]` in the library (src/primitives.cr 497-503).
 pub def binary_def(op : String, operand : String, result : String) : Def
-  primitive_def(op, [Arg.new("other", nil, Path.new(operand))] of Arg, Path.new(result), "binary")
+  made = primitive_def(op, [Arg.new("other", nil, Path.new(operand))] of Arg, Path.new(result), "binary")
+  ints = ["Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128"]
+  made.raises = true if (op == "+" || op == "-" || op == "*") && ints.includes?(operand) && ints.includes?(result)
+  made
 end
 
+# A checked conversion and Proc#call are `@[Raises]` in the library (src/primitives.cr 412-414, 444-446).
 def primitive_def(op : String, args : Array(Arg), result : ASTNode?, prim : String) : Def
-  Def.new(op, args, Primitive.new(prim), nil, nil, result)
+  made = Def.new(op, args, Primitive.new(prim), nil, nil, result)
+  made.raises = prim == "convert" || prim == "proc_call"
+  made
 end
 
 # Hosted src/primitives.cr 259-379 (and src/iyi/primitives.iyi 149-187): Pointer(T) primitives

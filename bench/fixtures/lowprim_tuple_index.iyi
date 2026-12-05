@@ -1,6 +1,11 @@
 lib LibC
   fun exit(status : Int32) : NoReturn
-  fun getpid : Int32
+  # Windows takes the process id from kernel32, as the hosted runtime's `Process.pid` does.
+  {% if flag?(:win32) %}
+    fun getpid = GetCurrentProcessId : Int32
+  {% else %}
+    fun getpid : Int32
+  {% end %}
 end
 
 def pick_tuple_member(tuple : Tuple(Int32, Int32)) : Int32

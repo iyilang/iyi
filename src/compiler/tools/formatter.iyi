@@ -5,7 +5,7 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/token::{Token, TokenKind, Keyword, NumberKind, DelimiterKind, DelimiterState, MacroState}
 import compiler/syntax/lexer::{Lexer}
 import compiler/syntax/ast::{ASTNode, Expressions, Nop, NilLiteral, BoolLiteral, NumberLiteral, CharLiteral, StringLiteral, StringInterpolation, SymbolLiteral, ArrayLiteral, HashLiteral, TupleLiteral, NamedTupleLiteral, RangeLiteral, RegexLiteral, Var, InstanceVar, ClassVar, Global, Path, Generic, Self, Underscore, ImplicitObj, Return, Break, Next, Yield, If, Unless, While, Until, Case, When, Assign, OpAssign, MultiAssign, And, Or, Not, Splat, DoubleSplat, Cast, NilableCast, IsA, RespondsTo, TypeOf, NamedArgument, Block, Call, Def, Arg, ClassDef, ModuleDef, EnumDef, Alias, Include, Extend, TraitDef, ImplDef, AssocTypeDecl, AnnotationDef, Annotation, TypeDeclaration, UninitializedVar, VisibilityModifier, LibDef, FunDef, TypeDef, CStructOrUnionDef, ExternalVar, ProcNotation, ProcPointer, ProcLiteral, Union, Metaclass, ModuleHeader, SizeOf, InstanceSizeOf, AlignOf, InstanceAlignOf, OffsetOf, PointerOf, Defer, Recover, ImportDecl, UsingDecl, Require, Propagate, ExceptionHandler, Rescue, Visibility, MacroExpression, MacroIf, MacroLiteral}
-import compiler/syntax/ast::{StringBuilder, ReadInstanceVar, Macro, Asm}
+import compiler/syntax/ast::{StringBuilder, ReadInstanceVar, Macro, Asm, MacroFor}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/parser::{Parser, PendingHeredoc}
 
@@ -123,11 +123,13 @@ pub class Formatter < Visitor
   @wrote_double_newlines : Bool
   @wrote_comment : Bool
   @inside_cond : Int32
-  @inside_lib : Int32
+  # Hosted @inside_lib and @inside_struct_or_union: a macro body's own formatter (subformat) takes them, so
+  # its text is parsed as the body it stands in and `fun foo(Char)` keeps its unnamed parameter.
+  property inside_lib : Int32
   @inside_macro : Int32
   @macro_state : MacroState
   @inside_enum : Int32
-  @inside_struct_or_union : Int32
+  property inside_struct_or_union : Int32
   @implicit_exception_handler_indent : Int32
   @last_write : String
   @exp_needs_indent : Bool
@@ -689,6 +691,29 @@ pub class Formatter < Visitor
       write_token(TokenKind::OP_BANG)
       return false
     end
+    # Hosted: `T*` is written as it is, not as `Pointer(T)`; `T**` keeps its `**` token.
+    if node.suffix == Generic::Suffix::Asterisk
+      asterisks = 1
+      inner = node.type_vars[0]
+      while inner.is_a?(Generic) && inner.suffix == Generic::Suffix::Asterisk
+        asterisks = asterisks + 1
+        inner = inner.type_vars[0]
+      end
+      accept(inner)
+      skip_space_or_newline
+      while asterisks > 0
+        skip_space
+        if @token.type == TokenKind::OP_STAR_STAR && asterisks >= 2
+          write("**")
+          next_token
+          asterisks = asterisks - 2
+        else
+          write_token(TokenKind::OP_STAR)
+          asterisks = asterisks - 1
+        end
+      end
+      return false
+    end
     # Hosted formatter.cr visit(Generic): `T[N]` is written as it is, not as `StaticArray(T, N)`.
     if node.suffix == Generic::Suffix::Bracket
       accept(node.type_vars[0])
@@ -799,6 +824,7 @@ pub class Formatter < Visitor
       end
     elsif node.keyword == Expressions::Keyword::Begin && @token.keyword?(Keyword::BEGIN)
       write("begin")
+      has_begin = true
       @indent = @indent + 2
       write_line
       next_token
@@ -970,7 +996,7 @@ pub class Formatter < Visitor
       false
     when ModuleDef
       false
-    when Def, ClassDef, LibDef, TraitDef, EnumDef, ImplDef, Macro
+    when Def, ClassDef, LibDef, CStructOrUnionDef, TraitDef, EnumDef, ImplDef, Macro
       true
     when VisibilityModifier
       needs_two_lines?(node.exp)
@@ -1992,8 +2018,8 @@ pub class Formatter < Visitor
   # The parameter list of a def or a macro (hosted format_def_args), with the count of
   # instance-variable parameters, which the body skips. A parameter's lines continue from the column after
   # `(`, or two past the indent when a line break follows `(`; a def that yields takes a `&` (`yields`).
-  def format_def_args(args : Array(Arg), splat_index : Int32?, double_splat : Arg?, block_arg : Arg?, yields : Bool) : Int32
-    if args.empty? && block_arg.nil? && double_splat.nil?
+  def format_def_args(args : Array(Arg), splat_index : Int32?, double_splat : Arg?, block_arg : Arg?, yields : Bool, variadic : Bool = false) : Int32
+    if args.empty? && block_arg.nil? && double_splat.nil? && !variadic
       if @token.type == TokenKind::OP_LPAREN
         next_token_skip_space_or_newline
         check(TokenKind::OP_RPAREN)
@@ -2018,7 +2044,7 @@ pub class Formatter < Visitor
     end
 
     args.each_with_index do |arg, i|
-      has_more = i < args.size - 1 || !double_splat.nil? || !block_arg.nil? || yields
+      has_more = i < args.size - 1 || !double_splat.nil? || !block_arg.nil? || yields || variadic
       write_indent(@indent) if wrote_newline
       if splat_index == i
         write_token(TokenKind::OP_STAR)
@@ -2049,6 +2075,13 @@ pub class Formatter < Visitor
       write_indent(@indent) if wrote_newline
       write("&")
       skip_space_or_newline
+      wrote_newline = finish_def_arg(wrote_newline, false, false)
+    end
+
+    # A lib `fun`'s C variadic parameters, `...`.
+    if variadic
+      write_indent(@indent) if wrote_newline
+      write_token(TokenKind::OP_PERIOD_PERIOD_PERIOD)
       wrote_newline = finish_def_arg(wrote_newline, false, false)
     end
 
@@ -2260,6 +2293,13 @@ pub class Formatter < Visitor
 
   def visit(node : Arg) : Bool
     @last_arg_is_skip = false
+    # A lib `fun`'s parameter given only as a type: `fun foo(Char)`.
+    if @inside_lib > 0 && @token.type != TokenKind::IDENT
+      if restriction = node.restriction
+        accept(restriction)
+        return false
+      end
+    end
     if node.name.empty?
       skip_space_or_newline
     else
@@ -2705,6 +2745,65 @@ pub class Formatter < Visitor
     end
   end
 
+  # Hosted visit(MacroFor): the header's variables and collection formatted as code outside the macro,
+  # then the body as format_macro_contents takes it, as for a macro `if`.
+  def visit(node : MacroFor) : Bool
+    @macro_state = MacroState.default if @inside_macro == 0
+    old_macro_state = @macro_state
+    check(@inside_macro == 0 ? TokenKind::OP_LCURLY_PERCENT : TokenKind::MACRO_CONTROL_START)
+    write_macro_slashes
+    write("{% ")
+    next_token_skip_space_or_newline
+    write_keyword(Keyword::FOR, " ")
+
+    old_inside = @inside_macro
+    old_indent = @indent
+    @inside_macro = 0
+    @indent = 0
+    node.vars.each_with_index do |var, i|
+      accept(var)
+      if i < node.vars.size - 1
+        skip_space_or_newline
+        if @token.type == TokenKind::OP_COMMA
+          write(", ")
+          next_token_skip_space_or_newline
+        end
+      end
+    end
+    @indent = old_indent
+    @inside_macro = old_inside
+
+    write_keyword(" ", Keyword::IN, " ")
+    format_macro_condition(node.exp)
+    skip_space_or_newline
+    check(TokenKind::OP_PERCENT_RCURLY)
+    write(" %}")
+
+    @macro_state.control_nest = @macro_state.control_nest + 1
+    check_macro_whitespace
+    next_macro_token
+    format_macro_contents(node.body)
+
+    @macro_state = old_macro_state
+    check(TokenKind::MACRO_CONTROL_START)
+    next_token_skip_space_or_newline
+    if @token.type == TokenKind::OP_SEMICOLON
+      next_token_skip_space_or_newline
+    end
+    check_keyword(Keyword::END)
+    next_token_skip_space_or_newline
+    check(TokenKind::OP_PERCENT_RCURLY)
+    write_macro_slashes
+    write("{% end %}")
+    if @inside_macro > 0
+      check_macro_whitespace
+      next_macro_token
+    else
+      next_token
+    end
+    false
+  end
+
   def visit(node : MacroLiteral) : Bool
     raw = @token.raw
     # Inside a macro body's own formatter, a backslash in the text was escaped once per level.
@@ -2820,7 +2919,9 @@ pub class Formatter < Visitor
 
   # A macro body's text formatted by a formatter of its own, one level in (hosted subformat).
   # `line` is the line of this formatter's text the macro text starts on, so a syntax error in it names the
-  # file's line.
+  # file's line. Inside a `lib` the text is read as a lib body (hosted ParseMode::Lib), its `fun`s
+  # declarations without a body; the port's parser takes no macro in a C struct or union body, so hosted's
+  # LibStructOrUnion mode has no text to read here.
   private def subformat(source : String, line : Int32, kept : Bool = false, column : Int32 = 1) : String
     parser = Parser.new(source, @filename, nil, copied_vars)
     parser.iyi_source_only = true
@@ -2828,10 +2929,12 @@ pub class Formatter < Visitor
     parser.macro_body_line = first_line
     parser.macro_body_column = column
     parser.macro_body_kept = kept
-    nodes = parser.parse
+    nodes = @inside_lib > 0 ? parser.parse_lib_body : parser.parse
     formatter = Formatter.new(source)
     formatter.first_line = first_line
     formatter.filename = @filename
+    formatter.inside_lib = @inside_lib
+    formatter.inside_struct_or_union = @inside_struct_or_union
     formatter.indent = @indent + 2
     formatter.subformat_nesting = @subformat_nesting + 1
     formatter.skip_space_or_newline
@@ -3119,8 +3222,16 @@ pub class Formatter < Visitor
   def visit(node : TypeDeclaration) : Bool
     accept(node.var)
     skip_space_or_newline
-    write(" : ")
+    # A C struct's fields that share a type, `x, y : Int32`: one declaration each, of the same type.
+    if @token.type == TokenKind::OP_COMMA
+      @exp_needs_indent = false
+      write(", ")
+      next_token
+      return false
+    end
+    check(TokenKind::OP_COLON)
     next_token_skip_space_or_newline
+    write(" : ")
     accept(node.declared_type)
     if val = node.value
       skip_space
@@ -3252,42 +3363,102 @@ pub class Formatter < Visitor
   end
 
   def visit(node : LibDef) : Bool
+    @inside_lib = @inside_lib + 1
     write_keyword(Keyword::LIB, " ")
     accept(node.name)
     format_nested_with_end(node.body)
+    @inside_lib = @inside_lib - 1
     false
   end
 
-  def visit(node : FunDef) : Bool
-    write_keyword(Keyword::FUN, " ")
+  def visit(node : CStructOrUnionDef) : Bool
+    write_keyword(node.union ? Keyword::UNION : Keyword::STRUCT, " ")
     write(node.name)
     next_token
-    if @token.type == TokenKind::OP_LPAREN
-      write_token(TokenKind::OP_LPAREN)
-      node.args.each_with_index do |arg, i|
-        accept(arg)
-        if i < node.args.size - 1
-          write_token(TokenKind::OP_COMMA, " ")
-        end
-      end
-      write_token(TokenKind::OP_RPAREN)
+    @inside_struct_or_union = @inside_struct_or_union + 1
+    format_nested_with_end(node.body)
+    @inside_struct_or_union = @inside_struct_or_union - 1
+    false
+  end
+
+  def visit(node : Metaclass) : Bool
+    accept(node.name)
+    skip_space
+    write_token(TokenKind::OP_PERIOD)
+    skip_space_or_newline
+    write_keyword(Keyword::CLASS)
+    false
+  end
+
+  def visit(node : TypeDef) : Bool
+    write_keyword(Keyword::TYPE, " ")
+    write(node.name)
+    next_token
+    skip_space
+    # Hosted write_type_value_after_equals: a comment after `=` keeps its line and the type goes under it.
+    write_token(" ", TokenKind::OP_EQ)
+    if skip_space_or_newline(@indent + 2, last: true)
+      write_indent(@indent + 2)
+      accept_at(@indent + 2, node.type_spec)
+    else
+      write(" ")
+      accept(node.type_spec)
     end
+    false
+  end
+
+  def visit(node : ExternalVar) : Bool
+    check(TokenKind::GLOBAL)
+    write(@token.value)
+    next_token_skip_space_or_newline
+    if @token.type == TokenKind::OP_EQ
+      write(" = ")
+      next_token_skip_space_or_newline
+      write(@token.value)
+      next_token_skip_space_or_newline
+    end
+    write_token(" ", TokenKind::OP_COLON, " ")
+    skip_space_or_newline
+    accept(node.type_spec)
+    false
+  end
+
+  # Hosted visit(FunDef): the name and its C name, the parameters as a def's (with `...`), the return
+  # type, and a body with its `end` when the fun has one.
+  def visit(node : FunDef) : Bool
+    write_keyword(Keyword::FUN, " ")
+    check(TokenKind::IDENT) unless @token.type == TokenKind::CONST
+    write(node.name)
+    next_token_skip_space
+
+    if @token.type == TokenKind::OP_EQ
+      write(" = ")
+      next_token_skip_space
+      if @token.type == TokenKind::NEWLINE
+        write_line
+        next_token_skip_space_or_newline
+        write_indent(@indent + 2)
+      end
+      real_name = node.real_name.as(String)
+      if @token.type == TokenKind::DELIMITER_START
+        accept_at(@column, StringLiteral.new(real_name))
+      else
+        write(real_name)
+        next_token_skip_space
+      end
+    end
+
+    format_def_args(node.args, nil, nil, nil, false, node.varargs)
+
     if ret = node.return_type
+      skip_space
       write_token(" ", TokenKind::OP_COLON, " ")
+      skip_space_or_newline
       accept(ret)
     end
+
     if body = node.body
-      if !body.is_a?(Nop)
-        write_line
-        @indent = @indent + 2
-        accept(body)
-        @indent = @indent - 2
-        skip_space_or_newline
-        write_line unless @wrote_newline
-        write_indent(@indent)
-        check_keyword(Keyword::END)
-        write_keyword(Keyword::END)
-      end
+      format_nested_with_end(body)
     end
     false
   end

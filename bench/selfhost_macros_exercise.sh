@@ -1510,6 +1510,28 @@ prove_mutation "host_flag? answers from the target's set, not the host's" "$INTE
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# The lowering gates pass the oracle's triple to `flag?` (bench/lib/lower_gate.iyi, analyse), so this gate is the one
+# that holds MacroTargetFlags.host_triple: the fixtures with no `# target:` line read the host's flags, and the
+# port's --host-target must name the hosted compiler's architecture and OS.
+check_host_triple_still_matches() {
+  local rc mutant_host
+  check_macros_still_match
+  rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
+  mutant_host="$("$WORK/mut-exercise$EXE" --host-target)" || { invalid_mutant "mutant --host-target failed"; return $?; }
+  [ "${mutant_host%%-*}" = "${HOST_TRIPLE%%-*}" ] || return 1
+  case "$HOST_TRIPLE" in
+    *linux*) [[ "$mutant_host" == *linux* ]] || return 1 ;;
+    *windows*) [[ "$mutant_host" == *windows* ]] || return 1 ;;
+    *darwin* | *macos*) [[ "$mutant_host" == *darwin* || "$mutant_host" == *macos* ]] || return 1 ;;
+  esac
+}
+prove_mutation "the host's flags come from a compile-time triple of another target" "$TARGET_FLAGS" \
+  "    target = Target.new(compile_time_triple)" \
+  "    target = Target.new(\"riscv64-unknown-openbsd\")" \
+  -- check_host_triple_still_matches || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "verbatim nesting ignores for blocks" "$PARSER" \
   "tag.starts_with?(\"for \") || tag.starts_with?(\"verbatim\")" \
   "tag.starts_with?(\"verbatim\")" \

@@ -126,9 +126,9 @@ src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 36
 src/compiler/macros/confinement.iyi 25
 src/compiler/macros/engine.iyi 45
-src/compiler/macros/interpreter.iyi 99
+src/compiler/macros/interpreter.iyi 103
 src/compiler/macros/interpreter.iyi@windows 89
-src/compiler/macros/macro_parser.iyi 26
+src/compiler/macros/macro_parser.iyi 31
 src/compiler/macros/methods.iyi 24
 src/compiler/macros/site_scan.iyi 49
 src/compiler/macros/target_flags.iyi 28
@@ -230,7 +230,7 @@ src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 59
 src/compiler/stage1.iyi 4
 src/compiler/syntax/ast.iyi 1587
-src/compiler/syntax/lexer.iyi 165
+src/compiler/syntax/lexer.iyi 166
 src/compiler/syntax/parser.iyi 375
 src/compiler/syntax/token.iyi 285
 src/compiler/syntax/transformer.iyi 112

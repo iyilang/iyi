@@ -1679,6 +1679,75 @@ prove_mutation "for's range of the wrong kinds is refused at the collection" "$I
   "        fail_at(mf.exp, range_kinds_message(first, last))" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# A macro range steps from an integer (hosted methods.cr interpret_to_range): `for` and `map` refuse a float
+# begin (macro_for_range_float.iyi, macro_map_range_float.iyi); without the check both walk it from 1.
+prove_mutation "a range steps from a float begin" "$INTERP" \
+  "    return nil unless kind == NumberKind::F32 || kind == NumberKind::F64" \
+  "    return nil" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# Hosted raises it without a node in `for`: its dump says 0:0, not the collection's place.
+prove_mutation "for's float range is refused at the collection" "$INTERP" \
+  "        fail_at(Nop.new, float)" \
+  "        fail_at(mf.exp, float)" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# A float end bounds the walk (macro_for_range_float_end.iyi, macro_map_range_float_end.iyi: `1..2.5` is 1, 2);
+# read as an integer it was 0, and both walked nothing.
+prove_mutation "a float range end is read as an integer" "$INTERP" \
+  "    return last.value.to_f.ceil.to_i64 if last.kind.float?" \
+  "    return last.value.to_f.ceil.to_i64 if false" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# An inclusive whole-number float end is not reached, a float never being `==` an integer (`1..2.0` is 1, `0..0.0`
+# nothing, `(1..2.0).map` [1], `(-1..0.0).map` [-1]); the mutant walks to it as to an integer end.
+prove_mutation "an inclusive range reaches its whole-number float end" "$INTERP" \
+  "    return last.value.to_f.ceil.to_i64 if last.kind.float?" \
+  "    return (exclusive ? last.value.to_f.ceil : last.value.to_f.floor + 1).to_i64 if last.kind.float?" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# An end the begin's kind cannot hold reads the begin in the end's kind (macro_for_range_widen.iyi: `250_u8..257`
+# walks Int32s in `for` and `map`); the mutant keeps UInt8 and refuses 256.
+prove_mutation "a range walk keeps the begin's kind when the end does not fit it" "$INTERP" \
+  "    integer_in?(first, last.kind) ? last.kind : first.kind" \
+  "    first.kind" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# `for` yields numbers of the begin's kind (`1_u8..2` writes 1_u8, 2_u8), as `map` does.
+prove_mutation "for's range walk yields Int32 whatever the begin's kind" "$INTERP" \
+  "          firsts << NumberLiteral.new(current.to_s, kind)" \
+  "          firsts << NumberLiteral.new(current.to_s, NumberKind::I32)" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# `for` over `'a'..'c'` yields its chars up to and including the end.
+prove_mutation "for's inclusive char range stops before its end" "$INTERP" \
+  "        stop = stop + 1 unless rng.exclusive" \
+  "        stop = stop + 0 unless rng.exclusive" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# Hosted counts a macro body's columns in characters and copies its text as written (macro_utf8_splice_column.iyi:
+# `nope` at 4:12 after `"é"`, whose text stays "é"); `{% if %}` and `{% elsif %}` conditions are read where they
+# are written (macro_utf8_if_column.iyi 4:14, macro_utf8_elsif_column.iyi 3:32), not at the start of the file.
+prove_mutation "a macro body's column counts bytes" "$PARSER" \
+  "      i = i + char_bytes(i)" \
+  "      i = i + 1" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a macro body's text is read a byte at a time" "$PARSER" \
+  "      @pos = @pos + char_bytes(@pos)" \
+  "      @pos = @pos + 1" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an if condition is read on the file's first line" "$PARSER" \
+  $'    parser.line_number = tag_loc.line_number\n    parser.column_number = tag_loc.column_number + tag_text.size - cond_str.size' \
+  $'    parser.column_number = tag_loc.column_number + tag_text.size - cond_str.size' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an elsif condition is read at the start of the file" "$PARSER" \
+  "      elsif_cond = parse_tag_condition(stop_tag, elsif_cond_str, stop_loc)" \
+  "      elsif_cond = Parser.new(elsif_cond_str).parse" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # Each refused definition is reported at its name, as the class is (macro_cannot_execute_<kind>.iyi).
 prove_mutation "a refused macro definition is reported at its keyword, not its name" "$INTERP" \
@@ -1785,9 +1854,9 @@ prove_mutation "hash for loop binds the value to the key variable" "$INTERP" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "range for loop drops its inclusive end" "$INTERP" \
-  "limit = rng.exclusive ? to_v : to_v + 1" \
-  "limit = rng.exclusive ? to_v : to_v" \
+prove_mutation "a range walk drops its inclusive integer end" "$INTERP" \
+  "    exclusive ? finish : finish + 1" \
+  "    finish" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

@@ -37,6 +37,9 @@ bench/fixtures/lower_macro_local_call.iyi
 bench/fixtures/lower_out.iyi
 bench/fixtures/lownaked_return.iyi
 bench/fixtures/lowprim_tuple_narrowed.iyi
+bench/fixtures/macro_for_range_float.iyi
+bench/fixtures/macro_for_range_float_end.iyi
+bench/fixtures/macro_for_range_widen.iyi
 bench/fixtures/macro_fresh_scope.iyi
 bench/fixtures/macro_fresh_vars.iyi
 bench/fixtures/macro_typenode_size.iyi
@@ -66,6 +69,8 @@ bench/fixtures/native_cg/asm_yield.iyi
 bench/fixtures/native_elf/addr_main.iyi
 bench/fixtures/native_obj/macho/narrow_access.iyi
 bench/fixtures/pipeline_import_shorthand.iyi
+bench/fixtures/pipeline_macro_lone_for.iyi
+bench/fixtures/pipeline_macro_lone_for_broken.iyi
 bench/fixtures/pipeline_overload_equivalent.iyi
 bench/fixtures/pipeline_unsafe_asm.iyi
 bench/fixtures/sem_bodies_derive_types.iyi

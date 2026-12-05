@@ -3507,6 +3507,19 @@ pub class SemanticProgram < NonGenericModuleType
     found.full_name
   end
 
+  # The paths a macro reads, looked up from *scope* (hosted MacroInterpreter#resolve?, interpreter.cr:555-568): a
+  # constant reads as its value and a type as its TypeNode, so `{% if A::Inn %}` is true for a declared type.
+  def macro_path_lookup(scope : ModuleType) : Proc(Path, ASTNode?)
+    ->(path : Path) : ASTNode? do
+      found = lookup_type_path?(path, scope)
+      if found.is_a?(Const)
+        found.as(Const).value
+      elsif found.is_a?(ModuleType)
+        TypeNode.new(found.as(ModuleType).macro_scope_name)
+      end
+    end
+  end
+
   def lookup_type_path?(path : Path, current_type : ModuleType) : Type?
     # A metaclass resolves names in its instance type's scope.
     if current_type.is_a?(MetaclassType)
@@ -4048,12 +4061,8 @@ pub class TopLevelVisitor < Visitor
     @exp_nest = @exp_nest + 1
     has_inline = node.expressions.any? { |exp| exp.is_a?(MacroIf) || exp.is_a?(MacroFor) || exp.is_a?(MacroExpression) }
     if has_inline
-      # Resolve constants in the site's lexical scope, in declaration order.
-      scope = @current_type
-      lookup = ->(path : Path) : ASTNode? do
-        found = @program.lookup_type_path?(path, scope)
-        found.is_a?(Const) ? found.as(Const).value : nil
-      end
+      # Resolve paths in the site's lexical scope, in declaration order.
+      lookup = @program.macro_path_lookup(@current_type)
       node.expressions = splice_inline_sites(node.expressions, @current_type.macro_scope_name, @file || "", @current_type.is_a?(LibType), @program.normalizer, [] of String, nil, @current_type.macro_name_facts, false, lookup, self)
     else
       i = 0
@@ -7674,10 +7683,7 @@ pub class TopLevelVisitor < Visitor
       end
     end
     return nil if a_macro.nil?
-    lookup = ->(path : Path) : ASTNode? do
-      found_const = @program.lookup_type_path?(path, scope)
-      found_const.is_a?(Const) ? found_const.as(Const).value : nil
-    end
+    lookup = @program.macro_path_lookup(scope)
     # `@type` names the expansion scope (hosted `macro_scope || @scope || current_type`, semantic_visitor.cr:2124).
     engine = MacroEngine.new(@program.normalizer.macro_flags)
     expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts)

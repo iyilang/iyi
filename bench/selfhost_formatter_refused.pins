@@ -65,10 +65,6 @@ bench/fixtures/native_cg/asm_tied.iyi
 bench/fixtures/native_cg/asm_yield.iyi
 bench/fixtures/native_elf/addr_main.iyi
 bench/fixtures/native_obj/macho/narrow_access.iyi
-bench/fixtures/native_opt_pipeline/release.iyi
-bench/fixtures/native_opt_pipeline/tier.iyi
-bench/fixtures/native_speed/workloads/escape.iyi
-bench/fixtures/native_speed/workloads/trees.iyi
 bench/fixtures/pipeline_import_shorthand.iyi
 bench/fixtures/pipeline_overload_equivalent.iyi
 bench/fixtures/pipeline_unsafe_asm.iyi

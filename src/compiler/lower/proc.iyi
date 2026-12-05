@@ -18,6 +18,7 @@ import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type}
 import compiler/types/types::{ProcInstanceType}
+import compiler/types/rendering::{TypeRenderer}
 
 # The hosted `Iyi.relative_filename` (util.cr:4): the file with the working directory and its separator taken
 # off the front. A file outside the directory, or one that only starts with its text, keeps its full path. Both
@@ -56,7 +57,9 @@ pub def proc_literal_name(low : Lowerer, node : ProcLiteral, proc_type : Type) :
     refuse_port("a proc literal with no location (hosted fun_literal_name, the name ~fun_literal)")
   end
   loc = place.as(Location)
-  rest = symbol_text(proc_type.full_name) + "^" + symbol_text(relative_filename(loc.filename)) + ":" + loc.expanded_line.to_s
+  # The type's text is hosted `type.to_s`, not its IR spelling: a union member is shown without its `+`
+  # (`Proc(Path, (ASTNode | Nil))`), which `full_name` keeps.
+  rest = symbol_text(TypeRenderer.render(proc_type)) + "^" + symbol_text(relative_filename(loc.filename)) + ":" + loc.expanded_line.to_s
   count = 1
   previous = low.proc_counts[rest]?
   if p = previous

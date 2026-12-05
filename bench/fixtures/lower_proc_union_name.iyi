@@ -1,0 +1,30 @@
+# A proc literal is named after its type as hosted `Type#to_s` writes it (codegen.cr fun_literal_name):
+# a union member without its `+`. The literal answers `Node+ | Nil`, so it is `~procProc(Path, (Node | Nil))`.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+abstract class Node
+end
+
+class Leaf < Node
+end
+
+class Path < Node
+end
+
+class Holder
+  def initialize(@node : Node?)
+  end
+
+  def node : Node?
+    @node
+  end
+end
+
+def run(f : Proc(Path, Node?)) : Int32
+  f.call(Path.new)
+  0
+end
+
+LibC.exit(run(->(p : Path) { Holder.new(p).node }))

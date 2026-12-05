@@ -617,12 +617,17 @@ pub class MainVisitor < TypeNodeHost
   property handler_inside_defer : Bool = false
   property handler_direct_exit : Bool = false
   # The names each enclosing `if` branch rebinds, innermost last. The hosted pass gives a variable a new binding
-  # (a new MetaVar) when it is assigned, at a `while` and where an `if` merges it, but not where a block assigns
-  # it; an `if` whose branches only narrowed a variable gets back the binding it had before the condition.
+  # (a new MetaVar) when it is assigned, where an `if` merges it, and gives every variable one at a `while` and at
+  # a call with a block; an `if` whose branches only narrowed a variable gets back the binding it had before.
   property rebind_marks : Array(Set(String)) = [] of Set(String)
 
   def note_rebind(name : String) : Nil
     @rebind_marks.each { |marks| marks.add(name) }
+    nil
+  end
+
+  def note_rebind_all : Nil
+    @vars.each_key { |name| note_rebind(name) } unless @rebind_marks.empty?
     nil
   end
 
@@ -3747,7 +3752,7 @@ pub class MainVisitor < TypeNodeHost
 
   def visit(node : While) : Bool
     # Hosted visit(While) gives every variable a new binding before the condition.
-    @vars.each_key { |name| note_rebind(name) } unless @rebind_marks.empty?
+    note_rebind_all
     before_cond_vars_copy = @vars.dup
     before_cond_untyped = @untyped_locals.dup
     old_break_types = @break_types
@@ -3870,7 +3875,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : Until) : Bool
-    @vars.each_key { |name| note_rebind(name) } unless @rebind_marks.empty?
+    note_rebind_all
     node.cond.accept(self)
     # As in a while: a `break` or `next` in the loop is not the block's.
     old_break_types = @break_types
@@ -6871,6 +6876,8 @@ pub class MainVisitor < TypeNodeHost
   # told apart by its arguments (`resolve_import_clash`).
   def visit(node : Call) : Bool
     note_reach_call(node)
+    # Hosted visit(Call) 1641-1655: a call with a block gives every variable a new binding.
+    note_rebind_all if node.block || node.block_arg
     saved = @clash_call
     @clash_call = node
     written = node.args

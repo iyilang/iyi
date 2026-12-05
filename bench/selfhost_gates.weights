@@ -18,11 +18,11 @@
 # a complete execution. Known Windows failures and missing data are labelled.
 # All three hosts use one table. The macOS-only native_release and native_speed
 # use provisional observed macOS durations as weights rather than their
-# immediate Linux exits, so their work is spread across shards. The new
-# bodies_2 and bodies_3 values are each 60% of the previous bodies_2 median,
-# allowing for repeated setup; their actual costs on all hosts need CI measurement.
-# lower_core remains unsplit and can exceed the limit on slow Linux and Windows
-# runners; a new deal alone cannot shorten that gate.
+# immediate Linux exits, so their work is spread across shards. bodies_2 and
+# bodies_3 each carry one Linux measurement (run 47476260667), divided by its
+# job's ratio to the medians as above. lower_core_1 and lower_core_2 each carry
+# one measurement from a job that ran that gate alone (jwaldrip/iyi run
+# 47480333836), so there is no ratio to divide by: the raw seconds stand.
 #
 native_amd64_codegen_exercise                465   # linux 465 (n=8); darwin 8 (n=5); windows 63 (n=6)
 native_asm_exercise                          29    # linux 29 (n=8); darwin 17 (n=5); windows 55 (n=6)
@@ -57,8 +57,8 @@ native_x86_64_exercise                       25    # linux 25 (n=8); darwin 11 (
 selfhost_arg_arms_exercise                   239   # linux 239 (n=8); darwin 83 (n=5); windows 422 (n=6)
 selfhost_ast_exercise                        40    # linux 40 (n=8); darwin 18 (n=5); windows 94 (n=6)
 selfhost_bodies_1_exercise                   2603  # linux 2603 (n=8); darwin 1094 (n=5); windows 3811 (n=5)
-selfhost_bodies_2_exercise                   2082  # estimate 60% of prior bodies_2: linux 2082, darwin 683, windows 2606; measure both halves in CI
-selfhost_bodies_3_exercise                   2082  # estimate 60% of prior bodies_2: linux 2082, darwin 683, windows 2606; measure both halves in CI
+selfhost_bodies_2_exercise                   1895  # linux 1895 (n=1: 2914 s in a job at 1.54 times the medians, run 47476260667); darwin not measured yet; windows 2614 (n=1, raw, same run)
+selfhost_bodies_3_exercise                   1308  # linux 1308 (n=1: 1047 s in a job at 0.80 times the medians, a ratio from three gates, run 47476260667); darwin and windows not measured yet
 selfhost_call_cover_exercise                 31    # linux 31 (n=8); darwin 9 (n=5); windows 47 (n=6)
 selfhost_captured_yield_exercise             24    # linux 24 (n=8); darwin 11 (n=6); windows 30 (n=6)
 selfhost_closures_exercise                   180   # linux 180 (n=8); darwin 54 (n=5); windows 317 (n=6)
@@ -81,7 +81,8 @@ selfhost_lower_asm_exercise                  89    # linux 89 (n=8); darwin 26 (
 selfhost_lower_calls_exercise                2810  # linux 2810 (n=8); darwin 1065 (n=6); windows 4599 (n=6)
 selfhost_lower_cast_exercise                 815   # linux 815 (n=8); darwin 170 (n=4); windows 1157 (n=6)
 selfhost_lower_closure_exercise              580   # linux 580 (n=8); darwin 195 (n=5); windows 934 (n=1); other samples failed on Windows, before train4 took the gate off the known-failure list there (its row recorded 466 s, local, not a CI run)
-selfhost_lower_core_exercise                 3847  # linux 3847 (n=7); darwin 1187 (n=5); windows 6684 (n=6)
+selfhost_lower_core_1_exercise               1730  # linux 1730; darwin 860 on macos-15; windows 2663: each n=1, raw, the gate alone in its job (jwaldrip/iyi run 47480333836)
+selfhost_lower_core_2_exercise               2177  # linux 2177; darwin 1012 on macos-15; windows 3603: each n=1, raw, the gate alone in its job (jwaldrip/iyi run 47480333836)
 selfhost_lower_ensure_exercise               275   # linux 275 (n=8); darwin 68 (n=5); windows 396 (n=6)
 selfhost_lower_gc_barrier_exercise           54    # linux 54 (n=8); darwin 21 (n=5); windows 93 (n=6)
 selfhost_lower_gc_table_exercise             93    # linux 93 (n=8); darwin 25 (n=4); windows 109 (n=6)

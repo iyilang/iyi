@@ -1,4 +1,4 @@
-"""Section 2c3b of bench/selfhost_lower_core_exercise.sh: one preemption fixture's port module against hosted's.
+"""Section 2c3b of bench/selfhost_lower_core_1_exercise.sh: one preemption fixture's port module against hosted's.
 
     preempt_compare.py HOSTNORM PORTNORM HOSTRAW PORTRAW TARGET FIXTURE
 

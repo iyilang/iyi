@@ -9,10 +9,9 @@
 # 585 MB.
 #
 # selfhost_bodies_exercise moved most in the first three, 5.1 to 6.3 GB, and
-# has since been cut into selfhost_bodies_1 and selfhost_bodies_2. The fourth
-# run measured them at 5,106 and 5,102 MB. Their rows are that gate's, 6310:
-# a half runs a part of what the gate ran, and the gate took three runs to
-# show its 6.3 GB.
+# is now split into three gates. The fourth run measured the original two parts
+# at 5,106 and 5,102 MB. Their rows and the new third part keep the original
+# gate's 6,310 MB peak: each part runs a subset of the same work.
 #
 # Three measurements are left out. Each is a gate that was the first in a
 # worktree lane to run make, when make there still rebuilt the compiler, a
@@ -27,11 +26,10 @@
 # over the lanes by weight. So lane 1 holds the shard's largest gate and
 # whatever cannot run beside it, one after another.
 #
-# The shards are dealt by these rows too. A gate whose row is over half of
-# 12500 is large: two of them never share a moment, so a shard takes at least
-# as long as its large gates one after another. The deal spreads the large
-# gates over the shards first and then the rest by weight, with or without
-# lanes and whatever SELFHOST_LANE_MEMORY_MB says.
+# The shards use these rows too. A gate is large when its peak plus the
+# largest measured peak exceeds the default 12500 MB. Such gates cannot run
+# beside that largest gate, so the deal spreads them first and then the rest
+# by weight, whatever SELFHOST_LANE_MEMORY_MB says.
 #
 # Why: a 16 GB runner has 15.7 GB, and one of the runners measured had no swap.
 # 21 of the 83 gates then had a process of 6 GB or more, nineteen of them between
@@ -82,6 +80,7 @@ selfhost_arg_arms_exercise 2703
 selfhost_ast_exercise 987
 selfhost_bodies_1_exercise 6310
 selfhost_bodies_2_exercise 6310
+selfhost_bodies_3_exercise 6310
 selfhost_call_cover_exercise 1010
 selfhost_closures_exercise 7132
 selfhost_codegen_exercise 5102

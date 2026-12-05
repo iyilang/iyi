@@ -1,0 +1,18 @@
+lib LibC
+  fun malloc(size : UInt64) : Void*
+  fun free(ptr : Void*) : Nil
+  fun exit(status : Int32) : NoReturn
+end
+
+# Compared for x86_64-pc-windows-msvc only (bench/selfhost_lower_core_exercise.sh, section 2w). The inner cleanup never
+# returns, so the def is NoReturn (hosted ExceptionHandler#map_type), and the inner handler's rethrow has no block to
+# go in: the hosted module still declares the throw and its info, and with the outer handler open writes an
+# `invoke_out` block with no predecessor, ending in `unreachable`.
+def ends(x : Int32) : Int32
+  outer = LibC.malloc(8_u64)
+  defer LibC.free(outer)
+  defer LibC.exit(3)
+  x
+end
+
+ends(1)

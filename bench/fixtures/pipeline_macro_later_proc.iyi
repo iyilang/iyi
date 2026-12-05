@@ -1,0 +1,9 @@
+# A macro defined below the top-level code that calls it is refused (hosted semantic_visitor.cr 2117-2122). Here the
+# call is in a proc literal's body, which the declaration pass reads (hosted top_level_visitor.cr 2659-2674)
+# (bench/selfhost_pipeline_exercise.sh, section 4k).
+f = -> { pm }
+puts(f.call)
+
+macro pm
+  3
+end

@@ -1,12 +1,21 @@
 module compiler/lower/ensure
 
-# The normal exits of hosted codegen/exception.cr:75-101, 308-317, 346-394.
-# iyi does not unwind through handlers: rescue clauses, landing pads, re-raises,
-# and the platform-specific exception machinery are outside this lowering.
+# Hosted codegen/exception.cr:6-317 and 346-394 for a handler with an ensure and no rescue. Every target gets the
+# normal exits. An MSVC target also gets the exceptional one, as funclets: a `rescue:` block holding a catchswitch,
+# a `catch_body:` whose catchpad catches any C++ exception (`void*`) into a slot of the frame, a catchret out of
+# the funclet, the ensure, and the caught object thrown again with `_CxxThrowException`. Another target's handler
+# is a landing pad, which this lowering does not write: iyi unwinds nowhere through it (SPEC 2.2), and its
+# comparisons drop the oracle's unwind edges (Module#drop_unwind_edges). Inside an MSVC handler's body, the raises
+# hosted invokes unconditionally (overflow and cast failure, lower/primitives.iyi call_raise; a proc's call), a call
+# whose target raises (`@[Raises]`, a cast, or a call to one that raises: lower/helpers.iyi fun_raises) and the inner
+# rethrow are invoked into its `rescue:` block.
 
 import compiler/syntax/ast::{ASTNode, ExceptionHandler}
+import compiler/ir/function::{Function, Global}
+import compiler/ir/inst::{Block, CallConv, Op}
+import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
-import compiler/lower/cast::{clear_value_holes, store_indirect_value, union_temp}
+import compiler/lower/cast::{clear_value_holes, store_indirect_value, type_id_of_value, union_temp}
 import compiler/lower/context::{LowerContext, Lowerer}
 import compiler/lower/fun::{visit_node}
 import compiler/lower/helpers::{abi_name, at_terminator?, llvm_nil, load_aligned, store_aligned, windows_personality_fun}
@@ -14,6 +23,7 @@ import compiler/lower/pending::{refuse_port}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/typer::{passed_by_value?}
 import compiler/semantic/top_level::{NilType, NoReturnType, Type, VoidType}
+import compiler/types/unification::{TypeUnification}
 
 # Hosted preserve_across_ensure: copy an address-valued aggregate before cleanup
 # can overwrite the storage from which its already evaluated value is read.
@@ -76,8 +86,10 @@ pub def execute_ensures_until(low : Lowerer, target : ASTNode?, value_type : Typ
   low.last = value
 end
 
-# Hosted visit(ExceptionHandler), with only its normal edge. The handler forces
-# an exit block even for one value, and cleanup cannot change the body's value.
+# Hosted visit(ExceptionHandler) for a handler with an ensure. The handler forces an exit block even for one value,
+# and cleanup cannot change the body's value. On an MSVC target the `rescue:` block is made before the body, as the
+# hosted visit makes it, so it sits where the hosted module has it, and the funclets are written between the body's
+# exit and the merge (`lower_msvc_catch`).
 pub def lower_exception_handler(low : Lowerer, node : ExceptionHandler) : Nil
   unless node.rescues.nil? && node.else.nil?
     refuse_port("rescue or else on an exception handler (iyi has no exceptions)")
@@ -86,14 +98,16 @@ pub def lower_exception_handler(low : Lowerer, node : ExceptionHandler) : Nil
   if cleanup.nil?
     refuse_port("exception handler without defer cleanup")
   end
-  # Hosted exception handlers attach the runtime personality even when this
-  # lowering only emits their normal exit. An MSVC target's is `__CxxFrameHandler3`,
-  # declared here when the function is the first to ask (exception.cr:63-65).
-  if low.module.target.msvc?
+  # Hosted exception handlers attach the runtime personality whatever this lowering writes of the exceptional
+  # path. An MSVC target's is `__CxxFrameHandler3`, declared here when the function is the first to ask
+  # (exception.cr:63-65).
+  msvc = low.module.target.msvc?
+  if msvc
     low.current_context.fun.personality = windows_personality_fun(low)
   elsif personality = low.module.get_function?(abi_name(low, "personality"))
     low.current_context.fun.personality = personality
   end
+  rescue_at = msvc ? low.new_block("rescue") : nil
   t = low.analysed.type_of?(node.as(ASTNode))
   wants = low.needs_value
   merge = nil
@@ -105,7 +119,10 @@ pub def lower_exception_handler(low : Lowerer, node : ExceptionHandler) : Nil
   phi = LowerPhi.new(!merge.nil?, merge)
   low.ensure_nodes << node
   low.ensure_contexts << low.current_context
+  outer_rescue = low.rescue_block
+  low.rescue_block = rescue_at if msvc
   visit_node(low, node.body)
+  low.rescue_block = outer_rescue
   value = low.last
   if by_value && !at_terminator?(low) && !value.nil?
     body_type = low.analysed.type_of?(node.body)
@@ -121,6 +138,11 @@ pub def lower_exception_handler(low : Lowerer, node : ExceptionHandler) : Nil
   phi.add(low, low.last, false)
   low.ensure_nodes.pop
   low.ensure_contexts.pop
+  if r = rescue_at
+    body_last = low.last
+    lower_msvc_catch(low, node, r, cleanup.as(ASTNode))
+    low.last = body_last
+  end
   phi.close(low)
   unless at_terminator?(low)
     value = low.last
@@ -130,4 +152,120 @@ pub def lower_exception_handler(low : Lowerer, node : ExceptionHandler) : Nil
     low.last = value
   end
   low.needs_value = wants
+end
+
+# Hosted exception.cr:106-139 and 255-268, an MSVC handler's exceptional exit. `rescue` holds a catchswitch whose
+# one handler is `catch_body`, unwinding to the enclosing handler's `rescue:` block or to the caller. The catchpad
+# catches every C++ exception, the type descriptor of `void*`, into a slot of the frame (an alloca of the exception
+# type, with the function's other allocas), and the object and its type id are read as the hosted visit reads
+# them to choose a rescue. With no rescue to choose, the catchret leaves the funclet at once: the ensure runs as
+# ordinary code, which may switch fibers (hosted exception.cr:232-247), and the caught object is thrown again.
+def lower_msvc_catch(low : Lowerer, node : ExceptionHandler, rescue_at : Block, cleanup : ASTNode) : Nil
+  low.builder.position_at_end(rescue_at)
+  catch_body = low.new_block("catch_body")
+  switch = low.builder.catch_switch(low.builder.const_null_pointer, [catch_body] of Block, low.rescue_block)
+  low.builder.position_at_end(catch_body)
+  exception = low.analysed.program.types["Exception"]?
+  raise "BUG: the program has no Exception class (hosted program.cr: exception)" if exception.nil?
+  exception_type = TypeUnification.virtual_type_of(low.analysed.program, exception.as(Type))
+  exception_ir = low.typer.llvm_type(exception_type)
+  slot = low.alloca(exception_ir, "")
+  zero = low.builder.const_int(low.module.types.int32, 0_i64)
+  pad = low.builder.catch_pad(switch, [void_ptr_type_descriptor(low), zero, slot] of Value)
+  caught = load_aligned(low, exception_ir, slot)
+  type_id_of_value(low, node, caught, exception_type)
+  after = low.new_block("ensure_after_catch")
+  low.builder.catch_ret(pad, after)
+  low.builder.position_at_end(after)
+  wants = low.needs_value
+  low.needs_value = false
+  visit_node(low, cleanup)
+  low.needs_value = wants
+  rethrow_caught(low, slot)
+end
+
+# Hosted codegen_rethrow_caught (exception.cr:335-344): `_CxxThrowException` of the slot the catchpad stored the
+# object to, with `void*`'s throw info, as `raise` throws it. Invoked into the enclosing handler's `rescue:` block
+# when there is one, so that handler's ensure runs too; the call does not return. A cleanup that ended its block
+# still declares the throw and its info, and with an enclosing handler still gets the `invoke_out` block, with no
+# predecessor, ending in `unreachable`: the hosted codegen_call_or_invoke makes both when its builder has ended.
+def rethrow_caught(low : Lowerer, slot : Value) : Nil
+  info = void_ptr_throwinfo(low)
+  throw = windows_throw_fun(low)
+  args = [slot, info] of Value
+  ended = at_terminator?(low)
+  if outer = low.rescue_block
+    out_block = low.new_block("invoke_out")
+    low.builder.invoke(throw.fn_type, throw, args, out_block, outer) unless ended
+    low.builder.position_at_end(out_block)
+  elsif ended
+    return
+  else
+    low.builder.call(throw.fn_type, throw, args)
+  end
+  low.builder.unreachable
+end
+
+# Hosted windows_throw_fun (exception.cr:396-400): `declare void @_CxxThrowException(ptr, ptr)`, where first asked.
+def windows_throw_fun(low : Lowerer) : Function
+  if declared = low.module.get_function?("_CxxThrowException")
+    return declared
+  end
+  types = low.module.types
+  low.module.add_function("_CxxThrowException", types.func([types.ptr, types.ptr] of IrType, types.void, false), CallConv::C)
+end
+
+# Hosted external_constant (primitives.cr:1656-1662): a constant global the module declares and does not define.
+def external_constant(low : Lowerer, type : IrType, name : String) : Global
+  if found = low.module.get_global?(name)
+    return found
+  end
+  made = low.module.add_global(name, type)
+  made.global_constant = true
+  made
+end
+
+# Hosted void_ptr_type_descriptor (primitives.cr:1563-1593) for the main module: the RTTI type descriptor of
+# `void*`, `??_R0PEAX@8`, whose vtable is `type_info`'s. LLVM's `\01` keeps the name from being decorated.
+def void_ptr_type_descriptor(low : Lowerer) : Global
+  name = "\u{1}??_R0PEAX@8"
+  if found = low.module.get_global?(name)
+    return found
+  end
+  types = low.module.types
+  descriptor_type = types.struct_of([types.ptr, types.ptr, types.array_of(types.int8, 6_i64)] of IrType, false)
+  base = external_constant(low, types.ptr, "\u{1}??_7type_info@@6B@")
+  made = low.module.add_global(name, descriptor_type)
+  made.initializer = low.builder.const_struct([base, low.builder.const_null_pointer, low.builder.const_string(".PEAX")] of Value)
+  made
+end
+
+# Hosted void_ptr_throwinfo (primitives.cr:1595-1639) for the main module: the throw info of `void*` (`_TI1PEAX`),
+# its catchable type array (`_CTA1PEAX`) and catchable type (`_CT??_R0PEAX@88`), each field image-relative.
+def void_ptr_throwinfo(low : Lowerer) : Global
+  if found = low.module.get_global?("_TI1PEAX")
+    return found
+  end
+  types = low.module.types
+  i32 = types.int32
+  catchable = low.module.add_global("_CT??_R0PEAX@88", types.struct_of([i32, i32, i32, i32, i32, i32, i32] of IrType, false))
+  catchable.initializer = low.builder.const_struct([int32(low, 1_i64), sub_image_base(low, void_ptr_type_descriptor(low)), int32(low, 0_i64), int32(low, -1_i64), int32(low, 0_i64), int32(low, 8_i64), int32(low, 0_i64)] of Value)
+  array = low.module.add_global("_CTA1PEAX", types.struct_of([i32, types.array_of(i32, 1_i64)] of IrType, false))
+  array.initializer = low.builder.const_struct([int32(low, 1_i64), low.builder.const_array(i32, [sub_image_base(low, catchable)] of Value)] of Value)
+  info = low.module.add_global("_TI1PEAX", types.struct_of([i32, i32, i32, i32] of IrType, false))
+  info.initializer = low.builder.const_struct([int32(low, 0_i64), int32(low, 0_i64), int32(low, 0_i64), sub_image_base(low, array)] of Value)
+  info
+end
+
+# Hosted sub_image_base (primitives.cr:1671-1680): a global's address less `__ImageBase`, truncated to 32 bits.
+def sub_image_base(low : Lowerer, value : Global) : Value
+  types = low.module.types
+  image_base = external_constant(low, types.int8, "__ImageBase")
+  address = low.builder.const_cast(Op::PtrToInt, value, types.int64)
+  base = low.builder.const_cast(Op::PtrToInt, image_base, types.int64)
+  low.builder.const_cast(Op::Trunc, low.builder.const_binop(Op::Sub, address, base), types.int32)
+end
+
+def int32(low : Lowerer, value : Int64) : Value
+  low.builder.const_int(low.module.types.int32, value)
 end

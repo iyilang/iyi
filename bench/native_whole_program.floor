@@ -63,6 +63,7 @@ samples/iyi/std_time.iyi@windows-x86_64 run-equal
 samples/iyi/visited.iyi@windows-x86_64 run-equal
 samples/iyi/webapp.iyi@windows-x86_64 run-equal
 samples/iyi/workers.iyi@windows-x86_64 run-equal
+bench/fixtures/native_whole/float_to_int.iyi@windows-x86_64 run-equal
 bench/fixtures/native_whole/quoted_name.iyi@windows-x86_64 run-equal
 bench/fixtures/native_whole/wide_division.iyi@windows-x86_64 run-equal
 bench/fixtures/native_whole/wide_result.iyi@windows-x86_64 run-equal

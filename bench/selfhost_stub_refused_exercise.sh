@@ -45,16 +45,19 @@ check_stub() {
     echo 'INVALID: diagnostic stub has no expected exit instruction'; return 2
   fi
   # darwin links libSystem's write and exit; Windows imports ucrtbase's _write and exit. The x86_64 Linux C subset has
-  # no write, so a Linux stub is refused at the link.
+  # no write, so a Linux stub is refused at the link. The tool's default target is darwin's, so Windows names its own.
   if [ "$HOST_ID" = darwin-arm64 ] || [ "$HOST_ID" = windows-x86_64 ]; then
-    if ! "$WORK/stage1$EXE" "$FIXTURE" -o "$WORK_NATIVE/model$EXE" --pipeline typed --stub-refused >"$WORK/native-stub.log" 2>&1 ||
+    local own_target=()
+    [ "$HOST_ID" = windows-x86_64 ] && own_target=(--target x86_64-pc-windows-msvc)
+    if ! "$WORK/stage1$EXE" "$FIXTURE" -o "$WORK_NATIVE/model$EXE" --pipeline typed --stub-refused "${own_target[@]}" >"$WORK/native-stub.log" 2>&1 ||
        { [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/model"; }; then
       echo 'INVALID: diagnostic native executable did not build'; cat "$WORK/native-stub.log"; return 2
     fi
     "$WORK/model$EXE" >"$WORK/normal.out" 2>"$WORK/normal.err"; local normal=$?
     "$WORK/hosted$EXE" >"$WORK/hosted.out" 2>"$WORK/hosted.err"; local hosted=$?
     if [ "$normal" -ne 23 ] || [ "$hosted" -ne 23 ] || ! cmp -s "$WORK/normal.out" "$WORK/hosted.out" || ! cmp -s "$WORK/normal.err" "$WORK/hosted.err"; then
-      echo 'INVALID: unmodified path differs from hosted'; return 2
+      echo "INVALID: unmodified path differs from hosted (diagnostic build exit $normal, hosted exit $hosted, both should be 23)"
+      cat "$WORK/normal.out" "$WORK/normal.err" "$WORK/hosted.out" "$WORK/hosted.err"; return 2
     fi
     "$WORK/model$EXE" hit >"$WORK/hit.out" 2>"$WORK/hit.err"; local hit=$?
     if [ "$hit" -ne "$expected_exit" ] || [ "$(wc -l <"$WORK/hit.err" | tr -d ' ')" -ne 1 ] ||

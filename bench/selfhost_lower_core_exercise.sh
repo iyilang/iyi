@@ -518,6 +518,62 @@ else
   status=1
 fi
 
+# The four shapes below came from comparing the compile_native module with hosted's, function name by function name.
+# Each fixture's module must be hosted's, function by function: a wrong return type or spelling is a missing function.
+hosted_names_check() { # hosted_names_check TAG FIXTURE
+  "$IYI" build -o "$WORK_NATIVE/port-$1$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/$1.build.log" 2>&1 || { cat "$WORK/$1.build.log"; return 2; }
+  "$WORK/port-$1$EXE" lower "$REPO_NATIVE/bench/fixtures/$2.iyi" "$WORK_NATIVE/$2.oracle.ll" > "$WORK/$1.out" 2> "$WORK/$1.err" || { cat "$WORK/$1.err"; return 2; }
+  awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/$1.out"
+}
+recursive_declared_check() { hosted_names_check recursive-declared lower_recursive_declared_return; }
+proc_union_name_check() { hosted_names_check proc-union-name lower_proc_union_name; }
+match_generic_arg_check() { hosted_names_check match-generic-arg lower_match_generic_virtual_arg; }
+inline_decided_check() { hosted_names_check inline-decided lower_inline_decided_is_a; }
+echo "== 2c2b. Hosted's return types and names: a recursive declared def, a proc literal, a ~match, a decided type test"
+if recursive_declared_check; then
+  echo "  lower_recursive_declared_return: parse_if and parse_after are :If, depth stays at the declared Node+"
+  prove_mutation "a recursive call keeps the declared type after the body is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '          if answered.full_name != contract.full_name' \
+    '          if false' -- recursive_declared_check || status=1
+  prove_mutation "a cached declared instance reached again is not marked" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '              frame.reentered = true' \
+    '              frame.reentered = false' -- recursive_declared_check || status=1
+else
+  echo "FAIL: recursive declared return fixture differs from hosted"
+  awk 'NR<=12' "$WORK/recursive-declared.err" "$WORK/recursive-declared.out" "$WORK/recursive-declared.build.log"
+  status=1
+fi
+if proc_union_name_check; then
+  echo "  lower_proc_union_name: ~procProc(Path, (Node | Nil)), as hosted Type#to_s spells it"
+  prove_mutation "a proc literal is named by its IR spelling" "$REPO/src/compiler/lower/proc.iyi" \
+    '  rest = symbol_text(TypeRenderer.render(proc_type)) + "^" + symbol_text(relative_filename(loc.filename)) + ":" + loc.expanded_line.to_s' \
+    '  rest = symbol_text(proc_type.full_name) + "^" + symbol_text(relative_filename(loc.filename)) + ":" + loc.expanded_line.to_s' -- proc_union_name_check || status=1
+else
+  echo "FAIL: proc union name fixture differs from hosted"
+  awk 'NR<=12' "$WORK/proc-union-name.err" "$WORK/proc-union-name.out" "$WORK/proc-union-name.build.log"
+  status=1
+fi
+if match_generic_arg_check; then
+  echo "  lower_match_generic_virtual_arg: ~match<(Box(Node+) | Nil)>, as hosted llvm_name spells it"
+  prove_mutation "a ~match name drops a generic argument's +" "$REPO/src/compiler/lower/cast.iyi" \
+    '  name = "~match<#{TypeRenderer.render(type, codegen: true)}>"' \
+    '  name = "~match<#{type.full_name}>"' -- match_generic_arg_check || status=1
+else
+  echo "FAIL: ~match generic argument fixture differs from hosted"
+  awk 'NR<=12' "$WORK/match-generic-arg.err" "$WORK/match-generic-arg.out" "$WORK/match-generic-arg.build.log"
+  status=1
+fi
+if inline_decided_check; then
+  echo "  lower_inline_decided_is_a: same?<Path> and same?<Nop> are inlined, same?<Node+> is a function"
+  prove_mutation "a decided type test body is not inlined" "$REPO/src/compiler/lower/call.iyi" \
+    '    elsif body.is_a?(IsA) && low.analysed.expansions[body]?.nil? && cleanup_var?(body.as(IsA).obj)' \
+    '    elsif false' -- inline_decided_check || status=1
+else
+  echo "FAIL: decided type test fixture differs from hosted"
+  awk 'NR<=12' "$WORK/inline-decided.err" "$WORK/inline-decided.out" "$WORK/inline-decided.build.log"
+  status=1
+fi
+
 echo "== 2c3. A pool started outside the iyi prelude checks nothing"
 # Hosted iyi_preempt_on? (codegen.cr:3071-3081) needs the iyi prelude: under --prelude empty a kept
 # IyiWorkers.start turns nothing on, and visit(FunDef) drops __iyi_preempt (codegen.cr:858-861). The fixture has

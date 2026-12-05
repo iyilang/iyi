@@ -404,6 +404,15 @@ pub class Compiler
       tops = [] of ASTNode
       Compiler.unit_tops(mod_info.ast, tops)
       tops.each do |top|
+        # A top-level site the declarations pass could not expand stays in the tree: refuse it by name, as the
+        # extraction below would run its first branch's text or drop it (a `{% raise %}`, an unported macro method).
+        if top.is_a?(MacroIf) || top.is_a?(MacroFor) || top.is_a?(MacroExpression)
+          if site = InlineMacroLedger.sites(top).first?
+            if reason = site.reason
+              raise "can't expand the top-level #{site.kind} site at #{site.file}:#{site.line}:#{site.column}: #{reason}"
+            end
+          end
+        end
         if md = Compiler.top_module(top)
           parts = Compiler.module_parts(md, flags, host_flags)
           classes << ClassDef.new(md.name, Expressions.from(parts[0]), nil, md.type_vars, false, false)

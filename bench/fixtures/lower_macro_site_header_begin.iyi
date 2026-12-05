@@ -1,0 +1,12 @@
+# A `{% begin %}` site writing the whole header still ends the header block before it: hosted prints Mdma1Z.
+{% begin %}
+  require "./compile_require_late/a"
+  import compile_require_late/m
+{% end %}
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(49)
+LibC.putchar(90)
+LibC.putchar(10)

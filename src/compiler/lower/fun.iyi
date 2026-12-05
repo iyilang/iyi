@@ -406,6 +406,8 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
     mark_fun_emission_done(low.module, name)
     return fn
   end
+  # The calls of this body mark it afresh (helpers.iyi note_raises); a probe that died left nothing to keep.
+  low.raise_calls[name] = 0
 
   # Hosted codegen_fun_signature names parameters before any block, local
   # alloca or captured-variable GEP can claim the same name. A result passed

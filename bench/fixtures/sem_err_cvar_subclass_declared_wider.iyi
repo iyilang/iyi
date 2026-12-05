@@ -1,0 +1,16 @@
+# A subclass declares Int32 where its superclass declares Int32?. The subclass's type implements the ancestor's, so
+# hosted's check_class_var_errors gives it the ancestor's type, which a declared (frozen) class variable refuses:
+# "must be Int32, not (Int32 | Nil)".
+class Base
+  @@v : Int32? = 1
+end
+
+class Sub < Base
+  @@v : Int32 = 2
+
+  def self.v
+    @@v
+  end
+end
+
+Sub.v

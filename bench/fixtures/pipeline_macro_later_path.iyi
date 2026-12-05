@@ -1,0 +1,15 @@
+# A macro called through its class's path above the class, beside a class method of its name, is refused (hosted
+# semantic_visitor.cr 2117-2122): the declaration pass read `Foo.pm` before Foo was declared, so the main pass, which
+# looks the macro up before the def (hosted types.cr:641-667), may not expand it there
+# (bench/selfhost_pipeline_exercise.sh, section 4k).
+puts Foo.pm
+
+class Foo
+  macro pm
+    3
+  end
+
+  def self.pm
+    4
+  end
+end

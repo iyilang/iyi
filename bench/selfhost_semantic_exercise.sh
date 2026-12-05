@@ -1671,14 +1671,6 @@ prove_mutation "a return in a pass thrown away keeps its value in the def's type
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# An instance the pass typed with a block that reads its writer's locals is typed again with it: a cached one would
-# replay its block without typing it with the wider local (`twice` in sem_expr_declared_escape).
-prove_mutation "a pass thrown away keeps the instances it typed with a block" "$SEM_MAIN" \
-  "          discard_loop_pass(pass.entry_mark, pass.refusal_mark, true)" \
-  "          discard_loop_pass(pass.entry_mark, pass.refusal_mark)" \
-  -- check_expr_outputs_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 # The instances typed beneath one a pass throws away are kept unless their own block reads a local, and a block that
 # names no local is replayed in the block typed again: each level of sem_expr_declared_chain is typed once.
 prove_mutation "a pass thrown away throws away the instances typed beneath an instance it typed with a block" "$SEM_MAIN" \

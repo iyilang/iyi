@@ -3513,8 +3513,9 @@ pub class MainVisitor < TypeNodeHost
         settled_refusal = kept_to > pass.refusal_mark
         if widened && !settled_refusal && pass.passes < 32
           # The pass is thrown away with what it added to storage, returns, breaks and nexts, and with each instance
-          # it typed whose block reads a local of its writer: reused, it would replay the block without typing it
-          # again with the wider types. Every other instance is kept, so a callee is typed once.
+          # it typed whose block reads a local of its writer: the next pass types that call again, and the instance
+          # typed with the narrower locals must not stay among the typed instances. Every other instance is kept, so
+          # a callee is typed once.
           discard_loop_pass(pass.entry_mark, pass.refusal_mark, true)
           undo_settle_writes(pass.undo_mark)
           @vars = pass.vars.dup

@@ -3202,7 +3202,11 @@ prove_broken "an encapsulation key that fails the modulus check answered with in
 prove_broken "a HelloRetryRequest for secp256r1 whatever the groups" "FAIL hrr " \
   '    preferred.find { |group| @groups.includes?(group) } || 0' '    TlsConnection::GROUP_SECP256R1' server
 prove_broken "the server's secp256r1 share not its key's" "FAIL p256-share " \
-  '      public = ephemeral.public_point' '      public = ec_ephemeral(group).public_point' server
+  '      public = ephemeral.public_point
+    end
+    @named_group = group_name(group)' '      public = ec_ephemeral(group).public_point
+    end
+    @named_group = group_name(group)' server
 prove_broken "a secp384r1 share passed over" "FAIL p384-share " \
   '      elsif group == GROUP_SECP384R1
         p384 = key' '' server

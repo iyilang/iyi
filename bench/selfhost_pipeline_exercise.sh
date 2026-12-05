@@ -1815,8 +1815,10 @@ fi
 # A require a macro writes in a body. Hosted refuses both fixtures (can't require inside type declarations; can't
 # require inside def). pipeline_require_again_impl requires r in an impl body and again at the top level: the port
 # has no place for a require in a body (loader.iyi body_loads), and placing r at the second require built abrZ, so
-# it refuses r by name. pipeline_require_in_def has the require in a def body: the port refuses it with hosted's
-# sentence (inline_macros.iyi splice_inline_sites); without that it reached lower and failed there on the Require.
+# it refuses r by name. pipeline_require_in_def has the require in a def body: the port parses the expansion as the
+# def's body, as hosted does, and its parser refuses the require there with hosted's sentence at the expansion's
+# line and column (inline_macros.iyi expand_inline_macro); without that it reached lower and failed there on the
+# Require.
 # require_body_refusal TOOL FIXTURE PATTERN: 0 when TOOL refuses FIXTURE, writes nothing and says PATTERN (an ERE);
 # 1 when it writes the executable or refuses with another sentence; 2 otherwise.
 require_body_refusal() {
@@ -1838,7 +1840,7 @@ require_body_mutation() {
   require_body_refusal "$WORK/req_tool$EXE" "$@"
 }
 REQ_IMPL_PATTERN="^iyi-compile-native: declarations: can't run .*pipeline_require_again/r\.iyi's top-level code where hosted runs it: .*pipeline_require_again_impl\.iyi requires \"\./pipeline_require_again/r\" inside a class or module body"
-REQ_DEF_PATTERN="^iyi-compile-native: bodies: can't require inside def$"
+REQ_DEF_PATTERN="^iyi-compile-native: bodies: Syntax error in .*pipeline_require_in_def\.iyi:2:5: can't require inside def$"
 req_baseline=1
 for spec in "pipeline_require_again_impl|can't require inside type declarations|$REQ_IMPL_PATTERN" \
   "pipeline_require_in_def|can't require inside def|$REQ_DEF_PATTERN"; do
@@ -1865,7 +1867,7 @@ if [ "$req_baseline" -eq 1 ]; then
     '          unless placed.has_key?(fn) || imported.has_key?(fn)' \
     -- require_body_mutation pipeline_require_again_impl "$REQ_IMPL_PATTERN" || status=1
   prove_mutation "a require a macro writes in a def body is placed" "$REPO/src/compiler/semantic/inline_macros.iyi" \
-    '      raise "can'\''t require inside def" if finder.found' '      nil' \
+    '  parser.def_nest = 1 if in_def' '  nil' \
     -- require_body_mutation pipeline_require_in_def "$REQ_DEF_PATTERN" || status=1
 else
   echo "  INVALID: the require-in-a-body mutations have no passing baseline" >&2

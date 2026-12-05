@@ -43,7 +43,7 @@ src/compiler/command/daemon.iyi 133
 src/compiler/command/daemon.iyi@darwin 141
 src/compiler/command/driver.iyi 249
 src/compiler/command/execute.iyi 11
-src/compiler/compiler.iyi 49
+src/compiler/compiler.iyi 56
 src/compiler/exception_handlers.iyi 12
 src/compiler/foundation/enums.iyi 8
 src/compiler/foundation/errors.iyi 12
@@ -89,7 +89,7 @@ src/compiler/llvm/module.iyi 0
 src/compiler/llvm/pass_manager.iyi 0
 src/compiler/llvm/target.iyi 0
 src/compiler/llvm/values.iyi 0
-src/compiler/loader.iyi 89
+src/compiler/loader.iyi 93
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
@@ -214,7 +214,7 @@ src/compiler/semantic/instance_vars.iyi 82
 src/compiler/semantic/lib_call.iyi 37
 src/compiler/semantic/literal_expander.iyi 68
 src/compiler/semantic/macro_bindings.iyi 9
-src/compiler/semantic/main_visitor.iyi 599
+src/compiler/semantic/main_visitor.iyi 611
 src/compiler/semantic/match.iyi 58
 src/compiler/semantic/math_interpreter.iyi 63
 src/compiler/semantic/method_lookup.iyi 31
@@ -226,13 +226,13 @@ src/compiler/semantic/share.iyi 61
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 184
-src/compiler/semantic/top_level.iyi 874
+src/compiler/semantic/top_level.iyi 899
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 59
 src/compiler/stage1.iyi 4
-src/compiler/syntax/ast.iyi 1587
+src/compiler/syntax/ast.iyi 1589
 src/compiler/syntax/lexer.iyi 166
 src/compiler/syntax/parser.iyi 376
 src/compiler/syntax/token.iyi 285
@@ -242,7 +242,7 @@ src/compiler/tools/bind.iyi 133
 src/compiler/tools/compile.iyi 0
 src/compiler/tools/compile_native.iyi 14
 src/compiler/tools/format.iyi 3
-src/compiler/tools/formatter.iyi 262
+src/compiler/tools/formatter.iyi 263
 src/compiler/tools/ir.iyi 0
 src/compiler/tools/ir_core.iyi 22
 src/compiler/tools/ir_opt.iyi 13

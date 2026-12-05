@@ -42,7 +42,7 @@ src/compiler/codegen/codegen.iyi 258
 src/compiler/command/daemon.iyi 79
 src/compiler/command/driver.iyi 204
 src/compiler/command/execute.iyi 11
-src/compiler/compiler.iyi 41
+src/compiler/compiler.iyi 48
 src/compiler/exception_handlers.iyi 13
 src/compiler/foundation/enums.iyi 12
 src/compiler/foundation/errors.iyi 13
@@ -89,7 +89,7 @@ src/compiler/llvm/module.iyi 0
 src/compiler/llvm/pass_manager.iyi 0
 src/compiler/llvm/target.iyi 0
 src/compiler/llvm/values.iyi 0
-src/compiler/loader.iyi 69
+src/compiler/loader.iyi 71
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
@@ -210,7 +210,7 @@ src/compiler/semantic/instance_vars.iyi 95
 src/compiler/semantic/lib_call.iyi 39
 src/compiler/semantic/literal_expander.iyi 71
 src/compiler/semantic/macro_bindings.iyi 9
-src/compiler/semantic/main_visitor.iyi 545
+src/compiler/semantic/main_visitor.iyi 557
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 74
 src/compiler/semantic/method_lookup.iyi 32
@@ -222,7 +222,7 @@ src/compiler/semantic/share.iyi 72
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150
 src/compiler/semantic/spawn_placement.iyi 228
-src/compiler/semantic/top_level.iyi 870
+src/compiler/semantic/top_level.iyi 892
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197
@@ -238,7 +238,7 @@ src/compiler/tools/bind.iyi 102
 src/compiler/tools/compile.iyi 0
 src/compiler/tools/compile_native.iyi 14
 src/compiler/tools/format.iyi 0
-src/compiler/tools/formatter.iyi 288
+src/compiler/tools/formatter.iyi 289
 src/compiler/tools/ir.iyi 0
 src/compiler/tools/ir_core.iyi 22
 src/compiler/tools/ir_opt.iyi 13

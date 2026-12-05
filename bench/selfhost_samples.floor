@@ -62,7 +62,7 @@ samples/iyi/basics.iyi@windows-x86_64	same
 samples/iyi/calc.iyi@windows-x86_64	same
 samples/iyi/collections.iyi@windows-x86_64	same
 samples/iyi/config.iyi@windows-x86_64	same
-samples/iyi/cores.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::WSABuf.new' with type
+samples/iyi/cores.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet
 samples/iyi/derive.iyi@windows-x86_64	same
 samples/iyi/enums.iyi@windows-x86_64	same
 samples/iyi/errors.iyi@windows-x86_64	same
@@ -79,7 +79,7 @@ samples/iyi/io.iyi@windows-x86_64	same
 samples/iyi/modules.iyi@windows-x86_64	same
 samples/iyi/sessions.iyi@windows-x86_64	same
 samples/iyi/shapes.iyi@windows-x86_64	same
-samples/iyi/socket.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::PollFd.new' with type
+samples/iyi/socket.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet
 samples/iyi/std_iterator.iyi@windows-x86_64	same
 samples/iyi/std_text.iyi@windows-x86_64	same
 samples/iyi/std_time.iyi@windows-x86_64	same

@@ -1228,6 +1228,12 @@ prove_mutation "a def inherited through a generic superclass is named without it
 prove_mutation "a yielding def replaces a non-yielding one of the same parameters" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return false unless DeclarationOrder.yields?(a) == DeclarationOrder.yields?(b)' '    nil' -- fixture_mutant_check lower_new_block_overload \
   src/compiler/semantic/main_visitor.iyi "^no overload matches '(Blk\\(Int32\\)|Box)\\.new' with type Int32\$" || status=1
+# Base and Box(Int32) (`Box(T) < Base`, lower_generic_merge_box) merge into Base+ because a generic class instance is as
+# deep as its generic class (hosted delegates depth to it); at depth 0 they stay a union and the call on them is
+# lowered as a union dispatch.
+prove_mutation "a generic class instance is at depth 0 in the merge" "$REPO/src/compiler/types/merge.iyi" \
+  '      return class_depth(t.as(GenericClassInstanceType).generic_type)' '      return 0' \
+  -- fixture_mutant_check lower_generic_merge_box || status=1
 
 nested_case_block_check() {
   "$IYI" build -o "$WORK_NATIVE/nested-case-port$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/nested-case.build.log" 2>&1 || { cat "$WORK/nested-case.build.log"; return 2; }

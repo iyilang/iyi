@@ -1,0 +1,15 @@
+# A checked `*` of Int8 by UInt32 that overflows must raise: a negative product below the signed minimum (Int8 -1 * 129).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+def multiply(a : Int8, b : UInt32) : Int8
+  a * b
+end
+
+multiply(-1_i8, 129_u32)
+LibC.exit(0)

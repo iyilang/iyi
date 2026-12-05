@@ -399,6 +399,16 @@ prove_mutation "a by-value pointer_set copies the destination" "$REPO/src/compil
   pending_visit_node("primitive #{name} (hosted codegen_primitive, primitives.cr)")' -- lower_primitives_check || status=1
 prove_mutation "checked addition returns its overflow bit" "$REPO/src/compiler/lower/primitives.iyi" \
   "  pair[0]" "  pair[1]" -- lower_primitives_check || status=1
+prove_mutation "a mixed-sign checked * multiplies as one signedness" "$REPO/src/compiler/lower/primitives.iyi" \
+  "    return mul_signed_unsigned_with_overflow(low, t1, t2, p1, p2)" "    return mul_same_signedness_with_overflow(low, t1, t2, p1, p2)" -- lower_primitives_check || status=1
+prove_mutation "an unsigned-by-signed checked * ignores a zero left operand" "$REPO/src/compiler/lower/primitives.iyi" \
+  "  raise_overflow_cond(low, low.builder.build_and(nonzero, negative))" "  raise_overflow_cond(low, negative)" -- lower_primitives_check || status=1
+prove_mutation "a signed-by-unsigned checked * drops the negative bound" "$REPO/src/compiler/lower/primitives.iyi" \
+  "  max_result = low.builder.add(signed_max_const(low, t1), low.builder.zext(negative, t1.ir))" "  max_result = signed_max_const(low, t1)" -- lower_primitives_check || status=1
+prove_mutation "a signed-by-unsigned checked * does not negate back" "$REPO/src/compiler/lower/primitives.iyi" \
+  "  low.builder.select(negative, minus_tmp, tmp)" "  low.builder.select(negative, tmp, minus_tmp)" -- lower_primitives_check || status=1
+prove_mutation "the 128-bit signed maximum is the unsigned one" "$REPO/src/compiler/lower/primitives.iyi" \
+  "    return low.builder.const_wide(t.ir, Int64::MAX, 0_i64 &- 1_i64)" "    return low.builder.const_wide(t.ir, 0_i64 &- 1_i64, 0_i64 &- 1_i64)" -- lower_primitives_check || status=1
 prove_mutation "an acquire atomic load is sequentially consistent" "$REPO/src/compiler/lower/primitives.iyi" \
   '  when "acquire"                 then Ordering::Acquire' '  when "acquire"                 then Ordering::SeqCst' -- lower_primitives_check || status=1
 prove_mutation "a release atomic store is sequentially consistent" "$REPO/src/compiler/lower/primitives.iyi" \

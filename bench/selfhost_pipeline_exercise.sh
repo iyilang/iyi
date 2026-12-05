@@ -1427,7 +1427,7 @@ echo "== 4k. Declarations in the order hosted reads the program, and R-3"
 # other file, and replacing none. Each fixture below exits with a status only that order gives (its header says why);
 # sections 2 and 3b hold them as rows. Here each is held to that status on this host's own target, so the mutations
 # below are caught on Linux as on darwin.
-DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125 lower_macro_type_subclass:118"
+DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125 lower_macro_type_subclass:118 lower_macro_type_generic:236"
 DECL_TARGET=()
 [ "$CAN_RUN_ELF" -eq 1 ] && DECL_TARGET=(--target "$LINUX_TARGET")
 # decl_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE for this host and it exits STATUS; 1 when the tool refuses
@@ -1670,6 +1670,16 @@ if [ "$decl_baseline" -eq 1 ]; then
   prove_mutation "a macro def's self restriction names the subclass while its copy is looked up" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      @self_restrictions[match.definition.node_id] = base if match.definition.macro_def' '      nil' \
     -- decl_mutation lower_macro_type_subclass 118 || status=1
+  # A generic instance's copy goes on its generic type once the walk is done, where Box(UInt8)'s `@type.methods` sees
+  # it; put on the instance, or not put anywhere, Box's methods stay 1. (Adding each copy during the walk instead of
+  # after it changes no program here: only another instance of the same generic could find an earlier copy as its
+  # own, and it would take that copy instead of a new one, which expands for its receiver all the same.)
+  prove_mutation "a generic instance's macro-def copy is put on the instance, not its generic type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    change_owner = subtype.as(GenericInstanceType).generic_type if subtype.is_a?(GenericInstanceType)' '    nil' \
+    -- decl_mutation lower_macro_type_generic 236 || status=1
+  prove_mutation "the macro-def copies are not added to their subtypes after the walk" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    copies.each { |copy| copy[0].add_def(copy[1]) }' '    nil' \
+    -- decl_mutation lower_macro_type_generic 236 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2
   status=1

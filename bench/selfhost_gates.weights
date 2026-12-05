@@ -33,6 +33,11 @@
 # on a shard whose other gates ran at 1.0 to 1.55 times their weights). Their
 # darwin and windows seconds are estimates until a run measures them: that
 # gate's seconds there, in the halves' Linux shares.
+#
+# selfhost_lower_core_1 and selfhost_lower_core_2 are selfhost_lower_core_exercise cut in two. Its Linux median is
+# 3,847 s on an ordinary runner (the median of eight CI runs near c202, PR #298's analysis). Each half repeats the
+# shared setup, so each half is estimated at 0.6 of that until a run measures it. Their darwin and windows seconds
+# are estimates too: 0.6 of the parent's darwin 532, and of PR #298's Windows median of 6,683.
 
 native_amd64_codegen_exercise 404              # linux 403.9: run 46347826920 job 141614801303; darwin 7, windows 33
 native_asm_exercise 22                         # linux 21.6: run 46347826920 job 141614801361; darwin 14, windows 52
@@ -86,7 +91,8 @@ selfhost_lower_asm_exercise 70                 # linux 69.0: run 46323532423 job
 selfhost_lower_calls_exercise 1627             # linux 1626.6: run 46323532423 job 141537587734; darwin 707, windows 2776
 selfhost_lower_cast_exercise 478               # linux 477.8: run 46347826920 job 141614801349; darwin 172, windows 780
 selfhost_lower_closure_exercise 437            # linux 436.4: run 46347826920 job 141614801303; darwin 152, windows 466 local, passing (not a CI run)
-selfhost_lower_core_exercise 1458              # linux 1458.0: run 46323532423 job 141537587752; darwin 532, windows 2720
+selfhost_lower_core_1_exercise 2309            # linux 2309: estimate, 0.6 x 3847 (see the header); darwin 319, windows 4010 (estimates)
+selfhost_lower_core_2_exercise 2309            # linux 2309: estimate, 0.6 x 3847 (see the header); darwin 319, windows 4010 (estimates)
 selfhost_lower_ensure_exercise 173             # linux 172.7: run 46347826920 job 141614801294; darwin 64, windows 195
 selfhost_lower_gc_barrier_exercise 55          # linux 54.0: run 46323532423 job 141537587713; darwin 17, windows 80
 selfhost_lower_gc_table_exercise 67            # linux 66.4: run 46323532423 job 141537587844; darwin 25, windows 98

@@ -102,7 +102,8 @@ selfhost_lower_asm_exercise 2705
 selfhost_lower_calls_exercise 2699
 selfhost_lower_cast_exercise 2700
 selfhost_lower_closure_exercise 2859
-selfhost_lower_core_exercise 2702
+selfhost_lower_core_1_exercise 2702
+selfhost_lower_core_2_exercise 2702
 selfhost_lower_ensure_exercise 2701
 selfhost_lower_gc_barrier_exercise 2778
 selfhost_lower_gc_table_exercise 5116

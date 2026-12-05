@@ -839,7 +839,7 @@
   never takes is not lowered and the module is the hosted one. Fixture:
   `lower_case_exhaustive_dead`; a transitive dead-branch probe; broken
   copies in `bench/selfhost_semantic_exercise.sh` and
-  `bench/selfhost_lower_core_exercise.sh`.
+  `bench/selfhost_lower_core_1_exercise.sh` and `bench/selfhost_lower_core_2_exercise.sh`.
 
 - **A port pass that runs after the files are visited reads each name with
   the imports of the file that wrote it.** A `&.` block took no location, so
@@ -937,6 +937,18 @@
   and the siblings shards) run on GitHub's macos-15 unless the repository
   variable `DARWIN_DEBUG_JOBS_ON_MACS` is `true`. Each gate's verdict line
   carries its `seconds=`.
+
+- **The lowering core's gate runs as two gates.** A train3 Linux job was
+  canceled at its limit while `bench/selfhost_lower_core_exercise.sh` was
+  the only gate assigned to its second lane (run 47292162549, job
+  144903896586). The first part,
+  `bench/selfhost_lower_core_1_exercise.sh`, holds the fixture comparison,
+  the module floor and the earlier mutation checks. The second part,
+  `bench/selfhost_lower_core_2_exercise.sh`, holds the rest. They share
+  `bench/lib/selfhost_lower_core.sh`. The original 274 mutation call sites
+  remain in order, 121 in the first part and 153 in the second. Only the
+  first writes `bench/selfhost_lower_core_module.floor`. The scheduling
+  weights are estimates until CI measures the two parts.
 
 - **The Linux and Windows self-host shards run two gates at a time, within a
   memory limit (#296).** `SELFHOST_LANES=N` runs a shard's gates N at a time

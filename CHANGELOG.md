@@ -4,6 +4,23 @@
 
 ### Added
 
+- **std/mldsa: ML-DSA (FIPS 204), the post-quantum signature, in iyi.**
+  ML-DSA-44, ML-DSA-65 and ML-DSA-87: key generation from a 32-byte seed
+  (Algorithm 6), the key read back from its 2,560, 4,032 or 4,896 bytes
+  and checked (a coefficient of s1 or s2 out of range, a tr or t0 the rest of
+  the key does not compute), signing with a context, hedged or
+  deterministic (Algorithms 2 and 7), and verification (Algorithms 3 and 8).
+  It imports std/digest's SHAKE128 and SHAKE256 and nothing else.
+  `bench/std_mldsa_exercise.sh` holds it to a subset of NIST's ACVP vectors
+  (`bench/std_mldsa_fixture`: key generation, signing on the external and
+  internal interfaces, deterministic and hedged, and verification with its
+  modified-signature cases), plain and `--release`, and to Python's
+  `cryptography`, each side's keys signed by and verified under the other's,
+  and a copy of the module with one rounding constant changed is caught at
+  the first ACVP signature. Not yet: X.509 and TLS 1.3 carrying ML-DSA keys and
+  signatures, SLH-DSA (FIPS 205), a timing measurement of the signing path,
+  and the pre-hash interface (HashML-DSA).
+
 - **An x86_64 Linux program the native backend builds may call a small C
   subset, still with no libc** (decided by the owner, 2026-12-01).
   `src/compiler/native/rt/libc_linux_x86_64.ir` holds `exit`, `malloc`,

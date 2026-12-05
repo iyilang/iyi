@@ -521,6 +521,9 @@ pub class MainVisitor < TypeNodeHost
   # Set while a definition-site probe (definition_typing.iyi) is typed: a top-level statement the top-level pass
   # never saw, so a macro its call names is one hosted's main pass meets unexpanded (expand_macro).
   @in_definition_probe = false
+  # The type `self` names in a def's restrictions while a virtual dispatch copies a macro def onto a subtype, by def
+  # node id (hosted Def#self_restriction_type, set around the copy's lookup in method_lookup.cr:534-567).
+  @self_restrictions : Hash(UInt64, Type) = Hash(UInt64, Type).new
   # The instantiations whose body typing is in progress, by key (receiver, def
   # name, argument types). A key typed again is a recursive call: it takes the
   # declared return type, or is refused. Shared with a fun body's visitor.
@@ -4683,7 +4686,7 @@ pub class MainVisitor < TypeNodeHost
           instance = owner.as(MetaclassType).instance_type
           match_owner = instance if instance.is_a?(GenericInstanceType)
         end
-        attempt = CallMatch.attempt(type_node_system(@program), signature, definition, match_owner, defining, true)
+        attempt = CallMatch.attempt(type_node_system(@program), signature, definition, match_owner, defining, true, @self_restrictions[definition.node_id]?)
         @current_type = old_type
         @program.current_imports = old_imports
         @program.current_import_defs = old_defs
@@ -7089,7 +7092,7 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       if copies_macro_defs && found.empty?
-        found = copy_macro_def_arms(node, lookup_subtype, owner, infer_class_vars, copies)
+        found = copy_macro_def_arms(node, lookup_subtype, owner, infer_class_vars, copies, base, base_matches)
         if message = found.error
           refuse_call(node, message)
           return nil
@@ -7129,9 +7132,15 @@ pub class MainVisitor < TypeNodeHost
   # The arms of *node* on *subtype* through its parents, each def copied with the
   # subtype as its owner (hosted cloned_def.owner = subtype_lookup) and recorded
   # in *copies*, to be added once the virtual walk is done. A generic instance's
-  # copy goes onto its generic type, where the instance's lookup finds it.
-  def copy_macro_def_arms(node : Call, subtype : Type, owner : Type, infer_class_vars : Bool, copies : Array({ModuleType, Def})) : Matches
+  # copy goes onto its generic type, where the instance's lookup finds it. During
+  # that lookup `self` in a restriction of a base macro def names *base*, not the
+  # subtype (hosted method_lookup.cr:534-541, 566).
+  def copy_macro_def_arms(node : Call, subtype : Type, owner : Type, infer_class_vars : Bool, copies : Array({ModuleType, Def}), base : Type, base_matches : Matches) : Matches
+    base_matches.matches.each do |match|
+      @self_restrictions[match.definition.node_id] = base if match.definition.macro_def
+    end
     full = lookup_call_arms(subtype, owner, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
+    base_matches.matches.each { |match| @self_restrictions.delete(match.definition.node_id) }
     return full if full.error
     change_owner = subtype
     change_owner = subtype.as(GenericInstanceType).generic_type if subtype.is_a?(GenericInstanceType)

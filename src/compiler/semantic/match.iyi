@@ -125,8 +125,9 @@ pub class CallMatch
     finder.found
   end
 
-  # A lookup that already checked the block can reuse that result for this attempt.
-  def self.attempt(ts : TypeSystem, signature : CallSignature, definition : Def, owner : Type, defining : ModuleType, block_checked : Bool = false) : MatchAttempt
+  # A lookup that already checked the block can reuse that result for this attempt. A *self_type* is what `self` in a
+  # restriction names instead of the receiver (hosted MatchContext#self_restriction_type, method_lookup.cr:149).
+  def self.attempt(ts : TypeSystem, signature : CallSignature, definition : Def, owner : Type, defining : ModuleType, block_checked : Bool = false, self_type : Type? = nil) : MatchAttempt
     free_names = [] of String
     if definition.free_vars
       free_names = definition.free_vars.as(Array(String))
@@ -222,7 +223,7 @@ pub class CallMatch
       arg_type = signature.arg_types[i]
       written = arg.restriction
       if written && FreeBindings.mentions?(written.as(ASTNode), match_free)
-        answer = ArgRestriction.restrict_argument(ts, defining, written.as(ASTNode), arg_type, owner, match_free, bound)
+        answer = ArgRestriction.restrict_argument(ts, defining, written.as(ASTNode), arg_type, owner, match_free, bound, self_type)
         if answer.error
           return MatchAttempt.failed(answer.error.to_s)
         end
@@ -234,7 +235,7 @@ pub class CallMatch
         i += 1
         next
       end
-      restriction = ArgRestriction.of_bound(ts, defining, arg, owner, bound)
+      restriction = ArgRestriction.of_bound(ts, defining, arg, owner, bound, self_type)
       if restriction.error
         return MatchAttempt.failed(restriction.error.to_s)
       end
@@ -248,7 +249,7 @@ pub class CallMatch
         # its written restriction (iyi/semantic/restrictions.cr:1185-1277).
         # The literal itself retains its inferred element type.
         if restricted.nil? && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)
-          generic_match = ArgRestriction.restrict_argument(ts, defining, written.as(Generic), arg_type, owner, match_free, bound)
+          generic_match = ArgRestriction.restrict_argument(ts, defining, written.as(Generic), arg_type, owner, match_free, bound, self_type)
           return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
           restricted = generic_match.type
         end
@@ -273,7 +274,7 @@ pub class CallMatch
 
     if splat && splat_restriction && splat_restriction.is_a?(Splat)
       splat_tuple = ts.tuple_of(splat_types)
-      found = ArgRestriction.lookup_free(ts, defining, splat_restriction.as(Splat).exp, owner, bound)
+      found = ArgRestriction.lookup_free(ts, defining, splat_restriction.as(Splat).exp, owner, bound, self_type)
       if found.is_a?(LookupError)
         return MatchAttempt.failed(found.as(LookupError).message)
       end
@@ -287,7 +288,7 @@ pub class CallMatch
       while i < given
         element = signature.arg_types[i]
         if element_restriction
-          allowed_found = ArgRestriction.of_bound(ts, defining, definition.args[splat.as(Int32)], owner, bound)
+          allowed_found = ArgRestriction.of_bound(ts, defining, definition.args[splat.as(Int32)], owner, bound, self_type)
           if allowed_found.error
             return MatchAttempt.failed(allowed_found.error.to_s)
           end
@@ -295,7 +296,7 @@ pub class CallMatch
           if allowed
             restricted = ts.restrict(element, allowed.as(Type))
             if restricted.nil? && splat_restriction.is_a?(Generic) && element.is_a?(GenericInstanceType)
-              generic_match = ArgRestriction.restrict_argument(ts, defining, splat_restriction.as(Generic), element, owner, match_free, bound)
+              generic_match = ArgRestriction.restrict_argument(ts, defining, splat_restriction.as(Generic), element, owner, match_free, bound, self_type)
               return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
               restricted = generic_match.type
             end
@@ -324,7 +325,7 @@ pub class CallMatch
         return MatchAttempt.none if splat && index == splat.as(Int32)
         return MatchAttempt.none if mandatory[index]
         mandatory[index] = true
-        restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound)
+        restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type)
         if restriction.error
           return MatchAttempt.failed(restriction.error.to_s)
         end
@@ -335,7 +336,7 @@ pub class CallMatch
           restricted = allowed.as(Type) if named_arg.type.is_a?(NoReturnType)
           written_named = definition.args[index].restriction
           if restricted.nil? && written_named.is_a?(Generic) && value.is_a?(GenericInstanceType)
-            generic_match = ArgRestriction.restrict_argument(ts, defining, written_named.as(Generic), value, owner, match_free, bound)
+            generic_match = ArgRestriction.restrict_argument(ts, defining, written_named.as(Generic), value, owner, match_free, bound, self_type)
             return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
             restricted = generic_match.type
           end

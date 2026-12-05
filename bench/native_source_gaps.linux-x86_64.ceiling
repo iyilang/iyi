@@ -4,7 +4,7 @@
 # longer finds is printed as a ratchet.
 # Measured on linux-x86_64 (tev) at 56d106437.
 compile_pointers iyi-compile-native: bodies: undefined method 'value' for Pointer(Int32)
-compile_require_body_refused iyi-compile-native: declarations: can't run <repo>/bench/fixtures/compile_require_body/r.iyi's top-level code where hosted runs it: <repo>/bench/fixtures/compile_require_body/m.iyi requires "./r" inside a class or module body (below a file's `module` line, every line after its leading requires and imports is the module's body), or a `{% for %}` or another macro construct other than a top-level `{% if %}` branch, and the port runs a required file's code only at a require written at the top level or in a top-level `{% if %}` branch
+compile_require_body_refused iyi-compile-native: declarations: can't run <repo>/bench/fixtures/compile_require_body/r.iyi's top-level code where hosted runs it: <repo>/bench/fixtures/compile_require_body/m.iyi requires "./r" inside a class or module body (below a file's `module` line, every line after its leading requires and imports is the module's body), or a `{% for %}` or another macro construct other than a top-level `{% if %}` branch, and the port runs a required file's code only at a require written at the top level or in a top-level `{% if %}` branch, and only at the one that loads it first (hosted runs nothing at a later require of the same file)
 cg_call_on_call iyi-compile-native: bodies: undefined method 'bytesize' for String
 cg_closures iyi-compile-native: bodies: undefined method 'call' for Proc(Int32, Int32)
 cg_float_arith iyi-compile-native: bodies: undefined method '+' for Float64

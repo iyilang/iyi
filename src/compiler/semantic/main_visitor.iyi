@@ -1061,8 +1061,8 @@ pub class MainVisitor < TypeNodeHost
     TypeQueries.virtual_type(@program.lookup_type_node(node, @current_type))
   end
 
-  # iyi: a class variable that is replaced keeps the @[ThreadLocal] flag of the one it replaces
-  # (hosted types.cr 1265: var.thread_local = class_var.thread_local?).
+  # iyi: a class variable that is replaced keeps the @[ThreadLocal] flag of the one it replaces (hosted
+  # MetaTypeVar#thread_local?: an inherited copy is thread-local exactly when its origin is, ast.cr iyi_copy_of).
   def replace_class_var(mod_type : ModuleType, name : String, mv : MetaTypeVar) : Nil
     if old = mod_type.class_vars[name]?
       mv.thread_local = old.thread_local

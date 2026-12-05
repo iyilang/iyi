@@ -16,7 +16,7 @@ the client's Finished and echoing `echo:` and what the client sent, so a
 client whose Finished is wrong is answered with an alert and no echo.
 
 Written for this one purpose over Python's cryptography: the key schedule,
-the record layer and the messages of RFC 8446, no more than the scenarios
+the record layer and the messages of RFC 9846, no more than the scenarios
 use, and for two scenarios a whole TLS 1.2 handshake over the scripted
 client's PRF and records. Not a TLS server for anything else.
 """
@@ -159,10 +159,16 @@ SCENARIOS = {
     "hybrid-long-ct": "an X25519MLKEM768 share of 1121 bytes",
     "hybrid-bad-ct": "an X25519MLKEM768 ciphertext of random bytes: the client's secret is its implicit rejection's",
     "hybrid-zero-x25519": "an X25519MLKEM768 share whose X25519 key is of small order",
+    "p256-short-share": "SecP256r1MLKEM768 ServerHello one byte short",
+    "p256-long-share": "SecP256r1MLKEM768 ServerHello one byte long",
+    "p256-bad-point": "SecP256r1MLKEM768 ServerHello with an invalid point",
+    "p384-short-share": "SecP384r1MLKEM1024 ServerHello one byte short",
+    "p384-long-share": "SecP384r1MLKEM1024 ServerHello one byte long",
+    "p384-bad-point": "SecP384r1MLKEM1024 ServerHello with an invalid point",
     "hrr-hybrid": "a HelloRetryRequest for X25519MLKEM768, whose share was sent",
 }
 
-# X25519MLKEM768 (draft-ietf-tls-ecdhe-mlkem): cryptography has ML-KEM
+# X25519MLKEM768 (RFC 10024): cryptography has ML-KEM
 # from 48 on, over an OpenSSL that has it. Without it the scenario that
 # completes a hybrid handshake is not served (main writes WORKDIR/mlkem
 # when it is), and the refusals, which need no ML-KEM, still are.
@@ -542,6 +548,22 @@ class Conn:
         elif s == "sh-wrong-group":
             mine = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
             e += ext(51, b"\x00\x17" + struct.pack(">H", 65) + mine)
+        elif s in ("p256-short-share", "p256-long-share", "p256-bad-point",
+                   "p384-short-share", "p384-long-share", "p384-bad-point"):
+            wide = s.startswith("p384")
+            group, curve, ct_size = (0x11ed, ec.SECP384R1(), 1568) if wide else (0x11eb, ec.SECP256R1(), 1088)
+            client_share = dict(key_shares(exts)).get(group)
+            assert client_share is not None and len(client_share) == (1665 if wide else 1249)
+            point = ec.generate_private_key(curve).public_key().public_bytes(
+                serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+            if s.endswith("bad-point"):
+                point = b"\x04" + bytes(len(point) - 1)
+            mine = point + os.urandom(ct_size)
+            if s.endswith("short-share"):
+                mine = mine[:-1]
+            elif s.endswith("long-share"):
+                mine += b"\x00"
+            e += ext(51, struct.pack(">HH", group, len(mine)) + mine)
         elif s.startswith("hybrid") and s != "hybrid-offer":
             # The client's hybrid share is its ML-KEM-768 encapsulation key,
             # then its X25519 key; this side answers the ciphertext, then
@@ -579,6 +601,12 @@ class Conn:
                 time.sleep(0.5)
             return
         self.sock.sendall(record)
+        if s in ("p256-short-share", "p256-long-share", "p256-bad-point",
+                 "p384-short-share", "p384-long-share", "p384-bad-point"):
+            header, body = self.record()
+            assert header[0] == 21 and body == b"\x02\x2f", f"{s}: expected fatal illegal_parameter, got {header.hex()} {body.hex()}"
+            print(f"{s}: received fatal illegal_parameter", flush=True)
+            return
         if s in ("tls12", "no-echo", "suite-unoffered", "zero-share", "compression", "sh-extension", "oversize", "sh-wrong-group",
                  "sh-and-more", "hybrid-short-ct", "hybrid-long-ct", "hybrid-zero-x25519", "hrr-p384-bad") or (psk is not None and s in ("resume-identity", "resume-hash", "resume-no-share")):
             return

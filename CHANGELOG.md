@@ -4,11 +4,27 @@
 
 ### Added
 
+- **std/mlkem: ML-KEM-1024 (FIPS 203).** `MlKem1024` and
+  `MlKem1024PrivateKey` beside ML-KEM-768's, the parameter set CNSA 2.0
+  asks for, over the same K-PKE, which now takes k, du and dv (ML-KEM-768's
+  code and its machine-code checks are unchanged).
+  `bench/std_mlkem1024_exercise.sh` holds it to a subset of NIST's ACVP
+  vectors (key generation, encapsulation, decapsulation with implicit
+  rejection, both key checks), plain and `--release`, and to Python's
+  `cryptography`.
+
 - **ML-DSA certificates and TLS 1.3 authentication.** `std/x509` reads
   and signs RFC 9881 ML-DSA-44, -65 and -87 certificates and PKCS #8
   private keys. `std/tls` offers and verifies their CertificateVerify
   schemes and presents ML-DSA identities in TLS 1.3, including mutual TLS.
   ML-DSA is not used in TLS 1.2.
+
+- **std/tls: RFC 10024 P-curve and ML-KEM hybrid groups.**
+  TLS 1.3 clients and servers support SecP256r1MLKEM768 and
+  SecP384r1MLKEM1024, including HelloRetryRequest and peer key checks.
+  `TlsConfig#groups` chooses the exact client offer; by default the
+  ClientHello sends the same X25519MLKEM768 and X25519 shares as before.
+  The server prefers the three hybrids in `TlsServerConfig#groups` order.
 
 - **std/mldsa: ML-DSA (FIPS 204), the post-quantum signature, in iyi.**
   ML-DSA-44, ML-DSA-65 and ML-DSA-87: key generation from a 32-byte seed

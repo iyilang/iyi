@@ -1,6 +1,6 @@
 module compiler/semantic/match
 
-import compiler/syntax/ast::{ASTNode, Call, Def, Generic, NilLiteral, NumberLiteral, ProcNotation, Splat, Yield}
+import compiler/syntax/ast::{ASTNode, Call, Def, Generic, NilLiteral, NumberLiteral, ProcNotation, Splat, Union, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{GenericClassType, MetaclassType, ModuleType, NoReturnType, SemanticProgram, Type}
 import compiler/semantic/restrictions::{ArgRestriction, FreeBindings}
@@ -242,7 +242,13 @@ pub class CallMatch
       if allowed.nil?
         matched << arg_type
       else
-        restricted = ts.restrict(arg_type, allowed.as(Type))
+        if written.is_a?(Union)
+          alternatives = ArgRestriction.restrict_alternatives(ts, defining, written.as(Union), arg_type, owner, bound)
+          return MatchAttempt.failed(alternatives.error.to_s) if alternatives.error
+          restricted = alternatives.type
+        else
+          restricted = ts.restrict(arg_type, allowed.as(Type))
+        end
         restricted = allowed.as(Type) if arg_type.is_a?(NoReturnType)
         # Hosted GenericInstanceType#restrict compares each type argument against
         # its written restriction (iyi/semantic/restrictions.cr:1185-1277).

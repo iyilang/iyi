@@ -1,8 +1,8 @@
 # QUIC version 1 primitives (RFC 9000 and RFC 9001).
 #
 # Variable-length integers, packet number encoding and reconstruction,
-# transport frames, Initial key derivation, and packet and header protection
-# for AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305.
+# transport frames, Initial key derivation, Retry integrity, and packet and
+# header protection for AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305.
 #
 # Parsing and authentication failures are QuicError values. PacketKeys
 # needs a unique packet number for each packet sealed under a given key.
@@ -283,6 +283,46 @@ pub class PacketKeys
     reserved_mask = (first & 0x80_u8) == 0_u8 ? 0x18_u8 : 0x0c_u8
     return QuicError.new("nonzero protected reserved bits") if (first & reserved_mask) != 0_u8
     PlainPacket.new(number, header, plaintext)
+  end
+end
+
+# RFC 9001 section 5.8: the Retry key and nonce are fixed protocol values,
+# not a secret. They authenticate the packet and original destination ID.
+pub class RetryIntegrity
+  @[SafeReach("fixed protocol value, read only after initialization")]
+  KEY = [0xbe_u8, 0x0c_u8, 0x69_u8, 0x0b_u8, 0x9f_u8, 0x66_u8, 0x57_u8, 0x5a_u8,
+         0x1d_u8, 0x76_u8, 0x6b_u8, 0x54_u8, 0xe3_u8, 0x68_u8, 0xc8_u8, 0x4e_u8]
+
+  @[SafeReach("fixed protocol value, read only after initialization")]
+  NONCE = [0x46_u8, 0x15_u8, 0x99_u8, 0xd3_u8, 0x5d_u8, 0x63_u8, 0x2b_u8, 0xf2_u8,
+           0x23_u8, 0x98_u8, 0x25_u8, 0xbb_u8]
+
+  # `packet` is the Retry packet without its tag.
+  def self.tag(original_id : Array(UInt8), packet : Array(UInt8)) : Array(UInt8) | QuicError
+    return QuicError.new("original destination connection ID is longer than 20 bytes") if original_id.size > 20
+    associated = [original_id.size.to_u8]
+    original_id.each { |byte| associated << byte }
+    packet.each { |byte| associated << byte }
+    result = AesGcm.new(KEY).seal(NONCE, [] of UInt8, associated)
+    Array(UInt8).new(result.bytesize) { |i| result.byte_at(i) }
+  end
+
+  # `packet` includes the 16-byte tag. Authentication is constant time.
+  def self.verify(original_id : Array(UInt8), packet : Array(UInt8)) : Nil | QuicError
+    return QuicError.new("original destination connection ID is longer than 20 bytes") if original_id.size > 20
+    return QuicError.new("Retry packet is shorter than its integrity tag") if packet.size < 16
+    length = packet.size - 16
+    associated = [original_id.size.to_u8]
+    original_id.each { |byte| associated << byte }
+    i = 0
+    while i < length
+      associated << packet[i]
+      i = i + 1
+    end
+    received = Array(UInt8).new(16) { |index| packet[length + index] }
+    result = AesGcm.new(KEY).open(NONCE, received, associated)
+    return QuicError.new("Retry integrity tag does not match") if result.is_a?(AeadError)
+    nil
   end
 end
 

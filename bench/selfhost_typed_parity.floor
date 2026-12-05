@@ -378,8 +378,8 @@ src/std/path.iyi 89
 src/std/png.iyi 117
 src/std/process.iyi 98
 src/std/qpack.iyi 149
-# file shrank: the file holds 74 nodes and every one matches; this row was 341 while the file held more
-src/std/quic.iyi 74
+# file shrank: the file holds 80 nodes and every one matches; this row was 341 while the file held more
+src/std/quic.iyi 80
 src/std/random.iyi 79
 src/std/reference_storage.iyi 15
 src/std/regex.iyi 241

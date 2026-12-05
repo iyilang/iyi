@@ -1,6 +1,6 @@
 # Exercises QUIC version 1 primitives against RFC 9000 and RFC 9001.
 module bench/std_quic_exercise
-import std/quic::{VarInt, PacketNumber, PacketKeys, Frame, QuicError}
+import std/quic::{VarInt, PacketNumber, PacketKeys, RetryIntegrity, Frame, QuicError}
 import std/slice::{Bytes}
 import std/digest::{SHA256}
 
@@ -105,6 +105,18 @@ raise opened.message if opened.is_a?(QuicError)
 check(opened.number == 1_u64 && opened.header == header && opened.payload == String.new(payload), "RFC 9001 A.3 decrypt")
 sealed[sealed.size - 1] = sealed[sealed.size - 1] ^ 1_u8
 check(server.open(sealed, 18).is_a?(QuicError), "altered tag refused")
+retry_without_tag = b("ff000000010008f067a5502a4262b5746f6b656e")
+retry_tag = RetryIntegrity.tag(cid, retry_without_tag)
+raise retry_tag.message if retry_tag.is_a?(QuicError)
+check(retry_tag == b("04a265ba2eff4d829058fb3f0f2496ba"), "RFC 9001 A.4 Retry tag")
+retry_packet = retry_without_tag + retry_tag
+check(RetryIntegrity.verify(cid, retry_packet).nil?, "RFC 9001 A.4 Retry verified")
+bad_retry = retry_packet.dup
+bad_retry[bad_retry.size - 1] = bad_retry[bad_retry.size - 1] ^ 1_u8
+check(RetryIntegrity.verify(cid, bad_retry).is_a?(QuicError), "changed Retry tag refused")
+check(RetryIntegrity.verify(b("8394c8f03e515709"), retry_packet).is_a?(QuicError), "wrong original destination ID refused")
+check(RetryIntegrity.verify(cid, [0_u8]).is_a?(QuicError), "truncated Retry tag refused")
+check(RetryIntegrity.tag(Array(UInt8).new(21, 0_u8), retry_without_tag).is_a?(QuicError), "oversized original destination ID refused")
 chacha = PacketKeys.derive(b("9ac312a7f877468ebe69422748ad00a15443f18203a07d6060f688f30f21632b"), PacketKeys::CHACHA20_POLY1305)
 raise chacha.message if chacha.is_a?(QuicError)
 check(chacha.key == b("c6d98ff3441c3fe1b2182094f69caa2ed4b716b65488960a7a984979fb23e1c8"), "ChaCha key")

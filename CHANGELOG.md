@@ -6,9 +6,9 @@
 
 - **QUIC version 1 primitives (RFC 9000 and RFC 9001).** `std/quic`
   provides variable-length integers, packet numbers, transport frames,
-  Initial key derivation, and AES-GCM or ChaCha20-Poly1305 packet and
-  header protection. Connection state, TLS handshake transport and HTTP/3
-  framing remain to be implemented. The exercise checks RFC packet
+  Initial key derivation, Retry integrity, and AES-GCM or ChaCha20-Poly1305
+  packet and header protection. Connection state, TLS handshake transport and
+  HTTP/3 framing remain to be implemented. The exercise checks RFC packet
   vectors and can compare packet protection against `aioquic`.
 
 - **QPACK field compression (RFC 9204).** `std/qpack` encodes and decodes

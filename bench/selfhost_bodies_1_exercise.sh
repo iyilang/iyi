@@ -6,10 +6,9 @@
 # lines the port prints identically. Its floor (bench/selfhost_bodies.floor) may only
 # rise.
 #
-# This half checks every fixture against its floor, then makes the body checks and
-# mutation proofs up to "a refused body with declared return is cached";
-# bench/selfhost_bodies_2_exercise.sh makes the rest. The two are one gate cut in two
-# for time (bench/lib/selfhost_bodies.sh says why and holds what they share).
+# This part checks every fixture against its floor, then makes the body checks
+# and mutation proofs up to "a refused body with declared return is cached".
+# Parts 2 and 3 make the rest; bench/lib/selfhost_bodies.sh holds their setup.
 #
 #   bash bench/selfhost_bodies_1_exercise.sh
 #

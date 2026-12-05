@@ -1840,7 +1840,11 @@ pub def codegen_is_a(low : Lowerer, node : IsA) : Nil
     return
   end
   tid = type_id_of_value(low, node.obj, obj_val, ot)
-  low.last = match_type_id(low, ot, ct, tid)
+  # Hosted codegen_type_filter matches against the object's type filtered by the restriction (filter_by), so a
+  # union object asks for the members it can hold: `(Type+ | M).is_a?(Meta)`, M a Meta subclass, matches
+  # `(Meta+ | M)`. The ids it accepts are the same as the restriction's.
+  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, ct)
+  low.last = match_type_id(low, ot, filtered || ct, tid)
 end
 
 # Evaluates a cast's operand. For a stored by-value union variable, returns its storage pointer

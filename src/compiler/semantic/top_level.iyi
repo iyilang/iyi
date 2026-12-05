@@ -5,7 +5,7 @@ import compiler/foundation/errors::{refuse_port}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/ast::{ASTNode, Alias, And, Annotation, Arg, Assign, AssocTypeDecl, BoolLiteral, Call, CStructOrUnionDef, ClassDef, ClassVar, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, Generic, ImplDef, Include, ImportDecl, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, ModuleDef, ModuleHeader, Nop, Not, NumberLiteral, Or, Path, Primitive, ProcNotation, Require, Self, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, TypeDef, Union, Var, Visibility, VisibilityModifier}
-import compiler/syntax/ast::{Splat, Underscore, Yield}
+import compiler/syntax/ast::{Splat, Underscore, Yield, MultiAssign, Out, UninitializedVar}
 import compiler/syntax/ast::{HashLiteral, MacroVerbatim, NodeMap, OffsetOf, ProcLiteral, ProcPointer, ReadInstanceVar, RegexLiteral, Rescue}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/transformer::{Transformer}
@@ -2287,6 +2287,10 @@ pub class SemanticProgram < NonGenericModuleType
   # (`Foo.mac`) the declaration pass read in top-level code without finding a macro for it, with the type it is
   # written in. A macro the main pass finds for one of them is defined after the call, which is refused.
   getter late_macro_calls : NodeMap(ModuleType) = NodeMap(ModuleType).new
+  # Hosted TopLevelVisitor's `@vars` (top_level_visitor.cr 2550-2554, 2650-2770, 2972-2997): the locals the
+  # declaration pass has read in top-level code, one list for every file. A macro it expands there is parsed with
+  # them as its locals, so a name among them is a variable in the expansion and any other name is a call.
+  getter top_level_locals : Array(String) = [] of String
 
   # Hosted Program#file_module: the private scope of *filename*, made on first use.
   def file_module(filename : String) : FileModule
@@ -4185,7 +4189,7 @@ pub class TopLevelVisitor < Visitor
     if has_inline
       # Resolve paths in the site's lexical scope, in declaration order.
       lookup = @program.macro_path_lookup(@current_type)
-      node.expressions = splice_inline_sites(node.expressions, @current_type.macro_scope_name, @file || "", @current_type.is_a?(LibType), @program.normalizer, [] of String, nil, @current_type.macro_name_facts, false, lookup, self)
+      node.expressions = splice_inline_sites(node.expressions, @current_type.macro_scope_name, @file || "", @current_type.is_a?(LibType), @program.normalizer, @program.top_level_locals, nil, @current_type.macro_name_facts, false, lookup, self)
     else
       i = 0
       while i < node.expressions.size
@@ -6968,6 +6972,7 @@ pub class TopLevelVisitor < Visitor
     end
     # Hosted type_assign (top_level_visitor.cr:2550-2554, 2609-2611): the value of any assignment but a constant's is
     # read here, for the macro calls in it.
+    declare_local(node.target)
     accept_nested(node.value) unless node.target.is_a?(Path)
     if node.target.is_a?(Path)
       path = node.target.as(Path)
@@ -7002,6 +7007,7 @@ pub class TopLevelVisitor < Visitor
     annotations = @pending_annotations
     @pending_annotations = [] of Annotation
     # Hosted visit(TypeDeclaration) (2730-2743): the value is read here, for its macro calls, unless it is a constant's.
+    declare_local(node.var)
     if (value = node.value) && !node.var.is_a?(Path)
       accept_nested(value)
     end
@@ -7772,7 +7778,15 @@ pub class TopLevelVisitor < Visitor
       named.each { |named_arg| accept_nested(named_arg.value) }
     end
     if block = node.block
+      # Hosted visit(Block) (2977-2997): the block's parameters are locals of its body, and nothing the body
+      # declares is a local after it.
+      locals = @program.top_level_locals
+      before = locals.size
+      block.args.each { |arg| declare_local(arg) }
       accept_nested(block.body)
+      while locals.size > before
+        locals.pop
+      end
     end
     if block_arg = node.block_arg
       accept_nested(block_arg)
@@ -7808,15 +7822,20 @@ pub class TopLevelVisitor < Visitor
     lookup = @program.macro_path_lookup(scope)
     # `@type` names the expansion scope (hosted `macro_scope || @scope || current_type`, semantic_visitor.cr:2124).
     engine = MacroEngine.new(@program.normalizer.macro_flags)
-    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts)
+    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals)
     node.expanded = expanded_ast
     expanded_ast.accept(self)
     expanded_ast
   end
 
-  # Hosted visit(ProcLiteral) (2659-2674): the literal's body is read for its macro calls; the literal declares nothing.
+  # Hosted visit(ProcLiteral) (2659-2674): the literal's parameters are locals while its body is read for its macro
+  # calls, and only those that were locals before stay; the literal declares nothing.
   def visit(node : ProcLiteral) : Bool
+    locals = @program.top_level_locals
+    added = node.def.args.map(&.name).reject { |name| locals.includes?(name) }
+    added.each { |name| locals << name }
     accept_nested(node.def.body)
+    added.each { |name| locals.delete(name) }
     false
   end
 
@@ -7841,6 +7860,42 @@ pub class TopLevelVisitor < Visitor
     node.accept(self)
     @exp_nest = @exp_nest - 1
     nil
+  end
+
+  # A local the declaration pass reads in top-level code (Program#top_level_locals): a variable, or the variable of
+  # a splat target (hosted visit(MultiAssign)). Anything else declares no local.
+  def declare_local(target : ASTNode) : Nil
+    target = target.as(Splat).exp if target.is_a?(Splat)
+    if target.is_a?(Var)
+      locals = @program.top_level_locals
+      name = target.as(Var).name
+      locals << name unless locals.includes?(name)
+    end
+    nil
+  end
+
+  # Hosted visit(UninitializedVar), visit(MultiAssign), visit(Rescue) and visit(Out) (2746-2770, 2955-2976): each
+  # declares its variables before its parts are read.
+  def visit(node : UninitializedVar) : Bool
+    declare_local(node.var)
+    true
+  end
+
+  def visit(node : MultiAssign) : Bool
+    node.targets.each { |target| declare_local(target) }
+    true
+  end
+
+  def visit(node : Rescue) : Bool
+    if name = node.name
+      declare_local(Var.new(name))
+    end
+    true
+  end
+
+  def visit(node : Out) : Bool
+    declare_local(node.exp)
+    true
   end
 
   def visit(node : MacroIf) : Bool

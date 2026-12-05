@@ -1169,15 +1169,15 @@ prove_mutation "a constant's macro call does not fold as its expansion" "$REPO/s
 # top-level pass expands, a macro on a type's path and a receiverless macro alike. The top-level pass expands the calls
 # in `finish`'s expansion (it reads a call's arguments, as hosted); the typing expands those in `typed`'s body.
 prove_mutation "a macro the typing expands reads no constant" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts)' \
-  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, scope_name, facts)' -- fixture_mutant_check lower_macro_const_read \
+  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def)' \
+  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, scope_name, facts, @vars.keys, @current_def)' -- fixture_mutant_check lower_macro_const_read \
   src/compiler/semantic/main_visitor.iyi '^undefined constant (LIMIT|CONST)$' || status=1
 prove_mutation "a macro on a type's path reads constants from the calling scope" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        expansion_scope = macro_scope.as(ModuleType)' '        nil' -- fixture_mutant_check lower_macro_const_read \
   src/compiler/semantic/main_visitor.iyi '^undefined constant LIMIT$' || status=1
 prove_mutation "a statement macro the top-level pass expands reads no constant" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts)' \
-  '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, nil, scope.macro_scope_name, scope.macro_name_facts)' -- fixture_mutant_check lower_macro_const_read \
+  '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals)' \
+  '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, nil, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals)' -- fixture_mutant_check lower_macro_const_read \
   src/compiler/macros/engine.iyi '^undefined constant CONST$' || status=1
 prove_mutation "a macro on a type's path the top-level pass expands reads constants from the calling scope" "$REPO/src/compiler/semantic/top_level.iyi" \
   '          scope = macro_scope.as(ModuleType)' '          nil' -- fixture_mutant_check lower_macro_const_read \

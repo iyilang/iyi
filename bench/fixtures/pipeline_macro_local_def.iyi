@@ -1,0 +1,9 @@
+# Inside a def: the expansion's local is not the def body's.
+def gg : Int32
+  {% begin %}
+    y = 70
+  {% end %}
+  y
+end
+
+puts gg

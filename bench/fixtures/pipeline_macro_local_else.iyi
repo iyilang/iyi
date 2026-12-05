@@ -1,0 +1,7 @@
+# The same for a local assigned in the branch an `{% else %}` takes.
+{% if false %}
+  x = 1
+{% else %}
+  x = 68
+{% end %}
+puts x

@@ -6,6 +6,7 @@ import compiler/syntax/token::{NumberKind, TokenKind}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/transformer::{Transformer}
 import compiler/macros/engine::{MacroEngine}
+import std/levenshtein
 import compiler/macros/interpreter::{MacroFailure, MacroFreeBinding}
 import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
@@ -1209,7 +1210,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup)
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return refuse(node, "macro control expansion: #{reason}")
@@ -1233,7 +1234,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup)
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return refuse(node, "macro control expansion: #{reason}")
@@ -1257,7 +1258,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup)
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return refuse(node, "macro control expansion: #{reason}")
@@ -1276,7 +1277,7 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : MacroVerbatim) : Bool
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup)
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return refuse(node, "macro control expansion: #{reason}")
@@ -1646,11 +1647,6 @@ pub class MainVisitor < TypeNodeHost
     elsif exp.is_a?(Expressions)
       exps = exp.as(Expressions).expressions
       return expression_var_name(exps[0]) if exps.size == 1
-    elsif exp.is_a?(Call)
-      c = exp.as(Call)
-      if c.obj.nil? && c.args.empty? && c.block.nil? && @vars.has_key?(c.name)
-        return c.name
-      end
     end
     nil
   end
@@ -2017,7 +2013,7 @@ pub class MainVisitor < TypeNodeHost
       facts = MacroBindings.facts(expansion_scope)
     end
     engine = MacroEngine.new(@program.normalizer.macro_flags)
-    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts)
+    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def)
     if expanded_ast.is_a?(MacroFailure)
       refuse(node, expanded_ast.message)
       return true
@@ -2107,39 +2103,10 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
-    rec_type : Type = @scope || @current_type
-    if rec_type.is_a?(VirtualType) || rec_type.is_a?(UnionType)
-      call = Call.new(nil, node.name).at(node)
-      @expansions[node] = call
-      call.accept(self)
-      if ret_type = child_type(call)
-        set_type(node, ret_type)
-      end
-      return false
-    end
-    all_defs = [] of Def
-    visited = Set(String).new
-    collect_candidate_defs(rec_type, node.name, all_defs, visited)
-    collect_scope_defs(rec_type, node.name, all_defs, visited) if all_defs.empty?
-    if privates = file_private_defs(node, node.name, all_defs)
-      all_defs = privates + all_defs
-    end
-    zero_arg = all_defs.find { |d| d.args.empty? || (d.args.first.default_value != nil) }
-    if zero_arg
-      call = Call.new(nil, node.name).at(node)
-      @call_target_defs[call] = zero_arg
-      if ret_type = type_method_body(zero_arg, rec_type, [] of ASTNode, nil, node)
-        set_type(node, ret_type)
-      end
-      return false
-    end
-
-    scope_name = if sc = @scope
-                   undefined_owner_name(sc)
-                 else
-                   "top-level"
-                 end
-    refuse(node, "undefined local variable or method '#{node.name}' for #{scope_name}")
+    # Hosted main_visitor.cr:435-436: a variable no local of this scope holds, which the declarations pass made a
+    # variable (a local a proc literal's body assigns stays one for a macro expanded after it), is read before it is
+    # assigned.
+    refuse(node, "read before assignment to local variable '#{node.name}'")
   end
 
   def visit(node : InstanceVar) : Bool
@@ -3137,14 +3104,14 @@ pub class MainVisitor < TypeNodeHost
   def splice_def_inline_sites(node : Expressions) : Nil
     return nil if @current_def.nil?
     return nil unless node.expressions.any? { |exp| inline_site?(exp) }
-    node.expressions = splice_inline_sites(node.expressions, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true)
+    node.expressions = splice_inline_sites(node.expressions, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true, nil, nil, @current_def)
     nil
   end
 
   def splice_def_body(node : ASTNode) : ASTNode
     return node if @current_def.nil?
     return node unless inline_site?(node)
-    splice_body_node(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true)
+    splice_body_node(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true, nil, @current_def)
   end
 
   # An inline macro site that is the whole value of a constant (`CHANNEL_WAIT = {% if ... %}512{% else %}2048{% end %}`)
@@ -4421,6 +4388,64 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Hosted call_error.cr raise_undefined_method (1594-1613): a receiverless call that names no def in its scope or the
+  # program is "undefined local variable or method" written bare, and "undefined method" written with arguments or
+  # parentheses, or as `and`, `or` or `not`. Written bare where a local of that very name is in scope (`a if a = 1`,
+  # or a local assigned in macro text, which code parsed outside the macro reads as a call), the local is the near
+  # name hosted finds, so the sentence is "undefined method" - unless a def's name was found near first.
+  def undefined_receiverless(call_node : Call, name : String, rec_type : Type, args_size : Int32) : String
+    scope_name = rec_type.is_a?(SemanticProgram) ? "top-level" : undefined_owner_name(rec_type)
+    bare = args_size == 0 && !call_node.has_parentheses && name != "and" && name != "or" && name != "not"
+    bare = similar_def_name?(rec_type, name, !call_node.block.nil?) if bare && @vars.has_key?(name)
+    "#{bare ? "undefined local variable or method" : "undefined method"} '#{name}' for #{scope_name}"
+  end
+
+  # Whether hosted finds a name near *name* before the locals (call_error.cr raise_undefined_method): a def of the
+  # scope or its ancestors that a call with no arguments fits and that yields exactly when the call has a block
+  # (suggestions.cr Type#lookup_similar_def, its names starting `a`-`z` or `_`), then a name the scope's unit
+  # defines or its file imports (lookup_similar_using_name).
+  def similar_def_name?(rec_type : Type, name : String, with_block : Bool) : Bool
+    names = [] of String
+    if suggestable_def_name?(name)
+      similar_def_names(rec_type, name, with_block, names, Set(String).new)
+      lower = name.downcase
+      return true if names.any? { |n| n.downcase == lower }
+    end
+    unit : Type? = rec_type.is_a?(MetaclassType) ? rec_type.as(MetaclassType).instance_type : rec_type
+    while unit.is_a?(ModuleType)
+      mod = unit.as(ModuleType)
+      mod.defs.each_key { |n| names << n if n != name } if mod.iyi_unit
+      break if mod.is_a?(SemanticProgram)
+      unit = mod.namespace
+    end
+    @program.current_import_defs.each_key { |n| names << n if n != name && !n.includes?(":") }
+    !Levenshtein.find(name, names).nil?
+  end
+
+  def suggestable_def_name?(name : String) : Bool
+    !name.empty? && (name[0].ascii_lowercase? || name[0] == '_')
+  end
+
+  # The names of suggestions.cr iyi_similar_def_candidates for a call with no arguments: *rec_type*'s first, then
+  # each ancestor's, walked as collect_candidate_defs walks them.
+  def similar_def_names(rec_type : Type, name : String, with_block : Bool, into : Array(String), visited : Set(String)) : Nil
+    return if visited.includes?(rec_type.full_name)
+    visited.add(rec_type.full_name)
+    if rec_type.is_a?(VirtualType)
+      similar_def_names(rec_type.as(VirtualType).base_type, name, with_block, into, visited)
+    elsif rec_type.is_a?(ModuleType)
+      mod = rec_type.as(ModuleType)
+      mod.defs.each do |def_name, list|
+        next if def_name == name || !suggestable_def_name?(def_name)
+        fits = list.any? { |d| min_args_count(d) == 0 && CallMatch.yields?(d) == with_block }
+        into << def_name if fits
+      end
+      mod.parents.each { |p| similar_def_names(p, name, with_block, into, visited) }
+    elsif rec_type.is_a?(GenericInstanceType)
+      similar_def_names(rec_type.as(GenericInstanceType).generic_type, name, with_block, into, visited)
+    end
+  end
+
   # Hosted lookup_matches_with_signature(owner : Program) (call.cr:507-521): a receiverless call whose lookup reaches
   # the top level asks the private defs of the file it is written in first. These are the private defs of *name* in
   # *site*'s file, when the scope's own defs (*found*) are none or the program's.
@@ -4974,18 +4999,10 @@ pub class MainVisitor < TypeNodeHost
     end
 
     if candidates.empty?
-      unless pinned.nil?
-        return refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)}")
-      end
       if obj_node = call_node.obj
         return refuse_call(call_node, undefined_method_text(name, rec_type, type_of(obj_node)))
       else
-        scope_name = if rec_type.is_a?(SemanticProgram)
-                       "top-level"
-                     else
-                       undefined_owner_name(rec_type)
-                     end
-        return refuse_call(call_node, "undefined local variable or method '#{name}' for #{scope_name}")
+        return refuse_call(call_node, undefined_receiverless(call_node, name, rec_type, args.size))
       end
     end
     # The calls matcher binds splat restrictions as tuples, including an empty
@@ -5136,12 +5153,7 @@ pub class MainVisitor < TypeNodeHost
       return nil
     end
     if candidates.empty?
-      # Hosted call_error.cr raise_undefined_method (1594-1613): a receiverless call that names no def in its scope or
-      # the program is "undefined local variable or method" written bare, and "undefined method" written with
-      # arguments or parentheses, or as `and`, `or` or `not`.
-      scope_name = rec_type.is_a?(SemanticProgram) ? "top-level" : undefined_owner_name(rec_type)
-      bare = args.empty? && !call_node.has_parentheses && name != "and" && name != "or" && name != "not"
-      refuse_call(call_node, "#{bare ? "undefined local variable or method" : "undefined method"} '#{name}' for #{scope_name}")
+      refuse_call(call_node, undefined_receiverless(call_node, name, rec_type, args.size))
       return nil
     end
     count_matches = [] of Def
@@ -6930,22 +6942,6 @@ pub class MainVisitor < TypeNodeHost
     end
     if expand_macro(node)
       return false
-    end
-
-    if !node.global && !node.has_parentheses && node.obj.nil? && node.args.empty? && node.named_args.nil? && node.block.nil? && node.block_arg.nil?
-      if vt = @vars[node.name]?
-        # A macro can leave a bare local name as Call syntax. Keep the resolved
-        # variable read for lowering; it has no method target.
-        local_read = Var.new(node.name).at(node)
-        set_type(local_read, vt)
-        @expansions[node] = local_read
-        set_type(node, vt)
-        observe_nil_if_read(node.name, vt)
-        if needs_type_filters?
-          @type_filters = TypeFilters.truthy(node.name)
-        end
-        return false
-      end
     end
 
     saved_call_ntf = @needs_type_filters

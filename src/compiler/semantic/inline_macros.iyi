@@ -75,7 +75,12 @@ end
 #
 # `bindings` are the type parameters a site in a def body sees (macro_bindings.iyi): the receiver's
 # and the def's free variables. A site at the top level or in a type body has none.
-pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String) = [] of String, bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil) : ASTNode?
+#
+# `in_def` is the def whose body holds the site: the expansion is parsed as a def body (hosted parse_macro_source
+# `def_nest = 1` for its `current_def`), so the value of an instance or class variable assignment it
+# writes reads the def's locals, and normalized in that def (macros.cr:197 `current_def:`), so a bare
+# `super` or `previous_def` it writes passes the def's parameters on.
+pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String) = [] of String, bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, in_def : Def? = nil) : ASTNode?
   report = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags).site_report(site, scope_name, bindings, facts, path_lookup, normalizer.top_level_names)
   first = report.sites.first
   kind = first.kind
@@ -99,6 +104,7 @@ pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : Stri
   locals.each { |name| scopes[0].add(name) }
   parser = Parser.new(text, filename, nil, scopes)
   parser.macro_expansion = true
+  parser.def_nest = 1 if in_def
   # Hosted parses the expansion as a VirtualFile whose expanded_location is the site: a proc literal it writes is
   # named after the site's line (lower/proc.iyi proc_literal_name).
   site_line = line
@@ -108,7 +114,9 @@ pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : Stri
   parser.macro_site_line = site_line
   parser.location_marks = report.marks
   parsed = in_lib ? parser.parse_lib_body : parser.parse
-  Normalizer.new(normalizer).normalize(parsed)
+  normalizing = Normalizer.new(normalizer)
+  normalizing.current_def = in_def
+  normalizing.normalize(parsed)
 end
 
 # The local names a body declares, as the parser records them: an assignment to a plain
@@ -206,19 +214,21 @@ end
 # A require in a def body's expansion is refused as hosted's parser refuses it there (parser.cr
 # parse_require: "can't require inside def"); placing it built the program wrong.
 # `locals` names what is declared before the first node, and grows with each node that declares one.
-# A declarations visitor visits ordinary nodes before expanding the next site.
-pub def splice_inline_sites(nodes : Array(ASTNode), scope_name : String, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String) = [] of String, bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, keep_empty : Bool = false, path_lookup : Proc(Path, ASTNode?)? = nil, declarations : Visitor? = nil) : Array(ASTNode)
+# A declarations visitor visits ordinary nodes before expanding the next site, and declares their locals
+# itself in the order it reads them: a macro call it expands in a node reads only the locals declared
+# above the call (hosted TopLevelVisitor `@vars`), not one the node assigns after it.
+pub def splice_inline_sites(nodes : Array(ASTNode), scope_name : String, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String) = [] of String, bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, keep_empty : Bool = false, path_lookup : Proc(Path, ASTNode?)? = nil, declarations : Visitor? = nil, in_def : Def? = nil) : Array(ASTNode)
   out = [] of ASTNode
   nodes.each do |n|
     unless n.is_a?(MacroIf) || n.is_a?(MacroFor) || n.is_a?(MacroExpression)
-      collect_local_names(n, locals)
+      collect_local_names(n, locals) if declarations.nil?
       if visitor = declarations
         n.accept(visitor)
       end
       out << n
       next
     end
-    expanded = expand_inline_macro(n, scope_name, filename, in_lib, normalizer, locals, bindings, facts, path_lookup)
+    expanded = expand_inline_macro(n, scope_name, filename, in_lib, normalizer, locals, bindings, facts, path_lookup, in_def)
     if expanded.nil?
       sites = InlineMacroLedger.sites
       last = sites[sites.size - 1]
@@ -242,7 +252,7 @@ pub def splice_inline_sites(nodes : Array(ASTNode), scope_name : String, filenam
       out << n
       next
     end
-    out.concat(splice_inline_sites(inner, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup, declarations))
+    out.concat(splice_inline_sites(inner, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup, declarations, in_def))
   end
   out
 end
@@ -250,7 +260,7 @@ end
 # A body that is one inline macro node (a class, module or lib body) has no Expressions around it,
 # so splice_inline_sites is never asked about it. Wrap it in an Expressions and splice it as a body
 # of several nodes is spliced. A site the engine refuses stays. `keep_empty` is the def-body rule above.
-pub def splice_body_node(body : ASTNode, scope_name : String, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String) = [] of String, bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, keep_empty : Bool = false, path_lookup : Proc(Path, ASTNode?)? = nil) : ASTNode
+pub def splice_body_node(body : ASTNode, scope_name : String, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String) = [] of String, bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, keep_empty : Bool = false, path_lookup : Proc(Path, ASTNode?)? = nil, in_def : Def? = nil) : ASTNode
   return body unless body.is_a?(MacroIf) || body.is_a?(MacroFor) || body.is_a?(MacroExpression)
-  Expressions.new(splice_inline_sites([body] of ASTNode, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup))
+  Expressions.new(splice_inline_sites([body] of ASTNode, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup, nil, in_def))
 end

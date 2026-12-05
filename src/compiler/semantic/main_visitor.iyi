@@ -441,19 +441,21 @@ pub class TypeFilters
   end
 end
 
-# An exhaustiveness refusal found in an instantiation no live code has reached yet,
-# with the def and scope it was typed in, for the refusal's report.
-pub class PendingExhaustiveCheck
-  getter node : Case
+# A cleanup refusal (an exhaustiveness check, an assignment with no effect) found in an
+# instantiation no live code has reached yet, with the def and scope it was typed in,
+# for the refusal's report.
+pub class PendingCleanupCheck
+  getter node : ASTNode
   getter message : String
   getter definition : Def?
   getter scope : Type?
 
-  def initialize(@node : Case, @message : String, @definition : Def?, @scope : Type?)
+  def initialize(@node : ASTNode, @message : String, @definition : Def?, @scope : Type?)
   end
 end
 
 # The hosted cleanup checks an exhaustive `case` (cleanup_transformer.cr:345-352)
+# and an assignment's effect (511-516)
 # only in code it reaches from live code: it does not walk the branch of an `if`
 # whose condition is a literal (2175-2217), where every definition probe sits
 # (definition_typing.cr), and it transforms an instantiation's body when a call it
@@ -463,12 +465,12 @@ end
 # reached, makes the refusal. Shared with a fun body's visitor.
 pub class InertLedger
   getter inert : Set(UInt64)
-  getter pending : Hash(UInt64, Array(PendingExhaustiveCheck))
+  getter pending : Hash(UInt64, Array(PendingCleanupCheck))
   getter callees : Hash(UInt64, Array(Def))
 
   def initialize
     @inert = Set(UInt64).new
-    @pending = Hash(UInt64, Array(PendingExhaustiveCheck)).new
+    @pending = Hash(UInt64, Array(PendingCleanupCheck)).new
     @callees = Hash(UInt64, Array(Def)).new
   end
 end
@@ -1439,21 +1441,41 @@ pub class MainVisitor < TypeNodeHost
       message = exhaustive_single_message(@program, cond_type.as(Type), patterns)
     end
     if msg = message
-      # A dead branch the hosted cleanup never walks is not checked; an inert
-      # instantiation is checked when live code reaches it (InertLedger).
-      return if @inert_depth > 0
-      if cd = @current_def
-        if @inert_ledger.inert.includes?(cd.object_id)
-          pending = @inert_ledger.pending[cd.object_id]? || [] of PendingExhaustiveCheck
-          pending << PendingExhaustiveCheck.new(node, msg, cd, @scope)
-          @inert_ledger.pending[cd.object_id] = pending
-          return
-        end
-      end
-      refuse(node, msg)
+      cleanup_refuse(node, msg)
       return
     end
     replace_unreachable_if_needed(node, subject)
+  end
+
+  # A refusal the hosted cleanup makes (cleanup_transformer.cr): a dead branch it never walks is not checked; an
+  # inert instantiation is checked when live code reaches it (InertLedger).
+  def cleanup_refuse(node : ASTNode, message : String) : Nil
+    return if @inert_depth > 0
+    if cd = @current_def
+      if @inert_ledger.inert.includes?(cd.object_id)
+        pending = @inert_ledger.pending[cd.object_id]? || [] of PendingCleanupCheck
+        pending << PendingCleanupCheck.new(node, message, cd, @scope)
+        @inert_ledger.pending[cd.object_id] = pending
+        return
+      end
+    end
+    refuse(node, message)
+    nil
+  end
+
+  # Hosted cleanup_transformer.cr:511-516: an assignment whose value is its own target (`x = x`, `x = (x)`, `@a = @a`
+  # in a def) has no effect and is refused; the interpreter's `$~ = $~` is not. The cleanup has dropped a type body's
+  # instance variable initializer before (481-484) and skips a class variable initializer, whose target has no type
+  # (477-479). The value is compared as the cleanup leaves it: a one-expression list is its expression (311-314).
+  def assignment_has_no_effect?(node : Assign) : Bool
+    target = node.target
+    return false if target.is_a?(Var) && target.as(Var).name.starts_with?('$')
+    return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && @current_def.nil?
+    value = node.value
+    while value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1
+      value = value.as(Expressions).expressions.first
+    end
+    target == value
   end
 
   # A call reached the finished instantiation *definition* (InertLedger). From live
@@ -2464,6 +2486,8 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     val_type = vt.as(Type)
+    # The hosted cleanup refuses it after typing, which goes on as for any assignment.
+    cleanup_refuse(node, "expression has no effect") if assignment_has_no_effect?(node)
     if node.target.is_a?(Var)
       @untyped_locals.delete(node.target.as(Var).name)
     end

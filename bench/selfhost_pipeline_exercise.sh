@@ -1128,6 +1128,7 @@ echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top
 # contain (hosted's sentence where the port writes the same one), so a fix that accepts too much is caught.
 for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
               "pipeline_abstract_new:abstract_new:can't instantiate abstract generic class Shape(Int32)" \
+              "pipeline_self_assign:self_assign:expression has no effect" \
               "pipeline_proc_restriction:proc_restriction:to be Proc(Int32, Bool), not Proc(String, Bool)" \
               "pipeline_alias_new:alias_new:Std::Slice::Slice(UInt8).new" \
               "pipeline_top_level_constant:top_level_constant:undefined method 'kind' for Box.class" \
@@ -1182,10 +1183,10 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
   fi
 done
 
-echo "== 4i-b. Refusals hosted makes after its typing: new on an abstract type that is not virtual"
-# Section 4i runs pipeline_abstract_new and refuses its broken copy; the plain class's broken copy
-# (pipeline_abstract_new_plain_broken) has no program of its own. Each mutation below accepts one of the two again:
-# the port then builds a program hosted refuses.
+echo "== 4i-b. Refusals hosted makes after its typing: new on an abstract type that is not virtual, an assignment with no effect"
+# Section 4i runs pipeline_abstract_new and pipeline_self_assign and refuses their broken copies; the plain class's
+# broken copy (pipeline_abstract_new_plain_broken) has no program of its own. Each mutation below accepts one of the
+# three again: the port then builds a program hosted refuses.
 # port_refuses_fixture TOOL FIXTURE TEXT: 0 when TOOL refuses bench/fixtures/FIXTURE.iyi with TEXT and writes
 # nothing, 1 when it writes the executable, 2 otherwise.
 port_refuses_fixture() {
@@ -1223,6 +1224,9 @@ prove_mutation "an abstract type that is not virtual is allocated" "$REPO/src/co
 prove_mutation "a generic class's instance is not abstract" "$REPO/src/compiler/types/types.iyi" \
   '    @generic_type.abstract?' '    false' -- \
   after_typing_mutation_check pipeline_abstract_new_broken "can't instantiate abstract generic class Shape(Int32)" || status=1
+prove_mutation "an assignment of a variable to itself is typed as any other" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    target == value' '    false' -- \
+  after_typing_mutation_check pipeline_self_assign_broken "expression has no effect" || status=1
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,

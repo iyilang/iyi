@@ -7,8 +7,8 @@
 #   - the tool runs with --probe-phase and reaches a phase: parse, declarations, bodies, lower,
 #     verify, native, link. A refusal names its phase on stdout and exits 1 with no output file.
 #   - a fixture that reaches link is run; its stdout and exit status must equal the hosted
-#     executable (built with --prelude empty, except lowglob_cvar_lazy, lowglob_cvar_lazy_aggregate and
-#     lowglob_cvar_lazy_inherited, which use the lowglob_abi prelude). That is run-equal.
+#     executable (built with --prelude empty, except lowglob_cvar_lazy, lowglob_cvar_lazy_aggregate,
+#     lowglob_cvar_lazy_inherited and lowglob_cvar_lazy_tls, which use the lowglob_abi prelude). That is run-equal.
 #   - a fixture that reaches link and differs is a failure. A refused fixture must exit nonzero
 #     and write no output.
 # The floor (bench/selfhost_pipeline.floor) records the phase each fixture reaches. A phase may
@@ -248,7 +248,7 @@ for fixture in $fixtures; do
     fi
     prelude=empty
     hosted_path="$REPO_NATIVE/src"
-    if [ "$name" = lowglob_cvar_lazy ] || [ "$name" = lowglob_cvar_lazy_aggregate ] || [ "$name" = lowglob_cvar_lazy_inherited ]; then
+    if [ "$name" = lowglob_cvar_lazy ] || [ "$name" = lowglob_cvar_lazy_aggregate ] || [ "$name" = lowglob_cvar_lazy_inherited ] || [ "$name" = lowglob_cvar_lazy_tls ]; then
       prelude=iyi/prelude
       path_sep=:
       [ "$HOST_OS" = windows ] && path_sep=';'
@@ -351,7 +351,7 @@ done
 hosted_fixture() {
   local name="$1" fixture="$2" prelude=empty hosted_path="$REPO_NATIVE/src"
   [ -x "$WORK/$name.hosted$EXE" ] && return 0
-  if [ "$name" = lowglob_cvar_lazy ] || [ "$name" = lowglob_cvar_lazy_aggregate ] || [ "$name" = lowglob_cvar_lazy_inherited ]; then
+  if [ "$name" = lowglob_cvar_lazy ] || [ "$name" = lowglob_cvar_lazy_aggregate ] || [ "$name" = lowglob_cvar_lazy_inherited ] || [ "$name" = lowglob_cvar_lazy_tls ]; then
     prelude=iyi/prelude
     hosted_path="$REPO_NATIVE/bench/fixtures/lowglob_abi:$hosted_path"
   fi

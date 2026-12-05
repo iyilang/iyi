@@ -1741,7 +1741,9 @@ pub class MainVisitor < TypeNodeHost
 
   # iyi: `break` and `next` never complete, so they are NoReturn. The value they carry is typed
   # first (the hosted pass binds it): a `break` to the call whose block is being typed, a `next`
-  # to the block or captured proc (see visit(Yield) and call_result).
+  # to the block or captured proc (see visit(Yield) and call_result). In a branch a type filter
+  # narrowed out (`@dead_depth`), an untyped value adds nothing: hosted's untyped binding never
+  # widens the target, as an unreachable `is_a?` branch's `return x` does not widen the def.
   def visit(node : Break) : Bool
     if @handler_direct_exit
       return handler_defer_exit(node, "break") if @handler_inside_defer
@@ -1763,7 +1765,7 @@ pub class MainVisitor < TypeNodeHost
       return refuse(node, "can't break from captured block, try using `next`.")
     end
     if bts = @break_types
-      bts << value_t
+      bts << value_t if value_t || @dead_depth == 0
     elsif !@while_break_vars.empty?
       @while_break_vars.last << @vars.dup
     end
@@ -1794,7 +1796,7 @@ pub class MainVisitor < TypeNodeHost
       node.target = proc_def
     end
     if nts = @next_types
-      nts << value_t
+      nts << value_t if value_t || @dead_depth == 0
     end
     @unreachable = true
     set_type(node, @program.no_return_type)
@@ -3905,8 +3907,9 @@ pub class MainVisitor < TypeNodeHost
       exp.accept(self)
       value_t = child_type(exp)
       if value_t.nil?
-        # An untyped value makes the def's type untyped (see type_method_body).
-        if rts = @return_types
+        # An untyped value makes the def's type untyped (see type_method_body), except in a
+        # narrowed-out branch: there hosted binds nothing, so the def keeps its other returns' type.
+        if (rts = @return_types) && @dead_depth == 0
           rts << nil
         end
         @unreachable = true

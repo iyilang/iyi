@@ -2,12 +2,6 @@
 
 ## Unreleased
 
-The body-typing checks now run as three independently runnable gates. The
-second gate's checks and mutation proofs are split between parts 2 and 3,
-with the same shared setup and only part 1 writing the fixture floors.
-The shard dealer also spreads gates that cannot fit alongside the largest
-gate under its default memory budget.
-
 ### Removed
 
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`
@@ -870,6 +864,12 @@ gate under its default memory budget.
   (pipeline section 4h).
 
 ### Changed
+
+- **The body-typing checks run as three independently runnable gates.**
+  The second gate's checks and mutation proofs are split between parts 2
+  and 3, with the same shared setup and only part 1 writing the fixture
+  floors. The shard dealer also spreads gates that cannot fit alongside the
+  largest gate under its default memory budget.
 
 - **The AArch64 native backend folds addressing and drops the frame of a
   plain leaf (PR 283).** A load or store at a scaled register index is one

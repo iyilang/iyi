@@ -9,9 +9,11 @@
 # 585 MB.
 #
 # selfhost_bodies_exercise moved most in the first three, 5.1 to 6.3 GB, and
-# is now split into three gates. The fourth run measured the original two parts
-# at 5,106 and 5,102 MB. Their rows and the new third part keep the original
-# gate's 6,310 MB peak: each part runs a subset of the same work.
+# is now split into four gates. The fourth run measured the original two parts
+# at 5,106 and 5,102 MB. Their rows and the third and fourth parts keep the
+# original gate's 6,310 MB peak: each part runs a subset of the same work.
+# selfhost_lower_calls_1_exercise and _2 keep the one calls gate's 2,699 MB
+# for the same reason.
 #
 # Three measurements are left out. Each is a gate that was the first in a
 # worktree lane to run make, when make there still rebuilt the compiler, a
@@ -81,6 +83,7 @@ selfhost_ast_exercise 987
 selfhost_bodies_1_exercise 6310
 selfhost_bodies_2_exercise 6310
 selfhost_bodies_3_exercise 6310
+selfhost_bodies_4_exercise 6310
 selfhost_call_cover_exercise 1010
 selfhost_closures_exercise 7132
 selfhost_codegen_exercise 5102
@@ -98,7 +101,8 @@ selfhost_lexer_exercise 885
 selfhost_linea_corpus_exercise 7137
 selfhost_llvm_exercise 269
 selfhost_lower_asm_exercise 2705
-selfhost_lower_calls_exercise 2699
+selfhost_lower_calls_1_exercise 2699
+selfhost_lower_calls_2_exercise 2699
 selfhost_lower_cast_exercise 2700
 selfhost_lower_closure_exercise 2859
 selfhost_lower_core_1_exercise 2702

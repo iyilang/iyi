@@ -1,10 +1,11 @@
-# Shared setup for bench/selfhost_bodies_{1,2,3}_exercise.sh. The body gate
+# Shared setup for bench/selfhost_bodies_{1,2,3,4}_exercise.sh. The body gate
 # was split so its checks can run on separate shards. Each check and mutation
 # proof belongs to one part; only part 1 writes bench/selfhost_bodies.floor.
 #
 # Sourced by each part after `set -u`, `set -o pipefail` and REPO. It builds
 # the hosted oracle and the port's typed dump, and defines mutation helpers,
-# the shared type-lookup probe, bodies_at_floor and bodies_verdict.
+# the shared type-lookup probe, bodies_at_floor, typed_fixture_at_floor and
+# bodies_verdict.
 . "$REPO/bench/lib/host.sh" || exit 1
 require_test_host || exit 1
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
@@ -164,6 +165,25 @@ bodies_at_floor() {
   [ "${proc_count:-}" = 7 ] || return 1
   refused_count=$("$MUT_TD" --instances "$REPO_NATIVE/bench/fixtures/bodies_refused_cache.iyi" "$REPO_NATIVE/src" 2>"$WORK/body_mut_run.err" | awk '/^typed instances:/ { print $3 }') || { cat "$WORK/body_mut_run.err" >&9; return 2; }
   [ "${refused_count:-}" = 1 ] || return 1
+  return 0
+}
+# Check one fixture's typed records rather than letting an unrelated prelude
+# body make a semantic mutation panic before the fixture is observed.
+typed_fixture_at_floor() {
+  "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
+  local fixture="$1" rel floor matched
+  rel="bench/fixtures/$(basename "$fixture")"
+  "$ORACLE" "$(native_path "$fixture")" >"$WORK/typed_fixture.hosted" 2>"$WORK/typed_fixture.hosted.err" || { cat "$WORK/typed_fixture.hosted.err" >&9; return 2; }
+  "$MUT_TD" "$(native_path "$fixture")" "$REPO_NATIVE/src" >"$WORK/typed_fixture.port" 2>"$WORK/typed_fixture.port.err" || { cat "$WORK/typed_fixture.port.err" >&9; return 2; }
+  sort "$WORK/typed_fixture.hosted" >"$WORK/typed_fixture.hosted.sorted"
+  sort "$WORK/typed_fixture.port" >"$WORK/typed_fixture.port.sorted"
+  matched=$(comm -12 "$WORK/typed_fixture.hosted.sorted" "$WORK/typed_fixture.port.sorted" | wc -l | tr -d ' ')
+  floor=$(awk -v r="$rel" '$1 == r { print $2 }' "$FLOOR_FILE")
+  if [ -z "$floor" ]; then echo "INVALID PROOF: missing fixture floor for $rel" >&9; return 2; fi
+  if [ "$matched" -lt "$floor" ]; then
+    echo "decisive: $rel matched $matched records, below $floor"
+    return 1
+  fi
   return 0
 }
 MAIN_VISITOR="$REPO/src/compiler/semantic/main_visitor.iyi"

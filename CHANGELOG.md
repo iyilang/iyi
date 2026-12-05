@@ -959,6 +959,26 @@ gate under its default memory budget.
   train4's tip (run 47406214944). Run on Linux, the two parts report 122
   and 155 caught mutations, the 277 the one gate reported there.
 
+- **The calls gate runs as two gates, and part 4 of the body-typing gate is
+  cut from part 1.** In #302's run 47488069430 two Linux shards each held
+  one gate on a lane, on runners 1.5 to 1.7 times slower than the medians:
+  `bench/selfhost_lower_calls_exercise.sh` took 4,645 s and
+  `bench/selfhost_bodies_1_exercise.sh` 4,317 s, and their jobs ended 553 s
+  and 887 s inside the 5,400 s limit. The calls gate is now
+  `bench/selfhost_lower_calls_1_exercise.sh` (every check before the
+  mutation proofs, then the proofs before "a class method through the bare
+  generic name names its scope without type variables") and
+  `bench/selfhost_lower_calls_2_exercise.sh` (the rest), which share
+  `bench/lib/selfhost_lower_calls.sh`; each builds the port driver and
+  compares every fixture with the hosted module, whose files its proofs
+  read. `bench/selfhost_bodies_4_exercise.sh` makes the checks and proofs
+  from "a recursive call targets the instance still being typed" on, which
+  were the end of part 1. Each of the 171 calls proofs and 71 proofs of part
+  1 is made by exactly one part (86 and 85, 36 and 35). Dealt by the new
+  weights, that run's seconds would hold the slowest shard to 64 of 90
+  minutes on Linux (it was 81) and 89 of 150 on Windows (94); master
+  0977f4780's darwin seconds would hold it to 50 of 120.
+
 - **The Linux and Windows self-host shards run two gates at a time, within a
   memory limit (#296).** `SELFHOST_LANES=N` runs a shard's gates N at a time
   in `bench/selfhost_gates.sh`: lane 1 in the checkout, and every other lane

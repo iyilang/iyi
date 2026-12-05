@@ -1,6 +1,6 @@
 # A String-returning class method of Base reading `@type` in a macro, called on a Base+.class value an `if` picks. Hosted
 # copies the def onto Kid's and Own's metaclasses (method_lookup.cr 526-569), so the names are "Base", "Kid" and "Own" (the
-# default prelude prints `Base Kid Own`). Each name gives its bytesize, or 5 when it starts with 'O': 4, 3, 5, so the marks
+# default prelude prints `Base Kid Own`). Each name gives its bytesize, or 5 when it is "Own": 4, 3, 5, so the marks
 # are 435 & 255 = 179. Without the copy every name is "Base": 444 & 255 = 188 (bench/selfhost_pipeline_exercise.sh, 4k).
 @[Unsafe("reads the name's object fields and calls C exit to report them")]
 class String
@@ -15,6 +15,7 @@ class String
 end
 
 lib LibC
+  fun strcmp(a : UInt8*, b : UInt8*) : Int32
   fun exit(status : Int32) : NoReturn
 end
 
@@ -42,7 +43,7 @@ while i < 3
           end
   name = klass.make
   code = name.bytesize
-  code = 5 if name.to_unsafe.value == 79_u8
+  code = 5 if LibC.strcmp(name.to_unsafe, "Own".to_unsafe) == 0
   marks = marks &* 10 &+ code
   i = i &+ 1
 end

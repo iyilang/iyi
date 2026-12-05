@@ -3081,6 +3081,54 @@ else
   host_limited "selfhost_pipeline: the working-directory programs run on macOS arm64 and Linux x86_64 only"
 fi
 
+# A required file's code and the modules it imports (loader_late_import): hosted runs a, then l's module x after the
+# header block, then 1, l and Z: A X 1 L Z. x is imported by l, in a subdirectory, and its path is read from the entry
+# file's directory, as hosted reads every import's (Program#iyi_import_root); read from l's directory it names
+# loader_late_import/loader_late_import/x.iyi, which prints Y.
+# late_run TOOL: 0 when TOOL's program prints what hosted's prints; 1 when it prints something else or is refused;
+# 2 when a build or a run fails another way, or hosted's does not print A X 1 L Z.
+late_run() {
+  rm -f "$WORK/late.native$EXE"
+  if ! "$1" "$REPO_NATIVE/bench/fixtures/loader_late_import.iyi" -o "$WORK_NATIVE/late.native$EXE" \
+    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude > "$WORK/late.native.log" 2>&1; then
+    echo "decisive: loader_late_import refused: $(grep -v '^BUILT' "$WORK/late.native.log" | head -1 | cut -c1-160)"
+    return 1
+  fi
+  run_fixture "$WORK/late.native$EXE" late.native || return 2
+  [ "$RUN_KIND" = exit ] || return 2
+  cmp -s "$WORK/late.native.out" "$WORK/late.hosted.out" && return 0
+  echo "decisive: loader_late_import prints $(tr '\n' ' ' < "$WORK/late.native.out")where hosted's prints A X 1 L Z"
+  return 1
+}
+late_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/late_tool" || return 2
+  late_run "$WORK/late_tool$EXE"
+}
+echo "  a file required below code, and the module it imports, run where hosted runs them:"
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if ! "$IYI" build -o "$WORK_NATIVE/late.hosted$EXE" "$REPO_NATIVE/bench/fixtures/loader_late_import.iyi" > "$WORK/late.hosted.log" 2>&1 ||
+     ! run_fixture "$WORK/late.hosted$EXE" late.hosted || [ "$RUN_KIND" != exit ] ||
+     [ "$(tr '\n' ' ' < "$WORK/late.hosted.out")" != "A X 1 L Z " ]; then
+    echo "    FAIL: hosted's loader_late_import does not print A X 1 L Z"
+    cat "$WORK/late.hosted.log" "$WORK/late.hosted.out" 2> /dev/null | head -6
+    status=1
+  elif late_run "$WORK/tool$EXE"; then
+    echo "    unmutated: pass (A X 1 L Z, as hosted)"
+    prove_mutation "an import's path is read from the directory of the file that writes it" "$LOADER_SRC" \
+      '      resolved = @iyi_path.find(mod_path, entry.is_import ? @project_root : relative_dir, @header_root, !entry.is_import)' \
+      '      resolved = @iyi_path.find(mod_path, relative_dir, @header_root, !entry.is_import)' -- late_mutation || status=1
+    prove_mutation "only the entry's imports run as initialisers" "$LOADER_SRC" \
+      $'    modules.each do |info|\n      info.user_imports.each { |fn| imported[fn] = true }' \
+      $'    modules[modules.size - 1, 1].each do |info|\n      info.user_imports.each { |fn| imported[fn] = true }' -- late_mutation || status=1
+  else
+    echo "    unmutated: FAIL"
+    cat "$WORK/late.native.log" "$WORK/late.native.out" 2> /dev/null | head -6
+    status=1
+  fi
+else
+  host_limited "selfhost_pipeline: loader_late_import runs on macOS arm64 and Linux x86_64 only"
+fi
+
 # A single-file build names its root as resolve does: collapsed, as hosted expands the root.
 single_check() {
   local rc=0 got

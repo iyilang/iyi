@@ -436,7 +436,9 @@ pub class Loader
 
     import_paths.each do |entry|
       mod_path = entry.path
-      resolved = @iyi_path.find(mod_path, relative_dir, @header_root, !entry.is_import)
+      # A require's path is read from the directory of the file that writes it; an import's module path from the entry
+      # file's, whichever file writes it (hosted Program#iyi_import_root), as the declarations pass reads it.
+      resolved = @iyi_path.find(mod_path, entry.is_import ? @project_root : relative_dir, @header_root, !entry.is_import)
       unless res_fn = resolved
         STDERR.puts "Error: can't find module '#{mod_path}'. A module's path is its file's path, so this one is `#{mod_path}.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`"
         LibC.exit(1)

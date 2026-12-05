@@ -1,0 +1,4 @@
+# Required by bench/fixtures/loader_late_import.iyi below its code; the module it imports runs before that code.
+import loader_late_import/x
+
+puts "L"

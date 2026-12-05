@@ -1999,6 +1999,14 @@
   directory hosted reads (`Loader.working_dir`);
   `bench/fixtures/loader_cwd_link.iyi` holds the program
 
+- **The self-hosted compiler reads every import's path from the entry
+  file's directory.** Hosted resolves `import a/b` from the directory of
+  the file being built, whichever file writes it; the port's loader read
+  it from the importing file's own directory, so a required or imported
+  file in a subdirectory loaded a different file of that path, or none,
+  while the declarations pass read hosted's.
+  `bench/fixtures/loader_late_import.iyi` holds the program
+
 - **A float converted to a 128-bit integer links under MSVC.** LLVM lowers
   `fptosi`/`fptoui` to i128, and the saturating form it expands around
   them, to compiler-rt's `__fixsfti`, `__fixdfti`, `__fixunssfti` and

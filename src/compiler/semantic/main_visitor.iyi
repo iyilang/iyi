@@ -307,8 +307,11 @@ pub class BlockOwner
   getter exits : Array(Hash(String, Type))
   # The writer's def was instantiated by a call named `new` (CallerScope#in_new).
   getter in_new : Bool
+  # How deep in branches a type filter narrowed out the block is written: the callee that yields it is typed
+  # live, but the block's body stays in its writer's narrowed-out branch.
+  getter dead_depth : Int32
 
-  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil, @return_owner : Type? = nil, @in_new : Bool = false)
+  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil, @return_owner : Type? = nil, @in_new : Bool = false, @dead_depth : Int32 = 0)
     @local_storage = LocalStorage.new(Hash(String, Type).new, Set(String).new, Set(String).new)
     @exits = [] of Hash(String, Type)
   end
@@ -4021,9 +4024,13 @@ pub class MainVisitor < TypeNodeHost
       old_yield_type_filters = @type_filters
       old_yield_needs_filters = @needs_type_filters
       old_yield_unreachable = @unreachable
+      old_yield_dead_depth = @dead_depth
       @type_filters = nil
       @needs_type_filters = 0
       @unreachable = false
+      if owner = @block_owners[blk]?
+        @dead_depth = @dead_depth + owner.dead_depth
+      end
       enter_file_scope(blk)
       saved_jump_block = @jump_block
       saved_jump_block_context = @jump_block_context
@@ -4082,6 +4089,7 @@ pub class MainVisitor < TypeNodeHost
       @type_filters = old_yield_type_filters
       @needs_type_filters = old_yield_needs_filters
       @unreachable = old_yield_unreachable
+      @dead_depth = old_yield_dead_depth
       @program.current_imports = callee_imports
       @program.current_import_defs = callee_import_defs
       @current_call_block = callee_block
@@ -5789,7 +5797,7 @@ pub class MainVisitor < TypeNodeHost
         writer_owners = old_var_owners.dup
         writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets)
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
-        @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new)
+        @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new, old_dead_depth)
       end
     end
 

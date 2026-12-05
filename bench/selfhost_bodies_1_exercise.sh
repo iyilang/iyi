@@ -459,6 +459,11 @@ body_prove prove_mutation "a call with a block rebinds every variable" "$MAIN_VI
   "    note_rebind_all if node.block || node.block_arg" \
   "    nil" -- emitted_names_at_expected bodies_block_call_rebind '^\*blockcall_' \
   '*blockcall_subs_a<BlockCallTy+>:Array(BlockCallTy+)' || status=1
+# Hosted codegen_type_filter: an is_a? test matches the object's type filtered by the tested type.
+body_prove prove_mutation "an is_a? test matches the object's filtered type" "$REPO/src/compiler/lower/lower.iyi" \
+  "  low.last = match_type_id(low, ot, filtered || ct, tid)" \
+  "  low.last = match_type_id(low, ot, ct, tid)" -- emitted_names_at_expected bodies_isa_filter_match '^(\*isa_filter_|~match<)' \
+  '~match<(IsaFilterGMeta | IsaFilterMeta+)>' || status=1
 strict_fixture="$REPO/bench/fixtures/sem_bodies_digest_reach.iyi"
 body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
   "    written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)" \

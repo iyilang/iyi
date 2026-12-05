@@ -127,12 +127,15 @@ build_tool() {
 
 # A shell status alone cannot distinguish exit 145 from signal 17 or a
 # deliberate exit 124 from timeout. Record the child termination separately.
+# The stem's native path is $WORK_NATIVE/STEM, not cygpath's: MSYS cygpath resolves a path with no file to its
+# `.exe` sibling, so with STEM.exe written, `native_path "$WORK/STEM"` names the executable and the runner's
+# STEM.status landed beside it as STEM.exe.status.
 run_fixture() {
   local executable="$1" stem="$2" seconds="${RUN_FIXTURE_TIMEOUT:-30}"
   shift 2
   RUN_KIND=error
   RUN_STATUS=
-  if ! "$PY" - "$(native_path "$executable")" "$(native_path "$WORK/$stem")" "$seconds" "$@" <<'PY'
+  if ! "$PY" - "$(native_path "$executable")" "$WORK_NATIVE/$stem" "$seconds" "$@" <<'PY'
 import os
 import signal
 import subprocess

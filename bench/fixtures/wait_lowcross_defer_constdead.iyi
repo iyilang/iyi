@@ -4,7 +4,7 @@ lib LibC
   fun exit(status : Int32) : NoReturn
 end
 
-# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_exercise.sh, section 2w): a fun body written
+# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_1_exercise.sh, section 2w): a fun body written
 # before any def reads LATE has the read in a branch the cleanup drops (`if false`, cleanup_transformer.cr:2481-2515),
 # so the hosted cleanup does not settle LATE's raising initialiser there, and which def takes its mark depends on the
 # order its cleanup visited the defs in. The call to reads_dead inside the handler's body is refused rather than guessed.

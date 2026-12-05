@@ -4207,6 +4207,7 @@ pub class MainVisitor < TypeNodeHost
       @type_filters = old_yield_type_filters
       @needs_type_filters = old_yield_needs_filters
       @unreachable = old_yield_unreachable
+      blk_dead_extra = @dead_depth - old_yield_dead_depth
       @dead_depth = old_yield_dead_depth
       @program.current_imports = callee_imports
       @program.current_import_defs = callee_import_defs
@@ -4215,7 +4216,13 @@ pub class MainVisitor < TypeNodeHost
       @current_yield_nodes = callee_yield_nodes
       @scope = old_scope
       @return_owner = callee_return_owner
-      blk_type = merge_jump_values(child_type(blk.body), @next_types)
+      # A block written in a narrowed-out branch may leave its body untyped (hosted: no type, so the
+      # yield binds nothing, and the callee's flow that needs the yield's value stays untyped too).
+      body_type = @node_types[blk.body]?
+      # A refusal its body recorded is still the program's (hosted: `i.nope` on a typed `i` is an error there).
+      body_type = child_type(blk.body) unless body_type || (blk_dead_extra > 0 && !@untyped_reasons.has_key?(blk.body))
+      blk_type = merge_jump_values(body_type, @next_types)
+      @dead_depth = blk_dead_extra if @dead_depth == 0 && blk_type.nil?
       if bt = blk_type
         set_type(blk, bt)
         set_type(node, bt)
@@ -5752,6 +5759,16 @@ pub class MainVisitor < TypeNodeHost
                 @current_type = saved_type
                 @program.current_imports = saved_imports
                 @program.current_import_defs = saved_import_defs
+                # A body left untyped by its writer's narrowed-out branch still has the declared output:
+                # hosted's literal takes the restriction's type (`& : Int32 -> Int32` is a Proc(Int32, Int32)).
+                if block_type.nil? && @dead_depth > 0
+                  if (output = notation.output) && !output.is_a?(Underscore)
+                    free_names = target_def.free_vars
+                    unless output.is_a?(Path) && free_names && output.as(Path).names.size == 1 && free_names.includes?(output.as(Path).names[0])
+                      block_type = lookup_def_return(output, rec_type, target_def)
+                    end
+                  end
+                end
                 if bt = block_type
                   resolved_output : Type? = nil
                   if (output = notation.output) && !output.is_a?(Underscore)
@@ -6222,6 +6239,8 @@ pub class MainVisitor < TypeNodeHost
     @type_filters = old_type_filters
     @needs_type_filters = old_needs_type_filters
     @unreachable = old_unreachable
+    # The callee's body starts live; what is still dead at its end came from a narrowed-out block it yielded.
+    callee_dead_extra = @dead_depth
     @dead_depth = old_dead_depth
     @while_break_vars = old_while_break_vars
     @while_next_vars = old_while_next_vars
@@ -6252,6 +6271,9 @@ pub class MainVisitor < TypeNodeHost
         remember_def_instance(cache_key, target_def, declared_ret, block_flow)
         return declared_ret
       end
+      # A body left untyped by a narrowed-out block leaves the call untyped the same way (hosted: no type, so
+      # nothing binds from it): the caller's flow that needs it is dead too.
+      @dead_depth = callee_dead_extra if @dead_depth == 0
       return nil
     end
 

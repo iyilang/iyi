@@ -6,6 +6,7 @@ bench/fixtures/bodies_block_call_rebind.iyi
 bench/fixtures/bodies_capture_wildcard.iyi
 bench/fixtures/bodies_const_owner_lib.iyi
 bench/fixtures/bodies_cycle_helper.iyi
+bench/fixtures/bodies_dead_block.iyi
 bench/fixtures/bodies_dead_first_error.iyi
 bench/fixtures/bodies_dead_first_widen.iyi
 bench/fixtures/bodies_dead_isa_jump.iyi

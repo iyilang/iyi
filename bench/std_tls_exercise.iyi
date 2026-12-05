@@ -86,6 +86,11 @@ SCENARIOS = [
   {"ok", true, ""}, {"rsa", true, ""}, {"p384", true, ""}, {"ed25519", true, ""}, {"aes256", true, "TLS_AES_256_GCM_SHA384"},
   {"chacha", true, "TLS_CHACHA20_POLY1305_SHA256"}, {"ccs", true, ""}, {"fragmented", true, ""},
   {"certreq", true, ""}, {"certreq-ed25519", true, ""}, {"alpn", true, "http/1.1"}, {"hrr-cookie", true, ""}, {"hrr-p256", true, ""}, {"hrr-p384", true, ""}, {"keyupdate", true, ""}, {"slow-echo", true, ""}, {"client-rekey", true, ""},
+  {"mldsa", true, ""},
+  {"mldsa-bad-cv", false, "CertificateVerify is not its key's signature (decrypt_error)"},
+  {"mldsa-context", false, "CertificateVerify is not its key's signature (decrypt_error)"},
+  {"mldsa-mismatch", false, "scheme 0x906 for a key that is not ML-DSA-87 (illegal_parameter)"},
+  {"mldsa-p256", false, "scheme 0x905 for a key that is not ML-DSA-65 (illegal_parameter)"},
   {"big", true, ""}, {"ticket", true, ""},
   {"bad-finished", false, "Finished does not match the handshake (decrypt_error)"},
   {"bad-cv", false, "CertificateVerify is not its key's signature (decrypt_error)"},
@@ -757,8 +762,13 @@ if args.size > 0 && args[0] == "scenarios"
   refused = 0
   skipped = 0
   SCENARIOS.each do |s|
+    next if args.size > 2 && s[0] != args[2]
     # A hybrid handshake needs ML-KEM at the scripted server too.
     if s[0] == "hybrid" && !File.file?(args[1] + "/mlkem")
+      skipped = skipped + 1
+      next
+    end
+    if s[0].starts_with?("mldsa") && !File.file?(args[1] + "/mldsa")
       skipped = skipped + 1
       next
     end
@@ -829,6 +839,7 @@ if args.size > 0 && args[0] == "scenarios"
     end
   end
   puts "  #{held} handshakes held and echoed, #{refused} refused, each for its reason"
+  exit 0 if args.size > 2
   puts "  the hybrid handshake not asked: the scripted server's cryptography has no ML-KEM (it has from 48, on an OpenSSL with it)" if skipped > 0
   # A refusal with the server's records past its Finished still coming:
   # untrusted-late's server writes its flight and three full records of

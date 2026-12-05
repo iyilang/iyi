@@ -41,6 +41,11 @@ SCENARIOS = {
     "rsa": "an RSA leaf signing CertificateVerify with RSASSA-PSS",
     "p384": "a P-384 leaf signing with ecdsa_secp384r1_sha384",
     "ed25519": "an Ed25519 leaf signing CertificateVerify with ed25519",
+    "mldsa": "an ML-DSA-65 leaf signing CertificateVerify with empty context",
+    "mldsa-bad-cv": "an ML-DSA-65 CertificateVerify signature one bit off",
+    "mldsa-context": "an ML-DSA-65 CertificateVerify signed with a nonempty context",
+    "mldsa-mismatch": "an ML-DSA-65 key named mldsa87",
+    "mldsa-p256": "a P-256 key named mldsa65",
     "aes256": "TLS_AES_256_GCM_SHA384, the SHA-384 key schedule",
     "chacha": "TLS_CHACHA20_POLY1305_SHA256",
     "ccs": "a ChangeCipherSpec before the encrypted flight",
@@ -167,6 +172,12 @@ try:
 except Exception:
     mlkem = None
 
+try:
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+    mldsa.MLDSA65PrivateKey.generate()
+except (ImportError, AttributeError, ValueError):
+    mldsa = None
+
 # The tickets issued, by their bytes: (PSK, suite, age_add, when).
 TICKETS = {}
 NOW = dt.datetime.now(dt.timezone.utc)
@@ -202,6 +213,8 @@ class Pki:
         self.keys = {"p256": ec.generate_private_key(ec.SECP256R1()), "p384": ec.generate_private_key(ec.SECP384R1()),
                      "rsa": rsa.generate_private_key(public_exponent=65537, key_size=2048),
                      "ed25519": ed25519.Ed25519PrivateKey.generate()}
+        if mldsa:
+            self.keys["mldsa65"] = mldsa.MLDSA65PrivateKey.generate()
         self.leaves = {k: issue("leaf", v, self.inter.subject, self.inter_key, False, ["*.tls.test"]) for k, v in self.keys.items()}
         self.wrong_host = issue("leaf", self.keys["p256"], self.inter.subject, self.inter_key, False, ["other.example"])
         self.expired = issue("leaf", self.keys["p256"], self.inter.subject, self.inter_key, False, ["*.tls.test"],
@@ -617,7 +630,7 @@ class Conn:
         if s == "certreq-no-sigalgs":
             messages.append(message(13, b"\x00" + struct.pack(">H", 4) + ext(0xff02, b"")))
         kind = {"rsa": "rsa", "cv-pkcs1": "rsa", "p384": "p384", "cv-wrong-curve": "p384", "ed25519": "ed25519",
-                "bad-cv-ed25519": "ed25519"}.get(s, "p256")
+                "bad-cv-ed25519": "ed25519"}.get(s, "mldsa65" if s.startswith("mldsa") and s != "mldsa-p256" else "p256")
         leaf = {"wrong-host": self.pki.wrong_host, "expired": self.pki.expired, "untrusted": self.pki.untrusted,
                 "untrusted-late": self.pki.untrusted, "untrusted-hold": self.pki.untrusted,
                 "ku-no-sign": self.pki.no_sign}.get(s, self.pki.leaves[kind])
@@ -653,11 +666,16 @@ class Conn:
                 scheme, sig = 0x0403, k.sign(signed, ec.ECDSA(hashes.SHA256()))
             elif kind == "ed25519":
                 scheme, sig = 0x0807, k.sign(signed)
+            elif kind == "mldsa65":
+                scheme = 0x0906 if s == "mldsa-mismatch" else 0x0905
+                sig = k.sign(signed, context=b"wrong" if s == "mldsa-context" else b"")
+            elif s == "mldsa-p256":
+                scheme, sig = 0x0905, k.sign(signed, ec.ECDSA(hashes.SHA256()))
             elif s == "cv-ed25519-p256":
                 scheme, sig = 0x0807, k.sign(signed, ec.ECDSA(hashes.SHA256()))
             else:
                 scheme, sig = 0x0403, k.sign(signed, ec.ECDSA(hashes.SHA256()))
-            if s in ("bad-cv", "bad-cv-ed25519"):
+            if s in ("bad-cv", "bad-cv-ed25519", "mldsa-bad-cv"):
                 sig = sig[:-1] + bytes([sig[-1] ^ 1])
             messages.append(message(15, struct.pack(">HH", scheme, len(sig)) + sig))
         if psk is not None and s != "resume-cert":
@@ -694,6 +712,7 @@ class Conn:
         else:
             self.sock.sendall(writer.seal(22, flight, corrupt=(s == "bad-record-mac")))
         if s in ("bad-finished", "bad-cv", "cv-pkcs1", "cv-wrong-curve", "unsolicited-ext", "alpn-unoffered",
+                 "mldsa-bad-cv", "mldsa-context", "mldsa-mismatch", "mldsa-p256",
                  "wrong-host", "untrusted", "expired", "bad-record-mac", "cert-empty", "certreq-no-sigalgs", "cert-many", "ku-no-sign",
                  "certreq-context", "cert-entry-ext", "sni-ack-data", "staple-garbage", "staple-type", "staple-empty",
                  "staple-twice", "staple-other-cert") or (psk is not None and s in ("resume-cert", "early-unoffered")):
@@ -1045,6 +1064,9 @@ def main():
     if mlkem:
         with open(os.path.join(work, "mlkem"), "w") as f:
             f.write("cryptography has ML-KEM-768\n")
+    if mldsa:
+        with open(os.path.join(work, "mldsa"), "w") as f:
+            f.write("cryptography has ML-DSA-65\n")
     with open(os.path.join(work, "port"), "w") as f:
         f.write(str(server.getsockname()[1]))
     # A thread a connection: the std/tls gate runs its broken copies side

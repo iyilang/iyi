@@ -1,7 +1,7 @@
-# TLS 1.3 (RFC 8446), both ends, written in iyi from the RFCs: a client
+# TLS 1.3 (RFC 9846), both ends, written in iyi from the RFCs: a client
 # whose server's certificate std/x509 checked and a server whose Ed25519,
-# P-256, P-384 or RSA key signs for it, over std/socket - each of which
-# speaks TLS 1.2 too when asked to.
+# P-256, P-384, RSA or ML-DSA key signs for it, over std/socket. Each
+# also speaks TLS 1.2 when asked, except with an ML-DSA identity.
 #
 #     import std/tls::{TlsClient, TlsConfig, TlsError}
 #
@@ -62,11 +62,13 @@
 # checks a chain - to the roots in `TlsConfig#roots`, or the system's
 # (std/system_roots), for the host connected to - and then its
 # CertificateVerify: ECDSA on P-256, P-384 or P-521 with the hash the
-# scheme names, RSASSA-PSS (rsae) with SHA-256, -384 or -512, or Ed25519 -
-# std/ecdsa's, std/rsa's and std/curve25519's. PKCS #1 v1.5 is taken in a
-# certificate's own signature and never in CertificateVerify, as the RFC
-# says. The server's Finished is checked before anything is sent under the
-# application keys. There is no way to turn any of this off. A server that
+# scheme names, RSASSA-PSS (rsae) with SHA-256, -384 or -512, Ed25519, or
+# pure ML-DSA-44, -65 or -87 (draft-ietf-tls-mldsa-06, empty FIPS 204
+# context), using std/ecdsa, std/rsa, std/curve25519 or std/mldsa.
+# PKCS #1 v1.5 is taken in a certificate's own signature and never in
+# CertificateVerify, as the RFC says. The server's Finished is checked before
+# anything is sent under the application keys. There is no way to turn this
+# off. A server that
 # asks for a certificate is sent `TlsConfig#identity`'s chain and a
 # CertificateVerify when its request names the identity's scheme, and an
 # empty Certificate otherwise, which section 4.4.2 allows. Resumption and
@@ -120,17 +122,17 @@
 # is RFC 5705's.
 #
 # The server. `TlsServerConfig.from_pem` takes the chain, leaf first, and
-# the leaf's private key: PKCS #8 (an Ed25519 key, RFC 8410 section 7, a
-# P-256 or P-384 one, or an RSA one), SEC 1 or PKCS #1; the key must be
-# the leaf's (a `TlsIdentity`, which a client presents the same way).
+# the leaf's private key: PKCS #8 (Ed25519, P-256, P-384, RSA or ML-DSA
+# as RFC 9881 specifies), SEC 1 or PKCS #1; the key must be the leaf's
+# (a `TlsIdentity`, which a client presents the same way).
 # CertificateVerify is signed by the key's kind: ed25519,
-# ecdsa_secp256r1_sha256 or ecdsa_secp384r1_sha384 with std/curve25519,
-# std/p256 or std/p384, and for an RSA key rsa_pss_rsae_sha256, -384
-# or -512 - the first of those the client's signature_algorithms lists -
-# with std/rsa, whose CRT runs through std/big's `pow_mod_secret` on a
-# blinded message and is checked before it goes out. Each is constant-time:
-# the key does not leak through how long a handshake takes. PKCS #1 v1.5
-# is never signed with, as RFC 8446 section 4.2.3 says, and an RSA key
+# ecdsa_secp256r1_sha256, ecdsa_secp384r1_sha384, mldsa44, mldsa65,
+# mldsa87, or for RSA rsa_pss_rsae_sha256, -384 or -512: the first
+# of those the client's signature_algorithms lists. RSA's CRT runs through
+# std/big's `pow_mod_secret` on a blinded message and is checked before it
+# goes out. ML-DSA uses fresh randomness and an empty context; std/mldsa
+# describes its rejection sampling and unmeasured timing. PKCS #1 v1.5
+# is never signed with in TLS 1.3, as RFC 9846 says, and an RSA key
 # under 2048 bits is refused (std/rsa's floor). A full handshake with this
 # server, measured here (--release; Python's ssl over loopback, the median
 # of 100, its own side's work included), in X25519MLKEM768, which Python's
@@ -402,7 +404,7 @@
 module std/tls
 
 import std/socket::{IyiSocket, SocketError}
-import std/x509::{Certificate, X509, X509Error, X509Purpose}
+import std/x509::{Certificate, X509, X509Error, X509Purpose, SigningKey, MlDsaCertKey}
 import std/system_roots::{SystemRoots}
 import std/rsa::{RsaPublicKey, RsaPrivateKey, RsaHash, RsaError}
 import std/ecdsa::{EcdsaPublicKey, EcdsaCurve, EcdsaHash, EcdsaError}
@@ -410,6 +412,7 @@ import std/p256::{P256PrivateKey}
 import std/p384::{P384PrivateKey}
 import std/curve25519::{X25519, Ed25519, Ed25519PublicKey, CurveError}
 import std/mlkem::{MlKem768, MlKem768PrivateKey, MlKemError}
+import std/mldsa::{MlDsaPrivateKey, MlDsaError}
 import std/asn1::{Der, Asn1Error}
 import std/ocsp::{OcspResponse, OcspSingleResponse, OcspCertStatus, OcspError, Ocsp}
 import std/aead::{AesGcm, ChaCha20Poly1305, AeadError}
@@ -1643,6 +1646,10 @@ pub abstract class TlsConnection
          when 0x0807
            return TlsError.new("CertificateVerify scheme 0x807 for a key that is not Ed25519", TlsAlert::ILLEGAL_PARAMETER) unless key.is_a?(Ed25519PublicKey)
            key.verify(signed, signature)
+         when 0x0904, 0x0905, 0x0906
+           name = scheme == 0x0904 ? "ML-DSA-44" : (scheme == 0x0905 ? "ML-DSA-65" : "ML-DSA-87")
+           return TlsError.new("CertificateVerify scheme 0x#{scheme.to_s(16)} for a key that is not #{name}", TlsAlert::ILLEGAL_PARAMETER) unless key.is_a?(MlDsaCertKey) && key.key.params.name == name
+           key.key.verify(signed, signature, "")
          else
            return TlsError.new("CertificateVerify under scheme 0x#{scheme.to_s(16)}, which TLS 1.3 does not allow there or was not offered", TlsAlert::ILLEGAL_PARAMETER)
          end
@@ -2062,7 +2069,7 @@ pub class TlsClient < TlsConnection
   getter early_data : TlsEarlyData = TlsEarlyData::Unused
 
   @[SafeReach("set before the first parallel task starts, then only read")]
-  SIGNATURE_SCHEMES = [0x0403, 0x0503, 0x0603, 0x0807, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601]
+  SIGNATURE_SCHEMES = [0x0403, 0x0503, 0x0603, 0x0807, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601, 0x0904, 0x0905, 0x0906]
 
   def initialize(socket : IyiSocket, @host : String, @config : TlsConfig, @session : TlsSession? = nil)
     super(socket, "the server", @host)
@@ -3181,7 +3188,7 @@ pub class TlsClient < TlsConnection
     scheme = nil.as(Int32?)
     if (types = @certificate_types)
       held = @config.identity
-      offered = held ? held.scheme_for(@requested_schemes) : nil
+      offered = held && !held.mldsa? ? held.scheme_for(@requested_schemes) : nil
       if held && offered && types.includes?(held.certificate_type)
         identity = held
         scheme = offered
@@ -3471,17 +3478,17 @@ struct TlsTime
 end
 
 # A certificate chain, leaf first, and the key that signs for it -
-# Ed25519, ECDSA on P-256 or P-384 (std/p256, std/p384) or RSA (std/rsa),
-# each in constant time: what a server presents, and what a client
-# presents when a server asks.
+# Ed25519, ECDSA on P-256 or P-384, RSA, or ML-DSA: what a server
+# presents, and what a client presents when a server asks. See std/mldsa
+# for the signing algorithm's timing and rejection-sampling limitations.
 #
 # `Share` (SPEC.md III.4.4), trusted rather than derived: a server's
 # workers sign with one identity at once, and an `identity_source` that
 # runs on every worker answers identities it keeps. What the structural
 # rule cannot see is that nothing writes one after it is made: no method
-# here assigns a field, and none of std/x509's `Certificate`, std/p256's,
-# std/p384's and std/rsa's private keys does - a signature is computed
-# into new values, nothing is cached on the key - so what fails the rule
+# here assigns a field, and the private keys of std/p256, std/p384,
+# std/rsa and std/mldsa sign into new values without changing the key.
+# What fails the rule
 # is only that the chain and the certificate are held in `Array`s. The
 # constructor copies the arrays it is given, so a caller that keeps them
 # writes its own. The one part that changes while a server runs, the OCSP
@@ -3499,14 +3506,15 @@ pub class TlsIdentity
   getter leaf : Certificate
   # The schemes CertificateVerify can be signed under, by the key's kind:
   # ed25519 (0x0807), ecdsa_secp256r1_sha256 (0x0403),
-  # ecdsa_secp384r1_sha384 (0x0503), or for an RSA key rsa_pss_rsae_sha256,
-  # -384 and -512 (0x0804 to 0x0806). PKCS #1 v1.5 is never one: RFC 8446
-  # section 4.2.3 keeps it out of CertificateVerify.
+  # ecdsa_secp384r1_sha384 (0x0503), rsa_pss_rsae_sha256, -384 and -512
+  # (0x0804 to 0x0806), or mldsa44, mldsa65 and mldsa87 (0x0904 to
+  # 0x0906) in TLS 1.3 alone. PKCS #1 v1.5 is never one.
   @schemes : Array(Int32)
   @seed : Array(UInt8)?
   @p256 : P256PrivateKey?
   @p384 : P384PrivateKey?
   @rsa : RsaPrivateKey?
+  @mldsa : MlDsaPrivateKey?
   # The OCSP response a server staples for this chain (`staple`): its DER
   # and when it stops being sent, behind a lock, since a server's workers
   # read it while the program fetches a fresh one. What it says is read
@@ -3520,13 +3528,16 @@ pub class TlsIdentity
   RSA_PSS_SHA256 = 0x0804
   RSA_PSS_SHA384 = 0x0805
   RSA_PSS_SHA512 = 0x0806
+  ML_DSA_44      = 0x0904
+  ML_DSA_65      = 0x0905
+  ML_DSA_87      = 0x0906
   # rsa_pkcs1_sha256, -384 and -512: never in `schemes`, and signed only in
   # a TLS 1.2 ServerKeyExchange, which RFC 5246 section 7.4.1.4.1 lets them
   # sign, for a client that takes no RSA-PSS (`scheme12_for`).
   @[SafeReach("set before the first parallel task starts, then only read")]
   RSA_PKCS1 = [0x0401, 0x0501, 0x0601]
 
-  def initialize(chain : Array(Array(UInt8)), @leaf : Certificate, schemes : Array(Int32), seed : Array(UInt8)?, @p256 : P256PrivateKey?, @p384 : P384PrivateKey?, @rsa : RsaPrivateKey?)
+  def initialize(chain : Array(Array(UInt8)), @leaf : Certificate, schemes : Array(Int32), seed : Array(UInt8)?, @p256 : P256PrivateKey?, @p384 : P384PrivateKey?, @rsa : RsaPrivateKey?, @mldsa : MlDsaPrivateKey? = nil)
     @chain = chain.map(&.dup)
     @schemes = schemes.dup
     @seed = seed ? seed.dup : nil
@@ -3589,11 +3600,10 @@ pub class TlsIdentity
   end
 
   # The chain in *certificates*' CERTIFICATE blocks, leaf first, and the
-  # leaf's private key in *private_key*: a PRIVATE KEY block (PKCS #8, an
-  # Ed25519 key as RFC 8410 section 7 writes it, a P-256 or P-384 one as
-  # RFC 5915 does, or an RSA one), an EC PRIVATE KEY block (SEC 1) or an
-  # RSA PRIVATE KEY block (PKCS #1) - or why they are not a certificate
-  # and key.
+  # leaf's private key in *private_key*: a PRIVATE KEY block (PKCS #8 for
+  # Ed25519, P-256, P-384, RSA or ML-DSA), an EC PRIVATE KEY block (SEC 1)
+  # or an RSA PRIVATE KEY block (PKCS #1), or why they are not a
+  # certificate and key. ML-DSA's three PKCS #8 forms follow RFC 9881.
   def self.from_pem(certificates : String, private_key : String) : TlsIdentity | TlsError
     chain = X509.pem(certificates, "CERTIFICATE")
     return TlsError.new("the certificates: #{chain.message}") if chain.is_a?(X509Error)
@@ -3624,8 +3634,14 @@ pub class TlsIdentity
       rsa = RsaPrivateKey.from_pkcs8(pkcs8[0])
       return TlsError.new("the private key: #{rsa.message}") if rsa.is_a?(RsaError)
       from_der(chain, rsa)
+    when "2.16.840.1.101.3.4.3.17", "2.16.840.1.101.3.4.3.18", "2.16.840.1.101.3.4.3.19"
+      parsed = SigningKey.from_pkcs8(pkcs8[0])
+      return TlsError.new("the private key: #{parsed.message}") if parsed.is_a?(X509Error)
+      key = parsed.mldsa
+      return TlsError.new("the private key is not ML-DSA") unless key
+      from_der(chain, key)
     else
-      TlsError.new("the private key is for #{algorithm}, not Ed25519 (1.3.101.112), an EC key (1.2.840.10045.2.1) or RSA (#{RsaPublicKey::RSA_ENCRYPTION})")
+      TlsError.new("the private key is for #{algorithm}, not Ed25519, an EC key, RSA or ML-DSA")
     end
   end
 
@@ -3698,6 +3714,24 @@ pub class TlsIdentity
     TlsIdentity.new(chain, leaf, [RSA_PSS_SHA256, RSA_PSS_SHA384, RSA_PSS_SHA512], nil, nil, nil, key)
   end
 
+  # *chain*'s certificates, leaf first, and its ML-DSA private key.
+  def self.from_der(chain : Array(Array(UInt8)), key : MlDsaPrivateKey) : TlsIdentity | TlsError
+    leaf = leaf_of(chain)
+    return leaf if leaf.is_a?(TlsError)
+    public = leaf.public_key
+    return TlsError.new("the certificate's key is not ML-DSA, as the private key is") unless public.is_a?(MlDsaCertKey)
+    unless public.key.params.name == key.params.name && public.key.bytes == key.public_key.bytes
+      return TlsError.new("the private key is not the certificate's")
+    end
+    scheme = case key.params.name
+             when "ML-DSA-44" then ML_DSA_44
+             when "ML-DSA-65" then ML_DSA_65
+             when "ML-DSA-87" then ML_DSA_87
+             else                  return TlsError.new("unknown ML-DSA parameter set #{key.params.name}")
+             end
+    TlsIdentity.new(chain, leaf, [scheme], nil, nil, nil, nil, key)
+  end
+
   private def self.leaf_of(chain : Array(Array(UInt8))) : Certificate | TlsError
     return TlsError.new("the certificates: none") if chain.empty?
     leaf = nil
@@ -3723,6 +3757,7 @@ pub class TlsIdentity
   # PKCS #1 v1.5 by its order, which 1.2 permits and which the clients that
   # never moved past it may take alone; nil when the key makes none.
   def scheme12_for(offered : Array(Int32)) : Int32?
+    return nil if @mldsa
     pss = scheme_for(offered)
     return pss if pss || @rsa.nil?
     offered.find { |scheme| RSA_PKCS1.includes?(scheme) }
@@ -3734,9 +3769,12 @@ pub class TlsIdentity
     !@rsa.nil?
   end
 
-  # The ClientCertificateType a TLS 1.2 CertificateRequest must list for
-  # this key: rsa_sign (1), or ecdsa_sign (64) for P-256, P-384 and, by RFC
-  # 8422 section 5.5, Ed25519.
+  def mldsa? : Bool
+    !@mldsa.nil?
+  end
+
+  # The ClientCertificateType for TLS 1.2: rsa_sign (1), or ecdsa_sign
+  # (64) for P-256, P-384 and Ed25519. ML-DSA is not used in TLS 1.2.
   def certificate_type : UInt8
     @rsa ? 1_u8 : 64_u8
   end
@@ -3756,6 +3794,9 @@ pub class TlsIdentity
       wide.sign(EcdsaHash::SHA384, content)
     elsif seed = @seed
       TlsBytes.of(Ed25519.sign(seed, content))
+    elsif key = @mldsa
+      signed = key.sign(content, "", Random::Secure.random_bytes(32))
+      signed.is_a?(MlDsaError) ? TlsError.new("the identity's key did not sign: #{signed.message}", TlsAlert::INTERNAL_ERROR) : signed
     elsif rsa = @rsa
       signed = if pkcs1
                  rsa.sign_pkcs1v15([RsaHash::SHA256, RsaHash::SHA384, RsaHash::SHA512][pkcs1], content)
@@ -3777,6 +3818,9 @@ pub class TlsIdentity
     when RSA_PSS_SHA256 then "rsa_pss_rsae_sha256"
     when RSA_PSS_SHA384 then "rsa_pss_rsae_sha384"
     when RSA_PSS_SHA512 then "rsa_pss_rsae_sha512"
+    when ML_DSA_44      then "mldsa44"
+    when ML_DSA_65      then "mldsa65"
+    when ML_DSA_87      then "mldsa87"
     when 0x0401         then "rsa_pkcs1_sha256"
     when 0x0501         then "rsa_pkcs1_sha384"
     when 0x0601         then "rsa_pkcs1_sha512"
@@ -3996,6 +4040,12 @@ pub class TlsServerConfig
   end
 
   def self.from_der(chain : Array(Array(UInt8)), key : RsaPrivateKey) : TlsServerConfig | TlsError
+    identity = TlsIdentity.from_der(chain, key)
+    return identity if identity.is_a?(TlsError)
+    TlsServerConfig.new(identity)
+  end
+
+  def self.from_der(chain : Array(Array(UInt8)), key : MlDsaPrivateKey) : TlsServerConfig | TlsError
     identity = TlsIdentity.from_der(chain, key)
     return identity if identity.is_a?(TlsError)
     TlsServerConfig.new(identity)
@@ -5944,7 +5994,7 @@ pub class TlsServer < TlsConnection
   # authorities named.
   private def request12 : Array(UInt8)
     schemes = [] of UInt8
-    TlsClient::SIGNATURE_SCHEMES.each { |scheme| schemes = schemes + TlsBytes.u16(scheme) }
+    TlsClient::SIGNATURE_SCHEMES.each { |scheme| schemes = schemes + TlsBytes.u16(scheme) unless scheme >= 0x0904 && scheme <= 0x0906 }
     TlsBytes.message(13, [2_u8, 64_u8, 1_u8] + TlsBytes.u16(schemes.size) + schemes + [0_u8, 0_u8])
   end
 

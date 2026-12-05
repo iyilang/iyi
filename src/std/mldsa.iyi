@@ -204,6 +204,7 @@ end
 struct MlDsaPoly
   # The 256 zetas, 1753^BitRev8(i) mod q times 2^32 mod q (Appendix B,
   # in Montgomery form).
+  @[SafeReach("set before the first parallel task starts, then only read")]
   ZETAS = [
     4193792_i32, 25847_i32, 5771523_i32, 7861508_i32, 237124_i32, 7602457_i32,
     7504169_i32, 466468_i32, 1826347_i32, 2353451_i32, 8021166_i32, 6288512_i32,

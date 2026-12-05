@@ -102,6 +102,67 @@ if ! grep -q "ALL CHECKS PASSED" "$WORK/x509-release.out" 2>/dev/null; then
   status=1
 fi
 
+
+echo
+echo "== ML-DSA certificates, PKCS #8 forms and OpenSSL"
+PQ_OPENSSL="${OPENSSL:-openssl}"
+if [ -x /opt/homebrew/bin/openssl ]; then PQ_OPENSSL=/opt/homebrew/bin/openssl; fi
+if [ -z "$PY" ] || ! command -v "$PQ_OPENSSL" >/dev/null 2>&1 ||
+   ! "$PQ_OPENSSL" list -signature-algorithms 2>/dev/null | grep -qi 'ML-DSA-65'; then
+  echo "  no OpenSSL with ML-DSA here, so ML-DSA certificate interop goes unasked"
+else
+  PQ="$WORK/mldsa"
+  mkdir -p "$PQ"
+  printf 'subjectAltName=DNS:localhost\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' >"$PQ/leaf.ext"
+  pq_ok=1
+  for level in 44 65 87; do
+    "$PQ_OPENSSL" genpkey -algorithm "ML-DSA-$level" -out "$PQ/root-$level.key" >/dev/null 2>&1 &&
+      "$PQ_OPENSSL" req -new -x509 -key "$PQ/root-$level.key" -out "$PQ/root-$level.pem" \
+        -subj "/CN=ML-DSA-$level root" -days 30 -addext 'basicConstraints=critical,CA:TRUE' \
+        -addext 'keyUsage=critical,keyCertSign,cRLSign' >/dev/null 2>&1 &&
+      "$PQ_OPENSSL" genpkey -algorithm "ML-DSA-$level" -out "$PQ/leaf-$level.key" >/dev/null 2>&1 &&
+      "$PQ_OPENSSL" req -new -key "$PQ/leaf-$level.key" -out "$PQ/leaf-$level.csr" -subj '/CN=localhost' >/dev/null 2>&1 &&
+      "$PQ_OPENSSL" x509 -req -in "$PQ/leaf-$level.csr" -CA "$PQ/root-$level.pem" -CAkey "$PQ/root-$level.key" \
+        -set_serial "$level" -days 20 -extfile "$PQ/leaf.ext" -out "$PQ/leaf-$level.pem" >/dev/null 2>&1 || pq_ok=0
+  done
+  if [ "$pq_ok" -eq 0 ] || ! "$WORK/x509-release" mldsa "$PQ" >"$WORK/mldsa.out" 2>&1; then
+    echo "  ML-DSA generation or x509 exercise failed"
+    tail -5 "$WORK/mldsa.out" 2>/dev/null
+    status=1
+  else
+    cat "$WORK/mldsa.out"
+    for level in 44 65 87; do
+      if "$PQ_OPENSSL" x509 -inform DER -in "$PQ/iyi-$level.der" -out "$PQ/iyi-$level.pem" &&
+         "$PQ_OPENSSL" verify -CAfile "$PQ/iyi-$level.pem" "$PQ/iyi-$level.pem"; then
+        echo "  OpenSSL verified iyi's ML-DSA-$level certificate"
+      else
+        status=1
+      fi
+    done
+    mkdir -p "$WORK/pq-broken/std"
+    if ! "$PY" - "$REPO/src/std/x509.iyi" "$WORK/pq-broken/std/x509.iyi" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+old = 'return nil if key.key.verify(signed, signature, "")'
+assert source.count(old) == 1
+Path(sys.argv[2]).write_text(source.replace(old, 'return nil', 1))
+PY
+    then
+      echo "  ML-DSA signature mutation did not apply"
+      status=1
+    elif IYI_PATH="$WORK/pq-broken${PSEP}$REPO/src${PSEP}$REPO/samples/iyi" \
+      "$IYI" run "$REPO/bench/std_x509_exercise.iyi" -- mldsa "$PQ" >"$WORK/pq-broken.out" 2>&1; then
+      echo "  ML-DSA signature mutation was not caught"
+      status=1
+    elif grep -qF 'tampered certificate accepted' "$WORK/pq-broken.out"; then
+      echo "  an unchecked ML-DSA signature is caught"
+    else
+      echo "  ML-DSA mutation failed elsewhere: $(tail -2 "$WORK/pq-broken.out")"
+      status=1
+    fi
+  fi
+fi
 echo
 echo "== 200 fresh chains held to Python's verifier"
 # Keys drawn from a pool of P-256, P-384, 2048-bit RSA and Ed25519; zero

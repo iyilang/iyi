@@ -602,6 +602,83 @@ else
 fi
 
 echo
+echo "== ML-DSA TLS 1.3 and mutual TLS against OpenSSL"
+PQ_OPENSSL="${OPENSSL:-openssl}"
+if [ -x /opt/homebrew/bin/openssl ]; then PQ_OPENSSL=/opt/homebrew/bin/openssl; fi
+if [ "$windows" = yes ] || [ -z "$PY" ] ||
+   ! "$PQ_OPENSSL" list -signature-algorithms 2>/dev/null | grep -qi 'ML-DSA-65'; then
+  echo "  no OpenSSL with ML-DSA here, so ML-DSA TLS interop goes unasked"
+else
+  for level in 44 65 87; do
+  case "$level" in 44) scheme_hex='09 04';; 65) scheme_hex='09 05';; 87) scheme_hex='09 06';; esac
+  PQ="$WORK/mldsa-tls-$level"
+  mkdir -p "$PQ/server"
+  printf 'subjectAltName=DNS:localhost\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth,clientAuth\n' >"$PQ/leaf.ext"
+  if (
+    "$PQ_OPENSSL" genpkey -algorithm "ML-DSA-$level" -out "$PQ/ca.key" &&
+      "$PQ_OPENSSL" req -new -x509 -key "$PQ/ca.key" -out "$PQ/ca.pem" -subj '/CN=ML-DSA root' -days 30 \
+        -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' &&
+      "$PQ_OPENSSL" genpkey -algorithm "ML-DSA-$level" -out "$PQ/leaf.key" &&
+      "$PQ_OPENSSL" req -new -key "$PQ/leaf.key" -out "$PQ/leaf.csr" -subj '/CN=localhost' &&
+      "$PQ_OPENSSL" x509 -req -in "$PQ/leaf.csr" -CA "$PQ/ca.pem" -CAkey "$PQ/ca.key" \
+        -set_serial "$level" -days 20 -extfile "$PQ/leaf.ext" -out "$PQ/leaf.pem"
+  ) >"$PQ/pki.log" 2>&1; then
+    cat "$PQ/leaf.pem" "$PQ/ca.pem" >"$PQ/server/chain.pem"
+    cp "$PQ/leaf.key" "$PQ/server/key.pem"
+    cp "$PQ/ca.pem" "$PQ/server/client-roots.pem"
+    : >"$PQ/server/no-early"
+    port="$("$PY" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
+    "$PQ_OPENSSL" s_server -accept "127.0.0.1:$port" -www -tls1_3 -groups X25519 \
+      -sigalgs "mldsa$level" -client_sigalgs "mldsa$level" -cert "$PQ/leaf.pem" -key "$PQ/leaf.key" \
+      -cert_chain "$PQ/ca.pem" -CAfile "$PQ/ca.pem" -Verify 1 -verify_return_error -msg \
+      >"$PQ/openssl-server.log" 2>&1 </dev/null &
+    pid=$!
+    for _ in $(seq 1 50); do grep -q ACCEPT "$PQ/openssl-server.log" && break; sleep 0.1; done
+    got="$("$WORK/tls-release" get "$port" "$PQ/ca.pem" localhost - "$PQ/leaf.pem" "$PQ/leaf.key" 2>&1)"
+    if printf '%s' "$got" | grep -qF 'HTTP/1.0 200 ok' &&
+       [ "$(grep -A1 CertificateVerify "$PQ/openssl-server.log" | grep -c "$scheme_hex")" -ge 2 ]; then
+      echo "  iyi client and OpenSSL server mutually authenticated under mldsa$level: $got"
+    else
+      echo "  FAIL iyi client and OpenSSL server mutual ML-DSA: $got"
+      status=1
+    fi
+    stop_server "$pid"
+    TLS_MIN_VERSION=1.2 "$WORK/tls-release" serve "$PQ/server" 3 >"$PQ/iyi-server.log" 2>&1 &
+    pid=$!
+    if port_written "$PQ/server/port" "$pid"; then
+      port="$(cat "$PQ/server/port")"
+      got="$(printf 'GET / HTTP/1.0\r\n\r\n' | "$PQ_OPENSSL" s_client -connect "127.0.0.1:$port" \
+        -servername localhost -CAfile "$PQ/ca.pem" -verify_return_error -cert "$PQ/leaf.pem" -key "$PQ/leaf.key" \
+        -cert_chain "$PQ/ca.pem" -sigalgs "mldsa$level" -tls1_3 -ign_eof -msg 2>&1)"
+      if printf '%s' "$got" | grep -qF 'HTTP/1.0 200 ok' &&
+         printf '%s\n' "$got" | grep -A1 CertificateVerify | grep -q "$scheme_hex" &&
+         printf '%s' "$got" | grep -qF 'Verification: OK'; then
+        echo "  OpenSSL client and iyi server mutually authenticated under mldsa$level"
+      else
+        echo "  FAIL OpenSSL client and iyi server mutual ML-DSA: $(printf '%s\n' "$got" | tail -4)"
+        status=1
+      fi
+      got="$(printf 'GET / HTTP/1.0\r\n\r\n' | "$PQ_OPENSSL" s_client -connect "127.0.0.1:$port" \
+        -servername localhost -CAfile "$PQ/ca.pem" -tls1_2 2>&1)"
+      if printf '%s' "$got" | grep -qi 'alert handshake failure'; then
+        echo "  an ML-DSA identity refused TLS 1.2 with handshake_failure"
+      else
+        echo "  FAIL ML-DSA TLS 1.2 refusal: $(printf '%s\n' "$got" | tail -4)"
+        status=1
+      fi
+    else
+      echo "  FAIL the ML-DSA server did not start: $(tail -3 "$PQ/iyi-server.log")"
+      status=1
+    fi
+    stop_server "$pid"
+  else
+    echo "  FAIL OpenSSL ML-DSA PKI generation: $(tail -4 "$PQ/pki.log")"
+    status=1
+  fi
+  done
+fi
+
+echo
 echo "== TLS 1.2: the client against servers that speak nothing newer"
 # The client told to speak TLS 1.2 (`min_version = TlsVersion::TLS12`, the
 # exercise's TLS_MIN_VERSION=1.2), which it does only when told: the

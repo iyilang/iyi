@@ -8,6 +8,7 @@ bench/fixtures/bodies_magic_output.iyi
 bench/fixtures/bodies_magic_payload.iyi
 bench/fixtures/bodies_return_metaclass_union.iyi
 bench/fixtures/bodies_union_magic_mismatch.iyi
+bench/fixtures/calls_c_threads.iyi
 bench/fixtures/cg_blocks.iyi
 bench/fixtures/cg_call_on_call.iyi
 bench/fixtures/cg_calls.iyi
@@ -153,6 +154,7 @@ bench/fixtures/lowglob_cvar_lazy.iyi
 bench/fixtures/lowglob_cvar_lazy_aggregate.iyi
 bench/fixtures/lowglob_cvar_lazy_inherited.iyi
 bench/fixtures/lowglob_cvar_lazy_ir.iyi
+bench/fixtures/lowglob_cvar_lazy_tls.iyi
 bench/fixtures/lowglob_cvar_nilable_proc.iyi
 bench/fixtures/lowglob_type_path.iyi
 bench/fixtures/lownaked_return.iyi

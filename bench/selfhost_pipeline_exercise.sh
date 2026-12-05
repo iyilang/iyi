@@ -1735,6 +1735,59 @@ else
   status=1
 fi
 
+echo "== 4l. A macro site or call the declarations pass cannot expand is refused by name"
+# Each row: fixture|what hosted's refusal says (empty: hosted builds it)|what the tool's refusal says. A top-level
+# `{% raise %}` is refused with hosted's message (compiler.iyi, before the top-level code is extracted). A skip_file in
+# a macro call's expansion (engine.iyi expand_or_failure) and a skip_file the loader could not decide with files
+# loaded below it (inline_macros.iyi splice_inline_sites) are refused by name where hosted ends the body there.
+macro_refusal_rows() {
+  printf '%s\n' \
+    "pipeline_macro_raise|boom|can't expand the top-level " \
+    "lower_macro_site_call_skip||its expansion runs skip_file, which ends the body that holds the call in hosted" \
+    "lower_macro_site_skip_const||the loader could not expand it (undefined constant K) and loaded the files"
+}
+# The tool's refusal of each row; the raise row's output must also carry hosted's message. 1 when a fixture is built
+# or refused with other words.
+macro_refusal_check() {
+  local tool="$1" fixture hosted words rc=0
+  while IFS='|' read -r fixture hosted words; do
+    rm -f "$WORK/$fixture.mr$EXE"
+    run_fixture "$tool" "$fixture.mr" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" \
+      -o "$WORK_NATIVE/$fixture.mr$EXE" --pipeline typed || return 2
+    cat "$WORK/$fixture.mr.out" "$WORK/$fixture.mr.err" > "$WORK/$fixture.mr.log"
+    if [ -e "$WORK/$fixture.mr$EXE" ] || [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" -eq 0 ] ||
+       ! grep -Fq -- "$words" "$WORK/$fixture.mr.log" ||
+       { [ -n "$hosted" ] && ! grep -Fq -- "$hosted" "$WORK/$fixture.mr.log"; }; then
+      echo "  $fixture: not refused with: $words $hosted" >&2
+      head -5 "$WORK/$fixture.mr.log" >&2
+      rc=1
+    fi
+  done < <(macro_refusal_rows)
+  return $rc
+}
+macro_hosted_ok=1
+while IFS='|' read -r fixture hosted words; do
+  [ -n "$hosted" ] || continue
+  "$IYI" build --prelude=empty -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1; hs=$?
+  if [ "$hs" -eq 0 ] || [ "$hs" -ge 126 ] || ! grep -Fq -- "$hosted" "$WORK/$fixture.hosted"; then
+    echo "  FAIL: hosted did not refuse $fixture with: $hosted"
+    head -8 "$WORK/$fixture.hosted"
+    macro_hosted_ok=0; status=1
+  fi
+done < <(macro_refusal_rows)
+if [ "$macro_hosted_ok" -eq 1 ] && macro_refusal_check "$WORK/tool$EXE"; then
+  echo "  each site and call is refused by name"
+  macro_raise_mutant() {
+    build_tool "$TOOL_SRC" "$WORK/macro_raise_tool" || return 2
+    macro_refusal_check "$WORK/macro_raise_tool$EXE"
+  }
+  prove_mutation "a top-level site the declarations pass could not expand is dropped" "$COMPILER_SRC" \
+    'if reason = site.reason' 'if reason = nil' -- macro_raise_mutant || status=1
+else
+  echo "  FAIL: the macro refusals have no passing baseline"
+  status=1
+fi
+
 echo
 echo "== 5. Mutation proofs: the gate must catch each patch"
 # The check rebuilds the tool from the patched source and requires: one fixture that links and runs equal, a

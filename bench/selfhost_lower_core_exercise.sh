@@ -1403,9 +1403,9 @@ name_owner_check() {
     awk '/^  @/ { n++; if ($0 !~ /: identical \(/) bad = 1 } END { exit !(n > 0 && !bad) }' "$WORK/owner-$n.out" || return 1
   done
 }
-echo "== 2c5. Owner names: a splat parameter, a trait's associated type, a generic parent"
-if name_owner_check lower_name_splat_owner lower_name_impl_trait; then
-  echo "  lower_name_splat_owner, lower_name_impl_trait: every function identical to hosted"
+echo "== 2c5. Owner names and splat restrictions: a splat parameter, a trait's associated type, a generic parent, Tuple(*U)"
+if name_owner_check lower_name_splat_owner lower_name_impl_trait lower_tuple_splat_restriction; then
+  echo "  lower_name_splat_owner, lower_name_impl_trait, lower_tuple_splat_restriction: every function identical to hosted"
   prove_mutation "a splat type parameter is spelled without its star" "$REPO/src/compiler/types/rendering.iyi" \
     "        io << '*' if i == splat_index" "        io << '*' if false" -- name_owner_check lower_name_splat_owner || status=1
   prove_mutation "a trait is named with its associated type" "$REPO/src/compiler/types/rendering.iyi" \
@@ -1413,6 +1413,10 @@ if name_owner_check lower_name_splat_owner lower_name_impl_trait; then
   prove_mutation "a generic trait instance parent stops the owner walk" "$REPO/src/compiler/lower/fun.iyi" \
     '  return parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericInstanceType)' \
     '  return parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericClassInstanceType)' -- name_owner_check lower_name_impl_trait || status=1
+  prove_mutation "a splatted restriction argument matches nothing" "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '    if node.type_vars.any?(&.is_a?(Splat))' '    if false && node.type_vars.any?(&.is_a?(Splat))' -- name_owner_check lower_tuple_splat_restriction || status=1
+  prove_mutation "a splatted free name binds one argument, not the ones it takes" "$REPO/src/compiler/semantic/restrictions.iyi" \
+    'ts.tuple_of(types[i, count]), free, bound, ts)' 'ts.tuple_of(types[i, 1]), free, bound, ts)' -- name_owner_check lower_tuple_splat_restriction || status=1
 else
   echo "FAIL: an owner-name fixture does not match the hosted module"
   status=1

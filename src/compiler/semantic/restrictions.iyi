@@ -441,15 +441,18 @@ pub class ArgRestriction
   # Hosted GenericInstanceType#restrict(other : Generic): the instance matches the
   # written generic when the generic types are the same and each type argument
   # restricts, including a nested generic and a free variable. A different generic,
-  # or a different arity, is no match. Splatted type arguments are not this path.
+  # or a different arity, is no match. A splatted type argument is restrict_generic_splat.
   def self.restrict_generic(ts : TypeSystem, scope : ModuleType, node : Generic, inst : GenericInstanceType, owner : Type?, free : Array(String), bound : Hash(String, Type)) : RestrictResult
     base = TypeLookup.new(ts.instances).lookup(scope, node.name)
     return RestrictResult.failed(base.as(LookupError).message) if base.is_a?(LookupError)
     base_type = base.as(Type)
     return RestrictResult.no_match if base_type.full_name != inst.generic_type.full_name
-    # A splatted type argument (`Tuple(*T)`) is the hosted splat_index path
-    # (restrictions.cr 1201-1261). Not this increment: the free-var case that
-    # stops the census is Range(B, E), which has no splat.
+    # A splatted type argument (`==(other : Tuple(*U))`) is the hosted splat path (restrictions.cr 1206-1261): it takes
+    # the instance's arguments the others leave, as one tuple, which must restrict to itself (a free `U` is bound to
+    # `Tuple(Int32, Int32)`). The port keeps a splat generic's arguments spread, which is hosted's `types`.
+    if node.type_vars.any?(&.is_a?(Splat))
+      return restrict_generic_splat(ts, scope, node, inst, owner, free, bound)
+    end
     return RestrictResult.no_match if node.type_vars.size != inst.type_args.size
     i = 0
     while i < node.type_vars.size
@@ -460,6 +463,34 @@ pub class ArgRestriction
       # not just a nonempty intersection (restrictions.cr:1329).
       return RestrictResult.no_match if inner.type.as(Type).full_name != inst.type_args[i].full_name
       i += 1
+    end
+    RestrictResult.matched(inst)
+  end
+
+  # Hosted restrictions.cr 1240-1261: each written argument takes one of the instance's arguments, a splat the ones
+  # the others leave, restricted as a tuple. A second splat is refused, as hosted does.
+  def self.restrict_generic_splat(ts : TypeSystem, scope : ModuleType, node : Generic, inst : GenericInstanceType, owner : Type?, free : Array(String), bound : Hash(String, Type)) : RestrictResult
+    types = inst.type_args
+    found_splat = false
+    i = 0
+    node.type_vars.each do |type_var|
+      if type_var.is_a?(Splat)
+        return RestrictResult.failed("can't specify more than one splat in restriction") if found_splat
+        found_splat = true
+        count = types.size - (node.type_vars.size - 1)
+        return RestrictResult.no_match if count < 0
+        tuple = ts.tuple_of(types[i, count])
+        inner = ArgRestriction.restrict_argument(ts, scope, type_var.as(Splat).exp, tuple, owner, free, bound)
+        return inner if inner.error
+        return RestrictResult.no_match if inner.type.nil? || inner.type.as(Type).full_name != tuple.full_name
+        i += count
+      else
+        return RestrictResult.no_match if i >= types.size
+        inner = ArgRestriction.restrict_argument(ts, scope, type_var, types[i], owner, free, bound)
+        return inner if inner.error
+        return RestrictResult.no_match if inner.type.nil? || inner.type.as(Type).full_name != types[i].full_name
+        i += 1
+      end
     end
     RestrictResult.matched(inst)
   end
@@ -538,8 +569,10 @@ pub class FreeBindings
   end
 
   # Binds the free names *free* that *node* writes against *arg_type*. False when a name
-  # is already bound to a different type, so the argument does not match.
-  def self.bind(node : ASTNode, arg_type : Type, free : Array(String), bound : Hash(String, Type)) : Bool
+  # is already bound to a different type, so the argument does not match. A splat in a
+  # generic (`Tuple(*U)`) binds its name to the tuple of the arguments it takes, which
+  # needs *ts* to make that tuple; without it the splat binds nothing.
+  def self.bind(node : ASTNode, arg_type : Type, free : Array(String), bound : Hash(String, Type), ts : TypeSystem? = nil) : Bool
     if node.is_a?(Path)
       names = node.as(Path).names
       if names.size == 1 && FreeBindings.free?(names[0], free)
@@ -557,15 +590,38 @@ pub class FreeBindings
     if node.is_a?(Metaclass)
       # `H.class` binds H to the metaclass argument's instance (`algorithm : H.class` given SHA384).
       return true unless arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
-      return FreeBindings.bind(node.as(Metaclass).name, TypeQueries.instance_type(arg_type), free, bound)
+      return FreeBindings.bind(node.as(Metaclass).name, TypeQueries.instance_type(arg_type), free, bound, ts)
     end
     if node.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)
       generic_node = node.as(Generic)
       inst = arg_type.as(GenericInstanceType)
+      if generic_node.type_vars.any?(&.is_a?(Splat))
+        return true if ts.nil?
+        return FreeBindings.bind_splat_generic(generic_node, inst, free, bound, ts.as(TypeSystem))
+      end
       return true if inst.type_args.size != generic_node.type_vars.size
       i = 0
       while i < generic_node.type_vars.size
-        return false if !FreeBindings.bind(generic_node.type_vars[i], inst.type_args[i], free, bound)
+        return false if !FreeBindings.bind(generic_node.type_vars[i], inst.type_args[i], free, bound, ts)
+        i += 1
+      end
+    end
+    true
+  end
+
+  # The binding side of ArgRestriction.restrict_generic_splat: the splat takes the arguments the others leave, as one
+  # tuple (hosted restrictions.cr 1240-1261).
+  def self.bind_splat_generic(node : Generic, inst : GenericInstanceType, free : Array(String), bound : Hash(String, Type), ts : TypeSystem) : Bool
+    types = inst.type_args
+    count = types.size - (node.type_vars.size - 1)
+    return true if count < 0
+    i = 0
+    node.type_vars.each do |type_var|
+      if type_var.is_a?(Splat)
+        return false if !FreeBindings.bind(type_var.as(Splat).exp, ts.tuple_of(types[i, count]), free, bound, ts)
+        i += count
+      else
+        return false if !FreeBindings.bind(type_var, types[i], free, bound, ts)
         i += 1
       end
     end
@@ -636,7 +692,7 @@ pub class FreeBindings
     while i < arg_types.size && i < prefix
       bind_node = definition.args[i].restriction
       if !bind_node.nil?
-        return nil if !FreeBindings.bind(bind_node.as(ASTNode), arg_types[i], free, bound)
+        return nil if !FreeBindings.bind(bind_node.as(ASTNode), arg_types[i], free, bound, ts)
       end
       i += 1
     end

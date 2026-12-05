@@ -39,8 +39,8 @@ src/compiler/backend/native.iyi 22
 src/compiler/codegen/codegen.iyi 291
 src/compiler/command/daemon.iyi 85
 src/compiler/command/driver.iyi 266
-src/compiler/command/execute.iyi 29
-src/compiler/compiler.iyi 105
+src/compiler/command/execute.iyi 31
+src/compiler/compiler.iyi 109
 src/compiler/foundation/enums.iyi 9
 src/compiler/foundation/errors.iyi 16
 src/compiler/foundation/location.iyi 33
@@ -234,7 +234,7 @@ src/compiler/syntax/transformer.iyi 119
 src/compiler/syntax/visitor.iyi 342
 src/compiler/tools/bind.iyi 76
 src/compiler/tools/compile.iyi 15
-src/compiler/tools/compile_native.iyi 51
+src/compiler/tools/compile_native.iyi 53
 src/compiler/tools/format.iyi 8
 src/compiler/tools/formatter.iyi 311
 src/compiler/tools/ir.iyi 66

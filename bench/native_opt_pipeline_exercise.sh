@@ -1,0 +1,494 @@
+#!/usr/bin/env bash
+# native_opt_pipeline: the optimizer tiers of the typed pipeline (compiler/ir/opt/pipeline, tier_passes).
+#
+#   no -O flag, -O0      no optimizer pass runs. The pipeline has no opt phase, and a build writes the bytes it
+#                        wrote before the tiers were wired.
+#   --release, -O3       the release tier runs between the verifier and the back end.
+#   -O1, -O2, -Os, -Oz   refused by name, with no output written.
+#
+# The tool (src/compiler/tools/compile_native.iyi) spells the flags -O0, -O3 and --release; the command
+# (src/compiler/stage1.iyi) spells them -O 0, -O 3 and --release, and bench/selfhost_stage_one_exercise.sh holds its
+# refusals.
+#
+#   1. the hosted compiler builds the tool, the optimizer tool (tools/ir_opt.iyi) and stage one
+#   2. the tool's IR for two fixtures at each flag: no flag and -O0 are byte-identical and run no opt phase;
+#      --release and -O3 are byte-identical, run the opt phase after verify, and equal `iyi-opt run --verify-each
+#      release` applied to the unoptimized IR; the four other levels are refused. Outside the typed pipeline (the
+#      codegen pipeline, an IR input) the tool refuses --release and -O3 by name. A program that reads the `release`
+#      compile-time flag prints true built with --release, and false built with no flag, -O0 or -O3
+#   3. stage one builds the same fixtures: no flag and -O 0 are one executable, --release and -O 3 are one
+#      executable and a different one, and each exits as the fixture computes
+#   4. every samples/iyi/*.iyi program: stage one builds it plain and at --release, the release build verifying the
+#      IR after every pass (IYI_VERIFY_PASSES=1). The two builds refuse with the same first diagnostic, or both build
+#      and the two executables give the same exit status, stdout and stderr. Which samples build is the samples
+#      gate's floor (bench/selfhost_samples.floor), not this gate's.
+#   5. mutation proofs, one for each place a tier is chosen or run, one for the refusal outside the typed pipeline
+#      and one for the release flag
+#   6. the release tier compiles the compiler: the tool builds its own source at --release, that compiler builds it
+#      again, and the two are byte-identical
+#
+# Sections 1 to 5 build and run this host's own executables, and are measured on macOS arm64 and on Linux x86_64;
+# every other host reports itself host-limited and exits 0. Section 6 builds the compile_native root at the release
+# tier and runs what it built, a darwin arm64 executable, so it is measured on macOS arm64 only. It takes the
+# fixed-point gate's memory rule: a host with less than SELFHOST_PIPELINE_ROOT_MIN_GB (12) GB skips it.
+#
+#   bash bench/native_opt_pipeline_exercise.sh
+set -uo pipefail
+export LC_ALL=C
+
+REPO="$(cd "$(dirname "$0")/.." && pwd -P)" || exit 1
+. "$REPO/bench/lib/host.sh" || exit 1
+require_test_host || exit 1
+case "$HOST_ID" in
+  darwin-arm64|linux-x86_64) ;;
+  *)
+    host_limited 'native_opt_pipeline: the tier checks build and run executables of macOS arm64 or Linux x86_64; they are measured on those two hosts only'
+    exit 0
+    ;;
+esac
+[ -n "$PY" ] || { echo 'FAIL: a working Python interpreter is required' >&2; exit 1; }
+. "$REPO/bench/lib/mutation.sh" || exit 1
+cd "$REPO" || exit 1
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/iyi-opt-pipeline.XXXXXX")" || exit 1
+WORK="$(cd "$WORK" && pwd -P)" || exit 1
+trap 'rm -rf "$WORK"' EXIT
+
+IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+TOOL="$WORK/bin/iyi-compile-native"
+OPT="$WORK/bin/iyi-opt"
+STAGE1="$WORK/bin/iyi"
+FIX="$REPO/bench/fixtures/native_opt_pipeline"
+COMPILER_SRC="$REPO/src/compiler/compiler.iyi"
+TOOL_SRC="$REPO/src/compiler/tools/compile_native.iyi"
+EXECUTE_SRC="$REPO/src/compiler/command/execute.iyi"
+PLAIN_PHASES='parse declarations bodies lower verify'
+RELEASE_PHASES='parse declarations bodies lower verify opt'
+export IYI_PATH="$REPO/src"
+export IYI_CACHE_DIR="$WORK/cache"
+unset IYI_OPTS IYI_NATIVE_REGALLOC IYI_VERIFY_PASSES IYI_TIME_PASSES
+mkdir -p "$WORK/bin" "$WORK/ir" "$WORK/mutant" "$WORK/runs" "$WORK/samples/plain" "$WORK/samples/release"
+
+failures=0
+fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
+stop() { echo 'SOME NATIVE OPT PIPELINE CHECKS FAILED'; exit 1; }
+
+# hosted_build <output> <source under src/compiler> <log>: a build by the hosted compiler.
+hosted_build() {
+  "$IYI" build -o "$1" "$REPO/src/compiler/$2" >"$3" 2>&1
+}
+
+# emit_ir <tool> <fixture> <out.ir> <trace> [flag]: a tool's IR for a fixture, and its phase trace.
+emit_ir() {
+  local tool="$1" fixture="$2" out="$3" trace="$4"
+  shift 4
+  rm -f "$out"
+  "$tool" "$FIX/$fixture.iyi" -o "$out" --pipeline typed --probe-phase --emit ir "$@" >"$trace" 2>&1
+}
+
+# phases_passed <trace>: the phases that passed, in order, on one line.
+phases_passed() {
+  awk '/^\[phase\] [a-z]+: pass$/ { sub(/:$/, "", $2); printf "%s%s", sep, $2; sep = " " } END { print "" }' "$1"
+}
+
+# build_fixture <stage one> <fixture> <dir> [flags]: an empty-prelude executable at <dir>/probe. Every build writes
+# the same basename: the darwin linker signs the executable under it, so another name alone changes the bytes.
+build_fixture() {
+  local stage="$1" fixture="$2" dir="$3"
+  shift 3
+  mkdir -p "$dir" || return 1
+  rm -f "$dir/probe"
+  "$stage" build --prelude empty -o "$dir/probe" "$@" "$FIX/$fixture.iyi" >"$dir/build.log" 2>&1
+}
+
+# run_program <exe> <dir>: runs it in <dir>, writing <dir>/stdout and <dir>/stderr, and prints its exit status.
+# Anything that is not an ordinary exit (a signal, a launch failure, more than 20 seconds) prints a word instead.
+run_program() {
+  "$PY" - "$1" "$2" <<'PY'
+import subprocess, sys
+exe, cwd = sys.argv[1:]
+try:
+    with open(cwd + '/stdout', 'wb') as out, open(cwd + '/stderr', 'wb') as err:
+        run = subprocess.run([exe], cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=err, timeout=20)
+except subprocess.TimeoutExpired:
+    print('timeout')
+except OSError as exc:
+    print('launch-error')
+else:
+    print(run.returncode if run.returncode >= 0 else 'signal-%d' % -run.returncode)
+PY
+}
+
+# runs_differ <dir a> <status a> <dir b> <status b>: says how two runs differ, and prints nothing when they agree.
+runs_differ() {
+  if [ "$2" != "$4" ]; then
+    echo "exit status $2 against $4"
+  elif ! cmp -s "$1/stdout" "$3/stdout"; then
+    echo 'stdout differs'
+  elif ! cmp -s "$1/stderr" "$3/stderr"; then
+    echo 'stderr differs'
+  fi
+}
+
+# first_line <log>: a build log's first line, with addresses replaced.
+first_line() {
+  awk 'NR == 1 { gsub(/0x[0-9a-fA-F]+/, "<address>"); print; exit }' "$1"
+}
+
+echo '== 1. the hosted compiler builds the tool, the optimizer tool and stage one'
+if ! hosted_build "$TOOL" tools/compile_native.iyi "$WORK/tool.build.log"; then
+  cat "$WORK/tool.build.log"; echo 'FAIL: the hosted compiler did not build tools/compile_native.iyi'; stop
+fi
+if ! hosted_build "$OPT" tools/ir_opt.iyi "$WORK/opt.build.log"; then
+  cat "$WORK/opt.build.log"; echo 'FAIL: the hosted compiler did not build tools/ir_opt.iyi'; stop
+fi
+if ! hosted_build "$STAGE1" stage1.iyi "$WORK/stage1.build.log"; then
+  cat "$WORK/stage1.build.log"; echo 'FAIL: the hosted compiler did not build stage1.iyi'; stop
+fi
+echo '  built iyi-compile-native, iyi-opt and stage one'
+
+echo '== 2. the tool: IR at each flag'
+for fixture in tier release; do
+  ir="$WORK/ir/$fixture"
+  if ! emit_ir "$TOOL" "$fixture" "$ir.plain.ir" "$ir.plain.trace" ||
+     ! emit_ir "$TOOL" "$fixture" "$ir.o0.ir" "$ir.o0.trace" -O0 ||
+     ! emit_ir "$TOOL" "$fixture" "$ir.release.ir" "$ir.release.trace" --release ||
+     ! emit_ir "$TOOL" "$fixture" "$ir.o3.ir" "$ir.o3.trace" -O3; then
+    cat "$ir".*.trace
+    fail "$fixture: the tool did not emit IR at every flag"
+    continue
+  fi
+  if ! cmp -s "$ir.plain.ir" "$ir.o0.ir"; then
+    fail "$fixture: no flag and -O0 emitted different IR"
+  elif [ "$(phases_passed "$ir.plain.trace")" != "$PLAIN_PHASES" ] || [ "$(phases_passed "$ir.o0.trace")" != "$PLAIN_PHASES" ]; then
+    fail "$fixture: with no tier the phases were '$(phases_passed "$ir.plain.trace")' and, at -O0, '$(phases_passed "$ir.o0.trace")'; expected '$PLAIN_PHASES'"
+  else
+    echo "  $fixture: no flag and -O0 emit the same IR and run no opt phase"
+  fi
+  if ! cmp -s "$ir.release.ir" "$ir.o3.ir"; then
+    fail "$fixture: --release and -O3 emitted different IR"
+  elif cmp -s "$ir.release.ir" "$ir.plain.ir"; then
+    fail "$fixture: --release emitted the unoptimized IR"
+  elif [ "$(phases_passed "$ir.release.trace")" != "$RELEASE_PHASES" ]; then
+    fail "$fixture: at --release the phases were '$(phases_passed "$ir.release.trace")'; expected '$RELEASE_PHASES'"
+  elif ! "$OPT" run --verify-each release "$ir.plain.ir" >"$ir.expected.ir" 2>"$ir.opt.log" ||
+       ! "$OPT" print "$ir.release.ir" >"$ir.canonical.ir" 2>"$ir.print.log"; then
+    cat "$ir.opt.log" "$ir.print.log" 2>/dev/null
+    fail "$fixture: iyi-opt refused the fixture's IR"
+  elif ! cmp -s "$ir.expected.ir" "$ir.canonical.ir"; then
+    fail "$fixture: the compiler's release IR differs from iyi-opt's release passes applied to its unoptimized IR"
+  else
+    echo "  $fixture: --release and -O3 emit the same IR, optimized after verify, equal to iyi-opt release on the unoptimized IR"
+  fi
+done
+for level in 1 2 s z; do
+  rm -f "$WORK/refused.ir"
+  rc=0
+  "$TOOL" "$FIX/tier.iyi" -o "$WORK/refused.ir" --pipeline typed --emit ir "-O$level" >"$WORK/refused.out" 2>"$WORK/refused.err" || rc=$?
+  if [ "$rc" -ne 1 ] || [ -e "$WORK/refused.ir" ] ||
+     ! grep -Fxq "iyi-compile-native: -O $level is not in the self-hosted compiler yet" "$WORK/refused.err"; then
+    fail "the tool did not refuse -O$level by name without output (exit $rc)"
+    cat "$WORK/refused.err"
+  else
+    echo "  -O$level: refused by name, nothing written"
+  fi
+done
+# A tier flag names a tier of the typed pipeline. The codegen pipeline and an IR input run no optimizer pass, so the
+# tool refuses the flag there by name and writes nothing, as it refuses --stub-refused.
+for flag in --release -O3; do
+  for input in "$FIX/tier.iyi" "$WORK/ir/tier.plain.ir"; do
+    rm -f "$WORK/untyped.out"
+    rc=0
+    "$TOOL" "$input" -o "$WORK/untyped.out" "$flag" >"$WORK/untyped.stdout" 2>"$WORK/untyped.err" || rc=$?
+    if [ "$rc" -ne 1 ] || [ -e "$WORK/untyped.out" ] ||
+       ! grep -Fxq "iyi-compile-native: $flag requires --pipeline typed" "$WORK/untyped.err"; then
+      fail "the tool did not refuse $flag outside the typed pipeline for $(basename "$input") (exit $rc)"
+      cat "$WORK/untyped.err"
+    else
+      echo "  $flag on $(basename "$input") with no --pipeline typed: refused by name, nothing written"
+    fi
+  done
+done
+# --release also sets the `release` compile-time flag, as the hosted compiler's does, and a tier named by -O3 alone
+# leaves it unset. The program is bench/native_release_exercise.sh's twin; the tool builds it for this host.
+FLAG_FIXTURE="$REPO/bench/fixtures/native_release/f1_release_flag.iyi"
+TOOL_TARGET=()
+[ "$HOST_ID" = linux-x86_64 ] && TOOL_TARGET=(--target x86_64-unknown-linux-gnu)
+# flag_printed <tool> <dir> [flag]: the tool builds the program into <dir>, it is run there, and its stdout is printed.
+flag_printed() {
+  local tool="$1" dir="$2"
+  shift 2
+  mkdir -p "$dir" || return 1
+  rm -f "$dir/probe"
+  "$tool" "$FLAG_FIXTURE" -o "$dir/probe" --pipeline typed --prelude ${TOOL_TARGET[@]+"${TOOL_TARGET[@]}"} "$@" >"$dir/build.log" 2>&1 || return 1
+  [ "$(run_program "$dir/probe" "$dir")" = 0 ] || return 1
+  cat "$dir/stdout"
+}
+for spec in 'plain:false' 'o0:false' 'o3:false' 'release:true'; do
+  flag_args=()
+  case "${spec%%:*}" in
+    o0) flag_args=(-O0) ;;
+    o3) flag_args=(-O3) ;;
+    release) flag_args=(--release) ;;
+  esac
+  printed="$(flag_printed "$TOOL" "$WORK/flag/${spec%%:*}" ${flag_args[@]+"${flag_args[@]}"})" || printed='(the program was not built or did not exit 0)'
+  if [ "$printed" != "release flag: ${spec##*:}" ]; then
+    fail "the tool's ${spec%%:*} build of the program that reads the release flag printed '$printed'; expected 'release flag: ${spec##*:}'"
+    cat "$WORK/flag/${spec%%:*}/build.log" 2>/dev/null
+  else
+    echo "  the release flag, built ${spec%%:*}: $printed"
+  fi
+done
+
+echo '== 3. stage one: executables at each flag'
+for fixture in tier release; do
+  expected=6
+  [ "$fixture" = release ] && expected=3
+  exe="$WORK/exe/$fixture"
+  if ! build_fixture "$STAGE1" "$fixture" "$exe/plain" ||
+     ! build_fixture "$STAGE1" "$fixture" "$exe/o0" -O 0 ||
+     ! build_fixture "$STAGE1" "$fixture" "$exe/release" --release ||
+     ! build_fixture "$STAGE1" "$fixture" "$exe/o3" -O 3; then
+    cat "$exe"/*/build.log
+    fail "$fixture: stage one did not build at every flag"
+    continue
+  fi
+  if ! cmp -s "$exe/plain/probe" "$exe/o0/probe"; then
+    fail "$fixture: no flag and -O 0 built different executables"
+  elif ! cmp -s "$exe/release/probe" "$exe/o3/probe"; then
+    fail "$fixture: --release and -O 3 built different executables"
+  elif cmp -s "$exe/plain/probe" "$exe/release/probe"; then
+    fail "$fixture: --release built the plain executable"
+  else
+    plain_status="$(run_program "$exe/plain/probe" "$exe/plain")"
+    release_status="$(run_program "$exe/release/probe" "$exe/release")"
+    if [ "$plain_status" != "$expected" ] || [ "$release_status" != "$expected" ] ||
+       ! cmp -s "$exe/plain/stdout" "$exe/release/stdout"; then
+      fail "$fixture: the plain build exited $plain_status and the release build $release_status; expected $expected from both, with the same stdout"
+    else
+      echo "  $fixture: no flag and -O 0 are one executable, --release and -O 3 another, and both exit $expected"
+    fi
+  fi
+done
+
+echo '== 4. every sample: the plain and the release build agree'
+# The comparison is shown to tell two runs apart by each thing it reads, on shell scripts run as a sample is.
+control() {
+  mkdir -p "$WORK/control/$1" && printf '#!/bin/sh\n%s\n' "$2" >"$WORK/control/$1/program" &&
+    chmod +x "$WORK/control/$1/program" && run_program "$WORK/control/$1/program" "$WORK/control/$1"
+}
+base_status="$(control base 'echo out; echo err >&2; exit 3')"
+twin_status="$(control twin 'echo out; echo err >&2; exit 3')"
+out_status="$(control out 'echo other; echo err >&2; exit 3')"
+err_status="$(control err 'echo out; echo other >&2; exit 3')"
+exit_status="$(control exit 'echo out; echo err >&2; exit 4')"
+if [ "$base_status" != 3 ] || [ -n "$(runs_differ "$WORK/control/base" "$base_status" "$WORK/control/twin" "$twin_status")" ] ||
+   [ "$(runs_differ "$WORK/control/base" "$base_status" "$WORK/control/out" "$out_status")" != 'stdout differs' ] ||
+   [ "$(runs_differ "$WORK/control/base" "$base_status" "$WORK/control/err" "$err_status")" != 'stderr differs' ] ||
+   [ "$(runs_differ "$WORK/control/base" "$base_status" "$WORK/control/exit" "$exit_status")" != 'exit status 3 against 4' ]; then
+  fail 'the run comparison did not tell its control runs apart'
+else
+  echo '  the run comparison tells runs apart by exit status, stdout and stderr'
+fi
+built=0
+refused=0
+total=0
+for sample in samples/iyi/*.iyi; do
+  [ -f "$sample" ] || { fail 'no sample programs found'; break; }
+  name="$(basename "$sample" .iyi)"
+  total=$((total + 1))
+  plain="$WORK/samples/plain/$name"
+  release="$WORK/samples/release/$name"
+  plain_rc=0
+  release_rc=0
+  "$STAGE1" build -o "$plain" "$sample" >"$plain.log" 2>&1 || plain_rc=$?
+  IYI_VERIFY_PASSES=1 "$STAGE1" build --release -o "$release" "$sample" >"$release.log" 2>&1 || release_rc=$?
+  if [ "$plain_rc" -eq 0 ] && [ "$release_rc" -eq 0 ] && [ -f "$plain" ] && [ -f "$release" ]; then
+    mkdir -p "$WORK/runs/$name.plain" "$WORK/runs/$name.release"
+    plain_status="$(run_program "$plain" "$WORK/runs/$name.plain")"
+    release_status="$(run_program "$release" "$WORK/runs/$name.release")"
+    case "$plain_status" in
+      *[!0-9]*|'') fail "$sample: the plain executable did not exit normally ($plain_status)"; continue ;;
+    esac
+    difference="$(runs_differ "$WORK/runs/$name.plain" "$plain_status" "$WORK/runs/$name.release" "$release_status")"
+    if [ -n "$difference" ]; then
+      fail "$sample: the plain and the release executable differ: $difference"
+      diff "$WORK/runs/$name.plain/stdout" "$WORK/runs/$name.release/stdout" | head -10
+      diff "$WORK/runs/$name.plain/stderr" "$WORK/runs/$name.release/stderr" | head -10
+    else
+      built=$((built + 1))
+    fi
+  elif [ "$plain_rc" -eq 1 ] && [ "$release_rc" -eq 1 ] && [ ! -e "$plain" ] && [ ! -e "$release" ]; then
+    plain_line="$(first_line "$plain.log")"
+    release_line="$(first_line "$release.log")"
+    case "$plain_line" in
+      'Error: '*|'iyi: panic: '*)
+        if [ "$plain_line" = "$release_line" ]; then
+          refused=$((refused + 1))
+        else
+          fail "$sample: the two builds refused differently"
+          printf '  plain:   %s\n  release: %s\n' "$plain_line" "$release_line"
+        fi
+        ;;
+      *) fail "$sample: the plain build exited 1 without a diagnostic: $plain_line" ;;
+    esac
+  else
+    fail "$sample: the plain build exited $plain_rc and the release build $release_rc"
+    head -5 "$release.log"
+  fi
+done
+echo "  $total samples: $built build at both tiers and run the same, $refused refuse the same at both"
+[ "$built" -gt 0 ] || fail 'no sample was built at both tiers'
+
+echo '== 5. mutation proofs'
+# Each check rebuilds the tool or stage one from the mutated source and answers 1 only when the mutant shows the
+# changed tier. A mutant that does not build, or that shows neither the baseline nor the changed tier, is an
+# invalid proof (2), which prove_mutation reports as a failure.
+check_release_ir_unoptimized() {
+  [ -s "$WORK/ir/release.plain.ir" ] && [ -s "$WORK/ir/release.release.ir" ] || { echo 'INVALID: the IR baseline is missing'; return 2; }
+  hosted_build "$WORK/mutant/tool" tools/compile_native.iyi "$WORK/mutant/tool.build.log" || { cat "$WORK/mutant/tool.build.log"; return 2; }
+  emit_ir "$WORK/mutant/tool" release "$WORK/mutant/release.ir" "$WORK/mutant/release.trace" --release || { cat "$WORK/mutant/release.trace"; return 2; }
+  if cmp -s "$WORK/mutant/release.ir" "$WORK/ir/release.plain.ir" && [ "$(phases_passed "$WORK/mutant/release.trace")" = "$PLAIN_PHASES" ]; then
+    echo 'decisive: --release emitted the unoptimized IR and ran no opt phase'
+    return 1
+  fi
+  cmp -s "$WORK/mutant/release.ir" "$WORK/ir/release.release.ir" && return 0
+  echo 'INVALID: the mutant emitted neither the unoptimized nor the release IR'
+  return 2
+}
+check_plain_ir_optimized() {
+  [ -s "$WORK/ir/tier.plain.ir" ] && [ -s "$WORK/ir/tier.release.ir" ] || { echo 'INVALID: the IR baseline is missing'; return 2; }
+  hosted_build "$WORK/mutant/tool" tools/compile_native.iyi "$WORK/mutant/tool.build.log" || { cat "$WORK/mutant/tool.build.log"; return 2; }
+  emit_ir "$WORK/mutant/tool" tier "$WORK/mutant/tier.ir" "$WORK/mutant/tier.trace" || { cat "$WORK/mutant/tier.trace"; return 2; }
+  if cmp -s "$WORK/mutant/tier.ir" "$WORK/ir/tier.release.ir"; then
+    echo 'decisive: a build with no flag emitted the release IR'
+    return 1
+  fi
+  cmp -s "$WORK/mutant/tier.ir" "$WORK/ir/tier.plain.ir" && return 0
+  echo 'INVALID: the mutant emitted neither the unoptimized nor the release IR'
+  return 2
+}
+check_release_exe_plain() {
+  [ -s "$WORK/exe/release/plain/probe" ] && [ -s "$WORK/exe/release/release/probe" ] || { echo 'INVALID: the executable baseline is missing'; return 2; }
+  hosted_build "$WORK/mutant/iyi" stage1.iyi "$WORK/mutant/stage1.build.log" || { cat "$WORK/mutant/stage1.build.log"; return 2; }
+  build_fixture "$WORK/mutant/iyi" release "$WORK/mutant/exe" --release || { cat "$WORK/mutant/exe/build.log"; return 2; }
+  if cmp -s "$WORK/mutant/exe/probe" "$WORK/exe/release/plain/probe"; then
+    echo 'decisive: --release built the plain executable'
+    return 1
+  fi
+  cmp -s "$WORK/mutant/exe/probe" "$WORK/exe/release/release/probe" && return 0
+  echo 'INVALID: the mutant built neither the plain nor the release executable'
+  return 2
+}
+check_plain_exe_optimized() {
+  [ -s "$WORK/exe/tier/plain/probe" ] && [ -s "$WORK/exe/tier/release/probe" ] || { echo 'INVALID: the executable baseline is missing'; return 2; }
+  hosted_build "$WORK/mutant/iyi" stage1.iyi "$WORK/mutant/stage1.build.log" || { cat "$WORK/mutant/stage1.build.log"; return 2; }
+  build_fixture "$WORK/mutant/iyi" tier "$WORK/mutant/exe" || { cat "$WORK/mutant/exe/build.log"; return 2; }
+  if cmp -s "$WORK/mutant/exe/probe" "$WORK/exe/tier/release/probe"; then
+    echo 'decisive: a build with no flag is the release executable'
+    return 1
+  fi
+  cmp -s "$WORK/mutant/exe/probe" "$WORK/exe/tier/plain/probe" && return 0
+  echo 'INVALID: the mutant built neither the plain nor the release executable'
+  return 2
+}
+prove_mutation 'the pipeline ignores the tier it was given' "$COMPILER_SRC" \
+  '    passes = tier_passes(@config.opt_tier)' \
+  '    passes = tier_passes(OptTier::None)' -- check_release_ir_unoptimized || fail 'mutation: the pipeline ignores the tier'
+prove_mutation 'the tool gives --release no tier' "$TOOL_SRC" \
+  $'      elsif args[i] == "--release" || args[i] == "-O3"\n        opt_tier = OptTier::Release' \
+  $'      elsif args[i] == "--release" || args[i] == "-O3"\n        opt_tier = OptTier::None' -- check_release_ir_unoptimized || fail 'mutation: the tool gives --release no tier'
+prove_mutation 'the tool runs the release tier with no flag' "$TOOL_SRC" \
+  $'    opt_tier = OptTier::None\n    i = 3' \
+  $'    opt_tier = OptTier::Release\n    i = 3' -- check_plain_ir_optimized || fail 'mutation: the tool runs the release tier with no flag'
+prove_mutation 'the command gives --release no tier' "$EXECUTE_SRC" \
+  '    config.opt_tier = OptTier::Release if opts.optimization_mode == "3"' \
+  '    config.opt_tier = OptTier::None if opts.optimization_mode == "3"' -- check_release_exe_plain || fail 'mutation: the command gives --release no tier'
+prove_mutation 'the command runs the release tier with no flag' "$EXECUTE_SRC" \
+  '    config.opt_tier = OptTier::Release if opts.optimization_mode == "3"' \
+  '    config.opt_tier = OptTier::Release' -- check_plain_exe_optimized || fail 'mutation: the command runs the release tier with no flag'
+prove_mutation 'a configuration that names no tier gets the release tier' "$COMPILER_SRC" \
+  '    @opt_tier : OptTier = OptTier::None,' \
+  '    @opt_tier : OptTier = OptTier::Release,' -- check_plain_exe_optimized || fail 'mutation: a configuration that names no tier gets the release tier'
+check_untyped_tier_taken() {
+  hosted_build "$WORK/mutant/tool" tools/compile_native.iyi "$WORK/mutant/tool.build.log" || { cat "$WORK/mutant/tool.build.log"; return 2; }
+  rm -f "$WORK/mutant/untyped.out"
+  local rc=0
+  "$WORK/mutant/tool" "$FIX/tier.iyi" -o "$WORK/mutant/untyped.out" --release >"$WORK/mutant/untyped.stdout" 2>"$WORK/mutant/untyped.err" || rc=$?
+  if [ "$rc" -eq 0 ] && [ -e "$WORK/mutant/untyped.out" ]; then
+    echo 'decisive: the codegen pipeline took --release and built'
+    return 1
+  fi
+  [ "$rc" -eq 1 ] && [ ! -e "$WORK/mutant/untyped.out" ] &&
+    grep -Fxq 'iyi-compile-native: --release requires --pipeline typed' "$WORK/mutant/untyped.err" && return 0
+  echo "INVALID: the mutant neither built nor refused by name (exit $rc)"
+  cat "$WORK/mutant/untyped.err"
+  return 2
+}
+check_release_flag_unset() {
+  hosted_build "$WORK/mutant/tool" tools/compile_native.iyi "$WORK/mutant/tool.build.log" || { cat "$WORK/mutant/tool.build.log"; return 2; }
+  local printed
+  printed="$(flag_printed "$WORK/mutant/tool" "$WORK/mutant/flag" --release)" || { echo 'INVALID: the mutant did not build the program'; cat "$WORK/mutant/flag/build.log" 2>/dev/null; return 2; }
+  if [ "$printed" = 'release flag: false' ]; then
+    echo 'decisive: built with --release, the program read the release flag as unset'
+    return 1
+  fi
+  [ "$printed" = 'release flag: true' ] && return 0
+  echo "INVALID: the program printed '$printed'"
+  return 2
+}
+prove_mutation 'the tool takes a tier flag outside the typed pipeline' "$TOOL_SRC" \
+  '    fail("#{tier_flag} requires --pipeline typed") if !tier_flag.empty? && !typed' \
+  '    fail("#{tier_flag} requires --pipeline typed") if false' -- check_untyped_tier_taken || fail 'mutation: the tool takes a tier flag outside the typed pipeline'
+prove_mutation 'the tool does not pass --release on as the flag' "$TOOL_SRC" \
+  '      config.release = release' \
+  '      config.release = false' -- check_release_flag_unset || fail 'mutation: the tool does not pass --release on as the flag'
+
+echo '== 6. the release tier compiles the compiler'
+ROOT_MIN_GB="${SELFHOST_PIPELINE_ROOT_MIN_GB:-12}"
+HOST_GB=0
+if [ "$HOST_ID" = darwin-arm64 ]; then
+  HOST_GB="$({ /usr/sbin/sysctl -n hw.memsize 2>/dev/null || sysctl -n hw.memsize; } | awk '{ printf "%.0f", int($1 / 1073741824) }')"
+  case "$HOST_GB:$ROOT_MIN_GB" in
+    *[!0-9:]*|:*|*:) fail 'cannot determine the host memory or the required memory in GB'; HOST_GB=0; ROOT_MIN_GB=0 ;;
+  esac
+fi
+if [ "$HOST_ID" != darwin-arm64 ]; then
+  host_limited 'native_opt_pipeline: section 6 runs the compile_native root it builds at the release tier, a darwin arm64 executable; it is measured on macOS arm64 only'
+elif [ "$HOST_GB" -lt "$ROOT_MIN_GB" ]; then
+  echo "SKIPPED by host: the stages build src/compiler/tools/compile_native.iyi, which needs $ROOT_MIN_GB GB; this host has $HOST_GB GB"
+elif [ "$failures" -eq 0 ]; then
+  # As bench/selfhost_fixed_point_exercise.sh builds its stages: one source path (a symlink to this checkout), one
+  # working directory, one IYI_PATH and one output basename, so only the compiler that runs differs.
+  ROOT=src/compiler/tools/compile_native.iyi
+  NAME=iyi-compile-native
+  SRC="$WORK/src"
+  ln -sfn "$REPO" "$SRC" && mkdir -p "$WORK/r2" "$WORK/r3" || { echo 'FAIL: cannot prepare the stage directories'; stop; }
+  # release_stage <n> <tool>: <tool> builds the compiler's source at --release into r<n>.
+  release_stage() {
+    local n="$1" tool="$2" out="$WORK/r$1/$NAME" log="$WORK/r$1.log" rc=0
+    (cd "$SRC" && IYI_PATH="$SRC/src" /usr/bin/time -l "$tool" "$ROOT" -o "$out" --pipeline typed --prelude --probe-phase --release >"$WORK/r$n.probe" 2>"$log") || rc=$?
+    printf '  stage %s at --release: rc=%s phases=%s peak_rss=%s MB time=%s s\n' "$n" "$rc" "$(phases_passed "$WORK/r$n.probe" | tr ' ' ',')" \
+      "$(awk '/maximum resident set size/ { r = int($1 / 1048576) } END { print (r == "" ? "?" : r) }' "$log")" \
+      "$(awk '$2 == "real" && $4 == "user" { w = $1 } END { print (w == "" ? "?" : w) }' "$log")"
+    [ "$rc" -eq 0 ] && [ -x "$out" ] || { tail -20 "$log"; return 1; }
+  }
+  if ! release_stage 2 "$TOOL"; then
+    fail 'the tool did not build its own source at --release'
+  elif ! release_stage 3 "$WORK/r2/$NAME"; then
+    fail 'the compiler built at the release tier did not build its own source at --release'
+  elif ! cmp -s "$WORK/r2/$NAME" "$WORK/r3/$NAME"; then
+    fail "the release tier does not reproduce itself: stage two is $(wc -c <"$WORK/r2/$NAME" | tr -d ' ') bytes, stage three $(wc -c <"$WORK/r3/$NAME" | tr -d ' ')"
+    cmp "$WORK/r2/$NAME" "$WORK/r3/$NAME" | head -1
+  else
+    echo "  the compiler built at the release tier builds itself again to the same $(wc -c <"$WORK/r2/$NAME" | tr -d ' ') bytes"
+  fi
+else
+  echo '  not run: an earlier section failed'
+fi
+
+if [ "$failures" -eq 0 ]; then
+  echo 'ALL NATIVE OPT PIPELINE CHECKS PASSED'
+  exit 0
+fi
+echo "SOME NATIVE OPT PIPELINE CHECKS FAILED ($failures)"
+exit 1

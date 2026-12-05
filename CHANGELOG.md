@@ -2,7 +2,50 @@
 
 ## Unreleased
 
+The body-typing checks now run as three independently runnable gates. The
+second gate's checks and mutation proofs are split between parts 2 and 3,
+with the same shared setup and only part 1 writing the fixture floors.
+The shard dealer also spreads gates that cannot fit alongside the largest
+gate under its default memory budget.
+
 ### Added
+
+- **The self-hosted compiler runs its optimizer when a build asks for it.**
+  The passes of `src/compiler/ir/opt` were reached only by the `iyi-opt`
+  tool; `compile_typed` now runs a tier between the verifier and the back
+  end as a phase of its own, `opt`. `--release` and `-O3` name the release
+  tier, for `iyi-compile-native` and for `iyi build` (`-O 3` there), and
+  `--release` also sets the `release` compile-time flag, as the hosted
+  compiler's does and as `-O3` alone does not. Outside `--pipeline typed`
+  the tool refuses both flags by name. A build
+  with no `-O` flag, and `-O0`, runs no pass and has no `opt` phase: the two
+  are byte-identical, and `bench/selfhost_fixed_point_exercise.sh` holds as
+  it was (14,879,551 bytes for the tool compiling itself). `-O1`, `-O2`,
+  `-Os` and `-Oz` are refused by name in both. Measured
+  on macOS arm64, compiling the compiler's own source at `-O0`: the tool
+  built at the release tier takes 366 to 371 billion instructions, built
+  with no tier 765 billion, built by LLVM with `--release` 160 billion and
+  by LLVM plain 857 billion. Three gates come with it. They measure on
+  macOS arm64, and the first measures everything but the compiler's own
+  release build on Linux x86_64 as well.
+  `bench/native_opt_pipeline_exercise.sh` holds the flags and the tool's
+  refusals, the IR at each flag (the compiler's release IR equals `iyi-opt
+  run release` on its unoptimized IR), the `release` flag, every sample
+  built plain and at `--release` (26 build at both and run the same, 2
+  refuse the same), and the release tier compiling the compiler twice to
+  the same 12,028,447 bytes. `bench/native_release_exercise.sh` builds
+  eight programs with `--release` by LLVM and by the native back end under
+  each register allocator, and they print and exit the same; a wrong fold
+  in the optimizer changes what one prints. On every host stage one builds
+  for, `bench/selfhost_stage_one_exercise.sh` requires a tier's hello not
+  to be the plain one, and `--release` alone to set the `release` flag.
+  `bench/native_speed_exercise.sh` times thirteen workloads against LLVM's
+  builds in the matched mode and holds fifteen instruction ratios in
+  `bench/native_speed.ceiling`, which may only fall, to within one percent.
+  With no optimizer pass the native build takes 0.68 to 1.07 times LLVM
+  `-O0`'s instructions; at `--release` 1.45 to 5.39 times LLVM `-O3`'s, and
+  77 times on `copy256`, a loop of pointer copies. The default tier stays
+  at none: making a tier the default is a later change.
 
 - **An x86_64 Linux program the native backend builds may call a small C
   subset, still with no libc** (decided by the owner, 2026-12-01).
@@ -839,7 +882,7 @@
   never takes is not lowered and the module is the hosted one. Fixture:
   `lower_case_exhaustive_dead`; a transitive dead-branch probe; broken
   copies in `bench/selfhost_semantic_exercise.sh` and
-  `bench/selfhost_lower_core_exercise.sh`.
+  `bench/selfhost_lower_core_1_exercise.sh` and `bench/selfhost_lower_core_2_exercise.sh`.
 
 - **A port pass that runs after the files are visited reads each name with
   the imports of the file that wrote it.** A `&.` block took no location, so
@@ -915,21 +958,21 @@
   whole reach for every spawn.
 
 - **The self-host gates run as nine shards on each host, the body-typing
-  gate is two, and the Windows shards start from one Linux job (#293,
+  gate is three, and the Windows shards start from one Linux job (#293,
   without its longer Linux limit).** `bench/selfhost_bodies_exercise.sh`
   took 2,810 s on GitHub's ubuntu-24.04 and about 85 minutes on its slower
   runners, which cancelled a Linux shard at its 90 minutes in three runs.
-  It is now `bench/selfhost_bodies_1_exercise.sh` (every fixture against
-  its floor, then the checks and mutation proofs before "a refused body
-  with declared return is cached") and `bench/selfhost_bodies_2_exercise.sh`
-  (the rest), which share `bench/lib/selfhost_bodies.sh`. Each of the old
-  gate's 109 mutation proofs, its 108 fixture floors and its 50 other checks
-  is made by exactly one half, and only the first writes
+  The original gate became `bench/selfhost_bodies_1_exercise.sh` (every
+  fixture against its floor, then the earlier checks and mutation proofs)
+  and `bench/selfhost_bodies_2_exercise.sh`. The latter's work is now split
+  between parts 2 and 3. They use `bench/lib/selfhost_bodies.sh`; each check
+  and proof runs in one part, and only part 1 writes
   `bench/selfhost_bodies.floor`.
   `bench/selfhost_gates.sh` deals nine shards, and the Linux, darwin and
-  Windows self-host jobs run nine each: by the weights the heaviest shard
-  holds 44 minutes of gates on Linux, 33 on darwin and 84 on Windows,
-  where eight held 48, 36 and 95. The Linux limit stays 90 minutes. The
+  Windows self-host jobs run nine each. The original nine-shard deal's
+  heaviest shards held 44 minutes of gates on Linux, 33 on darwin and 84 on
+  Windows by the weights then, where eight held 48, 36 and 95. The Linux
+  limit stays 90 minutes. Current weights are in `bench/selfhost_gates.weights`.
   Windows shards need a new `selfhost-ir-oracle` job, which builds the
   compiler and exports the Linux LLVM references `native_ir_exercise`
   reads, instead of all the Linux shards. The nine darwin jobs that build
@@ -937,6 +980,21 @@
   and the siblings shards) run on GitHub's macos-15 unless the repository
   variable `DARWIN_DEBUG_JOBS_ON_MACS` is `true`. Each gate's verdict line
   carries its `seconds=`.
+
+- **The lowering core's gate runs as two gates.** A train3 Linux job was
+  canceled at its limit while `bench/selfhost_lower_core_exercise.sh` was
+  the only gate assigned to its second lane (run 47292162549, job
+  144903896586). The first part,
+  `bench/selfhost_lower_core_1_exercise.sh`, holds the fixture comparison,
+  the module floor and the earlier mutation checks. The second part,
+  `bench/selfhost_lower_core_2_exercise.sh`, holds the rest. They share
+  `bench/lib/selfhost_lower_core.sh`. The original 274 mutation call sites
+  remain in order, 121 in the first part and 153 in the second. Only the
+  first writes `bench/selfhost_lower_core_module.floor`. Each part's
+  scheduling weight is its seconds in a Linux job that ran it alone, 1,730
+  and 2,177 (jwaldrip/iyi run 47480333836); the one gate took 4,050 s at
+  train4's tip (run 47406214944). Run on Linux, the two parts report 122
+  and 155 caught mutations, the 277 the one gate reported there.
 
 - **The Linux and Windows self-host shards run two gates at a time, within a
   memory limit (#296).** `SELFHOST_LANES=N` runs a shard's gates N at a time

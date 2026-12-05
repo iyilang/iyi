@@ -3,12 +3,22 @@
 The typed pipeline takes one program from source to a native executable through the typed analysis
 and the typed lowering, with no LLVM and no host tool. It is `compile_typed` in `compiler/compiler.iyi`
 and the program assembly in `compiler/lower/program.iyi`, reached from `iyi-compile-native <program.iyi>
--o <exe> --pipeline typed [--prelude] [--probe-phase] [--keep-going] [--emit ir]`. The default pipeline is
-still the codegen path; the integrator flips it.
+-o <exe> --pipeline typed [--prelude] [--probe-phase] [--keep-going] [--emit ir] [-O0|-O3|--release]`. The default
+pipeline is still the codegen path; the integrator flips it.
 
-Phases, in order: `parse`, `declarations`, `bodies`, `lower`, `verify`, `native`, `link`. With
+Phases, in order: `parse`, `declarations`, `bodies`, `lower`, `verify`, `opt`, `native`, `link`. With
 `--probe-phase` each phase prints `[phase] X: start`, then `[phase] X: pass` when it passes. A refusal
 prints `X: fail: <message>` and `reached: <last pass>` and writes no output.
+
+The `opt` phase runs the optimizer tier the build names (`tier_passes` in `compiler/ir/opt/pipeline.iyi`), then
+verifies the module again. `--release` and `-O3` name the release tier, and `--release` also sets the `release`
+compile-time flag, as the hosted compiler's does and as `-O3` alone does not. With no `-O` flag, and with `-O0`, no
+pass runs: there is no `opt` phase in the trace and the build writes the bytes it wrote before the tiers were wired.
+`-O1`, `-O2`, `-Os` and `-Oz` are refused by name, and so are `--release` and `-O3` without `--pipeline typed`: the
+codegen pipeline and an IR input run no pass. The command (`iyi build`) takes `--release`, `-O 3` and `-O 0` the same
+way. `IYI_VERIFY_PASSES=1` also verifies each function a pass changed, after that pass; the module is verified after
+the tier either way. `IYI_TIME_PASSES=1` prints each pass's time. `bench/native_opt_pipeline_exercise.sh` holds all
+of this.
 
 `--keep-going` (probe only) switches the body typer to total mode before the bodies phase: a construct it
 cannot type is recorded on its node with its reason, and typing goes on. After the bodies phase the tool prints
@@ -28,9 +38,10 @@ POSIX loading preserves literal backslashes.
 
 The argument-arm, abstract-requirement, procedure-scope, program-owner and
 recursion-target probes require fixture and search-path arguments.
-`selfhost_arg_arms_exercise.sh` and the two halves of the body-typing gate,
-`selfhost_bodies_1_exercise.sh` and `selfhost_bodies_2_exercise.sh`, supply those
-arguments and check their semantic results on each selected native host.
+`selfhost_arg_arms_exercise.sh` and the three parts of the body-typing gate,
+`selfhost_bodies_1_exercise.sh`, `selfhost_bodies_2_exercise.sh` and
+`selfhost_bodies_3_exercise.sh`, supply those arguments and check their semantic
+results on each selected native host.
 The no-argument Windows runtime sweep leaves these probes to those gates.
 
 On macOS the native compiler honors `MACOSX_DEPLOYMENT_TARGET` first, otherwise
@@ -220,7 +231,7 @@ table: hello defs-reached=994 defs-typed-clean=994 root-refusals=0 refusal-sites
 table: hello defs-lowered-clean=811 lowering-refusal-sites=0
 table: parse defs-reached=5256 defs-typed-clean=5256 root-refusals=0 refusal-sites=0
 table: parse defs-lowered-clean=4542 lowering-refusal-sites=0
-table: compile_native defs-reached=42922 defs-typed-clean=42922 root-refusals=0 refusal-sites=0
-table: compile_native defs-lowered-clean=38930 lowering-refusal-sites=0
+table: compile_native defs-reached=44632 defs-typed-clean=44632 root-refusals=0 refusal-sites=0
+table: compile_native defs-lowered-clean=40330 lowering-refusal-sites=0
 ```
 <!-- table:end -->

@@ -5766,9 +5766,13 @@ pub class MainVisitor < TypeNodeHost
     old_type_filters = @type_filters
     old_needs_type_filters = @needs_type_filters
     old_unreachable = @unreachable
+    old_dead_depth = @dead_depth
     @type_filters = nil
     @needs_type_filters = 0
     @unreachable = false
+    # Hosted types a callee's body on its own, apart from the caller's narrowed-out branch: the
+    # callee's dead state starts afresh, so its live returns and refusals stay recorded.
+    @dead_depth = 0
     old_while_break_vars = @while_break_vars
     old_while_next_vars = @while_next_vars
     @while_break_vars = [] of Array(Hash(String, Type))
@@ -6078,6 +6082,7 @@ pub class MainVisitor < TypeNodeHost
     @type_filters = old_type_filters
     @needs_type_filters = old_needs_type_filters
     @unreachable = old_unreachable
+    @dead_depth = old_dead_depth
     @while_break_vars = old_while_break_vars
     @while_next_vars = old_while_next_vars
     @jump_block = saved_jump_block

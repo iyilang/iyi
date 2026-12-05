@@ -14,6 +14,12 @@ end
 class Sub < Base
 end
 
+# A subclass that redeclares the variable with the annotation has its own thread-local global.
+class Re < Base
+  @[ThreadLocal]
+  @@inh : Int32 = 9
+end
+
 lib LibC
   fun exit(status : Int32) : NoReturn
 end
@@ -25,4 +31,4 @@ def sub_inh : Int32
 end
 
 Sub.set(60)
-LibC.exit(sub_inh &+ Base.inh)
+LibC.exit(sub_inh &+ Base.inh &+ Re.inh)

@@ -444,6 +444,10 @@ prove_mutation "a subclass's copy of a thread-local class variable is a plain gl
     # Hosted declare_thread_local" \
   "  if cvar.thread_local && name == cvar_global_name(class_var_declarer(class_var_scope(low), cvar.name).as(ModuleType), cvar.name)
     # Hosted declare_thread_local" -- lowglob_check || status=1
+# A lazily initialised @[ThreadLocal] class variable's initialised flag is thread-local too: Base's own (read before its
+# declaration) and Sub's copy (lowglob_cvar_lazy_tls). A plain flag tells a second thread its slot is initialised.
+prove_mutation "a thread-local class variable's initialised flag is a plain global" "$REPO/src/compiler/lower/class_var.iyi" \
+  "  f.tls = cvar_tls_model(low) if cvar.thread_local" "  f.tls = TlsModel::None" -- lowglob_check || status=1
 # A guessed class variable assigned only in a def is nilable (Late's `@@x`), so it needs no initializer.
 prove_mutation "a class variable guessed only in a def is not nilable" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   "      var.var_type = program.type_merge(var.type, program.nil_type) unless og.class_outside.includes?(name)" \

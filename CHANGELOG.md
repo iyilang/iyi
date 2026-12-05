@@ -1934,6 +1934,18 @@
 
 ### Fixed
 
+- **An inherited class variable's copy is thread-local exactly when its
+  origin is, and a lazily initialised thread-local is initialised on each
+  thread.** A subclass's copy of a `@[ThreadLocal]` class variable took the
+  annotation only if the hosted compiler reached the declaration before
+  anything named the copy: a fully typed def calling `Sub.value` earlier
+  in the file made `Sub`'s copy a plain global every thread shared. The
+  copy now follows its origin wherever it is named. In the self-hosted
+  compiler, the flag that records whether a thread-local class variable
+  with a computed initialiser has run was one global for every thread, so
+  a second thread skipped its own initialiser and read 0; the flag is now
+  thread-local, as the hosted compiler declares it.
+
 - **The self-hosted compiler gives enum members, path macros, macro
   constants and bare generic `new` calls the hosted compiler's meaning.**
   An enum member written as an expression (`Mix = Green | Blue`) is folded

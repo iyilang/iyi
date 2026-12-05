@@ -518,6 +518,35 @@ for named in "sem_local_declared_unsettled:$DECLARED_UNSETTLED_REFUSAL"; do
   fi
 done
 
+# Each level of sem_expr_declared_chain declares a local its block writes and calls the next level, inside the block
+# or with a block of its own; a pass thrown away that typed the next level again doubled the time per level. The port
+# types the 20 levels in milliseconds; 60 seconds leave room for any machine and fail on the doubling.
+DECLARED_CHAIN_SECONDS=60
+# check_declared_chain_time EXE: 1 when EXE does not type sem_expr_declared_chain within the bound.
+check_declared_chain_time() {
+  local rc=0
+  timeout -k 5 "$DECLARED_CHAIN_SECONDS" "$1" "$REPO_NATIVE/bench/fixtures/sem_expr_declared_chain.iyi" --expr > "$WORK/declared_chain.out" 2>&1 || rc=$?
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+    echo "decisive: sem_expr_declared_chain.iyi: not typed within ${DECLARED_CHAIN_SECONDS}s"
+    return 1
+  fi
+  return 0
+}
+if check_declared_chain_time "$WORK/exercise$EXE"; then
+  echo "  bench/fixtures/sem_expr_declared_chain.iyi: typed within ${DECLARED_CHAIN_SECONDS}s"
+else
+  status=1
+fi
+
+check_declared_chain_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-exercise$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >"$WORK/mut-build.log" 2>&1; then
+    echo "INVALID MUTANT: semantic driver did not build"
+    cat "$WORK/mut-build.log"
+    return 0
+  fi
+  check_declared_chain_time "$WORK/mut-exercise$EXE"
+}
+
 # A build or oracle failure is not a behavioral catch. Each comparison runs even when the
 # other could not decide, so one input the mutant dies on does not hide another that tells it apart.
 # check_decl_outputs_diverge [SOURCE MESSAGE-ERE]: the refusal compare_all may read as decisive.
@@ -1623,8 +1652,16 @@ prove_mutation "a pass thrown away leaves its writes in block parameters, storag
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a yield in a pass thrown away keeps its argument in the block's parameter" "$SEM_MAIN" \
-  "            note_settle_type(b_arg)" \
+  "            note_settle_type(b_arg) if @own_settle_depth > 0" \
   "            nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A yield in an instance typed with the local's earlier type is hosted's earlier instantiation: the block parameter
+# keeps its type (sem_expr_declared_block_param: (Box(Int32 | String) | Box(Int32))).
+prove_mutation "a pass thrown away takes back what a callee's yield gave a block parameter" "$SEM_MAIN" \
+  "            note_settle_type(b_arg) if @own_settle_depth > 0" \
+  "            note_settle_type(b_arg) if @settle_depth > 0" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1634,12 +1671,32 @@ prove_mutation "a return in a pass thrown away keeps its value in the def's type
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# An instance the pass typed with its call's block is typed again with it: a cached one would replay its block without
-# typing the block's parameters, which the pass's undo took back (`twice` in sem_expr_declared_escape).
+# An instance the pass typed with a block that reads its writer's locals is typed again with it: a cached one would
+# replay its block without typing it with the wider local (`twice` in sem_expr_declared_escape).
 prove_mutation "a pass thrown away keeps the instances it typed with a block" "$SEM_MAIN" \
   "          discard_loop_pass(pass.entry_mark, pass.refusal_mark, true)" \
   "          discard_loop_pass(pass.entry_mark, pass.refusal_mark)" \
   -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The instances typed beneath one a pass throws away are kept unless their own block reads a local, and a block that
+# names no local is replayed in the block typed again: each level of sem_expr_declared_chain is typed once.
+prove_mutation "a pass thrown away throws away the instances typed beneath an instance it typed with a block" "$SEM_MAIN" \
+  "      if entry.dirty && entry.window_end > through" \
+  "      if (entry.dirty || (blocks && entry.with_block)) && entry.window_end > through" \
+  -- check_declared_chain_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a pass thrown away throws away every instance it typed with a block" "$SEM_MAIN" \
+  "    stable = block.nil? || !block_reads_locals?(block)" \
+  "    stable = block.nil?" \
+  -- check_declared_chain_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a block typed again in a pass misses the instances its calls typed with a block naming no local" "$SEM_MAIN" \
+  "    return false unless flow.storage.object_id == @var_unions.object_id || (@settle_depth > 0 && flow.names.empty?)" \
+  "    return false unless flow.storage.object_id == @var_unions.object_id" \
+  -- check_declared_chain_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # A proc literal reading a declared local before the widening write is typed again with the wider type
@@ -1650,10 +1707,18 @@ prove_mutation "a proc literal typed in a pass thrown away keeps its narrower ty
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# An instance typed without a block in a pass thrown away is kept, so its own writes stay (`with_twice` in
-# sem_expr_declared_escape, `in_def` in sem_expr_declared_proc).
+# A literal in a literal is typed by the outer one's visitor, which journals into the same list (`nested` in
+# sem_expr_declared_proc: Proc(Proc((Bool | Int32)))).
+prove_mutation "a proc literal's body keeps its own journal" "$SEM_MAIN" \
+  "    inner.settle_undo = @settle_undo" \
+  "    inner.settle_undo = [] of SettleUndo" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# An instance typed without a block, or with one naming no local of its writer, in a pass thrown away is kept, so its
+# own writes stay (`with_twice` in sem_expr_declared_escape, `in_def` in sem_expr_declared_proc).
 prove_mutation "a pass thrown away takes back the writes of an instance it keeps" "$SEM_MAIN" \
-  "    @settle_undo.truncate(0, undo_mark) if block.nil? && @settle_undo.size > undo_mark" \
+  "    @settle_undo.truncate(0, undo_mark) if stable && @settle_undo.size > undo_mark" \
   "    nil" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

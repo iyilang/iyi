@@ -1,0 +1,27 @@
+# A def that yields is typed again for each call with the local's type then: hosted joins every type a yield gave the
+# block parameter, so `b` in top is (Box(Int32 | String) | Box(Int32)), not only the type the last pass gave it.
+# helper calls each_v with a block of its own.
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+def each_v(v, &)
+  yield Box.new(v)
+end
+
+def helper(c)
+  y = nil
+  each_v(c) { |b| y = b }
+  y
+end
+
+def top
+  c : Int32 | String = 1
+  x = helper(c)
+  each_v(c) { |b| x = b }
+  c = "s"
+  x
+end
+
+top

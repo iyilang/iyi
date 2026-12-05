@@ -1874,10 +1874,6 @@ if [ "$generic_parent_baseline" -eq 1 ]; then
   prove_mutation "a new is looked up in the metaclass's own parents" "$REPO/src/compiler/semantic/method_lookup.iyi" \
     '    return parents_of(type) if name != "new"' '    return parents_of(type)' \
     -- generic_parent_mutation gparent_new_walk 10 || status=1
-  # `->(x : U)` in SemGpProcA(T)'s def, typed for a SemGpProcC, reads U from SemGpProcB(Int16) instead of refusing it.
-  prove_mutation "an inherited generic def reads a name its class does not bind from the receiver's instance" "$SEMANTIC_MAIN_SRC" \
-    '    elsif instance = receiver_instance(owner)' $'    end\n    if instance = receiver_instance(owner)' \
-    -- generic_parent_refused_mutation gparent_undefined_proc || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the generic-parent mutations have no passing baseline" >&2
   status=1

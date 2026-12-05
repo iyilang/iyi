@@ -677,8 +677,10 @@ bench/fixtures/lower_fun_unused.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_generic_ivar.iyi run-equal
 bench/fixtures/lower_generic_ivar.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_generic_ivar.iyi@windows-x86_64 native
+bench/fixtures/lower_generic_parent_dispatch.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_generic_parent_fixed.iyi run-equal
 bench/fixtures/lower_generic_parent_fixed.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_generic_parent_grand.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_generic_parent_inherited.iyi run-equal
 bench/fixtures/lower_generic_parent_inherited.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_generic_parent_renamed.iyi run-equal

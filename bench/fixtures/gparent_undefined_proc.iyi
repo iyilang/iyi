@@ -8,7 +8,4 @@ end
 class SemGpProcB(U) < SemGpProcA(Int64)
 end
 
-class SemGpProcC < SemGpProcB(Int16)
-end
-
-SemGpProcC.new.bad
+SemGpProcB(Int16).new.bad

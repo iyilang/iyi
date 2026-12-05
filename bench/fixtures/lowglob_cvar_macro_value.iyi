@@ -22,9 +22,15 @@ class T
   @@x = lit
   @@y = (lit &+ 1)
   @@w = wrapcall(1)
+  @@t = lit
 
   def self.sum
     @@x &+ @@y &+ @@w
+  end
+
+  # A reader with a declared return type is typed ahead of the class body: @@t must already be declared then.
+  def self.t : Int32
+    @@t
   end
 end
 
@@ -48,4 +54,4 @@ lib LibC
   fun exit(status : Int32) : NoReturn
 end
 
-LibC.exit(T.sum &+ M.m &+ M.y)
+LibC.exit(T.sum &+ T.t &+ M.m &+ M.y)

@@ -1484,6 +1484,7 @@ pub class LibFun
   property no_inline : Bool = false
   property always_inline : Bool = false
   property returns_twice : Bool = false
+  property raises : Bool = false
   property primitive : String? = nil
   property previous : LibFun? = nil
 
@@ -1703,6 +1704,10 @@ pub class Const < NamedType
   # iyi: the reason a `@[SafeReach("...")]` or `@[UnsafeReach("...")]` on the constant gives (hosted
   # Const#iyi_safe_reach, semantic_visitor.cr iyi_mark_reach); nil without one.
   property safe_reach : String? = nil
+  # iyi: whether code that runs reads this constant (hosted Const#iyi_reached?, set by
+  # MainVisitor#mark_reached_constants). A used constant nothing reached reads is initialised at its first read, not
+  # at its declaration.
+  property reached : Bool = false
 
   def used? : Bool
     @used
@@ -2237,9 +2242,9 @@ pub class SemanticProgram < NonGenericModuleType
   getter file_modules : Hash(String, FileModule) = Hash(String, FileModule).new
   # The private scope each private top-level def (and each typed clone of one) was declared in, by node id.
   @private_def_scopes : Hash(UInt64, FileModule) = Hash(UInt64, FileModule).new
-  # Hosted SemanticVisitor#expand_macro (semantic_visitor.cr:2117-2122): each receiverless call the declaration pass
-  # read in top-level code without finding a macro for it, with the type it is written in. A macro the main pass finds
-  # for one of them is defined after the call, which is refused.
+  # Hosted SemanticVisitor#expand_macro (semantic_visitor.cr:2117-2122): each call on no receiver or on a type's path
+  # (`Foo.mac`) the declaration pass read in top-level code without finding a macro for it, with the type it is
+  # written in. A macro the main pass finds for one of them is defined after the call, which is refused.
   getter late_macro_calls : NodeMap(ModuleType) = NodeMap(ModuleType).new
 
   # Hosted Program#file_module: the private scope of *filename*, made on first use.
@@ -2553,6 +2558,50 @@ pub class SemanticProgram < NonGenericModuleType
   # assignment visited, and the type a read gave each value.
   getter const_targets : Hash(UInt64, Path) = Hash(UInt64, Path).new
   getter const_value_types : Hash(UInt64, Type) = Hash(UInt64, Type).new
+  # iyi: the files this build is responsible for, the entry and every module it imported (hosted
+  # DefinitionTyping#user_files and Program#iyi_mark_reached_constants); nil when the driver names none, and then no
+  # constant is left to its first read.
+  property user_files : Set(String)? = nil
+  # Whether MainVisitor#mark_reached_constants ran (hosted Program#iyi_reached_marked?).
+  property reached_marked : Bool = false
+  # The constant reads and the calls of each body the analysis typed, keyed by the reach owner (MainVisitor#reach_owner):
+  # a def's object id, a constant's for its initializer, 0 for the code that runs as the program starts (hosted
+  # Program#iyi_note_reach). The defs named `finalize`, which the collector calls (hosted iyi_called_from_outside?).
+  getter reach_consts : Hash(UInt64, Array(Const)) = Hash(UInt64, Array(Const)).new
+  getter reach_calls : Hash(UInt64, Array(Call)) = Hash(UInt64, Array(Call)).new
+  getter reach_outside : Set(UInt64) = Set(UInt64).new
+
+  def note_reach_const(owner : UInt64, const : Const) : Nil
+    if list = @reach_consts[owner]?
+      list << const
+    else
+      @reach_consts[owner] = [const] of Const
+    end
+    nil
+  end
+
+  def note_reach_call(owner : UInt64, call : Call) : Nil
+    if list = @reach_calls[owner]?
+      list << call
+    else
+      @reach_calls[owner] = [call] of Call
+    end
+    nil
+  end
+
+  # Whether a constant's declaration initialises it (hosted codegen_assign(Path): `const.iyi_reached? ||
+  # !@program.iyi_reached_marked?`). A constant outside the build's own files, or one a macro wrote, is always
+  # initialised there, as hosted marks every such constant of its initializers reached.
+  def const_reached?(const : Const) : Bool
+    return true unless @reached_marked
+    return true if const.reached
+    files = @user_files
+    return true if files.nil?
+    locations = const.locations
+    return true if locations.nil? || locations.empty?
+    location = locations[0]
+    location.macro_expansion || !files.includes?(normalize_path(location.filename))
+  end
 
   # The predefined constant named (ARGC_UNSAFE, ARGV_UNSAFE), or nil for any other name.
   def predefined_const(name : String) : Const?
@@ -2658,8 +2707,10 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   # Imported units are spliced into the program after the top-level pass. Resolve
-  # their class variables at the type-declaration phase, with their own imports.
-  def resolve_deferred_class_vars : Nil
+  # their class variables at the type-declaration phase, with their own imports. The
+  # declarations made, for the caller's ancestor check.
+  def resolve_deferred_class_vars : Array(DeclaredIvar)
+    resolved_vars = [] of DeclaredIvar
     saved = @current_imports
     @deferred_cvars.each do |dc|
       @current_imports = dc.imports
@@ -2668,11 +2719,13 @@ pub class SemanticProgram < NonGenericModuleType
       mv.owner = dc.owner
       mv.thread_local = dc.thread_local
       dc.owner.class_vars[dc.name] = mv
-      @declared_cvars << DeclaredIvar.new(dc.owner, dc.name, dc.restriction, dc.initializer, true, dc.imports)
+      declared = DeclaredIvar.new(dc.owner, dc.name, dc.restriction, dc.initializer, true, dc.imports)
+      @declared_cvars << declared
+      resolved_vars << declared
     end
     @deferred_cvars.clear
     @current_imports = saved
-    nil
+    resolved_vars
   end
 
   # iyi: the declaration pass resolves a generic type node to its base only, since no type system is
@@ -6448,6 +6501,7 @@ pub class TopLevelVisitor < Visitor
           record.no_inline = true if annotation_type == @program.types["NoInline"]
           record.always_inline = true if annotation_type == @program.types["AlwaysInline"]
           record.returns_twice = true if annotation_type == @program.types["ReturnsTwice"]
+          record.raises = true if annotation_type == @program.types["Raises"]
         end
       end
       # iyi: the argument and return types resolved here, as the hosted pass resolves them when it
@@ -6641,6 +6695,7 @@ pub class TopLevelVisitor < Visitor
         node.always_inline = true if annotation_type == @program.types["AlwaysInline"]
       end
       if annotation_type = @program.lookup_type_path?(ann.path, @current_type)
+        node.raises = true if annotation_type.object_id == @program.types["Raises"].object_id
         if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["Share"].object_id
           node.share_annotated = true
         end
@@ -7578,7 +7633,7 @@ pub class TopLevelVisitor < Visitor
       return false
     end
     return false if expand_top_level_macro?(node)
-    @program.late_macro_calls[node] = @current_type if node.obj.nil?
+    @program.late_macro_calls[node] = @current_type if node.obj.nil? || node.obj.is_a?(Path)
     # Hosted `!expand_macro(node, first_pass: true)` (2775-2786): a call that is not a macro has its receiver, arguments
     # and block read here too, so a macro defined above is expanded wherever top-level code calls it.
     if obj = node.obj

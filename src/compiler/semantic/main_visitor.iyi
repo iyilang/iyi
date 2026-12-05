@@ -20,6 +20,7 @@ import compiler/semantic/top_level::{normalize_path, module_metaclass_label, pri
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
+import compiler/semantic/instance_vars::{check_class_var_ancestors}
 import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
 import compiler/semantic/cleanup::{literal_truthiness}
 import compiler/syntax/ast::{Unreachable, Visibility}
@@ -307,8 +308,11 @@ pub class BlockOwner
   getter exits : Array(Hash(String, Type))
   # The writer's def was instantiated by a call named `new` (CallerScope#in_new).
   getter in_new : Bool
+  # iyi: the reach owner of the code the block is written in (MainVisitor#reach_owner): the block's reads and calls
+  # are that code's, as hosted types a block with the visitor of the def it is written in.
+  getter reach_owner : UInt64
 
-  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil, @return_owner : Type? = nil, @in_new : Bool = false)
+  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil, @return_owner : Type? = nil, @in_new : Bool = false, @reach_owner : UInt64 = 0_u64)
     @local_storage = LocalStorage.new(Hash(String, Type).new, Set(String).new, Set(String).new)
     @exits = [] of Hash(String, Type)
   end
@@ -494,6 +498,14 @@ pub class MainVisitor < TypeNodeHost
   # The def being typed was instantiated by a call named `new` (hosted
   # `parent_visitor.call.try(&.name) == "new"`); `super` into a `def new` is not.
   property current_in_new : Bool = false
+  # iyi: whose reads and calls note_reach records (hosted MainVisitor@typed_def for iyi_note_reach): the object id of
+  # the def whose body is typed, of a constant while its initializer is typed, or 0 for the code that runs as the
+  # program starts (the top level, a fun body, an instance or class variable initializer). A proc literal's body is
+  # its enclosing code's: hosted reaches the literal's def exactly when it reaches that code.
+  property reach_owner : UInt64 = 0_u64
+  # iyi: while a definition-site probe's own statements are typed (hosted @iyi_probing): they never run, so the calls
+  # they make at the top level are not noted.
+  property reach_probing : Bool = false
   property super_barrier : String? = nil
   # While typing a proc literal's or captured block's body (hosted @fun_literal_context, and
   # @typed_def.iyi_defer? for a defer's cleanup proc): the refusal a yield there gets.
@@ -654,7 +666,11 @@ pub class MainVisitor < TypeNodeHost
   @literal_expander : LiteralExpander
 
   def initialize(@program : SemanticProgram, @speculation : SpeculationLedger = SpeculationLedger.new)
-    @program.resolve_deferred_class_vars
+    # An imported file's declared class variables are declared here, and checked against their ancestors as the
+    # entry's are (declare_guessed_instance_vars, hosted check_class_var_errors).
+    @program.resolve_deferred_class_vars.each do |dc|
+      check_class_var_ancestors(dc.owner, dc.name, dc.owner.class_vars[dc.name], true)
+    end
     @literal_expander = LiteralExpander.new(@program.normalizer)
     # The generated `new` methods are completed before any body is typed: the
     # declarations pass has recorded the expansions, and this consumes them. It returns
@@ -1993,6 +2009,12 @@ pub class MainVisitor < TypeNodeHost
             return true
           end
           a_macro = found.as(Macro)
+          # Hosted semantic_visitor.cr:2117-2122: a `Foo.mac` in top-level code that the declaration pass read without
+          # a macro to expand (Foo, or its macro, declared after the call) calls a macro defined after it.
+          if @program.late_macro_calls.has_key?(node)
+            refuse(node, "macro '#{node.name}' must be defined before this point but is defined later")
+            return true
+          end
         end
         expansion_scope = macro_scope.as(ModuleType)
       end
@@ -2951,6 +2973,7 @@ pub class MainVisitor < TypeNodeHost
     if t.const?
       c = t.as(Const)
       c.used = true
+      note_reach_const(c)
       @target_consts[node] = c
       if enum_type = c.enum_value_type
         set_type(c.value, enum_type)
@@ -2966,6 +2989,7 @@ pub class MainVisitor < TypeNodeHost
         saved_imports = @program.current_imports
         saved_import_defs = @program.current_import_defs
         inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+        inner.reach_owner = c.object_id
         inner.current_type = c.namespace || @program
         inner.scope = nil
         enter_file_scope(c.value)
@@ -3156,8 +3180,10 @@ pub class MainVisitor < TypeNodeHost
         @vars = @vars.dup
         @needs_type_filters = 0
         @in_definition_probe = true
+        @reach_probing = true
         probe.accept(self)
         @in_definition_probe = false
+        @reach_probing = false
         @vars = saved_vars
         @needs_type_filters = saved_ntf
         i += 1
@@ -3320,6 +3346,12 @@ pub class MainVisitor < TypeNodeHost
       @unreachable = body_unreachable || cleanup_unreachable
     end
     if type = child_type(node.body)
+      # Hosted ExceptionHandler#map_type (semantic/bindings.cr:442-450): an ensure that never returns makes the
+      # handler NoReturn whatever its body's type.
+      if cleanup = node.ensure
+        cleanup_type = child_type(cleanup)
+        type = cleanup_type if cleanup_type.is_a?(NoReturnType)
+      end
       set_type(node, type)
     end
     false
@@ -4003,6 +4035,7 @@ pub class MainVisitor < TypeNodeHost
       old_return_types = @return_types
       old_def_node = @current_def
       old_in_new = @current_in_new
+      old_reach_owner = @reach_owner
       old_jump_proc = @jump_proc
       @break_types = @block_breaks[blk]?
       @next_types = [] of Type?
@@ -4037,6 +4070,7 @@ pub class MainVisitor < TypeNodeHost
         @current_def = owner.def_node
         @return_owner = owner.return_owner
         @current_in_new = owner.in_new
+        @reach_owner = owner.reach_owner
         @jump_proc = owner.jump_proc
         @return_types = owner.return_types
         @current_call_block = owner.call_block
@@ -4153,6 +4187,7 @@ pub class MainVisitor < TypeNodeHost
       @return_types = old_return_types
       @current_def = old_def_node
       @current_in_new = old_in_new
+      @reach_owner = old_reach_owner
       @jump_proc = old_jump_proc
       @vars = old_vars
       @scope = old_scope
@@ -5817,6 +5852,7 @@ pub class MainVisitor < TypeNodeHost
     old_scope = @scope
     old_def = @current_def
     old_in_new = @current_in_new
+    old_reach_owner = @reach_owner
     old_block_call = @current_call_block
     old_return_owner = @return_owner
     old_block_context_vars = @current_block_context_vars
@@ -5856,7 +5892,7 @@ pub class MainVisitor < TypeNodeHost
         writer_owners = old_var_owners.dup
         writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets)
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
-        @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new)
+        @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new, @reach_owner)
       end
     end
 
@@ -5868,6 +5904,11 @@ pub class MainVisitor < TypeNodeHost
     else
       new_vars["self"] = rec_type
     end
+
+    # The instantiated def owns what its body and its default values read and call (hosted expands the defaults into
+    # the def's body).
+    @reach_owner = target_def.object_id
+    @program.reach_outside.add(target_def.object_id) if target_def.name == "finalize"
 
     inst_args = [] of Type
     params_typed = true
@@ -6134,6 +6175,7 @@ pub class MainVisitor < TypeNodeHost
     @return_owner = old_return_owner
     @current_def = old_def
     @current_in_new = old_in_new
+    @reach_owner = old_reach_owner
     @inert_depth = old_inert_depth
     @current_call_block = old_block_call
     @current_block_context_vars = old_block_context_vars
@@ -6813,6 +6855,7 @@ pub class MainVisitor < TypeNodeHost
   # The call being resolved, for `collect_scope_defs`: two imports supplying its name are
   # told apart by its arguments (`resolve_import_clash`).
   def visit(node : Call) : Bool
+    note_reach_call(node)
     saved = @clash_call
     @clash_call = node
     written = node.args
@@ -7413,6 +7456,70 @@ pub class MainVisitor < TypeNodeHost
     DispatchArm.new(DispatchTarget.new(ut, instantiated_def, ret_t.as(Type), bound_types), arguments)
   end
 
+  # iyi: one constant read or one call of the body being typed, for mark_reached_constants (hosted
+  # MainVisitor#iyi_note_reach). A constant read needs no probe guard: a definition-site probe's own statements
+  # (definition_typing.iyi synthesize) name only variables, rendered types and the receiver's type path, so none of
+  # them reads a constant; what the probed call's def reads is noted under that def.
+  def note_reach_const(const : Const) : Nil
+    @program.note_reach_const(@reach_owner, const)
+  end
+
+  # A definition-site probe's own call is left out: it stands under `if false`.
+  def note_reach_call(call : Call) : Nil
+    return if @reach_probing && @reach_owner == 0_u64
+    @program.note_reach_call(@reach_owner, call)
+  end
+
+  # iyi: marks Const#reached on every constant code that runs reads (hosted Program#iyi_mark_reached_constants,
+  # reached_constants.cr), once the program is typed. The walk starts at the code that runs as the program starts and
+  # at the defs the collector calls, follows each noted call to every def it dispatches to, and each noted constant
+  # to what its initializer reads and calls. A constant only a probe or a def nothing calls reads is left unmarked:
+  # its declaration does not initialise it, and its first read does, if anything reads it (Const#reached). Nothing is
+  # marked when the driver named no user files.
+  def mark_reached_constants : Nil
+    return if @program.user_files.nil? || @program.reached_marked
+    @program.reached_marked = true
+    seen = Set(UInt64).new
+    seen.add(0_u64)
+    queue = [0_u64] of UInt64
+    @program.reach_outside.each do |owner|
+      unless seen.includes?(owner)
+        seen.add(owner)
+        queue << owner
+      end
+    end
+    while owner = queue.pop?
+      if consts = @program.reach_consts[owner]?
+        consts.each do |const|
+          const.reached = true
+          unless seen.includes?(const.object_id)
+            seen.add(const.object_id)
+            queue << const.object_id
+          end
+        end
+      end
+      if calls = @program.reach_calls[owner]?
+        calls.each do |call|
+          if target = @call_target_defs[call]?
+            unless seen.includes?(target.object_id)
+              seen.add(target.object_id)
+              queue << target.object_id
+            end
+          end
+          if targets = @call_dispatch_targets[call]?
+            targets.each do |dispatch|
+              unless seen.includes?(dispatch.definition.object_id)
+                seen.add(dispatch.definition.object_id)
+                queue << dispatch.definition.object_id
+              end
+            end
+          end
+        end
+      end
+    end
+    nil
+  end
+
   # Hosted semantic/call.cr: a call whose receiver is a module or a virtual type observes it
   # (lookup_matches_in attaches the call as a subclass observer of the module, and of each
   # owner a virtual lookup walks), and a type that includes the module later, an impl or a
@@ -7935,6 +8042,7 @@ pub class MainVisitor < TypeNodeHost
     declared = proc_literal_return(def_node)
     body = def_node.body
     inner = sub_visitor(fun_vars).as(MainVisitor)
+    inner.reach_owner = @reach_owner
     # Unlike a fun body, the literal's body inherits its enclosing scope
     # (hosted main_visitor.cr 1416-1423).
     inner.scope = @scope

@@ -448,6 +448,12 @@ body_prove prove_mutation "a narrowed-out branch's untyped next does not widen t
 body_prove prove_mutation "a narrowed-out branch's untyped break does not widen the call" "$MAIN_VISITOR" \
   "      bts << value_t if value_t || @dead_depth == 0" \
   "      bts << value_t" -- emitted_names_at_expected bodies_dead_isa_jump '^\*dead_' '*dead_isa_break<DeadMod+>:Nil' || status=1
+# Hosted merge_if_var: an `if` whose branches only narrowed a variable gives it back its type from before the
+# condition. Merging the narrowed types again collapses (RestoreGMeta | RestoreMod+ | Nil) to (RestoreMod+ | Nil).
+body_prove prove_mutation "an if that only narrowed a variable restores its type" "$MAIN_VISITOR" \
+  "              if tf.unchanged?(name, then_var, prior) && ef.unchanged?(name, else_var, prior)" \
+  "              if false" -- emitted_names_at_expected bodies_if_restore '^\*restore_' \
+  '*restore_take_a<(RestoreGMeta | RestoreMod+ | Nil)>:Int32' '*restore_take_d<(RestoreGMeta | RestoreMod+ | Nil)>:Int32' || status=1
 strict_fixture="$REPO/bench/fixtures/sem_bodies_digest_reach.iyi"
 body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
   "    written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)" \

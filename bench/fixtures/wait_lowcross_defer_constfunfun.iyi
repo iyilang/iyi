@@ -4,7 +4,7 @@ lib LibC
   fun exit(status : Int32) : NoReturn
 end
 
-# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_exercise.sh, section 2w): both funs are written
+# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_1_exercise.sh, section 2w): both funs are written
 # before the main code; the hosted cleanup cleans late_reader through early_reader's body (cleanup_transformer.cr:
 # 767-784), with late_reader current, so LATE's raising initialiser marks late_reader, and the call to it inside the
 # handler's body is an invoke. The lowering cannot follow that order: LATE is unsettled, and the call is refused

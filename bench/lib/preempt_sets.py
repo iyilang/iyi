@@ -1,4 +1,4 @@
-r"""Section 2c3c of bench/selfhost_lower_core_exercise.sh: one program built against the real prelude (src/iyi), hosted's
+r"""Section 2c3c of bench/selfhost_lower_core_1_exercise.sh: one program built against the real prelude (src/iyi), hosted's
 module against the port's, on the modules' raw text.
 
     preempt_sets.py HOSTRAW PORTRAW TARGET CHECKED PROC

@@ -15,6 +15,18 @@
 
 ### Added
 
+- **An x86_64 Windows program the native backend builds may call the x86_64
+  Linux C subset's functions from ucrtbase.dll** (decided by the owner, 2026-12-05). The
+  own PE linker's import table (`src/compiler/native/link/pe_imports.iyi`)
+  lists `exit`, `malloc`, `calloc`, `realloc`, `free`, `putchar`, `puts`,
+  `strchr`, `memset`, `memcmp`, `abs` and `labs` under ucrtbase.dll, the C
+  runtime Windows ships, each measured as code in that DLL and not a
+  forwarder, so a program with no prelude that allocates, prints or exits
+  through C links and runs on Windows as on Linux. `getpid` and `time`,
+  which ucrtbase exports only as `_getpid` and `_time64`, are still refused
+  at the link by name. A `--stub-refused` build's stub writes its message
+  with ucrtbase's `_write` on Windows, where there is no `write`.
+
 - **An x86_64 Linux program the native backend builds may call a small C
   subset, still with no libc** (decided by the owner, 2026-12-01).
   `src/compiler/native/rt/libc_linux_x86_64.ir` holds `exit`, `malloc`,

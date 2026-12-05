@@ -1,0 +1,527 @@
+# QUIC version 1 primitives (RFC 9000 and RFC 9001).
+#
+# Variable-length integers, packet number encoding and reconstruction,
+# transport frames, Initial key derivation, and packet and header protection
+# for AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305.
+#
+# Parsing and authentication failures are QuicError values. PacketKeys
+# needs a unique packet number for each packet sealed under a given key.
+# Connection state, retransmission, stream management, TLS handshake and
+# HTTP/3 framing belong to the caller.
+module std/quic
+
+import std/traits
+import std/slice::{Bytes}
+import std/crypto::{HKDF}
+import std/digest::{SHA256, SHA384}
+import std/aead::{AES, AesGcm, ChaCha20, ChaCha20Poly1305, AeadError}
+
+pub struct QuicError
+  getter message : String
+
+  def initialize(@message : String)
+  end
+
+  def to_s : String
+    @message
+  end
+end
+
+impl Error for QuicError
+  def message : String
+    @message
+  end
+end
+
+# RFC 9000 section 16. Non-minimal encodings are accepted on input.
+pub class VarInt
+  MAX = 4611686018427387903_u64
+
+  def self.encode(value : UInt64, width : Int32 = 0) : Array(UInt8) | QuicError
+    return QuicError.new("QUIC integer exceeds 62 bits") if value > MAX
+    if width == 0
+      width = value < 64_u64 ? 1 : value < 16384_u64 ? 2 : value < 1073741824_u64 ? 4 : 8
+    end
+    return QuicError.new("invalid QUIC integer width") unless width == 1 || width == 2 || width == 4 || width == 8
+    limit = width == 1 ? 64_u64 : width == 2 ? 16384_u64 : width == 4 ? 1073741824_u64 : 4611686018427387904_u64
+    return QuicError.new("QUIC integer does not fit width") if value >= limit
+    bytes = Array(UInt8).new(width) do |i|
+      ((value.unsafe_shr((width - i - 1) * 8)) & 255_u64).to_u8
+    end
+    marker = width == 1 ? 0_u8 : width == 2 ? 0x40_u8 : width == 4 ? 0x80_u8 : 0xc0_u8
+    bytes[0] = bytes[0] | marker
+    bytes
+  end
+
+  def self.decode(bytes : Bytes, offset : Int32 = 0) : Tuple(UInt64, Int32) | QuicError
+    return QuicError.new("missing QUIC integer") if offset < 0 || offset >= bytes.size
+    width = 1 << (bytes[offset].to_i32 >> 6)
+    return QuicError.new("truncated QUIC integer") if width > bytes.size - offset
+    value = (bytes[offset] & 0x3f_u8).to_u64
+    i = 1
+    while i < width
+      value = value.unsafe_shl(8) | bytes[offset + i].to_u64
+      i = i + 1
+    end
+    {value, offset + width}
+  end
+end
+
+# RFC 9000 sections 12.3 and 17.1. The encoded packet number carries only
+# its low one to four octets; reconstruction uses an authenticated largest.
+pub class PacketNumber
+  def self.encode(number : UInt64, largest_acked : UInt64? = nil) : Array(UInt8) | QuicError
+    return QuicError.new("packet number exceeds 62 bits") if number > VarInt::MAX
+    width = 1
+    if largest_acked
+      return QuicError.new("largest acknowledgment is not below packet number") if largest_acked >= number
+      unacked = number - largest_acked
+      bits = 1
+      while unacked > 0_u64
+        unacked = unacked.unsafe_shr(1)
+        bits = bits + 1
+      end
+      width = (bits + 7) // 8
+    else
+      # Before any acknowledgment the complete number must be sent.
+      return QuicError.new("unacknowledged packet number exceeds four octets") if number > 0xffffffff_u64
+      width = number <= 0xff_u64 ? 1 : number <= 0xffff_u64 ? 2 : number <= 0xffffff_u64 ? 3 : 4
+    end
+    return QuicError.new("packet number cannot be encoded in four octets") if width > 4
+    Array(UInt8).new(width) do |i|
+      ((number.unsafe_shr((width - i - 1) * 8)) & 255_u64).to_u8
+    end
+  end
+
+  def self.decode(truncated : UInt64, width : Int32, largest_received : UInt64? = nil) : UInt64 | QuicError
+    return QuicError.new("invalid packet number width") unless width >= 1 && width <= 4
+    window = 1_u64.unsafe_shl(width * 8)
+    return QuicError.new("truncated packet number exceeds width") if truncated >= window
+    if largest_received
+      return QuicError.new("largest packet number exceeds 62 bits") if largest_received > VarInt::MAX
+      expected = largest_received + 1_u64
+    else
+      expected = 0_u64
+    end
+    half = window // 2_u64
+    mask = window - 1_u64
+    candidate = (expected & ~mask) | truncated
+    if expected >= half && candidate <= expected - half && candidate < (4611686018427387904_u64 - window)
+      candidate = candidate + window
+    elsif candidate > expected + half && candidate >= window
+      candidate = candidate - window
+    end
+    # After the largest possible packet, a delayed packet can only belong
+    # to the preceding window, even when the nearest candidate is 2^62.
+    if candidate > VarInt::MAX && candidate >= window
+      candidate = candidate - window
+    end
+    return QuicError.new("reconstructed packet number exceeds 62 bits") if candidate > VarInt::MAX
+    candidate
+  end
+end
+
+pub struct PlainPacket
+  getter number : UInt64
+  getter header : Array(UInt8)
+  getter payload : String
+
+  def initialize(@number : UInt64, @header : Array(UInt8), @payload : String)
+  end
+end
+
+# One direction's key material. A QUIC packet uses a distinct nonce for
+# every packet number, and header protection samples the ciphertext.
+pub class PacketKeys
+  AES_128_GCM       = 0x1301
+  AES_256_GCM       = 0x1302
+  CHACHA20_POLY1305 = 0x1303
+
+  getter secret : Array(UInt8)
+  getter key : Array(UInt8)
+  getter iv : Array(UInt8)
+  getter hp : Array(UInt8)
+  getter suite : Int32
+
+  def initialize(@secret : Array(UInt8), @key : Array(UInt8), @iv : Array(UInt8), @hp : Array(UInt8), @suite : Int32)
+    @aes = nil.as(AesGcm?)
+    @header_aes = nil.as(AES?)
+    @chacha = nil.as(ChaCha20Poly1305?)
+    if @suite == CHACHA20_POLY1305
+      @chacha = ChaCha20Poly1305.new(@key)
+    else
+      @aes = AesGcm.new(@key)
+      @header_aes = AES.new(@hp)
+    end
+  end
+
+  private def self.expand_label(secret : Array(UInt8), label : String, size : Int32, sha384 : Bool) : Array(UInt8)
+    full = "tls13 " + label
+    info = [(size >> 8).to_u8, (size & 255).to_u8, full.bytesize.to_u8]
+    i = 0
+    while i < full.bytesize
+      info << full.byte_at(i)
+      i = i + 1
+    end
+    info << 0_u8
+    sha384 ? HKDF.expand(SHA384, secret, info, size) : HKDF.expand(SHA256, secret, info, size)
+  end
+
+  def self.initial(destination_id : Array(UInt8), client : Bool) : PacketKeys | QuicError
+    return QuicError.new("QUIC connection ID is longer than 20 bytes") if destination_id.size > 20
+    salt = [0x38_u8, 0x76_u8, 0x2c_u8, 0xf7_u8, 0xf5_u8, 0x59_u8, 0x34_u8, 0xb3_u8,
+            0x4d_u8, 0x17_u8, 0x9a_u8, 0xe6_u8, 0xa4_u8, 0xc8_u8, 0x0c_u8, 0xad_u8,
+            0xcc_u8, 0xbb_u8, 0x7f_u8, 0x0a_u8]
+    initial_secret = HKDF.extract(SHA256, salt, destination_id)
+    secret = expand_label(initial_secret, client ? "client in" : "server in", 32, false)
+    derive(secret, AES_128_GCM)
+  end
+
+  def self.derive(secret : Array(UInt8), suite : Int32) : PacketKeys | QuicError
+    return QuicError.new("unsupported QUIC cipher suite") unless suite == AES_128_GCM || suite == AES_256_GCM || suite == CHACHA20_POLY1305
+    sha384 = suite == AES_256_GCM
+    return QuicError.new("wrong QUIC traffic secret size") unless secret.size == (sha384 ? 48 : 32)
+    key_size = suite == AES_128_GCM ? 16 : 32
+    key = expand_label(secret, "quic key", key_size, sha384)
+    iv = expand_label(secret, "quic iv", 12, sha384)
+    hp = expand_label(secret, "quic hp", key_size, sha384)
+    PacketKeys.new(secret, key, iv, hp, suite)
+  end
+
+  private def nonce(number : UInt64) : Array(UInt8)
+    result = @iv.dup
+    i = 0
+    while i < 8
+      result[11 - i] = result[11 - i] ^ ((number.unsafe_shr(i * 8)) & 255_u64).to_u8
+      i = i + 1
+    end
+    result
+  end
+
+  private def mask(packet : Array(UInt8), pn_offset : Int32) : String | QuicError
+    return QuicError.new("packet too short for header protection sample") if pn_offset < 1 || packet.size < 20 || pn_offset > packet.size - 20
+    sample = packet[pn_offset + 4, 16]
+    if aes = @header_aes
+      aes.encrypt_block(sample)
+    else
+      counter = sample[0].to_u32 | (sample[1].to_u32 << 8) |
+                (sample[2].to_u32 << 16) | (sample[3].to_u32 << 24)
+      ChaCha20.new(@hp, sample[4, 12], counter).xor([0_u8, 0_u8, 0_u8, 0_u8, 0_u8])
+    end
+  end
+
+  # The header includes the unprotected packet number at pn_offset. The
+  # returned bytes include header protection and the authenticated tag.
+  def seal(header : Array(UInt8), payload : Array(UInt8), pn_offset : Int32, number : UInt64) : Array(UInt8) | QuicError
+    return QuicError.new("packet number exceeds 62 bits") if number > VarInt::MAX
+    return QuicError.new("invalid packet header") if header.empty? || pn_offset < 1 || pn_offset > header.size
+    width = (header[0] & 3_u8).to_i32 + 1
+    return QuicError.new("packet number does not end the header") unless header.size - pn_offset == width
+    truncated = 0_u64
+    i = 0
+    while i < width
+      truncated = truncated.unsafe_shl(8) | header[pn_offset + i].to_u64
+      i = i + 1
+    end
+    low_mask = (1_u64.unsafe_shl(width * 8)) - 1_u64
+    return QuicError.new("header packet number does not match") unless truncated == (number & low_mask)
+    n = nonce(number)
+    encrypted = if aes = @aes
+                  aes.seal(n, payload, header)
+                elsif chacha = @chacha
+                  chacha.seal(n, payload, header)
+                else
+                  return QuicError.new("unsupported QUIC cipher suite")
+                end
+    packet = header.dup
+    i = 0
+    while i < encrypted.bytesize
+      packet << encrypted.byte_at(i)
+      i = i + 1
+    end
+    mask_bytes = mask(packet, pn_offset)
+    return mask_bytes if mask_bytes.is_a?(QuicError)
+    first_mask = (header[0] & 0x80_u8) == 0_u8 ? 0x1f_u8 : 0x0f_u8
+    packet[0] = packet[0] ^ (mask_bytes.byte_at(0) & first_mask)
+    i = 0
+    while i < width
+      packet[pn_offset + i] = packet[pn_offset + i] ^ mask_bytes.byte_at(i + 1)
+      i = i + 1
+    end
+    packet
+  end
+
+  # A header is trusted only after its payload tag has been authenticated.
+  def open(packet : Array(UInt8), pn_offset : Int32, largest_received : UInt64? = nil) : PlainPacket | QuicError
+    mask_bytes = mask(packet, pn_offset)
+    return mask_bytes if mask_bytes.is_a?(QuicError)
+    first_mask = (packet[0] & 0x80_u8) == 0_u8 ? 0x1f_u8 : 0x0f_u8
+    first = packet[0] ^ (mask_bytes.byte_at(0) & first_mask)
+    width = (first & 3_u8).to_i32 + 1
+    return QuicError.new("truncated protected packet number") if width > packet.size - pn_offset
+    header = packet[0, pn_offset + width]
+    header[0] = first
+    truncated = 0_u64
+    i = 0
+    while i < width
+      header[pn_offset + i] = header[pn_offset + i] ^ mask_bytes.byte_at(i + 1)
+      truncated = truncated.unsafe_shl(8) | header[pn_offset + i].to_u64
+      i = i + 1
+    end
+    number = PacketNumber.decode(truncated, width, largest_received)
+    return number if number.is_a?(QuicError)
+    encrypted = packet[header.size, packet.size - header.size]
+    n = nonce(number)
+    plaintext = if aes = @aes
+                  aes.open(n, encrypted, header)
+                elsif chacha = @chacha
+                  chacha.open(n, encrypted, header)
+                else
+                  return QuicError.new("unsupported QUIC cipher suite")
+                end
+    return QuicError.new("QUIC packet authentication failed") if plaintext.is_a?(AeadError)
+    reserved_mask = (first & 0x80_u8) == 0_u8 ? 0x18_u8 : 0x0c_u8
+    return QuicError.new("nonzero protected reserved bits") if (first & reserved_mask) != 0_u8
+    PlainPacket.new(number, header, plaintext)
+  end
+end
+
+# A cursor over one authenticated QUIC packet's frame bytes.
+class FrameCursor
+  getter offset : Int32
+
+  def initialize(@bytes : Bytes, @offset : Int32)
+  end
+
+  def remaining : Int32
+    @bytes.size - @offset
+  end
+
+  def integer : UInt64 | QuicError
+    result = VarInt.decode(@bytes, @offset)
+    return result if result.is_a?(QuicError)
+    @offset = result[1]
+    result[0]
+  end
+
+  def integers(count : Int32) : Array(UInt64) | QuicError
+    result = [] of UInt64
+    count.times do
+      value = integer
+      return value if value.is_a?(QuicError)
+      result << value
+    end
+    result
+  end
+
+  def take(length : UInt64) : Array(UInt8) | QuicError
+    return QuicError.new("truncated frame data") if length > remaining.to_u64
+    size = length.to_i32
+    result = Array(UInt8).new(size) { |i| @bytes[@offset + i] }
+    @offset = @offset + size
+    result
+  end
+
+  def byte : UInt8 | QuicError
+    return QuicError.new("truncated frame byte") if remaining < 1
+    result = @bytes[@offset]
+    @offset = @offset + 1
+    result
+  end
+end
+
+# RFC 9000 section 19's frame types. `values` contains the integer fields
+# in wire order, except STREAM always includes an offset (zero when absent).
+# The length of `data` is encoded from its size. For NEW_CONNECTION_ID data
+# is connection ID followed by its 16-byte reset token.
+# A STREAM without the LEN bit consumes the rest of the packet.
+pub class Frame
+  getter kind : UInt64
+  getter values : Array(UInt64)
+  getter data : Array(UInt8)
+
+  def initialize(@kind : UInt64, @values : Array(UInt64) = [] of UInt64, @data : Array(UInt8) = [] of UInt8)
+  end
+
+  def self.put_integer(value : UInt64, bytes : Array(UInt8)) : QuicError?
+    encoded = VarInt.encode(value)
+    return encoded if encoded.is_a?(QuicError)
+    encoded.each { |byte| bytes << byte }
+    nil
+  end
+
+  def validate : QuicError?
+    @values.each do |value|
+      return QuicError.new("frame integer exceeds 62 bits") if value > VarInt::MAX
+    end
+    expected = case @kind
+               when 0_u64, 1_u64, 0x1e_u64
+                 0
+               when 0x04_u64
+                 3
+               when 0x05_u64, 0x11_u64, 0x15_u64, 0x18_u64, 0x1c_u64
+                 2
+               when 0x06_u64, 0x10_u64, 0x12_u64, 0x13_u64, 0x14_u64, 0x16_u64, 0x17_u64, 0x19_u64, 0x1d_u64
+                 1
+               when 0x07_u64, 0x1a_u64, 0x1b_u64
+                 0
+               when 0x08_u64..0x0f_u64
+                 2
+               when 0x02_u64, 0x03_u64
+                 -1
+               else
+                 return QuicError.new("unknown QUIC frame type #{@kind}")
+               end
+    if expected >= 0 && @values.size != expected
+      return QuicError.new("wrong number of integer fields for frame #{@kind}")
+    end
+
+    if @kind == 2_u64 || @kind == 3_u64
+      return QuicError.new("truncated ACK fields") if @values.size < 4
+      ranges = @values[2]
+      extra = @kind == 3_u64 ? 3 : 0
+      return QuicError.new("truncated ACK fields") if @values.size < 4 + extra
+      return QuicError.new("invalid ACK range count") if ranges > ((@values.size - 4 - extra) // 2).to_u64
+      return QuicError.new("wrong ACK field count") unless @values.size == 4 + ranges.to_i32 * 2 + extra
+      return QuicError.new("invalid first ACK range") if @values[3] > @values[0]
+      smallest = @values[0] - @values[3]
+      i = 4
+      while i < 4 + ranges.to_i32 * 2
+        gap = @values[i]
+        length = @values[i + 1]
+        return QuicError.new("invalid ACK gap") if smallest < 2_u64 || gap > smallest - 2_u64
+        largest = smallest - gap - 2_u64
+        return QuicError.new("invalid ACK range") if length > largest
+        smallest = largest - length
+        i = i + 2
+      end
+    end
+
+    if @kind == 0x12_u64 || @kind == 0x13_u64 || @kind == 0x16_u64 || @kind == 0x17_u64
+      return QuicError.new("stream count exceeds 2^60") if @values[0] > 1152921504606846976_u64
+    end
+    if @kind >= 0x08_u64 && @kind <= 0x0f_u64
+      return QuicError.new("STREAM offset omitted but nonzero") if (@kind & 4_u64) == 0_u64 && @values[1] != 0_u64
+      return QuicError.new("STREAM offset plus length exceeds 62 bits") if @data.size.to_u64 > VarInt::MAX - @values[1]
+    end
+    if @kind == 0x06_u64 && @data.size.to_u64 > VarInt::MAX - @values[0]
+      return QuicError.new("CRYPTO offset plus length exceeds 62 bits")
+    end
+    if @kind == 0x07_u64 && @data.empty?
+      return QuicError.new("NEW_TOKEN must contain a token")
+    end
+    if @kind == 0x18_u64
+      return QuicError.new("invalid connection ID length") if @data.size < 17 || @data.size > 36
+      return QuicError.new("retire prior to exceeds sequence number") if @values[1] > @values[0]
+    end
+    if (@kind == 0x1a_u64 || @kind == 0x1b_u64) && @data.size != 8
+      return QuicError.new("path frame requires eight bytes")
+    end
+    carries_data = @kind == 0x06_u64 || @kind == 0x07_u64 ||
+                   (@kind >= 0x08_u64 && @kind <= 0x0f_u64) ||
+                   @kind == 0x18_u64 || @kind == 0x1a_u64 || @kind == 0x1b_u64 ||
+                   @kind == 0x1c_u64 || @kind == 0x1d_u64
+    return QuicError.new("frame does not carry data") if !carries_data && !@data.empty?
+    nil
+  end
+
+  def encode : Array(UInt8) | QuicError
+    err = validate
+    return err if err
+    result = [] of UInt8
+    err = Frame.put_integer(@kind, result)
+    return err if err
+    if @kind >= 0x08_u64 && @kind <= 0x0f_u64
+      err = Frame.put_integer(@values[0], result)
+      return err if err
+      if (@kind & 4_u64) != 0_u64
+        err = Frame.put_integer(@values[1], result)
+        return err if err
+      end
+      if (@kind & 2_u64) != 0_u64
+        err = Frame.put_integer(@data.size.to_u64, result)
+        return err if err
+      end
+    else
+      @values.each do |value|
+        err = Frame.put_integer(value, result)
+        return err if err
+      end
+      if @kind == 0x06_u64 || @kind == 0x07_u64 || @kind == 0x1c_u64 || @kind == 0x1d_u64
+        err = Frame.put_integer(@data.size.to_u64, result)
+        return err if err
+      elsif @kind == 0x18_u64
+        result << (@data.size - 16).to_u8
+      end
+    end
+    @data.each { |byte| result << byte }
+    result
+  end
+
+  def self.decode(bytes : Bytes, offset : Int32 = 0) : Tuple(Frame, Int32) | QuicError
+    return QuicError.new("invalid frame offset") if offset < 0 || offset >= bytes.size
+    cursor = FrameCursor.new(bytes, offset)
+    kind = cursor.integer
+    return kind if kind.is_a?(QuicError)
+    canonical = VarInt.encode(kind)
+    return canonical if canonical.is_a?(QuicError)
+    return QuicError.new("frame type is not minimally encoded") unless cursor.offset - offset == canonical.size
+    count = case kind
+            when 0_u64, 1_u64, 0x07_u64, 0x1a_u64, 0x1b_u64, 0x1e_u64
+              0
+            when 0x04_u64
+              3
+            when 0x05_u64, 0x11_u64, 0x15_u64, 0x18_u64, 0x1c_u64
+              2
+            when 0x06_u64, 0x10_u64, 0x12_u64, 0x13_u64, 0x14_u64, 0x16_u64, 0x17_u64, 0x19_u64, 0x1d_u64
+              1
+            when 0x08_u64..0x0f_u64
+              (kind & 4_u64) == 0_u64 ? 1 : 2
+            when 0x02_u64, 0x03_u64
+              4
+            else
+              return QuicError.new("unknown QUIC frame type #{kind}")
+            end
+    values = cursor.integers(count)
+    return values if values.is_a?(QuicError)
+    data = [] of UInt8
+
+    if kind == 2_u64 || kind == 3_u64
+      ranges = values[2]
+      return QuicError.new("truncated ACK ranges") if ranges > (cursor.remaining // 2).to_u64
+      extra = ranges.to_i32 * 2 + (kind == 3_u64 ? 3 : 0)
+      rest = cursor.integers(extra)
+      return rest if rest.is_a?(QuicError)
+      rest.each { |value| values << value }
+    elsif kind >= 0x08_u64 && kind <= 0x0f_u64
+      values << 0_u64 if (kind & 4_u64) == 0_u64
+      length = if (kind & 2_u64) != 0_u64
+                 cursor.integer
+               else
+                 cursor.remaining.to_u64
+               end
+      return length if length.is_a?(QuicError)
+      data = cursor.take(length)
+      return data if data.is_a?(QuicError)
+    elsif kind == 0x06_u64 || kind == 0x07_u64 || kind == 0x1c_u64 || kind == 0x1d_u64
+      length = cursor.integer
+      return length if length.is_a?(QuicError)
+      data = cursor.take(length)
+      return data if data.is_a?(QuicError)
+    elsif kind == 0x18_u64
+      length = cursor.byte
+      return length if length.is_a?(QuicError)
+      return QuicError.new("invalid connection ID length") if length < 1_u8 || length > 20_u8
+      data = cursor.take(length.to_u64 + 16_u64)
+      return data if data.is_a?(QuicError)
+    elsif kind == 0x1a_u64 || kind == 0x1b_u64
+      data = cursor.take(8_u64)
+      return data if data.is_a?(QuicError)
+    end
+
+    frame = Frame.new(kind, values, data)
+    err = frame.validate
+    return err if err
+    {frame, cursor.offset}
+  end
+end

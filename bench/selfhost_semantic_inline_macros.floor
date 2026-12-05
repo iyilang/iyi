@@ -397,7 +397,8 @@ src/std/process.iyi 149
 src/std/process.iyi@linux 156
 src/std/process.iyi@windows 152
 src/std/qpack.iyi 125
-src/std/quic.iyi 384
+# file shrank: the file holds 56 declarations and every one agrees; this row was 384 while the file held more
+src/std/quic.iyi 56
 src/std/random.iyi 67
 src/std/random.iyi@linux 69
 src/std/reference_storage.iyi 13

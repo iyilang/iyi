@@ -1,0 +1,197 @@
+# Exercises QUIC version 1 primitives against RFC 9000 and RFC 9001.
+module bench/std_quic_exercise
+import std/quic::{VarInt, PacketNumber, PacketKeys, Frame, QuicError}
+import std/slice::{Bytes}
+import std/digest::{SHA256}
+
+def b(hex : String) : Array(UInt8)
+  Array(UInt8).new(hex.bytesize // 2) do |i|
+    hi = hex.byte_at(i * 2).to_i32
+    lo = hex.byte_at(i * 2 + 1).to_i32
+    hi = hi >= 97 ? hi - 87 : hi - 48
+    lo = lo >= 97 ? lo - 87 : lo - 48
+    (hi * 16 + lo).to_u8
+  end
+end
+
+def check(ok : Bool, what : String) : Nil
+  raise "failed #{what}" unless ok
+end
+
+puts "== QUIC integers and packet numbers"
+value = VarInt.encode(15293_u64)
+raise "encode error" if value.is_a?(QuicError)
+check(value == [0x7b_u8, 0xbd_u8], "varint encoding")
+result = VarInt.decode(Bytes.new(value.size) { |i| value[i] })
+raise "decode error" if result.is_a?(QuicError)
+check(result[0] == 15293_u64 && result[1] == 2, "varint decoding")
+pn = PacketNumber.encode(0xac5c02_u64, 0xabe8b3_u64)
+raise "packet number error" if pn.is_a?(QuicError)
+check(pn == [0x5c_u8, 0x02_u8], "packet number encoding")
+full = PacketNumber.decode(0x9b32_u64, 2, 0xa82f30ea_u64)
+check(full == 0xa82f9b32_u64, "packet number reconstruction")
+edge = PacketNumber.encode(128_u64, 0_u64)
+raise "packet number edge error" if edge.is_a?(QuicError)
+check(edge.size == 2, "packet number half window")
+unacked = PacketNumber.encode(0xffffffff_u64)
+raise "unacknowledged packet number error" if unacked.is_a?(QuicError)
+check(unacked == b("ffffffff"), "full four-byte packet number before first acknowledgment")
+check(PacketNumber.encode(0x100000000_u64).is_a?(QuicError), "too-large unacknowledged packet number refused")
+varints = [
+  {"00", 0_u64}, {"3f", 63_u64}, {"4040", 64_u64},
+  {"7fff", 16383_u64}, {"80004000", 16384_u64},
+  {"bfffffff", 1073741823_u64}, {"c000000040000000", 1073741824_u64},
+  {"ffffffffffffffff", 4611686018427387903_u64},
+  {"c2197c5eff14e88c", 151288809941952652_u64},
+  {"9d7f3e7d", 494878333_u64}, {"25", 37_u64},
+]
+varints.each do |entry|
+  data = b(entry[0])
+  got = VarInt.decode(Bytes.new(data.size) { |i| data[i] })
+  raise "varint vector failed" if got.is_a?(QuicError)
+  check(got[0] == entry[1] && got[1] == data.size, "RFC varint #{entry[0]} decode")
+  made = VarInt.encode(entry[1])
+  raise "varint encoding failed" if made.is_a?(QuicError)
+  check(made == data, "RFC varint #{entry[0]} encode")
+end
+nonminimal = b("4025")
+decoded_nonminimal = VarInt.decode(Bytes.new(nonminimal.size) { |i| nonminimal[i] })
+raise "nonminimal varint refused" if decoded_nonminimal.is_a?(QuicError)
+check(decoded_nonminimal[0] == 37_u64, "nonminimal varint accepted")
+check(VarInt.encode(37_u64, 2) == nonminimal, "requested varint width")
+check(VarInt.encode(64_u64, 1).is_a?(QuicError), "varint width overflow refused")
+check(VarInt.encode(4611686018427387904_u64).is_a?(QuicError), "varint above 62 bits refused")
+truncated = b("8000")
+check(VarInt.decode(Bytes.new(truncated.size) { |i| truncated[i] }).is_a?(QuicError), "truncated varint refused")
+next_pn = PacketNumber.encode(0xace8fe_u64, 0xabe8b3_u64)
+raise "long packet number error" if next_pn.is_a?(QuicError)
+check(next_pn == b("ace8fe"), "RFC 9000 long packet number")
+last_window = PacketNumber.decode(0_u64, 1, VarInt::MAX)
+check(last_window == 4611686018427387648_u64, "delayed packet at end of number space")
+
+puts "== RFC 9001 packet protection"
+cid = b("8394c8f03e515708")
+client = PacketKeys.initial(cid, true)
+raise client.message if client.is_a?(QuicError)
+check(client.key == b("1f369613dd76d5467730efcbe3b1a22d"), "client key")
+check(client.iv == b("fa044b2f42a3fd3b46fb255c"), "client iv")
+check(client.hp == b("9f50449e04a0e810283a1e9933adedd2"), "client hp")
+client_header = b("c300000001088394c8f03e5157080000449e00000002")
+client_payload = b("060040f1010000ed0303ebf8fa56f12939b9584a3896472ec40bb863cfd3e86804fe3a47f06a2b69484c00000413011302010000c000000010000e00000b6578616d706c652e636f6dff01000100000a00080006001d0017001800100007000504616c706e000500050100000000003300260024001d00209370b2c9caa47fbabaf4559fedba753de171fa71f50f1ce15d43e994ec74d748002b0003020304000d0010000e0403050306030203080408050806002d00020101001c00024001003900320408ffffffffffffffff05048000ffff07048000ffff0801100104800075300901100f088394c8f03e51570806048000ffff")
+while client_payload.size < 1162
+  client_payload << 0_u8
+end
+client_packet = client.seal(client_header, client_payload, 18, 2_u64)
+raise client_packet.message if client_packet.is_a?(QuicError)
+check(client_packet.size == 1200, "RFC 9001 A.2 packet size")
+check(client_packet[0, 22] == b("c000000001088394c8f03e5157080000449e7b9aec34"), "RFC 9001 A.2 protected header")
+check(SHA256.hash_bytes(client_packet) == b("73fa0210cb4a5a17dc10b9dc98e5cc359ba1c20fe7c0e93a9e1dcb473c37e097"), "RFC 9001 A.2 full packet SHA-256")
+client_opened = client.open(client_packet, 18)
+raise client_opened.message if client_opened.is_a?(QuicError)
+check(client_opened.number == 2_u64 && client_opened.header == client_header && client_opened.payload == String.new(client_payload), "RFC 9001 A.2 decrypt")
+server = PacketKeys.initial(cid, false)
+raise server.message if server.is_a?(QuicError)
+check(server.key == b("cf3a5331653c364c88f0f379b6067e37"), "server key")
+check(server.iv == b("0ac1493ca1905853b0bba03e"), "server iv")
+check(server.hp == b("c206b8d9b9f0f37644430b490eeaa314"), "server hp")
+header = b("c1000000010008f067a5502a4262b50040750001")
+payload = b("02000000000600405a020000560303eefce7f7b37ba1d1632e96677825ddf73988cfc79825df566dc5430b9a045a1200130100002e00330024001d00209d3c940d89690b84d08a60993c144eca684d1081287c834d5311bcf32bb9da1a002b00020304")
+expected = b("cf000000010008f067a5502a4262b5004075c0d95a482cd0991cd25b0aac406a5816b6394100f37a1c69797554780bb38cc5a99f5ede4cf73c3ec2493a1839b3dbcba3f6ea46c5b7684df3548e7ddeb9c3bf9c73cc3f3bded74b562bfb19fb84022f8ef4cdd93795d77d06edbb7aaf2f58891850abbdca3d20398c276456cbc42158407dd074ee")
+sealed = server.seal(header, payload, 18, 1_u64)
+raise sealed.message if sealed.is_a?(QuicError)
+check(sealed == expected, "RFC 9001 A.3 server initial bytes")
+opened = server.open(sealed, 18)
+raise opened.message if opened.is_a?(QuicError)
+check(opened.number == 1_u64 && opened.header == header && opened.payload == String.new(payload), "RFC 9001 A.3 decrypt")
+sealed[sealed.size - 1] = sealed[sealed.size - 1] ^ 1_u8
+check(server.open(sealed, 18).is_a?(QuicError), "altered tag refused")
+chacha = PacketKeys.derive(b("9ac312a7f877468ebe69422748ad00a15443f18203a07d6060f688f30f21632b"), PacketKeys::CHACHA20_POLY1305)
+raise chacha.message if chacha.is_a?(QuicError)
+check(chacha.key == b("c6d98ff3441c3fe1b2182094f69caa2ed4b716b65488960a7a984979fb23e1c8"), "ChaCha key")
+check(chacha.iv == b("e0459b3474bdd0e44a41c144"), "ChaCha iv")
+check(chacha.hp == b("25a282b9e82f06f21f488917a4fc8f1b73573685608597d0efcb076b0ab7a7a4"), "ChaCha hp")
+short_header = b("4200bff4")
+chacha_sealed = chacha.seal(short_header, b("01"), 1, 654360564_u64)
+raise chacha_sealed.message if chacha_sealed.is_a?(QuicError)
+check(chacha_sealed == b("4cfe4189655e5cd55c41f69080575d7999c25a5bfb"), "RFC 9001 A.5 packet")
+chacha_opened = chacha.open(chacha_sealed, 1, 654360563_u64)
+raise chacha_opened.message if chacha_opened.is_a?(QuicError)
+check(chacha_opened.number == 654360564_u64 && chacha_opened.payload == String.new(b("01")), "RFC 9001 A.5 decrypt")
+puts "== RFC 9001 frames"
+frame_bytes = Bytes.new(payload.size) { |i| payload[i] }
+ack = Frame.decode(frame_bytes)
+raise ack.message if ack.is_a?(QuicError)
+check(ack[0].kind == 2_u64 && ack[0].values == [0_u64, 0_u64, 0_u64, 0_u64] && ack[1] == 5, "RFC 9001 ACK frame")
+crypto = Frame.decode(frame_bytes, ack[1])
+raise crypto.message if crypto.is_a?(QuicError)
+check(crypto[0].kind == 6_u64 && crypto[0].values == [0_u64] && crypto[0].data.size == 90 && crypto[1] == payload.size, "RFC 9001 CRYPTO frame")
+ack_wire = ack[0].encode
+raise ack_wire.message if ack_wire.is_a?(QuicError)
+crypto_wire = crypto[0].encode
+raise crypto_wire.message if crypto_wire.is_a?(QuicError)
+check(ack_wire + crypto_wire == payload, "RFC 9001 frame encoding")
+stream_frame = Frame.new(0x0f_u64, [4_u64, 17_u64], b("616263"))
+stream_wire = stream_frame.encode
+raise stream_wire.message if stream_wire.is_a?(QuicError)
+check(stream_wire == b("0f041103616263"), "STREAM frame encoding")
+stream_data = Bytes.new(stream_wire.size) { |i| stream_wire[i] }
+stream_roundtrip = Frame.decode(stream_data)
+raise stream_roundtrip.message if stream_roundtrip.is_a?(QuicError)
+check(stream_roundtrip[0].values == [4_u64, 17_u64] && stream_roundtrip[0].data == b("616263"), "STREAM frame decoding")
+nonminimal = b("4001")
+check(Frame.decode(Bytes.new(nonminimal.size) { |i| nonminimal[i] }).is_a?(QuicError), "nonminimal frame type refused")
+invalid_ack = b("02000001000100")
+check(Frame.decode(Bytes.new(invalid_ack.size) { |i| invalid_ack[i] }).is_a?(QuicError), "negative ACK range refused")
+
+def by(data : Array(UInt8)) : Bytes
+  Bytes.new(data.size) { |i| data[i] }
+end
+
+puts "== QUIC frame families"
+vectors = [
+  {Frame.new(0_u64), "00"},
+  {Frame.new(1_u64), "01"},
+  {Frame.new(2_u64, [10_u64, 0_u64, 1_u64, 2_u64, 1_u64, 3_u64]), "020a0001020103"},
+  {Frame.new(3_u64, [10_u64, 0_u64, 1_u64, 2_u64, 1_u64, 3_u64, 1_u64, 2_u64, 3_u64]), "030a0001020103010203"},
+  {Frame.new(4_u64, [8_u64, 42_u64, 1234_u64]), "04082a44d2"},
+  {Frame.new(5_u64, [8_u64, 42_u64]), "05082a"},
+  {Frame.new(6_u64, [4_u64], b("ff00")), "060402ff00"},
+  {Frame.new(7_u64, [] of UInt64, b("abcd")), "0702abcd"},
+  {Frame.new(8_u64, [4_u64, 0_u64], b("6162")), "08046162"},
+  {Frame.new(15_u64, [4_u64, 17_u64], b("616263")), "0f041103616263"},
+  {Frame.new(0x10_u64, [100_u64]), "104064"},
+  {Frame.new(0x11_u64, [8_u64, 100_u64]), "11084064"},
+  {Frame.new(0x12_u64, [3_u64]), "1203"},
+  {Frame.new(0x13_u64, [3_u64]), "1303"},
+  {Frame.new(0x14_u64, [100_u64]), "144064"},
+  {Frame.new(0x15_u64, [8_u64, 100_u64]), "15084064"},
+  {Frame.new(0x16_u64, [3_u64]), "1603"},
+  {Frame.new(0x17_u64, [3_u64]), "1703"},
+  {Frame.new(0x18_u64, [2_u64, 1_u64], b("deadbeef000102030405060708090a0b0c0d0e0f")), "18020104deadbeef000102030405060708090a0b0c0d0e0f"},
+  {Frame.new(0x19_u64, [2_u64]), "1902"},
+  {Frame.new(0x1a_u64, [] of UInt64, b("0001020304050607")), "1a0001020304050607"},
+  {Frame.new(0x1b_u64, [] of UInt64, b("0001020304050607")), "1b0001020304050607"},
+  {Frame.new(0x1c_u64, [1_u64, 6_u64], b("6f6b")), "1c0106026f6b"},
+  {Frame.new(0x1d_u64, [1_u64], b("6f6b")), "1d01026f6b"},
+  {Frame.new(0x1e_u64), "1e"},
+]
+vectors.each do |item|
+  frame = item[0]
+  expected = b(item[1])
+  encoded = frame.encode
+  raise encoded.message if encoded.is_a?(QuicError)
+  check(encoded == expected, "frame #{frame.kind} encoding")
+  decoded = Frame.decode(by(expected))
+  raise decoded.message if decoded.is_a?(QuicError)
+  check(decoded[0].kind == frame.kind && decoded[0].values == frame.values && decoded[0].data == frame.data, "frame #{frame.kind} decoding")
+  check(decoded[1] == expected.size, "frame #{frame.kind} consumed")
+end
+
+["", "4001", "06", "06000400", "02000001000100", "18000100", "1aff", "07", "1c000005"].each do |wire|
+  check(Frame.decode(by(b(wire))).is_a?(QuicError), "bad frame #{wire.inspect} refused")
+end
+check(Frame.new(0x12_u64, [1152921504606846977_u64]).encode.is_a?(QuicError), "too many streams refused")
+check(Frame.new(6_u64, [VarInt::MAX], b("01")).encode.is_a?(QuicError), "offset overflow refused")
+puts "25 frame family vectors and invalid cases pass"
+
+puts "ALL CHECKS PASSED"

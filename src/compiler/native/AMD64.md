@@ -453,9 +453,14 @@ What the hosted IR of a real program needed from the back end:
 - an undefined symbol that no relocation names is left out of an x86_64
   object, so an unused `declare printf` asks the link for nothing.
 
-And from the typed front end (`lower/`): a thread-local class variable takes
-the accessor path darwin takes, and `IyiThread.program_calls_c?` folds to no,
-since a program that calls C does not link.
+And from the typed front end (`lower/`): under the iyi prelude a thread-local
+class variable is read as the hosted front end reads it, the thread pointer
+plus the `@TPOFF` statement above at each access (`class_var.iyi`
+`thread_pointer_address`). `IyiThread.program_calls_c?` folds to no, also for
+a program that calls C, where hosted answers yes and starts its threads
+through libc: the executable has no libc, the C subset keeps no per-thread
+state and has no `pthread_create`, so a raw clone runs that C as libc's thread
+runs glibc's (`bench/fixtures/calls_c_threads.iyi`, lower/NEEDS.md).
 
 ## Win64
 

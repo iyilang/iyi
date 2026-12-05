@@ -401,6 +401,40 @@ emitted_names_at_expected() {
   fi
 }
 
+# A callee first typed from a branch a type filter narrowed out is typed on its own, as hosted types it: its live
+# return widens it, and its error is the program's even when only the narrowed-out branch reaches it.
+dead_first_callee_at_expected() {
+  "$IYI" build -o "$WORK_NATIVE/dead_first_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/dead_first_build.log" 2>&1 || { body_build_failed "$WORK/dead_first_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/dead_first_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local name fixture rc
+  for name in bodies_dead_first_widen bodies_dead_first_error bodies_dead_only_error; do
+    fixture="$REPO/bench/fixtures/$name.iyi"
+    rm -f "$WORK/$name.hosted$EXE" "$WORK/$name.port$EXE"
+    if ( cd "$WORK" && "$IYI" build --no-debug -o "$WORK_NATIVE/$name.hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/$name.hosted.err" 2>&1; then
+      "$WORK/$name.hosted$EXE" > "$WORK/$name.hosted.out" 2>&1 || { echo "INVALID PROOF: hosted $name did not run" >&9; return 2; }
+      if ! "$WORK/dead_first_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$name.port$EXE" --pipeline typed --prelude > "$WORK/$name.port.err" 2>&1; then
+        echo "decisive: the port refused $name: $(grep -m1 -E 'Error|panic|refused' "$WORK/$name.port.err")"
+        return 1
+      fi
+      if ! "$WORK/$name.port$EXE" > "$WORK/$name.port.out" 2>&1 || ! cmp -s "$WORK/$name.hosted.out" "$WORK/$name.port.out"; then
+        echo "decisive: $name ran differently from hosted"
+        return 1
+      fi
+    else
+      grep -Fq "Error: undefined method 'nope' for Int32" "$WORK/$name.hosted.err" || { echo "INVALID PROOF: hosted $name failed otherwise" >&9; cat "$WORK/$name.hosted.err" >&9; return 2; }
+      rc=0
+      "$WORK/dead_first_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$name.port$EXE" --pipeline typed --prelude > "$WORK/$name.port.out" 2> "$WORK/$name.port.err" || rc=$?
+      if ! expected_refusal "$rc" "$WORK/$name.port.err" src/compiler/semantic/main_visitor.iyi "^undefined method 'nope' for Int32$"; then
+        echo "decisive: the port did not refuse $name as hosted does (exit $rc)"
+        return 1
+      fi
+    fi
+  done
+}
+
 
 strict_typing_at_expected() {
   "$IYI" build -o "$WORK_NATIVE/strict_mutant$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/strict_mut_build.log" 2>&1 || {
@@ -464,6 +498,9 @@ body_prove prove_mutation "an is_a? test matches the object's filtered type" "$R
   "  low.last = match_type_id(low, ot, filtered || ct, tid)" \
   "  low.last = match_type_id(low, ot, ct, tid)" -- emitted_names_at_expected bodies_isa_filter_match '^(\*isa_filter_|~match<)' \
   '~match<(IsaFilterGMeta | IsaFilterMeta+)>' || status=1
+body_prove prove_mutation "a callee first typed from a narrowed-out branch is typed on its own" "$MAIN_VISITOR" \
+  "    @dead_depth = 0" \
+  "    @dead_depth = old_dead_depth" -- dead_first_callee_at_expected || status=1
 strict_fixture="$REPO/bench/fixtures/sem_bodies_digest_reach.iyi"
 body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
   "    written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)" \

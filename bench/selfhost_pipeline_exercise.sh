@@ -3053,15 +3053,16 @@ macro_statement_mutation_check() {
 prove_mutation_all "a macro site whose expansion fails is left untyped" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          return refuse(node, "macro control expansion: #{reason}")' \
   '          return untyped(node, "macro control expansion: #{reason}")' -- macro_statement_mutation_check pipeline_macro_def_statement_broken || status=1
-# A top-level site the declarations pass refused stays in the tree; sorted as a declaration (Compiler.extract_declarations
-# drops macro nodes) instead of run where it is written, the body typer never sees it and the program builds.
+# A top-level site the declarations pass refused is refused by name before the top-level code is extracted
+# (compiler.iyi), with the pass's reason, hosted's sentence; let through, it is sorted as a declaration
+# (Compiler.extract_declarations drops macro nodes), the body typer never sees it and the program builds.
 prove_mutation "a top-level macro site the declarations pass refused is dropped" "$REPO/src/compiler/compiler.iyi" \
-  '        elsif Compiler.refused_site?(top)' \
-  '        elsif false' -- macro_statement_mutation_check pipeline_macro_statement_broken || status=1
-# The same routing holds a top-level `{% raise "boom" %}` (pipeline_macro_raise_broken): dropped, the program builds.
+  '            if reason = site.reason' \
+  '            if reason = nil' -- macro_statement_mutation_check pipeline_macro_statement_broken || status=1
+# The same refusal holds a top-level `{% raise "boom" %}` (pipeline_macro_raise_broken): dropped, the program builds.
 prove_mutation "a top-level macro raise the declarations pass refused is dropped" "$REPO/src/compiler/compiler.iyi" \
-  '        elsif Compiler.refused_site?(top)' \
-  '        elsif false' -- macro_statement_mutation_check pipeline_macro_raise_broken boom || status=1
+  '            if reason = site.reason' \
+  '            if reason = nil' -- macro_statement_mutation_check pipeline_macro_raise_broken boom || status=1
 
 # A macro reads a declared type's path as a TypeNode and a constant's as its value wherever it is expanded
 # (pipeline_macro_type_path, which hosted runs). type_path_mutation_check: 0 when the tool rebuilt from the patched

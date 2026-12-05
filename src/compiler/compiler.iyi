@@ -425,11 +425,6 @@ pub class Compiler
             classes << Compiler.class_with_body(cd, parts[0])
             runtime << Compiler.class_with_body(cd, parts[1])
           end
-        elsif Compiler.refused_site?(top)
-          # A site the declarations pass could not expand stays in the tree (splice_inline_sites). Hosted raises
-          # there, so it runs where it is written and the body typer refuses it with the pass's reason; sorted as a
-          # declaration it would be dropped and the program would build.
-          runtime << top
         else
           Compiler.extract_declarations(top, classes, funs, defs, libs, runtime, flags, host_flags, true)
           Compiler.typed_top_defs([top] of ASTNode, all_defs)
@@ -494,12 +489,6 @@ pub class Compiler
     else
       nil
     end
-  end
-
-  # Whether a top-level node is an inline macro site whose expansion the declarations pass refused.
-  def self.refused_site?(node : ASTNode) : Bool
-    return false unless node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
-    !InlineMacroLedger.sites(node).empty?
   end
 
   # A file header is also a ModuleDef. Keep its declarations in the hoisted

@@ -1,0 +1,16 @@
+# The same in a generic module, whose owner hosted names with its type parameter.
+module TcGenMod(T)
+  private getter mv : Int32 = 4
+
+  def mo : Int32
+    mv
+  end
+end
+
+class TcGenHolder(T)
+  include TcGenMod(T)
+end
+
+g = TcGenHolder(Int32).new
+puts g.mo
+puts g.mv

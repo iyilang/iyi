@@ -3617,6 +3617,10 @@ pub class Def < ASTNode
   # Hosted `Def#previous` is a DefWithMetadata; the port keeps the def itself.
   property previous : Def? = nil
   property next : Def? = nil
+  # The written def a typed instance was made from, before any default-argument expansion (hosted
+  # Call#prepare_typed_def_with_args sets typed_def.iyi_origin, and the typing visitor's untyped_def is that def,
+  # call.cr:702). `previous_def` asks it for the def it redefined. A clone does not carry it.
+  property origin : Def? = nil
   # Set on the `->` def of a captured block's literal (hosted semantic/ast.cr 151). A clone does not carry it.
   property captured_block : Bool = false
   # The `->` def of the proc a `defer` registers under the iyi prelude (hosted syntax/ast.cr 1658): it runs

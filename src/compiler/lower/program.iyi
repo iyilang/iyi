@@ -43,7 +43,7 @@ import compiler/lower/context::{Lowerer}
 import compiler/lower/type_id::{LowerTypeIds}
 import compiler/lower/lower::{codegen_program, emit_probe_well_known, lower_def_probe}
 import compiler/lower/primitives::{primitive_name}
-import compiler/lower/fun::{mangled_name, private_scope_name, safe_mangling, discard_probe_functions}
+import compiler/lower/fun::{mangled_name, next_depth, private_scope_name, safe_mangling, discard_probe_functions}
 import compiler/lower/call::{import_libraries_only?}
 import compiler/native/link/pe_imports::{pe_floor_dlls}
 import compiler/native/driver::{native_program?, native_program_targets, native_program_objects, link_native_objects, libsystem_library?, elf_program?}
@@ -701,7 +701,7 @@ pub def lowering_table(typed : TypedProgram, triple : String, root : String, nam
             self_for = nil
           end
         end
-        name = safe_mangling(m.target, mangled_name(d.name, self_for, inst.arg_types, result_t.as(Type), class_owner, nil, typed.visitor.program.def_owner(d), private_scope_name(typed.visitor.program, d)))
+        name = safe_mangling(m.target, mangled_name(d.name, self_for, inst.arg_types, result_t.as(Type), class_owner, nil, typed.visitor.program.def_owner(d), private_scope_name(typed.visitor.program, d), next_depth(d)))
         # A body that is one instance variable is read where the call stands (hosted try_inline_call, call.cr 614; the
         # port's call.iyi 207): the lowering defines its function here only to lower it alone, and no call emits it.
         # Counted as lowered clean above, but not as a function the program defines.
@@ -798,7 +798,7 @@ def probe_function_name(typed : TypedProgram, d : Def, self_type : Type?, args :
   if block_arg = d.block_arg
     block_type = typed.visitor.type_of?(block_arg.as(ASTNode)) if d.uses_block_arg?
   end
-  mangled_name(d.name, self_type, args, ret.as(Type), nil, block_type, typed.visitor.program.def_owner(d), private_scope_name(typed.visitor.program, d))
+  mangled_name(d.name, self_type, args, ret.as(Type), nil, block_type, typed.visitor.program.def_owner(d), private_scope_name(typed.visitor.program, d), next_depth(d))
 end
 
 # Where a lowering refusal is, for one table row: its def, with the receiver type it was lowered for.

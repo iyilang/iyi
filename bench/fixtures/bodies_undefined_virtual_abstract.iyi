@@ -1,0 +1,21 @@
+# An undefined method on a virtual receiver whose base is abstract names the base's first
+# concrete subtype, the type hosted's lookup ran in (method_lookup.cr:497-585), and the
+# receiver's compile-time type.
+abstract class TcAbsBase
+  abstract def a : Int32
+end
+
+class TcAbsK < TcAbsBase
+  def a : Int32
+    1
+  end
+end
+
+class TcAbsL < TcAbsBase
+  def a : Int32
+    2
+  end
+end
+
+x = 1 > 0 ? TcAbsK.new : TcAbsL.new
+puts x.zzz

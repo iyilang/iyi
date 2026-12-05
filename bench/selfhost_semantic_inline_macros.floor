@@ -123,10 +123,10 @@ src/compiler/lower/type_id.iyi 24
 src/compiler/lower/typer.iyi 44
 src/compiler/lower/unions.iyi 4
 src/compiler/macros/answers.iyi 10
-src/compiler/macros/ast.iyi 36
+src/compiler/macros/ast.iyi 38
 src/compiler/macros/confinement.iyi 25
 src/compiler/macros/engine.iyi 45
-src/compiler/macros/interpreter.iyi 99
+src/compiler/macros/interpreter.iyi 101
 src/compiler/macros/interpreter.iyi@windows 89
 src/compiler/macros/macro_parser.iyi 26
 src/compiler/macros/methods.iyi 24
@@ -210,7 +210,7 @@ src/compiler/semantic/inline_macros.iyi 37
 src/compiler/semantic/instance_vars.iyi 82
 src/compiler/semantic/lib_call.iyi 37
 src/compiler/semantic/literal_expander.iyi 68
-src/compiler/semantic/macro_bindings.iyi 9
+src/compiler/semantic/macro_bindings.iyi 10
 src/compiler/semantic/main_visitor.iyi 599
 src/compiler/semantic/match.iyi 58
 src/compiler/semantic/math_interpreter.iyi 63
@@ -218,7 +218,7 @@ src/compiler/semantic/method_lookup.iyi 31
 src/compiler/semantic/new.iyi 17
 src/compiler/semantic/normalizer.iyi 63
 src/compiler/semantic/recursive_struct_checker.iyi 11
-src/compiler/semantic/restrictions.iyi 43
+src/compiler/semantic/restrictions.iyi 45
 src/compiler/semantic/share.iyi 61
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
@@ -263,7 +263,7 @@ src/compiler/types/instances.iyi 13
 src/compiler/types/intersect.iyi 19
 src/compiler/types/lookup.iyi 36
 src/compiler/types/merge.iyi 24
-src/compiler/types/rendering.iyi 7
+src/compiler/types/rendering.iyi 8
 src/compiler/types/restrictions.iyi 6
 src/compiler/types/to_restriction.iyi 19
 src/compiler/types/type_system.iyi 31

@@ -33,11 +33,9 @@ src/compiler/artifact/iyimod.iyi 424
 src/compiler/backend/backend.iyi 8
 src/compiler/backend/llvm/emit.iyi 18
 src/compiler/backend/llvm/import.iyi 168
-src/compiler/backend/llvm/llvm_backend.iyi 24
 src/compiler/backend/llvm/translate.iyi 66
 # file shrank: the file holds 13 nodes and every one matches; this row was 22 while the file held more
 src/compiler/backend/native.iyi 13
-src/compiler/codegen/codegen.iyi 291
 src/compiler/command/daemon.iyi 85
 src/compiler/command/driver.iyi 266
 # file shrank: the file holds 27 nodes and every one matches; this row was 29 while the file held more
@@ -236,7 +234,6 @@ src/compiler/syntax/token.iyi 79
 src/compiler/syntax/transformer.iyi 119
 src/compiler/syntax/visitor.iyi 342
 src/compiler/tools/bind.iyi 76
-src/compiler/tools/compile.iyi 15
 # file shrank: 2 nodes went with the codegen arguments (NativeBackend.new, the CompilerConfig flags; matched); the 2 unmatched nodes (Path, FunDef) are the same as at c202c79c4; this row was 51 while the file held 53
 src/compiler/tools/compile_native.iyi 49
 src/compiler/tools/format.iyi 8

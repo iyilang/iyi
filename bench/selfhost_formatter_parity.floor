@@ -1608,7 +1608,6 @@ bench/selfhost_type_lookup_probe.iyi
 src/compiler/artifact/iyimod.iyi
 src/compiler/backend/backend.iyi
 src/compiler/backend/llvm/emit.iyi
-src/compiler/backend/llvm/llvm_backend.iyi
 src/compiler/backend/llvm/translate.iyi
 src/compiler/backend/native.iyi
 src/compiler/command/daemon.iyi

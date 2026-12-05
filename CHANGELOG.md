@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+The body-typing checks now run as three independently runnable gates. The
+second gate's checks and mutation proofs are split between parts 2 and 3,
+with the same shared setup and only part 1 writing the fixture floors.
+The shard dealer also spreads gates that cannot fit alongside the largest
+gate under its default memory budget.
+
 ### Added
 
 - **An x86_64 Linux program the native backend builds may call a small C
@@ -915,21 +921,21 @@
   whole reach for every spawn.
 
 - **The self-host gates run as nine shards on each host, the body-typing
-  gate is two, and the Windows shards start from one Linux job (#293,
+  gate is three, and the Windows shards start from one Linux job (#293,
   without its longer Linux limit).** `bench/selfhost_bodies_exercise.sh`
   took 2,810 s on GitHub's ubuntu-24.04 and about 85 minutes on its slower
   runners, which cancelled a Linux shard at its 90 minutes in three runs.
-  It is now `bench/selfhost_bodies_1_exercise.sh` (every fixture against
-  its floor, then the checks and mutation proofs before "a refused body
-  with declared return is cached") and `bench/selfhost_bodies_2_exercise.sh`
-  (the rest), which share `bench/lib/selfhost_bodies.sh`. Each of the old
-  gate's 109 mutation proofs, its 108 fixture floors and its 50 other checks
-  is made by exactly one half, and only the first writes
+  The original gate became `bench/selfhost_bodies_1_exercise.sh` (every
+  fixture against its floor, then the earlier checks and mutation proofs)
+  and `bench/selfhost_bodies_2_exercise.sh`. The latter's work is now split
+  between parts 2 and 3. They use `bench/lib/selfhost_bodies.sh`; each check
+  and proof runs in one part, and only part 1 writes
   `bench/selfhost_bodies.floor`.
   `bench/selfhost_gates.sh` deals nine shards, and the Linux, darwin and
-  Windows self-host jobs run nine each: by the weights the heaviest shard
-  holds 44 minutes of gates on Linux, 33 on darwin and 84 on Windows,
-  where eight held 48, 36 and 95. The Linux limit stays 90 minutes. The
+  Windows self-host jobs run nine each. The original nine-shard deal's
+  heaviest shards held 44 minutes of gates on Linux, 33 on darwin and 84 on
+  Windows by the weights then, where eight held 48, 36 and 95. The Linux
+  limit stays 90 minutes. Current weights are in `bench/selfhost_gates.weights`.
   Windows shards need a new `selfhost-ir-oracle` job, which builds the
   compiler and exports the Linux LLVM references `native_ir_exercise`
   reads, instead of all the Linux shards. The nine darwin jobs that build

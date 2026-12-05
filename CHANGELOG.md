@@ -973,8 +973,10 @@ gate under its default memory budget.
   compares every fixture with the hosted module, whose files its proofs
   read. `bench/selfhost_bodies_4_exercise.sh` makes the checks and proofs
   from "a recursive call targets the instance still being typed" on, which
-  were the end of part 1. Each of the 171 calls proofs and 71 proofs of part
-  1 is made by exactly one part (86 and 85, 36 and 35). Dealt by the new
+  were the end of part 1. Each of the calls gate's 171 proof call sites and
+  part 1's 71 is in exactly one part (86 and 85, 36 and 35); run on Linux
+  the parts report 87 and 85 caught mutations, the one gate's 172, and 36
+  and 35, part 1's 71. Dealt by the new
   weights, that run's seconds would hold the slowest shard to 64 of 90
   minutes on Linux (it was 81) and 89 of 150 on Windows (94); master
   0977f4780's darwin seconds would hold it to 50 of 120.

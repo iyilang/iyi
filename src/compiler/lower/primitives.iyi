@@ -1511,7 +1511,7 @@ end
 # The signed maximum of a width (hosted `int(max, t1)` of `t1.range`).
 pub def signed_max_const(low : Lowerer, t : IntShape) : Value
   if t.bytes == 16
-    return low.builder.const_wide(t.ir, Int64::MAX, 0_i64 &- 1_i64)
+    return low.builder.const_wide(t.ir, 9223372036854775807_i64, 0_i64 &- 1_i64)
   end
   int_const(low, 0_i64 &- 1_i64 &- sign_bit_value(t.bytes), t)
 end

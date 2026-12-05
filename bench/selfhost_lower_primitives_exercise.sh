@@ -408,7 +408,7 @@ prove_mutation "a signed-by-unsigned checked * drops the negative bound" "$REPO/
 prove_mutation "a signed-by-unsigned checked * does not negate back" "$REPO/src/compiler/lower/primitives.iyi" \
   "  low.builder.select(negative, minus_tmp, tmp)" "  low.builder.select(negative, tmp, minus_tmp)" -- lower_primitives_check || status=1
 prove_mutation "the 128-bit signed maximum is the unsigned one" "$REPO/src/compiler/lower/primitives.iyi" \
-  "    return low.builder.const_wide(t.ir, Int64::MAX, 0_i64 &- 1_i64)" "    return low.builder.const_wide(t.ir, 0_i64 &- 1_i64, 0_i64 &- 1_i64)" -- lower_primitives_check || status=1
+  "    return low.builder.const_wide(t.ir, 9223372036854775807_i64, 0_i64 &- 1_i64)" "    return low.builder.const_wide(t.ir, 0_i64 &- 1_i64, 0_i64 &- 1_i64)" -- lower_primitives_check || status=1
 prove_mutation "an acquire atomic load is sequentially consistent" "$REPO/src/compiler/lower/primitives.iyi" \
   '  when "acquire"                 then Ordering::Acquire' '  when "acquire"                 then Ordering::SeqCst' -- lower_primitives_check || status=1
 prove_mutation "a release atomic store is sequentially consistent" "$REPO/src/compiler/lower/primitives.iyi" \

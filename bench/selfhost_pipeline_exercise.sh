@@ -1127,6 +1127,7 @@ echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top
 # Each fixture runs as hosted runs it; its broken copy is refused by both compilers, with a message both
 # contain (hosted's sentence where the port writes the same one), so a fix that accepts too much is caught.
 for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
+              "pipeline_abstract_new:abstract_new:can't instantiate abstract generic class Shape(Int32)" \
               "pipeline_proc_restriction:proc_restriction:to be Proc(Int32, Bool), not Proc(String, Bool)" \
               "pipeline_alias_new:alias_new:Std::Slice::Slice(UInt8).new" \
               "pipeline_top_level_constant:top_level_constant:undefined method 'kind' for Box.class" \
@@ -1180,6 +1181,48 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
     echo "  $bad refused by hosted and native: $expected"
   fi
 done
+
+echo "== 4i-b. Refusals hosted makes after its typing: new on an abstract type that is not virtual"
+# Section 4i runs pipeline_abstract_new and refuses its broken copy; the plain class's broken copy
+# (pipeline_abstract_new_plain_broken) has no program of its own. Each mutation below accepts one of the two again:
+# the port then builds a program hosted refuses.
+# port_refuses_fixture TOOL FIXTURE TEXT: 0 when TOOL refuses bench/fixtures/FIXTURE.iyi with TEXT and writes
+# nothing, 1 when it writes the executable, 2 otherwise.
+port_refuses_fixture() {
+  local rc=0
+  rm -f "$WORK/$2.refused$EXE"
+  "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$WORK_NATIVE/$2.refused$EXE" --pipeline typed --prelude --probe-phase \
+    > "$WORK/$2.refused.log" 2>&1 || rc=$?
+  if [ -e "$WORK/$2.refused$EXE" ]; then
+    echo "decisive: $2 is built"
+    return 1
+  fi
+  [ "$rc" -eq 1 ] && grep -Fq -- "$3" "$WORK/$2.refused.log" && return 0
+  cat "$WORK/$2.refused.log"
+  return 2
+}
+after_typing_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/after_typing_tool" || return 2
+  port_refuses_fixture "$WORK/after_typing_tool$EXE" "$@"
+}
+plain_abstract="can't instantiate abstract class Plain"
+if "$IYI" build -o "$WORK_NATIVE/pipeline_abstract_new_plain_broken.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_abstract_new_plain_broken.iyi" > "$WORK/pipeline_abstract_new_plain_broken.hosted" 2>&1 ||
+   ! grep -Fq -- "$plain_abstract" "$WORK/pipeline_abstract_new_plain_broken.hosted"; then
+  echo "  FAIL: hosted did not refuse pipeline_abstract_new_plain_broken with '$plain_abstract'"
+  status=1
+elif port_refuses_fixture "$WORK/tool$EXE" pipeline_abstract_new_plain_broken "$plain_abstract"; then
+  echo "  pipeline_abstract_new_plain_broken refused by hosted and native: $plain_abstract"
+else
+  echo "  FAIL: the port did not refuse pipeline_abstract_new_plain_broken with '$plain_abstract'"
+  status=1
+fi
+prove_mutation "an abstract type that is not virtual is allocated" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '            if instance.abstract?' '            if false' -- \
+  after_typing_mutation_check pipeline_abstract_new_plain_broken "$plain_abstract" || status=1
+prove_mutation "a generic class's instance is not abstract" "$REPO/src/compiler/types/types.iyi" \
+  '    @generic_type.abstract?' '    false' -- \
+  after_typing_mutation_check pipeline_abstract_new_broken "can't instantiate abstract generic class Shape(Int32)" || status=1
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,

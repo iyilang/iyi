@@ -1802,6 +1802,13 @@ pub class MainVisitor < TypeNodeHost
         if sc.is_a?(MetaclassType)
           instance = sc.as(MetaclassType).instance_type
           if instance.is_a?(NonGenericClassType) || instance.is_a?(GenericClassInstanceType)
+            # Hosted main_visitor.cr:2981-2996: an abstract type that is not virtual is known not to be instantiable,
+            # a compile-time error (hosted reports it at the `new` that asked for the instance). A generic instance
+            # is described by its generic type ("generic class", hosted type_desc delegation).
+            if instance.abstract?
+              desc = instance.is_a?(GenericClassInstanceType) ? "generic #{instance.type_desc}" : instance.type_desc
+              return refuse(node, "can't instantiate abstract #{desc} #{instance.full_name}")
+            end
             prepare_allocation_initializers(instance)
           end
         end

@@ -470,6 +470,7 @@ bench/fixtures/lowcall_symbol_macro_yield.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_types.iyi run-equal
 bench/fixtures/lowcall_types.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_types.iyi@windows-x86_64 native
+bench/fixtures/lowcall_union_restriction_overload.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_untyped_dead_locals.iyi run-equal
 bench/fixtures/lowcall_untyped_dead_locals.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_untyped_dead_locals.iyi@windows-x86_64 native

@@ -62,8 +62,8 @@ import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, spawn_cal
 import compiler/lower/cast::{assign, clear_value_holes, downcast, match_type_id, mixed_union_type?, pointer_of_value, to_lhs, to_rhs, type_id_of_value, type_id_value, union_temp, upcast}
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/semantic/top_level::{Type, NilType, MetaclassType, UnionType, TopLevelVisitor}
-import compiler/semantic/top_level::{LibType}
-import compiler/lower/const::{codegen_path, codegen_path_assign, initialize_program_constants, path_const, literal_of_type}
+import compiler/semantic/top_level::{LibType, VoidType}
+import compiler/lower/const::{clean_fun_consts, codegen_path, codegen_path_assign, initialize_program_constants, path_const, literal_of_type, unsettle_fun_consts}
 import compiler/lower/class_var::{class_body_enter, class_body_leave, module_body_enter, codegen_class_var_read, codegen_class_var_assign, codegen_pointerof_class_var, codegen_type_declaration_class_var, in_class_body?, store_class_var}
 import compiler/lower/instance_var::{read_instance_var, self_argument}
 import compiler/lower/instance_var::{codegen_instance_var_read, codegen_pointerof_instance_var, store_instance_var}
@@ -150,6 +150,9 @@ end
 # The hosted `codegen` of a program into `m`: the entry of the unit. `root` is the program's
 # parsed tree, `analysed` the semantic pass that typed it.
 pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyper, m : Module, stub_defs : Hash(String, String)? = nil, stubbed_defs : Hash(String, String)? = nil, context_out : Array(Lowerer)? = nil) : Nil
+  # Hosted marks the constants code that runs reads once the program is typed (semantic.cr:78); a declaration
+  # initialises only those (codegen_path_assign).
+  analysed.mark_reached_constants
   low = Lowerer.new(m, typer, analysed)
   if contexts = context_out
     contexts << low
@@ -263,8 +266,9 @@ pub def codegen_fun_def(low : Lowerer, node : FunDef, well_known : Bool) : Nil
   low.fun_defs_done[name] = true
   ret = rt.as(Type)
   if !well_known && !rec.used
-    # The allocator can have declared __iyi_new already. Hosted codegen_fun (fun.cr:717-725)
-    # reuses that declaration before the unused-fun pass fills in its body.
+    # Declared here and filled in by the unused-fun pass. A receiverless call lowered before the main code reaches the
+    # fun's definition (lowcross_defer_marks' `later_lit`, wait_lowcross_defer_constfunearly) has declared it already:
+    # hosted codegen_fun (fun.cr:717-725) reuses that declaration, and so does this.
     fn = declared_or_defined_fun(low, name, fun_def_type(low, rec, ret))
     fn.call_convention = CallConv::C
     low.unused_fun_defs << node
@@ -343,6 +347,8 @@ pub def emit_well_known_funs(low : Lowerer, census : Bool = false) : Nil
   low.analysed.program.global_funs.each do |record|
     next unless well_known_fun?(low, record.name)
     if node = record.node
+      # Lowered here, not where the hosted cleanup cleans it (cleanup_transformer.cr:2643-2652): its reads are unsettled.
+      unsettle_fun_consts(low, node)
       codegen_fun_def(low, node, false)
     end
   end
@@ -670,6 +676,9 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(FunDef)
+    if fun_body = node.as(FunDef).body
+      clean_fun_consts(low, fun_body.as(ASTNode))
+    end
     codegen_fun_def(low, node.as(FunDef), false)
     low.last = llvm_nil(low)
     return

@@ -228,8 +228,8 @@ can show it.
 ```text
 table: hello defs-reached=994 defs-typed-clean=994 root-refusals=0 refusal-sites=0
 table: hello defs-lowered-clean=811 lowering-refusal-sites=0
-table: parse defs-reached=5254 defs-typed-clean=5254 root-refusals=0 refusal-sites=0
-table: parse defs-lowered-clean=4540 lowering-refusal-sites=0
+table: parse defs-reached=5256 defs-typed-clean=5256 root-refusals=0 refusal-sites=0
+table: parse defs-lowered-clean=4542 lowering-refusal-sites=0
 table: compile_native defs-reached=43480 defs-typed-clean=43480 root-refusals=0 refusal-sites=0
 table: compile_native defs-lowered-clean=39199 lowering-refusal-sites=0
 ```

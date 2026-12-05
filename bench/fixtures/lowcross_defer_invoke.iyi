@@ -1,0 +1,76 @@
+lib LibC
+  @[Raises]
+  fun putchar(c : Int32) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+# Compared for x86_64-pc-windows-msvc only (bench/selfhost_lower_core_exercise.sh, section 2w): inside a handler's body
+# an MSVC target invokes a call whose target raises (hosted codegen_call_or_invoke, `target_def.raises?`), and a
+# darwin or Linux module numbers its blocks past landing pads the port does not write.
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(98)
+end
+
+# A fun with a body that raises nothing: called.
+fun steady(x : Int32) : Int32
+  x &+ 1
+end
+
+# A checked add: `Int32#+` is `@[Raises]`, so the def raises.
+def bump(x : Int32) : Int32
+  x + 1
+end
+
+# Wrapping arithmetic only: called.
+def plain(x : Int32) : Int32
+  x &+ 1
+end
+
+# Raises through bump.
+def through(x : Int32) : Int32
+  bump(x) &* 2
+end
+
+@[Raises]
+def marked(x : Int32) : Int32
+  x &- 1
+end
+
+# A cast, even one that cannot fail, marks the def.
+def widen(x : Int32) : Int32
+  y = x.as(Int32 | Nil)
+  x &+ 2
+end
+
+# A call in a proc literal marks the def the literal is written in.
+def maker(x : Int32) : Int32
+  q = ->(y : Int32) { bump(y) }
+  x
+end
+
+# A yielding def whose body raises: its calls are inlined, and the caller is marked.
+def twice(x : Int32, &)
+  yield x + 1
+end
+
+def work(x : Int32) : Int32
+  defer LibC.putchar(100)
+  a = plain(x)
+  b = through(a)
+  c = marked(b)
+  d = widen(c)
+  e = maker(d)
+  f = steady(e)
+  g = twice(f) { |v| plain(v) }
+  LibC.putchar(101)
+  p = ->(y : Int32) { y &+ 3 }
+  p.call(g)
+end
+
+# Called outside any handler: a call, though it raises.
+def outside(x : Int32) : Int32
+  through(x)
+end
+
+LibC.exit(work(1) &+ outside(0) &- 14)

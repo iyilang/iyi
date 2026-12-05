@@ -1,0 +1,25 @@
+# A proc literal's body is read by the code it is written in (hosted reaches the literal's def from there,
+# Program#iyi_mark_reached_constants): PROC is read only in a literal written in `never`, which nothing that runs
+# calls, so hosted writes no initialiser for it; LIVE is read in a literal the top level calls. The program prints
+# "L\n" and exits 76.
+lib LibC
+  fun putchar(c : Int32) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+def make(c : Int32) : Int32
+  LibC.putchar(c)
+  c
+end
+
+PROC = make(80)
+LIVE = make(76)
+
+def never : Int32
+  p = -> { PROC }
+  p.call
+end
+
+live = -> { LIVE }
+LibC.putchar(10)
+LibC.exit(live.call)

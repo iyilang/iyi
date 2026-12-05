@@ -1,0 +1,22 @@
+# Base declares @@v and Mid inherits it; T, below Mid, assigns @@v a Bool in a def. Hosted's check_class_var_errors
+# walks T's ancestors nearest first, and Mid holds its own copy of Base's variable (lookup_class_var?), so the refusal
+# names Mid: "already defined as Int32 in Mid".
+class Base
+  @@v : Int32 = 1
+
+  def self.v
+    @@v
+  end
+end
+
+class Mid < Base
+end
+
+class T < Mid
+  def self.set
+    @@v = true
+  end
+end
+
+T.set
+Base.v

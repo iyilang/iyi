@@ -409,18 +409,26 @@ dead_first_callee_at_expected() {
     echo "  INVALID MUTANT: compiler signature failed" >&9
     return 2
   fi
-  local name fixture rc
+  local name fixture rc side
   for name in bodies_dead_first_widen bodies_dead_first_error bodies_dead_only_error; do
     fixture="$REPO/bench/fixtures/$name.iyi"
-    rm -f "$WORK/$name.hosted$EXE" "$WORK/$name.port$EXE"
-    if ( cd "$WORK" && "$IYI" build --no-debug -o "$WORK_NATIVE/$name.hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/$name.hosted.err" 2>&1; then
-      "$WORK/$name.hosted$EXE" > "$WORK/$name.hosted.out" 2>&1 || { echo "INVALID PROOF: hosted $name did not run" >&9; return 2; }
-      if ! "$WORK/dead_first_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$name.port$EXE" --pipeline typed --prelude > "$WORK/$name.port.err" 2>&1; then
+    rm -f "$WORK/$name.hosted.ll" "$WORK/$name.port.ll"
+    # A program both compile is compared on the functions they emit for it (the port's default output is not this
+    # host's executable); a program hosted rejects must be refused by the port with hosted's message.
+    if ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/$name.hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/$name.hosted.err" 2>&1; then
+      if ! "$WORK/dead_first_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$name.port.ll" --pipeline typed --prelude --emit ir > "$WORK/$name.port.err" 2>&1; then
         echo "decisive: the port refused $name: $(grep -m1 -E 'Error|panic|refused' "$WORK/$name.port.err")"
         return 1
       fi
-      if ! "$WORK/$name.port$EXE" > "$WORK/$name.port.out" 2>&1 || ! cmp -s "$WORK/$name.hosted.out" "$WORK/$name.port.out"; then
-        echo "decisive: $name ran differently from hosted"
+      for side in hosted port; do
+        grep '^define' "$WORK/$name.$side.ll" | sed -E 's/^define [^@]*@("([^"]*)"|([^( ]*))\(.*/\2\3/' | grep '^\*first_' | sort -u > "$WORK/$name.$side.names"
+      done
+      if [ ! -s "$WORK/$name.hosted.names" ]; then
+        echo "INVALID PROOF: hosted emits no first_ function for $name" >&9
+        return 2
+      fi
+      if ! cmp -s "$WORK/$name.hosted.names" "$WORK/$name.port.names"; then
+        echo "decisive: $name's functions differ from hosted's"
         return 1
       fi
     else
@@ -501,6 +509,12 @@ body_prove prove_mutation "an is_a? test matches the object's filtered type" "$R
 body_prove prove_mutation "a callee first typed from a narrowed-out branch is typed on its own" "$MAIN_VISITOR" \
   "    @dead_depth = 0" \
   "    @dead_depth = old_dead_depth" -- dead_first_callee_at_expected || status=1
+# The block a narrowed-out branch passes stays narrowed out while its live callee yields it.
+strict_fixture="$REPO/bench/fixtures/sem_bodies_narrowed_block_capture.iyi"
+body_prove prove_mutation "a yielded block keeps its writer's narrowed-out branch" "$MAIN_VISITOR" \
+  "        @dead_depth = @dead_depth + owner.dead_depth" \
+  "        @dead_depth = old_yield_dead_depth" -- strict_typing_at_expected "^undefined local variable or method 'other' for main$" \
+  '^bodies: refused at .*sem_bodies_narrowed_block_capture\.iyi:27:20 in check_shape$' || status=1
 strict_fixture="$REPO/bench/fixtures/sem_bodies_digest_reach.iyi"
 body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
   "    written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)" \

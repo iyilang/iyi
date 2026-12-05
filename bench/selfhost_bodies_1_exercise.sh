@@ -412,16 +412,17 @@ dead_first_callee_at_expected() {
   local name fixture rc side
   for name in bodies_dead_first_widen bodies_dead_first_error bodies_dead_only_error; do
     fixture="$REPO/bench/fixtures/$name.iyi"
-    rm -f "$WORK/$name.hosted.ll" "$WORK/$name.port.ll"
+    rm -f "$WORK/${name}_hosted.ll" "$WORK/${name}_port.ll"
     # A program both compile is compared on the functions they emit for it (the port's default output is not this
-    # host's executable); a program hosted rejects must be refused by the port with hosted's message.
-    if ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/$name.hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/$name.hosted.err" 2>&1; then
-      if ! "$WORK/dead_first_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$name.port.ll" --pipeline typed --prelude --emit ir > "$WORK/$name.port.err" 2>&1; then
+    # host's executable); a program hosted rejects must be refused by the port with hosted's message. Hosted names
+    # its IR after `-o` without the extension, so the outputs are `<name>_hosted.ll` and `<name>_port.ll`.
+    if ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/${name}_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/$name.hosted.err" 2>&1; then
+      if ! "$WORK/dead_first_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/${name}_port.ll" --pipeline typed --prelude --emit ir > "$WORK/$name.port.err" 2>&1; then
         echo "decisive: the port refused $name: $(grep -m1 -E 'Error|panic|refused' "$WORK/$name.port.err")"
         return 1
       fi
       for side in hosted port; do
-        grep '^define' "$WORK/$name.$side.ll" | sed -E 's/^define [^@]*@("([^"]*)"|([^( ]*))\(.*/\2\3/' | grep '^\*first_' | sort -u > "$WORK/$name.$side.names"
+        grep '^define' "$WORK/${name}_$side.ll" | sed -E 's/^define [^@]*@("([^"]*)"|([^( ]*))\(.*/\2\3/' | grep '^\*first_' | sort -u > "$WORK/$name.$side.names"
       done
       if [ ! -s "$WORK/$name.hosted.names" ]; then
         echo "INVALID PROOF: hosted emits no first_ function for $name" >&9

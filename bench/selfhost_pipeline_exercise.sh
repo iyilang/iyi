@@ -1976,13 +1976,13 @@ echo "== 4m. Generic class instances merge as hosted"
 # Two values of classes under one generic instance merge into the instance's virtual type (hosted type_merge.cr
 # least_common_ancestor): a generic class instance is as deep as its generic class (hosted GenericClassInstanceType
 # delegates depth to it), so `GKid(Int32)` (`GKid(T) < Gen(T)`) and `Box(Int32)` (`Box(T) < Base`) walk up to
-# `Gen(Int32)` and `Base`, and `Plain < Gen(Int32)` walks up to the instance. The port merged the first two into a
-# union, and the three of lower_generic_merge_three into a union holding the bare generic: its executable died with
-# an illegal instruction.
+# `Gen(Int32)` and `Base`, and `Plain < Gen(Int32)` walks up to the instance. Before the port read depth this way and
+# held Plain's superclass as the instance (generic-parent), the three of lower_generic_merge_three merged into a union
+# holding the bare generic Gen, and its executable died with an illegal instruction. The depth rule itself is proved
+# by the lower_core gate (lower_generic_merge_box): at run time a union of the two dispatches to the same defs as the
+# virtual type, so no run here tells them apart (a depth-0 mutant ran lower_generic_merge_three as hosted).
 GENERIC_MERGE_RUNS="lower_generic_merge_kid:21 lower_generic_merge_plain:31 lower_generic_merge_box:41 lower_generic_merge_three:21"
-generic_merge_baseline=0
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  generic_merge_baseline=1
   for pair in $GENERIC_MERGE_RUNS; do
     fixture="${pair%%:*}"
     want="${pair##*:}"
@@ -1990,7 +1990,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
        ! run_fixture "$WORK/$fixture.gp.hosted$EXE" "$fixture.gp.hosted" || [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != "$want" ]; then
       echo "  FAIL: the hosted build of $fixture does not exit $want ($RUN_KIND $RUN_STATUS)"
       cat "$WORK/$fixture.gp.hosted.log"
-      status=1; generic_merge_baseline=0; continue
+      status=1; continue
     fi
     rc=0; generic_parent_run "$WORK/tool$EXE" "$fixture" "$want" || rc=$?
     if [ "$rc" -eq 0 ]; then
@@ -1998,20 +1998,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     else
       echo "  FAIL: $fixture does not exit $want as hosted does (rc $rc)"
       cat "$WORK/$fixture.gp.log"
-      status=1; generic_merge_baseline=0
+      status=1
     fi
   done
 else
   host_limited "selfhost_pipeline: the generic-merge programs run on macOS arm64 and Linux x86_64 only"
-fi
-if [ "$generic_merge_baseline" -eq 1 ]; then
-  # A generic instance at depth 0: Gen(Int32) and GKid(Int32) stay a union, and Plain joins Gen(Int32)'s side only.
-  prove_mutation "a generic class instance is at depth 0 in the merge" "$REPO/src/compiler/types/merge.iyi" \
-    '      return class_depth(t.as(GenericClassInstanceType).generic_type)' '      return 0' \
-    -- generic_parent_mutation lower_generic_merge_three 21 || status=1
-elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  echo "  INVALID: the generic-merge mutations have no passing baseline" >&2
-  status=1
 fi
 
 echo

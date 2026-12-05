@@ -521,6 +521,14 @@ body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" 
   "    written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)" \
   "    false" -- strict_typing_at_expected "^undefined method 'new' for BodiesDigestReachHelper::DigestBase\+\.class$" \
   '^bodies: refused at .*bodies_digest_reach_helper\.iyi:8:12 in BodiesDigestReachHelper::DigestBase\+#dup$' || status=1
+# A union restriction of one hierarchy's classes resolves to a virtual type, whose name (with its +) the hosted
+# definition probe cannot parse: hosted leaves the def to its callers. Probed with the virtual value, the union
+# restricts it per alternative and the sibling outside the union has no overload.
+strict_fixture="$REPO/bench/fixtures/bodies_union_restriction_probe.iyi"
+body_prove prove_mutation "a restriction that resolves to a virtual type is not probed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
+  "    type.is_a?(VirtualType)" \
+  "    false" -- strict_typing_at_expected "^no overload matches 'probe_union_ret' with type ProbeUnionCtl\+$" \
+  '^bodies: refused at .*bodies_union_restriction_probe\.iyi:16:1$' || status=1
 # A leaf Self remains nameable, so its incorrect return must still be checked.
 leaf_bad="$REPO/bench/fixtures/bodies_digest_leaf_bad.iyi"
 if "$IYI" build --no-codegen "$(native_path "$leaf_bad")" > "$WORK/leaf_bad.hosted.log" 2>&1 ||

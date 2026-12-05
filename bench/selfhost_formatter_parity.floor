@@ -29,6 +29,7 @@ bench/fixtures/bodies_scope_leak_b.iyi
 bench/fixtures/bodies_scope_user.iyi
 bench/fixtures/bodies_union_gate.iyi
 bench/fixtures/bodies_union_mark.iyi
+bench/fixtures/bodies_union_restriction_probe.iyi
 bench/fixtures/bodies_unit_scope_helper.iyi
 bench/fixtures/cg_blocks.iyi
 bench/fixtures/cg_call_on_call.iyi

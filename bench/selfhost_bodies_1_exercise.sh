@@ -441,6 +441,35 @@ dead_first_callee_at_expected() {
   done
 }
 
+# Blocks a narrowed-out branch writes leave their bodies untyped; the live callees that yield or capture them
+# type as hosted's do (the yield binds nothing; a captured block keeps its declared output). Checked on the
+# `dblk_` functions both compilers emit for the fixture.
+dead_block_at_expected() {
+  "$IYI" build -o "$WORK_NATIVE/dead_block_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/dead_block_build.log" 2>&1 || { body_build_failed "$WORK/dead_block_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/dead_block_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local fixture="$REPO/bench/fixtures/bodies_dead_block.iyi" side
+  rm -f "$WORK/dead_block_hosted.ll" "$WORK/dead_block_port.ll"
+  ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/dead_block_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/dead_block.hosted.err" 2>&1 || { echo "INVALID PROOF: hosted rejected the dead-block fixture" >&9; cat "$WORK/dead_block.hosted.err" >&9; return 2; }
+  if ! "$WORK/dead_block_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_block_port.ll" --pipeline typed --prelude --emit ir > "$WORK/dead_block.port.err" 2>&1; then
+    echo "decisive: the port refused the dead-block fixture: $(grep -m1 -E 'Error|BUG|panic|refused|undefined' "$WORK/dead_block.port.err")"
+    return 1
+  fi
+  for side in hosted port; do
+    grep '^define' "$WORK/dead_block_$side.ll" | sed -E 's/^define [^@]*@("([^"]*)"|([^( ]*))\(.*/\2\3/' | grep '^\*dblk_' | sort -u > "$WORK/dead_block.$side.names"
+  done
+  if ! grep -Fxq '*dblk_captured<DblkMod+>:(Float64 | Int32 | String)' "$WORK/dead_block.hosted.names"; then
+    echo "INVALID PROOF: hosted's dblk_captured is not (Float64 | Int32 | String)" >&9
+    return 2
+  fi
+  if ! cmp -s "$WORK/dead_block.hosted.names" "$WORK/dead_block.port.names"; then
+    echo "decisive: the dead-block fixture's functions differ from hosted's"
+    return 1
+  fi
+}
+
 
 strict_typing_at_expected() {
   "$IYI" build -o "$WORK_NATIVE/strict_mutant$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/strict_mut_build.log" 2>&1 || {
@@ -487,6 +516,12 @@ body_prove prove_mutation "a narrowed-out branch's untyped break does not widen 
 body_prove prove_mutation "a callee first typed from a narrowed-out branch is typed on its own" "$MAIN_VISITOR" \
   "    @dead_depth = 0" \
   "    @dead_depth = old_dead_depth" -- dead_first_callee_at_expected || status=1
+body_prove prove_mutation "a block a narrowed-out branch writes may leave its yield untyped" "$MAIN_VISITOR" \
+  "      body_type = child_type(blk.body) unless body_type || (blk_dead_extra > 0 && !@untyped_reasons.has_key?(blk.body))" \
+  "      body_type = child_type(blk.body) unless body_type" -- dead_block_at_expected || status=1
+body_prove prove_mutation "a captured block a narrowed-out branch writes keeps its declared output" "$MAIN_VISITOR" \
+  "                if block_type.nil? && @dead_depth > 0" \
+  "                if false" -- dead_block_at_expected || status=1
 # The block a narrowed-out branch passes stays narrowed out while its live callee yields it.
 strict_fixture="$REPO/bench/fixtures/sem_bodies_narrowed_block_capture.iyi"
 body_prove prove_mutation "a yielded block keeps its writer's narrowed-out branch" "$MAIN_VISITOR" \

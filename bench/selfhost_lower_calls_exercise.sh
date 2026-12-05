@@ -1058,6 +1058,12 @@ prove_mutation "a generated new evaluates defaults before allocating" "$REPO/src
   '    if false' -- lower_calls_check || status=1
 prove_mutation "a forwarded initialize loses its definition location" "$REPO/src/compiler/semantic/new.iyi" \
   '    init.at(anchor)' '    anchor' -- lower_calls_check || status=1
+# Hosted Type#restrict(Union): each alternative of a union restriction restricts the argument by itself. Looked up
+# as one type, `UnionSelMod | UnionSelUnres` is UnionSelTy+ again and takes UnionSelOther away from its own overload
+# (lowcall_union_restriction_overload exits 111 where hosted exits 112).
+prove_mutation "a union restriction restricts the argument per alternative" "$REPO/src/compiler/semantic/match.iyi" \
+  '        if written.is_a?(Union)' \
+  '        if false' -- lower_calls_check || status=1
 # The old naming in the bodies pass: a constant's macro value in a generic body named its type without the type
 # variables (lowcall_macro_type_class_body, _module_body, _splat_body), and a site among the top level's code named
 # no type at all where hosted names `<Program>` (lowcall_macro_type_top_level).

@@ -1889,6 +1889,19 @@ fi
 # inline site, and a bare `super` in macro text in a def) builds and runs as hosted's does, on the host's own target.
 MACRO_LOCAL_REFUSED="pipeline_macro_local_if pipeline_macro_local_else pipeline_macro_local_near_def pipeline_macro_local_suffix_if pipeline_macro_local_def pipeline_macro_local_method pipeline_macro_local_def_macro pipeline_macro_local_proc_body"
 MACRO_LOCAL_RUNS="pipeline_macro_local_branch pipeline_macro_local_macro_reads pipeline_macro_local_order pipeline_macro_local_declared pipeline_macro_local_for_only pipeline_macro_local_module_for pipeline_macro_local_super"
+# pipeline_macro_local_declared's `out` argument is a call of the C library's `time`, which no DLL of a Windows
+# program's floor exports (compiler/native/link/pe_imports: ucrtbase has `_time64`), so the own linker refuses it by
+# name there. The fixture and the mutations that read it (prove_declared) run where the host is not Windows.
+MACRO_LOCAL_DECLARED=1
+if [ "$HOST_ID" = windows-x86_64 ]; then
+  MACRO_LOCAL_DECLARED=0
+  MACRO_LOCAL_RUNS="${MACRO_LOCAL_RUNS/ pipeline_macro_local_declared/}"
+  host_limited "selfhost_pipeline: pipeline_macro_local_declared and its mutations call the C library's time, which no floor DLL of a Windows program exports; they run on macOS arm64 and Linux x86_64"
+fi
+prove_declared() {
+  [ "$MACRO_LOCAL_DECLARED" -eq 1 ] || return 0
+  prove_mutation "$@"
+}
 # The line and column of a refusal: hosted's `In FILE:LINE:COLUMN`, the port's `bodies: refused at FILE:LINE:COLUMN`.
 refusal_position() {
   awk -v key="$2" 'index($0, key) == 1 { s = $(key == "In " ? 2 : 4); n = split(s, p, ":"); print p[n - 1] ":" p[n]; exit }' "$1"
@@ -2019,37 +2032,37 @@ if [ "$macro_local_baseline" -eq 1 ]; then
   prove_mutation "a macro call in a statement reads the locals the statement assigns after it" "$REPO/src/compiler/semantic/inline_macros.iyi" \
     '      collect_local_names(n, locals) if declarations.nil?' '      collect_local_names(n, locals)' \
     -- macro_local_run_mutation pipeline_macro_local_order || status=1
-  prove_mutation "a top-level assignment declares no local" "$TOP_LEVEL_SRC" \
+  prove_declared "a top-level assignment declares no local" "$TOP_LEVEL_SRC" \
     '    declare_local(node.target)
     accept_nested(node.value) unless node.target.is_a?(Path)' '    accept_nested(node.value) unless node.target.is_a?(Path)' \
     -- macro_local_run_mutation pipeline_macro_local_declared || status=1
-  prove_mutation "a top-level typed declaration declares no local" "$TOP_LEVEL_SRC" \
+  prove_declared "a top-level typed declaration declares no local" "$TOP_LEVEL_SRC" \
     '    declare_local(node.var)
     if (value = node.value) && !node.var.is_a?(Path)' '    if (value = node.value) && !node.var.is_a?(Path)' \
     -- macro_local_run_mutation pipeline_macro_local_declared || status=1
-  prove_mutation "a top-level multiple assignment declares no local" "$TOP_LEVEL_SRC" \
+  prove_declared "a top-level multiple assignment declares no local" "$TOP_LEVEL_SRC" \
     '    node.targets.each { |target| declare_local(target) }' '    nil' \
     -- macro_local_run_mutation pipeline_macro_local_declared || status=1
-  prove_mutation "a top-level uninitialized variable declares no local" "$TOP_LEVEL_SRC" \
+  prove_declared "a top-level uninitialized variable declares no local" "$TOP_LEVEL_SRC" \
     '  def visit(node : UninitializedVar) : Bool
     declare_local(node.var)' '  def visit(node : UninitializedVar) : Bool
     nil' \
     -- macro_local_run_mutation pipeline_macro_local_declared || status=1
-  prove_mutation "a top-level out argument declares no local" "$TOP_LEVEL_SRC" \
+  prove_declared "a top-level out argument declares no local" "$TOP_LEVEL_SRC" \
     '    declare_local(node.exp)' '    nil' \
     -- macro_local_run_mutation pipeline_macro_local_declared || status=1
-  prove_mutation "a top-level block's locals outlive its body" "$TOP_LEVEL_SRC" \
+  prove_declared "a top-level block's locals outlive its body" "$TOP_LEVEL_SRC" \
     '      while locals.size > before
         locals.pop
       end' '      nil' \
     -- macro_local_run_mutation pipeline_macro_local_declared || status=1
-  prove_mutation "a top-level proc literal's parameters are not locals of its body" "$TOP_LEVEL_SRC" \
+  prove_declared "a top-level proc literal's parameters are not locals of its body" "$TOP_LEVEL_SRC" \
     '    added.each { |name| locals << name }' '    nil' \
     -- macro_local_run_mutation pipeline_macro_local_declared || status=1
-  prove_mutation "a top-level proc literal's parameters outlive its body" "$TOP_LEVEL_SRC" \
+  prove_declared "a top-level proc literal's parameters outlive its body" "$TOP_LEVEL_SRC" \
     '    added.each { |name| locals.delete(name) }' '    nil' \
     -- macro_local_run_mutation pipeline_macro_local_declared || status=1
-  prove_mutation "a macro call's expansion in a def is parsed outside the def" "$REPO/src/compiler/macros/engine.iyi" \
+  prove_declared "a macro call's expansion in a def is parsed outside the def" "$REPO/src/compiler/macros/engine.iyi" \
     '    parser.def_nest = 1 if in_def' '    nil' \
     -- macro_local_run_mutation pipeline_macro_local_declared || status=1
   prove_mutation "a variable no local holds is left to a later phase" "$REPO/src/compiler/semantic/main_visitor.iyi" \

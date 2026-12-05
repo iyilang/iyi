@@ -23,6 +23,7 @@ import compiler/types/merge::{TypeMerge}
 import compiler/lower/unions::{mixed_union_body, mixed_union_value_area}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/intersect::{TypeIntersect}
+import compiler/types/rendering::{TypeRenderer}
 
 # The builtin primitives. The hosted semantic model makes them PrimitiveType
 # subclasses with a byte size, and a builtin is never a user type. The port's
@@ -256,11 +257,12 @@ pub class LowerTyper
     named
   end
 
-  # The hosted `llvm_name(type, wants_size)`: the struct's name (a C struct's or union's prefixed `struct.` or
-  # `union.`, hosted codegen/types.cr NonGenericClassType#llvm_name), with the `.wants_size` suffix for the variant
+  # The hosted `llvm_name(type, wants_size)`: the struct's name, the type's codegen spelling (hosted codegen/types.cr
+  # 101-109 `to_s_with_options codegen: true`, so a virtual generic argument keeps its `+`); a C struct's or union's
+  # prefixed `struct.` or `union.` (NonGenericClassType#llvm_name), with the `.wants_size` suffix for the variant
   # that breaks a cycle.
   def llvm_name(type : Type, wants_size : Bool) : String
-    name = type.full_name
+    name = TypeRenderer.render(type, codegen: true)
     name = "#{TypeQueries.extern_union?(type) ? "union" : "struct"}.#{name}" if TypeQueries.extern?(type)
     wants_size ? "#{name}.wants_size" : name
   end
@@ -535,7 +537,7 @@ pub class LowerTyper
       all_references = false unless TypeQueries.reference_like?(member)
     end
     return @table.ptr if all_references
-    name = "(#{members.map { |m| m.full_name }.join(" | ")})"
+    name = "(#{members.map { |m| TypeRenderer.render(m, codegen: true) }.join(" | ")})"
     name = "#{name}.wants_size" if wants_size
     if cached = @structs[name]?
       return cached

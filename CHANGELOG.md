@@ -4,6 +4,12 @@
 
 ### Added
 
+- **QPACK field compression (RFC 9204).** `std/qpack` encodes and decodes
+  field sections, dynamic-table instructions and decoder feedback, including
+  blocked streams and HPACK Huffman coding. QUIC transport and HTTP/3
+  framing remain separate. The exercise checks the RFC Appendix B exchanges
+  and refusals, and can compare both directions with `pylsqpack`.
+
 - **An x86_64 Linux program the native backend builds may call a small C
   subset, still with no libc** (decided by the owner, 2026-12-01).
   `src/compiler/native/rt/libc_linux_x86_64.ir` holds `exit`, `malloc`,

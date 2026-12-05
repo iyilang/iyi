@@ -1095,7 +1095,7 @@ Checking it moved two things and left the shape alone.
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
 | Compiler | 24,984 lines, **written in Crystal** | 157,270 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 37,353-line own prelude + 131,337 in std |
+| Library | 8,161 lines (3,551 of it core) | 37,353-line own prelude + 132,356 in std |
 | Specs | 21,146 lines | 18,342 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
@@ -10095,11 +10095,11 @@ binary (`Crystal::IYI_UNSAFE_MODULES`), and the Windows handler prints
 it in pieces, allocating nothing.
 
 **Where the repository stands.** `src/std` has 86 marked modules of
-123, every reason read and rewritten by hand from `iyi fix`'s starting
+124, every reason read and rewritten by hand from `iyi fix`'s starting
 point; four of them (box, deque, static_array, weak_ref) are marked by
 hand outright, since only a program that instantiates their generic
 bodies types them and `iyi fix src/std` cannot see them. bench has
-104 marked programs of 245, and none of `samples/iyi`'s 28 programs
+104 marked programs of 246, and none of `samples/iyi`'s 28 programs
 needs one. The specs' snippets whose stand-in for the prelude or std (a
 `@[Primitive]`, a `lib`, a `Pointer` field, a `@[Share]` type,
 `uninitialized` storage) sits in the compiled module are marked as the

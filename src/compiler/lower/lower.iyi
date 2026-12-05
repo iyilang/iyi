@@ -250,6 +250,8 @@ pub def codegen_fun_def(low : Lowerer, node : FunDef, well_known : Bool) : Nil
     return
   end
   rec = rec_opt.as(LibFun)
+  # Hosted visit(FunDef) (codegen.cr:870): a fun a later one of its real name replaced emits nothing (External#dead).
+  return if rec.dead
   name = rec.real_name
   if low.fun_defs_done[name]?
     return

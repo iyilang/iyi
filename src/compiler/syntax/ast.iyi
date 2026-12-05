@@ -4598,20 +4598,29 @@ pub class FunDef < ASTNode
     h
   end
 
+  # Hosted ToSVisitor#visit(FunDef) (syntax/to_s.cr:1599): the real name only where it differs, each argument as
+  # `name : restriction`, and varargs as `...`.
   def to_s_text(sb : StringBuilder) : Nil
     sb << "fun " << @name
     if rn = @real_name
-      sb << " = " << rn
+      sb << " = " << rn unless rn == @name
     end
     if @args.size > 0
       sb << "("
       i = 0
       while i < @args.size
         sb << ", " if i > 0
-        @args[i].to_s_param(sb)
+        arg = @args[i]
+        sb << arg.name << " : " unless arg.name.empty?
+        if r = arg.restriction
+          print_dropping_proc_parens(r, sb)
+        end
         i = i + 1
       end
+      sb << ", ..." if @varargs
       sb << ")"
+    elsif @varargs
+      sb << "(...)"
     end
     if rt = @return_type
       sb << " : "

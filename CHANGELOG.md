@@ -1970,6 +1970,18 @@
   than the host, so a Windows host still compares them with the darwin
   module that calls `getpid`.
 
+- **A program's own `fun main` is the entry in the typed pipeline, as it
+  is in hosted.** With `--pipeline typed --prelude`, a program that
+  defined `fun main` silently ran the prelude's `main` instead (its
+  top-level code, exit 0). A fun now takes the place of the one declared
+  before it under its real name, in a lib or at the top level, as hosted's
+  `add_external` has it: the earlier one emits no body, a call finds the
+  later one, and one with another signature (another argument count, a
+  `UInt8*` argv, another return type) is refused with hosted's "fun
+  redefinition with different signature" sentence. The pipeline gate runs
+  three such programs as hosted runs them and refuses three, with 8
+  mutations caught.
+
 - **The self-hosted compiler gives enum members, path macros, macro
   constants and bare generic `new` calls the hosted compiler's meaning.**
   An enum member written as an expression (`Mix = Green | Blue`) is folded

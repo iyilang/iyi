@@ -1834,6 +1834,146 @@ else
   status=1
 fi
 
+echo "== 4l. A program's own \`fun main\`, and a fun written again under its name or its real name"
+# Hosted TypeDeclarationVisitor#add_external (type_declaration_visitor.cr:183-192): a fun takes the place of the one
+# declared before it under its real name, in a lib or at the top level. The earlier one is dead and emits no body
+# (codegen.cr:870), and a later one with another signature is refused. So a program's own `fun main` replaces the
+# prelude's, and the C entry is the program's: the prelude's runtime never starts and the top-level code never runs.
+# Hosted Program#add_def (types.cr:1138) also puts the later fun where a call finds it. Each run fixture is built with
+# the prelude for this host's own target and run with two arguments; it must exit with hosted's status and print
+# nothing, as hosted's build does. Each refusal fixture is refused by both compilers, run from the checkout with its
+# path from there: hosted's first `Error:` line is the first line of the port's `declarations` refusal (the line names
+# the fun the later one would replace, and where it is, by the expanded path; hosted's body text follows it).
+# pipeline_user_main_argv differs from the prelude's `main` only in argv's pointer depth, which the port can compare
+# only once the types are resolved through the type system: before that, each is a bare `Pointer`.
+USER_MAIN_RUNS="pipeline_user_main:46 pipeline_user_main_spelt:23 pipeline_fun_replaced:12"
+USER_MAIN_REFUSALS="pipeline_user_main_signature pipeline_user_main_argv pipeline_fun_real_name"
+# user_main_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE with the prelude for this host and it exits STATUS,
+# printing nothing; 1 when the tool refuses it by name or the program exits with another status or prints; 2 when
+# either fails another way.
+user_main_run() {
+  local tool="$1" fixture="$2" want="$3" rc=0
+  rm -f "$WORK/$fixture.um$EXE"
+  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.um$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+    --pipeline typed --prelude --probe-phase > "$WORK/$fixture.um.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$fixture.um$EXE" ] && grep -q '^iyi-compile-native: ' "$WORK/$fixture.um.log"; then
+      echo "decisive: $fixture refused: $(grep '^iyi-compile-native: ' "$WORK/$fixture.um.log" | head -1 | cut -c1-160)"
+      return 1
+    fi
+    return 2
+  fi
+  run_fixture "$WORK/$fixture.um$EXE" "$fixture.um" one two || return 2
+  [ "$RUN_KIND" = exit ] || return 2
+  if [ "$RUN_STATUS" != "$want" ] || [ -s "$WORK/$fixture.um.out" ]; then
+    echo "decisive: $fixture exits $RUN_STATUS and prints $(wc -c < "$WORK/$fixture.um.out" | tr -d ' ') bytes, hosted's build exits $want and prints none"
+    return 1
+  fi
+  return 0
+}
+# user_main_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE in its declarations with hosted's first line
+# ($WORK/FIXTURE.um.hosted) and writes nothing; 1 when it writes the executable or says another line; 2 otherwise.
+user_main_refusal() {
+  local tool="$1" fixture="$2" rc=0
+  rm -f "$WORK/$fixture.um$EXE"
+  (cd "$REPO" && "$tool" "bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.um$EXE" --pipeline typed --prelude --probe-phase) \
+    > "$WORK/$fixture.um.log" 2>&1 || rc=$?
+  if [ -e "$WORK/$fixture.um$EXE" ]; then
+    echo "decisive: $fixture is not refused"
+    return 1
+  fi
+  [ "$rc" -eq 1 ] || return 2
+  sed -n 's/^iyi-compile-native: declarations: /Error: /p' "$WORK/$fixture.um.log" > "$WORK/$fixture.um.native"
+  [ -s "$WORK/$fixture.um.native" ] || return 2
+  cmp -s "$WORK/$fixture.um.native" "$WORK/$fixture.um.hosted" && return 0
+  echo "decisive: $fixture is refused with: $(cut -c1-160 "$WORK/$fixture.um.native")"
+  return 1
+}
+# user_main_mutation run FIXTURE STATUS | refusal FIXTURE: the check with the tool rebuilt from the patched source.
+user_main_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/um_tool" || return 2
+  if [ "$1" = run ]; then user_main_run "$WORK/um_tool$EXE" "$2" "$3"; else user_main_refusal "$WORK/um_tool$EXE" "$2"; fi
+}
+um_runs=0
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  um_runs=1
+  for pair in $USER_MAIN_RUNS; do
+    fixture="${pair%%:*}"
+    want="${pair##*:}"
+    if ! "$IYI" build -o "$WORK_NATIVE/$fixture.um.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.um.hosted.log" 2>&1 ||
+       ! run_fixture "$WORK/$fixture.um.hosted$EXE" "$fixture.um.hosted" one two || [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != "$want" ] ||
+       [ -s "$WORK/$fixture.um.hosted.out" ]; then
+      echo "  FAIL: the hosted build of $fixture does not exit $want printing nothing ($RUN_KIND $RUN_STATUS)"
+      cat "$WORK/$fixture.um.hosted.log"
+      status=1; um_runs=0; continue
+    fi
+    rc=0; user_main_run "$WORK/tool$EXE" "$fixture" "$want" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "  $fixture exits $want and prints nothing, as hosted"
+    else
+      echo "  FAIL: $fixture does not exit $want printing nothing as hosted does (rc $rc)"
+      cat "$WORK/$fixture.um.log"
+      status=1; um_runs=0
+    fi
+  done
+else
+  host_limited "selfhost_pipeline: the programs with their own fun main run on macOS arm64 and Linux x86_64 only"
+fi
+um_refusals=1
+for fixture in $USER_MAIN_REFUSALS; do
+  hs=0
+  (cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/$fixture.um.hosted$EXE" "bench/fixtures/$fixture.iyi") > "$WORK/$fixture.um.hosted.log" 2>&1 || hs=$?
+  grep '^Error: ' "$WORK/$fixture.um.hosted.log" | head -1 > "$WORK/$fixture.um.hosted"
+  if [ "$hs" -ne 1 ] || ! grep -q '^Error: fun redefinition with different signature (was `' "$WORK/$fixture.um.hosted"; then
+    echo "  FAIL: hosted does not refuse $fixture as a fun redefined with another signature"
+    head -8 "$WORK/$fixture.um.hosted.log"
+    status=1; um_refusals=0; continue
+  fi
+  rc=0; user_main_refusal "$WORK/tool$EXE" "$fixture" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "  $fixture refused by hosted and native: $(cut -c8-110 "$WORK/$fixture.um.hosted")..."
+  else
+    echo "  FAIL: the native tool does not refuse $fixture with hosted's first line (rc $rc)"
+    cat "$WORK/$fixture.um.hosted"
+    grep -v '^\[phase\]' "$WORK/$fixture.um.log" | head -4
+    status=1; um_refusals=0
+  fi
+done
+if [ "$um_runs" -eq 1 ]; then
+  prove_mutation "a fun another of its real name replaced still emits its body" "$LOWER_SRC" \
+    '  return if rec.dead' '  return if false' \
+    -- user_main_mutation run pipeline_user_main 46 || status=1
+  prove_mutation "a fun is not dead when a later one of its real name replaces it" "$TOP_LEVEL_SRC" \
+    '      existing.dead = true' '      nil' \
+    -- user_main_mutation run pipeline_user_main 46 || status=1
+  prove_mutation "a fun written again does not take the first one's place for a call" "$TOP_LEVEL_SRC" \
+    '        if old.name == record.name && old.args.size == record.args.size && old.varargs == record.varargs' '        if false' \
+    -- user_main_mutation run pipeline_fun_replaced 12 || status=1
+elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  echo "  INVALID: the fun main mutations have no passing baseline" >&2
+  status=1
+fi
+if [ "$um_refusals" -eq 1 ]; then
+  prove_mutation "a fun with another signature takes the place of one of its real name" "$TOP_LEVEL_SRC" \
+    '      next if existing.compatible_with?(record, self)' '      next if true' \
+    -- user_main_mutation refusal pipeline_user_main_signature || status=1
+  prove_mutation "a fun's argument types are not part of its signature" "$TOP_LEVEL_SRC" \
+    '      return false unless same_fun_type?(@arg_types[i], other.arg_types[i], program)' '      nil' \
+    -- user_main_mutation refusal pipeline_user_main_argv || status=1
+  prove_mutation "a fun's return type is not part of its signature" "$TOP_LEVEL_SRC" \
+    '    same_fun_type?(fun_return(program), other.fun_return(program), program)' '    true' \
+    -- user_main_mutation refusal pipeline_fun_real_name || status=1
+  prove_mutation "a fun is written with its real name where that is its name" "$REPO/src/compiler/syntax/ast.iyi" \
+    '      sb << " = " << rn unless rn == @name' '      sb << " = " << rn' \
+    -- user_main_mutation refusal pipeline_user_main_signature || status=1
+  prove_mutation "the refusal names the earlier fun's file as written, not expanded" "$TOP_LEVEL_SRC" \
+    '        where = "#{TopLevelVisitor.host_spelling(TopLevelVisitor.expanded_source(loc.filename))}:' '        where = "#{loc.filename}:' \
+    -- user_main_mutation refusal pipeline_fun_real_name || status=1
+else
+  echo "  INVALID: the fun redefinition mutations have no passing baseline" >&2
+  status=1
+fi
+
 echo
 echo "== 5. Mutation proofs: the gate must catch each patch"
 # The check rebuilds the tool from the patched source and requires: one fixture that links and runs equal, a

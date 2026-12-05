@@ -454,6 +454,11 @@ body_prove prove_mutation "an if that only narrowed a variable restores its type
   "              if tf.unchanged?(name, then_var, prior) && ef.unchanged?(name, else_var, prior)" \
   "              if false" -- emitted_names_at_expected bodies_if_restore '^\*restore_' \
   '*restore_take_a<(RestoreGMeta | RestoreMod+ | Nil)>:Int32' '*restore_take_d<(RestoreGMeta | RestoreMod+ | Nil)>:Int32' || status=1
+# Hosted visit(Call): a call with a block rebinds every variable, so an enclosing `if` merges them again.
+body_prove prove_mutation "a call with a block rebinds every variable" "$MAIN_VISITOR" \
+  "    note_rebind_all if node.block || node.block_arg" \
+  "    nil" -- emitted_names_at_expected bodies_block_call_rebind '^\*blockcall_' \
+  '*blockcall_subs_a<BlockCallTy+>:Array(BlockCallTy+)' || status=1
 strict_fixture="$REPO/bench/fixtures/sem_bodies_digest_reach.iyi"
 body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
   "    written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)" \

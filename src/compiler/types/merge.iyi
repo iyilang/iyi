@@ -16,9 +16,11 @@ import compiler/types/unification::{TypeUnification}
 #   a hash of virtual roots and visits the same first member, so the answer is
 #   the same; the search is linear here because a hash keyed by Type would rely
 #   on a hash method the port does not define.
-# - The hosted Program's `depth` is 0 for a generic class instance (it inherits
-#   Type#depth); class_depth keeps that, so the superclass path is taken for two
-#   instances of the same generic class, as the hosted code takes it.
+# - class_depth is the hosted Type#depth: a class is one deeper than its
+#   superclass, and a generic class instance has its generic class's depth
+#   (GenericClassInstanceType delegates depth to @generic_type, types.cr), so
+#   `GKid(Int32)` under `Gen(Int32)` is one deeper than it and the two merge
+#   into `Gen(Int32)+`.
 pub class TypeMerge
   # Program#type_merge(first, second): the merge of two types.
   def self.merge(program : SemanticProgram, first : Type, second : Type) : Type
@@ -283,10 +285,12 @@ pub class TypeMerge
   end
 
   # Type#depth for the classes the merge walks: a class is one deeper than its
-  # superclass, and a generic class instance is at depth 0 (the hosted code
-  # never sets one).
+  # superclass, and a generic class instance is as deep as its generic class
+  # (hosted GenericClassInstanceType delegates depth to its generic type).
   def self.class_depth(t : Type) : Int32
-    return 0 if t.is_a?(GenericClassInstanceType)
+    if t.is_a?(GenericClassInstanceType)
+      return class_depth(t.as(GenericClassInstanceType).generic_type)
+    end
     if t.is_a?(ClassType)
       if sc = t.as(ClassType).superclass
         return 1 + class_depth(sc)

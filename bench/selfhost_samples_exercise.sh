@@ -354,6 +354,47 @@ else
   status=1
 fi
 
+# bench/fixtures/tls_inherited_threads.iyi: a subclass's copy of a @[ThreadLocal] class variable, made by a fully typed
+# def before the typer reaches the annotation, is thread-local as its origin is, and a subclass's own redeclaration
+# without the annotation is shared. The hosted build must print the thread-local reading (a started thread sees the
+# copy's initial 5), and stage one's build the same lines.
+check_tls_inherited() {
+  local stage="$1" tag="$2" hosted="$WORK/bin/$2-hosted$EXE" built="$WORK/bin/$2-stage1$EXE" outcome
+  local fixture="$REPO_NATIVE/bench/fixtures/tls_inherited_threads.iyi"
+  rm -f "$hosted" "$built"
+  if ! "$IYI" build -o "$(native_path "$hosted")" "$fixture" > "$WORK/$tag-hosted.build" 2>&1 || [ ! -f "$hosted" ]; then
+    echo "the hosted compiler did not build the fixture: $(first_diagnostic "$WORK/$tag-hosted.build")"
+    return 2
+  fi
+  if ! "$hosted" 2>&1 | tr -d '\r' | grep -Fxq 'thread: base=5 sub=5 own=80'; then
+    echo "the hosted build does not keep Sub's copy thread-local, so the fixture proves nothing: [$("$hosted" 2>&1 | sed -n 2p)]"
+    return 2
+  fi
+  if ! "$stage" build -o "$(native_path "$built")" "$fixture" > "$WORK/$tag-stage1.build" 2>&1 || [ ! -f "$built" ]; then
+    echo "decisive: stage one did not build the fixture: $(first_diagnostic "$WORK/$tag-stage1.build")"
+    return 1
+  fi
+  outcome="$(run_pair "$hosted" "$built" "$tag")" || outcome=$'error\truntime comparison failed'
+  case "$outcome" in
+    same*) return 0 ;;
+    different*)
+      echo "decisive: stage one's build prints [$("$built" 2>&1 | tr '\n' '|')], the hosted build [$("$hosted" 2>&1 | tr '\n' '|')]: ${outcome#*$'\t'}"
+      return 1 ;;
+    *) echo "the comparison did not run: ${outcome#*$'\t'}"; return 2 ;;
+  esac
+}
+echo
+echo '== 3d. An inherited thread-local class variable on a started thread'
+if [ "$HOST_ID" != linux-x86_64 ]; then
+  host_limited 'tls_inherited_threads: stage one builds a threaded prelude program on x86_64 Linux only here; lower_globals compares the IR on every host'
+elif check_tls_inherited "$STAGE1" tls-inherited > "$WORK/tls-inherited.log"; then
+  echo "  same: a subclass's copy of a thread-local class variable is thread-local in both builds"
+else
+  echo '  FAIL: an inherited thread-local class variable'
+  sed 's/^/    /' "$WORK/tls-inherited.log"
+  status=1
+fi
+
 # Exercise the real floor comparison on temporary floors and measured rows.
 echo
 echo '== 4. Temporary floor controls'

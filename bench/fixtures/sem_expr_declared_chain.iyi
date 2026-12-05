@@ -4,7 +4,9 @@
 # that only yields. The semantic gate also bounds the time the port takes on this file.
 def a1 : Int32
   r : Int32 | Nil = nil
-  run do r = a2 end
+  run do
+    r = a2
+  end
   if x = r
     return x
   end
@@ -13,7 +15,9 @@ end
 
 def a2 : Int32
   r : Int32 | Nil = nil
-  run do r = a3 end
+  run do
+    r = a3
+  end
   if x = r
     return x
   end
@@ -22,7 +26,9 @@ end
 
 def a3 : Int32
   r : Int32 | Nil = nil
-  run do r = a4 end
+  run do
+    r = a4
+  end
   if x = r
     return x
   end
@@ -31,7 +37,9 @@ end
 
 def a4 : Int32
   r : Int32 | Nil = nil
-  run do r = a5 end
+  run do
+    r = a5
+  end
   if x = r
     return x
   end
@@ -40,7 +48,9 @@ end
 
 def a5 : Int32
   r : Int32 | Nil = nil
-  run do r = a6 end
+  run do
+    r = a6
+  end
   if x = r
     return x
   end
@@ -49,7 +59,9 @@ end
 
 def a6 : Int32
   r : Int32 | Nil = nil
-  run do r = a7 end
+  run do
+    r = a7
+  end
   if x = r
     return x
   end
@@ -58,7 +70,9 @@ end
 
 def a7 : Int32
   r : Int32 | Nil = nil
-  run do r = a8 end
+  run do
+    r = a8
+  end
   if x = r
     return x
   end
@@ -67,7 +81,9 @@ end
 
 def a8 : Int32
   r : Int32 | Nil = nil
-  run do r = a9 end
+  run do
+    r = a9
+  end
   if x = r
     return x
   end
@@ -76,7 +92,9 @@ end
 
 def a9 : Int32
   r : Int32 | Nil = nil
-  run do r = a10 end
+  run do
+    r = a10
+  end
   if x = r
     return x
   end
@@ -85,7 +103,9 @@ end
 
 def a10 : Int32
   r : Int32 | Nil = nil
-  run do r = a11 end
+  run do
+    r = a11
+  end
   if x = r
     return x
   end
@@ -94,7 +114,9 @@ end
 
 def a11 : Int32
   r : Int32 | Nil = nil
-  run do r = a12 end
+  run do
+    r = a12
+  end
   if x = r
     return x
   end
@@ -103,7 +125,9 @@ end
 
 def a12 : Int32
   r : Int32 | Nil = nil
-  run do r = a13 end
+  run do
+    r = a13
+  end
   if x = r
     return x
   end
@@ -112,7 +136,9 @@ end
 
 def a13 : Int32
   r : Int32 | Nil = nil
-  run do r = a14 end
+  run do
+    r = a14
+  end
   if x = r
     return x
   end
@@ -121,7 +147,9 @@ end
 
 def a14 : Int32
   r : Int32 | Nil = nil
-  run do r = a15 end
+  run do
+    r = a15
+  end
   if x = r
     return x
   end
@@ -130,7 +158,9 @@ end
 
 def a15 : Int32
   r : Int32 | Nil = nil
-  run do r = a16 end
+  run do
+    r = a16
+  end
   if x = r
     return x
   end
@@ -139,7 +169,9 @@ end
 
 def a16 : Int32
   r : Int32 | Nil = nil
-  run do r = a17 end
+  run do
+    r = a17
+  end
   if x = r
     return x
   end
@@ -148,7 +180,9 @@ end
 
 def a17 : Int32
   r : Int32 | Nil = nil
-  run do r = a18 end
+  run do
+    r = a18
+  end
   if x = r
     return x
   end
@@ -157,7 +191,9 @@ end
 
 def a18 : Int32
   r : Int32 | Nil = nil
-  run do r = a19 end
+  run do
+    r = a19
+  end
   if x = r
     return x
   end
@@ -166,7 +202,9 @@ end
 
 def a19 : Int32
   r : Int32 | Nil = nil
-  run do r = a20 end
+  run do
+    r = a20
+  end
   if x = r
     return x
   end
@@ -179,7 +217,9 @@ end
 
 def b1(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b2 { yield } end
+  run do
+    r = b2 { yield }
+  end
   if x = r
     return x
   end
@@ -188,7 +228,9 @@ end
 
 def b2(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b3 { yield } end
+  run do
+    r = b3 { yield }
+  end
   if x = r
     return x
   end
@@ -197,7 +239,9 @@ end
 
 def b3(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b4 { yield } end
+  run do
+    r = b4 { yield }
+  end
   if x = r
     return x
   end
@@ -206,7 +250,9 @@ end
 
 def b4(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b5 { yield } end
+  run do
+    r = b5 { yield }
+  end
   if x = r
     return x
   end
@@ -215,7 +261,9 @@ end
 
 def b5(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b6 { yield } end
+  run do
+    r = b6 { yield }
+  end
   if x = r
     return x
   end
@@ -224,7 +272,9 @@ end
 
 def b6(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b7 { yield } end
+  run do
+    r = b7 { yield }
+  end
   if x = r
     return x
   end
@@ -233,7 +283,9 @@ end
 
 def b7(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b8 { yield } end
+  run do
+    r = b8 { yield }
+  end
   if x = r
     return x
   end
@@ -242,7 +294,9 @@ end
 
 def b8(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b9 { yield } end
+  run do
+    r = b9 { yield }
+  end
   if x = r
     return x
   end
@@ -251,7 +305,9 @@ end
 
 def b9(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b10 { yield } end
+  run do
+    r = b10 { yield }
+  end
   if x = r
     return x
   end
@@ -260,7 +316,9 @@ end
 
 def b10(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b11 { yield } end
+  run do
+    r = b11 { yield }
+  end
   if x = r
     return x
   end
@@ -269,7 +327,9 @@ end
 
 def b11(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b12 { yield } end
+  run do
+    r = b12 { yield }
+  end
   if x = r
     return x
   end
@@ -278,7 +338,9 @@ end
 
 def b12(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b13 { yield } end
+  run do
+    r = b13 { yield }
+  end
   if x = r
     return x
   end
@@ -287,7 +349,9 @@ end
 
 def b13(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b14 { yield } end
+  run do
+    r = b14 { yield }
+  end
   if x = r
     return x
   end
@@ -296,7 +360,9 @@ end
 
 def b14(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b15 { yield } end
+  run do
+    r = b15 { yield }
+  end
   if x = r
     return x
   end
@@ -305,7 +371,9 @@ end
 
 def b15(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b16 { yield } end
+  run do
+    r = b16 { yield }
+  end
   if x = r
     return x
   end
@@ -314,7 +382,9 @@ end
 
 def b16(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b17 { yield } end
+  run do
+    r = b17 { yield }
+  end
   if x = r
     return x
   end
@@ -323,7 +393,9 @@ end
 
 def b17(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b18 { yield } end
+  run do
+    r = b18 { yield }
+  end
   if x = r
     return x
   end
@@ -332,7 +404,9 @@ end
 
 def b18(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b19 { yield } end
+  run do
+    r = b19 { yield }
+  end
   if x = r
     return x
   end
@@ -341,7 +415,9 @@ end
 
 def b19(&) : Int32
   r : Int32 | Nil = nil
-  run do r = b20 { yield } end
+  run do
+    r = b20 { yield }
+  end
   if x = r
     return x
   end

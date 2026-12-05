@@ -214,7 +214,7 @@ src/compiler/semantic/macro_bindings.iyi 9
 src/compiler/semantic/main_visitor.iyi 593
 src/compiler/semantic/match.iyi 58
 src/compiler/semantic/math_interpreter.iyi 63
-src/compiler/semantic/method_lookup.iyi 31
+src/compiler/semantic/method_lookup.iyi 32
 src/compiler/semantic/new.iyi 17
 src/compiler/semantic/normalizer.iyi 63
 src/compiler/semantic/recursive_struct_checker.iyi 11
@@ -267,7 +267,7 @@ src/compiler/types/rendering.iyi 7
 src/compiler/types/restrictions.iyi 6
 src/compiler/types/to_restriction.iyi 19
 src/compiler/types/type_system.iyi 31
-src/compiler/types/types.iyi 243
+src/compiler/types/types.iyi 244
 src/compiler/types/unification.iyi 7
 src/iyi/array.iyi 104
 src/iyi/atomic.iyi 9

@@ -44,17 +44,19 @@ check_stub() {
   else
     echo 'INVALID: diagnostic stub has no expected exit instruction'; return 2
   fi
-  if [ "$HOST_ID" = darwin-arm64 ]; then
-    if ! "$WORK/stage1$EXE" "$FIXTURE" -o "$WORK_NATIVE/model" --pipeline typed --stub-refused >"$WORK/native-stub.log" 2>&1 ||
-       ! codesign -v --strict "$WORK/model"; then
+  # darwin links libSystem's write and exit; Windows imports ucrtbase's _write and exit. The x86_64 Linux C subset has
+  # no write, so a Linux stub is refused at the link.
+  if [ "$HOST_ID" = darwin-arm64 ] || [ "$HOST_ID" = windows-x86_64 ]; then
+    if ! "$WORK/stage1$EXE" "$FIXTURE" -o "$WORK_NATIVE/model$EXE" --pipeline typed --stub-refused >"$WORK/native-stub.log" 2>&1 ||
+       { [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/model"; }; then
       echo 'INVALID: diagnostic native executable did not build'; cat "$WORK/native-stub.log"; return 2
     fi
-    "$WORK/model" >"$WORK/normal.out" 2>"$WORK/normal.err"; local normal=$?
+    "$WORK/model$EXE" >"$WORK/normal.out" 2>"$WORK/normal.err"; local normal=$?
     "$WORK/hosted$EXE" >"$WORK/hosted.out" 2>"$WORK/hosted.err"; local hosted=$?
     if [ "$normal" -ne 23 ] || [ "$hosted" -ne 23 ] || ! cmp -s "$WORK/normal.out" "$WORK/hosted.out" || ! cmp -s "$WORK/normal.err" "$WORK/hosted.err"; then
       echo 'INVALID: unmodified path differs from hosted'; return 2
     fi
-    "$WORK/model" hit >"$WORK/hit.out" 2>"$WORK/hit.err"; local hit=$?
+    "$WORK/model$EXE" hit >"$WORK/hit.out" 2>"$WORK/hit.err"; local hit=$?
     if [ "$hit" -ne "$expected_exit" ] || [ "$(wc -l <"$WORK/hit.err" | tr -d ' ')" -ne 1 ] ||
        ! grep -Fq 'iyi: refused def hit at runtime:' "$WORK/hit.err" ||
        ! grep -Fq 'StubExercise#refused' "$WORK/hit.err" || ! grep -Fq "$REFUSAL" "$WORK/hit.err"; then
@@ -66,12 +68,12 @@ check_stub() {
 }
 
 "$IYI" build --prelude empty -o "$WORK_NATIVE/hosted$EXE" "$FIXTURE" >"$WORK/hosted.build.log" 2>&1 || { cat "$WORK/hosted.build.log"; exit 1; }
-if [ "$HOST_ID" != darwin-arm64 ]; then
-  host_limited 'stub refused: native diagnostic executable linking and execution require Darwin arm64; strict refusal and stub IR checks still run'
+if [ "$HOST_ID" != darwin-arm64 ] && [ "$HOST_ID" != windows-x86_64 ]; then
+  host_limited 'stub refused: native diagnostic executable linking and execution require Darwin arm64 or x86_64 Windows (the x86_64 Linux C subset has no write); strict refusal and stub IR checks still run'
 fi
 if ! check_stub; then
   echo 'FAIL: diagnostic stub behavior'
   exit 1
 fi
-echo 'PASS: strict refusal and diagnostic stub; native execution checked on Darwin arm64'
+echo 'PASS: strict refusal and diagnostic stub; native execution checked on Darwin arm64 and x86_64 Windows'
 prove_mutation 'stub exits with status 70' "$REPO/src/compiler/lower/fun.iyi" 'b.const_int(m.types.int32, 70)' 'b.const_int(m.types.int32, 71)' -- check_stub || exit 1

@@ -1988,6 +1988,17 @@
 
 ### Fixed
 
+- **The self-hosted compiler reads the working directory as the hosted
+  one does.** Hosted joins a relative file name to `Dir.current`, which is
+  `PWD` when `PWD` is absolute and names the working directory; the port
+  read `getcwd`, which resolves a symbolic link. Built from a linked
+  directory, a file imported through an `IYI_PATH` entry spelled through
+  the link and required by a relative path was two files to the port, and
+  its top-level code ran twice. The loader's file keys, R-3's file names
+  and the file names in proc symbols and unsafe-code refusals now read the
+  directory hosted reads (`Loader.working_dir`);
+  `bench/fixtures/loader_cwd_link.iyi` holds the program
+
 - **A float converted to a 128-bit integer links under MSVC.** LLVM lowers
   `fptosi`/`fptoui` to i128, and the saturating form it expands around
   them, to compiler-rt's `__fixsfti`, `__fixdfti`, `__fixunssfti` and

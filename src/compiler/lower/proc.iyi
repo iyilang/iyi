@@ -18,13 +18,14 @@ import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type}
 import compiler/types/types::{ProcInstanceType}
+import compiler/loader::{Loader}
 
-# The hosted `Iyi.relative_filename` (util.cr:4): the file with the working directory and its separator taken
+# The hosted `Iyi.relative_filename` (util.cr:4): the file with the working directory (Loader.working_dir) and its separator taken
 # off the front. A file outside the directory, or one that only starts with its text, keeps its full path. Both
 # are spelled as the host spells them (`host_filename`), and the separator is one of the host's
 # (`Path::SEPARATORS`): `/`, and on a Windows host `\` as well.
 pub def relative_filename(filename : String) : String
-  cwd = Program.cwd
+  cwd = Loader.working_dir
   windows = windows_host?
   spelled = host_filename(filename, windows)
   return spelled unless cwd.is_a?(String)

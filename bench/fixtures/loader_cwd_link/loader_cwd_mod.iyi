@@ -1,0 +1,4 @@
+module loader_cwd_mod
+
+# Imported and required by bench/fixtures/loader_cwd_link.iyi: its code runs once.
+puts "M"

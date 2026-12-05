@@ -7160,16 +7160,17 @@ pub class TopLevelVisitor < Visitor
     type.to_s
   end
 
-  # A source file's name as hosted holds it, File.expand_path's: joined to the working directory, then collapsed.
+  # A source file's name as hosted holds it, File.expand_path's: joined to the working directory (Loader.working_dir),
+  # then collapsed.
   def self.expanded_source(filename : String) : String
-    Loader.collapse(Loader.absolute(filename, Program.cwd))
+    Loader.collapse(Loader.absolute(filename, Loader.working_dir))
   end
 
   # An expanded name with the working directory and its separator taken off its front (hosted Iyi.relative_filename),
   # spelled as the host spells it.
   def self.relative_source(file : String) : String
     spelled = TopLevelVisitor.host_spelling(file)
-    if cwd = Program.cwd
+    if cwd = Loader.working_dir
       base = TopLevelVisitor.host_spelling(Loader.collapse(cwd))
       if spelled.starts_with?(base)
         rest = spelled[base.size, spelled.size - base.size]

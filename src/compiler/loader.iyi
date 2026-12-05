@@ -13,6 +13,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Require, Call, StringLiteral, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
 import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger}
 import compiler/macros/engine::{MacroEngine}
+import std/file
 
 lib LibC
   fun exit(status : Int32) : NoReturn
@@ -225,7 +226,7 @@ pub class Loader
     @order = [] of String
     @import_stack = [] of String
     @spellings = Hash(String, String).new
-    @working_dir = Program.cwd
+    @working_dir = Loader.working_dir
     @header_root = nil
 
     cleaned_root = Loader.collapse(Loader.clean_path(root_file))
@@ -501,6 +502,20 @@ pub class Loader
     else
       a + "/" + b
     end
+  end
+
+  # The working directory as hosted reads it, Dir.current (crystal/system/unix/dir.cr): PWD when it is absolute and is
+  # the same file as `.`, so a directory reached through a symbolic link keeps the spelling the shell gave it; getcwd
+  # otherwise, and always on Windows, which has no such rule. Hosted joins a relative file name to it (File.expand_path)
+  # and takes it off a name's front (Iyi.relative_filename), so a relative root and an absolute IYI_PATH entry spelled
+  # through the link name one file. Nil when the directory cannot be read.
+  def self.working_dir : String?
+    {% unless flag?(:win32) %}
+      if pwd = Program.env("PWD")
+        return pwd if pwd.starts_with?('/') && File.same?(pwd, ".")
+      end
+    {% end %}
+    Program.cwd
   end
 
   # *path* joined to *dir* unless it is absolute, as hosted File.expand_path reads a relative name against the working

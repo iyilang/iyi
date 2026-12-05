@@ -1,0 +1,44 @@
+# `new` with named arguments on a lib's struct or union is hosted check_special_new_call
+# (main_visitor.cr:1859-1875, 1949-1985): the call becomes `temp = T.new`, one field setter per named
+# argument in the written order, then `temp`; the setters of a union all write the one storage.
+# std/socket's Windows code builds its WSABUF and WSAPOLLFD so; a lib struct has no `new` that takes
+# arguments.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+lib LibNet
+  struct Buf
+    len : Int32
+    buf : UInt8*
+  end
+
+  struct PollFd
+    fd : UInt64
+    events : Int16
+    revents : Int16
+  end
+
+  union Word
+    i : Int32
+    f : Float32
+  end
+end
+
+def describe(len : Int32, buf : UInt8*) : LibNet::Buf
+  LibNet::Buf.new(len: len &+ 1, buf: buf)
+end
+
+def poll(fd : UInt64) : LibNet::PollFd
+  LibNet::PollFd.new(revents: 0_i16, fd: fd, events: 0x0100_i16)
+end
+
+byte = 3_u8
+b = describe(6, pointerof(byte))
+q = poll(5_u64)
+w = LibNet::Word.new(f: 1.5_f32, i: 9)
+LibC.exit(b.len == 7 && q.fd == 5_u64 && q.events == 256_i16 && q.revents == 0_i16 && w.i == 9 ? 0 : 1)

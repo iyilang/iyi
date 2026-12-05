@@ -1478,7 +1478,8 @@ pub class Generic < ASTNode
     None
     Question
     Bang
-    Bracket # T[N], StaticArray(T, N) as written
+    Bracket  # T[N], StaticArray(T, N) as written
+    Asterisk # T*, Pointer(T) as written
   end
 
   property name : ASTNode
@@ -3606,6 +3607,9 @@ pub class Def < ASTNode
   property no_inline : Bool = false
   property always_inline : Bool = false
   property share_annotated : Bool = false
+  # `@[Raises]` (hosted semantic/ast.cr 169, set by top_level_visitor.cr 3159): a call to the def is invoked inside
+  # an MSVC handler's body (lower/helpers.iyi def_raises?).
+  property raises : Bool = false
   # `@[NoPreempt]` (hosted Program#no_preempt_annotation, read by `iyi_preemptible?` and the inlining of a block call):
   # no loop of this def gives its worker up.
   property no_preempt : Bool = false
@@ -3694,6 +3698,7 @@ pub class Def < ASTNode
     d.no_inline = @no_inline
     d.always_inline = @always_inline
     d.share_annotated = @share_annotated
+    d.raises = @raises
     d.no_preempt = @no_preempt
     # Hosted syntax Def#clone_without_location does not copy previous or next.
     # The semantic reopening copies previous only; iyi cannot reopen that class.

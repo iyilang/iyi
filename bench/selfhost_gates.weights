@@ -80,7 +80,7 @@ selfhost_llvm_exercise                       9     # linux 9 (n=8); darwin 12 (n
 selfhost_lower_asm_exercise                  89    # linux 89 (n=8); darwin 26 (n=4); windows 145 (n=6)
 selfhost_lower_calls_exercise                2810  # linux 2810 (n=8); darwin 1065 (n=6); windows 4599 (n=6)
 selfhost_lower_cast_exercise                 815   # linux 815 (n=8); darwin 170 (n=4); windows 1157 (n=6)
-selfhost_lower_closure_exercise              580   # linux 580 (n=8); darwin 195 (n=5); windows 934 (n=1); other samples failed on Windows
+selfhost_lower_closure_exercise              580   # linux 580 (n=8); darwin 195 (n=5); windows 934 (n=1); other samples failed on Windows, before train4 took the gate off the known-failure list there (its row recorded 466 s, local, not a CI run)
 selfhost_lower_core_exercise                 3847  # linux 3847 (n=7); darwin 1187 (n=5); windows 6684 (n=6)
 selfhost_lower_ensure_exercise               275   # linux 275 (n=8); darwin 68 (n=5); windows 396 (n=6)
 selfhost_lower_gc_barrier_exercise           54    # linux 54 (n=8); darwin 21 (n=5); windows 93 (n=6)
@@ -94,7 +94,7 @@ selfhost_macros_exercise                     749   # linux 749 (n=8); darwin 350
 selfhost_native_process_exercise             81    # linux 81 (n=8); darwin 51 (n=5); windows 131 (n=6)
 selfhost_normalizer_exercise                 73    # linux 73 (n=8); darwin 34 (n=5); windows 134 (n=6)
 selfhost_parser_exercise                     563   # linux 563 (n=8); darwin 217 (n=5); windows 699 (n=6)
-selfhost_pipeline_exercise                   1542  # linux 1542 (n=7); darwin 1208 (n=6); windows 2285 (n=1); other samples failed on Windows
+selfhost_pipeline_exercise                   1542  # linux 1542 (n=7); darwin 1208 (n=6); windows 2285 (n=1); other samples failed on Windows, before train4 took the gate off the known-failure list there
 selfhost_platform_exercise                   70    # linux 70 (n=8); darwin 31 (n=6); windows 97 (n=6)
 selfhost_prelude_exercise                    39    # linux 39 (n=8); darwin 17 (n=5); windows 94 (n=6)
 selfhost_prelude_whole_exercise              21    # linux 21 (n=8); darwin 9 (n=5); windows 37 (n=6)

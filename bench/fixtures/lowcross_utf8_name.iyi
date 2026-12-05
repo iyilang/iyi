@@ -1,0 +1,10 @@
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+# A def name with a non-ASCII letter: LLVM writes its UTF-8 bytes as `\C3\A9` in the quoted symbol, each one byte.
+def café(x : Int32) : Int32
+  x &+ 1
+end
+
+LibC.exit(café(6) &- 7)

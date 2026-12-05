@@ -524,6 +524,28 @@ check_wrong_arity_diverge() {
   [ "$actual" = "$expected" ]
 }
 
+# check_err_text_diverge NAME: decisive (1) when the mutant refuses bench/fixtures/NAME.iyi with other text than
+# hosted's, read as section 4 reads both (expression mode first, then declarations).
+check_err_text_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-error$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  local fixture="$REPO/bench/fixtures/$1.iyi"
+  local expected actual
+  expected=$("$WORK/dump_hosted$EXE" "$(native_path "$fixture")" --expr 2>&1 | grep "^ERROR:" | head -1 | sed 's/^ERROR: //')
+  "$WORK/mut-error$EXE" "$(native_path "$fixture")" --expr > "$WORK/mut-error.out" 2>&1
+  actual=$(grep "iyi: panic:" "$WORK/mut-error.out" | head -1 | sed 's/.*iyi: panic: //')
+  if [ -z "$actual" ]; then
+    "$WORK/mut-error$EXE" "$(native_path "$fixture")" > "$WORK/mut-error.out" 2>&1
+    actual=$(grep "iyi: panic:" "$WORK/mut-error.out" | head -1 | sed 's/.*iyi: panic: //')
+  fi
+  [ -n "$expected" ] && [ -n "$actual" ] || return 0
+  [ "$actual" = "$expected" ] && return 0
+  echo "decisive: $1: refused with \"$actual\", hosted \"$expected\""
+  return 1
+}
+
 check_declaration_order_diverge() {
   if ! "$IYI" build -o "$WORK_NATIVE/mut-order$EXE" "$REPO_NATIVE/bench/selfhost_semantic_declarations_exercise.iyi" >/dev/null 2>&1; then
     echo "INVALID MUTANT: visitor driver did not build"
@@ -581,10 +603,13 @@ check_enum_errors_diverge() {
 # `private`, or left unmarked in a module unit, which the unit's own words name (R-2), from inside the unit
 # (sem_err_unexported_path_macro) or from a file that imports it (pathmacro_unit/main.iyi). The path may be an alias
 # (sem_err_alias_path_macro) and the macro an included module's (sem_err_included_path_macro). The top-level pass
-# refuses a statement (the sem_err_ fixtures, also in section 4) and the typing a call in a def body
-# (pathmacro_*_in_def, whose hosted dump begins with the "instantiating 'run()'" trace line, so the message compared
-# is the one the hosted build prints). path_macro_errors_agree DRIVER: 0 when the driver refuses every fixture with
-# the hosted message, 1 when it accepts one or words it otherwise, 2 when hosted accepts one.
+# refuses those statements; a path macro it did not expand, because the type or its macro is declared below the
+# statement, the main pass refuses as a macro defined later (hosted semantic_visitor.cr:2117-2122): beside a class
+# method of its name (sem_err_late_path_macro), in a reopening after the def (sem_err_reopened_path_macro) or in a
+# parent's (sem_err_inherited_late_path_macro). The sem_err_ fixtures are also in section 4. The typing refuses a call
+# in a def body (pathmacro_*_in_def, whose hosted dump begins with the "instantiating 'run()'" trace line, so the
+# message compared is the one the hosted build prints). path_macro_errors_agree DRIVER: 0 when the driver refuses
+# every fixture with the hosted message, 1 when it accepts one or words it otherwise, 2 when hosted accepts one.
 path_macro_errors_agree() {
   local fixture expected actual
   for fixture in "$REPO"/bench/fixtures/sem_err_*_path_macro.iyi "$REPO"/bench/fixtures/pathmacro_*_in_def.iyi "$REPO"/bench/fixtures/pathmacro_unit/main.iyi; do
@@ -1111,6 +1136,45 @@ prove_mutation "a class variable no guess reads is declared from its value's typ
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# sem_err_cvar_subclass_assign: a subclass's guessed class variable whose type does not implement the superclass's
+# is refused as hosted's check_class_var_errors, "already defined as Int32 in Base".
+prove_mutation "a subclass's class variable of another type than its superclass's is accepted" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      check_class_var_ancestors(og.owner, name, var, false)" \
+  "      nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# sem_err_cvar_nearest_ancestor: the refusal names the nearest ancestor that has the variable, Mid, which holds its
+# own copy of Base's in hosted, not Base that declares it.
+prove_mutation "a class variable's refusal names the ancestor that declares it, not the nearest one" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "    ancestor_var = inherited_class_var?(ancestor, name)" \
+  "    ancestor_var = ancestor.class_vars[name]?" \
+  -- check_err_text_diverge sem_err_cvar_nearest_ancestor || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# sem_err_cvar_subclass_declared: a declared subclass class variable is checked against its ancestors too.
+prove_mutation "a declared subclass class variable of another type than its superclass's is accepted" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      check_class_var_ancestors(dc.owner, dc.name, var, true)" \
+  "      nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# sem_err_cvar_imported_subclass: an imported file's declared class variables, declared when the main pass starts,
+# are checked against their ancestors there.
+prove_mutation "an imported file's declared class variables are not checked against their ancestors" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "      check_class_var_ancestors(dc.owner, dc.name, dc.owner.class_vars[dc.name], true)" \
+  "      nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# sem_err_cvar_subclass_declared_wider: a declared class variable keeps its written type, Int32, where the
+# superclass's Int32? would widen it.
+prove_mutation "a declared class variable takes its ancestor's wider type" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      if declared && !ancestor_var.type.implements?(written)" \
+  "      if false" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "recursive struct check cycle detection is bypassed" "$SEM_REC" \
   "if target.full_name == current.full_name" \
   "if false && target.full_name == current.full_name" \
@@ -1397,6 +1461,21 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a call outside the unit is refused in the words for one inside it" "$SEM" \
   "    return false if current.is_a?(SemanticProgram)" \
   "    return true if current.is_a?(SemanticProgram)" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A `Foo.mac` statement the top-level pass read before Foo or its macro was declared (sem_err_late_path_macro,
+# sem_err_reopened_path_macro, sem_err_inherited_late_path_macro) is refused by the main pass: without the record the
+# main pass expands the macro, and without the check it expands it though the record is there.
+prove_mutation "the top-level pass does not record a path call it expands no macro for" "$SEM" \
+  "    @program.late_macro_calls[node] = @current_type if node.obj.nil? || node.obj.is_a?(Path)" \
+  "    @program.late_macro_calls[node] = @current_type if node.obj.nil?" \
+  -- check_path_macro_errors_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the typing expands a path macro defined after its top-level call" "$SEM_MAIN" \
+  "          if @program.late_macro_calls.has_key?(node)" \
+  "          if false" \
   -- check_path_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

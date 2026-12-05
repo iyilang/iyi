@@ -2,6 +2,7 @@
 # Once listed here, a file's continued parity is required.
 bench/fixtures/aggregate_cvar_atomic.iyi
 bench/fixtures/backend_select_exit.iyi
+bench/fixtures/bodies_block_call_rebind.iyi
 bench/fixtures/bodies_capture_wildcard.iyi
 bench/fixtures/bodies_const_owner_lib.iyi
 bench/fixtures/bodies_cycle_helper.iyi
@@ -14,6 +15,8 @@ bench/fixtures/bodies_digest_leaf_bad.iyi
 bench/fixtures/bodies_digest_reach_helper.iyi
 bench/fixtures/bodies_enum_primitive.iyi
 bench/fixtures/bodies_external_var_address.iyi
+bench/fixtures/bodies_if_restore.iyi
+bench/fixtures/bodies_isa_filter_match.iyi
 bench/fixtures/bodies_magic_splat.iyi
 bench/fixtures/bodies_pointer_function_call.iyi
 bench/fixtures/bodies_proc_decl_compatible.iyi
@@ -305,6 +308,7 @@ bench/fixtures/lowcall_struct_self.iyi
 bench/fixtures/lowcall_struct_value.iyi
 bench/fixtures/lowcall_super.iyi
 bench/fixtures/lowcall_types.iyi
+bench/fixtures/lowcall_union_restriction_overload.iyi
 bench/fixtures/lowcall_untyped_dead_locals.iyi
 bench/fixtures/lowcall_while_next_flow.iyi
 bench/fixtures/lowcallinfer_explicit_struct.iyi

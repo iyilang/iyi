@@ -2020,12 +2020,14 @@ prove_mutation "named arguments lose written order" "$REPO/src/compiler/semantic
   '      named.each { |arg| arguments << arg.value }' '      named.reverse_each { |arg| arguments << arg.value }' -- lower_calls_check '^lower: visit\(downcast Int32 to Bool \(hosted cast\.cr downcast_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_named_arg || status=1
 prove_mutation "generic bindings ignore matched argument types" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          call_arg_type = matched[index] if index < matched.size' '          call_arg_type = matched[index] if false' -- lower_calls_check '^undefined constant T$' lowcall_named_generic_widen refuse_port 5 || status=1
+# A widening cast of the literal folds to the same constant (the builder folds as hosted's does), so these keep the
+# literal's own type instead of the parameter's.
 prove_mutation "numeric arguments ignore their matched type" "$REPO/src/compiler/lower/call.iyi" \
   '      converted = lib_number_value(low, arg_node.as(NumberLiteral), target_type)' \
-  '      converted = downcast(low, passed, target_type, at, true)' -- lower_calls_check || status=1
+  '      converted = lib_number_value(low, arg_node.as(NumberLiteral), at)' -- lower_calls_check || status=1
 prove_mutation "dispatched numeric arguments ignore their matched type" "$REPO/src/compiler/lower/call.iyi" \
   '          passed = lib_number_value(low, arguments[i].as(NumberLiteral), params[i])' \
-  '          passed = downcast(low, passed, params[i], arg_types[i], true)' -- lower_calls_check || status=1
+  '          passed = lib_number_value(low, arguments[i].as(NumberLiteral), arg_types[i])' -- lower_calls_check || status=1
 # With call-site splats expanded during typing, a typing pass that writes its argument list back over the written one
 # is first seen at the splat fixture: lowering gets the expansion where the splat was written.
 prove_mutation "typing mutates the written argument list" "$REPO/src/compiler/semantic/main_visitor.iyi" \

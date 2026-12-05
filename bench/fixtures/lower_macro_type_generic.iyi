@@ -1,0 +1,49 @@
+# A macro def reached through a virtual call on a generic instance's family (hosted method_lookup.cr 526-569):
+# Box(Int32) below a plain Base, and GKid(Int32) below Gen(Int32), have no `width` of their own, so each gets a copy
+# put on its generic type (Box, GKid; method_lookup.cr 553-556), where any instance's lookup finds it: `width` is the
+# size of the receiver's own name. The marks are 4 (Base), 10 (Box(Int32) through Base+), 10 (Gen(Int32) through
+# Gen(Int32)+), 11 (GKid(Int32) through Gen(Int32)+), 12 (a concrete GKid(UInt16), after the copy is on GKid):
+# 410101112 & 255 = 120 (bench/selfhost_pipeline_exercise.sh, section 4k).
+@[Unsafe("the C entry takes argc and argv, which the compiler does not check")]
+class Base
+  def width : Int32
+    {{ @type.name.size }}
+  end
+end
+
+class Box(T) < Base
+end
+
+class Gen(T)
+  def width : Int32
+    {{ @type.name.size }}
+  end
+end
+
+class GKid(T) < Gen(T)
+end
+
+def any_base(first : Bool) : Base
+  if first
+    Base.new
+  else
+    Box(Int32).new
+  end
+end
+
+def any_gen(first : Bool) : Gen(Int32)
+  if first
+    Gen(Int32).new
+  else
+    GKid(Int32).new
+  end
+end
+
+fun main(argc : Int32, argv : UInt8**) : Int32
+  digits = any_base(true).width
+  digits = digits &* 100 &+ any_base(false).width
+  digits = digits &* 100 &+ any_gen(true).width
+  digits = digits &* 100 &+ any_gen(false).width
+  digits = digits &* 100 &+ GKid(UInt16).new.width
+  digits
+end

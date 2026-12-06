@@ -1,0 +1,15 @@
+# A subclass declares a class variable its superclass declares with another type. Hosted checks declared class
+# variables against their ancestors too (check_class_var_errors): "already defined as Int32 in Base".
+class Base
+  @@v : Int32 = 1
+
+  def self.v
+    @@v
+  end
+end
+
+class Sub < Base
+  @@v : Bool = true
+end
+
+Base.v

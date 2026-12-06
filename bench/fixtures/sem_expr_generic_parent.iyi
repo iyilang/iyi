@@ -1,0 +1,25 @@
+class SemGpCell(T)
+  def initialize(@value : T)
+  end
+
+  def value : T
+    @value
+  end
+
+  def put(x : T)
+    x
+  end
+end
+
+class SemGpFixed < SemGpCell(Int32)
+  def put(x : Int32)
+    super(x)
+  end
+end
+
+class SemGpRen(U) < SemGpCell(U)
+end
+
+SemGpFixed.new(9).value
+SemGpFixed.new(1).put(2)
+SemGpRen(Int32).new(7).value

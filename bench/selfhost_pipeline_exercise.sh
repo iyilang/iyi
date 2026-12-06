@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # The typed pipeline, one program at a time (SPEC 2.1, S3): the tool built from source with
 # `--pipeline typed` (src/compiler/compiler.iyi `compile_typed`, src/compiler/lower/program.iyi),
-# measured against the hosted compiler on the fixtures the four lowering gates read.
+# measured against the hosted compiler on the fixtures the four lowering gates read, and on the
+# programs of more than one unit (lowunit_*), which only this pipeline assembles: an imported unit's
+# code runs in the program, and the lowering gates read one file.
 #
-# For each fixture (bench/fixtures/lower_*, lowcall_*, lowprim_*, lowglob_*):
+# For each fixture (bench/fixtures/lower_*, lowcall_*, lowprim_*, lowglob_*, lowunit_*):
 #   - the tool runs with --probe-phase and reaches a phase: parse, declarations, bodies, lower,
 #     verify, native, link. A refusal names its phase on stdout and exits 1 with no output file.
 #   - a fixture that reaches link is run; its stdout and exit status must equal the hosted
@@ -224,7 +226,7 @@ refused=0
 failed=0
 total=0
 fixtures=""
-for g in lower_ lowcall_ lowprim_ lowglob_; do
+for g in lower_ lowcall_ lowprim_ lowglob_ lowunit_; do
   for f in "$REPO"/bench/fixtures/${g}*.iyi; do
     [ "$(basename "$f")" = "lowglob_cvar_lazy_ir.iyi" ] && continue # Structural IR fixture, not a standalone program.
     [ -f "$f" ] && fixtures="$fixtures $f"
@@ -295,6 +297,36 @@ for fixture in $fixtures; do
   fi
 done
 echo "  fixtures: $run_equal run-equal of $total, $refused refused with no output, $failed failed"
+
+echo
+echo "== 2b. A float to a 128-bit integer: the hosted build's answers are compiler-rt's"
+# bench/fixtures/fixint128/values.iyi exits with the number of the first of its 50 conversions whose answer is not
+# compiler-rt's. On Linux and darwin LLVM calls compiler-rt (or libgcc) for each, which is what the expected values
+# were measured against; an MSVC link has neither, and the conversion is the module's own `__iyi_fix*ti`
+# (codegen/primitives.cr, iyi_fixint_fun), so on Windows this is what holds that copy to compiler-rt.
+fixint_check() {
+  local fixint_status
+  if ! IYI_PATH="$REPO_NATIVE/src" "$IYI" build --prelude empty -o "$WORK_NATIVE/fixint128$EXE" "$(native_path "$REPO/bench/fixtures/fixint128/values.iyi")" > "$WORK/fixint128.log" 2>&1; then
+    echo "  INVALID: the hosted compiler does not build bench/fixtures/fixint128/values.iyi"
+    cat "$WORK/fixint128.log"
+    return 2
+  fi
+  "$WORK/fixint128$EXE" > /dev/null 2>&1
+  fixint_status=$?
+  if [ "$fixint_status" -ne 0 ]; then
+    echo "  conversion $fixint_status of bench/fixtures/fixint128/values.iyi is not compiler-rt's answer"
+    return 1
+  fi
+}
+if fixint_check; then
+  echo "  50 conversions, checked and saturating, from Float32 and Float64: every answer is compiler-rt's"
+  # The program's answer is what the section reads: one expected value moved off compiler-rt's must fail it.
+  prove_mutation "a conversion's answer is not compared with compiler-rt's" "$REPO/bench/fixtures/fixint128/values.iyi" \
+    'expect(1, d_chk_i(1.5) == 1_i128)' 'expect(1, d_chk_i(1.5) == 2_i128)' -- fixint_check || status=1
+else
+  echo "  FAIL: the hosted build's 128-bit conversions are not compiler-rt's"
+  status=1
+fi
 
 echo
 echo "== 3. The prelude programs and the compiler's own tools: the phase each reaches"
@@ -1035,6 +1067,62 @@ else
   status=1
 fi
 
+echo "== 4h3. A type's initialisers run where the type is written, in the entry and in an imported unit"
+# Hosted visits a class or a module where it is written (codegen.cr visit(ClassDef)) and splices each imported unit's
+# whole tree (semantic.cr splice_iyi_module_initialisers): the constants, class variables and calls of a type's body
+# run in the order written, among the code around it. The typed pipeline hoists a type's declarations and keeps what
+# runs at its place (compiler.iyi class_parts, module_parts). lowglob_const_class_order nests classes and modules in
+# one file; lowunit_init_order imports two units, each with a class written after top-level constants (the order that
+# ran the class's constant first), and its own class's constant reads a constant of an imported unit (which the
+# hoisted class read before the unit's code ran, a read the empty prelude cannot make lazily). Each runs as hosted.
+class_order_check() {
+  local tool="$1" name="$2" out="$WORK/$2.order$EXE" rc=0 target=()
+  [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
+  rm -f "$out"
+  "$tool" "$REPO_NATIVE/bench/fixtures/$name.iyi" -o "$(native_path "$out")" --pipeline typed ${target[@]+"${target[@]}"} > "$WORK/$name.order.log" 2> "$WORK/$name.order.err" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "  INVALID: the typed pipeline did not build $name (exit $rc)" >&2
+    cat "$WORK/$name.order.log" "$WORK/$name.order.err" >&2
+    return 2
+  fi
+  [ -f "$out" ] || { echo "  INVALID: $name reported success without an executable" >&2; return 2; }
+  if ! hosted_fixture "$name" "$REPO/bench/fixtures/$name.iyi"; then
+    echo "  INVALID: the hosted compiler does not build $name" >&2
+    cat "$WORK/$name.hosted.log" >&2
+    return 2
+  fi
+  own_run_equal "$out" "$WORK/$name.hosted$EXE" "$name.order" && return 0
+  echo "  $name: $OWN_RUN; typed prints $(tr '\n' ' ' < "$WORK/$name.order.typed.out")and hosted $(tr '\n' ' ' < "$WORK/$name.order.hosted.out")"
+  return 1
+}
+class_order_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/class_order_tool" || return 2
+  class_order_check "$WORK/class_order_tool$EXE" "$1"
+}
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if class_order_check "$WORK/tool$EXE" lowglob_const_class_order && class_order_check "$WORK/tool$EXE" lowunit_init_order; then
+    echo "  lowglob_const_class_order prints $(tr '\n' ' ' < "$WORK/lowglob_const_class_order.order.typed.out")and lowunit_init_order $(tr '\n' ' ' < "$WORK/lowunit_init_order.order.typed.out")as hosted does"
+    prove_mutation "a class body's initialisers run before the program's code" "$COMPILER_SRC" \
+      '      if Compiler.runs_in_class_body?(child)' '      if false' -- class_order_mutation_check lowglob_const_class_order || status=1
+    prove_mutation "a class written in a module runs its initialisers before the module's own" "$COMPILER_SRC" \
+      $'        declarations.concat(annotations)\n        declarations << child unless Compiler.split_nested_type(child, declarations, runtime, flags, host_flags)' \
+      $'        declarations.concat(annotations)\n        declarations << child' -- class_order_mutation_check lowunit_init_order || status=1
+    prove_mutation "a class written at a file's top level runs its initialisers before the program's code" "$COMPILER_SRC" \
+      '          if parts[1].empty?' '          if true' -- class_order_mutation_check lowglob_const_class_order || status=1
+    prove_mutation "a constant a macro call writes in a class body runs before the program's code" "$COMPILER_SRC" \
+      '      elsif (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' \
+      '      elsif false && (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' -- class_order_mutation_check lowglob_const_class_order || status=1
+    prove_mutation "an annotated macro call in a class body runs what it writes before the program's code" "$COMPILER_SRC" \
+      '      elsif (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' \
+      '      elsif annotations.empty? && (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' -- class_order_mutation_check lowglob_const_class_order || status=1
+  else
+    echo "  FAIL: a type's initialisers do not run in hosted's order"
+    status=1
+  fi
+else
+  host_limited "selfhost_pipeline: the class-order fixtures run on macOS arm64 and x86_64 Linux only"
+fi
+
 echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables"
 # Each fixture runs as hosted runs it; its broken copy is refused by both compilers, with a message both
 # contain (hosted's sentence where the port writes the same one), so a fix that accepts too much is caught.
@@ -1597,7 +1685,7 @@ else
 fi
 # A macro defined below the top-level code that calls it is refused (hosted semantic_visitor.cr 2117-2122): each
 # fixture is refused by hosted, and in the port's bodies with hosted's sentence, and the port writes nothing.
-LATE_MACROS="pipeline_macro_later pipeline_macro_later_private pipeline_macro_later_array pipeline_macro_later_hash pipeline_macro_later_hkey pipeline_macro_later_wrap pipeline_macro_later_block"
+LATE_MACROS="pipeline_macro_later pipeline_macro_later_private pipeline_macro_later_array pipeline_macro_later_hash pipeline_macro_later_hkey pipeline_macro_later_wrap pipeline_macro_later_block pipeline_macro_later_path pipeline_macro_later_proc"
 # late_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE in its bodies with hosted's sentence ($WORK/FIXTURE.late.hosted)
 # and writes nothing; 1 when it writes the executable or says another sentence; 2 otherwise.
 late_refusal() {
@@ -1737,6 +1825,10 @@ if [ "$late_baseline" -eq 1 ]; then
   prove_mutation "the declaration pass does not read a top-level call's block" "$TOP_LEVEL_SRC" \
     '      accept_nested(block.body)' '      nil' \
     -- late_mutation pipeline_macro_later_block || status=1
+  # The same for a proc literal's body (hosted visit(ProcLiteral), top_level_visitor.cr 2659-2674).
+  prove_mutation "the declaration pass does not read a proc literal's body" "$TOP_LEVEL_SRC" \
+    '    accept_nested(node.def.body)' '    nil' \
+    -- late_mutation pipeline_macro_later_proc || status=1
 else
   echo "  INVALID: the macro-defined-later mutations have no passing baseline" >&2
   status=1
@@ -1768,6 +1860,184 @@ if [ "$r3_baseline" -eq 1 ]; then
 else
   echo "  INVALID: the R-3 mutations have no passing baseline" >&2
   status=1
+fi
+
+echo
+echo "== 4l. Classes under a generic instance read its type parameters through it"
+# A class written under a generic instance (`class Fixed < Cell(Int32)`, `class Ren(U) < Cell(U)`) has the instance
+# among its parents, and a def of the generic reached through it reads `T` there (hosted path_lookup.cr 159-162,
+# method_lookup.cr 93): the `new` the class is given, the parent's defs, `super`, a virtual call over the instance's
+# subclasses. Each fixture runs as hosted's build does, with the hosted exit status written in the fixture.
+GENERIC_PARENT_RUNS="lower_generic_parent_fixed:33 lower_generic_parent_renamed:18 lower_generic_parent_inherited:28 lower_generic_parent_super:7 lower_generic_parent_virtual:28 lower_generic_parent_wrap:21 lower_generic_parent_grand:75 gparent_virtual_cast:19 lower_generic_parent_dispatch:35 gparent_new_walk:10"
+# Refused as hosted refuses them: a name the defining generic class does not bind (`U` of its subclass B(U)) is
+# undefined in its def, in sizeof and in a proc parameter.
+GENERIC_PARENT_REFUSALS="gparent_undefined gparent_undefined_proc"
+# generic_parent_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE for this host and it exits STATUS; 1 when the
+# tool refuses it (a refusal or an error that names what it could not type, and no executable) or the program exits
+# with another status; 2 when either fails another way.
+generic_parent_run() {
+  local tool="$1" fixture="$2" want="$3" rc=0 said
+  rm -f "$WORK/$fixture.gp$EXE"
+  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.gp$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+    --pipeline typed --probe-phase > "$WORK/$fixture.gp.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    said=$(grep -m1 -E '^(iyi-compile-native|Error): ' "$WORK/$fixture.gp.log")
+    if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$fixture.gp$EXE" ] && [ -n "$said" ]; then
+      echo "decisive: $fixture refused: $(echo "$said" | cut -c1-160)"
+      return 1
+    fi
+    return 2
+  fi
+  run_fixture "$WORK/$fixture.gp$EXE" "$fixture.gp" || return 2
+  [ "$RUN_KIND" = exit ] || return 2
+  [ "$RUN_STATUS" = "$want" ] && return 0
+  echo "decisive: $fixture exits $RUN_STATUS, hosted's status is $want"
+  return 1
+}
+# generic_parent_mutation FIXTURE STATUS: generic_parent_run with the tool rebuilt from the patched source.
+generic_parent_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/gp_tool" || return 2
+  generic_parent_run "$WORK/gp_tool$EXE" "$1" "$2"
+}
+# generic_parent_refused TOOL FIXTURE: 0 when TOOL refuses FIXTURE with the message hosted's build gives; 1 when it
+# builds it or words the refusal otherwise; 2 when hosted builds it.
+generic_parent_refused() {
+  local tool="$1" fixture="$2" expected actual
+  expected=$("$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gpr.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" 2>&1 | grep -m1 '^Error: ' | sed 's/^Error: //')
+  [ -n "$expected" ] || { echo "INVALID: the hosted build accepts $fixture"; return 2; }
+  rm -f "$WORK/$fixture.gpr$EXE"
+  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.gpr$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+    --pipeline typed --probe-phase > "$WORK/$fixture.gpr.log" 2>&1
+  actual=$(grep -m1 -E '^(iyi-compile-native|Error): ' "$WORK/$fixture.gpr.log" | sed -E 's/^Error: //; s/^iyi-compile-native: [a-z_]+: //')
+  if [ -e "$WORK/$fixture.gpr$EXE" ] || [ "$actual" != "$expected" ]; then
+    echo "decisive: $fixture: expected '$expected', the tool gave '${actual:-no refusal}'"
+    return 1
+  fi
+  return 0
+}
+generic_parent_refused_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/gp_tool" || return 2
+  generic_parent_refused "$WORK/gp_tool$EXE" "$1"
+}
+generic_parent_baseline=0
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  generic_parent_baseline=1
+  for pair in $GENERIC_PARENT_RUNS; do
+    fixture="${pair%%:*}"
+    want="${pair##*:}"
+    if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gp.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.gp.hosted.log" 2>&1 ||
+       ! run_fixture "$WORK/$fixture.gp.hosted$EXE" "$fixture.gp.hosted" || [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != "$want" ]; then
+      echo "  FAIL: the hosted build of $fixture does not exit $want ($RUN_KIND $RUN_STATUS)"
+      cat "$WORK/$fixture.gp.hosted.log"
+      status=1; generic_parent_baseline=0; continue
+    fi
+    rc=0; generic_parent_run "$WORK/tool$EXE" "$fixture" "$want" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "  $fixture exits $want, as hosted"
+    else
+      echo "  FAIL: $fixture does not exit $want as hosted does (rc $rc)"
+      cat "$WORK/$fixture.gp.log"
+      status=1; generic_parent_baseline=0
+    fi
+  done
+  for fixture in $GENERIC_PARENT_REFUSALS; do
+    rc=0; generic_parent_refused "$WORK/tool$EXE" "$fixture" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "  $fixture is refused as hosted refuses it"
+    else
+      echo "  FAIL: $fixture is not refused as hosted refuses it (rc $rc)"
+      status=1; generic_parent_baseline=0
+    fi
+  done
+else
+  host_limited "selfhost_pipeline: the generic-parent programs run on macOS arm64 and Linux x86_64 only"
+fi
+SEMANTIC_MAIN_SRC="$REPO/src/compiler/semantic/main_visitor.iyi"
+RESTRICTIONS_SRC="$REPO/src/compiler/semantic/restrictions.iyi"
+if [ "$generic_parent_baseline" -eq 1 ]; then
+  # The non-generic class keeps the bare generic as its superclass: K's own `h : T` is refused as `T`.
+  prove_mutation "a non-generic class under a generic instance keeps the bare generic as its superclass" "$TOP_LEVEL_SRC" \
+    '      if node.superclass.is_a?(Generic) && @program.merge_hook.nil?' \
+    '      if type.is_a?(GenericClassType) && node.superclass.is_a?(Generic) && @program.merge_hook.nil?' \
+    -- generic_parent_mutation lower_generic_parent_inherited 28 || status=1
+  # Cell's initialize, called from the `new` Fixed was given, reads `T` in Cell and refuses Int32.
+  prove_mutation "a parent generic's def reads its type parameters unbound" "$RESTRICTIONS_SRC" \
+    '    ArgRestriction.ancestor_instance(receiver, declared, Set(UInt64).new)' '    nil' \
+    -- generic_parent_mutation lower_generic_parent_fixed 33 || status=1
+  # SizeA(T)'s defs on a SizeC read `T` lexically in SizeA, unbound.
+  prove_mutation "a parent generic's body reads its type parameters by name in the receiver" "$SEMANTIC_MAIN_SRC" \
+    '        return ArgRestriction.defining_instance(defining, owner)' '        return nil' \
+    -- generic_parent_mutation lower_generic_parent_grand 75 || status=1
+  prove_mutation "super does not read a generic instance ancestor's defs" "$SEMANTIC_MAIN_SRC" \
+    '      return generic.as(ModuleType) if generic.is_a?(ModuleType)' '      return nil' \
+    -- generic_parent_mutation lower_generic_parent_super 7 || status=1
+  # Under a virtual receiver the instance binds nothing and its generic is not the body's scope: each is refused
+  # (`T`, `Inner`). A restriction or declared local over the virtual receiver binds through its instance
+  # (restrictions.iyi lookup_bound; lower_generic_parent_dispatch below).
+  prove_mutation "a virtual receiver's generic instance does not bind the body's type parameters" "$SEMANTIC_MAIN_SRC" \
+    $'    if o.is_a?(VirtualType)\n      o = o.as(VirtualType).base_type\n    end\n' '' \
+    -- generic_parent_mutation lower_generic_parent_virtual 28 || status=1
+  prove_mutation "a virtual receiver's body keeps the caller's scope" "$SEMANTIC_MAIN_SRC" \
+    $'    if owner.is_a?(VirtualType)\n      owner = owner.as(VirtualType).base_type\n    end\n' '' \
+    -- generic_parent_mutation lower_generic_parent_virtual 28 || status=1
+  # SizeA(T)'s defs on a SizeC (< SizeB(Int16) < SizeA(Int64)) read `T` as SizeB's Int16, the nearest ancestor
+  # answering `T`: sizes 2, `is_a?` and `when` take the other branch.
+  prove_mutation "a generic grandparent's def reads its type parameter from the nearest ancestor answering it" "$SEMANTIC_MAIN_SRC" \
+    '    inherited_instance = inherited_body_instance(@scope)' '    inherited_instance = inherited_body_instance(nil)' \
+    -- generic_parent_mutation lower_generic_parent_grand 75 || status=1
+  # SizeP(T)#g typed for a SizeK reads SizeK's Inner and LIMIT (22) instead of SizeP's (11).
+  prove_mutation "an inherited generic def resolves nested types and constants in the receiver" "$SEMANTIC_MAIN_SRC" \
+    '    if inherited = ArgRestriction.defining_instance(owner, rec_type)' '    if inherited = ArgRestriction.defining_instance(owner, nil)' \
+    -- generic_parent_mutation lower_generic_parent_grand 75 || status=1
+  # `calc(x : T)` over DispGen(Int32)+ reads `T` unbound and refuses the Int32 argument.
+  prove_mutation "a virtual generic receiver does not bind a restriction's type parameters" "$RESTRICTIONS_SRC" \
+    '      binding = binding.as(VirtualType).base_type' '      binding = owner' \
+    -- generic_parent_mutation lower_generic_parent_dispatch 35 || status=1
+  # DispShape(Int32) is not abstract: its abstract `area` alone covers nothing and the call is refused.
+  prove_mutation "a generic class instance is not abstract when its generic is" "$REPO/src/compiler/types/types.iyi" \
+    '    @generic_type.abstract?' '    false' \
+    -- generic_parent_mutation lower_generic_parent_dispatch 35 || status=1
+  # NwExt's metaclass walks NwExtend first and stops at its `new(a, b)`; NwKid's never reaches NwMake's `self.new`.
+  prove_mutation "a new is looked up in the metaclass's own parents" "$REPO/src/compiler/semantic/method_lookup.iyi" \
+    '    return parents_of(type) if name != "new"' '    return parents_of(type)' \
+    -- generic_parent_mutation gparent_new_walk 10 || status=1
+elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  echo "  INVALID: the generic-parent mutations have no passing baseline" >&2
+  status=1
+fi
+
+echo
+echo "== 4m. Generic class instances merge as hosted"
+# Two values of classes under one generic instance merge into the instance's virtual type (hosted type_merge.cr
+# least_common_ancestor): a generic class instance is as deep as its generic class (hosted GenericClassInstanceType
+# delegates depth to it), so `GKid(Int32)` (`GKid(T) < Gen(T)`) and `Box(Int32)` (`Box(T) < Base`) walk up to
+# `Gen(Int32)` and `Base`, and `Plain < Gen(Int32)` walks up to the instance. Before the port read depth this way and
+# held Plain's superclass as the instance (generic-parent), the three of lower_generic_merge_three merged into a union
+# holding the bare generic Gen, and its executable died with an illegal instruction. The depth rule itself is proved
+# by the lower_core gate (lower_generic_merge_box): at run time a union of the two dispatches to the same defs as the
+# virtual type, so no run here tells them apart (a depth-0 mutant ran lower_generic_merge_three as hosted).
+GENERIC_MERGE_RUNS="lower_generic_merge_kid:21 lower_generic_merge_plain:31 lower_generic_merge_box:41 lower_generic_merge_three:21"
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for pair in $GENERIC_MERGE_RUNS; do
+    fixture="${pair%%:*}"
+    want="${pair##*:}"
+    if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gp.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.gp.hosted.log" 2>&1 ||
+       ! run_fixture "$WORK/$fixture.gp.hosted$EXE" "$fixture.gp.hosted" || [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != "$want" ]; then
+      echo "  FAIL: the hosted build of $fixture does not exit $want ($RUN_KIND $RUN_STATUS)"
+      cat "$WORK/$fixture.gp.hosted.log"
+      status=1; continue
+    fi
+    rc=0; generic_parent_run "$WORK/tool$EXE" "$fixture" "$want" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "  $fixture exits $want, as hosted"
+    else
+      echo "  FAIL: $fixture does not exit $want as hosted does (rc $rc)"
+      cat "$WORK/$fixture.gp.log"
+      status=1
+    fi
+  done
+else
+  host_limited "selfhost_pipeline: the generic-merge programs run on macOS arm64 and Linux x86_64 only"
 fi
 
 echo
@@ -1860,10 +2130,8 @@ virtual_late_mutation_check() {
 }
 if [ "$CAN_RUN_MACHO" -eq 1 ]; then
   if [ "$array_baseline" -eq 1 ]; then
-    prove_mutation "an existing allocator declaration is defined a second time" "$LOWER_SRC" \
-      'fn = declared_or_defined_fun(low, name, fun_def_type(low, rec, ret))' \
-      'fn = low.module.define_function(name, fun_def_type(low, rec, ret))' -- imported_array_mutation_check \
-      src/compiler/ir/module.iyi '^a function or global named __iyi_new already exists$' || status=1
+    # No program declares __iyi_new before the prelude's fun (lower.iyi codegen_fun_def defines it plainly): the
+    # imported class variable here reached that only while a class body's initialisers ran before the prelude.
     # The unit module's class-variable initializer is typed by the initializer pre-pass (hosted
     # visit_class_vars_initializers, before the main pass); the class-body visit reuses that type, so
     # without the pre-pass the initializer's first node has no type when the class variable is typed.
@@ -1939,16 +2207,17 @@ else
 fi
 
 # A generic subclass with no initialize takes its `new` from the superclass written as an instance (hosted new.cr:87-104,
-# lower_new_inherited_generic: `Kid(T) < Cell(T)`). Without the copied `new`, compile_native refuses `Kid.new(8)` with
-# hosted's overload words: "expected argument #1 to 'Kid.new' to be T, not Int32". inherited_generic_check TOOL: 0 when
-# the tool builds the fixture, 1 when it refuses it with that message, 2 otherwise.
+# lower_new_inherited_generic: `Kid(T) < Cell(T)`). Without the copied `new`, Kid gets the argless pair, and a `new`
+# lookup stops at a generic class's own (hosted lookup_new_in_ancestors?, method_lookup.cr:233), so compile_native
+# refuses `Kid.new(8)`: "wrong number of arguments for 'Kid.new' (given 1, expected 0)". inherited_generic_check TOOL:
+# 0 when the tool builds the fixture, 1 when it refuses it with that message, 2 otherwise.
 inherited_generic_check() {
   local rc=0
   rm -f "$WORK/geninit$EXE"
   "$1" "$REPO_NATIVE/bench/fixtures/lower_new_inherited_generic.iyi" -o "$WORK_NATIVE/geninit$EXE" --pipeline typed --probe-phase >"$WORK/geninit.log" 2>"$WORK/geninit.err" || rc=$?
   [ "$rc" -eq 0 ] && [ -f "$WORK/geninit$EXE" ] && return 0
-  if expected_refusal "$rc" "$WORK/geninit.err" src/compiler/semantic/main_visitor.iyi "^expected argument #1 to 'Kid\\.new' to be T, not Int32\$"; then
-    echo "decisive: compile_native refuses Kid.new(8) with hosted's words for the uncopied new"
+  if expected_refusal "$rc" "$WORK/geninit.err" src/compiler/semantic/main_visitor.iyi "^wrong number of arguments for 'Kid\\.new' \\(given 1, expected 0\\)\$"; then
+    echo "decisive: compile_native refuses Kid.new(8): the argless new is the only one Kid's lookup reads"
     return 1
   fi
   echo "  INVALID: lower_new_inherited_generic stopped otherwise (exit $rc)" >&2

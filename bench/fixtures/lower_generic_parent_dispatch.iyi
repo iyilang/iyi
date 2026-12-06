@@ -1,0 +1,52 @@
+# A virtual call over a generic instance's subclasses binds the instance's type parameters in a restriction
+# (`calc(x : T)`, `put(x : T)` given an Int8 that autocasts) and dispatches an abstract def of an abstract generic
+# class (`abstract def area : T`) to the subclasses' implementations, as hosted does.
+# Exit 35 (bench/selfhost_pipeline_exercise.sh, section 4l).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class DispGen(T)
+  def calc(x : T) : T
+    x &+ 1
+  end
+
+  def put(x : T) : Int32
+    20
+  end
+end
+
+class DispK1 < DispGen(Int32)
+end
+
+class DispK2 < DispGen(Int32)
+  def calc(x : Int32) : Int32
+    x &+ 4
+  end
+end
+
+def disp_pick(b : Bool) : DispGen(Int32)
+  b ? DispK1.new : DispK2.new
+end
+
+abstract class DispShape(T)
+  abstract def area : T
+end
+
+class DispSquare < DispShape(Int32)
+  def area : Int32
+    3
+  end
+end
+
+class DispCircle < DispShape(Int32)
+  def area : Int32
+    4
+  end
+end
+
+def disp_shape(b : Bool) : DispShape(Int32)
+  b ? DispSquare.new : DispCircle.new
+end
+
+LibC.exit(disp_pick(false).calc(1) &+ disp_pick(true).calc(2) &+ disp_pick(true).put(2_i8) &+ disp_shape(true).area &+ disp_shape(false).area)

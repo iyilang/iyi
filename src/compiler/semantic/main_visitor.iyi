@@ -20,6 +20,7 @@ import compiler/semantic/top_level::{normalize_path, module_metaclass_label, pri
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
+import compiler/semantic/instance_vars::{check_class_var_ancestors}
 import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
 import compiler/semantic/cleanup::{literal_truthiness}
 import compiler/syntax/ast::{Unreachable, Visibility}
@@ -307,8 +308,11 @@ pub class BlockOwner
   getter exits : Array(Hash(String, Type))
   # The writer's def was instantiated by a call named `new` (CallerScope#in_new).
   getter in_new : Bool
+  # iyi: the reach owner of the code the block is written in (MainVisitor#reach_owner): the block's reads and calls
+  # are that code's, as hosted types a block with the visitor of the def it is written in.
+  getter reach_owner : UInt64
 
-  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil, @return_owner : Type? = nil, @in_new : Bool = false)
+  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil, @return_owner : Type? = nil, @in_new : Bool = false, @reach_owner : UInt64 = 0_u64)
     @local_storage = LocalStorage.new(Hash(String, Type).new, Set(String).new, Set(String).new)
     @exits = [] of Hash(String, Type)
   end
@@ -494,6 +498,14 @@ pub class MainVisitor < TypeNodeHost
   # The def being typed was instantiated by a call named `new` (hosted
   # `parent_visitor.call.try(&.name) == "new"`); `super` into a `def new` is not.
   property current_in_new : Bool = false
+  # iyi: whose reads and calls note_reach records (hosted MainVisitor@typed_def for iyi_note_reach): the object id of
+  # the def whose body is typed, of a constant while its initializer is typed, or 0 for the code that runs as the
+  # program starts (the top level, a fun body, an instance or class variable initializer). A proc literal's body is
+  # its enclosing code's: hosted reaches the literal's def exactly when it reaches that code.
+  property reach_owner : UInt64 = 0_u64
+  # iyi: while a definition-site probe's own statements are typed (hosted @iyi_probing): they never run, so the calls
+  # they make at the top level are not noted.
+  property reach_probing : Bool = false
   property super_barrier : String? = nil
   # While typing a proc literal's or captured block's body (hosted @fun_literal_context, and
   # @typed_def.iyi_defer? for a defer's cleanup proc): the refusal a yield there gets.
@@ -657,7 +669,11 @@ pub class MainVisitor < TypeNodeHost
   @literal_expander : LiteralExpander
 
   def initialize(@program : SemanticProgram, @speculation : SpeculationLedger = SpeculationLedger.new)
-    @program.resolve_deferred_class_vars
+    # An imported file's declared class variables are declared here, and checked against their ancestors as the
+    # entry's are (declare_guessed_instance_vars, hosted check_class_var_errors).
+    @program.resolve_deferred_class_vars.each do |dc|
+      check_class_var_ancestors(dc.owner, dc.name, dc.owner.class_vars[dc.name], true)
+    end
     @literal_expander = LiteralExpander.new(@program.normalizer)
     # The generated `new` methods are completed before any body is typed: the
     # declarations pass has recorded the expansions, and this consumes them. It returns
@@ -810,9 +826,15 @@ pub class MainVisitor < TypeNodeHost
       found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance)
       return found.as(Type) unless found.is_a?(LookupError)
     end
+    if inherited = inherited_body_instance(owner)
+      found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, inherited, TypeQueries.instance_type(owner.as(Type)))
+      return found.as(Type) unless found.is_a?(LookupError)
+      return nil
+    end
     if receiver_instance(owner).nil?
       return @program.lookup_type_node?(node, @current_type)
     end
+    # A virtual receiver binds through its instance, `self` staying the receiver (lookup_bound).
     found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, owner)
     return found.as(Type) unless found.is_a?(LookupError)
     nil
@@ -854,14 +876,31 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # The generic instance a body or signature is typed under: the receiver, or the
-  # instance a metaclass stands for (`Pointer(UInt64).new` binds `T` to UInt64).
+  # instance a metaclass stands for (`Pointer(UInt64).new` binds `T` to UInt64), or the
+  # instance under a virtual receiver (`A(Int32)+`, a call dispatched over its subclasses).
   def receiver_instance(owner : Type?) : GenericInstanceType?
     o : Type? = owner
     if o.is_a?(MetaclassType)
       o = o.as(MetaclassType).instance_type
     end
+    if o.is_a?(VirtualType)
+      o = o.as(VirtualType).base_type
+    end
     if o.is_a?(GenericInstanceType)
       return o.as(GenericInstanceType)
+    end
+    nil
+  end
+
+  # The generic instance a body's written types bind in when the def's generic class is inherited: hosted reads them
+  # in the match's defining type, the parent the def was found through (call.cr path_lookup), so a def of a generic
+  # class typed for a receiver that inherits it reads the class's type parameters in the receiver's instance of it
+  # (`T` is Int32 in Cell(T)'s def for `class Fixed < Cell(Int32)`). Nil when the receiver is that class's instance.
+  def inherited_body_instance(owner : Type?) : GenericInstanceType?
+    if cd = @current_def
+      if defining = @program.def_owner(cd)
+        return ArgRestriction.defining_instance(defining, owner)
+      end
     end
     nil
   end
@@ -1038,6 +1077,10 @@ pub class MainVisitor < TypeNodeHost
     end
     if instance = current_module_instance(owner)
       found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance)
+      return found.as(Type) unless found.is_a?(LookupError)
+    end
+    if (inherited = inherited_body_instance(owner)) && owner.is_a?(Type)
+      found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, inherited, TypeQueries.instance_type(owner))
       return found.as(Type) unless found.is_a?(LookupError)
     end
     if instance = receiver_instance(owner)
@@ -1969,6 +2012,12 @@ pub class MainVisitor < TypeNodeHost
             return true
           end
           a_macro = found.as(Macro)
+          # Hosted semantic_visitor.cr:2117-2122: a `Foo.mac` in top-level code that the declaration pass read without
+          # a macro to expand (Foo, or its macro, declared after the call) calls a macro defined after it.
+          if @program.late_macro_calls.has_key?(node)
+            refuse(node, "macro '#{node.name}' must be defined before this point but is defined later")
+            return true
+          end
         end
         expansion_scope = macro_scope.as(ModuleType)
       end
@@ -2876,7 +2925,23 @@ pub class MainVisitor < TypeNodeHost
         end
       end
     end
-    if inst = receiver_instance(@scope)
+    # A def of a generic class reached through a receiver that inherits it reads the class's type parameters in the
+    # receiver's instance of that class (hosted path_lookup = match.context.defining_type, call.cr; method_lookup.cr 93):
+    # `T` of A(T)'s def is Int64 for `class B(T) < A(Int64)` and `class C < B(Int16)`, not B's Int16. A name the class
+    # does not bind is read lexically in the class (body_lookup_owner), never in the receiver's own instance.
+    inherited_instance = inherited_body_instance(@scope)
+    if (inherited = inherited_instance) && !node.global && node.names.size == 1
+      if bound = inherited.type_vars[node.names.first]?
+        if @in_type_args == 0 && bound.is_a?(ModuleType)
+          set_type(node, bound.as(ModuleType).metaclass)
+        else
+          set_type(node, bound)
+        end
+        return false
+      end
+    end
+    inst = inherited_instance.nil? ? receiver_instance(@scope) : nil
+    if inst
       path = node
       if !path.global && path.names.size == 1
         if bound = inst.type_vars[path.names.first]?
@@ -2911,6 +2976,7 @@ pub class MainVisitor < TypeNodeHost
     if t.const?
       c = t.as(Const)
       c.used = true
+      note_reach_const(c)
       @target_consts[node] = c
       if enum_type = c.enum_value_type
         set_type(c.value, enum_type)
@@ -2926,6 +2992,7 @@ pub class MainVisitor < TypeNodeHost
         saved_imports = @program.current_imports
         saved_import_defs = @program.current_import_defs
         inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+        inner.reach_owner = c.object_id
         inner.current_type = c.namespace || @program
         inner.scope = nil
         enter_file_scope(c.value)
@@ -3116,8 +3183,10 @@ pub class MainVisitor < TypeNodeHost
         @vars = @vars.dup
         @needs_type_filters = 0
         @in_definition_probe = true
+        @reach_probing = true
         probe.accept(self)
         @in_definition_probe = false
+        @reach_probing = false
         @vars = saved_vars
         @needs_type_filters = saved_ntf
         i += 1
@@ -3280,6 +3349,12 @@ pub class MainVisitor < TypeNodeHost
       @unreachable = body_unreachable || cleanup_unreachable
     end
     if type = child_type(node.body)
+      # Hosted ExceptionHandler#map_type (semantic/bindings.cr:442-450): an ensure that never returns makes the
+      # handler NoReturn whatever its body's type.
+      if cleanup = node.ensure
+        cleanup_type = child_type(cleanup)
+        type = cleanup_type if cleanup_type.is_a?(NoReturnType)
+      end
       set_type(node, type)
     end
     false
@@ -3807,11 +3882,11 @@ pub class MainVisitor < TypeNodeHost
     end
     # A bare `return` is checked as Nil. Hosted binds each return value into the def's type as it goes, so the
     # refusal names the union of the values returned so far, this one included.
-    # In a `super` target the declared type resolves in the generic ancestor's instance, as at the body.
+    # In a `super` target the declared type resolves in the generic ancestor's instance, as at the body
+    # (inherited_body_instance).
     if cd = @current_def
       if rt = cd.return_type
-        contract_owner = @return_owner.is_a?(GenericClassInstanceType) ? @return_owner : @scope
-        expected_ret = return_contract(rt, contract_owner, cd)
+        expected_ret = return_contract(rt, @scope, cd)
         unless return_fits?(value_t.as(Type), expected_ret)
           so_far = value_t.as(Type)
           if rts = @return_types
@@ -3963,6 +4038,7 @@ pub class MainVisitor < TypeNodeHost
       old_return_types = @return_types
       old_def_node = @current_def
       old_in_new = @current_in_new
+      old_reach_owner = @reach_owner
       old_jump_proc = @jump_proc
       @break_types = @block_breaks[blk]?
       @next_types = [] of Type?
@@ -3997,6 +4073,7 @@ pub class MainVisitor < TypeNodeHost
         @current_def = owner.def_node
         @return_owner = owner.return_owner
         @current_in_new = owner.in_new
+        @reach_owner = owner.reach_owner
         @jump_proc = owner.jump_proc
         @return_types = owner.return_types
         @current_call_block = owner.call_block
@@ -4113,6 +4190,7 @@ pub class MainVisitor < TypeNodeHost
       @return_types = old_return_types
       @current_def = old_def_node
       @current_in_new = old_in_new
+      @reach_owner = old_reach_owner
       @jump_proc = old_jump_proc
       @vars = old_vars
       @scope = old_scope
@@ -4224,8 +4302,16 @@ pub class MainVisitor < TypeNodeHost
       if list = mod.defs[name]?
         list.each { |d| result << d }
       end
-      mod.parents.each do |p|
+      # Hosted lookup_defs (types.cr 562-588): a `new` or `initialize` is not looked up in the parents once one is
+      # found, and the parent walk stops at the first parent that has one, so `Fixed.new` of `class Fixed <
+      # Cell(Int32)` lists the `new` Fixed was given and not Cell's and Reference's besides. A `new` walks the
+      # metaclasses of the instance's parents (MethodLookup.lookup_parents).
+      initializer = name == "new" || name == "initialize"
+      return if initializer && !result.empty?
+      MethodLookup.lookup_parents(mod, name).each do |p|
+        before = result.size
         collect_candidate_defs(p, name, result, visited)
+        break if initializer && result.size > before
       end
     elsif rec_type.is_a?(GenericInstanceType)
       # A generic instance's defs are its generic type's (Box(Int32) has Box(T)'s initialize).
@@ -4496,14 +4582,19 @@ pub class MainVisitor < TypeNodeHost
     visited.add(actual.object_id)
     levels << actual
     return nil unless MethodLookup.walks_parents?(mod, name)
-    parents = actual.is_a?(GenericInstanceType) ? actual.as(GenericInstanceType).parents : mod.parents
+    parents = actual.is_a?(GenericInstanceType) ? actual.as(GenericInstanceType).parents : MethodLookup.lookup_parents(mod, name)
     if walk == ArmWalk::Modules
       parents.each do |parent|
         break unless parent.is_a?(NonGenericModuleType) || parent.is_a?(GenericModuleType) || parent.is_a?(GenericModuleInstanceType) || parent.is_a?(GenericTraitInstanceType) || parent.is_a?(TraitType)
         collect_arm_levels(parent, name, walk, levels, visited)
       end
     else
-      parents.each { |parent| collect_arm_levels(parent, name, walk, levels, visited) }
+      # Hosted method_lookup.cr lookup_matches: a `new` is not looked up above the first parent that defines one.
+      is_new = name == "new" && !MethodLookup.instance_module(mod).nil?
+      parents.each do |parent|
+        collect_arm_levels(parent, name, walk, levels, visited)
+        break if is_new && parent.is_a?(ModuleType) && MethodLookup.own_defs(parent.as(ModuleType), name)
+      end
     end
     nil
   end
@@ -5098,20 +5189,29 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Overload diagnostics resolve restrictions in the same file and owner as
-  # matching, even when the caller is a generated definition probe.
+  # matching, even when the caller is a generated definition probe. A def of a generic class reached through a
+  # receiver that inherits it reads them in the receiver's instance of that class, as matching does (`x : T` of
+  # P(T)#f is Int32 for `class K < P(Int32)`).
   def lookup_restriction_in_file(node : ASTNode, receiver : Type, definition : Def) : Type
     old_imports = @program.current_imports
     old_import_defs = @program.current_import_defs
     old_type = @current_type
+    inherited : GenericInstanceType? = nil
     if owner = @program.def_owner(definition)
       @current_type = owner
+      inherited = ArgRestriction.defining_instance(owner, receiver)
     end
     enter_file_scope(definition, true)
-    result = lookup_under(node, receiver)
+    result : Type? = nil
+    if instance = inherited
+      found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance, TypeQueries.instance_type(receiver))
+      result = found.as(Type) unless found.is_a?(LookupError)
+    end
+    result = lookup_under(node, receiver) if result.nil?
     @current_type = old_type
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
-    result
+    result.as(Type)
   end
 
   # A call the port cannot resolve: strict mode raises, total mode records the
@@ -5391,8 +5491,11 @@ pub class MainVisitor < TypeNodeHost
   # (hosted call.cr: path_lookup = match.context.defining_type). A trait's default method
   # does too, so a name its unit declares (TakeIterator in std/iterator) resolves for an
   # implementer in another unit; its parameters and associated types still bind from the
-  # receiver (lookup_under: current_trait_instance). Other parameterized owners still need
-  # the receiver's bindings; resolving their instantiated ancestor is not implemented here.
+  # receiver (lookup_under: current_trait_instance). Other parameterized owners read the
+  # receiver's bindings, except as below.
+  # A def of a generic class reached through a receiver that inherits it (`class C < B(Int16)`, `class B(T) <
+  # A(Int64)`) resolves in that class too, at the receiver's instance of it (hosted call.cr path_lookup =
+  # match.context.defining_type): its nested types and constants are the class's, its type parameters the instance's.
   def body_lookup_owner(owner : ModuleType, rec_type : Type) : Type
     declared : Type = owner
     if declared.is_a?(MetaclassType)
@@ -5400,6 +5503,9 @@ pub class MainVisitor < TypeNodeHost
     end
     return rec_type if declared.is_a?(SemanticProgram) || declared.is_a?(LibType)
     return owner if declared.is_a?(NonGenericClassType) || declared.is_a?(NonGenericModuleType) || declared.is_a?(TraitType)
+    if inherited = ArgRestriction.defining_instance(owner, rec_type)
+      return inherited
+    end
     rec_type
   end
 
@@ -5409,6 +5515,9 @@ pub class MainVisitor < TypeNodeHost
     owner : Type = rec_type
     if owner.is_a?(MetaclassType)
       owner = owner.as(MetaclassType).instance_type
+    end
+    if owner.is_a?(VirtualType)
+      owner = owner.as(VirtualType).base_type
     end
     if owner.is_a?(GenericInstanceType)
       owner = owner.as(GenericInstanceType).generic_type
@@ -5746,6 +5855,7 @@ pub class MainVisitor < TypeNodeHost
     old_scope = @scope
     old_def = @current_def
     old_in_new = @current_in_new
+    old_reach_owner = @reach_owner
     old_block_call = @current_call_block
     old_return_owner = @return_owner
     old_block_context_vars = @current_block_context_vars
@@ -5785,7 +5895,7 @@ pub class MainVisitor < TypeNodeHost
         writer_owners = old_var_owners.dup
         writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets)
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
-        @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new)
+        @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new, @reach_owner)
       end
     end
 
@@ -5797,6 +5907,11 @@ pub class MainVisitor < TypeNodeHost
     else
       new_vars["self"] = rec_type
     end
+
+    # The instantiated def owns what its body and its default values read and call (hosted expands the defaults into
+    # the def's body).
+    @reach_owner = target_def.object_id
+    @program.reach_outside.add(target_def.object_id) if target_def.name == "finalize"
 
     inst_args = [] of Type
     params_typed = true
@@ -5864,11 +5979,10 @@ pub class MainVisitor < TypeNodeHost
     @scope = rec_type
     @return_owner = rec_type
     # A `super` target belongs to the ancestor that defines it, instantiated as the receiver's chain binds it
-    # (hosted `method P(Int32)#f must return Int32`): its declared type resolves there too.
-    contract_owner : Type = rec_type
+    # (hosted `method P(Int32)#f must return Int32`). Its declared type resolves there too, as any inherited def's
+    # (inherited_body_instance).
     if call_node && call_node.obj.nil? && call_node.name == "super"
       @return_owner = super_owner(rec_type, @program.def_owner(target_def)) || rec_type
-      contract_owner = @return_owner.as(Type) if @return_owner.is_a?(GenericClassInstanceType)
     end
     named_owner = @return_owner
     enter_instance(old_def, target_def)
@@ -5891,7 +6005,7 @@ pub class MainVisitor < TypeNodeHost
       # object, whose parameters already carry their instantiated types, not a fresh clone.
       provisional : Type = @program.no_return_type
       if declared = target_def.return_type
-        provisional = return_contract(declared, contract_owner, target_def)
+        provisional = return_contract(declared, rec_type, target_def)
       end
       set_type(target_def, provisional)
       remember_def_instance(cache_key, target_def, provisional)
@@ -6064,6 +6178,7 @@ pub class MainVisitor < TypeNodeHost
     @return_owner = old_return_owner
     @current_def = old_def
     @current_in_new = old_in_new
+    @reach_owner = old_reach_owner
     @inert_depth = old_inert_depth
     @current_call_block = old_block_call
     @current_block_context_vars = old_block_context_vars
@@ -6102,7 +6217,7 @@ pub class MainVisitor < TypeNodeHost
     # (bench/fixtures/sem_bodies_primitive_add.iyi).
     if bt.nil?
       if rt = target_def.return_type
-        declared_ret = return_contract(rt, contract_owner, target_def)
+        declared_ret = return_contract(rt, rec_type, target_def)
         set_type(target_def, declared_ret)
         remember_def_instance(cache_key, target_def, declared_ret, block_flow)
         return declared_ret
@@ -6111,7 +6226,7 @@ pub class MainVisitor < TypeNodeHost
     end
 
     if rt = target_def.return_type
-      declared_ret = return_contract(rt, contract_owner, target_def)
+      declared_ret = return_contract(rt, rec_type, target_def)
       # A non-returning body retains an error contract, but otherwise gives the
       # def NoReturn (hosted bindings.cr Def#map_type).
       if bt.is_a?(NoReturnType) && !error_contract?(declared_ret)
@@ -6743,6 +6858,7 @@ pub class MainVisitor < TypeNodeHost
   # The call being resolved, for `collect_scope_defs`: two imports supplying its name are
   # told apart by its arguments (`resolve_import_clash`).
   def visit(node : Call) : Bool
+    note_reach_call(node)
     saved = @clash_call
     @clash_call = node
     written = node.args
@@ -7385,6 +7501,70 @@ pub class MainVisitor < TypeNodeHost
     DispatchArm.new(DispatchTarget.new(ut, instantiated_def, ret_t.as(Type), bound_types), arguments)
   end
 
+  # iyi: one constant read or one call of the body being typed, for mark_reached_constants (hosted
+  # MainVisitor#iyi_note_reach). A constant read needs no probe guard: a definition-site probe's own statements
+  # (definition_typing.iyi synthesize) name only variables, rendered types and the receiver's type path, so none of
+  # them reads a constant; what the probed call's def reads is noted under that def.
+  def note_reach_const(const : Const) : Nil
+    @program.note_reach_const(@reach_owner, const)
+  end
+
+  # A definition-site probe's own call is left out: it stands under `if false`.
+  def note_reach_call(call : Call) : Nil
+    return if @reach_probing && @reach_owner == 0_u64
+    @program.note_reach_call(@reach_owner, call)
+  end
+
+  # iyi: marks Const#reached on every constant code that runs reads (hosted Program#iyi_mark_reached_constants,
+  # reached_constants.cr), once the program is typed. The walk starts at the code that runs as the program starts and
+  # at the defs the collector calls, follows each noted call to every def it dispatches to, and each noted constant
+  # to what its initializer reads and calls. A constant only a probe or a def nothing calls reads is left unmarked:
+  # its declaration does not initialise it, and its first read does, if anything reads it (Const#reached). Nothing is
+  # marked when the driver named no user files.
+  def mark_reached_constants : Nil
+    return if @program.user_files.nil? || @program.reached_marked
+    @program.reached_marked = true
+    seen = Set(UInt64).new
+    seen.add(0_u64)
+    queue = [0_u64] of UInt64
+    @program.reach_outside.each do |owner|
+      unless seen.includes?(owner)
+        seen.add(owner)
+        queue << owner
+      end
+    end
+    while owner = queue.pop?
+      if consts = @program.reach_consts[owner]?
+        consts.each do |const|
+          const.reached = true
+          unless seen.includes?(const.object_id)
+            seen.add(const.object_id)
+            queue << const.object_id
+          end
+        end
+      end
+      if calls = @program.reach_calls[owner]?
+        calls.each do |call|
+          if target = @call_target_defs[call]?
+            unless seen.includes?(target.object_id)
+              seen.add(target.object_id)
+              queue << target.object_id
+            end
+          end
+          if targets = @call_dispatch_targets[call]?
+            targets.each do |dispatch|
+              unless seen.includes?(dispatch.definition.object_id)
+                seen.add(dispatch.definition.object_id)
+                queue << dispatch.definition.object_id
+              end
+            end
+          end
+        end
+      end
+    end
+    nil
+  end
+
   # Hosted semantic/call.cr: a call whose receiver is a module or a virtual type observes it
   # (lookup_matches_in attaches the call as a subclass observer of the module, and of each
   # owner a virtual lookup walks), and a type that includes the module later, an impl or a
@@ -7539,11 +7719,31 @@ pub class MainVisitor < TypeNodeHost
     instantiate_call_target(node, scope, scope, target_def, false)
   end
 
-  def super_ancestors(owner : ModuleType, result : Array(Type)) : Nil
-    owner.parents.each do |parent|
+  # The ancestors `super` searches, nearest first. A generic class instance among them (`class K < P(Int32)`) is
+  # followed by its own parents, read at its arguments.
+  def super_ancestors(owner : Type, result : Array(Type)) : Nil
+    parents = if owner.is_a?(GenericClassInstanceType)
+                owner.as(GenericClassInstanceType).parents
+              elsif owner.is_a?(ModuleType)
+                owner.as(ModuleType).parents
+              else
+                [] of Type
+              end
+    parents.each do |parent|
       result << parent
-      super_ancestors(parent.as(ModuleType), result) if parent.is_a?(ModuleType)
+      super_ancestors(parent, result)
     end
+  end
+
+  # The type whose own defs `super` reads in *ancestor*: a generic class instance's are its generic's (hosted
+  # GenericClassInstanceType delegates its defs). Nil for any other ancestor that is not a module type.
+  def super_declaring(ancestor : Type) : ModuleType?
+    return ancestor.as(ModuleType) if ancestor.is_a?(ModuleType)
+    if ancestor.is_a?(GenericClassInstanceType)
+      generic = ancestor.as(GenericClassInstanceType).generic_type
+      return generic.as(ModuleType) if generic.is_a?(ModuleType)
+    end
+    nil
   end
 
   def super_declares?(owner : ModuleType, name : String) : Bool
@@ -7581,18 +7781,21 @@ pub class MainVisitor < TypeNodeHost
     return refuse_call(node, "there's no superclass in this scope") if parents.empty?
     lookup_in = parents.last
     parents.each do |parent|
-      unless parent.is_a?(ModuleType)
+      declaring = super_declaring(parent)
+      if declaring.nil?
         return refuse_call(node, "not ported: super through the generic ancestor #{parent.full_name} (hosted call.cr lookup_super_matches, lookup_first_def)")
       end
-      if super_declares?(parent.as(ModuleType), current.name)
+      if super_declares?(declaring.as(ModuleType), current.name)
         lookup_in = parent
         break
       end
     end
     candidates = [] of Def
     if current.name == "initialize"
-      if definitions = lookup_in.as(ModuleType).defs[current.name]?
-        definitions.each { |definition| candidates << definition }
+      if declaring = super_declaring(lookup_in)
+        if definitions = declaring.defs[current.name]?
+          definitions.each { |definition| candidates << definition }
+        end
       end
     else
       collect_candidate_defs(lookup_in, current.name, candidates, Set(String).new)
@@ -7884,6 +8087,7 @@ pub class MainVisitor < TypeNodeHost
     declared = proc_literal_return(def_node)
     body = def_node.body
     inner = sub_visitor(fun_vars).as(MainVisitor)
+    inner.reach_owner = @reach_owner
     # Unlike a fun body, the literal's body inherits its enclosing scope
     # (hosted main_visitor.cr 1416-1423).
     inner.scope = @scope

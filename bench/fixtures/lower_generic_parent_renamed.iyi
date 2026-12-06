@@ -1,0 +1,25 @@
+# A generic class under an instance of another generic written with its own parameters (`class Ren(U) < Cell(U)`,
+# `class Two(A, B) < Cell(B)`): the `new` the subclass is given from Cell's initialize reads `value : T` in the
+# subclass, where `T` is the parameter Cell was written with (`U`, `B`) and is solved in the subclass's instance
+# (hosted path_lookup.cr 70-93): Int32 for Ren(Int32) and Two(String, Int32). Exit 7 + 11 = 18
+# (bench/selfhost_pipeline_exercise.sh, section 4l).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Cell(T)
+  def initialize(@value : T)
+  end
+
+  def value : T
+    @value
+  end
+end
+
+class Ren(U) < Cell(U)
+end
+
+class Two(A, B) < Cell(B)
+end
+
+LibC.exit(Ren(Int32).new(7).value &+ Two(String, Int32).new(11).value)

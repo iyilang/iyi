@@ -1792,7 +1792,7 @@ prove_mutation "the printer writes uwtable as an attribute, not uwtable(sync)" "
 prove_mutation "a NoReturn def carries no noreturn attribute" "$REPO/src/compiler/lower/fun.iyi" \
   'Attribute.new("noreturn", 0_u64, nil, nil)' 'Attribute.new("nounwind", 0_u64, nil, nil)' -- lower_calls_check || status=1
 prove_mutation "a call to a def passes no arguments" "$REPO/src/compiler/lower/call.iyi" \
-  'inst = low.builder.call(func.fn_type, func, args, "")' 'inst = low.builder.call(func.fn_type, func, [] of Value, "")' -- lower_calls_check || status=1
+  'inst = call_or_invoke(low, function_aux(func), func, args, invoke_target?' 'inst = call_or_invoke(low, function_aux(func), func, [] of Value, invoke_target?' -- lower_calls_check || status=1
 prove_mutation "a NoReturn def call is not followed by unreachable" "$REPO/src/compiler/lower/call.iyi" \
   "  if ret.is_a?(NoReturnType)
     low.builder.unreachable" "  if ret.is_a?(NilType)
@@ -1825,7 +1825,7 @@ prove_mutation "a block call does not bind self in the inlined def" "$REPO/src/c
 prove_mutation "a method's self is not the first parameter" "$REPO/src/compiler/lower/fun.iyi" \
   '    first = 1' '    first = 0' -- lower_calls_check || status=1
 prove_mutation "a lib call passes no arguments" "$REPO/src/compiler/lower/call.iyi" \
-  'inst = low.builder.call(fn_type, func.as(Function), values, "")' 'inst = low.builder.call(fn_type, func.as(Function), [] of Value, "")' -- lower_calls_check || status=1
+  'func.as(Function).call_convention), func.as(Function), values, invoke_target?' 'func.as(Function).call_convention), func.as(Function), [] of Value, invoke_target?' -- lower_calls_check || status=1
 prove_mutation "a lib fun is declared with the iyi calling convention" "$REPO/src/compiler/lower/call.iyi" \
   'made = low.module.add_function(real, fn_type, CallConv::C)' 'made = low.module.add_function(real, fn_type, CallConv::Iyi)' -- lower_calls_check || status=1
 prove_mutation "a lib call's function type returns nil" "$REPO/src/compiler/lower/call.iyi" \
@@ -2069,7 +2069,7 @@ prove_mutation "an implicit builtin class call is refused" "$REPO/src/compiler/l
 prove_mutation "a computed metaclass receiver is not evaluated" "$REPO/src/compiler/lower/call.iyi" \
   '      unless node.obj.as(ASTNode).is_a?(Path)' '      if false' -- lower_calls_check || status=1
 prove_mutation "a captured block precedes self in the call" "$REPO/src/compiler/lower/call.iyi" \
-  '      emit_def_call(low, node, func, self_value, values, ret)' '      emit_def_call(low, node, func, nil, call_arguments(self_value, values).reversed, ret)' -- lower_calls_check || status=1
+  '      emit_def_call(low, node, def_node, func, self_value, values, ret)' '      emit_def_call(low, node, def_node, func, nil, call_arguments(self_value, values).reversed, ret)' -- lower_calls_check || status=1
 recursion_owner_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/recursion_mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/recursion_mut.build.log" 2>&1; then
     echo "INVALID MUTANT: recursion driver failed to build" >&2

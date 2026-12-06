@@ -260,52 +260,73 @@ echo "== 2w. The fixtures that passed, lowered for $CROSS_TARGET (held on every 
 cross_core_text() {
   awk "$CALL_TYPES" "$1"
 }
-# Fixtures with an exception handler. An MSVC target's handler is a funclet (catchswitch, catchpad and cleanuppad
-# under `__CxxFrameHandler3`, with the `_CxxThrowException` type-info globals), which the port does not lower
-# (NEEDS.md, "Self-host gates on Windows"). An exact list: each must differ only below its functions' define lines,
-# which carry the handler's personality, and one that becomes identical fails until it is taken off.
-CROSS_HANDLER_FIXTURES="lower_defer_closure lower_proc_yielded_blocks lower_indirect_defer"
-cross_names=""
-for name in $e2e; do
-  case " $CROSS_HANDLER_FIXTURES " in
+# The fixtures with an exception handler (lower_defer_closure, lower_proc_yielded_blocks, lower_indirect_defer,
+# lowcross_defer_overflow, lowcross_defer_nested) are compared like the rest: an MSVC target's handler is funclets
+# under `__CxxFrameHandler3`, with the `_CxxThrowException` type-info globals, and lower/ensure.iyi writes them as the
+# hosted compiler does (NEEDS.md, "MSVC exception handlers"). A nested handler's catchswitch unwinds to the enclosing
+# `rescue:` block, and a raise or rethrow inside a handler's body is an `invoke` there (CALL_TYPES joins LLVM's
+# two-line invoke), as is a call whose target raises (lowcross_defer_invoke, lowens_invoke).
+msvc_handlers="lower_defer_closure lower_proc_yielded_blocks lower_indirect_defer lowcross_defer_overflow lowcross_defer_nested"
+for name in lower_defer_closure lower_proc_yielded_blocks lower_indirect_defer; do
+  case " $e2e " in
     *" $name "*) ;;
-    *) cross_names="$cross_names $name" ;;
+    *) echo "  $name: FAIL, the MSVC handler fixture did not pass the native comparison"; status=1 ;;
   esac
 done
 # shellcheck disable=SC2086
-cross_target_fixtures "$WORK/port$EXE" cross_core_text 0 $cross_names || status=1
-# cross_handler_check <driver>: 0 when every handler fixture's functions carry the hosted define line (name,
-# signature and personality) and differ only in their bodies, 1 when a define line differs, 2 otherwise.
-cross_handler_check() {
-  local driver="$1" name result
-  for name in $CROSS_HANDLER_FIXTURES; do
-    result=0
-    cross_target_fixtures "$driver" cross_core_text 0 "$name" > "$WORK/$name.cross.verdict" 2>&1 || result=$?
-    if [ "$result" -eq 0 ]; then
-      echo "  $name: now identical for $CROSS_TARGET: take it off CROSS_HANDLER_FIXTURES"
+cross_target_fixtures "$WORK/port$EXE" cross_core_text 0 $e2e || status=1
+# The lowcross_* fixtures are compared here only, module and all, for the targets each names; they are not lower_*
+# fixtures, so the darwin loop above and the pipeline gate do not read them. lowcross_defer_nested,
+# lowcross_defer_invoke, lowcross_defer_marks, lowcross_defer_rethrow_end and lowens_invoke are MSVC's only: their
+# darwin and Linux modules number blocks past the landing pads the port does not write.
+# lowcross_utf8_name has a non-ASCII def name, whose UTF-8 bytes LLVM writes as `\C3\A9`, each one byte.
+# lowprim_float_to_int_checked and _sat convert to 128 bits, which for an MSVC target calls the module's own copy of
+# compiler-rt's conversion (lower/primitives.iyi msvc_fixint_fun, msvc_fixint_sat).
+cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_defer_invoke lowcross_defer_marks lowcross_defer_rethrow_end lowens_invoke lowcross_utf8_name lowprim_float_to_int_checked lowprim_float_to_int_sat || status=1
+CROSS_TARGET=x86_64-unknown-linux-gnu cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_utf8_name || status=1
+CROSS_TARGET=aarch64-apple-darwin cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_utf8_name || status=1
+# A def or fun whose raise mark the lowering cannot settle has a call to it inside an MSVC handler's body refused by
+# name (lower/helpers.iyi invoke_target?): the hosted answer depends on the order its cleanup ran. A def that calls
+# itself (recursive); a def that reads a constant a fun body written before reads where the hosted cleanup may not
+# clean it: in a branch it drops (constdead), after a call that never returns (constexit), in a def the fun calls
+# (consthelper); every reader of a constant a fun body reaches through a def (constfunreach, also after the
+# constant's assignment: constfunassign) or a fun written after (constfunafter) or before (constfunfun); a fun whose
+# body the hosted cleanup cleans at a call met before the fun is written, lowered where it is written
+# (constfunearly) or not lowered yet at a call inside the handler (constfunlater, and through a second fun:
+# constfunnested); a well-known fun lowered on entry (constwellknown). *what* is `def NAME` or `fun NAME`.
+# Returns 0 refused by name, 1 lowered (the mark guessed), 2 anything else.
+unsettled_raises_check() {
+  local driver="$1" name="$2" what="$3" fixture stem result=0
+  fixture="$(native_path "$REPO/bench/fixtures/$name.iyi")"
+  stem="$name.cross.x86_64-pc-windows-msvc"
+  if [ ! -s "$WORK/$stem.oracle.ll" ]; then
+    if ! "$IYI" build --cross-compile --target x86_64-pc-windows-msvc --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/$stem.o" "$fixture" > "$WORK/$stem.log" 2>&1 || [ ! -s "$WORK/$stem.ll" ]; then
+      echo "  INVALID: the hosted compiler did not emit $name's MSVC module"
+      cat "$WORK/$stem.log"
       return 2
     fi
-    if [ "$result" -ne 1 ]; then
-      cat "$WORK/$name.cross.verdict"
-      return 2
-    fi
-    if grep -Eq ': (MISSING from|EXTRA in) the port$|: differs at line 1$' "$WORK/$name.cross.out"; then
-      echo "  $name: a define line differs for $CROSS_TARGET"
-      awk '/: (MISSING from|EXTRA in) the port$|: differs at line 1$/ { print "    " substr($0, 1, 300); getline; print "    " substr($0, 1, 300); getline; print "    " substr($0, 1, 300) }' "$WORK/$name.cross.out"
-      return 1
-    fi
-    if ! grep -Eq ': differs at line [0-9]+$' "$WORK/$name.cross.out"; then
-      echo "  INVALID: $name names no function that differs"
-      return 2
-    fi
-  done
-  return 0
+    cross_core_text "$WORK/$stem.ll" > "$WORK/$stem.oracle.ll" || return 2
+  fi
+  "$driver" lower "$fixture" "$WORK_NATIVE/$stem.oracle.ll" > "$WORK/$stem.out" 2> "$WORK/$stem.err" || result=$?
+  [ "$result" -ne 0 ] || return 1
+  if expected_refusal "$result" "$WORK/$stem.err" src/compiler/lower/pending.iyi "^lower: a call to the $what inside an MSVC handler's body, whose @\[Raises\] mark"; then return 0; fi
+  echo "  INVALID: $name failed outside its named refusal"
+  awk 'NR <= 8' "$WORK/$stem.err"
+  return 2
 }
-if cross_handler_check "$WORK/port$EXE"; then
-  echo "  handler fixtures ($CROSS_HANDLER_FIXTURES): each define line is the hosted one; the funclet bodies are not ported"
-else
-  status=1
-fi
+recursive_raises_check() {
+  unsettled_raises_check "$1" wait_lowcross_defer_recursive "def count"
+}
+for unsettled in wait_lowcross_defer_recursive:def:count wait_lowcross_defer_constdead:def:reads_dead wait_lowcross_defer_constexit:def:reads_dead wait_lowcross_defer_consthelper:def:reads_dead wait_lowcross_defer_constfunreach:def:helper wait_lowcross_defer_constfunassign:def:helper wait_lowcross_defer_constfunafter:def:reads_dead wait_lowcross_defer_constfunfun:fun:late_reader wait_lowcross_defer_constfunearly:fun:early wait_lowcross_defer_constfunlater:fun:late wait_lowcross_defer_constfunnested:fun:late wait_lowcross_defer_constwellknown:def:reads_dead wait_lowcross_defer_constfunfolded:fun:late; do
+  what="${unsettled#*:}"
+  what="${what/:/ }"
+  if unsettled_raises_check "$WORK/port$EXE" "${unsettled%%:*}" "$what"; then
+    echo "  ${unsettled%%:*}: refused by name"
+  else
+    echo "  FAIL: ${unsettled%%:*}: the call to the $what inside an MSVC handler's body did not reach its named refusal"
+    status=1
+  fi
+done
 
 echo
 echo "== 2b. End to end: each fixture the port lowers identically, built to a native executable and run"
@@ -1156,9 +1177,10 @@ prove_mutation "the top-level pass finds no macro on a type's path" "$REPO/src/c
 prove_mutation "an enum member's receiverless macro is looked up outside the enum" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    @current_type = enum_type # a receiverless macro the value calls is found from the enum' '    nil' -- fixture_mutant_check lowconst_enum_path_macro \
   src/compiler/semantic/top_level.iyi '^invalid constant value$' || status=1
+# The main pass meets a `Foo.declare` the top-level pass did not expand as hosted does (semantic_visitor.cr:2117-2122).
 prove_mutation "the top-level pass expands only a receiverless macro statement" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return false if expand_top_level_macro?(node)' '    return false if node.obj.nil? && expand_top_level_macro?(node)' -- fixture_mutant_check lowconst_enum_path_macro \
-  src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'made' for top-level\$" || status=1
+  src/compiler/semantic/main_visitor.iyi "^macro 'declare' must be defined before this point but is defined later\$" || status=1
 prove_mutation "an enum body does not declare a macro" "$REPO/src/compiler/syntax/parser.iyi" \
   '        elsif @token.keyword == Keyword::MACRO' '        elsif false' -- fixture_mutant_check lowconst_enum_path_macro \
   src/compiler/syntax/parser.iyi '^Syntax error in .*lowconst_enum_path_macro\.iyi:[0-9]+:[0-9]+: unexpected token: "macro"$' || status=1
@@ -1224,9 +1246,17 @@ prove_mutation "a def inherited through a generic superclass is named without it
   '    return true if walk_reaches?(declaring_parent(parent), target, seen)' \
   '    return true if walk_reaches?(parent, target, seen)' -- fixture_mutant_check lower_new_inherited_generic || status=1
 # A written yielding `new` beside the one an initialize made (lower_new_block_overload): neither replaces the other.
+# Under the mutant the made `new(x)` is gone, so the written one's `new(x)` finds only itself (the lookup stops at the
+# class whose initialize made a `new`) and the call without a block is refused.
 prove_mutation "a yielding def replaces a non-yielding one of the same parameters" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return false unless DeclarationOrder.yields?(a) == DeclarationOrder.yields?(b)' '    nil' -- fixture_mutant_check lower_new_block_overload \
-  src/compiler/semantic/main_visitor.iyi "^wrong number of arguments for '(Blk\\(Int32\\)|Box)\\.new' \\(given 1, expected 0\\)\$" || status=1
+  src/compiler/semantic/main_visitor.iyi "^no overload matches '(Blk\\(Int32\\)|Box)\\.new' with type Int32\$" || status=1
+# Base and Box(Int32) (`Box(T) < Base`, lower_generic_merge_box) merge into Base+ because a generic class instance is as
+# deep as its generic class (hosted delegates depth to it); at depth 0 they stay a union and the call on them is
+# lowered as a union dispatch.
+prove_mutation "a generic class instance is at depth 0 in the merge" "$REPO/src/compiler/types/merge.iyi" \
+  '      return class_depth(t.as(GenericClassInstanceType).generic_type)' '      return 0' \
+  -- fixture_mutant_check lower_generic_merge_box || status=1
 
 nested_case_block_check() {
   "$IYI" build -o "$WORK_NATIVE/nested-case-port$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/nested-case.build.log" 2>&1 || { cat "$WORK/nested-case.build.log"; return 2; }
@@ -1413,19 +1443,16 @@ fi
 # the callee takes a pointer and copies the bytes on entry, a result is written into a `return` slot (noalias)
 # passed last, a call snapshots an argument a later argument could change, a dispatch arm passes the argument's
 # storage, and a store writes the value's holes as zero (over a zeroed slot past IYI_HOLES_MAX holes). Each fixture
-# must lower to the hosted module, every function and the module, for darwin arm64, x86_64 SysV and Win64; a
-# broken copy of any of those steps makes a function differ, and its first differing line decides.
+# must lower to the hosted module, every function and the module, for darwin arm64, x86_64 SysV and Win64 (the
+# handler of lower_indirect_defer as MSVC funclets there); a broken copy of any of those steps makes a function
+# differ, and its first differing line decides.
 INDIRECT_FIXTURES="lower_indirect_calls lower_indirect_argument lower_indirect_result lower_indirect_block lower_indirect_widen lower_indirect_defer lower_indirect_holes64 lower_indirect_extern lower_extern_field_set"
 INDIRECT_TARGETS="darwin:aarch64-apple-darwin sysv:x86_64-unknown-linux-gnu win64:x86_64-pc-windows-msvc"
-# A fixture with a handler (`defer`) is not compared for Win64: an MSVC target's handler is written as funclets
-# the port does not lower yet (src/compiler/lower/NEEDS.md, "MSVC exception handlers are not lowered").
-INDIRECT_SKIP="lower_indirect_defer_win64"
 indirect_oracles() {
   local name spec tag
   for name in $INDIRECT_FIXTURES; do
     for spec in $INDIRECT_TARGETS; do
       tag="${spec%%:*}"
-      case " $INDIRECT_SKIP " in *" ${name}_$tag "*) continue ;; esac
       if ! "$IYI" build --cross-compile --target "${spec#*:}" --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/${name}_$tag.o" "$REPO_NATIVE/bench/fixtures/$name.iyi" > "$WORK/${name}_$tag.log" 2>&1 || [ ! -s "$WORK/${name}_$tag.ll" ]; then
         echo "  INVALID: $name: the hosted compiler did not emit its ${spec#*:} module"
         cat "$WORK/${name}_$tag.log"
@@ -1442,7 +1469,6 @@ indirect_lower() {
   for name in $INDIRECT_FIXTURES; do
     for spec in $INDIRECT_TARGETS; do
       tag="${spec%%:*}"
-      case " $INDIRECT_SKIP " in *" ${name}_$tag "*) continue ;; esac
       result=0
       "$driver" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/${name}_$tag.oracle.ll" > "$WORK/indirect.out" 2> "$WORK/indirect.err" || result=$?
       if [ "$result" -ne 0 ]; then
@@ -1805,16 +1831,178 @@ cross_core_check() {
     cat "$WORK/cross-m.build.log" | tee "$WORK/m.invalid"
     return 2
   fi
-  if [ "$1" = handler ]; then
-    cross_handler_check "$WORK/cross-m$EXE"
-    return $?
-  fi
-  cross_target_fixtures "$WORK/cross-m$EXE" cross_core_text 0 "$@"
+  cross_target_fixtures "$WORK/cross-m$EXE" cross_core_text "${CROSS_MODULE:-0}" "$@"
+}
+# The same, with the module compared whole: a global's initializer is outside every function.
+cross_module_check() {
+  CROSS_MODULE=1 cross_core_check "$@"
 }
 prove_mutation "an MSVC target's second proc of a name is counted before the escaping" "$REPO/src/compiler/lower/proc.iyi" \
   '    return name[0, 5] + count.to_s + name[5, name.size - 5]' '    return safe_mangling(low.module.target, "~proc" + count.to_s + rest)' -- cross_core_check lower_proc_same_line || status=1
 prove_mutation "an MSVC target's exception handler leaves its function without the personality" "$REPO/src/compiler/lower/ensure.iyi" \
-  '  if low.module.target.msvc?' '  if low.module.target.msvc? && low.module.target.darwin?' -- cross_core_check handler || status=1
+  '    low.current_context.fun.personality = windows_personality_fun(low)' '    windows_personality_fun(low)' -- cross_core_check $msvc_handlers || status=1
+prove_mutation "an MSVC target's exception handler writes only its normal exits" "$REPO/src/compiler/lower/ensure.iyi" \
+  '  rescue_at = msvc ? low.new_block("rescue") : nil' '  rescue_at = msvc && false ? low.new_block("rescue") : nil' -- cross_core_check $msvc_handlers || status=1
+prove_mutation "an MSVC target's nested rethrow is a call, not an invoke into the enclosing handler" "$REPO/src/compiler/lower/ensure.iyi" \
+  '    low.builder.invoke(throw.fn_type, throw, args, out_block, outer)' '    low.builder.call(throw.fn_type, throw, args)' -- cross_core_check lowcross_defer_nested || status=1
+prove_mutation "an MSVC target's nested catchswitch unwinds to the caller" "$REPO/src/compiler/lower/ensure.iyi" \
+  '[catch_body] of Block, low.rescue_block)' '[catch_body] of Block, nil)' -- cross_core_check lowcross_defer_nested || status=1
+prove_mutation "an MSVC target's overflow raise in a handler body is a call, not an invoke" "$REPO/src/compiler/lower/primitives.iyi" \
+  'call_or_invoke(low, function_aux(raise_fn), raise_fn, args, true)' 'call_or_invoke(low, function_aux(raise_fn), raise_fn, args, false)' -- cross_core_check lowcross_defer_overflow || status=1
+prove_mutation "an MSVC target's 128-bit conversion takes an exponent of 127 past the range" "$REPO/src/compiler/lower/primitives.iyi" \
+  'past = b.icmp(IntPredicate::SGE, exponent, b.const_int(rep, 128_i64))' 'past = b.icmp(IntPredicate::SGE, exponent, b.const_int(rep, 127_i64))' -- cross_core_check lowprim_float_to_int_checked || status=1
+prove_mutation "an MSVC target's saturating 128-bit conversion does not clamp below the range" "$REPO/src/compiler/lower/primitives.iyi" \
+  '    converted = low.builder.select(below, min, converted)' '    nil' -- cross_core_check lowprim_float_to_int_sat || status=1
+# The exceptional exit's pieces, read from an MSVC module on every host.
+prove_mutation 'an MSVC handler catches into no slot' "$REPO/src/compiler/lower/ensure.iyi" \
+  '  slot = low.alloca(exception_ir, "")' '  slot = low.builder.const_null_pointer' -- cross_core_check lowcross_defer_overflow || status=1
+prove_mutation 'an MSVC handler rethrows with no throw info' "$REPO/src/compiler/lower/ensure.iyi" \
+  '  args = [slot, info] of Value' '  args = [slot, low.builder.const_null_pointer] of Value' -- cross_core_check lowcross_defer_overflow || status=1
+prove_mutation 'the void* type descriptor is named for another type' "$REPO/src/compiler/lower/ensure.iyi" \
+  'low.builder.const_string(".PEAX")' 'low.builder.const_string(".PEAH")' -- cross_module_check lowcross_defer_overflow || status=1
+# A rethrow after a cleanup that never returns, with an outer handler open: the `invoke_out` block hosted still writes,
+# in a def the ensure makes NoReturn.
+prove_mutation "an MSVC target's rethrow after a cleanup that ended writes no invoke_out block" "$REPO/src/compiler/lower/ensure.iyi" \
+  '  ended = at_terminator?(low)' '  return if at_terminator?(low)
+  ended = false' -- cross_core_check lowcross_defer_rethrow_end || status=1
+prove_mutation "a handler whose ensure never returns keeps its body's type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'type = cleanup_type if cleanup_type.is_a?(NoReturnType)' 'nil' -- cross_core_check lowcross_defer_rethrow_end || status=1
+# A call whose target raises, inside an MSVC handler's body (hosted codegen_call_or_invoke, `target_def.raises?`).
+prove_mutation "an MSVC target's call to a def that raises is a call, not an invoke" "$REPO/src/compiler/lower/call.iyi" \
+  'invoke_target?(low, mark, "the def #{target.name}")' 'false' -- cross_core_check lowcross_defer_invoke || status=1
+prove_mutation "an MSVC target's call to a fun that raises is a call, not an invoke" "$REPO/src/compiler/lower/call.iyi" \
+  'invoke_target?(low, mark, "the fun #{lib_fun.name}")' 'false' -- cross_core_check lowens_invoke || status=1
+prove_mutation "a call to a target that raises does not mark its caller" "$REPO/src/compiler/lower/helpers.iyi" \
+  '  return if mark == 0' '  return' -- cross_core_check lowcross_defer_invoke || status=1
+prove_mutation "a cast does not mark its def" "$REPO/src/compiler/lower/helpers.iyi" \
+  '  target.raises || body_casts?(low, target.body)' '  target.raises' -- cross_core_check lowcross_defer_invoke || status=1
+prove_mutation "a call in a proc literal does not mark the def it is written in" "$REPO/src/compiler/lower/proc.iyi" \
+  '  note_raises(low, low.raise_calls[name]? || 2)' '  nil' -- cross_core_check lowcross_defer_invoke || status=1
+prove_mutation "an MSVC target's proc call in a handler body is a call, not an invoke" "$REPO/src/compiler/lower/primitives.iyi" \
+  'fun_ptr, args, true)' 'fun_ptr, args, false)' -- cross_core_check lowcross_defer_invoke || status=1
+prove_mutation "a def's @[Raises] is dropped" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        node.raises = true if annotation_type.object_id == @program.types["Raises"].object_id' '        nil' -- cross_core_check lowcross_defer_invoke || status=1
+prove_mutation "a fun's @[Raises] is dropped" "$REPO/src/compiler/semantic/top_level.iyi" \
+  'record.raises = true if annotation_type == @program.types["Raises"]' 'nil' -- cross_core_check lowens_invoke || status=1
+# Each mark site of the hosted cleanup a call in a handler's body reads (lowcross_defer_marks).
+prove_mutation "a raising primitive does not mark its caller" "$REPO/src/compiler/lower/call.iyi" \
+  'note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)' 'nil' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "an inlined target that raises does not mark its caller" "$REPO/src/compiler/lower/call.iyi" \
+  '  note_raises(low, 1) if def_raises?(low, def_node)
+  body = inline_body(low, def_node)' '  body = inline_body(low, def_node)' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "a yielding def's own mark does not reach its caller" "$REPO/src/compiler/lower/call.iyi" \
+  '  note_raises(low, 1) if def_raises?(low, def_node)
+  if def_node.uses_block_arg?' '  if def_node.uses_block_arg?' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "a default-argument wrapper drops its def's @[Raises]" "$REPO/src/compiler/semantic/default_arguments.iyi" \
+  '    wrapper.free_vars = DefaultArguments.copy_free_vars(rec_def.free_vars)
+    wrapper.calls_super = rec_def.calls_super
+    wrapper.calls_initialize = rec_def.calls_initialize
+    wrapper.calls_previous_def = rec_def.calls_previous_def
+    wrapper.share_annotated = rec_def.share_annotated
+    wrapper.no_preempt = rec_def.no_preempt
+    wrapper.raises = rec_def.raises' '    wrapper.free_vars = DefaultArguments.copy_free_vars(rec_def.free_vars)
+    wrapper.calls_super = rec_def.calls_super
+    wrapper.calls_initialize = rec_def.calls_initialize
+    wrapper.calls_previous_def = rec_def.calls_previous_def
+    wrapper.share_annotated = rec_def.share_annotated
+    wrapper.no_preempt = rec_def.no_preempt' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "a constant's initialiser lowered at its first read does not mark the reading def" "$REPO/src/compiler/lower/const.iyi" \
+  '  note_raises(low, st.unsettled && mark != 0 ? 2 : mark)' '  nil' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "a constant first read in a fun body written before still marks the def that reads it next" "$REPO/src/compiler/lower/const.iyi" \
+  '  first = st.init_fn.nil? && !st.cleaned' '  first = st.init_fn.nil?' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "a folded constant's raising value does not mark the def that first reads it" "$REPO/src/compiler/lower/const.iyi" \
+  '    note_folded_read(low, c, true)' '    nil' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "a folded constant's path value does not clean the constant it names" "$REPO/src/compiler/lower/const.iyi" \
+  '      return if target.nil?' '      return' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "a folded constant's call that does not raise marks its reader" "$REPO/src/compiler/lower/helpers.iyi" \
+  'call_target_raises(low, call, [] of String)' '1' -- cross_core_check lowcross_defer_marks || status=1
+prove_mutation "an integer constant's value global starts as null, not zero" "$REPO/src/compiler/lower/const.iyi" \
+  'ir.int? ? low.builder.const_int(ir, 0_i64) :' 'false ? low.builder.const_int(ir, 0_i64) :' -- cross_module_check lowcross_defer_marks || status=1
+# A literal constant a fun body not lowered yet reads marks nothing: the call to later_lit is a call, not refused.
+literal_read_check() {
+  local rc=0
+  cross_core_check lowcross_defer_marks || rc=$?
+  if [ "$rc" -eq 2 ] && grep -Fq "a call to the fun later_lit inside an MSVC handler's body" "$WORK/lowcross_defer_marks.cross.$CROSS_TARGET.err"; then
+    return 1
+  fi
+  return "$rc"
+}
+prove_mutation "a literal constant a fun body not lowered yet reads leaves the fun's mark unsettled" "$REPO/src/compiler/lower/const.iyi" \
+  '    return folded_value_raises?(low, c) ? 2 : 0' '    return 2' -- literal_read_check || status=1
+# A fun the main code calls before its definition is lowered (later_lit) was declared at that call: the deferred-fun path
+# reuses the declaration as hosted codegen_fun does (fun.cr:717-725), so defining it afresh panics by its name.
+redeclared_fun_check() {
+  local rc=0
+  cross_core_check lowcross_defer_marks || rc=$?
+  if [ "$rc" -eq 2 ] && grep -Fq "a function or global named later_lit already exists" "$WORK/lowcross_defer_marks.cross.$CROSS_TARGET.err"; then
+    echo "decisive: the port panicked: a function or global named later_lit already exists"
+    return 1
+  fi
+  return "$rc"
+}
+prove_mutation "a deferred fun's body does not reuse the declaration an earlier call made" "$REPO/src/compiler/lower/lower.iyi" \
+  '    fn = declared_or_defined_fun(low, name, fun_def_type(low, rec, ret))' '    fn = low.module.define_function(name, fun_def_type(low, rec, ret))' -- redeclared_fun_check || status=1
+# The once entry is `__crystal_once` without the iyi prelude: one named otherwise is not in the module, and the port
+# refuses the read by that name.
+once_name_check() {
+  local rc=0
+  cross_core_check lowcross_defer_marks || rc=$?
+  if [ "$rc" -eq 2 ] && grep -Fq "__iyi_once is not declared in the module" "$WORK/lowcross_defer_marks.cross.$CROSS_TARGET.err"; then
+    return 1
+  fi
+  return "$rc"
+}
+prove_mutation "a program without the iyi prelude is initialised through __iyi_once" "$REPO/src/compiler/lower/const.iyi" \
+  '? "__crystal_once" : "__iyi_once"' '? "__iyi_once" : "__iyi_once"' -- once_name_check || status=1
+recursive_raises_mutant() {
+  if ! "$IYI" build -o "$WORK_NATIVE/cross-m$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/cross-m.build.log" 2>&1; then
+    cat "$WORK/cross-m.build.log" | tee "$WORK/m.invalid"
+    return 2
+  fi
+  recursive_raises_check "$WORK/cross-m$EXE"
+}
+prove_mutation "a call to a recursive def inside an MSVC handler's body is guessed, not refused" "$REPO/src/compiler/lower/helpers.iyi" \
+  '  if mark == 2' '  if false' -- recursive_raises_mutant || status=1
+const_order_mutant() {
+  if ! "$IYI" build -o "$WORK_NATIVE/cross-m$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/cross-m.build.log" 2>&1; then
+    cat "$WORK/cross-m.build.log" | tee "$WORK/m.invalid"
+    return 2
+  fi
+  unsettled_raises_check "$WORK/cross-m$EXE" "$1" "${2:-def reads_dead}"
+}
+prove_mutation "a constant read in a branch of a fun body is cleaned there, as if the branch were kept" "$REPO/src/compiler/lower/const.iyi" \
+  '      @now = false
+      node.as(If).then.accept(self)' '      node.as(If).then.accept(self)' -- const_order_mutant wait_lowcross_defer_constdead || status=1
+prove_mutation "a constant read after a call that never returns in a fun body is cleaned there" "$REPO/src/compiler/lower/const.iyi" \
+  '    @now = false if node.is_a?(Return)' '    nil if node.is_a?(Return)' -- const_order_mutant wait_lowcross_defer_constexit || status=1
+prove_mutation "a constant a fun body reaches through a def call is not recorded" "$REPO/src/compiler/lower/const.iyi" \
+  '    record_targets(node.as(Call)) if node.is_a?(Call)' '    nil' -- const_order_mutant wait_lowcross_defer_consthelper || status=1
+prove_mutation "an unsettled constant's raising initialiser marks its later reader as raising" "$REPO/src/compiler/lower/const.iyi" \
+  'st.unsettled && mark != 0 ? 2 : mark' 'mark' -- const_order_mutant wait_lowcross_defer_consthelper || status=1
+prove_mutation "a fun a fun body calls is not followed" "$REPO/src/compiler/lower/const.iyi" \
+  '            @items << node.as(FunDef)
+            @live << false' '            nil' -- const_order_mutant wait_lowcross_defer_constfunafter || status=1
+prove_mutation "only the first reader of an unsettled constant is marked" "$REPO/src/compiler/lower/const.iyi" \
+  '  return if init.nil? || !(first || st.unsettled)' '  return if init.nil? || !first' -- const_order_mutant wait_lowcross_defer_constfunreach "def helper" || status=1
+prove_mutation "a read of an unsettled constant after its assignment marks nothing" "$REPO/src/compiler/lower/const.iyi" \
+  '    note_const_read(low, st, false)' '    nil' -- const_order_mutant wait_lowcross_defer_constfunassign "def helper" || status=1
+prove_mutation "a fun called before it is written is cleaned where it is written" "$REPO/src/compiler/lower/call.iyi" \
+  '    unsettle_fun_consts(low, fun_node.as(FunDef)) unless low.fun_defs_done[real]?' '    nil' -- const_order_mutant wait_lowcross_defer_constfunearly "fun early" || status=1
+prove_mutation "a fun body not lowered yet takes no mark from its constant reads" "$REPO/src/compiler/lower/call.iyi" \
+  'fun_const_mark(low, lib_fun, [] of String))' '0)' -- const_order_mutant wait_lowcross_defer_constfunlater "fun late" || status=1
+prove_mutation "a fun body not lowered yet takes no mark from the funs it calls" "$REPO/src/compiler/lower/const.iyi" \
+  '        mark = raise_union(mark, fun_const_mark(low, callee.as(LibFun), seen))' '        nil' -- const_order_mutant wait_lowcross_defer_constfunnested "fun late" || status=1
+prove_mutation "a well-known fun lowered on entry settles the reads it reaches" "$REPO/src/compiler/lower/lower.iyi" \
+  '      unsettle_fun_consts(low, node)
+      codegen_fun_def(low, node, false)' '      codegen_fun_def(low, node, false)' -- const_order_mutant wait_lowcross_defer_constwellknown || status=1
+# A folded constant whose value raises, read in a fun body not lowered yet, leaves the fun's mark unsettled.
+prove_mutation "a folded constant a fun body not lowered yet reads marks nothing, as a bare literal does" "$REPO/src/compiler/lower/const.iyi" \
+  '    return folded_value_raises?(low, c) ? 2 : 0' '    return 0' -- const_order_mutant wait_lowcross_defer_constfunfolded "fun late" || status=1
+linux_core_check() {
+  CROSS_TARGET=x86_64-unknown-linux-gnu cross_core_check "$@"
+}
+prove_mutation_all "a quoted name's \\HH byte is read as the code point U+00HH" "$REPO/src/compiler/ir/parser.iyi" \
+  'io.write_byte(code.to_u8)' 'io << code.to_i32.unsafe_chr' -- linux_core_check lowcross_utf8_name || status=1
 prove_mutation "an uninitialized variable's value is the slot itself, not a load of it" "$REPO/src/compiler/lower/lower.iyi" \
   "low.last = to_lhs(low, slot.pointer, nt)" "low.last = slot.pointer" -- lower_core_check || status=1
 prove_mutation "Pointer#malloc refuses a UInt64 count by inverting the size_t check" "$REPO/src/compiler/lower/primitives.iyi" \

@@ -1,0 +1,11 @@
+class SemGpProcA(T)
+  def bad : Int32
+    f = ->(x : U) { 1 }
+    0
+  end
+end
+
+class SemGpProcB(U) < SemGpProcA(Int64)
+end
+
+SemGpProcB(Int16).new.bad

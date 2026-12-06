@@ -3558,7 +3558,7 @@ pub class Parser < Lexer
   end
 
   def make_pointer_type(type : ASTNode) : ASTNode
-    Generic.new(Path.new(["Pointer"], true).at(type), [type] of ASTNode).at(type)
+    Generic.new(Path.new(["Pointer"], true).at(type), [type] of ASTNode, nil, Generic::Suffix::Asterisk).at(type)
   end
 
   def make_static_array_type(type : ASTNode, size : ASTNode) : ASTNode

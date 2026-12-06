@@ -1,0 +1,16 @@
+module SemGpExtend
+  def new(a : Int32, b : Int32)
+    SemGpExtBase.new(a &* b)
+  end
+end
+
+class SemGpExtBase
+  def initialize(@a : Int32)
+  end
+end
+
+class SemGpExtKid < SemGpExtBase
+  extend SemGpExtend
+end
+
+SemGpExtKid.new(3, 4)

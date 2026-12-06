@@ -66,14 +66,14 @@ src/compiler/lower/cast.iyi 1
 src/compiler/lower/class_var.iyi 1
 src/compiler/lower/closure.iyi 1
 src/compiler/lower/cond.iyi 1
-src/compiler/lower/const.iyi 2
+src/compiler/lower/const.iyi 3
 src/compiler/lower/context.iyi 7
 src/compiler/lower/ensure.iyi 1
 src/compiler/lower/fun.iyi 2
 src/compiler/lower/gc_table.iyi 2
 src/compiler/lower/globals.iyi 5
 src/compiler/lower/headed.iyi 1
-src/compiler/lower/helpers.iyi 1
+src/compiler/lower/helpers.iyi 3
 src/compiler/lower/instance_var.iyi 1
 src/compiler/lower/layouts.iyi 3
 src/compiler/lower/locals.iyi 2

@@ -74,9 +74,9 @@ done
 # that mutation, not against a missing or newly generated baseline.
 msvc_handlers="lower_defer_closure lower_proc_yielded_blocks lower_indirect_defer lowcross_defer_overflow lowcross_defer_nested"
 cross_target_fixtures "$WORK/port$EXE" cross_core_text 0 lower_proc_same_line lower_defer_closure lower_proc_yielded_blocks lower_indirect_defer || exit 1
-cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_defer_invoke lowcross_defer_marks lowcross_defer_cycle lowcross_defer_cycleorder lowcross_defer_recursive lowcross_defer_rethrow_end lowens_invoke lowprim_float_to_int_checked lowprim_float_to_int_sat || exit 1
+cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_defer_invoke lowcross_defer_marks lowcross_defer_cycle lowcross_defer_cycleorder lowcross_defer_yieldorder lowcross_defer_recursive lowcross_defer_rethrow_end lowens_invoke lowprim_float_to_int_checked lowprim_float_to_int_sat || exit 1
 CROSS_TARGET=x86_64-unknown-linux-gnu cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_utf8_name || exit 1
-for unsettled in wait_lowcross_defer_cycleplain:def:plain_of wait_lowcross_defer_constdead:def:reads_dead wait_lowcross_defer_constexit:def:reads_dead wait_lowcross_defer_consthelper:def:reads_dead wait_lowcross_defer_constfunreach:def:helper wait_lowcross_defer_constfunassign:def:helper wait_lowcross_defer_constfunafter:def:reads_dead wait_lowcross_defer_constfunfun:fun:late_reader wait_lowcross_defer_constfunearly:fun:early wait_lowcross_defer_constfunlater:fun:late wait_lowcross_defer_constfunnested:fun:late wait_lowcross_defer_constwellknown:def:reads_dead wait_lowcross_defer_constfunfolded:fun:late; do
+for unsettled in wait_lowcross_defer_cycleplain:def:plain_of wait_lowcross_defer_constdead:def:reads_dead wait_lowcross_defer_constexit:def:reads_dead wait_lowcross_defer_consthelper:def:reads_dead wait_lowcross_defer_constfunreach:def:helper wait_lowcross_defer_constfunassign:def:helper wait_lowcross_defer_constfunafter:def:reads_dead wait_lowcross_defer_constfunfun:fun:late_reader wait_lowcross_defer_constfunearly:fun:early wait_lowcross_defer_constfunlater:fun:late wait_lowcross_defer_constfunnested:fun:late wait_lowcross_defer_constwellknown:def:reads_dead wait_lowcross_defer_constfunfolded:fun:late wait_lowcross_defer_yieldheld:def:go wait_lowcross_defer_yieldnever:block; do
   what="${unsettled#*:}"
   what="${what/:/ }"
   if ! unsettled_raises_check "$WORK/port$EXE" "${unsettled%%:*}" "$what"; then
@@ -354,6 +354,20 @@ prove_mutation "a raising primitive marks its caller before its receiver is lowe
   '    lower_primitive_call(low, node, def_node)
     note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)' '    note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)
     lower_primitive_call(low, node, def_node)' -- cross_core_check lowcross_defer_cycleorder || status=1
+# A call with a block on an MSVC target replays the cleanup's walk when it ends: the block first, then the yielding
+# def's body as a def of its own (lowcross_defer_yieldorder: show_a reads full_a after the block's checked add, show_b
+# before each_b's reaches full_b, the cycles are entered where the block enters them, the block reads VALUE_E first).
+prove_mutation "a call with a block keeps the marks of the lowering's walk" "$REPO/src/compiler/lower/call.iyi" \
+  '    replay_block_marks(low, low.mark_record.as(MarkRecord))' '    nil' -- cross_core_check lowcross_defer_yieldorder || status=1
+prove_mutation "the replay of a call with a block leaves the block out" "$REPO/src/compiler/lower/call.iyi" \
+  '  replay_steps(low, replay, window.block_steps, node)
+  replay.bodies = replay.bodies + 1' '  replay.bodies = replay.bodies + 1' -- cross_core_check lowcross_defer_yieldorder || status=1
+prove_mutation "the yielding def's body marks its caller as it is walked, not when it ends" "$REPO/src/compiler/lower/call.iyi" \
+  '  replay_steps(low, replay, window.body_steps, body)' '  replay_steps(low, replay, window.body_steps, node)' -- cross_core_check lowcross_defer_yieldorder || status=1
+prove_mutation "a read inside a call with a block keeps the mark the lowering found" "$REPO/src/compiler/lower/helpers.iyi" \
+  '  record_step(low, MarkEvent.new(MarkStep::Read, name, mark))' '  record_step(low, MarkEvent.new(MarkStep::Note, name, mark))' -- cross_core_check lowcross_defer_yieldorder || status=1
+prove_mutation "a constant first read inside a call with a block marks no reader" "$REPO/src/compiler/lower/call.iyi" \
+  '    replay_add(replay, node, replay_read(low, replay, init, step.mark)) if replay.record.const_first[init]? == true' '    nil' -- cross_core_check lowcross_defer_yieldorder || status=1
 prove_mutation "a default-argument wrapper drops its def's @[Raises]" "$REPO/src/compiler/semantic/default_arguments.iyi" \
   '    wrapper.free_vars = DefaultArguments.copy_free_vars(rec_def.free_vars)
     wrapper.calls_super = rec_def.calls_super
@@ -454,6 +468,10 @@ prove_mutation "a folded constant a fun body not lowered yet reads marks nothing
   '    return folded_value_raises?(low, c) ? 2 : 0' '    return 0' -- const_order_mutant wait_lowcross_defer_constfunfolded "fun late" || status=1
 prove_mutation "a call invoked into a def still being emitted holds when the def's body ends without raising" "$REPO/src/compiler/lower/helpers.iyi" \
   '  return if what.nil? || low.raise_calls[name]? == 1' '  return' -- const_order_mutant wait_lowcross_defer_cycleplain "def plain_of" || status=1
+prove_mutation "a call in a handler lowered inside a call with a block keeps the mark its target had then" "$REPO/src/compiler/lower/call.iyi" \
+  '    if mark == 2 || (mark == 1) != decision.invoked' '    if false' -- const_order_mutant wait_lowcross_defer_yieldheld "def go" || status=1
+prove_mutation "a block its def never yields to is left out of the walk" "$REPO/src/compiler/lower/call.iyi" \
+  '  if !window.as(MarkWindow).block_seen && block_marks?(low, block.body)' '  if false' -- const_order_mutant wait_lowcross_defer_yieldnever block || status=1
 linux_core_check() {
   CROSS_TARGET=x86_64-unknown-linux-gnu cross_core_check "$@"
 }

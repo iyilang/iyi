@@ -1,0 +1,135 @@
+lib LibC
+  fun malloc(size : UInt64) : Void*
+  fun free(ptr : Void*) : Nil
+  fun exit(status : Int32) : NoReturn
+end
+
+macro exception_runtime
+  fun {{ ("__cry" + "stal_personality").id }}(version : Int32, actions : Int32, exception_class : UInt64, exception_object : Void*, context : Void*) : Int32
+    0
+  end
+  fun {{ ("__cry" + "stal_get_exception").id }}(exception : Void*) : UInt64
+    0_u64
+  end
+  fun {{ ("__cry" + "stal_raise").id }}(exception : Void*) : NoReturn
+    LibC.exit(99)
+  end
+end
+
+exception_runtime
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(98)
+end
+
+# The once entry a constant read before its assignment is initialised through (hosted run_once, `__crystal_once`
+# with no iyi prelude). The module is compared, not run.
+fun __crystal_once(flag : Bool*, initializer : Void*) : Nil
+end
+
+# Calls inside a handler's body to defs whose marks hosted settles while its cleanup walks a call with a block: the
+# block first, with the caller's def current, then the yielding def's body as a def of its own, which marks the caller
+# after (cleanup_transformer.cr:656-660, 767-784). The lowering meets the yielding def's body first and the block at
+# its `yield`, and replays the walk in hosted's order when the call ends.
+#
+# The block's checked add marks full_a before show_a, met in each_a's body, reads full_a: show_a raises and is invoked.
+def each_a(n : Int32, &)
+  r = show_a(n)
+  yield r
+end
+
+def full_a(n : Int32) : Int32
+  n == 0 ? 0 : each_a(n &- 1) { |v| v + 1 }
+end
+
+def show_a(n : Int32) : Int32
+  full_a(n)
+end
+
+# each_b's checked add marks each_b, not full_b, until its body ends: show_b reads full_b with nothing marked and is
+# called, while full_b is invoked.
+def each_b(n : Int32, &)
+  m = n + 1
+  yield show_b(m &- 1)
+end
+
+def full_b(n : Int32) : Int32
+  n == 0 ? 0 : each_b(n &- 1) { |v| v }
+end
+
+def show_b(n : Int32) : Int32
+  full_b(n)
+end
+
+# The block enters the cycle at mid_c: go_c meets mid_c before mid_c's checked add, so go_c and hop_c are called and
+# mid_c is invoked (entered at go_c, from each_c's body, go_c would raise).
+def each_c(n : Int32, &)
+  yield go_c(n)
+end
+
+def full_c(n : Int32) : Int32
+  each_c(n) { |v| mid_c(v) }
+end
+
+def go_c(n : Int32) : Int32
+  n == 0 ? 0 : mid_c(n &- 1)
+end
+
+def mid_c(n : Int32) : Int32
+  r = hop_c(n)
+  r + 1
+end
+
+def hop_c(n : Int32) : Int32
+  go_c(n)
+end
+
+# The block enters the cycle at go_d: go_d takes hop_d's mark after hop_d's checked add, so both are invoked (entered
+# at hop_d, from each_d's body, go_d would meet hop_d with nothing marked).
+def each_d(n : Int32, &)
+  yield hop_d(n)
+end
+
+def full_d(n : Int32) : Int32
+  each_d(n) { |v| go_d(v) }
+end
+
+def go_d(n : Int32) : Int32
+  n == 0 ? 0 : hop_d(n &- 1)
+end
+
+def hop_d(n : Int32) : Int32
+  r = go_d(n)
+  r + 1
+end
+
+# The block reads VALUE_E first: its raising initialiser marks full_e, and peek_e, met after in each_e's body, reads
+# a constant already cleaned: peek_e is called, full_e invoked.
+def compute_e : Int32
+  x = 1
+  x + 1
+end
+
+def each_e(n : Int32, &)
+  yield peek_e(n)
+end
+
+def full_e(n : Int32) : Int32
+  each_e(n) { |v| v &+ VALUE_E }
+end
+
+def peek_e(n : Int32) : Int32
+  n &+ VALUE_E
+end
+
+def work(x : Int32) : Int32
+  ptr = LibC.malloc(8_u64)
+  defer LibC.free(ptr)
+  a = show_a(x) &+ full_a(x) &+ show_b(x) &+ full_b(x) &+ go_c(x) &+ mid_c(x) &+ hop_c(x)
+  a &+ go_d(x) &+ hop_d(x) &+ peek_e(x) &+ full_e(x)
+end
+
+total = full_a(2) &+ full_b(2) &+ full_c(2) &+ full_d(2) &+ full_e(2)
+# Assigned after full_e has read it, so the cleanup cleans its value at that first read, not here.
+VALUE_E = compute_e
+LibC.exit(work(total) &- total)

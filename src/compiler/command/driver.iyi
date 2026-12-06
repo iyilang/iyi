@@ -6,6 +6,7 @@ import std/dir::{Dir}
 import std/file::{File}
 import std/text
 import std/path::{Path}
+import compiler/foundation/working_dir::{hosted_current_dir, relative_to}
 
 # What a command invocation exits with.
 pub enum Exit
@@ -1292,16 +1293,14 @@ pub class CommandDriver
         directory = option
       end
     end
-    package = File.expand_path(directory || Dir.current)
+    here = hosted_current_dir
+    package = File.expand_path(directory || here, here)
     unless File.directory?(package)
       abort "doc: #{package} is not a directory", Exit::USAGE_ERROR
       return
     end
     unless File.file?(File.join(package, "iyi.mod"))
-      current = Dir.current
-      separator = {% if flag?(:win32) %} "\\" {% else %} "/" {% end %}
-      prefix = current.ends_with?("/") || current.ends_with?("\\") ? current : current + separator
-      shown = package.starts_with?(prefix) ? package[prefix.size, package.size - prefix.size] : package
+      shown = relative_to(package, here, {% if flag?(:win32) %} true {% else %} false {% end %})
       abort "doc: there is no iyi.mod in #{shown}; a package is a directory with one", Exit::USAGE_ERROR
       return
     end
@@ -2392,12 +2391,10 @@ pub class CommandDriver
     source_info.same_file?(output_info)
   end
 
+  # Hosted Iyi.relative_filename of the expanded source: the working directory as hosted reads it, and a separator.
   private def relative_source(source : String) : String
-    absolute = File.expand_path(source)
-    prefix = Dir.current
-    separator = {{ flag?(:win32) ? "\\" : "/" }}
-    prefix = prefix + separator unless prefix.ends_with?(separator)
-    absolute.starts_with?(prefix) ? absolute[prefix.size, absolute.size - prefix.size] : absolute
+    here = hosted_current_dir
+    relative_to(File.expand_path(source, here), here, {{ flag?(:win32) }})
   end
 
   private def create_compiler(

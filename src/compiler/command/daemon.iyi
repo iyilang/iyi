@@ -9,6 +9,7 @@ import std/dir::{Dir}
 import std/file::{File}
 import std/process::{Process}
 import compiler/command/driver::{OutputBuffer, Exit, CommandDriver}
+import compiler/foundation/working_dir::{hosted_current_dir}
 # Communication frame kinds between daemon and client
 pub DAEMON_FRAME_EXIT   = 0_u8
 pub DAEMON_FRAME_STDOUT = 1_u8
@@ -624,8 +625,9 @@ pub class BuildDaemon
     File.dirname(path)
   end
 
+  # The working directory as hosted reads it (Crystal's Dir.current, PWD's rule).
   def self.current_dir : String
-    Dir.current
+    hosted_current_dir
   end
 
   def self.system_executable_path : String?

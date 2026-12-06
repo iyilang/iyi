@@ -29,8 +29,7 @@ import compiler/types/types::{GenericInstanceType, NamedTupleInstanceType, Point
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
 import std/file
-import std/dir::{Dir}
-import compiler/loader::{Loader}
+import compiler/foundation/working_dir::{hosted_current_dir}
 
 # The first unsafe operation of one module, and what its refusal says.
 class UnsafeFinding
@@ -630,8 +629,8 @@ pub class UnsafeCheck < Visitor
     file
   end
 
-  # The working directory as hosted reads it (Loader.working_dir), spelled with `/`.
+  # The working directory as hosted reads it (hosted_current_dir), spelled with `/`.
   def self.working_dir : String
-    (Loader.working_dir || Dir.current).split("\\").join("/")
+    hosted_current_dir.split("\\").join("/")
   end
 end

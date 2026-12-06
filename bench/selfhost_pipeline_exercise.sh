@@ -74,6 +74,7 @@ PROGRAM_SRC="$REPO/src/compiler/lower/program.iyi"
 LOWER_SRC="$REPO/src/compiler/lower/lower.iyi"
 COMPILER_SRC="$REPO/src/compiler/compiler.iyi"
 LOADER_SRC="$REPO/src/compiler/loader.iyi"
+WORKING_DIR_SRC="$REPO/src/compiler/foundation/working_dir.iyi"
 ROOTS="samples/iyi/hello.iyi src/compiler/tools/parse.iyi src/compiler/tools/compile_native.iyi"
 
 # The compile_native root is the compiler's own tool. Built from source as section 3 builds it (--pipeline typed
@@ -3020,25 +3021,31 @@ cwd_mutation() {
   cwd_check "$WORK/cwd_tool$EXE"
 }
 # R-3's sentence names files as hosted does from a linked working directory: pipeline_r3_method, its root relative,
-# built from a link to the checkout. Hosted expands the root against PWD (the place it names, the link's spelling)
-# and names the file that wrote the method relative to it (Iyi.relative_filename); the port's TopLevelVisitor
-# expanded_source and relative_source read Loader.working_dir.
-# r3_link TOOL: 0 when TOOL refuses pipeline_r3_method with hosted's sentence; 1 when it says another; 2 otherwise.
+# built from a link to the checkout. Hosted expands the root against Dir.current (PWD, the link's spelling) and names
+# the file that wrote the method with Dir.current as written taken off its front (Iyi.relative_filename); the port's
+# TopLevelVisitor expanded_source and relative_source read hosted_working_dir. With PWD written with a trailing `/`,
+# Dir.current keeps the `/`, no separator follows it in the file's name, and hosted names the file by its full path.
+# r3_link TOOL TAG PWD: 0 when TOOL, run in the link with PWD, refuses pipeline_r3_method with hosted's sentence
+# ($WORK/r3_link.TAG.hosted); 1 when it says another; 2 otherwise.
 r3_link() {
   local rc=0
   rm -f "$WORK/r3_link$EXE"
-  (cd "$WORK/repolink" && "$1" bench/fixtures/pipeline_r3_method.iyi -o "$WORK_NATIVE/r3_link$EXE" --pipeline typed --prelude --probe-phase) \
+  (cd "$WORK/repolink" && PWD="$3" "$1" bench/fixtures/pipeline_r3_method.iyi -o "$WORK_NATIVE/r3_link$EXE" --pipeline typed --prelude --probe-phase) \
     > "$WORK/r3_link.log" 2>&1 || rc=$?
   [ "$rc" -eq 1 ] && [ ! -e "$WORK/r3_link$EXE" ] || return 2
   sed -n 's/^iyi-compile-native: declarations: /Error: /p' "$WORK/r3_link.log" > "$WORK/r3_link.native"
   [ -s "$WORK/r3_link.native" ] || return 2
-  cmp -s "$WORK/r3_link.native" "$WORK/r3_link.hosted" && return 0
-  echo "decisive: pipeline_r3_method from a link is refused with: $(cut -c1-200 "$WORK/r3_link.native")"
+  cmp -s "$WORK/r3_link.native" "$WORK/r3_link.$2.hosted" && return 0
+  echo "decisive: pipeline_r3_method from the link (PWD $3) is refused with: $(cut -c1-200 "$WORK/r3_link.native")"
   return 1
+}
+r3_link_check() {
+  r3_link "$1" link "$WORK/repolink" || return $?
+  r3_link "$1" slash "$WORK/repolink/"
 }
 r3_link_mutation() {
   build_tool "$TOOL_SRC" "$WORK/r3_link_tool" || return 2
-  r3_link "$WORK/r3_link_tool$EXE"
+  r3_link_check "$WORK/r3_link_tool$EXE"
 }
 echo "  a relative name is joined to the working directory as hosted reads it (PWD through a link):"
 if [ "$HOST_OS" = windows ]; then
@@ -3046,36 +3053,45 @@ if [ "$HOST_OS" = windows ]; then
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   ln -s "$REPO/bench/fixtures" "$WORK/fxlink"
   ln -s "$REPO" "$WORK/repolink"
-  hs=0
+  hs=0; hs2=0
   (cd "$WORK/repolink" && "$IYI" build -o "$WORK_NATIVE/r3_link.hosted$EXE" bench/fixtures/pipeline_r3_method.iyi) > "$WORK/r3_link.hosted.log" 2>&1 || hs=$?
-  grep '^Error: ' "$WORK/r3_link.hosted.log" | head -1 > "$WORK/r3_link.hosted"
+  grep '^Error: ' "$WORK/r3_link.hosted.log" | head -1 > "$WORK/r3_link.link.hosted"
+  (cd "$WORK/repolink" && PWD="$WORK/repolink/" "$IYI" build -o "$WORK_NATIVE/r3_link.hosted$EXE" bench/fixtures/pipeline_r3_method.iyi) > "$WORK/r3_slash.hosted.log" 2>&1 || hs2=$?
+  grep '^Error: ' "$WORK/r3_slash.hosted.log" | head -1 > "$WORK/r3_link.slash.hosted"
   rc=0; cwd_check "$WORK/tool$EXE" || rc=$?
-  rc3=0; r3_link "$WORK/tool$EXE" || rc3=$?
-  if [ "$hs" -ne 1 ] || ! grep -q "^Error: <Program>#answer is bench/fixtures/pipeline_r3_method.iyi's method, .*($WORK/repolink/bench/fixtures/pipeline_r3_method.iyi:" "$WORK/r3_link.hosted"; then
+  rc3=0; r3_link_check "$WORK/tool$EXE" || rc3=$?
+  if [ "$hs" -ne 1 ] || ! grep -q "^Error: <Program>#answer is bench/fixtures/pipeline_r3_method.iyi's method, .*($WORK/repolink/bench/fixtures/pipeline_r3_method.iyi:" "$WORK/r3_link.link.hosted"; then
     echo "    FAIL: hosted's R-3 sentence from the link does not name the files by the link"
     head -4 "$WORK/r3_link.hosted.log"
+    status=1
+  elif [ "$hs2" -ne 1 ] || ! grep -q "^Error: <Program>#answer is $WORK/repolink/bench/fixtures/pipeline_r3_method.iyi's method, " "$WORK/r3_link.slash.hosted"; then
+    echo "    FAIL: hosted's R-3 sentence with PWD ending in / does not name the file by its full path"
+    head -4 "$WORK/r3_slash.hosted.log"
     status=1
   elif [ "$rc" -ne 0 ] || [ "$rc3" -ne 0 ]; then
     echo "    unmutated: FAIL (loader_cwd_link rc $rc, R-3 from the link rc $rc3)"
     cat "$WORK/cwd.native.log" "$WORK/r3_link.native" 2> /dev/null | head -6
     status=1
   else
-    echo "    unmutated: pass (loader_cwd_link prints M E in all three; R-3 from the link says hosted's sentence)"
+    echo "    unmutated: pass (loader_cwd_link prints M E in all three; R-3 from the link, PWD with and without a trailing /, says hosted's sentence)"
     prove_mutation "the loader joins a relative name to getcwd" "$LOADER_SRC" \
-      '    @working_dir = Loader.working_dir' \
+      '    @working_dir = hosted_working_dir' \
       '    @working_dir = Program.cwd' -- cwd_mutation || status=1
-    prove_mutation "PWD is read when it is not the working directory" "$LOADER_SRC" \
-      $'        return pwd if pwd.starts_with?(\'/\') && File.same?(pwd, ".")' \
-      $'        return pwd if pwd.starts_with?(\'/\')' -- cwd_mutation || status=1
-    prove_mutation "PWD is read when it is not absolute" "$LOADER_SRC" \
-      $'        return pwd if pwd.starts_with?(\'/\') && File.same?(pwd, ".")' \
-      '        return pwd if File.same?(pwd, ".")' -- cwd_mutation || status=1
+    prove_mutation "PWD is read when it is not the working directory" "$WORKING_DIR_SRC" \
+      $'      return pwd if pwd.starts_with?(\'/\') && File.same?(pwd, ".")' \
+      $'      return pwd if pwd.starts_with?(\'/\')' -- cwd_mutation || status=1
+    prove_mutation "PWD is read when it is not absolute" "$WORKING_DIR_SRC" \
+      $'      return pwd if pwd.starts_with?(\'/\') && File.same?(pwd, ".")' \
+      '      return pwd if File.same?(pwd, ".")' -- cwd_mutation || status=1
     prove_mutation "a source file's expanded name joins it to getcwd" "$REPO/src/compiler/semantic/top_level.iyi" \
-      '    Loader.collapse(Loader.absolute(filename, Loader.working_dir))' \
+      '    Loader.collapse(Loader.absolute(filename, hosted_working_dir))' \
       '    Loader.collapse(Loader.absolute(filename, Program.cwd))' -- r3_link_mutation || status=1
     prove_mutation "a file's relative name takes getcwd off its front" "$REPO/src/compiler/semantic/top_level.iyi" \
-      '    if cwd = Loader.working_dir' \
-      '    if cwd = Program.cwd' -- r3_link_mutation || status=1
+      '    return spelled unless cwd = hosted_working_dir' \
+      '    return spelled unless cwd = Program.cwd' -- r3_link_mutation || status=1
+    prove_mutation "a file's relative name takes the collapsed working directory off its front" "$REPO/src/compiler/semantic/top_level.iyi" \
+      '    relative_to(spelled, TopLevelVisitor.host_spelling(cwd), ' \
+      '    relative_to(spelled, TopLevelVisitor.host_spelling(Loader.collapse(cwd)), ' -- r3_link_mutation || status=1
   fi
 else
   host_limited "selfhost_pipeline: the working-directory programs run on macOS arm64 and Linux x86_64 only"

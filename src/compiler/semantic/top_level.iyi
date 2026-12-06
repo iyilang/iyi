@@ -19,6 +19,7 @@ import compiler/semantic/inline_macros::{expand_inline_macro, splice_body_node, 
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
 import compiler/loader::{Loader}
+import compiler/foundation/working_dir::{hosted_working_dir, relative_to}
 
 pub class TypeException
   getter message : String
@@ -7160,24 +7161,19 @@ pub class TopLevelVisitor < Visitor
     type.to_s
   end
 
-  # A source file's name as hosted holds it, File.expand_path's: joined to the working directory (Loader.working_dir),
+  # A source file's name as hosted holds it, File.expand_path's: joined to the working directory (hosted_working_dir),
   # then collapsed.
   def self.expanded_source(filename : String) : String
-    Loader.collapse(Loader.absolute(filename, Loader.working_dir))
+    Loader.collapse(Loader.absolute(filename, hosted_working_dir))
   end
 
-  # An expanded name with the working directory and its separator taken off its front (hosted Iyi.relative_filename),
-  # spelled as the host spells it.
+  # An expanded name with the working directory as hosted reads it, uncollapsed, and its separator taken off its front
+  # (hosted Iyi.relative_filename), spelled as the host spells it. A working directory written with a trailing `/` or
+  # a `..` takes nothing off, and the file keeps its full path, as in hosted.
   def self.relative_source(file : String) : String
     spelled = TopLevelVisitor.host_spelling(file)
-    if cwd = Loader.working_dir
-      base = TopLevelVisitor.host_spelling(Loader.collapse(cwd))
-      if spelled.starts_with?(base)
-        rest = spelled[base.size, spelled.size - base.size]
-        return rest[1, rest.size - 1] if rest.starts_with?("/") || rest.starts_with?("\\")
-      end
-    end
-    spelled
+    return spelled unless cwd = hosted_working_dir
+    relative_to(spelled, TopLevelVisitor.host_spelling(cwd), {% if flag?(:win32) %} true {% else %} false {% end %})
   end
 
   # *file* with each `/` a `\` on a Windows host, where hosted File.expand_path writes that separator.

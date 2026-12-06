@@ -258,7 +258,7 @@ src/compiler/tools/typed_dump.iyi 22
 src/compiler/types.iyi 1
 src/compiler/types/filtering.iyi 3
 src/compiler/types/filters.iyi 14
-src/compiler/types/indirection.iyi 4
+src/compiler/types/indirection.iyi 6
 src/compiler/types/instances.iyi 13
 src/compiler/types/intersect.iyi 19
 src/compiler/types/lookup.iyi 36

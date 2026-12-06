@@ -43,7 +43,7 @@ import compiler/lower/context::{Lowerer}
 import compiler/lower/type_id::{LowerTypeIds}
 import compiler/lower/lower::{codegen_program, emit_probe_well_known, lower_def_probe}
 import compiler/lower/primitives::{primitive_name}
-import compiler/lower/fun::{mangled_name, private_scope_name, safe_mangling, discard_probe_functions}
+import compiler/lower/fun::{mangled_name, next_depth, private_scope_name, safe_mangling, discard_probe_functions}
 import compiler/lower/call::{import_libraries_only?}
 import compiler/native/link/pe_imports::{pe_floor_dlls}
 import compiler/native/driver::{native_program?, native_program_targets, native_program_objects, link_native_objects, libsystem_library?, elf_program?}
@@ -153,7 +153,7 @@ end
 # The bodies phase: the body typer over the root, the calls through a trait-typed value or on a
 # virtual receiver recalculated over every implementer and subclass, then the recursive struct check.
 pub def type_bodies(typed : TypedProgram) : Nil
-  unless typed.visitor.total || typed.prog.optional_alias_probe
+  unless typed.visitor.total
     validate_aliases(typed.prog, typed.prog, Set(UInt64).new)
   end
   typed.root.accept(typed.visitor)
@@ -658,12 +658,15 @@ pub def lowering_table(typed : TypedProgram, triple : String, root : String, nam
   origin_probes = Hash(String, Bool).new
   base_ids = LowerTypeIds.new
   base_ids.assign_all(typed.prog.object_type)
+  # The labels this loop probes, counted apart from the clean count below so `defs-probed` is the ratio's denominator.
+  probed_label = Hash(String, Bool).new
   typed.visitor.typed_instances.each do |inst|
     d = inst.definition
     # A Primitive-annotated def is lowered at the call site (hosted codegen_call), never as a def of its own: the table
     # neither probes it nor counts it, so it is no refusal row and no clean def.
     next unless primitive_name(d.body).nil?
     next if noncapturing_yield?(d)
+    probed_label[instance_label(d, inst.self_type, inst.arg_types)] = true
     refused << "reached\t#{lowering_example(d, inst.self_type)}\t-\t-"
     before = [] of String
     m.functions.each { |fn| before << fn.name }
@@ -701,7 +704,7 @@ pub def lowering_table(typed : TypedProgram, triple : String, root : String, nam
             self_for = nil
           end
         end
-        name = safe_mangling(m.target, mangled_name(d.name, self_for, inst.arg_types, result_t.as(Type), class_owner, nil, typed.visitor.program.def_owner(d), private_scope_name(typed.visitor.program, d)))
+        name = safe_mangling(m.target, mangled_name(d.name, self_for, inst.arg_types, result_t.as(Type), class_owner, nil, typed.visitor.program.def_owner(d), private_scope_name(typed.visitor.program, d), next_depth(d)))
         # A body that is one instance variable is read where the call stands (hosted try_inline_call, call.cr 614; the
         # port's call.iyi 207): the lowering defines its function here only to lower it alone, and no call emits it.
         # Counted as lowered clean above, but not as a function the program defines.
@@ -783,7 +786,7 @@ pub def lowering_table(typed : TypedProgram, triple : String, root : String, nam
     clean += 1 unless failed_label.has_key?(label)
   end
   lines = [] of String
-  lines << "table: #{root} defs-lowered-clean=#{clean} lowering-refusal-sites=#{sites.size}"
+  lines << "table: #{root} defs-lowered-clean=#{clean} defs-probed=#{probed_label.size} lowering-refusal-sites=#{sites.size}"
   ranked_rows(root, "lowering", reasons, counts, examples).each { |line| lines << line }
   ranked_rows(root, "origin", origin_reasons, origin_counts, origin_examples).each { |line| lines << line }
   lines
@@ -798,7 +801,7 @@ def probe_function_name(typed : TypedProgram, d : Def, self_type : Type?, args :
   if block_arg = d.block_arg
     block_type = typed.visitor.type_of?(block_arg.as(ASTNode)) if d.uses_block_arg?
   end
-  mangled_name(d.name, self_type, args, ret.as(Type), nil, block_type, typed.visitor.program.def_owner(d), private_scope_name(typed.visitor.program, d))
+  mangled_name(d.name, self_type, args, ret.as(Type), nil, block_type, typed.visitor.program.def_owner(d), private_scope_name(typed.visitor.program, d), next_depth(d))
 end
 
 # Where a lowering refusal is, for one table row: its def, with the receiver type it was lowered for.

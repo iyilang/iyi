@@ -4,7 +4,7 @@ lib LibC
   fun exit(status : Int32) : NoReturn
 end
 
-# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_exercise.sh, section 2w): the hosted cleanup
+# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_1_exercise.sh, section 2w): the hosted cleanup
 # cleans helper through the fun body written first, before LATE's assignment, with helper current, so LATE's raising
 # initialiser marks helper (cleanup_transformer.cr:594-596, 767-784, 2643-2652). The lowering runs the assignment
 # first and helper reads the initialised global, but LATE is unsettled, and the call to helper inside the handler's

@@ -1,0 +1,18 @@
+# A file first required by a `{% begin %}` in a module body, and again at the top level. Hosted refuses the program
+# (can't require inside type declarations). The port has no place for a require in a body, and placing r at the
+# second require compiled it to abrZ, so it refuses r by name (bench/selfhost_compile_exercise.sh).
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(97)
+
+module Foo
+  {% begin %}
+    require "./compile_require_again/r"
+  {% end %}
+end
+
+LibC.putchar(98)
+require "./compile_require_again/r"
+LibC.putchar(90)

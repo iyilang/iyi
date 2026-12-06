@@ -1,0 +1,11 @@
+# A private constant read through its namespace's path is refused, as hosted.
+module TcConsts
+  private LIMIT = 3
+
+  def self.limit : Int32
+    LIMIT
+  end
+end
+
+puts TcConsts.limit
+puts TcConsts::LIMIT

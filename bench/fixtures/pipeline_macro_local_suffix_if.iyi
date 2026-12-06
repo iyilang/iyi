@@ -1,0 +1,2 @@
+# `b` before its suffix `if` is parsed as a call: the assignment after it declares a local the call is not.
+puts b if b = 69

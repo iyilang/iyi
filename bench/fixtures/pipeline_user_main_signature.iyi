@@ -1,0 +1,6 @@
+# A `fun main` with no arguments does not have the prelude's signature: hosted refuses it ("fun redefinition with
+# different signature"), naming the prelude's `main`, and so does the port.
+@[Unsafe("defines the C entry `main` with no arguments")]
+fun main : Int32
+  3
+end

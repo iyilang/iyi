@@ -1,0 +1,7 @@
+# A program's own `fun main` with its argument types spelt out and other argument names: the same signature as the
+# prelude's `fun main(argc : Int32, argv : UInt8**) : Int32`, so it takes that one's place. Run with no arguments,
+# argc is 1 and the program exits with 21.
+@[Unsafe("defines the C entry `main`, which takes the prelude's place")]
+fun main(count : Int32, values : Pointer(Pointer(UInt8))) : Int32
+  count &+ 20
+end

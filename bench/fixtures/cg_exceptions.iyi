@@ -1,6 +1,5 @@
-# A refusal fixture. iyi has no `rescue`: the oracle refuses this file, and the
-# port must refuse it with the same message and exit status. Checked by
-# bench/selfhost_codegen_exercise.sh (section 4), not compared as IR.
+# A refusal fixture. iyi has no `rescue`: the oracle refuses this file, and so does
+# the port (bench/native_source_exercise.sh counts it as a shared refusal).
 fun test_rescue(x : Int32) : Int32
   begin
     x &+ 1

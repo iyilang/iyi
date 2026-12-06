@@ -118,6 +118,7 @@ selfhost_spawn_share_exercise                1200  # linux 1200 (n=8); darwin 34
 selfhost_stage_one_exercise                  439   # linux 439 (n=1); darwin 450 (n=1); windows 680 (n=1)
 selfhost_streaming_refusals_exercise         52    # linux 52 (n=8); darwin 16 (n=5); windows 85 (n=6)
 selfhost_stub_refused_exercise               41    # linux 41 (n=8); darwin 8 (n=4); windows 53 (n=6)
+selfhost_tests_exercise                      22    # provisional: darwin 21.70 (n=1); linux and windows unmeasured
 selfhost_tuple_scalar_exercise               86    # linux 86 (n=7); darwin 26 (n=6); windows 116 (n=6)
 selfhost_typed_bodies_exercise               411   # linux 411 (n=8); darwin 195 (n=5); windows 751 (n=6)
 selfhost_typed_parity_exercise               1669  # linux 1669 (n=7); darwin 1009 (n=5); windows 2486 (n=6)

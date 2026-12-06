@@ -184,6 +184,12 @@ for changed in ["samples/iyi/hello.iyi", "samples/iyi/calc/parser.iyi"]:
           not {"selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
           f"{reason}: {sorted(jobs)}")
 
+reason, jobs = planned("test/language/x_test.iyi")
+check("an iyi test change selects the fast tier without self-host jobs",
+      reason.startswith("the fast tier") and "iyi" in jobs
+      and not {"selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
+      f"{reason}: {sorted(jobs)}")
+
 stale_jobs = {
     "iyi", "compiler-specs", "stale-rg3", "stale-callpath", "stale-equivalence", "stale-fresh",
     "stale-darwin", "stale-darwin-gates", "stale-darwin-fresh",

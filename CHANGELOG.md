@@ -27,9 +27,9 @@
   over `Int64` gets another answer for a value of 2³¹ or more, as its hosted
   build does. `getpid` and `time`,
   which ucrtbase exports only as `_getpid` and `_time64`, are still refused
-  at the link by name. With it 311 `@windows-x86_64` rows of
-  `bench/selfhost_pipeline.floor` rose from native to run-equal (391 of the
-  typed pipeline's 464 fixtures run equal on Windows), and every compile
+  at the link by name. With it 327 `@windows-x86_64` rows of
+  `bench/selfhost_pipeline.floor` rose from native to run-equal (409 of the
+  typed pipeline's 478 fixtures run equal on Windows), and every compile
   fixture of `bench/selfhost_compile_exercise.sh` runs equal to the hosted
   build there. A `--stub-refused` build's stub writes its message with
   ucrtbase's `_write` on Windows, where there is no `write`.

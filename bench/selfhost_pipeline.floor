@@ -893,8 +893,12 @@ bench/fixtures/lower_proc_union_name.iyi@linux-x86_64 declarations
 bench/fixtures/lower_proc_yielded_blocks.iyi declarations
 bench/fixtures/lower_proc_yielded_blocks.iyi@linux-x86_64 declarations
 bench/fixtures/lower_proc_yielded_blocks.iyi@windows-x86_64 declarations
+bench/fixtures/lower_recursive_declared_flow.iyi run-equal
+bench/fixtures/lower_recursive_declared_flow.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_recursive_declared_return.iyi run-equal
 bench/fixtures/lower_recursive_declared_return.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_recursive_untyped_return.iyi run-equal
+bench/fixtures/lower_recursive_untyped_return.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_responds_receiver.iyi run-equal
 bench/fixtures/lower_responds_receiver.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_responds_receiver.iyi@windows-x86_64 native

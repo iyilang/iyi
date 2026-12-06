@@ -233,13 +233,28 @@ end
 
 # Whether a call to a target whose raise mark is *mark* (`fun_raises`) is invoked: only inside an MSVC handler's body,
 # and only when the mark is 1. A mark the lowering cannot settle (2) is refused there by name, because the hosted
-# answer depends on the order its cleanup visited the defs in.
-pub def invoke_target?(low : Lowerer, mark : Int32, what : String) : Bool
+# answer depends on the order its cleanup visited the defs in. A def still being emitted (*name*, a recursive call)
+# is the exception: hosted codegen reads its `Def#raises` after the cleanup, once its whole body marked it, so a call
+# its body has not marked raising yet is invoked now and the def's body is held to raising when it ends
+# (settle_pending_invokes).
+pub def invoke_target?(low : Lowerer, mark : Int32, what : String, name : String? = nil) : Bool
   return false if low.rescue_block.nil?
+  if mark != 1 && name && low.emitting[name]? && !low.stub_defs[name]?
+    low.pending_invokes[name] = what
+    return true
+  end
   if mark == 2
     refuse_port("lower: a call to #{what} inside an MSVC handler's body, whose @[Raises] mark (an invoke or a call, hosted call.cr:651) the hosted cleanup settles in an order this lowering does not follow: a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)")
   end
   mark == 1
+end
+
+# The end of the body of *name*: a call to it already invoked inside an MSVC handler's body (invoke_target?) holds
+# only when the body met a target that raises; otherwise hosted's answer depends on its cleanup's order, refused.
+pub def settle_pending_invokes(low : Lowerer, name : String) : Nil
+  what = low.pending_invokes.delete(name)
+  return if what.nil? || low.raise_calls[name]? == 1
+  refuse_port("lower: a call to #{what} inside an MSVC handler's body, whose @[Raises] mark (an invoke or a call, hosted call.cr:651) the hosted cleanup settles in an order this lowering does not follow: a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)")
 end
 
 # The union of two raise marks: one that raises (1) wins, then one not settled (2).
@@ -289,10 +304,17 @@ pub def body_casts?(low : Lowerer, body : ASTNode) : Bool
 end
 
 # The raise mark of a call to the def *target* lowered as the function *name*: 1 when it raises, 0 when not, 2 when the
-# mark is not settled: the function is still being emitted (a recursive call), is a refused stub, or is not lowered.
+# mark is not settled: the function is a refused stub or is not lowered. A function still being emitted (a recursive
+# call) gives the mark its body has so far: the hosted cleanup marks the caller with the callee's `Def#raises` when
+# it meets the call (cleanup_transformer.cr:767-784), and a callee it is still transforming up its walk has only the
+# marks of the calls it met before, a walk this lowering follows by lowering each body where the cleanup transforms
+# it. Whether such a call is invoked reads the callee's final mark instead (invoke_target?).
 pub def fun_raises(low : Lowerer, target : Def, name : String) : Int32
   return 1 if def_raises?(low, target)
-  return 2 if low.emitting[name]? || low.stub_defs[name]?
+  return 2 if low.stub_defs[name]?
+  if low.emitting[name]?
+    return low.raise_calls[name]? || 0
+  end
   low.raise_calls[name]? || 2
 end
 

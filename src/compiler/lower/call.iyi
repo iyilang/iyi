@@ -304,8 +304,9 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       end
       return
     end
-    note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)
+    # The receiver and arguments are lowered first: the hosted cleanup transforms them before it marks the caller.
     lower_primitive_call(low, node, def_node)
+    note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)
     return
   end
 
@@ -486,10 +487,12 @@ end
 # receiver whose callee takes its address, so an inlined getter or `self` body answers with that address
 # (hosted `try_inline_call` leaves `call_args.first` or `read_instance_var`'s field address), not a loaded copy.
 def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node : Def, ret : Type, self_type : Type?, self_value : Value?, class_owner : Type?, arg_types : Array(Type), values : Array(Value), address : Bool, name_owner : Type? = nil) : Nil
-  # Hosted cleanup_transformer.cr:782-784 marks the caller for an inlined target as for any other.
-  note_raises(low, 1) if def_raises?(low, def_node)
+  # Hosted cleanup_transformer.cr:767-784 marks the caller with a target's mark once the target's body is transformed:
+  # an inlined target, whose body is not lowered as a function, marks it here; any other in emit_def_call, after the
+  # target's body is lowered, so a def the target's body reaches back to still has only the marks it met before.
   body = inline_body(low, def_node)
   if literal_body?(low, body)
+    note_raises(low, 1) if def_raises?(low, def_node)
     # Hosted try_inline_call: with a value wanted, the literal is visited (a string literal makes its global) and
     # inline_call_return_value makes it the call's type: nil for a Nil def, otherwise the literal upcast.
     if low.needs_value
@@ -505,6 +508,7 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
     return
   end
   if body.is_a?(Var) && body.as(Var).name == "self" && (!self_type.nil? || !class_owner.nil?)
+    note_raises(low, 1) if def_raises?(low, def_node)
     if st = self_type
       if ret.full_name != st.full_name
         pending_visit_node("a call to #{node.name} whose body is self and whose type is #{ret.full_name} (hosted upcast of self)")
@@ -531,6 +535,7 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
     return
   end
   if body.is_a?(InstanceVar)
+    note_raises(low, 1) if def_raises?(low, def_node)
     st = self_type
     sv = self_value
     if st.nil? || sv.nil?
@@ -942,7 +947,7 @@ pub def emit_def_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, target 
     args << slot
     return_slot = slot
   end
-  inst = call_or_invoke(low, function_aux(func), func, args, invoke_target?(low, mark, "the def #{target.name}"))
+  inst = call_or_invoke(low, function_aux(func), func, args, invoke_target?(low, mark, "the def #{target.name}", func.name))
   if slot = return_slot
     # As a by-value result's spill below: the slot is the call's value only when it is wanted.
     if low.needs_value
@@ -1233,8 +1238,8 @@ end
 # A call whose type is NoReturn merges nothing: its body ends in `unreachable` (`NoReturnPhi`).
 pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Call, block : Block, def_node : Def, ret : Type, self_type : Type?, self_value : Value?, arg_types : Array(Type), values : Array(Value), class_owner : Type?) : Nil
   set_ensure_exception_handler(low, node)
-  # The yielding def's own mark goes to the caller; its body's calls mark it as they are lowered inline.
-  note_raises(low, 1) if def_raises?(low, def_node)
+  # The yielding def's own mark goes to the caller once its body is lowered inline (as the hosted cleanup marks the
+  # caller after transforming the def); its body's calls mark the caller as they are lowered.
   if def_node.uses_block_arg?
     pending_visit_node("a call to a def with a &block parameter (hosted call.cr: codegen_call_with_block_as_fun_literal, closures)")
   end
@@ -1343,6 +1348,7 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
   visit_node(low, def_node.body)
   finish_block_call_body(low, phi, body_t.as(Type), ret)
   low.context = caller
+  note_raises(low, 1) if def_raises?(low, def_node)
   low.needs_value = wants
   if noreturn
     low.last = llvm_nil(low)

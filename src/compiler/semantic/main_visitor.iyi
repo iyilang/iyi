@@ -4501,7 +4501,11 @@ pub class MainVisitor < TypeNodeHost
     end
     owner = rec_type.as(VirtualMetaclassType).devirtualize if rec_type.is_a?(VirtualMetaclassType)
     text = "undefined method '#{name}' for #{undefined_owner_name(owner)}"
-    if obj_t.is_a?(UnionType) || obj_t.is_a?(VirtualType) || obj_t.is_a?(VirtualMetaclassType)
+    # Hosted prints the compile-time type with `to_s`, which drops the `+` of a union's virtual members
+    # (types.cr UnionType#to_s_with_options); a virtual type keeps its own `+`.
+    if obj_t.is_a?(UnionType)
+      text = "#{text} (compile-time type is #{obj_t.to_s})"
+    elsif obj_t.is_a?(VirtualType) || obj_t.is_a?(VirtualMetaclassType)
       text = "#{text} (compile-time type is #{obj_t.as(Type).full_name})"
     end
     text

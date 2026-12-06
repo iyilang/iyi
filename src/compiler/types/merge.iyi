@@ -165,6 +165,9 @@ pub class TypeMerge
       return nil unless unifiable_metaclass?(t1) && unifiable_metaclass?(t2)
       common = least_common_ancestor(instance_of(t1), instance_of(t2))
       return nil if common.nil?
+      # Hosted `common.metaclass`: a generic class instance's is its instance metaclass, so
+      # `Gen(Int32).class` and `GKid(Int32).class` merge into `Gen(Int32)+.class`.
+      return common.as(GenericClassInstanceType).metaclass if common.is_a?(GenericClassInstanceType)
       return TypeUnification.metaclass_of(common)
     end
 

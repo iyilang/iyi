@@ -41,7 +41,8 @@ import compiler/semantic/top_level::{EnumType, MetaclassType, NilType, Type, Uni
 import compiler/syntax/ast::{ASTNode, Var}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/rendering::{TypeRenderer}
-import compiler/types/types::{MixedUnionType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericClassInstanceType, MixedUnionType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
+import compiler/types/unification::{TypeUnification}
 
 # Hosted type_id.cr 168-169 names the global using the codegen spelling of
 # the type, including virtual and generic arguments.
@@ -1008,8 +1009,18 @@ private def match_any_type_id_with_function(low : Lowerer, type : Type, tid : Va
       upper = low.builder.icmp(IntPredicate::SLE, param_tid, max_id)
       acc = low.builder.bitwise_and(lower, upper)
     elsif type.is_a?(VirtualMetaclassType)
-      pending_visit_node("match_type_id against #{type.full_name} (hosted match.cr: virtual metaclass concrete types)")
-      return low.builder.const_int(low.module.types.int1, 0_i64)
+      # Hosted create_match_fun_body(type): VirtualMetaclassType#each_concrete_type yields the metaclass of each
+      # subtype of its instance, abstract ones too, each compared by its id.
+      TypeIndirection.concrete_types(type.as(VirtualMetaclassType).instance_type.base_type, true).each do |sub_type|
+        meta = sub_type.is_a?(GenericClassInstanceType) ? sub_type.as(GenericClassInstanceType).metaclass : TypeUnification.metaclass_of(sub_type)
+        raise "BUG: concrete type #{sub_type.full_name} has no metaclass" if meta.nil?
+        cond = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)
+        if cur = acc
+          acc = low.builder.bitwise_or(cur, cond)
+        else
+          acc = cond
+        end
+      end
     else
       type.as(UnionType).union_types.each do |sub_type|
         cond = match_any_type_id(low, sub_type, param_tid)

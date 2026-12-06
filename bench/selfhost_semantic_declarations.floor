@@ -208,8 +208,13 @@ src/compiler/semantic/inline_macros.iyi 40
 src/compiler/semantic/instance_vars.iyi 95
 src/compiler/semantic/lib_call.iyi 39
 src/compiler/semantic/literal_expander.iyi 71
+<<<<<<< HEAD
 src/compiler/semantic/macro_bindings.iyi 9
 src/compiler/semantic/main_visitor.iyi 557
+=======
+src/compiler/semantic/macro_bindings.iyi 10
+src/compiler/semantic/main_visitor.iyi 545
+>>>>>>> origin/gap-cb-names
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 74
 src/compiler/semantic/method_lookup.iyi 33
@@ -260,7 +265,7 @@ src/compiler/types/instances.iyi 15
 src/compiler/types/intersect.iyi 19
 src/compiler/types/lookup.iyi 38
 src/compiler/types/merge.iyi 24
-src/compiler/types/rendering.iyi 7
+src/compiler/types/rendering.iyi 8
 src/compiler/types/restrictions.iyi 6
 src/compiler/types/to_restriction.iyi 20
 src/compiler/types/type_system.iyi 31

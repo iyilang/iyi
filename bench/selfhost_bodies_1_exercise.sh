@@ -574,7 +574,7 @@ body_prove prove_mutation "a captured block a narrowed-out branch writes keeps i
   "                if block_type.nil? && @dead_depth > 0" \
   "                if false" -- dead_block_at_expected || status=1
 body_prove prove_mutation "what a narrowed-out block or the flow after it refuses is still refused" "$MAIN_VISITOR" \
-  "    nodes.each_with_index { |refused, index| refuse(refused, messages[index]) }" \
+  "    nodes.each_with_index { |refused, index| refuse_live(refused, messages[index]) }" \
   "    nil" -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a captured block's body must fit its declared output" "$MAIN_VISITOR" \
   "                    unless expected.is_a?(VoidType) || return_fits?(bt, expected)" \

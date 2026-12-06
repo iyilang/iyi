@@ -306,7 +306,7 @@ prove_mutation "a handler whose ensure never returns keeps its body's type" "$RE
   'type = cleanup_type if cleanup_type.is_a?(NoReturnType)' 'nil' -- cross_core_check lowcross_defer_rethrow_end || status=1
 # A call whose target raises, inside an MSVC handler's body (hosted codegen_call_or_invoke, `target_def.raises?`).
 prove_mutation "an MSVC target's call to a def that raises is a call, not an invoke" "$REPO/src/compiler/lower/call.iyi" \
-  'invoke_target?(low, mark, "the def #{target.name}")' 'false' -- cross_core_check lowcross_defer_invoke || status=1
+  'invoke_target?(low, mark, "the def #{target.name}", func.name)' 'false' -- cross_core_check lowcross_defer_invoke || status=1
 prove_mutation "an MSVC target's call to a fun that raises is a call, not an invoke" "$REPO/src/compiler/lower/call.iyi" \
   'invoke_target?(low, mark, "the fun #{lib_fun.name}")' 'false' -- cross_core_check lowens_invoke || status=1
 prove_mutation "a call to a target that raises does not mark its caller" "$REPO/src/compiler/lower/helpers.iyi" \

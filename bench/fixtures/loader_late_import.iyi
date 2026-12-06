@@ -1,0 +1,10 @@
+# A file required below code runs where its require is written, and a module only it imports runs with the imported
+# modules, after the entry's header block (Loader.run_order; bench/selfhost_pipeline_exercise.sh). Hosted expands a
+# require in place (semantic_visitor.cr visit(Require)) and splices every imported module's initialiser after the
+# header block (semantic.cr iyi_module_inits_index), the ones a required file imports included. l.iyi's import is read
+# from this file's directory (Program#iyi_import_root), not from l.iyi's, where loader_late_import/x.iyi prints Y:
+# A X 1 L Z.
+require "./loader_late_import/a"
+puts "1"
+require "./loader_late_import/l"
+puts "Z"

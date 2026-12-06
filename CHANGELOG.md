@@ -2012,6 +2012,28 @@
   a second thread skipped its own initialiser and read 0; the flag is now
   thread-local, as the hosted compiler declares it.
 
+- **The self-hosted compiler reads the working directory as the hosted
+  one does.** Hosted joins a relative file name to `Dir.current`, which is
+  `PWD` when `PWD` is absolute and names the working directory; the port
+  read `getcwd`, which resolves a symbolic link. Built from a linked
+  directory, a file imported through an `IYI_PATH` entry spelled through
+  the link and required by a relative path was two files to the port, and
+  its top-level code ran twice. The loader's file keys, R-3's file names,
+  the file names in proc symbols and unsafe-code refusals, `doc`'s and
+  `build`'s file names and the daemon request's directory now read the
+  directory hosted reads (`compiler/foundation/working_dir.iyi`), and a
+  file is named relative to it as written, so a `PWD` with a trailing `/`
+  names the file by its full path, as hosted does;
+  `bench/fixtures/loader_cwd_link.iyi` holds the program
+
+- **The self-hosted compiler reads every import's path from the entry
+  file's directory.** Hosted resolves `import a/b` from the directory of
+  the file being built, whichever file writes it; the port's loader read
+  it from the importing file's own directory, so a required or imported
+  file in a subdirectory loaded a different file of that path, or none,
+  while the declarations pass read hosted's.
+  `bench/fixtures/loader_late_import.iyi` holds the program
+
 - **A float converted to a 128-bit integer links under MSVC.** LLVM lowers
   `fptosi`/`fptoui` to i128, and the saturating form it expands around
   them, to compiler-rt's `__fixsfti`, `__fixdfti`, `__fixunssfti` and

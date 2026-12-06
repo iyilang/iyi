@@ -813,7 +813,7 @@ prove_mutation "a Windows target's functions carry probe-stack" "$REPO/src/compi
   '!(triple.includes?("windows") || triple.includes?("win32") || triple.starts_with?("wasm32"))' '!triple.starts_with?("wasm32")' -- cross_calls_check || status=1
 prove_mutation "a Windows host keeps / in a file's name" "$REPO/src/compiler/lower/helpers.iyi" \
   '  return filename unless windows && filename.includes?("/")' '  return filename if windows || true' -- spelling_check "Windows host spells a file C:/w/iyi/bench/fixtures/a.iyi" || status=1
-prove_mutation "a Windows host does not take \\ as a separator" "$REPO/src/compiler/lower/proc.iyi" \
+prove_mutation "a Windows host does not take \\ as a separator" "$REPO/src/compiler/foundation/working_dir.iyi" \
   ' || (windows && rest.starts_with?("\\"))' '' -- spelling_check "Windows host's relative file is C:\\w\\iyi\\bench\\fixtures\\a.iyi" || status=1
 
 overload_dispatch_check() {

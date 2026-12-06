@@ -357,6 +357,11 @@ compare_all() {
 
 # Return the first behavioral divergence (1). A failed oracle or a mutant
 # that only crashes is invalid (2); a matching mutant returns 0.
+# Each run of the mutant is bounded in time, as the port types every one of these fixtures in well under a second: a
+# mutant can type without end, and growing as it goes it takes the machine's memory (the mutant that leaves a pass's
+# writes in place reached 3 GB in 5 s on sem_expr_declared_chain, and the gate was killed at its 7 GB cap). A run the
+# bound ends is a death, not evidence, so a later fixture may still tell the mutant apart.
+MUTANT_EXPR_SECONDS=5
 compare_expr_all() {
   local fixture err_fixture name rc died=""
   for fixture in "$REPO"/bench/fixtures/sem_expr_*.iyi; do
@@ -365,8 +370,12 @@ compare_expr_all() {
       echo "hosted dump failed on $name: $(awk 'NR == 1 { print; exit }' "$WORK/b_expr.err")"
       return 2
     fi
-    "$1" "$(native_path "$fixture")" --expr > "$WORK/a_expr.ast" 2> "$WORK/a_expr.err"
-    rc=$?
+    rc=0
+    timeout -k 5 "$MUTANT_EXPR_SECONDS" "$1" "$(native_path "$fixture")" --expr > "$WORK/a_expr.ast" 2> "$WORK/a_expr.err" || rc=$?
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+      [ -n "$died" ] || died="$name: not typed within ${MUTANT_EXPR_SECONDS}s"
+      continue
+    fi
     if [ "$rc" -eq 0 ]; then
       cmp -s "$WORK/a_expr.ast" "$WORK/b_expr.ast" && continue
       echo "decisive: $name: the typed trees differ from the hosted dump"
@@ -383,7 +392,7 @@ compare_expr_all() {
   for err_fixture in "$REPO"/bench/fixtures/sem_err_*.iyi; do
     case "$(basename "$err_fixture")" in
       sem_err_wrong_arg_count*|sem_err_type_mismatch*|sem_err_undefined_method*|sem_err_cvar_*|sem_err_recursive_*|sem_err_ivar_*|sem_err_top_level_*|sem_err_ambiguous_call*|sem_err_no_overload_matches*|sem_err_class_nil*|sem_err_class_symbol*|sem_err_static_array_*|sem_err_local_*)
-        if "$1" "$(native_path "$err_fixture")" --expr >/dev/null 2>&1; then
+        if timeout -k 5 "$MUTANT_EXPR_SECONDS" "$1" "$(native_path "$err_fixture")" --expr >/dev/null 2>&1; then
           echo "decisive: $(basename "$err_fixture"): the mutant accepts a program the port rejects"
           return 1
         fi
@@ -1741,8 +1750,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # A pass thrown away keeps the instances it typed, and the next pass reuses one typed with a block whose flow still
 # holds, a block that reads a local of its writer too (c1..c20): each level of sem_expr_declared_chain is typed once.
 prove_mutation "a pass thrown away throws away every instance it typed with a block" "$SEM_MAIN" \
-  "          keep_settle_redo(k, undo_mark)" \
-  "          entry.dirty = true" \
+  "      keep_settle_redo(k, undo_mark) if !dirty && block && @settle_depth > 0" \
+  "      entry.dirty = true if entry && block && @settle_depth > 0" \
   -- check_declared_chain_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

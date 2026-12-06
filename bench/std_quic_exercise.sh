@@ -92,6 +92,57 @@ PY
   fi
 fi
 
+echo '== QUIC TLS Initial-flight contract'
+if ! "$IYI" build -o "$WORK/quic-tls-contract" "$REPO/bench/fixtures/quic_tls_contract.iyi" >"$WORK/tls-contract.build.log" 2>&1; then
+  echo '  TLS contract driver build failed'
+  tail -20 "$WORK/tls-contract.build.log"
+  status=1
+elif ! "$WORK/quic-tls-contract" >"$WORK/tls-contract.out" 2>&1; then
+  echo '  TLS contract failed'
+  tail -20 "$WORK/tls-contract.out"
+  status=1
+elif ! grep -qF 'QUIC TLS contract: guards and record-free Initial flight pass' "$WORK/tls-contract.out"; then
+  echo '  TLS contract missing pass sentinel'
+  status=1
+else
+  echo '  factory guards and record-free Initial flight passed'
+fi
+
+echo '== negative control: missing QUIC ALPN'
+if [ -z "$PY" ]; then
+  echo '  failed: Python is required to make the broken TLS copy'
+  status=1
+else
+  mkdir -p "$WORK/broken-tls/std"
+  if ! "$PY" - "$REPO/src/std/tls.iyi" "$WORK/broken-tls/std/tls.iyi" <<'PY'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+old = 'return TlsError.new("QUIC requires ALPN", TlsAlert::NO_APPLICATION_PROTOCOL) if protocols.empty?'
+new = 'return TlsError.new("QUIC requires ALPN", TlsAlert::NO_APPLICATION_PROTOCOL) if false'
+if source.count(old) != 1:
+    raise SystemExit('ALPN guard mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+  then
+    echo '  failed: could not make the broken TLS copy'
+    status=1
+  elif ! IYI_PATH="$WORK/broken-tls${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/quic-tls-broken" "$REPO/bench/fixtures/quic_tls_contract.iyi" >"$WORK/tls-broken.build.log" 2>&1; then
+    echo '  failed: broken TLS copy did not compile'
+    tail -20 "$WORK/tls-broken.build.log"
+    status=1
+  elif "$WORK/quic-tls-broken" >"$WORK/tls-broken.out" 2>&1; then
+    echo '  failed: contract accepted a missing ALPN guard'
+    status=1
+  elif ! grep -qF 'missing ALPN was accepted' "$WORK/tls-broken.out"; then
+    echo '  failed: broken TLS was rejected at the wrong assertion'
+    tail -20 "$WORK/tls-broken.out"
+    status=1
+  else
+    echo '  missing ALPN guard was rejected at the expected assertion'
+  fi
+fi
+
 echo '== aioquic interoperability'
 QUIC_PYTHON="${QUIC_PYTHON:-python3}"
 if ! command -v "$QUIC_PYTHON" >/dev/null 2>&1 || ! "$QUIC_PYTHON" -c 'import aioquic' >/dev/null 2>&1; then
@@ -105,6 +156,19 @@ elif ! "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_interop.py" "$WORK/quic-interop
   status=1
 else
   echo '  interoperability check passed'
+fi
+
+echo '== OpenSSL QUIC TLS handshake interoperability'
+OPENSSL_QUIC_PREFIX="${OPENSSL_QUIC_PREFIX:-/opt/homebrew/opt/openssl@4}"
+if [ -z "$PY" ] || ! command -v cc >/dev/null 2>&1 || \
+   [ ! -x "$OPENSSL_QUIC_PREFIX/bin/openssl" ] || \
+   [ ! -r "$OPENSSL_QUIC_PREFIX/include/openssl/ssl.h" ]; then
+  echo '  skipped: OpenSSL 4.1, cc or Python is unavailable'
+elif ! "$PY" "$REPO/bench/fixtures/quic_tls_interop.py" --iyi "$IYI" --openssl-prefix "$OPENSSL_QUIC_PREFIX"; then
+  echo '  OpenSSL QUIC TLS interoperability failed'
+  status=1
+else
+  echo '  OpenSSL QUIC TLS interoperability passed'
 fi
 
 if [ "$status" -eq 0 ]; then

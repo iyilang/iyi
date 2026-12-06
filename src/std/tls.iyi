@@ -551,6 +551,30 @@ pub abstract class TlsQuicLink
   abstract def secret(level : TlsQuicLevel, write : Bool, suite : Int32, secret : Array(UInt8)) : Nil
 end
 
+# The stage-one compiler resolves calls on an abstract type only when it has
+# a concrete subclass, even in programs that never create a QUIC link.
+class TlsQuicUnlinked < TlsQuicLink
+  def transport_parameters : Array(UInt8)
+    raise "QUIC link does not provide transport parameters"
+  end
+
+  def peer_transport_parameters(bytes : Array(UInt8)) : TlsError?
+    TlsError.new("QUIC link cannot receive transport parameters")
+  end
+
+  def send(level : TlsQuicLevel, bytes : Array(UInt8)) : TlsError?
+    TlsError.new("QUIC link cannot send handshake bytes")
+  end
+
+  def receive(level : TlsQuicLevel, left_ms : Int32?) : Array(UInt8) | TlsError
+    TlsError.new("QUIC link cannot receive handshake bytes")
+  end
+
+  def secret(level : TlsQuicLevel, write : Bool, suite : Int32, secret : Array(UInt8)) : Nil
+    raise "QUIC link cannot install traffic secrets"
+  end
+end
+
 # What a connection is checked against and offers.
 #
 # A configuration is set in place after it is shared - std/http's

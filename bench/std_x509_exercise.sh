@@ -107,9 +107,15 @@ echo
 echo "== ML-DSA certificates, PKCS #8 forms and OpenSSL"
 PQ_OPENSSL="${OPENSSL:-openssl}"
 if [ -x /opt/homebrew/bin/openssl ]; then PQ_OPENSSL=/opt/homebrew/bin/openssl; fi
+# On Windows the shell rewrites the '/CN=...' subject of the commands below as a
+# path, and the exercise's own certificate paths are native ones, so the interop
+# is asked on the other platforms.
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN* | Windows_NT) PQ_OPENSSL=none ;;
+esac
 if [ -z "$PY" ] || ! command -v "$PQ_OPENSSL" >/dev/null 2>&1 ||
    ! "$PQ_OPENSSL" list -signature-algorithms 2>/dev/null | grep -qi 'ML-DSA-65'; then
-  echo "  no OpenSSL with ML-DSA here, so ML-DSA certificate interop goes unasked"
+  echo "  no OpenSSL with ML-DSA here (or Windows), so ML-DSA certificate interop goes unasked"
 else
   PQ="$WORK/mldsa"
   mkdir -p "$PQ"

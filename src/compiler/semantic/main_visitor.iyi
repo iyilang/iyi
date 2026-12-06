@@ -147,15 +147,13 @@ end
 
 # A cached yielded block's caller storage, referenced entry types and flow writes.
 # Storage identity keeps a retyped block from reusing writes into an old owner.
-# `written` holds the names the block only writes (BlockNames#written): its typing never reads what they hold on entry.
 pub class BlockFlow
   getter storage : Hash(String, Type)
   getter names : Array(String)
   getter entry : Hash(String, Type)
   getter delta : Hash(String, Type)
-  getter written : Array(String)
 
-  def initialize(@storage : Hash(String, Type), @names : Array(String), @entry : Hash(String, Type), @delta : Hash(String, Type), @written : Array(String))
+  def initialize(@storage : Hash(String, Type), @names : Array(String), @entry : Hash(String, Type), @delta : Hash(String, Type))
   end
 end
 
@@ -245,7 +243,6 @@ pub class BlockNames < Visitor
   def initialize(@visitor : MainVisitor)
     @names = [] of String
     @seen = Set(String).new
-    @reads = Set(String).new
   end
 
   def add(name : String) : Nil
@@ -254,13 +251,6 @@ pub class BlockNames < Visitor
       @names << name
     end
     nil
-  end
-
-  # The names the block only assigns (`name = value`) and never reads, in a nested block or proc either.
-  def written : Array(String)
-    only = [] of String
-    @names.each { |name| only << name unless @reads.includes?(name) }
-    only
   end
 
   def visit_any(node : ASTNode) : Bool
@@ -273,19 +263,11 @@ pub class BlockNames < Visitor
       # A proc's embedded Def is a closure body, unlike an ordinary method.
       node.as(ProcLiteral).def.body.accept(self)
       return false
-    elsif node.is_a?(Assign) && node.as(Assign).target.is_a?(Var)
-      add(node.as(Assign).target.as(Var).name)
-      node.as(Assign).value.accept(self)
-      return false
     elsif node.is_a?(Var)
       add(node.as(Var).name)
-      @reads.add(node.as(Var).name)
     elsif node.is_a?(Call)
       call = node.as(Call)
-      if call.obj.nil?
-        add(call.name)
-        @reads.add(call.name)
-      end
+      add(call.name) if call.obj.nil?
       if macro_expansion = call.expanded
         macro_expansion.accept(self)
         return false
@@ -339,6 +321,15 @@ pub class SpeculationLedger
   getter dirty_keys : Hash(String, Bool) = Hash(String, Bool).new
   getter recursive_frames : Array(RecursiveFrame) = [] of RecursiveFrame
   getter recursive_cache_writes : Array(String) = [] of String
+  # While visit(Expressions) settles (MainVisitor#settle_depth > 0): each key's instances typed with a block, one per
+  # entry of the block's flow, the latest last (MainVisitor#held_variant), and the TypedInstance of each clone typed
+  # with a block, which a call typing that clone again keeps (MainVisitor#reusable_clone).
+  getter variants : Hash(String, Array(DefInstance)) = Hash(String, Array(DefInstance)).new
+  getter block_records : NodeMap(TypedInstance) = NodeMap(TypedInstance).new
+  # How many calls took an instance whose clone was last typed for another entry (held_variant), and whether a settled
+  # pass that took one is being typed again with neither reuse (visit(Expressions)).
+  property stale_hits : Int32 = 0
+  property fresh : Bool = false
 end
 
 # The def a block is written in, and the return values of its body (hosted: a `return` in a
@@ -423,6 +414,9 @@ pub class DeclaredSettle
   getter log_mark : Int32
   getter undo_mark : Int32
   property passes : Int32
+  # SpeculationLedger#stale_hits when this pass started, and #fresh before the list started settling.
+  property stale_mark : Int32 = 0
+  property fresh_before : Bool = false
 
   def initialize(@vars : Hash(String, Type), @untyped : Hash(String, String), @unreachable : Bool, @flow_dead : Bool, @dead_here : Bool, @cut_here : Bool, @dead_depth : Int32, @inert_depth : Int32, @refusal_mark : Int32, @entry_mark : Int32, @log_mark : Int32, @undo_mark : Int32)
     @passes = 1
@@ -3495,7 +3489,10 @@ pub class MainVisitor < TypeNodeHost
       while true
         while i < node.expressions.size
           if i == settle_from && settle.nil?
-            settle = DeclaredSettle.new(@vars.dup, @untyped_locals.dup, @unreachable, @flow_dead, dead_here, cut_here, @dead_depth, @inert_depth, @refusals.size, @speculation.entries.size, @declared_log.size, @settle_undo.size)
+            started = DeclaredSettle.new(@vars.dup, @untyped_locals.dup, @unreachable, @flow_dead, dead_here, cut_here, @dead_depth, @inert_depth, @refusals.size, @speculation.entries.size, @declared_log.size, @settle_undo.size)
+            started.stale_mark = @speculation.stale_hits
+            started.fresh_before = @speculation.fresh
+            settle = started
             @speculation.depth = @speculation.depth + 1
             @settle_depth = @settle_depth + 1
             @own_settle_depth = @own_settle_depth + 1
@@ -3544,10 +3541,13 @@ pub class MainVisitor < TypeNodeHost
         kept_to = @refusals.size
         kept_to = declared_widened_at(pass.log_mark, @declared_log.size, kept_to) if widened
         settled_refusal = kept_to > pass.refusal_mark
-        if widened && !settled_refusal && pass.passes < 32
+        # A pass that settled but took an instance its clone was last typed for with another entry of its block's flow
+        # (held_variant) left the clone that typing's node types: it is typed again, each call typing a clone of its own.
+        retype_stale = !widened && !@speculation.fresh && @speculation.stale_hits > pass.stale_mark
+        if (widened && !settled_refusal && pass.passes < 32) || retype_stale
           # The pass is thrown away with what it added to storage, returns, breaks and nexts. The instances it typed
           # are kept, so a callee is typed once: the next pass's call reuses one typed with a block when the block's
-          # flow holds, and makes its writes again (DefInstance#redo), or types it again.
+          # flow holds, and makes its writes again (DefInstance#redo), or types its clone again (reusable_clone).
           discard_loop_pass(pass.entry_mark, pass.refusal_mark)
           undo_settle_writes(pass.undo_mark)
           @vars = pass.vars.dup
@@ -3561,14 +3561,21 @@ pub class MainVisitor < TypeNodeHost
           @inert_depth = pass.inert_depth
           last_type = nil
           pass.passes = pass.passes + 1
+          @speculation.fresh = true if retype_stale
+          pass.stale_mark = @speculation.stale_hits
           @speculation.depth = @speculation.depth + 1
           i = settle_from
           next
         end
         truncate_refusals(kept_to) if kept_to < @refusals.size
+        @speculation.fresh = pass.fresh_before
         @settle_depth = @settle_depth - 1
         @own_settle_depth = @own_settle_depth - 1
-        @settle_undo.truncate(0, 0) if @settle_depth == 0
+        if @settle_depth == 0
+          @settle_undo.truncate(0, 0)
+          @speculation.variants.clear
+          @speculation.block_records.clear
+        end
         if widened && !settled_refusal
           refuse(widened.node, "the types of the locals declared from here did not settle after 32 passes")
         elsif @speculation.depth == 0
@@ -4085,6 +4092,7 @@ pub class MainVisitor < TypeNodeHost
       end
       if i < through
         @def_instances.delete(entry.key)
+        @speculation.variants.delete(entry.key)
         @speculation.dirty_keys.delete(entry.key)
         removed[entry.instance.object_id] = true
       end
@@ -5704,19 +5712,25 @@ pub class MainVisitor < TypeNodeHost
   # then merge its recorded writes into the caller's current flow.
   def cached_instance(key : String?) : DefInstance?
     if k = key
-      if instance = @def_instances[k]?
+      if latest = @def_instances[k]?
         @speculation.recursive_frames.each do |frame|
           if frame.key == k && frame.definition.return_type.nil?
             unless frame.cyclic
               frame.cyclic = true
               @speculation.depth = @speculation.depth + 1
             end
-            return DefInstance.new(instance.definition, nil) unless frame.estimating
+            return DefInstance.new(latest.definition, nil) unless frame.estimating
             break
           end
         end
-        if flow = instance.block_flow
-          return nil unless block_flow_holds?(flow)
+        instance : DefInstance = latest
+        if flow = latest.block_flow
+          unless block_flow_holds?(flow)
+            held = held_variant(k, latest)
+            return nil if held.nil?
+            instance = held.as(DefInstance)
+            @speculation.stale_hits = @speculation.stale_hits + 1
+          end
         end
         if @speculation.dirty_keys[k]?
           @speculation.taint = @speculation.taint + 1
@@ -5734,6 +5748,44 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # While visit(Expressions) settles, the instance of `key` typed for an earlier entry of its block's flow, when that
+  # flow holds again: the pass of a caller typed again reaches the call with the narrower locals of its first pass.
+  # The latest typing left its node types in the clone and its BlockOwner on the caller's block, so a pass that
+  # settles after taking one is typed again (SpeculationLedger#stale_hits).
+  def held_variant(key : String, latest : DefInstance) : DefInstance?
+    return nil if @settle_depth == 0 || @speculation.fresh
+    if list = @speculation.variants[key]?
+      i = list.size - 1
+      while i >= 0
+        variant = list[i]
+        if variant.object_id != latest.object_id
+          if flow = variant.block_flow
+            return variant if block_flow_holds?(flow)
+          end
+        end
+        i = i - 1
+      end
+    end
+    nil
+  end
+
+  # While visit(Expressions) settles, a call whose instance does not hold for its block's flow types again the clone
+  # its key was last typed in, not a fresh one: the blocks in it keep their nodes, so the calls they make find the
+  # instances typed for them before (held_variant), and a chain of such calls is typed a bounded number of times per
+  # level, as hosted's bindings type each once.
+  def reusable_clone(key : String?) : Def?
+    return nil if @settle_depth == 0 || @speculation.fresh
+    if k = key
+      return nil if @speculation.dirty_keys[k]?
+      if latest = @def_instances[k]?
+        if latest.block_flow && @speculation.block_records.has_key?(latest.definition)
+          return latest.definition
+        end
+      end
+    end
+    nil
+  end
+
   # A block that names no local writes no storage, so while a pass of visit(Expressions) retypes the block it is
   # written in (with a fresh BlockOwner, whose storage is new), the instance it was typed for still holds.
   def block_flow_holds?(flow : BlockFlow) : Bool
@@ -5746,11 +5798,7 @@ pub class MainVisitor < TypeNodeHost
       recorded = flow.entry[name]?
       if now = @vars[name]?
         return false if recorded.nil?
-        if now != recorded.as(Type)
-          # The block's typing never reads a name it only writes; its delta replayed over a flow that holds the
-          # recorded type gives what typing it again would.
-          return false unless flow.written.includes?(name) && @program.type_merge(now, recorded.as(Type)) == now
-        end
+        return false if now != recorded.as(Type)
       else
         return false unless recorded.nil?
       end
@@ -5783,7 +5831,7 @@ pub class MainVisitor < TypeNodeHost
         delta[name] = left if before != left
       end
     end
-    BlockFlow.new(storage, walk.names, entry, delta, walk.written)
+    BlockFlow.new(storage, walk.names, entry, delta)
   end
 
   # Makes again, journaled, the writes a reused instance's typing made in a pass thrown away (DefInstance#redo).
@@ -5860,7 +5908,16 @@ pub class MainVisitor < TypeNodeHost
       unless @speculation.recursive_frames.empty? || @def_instances.has_key?(k)
         @speculation.recursive_cache_writes << k
       end
-      @def_instances[k] = DefInstance.new(definition, return_type, block_flow)
+      instance = DefInstance.new(definition, return_type, block_flow)
+      @def_instances[k] = instance
+      # Each instance typed with a block while visit(Expressions) settles is one of its key's variants (held_variant).
+      if block_flow && @settle_depth > 0
+        if list = @speculation.variants[k]?
+          list << instance
+        else
+          @speculation.variants[k] = [instance] of DefInstance
+        end
+      end
     end
     nil
   end
@@ -5910,6 +5967,7 @@ pub class MainVisitor < TypeNodeHost
     if result.nil? && target_def.return_type.nil?
       if abandoned = cache_key
         @def_instances.delete(abandoned)
+        @speculation.variants.delete(abandoned)
         @speculation.dirty_keys.delete(abandoned)
       end
     end
@@ -6306,7 +6364,15 @@ pub class MainVisitor < TypeNodeHost
     old_var_owners = @var_owners
     old_untyped_locals = @untyped_locals
     @untyped_locals = Hash(String, String).new
-    @var_unions = Hash(String, Type).new
+    # A clone typed again in place (reusable_clone) keeps its storage object, which the flows of its blocks' cached
+    # instances name (block_flow_holds?); it starts empty, as a fresh one.
+    reused_unions = (block && @speculation.block_records.has_key?(target_def)) ? @def_var_unions[target_def]? : nil
+    if unions = reused_unions
+      unions.clear
+      @var_unions = unions
+    else
+      @var_unions = Hash(String, Type).new
+    end
     @nil_candidates = Set(String).new
     @nil_resets = Set(String).new
     @var_declared = Hash(String, DeclaredLocal).new
@@ -6438,7 +6504,14 @@ pub class MainVisitor < TypeNodeHost
       unless rec_type.is_a?(SemanticProgram)
         self_t = rec_type
       end
-      @typed_instances << TypedInstance.new(target_def, self_t, inst_args) unless retyping
+      # A clone typed again in place (reusable_clone) keeps its TypedInstance and its place among them.
+      typed_instance = block ? @speculation.block_records[target_def]? : nil
+      if typed_instance.nil?
+        made = TypedInstance.new(target_def, self_t, inst_args)
+        @typed_instances << made unless retyping
+        @speculation.block_records[target_def] = made if block && cache_key && @settle_depth > 0 && !retyping
+        typed_instance = made
+      end
       # Hosted Call#instantiate registers the typed def before visiting its body
       # (semantic/call.cr 628-630, body at 714). A recursive call must target this
       # object, whose parameters already carry their instantiated types, not a fresh clone.
@@ -6451,7 +6524,7 @@ pub class MainVisitor < TypeNodeHost
       if k = cache_key
         if @speculation.depth > 0 && !retyping
           entries = @speculation.entries
-          entries << SpeculativeEntry.new(k, @typed_instances.last, entries.size + 1)
+          entries << SpeculativeEntry.new(k, typed_instance.as(TypedInstance), entries.size + 1)
         end
       end
     end
@@ -6496,6 +6569,7 @@ pub class MainVisitor < TypeNodeHost
         index = recursive_cache_mark
         while index < writes.size
           @def_instances.delete(writes[index])
+          @speculation.variants.delete(writes[index])
           @speculation.dirty_keys.delete(writes[index])
           index += 1
         end
@@ -7880,9 +7954,13 @@ pub class MainVisitor < TypeNodeHost
       instantiated_def = hit.definition
       ret_t = hit.return_type
     else
-      instantiated_def = target_def.clone
-      defaults_bind_splat(original_def, instantiated_def, supplied_args)
-      @program.copy_def_owner(target_def, instantiated_def)
+      if reused = reusable_clone(dkey)
+        instantiated_def = reused
+      else
+        instantiated_def = target_def.clone
+        defaults_bind_splat(original_def, instantiated_def, supplied_args)
+        @program.copy_def_owner(target_def, instantiated_def)
+      end
       @call_target_defs[node] = instantiated_def
       ret_t = type_method_body(instantiated_def, union_instance_owner, arguments, node.block, node, dkey, node)
       instantiated_def = @call_target_defs[node]? || instantiated_def
@@ -8146,9 +8224,13 @@ pub class MainVisitor < TypeNodeHost
       @call_target_defs[node] = instantiated_def
       body_ret = hit.return_type
     else
-      instantiated_def = target_def.clone
-      defaults_bind_splat(original_def, instantiated_def, node.args)
-      @program.copy_def_owner(target_def, instantiated_def)
+      if reused = reusable_clone(dkey)
+        instantiated_def = reused
+      else
+        instantiated_def = target_def.clone
+        defaults_bind_splat(original_def, instantiated_def, node.args)
+        @program.copy_def_owner(target_def, instantiated_def)
+      end
       @call_target_defs[node] = instantiated_def
       if blk = node.block
         @block_breaks[blk] = [] of Type?

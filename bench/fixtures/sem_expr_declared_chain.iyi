@@ -2,8 +2,10 @@
 # away keeps the instances its blocks typed, and the next pass reuses one when its block's flow holds, so typing stays
 # linear in the depth, as hosted's. a1..a20 call the next level inside the block (block-less), b1..b20 call it with a
 # block that only yields, c1..c20 with a block that reads a local of its writer, d1..d20 with a block that writes the
-# widening local before reading the other, and e1..e20 inside a block that reads the widening local (typed again in
-# the next pass) with a block naming no local. The semantic gate also bounds the time the port takes on this file.
+# widening local before reading the other, e1..e20 inside a block that reads the widening local (typed again in the
+# next pass) with a block naming no local, and f1..f20 with a block that reads the widening local: the next pass types
+# the callee's clone again, whose own calls take the instances typed for each of their blocks' entries before. The
+# semantic gate also bounds the time the port takes on this file.
 def a1 : Int32
   r : Int32 | Nil = nil
   run do
@@ -1016,6 +1018,201 @@ def e20(&) : Int32
   1
 end
 
+def f1(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f2 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f2(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f3 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f3(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f4 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f4(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f5 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f5(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f6 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f6(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f7 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f7(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f8 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f8(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f9 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f9(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f10 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f10(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f11 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f11(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f12 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f12(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f13 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f13(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f14 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f14(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f15 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f15(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f16 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f16(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f17 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f17(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f18 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f18(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f19 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f19(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f20 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f20(&) : Int32
+  yield
+  1
+end
+
 def run(&)
   yield
 end
@@ -1025,3 +1222,4 @@ b1 { 2 }
 c1 { 3 }
 d1 { 4 }
 e1 { 5 }
+f1 { 6 }

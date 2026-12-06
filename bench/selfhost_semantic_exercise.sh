@@ -519,8 +519,9 @@ for named in "sem_local_declared_unsettled:$DECLARED_UNSETTLED_REFUSAL"; do
 done
 
 # Each level of sem_expr_declared_chain declares a local its block writes and calls the next level, inside the block
-# or with a block of its own, which yields, reads a local of its writer or writes the widening local, or inside a block
-# that reads the widening local; a pass thrown away whose call the next pass typed again doubled the time per level.
+# or with a block of its own, which yields, reads a local of its writer, writes the widening local or reads it, or
+# inside a block that reads the widening local; a pass thrown away whose call the next pass typed again with a fresh
+# clone doubled the time per level.
 # The port types the 20 levels of each chain in milliseconds; 60 seconds leave room for any machine and fail on the
 # doubling.
 DECLARED_CHAIN_SECONDS=60
@@ -1681,17 +1682,40 @@ prove_mutation "a pass thrown away throws away every instance it typed with a bl
   -- check_declared_chain_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# A block that only writes a local reads nothing of what it holds on entry: the next pass reuses its instance though
-# the widening local is wider there (d1..d20).
-prove_mutation "a block that writes the widening local is typed again in each pass" "$SEM_MAIN" \
-  "          return false unless flow.written.includes?(name) && @program.type_merge(now, recorded.as(Type)) == now" \
-  "          return false" \
+# A call whose block's flow no longer holds (d1..d20 write the widening local, e1..e20 and f1..f20 read it) types the
+# callee's clone again in place: the calls in it keep their nodes and their keys, and their blocks' flows name the
+# clone's storage, which it keeps; each takes the instance typed for its entry before, so each level is typed twice.
+prove_mutation "a call whose instance does not hold types a fresh clone" "$SEM_MAIN" \
+  "        if latest.block_flow && @speculation.block_records.has_key?(latest.definition)" \
+  "        if false" \
   -- check_declared_chain_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "a block's assignment reads the local it writes" "$SEM_MAIN" \
-  "    elsif node.is_a?(Assign) && node.as(Assign).target.is_a?(Var)" \
-  "    elsif false && node.is_a?(Assign)" \
+prove_mutation "a call takes only the instance its key was typed for last" "$SEM_MAIN" \
+  "            held = held_variant(k, latest)" \
+  "            held = nil" \
+  -- check_declared_chain_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a clone typed again in place starts from new storage" "$SEM_MAIN" \
+  "    reused_unions = (block && @speculation.block_records.has_key?(target_def)) ? @def_var_unions[target_def]? : nil" \
+  "    reused_unions = nil" \
+  -- check_declared_chain_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A settled pass that took an instance typed for an earlier entry, after its clone was typed for another, is typed
+# again with fresh clones (sem_expr_declared_variant: `h`'s yield and the block's `r` are (Int32 | String | Nil)).
+prove_mutation "a settled pass keeps an instance whose clone holds another typing's types" "$SEM_MAIN" \
+  "        retype_stale = !widened && !@speculation.fresh && @speculation.stale_hits > pass.stale_mark" \
+  "        retype_stale = false" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The block given to `run` in b1..b20 writes the widening local, so the next pass types `run`'s clone again and the
+# block in it, with its own new storage; the call in the block, whose block names no local, still takes its instance.
+prove_mutation "a block typed again in a pass misses the instances its calls typed with a block naming no local" "$SEM_MAIN" \
+  "    return false unless flow.storage.object_id == @var_unions.object_id || (@settle_depth > 0 && flow.names.empty?)" \
+  "    return false unless flow.storage.object_id == @var_unions.object_id" \
   -- check_declared_chain_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1701,14 +1725,6 @@ prove_mutation "a reused instance does not make again the writes a pass thrown a
   "          redo_settle_writes(writes)" \
   "          nil" \
   -- check_expr_outputs_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
-# The block given to `run` in e1..e20 reads the widening local, so the next pass types it again, with its own new
-# storage; the call in it, whose block names no local, still reuses its instance.
-prove_mutation "a block typed again in a pass misses the instances its calls typed with a block naming no local" "$SEM_MAIN" \
-  "    return false unless flow.storage.object_id == @var_unions.object_id || (@settle_depth > 0 && flow.names.empty?)" \
-  "    return false unless flow.storage.object_id == @var_unions.object_id" \
-  -- check_declared_chain_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # A proc literal reading a declared local before the widening write is typed again with the wider type

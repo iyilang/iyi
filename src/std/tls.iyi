@@ -405,6 +405,7 @@ module std/tls
 
 import std/socket::{IyiSocket, SocketError}
 import std/x509::{Certificate, X509, X509Error, X509Purpose, SigningKey, MlDsaCertKey}
+import std/mtc::{MtcCertificate, MtcError, MtcId, MtcPolicy}
 import std/system_roots::{SystemRoots}
 import std/rsa::{RsaPublicKey, RsaPrivateKey, RsaHash, RsaError}
 import std/ecdsa::{EcdsaPublicKey, EcdsaCurve, EcdsaHash, EcdsaError}
@@ -548,6 +549,9 @@ pub class TlsConfig
   # trust, at which a chain to those roots is refused (`distrusted`). A
   # store that cannot be read is read again at the next handshake.
   getter roots : Array(Certificate)? = nil
+  # Explicit policies for MTC server certificates. Each must be bound to
+  # a CA in the trusted roots; an empty array keeps conventional behavior.
+  getter mtc_policies : Array(MtcPolicy) = [] of MtcPolicy
   # Protocols offered by ALPN (RFC 7301), most wanted first: `["h2",
   # "http/1.1"]`. None offered when empty.
   getter alpn : Array(String) = [] of String
@@ -599,6 +603,12 @@ pub class TlsConfig
     @roots = roots
   end
 
+  def mtc_policies=(policies : Array(MtcPolicy)) : Array(MtcPolicy)
+    copy = policies.dup
+    IyiCross.publish(copy)
+    @mtc_policies = copy
+  end
+
   def alpn=(alpn : Array(String)) : Array(String)
     IyiCross.publish(alpn)
     @alpn = alpn
@@ -645,6 +655,7 @@ pub class TlsConfig
   def dup : TlsConfig
     made = TlsConfig.new
     made.roots = @roots
+    made.mtc_policies = @mtc_policies
     made.alpn = @alpn.dup
     made.now = @now
     made.identity = @identity
@@ -2046,6 +2057,8 @@ end
 pub class TlsClient < TlsConnection
   @host : String
   @config : TlsConfig
+  @mtc_policies : Array(MtcPolicy) = [] of MtcPolicy
+  @mtc_anchor_ids : Array(Array(UInt8)) = [] of Array(UInt8)
   @offered_groups : Array(Int32) = [] of Int32
   # *host* as server_name carries it and the certificate is checked for
   # (`server_name_for`), set when the handshake starts.
@@ -2206,7 +2219,35 @@ pub class TlsClient < TlsConnection
     end
   end
 
+  # Only advertise CA IDs that the ordinary root store also trusts.
+  # Landmark group advertisement needs landmark numbers, not only hashes.
+  private def prepare_mtc : TlsError?
+    @mtc_policies = @config.mtc_policies.dup
+    return nil if @mtc_policies.empty?
+    roots = @config.trusted_roots
+    return roots if roots.is_a?(TlsError)
+    length = 0
+    @mtc_policies.each_with_index do |policy, i|
+      return TlsError.new("an MTC policy has no bound CA certificate") unless policy.bound?
+      return TlsError.new("an MTC policy's CA certificate is not a trusted root") unless roots.any? { |root| policy.issued_by?(root.raw) }
+      j = 0
+      while j < i
+        return TlsError.new("multiple MTC policies bind the same CA certificate") if policy.same_authority?(@mtc_policies[j])
+        j = j + 1
+      end
+      id = policy.ca_id.bytes
+      unless @mtc_anchor_ids.any? { |other| other == id }
+        @mtc_anchor_ids << id
+        length = length + 1 + id.size
+      end
+    end
+    return TlsError.new("MTC trust anchor IDs exceed 32768 bytes") if length > 32768
+    nil
+  end
+
   private def shake : TlsError?
+    mtc_problem = prepare_mtc
+    return mtc_problem if mtc_problem
     offered_groups = @config.group_codes
     return offered_groups if offered_groups.is_a?(TlsError)
     @offered_groups = offered_groups
@@ -2788,6 +2829,11 @@ pub class TlsClient < TlsConnection
       extensions = extensions + TlsBytes.extension(0xff01, [0_u8])
       extensions = extensions + TlsBytes.extension(11, [1_u8, 0_u8])
     end
+    unless @mtc_anchor_ids.empty?
+      ids = [] of UInt8
+      @mtc_anchor_ids.each { |id| ids.concat([id.size.to_u8] + id) }
+      extensions = extensions + TlsBytes.extension(51764, TlsBytes.u16(ids.size) + ids)
+    end
     extensions = extensions + TlsBytes.extension(44, TlsBytes.u16(cookie.size) + cookie) if cookie
     extensions = extensions + TlsBytes.extension(TlsEch::EXTENSION, ech) if ech
     offered = @offered
@@ -2978,6 +3024,26 @@ pub class TlsClient < TlsConnection
     TlsServerHello.new(false, suite, 0, nil, nil, true, random)
   end
 
+  # Under ECH the IDs were sent only in the inner ClientHello.
+  private def mtc_anchors_offered? : Bool
+    return false if @mtc_anchor_ids.empty?
+    ech = @ech
+    ech.nil? || ech.accepted
+  end
+
+  private def mtc_available_anchors(data : Array(UInt8)) : TlsError?
+    return TlsError.new("trust_anchors was not offered", TlsAlert::UNSUPPORTED_EXTENSION) unless mtc_anchors_offered?
+    field = TlsReader.new(data)
+    ids = TlsReader.new(field.bytes(field.u16))
+    return TlsError.new("a trust_anchors list that is empty or cut short", TlsAlert::DECODE_ERROR) if field.short? || !field.done? || ids.done?
+    until ids.done?
+      size = ids.u8
+      id = ids.bytes(size)
+      return TlsError.new("a malformed trust anchor ID", TlsAlert::DECODE_ERROR) if ids.short? || MtcId.parse(id).is_a?(MtcError)
+    end
+    nil
+  end
+
   private def encrypted_extensions(message : Array(UInt8)) : TlsError?
     reader = TlsReader.new(message[4, message.size - 4])
     list = TlsReader.new(reader.bytes(reader.u16))
@@ -2998,6 +3064,9 @@ pub class TlsClient < TlsConnection
         # need not.
       when 16
         problem = alpn_answer(data)
+        return problem if problem
+      when 51764
+        problem = mtc_available_anchors(data)
         return problem if problem
       when 42
         # The server takes the early data (section 4.2.10): only what this
@@ -3072,6 +3141,13 @@ pub class TlsClient < TlsConnection
     return TlsError.new("the server sent no certificate", TlsAlert::DECODE_ERROR) if chain.empty?
     roots = @config.trusted_roots
     return roots if roots.is_a?(TlsError)
+    unless @mtc_policies.empty?
+      verified_mtc = X509.verify(chain[0], chain[1, chain.size - 1], roots, @name, @config.now || Time.utc,
+        distrusted: @config.distrusted, mtc_policies: @mtc_policies)
+      return TlsError.new("the server's certificate is not trusted: #{verified_mtc.message}", TlsAlert::BAD_CERTIFICATE) if verified_mtc.is_a?(X509Error)
+      @peer_certificates = verified_mtc
+      return chain
+    end
     verified = X509.verify(chain[0], chain[1, chain.size - 1], roots, @name, @config.now || Time.utc, distrusted: @config.distrusted)
     return TlsError.new("the server's certificate is not trusted: #{verified.message}", TlsAlert::BAD_CERTIFICATE) if verified.is_a?(X509Error)
     @peer_certificates = verified
@@ -3098,6 +3174,12 @@ pub class TlsClient < TlsConnection
       return TlsError.new("a certificate entry's extensions cut short", TlsAlert::DECODE_ERROR) if list.short?
       return TlsError.new("extension #{type} twice in a certificate entry", TlsAlert::ILLEGAL_PARAMETER) if seen.has_key?(type)
       seen[type] = true
+      if type == 51764
+        return TlsError.new("trust_anchors was not offered", TlsAlert::UNSUPPORTED_EXTENSION) unless mtc_anchors_offered?
+        return TlsError.new("trust_anchors is not on the leaf", TlsAlert::ILLEGAL_PARAMETER) unless leaf
+        return TlsError.new("trust_anchors on a certificate is not empty", TlsAlert::DECODE_ERROR) unless data.empty?
+        next
+      end
       return TlsError.new("a certificate entry with extension #{type}, which nobody asked for", TlsAlert::UNSUPPORTED_EXTENSION) unless type == 5
       staple = TlsClient.certificate_status(data)
       return staple if staple.is_a?(TlsError)
@@ -3388,6 +3470,7 @@ pub class TlsMadeUnder
   @min_version : TlsVersion
   @require_staple : Bool
   @ech_configs : Array(UInt8)?
+  @mtc_policies : Array(MtcPolicy)
 
   def initialize(@config : TlsConfig)
     @roots = @config.roots
@@ -3396,6 +3479,7 @@ pub class TlsMadeUnder
     @min_version = @config.min_version
     @require_staple = @config.require_staple
     @ech_configs = (list = @config.ech_configs) ? list.dup : nil
+    @mtc_policies = @config.mtc_policies.dup
   end
 
   def same?(config : TlsConfig) : Bool
@@ -3407,6 +3491,11 @@ pub class TlsMadeUnder
     mine = @identity
     return false unless mine.nil? ? identity.nil? : (!identity.nil? && mine.object_id == identity.object_id)
     return false unless @ech_configs == config.ech_configs
+    current_policies = config.mtc_policies
+    return false unless @mtc_policies.size == current_policies.size
+    @mtc_policies.each_with_index do |policy, i|
+      return false unless policy.object_id == current_policies[i].object_id
+    end
     @now == config.now && @min_version == config.min_version && @require_staple == config.require_staple
   end
 end
@@ -4749,6 +4838,8 @@ pub class TlsServer < TlsConnection
   # `identity`, or one of its `others` the client asked for by name.
   getter identity : TlsIdentity
   @config : TlsServerConfig
+  @mtc_server_anchor : Array(UInt8)? = nil
+  @mtc_server_match : Bool = false
   # The identity source of the `TlsFrozenServerConfig` this connection
   # runs under, asked in `identity_source`'s place (`server`).
   @shared_source : SharedProc({String?, Array(String)?, Int32?}, TlsIdentity | TlsError | Nil)?
@@ -5062,6 +5153,10 @@ pub class TlsServer < TlsConnection
       @resumed = true
       @authenticated_ms = ticket.authenticated_ms
       @identity = @config.identity_at(ticket.identity) || @identity
+      # A resumed handshake sends no certificate; do not advertise the
+      # just-selected identity's anchors after the ticket chose another.
+      @mtc_server_anchor = nil
+      @mtc_server_match = false
       @peer_certificates = chain
       if offer.early_data && !retried && take_early?(ticket, psk_identity, offer)
         # Taken: read under the client's early traffic keys, over this
@@ -5445,6 +5540,27 @@ pub class TlsServer < TlsConnection
     nil
   end
 
+  # A configured MTC identity may be sent as a standalone certificate.
+  # Landmark-relative selection needs landmark IDs, which are not yet
+  # configured on server identities, so an unsigned proof is refused.
+  private def select_mtc_identity(requested : Array(Array(UInt8))?) : TlsError?
+    @mtc_server_anchor = nil
+    @mtc_server_match = false
+    leaf = @identity.leaf
+    return nil unless leaf.signature_algorithm == "1.3.6.1.5.5.7.6.67"
+    mtc = MtcCertificate.parse(leaf.raw)
+    return TlsError.new("the server's MTC is invalid: #{mtc.message}", TlsAlert::BAD_CERTIFICATE) if mtc.is_a?(MtcError)
+    unless mtc.proof.signatures.any? { |signature| signature.id == mtc.ca_id }
+      return TlsError.new("the server's MTC lacks a CA cosignature; landmark selection is not configured", TlsAlert::HANDSHAKE_FAILURE)
+    end
+    if requested
+      id = mtc.ca_id.bytes
+      @mtc_server_anchor = id
+      @mtc_server_match = requested.any? { |candidate| candidate == id }
+    end
+    nil
+  end
+
   # The ClientHello read (section 4.1.2) and judged: TLS 1.3, a suite, the
   # key's scheme and a group this server has, or why not - or, from a
   # client that offers TLS 1.2 and not 1.3 to a server told to speak 1.2,
@@ -5482,6 +5598,7 @@ pub class TlsServer < TlsConnection
     binders_size = 0
     psk_modes = nil
     status_request = false
+    requested_anchors = nil.as(Array(Array(UInt8))?)
     # Sets, not lists: a ClientHello of 64 KiB holds 16,384 empty
     # extensions, and a list asked of each would be their square.
     seen = {} of Int32 => Bool
@@ -5601,6 +5718,17 @@ pub class TlsServer < TlsConnection
           return TlsError.new("a status_request cut short", TlsAlert::DECODE_ERROR) if field.short? || !field.done?
           status_request = true
         end
+      when 51764
+        ids = TlsReader.new(field.bytes(field.u16))
+        return TlsError.new("a trust_anchors offer cut short", TlsAlert::DECODE_ERROR) if field.short? || !field.done?
+        found = [] of Array(UInt8)
+        until ids.done?
+          size = ids.u8
+          id = ids.bytes(size)
+          return TlsError.new("a malformed trust anchor ID", TlsAlert::DECODE_ERROR) if ids.short? || MtcId.parse(id).is_a?(MtcError)
+          found << id
+        end
+        requested_anchors = found
       when TlsEch::OUTER_EXTENSIONS
         # RFC 9849 section 5.1: in an EncodedClientHelloInner alone, never
         # in a ClientHello.
@@ -5649,6 +5777,8 @@ pub class TlsServer < TlsConnection
       unshown = TlsError.new("a ClientHello with no signature_algorithms", TlsAlert::MISSING_EXTENSION)
     end
     return unshown if unshown && identities.empty?
+    mtc_problem = select_mtc_identity(requested_anchors)
+    return mtc_problem if mtc_problem
     return TlsError.new("a ClientHello with no supported_groups", TlsAlert::MISSING_EXTENSION) unless groups
     return TlsError.new("a ClientHello with no key_share", TlsAlert::MISSING_EXTENSION) unless shares
     preferred = @config.group_codes
@@ -5777,6 +5907,10 @@ pub class TlsServer < TlsConnection
   private def encrypted_extensions : Array(UInt8)
     extensions = alpn_answer
     extensions = extensions + TlsBytes.extension(42, [] of UInt8) if @early_taken
+    if anchor = @mtc_server_anchor
+      ids = [anchor.size.to_u8] + anchor
+      extensions = extensions + TlsBytes.extension(51764, TlsBytes.u16(ids.size) + ids)
+    end
     if @ech_rejected && (configs = @config.ech_config_list)
       extensions = extensions + TlsBytes.extension(TlsEch::EXTENSION, configs)
     end
@@ -5801,6 +5935,7 @@ pub class TlsServer < TlsConnection
     staple = current_staple
     @identity.chain.each_with_index do |der, i|
       status = i == 0 && staple ? TlsBytes.extension(5, [1_u8] + TlsBytes.u24(staple.size) + staple) : [] of UInt8
+      status = status + TlsBytes.extension(51764, [] of UInt8) if i == 0 && @mtc_server_match
       entries = entries + TlsBytes.u24(der.size) + der + TlsBytes.u16(status.size) + status
     end
     TlsBytes.message(11, [0_u8] + TlsBytes.u24(entries.size) + entries)

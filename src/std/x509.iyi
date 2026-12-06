@@ -122,6 +122,7 @@ import std/p256::{P256PrivateKey}
 import std/p384::{P384PrivateKey}
 import std/curve25519::{Ed25519, Ed25519PublicKey, CurveError}
 import std/mldsa::{MlDsaParams, MlDsaPublicKey, MlDsaPrivateKey, MlDsaError}
+import std/mtc::{MtcCertificate, MtcError, MtcPolicy}
 import std/random::{Random}
 import std/big::{BigInt}
 import std/time::{Time}
@@ -504,10 +505,19 @@ pub struct X509
   # module's header for what else is checked.
   def self.verify(leaf : Certificate, intermediates : Array(Certificate), roots : Array(Certificate),
                   host : String? = nil, now : Time = Time.utc, purpose : X509Purpose = X509Purpose::Server,
-                  distrusted : Array(Array(UInt8))? = nil) : Array(Certificate) | X509Error
+                  distrusted : Array(Array(UInt8))? = nil, mtc_policies : Array(MtcPolicy)? = nil) : Array(Certificate) | X509Error
     problem = leaf_error(leaf, host, now, purpose)
     return X509Error.new(problem) if problem
-    search = X509Search.new(intermediates, roots, now, purpose, distrusted)
+    policies = mtc_policies || [] of MtcPolicy
+    policies.each_with_index do |policy, i|
+      return X509Error.new("an MTC policy without a bound CA certificate") unless policy.bound?
+      j = 0
+      while j < i
+        return X509Error.new("multiple MTC policies for the same CA certificate") if policy.same_authority?(policies[j])
+        j = j + 1
+      end
+    end
+    search = X509Search.new(intermediates, roots, now, purpose, distrusted, policies)
     problem = distrusted_error(leaf, search.distrusted, search.distrusted_keys)
     return X509Error.new(problem) if problem
     chain = grow([leaf], 0, search)
@@ -704,7 +714,10 @@ pub struct X509
     return "#{name} is not valid at #{now}: from #{issuer.not_before} to #{issuer.not_after}" unless issuer.valid_at?(now)
     weak = weak_key(issuer)
     return weak if weak
-    return "#{name} carries critical extension #{issuer.unhandled_critical[0]}, which this does not understand" unless issuer.unhandled_critical.empty?
+    mtc_edge = child_at == 0 && child.signature_algorithm == X509Oids::MTC_PROOF &&
+               issuer.unhandled_critical == [X509Oids::MTC_CA] &&
+               search.mtc_policies.any? { |policy| policy.issued_by?(issuer.raw) }
+    return "#{name} carries critical extension #{issuer.unhandled_critical[0]}, which this does not understand" unless issuer.unhandled_critical.empty? || mtc_edge
     return "#{name} is not a CA" unless issuer.basic_constraints && issuer.ca
     usage = issuer.key_usage
     if usage && (usage >> Certificate::KEY_CERT_SIGN) & 1 == 0
@@ -726,6 +739,9 @@ pub struct X509
   # each other cost one check for each certificate they signed, not one
   # for each order of them.
   private def self.signed_error(child : Certificate, child_at : Int32, issuer : Certificate, search : X509Search) : String?
+    if child_at == 0 && child.signature_algorithm == X509Oids::MTC_PROOF && !search.mtc_policies.empty?
+      return mtc_signed_error(child, issuer, search)
+    end
     known = search.signed[child_at]
     known.each_with_index do |key, i|
       return search.signatures[child_at][i] if key == issuer.public_key_info
@@ -735,6 +751,20 @@ pub struct X509
     known << issuer.public_key_info
     search.signatures[child_at] << answer
     answer
+  end
+
+  # A policy is bound to one issuer certificate, not merely its public
+  # key. The conventional signature cache is keyed by SPKI and cannot be
+  # used for this edge.
+  private def self.mtc_signed_error(child : Certificate, issuer : Certificate, search : X509Search) : String?
+    @@signature_checks.add(1_i64)
+    policy = search.mtc_policies.find { |candidate| candidate.issued_by?(issuer.raw) }
+    return "no MTC policy is bound to #{issuer.subject_name}" unless policy
+    certificate = MtcCertificate.parse(child.raw)
+    return certificate.message if certificate.is_a?(MtcError)
+    problem = policy.verify(certificate)
+    return problem.message if problem
+    nil
   end
 
   # Why *leaf*'s names fall outside *issuer*'s constraints, or nil, judged
@@ -812,6 +842,7 @@ class X509Search
   getter roots : Array(Certificate)
   getter now : Time
   getter purpose : X509Purpose
+  getter mtc_policies : Array(MtcPolicy)
   # Certificates never to be trusted, each as its DER, and the
   # SubjectPublicKeyInfo of each that has one to find.
   getter distrusted : Array(Array(UInt8))
@@ -833,7 +864,7 @@ class X509Search
   getter verdicts : Array(String?)
 
   def initialize(@intermediates : Array(Certificate), @roots : Array(Certificate), @now : Time, @purpose : X509Purpose,
-                 distrusted : Array(Array(UInt8))?)
+                 distrusted : Array(Array(UInt8))?, @mtc_policies : Array(MtcPolicy))
     @distrusted = distrusted || [] of Array(UInt8)
     @distrusted_keys = X509.distrusted_keys(@distrusted)
     count = 1 + @intermediates.size + @roots.size
@@ -850,6 +881,8 @@ end
 
 # The OIDs read and written here.
 struct X509Oids
+  MTC_PROOF              = "1.3.6.1.5.5.7.6.67"
+  MTC_CA                 = "1.3.6.1.5.5.7.1.38"
   SHA1_RSA               = "1.2.840.113549.1.1.5"
   SHA256_RSA             = "1.2.840.113549.1.1.11"
   SHA384_RSA             = "1.2.840.113549.1.1.12"

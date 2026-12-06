@@ -564,6 +564,12 @@ pub class MtcPolicy
     !held.nil? && held == der
   end
 
+  # Duplicate bindings make a caller's policy choice ambiguous.
+  def same_authority?(other : MtcPolicy) : Bool
+    held = @authority_der
+    !held.nil? && other.issued_by?(held)
+  end
+
   def ca_id : MtcId
     @ca.id
   end

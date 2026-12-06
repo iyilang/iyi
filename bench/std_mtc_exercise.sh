@@ -6,7 +6,15 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 IYI="${IYI:-$REPO/bin/iyi}"
 PY="${PY:-python3}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/iyi-mtc.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+SERVER_PID=""
+cleanup() {
+  if [ -n "$SERVER_PID" ]; then
+    kill "$SERVER_PID" 2>/dev/null || true
+    wait "$SERVER_PID" 2>/dev/null || true
+  fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*|Windows_NT) PSEP=';' ;;
   *) PSEP=':' ;;
@@ -41,11 +49,47 @@ for bits, cls in ((256, hashes.SHA256), (384, hashes.SHA384), (512, hashes.SHA51
     pss = padding.PSS(mgf=padding.MGF1(algorithm), salt_length=algorithm.digest_size)
     (out / f"rsa-pss{bits}.sig").write_bytes(rsa_key.sign(message, pss, algorithm))
 PY
+"$PY" bench/std_mtc_test_fixture.py "$REPO" "$WORK"
 
 echo '== plain: IETF certificates and Python cryptography'
 "$IYI" run bench/std_mtc_exercise.iyi -- "$WORK"
 echo '== release: IETF certificates and Python cryptography'
 "$IYI" run --release bench/std_mtc_exercise.iyi -- "$WORK"
+
+echo '== TLS trust_anchors against the scripted peer'
+peer() {
+  mode="$1"
+  expected="$2"
+  server_dir="$WORK/server-$mode"
+  mkdir -p "$server_dir"
+  IYI_MTC_SCENARIO="$mode" IYI_MTC_DIR="$WORK" "$PY" bench/std_tls_server.py "$server_dir" >"$server_dir/log" 2>&1 &
+  SERVER_PID=$!
+  attempts=0
+  while [ ! -s "$server_dir/port" ] && [ "$attempts" -lt 100 ]; do
+    if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+      cat "$server_dir/log" >&2
+      return 1
+    fi
+    sleep 0.05
+    attempts=$((attempts + 1))
+  done
+  if [ ! -s "$server_dir/port" ]; then
+    echo "scripted peer did not start: $mode" >&2
+    return 1
+  fi
+  port="$(cat "$server_dir/port")"
+  "$IYI" run bench/std_mtc_exercise.iyi -- "$WORK" peer "$port" "$expected"
+  kill "$SERVER_PID" 2>/dev/null || true
+  wait "$SERVER_PID" 2>/dev/null || true
+  SERVER_PID=""
+}
+peer valid ok
+peer ee-empty 'trust_anchors list'
+peer ee-zero-id 'malformed trust anchor ID'
+peer ee-truncated 'malformed trust anchor ID'
+peer entry-data 'trust_anchors on a certificate is not empty'
+peer entry-second 'trust_anchors is not on the leaf'
+peer unoffered 'not offered'
 
 echo '== negative control: CA signature guard removed'
 mkdir -p "$WORK/broken/std"

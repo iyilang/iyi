@@ -36,6 +36,10 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 from cryptography.hazmat.primitives.kdf.hkdf import HKDFExpand
 from cryptography.x509.oid import NameOID
 
+# Optional MTC peer fixtures, used only by std_mtc_exercise.sh.
+MTC_MODE = os.environ.get("IYI_MTC_SCENARIO")
+MTC_DIR = os.environ.get("IYI_MTC_DIR")
+
 SCENARIOS = {
     "ok": "a correct handshake, ECDSA P-256 leaf, AES-128-GCM",
     "rsa": "an RSA leaf signing CertificateVerify with RSASSA-PSS",
@@ -234,6 +238,15 @@ class Pki:
         # A leaf whose keyUsage is keyEncipherment alone: it may not sign.
         no_sign = x509.KeyUsage(False, False, True, False, False, False, False, False, False)
         self.no_sign = issue("leaf", self.keys["p256"], self.inter.subject, self.inter_key, False, ["*.tls.test"], extra=[(no_sign, True)])
+        if MTC_MODE:
+            if not MTC_DIR:
+                raise ValueError("IYI_MTC_DIR is required with IYI_MTC_SCENARIO")
+            with open(os.path.join(MTC_DIR, "leaf.der"), "rb") as f:
+                self.mtc_leaf = x509.load_der_x509_certificate(f.read())
+            with open(os.path.join(MTC_DIR, "ca.der"), "rb") as f:
+                self.mtc_ca = x509.load_der_x509_certificate(f.read())
+            with open(os.path.join(MTC_DIR, "key.pem"), "rb") as f:
+                self.keys["mtc"] = serialization.load_pem_private_key(f.read(), password=None)
 
     def staple_for(self, cert):
         """A good OCSP response for *cert*, signed by the intermediate that
@@ -443,6 +456,13 @@ class Conn:
     def serve(self):
         ch, sid, suites, sni, share, alpn, exts = self.client_hello()
         s = sni.split(".")[0]
+        if MTC_MODE:
+            assert sni == "b.example", f"unexpected MTC test name {sni!r}"
+            if MTC_MODE == "unoffered":
+                assert 51764 not in exts, "trust_anchors was offered"
+            else:
+                assert exts.get(51764) == bytes.fromhex("00050481fd5901"), "incorrect trust_anchors offer"
+            s = "mtc"
         token = None
         if s.startswith("untrusted-late-"):
             s, token = "untrusted-late", s[len("untrusted-late-"):]
@@ -632,6 +652,13 @@ class Conn:
             self.sock.sendall(plain(20, b"\x01"))
 
         ee_ext = b""
+        if MTC_MODE:
+            available = {
+                "ee-empty": bytes.fromhex("0000"),
+                "ee-zero-id": bytes.fromhex("000100"),
+                "ee-truncated": bytes.fromhex("00020481"),
+            }.get(MTC_MODE, bytes.fromhex("00050481fd5901"))
+            ee_ext += ext(51764, available)
         if s == "alpn" and "http/1.1" in alpn:
             ee_ext += ext(16, struct.pack(">H", 9) + b"\x08http/1.1")
         if s == "alpn-unoffered":
@@ -663,6 +690,9 @@ class Conn:
                 "untrusted-late": self.pki.untrusted, "untrusted-hold": self.pki.untrusted,
                 "ku-no-sign": self.pki.no_sign}.get(s, self.pki.leaves[kind])
         sent = (leaf, self.pki.inter) * (6 if s == "cert-many" else 1)
+        if MTC_MODE:
+            kind = "mtc"
+            sent = (self.pki.mtc_leaf, self.pki.mtc_ca) if MTC_MODE == "entry-second" else (self.pki.mtc_leaf,)
         # Extensions on the leaf's entry (on every entry for cert-entry-ext):
         # signed_certificate_timestamp, which nobody asked for, and the
         # status_request staples the client did ask for, broken one way each.
@@ -675,6 +705,10 @@ class Conn:
             staple = self.pki.staple_for(self.pki.wrong_host)
             leaf_ext = ext(5, b"\x01" + len(staple).to_bytes(3, "big") + staple)
         entry_ext = [leaf_ext if i == 0 or s == "cert-entry-ext" else b"" for i in range(len(sent))]
+        if MTC_MODE:
+            entry_ext[0] = ext(51764, b"x" if MTC_MODE == "entry-data" else b"")
+            if MTC_MODE == "entry-second":
+                entry_ext[1] = ext(51764, b"")
         entries = b"" if s == "cert-empty" else b"".join(len(der(c)).to_bytes(3, "big") + der(c) + len(e).to_bytes(2, "big") + e
                                                          for c, e in zip(sent, entry_ext))
         messages.append(message(11, b"\x00" + len(entries).to_bytes(3, "big") + entries))

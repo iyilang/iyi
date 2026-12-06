@@ -6,6 +6,10 @@ import std/mldsa::{MlDsaParams, MlDsaPublicKey}
 import std/curve25519::{Ed25519PublicKey}
 import std/ecdsa::{EcdsaPublicKey}
 import std/rsa::{RsaPublicKey}
+import std/time::{Time}
+import std/x509::{Certificate, X509, X509Error}
+import std/socket::{IyiSocket}
+import std/tls::{TlsClient, TlsConfig, TlsError, TlsMadeUnder, TlsServer, TlsServerConfig}
 
 def check(condition : Bool, label : String) : Nil
   raise "ASSERTION FAILED: #{label}" unless condition
@@ -177,6 +181,31 @@ check revoked_policy.verify(certificate).is_a?(MtcError), "revoked serial"
 duplicate = MtcPolicy.new(ca, [mirror], [MtcQuorum.new(2, [mirror_id, mirror_id])], empty_subtrees, empty_revoked, minimum, maximum)
 check duplicate.verify(with_mirror).is_a?(MtcError), "duplicate quorum members"
 
+# MTC replaces only a leaf signature check. The rest of X.509 path
+# validation, including hostname, time and distrust, remains in force.
+xroot = Certificate.parse(fixture("ca.der")).or_panic
+xleaf = Certificate.parse(fixture("standalone.der")).or_panic
+xmirror = Certificate.parse(fixture("standalone-mirror.der")).or_panic
+xlandmark = Certificate.parse(fixture("landmark.der")).or_panic
+xnow = Time.utc(2026, 6, 1)
+no_policies = X509.verify(xleaf, [] of Certificate, [xroot], "b.example", xnow)
+check no_policies.is_a?(X509Error) && no_policies.message == "x509: 1.3.6.1.5.5.7.25.3=#UNIVERSAL 13 carries critical extension 1.3.6.1.5.5.7.1.38, which this does not understand", "default MTC refusal unchanged"
+simple_bound = MtcPolicy.from_authority(authority, [mirror], empty_requirements, empty_subtrees, empty_revoked).or_panic
+check !X509.verify(xleaf, [] of Certificate, [xroot], "b.example", xnow, mtc_policies: [simple_bound]).is_a?(X509Error), "X509 standalone MTC"
+check !X509.verify(xmirror, [] of Certificate, [xroot], "b.example", xnow, mtc_policies: [bound]).is_a?(X509Error), "X509 MTC with required mirror"
+check !X509.verify(xlandmark, [] of Certificate, [xroot], "b.example", xnow, mtc_policies: [bound_landmark]).is_a?(X509Error), "X509 landmark MTC"
+check X509.verify(xleaf, [] of Certificate, [xroot], "other.example", xnow, mtc_policies: [simple_bound]).is_a?(X509Error), "X509 MTC hostname mismatch"
+check X509.verify(xleaf, [] of Certificate, [xroot], "b.example", Time.utc(2040, 1, 1), mtc_policies: [simple_bound]).is_a?(X509Error), "X509 MTC expiry"
+check X509.verify(xleaf, [] of Certificate, [xroot], "b.example", xnow, distrusted: [xroot.raw], mtc_policies: [simple_bound]).is_a?(X509Error), "X509 distrusted MTC CA"
+check X509.verify(xleaf, [] of Certificate, [xroot], "b.example", xnow, mtc_policies: [ca_policy]).is_a?(X509Error), "X509 refuses unbound policy"
+check X509.verify(xleaf, [] of Certificate, [xroot], "b.example", xnow, mtc_policies: [simple_bound, bound]).is_a?(X509Error), "X509 refuses duplicate CA policies"
+revoked_bound = MtcPolicy.from_authority(authority, [mirror], empty_requirements, empty_subtrees, revoked).or_panic
+check X509.verify(xleaf, [] of Certificate, [xroot], "b.example", xnow, mtc_policies: [revoked_bound]).is_a?(X509Error), "X509 revoked MTC serial"
+bad_leaf = Certificate.parse(bad_der).or_panic
+check X509.verify(bad_leaf, [] of Certificate, [xroot], "b.example", xnow, mtc_policies: [simple_bound]).is_a?(X509Error), "X509 modified MTC cosignature"
+other_root = Certificate.parse(bad_authority).or_panic
+check X509.verify(xleaf, [] of Certificate, [other_root], "b.example", xnow, mtc_policies: [simple_bound]).is_a?(X509Error), "X509 policy bound to exact CA"
+
 def external(path : String) : Array(UInt8)
   data = File.read(path)
   Array(UInt8).new(data.bytesize) { |i| data.byte_at(i) }
@@ -189,9 +218,99 @@ def check_oracle(signer : MtcCosigner, message : Array(UInt8), path : String) : 
   check !signer.valid_signature?(message, signature), "modified Python signature #{path}"
 end
 
+def tls_pair(dir : String, root : Certificate, policies : Array(MtcPolicy), host : String, leaf : String = "leaf.pem") : {String, String}
+  server = TlsServerConfig.from_pem(File.read("#{dir}/#{leaf}"), File.read("#{dir}/key.pem")).or_panic
+  client = TlsConfig.new
+  client.roots = [root]
+  client.mtc_policies = policies
+  client.now = Time.utc(2026, 6, 1)
+  client.post_quantum = false
+  client.ech_grease = false
+  listener = IyiSocket.listen("127.0.0.1", 0)
+  port = listener.local_port
+  served = ""
+  answer = ""
+  group do |g|
+    g.spawn do
+      socket = listener.accept.as(IyiSocket)
+      conn = TlsServer.over(socket, server, 5000)
+      if conn.is_a?(TlsError)
+        served = "refused: #{conn.message}"
+      else
+        got = conn.read
+        if got.is_a?(TlsError)
+          served = "refused: #{got.message}"
+        else
+          served = got
+          conn.write("echo:" + got)
+        end
+        conn.close
+      end
+      0
+    end
+    socket = IyiSocket.connect("127.0.0.1", port).as(IyiSocket)
+    conn = TlsClient.over(socket, host, client, 5000)
+    if conn.is_a?(TlsError)
+      answer = "refused: #{conn.message}"
+    else
+      conn.write("hello")
+      got = conn.read
+      answer = got.is_a?(TlsError) ? "refused: #{got.message}" : got
+      conn.close
+    end
+    0
+  end
+  listener.close
+  {answer, served}
+end
+
 args = Program.args
 if args.size > 0
   dir = args[0]
+  if args.size == 4 && args[1] == "peer"
+    client = TlsConfig.new
+    client.roots = [xroot]
+    client.mtc_policies = [simple_bound] unless args[3] == "not offered"
+    client.now = xnow
+    client.post_quantum = false
+    client.ech_grease = false
+    socket = IyiSocket.connect("127.0.0.1", args[2].to_i).as(IyiSocket)
+    conn = TlsClient.over(socket, "b.example", client, 5000)
+    if conn.is_a?(TlsError)
+      check args[3] != "ok" && conn.message.includes?(args[3]), "scripted MTC peer refusal: #{conn.message}"
+      puts "SCRIPTED MTC PEER REFUSED: #{conn.message}"
+    else
+      check args[3] == "ok", "scripted MTC peer unexpectedly accepted"
+      conn.write("hello")
+      check conn.read.or_panic == "echo:hello", "scripted MTC peer echo"
+      conn.close
+      puts "SCRIPTED MTC PEER OK"
+    end
+    exit 0
+  end
+  excluded_root = Certificate.parse(external("#{dir}/ca-excluded.der")).or_panic
+  non_mtc_root = Certificate.parse(external("#{dir}/ca-non-mtc.der")).or_panic
+  excluded_authority = MtcAuthority.parse(excluded_root.raw).or_panic
+  excluded_policy = MtcPolicy.from_authority(excluded_authority, [] of MtcCosigner,
+    empty_requirements, empty_subtrees, empty_revoked).or_panic
+  excluded = X509.verify(xleaf, [] of Certificate, [excluded_root], "b.example", xnow, mtc_policies: [excluded_policy])
+  check excluded.is_a?(X509Error) && excluded.message.includes?("excludes"), "MTC CA name constraint"
+  bypass = X509.verify(xleaf, [] of Certificate, [excluded_root, non_mtc_root], "b.example", xnow, mtc_policies: [excluded_policy])
+  check bypass.is_a?(X509Error), "MTC signature must not reuse an SPKI-only cache entry"
+  got, server_got = tls_pair(dir, xroot, [simple_bound], "b.example")
+  check got == "echo:hello" && server_got == "hello", "MTC TLS client and server loopback"
+  refused, _ = tls_pair(dir, xroot, [] of MtcPolicy, "b.example")
+  check refused.includes?("not trusted"), "TLS refuses MTC without policy"
+  wrong_host, _ = tls_pair(dir, xroot, [simple_bound], "wrong.example")
+  check wrong_host.includes?("not valid for"), "TLS refuses MTC for wrong host"
+  _, landmark_server = tls_pair(dir, xroot, [simple_bound], "b.example", "leaf-landmark.pem")
+  check landmark_server.includes?("landmark selection is not configured"), "server refuses unsignaled landmark certificate"
+  config = TlsConfig.new
+  config.mtc_policies = [simple_bound]
+  snapshot = TlsMadeUnder.new(config)
+  check snapshot.same?(config), "TLS session policy snapshot"
+  config.mtc_policies = [bound]
+  check !snapshot.same?(config), "TLS session refuses changed MTC policy"
   message = external("#{dir}/message")
   key44 = MlDsaPublicKey.from_bytes(MlDsaParams.ml_dsa_44, external("#{dir}/ml44.pub")).or_panic
   key65 = MlDsaPublicKey.from_bytes(MlDsaParams.ml_dsa_65, external("#{dir}/ml65.pub")).or_panic

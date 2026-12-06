@@ -90,11 +90,21 @@ def show_fifth(n : Int32) : Int32
   full_fifth(n)
 end
 
+# A checked add whose receiver is the call back marks full_sixth after its receiver is transformed: show_sixth meets
+# full_sixth with nothing marked yet.
+def full_sixth(n : Int32) : Int32
+  n == 0 ? 0 : show_sixth(n &- 1) + 1
+end
+
+def show_sixth(n : Int32) : Int32
+  full_sixth(n)
+end
+
 def work(x : Int32) : Int32
   ptr = LibC.malloc(8_u64)
   defer LibC.free(ptr)
   a = show_first(x) &+ full_first(x) &+ show_second(x) &+ full_second(x) &+ show_third(x) &+ full_third(x)
-  a &+ show_fourth(x) &+ full_fourth(x) &+ own_fourth(x) &+ show_fifth(x) &+ full_fifth(x)
+  a &+ show_fourth(x) &+ full_fourth(x) &+ own_fourth(x) &+ show_fifth(x) &+ full_fifth(x) &+ show_sixth(x) &+ full_sixth(x)
 end
 
 first = full_first(2)
@@ -102,4 +112,5 @@ second = show_second(2)
 third = full_third(2)
 fourth = full_fourth(2)
 fifth = full_fifth(2)
-LibC.exit(work(first &+ second &+ third &+ fourth &+ fifth) &- 30)
+sixth = full_sixth(2)
+LibC.exit(work(first &+ second &+ third &+ fourth &+ fifth &+ sixth) &- 30)

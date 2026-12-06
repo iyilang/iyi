@@ -350,6 +350,10 @@ prove_mutation "a target that raises by itself marks its caller before its body 
 prove_mutation "a yielding def that raises by itself marks its caller before its body is lowered" "$REPO/src/compiler/lower/call.iyi" \
   '  set_ensure_exception_handler(low, node)' '  set_ensure_exception_handler(low, node)
   note_raises(low, 1) if def_raises?(low, def_node)' -- cross_core_check lowcross_defer_cycleorder || status=1
+prove_mutation "a raising primitive marks its caller before its receiver is lowered" "$REPO/src/compiler/lower/call.iyi" \
+  '    lower_primitive_call(low, node, def_node)
+    note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)' '    note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)
+    lower_primitive_call(low, node, def_node)' -- cross_core_check lowcross_defer_cycleorder || status=1
 prove_mutation "a default-argument wrapper drops its def's @[Raises]" "$REPO/src/compiler/semantic/default_arguments.iyi" \
   '    wrapper.free_vars = DefaultArguments.copy_free_vars(rec_def.free_vars)
     wrapper.calls_super = rec_def.calls_super

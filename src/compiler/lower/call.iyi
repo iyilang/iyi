@@ -304,8 +304,9 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       end
       return
     end
-    note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)
+    # The receiver and arguments are lowered first: the hosted cleanup transforms them before it marks the caller.
     lower_primitive_call(low, node, def_node)
+    note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)
     return
   end
 

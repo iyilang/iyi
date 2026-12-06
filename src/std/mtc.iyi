@@ -1,0 +1,732 @@
+# Merkle Tree Certificates, draft-ietf-plants-merkle-tree-certs-09
+# (2 December 2026), and draft-ietf-tls-trust-anchor-ids-08.
+#
+#     import std/mtc::{MtcAuthority, MtcCertificate, MtcPolicy, MtcError}
+#
+# `MtcAuthority.parse` reads a CA's SHA-256 MTC extension, cosigner key
+# and serial bounds. `MtcCertificate.parse` reads an MTCProof and
+# reconstructs its log entry hash. `MtcPolicy.verify` evaluates the
+# SHA-256 inclusion proof and checks either a predistributed trusted
+# subtree or the CA signature and configured cosigner quorums. It checks
+# configured serial bounds and revoked ranges before either path.
+#
+# Cosignatures use ML-DSA-44/65/87, Ed25519, ECDSA with SHA-256/384/512,
+# RSA PKCS #1 v1.5 with SHA-256/384/512, or RSA-PSS with a hash-sized
+# salt. The CA certificate reader handles those except RSA-PSS parameters,
+# which can instead be explicitly configured. Identifiers use DER
+# RELATIVE-OID content octets, bounded to 32 bytes and UInt64 components.
+#
+# This module verifies the MTC signature procedure, not the whole
+# certificate. The caller must trust the CA and landmark source and run
+# X.509 path, time, name, usage and certificate-revocation checks. No TLS
+# negotiation or automatic landmark update is implemented here.
+
+module std/mtc
+
+import std/digest::{SHA256}
+import std/asn1::{Asn1Error, Der, DerValue}
+import std/curve25519::{CurveError, Ed25519PublicKey}
+import std/ecdsa::{EcdsaError, EcdsaHash, EcdsaPublicKey}
+import std/mldsa::{MlDsaError, MlDsaParams, MlDsaPublicKey}
+import std/rsa::{RsaError, RsaHash, RsaPublicKey}
+
+pub struct MtcError
+  getter message : String
+
+  def initialize(@message : String)
+  end
+
+  def to_s : String
+    @message
+  end
+end
+
+impl Error for MtcError
+  def message : String
+    @message
+  end
+end
+
+# A trust anchor ID in its binary and dotted-decimal forms. Each component
+# is bounded to UInt64 and the entire binary representation to 32 bytes.
+pub class MtcId
+  getter bytes : Array(UInt8)
+  getter text : String
+
+  private def initialize(@bytes : Array(UInt8), @text : String)
+  end
+
+  def self.parse(bytes : Array(UInt8)) : MtcId | MtcError
+    return MtcError.new("mtc: trust anchor ID must contain 1 to 32 bytes") if bytes.empty? || bytes.size > 32
+    parts = [] of String
+    value = 0_u64
+    first = true
+    bytes.each do |byte|
+      return MtcError.new("mtc: noncanonical trust anchor ID") if first && byte == 0x80_u8
+      return MtcError.new("mtc: trust anchor ID component exceeds UInt64") if value > (0xffffffffffffffff_u64 >> 7)
+      value = (value << 7) | (byte & 0x7f_u8).to_u64
+      if byte < 0x80_u8
+        parts << value.to_s
+        value = 0_u64
+        first = true
+      else
+        first = false
+      end
+    end
+    return MtcError.new("mtc: unterminated trust anchor ID") unless first
+    new(bytes.dup, parts.join("."))
+  end
+
+  # Append an OID component, refusing an ID that would exceed 32 bytes.
+  def child(component : UInt64) : MtcId | MtcError
+    digits = [] of UInt8
+    n = component
+    loop do
+      digits << (n & 127_u64).to_u8
+      n = n >> 7
+      break if n == 0_u64
+    end
+    encoded = @bytes.dup
+    i = digits.size - 1
+    while i >= 0
+      byte = digits[i]
+      encoded << (i == 0 ? byte : byte | 0x80_u8)
+      i = i - 1
+    end
+    MtcId.parse(encoded)
+  end
+
+  def ==(other : MtcId) : Bool
+    @bytes == other.bytes
+  end
+end
+
+# A cursor whose failed reads do not advance. The lengths in MTCProof are
+# unsigned, so subtraction cannot wrap before a bounds check.
+class MtcReader
+  @position : Int32
+
+  def initialize(@data : Array(UInt8))
+    @position = 0
+  end
+
+  def remaining : Int32
+    @data.size - @position
+  end
+
+  def uint(width : Int32) : UInt64?
+    return nil if width < 1 || width > 8 || remaining < width
+    value = 0_u64
+    width.times do
+      value = (value << 8) | @data[@position].to_u64
+      @position = @position + 1
+    end
+    value
+  end
+
+  def take(size : Int32) : Array(UInt8)?
+    return nil if size < 0 || size > remaining
+    bytes = @data[@position, size]
+    @position = @position + size
+    bytes
+  end
+end
+
+pub struct MtcCosignature
+  getter id : MtcId
+  getter signature : Array(UInt8)
+
+  def initialize(@id : MtcId, @signature : Array(UInt8))
+  end
+end
+
+# The TLS-presentation structure carried as an X.509 signatureValue.
+pub class MtcProof
+  getter extensions : Array(UInt8)
+  getter start : UInt64
+  getter end_index : UInt64
+  getter inclusion_proof : Array(UInt8)
+  getter signatures : Array(MtcCosignature)
+
+  private def initialize(@extensions : Array(UInt8), @start : UInt64, @end_index : UInt64,
+                         @inclusion_proof : Array(UInt8), @signatures : Array(MtcCosignature))
+  end
+
+  def self.parse(bytes : Array(UInt8)) : MtcProof | MtcError
+    reader = MtcReader.new(bytes)
+    ext_size = reader.uint(2)
+    return MtcError.new("mtc: missing extensions length") unless ext_size
+    extensions = reader.take(ext_size.to_i32)
+    return MtcError.new("mtc: truncated extensions") unless extensions
+    ext_reader = MtcReader.new(extensions)
+    last_type = -1
+    while ext_reader.remaining > 0
+      kind = ext_reader.uint(2)
+      size = ext_reader.uint(2)
+      return MtcError.new("mtc: truncated entry extension") unless kind && size
+      return MtcError.new("mtc: duplicate or unordered entry extension") if kind.to_i32 <= last_type
+      return MtcError.new("mtc: truncated entry extension data") unless ext_reader.take(size.to_i32)
+      last_type = kind.to_i32
+    end
+    start = reader.uint(6)
+    end_index = reader.uint(6)
+    proof_size = reader.uint(2)
+    return MtcError.new("mtc: truncated subtree or proof length") unless start && end_index && proof_size
+    proof = reader.take(proof_size.to_i32)
+    return MtcError.new("mtc: truncated inclusion proof") unless proof
+    sig_size = reader.uint(3)
+    return MtcError.new("mtc: missing signatures length") unless sig_size
+    sig_data = reader.take(sig_size.to_i32)
+    return MtcError.new("mtc: truncated or trailing signature data") unless sig_data && reader.remaining == 0
+    sig_reader = MtcReader.new(sig_data)
+    signatures = [] of MtcCosignature
+    previous = [] of UInt8
+    while sig_reader.remaining > 0
+      id_size = sig_reader.uint(1)
+      return MtcError.new("mtc: missing cosigner ID length") unless id_size
+      id_bytes = sig_reader.take(id_size.to_i32)
+      return MtcError.new("mtc: truncated cosigner ID") unless id_bytes
+      id = MtcId.parse(id_bytes)
+      return id if id.is_a?(MtcError)
+      if !previous.empty? && !id_before?(previous, id_bytes)
+        return MtcError.new("mtc: duplicate or unordered cosigner ID")
+      end
+      signature_size = sig_reader.uint(2)
+      return MtcError.new("mtc: missing cosignature length") unless signature_size
+      signature = sig_reader.take(signature_size.to_i32)
+      return MtcError.new("mtc: truncated cosignature") unless signature
+      signatures << MtcCosignature.new(id, signature)
+      previous = id_bytes
+    end
+    new(extensions, start, end_index, proof, signatures)
+  end
+
+  private def self.id_before?(a : Array(UInt8), b : Array(UInt8)) : Bool
+    return a.size < b.size unless a.size == b.size
+    i = 0
+    while i < a.size
+      return a[i] < b[i] unless a[i] == b[i]
+      i = i + 1
+    end
+    false
+  end
+end
+
+# RFC 9162's SHA-256 Merkle Tree Hash and the subtree procedure in
+# sections 4.1 and 4.3.2 of the draft.
+pub struct MtcMerkle
+  def self.empty_hash : Array(UInt8)
+    SHA256.hash_bytes([] of UInt8)
+  end
+
+  def self.leaf_hash(entry : Array(UInt8)) : Array(UInt8)
+    SHA256.new.update([0_u8]).update(entry).final
+  end
+
+  def self.node_hash(left : Array(UInt8), right : Array(UInt8)) : Array(UInt8) | MtcError
+    return MtcError.new("mtc: a SHA-256 tree node must be 32 bytes") unless left.size == 32 && right.size == 32
+    SHA256.new.update([1_u8]).update(left).update(right).final
+  end
+
+  def self.valid_subtree?(start : UInt64, end_index : UInt64) : Bool
+    return false if start > end_index
+    size = end_index - start
+    ceiling = 1_u64
+    while ceiling < size
+      return start == 0_u64 if ceiling == (1_u64 << 63)
+      ceiling = ceiling << 1
+    end
+    (start & (ceiling - 1_u64)) == 0_u64
+  end
+
+  def self.evaluate(index : UInt64, start : UInt64, end_index : UInt64,
+                    entry_hash : Array(UInt8), proof : Array(UInt8)) : Array(UInt8) | MtcError
+    return MtcError.new("mtc: invalid subtree or entry index") unless valid_subtree?(start, end_index) && index >= start && index < end_index
+    return MtcError.new("mtc: invalid SHA-256 hash or proof length") unless entry_hash.size == 32 && proof.size % 32 == 0
+    fn = index - start
+    sn = end_index - start - 1_u64
+    result = entry_hash
+    at = 0
+    while at < proof.size
+      return MtcError.new("mtc: inclusion proof is too long") if sn == 0_u64
+      sibling = proof[at, 32]
+      if (fn & 1_u64) == 1_u64 || fn == sn
+        next_hash = node_hash(sibling, result)
+        return next_hash if next_hash.is_a?(MtcError)
+        result = next_hash
+        while (fn & 1_u64) == 0_u64
+          fn = fn >> 1
+          sn = sn >> 1
+        end
+      else
+        next_hash = node_hash(result, sibling)
+        return next_hash if next_hash.is_a?(MtcError)
+        result = next_hash
+      end
+      fn = fn >> 1
+      sn = sn >> 1
+      at = at + 32
+    end
+    return MtcError.new("mtc: inclusion proof is too short") unless sn == 0_u64
+    result
+  end
+end
+
+# Convert DER errors into this module's error type for propagation.
+struct MtcAsn1
+  def self.value(result : DerValue | Asn1Error) : DerValue | MtcError
+    result.is_a?(Asn1Error) ? MtcError.new("mtc: #{result.message}") : result
+  end
+
+  def self.values(result : Array(DerValue) | Asn1Error) : Array(DerValue) | MtcError
+    result.is_a?(Asn1Error) ? MtcError.new("mtc: #{result.message}") : result
+  end
+
+  def self.bytes(result : Array(UInt8) | Asn1Error) : Array(UInt8) | MtcError
+    result.is_a?(Asn1Error) ? MtcError.new("mtc: #{result.message}") : result
+  end
+
+  def self.text(result : String | Asn1Error) : String | MtcError
+    result.is_a?(Asn1Error) ? MtcError.new("mtc: #{result.message}") : result
+  end
+end
+
+# The MTC-specific fields and the reconstructed issuance-log leaf hash.
+# This reads the signed structure but does not replace an X.509 validator.
+pub class MtcCertificate
+  getter ca_id : MtcId
+  getter serial : UInt64
+  getter log_number : UInt64
+  getter index : UInt64
+  getter proof : MtcProof
+  getter entry_hash : Array(UInt8)
+
+  private def initialize(@ca_id : MtcId, @serial : UInt64, @log_number : UInt64,
+                         @index : UInt64, @proof : MtcProof, @entry_hash : Array(UInt8))
+  end
+
+  def self.parse(der : Array(UInt8)) : MtcCertificate | MtcError
+    outer = MtcAsn1.values(MtcAsn1.value(Der.parse(der))!.sequence)!
+    return MtcError.new("mtc: Certificate must contain three fields") unless outer.size == 3
+    tbs = MtcAsn1.values(outer[0].sequence)!
+    at = 0
+    at = 1 if !tbs.empty? && tbs[0].context?(0)
+    return MtcError.new("mtc: truncated TBSCertificate") if tbs.size < at + 6
+    return MtcError.new("mtc: signature algorithms differ") unless tbs[at + 1].raw == outer[1].raw
+    algorithm = MtcAsn1.values(outer[1].sequence)!
+    return MtcError.new("mtc: invalid mtcProof AlgorithmIdentifier") unless algorithm.size == 1
+    oid = MtcAsn1.text(algorithm[0].oid)!
+    return MtcError.new("mtc: signature algorithm is not id-alg-mtcProof") unless oid == "1.3.6.1.5.5.7.6.67"
+    signature = MtcAsn1.bytes(outer[2].bit_string)!
+    proof = MtcProof.parse(signature)!
+    serial_bytes = MtcAsn1.bytes(tbs[at].unsigned_integer)!
+    return MtcError.new("mtc: certificate serial exceeds 64 bits") if serial_bytes.size > 8
+    serial = 0_u64
+    serial_bytes.each { |byte| serial = (serial << 8) | byte.to_u64 }
+    log_number = serial >> 48
+    return MtcError.new("mtc: log number zero") if log_number == 0_u64
+    index = serial & 0xffffffffffff_u64
+    ca_id = name_id(tbs[at + 2])!
+    # These fields and the SPKI are SEQUENCEs in an X.509 certificate.
+    MtcAsn1.values(tbs[at + 3].sequence)!
+    MtcAsn1.values(tbs[at + 4].sequence)!
+    spki = MtcAsn1.values(tbs[at + 5].sequence)!
+    return MtcError.new("mtc: invalid SubjectPublicKeyInfo") unless spki.size == 2
+    MtcAsn1.values(spki[0].sequence)!
+    MtcAsn1.bytes(spki[1].bit_string)!
+    entry_hash = log_entry_hash(tbs, at, proof.extensions)!
+    new(ca_id, serial, log_number, index, proof, entry_hash)
+  end
+
+  def self.name_id(name : DerValue) : MtcId | MtcError
+    rdns = MtcAsn1.values(name.sequence)!
+    return MtcError.new("mtc: CA name must have one RDN") unless rdns.size == 1
+    attrs = MtcAsn1.values(rdns[0].set)!
+    return MtcError.new("mtc: CA name must have one attribute") unless attrs.size == 1
+    fields = MtcAsn1.values(attrs[0].sequence)!
+    return MtcError.new("mtc: invalid CA name attribute") unless fields.size == 2
+    oid = MtcAsn1.text(fields[0].oid)!
+    return MtcError.new("mtc: CA name is not a trust anchor ID") unless oid == "1.3.6.1.5.5.7.25.3"
+    id = fields[1]
+    return MtcError.new("mtc: CA name is not a RELATIVE-OID") unless id.universal?(13) && !id.constructed?
+    MtcId.parse(id.content)
+  end
+
+  private def self.log_entry_hash(tbs : Array(DerValue), at : Int32, extensions : Array(UInt8)) : Array(UInt8) | MtcError
+    spki = MtcAsn1.values(tbs[at + 5].sequence)!
+    # MTCLogEntry carries the DER fields of TBSCertificateLogEntry without
+    # its enclosing SEQUENCE; serialNumber and signature are omitted.
+    pieces = [] of Array(UInt8)
+    pieces << tbs[0].raw if at == 1
+    pieces << tbs[at + 2].raw
+    pieces << tbs[at + 3].raw
+    pieces << tbs[at + 4].raw
+    pieces << spki[0].raw
+    pieces << [4_u8, 32_u8]
+    pieces << SHA256.hash_bytes(tbs[at + 5].raw)
+    i = at + 6
+    while i < tbs.size
+      pieces << tbs[i].raw
+      i = i + 1
+    end
+    entry_size = 4 + extensions.size
+    return MtcError.new("mtc: log entry exceeds 65535 bytes") if entry_size > 65535
+    pieces.each do |piece|
+      return MtcError.new("mtc: log entry exceeds 65535 bytes") if piece.size > 65535 - entry_size
+      entry_size = entry_size + piece.size
+    end
+    size = extensions.size
+    digest = SHA256.new.update([0_u8, (size >> 8).to_u8, (size & 255).to_u8])
+    digest.update(extensions).update([0_u8, 1_u8])
+    pieces.each { |piece| digest.update(piece) }
+    digest.final
+  end
+end
+
+# Signature parameters are configured with each cosigner, not selected by
+# an untrusted certificate. RSA-PSS uses the hash-size salt length.
+pub enum MtcSignatureAlgorithm
+  MlDsa44
+  MlDsa65
+  MlDsa87
+  Ed25519
+  EcdsaSha256
+  EcdsaSha384
+  EcdsaSha512
+  RsaPkcs1Sha256
+  RsaPkcs1Sha384
+  RsaPkcs1Sha512
+  RsaPssSha256
+  RsaPssSha384
+  RsaPssSha512
+end
+
+pub struct MtcCosigner
+  getter id : MtcId
+  getter algorithm : MtcSignatureAlgorithm
+  getter key : MlDsaPublicKey | Ed25519PublicKey | EcdsaPublicKey | RsaPublicKey
+
+  def initialize(@id : MtcId, @algorithm : MtcSignatureAlgorithm,
+                 @key : MlDsaPublicKey | Ed25519PublicKey | EcdsaPublicKey | RsaPublicKey)
+  end
+
+  def valid_signature?(message : Array(UInt8), signature : Array(UInt8)) : Bool
+    key = @key
+    case @algorithm
+    when MtcSignatureAlgorithm::MlDsa44
+      key.is_a?(MlDsaPublicKey) && key.params.name == "ML-DSA-44" && key.verify(message, signature)
+    when MtcSignatureAlgorithm::MlDsa65
+      key.is_a?(MlDsaPublicKey) && key.params.name == "ML-DSA-65" && key.verify(message, signature)
+    when MtcSignatureAlgorithm::MlDsa87
+      key.is_a?(MlDsaPublicKey) && key.params.name == "ML-DSA-87" && key.verify(message, signature)
+    when MtcSignatureAlgorithm::Ed25519
+      key.is_a?(Ed25519PublicKey) && key.verify(message, signature)
+    when MtcSignatureAlgorithm::EcdsaSha256
+      key.is_a?(EcdsaPublicKey) && key.verify(EcdsaHash::SHA256, message, signature)
+    when MtcSignatureAlgorithm::EcdsaSha384
+      key.is_a?(EcdsaPublicKey) && key.verify(EcdsaHash::SHA384, message, signature)
+    when MtcSignatureAlgorithm::EcdsaSha512
+      key.is_a?(EcdsaPublicKey) && key.verify(EcdsaHash::SHA512, message, signature)
+    when MtcSignatureAlgorithm::RsaPkcs1Sha256
+      key.is_a?(RsaPublicKey) && key.verify_pkcs1v15(RsaHash::SHA256, message, signature)
+    when MtcSignatureAlgorithm::RsaPkcs1Sha384
+      key.is_a?(RsaPublicKey) && key.verify_pkcs1v15(RsaHash::SHA384, message, signature)
+    when MtcSignatureAlgorithm::RsaPkcs1Sha512
+      key.is_a?(RsaPublicKey) && key.verify_pkcs1v15(RsaHash::SHA512, message, signature)
+    when MtcSignatureAlgorithm::RsaPssSha256
+      key.is_a?(RsaPublicKey) && key.verify_pss(RsaHash::SHA256, message, signature, salt_length: 32)
+    when MtcSignatureAlgorithm::RsaPssSha384
+      key.is_a?(RsaPublicKey) && key.verify_pss(RsaHash::SHA384, message, signature, salt_length: 48)
+    else
+      key.is_a?(RsaPublicKey) && key.verify_pss(RsaHash::SHA512, message, signature, salt_length: 64)
+    end
+  end
+end
+
+# A quorum of distinct known cosigner IDs, in addition to the CA signature.
+pub struct MtcQuorum
+  getter threshold : Int32
+  getter members : Array(MtcId)
+
+  def initialize(@threshold : Int32, @members : Array(MtcId))
+  end
+end
+
+# A predistributed subtree. Its source must establish the required
+# cosigner consistency and freshness before adding it to a policy.
+pub struct MtcTrustedSubtree
+  getter log_number : UInt64
+  getter start : UInt64
+  getter end_index : UInt64
+  getter hash : Array(UInt8)
+
+  def initialize(@log_number : UInt64, @start : UInt64, @end_index : UInt64, @hash : Array(UInt8))
+  end
+end
+
+# An inclusive range of revoked serial numbers.
+pub struct MtcRevokedRange
+  getter first : UInt64
+  getter last : UInt64
+
+  def initialize(@first : UInt64, @last : UInt64)
+  end
+end
+
+pub struct MtcSignedSubtree
+  # The timestamp in a certificate cosignature is zero. Checkpoints with a
+  # nonzero timestamp are outside this API.
+  def self.message(cosigner_id : MtcId, log_id : MtcId, start : UInt64,
+                   end_index : UInt64, hash : Array(UInt8)) : Array(UInt8) | MtcError
+    return MtcError.new("mtc: invalid signed subtree") unless MtcMerkle.valid_subtree?(start, end_index) && hash.size == 32
+    name = "oid/1.3.6.1.4.1.#{cosigner_id.text}"
+    origin = "oid/1.3.6.1.4.1.#{log_id.text}"
+    return MtcError.new("mtc: cosigner name or log origin exceeds 255 bytes") if name.bytesize > 255 || origin.bytesize > 255
+    message = [] of UInt8
+    append_text(message, "subtree/v1\n\0")
+    message << name.bytesize.to_u8
+    append_text(message, name)
+    append_uint64(message, 0_u64)
+    message << origin.bytesize.to_u8
+    append_text(message, origin)
+    append_uint64(message, start)
+    append_uint64(message, end_index)
+    message.concat(hash)
+    message
+  end
+
+  private def self.append_text(bytes : Array(UInt8), text : String) : Nil
+    i = 0
+    while i < text.bytesize
+      bytes << text.byte_at(i)
+      i = i + 1
+    end
+  end
+
+  private def self.append_uint64(bytes : Array(UInt8), value : UInt64) : Nil
+    shift = 56
+    while shift >= 0
+      bytes << ((value >> shift) & 255_u64).to_u8
+      shift = shift - 8
+    end
+  end
+end
+
+# A policy for a single CA, supplied by the relying party. This verifies
+# only the MTC signature procedure: an X.509 path validator must still
+# check certificate validity, names, constraints, usage and trust.
+pub class MtcPolicy
+  def initialize(@ca : MtcCosigner, @cosigners : Array(MtcCosigner), @requirements : Array(MtcQuorum),
+                 @subtrees : Array(MtcTrustedSubtree), @revoked : Array(MtcRevokedRange),
+                 @min_serial : UInt64, @max_serial : UInt64)
+  end
+
+  def verify(certificate : MtcCertificate) : Nil | MtcError
+    return MtcError.new("mtc: certificate issuer differs from configured CA") unless certificate.ca_id == @ca.id
+    return MtcError.new("mtc: invalid configured serial bounds") if @min_serial < (1_u64 << 48) || @min_serial > @max_serial
+    return MtcError.new("mtc: serial outside configured CA bounds") if certificate.serial < @min_serial || certificate.serial > @max_serial
+    @revoked.each do |range|
+      return MtcError.new("mtc: invalid revoked range") if range.first > range.last
+      return MtcError.new("mtc: certificate serial is revoked") if certificate.serial >= range.first && certificate.serial <= range.last
+    end
+    signers = [@ca] + @cosigners
+    signers.each_with_index do |signer, i|
+      j = 0
+      while j < i
+        return MtcError.new("mtc: duplicate configured cosigner") if signers[j].id == signer.id
+        j = j + 1
+      end
+    end
+    @requirements.each do |requirement|
+      return MtcError.new("mtc: invalid cosigner quorum") if requirement.threshold < 1 || requirement.threshold > requirement.members.size
+      requirement.members.each_with_index do |member, i|
+        return MtcError.new("mtc: quorum contains an unknown cosigner") unless signers.any? { |signer| signer.id == member }
+        j = 0
+        while j < i
+          return MtcError.new("mtc: duplicate quorum member") if requirement.members[j] == member
+          j = j + 1
+        end
+      end
+    end
+    proof = certificate.proof
+    hash = MtcMerkle.evaluate(certificate.index, proof.start, proof.end_index,
+      certificate.entry_hash, proof.inclusion_proof)!
+    trusted = false
+    @subtrees.each do |subtree|
+      unless subtree.log_number > 0_u64 && subtree.log_number <= 65535_u64 && subtree.hash.size == 32 &&
+             subtree.end_index <= 0xffffffffffff_u64 && MtcMerkle.valid_subtree?(subtree.start, subtree.end_index)
+        return MtcError.new("mtc: invalid configured subtree")
+      end
+      if subtree.log_number == certificate.log_number && subtree.start == proof.start && subtree.end_index == proof.end_index
+        return MtcError.new("mtc: trusted subtree hash differs") unless subtree.hash == hash
+        trusted = true
+      end
+    end
+    return nil if trusted
+    log_id = @ca.id.child(0_u64)!.child(certificate.log_number)!
+    valid = [] of MtcId
+    proof.signatures.each do |signature|
+      signer = signers.find { |candidate| candidate.id == signature.id }
+      next unless signer
+      message = MtcSignedSubtree.message(signer.id, log_id, proof.start, proof.end_index, hash)!
+      valid << signer.id if signer.valid_signature?(message, signature.signature)
+    end
+    return MtcError.new("mtc: CA cosignature missing or invalid") unless valid.any? { |id| id == @ca.id }
+    @requirements.each do |requirement|
+      count = 0
+      requirement.members.each { |member| count = count + 1 if valid.any? { |id| id == member } }
+      return MtcError.new("mtc: cosigner quorum not satisfied") if count < requirement.threshold
+    end
+    nil
+  end
+end
+
+# MTC-specific parameters read from a CA certificate (section 5.5). Reading
+# the certificate does not make it trusted; the caller supplies trust and
+# continues to check the rest of the X.509 certificate and path.
+pub class MtcAuthority
+  getter ca : MtcCosigner
+  getter min_serial : UInt64
+  getter max_serial : UInt64
+
+  private def initialize(@ca : MtcCosigner, @min_serial : UInt64, @max_serial : UInt64)
+  end
+
+  def self.parse(der : Array(UInt8)) : MtcAuthority | MtcError
+    certificate = MtcAsn1.values(MtcAsn1.value(Der.parse(der))!.sequence)!
+    return MtcError.new("mtc: CA Certificate must contain three fields") unless certificate.size == 3
+    tbs = MtcAsn1.values(certificate[0].sequence)!
+    return MtcError.new("mtc: CA certificate must be X.509 version 3") if tbs.empty? || !tbs[0].context?(0)
+    version_value = MtcAsn1.value(tbs[0].explicit(0))!
+    version = version_value.integer
+    return MtcError.new("mtc: invalid CA certificate version") if version.is_a?(Asn1Error) || version != 2_i64
+    return MtcError.new("mtc: truncated CA TBSCertificate") if tbs.size < 7
+    ca_id = MtcCertificate.name_id(tbs[5])!
+    spki = tbs[6]
+    last_tag = 0
+    extension_field = nil.as(DerValue?)
+    i = 7
+    while i < tbs.size
+      field = tbs[i]
+      tag = field.context?(1) ? 1 : (field.context?(2) ? 2 : (field.context?(3) ? 3 : 0))
+      return MtcError.new("mtc: malformed CA certificate fields") if tag == 0 || tag <= last_tag
+      extension_field = field if tag == 3
+      last_tag = tag
+      i = i + 1
+    end
+    return MtcError.new("mtc: CA certificate has no extensions") unless extension_field
+    extensions = MtcAsn1.values(MtcAsn1.value(extension_field.explicit(3))!.sequence)!
+    names = [] of String
+    ca_is_ca = false
+    can_sign = false
+    mtc_data = nil.as(Array(UInt8)?)
+    extensions.each do |extension|
+      fields = MtcAsn1.values(extension.sequence)!
+      return MtcError.new("mtc: malformed CA extension") unless fields.size == 2 || fields.size == 3
+      oid = MtcAsn1.text(fields[0].oid)!
+      return MtcError.new("mtc: duplicate CA extension") if names.includes?(oid)
+      names << oid
+      critical = false
+      value_at = 1
+      if fields.size == 3
+        boolean = fields[1].boolean
+        return MtcError.new("mtc: invalid CA extension criticality") if boolean.is_a?(Asn1Error)
+        critical = boolean
+        value_at = 2
+      end
+      value = MtcAsn1.bytes(fields[value_at].octet_string)!
+      case oid
+      when "2.5.29.19"
+        constraints = MtcAsn1.values(MtcAsn1.value(Der.parse(value))!.sequence)!
+        if !constraints.empty?
+          ca_value = constraints[0].boolean
+          return MtcError.new("mtc: invalid CA basic constraints") if ca_value.is_a?(Asn1Error)
+          ca_is_ca = ca_value
+        end
+      when "2.5.29.15"
+        usage = MtcAsn1.value(Der.parse(value))!.bit_string_bits
+        return MtcError.new("mtc: invalid CA key usage") if usage.is_a?(Asn1Error)
+        bits = usage[0]
+        can_sign = !bits.empty? && (bits[0] & 4_u8) != 0_u8
+      when "1.3.6.1.5.5.7.1.38"
+        return MtcError.new("mtc: CA extension must be critical") unless critical
+        mtc_data = value
+      end
+    end
+    return MtcError.new("mtc: CA certificate lacks basic constraints or keyCertSign") unless ca_is_ca && can_sign
+    return MtcError.new("mtc: CA certificate lacks the SHA-256 MTC extension") unless mtc_data
+    parameters = MtcAsn1.values(MtcAsn1.value(Der.parse(mtc_data))!.sequence)!
+    return MtcError.new("mtc: invalid MTC CA extension") unless parameters.size == 3
+    algorithm = signature_algorithm(parameters[0])!
+    min_serial = serial(parameters[1])!
+    max_serial = serial(parameters[2])!
+    return MtcError.new("mtc: invalid CA serial bounds") if min_serial < (1_u64 << 48) || min_serial > max_serial
+    public_key = public_key(spki, algorithm)!
+    new(MtcCosigner.new(ca_id, algorithm, public_key), min_serial, max_serial)
+  end
+
+  private def self.serial(value : DerValue) : UInt64 | MtcError
+    bytes = MtcAsn1.bytes(value.unsigned_integer)!
+    return MtcError.new("mtc: CA serial bound exceeds 64 bits") if bytes.size > 8
+    result = 0_u64
+    bytes.each { |byte| result = (result << 8) | byte.to_u64 }
+    result
+  end
+
+  private def self.signature_algorithm(value : DerValue) : MtcSignatureAlgorithm | MtcError
+    fields = MtcAsn1.values(value.sequence)!
+    return MtcError.new("mtc: invalid CA cosigner algorithm") if fields.empty? || fields.size > 2
+    oid = MtcAsn1.text(fields[0].oid)!
+    rsa = oid == "1.2.840.113549.1.1.11" || oid == "1.2.840.113549.1.1.12" || oid == "1.2.840.113549.1.1.13"
+    if fields.size == 2
+      return MtcError.new("mtc: unsupported CA cosigner algorithm parameters") unless rsa && !fields[1].null.is_a?(Asn1Error)
+    end
+    case oid
+    when "2.16.840.1.101.3.4.3.17" then MtcSignatureAlgorithm::MlDsa44
+    when "2.16.840.1.101.3.4.3.18" then MtcSignatureAlgorithm::MlDsa65
+    when "2.16.840.1.101.3.4.3.19" then MtcSignatureAlgorithm::MlDsa87
+    when "1.3.101.112"             then MtcSignatureAlgorithm::Ed25519
+    when "1.2.840.10045.4.3.2"     then MtcSignatureAlgorithm::EcdsaSha256
+    when "1.2.840.10045.4.3.3"     then MtcSignatureAlgorithm::EcdsaSha384
+    when "1.2.840.10045.4.3.4"     then MtcSignatureAlgorithm::EcdsaSha512
+    when "1.2.840.113549.1.1.11"   then MtcSignatureAlgorithm::RsaPkcs1Sha256
+    when "1.2.840.113549.1.1.12"   then MtcSignatureAlgorithm::RsaPkcs1Sha384
+    when "1.2.840.113549.1.1.13"   then MtcSignatureAlgorithm::RsaPkcs1Sha512
+    else                                MtcError.new("mtc: unsupported CA cosigner algorithm #{oid}")
+    end
+  end
+
+  private def self.public_key(spki : DerValue, algorithm : MtcSignatureAlgorithm) : MlDsaPublicKey | Ed25519PublicKey | EcdsaPublicKey | RsaPublicKey | MtcError
+    fields = MtcAsn1.values(spki.sequence)!
+    return MtcError.new("mtc: invalid CA SubjectPublicKeyInfo") unless fields.size == 2
+    key_algorithm = MtcAsn1.values(fields[0].sequence)!
+    return MtcError.new("mtc: invalid CA public key algorithm") if key_algorithm.empty?
+    oid = MtcAsn1.text(key_algorithm[0].oid)!
+    case algorithm
+    when MtcSignatureAlgorithm::MlDsa44, MtcSignatureAlgorithm::MlDsa65, MtcSignatureAlgorithm::MlDsa87
+      wanted = case algorithm
+               when MtcSignatureAlgorithm::MlDsa44 then "2.16.840.1.101.3.4.3.17"
+               when MtcSignatureAlgorithm::MlDsa65 then "2.16.840.1.101.3.4.3.18"
+               else                                     "2.16.840.1.101.3.4.3.19"
+               end
+      return MtcError.new("mtc: CA key and signature algorithm differ") unless oid == wanted && key_algorithm.size == 1
+      params = case algorithm
+               when MtcSignatureAlgorithm::MlDsa44 then MlDsaParams.ml_dsa_44
+               when MtcSignatureAlgorithm::MlDsa65 then MlDsaParams.ml_dsa_65
+               else                                     MlDsaParams.ml_dsa_87
+               end
+      key = MlDsaPublicKey.from_bytes(params, MtcAsn1.bytes(fields[1].bit_string)!)
+      key.is_a?(MlDsaError) ? MtcError.new("mtc: #{key.message}") : key
+    when MtcSignatureAlgorithm::Ed25519
+      return MtcError.new("mtc: CA key and signature algorithm differ") unless oid == "1.3.101.112" && key_algorithm.size == 1
+      key = Ed25519PublicKey.from_bytes(MtcAsn1.bytes(fields[1].bit_string)!)
+      key.is_a?(CurveError) ? MtcError.new("mtc: #{key.message}") : key
+    when MtcSignatureAlgorithm::EcdsaSha256, MtcSignatureAlgorithm::EcdsaSha384, MtcSignatureAlgorithm::EcdsaSha512
+      key = EcdsaPublicKey.from_spki(spki)
+      key.is_a?(EcdsaError) ? MtcError.new("mtc: #{key.message}") : key
+    else
+      key = RsaPublicKey.from_spki(spki)
+      key.is_a?(RsaError) ? MtcError.new("mtc: #{key.message}") : key
+    end
+  end
+end

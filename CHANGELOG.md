@@ -4,6 +4,16 @@
 
 ### Added
 
+- **std/mtc: Merkle Tree Certificate proof verification.** Reads the
+  draft-ietf-plants-merkle-tree-certs-09 MTCProof, SHA-256 CA parameters,
+  and certificate log entry; checks subtree inclusion, configured
+  landmarks, serial revocation, and CA and cosigner signatures with
+  ML-DSA, Ed25519, ECDSA or RSA. `bench/std_mtc_exercise.sh` checks
+  published large-tree vectors, certificates from the IETF demo, and
+  signatures from Python cryptography, and catches a removed CA signature
+  check. X.509 path validation, TLS negotiation and landmark updates
+  remain outside this module.
+
 - **std/mlkem: ML-KEM-1024 (FIPS 203).** `MlKem1024` and
   `MlKem1024PrivateKey` beside ML-KEM-768's, the parameter set CNSA 2.0
   asks for, over the same K-PKE, which now takes k, du and dv (ML-KEM-768's

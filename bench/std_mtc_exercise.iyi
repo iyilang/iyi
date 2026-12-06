@@ -1,0 +1,198 @@
+# Exercises draft-ietf-plants-merkle-tree-certs-09 primitives.
+
+import std/mtc::{MtcAuthority, MtcCertificate, MtcCosigner, MtcError, MtcId, MtcMerkle, MtcPolicy, MtcProof, MtcQuorum, MtcRevokedRange, MtcSignatureAlgorithm, MtcTrustedSubtree}
+import std/file::{File}
+import std/mldsa::{MlDsaParams, MlDsaPublicKey}
+import std/curve25519::{Ed25519PublicKey}
+import std/ecdsa::{EcdsaPublicKey}
+import std/rsa::{RsaPublicKey}
+
+def check(condition : Bool, label : String) : Nil
+  raise "ASSERTION FAILED: #{label}" unless condition
+end
+
+def unhex(text : String) : Array(UInt8)
+  Array(UInt8).new(text.bytesize // 2) do |i|
+    hi = text.byte_at(i * 2).to_i32
+    lo = text.byte_at(i * 2 + 1).to_i32
+    hi = hi >= 97 ? hi - 87 : hi - 48
+    lo = lo >= 97 ? lo - 87 : lo - 48
+    (hi * 16 + lo).to_u8
+  end
+end
+
+def hex(bytes : Array(UInt8)) : String
+  String.build do |builder|
+    bytes.each { |byte| builder << byte.to_i32.to_s(16).rjust(2, '0') }
+  end
+end
+
+id = MtcId.parse([0x81_u8, 0xfd_u8, 0x59_u8, 1_u8]).or_panic
+check id.text == "32473.1", "trust anchor ID as decimal"
+check id.child(0_u64).or_panic.child(8_u64).or_panic.text == "32473.1.0.8", "log ID"
+check MtcId.parse([0x80_u8, 1_u8]).is_a?(MtcError), "noncanonical trust anchor ID"
+check MtcId.parse([0x81_u8]).is_a?(MtcError), "unterminated trust anchor ID"
+check MtcMerkle.valid_subtree?(8_u64, 13_u64), "aligned subtree"
+check !MtcMerkle.valid_subtree?(9_u64, 13_u64), "unaligned subtree"
+check MtcMerkle.valid_subtree?(0_u64, 0xffffffffffffffff_u64), "overflowing bit ceiling"
+check !MtcMerkle.valid_subtree?(1_u64, 0xffffffffffffffff_u64), "overflowing bit ceiling at nonzero start"
+check hex(MtcMerkle.empty_hash) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "empty tree"
+leaf = MtcMerkle.leaf_hash([2_u8])
+check hex(leaf) == "fcf0a6c700dd13e274b6fba8deea8dd9b26e4eedde3495717cac8408c9c5177f", "leaf hash"
+proof = unhex("583c7dfb7b3055d99465544032a571e10a134b1b6f769422bbb71fd7fa167a5d" +
+              "a20bf9a7cc2dc8a08f5f415a71b19f6ac427bab54d24eec868b5d3103449953a" +
+              "4f35212d12f9ad2036492c95f1fe79baf4ec7bd9bef3dffa7579f2293ff546a4")
+expected = "b855b42d6c30f5b087e05266783fbd6e394f7b926013ccaa67700a8b0c5a596f"
+check hex(MtcMerkle.evaluate(10_u64, 8_u64, 13_u64, leaf, proof).or_panic) == expected, "inclusion proof"
+check MtcMerkle.evaluate(10_u64, 8_u64, 13_u64, leaf, proof[0, 64]).is_a?(MtcError), "short proof"
+check MtcMerkle.evaluate(10_u64, 8_u64, 13_u64, leaf, proof + [0_u8] * 32).is_a?(MtcError), "long proof"
+proof[0] = proof[0] ^ 1_u8
+check hex(MtcMerkle.evaluate(10_u64, 8_u64, 13_u64, leaf, proof).or_panic) != expected, "changed proof"
+raw = [0_u8, 0_u8] + [0_u8] * 6 + [0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 1_u8] + [0_u8] * 5
+parsed = MtcProof.parse(raw).or_panic
+check parsed.start == 0_u64 && parsed.end_index == 1_u64 && parsed.signatures.empty?, "empty MTCProof"
+check MtcProof.parse(raw + [0_u8]).is_a?(MtcError), "MTCProof trailing byte"
+check MtcProof.parse(raw[0, raw.size - 1]).is_a?(MtcError), "truncated MTCProof"
+prefix = raw[0, raw.size - 3]
+sig_a = [1_u8, 1_u8, 0_u8, 1_u8, 0xaa_u8]
+sig_b = [1_u8, 2_u8, 0_u8, 1_u8, 0xbb_u8]
+two = prefix + [0_u8, 0_u8, 10_u8] + sig_a + sig_b
+check MtcProof.parse(two).or_panic.signatures.size == 2, "ordered cosignatures"
+check MtcProof.parse(prefix + [0_u8, 0_u8, 10_u8] + sig_a + sig_a).is_a?(MtcError), "duplicate cosignatures"
+check MtcProof.parse(prefix + [0_u8, 0_u8, 10_u8] + sig_b + sig_a).is_a?(MtcError), "unordered cosignatures"
+check MtcProof.parse(prefix + [0_u8, 0_u8, 6_u8] + sig_a).is_a?(MtcError), "truncated signatures vector"
+extension_tail = raw[2, raw.size - 2]
+valid_exts = [0_u8, 8_u8, 0_u8, 1_u8, 0_u8, 0_u8, 0_u8, 2_u8, 0_u8, 0_u8]
+bad_exts = [0_u8, 8_u8, 0_u8, 2_u8, 0_u8, 0_u8, 0_u8, 1_u8, 0_u8, 0_u8]
+check !MtcProof.parse(valid_exts + extension_tail).is_a?(MtcError), "ordered entry extensions"
+check MtcProof.parse(bad_exts + extension_tail).is_a?(MtcError), "unordered entry extensions"
+check MtcMerkle.evaluate(13_u64, 8_u64, 13_u64, leaf, [] of UInt8).is_a?(MtcError), "entry outside subtree"
+
+def fixture(name : String) : Array(UInt8)
+  data = File.read("bench/std_mtc_fixture/#{name}")
+  Array(UInt8).new(data.bytesize) { |i| data.byte_at(i) }
+end
+
+# Appendix C.2.1's validity cases, including bit-ceiling overflow.
+valid_ends = [(1_u64 << 47) + 1_u64, (1_u64 << 48) - 1_u64, (1_u64 << 62) + 1_u64,
+              (1_u64 << 63) - 1_u64, (1_u64 << 63) + 1_u64, 0xffffffffffffffff_u64]
+invalid_starts = [1_u64 << 46, 1_u64 << 46, 1_u64 << 61, 1_u64 << 61, 1_u64 << 62, 1_u64 << 62]
+valid_ends.each_with_index do |ending, i|
+  check MtcMerkle.valid_subtree?(0_u64, ending), "draft large valid subtree #{i}"
+  check !MtcMerkle.valid_subtree?(invalid_starts[i], ending), "draft large invalid subtree #{i}"
+end
+# Appendix C.2.2's published 48-bit and 64-bit inclusion proofs.
+large48 = fixture("large-proof-48.bin")
+hash48 = MtcMerkle.evaluate(281474959936170_u64, 140737488355328_u64, 281474959937536_u64,
+  large48[0, 32], large48[64, large48.size - 64]).or_panic
+check hash48 == large48[32, 32], "draft 48-bit inclusion proof"
+large64 = fixture("large-proof-64.bin")
+hash64 = MtcMerkle.evaluate(18446744069414649855_u64, 9223372036854775808_u64, 18446744069414649856_u64,
+  large64[0, 32], large64[64, large64.size - 64]).or_panic
+check hash64 == large64[32, 32], "draft 64-bit inclusion proof"
+
+authority = MtcAuthority.parse(fixture("ca.der")).or_panic
+check authority.ca.id.text == "32473.1", "reference CA trust anchor ID"
+check authority.ca.algorithm == MtcSignatureAlgorithm::MlDsa44, "reference CA algorithm"
+check authority.min_serial == (1_u64 << 48), "reference CA minimum serial"
+check authority.max_serial == (6_u64 << 48) - 1_u64, "reference CA maximum serial"
+authority_key = authority.ca.key
+check authority_key.is_a?(MlDsaPublicKey) && authority_key.bytes == fixture("ca-public.bin"), "reference CA key"
+bad_authority = fixture("ca.der")
+mtc_oid = [6_u8, 8_u8, 43_u8, 6_u8, 1_u8, 5_u8, 5_u8, 7_u8, 1_u8, 38_u8]
+at = 0
+while at + mtc_oid.size <= bad_authority.size && bad_authority[at, mtc_oid.size] != mtc_oid
+  at = at + 1
+end
+check at + mtc_oid.size <= bad_authority.size, "reference CA extension located"
+bad_authority[at + mtc_oid.size - 1] = 39_u8
+check MtcAuthority.parse(bad_authority).is_a?(MtcError), "CA missing MTC extension"
+
+certificate = MtcCertificate.parse(fixture("standalone.der")).or_panic
+check certificate.ca_id.text == "32473.1", "reference issuer ID"
+check certificate.log_number == 1_u64 && certificate.index == 10_u64, "reference serial"
+check certificate.proof.start == 8_u64 && certificate.proof.end_index == 11_u64, "reference subtree"
+root = MtcMerkle.evaluate(certificate.index, certificate.proof.start, certificate.proof.end_index,
+  certificate.entry_hash, certificate.proof.inclusion_proof).or_panic
+check hex(root) == "a6e190dcf174674967ef25d2e56749842dd280202e3bbc9fff01762f907b47c4", "reference standalone subtree hash"
+landmark = MtcCertificate.parse(fixture("landmark.der")).or_panic
+root = MtcMerkle.evaluate(landmark.index, landmark.proof.start, landmark.proof.end_index,
+  landmark.entry_hash, landmark.proof.inclusion_proof).or_panic
+check hex(root) == "87c2b0d81a958e561a0777ac8af5554b099141fc1521be84ef50c478add84307", "reference landmark subtree hash"
+
+ca_key = MlDsaPublicKey.from_bytes(MlDsaParams.ml_dsa_44, fixture("ca-public.bin")).or_panic
+mirror_key = MlDsaPublicKey.from_bytes(MlDsaParams.ml_dsa_44, fixture("mirror-public.bin")).or_panic
+ca_id = certificate.ca_id
+# The example's mirror is 32473.3.1, not a descendant of CA ID 32473.1.
+mirror_id = MtcId.parse([0x81_u8, 0xfd_u8, 0x59_u8, 3_u8, 1_u8]).or_panic
+ca = MtcCosigner.new(ca_id, MtcSignatureAlgorithm::MlDsa44, ca_key)
+mirror = MtcCosigner.new(mirror_id, MtcSignatureAlgorithm::MlDsa44, mirror_key)
+minimum = 1_u64 << 48
+maximum = 0xffffffffffffffff_u64
+empty_requirements = [] of MtcQuorum
+empty_subtrees = [] of MtcTrustedSubtree
+empty_revoked = [] of MtcRevokedRange
+ca_policy = MtcPolicy.new(ca, [mirror], empty_requirements, empty_subtrees, empty_revoked, minimum, maximum)
+check ca_policy.verify(certificate).nil?, "reference ML-DSA-44 CA cosignature"
+with_mirror = MtcCertificate.parse(fixture("standalone-mirror.der")).or_panic
+mirror_policy = MtcPolicy.new(ca, [mirror], [MtcQuorum.new(1, [mirror_id])], empty_subtrees, empty_revoked, minimum, maximum)
+check mirror_policy.verify(with_mirror).nil?, "reference CA and mirror cosignatures"
+check mirror_policy.verify(certificate).is_a?(MtcError), "missing mirror cosignature"
+bad_der = fixture("standalone.der")
+bad_der[bad_der.size - 1] = bad_der[bad_der.size - 1] ^ 1_u8
+bad_certificate = MtcCertificate.parse(bad_der).or_panic
+check ca_policy.verify(bad_certificate).is_a?(MtcError), "modified reference cosignature"
+wrong_ca = MtcCosigner.new(ca_id, MtcSignatureAlgorithm::MlDsa44, mirror_key)
+wrong_key_policy = MtcPolicy.new(wrong_ca, [mirror], empty_requirements, empty_subtrees, empty_revoked, minimum, maximum)
+check wrong_key_policy.verify(certificate).is_a?(MtcError), "wrong CA key"
+trusted = MtcTrustedSubtree.new(1_u64, 0_u64, 32_u64, root)
+landmark_policy = MtcPolicy.new(ca, [mirror], [MtcQuorum.new(1, [mirror_id])], [trusted], empty_revoked, minimum, maximum)
+check landmark_policy.verify(landmark).nil?, "trusted reference landmark"
+bad_root = MtcTrustedSubtree.new(1_u64, 8_u64, 11_u64, [0_u8] * 32)
+bad_landmark_policy = MtcPolicy.new(ca, [mirror], empty_requirements, [bad_root], empty_revoked, minimum, maximum)
+check bad_landmark_policy.verify(certificate).is_a?(MtcError), "mismatched trusted subtree cannot fall back"
+revoked = [MtcRevokedRange.new(certificate.serial, certificate.serial)]
+revoked_policy = MtcPolicy.new(ca, [mirror], empty_requirements, empty_subtrees, revoked, minimum, maximum)
+check revoked_policy.verify(certificate).is_a?(MtcError), "revoked serial"
+duplicate = MtcPolicy.new(ca, [mirror], [MtcQuorum.new(2, [mirror_id, mirror_id])], empty_subtrees, empty_revoked, minimum, maximum)
+check duplicate.verify(with_mirror).is_a?(MtcError), "duplicate quorum members"
+
+def external(path : String) : Array(UInt8)
+  data = File.read(path)
+  Array(UInt8).new(data.bytesize) { |i| data.byte_at(i) }
+end
+
+def check_oracle(signer : MtcCosigner, message : Array(UInt8), path : String) : Nil
+  signature = external(path)
+  check signer.valid_signature?(message, signature), "Python signature #{path}"
+  signature[0] = signature[0] ^ 1_u8
+  check !signer.valid_signature?(message, signature), "modified Python signature #{path}"
+end
+
+args = Program.args
+if args.size > 0
+  dir = args[0]
+  message = external("#{dir}/message")
+  key44 = MlDsaPublicKey.from_bytes(MlDsaParams.ml_dsa_44, external("#{dir}/ml44.pub")).or_panic
+  key65 = MlDsaPublicKey.from_bytes(MlDsaParams.ml_dsa_65, external("#{dir}/ml65.pub")).or_panic
+  key87 = MlDsaPublicKey.from_bytes(MlDsaParams.ml_dsa_87, external("#{dir}/ml87.pub")).or_panic
+  check_oracle(MtcCosigner.new(ca_id, MtcSignatureAlgorithm::MlDsa44, key44), message, "#{dir}/ml44.sig")
+  check_oracle(MtcCosigner.new(ca_id, MtcSignatureAlgorithm::MlDsa65, key65), message, "#{dir}/ml65.sig")
+  check_oracle(MtcCosigner.new(ca_id, MtcSignatureAlgorithm::MlDsa87, key87), message, "#{dir}/ml87.sig")
+  ed = Ed25519PublicKey.from_bytes(external("#{dir}/ed.pub")).or_panic
+  check_oracle(MtcCosigner.new(ca_id, MtcSignatureAlgorithm::Ed25519, ed), message, "#{dir}/ed.sig")
+  ec = EcdsaPublicKey.from_spki(external("#{dir}/ec.pub")).or_panic
+  check_oracle(MtcCosigner.new(ca_id, MtcSignatureAlgorithm::EcdsaSha256, ec), message, "#{dir}/ec256.sig")
+  check_oracle(MtcCosigner.new(ca_id, MtcSignatureAlgorithm::EcdsaSha384, ec), message, "#{dir}/ec384.sig")
+  check_oracle(MtcCosigner.new(ca_id, MtcSignatureAlgorithm::EcdsaSha512, ec), message, "#{dir}/ec512.sig")
+  rsa = RsaPublicKey.from_spki(external("#{dir}/rsa.pub")).or_panic
+  check_oracle(MtcCosigner.new(ca_id, MtcSignatureAlgorithm::RsaPkcs1Sha256, rsa), message, "#{dir}/rsa-pk256.sig")
+  check_oracle(MtcCosigner.new(ca_id, MtcSignatureAlgorithm::RsaPkcs1Sha384, rsa), message, "#{dir}/rsa-pk384.sig")
+  check_oracle(MtcCosigner.new(ca_id, MtcSignatureAlgorithm::RsaPkcs1Sha512, rsa), message, "#{dir}/rsa-pk512.sig")
+  check_oracle(MtcCosigner.new(ca_id, MtcSignatureAlgorithm::RsaPssSha256, rsa), message, "#{dir}/rsa-pss256.sig")
+  check_oracle(MtcCosigner.new(ca_id, MtcSignatureAlgorithm::RsaPssSha384, rsa), message, "#{dir}/rsa-pss384.sig")
+  check_oracle(MtcCosigner.new(ca_id, MtcSignatureAlgorithm::RsaPssSha512, rsa), message, "#{dir}/rsa-pss512.sig")
+  puts "Python signatures: 13 algorithms, valid and modified"
+end
+
+puts "ALL CHECKS PASSED"

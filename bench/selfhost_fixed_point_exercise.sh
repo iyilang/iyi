@@ -33,8 +33,8 @@
 # (src/compiler/lower/program.iyi) is patched to append the size of the running compiler (Linux: /proc/self/exe;
 # Windows: PROGRAM_NAME, the path the stage was started with) to every executable it writes, so a compiler's output
 # depends on which compiler built it, and the three stages are built again from the patched source; the gate's own
-# comparison of stage two and stage three must then report NO FIXED POINT (stage one is larger than stage two, so the
-# sizes differ). darwin runs no proof.
+# comparison of stage two and stage three must then report NO FIXED POINT (stage one and stage two differ in size:
+# 23 and 17 MB on Linux, 12.6 and 14.3 MB on Windows). darwin runs no proof.
 # The patched file's backup is kept next to it (<file>.fixed-point-proof) while the proof runs, and the proof's stages
 # run in the background, so an interrupt (INT, TERM) stops the stage and restores the source at once; a run that
 # could not restore it (SIGKILL, an out-of-memory kill) leaves the backup, and the next run restores it before
@@ -112,12 +112,20 @@ if [ -f "$PROOF_BAK" ]; then
 fi
 
 # The running stage (a background job in its own process group) and the proof's patch, both undone at exit whatever
-# the exit.
+# the exit. On Windows the stage's compiler is a grandchild that stopping the job leaves running
+# (bench/lib/peak_working_set.ps1 starts it), so it is stopped by the process id the script records in <log>.pid.
 STAGE_PID=""
+STAGE_LOG=""
 PROOF_ARMED=0
 TEMP_WORK=""
 cleanup() {
-  if [ -n "$STAGE_PID" ]; then kill -TERM -- "-$STAGE_PID" 2>/dev/null || kill -TERM "$STAGE_PID" 2>/dev/null; wait "$STAGE_PID" 2>/dev/null; fi
+  if [ -n "$STAGE_PID" ]; then
+    kill -TERM -- "-$STAGE_PID" 2>/dev/null || kill -TERM "$STAGE_PID" 2>/dev/null
+    if [ "$HOST_OS" = windows ] && [ -f "$STAGE_LOG.pid" ]; then
+      taskkill //F //T //PID "$(tr -d '\r\n' <"$STAGE_LOG.pid")" >/dev/null 2>&1
+    fi
+    wait "$STAGE_PID" 2>/dev/null
+  fi
   if [ "$PROOF_ARMED" = 1 ]; then cp "$PROOF_BAK" "$REPO/$PROOF_FILE" && rm -f "$PROOF_BAK"; fi
   if [ -n "$TEMP_WORK" ]; then rm -rf "$TEMP_WORK"; fi
 }
@@ -199,7 +207,7 @@ stage() {
     { timed "$WORK/$p$n.probe" "$log" "$tool" "$ROOT" -o "$(native "$out")" ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} \
       --pipeline typed --prelude --probe-phase & } 2>/dev/null
   fi
-  STAGE_PID=$!
+  STAGE_PID=$! STAGE_LOG=$log
   set +m
   wait "$STAGE_PID" || rc=$?
   STAGE_PID=""

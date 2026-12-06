@@ -6189,7 +6189,9 @@ pub class MainVisitor < TypeNodeHost
     end
     if k = cache_key
       entries = @speculation.entries
-      dirty = false
+      # A typing that met a refusal or took a dirty instance keeps no redo, whether or not it finds its own entry below
+      # (a call typing its dispatch arms again, `retyping`, made none).
+      tainted = @speculation.taint > taint_mark
       if @speculation.depth > 0 && !retyping
         # The instance's own entry, which an entry made before the instance was registered may precede.
         index = entry_mark
@@ -6199,16 +6201,15 @@ pub class MainVisitor < TypeNodeHost
         if index < entries.size
           entry = entries[index]
           entry.window_end = entries.size
-          if @speculation.taint > taint_mark
+          if tainted
             entry.dirty = true
             @speculation.dirty_keys[k] = true
-            dirty = true
           end
         end
       end
       # A pass thrown away takes back the writes the instance's typing journaled (a defer's proc literal type) but keeps
       # the instance unless it is dirty, so the call that reuses it must make them again (DefInstance#redo).
-      keep_settle_redo(k, undo_mark) if !dirty && block && @settle_depth > 0
+      keep_settle_redo(k, undo_mark) if !tainted && block && @settle_depth > 0
     end
     @current_type = old_current_type
     @program.current_imports = old_imports

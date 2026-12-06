@@ -1750,7 +1750,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # A pass thrown away keeps the instances it typed, and the next pass reuses one typed with a block whose flow still
 # holds, a block that reads a local of its writer too (c1..c20): each level of sem_expr_declared_chain is typed once.
 prove_mutation "a pass thrown away throws away every instance it typed with a block" "$SEM_MAIN" \
-  "      keep_settle_redo(k, undo_mark) if !dirty && block && @settle_depth > 0" \
+  "      keep_settle_redo(k, undo_mark) if !tainted && block && @settle_depth > 0" \
   "      entry.dirty = true if entry && block && @settle_depth > 0" \
   -- check_declared_chain_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

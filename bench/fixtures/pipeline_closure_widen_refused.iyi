@@ -1,0 +1,11 @@
+# Hosted builds this and prints `s` and `true`: once the captured block writes a String to `x`, every read of `x`
+# is (Int32 | String) (main_visitor.cr check_mutably_closured). The port types reads by the flow, so it refuses the
+# program by name rather than read the closure's slot as an Int32.
+def cap(&block)
+  block.call
+end
+
+x = 0
+cap { x = "s" }
+puts x
+puts x.is_a?(String)

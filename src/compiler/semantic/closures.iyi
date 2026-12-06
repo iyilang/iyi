@@ -27,9 +27,12 @@ pub class ClosureBinding
   getter variable : ClosureVar
   property captured : Bool = false
   getter assigned_types : Array(Type)
+  # The types the variable's reads were given, each once.
+  getter read_types : Array(Type)
 
   def initialize(@variable : ClosureVar)
     @assigned_types = [@variable.type] of Type
+    @read_types = [] of Type
   end
 
   def record_type(type : Type, program : SemanticProgram) : Nil
@@ -37,6 +40,10 @@ pub class ClosureBinding
       @assigned_types << type
       @variable.type = TypeUnification.union_of(program, @assigned_types)
     end
+  end
+
+  def record_read(type : Type) : Nil
+    @read_types << type unless @read_types.any? { |item| item.full_name == type.full_name }
   end
 end
 
@@ -51,6 +58,8 @@ pub class ClosureFrame
   getter errors : Array(String)
   property generated : Bool = false
   property self_type : Type? = nil
+  # Why the port refuses this frame's closures (see finish), or nil.
+  getter refusal : String? = nil
 
   def initialize(@kind : FrameKind, @node : ASTNode, @parent : ClosureFrame?)
     @closured = [] of ClosureVar
@@ -90,6 +99,10 @@ pub class ClosureFrame
     names
   end
 
+  # Hosted check_mutably_closured (main_visitor.cr 4180-4190): once a captured variable is assigned inside a
+  # closure, after it was captured, or in a loop, every read of it, before and after, takes the union of all
+  # its assignments. The port types each read by the flow instead; where one read's type differs from that
+  # union, it refuses rather than read the closure's slot as the wrong type.
   def finish : Nil
     @closured.clear
     visible_names.each do |name|
@@ -99,6 +112,12 @@ pub class ClosureFrame
         @closured << binding.variable
         if binding.assigned_types.size > 1
           @errors << "closured variable #{binding.variable.name} assigned values of more than one type"
+        end
+        if binding.variable.mutably && @refusal.nil?
+          whole = binding.variable.type.full_name
+          if odd = binding.read_types.find { |type| type.full_name != whole }
+            @refusal = "not ported: variable '#{name}' is captured by a proc literal or captured block and assigned again; hosted types every read of it as #{whole}, the port typed one as #{odd.full_name} (hosted check_mutably_closured)"
+          end
         end
       end
     end
@@ -224,7 +243,7 @@ pub class ClosureWalk < Visitor
     if node.name == "self"
       capture_self
     else
-      capture(node.name, false)
+      capture(node.name, false, @visitor.type_of?(node))
     end
     false
   end
@@ -263,11 +282,15 @@ pub class ClosureWalk < Visitor
     end
   end
 
-  def capture(name : String, assignment : Bool) : Nil
+  # `read` is the type a read of the variable was given (nil for an assignment or an untyped read).
+  def capture(name : String, assignment : Bool, read : Type? = nil) : Nil
     return if name == "self"
     owner : ClosureFrame? = @frame
     while current = owner
       if binding = current.local?(name)
+        if read_type = read
+          binding.record_read(read_type)
+        end
         reader_context = closure_context(@frame)
         owner_context = closure_context(current)
         binding.variable.mutably = true if assignment && @frame.kind == FrameKind::Block && @frame.node.node_id != current.node.node_id
@@ -396,6 +419,16 @@ pub class ClosureFacts
 
   def frame?(node : ASTNode) : ClosureFrame?
     @frames[node]?
+  end
+
+  # The first refusal a walked frame recorded (ClosureFrame#finish), or nil.
+  def refusal : String?
+    @ordered.each do |frame|
+      if reason = frame.refusal
+        return reason
+      end
+    end
+    nil
   end
 
   def visible_closured?(proc_def : Def, name : String) : Bool

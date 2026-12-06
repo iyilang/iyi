@@ -1399,6 +1399,49 @@ prove_mutation "a generic class's new made from its parent's initialize forwards
   '    made.block_arg = init.block_arg if init.uses_block_arg?' '    made.block_arg = init.block_arg' -- \
   builds_mutation_check pipeline_block_forward "$FORWARD_REFUSED" || status=1
 
+echo "== 4i-d. Variables a proc literal or captured block captures and assigns again"
+# Hosted types every read of such a variable as the union of all its assignments (main_visitor.cr
+# check_mutably_closured); the port types reads by the flow. pipeline_closure_widen holds shapes where the two agree,
+# built by both; pipeline_closure_widen_refused writes a new type in a captured block, which hosted builds and the
+# port refuses by name instead of reading the closure's slot as the old type (it printed garbage before).
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_closure_widen.iyi" > "$WORK/closure_widen.hosted" 2> "$WORK/closure_widen.hosted.err" &&
+   target_fixture_check "$WORK/tool$EXE" pipeline_closure_widen closure_widen; then
+  if [ "$CAN_RUN_MACHO" -eq 1 ] && ! cmp -s "$WORK/closure_widen.hosted" "$WORK/closure_widen.run.out"; then
+    echo "  FAIL: pipeline_closure_widen prints differently"
+    diff "$WORK/closure_widen.hosted" "$WORK/closure_widen.run.out" | head -20
+    status=1
+  else
+    echo "  pipeline_closure_widen built by hosted and native: $(tr '\n' ' ' < "$WORK/closure_widen.hosted")"
+  fi
+else
+  echo "  FAIL: pipeline_closure_widen"
+  cat "$WORK/closure_widen.hosted" "$WORK/closure_widen.hosted.err"
+  status=1
+fi
+CLOSURE_REFUSED="not ported: variable 'x' is captured by a proc literal or captured block and assigned again"
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_widen_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_closure_widen_refused.iyi" > "$WORK/closure_widen_refused.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_closure_widen_refused"
+  cat "$WORK/closure_widen_refused.hosted"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_widen_refused "$CLOSURE_REFUSED"; then
+  echo "  pipeline_closure_widen_refused built by hosted, refused by native: $CLOSURE_REFUSED"
+else
+  echo "  FAIL: the port did not refuse pipeline_closure_widen_refused"
+  status=1
+fi
+prove_mutation "a closured variable assigned a new type is lowered with its reads' flow types" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '        if binding.variable.mutably && @refusal.nil?' '        if false' -- \
+  refuses_with_mutation_check pipeline_closure_widen_refused "$CLOSURE_REFUSED" || status=1
+prove_mutation "a closured variable's reads are not recorded" "$REPO/src/compiler/semantic/closures.iyi" \
+  '      capture(node.name, false, @visitor.type_of?(node))' '      capture(node.name, false)' -- \
+  refuses_with_mutation_check pipeline_closure_widen_refused "$CLOSURE_REFUSED" || status=1
+prove_mutation "a closured variable assigned before its capture is refused as if assigned after" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '        if binding.variable.mutably && @refusal.nil?' '        if @refusal.nil?' -- \
+  builds_mutation_check pipeline_closure_widen "not ported: variable 's' is captured" || status=1
+
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,
 # one per rule, in a module without `@[Unsafe("why")]`; the port refuses it with hosted's sentence. The sentence

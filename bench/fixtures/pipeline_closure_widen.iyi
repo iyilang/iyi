@@ -1,0 +1,36 @@
+# Closured variables whose every read has the type of all their assignments, so the port's flow types agree with
+# hosted's: a captured block writing the type the variable has, a variable assigned twice before a proc captures
+# it, a proc reading a variable a loop assigns, and a captured block that a later call runs again.
+# pipeline_closure_widen_refused writes a new type, which the port refuses by name.
+def cap(&block)
+  block.call
+end
+
+def keep(&block : -> Int32)
+  block
+end
+
+def loop_read : Int32
+  n = 0
+  i = 0
+  pr = -> { n }
+  while i < 2
+    n = n + 5
+    i = i + 1
+  end
+  pr.call
+end
+
+x = 0
+cap { x = 1 }
+puts x + 1
+s = 0
+s = "s"
+show = -> { puts s }
+show.call
+puts loop_read
+k = 0
+bump = keep { k = k + 3; k }
+bump.call
+puts bump.call
+puts k

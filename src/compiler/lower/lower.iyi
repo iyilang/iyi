@@ -203,6 +203,9 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   emit_well_known_funs(low)
   facts = ClosureFacts.new(analysed)
   program_frame = facts.analyse_program(root)
+  if reason = facts.refusal
+    refuse_port(reason)
+  end
   low.current_context.closure_facts = facts
   captured = [] of String
   program_frame.closured.each { |var| captured << var.name }

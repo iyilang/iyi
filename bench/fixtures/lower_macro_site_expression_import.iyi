@@ -1,0 +1,13 @@
+# The loader reads what a statement `{{ }}` writes, as hosted reads the expansion of every top-level site: the
+# imported module loads, and its initialiser runs after the header block, which the site ends. Hosted prints aMdm1bcBZ.
+require "./compile_require_late/a"
+{{ "import compile_require_late/m".id }}
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(49)
+require "./compile_require_late/b"
+LibC.putchar(90)
+LibC.putchar(10)

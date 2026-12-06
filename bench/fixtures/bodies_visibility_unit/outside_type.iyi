@@ -1,0 +1,8 @@
+# A module unit's unmarked type reached through its path from another module: refused by
+# R-2's wall, not as a private constant (hosted call_error.cr:57-61).
+module app/outside_type
+
+import app/hidden_type
+
+puts App::HiddenType.open_one
+puts App::HiddenType::Inner.new.v

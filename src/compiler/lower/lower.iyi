@@ -250,6 +250,8 @@ pub def codegen_fun_def(low : Lowerer, node : FunDef, well_known : Bool) : Nil
     return
   end
   rec = rec_opt.as(LibFun)
+  # Hosted visit(FunDef) (codegen.cr:870): a fun a later one of its real name replaced emits nothing (External#dead).
+  return if rec.dead
   name = rec.real_name
   if low.fun_defs_done[name]?
     return
@@ -701,7 +703,6 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   end
   if node.is_a?(Call)
     # The hosted cleanup replaces expanded calls before codegen (call.cr:4-7).
-    # Body typing also records bare local reads that arrived as Call syntax.
     call = node.as(Call)
     if analysis = low.spawn_analysis
       if spawn_call?(low.analysed, call)
@@ -1289,9 +1290,12 @@ end
 # The branch shared by `if`, `unless`, `&&` and `||`. `node` gives the merged type.
 pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_node : ASTNode, else_node : ASTNode) : Nil
   if calls_c_question?(low, cond_node)
-    # The answer is no for every program this pipeline links: an x86_64 Linux executable links no libc, so a program
-    # that calls C is refused at the link by the symbol's name, and one that links calls none. The hosted compiler's
-    # count of C calls outside the prelude (Program#iyi_calls_c?) is not ported, and nothing here needs it.
+    # No, on every target, where hosted answers yes for a program whose own code calls C (Program#iyi_calls_c?). A
+    # deliberate difference: the question is whether the program's C needs libc's thread state, which only a thread
+    # libc made has (issue #158). An x86_64 Linux executable built here links no libc: the C it calls is the C subset
+    # (native/rt/libc_linux_x86_64.ir), which keeps no per-thread state and has no pthread_create, and any other C name
+    # is refused at the link by its name. So a raw clone runs that C as libc's thread runs glibc's, and the libc branch
+    # could not link (bench/fixtures/calls_c_threads.iyi, lower/NEEDS.md). Darwin and Windows never ask.
     codegen_folded_branch(low, node, else_node)
     return
   end

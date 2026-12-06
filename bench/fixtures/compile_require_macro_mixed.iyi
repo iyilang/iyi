@@ -1,0 +1,13 @@
+# A require in a top-level `{% if %}` whose branch also holds other code: hosted expands the branch in place and prints
+# a1r2Z, and so does the port (bench/selfhost_compile_exercise.sh). The retired codegen pipeline refused r by name.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(97)
+{% if true %}
+  LibC.putchar(49)
+  require "./compile_require_macro_mixed/r"
+  LibC.putchar(50)
+{% end %}
+LibC.putchar(90)

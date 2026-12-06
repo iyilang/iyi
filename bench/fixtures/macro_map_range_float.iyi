@@ -1,0 +1,7 @@
+# `map` walks a range from its begin as `for` does (hosted methods.cr interpret_to_range): a float begin is refused
+# at the call, with "a macro range steps from an integer, and 1.5 is a float".
+macro map_range_float
+  {{ (1.5..3).map { |x| x } }}
+end
+
+map_range_float

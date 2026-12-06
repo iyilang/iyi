@@ -7175,11 +7175,18 @@ pub class MainVisitor < TypeNodeHost
     end
     covered = Hash(String, Bool).new
     groups = [] of Array(Match)
+    # A class under a generic instance (`class BoxKid < Box(Int32)`) is a subclass of the instance and of its
+    # generic type (GenericClassInstanceType#register_subclass), so all_subclasses meets it twice: once under the
+    # generic, before the instance, and once under the instance. Only the last meeting makes a group, so the
+    # class is tested before the instance it derives from, as in hosted's dispatch.
+    last = Hash(UInt64, Int32).new
+    subtypes.each_with_index { |subtype, at| last[subtype.object_id] = at }
     i = 0
     while i < subtypes.size
       subtype = subtypes[i]
       i += 1
       next if subtype.is_a?(GenericClassType) || TypeQueries.unbound?(subtype)
+      next if last[subtype.object_id] != i - 1
       next if subtype.abstract? && TypeQueries.subclasses(subtype).empty?
       owner : Type = TypeQueries.virtual_type(subtype)
       lookup_subtype : Type = subtype

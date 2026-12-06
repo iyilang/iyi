@@ -1,0 +1,35 @@
+# `Box(Int32) | Box(Int8)` and `BoxKid | Box(Int8)` (`Box(T) < Base`, `BoxKid < Box(Int32)`) merge into `Base+`, as
+# hosted. BoxKid is a subclass of Box(Int32) and of the generic Box (GenericClassInstanceType#register_subclass),
+# so the dispatch over Base+ meets it twice; it makes one arm, tested before Box(Int32)'s. Exit 2 + 2 * 10 + 5 * 20
+# = 122 (bench/selfhost_pipeline_exercise.sh).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Base
+  def tag : Int32
+    1
+  end
+end
+
+class Box(T) < Base
+  def tag : Int32
+    2
+  end
+end
+
+class BoxKid < Box(Int32)
+  def tag : Int32
+    5
+  end
+end
+
+def pick(n : Int32)
+  n == 1 ? Box(Int32).new : Box(Int8).new
+end
+
+def pick2(n : Int32)
+  n == 1 ? BoxKid.new : Box(Int8).new
+end
+
+LibC.exit(pick(1).tag &+ pick(2).tag &* 10 &+ pick2(1).tag &* 20)

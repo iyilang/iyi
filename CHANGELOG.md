@@ -15,6 +15,43 @@
 
 ### Added
 
+- **The self-hosted compiler runs its optimizer when a build asks for it.**
+  The passes of `src/compiler/ir/opt` were reached only by the `iyi-opt`
+  tool; `Compiler#compile` now runs a tier between the verifier and the back
+  end as a phase of its own, `opt`. `--release` and `-O3` name the release
+  tier, for `iyi-compile-native` and for `iyi build` (`-O 3` there), and
+  `--release` also sets the `release` compile-time flag, as the hosted
+  compiler's does and as `-O3` alone does not. On an IR input the tool
+  refuses both flags by name. A build
+  with no `-O` flag, and `-O0`, runs no pass and has no `opt` phase: the two
+  are byte-identical, and `bench/selfhost_fixed_point_exercise.sh` holds as
+  it was (15,026,127 bytes for the tool compiling itself). `-O1`, `-O2`,
+  `-Os` and `-Oz` are refused by name in both. Measured
+  on macOS arm64, compiling the compiler's own source at `-O0`: the tool
+  built at the release tier takes 347 to 359 billion instructions, built
+  with no tier 752 billion, built by LLVM with `--release` 155 to 161
+  billion and by LLVM plain 854 billion. Three gates come with it. They
+  measure on macOS arm64, and the first measures everything but the
+  compiler's own release build on Linux x86_64 as well.
+  `bench/native_opt_pipeline_exercise.sh` holds the flags and the tool's
+  refusals, the IR at each flag (the compiler's release IR equals `iyi-opt
+  run release` on its unoptimized IR), the `release` flag, every sample
+  built plain and at `--release` (all 28 build at both and run the
+  same), and the release tier compiling the compiler twice to the same
+  12,093,071 bytes. `bench/native_release_exercise.sh` builds
+  eight programs with `--release` by LLVM and by the native back end under
+  each register allocator, and they print and exit the same; a wrong fold
+  in the optimizer changes what one prints. On every host stage one builds
+  for, `bench/selfhost_stage_one_exercise.sh` requires a tier's hello not
+  to be the plain one, and `--release` alone to set the `release` flag.
+  `bench/native_speed_exercise.sh` times thirteen workloads against LLVM's
+  builds in the matched mode and holds fifteen instruction ratios in
+  `bench/native_speed.ceiling`, which may only fall, to within one percent.
+  With no optimizer pass the native build takes 0.68 to 0.94 times LLVM
+  `-O0`'s instructions; at `--release` 1.45 to 5.39 times LLVM `-O3`'s, and
+  77 times on `copy256`, a loop of pointer copies. The default tier stays
+  at none: making a tier the default is a later change.
+
 - **An x86_64 Linux program the native backend builds may call a small C
   subset, still with no libc** (decided by the owner, 2026-12-01).
   `src/compiler/native/rt/libc_linux_x86_64.ir` holds `exit`, `malloc`,

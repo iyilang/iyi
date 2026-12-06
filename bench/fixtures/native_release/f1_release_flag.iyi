@@ -1,0 +1,5 @@
+def release_flag : Bool
+  {{ flag?(:release) }}
+end
+
+puts "release flag: #{release_flag}"

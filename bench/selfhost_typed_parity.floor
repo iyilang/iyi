@@ -91,7 +91,7 @@ src/compiler/lower/abi/aarch64.iyi 11
 src/compiler/lower/asm.iyi 28
 src/compiler/lower/block.iyi 46
 src/compiler/lower/call.iyi 135
-src/compiler/lower/cast.iyi 86
+src/compiler/lower/cast.iyi 88
 # file shrank: the file holds 66 nodes and every one matches; this row was 70 while the file held more
 src/compiler/lower/class_var.iyi 67
 src/compiler/lower/closure.iyi 31
@@ -255,7 +255,7 @@ src/compiler/tools/typed_dump.iyi 47
 src/compiler/types.iyi 8
 src/compiler/types/filtering.iyi 18
 src/compiler/types/filters.iyi 30
-src/compiler/types/indirection.iyi 13
+src/compiler/types/indirection.iyi 16
 src/compiler/types/instances.iyi 21
 src/compiler/types/intersect.iyi 30
 src/compiler/types/lookup.iyi 50

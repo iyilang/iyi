@@ -481,8 +481,16 @@ dead_refusal_at_expected() {
 }
 
 # Literals and proc literals holding a value with no type, in a narrowed-out branch's block and the callee flow after
-# the yield it leaves unbound: hosted builds the fixture, and the port's build must run as hosted's does.
+# the yield it leaves unbound: hosted builds the fixture, and the port's build for the host's own target must run as
+# hosted's does (where the port has no target the host runs, the port must build it).
 dead_untyped_literals_at_expected() {
+  local target=() runs=1
+  case "$HOST_ID" in
+    darwin-arm64) ;;
+    linux-x86_64) target=(--target x86_64-unknown-linux-gnu) ;;
+    windows-x86_64) target=(--target x86_64-pc-windows-msvc) ;;
+    *) runs=0 ;;
+  esac
   "$IYI" build -o "$WORK_NATIVE/dead_literals_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/dead_literals_build.log" 2>&1 || { body_build_failed "$WORK/dead_literals_build.log"; return $?; }
   if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/dead_literals_compiler$EXE"; then
     echo "  INVALID MUTANT: compiler signature failed" >&9
@@ -496,10 +504,11 @@ dead_untyped_literals_at_expected() {
     return 2
   fi
   rm -f "$WORK/dead_literals_port$EXE"
-  if ! "$WORK/dead_literals_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_literals_port$EXE" --pipeline typed --prelude > "$WORK/dead_literals.port.err" 2>&1; then
+  if ! "$WORK/dead_literals_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_literals_port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/dead_literals.port.err" 2>&1; then
     echo "decisive: the port refused the dead-literals fixture: $(grep -m1 -E 'Error|BUG|panic|refused|undefined' "$WORK/dead_literals.port.err")"
     return 1
   fi
+  [ "$runs" = 1 ] || return 0
   "$WORK/dead_literals_port$EXE" > "$WORK/dead_literals.port.out" 2>&1 || { echo "decisive: the port's dead-literals build failed to run"; return 1; }
   if ! cmp -s "$WORK/dead_literals.hosted.out" "$WORK/dead_literals.port.out"; then
     echo "decisive: the port's dead-literals build prints otherwise than hosted's"
@@ -583,12 +592,12 @@ body_prove prove_mutation "a local untyped on both paths of an if stays untyped 
 body_prove prove_mutation "a local untyped past an if whose then branch returns stays untyped" "$MAIN_VISITOR" \
   "        merged_untyped[name] = reason unless keys.includes?(name)" \
   "        nil" -- dead_untyped_literals_at_expected || status=1
-# The block a narrowed-out branch passes stays narrowed out while its live callee yields it.
-strict_fixture="$REPO/bench/fixtures/sem_bodies_narrowed_block_capture.iyi"
+# The block a narrowed-out branch passes stays narrowed out while its live callee yields it: typed live, its proc
+# literals (`->{ t }`) would read the narrowed-out `t` as never assigned. (sem_bodies_narrowed_block_capture's `other`
+# no longer tells: a local narrowed out on the path past its `if`s now reads as no type there too.)
 body_prove prove_mutation "a yielded block keeps its writer's narrowed-out branch" "$MAIN_VISITOR" \
   "        @dead_depth = @dead_depth + owner.dead_depth" \
-  "        @dead_depth = old_yield_dead_depth" -- strict_typing_at_expected "^read before assignment to local variable 'other'$" \
-  '^bodies: refused at .*sem_bodies_narrowed_block_capture\.iyi:27:20 in check_shape$' || status=1
+  "        @dead_depth = old_yield_dead_depth" -- dead_untyped_literals_at_expected || status=1
 strict_fixture="$REPO/bench/fixtures/sem_bodies_digest_reach.iyi"
 body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
   "    written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)" \

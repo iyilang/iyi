@@ -921,6 +921,30 @@
   call (`hazards.ir` run on x86_64 Linux, `native_regalloc/live_out_call.ir`
   on macOS arm64, both allocators).
 
+- **The shared linear register allocator builds its intervals from the set
+  bits of each liveness row.** `build_intervals` asked `bit?` of every
+  virtual register against every block's live-in and live-out, and in a
+  large function few of those bits are set. `extend_row` walks a row a word
+  at a time, skips a zero word and leaves a word at its highest set bit, and
+  `bool_row`, `bit_row` and `int_row` make their row at its size in one
+  allocation instead of growing it an element at a time. The allocator
+  decides nothing differently: the compiler's own source and every sample
+  compile to the same bytes as before, for x86_64 Linux and macOS arm64.
+  On macOS arm64 that compile takes 19.7 %
+  fewer instructions on the compile thread when the LLVM-built compiler does
+  it (108.23 to 86.94 billion) and 24.1 % fewer when the self-built one does
+  (566.45 to 429.82 billion); on x86_64 Linux it took about 7 to 11 % less
+  wall time. Broken copies hold the walk in
+  `bench/native_regalloc_exercise.sh`: one that numbers a later word's
+  registers wrongly is rejected by the spill table on every host, and one
+  that ends a value before the end of a block it is live out of runs a
+  fixture wrong on macOS arm64. A value live into a block laid out before
+  its definition, which the block never reads, now holds the live-in walk
+  and a word's highest bit: `native_regalloc/live_row_bits.iyi` (every
+  host) catches a copy that skips the live-in rows and one that drops bit
+  63, and `native_regalloc/live_in_backward.ir` runs wrong on macOS arm64
+  without the live-in rows.
+
 - **Whether a type holds a `Pointer` no longer depends on which type the
   unsafe check asks about first, and a spawn's reach of unsafe code is
   settled once per call-graph cycle.** `alias R = Array(R) |

@@ -1355,7 +1355,7 @@ if name_owner_check lower_name_splat_owner lower_name_impl_trait lower_tuple_spl
     '  return parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericInstanceType)' \
     '  return parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericClassInstanceType)' -- name_owner_check lower_name_impl_trait || status=1
   prove_mutation "a splatted restriction argument matches nothing" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '    if node.type_vars.any?(&.is_a?(Splat))' '    if false && node.type_vars.any?(&.is_a?(Splat))' -- name_owner_check lower_tuple_splat_restriction || status=1
+    '    if node.type_vars.any? { |tv| tv.is_a?(Splat) }' '    if false && node.type_vars.any? { |tv| tv.is_a?(Splat) }' -- name_owner_check lower_tuple_splat_restriction || status=1
   prove_mutation "a splatted free name binds one argument, not the ones it takes" "$REPO/src/compiler/semantic/restrictions.iyi" \
     'ts.tuple_of(types[i, count]), free, bound, ts)' 'ts.tuple_of(types[i, 1]), free, bound, ts)' -- name_owner_check lower_tuple_splat_restriction || status=1
   prove_mutation "a tuple member type implements every other" "$REPO/src/compiler/semantic/macro_bindings.iyi" \

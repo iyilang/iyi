@@ -473,6 +473,34 @@ dead_block_at_expected() {
   fi
 }
 
+# What a narrowed-out branch's block, or the callee flow after a yield or call it leaves unbound, refuses is still
+# the program's: hosted types that code and rejects each fixture; the port must refuse it with hosted's message.
+dead_refusal_at_expected() {
+  "$IYI" build -o "$WORK_NATIVE/dead_refusal_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/dead_refusal_build.log" 2>&1 || { body_build_failed "$WORK/dead_refusal_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/dead_refusal_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local name message fixture rc
+  for name in after_yield after_call block captured output; do
+    message="undefined method 'nope' for Int32"
+    [ "$name" = output ] && message="expected block to return Int32, not String"
+    fixture="$REPO/bench/fixtures/bodies_dead_refuse_$name.iyi"
+    if "$IYI" build --no-codegen "$(native_path "$fixture")" > "$WORK/dead_refuse_$name.hosted.err" 2>&1 ||
+       ! grep -Fq "Error: $message" "$WORK/dead_refuse_$name.hosted.err"; then
+      echo "INVALID PROOF: hosted did not refuse bodies_dead_refuse_$name with \"$message\"" >&9
+      cat "$WORK/dead_refuse_$name.hosted.err" >&9
+      return 2
+    fi
+    rc=0
+    "$WORK/dead_refusal_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_refuse_$name.port$EXE" --pipeline typed --prelude > "$WORK/dead_refuse_$name.port.out" 2> "$WORK/dead_refuse_$name.port.err" || rc=$?
+    if ! expected_refusal "$rc" "$WORK/dead_refuse_$name.port.err" src/compiler/semantic/main_visitor.iyi "^$message$"; then
+      echo "decisive: the port did not refuse bodies_dead_refuse_$name as hosted does (exit $rc)"
+      return 1
+    fi
+  done
+}
+
 
 strict_typing_at_expected() {
   "$IYI" build -o "$WORK_NATIVE/strict_mutant$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/strict_mut_build.log" 2>&1 || {
@@ -540,11 +568,17 @@ body_prove prove_mutation "a callee first typed from a narrowed-out branch is ty
   "    @dead_depth = 0" \
   "    @dead_depth = old_dead_depth" -- dead_first_callee_at_expected || status=1
 body_prove prove_mutation "a block a narrowed-out branch writes may leave its yield untyped" "$MAIN_VISITOR" \
-  "      body_type = child_type(blk.body) unless body_type || (blk_dead_extra > 0 && !@untyped_reasons.has_key?(blk.body))" \
+  "      body_type = child_type(blk.body) unless body_type || blk_dead_extra > 0" \
   "      body_type = child_type(blk.body) unless body_type" -- dead_block_at_expected || status=1
 body_prove prove_mutation "a captured block a narrowed-out branch writes keeps its declared output" "$MAIN_VISITOR" \
   "                if block_type.nil? && @dead_depth > 0" \
   "                if false" -- dead_block_at_expected || status=1
+body_prove prove_mutation "what a narrowed-out block or the flow after it refuses is still refused" "$MAIN_VISITOR" \
+  "    nodes.each_with_index { |refused, index| refuse(refused, messages[index]) }" \
+  "    nil" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a captured block's body must fit its declared output" "$MAIN_VISITOR" \
+  "                    unless expected.is_a?(VoidType) || return_fits?(bt, expected)" \
+  "                    unless true" -- dead_refusal_at_expected || status=1
 # The block a narrowed-out branch passes stays narrowed out while its live callee yields it.
 strict_fixture="$REPO/bench/fixtures/sem_bodies_narrowed_block_capture.iyi"
 body_prove prove_mutation "a yielded block keeps its writer's narrowed-out branch" "$MAIN_VISITOR" \

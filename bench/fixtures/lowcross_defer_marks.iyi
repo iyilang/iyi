@@ -4,7 +4,7 @@ lib LibC
   fun exit(status : Int32) : NoReturn
 end
 
-# Compared for x86_64-pc-windows-msvc only (bench/selfhost_lower_core_exercise.sh, section 2w): each def called in
+# Compared for x86_64-pc-windows-msvc only (bench/selfhost_lower_core_1_exercise.sh, section 2w): each def called in
 # the handler's body below raises through one mark site of the hosted cleanup, so the call is an `invoke`.
 
 fun __crystal_raise_overflow : NoReturn

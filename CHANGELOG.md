@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Removed
+
+- **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`
+  builds a source program through the typed pipeline by default, the
+  pipeline `iyi build` in the self-hosted compiler already used; the
+  prelude stays opt-in with `--prelude`. `--pipeline typed` is still
+  accepted, and `--pipeline codegen` is refused by name. The LLVM-backed
+  `iyi-compile` tool (`make iyi-compile`) is gone with it. The codegen
+  pipeline ran no prelude program and miscompiled some empty-prelude ones
+  (unsigned comparisons, `case`, checked arithmetic).
+
 ### Added
 
 - **An x86_64 Linux program the native backend builds may call a small C
@@ -839,7 +850,7 @@
   never takes is not lowered and the module is the hosted one. Fixture:
   `lower_case_exhaustive_dead`; a transitive dead-branch probe; broken
   copies in `bench/selfhost_semantic_exercise.sh` and
-  `bench/selfhost_lower_core_exercise.sh`.
+  `bench/selfhost_lower_core_1_exercise.sh` and `bench/selfhost_lower_core_2_exercise.sh`.
 
 - **A port pass that runs after the files are visited reads each name with
   the imports of the file that wrote it.** A `&.` block took no location, so
@@ -884,6 +895,12 @@
   sections 4i, 4i-c).
 
 ### Changed
+
+- **The body-typing checks run as three independently runnable gates.**
+  The second gate's checks and mutation proofs are split between parts 2
+  and 3, with the same shared setup and only part 1 writing the fixture
+  floors. The shard dealer also spreads gates that cannot fit alongside the
+  largest gate under its default memory budget.
 
 - **The AArch64 native backend folds addressing and drops the frame of a
   plain leaf (PR 283).** A load or store at a scaled register index is one
@@ -946,21 +963,21 @@
   whole reach for every spawn.
 
 - **The self-host gates run as nine shards on each host, the body-typing
-  gate is two, and the Windows shards start from one Linux job (#293,
+  gate is three, and the Windows shards start from one Linux job (#293,
   without its longer Linux limit).** `bench/selfhost_bodies_exercise.sh`
   took 2,810 s on GitHub's ubuntu-24.04 and about 85 minutes on its slower
   runners, which cancelled a Linux shard at its 90 minutes in three runs.
-  It is now `bench/selfhost_bodies_1_exercise.sh` (every fixture against
-  its floor, then the checks and mutation proofs before "a refused body
-  with declared return is cached") and `bench/selfhost_bodies_2_exercise.sh`
-  (the rest), which share `bench/lib/selfhost_bodies.sh`. Each of the old
-  gate's 109 mutation proofs, its 108 fixture floors and its 50 other checks
-  is made by exactly one half, and only the first writes
+  The original gate became `bench/selfhost_bodies_1_exercise.sh` (every
+  fixture against its floor, then the earlier checks and mutation proofs)
+  and `bench/selfhost_bodies_2_exercise.sh`. The latter's work is now split
+  between parts 2 and 3. They use `bench/lib/selfhost_bodies.sh`; each check
+  and proof runs in one part, and only part 1 writes
   `bench/selfhost_bodies.floor`.
   `bench/selfhost_gates.sh` deals nine shards, and the Linux, darwin and
-  Windows self-host jobs run nine each: by the weights the heaviest shard
-  holds 44 minutes of gates on Linux, 33 on darwin and 84 on Windows,
-  where eight held 48, 36 and 95. The Linux limit stays 90 minutes. The
+  Windows self-host jobs run nine each. The original nine-shard deal's
+  heaviest shards held 44 minutes of gates on Linux, 33 on darwin and 84 on
+  Windows by the weights then, where eight held 48, 36 and 95. The Linux
+  limit stays 90 minutes. Current weights are in `bench/selfhost_gates.weights`.
   Windows shards need a new `selfhost-ir-oracle` job, which builds the
   compiler and exports the Linux LLVM references `native_ir_exercise`
   reads, instead of all the Linux shards. The nine darwin jobs that build
@@ -968,6 +985,43 @@
   and the siblings shards) run on GitHub's macos-15 unless the repository
   variable `DARWIN_DEBUG_JOBS_ON_MACS` is `true`. Each gate's verdict line
   carries its `seconds=`.
+
+- **The lowering core's gate runs as two gates.** A train3 Linux job was
+  canceled at its limit while `bench/selfhost_lower_core_exercise.sh` was
+  the only gate assigned to its second lane (run 47292162549, job
+  144903896586). The first part,
+  `bench/selfhost_lower_core_1_exercise.sh`, holds the fixture comparison,
+  the module floor and the earlier mutation checks. The second part,
+  `bench/selfhost_lower_core_2_exercise.sh`, holds the rest. They share
+  `bench/lib/selfhost_lower_core.sh`. The original 274 mutation call sites
+  remain in order, 121 in the first part and 153 in the second. Only the
+  first writes `bench/selfhost_lower_core_module.floor`. Each part's
+  scheduling weight is its seconds in a Linux job that ran it alone, 1,730
+  and 2,177 (jwaldrip/iyi run 47480333836); the one gate took 4,050 s at
+  train4's tip (run 47406214944). Run on Linux, the two parts report 122
+  and 155 caught mutations, the 277 the one gate reported there.
+
+- **The calls gate runs as two gates, and part 4 of the body-typing gate is
+  cut from part 1.** In #302's run 47488069430 two Linux shards each held
+  one gate on a lane, on runners 1.5 to 1.7 times slower than the medians:
+  `bench/selfhost_lower_calls_exercise.sh` took 4,645 s and
+  `bench/selfhost_bodies_1_exercise.sh` 4,317 s, and their jobs ended 553 s
+  and 887 s inside the 5,400 s limit. The calls gate is now
+  `bench/selfhost_lower_calls_1_exercise.sh` (every check before the
+  mutation proofs, then the proofs before "a class method through the bare
+  generic name names its scope without type variables") and
+  `bench/selfhost_lower_calls_2_exercise.sh` (the rest), which share
+  `bench/lib/selfhost_lower_calls.sh`; each builds the port driver and
+  compares every fixture with the hosted module, whose files its proofs
+  read. `bench/selfhost_bodies_4_exercise.sh` makes the checks and proofs
+  from "a recursive call targets the instance still being typed" on, which
+  were the end of part 1. Each of the calls gate's 171 proof call sites and
+  part 1's 71 is in exactly one part (86 and 85, 36 and 35); run on Linux
+  the parts report 87 and 85 caught mutations, the one gate's 172, and 36
+  and 35, part 1's 71. Dealt by the new
+  weights, that run's seconds would hold the slowest shard to 64 of 90
+  minutes on Linux (it was 81) and 89 of 150 on Windows (94); master
+  0977f4780's darwin seconds would hold it to 50 of 120.
 
 - **The Linux and Windows self-host shards run two gates at a time, within a
   memory limit (#296).** `SELFHOST_LANES=N` runs a shard's gates N at a time
@@ -2000,6 +2054,18 @@
   gates' tools expand a fixture's `flag?` for the oracle's target rather
   than the host, so a Windows host still compares them with the darwin
   module that calls `getpid`.
+
+- **A program's own `fun main` is the entry in the typed pipeline, as it
+  is in hosted.** With `--pipeline typed --prelude`, a program that
+  defined `fun main` silently ran the prelude's `main` instead (its
+  top-level code, exit 0). A fun now takes the place of the one declared
+  before it under its real name, in a lib or at the top level, as hosted's
+  `add_external` has it: the earlier one emits no body, a call finds the
+  later one, and one with another signature (another argument count, a
+  `UInt8*` argv, another return type) is refused with hosted's "fun
+  redefinition with different signature" sentence. The pipeline gate runs
+  three such programs as hosted runs them and refuses three, with 8
+  mutations caught.
 
 - **The self-hosted compiler gives enum members, path macros, macro
   constants and bare generic `new` calls the hosted compiler's meaning.**

@@ -1,0 +1,14 @@
+# A private alias reached through its namespace's path is refused in every type position, as
+# hosted lookup_path skips a private item after the first (path_lookup.cr:118-126): here a local
+# variable's declared type. Inside its module the alias is named bare and allowed.
+module TcPosMod
+  private alias N = Int32
+
+  def self.v : N
+    3
+  end
+end
+
+puts TcPosMod.v
+x : TcPosMod::N = 4
+puts x

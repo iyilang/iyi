@@ -128,7 +128,7 @@ check("a change to CI whose base workflow cannot be read runs everything",
 
 # Each compiler component change selects macOS, Linux and Windows.
 for files, what in [
-    (["src/compiler/codegen/codegen.iyi"], "a self-host compiler source"),
+    (["src/compiler/compiler.iyi"], "a self-host compiler source"),
     (["bench/selfhost_lexer_exercise.sh"], "a self-host gate"),
     (["bench/native_elf_run.sh"], "the native Linux ELF execution gate"),
     (["bench/native_pe_exercise.sh"], "the native PE linker gate"),
@@ -520,8 +520,8 @@ check("the lanes' memory limit is DEFAULT_LANE_MEMORY unless SELFHOST_LANE_MEMOR
 
 
 def is_large(gate, peaks, unmeasured, limit):
-    """Whether two of *gate*'s largest process are over *limit*: the gates the deal spreads first."""
-    return 2 * peaks.get(gate, unmeasured) > limit
+    """Whether *gate* and the largest measured peak exceed *limit* together."""
+    return peaks.get(gate, unmeasured) + unmeasured > limit
 
 
 def deal_uneven(rows, shards, peaks, unmeasured, limit):
@@ -538,6 +538,57 @@ def deal_uneven(rows, shards, peaks, unmeasured, limit):
             uneven.append(f"the {what}: shard {load.index(max(load)) + 1} holds {max(load)} s and shard "
                           f"{load.index(min(load)) + 1} holds {min(load)} s, more than the heaviest of them apart ({heaviest} s)")
     return uneven
+
+
+check("the large-gate check counts 4 beside 7 under a limit of 10",
+      is_large("b", {"a": 7, "b": 4, "c": 3}, 7, 10)
+      and not is_large("c", {"a": 7, "b": 4, "c": 3}, 7, 10)
+      and not is_large("a", {}, 0, 10)
+      and bool(deal_uneven([(1, 100, "a"), (2, 90, "c"), (2, 80, "b"), (3, 95, "x")],
+                           3, {"a": 7, "b": 4, "c": 7, "x": 1}, 7, 10))
+      and not deal_uneven([(1, 100, "a"), (2, 90, "c"), (3, 80, "b"), (3, 95, "x")],
+                          3, {"a": 7, "b": 4, "c": 7, "x": 1}, 7, 10),
+      "the checker missed a gate that cannot fit beside the largest gate")
+
+# Run the real shell dealer against a small gate set. The middle-sized gate
+# fits beside itself but not beside the largest one, and its shard changes
+# when it is dealt in the large phase. No fixture gate is executed.
+with tempfile.TemporaryDirectory() as temp:
+    fixture_bench = Path(temp) / "bench"
+    fixture_bench.mkdir()
+    fixture_driver = fixture_bench / "selfhost_gates.sh"
+    fixture_driver.write_bytes(driver.read_bytes())
+    fixture_gates = [("a", 100, 7204), ("c", 90, 7204), ("b", 80, 5555), ("x", 95, 1000)]
+    for name, _, _ in fixture_gates:
+        (fixture_bench / f"selfhost_{name}_exercise.sh").touch()
+    (fixture_bench / "selfhost_gates.weights").write_text(
+        "".join(f"selfhost_{name}_exercise {weight}\n" for name, weight, _ in fixture_gates), encoding="utf-8")
+    fixture_memory = fixture_bench / "selfhost_gates.memory"
+    fixture_memory.write_text(
+        "".join(f"selfhost_{name}_exercise {peak}\n" for name, _, peak in fixture_gates), encoding="utf-8")
+    fixture_env = {k: v for k, v in os.environ.items() if k != "SELFHOST_LANE_MEMORY_MB"}
+    fixture_env["SELFHOST_LANES"] = "1"
+
+    def fixture_listing():
+        return subprocess.run(["bash", str(fixture_driver), "--list", "3"], cwd=temp,
+                              capture_output=True, text=True, encoding="utf-8", env=fixture_env)
+
+    def fixture_shards(result):
+        found = [re.fullmatch(r"(\d+) \d+ selfhost_(\w+)_exercise", line)
+                 for line in result.stdout.splitlines()]
+        return {m.group(2): int(m.group(1)) for m in found if m}
+
+    fixture = fixture_listing()
+    check("the shell dealer spreads 5,555 MB beside a 7,204 MB largest gate before smaller gates",
+          fixture.returncode == 0 and fixture_shards(fixture) == {"a": 1, "c": 2, "b": 3, "x": 3}
+          and "# shard 3 of 3: 2 of 4 gates, 175 s by the weights, 80 s of it large gates" in fixture.stdout,
+          fixture.stdout + fixture.stderr)
+    fixture_memory.unlink()
+    fixture = fixture_listing()
+    check("the shell dealer treats every gate as small without a memory file",
+          fixture.returncode == 0 and fixture_shards(fixture) == {"a": 1, "x": 2, "c": 3, "b": 3}
+          and "# shard 3 of 3: 2 of 4 gates, 170 s by the weights, 0 s of it large gates" in fixture.stdout,
+          fixture.stdout + fixture.stderr)
 
 
 check("the deal's evenness check sees every large gate in one shard, and passes them spread",

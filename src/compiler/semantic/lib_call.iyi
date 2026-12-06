@@ -65,8 +65,8 @@ end
 # a literal (the hosted Conversions.numeric_argument), a proc argument that is not equal
 # to its parameter's proc type (the hosted compatible_with? for procs), a to_unsafe
 # method with no declared return type, and a variadic argument whose type is a proc or
-# a C struct. Not ported: the program's C-call flag (iyi_calls_c), which the threads
-# runtime reads.
+# a C struct. Not ported, by design: the program's C-call flag (iyi_calls_c), which the
+# threads runtime reads; the port answers no (lower.iyi codegen_branch).
 pub class LibCall
   INTEGER_NAMES = ["Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128"]
 

@@ -1,4 +1,4 @@
-"""Section 2c3b of bench/selfhost_lower_core_exercise.sh: one preemption fixture's port module against hosted's.
+"""Section 2c3b of bench/selfhost_lower_core_1_exercise.sh: one preemption fixture's port module against hosted's.
 
     preempt_compare.py HOSTNORM PORTNORM HOSTRAW PORTRAW TARGET FIXTURE
 
@@ -18,7 +18,6 @@ import traceback
 
 DEFINE = re.compile(r'@("[^"]*"|[^\s(]+)\(')
 CALLEE = re.compile(r'\bcall [^@]*@("[^"]*"|[\w.$]+)\(')
-ACCESSOR = '"*IyiWorkers::preempt"'
 
 
 def split(path):
@@ -46,7 +45,7 @@ def shape(body):
     """What an exempt function must still agree on: its checks, its loop IDs and what it calls."""
     resumes = sum(1 for l in body if l.startswith("preempt_resume"))
     loops = sum(l.count("!llvm.loop") for l in body)
-    callees = sorted(set(m.group(1) for l in body for m in CALLEE.finditer(l)) - {ACCESSOR})
+    callees = sorted(set(m.group(1) for l in body for m in CALLEE.finditer(l)))
     return resumes, loops, callees
 
 
@@ -58,14 +57,10 @@ def judge(host_path, port_path, host_raw, port_raw, target, fixture):
     expect = dict(arg.split("=", 1) for arg in os.environ["PREEMPT_EXPECT"].split())
     host, host_meta = split(host_path)
     port, port_meta = split(port_path)
-    # Known to differ outside preemption: `main` (the prelude's __iyi_main declaration) on both sides, and on x86_64
-    # Linux the thread-local word, which the port reads through the accessor where hosted reads the thread pointer
-    # inline (lower/NEEDS.md, the thread-local row): the accessor is the port's alone, and `IyiWorkers.start` writes the
-    # word. An exempt function present on both sides must still have the same checks, loop IDs and callees.
-    known = {"main": "both"}
-    if target.startswith("x86_64-unknown-linux"):
-        known[ACCESSOR] = "port"
-        known['"*IyiWorkers::start:Nil"'] = "both"
+    # Known to differ outside preemption: `main` (the prelude's __iyi_main declaration) on both sides. It must still have
+    # the same checks, loop IDs and callees. On x86_64 Linux the thread-local word is read through the thread pointer on
+    # both sides (lower/class_var.iyi `thread_pointer_address`), so `IyiWorkers.start`, which writes it, is compared whole.
+    exempt = {"main"}
     bad = []
     for pattern in [p for p in expect["checked"].split(";") if p]:
         names = matching(host, pattern)
@@ -84,15 +79,11 @@ def judge(host_path, port_path, host_raw, port_raw, target, fixture):
     if bool(host_meta) != (expect["ids"] == "yes"):
         bad.append("hosted loop IDs: %d, expected %s" % (len(host_meta), expect["ids"]))
     for name in sorted(set(host) | set(port)):
-        side = known.get(name)
-        if side == "port":
-            if name in host or name not in port:
-                bad.append("%s is not the port's alone" % name)
-        elif name not in port:
+        if name not in port:
             bad.append("%s missing from the port" % name)
         elif name not in host:
             bad.append("%s only in the port" % name)
-        elif side == "both":
+        elif name in exempt:
             if shape(host[name]) != shape(port[name]):
                 bad.append("%s: checks, loop IDs or callees differ (hosted %s, port %s)" % (name, shape(host[name]), shape(port[name])))
         elif host[name] != port[name]:
@@ -105,7 +96,7 @@ def judge(host_path, port_path, host_raw, port_raw, target, fixture):
     if bad:
         print("decisive: %s %s: %s" % (fixture, target, "; ".join(bad)))
         return 1
-    print("  %s %s: %d functions, the loop IDs and the preemption globals identical to hosted" % (fixture, target, len(set(host) - set(known))))
+    print("  %s %s: %d functions, the loop IDs and the preemption globals identical to hosted" % (fixture, target, len(set(host) - exempt)))
     return 0
 
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fails when the typed lowering of constants and class variables (src/compiler/lower/{const,
 # class_var,once}.iyi) stops agreeing with the hosted code generator's module for the same
-# fixture. Written in the pattern of bench/selfhost_lower_core_exercise.sh and the calls gate;
+# fixture. Written in the pattern of bench/selfhost_lower_core_1_exercise.sh and the calls gate;
 # CI runs every bench/selfhost_*_exercise.sh, so this gate is one of them.
 # every mutation is caught, and a fixture that refuses is named below.
 #

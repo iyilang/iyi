@@ -5,8 +5,8 @@ class Branch
   end
 end
 
-# The branch a target takes is the one its flags select, not the host's: the object for x86_64-linux-gnu holds
-# "linux-branch" and the object for aarch64-apple-darwin holds "other-branch".
+# The branch a target takes is the one its flags select, not the host's (bench/native_macro_exercise.sh checks it on
+# macro_target_flag.iyi, which is built to IR only and calls no String method).
 fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
   Branch.new.tag.bytesize
 end

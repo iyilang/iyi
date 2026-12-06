@@ -1,0 +1,4 @@
+# A local assigned only in a top-level macro branch is not a local of the code written after the branch: hosted
+# parses that code apart from the branch's text, so `x` below is a call, and no method `x` exists.
+{% if true %} class K; end; x = 68 {% end %}
+puts x

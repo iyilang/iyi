@@ -1,0 +1,17 @@
+# G: port gaps. The hosted compiler builds and runs each of these, and the port refuses it by name: iyi-compile-native exits
+# 1, writes no executable, and prints the line given here (checkout written as <repo>). The list may only fall: a gap the
+# run finds that is not named here fails the gate, a gap the port fails without its name is F, and a name the run no
+# longer finds is printed as a ratchet.
+# Measured on darwin-arm64 (tmac) at f37e8aebc: the same eleven rows as linux-x86_64; compile_require_body_refused's
+# line is the run_order refusal as reworded in 0a377a15a.
+compile_pointers iyi-compile-native: bodies: undefined method 'value' for Pointer(Int32)
+compile_require_body_refused iyi-compile-native: declarations: can't run <repo>/bench/fixtures/compile_require_body/r.iyi's top-level code where hosted runs it: <repo>/bench/fixtures/compile_require_body/m.iyi requires "./r" inside a class or module body (below a file's `module` line, every line after its leading requires and imports is the module's body), or a `{% for %}` or another macro construct other than a top-level `{% if %}` branch, and the port runs a required file's code only at a require written at the top level or in a top-level `{% if %}` branch, and only at the one that loads it first (hosted runs nothing at a later require of the same file)
+cg_call_on_call iyi-compile-native: bodies: undefined method 'bytesize' for String
+cg_closures iyi-compile-native: bodies: undefined method 'call' for Proc(Int32, Int32)
+cg_float_arith iyi-compile-native: bodies: undefined method '+' for Float64
+cg_macro_site iyi-compile-native: bodies: undefined method 'bytesize' for String
+cg_macro_target iyi-compile-native: bodies: undefined method 'bytesize' for String
+cg_nil_local iyi-compile-native: lower: lower: visit(assign Box to Nil (hosted assign_distinct, not ported)) (hosted codegen.cr) is not ported yet
+cg_pointers iyi-compile-native: bodies: undefined method 'value=' for Pointer(Int32)
+cg_splat_loop iyi-compile-native: bodies: undefined method 'size' for Tuple(Int32)
+cg_undefined_raise iyi-compile-native: bodies: undefined method 'raise' for top-level

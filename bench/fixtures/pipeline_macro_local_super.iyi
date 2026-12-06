@@ -1,0 +1,28 @@
+# A bare `super` written by a macro called in a def, or by macro text in a def, passes the def's parameters on: the
+# expansion is normalized in that def (hosted macros.cr parse_macro_source `current_def:`).
+macro sup
+  super
+end
+
+class Base
+  def greet(x : Int32 = 5) : Int32
+    x
+  end
+
+  def wave(x : Int32 = 6) : Int32
+    x
+  end
+end
+
+class Child < Base
+  def greet(x : Int32 = 5) : Int32
+    sup + 100
+  end
+
+  def wave(x : Int32 = 6) : Int32
+    {% begin %}super{% end %} + 200
+  end
+end
+
+puts Child.new.greet(7)
+puts Child.new.wave(8)

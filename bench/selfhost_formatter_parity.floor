@@ -11,6 +11,11 @@ bench/fixtures/bodies_dead_first_error.iyi
 bench/fixtures/bodies_dead_first_widen.iyi
 bench/fixtures/bodies_dead_isa_jump.iyi
 bench/fixtures/bodies_dead_only_error.iyi
+bench/fixtures/bodies_dead_refuse_after_call.iyi
+bench/fixtures/bodies_dead_refuse_after_yield.iyi
+bench/fixtures/bodies_dead_refuse_block.iyi
+bench/fixtures/bodies_dead_refuse_captured.iyi
+bench/fixtures/bodies_dead_refuse_output.iyi
 bench/fixtures/bodies_dead_return_tail.iyi
 bench/fixtures/bodies_digest_leaf_bad.iyi
 bench/fixtures/bodies_digest_reach_helper.iyi

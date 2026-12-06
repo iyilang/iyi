@@ -1133,7 +1133,7 @@ else
   host_limited "selfhost_pipeline: the class-order fixtures run on macOS arm64 and x86_64 Linux only"
 fi
 
-echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables, heredocs in macro text, statement-level macro expressions at the top level and in a def body, a file that is one macro site, a top-level macro raise, a macro condition on a type's path, blocks never yielded, typeof in a declared type"
+echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables, heredocs in macro text, statement-level macro expressions at the top level and in a def body, a file that is one macro site, a top-level macro raise, a macro condition on a type's path, blocks never yielded, typed block parameters never read, typeof in a declared type"
 # Each fixture runs as hosted runs it; its broken copy is refused by both compilers, with a message both
 # contain (hosted's sentence where the port writes the same one), so a fix that accepts too much is caught.
 for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
@@ -1157,6 +1157,7 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
               "pipeline_macro_raise:macro_raise:boom" \
               "pipeline_macro_type_path:macro_type_path:undefined constant A::B" \
               "pipeline_unyielded_block:unyielded_block:'plain' is not expected to be invoked with a block, but a block was given" \
+              "pipeline_unread_typed_block:unread_typed_block:expected block to return Bool, not String" \
               "pipeline_typeof_declaration:typeof_declaration:undefined local variable or method 'nope' for top-level"; do
   fixture="${triple%%:*}"
   rest="${triple#*:}"
@@ -1298,10 +1299,31 @@ prove_mutation "a type body's class variable initializer is checked as an assign
   '    return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && @current_def.nil?' '    return false if false' -- \
   builds_mutation_check pipeline_self_assign_type_body "expression has no effect" || status=1
 
-echo "== 4i-c. Blocks never yielded, a block given to a def that takes none, typeof in a declared type"
-# Section 4i runs pipeline_unyielded_block and pipeline_typeof_declaration and refuses their broken copies. Each
-# mutation below undoes one part: the port then refuses a program hosted builds, or refuses the broken copy in
-# other words than hosted's.
+echo "== 4i-c. Blocks never yielded, typed block parameters never read, a block given to a def that takes none or none to one that needs it, typeof in a declared type"
+# Section 4i runs pipeline_unyielded_block, pipeline_unread_typed_block and pipeline_typeof_declaration and refuses
+# their broken copies. The other shapes below are refused by both: a typed block parameter never read still types
+# the block's body, its writes and a forwarded `&proc`; a call without a block to a def that needs one; a block
+# given to a def whose `_by` sibling is the block form, named in the refusal. Each mutation below undoes one part:
+# the port then refuses a program hosted builds, builds one hosted refuses, or refuses the broken copy in other
+# words than hosted's.
+for pair in "unread_typed_block_body:undefined method 'zork' for Int32" \
+            "unread_typed_block_write:expected argument #1 to 'only' to be Int32, not (Int32 | String)" \
+            "unread_typed_block_proc:no overload matches 'Proc(String, String)#call' with type Int32" \
+            "unyielded_block_missing:'need' is expected to be invoked with a block, but no block was given" \
+            "unyielded_block_by:\`rank_by\` is the block form"; do
+  bad="pipeline_${pair%%:*}_broken"
+  expected="${pair#*:}"
+  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+     ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
+    echo "  FAIL: hosted did not refuse $bad with '$expected'"
+    status=1
+  elif port_refuses_fixture "$WORK/tool$EXE" "$bad" "$expected"; then
+    echo "  $bad refused by hosted and native: $expected"
+  else
+    echo "  FAIL: the port did not refuse $bad with '$expected'"
+    status=1
+  fi
+done
 # port_refuses_with TOOL FIXTURE TEXT: 0 when TOOL refuses bench/fixtures/FIXTURE.iyi with TEXT, 1 when it builds
 # it or refuses it without TEXT, 2 when it could not be run.
 port_refuses_with() {
@@ -1332,6 +1354,23 @@ prove_mutation "a block given to a def that takes none is refused as no overload
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if !candidates.empty? && candidates.all? { |d| CallMatch.yields?(d) != given_block }' '    if false' -- \
   refuses_with_mutation_check pipeline_unyielded_block_broken "'plain' is not expected to be invoked with a block" || status=1
+prove_mutation "a block given to a def that needs one is refused as no overload" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if !candidates.empty? && candidates.all? { |d| CallMatch.yields?(d) != given_block }' '    if false' -- \
+  refuses_with_mutation_check pipeline_unyielded_block_missing_broken "'need' is expected to be invoked with a block, but no block was given" || status=1
+prove_mutation "a block given to a def that takes none never names the def's _by sibling" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          unless paired_defs.empty?' '          if false' -- \
+  refuses_with_mutation_check pipeline_unyielded_block_by_broken "\`rank_by\` is the block form" || status=1
+prove_mutation "a typed block parameter the body never reads leaves its block untyped" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if (ba = target_def.block_arg) && (restriction = ba.restriction) && (y_nodes = @current_yield_nodes) && y_nodes.empty?' '      if false' -- \
+  refuses_with_mutation_check pipeline_unread_typed_block_broken "expected block to return Bool, not String" || status=1
+prove_mutation "a block made from a forwarded proc is not typed against an unread block parameter" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if (blk = block) && !target_def.uses_block_arg? && untyped_reason?(blk).nil?' \
+  '    if (blk = block) && !target_def.uses_block_arg? && type_of?(blk).nil? && untyped_reason?(blk).nil?' -- \
+  refuses_with_mutation_check pipeline_unread_typed_block_proc_broken "no overload matches 'Proc(String, String)#call' with type Int32" || status=1
 prove_mutation "a typeof in a local's declared type is looked up as a constant" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if node.var.is_a?(Var) && TypeOfFinder.within?(node.declared_type)' '    if false' -- \
   builds_mutation_check pipeline_typeof_declaration "undefined constant typeof(x)" || status=1

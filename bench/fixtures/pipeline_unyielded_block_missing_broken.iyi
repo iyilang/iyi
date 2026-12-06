@@ -1,0 +1,6 @@
+# Broken: `need` takes a block (it yields), and the call gives none.
+def need : Int32
+  yield 1
+end
+
+puts need

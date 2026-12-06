@@ -1,9 +1,11 @@
-# A block given to a def that never yields it is never typed: hosted types a block only at a `yield`, and drops a
-# block parameter the body never reads (normalizer.cr 500-507) while the def still takes a block. So the block's
-# body may call what its parameters lack, and its assignments change nothing. An anonymous `&`, a typed block
-# parameter the body never reads, a named `&block` never read, a default argument and a generated `new`.
-# pipeline_unyielded_block_broken gives a block to a def that takes none; the port built none of these
-# ("no overload matches", or a panic: "BUG: node has no type").
+# A block given to a def that never yields it, through an untyped block parameter, is never typed: hosted drops a
+# block parameter the body never reads and whose restriction gives no types (normalizer.cr 500-507) while the
+# def still takes a block, and types such a block only at a `yield`. So the block's body may call what its
+# parameters lack, and its assignments change nothing. An anonymous `&`, a named `&block` never read, a default
+# argument and a generated `new`; a typed block parameter the body never reads is kept and its block is typed
+# against it (here a valid one; pipeline_unread_typed_block has the rest). pipeline_unyielded_block_broken gives
+# a block to a def that takes none; the port built none of these ("no overload matches", or a panic: "BUG: node
+# has no type").
 def anonymous(&) : Int32
   1
 end

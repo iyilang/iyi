@@ -1,0 +1,55 @@
+# A typed block parameter the body never reads is kept by hosted's normalizer (its restriction gives inputs or an
+# output), and hosted's match_block_arg types the block against it at the call (call.cr 1242-1324, 1466-1509):
+# the block's parameters take the restriction's inputs, its body is checked, its writes reach the caller, and its
+# result must fit the output. Inputs and an output, an output alone, a wildcard output, a Nil output a value
+# fits, an alias of a proc type, a default argument, a class method, a block that writes a caller's local, and a
+# forwarded `&proc`. pipeline_unread_typed_block_broken gives one a block of the wrong result; the port built it.
+def typed(&block : Int32, String -> Bool) : Int32
+  1
+end
+
+def output_only(&block : -> Int32) : Int32
+  2
+end
+
+def wildcard(&block : Int32 -> _) : Int32
+  3
+end
+
+def nil_output(&block : Int32 -> Nil) : Int32
+  4
+end
+
+alias Step = Int32 -> Int32
+
+def aliased(&block : Step) : Int32
+  5
+end
+
+def defaulted(x = 6, &block : Int32 -> Int32) : Int32
+  x
+end
+
+class Maker
+  def self.make(&block : Int32 -> String) : Int32
+    7
+  end
+end
+
+def nilable_only(v : Int32?) : String
+  v.nil? ? "nil" : "int"
+end
+
+puts typed { |a, b| a > b.size }
+puts output_only { 1 }
+puts wildcard { |a| "any" }
+puts nil_output { |a| a + 1 }
+puts aliased { |a| a * 2 }
+puts defaulted { |a| a }
+puts defaulted(8) { |a| a }
+puts Maker.make { |a| a.to_s }
+z = 9
+puts typed { |a, b| z = nil; true }
+puts nilable_only(z)
+pr = ->(a : Int32) { a + 1 }
+puts aliased(&pr)

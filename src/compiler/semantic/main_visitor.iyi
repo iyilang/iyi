@@ -4029,226 +4029,236 @@ pub class MainVisitor < TypeNodeHost
     node.exps.each do |exp|
       exp.accept(self)
     end
-
     if blk = @current_call_block
-      old_vars = @vars
-      old_scope = @scope
-      blk_vars = if ctx = @current_block_context_vars
-                   ctx.dup
-                 else
-                   @vars.dup
-                 end
+      yielded = [] of Type?
+      node.exps.each { |exp| yielded << child_type(exp) }
+      type_yielded_block(node, blk, yielded)
+    else
+      set_type(node, @program.nil_type)
+    end
+    false
+  end
 
-      i = 0
-      while i < blk.args.size
-        b_arg = blk.args[i]
-        if i < node.exps.size
-          if arg_t = child_type(node.exps[i])
-            current_arg_t = type_of?(b_arg)
-            new_arg_t = if cat = current_arg_t
-                          @program.type_merge(cat, arg_t)
+  # Types the call's block `blk` as one yield `node` invokes it with values of the types `yielded` (a value not
+  # typed is nil), and checks its result against the block parameter's output (hosted call.cr 1466-1509).
+  def type_yielded_block(node : ASTNode, blk : Block, yielded : Array(Type?)) : Bool
+    old_vars = @vars
+    old_scope = @scope
+    blk_vars = if ctx = @current_block_context_vars
+                 ctx.dup
+               else
+                 @vars.dup
+               end
+
+    i = 0
+    while i < blk.args.size
+      b_arg = blk.args[i]
+      if i < yielded.size
+        if arg_t = yielded[i]
+          current_arg_t = type_of?(b_arg)
+          new_arg_t = if cat = current_arg_t
+                        @program.type_merge(cat, arg_t)
+                      else
+                        arg_t
+                      end
+          blk_vars[b_arg.name] = new_arg_t
+          set_type(b_arg, new_arg_t)
+        end
+      end
+      i = i + 1
+    end
+    @vars = blk_vars
+
+    # The block's `break`s bind to the call that owns it, its `next`s to the block, and a `return`
+    # leaves the def the block is written in (hosted Break, Next, Return).
+    old_break_types = @break_types
+    old_next_types = @next_types
+    old_return_types = @return_types
+    old_def_node = @current_def
+    old_in_new = @current_in_new
+    old_reach_owner = @reach_owner
+    old_jump_proc = @jump_proc
+    @break_types = @block_breaks[blk]?
+    @next_types = [] of Type?
+    callee_block = @current_call_block
+    callee_context_vars = @current_block_context_vars
+    callee_yield_nodes = @current_yield_nodes
+    callee_type = @current_type
+    callee_var_owners = @var_owners
+    callee_var_unions = @var_unions
+    callee_nil_candidates = @nil_candidates
+    callee_nil_resets = @nil_resets
+    callee_untyped_locals = @untyped_locals
+    callee_return_owner = @return_owner
+    if owner = @block_owners[blk]?
+      if writer_untyped = owner.untyped_locals
+        @untyped_locals = writer_untyped.dup
+        blk.args.each { |arg| @untyped_locals.delete(arg.name) }
+      end
+      if routed = owner.var_owners
+        @var_owners = routed.dup
+        # Block parameters shadow the caller even when their names coincide.
+        blk.args.each { |arg| @var_owners.delete(arg.name) }
+      end
+      @var_unions = owner.local_storage.unions
+      @nil_candidates = owner.local_storage.nil_candidates
+      @nil_resets = owner.local_storage.nil_resets
+      blk.args.each do |arg|
+        if arg_type = type_of?(arg)
+          merge_var_union(arg.name, arg_type)
+        end
+      end
+      @current_def = owner.def_node
+      @return_owner = owner.return_owner
+      @current_in_new = owner.in_new
+      @reach_owner = owner.reach_owner
+      @jump_proc = owner.jump_proc
+      @return_types = owner.return_types
+      @current_call_block = owner.call_block
+      @current_block_context_vars = owner.context_vars
+      @current_yield_nodes = owner.yield_nodes
+      # A block written outside any def (top level, a class body, a constant's value) has
+      # no scope: it is typed in its writer's, never the yielding method's.
+      @scope = owner.scope
+      if writer_type = owner.writer_type
+        @current_type = writer_type
+      end
+    else
+      @jump_proc = nil
+      @return_types = nil
+      @current_call_block = nil
+      @current_block_context_vars = nil
+      @current_yield_nodes = nil
+    end
+
+    callee_imports = @program.current_imports
+    callee_import_defs = @program.current_import_defs
+    old_yield_type_filters = @type_filters
+    old_yield_needs_filters = @needs_type_filters
+    old_yield_unreachable = @unreachable
+    @type_filters = nil
+    @needs_type_filters = 0
+    @unreachable = false
+    enter_file_scope(blk)
+    saved_jump_block = @jump_block
+    saved_jump_block_context = @jump_block_context
+    saved_jump_block_exits = @jump_block_exits
+    saved_jump_whiles = @jump_whiles
+    saved_block_may_repeat = @block_may_repeat
+    @block_may_repeat = @block_may_repeat || !saved_jump_whiles.empty?
+    @jump_block = blk
+    @jump_block_context = callee_context_vars
+    @jump_block_exits = if exit_owner = @block_owners[blk]?
+                          exit_owner.exits
                         else
-                          arg_t
+                          nil
                         end
-            blk_vars[b_arg.name] = new_arg_t
-            set_type(b_arg, new_arg_t)
+    @jump_whiles = [] of While
+    old_handler_direct_exit = @handler_direct_exit
+    @handler_direct_exit = false
+    saved_super_barrier = @super_barrier
+    @super_barrier = "a block"
+    entry_untyped_locals = @untyped_locals.dup
+    blk.body.accept(self)
+    # A yield in a loop can observe writes made by earlier invocations of
+    # the block. Revisit the block with those captured values merged into
+    # its entry flow, like hosted's loop-carried variable bindings.
+    if @block_may_repeat
+      if ctx = callee_context_vars
+        ctx.each do |name, before|
+          if after = @vars[name]?
+            blk_vars[name] = @program.type_merge(before, after)
           end
         end
-        i = i + 1
-      end
-      @vars = blk_vars
-
-      # The block's `break`s bind to the call that owns it, its `next`s to the block, and a `return`
-      # leaves the def the block is written in (hosted Break, Next, Return).
-      old_break_types = @break_types
-      old_next_types = @next_types
-      old_return_types = @return_types
-      old_def_node = @current_def
-      old_in_new = @current_in_new
-      old_reach_owner = @reach_owner
-      old_jump_proc = @jump_proc
-      @break_types = @block_breaks[blk]?
-      @next_types = [] of Type?
-      callee_block = @current_call_block
-      callee_context_vars = @current_block_context_vars
-      callee_yield_nodes = @current_yield_nodes
-      callee_type = @current_type
-      callee_var_owners = @var_owners
-      callee_var_unions = @var_unions
-      callee_nil_candidates = @nil_candidates
-      callee_nil_resets = @nil_resets
-      callee_untyped_locals = @untyped_locals
-      callee_return_owner = @return_owner
-      if owner = @block_owners[blk]?
-        if writer_untyped = owner.untyped_locals
-          @untyped_locals = writer_untyped.dup
-          blk.args.each { |arg| @untyped_locals.delete(arg.name) }
-        end
-        if routed = owner.var_owners
-          @var_owners = routed.dup
-          # Block parameters shadow the caller even when their names coincide.
-          blk.args.each { |arg| @var_owners.delete(arg.name) }
-        end
-        @var_unions = owner.local_storage.unions
-        @nil_candidates = owner.local_storage.nil_candidates
-        @nil_resets = owner.local_storage.nil_resets
         blk.args.each do |arg|
           if arg_type = type_of?(arg)
-            merge_var_union(arg.name, arg_type)
+            blk_vars[arg.name] = arg_type
           end
         end
-        @current_def = owner.def_node
-        @return_owner = owner.return_owner
-        @current_in_new = owner.in_new
-        @reach_owner = owner.reach_owner
-        @jump_proc = owner.jump_proc
-        @return_types = owner.return_types
-        @current_call_block = owner.call_block
-        @current_block_context_vars = owner.context_vars
-        @current_yield_nodes = owner.yield_nodes
-        # A block written outside any def (top level, a class body, a constant's value) has
-        # no scope: it is typed in its writer's, never the yielding method's.
-        @scope = owner.scope
-        if writer_type = owner.writer_type
-          @current_type = writer_type
-        end
-      else
-        @jump_proc = nil
-        @return_types = nil
-        @current_call_block = nil
-        @current_block_context_vars = nil
-        @current_yield_nodes = nil
+        @vars = blk_vars
+        @untyped_locals = entry_untyped_locals.dup
+        blk_vars.each_key { |name| @untyped_locals.delete(name) }
+        blk.body.accept(self)
       end
+    end
+    @block_may_repeat = saved_block_may_repeat
+    @super_barrier = saved_super_barrier
+    @current_type = callee_type
+    @var_owners = callee_var_owners
+    @var_unions = callee_var_unions
+    @nil_candidates = callee_nil_candidates
+    @nil_resets = callee_nil_resets
+    @untyped_locals = callee_untyped_locals
+    @jump_block = saved_jump_block
+    @jump_block_context = saved_jump_block_context
+    @jump_block_exits = saved_jump_block_exits
+    @jump_whiles = saved_jump_whiles
+    @handler_direct_exit = old_handler_direct_exit
+    @type_filters = old_yield_type_filters
+    @needs_type_filters = old_yield_needs_filters
+    @unreachable = old_yield_unreachable
+    @program.current_imports = callee_imports
+    @program.current_import_defs = callee_import_defs
+    @current_call_block = callee_block
+    @current_block_context_vars = callee_context_vars
+    @current_yield_nodes = callee_yield_nodes
+    @scope = old_scope
+    @return_owner = callee_return_owner
+    blk_type = merge_jump_values(child_type(blk.body), @next_types)
+    if bt = blk_type
+      set_type(blk, bt)
+      set_type(node, bt)
+    end
 
-      callee_imports = @program.current_imports
-      callee_import_defs = @program.current_import_defs
-      old_yield_type_filters = @type_filters
-      old_yield_needs_filters = @needs_type_filters
-      old_yield_unreachable = @unreachable
-      @type_filters = nil
-      @needs_type_filters = 0
-      @unreachable = false
-      enter_file_scope(blk)
-      saved_jump_block = @jump_block
-      saved_jump_block_context = @jump_block_context
-      saved_jump_block_exits = @jump_block_exits
-      saved_jump_whiles = @jump_whiles
-      saved_block_may_repeat = @block_may_repeat
-      @block_may_repeat = @block_may_repeat || !saved_jump_whiles.empty?
-      @jump_block = blk
-      @jump_block_context = callee_context_vars
-      @jump_block_exits = if exit_owner = @block_owners[blk]?
-                            exit_owner.exits
-                          else
-                            nil
-                          end
-      @jump_whiles = [] of While
-      old_handler_direct_exit = @handler_direct_exit
-      @handler_direct_exit = false
-      saved_super_barrier = @super_barrier
-      @super_barrier = "a block"
-      entry_untyped_locals = @untyped_locals.dup
-      blk.body.accept(self)
-      # A yield in a loop can observe writes made by earlier invocations of
-      # the block. Revisit the block with those captured values merged into
-      # its entry flow, like hosted's loop-carried variable bindings.
-      if @block_may_repeat
-        if ctx = callee_context_vars
-          ctx.each do |name, before|
-            if after = @vars[name]?
-              blk_vars[name] = @program.type_merge(before, after)
-            end
-          end
-          blk.args.each do |arg|
-            if arg_type = type_of?(arg)
-              blk_vars[arg.name] = arg_type
-            end
-          end
-          @vars = blk_vars
-          @untyped_locals = entry_untyped_locals.dup
-          blk_vars.each_key { |name| @untyped_locals.delete(name) }
-          blk.body.accept(self)
+    if ctx = @current_block_context_vars
+      ctx.keys.each do |k|
+        # Block arguments own their slots (hosted call.cr: undef_vars); only
+        # writes to captured names flow back to the caller.
+        shadowed = false
+        blk.args.each { |arg| shadowed = true if arg.name == k }
+        next if shadowed
+        if new_v = @vars[k]?
+          ctx[k] = @program.type_merge(ctx[k], new_v)
         end
       end
-      @block_may_repeat = saved_block_may_repeat
-      @super_barrier = saved_super_barrier
-      @current_type = callee_type
-      @var_owners = callee_var_owners
-      @var_unions = callee_var_unions
-      @nil_candidates = callee_nil_candidates
-      @nil_resets = callee_nil_resets
-      @untyped_locals = callee_untyped_locals
-      @jump_block = saved_jump_block
-      @jump_block_context = saved_jump_block_context
-      @jump_block_exits = saved_jump_block_exits
-      @jump_whiles = saved_jump_whiles
-      @handler_direct_exit = old_handler_direct_exit
-      @type_filters = old_yield_type_filters
-      @needs_type_filters = old_yield_needs_filters
-      @unreachable = old_yield_unreachable
-      @program.current_imports = callee_imports
-      @program.current_import_defs = callee_import_defs
-      @current_call_block = callee_block
-      @current_block_context_vars = callee_context_vars
-      @current_yield_nodes = callee_yield_nodes
-      @scope = old_scope
-      @return_owner = callee_return_owner
-      blk_type = merge_jump_values(child_type(blk.body), @next_types)
-      if bt = blk_type
-        set_type(blk, bt)
-        set_type(node, bt)
-      end
+    end
 
-      if ctx = @current_block_context_vars
-        ctx.keys.each do |k|
-          # Block arguments own their slots (hosted call.cr: undef_vars); only
-          # writes to captured names flow back to the caller.
-          shadowed = false
-          blk.args.each { |arg| shadowed = true if arg.name == k }
-          next if shadowed
-          if new_v = @vars[k]?
-            ctx[k] = @program.type_merge(ctx[k], new_v)
-          end
-        end
-      end
+    @break_types = old_break_types
+    @next_types = old_next_types
+    @return_types = old_return_types
+    @current_def = old_def_node
+    @current_in_new = old_in_new
+    @reach_owner = old_reach_owner
+    @jump_proc = old_jump_proc
+    @vars = old_vars
+    @scope = old_scope
 
-      @break_types = old_break_types
-      @next_types = old_next_types
-      @return_types = old_return_types
-      @current_def = old_def_node
-      @current_in_new = old_in_new
-      @reach_owner = old_reach_owner
-      @jump_proc = old_jump_proc
-      @vars = old_vars
-      @scope = old_scope
-
-      if bt = blk_type
-        if cd = @current_def
-          if ba = cd.block_arg
-            if r = ba.restriction
-              if r.is_a?(ProcNotation)
-                pn = r.as(ProcNotation)
-                if out_node = pn.output
-                  # `& : T -> _` leaves the block's result free (hosted: an Underscore output matches any type).
-                  unless out_node.is_a?(Underscore)
-                    # Hosted call.cr 1489-1493 restricts the block's result in the
-                    # callee's match context. bind_yield_block_output bound an output
-                    # variable before the body where it could; each yield is checked
-                    # against that binding, and a variable still unbound binds here.
-                    if free_names = cd.free_vars
-                      if FreeBindings.mentions?(out_node, free_names)
-                        bound = @def_free_types[cd]? || Hash(String, Type).new
-                        unless FreeBindings.bind(out_node, bt, free_names, bound)
-                          return refuse(node, "expected block to return #{out_node}, not #{bt.full_name}")
-                        end
-                        @def_free_types[cd] = bound
+    if bt = blk_type
+      if cd = @current_def
+        if ba = cd.block_arg
+          if r = ba.restriction
+            if r.is_a?(ProcNotation)
+              pn = r.as(ProcNotation)
+              if out_node = pn.output
+                # `& : T -> _` leaves the block's result free (hosted: an Underscore output matches any type).
+                unless out_node.is_a?(Underscore)
+                  # Hosted call.cr 1489-1493 restricts the block's result in the
+                  # callee's match context. bind_yield_block_output bound an output
+                  # variable before the body where it could; each yield is checked
+                  # against that binding, and a variable still unbound binds here.
+                  if free_names = cd.free_vars
+                    if FreeBindings.mentions?(out_node, free_names)
+                      bound = @def_free_types[cd]? || Hash(String, Type).new
+                      unless FreeBindings.bind(out_node, bt, free_names, bound)
+                        return refuse(node, "expected block to return #{out_node}, not #{bt.full_name}")
                       end
+                      @def_free_types[cd] = bound
                     end
-                    expected_ret = lookup_under(out_node, @scope)
-                    # hosted call.cr 1433 and void_return_type?: a declared Nil or void output accepts any block value.
-                    unless expected_ret.nil_type? || expected_ret.is_a?(VoidType) || bt.subtype_of?(expected_ret)
-                      return refuse(node, "expected block to return #{expected_ret.full_name}, not #{bt.full_name}")
-                    end
+                  end
+                  expected_ret = lookup_under(out_node, @scope)
+                  # hosted call.cr 1433 and void_return_type?: a declared Nil or void output accepts any block value.
+                  unless expected_ret.nil_type? || expected_ret.is_a?(VoidType) || bt.subtype_of?(expected_ret)
+                    return refuse(node, "expected block to return #{expected_ret.full_name}, not #{bt.full_name}")
                   end
                 end
               end
@@ -4256,10 +4266,43 @@ pub class MainVisitor < TypeNodeHost
           end
         end
       end
-    else
-      set_type(node, @program.nil_type)
     end
     false
+  end
+
+  # Hosted match_block_arg (call.cr 1242-1324, 1466-1509) for a block parameter the body never reads: the block is
+  # typed once, its parameters taking the restriction's inputs, and its result must fit the output. A restriction
+  # naming a proc type (an alias) gives both from that type (call.cr 1287-1304).
+  def type_unread_block(blk : Block, restriction : ASTNode, rec_type : Type, target_def : Def) : Nil
+    inputs = [] of Type?
+    if restriction.is_a?(ProcNotation)
+      if written = restriction.as(ProcNotation).inputs
+        written.each do |input|
+          if input.is_a?(Splat)
+            refuse(blk, "not ported: a splat in the inputs of a block parameter the body never reads (hosted call.cr 1259-1266 types the block with the tuple's types)")
+            return nil
+          end
+          inputs << lookup_def_return(input, rec_type, target_def)
+        end
+      end
+      type_yielded_block(blk, blk, inputs)
+      return nil
+    end
+    named = @program.remove_alias(lookup_def_return(restriction, rec_type, target_def))
+    unless named.is_a?(ProcInstanceType)
+      refuse(blk, "expected block type to be a function type, not #{named.full_name}")
+      return nil
+    end
+    proc_type = named.as(ProcInstanceType)
+    proc_type.arg_types.each { |input| inputs << input }
+    type_yielded_block(blk, blk, inputs)
+    if bt = type_of?(blk)
+      output = proc_type.return_type
+      unless output.nil_type? || output.is_a?(VoidType) || bt.subtype_of?(output)
+        refuse(blk, "expected block to return #{output.full_name}, not #{bt.full_name}")
+      end
+    end
+    nil
   end
 
   def visit(node : Block) : Bool
@@ -6264,6 +6307,16 @@ pub class MainVisitor < TypeNodeHost
       @speculation.recursive_cache_writes.truncate(0, 0)
     end
 
+    # Hosted match_block_arg (call.cr 1242-1324, 1466-1509) types the block against a block parameter the
+    # normalizer kept (its restriction gives inputs or an output) even when the body never yields to it: the
+    # block's body is checked, its writes reach the caller, and its result must fit the output. A block made
+    # from a forwarded `&proc` comes typed with the proc's result and is checked the same way.
+    if (blk = block) && !target_def.uses_block_arg? && untyped_reason?(blk).nil?
+      if (ba = target_def.block_arg) && (restriction = ba.restriction) && (y_nodes = @current_yield_nodes) && y_nodes.empty?
+        type_unread_block(blk, restriction, rec_type, target_def)
+      end
+    end
+
     block_flow : BlockFlow? = nil
     if block && (ctx_vars = @current_block_context_vars)
       if blk = block
@@ -6284,8 +6337,9 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
-    # A block the def never yields to is never typed (hosted types a yielded block only at a `yield`), and
-    # there are no yields to give its type; one that was typed or refused answers here.
+    # A block given to a def whose untyped block parameter the normalizer dropped, and that never yields, is never
+    # typed (hosted types such a block only at a `yield`), and there are no yields to give its type; one that was
+    # typed or refused answers here.
     if blk = block
       if type_of?(blk) || untyped_reason?(blk)
         if final_blk_t = child_type(blk)

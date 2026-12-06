@@ -879,14 +879,19 @@
 - **A block given to a def that never yields it builds, as on hosted.**
   `def f(&) : Int32; 1; end; f { 1 }` was "no overload matches" and a typed
   block parameter the body never reads (`&block : Int32 -> Int32`) was a
-  port panic ("BUG: node has no type"). The block is never typed, as hosted
-  types a block only at a `yield`, so its body may call what its
-  parameters lack and its assignments change nothing. A block given to a
-  def that takes none, or none given to a def that needs one, is refused
-  with hosted's sentence ("'f' is not expected to be invoked with a block,
-  but a block was given"), with the `_by` hint where the sibling exists.
-  Fixtures: `pipeline_unyielded_block` and its broken copy (pipeline
-  sections 4i, 4i-c).
+  port panic ("BUG: node has no type"). Behind an untyped block parameter
+  the block is never typed, as hosted types it only at a `yield`, so its
+  body may call what its parameters lack and its assignments change
+  nothing. Behind a typed one it is typed against the parameter, as hosted
+  does at the call: its parameters take the inputs, its writes reach the
+  caller, and a body that does not type or a result that does not fit the
+  output (`expected block to return Bool, not String`) is refused, also
+  for a forwarded `&proc`. A block given to a def that takes none, or none
+  given to a def that needs one, is refused with hosted's sentence ("'f' is
+  not expected to be invoked with a block, but a block was given"), with
+  the `_by` hint where the sibling exists. Fixtures:
+  `pipeline_unyielded_block`, `pipeline_unread_typed_block` and their
+  broken copies (pipeline sections 4i, 4i-c).
 
 - **A local's declared type may hold `typeof`.** `y : typeof(x) = 2` and
   `z : Array(typeof(u)) = ...` were "undefined constant typeof(x)"; the

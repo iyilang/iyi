@@ -2679,9 +2679,21 @@ pub class MainVisitor < TypeNodeHost
     # Declarations must resolve generic arguments even before any expression
     # has caused the lazy type system to be installed.
     type_node_system(@program)
-    decl_found = lookup_declared?(node.declared_type, @scope)
-    if decl_found.nil?
-      return refuse(node, "undefined constant #{declared_base_name(node.declared_type)}")
+    decl_found : Type? = nil
+    if node.var.is_a?(Var) && TypeOfFinder.within?(node.declared_type)
+      # Hosted main_visitor.cr 442-452 types a local's declared type as a type argument, so a `typeof` in it
+      # names the type of its expressions where the declaration stands (`y : typeof(x) = 2`).
+      bracket_type_args(1)
+      node.declared_type.accept(self)
+      bracket_type_args(-1)
+      written = child_type(node.declared_type)
+      return false if written.nil?
+      decl_found = written
+    else
+      decl_found = lookup_declared?(node.declared_type, @scope)
+      if decl_found.nil?
+        return refuse(node, "undefined constant #{declared_base_name(node.declared_type)}")
+      end
     end
     # Hosted type_lookup.cr 170-176: a looked-up alias is the type it names (remove_alias_if_simple),
     # so `x : Handler = ->(c : Ctx) { c.p }` declares Proc(Ctx, String), not the alias.
@@ -8647,4 +8659,25 @@ pub def dump_program_expressions(program : SemanticProgram, node : ASTNode, visi
   cleaned_node = CleanupTransformer.new.transform(node)
   dump_typed_node(cleaned_node, visitor, sb, "")
   sb.to_s
+end
+
+# Whether a declared type contains a `typeof`, whose type only typing its expressions gives. The walk does
+# not enter the expressions.
+class TypeOfFinder < Visitor
+  getter found : Bool
+
+  def initialize
+    @found = false
+  end
+
+  def self.within?(node : ASTNode) : Bool
+    finder = TypeOfFinder.new
+    node.accept(finder)
+    finder.found
+  end
+
+  def visit(node : TypeOf) : Bool
+    @found = true
+    false
+  end
 end

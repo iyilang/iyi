@@ -877,6 +877,12 @@
   Fixtures: `pipeline_unyielded_block` and its broken copy (pipeline
   sections 4i, 4i-c).
 
+- **A local's declared type may hold `typeof`.** `y : typeof(x) = 2` and
+  `z : Array(typeof(u)) = ...` were "undefined constant typeof(x)"; the
+  declared type is now typed where the declaration stands, as hosted types
+  it. Fixtures: `pipeline_typeof_declaration` and its broken copy (pipeline
+  sections 4i, 4i-c).
+
 ### Changed
 
 - **The AArch64 native backend folds addressing and drops the frame of a

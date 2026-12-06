@@ -1123,7 +1123,7 @@ else
   host_limited "selfhost_pipeline: the class-order fixtures run on macOS arm64 and x86_64 Linux only"
 fi
 
-echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables, blocks never yielded"
+echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables, blocks never yielded, typeof in a declared type"
 # Each fixture runs as hosted runs it; its broken copy is refused by both compilers, with a message both
 # contain (hosted's sentence where the port writes the same one), so a fix that accepts too much is caught.
 for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
@@ -1139,7 +1139,8 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
               "pipeline_block_new:block_new:undefined method 'upcase' for Int32" \
               "pipeline_inherited_constant:inherited_constant:undefined constant Kid::DEPTH" \
               "pipeline_default_free_var:default_free_var:undefined method 'size' for Nil" \
-              "pipeline_unyielded_block:unyielded_block:'plain' is not expected to be invoked with a block, but a block was given"; do
+              "pipeline_unyielded_block:unyielded_block:'plain' is not expected to be invoked with a block, but a block was given" \
+              "pipeline_typeof_declaration:typeof_declaration:undefined local variable or method 'nope' for top-level"; do
   fixture="${triple%%:*}"
   rest="${triple#*:}"
   stem="${rest%%:*}"
@@ -1280,8 +1281,8 @@ prove_mutation "a type body's class variable initializer is checked as an assign
   '    return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && @current_def.nil?' '    return false if false' -- \
   builds_mutation_check pipeline_self_assign_type_body "expression has no effect" || status=1
 
-echo "== 4i-c. Blocks never yielded, a block given to a def that takes none"
-# Section 4i runs pipeline_unyielded_block and refuses its broken copy. Each
+echo "== 4i-c. Blocks never yielded, a block given to a def that takes none, typeof in a declared type"
+# Section 4i runs pipeline_unyielded_block and pipeline_typeof_declaration and refuses their broken copies. Each
 # mutation below undoes one part: the port then refuses a program hosted builds, or refuses the broken copy in
 # other words than hosted's.
 # port_refuses_with TOOL FIXTURE TEXT: 0 when TOOL refuses bench/fixtures/FIXTURE.iyi with TEXT, 1 when it builds
@@ -1318,6 +1319,9 @@ prove_mutation "a block given to a def that takes none is refused as no overload
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if !candidates.empty? && candidates.all? { |d| CallMatch.yields?(d) != given_block }' '    if false' -- \
   refuses_with_mutation_check pipeline_unyielded_block_broken "'plain' is not expected to be invoked with a block" || status=1
+prove_mutation "a typeof in a local's declared type is looked up as a constant" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if node.var.is_a?(Var) && TypeOfFinder.within?(node.declared_type)' '    if false' -- \
+  builds_mutation_check pipeline_typeof_declaration "undefined constant typeof(x)" || status=1
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,

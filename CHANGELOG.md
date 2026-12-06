@@ -1947,6 +1947,11 @@
 
 ### Fixed
 
+- **The reach-verdict cache retains entries for the expanded std library.**
+  Its rotation budget now covers 16 modules per build instead of 12; 14
+  modules currently carry `@[SafeReach]` claims. The cache rotation exercise
+  checks the same bound.
+
 - **A float converted to a 128-bit integer links under MSVC.** LLVM lowers
   `fptosi`/`fptoui` to i128, and the saturating form it expands around
   them, to compiler-rt's `__fixsfti`, `__fixdfti`, `__fixunssfti` and

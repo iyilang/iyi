@@ -14,6 +14,6 @@ class MakeBox(T)
   end
 end
 
-MakeBox(Int32).make(1)
-MakeBox(String).make("a")
-MakeBox(Int32).make(true)
+# call MakeBox(Int32).make(1)
+# call MakeBox(String).make(instance(String))
+# call MakeBox(Int32).make(true)

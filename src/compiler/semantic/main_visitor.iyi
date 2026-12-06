@@ -761,6 +761,11 @@ pub class MainVisitor < TypeNodeHost
       end
       return false
     end
+    refuse_live(node, message)
+  end
+
+  # The refusal of reachable code: recorded, and raised in strict mode.
+  def refuse_live(node : ASTNode, message : String) : Bool
     record_refusal(node, message)
     raise(message) unless @total || @speculation.depth > 0
     @untyped_reasons[node] = message
@@ -774,10 +779,7 @@ pub class MainVisitor < TypeNodeHost
     nodes = @dead_refusal_nodes[mark, @dead_refusal_nodes.size - mark]
     messages = @dead_refusal_messages[mark, @dead_refusal_messages.size - mark]
     drop_dead_refusals(mark)
-    saved_dead_depth = @dead_depth
-    @dead_depth = 0
-    nodes.each_with_index { |refused, index| refuse(refused, messages[index]) }
-    @dead_depth = saved_dead_depth
+    nodes.each_with_index { |refused, index| refuse_live(refused, messages[index]) }
   end
 
   # Forgets the unreachable refusals met since `mark`.

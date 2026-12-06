@@ -39,7 +39,7 @@ def dut_after(n : Int32, &)
   x = nil
   x ||= r
   p, q = r, r
-  pr = ->{ {r => 1} }
+  pr = -> { {r => 1} }
   tu = {r, r}
   nt = {k: r}
   rg = r..r
@@ -66,10 +66,10 @@ def dut_block(t : DutTy) : Int32
     dut_y(1) { |i| {t, t} }
     dut_y(1) { |i| {a: t, b: i} }
     dut_y(1) { |i| t..t }
-    dut_y(1) { |i| ->{ t } }
-    dut_y(1) { |i| x = t; ->{ x } }
-    dut_y(1) { |i| ->{ [t, 1] } }
-    dut_y(1) { |i| ->{ t.v + i } }
+    dut_y(1) { |i| -> { t } }
+    dut_y(1) { |i| x = t; -> { x } }
+    dut_y(1) { |i| -> { [t, 1] } }
+    dut_y(1) { |i| -> { t.v + i } }
     dut_after(1) { |i| t.v + i }
   end
   dut_after(2) { |i| i } + 3

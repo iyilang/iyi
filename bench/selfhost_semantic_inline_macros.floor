@@ -39,9 +39,10 @@ src/compiler/backend/llvm/translate.iyi 0
 src/compiler/backend/native.iyi 4
 src/compiler/command/daemon.iyi 133
 src/compiler/command/daemon.iyi@darwin 141
-src/compiler/command/driver.iyi 249
-src/compiler/command/execute.iyi 11
-src/compiler/compiler.iyi 60
+src/compiler/command/driver.iyi 263
+src/compiler/command/execute.iyi 15
+src/compiler/command/test_runner.iyi 24
+src/compiler/compiler.iyi 62
 src/compiler/exception_handlers.iyi 12
 src/compiler/foundation/enums.iyi 8
 src/compiler/foundation/errors.iyi 12
@@ -127,7 +128,7 @@ src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 36
 src/compiler/macros/confinement.iyi 25
 src/compiler/macros/engine.iyi 45
-src/compiler/macros/interpreter.iyi 103
+src/compiler/macros/interpreter.iyi 105
 src/compiler/macros/interpreter.iyi@windows 89
 src/compiler/macros/macro_parser.iyi 31
 src/compiler/macros/methods.iyi 24
@@ -211,7 +212,7 @@ src/compiler/semantic/inline_macros.iyi 43
 src/compiler/semantic/instance_vars.iyi 82
 src/compiler/semantic/lib_call.iyi 37
 src/compiler/semantic/literal_expander.iyi 68
-src/compiler/semantic/macro_bindings.iyi 9
+src/compiler/semantic/macro_bindings.iyi 10
 src/compiler/semantic/main_visitor.iyi 611
 src/compiler/semantic/match.iyi 58
 src/compiler/semantic/math_interpreter.iyi 63

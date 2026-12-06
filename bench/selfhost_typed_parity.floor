@@ -379,8 +379,12 @@ src/std/password.iyi 57
 src/std/path.iyi 89
 src/std/png.iyi 117
 src/std/process.iyi 98
-src/std/qpack.iyi 77
-src/std/quic.iyi 341
+src/std/qpack.iyi 149
+src/std/quic.iyi 105
+src/std/quic_packet.iyi 24
+src/std/quic_params.iyi 42
+src/std/quic_recovery.iyi 149
+src/std/quic_stream.iyi 111
 src/std/random.iyi 79
 src/std/reference_storage.iyi 15
 src/std/regex.iyi 241
@@ -408,7 +412,7 @@ src/std/tar.iyi 134
 src/std/term.iyi 34
 src/std/text.iyi 121
 src/std/time.iyi 434
-src/std/tls.iyi 904
+src/std/tls.iyi 961
 src/std/toml.iyi 262
 src/std/traits.iyi 64
 src/std/tuple.iyi 38

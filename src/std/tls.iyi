@@ -473,10 +473,12 @@ pub struct TlsError
   # ech_required refusal, and nil on any other - and on an ech_required
   # refusal whose server sent none, which turned ECH off for it.
   getter retry_configs : Array(UInt8)?
+  # A QUIC transport error supplied by the link, if one caused the failure.
+  getter quic_code : UInt64?
 
   # *message*, the alert's name after it when there is one: the sentence
   # shows the alert, and the alert is the field, not the sentence.
-  def initialize(message : String, @alert : UInt8? = nil, @timed_out : Bool = false, @cancelled : Bool = false, @retry_configs : Array(UInt8)? = nil)
+  def initialize(message : String, @alert : UInt8? = nil, @timed_out : Bool = false, @cancelled : Bool = false, @retry_configs : Array(UInt8)? = nil, @quic_code : UInt64? = nil)
     @message = (alert = @alert) ? "tls: #{message} (#{TlsBytes.alert_word(alert)})" : "tls: #{message}"
   end
 
@@ -528,6 +530,49 @@ pub enum TlsEarlyData
   # chose another protocol by ALPN than the ticket's, for which section
   # 4.2.10 forbids sending it again unasked. The caller decides.
   Withheld
+end
+
+# QUIC carries TLS handshake messages in CRYPTO streams, not TLS records.
+pub enum TlsQuicLevel
+  Initial   = 0
+  ZeroRtt   = 1
+  Handshake = 2
+  OneRtt    = 3
+end
+
+# A link is owned by one handshake task. Sends queue whole handshake messages;
+# receive flushes those sends and waits for in-order bytes at the requested
+# level. Transport parameters are provisional until the handshake succeeds.
+pub abstract class TlsQuicLink
+  abstract def transport_parameters : Array(UInt8)
+  abstract def peer_transport_parameters(bytes : Array(UInt8)) : TlsError?
+  abstract def send(level : TlsQuicLevel, bytes : Array(UInt8)) : TlsError?
+  abstract def receive(level : TlsQuicLevel, left_ms : Int32?) : Array(UInt8) | TlsError
+  abstract def secret(level : TlsQuicLevel, write : Bool, suite : Int32, secret : Array(UInt8)) : Nil
+end
+
+# The stage-one compiler resolves calls on an abstract type only when it has
+# a concrete subclass, even in programs that never create a QUIC link.
+class TlsQuicUnlinked < TlsQuicLink
+  def transport_parameters : Array(UInt8)
+    raise "QUIC link does not provide transport parameters"
+  end
+
+  def peer_transport_parameters(bytes : Array(UInt8)) : TlsError?
+    TlsError.new("QUIC link cannot receive transport parameters")
+  end
+
+  def send(level : TlsQuicLevel, bytes : Array(UInt8)) : TlsError?
+    TlsError.new("QUIC link cannot send handshake bytes")
+  end
+
+  def receive(level : TlsQuicLevel, left_ms : Int32?) : Array(UInt8) | TlsError
+    TlsError.new("QUIC link cannot receive handshake bytes")
+  end
+
+  def secret(level : TlsQuicLevel, write : Bool, suite : Int32, secret : Array(UInt8)) : Nil
+    raise "QUIC link cannot install traffic secrets"
+  end
 end
 
 # What a connection is checked against and offers.
@@ -1044,6 +1089,13 @@ pub abstract class TlsConnection
   # server, which a client knows by the confirmation in ServerHello.random.
   @ech_accepted : Bool = false
   @socket : IyiSocket
+  @quic : TlsQuicLink? = nil
+  @quic_read : TlsQuicLevel = TlsQuicLevel::Initial
+  @quic_write : TlsQuicLevel = TlsQuicLevel::Initial
+  @quic_code : UInt64 = 0_u64
+  @quic_done : Bool = false
+  @quic_started : Bool = false
+  @quic_parameters : Array(UInt8) = [] of UInt8
   # The other end, for a sentence: "the server" or "the client"; and where
   # a failed read or write was going: the host, or "the client".
   @peer : String
@@ -1177,6 +1229,7 @@ pub abstract class TlsConnection
 
   # Whether this is the server's end.
   abstract def server_side? : Bool
+  abstract def handshake : TlsError?
 
   # Up to *max* bytes the peer sent: "" once it has closed with
   # close_notify. The socket's read timeout bounds the whole call.
@@ -1201,6 +1254,166 @@ pub abstract class TlsConnection
     return nil if @deadline_ns == 0_i64
     left = (@deadline_ns - Time.monotonic_nanoseconds.to_i64) // 1000000_i64
     left > 0_i64 ? left.to_i32 : 0
+  end
+
+  # Complete the handshake on the caller's QUIC link; no TLS records are
+  # produced. The link must flush queued sends after this returns as well.
+  def quic_handshake(timeout_ms : Int32 = HANDSHAKE_TIMEOUT_MS) : TlsError?
+    return TlsError.new("this connection has no QUIC link") unless @quic
+    return TlsError.new("the QUIC handshake was already started") if @quic_started
+    @quic_started = true
+    problem = within(timeout_ms) { handshake }
+    return fail(problem) if problem
+    @quic_done = true
+    nil
+  end
+
+  # Feed post-handshake CRYPTO bytes. Tickets may be fragmented or coalesced.
+  def quic_receive(level : TlsQuicLevel, bytes : Array(UInt8)) : TlsError?
+    return quic_violation("post-handshake CRYPTO at the wrong time or level") unless @quic && @quic_done && level == TlsQuicLevel::OneRtt
+    problem = quic_add(bytes)
+    return problem if problem
+    while true
+      message = take_handshake
+      return message if message.is_a?(TlsError)
+      break unless message
+      return TlsError.new("#{TlsBytes.handshake_name(message[0])} after a QUIC handshake", TlsAlert::UNEXPECTED_MESSAGE) unless message[0] == 4_u8 && !server_side?
+      problem = ticket_received(message)
+      return problem if problem
+    end
+    nil
+  end
+
+  def quic_error_code(error : TlsError) : UInt64
+    return @quic_code if @quic_code != 0_u64
+    code = error.quic_code
+    return code if code
+    alert = error.alert
+    return 0x100_u64 + alert.to_u64 if alert
+    0x01_u64
+  end
+
+  protected def quic_protocols(protocols : Array(String)) : TlsError?
+    return TlsError.new("QUIC requires ALPN", TlsAlert::NO_APPLICATION_PROTOCOL) if protocols.empty?
+    size = 0
+    protocols.each do |protocol|
+      count = protocol.bytesize
+      return TlsError.new("a QUIC ALPN protocol must be 1 to 255 bytes", TlsAlert::ILLEGAL_PARAMETER) if count == 0 || count > 255
+      return TlsError.new("the QUIC ALPN list is too large", TlsAlert::ILLEGAL_PARAMETER) if size > 65532 - count
+      size = size + 1 + count
+    end
+    nil
+  end
+
+  protected def quic_setup(link : TlsQuicLink, protocols : Array(String)) : TlsError?
+    problem = quic_protocols(protocols)
+    return problem if problem
+    parameters = link.transport_parameters
+    return TlsError.new("QUIC transport parameters are too large", TlsAlert::INTERNAL_ERROR) if parameters.size > 65531
+    @quic_parameters = parameters.dup
+    @quic = link
+    nil
+  end
+
+  protected def quic_violation(message : String) : TlsError
+    @quic_code = 0x0a_u64
+    TlsError.new(message)
+  end
+
+  protected def quic_peer(bytes : Array(UInt8)) : TlsError?
+    link = @quic
+    return TlsError.new("this connection has no QUIC link", TlsAlert::INTERNAL_ERROR) unless link
+    problem = link.peer_transport_parameters(bytes)
+    @quic_code = 0x08_u64 if problem
+    problem
+  end
+
+  private def quic_secret(level : TlsQuicLevel, write : Bool, secret : Array(UInt8)) : Nil
+    if link = @quic
+      if write
+        @quic_write = level
+      else
+        @quic_read = level
+      end
+      link.secret(level, write, @suite, secret)
+    end
+    nil
+  end
+
+  # Cap buffered CRYPTO independently of the per-message limit. The link
+  # owns the separate bound on out-of-order CRYPTO.
+  private def quic_add(bytes : Array(UInt8)) : TlsError?
+    if bytes.size > 16 * (MAX_HANDSHAKE + 4) - handshake_left
+      @quic_code = 0x0d_u64
+      return TlsError.new("too many buffered QUIC handshake bytes")
+    end
+    add_handshake(bytes)
+    nil
+  end
+
+  private def quic_message : Array(UInt8) | TlsError
+    link = @quic
+    return TlsError.new("this connection has no QUIC link", TlsAlert::INTERNAL_ERROR) unless link
+    while true
+      message = take_handshake
+      return message if message
+      left = left_ms
+      return TlsError.new("#{@place} took past the time given to the handshake", timed_out: true) if left && left <= 0
+      bytes = link.receive(@quic_read, left)
+      return bytes if bytes.is_a?(TlsError)
+      return TlsError.new("the QUIC link returned no handshake bytes", TlsAlert::INTERNAL_ERROR) if bytes.empty?
+      problem = quic_add(bytes)
+      return problem if problem
+    end
+  end
+
+  private def quic_send(type : UInt8, content : Array(UInt8)) : TlsError?
+    return nil if type == TlsRecords::CHANGE_CIPHER_SPEC || type == TlsRecords::ALERT
+    return TlsError.new("non-handshake data on a QUIC CRYPTO stream", TlsAlert::INTERNAL_ERROR) unless type == TlsRecords::HANDSHAKE
+    link = @quic
+    return TlsError.new("this connection has no QUIC link", TlsAlert::INTERNAL_ERROR) unless link
+    at = 0
+    while at < content.size
+      return TlsError.new("an incomplete outgoing QUIC handshake header", TlsAlert::INTERNAL_ERROR) if content.size - at < 4
+      length = TlsBytes.u24_at(content, at + 1)
+      return TlsError.new("an incomplete or oversized outgoing QUIC handshake", TlsAlert::INTERNAL_ERROR) if length > MAX_HANDSHAKE || length > content.size - at - 4
+      kind = content[at]
+      allowed = case @quic_write
+                when TlsQuicLevel::Initial
+                  kind == 1_u8 || kind == 2_u8
+                when TlsQuicLevel::Handshake
+                  kind == 8_u8 || kind == 11_u8 || kind == 13_u8 || kind == 15_u8 || kind == 20_u8
+                when TlsQuicLevel::OneRtt
+                  kind == 4_u8
+                else
+                  false
+                end
+      return TlsError.new("a handshake message at the wrong QUIC level", TlsAlert::INTERNAL_ERROR) unless allowed
+      if kind == 1_u8
+        parts = TlsEch.parts(content[at, length + 4])
+        return TlsError.new("the QUIC ClientHello is too large or malformed", TlsAlert::INTERNAL_ERROR) unless parts
+        index = parts.index(57)
+        return TlsError.new("the QUIC ClientHello's transport parameters are malformed", TlsAlert::INTERNAL_ERROR) unless index && parts.data(index) == @quic_parameters
+      elsif kind == 8_u8
+        reader = TlsReader.new(content[at + 4, length])
+        extensions = TlsReader.new(reader.bytes(reader.u16))
+        return TlsError.new("the QUIC EncryptedExtensions is too large or malformed", TlsAlert::INTERNAL_ERROR) if reader.short? || !reader.done?
+        found = false
+        until extensions.done?
+          extension = extensions.u16
+          bytes = extensions.bytes(extensions.u16)
+          return TlsError.new("the QUIC EncryptedExtensions is malformed", TlsAlert::INTERNAL_ERROR) if extensions.short?
+          if extension == 57
+            return TlsError.new("the QUIC transport parameters are malformed", TlsAlert::INTERNAL_ERROR) if found || bytes != @quic_parameters
+            found = true
+          end
+        end
+        return TlsError.new("the QUIC transport parameters are missing", TlsAlert::INTERNAL_ERROR) unless found
+      end
+      at = at + 4 + length
+    end
+    return TlsError.new("an empty outgoing QUIC handshake", TlsAlert::INTERNAL_ERROR) if at == 0
+    link.send(@quic_write, content)
   end
 
   private def read_now(max : Int32) : String | TlsError
@@ -1730,6 +1943,7 @@ pub abstract class TlsConnection
   # peer's keys, from protected ones after. ChangeCipherSpec, which a peer
   # may send for middleboxes, is passed over.
   private def handshake_message(plain : Bool) : Array(UInt8) | TlsError
+    return quic_message if @quic
     while true
       message = take_handshake
       return message if message
@@ -1943,6 +2157,7 @@ pub abstract class TlsConnection
   # Handshake messages under the write keys, in records of at most 2^14
   # bytes, written at once: a client's Certificate past 16 KiB is several.
   private def send_flight(content : Array(UInt8)) : TlsError?
+    return quic_send(TlsRecords::HANDSHAKE, content) if @quic
     writer = @writer
     return TlsError.new("no keys to write with") unless writer
     records = [] of UInt8
@@ -1957,6 +2172,7 @@ pub abstract class TlsConnection
   end
 
   private def send_plain(type : UInt8, content : Array(UInt8), first : Bool) : TlsError?
+    return quic_send(type, content) if @quic
     version = first ? 1_u8 : 3_u8
     record = [type, 3_u8, version] + TlsBytes.u16(content.size) + content
     put(record)
@@ -1977,6 +2193,7 @@ pub abstract class TlsConnection
   end
 
   private def send_protected(type : UInt8, content : Array(UInt8)) : TlsError?
+    return quic_send(type, content) if @quic
     writer = @writer
     return TlsError.new("no keys to write with") unless writer
     put(writer.seal(type, content))
@@ -2068,6 +2285,22 @@ pub class TlsClient < TlsConnection
     super(socket, "the server", @host)
   end
 
+  # Prepare a TLS 1.3 client for a QUIC CRYPTO stream.
+  def self.quic(link : TlsQuicLink, host : String, port : Int32, config : TlsConfig = TlsConfig.new, session : TlsSession? = nil) : TlsClient | TlsError
+    return TlsError.new("QUIC requires TLS 1.3", TlsAlert::PROTOCOL_VERSION) unless config.min_version == TlsVersion::TLS13
+    return TlsError.new("ECH over QUIC is not supported") if config.ech_configs
+    return TlsError.new("invalid QUIC port") if port < 1 || port > 65535
+    client = TlsClient.new(IyiSocket.new(-1), host, config, session)
+    problem = client.quic_setup(link, config.alpn)
+    return problem if problem
+    client.quic_port = port
+    client
+  end
+
+  protected def quic_port=(port : Int32) : Int32
+    @port = port
+  end
+
   # *host* in the form RFC 6066 section 3 gives server_name: "the
   # fully qualified DNS hostname", ASCII, "without a trailing dot" - a
   # final dot dropped and a name in Unicode written as its A-labels by
@@ -2130,6 +2363,12 @@ pub class TlsClient < TlsConnection
   # --- The handshake (section 4) ---
 
   def handshake : TlsError?
+    if @quic
+      return TlsError.new("QUIC requires TLS 1.3", TlsAlert::PROTOCOL_VERSION) unless @config.min_version == TlsVersion::TLS13
+      return TlsError.new("ECH over QUIC is not supported") if @config.ech_configs
+      problem = quic_protocols(@config.alpn)
+      return problem if problem
+    end
     name = TlsClient.server_name_for(@host)
     return name if name.is_a?(TlsError)
     @name = name
@@ -2167,10 +2406,10 @@ pub class TlsClient < TlsConnection
     private_key = Random::Secure.random_bytes(32)
     public_key = TlsBytes.of(X25519.public_key(private_key))
     random = Random::Secure.random_bytes(32)
-    session = Random::Secure.random_bytes(32)
+    session = @quic ? [] of UInt8 : Random::Secure.random_bytes(32)
     ephemeral = nil.as(P256PrivateKey | P384PrivateKey | Nil)
     if held = @session
-      @port = @socket.unix? ? 0 : (@socket.remote_port || 0)
+      @port = @socket.unix? ? 0 : (@socket.remote_port || 0) unless @quic
       @made_under = TlsMadeUnder.new(@config)
       @offered = held.take(@host, @port, @config, TlsTime.now_ms)
     end
@@ -2302,6 +2541,7 @@ pub class TlsClient < TlsConnection
     # Section 5.1: the server's keys come next, and handshake messages do
     # not cross a key change, so nothing may follow the ServerHello in its
     # record.
+    return quic_violation("handshake bytes after the ServerHello at the Initial level") if @quic && handshake_left != 0
     return TlsError.new("handshake bytes after the ServerHello in its record", TlsAlert::UNEXPECTED_MESSAGE) unless handshake_left == 0
     @suite = reply.suite
     @cipher_suite = TlsSuites.name(@suite)
@@ -2382,6 +2622,8 @@ pub class TlsClient < TlsConnection
     # Written under from here, should the server's flight be refused: its
     # alert goes under these keys, which the server reads with.
     @writer = TlsRecordCipher.new(@suite, @schedule, client_secret)
+    quic_secret(TlsQuicLevel::Handshake, false, server_secret) if @quic
+    quic_secret(TlsQuicLevel::Handshake, true, client_secret) if @quic
 
     problem = server_flight(server_secret)
     return problem if problem
@@ -2446,6 +2688,8 @@ pub class TlsClient < TlsConnection
     @writer = TlsRecordCipher.new(@suite, @schedule, client_application)
     @read_secret = server_application
     @write_secret = client_application
+    quic_secret(TlsQuicLevel::OneRtt, false, server_application) if @quic
+    quic_secret(TlsQuicLevel::OneRtt, true, client_application) if @quic
     # RFC 9849 section 6.1.6: a handshake on the ClientHelloOuter, done,
     # authenticated the server for the public_name and not the host: it
     # ends with ech_required, under the application keys, before any data,
@@ -2576,6 +2820,8 @@ pub class TlsClient < TlsConnection
       field = TlsReader.new(data)
       early = field.u32
       return TlsError.new("a NewSessionTicket's early_data cut short", TlsAlert::DECODE_ERROR) if field.short? || !field.done?
+      return quic_violation("a QUIC NewSessionTicket with an invalid early_data limit") if @quic && early != 0xFFFFFFFF_i64
+      early = 0_i64 if @quic
     end
     session = @session
     under = @made_under
@@ -2672,6 +2918,7 @@ pub class TlsClient < TlsConnection
       return TlsError.new("the server's Finished does not match the handshake", TlsAlert::DECRYPT_ERROR)
     end
     @transcript = @transcript + message
+    return quic_violation("handshake bytes after the server's Finished at the Handshake level") if @quic && handshake_left != 0
     return TlsError.new("handshake bytes left after the server's Finished", TlsAlert::UNEXPECTED_MESSAGE) unless handshake_left == 0
     nil
   end
@@ -2685,7 +2932,7 @@ pub class TlsClient < TlsConnection
   private def client_hello(random : Array(UInt8), session : Array(UInt8), shares : Array({Int32, Array(UInt8)}), cookie : Array(UInt8)?, prefix : Array(UInt8),
                            ech : Array(UInt8)? = nil) : Array(UInt8)
     tls12 = @config.min_version == TlsVersion::TLS12
-    body = [3_u8, 3_u8] + random + [32_u8] + session
+    body = [3_u8, 3_u8] + random + [session.size.to_u8] + session
     # TLS 1.3's suites, then TLS 1.2's when it is asked for.
     suites = [0x13_u8, 0x01_u8, 0x13_u8, 0x02_u8, 0x13_u8, 0x03_u8]
     TlsSuites::TLS12.each { |suite| suites = suites + TlsBytes.u16(suite) } if tls12
@@ -2732,6 +2979,7 @@ pub class TlsClient < TlsConnection
       extensions = extensions + TlsBytes.extension(11, [1_u8, 0_u8])
     end
     extensions = extensions + TlsBytes.extension(44, TlsBytes.u16(cookie.size) + cookie) if cookie
+    extensions = extensions + TlsBytes.extension(57, @quic_parameters) if @quic
     extensions = extensions + TlsBytes.extension(TlsEch::EXTENSION, ech) if ech
     offered = @offered
     return TlsBytes.message(1, body + TlsBytes.u16(extensions.size) + extensions) unless offered
@@ -2928,6 +3176,11 @@ pub class TlsClient < TlsConnection
       return TlsError.new("EncryptedExtensions cut short", TlsAlert::DECODE_ERROR) if list.short?
       return TlsError.new("extension #{type} twice in EncryptedExtensions", TlsAlert::ILLEGAL_PARAMETER) if seen.has_key?(type)
       seen[type] = true
+      if type == 57 && @quic
+        problem = quic_peer(data)
+        return problem if problem
+        next
+      end
       case type
       when 0
         problem = server_name_ack(data)
@@ -2960,6 +3213,10 @@ pub class TlsClient < TlsConnection
       else
         return TlsError.new("extension #{type} in EncryptedExtensions, which was not offered", TlsAlert::UNSUPPORTED_EXTENSION)
       end
+    end
+    if @quic
+      return TlsError.new("EncryptedExtensions has no QUIC transport parameters", TlsAlert::MISSING_EXTENSION) unless seen.has_key?(57)
+      return TlsError.new("the server did not negotiate ALPN", TlsAlert::NO_APPLICATION_PROTOCOL) unless @alpn_protocol
     end
     nil
   end
@@ -4696,6 +4953,49 @@ pub class TlsServer < TlsConnection
     server
   end
 
+  # Prepare the server using the same identity and configuration as TLS.
+  def self.quic(link : TlsQuicLink, config : TlsServerConfig | TlsFrozenServerConfig) : TlsServer | TlsError
+    socket = IyiSocket.new(-1)
+    server = config.is_a?(TlsFrozenServerConfig) ? config.server(socket) : TlsServer.new(socket, config)
+    problem = server.prepare_quic(link)
+    return problem if problem
+    server
+  end
+
+  protected def prepare_quic(link : TlsQuicLink) : TlsError?
+    return TlsError.new("QUIC requires TLS 1.3", TlsAlert::PROTOCOL_VERSION) unless @config.min_version == TlsVersion::TLS13
+    return TlsError.new("ECH over QUIC is not supported") unless @config.ech_keys.empty?
+    problem = quic_setup(link, @config.alpn)
+    return problem if problem
+    @takes_early = false
+    nil
+  end
+
+  @quic_offer_alpn : Array(String)? = nil
+  @quic_peer_parameters : Array(UInt8)? = nil
+
+  private def quic_offer(hello : Array(UInt8), offer : TlsOffer) : TlsError?
+    return quic_violation("a QUIC ClientHello with a legacy session id") unless offer.session.empty?
+    return TlsError.new("QUIC 0-RTT is not supported", TlsAlert::UNEXPECTED_MESSAGE) if offer.early_data
+    protocols = offer.alpn
+    return TlsError.new("the client did not negotiate ALPN", TlsAlert::NO_APPLICATION_PROTOCOL) unless protocols && choose_alpn(protocols)
+    parts = TlsEch.parts(hello)
+    return TlsError.new("a malformed QUIC ClientHello", TlsAlert::DECODE_ERROR) unless parts
+    index = parts.index(57)
+    return TlsError.new("the ClientHello has no QUIC transport parameters", TlsAlert::MISSING_EXTENSION) unless index
+    parameters = parts.data(index)
+    if previous = @quic_peer_parameters
+      return TlsError.new("QUIC transport parameters changed after HelloRetryRequest", TlsAlert::ILLEGAL_PARAMETER) unless previous == parameters
+      return TlsError.new("ALPN changed after HelloRetryRequest", TlsAlert::ILLEGAL_PARAMETER) unless @quic_offer_alpn == protocols
+      return nil
+    end
+    problem = quic_peer(parameters)
+    return problem if problem
+    @quic_peer_parameters = parameters
+    @quic_offer_alpn = protocols
+    nil
+  end
+
   protected def takes_early=(takes : Bool) : Bool
     @takes_early = takes
   end
@@ -4734,6 +5034,12 @@ pub class TlsServer < TlsConnection
 
   # The handshake, or why it failed - the client sent that alert first.
   def handshake : TlsError?
+    if @quic
+      return TlsError.new("QUIC requires TLS 1.3", TlsAlert::PROTOCOL_VERSION) unless @config.min_version == TlsVersion::TLS13
+      return TlsError.new("ECH over QUIC is not supported") unless @config.ech_keys.empty?
+      problem = quic_protocols(@config.alpn)
+      return problem if problem
+    end
     problem = shake
     fail(problem) if problem
     problem
@@ -4887,6 +5193,10 @@ pub class TlsServer < TlsConnection
     # A client that offers TLS 1.2 and not 1.3, to a server told to speak
     # 1.2: that handshake from here.
     return handshake12(hello, offer) if offer.is_a?(TlsOffer12)
+    if @quic
+      problem = quic_offer(hello, offer)
+      return problem if problem
+    end
     @early_left = EARLY_ALLOWANCE if offer.early_data
     # Offered, and passed over unless it is taken below.
     @early_declined = offer.early_data
@@ -4943,10 +5253,15 @@ pub class TlsServer < TlsConnection
       return TlsError.new("a second ClientHello that leaves out the suite chosen", TlsAlert::ILLEGAL_PARAMETER) unless again.suites.includes?(@suite)
       return TlsError.new("a second ClientHello offering early data", TlsAlert::ILLEGAL_PARAMETER) if again.early_data
       @transcript = @transcript + hello
+      if @quic
+        problem = quic_offer(hello, again)
+        return problem if problem
+      end
       offer = again
     end
     # Section 5.1: the client's keys come next, so nothing may follow its
     # last ClientHello in that record.
+    return quic_violation("handshake bytes after the ClientHello at the Initial level") if @quic && handshake_left != 0
     return TlsError.new("handshake bytes after the ClientHello in its record", TlsAlert::UNEXPECTED_MESSAGE) unless handshake_left == 0
     peer = offer.share(group)
     return TlsError.new("no #{group_name(group)} share", TlsAlert::ILLEGAL_PARAMETER) unless peer
@@ -5029,6 +5344,8 @@ pub class TlsServer < TlsConnection
     server_secret = @schedule.derive_secret(handshake_secret, "s hs traffic", @transcript)
     @writer = TlsRecordCipher.new(@suite, @schedule, server_secret)
     @reader = TlsRecordCipher.new(@suite, @schedule, client_secret)
+    quic_secret(TlsQuicLevel::Handshake, true, server_secret) if @quic
+    quic_secret(TlsQuicLevel::Handshake, false, client_secret) if @quic
 
     # EncryptedExtensions, Certificate, CertificateVerify and Finished, in
     # as few records as hold them; in a resumption, EncryptedExtensions
@@ -5063,6 +5380,7 @@ pub class TlsServer < TlsConnection
     # reads it.
     @writer = TlsRecordCipher.new(@suite, @schedule, server_application)
     @write_secret = server_application
+    quic_secret(TlsQuicLevel::OneRtt, true, server_application) if @quic
     if early = early_secret
       # The early data is read as the program asks (`read_early`), and
       # the client's Finished after it (`finish`).
@@ -5093,6 +5411,7 @@ pub class TlsServer < TlsConnection
     unless Subtle.constant_time_compare(message[4, message.size - 4], expected)
       return TlsError.new("the client's Finished does not match the handshake", TlsAlert::DECRYPT_ERROR)
     end
+    return quic_violation("handshake bytes after the client's Finished at the Handshake level") if @quic && handshake_left != 0
     return TlsError.new("handshake bytes left after the client's Finished", TlsAlert::UNEXPECTED_MESSAGE) unless handshake_left == 0
     @handshaking = false
     @early_left = 0
@@ -5101,6 +5420,7 @@ pub class TlsServer < TlsConnection
 
     @reader = TlsRecordCipher.new(@suite, @schedule, @client_application)
     @read_secret = @client_application
+    quic_secret(TlsQuicLevel::OneRtt, false, @client_application) if @quic
     send_tickets
   end
 
@@ -5657,6 +5977,7 @@ pub class TlsServer < TlsConnection
   # section 7.1) - those whose `retry` is set.
   private def encrypted_extensions : Array(UInt8)
     extensions = alpn_answer
+    extensions = extensions + TlsBytes.extension(57, @quic_parameters) if @quic
     extensions = extensions + TlsBytes.extension(42, [] of UInt8) if @early_taken
     if @ech_rejected && (configs = @config.ech_config_list)
       extensions = extensions + TlsBytes.extension(TlsEch::EXTENSION, configs)

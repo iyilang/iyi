@@ -15,6 +15,32 @@
 
 ### Added
 
+- **QUIC connection building blocks.** Separate modules encode and validate
+  transport parameters and packet headers, track acknowledgments and loss,
+  and buffer streams with flow control. Packet keys can advance to a new
+  key phase. These modules do not yet make a UDP connection or implement
+  HTTP/3. Recovery does not retain descriptors for packets acknowledged
+  after they were declared lost, or timestamps for ACK-only packets.
+
+- **A QUIC transport can drive the TLS 1.3 handshake without TLS records.**
+  `TlsClient.quic` and `TlsServer.quic` use a `TlsQuicLink` to exchange
+  handshake bytes and traffic secrets by encryption level. QUIC requires
+  ALPN and exchanges transport parameters in extension 57. ECH and 0-RTT
+  are refused on this interface; the caller owns QUIC packet transport.
+
+- **QUIC version 1 primitives (RFC 9000 and RFC 9001).** `std/quic`
+  provides variable-length integers, packet numbers, transport frames,
+  Initial key derivation, Retry integrity, and AES-GCM or ChaCha20-Poly1305
+  packet and header protection. QUIC connection state and HTTP/3 framing
+  remain to be implemented. The exercise checks RFC packet vectors and can
+  compare packet protection against `aioquic`.
+
+- **QPACK field compression (RFC 9204).** `std/qpack` encodes and decodes
+  field sections, dynamic-table instructions and decoder feedback, including
+  blocked streams and HPACK Huffman coding. QUIC transport and HTTP/3
+  framing remain separate. The exercise checks the RFC Appendix B exchanges
+  and refusals, and can compare both directions with `pylsqpack`.
+
 - **An x86_64 Linux program the native backend builds may call a small C
   subset, still with no libc** (decided by the owner, 2026-12-01).
   `src/compiler/native/rt/libc_linux_x86_64.ir` holds `exit`, `malloc`,
@@ -1987,6 +2013,11 @@
   which both formatters leave as written.
 
 ### Fixed
+
+- **The reach-verdict cache retains entries for the expanded std library.**
+  Its rotation budget now covers 16 modules per build instead of 12; 14
+  modules currently carry `@[SafeReach]` claims. The cache rotation exercise
+  checks the same bound.
 
 - **A float converted to a 128-bit integer links under MSVC.** LLVM lowers
   `fptosi`/`fptoui` to i128, and the saturating form it expands around

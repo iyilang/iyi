@@ -42,6 +42,7 @@ bench/fixtures/lowty_class_layout.iyi
 bench/fixtures/lowty_enums.iyi
 bench/fixtures/lowty_unions.iyi
 bench/fixtures/lowtyid_generic.iyi
+bench/fixtures/quic_tls_interop.iyi
 bench/fixtures/spawnshare_corpus.iyi
 bench/selfhost_ast_exercise.iyi
 bench/selfhost_ir_fold_exercise.iyi

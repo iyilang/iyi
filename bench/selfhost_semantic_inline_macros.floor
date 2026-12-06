@@ -396,8 +396,12 @@ src/std/png.iyi 117
 src/std/process.iyi 149
 src/std/process.iyi@linux 156
 src/std/process.iyi@windows 152
-src/std/qpack.iyi 91
-src/std/quic.iyi 384
+src/std/qpack.iyi 125
+src/std/quic.iyi 85
+src/std/quic_packet.iyi 25
+src/std/quic_params.iyi 52
+src/std/quic_recovery.iyi 134
+src/std/quic_stream.iyi 106
 src/std/random.iyi 67
 src/std/random.iyi@linux 69
 src/std/reference_storage.iyi 13
@@ -434,7 +438,7 @@ src/std/text.iyi 102
 src/std/time.iyi 360
 src/std/time.iyi@darwin 362
 src/std/time.iyi@windows 367
-src/std/tls.iyi 664
+src/std/tls.iyi 699
 src/std/toml.iyi 211
 src/std/traits.iyi 115
 src/std/tuple.iyi 32

@@ -1,0 +1,607 @@
+module bench/std_qpack_exercise
+
+import std/slice::{Bytes}
+import std/random::{Random}
+import std/hpack::{Integer, Huffman, HpackError}
+import std/qpack::{HeaderField, IndexingMode, StaticTable, QpackError, Blocked, DecodedSection, Decoder, Encoder}
+
+def check(condition : Bool, message : String) : Nil
+  raise "ASSERTION FAILED: #{message}" unless condition
+end
+
+def hex_digit(c : UInt8) : Int32
+  if c >= 48_u8 && c <= 57_u8
+    c.to_i32 - 48
+  elsif c >= 97_u8 && c <= 102_u8
+    c.to_i32 - 87
+  elsif c >= 65_u8 && c <= 70_u8
+    c.to_i32 - 55
+  else
+    raise "invalid hex digit"
+  end
+end
+
+def hex(text : String) : Bytes
+  buffer = [] of UInt8
+  high = -1
+  i = 0
+  while i < text.bytesize
+    c = text.byte_at(i)
+    unless c == 32_u8 || c == 10_u8 || c == 9_u8
+      n = hex_digit(c)
+      if high < 0
+        high = n
+      else
+        buffer << (high * 16 + n).to_u8
+        high = -1
+      end
+    end
+    i = i + 1
+  end
+  raise "odd hex length" unless high == -1
+  Bytes.new(buffer.size) { |j| buffer[j] }
+end
+
+def part(data : Bytes, start : Int32, count : Int32) : Bytes
+  Bytes.new(count) { |i| data[start + i] }
+end
+
+def compare_bytes(expected : Bytes, actual : Bytes, label : String) : Nil
+  check(expected.size == actual.size, "#{label}: byte count expected #{expected.size}, got #{actual.size}")
+  i = 0
+  while i < expected.size
+    check(expected[i] == actual[i], "#{label}: byte #{i} expected #{expected[i]}, got #{actual[i]}")
+    i = i + 1
+  end
+end
+
+def compare_fields(expected : Array(HeaderField), actual : Array(HeaderField), label : String) : Nil
+  check(expected.size == actual.size, "#{label}: field count expected #{expected.size}, got #{actual.size}")
+  i = 0
+  while i < expected.size
+    check(expected[i].name == actual[i].name, "#{label}: field #{i} name")
+    check(expected[i].value == actual[i].value, "#{label}: field #{i} value")
+    check(expected[i].never_indexed == actual[i].never_indexed, "#{label}: field #{i} N bit")
+    i = i + 1
+  end
+end
+
+def decoded(result : Array(HeaderField) | Blocked | QpackError, expected : Array(HeaderField), label : String) : Nil
+  if result.is_a?(QpackError)
+    raise "ASSERTION FAILED: #{label}: error #{result.code}: #{result.message}"
+  elsif result.is_a?(Blocked)
+    raise "ASSERTION FAILED: #{label}: blocked at #{result.required_insert_count}"
+  end
+  compare_fields(expected, result, label)
+end
+
+def section_error(result : Array(HeaderField) | Blocked | QpackError, stream_error : Bool, label : String) : Nil
+  raise "ASSERTION FAILED: #{label}: accepted" unless result.is_a?(QpackError)
+  check(result.code == 0x200_u64, "#{label}: error code")
+  check(result.stream_error == stream_error, "#{label}: error scope")
+end
+
+def blocked(result : Array(HeaderField) | Blocked | QpackError, ric : UInt64, label : String) : Nil
+  raise "ASSERTION FAILED: #{label}: section did not block" unless result.is_a?(Blocked)
+  check(result.required_insert_count == ric, "#{label}: required insert count")
+end
+
+def feed_ok(decoder : Decoder, data : Bytes, label : String) : Array(DecodedSection)
+  result = decoder.feed_encoder_stream(data)
+  if result.is_a?(QpackError)
+    raise "ASSERTION FAILED: #{label}: encoder stream error #{result.code}: #{result.message}"
+  end
+  result
+end
+
+def feed_error(decoder : Decoder, data : Bytes, label : String) : Nil
+  result = decoder.feed_encoder_stream(data)
+  raise "ASSERTION FAILED: #{label}: accepted" unless result.is_a?(QpackError)
+  check(result.code == 0x201_u64 && !result.stream_error, "#{label}: error code or scope")
+end
+
+def feedback_ok(encoder : Encoder, data : Bytes, label : String) : Nil
+  result = encoder.feed_decoder_stream(data)
+  if result.is_a?(QpackError)
+    raise "ASSERTION FAILED: #{label}: decoder stream error #{result.code}: #{result.message}"
+  end
+end
+
+def feedback_error(encoder : Encoder, data : Bytes, label : String) : Nil
+  result = encoder.feed_decoder_stream(data)
+  raise "ASSERTION FAILED: #{label}: accepted" unless result.is_a?(QpackError)
+  check(result.code == 0x202_u64 && !result.stream_error, "#{label}: error code or scope")
+end
+
+def settings_ok(encoder : Encoder, capacity : UInt64, streams : UInt64) : Nil
+  result = encoder.apply_peer_settings(capacity, streams)
+  raise "ASSERTION FAILED: peer settings: #{result.message}" if result.is_a?(QpackError)
+end
+
+def dynamic_field(table : Std::Qpack::DynamicTable, index : UInt64, name : String, value : String, label : String) : Nil
+  item = table.get(index)
+  raise "ASSERTION FAILED: #{label}: missing entry" if item.nil?
+  check(item.name == name && item.value == value, label)
+end
+
+def b1 : Bytes
+  hex("00 00 51 0b 2f696e6465782e68746d6c")
+end
+
+def b2_stream : Bytes
+  hex("3f bd 01 c0 0f 7777772e6578616d706c652e636f6d c1 0c 2f73616d706c652f70617468")
+end
+
+def b3_stream : Bytes
+  hex("4a 637573746f6d2d6b6579 0c 637573746f6d2d76616c7565")
+end
+
+def b5_stream : Bytes
+  hex("81 0d 637573746f6d2d76616c756532")
+end
+
+def b2_fields : Array(HeaderField)
+  [HeaderField.new(":authority", "www.example.com"), HeaderField.new(":path", "/sample/path")]
+end
+
+def fresh_b2 : Decoder
+  decoder = Decoder.new(220_u64, 1_u64)
+  check(feed_ok(decoder, b2_stream, "B.2 setup").size == 0, "B.2 setup no sections")
+  decoder
+end
+
+def tiny_insert(i : Int32) : Bytes
+  Bytes.new(4) { |n| n == 0 ? 0x42_u8 : (n == 1 ? 0x6e_u8 : (n == 2 ? (48 + i).to_u8 : 0_u8)) }
+end
+
+puts "== primitives: N-bit prefix strings and 62-bit integers"
+max62 = 4611686018427387903_u64
+integer = Integer.encode(max62, 5)
+compare_bytes(hex("1f e0 ff ff ff ff ff ff ff 3f"), integer, "62-bit integer wire")
+int_result = Integer.decode(integer, 0, 5)
+raise "ASSERTION FAILED: 62-bit integer decoding" if int_result.is_a?(HpackError)
+check(int_result[0] == max62 && int_result[1] == integer.size, "62-bit integer value")
+
+huff_wire = hex("00 00 50 8c f1 e3 c2 e5 f2 3a 6b a0 ab 90 f4 ff")
+huff_fields = [HeaderField.new(":authority", "www.example.com", IndexingMode::WithoutIndexing)]
+huff_enc = Encoder.new(0_u64, true)
+compare_bytes(huff_wire, huff_enc.encode(0_u64, huff_fields), "Huffman literal wire")
+decoded(Decoder.new.decode_section(0_u64, huff_wire), huff_fields, "Huffman literal decode")
+section_error(Decoder.new.decode_section(0_u64, hex("00 00 50 81 00")), false, "invalid Huffman padding refused")
+
+puts "== static table (Appendix A, 99 entries)"
+check(StaticTable.size == 99, "static table size is 99")
+hash = 0_i64
+length = 0
+idx = 0
+while idx < 99
+  item = StaticTable.get(idx.to_u64)
+  raise "ASSERTION FAILED: static table row #{idx} missing" if item.nil?
+  row = "#{idx}\t#{item.name}\t#{item.value}\n"
+  j = 0
+  while j < row.bytesize
+    hash = (hash * 31_i64 + row.byte_at(j).to_i64) % 2147483647_i64
+    length = length + 1
+    j = j + 1
+  end
+  match = StaticTable.find(item.name, item.value)
+  check(match[1], "static exact lookup #{idx}")
+  found = StaticTable.get(match[0].to_u64)
+  raise "ASSERTION FAILED: static find result missing" if found.nil?
+  check(found.name == item.name && found.value == item.value, "static exact lookup value #{idx}")
+  idx = idx + 1
+end
+check(length == 2511 && hash == 2132392793_i64, "static table RFC fingerprint")
+check(StaticTable.get(99_u64).nil?, "static index 99 absent")
+check(StaticTable.find(":authority", "")[0] == 0, "static index zero found")
+check(StaticTable.find(":path", "different")[0] == 1 && !StaticTable.find(":path", "different")[1], "lowest static name reference")
+check(StaticTable.find("x-qpack-absent", "")[0] == -1, "missing static name")
+
+puts "== Appendix B, decoder side"
+dec = Decoder.new(220_u64, 1_u64)
+decoded(dec.decode_section(0_u64, b1), [HeaderField.new(":path", "/index.html")], "B.1 decode")
+compare_bytes(hex(""), dec.take_decoder_stream, "B.1 feedback")
+check(feed_ok(dec, b2_stream, "B.2 stream").size == 0, "B.2 no blocked sections")
+check(dec.table.size == 106_u64, "B.2 table size")
+decoded(dec.decode_section(4_u64, hex("03 81 10 11")), b2_fields, "B.2 decode")
+compare_bytes(hex("84"), dec.take_decoder_stream, "B.2 decoder stream")
+feed_ok(dec, b3_stream, "B.3 stream")
+check(dec.table.size == 160_u64, "B.3 table size")
+compare_bytes(hex("01"), dec.take_decoder_stream, "B.3 increment")
+blocked(dec.decode_section(8_u64, hex("05 00 80 c1 81")), 4_u64, "B.4 delayed duplicate")
+dec.cancel_stream(8_u64)
+compare_bytes(hex("48"), dec.take_decoder_stream, "B.4 cancellation")
+feed_ok(dec, hex("02"), "B.4 duplicate")
+check(dec.table.size == 217_u64, "B.4 table size")
+feed_ok(dec, b5_stream, "B.5 stream")
+check(dec.table.size == 215_u64 && dec.table.dropped == 1_u64 && dec.table.get(0_u64).nil?, "B.5 eviction")
+dynamic_field(dec.table, 4_u64, "custom-key", "custom-value2", "B.5 inserted entry")
+compare_bytes(hex("02"), dec.take_decoder_stream, "B.5 increment")
+
+puts "== Appendix B, encoder side"
+enc = Encoder.new(220_u64, false)
+compare_bytes(b1, enc.encode(0_u64, [HeaderField.new(":path", "/index.html")]), "B.1 encoder section")
+compare_bytes(hex(""), enc.take_encoder_stream, "B.1 encoder stream")
+settings_ok(enc, 220_u64, 1_u64)
+compare_bytes(hex("03 81 10 11"), enc.encode(4_u64, b2_fields), "B.2 encoder section")
+compare_bytes(b2_stream, enc.take_encoder_stream, "B.2 encoder stream")
+check(enc.references(0_u64) == 1 && enc.references(1_u64) == 1 && enc.known_received_count == 0_u64, "B.2 references")
+feedback_ok(enc, hex("84"), "B.2 ack")
+check(enc.references(0_u64) == 0 && enc.references(1_u64) == 0 && enc.known_received_count == 2_u64, "B.2 ack releases references")
+check(enc.insert(HeaderField.new("custom-key", "custom-value")) == 2_u64, "B.3 insert")
+compare_bytes(b3_stream, enc.take_encoder_stream, "B.3 encoder stream")
+feedback_ok(enc, hex("01"), "B.3 increment")
+check(enc.duplicate(0_u64) == 3_u64, "B.4 duplicate")
+compare_bytes(hex("02"), enc.take_encoder_stream, "B.4 duplicate wire")
+b4_fields = [HeaderField.new(":authority", "www.example.com"), HeaderField.new(":path", "/"), HeaderField.new("custom-key", "custom-value")]
+compare_bytes(hex("05 00 80 c1 81"), enc.encode(8_u64, b4_fields), "B.4 encoder section")
+check(enc.blocked_streams == 1, "B.4 blocked stream")
+feedback_ok(enc, hex("48"), "B.4 cancellation")
+check(enc.references(2_u64) == 0 && enc.references(3_u64) == 0 && enc.blocked_streams == 0, "B.4 cancellation releases references")
+check(enc.insert(HeaderField.new("custom-key", "custom-value2")) == 4_u64, "B.5 insert")
+compare_bytes(b5_stream, enc.take_encoder_stream, "B.5 encoder stream")
+check(enc.table.size == 215_u64 && enc.table.dropped == 1_u64, "B.5 encoder table")
+
+puts "== required insert count wraps (4.5.1.1)"
+wrap = Decoder.new(100_u64)
+feed_ok(wrap, hex("3f 45"), "wrap capacity")
+i = 0
+while i < 10
+  feed_ok(wrap, tiny_insert(i), "wrap insert")
+  i = i + 1
+end
+check(wrap.insert_count == 10_u64 && wrap.table.dropped == 8_u64 && wrap.table.size == 68_u64, "wrap table state")
+decoded(wrap.decode_section(0_u64, hex("04 00 80")), [HeaderField.new("n8", "")], "encoded 4 after 10 inserts is 9")
+decoded(wrap.decode_section(4_u64, hex("04 01 81")), [HeaderField.new("n8", "")], "wrapped count with later Base")
+invalid_prefixes = [hex("01 00"), hex("05 00"), hex("07 00"), hex("00 80")]
+i = 0
+while i < invalid_prefixes.size
+  section_error(Decoder.new(100_u64).decode_section(0_u64, invalid_prefixes[i]), false, "invalid RIC #{i}")
+  i = i + 1
+end
+section_error(Decoder.new(31_u64).decode_section(0_u64, hex("01 00")), false, "zero MaxEntries refused")
+wrap_enc = Encoder.new(100_u64, false)
+settings_ok(wrap_enc, 100_u64, 0_u64)
+check(wrap_enc.insert(HeaderField.new("n0", "")) == 0_u64, "wrap encoder n0")
+check(wrap_enc.insert(HeaderField.new("n1", "")) == 1_u64, "wrap encoder n1")
+wrap_enc.take_encoder_stream
+check(wrap_enc.insert(HeaderField.new("n2", "")).nil?, "insert refused while n0 is unacknowledged")
+compare_bytes(hex(""), wrap_enc.take_encoder_stream, "refused insert emits no instruction")
+feedback_ok(wrap_enc, hex("02"), "ack first two wrap inserts")
+i = 2
+while i < 10
+  check(wrap_enc.insert(HeaderField.new("n#{i}", "")) == i.to_u64, "wrap encoder insert #{i}")
+  feedback_ok(wrap_enc, hex("01"), "wrap encoder increment #{i}")
+  i = i + 1
+end
+compare_bytes(hex("04 01 81"), wrap_enc.encode(0_u64, [HeaderField.new("n8", "")]), "encoder wrapped RIC")
+peer_wrap = Encoder.new(100_u64, false)
+settings_ok(peer_wrap, 4096_u64, 0_u64)
+i = 0
+while i < 10
+  check(peer_wrap.insert(HeaderField.new("n#{i}", "")) == i.to_u64, "peer maximum insert #{i}")
+  feedback_ok(peer_wrap, hex("01"), "peer maximum increment #{i}")
+  i = i + 1
+end
+compare_bytes(hex("0a 01 81"), peer_wrap.encode(0_u64, [HeaderField.new("n8", "")]), "MaxEntries comes from the peer's maximum")
+peer_decoder = Decoder.new(4096_u64)
+feed_ok(peer_decoder, peer_wrap.take_encoder_stream, "peer maximum encoder stream")
+decoded(peer_decoder.decode_section(0_u64, hex("0a 01 81")), [HeaderField.new("n8", "")], "peer maximum decoder reconstructs RIC")
+
+puts "== Base, post-Base and invalid references"
+invalid_refs = [hex("02 01 80"), hex("03 81 12"), hex("03 00 82"), hex("03 82"), hex("00 00 ff 24"), hex("03 81 10 51"), hex("")]
+i = 0
+while i < invalid_refs.size
+  bad = fresh_b2
+  section_error(bad.decode_section(12_u64, invalid_refs[i]), false, "invalid reference #{i}")
+  i = i + 1
+end
+section_error(fresh_b2.decode_section(12_u64, hex("03 82")), false, "S=1 with RIC <= Delta Base is refused")
+overflow_int = Integer.encode(18446744073709551615_u64, 7)
+overflow_section = Bytes.new(1 + overflow_int.size) { |n| n == 0 ? 0x03_u8 : overflow_int[n - 1] }
+section_error(fresh_b2.decode_section(12_u64, overflow_section), true, "Base overflow is stream scoped")
+ack_without_ref = fresh_b2
+decoded(ack_without_ref.decode_section(12_u64, hex("03 00 c1")), [HeaderField.new(":path", "/")], "nonzero RIC without references")
+compare_bytes(hex("8c"), ack_without_ref.take_decoder_stream, "nonzero RIC still acknowledged")
+
+puts "== fragmented encoder and decoder streams"
+all_enc_stream = hex("3f bd 01 c0 0f 7777772e6578616d706c652e636f6d c1 0c 2f73616d706c652f70617468 4a 637573746f6d2d6b6579 0c 637573746f6d2d76616c7565 02 81 0d 637573746f6d2d76616c756532")
+split = 0
+while split <= all_enc_stream.size
+  fragment_dec = Decoder.new(220_u64, 1_u64)
+  feed_ok(fragment_dec, part(all_enc_stream, 0, split), "encoder stream prefix #{split}")
+  feed_ok(fragment_dec, part(all_enc_stream, split, all_enc_stream.size - split), "encoder stream suffix #{split}")
+  check(fragment_dec.insert_count == 5_u64 && fragment_dec.table.dropped == 1_u64 && fragment_dec.table.size == 215_u64, "every split of the Appendix B encoder stream")
+  dynamic_field(fragment_dec.table, 4_u64, "custom-key", "custom-value2", "split stream entry")
+  split = split + 1
+end
+fragment_dec = Decoder.new(220_u64, 1_u64)
+i = 0
+while i < all_enc_stream.size
+  feed_ok(fragment_dec, part(all_enc_stream, i, 1), "bytewise encoder stream")
+  i = i + 1
+end
+check(fragment_dec.table.size == 215_u64 && fragment_dec.insert_count == 5_u64, "bytewise encoder stream state")
+atomic = Decoder.new(220_u64)
+feed_ok(atomic, hex("3f"), "partial capacity first")
+check(atomic.table.capacity == 0_u64, "partial capacity has no effect")
+feed_ok(atomic, hex("bd"), "partial capacity second")
+check(atomic.table.capacity == 0_u64, "partial capacity still has no effect")
+feed_ok(atomic, hex("01 c0 0f 77 77"), "partial insert")
+check(atomic.table.capacity == 220_u64 && atomic.insert_count == 0_u64, "partial insert is atomic")
+compare_bytes(hex(""), atomic.take_decoder_stream, "partial insert gives no feedback")
+
+split = 0
+ack_wire = hex("ff 49")
+while split <= ack_wire.size
+  f = Encoder.new(220_u64, false)
+  settings_ok(f, 220_u64, 1_u64)
+  f.encode(200_u64, [HeaderField.new("x-fragment", "v")])
+  feedback_ok(f, part(ack_wire, 0, split), "ack prefix")
+  if split < ack_wire.size
+    check(f.outstanding_sections == 1, "partial ack has no effect")
+  end
+  feedback_ok(f, part(ack_wire, split, ack_wire.size - split), "ack suffix")
+  check(f.outstanding_sections == 0 && f.known_received_count == 1_u64, "every split of section acknowledgment")
+  split = split + 1
+end
+split = 0
+cancel_wire = hex("7f 89 01")
+while split <= cancel_wire.size
+  f = Encoder.new(220_u64, false)
+  settings_ok(f, 220_u64, 1_u64)
+  f.encode(200_u64, [HeaderField.new("x-fragment", "v")])
+  feedback_ok(f, part(cancel_wire, 0, split), "cancellation prefix")
+  if split < cancel_wire.size
+    check(f.outstanding_sections == 1, "partial cancellation has no effect")
+  end
+  feedback_ok(f, part(cancel_wire, split, cancel_wire.size - split), "cancellation suffix")
+  check(f.outstanding_sections == 0 && f.references(0_u64) == 0, "every split of cancellation")
+  split = split + 1
+end
+split = 0
+increment_wire = hex("3f 07")
+while split <= increment_wire.size
+  f = Encoder.new(4096_u64, false)
+  settings_ok(f, 4096_u64, 0_u64)
+  i = 0
+  while i < 70
+    check(!f.insert(HeaderField.new("n", "")).nil?, "increment setup insert")
+    i = i + 1
+  end
+  feedback_ok(f, part(increment_wire, 0, split), "increment prefix")
+  if split < increment_wire.size
+    check(f.known_received_count == 0_u64, "partial increment has no effect")
+  end
+  feedback_ok(f, part(increment_wire, split, increment_wire.size - split), "increment suffix")
+  check(f.known_received_count == 70_u64, "every split of insert count increment")
+  split = split + 1
+end
+long_feedback = Encoder.new(220_u64, false)
+feedback_ok(long_feedback, hex("ff 80 80 80 80 80 80 80 80 80"), "short decoder integer")
+feedback_error(long_feedback, hex("80"), "overlong decoder integer")
+long_instruction = Decoder.new(220_u64)
+feed_ok(long_instruction, hex("3f 80 80 80 80 80 80 80 80 80"), "short encoder integer")
+feed_error(long_instruction, hex("80"), "overlong encoder integer")
+
+puts "== blocked streams"
+one = Decoder.new(220_u64, 1_u64)
+blocked(one.decode_section(4_u64, hex("03 81 10 11")), 2_u64, "first blocked section")
+section_error(one.decode_section(8_u64, hex("03 81 10 11")), false, "a second blocked stream past the limit is refused")
+one.cancel_stream(4_u64)
+compare_bytes(hex("44"), one.take_decoder_stream, "cancel blocked stream")
+blocked(one.decode_section(8_u64, hex("03 81 10 11")), 2_u64, "blocking slot released")
+no_table = Decoder.new
+no_table.cancel_stream(4_u64)
+compare_bytes(hex(""), no_table.take_decoder_stream, "zero capacity cancellation omitted")
+unseen = Decoder.new(220_u64, 1_u64)
+unseen.cancel_stream(16_u64)
+compare_bytes(hex("50"), unseen.take_decoder_stream, "cancel stream whose section has not arrived")
+two = Decoder.new(220_u64, 2_u64)
+blocked(two.decode_section(4_u64, hex("03 81 10 11")), 2_u64, "first queued stream")
+blocked(two.decode_section(8_u64, hex("03 81 10 11")), 2_u64, "second queued stream")
+ready = feed_ok(two, b2_stream, "unblock both streams")
+check(ready.size == 2 && ready[0].stream_id == 4_u64 && ready[1].stream_id == 8_u64, "blocked sections resume in arrival order")
+r0 = ready[0].result
+r1 = ready[1].result
+raise "ASSERTION FAILED: blocked section errors" if r0.is_a?(QpackError) || r1.is_a?(QpackError)
+compare_fields(b2_fields, r0, "first unblocked fields")
+compare_fields(b2_fields, r1, "second unblocked fields")
+compare_bytes(hex("84 88"), two.take_decoder_stream, "acks for unblocked sections")
+copy_dec = Decoder.new(220_u64, 1_u64)
+mutable_section = hex("03 81 10 11")
+blocked(copy_dec.decode_section(4_u64, mutable_section), 2_u64, "copy blocked section")
+mutable_section[2] = 0xff_u8
+copied = feed_ok(copy_dec, b2_stream, "unblock copied section")
+check(copied.size == 1, "copied section unblocked")
+copied_result = copied[0].result
+raise "ASSERTION FAILED: blocked section buffer was retained" if copied_result.is_a?(QpackError)
+compare_fields(b2_fields, copied_result, "blocked section owns its bytes")
+
+puts "== eviction, references and capacity"
+evict = Encoder.new(100_u64, false)
+settings_ok(evict, 100_u64, 1_u64)
+check(evict.insert(HeaderField.new("n0", "")) == 0_u64 && evict.insert(HeaderField.new("n1", "")) == 1_u64, "eviction setup")
+check(evict.insert(HeaderField.new("n2", "")).nil?, "insert refused while n0 is unacknowledged")
+feedback_ok(evict, hex("02"), "eviction insert count")
+check(evict.insert(HeaderField.new("n2", "")) == 2_u64, "n2 insert after increment")
+compare_bytes(hex("04 00 80"), evict.encode(4_u64, [HeaderField.new("n2", "")]), "eviction section")
+check(!evict.set_capacity(0_u64), "referenced entry prevents shrinking")
+feedback_ok(evict, hex("84"), "eviction ack")
+check(evict.set_capacity(0_u64) && evict.table.length == 0, "acknowledged entry permits shrinking")
+wire_after_shrink = evict.take_encoder_stream
+check(wire_after_shrink[wire_after_shrink.size - 1] == 0x20_u8, "capacity zero wire")
+name_evict = Decoder.new(100_u64)
+feed_ok(name_evict, hex("3f 45 42 6e30 00 42 6e31 00 81 01 76"), "capture evicted name")
+dynamic_field(name_evict.table, 1_u64, "n1", "", "name reference preserves n1")
+dynamic_field(name_evict.table, 2_u64, "n0", "v", "an insert naming the entry it evicts")
+check(name_evict.table.get(0_u64).nil?, "old name source evicted")
+
+puts "== encoder blocking budget"
+no_block = Encoder.new(220_u64, false)
+settings_ok(no_block, 220_u64, 0_u64)
+compare_bytes(hex("00 00 50 0f 7777772e6578616d706c652e636f6d 51 0c 2f73616d706c652f70617468"), no_block.encode(4_u64, b2_fields), "peer blocked 0: no unacknowledged reference")
+compare_bytes(b2_stream, no_block.take_encoder_stream, "speculative inserts with no blocking")
+feedback_ok(no_block, hex("02"), "speculative inserts acknowledged")
+compare_bytes(hex("03 00 81 80"), no_block.encode(8_u64, b2_fields), "acknowledged entries referenced")
+budget = Encoder.new(220_u64, false)
+settings_ok(budget, 220_u64, 1_u64)
+compare_bytes(hex("02 80 10"), budget.encode(4_u64, [HeaderField.new("x-a", "1")]), "first at-risk stream")
+compare_bytes(hex("00 00 23 782d62 01 32"), budget.encode(8_u64, [HeaderField.new("x-b", "2")]), "second stream uses literal")
+check(budget.blocked_streams == 1, "encoder blocked budget respected")
+tracking = Encoder.new(220_u64, false)
+settings_ok(tracking, 220_u64, 1_u64)
+tracking.max_tracked_sections = 1
+tracking.encode(4_u64, [HeaderField.new("x-a", "1")])
+compare_bytes(hex("00 00 23 782d61 01 31"), tracking.encode(4_u64, [HeaderField.new("x-a", "1")]), "tracking limit forbids further dynamic references")
+check(tracking.outstanding_sections == 1 && tracking.references(0_u64) == 1, "tracking limit preserves existing section")
+fifo = Encoder.new(220_u64, false)
+settings_ok(fifo, 220_u64, 1_u64)
+fifo.encode(4_u64, [HeaderField.new("x-a", "1")])
+fifo.encode(4_u64, [HeaderField.new("x-a", "1")])
+check(fifo.outstanding_sections == 2 && fifo.references(0_u64) == 2, "two sections tracked on one stream")
+feedback_ok(fifo, hex("84"), "first FIFO ack")
+check(fifo.outstanding_sections == 1 && fifo.references(0_u64) == 1, "ack releases only oldest section")
+feedback_ok(fifo, hex("44"), "cancel remaining FIFO")
+check(fifo.references(0_u64) == 0 && fifo.outstanding_sections == 0, "cancellation releases remaining references")
+check(fifo.set_capacity(0_u64) && fifo.table.length == 0, "a cancelled stream's entries become evictable")
+
+puts "== decoder instructions the encoder refuses"
+ack_refusal = Encoder.new(220_u64, false)
+settings_ok(ack_refusal, 220_u64, 1_u64)
+feedback_error(ack_refusal, hex("84"), "an ack with nothing outstanding is refused")
+zero_refusal = Encoder.new(220_u64, false)
+settings_ok(zero_refusal, 220_u64, 1_u64)
+feedback_error(zero_refusal, hex("00"), "zero increment refused")
+past_refusal = Encoder.new(220_u64, false)
+settings_ok(past_refusal, 220_u64, 1_u64)
+feedback_error(past_refusal, hex("01"), "increment past insert count refused")
+refuse_enc = Encoder.new(220_u64, false)
+settings_ok(refuse_enc, 220_u64, 1_u64)
+feedback_ok(refuse_enc, hex("44"), "unknown cancellation ignored")
+settings_error = refuse_enc.apply_peer_settings(4096_u64, 1_u64)
+raise "ASSERTION FAILED: changed remembered setting accepted" unless settings_error.is_a?(QpackError)
+check(settings_error.code == 0x202_u64, "changed remembered setting error")
+feed_error(Decoder.new(220_u64), hex("c0 00"), "insert before capacity refused")
+feed_error(Decoder.new(220_u64), hex("3f be 01"), "capacity above maximum refused")
+bad_encoder_streams = [hex("ff 24 00"), hex("00"), hex("80 00"), hex("5f f1 4d"), hex("61 00 00")]
+i = 0
+while i < bad_encoder_streams.size
+  bad_dec = Decoder.new(220_u64)
+  feed_ok(bad_dec, hex("3f bd 01"), "bad instruction capacity")
+  feed_error(bad_dec, bad_encoder_streams[i], "bad encoder instruction #{i}")
+  i = i + 1
+end
+oversize = Bytes.new(204) { |n| n == 0 ? 0x5f_u8 : (n == 1 ? 0xa9_u8 : (n == 2 ? 0x01_u8 : (n == 203 ? 0_u8 : 0x61_u8))) }
+large_dec = Decoder.new(220_u64)
+feed_ok(large_dec, hex("3f bd 01"), "oversize capacity")
+feed_error(large_dec, oversize, "an entry larger than the capacity is ENCODER_STREAM_ERROR")
+
+puts "== field section size limit"
+size_dec = Decoder.new(4096_u64, 0_u64, 1000_u64)
+large_value = Bytes.new(308) { |n| n == 0 ? 0x3f_u8 : (n == 1 ? 0xe1_u8 : (n == 2 ? 0x1f_u8 : (n == 3 ? 0x41_u8 : (n == 4 ? 0x78_u8 : (n == 5 ? 0x7f_u8 : (n == 6 ? 0xad_u8 : (n == 7 ? 0x01_u8 : 0x61_u8))))))) }
+feed_ok(size_dec, large_value, "large entry")
+check(size_dec.table.size == 333_u64, "large entry size")
+tripled = size_dec.decode_section(0_u64, hex("02 00 80 80 80"))
+raise "ASSERTION FAILED: 999-byte field section rejected" unless tripled.is_a?(Array(HeaderField))
+check(tripled.size == 3, "999-byte field section accepted")
+compare_bytes(hex("80"), size_dec.take_decoder_stream, "999-byte section ack")
+section_error(size_dec.decode_section(4_u64, hex("02 00 80 80 80 80")), true, "oversize field section is stream scoped")
+compare_bytes(hex(""), size_dec.take_decoder_stream, "no ack for oversized section")
+size_dec.cancel_stream(4_u64)
+compare_bytes(hex("44"), size_dec.take_decoder_stream, "cancel oversized section")
+
+sensitive = HeaderField.new("authorization", "token", IndexingMode::NeverIndexed)
+sensitive_wire = hex("00 00 7f 45 05 746f6b656e")
+decoded(Decoder.new.decode_section(0_u64, sensitive_wire), [sensitive], "never-indexed static name")
+never_enc = Encoder.new(0_u64, false)
+compare_bytes(sensitive_wire, never_enc.encode(0_u64, [sensitive]), "never-indexed authorization wire")
+check(never_enc.insert_count == 0_u64, "sensitive field not inserted")
+decoded(Decoder.new.decode_section(0_u64, hex("00 00 37 01 782d736563726574 01 31")), [HeaderField.new("x-secret", "1", IndexingMode::NeverIndexed)], "never-indexed literal name")
+compare_bytes(hex("00 00 71 01 2f"), never_enc.encode(4_u64, [HeaderField.new(":path", "/", IndexingMode::NeverIndexed)]), "exact static value still never indexed")
+decoded(fresh_b2.decode_section(0_u64, hex("03 00 60 03 666f6f")), [HeaderField.new(":path", "foo", IndexingMode::NeverIndexed)], "never-indexed dynamic name")
+decoded(fresh_b2.decode_section(0_u64, hex("03 81 08 03 666f6f")), [HeaderField.new(":authority", "foo", IndexingMode::NeverIndexed)], "never-indexed post-Base name")
+
+puts "== loopback round trip"
+loop_enc = Encoder.new(256_u64, false)
+loop_dec = Decoder.new(256_u64, 3_u64)
+settings_ok(loop_enc, 256_u64, 3_u64)
+random = Random.new(8721)
+binary_data = Bytes.new(5) { |n| n == 0 ? 0_u8 : (n == 1 ? 0xff_u8 : (n == 2 ? 0x20_u8 : (n == 3 ? 0x80_u8 : 0x61_u8))) }
+binary_value = String.new(binary_data)
+names = ["x-one", "x-two", ":path", "authorization", "cookie", "cache-control"]
+values = ["", "1", "v2", "/", "no-cache", "www.example.com", binary_value]
+iteration = 0
+while iteration < 2000
+  loop_enc.use_huffman = iteration % 2 == 0
+  expected = [] of HeaderField
+  count = random.rand(3) + 1
+  i = 0
+  while i < count
+    name = names[random.rand(names.size)]
+    value = values[random.rand(values.size)]
+    mode = random.rand(10) == 0 ? IndexingMode::NeverIndexed : (random.rand(4) == 0 ? IndexingMode::WithoutIndexing : IndexingMode::Incremental)
+    expected << HeaderField.new(name, value, mode)
+    i = i + 1
+  end
+  stream = (iteration * 4).to_u64
+  section = loop_enc.encode(stream, expected)
+  instructions = loop_enc.take_encoder_stream
+  delayed = random.rand(2) == 0
+  was_blocked = false
+  if delayed
+    result = loop_dec.decode_section(stream, section)
+    if result.is_a?(Blocked)
+      was_blocked = true
+    elsif result.is_a?(QpackError)
+      raise "ASSERTION FAILED: loopback section #{iteration}: #{result.message}"
+    else
+      compare_fields(expected, result, "loopback early section #{iteration}")
+    end
+  end
+  offset = 0
+  recovered = 0
+  while offset < instructions.size
+    n = random.rand(7) + 1
+    n = instructions.size - offset if n > instructions.size - offset
+    ready = feed_ok(loop_dec, part(instructions, offset, n), "loopback encoder fragment #{iteration}")
+    j = 0
+    while j < ready.size
+      check(was_blocked && ready[j].stream_id == stream, "loopback unblocked stream id")
+      result = ready[j].result
+      raise "ASSERTION FAILED: loopback unblocked error" if result.is_a?(QpackError)
+      compare_fields(expected, result, "loopback unblocked fields #{iteration}")
+      recovered = recovered + 1
+      j = j + 1
+    end
+    offset = offset + n
+    check(loop_enc.blocked_streams <= 3 && loop_dec.blocked_streams <= 3, "loopback blocking limits")
+  end
+  if was_blocked
+    check(recovered == 1 && loop_dec.blocked_streams == 0, "loopback blocked section resumed")
+  elsif !delayed
+    decoded(loop_dec.decode_section(stream, section), expected, "loopback normal section #{iteration}")
+  end
+  feedback = loop_dec.take_decoder_stream
+  offset = 0
+  while offset < feedback.size
+    n = random.rand(3) + 1
+    n = feedback.size - offset if n > feedback.size - offset
+    feedback_ok(loop_enc, part(feedback, offset, n), "loopback feedback fragment #{iteration}")
+    offset = offset + n
+    check(loop_enc.blocked_streams <= 3 && loop_dec.blocked_streams <= 3, "loopback feedback limits")
+  end
+  check(loop_enc.outstanding_sections == 0, "loopback outstanding sections cleared")
+  check(loop_enc.known_received_count == loop_enc.insert_count && loop_dec.known_received_count == loop_dec.insert_count, "loopback insert counts acknowledged")
+  iteration = iteration + 1
+end
+check(loop_enc.insert_count == loop_dec.insert_count && loop_enc.table.dropped == loop_dec.table.dropped && loop_enc.table.size == loop_dec.table.size, "loopback tables agree on state")
+absolute = loop_enc.table.dropped
+while absolute < loop_enc.insert_count
+  a = loop_enc.table.get(absolute)
+  b = loop_dec.table.get(absolute)
+  raise "ASSERTION FAILED: loopback table entry missing" if a.nil? || b.nil?
+  check(a.name == b.name && a.value == b.value, "loopback table entry #{absolute}")
+  absolute = absolute + 1_u64
+end
+puts "ALL CHECKS PASSED"

@@ -86,9 +86,19 @@ alternates=$inherited_alternates
 if [ "$repo" -eq 0 ]; then
   gitdir=$cache
 fi
+# The variables git must see are exported in a subshell, here and in
+# candidate_git. An assignment written before a call to a shell function
+# reaches the commands that function runs in bash and in dash 0.5.12, and
+# stays a shell variable in dash 0.5.10, which is /bin/sh on Ubuntu 20.04.
+# There `git`, a function in this file, ran without any of them: on the
+# checkout's own index, which it emptied and filled from the lock.
 run_index() {
-  GIT_DIR=$gitdir GIT_WORK_TREE=$gitroot GIT_INDEX_FILE=$index \
-    GIT_ALTERNATE_OBJECT_DIRECTORIES=$alternates git "$@"
+  (
+    GIT_DIR=$gitdir GIT_WORK_TREE=$gitroot GIT_INDEX_FILE=$index
+    GIT_ALTERNATE_OBJECT_DIRECTORIES=$alternates
+    export GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_ALTERNATE_OBJECT_DIRECTORIES
+    git "$@"
+  )
 }
 
 tracking_clean() {
@@ -358,17 +368,22 @@ verify_tree() {
   ' "$work/tree" "$lock" >&2
 }
 
+candidate_git() {
+  (
+    GIT_ALTERNATE_OBJECT_DIRECTORIES=$candidate_alternates
+    export GIT_ALTERNATE_OBJECT_DIRECTORIES
+    git --git-dir="$candidate_gitdir" "$@"
+  )
+}
+
 candidate_complete() {
   candidate_gitdir=$1
   candidate_alternates=$2
-  GIT_ALTERNATE_OBJECT_DIRECTORIES=$candidate_alternates git --git-dir="$candidate_gitdir" \
-    cat-file -e "$pin^{commit}" 2>/dev/null || return 1
-  GIT_ALTERNATE_OBJECT_DIRECTORIES=$candidate_alternates git --git-dir="$candidate_gitdir" \
-    -c core.quotepath=false ls-tree -r "$pin" -- src spec > "$work/tree" 2>/dev/null || return 1
+  candidate_git cat-file -e "$pin^{commit}" 2>/dev/null || return 1
+  candidate_git -c core.quotepath=false ls-tree -r "$pin" -- src spec > "$work/tree" 2>/dev/null || return 1
   if ! verify_tree; then return 2; fi
   awk '!/^#/ { print $3 }' "$lock" > "$work/blob-ids"
-  GIT_ALTERNATE_OBJECT_DIRECTORIES=$candidate_alternates git --git-dir="$candidate_gitdir" \
-    cat-file --batch-check='%(objecttype)' < "$work/blob-ids" > "$work/blob-types" 2>/dev/null || return 1
+  candidate_git cat-file --batch-check='%(objecttype)' < "$work/blob-ids" > "$work/blob-types" 2>/dev/null || return 1
   if awk 'FILENAME == ARGV[1] { expected++; next } { count++; if ($0 != "blob") bad=1 } END { exit (bad || count != expected) }' \
     "$work/blob-ids" "$work/blob-types"; then return 0; fi
   return 1

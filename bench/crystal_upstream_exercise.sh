@@ -1,4 +1,7 @@
-#!/bin/sh
+#!/usr/bin/env bash
+# bash, as CI runs it and as every other gate here is written: the cases set
+# variables in front of calls to this file's own functions, and a POSIX sh
+# need not pass those to the commands a function runs (dash 0.5.10 does not).
 set -eu
 
 case $0 in */*) here=${0%/*} ;; *) here=. ;; esac

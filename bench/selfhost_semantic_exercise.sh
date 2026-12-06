@@ -1188,8 +1188,8 @@ prove_mutation "wrong arity is reported as a type mismatch" "$SEM_MAIN" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "declaration overload order ignores strictness" "$SEM" \
-  '          break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
-  '          break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' \
+  '      break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
+  '      break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' \
   -- check_declaration_order_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

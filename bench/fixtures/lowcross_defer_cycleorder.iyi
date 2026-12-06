@@ -1,0 +1,105 @@
+lib LibC
+  fun malloc(size : UInt64) : Void*
+  fun free(ptr : Void*) : Nil
+  fun exit(status : Int32) : NoReturn
+end
+
+macro exception_runtime
+  fun {{ ("__cry" + "stal_personality").id }}(version : Int32, actions : Int32, exception_class : UInt64, exception_object : Void*, context : Void*) : Int32
+    0
+  end
+  fun {{ ("__cry" + "stal_get_exception").id }}(exception : Void*) : UInt64
+    0_u64
+  end
+  fun {{ ("__cry" + "stal_raise").id }}(exception : Void*) : NoReturn
+    LibC.exit(99)
+  end
+end
+
+exception_runtime
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(98)
+end
+
+# Calls inside a handler's body to defs of a cycle whose marks hosted settles in the order its cleanup walks the cycle
+# (cleanup_transformer.cr:767-784): a caller takes the callee's `Def#raises` when the cleanup meets the call, and a
+# callee the cleanup is still transforming up its walk has only the marks of the calls it met before.
+#
+# Entered at full_first: show_first meets full_first before full_first's checked add, so show_first does not raise
+# and the handler calls it, while full_first raises and is invoked.
+def full_first(n : Int32) : Int32
+  r = n == 0 ? 0 : show_first(n &- 1)
+  r + 1
+end
+
+def show_first(n : Int32) : Int32
+  full_first(n)
+end
+
+# The same cycle entered at show_second: full_second meets show_second with nothing marked, but show_second's own
+# mark is taken after full_second finished raising, so both are invoked.
+def full_second(n : Int32) : Int32
+  r = n == 0 ? 0 : show_second(n &- 1)
+  r + 1
+end
+
+def show_second(n : Int32) : Int32
+  full_second(n)
+end
+
+# Entered at full_third, whose checked add comes before the call back: show_third meets full_third already
+# raising, so both are invoked.
+def full_third(n : Int32) : Int32
+  y = n + 1
+  n == 0 ? y : show_third(n &- 1)
+end
+
+def show_third(n : Int32) : Int32
+  full_third(n)
+end
+
+# A target that raises by itself (`@[Raises]`) marks its caller once its body is transformed, not before: entered at
+# full_fourth, own_fourth's body reaches show_fourth, which meets full_fourth with nothing marked yet, so the handler
+# calls show_fourth and invokes full_fourth and own_fourth.
+@[Raises]
+def own_fourth(n : Int32) : Int32
+  n == 0 ? 0 : show_fourth(n &- 1)
+end
+
+def full_fourth(n : Int32) : Int32
+  own_fourth(n)
+end
+
+def show_fourth(n : Int32) : Int32
+  full_fourth(n)
+end
+
+# The same through a yielding def that raises by itself, inlined into full_fifth: show_fifth, lowered inside it, meets
+# full_fifth with nothing marked yet, and the yielding def's own mark reaches full_fifth after its body.
+@[Raises]
+def each_fifth(n : Int32, &)
+  yield show_fifth(n)
+end
+
+def full_fifth(n : Int32) : Int32
+  n == 0 ? 0 : each_fifth(n &- 1) { |v| v }
+end
+
+def show_fifth(n : Int32) : Int32
+  full_fifth(n)
+end
+
+def work(x : Int32) : Int32
+  ptr = LibC.malloc(8_u64)
+  defer LibC.free(ptr)
+  a = show_first(x) &+ full_first(x) &+ show_second(x) &+ full_second(x) &+ show_third(x) &+ full_third(x)
+  a &+ show_fourth(x) &+ full_fourth(x) &+ own_fourth(x) &+ show_fifth(x) &+ full_fifth(x)
+end
+
+first = full_first(2)
+second = show_second(2)
+third = full_third(2)
+fourth = full_fourth(2)
+fifth = full_fifth(2)
+LibC.exit(work(first &+ second &+ third &+ fourth &+ fifth) &- 30)

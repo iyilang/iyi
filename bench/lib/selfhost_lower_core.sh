@@ -119,9 +119,10 @@ lower_core_check() {
   return 0
 }
 # A def or fun whose raise mark the lowering cannot settle has a call to it inside an MSVC handler's body refused by
-# name (lower/helpers.iyi invoke_target?): the hosted answer depends on the order its cleanup ran. A def that calls
-# itself (recursive); a def that reads a constant a fun body written before reads where the hosted cleanup may not
-# clean it: in a branch it drops (constdead), after a call that never returns (constexit), in a def the fun calls
+# name (lower/helpers.iyi invoke_target?): the hosted answer depends on the order its cleanup ran. A call into a def
+# still being emitted whose body then meets nothing that raises (cycleplain); a def that reads a constant a fun body
+# written before reads where the hosted cleanup may not clean it: in a branch it drops (constdead), after a call that
+# never returns (constexit), in a def the fun calls
 # (consthelper); every reader of a constant a fun body reaches through a def (constfunreach, also after the
 # constant's assignment: constfunassign) or a fun written after (constfunafter) or before (constfunfun); a fun whose
 # body the hosted cleanup cleans at a call met before the fun is written, lowered where it is written
@@ -146,9 +147,6 @@ unsettled_raises_check() {
   echo "  INVALID: $name failed outside its named refusal"
   awk 'NR <= 8' "$WORK/$stem.err"
   return 2
-}
-recursive_raises_check() {
-  unsettled_raises_check "$1" wait_lowcross_defer_recursive "def count"
 }
 # The hosted module the core comparison reads, from the module the hosted compiler wrote at $1.
 cross_core_text() {

@@ -524,9 +524,15 @@ prove_mutation "a generic restriction does not bind free vars from the instance 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a generic owner's type parameter is not bound in a pointer restriction" "$RESTRICT_FILE" \
-  '          bound = instance.type_vars[names[0]]?' \
-  '          bound = nil' \
+  '      if solved = binding.as(GenericInstanceType).type_vars[found.as(TypeParameterType).name]?' \
+  '      if solved = binding.as(GenericInstanceType).type_vars[""]?' \
   -- check_calls_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a module's restriction reads a name in the receiver instance, not where the def is written" "$RESTRICT_FILE" \
+  '        return instance'$'\n''      end'$'\n''      if node.is_a?(Generic)' \
+  '        return instance'$'\n''      end'$'\n''      if node.is_a?(Path) && node.as(Path).names.size == 1'$'\n''        bound = instance.type_vars[node.as(Path).names[0]]?'$'\n''        return bound.as(Type) if bound'$'\n''      end'$'\n''      if node.is_a?(Generic)' \
+  -- check_calls_diverge bench/fixtures/semcall_mixin_type_parameter.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a Proc does not bind its argument tuple as T" "$REPO/src/compiler/types/types.iyi" \

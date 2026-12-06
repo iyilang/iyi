@@ -43,8 +43,8 @@ pub class ArgRestriction
   end
 
   # The type a written type names in *scope*. For a receiver *owner* that is a
-  # generic instance, the instance's type arguments bind their parameter names
-  # (`T` is Int32 in Array(Int32)), Self is the instance, and a generic written with
+  # generic instance, a type parameter the name finds in *scope* is solved in the
+  # instance (`T` is Int32 in Array(Int32)), Self is the instance, and a generic written with
   # those names (`Array(T)`) is instantiated with the bound arguments, as the hosted
   # MatchContext of a generic instance resolves them. Anything else is the scope's
   # own lookup.
@@ -94,13 +94,6 @@ pub class ArgRestriction
         return self_type.as(Type) if keep_self && self_type
         return instance
       end
-      if node.is_a?(Path)
-        names = node.as(Path).names
-        if names.size == 1
-          bound = instance.type_vars[names[0]]?
-          return bound.as(Type) if bound
-        end
-      end
       if node.is_a?(Generic)
         generic_node = node.as(Generic)
         base = TypeLookup.new(ts.instances).lookup(scope, generic_node.name)
@@ -131,9 +124,10 @@ pub class ArgRestriction
       receiver = TypeQueries.instance_type(o)
     end
     found = TypeLookup.new(ts.instances, receiver).lookup(scope, node)
-    # Hosted path_lookup.cr 70-93: a type parameter a generic parent was written with (`U` of `Cell(U)`, which `T`
-    # names in Ren(U)'s scope) is solved in the instance the name is read for: `Ren(Int32).new`'s `value : T` is
-    # Int32.
+    # Hosted path_lookup.cr 70-93: a type parameter found in the scope (`T` of Cell(T), or `U` of `Cell(U)`, which
+    # `T` names in Ren(U)'s scope) is solved in the instance the name is read for: `Ren(Int32).new`'s `value : T` is
+    # Int32. A name is read in the defining scope, never in the receiver (hosted restrictions.cr 946
+    # `defining_type.lookup_path`): `T` in a module included by Box(T) is not Box's parameter.
     if found.is_a?(TypeParameterType) && binding.is_a?(GenericInstanceType)
       if solved = binding.as(GenericInstanceType).type_vars[found.as(TypeParameterType).name]?
         return solved

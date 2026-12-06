@@ -11,13 +11,10 @@
 #   G  port gap: the hosted compiler builds and runs it, and the port refuses it by name (exit 1, no executable, an
 #      `iyi-compile-native:` line); named with that line in bench/native_source_gaps.<host>.ceiling (each host's native
 #      linker has its own gaps), which may only fall
-#   S  refused by the hosted compiler too: a shared refusal, not parity with the port
+#   S  refused by the hosted compiler too: a shared refusal, not parity with the port. The port's refusal is held to the
+#      G rule (exit 1, no executable, an `iyi-compile-native:` line, or the hosted compiler's own refusal line, which the
+#      port prints in the hosted form for a refusal made before its phases); a port that fails it any other way is F
 #   P  the port accepts what the hosted compiler refuses: named in bench/native_source.ceiling, which may only fall
-#   H  host-limited: the port refuses it at the PE link for a C function outside the import floor
-#      (compiler/native/link/pe_imports has no malloc, putchar, exit or puts), and builds its IR, which declares that
-#      function: the program itself calls it, so the link and the run are left to Linux and darwin. Named with the
-#      function in bench/native_source_link_limited.<host>.ceiling, which may only fall. A fixture the hosted compiler
-#      refuses that the port takes to such an IR is P.
 #   F  failed: the port's run differs from the hosted build, or the port fails it in any other way than a named refusal
 #
 # Mutations are made to the SOURCE with bench/lib/mutation.sh, and each must be caught by a check that fails on it.
@@ -61,7 +58,7 @@ build_failed() {
   grep -v '^ld: warning' "$2" | tail -n 25 | sed 's/^/    /'
   exit 1
 }
-# A self-check (sections 5 and 6) names the tool it runs: the one this run built, or a stand-in for the port.
+# A self-check (sections 5 to 7) names the tool it runs: the one this run built, or a stand-in for the port.
 if [ -n "${NATIVE_SOURCE_TOOL:-}" ]; then
   tool="$NATIVE_SOURCE_TOOL"
 elif ! "$IYI" build -o "$WORK_NATIVE/bin/iyi-compile-native$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" >"$WORK/build.tool.log" 2>&1; then
@@ -198,12 +195,10 @@ n_equal=0
 g_gaps=0
 s_shared=0
 p_accepts=0
-h_limited=0
 f_failed=0
 : >"$WORK/p_measured.txt"
 : >"$WORK/g_measured.txt"
 : >"$WORK/u_measured.txt"
-: >"$WORK/h_measured.txt"
 # The hosted reference of a fixture the hosted source checker refuses for a C fun is built from a copy of EVERY fixture
 # with the same @[Unsafe] header, so each sibling module the fixture imports is marked too, and so is every file of each
 # directory a compile_* or cg_* fixture requires or imports from (`require "./<dir>/..."`, `import <dir>/...`, written
@@ -243,25 +238,20 @@ hosted_error() {
       line = sub_all(line, ENVIRON["HE_WORK_NATIVE"], "<marked>"); line = sub_all(line, ENVIRON["HE_WORK"], "<marked>")
       line = sub_all(line, ENVIRON["HE_REPO_NATIVE"], "<repo>"); print sub_all(line, ENVIRON["HE_REPO"], "<repo>") }'
 }
-# floor_limited NAME FIXTURE: the port refused NAME (exit 1, no executable) at the PE link for a C function that the
-# import floor (compiler/native/link/pe_imports) lists under no DLL. The fixture is built to IR instead, and when that
-# IR is written and declares the function, the program itself calls it: prints the function's name. Returns 1 for any
-# other refusal, and when the IR is not written or does not declare the function.
-floor_limited() {
-  local n="$1" f="$2" line sym
-  [ "$nat_rc" = 1 ] && [ ! -e "$nexe" ] || return 1
-  line=$(hosted_error "$WORK/nat/$n.log")
+# named_refusal NAME [HOSTED]: the port refused NAME by name: exit 1, no executable, and first in its log the tool's own
+# `iyi-compile-native:` line or, when HOSTED is given, HOSTED itself (the hosted compiler's first refusal line, which the
+# port prints in the hosted form for a refusal it makes before its phases); prints that line. A crash, a signal, a
+# partly written executable or any other failure returns 1.
+named_refusal() {
+  local line
+  line=$(hosted_error "$WORK/nat/$1.log")
   line=${line%$'\r'}
   case "$line" in
-    "iyi-compile-native: link: undefined symbol "*", referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor") ;;
-    *) return 1 ;;
+    iyi-compile-native:*) ;;
+    *) [ -n "${2:-}" ] && [ "$line" = "${2%$'\r'}" ] || return 1 ;;
   esac
-  sym=${line#iyi-compile-native: link: undefined symbol }
-  sym=${sym%%,*}
-  rm -f "$WORK/nat/$n.ll"
-  "$tool" "$(native_path "$f")" -o "$(native_path "$WORK/nat/$n.ll")" --target "$NATIVE_TARGET" --emit ir >"$WORK/nat/$n.ir.log" 2>&1 || return 1
-  grep -Eq "^declare .*@$sym\(" "$WORK/nat/$n.ll" 2>/dev/null || return 1
-  printf '%s\n' "$sym"
+  [ "$nat_rc" = 1 ] && [ ! -e "$nexe" ] || return 1
+  printf '%s\n' "$line"
 }
 for f in "$FIX"/compile_*.iyi "$FIX"/cg_*.iyi; do
   [ -f "$f" ] || continue
@@ -305,14 +295,13 @@ for f in "$FIX"/compile_*.iyi "$FIX"/cg_*.iyi; do
       p_accepts=$((p_accepts + 1))
       echo "$n $err" >>"$WORK/p_measured.txt"
       echo "   P port accepts what the hosted compiler refuses: $n: $err"
-    elif sym=$(floor_limited "$n" "$f"); then
-      p_accepts=$((p_accepts + 1))
-      echo "$n $err" >>"$WORK/p_measured.txt"
-      echo "   P port accepts what the hosted compiler refuses, to its IR: $n: $err"
-      host_limited "$n: its link needs $sym, a C function the PE import floor (compiler/native/link/pe_imports) does not list; the port built its IR, which declares $sym"
-    else
+    elif named_refusal "$n" "$err" >/dev/null; then
       s_shared=$((s_shared + 1))
       echo "   S refused by the hosted compiler and the port: $n: $err"
+    else
+      f_failed=$((f_failed + 1))
+      echo "FAIL: $n: the hosted compiler refuses it, and the port fails it without a named refusal (exit $nat_rc; executable $([ -e "$nexe" ] && echo written || echo absent)); its log ends:"
+      tail -n 5 "$WORK/nat/$n.log" | sed 's/^/    /'
     fi
     continue
   fi
@@ -325,24 +314,15 @@ for f in "$FIX"/compile_*.iyi "$FIX"/cg_*.iyi; do
       f_failed=$((f_failed + 1))
       echo "FAIL: $n: native run differs from the hosted build ($ref_how)"
     fi
-  elif sym=$(floor_limited "$n" "$f"); then
-    h_limited=$((h_limited + 1))
-    echo "$n $sym" >>"$WORK/h_measured.txt"
-    host_limited "$n: its link needs $sym, a C function the PE import floor (compiler/native/link/pe_imports) does not list; the port built its IR, which declares $sym, and the run is compared on Linux and darwin"
+  elif gap_err=$(named_refusal "$n"); then
+    # A gap is a refusal by name: exit 1, no executable, and the tool's own error line.
+    g_gaps=$((g_gaps + 1))
+    echo "$n $gap_err" >>"$WORK/g_measured.txt"
+    echo "   G port gap (hosted builds and runs it; the port refuses): $n: $gap_err"
   else
-    gap_err=$(hosted_error "$WORK/nat/$n.log")
-    # A gap is a refusal by name: exit 1, no executable, and the tool's own error line. A crash, a signal, a partly
-    # written executable or an unnamed failure is F.
-    case "$gap_err" in iyi-compile-native:*) gap_named=1 ;; *) gap_named=0 ;; esac
-    if [ "$nat_rc" = 1 ] && [ ! -e "$nexe" ] && [ "$gap_named" = 1 ]; then
-      g_gaps=$((g_gaps + 1))
-      echo "$n $gap_err" >>"$WORK/g_measured.txt"
-      echo "   G port gap (hosted builds and runs it; the port refuses): $n: $gap_err"
-    else
-      f_failed=$((f_failed + 1))
-      echo "FAIL: $n: the port fails it without a named refusal (exit $nat_rc; executable $([ -e "$nexe" ] && echo written || echo absent)); its log ends:"
-      tail -n 5 "$WORK/nat/$n.log" | sed 's/^/    /'
-    fi
+    f_failed=$((f_failed + 1))
+    echo "FAIL: $n: the port fails it without a named refusal (exit $nat_rc; executable $([ -e "$nexe" ] && echo written || echo absent)); its log ends:"
+    tail -n 5 "$WORK/nat/$n.log" | sed 's/^/    /'
   fi
 done
 
@@ -354,9 +334,9 @@ elif tripwire_fired "$WORK/tripwire.log"; then
   status=1
 fi
 if [ "$f_failed" -ne 0 ]; then status=1; fi
-echo "  Native source summary: $n_equal of $total run equal to the hosted compiler's build (native vs hosted); $g_gaps port gaps; $s_shared refused by the hosted compiler too; $p_accepts port accepts what the hosted compiler refuses (P); $h_limited host-limited by the PE import floor (H); $f_failed failed; $marked_refs need the @[Unsafe] header in the hosted reference (U)"
+echo "  Native source summary: $n_equal of $total run equal to the hosted compiler's build (native vs hosted); $g_gaps port gaps; $s_shared refused by the hosted compiler too; $p_accepts port accepts what the hosted compiler refuses (P); $f_failed failed; $marked_refs need the @[Unsafe] header in the hosted reference (U)"
 
-echo "== 3b. ceilings: a count may only fall (G: port gaps; P: the port accepts what the hosted compiler refuses; U: the hosted reference needs the @[Unsafe] header; H: host-limited by the PE import floor)"
+echo "== 3b. ceilings: a count may only fall (G: port gaps; P: the port accepts what the hosted compiler refuses; U: the hosted reference needs the @[Unsafe] header)"
 G_CEILING="$REPO/bench/native_source_gaps.$HOST_ID.ceiling"
 check_ceiling "$WORK/g_measured.txt" "$G_CEILING" "G" || status=1
 # A listed gap must still be refused with the line the G ceiling gives (paths compared with / as the separator).
@@ -370,21 +350,6 @@ if [ -n "$g_changed" ]; then
 fi
 check_ceiling "$WORK/p_measured.txt" "$REPO/bench/native_source.ceiling" "P" || status=1
 check_ceiling "$WORK/u_measured.txt" "$REPO/bench/native_source_unsafe.ceiling" "U" || status=1
-# H rows are named with the C function their link needs. Only a PE link refuses one, so only a Windows host has an H
-# ceiling; on another host the ceiling is empty, and an H row there is new.
-H_CEILING="$REPO/bench/native_source_link_limited.$HOST_ID.ceiling"
-if [ ! -f "$H_CEILING" ]; then
-  H_CEILING="$WORK/$(basename "$H_CEILING")"
-  echo "# $HOST_ID links no fixture through the PE import floor" >"$H_CEILING"
-fi
-check_ceiling "$WORK/h_measured.txt" "$H_CEILING" "H" || status=1
-h_changed=$(awk 'NR == FNR { if (NF && $1 !~ /^#/) want[$1] = $0; next } ($1 in want) && want[$1] != $0 { print "   CHANGED " $0 " (ceiling: " want[$1] ")" }' \
-  "$H_CEILING" "$WORK/h_measured.txt")
-if [ -n "$h_changed" ]; then
-  echo "$h_changed"
-  echo "  FAIL: H: a listed fixture's link needs another C function than the ceiling's (above)"
-  status=1
-fi
 if [ -n "${NATIVE_SOURCE_NO_SELFCHECK:-}" ]; then exit "$status"; fi
 
 echo "== 4. source mutations: each must be caught by a check that fails on the mutated source"
@@ -503,6 +468,44 @@ else
   host_limited "native source: unsigned executable mutation requires macOS codesign and Mach-O linking"
 fi
 
+# (e) the PE import table loses malloc: cg_classes allocates its objects through C's malloc, which a Windows program
+# imports from ucrtbase.dll, so its link must be refused by that name where it built and ran equal to the hosted build.
+check_malloc_import() {
+  [ -f "$WORK/nat/cg_classes$EXE" ] || { echo "INVALID: cg_classes did not build natively before the mutation"; return 2; }
+  compare_run "$WORK/ref/cg_classes$EXE" "$WORK/nat/cg_classes$EXE" "native" "cg_classes" >/dev/null || { echo "INVALID: cg_classes did not run equal before the mutation"; return 2; }
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-e-tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" >"$WORK/mut-e.build.log" 2>&1; then
+    cat "$WORK/mut-e.build.log"; return 2
+  fi
+  rm -f "$WORK/mut-e-exe$EXE"
+  "$WORK/mut-e-tool$EXE" "$REPO_NATIVE/bench/fixtures/cg_classes.iyi" -o "$WORK_NATIVE/mut-e-exe$EXE" --target "$NATIVE_TARGET" >"$WORK/mut-e.run.log" 2>&1
+  local rc=$?
+  if [ "$rc" = 0 ]; then
+    compare_run "$WORK/ref/cg_classes$EXE" "$WORK/mut-e-exe$EXE" "native" "cg_classes" >/dev/null && return 0
+    echo "INVALID: the mutant built cg_classes, and it did not run equal"; return 2
+  fi
+  if [ "$rc" = 1 ] && [ ! -e "$WORK/mut-e-exe$EXE" ] &&
+     grep -q '^iyi-compile-native: link: undefined symbol malloc, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor' "$WORK/mut-e.run.log"; then
+    echo "decisive: the link of cg_classes is refused for malloc"
+    return 1
+  fi
+  echo "INVALID: the mutant failed cg_classes otherwise (exit $rc)"; cat "$WORK/mut-e.run.log"; return 2
+}
+if [ "$HOST_OS" = windows ]; then
+mut_run=$((mut_run + 1))
+if prove_mutation "the PE import table drops ucrtbase's malloc" \
+  "$REPO/src/compiler/native/link/pe_imports.iyi" \
+  '    names << "malloc"' \
+  '    # names << "malloc"' \
+  -- check_malloc_import; then
+  mut_caught=$((mut_caught + 1))
+else
+  status=1
+fi
+else
+  mut_limited=$((mut_limited + 1))
+  host_limited "native source: the PE import table mutation needs a Windows host to link and run a PE program"
+fi
+
 # (d) a patch that changes nothing is refused by name, with exit 3, and does not count.
 ( prove_mutation "a patch that changes nothing" \
     "$REPO/src/compiler/tools/compile_native.iyi" \
@@ -612,38 +615,44 @@ if [ -z "${NATIVE_SOURCE_NO_SELFCHECK:-}" ]; then
     status=1
   fi
 
-  echo "== 7. link floor self-check: a fixture host-limited by the PE import floor that the H ceiling does not name fails the gate, and a PE link refusal is H only when the IR declares the C function"
-  # The stand-in refuses every link for putchar, as the PE linker does, and writes an IR that declares putchar, or for
-  # a fixture named *_other only abort. Both copies are cg_call_on_call, which the hosted compiler builds as written.
-  mkdir -p "$WORK/floorfix"
-  cp "$FIXTURES/cg_call_on_call.iyi" "$WORK/floorfix/cg_mutant_floor.iyi"
-  cp "$FIXTURES/cg_call_on_call.iyi" "$WORK/floorfix/cg_mutant_floor_other.iyi"
-  cat >"$WORK/floor-tool" <<'SH'
+  echo "== 7. shared refusal self-check: a fixture the hosted compiler refuses is S only when the port refuses it by name"
+  # Copies of cg_strings, which the hosted compiler refuses (a P row). The stand-in refuses each: by name (exit 1, an
+  # iyi-compile-native: line), in the hosted form (it runs the hosted compiler on the copy with the @[Unsafe] header, as
+  # the gate's reference does, so it prints the hosted refusal line), with no name (a crash's text, exit 1), with the
+  # name and a crash's exit status, or with an Error line the hosted compiler did not print.
+  mkdir -p "$WORK/sharedfix"
+  for s in named hosted unnamed signal other; do cp "$FIXTURES/cg_strings.iyi" "$WORK/sharedfix/cg_mutant_shared_$s.iyi"; done
+  cat >"$WORK/shared-tool" <<'SH'
 #!/bin/sh
-src=$1 out= emit=
-while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift ;; --emit) emit=1 ;; esac; shift; done
-case "$src" in *_other.iyi) decl=abort ;; *) decl=putchar ;; esac
-if [ -n "$emit" ]; then printf 'declare external i32 @%s(i32)\n' "$decl" >"$out"; exit 0; fi
-echo "iyi-compile-native: link: undefined symbol putchar, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor" >&2
-exit 1
+case "$1" in
+  *_named.iyi) echo "iyi-compile-native: bodies: refused by name" >&2; exit 1 ;;
+  *_hosted.iyi) { printf '@[Unsafe("stand-in")]\n'; cat "$1"; } >"$SHARED_OUT.iyi"; "$SHARED_IYI" build -o "$SHARED_OUT" "$SHARED_OUT.iyi"; exit $? ;;
+  *_unnamed.iyi) echo "segmentation fault" >&2; exit 1 ;;
+  *_other.iyi) echo "Error: a refusal the hosted compiler did not make" >&2; exit 1 ;;
+  *) echo "iyi-compile-native: bodies: refused by name" >&2; exit 139 ;;
+esac
 SH
-  chmod +x "$WORK/floor-tool"
-  if NATIVE_SOURCE_FIXTURES="$WORK/floorfix" NATIVE_SOURCE_TOOL="$WORK/floor-tool" NATIVE_SOURCE_NO_SELFCHECK=1 bash "$0" >"$WORK/floorcheck.log" 2>&1; then
-    echo "  FAIL: the gate exited 0 with an unlisted host-limited fixture"
+  chmod +x "$WORK/shared-tool"
+  if SHARED_IYI="$IYI" SHARED_OUT="$WORK_NATIVE/shared-hosted$EXE" NATIVE_SOURCE_FIXTURES="$WORK/sharedfix" NATIVE_SOURCE_TOOL="$WORK/shared-tool" NATIVE_SOURCE_NO_SELFCHECK=1 bash "$0" >"$WORK/sharedcheck.log" 2>&1; then
+    echo "  FAIL: the gate exited 0 with a shared refusal the port made without its name"
     status=1
   else
-    if awk '/NEW cg_mutant_floor putchar$/ { found = 1 } END { exit !found }' "$WORK/floorcheck.log"; then
-      echo "  caught: the H ceiling refused the unlisted host-limited fixture cg_mutant_floor"
-    else
-      echo "  FAIL: the unlisted host-limited fixture cg_mutant_floor was not refused by the H ceiling"
-      status=1
-    fi
-    if awk '/NEW cg_mutant_floor_other iyi-compile-native: link: undefined symbol putchar,/ { found = 1 } END { exit !found }' "$WORK/floorcheck.log"; then
-      echo "  caught: cg_mutant_floor_other, whose IR does not declare putchar, is a gap the G ceiling does not name"
-    else
-      echo "  FAIL: cg_mutant_floor_other, whose IR does not declare putchar, was not counted as a gap"
-      status=1
-    fi
+    for s in unnamed signal other; do
+      if awk -v n="cg_mutant_shared_$s" 'index($0, "FAIL: " n ": the hosted compiler refuses it, and the port fails it without a named refusal") == 1 { found = 1 } END { exit !found }' "$WORK/sharedcheck.log"; then
+        echo "  caught: cg_mutant_shared_$s, refused by the hosted compiler and failed by the port without a named refusal, is F"
+      else
+        echo "  FAIL: cg_mutant_shared_$s was not counted as F"
+        status=1
+      fi
+    done
+    for s in named hosted; do
+      if grep -q "^   S refused by the hosted compiler and the port: cg_mutant_shared_$s: " "$WORK/sharedcheck.log"; then
+        echo "  control: cg_mutant_shared_$s, refused by name, is S"
+      else
+        echo "  FAIL: cg_mutant_shared_$s, refused by name, was not counted as S"
+        status=1
+      fi
+    done
   fi
 fi
 

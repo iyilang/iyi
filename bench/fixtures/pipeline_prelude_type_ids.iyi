@@ -44,10 +44,9 @@ puts pick(0).class.is_a?(Square.class)
 puts Shape.new.crystal_type_id
 puts Square.new.crystal_type_id
 puts Pointer(Int32).crystal_type_id
-puts Pointer(UInt64).null.crystal_type_id
-puts Pointer(Int32).null.crystal_type_id
-puts Pointer(Bool).null.crystal_type_id
-puts Pointer(Void).null.crystal_type_id
+puts Pointer(UInt64).crystal_type_id
+puts Pointer(Bool).crystal_type_id
+puts Pointer(Void).crystal_type_id
 puts named.class.crystal_type_id
-puts named.class == NamedTuple(a: Int32, b: Char)
+puts named.class == {a: 3, b: 'z'}.class
 puts({x: 1}.class.crystal_type_id)

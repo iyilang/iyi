@@ -84,7 +84,9 @@ passed=0
 # lower_name_splat_owner differs in one metaclass type id only: hosted binds a splat type parameter
 # to a Tuple instance (`T` of `Pack(Int32, Bool)` is `Tuple(Int32, Bool)`), which takes ids the port's
 # instance does not have. Its functions are checked in section 2c5.
-KNOWN_DIVERGED="lower_name_pointer_union lower_abstract_def_implemented lower_name_splat_owner"
+# lower_macro_type_generic: the port types a class's family with a generic instance below it as a union, not as the
+# hosted virtual type (NEEDS.md, lowering core).
+KNOWN_DIVERGED="lower_name_pointer_union lower_abstract_def_implemented lower_name_splat_owner lower_macro_type_generic"
 
 # A failed compiler or missing oracle module must count as a divergence. Keep
 # the same counter path in this direct negative control and the fixture loop.
@@ -405,6 +407,27 @@ if class_self_check; then
 else
   echo "FAIL: class self fixture differs from hosted"
   awk 'NR<=12' "$WORK/class-self.err" "$WORK/class-self.out" "$WORK/class-self.build.log"
+  status=1
+fi
+
+# Hosted match.cr create_match_fun_body over VirtualMetaclassType#each_concrete_type: `~match<Base+.class>` compares
+# the runtime id with the metaclass id of Base, then of each subclass depth first. The dispatch on `pick(i).klass` calls
+# it for its last (Base's) arm, so the program's status cannot tell; the module can.
+virtual_metaclass_match_check() {
+  "$IYI" build -o "$WORK_NATIVE/port-vmeta$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/vmeta.build.log" 2>&1 || { cat "$WORK/vmeta.build.log"; return 2; }
+  "$WORK/port-vmeta$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_virtual_metaclass_macro.iyi" "$WORK_NATIVE/lower_virtual_metaclass_macro.oracle.ll" > "$WORK/vmeta.out" 2> "$WORK/vmeta.err" || { cat "$WORK/vmeta.err"; return 2; }
+  grep -Eq '^define .*@"~match<Base\+\.class>"' "$WORK/lower_virtual_metaclass_macro.oracle.ll" || { echo "INVALID: the hosted module has no ~match<Base+.class>"; return 2; }
+  awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/vmeta.out"
+}
+echo "== 2c1. A virtual metaclass match is each subtype's metaclass id, identical to hosted"
+if virtual_metaclass_match_check; then
+  echo "  lower_virtual_metaclass_macro: IR identical to hosted"
+  prove_mutation "a virtual metaclass match compares the metaclass ids for inequality" "$REPO/src/compiler/lower/cast.iyi" \
+    '        is_meta = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)' \
+    '        is_meta = low.builder.icmp(IntPredicate::NE, type_id_value(low, meta.as(Type)), param_tid)' -- virtual_metaclass_match_check || status=1
+else
+  echo "FAIL: the virtual metaclass fixture differs from hosted"
+  awk 'NR<=12' "$WORK/vmeta.err" "$WORK/vmeta.out" "$WORK/vmeta.build.log"
   status=1
 fi
 

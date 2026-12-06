@@ -1532,7 +1532,7 @@ echo "== 4k. Declarations in the order hosted reads the program, and R-3"
 # other file, and replacing none. Each fixture below exits with a status only that order gives (its header says why);
 # sections 2 and 3b hold them as rows. Here each is held to that status on this host's own target, so the mutations
 # below are caught on Linux as on darwin.
-DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125"
+DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125 lower_macro_type_subclass:118 lower_macro_type_generic:236 lower_subclass_order:8 lower_virtual_metaclass_macro:70 lower_virtual_metaclass_name:179"
 DECL_TARGET=()
 [ "$CAN_RUN_ELF" -eq 1 ] && DECL_TARGET=(--target "$LINUX_TARGET")
 # decl_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE for this host and it exits STATUS; 1 when the tool refuses
@@ -1763,6 +1763,41 @@ if [ "$decl_baseline" -eq 1 ]; then
   prove_mutation "a private top-level macro is the program's" "$TOP_LEVEL_SRC" \
     '      holder = @program.file_module(written.filename)' '      nil' \
     -- decl_mutation lower_decl_private_macro 12 || status=1
+  # A def that reads `@type` in a macro is copied onto each subclass a virtual call reaches; without the copy, or
+  # without the parser's mark on such a def, `@type` expands for the base only (Kid's tag 1, Grandkid's width 4).
+  # Without the copy's `self` restriction naming the base, Grandkid's `pick(Base)` finds no copy and expands for Base.
+  prove_mutation "a macro def is not copied onto a subclass a virtual call reaches" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      if copies_macro_defs && found.empty?' '      if false' \
+    -- decl_mutation lower_macro_type_subclass 118 || status=1
+  prove_mutation "a def reading @type in a macro is not marked as a macro def" "$REPO/src/compiler/syntax/parser.iyi" \
+    '      @is_macro_def = true if @in_macro_expression && @token.value == "@type"' '      nil' \
+    -- decl_mutation lower_macro_type_subclass 118 || status=1
+  prove_mutation "a macro def's self restriction names the subclass while its copy is looked up" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      @self_restrictions[match.definition.node_id] = base if match.definition.macro_def' '      nil' \
+    -- decl_mutation lower_macro_type_subclass 118 || status=1
+  # A generic instance's copy goes on its generic type once the walk is done, where Box(UInt8)'s `@type.methods` sees
+  # it; put on the instance, or not put anywhere, Box's methods stay 1. (Adding each copy during the walk instead of
+  # after it changes no program here: only another instance of the same generic could find an earlier copy as its
+  # own, and it would take that copy instead of a new one, which expands for its receiver all the same.)
+  prove_mutation "a generic instance's macro-def copy is put on the instance, not its generic type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    change_owner = subtype.as(GenericInstanceType).generic_type if subtype.is_a?(GenericInstanceType)' '    nil' \
+    -- decl_mutation lower_macro_type_generic 236 || status=1
+  prove_mutation "the macro-def copies are not added to their subtypes after the walk" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    copies.each { |copy| copy[0].add_def(copy[1]) }' '    nil' \
+    -- decl_mutation lower_macro_type_generic 236 || status=1
+  # A class joins its superclass's subclasses after its body; joined at the declaration, a subclass nested in the
+  # body takes the later type id (Outer 3 and Outer::In 2 below Base, Foo above Foo::Bar: 140).
+  prove_mutation "a class joins its superclass's subclasses at the declaration" "$TOP_LEVEL_SRC" \
+    '      subclass_of = superclass' '      superclass.register_subclass_after_body(type)' \
+    -- decl_mutation lower_subclass_order 8 || status=1
+  # The macro def is copied onto each subclass's metaclass too; without that copy `@type` is Base for all (28), and
+  # a String-returning class method on a Base+.class an `if` picks names Base three times (188).
+  prove_mutation "a macro def is not copied onto a subclass's metaclass a virtual metaclass call reaches" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    copies_macro_defs = base_matches.matches.any?' '    copies_macro_defs = !metaclass && base_matches.matches.any?' \
+    -- decl_mutation lower_virtual_metaclass_macro 70 || status=1
+  prove_mutation "a macro def returning its type's name is not copied onto a subclass's metaclass" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    copies_macro_defs = base_matches.matches.any?' '    copies_macro_defs = !metaclass && base_matches.matches.any?' \
+    -- decl_mutation lower_virtual_metaclass_name 179 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2
   status=1

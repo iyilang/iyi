@@ -820,6 +820,10 @@ bench/fixtures/lower_macro_site_skip_const.iyi@windows-x86_64 parse
 bench/fixtures/lower_macro_site_skip_file.iyi run-equal
 bench/fixtures/lower_macro_site_skip_file.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_macro_site_skip_file.iyi@windows-x86_64 native
+bench/fixtures/lower_macro_type_generic.iyi run-equal
+bench/fixtures/lower_macro_type_generic.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_macro_type_subclass.iyi run-equal
+bench/fixtures/lower_macro_type_subclass.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_module_order.iyi run-equal
 bench/fixtures/lower_module_order.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_module_order.iyi@windows-x86_64 native
@@ -986,6 +990,7 @@ bench/fixtures/lower_struct_receiver.iyi@windows-x86_64 native
 bench/fixtures/lower_struct_unused.iyi run-equal
 bench/fixtures/lower_struct_unused.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_struct_unused.iyi@windows-x86_64 run-equal
+bench/fixtures/lower_subclass_order.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_symbol.iyi run-equal
 bench/fixtures/lower_symbol.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_symbol.iyi@windows-x86_64 run-equal
@@ -1072,6 +1077,8 @@ bench/fixtures/lower_unless.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_virtual_ivar_read.iyi run-equal
 bench/fixtures/lower_virtual_ivar_read.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_virtual_ivar_read.iyi@windows-x86_64 native
+bench/fixtures/lower_virtual_metaclass_macro.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_virtual_metaclass_name.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_virtual_self_fields.iyi run-equal
 bench/fixtures/lower_virtual_self_fields.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_virtual_self_fields.iyi@windows-x86_64 native

@@ -31,11 +31,12 @@ pub class ArgRestriction
 
   # The restriction of *arg* as written in *scope*, the type the def was found on,
   # as the hosted MatchContext resolves it. When the receiver *owner* is a generic
-  # instance, its type arguments are bound first (see lookup_bound).
-  def self.of(ts : TypeSystem, scope : ModuleType, arg : Arg, owner : Type? = nil) : ArgRestriction
+  # instance, its type arguments are bound first (see lookup_bound). A *self_type*
+  # is what `self` names instead of the receiver (hosted MatchContext#self_restriction_type).
+  def self.of(ts : TypeSystem, scope : ModuleType, arg : Arg, owner : Type? = nil, self_type : Type? = nil) : ArgRestriction
     node = arg.restriction
     return ArgRestriction.none if node.nil?
-    found = ArgRestriction.lookup_bound(ts, scope, node.as(ASTNode), owner)
+    found = ArgRestriction.lookup_bound(ts, scope, node.as(ASTNode), owner, self_type)
     if found.is_a?(LookupError)
       return ArgRestriction.failed(found.as(LookupError).message)
     end
@@ -265,11 +266,11 @@ pub class ArgRestriction
   # The restriction of *arg* in *scope* when the def has free variables (`forall T`):
   # the names in *bound* are the types the arguments gave them. With nothing bound it
   # is ArgRestriction.of.
-  def self.of_bound(ts : TypeSystem, scope : ModuleType, arg : Arg, owner : Type?, bound : Hash(String, Type)) : ArgRestriction
-    return ArgRestriction.of(ts, scope, arg, owner) if bound.size == 0
+  def self.of_bound(ts : TypeSystem, scope : ModuleType, arg : Arg, owner : Type?, bound : Hash(String, Type), self_type : Type? = nil) : ArgRestriction
+    return ArgRestriction.of(ts, scope, arg, owner, self_type) if bound.size == 0
     node = arg.restriction
     return ArgRestriction.none if node.nil?
-    found = ArgRestriction.lookup_free(ts, scope, node.as(ASTNode), owner, bound)
+    found = ArgRestriction.lookup_free(ts, scope, node.as(ASTNode), owner, bound, self_type)
     if found.is_a?(LookupError)
       return ArgRestriction.failed(found.as(LookupError).message)
     end
@@ -411,9 +412,9 @@ pub class ArgRestriction
   # An error is a restriction that names a type and that type does not resolve.
   # A generic written with free variables against a value that is not that generic
   # is no match, not an unresolved-type error: the hosted restrict returns nil.
-  def self.restrict_argument(ts : TypeSystem, scope : ModuleType, node : ASTNode, arg_type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type)) : RestrictResult
+  def self.restrict_argument(ts : TypeSystem, scope : ModuleType, node : ASTNode, arg_type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
     if node.is_a?(Splat)
-      return ArgRestriction.restrict_argument(ts, scope, node.as(Splat).exp, arg_type, owner, free, bound)
+      return ArgRestriction.restrict_argument(ts, scope, node.as(Splat).exp, arg_type, owner, free, bound, self_type)
     end
     if node.is_a?(Path)
       names = node.as(Path).names
@@ -422,18 +423,18 @@ pub class ArgRestriction
       end
     end
     if node.is_a?(Union) && FreeBindings.mentions?(node, free)
-      return ArgRestriction.restrict_union(ts, scope, node.as(Union), arg_type, owner, free, bound)
+      return ArgRestriction.restrict_union(ts, scope, node.as(Union), arg_type, owner, free, bound, self_type)
     end
     if node.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)
-      return ArgRestriction.restrict_generic(ts, scope, node.as(Generic), arg_type.as(GenericInstanceType), owner, free, bound)
+      return ArgRestriction.restrict_generic(ts, scope, node.as(Generic), arg_type.as(GenericInstanceType), owner, free, bound, self_type)
     end
     if node.is_a?(Metaclass) && FreeBindings.mentions?(node, free)
-      return ArgRestriction.restrict_metaclass(ts, scope, node.as(Metaclass), arg_type, owner, free, bound)
+      return ArgRestriction.restrict_metaclass(ts, scope, node.as(Metaclass), arg_type, owner, free, bound, self_type)
     end
     if FreeBindings.mentions?(node, free)
       return RestrictResult.no_match
     end
-    found = ArgRestriction.lookup_free(ts, scope, node, owner, bound)
+    found = ArgRestriction.lookup_free(ts, scope, node, owner, bound, self_type)
     if found.is_a?(LookupError)
       return RestrictResult.failed(found.as(LookupError).message)
     end
@@ -450,11 +451,11 @@ pub class ArgRestriction
   # it, and the argument matches when that leaves the instance as it was (hosted restrictions.cr
   # MetaclassType and GenericClassInstanceMetaclassType#restrict(Metaclass) 1601-1638, and the union's
   # members each restricted, 1139-1150). A virtual metaclass is held to the same rule.
-  def self.restrict_metaclass(ts : TypeSystem, scope : ModuleType, node : Metaclass, arg_type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type)) : RestrictResult
+  def self.restrict_metaclass(ts : TypeSystem, scope : ModuleType, node : Metaclass, arg_type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
     if arg_type.is_a?(UnionType)
       matched = [] of Type
       arg_type.as(UnionType).union_types.each do |member|
-        one = ArgRestriction.restrict_metaclass(ts, scope, node, member, owner, free, bound)
+        one = ArgRestriction.restrict_metaclass(ts, scope, node, member, owner, free, bound, self_type)
         return one if one.error
         if found = one.type
           matched << found
@@ -465,7 +466,7 @@ pub class ArgRestriction
     end
     return RestrictResult.no_match unless arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
     instance = TypeQueries.instance_type(arg_type)
-    inner = ArgRestriction.restrict_argument(ts, scope, node.name, instance, owner, free, bound)
+    inner = ArgRestriction.restrict_argument(ts, scope, node.name, instance, owner, free, bound, self_type)
     return inner if inner.error
     restricted = inner.type
     return RestrictResult.no_match if restricted.nil? || restricted.as(Type) != instance
@@ -475,7 +476,7 @@ pub class ArgRestriction
   # A union restriction (`Array(T)?`, `T | Nil`) takes an argument when each member of the argument is taken by some
   # alternative, which binds the free names it writes. What matched is those members, merged (hosted
   # Union#restrict: the argument's types each restricted by the union's).
-  def self.restrict_union(ts : TypeSystem, scope : ModuleType, node : Union, arg_type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type)) : RestrictResult
+  def self.restrict_union(ts : TypeSystem, scope : ModuleType, node : Union, arg_type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
     members = arg_type.is_a?(UnionType) ? arg_type.as(UnionType).union_types : [arg_type]
     matched = [] of Type
     members.each do |member|
@@ -483,7 +484,7 @@ pub class ArgRestriction
       node.types.each do |alternative|
         next unless found.nil?
         trial = bound.dup
-        attempt = ArgRestriction.restrict_argument(ts, scope, alternative, member, owner, free, trial)
+        attempt = ArgRestriction.restrict_argument(ts, scope, alternative, member, owner, free, trial, self_type)
         return attempt if attempt.error
         if taken = attempt.type
           trial.each { |name, bound_type| bound[name] = bound_type }
@@ -511,7 +512,7 @@ pub class ArgRestriction
   # written generic when the generic types are the same and each type argument
   # restricts, including a nested generic and a free variable. A different generic,
   # or a different arity, is no match. A splatted type argument is restrict_generic_splat.
-  def self.restrict_generic(ts : TypeSystem, scope : ModuleType, node : Generic, inst : GenericInstanceType, owner : Type?, free : Array(String), bound : Hash(String, Type)) : RestrictResult
+  def self.restrict_generic(ts : TypeSystem, scope : ModuleType, node : Generic, inst : GenericInstanceType, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
     base = TypeLookup.new(ts.instances).lookup(scope, node.name)
     return RestrictResult.failed(base.as(LookupError).message) if base.is_a?(LookupError)
     base_type = base.as(Type)
@@ -525,7 +526,7 @@ pub class ArgRestriction
     return RestrictResult.no_match if node.type_vars.size != inst.type_args.size
     i = 0
     while i < node.type_vars.size
-      inner = ArgRestriction.restrict_argument(ts, scope, node.type_vars[i], inst.type_args[i], owner, free, bound)
+      inner = ArgRestriction.restrict_argument(ts, scope, node.type_vars[i], inst.type_args[i], owner, free, bound, self_type)
       return inner if inner.error
       return RestrictResult.no_match if inner.type.nil?
       # Hosted restrict_type_var requires the entire element type to match,

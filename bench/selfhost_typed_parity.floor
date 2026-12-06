@@ -36,8 +36,8 @@ src/compiler/backend/llvm/import.iyi 168
 src/compiler/backend/llvm/translate.iyi 66
 # file shrank: the file holds 13 nodes and every one matches; this row was 22 while the file held more
 src/compiler/backend/native.iyi 13
-src/compiler/command/daemon.iyi 85
-src/compiler/command/driver.iyi 266
+src/compiler/command/daemon.iyi 87
+src/compiler/command/driver.iyi 268
 # file shrank: the file holds 27 nodes and every one matches; this row was 29 while the file held more
 src/compiler/command/execute.iyi 27
 src/compiler/compiler.iyi 81
@@ -46,6 +46,7 @@ src/compiler/foundation/enums.iyi 9
 src/compiler/foundation/errors.iyi 16
 src/compiler/foundation/location.iyi 33
 src/compiler/foundation/string_pool.iyi 8
+src/compiler/foundation/working_dir.iyi 7
 src/compiler/ir/builder.iyi 144
 src/compiler/ir/function.iyi 70
 src/compiler/ir/inst.iyi 109
@@ -115,8 +116,8 @@ src/compiler/lower/phi.iyi 31
 src/compiler/lower/preempt.iyi 75
 # file shrank: the file holds 154 nodes and every one matches; this row was 155 while the file held more
 src/compiler/lower/primitives.iyi 154
-# file shrank: the file holds 47 nodes and every one matches; this row was 48 while the file held more
-src/compiler/lower/proc.iyi 49
+# file shrank: the file holds 48 nodes and every one matches; this row was 49 while the file held more
+src/compiler/lower/proc.iyi 48
 src/compiler/lower/program.iyi 115
 # file shrank: the file holds 18 nodes and every one matches; this row was 25 while the file held more
 src/compiler/lower/symbols.iyi 18
@@ -221,11 +222,11 @@ src/compiler/semantic/restrictions.iyi 58
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 205
-src/compiler/semantic/top_level.iyi 911
+src/compiler/semantic/top_level.iyi 913
 src/compiler/semantic/type_node_host.iyi 23
 src/compiler/semantic/type_nodes.iyi 42
 src/compiler/semantic/typed.iyi 198
-src/compiler/semantic/unsafe_check.iyi 81
+src/compiler/semantic/unsafe_check.iyi 79
 src/compiler/stage1.iyi 8
 src/compiler/syntax/ast.iyi 1294
 src/compiler/syntax/lexer.iyi 204

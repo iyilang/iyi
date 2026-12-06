@@ -46,6 +46,7 @@ src/compiler/foundation/enums.iyi 12
 src/compiler/foundation/errors.iyi 13
 src/compiler/foundation/location.iyi 35
 src/compiler/foundation/string_pool.iyi 10
+src/compiler/foundation/working_dir.iyi 6
 src/compiler/ir/builder.iyi 127
 src/compiler/ir/function.iyi 80
 src/compiler/ir/inst.iyi 230
@@ -87,7 +88,8 @@ src/compiler/llvm/module.iyi 0
 src/compiler/llvm/pass_manager.iyi 0
 src/compiler/llvm/target.iyi 0
 src/compiler/llvm/values.iyi 0
-src/compiler/loader.iyi 72
+# file shrank: the file holds 71 declarations and every one agrees; this row was 72 while the file held more
+src/compiler/loader.iyi 71
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
@@ -115,8 +117,8 @@ src/compiler/lower/phi.iyi 17
 src/compiler/lower/preempt.iyi 56
 # file shrank: the file holds 96 declarations and every one agrees; this row was 97 while the file held more
 src/compiler/lower/primitives.iyi 96
-# file shrank: the file holds 18 declarations and every one agrees; this row was 19 while the file held more
-src/compiler/lower/proc.iyi 18
+# file shrank: the file holds 17 declarations and every one agrees; this row was 18 while the file held more
+src/compiler/lower/proc.iyi 17
 src/compiler/lower/program.iyi 60
 # file shrank: the file holds 4 declarations and every one agrees; this row was 10 while the file held more
 src/compiler/lower/symbols.iyi 4

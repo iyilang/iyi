@@ -36,9 +36,9 @@
   `bench/native_opt_pipeline_exercise.sh` holds the flags and the tool's
   refusals, the IR at each flag (the compiler's release IR equals `iyi-opt
   run release` on its unoptimized IR), the `release` flag, every sample
-  built plain and at `--release` (26 build at both and run the same, 2
-  refuse the same), and the release tier compiling the compiler twice to
-  the same 12,028,447 bytes. `bench/native_release_exercise.sh` builds
+  built plain and at `--release` (all 28 build at both and run the
+  same), and the release tier compiling the compiler twice to the same
+  12,093,071 bytes. `bench/native_release_exercise.sh` builds
   eight programs with `--release` by LLVM and by the native back end under
   each register allocator, and they print and exit the same; a wrong fold
   in the optimizer changes what one prints. On every host stage one builds
@@ -47,7 +47,7 @@
   `bench/native_speed_exercise.sh` times thirteen workloads against LLVM's
   builds in the matched mode and holds fifteen instruction ratios in
   `bench/native_speed.ceiling`, which may only fall, to within one percent.
-  With no optimizer pass the native build takes 0.68 to 1.07 times LLVM
+  With no optimizer pass the native build takes 0.68 to 0.94 times LLVM
   `-O0`'s instructions; at `--release` 1.45 to 5.39 times LLVM `-O3`'s, and
   77 times on `copy256`, a loop of pointer copies. The default tier stays
   at none: making a tier the default is a later change.

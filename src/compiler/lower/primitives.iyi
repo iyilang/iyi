@@ -15,8 +15,7 @@ module compiler/lower/primitives
 #     one signedness at any widths and of mixed signedness (the bias of hosted
 #     codegen_addsub_with_overflow for `+` and `-`; the sign checks of hosted
 #     codegen_mul_unsigned_signed_with_overflow and codegen_mul_signed_unsigned_with_overflow
-#     for `*`). A checked `+` of an unsigned operand wider than
-#     the other needs the range check of the hosted codegen (refused by name).
+#     for `*`).
 #   - `binary` on two integers of any widths and signedness: the wrapping `&+`, `&-`,
 #     `&*`, the bitwise `|`, `&`, `^`, the unchecked shifts and divisions (`/`, `%`,
 #     `unsafe_div`, `unsafe_mod`), and the comparisons `==`, `!=`, `<`, `<=`, `>`, `>=`.

@@ -15,6 +15,14 @@
 
 ### Added
 
+- **The self-hosted compiler lowers checked multiplication of signed and
+  unsigned integers.** It follows the hosted compiler's overflow checks and
+  allows a negative result at the signed minimum; constant operands fold as
+  the hosted IR builder folds them, including 128-bit ones. The primitives
+  gate compares the emitted instructions with the hosted module and runs
+  mixed-sign products and overflow cases to fixed exit statuses (#300, with
+  jwaldrip's fixtures).
+
 - **An x86_64 Linux program the native backend builds may call a small C
   subset, still with no libc** (decided by the owner, 2026-12-01).
   `src/compiler/native/rt/libc_linux_x86_64.ir` holds `exit`, `malloc`,

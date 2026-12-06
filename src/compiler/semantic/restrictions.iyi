@@ -520,7 +520,7 @@ pub class ArgRestriction
     # A splatted type argument (`==(other : Tuple(*U))`) is the hosted splat path (restrictions.cr 1206-1261): it takes
     # the instance's arguments the others leave, as one tuple, which must restrict to itself (a free `U` is bound to
     # `Tuple(Int32, Int32)`). The port keeps a splat generic's arguments spread, which is hosted's `types`.
-    if node.type_vars.any?(&.is_a?(Splat))
+    if node.type_vars.any? { |tv| tv.is_a?(Splat) }
       return restrict_generic_splat(ts, scope, node, inst, owner, free, bound)
     end
     return RestrictResult.no_match if node.type_vars.size != inst.type_args.size

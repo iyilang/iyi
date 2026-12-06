@@ -74,7 +74,7 @@ done
 # that mutation, not against a missing or newly generated baseline.
 msvc_handlers="lower_defer_closure lower_proc_yielded_blocks lower_indirect_defer lowcross_defer_overflow lowcross_defer_nested"
 cross_target_fixtures "$WORK/port$EXE" cross_core_text 0 lower_proc_same_line lower_defer_closure lower_proc_yielded_blocks lower_indirect_defer || exit 1
-cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_defer_invoke lowcross_defer_marks lowcross_defer_rethrow_end lowens_invoke lowprim_float_to_int_checked lowprim_float_to_int_sat || exit 1
+cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_defer_invoke lowcross_defer_marks lowcross_defer_cycle lowcross_defer_rethrow_end lowens_invoke lowprim_float_to_int_checked lowprim_float_to_int_sat || exit 1
 CROSS_TARGET=x86_64-unknown-linux-gnu cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_utf8_name || exit 1
 for unsettled in wait_lowcross_defer_recursive:def:count wait_lowcross_defer_constdead:def:reads_dead wait_lowcross_defer_constexit:def:reads_dead wait_lowcross_defer_consthelper:def:reads_dead wait_lowcross_defer_constfunreach:def:helper wait_lowcross_defer_constfunassign:def:helper wait_lowcross_defer_constfunafter:def:reads_dead wait_lowcross_defer_constfunfun:fun:late_reader wait_lowcross_defer_constfunearly:fun:early wait_lowcross_defer_constfunlater:fun:late wait_lowcross_defer_constfunnested:fun:late wait_lowcross_defer_constwellknown:def:reads_dead wait_lowcross_defer_constfunfolded:fun:late; do
   what="${unsettled#*:}"
@@ -321,6 +321,9 @@ prove_mutation "a def's @[Raises] is dropped" "$REPO/src/compiler/semantic/top_l
   '        node.raises = true if annotation_type.object_id == @program.types["Raises"].object_id' '        nil' -- cross_core_check lowcross_defer_invoke || status=1
 prove_mutation "a fun's @[Raises] is dropped" "$REPO/src/compiler/semantic/top_level.iyi" \
   'record.raises = true if annotation_type == @program.types["Raises"]' 'nil' -- cross_core_check lowens_invoke || status=1
+# A def still being emitted whose body already met a raising target is invoked inside a handler (lowcross_defer_cycle).
+prove_mutation "a def still being emitted is unsettled even after it met a raising target" "$REPO/src/compiler/lower/helpers.iyi" \
+  '    return low.raise_calls[name]? == 1 ? 1 : 2' '    return 2' -- cross_core_check lowcross_defer_cycle || status=1
 # Each mark site of the hosted cleanup a call in a handler's body reads (lowcross_defer_marks).
 prove_mutation "a raising primitive does not mark its caller" "$REPO/src/compiler/lower/call.iyi" \
   'note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)' 'nil' -- cross_core_check lowcross_defer_marks || status=1

@@ -290,9 +290,14 @@ end
 
 # The raise mark of a call to the def *target* lowered as the function *name*: 1 when it raises, 0 when not, 2 when the
 # mark is not settled: the function is still being emitted (a recursive call), is a refused stub, or is not lowered.
+# A function still being emitted whose body already met a target that raises is settled: hosted `Def#raises` only
+# turns on (cleanup_transformer.cr:782-784), and codegen reads it after the cleanup (call.cr:651-657).
 pub def fun_raises(low : Lowerer, target : Def, name : String) : Int32
   return 1 if def_raises?(low, target)
-  return 2 if low.emitting[name]? || low.stub_defs[name]?
+  return 2 if low.stub_defs[name]?
+  if low.emitting[name]?
+    return low.raise_calls[name]? == 1 ? 1 : 2
+  end
   low.raise_calls[name]? || 2
 end
 

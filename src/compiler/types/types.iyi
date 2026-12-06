@@ -214,6 +214,12 @@ pub class GenericClassInstanceType < GenericInstanceType
   @metaclass : GenericClassInstanceMetaclassType?
   property virtual_type_cache : Type? = nil
 
+  # Hosted GenericClassInstanceType delegates abstract? to its generic type (types.cr), so a virtual call over
+  # `Sh(Int32)+` of `abstract class Sh(T)` dispatches to the subclasses' implementations of an abstract def.
+  def abstract? : Bool
+    @generic_type.abstract?
+  end
+
   def register_subclass(sub : Type) : Nil
     @subclasses << sub
     @generic_type.register_subclass(sub)

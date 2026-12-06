@@ -1,0 +1,45 @@
+# A non-generic class under a generic instance (`class Fixed < Cell(Int32)`) has the instance as its superclass, as
+# hosted, so `T` is Int32 wherever Fixed reads it: in the `new` Fixed is given from Cell's initialize (hosted
+# define_default_new_single, new.cr 66-104, for a class with a generic class instance among its ancestors), whose
+# `value : T` is read through Fixed's parents (path_lookup.cr 159-162); in Cell's own defs, read in Cell(Int32), the
+# parent the call finds them through (method_lookup.cr 93); in a written `self.new` Fixed is given a copy of
+# (new.cr 106-111); and in Fixed's own instance variable. A struct under an abstract generic struct instance is the
+# same. Exit 9 + 7 + 5 + 12 = 33 (bench/selfhost_pipeline_exercise.sh, section 4l).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Cell(T)
+  def initialize(@value : T)
+  end
+
+  def self.new(a : T, b : T)
+    new(a &+ b)
+  end
+
+  def value : T
+    @value
+  end
+end
+
+class Fixed < Cell(Int32)
+  @extra : T = 5
+
+  def extra : T
+    @extra
+  end
+end
+
+abstract struct Shape(T)
+  def initialize(@side : T)
+  end
+
+  def side : T
+    @side
+  end
+end
+
+struct Square < Shape(Int32)
+end
+
+LibC.exit(Fixed.new(9).value &+ Fixed.new(3, 4).value &+ Fixed.new(1).extra &+ Square.new(12).side)

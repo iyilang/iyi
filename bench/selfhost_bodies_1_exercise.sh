@@ -523,21 +523,15 @@ body_prove prove_mutation "a super target in a generic parent is named by the un
   '      @return_owner = super_owner(rec_type, @program.def_owner(target_def)) || rec_type' \
   '      @return_owner = @program.def_owner(target_def) || rec_type' -- return_mismatch_mutant_at_expected \
   bodies_return_super_generic 'method BodiesSuperGenericBase(Int32)#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
-body_prove prove_mutation "a super target in a generic parent reads its declared type in the child" "$MAIN_VISITOR" \
-  '      contract_owner = @return_owner.as(Type) if @return_owner.is_a?(GenericClassInstanceType)' \
-  '      nil' -- return_mismatch_mutant_at_expected \
+# A super target in a generic parent reads its declared type, at the body and at a `return`, in the parent's instance
+# as any inherited def does: the instance is among the class's parents (BodiesSuperGenericKid <
+# BodiesSuperGenericBase(Int32)), and the def's generic is found there (inherited_body_instance, proven in
+# selfhost_pipeline section 4l). The mutant leaves the bare generic as the superclass, through which `T` is not
+# bound: `must return T`.
+body_prove prove_mutation "a non-generic class under a generic instance keeps the bare generic as its superclass" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      if node.superclass.is_a?(Generic) && @program.merge_hook.nil?' \
+  '      if type.is_a?(GenericClassType) && node.superclass.is_a?(Generic) && @program.merge_hook.nil?' -- return_mismatch_mutant_at_expected \
   bodies_return_super_generic 'method BodiesSuperGenericBase(Int32)#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
-body_prove prove_mutation "a return in a super target in a generic parent reads its declared type in the child" "$MAIN_VISITOR" \
-  '        contract_owner = @return_owner.is_a?(GenericClassInstanceType) ? @return_owner : @scope' \
-  '        contract_owner = @scope' -- return_mismatch_mutant_at_expected \
-  bodies_return_super_generic_return 'method BodiesSuperReturnBase(Int32)#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
-# Through a non-generic class into a generic grandparent the receiver's own scope does not see `T`: the
-# provisional type registered before the body is read in the ancestor's instance too (hosted: `method
-# BodiesSuperGrandBase(Int32)#label must return Int32`; read in the child the port stops on `undefined constant T`).
-body_prove prove_mutation "a super target's provisional type is read in the child" "$MAIN_VISITOR" \
-  '        provisional = return_contract(declared, contract_owner, target_def)' \
-  '        provisional = return_contract(declared, rec_type, target_def)' -- return_mismatch_mutant_at_expected \
-  bodies_return_super_grandparent 'method BodiesSuperGrandBase(Int32)#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "a def in a module file is named as an instance method" "$MAIN_VISITOR" \
   '                  "#{owner.full_name}.#{definition.name}"' \
   '                  "#{owner.full_name}##{definition.name}"' -- return_mismatch_mutant_at_expected \

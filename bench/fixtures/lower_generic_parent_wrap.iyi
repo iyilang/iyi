@@ -1,0 +1,32 @@
+# Cell's `value : T` read for a Wrap(Int32) of `class Wrap(T) < Cell(Box(T))` is Box(Int32): `T` is read in
+# Cell(Box(Int32)), the instance the def is found through (hosted method_lookup.cr 93), not as Wrap's own `T`.
+# Exit 21 (bench/selfhost_pipeline_exercise.sh, section 4l).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Box(X)
+  def initialize(@x : X)
+  end
+
+  def x : X
+    @x
+  end
+end
+
+class Cell(T)
+  def initialize(@value : T)
+  end
+
+  def value : T
+    @value
+  end
+end
+
+class Wrap(T) < Cell(Box(T))
+  def initialize(x : T)
+    @value = Box(T).new(x)
+  end
+end
+
+LibC.exit(Wrap(Int32).new(21).value.x)

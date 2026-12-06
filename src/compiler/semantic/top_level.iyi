@@ -4620,7 +4620,10 @@ pub class TopLevelVisitor < Visitor
         type.superclass_node = node.superclass.as(Generic)
         type.superclass_scope = @current_type
       end
-      if type.is_a?(GenericClassType) && node.superclass.is_a?(Generic) && @program.merge_hook.nil?
+      # A non-generic class written under a generic instance (`class Fixed < Cell(Int32)`) has that instance as its
+      # superclass too, as hosted, so `T` read through its parents is the instance's argument (path_lookup.cr
+      # 159-162). The instance is made once a type system is installed.
+      if node.superclass.is_a?(Generic) && @program.merge_hook.nil?
         generic = node.superclass.as(Generic)
         base = @program.lookup_type_node(generic.name, @current_type)
         # Total mode already carried a missing base and chose the default parent.

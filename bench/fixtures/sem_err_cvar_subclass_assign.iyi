@@ -1,0 +1,19 @@
+# A subclass def assigns a class variable its superclass declares. The subclass's guess (nilable: it is assigned only
+# in a def) does not implement Base's Int32, so hosted refuses it (check_class_var_errors), "already defined as Int32
+# in Base".
+class Base
+  @@inh = 1
+
+  def self.inh
+    @@inh
+  end
+end
+
+class T < Base
+  def self.set
+    @@inh = 7
+  end
+end
+
+T.set
+Base.inh

@@ -402,11 +402,16 @@ prove_mutation "a class variable whose value hosted guesses from a method body i
   "      answer = nodes.any? { |n| hosted_guess_nil?(n, checking) }" \
   "      answer = true" \
   -- lowglob_check lowglob_cvar_unsigned_compare "^can't infer the type of class variable '@@z' of C$" src/compiler/semantic/main_visitor.iyi || status=1
-# A class-body value that is a macro call is guessed from its expansion in hosted (lowglob_cvar_macro_value). The
-# declaration pass expands it (it reads an assignment's value as hosted's top-level pass does; the pipeline gate proves
-# that read), so the guess reads the expansion (guess_call). The guess's own macro lookup in hosted_guess_nil? is then
-# reached only for a call the declaration pass left unexpanded with a macro found now, one defined later, which the
-# main pass refuses as hosted whatever the guess says; no mutant of it can be caught.
+# A class-body value that is a macro call is guessed from its expansion in hosted (lowglob_cvar_macro_value): the
+# declaration pass reads an assignment's value as hosted's top-level pass does (the pipeline gate proves that read for
+# a top-level call), so the variable is declared from its expansion before any typed reader (T.t) is typed.
+prove_mutation "a class variable's macro-call value is not expanded before the type guess" "$REPO/src/compiler/semantic/top_level.iyi" \
+  "    accept_nested(node.value) unless node.target.is_a?(Path)" "    nil" \
+  -- lowglob_check lowglob_cvar_macro_value "^can't infer the type of class variable '@@(x|y|w|t|m)' of (T|M)$" src/compiler/semantic/main_visitor.iyi || status=1
+# Inside the value, a call's receiver is read too: `@@y = (lit &+ 1)`.
+prove_mutation "a macro call that is a call's receiver in a class variable's value is not expanded before the guess" "$REPO/src/compiler/semantic/top_level.iyi" \
+  "      accept_nested(obj)" "      nil" \
+  -- lowglob_check lowglob_cvar_macro_value "^can't infer the type of class variable '@@y' of T$" src/compiler/semantic/main_visitor.iyi || status=1
 # A macro written in a class body is found from its class methods and class-variable values (hosted keeps it on the
 # metaclass): M's `@@m = inner` and `def self.y; inner; end`. A class method's lookup goes through the instance type
 # (lookup_call_macro?, proved by lower_core's lowconst_scope_macro); MetaclassType#lookup_call_macro_in_scope? is not
@@ -540,6 +545,17 @@ prove_mutation "a union global's type id is reached by a GEP instruction, not th
   "  return union_pointer if union_pointer.is_a?(Global)" "  return union_pointer if false" -- lowglob_check || status=1
 prove_mutation "a union global's value area is a GEP instruction, not a constant expression" "$REPO/src/compiler/lower/cast.iyi" \
   $'  if union_pointer.is_a?(Global)\n    return low.builder.const_gep' $'  if false\n    return low.builder.const_gep' -- lowglob_check || status=1
+# A constant only a def nothing calls reads is used, since the definition probes type that def, but no code that runs
+# reads it: hosted writes no initialiser for it (codegen_assign(Path), Program#iyi_mark_reached_constants).
+# lowglob_const_unreached prints "RF" and exits 152, lowglob_const_unreached_proc prints "L" and exits 76. Each mutant
+# initialises a constant that no code that runs reads.
+prove_mutation "a used constant nothing that runs reads is initialised at its declaration" "$REPO/src/compiler/lower/const.iyi" \
+  "  if c.used? && low.analysed.program.const_reached?(c)" "  if c.used?" -- lowglob_check || status=1
+prove_mutation "a definition probe's call counts as code that runs" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "    return if @reach_probing && @reach_owner == 0_u64
+    @program.note_reach_call(@reach_owner, call)" "    @program.note_reach_call(@reach_owner, call)" -- lowglob_check || status=1
+prove_mutation "a proc literal's body counts as code that runs" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "    inner.reach_owner = @reach_owner" "    inner.reach_owner = 0_u64" -- lowglob_check || status=1
 # A string constant a read typed gets its global at the program's start (hosted initialize_simple_constants walks
 # const_initializers); one nothing reads is never typed and gets none (hosted type_assign(Path) only binds it).
 cat > "$WORK/startup-only.iyi" <<'IYI'
@@ -564,10 +580,10 @@ startup_string_check() {
     return 2
   fi
   if ! "$WORK/startup-mut$EXE" emit "$WORK_NATIVE/startup-only.iyi" "$WORK_NATIVE/startup.oracle.ll" > "$WORK/startup-mut.ir" 2>"$WORK/startup-mut.err"; then
-    # A string constant left out of the program's start is initialised at its read, which needs the prelude's
-    # once entry: the empty prelude's named refusal of it is the difference.
-    if [ -f "$WORK/startup.baseline" ] && grep -q '__iyi_once is not declared in the module' "$WORK/startup-mut.err"; then
-      echo 'decisive: STARTUP_ONLY is initialised at its read (__iyi_once refused)'
+    # A string constant left out of the program's start is initialised at its read, which needs the program's once
+    # entry: the empty prelude's (`__crystal_once`, lower/const.iyi run_once) named refusal of it is the difference.
+    if [ -f "$WORK/startup.baseline" ] && grep -q '__crystal_once is not declared in the module' "$WORK/startup-mut.err"; then
+      echo 'decisive: STARTUP_ONLY is initialised at its read (__crystal_once refused)'
       return 1
     fi
     echo 'INVALID: startup-string fixture did not lower'

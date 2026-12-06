@@ -1,28 +1,20 @@
-# realloc keeps what the block held when it grows it. Linux links realloc from the x86_64 C subset, Windows imports
-# ucrtbase's.
-struct Cell
-  def initialize(@a : Int64, @b : Int64)
-  end
-
-  def a : Int64
-    @a
-  end
-
-  def b : Int64
-    @b
-  end
-end
-
+# realloc keeps what the block held when it grows it: memcmp finds its first 16 bytes equal to another block memset
+# the same way. Linux links realloc from the x86_64 C subset, Windows imports ucrtbase's.
 lib LibC
   fun malloc(size : UInt64) : Void*
   fun realloc(ptr : Void*, size : UInt64) : Void*
+  fun memset(dest : Void*, c : Int32, n : UInt64) : Void*
+  fun memcmp(a : Void*, b : Void*, n : UInt64) : Int32
   fun free(ptr : Void*) : Void
   fun exit(status : Int32) : NoReturn
 end
 
-p = LibC.malloc(16_u64).as(Pointer(Cell))
-p.value = Cell.new(5_i64, 37_i64)
-q = LibC.realloc(p.as(Void*), 65536_u64).as(Pointer(Cell))
-kept = q.value
-LibC.free(q.as(Void*))
-LibC.exit(kept.a == 5_i64 && kept.b == 37_i64 ? 42 : 1)
+a = LibC.malloc(16_u64)
+LibC.memset(a, 7, 16_u64)
+grown = LibC.realloc(a, 65536_u64)
+want = LibC.malloc(16_u64)
+LibC.memset(want, 7, 16_u64)
+same = LibC.memcmp(grown, want, 16_u64)
+LibC.free(grown)
+LibC.free(want)
+LibC.exit(same == 0 ? 42 : 1)

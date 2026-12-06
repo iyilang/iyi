@@ -1,25 +1,18 @@
-# calloc's memory reads as zero, and free takes it back. Linux links calloc from the x86_64 C subset, Windows imports
-# ucrtbase's.
-struct Cell
-  def initialize(@a : Int64, @b : Int64)
-  end
-
-  def a : Int64
-    @a
-  end
-
-  def b : Int64
-    @b
-  end
-end
-
+# calloc's memory reads as zero: memcmp finds it equal to a block memset to zero. Linux links calloc from the x86_64
+# C subset, Windows imports ucrtbase's.
 lib LibC
   fun calloc(count : UInt64, size : UInt64) : Void*
+  fun malloc(size : UInt64) : Void*
+  fun memset(dest : Void*, c : Int32, n : UInt64) : Void*
+  fun memcmp(a : Void*, b : Void*, n : UInt64) : Int32
   fun free(ptr : Void*) : Void
   fun exit(status : Int32) : NoReturn
 end
 
-p = LibC.calloc(4_u64, 16_u64).as(Pointer(Cell))
-zero = p.value.a == 0_i64 && p.value.b == 0_i64
-LibC.free(p.as(Void*))
-LibC.exit(zero ? 42 : 1)
+a = LibC.calloc(4_u64, 16_u64)
+b = LibC.malloc(64_u64)
+LibC.memset(b, 0, 64_u64)
+same = LibC.memcmp(a, b, 64_u64)
+LibC.free(a)
+LibC.free(b)
+LibC.exit(same == 0 ? 42 : 1)

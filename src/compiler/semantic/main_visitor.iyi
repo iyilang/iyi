@@ -334,6 +334,9 @@ pub class SpeculationLedger
   # with a block, which a call typing that clone again keeps (MainVisitor#reusable_clone).
   getter variants : Hash(String, Array(DefInstance)) = Hash(String, Array(DefInstance)).new
   getter block_records : NodeMap(TypedInstance) = NodeMap(TypedInstance).new
+  # The keys of calls to a def without a block parameter given a block, which are keyed only while visit(Expressions)
+  # settles (MainVisitor#def_instance_key): their instances are forgotten when the settle ends.
+  getter settle_keys : Hash(String, Bool) = Hash(String, Bool).new
   # How many calls took an instance whose clone was last typed for another entry (held_variant), and whether a settled
   # pass that took one is being typed again with neither reuse (visit(Expressions)).
   property stale_hits : Int32 = 0
@@ -3632,6 +3635,12 @@ pub class MainVisitor < TypeNodeHost
           @settle_undo.truncate(0, 0)
           @speculation.variants.clear
           @speculation.block_records.clear
+          # The calls keyed only while settling (def_instance_key) are typed again from here, as hosted types each.
+          @speculation.settle_keys.each_key do |settled_key|
+            @def_instances.delete(settled_key)
+            @speculation.dirty_keys.delete(settled_key)
+          end
+          @speculation.settle_keys.clear
         end
         if widened && !settled_refusal
           refuse(widened.node, "the types of the locals declared from here did not settle after 32 passes")
@@ -5813,7 +5822,16 @@ pub class MainVisitor < TypeNodeHost
   # its per-call wrapper, is the cache identity.
   def def_instance_key(origin : Def, rec_type : Type, call_node : Call) : String?
     block = call_node.block
-    return nil if block && origin.block_arg.nil?
+    # Hosted caches no instance of a def without a block parameter given a block (call.cr `use_cache`), and the
+    # normalizer drops an unrestricted `&` the body never names, so in the pipeline every yielding def is one: each call
+    # types its body. While visit(Expressions) settles, a pass thrown away types its calls again, and a chain of them
+    # doubles per level; such a call is keyed until the settle ends, so the next pass reuses its instance as it reuses
+    # one of a def with a block parameter (SpeculationLedger#settle_keys).
+    settle_only = false
+    if block && origin.block_arg.nil?
+      return nil if @settle_depth == 0
+      settle_only = true
+    end
     parts = [] of String
     i = 0
     while i < call_node.args.size
@@ -5846,6 +5864,7 @@ pub class MainVisitor < TypeNodeHost
     # A generated `new` expanded on the bare generic allocates through `Cell(T)` and on an instance through a bare
     # `allocate` (expand_new_default_arguments): hosted's two defs (owners Cell.class and Cell(Int32).class).
     key = key + "|generic" if new_expansion?(call_node, origin) && @call_receivers.has_key?(call_node)
+    @speculation.settle_keys[key] = true if settle_only
     key
   end
 

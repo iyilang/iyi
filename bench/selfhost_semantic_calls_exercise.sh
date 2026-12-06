@@ -523,10 +523,10 @@ prove_mutation "a generic restriction does not bind free vars from the instance 
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "a generic owner's type parameter is not bound in a pointer restriction" "$RESTRICT_FILE" \
-  '      if solved = binding.as(GenericInstanceType).type_vars[found.as(TypeParameterType).name]?' \
-  '      if solved = binding.as(GenericInstanceType).type_vars[""]?' \
-  -- check_calls_diverge || status=1
+prove_mutation "a generic parent's type parameter is not solved in the subclass instance" "$RESTRICT_FILE" \
+  '      if solved = vars[found.as(TypeParameterType).name]?' \
+  '      if solved = vars[""]?' \
+  -- check_calls_diverge bench/fixtures/semcall_generic_parent_renamed.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module's restriction reads a name in the receiver instance, not where the def is written" "$RESTRICT_FILE" \

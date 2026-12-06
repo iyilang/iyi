@@ -124,12 +124,20 @@ pub class ArgRestriction
       receiver = TypeQueries.instance_type(o)
     end
     found = TypeLookup.new(ts.instances, receiver).lookup(scope, node)
-    # Hosted path_lookup.cr 70-93: a type parameter found in the scope (`T` of Cell(T), or `U` of `Cell(U)`, which
-    # `T` names in Ren(U)'s scope) is solved in the instance the name is read for: `Ren(Int32).new`'s `value : T` is
-    # Int32. A name is read in the defining scope, never in the receiver (hosted restrictions.cr 946
-    # `defining_type.lookup_path`): `T` in a module included by Box(T) is not Box's parameter.
+    # A name the scope reads as a type parameter is read in the instance it binds in: first as the instance's own
+    # parameter (`T` of Mapper(T) in Mapper(Int32), also where the scope finds `T` as the includer's `V` in
+    # `include Mapper(V)`), then as the parameter the scope found (hosted path_lookup.cr 70-93: `U` of `Cell(U)`,
+    # which `T` names in Ren(U)'s scope, is Int32 in `Ren(Int32).new`'s `value : T`). A name the scope reads as
+    # anything else, or not at all, keeps that answer (hosted restrictions.cr 946 `defining_type.lookup_path`): `T`
+    # in a non-generic module included by Box(T) is not Box's parameter.
     if found.is_a?(TypeParameterType) && binding.is_a?(GenericInstanceType)
-      if solved = binding.as(GenericInstanceType).type_vars[found.as(TypeParameterType).name]?
+      vars = binding.as(GenericInstanceType).type_vars
+      if node.is_a?(Path) && node.as(Path).names.size == 1
+        if bound = vars[node.as(Path).names[0]]?
+          return bound
+        end
+      end
+      if solved = vars[found.as(TypeParameterType).name]?
         return solved
       end
     end

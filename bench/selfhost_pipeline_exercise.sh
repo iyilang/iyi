@@ -1133,7 +1133,7 @@ else
   host_limited "selfhost_pipeline: the class-order fixtures run on macOS arm64 and x86_64 Linux only"
 fi
 
-echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables, heredocs in macro text, statement-level macro expressions at the top level and in a def body, a file that is one macro site, a top-level macro raise, a macro condition on a type's path"
+echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables, heredocs in macro text, statement-level macro expressions at the top level and in a def body, a file that is one macro site, a top-level macro raise, a macro condition on a type's path, a loop's refusal met before its variables widen"
 # Each fixture runs as hosted runs it; its broken copy is refused by both compilers, with a message both
 # contain (hosted's sentence where the port writes the same one), so a fix that accepts too much is caught.
 for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
@@ -1153,7 +1153,8 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
               "pipeline_macro_lone_if:macro_lone_if:undefined method 'nope' for String" \
               "pipeline_macro_lone_for:macro_lone_for:undefined method 'nope' for String" \
               "pipeline_macro_raise:macro_raise:boom" \
-              "pipeline_macro_type_path:macro_type_path:undefined constant A::B"; do
+              "pipeline_macro_type_path:macro_type_path:undefined constant A::B" \
+              "pipeline_loop_refusal:loop_refusal:method ::f must return Array(Int32 | String) but it is returning Array(Int32)"; do
   fixture="${triple%%:*}"
   rest="${triple#*:}"
   stem="${rest%%:*}"
@@ -3148,6 +3149,59 @@ lone_site_mutation_check() {
 prove_mutation "a file that is one macro site is not wrapped for the declarations pass" "$REPO/src/compiler/compiler.iyi" \
   '      if ast.is_a?(MacroIf) || ast.is_a?(MacroFor) || ast.is_a?(MacroExpression)' \
   '      if false' -- lone_site_mutation_check || status=1
+
+echo "== 4i-d. A loop's refusal met before its variables widen"
+# Hosted types a loop body once, at the types before the loop, and widens through bindings, raising the first
+# error an intermediate type meets. The port types the body in passes until the types settle; a refusal from a
+# pass it discards is kept and raised when the loop settles. Section 4i runs pipeline_loop_refusal (shapes the
+# narrow types satisfy, which hosted builds) and refuses pipeline_loop_refusal_broken; the copies below move the
+# return into an `until`, a `loop do`, an inner loop the outer one widens, and an inner loop that widens itself.
+LOOP_REFUSAL="method ::f must return Array(Int32 | String) but it is returning Array(Int32)"
+# loop_port_refuses TOOL STEM: 0 when TOOL refuses bench/fixtures/STEM.iyi with LOOP_REFUSAL and writes nothing, 1
+# when it builds it or refuses it in other words, 2 when it could not be run.
+loop_port_refuses() {
+  local rc=0
+  rm -f "$WORK/$2.loop$EXE"
+  "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$WORK_NATIVE/$2.loop$EXE" --pipeline typed --prelude --probe-phase \
+    > "$WORK/$2.loop.log" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] && [ ! -e "$WORK/$2.loop$EXE" ] && grep -Fq -- "$LOOP_REFUSAL" "$WORK/$2.loop.log" && return 0
+  if [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; then
+    echo "decisive: $2 is not refused with: $LOOP_REFUSAL"
+    return 1
+  fi
+  cat "$WORK/$2.loop.log"
+  return 2
+}
+for bad in pipeline_loop_refusal_until_broken pipeline_loop_refusal_block_broken \
+           pipeline_loop_refusal_nested_broken pipeline_loop_refusal_inner_broken; do
+  "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?
+  if [ "$hs" -eq 1 ] && grep -Fq -- "$LOOP_REFUSAL" "$WORK/$bad.hosted" &&
+     loop_port_refuses "$WORK/tool$EXE" "$bad" > "$WORK/$bad.port" 2>&1; then
+    echo "  $bad refused by hosted and native: $LOOP_REFUSAL"
+  else
+    echo "  FAIL: $bad was not refused by both compilers with '$LOOP_REFUSAL'"
+    echo "  hosted (exit $hs):"; head -8 "$WORK/$bad.hosted"
+    echo "  native:"; head -8 "$WORK/$bad.port" "$WORK/$bad.loop.log"
+    status=1
+  fi
+done
+# loop_refusal_mutation_check: 0 when the tool rebuilt from the patched source refuses each while-loop broken copy
+# with hosted's sentence, 1 when it builds one of them, 2 otherwise.
+loop_refusal_mutation_check() {
+  local bad rc caught=0
+  build_tool "$TOOL_SRC" "$WORK/loop_refusal_tool" || return 2
+  for bad in pipeline_loop_refusal_broken pipeline_loop_refusal_nested_broken pipeline_loop_refusal_inner_broken; do
+    rc=0
+    loop_port_refuses "$WORK/loop_refusal_tool$EXE" "$bad" || rc=$?
+    [ "$rc" -eq 2 ] && return 2
+    [ "$rc" -eq 1 ] && caught=1
+  done
+  [ "$caught" -eq 1 ] && return 1
+  return 0
+}
+prove_mutation "a while loop drops the refusals of the passes it discards" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        earlier_refusals << r unless earlier_refusals.any? { |e| e.node.node_id == r.node.node_id && e.reason == r.reason }' \
+  '        nil' -- loop_refusal_mutation_check || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

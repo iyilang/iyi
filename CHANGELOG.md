@@ -1988,6 +1988,17 @@
 
 ### Fixed
 
+- **The self-hosted compiler refuses what a loop's first pass meets, as
+  hosted does.** In a def declared `: Array(Int32 | String)`, a `while`
+  holding `return [x]` before `x` widens to `Int32 | String` built and
+  ran; hosted refuses it ("method ::f must return Array(Int32 | String)
+  but it is returning Array(Int32)"), since it types the loop body once at
+  the types before the loop. The port types the body in passes until the
+  types settle and dropped what a discarded pass refused; it now keeps
+  those refusals, first, when the loop settles. What the narrow types
+  satisfy (an `Array(Int32)` handed to an `Array(Int32 | String)`
+  parameter, a return the declared union admits) still builds.
+
 - **A float converted to a 128-bit integer links under MSVC.** LLVM lowers
   `fptosi`/`fptoui` to i128, and the saturating form it expands around
   them, to compiler-rt's `__fixsfti`, `__fixdfti`, `__fixunssfti` and

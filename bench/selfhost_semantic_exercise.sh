@@ -519,8 +519,10 @@ for named in "sem_local_declared_unsettled:$DECLARED_UNSETTLED_REFUSAL"; do
 done
 
 # Each level of sem_expr_declared_chain declares a local its block writes and calls the next level, inside the block
-# or with a block of its own; a pass thrown away that typed the next level again doubled the time per level. The port
-# types the 20 levels in milliseconds; 60 seconds leave room for any machine and fail on the doubling.
+# or with a block of its own, which yields, reads a local of its writer or writes the widening local, or inside a block
+# that reads the widening local; a pass thrown away whose call the next pass typed again doubled the time per level.
+# The port types the 20 levels of each chain in milliseconds; 60 seconds leave room for any machine and fail on the
+# doubling.
 DECLARED_CHAIN_SECONDS=60
 # check_declared_chain_time EXE: 1 when EXE does not type sem_expr_declared_chain within the bound.
 check_declared_chain_time() {
@@ -1671,20 +1673,38 @@ prove_mutation "a return in a pass thrown away keeps its value in the def's type
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# The instances typed beneath one a pass throws away are kept unless their own block reads a local, and a block that
-# names no local is replayed in the block typed again: each level of sem_expr_declared_chain is typed once.
-prove_mutation "a pass thrown away throws away the instances typed beneath an instance it typed with a block" "$SEM_MAIN" \
-  "      if entry.dirty && entry.window_end > through" \
-  "      if (entry.dirty || (blocks && entry.with_block)) && entry.window_end > through" \
-  -- check_declared_chain_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
+# A pass thrown away keeps the instances it typed, and the next pass reuses one typed with a block whose flow still
+# holds, a block that reads a local of its writer too (c1..c20): each level of sem_expr_declared_chain is typed once.
 prove_mutation "a pass thrown away throws away every instance it typed with a block" "$SEM_MAIN" \
-  "    stable = block.nil? || !block_reads_locals?(block)" \
-  "    stable = block.nil?" \
+  "          keep_settle_redo(k, undo_mark)" \
+  "          entry.dirty = true" \
   -- check_declared_chain_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# A block that only writes a local reads nothing of what it holds on entry: the next pass reuses its instance though
+# the widening local is wider there (d1..d20).
+prove_mutation "a block that writes the widening local is typed again in each pass" "$SEM_MAIN" \
+  "          return false unless flow.written.includes?(name) && @program.type_merge(now, recorded.as(Type)) == now" \
+  "          return false" \
+  -- check_declared_chain_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a block's assignment reads the local it writes" "$SEM_MAIN" \
+  "    elsif node.is_a?(Assign) && node.as(Assign).target.is_a?(Var)" \
+  "    elsif false && node.is_a?(Assign)" \
+  -- check_declared_chain_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The instance a pass thrown away typed with a block is reused with the writes its typing made, a return from the
+# block among them (`early` in sem_expr_declared_escape: (Int32 | String)).
+prove_mutation "a reused instance does not make again the writes a pass thrown away took back" "$SEM_MAIN" \
+  "          redo_settle_writes(writes)" \
+  "          nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The block given to `run` in e1..e20 reads the widening local, so the next pass types it again, with its own new
+# storage; the call in it, whose block names no local, still reuses its instance.
 prove_mutation "a block typed again in a pass misses the instances its calls typed with a block naming no local" "$SEM_MAIN" \
   "    return false unless flow.storage.object_id == @var_unions.object_id || (@settle_depth > 0 && flow.names.empty?)" \
   "    return false unless flow.storage.object_id == @var_unions.object_id" \
@@ -1707,10 +1727,10 @@ prove_mutation "a proc literal's body keeps its own journal" "$SEM_MAIN" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# An instance typed without a block, or with one naming no local of its writer, in a pass thrown away is kept, so its
-# own writes stay (`with_twice` in sem_expr_declared_escape, `in_def` in sem_expr_declared_proc).
+# An instance typed without a block in a pass thrown away is kept, so its own writes stay (`in_def` in
+# sem_expr_declared_proc).
 prove_mutation "a pass thrown away takes back the writes of an instance it keeps" "$SEM_MAIN" \
-  "    @settle_undo.truncate(0, undo_mark) if stable && @settle_undo.size > undo_mark" \
+  "    @settle_undo.truncate(0, undo_mark) if block.nil? && @settle_undo.size > undo_mark" \
   "    nil" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

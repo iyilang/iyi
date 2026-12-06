@@ -147,13 +147,15 @@ end
 
 # A cached yielded block's caller storage, referenced entry types and flow writes.
 # Storage identity keeps a retyped block from reusing writes into an old owner.
+# `written` holds the names the block only writes (BlockNames#written): its typing never reads what they hold on entry.
 pub class BlockFlow
   getter storage : Hash(String, Type)
   getter names : Array(String)
   getter entry : Hash(String, Type)
   getter delta : Hash(String, Type)
+  getter written : Array(String)
 
-  def initialize(@storage : Hash(String, Type), @names : Array(String), @entry : Hash(String, Type), @delta : Hash(String, Type))
+  def initialize(@storage : Hash(String, Type), @names : Array(String), @entry : Hash(String, Type), @delta : Hash(String, Type), @written : Array(String))
   end
 end
 
@@ -165,6 +167,10 @@ pub class DefInstance
   getter definition : Def
   getter return_type : Type?
   getter block_flow : BlockFlow?
+  # The writes its typing made while a pass of visit(Expressions) was typing, when it was typed with a block
+  # (MainVisitor#keep_settle_redo): a pass thrown away takes them back but keeps the instance, and the next pass's call
+  # that reuses it makes them again.
+  property redo : Array(SettleRedo)? = nil
 
   def initialize(@definition : Def, @return_type : Type?, @block_flow : BlockFlow? = nil)
   end
@@ -176,13 +182,8 @@ pub class SpeculativeEntry
   getter instance : TypedInstance
   property window_end : Int32
   property dirty : Bool
-  # The instance was typed with its call's block, which its yields typed.
-  getter with_block : Bool
-  # The block reads none of its writer's locals (MainVisitor#block_reads_locals?): what a pass of visit(Expressions)
-  # widens cannot reach it, so a discarded pass keeps the instance and what its typing wrote.
-  property stable : Bool = false
 
-  def initialize(@key : String, @instance : TypedInstance, @window_end : Int32, @dirty : Bool = false, @with_block : Bool = false)
+  def initialize(@key : String, @instance : TypedInstance, @window_end : Int32, @dirty : Bool = false)
   end
 end
 
@@ -244,6 +245,7 @@ pub class BlockNames < Visitor
   def initialize(@visitor : MainVisitor)
     @names = [] of String
     @seen = Set(String).new
+    @reads = Set(String).new
   end
 
   def add(name : String) : Nil
@@ -252,6 +254,13 @@ pub class BlockNames < Visitor
       @names << name
     end
     nil
+  end
+
+  # The names the block only assigns (`name = value`) and never reads, in a nested block or proc either.
+  def written : Array(String)
+    only = [] of String
+    @names.each { |name| only << name unless @reads.includes?(name) }
+    only
   end
 
   def visit_any(node : ASTNode) : Bool
@@ -264,11 +273,19 @@ pub class BlockNames < Visitor
       # A proc's embedded Def is a closure body, unlike an ordinary method.
       node.as(ProcLiteral).def.body.accept(self)
       return false
+    elsif node.is_a?(Assign) && node.as(Assign).target.is_a?(Var)
+      add(node.as(Assign).target.as(Var).name)
+      node.as(Assign).value.accept(self)
+      return false
     elsif node.is_a?(Var)
       add(node.as(Var).name)
+      @reads.add(node.as(Var).name)
     elsif node.is_a?(Call)
       call = node.as(Call)
-      add(call.name) if call.obj.nil?
+      if call.obj.nil?
+        add(call.name)
+        @reads.add(call.name)
+      end
       if macro_expansion = call.expanded
         macro_expansion.accept(self)
         return false
@@ -427,6 +444,22 @@ pub class SettleUndo
   getter size : Int32
 
   def initialize(@node : ASTNode?, @types : Hash(String, Type)?, @name : String, @before : Type?, @list : Array(Type?)?, @states : Array(Hash(String, Type))?, @size : Int32)
+  end
+end
+
+# A write a pass of visit(Expressions) journaled (SettleUndo), with what it left: `value` in `node`'s type or in
+# `types[name]` (merged into what is there when made again), or the element `value` or `state` it appended to `list` or
+# `states`.
+pub class SettleRedo
+  getter node : ASTNode?
+  getter types : Hash(String, Type)?
+  getter name : String
+  getter value : Type?
+  getter list : Array(Type?)?
+  getter states : Array(Hash(String, Type))?
+  getter state : Hash(String, Type)?
+
+  def initialize(@node : ASTNode?, @types : Hash(String, Type)?, @name : String, @value : Type?, @list : Array(Type?)?, @states : Array(Hash(String, Type))?, @state : Hash(String, Type)?)
   end
 end
 
@@ -3512,11 +3545,10 @@ pub class MainVisitor < TypeNodeHost
         kept_to = declared_widened_at(pass.log_mark, @declared_log.size, kept_to) if widened
         settled_refusal = kept_to > pass.refusal_mark
         if widened && !settled_refusal && pass.passes < 32
-          # The pass is thrown away with what it added to storage, returns, breaks and nexts, and with each instance
-          # it typed whose block reads a local of its writer: the next pass types that call again, and the instance
-          # typed with the narrower locals must not stay among the typed instances. Every other instance is kept, so
-          # a callee is typed once.
-          discard_loop_pass(pass.entry_mark, pass.refusal_mark, true)
+          # The pass is thrown away with what it added to storage, returns, breaks and nexts. The instances it typed
+          # are kept, so a callee is typed once: the next pass's call reuses one typed with a block when the block's
+          # flow holds, and makes its writes again (DefInstance#redo), or types it again.
+          discard_loop_pass(pass.entry_mark, pass.refusal_mark)
           undo_settle_writes(pass.undo_mark)
           @vars = pass.vars.dup
           @untyped_locals = pass.untyped.dup
@@ -4036,10 +4068,8 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # Discard dirty instances and their descendants without replacing the shared array; with `blocks`, also each
-  # instance typed since `entry_mark` with a block that reads its writer's locals (SpeculativeEntry#stable), unless a
-  # kept instance typed it: that one's typing is not taken back, and its body holds the call.
-  def discard_loop_pass(entry_mark : Int32, refusal_mark : Int32, blocks : Bool = false) : Nil
+  # Discard dirty instances and their descendants without replacing the shared array.
+  def discard_loop_pass(entry_mark : Int32, refusal_mark : Int32) : Nil
     entries = @speculation.entries
     if entries.size == entry_mark
       truncate_refusals(refusal_mark)
@@ -4048,18 +4078,15 @@ pub class MainVisitor < TypeNodeHost
     removed = Hash(UInt64, Bool).new
     i = entry_mark
     through = entry_mark
-    kept_through = entry_mark
     while i < entries.size
       entry = entries[i]
       if entry.dirty && entry.window_end > through
         through = entry.window_end
       end
-      if i < through || (blocks && entry.with_block && !entry.stable && i >= kept_through)
+      if i < through
         @def_instances.delete(entry.key)
         @speculation.dirty_keys.delete(entry.key)
         removed[entry.instance.object_id] = true
-      elsif (!entry.with_block || entry.stable) && entry.window_end > kept_through
-        kept_through = entry.window_end
       end
       i = i + 1
     end
@@ -5697,6 +5724,9 @@ pub class MainVisitor < TypeNodeHost
         if flow = instance.block_flow
           replay_block_flow(flow)
         end
+        if writes = instance.redo
+          redo_settle_writes(writes)
+        end
         reach_instance(instance.definition)
         return instance
       end
@@ -5716,7 +5746,11 @@ pub class MainVisitor < TypeNodeHost
       recorded = flow.entry[name]?
       if now = @vars[name]?
         return false if recorded.nil?
-        return false if now != recorded.as(Type)
+        if now != recorded.as(Type)
+          # The block's typing never reads a name it only writes; its delta replayed over a flow that holds the
+          # recorded type gives what typing it again would.
+          return false unless flow.written.includes?(name) && @program.type_merge(now, recorded.as(Type)) == now
+        end
       else
         return false unless recorded.nil?
       end
@@ -5749,7 +5783,58 @@ pub class MainVisitor < TypeNodeHost
         delta[name] = left if before != left
       end
     end
-    BlockFlow.new(storage, walk.names, entry, delta)
+    BlockFlow.new(storage, walk.names, entry, delta, walk.written)
+  end
+
+  # Makes again, journaled, the writes a reused instance's typing made in a pass thrown away (DefInstance#redo).
+  def redo_settle_writes(writes : Array(SettleRedo)) : Nil
+    writes.each do |write|
+      if node = write.node
+        note_settle_type(node)
+        set_type(node, write.value.as(Type))
+      elsif types = write.types
+        value = write.value.as(Type)
+        now = types[write.name]?
+        if now.nil? || now.as(Type) != value
+          note_settle_entry(types, write.name)
+          types[write.name] = now ? @program.type_merge(now.as(Type), value) : value
+        end
+      elsif list = write.list
+        note_settle_list(list)
+        list << write.value
+      elsif states = write.states
+        note_settle_states(states)
+        states << write.state.as(Hash(String, Type))
+      end
+    end
+    nil
+  end
+
+  # Keeps on the instance cached under `key` the writes its typing journaled from `undo_mark` (DefInstance#redo).
+  def keep_settle_redo(key : String, undo_mark : Int32) : Nil
+    instance = @def_instances[key]?
+    return nil if instance.nil?
+    writes = [] of SettleRedo
+    i = undo_mark
+    while i < @settle_undo.size
+      undo = @settle_undo[i]
+      if node = undo.node
+        if t = type_of?(node)
+          writes << SettleRedo.new(node, nil, "", t, nil, nil, nil)
+        end
+      elsif types = undo.types
+        if t = types[undo.name]?
+          writes << SettleRedo.new(nil, types, undo.name, t, nil, nil, nil)
+        end
+      elsif list = undo.list
+        writes << SettleRedo.new(nil, nil, "", list[undo.size], list, nil, nil) if undo.size < list.size
+      elsif states = undo.states
+        writes << SettleRedo.new(nil, nil, "", nil, nil, states, states[undo.size]) if undo.size < states.size
+      end
+      i = i + 1
+    end
+    instance.as(DefInstance).redo = writes
+    nil
   end
 
   # Only captured names leave a yielded block; its arguments own their slots.
@@ -5814,15 +5899,13 @@ pub class MainVisitor < TypeNodeHost
     entry_mark = @speculation.entries.size
     taint_mark = @speculation.taint
     undo_mark = @settle_undo.size
-    stable = block.nil? || !block_reads_locals?(block)
     own_settle = @own_settle_depth
     @own_settle_depth = 0
     result = type_method_body_in_file(target_def, body_receiver, args, block, site, cache_key, old_current_type, call_node, retyping)
     @own_settle_depth = own_settle
-    # An instance typed without a block, or with one that reads none of its writer's locals, wrote only what a pass
-    # of visit(Expressions) thrown away keeps (the instance is keyed by its argument types and block), so the pass must
-    # not take those writes back.
-    @settle_undo.truncate(0, undo_mark) if stable && @settle_undo.size > undo_mark
+    # An instance typed without a block wrote only to its own body: a pass of visit(Expressions) thrown away keeps the
+    # instance (it is keyed by its argument types), so the pass must not take those writes back.
+    @settle_undo.truncate(0, undo_mark) if block.nil? && @settle_undo.size > undo_mark
     # A failed inference must not leave the recursive seed in the cache.
     if result.nil? && target_def.return_type.nil?
       if abandoned = cache_key
@@ -5835,10 +5918,11 @@ pub class MainVisitor < TypeNodeHost
       if entries.size > entry_mark && entries[entry_mark].key == k
         entry = entries[entry_mark]
         entry.window_end = entries.size
-        entry.stable = stable
         if @speculation.taint > taint_mark
           entry.dirty = true
           @speculation.dirty_keys[k] = true
+        elsif block && @settle_depth > 0
+          keep_settle_redo(k, undo_mark)
         end
       end
     end
@@ -5846,14 +5930,6 @@ pub class MainVisitor < TypeNodeHost
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
     result
-  end
-
-  # Whether the block names a local of the scope it is written in (BlockNames), which a pass of visit(Expressions)
-  # may widen. Its own parameters are not its writer's.
-  def block_reads_locals?(blk : Block) : Bool
-    walk = BlockNames.new(self)
-    blk.body.accept(walk)
-    walk.names.any? { |name| @vars.has_key?(name) && blk.args.none? { |arg| arg.name == name } }
   end
 
   # Non-generic bodies resolve names from their defining type, separately from dynamic self
@@ -6375,7 +6451,7 @@ pub class MainVisitor < TypeNodeHost
       if k = cache_key
         if @speculation.depth > 0 && !retyping
           entries = @speculation.entries
-          entries << SpeculativeEntry.new(k, @typed_instances.last, entries.size + 1, false, !block.nil?)
+          entries << SpeculativeEntry.new(k, @typed_instances.last, entries.size + 1)
         end
       end
     end

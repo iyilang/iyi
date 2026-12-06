@@ -1963,11 +1963,17 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # `obj.responds_to?(:name)` is typed Bool. Its value depends on the obj's type and is
-  # decided by the lowering, not here (the hosted typer sets only the type).
+  # decided by the lowering. A variable tested this way is narrowed to the members that
+  # have the method (hosted main_visitor.cr end_visit(RespondsTo), RespondsToTypeFilter).
   def visit(node : RespondsTo) : Bool
     obj = node.obj
     obj.accept(self)
     set_type(node, @program.bool_type)
+    if needs_type_filters?
+      if vname = expression_var_name(obj)
+        @type_filters = TypeFilters.single(vname, TypeFilterSpec.new("responds_to", nil, node.name))
+      end
+    end
     false
   end
 

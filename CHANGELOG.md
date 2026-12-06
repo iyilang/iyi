@@ -2389,20 +2389,21 @@
   literal the test becomes; lowering now does the same
   (`bench/fixtures/lower_responds_receiver.iyi`). Found while reviewing
   #281.
-- **Stage one refuses `responds_to?` of a union or virtual receiver whose
-  types answer differently.** Lowering answered such a test from the
-  static type alone: `false` for every union, and the base class's answer
-  for a virtual receiver whose subclass alone has the method, so the
-  program linked and gave the wrong answer. The hosted compiler folds the
-  test only when every run-time type answers alike and otherwise matches
-  the type id at run time (`codegen.cr`, `codegen_type_filter`). Lowering
-  now folds the alike cases the same way
+- **Stage one tests `responds_to?` of a union or virtual receiver whose
+  types answer differently as the hosted compiler does.** Lowering
+  answered such a test from the static type alone: `false` for every
+  union, and the base class's answer for a virtual receiver whose subclass
+  alone has the method, so the program linked and gave the wrong answer.
+  The hosted compiler folds the test only when every run-time type answers
+  alike and otherwise matches the type id at run time (`codegen.cr`,
+  `codegen_type_filter`), and narrows the variable it tests to the types
+  that answer. Lowering now folds the alike cases the same way
   (`bench/fixtures/lower_responds_union.iyi`, the hosted module function
-  for function) and refuses the others by name
-  (`bench/fixtures/responds_union_refuse.iyi`,
-  `responds_virtual_refuse.iyi`); the lowering-core gate holds three
-  broken copies, the old fold among them. The run-time test itself is not
-  ported (`src/compiler/lower/NEEDS.md`).
+  for function) and matches the others at run time, and the typer narrows
+  the variable, so `x.only_a` under `if x.responds_to?(:only_a)` builds
+  (`bench/fixtures/lower_responds_runtime_union.iyi`,
+  `lower_responds_runtime_virtual.iyi`); the lowering-core gate holds
+  broken copies of the fold, the run-time match and the narrowing.
 - **A yield in a def that also captures or forwards its block calls the
   captured proc** (#282, @jwaldrip). The port refused such a yield ("yield
   with no block in scope"). As in the hosted `visit(Yield)`, the yield is

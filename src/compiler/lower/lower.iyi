@@ -81,6 +81,7 @@ import compiler/semantic/top_level::{NoReturnType}
 import compiler/semantic/top_level::{VoidType}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/intersect::{TypeIntersect}
+import compiler/types/filtering::{TypeFiltering}
 
 # The per-def probe the typed pipeline table reads (S3Pipeline): lowers one def's function into `m` the way a call
 # that reaches it does (fun.iyi target_def_fun), for the self type and argument types the caller gives. A refusal
@@ -690,9 +691,14 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(RespondsTo)
-    codegen_responds_to_receiver(low, node.as(RespondsTo))
+    responds = node.as(RespondsTo)
+    if responds_to_value(low, responds).nil?
+      codegen_responds_to_at_run_time(low, responds)
+      return
+    end
+    codegen_responds_to_receiver(low, responds)
     return if block_ended?(low)
-    codegen_responds_to(low, node.as(RespondsTo))
+    codegen_responds_to(low, responds)
     return
   end
   if node.is_a?(SizeOf)
@@ -1276,6 +1282,24 @@ def codegen_responds_to_receiver(low : Lowerer, node : RespondsTo) : Nil
   low.needs_value = wants
 end
 
+# The hosted `visit(RespondsTo)` when the receiver's types answer differently, so the cleanup left the test
+# (codegen.cr: codegen_type_filter with filter_by_responds_to): the receiver is evaluated, and with its value wanted
+# its type id is matched against the types that answer.
+def codegen_responds_to_at_run_time(low : Lowerer, node : RespondsTo) : Nil
+  ot = TypeIndirection.remove_indirection(low.analysed.type_of?(node.obj).as(Type))
+  val_opt = eval_cast_operand(low, node.obj, ot)
+  return if val_opt.nil?
+  return unless low.needs_value
+  answering = TypeFiltering.filter_by_responds_to(low.analysed.program, ot, node.name)
+  if answering.nil?
+    # Only a generic subclass answers, which the hosted filter skips: the hosted cleanup folds the test to false.
+    low.last = int1(low, 0_i64)
+    return
+  end
+  tid = type_id_of_value(low, node.obj, val_opt.as(Value), ot)
+  low.last = match_type_id(low, ot, answering.as(Type), tid)
+end
+
 # True for the call `IyiThread.program_calls_c?`, whose def is the primitive `iyi_calls_c`. The hosted cleanup
 # replaces it with a literal before codegen (cleanup_transformer.cr:636-646), so an `if` on it compiles one branch
 # and the other names nothing. Only the Linux runtime asks, to choose between libc's thread and a raw `clone`.
@@ -1302,11 +1326,13 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
     return
   end
   if cond_node.is_a?(RespondsTo)
-    codegen_responds_to_receiver(low, cond_node.as(RespondsTo))
-    return if block_ended?(low)
-    taken = responds_to_value(low, cond_node.as(RespondsTo))
-    codegen_folded_branch(low, node, taken ? then_node : else_node)
-    return
+    folded = responds_to_value(low, cond_node.as(RespondsTo))
+    unless folded.nil?
+      codegen_responds_to_receiver(low, cond_node.as(RespondsTo))
+      return if block_ended?(low)
+      codegen_folded_branch(low, node, folded.as(Bool) ? then_node : else_node)
+      return
+    end
   end
   test_node = cond_node
   negated = false

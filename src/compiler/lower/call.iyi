@@ -1819,27 +1819,21 @@ def later_arguments_inert?(arguments : Array(ASTNode), index : Int32) : Bool
   true
 end
 
-# The hosted `responds_to?` (RespondsTo, expanded by the hosted typer to a Bool literal): true when the
-# receiver's type, or a superclass of it, defines a method of that name. The analysis types the node Bool and
+# The hosted `responds_to?` (RespondsTo, expanded by the hosted cleanup to a Bool literal when it can be): true when
+# the receiver's type, or a superclass of it, defines a method of that name. The analysis types the node Bool and
 # leaves the value here (semantic/main_visitor.iyi, visit(RespondsTo)). The value is a constant i1.
 pub def codegen_responds_to(low : Lowerer, node : RespondsTo) : Nil
-  low.last = int1(low, responds_to_value(low, node) ? 1_i64 : 0_i64)
+  low.last = int1(low, responds_to_value(low, node).as(Bool) ? 1_i64 : 0_i64)
 end
 
-# The value of a responds_to? node (the hosted expanded literal). Used by the value path and by the `if` fold
-# (lower.iyi codegen_branch). The hosted cleanup folds the test only when the filter keeps the whole receiver
-# type or none of it (cleanup_transformer.cr: transform_is_a_or_responds_to); otherwise its codegen matches the
-# receiver's type id at run time (codegen.cr: visit(RespondsTo), codegen_type_filter), which is not ported, so a
-# union or virtual receiver whose types answer differently is refused here rather than folded.
-pub def responds_to_value(low : Lowerer, node : RespondsTo) : Bool
+# The value of a responds_to? node (the hosted expanded literal), or nil when it is decided at run time. Used by the
+# value path and by the `if` fold (lower.iyi codegen_branch). The hosted cleanup folds the test only when the filter
+# keeps the whole receiver type or none of it (cleanup_transformer.cr: transform_is_a_or_responds_to); otherwise
+# its codegen matches the receiver's type id at run time (lower.iyi codegen_responds_to_at_run_time).
+pub def responds_to_value(low : Lowerer, node : RespondsTo) : Bool?
   t = low.analysed.type_of?(node.obj)
   raise "BUG: the analysed program has no type for the receiver of responds_to? (hosted codegen: RespondsTo)" if t.nil?
-  answer = static_responds_to(TypeIndirection.remove_indirection(t.as(Type)), node.name)
-  if answer.nil?
-    pending_visit_node("responds_to?(:#{node.name}) on #{t.as(Type).full_name}, whose types answer differently (hosted codegen.cr: codegen_type_filter matches the type id at run time)")
-    return false
-  end
-  answer.as(Bool)
+  static_responds_to(TypeIndirection.remove_indirection(t.as(Type)), node.name)
 end
 
 # The answer every run-time type of `t` gives to responds_to?, or nil when they differ (hosted

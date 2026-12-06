@@ -2334,43 +2334,55 @@ if folded_branch_check lower_responds_receiver; then
     '  return if obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)' \
     '  return' -- folded_branch_check lower_responds_receiver || status=1
   prove_mutation "a branch folded by responds_to? keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
-    $'    taken = responds_to_value(low, cond_node.as(RespondsTo))\n    codegen_folded_branch(low, node, taken ? then_node : else_node)' \
-    $'    taken = responds_to_value(low, cond_node.as(RespondsTo))\n    codegen_node(low, taken ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_responds_receiver || status=1
+    '      codegen_folded_branch(low, node, folded.as(Bool) ? then_node : else_node)' \
+    '      codegen_node(low, folded.as(Bool) ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_responds_receiver || status=1
 else
   echo "FAIL: responds_to? of a receiver that is not a variable does not match the hosted module"
   awk 'NR<=12' "$WORK/folded.err" "$WORK/folded.out" "$WORK/folded.build.log"
   status=1
 fi
 # A union or virtual receiver whose types all answer alike folds as the hosted cleanup folds it; one whose
-# types answer differently is matched by type id at run time in the hosted codegen, which the port refuses
-# by name instead of folding to one answer (src/compiler/lower/NEEDS.md, folded branches).
-responds_refusal_check() {
+# types answer differently is matched by type id at run time against the types that answer (hosted codegen.cr:
+# visit(RespondsTo), codegen_type_filter with filter_by_responds_to), and the test narrows the variable it tests
+# in its branch (RespondsToTypeFilter), so the call there is typed on the types that answer.
+responds_runtime_check() {
   "$IYI" build -o "$WORK_NATIVE/port-responds$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/responds.build.log" 2>&1 || { cat "$WORK/responds.build.log"; return 2; }
   local name result
-  for name in responds_union_refuse responds_virtual_refuse; do
-    "$WORK/port-responds$EXE" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/lower_exit.oracle.ll" > "$WORK/responds.out" 2> "$WORK/responds.err"
+  for name in lower_responds_runtime_union lower_responds_runtime_virtual; do
+    "$WORK/port-responds$EXE" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/responds.out" 2> "$WORK/responds.err"
     result=$?
-    [ "$result" -ne 0 ] || return 1
-    if ! expected_refusal "$result" "$WORK/responds.err" src/compiler/lower/pending.iyi '^lower: visit\(responds_to\?\(:available\) on .*, whose types answer differently \(hosted codegen\.cr: codegen_type_filter matches the type id at run time\)\)'; then
-      echo "INVALID: $name failed outside its named refusal"
+    if [ "$result" -ne 0 ]; then
+      if expected_refusal "$result" "$WORK/responds.err" src/compiler/semantic/main_visitor.iyi "^undefined method 'available' for "; then
+        echo "decisive: $name: the call in the narrowed branch is refused: $(awk 'NR == 1' "$WORK/responds.err")"
+        return 1
+      fi
+      echo "INVALID: $name failed outside the narrowed call"
       cat "$WORK/responds.err"
       return 2
     fi
+    awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/responds.out" ||
+      { echo "decisive: $name: the module differs from hosted's"; return 1; }
   done
 }
-if folded_branch_check lower_responds_union && responds_refusal_check; then
-  echo "  lower_responds_union: IR identical to hosted; a union and a virtual receiver whose types answer differently: refused by name"
+if folded_branch_check lower_responds_union && responds_runtime_check; then
+  echo "  lower_responds_union: IR identical to hosted; lower_responds_runtime_union, lower_responds_runtime_virtual: matched at run time, IR identical to hosted"
   prove_mutation "responds_to? of a union or virtual receiver is answered from the static type alone" "$REPO/src/compiler/lower/call.iyi" \
-    '  answer = static_responds_to(TypeIndirection.remove_indirection(t.as(Type)), node.name)' \
-    '  answer = responds_to_name?(t.as(Type), node.name).as(Bool?)' -- folded_branch_check lower_responds_union || status=1
+    '  static_responds_to(TypeIndirection.remove_indirection(t.as(Type)), node.name)' \
+    '  responds_to_name?(t.as(Type), node.name).as(Bool?)' -- folded_branch_check lower_responds_union || status=1
   prove_mutation "responds_to? of a receiver whose types answer differently is folded to false" "$REPO/src/compiler/lower/call.iyi" \
     $'    return false if answering == 0\n    return nil' \
-    $'    return false if answering == 0\n    return false' -- responds_refusal_check || status=1
+    $'    return false if answering == 0\n    return false' -- responds_runtime_check || status=1
   prove_mutation "responds_to? of a virtual receiver ignores its subclasses" "$REPO/src/compiler/lower/call.iyi" \
     '    return subclass_responds_to?(base, name) ? nil : false' \
-    '    return false' -- responds_refusal_check || status=1
+    '    return false' -- responds_runtime_check || status=1
+  prove_mutation "responds_to? at run time matches every type of the receiver" "$REPO/src/compiler/lower/lower.iyi" \
+    '  low.last = match_type_id(low, ot, answering.as(Type), tid)' \
+    '  low.last = match_type_id(low, ot, ot, tid)' -- responds_runtime_check || status=1
+  prove_mutation "responds_to? leaves the variable it tests unnarrowed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        @type_filters = TypeFilters.single(vname, TypeFilterSpec.new("responds_to", nil, node.name))' \
+    '        @type_filters = nil' -- responds_runtime_check || status=1
 else
-  echo "FAIL: responds_to? of a union or virtual receiver does not match the hosted module or its named refusal"
+  echo "FAIL: responds_to? of a union or virtual receiver does not match the hosted module"
   awk 'NR<=12' "$WORK/folded.err" "$WORK/folded.out" "$WORK/responds.err" "$WORK/folded.build.log"
   status=1
 fi

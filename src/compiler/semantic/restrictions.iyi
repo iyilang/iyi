@@ -117,6 +117,18 @@ pub class ArgRestriction
         return ArgRestriction.lookup_proc_bound(ts, scope, node.as(ProcNotation), owner, self_type)
       end
     end
+    # A single name in the generic type's own scope, or its metaclass's (the generated `new`, `def self.make(x : T)`),
+    # is first the binding instance's own parameter, as hosted's `defining_type.lookup_path` finds a generic type's
+    # type variables before constants (restrictions.cr 946).
+    if binding.is_a?(GenericInstanceType) && node.is_a?(Path) && node.as(Path).names.size == 1
+      instance = binding.as(GenericInstanceType)
+      declared = TypeQueries.instance_type(scope)
+      if declared == instance || declared == instance.generic_type
+        if own = instance.type_vars[node.as(Path).names[0]]?
+          return own
+        end
+      end
+    end
     # Anything else is read in the scope, with `self` the receiver (hosted call.cr
     # 1609-1617 passes `context.instantiated_type.instance_type`).
     receiver = self_type

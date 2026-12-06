@@ -1,0 +1,19 @@
+# A class method of a generic class reads the class's own parameter in its metaclass scope (hosted
+# restrictions.cr 946): `T` of `def self.make(x : T)` is Int32 for MakeBox(Int32) and String for MakeBox(String),
+# so each call picks the overload its argument matches.
+class MakeBox(T)
+  def initialize(@value : T)
+  end
+
+  def self.make(x : T) : Int32
+    1
+  end
+
+  def self.make(x : Bool) : Int32
+    2
+  end
+end
+
+MakeBox(Int32).make(1)
+MakeBox(String).make("a")
+MakeBox(Int32).make(true)

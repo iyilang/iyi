@@ -1,0 +1,248 @@
+# QUIC version 1 transport parameters, RFC 9000 sections 7.3 and 18.
+module std/quic_params
+
+import std/quic::{VarInt, QuicError}
+import std/slice::{Bytes}
+
+# Bound each integer before passing it to the shared varint decoder. The
+# scratch buffer is fixed-size, even when unknown parameters are very large.
+class ParameterCursor
+  getter offset : Int32
+
+  def initialize(@bytes : Array(UInt8))
+    @offset = 0
+    @scratch = Bytes.new(8)
+  end
+
+  def integer(limit : Int32) : UInt64 | QuicError
+    return QuicError.new("missing transport parameter integer", QuicError::TRANSPORT_PARAMETER_ERROR) if @offset >= limit
+    width = 1 << (@bytes[@offset].to_i32 >> 6)
+    return QuicError.new("truncated transport parameter integer", QuicError::TRANSPORT_PARAMETER_ERROR) if width > limit - @offset
+    i = 0
+    while i < width
+      @scratch[i] = @bytes[@offset + i]
+      i = i + 1
+    end
+    value = VarInt.decode(@scratch)
+    return QuicError.new("invalid transport parameter integer", QuicError::TRANSPORT_PARAMETER_ERROR) if value.is_a?(QuicError)
+    @offset = @offset + width
+    value[0]
+  end
+
+  def take(length : Int32) : Array(UInt8)
+    result = Array(UInt8).new(length) { |i| @bytes[@offset + i] }
+    @offset = @offset + length
+    result
+  end
+
+  def skip_to(position : Int32) : Nil
+    @offset = position
+  end
+end
+
+pub class TransportParameters
+  property original_destination_connection_id : Array(UInt8)? = nil
+  property max_idle_timeout_ms : UInt64 = 0_u64
+  property stateless_reset_token : Array(UInt8)? = nil
+  property max_udp_payload_size : UInt64 = 65527_u64
+  property initial_max_data : UInt64 = 0_u64
+  property initial_max_stream_data_bidi_local : UInt64 = 0_u64
+  property initial_max_stream_data_bidi_remote : UInt64 = 0_u64
+  property initial_max_stream_data_uni : UInt64 = 0_u64
+  property initial_max_streams_bidi : UInt64 = 0_u64
+  property initial_max_streams_uni : UInt64 = 0_u64
+  property ack_delay_exponent : UInt64 = 3_u64
+  property max_ack_delay_ms : UInt64 = 25_u64
+  property disable_active_migration : Bool = false
+  property preferred_address : Array(UInt8)? = nil
+  property active_connection_id_limit : UInt64 = 2_u64
+  property initial_source_connection_id : Array(UInt8)? = nil
+  property retry_source_connection_id : Array(UInt8)? = nil
+
+  def initialize
+  end
+
+  def self.error(message : String) : QuicError
+    QuicError.new(message, QuicError::TRANSPORT_PARAMETER_ERROR)
+  end
+
+  def self.valid_preferred_address(data : Array(UInt8)) : Bool
+    return false if data.size < 42 || data.size > 61
+    cid_length = data[24].to_i32
+    cid_length >= 1 && cid_length <= 20 && data.size == 41 + cid_length
+  end
+
+  def validate : QuicError?
+    if @max_idle_timeout_ms > VarInt::MAX || @max_udp_payload_size > VarInt::MAX ||
+       @initial_max_data > VarInt::MAX || @initial_max_stream_data_bidi_local > VarInt::MAX ||
+       @initial_max_stream_data_bidi_remote > VarInt::MAX || @initial_max_stream_data_uni > VarInt::MAX ||
+       @initial_max_streams_bidi > VarInt::MAX || @initial_max_streams_uni > VarInt::MAX ||
+       @ack_delay_exponent > VarInt::MAX || @max_ack_delay_ms > VarInt::MAX || @active_connection_id_limit > VarInt::MAX
+      return TransportParameters.error("transport parameter integer exceeds 62 bits")
+    end
+    return TransportParameters.error("max_udp_payload_size is less than 1200") if @max_udp_payload_size < 1200_u64
+    return TransportParameters.error("initial_max_streams exceeds 2^60") if @initial_max_streams_bidi > 1152921504606846976_u64 || @initial_max_streams_uni > 1152921504606846976_u64
+    return TransportParameters.error("ack_delay_exponent exceeds 20") if @ack_delay_exponent > 20_u64
+    return TransportParameters.error("max_ack_delay is not less than 2^14") if @max_ack_delay_ms >= 16384_u64
+    return TransportParameters.error("active_connection_id_limit is less than 2") if @active_connection_id_limit < 2_u64
+    original = @original_destination_connection_id
+    return TransportParameters.error("original destination connection ID exceeds 20 bytes") if original && original.size > 20
+    initial = @initial_source_connection_id
+    return TransportParameters.error("initial source connection ID exceeds 20 bytes") if initial && initial.size > 20
+    retry_id = @retry_source_connection_id
+    return TransportParameters.error("Retry source connection ID exceeds 20 bytes") if retry_id && retry_id.size > 20
+    token = @stateless_reset_token
+    return TransportParameters.error("stateless reset token must contain 16 bytes") if token && token.size != 16
+    preferred = @preferred_address
+    return TransportParameters.error("invalid preferred address") if preferred && !TransportParameters.valid_preferred_address(preferred)
+    return TransportParameters.error("preferred address requires a nonempty server connection ID") if preferred && initial && initial.empty?
+    nil
+  end
+
+  def self.put_integer(bytes : Array(UInt8), id : UInt8, value : UInt64) : QuicError?
+    encoded = VarInt.encode(value)
+    return TransportParameters.error("transport parameter integer exceeds 62 bits") if encoded.is_a?(QuicError)
+    bytes << id
+    bytes << encoded.size.to_u8
+    encoded.each { |byte| bytes << byte }
+    nil
+  end
+
+  def self.put_bytes(bytes : Array(UInt8), id : UInt8, data : Array(UInt8)) : Nil
+    bytes << id
+    bytes << data.size.to_u8
+    data.each { |byte| bytes << byte }
+  end
+
+  def encode : Array(UInt8) | QuicError
+    invalid = validate
+    return invalid if invalid
+    bytes = [] of UInt8
+    original = @original_destination_connection_id
+    TransportParameters.put_bytes(bytes, 0x00_u8, original) if original
+    TransportParameters.put_integer(bytes, 0x01_u8, @max_idle_timeout_ms) if @max_idle_timeout_ms != 0_u64
+    token = @stateless_reset_token
+    TransportParameters.put_bytes(bytes, 0x02_u8, token) if token
+    TransportParameters.put_integer(bytes, 0x03_u8, @max_udp_payload_size) if @max_udp_payload_size != 65527_u64
+    TransportParameters.put_integer(bytes, 0x04_u8, @initial_max_data) if @initial_max_data != 0_u64
+    TransportParameters.put_integer(bytes, 0x05_u8, @initial_max_stream_data_bidi_local) if @initial_max_stream_data_bidi_local != 0_u64
+    TransportParameters.put_integer(bytes, 0x06_u8, @initial_max_stream_data_bidi_remote) if @initial_max_stream_data_bidi_remote != 0_u64
+    TransportParameters.put_integer(bytes, 0x07_u8, @initial_max_stream_data_uni) if @initial_max_stream_data_uni != 0_u64
+    TransportParameters.put_integer(bytes, 0x08_u8, @initial_max_streams_bidi) if @initial_max_streams_bidi != 0_u64
+    TransportParameters.put_integer(bytes, 0x09_u8, @initial_max_streams_uni) if @initial_max_streams_uni != 0_u64
+    TransportParameters.put_integer(bytes, 0x0a_u8, @ack_delay_exponent) if @ack_delay_exponent != 3_u64
+    TransportParameters.put_integer(bytes, 0x0b_u8, @max_ack_delay_ms) if @max_ack_delay_ms != 25_u64
+    if @disable_active_migration
+      bytes << 0x0c_u8
+      bytes << 0_u8
+    end
+    preferred = @preferred_address
+    TransportParameters.put_bytes(bytes, 0x0d_u8, preferred) if preferred
+    TransportParameters.put_integer(bytes, 0x0e_u8, @active_connection_id_limit) if @active_connection_id_limit != 2_u64
+    initial = @initial_source_connection_id
+    TransportParameters.put_bytes(bytes, 0x0f_u8, initial) if initial
+    retry_id = @retry_source_connection_id
+    TransportParameters.put_bytes(bytes, 0x10_u8, retry_id) if retry_id
+    bytes
+  end
+
+  def self.decode(bytes : Array(UInt8), from_server : Bool) : TransportParameters | QuicError
+    cursor = ParameterCursor.new(bytes)
+    parameters = TransportParameters.new
+    seen = Hash(UInt64, Bool).new
+    while cursor.offset < bytes.size
+      id = cursor.integer(bytes.size)
+      return id if id.is_a?(QuicError)
+      length = cursor.integer(bytes.size)
+      return length if length.is_a?(QuicError)
+      return TransportParameters.error("duplicate transport parameter") if seen.has_key?(id)
+      seen[id] = true
+      return TransportParameters.error("truncated transport parameter value") if length > (bytes.size - cursor.offset).to_u64
+      limit = cursor.offset + length.to_i32
+      if !from_server && (id == 0_u64 || id == 2_u64 || id == 13_u64 || id == 16_u64)
+        return TransportParameters.error("server-only transport parameter from client")
+      end
+      if id == 0_u64 || id == 15_u64 || id == 16_u64
+        return TransportParameters.error("connection ID exceeds 20 bytes") if length > 20_u64
+        value = cursor.take(length.to_i32)
+        if id == 0_u64
+          parameters.original_destination_connection_id = value
+        elsif id == 15_u64
+          parameters.initial_source_connection_id = value
+        else
+          parameters.retry_source_connection_id = value
+        end
+      elsif id == 2_u64
+        return TransportParameters.error("stateless reset token must contain 16 bytes") if length != 16_u64
+        parameters.stateless_reset_token = cursor.take(16)
+      elsif id == 13_u64
+        return TransportParameters.error("invalid preferred address length") if length < 42_u64 || length > 61_u64
+        cid_length = bytes[cursor.offset + 24].to_i32
+        return TransportParameters.error("invalid preferred address connection ID") if cid_length < 1 || cid_length > 20 || length != (41 + cid_length).to_u64
+        parameters.preferred_address = cursor.take(length.to_i32)
+      elsif id == 12_u64
+        return TransportParameters.error("disable_active_migration must be empty") if length != 0_u64
+        parameters.disable_active_migration = true
+      elsif id == 1_u64 || (id >= 3_u64 && id <= 11_u64) || id == 14_u64
+        number = cursor.integer(limit)
+        return number if number.is_a?(QuicError)
+        return TransportParameters.error("transport parameter integer does not fill its value") if cursor.offset != limit
+        case id
+        when 1_u64
+          parameters.max_idle_timeout_ms = number
+        when 3_u64
+          parameters.max_udp_payload_size = number
+        when 4_u64
+          parameters.initial_max_data = number
+        when 5_u64
+          parameters.initial_max_stream_data_bidi_local = number
+        when 6_u64
+          parameters.initial_max_stream_data_bidi_remote = number
+        when 7_u64
+          parameters.initial_max_stream_data_uni = number
+        when 8_u64
+          parameters.initial_max_streams_bidi = number
+        when 9_u64
+          parameters.initial_max_streams_uni = number
+        when 10_u64
+          parameters.ack_delay_exponent = number
+        when 11_u64
+          parameters.max_ack_delay_ms = number
+        when 14_u64
+          parameters.active_connection_id_limit = number
+        end
+      else
+        cursor.skip_to(limit)
+      end
+    end
+    invalid = parameters.validate
+    return invalid if invalid
+    parameters
+  end
+
+  def self.authenticate(peer : TransportParameters, from_server : Bool, peer_scid : Array(UInt8), original_dcid : Array(UInt8)?, retry_scid : Array(UInt8)?) : QuicError?
+    invalid = peer.validate
+    return invalid if invalid
+    return TransportParameters.error("peer source connection ID exceeds 20 bytes") if peer_scid.size > 20
+    return TransportParameters.error("original destination connection ID exceeds 20 bytes") if original_dcid && original_dcid.size > 20
+    return TransportParameters.error("Retry source connection ID exceeds 20 bytes") if retry_scid && retry_scid.size > 20
+    initial = peer.initial_source_connection_id
+    return TransportParameters.error("missing initial source connection ID") unless initial
+    return TransportParameters.error("initial source connection ID does not match") if initial != peer_scid
+    original = peer.original_destination_connection_id
+    retry_id = peer.retry_source_connection_id
+    if from_server
+      return TransportParameters.error("missing original destination connection ID") unless original
+      return TransportParameters.error("original destination connection ID does not match") unless original_dcid && original == original_dcid
+      if retry_scid
+        return TransportParameters.error("missing Retry source connection ID") unless retry_id
+        return TransportParameters.error("Retry source connection ID does not match") if retry_id != retry_scid
+      elsif retry_id
+        return TransportParameters.error("unexpected Retry source connection ID")
+      end
+    elsif original || peer.stateless_reset_token || peer.preferred_address || retry_id
+      return TransportParameters.error("server-only transport parameter from client")
+    end
+    nil
+  end
+end

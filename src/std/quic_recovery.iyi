@@ -1,0 +1,755 @@
+# Packet-number spaces, acknowledgments, loss recovery and congestion control
+# for QUIC v1. Times passed by the caller are monotonic nanoseconds.
+module std/quic_recovery
+
+import std/quic::{Frame, QuicError, VarInt}
+
+pub enum Space
+  Initial
+  Handshake
+  Application
+end
+
+# A retransmission descriptor. Payload storage and retransmission belong to
+# the caller; these four fields identify the information to requeue.
+pub struct SentFrame
+  getter kind : UInt64
+  getter a : UInt64
+  getter b : UInt64
+  getter c : UInt64
+
+  def initialize(@kind : UInt64, @a : UInt64 = 0_u64, @b : UInt64 = 0_u64, @c : UInt64 = 0_u64)
+  end
+end
+
+pub class SentPacket
+  getter number : UInt64
+  getter time_ns : Int64
+  getter size : Int32
+  getter ack_eliciting : Bool
+  getter in_flight : Bool
+  getter frames : Array(SentFrame)
+
+  def initialize(@number : UInt64, @time_ns : Int64, @size : Int32, @ack_eliciting : Bool, @in_flight : Bool, @frames : Array(SentFrame) = [] of SentFrame)
+  end
+end
+
+class NumberRange
+  property first : UInt64
+  property last : UInt64
+
+  def initialize(@first : UInt64, @last : UInt64)
+  end
+end
+
+# Ascending, disjoint inclusive ranges. Packet numbers are at most 2^62-1,
+# so testing adjacency by adding one cannot overflow UInt64.
+class NumberRanges
+  getter ranges : Array(NumberRange)
+
+  def initialize
+    @ranges = [] of NumberRange
+  end
+
+  def insert(number : UInt64) : Bool
+    if !@ranges.empty? && number > @ranges[@ranges.size - 1].last
+      tail = @ranges[@ranges.size - 1]
+      if number == tail.last + 1_u64
+        tail.last = number
+      else
+        @ranges << NumberRange.new(number, number)
+      end
+      return true
+    end
+    i = 0
+    while i < @ranges.size && @ranges[i].last < number
+      i = i + 1
+    end
+    return false if i < @ranges.size && @ranges[i].first <= number
+
+    merge_left = i > 0 && @ranges[i - 1].last + 1_u64 == number
+    merge_right = i < @ranges.size && number + 1_u64 == @ranges[i].first
+    if merge_left && merge_right
+      @ranges[i - 1].last = @ranges[i].last
+      @ranges.delete_at(i)
+    elsif merge_left
+      @ranges[i - 1].last = number
+    elsif merge_right
+      @ranges[i].first = number
+    else
+      @ranges.insert(i, NumberRange.new(number, number))
+    end
+    true
+  end
+
+  def covers(first : UInt64, last : UInt64) : Bool
+    low = 0
+    high = @ranges.size
+    while low < high
+      middle = low + (high - low) // 2
+      if @ranges[middle].first <= first
+        low = middle + 1
+      else
+        high = middle
+      end
+    end
+    low > 0 && @ranges[low - 1].last >= last
+  end
+end
+
+pub class AckRanges
+  def initialize
+    @numbers = NumberRanges.new
+    @floor = 0_u64
+  end
+
+  # Returns false for an already retained number, an unrepresentable number,
+  # or a number too old to retain within the range limit.
+  def insert(number : UInt64) : Bool
+    return false if number > VarInt::MAX || number < @floor
+    if @numbers.ranges.size >= 64 && number < @numbers.ranges[0].first && number + 1_u64 < @numbers.ranges[0].first
+      return false
+    end
+    added = @numbers.insert(number)
+    while @numbers.ranges.size > 64
+      @numbers.ranges.delete_at(0)
+      @floor = @numbers.ranges[0].first if @numbers.ranges[0].first > @floor
+    end
+    added
+  end
+
+  def prune(below : UInt64) : Nil
+    @floor = below if below > @floor
+    ranges = @numbers.ranges
+    while !ranges.empty? && ranges[0].last < below
+      ranges.delete_at(0)
+    end
+    if !ranges.empty? && ranges[0].first < below
+      ranges[0].first = below
+    end
+  end
+
+  def frame(now_ns : Int64, largest_at_ns : Int64, exponent : UInt64) : Frame?
+    ranges = @numbers.ranges
+    return nil if ranges.empty?
+    largest = ranges[ranges.size - 1]
+    elapsed = now_ns > largest_at_ns ? now_ns - largest_at_ns : 0_i64
+    micros = (elapsed // 1000_i64).to_u64
+    delay = exponent >= 64_u64 ? 0_u64 : micros >> exponent.to_i32
+    delay = VarInt::MAX if delay > VarInt::MAX
+    count = ranges.size < 32 ? ranges.size : 32
+    values = [largest.last, delay, (count - 1).to_u64, largest.last - largest.first]
+    previous_first = largest.first
+    i = ranges.size - 2
+    while i >= ranges.size - count
+      range = ranges[i]
+      values << previous_first - range.last - 2_u64
+      values << range.last - range.first
+      previous_first = range.first
+      i = i - 1
+    end
+    Frame.new(2_u64, values)
+  end
+end
+
+# `acked` contains packets still outstanding when acknowledged. A late ACK
+# of a packet already reported lost is accepted, but does not return that
+# packet or its retransmission descriptors.
+pub class AckResult
+  getter acked : Array(SentPacket)
+  getter lost : Array(SentPacket)
+
+  def initialize(@acked : Array(SentPacket), @lost : Array(SentPacket))
+  end
+end
+
+pub class TimeoutResult
+  getter lost : Array(SentPacket)
+  getter probe_space : Space?
+  getter probes : Int32
+
+  def initialize(@lost : Array(SentPacket), @probe_space : Space?, @probes : Int32)
+  end
+end
+
+# Keep unresolved congestion history only. Sent number ranges separately
+# allow valid late and duplicate ACKs after old metadata has been retired.
+class PacketRecord
+  getter space : Space
+  getter number : UInt64
+  getter time_ns : Int64
+  getter ack_eliciting : Bool
+  property state : Int32 # 0 outstanding, 1 acknowledged, 2 lost, 3 discarded
+
+  def initialize(@space : Space, @number : UInt64, @time_ns : Int64, @ack_eliciting : Bool)
+    @state = 0
+  end
+end
+
+class TrackedPacket
+  getter packet : SentPacket
+  getter record : PacketRecord
+
+  def initialize(@packet : SentPacket, @record : PacketRecord)
+  end
+end
+
+class SpaceState
+  getter sent : NumberRanges
+  getter pending : Array(TrackedPacket)
+  getter records : Array(PacketRecord)
+  property largest_acked : UInt64?
+  property loss_time : Int64?
+  property last_ack_eliciting : Int64?
+  property ce_count : UInt64
+  property discarded : Bool
+
+  def initialize
+    @sent = NumberRanges.new
+    @pending = [] of TrackedPacket
+    @records = [] of PacketRecord
+    @largest_acked = nil
+    @loss_time = nil
+    @last_ack_eliciting = nil
+    @ce_count = 0_u64
+    @discarded = false
+  end
+end
+
+pub class Recovery
+  GRANULARITY      =             1000000_i64
+  INITIAL_RTT      =           333000000_i64
+  MAX_TIME         = 9223372036854775807_i64
+  MSS              =                1200_i64
+  MIN_WINDOW       =                2400_i64
+  PACKET_THRESHOLD =                   3_u64
+
+  property handshake_confirmed : Bool
+  property peer_completed_address_validation : Bool
+  property amplification_blocked : Bool
+  property peer_max_ack_delay_ns : Int64
+  # The connection sets this when Handshake keys become available. Sending a
+  # Handshake packet also sets it.
+  property handshake_keys_available : Bool
+  getter latest_rtt : Int64
+  getter min_rtt : Int64
+  getter smoothed_rtt : Int64
+  getter rttvar : Int64
+  getter pto_count : Int32
+  getter cwnd : Int64
+  getter ssthresh : Int64
+  getter bytes_in_flight : Int64
+
+  @first_rtt_at : Int64? = nil
+  @recovery_start : Int64? = nil
+  @persistent_end : Int64? = nil
+  @pc_ambiguous_until : Int64? = nil
+  @pace_time : Int64? = nil
+
+  def initialize(now : Int64 = 0_i64)
+    @handshake_confirmed = false
+    @peer_completed_address_validation = false
+    @amplification_blocked = false
+    @peer_max_ack_delay_ns = 25000000_i64
+    @handshake_keys_available = false
+    @latest_rtt = 0_i64
+    @min_rtt = 0_i64
+    @smoothed_rtt = INITIAL_RTT
+    @rttvar = INITIAL_RTT // 2_i64
+    @first_rtt_at = nil
+    @pto_count = 0
+    @cwnd = 12000_i64
+    @ssthresh = MAX_TIME
+    @bytes_in_flight = 0_i64
+    @recovery_start = nil
+    @pc_ambiguous_until = nil
+    @persistent_end = nil
+    @clock = now
+    @pace_time = nil
+    @pace_credit = 12000_i64
+    @pace_fraction = 0.0_f64
+    @retry_waiting_for_send = false
+    @initial = SpaceState.new
+    @handshake = SpaceState.new
+    @application = SpaceState.new
+    @history = [] of PacketRecord
+  end
+
+  private def state(space : Space) : SpaceState
+    return @initial if space == Space::Initial
+    return @handshake if space == Space::Handshake
+    @application
+  end
+
+  private def add(a : Int64, b : Int64) : Int64
+    return MAX_TIME if b > 0_i64 && a > MAX_TIME - b
+    a + b
+  end
+
+  private def validated : Bool
+    @peer_completed_address_validation || @handshake_confirmed
+  end
+
+  # Unique in-flight packet metadata still retained for loss/ACK history.
+  def retained_packet_count : Int32
+    @history.size
+  end
+
+  # A duplicate, decreasing, unrepresentable, or discarded packet number is
+  # an error and leaves all recovery state unchanged.
+  def on_sent(space : Space, packet : SentPacket, now : Int64) : QuicError?
+    s = state(space)
+    return QuicError.new("invalid sent packet") if s.discarded || packet.size < 0 || packet.number > VarInt::MAX
+    return QuicError.new("ack-eliciting packet must be in flight") if packet.ack_eliciting && !packet.in_flight
+    ranges = s.sent.ranges
+    return QuicError.new("packet numbers must increase") if !ranges.empty? && packet.number <= ranges[ranges.size - 1].last
+    @handshake_keys_available = true if space == Space::Handshake
+    s.sent.insert(packet.number)
+    return nil unless packet.in_flight
+    @retry_waiting_for_send = false
+    pacing_budget(now)
+    @clock = now
+    record = PacketRecord.new(space, packet.number, packet.time_ns, packet.ack_eliciting)
+    s.records << record
+    @history << record
+    s.pending << TrackedPacket.new(packet, record)
+    @bytes_in_flight = add(@bytes_in_flight, packet.size.to_i64)
+    @pace_credit = @pace_credit > packet.size.to_i64 ? @pace_credit - packet.size.to_i64 : 0_i64
+    s.last_ack_eliciting = packet.time_ns if packet.ack_eliciting
+    nil
+  end
+
+  private def ack_delay_ns(value : UInt64, exponent : UInt64) : Int64
+    # Saturation handles valid 62-bit fields without signed overflow.
+    return MAX_TIME if exponent >= 63_u64 || value > (MAX_TIME.to_u64 >> exponent.to_i32) // 1000_u64
+    ((value << exponent.to_i32) * 1000_u64).to_i64
+  end
+
+  private def update_rtt(sample : Int64, delay_ns : Int64, now : Int64) : Nil
+    @latest_rtt = sample
+    if @first_rtt_at.nil?
+      @min_rtt = sample
+      @smoothed_rtt = sample
+      @rttvar = sample // 2_i64
+      @first_rtt_at = now
+      return
+    end
+    @min_rtt = sample if sample < @min_rtt
+    delay = delay_ns
+    if @handshake_confirmed
+      max_delay = @peer_max_ack_delay_ns > 0_i64 ? @peer_max_ack_delay_ns : 0_i64
+      delay = max_delay if delay > max_delay
+    end
+    adjusted = sample
+    adjusted = sample - delay if delay <= sample - @min_rtt
+    difference = @smoothed_rtt > adjusted ? @smoothed_rtt - adjusted : adjusted - @smoothed_rtt
+    @rttvar = (@rttvar // 4_i64) * 3_i64 + difference // 4_i64 + ((@rttvar % 4_i64) * 3_i64 + difference % 4_i64) // 4_i64
+    @smoothed_rtt = (@smoothed_rtt // 8_i64) * 7_i64 + adjusted // 8_i64 + ((@smoothed_rtt % 8_i64) * 7_i64 + adjusted % 8_i64) // 8_i64
+  end
+
+  private def included(number : UInt64, ranges : Array(NumberRange)) : Bool
+    low = 0
+    high = ranges.size
+    while low < high
+      middle = low + (high - low) // 2
+      range = ranges[middle]
+      if number > range.last
+        high = middle
+      elsif number < range.first
+        low = middle + 1
+      else
+        return true
+      end
+    end
+    false
+  end
+
+  # ACK validation precedes all state changes, including RTT and timers.
+  def on_ack(space : Space, ack : Frame, peer_ack_delay_exponent : UInt64, now : Int64) : AckResult | QuicError
+    return QuicError.new("expected ACK frame", QuicError::FRAME_ENCODING_ERROR) unless ack.kind == 2_u64 || ack.kind == 3_u64
+    invalid = ack.validate
+    return QuicError.new(invalid.message, QuicError::FRAME_ENCODING_ERROR) if invalid
+    return QuicError.new("invalid ACK delay exponent", QuicError::PROTOCOL_VIOLATION) if peer_ack_delay_exponent > 20_u64
+    s = state(space)
+    return QuicError.new("ACK in discarded space", QuicError::PROTOCOL_VIOLATION) if s.discarded
+    fields = ack.values
+    largest = fields[0]
+    count = fields[2].to_i32
+    bottom = largest - fields[3]
+    ranges = [NumberRange.new(bottom, largest)]
+    i = 0
+    while i < count
+      top = bottom - fields[4 + i * 2] - 2_u64
+      bottom = top - fields[5 + i * 2]
+      ranges << NumberRange.new(bottom, top)
+      i = i + 1
+    end
+    ack_count = 0_u64
+    ranges.each do |range|
+      return QuicError.new("ACK acknowledges an unsent packet", QuicError::PROTOCOL_VIOLATION) unless s.sent.covers(range.first, range.last)
+      ack_count = ack_count + range.last - range.first + 1_u64
+    end
+    acked = [] of SentPacket
+    includes_eliciting = false
+    largest_new : SentPacket? = nil
+    i = 0
+    kept = 0
+    while i < s.pending.size
+      tracked = s.pending[i]
+      packet = tracked.packet
+      if included(packet.number, ranges)
+        tracked.record.state = 1
+        acked << packet
+        includes_eliciting = true if packet.ack_eliciting
+        largest_new = packet if packet.number == largest
+      else
+        s.pending[kept] = tracked if kept != i
+        kept = kept + 1
+      end
+      i = i + 1
+    end
+    while s.pending.size > kept
+      s.pending.pop
+    end
+    # ACK-only packets and retired history have no retained timestamp. An ACK
+    # covering either can hide a barrier to persistent congestion; exclude
+    # intervals ending before this ACK rather than falsely declaring it.
+    # An untracked largest packet also cannot provide an RTT sample.
+    largest_acked_at : Int64? = nil
+    matched = 0_u64
+    s.records.each do |record|
+      if included(record.number, ranges)
+        matched = matched + 1_u64
+        record.state = 1 if record.state == 2
+        largest_acked_at = record.time_ns if record.number == largest
+      end
+    end
+    if matched < ack_count && !@history.empty?
+      previous = @pc_ambiguous_until
+      @pc_ambiguous_until = now if previous.nil? || now > previous
+    end
+    return AckResult.new(acked, [] of SentPacket) if acked.empty?
+    @clock = now
+    prior = s.largest_acked
+    s.largest_acked = largest if prior.nil? || largest > prior
+    if largest_new && includes_eliciting && now >= largest_new.time_ns
+      delay = space == Space::Initial ? 0_i64 : ack_delay_ns(fields[1], peer_ack_delay_exponent)
+      update_rtt(now - largest_new.time_ns, delay, now)
+    end
+    @peer_completed_address_validation = true if space == Space::Handshake
+    if ack.kind == 3_u64
+      ce = fields[4 + count * 2 + 2]
+      if ce > s.ce_count
+        s.ce_count = ce
+        congestion_event(largest_acked_at, now) if largest_acked_at
+      end
+    end
+    lost = detect_lost(s, now)
+    apply_losses(lost, now)
+    acked.each { |packet| acknowledge_packet(packet) }
+    @pto_count = 0 if validated
+    prune_history
+    AckResult.new(acked, lost)
+  end
+
+  private def loss_delay : Int64
+    rtt = @latest_rtt > @smoothed_rtt ? @latest_rtt : @smoothed_rtt
+    delay = add(rtt, rtt // 8_i64)
+    delay > GRANULARITY ? delay : GRANULARITY
+  end
+
+  private def detect_lost(s : SpaceState, now : Int64) : Array(SentPacket)
+    lost = [] of SentPacket
+    s.loss_time = nil
+    largest = s.largest_acked
+    return lost unless largest
+    delay = loss_delay
+    i = 0
+    kept = 0
+    while i < s.pending.size
+      tracked = s.pending[i]
+      packet = tracked.packet
+      is_lost = false
+      if packet.number <= largest
+        lost_by_time = now >= packet.time_ns && now - packet.time_ns >= delay
+        lost_by_number = largest - packet.number >= PACKET_THRESHOLD
+        if lost_by_time || lost_by_number
+          tracked.record.state = 2
+          lost << packet
+          is_lost = true
+        else
+          candidate = add(packet.time_ns, delay)
+          old = s.loss_time
+          s.loss_time = candidate if old.nil? || candidate < old
+        end
+      end
+      unless is_lost
+        s.pending[kept] = tracked if kept != i
+        kept = kept + 1
+      end
+      i = i + 1
+    end
+    while s.pending.size > kept
+      s.pending.pop
+    end
+    lost
+  end
+
+  private def congestion_event(sent_at : Int64, now : Int64) : Nil
+    start = @recovery_start
+    return if start && sent_at <= start
+    @recovery_start = now
+    @ssthresh = @cwnd // 2_i64
+    @cwnd = @ssthresh > MIN_WINDOW ? @ssthresh : MIN_WINDOW
+    @pace_credit = @cwnd if @pace_credit > @cwnd
+  end
+
+  private def base_pto(include_ack_delay : Bool) : Int64
+    variation = @rttvar > MAX_TIME // 4_i64 ? MAX_TIME : @rttvar * 4_i64
+    variation = GRANULARITY if variation < GRANULARITY
+    result = add(@smoothed_rtt, variation)
+    result = add(result, @peer_max_ack_delay_ns) if include_ack_delay && @peer_max_ack_delay_ns > 0_i64
+    result
+  end
+
+  private def persistent_congestion : Bool
+    first_sample = @first_rtt_at
+    return false unless first_sample
+    threshold = base_pto(true)
+    threshold = threshold > MAX_TIME // 3_i64 ? MAX_TIME : threshold * 3_i64
+    first : Int64? = nil
+    ambiguous = @pc_ambiguous_until
+    @history.each do |record|
+      if record.state != 2 || record.time_ns <= first_sample || (ambiguous && record.time_ns <= ambiguous)
+        first = nil
+      elsif record.ack_eliciting
+        start = first
+        if start.nil?
+          first = record.time_ns
+        elsif record.time_ns >= start && record.time_ns - start > threshold
+          previous = @persistent_end
+          if previous.nil? || record.time_ns > previous
+            @persistent_end = record.time_ns
+            return true
+          end
+        end
+      end
+    end
+    false
+  end
+
+  # A resolved prefix through an ACK or discard cannot participate in a
+  # future persistent-congestion interval. Stop at outstanding packets:
+  # their eventual loss might extend a run across multiple ACK events.
+  private def prune_history : Nil
+    cut = 0
+    i = 0
+    while i < @history.size
+      record = @history[i]
+      break if record.state == 0
+      cut = i + 1 if record.state == 1 || record.state == 3
+      i = i + 1
+    end
+    while cut > 0
+      record = @history.shift
+      state(record.space).records.shift
+      cut = cut - 1
+    end
+    @pc_ambiguous_until = nil if @history.empty?
+  end
+
+  private def apply_losses(lost : Array(SentPacket), now : Int64) : Nil
+    latest : Int64? = nil
+    lost.each do |packet|
+      if packet.in_flight
+        @bytes_in_flight = @bytes_in_flight - packet.size.to_i64
+        current = latest
+        latest = packet.time_ns if current.nil? || packet.time_ns > current
+      end
+    end
+    congestion_event(latest, now) if latest
+    if !lost.empty? && persistent_congestion
+      @cwnd = MIN_WINDOW
+      @recovery_start = now
+      @pace_credit = @cwnd if @pace_credit > @cwnd
+    end
+  end
+
+  private def acknowledge_packet(packet : SentPacket) : Nil
+    return unless packet.in_flight
+    @bytes_in_flight = @bytes_in_flight - packet.size.to_i64
+    start = @recovery_start
+    return if start && packet.time_ns <= start
+    if @cwnd < @ssthresh
+      @cwnd = add(@cwnd, packet.size.to_i64)
+    else
+      # Avoid overflow when the congestion window grows very large.
+      amount = ((MSS.to_f64 * packet.size.to_f64) / @cwnd.to_f64).to_i64
+      @cwnd = add(@cwnd, amount)
+    end
+  end
+
+  private def has_eliciting(s : SpaceState) : Bool
+    s.pending.each do |tracked|
+      return true if tracked.packet.in_flight && tracked.packet.ack_eliciting
+    end
+    false
+  end
+
+  private def backed_off(duration : Int64) : Int64
+    i = 0
+    while i < @pto_count
+      return MAX_TIME if duration > MAX_TIME // 2_i64
+      duration = duration * 2_i64
+      i = i + 1
+    end
+    duration
+  end
+
+  # Returns the time and space without changing the timer's anchor. An
+  # anti-deadlock timer is anchored at the last sent, ACK, or timeout event.
+  private def pto : Tuple(Int64, Space)?
+    any = has_eliciting(@initial) || has_eliciting(@handshake) || has_eliciting(@application)
+    unless any
+      return nil if validated
+      space = @handshake_keys_available && !@handshake.discarded ? Space::Handshake : Space::Initial
+      return nil if state(space).discarded
+      return {add(@clock, backed_off(base_pto(false))), space}
+    end
+    best_time : Int64? = nil
+    best_space = Space::Initial
+    [Space::Initial, Space::Handshake, Space::Application].each do |space|
+      s = state(space)
+      if has_eliciting(s) && (space != Space::Application || @handshake_confirmed)
+        sent_at = s.last_ack_eliciting
+        if sent_at
+          candidate = add(sent_at, backed_off(base_pto(space == Space::Application)))
+          previous = best_time
+          if previous.nil? || candidate < previous
+            best_time = candidate
+            best_space = space
+          end
+        end
+      end
+    end
+    best_time ? {best_time, best_space} : nil
+  end
+
+  def deadline : Int64?
+    return nil if @retry_waiting_for_send
+    best : Int64? = nil
+    [@initial, @handshake, @application].each do |s|
+      time = s.loss_time
+      if time
+        previous = best
+        best = time if previous.nil? || time < previous
+      end
+    end
+    return best if best
+    return nil if @amplification_blocked
+    timer = pto
+    timer ? timer[0] : nil
+  end
+
+  def on_timeout(now : Int64) : TimeoutResult
+    time = deadline
+    return TimeoutResult.new([] of SentPacket, nil, 0) if time.nil? || now < time
+    @clock = now
+    [@initial, @handshake, @application].each do |s|
+      loss_time = s.loss_time
+      if loss_time && loss_time <= now && loss_time == time
+        lost = detect_lost(s, now)
+        apply_losses(lost, now)
+        prune_history
+        return TimeoutResult.new(lost, nil, 0)
+      end
+    end
+    timer = pto
+    return TimeoutResult.new([] of SentPacket, nil, 0) unless timer
+    any = has_eliciting(@initial) || has_eliciting(@handshake) || has_eliciting(@application)
+    @pto_count = @pto_count + 1 if @pto_count < 62
+    TimeoutResult.new([] of SentPacket, timer[1], any ? 2 : 1)
+  end
+
+  def discard(space : Space) : Nil
+    s = state(space)
+    s.pending.each do |tracked|
+      packet = tracked.packet
+      @bytes_in_flight = @bytes_in_flight - packet.size.to_i64 if packet.in_flight
+      tracked.record.state = 3
+    end
+    s.pending.clear
+    s.loss_time = nil
+    s.last_ack_eliciting = nil
+    s.discarded = true
+    @pto_count = 0
+    prune_history
+  end
+
+  # Retry keeps the caller's packet numbers and CRYPTO data. Sent number
+  # ranges remain so late ACK validation still distinguishes unsent gaps.
+  # Connection-owned handshake, validation and amplification flags are kept.
+  def reset_for_retry(now : Int64) : Nil
+    [@initial, @handshake, @application].each do |s|
+      s.pending.clear
+      s.records.clear
+      s.largest_acked = nil
+      s.loss_time = nil
+      s.last_ack_eliciting = nil
+      s.ce_count = 0_u64
+      s.discarded = false
+    end
+    @history.clear
+    @latest_rtt = 0_i64
+    @min_rtt = 0_i64
+    @smoothed_rtt = INITIAL_RTT
+    @rttvar = INITIAL_RTT // 2_i64
+    @first_rtt_at = nil
+    @pto_count = 0
+    @cwnd = 12000_i64
+    @ssthresh = MAX_TIME
+    @bytes_in_flight = 0_i64
+    @recovery_start = nil
+    @persistent_end = nil
+    @pc_ambiguous_until = nil
+    @clock = now
+    @pace_time = nil
+    @pace_credit = 12000_i64
+    @pace_fraction = 0.0_f64
+    @retry_waiting_for_send = true
+  end
+
+  def can_send?(bytes : Int32) : Bool
+    return false if bytes < 0 || @amplification_blocked || @bytes_in_flight > @cwnd
+    bytes.to_i64 <= @cwnd - @bytes_in_flight
+  end
+
+  # Token bucket with a one-window burst and refill rate 1.25*cwnd/RTT.
+  # ACK-only packets do not spend pacing credit.
+  def pacing_budget(now : Int64) : Int32
+    previous = @pace_time
+    if previous && now > previous
+      elapsed = now - previous
+      if @smoothed_rtt <= 0_i64 || elapsed >= @smoothed_rtt
+        @pace_credit = @cwnd
+        @pace_fraction = 0.0_f64
+      else
+        earned = elapsed.to_f64 * @cwnd.to_f64 * 1.25_f64 / @smoothed_rtt.to_f64 + @pace_fraction
+        if earned >= @cwnd.to_f64
+          @pace_credit = @cwnd
+          @pace_fraction = 0.0_f64
+        else
+          whole = earned.to_i64
+          @pace_fraction = earned - whole.to_f64
+          @pace_credit = add(@pace_credit, whole)
+          if @pace_credit >= @cwnd
+            @pace_credit = @cwnd
+            @pace_fraction = 0.0_f64
+          end
+        end
+      end
+    end
+    @pace_time = now if previous.nil? || now > previous
+    @pace_credit > 2147483647_i64 ? 2147483647 : @pace_credit.to_i32
+  end
+end

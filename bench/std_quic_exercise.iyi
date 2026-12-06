@@ -53,6 +53,7 @@ varints.each do |entry|
   made = VarInt.encode(entry[1])
   raise "varint encoding failed" if made.is_a?(QuicError)
   check(made == data, "RFC varint #{entry[0]} encode")
+  check(VarInt.size(entry[1]) == data.size, "RFC varint #{entry[0]} size")
 end
 nonminimal = b("4025")
 decoded_nonminimal = VarInt.decode(Bytes.new(nonminimal.size) { |i| nonminimal[i] })
@@ -104,7 +105,9 @@ opened = server.open(sealed, 18)
 raise opened.message if opened.is_a?(QuicError)
 check(opened.number == 1_u64 && opened.header == header && opened.payload == String.new(payload), "RFC 9001 A.3 decrypt")
 sealed[sealed.size - 1] = sealed[sealed.size - 1] ^ 1_u8
-check(server.open(sealed, 18).is_a?(QuicError), "altered tag refused")
+bad_tag = server.open(sealed, 18)
+raise "altered tag accepted" unless bad_tag.is_a?(QuicError)
+check(bad_tag.code.nil?, "altered tag has no transport code")
 retry_without_tag = b("ff000000010008f067a5502a4262b5746f6b656e")
 retry_tag = RetryIntegrity.tag(cid, retry_without_tag)
 raise retry_tag.message if retry_tag.is_a?(QuicError)
@@ -129,6 +132,66 @@ check(chacha_sealed == b("4cfe4189655e5cd55c41f69080575d7999c25a5bfb"), "RFC 900
 chacha_opened = chacha.open(chacha_sealed, 1, 654360563_u64)
 raise chacha_opened.message if chacha_opened.is_a?(QuicError)
 check(chacha_opened.number == 654360564_u64 && chacha_opened.payload == String.new(b("01")), "RFC 9001 A.5 decrypt")
+check(chacha.key_phase(chacha_sealed, 1) == false, "RFC A.5 unmasked key phase")
+updated_chacha = chacha.update
+raise updated_chacha.message if updated_chacha.is_a?(QuicError)
+check(updated_chacha.secret == b("1223504755036d556342ee9361d253421a826c9ecdf3c7148684b36b714881f9"), "RFC A.5 key update secret")
+check(updated_chacha.hp == chacha.hp && updated_chacha.suite == chacha.suite, "key update preserves header protection and suite")
+check(updated_chacha.key != chacha.key && updated_chacha.iv != chacha.iv, "key update changes key and IV")
+expected_update = PacketKeys.derive(updated_chacha.secret, updated_chacha.suite)
+raise expected_update.message if expected_update.is_a?(QuicError)
+check(updated_chacha.key == expected_update.key && updated_chacha.iv == expected_update.iv, "key update derives key and IV from next secret")
+updated_header = b("4600bff5")
+updated_packet = updated_chacha.seal(updated_header, b("01"), 1, 654360565_u64)
+raise updated_packet.message if updated_packet.is_a?(QuicError)
+check(chacha.key_phase(updated_packet, 1) == true && updated_chacha.key_phase(updated_packet, 1) == true, "updated key phase uses unchanged header protection")
+old_open = chacha.open(updated_packet, 1, 654360564_u64)
+raise "old keys accepted updated packet" unless old_open.is_a?(QuicError)
+check(old_open.code.nil?, "wrong packet keys have no transport code")
+damaged_phase_packet = updated_chacha.seal(b("4400"), Array(UInt8).new(24, 0_u8), 1, 0_u64)
+raise damaged_phase_packet.message if damaged_phase_packet.is_a?(QuicError)
+damaged_phase_packet[damaged_phase_packet.size - 1] = damaged_phase_packet[damaged_phase_packet.size - 1] ^ 1_u8
+check(updated_chacha.key_phase(damaged_phase_packet, 1) == true, "key phase reads without authenticating")
+bad_phase_open = updated_chacha.open(damaged_phase_packet, 1)
+raise "damaged key phase packet accepted" unless bad_phase_open.is_a?(QuicError)
+check(bad_phase_open.code.nil?, "damaged key phase packet has no transport code")
+updated_open = updated_chacha.open(updated_packet, 1, 654360564_u64)
+raise updated_open.message if updated_open.is_a?(QuicError)
+check(updated_open.header == updated_header && updated_open.number == 654360565_u64, "updated packet authenticates")
+check(chacha.key_phase([] of UInt8, 1).is_a?(QuicError), "empty key phase packet refused")
+check(chacha.key_phase(chacha_sealed[0, 20], 1).is_a?(QuicError), "truncated key phase sample refused")
+check(chacha.key_phase(chacha_sealed, 0).is_a?(QuicError), "invalid key phase offset refused")
+check(chacha.key_phase(chacha_sealed, chacha_sealed.size).is_a?(QuicError), "out of range key phase offset refused")
+check(server.key_phase(sealed, 18).is_a?(QuicError), "long header key phase refused")
+
+[
+  {PacketKeys::AES_128_GCM, 32, "85eb5781d1f9def91c91560c9feb083f51df1c97007f0911488f47c30a8ba420"},
+  {PacketKeys::AES_256_GCM, 48, "61015663ed679bd9591c8c4e2cad7fcce3b1cea13bc714becd2611f8382fbada"},
+].each do |entry|
+  keys = PacketKeys.derive(Array(UInt8).new(entry[1]) { |i| i.to_u8 }, entry[0])
+  raise keys.message if keys.is_a?(QuicError)
+  next_keys = keys.update
+  raise next_keys.message if next_keys.is_a?(QuicError)
+  check(next_keys.secret.size == entry[1] && next_keys.secret != keys.secret, "AES key update derives next secret")
+  check(SHA256.hash_bytes(next_keys.secret) == b(entry[2]), "AES key update known-answer fingerprint")
+  check(next_keys.key != keys.key && next_keys.iv != keys.iv, "AES key update changes key and IV")
+  check(next_keys.hp == keys.hp && next_keys.suite == keys.suite, "AES key update preserves header protection and suite")
+  derived = PacketKeys.derive(next_keys.secret, entry[0])
+  raise derived.message if derived.is_a?(QuicError)
+  check(next_keys.key == derived.key && next_keys.iv == derived.iv, "AES key update derives key and IV from next secret")
+end
+
+[b("5800"), b("cc00")].each do |reserved_header|
+  reserved_packet = chacha.seal(reserved_header, Array(UInt8).new(24, 0_u8), 1, 0_u64)
+  raise reserved_packet.message if reserved_packet.is_a?(QuicError)
+  reserved_error = chacha.open(reserved_packet, 1)
+  raise "reserved bits accepted" unless reserved_error.is_a?(QuicError)
+  check(reserved_error.code == QuicError::PROTOCOL_VIOLATION, "authenticated reserved bits have protocol violation code")
+  reserved_packet[reserved_packet.size - 1] = reserved_packet[reserved_packet.size - 1] ^ 1_u8
+  unauthenticated = chacha.open(reserved_packet, 1)
+  raise "altered reserved packet accepted" unless unauthenticated.is_a?(QuicError)
+  check(unauthenticated.code.nil? && unauthenticated.message == "QUIC packet authentication failed", "unauthenticated reserved bits fail authentication without a transport code")
+end
 puts "== RFC 9001 frames"
 frame_bytes = Bytes.new(payload.size) { |i| payload[i] }
 ack = Frame.decode(frame_bytes)

@@ -1,0 +1,326 @@
+module bench/std_quic_recovery_exercise
+
+import std/quic::{Frame, QuicError}
+import std/quic_recovery::{Space, SentFrame, SentPacket, AckRanges, AckResult, Recovery}
+
+def check(ok : Bool, message : String) : Nil
+  raise "failed #{message}" unless ok
+end
+
+def send_packet(recovery : Recovery, space : Space, number : UInt64, time : Int64, size : Int32 = 1200, eliciting : Bool = true, flight : Bool = true, frames : Array(SentFrame) = [] of SentFrame) : Nil
+  error = recovery.on_sent(space, SentPacket.new(number, time, size, eliciting, flight, frames), time)
+  raise error.message if error
+end
+
+def ack(largest : UInt64, delay : UInt64 = 0_u64, length : UInt64 = 0_u64) : Frame
+  Frame.new(2_u64, [largest, delay, 0_u64, length])
+end
+
+def receive(recovery : Recovery, space : Space, frame : Frame, now : Int64, exponent : UInt64 = 0_u64) : AckResult
+  result = recovery.on_ack(space, frame, exponent, now)
+  raise result.message if result.is_a?(QuicError)
+  result
+end
+
+puts "== ACK ranges"
+ranges = AckRanges.new
+check(ranges.frame(0_i64, 0_i64, 3_u64).nil?, "empty ranges")
+[9_u64, 8_u64, 4_u64, 3_u64, 2_u64].each { |number| check(ranges.insert(number), "new ACK number") }
+check(!ranges.insert(8_u64), "duplicate ACK number")
+check(!ranges.insert(4611686018427387904_u64), "packet number exceeds QUIC range")
+ranged = ranges.frame(120000_i64, 0_i64, 3_u64)
+raise "missing ACK" unless ranged
+check(ranged.values == [9_u64, 15_u64, 1_u64, 1_u64, 2_u64, 2_u64], "ACK wire ranges")
+ranges.prune(4_u64)
+pruned = ranges.frame(0_i64, 0_i64, 0_u64)
+raise "missing pruned ACK" unless pruned
+check(pruned.values == [9_u64, 0_u64, 1_u64, 1_u64, 2_u64, 0_u64], "ACK prune")
+check(!ranges.insert(2_u64), "pruned packet rejected")
+ranges.prune(0_u64)
+check(!ranges.insert(3_u64), "prune floor cannot move backwards")
+sixty_five = AckRanges.new
+i = 0
+while i < 65
+  check(sixty_five.insert((i * 2).to_u64), "insert 65 sparse ranges")
+  i = i + 1
+end
+check(!sixty_five.insert(0_u64) && !sixty_five.insert(1_u64), "eviction floor rejects old and adjacent packet")
+capped = AckRanges.new
+i = 0
+while i < 70
+  check(capped.insert((i * 2).to_u64), "insert sparse ACK")
+  i = i + 1
+end
+check(!capped.insert(0_u64), "range retention limit")
+limited = capped.frame(0_i64, 0_i64, 0_u64)
+raise "missing capped ACK" unless limited
+check(limited.values[0] == 138_u64 && limited.values[2] == 31_u64 && limited.values.size == 66, "ACK encoding limit")
+capped.prune(139_u64)
+check(capped.frame(0_i64, 0_i64, 0_u64).nil?, "prune all ACK ranges")
+capped.prune(1_u64)
+check(!capped.insert(138_u64) && capped.frame(0_i64, 0_i64, 0_u64).nil?, "empty range set retains monotonic floor")
+
+puts "== RTT and ACK delay"
+rtt = Recovery.new
+rtt.handshake_confirmed = true
+send_packet(rtt, Space::Application, 0_u64, 1000000000_i64)
+receive(rtt, Space::Application, ack(0_u64, 100000_u64), 1100000000_i64)
+check(rtt.latest_rtt == 100000000_i64 && rtt.min_rtt == 100000000_i64 && rtt.smoothed_rtt == 100000000_i64 && rtt.rttvar == 50000000_i64, "first RTT sample")
+send_packet(rtt, Space::Application, 1_u64, 1200000000_i64)
+receive(rtt, Space::Application, ack(1_u64, 100000_u64), 1330000000_i64)
+check(rtt.latest_rtt == 130000000_i64 && rtt.min_rtt == 100000000_i64 && rtt.smoothed_rtt == 100625000_i64 && rtt.rttvar == 38750000_i64, "maximum ACK delay")
+send_packet(rtt, Space::Application, 2_u64, 1400000000_i64)
+receive(rtt, Space::Application, ack(2_u64, 20000_u64), 1505000000_i64)
+check(rtt.min_rtt == 100000000_i64 && rtt.smoothed_rtt > 100625000_i64, "ACK delay cannot undercut min RTT")
+preconfirm = Recovery.new
+preconfirm.peer_completed_address_validation = true
+send_packet(preconfirm, Space::Application, 0_u64, 1000000000_i64)
+receive(preconfirm, Space::Application, ack(0_u64), 1100000000_i64)
+send_packet(preconfirm, Space::Application, 1_u64, 1200000000_i64)
+receive(preconfirm, Space::Application, ack(1_u64, 12500_u64), 1400000000_i64, 3_u64)
+check(preconfirm.smoothed_rtt == 100000000_i64 && preconfirm.rttvar == 37500000_i64, "ACK exponent and uncapped delay before confirmation")
+preconfirm.handshake_confirmed = true
+send_packet(preconfirm, Space::Application, 2_u64, 1500000000_i64)
+receive(preconfirm, Space::Application, ack(2_u64, 4611686018427387903_u64), 1700000000_i64, 20_u64)
+check(preconfirm.smoothed_rtt == 109375000_i64, "large ACK delay saturates and clamps")
+
+puts "== ACK validation and packet-threshold loss"
+gaps = Recovery.new
+gaps.peer_completed_address_validation = true
+send_packet(gaps, Space::Initial, 0_u64, 0_i64, 1200, true, true, [SentFrame.new(6_u64, 17_u64, 4_u64, 3_u64)])
+send_packet(gaps, Space::Initial, 2_u64, 1000_i64)
+send_packet(gaps, Space::Initial, 3_u64, 2000_i64)
+invalid = gaps.on_ack(Space::Initial, ack(2_u64, 0_u64, 2_u64), 0_u64, 50000_i64)
+check(invalid.is_a?(QuicError) && invalid.code == QuicError::PROTOCOL_VIOLATION && gaps.bytes_in_flight == 3600_i64, "ACK skips unsent packet")
+unsent = gaps.on_ack(Space::Initial, ack(4_u64), 0_u64, 50000_i64)
+check(unsent.is_a?(QuicError) && unsent.code == QuicError::PROTOCOL_VIOLATION, "ACK largest unsent")
+malformed = gaps.on_ack(Space::Initial, Frame.new(2_u64, [1_u64, 0_u64, 1_u64, 0_u64, 0_u64, 0_u64]), 0_u64, 50000_i64)
+check(malformed.is_a?(QuicError) && malformed.code == QuicError::FRAME_ENCODING_ERROR, "malformed ACK gap")
+receive(gaps, Space::Initial, ack(2_u64), 50000_i64)
+check(receive(gaps, Space::Initial, ack(2_u64), 60000_i64).acked.empty?, "duplicate ACK accepted")
+loss = receive(gaps, Space::Initial, ack(3_u64), 70000_i64)
+check(loss.lost.size == 1 && loss.lost[0].number == 0_u64, "packet threshold loss")
+check(loss.lost[0].frames[0].a == 17_u64 && loss.lost[0].frames[0].b == 4_u64, "lost frames identify retransmission")
+check(gaps.bytes_in_flight == 0_i64, "ACK and loss bytes in flight")
+late = receive(gaps, Space::Initial, ack(0_u64), 80000_i64)
+check(late.acked.empty? && late.lost.empty?, "late ACK accepted without retained descriptors")
+
+puts "== time threshold and space discard"
+time_loss = Recovery.new
+time_loss.peer_completed_address_validation = true
+send_packet(time_loss, Space::Initial, 0_u64, 58000000_i64)
+send_packet(time_loss, Space::Initial, 1_u64, 60000000_i64)
+first_ack = receive(time_loss, Space::Initial, ack(1_u64), 100000000_i64)
+check(first_ack.lost.empty? && time_loss.deadline == 103000000_i64, "time threshold scheduled")
+time_loss.amplification_blocked = true
+check(time_loss.deadline == 103000000_i64, "loss timer precedes amplification block")
+fired = time_loss.on_timeout(103000000_i64)
+check(fired.lost.size == 1 && fired.lost[0].number == 0_u64 && fired.probes == 0, "time threshold timeout")
+check(time_loss.deadline.nil? && time_loss.on_timeout(200000000_i64).probes == 0, "amplification blocks PTO after loss")
+granularity = Recovery.new
+granularity.peer_completed_address_validation = true
+send_packet(granularity, Space::Initial, 0_u64, 0_i64)
+send_packet(granularity, Space::Initial, 1_u64, 0_i64)
+receive(granularity, Space::Initial, ack(1_u64), 1_i64)
+check(granularity.deadline == 1000000_i64, "minimum loss timer granularity")
+check(granularity.on_timeout(1000000_i64).lost.size == 1, "minimum timer declares loss")
+spaces = Recovery.new
+spaces.peer_completed_address_validation = true
+send_packet(spaces, Space::Initial, 0_u64, 1_i64, 1000)
+send_packet(spaces, Space::Handshake, 0_u64, 2_i64, 1200)
+send_packet(spaces, Space::Application, 0_u64, 3_i64, 1400, false, false)
+check(spaces.bytes_in_flight == 2200_i64, "per-space bytes in flight")
+spaces.discard(Space::Initial)
+check(spaces.bytes_in_flight == 1200_i64, "discard Initial bytes")
+spaces.discard(Space::Handshake)
+check(spaces.bytes_in_flight == 0_i64 && spaces.deadline.nil?, "discard Handshake bytes and timer")
+
+puts "== ACK-only retention"
+ack_only = Recovery.new
+i = 0
+while i < 20000
+  send_packet(ack_only, Space::Initial, i.to_u64, i.to_i64, 40, false, false)
+  i = i + 1
+end
+check(ack_only.retained_packet_count == 0 && ack_only.bytes_in_flight == 0_i64, "ACK-only packets retain no recovery metadata")
+check(ack_only.deadline == 999000000_i64, "ACK-only sends do not postpone anti-deadlock")
+only_acked = receive(ack_only, Space::Initial, ack(19999_u64, 0_u64, 19999_u64), 50000_i64)
+check(only_acked.acked.empty? && only_acked.lost.empty? && ack_only.bytes_in_flight == 0_i64, "ACK of untracked ACK-only packets accepted")
+send_packet(ack_only, Space::Initial, 20000_u64, 60000_i64)
+i = 20001
+while i < 40000
+  send_packet(ack_only, Space::Initial, i.to_u64, i.to_i64 + 60000_i64, 40, false, false)
+  i = i + 1
+end
+check(ack_only.retained_packet_count == 1 && ack_only.bytes_in_flight == 1200_i64, "ACK-only sends leave only in-flight metadata")
+receive(ack_only, Space::Initial, ack(39999_u64, 0_u64, 19998_u64), 110000_i64)
+check(ack_only.retained_packet_count == 1 && ack_only.bytes_in_flight == 1200_i64, "ACK-only ACK preserves outstanding bytes")
+receive(ack_only, Space::Initial, ack(20000_u64), 120000_i64)
+check(ack_only.retained_packet_count == 0 && ack_only.bytes_in_flight == 0_i64, "in-flight ACK releases retained metadata")
+unknown_rtt = Recovery.new
+unknown_rtt.peer_completed_address_validation = true
+send_packet(unknown_rtt, Space::Initial, 0_u64, 0_i64)
+send_packet(unknown_rtt, Space::Initial, 1_u64, 1_i64, 40, false, false)
+receive(unknown_rtt, Space::Initial, ack(1_u64, 0_u64, 1_u64), 100000000_i64)
+check(unknown_rtt.latest_rtt == 0_i64 && unknown_rtt.smoothed_rtt == 333000000_i64, "untracked largest ACK-only packet has no RTT sample")
+
+puts "== Retry recovery reset"
+retry_state = Recovery.new
+retry_state.peer_completed_address_validation = true
+retry_state.discard(Space::Application)
+send_packet(retry_state, Space::Initial, 4_u64, 0_i64)
+receive(retry_state, Space::Initial, ack(4_u64), 100000000_i64)
+send_packet(retry_state, Space::Initial, 5_u64, 200000000_i64)
+send_packet(retry_state, Space::Handshake, 2_u64, 200000000_i64)
+retry_deadline = retry_state.deadline
+raise "missing pre-Retry PTO" unless retry_deadline
+retry_state.on_timeout(retry_deadline)
+check(retry_state.pto_count == 1 && retry_state.bytes_in_flight == 2400_i64 && retry_state.cwnd == 13200_i64, "pre-Retry recovery state")
+retry_state.reset_for_retry(1000000000_i64)
+check(retry_state.bytes_in_flight == 0_i64 && retry_state.cwnd == 12000_i64 && retry_state.pto_count == 0 && retry_state.deadline.nil? && retry_state.retained_packet_count == 0, "Retry resets congestion and timers")
+check(retry_state.latest_rtt == 0_i64 && retry_state.min_rtt == 0_i64 && retry_state.smoothed_rtt == 333000000_i64 && retry_state.rttvar == 166500000_i64, "Retry resets RTT")
+check(receive(retry_state, Space::Initial, ack(5_u64), 1000000000_i64).acked.empty?, "Retry keeps sent-number history")
+retry_gap = retry_state.on_ack(Space::Initial, ack(3_u64), 0_u64, 1000000000_i64)
+check(retry_gap.is_a?(QuicError) && retry_gap.code == QuicError::PROTOCOL_VIOLATION, "Retry still rejects unsent number")
+send_packet(retry_state, Space::Initial, 6_u64, 1000000000_i64)
+send_packet(retry_state, Space::Application, 9_u64, 1000000000_i64)
+check(retry_state.bytes_in_flight == 2400_i64 && retry_state.deadline == 1999000000_i64, "Retry preserves packet number sequence and resets spaces")
+retry_unvalidated = Recovery.new
+send_packet(retry_unvalidated, Space::Initial, 0_u64, 0_i64)
+retry_unvalidated.reset_for_retry(1000000000_i64)
+check(retry_unvalidated.deadline.nil?, "Retry cancels unvalidated client's timer")
+send_packet(retry_unvalidated, Space::Initial, 1_u64, 1000000000_i64)
+check(retry_unvalidated.deadline == 1999000000_i64, "new Initial rearms Retry timer")
+
+puts "== PTO and anti-deadlock"
+initial_clock = Recovery.new(10000000000_i64)
+check(initial_clock.deadline == 10999000000_i64, "creation clock anchors anti-deadlock PTO")
+duplicate_timer = Recovery.new
+send_packet(duplicate_timer, Space::Initial, 0_u64, 0_i64)
+receive(duplicate_timer, Space::Initial, ack(0_u64), 100000000_i64)
+duplicate_deadline = duplicate_timer.deadline
+receive(duplicate_timer, Space::Initial, ack(0_u64), 200000000_i64)
+check(duplicate_timer.deadline == duplicate_deadline, "duplicate ACK does not postpone anti-deadlock")
+pto = Recovery.new
+pto.peer_completed_address_validation = true
+send_packet(pto, Space::Initial, 0_u64, 0_i64)
+check(pto.deadline == 999000000_i64, "initial PTO")
+pto.amplification_blocked = true
+check(pto.deadline.nil? && pto.on_timeout(999000000_i64).probes == 0 && pto.pto_count == 0, "amplification blocks in-flight PTO")
+pto.amplification_blocked = false
+check(pto.on_timeout(998999999_i64).probes == 0, "early timer")
+probe = pto.on_timeout(999000000_i64)
+check(probe.probe_space == Space::Initial && probe.probes == 2 && probe.lost.empty? && pto.bytes_in_flight == 1200_i64, "PTO probes without loss")
+check(pto.pto_count == 1 && pto.deadline == 1998000000_i64, "PTO first backoff")
+probe = pto.on_timeout(1998000000_i64)
+check(probe.probes == 2 && pto.pto_count == 2 && pto.deadline == 3996000000_i64, "PTO second backoff")
+receive(pto, Space::Initial, ack(0_u64), 2000000000_i64)
+check(pto.pto_count == 0 && pto.deadline.nil?, "ACK resets PTO")
+app_pto = Recovery.new
+app_pto.peer_completed_address_validation = true
+send_packet(app_pto, Space::Application, 0_u64, 0_i64)
+check(app_pto.deadline.nil?, "application PTO before confirmation")
+app_pto.handshake_confirmed = true
+check(app_pto.deadline == 1024000000_i64, "application PTO includes maximum ACK delay")
+deadlock = Recovery.new
+deadlock.handshake_keys_available = true
+send_packet(deadlock, Space::Initial, 0_u64, 0_i64, 50, false, false)
+check(deadlock.deadline == 999000000_i64, "anti-deadlock PTO")
+deadlock.amplification_blocked = true
+check(deadlock.deadline.nil? && deadlock.on_timeout(999000000_i64).probes == 0, "amplification suppresses timer")
+deadlock.amplification_blocked = false
+anti_probe = deadlock.on_timeout(999000000_i64)
+check(anti_probe.probe_space == Space::Handshake && anti_probe.probes == 1 && anti_probe.lost.empty?, "anti-deadlock uses installed Handshake keys")
+check(deadlock.deadline == 2997000000_i64, "anti-deadlock backoff anchor")
+
+puts "== NewReno and pacing"
+cc = Recovery.new
+cc.peer_completed_address_validation = true
+check(cc.cwnd == 12000_i64 && cc.pacing_budget(0_i64) == 12000, "initial window and pacing")
+send_packet(cc, Space::Initial, 0_u64, 0_i64, 1000)
+check(cc.pacing_budget(0_i64) == 11000, "pacing spends credit")
+receive(cc, Space::Initial, ack(0_u64), 100000000_i64)
+check(cc.cwnd == 13000_i64 && cc.bytes_in_flight == 0_i64, "slow start growth")
+check(cc.pacing_budget(200000000_i64) == 13000, "pacing refills")
+i = 1
+while i <= 5
+  send_packet(cc, Space::Initial, i.to_u64, 210000000_i64, 1000)
+  i = i + 1
+end
+first_loss = receive(cc, Space::Initial, ack(4_u64), 210001000_i64)
+check(first_loss.lost.size == 1 && cc.cwnd == 6500_i64 && cc.ssthresh == 6500_i64, "loss halves window")
+second_loss = receive(cc, Space::Initial, ack(5_u64), 210002000_i64)
+check(second_loss.lost.size == 1 && cc.cwnd == 6500_i64, "one reduction per recovery epoch")
+send_packet(cc, Space::Initial, 6_u64, 220000000_i64, 1000)
+receive(cc, Space::Initial, ack(6_u64), 221000000_i64)
+check(cc.cwnd > 6500_i64 && cc.cwnd < 7500_i64 && cc.bytes_in_flight == 0_i64, "congestion avoidance growth")
+ecn = Recovery.new
+ecn.peer_completed_address_validation = true
+send_packet(ecn, Space::Initial, 0_u64, 0_i64)
+send_packet(ecn, Space::Initial, 1_u64, 1000_i64)
+receive(ecn, Space::Initial, ack(1_u64), 2000_i64)
+ce_ack = Frame.new(3_u64, [1_u64, 0_u64, 0_u64, 1_u64, 0_u64, 0_u64, 1_u64])
+receive(ecn, Space::Initial, ce_ack, 3000_i64)
+check(ecn.cwnd == 6600_i64, "ECN signal with previously acknowledged largest")
+full = Recovery.new
+full.peer_completed_address_validation = true
+i = 0
+while i < 10
+  send_packet(full, Space::Initial, i.to_u64, 0_i64)
+  i = i + 1
+end
+check(!full.can_send?(1) && full.pacing_budget(0_i64) == 0, "full congestion window")
+send_packet(full, Space::Initial, 10_u64, 0_i64)
+check(full.bytes_in_flight == 13200_i64 && !full.can_send?(1), "PTO probes may exceed window")
+i = 1
+while i <= 30
+  full.pacing_budget((i * 1000).to_i64)
+  i = i + 1
+end
+check(full.pacing_budget(30000_i64) > 0, "fractional pacing credit survives polling")
+
+puts "== persistent congestion"
+pc = Recovery.new
+pc.handshake_confirmed = true
+send_packet(pc, Space::Application, 0_u64, 0_i64, 1000)
+receive(pc, Space::Application, ack(0_u64), 100000000_i64)
+send_packet(pc, Space::Application, 1_u64, 200000000_i64, 1000)
+send_packet(pc, Space::Application, 2_u64, 1300000000_i64, 1000)
+send_packet(pc, Space::Application, 5_u64, 1310000000_i64, 1000)
+pc_loss = receive(pc, Space::Application, ack(5_u64), 1320000000_i64)
+check(pc_loss.lost.size == 2 && pc.cwnd == 2400_i64 && pc.bytes_in_flight == 0_i64, "persistent congestion minimum window")
+split = Recovery.new
+split.handshake_confirmed = true
+send_packet(split, Space::Application, 0_u64, 0_i64, 1000)
+receive(split, Space::Application, ack(0_u64), 100000000_i64)
+send_packet(split, Space::Application, 1_u64, 200000000_i64, 1000)
+send_packet(split, Space::Application, 2_u64, 1400000000_i64, 1000)
+send_packet(split, Space::Application, 4_u64, 1410000000_i64, 1000)
+send_packet(split, Space::Application, 5_u64, 1420000000_i64, 1000)
+split_first = receive(split, Space::Application, ack(4_u64), 1415000000_i64)
+check(split_first.lost.size == 1 && split_first.lost[0].number == 1_u64 && split.cwnd > 2400_i64, "first loss event retains unresolved history")
+split_last = receive(split, Space::Application, ack(5_u64), 1425000000_i64)
+check(split_last.lost.size == 1 && split_last.lost[0].number == 2_u64 && split.cwnd == 2400_i64, "persistent congestion across ACKs: lost=#{split_last.lost.size} cwnd=#{split.cwnd} rtt=#{split.smoothed_rtt} variance=#{split.rttvar}")
+barrier = Recovery.new
+barrier.handshake_confirmed = true
+send_packet(barrier, Space::Application, 0_u64, 0_i64, 1000)
+receive(barrier, Space::Application, ack(0_u64), 100000000_i64)
+send_packet(barrier, Space::Application, 1_u64, 200000000_i64, 1000)
+send_packet(barrier, Space::Application, 2_u64, 750000000_i64, 1000)
+send_packet(barrier, Space::Application, 3_u64, 1300000000_i64, 1000)
+send_packet(barrier, Space::Application, 6_u64, 1310000000_i64, 1000)
+barrier_ack = Frame.new(2_u64, [6_u64, 0_u64, 1_u64, 0_u64, 2_u64, 0_u64])
+barrier_loss = receive(barrier, Space::Application, barrier_ack, 1320000000_i64)
+check(barrier_loss.lost.size == 2 && barrier.cwnd > 2400_i64, "acknowledged packet breaks persistent congestion")
+untracked_barrier = Recovery.new
+untracked_barrier.handshake_confirmed = true
+send_packet(untracked_barrier, Space::Application, 0_u64, 0_i64, 1000)
+receive(untracked_barrier, Space::Application, ack(0_u64), 100000000_i64)
+send_packet(untracked_barrier, Space::Application, 1_u64, 200000000_i64, 1000)
+send_packet(untracked_barrier, Space::Application, 2_u64, 750000000_i64, 40, false, false)
+send_packet(untracked_barrier, Space::Application, 3_u64, 1300000000_i64, 1000)
+send_packet(untracked_barrier, Space::Application, 6_u64, 1310000000_i64, 1000)
+untracked_loss = receive(untracked_barrier, Space::Application, barrier_ack, 1320000000_i64)
+check(untracked_loss.lost.size == 2 && untracked_barrier.cwnd > 2400_i64, "ACK-only acknowledgment conservatively breaks persistent congestion")
+
+puts "ALL CHECKS PASSED"

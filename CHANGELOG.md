@@ -4,6 +4,13 @@
 
 ### Added
 
+- **QUIC connection building blocks.** Separate modules encode and validate
+  transport parameters and packet headers, track acknowledgments and loss,
+  and buffer streams with flow control. Packet keys can advance to a new
+  key phase. These modules do not yet make a UDP connection or implement
+  HTTP/3. Recovery does not retain descriptors for packets acknowledged
+  after they were declared lost, or timestamps for ACK-only packets.
+
 - **A QUIC transport can drive the TLS 1.3 handshake without TLS records.**
   `TlsClient.quic` and `TlsServer.quic` use a `TlsQuicLink` to exchange
   handshake bytes and traffic secrets by encryption level. QUIC requires

@@ -17,9 +17,29 @@ import std/digest::{SHA256, SHA384}
 import std/aead::{AES, AesGcm, ChaCha20, ChaCha20Poly1305, AeadError}
 
 pub struct QuicError
-  getter message : String
+  NO_ERROR                  =  0x00_u64
+  INTERNAL_ERROR            =  0x01_u64
+  CONNECTION_REFUSED        =  0x02_u64
+  FLOW_CONTROL_ERROR        =  0x03_u64
+  STREAM_LIMIT_ERROR        =  0x04_u64
+  STREAM_STATE_ERROR        =  0x05_u64
+  FINAL_SIZE_ERROR          =  0x06_u64
+  FRAME_ENCODING_ERROR      =  0x07_u64
+  TRANSPORT_PARAMETER_ERROR =  0x08_u64
+  CONNECTION_ID_LIMIT_ERROR =  0x09_u64
+  PROTOCOL_VIOLATION        =  0x0a_u64
+  INVALID_TOKEN             =  0x0b_u64
+  APPLICATION_ERROR         =  0x0c_u64
+  CRYPTO_BUFFER_EXCEEDED    =  0x0d_u64
+  KEY_UPDATE_ERROR          =  0x0e_u64
+  AEAD_LIMIT_REACHED        =  0x0f_u64
+  NO_VIABLE_PATH            =  0x10_u64
+  CRYPTO_ERROR_BASE         = 0x100_u64
 
-  def initialize(@message : String)
+  getter message : String
+  getter code : UInt64?
+
+  def initialize(@message : String, @code : UInt64? = nil)
   end
 
   def to_s : String
@@ -37,10 +57,15 @@ end
 pub class VarInt
   MAX = 4611686018427387903_u64
 
+  # The value must fit a QUIC integer. encode checks this before calling size.
+  def self.size(value : UInt64) : Int32
+    value < 64_u64 ? 1 : value < 16384_u64 ? 2 : value < 1073741824_u64 ? 4 : 8
+  end
+
   def self.encode(value : UInt64, width : Int32 = 0) : Array(UInt8) | QuicError
     return QuicError.new("QUIC integer exceeds 62 bits") if value > MAX
     if width == 0
-      width = value < 64_u64 ? 1 : value < 16384_u64 ? 2 : value < 1073741824_u64 ? 4 : 8
+      width = size(value)
     end
     return QuicError.new("invalid QUIC integer width") unless width == 1 || width == 2 || width == 4 || width == 8
     limit = width == 1 ? 64_u64 : width == 2 ? 16384_u64 : width == 4 ? 1073741824_u64 : 4611686018427387904_u64
@@ -178,14 +203,28 @@ pub class PacketKeys
   end
 
   def self.derive(secret : Array(UInt8), suite : Int32) : PacketKeys | QuicError
+    derive_with_hp(secret, suite, nil, false)
+  end
+
+  def self.update(previous : PacketKeys) : PacketKeys | QuicError
+    derive_with_hp(previous.secret, previous.suite, previous.hp, true)
+  end
+
+  private def self.derive_with_hp(secret : Array(UInt8), suite : Int32, hp : Array(UInt8)?, update : Bool) : PacketKeys | QuicError
     return QuicError.new("unsupported QUIC cipher suite") unless suite == AES_128_GCM || suite == AES_256_GCM || suite == CHACHA20_POLY1305
     sha384 = suite == AES_256_GCM
     return QuicError.new("wrong QUIC traffic secret size") unless secret.size == (sha384 ? 48 : 32)
+    secret = expand_label(secret, "quic ku", secret.size, sha384) if update
     key_size = suite == AES_128_GCM ? 16 : 32
     key = expand_label(secret, "quic key", key_size, sha384)
     iv = expand_label(secret, "quic iv", 12, sha384)
-    hp = expand_label(secret, "quic hp", key_size, sha384)
-    PacketKeys.new(secret, key, iv, hp, suite)
+    header_key = hp || expand_label(secret, "quic hp", key_size, sha384)
+    PacketKeys.new(secret, key, iv, header_key, suite)
+  end
+
+  # RFC 9001 section 6: header protection is unchanged across key updates.
+  def update : PacketKeys | QuicError
+    PacketKeys.update(self)
   end
 
   private def nonce(number : UInt64) : Array(UInt8)
@@ -208,6 +247,15 @@ pub class PacketKeys
                 (sample[2].to_u32 << 16) | (sample[3].to_u32 << 24)
       ChaCha20.new(@hp, sample[4, 12], counter).xor([0_u8, 0_u8, 0_u8, 0_u8, 0_u8])
     end
+  end
+
+  # This reads an unauthenticated bit. Trust it only after open succeeds.
+  def key_phase(packet : Array(UInt8), pn_offset : Int32) : Bool | QuicError
+    mask_bytes = mask(packet, pn_offset)
+    return mask_bytes if mask_bytes.is_a?(QuicError)
+    return QuicError.new("expected QUIC short header") if (packet[0] & 0x80_u8) != 0_u8
+    first = packet[0] ^ (mask_bytes.byte_at(0) & 0x1f_u8)
+    (first & 0x04_u8) != 0_u8
   end
 
   # The header includes the unprotected packet number at pn_offset. The
@@ -281,7 +329,7 @@ pub class PacketKeys
                 end
     return QuicError.new("QUIC packet authentication failed") if plaintext.is_a?(AeadError)
     reserved_mask = (first & 0x80_u8) == 0_u8 ? 0x18_u8 : 0x0c_u8
-    return QuicError.new("nonzero protected reserved bits") if (first & reserved_mask) != 0_u8
+    return QuicError.new("nonzero protected reserved bits", QuicError::PROTOCOL_VIOLATION) if (first & reserved_mask) != 0_u8
     PlainPacket.new(number, header, plaintext)
   end
 end

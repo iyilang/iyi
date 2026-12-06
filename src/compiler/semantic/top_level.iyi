@@ -117,6 +117,11 @@ pub abstract class Type
     self
   end
 
+  # A virtual type (VirtualType, types.iyi) says yes; every other type no.
+  def virtual? : Bool
+    false
+  end
+
   # The generic a generic instance was made from (GenericInstanceType, types.iyi); nil for
   # every other type.
   def generic_base : Type?
@@ -569,27 +574,51 @@ pub abstract class ModuleType < NamedType
         i = i + 1
       end
       unless replaced
-        # Hosted types.cr:1138-1155, one walk: a def that is as strict as the new one both
-        # ways has the same signature and is replaced (restrictions.cr:340-347,
-        # stricter_pair_to_num {true, true} is 0); the first one the new def is strictly
-        # stricter than takes it in front.
-        yields = DeclarationOrder.yields?(a_def)
-        at = 0
-        while at < l.size
-          if DeclarationOrder.equivalent?(a_def, l[at], self, yields)
-            old = l[at]
-            a_def.previous = old
-            old.next = a_def
-            l[at] = a_def
-            replaced = true
-            break
-          end
-          break if DeclarationOrder.before?(a_def, l[at], self, yields)
-          at += 1
-        end
-        l.insert(at, a_def) unless replaced
+        place_by_strictness(l, a_def)
+        @program.note_alias_restricted(self, a_def.name) if @program.merge_hook.nil? && names_union_alias?(a_def)
       end
     end
+  end
+
+  # Hosted types.cr:1138-1155, one walk: a def that is as strict as the new one both
+  # ways has the same signature and is replaced (restrictions.cr:340-347,
+  # stricter_pair_to_num {true, true} is 0); the first one the new def is strictly
+  # stricter than takes it in front.
+  def place_by_strictness(l : Array(Def), a_def : Def) : Nil
+    yields = DeclarationOrder.yields?(a_def)
+    at = 0
+    while at < l.size
+      if DeclarationOrder.equivalent?(a_def, l[at], self, yields)
+        old = l[at]
+        a_def.previous = old
+        old.next = a_def
+        l[at] = a_def
+        return
+      end
+      break if DeclarationOrder.before?(a_def, l[at], self, yields)
+      at += 1
+    end
+    l.insert(at, a_def)
+  end
+
+  # A parameter restricted by an alias of a union (`alias AB = A | B`). Hosted resolves the alias merged, `A | B`
+  # under one parent being that parent's virtual type (type_lookup.cr:222-234); before the type system is installed
+  # the declaration pass can only join the members, so the def is placed again once it is (place_again).
+  def names_union_alias?(a_def : Def) : Bool
+    a_def.args.any? do |arg|
+      written = arg.restriction
+      found = written.is_a?(Path) ? @program.lookup_type_path?(written.as(Path), self) : nil
+      found.is_a?(AliasType) && found.as(AliasType).value.is_a?(Union)
+    end
+  end
+
+  # Places the defs of a name again, in the order they were added, now that restrictions resolve as hosted's do.
+  def place_again(name : String) : Nil
+    list = @defs[name]?
+    return if list.nil?
+    survivors = list.dup
+    list.clear
+    @program.in_added_order(survivors).each { |d| place_by_strictness(list, d) }
   end
 
   def same_def_signature?(a : Def, b : Def) : Bool
@@ -1158,7 +1187,17 @@ pub class DeclarationOrder
         return true if second_free
         second_type = path_type(other, owner)
         return true if second_type.nil?
-        return first_type.as(Type).subtype_of?(second_type.as(Type))
+        first_found = first_type.as(Type)
+        second_found = second_type.as(Type)
+        # Hosted VirtualType#restriction_of? (restrictions.cr:1446-1449): an alias of a hierarchy union is the
+        # virtual type, a restriction of every type its base implements or that implements its base. So
+        # `def va(t : AB)` with `alias AB = A | B` and `def va(t : C)` under the same parent redefine each other.
+        if first_found.virtual?
+          base = first_found.devirtualize
+          target = second_found.virtual? ? second_found.devirtualize : second_found
+          return base.implements?(target) || target.implements?(base)
+        end
+        return first_found.subtype_of?(second_found)
       end
       if second.is_a?(Union)
         return false if first_free
@@ -2345,6 +2384,10 @@ pub class SemanticProgram < NonGenericModuleType
   # def a table records is kept in `@recorded_defs`, and no recorded id can name another object.
   @def_owners : Hash(UInt64, ModuleType)
   @generated_news : Set(UInt64)
+  # The owners and names of def lists placed before an alias of a union in their restrictions could resolve as
+  # hosted's does (ModuleType#names_union_alias?); resolve_declared_types places them again.
+  @alias_placed_owners : Array(ModuleType) = [] of ModuleType
+  @alias_placed_names : Array(String) = [] of String
   # The classes define_default_new_single has completed once (by object id; a type lives as long as its
   # program): a later run finds their `new`s in place and copies only what is missing.
   @new_defaults_done : Set(UInt64)
@@ -2643,6 +2686,30 @@ pub class SemanticProgram < NonGenericModuleType
     nil
   end
 
+  def note_alias_restricted(owner : ModuleType, name : String) : Nil
+    i = 0
+    while i < @alias_placed_owners.size
+      return if @alias_placed_owners[i].object_id == owner.object_id && @alias_placed_names[i] == name
+      i += 1
+    end
+    @alias_placed_owners << owner
+    @alias_placed_names << name
+    nil
+  end
+
+  # The defs in the order the declaration pass added them (record_def_owner keeps that order).
+  def in_added_order(defs : Array(Def)) : Array(Def)
+    wanted = Hash(UInt64, Def).new
+    defs.each { |d| wanted[d.node_id] = d }
+    ordered = [] of Def
+    @def_owners.each do |id, _|
+      if found = wanted[id]?
+        ordered << found
+      end
+    end
+    ordered
+  end
+
   def record_generated_new(definition : Def) : Nil
     keep_recorded(definition)
     @generated_news.add(definition.node_id)
@@ -2734,6 +2801,9 @@ pub class SemanticProgram < NonGenericModuleType
   # `fun get(p : Pointer(Int32))` takes `Pointer(Int32)`, as the hosted pass has it.
   def resolve_declared_types : Nil
     resolve_impl_traits
+    @alias_placed_owners.each_with_index { |owner, i| owner.place_again(@alias_placed_names[i]) }
+    @alias_placed_owners.clear
+    @alias_placed_names.clear
     saved = @current_imports
     @lib_funs_by_node.each_value do |f|
       if owner = f.owner

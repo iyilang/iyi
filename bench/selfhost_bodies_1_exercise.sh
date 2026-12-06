@@ -755,7 +755,9 @@ body_prove prove_mutation "the types outside the declared one are listed with co
 # of a union's virtual members (types.cr UnionType#to_s_with_options), and names the expected and actual types of an
 # argument-type mismatch devirtualized, the expected ones sorted (call_error.cr:647, 718, 971). A `Ty+` argument a
 # union restriction takes only in part is such a mismatch (check_argument_type_mismatch: `A | B` restricts it per
-# alternative to `(A+ | B+)`).
+# alternative to `(A+ | B+)`), and an alias of a hierarchy union is the parent's virtual type, as strict as a
+# sibling both ways, so of a def restricted by it and one by the sibling the later replaces the earlier
+# (bodies_call_alias_redefine.iyi: hosted keeps only `redef_take(t : RedefC)`).
 call_refusal_at_expected() {
   if "$1" "$(native_path "$REPO/bench/fixtures/$2.iyi")" -o "$WORK_NATIVE/$2.native" --pipeline typed --prelude --probe-phase > "$WORK/$2.port.log" 2>&1; then
     echo "decisive: the port built $2, which hosted refuses"
@@ -765,11 +767,13 @@ call_refusal_at_expected() {
   echo "decisive: the port refused $2 otherwise: $(awk 'NR == 1' "$WORK/$2.port.log")"
   return 1
 }
+CALL_ALIAS_LINE="expected argument #1 to 'redef_take' to be RedefC, not RedefTy"
 CALL_PARTIAL_LINE="expected argument #1 to 'partial_only' to be PartialTy, not PartialTy"
 for call_case in \
   "bodies_call_partial_union;$CALL_PARTIAL_LINE" \
   "bodies_call_partial_nilable;expected argument #1 to 'nilable_take' to be (NilableTy | Nil) or NilableC, not (NilableTy | Nil)" \
-  "bodies_call_union_receiver;undefined method 'only_ty' for Int32 (compile-time type is (Int32 | ReceiverTy))"; do
+  "bodies_call_union_receiver;undefined method 'only_ty' for Int32 (compile-time type is (Int32 | ReceiverTy))" \
+  "bodies_call_alias_redefine;$CALL_ALIAS_LINE"; do
   IFS=';' read -r call_fixture call_line <<< "$call_case"
   if "$IYI" build --no-codegen "$REPO_NATIVE/bench/fixtures/$call_fixture.iyi" > "$WORK/$call_fixture.hosted.log" 2>&1 ||
      ! grep -Fxq "Error: $call_line" "$WORK/$call_fixture.hosted.log"; then
@@ -795,6 +799,14 @@ prove_mutation "an argument-type mismatch names the argument's virtual type" "$M
   '      actual_type_str = type_of(args[mismatch_idx]).devirtualize.to_s' \
   '      actual_type_str = type_of(args[mismatch_idx]).full_name' -- call_refusal_mutant_at_expected \
   bodies_call_partial_union "$CALL_PARTIAL_LINE" || status=1
+prove_mutation "an alias of a hierarchy union is compared as its members' union" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        if first_found.virtual?' \
+  '        if false' -- call_refusal_mutant_at_expected \
+  bodies_call_alias_redefine "$CALL_ALIAS_LINE" || status=1
+prove_mutation "a def restricted by an alias of a union keeps its declaration-pass place" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @alias_placed_owners.each_with_index { |owner, i| owner.place_again(@alias_placed_names[i]) }' \
+  '    nil' -- call_refusal_mutant_at_expected \
+  bodies_call_alias_redefine "$CALL_ALIAS_LINE" || status=1
 class_self_return_at_expected() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
   fixture="$REPO/bench/fixtures/sem_bodies_class_self_return.iyi"

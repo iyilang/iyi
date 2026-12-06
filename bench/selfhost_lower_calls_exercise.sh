@@ -1064,6 +1064,13 @@ prove_mutation "a forwarded initialize loses its definition location" "$REPO/src
 prove_mutation "a union restriction restricts the argument per alternative" "$REPO/src/compiler/semantic/match.iyi" \
   '        if written.is_a?(Union)' \
   '        if false' -- lower_calls_check || status=1
+# Hosted resolves an alias of a union merged: `AliasRedefAB` is AliasRedefTy+, as strict as AliasRedefC both ways
+# (VirtualType#restriction_of?), so the later def replaces the earlier. Placed only by the declaration pass, before
+# the alias resolves merged, both stay and AliasRedefC keeps its own overload (lowcall_alias_union_redefine exits
+# 112 where hosted exits 111).
+prove_mutation "a def restricted by an alias of a union keeps its declaration-pass place" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @alias_placed_owners.each_with_index { |owner, i| owner.place_again(@alias_placed_names[i]) }' \
+  '    nil' -- lower_calls_check || status=1
 # The old naming in the bodies pass: a constant's macro value in a generic body named its type without the type
 # variables (lowcall_macro_type_class_body, _module_body, _splat_body), and a site among the top level's code named
 # no type at all where hosted names `<Program>` (lowcall_macro_type_top_level).

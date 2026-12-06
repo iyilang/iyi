@@ -2,6 +2,7 @@
 # <phase reached> for the same file built for that host's own target on it. A phase may only rise, and a host
 # writes only its own rows.
 # Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh (keeps the higher phase).
+bench/fixtures/lowcall_alias_union_redefine.iyi run-equal
 bench/fixtures/lowcall_bare_splat_new.iyi run-equal
 bench/fixtures/lowcall_bare_splat_new.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_bare_splat_new.iyi@windows-x86_64 native
@@ -470,6 +471,7 @@ bench/fixtures/lowcall_symbol_macro_yield.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_types.iyi run-equal
 bench/fixtures/lowcall_types.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_types.iyi@windows-x86_64 native
+bench/fixtures/lowcall_union_restriction_overload.iyi run-equal
 bench/fixtures/lowcall_union_restriction_overload.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_untyped_dead_locals.iyi run-equal
 bench/fixtures/lowcall_untyped_dead_locals.iyi@linux-x86_64 run-equal
@@ -891,6 +893,8 @@ bench/fixtures/lower_proc_yielded_blocks.iyi@windows-x86_64 declarations
 bench/fixtures/lower_responds_receiver.iyi run-equal
 bench/fixtures/lower_responds_receiver.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_responds_receiver.iyi@windows-x86_64 native
+bench/fixtures/lower_responds_runtime_union.iyi run-equal
+bench/fixtures/lower_responds_runtime_virtual.iyi run-equal
 bench/fixtures/lower_responds_union.iyi run-equal
 bench/fixtures/lower_responds_union.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_responds_union.iyi@windows-x86_64 native

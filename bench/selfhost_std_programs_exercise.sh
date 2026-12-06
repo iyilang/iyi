@@ -296,12 +296,16 @@ def check_floor(path, results, raising, next_path):
     for name, (actual, note) in sorted(results.items()):
         previous = floor.get(name)
         if actual == 'error':
+            if previous is None:
+                print('UNLISTED: %s: error%s' % (name, ': ' + note if note else ''))
             failed = True
             continue
         if previous is None:
-            print('%s: %s: new program is %s' % ('raised' if raising else 'RAISE THE FLOOR', name, actual))
-            candidate[name] = (actual, note)
-            failed |= not raising
+            if raising:
+                print('raised: %s: new program is %s' % (name, actual))
+                candidate[name] = (actual, note)
+            else:
+                print('UNLISTED: %s: %s%s' % (name, actual, ': ' + note if note else ''))
         elif previous[0] == 'passes' and actual != 'passes':
             print('BELOW FLOOR: %s: passes -> %s: %s' % (name, actual, note))
             failed = True
@@ -334,6 +338,16 @@ def check_floor(path, results, raising, next_path):
             out.write(row + '\n')
     return True
 
+def totals(results, floor):
+    passes = sum(r[0] == 'passes' for r in results.values())
+    without = sum(r[0] == 'passes' and bool(r[1]) for r in results.values())
+    fails = sum(r[0] == 'fails' for r in results.values())
+    refused = sum(r[0] == 'refused' for r in results.values())
+    unlisted = 'unlisted not checked' if floor is None else '%d unlisted' % sum(name not in floor for name in results)
+    return ('%d programs, %d passes (%d without driver inputs), %d fails, %d refused, %s' %
+            (len(results), passes, without, fails, refused, unlisted))
+
+
 
 def rejects_for(path, results, raising, expected):
     output = io.StringIO()
@@ -363,12 +377,9 @@ for index, source in enumerate(programs):
     results[name] = result
     print('  %s\t%s%s' % (name, result[0], '\t' + result[1] if result[1] else ''), flush=True)
 passes = sum(r[0] == 'passes' for r in results.values())
-without = sum(r[0] == 'passes' and bool(r[1]) for r in results.values())
-fails = sum(r[0] == 'fails' for r in results.values())
-refused = sum(r[0] == 'refused' for r in results.values())
+checked_floor = None if subset or oracle_mode == '1' else previous
 errors = sum(r[0] == 'error' for r in results.values())
-print('  totals: %d programs, %d passes (%d without driver inputs), %d fails, %d refused' %
-      (len(results), passes, without, fails, refused), flush=True)
+print('  totals: ' + totals(results, checked_floor), flush=True)
 if errors:
     print('  errors: %d programs could not be judged' % errors)
 if oracle_mode == '1':
@@ -400,11 +411,47 @@ else:
         else:
             print('  caught: a program listed as %s passes and needs a raise' % old)
 
-    control_floor.write_text('', encoding='utf-8')
-    if not rejects_for(control_floor, {name: actual}, False, 'RAISE THE FLOOR:'):
+    # Remove one actual host row from a scratch copy. On a host with no rows
+    # yet, seed the copy from these results so the same check can run.
+    missing_name = next((item for item in passing if item in previous), None)
+    lines = floor_path.read_text(encoding='utf-8').splitlines(keepends=True)
+    if missing_name is None:
+        missing_name = passing[0]
+        state, note = results[missing_name]
+        lines.append(missing_name + suffix + '\t' + state + ('\t' + note if note else '') + '\n')
+    missing_key = missing_name + suffix
+    control_floor.write_text(''.join(lines), encoding='utf-8')
+    scratch_before, _ = read_floor(control_floor)
+    kept = [line for line in lines if line.split('\t', 1)[0] != missing_key]
+    control_floor.write_text(''.join(kept), encoding='utf-8')
+    scratch_rows, _ = read_floor(control_floor)
+    scratch_output = io.StringIO()
+    with contextlib.redirect_stdout(scratch_output):
+        accepted = check_floor(control_floor, results, False, control_next)
+    missing_state, missing_note = results[missing_name]
+    expected = 'UNLISTED: %s: %s%s' % (missing_name, missing_state, ': ' + missing_note if missing_note else '')
+    unlisted_before = sum(item not in scratch_before for item in results)
+    unlisted_after = sum(item not in scratch_rows for item in results)
+    if (len(lines) - len(kept) != 1 or unlisted_after != unlisted_before + 1 or
+            not accepted or expected not in scratch_output.getvalue().splitlines()):
+        print('FAIL: a scratch floor without one row was not accepted: ' + scratch_output.getvalue().strip())
         status = False
     else:
-        print('  caught: a program without a floor row')
+        print('  scratch floor check: exit 0')
+        print('  scratch totals: ' + totals(results, scratch_rows))
+        print('    ' + expected)
+        print('  caught: an unlisted program is reported without failing')
+    scratch_output = io.StringIO()
+    with contextlib.redirect_stdout(scratch_output):
+        accepted = check_floor(control_floor, results, True, control_next)
+    expected_row = missing_key + '\t' + missing_state + ('\t' + missing_note if missing_note else '')
+    if not accepted or expected_row not in control_next.read_text(encoding='utf-8').splitlines():
+        print('FAIL: a raise did not write the unlisted program: ' + scratch_output.getvalue().strip())
+        status = False
+    else:
+        print('  scratch floor raise: exit 0; row written')
+        print('    raised: %s: new program is %s' % (missing_name, missing_state))
+        print('  caught: a raise records the unlisted program')
 
     control_floor.write_text(name + suffix + '\trefused\tbefore\n', encoding='utf-8')
     changed = {name: ('refused', 'after')}

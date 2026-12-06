@@ -1,8 +1,10 @@
 module compiler/command/execute
 
 import compiler/command/driver::{CommandDriver, CommandResult, CompilerOptions}
+import compiler/command/test_runner::{TestRunner}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/loader::{Loader, IyiPath}
+import compiler/ir/opt/pipeline::{OptTier}
 import compiler/platform/target::{Target}
 import std/process::{Process, ProcessResult, ProcessError}
 import std/file
@@ -25,6 +27,7 @@ pub class CommandExecutor
 
   def self.execute(result : CommandResult, config_path : String? = nil) : Int32
     command = result.selected_command
+    return test(result) if command == "test"
     if command == "run" && result.subcommand_options.has_key?("sandbox")
       return fail("the self-hosted compiler does not run `run --sandbox` yet")
     end
@@ -40,12 +43,56 @@ pub class CommandExecutor
     1
   end
 
-  def self.unsupported(opts : CompilerOptions) : String?
+  def self.test(result : CommandResult) : Int32
+    unless result.test_unsupported.empty?
+      return fail("the self-hosted compiler does not run `test #{result.test_unsupported[0]}` yet")
+    end
+    if reason = host_refusal
+      return fail(reason)
+    end
+    if reason = opts_refusal
+      return fail(reason)
+    end
+    defines = [] of String
+    result.test_build_flags.each do |flag|
+      defines << flag[2, flag.bytesize - 2] if flag.starts_with?("-D")
+    end
+    if reason = define_refusal(defines)
+      return fail(reason)
+    end
+    return fail("cannot resolve the compiler executable's path to build the tests") unless Process.executable
+    TestRunner.run(result.test_files, result.test_build_flags, result.test_run, result.test_timeout)
+  end
+
+  def self.host_refusal : String?
     {% unless (flag?(:darwin) && flag?(:aarch64)) || (flag?(:linux) && flag?(:x86_64)) || (flag?(:win32) && flag?(:x86_64)) %}
       return "the native backend builds and runs aarch64-apple-darwin, x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc programs, and this host is not one"
     {% end %}
+    nil
+  end
+
+  def self.opts_refusal : String?
     if options = Program.env("IYI_OPTS")
       return "IYI_OPTS is not in the self-hosted compiler yet" unless options.empty?
+    elsif options = Program.env("CRYSTAL_OPTS")
+      return "CRYSTAL_OPTS is not in the self-hosted compiler yet" unless options.empty?
+    end
+    nil
+  end
+
+  def self.define_refusal(defines : Array(String)) : String?
+    defines.each do |name|
+      return "-D #{name} is not in the self-hosted compiler yet" if name.includes?("=")
+    end
+    nil
+  end
+
+  def self.unsupported(opts : CompilerOptions) : String?
+    if reason = host_refusal
+      return reason
+    end
+    if reason = opts_refusal
+      return reason
     end
     return "multiple source files are not in the self-hosted compiler yet" if opts.filenames.size > 1
     return "--stdin-filename is not in the self-hosted compiler yet" if opts.stdin_filename
@@ -73,9 +120,14 @@ pub class CommandExecutor
     return "--ll requires LLVM output, which the native compiler does not produce" if opts.dump_ll
     return "--x86-asm-syntax intel requires x86 assembly, which the native compiler does not produce" if opts.x86_asm_syntax == "intel"
     return "--debug is not in the self-hosted compiler yet" if opts.debug == "all"
-    return "--release is not in the self-hosted compiler yet" if opts.release
-    return "-O #{opts.optimization_mode} is not in the self-hosted compiler yet" if opts.optimization_mode != "0"
-    return "-D is not in the self-hosted compiler yet" unless opts.flags.empty?
+    # No -O flag and -O 0 run no optimizer pass; --release and -O 3 select the release tier, and --release alone
+    # also sets the `release` compile-time flag (`compile`).
+    unless opts.optimization_mode == "0" || opts.optimization_mode == "3"
+      return "-O #{opts.optimization_mode} is not in the self-hosted compiler yet"
+    end
+    if reason = define_refusal(opts.flags)
+      return reason
+    end
     return "--mcpu has no native backend setting" if opts.mcpu
     return "--mattr has no native backend setting" if opts.mattr
     if model = opts.mcmodel
@@ -160,6 +212,9 @@ pub class CommandExecutor
     loader = Loader.new(IyiPath.new(nil, origin, config_path))
     loader.load_prelude = opts.prelude == "iyi/prelude"
     config = CompilerConfig.new(output, host_target)
+    config.opt_tier = OptTier::Release if opts.optimization_mode == "3"
+    config.release = opts.release
+    config.flags = opts.flags
     compiler = Compiler.new(config, loader)
     previous = File.info?(output)
     compiler.compile(opts.filenames[0])

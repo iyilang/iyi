@@ -97,6 +97,7 @@ bench/fixtures/syntax_string_keys.iyi
 bench/fixtures/types_tuples.iyi
 bench/fixtures/types_unions.iyi
 
+src/compiler/command/test_runner.iyi
 src/compiler/foundation/location.iyi
 src/compiler/syntax/ast.iyi
 src/compiler/syntax/lexer.iyi

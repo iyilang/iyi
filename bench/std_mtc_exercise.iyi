@@ -1,4 +1,8 @@
 # Exercises draft-ietf-plants-merkle-tree-certs-09 primitives.
+#
+# No argument, or an unrelated argument, runs the embedded cases.
+# `data DIR` adds generated fixture, signature and TLS loopback checks;
+# `data DIR peer PORT EXPECTED` runs one scripted TLS peer case.
 
 import std/mtc::{MtcAuthority, MtcCertificate, MtcCosigner, MtcError, MtcId, MtcMerkle, MtcPolicy, MtcProof, MtcQuorum, MtcRevokedRange, MtcSignatureAlgorithm, MtcTrustedSubtree}
 import std/file::{File}
@@ -265,7 +269,9 @@ def tls_pair(dir : String, root : Certificate, policies : Array(MtcPolicy), host
 end
 
 args = Program.args
-if args.size > 0
+if args.size > 0 && args[0] == "data"
+  raise "data requires a fixture directory" if args.size < 2
+  args = args[1, args.size - 1]
   dir = args[0]
   if args.size == 4 && args[1] == "peer"
     client = TlsConfig.new

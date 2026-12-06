@@ -56,10 +56,17 @@ for bits, cls in ((256, hashes.SHA256), (384, hashes.SHA384), (512, hashes.SHA51
 PY
 "$PY" bench/std_mtc_test_fixture.py "$REPO" "$WORK"
 
+echo '== default cases with no argument and an empty directory'
+mkdir -p "$WORK/empty-dir"
+"$IYI" run bench/std_mtc_exercise.iyi >"$WORK/default.out" 2>"$WORK/default.err" || { cat "$WORK/default.err" >&2; exit 1; }
+"$IYI" run bench/std_mtc_exercise.iyi -- "$WORK/empty-dir" >"$WORK/empty.out" 2>"$WORK/empty.err" || { cat "$WORK/empty.err" >&2; exit 1; }
+cmp "$WORK/default.out" "$WORK/empty.out"
+cmp "$WORK/default.err" "$WORK/empty.err"
+
 echo '== plain: IETF certificates and Python cryptography'
-"$IYI" run bench/std_mtc_exercise.iyi -- "$WORK"
+"$IYI" run bench/std_mtc_exercise.iyi -- data "$WORK"
 echo '== release: IETF certificates and Python cryptography'
-"$IYI" run --release bench/std_mtc_exercise.iyi -- "$WORK"
+"$IYI" run --release bench/std_mtc_exercise.iyi -- data "$WORK"
 
 echo '== TLS trust_anchors against the scripted peer'
 peer() {
@@ -83,7 +90,7 @@ peer() {
     return 1
   fi
   port="$(cat "$server_dir/port")"
-  "$IYI" run bench/std_mtc_exercise.iyi -- "$WORK" peer "$port" "$expected"
+  "$IYI" run bench/std_mtc_exercise.iyi -- data "$WORK" peer "$port" "$expected"
   end_process "$SERVER_PID" 2>/dev/null || true
   wait "$SERVER_PID" 2>/dev/null || true
   SERVER_PID=""

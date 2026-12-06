@@ -11,8 +11,10 @@
   ML-DSA, Ed25519, ECDSA or RSA. `bench/std_mtc_exercise.sh` checks
   published large-tree vectors, certificates from the IETF demo, and
   signatures from Python cryptography, and catches a removed CA signature
-  check. X.509 path validation, TLS negotiation and landmark updates
-  remain outside this module.
+  check. `std/x509` verifies a policy-bound MTC leaf with the existing
+  path checks, and `std/tls` negotiates standalone CA IDs and can present
+  a configured standalone MTC. Landmark updates and server-side
+  landmark-relative selection remain outside this module.
 
 - **std/mlkem: ML-KEM-1024 (FIPS 203).** `MlKem1024` and
   `MlKem1024PrivateKey` beside ML-KEM-768's, the parameter set CNSA 2.0

@@ -19,6 +19,17 @@
 #     conn = TlsServer.over(listener.accept.as(IyiSocket), config).or_panic
 #     conn.read                                  # what the client sent
 #
+# MTC server authentication (draft-ietf-plants-merkle-tree-certs-09):
+# a client configured with `mtc_policies` bound to trusted roots offers
+# their CA IDs in trust_anchors and checks the selected leaf with std/mtc
+# through the usual std/x509 path checks. No MTC policy is on by default.
+# A server can present a configured standalone MTC with a CA cosignature;
+# it signals a matching CA ID and refuses a landmark-relative identity,
+# whose landmark selection is not implemented. Clients accept trusted
+# landmark-relative proofs, but do not advertise landmark IDs, update
+# landmarks or retry certificate selection. Reassigning policies prevents
+# resumption under the old policy.
+#
 # TLS 1.3 only, by default: a peer that speaks TLS 1.2 or earlier is
 # refused, as it is by every implementation that has dropped the older
 # versions' modes - by either end unless its config says otherwise

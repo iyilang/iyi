@@ -26,6 +26,12 @@
 # not understand must not be used. The signature algorithm written inside
 # the signed part must be the one written outside it.
 #
+# A caller may supply `mtc_policies` bound to exact CA certificates for
+# an MTC-signed leaf (draft-ietf-plants-merkle-tree-certs-09). The proof
+# replaces only that signature check; the path, names, validity, usage,
+# distrust and constraints still apply. MTC-signed intermediates are
+# refused. No policy is configured by default.
+#
 # `X509.verify` builds a chain from the leaf to one of the given roots,
 # through the given intermediates, matching each certificate's issuer to a
 # candidate's subject byte for byte and trying every candidate that

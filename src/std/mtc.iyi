@@ -17,9 +17,10 @@
 # RELATIVE-OID content octets, bounded to 32 bytes and UInt64 components.
 #
 # This module verifies the MTC signature procedure, not the whole
-# certificate. The caller must trust the CA and landmark source and run
-# X.509 path, time, name, usage and certificate-revocation checks. No TLS
-# negotiation or automatic landmark update is implemented here.
+# certificate. The caller must trust the CA and landmark source. std/x509
+# accepts explicitly bound policies while retaining its path checks;
+# std/tls offers trust anchors for configured policies. Landmark updates
+# remain the caller's responsibility.
 
 module std/mtc
 

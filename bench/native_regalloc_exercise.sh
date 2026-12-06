@@ -1538,6 +1538,10 @@ prove_mutation "linear slots: keep uses live through every definition (more spil
   src/compiler/native/regalloc_linear.iyi check_slot_mutant \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \
   '        use_end = pos + 1'
+prove_mutation "intervals: the row walk numbers a later word's registers wrongly (the spill table rejects it)" \
+  src/compiler/native/regalloc_linear.iyi check_slot_mutant \
+  '      v = w << 6' \
+  '      v = w << 5'
 prove_mutation "floating-point frame: omit callee-saved FPR stores" \
   src/compiler/native/frame.iyi check_fpr_frame \
   '    acc << m
@@ -1626,6 +1630,10 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
     '        live << @live_out[b][w]' \
     '        live << 0_u64'
+  prove_mutation "intervals: a value live out of a block ends before the block does" \
+    src/compiler/native/regalloc_linear.iyi check_linear_outputs \
+    '        extend_row(@live_out[b], @block_last[b])' \
+    '        nil'
   prove_mutation "frame: a callee-saved register an asm input is staged into is not saved" \
     src/compiler/native/frame.iyi check_linear_outputs \
     '  saves = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a' \
@@ -1633,6 +1641,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
 else
   host_limited "runtime mutation: a value live into a call-headed block is not counted as crossing (macOS arm64)"
   host_limited "runtime mutation: a value live out of its block is not counted as crossing its call (macOS arm64)"
+  host_limited "runtime mutation: a value live out of a block ends before the block does (macOS arm64)"
   host_limited "runtime mutation: a callee-saved register an asm input is staged into is not saved (macOS arm64)"
 fi
 prove_mutation "hoisting: a constant moves into the block that reads it, not into its preheader" \

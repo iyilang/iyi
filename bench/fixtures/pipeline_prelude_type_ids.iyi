@@ -18,6 +18,11 @@ def pick(i : Int32) : Shape
   i == 0 ? Square.new : Shape.new
 end
 
+# `n.class` read back through a union of metaclasses: the printed id is the value the class primitive lowered.
+def class_of(i : Int32, n)
+  i == 0 ? n.class : Int32
+end
+
 named = {a: 1, b: 'x'}
 sized = StaticArray(Int32, 3).new
 twice = ->(x : Int32) { x &* 2 }
@@ -50,3 +55,4 @@ puts Pointer(Void).crystal_type_id
 puts named.class.crystal_type_id
 puts named.class == {a: 3, b: 'z'}.class
 puts({x: 1}.class.crystal_type_id)
+puts class_of(0, named).crystal_type_id

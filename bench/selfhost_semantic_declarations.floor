@@ -108,7 +108,7 @@ src/compiler/lower/instance_var.iyi 18
 src/compiler/lower/layouts.iyi 21
 src/compiler/lower/locals.iyi 17
 # file shrank: the file holds 62 declarations and every one agrees; this row was 65 while the file held more
-src/compiler/lower/lower.iyi 62
+src/compiler/lower/lower.iyi 63
 src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 17
 src/compiler/lower/preempt.iyi 56
@@ -200,14 +200,14 @@ src/compiler/semantic/cleanup.iyi 7
 src/compiler/semantic/closures.iyi 83
 src/compiler/semantic/cover.iyi 6
 src/compiler/semantic/default_arguments.iyi 17
-src/compiler/semantic/definition_typing.iyi 35
+src/compiler/semantic/definition_typing.iyi 36
 src/compiler/semantic/exhaustiveness.iyi 92
 src/compiler/semantic/inline_macros.iyi 35
 src/compiler/semantic/instance_vars.iyi 95
 src/compiler/semantic/lib_call.iyi 39
 src/compiler/semantic/literal_expander.iyi 71
 src/compiler/semantic/macro_bindings.iyi 9
-src/compiler/semantic/main_visitor.iyi 553
+src/compiler/semantic/main_visitor.iyi 560
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 74
 src/compiler/semantic/method_lookup.iyi 32
@@ -219,7 +219,7 @@ src/compiler/semantic/share.iyi 72
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150
 src/compiler/semantic/spawn_placement.iyi 228
-src/compiler/semantic/top_level.iyi 874
+src/compiler/semantic/top_level.iyi 882
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197
@@ -252,7 +252,7 @@ src/compiler/tools/obj_macho.iyi 12
 src/compiler/tools/parse.iyi 5
 src/compiler/tools/typed_dump.iyi 27
 src/compiler/types.iyi 1
-src/compiler/types/filtering.iyi 3
+src/compiler/types/filtering.iyi 5
 src/compiler/types/filters.iyi 15
 src/compiler/types/indirection.iyi 4
 src/compiler/types/instances.iyi 15
@@ -263,7 +263,8 @@ src/compiler/types/rendering.iyi 7
 src/compiler/types/restrictions.iyi 6
 src/compiler/types/to_restriction.iyi 20
 src/compiler/types/type_system.iyi 31
-src/compiler/types/types.iyi 264
+# file shrank: the file holds 263 declarations and every one agrees; this row was 264 while the file held more
+src/compiler/types/types.iyi 263
 src/compiler/types/unification.iyi 7
 src/iyi/array.iyi 108
 src/iyi/atomic.iyi 11

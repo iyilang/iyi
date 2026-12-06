@@ -542,7 +542,7 @@ body_prove prove_mutation "a captured block's body must fit its declared output"
 strict_fixture="$REPO/bench/fixtures/sem_bodies_narrowed_block_capture.iyi"
 body_prove prove_mutation "a yielded block keeps its writer's narrowed-out branch" "$MAIN_VISITOR" \
   "        @dead_depth = @dead_depth + owner.dead_depth" \
-  "        @dead_depth = old_yield_dead_depth" -- strict_typing_at_expected "^undefined local variable or method 'other' for main$" \
+  "        @dead_depth = old_yield_dead_depth" -- strict_typing_at_expected "^read before assignment to local variable 'other'$" \
   '^bodies: refused at .*sem_bodies_narrowed_block_capture\.iyi:27:20 in check_shape$' || status=1
 strict_fixture="$REPO/bench/fixtures/sem_bodies_digest_reach.iyi"
 body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" "$REPO/src/compiler/semantic/definition_typing.iyi" \

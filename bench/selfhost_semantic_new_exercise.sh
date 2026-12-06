@@ -197,11 +197,11 @@ prove_mutation "explicit initialize is left public" "$NEW_FILE" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # The binding moved out of MainVisitor#restriction_type into ArgRestriction.lookup_bound, which
-# restriction_type now calls: the mutation follows the code that answers the question (the receiver, or the
-# instance of the def's generic among the receiver's ancestors, that binds the names).
+# restriction_type now calls: the mutation follows the code that answers the question (the instance whose own
+# parameter a single name in the generic type's own, metaclass or top-level scope reads).
 prove_mutation "a generic receiver does not bind its type parameters in a restriction" "$RESTRICTIONS_FILE" \
-  "    if binding.is_a?(GenericInstanceType)" \
-  "    if false" \
+  "    if own_instance.is_a?(GenericInstanceType) && node.is_a?(Path)" \
+  "    if false && node.is_a?(Path)" \
   -- check_new_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic class inherits its default new instead of owning one" "$NEW_FILE" \

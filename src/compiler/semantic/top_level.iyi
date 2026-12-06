@@ -1416,6 +1416,9 @@ pub class GenericClassType < ClassType
   getter type_vars : Array(String)
   getter instantiated_types : Array(Type)
   property splat_index : Int32?
+  # The built-in instances (tuple, named tuple, proc, pointer, static array) by spelling. The
+  # TypeQueries factories (types.iyi) make each once, as the hosted generic's instance table does.
+  getter builtin_instances : Hash(String, Type)
 
   # The unbound generic with its type variables, `Box(T)`: the hosted
   # `to_s_with_options` (2204-2215). `full_name` is the name without them.
@@ -1426,6 +1429,7 @@ pub class GenericClassType < ClassType
   def initialize(program : SemanticProgram, namespace : ModuleType?, name : String, @type_vars : Array(String), @splat_index : Int32? = nil, superclass : Type? = nil)
     super(program, namespace, name, superclass)
     @instantiated_types = [] of Type
+    @builtin_instances = Hash(String, Type).new
   end
 
   def lookup_type(name : String) : Type?

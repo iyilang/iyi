@@ -5767,7 +5767,7 @@ pub class MainVisitor < TypeNodeHost
                   if call = call_node
                     literal.at(call)
                   end
-                  captured_block_type = ProcInstanceType.new(@program, input_types, result_type)
+                  captured_block_type = TypeQueries.proc_of(@program, input_types, result_type)
                   set_type(literal_def, result_type)
                   set_type(literal, captured_block_type.as(Type))
                   blk.fun_literal = literal
@@ -8114,7 +8114,7 @@ pub class MainVisitor < TypeNodeHost
     end
     if final = ret
       set_type(def_node, final)
-      set_type(node, ProcInstanceType.new(@program, arg_types, final))
+      set_type(node, TypeQueries.proc_of(@program, arg_types, final))
     else
       return refuse(node, "the body of the Proc literal was not typed")
     end

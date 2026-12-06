@@ -203,7 +203,7 @@ pub class TypeMerge
         merged << merge(t1.program, tup1.tuple_types[i], tup2.tuple_types[i])
         i += 1
       end
-      return TupleInstanceType.new(t1.program, merged)
+      return TypeQueries.tuple_of(t1.program, merged)
     end
 
     if t1.is_a?(NamedTupleInstanceType) && t2.is_a?(NamedTupleInstanceType)
@@ -219,7 +219,7 @@ pub class TypeMerge
         merged_entries << NamedArgumentType.new(entry.name, merge(t1.program, entry.type, other))
         i += 1
       end
-      return NamedTupleInstanceType.new(t1.program, merged_entries)
+      return TypeQueries.named_tuple_of(t1.program, merged_entries)
     end
 
     if class_like?(t1) && class_like?(t2)

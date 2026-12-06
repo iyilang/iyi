@@ -1,0 +1,42 @@
+# Type ids under the iyi prelude (llvm_id.cr): the prelude makes named tuples, static arrays and procs, and hosted
+# numbers each under its generic (NamedTuple, StaticArray, Proc) in the id walk, before any metaclass. Numbered later,
+# from Struct's subclasses in the metaclass walk, they move every metaclass id and their own
+# (bench/selfhost_pipeline_exercise.sh, 4k).
+class Shape
+end
+
+class Square < Shape
+end
+
+struct Point
+end
+
+def pick(i : Int32) : Shape
+  i == 0 ? Square.new : Shape.new
+end
+
+named = {a: 1, b: 'x'}
+sized = StaticArray(Int32, 3).new
+twice = ->(x : Int32) { x &* 2 }
+puts named.crystal_type_id
+puts sized.crystal_type_id
+puts twice.crystal_type_id
+puts Object.crystal_type_id
+puts Reference.crystal_type_id
+puts Value.crystal_type_id
+puts Struct.crystal_type_id
+puts Shape.crystal_type_id
+puts Point.crystal_type_id
+puts Int32.crystal_type_id
+puts String.crystal_type_id
+puts Pointer(UInt8).crystal_type_id
+puts Array(Int32).crystal_type_id
+puts Tuple(Int32).crystal_type_id
+puts pick(0).class.crystal_type_id
+puts pick(1).class.crystal_type_id
+puts pick(0).class == Square
+puts pick(1).class == Square
+puts Square.is_a?(Shape.class)
+puts pick(0).class.is_a?(Square.class)
+puts Shape.new.crystal_type_id
+puts Square.new.crystal_type_id

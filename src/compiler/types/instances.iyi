@@ -1,6 +1,6 @@
 module compiler/types/instances
 
-import compiler/semantic/top_level::{GenericClassType, GenericModuleType, GenericTraitType, NonGenericModuleType, SemanticProgram, Type, VoidType}
+import compiler/semantic/top_level::{GenericClassType, GenericModuleType, GenericTraitType, NonGenericModuleType, SemanticProgram, Type}
 import compiler/semantic/top_level::{ClassType}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, GenericTraitInstanceType, NamedArgumentType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries}
 
@@ -86,55 +86,25 @@ pub class TypeInstances
     inst
   end
 
-  # iyi: one Tuple instance per spelling, recorded in Tuple's instantiated types as the hosted
-  # `Tuple#instantiate` does, so the type-id walk numbers it.
+  # The built-in instances: one per spelling, recorded in their generic's instantiated types by the
+  # TypeQueries factories (types.iyi), which the type merge and the parameter replacement use too.
   def tuple_of(elements : Array(Type)) : TupleInstanceType
-    key = "Tuple*(#{elements.map(&.full_name).join(", ")})"
-    if cached = @generic_cache[key]?
-      return cached.as(TupleInstanceType)
-    end
-    inst = TupleInstanceType.new(@program, elements)
-    @generic_cache[key] = inst
-    @program.types["Tuple"].as(GenericClassType).instantiated_types << inst
-    inst
+    TypeQueries.tuple_of(@program, elements)
   end
 
   def named_tuple_of(entries : Array(NamedArgumentType)) : NamedTupleInstanceType
-    NamedTupleInstanceType.new(@program, entries)
+    TypeQueries.named_tuple_of(@program, entries)
   end
 
-  # iyi: one Proc instance per spelling, recorded in Proc's instantiated types as hosted `Proc#instantiate`.
   def proc_of(arg_types : Array(Type), return_type : Type) : ProcInstanceType
-    ret = return_type
-    ret = @program.nil_type if return_type.is_a?(VoidType)
-    key = "Proc*(#{arg_types.map(&.full_name).join(", ")} -> #{ret.full_name})"
-    if cached = @generic_cache[key]?
-      return cached.as(ProcInstanceType)
-    end
-    # iyi: hosted ProcInstanceType makes the Tuple of its argument types first (types.cr 2759), so a
-    # Tuple instance is numbered by the id walk even when no written type names it.
-    tuple_of(arg_types)
-    inst = ProcInstanceType.new(@program, arg_types, ret)
-    @generic_cache[key] = inst
-    @program.types["Proc"].as(GenericClassType).instantiated_types << inst
-    inst
+    TypeQueries.proc_of(@program, arg_types, return_type)
   end
 
-  # iyi: a pointer type is one instance of Pointer per spelling, recorded in Pointer's instantiated
-  # types as the hosted `Pointer.instantiate` does, so the type-id walk numbers it. Its own cache key
-  # keeps it apart from a Pointer(T) that instantiate_generic makes.
   def pointer_of(element_type : Type) : PointerInstanceType
-    key = "Pointer*(#{element_type.full_name})"
-    if cached = @generic_cache[key]?
-      return cached.as(PointerInstanceType)
-    end
-    inst = PointerInstanceType.new(@program, element_type)
-    @generic_cache[key] = inst
-    @program.types["Pointer"].as(GenericClassType).instantiated_types << inst
-    inst
+    TypeQueries.pointer_of(@program, element_type)
   end
 
   def static_array_of(element_type : Type, size : Int64) : StaticArrayInstanceType
-    StaticArrayInstanceType.new(@program, element_type, size)
+    TypeQueries.static_array_of(@program, element_type, size)
   end
 end

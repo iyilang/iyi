@@ -1515,7 +1515,7 @@ echo "== 4k. Declarations in the order hosted reads the program, and R-3"
 # other file, and replacing none. Each fixture below exits with a status only that order gives (its header says why);
 # sections 2 and 3b hold them as rows. Here each is held to that status on this host's own target, so the mutations
 # below are caught on Linux as on darwin.
-DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125 lower_macro_type_subclass:118 lower_macro_type_generic:236 lower_subclass_order:8 lower_virtual_metaclass_macro:70 lower_virtual_metaclass_name:179 lower_virtual_metaclass_generic:148 lower_metaclass_is_a:117 lower_restrict_splat_self:43 lower_generic_subclass_order:71"
+DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125 lower_macro_type_subclass:118 lower_macro_type_generic:236 lower_subclass_order:8 lower_virtual_metaclass_macro:70 lower_virtual_metaclass_name:179 lower_virtual_metaclass_generic:148 lower_metaclass_is_a:117 lower_restrict_splat_self:43 lower_generic_subclass_order:71 lower_builtin_instance_ids:109"
 DECL_TARGET=()
 [ "$CAN_RUN_ELF" -eq 1 ] && DECL_TARGET=(--target "$LINUX_TARGET")
 # decl_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE for this host and it exits STATUS; 1 when the tool refuses
@@ -1566,6 +1566,48 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   done
 else
   host_limited "selfhost_pipeline: the declaration-order programs run on macOS arm64 and Linux x86_64 only"
+fi
+# The type ids under the iyi prelude (llvm_id.cr): pipeline_prelude_type_ids prints the ids of a named tuple, a static
+# array, a proc, classes, structs, generic instances and metaclasses (a virtual one too) and the metaclass tests, which
+# the prelude's own named tuples, static arrays and procs decide with the program's. Its output must be hosted's.
+# prelude_ids_run TOOL: 0 when TOOL's executable prints what hosted's prints ($WORK/prelude_ids.hosted.out); 1 when it
+# prints otherwise; 2 when either fails another way.
+prelude_ids_run() {
+  local tool="$1" rc=0
+  rm -f "$WORK/prelude_ids$EXE"
+  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi" -o "$WORK_NATIVE/prelude_ids$EXE" \
+    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/prelude_ids.log" 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || return 2
+  run_fixture "$WORK/prelude_ids$EXE" prelude_ids || return 2
+  [ "$RUN_KIND" = exit ] || return 2
+  pipeline_outputs_equal "$RUN_STATUS" 0 "$WORK/prelude_ids.out" "$WORK/prelude_ids.hosted.out" && return 0
+  echo "decisive: pipeline_prelude_type_ids prints $(tr '\n' ' ' < "$WORK/prelude_ids.out" | cut -c1-160)"
+  return 1
+}
+# prelude_ids_mutation: prelude_ids_run with the tool rebuilt from the patched source.
+prelude_ids_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/prelude_ids_tool" || return 2
+  prelude_ids_run "$WORK/prelude_ids_tool$EXE"
+}
+prelude_ids_baseline=0
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if (cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/prelude_ids.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi") \
+       > "$WORK/prelude_ids.hosted.log" 2>&1 && run_fixture "$WORK/prelude_ids.hosted$EXE" prelude_ids.hosted &&
+     [ "$RUN_KIND" = exit ] && [ "$RUN_STATUS" = 0 ]; then
+    rc=0; prelude_ids_run "$WORK/tool$EXE" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      prelude_ids_baseline=1
+      echo "  pipeline_prelude_type_ids prints the type ids hosted prints"
+    else
+      echo "  FAIL: pipeline_prelude_type_ids does not print what hosted prints (rc $rc)"
+      cat "$WORK/prelude_ids.log"
+      status=1
+    fi
+  else
+    echo "  FAIL: the hosted build of pipeline_prelude_type_ids does not run ($RUN_KIND $RUN_STATUS)"
+    cat "$WORK/prelude_ids.hosted.log"
+    status=1
+  fi
 fi
 
 # R-3 (SPEC.md): a `.iyi` file may not replace a method or a macro another file or the prelude wrote. Each refusal
@@ -1804,9 +1846,25 @@ if [ "$decl_baseline" -eq 1 ]; then
     '      owner.set_superclass(resolved, owner.superclass_display) unless old == resolved' \
     '      owner.set_superclass(resolved, owner.superclass_display, false) unless old == resolved' \
     -- decl_mutation lower_generic_subclass_order 71 || status=1
+  # A proc literal's type and a named tuple are the program's one instance of their spelling, recorded under their
+  # generic (hosted program.proc_of, named_tuple_of); made apart, each is numbered after Object in the metaclass walk.
+  prove_mutation "a proc literal's type is made apart from Proc's instances" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      set_type(node, TypeQueries.proc_of(@program, arg_types, final))' \
+    '      set_type(node, ProcInstanceType.new(@program, arg_types, final))' \
+    -- decl_mutation lower_builtin_instance_ids 109 || status=1
+  prove_mutation "a named tuple is made apart from NamedTuple's instances" "$REPO/src/compiler/types/instances.iyi" \
+    '    TypeQueries.named_tuple_of(@program, entries)' \
+    '    NamedTupleInstanceType.new(@program, entries)' \
+    -- decl_mutation lower_builtin_instance_ids 109 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2
   status=1
+fi
+if [ "$prelude_ids_baseline" -eq 1 ]; then
+  prove_mutation "a built-in instance is not recorded among its generic's instances" "$REPO/src/compiler/types/types.iyi" \
+    '    generic.instantiated_types << inst' \
+    '    generic.builtin_instances[key] = inst' \
+    -- prelude_ids_mutation || status=1
 fi
 if [ "$pointer_baseline" -eq 1 ]; then
   prove_mutation "a proc pointer's call is not placed at the pointer" "$REPO/src/compiler/semantic/literal_expander.iyi" \

@@ -1,0 +1,8 @@
+# A `{{ }}` written as a statement in a def body is expanded where the def is typed (hosted semantic_visitor.cr
+# 2202-2226), reading the def's locals, and what it writes runs there.
+def show(x)
+  {{ "puts x + 1".id }}
+  puts x
+end
+
+show 7

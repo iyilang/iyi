@@ -1,60 +1,14 @@
-# The native backend: lowers the verified IR with the back end of the module's target (compiler/native: aarch64
-# darwin, x86_64 Linux, or x86_64 Windows), links it with the native runtime and the native linker, and writes the
-# executable, signed on darwin. No host tool takes part and no LLVM is linked: a refusal names the function,
-# construct or symbol, and the pipeline raises it.
+# The native runtime the typed pipeline links a program with (compiler/lower/program link_program): the runtime IR of
+# the module's target, parsed and verified. No host tool takes part and no LLVM is linked.
 
 module compiler/backend/native
 
-import compiler/backend/backend::{Backend, BuildRequest}
 import compiler/ir/module::{Module}
 import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/verifier::{verify}
-import compiler/native/driver::{link_native_program, native_program?, native_program_targets, native_runtime_text}
-import compiler/native/link/link::{LinkedImage}
-import std/file
+import compiler/native/driver::{native_runtime_text}
 
-pub class NativeBackend < Backend
-  def default_triple : String
-    "aarch64-apple-darwin"
-  end
-
-  def build(mod : Module, request : BuildRequest) : String?
-    refusal = link_image(mod, request)
-    unless request.probe_phase
-      return refusal
-    end
-    if refusal.nil?
-      puts "[phase] link: pass"
-      puts "reached: link"
-    else
-      puts "link: fail: #{refusal.as(String)}"
-      puts "reached: codegen"
-    end
-    STDOUT.flush
-    nil
-  end
-
-  # The link stage: the native runtime, the native linker and the executable. A refusal is returned by name.
-  def link_image(mod : Module, request : BuildRequest) : String?
-    unless native_program?(mod)
-      return "the native backend builds #{native_program_targets}, and #{request.triple} was asked for"
-    end
-    runtime = NativeBackend.runtime_module(mod)
-    if runtime.is_a?(String)
-      return runtime.as(String)
-    end
-    output = request.output_filename
-    parts = output.split('/')
-    result = link_native_program(mod, runtime.as(Module), parts[parts.size - 1])
-    if result.is_a?(String)
-      return result.as(String)
-    end
-    image = result.as(LinkedImage)
-    File.write(output, String.new(image.executable))
-    File.chmod(output, 493)
-    nil
-  end
-
+pub class NativeBackend
   # The native runtime for the program `mod`, parsed and verified. Every rule it breaks is a refusal, so the runtime
   # is never linked broken.
   def self.runtime_module(mod : Module) : Module | String

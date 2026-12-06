@@ -1,0 +1,7 @@
+# A `fun main` whose argv is a `UInt8*` does not have the prelude's signature, whose argv is a `UInt8**`: hosted
+# refuses it ("fun redefinition with different signature"), naming the prelude's `main`, and so does the port, which
+# compares the argument types once they are resolved through the type system (a `Pointer` of each, before).
+@[Unsafe("defines the C entry `main` with another argv type")]
+fun main(argc : Int32, argv : UInt8*) : Int32
+  3
+end

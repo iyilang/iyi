@@ -1,0 +1,8 @@
+# Broken: `{% unless A::B %}` names a type module A does not have. Hosted refuses the program with "undefined
+# constant A::B".
+module A
+end
+
+{% unless A::B %}
+  puts 1
+{% end %}

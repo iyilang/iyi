@@ -1,0 +1,18 @@
+# A `skip_file` whose condition reads a constant: the loader cannot read it, so it loads the file required below the
+# site, which hosted never loads (it prints a1; that file's `g` would replace the one above). The port refuses the
+# site by name.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+def g
+  LibC.putchar(49)
+end
+
+K = 1
+LibC.putchar(97)
+g
+{% skip_file if K == 1 %}
+LibC.putchar(50)
+require "./lower_macro_site_skip_const/r"
+LibC.putchar(90)

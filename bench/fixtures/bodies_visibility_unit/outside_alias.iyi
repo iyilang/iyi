@@ -1,0 +1,8 @@
+# A module unit's unmarked alias reached through its path from another module, in a local
+# variable's declared type: refused by R-2's wall, as hosted (call_error.cr:57-61).
+module app/outside_alias
+
+import app/hidden_type
+
+x : App::HiddenType::Num = 5
+puts x

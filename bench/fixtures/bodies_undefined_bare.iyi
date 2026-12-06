@@ -1,0 +1,13 @@
+# A bare name nothing defines is an undefined local variable or method, as hosted
+# raise_undefined_method (call_error.cr:1594-1613).
+class TcBare
+  private def p : Int32
+    undefined_thing
+  end
+
+  def run : Int32
+    p
+  end
+end
+
+puts TcBare.new.run

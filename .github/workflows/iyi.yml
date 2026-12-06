@@ -4550,7 +4550,7 @@ jobs:
           # stdin_park.iyi reads the pipe bench/concurrency_exercise.sh feeds
           # it - a line two seconds in - and an empty stdin is its failure.
           # These CLI probes need the fixtures and search paths supplied by
-          # selfhost_arg_arms_exercise.sh and selfhost_bodies_{1,2,3}_exercise.sh.
+          # selfhost_arg_arms_exercise.sh and selfhost_bodies_{1,2,3,4}_exercise.sh.
           $skip = @(
             "std_http_server.iyi", "arena_large_probe.iyi", "wasm32_exercise.iyi",
             "wasm_freestanding_exercise.iyi", "wasm_tasks_exercise.iyi", "uint64x2_exercise.iyi",
@@ -4564,9 +4564,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path $env:TEST_SANDBOX | Out-Null
           New-Item -ItemType Directory -Force -Path $env:IYI_FILE_SANDBOX | Out-Null
           $iyi = "$pwd\.build\iyi.exe"
-          # The codegen exercise imports the LLVM bridge, which needs build flags even in the runtime sweep.
-          $llvmBridgeArgs = @(& bash -c '. bench/lib/host.sh && llvm_bridge_build_args')
-          if ($LASTEXITCODE -ne 0) { throw "cannot read LLVM bridge build arguments" }
           $failed = @()
           $ran = 0
           foreach ($program in Get-ChildItem bench\*.iyi | Sort-Object Name) {
@@ -4576,9 +4573,7 @@ jobs:
             if ($program.Name -eq "std_path_exercise.iyi") {
               $env:HOME = "/home/gate"; $env:PWD = "/pwd/gate"
             }
-            $runArgs = @()
-            if ($program.Name -eq "selfhost_codegen_exercise.iyi") { $runArgs = $llvmBridgeArgs }
-            "" | & $iyi run @runArgs $program.FullName > "$env:RUNNER_TEMP\$($program.BaseName).out" 2>&1
+            "" | & $iyi run $program.FullName > "$env:RUNNER_TEMP\$($program.BaseName).out" 2>&1
             if ($LASTEXITCODE -ne 0) {
               $failed += $program.Name
               Write-Host "== $($program.Name) failed with $LASTEXITCODE"
@@ -6142,9 +6137,12 @@ jobs:
   # that cannot fit beside the largest measured peak under the default memory
   # budget, then places the other gates by weight. The weights and their
   # measurement limits are in bench/selfhost_gates.weights.
-  # The body-typing gate is split into three. A long individual gate may still
-  # exceed a job's limit on a slow runner. ci_plan_exercise holds each host to
-  # the driver's one shard count.
+  # The body-typing gate is split into four and the calls gate into two. Dealt
+  # by bench/selfhost_gates.weights, the gates' seconds in #302's run
+  # 47488069430, three of whose Linux jobs ran 1.5 to 1.7 times slower than
+  # the medians, would hold the slowest shard to 64 of 90 minutes on Linux and
+  # 89 of 150 on Windows, and master 0977f4780's darwin seconds to 50 of 120.
+  # ci_plan_exercise holds each host to the driver's one shard count.
   selfhost:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost') }}

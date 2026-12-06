@@ -46,7 +46,7 @@ src/compiler/foundation/enums.iyi 8
 src/compiler/foundation/errors.iyi 12
 src/compiler/foundation/location.iyi 33
 src/compiler/foundation/string_pool.iyi 8
-src/compiler/ir/builder.iyi 123
+src/compiler/ir/builder.iyi 128
 src/compiler/ir/function.iyi 98
 src/compiler/ir/inst.iyi 222
 src/compiler/ir/intrinsics.iyi 75
@@ -113,7 +113,7 @@ src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 15
 src/compiler/lower/preempt.iyi 49
 # file shrank: the file holds 94 declarations and every one agrees; this row was 95 while the file held more
-src/compiler/lower/primitives.iyi 96
+src/compiler/lower/primitives.iyi 97
 # file shrank: the file holds 16 declarations and every one agrees; this row was 17 while the file held more
 src/compiler/lower/proc.iyi 16
 src/compiler/lower/program.iyi 53

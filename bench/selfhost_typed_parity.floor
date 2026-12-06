@@ -45,7 +45,7 @@ src/compiler/foundation/enums.iyi 9
 src/compiler/foundation/errors.iyi 16
 src/compiler/foundation/location.iyi 33
 src/compiler/foundation/string_pool.iyi 8
-src/compiler/ir/builder.iyi 144
+src/compiler/ir/builder.iyi 154
 src/compiler/ir/function.iyi 70
 src/compiler/ir/inst.iyi 109
 src/compiler/ir/intrinsics.iyi 27
@@ -113,7 +113,7 @@ src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 31
 src/compiler/lower/preempt.iyi 75
 # file shrank: the file holds 154 nodes and every one matches; this row was 155 while the file held more
-src/compiler/lower/primitives.iyi 156
+src/compiler/lower/primitives.iyi 157
 # file shrank: the file holds 47 nodes and every one matches; this row was 48 while the file held more
 src/compiler/lower/proc.iyi 47
 src/compiler/lower/program.iyi 115

@@ -500,11 +500,13 @@ check_accepted_options() {
 
 # x86_64 Linux links no libc: a program that calls a C function outside the C subset (rt/libc_linux_x86_64.ir,
 # which has getpid) is refused at the link by the symbol's name; the PE linker's import table lists no getpid, so a
-# Windows program that calls it is refused by that name. Nothing is written.
+# Windows program that calls it is refused by that name. Nothing is written. On Windows the fixture takes its
+# process id from kernel32's GetCurrentProcessId, which the table lists, so the case writes a program that calls getpid.
 check_calls_c() {
   rm -f "$WORK/out/calls-c"
   if [ "$HOST_OS" = windows ]; then
-    invoke_stage1 build --prelude empty -o "$WORK/out/calls-c" "$REPO/bench/fixtures/lowprim_tuple_metaclass.iyi"
+    printf 'lib LibC\n  fun getpid : Int32\nend\n\nLibC.getpid\n' >"$WORK/calls-c.iyi"
+    invoke_stage1 build --prelude empty -o "$WORK/out/calls-c" "$WORK/calls-c.iyi"
     printf 'Error: link: undefined symbol getpid, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor\n' >"$WORK/calls-c.expected"
     tr -d '\r' <"$WORK/stderr" >"$WORK/stderr.lf" && cp "$WORK/stderr.lf" "$WORK/stderr"
   else

@@ -1,0 +1,16 @@
+# A macro and a class method of the same name, called through the class's path above the class: the top-level pass
+# reads `Foo.mac` before Foo is declared, so it expands nothing there, and the main pass finds the macro (hosted
+# types.cr:641-667 looks up a macro before a def of its name). Outside a def and a block, a macro the top-level pass
+# did not expand "must be defined before this point" (hosted semantic_visitor.cr:2117-2122), so the statement is
+# refused with "macro 'mac' must be defined before this point but is defined later".
+Foo.mac
+
+class Foo
+  macro mac
+    1
+  end
+
+  def self.mac
+    2
+  end
+end

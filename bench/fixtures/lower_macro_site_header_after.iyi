@@ -1,0 +1,15 @@
+# The header block is the leading require alone: the macro site ends it, so the require in the site runs after the
+# imported module's initialiser, as hosted prints aMdmbcB1Z.
+require "./compile_require_late/a"
+{% if true %}
+  require "./compile_require_late/b"
+{% end %}
+import compile_require_late/m
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(49)
+LibC.putchar(90)
+LibC.putchar(10)

@@ -62,6 +62,40 @@ for t in $TARGETS; do
   fi
 done
 
+echo "== 3b. a pipeline other than typed, and --stub-refused on IR, are refused by name: exit 1, the message verbatim, no output"
+LINUX_IR="$REPO_NATIVE/bench/fixtures/backend_select_linux_target.ir"
+# check_cli_refused TOOL LABEL WANT INPUT ARGS...: 0 when TOOL refuses INPUT -o OUT ARGS with exit 1, exactly WANT on
+# stderr and nothing written; 1 (decisive) when it exits 0 or writes the output; 2 for any other outcome.
+check_cli_refused() {
+  local tool="$1" label="$2" want="$3" input="$4" rc got
+  shift 4
+  rm -f "$WORK/cli_out"
+  "$tool" "$input" -o "$WORK_NATIVE/cli_out" "$@" >"$WORK/cli.out" 2>"$WORK/cli.err"
+  rc=$?
+  got=$(tr -d '\r' <"$WORK/cli.err")
+  if [ "$rc" = 1 ] && [ "$got" = "$want" ] && [ ! -e "$WORK/cli_out" ] && [ ! -s "$WORK/cli.out" ]; then
+    echo "   $label: refused with exit 1, the message verbatim, nothing written"
+    return 0
+  fi
+  if [ "$rc" = 0 ] || [ -e "$WORK/cli_out" ]; then
+    echo "decisive: $label: the tool exited $rc and wrote: $([ -e "$WORK/cli_out" ] && echo an image || echo nothing)"
+    return 1
+  fi
+  echo "unexpected: $label: exit $rc, stderr '$got'"
+  return 2
+}
+check_pipeline_refused() {
+  check_cli_refused "$1" "--pipeline codegen" "iyi-compile-native: the only pipeline is typed, and codegen was asked for" \
+    "$REPO_NATIVE/bench/fixtures/backend_select_exit.iyi" --pipeline codegen --target x86_64-unknown-linux-gnu
+}
+# The IR is x86_64 Linux's, and the target names it, so without the refusal the tool links it on any host.
+check_stub_ir_refused() {
+  check_cli_refused "$1" "--stub-refused on IR" "iyi-compile-native: --stub-refused builds a source program, and $LINUX_IR is already IR" \
+    "$LINUX_IR" --stub-refused --target x86_64-unknown-linux-gnu
+}
+check_pipeline_refused "$WORK/tool$EXE" || { echo "FAIL: --pipeline codegen was not refused by name"; status=1; }
+check_stub_ir_refused "$WORK/tool$EXE" || { echo "FAIL: --stub-refused on IR was not refused by name"; status=1; }
+
 echo "== 4. --emit ir: the IR parses and verifies, and the tool rebuilds it to the hosted build's exit"
 if ! "$IYI" build -o "$WORK_NATIVE/hosted$EXE" "$REPO_NATIVE/bench/fixtures/backend_select_exit.iyi" >"$WORK/hosted.log" 2>&1; then
   echo "FAIL: the hosted compiler could not build $FIXTURE"
@@ -137,16 +171,42 @@ check_native_mutant() {
     *) echo "unexpected backend '$got'"; return 2 ;;
   esac
 }
-mut_run=1
+mut_run=3
 mut_caught=0
 if prove_mutation "a triple joins NATIVE_TARGETS" "$BACKEND_SRC" \
     'NATIVE_TARGETS = [] of String' 'NATIVE_TARGETS = ["x86_64-linux-gnu"] of String' \
     -- check_native_mutant; then
-  mut_caught=1
+  mut_caught=$((mut_caught + 1))
   echo "    caught: a triple in NATIVE_TARGETS moves its print from llvm to native"
 else
   status=1
   echo "FAIL: the mutation was not caught"
+fi
+# check_mutant_refusal CHECK: rebuilds the tool from the mutated source and runs CHECK on it.
+check_mutant_refusal() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut_tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" >"$WORK/mut.log" 2>&1; then
+    cat "$WORK/mut.log"
+    return 2
+  fi
+  "$1" "$WORK/mut_tool$EXE"
+}
+if prove_mutation "any --pipeline name is accepted" "$TOOL_SRC" \
+    '        if args[i + 1] != "typed"' '        if false' \
+    -- check_mutant_refusal check_pipeline_refused; then
+  mut_caught=$((mut_caught + 1))
+  echo "    caught: a tool that accepts --pipeline codegen builds the program"
+else
+  status=1
+  echo "FAIL: the --pipeline mutation was not caught"
+fi
+if prove_mutation "--stub-refused takes IR" "$TOOL_SRC" \
+    'if stub_refused && !input.ends_with?(".iyi")' 'if false' \
+    -- check_mutant_refusal check_stub_ir_refused; then
+  mut_caught=$((mut_caught + 1))
+  echo "    caught: a tool that takes --stub-refused on IR links the IR"
+else
+  status=1
+  echo "FAIL: the --stub-refused mutation was not caught"
 fi
 echo "  Mutation summary: $mut_caught/$mut_run attempted caught; 0 host-limited"
 

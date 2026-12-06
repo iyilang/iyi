@@ -3,7 +3,8 @@
 #
 # CALL_TYPES is an awk program. It writes the forms LLVM 22 leaves out and the port's
 # text form requires: call signatures, phi labels, atomic memory operation ordering,
-# and a landingpad's personality and clauses on its own line. Indirect calls with
+# a landingpad's personality and clauses on its own line, and an invoke on one line
+# (LLVM writes its `to label .. unwind label ..` on the next). Indirect calls with
 # multiword argument types remain unchanged.
 CALL_TYPES='
 function call_types(line,   p, rest, ret, after, op, cl, args, tail, n, parts, w, types, i, head, name, at, indirect, len) {
@@ -274,6 +275,12 @@ function emit(line,   clause) {
 {
   if ($0 ~ /^define .*\{$/) buffering = 1
   if (!buffering) { emit($0); next }
+  if ($0 ~ /^[ \t]+to label %/ && nbuf > 0 && index(buf[nbuf], " invoke ") > 0) {
+    line = $0
+    sub(/^[ \t]+/, "", line)
+    buf[nbuf] = buf[nbuf] " " line
+    next
+  }
   buf[++nbuf] = $0
   if ($0 == "}") { flush_function(); buffering = 0 }
 }
@@ -293,32 +300,33 @@ END {
 #
 # <driver> is the port driver (`lower <fixture> <oracle.ll>`, which prints a SUMMARY line), <normalizer> a function
 # that writes the hosted module at $1 as the oracle text, and <module> is 1 when the module-level lines are compared
-# too. Needs IYI, REPO, WORK and WORK_NATIVE. Each hosted module is built once and kept, so a mutant's driver reads
-# the text the unmutated one read. Returns 0 when every fixture is identical, 1 when one differs (printed), and 2
-# when a comparison could not be made.
+# too. Needs IYI, REPO, WORK and WORK_NATIVE. Each hosted module is built once per target and kept, so a mutant's
+# driver reads the text the unmutated one read; a caller may set CROSS_TARGET for one call to compare another target.
+# Returns 0 when every fixture is identical, 1 when one differs (printed), and 2 when a comparison could not be made.
 CROSS_TARGET=x86_64-pc-windows-msvc
 cross_target_fixtures() {
-  local driver="$1" normalizer="$2" module="$3" name fixture summary identical total same differs=0 compared=0
+  local driver="$1" normalizer="$2" module="$3" name fixture stem summary identical total same differs=0 compared=0
   shift 3
   for name in "$@"; do
     fixture="$(native_path "$REPO/bench/fixtures/$name.iyi")"
-    if [ ! -s "$WORK/$name.cross.oracle.ll" ]; then
-      if ! "$IYI" build --cross-compile --target "$CROSS_TARGET" --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/$name.cross.o" "$fixture" > "$WORK/$name.cross.log" 2>&1 || [ ! -s "$WORK/$name.cross.ll" ]; then
+    stem="$name.cross.$CROSS_TARGET"
+    if [ ! -s "$WORK/$stem.oracle.ll" ]; then
+      if ! "$IYI" build --cross-compile --target "$CROSS_TARGET" --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/$stem.o" "$fixture" > "$WORK/$stem.log" 2>&1 || [ ! -s "$WORK/$stem.ll" ]; then
         echo "  INVALID: $name: the hosted compiler did not emit its $CROSS_TARGET module"
-        cat "$WORK/$name.cross.log"
+        cat "$WORK/$stem.log"
         return 2
       fi
-      if ! "$normalizer" "$WORK/$name.cross.ll" > "$WORK/$name.cross.oracle.ll" || ! grep -Fq "target triple = \"$CROSS_TARGET\"" "$WORK/$name.cross.oracle.ll"; then
+      if ! "$normalizer" "$WORK/$stem.ll" > "$WORK/$stem.oracle.ll" || ! grep -Fq "target triple = \"$CROSS_TARGET\"" "$WORK/$stem.oracle.ll"; then
         echo "  INVALID: $name: the hosted $CROSS_TARGET module was not normalised"
-        rm -f "$WORK/$name.cross.oracle.ll"
+        rm -f "$WORK/$stem.oracle.ll"
         return 2
       fi
     fi
-    if ! "$driver" lower "$fixture" "$WORK_NATIVE/$name.cross.oracle.ll" > "$WORK/$name.cross.out" 2> "$WORK/$name.cross.err"; then
-      echo "  INVALID: $name: the port did not lower for $CROSS_TARGET: $(awk 'NR==1' "$WORK/$name.cross.err")"
+    if ! "$driver" lower "$fixture" "$WORK_NATIVE/$stem.oracle.ll" > "$WORK/$stem.out" 2> "$WORK/$stem.err"; then
+      echo "  INVALID: $name: the port did not lower for $CROSS_TARGET: $(awk 'NR==1' "$WORK/$stem.err")"
       return 2
     fi
-    summary="$(awk '/^SUMMARY/ { print }' "$WORK/$name.cross.out")"
+    summary="$(awk '/^SUMMARY/ { print }' "$WORK/$stem.out")"
     identical="$(echo "$summary" | awk '{ split($2, a, "="); print a[2] }')"
     total="$(echo "$summary" | awk '{ split($3, a, "="); print a[2] }')"
     same="$(echo "$summary" | awk '{ split($4, a, "="); print a[2] }')"
@@ -332,7 +340,7 @@ cross_target_fixtures() {
     differs=$((differs + 1))
     if [ "$differs" -le 3 ]; then
       echo "  $name: differs for $CROSS_TARGET ($identical of $total functions identical, module=$same)"
-      awk '!/^SUMMARY/ && !/: identical \(/ { print "    " substr($0, 1, 400) }' "$WORK/$name.cross.out"
+      awk '!/^SUMMARY/ && !/: identical \(/ { print "    " substr($0, 1, 400) }' "$WORK/$stem.out"
     fi
   done
   echo "  $CROSS_TARGET: $((compared - differs)) of $compared fixtures identical to the hosted module"

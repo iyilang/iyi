@@ -1,0 +1,30 @@
+module unit_order_a
+
+# Imported by lowunit_init_order.iyi after unit_order_b, which it imports. Its code runs in the order written: "a"
+# (HA), "e" (HE), then "f", the constant of the class written after them.
+
+import unit_order_b::{BASE, late}
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+def mka(c : Int32) : Int32
+  LibC.putchar(c)
+  c
+end
+
+HA = mka(97)
+HE = mka(101)
+
+pub class K
+  HF = mka(102)
+
+  def self.f : Int32
+    HF &+ BASE
+  end
+end
+
+pub def total : Int32
+  HA &+ HE &+ K.f &+ late
+end

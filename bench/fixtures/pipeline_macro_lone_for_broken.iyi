@@ -1,0 +1,4 @@
+# Broken: each iteration writes a String, and String has no `nope`.
+{% for word in ["for's", "end"] %}
+  puts {{ word }}.nope
+{% end %}

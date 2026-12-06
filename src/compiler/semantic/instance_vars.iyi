@@ -219,21 +219,18 @@ class GuessVisitor < Visitor
 
   # Whether hosted's guess (type_guess_visitor.cr guess_type) of *node* is certainly nil, for a value this pass did
   # not guess. False wherever hosted guesses more than this pass ports: a literal kind it leaves out, a variable, a
-  # constructor, a lib function, a global call, a macro call. A call on a type is answered by its class methods: none
-  # that match, or several that do not all declare their return type, give no guess; one with no declared return type
-  # is guessed from its body (guess_type_in_method_body: each `return`'s value and the body's last expression must
-  # be guessed), and a def already being checked gives none. *checking* holds those defs' object ids.
+  # constructor, a lib function, a global call. A call on a type is answered by its class methods: none that match,
+  # or several that do not all declare their return type, give no guess; one with no declared return type is
+  # guessed from its body (guess_type_in_method_body: each `return`'s value and the body's last expression must
+  # be guessed), and a def already being checked gives none. *checking* holds those defs' object ids. A class-body
+  # macro call is expanded by the top-level pass (as hosted's), so it is guessed through its expansion.
   def hosted_guess_nil?(node : ASTNode, checking : Array(UInt64)) : Bool
     if node.is_a?(Call)
       call = node.as(Call)
       return hosted_guess_nil?(call.expanded.as(ASTNode), checking) if call.expanded
       return false if call.name == "new" || call.global
       obj = call.obj
-      # Hosted's top-level pass expands a class body's macro calls (not a def body's) before the guess, which reads
-      # the expansion; this pass runs before the port expands them, so a class-body call a macro answers is not
-      # certain to give no guess.
-      expanded_by_hosted = @outside_def && checking.empty?
-      return !expanded_by_hosted || @og.owner.lookup_call_macro?(call).nil? if obj.nil?
+      return true if obj.nil?
       return false if obj.is_a?(Generic)
       return hosted_guess_nil?(obj, checking) unless obj.is_a?(Path)
       return false if call.name == "malloc"
@@ -912,6 +909,21 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
       program.uninferable_class_vars.add("#{og.owner.full_name} #{name}")
     end
   end
+  # Hosted check_class_var_errors (type_declaration_processor.cr:783-806): the declared class variables, then the
+  # guessed ones, are checked against each ancestor that has the variable. An imported file's declared class
+  # variables are declared later (resolve_deferred_class_vars, where MainVisitor checks them); a guess one of them
+  # replaces is not checked.
+  program.declared_cvars.each do |dc|
+    if var = dc.owner.class_vars[dc.name]?
+      check_class_var_ancestors(dc.owner, dc.name, var, true)
+    end
+  end
+  owners.each do |og|
+    og.class_guesses.each do |name, var|
+      next if program.deferred_cvars.any? { |dc| dc.name == name && dc.owner.object_id == og.owner.object_id }
+      check_class_var_ancestors(og.owner, name, var, false)
+    end
+  end
 
   max_depth = 0
   owners.each do |og|
@@ -958,5 +970,53 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
   end
   program.current_imports = saved_imports
   program.pending_ivars.clear
+  nil
+end
+
+# Hosted check_class_var_errors's loop over `owner.ancestors`: *var* (*owner*'s class variable *name*) takes an
+# ancestor's type when its own implements it, and is refused, naming that ancestor, when it does not. An ancestor
+# that inherits the variable holds its own copy in hosted (lookup_class_var?), so the nearest one is named. A
+# *declared* variable's type is frozen to the written one (declare_meta_type_var), so taking an ancestor's wider type
+# is refused as hosted's MetaTypeVar#set_type does (bindings.cr:111-114, 160).
+pub def check_class_var_ancestors(owner : ModuleType, name : String, var : MetaTypeVar, declared : Bool) : Nil
+  written = var.type
+  class_var_ancestors(owner, [] of ModuleType).each do |ancestor|
+    ancestor_var = inherited_class_var?(ancestor, name)
+    next if ancestor_var.nil?
+    if var.type.implements?(ancestor_var.type)
+      if declared && !ancestor_var.type.implements?(written)
+        raise "class variable '#{name}' of #{owner.full_name} must be #{written}, not #{ancestor_var.type}"
+      end
+      var.var_type = ancestor_var.type
+    else
+      raise "class variable '#{name}' of #{owner.full_name} is already defined as #{ancestor_var.type} in #{ancestor.full_name}"
+    end
+  end
+  nil
+end
+
+# Hosted Type#ancestors: each parent (the included modules, latest first, then the superclass), followed by that
+# parent's own ancestors, each type once.
+def class_var_ancestors(type : ModuleType, found : Array(ModuleType)) : Array(ModuleType)
+  type.parents.each do |parent|
+    next unless parent.is_a?(ModuleType)
+    holder = parent.as(ModuleType)
+    next if found.includes?(holder)
+    found << holder
+    class_var_ancestors(holder, found)
+  end
+  found
+end
+
+# Hosted ClassVarContainer#lookup_class_var?: *type*'s own class variable *name*, else its nearest ancestor's.
+def inherited_class_var?(type : ModuleType, name : String) : MetaTypeVar?
+  if own = type.class_vars[name]?
+    return own
+  end
+  class_var_ancestors(type, [] of ModuleType).each do |ancestor|
+    if own = ancestor.class_vars[name]?
+      return own
+    end
+  end
   nil
 end

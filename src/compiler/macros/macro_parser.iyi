@@ -5,35 +5,62 @@ import compiler/syntax/parser::{Parser}
 import compiler/macros/ast::{MacroId}
 import compiler/foundation/location::{Location}
 
+# Reads a macro fixture a character at a time: a character is its whole UTF-8 sequence, so text after a
+# non-ASCII character is copied as written and columns count characters, as the hosted lexer counts them.
 class MacroBodyScanner
   property source : String
   property pos : Int32
   property len : Int32
+  # Where the last `{% %}` tag read starts (its first character after the opening and its blanks): an `elsif`
+  # condition, which ends a branch, is read there.
+  property last_tag_loc : Location = Location.new("", 1, 1)
 
   def initialize(@source : String, @pos : Int32 = 0)
     @len = @source.bytesize
   end
 
-  def current_char : Char
-    if @pos < @len
-      @source.byte_at(@pos).unsafe_chr
-    else
-      '\0'
+  # The bytes of the character that starts at *at*: a byte that begins no UTF-8 sequence, or one cut short by the
+  # end, is one byte.
+  def char_bytes(at : Int32) : Int32
+    b = @source.byte_at(at).to_i
+    n = 1
+    if (b & 0xE0) == 0xC0
+      n = 2
+    elsif (b & 0xF0) == 0xE0
+      n = 3
+    elsif (b & 0xF8) == 0xF0
+      n = 4
     end
+    at + n <= @len ? n : 1
+  end
+
+  def char_at(at : Int32) : Char
+    return '\0' unless at < @len
+    b = @source.byte_at(at).to_i
+    n = char_bytes(at)
+    return b.unsafe_chr if n == 1
+    point = n == 2 ? (b & 0x1F) : (n == 3 ? (b & 0x0F) : (b & 0x07))
+    i = 1
+    while i < n
+      point = (point << 6) | (@source.byte_at(at + i).to_i & 0x3F)
+      i = i + 1
+    end
+    point.unsafe_chr
+  end
+
+  def current_char : Char
+    char_at(@pos)
   end
 
   def peek_char : Char
-    if @pos + 1 < @len
-      @source.byte_at(@pos + 1).unsafe_chr
-    else
-      '\0'
-    end
+    return '\0' unless @pos < @len
+    char_at(@pos + char_bytes(@pos))
   end
 
   def next_char : Char
     c = current_char
     if @pos < @len
-      @pos = @pos + 1
+      @pos = @pos + char_bytes(@pos)
     end
     c
   end
@@ -112,7 +139,8 @@ class MacroBodyScanner
     @source[start_pos, @pos - start_pos]
   end
 
-  # The location (1-based line and column) of the byte at `pos` in the source.
+  # The location (1-based line and column) of the byte at `pos` in the source. A column counts characters, as the
+  # hosted lexer's does: after `"é"` a site is one column nearer than its byte offset says.
   def location_at(pos : Int32) : Location
     line = 1
     column = 1
@@ -124,7 +152,7 @@ class MacroBodyScanner
       else
         column = column + 1
       end
-      i = i + 1
+      i = i + char_bytes(i)
     end
     Location.new("", line, column)
   end
@@ -161,8 +189,10 @@ pub class MacroParser
       return {args, double_splat, block_arg, splat_index}
     end
 
+    # Each part is the text between the commas that split it, copied as bytes, so a non-ASCII character in a
+    # default stays as written.
     parts = [] of String
-    cur = StringBuilder.new
+    part_start = 0
     depth = 0
     in_quotes = false
     i = 0
@@ -177,16 +207,13 @@ pub class MacroParser
         elsif ch == ')' || ch == ']' || ch == '}'
           depth = depth - 1
         elsif ch == ',' && depth == 0
-          parts << cur.to_s.strip
-          cur = StringBuilder.new
-          i = i + 1
-          next
+          parts << trimmed[part_start, i - part_start].strip
+          part_start = i + 1
         end
       end
-      cur << ch
       i = i + 1
     end
-    remaining = cur.to_s.strip
+    remaining = trimmed[part_start, trimmed.bytesize - part_start].strip
     if !remaining.empty?
       parts << remaining
     end
@@ -239,11 +266,7 @@ pub class MacroParser
         elsif tag.starts_with?("if ") || tag.starts_with?("unless ") || tag.starts_with?("for ") || tag.starts_with?("verbatim")
           nest = nest + 1
         end
-        i = start
-        while i < scanner.pos
-          sb << scanner.source.byte_at(i).unsafe_chr
-          i = i + 1
-        end
+        sb << scanner.source[start, scanner.pos - start]
       else
         sb << scanner.next_char
       end
@@ -291,6 +314,7 @@ pub class MacroParser
         scanner.next_char
         scanner.skip_whitespace
         tag_loc = scanner.location_at(scanner.pos)
+        scanner.last_tag_loc = tag_loc
         tag_text = scanner.find_matching_delimiter('%', '}').strip
 
         # Check if tag_text matches any stop_tag
@@ -316,13 +340,13 @@ pub class MacroParser
 
         if tag_text.starts_with?("if ")
           cond_str = tag_text[3, tag_text.bytesize - 3].strip
-          cond = Parser.new(cond_str).parse
+          cond = parse_tag_condition(tag_text, cond_str, tag_loc)
           then_body, stop_reason = parse_control_branches(scanner, cond)
           then_body.location = open_loc
           pieces << then_body
         elsif tag_text.starts_with?("unless ")
           cond_str = tag_text[7, tag_text.bytesize - 7].strip
-          cond = Parser.new(cond_str).parse
+          cond = parse_tag_condition(tag_text, cond_str, tag_loc)
           then_body, stop_reason = parse_control_branches(scanner, cond, is_unless: true)
           then_body.location = open_loc
           pieces << then_body
@@ -431,13 +455,14 @@ pub class MacroParser
     is_unless : Bool = false,
   ) : {MacroIf, String}
     then_nodes, stop_tag = parse_macro_body_pieces(scanner, ["elsif", "else", "end"])
+    stop_loc = scanner.last_tag_loc
 
     then_ast = Expressions.new(then_nodes)
     else_ast : ASTNode = Nop.new
 
     if stop_tag.starts_with?("elsif ")
       elsif_cond_str = stop_tag[6, stop_tag.bytesize - 6].strip
-      elsif_cond = Parser.new(elsif_cond_str).parse
+      elsif_cond = parse_tag_condition(stop_tag, elsif_cond_str, stop_loc)
       nested_if, final_stop = parse_control_branches(scanner, elsif_cond, is_unless: false)
       else_ast = nested_if
       stop_tag = final_stop
@@ -454,6 +479,15 @@ pub class MacroParser
                 end
 
     {result_if, stop_tag}
+  end
+
+  # The condition of an `if`, `unless` or `elsif` tag, read where it is written: it ends the stripped tag, on the
+  # tag's line, so a failure in it is reported at its node (hosted reports `{% if nope %}` at `nope`).
+  def self.parse_tag_condition(tag_text : String, cond_str : String, tag_loc : Location) : ASTNode
+    parser = Parser.new(cond_str)
+    parser.line_number = tag_loc.line_number
+    parser.column_number = tag_loc.column_number + tag_text.size - cond_str.size
+    parser.parse
   end
 
   def self.parse_macro_definition(source : String) : {Macro, Int32}

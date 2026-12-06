@@ -6,6 +6,7 @@ import compiler/syntax/token::{NumberKind, TokenKind}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/transformer::{Transformer}
 import compiler/macros/engine::{MacroEngine}
+import std/levenshtein
 import compiler/macros/interpreter::{MacroFailure, MacroFreeBinding}
 import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
@@ -20,6 +21,7 @@ import compiler/semantic/top_level::{normalize_path, module_metaclass_label, pri
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
+import compiler/semantic/instance_vars::{check_class_var_ancestors}
 import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
 import compiler/semantic/cleanup::{literal_truthiness}
 import compiler/syntax/ast::{Unreachable, Visibility}
@@ -307,8 +309,11 @@ pub class BlockOwner
   getter exits : Array(Hash(String, Type))
   # The writer's def was instantiated by a call named `new` (CallerScope#in_new).
   getter in_new : Bool
+  # iyi: the reach owner of the code the block is written in (MainVisitor#reach_owner): the block's reads and calls
+  # are that code's, as hosted types a block with the visitor of the def it is written in.
+  getter reach_owner : UInt64
 
-  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil, @return_owner : Type? = nil, @in_new : Bool = false)
+  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil, @return_owner : Type? = nil, @in_new : Bool = false, @reach_owner : UInt64 = 0_u64)
     @local_storage = LocalStorage.new(Hash(String, Type).new, Set(String).new, Set(String).new)
     @exits = [] of Hash(String, Type)
   end
@@ -494,6 +499,14 @@ pub class MainVisitor < TypeNodeHost
   # The def being typed was instantiated by a call named `new` (hosted
   # `parent_visitor.call.try(&.name) == "new"`); `super` into a `def new` is not.
   property current_in_new : Bool = false
+  # iyi: whose reads and calls note_reach records (hosted MainVisitor@typed_def for iyi_note_reach): the object id of
+  # the def whose body is typed, of a constant while its initializer is typed, or 0 for the code that runs as the
+  # program starts (the top level, a fun body, an instance or class variable initializer). A proc literal's body is
+  # its enclosing code's: hosted reaches the literal's def exactly when it reaches that code.
+  property reach_owner : UInt64 = 0_u64
+  # iyi: while a definition-site probe's own statements are typed (hosted @iyi_probing): they never run, so the calls
+  # they make at the top level are not noted.
+  property reach_probing : Bool = false
   property super_barrier : String? = nil
   # While typing a proc literal's or captured block's body (hosted @fun_literal_context, and
   # @typed_def.iyi_defer? for a defer's cleanup proc): the refusal a yield there gets.
@@ -654,7 +667,11 @@ pub class MainVisitor < TypeNodeHost
   @literal_expander : LiteralExpander
 
   def initialize(@program : SemanticProgram, @speculation : SpeculationLedger = SpeculationLedger.new)
-    @program.resolve_deferred_class_vars
+    # An imported file's declared class variables are declared here, and checked against their ancestors as the
+    # entry's are (declare_guessed_instance_vars, hosted check_class_var_errors).
+    @program.resolve_deferred_class_vars.each do |dc|
+      check_class_var_ancestors(dc.owner, dc.name, dc.owner.class_vars[dc.name], true)
+    end
     @literal_expander = LiteralExpander.new(@program.normalizer)
     # The generated `new` methods are completed before any body is typed: the
     # declarations pass has recorded the expansions, and this consumes them. It returns
@@ -1182,7 +1199,9 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Hosted semantic_visitor.cr:1943-1961 and 2202-2226 expand a site wherever
-  # it is visited, retain the expansion and type the site from that tree.
+  # it is visited, retain the expansion and type the site from that tree. An
+  # expansion that fails raises there, a statement whose value nobody reads
+  # (`{{ foo }}` alone on a line) included, so the port refuses it there too.
   def visit(node : MacroIf) : Bool
     if saved = InlineMacroLedger.sites(node).first?
       if reason = saved.reason
@@ -1191,10 +1210,10 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts)
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
-          return untyped(node, "macro control expansion: #{reason}")
+          return refuse(node, "macro control expansion: #{reason}")
         end
         expanded = Nop.new
       end
@@ -1215,10 +1234,10 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts)
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
-          return untyped(node, "macro control expansion: #{reason}")
+          return refuse(node, "macro control expansion: #{reason}")
         end
         expanded = Nop.new
       end
@@ -1239,10 +1258,10 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts)
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
-          return untyped(node, "macro control expansion: #{reason}")
+          return refuse(node, "macro control expansion: #{reason}")
         end
         expanded = Nop.new
       end
@@ -1258,10 +1277,10 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : MacroVerbatim) : Bool
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts)
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
-          return untyped(node, "macro control expansion: #{reason}")
+          return refuse(node, "macro control expansion: #{reason}")
         end
         expanded = Nop.new
       end
@@ -1628,11 +1647,6 @@ pub class MainVisitor < TypeNodeHost
     elsif exp.is_a?(Expressions)
       exps = exp.as(Expressions).expressions
       return expression_var_name(exps[0]) if exps.size == 1
-    elsif exp.is_a?(Call)
-      c = exp.as(Call)
-      if c.obj.nil? && c.args.empty? && c.block.nil? && @vars.has_key?(c.name)
-        return c.name
-      end
     end
     nil
   end
@@ -1966,6 +1980,12 @@ pub class MainVisitor < TypeNodeHost
             return true
           end
           a_macro = found.as(Macro)
+          # Hosted semantic_visitor.cr:2117-2122: a `Foo.mac` in top-level code that the declaration pass read without
+          # a macro to expand (Foo, or its macro, declared after the call) calls a macro defined after it.
+          if @program.late_macro_calls.has_key?(node)
+            refuse(node, "macro '#{node.name}' must be defined before this point but is defined later")
+            return true
+          end
         end
         expansion_scope = macro_scope.as(ModuleType)
       end
@@ -1981,11 +2001,9 @@ pub class MainVisitor < TypeNodeHost
     end
 
     # Hosted semantic_visitor.cr:2124-2132: the macro's paths are looked up from the expansion scope, the path's
-    # type or the scope of the call, and a constant (`{{ CONST }}`) reads as its value (macros/interpreter.cr:555-568).
-    lookup = ->(path : Path) : ASTNode? do
-      found_const = @program.lookup_type_path?(path, expansion_scope)
-      found_const.is_a?(Const) ? found_const.as(Const).value : nil
-    end
+    # type or the scope of the call; a constant (`{{ CONST }}`) reads as its value and a type as its TypeNode
+    # (macros/interpreter.cr:555-568).
+    lookup = @program.macro_path_lookup(expansion_scope)
     # Hosted expands the call with `macro_scope || @scope || current_type` as `@type` (semantic_visitor.cr:2124):
     # the path's type for `Foo.mac`, else the scope of the call.
     scope_name = def_inline_scope_name
@@ -1995,7 +2013,7 @@ pub class MainVisitor < TypeNodeHost
       facts = MacroBindings.facts(expansion_scope)
     end
     engine = MacroEngine.new(@program.normalizer.macro_flags)
-    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts)
+    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def)
     if expanded_ast.is_a?(MacroFailure)
       refuse(node, expanded_ast.message)
       return true
@@ -2085,39 +2103,10 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
-    rec_type : Type = @scope || @current_type
-    if rec_type.is_a?(VirtualType) || rec_type.is_a?(UnionType)
-      call = Call.new(nil, node.name).at(node)
-      @expansions[node] = call
-      call.accept(self)
-      if ret_type = child_type(call)
-        set_type(node, ret_type)
-      end
-      return false
-    end
-    all_defs = [] of Def
-    visited = Set(String).new
-    collect_candidate_defs(rec_type, node.name, all_defs, visited)
-    collect_scope_defs(rec_type, node.name, all_defs, visited) if all_defs.empty?
-    if privates = file_private_defs(node, node.name, all_defs)
-      all_defs = privates + all_defs
-    end
-    zero_arg = all_defs.find { |d| d.args.empty? || (d.args.first.default_value != nil) }
-    if zero_arg
-      call = Call.new(nil, node.name).at(node)
-      @call_target_defs[call] = zero_arg
-      if ret_type = type_method_body(zero_arg, rec_type, [] of ASTNode, nil, node)
-        set_type(node, ret_type)
-      end
-      return false
-    end
-
-    scope_name = if sc = @scope
-                   undefined_owner_name(sc)
-                 else
-                   "top-level"
-                 end
-    refuse(node, "undefined local variable or method '#{node.name}' for #{scope_name}")
+    # Hosted main_visitor.cr:435-436: a variable no local of this scope holds, which the declarations pass made a
+    # variable (a local a proc literal's body assigns stays one for a macro expanded after it), is read before it is
+    # assigned.
+    refuse(node, "read before assignment to local variable '#{node.name}'")
   end
 
   def visit(node : InstanceVar) : Bool
@@ -2222,10 +2211,10 @@ pub class MainVisitor < TypeNodeHost
         collect_initializers(expanded, owner, ivars, owners, cvars)
       end
     elsif node.is_a?(ClassDef)
-      t = @program.lookup_type_path?(node.as(ClassDef).name, owner)
+      t = @program.lookup_type_path_any?(node.as(ClassDef).name, owner)
       collect_initializers(node.as(ClassDef).body, t.as(ModuleType), ivars, owners, cvars) if t.is_a?(ModuleType)
     elsif node.is_a?(ModuleDef)
-      t = @program.lookup_type_path?(node.as(ModuleDef).name, owner)
+      t = @program.lookup_type_path_any?(node.as(ModuleDef).name, owner)
       collect_initializers(node.as(ModuleDef).body, t.as(ModuleType), ivars, owners, cvars) if t.is_a?(ModuleType)
     elsif node.is_a?(Assign)
       collect_initializer(node.as(Assign).target, node.as(Assign).value, owner, ivars, owners, cvars)
@@ -2622,10 +2611,58 @@ pub class MainVisitor < TypeNodeHost
     found
   end
 
+  # Hosted main_visitor.cr:198-212: main code in a generic type's body does not find the type's own type parameters
+  # (`struct Range(B, E); getter begin : B; end` with no getter macro: "undefined constant B", before the call is
+  # looked up). The first such name a declared type writes, unless a type outside the generic answers it.
+  def unbound_type_parameter?(node : ASTNode) : String?
+    return nil unless @current_def.nil? && @scope.nil?
+    generic = @current_type
+    outer = generic.namespace || @program
+    if generic.is_a?(GenericClassType)
+      unbound_in(node, generic.as(GenericClassType).type_vars, outer)
+    elsif generic.is_a?(GenericModuleType)
+      unbound_in(node, generic.as(GenericModuleType).type_vars, outer)
+    else
+      nil
+    end
+  end
+
+  def unbound_in(node : ASTNode, type_vars : Array(String), outer : ModuleType) : String?
+    if node.is_a?(Path)
+      path = node.as(Path)
+      name = path.names.first
+      if !path.global && type_vars.includes?(name) && @program.lookup_type_path?(path, outer).nil?
+        return name
+      end
+    elsif node.is_a?(Generic)
+      g = node.as(Generic)
+      if found = unbound_in(g.name, type_vars, outer)
+        return found
+      end
+      g.type_vars.each do |t|
+        if found = unbound_in(t, type_vars, outer)
+          return found
+        end
+      end
+    elsif node.is_a?(Union)
+      node.as(Union).types.each do |t|
+        if found = unbound_in(t, type_vars, outer)
+          return found
+        end
+      end
+    elsif node.is_a?(Metaclass)
+      return unbound_in(node.as(Metaclass).name, type_vars, outer)
+    end
+    nil
+  end
+
   def visit(node : TypeDeclaration) : Bool
     # Declarations must resolve generic arguments even before any expression
     # has caused the lazy type system to be installed.
     type_node_system(@program)
+    if node.var.is_a?(Var) && (unbound = unbound_type_parameter?(node.declared_type))
+      return refuse(node, "undefined constant #{unbound}")
+    end
     decl_found = lookup_declared?(node.declared_type, @scope)
     if decl_found.nil?
       return refuse(node, "undefined constant #{declared_base_name(node.declared_type)}")
@@ -2902,12 +2939,17 @@ pub class MainVisitor < TypeNodeHost
         end
       end
     end
+    # A definition probe names a def's owner by its full name (definition_typing.iyi); the program never wrote it.
+    if !node.iyi_synthetic && (message = @program.private_path_error?(node, @current_type))
+      return refuse(node, message)
+    end
     t = @program.lookup_type_path(node, @current_type)
     # Hosted main_visitor.cr:237-248 types a simple alias as its underlying type.
     t = @program.remove_alias(t) if t.is_a?(AliasType)
     if t.const?
       c = t.as(Const)
       c.used = true
+      note_reach_const(c)
       @target_consts[node] = c
       if enum_type = c.enum_value_type
         set_type(c.value, enum_type)
@@ -2923,6 +2965,7 @@ pub class MainVisitor < TypeNodeHost
         saved_imports = @program.current_imports
         saved_import_defs = @program.current_import_defs
         inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+        inner.reach_owner = c.object_id
         inner.current_type = c.namespace || @program
         inner.scope = nil
         enter_file_scope(c.value)
@@ -3001,6 +3044,12 @@ pub class MainVisitor < TypeNodeHost
     @current_type.macro_name_facts
   end
 
+  # The paths a site in the body being typed reads, looked up from the def's owner (hosted MainVisitor's
+  # @path_lookup, the type the def is written in) or outside a def from the current type.
+  def def_inline_path_lookup : Proc(Path, ASTNode?)
+    @program.macro_path_lookup(@current_type)
+  end
+
   def def_inline_file : String
     if cd = @current_def
       if loc = cd.location
@@ -3055,14 +3104,14 @@ pub class MainVisitor < TypeNodeHost
   def splice_def_inline_sites(node : Expressions) : Nil
     return nil if @current_def.nil?
     return nil unless node.expressions.any? { |exp| inline_site?(exp) }
-    node.expressions = splice_inline_sites(node.expressions, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true)
+    node.expressions = splice_inline_sites(node.expressions, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true, nil, nil, @current_def)
     nil
   end
 
   def splice_def_body(node : ASTNode) : ASTNode
     return node if @current_def.nil?
     return node unless inline_site?(node)
-    splice_body_node(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true)
+    splice_body_node(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true, nil, @current_def)
   end
 
   # An inline macro site that is the whole value of a constant (`CHANNEL_WAIT = {% if ... %}512{% else %}2048{% end %}`)
@@ -3113,8 +3162,10 @@ pub class MainVisitor < TypeNodeHost
         @vars = @vars.dup
         @needs_type_filters = 0
         @in_definition_probe = true
+        @reach_probing = true
         probe.accept(self)
         @in_definition_probe = false
+        @reach_probing = false
         @vars = saved_vars
         @needs_type_filters = saved_ntf
         i += 1
@@ -3277,6 +3328,12 @@ pub class MainVisitor < TypeNodeHost
       @unreachable = body_unreachable || cleanup_unreachable
     end
     if type = child_type(node.body)
+      # Hosted ExceptionHandler#map_type (semantic/bindings.cr:442-450): an ensure that never returns makes the
+      # handler NoReturn whatever its body's type.
+      if cleanup = node.ensure
+        cleanup_type = child_type(cleanup)
+        type = cleanup_type if cleanup_type.is_a?(NoReturnType)
+      end
       set_type(node, type)
     end
     false
@@ -3828,8 +3885,10 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # A definition's name resolves with private items included (hosted lookup_type_def_name_creating_modules,
+  # include_private: true), so reopening `A::Inn` of a private Inn is not refused.
   def visit(node : ClassDef) : Bool
-    t = @program.lookup_type_path?(node.name, @current_type)
+    t = @program.lookup_type_path_any?(node.name, @current_type)
     # Unit assembly uses ClassDef wrappers for module headers. Hosted
     # semantic_visitor.cr:1811-1828 visits either resolved module body.
     if t && t.is_a?(ModuleType)
@@ -3850,7 +3909,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : ModuleDef) : Bool
-    t = @program.lookup_type_path?(node.name, @current_type)
+    t = @program.lookup_type_path_any?(node.name, @current_type)
     if t && t.is_a?(ModuleType)
       old_type = @current_type
       @current_type = t.as(ModuleType)
@@ -3903,6 +3962,9 @@ pub class MainVisitor < TypeNodeHost
     # Hosted main_visitor.cr visit(Yield): no yield inside a proc literal, captured block or defer.
     if reason = @fun_literal_context
       return refuse(node, reason)
+    end
+    if node.scope
+      return refuse(node, "not ported: with ... yield (hosted call.cr with_scope: the block's receiverless calls and macros are looked up in the scope first, and codegen passes the scope as their receiver)")
     end
     # Hosted main_visitor.cr visit(Yield): a yield in a def whose block is captured (a def that names `&block` in its
     # body) calls that block, `block.call(exps)`, and the yield is that call, as typed and as lowered.
@@ -3960,6 +4022,7 @@ pub class MainVisitor < TypeNodeHost
       old_return_types = @return_types
       old_def_node = @current_def
       old_in_new = @current_in_new
+      old_reach_owner = @reach_owner
       old_jump_proc = @jump_proc
       @break_types = @block_breaks[blk]?
       @next_types = [] of Type?
@@ -3994,6 +4057,7 @@ pub class MainVisitor < TypeNodeHost
         @current_def = owner.def_node
         @return_owner = owner.return_owner
         @current_in_new = owner.in_new
+        @reach_owner = owner.reach_owner
         @jump_proc = owner.jump_proc
         @return_types = owner.return_types
         @current_call_block = owner.call_block
@@ -4110,6 +4174,7 @@ pub class MainVisitor < TypeNodeHost
       @return_types = old_return_types
       @current_def = old_def_node
       @current_in_new = old_in_new
+      @reach_owner = old_reach_owner
       @jump_proc = old_jump_proc
       @vars = old_vars
       @scope = old_scope
@@ -4267,6 +4332,118 @@ pub class MainVisitor < TypeNodeHost
   # abstract-def checker's words), any other type by its full name.
   def undefined_owner_name(owner : Type) : String
     module_metaclass_label(owner) || owner.full_name
+  end
+
+  # Hosted raise_undefined_method (call_error.cr:1611-1626) for a call with a receiver: the owner is the type the lookup
+  # ran in (`matches.owner`, a virtual receiver's base type, or for an abstract base its first concrete subtype,
+  # method_lookup.cr:497-585), and the receiver's compile-time type follows when it is another type: a union, a
+  # virtual type or a virtual metaclass.
+  def undefined_method_text(name : String, rec_type : Type, obj_t : Type?) : String
+    owner = rec_type
+    if rec_type.is_a?(VirtualType)
+      virtual = rec_type.as(VirtualType)
+      owner = virtual.base_type
+      if owner.abstract?
+        if concrete = virtual.subtypes.first?
+          owner = concrete
+        end
+      end
+    end
+    owner = rec_type.as(VirtualMetaclassType).devirtualize if rec_type.is_a?(VirtualMetaclassType)
+    text = "undefined method '#{name}' for #{undefined_owner_name(owner)}"
+    if obj_t.is_a?(UnionType) || obj_t.is_a?(VirtualType) || obj_t.is_a?(VirtualMetaclassType)
+      text = "#{text} (compile-time type is #{obj_t.as(Type).full_name})"
+    end
+    text
+  end
+
+  # The refusal of the first path in the written type *node* that reaches a private item after its first
+  # (SemanticProgram#private_path_error?), looked up from *scope*; nil when there is none.
+  def private_path_in_type?(node : ASTNode, scope : ModuleType) : String?
+    if node.is_a?(Path)
+      return nil if node.as(Path).iyi_synthetic
+      return @program.private_path_error?(node.as(Path), scope)
+    end
+    parts = [] of ASTNode
+    if node.is_a?(Generic)
+      parts << node.as(Generic).name
+      node.as(Generic).type_vars.each { |var| parts << var }
+    elsif node.is_a?(Union)
+      node.as(Union).types.each { |member| parts << member }
+    elsif node.is_a?(Metaclass)
+      parts << node.as(Metaclass).name
+    elsif node.is_a?(ProcNotation)
+      if inputs = node.as(ProcNotation).inputs
+        inputs.each { |input| parts << input }
+      end
+      if output = node.as(ProcNotation).output
+        parts << output
+      end
+    end
+    parts.each do |part|
+      if message = private_path_in_type?(part, scope)
+        return message
+      end
+    end
+    nil
+  end
+
+  # Hosted call_error.cr raise_undefined_method (1594-1613): a receiverless call that names no def in its scope or the
+  # program is "undefined local variable or method" written bare, and "undefined method" written with arguments or
+  # parentheses, or as `and`, `or` or `not`. Written bare where a local of that very name is in scope (`a if a = 1`,
+  # or a local assigned in macro text, which code parsed outside the macro reads as a call), the local is the near
+  # name hosted finds, so the sentence is "undefined method" - unless a def's name was found near first.
+  def undefined_receiverless(call_node : Call, name : String, rec_type : Type, args_size : Int32) : String
+    scope_name = rec_type.is_a?(SemanticProgram) ? "top-level" : undefined_owner_name(rec_type)
+    bare = args_size == 0 && !call_node.has_parentheses && name != "and" && name != "or" && name != "not"
+    bare = similar_def_name?(rec_type, name, !call_node.block.nil?) if bare && @vars.has_key?(name)
+    "#{bare ? "undefined local variable or method" : "undefined method"} '#{name}' for #{scope_name}"
+  end
+
+  # Whether hosted finds a name near *name* before the locals (call_error.cr raise_undefined_method): a def of the
+  # scope or its ancestors that a call with no arguments fits and that yields exactly when the call has a block
+  # (suggestions.cr Type#lookup_similar_def, its names starting `a`-`z` or `_`), then a name the scope's unit
+  # defines or its file imports (lookup_similar_using_name).
+  def similar_def_name?(rec_type : Type, name : String, with_block : Bool) : Bool
+    names = [] of String
+    if suggestable_def_name?(name)
+      similar_def_names(rec_type, name, with_block, names, Set(String).new)
+      lower = name.downcase
+      return true if names.any? { |n| n.downcase == lower }
+    end
+    unit : Type? = rec_type.is_a?(MetaclassType) ? rec_type.as(MetaclassType).instance_type : rec_type
+    while unit.is_a?(ModuleType)
+      mod = unit.as(ModuleType)
+      mod.defs.each_key { |n| names << n if n != name } if mod.iyi_unit
+      break if mod.is_a?(SemanticProgram)
+      unit = mod.namespace
+    end
+    @program.current_import_defs.each_key { |n| names << n if n != name && !n.includes?(":") }
+    !Levenshtein.find(name, names).nil?
+  end
+
+  def suggestable_def_name?(name : String) : Bool
+    !name.empty? && (name[0].ascii_lowercase? || name[0] == '_')
+  end
+
+  # The names of suggestions.cr iyi_similar_def_candidates for a call with no arguments: *rec_type*'s first, then
+  # each ancestor's, walked as collect_candidate_defs walks them.
+  def similar_def_names(rec_type : Type, name : String, with_block : Bool, into : Array(String), visited : Set(String)) : Nil
+    return if visited.includes?(rec_type.full_name)
+    visited.add(rec_type.full_name)
+    if rec_type.is_a?(VirtualType)
+      similar_def_names(rec_type.as(VirtualType).base_type, name, with_block, into, visited)
+    elsif rec_type.is_a?(ModuleType)
+      mod = rec_type.as(ModuleType)
+      mod.defs.each do |def_name, list|
+        next if def_name == name || !suggestable_def_name?(def_name)
+        fits = list.any? { |d| min_args_count(d) == 0 && CallMatch.yields?(d) == with_block }
+        into << def_name if fits
+      end
+      mod.parents.each { |p| similar_def_names(p, name, with_block, into, visited) }
+    elsif rec_type.is_a?(GenericInstanceType)
+      similar_def_names(rec_type.as(GenericInstanceType).generic_type, name, with_block, into, visited)
+    end
   end
 
   # Hosted lookup_matches_with_signature(owner : Program) (call.cr:507-521): a receiverless call whose lookup reaches
@@ -4822,23 +4999,10 @@ pub class MainVisitor < TypeNodeHost
     end
 
     if candidates.empty?
-      unless pinned.nil?
-        return refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)}")
-      end
       if obj_node = call_node.obj
-        obj_t = type_of(obj_node)
-        if obj_t.is_a?(UnionType)
-          return refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)} (compile-time type is #{obj_t.full_name})")
-        else
-          return refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)}")
-        end
+        return refuse_call(call_node, undefined_method_text(name, rec_type, type_of(obj_node)))
       else
-        scope_name = if rec_type.is_a?(SemanticProgram)
-                       "top-level"
-                     else
-                       undefined_owner_name(rec_type)
-                     end
-        return refuse_call(call_node, "undefined local variable or method '#{name}' for #{scope_name}")
+        return refuse_call(call_node, undefined_receiverless(call_node, name, rec_type, args.size))
       end
     end
     # The calls matcher binds splat restrictions as tuples, including an empty
@@ -4985,21 +5149,11 @@ pub class MainVisitor < TypeNodeHost
     if candidates.empty? && (obj_node = call_node.obj)
       # Hosted call.cr raise_matches_not_found: a name no def of the receiver or its ancestors carries is
       # `undefined method`, not `no overload matches` (the same text lookup_method_matching_impl gives).
-      obj_t = type_of?(obj_node)
-      if obj_t.is_a?(UnionType)
-        refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)} (compile-time type is #{obj_t.full_name})")
-      else
-        refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)}")
-      end
+      refuse_call(call_node, undefined_method_text(name, rec_type, type_of?(obj_node)))
       return nil
     end
     if candidates.empty?
-      # Hosted call_error.cr raise_undefined_method (1594-1613): a receiverless call that names no def in its scope or
-      # the program is "undefined local variable or method" written bare, and "undefined method" written with
-      # arguments or parentheses, or as `and`, `or` or `not`.
-      scope_name = rec_type.is_a?(SemanticProgram) ? "top-level" : undefined_owner_name(rec_type)
-      bare = args.empty? && !call_node.has_parentheses && name != "and" && name != "or" && name != "not"
-      refuse_call(call_node, "#{bare ? "undefined local variable or method" : "undefined method"} '#{name}' for #{scope_name}")
+      refuse_call(call_node, undefined_receiverless(call_node, name, rec_type, args.size))
       return nil
     end
     count_matches = [] of Def
@@ -5148,6 +5302,16 @@ pub class MainVisitor < TypeNodeHost
     if owner = @program.def_owner(target_def)
       key = key + "^#{owner.full_name}"
     end
+    # Hosted keys a typed def by the def itself (call.cr DefInstanceKey's def_object_id). A def `previous_def` reaches
+    # has the signature of the def that redefined it, so the number of defs it redefined tells the two apart. An
+    # instance counts its written def's (Def#origin).
+    redefined = 0
+    earlier = (target_def.origin || target_def).previous
+    while e = earlier
+      redefined += 1
+      earlier = e.previous
+    end
+    key = key + "|redefines=#{redefined}" if redefined > 0
     if blk = block
       key = key + block_key(target_def, blk, call_node)
     end
@@ -5475,6 +5639,17 @@ pub class MainVisitor < TypeNodeHost
         @def_free_types[target_def] = free_types unless free_types.empty?
       end
     end
+    # Hosted match_block_arg (call.cr:1255-1274) looks a block parameter's input types up at every call with a block,
+    # and that lookup refuses a path to a private item. The port types such a block from the yielded values, so it
+    # asks the same check of the paths the restriction names.
+    if block && !target_def.uses_block_arg?
+      if (ba = target_def.block_arg) && (restriction = ba.restriction)
+        if message = private_path_in_type?(restriction, writer_type)
+          refuse(site || call_node || target_def, message)
+          return nil
+        end
+      end
+    end
     # A captured block is typed in its writer before the callee body. Its output
     # binds the match context used by the callee's body and return annotation
     # (hosted call.cr 1259-1293, 1336-1432).
@@ -5743,6 +5918,7 @@ pub class MainVisitor < TypeNodeHost
     old_scope = @scope
     old_def = @current_def
     old_in_new = @current_in_new
+    old_reach_owner = @reach_owner
     old_block_call = @current_call_block
     old_return_owner = @return_owner
     old_block_context_vars = @current_block_context_vars
@@ -5782,7 +5958,7 @@ pub class MainVisitor < TypeNodeHost
         writer_owners = old_var_owners.dup
         writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets)
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
-        @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new)
+        @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new, @reach_owner)
       end
     end
 
@@ -5794,6 +5970,11 @@ pub class MainVisitor < TypeNodeHost
     else
       new_vars["self"] = rec_type
     end
+
+    # The instantiated def owns what its body and its default values read and call (hosted expands the defaults into
+    # the def's body).
+    @reach_owner = target_def.object_id
+    @program.reach_outside.add(target_def.object_id) if target_def.name == "finalize"
 
     inst_args = [] of Type
     params_typed = true
@@ -6061,6 +6242,7 @@ pub class MainVisitor < TypeNodeHost
     @return_owner = old_return_owner
     @current_def = old_def
     @current_in_new = old_in_new
+    @reach_owner = old_reach_owner
     @inert_depth = old_inert_depth
     @current_call_block = old_block_call
     @current_block_context_vars = old_block_context_vars
@@ -6740,6 +6922,7 @@ pub class MainVisitor < TypeNodeHost
   # The call being resolved, for `collect_scope_defs`: two imports supplying its name are
   # told apart by its arguments (`resolve_import_clash`).
   def visit(node : Call) : Bool
+    note_reach_call(node)
     saved = @clash_call
     @clash_call = node
     written = node.args
@@ -6759,22 +6942,6 @@ pub class MainVisitor < TypeNodeHost
     end
     if expand_macro(node)
       return false
-    end
-
-    if !node.global && !node.has_parentheses && node.obj.nil? && node.args.empty? && node.named_args.nil? && node.block.nil? && node.block_arg.nil?
-      if vt = @vars[node.name]?
-        # A macro can leave a bare local name as Call syntax. Keep the resolved
-        # variable read for lowering; it has no method target.
-        local_read = Var.new(node.name).at(node)
-        set_type(local_read, vt)
-        @expansions[node] = local_read
-        set_type(node, vt)
-        observe_nil_if_read(node.name, vt)
-        if needs_type_filters?
-          @type_filters = TypeFilters.truthy(node.name)
-        end
-        return false
-      end
     end
 
     saved_call_ntf = @needs_type_filters
@@ -6877,6 +7044,9 @@ pub class MainVisitor < TypeNodeHost
     @call_receivers.delete(node)
     if node.obj.nil? && node.name == "super"
       return visit_super(node)
+    end
+    if node.obj.nil? && node.name == "previous_def"
+      return visit_previous_def(node)
     end
     # Lib calls type `out` from the formal parameter in record_lib_call,
     # rather than from the argument walk (hosted semantic/call.cr:77-92).
@@ -7320,6 +7490,8 @@ pub class MainVisitor < TypeNodeHost
       ret_t = hit.return_type
     else
       instantiated_def = target_def.clone
+      # Hosted call.cr:702: the instance is typed with the written def as its untyped def (`previous_def`).
+      instantiated_def.origin = original_def
       defaults_bind_splat(original_def, instantiated_def, supplied_args)
       @program.copy_def_owner(target_def, instantiated_def)
       @call_target_defs[node] = instantiated_def
@@ -7338,6 +7510,70 @@ pub class MainVisitor < TypeNodeHost
       j += 1
     end
     DispatchArm.new(DispatchTarget.new(ut, instantiated_def, ret_t.as(Type), bound_types), arguments)
+  end
+
+  # iyi: one constant read or one call of the body being typed, for mark_reached_constants (hosted
+  # MainVisitor#iyi_note_reach). A constant read needs no probe guard: a definition-site probe's own statements
+  # (definition_typing.iyi synthesize) name only variables, rendered types and the receiver's type path, so none of
+  # them reads a constant; what the probed call's def reads is noted under that def.
+  def note_reach_const(const : Const) : Nil
+    @program.note_reach_const(@reach_owner, const)
+  end
+
+  # A definition-site probe's own call is left out: it stands under `if false`.
+  def note_reach_call(call : Call) : Nil
+    return if @reach_probing && @reach_owner == 0_u64
+    @program.note_reach_call(@reach_owner, call)
+  end
+
+  # iyi: marks Const#reached on every constant code that runs reads (hosted Program#iyi_mark_reached_constants,
+  # reached_constants.cr), once the program is typed. The walk starts at the code that runs as the program starts and
+  # at the defs the collector calls, follows each noted call to every def it dispatches to, and each noted constant
+  # to what its initializer reads and calls. A constant only a probe or a def nothing calls reads is left unmarked:
+  # its declaration does not initialise it, and its first read does, if anything reads it (Const#reached). Nothing is
+  # marked when the driver named no user files.
+  def mark_reached_constants : Nil
+    return if @program.user_files.nil? || @program.reached_marked
+    @program.reached_marked = true
+    seen = Set(UInt64).new
+    seen.add(0_u64)
+    queue = [0_u64] of UInt64
+    @program.reach_outside.each do |owner|
+      unless seen.includes?(owner)
+        seen.add(owner)
+        queue << owner
+      end
+    end
+    while owner = queue.pop?
+      if consts = @program.reach_consts[owner]?
+        consts.each do |const|
+          const.reached = true
+          unless seen.includes?(const.object_id)
+            seen.add(const.object_id)
+            queue << const.object_id
+          end
+        end
+      end
+      if calls = @program.reach_calls[owner]?
+        calls.each do |call|
+          if target = @call_target_defs[call]?
+            unless seen.includes?(target.object_id)
+              seen.add(target.object_id)
+              queue << target.object_id
+            end
+          end
+          if targets = @call_dispatch_targets[call]?
+            targets.each do |dispatch|
+              unless seen.includes?(dispatch.definition.object_id)
+                seen.add(dispatch.definition.object_id)
+                queue << dispatch.definition.object_id
+              end
+            end
+          end
+        end
+      end
+    end
+    nil
   end
 
   # Hosted semantic/call.cr: a call whose receiver is a module or a virtual type observes it
@@ -7494,6 +7730,110 @@ pub class MainVisitor < TypeNodeHost
     instantiate_call_target(node, scope, scope, target_def, false)
   end
 
+  # Hosted Call#lookup_previous_def_matches (call.cr:1113-1141): the def the enclosing def redefined is the only
+  # candidate, typed with the call's self. Its instance records the enclosing def as its next (call.cr:1137-1139),
+  # which its symbol counts (lower/fun.iyi next_depth).
+  def visit_previous_def(node : Call) : Bool
+    if barrier = @super_barrier
+      refuse_call(node, "not ported: previous_def inside #{barrier} (hosted call.cr enclosing_def types it through the enclosing def)")
+      return false
+    end
+    current = @current_def
+    if current.nil?
+      refuse_call(node, "can't use 'previous_def' outside method")
+      return false
+    end
+    # Hosted enclosing_def is the typing visitor's untyped_def (call.cr:702, 1143-1155): the written def, not the
+    # default-argument expansion typed for the call, which redefines nothing.
+    enclosing = current.origin || current
+    previous = enclosing.previous
+    if previous.nil?
+      refuse_call(node, "there is no previous definition of '#{enclosing.name}'")
+      return false
+    end
+    if previous_def_forwards?(node, previous)
+      refuse_call(node, "not ported: previous_def through a default-argument expansion that forwards its arguments (hosted default_arguments.cr: the expansion calls the def by name, and that reaches the newest def, not the previous one)")
+      return false
+    end
+    scope = @scope || @program
+    target_def = previous
+    match = previous_def_match(node, scope, previous)
+    if match
+      @matched_call_args[node] = match_bound_types(match)
+    elsif node.named_args
+      refuse_call(node, "not ported: previous_def with named arguments the previous def does not match (hosted call.cr:1128-1130 raise_matches_not_found)")
+      return false
+    else
+      # The pinned lookup widens a number argument as hosted's second pass does, or refuses with hosted's text.
+      found = lookup_method_matching(scope, previous.name, node.args, node, [previous] of Def)
+      return false if found.nil?
+      target_def = found
+    end
+    typed = instantiate_call_target(node, scope, scope, target_def, false)
+    @matched_call_args.delete(node) if match
+    if instance = @call_target_defs[node]?
+      instance.next = current
+    end
+    typed
+  end
+
+  # Hosted lookup_previous_def_matches (call.cr:1123-1130): the call's signature, named arguments included, matched
+  # against the previous def alone, with that def's free variables. Nil when it does not match.
+  def previous_def_match(node : Call, scope : Type, previous : Def) : Match?
+    arg_types = [] of Type
+    node.args.each do |arg|
+      found = child_type(arg)
+      return nil if found.nil?
+      arg_types << found.as(Type)
+    end
+    named_types : Array(NamedArgumentType)? = nil
+    if named = node.named_args
+      collected = [] of NamedArgumentType
+      named.each do |arg|
+        found = child_type(arg.value)
+        return nil if found.nil?
+        collected << NamedArgumentType.new(arg.name, found.as(Type))
+      end
+      named_types = collected
+    end
+    signature = CallSignature.new(previous.name, arg_types, named_types, !node.block.nil?)
+    defining = @program.def_owner(previous) || @program
+    match_owner = scope
+    if scope.is_a?(MetaclassType)
+      instance = scope.as(MetaclassType).instance_type
+      match_owner = instance if instance.is_a?(GenericInstanceType)
+    end
+    old_imports = @program.current_imports
+    old_defs = @program.current_import_defs
+    old_type = @current_type
+    @current_type = defining
+    enter_file_scope(previous)
+    attempt = CallMatch.attempt(type_node_system(@program), signature, previous, match_owner, defining)
+    @current_type = old_type
+    @program.current_imports = old_imports
+    @program.current_import_defs = old_defs
+    match = attempt.match
+    return nil if match.nil?
+    return match if match.owner == scope
+    Match.new(match.definition, match.arg_types, scope, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
+  end
+
+  # Whether the call's default-argument expansion of *previous* forwards to it by name rather than keeping its body
+  # (DefaultArguments.wrapper_def; hosted default_arguments.cr keeps the body only for a restricted default, a
+  # block, a splat or a macro def).
+  def previous_def_forwards?(node : Call, previous : Def) : Bool
+    return false if previous.splat_index || previous.double_splat || @program.generated_new?(previous)
+    named = node.named_args
+    given = node.args.size
+    return false if named.nil? && given >= previous.args.size
+    return false unless DefaultArguments.supported_count?(previous, given, named)
+    wrapper = DefaultArguments.wrapper_def(previous, given, named)
+    return false if wrapper.nil?
+    body = wrapper.as(Def).body
+    last = body.is_a?(Expressions) ? body.as(Expressions).expressions.last? : body
+    last.is_a?(Call) && last.as(Call).expansion
+  end
+
   def super_ancestors(owner : ModuleType, result : Array(Type)) : Nil
     owner.parents.each do |parent|
       result << parent
@@ -7586,6 +7926,7 @@ pub class MainVisitor < TypeNodeHost
       body_ret = hit.return_type
     else
       instantiated_def = target_def.clone
+      instantiated_def.origin = original_def
       defaults_bind_splat(original_def, instantiated_def, node.args)
       @program.copy_def_owner(target_def, instantiated_def)
       @call_target_defs[node] = instantiated_def
@@ -7839,6 +8180,7 @@ pub class MainVisitor < TypeNodeHost
     declared = proc_literal_return(def_node)
     body = def_node.body
     inner = sub_visitor(fun_vars).as(MainVisitor)
+    inner.reach_owner = @reach_owner
     # Unlike a fun body, the literal's body inherits its enclosing scope
     # (hosted main_visitor.cr 1416-1423).
     inner.scope = @scope

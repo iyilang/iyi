@@ -1,0 +1,5 @@
+import cvar_import/sub::{Base}
+
+# An imported file's subclass declares a class variable its superclass declares with another type. Hosted checks an
+# imported file's class variables in the same pass as the entry's: "already defined as Int32 in Base".
+Base.v

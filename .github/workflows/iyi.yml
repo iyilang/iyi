@@ -5709,6 +5709,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # The workflow's `GIT_CONFIG_COUNT` does not reach this job's git:
+      # 20.04 ships git 2.25.1, and that variable arrived in 2.31. So git
+      # refused the checkout here ("detected dubious ownership"), the
+      # Makefile's reads of the commit and SOURCE_DATE_EPOCH came back
+      # empty, and the tarball named no commit (`IYI_CONFIG_BUILD_COMMIT=""`
+      # in this job's build lines on master). Nothing stopped, because
+      # nothing here needed git's answer. `scripts/crystal-upstream.sh`
+      # does: it asks git which files the checkout tracks before it puts
+      # Crystal's unchanged files in place, and `make` stops when git
+      # refuses. The global config is where a git this old reads
+      # `safe.directory`.
+      - name: Let the floor's git read the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       # The tarball's LLVM is the static minimal one, built by
       # `scripts/build-static-llvm.sh` — Crystal's own recipe (0.6.0's
       # Learned entry, collected), but built `Release` rather than

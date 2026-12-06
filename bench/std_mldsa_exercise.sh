@@ -77,11 +77,15 @@ echo "== beside Python's cryptography"
 if [ -z "$PY" ] || ! "$PY" -c 'from cryptography.hazmat.primitives.asymmetric import mldsa' >/dev/null 2>&1; then
   echo "  skipped: no Python with a cryptography that has ML-DSA"
 else
-  "$PY" - "$IYI" "$PROGRAM" "$WORK" <<'PY' || status=1
+  # The oracle is built once and run as a program: a native Windows Python cannot
+  # start bin/iyi, which is a shell script there.
+  "$IYI" build -o "$WORK/oracle" "$PROGRAM" >"$WORK/oracle-build.out" 2>&1 || { cat "$WORK/oracle-build.out"; status=1; }
+  "$PY" - "$WORK/oracle" <<'PY' || status=1
 import os, subprocess, sys
 from cryptography.hazmat.primitives.asymmetric import mldsa
 
-iyi, program, work = sys.argv[1], sys.argv[2], sys.argv[3]
+oracle_bin = sys.argv[1]
+oracle_bin += ".exe" if not os.path.exists(oracle_bin) and os.path.exists(oracle_bin + ".exe") else ""
 sets = {
     "ML-DSA-44": (mldsa.MLDSA44PrivateKey, mldsa.MLDSA44PublicKey),
     "ML-DSA-65": (mldsa.MLDSA65PrivateKey, mldsa.MLDSA65PublicKey),
@@ -108,7 +112,7 @@ for name, (private_class, public_class) in sets.items():
         expect.append(("v", True))
         requests.append(f"v {name} {pk.hex()} {(message + b'x').hex()} {context.hex()} {signature.hex()}")
         expect.append(("v", False))
-out = subprocess.run([iyi, "run", program, "--", "oracle"], input="\n".join(requests) + "\n",
+out = subprocess.run([oracle_bin, "oracle"], input="\n".join(requests) + "\n",
                      capture_output=True, text=True)
 if out.returncode != 0:
     print(out.stderr)

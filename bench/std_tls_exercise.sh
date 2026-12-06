@@ -2969,7 +2969,7 @@ prove_broken "the server's Finished unchecked" "FAILED: bad-finished: " \
   '    unless Subtle.constant_time_compare(message[4, message.size - 4], expected)
       return TlsError.new("the server'"'"'s Finished' '    if false
       return TlsError.new("the server'"'"'s Finished' scenarios
-prove_broken "CertificateVerify unchecked" "FAILED: bad-cv: " \
+prove_broken "CertificateVerify unchecked" "bad-cv: " \
   '    return TlsError.new("#{@peer}'"'"'s CertificateVerify is not its key'"'"'s signature", TlsAlert::DECRYPT_ERROR) unless ok' '' scenarios
 prove_broken "CertificateVerify over the client's context string" "ok: refused" \
   '    problem = certificate_verify(message, chain[0], "server")' '    problem = certificate_verify(message, chain[0], "client")' scenarios

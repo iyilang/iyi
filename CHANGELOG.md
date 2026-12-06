@@ -20,12 +20,13 @@
   tool; `Compiler#compile` now runs a tier between the verifier and the back
   end as a phase of its own, `opt`. `--release` and `-O3` name the release
   tier, for `iyi-compile-native` and for `iyi build` (`-O 3` there), and
-  `--release` also sets the `release` compile-time flag, as the hosted
-  compiler's does and as `-O3` alone does not. On an IR input the tool
+  the `release` compile-time flag follows the hosted compiler's rule: it is
+  set at `-O 3` in a single module, which `--release` asks for, so `-O3`
+  alone leaves it unset and a later `-O0` clears it. On an IR input the tool
   refuses both flags by name. A build
   with no `-O` flag, and `-O0`, runs no pass and has no `opt` phase: the two
   are byte-identical, and `bench/selfhost_fixed_point_exercise.sh` holds as
-  it was (15,026,127 bytes for the tool compiling itself). `-O1`, `-O2`,
+  it was. `-O1`, `-O2`,
   `-Os` and `-Oz` are refused by name in both. Measured
   on macOS arm64, compiling the compiler's own source at `-O0`: the tool
   built at the release tier takes 347 to 359 billion instructions, built
@@ -38,12 +39,13 @@
   run release` on its unoptimized IR), the `release` flag, every sample
   built plain and at `--release` (all 28 build at both and run the
   same), and the release tier compiling the compiler twice to the same
-  12,093,071 bytes. `bench/native_release_exercise.sh` builds
-  eight programs with `--release` by LLVM and by the native back end under
-  each register allocator, and they print and exit the same; a wrong fold
-  in the optimizer changes what one prints. On every host stage one builds
-  for, `bench/selfhost_stage_one_exercise.sh` requires a tier's hello not
-  to be the plain one, and `--release` alone to set the `release` flag.
+  bytes. `bench/native_release_exercise.sh` builds
+  ten programs with `--release` by LLVM and by the native back end under
+  each register allocator, and they print and exit the same; a wrong fold,
+  a store that leaves earlier loads valid and a wrong inverse of a signed
+  `<` in the optimizer each change what one prints. On every host stage one
+  builds for, `bench/selfhost_stage_one_exercise.sh` requires a tier's hello
+  not to be the plain one, and the `release` flag to follow the hosted rule.
   `bench/native_speed_exercise.sh` times thirteen workloads against LLVM's
   builds in the matched mode and holds fifteen instruction ratios in
   `bench/native_speed.ceiling`, which may only fall, to within one percent.

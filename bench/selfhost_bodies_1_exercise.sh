@@ -461,7 +461,7 @@ dead_refusal_at_expected() {
     return 2
   fi
   local name message fixture rc
-  for name in after_yield after_call block captured output; do
+  for name in after_yield after_call block captured output proc; do
     message="undefined method 'nope' for Int32"
     [ "$name" = output ] && message="expected block to return Int32, not String"
     fixture="$REPO/bench/fixtures/bodies_dead_refuse_$name.iyi"
@@ -478,6 +478,33 @@ dead_refusal_at_expected() {
       return 1
     fi
   done
+}
+
+# Literals and proc literals holding a value with no type, in a narrowed-out branch's block and the callee flow after
+# the yield it leaves unbound: hosted builds the fixture, and the port's build must run as hosted's does.
+dead_untyped_literals_at_expected() {
+  "$IYI" build -o "$WORK_NATIVE/dead_literals_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/dead_literals_build.log" 2>&1 || { body_build_failed "$WORK/dead_literals_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/dead_literals_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local fixture="$REPO/bench/fixtures/bodies_dead_untyped_literals.iyi"
+  if ! ( cd "$WORK" && "$IYI" build --no-debug -o "$WORK_NATIVE/dead_literals_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/dead_literals.hosted.err" 2>&1 ||
+     ! "$WORK/dead_literals_hosted$EXE" > "$WORK/dead_literals.hosted.out" 2>&1 || [ ! -s "$WORK/dead_literals.hosted.out" ]; then
+    echo "INVALID PROOF: hosted did not build and run the dead-literals fixture" >&9
+    cat "$WORK/dead_literals.hosted.err" "$WORK/dead_literals.hosted.out" >&9
+    return 2
+  fi
+  rm -f "$WORK/dead_literals_port$EXE"
+  if ! "$WORK/dead_literals_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_literals_port$EXE" --pipeline typed --prelude > "$WORK/dead_literals.port.err" 2>&1; then
+    echo "decisive: the port refused the dead-literals fixture: $(grep -m1 -E 'Error|BUG|panic|refused|undefined' "$WORK/dead_literals.port.err")"
+    return 1
+  fi
+  "$WORK/dead_literals_port$EXE" > "$WORK/dead_literals.port.out" 2>&1 || { echo "decisive: the port's dead-literals build failed to run"; return 1; }
+  if ! cmp -s "$WORK/dead_literals.hosted.out" "$WORK/dead_literals.port.out"; then
+    echo "decisive: the port's dead-literals build prints otherwise than hosted's"
+    return 1
+  fi
 }
 
 
@@ -538,6 +565,24 @@ body_prove prove_mutation "what a narrowed-out block or the flow after it refuse
 body_prove prove_mutation "a captured block's body must fit its declared output" "$MAIN_VISITOR" \
   "                    unless expected.is_a?(VoidType) || return_fits?(bt, expected)" \
   "                    unless true" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a proc literal a narrowed-out block writes still refuses what its body refused" "$MAIN_VISITOR" \
+  "    inner.surface_dead_refusals(0) if @dead_depth > 0" \
+  "    nil" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "an untyped typeof leaves its generic untyped, not refused" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  "  return if arg.is_a?(TypeOf)" \
+  "  nil" -- dead_untyped_literals_at_expected || status=1
+body_prove prove_mutation "a proc literal a narrowed-out branch writes reads its untyped locals as no type" "$MAIN_VISITOR" \
+  "      inner.untyped_locals = @untyped_locals.dup" \
+  "      nil" -- dead_untyped_literals_at_expected || status=1
+body_prove prove_mutation "a narrowed-out branch's proc literal with an untyped body is untyped, not refused" "$MAIN_VISITOR" \
+  "      return untyped(node, \"the body of the Proc literal was not typed\") if @dead_depth > 0" \
+  "      nil" -- dead_untyped_literals_at_expected || status=1
+body_prove prove_mutation "a local untyped on both paths of an if stays untyped after it" "$MAIN_VISITOR" \
+  "      merged_untyped[name] = reason if else_unreachable || (!then_unreachable && else_untyped.has_key?(name))" \
+  "      nil" -- dead_untyped_literals_at_expected || status=1
+body_prove prove_mutation "a local untyped past an if whose then branch returns stays untyped" "$MAIN_VISITOR" \
+  "        merged_untyped[name] = reason unless keys.includes?(name)" \
+  "        nil" -- dead_untyped_literals_at_expected || status=1
 # The block a narrowed-out branch passes stays narrowed out while its live callee yields it.
 strict_fixture="$REPO/bench/fixtures/sem_bodies_narrowed_block_capture.iyi"
 body_prove prove_mutation "a yielded block keeps its writer's narrowed-out branch" "$MAIN_VISITOR" \

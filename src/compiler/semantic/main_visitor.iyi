@@ -3447,6 +3447,17 @@ pub class MainVisitor < TypeNodeHost
         end
       end
     end
+    # A local with no type on every path that goes on past the `if` (the value of a yield its narrowed-out block
+    # leaves unbound) keeps none: hosted binds nothing to it there, and a later read of it is no error.
+    then_untyped.each do |name, reason|
+      next if keys.includes?(name)
+      merged_untyped[name] = reason if else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
+    end
+    if then_unreachable && !else_unreachable
+      else_untyped.each do |name, reason|
+        merged_untyped[name] = reason unless keys.includes?(name)
+      end
+    end
     @vars = merged_vars
     @untyped_locals = merged_untyped
     nil
@@ -8295,10 +8306,18 @@ pub class MainVisitor < TypeNodeHost
     inner.fun_literal_context = def_node.iyi_defer? ? DEFER_YIELD_REFUSAL : PROC_YIELD_REFUSAL
     # Returns from the literal or its yielded blocks belong to this proc.
     inner.return_types = [] of Type?
+    # A literal an unreachable branch writes is typed as that branch: its narrowed-out and untyped locals read
+    # as no type, and what depends on them has none (hosted reports nothing there).
+    if @dead_depth > 0
+      inner.dead_depth = @dead_depth
+      inner.untyped_locals = @untyped_locals.dup
+    end
     old_imports = @program.current_imports
     old_import_defs = @program.current_import_defs
     enter_file_scope(node)
     body.accept(inner)
+    # Hosted types the body all the same: what it refused on typed values (`a.nope`) is the program's.
+    inner.surface_dead_refusals(0) if @dead_depth > 0
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
     ret = declared
@@ -8316,6 +8335,8 @@ pub class MainVisitor < TypeNodeHost
       set_type(def_node, final)
       set_type(node, ProcInstanceType.new(@program, arg_types, final))
     else
+      # A body that depends on an unreachable branch's narrowed-out locals has no type, and nor has the literal.
+      return untyped(node, "the body of the Proc literal was not typed") if @dead_depth > 0
       return refuse(node, "the body of the Proc literal was not typed")
     end
     false

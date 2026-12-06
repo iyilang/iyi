@@ -1,6 +1,6 @@
 module compiler/semantic/closures
 
-import compiler/syntax/ast::{ASTNode, Assign, Block, Break, Call, Def, InstanceVar, Next, NodeMap, ProcLiteral, Return, Self, Var, While, Yield}
+import compiler/syntax/ast::{ASTNode, Assign, Block, Break, Call, Def, FunDef, InstanceVar, Next, NodeMap, ProcLiteral, Return, Self, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type}
 import compiler/semantic/main_visitor::{MainVisitor}
@@ -177,6 +177,13 @@ pub class ClosureWalk < Visitor
   end
 
   def visit(node : Def) : Bool
+    false
+  end
+
+  # A fun's body has locals of its own (hosted visit(FunDef), main_visitor.cr 2368-2389: a new MainVisitor with fresh
+  # vars), and emit_fun_def walks it in a ClosureFacts of its own. Walked here, a fun body's locals (the prelude's
+  # runtime funs assign `result`) became the program's, and a proc literal's own `result` captured them.
+  def visit(node : FunDef) : Bool
     false
   end
 

@@ -481,6 +481,13 @@ prove_mutation 'program closure facts omitted' "$REPO/src/compiler/lower/lower.i
   'low.current_context.closure_facts = facts' 'low.current_context.closure_facts = nil' -- check_mutant lower_closure_top_level || status=1
 prove_mutation 'yielded block loses closure context' "$REPO/src/compiler/lower/block.iyi" \
   'body.copy_closure_from(caller)' 'nil' -- check_specific_refusal lower_closure_nested_block src/compiler/lower/pending.iyi '^proc literal reads outer, a local of the enclosing code without closure facts$' || status=1
+# The prelude's runtime funs assign `result`; walked as the program's code, that local is the one the proc literal in
+# lower_proc_yielded_blocks assigns, captured and widened, and the program is refused (closures.iyi visit(FunDef)).
+prove_mutation "a fun body's locals are the program's" "$REPO/src/compiler/semantic/closures.iyi" \
+  '  def visit(node : FunDef) : Bool
+    false' \
+  '  def visit(node : FunDef) : Bool
+    true' -- check_specific_refusal lower_proc_yielded_blocks src/compiler/lower/pending.iyi "^not ported: variable 'result' is captured by a proc literal or captured block and assigned again" || status=1
 prove_mutation 'forwarded closure loses its captured environment' "$REPO/src/compiler/lower/proc.iyi" \
   '  ctx = closure ? source.closure_ptr.as(Value) : low.builder.const_null(low.module.types.ptr(0)).as(Value)' \
   '  ctx = low.builder.const_null(low.module.types.ptr(0)).as(Value)' -- check_self_behavior_mutant closure_forward_recursion || status=1

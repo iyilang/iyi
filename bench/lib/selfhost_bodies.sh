@@ -157,7 +157,7 @@ bodies_at_floor() {
   fsc=$("$MUT_TD" --instances "$REPO_NATIVE/bench/fixtures/sem_bodies_fun_splice.iyi" "$REPO_NATIVE/src" 2>"$WORK/body_mut_run.err" | awk '/^typed instances:/ { print $3 }') || { cat "$WORK/body_mut_run.err" >&9; return 2; }
   [ "${fsc:-}" = 1 ] || return 1
   proc_count=$("$MUT_TD" --instances "$REPO_NATIVE/bench/fixtures/sem_bodies_proc_scope.iyi" "$REPO_NATIVE/src" 2>"$WORK/body_mut_run.err" | awk '/^typed instances:/ { print $3 }') || { cat "$WORK/body_mut_run.err" >&9; return 2; }
-  [ "${proc_count:-}" = 7 ] || return 1
+  [ "${proc_count:-}" = 6 ] || return 1
   refused_count=$("$MUT_TD" --instances "$REPO_NATIVE/bench/fixtures/bodies_refused_cache.iyi" "$REPO_NATIVE/src" 2>"$WORK/body_mut_run.err" | awk '/^typed instances:/ { print $3 }') || { cat "$WORK/body_mut_run.err" >&9; return 2; }
   [ "${refused_count:-}" = 1 ] || return 1
   return 0

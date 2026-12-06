@@ -183,9 +183,11 @@ if [ "${splice_count:-}" != 1 ]; then
   echo "  FUN SPLICE: expected 1 typed instance, got ${splice_count:-none}"
   status=1
 fi
+# Six instances, as hosted types them: the default `new`'s `GC.add_finalizer _ if _.responds_to? :finalize` is
+# narrowed out for a class without `finalize`, so add_finalizer is not typed.
 proc_scope_count=$("$TYPED" --instances "$REPO_NATIVE/bench/fixtures/sem_bodies_proc_scope.iyi" "$REPO_NATIVE/src" 2>/dev/null | awk '/^typed instances:/ { print $3 }')
-echo "  sem_bodies_proc_scope.iyi typed instances: ${proc_scope_count:-none} (expected 7)"
-if [ "${proc_scope_count:-}" != 7 ]; then
+echo "  sem_bodies_proc_scope.iyi typed instances: ${proc_scope_count:-none} (expected 6)"
+if [ "${proc_scope_count:-}" != 6 ]; then
   echo "  PROC SCOPE: expected both helper calls to be typed"
   status=1
 fi
@@ -591,12 +593,12 @@ body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" 
   "    false" -- strict_typing_at_expected "^undefined method 'new' for BodiesDigestReachHelper::DigestBase\+\.class$" \
   '^bodies: refused at .*bodies_digest_reach_helper\.iyi:8:12 in BodiesDigestReachHelper::DigestBase\+#dup$' || status=1
 # A union restriction of one hierarchy's classes resolves to a virtual type, whose name (with its +) the hosted
-# definition probe cannot parse: hosted leaves the def to its callers. Probed with the virtual value, the union
-# restricts it per alternative and the sibling outside the union has no overload.
+# definition probe cannot parse: hosted leaves the def to its callers. Probed with the virtual value, which the union
+# restricts per alternative to less than itself, the def's own parameter is an argument-type mismatch.
 strict_fixture="$REPO/bench/fixtures/bodies_union_restriction_probe.iyi"
 body_prove prove_mutation "a restriction that resolves to a virtual type is not probed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
   "    type.is_a?(VirtualType)" \
-  "    false" -- strict_typing_at_expected "^no overload matches 'probe_union_ret' with type ProbeUnionCtl\+$" \
+  "    false" -- strict_typing_at_expected "^expected argument #1 to 'probe_union_ret' to be ProbeUnionCtl, not ProbeUnionCtl$" \
   '^bodies: refused at .*bodies_union_restriction_probe\.iyi:16:1$' || status=1
 # A leaf Self remains nameable, so its incorrect return must still be checked.
 leaf_bad="$REPO/bench/fixtures/bodies_digest_leaf_bad.iyi"

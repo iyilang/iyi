@@ -1,6 +1,6 @@
 # A pooled spawn whose loop and proc literal are written in a file required through `lib/../`. Hosted expands the
 # required path, so the file's name, which the checking def's place and the proc literal's name spell, is
-# bench/fixtures/preempt_paths/worker.iyi, with no `lib/..` in it (section 2c3c of selfhost_lower_core_exercise.sh).
+# bench/fixtures/preempt_paths/worker.iyi, with no `lib/..` in it (section 2c3c of selfhost_lower_core_1_exercise.sh).
 # Built a second time as bench/fixtures/./preempt_paths/lib/../../preempt_paths.iyi: hosted expands the root too, so
 # the proc literal below is named after bench/fixtures/preempt_paths.iyi either way.
 require "./preempt_paths/lib/../worker"

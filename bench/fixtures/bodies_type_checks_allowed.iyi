@@ -1,0 +1,244 @@
+# What hosted builds of the type checks bodies_2 proves: Object's macros in a module's
+# body, a macro a macro wrote called bare from a class method, a private type named
+# without its namespace, and previous_def through a redefinition chain.
+module TcAccess
+  getter ma : Int32 = 5
+  property mb : Int32 = 6
+end
+
+module TcAccessGen(T)
+  getter mg : Int32 = 7
+end
+
+class TcAccessUser(T)
+  include TcAccess
+  include TcAccessGen(T)
+end
+
+macro tc_make_macro(name)
+  macro {{name.id}}
+    8
+  end
+end
+
+class TcMacroMaker
+  private tc_make_macro eight
+
+  def self.run : Int32
+    eight
+  end
+end
+
+class TcInside
+  private class Inn
+    def inner : Int32
+      9
+    end
+  end
+
+  def self.run : Int32
+    Inn.new.inner
+  end
+end
+
+class TcReopen
+  private class Inn
+    def inner : Int32
+      1
+    end
+  end
+
+  private module Mod
+    def self.mm : Int32
+      2
+    end
+  end
+
+  private module Cv
+    def self.sm : Int32
+      3
+    end
+  end
+
+  def self.run : Int32
+    Inn.new.more + Mod.extra + TcReopen.new.inc + Mod.cx + TcReopen.new.iv + Cv.x
+  end
+end
+
+# A definition's own name reaches a private item: reopening is not a reference.
+class TcReopen::Inn
+  @k = 3
+
+  def more : Int32
+    37 + @k
+  end
+end
+
+module TcReopen::Mod
+  def self.extra : Int32
+    mm + 30
+  end
+
+  def inc : Int32
+    100
+  end
+end
+
+# Module definitions written inside another type, with their own initializers.
+class TcReopenHolder
+  module ::TcReopen::Mod
+    @iv : Int32 = 50
+
+    def self.cx : Int32
+      mm + 20
+    end
+
+    def iv : Int32
+      @iv
+    end
+  end
+
+  module ::TcReopen::Cv
+    @@c = 20
+
+    def self.x : Int32
+      sm + @@c
+    end
+  end
+end
+
+class TcReopen
+  include Mod
+end
+
+class TcPrev
+  def initialize(@v : Int32)
+  end
+
+  def p(k : Int32) : Int32
+    @v * k
+  end
+
+  def p(k : Int32) : Int32
+    k > 100 ? k : previous_def(k + 1000) + 1
+  end
+
+  def p(k : Int32) : Int32
+    k > 100 ? k : previous_def * 2
+  end
+
+  def self.m(x : Int32) : Int32
+    x - 3
+  end
+
+  def self.m(x : Int32) : Int32
+    x > 100 ? x : previous_def(x + 1000) * 10
+  end
+end
+
+def tc_top(x : Int32) : Int32
+  x + 11
+end
+
+def tc_top(x : Int32) : Int32
+  x > 100 ? x : previous_def(x + 1000) + 1
+end
+
+# previous_def in a def the call reached through a default-argument expansion that keeps its
+# body: the def it redefined is the written def's (the typing visitor's untyped_def, hosted
+# call.cr:702). Named arguments and free variables are matched as hosted's call.cr:1123-1130.
+class TcPrevExpand
+  getter a : Int32
+
+  def initialize(@a : Int32 = 3)
+  end
+
+  def initialize(a : Int32 = 4)
+    previous_def(a + 1)
+  end
+
+  def p(a : Int32, b : Int32 = 5) : Int32
+    a + b
+  end
+
+  def p(a : Int32, b : Int32 = 7) : Int32
+    previous_def + 100
+  end
+
+  def s(*xs : Int32) : Int32
+    xs.size
+  end
+
+  def s(*xs : Int32) : Int32
+    previous_def + 200
+  end
+
+  def k(a : Int32, *, k : Int32) : Int32
+    a - k
+  end
+
+  def k(a : Int32, *, k : Int32) : Int32
+    previous_def(a, k: k + 1) + 300
+  end
+
+  def n(a : Int32, b : Int32) : Int32
+    a - b
+  end
+
+  def n(a : Int32, b : Int32) : Int32
+    previous_def(a: b, b: a) + 400
+  end
+
+  def f(a : U) : U forall U
+    a
+  end
+
+  def f(a : U) : U forall U
+    previous_def
+  end
+end
+
+# previous_def in each arm of a dispatched call.
+class TcPrevVirt
+  def p : Int32
+    1
+  end
+
+  def p : Int32
+    previous_def + 10
+  end
+end
+
+class TcPrevVirtKid < TcPrevVirt
+  def p : Int32
+    5
+  end
+
+  def p : Int32
+    previous_def + 1000
+  end
+end
+
+u = TcAccessUser(Int32).new
+u.mb = 12
+puts u.ma
+puts u.mb
+puts u.mg
+puts TcMacroMaker.run
+puts TcInside.run
+puts TcPrev.new(5).p(2)
+puts TcPrev.m(9)
+puts tc_top(4)
+puts TcPrevExpand.new.a
+puts TcPrevExpand.new(10).a
+puts TcPrevExpand.new.p(1)
+puts TcPrevExpand.new.s(1, 2, 3)
+puts TcPrevExpand.new.k(10, k: 2)
+puts TcPrevExpand.new.n(10, 3)
+puts TcPrevExpand.new.f(6)
+puts TcPrevExpand.new.f("s")
+virt = 1 > 0 ? TcPrevVirtKid.new : TcPrevVirt.new
+puts virt.p
+base = 1 > 2 ? TcPrevVirtKid.new : TcPrevVirt.new
+puts base.p
+puts TcReopen.run

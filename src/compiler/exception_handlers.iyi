@@ -1,0 +1,106 @@
+# iyi has no `rescue` or `ensure` (SPEC.md III.1): an error is a value the caller handles, and a panic is caught at a
+# task boundary, never by a handler in the body. The oracle refuses both in an iyi file with these sentences, and so
+# does the port, on every resolved module before the declarations phase.
+
+module compiler/exception_handlers
+
+import compiler/foundation/location::{Location}
+import compiler/foundation/errors::{refuse_port}
+import compiler/syntax/ast::{ASTNode, ExceptionHandler}
+import compiler/syntax/visitor::{Visitor}
+import compiler/lower/helpers::{host_filename, windows_host?}
+
+class ExceptionHandlerRefuser < Visitor
+  getter refusal : String?
+  getter location : Location?
+  getter caret : Int32
+  getter keyword : String
+
+  def initialize
+    @refusal = nil
+    @location = nil
+    @caret = 1
+    @keyword = ""
+  end
+
+  def visit(node : ExceptionHandler) : Bool
+    if @refusal.nil?
+      @location = node.location
+      rescues = node.rescues
+      else_part = node.else
+      ensure_part = node.ensure
+      if rescues || else_part
+        @refusal = "iyi has no exceptions to rescue: an error is a value the caller handles (SPEC.md III.1), and a panic is caught at a task boundary (III.1.4), never here - this `rescue` would not run. Return the error, or read the task's `value`"
+        @keyword = "rescue"
+      elsif ensure_part
+        @caret = 6
+        @keyword = "ensure"
+        @refusal = "iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic"
+      end
+    end
+    true
+  end
+end
+
+# The refusal of `rescue` and `ensure` in a program, before any lowering. The driver
+# calls it on every resolved module; the refusal is by name, never a silent lowering.
+pub def refuse_exception_handlers(node : ASTNode) : Nil
+  refuser = ExceptionHandlerRefuser.new
+  node.accept(refuser)
+  if message = refuser.refusal
+    if loc = refuser.location
+      if kw = keyword_location(loc, refuser.keyword)
+        refuse_at(kw, refuser.caret, message)
+      end
+      refuse_at(loc, refuser.caret, message)
+    end
+    refuse_port(message)
+  end
+end
+
+# The location of a clause keyword (`rescue`, `ensure`) at or after `from`. The AST
+# records the `begin` block but not its clause keywords, and the oracle points at them.
+def keyword_location(from : Location, keyword : String) : Location?
+  lines = File.read(from.filename).split('\n')
+  idx = from.line_number - 1
+  while idx >= 0 && idx < lines.size
+    text = lines[idx]
+    indent = 0
+    while indent < text.bytesize && (text[indent] == ' ' || text[indent] == '\t')
+      indent += 1
+    end
+    rest = text[indent, text.bytesize - indent]
+    if rest == keyword || rest.starts_with?(keyword + " ")
+      return Location.new(from.filename, idx + 1, indent + 1)
+    end
+    idx += 1
+  end
+  nil
+end
+
+# The oracle's refusal form: its location, the source line with its indentation
+# removed, a caret under the offending text, then the message. Exit status 1.
+def refuse_at(location : Location, caret_len : Int32, message : String) : NoReturn
+  lines = File.read(location.filename).split('\n')
+  if location.line_number < 1 || location.line_number > lines.size
+    refuse_port(message)
+  end
+  text = lines[location.line_number - 1]
+  indent = 0
+  while indent < text.bytesize && (text[indent] == ' ' || text[indent] == '\t')
+    indent += 1
+  end
+  gutter = " #{location.line_number} | "
+  caret_col = gutter.bytesize + location.column_number - 1 - indent
+  caret_col = 0 if caret_col < 0
+  pad = " " * caret_col
+  carets = "^" + ("-" * (caret_len - 1))
+  STDERR.puts "Showing last frame. Use --error-trace for full trace."
+  STDERR.puts ""
+  STDERR.puts "In #{host_filename(location.filename, windows_host?)}:#{location.line_number}:#{location.column_number}"
+  STDERR.puts ""
+  STDERR.puts "#{gutter}#{text[indent, text.bytesize - indent]}"
+  STDERR.puts "#{pad}#{carets}"
+  STDERR.puts "Error: #{message}"
+  exit(1)
+end

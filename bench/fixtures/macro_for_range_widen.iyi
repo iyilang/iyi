@@ -1,0 +1,8 @@
+# Hosted matches a range's ends' kinds before the walk (methods.cr:1703-1709): an end that does not fit the begin's
+# kind reads the begin in the end's kind, so `250_u8..257` walks Int32s 250 to 257, in `for` and in `map`, instead of
+# refusing 256 as a UInt8.
+macro for_range_widen
+  [{% for i in 250_u8..257 %} {{ i }}, {% end %}] + {{ (250_u8..257).map { |x| x } }}
+end
+
+for_range_widen

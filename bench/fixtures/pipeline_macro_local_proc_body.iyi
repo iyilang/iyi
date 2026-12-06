@@ -1,0 +1,14 @@
+# A local a proc literal's body assigns stays a variable for a macro the declarations pass expands after it (hosted
+# top_level_visitor.cr visit(ProcLiteral) removes only the parameters), and top-level code has no such local: hosted
+# refuses the read in the expansion as a read before assignment.
+def inner : Int32
+  5
+end
+
+macro inner_of
+  inner
+end
+
+pr = ->(a : Int32) { inner = a; inner }
+puts pr.call(1)
+puts inner_of

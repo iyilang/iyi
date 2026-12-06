@@ -1,0 +1,14 @@
+# previous_def whose named arguments need a default-argument expansion that forwards: hosted's
+# expansion calls the def by name (default_arguments.cr), which reaches the newest def, so the
+# program it builds recurses until its stack runs out. The port refuses it by name.
+class TcPrevFwd
+  def n(a : Int32, b : Int32) : Int32
+    a - b
+  end
+
+  def n(a : Int32, b : Int32) : Int32
+    previous_def(b: a, a: b)
+  end
+end
+
+puts TcPrevFwd.new.n(10, 3)

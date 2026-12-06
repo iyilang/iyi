@@ -1,0 +1,15 @@
+# A fun written again with the same signature takes the first one's place (hosted Program#add_def and
+# TypeDeclarationVisitor#add_external): a call finds the second, by its argument names too, and the first emits
+# nothing. The program exits with 5 * 2 + 1 * 2 = 12.
+@[Unsafe("defines a C function twice and the C entry `main`")]
+fun pick(a : Int32) : Int32
+  a
+end
+
+fun pick(b : Int32) : Int32
+  b &* 2
+end
+
+fun main(argc : Int32, argv : UInt8**) : Int32
+  pick(b: 5) &+ pick(1)
+end

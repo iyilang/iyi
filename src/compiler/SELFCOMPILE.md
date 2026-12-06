@@ -7,190 +7,101 @@ so no LLVM and no host tool take part. "reached" is the last phase that passed. 
 
 ## Files per directory
 
-| Directory | Files | none | parse | semantic | codegen | link |
-|---|---:|---:|---:|---:|---:|---:|
-| src/compiler | 5 | 0 | 5 | 0 | 0 | 0 |
-| src/compiler/artifact | 1 | 0 | 1 | 0 | 0 | 0 |
-| src/compiler/backend | 2 | 0 | 2 | 0 | 0 | 0 |
-| src/compiler/backend/llvm | 4 | 0 | 4 | 0 | 0 | 0 |
-| src/compiler/codegen | 1 | 0 | 1 | 0 | 0 | 0 |
-| src/compiler/command | 2 | 0 | 2 | 0 | 0 | 0 |
-| src/compiler/foundation | 4 | 0 | 0 | 4 | 0 | 0 |
-| src/compiler/ir | 11 | 0 | 8 | 3 | 0 | 0 |
-| src/compiler/llvm | 9 | 0 | 8 | 1 | 0 | 0 |
-| src/compiler/macros | 8 | 0 | 7 | 1 | 0 | 0 |
-| src/compiler/native | 10 | 0 | 10 | 0 | 0 | 0 |
-| src/compiler/native/aarch64 | 6 | 0 | 5 | 1 | 0 | 0 |
-| src/compiler/native/amd64 | 3 | 0 | 2 | 1 | 0 | 0 |
-| src/compiler/native/asm | 2 | 0 | 1 | 1 | 0 | 0 |
-| src/compiler/native/link | 6 | 0 | 4 | 2 | 0 | 0 |
-| src/compiler/native/obj | 3 | 0 | 3 | 0 | 0 | 0 |
-| src/compiler/native/rt | 2 | 0 | 0 | 2 | 0 | 0 |
-| src/compiler/native/wasm | 3 | 0 | 2 | 1 | 0 | 0 |
-| src/compiler/platform | 3 | 0 | 0 | 3 | 0 | 0 |
-| src/compiler/semantic | 5 | 0 | 4 | 1 | 0 | 0 |
-| src/compiler/syntax | 6 | 0 | 5 | 1 | 0 | 0 |
-| src/compiler/tools | 17 | 0 | 17 | 0 | 0 | 0 |
-| src/compiler/types | 6 | 0 | 6 | 0 | 0 | 0 |
-| src/iyi | 20 | 0 | 5 | 15 | 0 | 0 |
-| **all** | 139 | 0 | 102 | 37 | 0 | 0 |
+| Directory | Files | none | parse | declarations | bodies | lower | verify | native | link |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| src/compiler | 6 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 4 |
+| src/compiler/artifact | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
+| src/compiler/backend | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
+| src/compiler/backend/llvm | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| src/compiler/command | 3 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 2 |
+| src/compiler/foundation | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 |
+| src/compiler/ir | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 |
+| src/compiler/ir/opt | 19 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 19 |
+| src/compiler/llvm | 9 | 0 | 8 | 1 | 0 | 0 | 0 | 0 | 0 |
+| src/compiler/lower | 29 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 24 |
+| src/compiler/lower/abi | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
+| src/compiler/macros | 10 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 9 |
+| src/compiler/native | 14 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 |
+| src/compiler/native/aarch64 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 |
+| src/compiler/native/amd64 | 9 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 |
+| src/compiler/native/asm | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
+| src/compiler/native/link | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 |
+| src/compiler/native/obj | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 |
+| src/compiler/native/rt | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 |
+| src/compiler/native/wasm | 3 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 2 |
+| src/compiler/platform | 3 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 2 |
+| src/compiler/semantic | 31 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 25 |
+| src/compiler/syntax | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 |
+| src/compiler/tools | 18 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 16 |
+| src/compiler/types | 13 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 1 |
+| src/iyi | 22 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 19 |
+| **all** | 243 | 0 | 13 | 35 | 0 | 0 | 0 | 0 | 195 |
 
 ## Whole programs
 
-- `src/compiler/tools/compile_native.iyi`: refused: Error: undefined constant IrType
-- `src/compiler/stage1.iyi`: refused: Error: undefined constant Comparable
+- `src/compiler/tools/compile_native.iyi`: built
+- `src/compiler/stage1.iyi`: refused: iyi: panic: macro control expansion: cannot determine the package of this compile-time macro at <repo>/src/compiler/stage1.iyi:40
 
 ## The ten most frequent first refusals
 
-1. 37 times: `Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)`
-2. 28 times: `semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented`
-3. 26 times: `Error: undefined constant Location`
-4. 23 times: `Error: undefined constant IrType`
-5. 7 times: `Error: undefined constant LibLLVM::MemoryBufferRef`
-6. 6 times: `Error: undefined constant StringPool`
-7. 3 times: `Error: undefined constant LibLLVM::TypeRef`
-8. 2 times: `Error: undefined constant Target`
-9. 2 times: `Error: undefined constant Comparable`
-10. 1 times: `semantic: fail: already initialized constant String::HEADER_SIZE`
+1. 12 times: `bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#virtual_of' with type Compiler::Semantic::TopLevel::Type+`
+2. 8 times: `bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#instantiate_type' with types (Compiler::Semantic::TopLevel::GenericClassType | Compiler::Semantic::TopLevel::GenericModuleType), Array(Compiler::Semantic::TopLevel::Type)`
+3. 8 times: `Error: undefined constant LibLLVM::MemoryBufferRef`
+4. 4 times: `bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#merge_members' with type Array(Compiler::Semantic::TopLevel::Type)`
+5. 3 times: `bodies: fail: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)`
+6. 3 times: `Error: undefined constant LibLLVM::TypeRef`
+7. 2 times: `Error: undefined constant LibLLVM::ModuleRef`
+8. 1 times: `bodies: fail: undefined method 'collect_every_park=' for IyiHeap.class`
+9. 1 times: `bodies: fail: undefined method 'chaos_unit' for IyiFiber`
+10. 1 times: `bodies: fail: undefined method '>>' for UInt64`
 
 ## Refused files
 
-- `src/iyi/array.iyi` (semantic): semantic: fail: already initialized constant Array::SORT_RUN
-- `src/iyi/atomic.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/iyi/chaos.iyi` (semantic): semantic: fail: already initialized constant IyiChaos::UNREAD
-- `src/iyi/chaos_points.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/iyi/concurrency.iyi` (semantic): semantic: fail: already initialized constant IyiFiber::STACK_BYTES
-- `src/iyi/enum.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/iyi/file.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/iyi/float.iyi` (semantic): semantic: fail: already initialized constant IyiBig::LIMBS
-- `src/iyi/hash.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/iyi/io.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/iyi/macros.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/iyi/number.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/iyi/object.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/iyi/prelude.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/iyi/primitives.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/iyi/range.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/iyi/set.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/iyi/string.iyi` (semantic): semantic: fail: already initialized constant String::HEADER_SIZE
-- `src/iyi/testing.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/iyi/thread.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/artifact/iyimod.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/backend/backend.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/backend/llvm/emit.iyi` (semantic): Error: undefined constant LibLLVM::MemoryBufferRef
-- `src/compiler/backend/llvm/import.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/backend/llvm/llvm_backend.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/backend/llvm/translate.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/backend/native.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/codegen/codegen.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/command/daemon.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/command/driver.iyi` (semantic): Error: undefined constant Comparable
-- `src/compiler/compiler.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/foundation/enums.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/foundation/errors.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/foundation/location.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/foundation/string_pool.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/ir/builder.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/ir/function.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/ir/inst.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/ir/intrinsics.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/ir/layout.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/ir/module.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/ir/parser.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/ir/printer.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/ir/types.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/ir/values.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/ir/verifier.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/llvm.iyi` (semantic): Error: undefined constant LibLLVM::MemoryBufferRef
-- `src/compiler/llvm/builder.iyi` (semantic): Error: undefined constant LibLLVM::TypeRef
-- `src/compiler/llvm/context.iyi` (semantic): Error: undefined constant LibLLVM::TypeRef
-- `src/compiler/llvm/lib_llvm.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/llvm/llvm.iyi` (semantic): Error: undefined constant LibLLVM::MemoryBufferRef
-- `src/compiler/llvm/memory_buffer.iyi` (semantic): Error: undefined constant LibLLVM::MemoryBufferRef
-- `src/compiler/llvm/module.iyi` (semantic): Error: undefined constant LibLLVM::MemoryBufferRef
-- `src/compiler/llvm/pass_manager.iyi` (semantic): Error: undefined constant LibLLVM::MemoryBufferRef
-- `src/compiler/llvm/target.iyi` (semantic): Error: undefined constant LibLLVM::MemoryBufferRef
-- `src/compiler/llvm/values.iyi` (semantic): Error: undefined constant LibLLVM::TypeRef
-- `src/compiler/loader.iyi` (semantic): Error: undefined constant StringPool
-- `src/compiler/macros/answers.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/macros/ast.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/macros/engine.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/macros/interpreter.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/macros/macro_parser.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/macros/methods.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/macros/site_scan.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/macros/target_flags.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/native/aarch64/abi.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/aarch64/asm.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/aarch64/encode.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/aarch64/isel.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/native/aarch64/opcodes.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/aarch64/regs.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/native/amd64/abi.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/amd64/encode.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/amd64/regs.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/native/asm/constraints.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/native/asm/inventory.iyi` (semantic): Error: undefined constant Target
-- `src/compiler/native/driver.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/native/emit.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/native/frame.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/jump_table.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/link/codesign.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/link/elf_exe.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/link/host_exports.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/native/link/imports.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/native/link/link.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/link/macho_exe.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/lower.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/native/mir.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/obj/elf.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/obj/macho.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/obj/object.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/regalloc.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/regalloc_linear.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/rt/builtins_text.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/native/rt/start_wasm32_text.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/native/target.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/native/thread_locals.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/native/wasm/codegen.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/native/wasm/leb.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/native/wasm/module.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/platform/flags.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/platform/linker.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/platform/target.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/semantic/main_visitor.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/semantic/normalizer.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/semantic/recursive_struct_checker.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/semantic/top_level.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/semantic/typed.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/stage1.iyi` (semantic): Error: undefined constant Comparable
-- `src/compiler/syntax/ast.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/syntax/lexer.iyi` (semantic): Error: undefined constant StringPool
-- `src/compiler/syntax/parser.iyi` (semantic): Error: undefined constant StringPool
-- `src/compiler/syntax/token.iyi` (codegen): Error: port limitation: the port cannot resolve the call 'an expression.size' in 'Object#in?', so it refuses instead of leaving the call out of the IR (no IR is written)
-- `src/compiler/syntax/transformer.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/syntax/visitor.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/tools/bind.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/tools/compile.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/tools/compile_native.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/tools/format.iyi` (semantic): Error: undefined constant StringPool
-- `src/compiler/tools/formatter.iyi` (semantic): Error: undefined constant StringPool
-- `src/compiler/tools/ir.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/tools/ir_core.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/tools/link_elf.iyi` (semantic): Error: undefined constant IrType
-- `src/compiler/tools/link_macho.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/tools/mod.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/tools/native_amd64.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/tools/native_asm.iyi` (semantic): Error: undefined constant Target
-- `src/compiler/tools/native_cg.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/tools/obj_elf.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/tools/obj_macho.iyi` (semantic): semantic: fail: can't implement Std::Enumerable, it's a class. Only a trait can be implemented
-- `src/compiler/tools/parse.iyi` (semantic): Error: undefined constant StringPool
-- `src/compiler/tools/typed_dump.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/types.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/types/filtering.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/types/rendering.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/types/restrictions.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/types/type_system.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/types/types.iyi` (semantic): Error: undefined constant Location
-- `src/compiler/types/unification.iyi` (semantic): Error: undefined constant Location
+- `src/iyi/chaos.iyi` (bodies): bodies: fail: undefined method 'chaos_unit' for IyiFiber
+- `src/iyi/chaos_points.iyi` (bodies): Error: undefined constant IyiChaos
+- `src/iyi/heap_verify.iyi` (bodies): bodies: fail: undefined method 'collect_every_park=' for IyiHeap.class
+- `src/compiler/artifact/iyimod.iyi` (bodies): bodies: fail: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
+- `src/compiler/backend/llvm/emit.iyi` (declarations): Error: undefined constant LibLLVM::MemoryBufferRef
+- `src/compiler/backend/llvm/import.iyi` (declarations): Error: undefined constant LibLLVM::ModuleRef
+- `src/compiler/backend/llvm/translate.iyi` (declarations): Error: undefined constant LibLLVM::ModuleRef
+- `src/compiler/command/daemon.iyi` (bodies): bodies: fail: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
+- `src/compiler/llvm.iyi` (declarations): Error: undefined constant LibLLVM::MemoryBufferRef
+- `src/compiler/llvm/builder.iyi` (declarations): Error: undefined constant LibLLVM::TypeRef
+- `src/compiler/llvm/context.iyi` (declarations): Error: undefined constant LibLLVM::TypeRef
+- `src/compiler/llvm/lib_llvm.iyi` (bodies): Error: undefined constant LibLLVM
+- `src/compiler/llvm/llvm.iyi` (declarations): Error: undefined constant LibLLVM::MemoryBufferRef
+- `src/compiler/llvm/memory_buffer.iyi` (declarations): Error: undefined constant LibLLVM::MemoryBufferRef
+- `src/compiler/llvm/module.iyi` (declarations): Error: undefined constant LibLLVM::MemoryBufferRef
+- `src/compiler/llvm/pass_manager.iyi` (declarations): Error: undefined constant LibLLVM::MemoryBufferRef
+- `src/compiler/llvm/target.iyi` (declarations): Error: undefined constant LibLLVM::MemoryBufferRef
+- `src/compiler/llvm/values.iyi` (declarations): Error: undefined constant LibLLVM::TypeRef
+- `src/compiler/lower/abi/aarch64.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#virtual_of' with type Compiler::Semantic::TopLevel::Type+
+- `src/compiler/lower/globals.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#virtual_of' with type Compiler::Semantic::TopLevel::Type+
+- `src/compiler/lower/headed.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#instantiate_type' with types (Compiler::Semantic::TopLevel::GenericClassType | Compiler::Semantic::TopLevel::GenericModuleType), Array(Compiler::Semantic::TopLevel::Type)
+- `src/compiler/lower/layouts.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#merge_members' with type Array(Compiler::Semantic::TopLevel::Type)
+- `src/compiler/lower/type_id.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#virtual_of' with type Compiler::Semantic::TopLevel::Type+
+- `src/compiler/lower/typer.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#virtual_of' with type Compiler::Semantic::TopLevel::Type+
+- `src/compiler/macros/target_flags.iyi` (bodies): Error: undefined constant ENV
+- `src/compiler/native/wasm/leb.iyi` (bodies): bodies: fail: undefined method '>>' for UInt64
+- `src/compiler/platform/linker.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Platform::Linker::LinkAnnotation.new' with type 
+- `src/compiler/semantic/exhaustiveness.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#instantiate_type' with types (Compiler::Semantic::TopLevel::GenericClassType | Compiler::Semantic::TopLevel::GenericModuleType), Array(Compiler::Semantic::TopLevel::Type)
+- `src/compiler/semantic/macro_bindings.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#merge_members' with type Array(Compiler::Semantic::TopLevel::Type)
+- `src/compiler/semantic/recursive_struct_checker.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#instantiate_type' with types (Compiler::Semantic::TopLevel::GenericClassType | Compiler::Semantic::TopLevel::GenericModuleType), Array(Compiler::Semantic::TopLevel::Type)
+- `src/compiler/semantic/share.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#merge_members' with type Array(Compiler::Semantic::TopLevel::Type)
+- `src/compiler/semantic/top_level.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#instantiate_type' with types (Compiler::Semantic::TopLevel::GenericClassType | Compiler::Semantic::TopLevel::GenericModuleType), Array(Compiler::Semantic::TopLevel::Type)
+- `src/compiler/semantic/type_node_host.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#instantiate_type' with types (Compiler::Semantic::TopLevel::GenericClassType | Compiler::Semantic::TopLevel::GenericModuleType), Array(Compiler::Semantic::TopLevel::Type)
+- `src/compiler/stage1.iyi` (bodies): bodies: fail: macro control expansion: cannot determine the package of this compile-time macro at <repo>/src/compiler/stage1.iyi:40
+- `src/compiler/tools/ir.iyi` (declarations): Error: undefined constant LibLLVM::MemoryBufferRef
+- `src/compiler/tools/mod.iyi` (bodies): bodies: fail: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
+- `src/compiler/types/filtering.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#virtual_of' with type Compiler::Semantic::TopLevel::Type+
+- `src/compiler/types/filters.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#instantiate_type' with types (Compiler::Semantic::TopLevel::GenericClassType | Compiler::Semantic::TopLevel::GenericModuleType), Array(Compiler::Semantic::TopLevel::Type)
+- `src/compiler/types/indirection.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#instantiate_type' with types (Compiler::Semantic::TopLevel::GenericClassType | Compiler::Semantic::TopLevel::GenericModuleType), Array(Compiler::Semantic::TopLevel::Type)
+- `src/compiler/types/instances.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#virtual_of' with type Compiler::Semantic::TopLevel::Type+
+- `src/compiler/types/intersect.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#instantiate_type' with types (Compiler::Semantic::TopLevel::GenericClassType | Compiler::Semantic::TopLevel::GenericModuleType), Array(Compiler::Semantic::TopLevel::Type)
+- `src/compiler/types/lookup.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#virtual_of' with type Compiler::Semantic::TopLevel::Type+
+- `src/compiler/types/merge.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#virtual_of' with type Compiler::Semantic::TopLevel::Type+
+- `src/compiler/types/rendering.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#virtual_of' with type Compiler::Semantic::TopLevel::Type+
+- `src/compiler/types/restrictions.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#virtual_of' with type Compiler::Semantic::TopLevel::Type+
+- `src/compiler/types/to_restriction.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#virtual_of' with type Compiler::Semantic::TopLevel::Type+
+- `src/compiler/types/types.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#merge_members' with type Array(Compiler::Semantic::TopLevel::Type)
+- `src/compiler/types/unification.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#virtual_of' with type Compiler::Semantic::TopLevel::Type+

@@ -1,0 +1,7 @@
+# An `{% if %}` condition is read where it is written: hosted refuses the undefined `nope` at 4:14, after the
+# two-byte "é", not at the start of the file.
+macro utf8_if_column
+  "é"; {% if nope %}1{% end %}
+end
+
+utf8_if_column

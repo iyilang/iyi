@@ -622,8 +622,9 @@ def thread_pointer(m : Module, builder : Builder, text : String) : Value
   builder.call_aux(CallAux.new(fn_type, CallConv::C, false, attrs), callee, [] of Value, "")
 end
 
-# Hosted `pure_asm` (preempt_checks.cr:480-489): a link-time constant of *global*'s, by asm with no effects.
-def pure_asm(m : Module, builder : Builder, text : String, global : Global) : Value
+# Hosted `pure_asm` (preempt_checks.cr:480-489): a link-time constant of *global*'s, by asm with no effects. A
+# thread-local class variable's offset is read the same way (class_var.iyi `thread_pointer_address`).
+pub def pure_asm(m : Module, builder : Builder, text : String, global : Global) : Value
   fn_type = m.types.func([m.types.ptr(0)] of IrType, m.types.int64)
   callee = builder.inline_asm(fn_type, text, "=r,s", false, false, AsmDialect::Att)
   attrs = [Attribute.new("nounwind", 0_u64, nil, nil), Attribute.new("willreturn", 0_u64, nil, nil), Attribute.new("memory", 0_u64, "none", nil)] of Attribute

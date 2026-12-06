@@ -1,0 +1,22 @@
+# previous_def types the def its enclosing def redefined (hosted call.cr:1113-1141): the
+# private initialize that def calls with a receiver is refused, as hosted.
+class TcPrevNew
+  private def initialize(@a : Int32)
+  end
+
+  def a : Int32
+    @a
+  end
+
+  def self.new(x : Int32, y : Int32) : self
+    o = allocate
+    o.initialize(x + y)
+    o
+  end
+
+  def self.new(x : Int32, y : Int32) : self
+    previous_def
+  end
+end
+
+puts TcPrevNew.new(1, 2).a

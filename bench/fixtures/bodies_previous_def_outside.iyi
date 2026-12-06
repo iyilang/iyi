@@ -1,0 +1,2 @@
+# previous_def outside a def is refused, as hosted (call.cr enclosing_def).
+puts previous_def

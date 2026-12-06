@@ -68,6 +68,13 @@ def planned(*files, base=None):
 
 print("== this tree, as CI plans it")
 
+for changed in ("spec/compiler/parser/parser_spec.cr", "spec/std/array_spec.cr",
+                "test/language/x_test.iyi", "test/README.md",
+                "bench/" + "spec_census" + ".py", "bench/spec_census.ceiling",
+                "crystal-upstream.lock"):
+    reason, jobs = planned(changed)
+    check(f"the spec census runs for {changed}", "iyi" in jobs, f"{reason}: {sorted(jobs)}")
+
 reason, jobs = planned("bench/std_tls_exercise.sh")
 check("a module exercise selects the jobs that run every sibling",
       {"std-siblings", "windows-std-siblings", "darwin-std-siblings"} <= jobs, f"{reason}: {sorted(jobs)}")

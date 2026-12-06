@@ -58,6 +58,7 @@ ALLOWED_PATHS: list[tuple[str, str]] = [
     # library: it is how a shard is bound for an iyi consumer to import. The
     # bench drives that binary and names it throughout.
     (r"^bench/bind_speed\.py$", "a bench that drives the compatibility binary"),
+    (r"^bench/spec_census\.py$", "compares examples against the original source names"),
     # crystal-metric's port: each note beside a changed line says what the
     # Crystal original does there, which is the other language by name.
     (r"^bench/metric/", "a port that compares itself with the Crystal program"),
@@ -111,6 +112,7 @@ ALLOWED_PATHS: list[tuple[str, str]] = [
 
 # Lines that name Crystal legitimately inside a file that is otherwise iyi's.
 ALLOWED_LINES: list[tuple[str, str]] = [
+    (r"crystal-upstream\.lock", "the upstream source lock tested by the CI planner"),
     (r"--crystal", "the compatibility mode's own flag"),
     (r"Crystal library effects are not classified", "stale testing refusal reason for crystal compatibility mode"),
     (r"shared Crystal entrypoint for stale gates|native Crystal launcher", "the Crystal launcher (bin/crystal) a stale gate or spec must start, named as the program it runs"),

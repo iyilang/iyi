@@ -251,6 +251,15 @@ jobs:
           path: .build
       - run: chmod +x .build/crystal
 
+      - name: Count iyi-authored specs
+        run: |
+          pin="$(python3 bench/spec_census.py --pin)"
+          if ! git cat-file -e "$pin^{commit}" 2>/dev/null; then
+            git -c safe.directory='*' fetch --depth=1 origin "$pin"
+          fi
+          python3 bench/spec_census.py
+          python3 bench/spec_census.py --prove
+
       # Caught by hand once already, on files this fork wrote. `samples` is
       # checked because the formatter knows iyi now: before that it refused
       # every `.iyi` file, so checking them would have checked nothing, and

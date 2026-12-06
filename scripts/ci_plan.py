@@ -80,6 +80,12 @@ FAST = ["build", "iyi", "stale-rg3", "compiler-specs", "stdlib-specs", "targets"
         "cross-objects", "cross-run", "windows-probe", "windows-collector",
         "windows-runtime", "docs", "vscode"]
 
+# The census reads these paths even when a pull request changes only docs.
+DIRECT_JOB_READS = {
+    "iyi": ("spec/*.cr", "test/*", "bench/spec_census.py",
+            "bench/spec_census.ceiling", "crystal-upstream.lock"),
+}
+
 # The self-host gates compile and check the compiler written in iyi
 # (`src/compiler/`), and the bench files and fixtures they read. A change to
 # any of those selects all four host jobs and the Linux oracle producer.
@@ -371,6 +377,8 @@ def plan(jobs, event, ref, files, bench, ci_jobs=None):
 
     code_files = [f for f in files if not is_doc(f)]
     selected = {"docs"}
+    selected |= {job for job, patterns in DIRECT_JOB_READS.items()
+                 if any(fnmatch.fnmatchcase(path, pattern) for path in files for pattern in patterns)}
     if ci_change:
         selected |= set(FAST) | ci_jobs
     if any(is_stale(f) for f in files):

@@ -129,7 +129,7 @@ def examples(text, private, public):
     return [line.strip() for line in text.splitlines() if pattern.match(line)]
 
 
-def census(pin, locked, prove=False):
+def census(pin, locked, control=None):
     upstream = pin_tree(pin)
     locked_specs = {path: entry for path, entry in locked.items()
                     if path.startswith("spec/") and path.endswith(".cr")}
@@ -141,7 +141,7 @@ def census(pin, locked, prove=False):
     overlap = tracked & locked_specs.keys()
     if overlap:
         raise ValueError(f"tracked path also in {LOCK.name}: {sorted(overlap)[0]}")
-    paths = sorted(tracked | locked_specs.keys())
+    paths = sorted(tracked | locked_specs.keys(), key=os.fsencode)
     renames = renamed_paths(pin, locked)
     source = {path: upstream.get(renames.get(path, path)) for path in paths}
     pinned = blobs({entry[1] for entry in source.values() if entry} |
@@ -149,14 +149,11 @@ def census(pin, locked, prove=False):
     texts = {path: (pinned[locked_specs[path][1]] if path in locked_specs else
                     (ROOT / path).read_text(encoding="utf-8", errors="replace"))
              for path in paths}
-    if prove:
-        target = next((path for path in paths if not path.startswith(LIBRARY)), None)
-        if target is None:
-            raise ValueError("no compiler-side spec for the control")
+    if control is not None:
         marker = 'it "__spec_census_control__" do'
-        while marker in texts[target]:
+        while marker in texts[control]:
             marker = marker.replace('" do', '_" do')
-        texts[target] += "\n" + marker + "\nend\n"
+        texts[control] += "\n" + marker + "\nend\n"
     public = {name for text in texts.values() for name, private in helpers(text).items() if not private}
     rows = []
     for path in paths:
@@ -191,14 +188,44 @@ def census(pin, locked, prove=False):
     return rows, compiler, library, named
 
 
-def judgment(compiler, ceiling):
-    if compiler > ceiling:
-        return (f"FAIL: compiler-side examples {compiler} exceed the ceiling {ceiling}. "
-                "A new example went into spec/ and belongs in an iyi test under test/.")
-    if compiler < ceiling:
-        return (f"LOWER THE CEILING: compiler-side examples fell from {ceiling} to {compiler}.\n"
-                f"Write this line into bench/spec_census.ceiling:\n{compiler}")
-    return None
+def read_ceiling():
+    text = CEILING.read_text(encoding="utf-8")
+    header = []
+    rows = {}
+    for line in text.splitlines():
+        if line.startswith("#") and not rows:
+            header.append(line)
+            continue
+        fields = line.split("\t")
+        if (len(fields) != 2 or not fields[0].startswith("spec/") or
+                not fields[0].endswith(".cr") or fields[0].startswith(LIBRARY) or
+                not re.fullmatch(r"[1-9][0-9]*", fields[1])):
+            raise ValueError(f"invalid ceiling row: {line}")
+        path, count = fields
+        if path in rows:
+            raise ValueError(f"duplicate ceiling row: {path}")
+        rows[path] = int(count)
+    if not header:
+        raise ValueError("the ceiling needs a comment header")
+    return header, rows, text
+
+
+def compiler_rows(rows):
+    return {path: count for path, _, count in rows if not path.startswith(LIBRARY)}
+
+
+def judgment(measured, ceiling):
+    differences = []
+    for path in sorted(measured.keys() | ceiling.keys(), key=os.fsencode):
+        if path not in ceiling:
+            differences.append(f"NO CEILING: {path}: {measured[path]}")
+        elif path not in measured:
+            differences.append(f"STALE ROW: {path}")
+        elif measured[path] > ceiling[path]:
+            differences.append(f"ABOVE CEILING: {path}: {ceiling[path]} -> {measured[path]}")
+        elif measured[path] < ceiling[path]:
+            differences.append(f"LOWER THE CEILING: {path}: {ceiling[path]} -> {measured[path]}")
+    return differences
 
 
 def main():
@@ -207,21 +234,32 @@ def main():
     choice.add_argument("--prove", action="store_true", help="add one example in memory and check it is caught")
     choice.add_argument("--pin", action="store_true", help="print the pin needed for the census")
     args = parser.parse_args()
+    write = os.environ.get("SPEC_CENSUS_WRITE") == "1"
+    if args.prove and write:
+        print("spec_census: --prove cannot be combined with SPEC_CENSUS_WRITE=1", file=sys.stderr)
+        return 1
     try:
         pin, locked = lock_inputs()
         if args.pin:
             print(pin)
             return 0
-        ceiling = int(CEILING.read_text(encoding="utf-8").strip())
-        rows, compiler, library, named = census(pin, locked, args.prove)
-        verdict = judgment(compiler, ceiling)
+        header, ceiling, original = read_ceiling()
+        rows, compiler, library, named = census(pin, locked)
+        measured = compiler_rows(rows)
         if args.prove:
-            if verdict and compiler > ceiling:
-                print("caught: " + verdict)
+            target = next((path for path in measured if path in ceiling), None)
+            if target is None:
+                print("NOT CAUGHT: no compiler-side example has a ceiling row")
+                return 1
+            control_rows, _, _, _ = census(pin, locked, control=target)
+            differences = judgment(compiler_rows(control_rows), ceiling)
+            expected = f"ABOVE CEILING: {target}: {ceiling[target]} -> {ceiling[target] + 1}"
+            if differences == [expected]:
+                print("caught: " + expected)
                 return 0
-            print("NOT CAUGHT: the added compiler-side example did not exceed the ceiling")
-            if verdict:
-                print(verdict)
+            print("NOT CAUGHT: the control did not produce exactly its ABOVE CEILING line")
+            for line in differences:
+                print(line)
             return 1
         for path, kind, count in rows:
             print(f"{path}\t{kind}\t{count}")
@@ -232,10 +270,23 @@ def main():
         if os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
                 summary.write(totals)
-        if verdict:
-            print(verdict)
-            return 1
-        return 0
+        differences = judgment(measured, ceiling)
+        if differences:
+            for line in differences:
+                print(line)
+            print("Tests of how an iyi program behaves belong in a *_test.iyi file run by iyi test, not in spec/.")
+            print("Unit specs of the compiler written in Crystal, or of Crystal mode, stay in spec/.")
+            print("After review, run SPEC_CENSUS_WRITE=1 python3 bench/spec_census.py and commit the rewritten rows.")
+        if write:
+            updated = "\n".join(header + [f"{path}\t{measured[path]}"
+                                for path in sorted(measured, key=os.fsencode)]) + "\n"
+            if updated != original:
+                CEILING.write_text(updated, encoding="utf-8")
+                print("Wrote bench/spec_census.ceiling.")
+            else:
+                print("Ceiling unchanged.")
+            return 0
+        return 1 if differences else 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"spec_census: {error}", file=sys.stderr)
         return 1

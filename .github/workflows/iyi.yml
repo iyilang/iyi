@@ -193,6 +193,15 @@ jobs:
       - name: The numbers the docs quote from a measurement
         run: python3 bench/measured_numbers.py
 
+      - name: Count iyi-authored specs
+        run: |
+          pin="$(python3 bench/spec_census.py --pin)"
+          if ! git cat-file -e "$pin^{commit}" 2>/dev/null; then
+            git -c safe.directory='*' fetch --depth=1 origin "$pin"
+          fi
+          python3 bench/spec_census.py
+          python3 bench/spec_census.py --prove
+
       # What a pull request is tested by is the planner's answer, and it was
       # checked by nothing: it credited a gate to the job a comment about it
       # sat in, and ran no module exercise a script finds by a glob. Here,
@@ -250,15 +259,6 @@ jobs:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
-
-      - name: Count iyi-authored specs
-        run: |
-          pin="$(python3 bench/spec_census.py --pin)"
-          if ! git cat-file -e "$pin^{commit}" 2>/dev/null; then
-            git -c safe.directory='*' fetch --depth=1 origin "$pin"
-          fi
-          python3 bench/spec_census.py
-          python3 bench/spec_census.py --prove
 
       # Caught by hand once already, on files this fork wrote. `samples` is
       # checked because the formatter knows iyi now: before that it refused

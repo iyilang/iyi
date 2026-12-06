@@ -1611,11 +1611,11 @@ prove_mutation "a declaration a loop types again counts as a second one" "$SEM_M
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "a declared local read before any assignment is looked up as a method" "$SEM_MAIN" \
-  "    if declared_local(node.name)
-      return refuse(node, \"read before assignment" \
-  "    if false && declared_local(node.name)
-      return refuse(node, \"read before assignment" \
+# visit(Var) refuses a declared local with no value on this path, and since 045d58371 its last line refuses every read
+# no local holds with the same words: disabling only the first refusal is an equivalent mutant, so both go.
+prove_mutation_all "a declared local read before any assignment is left untyped, not refused" "$SEM_MAIN" \
+  "refuse(node, \"read before assignment to local variable '#{node.name}'\")" \
+  "untyped(node, \"a variable no local holds\")" \
   -- check_err_text_diverge sem_err_local_unassigned.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

@@ -1,0 +1,17 @@
+module test/language/case_equality_test
+
+test "matches a range arm by inclusion" do
+  assert_eq true, (1..3) === 3
+  assert_eq false, (1...3) === 3
+  seen = [] of String
+  [5, 1].each do |x|
+    case x
+    when 0...1 then seen << "zero"
+    when 1..4 then seen << "low"
+    when 5..9 then seen << "high"
+    else            seen << "none"
+    end
+  end
+  assert_eq ["high", "low"], seen
+end
+

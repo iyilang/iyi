@@ -322,8 +322,8 @@ prove_mutation "a def's @[Raises] is dropped" "$REPO/src/compiler/semantic/top_l
 prove_mutation "a fun's @[Raises] is dropped" "$REPO/src/compiler/semantic/top_level.iyi" \
   'record.raises = true if annotation_type == @program.types["Raises"]' 'nil' -- cross_core_check lowens_invoke || status=1
 # A def still being emitted whose body already met a raising target is invoked inside a handler (lowcross_defer_cycle).
-prove_mutation "a def still being emitted is unsettled even after it met a raising target" "$REPO/src/compiler/lower/helpers.iyi" \
-  '    return low.raise_calls[name]? == 1 ? 1 : 2' '    return 2' -- cross_core_check lowcross_defer_cycle || status=1
+prove_mutation "a def still being emitted that already raises is called, not invoked, in a handler" "$REPO/src/compiler/lower/helpers.iyi" \
+  '    return low.raise_calls[name]? == 1 ? 1 : 2' '    return low.raise_calls[name]? == 1 ? 0 : 2' -- cross_core_check lowcross_defer_cycle || status=1
 # Each mark site of the hosted cleanup a call in a handler's body reads (lowcross_defer_marks).
 prove_mutation "a raising primitive does not mark its caller" "$REPO/src/compiler/lower/call.iyi" \
   'note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)' 'nil' -- cross_core_check lowcross_defer_marks || status=1

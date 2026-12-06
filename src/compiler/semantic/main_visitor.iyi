@@ -6015,17 +6015,28 @@ pub class MainVisitor < TypeNodeHost
     # type the body is already the fixpoint; otherwise it settles below, from the body's type, as an
     # undeclared cycle does.
     declared_contract : Type? = nil
+    contract_retype = false
     if !recursive_frame.answers.empty? && !recursive_frame.cyclic
-      if (rt = target_def.return_type) && (first = body_type)
+      if rt = target_def.return_type
         contract = return_contract(rt, contract_owner, target_def)
-        if return_fits?(first, contract)
-          answered = retained_return(first, contract)
-          if recursive_frame.answers.any? { |read| read.full_name != answered.full_name }
-            declared_contract = contract
-            body_type = answered
-            recursive_frame.cyclic = true
-            @speculation.depth = @speculation.depth + 1
+        if first = body_type
+          if return_fits?(first, contract)
+            answered = retained_return(first, contract)
+            if recursive_frame.answers.any? { |read| read.full_name != answered.full_name }
+              declared_contract = contract
+              body_type = answered
+              recursive_frame.cyclic = true
+              @speculation.depth = @speculation.depth + 1
+            end
           end
+        elsif recursive_frame.answers.any? { |read| read.full_name != contract.full_name }
+          # A body the port cannot type (an untyped `return` value, which hosted's bindings skip) leaves the
+          # def its declared type below, so a call that read the values returned so far would name another
+          # instance: the body is typed once more with every recursive call reading the declared type.
+          declared_contract = contract
+          body_type = contract
+          recursive_frame.cyclic = true
+          contract_retype = true
         end
       end
     end
@@ -6034,8 +6045,8 @@ pub class MainVisitor < TypeNodeHost
       # bindings.cr propagates the inferred type to dependent calls. Revisit
       # against growing estimates rather than retaining the seed's bindings.
       estimate = body_type
-      settled = false
-      commit_pass = false
+      settled = contract_retype
+      commit_pass = contract_retype
       passes = 0
       committed = false
       recursive_frame.estimating = true
@@ -6095,7 +6106,7 @@ pub class MainVisitor < TypeNodeHost
         if commit_pass
           committed = true
           body_type = next_type
-          unless next_type && next_type.full_name == assumed.full_name
+          unless contract_retype || (next_type && next_type.full_name == assumed.full_name)
             recursive_error = "recursive return type of '#{target_def.name}' changed in the final pass"
           end
           break
@@ -6128,11 +6139,16 @@ pub class MainVisitor < TypeNodeHost
       @speculation.recursive_cache_writes.truncate(0, 0)
       @speculation.recursive_seeds.clear
     elsif !recursive_frame.answers.empty? && recursive_error.nil?
-      # An enclosing frame's next pass drops this instance from the cache and types it again.
-      if (k = cache_key) && (rt = target_def.return_type) && (settled_type = body_type)
+      # An enclosing frame's next pass drops this instance from the cache and types it again. A body
+      # the port cannot type settles at the declared type (see contract_retype).
+      if (k = cache_key) && (rt = target_def.return_type)
         seed_contract = return_contract(rt, contract_owner, target_def)
-        if return_fits?(settled_type, seed_contract)
-          @speculation.recursive_seeds[k] = retained_return(settled_type, seed_contract)
+        if settled_type = body_type
+          if return_fits?(settled_type, seed_contract)
+            @speculation.recursive_seeds[k] = retained_return(settled_type, seed_contract)
+          end
+        else
+          @speculation.recursive_seeds[k] = seed_contract
         end
       end
     end

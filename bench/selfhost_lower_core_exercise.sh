@@ -527,6 +527,7 @@ hosted_names_check() { # hosted_names_check TAG FIXTURE
 }
 recursive_declared_check() { hosted_names_check recursive-declared lower_recursive_declared_return; }
 recursive_flow_check() { hosted_names_check recursive-flow lower_recursive_declared_flow; }
+recursive_untyped_check() { hosted_names_check recursive-untyped lower_recursive_untyped_return; }
 proc_union_name_check() { hosted_names_check proc-union-name lower_proc_union_name; }
 match_generic_arg_check() { hosted_names_check match-generic-arg lower_match_generic_virtual_arg; }
 inline_decided_check() { hosted_names_check inline-decided lower_inline_decided_is_a; }
@@ -534,8 +535,8 @@ echo "== 2c2b. Hosted's return types and names: recursive declared defs, a proc 
 if recursive_declared_check; then
   echo "  lower_recursive_declared_return: parse_if and parse_after are :If, depth stays at the declared Node+"
   prove_mutation "a recursive call keeps the declared type after the body is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '          if recursive_frame.answers.any? { |read| read.full_name != answered.full_name }' \
-    '          if false' -- recursive_declared_check || status=1
+    '            if recursive_frame.answers.any? { |read| read.full_name != answered.full_name }' \
+    '            if false' -- recursive_declared_check || status=1
   prove_mutation "a declared def reached again reads its cached declared type and is not retyped" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '              answer = recursive_answer(frame, k, instance)' \
     '              answer = nil' -- recursive_declared_check || status=1
@@ -552,6 +553,16 @@ if recursive_flow_check; then
 else
   echo "FAIL: recursive declared flow fixture differs from hosted"
   awk 'NR<=12' "$WORK/recursive-flow.err" "$WORK/recursive-flow.out" "$WORK/recursive-flow.build.log"
+  status=1
+fi
+if recursive_untyped_check; then
+  echo "  lower_recursive_untyped_return: bound:(Err | Ty+), union:(A | Err), from the declared type of an untypeable body"
+  prove_mutation "a call that read the values returned so far keeps them although the body settles at its declared type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        elsif recursive_frame.answers.any? { |read| read.full_name != contract.full_name }' \
+    '        elsif false' -- recursive_untyped_check || status=1
+else
+  echo "FAIL: recursive untyped return fixture differs from hosted"
+  awk 'NR<=12' "$WORK/recursive-untyped.err" "$WORK/recursive-untyped.out" "$WORK/recursive-untyped.build.log"
   status=1
 fi
 if proc_union_name_check; then

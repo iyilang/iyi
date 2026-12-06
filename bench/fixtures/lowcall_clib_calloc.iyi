@@ -1,0 +1,25 @@
+# calloc's memory reads as zero, and free takes it back. Linux links calloc from the x86_64 C subset, Windows imports
+# ucrtbase's.
+struct Cell
+  def initialize(@a : Int64, @b : Int64)
+  end
+
+  def a : Int64
+    @a
+  end
+
+  def b : Int64
+    @b
+  end
+end
+
+lib LibC
+  fun calloc(count : UInt64, size : UInt64) : Void*
+  fun free(ptr : Void*) : Void
+  fun exit(status : Int32) : NoReturn
+end
+
+p = LibC.calloc(4_u64, 16_u64).as(Pointer(Cell))
+zero = p.value.a == 0_i64 && p.value.b == 0_i64
+LibC.free(p.as(Void*))
+LibC.exit(zero ? 42 : 1)

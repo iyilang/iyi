@@ -1,0 +1,28 @@
+# realloc keeps what the block held when it grows it. Linux links realloc from the x86_64 C subset, Windows imports
+# ucrtbase's.
+struct Cell
+  def initialize(@a : Int64, @b : Int64)
+  end
+
+  def a : Int64
+    @a
+  end
+
+  def b : Int64
+    @b
+  end
+end
+
+lib LibC
+  fun malloc(size : UInt64) : Void*
+  fun realloc(ptr : Void*, size : UInt64) : Void*
+  fun free(ptr : Void*) : Void
+  fun exit(status : Int32) : NoReturn
+end
+
+p = LibC.malloc(16_u64).as(Pointer(Cell))
+p.value = Cell.new(5_i64, 37_i64)
+q = LibC.realloc(p.as(Void*), 65536_u64).as(Pointer(Cell))
+kept = q.value
+LibC.free(q.as(Void*))
+LibC.exit(kept.a == 5_i64 && kept.b == 37_i64 ? 42 : 1)

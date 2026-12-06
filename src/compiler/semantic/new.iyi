@@ -146,8 +146,10 @@ pub def expand_new_default_arguments(definition : Def, given : Int32, named_args
       args << Arg.new("$named_#{index + 1}", nil, restriction, named_arg.name)
     end
   end
+  # Hosted new.cr:325-329: only a captured block parameter is forwarded; one the initialize never reads is
+  # yielded to (block_arity), so the initialize's own restriction types the block.
   block_arg : Arg? = nil
-  if ba = definition.block_arg
+  if (ba = definition.block_arg) && definition.uses_block_arg
     block_arg = ba.clone.as(Arg)
   end
   expansion = Def.new(name, args, Nop.new, nil, block_arg, nil, false, false, forward_index, nil, nil, definition.uses_block_arg)
@@ -329,9 +331,9 @@ pub def define_default_new_single(program : SemanticProgram, type : ModuleType) 
     made.location = init.location
     made.splat_index = init.splat_index
     made.double_splat = init.double_splat
-    made.block_arg = init.block_arg
     # Hosted new.cr 144-148: a captured block (`&source : -> String?` read in the body) is forwarded
-    # as captured, so the `new` binds `source` as its own block argument.
+    # as captured, so the `new` binds `source` as its own block argument; one never read is yielded to.
+    made.block_arg = init.block_arg if init.uses_block_arg?
     made.uses_block_arg = init.uses_block_arg?
     # Hosted expand_new_signature_from_initialize (new.cr 130-142): the initialize's free variables
     # and annotations.

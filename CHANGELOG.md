@@ -893,6 +893,19 @@
   `pipeline_unyielded_block`, `pipeline_unread_typed_block` and their
   broken copies (pipeline sections 4i, 4i-c).
 
+- **A captured `&block` can be forwarded, and an initialize may leave its
+  typed block parameter unread.** `def outer(&block); f(&block); end` and
+  `initialize(&block : Int32 -> Int32)` with a body that never reads it
+  were refused with "undefined local variable or method 'block'". An
+  untyped captured block is now a proc of no arguments returning nil, as
+  on hosted, and the generated `new` yields to a block its initialize never
+  reads instead of forwarding it. A captured block parameter written with
+  inputs and no output (`&block : Int32 ->`) returns nil where the port
+  returned the block's value, and a block naming more parameters than the
+  inputs is refused ("wrong number of block parameters (given 2, expected
+  1)") where the port built it. Fixtures: `pipeline_block_forward` and its
+  broken copies (pipeline sections 4i, 4i-c).
+
 - **A local's declared type may hold `typeof`.** `y : typeof(x) = 2` and
   `z : Array(typeof(u)) = ...` were "undefined constant typeof(x)"; the
   declared type is now typed where the declaration stands, as hosted types

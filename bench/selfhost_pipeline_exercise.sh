@@ -1158,6 +1158,7 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
               "pipeline_macro_type_path:macro_type_path:undefined constant A::B" \
               "pipeline_unyielded_block:unyielded_block:'plain' is not expected to be invoked with a block, but a block was given" \
               "pipeline_unread_typed_block:unread_typed_block:expected block to return Bool, not String" \
+              "pipeline_block_forward:block_forward:wrong number of block parameters (given 1, expected 0)" \
               "pipeline_typeof_declaration:typeof_declaration:undefined local variable or method 'nope' for top-level"; do
   fixture="${triple%%:*}"
   rest="${triple#*:}"
@@ -1299,18 +1300,22 @@ prove_mutation "a type body's class variable initializer is checked as an assign
   '    return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && @current_def.nil?' '    return false if false' -- \
   builds_mutation_check pipeline_self_assign_type_body "expression has no effect" || status=1
 
-echo "== 4i-c. Blocks never yielded, typed block parameters never read, a block given to a def that takes none or none to one that needs it, typeof in a declared type"
-# Section 4i runs pipeline_unyielded_block, pipeline_unread_typed_block and pipeline_typeof_declaration and refuses
-# their broken copies. The other shapes below are refused by both: a typed block parameter never read still types
-# the block's body, its writes and a forwarded `&proc`; a call without a block to a def that needs one; a block
-# given to a def whose `_by` sibling is the block form, named in the refusal. Each mutation below undoes one part:
-# the port then refuses a program hosted builds, builds one hosted refuses, or refuses the broken copy in other
-# words than hosted's.
+echo "== 4i-c. Blocks never yielded, typed block parameters never read, captured blocks forwarded, a block given to a def that takes none or none to one that needs it, typeof in a declared type"
+# Section 4i runs pipeline_unyielded_block, pipeline_unread_typed_block, pipeline_block_forward and
+# pipeline_typeof_declaration and refuses their broken copies. The other shapes below are refused by both: a typed
+# block parameter never read still types the block's body, its writes and a forwarded `&proc`; a call without a
+# block to a def that needs one; a block given to a def whose `_by` sibling is the block form, named in the
+# refusal; a captured block naming more parameters than its inputs; a generated `new` whose initialize never reads
+# its typed block parameter, given a block of the wrong result. Each mutation below undoes one part: the port then
+# refuses a program hosted builds, builds one hosted refuses, or refuses the broken copy in other words than
+# hosted's.
 for pair in "unread_typed_block_body:undefined method 'zork' for Int32" \
             "unread_typed_block_write:expected argument #1 to 'only' to be Int32, not (Int32 | String)" \
             "unread_typed_block_proc:no overload matches 'Proc(String, String)#call' with type Int32" \
             "unyielded_block_missing:'need' is expected to be invoked with a block, but no block was given" \
-            "unyielded_block_by:\`rank_by\` is the block form"; do
+            "unyielded_block_by:\`rank_by\` is the block form" \
+            "block_forward_arity:wrong number of block parameters (given 2, expected 1)" \
+            "block_forward_new:expected block to return Int32, not String"; do
   bad="pipeline_${pair%%:*}_broken"
   expected="${pair#*:}"
   if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
@@ -1374,6 +1379,29 @@ prove_mutation "a block made from a forwarded proc is not typed against an unrea
 prove_mutation "a typeof in a local's declared type is looked up as a constant" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if node.var.is_a?(Var) && TypeOfFinder.within?(node.declared_type)' '    if false' -- \
   builds_mutation_check pipeline_typeof_declaration "undefined constant typeof(x)" || status=1
+FORWARD_REFUSED="undefined local variable or method 'block'"
+prove_mutation "an untyped captured block parameter is not typed as a proc" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          if restriction = ba.restriction || ProcNotation.new' '          if restriction = ba.restriction' -- \
+  builds_mutation_check pipeline_block_forward "$FORWARD_REFUSED" || status=1
+prove_mutation "a captured block parameter with no output returns the block's value" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                    resolved_output = @program.nil_type if notation.output.nil?' '                    resolved_output = nil' -- \
+  builds_mutation_check pipeline_block_forward "only_nil" || status=1
+prove_mutation "a captured block may name more parameters than its inputs" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                if blk.args.size > input_types.size && !unpacks' '                if false' -- \
+  refuses_with_mutation_check pipeline_block_forward_arity_broken "wrong number of block parameters (given 2, expected 1)" || status=1
+prove_mutation "a generated new forwards an unread typed block parameter" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      new_def.block_arg = node.block_arg if node.uses_block_arg?' '      new_def.block_arg = node.block_arg' -- \
+  builds_mutation_check pipeline_block_forward "$FORWARD_REFUSED" || status=1
+prove_mutation "a generic class's generated new forwards an unread typed block parameter" \
+  "$REPO/src/compiler/semantic/new.iyi" \
+  '    made.block_arg = init.block_arg if init.uses_block_arg?' '    made.block_arg = init.block_arg' -- \
+  builds_mutation_check pipeline_block_forward "$FORWARD_REFUSED" || status=1
+prove_mutation "a new that leaves a default out forwards an unread typed block parameter" \
+  "$REPO/src/compiler/semantic/new.iyi" \
+  '  if (ba = definition.block_arg) && definition.uses_block_arg' '  if ba = definition.block_arg' -- \
+  builds_mutation_check pipeline_block_forward "$FORWARD_REFUSED" || status=1
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,

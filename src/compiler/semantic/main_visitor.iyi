@@ -5765,7 +5765,9 @@ pub class MainVisitor < TypeNodeHost
     if target_def.uses_block_arg?
       if blk = block
         if ba = target_def.block_arg
-          if restriction = ba.restriction
+          # Hosted match_block_arg (call.cr 1330-1420): an untyped `&block` the body reads is typed as `&block : ->`,
+          # a proc of no arguments returning nil.
+          if restriction = ba.restriction || ProcNotation.new
             if restriction.is_a?(ProcNotation)
               notation = restriction.as(ProcNotation)
               input_types = [] of Type
@@ -5816,6 +5818,13 @@ pub class MainVisitor < TypeNodeHost
                   end
                 end
               else
+                # Hosted call.cr 1394-1408: a block may not name more parameters than the block parameter's inputs
+                # (a lone tuple input unpacks into several, which this path does not port).
+                unpacks = input_types.size == 1 && input_types[0].is_a?(TupleInstanceType)
+                if blk.args.size > input_types.size && !unpacks
+                  refuse(blk, "wrong number of block parameters (given #{blk.args.size}, expected #{input_types.size})")
+                  return nil
+                end
                 saved_vars = @vars
                 saved_type = @current_type
                 saved_imports = @program.current_imports
@@ -5930,8 +5939,10 @@ pub class MainVisitor < TypeNodeHost
                   else
                     # Hosted call.cr:1424-1446 leaves a captured wildcard or
                     # absent output unbound; FixMissingTypes:66-75 gives the
-                    # Block NoReturn, while the Proc keeps its body's type.
+                    # Block NoReturn. The Proc keeps its body's type under a
+                    # wildcard; with no output written it returns nil (force_nil, call.cr:1420).
                     set_type(blk, @program.no_return_type)
+                    resolved_output = @program.nil_type if notation.output.nil?
                   end
                   result_type = resolved_output || bt
                   literal = ProcLiteral.new(literal_def)

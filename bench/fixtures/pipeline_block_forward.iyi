@@ -1,0 +1,79 @@
+# A block parameter the body reads is captured: hosted's match_block_arg makes the block a proc (call.cr
+# 1330-1420), and an untyped `&block` makes one of no arguments returning nil, as `&block : ->` does; a written
+# input with no output also returns nil (force_nil). Such a proc forwarded as `&block` reaches a def that drops
+# its block, one that yields and one that calls it. The `new` of an initialize whose typed block parameter is
+# never read yields to the block (hosted new.cr 144-148, 325-329) rather than forwarding a parameter it never
+# bound: a plain class, a generic one and a call that leaves a default out. pipeline_block_forward_broken gives an
+# untyped captured block a parameter. The port refused each of these with "undefined local variable or method
+# 'block'", and returned the block's value from a proc of no output.
+def takes(&block) : Int32
+  1
+end
+
+def yields_one
+  yield
+end
+
+def calls(&block)
+  block.call
+end
+
+def outer_takes(&block) : Int32
+  takes(&block)
+end
+
+def outer_yields(&block)
+  yields_one(&block)
+end
+
+def outer_calls(&block)
+  calls(&block)
+end
+
+def no_output(&block : Int32 ->)
+  block
+end
+
+def only_nil(v : Nil) : String
+  "nil"
+end
+
+class Counter
+  def initialize(&block : Int32 -> Int32)
+    @n = 1
+  end
+
+  def n
+    @n
+  end
+end
+
+class Box(T)
+  def initialize(&block : T -> T)
+    @n = 2
+  end
+
+  def n
+    @n
+  end
+end
+
+class Defaulted
+  def initialize(x = 3, &block : Int32 -> Int32)
+    @n = x
+  end
+
+  def n
+    @n
+  end
+end
+
+puts outer_takes { 2 }
+puts outer_yields { 3 }.nil?
+puts outer_calls { 4 }.nil?
+pr = no_output { |a| a + 1 }
+puts only_nil(pr.call(2))
+puts Counter.new { |a| a * 2 }.n
+puts Box(Int32).new { |a| a }.n
+puts Defaulted.new { |a| a }.n
+puts Defaulted.new(5) { |a| a }.n

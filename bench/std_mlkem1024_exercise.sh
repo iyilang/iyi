@@ -74,11 +74,15 @@ echo "== beside Python's cryptography"
 if [ -z "$PY" ] || ! "$PY" -c 'from cryptography.hazmat.primitives.asymmetric import mlkem; mlkem.MLKEM1024PrivateKey' >/dev/null 2>&1; then
   echo "  skipped: no Python with a cryptography that has ML-KEM-1024"
 else
-  "$PY" - "$IYI" "$PROGRAM" <<'PY' || status=1
+  # The oracle is built once and run as a program: a native Windows Python cannot
+  # start bin/iyi, which is a shell script there.
+  "$IYI" build -o "$WORK/oracle" "$PROGRAM" >"$WORK/oracle-build.out" 2>&1 || { cat "$WORK/oracle-build.out"; status=1; }
+  "$PY" - "$WORK/oracle" <<'PY' || status=1
 import os, subprocess, sys
 from cryptography.hazmat.primitives.asymmetric import mlkem
 
-iyi, program = sys.argv[1], sys.argv[2]
+oracle_bin = sys.argv[1]
+oracle_bin += ".exe" if not os.path.exists(oracle_bin) and os.path.exists(oracle_bin + ".exe") else ""
 requests, expect = [], []
 for n in range(6):
     seed = os.urandom(64)
@@ -96,7 +100,7 @@ for n in range(6):
     shared, ciphertext = key.public_key().encapsulate()
     requests.append(f"g {seed.hex()}")
     expect.append(("gd", shared, ciphertext))
-out = subprocess.run([iyi, "run", program, "--", "oracle"], input="\n".join(requests) + "\n",
+out = subprocess.run([oracle_bin, "oracle"], input="\n".join(requests) + "\n",
                      capture_output=True, text=True)
 if out.returncode != 0:
     print(out.stderr)
@@ -126,7 +130,7 @@ for dk, c, k in follow:
     bad[100] ^= 1
     reqs.append(f"d {dk} {c.hex()}")
     reqs.append(f"d {dk} {bytes(bad).hex()}")
-out = subprocess.run([iyi, "run", program, "--", "oracle"], input="\n".join(reqs) + "\n",
+out = subprocess.run([oracle_bin, "oracle"], input="\n".join(reqs) + "\n",
                      capture_output=True, text=True)
 answers = out.stdout.strip().split("\n")
 # The seeds of the second pass are the keys' own: cryptography's key for the

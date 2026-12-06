@@ -548,9 +548,11 @@ while IFS=$'\t' read -r rel expected message; do
   }
 done < "$TYPECHECK_NAMED"
 # The functions of the defs previous_def reaches: one ' after the name per later def (codegen/ast.cr:36-40), as
-# hosted's IR defines them for the allowed fixture.
+# hosted's IR defines them for the allowed fixture. An MSVC target escapes a symbol's punctuation as `.XX.` (`*` is
+# `.2A.`, `'` is `.27.`) and leaves it unquoted, so names are read back unescaped and quoted before matching.
 previous_def_names() {
-  grep -o "define [^@]*@\"[^\"]*'[^\"]*\"" "$1" | sed 's/.*@//' | LC_ALL=C sort -u
+  perl -ne 'next unless /define [^@]*@(?:"([^"]*)"|([^\s(]+))/; my $n = defined $1 ? $1 : $2;
+    $n =~ s/\.([0-9A-F]{2})\./chr hex $1/ge; print "\"$n\"\n" if $n =~ /\x27/' "$1" | LC_ALL=C sort -u
 }
 TYPECHECK_HOSTED_NAMES="$WORK/typecheck_previous.hosted"
 if "$IYI" build --emit llvm-ir --no-debug -o "$(native_path "$WORK/typecheck_hosted")" \

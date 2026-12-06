@@ -4,7 +4,7 @@
 # (bench/selfhost_pipeline_exercise.sh, 4k). The prelude's pointer instances are numbered in the order hosted's
 # declarations walk (TypeDeclarationVisitor) makes them, one written type after another in source order: float.iyi's
 # `@limbs : Pointer(UInt64)`, hash.iyi's `@index : Pointer(Int32)` and `@gone : Pointer(Bool)`, then the funs of the
-# concurrency lib with their `Void*`.
+# concurrency lib with their `Void*`. A named tuple's `.class` is its own metaclass, as any generic instance's.
 class Shape
 end
 
@@ -48,3 +48,6 @@ puts Pointer(UInt64).null.crystal_type_id
 puts Pointer(Int32).null.crystal_type_id
 puts Pointer(Bool).null.crystal_type_id
 puts Pointer(Void).null.crystal_type_id
+puts named.class.crystal_type_id
+puts named.class == NamedTuple(a: Int32, b: Char)
+puts({x: 1}.class.crystal_type_id)

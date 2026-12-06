@@ -1877,14 +1877,12 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
+    # Hosted `node.type = scope.metaclass`: a virtual scope's virtual metaclass, a module type's metaclass, and a
+    # generic instance's own (a tuple, a named tuple, `Box(Int32)`).
     if node.name == "class"
       if sc = @scope
-        if sc.is_a?(VirtualType)
-          set_type(node, sc.as(VirtualType).metaclass)
-          return false
-        end
-        if sc.is_a?(ModuleType)
-          set_type(node, sc.as(ModuleType).metaclass)
+        if meta = type_node_metaclass(sc)
+          set_type(node, meta)
           return false
         end
       end

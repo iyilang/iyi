@@ -1896,6 +1896,16 @@ if [ "$prelude_ids_baseline" -eq 1 ]; then
     '    @type_declaration_sites << TypeDeclarationSite.new(owner, @current_imports, types, result)' \
     '    nil' \
     -- prelude_ids_mutation || status=1
+  # `.class` on a named tuple is the metaclass of its instance (hosted scope.metaclass): typed as a module type's only,
+  # the primitive has no type and the program is refused; lowered as the generic's, it prints NamedTuple's id.
+  prove_mutation "a generic instance's class primitive is typed only for a module type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        if meta = type_node_metaclass(sc)' \
+    '        if (meta = type_node_metaclass(sc)) && !sc.is_a?(GenericInstanceType)' \
+    -- prelude_ids_mutation || status=1
+  prove_mutation "a generic instance's class primitive is lowered to its generic's metaclass" "$REPO/src/compiler/lower/primitives.iyi" \
+    '      meta = t1.is_a?(GenericClassInstanceType) ? t1.as(GenericClassInstanceType).metaclass : TypeUnification.metaclass_of(t1)' \
+    '      meta = t1.is_a?(GenericClassInstanceType) ? TypeUnification.metaclass_of(t1.as(GenericClassInstanceType).generic_type) : TypeUnification.metaclass_of(t1)' \
+    -- prelude_ids_mutation || status=1
 fi
 if [ "$pointer_baseline" -eq 1 ]; then
   prove_mutation "a proc pointer's call is not placed at the pointer" "$REPO/src/compiler/semantic/literal_expander.iyi" \

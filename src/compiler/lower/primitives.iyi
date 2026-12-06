@@ -238,7 +238,8 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
       tid = type_id_of_value(low, obj || node, recv, t1)
       low.last = primitive_metaclass_id(low, tid)
     else
-      meta = TypeUnification.metaclass_of(t1)
+      # Hosted type_id(type.metaclass): a generic instance (a tuple, a named tuple) has its own metaclass.
+      meta = t1.is_a?(GenericClassInstanceType) ? t1.as(GenericClassInstanceType).metaclass : TypeUnification.metaclass_of(t1)
       raise "BUG: no metaclass for #{t1.full_name}" if meta.nil?
       low.last = type_id_value(low, meta.as(Type))
     end

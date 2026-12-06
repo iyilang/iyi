@@ -230,12 +230,16 @@ flag_printed() {
   [ "$(run_program "$dir/probe" "$dir")" = 0 ] || return 1
   cat "$dir/stdout"
 }
-for spec in 'plain:false' 'o0:false' 'o3:false' 'release:true'; do
+# The flag follows the hosted compiler's rule (`-O 3` in a single module, which `--release` asks for), not the flag
+# typed: a later -O0 clears it, and -O3 before --release sets it.
+for spec in 'plain:false' 'o0:false' 'o3:false' 'release:true' 'release-o0:false' 'o3-release:true'; do
   flag_args=()
   case "${spec%%:*}" in
     o0) flag_args=(-O0) ;;
     o3) flag_args=(-O3) ;;
     release) flag_args=(--release) ;;
+    release-o0) flag_args=(--release -O0) ;;
+    o3-release) flag_args=(-O3 --release) ;;
   esac
   printed="$(flag_printed "$TOOL" "$WORK/flag/${spec%%:*}" ${flag_args[@]+"${flag_args[@]}"})" || printed='(the program was not built or did not exit 0)'
   if [ "$printed" != "release flag: ${spec##*:}" ]; then
@@ -243,6 +247,28 @@ for spec in 'plain:false' 'o0:false' 'o3:false' 'release:true'; do
     cat "$WORK/flag/${spec%%:*}/build.log" 2>/dev/null
   else
     echo "  the release flag, built ${spec%%:*}: $printed"
+  fi
+done
+# Stage one's `iyi build` reads -O and --single-module apart, in either order, as the hosted compiler does.
+for spec in 'release-o0:false' 'o3-single:true' 'single-o3:true'; do
+  flag_args=()
+  case "${spec%%:*}" in
+    release-o0) flag_args=(--release -O 0) ;;
+    o3-single) flag_args=(-O 3 --single-module) ;;
+    single-o3) flag_args=(--single-module -O 3) ;;
+  esac
+  dir="$WORK/flag/stage1-${spec%%:*}"
+  mkdir -p "$dir" && rm -f "$dir/probe"
+  printed='(the program was not built or did not exit 0)'
+  if "$STAGE1" build -o "$dir/probe" "${flag_args[@]}" "$FLAG_FIXTURE" >"$dir/build.log" 2>&1 &&
+     [ "$(run_program "$dir/probe" "$dir")" = 0 ]; then
+    printed="$(cat "$dir/stdout")"
+  fi
+  if [ "$printed" != "release flag: ${spec##*:}" ]; then
+    fail "stage one's ${spec%%:*} build of the program that reads the release flag printed '$printed'; expected 'release flag: ${spec##*:}'"
+    cat "$dir/build.log" 2>/dev/null
+  else
+    echo "  the release flag, stage one built ${spec%%:*}: $printed"
   fi
 done
 
@@ -447,7 +473,7 @@ prove_mutation 'the tool takes a tier flag on an IR input' "$TOOL_SRC" \
   '    fail("#{tier_flag} optimizes a source program, and #{input} is already IR") if !tier_flag.empty? && !input.ends_with?(".iyi")' \
   '    fail("#{tier_flag} optimizes a source program, and #{input} is already IR") if false' -- check_ir_tier_taken || fail 'mutation: the tool takes a tier flag on an IR input'
 prove_mutation 'the tool does not pass --release on as the flag' "$TOOL_SRC" \
-  '      config.release = release' \
+  '      config.release = opt_tier == OptTier::Release && single_module' \
   '      config.release = false' -- check_release_flag_unset || fail 'mutation: the tool does not pass --release on as the flag'
 
 echo '== 6. the release tier compiles the compiler'

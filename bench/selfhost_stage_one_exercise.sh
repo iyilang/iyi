@@ -523,17 +523,23 @@ check_accepted_options() {
     cmp -s "$WORK/empty.expected" "$WORK/native.stdout"
 }
 
-# `--release` sets the `release` compile-time flag, as the hosted compiler's does, and a tier named by -O 3 alone
-# leaves it unset, as the hosted compiler leaves it. The program is bench/native_release_exercise.sh's twin, which
-# holds the hosted compiler's answer on macOS arm64; this holds stage one's on every host it builds for.
+# The `release` compile-time flag follows the hosted compiler's rule, `-O 3` in a single module: `--release` asks for
+# both and sets it, -O 3 alone leaves it unset, a later -O 0 clears it, and -O 3 with --single-module in either order
+# sets it. The program is bench/native_release_exercise.sh's twin, which holds the hosted compiler's answer on macOS
+# arm64; this holds stage one's on every host it builds for.
 check_release_flag() {
   local fixture="$REPO/bench/fixtures/native_release/f1_release_flag.iyi" spec want printed
   local -a flag_args
-  for spec in 'plain:false' 'o3:false' 'release:true'; do
+  for spec in 'plain:false' 'o3:false' 'release:true' 'release-o0:false' 'o3-single:true' 'single-o3:true'; do
     want="${spec##*:}"
     flag_args=()
-    [ "${spec%%:*}" = release ] && flag_args=(--release)
-    [ "${spec%%:*}" = o3 ] && flag_args=(-O 3)
+    case "${spec%%:*}" in
+      release) flag_args=(--release) ;;
+      o3) flag_args=(-O 3) ;;
+      release-o0) flag_args=(--release -O 0) ;;
+      o3-single) flag_args=(-O 3 --single-module) ;;
+      single-o3) flag_args=(--single-module -O 3) ;;
+    esac
     rm -f "$WORK/out/flag$EXE"
     invoke_stage1 build -o "$WORK/out/flag$EXE" ${flag_args[@]+"${flag_args[@]}"} "$fixture"
     [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
@@ -828,7 +834,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
   fi
   mutations_run=$((mutations_run + 1))
   if prove_mutation "--release does not set the release flag" "$REPO/src/compiler/command/execute.iyi" \
-    '    config.release = opts.release' '    config.release = false' \
+    '    config.release = opts.optimization_mode == "3" && opts.single_module' '    config.release = false' \
     -- check_release_flag_regresses; then
     mutations_caught=$((mutations_caught + 1))
   else

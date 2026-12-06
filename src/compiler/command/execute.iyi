@@ -165,7 +165,8 @@ pub class CommandExecutor
     loader.load_prelude = opts.prelude == "iyi/prelude"
     config = CompilerConfig.new(output, host_target)
     config.opt_tier = OptTier::Release if opts.optimization_mode == "3"
-    config.release = opts.release
+    # The hosted compiler's rule: `-O 3` in a single module, whichever flags asked for them (`--release` asks for both).
+    config.release = opts.optimization_mode == "3" && opts.single_module
     compiler = Compiler.new(config, loader)
     previous = File.info?(output)
     compiler.compile(opts.filenames[0])

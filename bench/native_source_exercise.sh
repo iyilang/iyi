@@ -13,7 +13,8 @@
 #      linker has its own gaps), which may only fall
 #   S  refused by the hosted compiler too: a shared refusal, not parity with the port. The port's refusal is held to the
 #      G rule (exit 1, no executable, an `iyi-compile-native:` line, or the hosted compiler's own refusal line, which the
-#      port prints in the hosted form for a refusal made before its phases); a port that fails it any other way is F
+#      port prints in the hosted form for a refusal made before its phases); a port that fails it any other way is F.
+#      Each is pinned with the port's line in bench/native_source_shared.pins, the same on every host, as a gap is
 #   P  the port accepts what the hosted compiler refuses: named in bench/native_source.ceiling, which may only fall
 #   F  failed: the port's run differs from the hosted build, or the port fails it in any other way than a named refusal
 #
@@ -199,6 +200,7 @@ f_failed=0
 : >"$WORK/p_measured.txt"
 : >"$WORK/g_measured.txt"
 : >"$WORK/u_measured.txt"
+: >"$WORK/s_measured.txt"
 # The hosted reference of a fixture the hosted source checker refuses for a C fun is built from a copy of EVERY fixture
 # with the same @[Unsafe] header, so each sibling module the fixture imports is marked too, and so is every file of each
 # directory a compile_* or cg_* fixture requires or imports from (`require "./<dir>/..."`, `import <dir>/...`, written
@@ -295,9 +297,10 @@ for f in "$FIX"/compile_*.iyi "$FIX"/cg_*.iyi; do
       p_accepts=$((p_accepts + 1))
       echo "$n $err" >>"$WORK/p_measured.txt"
       echo "   P port accepts what the hosted compiler refuses: $n: $err"
-    elif named_refusal "$n" "$err" >/dev/null; then
+    elif s_line=$(named_refusal "$n" "$err"); then
       s_shared=$((s_shared + 1))
-      echo "   S refused by the hosted compiler and the port: $n: $err"
+      echo "$n $s_line" >>"$WORK/s_measured.txt"
+      echo "   S refused by the hosted compiler and the port: $n: $s_line"
     else
       f_failed=$((f_failed + 1))
       echo "FAIL: $n: the hosted compiler refuses it, and the port fails it without a named refusal (exit $nat_rc; executable $([ -e "$nexe" ] && echo written || echo absent)); its log ends:"
@@ -337,17 +340,35 @@ if [ "$f_failed" -ne 0 ]; then status=1; fi
 echo "  Native source summary: $n_equal of $total run equal to the hosted compiler's build (native vs hosted); $g_gaps port gaps; $s_shared refused by the hosted compiler too; $p_accepts port accepts what the hosted compiler refuses (P); $f_failed failed; $marked_refs need the @[Unsafe] header in the hosted reference (U)"
 
 echo "== 3b. ceilings: a count may only fall (G: port gaps; P: the port accepts what the hosted compiler refuses; U: the hosted reference needs the @[Unsafe] header)"
+# changed_lines MEASURED LIST: a fixture LIST names that MEASURED gives another line for (paths compared with / as the
+# separator).
+changed_lines() {
+  awk 'NR == FNR { if (NF && $1 !~ /^#/) { gsub(/\\/, "/"); want[$1] = $0 }; next }
+    { line = $0; gsub(/\\/, "/", line) } ($1 in want) && want[$1] != line { print "   CHANGED " $0 "\n     (listed: " want[$1] ")" }' \
+    "$2" "$1"
+}
 G_CEILING="$REPO/bench/native_source_gaps.$HOST_ID.ceiling"
 check_ceiling "$WORK/g_measured.txt" "$G_CEILING" "G" || status=1
-# A listed gap must still be refused with the line the G ceiling gives (paths compared with / as the separator).
-g_changed=$(awk 'NR == FNR { if (NF && $1 !~ /^#/) { gsub(/\\/, "/"); want[$1] = $0 }; next }
-  { line = $0; gsub(/\\/, "/", line) } ($1 in want) && want[$1] != line { print "   CHANGED " $0 "\n     (ceiling: " want[$1] ")" }' \
-  "$G_CEILING" "$WORK/g_measured.txt")
+# A listed gap must still be refused with the line the G ceiling gives.
+g_changed=$(changed_lines "$WORK/g_measured.txt" "$G_CEILING")
 if [ -n "$g_changed" ]; then
   echo "$g_changed"
   echo "  FAIL: G: a listed gap is refused with another line than the ceiling's (above)"
   status=1
 fi
+# S: every shared refusal is pinned with the port's line, as a gap is, so a refusal that turns into another named line
+# (a `bodies: BUG:` line, say) is not counted as shared. The pins are the same on every host.
+S_PINS="$REPO/bench/native_source_shared.pins"
+s_new=$(awk 'NR == FNR { if (NF && $1 !~ /^#/) listed[$1] = 1; next } NF && !($1 in listed) { print "   NEW " $0 }' "$S_PINS" "$WORK/s_measured.txt")
+s_changed=$(changed_lines "$WORK/s_measured.txt" "$S_PINS")
+echo "  S: $(awk 'NF' "$WORK/s_measured.txt" | awk 'END { print NR }') measured, $(awk '!/^#/ && NF' "$S_PINS" | awk 'END { print NR }') in $(basename "$S_PINS")"
+if [ -n "$s_new$s_changed" ]; then
+  [ -n "$s_new" ] && echo "$s_new"
+  [ -n "$s_changed" ] && echo "$s_changed"
+  echo "  FAIL: S: a shared refusal the pins do not name, or one refused with another line than its pin (above)"
+  status=1
+fi
+awk 'NR == FNR { if (NF) seen[$1] = 1; next } !/^#/ && NF && !($1 in seen) { print "   ratchet: " $1 " is no longer a shared refusal; remove it from " FILENAME }' "$WORK/s_measured.txt" "$S_PINS"
 check_ceiling "$WORK/p_measured.txt" "$REPO/bench/native_source.ceiling" "P" || status=1
 check_ceiling "$WORK/u_measured.txt" "$REPO/bench/native_source_unsafe.ceiling" "U" || status=1
 if [ -n "${NATIVE_SOURCE_NO_SELFCHECK:-}" ]; then exit "$status"; fi
@@ -653,6 +674,26 @@ SH
         status=1
       fi
     done
+  fi
+  # A pinned shared refusal the port refuses by name, but with another line than its pin: counted as S without the pin,
+  # a refusal turned into a BUG line would pass. cg_raise is the pinned fixture.
+  if ! grep -q '^cg_raise ' "$REPO/bench/native_source_shared.pins"; then
+    echo "  FAIL: the S pin self-check needs cg_raise pinned in bench/native_source_shared.pins"
+    status=1
+  else
+    mkdir -p "$WORK/sharedfix2"
+    cp "$FIXTURES/cg_raise.iyi" "$WORK/sharedfix2/cg_raise.iyi"
+    printf '#!/bin/sh\necho "iyi-compile-native: bodies: BUG: node has no type" >&2\nexit 1\n' >"$WORK/shared-tool2"
+    chmod +x "$WORK/shared-tool2"
+    if NATIVE_SOURCE_FIXTURES="$WORK/sharedfix2" NATIVE_SOURCE_TOOL="$WORK/shared-tool2" NATIVE_SOURCE_NO_SELFCHECK=1 bash "$0" >"$WORK/sharedcheck2.log" 2>&1; then
+      echo "  FAIL: the gate exited 0 with a shared refusal refused by another line than its pin"
+      status=1
+    elif awk '/CHANGED cg_raise iyi-compile-native: bodies: BUG/ { found = 1 } END { exit !found }' "$WORK/sharedcheck2.log"; then
+      echo "  caught: cg_raise refused with another line than its pin"
+    else
+      echo "  FAIL: the gate failed, but not on the changed shared refusal line"
+      status=1
+    fi
   fi
 fi
 

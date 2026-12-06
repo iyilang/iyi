@@ -14,8 +14,8 @@ import compiler/ir/values::{Value}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/lower/pending::{refuse_port}
 import compiler/ir/types::{IrType}
-import compiler/lower/context::{Lowerer}
-import compiler/syntax/ast::{ASTNode, Call, Cast, ClassDef, Def, FunDef, ModuleDef, NilableCast, Primitive, ProcLiteral}
+import compiler/lower/context::{Lowerer, MarkDecision, MarkEvent, MarkRecord, MarkStep}
+import compiler/syntax/ast::{ASTNode, Call, Cast, ClassDef, Def, FunDef, ModuleDef, NilableCast, Path, Primitive, ProcLiteral}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{LibFun, NoReturnType}
@@ -236,17 +236,33 @@ end
 # answer depends on the order its cleanup visited the defs in. A def still being emitted (*name*, a recursive call)
 # is the exception: hosted codegen reads its `Def#raises` after the cleanup, once its whole body marked it, so a call
 # its body has not marked raising yet is invoked now and the def's body is held to raising when it ends
-# (settle_pending_invokes).
-pub def invoke_target?(low : Lowerer, mark : Int32, what : String, name : String? = nil) : Bool
+# (settle_pending_invokes). Inside a block's inline the def lowering it may lose a mark the replay of the cleanup's
+# order finds not there (call.iyi replay_block_marks), so a call to it is held to raising even when it raises now; a
+# call to a function (*callee*, the def's or the fun's) first lowered inside is held to the replayed mark.
+pub def invoke_target?(low : Lowerer, mark : Int32, what : String, name : String? = nil, callee : String? = nil) : Bool
   return false if low.rescue_block.nil?
-  if mark != 1 && name && low.emitting[name]? && !low.stub_defs[name]?
+  inside = callee || name
+  if inside && marked_inside?(low, inside)
+    emitting = low.emitting[inside]? == true
+    if emitting || mark != 2
+      invoked = emitting || mark == 1
+      low.mark_record.as(MarkRecord).decided << MarkDecision.new(inside, invoked, what)
+      return invoked
+    end
+  end
+  if (mark != 1 || !low.mark_record.nil?) && name && low.emitting[name]? && !low.stub_defs[name]?
     low.pending_invokes[name] = what
     return true
   end
   if mark == 2
-    refuse_port("lower: a call to #{what} inside an MSVC handler's body, whose @[Raises] mark (an invoke or a call, hosted call.cr:651) the hosted cleanup settles in an order this lowering does not follow: a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)")
+    refuse_unsettled_call(what, "a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)")
   end
   mark == 1
+end
+
+# The refusal of a call inside an MSVC handler's body whose target's mark this lowering cannot settle, *why*.
+pub def refuse_unsettled_call(what : String, why : String) : Nil
+  refuse_port("lower: a call to #{what} inside an MSVC handler's body, whose @[Raises] mark (an invoke or a call, hosted call.cr:651) the hosted cleanup settles in an order this lowering does not follow: #{why}")
 end
 
 # The end of the body of *name*: a call to it already invoked inside an MSVC handler's body (invoke_target?) holds
@@ -254,7 +270,7 @@ end
 pub def settle_pending_invokes(low : Lowerer, name : String) : Nil
   what = low.pending_invokes.delete(name)
   return if what.nil? || low.raise_calls[name]? == 1
-  refuse_port("lower: a call to #{what} inside an MSVC handler's body, whose @[Raises] mark (an invoke or a call, hosted call.cr:651) the hosted cleanup settles in an order this lowering does not follow: a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)")
+  refuse_unsettled_call(what, "a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)")
 end
 
 # The union of two raise marks: one that raises (1) wins, then one not settled (2).
@@ -266,11 +282,59 @@ end
 
 # Hosted cleanup_transformer.cr:782-784: a call whose target raises makes the def it is written in raise. The mark
 # goes to the function being lowered: an inlined block or yielding body belongs to it, as the block and the yielding
-# def's own mark do in the hosted cleanup.
+# def's own mark do in the hosted cleanup. Inside a block's inline the mark is a step of the walk too (MarkRecord).
 pub def note_raises(low : Lowerer, mark : Int32) : Nil
+  return if mark == 0
+  record_step(low, MarkEvent.new(MarkStep::Note, "", mark))
+  mark_caller(low, mark)
+end
+
+# A call reads the mark of the function *name*, *mark* (cleanup_transformer.cr:782-784): the mark of a function lowered
+# inside a block's inline is replayed in the cleanup's order (MarkRecord).
+pub def note_read(low : Lowerer, name : String, mark : Int32) : Nil
+  record_step(low, MarkEvent.new(MarkStep::Read, name, mark))
+  mark_caller(low, mark)
+end
+
+# The function being lowered takes *mark*.
+pub def mark_caller(low : Lowerer, mark : Int32) : Nil
   return if mark == 0
   name = low.current_context.fun.name
   low.raise_calls[name] = raise_union(low.raise_calls[name]? || 0, mark)
+end
+
+# A step of the walk inside a block's inline (MarkRecord), appended to the function or block being lowered.
+pub def record_step(low : Lowerer, step : MarkEvent) : Nil
+  if steps = low.mark_steps.last?
+    steps << step
+  end
+end
+
+# Whether *name* is a function first lowered inside the block inline open (MarkRecord): its mark is the replay's.
+pub def marked_inside?(low : Lowerer, name : String) : Bool
+  rec = low.mark_record
+  !rec.nil? && rec.as(MarkRecord).steps.has_key?(name)
+end
+
+# The block of a call lowered inline (call.iyi open_block_marks) at a `yield`: its body is a step of the hosted cleanup's
+# walk at its first `yield` only, as the cleanup transforms it once. Whether steps were pushed for it.
+pub def enter_block_marks(low : Lowerer, block_id : UInt64) : Bool
+  return false if low.mark_record.nil?
+  i = low.mark_windows.size - 1
+  while i >= 0
+    window = low.mark_windows[i]
+    if window.block_id == block_id
+      if window.block_seen
+        low.mark_steps << ([] of MarkEvent)
+      else
+        window.block_seen = true
+        low.mark_steps << window.block_steps
+      end
+      return true
+    end
+    i -= 1
+  end
+  false
 end
 
 # Whether the hosted cleanup keeps this call (cleanup_transformer.cr:722-737): a receiver or an argument that never
@@ -332,7 +396,8 @@ pub def lib_fun_raises(low : Lowerer, lib_fun : LibFun, seen : Array(String) = [
   real = lib_fun.real_name
   return 2 if low.emitting[real]? || seen.includes?(real)
   if lowered = low.raise_calls[real]?
-    return lowered
+    # A fun first lowered inside a block's inline has the mark the replay gives it (MarkRecord), not settled here.
+    return marked_inside?(low, real) ? 2 : lowered
   end
   seen << real
   scan = CallScan.new(low.analysed)
@@ -343,6 +408,54 @@ pub def lib_fun_raises(low : Lowerer, lib_fun : LibFun, seen : Array(String) = [
   end
   seen.pop
   mark
+end
+
+# Whether a call to *lib_fun* reads the mark of its lowered body (note_read), rather than a mark of its own.
+pub def lib_fun_read?(low : Lowerer, lib_fun : LibFun) : Bool
+  return false if lib_fun.raises
+  node = lib_fun.node
+  return false if node.nil?
+  body = node.as(FunDef).body
+  return false if body.nil? || body_casts?(low, body.as(ASTNode))
+  real = lib_fun.real_name
+  low.raise_calls.has_key?(real) && low.emitting[real]? != true
+end
+
+# Whether a block's body has a step of the hosted cleanup's walk: a call with a target, a proc literal or a constant.
+pub def block_marks?(low : Lowerer, body : ASTNode) : Bool
+  scan = StepScan.new(low.analysed)
+  body.accept(scan)
+  scan.found
+end
+
+# Finds a call with a target, a proc literal or a path to a constant (block_marks?), through blocks and expansions.
+private class StepScan < Visitor
+  getter found : Bool
+
+  def initialize(@analysed : MainVisitor)
+    @found = false
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if @found || node.is_a?(Def) || node.is_a?(ClassDef) || node.is_a?(ModuleDef)
+    if node.is_a?(ProcLiteral)
+      @found = true
+    elsif node.is_a?(Path)
+      @found = !@analysed.target_const?(node.as(Path)).nil?
+    elsif node.is_a?(Call)
+      call = node.as(Call)
+      if expanded = call.expanded
+        expanded.accept(self)
+        return false
+      end
+      @found = !@analysed.target_def?(call).nil? || !@analysed.lib_call_target(call).nil? || !@analysed.dispatch_targets?(call).nil?
+    end
+    if expanded = @analysed.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    !@found
+  end
 end
 
 # The mark the calls in a folded constant's value give the def current where the hosted cleanup cleans it

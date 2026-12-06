@@ -54,13 +54,14 @@ import compiler/ir/values::{Value}
 import compiler/lower/block::{NoReturnPhi, alloca_local, join_pointer}
 import compiler/lower/locals::{LocalOrder, reset_nil_slot, reset_nilable_locals}
 import compiler/lower/closure::{allocate_closure}
-import compiler/lower/context::{Lowerer, LowerContext, LowerVar}
+import compiler/lower/context::{Lowerer, LowerContext, LowerVar, MarkEvent, MarkRecord, MarkStep, MarkWindow}
+import compiler/lower/globals::{ConstState}
 import compiler/lower/cast::{assign, clear_value_holes, copy_value, to_rhs, type_id_value, upcast, downcast, pointer_of_value, type_id_of_value, mixed_type_id_of_pointer, match_type_id}
 import compiler/lower/ensure::{set_ensure_exception_handler}
 import compiler/semantic/closures::{ClosureFacts}
 import compiler/lower/fun::{block_ended?, def_context_type, target_def_fun, visit_node}
-import compiler/lower/helpers::{call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, llvm_nil, load_aligned, note_raises, raise_union, store_aligned}
-import compiler/lower/const::{fun_const_mark, unsettle_fun_consts}
+import compiler/lower/helpers::{block_marks?, call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, lib_fun_read?, llvm_nil, load_aligned, note_raises, note_read, raise_union, record_step, refuse_unsettled_call, store_aligned}
+import compiler/lower/const::{fun_const_mark, replay_folded_read, unsettle_fun_consts}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/proc::{make_fun}
@@ -937,7 +938,11 @@ end
 # caller, and inside an MSVC handler's body it is invoked (hosted codegen_call_or_invoke with `target_def.raises?`).
 pub def emit_def_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, target : Def, func : Function, self_value : Value?, values : Array(Value), ret : Type) : Nil
   mark = fun_raises(low, target, func.name)
-  note_raises(low, mark)
+  if def_raises?(low, target) || !low.stub_defs[func.name]?.nil?
+    note_raises(low, mark)
+  else
+    note_read(low, func.name, mark)
+  end
   args = call_arguments(self_value, values)
   # Hosted codegen_call_or_invoke (call.cr:641-648, 699-700): a result passed indirectly is written by the callee
   # into a slot of this frame, passed last; the call's value is that slot.
@@ -1345,8 +1350,10 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
 
   reset_nilable_locals(low)
   low.needs_value = true
+  window = open_block_marks(low, block)
   visit_node(low, def_node.body)
   finish_block_call_body(low, phi, body_t.as(Type), ret)
+  close_block_marks(low, block, window)
   low.context = caller
   note_raises(low, 1) if def_raises?(low, def_node)
   low.needs_value = wants
@@ -1354,6 +1361,142 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
     low.last = llvm_nil(low)
   else
     phi.close(low)
+  end
+end
+
+# The steps of the hosted cleanup's walk a call with a block meets, recorded on an MSVC target: hosted's order (the
+# block first, with the caller's def current, then the def's body as a def of its own, which marks the caller after:
+# cleanup_transformer.cr:656-660, 767-784) is not this lowering's (the def's body, and the block at each `yield`).
+# The outermost such call records the walk until it ends (MarkRecord) and replays it in hosted's order then.
+def open_block_marks(low : Lowerer, block : Block) : MarkWindow?
+  return nil unless low.module.target.msvc?
+  window = MarkWindow.new(block.object_id)
+  if low.mark_record.nil?
+    owner = low.current_context.fun.name
+    low.mark_record = MarkRecord.new(owner, low.raise_calls[owner]? || 0, window)
+  else
+    step = MarkEvent.new(MarkStep::Window, "", 0)
+    step.window = window
+    record_step(low, step)
+  end
+  low.mark_windows << window
+  low.mark_steps << window.body_steps
+  window
+end
+
+# The end of a call with a block (open_block_marks). A block no `yield` reached is transformed by the hosted cleanup
+# all the same, at a place of its walk this lowering never lowers: refused by name when the block has a step.
+def close_block_marks(low : Lowerer, block : Block, window : MarkWindow?) : Nil
+  return if window.nil?
+  low.mark_steps.pop
+  low.mark_windows.pop
+  if !window.as(MarkWindow).block_seen && block_marks?(low, block.body)
+    refuse_port("lower: a block its def never yields to, on an MSVC target, whose calls the hosted cleanup walks before the def's body (cleanup_transformer.cr:656-660) and whose @[Raises] marks (an invoke or a call in an MSVC handler's body, hosted call.cr:651) reach its caller in an order this lowering does not follow")
+  end
+  if low.mark_windows.empty?
+    replay_block_marks(low, low.mark_record.as(MarkRecord))
+    low.mark_record = nil
+  end
+end
+
+# The replay of the hosted cleanup's order over the steps recorded inside an outermost block inline (MarkRecord): each
+# function first lowered inside, and the function lowering the inline, take the marks hosted's walk gives them, and a
+# call inside an MSVC handler's body lowered there to a function first lowered inside is held to its replayed mark.
+def replay_block_marks(low : Lowerer, rec : MarkRecord) : Nil
+  replay = MarkReplay.new(rec)
+  replay.marks[rec.owner] = rec.owner_mark
+  replay_window(low, replay, rec.window, rec.owner)
+  names = rec.steps.keys
+  names.each { |name| replay_enter(low, replay, name) }
+  names.each { |name| low.raise_calls[name] = replay.marks[name] }
+  low.raise_calls[rec.owner] = replay.marks[rec.owner]
+  rec.decided.each do |decision|
+    mark = replay.marks[decision.name]
+    if mark == 2 || (mark == 1) != decision.invoked
+      refuse_unsettled_call(decision.what, "a function first lowered inside a call with a block, whose mark the cleanup's walk (the block, then the def's body: cleanup_transformer.cr:656-660, 767-784) settles after this call was lowered")
+    end
+  end
+end
+
+# The marks of a replay (replay_block_marks), by function name, and of each yielding def's body walked as a def of its
+# own; the functions entered, the constants read and the folded constants cleaned so far.
+private class MarkReplay
+  getter record : MarkRecord
+  property marks : Hash(String, Int32) = Hash(String, Int32).new
+  property entered : Hash(String, Bool) = Hash(String, Bool).new
+  property const_seen : Hash(String, Bool) = Hash(String, Bool).new
+  property folded_cleaned : Hash(String, Bool) = Hash(String, Bool).new
+  property bodies : Int32 = 0
+
+  def initialize(@record : MarkRecord)
+  end
+end
+
+def replay_add(replay : MarkReplay, node : String, mark : Int32) : Nil
+  replay.marks[node] = raise_union(replay.marks[node]? || 0, mark)
+end
+
+# The steps of a function, a block or a yielding def's body (*steps*), with *node* walked.
+def replay_steps(low : Lowerer, replay : MarkReplay, steps : Array(MarkEvent), node : String) : Nil
+  steps.each do |step|
+    kind = step.kind
+    if kind == MarkStep::Note
+      replay_add(replay, node, step.mark)
+    elsif kind == MarkStep::Enter
+      replay_enter(low, replay, step.name)
+    elsif kind == MarkStep::Read
+      replay_add(replay, node, replay_read(low, replay, step.name, step.mark))
+    elsif kind == MarkStep::Window
+      replay_window(low, replay, step.window.as(MarkWindow), node)
+    elsif kind == MarkStep::ConstRead
+      replay_const_read(low, replay, step, node)
+    else
+      replay_add(replay, node, replay_folded_read(low, step.folded.as(Compiler::Semantic::TopLevel::Const), step.note, replay.record.folded_cleaned, replay.folded_cleaned))
+    end
+  end
+end
+
+# The cleanup transforms the body of *name*, first lowered inside, where it first meets it (cleanup_transformer.cr:767-776).
+def replay_enter(low : Lowerer, replay : MarkReplay, name : String) : Nil
+  steps = replay.record.steps[name]?
+  return if steps.nil? || replay.entered.has_key?(name)
+  replay.entered[name] = true
+  replay.marks[name] = 0
+  replay_steps(low, replay, steps.as(Array(MarkEvent)), name)
+end
+
+# A call reads the `Def#raises` of *name* (cleanup_transformer.cr:782-784): a function first lowered inside gives its
+# replayed mark, entered first when the cleanup has not met it yet; the inline's owner its mark so far; any other the
+# mark the lowering read (*mark*), which nothing inside changes.
+def replay_read(low : Lowerer, replay : MarkReplay, name : String, mark : Int32) : Int32
+  if replay.record.steps.has_key?(name)
+    replay_enter(low, replay, name)
+    return replay.marks[name]
+  end
+  replay.marks[name]? || mark
+end
+
+# A call with a block: the block with *node* walked, then the def's body as a def of its own, whose mark reaches *node*
+# after it (cleanup_transformer.cr:656-660, 767-784).
+def replay_window(low : Lowerer, replay : MarkReplay, window : MarkWindow, node : String) : Nil
+  replay_steps(low, replay, window.block_steps, node)
+  replay.bodies = replay.bodies + 1
+  body = "\n#{replay.bodies}"
+  replay.marks[body] = 0
+  replay_steps(low, replay, window.body_steps, body)
+  replay_add(replay, node, replay.marks[body])
+end
+
+# A read of a constant with an initialiser function (const.iyi note_const_read): an unsettled one marks every reader;
+# otherwise the first read in the cleanup's order of one first read inside marks its reader with the initialiser's
+# mark, unless a fun body had cleaned it (MarkRecord#const_first).
+def replay_const_read(low : Lowerer, replay : MarkReplay, step : MarkEvent, node : String) : Nil
+  init = step.name
+  if step.const_state.as(ConstState).unsettled
+    replay_add(replay, node, replay_read(low, replay, init, step.mark) != 0 ? 2 : 0)
+  elsif replay.record.steps.has_key?(init) && !replay.const_seen.has_key?(init)
+    replay.const_seen[init] = true
+    replay_add(replay, node, replay_read(low, replay, init, step.mark)) if replay.record.const_first[init]? == true
   end
 end
 
@@ -1675,7 +1818,11 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
     unsettle_fun_consts(low, fun_node.as(FunDef)) unless low.fun_defs_done[real]?
   end
   mark = raise_union(lib_fun_raises(low, lib_fun), fun_const_mark(low, lib_fun, [] of String))
-  note_raises(low, mark)
+  if lib_fun_read?(low, lib_fun)
+    note_read(low, real, mark)
+  else
+    note_raises(low, mark)
+  end
   if real.starts_with?("llvm.")
     inst = codegen_lib_intrinsic(low, lib_fun, params, values, ret)
   else
@@ -1688,7 +1835,7 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
       made.import_library = import_from
       func = made
     end
-    inst = call_or_invoke(low, CallAux.new(fn_type, func.as(Function).call_convention), func.as(Function), values, invoke_target?(low, mark, "the fun #{lib_fun.name}"))
+    inst = call_or_invoke(low, CallAux.new(fn_type, func.as(Function).call_convention), func.as(Function), values, invoke_target?(low, mark, "the fun #{lib_fun.name}", nil, real))
   end
   if ret.is_a?(NoReturnType)
     low.builder.unreachable

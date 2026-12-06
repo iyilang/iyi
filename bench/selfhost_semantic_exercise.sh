@@ -1792,6 +1792,23 @@ prove_mutation "a block typed again in a pass misses the instances its calls typ
   -- check_declared_chain_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# A forwarding block (`fa1 { yield }` in `fa0`'s clone) names no local, but its yields run the block the clone was
+# given, whose flow widens: when the clone is typed again in place, the instance holds only for the entry of that block
+# (sem_expr_declared_forward: every level's call and yield are (Int32 | String), as hosted's).
+prove_mutation "a forwarding block's instance holds whatever the block its yields run reads" "$SEM_MAIN" \
+  "    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil)" \
+  "    BlockFlow.new(storage, walk.names, entry, delta, nil)" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# b1..b20 forward with `{ yield }` up to the block `b1 { 2 }`, which names no local: the entry their yields run holds
+# in every pass, so each level takes its instance, and is typed once.
+prove_mutation "a forwarding block's instance never holds in a pass typed again" "$SEM_MAIN" \
+  "      return false unless now.size == recorded.size" \
+  "      return false" \
+  -- check_declared_chain_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 # The instance a pass thrown away typed with a block is reused with the writes its typing made, a return from the
 # block among them (`early` in sem_expr_declared_escape: (Int32 | String)).
 prove_mutation "a reused instance does not make again the writes a pass thrown away took back" "$SEM_MAIN" \

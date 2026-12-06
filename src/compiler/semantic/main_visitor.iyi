@@ -149,13 +149,16 @@ end
 
 # A cached yielded block's caller storage, referenced entry types and flow writes.
 # Storage identity keeps a retyped block from reusing writes into an old owner.
+# A block that yields runs the block of the def it is written in: `yield_entry` is what that block's names held in its
+# writer's flow, and on up while that block yields too (MainVisitor#yield_entry), nil for a block that does not yield.
 pub class BlockFlow
   getter storage : Hash(String, Type)
   getter names : Array(String)
   getter entry : Hash(String, Type)
   getter delta : Hash(String, Type)
+  getter yield_entry : Array(Type?)?
 
-  def initialize(@storage : Hash(String, Type), @names : Array(String), @entry : Hash(String, Type), @delta : Hash(String, Type))
+  def initialize(@storage : Hash(String, Type), @names : Array(String), @entry : Hash(String, Type), @delta : Hash(String, Type), @yield_entry : Array(Type?)? = nil)
   end
 end
 
@@ -239,8 +242,10 @@ end
 
 # Locals a written block can read or write, including nested blocks and macro
 # expansions. Receiverless calls can represent local reads after expansion.
+# `yields` is whether the block, or a block in it, yields: what that runs is the block of the def it is written in.
 pub class BlockNames < Visitor
   getter names : Array(String)
+  getter yields : Bool = false
 
   def initialize(@visitor : MainVisitor)
     @names = [] of String
@@ -257,6 +262,7 @@ pub class BlockNames < Visitor
 
   def visit_any(node : ASTNode) : Bool
     return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
+    @yields = true if node.is_a?(Yield)
     if expanded = @visitor.expansions[node]?
       expanded.accept(self)
       return false
@@ -5952,9 +5958,54 @@ pub class MainVisitor < TypeNodeHost
 
   # A block that names no local writes no storage, so while a pass of visit(Expressions) retypes the block it is
   # written in (with a fresh BlockOwner, whose storage is new), the instance it was typed for still holds.
+  # A block that yields holds only for the entry of the block its yields run: a clone typed again in place
+  # (reusable_clone) keeps its calls' keys, but is given its own block with another flow (`f1 { yield }` in `f0`'s clone
+  # while the local `f0 { k }` reads widens).
   def block_flow_holds?(flow : BlockFlow) : Bool
     return false unless flow.storage.object_id == @var_unions.object_id || (@settle_depth > 0 && flow.names.empty?)
-    block_entry_holds?(flow)
+    return false unless block_entry_holds?(flow)
+    if recorded = flow.yield_entry
+      now = yield_entry(@current_call_block, @current_block_context_vars)
+      return false unless now.size == recorded.size
+      i = 0
+      while i < now.size
+        was = recorded[i]
+        if held_now = now[i]
+          return false if was.nil? || was.as(Type) != held_now
+        else
+          return false unless was.nil?
+        end
+        i = i + 1
+      end
+    end
+    true
+  end
+
+  # What the names of `call_block`, the block a yield in the def being typed runs, hold in its writer's flow
+  # `context`, in order; while that block yields too, the same for its own writer's block (BlockOwner#call_block).
+  def yield_entry(call_block : Block?, context : Hash(String, Type)?) : Array(Type?)
+    entry = [] of Type?
+    blk = call_block
+    ctx = context
+    while b = blk
+      walk = BlockNames.new(self)
+      b.body.accept(walk)
+      walk.names.each do |name|
+        held : Type? = nil
+        if vars = ctx
+          held = vars[name]?
+        end
+        entry << held
+      end
+      blk = nil
+      if walk.yields
+        if owner = @block_owners[b]?
+          blk = owner.call_block
+          ctx = owner.context_vars
+        end
+      end
+    end
+    entry
   end
 
   def block_entry_holds?(flow : BlockFlow) : Bool
@@ -5980,7 +6031,8 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  def capture_block_flow(blk : Block, caller_vars : Hash(String, Type), storage : Hash(String, Type), ctx : Hash(String, Type)) : BlockFlow
+  # `outer_block` and `outer_context` are the caller's block and its writer's flow, which the block's yields run.
+  def capture_block_flow(blk : Block, caller_vars : Hash(String, Type), storage : Hash(String, Type), ctx : Hash(String, Type), outer_block : Block?, outer_context : Hash(String, Type)?) : BlockFlow
     walk = BlockNames.new(self)
     blk.body.accept(walk)
     entry = Hash(String, Type).new
@@ -5995,7 +6047,7 @@ pub class MainVisitor < TypeNodeHost
         delta[name] = left if before != left
       end
     end
-    BlockFlow.new(storage, walk.names, entry, delta)
+    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil)
   end
 
   # Makes again, journaled, the writes a reused instance's typing made in a pass thrown away (DefInstance#redo).
@@ -6848,7 +6900,7 @@ pub class MainVisitor < TypeNodeHost
           exit_owner.exits.each { |state| merge_block_exit(ctx_vars, state, blk) }
         end
         if cache_key && !target_def.uses_block_arg?
-          block_flow = capture_block_flow(blk, old_vars, old_var_unions, ctx_vars)
+          block_flow = capture_block_flow(blk, old_vars, old_var_unions, ctx_vars, old_block_call, old_block_context_vars)
         end
       end
       ctx_vars.each do |k, new_v|

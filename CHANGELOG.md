@@ -1681,6 +1681,18 @@
 
 ### Gates
 
+- **The fixed-point gate measures Linux x86_64 too.**
+  `bench/selfhost_fixed_point_exercise.sh` now runs its three stages on
+  Linux x86_64 hosts with 12 GB, building static ELF executables
+  (`--target x86_64-unknown-linux-gnu`): stage two and stage three are
+  byte-identical there as on macOS arm64. On tasus at c202c79c4 the
+  stages peaked at 3.14, 3.37 and 3.48 GiB in 14, 80 and 84 s, and stage
+  two builds each of the 28 samples byte-identically to stage one. On
+  Linux the gate also proves itself: the typed pipeline's link is patched
+  to append the running compiler's size to every executable it writes,
+  the three stages are built again, and stage two and stage three must
+  then differ. The gate took 436 s there; Windows stays host-limited.
+
 - **The inline-macros gate's port dump declares the instance variables
   only an assignment types.** The hosted oracle dumps after
   `top_level_semantic`, whose type declaration processor guesses a

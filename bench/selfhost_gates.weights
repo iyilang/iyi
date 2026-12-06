@@ -75,7 +75,7 @@ selfhost_default_values_exercise             28    # linux 28 (n=8); darwin 11 (
 selfhost_diagnostic_total_exercise           8     # linux 8 (n=8); darwin 3 (n=5); windows 12 (n=6)
 selfhost_enum_primitive_exercise             67    # linux 67 (n=8); darwin 23 (n=5); windows 120 (n=6)
 selfhost_external_address_exercise           58    # linux 58 (n=8); darwin 24 (n=5); windows 99 (n=6)
-selfhost_fixed_point_exercise                1     # linux and windows host-limited, weight 1 for immediate exit; darwin 183 (n=4)
+selfhost_fixed_point_exercise                440   # linux 437 on tasus (20 cores, 2026-12-05: three stages, the proof's three, samples; not yet a CI run); darwin 183 (n=4); windows host-limited
 selfhost_formatter_exercise                  429   # linux 429 (n=7); darwin 161 (n=4); windows 735 (n=5)
 selfhost_iyimod_exercise                     134   # linux 134 (n=8); darwin 53 (n=6); windows 195 (n=6)
 selfhost_lexer_exercise                      14    # linux 14 (n=8); darwin 11 (n=6); windows 35 (n=6)

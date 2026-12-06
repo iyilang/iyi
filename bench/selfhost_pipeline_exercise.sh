@@ -1613,6 +1613,26 @@ prelude_ids_mutation() {
   build_tool "$TOOL_SRC" "$WORK/prelude_ids_tool" || return 2
   prelude_ids_run "$WORK/prelude_ids_tool$EXE"
 }
+# A non-virtual `.class` lowers to a load of its metaclass's type-id global, and no program the port builds reads
+# that value apart from its static type: `crystal_type_id` and `==` on such a metaclass fold, and storing it in a
+# union or a wider metaclass is not ported. So its lowering is checked in the module: the tuple and named tuple
+# metaclass ids pipeline_prelude_type_ids loads (each global, with its count) are hosted's (--single-module
+# --emit llvm-ir).
+prelude_class_loads() { grep -o 'load i32, ptr @"[^"]*Tuple[^"]*\.class:type_id"' "$1" | sort | uniq -c; }
+prelude_class_run() {
+  local tool="$1"
+  rm -f "$WORK/prelude_class.ll"
+  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi" -o "$WORK_NATIVE/prelude_class.ll" \
+    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --emit ir) > "$WORK/prelude_class.log" 2>&1 || return 2
+  prelude_class_loads "$WORK/prelude_class.ll" > "$WORK/prelude_class.port.loads"
+  cmp -s "$WORK/prelude_class.port.loads" "$WORK/prelude_class.hosted.loads" && return 0
+  echo "decisive: pipeline_prelude_type_ids's module loads$(tr -s ' \n' ' ' < "$WORK/prelude_class.port.loads" | cut -c1-200)"
+  return 1
+}
+prelude_class_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/prelude_class_tool" || return 2
+  prelude_class_run "$WORK/prelude_class_tool$EXE"
+}
 prelude_ids_baseline=0
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   if (cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/prelude_ids.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi") \
@@ -1630,6 +1650,28 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   else
     echo "  FAIL: the hosted build of pipeline_prelude_type_ids does not run ($RUN_KIND $RUN_STATUS)"
     cat "$WORK/prelude_ids.hosted.log"
+    status=1
+  fi
+fi
+prelude_class_baseline=0
+if [ "$prelude_ids_baseline" -eq 1 ]; then
+  mkdir -p "$WORK/prelude_class_h"
+  if (cd "$REPO" && "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/prelude_class_h/hosted$EXE" \
+       "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi") > "$WORK/prelude_class.hosted.log" 2>&1 &&
+     prelude_class_loads "$WORK/prelude_class_h/hosted.ll" > "$WORK/prelude_class.hosted.loads" &&
+     grep -Fq '@"NamedTuple(a: Int32, b: Char).class:type_id"' "$WORK/prelude_class.hosted.loads"; then
+    rc=0; prelude_class_run "$WORK/tool$EXE" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      prelude_class_baseline=1
+      echo "  pipeline_prelude_type_ids's module loads the tuple and named tuple metaclass ids hosted's loads"
+    else
+      echo "  FAIL: pipeline_prelude_type_ids's module does not load hosted's tuple metaclass ids (rc $rc)"
+      cat "$WORK/prelude_class.hosted.loads" "$WORK/prelude_class.port.loads" "$WORK/prelude_class.log" 2>/dev/null | awk 'NR<=20'
+      status=1
+    fi
+  else
+    echo "  FAIL: hosted's module of pipeline_prelude_type_ids loads no NamedTuple(a: Int32, b: Char).class id"
+    awk 'NR<=12' "$WORK/prelude_class.hosted.log"
     status=1
   fi
 fi
@@ -1897,15 +1939,18 @@ if [ "$prelude_ids_baseline" -eq 1 ]; then
     '    nil' \
     -- prelude_ids_mutation || status=1
   # `.class` on a named tuple is the metaclass of its instance (hosted scope.metaclass): typed as a module type's only,
-  # the primitive has no type and the program is refused; lowered as the generic's, it prints NamedTuple's id.
+  # the primitive has no type and the program is refused; lowered as the generic's, the module loads
+  # NamedTuple(T)'s metaclass id where hosted's loads the instance's (prelude_class_run).
   prove_mutation "a generic instance's class primitive is typed only for a module type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '        if meta = type_node_metaclass(sc)' \
     '        if (meta = type_node_metaclass(sc)) && !sc.is_a?(GenericInstanceType)' \
     -- prelude_ids_mutation || status=1
+fi
+if [ "$prelude_class_baseline" -eq 1 ]; then
   prove_mutation "a generic instance's class primitive is lowered to its generic's metaclass" "$REPO/src/compiler/lower/primitives.iyi" \
     '      meta = t1.is_a?(GenericClassInstanceType) ? t1.as(GenericClassInstanceType).metaclass : TypeUnification.metaclass_of(t1)' \
     '      meta = t1.is_a?(GenericClassInstanceType) ? TypeUnification.metaclass_of(t1.as(GenericClassInstanceType).generic_type) : TypeUnification.metaclass_of(t1)' \
-    -- prelude_ids_mutation || status=1
+    -- prelude_class_mutation || status=1
 fi
 if [ "$pointer_baseline" -eq 1 ]; then
   prove_mutation "a proc pointer's call is not placed at the pointer" "$REPO/src/compiler/semantic/literal_expander.iyi" \

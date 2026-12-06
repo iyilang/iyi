@@ -38,8 +38,7 @@ src/compiler/backend/llvm/translate.iyi 66
 src/compiler/backend/native.iyi 13
 src/compiler/command/daemon.iyi 87
 src/compiler/command/driver.iyi 268
-# file shrank: the file holds 27 nodes and every one matches; this row was 29 while the file held more
-src/compiler/command/execute.iyi 27
+src/compiler/command/execute.iyi 29
 src/compiler/compiler.iyi 85
 src/compiler/exception_handlers.iyi 24
 src/compiler/foundation/enums.iyi 9
@@ -222,7 +221,7 @@ src/compiler/semantic/restrictions.iyi 62
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 205
-src/compiler/semantic/top_level.iyi 913
+src/compiler/semantic/top_level.iyi 915
 src/compiler/semantic/type_node_host.iyi 23
 src/compiler/semantic/type_nodes.iyi 42
 src/compiler/semantic/typed.iyi 198

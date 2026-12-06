@@ -18,20 +18,29 @@
 # a complete execution. Known Windows failures and missing data are labelled.
 # All three hosts use one table. The macOS-only native_release and native_speed
 # use provisional observed macOS durations as weights rather than their
-# immediate Linux exits, so their work is spread across shards. bodies_2 and
-# bodies_3 each carry one Linux measurement (run 47476260667), divided by its
-# job's ratio to the medians as above. lower_core_1 and lower_core_2 each carry
-# one measurement from a job that ran that gate alone (jwaldrip/iyi run
-# 47480333836), so there is no ratio to divide by: the raw seconds stand.
-# lower_calls_1 and lower_calls_2, and bodies_1 and bodies_4, are estimates
-# until a run measures them: the row of the gate they were cut from (the one
-# calls gate, and bodies_1 before part 4 was cut from its end) in each part's
-# share of its mutation proofs, with the driver build and fixture comparison
-# each part makes before its proofs.
+# immediate Linux exits, so their work is spread across shards.
+#
+# The rows that say "train5" are re-measured in the self-host jobs of runs
+# 47544491229 (train5, fe9db6e9f), 47614234822 (train5, 6bf71ee29) and
+# 47635152570 attempt 1 (master, 6bf71ee29), and of run 47488069430 (#302,
+# b52473931) for a gate whose script did not change after it. They are the
+# parts of the body, calls and lowering core gates, which were estimates or
+# one sample, and the gates those runs measured above 1.3 times their row:
+# native_backend_select, native_selfcompile, selfhost_pipeline and
+# selfhost_prelude. Each job's ratio is the geometric mean of its gates'
+# seconds over the medians above, from gates of at least 30 s with at least 4
+# samples, leaving out a gate whose own median moved more than 1.3 times
+# either way, until that set no longer changes; a row is the median of its
+# samples, each divided by its job's ratio. Those jobs ran at 0.75 to 1.75
+# times the medians on Linux, 0.67 to 1.77 on darwin and 0.67 to 1.25 on
+# Windows. Master's Linux shard 9 was cancelled at 90 minutes, 1,605 s into
+# bodies_4 (1,034 s at that job's 1.55), so bodies_4 has two Linux samples.
+# native_opt_pipeline, native_release and native_speed are not gates on this
+# master, so no run above has them; Windows semantic_inline_macros fails there.
 #
 native_amd64_codegen_exercise                465   # linux 465 (n=8); darwin 8 (n=5); windows 63 (n=6)
 native_asm_exercise                          29    # linux 29 (n=8); darwin 17 (n=5); windows 55 (n=6)
-native_backend_select_exercise               33    # linux 33 (n=8); darwin 9 (n=5); windows 55 (n=6)
+native_backend_select_exercise               65    # train5: linux 65 (n=3); darwin 12 (n=3); windows 100 (n=3); was 33
 native_codegen_exercise                      56    # linux 56 (n=8); darwin 148 (n=5); windows 162 (n=6)
 native_coff_exercise                         62    # linux 62 (n=8); darwin 31 (n=5); windows 143 (n=6)
 native_copy_fill_exercise                    18    # linux 18 (n=8); darwin 26 (n=5); windows 33 (n=6)
@@ -51,7 +60,7 @@ native_opt_pipeline_exercise                 510   # linux 510 (n=1); darwin 307
 native_pe_exercise                           81    # linux 81 (n=8); darwin 39 (n=5); windows 234 (n=6)
 native_regalloc_exercise                     385   # linux 385 (n=8); darwin 483 (n=4); windows 553 (n=6)
 native_release_exercise                      157   # linux/windows host-limited; darwin 157 raw, run 47431361768 job 145451772523 (older run 47166335042: 185)
-native_selfcompile_exercise                  198   # linux 198 (n=8); darwin 165 (n=5); windows 304 (n=6)
+native_selfcompile_exercise                  1188  # train5: linux 1188 (n=3); darwin 1053 (n=3); windows 1882 (n=3); was 198
 native_source_exercise                       158   # linux 158 (n=7); darwin 130 (n=5); windows 349 (n=5)
 native_speed_exercise                        560   # linux/windows host-limited; darwin 560 raw, run 47431361768 job 145451772523; comparison only (older run 47166335042: 564)
 native_wasm_exercise                         23    # linux 23 (n=8); darwin 8 (n=5); windows 41 (n=6)
@@ -61,10 +70,10 @@ native_win64_eh_exercise                     55    # linux 55 (n=7); darwin 22 (
 native_x86_64_exercise                       25    # linux 25 (n=8); darwin 11 (n=6); windows 53 (n=6)
 selfhost_arg_arms_exercise                   239   # linux 239 (n=8); darwin 83 (n=5); windows 422 (n=6)
 selfhost_ast_exercise                        40    # linux 40 (n=8); darwin 18 (n=5); windows 94 (n=6)
-selfhost_bodies_1_exercise                   1666  # estimated (see the header): linux 1666; darwin 700; windows 2439, from part 1's row before part 4 was cut, linux 2603 (n=8), darwin 1094 (n=5), windows 3811 (n=5)
-selfhost_bodies_2_exercise                   1895  # linux 1895 (n=1: 2914 s in a job at 1.54 times the medians, run 47476260667); darwin not measured yet; windows 2614 (n=1, raw, same run)
-selfhost_bodies_3_exercise                   1308  # linux 1308 (n=1: 1047 s in a job at 0.80 times the medians, a ratio from three gates, run 47476260667); darwin and windows not measured yet
-selfhost_bodies_4_exercise                   1093  # estimated (see the header): linux 1093; darwin 459; windows 1601, from part 1's row before part 4 was cut from it
+selfhost_bodies_1_exercise                   1508  # train5: linux 1508 (n=3); darwin 369 (n=3); windows 2198 (n=3)
+selfhost_bodies_2_exercise                   1892  # train5: linux 1892 (n=4); darwin 899 (n=4); windows 2877 (n=4)
+selfhost_bodies_3_exercise                   2318  # train5: linux 2318 (n=3); darwin 558 (n=3); windows 3592 (n=2, the third failed)
+selfhost_bodies_4_exercise                   1442  # train5: linux 1442 (n=2, the third cut off at 1034 normalised); darwin 795 (n=3); windows 2169 (n=3)
 selfhost_call_cover_exercise                 31    # linux 31 (n=8); darwin 9 (n=5); windows 47 (n=6)
 selfhost_captured_yield_exercise             24    # linux 24 (n=8); darwin 11 (n=6); windows 30 (n=6)
 selfhost_closures_exercise                   180   # linux 180 (n=8); darwin 54 (n=5); windows 317 (n=6)
@@ -82,12 +91,12 @@ selfhost_lexer_exercise                      14    # linux 14 (n=8); darwin 11 (
 selfhost_linea_corpus_exercise               336   # linux 336 (n=8); darwin 213 (n=5); windows 564 (n=6)
 selfhost_llvm_exercise                       9     # linux 9 (n=8); darwin 12 (n=4); windows 20 (n=6)
 selfhost_lower_asm_exercise                  89    # linux 89 (n=8); darwin 26 (n=4); windows 145 (n=6)
-selfhost_lower_calls_1_exercise              1349  # estimated (see the header): linux 1349; darwin 511; windows 2208, from the one calls gate's row, linux 2810 (n=8), darwin 1065 (n=6), windows 4599 (n=6)
-selfhost_lower_calls_2_exercise              1602  # estimated (see the header): linux 1602; darwin 607; windows 2621, from the one calls gate's row
+selfhost_lower_calls_1_exercise              1632  # train5: linux 1632 (n=3); darwin 683 (n=3); windows 3172 (n=3)
+selfhost_lower_calls_2_exercise              1694  # train5: linux 1694 (n=3); darwin 481 (n=3); windows 2785 (n=3)
 selfhost_lower_cast_exercise                 815   # linux 815 (n=8); darwin 170 (n=4); windows 1157 (n=6)
-selfhost_lower_closure_exercise              580   # linux 580 (n=8); darwin 195 (n=5); windows 934 (n=1); other samples failed on Windows, before train4 took the gate off the known-failure list there (its row recorded 466 s, local, not a CI run)
-selfhost_lower_core_1_exercise               1730  # linux 1730; darwin 860 on macos-15; windows 2663: each n=1, raw, the gate alone in its job (jwaldrip/iyi run 47480333836)
-selfhost_lower_core_2_exercise               2177  # linux 2177; darwin 1012 on macos-15; windows 3603: each n=1, raw, the gate alone in its job (jwaldrip/iyi run 47480333836)
+selfhost_lower_closure_exercise              580   # linux 580 (n=8); darwin 195 (n=5); windows 1052 (n=4, train5)
+selfhost_lower_core_1_exercise               2518  # train5: linux 2518 (n=3); darwin 728 (n=3); windows 3997 (n=3)
+selfhost_lower_core_2_exercise               2330  # train5: linux 2330 (n=4); darwin 598 (n=4); windows 4026 (n=4)
 selfhost_lower_ensure_exercise               275   # linux 275 (n=8); darwin 68 (n=5); windows 396 (n=6)
 selfhost_lower_gc_barrier_exercise           54    # linux 54 (n=8); darwin 21 (n=5); windows 93 (n=6)
 selfhost_lower_gc_table_exercise             93    # linux 93 (n=8); darwin 25 (n=4); windows 109 (n=6)
@@ -100,9 +109,9 @@ selfhost_macros_exercise                     749   # linux 749 (n=8); darwin 350
 selfhost_native_process_exercise             81    # linux 81 (n=8); darwin 51 (n=5); windows 131 (n=6)
 selfhost_normalizer_exercise                 73    # linux 73 (n=8); darwin 34 (n=5); windows 134 (n=6)
 selfhost_parser_exercise                     563   # linux 563 (n=8); darwin 217 (n=5); windows 699 (n=6)
-selfhost_pipeline_exercise                   1542  # linux 1542 (n=7); darwin 1208 (n=6); windows 2285 (n=1); other samples failed on Windows, before train4 took the gate off the known-failure list there
+selfhost_pipeline_exercise                   2747  # train5: linux 2747 (n=3); darwin 1385 (n=3); windows 3766 (n=3); was 1542
 selfhost_platform_exercise                   70    # linux 70 (n=8); darwin 31 (n=6); windows 97 (n=6)
-selfhost_prelude_exercise                    39    # linux 39 (n=8); darwin 17 (n=5); windows 94 (n=6)
+selfhost_prelude_exercise                    61    # train5: linux 61 (n=3); darwin 18 (n=3); windows 122 (n=3); was 39
 selfhost_prelude_whole_exercise              21    # linux 21 (n=8); darwin 9 (n=5); windows 37 (n=6)
 selfhost_proc_declaration_exercise           90    # linux 90 (n=8); darwin 31 (n=5); windows 114 (n=6)
 selfhost_samples_exercise                    181   # linux 181 (n=8); darwin 93 (n=4); windows 347 (n=5)

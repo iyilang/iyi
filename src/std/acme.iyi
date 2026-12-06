@@ -44,7 +44,8 @@
 # RS256, RSA PKCS #1 v1.5 under SHA-256, through std/rsa; and EdDSA
 # (RFC 8037) on Ed25519 through std/curve25519 for a server that takes
 # it - Let's Encrypt's Pebble refuses it (badSignatureAlgorithm), taking
-# RS256, ES256, ES384 and ES512 only. The account's `jwk` is RFC 7638's
+# RS256, ES256, ES384 and ES512 only. ML-DSA SigningKeys are refused for
+# accounts and certificate requests. The account's `jwk` is RFC 7638's
 # canonical form - the required members alone, in order, no space - and
 # its thumbprint the SHA-256 of that, base64url without padding
 # (`thumbprint`), which every key authorization ends with:
@@ -108,7 +109,7 @@
 @[Unsafe("its parsers walk the bytes of the text they read straight through the string's buffer, for speed")]
 module std/acme
 
-import std/x509::{X509, X509Error, X509Extension, Certificate, SigningKey}
+import std/x509::{X509, X509Error, X509Extension, Certificate, SigningKey, MlDsaCertKey}
 import std/rsa::{RsaPublicKey}
 import std/ecdsa::{EcdsaPublicKey, EcdsaCurve}
 import std/curve25519::{Ed25519PublicKey}
@@ -321,6 +322,7 @@ pub class AcmeClient
   # account `register` answered before, is the `kid` from the start, so a
   # session that kept it need not register again. Both are `https://`.
   def self.new(url : String, key : SigningKey, timeout_ms : Int32 = 30000, account_url : String? = nil) : AcmeClient | AcmeError
+    return AcmeError.new("ML-DSA account keys are not supported by ACME") if key.mldsa
     raise "acme: a timeout is a count of milliseconds, at least 1, not #{timeout_ms}" if timeout_ms < 1
     if account_url
       refused = https(account_url, "the account")
@@ -406,6 +408,7 @@ pub class AcmeClient
   # signed by the new key, carrying its `jwk`, inside one the old key
   # signs as the account.
   def roll_key(new_key : SigningKey) : Nil | AcmeError
+    return AcmeError.new("ML-DSA account keys are not supported by ACME") if new_key.mldsa
     url = @directory.key_change
     return AcmeError.new("the directory names no keyChange") unless url
     account = @account_url
@@ -483,6 +486,7 @@ pub class AcmeClient
   # ready, finalized, and polled until it is valid, with the certificate's
   # URL; or the error that made it invalid.
   def finalize(order : AcmeOrder, key : SigningKey) : AcmeOrder | AcmeError
+    return AcmeError.new("ML-DSA certificate keys are not supported by ACME") if key.mldsa
     current = order
     if current.status == "pending"
       current = AcmeOrder.from(order.url, poll(order.url, post(order.url, nil)!, ["pending"], "the order #{order.url}")!)!
@@ -740,6 +744,8 @@ pub struct AcmeJws
       public.curve == EcdsaCurve::P256 ? "ES256" : "ES384"
     when RsaPublicKey
       "RS256"
+    when MlDsaCertKey
+      raise "acme: ML-DSA keys are not supported"
     else
       "EdDSA"
     end
@@ -748,7 +754,7 @@ pub struct AcmeJws
   # *key* as a JWK holding its required members alone, sorted, without
   # whitespace (RFC 7638 section 3): the text its thumbprint is taken of,
   # and the `jwk` a request carries.
-  def self.jwk(key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey) : String
+  def self.jwk(key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaCertKey) : String
     case key
     when EcdsaPublicKey
       size = key.curve.size
@@ -759,13 +765,15 @@ pub struct AcmeJws
     when RsaPublicKey
       n = key.modulus.to_bytes(key.size) || [] of UInt8
       "{\"e\":\"#{b64u(AcmeJws.minimal(key.exponent.to_bytes(4) || [] of UInt8))}\",\"kty\":\"RSA\",\"n\":\"#{b64u(n)}\"}"
+    when MlDsaCertKey
+      raise "acme: ML-DSA keys are not supported"
     else
       "{\"crv\":\"Ed25519\",\"kty\":\"OKP\",\"x\":\"#{b64u(key.bytes)}\"}"
     end
   end
 
   # *key*'s JWK thumbprint (RFC 7638): base64url of the SHA-256 of `jwk`.
-  def self.thumbprint(key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey) : String
+  def self.thumbprint(key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaCertKey) : String
     b64u(SHA256.hash_bytes(jwk(key)))
   end
 
@@ -809,6 +817,7 @@ pub struct AcmeJws
   # curve's width (RFC 7518 section 3.4), where std/p256 and std/p384 sign
   # in X.509's DER; RSA's and Ed25519's as they are.
   def self.signature(key : SigningKey, input : Array(UInt8)) : Array(UInt8) | AcmeError
+    return AcmeError.new("ML-DSA keys are not supported by ACME") if key.mldsa
     signed = key.sign(input)
     return AcmeError.new("the key did not sign: #{signed.message}") if signed.is_a?(X509Error)
     public = key.public_key
@@ -882,6 +891,7 @@ pub struct AcmeTlsAlpn01
   # day before *now* to a week after. A *domain* past 64 characters is
   # refused, as std/x509 refuses its common name.
   def self.certificate(domain : String, key_authorization : String, key : SigningKey, now : Time = Time.utc) : Array(UInt8) | AcmeError
+    return AcmeError.new("ML-DSA certificate keys are not supported by ACME") if key.mldsa
     digest = SHA256.hash_bytes(key_authorization)
     value = [4_u8, digest.size.to_u8] + digest
     extension = X509Extension.new(ACME_IDENTIFIER, true, value)

@@ -1,0 +1,210 @@
+# Exercises `std/mlkem`'s ML-KEM-1024.
+#
+# Run via:
+#     ./bin/iyi run bench/std_mlkem1024_exercise.iyi [-- data VECTORS.json]
+#
+# With no argument: round trips, tampered ciphertexts answered with the
+# implicit rejection's key, the key read back from its bytes, and the
+# refusals. With `data VECTORS.json` (bench/std_mlkem1024_fixture, NIST's
+# ACVP vectors for ML-KEM-1024, a subset): key generation, encapsulation,
+# decapsulation (implicit rejection among it) and both key checks. With
+# `oracle`: a line for a line on stdin, for bench/std_mlkem1024_exercise.sh to
+# drive against Python's `cryptography`:
+#
+#     g SEED              -> ENCAPSULATION-KEY-HEX DECAPSULATION-KEY-HEX
+#     e EK M              -> CIPHERTEXT-HEX SECRET-HEX | refused: ...
+#     d DK CIPHERTEXT     -> SECRET-HEX | refused: ...
+
+@[Unsafe("its hex and byte helpers read strings' bytes through to_unsafe and copy bytes into String.new's buffer, the way std/mlkem reads its input")]
+module bench/std_mlkem1024_exercise
+
+import std/mlkem::{MlKem1024, MlKem1024PrivateKey, MlKemError}
+import std/digest::{SHAKE256}
+import std/json::{JSON, Any}
+import std/file::{File}
+
+def check(cond : Bool, label : String) : Nil
+  raise "ASSERTION FAILED: #{label}" unless cond
+end
+
+def b(hex : String) : Array(UInt8)
+  p = hex.to_unsafe
+  Array(UInt8).new(hex.bytesize // 2) do |i|
+    hi = p[i * 2].to_i32 | 32
+    lo = p[i * 2 + 1].to_i32 | 32
+    hi = hi >= 97 ? hi - 87 : hi - 48
+    lo = lo >= 97 ? lo - 87 : lo - 48
+    (hi * 16 + lo).to_u8
+  end
+end
+
+def hex(bytes : Array(UInt8)) : String
+  digits = "0123456789abcdef".to_unsafe
+  String.new(bytes.size * 2) do |buf|
+    i = 0
+    while i < bytes.size
+      buf[i * 2] = digits[bytes[i] >> 4]
+      buf[i * 2 + 1] = digits[bytes[i] & 15_u8]
+      i = i + 1
+    end
+  end
+end
+
+def drawn(label : String, count : Int32) : Array(UInt8)
+  SHAKE256.new.update(label).read(count)
+end
+
+args = Program.args
+
+if args.size > 0 && args[0] == "oracle"
+  while line = STDIN.gets
+    words = line.strip.split(' ')
+    next if words.empty? || words[0].empty?
+    case words[0]
+    when "g"
+      key = MlKem1024PrivateKey.from_seed(b(words[1]))
+      puts "#{hex(key.encapsulation_key)} #{hex(key.decapsulation_key)}"
+    when "e"
+      got = MlKem1024.encapsulate(b(words[1]), b(words[2]))
+      if got.is_a?(MlKemError)
+        puts "refused: #{got.message}"
+      else
+        puts "#{hex(got[0])} #{hex(got[1])}"
+      end
+    when "d"
+      key = MlKem1024PrivateKey.from_bytes(b(words[1]))
+      if key.is_a?(MlKemError)
+        puts "refused: #{key.message}"
+      else
+        got = key.decapsulate(b(words[2]))
+        puts got.is_a?(MlKemError) ? "refused: #{got.message}" : hex(got)
+      end
+    else
+      puts "refused: no such request #{words[0]}"
+    end
+    STDOUT.flush
+  end
+  exit 0
+end
+
+def acvp(vectors : Any) : Nil
+  puts "\n== acvp keyGen (ml-kem-1024)"
+  count = 0
+  vectors["keyGen"].as_a.each do |t|
+    id = t["tcId"].as_i
+    key = MlKem1024PrivateKey.from_seed(b(t["d"].as_s) + b(t["z"].as_s))
+    check hex(key.encapsulation_key) == t["ek"].as_s.downcase, "acvp keyGen #{id}: the encapsulation key"
+    check hex(key.decapsulation_key) == t["dk"].as_s.downcase, "acvp keyGen #{id}: the decapsulation key"
+    count = count + 1
+  end
+  puts "  #{count} key pairs, both keys of each"
+
+  puts "\n== acvp encapsulation (ml-kem-1024)"
+  count = 0
+  vectors["encapsulation"].as_a.each do |t|
+    id = t["tcId"].as_i
+    got = MlKem1024.encapsulate(b(t["ek"].as_s), b(t["m"].as_s))
+    check !got.is_a?(MlKemError), "acvp encapsulation #{id}: refused"
+    next if got.is_a?(MlKemError)
+    check hex(got[0]) == t["c"].as_s.downcase, "acvp encapsulation #{id}: the ciphertext"
+    check hex(got[1]) == t["k"].as_s.downcase, "acvp encapsulation #{id}: the shared secret"
+    count = count + 1
+  end
+  puts "  #{count} encapsulations, the ciphertext and secret of each"
+
+  puts "\n== acvp decapsulation (ml-kem-1024)"
+  valid = 0
+  modified = 0
+  vectors["decapsulation"].as_a.each do |t|
+    id = t["tcId"].as_i
+    reason = t["reason"].as_s
+    key = MlKem1024PrivateKey.from_bytes(b(t["dk"].as_s))
+    check !key.is_a?(MlKemError), "acvp decapsulation #{id}: the key refused"
+    next if key.is_a?(MlKemError)
+    got = key.decapsulate(b(t["c"].as_s))
+    check !got.is_a?(MlKemError) && hex(got) == t["k"].as_s.downcase, "acvp decapsulation #{id} (#{reason}): the shared secret"
+    if reason == "modified ciphertext"
+      modified = modified + 1
+    else
+      valid = valid + 1
+    end
+  end
+  check modified > 0 && valid > 0, "acvp decapsulation: both kinds of case"
+  puts "  #{valid} valid ciphertexts and #{modified} modified ones, implicitly rejected"
+
+  puts "\n== acvp decapsulation key check (ml-kem-1024)"
+  taken = 0
+  refused = 0
+  vectors["decapsulationKeyCheck"].as_a.each do |t|
+    id = t["tcId"].as_i
+    key = MlKem1024PrivateKey.from_bytes(b(t["dk"].as_s))
+    if t["testPassed"].as_bool
+      check !key.is_a?(MlKemError), "acvp decapsulationKeyCheck #{id} (#{t["reason"].as_s}): taken"
+      taken = taken + 1
+    else
+      check key.is_a?(MlKemError) && key.message.includes?("hash check"), "acvp decapsulationKeyCheck #{id} (#{t["reason"].as_s}): refused"
+      refused = refused + 1
+    end
+  end
+  puts "  #{taken} taken, #{refused} refused"
+
+  puts "\n== acvp encapsulation key check (ml-kem-1024)"
+  taken = 0
+  refused = 0
+  vectors["encapsulationKeyCheck"].as_a.each do |t|
+    id = t["tcId"].as_i
+    got = MlKem1024.encapsulate(b(t["ek"].as_s), drawn("m", 32))
+    if t["testPassed"].as_bool
+      check !got.is_a?(MlKemError), "acvp encapsulationKeyCheck #{id} (#{t["reason"].as_s}): taken"
+      taken = taken + 1
+    else
+      check got.is_a?(MlKemError), "acvp encapsulationKeyCheck #{id} (#{t["reason"].as_s}): refused"
+      refused = refused + 1
+    end
+  end
+  puts "  #{taken} taken, #{refused} refused"
+end
+
+acvp(JSON.parse(File.read(args[1]))) if args.size > 1 && args[0] == "data"
+
+puts "\n== round trips and the implicit rejection"
+50.times do |n|
+  key = MlKem1024PrivateKey.from_seed(drawn("seed #{n}", 64))
+  ek = key.encapsulation_key
+  check ek.size == MlKem1024::ENCAPSULATION_KEY_SIZE, "key #{n}: encapsulation key size"
+  sent = MlKem1024.encapsulate(ek, drawn("m #{n}", 32))
+  check !sent.is_a?(MlKemError), "key #{n}: encapsulation refused"
+  next if sent.is_a?(MlKemError)
+  check sent[0].size == MlKem1024::CIPHERTEXT_SIZE && sent[1].size == 32, "key #{n}: sizes"
+  got = key.decapsulate(sent[0])
+  check !got.is_a?(MlKemError) && got == sent[1], "key #{n}: the secret decapsulated is the one encapsulated"
+  back = MlKem1024PrivateKey.from_bytes(key.decapsulation_key)
+  check !back.is_a?(MlKemError) && back.decapsulation_key == key.decapsulation_key, "key #{n}: read back"
+  3.times do |t|
+    bad = sent[0].dup
+    at = (n * 37 + t * 411) % bad.size
+    bad[at] = bad[at] ^ 1_u8
+    again = key.decapsulate(bad)
+    check !again.is_a?(MlKemError) && again != sent[1], "key #{n}: a changed ciphertext is not the secret"
+    check !again.is_a?(MlKemError) && again == SHAKE256.new.update(drawn("seed #{n}", 64)[32, 32]).update(bad).read(32), "key #{n}: the implicit rejection's key is J(z || c)"
+  end
+end
+puts "  50 key pairs: encapsulated, decapsulated, read back; 150 changed ciphertexts rejected"
+
+puts "\n== refusals"
+key = MlKem1024PrivateKey.from_seed(drawn("refusal seed", 64))
+ek = key.encapsulation_key
+dk = key.decapsulation_key
+check MlKem1024.encapsulate(ek[0, 1567], drawn("m", 32)).is_a?(MlKemError), "an encapsulation key a byte short"
+over = ek.dup
+over[0] = 0x01_u8
+over[1] = (over[1] & 0xf0_u8) | 0x0d_u8
+check MlKem1024.encapsulate(over, drawn("m", 32)).is_a?(MlKemError), "an encapsulation key with a coefficient of q or more"
+check MlKem1024PrivateKey.from_bytes(dk[0, 3167]).is_a?(MlKemError), "a decapsulation key a byte short"
+broken = dk.dup
+broken[3110] = broken[3110] ^ 1_u8
+check MlKem1024PrivateKey.from_bytes(broken).is_a?(MlKemError), "a decapsulation key whose H(ek) is one bit off"
+check key.decapsulate(drawn("c", 1569)).is_a?(MlKemError), "a ciphertext a byte long"
+puts "  wrong sizes, a coefficient of q, a broken hash: each an MlKemError"
+
+puts "\nALL CHECKS PASSED"

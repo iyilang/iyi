@@ -414,7 +414,7 @@ prove_mutation 'https only: an http:// URL is fetched' "$FETCH" \
   'return nil unless (url.scheme || "").downcase == "https" && host' 'return nil unless host' -- \
   unguarded 'http fetched' 0 200 empty yes "http://127.0.0.1:$PLAIN/ok" || failed=1
 prove_mutation 'host verification: a certificate for another name is accepted' "$TLS" \
-  'X509.verify(chain[0], chain[1, chain.size - 1], roots, @name,' 'X509.verify(chain[0], chain[1, chain.size - 1], roots, nil,' -- \
+  'verified = X509.verify(chain[0], chain[1, chain.size - 1], roots, @name,' 'verified = X509.verify(chain[0], chain[1, chain.size - 1], roots, nil,' -- \
   unguarded 'wrong host accepted' 0 200 empty yes "https://127.0.0.1:$(port wrong_host)/ok" || failed=1
 prove_mutation 'chain verification: a certificate no trusted root signed is accepted' "$X509" \
   'problem = signed_error(child, child_at, issuer, search)' 'problem = nil.as(String?)' -- \

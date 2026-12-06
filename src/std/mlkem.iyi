@@ -142,14 +142,14 @@ pub struct MlKem768
     raise "ML-KEM-768: the randomness of an encapsulation is 32 bytes, not #{mn}" unless mn == 32
     ek, n = MlKemBytes.of(encapsulation_key)
     return MlKemError.new("ML-KEM-768: an encapsulation key is 1184 bytes, not #{n}") unless n == ENCAPSULATION_KEY_SIZE
-    unless MlKemPke.modulus_ok?(ek)
+    unless MlKemPke.modulus_ok?(ek, 3)
       return MlKemError.new("ML-KEM-768: the encapsulation key fails the modulus check (FIPS 203 section 7.2): a coefficient is q or more")
     end
-    t = MlKemPke.decode_vector(ek)
-    a = MlKemPke.expand(ek + 1152)
+    t = MlKemPke.decode_vector(ek, 3)
+    a = MlKemPke.expand(ek + 1152, 3)
     h = SHA3_256.new.update(ek, ENCAPSULATION_KEY_SIZE).final
     g = SHA3_512.new.update(mp, 32).update(h).final
-    ciphertext = MlKemPke.encrypt(t, a, mp, g.to_unsafe + 32)
+    ciphertext = MlKemPke.encrypt(t, a, mp, g.to_unsafe + 32, 3, 10, 4)
     {ciphertext, g[0, 32]}
   end
 end
@@ -178,9 +178,9 @@ pub struct MlKem768PrivateKey
     g = SHA3_512.new.update(sp, 32).update(pointerof(k), 1).final
     rho = g.to_unsafe
     sigma = g.to_unsafe + 32
-    a = MlKemPke.expand(rho)
-    s = MlKemPoly.vector
-    e = MlKemPoly.vector
+    a = MlKemPke.expand(rho, 3)
+    s = MlKemPoly.vector(3)
+    e = MlKemPoly.vector(3)
     i = 0
     while i < 3
       MlKemPoly.cbd(MlKemPke.prf(sigma, i.to_u8), s + i * 256)
@@ -190,10 +190,10 @@ pub struct MlKem768PrivateKey
       i = i + 1
     end
     # t = A s + e, in the NTT domain.
-    t = MlKemPoly.vector
+    t = MlKemPoly.vector(3)
     i = 0
     while i < 3
-      MlKemPoly.dot(a, i * 3, 1, s, t + i * 256)
+      MlKemPoly.dot(a, i * 3, 1, 3, s, t + i * 256)
       MlKemPoly.add(t + i * 256, e + i * 256)
       i = i + 1
     end
@@ -227,9 +227,9 @@ pub struct MlKem768PrivateKey
     unless seen == 0_u8
       return MlKemError.new("ML-KEM-768: the decapsulation key fails the hash check (FIPS 203 section 7.3): its H(ek) is not the hash of its encapsulation key")
     end
-    s = MlKemPke.decode_vector(dk)
-    t = MlKemPke.decode_vector(ek.to_unsafe)
-    a = MlKemPke.expand(ek.to_unsafe + 1152)
+    s = MlKemPke.decode_vector(dk, 3)
+    t = MlKemPke.decode_vector(ek.to_unsafe, 3)
+    a = MlKemPke.expand(ek.to_unsafe + 1152, 3)
     z = Array(UInt8).new(32) { |x| dk[2368 + x] }
     MlKem768PrivateKey.new(ek, s, t, a, h, z)
   end
@@ -263,10 +263,10 @@ pub struct MlKem768PrivateKey
   def decapsulate(ciphertext : String | Array(UInt8)) : Array(UInt8) | MlKemError
     c, n = MlKemBytes.of(ciphertext)
     return MlKemError.new("ML-KEM-768: a ciphertext is 1088 bytes, not #{n}") unless n == MlKem768::CIPHERTEXT_SIZE
-    m = MlKemPke.decrypt(@s, c)
+    m = MlKemPke.decrypt(@s, c, 3, 10, 4)
     g = SHA3_512.new.update(m).update(@h).final
     rejected = SHAKE256.new.update(@z).update(c, n).read(32)
-    again = MlKemPke.encrypt(@t, @a, m.to_unsafe, g.to_unsafe + 32)
+    again = MlKemPke.encrypt(@t, @a, m.to_unsafe, g.to_unsafe + 32, 3, 10, 4)
     diff = 0_u32
     i = 0
     while i < MlKem768::CIPHERTEXT_SIZE
@@ -286,14 +286,168 @@ pub struct MlKem768PrivateKey
   end
 end
 
-# K-PKE, FIPS 203 section 5, for k = 3, eta1 = eta2 = 2, du = 10, dv = 4.
+# ML-KEM-1024's encapsulation and its sizes (FIPS 203 section 8, table 3): k = 4,
+# du = 11, dv = 5, the parameter set CNSA 2.0 asks for. Everything below it
+# is ML-KEM-768's, written again for k = 4 over the same K-PKE.
+pub struct MlKem1024
+  ENCAPSULATION_KEY_SIZE = 1568
+  DECAPSULATION_KEY_SIZE = 3168
+  CIPHERTEXT_SIZE        = 1568
+  SHARED_SECRET_SIZE     =   32
+  SEED_SIZE              =   64
+
+  # The ciphertext for *encapsulation_key* and the 32-byte shared secret it
+  # carries, FIPS 203 Algorithm 17 from the 32 random bytes *randomness*
+  # (m), or an `MlKemError`: a key that is not 1,568 bytes or fails the
+  # modulus check of section 7.2.
+  def self.encapsulate(encapsulation_key : String | Array(UInt8), randomness : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | MlKemError
+    mp, mn = MlKemBytes.of(randomness)
+    raise "ML-KEM-1024: the randomness of an encapsulation is 32 bytes, not #{mn}" unless mn == 32
+    ek, n = MlKemBytes.of(encapsulation_key)
+    return MlKemError.new("ML-KEM-1024: an encapsulation key is 1568 bytes, not #{n}") unless n == ENCAPSULATION_KEY_SIZE
+    unless MlKemPke.modulus_ok?(ek, 4)
+      return MlKemError.new("ML-KEM-1024: the encapsulation key fails the modulus check (FIPS 203 section 7.2): a coefficient is q or more")
+    end
+    t = MlKemPke.decode_vector(ek, 4)
+    a = MlKemPke.expand(ek + 1536, 4)
+    h = SHA3_256.new.update(ek, ENCAPSULATION_KEY_SIZE).final
+    g = SHA3_512.new.update(mp, 32).update(h).final
+    ciphertext = MlKemPke.encrypt(t, a, mp, g.to_unsafe + 32, 4, 11, 5)
+    {ciphertext, g[0, 32]}
+  end
+end
+
+# An ML-KEM-1024 key pair, as `MlKem768PrivateKey` is ML-KEM-768's.
+pub struct MlKem1024PrivateKey
+  # The 1,568 bytes a peer encapsulates to: ByteEncode12 of t, then rho.
+  getter encapsulation_key : Array(UInt8)
+  @s : Pointer(UInt32)
+  @t : Pointer(UInt32)
+  @a : Pointer(UInt32)
+  @h : Array(UInt8)
+  @z : Array(UInt8)
+
+  def initialize(@encapsulation_key : Array(UInt8), @s : Pointer(UInt32), @t : Pointer(UInt32), @a : Pointer(UInt32), @h : Array(UInt8), @z : Array(UInt8))
+  end
+
+  # The key pair of *seed*, d then z, 32 bytes each: FIPS 203 Algorithm 16.
+  def self.from_seed(seed : String | Array(UInt8)) : MlKem1024PrivateKey
+    sp, n = MlKemBytes.of(seed)
+    raise "ML-KEM-1024: a seed is 64 bytes (d, then z), not #{n}" unless n == 64
+    k = 4_u8
+    g = SHA3_512.new.update(sp, 32).update(pointerof(k), 1).final
+    rho = g.to_unsafe
+    sigma = g.to_unsafe + 32
+    a = MlKemPke.expand(rho, 4)
+    s = MlKemPoly.vector(4)
+    e = MlKemPoly.vector(4)
+    i = 0
+    while i < 4
+      MlKemPoly.cbd(MlKemPke.prf(sigma, i.to_u8), s + i * 256)
+      MlKemPoly.cbd(MlKemPke.prf(sigma, (i + 4).to_u8), e + i * 256)
+      MlKemPoly.ntt(s + i * 256)
+      MlKemPoly.ntt(e + i * 256)
+      i = i + 1
+    end
+    # t = A s + e, in the NTT domain.
+    t = MlKemPoly.vector(4)
+    i = 0
+    while i < 4
+      MlKemPoly.dot(a, i * 4, 1, 4, s, t + i * 256)
+      MlKemPoly.add(t + i * 256, e + i * 256)
+      i = i + 1
+    end
+    ek = Array(UInt8).new(MlKem1024::ENCAPSULATION_KEY_SIZE, 0_u8)
+    i = 0
+    while i < 4
+      MlKemPoly.encode(t + i * 256, 12, ek.to_unsafe + i * 384)
+      i = i + 1
+    end
+    (ek.to_unsafe + 1536).copy_from(rho, 32)
+    h = SHA3_256.new.update(ek).final
+    z = Array(UInt8).new(32) { |x| sp[32 + x] }
+    MlKem1024PrivateKey.new(ek, s, t, a, h, z)
+  end
+
+  # The key whose 3,168-byte decapsulation key is *bytes*, or an
+  # `MlKemError`: the wrong size, or a stored H(ek) that is not the
+  # encapsulation key's hash (FIPS 203 section 7.3).
+  def self.from_bytes(bytes : String | Array(UInt8)) : MlKem1024PrivateKey | MlKemError
+    dk, n = MlKemBytes.of(bytes)
+    return MlKemError.new("ML-KEM-1024: a decapsulation key is 3168 bytes, not #{n}") unless n == MlKem1024::DECAPSULATION_KEY_SIZE
+    ek = Array(UInt8).new(MlKem1024::ENCAPSULATION_KEY_SIZE) { |x| dk[1536 + x] }
+    h = SHA3_256.new.update(ek).final
+    seen = 0_u8
+    j = 0
+    while j < 32
+      seen = seen | (h[j] ^ dk[3104 + j])
+      j = j + 1
+    end
+    unless seen == 0_u8
+      return MlKemError.new("ML-KEM-1024: the decapsulation key fails the hash check (FIPS 203 section 7.3): its H(ek) is not the hash of its encapsulation key")
+    end
+    s = MlKemPke.decode_vector(dk, 4)
+    t = MlKemPke.decode_vector(ek.to_unsafe, 4)
+    a = MlKemPke.expand(ek.to_unsafe + 1536, 4)
+    z = Array(UInt8).new(32) { |x| dk[3136 + x] }
+    MlKem1024PrivateKey.new(ek, s, t, a, h, z)
+  end
+
+  # The 3,168-byte decapsulation key, as `from_bytes` reads it.
+  def decapsulation_key : Array(UInt8)
+    dk = Array(UInt8).new(MlKem1024::DECAPSULATION_KEY_SIZE, 0_u8)
+    p = dk.to_unsafe
+    i = 0
+    while i < 4
+      MlKemPoly.encode(@s + i * 256, 12, p + i * 384)
+      i = i + 1
+    end
+    (p + 1536).copy_from(@encapsulation_key.to_unsafe, MlKem1024::ENCAPSULATION_KEY_SIZE)
+    (p + 3104).copy_from(@h.to_unsafe, 32)
+    (p + 3136).copy_from(@z.to_unsafe, 32)
+    dk
+  end
+
+  # The 32-byte shared secret *ciphertext* carries, FIPS 203 Algorithm 18,
+  # or an `MlKemError` for a ciphertext that is not 1,568 bytes. A
+  # ciphertext that does not re-encrypt to itself is answered with the
+  # implicit-rejection key J(z || c) by a mask, as `MlKem768PrivateKey`'s
+  # is, the mask passed through `ValueBarrier` first.
+  def decapsulate(ciphertext : String | Array(UInt8)) : Array(UInt8) | MlKemError
+    c, n = MlKemBytes.of(ciphertext)
+    return MlKemError.new("ML-KEM-1024: a ciphertext is 1568 bytes, not #{n}") unless n == MlKem1024::CIPHERTEXT_SIZE
+    m = MlKemPke.decrypt(@s, c, 4, 11, 5)
+    g = SHA3_512.new.update(m).update(@h).final
+    rejected = SHAKE256.new.update(@z).update(c, n).read(32)
+    again = MlKemPke.encrypt(@t, @a, m.to_unsafe, g.to_unsafe + 32, 4, 11, 5)
+    diff = 0_u32
+    i = 0
+    while i < MlKem1024::CIPHERTEXT_SIZE
+      diff = diff | (c[i] ^ again[i]).to_u32
+      i = i + 1
+    end
+    # 0xff when every byte matched (diff - 1 borrows only from zero), 0 if not.
+    keep = ((diff &- 1_u32) >> 31).to_u8
+    keep = ValueBarrier.u8(0_u8 &- keep)
+    secret = Array(UInt8).new(32, 0_u8)
+    i = 0
+    while i < 32
+      secret[i] = rejected[i] ^ ((g[i] ^ rejected[i]) & keep)
+      i = i + 1
+    end
+    secret
+  end
+end
+
+# K-PKE, FIPS 203 section 5, for k = 3 or 4 (ML-KEM-768 and ML-KEM-1024),
+# eta1 = eta2 = 2, and du and dv by parameter set (10 and 4, 11 and 5).
 struct MlKemPke
   # Whether every 12-bit coefficient of the key's t is below q: section
   # 7.2's ByteEncode12(ByteDecode12(ek)) == ek. The key is public, so this
   # may stop at the first one that is not.
-  def self.modulus_ok?(ek : Pointer(UInt8)) : Bool
+  def self.modulus_ok?(ek : Pointer(UInt8), k : Int32) : Bool
     i = 0
-    while i < 1152
+    while i < 384 * k
       d1 = ek[i].to_u32 | (ek[i + 1].to_u32 & 15_u32) << 8
       d2 = ek[i + 1].to_u32 >> 4 | ek[i + 2].to_u32 << 4
       return false if d1 >= MlKemField::Q || d2 >= MlKemField::Q
@@ -302,12 +456,12 @@ struct MlKemPke
     true
   end
 
-  # Three polynomials, ByteDecode12 of 1,152 bytes, each coefficient
+  # *k* polynomials, ByteDecode12 of 384 k bytes, each coefficient
   # reduced mod q as Algorithm 6 does for d = 12.
-  def self.decode_vector(bytes : Pointer(UInt8)) : Pointer(UInt32)
-    v = MlKemPoly.vector
+  def self.decode_vector(bytes : Pointer(UInt8), k : Int32) : Pointer(UInt32)
+    v = MlKemPoly.vector(k)
     i = 0
-    while i < 3
+    while i < k
       MlKemPoly.decode(bytes + i * 384, 12, v + i * 256)
       j = 0
       while j < 256
@@ -321,13 +475,13 @@ struct MlKemPke
 
   # A in the NTT domain, A[i, j] = SampleNTT(rho || j || i) (Algorithm 13,
   # line 6), stored row by row.
-  def self.expand(rho : Pointer(UInt8)) : Pointer(UInt32)
-    a = Pointer(UInt32).malloc(9_u64 * 256_u64)
+  def self.expand(rho : Pointer(UInt8), k : Int32) : Pointer(UInt32)
+    a = Pointer(UInt32).malloc((k * k * 256).to_u64)
     i = 0
-    while i < 3
+    while i < k
       j = 0
-      while j < 3
-        MlKemPoly.sample_ntt(rho, j.to_u8, i.to_u8, a + (i * 3 + j) * 256)
+      while j < k
+        MlKemPoly.sample_ntt(rho, j.to_u8, i.to_u8, a + (i * k + j) * 256)
         j = j + 1
       end
       i = i + 1
@@ -341,64 +495,64 @@ struct MlKemPke
     SHAKE256.new.update(s, 32).update(pointerof(nonce), 1).read(64 * MlKemPoly::ETA)
   end
 
-  # K-PKE.Encrypt (Algorithm 14): the 1,088-byte ciphertext of the 32 bytes
-  # at *m* under t and A, with the 32 bytes of randomness at *r*.
-  def self.encrypt(t : Pointer(UInt32), a : Pointer(UInt32), m : Pointer(UInt8), r : Pointer(UInt8)) : Array(UInt8)
-    y = MlKemPoly.vector
-    e1 = MlKemPoly.vector
+  # K-PKE.Encrypt (Algorithm 14): the ciphertext (32 du k + 32 dv bytes) of
+  # the 32 bytes at *m* under t and A, with the 32 bytes of randomness at *r*.
+  def self.encrypt(t : Pointer(UInt32), a : Pointer(UInt32), m : Pointer(UInt8), r : Pointer(UInt8), k : Int32, du : Int32, dv : Int32) : Array(UInt8)
+    y = MlKemPoly.vector(k)
+    e1 = MlKemPoly.vector(k)
     i = 0
-    while i < 3
+    while i < k
       MlKemPoly.cbd(prf(r, i.to_u8), y + i * 256)
       MlKemPoly.ntt(y + i * 256)
-      MlKemPoly.cbd(prf(r, (i + 3).to_u8), e1 + i * 256)
+      MlKemPoly.cbd(prf(r, (i + k).to_u8), e1 + i * 256)
       i = i + 1
     end
     e2 = MlKemPoly.poly
-    MlKemPoly.cbd(prf(r, 6_u8), e2)
-    c = Array(UInt8).new(MlKem768::CIPHERTEXT_SIZE, 0_u8)
+    MlKemPoly.cbd(prf(r, (2 * k).to_u8), e2)
+    c = Array(UInt8).new(32 * du * k + 32 * dv, 0_u8)
     cp = c.to_unsafe
-    # u = NTT^-1(A^T y) + e1: column i of A, so A[j, i] for j = 0, 1, 2.
+    # u = NTT^-1(A^T y) + e1: column i of A, so A[j, i] for j below k.
     u = MlKemPoly.poly
     i = 0
-    while i < 3
-      MlKemPoly.dot(a, i, 3, y, u)
+    while i < k
+      MlKemPoly.dot(a, i, k, k, y, u)
       MlKemPoly.inverse_ntt(u)
       MlKemPoly.add(u, e1 + i * 256)
-      MlKemPoly.compress(u, 10)
-      MlKemPoly.encode(u, 10, cp + i * 320)
+      MlKemPoly.compress(u, du)
+      MlKemPoly.encode(u, du, cp + i * 32 * du)
       i = i + 1
     end
     # v = NTT^-1(t^T y) + e2 + Decompress1(m).
     v = MlKemPoly.poly
-    MlKemPoly.dot(t, 0, 1, y, v)
+    MlKemPoly.dot(t, 0, 1, k, y, v)
     MlKemPoly.inverse_ntt(v)
     MlKemPoly.add(v, e2)
     mu = MlKemPoly.poly
     MlKemPoly.decode(m, 1, mu)
     MlKemPoly.decompress(mu, 1)
     MlKemPoly.add(v, mu)
-    MlKemPoly.compress(v, 4)
-    MlKemPoly.encode(v, 4, cp + 960)
+    MlKemPoly.compress(v, dv)
+    MlKemPoly.encode(v, dv, cp + k * 32 * du)
     c
   end
 
   # K-PKE.Decrypt (Algorithm 15): the 32 bytes of m the ciphertext at *c*
   # carries under the secret vector *s*.
-  def self.decrypt(s : Pointer(UInt32), c : Pointer(UInt8)) : Array(UInt8)
-    u = MlKemPoly.vector
+  def self.decrypt(s : Pointer(UInt32), c : Pointer(UInt8), k : Int32, du : Int32, dv : Int32) : Array(UInt8)
+    u = MlKemPoly.vector(k)
     i = 0
-    while i < 3
-      MlKemPoly.decode(c + i * 320, 10, u + i * 256)
-      MlKemPoly.decompress(u + i * 256, 10)
+    while i < k
+      MlKemPoly.decode(c + i * 32 * du, du, u + i * 256)
+      MlKemPoly.decompress(u + i * 256, du)
       MlKemPoly.ntt(u + i * 256)
       i = i + 1
     end
     w = MlKemPoly.poly
-    MlKemPoly.dot(s, 0, 1, u, w)
+    MlKemPoly.dot(s, 0, 1, k, u, w)
     MlKemPoly.inverse_ntt(w)
     v = MlKemPoly.poly
-    MlKemPoly.decode(c + 960, 4, v)
-    MlKemPoly.decompress(v, 4)
+    MlKemPoly.decode(c + k * 32 * du, dv, v)
+    MlKemPoly.decompress(v, dv)
     # w = v - NTT^-1(s^T u)
     j = 0
     while j < 256
@@ -461,8 +615,8 @@ struct MlKemPoly
     Pointer(UInt32).malloc(256_u64)
   end
 
-  def self.vector : Pointer(UInt32)
-    Pointer(UInt32).malloc(768_u64)
+  def self.vector(k : Int32) : Pointer(UInt32)
+    Pointer(UInt32).malloc((k * 256).to_u64)
   end
 
   # The 128 zetas, 17^BitRev7(i) mod q, then the 128 gammas,
@@ -550,10 +704,10 @@ struct MlKemPoly
     end
   end
 
-  # *dst* = the sum over j of m[first + j step] times v[j], three products
-  # in the NTT domain (Algorithms 11 and 12): a row of A for step 1 from
-  # first = 3i, a column for step 3 from first = i.
-  def self.dot(m : Pointer(UInt32), first : Int32, step : Int32, v : Pointer(UInt32), dst : Pointer(UInt32)) : Nil
+  # *dst* = the sum over j below *n* of m[first + j step] times v[j], n
+  # products in the NTT domain (Algorithms 11 and 12): a row of A for step 1
+  # from first = n i, a column for step n from first = i.
+  def self.dot(m : Pointer(UInt32), first : Int32, step : Int32, n : Int32, v : Pointer(UInt32), dst : Pointer(UInt32)) : Nil
     gammas = tables + 128
     i = 0
     while i < 256
@@ -561,7 +715,7 @@ struct MlKemPoly
       i = i + 1
     end
     j = 0
-    while j < 3
+    while j < n
       f = m + (first + j * step) * 256
       g = v + j * 256
       i = 0

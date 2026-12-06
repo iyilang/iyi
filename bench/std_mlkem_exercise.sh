@@ -598,8 +598,8 @@ echo
 echo "== proving the checks can fail when the module is broken"
 # prove_broken <label> <phrase> <old> <new>: the exercise must fail on a
 # copy of the module with <old> replaced, at the check that names <phrase>.
-# patched_copy <old> <new>: a copy of the module with <old>, which it has once,
-# replaced, under $WORK/patched.
+# patched_copy <old> <new>: a copy of the module with <old>, which it has once
+# (or twice, see below), replaced, under $WORK/patched.
 patched_copy() {
   rm -rf "$WORK/patched"
   mkdir -p "$WORK/patched/std"
@@ -607,7 +607,9 @@ patched_copy() {
 import os
 from pathlib import Path
 src = Path("$REPO/src/std/mlkem.iyi").read_text()
-if src.count(os.environ["OLD"]) != 1:
+# ML-KEM-1024's wrappers repeat ML-KEM-768's lines after them, so a site may
+# be there twice, and the first is ML-KEM-768's.
+if not 1 <= src.count(os.environ["OLD"]) <= 2:
     raise SystemExit("patch site missing or not unique")
 Path("$WORK/patched/std/mlkem.iyi").write_text(src.replace(os.environ["OLD"], os.environ["NEW"], 1))
 PY
@@ -646,7 +648,7 @@ prove_broken "A sampled from rho || i || j" "acvp keyGen 26: the encapsulation k
     ip[1] = i' '    ip[0] = i
     ip[1] = j'
 prove_broken "encryption by A, not A transposed" "acvp encapsulation 26: the ciphertext" \
-  'MlKemPoly.dot(a, i, 3, y, u)' 'MlKemPoly.dot(a, i * 3, 1, y, u)'
+  'MlKemPoly.dot(a, i, k, k, y, u)' 'MlKemPoly.dot(a, i * k, 1, k, y, u)'
 prove_broken "compression that truncates rather than rounds" "acvp encapsulation 26: the ciphertext" \
   '      quotient = quotient &+ (((1664_u32 &- remainder) >> 31) & 1_u32)
 ' ''

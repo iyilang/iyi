@@ -439,6 +439,56 @@ done
 echo "  Parity summary: $((expr_fixture_count - expr_diverged))/$expr_fixture_count typed expression fixtures match 100% ($total_matched_expressions typed nodes compared)"
 
 echo
+echo "== 3b. Recursive declared defs that reach each other are typed within a bound"
+# bench/fixtures/recursive_declared_cycles.iyi: ten declared defs that each call the other nine and a ladder of
+# thirty, every recursive call reached before any return. The port retypes a body whose calls read another type
+# than the one it settles at (MainVisitor#recursive_answer); a retyped def that types its callees from the
+# declared type again, not from the type their last pass settled at, takes exponential time and memory here.
+# The typed tree must be hosted's, within the bound.
+. "$REPO/bench/lib/bounded_run.sh"
+CYCLES_SECONDS=20
+CYCLES="$REPO_NATIVE/bench/fixtures/recursive_declared_cycles.iyi"
+# cycles_check DRIVER: 0 when DRIVER types the fixture as hosted within the bound, 1 when it runs past the bound
+# or types it otherwise, 2 when its run could not be observed or it refused the fixture.
+cycles_check() {
+  bounded_run "$CYCLES_SECONDS" "$1" "$WORK/cycles" "$CYCLES" --expr
+  case $? in
+    0) ;;
+    1) echo "decisive: recursive_declared_cycles.iyi was not typed within $CYCLES_SECONDS seconds"; return 1 ;;
+    *) echo "the run on recursive_declared_cycles.iyi could not be observed"; return 2 ;;
+  esac
+  if [ "$(cat "$WORK/cycles.status")" != 0 ]; then
+    echo "recursive_declared_cycles.iyi refused: $(head -n 1 "$WORK/cycles.err")"
+    return 2
+  fi
+  if ! cmp -s "$WORK/cycles.out" "$WORK/cycles_hosted.ast"; then
+    echo "decisive: recursive_declared_cycles.iyi: the typed trees differ from the hosted dump"
+    return 1
+  fi
+  return 0
+}
+check_cycles_unbounded() {
+  "$IYI" build -o "$WORK_NATIVE/mut-cycles$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" > "$WORK/mut-cycles.log" 2>&1 || { echo "INVALID MUTANT: visitor driver did not build"; return 0; }
+  cycles_check "$WORK/mut-cycles$EXE"
+  [ $? -eq 1 ] && return 1
+  return 0
+}
+if ! "$WORK/dump_hosted$EXE" "$CYCLES" --expr > "$WORK/cycles_hosted.ast" 2> "$WORK/cycles_hosted.err"; then
+  echo "  ORACLE REJECTS recursive_declared_cycles.iyi: $(head -n 1 "$WORK/cycles_hosted.err")"
+  status=1
+elif cycles_check "$WORK/exercise$EXE"; then
+  echo "  bench/fixtures/recursive_declared_cycles.iyi: identical to hosted, within the $CYCLES_SECONDS second bound"
+  # The mutant drops the type a retyped def settled at, so the enclosing frame's next pass types it from the
+  # declared type again: the run is caught by the bound, not by its dump.
+  prove_mutation "a def retyped inside an enclosing recursive frame starts again from its declared type" "$SEM_MAIN" \
+    '        if return_fits?(settled_type, seed_contract)' \
+    '        if false' -- check_cycles_unbounded || status=1
+else
+  echo "  FAILED: recursive_declared_cycles.iyi"
+  status=1
+fi
+
+echo
 echo "== 4. Semantic rejection and error checks"
 total_err_count=0
 matched_err_count=0

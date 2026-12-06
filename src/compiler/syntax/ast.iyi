@@ -3617,6 +3617,10 @@ pub class Def < ASTNode
   # Hosted `Def#previous` is a DefWithMetadata; the port keeps the def itself.
   property previous : Def? = nil
   property next : Def? = nil
+  # The written def a typed instance was made from, before any default-argument expansion (hosted
+  # Call#prepare_typed_def_with_args sets typed_def.iyi_origin, and the typing visitor's untyped_def is that def,
+  # call.cr:702). `previous_def` asks it for the def it redefined. A clone does not carry it.
+  property origin : Def? = nil
   # Set on the `->` def of a captured block's literal (hosted semantic/ast.cr 151). A clone does not carry it.
   property captured_block : Bool = false
   # The `->` def of the proc a `defer` registers under the iyi prelude (hosted syntax/ast.cr 1658): it runs
@@ -4598,20 +4602,29 @@ pub class FunDef < ASTNode
     h
   end
 
+  # Hosted ToSVisitor#visit(FunDef) (syntax/to_s.cr:1599): the real name only where it differs, each argument as
+  # `name : restriction`, and varargs as `...`.
   def to_s_text(sb : StringBuilder) : Nil
     sb << "fun " << @name
     if rn = @real_name
-      sb << " = " << rn
+      sb << " = " << rn unless rn == @name
     end
     if @args.size > 0
       sb << "("
       i = 0
       while i < @args.size
         sb << ", " if i > 0
-        @args[i].to_s_param(sb)
+        arg = @args[i]
+        sb << arg.name << " : " unless arg.name.empty?
+        if r = arg.restriction
+          print_dropping_proc_parens(r, sb)
+        end
         i = i + 1
       end
+      sb << ", ..." if @varargs
       sb << ")"
+    elsif @varargs
+      sb << "(...)"
     end
     if rt = @return_type
       sb << " : "

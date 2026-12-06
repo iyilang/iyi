@@ -1,0 +1,8 @@
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(115)
+{% skip_file unless flag?(:lower_macro_site_skip_file) %}
+LibC.putchar(121)
+require "./t"

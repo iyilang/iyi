@@ -1,0 +1,7 @@
+# A top-level `{% raise %}` stops the program where hosted's top-level pass reaches it; one in a branch not taken
+# raises nothing, and the code around it runs.
+puts 1
+{% if false %}
+  {% raise "boom" %}
+{% end %}
+puts 2

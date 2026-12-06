@@ -1239,7 +1239,7 @@ prove_mutation "total mode raises on an unresolved superclass instead of carryin
   -- check_pins_diverge src/compiler/semantic/top_level.iyi "^<unresolved [^>]*> is not a class, it's a unresolved\$" || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a metaclass scope does not look names up in its instance type" "$MUT_SEM" \
-  "        return lookup_type_path?(path, instance.as(ModuleType))" \
+  "        return lookup_type_path_any?(path, instance.as(ModuleType))" \
   "        return nil" \
   -- check_pins_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1371,8 +1371,8 @@ prove_mutation "class variable generic arguments are not re-resolved" "$MUT_SEM"
   -- check_classvar_generic_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a redeclared external loses its previous link" "$MUT_SEM" \
-  '            record.previous = old' \
-  '            record.previous = nil' \
+  '          record.previous = old' \
+  '          record.previous = nil' \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 if cmp -s "$WORK/enum_annotations_oracle" "$WORK/enum_annotations_port"; then

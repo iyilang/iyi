@@ -1,0 +1,20 @@
+# Locals and macro text that run as hosted runs them: a local read in the branch that assigns it, a local assigned
+# before a branch and assigned again in it, and a def named like an expansion's local, which code after the
+# expansion calls.
+def x2 : Int32
+  66
+end
+
+{% if true %}
+  x1 = 68
+  puts x1
+{% end %}
+x3 = 65
+{% if true %}
+  x3 = 67
+{% end %}
+puts x3
+{% begin %}
+  x2 = 1
+{% end %}
+puts x2

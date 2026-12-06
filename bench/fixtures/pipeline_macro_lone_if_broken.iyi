@@ -1,0 +1,6 @@
+# Broken: the branch's heredoc is a String, and String has no `nope`.
+{% if true %}
+  puts <<-C.nope
+    cond's
+    C
+{% end %}

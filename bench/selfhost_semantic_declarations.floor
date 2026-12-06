@@ -40,7 +40,7 @@ src/compiler/backend/native.iyi 4
 src/compiler/command/daemon.iyi 79
 src/compiler/command/driver.iyi 204
 src/compiler/command/execute.iyi 11
-src/compiler/compiler.iyi 48
+src/compiler/compiler.iyi 50
 src/compiler/exception_handlers.iyi 13
 src/compiler/foundation/enums.iyi 12
 src/compiler/foundation/errors.iyi 13

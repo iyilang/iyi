@@ -40,7 +40,7 @@ src/compiler/command/daemon.iyi 87
 src/compiler/command/driver.iyi 268
 # file shrank: the file holds 27 nodes and every one matches; this row was 29 while the file held more
 src/compiler/command/execute.iyi 27
-src/compiler/compiler.iyi 81
+src/compiler/compiler.iyi 85
 src/compiler/exception_handlers.iyi 24
 src/compiler/foundation/enums.iyi 9
 src/compiler/foundation/errors.iyi 16
@@ -236,8 +236,7 @@ src/compiler/syntax/token.iyi 79
 src/compiler/syntax/transformer.iyi 119
 src/compiler/syntax/visitor.iyi 342
 src/compiler/tools/bind.iyi 76
-# file shrank: 2 nodes went with the codegen arguments (NativeBackend.new, the CompilerConfig flags; matched); the 2 unmatched nodes (Path, FunDef) are the same as at c202c79c4; this row was 51 while the file held 53
-src/compiler/tools/compile_native.iyi 49
+src/compiler/tools/compile_native.iyi 51
 src/compiler/tools/format.iyi 8
 # file shrank: the duplicate visit(Metaclass) the train5 merge kept went (oracle 354 -> 353, one matched node); the 41 unmatched nodes are unchanged; this row was 313 while the file held more
 src/compiler/tools/formatter.iyi 312

@@ -1,0 +1,36 @@
+# native speed ceilings (bench/native_speed_exercise.sh): <workload> <mode> <metric> <ratio>, ratio = native / hosted LLVM
+# in the matched mode. A ceiling may only fall: NATIVE_SPEED_LOWER=1 lowers each measured row to its measured ratio, and
+# adds an instruction row for a pair whose counts repeat within half a percent over five runs; nothing raises one. A row
+# passes while ratio <= ceiling * (1 + scale * noise[metric]).
+#
+# The rows are instruction ratios: the same on another machine and under another load, and moved only by the LLVM the
+# hosted compiler links. They were measured with LLVM 22.1.8 and hold with the static 20.1.2 that CI links, where
+# thirteen measure within two percent of their row and two measure lower, LLVM 20's release code being slower there:
+# dispatch release 4.09 and nbody release 2.50. A row lowered on one LLVM must still pass on the other, so those two
+# stay at their 22.1.8 measurement. The pairs with no row here are of allocating workloads whose instruction counts
+# differ from run to run by more than half a percent; the gate prints their ratios and judges only their results.
+# The instruction noise term is one percent and bounds the ratio, which is of each side's least run: across ten runs
+# on an M5 Max, with either LLVM, the most any row measured over its ceiling was 0.65 percent. How far a side's counts
+# may spread is a limit of its own, two percent (INSTRUCTION_SPREAD in bench/lib/native_speed.py): in seven of those
+# ten runs a judged pair's counts spread by more than one percent on one side, the widest by 1.7, on a machine
+# running other work.
+noise cycles 0.05
+noise cpu 0.10
+noise instructions 0.01
+noise wall 0.10
+noise footprint 0.10
+append default instructions 0.74
+arith default instructions 0.83
+arith release instructions 1.91
+bitset default instructions 0.90
+bitset release instructions 5.38
+copy256 default instructions 0.74
+copy256 release instructions 77.18
+dispatch default instructions 0.81
+dispatch release instructions 4.43
+fannkuch default instructions 0.74
+fannkuch release instructions 2.36
+nbody default instructions 0.69
+nbody release instructions 2.63
+strcmp default instructions 0.80
+strcmp release instructions 2.40

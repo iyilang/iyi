@@ -1234,6 +1234,25 @@ prove_mutation "a yielding def replaces a non-yielding one of the same parameter
 prove_mutation "a generic class instance is at depth 0 in the merge" "$REPO/src/compiler/types/merge.iyi" \
   '      return class_depth(t.as(GenericClassInstanceType).generic_type)' '      return 0' \
   -- fixture_mutant_check lower_generic_merge_box || status=1
+# A virtual struct (`PS+` of `abstract struct PS`, lower_generic_merge_struct) is laid out as the union of its
+# concrete types, as hosted VirtualType#remove_indirection gives it; held as a virtual reference, a struct value has
+# no assign into it.
+prove_mutation "a virtual struct is not the union of its concrete types" "$REPO/src/compiler/types/indirection.iyi" \
+  '    if type.is_a?(VirtualType) && type.struct?' '    if false && type.is_a?(VirtualType)' \
+  -- fixture_mutant_check lower_generic_merge_struct src/compiler/lower/pending.iyi \
+  '^lower: visit\(assign PG\(Int32\) to PS\+ \(virtual target, hosted assign_distinct\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+# BoxKid (`BoxKid < Box(Int32)`, lower_generic_merge_box_pair) is met twice under Base, under the generic Box before
+# Box(Int32) and under Box(Int32); its dispatch arm comes from the last meeting, so it is tested before Box(Int32)'s.
+prove_mutation "a subclass met twice makes its arm at the first meeting" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    subtypes.each_with_index { |subtype, at| last[subtype.object_id] = at }' \
+  '    subtypes.each_with_index { |subtype, at| last[subtype.object_id] = at unless last.has_key?(subtype.object_id) }' \
+  -- fixture_mutant_check lower_generic_merge_box_pair || status=1
+# Gen(Int32).class and GKid(Int32).class (lower_generic_merge_metaclass) merge into Gen(Int32)+.class: the merge takes
+# the instance's own metaclass. Without it they stay a union, whose dispatch on a metaclass member is not ported.
+prove_mutation "two generic instance metaclasses stay a union" "$REPO/src/compiler/types/merge.iyi" \
+  '      return common.as(GenericClassInstanceType).metaclass if common.is_a?(GenericClassInstanceType)' '      nil' \
+  -- fixture_mutant_check lower_generic_merge_metaclass src/compiler/lower/pending.iyi \
+  '^lower: visit\(a dispatched call on unsupported receiver GKid\(Int32\)\.class\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 
 nested_case_block_check() {
   "$IYI" build -o "$WORK_NATIVE/nested-case-port$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/nested-case.build.log" 2>&1 || { cat "$WORK/nested-case.build.log"; return 2; }

@@ -1981,7 +1981,10 @@ echo "== 4m. Generic class instances merge as hosted"
 # holding the bare generic Gen, and its executable died with an illegal instruction. The depth rule itself is proved
 # by the lower_core gate (lower_generic_merge_box): at run time a union of the two dispatches to the same defs as the
 # virtual type, so no run here tells them apart (a depth-0 mutant ran lower_generic_merge_three as hosted).
-GENERIC_MERGE_RUNS="lower_generic_merge_kid:21 lower_generic_merge_plain:31 lower_generic_merge_box:41 lower_generic_merge_three:21"
+# Under `abstract struct PS` the merge is the virtual struct PS+, laid out as the union of its concrete types
+# (lower_generic_merge_struct, _struct_pair); `BoxKid | Box(Int8)` dispatches BoxKid's def before Box(Int32)'s
+# (_box_pair); two generic instance metaclasses merge into the virtual metaclass (_metaclass).
+GENERIC_MERGE_RUNS="lower_generic_merge_kid:21 lower_generic_merge_plain:31 lower_generic_merge_box:41 lower_generic_merge_three:21 lower_generic_merge_struct:111 lower_generic_merge_struct_pair:149 lower_generic_merge_box_pair:122 lower_generic_merge_metaclass:21"
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for pair in $GENERIC_MERGE_RUNS; do
     fixture="${pair%%:*}"

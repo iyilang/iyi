@@ -1227,6 +1227,57 @@ prove_mutation "a generic class's instance is not abstract" "$REPO/src/compiler/
 prove_mutation "an assignment of a variable to itself is typed as any other" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    target == value' '    false' -- \
   after_typing_mutation_check pipeline_self_assign_broken "expression has no effect" || status=1
+# The other shapes of an assignment with no effect, each refused by both: a parameter, an instance and a class
+# variable in a def, `x ||= x`, a block parameter, and a def a literal-false branch calls before live code does.
+for shape in param ivar cvar or_assign block_arg dead_then_live; do
+  bad="pipeline_self_assign_${shape}_broken"
+  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+     ! grep -Fq -- "expression has no effect" "$WORK/$bad.hosted"; then
+    echo "  FAIL: hosted did not refuse $bad with 'expression has no effect'"
+    status=1
+  elif port_refuses_fixture "$WORK/tool$EXE" "$bad" "expression has no effect"; then
+    echo "  $bad refused by hosted and native: expression has no effect"
+  else
+    echo "  FAIL: the port did not refuse $bad with 'expression has no effect'"
+    status=1
+  fi
+done
+# port_builds_fixture TOOL FIXTURE TEXT: 0 when TOOL builds bench/fixtures/FIXTURE.iyi, 1 when it refuses it with
+# TEXT, 2 otherwise.
+port_builds_fixture() {
+  local rc=0
+  rm -f "$WORK/$2.built$EXE"
+  "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$WORK_NATIVE/$2.built$EXE" --pipeline typed --prelude --probe-phase \
+    > "$WORK/$2.built.log" 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] && [ -e "$WORK/$2.built$EXE" ] && return 0
+  if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$2.built$EXE" ] && grep -Fq -- "$3" "$WORK/$2.built.log"; then
+    echo "decisive: $2 is refused: $3"
+    return 1
+  fi
+  cat "$WORK/$2.built.log"
+  return 2
+}
+builds_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/builds_tool" || return 2
+  port_builds_fixture "$WORK/builds_tool$EXE" "$@"
+}
+# A class variable's initializer that assigns it to itself builds on both (pipeline_self_assign_type_body reads the
+# variable while initializing it, so neither runs it).
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_self_assign_type_body.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_self_assign_type_body.iyi" > "$WORK/pipeline_self_assign_type_body.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_self_assign_type_body"
+  cat "$WORK/pipeline_self_assign_type_body.hosted"
+  status=1
+elif port_builds_fixture "$WORK/tool$EXE" pipeline_self_assign_type_body "expression has no effect"; then
+  echo "  pipeline_self_assign_type_body built by hosted and native"
+else
+  echo "  FAIL: the port did not build pipeline_self_assign_type_body"
+  status=1
+fi
+prove_mutation "a type body's class variable initializer is checked as an assignment in a def" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && @current_def.nil?' '    return false if false' -- \
+  builds_mutation_check pipeline_self_assign_type_body "expression has no effect" || status=1
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,

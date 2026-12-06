@@ -852,6 +852,19 @@
   type". Fixtures: `pipeline_import_shorthand`, `pipeline_import_return`
   (pipeline section 4h).
 
+- **The port refuses `new` on an abstract type and an assignment with no
+  effect, as hosted refuses them.** `Ab.new` on an `abstract class Ab` and
+  `Sh(Int32).new` on an abstract generic class built and ran; both are
+  now "can't instantiate abstract class Ab" / "can't instantiate abstract
+  generic class Sh(Int32)". A
+  local, parameter, block parameter, instance or class variable assigned to
+  itself (`x = x`, `x = (x)`, `x ||= x`, `@a = @a` in a def) is now
+  "expression has no effect" wherever hosted's cleanup reaches it, also in a
+  def first called from a literal-false branch; code that branch holds, code
+  after a `return` and a class variable's initializer still build. Fixtures:
+  `pipeline_abstract_new`, `pipeline_self_assign` and their broken copies
+  (pipeline sections 4i, 4i-b).
+
 ### Changed
 
 - **The AArch64 native backend folds addressing and drops the frame of a

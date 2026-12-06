@@ -1464,12 +1464,12 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Hosted cleanup_transformer.cr:511-516: an assignment whose value is its own target (`x = x`, `x = (x)`, `@a = @a`
-  # in a def) has no effect and is refused; the interpreter's `$~ = $~` is not. The cleanup has dropped a type body's
+  # in a def) has no effect and is refused. Hosted exempts `$~ = $~`, which only its interpreter writes: the port's
+  # parser reads a `$~` or `$?` value as a Global, never the Var its target is. The cleanup has dropped a type body's
   # instance variable initializer before (481-484) and skips a class variable initializer, whose target has no type
   # (477-479). The value is compared as the cleanup leaves it: a one-expression list is its expression (311-314).
   def assignment_has_no_effect?(node : Assign) : Bool
     target = node.target
-    return false if target.is_a?(Var) && target.as(Var).name.starts_with?('$')
     return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && @current_def.nil?
     value = node.value
     while value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1

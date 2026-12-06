@@ -1095,7 +1095,7 @@ Checking it moved two things and left the shape alone.
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
 | Compiler | 24,984 lines, **written in Crystal** | 157,270 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 37,353-line own prelude + 131,337 in std |
+| Library | 8,161 lines (3,551 of it core) | 37,353-line own prelude + 132,825 in std |
 | Specs | 21,146 lines | 18,342 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
@@ -10094,12 +10094,12 @@ the runtime's aside - are marked: the compiler writes the list into the
 binary (`Crystal::IYI_UNSAFE_MODULES`), and the Windows handler prints
 it in pieces, allocating nothing.
 
-**Where the repository stands.** `src/std` has 86 marked modules of
-123, every reason read and rewritten by hand from `iyi fix`'s starting
+**Where the repository stands.** `src/std` has 87 marked modules of
+124, every reason read and rewritten by hand from `iyi fix`'s starting
 point; four of them (box, deque, static_array, weak_ref) are marked by
 hand outright, since only a program that instantiates their generic
 bodies types them and `iyi fix src/std` cannot see them. bench has
-103 marked programs of 244, and none of `samples/iyi`'s 28 programs
+105 marked programs of 246, and none of `samples/iyi`'s 28 programs
 needs one. The specs' snippets whose stand-in for the prelude or std (a
 `@[Primitive]`, a `lib`, a `Pointer` field, a `@[Share]` type,
 `uninitialized` storage) sits in the compiled module are marked as the
@@ -10126,8 +10126,8 @@ warning, which keeps the set honest, and splitting raw code into a small
 module of its own, the way Rust crates isolate theirs. Counted at
 2f070a01e by reading the sources, blocks (`unsafe { }`) would have
 wrapped 2,338 runs of lines in src/std, 900 in src/iyi and 607 in bench,
-and a mark per declaration 1,535, 469 and 258 defs, against 86, 15 and
-103 module marks.
+and a mark per declaration 1,535, 469 and 258 defs, against 87, 15 and
+105 module marks.
 
 ---
 

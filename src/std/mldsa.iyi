@@ -1,0 +1,1092 @@
+# ML-DSA (FIPS 204), the module-lattice digital signature algorithm, in
+# iyi: ML-DSA-44, ML-DSA-65 and ML-DSA-87, the "pure" signing of
+# Algorithms 2 and 3 with a context string, and the internal functions of
+# Algorithms 6 and 8 under them.
+#
+#     import std/mldsa::{MlDsaParams, MlDsaPrivateKey, MlDsaPublicKey, MlDsaError}
+#
+#     params = MlDsaParams.ml_dsa_65
+#     key = MlDsaPrivateKey.from_seed(params, seed).or_panic   # 32 bytes: xi
+#     key.public_key.bytes                                     # 1,952 bytes, sent
+#     signature = key.sign(message, context, rnd).or_panic     # 3,309 bytes
+#     key.public_key.verify(message, signature, context)       # true or false
+#     key.bytes                                                # 4,032 bytes
+#     MlDsaPrivateKey.from_bytes(params, sk).or_panic          # read back, checked
+#
+# Keys, messages, contexts and randomness are a `String`, whose bytes are
+# taken, or an `Array(UInt8)`; what comes back is an `Array(UInt8)`. The
+# caller brings every random byte, as std/mlkem's caller does: the 32-byte
+# seed of a key pair (FIPS 204's xi, Algorithm 6's input) and the 32-byte
+# `rnd` of a signature (Algorithm 2's hedged signing). 32 zero bytes of
+# `rnd` is the deterministic variant of section 3.4. `Random::Secure.
+# random_bytes` from std/random is where they come from. This module imports
+# std/digest's SHAKE128 and SHAKE256 and nothing else.
+#
+# The arithmetic is FIPS 204's: polynomials of 256 coefficients modulo
+# q = 8380417, multiplied in the NTT domain (Algorithms 41 and 42), the
+# zetas 1753^BitRev8(i) tabled in Montgomery form. A coefficient is an
+# `Int32` held in [0, q) between operations. Products go through
+# Montgomery's reduction (R = 2^32), twice for a pointwise product so that
+# the result is the plain product; every correction of a sign or of q is a
+# mask from the sign bit, never a branch. Decompose and HighBits are the
+# reference implementation's branch-free forms (a multiplication for the
+# division by 2 gamma2), and a norm is taken by the same mask.
+#
+# Constant time on secrets. The NTT, the products, the packing and the
+# norm checks run the same instructions whatever the values. What does
+# depend on data: the rejection sampling of s1 and s2 (a half byte of 15,
+# or of 9 and up for eta = 4, is thrown away, so how many bytes of
+# SHAKE256(rho') were read), the rejection loop of Algorithm 7 (a signature
+# attempt that fails a norm check is not output), and the weight of the
+# hint. Those are what the reference implementations of FIPS 204 reveal
+# too, and the standard's own argument is that they are independent of the
+# key and of the message once the attempt is thrown away (section 3.4).
+# Nothing in this module has been measured for timing yet.
+#
+# Input checking. `from_bytes` of a private key refuses a key of the wrong
+# size, a coefficient of s1 or s2 outside -eta to eta, and a key whose
+# stored tr or t0 is not the one its seed-free fields compute: the public
+# key is rebuilt from rho, s1 and s2 and the whole key is compared. A
+# public key is refused only for its size. `verify` answers false, not an
+# error, for a signature of the wrong size, a hint that is not in canonical
+# form (HintBitUnpack, Algorithm 21) and a z that is too large; a context
+# of more than 255 bytes is refused with an `MlDsaError` by `sign` and
+# answered with false by `verify`.
+
+@[Unsafe("keys and signatures are read and written through raw byte pointers by the lattice arithmetic, as std/mlkem does")]
+module std/mldsa
+
+import std/digest::{SHAKE128, SHAKE256}
+
+# What is wrong with a key or a request from outside: `message` is the
+# sentence.
+pub struct MlDsaError
+  getter message : String
+
+  def initialize(@message : String)
+  end
+
+  def to_s : String
+    @message
+  end
+end
+
+impl Error for MlDsaError
+  def message : String
+    @message
+  end
+end
+
+# A parameter set (FIPS 204 section 4, table 1) and the sizes that follow.
+pub struct MlDsaParams
+  getter name : String
+  getter k : Int32
+  getter l : Int32
+  getter eta : Int32
+  getter tau : Int32
+  getter beta : Int32
+  getter gamma1 : Int32
+  getter gamma2 : Int32
+  getter omega : Int32
+  # lambda / 4: the bytes of the commitment hash c-tilde.
+  getter c_tilde_size : Int32
+
+  def initialize(@name : String, @k : Int32, @l : Int32, @eta : Int32, @tau : Int32, @beta : Int32,
+                 @gamma1 : Int32, @gamma2 : Int32, @omega : Int32, @c_tilde_size : Int32)
+  end
+
+  def self.ml_dsa_44 : MlDsaParams
+    MlDsaParams.new("ML-DSA-44", 4, 4, 2, 39, 78, 131072, 95232, 80, 32)
+  end
+
+  def self.ml_dsa_65 : MlDsaParams
+    MlDsaParams.new("ML-DSA-65", 6, 5, 4, 49, 196, 524288, 261888, 55, 48)
+  end
+
+  def self.ml_dsa_87 : MlDsaParams
+    MlDsaParams.new("ML-DSA-87", 8, 7, 2, 60, 120, 524288, 261888, 75, 64)
+  end
+
+  # The parameter set called *name* (`ML-DSA-44`, `-65` or `-87`), or nil.
+  def self.named(name : String) : MlDsaParams?
+    case name
+    when "ML-DSA-44" then ml_dsa_44
+    when "ML-DSA-65" then ml_dsa_65
+    when "ML-DSA-87" then ml_dsa_87
+    else                  nil
+    end
+  end
+
+  # Bits of one packed coefficient of s1 and s2: bitlen(2 eta).
+  def eta_bits : Int32
+    @eta == 2 ? 3 : 4
+  end
+
+  # Bits of one packed coefficient of z: 1 + bitlen(gamma1 - 1).
+  def z_bits : Int32
+    @gamma1 == 131072 ? 18 : 20
+  end
+
+  # Bits of one packed coefficient of w1: bitlen((q - 1) / (2 gamma2) - 1).
+  def w1_bits : Int32
+    @gamma2 == 95232 ? 6 : 4
+  end
+
+  def public_key_size : Int32
+    32 + 320 * @k
+  end
+
+  def private_key_size : Int32
+    128 + 32 * (@l + @k) * eta_bits + 416 * @k
+  end
+
+  def signature_size : Int32
+    @c_tilde_size + 32 * z_bits * @l + @omega + @k
+  end
+end
+
+# Arithmetic modulo q on values in [0, q), held in an `Int32`.
+struct MlDsaField
+  Q    =  8380417
+  QINV = 58728449
+  # 2^64 mod q, and 256^-1 times 2^32 mod q.
+  R2 = 2365951
+  F  =   16382
+  # (q - 1) / 2.
+  HALF = 4190208
+
+  # a, or a + q where a is negative.
+  def self.caddq(a : Int32) : Int32
+    a &+ ((a >> 31) & Q)
+  end
+
+  # Montgomery's reduction: a / 2^32 mod q, in (-q, q), for |a| < 2^31 q.
+  def self.montgomery(a : Int64) : Int32
+    t = a.unsafe_to_i32 &* QINV
+    ((a &- t.to_i64 &* 8380417_i64) >> 32).unsafe_to_i32
+  end
+
+  def self.add(a : Int32, b : Int32) : Int32
+    r = a &+ b &- Q
+    r &+ ((r >> 31) & Q)
+  end
+
+  def self.sub(a : Int32, b : Int32) : Int32
+    r = a &- b
+    r &+ ((r >> 31) & Q)
+  end
+
+  # The product of two values mod q.
+  def self.mul(a : Int32, b : Int32) : Int32
+    caddq(montgomery(caddq(montgomery(a.to_i64 &* b.to_i64)).to_i64 &* 2365951_i64))
+  end
+
+  # The product of a zeta in Montgomery form (z 2^32) and a value: z a.
+  def self.mulz(z : Int32, a : Int32) : Int32
+    caddq(montgomery(z.to_i64 &* a.to_i64))
+  end
+
+  # The centred representative of a value in [0, q), in [-(q - 1) / 2, (q - 1) / 2].
+  def self.center(a : Int32) : Int32
+    a &- (((HALF &- a) >> 31) & Q)
+  end
+
+  # |center(a)|, by the same mask.
+  def self.norm(a : Int32) : Int32
+    t = HALF &- a
+    t = t ^ (t >> 31)
+    HALF &- t
+  end
+end
+
+# Polynomials of 256 coefficients at a pointer, and vectors of them, and
+# FIPS 204's operations on them.
+struct MlDsaPoly
+  # The 256 zetas, 1753^BitRev8(i) mod q times 2^32 mod q (Appendix B,
+  # in Montgomery form).
+  @[SafeReach("set before the first parallel task starts, then only read")]
+  ZETAS = [
+    4193792_i32, 25847_i32, 5771523_i32, 7861508_i32, 237124_i32, 7602457_i32,
+    7504169_i32, 466468_i32, 1826347_i32, 2353451_i32, 8021166_i32, 6288512_i32,
+    3119733_i32, 5495562_i32, 3111497_i32, 2680103_i32, 2725464_i32, 1024112_i32,
+    7300517_i32, 3585928_i32, 7830929_i32, 7260833_i32, 2619752_i32, 6271868_i32,
+    6262231_i32, 4520680_i32, 6980856_i32, 5102745_i32, 1757237_i32, 8360995_i32,
+    4010497_i32, 280005_i32, 2706023_i32, 95776_i32, 3077325_i32, 3530437_i32,
+    6718724_i32, 4788269_i32, 5842901_i32, 3915439_i32, 4519302_i32, 5336701_i32,
+    3574422_i32, 5512770_i32, 3539968_i32, 8079950_i32, 2348700_i32, 7841118_i32,
+    6681150_i32, 6736599_i32, 3505694_i32, 4558682_i32, 3507263_i32, 6239768_i32,
+    6779997_i32, 3699596_i32, 811944_i32, 531354_i32, 954230_i32, 3881043_i32,
+    3900724_i32, 5823537_i32, 2071892_i32, 5582638_i32, 4450022_i32, 6851714_i32,
+    4702672_i32, 5339162_i32, 6927966_i32, 3475950_i32, 2176455_i32, 6795196_i32,
+    7122806_i32, 1939314_i32, 4296819_i32, 7380215_i32, 5190273_i32, 5223087_i32,
+    4747489_i32, 126922_i32, 3412210_i32, 7396998_i32, 2147896_i32, 2715295_i32,
+    5412772_i32, 4686924_i32, 7969390_i32, 5903370_i32, 7709315_i32, 7151892_i32,
+    8357436_i32, 7072248_i32, 7998430_i32, 1349076_i32, 1852771_i32, 6949987_i32,
+    5037034_i32, 264944_i32, 508951_i32, 3097992_i32, 44288_i32, 7280319_i32,
+    904516_i32, 3958618_i32, 4656075_i32, 8371839_i32, 1653064_i32, 5130689_i32,
+    2389356_i32, 8169440_i32, 759969_i32, 7063561_i32, 189548_i32, 4827145_i32,
+    3159746_i32, 6529015_i32, 5971092_i32, 8202977_i32, 1315589_i32, 1341330_i32,
+    1285669_i32, 6795489_i32, 7567685_i32, 6940675_i32, 5361315_i32, 4499357_i32,
+    4751448_i32, 3839961_i32, 2091667_i32, 3407706_i32, 2316500_i32, 3817976_i32,
+    5037939_i32, 2244091_i32, 5933984_i32, 4817955_i32, 266997_i32, 2434439_i32,
+    7144689_i32, 3513181_i32, 4860065_i32, 4621053_i32, 7183191_i32, 5187039_i32,
+    900702_i32, 1859098_i32, 909542_i32, 819034_i32, 495491_i32, 6767243_i32,
+    8337157_i32, 7857917_i32, 7725090_i32, 5257975_i32, 2031748_i32, 3207046_i32,
+    4823422_i32, 7855319_i32, 7611795_i32, 4784579_i32, 342297_i32, 286988_i32,
+    5942594_i32, 4108315_i32, 3437287_i32, 5038140_i32, 1735879_i32, 203044_i32,
+    2842341_i32, 2691481_i32, 5790267_i32, 1265009_i32, 4055324_i32, 1247620_i32,
+    2486353_i32, 1595974_i32, 4613401_i32, 1250494_i32, 2635921_i32, 4832145_i32,
+    5386378_i32, 1869119_i32, 1903435_i32, 7329447_i32, 7047359_i32, 1237275_i32,
+    5062207_i32, 6950192_i32, 7929317_i32, 1312455_i32, 3306115_i32, 6417775_i32,
+    7100756_i32, 1917081_i32, 5834105_i32, 7005614_i32, 1500165_i32, 777191_i32,
+    2235880_i32, 3406031_i32, 7838005_i32, 5548557_i32, 6709241_i32, 6533464_i32,
+    5796124_i32, 4656147_i32, 594136_i32, 4603424_i32, 6366809_i32, 2432395_i32,
+    2454455_i32, 8215696_i32, 1957272_i32, 3369112_i32, 185531_i32, 7173032_i32,
+    5196991_i32, 162844_i32, 1616392_i32, 3014001_i32, 810149_i32, 1652634_i32,
+    4686184_i32, 6581310_i32, 5341501_i32, 3523897_i32, 3866901_i32, 269760_i32,
+    2213111_i32, 7404533_i32, 1717735_i32, 472078_i32, 7953734_i32, 1723600_i32,
+    6577327_i32, 1910376_i32, 6712985_i32, 7276084_i32, 8119771_i32, 4546524_i32,
+    5441381_i32, 6144432_i32, 7959518_i32, 6094090_i32, 183443_i32, 7403526_i32,
+    1612842_i32, 4834730_i32, 7826001_i32, 3919660_i32, 8332111_i32, 7018208_i32,
+    3937738_i32, 1400424_i32, 7534263_i32, 1976782_i32,
+  ]
+
+  def self.alloc(count : Int32) : Pointer(Int32)
+    Pointer(Int32).malloc((count * 256).to_u64)
+  end
+
+  # The NTT in place (Algorithm 41).
+  def self.ntt(f : Pointer(Int32)) : Nil
+    zetas = ZETAS.to_unsafe
+    m = 0
+    len = 128
+    while len >= 1
+      start = 0
+      while start < 256
+        m = m + 1
+        z = zetas[m]
+        j = start
+        while j < start + len
+          t = MlDsaField.mulz(z, f[j + len])
+          f[j + len] = MlDsaField.sub(f[j], t)
+          f[j] = MlDsaField.add(f[j], t)
+          j = j + 1
+        end
+        start = start + 2 * len
+      end
+      len = len // 2
+    end
+  end
+
+  # The inverse NTT in place (Algorithm 42), with the product by 256^-1.
+  def self.invntt(f : Pointer(Int32)) : Nil
+    zetas = ZETAS.to_unsafe
+    m = 256
+    len = 1
+    while len < 256
+      start = 0
+      while start < 256
+        m = m - 1
+        z = MlDsaField::Q - zetas[m]
+        j = start
+        while j < start + len
+          t = f[j]
+          u = f[j + len]
+          f[j] = MlDsaField.add(t, u)
+          f[j + len] = MlDsaField.mulz(z, MlDsaField.sub(t, u))
+          j = j + 1
+        end
+        start = start + 2 * len
+      end
+      len = len * 2
+    end
+    i = 0
+    while i < 256
+      f[i] = MlDsaField.mulz(MlDsaField::F, f[i])
+      i = i + 1
+    end
+  end
+
+  def self.ntt_all(v : Pointer(Int32), count : Int32) : Nil
+    i = 0
+    while i < count
+      ntt(v + i * 256)
+      i = i + 1
+    end
+  end
+
+  def self.invntt_all(v : Pointer(Int32), count : Int32) : Nil
+    i = 0
+    while i < count
+      invntt(v + i * 256)
+      i = i + 1
+    end
+  end
+
+  # *dst* (a polynomial) = the sum over j below *l* of a[row * l + j] times
+  # v[j], all in the NTT domain: a row of the matrix A times a vector.
+  def self.row_dot(a : Pointer(Int32), row : Int32, l : Int32, v : Pointer(Int32), dst : Pointer(Int32)) : Nil
+    i = 0
+    while i < 256
+      dst[i] = 0
+      i = i + 1
+    end
+    j = 0
+    while j < l
+      f = a + (row * l + j) * 256
+      g = v + j * 256
+      i = 0
+      while i < 256
+        dst[i] = MlDsaField.add(dst[i], MlDsaField.mul(f[i], g[i]))
+        i = i + 1
+      end
+      j = j + 1
+    end
+  end
+
+  # *dst* = *f* times *g* pointwise, in the NTT domain.
+  def self.pointwise(f : Pointer(Int32), g : Pointer(Int32), dst : Pointer(Int32)) : Nil
+    i = 0
+    while i < 256
+      dst[i] = MlDsaField.mul(f[i], g[i])
+      i = i + 1
+    end
+  end
+
+  def self.add_to(f : Pointer(Int32), g : Pointer(Int32)) : Nil
+    i = 0
+    while i < 256
+      f[i] = MlDsaField.add(f[i], g[i])
+      i = i + 1
+    end
+  end
+
+  def self.sub_from(f : Pointer(Int32), g : Pointer(Int32)) : Nil
+    i = 0
+    while i < 256
+      f[i] = MlDsaField.sub(f[i], g[i])
+      i = i + 1
+    end
+  end
+
+  # A value in [-q, q) (a small signed one) as one in [0, q).
+  def self.canonical(f : Pointer(Int32), count : Int32) : Nil
+    i = 0
+    while i < count * 256
+      f[i] = MlDsaField.caddq(f[i])
+      i = i + 1
+    end
+  end
+
+  # The largest |centre| among *count* polynomials' coefficients.
+  def self.max_norm(f : Pointer(Int32), count : Int32) : Int32
+    m = 0
+    i = 0
+    while i < count * 256
+      n = MlDsaField.norm(f[i])
+      mask = (m &- n) >> 31
+      m = (m & ~mask) | (n & mask)
+      i = i + 1
+    end
+    m
+  end
+
+  # HighBits (section 7.4): the r1 of Decompose, for r in [0, q).
+  def self.high_bits(r : Int32, gamma2 : Int32) : Int32
+    a1 = (r &+ 127) >> 7
+    if gamma2 == 261888
+      a1 = (a1 &* 1025 &+ (1 << 21)) >> 22
+      a1 & 15
+    else
+      a1 = (a1 &* 11275 &+ (1 << 23)) >> 24
+      a1 ^ (((43 &- a1) >> 31) & a1)
+    end
+  end
+
+  # LowBits: the r0 of Decompose given r1, in (-gamma2, gamma2].
+  def self.low_bits(r : Int32, r1 : Int32, gamma2 : Int32) : Int32
+    a0 = r &- r1 &* 2 &* gamma2
+    a0 &- (((MlDsaField::HALF &- a0) >> 31) & MlDsaField::Q)
+  end
+
+  # Power2Round (Algorithm 35) of r in [0, q): {t1, t0}, t0 in (-2^12, 2^12].
+  def self.power2round(r : Int32) : {Int32, Int32}
+    t1 = (r &+ 4095) >> 13
+    {t1, r &- (t1 << 13)}
+  end
+
+  # UseHint (Algorithm 40), on public data.
+  def self.use_hint(h : Int32, r : Int32, gamma2 : Int32) : Int32
+    m = gamma2 == 95232 ? 44 : 16
+    r1 = high_bits(r, gamma2)
+    r0 = low_bits(r, r1, gamma2)
+    return r1 if h == 0
+    if r0 > 0
+      r1 + 1 == m ? 0 : r1 + 1
+    else
+      r1 == 0 ? m - 1 : r1 - 1
+    end
+  end
+
+  # Packs *count* values below 2^bits, least significant bit first, into
+  # bits * count / 8 bytes: SimpleBitPack and BitPack (Algorithms 16, 17)
+  # once the caller has made each value non-negative.
+  def self.pack(src : Pointer(Int32), count : Int32, bits : Int32, dst : Pointer(UInt8)) : Nil
+    acc = 0_u64
+    have = 0
+    o = 0
+    i = 0
+    while i < count
+      acc = acc | src[i].to_u64.unsafe_shl(have)
+      have = have + bits
+      while have >= 8
+        dst[o] = (acc & 255_u64).to_u8
+        acc = acc.unsafe_shr(8)
+        have = have - 8
+        o = o + 1
+      end
+      i = i + 1
+    end
+  end
+
+  # The inverse: *count* values of *bits* bits each (Algorithms 18, 19).
+  def self.unpack(src : Pointer(UInt8), count : Int32, bits : Int32, dst : Pointer(Int32)) : Nil
+    mask = (1_u64.unsafe_shl(bits)) &- 1_u64
+    acc = 0_u64
+    have = 0
+    p = 0
+    i = 0
+    while i < count
+      while have < bits
+        acc = acc | src[p].to_u64.unsafe_shl(have)
+        have = have + 8
+        p = p + 1
+      end
+      dst[i] = (acc & mask).to_i32
+      acc = acc.unsafe_shr(bits)
+      have = have - bits
+      i = i + 1
+    end
+  end
+end
+
+struct MlDsaBytes
+  def self.of(data : String | Array(UInt8)) : {Pointer(UInt8), Int32}
+    if data.is_a?(String)
+      {data.to_unsafe, data.bytesize}
+    else
+      {data.to_unsafe, data.size}
+    end
+  end
+
+  def self.copy(data : String | Array(UInt8)) : Array(UInt8)
+    p, n = of(data)
+    Array(UInt8).new(n) { |i| p[i] }
+  end
+end
+
+# The sampling and encoding steps both key types share.
+struct MlDsaCore
+  # RejNTTPoly (Algorithm 30): coefficients below q from three bytes each of
+  # SHAKE128(rho || s || r). The stream is public: rho is in the public key.
+  def self.rej_ntt_poly(rho : Pointer(UInt8), s : Int32, r : Int32, dst : Pointer(Int32)) : Nil
+    index = uninitialized UInt8[2]
+    ip = pointerof(index).as(Pointer(UInt8))
+    ip[0] = s.to_u8
+    ip[1] = r.to_u8
+    xof = SHAKE128.new.update(rho, 32).update(ip, 2)
+    block = Array(UInt8).new(168, 0_u8)
+    n = 0
+    while n < 256
+      xof.read(block)
+      b = 0
+      while b < 168 && n < 256
+        z = block[b].to_i32 | (block[b + 1].to_i32 << 8) | ((block[b + 2].to_i32 & 127) << 16)
+        if z < MlDsaField::Q
+          dst[n] = z
+          n = n + 1
+        end
+        b = b + 3
+      end
+    end
+  end
+
+  # ExpandA (Algorithm 32): the k by l matrix, in the NTT domain.
+  def self.expand_a(rho : Pointer(UInt8), k : Int32, l : Int32) : Pointer(Int32)
+    a = MlDsaPoly.alloc(k * l)
+    r = 0
+    while r < k
+      s = 0
+      while s < l
+        rej_ntt_poly(rho, s, r, a + (r * l + s) * 256)
+        s = s + 1
+      end
+      r = r + 1
+    end
+    a
+  end
+
+  # CoeffFromHalfByte (Algorithm 15): -eta to eta, or 99 for a half byte
+  # that is thrown away.
+  def self.half_byte(b : Int32, eta : Int32) : Int32
+    if eta == 2
+      return 99 unless b < 15
+      2 &- (b &- ((205 &* b) >> 10) &* 5)
+    else
+      return 99 unless b < 9
+      4 &- b
+    end
+  end
+
+  # RejBoundedPoly (Algorithm 31): small coefficients, as signed values, of
+  # SHAKE256(rho' || nonce) (the nonce two bytes, little endian).
+  def self.rej_bounded_poly(rho : Pointer(UInt8), nonce : Int32, eta : Int32, dst : Pointer(Int32)) : Nil
+    index = uninitialized UInt8[2]
+    ip = pointerof(index).as(Pointer(UInt8))
+    ip[0] = (nonce & 255).to_u8
+    ip[1] = (nonce >> 8).to_u8
+    xof = SHAKE256.new.update(rho, 64).update(ip, 2)
+    block = Array(UInt8).new(136, 0_u8)
+    n = 0
+    while n < 256
+      xof.read(block)
+      b = 0
+      while b < 136 && n < 256
+        z = block[b].to_i32
+        c = half_byte(z & 15, eta)
+        if c != 99
+          dst[n] = c
+          n = n + 1
+        end
+        if n < 256
+          c = half_byte(z >> 4, eta)
+          if c != 99
+            dst[n] = c
+            n = n + 1
+          end
+        end
+        b = b + 1
+      end
+    end
+  end
+
+  # ExpandS (Algorithm 33): s1 (l polynomials) then s2 (k), signed, in one
+  # allocation.
+  def self.expand_s(rho2 : Pointer(UInt8), k : Int32, l : Int32, eta : Int32) : Pointer(Int32)
+    s = MlDsaPoly.alloc(l + k)
+    r = 0
+    while r < l + k
+      rej_bounded_poly(rho2, r, eta, s + r * 256)
+      r = r + 1
+    end
+    s
+  end
+
+  # ExpandMask (Algorithm 34): y, l polynomials in [-(gamma1 - 1), gamma1],
+  # from SHAKE256(rho'' || kappa + r), as values in [0, q).
+  def self.expand_mask(rho2 : Pointer(UInt8), kappa : Int32, params : MlDsaParams) : Pointer(Int32)
+    y = MlDsaPoly.alloc(params.l)
+    bits = params.z_bits
+    r = 0
+    while r < params.l
+      index = uninitialized UInt8[2]
+      ip = pointerof(index).as(Pointer(UInt8))
+      ip[0] = ((kappa + r) & 255).to_u8
+      ip[1] = ((kappa + r) >> 8).to_u8
+      v = SHAKE256.new.update(rho2, 64).update(ip, 2).read(32 * bits)
+      f = y + r * 256
+      MlDsaPoly.unpack(v.to_unsafe, 256, bits, f)
+      i = 0
+      while i < 256
+        f[i] = MlDsaField.caddq(params.gamma1 &- f[i])
+        i = i + 1
+      end
+      r = r + 1
+    end
+    y
+  end
+
+  # SampleInBall (Algorithm 29): tau coefficients of plus or minus 1 (as 1 and
+  # q - 1) from SHAKE256(c-tilde).
+  def self.sample_in_ball(ctilde : Array(UInt8), tau : Int32) : Pointer(Int32)
+    c = MlDsaPoly.alloc(1)
+    xof = SHAKE256.new.update(ctilde)
+    block = Array(UInt8).new(136, 0_u8)
+    xof.read(block)
+    signs = 0_u64
+    i = 0
+    while i < 8
+      signs = signs | block[i].to_u64.unsafe_shl(8 * i)
+      i = i + 1
+    end
+    pos = 8
+    i = 256 - tau
+    while i < 256
+      j = 256
+      while j > i
+        if pos == 136
+          xof.read(block)
+          pos = 0
+        end
+        j = block[pos].to_i32
+        pos = pos + 1
+      end
+      c[i] = c[j]
+      c[j] = (signs & 1_u64) == 1_u64 ? MlDsaField::Q - 1 : 1
+      signs = signs.unsafe_shr(1)
+      i = i + 1
+    end
+    c
+  end
+
+  # w1Encode (Algorithm 28) of k polynomials of high bits.
+  def self.w1_encode(w1 : Pointer(Int32), params : MlDsaParams) : Array(UInt8)
+    bits = params.w1_bits
+    packed = Array(UInt8).new(32 * bits * params.k, 0_u8)
+    r = 0
+    while r < params.k
+      MlDsaPoly.pack(w1 + r * 256, 256, bits, packed.to_unsafe + r * 32 * bits)
+      r = r + 1
+    end
+    packed
+  end
+end
+
+# An ML-DSA public key.
+pub struct MlDsaPublicKey
+  getter params : MlDsaParams
+  getter bytes : Array(UInt8)
+  @a : Pointer(Int32)
+  @t1_hat : Pointer(Int32)
+  @tr : Array(UInt8)
+
+  def initialize(@params : MlDsaParams, @bytes : Array(UInt8), @a : Pointer(Int32), @t1_hat : Pointer(Int32), @tr : Array(UInt8))
+  end
+
+  # The key whose encoding (pkEncode, Algorithm 22) is *bytes*, or an
+  # `MlDsaError` for a size that is not the parameter set's.
+  def self.from_bytes(params : MlDsaParams, bytes : String | Array(UInt8)) : MlDsaPublicKey | MlDsaError
+    pk = MlDsaBytes.copy(bytes)
+    unless pk.size == params.public_key_size
+      return MlDsaError.new("#{params.name}: a public key is #{params.public_key_size} bytes, not #{pk.size}")
+    end
+    k = params.k
+    a = MlDsaCore.expand_a(pk.to_unsafe, k, params.l)
+    t1 = MlDsaPoly.alloc(k)
+    r = 0
+    while r < k
+      MlDsaPoly.unpack(pk.to_unsafe + 32 + r * 320, 256, 10, t1 + r * 256)
+      r = r + 1
+    end
+    # t1 times 2^d, in the NTT domain.
+    i = 0
+    while i < k * 256
+      t1[i] = t1[i] << 13
+      i = i + 1
+    end
+    MlDsaPoly.ntt_all(t1, k)
+    tr = SHAKE256.new.update(pk).read(64)
+    MlDsaPublicKey.new(params, pk, a, t1, tr)
+  end
+
+  # ML-DSA.Verify (Algorithm 3): whether *signature* is *message*'s under
+  # this key and *context*. A context of more than 255 bytes is false.
+  def verify(message : String | Array(UInt8), signature : String | Array(UInt8), context : String | Array(UInt8) = [] of UInt8) : Bool
+    cp, cn = MlDsaBytes.of(context)
+    return false if cn > 255
+    mp, mn = MlDsaBytes.of(message)
+    prime = Array(UInt8).new(2 + cn + mn, 0_u8)
+    prime[1] = cn.to_u8
+    i = 0
+    while i < cn
+      prime[2 + i] = cp[i]
+      i = i + 1
+    end
+    i = 0
+    while i < mn
+      prime[2 + cn + i] = mp[i]
+      i = i + 1
+    end
+    verify_internal(prime, signature)
+  end
+
+  # ML-DSA.Verify_internal (Algorithm 8) over M' = *prime*.
+  def verify_internal(prime : Array(UInt8), signature : String | Array(UInt8)) : Bool
+    p = @params
+    sp, sn = MlDsaBytes.of(signature)
+    return false unless sn == p.signature_size
+    k = p.k
+    l = p.l
+    ctilde = Array(UInt8).new(p.c_tilde_size) { |i| sp[i] }
+    # z, sigDecode's second field (Algorithm 27): BitUnpack(gamma1 - 1, gamma1).
+    zbits = p.z_bits
+    z = MlDsaPoly.alloc(l)
+    r = 0
+    while r < l
+      f = z + r * 256
+      MlDsaPoly.unpack(sp + p.c_tilde_size + r * 32 * zbits, 256, zbits, f)
+      i = 0
+      while i < 256
+        f[i] = MlDsaField.caddq(p.gamma1 &- f[i])
+        i = i + 1
+      end
+      r = r + 1
+    end
+    # h, HintBitUnpack (Algorithm 21).
+    hp = sp + p.c_tilde_size + l * 32 * zbits
+    h = MlDsaPoly.alloc(k)
+    index = 0
+    r = 0
+    while r < k
+      limit = hp[p.omega + r].to_i32
+      return false if limit < index || limit > p.omega
+      first = index
+      while index < limit
+        return false if index > first && hp[index - 1] >= hp[index]
+        h[r * 256 + hp[index].to_i32] = 1
+        index = index + 1
+      end
+      r = r + 1
+    end
+    i = index
+    while i < p.omega
+      return false unless hp[i] == 0_u8
+      i = i + 1
+    end
+    return false unless MlDsaPoly.max_norm(z, l) < p.gamma1 - p.beta
+    mu = SHAKE256.new.update(@tr).update(prime).read(64)
+    c = MlDsaCore.sample_in_ball(ctilde, p.tau)
+    MlDsaPoly.ntt(c)
+    MlDsaPoly.ntt_all(z, l)
+    w = MlDsaPoly.alloc(k)
+    tmp = MlDsaPoly.alloc(1)
+    r = 0
+    while r < k
+      row = w + r * 256
+      MlDsaPoly.row_dot(@a, r, l, z, row)
+      MlDsaPoly.pointwise(c, @t1_hat + r * 256, tmp)
+      MlDsaPoly.sub_from(row, tmp)
+      r = r + 1
+    end
+    MlDsaPoly.invntt_all(w, k)
+    i = 0
+    while i < k * 256
+      w[i] = MlDsaPoly.use_hint(h[i], w[i], p.gamma2)
+      i = i + 1
+    end
+    other = SHAKE256.new.update(mu).update(MlDsaCore.w1_encode(w, p)).read(p.c_tilde_size)
+    other == ctilde
+  end
+end
+
+# An ML-DSA key pair: the private key's fields, expanded once.
+pub struct MlDsaPrivateKey
+  getter params : MlDsaParams
+  # skEncode (Algorithm 24): rho, K, tr, s1, s2, t0.
+  getter bytes : Array(UInt8)
+  # The 32-byte seed the key came from, or nil for a key read from its bytes.
+  getter seed : Array(UInt8)?
+  getter public_key : MlDsaPublicKey
+  @key : Array(UInt8)
+  @tr : Array(UInt8)
+  @a : Pointer(Int32)
+  @s1_hat : Pointer(Int32)
+  @s2_hat : Pointer(Int32)
+  @t0_hat : Pointer(Int32)
+
+  def initialize(@params : MlDsaParams, @bytes : Array(UInt8), @seed : Array(UInt8)?, @public_key : MlDsaPublicKey, @key : Array(UInt8), @tr : Array(UInt8),
+                 @a : Pointer(Int32), @s1_hat : Pointer(Int32), @s2_hat : Pointer(Int32), @t0_hat : Pointer(Int32))
+  end
+
+  # ML-DSA.KeyGen_internal (Algorithm 6) from the 32-byte *seed* (xi).
+  def self.from_seed(params : MlDsaParams, seed : String | Array(UInt8)) : MlDsaPrivateKey | MlDsaError
+    xi = MlDsaBytes.copy(seed)
+    unless xi.size == 32
+      return MlDsaError.new("#{params.name}: a key seed is 32 bytes, not #{xi.size}")
+    end
+    h = SHAKE256.new.update(xi).update([params.k.to_u8, params.l.to_u8]).read(128)
+    rho = h[0, 32]
+    rho2 = h[32, 64]
+    key = h[96, 32]
+    s = MlDsaCore.expand_s(rho2.to_unsafe, params.k, params.l, params.eta)
+    build(params, rho, key, s, xi)
+  end
+
+  # The key whose encoding (skEncode) is *bytes*, or an `MlDsaError`: a size
+  # that is not the parameter set's, a coefficient of s1 or s2 out of range, or
+  # a tr or t0 that is not the one the rest of the key computes.
+  def self.from_bytes(params : MlDsaParams, bytes : String | Array(UInt8)) : MlDsaPrivateKey | MlDsaError
+    sk = MlDsaBytes.copy(bytes)
+    unless sk.size == params.private_key_size
+      return MlDsaError.new("#{params.name}: a private key is #{params.private_key_size} bytes, not #{sk.size}")
+    end
+    k = params.k
+    l = params.l
+    bits = params.eta_bits
+    s = MlDsaPoly.alloc(l + k)
+    MlDsaPoly.unpack(sk.to_unsafe + 128, (l + k) * 256, bits, s)
+    i = 0
+    while i < (l + k) * 256
+      if s[i] > 2 * params.eta
+        return MlDsaError.new("#{params.name}: a coefficient of s1 or s2 is outside -#{params.eta} to #{params.eta}")
+      end
+      s[i] = params.eta - s[i]
+      i = i + 1
+    end
+    built = build(params, sk[0, 32], sk[32, 32], s, nil)
+    return built if built.is_a?(MlDsaError)
+    unless built.bytes == sk
+      return MlDsaError.new("#{params.name}: the private key's tr or t0 is not the one its rho, K, s1 and s2 compute")
+    end
+    built
+  end
+
+  # Everything a key is, from rho, K and the signed s1 and s2 at *s*.
+  def self.build(params : MlDsaParams, rho : Array(UInt8), key : Array(UInt8), s : Pointer(Int32), seed : Array(UInt8)?) : MlDsaPrivateKey | MlDsaError
+    k = params.k
+    l = params.l
+    a = MlDsaCore.expand_a(rho.to_unsafe, k, l)
+    # s1 and s2 as values in [0, q), s1 in the NTT domain.
+    s_hat = MlDsaPoly.alloc(l + k)
+    i = 0
+    while i < (l + k) * 256
+      s_hat[i] = MlDsaField.caddq(s[i])
+      i = i + 1
+    end
+    s1_hat = s_hat
+    s2_hat = s_hat + l * 256
+    MlDsaPoly.ntt_all(s_hat, l + k)
+    # t = A s1 + s2.
+    t = MlDsaPoly.alloc(k)
+    r = 0
+    while r < k
+      MlDsaPoly.row_dot(a, r, l, s1_hat, t + r * 256)
+      r = r + 1
+    end
+    MlDsaPoly.invntt_all(t, k)
+    r = 0
+    while r < k
+      f = t + r * 256
+      i = 0
+      while i < 256
+        f[i] = MlDsaField.add(f[i], MlDsaField.caddq(s[(l + r) * 256 + i]))
+        i = i + 1
+      end
+      r = r + 1
+    end
+    # Power2Round, and both encodings.
+    t1 = MlDsaPoly.alloc(k)
+    t0 = MlDsaPoly.alloc(k)
+    i = 0
+    while i < k * 256
+      pair = MlDsaPoly.power2round(t[i])
+      t1[i] = pair[0]
+      t0[i] = 4096 - pair[1]
+      i = i + 1
+    end
+    pk = Array(UInt8).new(params.public_key_size, 0_u8)
+    i = 0
+    while i < 32
+      pk[i] = rho[i]
+      i = i + 1
+    end
+    r = 0
+    while r < k
+      MlDsaPoly.pack(t1 + r * 256, 256, 10, pk.to_unsafe + 32 + r * 320)
+      r = r + 1
+    end
+    tr = SHAKE256.new.update(pk).read(64)
+    bits = params.eta_bits
+    sk = Array(UInt8).new(params.private_key_size, 0_u8)
+    i = 0
+    while i < 32
+      sk[i] = rho[i]
+      sk[32 + i] = key[i]
+      i = i + 1
+    end
+    i = 0
+    while i < 64
+      sk[64 + i] = tr[i]
+      i = i + 1
+    end
+    packed = MlDsaPoly.alloc(l + k)
+    i = 0
+    while i < (l + k) * 256
+      packed[i] = params.eta - s[i]
+      i = i + 1
+    end
+    MlDsaPoly.pack(packed, (l + k) * 256, bits, sk.to_unsafe + 128)
+    MlDsaPoly.pack(t0, k * 256, 13, sk.to_unsafe + 128 + 32 * (l + k) * bits)
+    # t0 in the NTT domain, for signing.
+    i = 0
+    while i < k * 256
+      t0[i] = MlDsaField.caddq(4096 - t0[i])
+      i = i + 1
+    end
+    MlDsaPoly.ntt_all(t0, k)
+    public_key = MlDsaPublicKey.from_bytes(params, pk)
+    return public_key if public_key.is_a?(MlDsaError)
+    MlDsaPrivateKey.new(params, sk, seed, public_key, key, tr, a, s1_hat, s2_hat, t0)
+  end
+
+  # ML-DSA.Sign (Algorithm 2): *message* under *context* (at most 255 bytes)
+  # with the 32 bytes *rnd*, or an `MlDsaError`. 32 zero bytes of *rnd* is
+  # the deterministic variant.
+  def sign(message : String | Array(UInt8), context : String | Array(UInt8), rnd : String | Array(UInt8)) : Array(UInt8) | MlDsaError
+    cp, cn = MlDsaBytes.of(context)
+    if cn > 255
+      return MlDsaError.new("#{@params.name}: a context is at most 255 bytes, not #{cn}")
+    end
+    mp, mn = MlDsaBytes.of(message)
+    prime = Array(UInt8).new(2 + cn + mn, 0_u8)
+    prime[1] = cn.to_u8
+    i = 0
+    while i < cn
+      prime[2 + i] = cp[i]
+      i = i + 1
+    end
+    i = 0
+    while i < mn
+      prime[2 + cn + i] = mp[i]
+      i = i + 1
+    end
+    sign_internal(prime, rnd)
+  end
+
+  # ML-DSA.Sign_internal (Algorithm 7) over M' = *prime*.
+  def sign_internal(prime : Array(UInt8), rnd : String | Array(UInt8)) : Array(UInt8) | MlDsaError
+    rnd_bytes = MlDsaBytes.copy(rnd)
+    unless rnd_bytes.size == 32
+      return MlDsaError.new("#{@params.name}: the randomness of a signature is 32 bytes, not #{rnd_bytes.size}")
+    end
+    p = @params
+    k = p.k
+    l = p.l
+    mu = SHAKE256.new.update(@tr).update(prime).read(64)
+    rho2 = SHAKE256.new.update(@key).update(rnd_bytes).update(mu).read(64)
+    zbits = p.z_bits
+    kappa = 0
+    while kappa + l <= 65535
+      y = MlDsaCore.expand_mask(rho2.to_unsafe, kappa, p)
+      kappa = kappa + l
+      y_hat = MlDsaPoly.alloc(l)
+      i = 0
+      while i < l * 256
+        y_hat[i] = y[i]
+        i = i + 1
+      end
+      MlDsaPoly.ntt_all(y_hat, l)
+      w = MlDsaPoly.alloc(k)
+      r = 0
+      while r < k
+        MlDsaPoly.row_dot(@a, r, l, y_hat, w + r * 256)
+        r = r + 1
+      end
+      MlDsaPoly.invntt_all(w, k)
+      w1 = MlDsaPoly.alloc(k)
+      i = 0
+      while i < k * 256
+        w1[i] = MlDsaPoly.high_bits(w[i], p.gamma2)
+        i = i + 1
+      end
+      ctilde = SHAKE256.new.update(mu).update(MlDsaCore.w1_encode(w1, p)).read(p.c_tilde_size)
+      c_hat = MlDsaCore.sample_in_ball(ctilde, p.tau)
+      MlDsaPoly.ntt(c_hat)
+      # z = y + c s1; the norm check on it.
+      z = MlDsaPoly.alloc(l)
+      tmp = MlDsaPoly.alloc(1)
+      r = 0
+      while r < l
+        MlDsaPoly.pointwise(c_hat, @s1_hat + r * 256, tmp)
+        MlDsaPoly.invntt(tmp)
+        f = z + r * 256
+        i = 0
+        while i < 256
+          f[i] = MlDsaField.add(y[r * 256 + i], tmp[i])
+          i = i + 1
+        end
+        r = r + 1
+      end
+      # r = w - c s2, and the check on its low bits.
+      rr = MlDsaPoly.alloc(k)
+      r = 0
+      while r < k
+        MlDsaPoly.pointwise(c_hat, @s2_hat + r * 256, tmp)
+        MlDsaPoly.invntt(tmp)
+        f = rr + r * 256
+        i = 0
+        while i < 256
+          f[i] = MlDsaField.sub(w[r * 256 + i], tmp[i])
+          i = i + 1
+        end
+        r = r + 1
+      end
+      low_ok = 1
+      i = 0
+      while i < k * 256
+        r1 = MlDsaPoly.high_bits(rr[i], p.gamma2)
+        r0 = MlDsaPoly.low_bits(rr[i], r1, p.gamma2)
+        sign = r0 >> 31
+        low_ok = low_ok & ((((r0 ^ sign) &- sign &- (p.gamma2 &- p.beta)) >> 31) & 1)
+        i = i + 1
+      end
+      z_ok = (((MlDsaPoly.max_norm(z, l) &- (p.gamma1 &- p.beta)) >> 31) & 1)
+      next if (low_ok & z_ok) == 0
+      # c t0, its norm, and the hint (Algorithms 39).
+      ct0 = MlDsaPoly.alloc(k)
+      r = 0
+      while r < k
+        f = ct0 + r * 256
+        MlDsaPoly.pointwise(c_hat, @t0_hat + r * 256, f)
+        MlDsaPoly.invntt(f)
+        r = r + 1
+      end
+      next unless MlDsaPoly.max_norm(ct0, k) < p.gamma2
+      hint = Array(UInt8).new(p.omega + k, 0_u8)
+      count = 0
+      r = 0
+      while r < k
+        i = 0
+        while i < 256
+          v = MlDsaField.add(rr[r * 256 + i], ct0[r * 256 + i])
+          if MlDsaPoly.high_bits(v, p.gamma2) != MlDsaPoly.high_bits(rr[r * 256 + i], p.gamma2)
+            if count < p.omega
+              hint[count] = i.to_u8
+            end
+            count = count + 1
+          end
+          i = i + 1
+        end
+        hint[p.omega + r] = count.to_u8 if count <= p.omega
+        r = r + 1
+      end
+      next if count > p.omega
+      # sigEncode (Algorithm 26).
+      sig = Array(UInt8).new(p.signature_size, 0_u8)
+      i = 0
+      while i < p.c_tilde_size
+        sig[i] = ctilde[i]
+        i = i + 1
+      end
+      packed = MlDsaPoly.alloc(l)
+      i = 0
+      while i < l * 256
+        packed[i] = p.gamma1 &- MlDsaField.center(z[i])
+        i = i + 1
+      end
+      r = 0
+      while r < l
+        MlDsaPoly.pack(packed + r * 256, 256, zbits, sig.to_unsafe + p.c_tilde_size + r * 32 * zbits)
+        r = r + 1
+      end
+      base = p.c_tilde_size + l * 32 * zbits
+      i = 0
+      while i < p.omega + k
+        sig[base + i] = hint[i]
+        i = i + 1
+      end
+      return sig
+    end
+    MlDsaError.new("#{p.name}: no signature found before the mask counter ran out")
+  end
+end

@@ -11,7 +11,7 @@
 #     # the chain from leaf to root, or an X509Error saying why there is none
 #
 # `Certificate.parse` reads a certificate's DER through std/asn1 and its
-# key through std/rsa, std/ecdsa or std/curve25519: version, serial,
+# key through std/rsa, std/ecdsa, std/curve25519 or std/mldsa: version, serial,
 # issuer and subject (kept as their DER, which is what a chain matches),
 # validity, key, signature, and the extensions a chain is checked by -
 # basicConstraints, keyUsage, extKeyUsage, subjectAltName's DNS names and
@@ -59,8 +59,9 @@
 # address in either being the IPv4 address it stands for.
 #
 # Signatures: RSA PKCS #1 v1.5 and PSS, and ECDSA, under SHA-256, SHA-384
-# and SHA-512, and Ed25519 (RFC 8410: the key's and the signature's
-# AlgorithmIdentifier carry no parameters at all). A certificate signed
+# and SHA-512, Ed25519 (RFC 8410), and pure ML-DSA-44, -65 and -87
+# (RFC 9881). ML-DSA and Ed25519 AlgorithmIdentifiers have absent
+# parameters; ML-DSA signs with an empty context. A certificate signed
 # under SHA-1 is refused, as every browser refuses one, and so is a chain
 # with an RSA key under 2048 bits anywhere in it, root included (see
 # `X509::MIN_RSA_BITS` for how OpenSSL's level 2 compares), or one past
@@ -93,8 +94,11 @@
 # subjectAltName and whatever extensions the caller adds, critical or
 # not, each signed by a `SigningKey`: P-256 under ecdsa-with-SHA256, P-384
 # under ecdsa-with-SHA384 (std/p256, std/p384), RSA under
-# sha256WithRSAEncryption (std/rsa, PKCS #1 v1.5) or Ed25519
-# (std/curve25519), each in constant time. The DER is written in its one
+# sha256WithRSAEncryption (std/rsa, PKCS #1 v1.5), Ed25519
+# (std/curve25519), or ML-DSA with 32 bytes of fresh signing entropy
+# (std/mldsa), each in constant time. ML-DSA SPKIs and PKCS #8 keys follow
+# RFC 9881, including seed, expanded key, and consistent both forms.
+# The DER is written in its one
 # shortest form (`X509Der`), what std/asn1 reads back. No CA is made here:
 # no basicConstraints, keyUsage or key identifiers are written. RFC 5280's
 # bounds hold on what is written: a common name of 64 characters at most
@@ -105,8 +109,8 @@
 # cryptography.
 #
 # Pure computation: std/asn1, std/rsa, std/ecdsa, std/p256, std/p384,
-# std/curve25519, std/base64 for PEM and std/idna for a host written in
-# Unicode - but for the operating system's entropy (std/random's
+# std/curve25519, std/mldsa, std/base64 for PEM and std/idna for a host
+# written in Unicode - but for the operating system's entropy (std/random's
 # `Secure`), which a new key and a serial left to this module draw.
 
 module std/x509
@@ -117,6 +121,7 @@ import std/ecdsa::{EcdsaPublicKey, EcdsaCurve, EcdsaHash, EcdsaError}
 import std/p256::{P256PrivateKey}
 import std/p384::{P384PrivateKey}
 import std/curve25519::{Ed25519, Ed25519PublicKey, CurveError}
+import std/mldsa::{MlDsaParams, MlDsaPublicKey, MlDsaPrivateKey, MlDsaError}
 import std/random::{Random}
 import std/big::{BigInt}
 import std/time::{Time}
@@ -139,6 +144,14 @@ end
 impl Error for X509Error
   def message : String
     @message
+  end
+end
+
+# An RFC 9881 ML-DSA certificate key, with its parameter set and raw bytes.
+pub class MlDsaCertKey
+  getter key : MlDsaPublicKey
+
+  def initialize(@key : MlDsaPublicKey)
   end
 end
 
@@ -171,7 +184,7 @@ pub class Certificate
   getter issuer_name : String
   getter not_before : Time
   getter not_after : Time
-  getter public_key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey
+  getter public_key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaCertKey
   # The signature algorithm's OID, and the signature.
   getter signature_algorithm : String
   getter signature : Array(UInt8)
@@ -219,7 +232,7 @@ pub class Certificate
 
   def initialize(@raw : Array(UInt8), @tbs : Array(UInt8), @version : Int32, @serial : Array(UInt8),
                  @issuer : Array(UInt8), @subject : Array(UInt8), @subject_name : String, @issuer_name : String,
-                 @not_before : Time, @not_after : Time, @public_key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey,
+                 @not_before : Time, @not_after : Time, @public_key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaCertKey,
                  @signature_algorithm : String, @signature_parameters : DerValue?, @signature : Array(UInt8),
                  @public_key_info : Array(UInt8), @public_key_bits : Array(UInt8), extensions : X509Extensions)
     @basic_constraints = extensions.basic_constraints
@@ -424,7 +437,7 @@ pub struct X509
   # *algorithm* (an OID) and its *parameters*, or nil; *what* names what
   # was signed, for the sentence. A certificate's signature is checked
   # here, and an OCSP response's (std/ocsp).
-  def self.signature_error(key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey, algorithm : String, parameters : DerValue?,
+  def self.signature_error(key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaCertKey, algorithm : String, parameters : DerValue?,
                            signed : Array(UInt8), signature : Array(UInt8), what : String, signer : String) : String?
     case algorithm
     when X509Oids::SHA256_RSA, X509Oids::SHA384_RSA, X509Oids::SHA512_RSA
@@ -455,6 +468,12 @@ pub struct X509
       return "#{algorithm} with parameters" unless parameters.nil?
       return "an Ed25519 signature under #{signer}'s #{X509Keys.kind(key)} key" unless key.is_a?(Ed25519PublicKey)
       return nil if key.verify(signed, signature)
+    when X509Oids::ML_DSA_44, X509Oids::ML_DSA_65, X509Oids::ML_DSA_87
+      return "#{algorithm} with parameters" unless parameters.nil?
+      return "an ML-DSA signature under #{signer}'s #{X509Keys.kind(key)} key" unless key.is_a?(MlDsaCertKey)
+      params = X509Oids.mldsa_params(algorithm)
+      return "an ML-DSA signature under #{signer}'s #{key.key.params.name} key" unless params && key.key.params.name == params.name
+      return nil if key.key.verify(signed, signature, "")
     when X509Oids::SHA1_RSA, X509Oids::ECDSA_SHA1
       return "#{what} is signed under SHA-1, which is refused"
     else
@@ -848,6 +867,9 @@ struct X509Oids
   EC_PUBLIC_KEY          = "1.2.840.10045.2.1"
   ED25519                = "1.3.101.112"
   SUBJECT_KEY_ID         = "2.5.29.14"
+  ML_DSA_44              = "2.16.840.1.101.3.4.3.17"
+  ML_DSA_65              = "2.16.840.1.101.3.4.3.18"
+  ML_DSA_87              = "2.16.840.1.101.3.4.3.19"
   KEY_USAGE              = "2.5.29.15"
   SUBJECT_ALT_NAME       = "2.5.29.17"
   BASIC_CONSTRAINTS      = "2.5.29.19"
@@ -863,6 +885,24 @@ struct X509Oids
   OCSP_SIGNING           = "1.3.6.1.5.5.7.3.9"
   OCSP_NOCHECK           = "1.3.6.1.5.5.7.48.1.5"
   TLS_FEATURE            = "1.3.6.1.5.5.7.1.24"
+
+  def self.mldsa_params(oid : String) : MlDsaParams?
+    case oid
+    when ML_DSA_44 then MlDsaParams.ml_dsa_44
+    when ML_DSA_65 then MlDsaParams.ml_dsa_65
+    when ML_DSA_87 then MlDsaParams.ml_dsa_87
+    else                nil
+    end
+  end
+
+  def self.mldsa_oid(params : MlDsaParams) : String
+    case params.name
+    when "ML-DSA-44" then ML_DSA_44
+    when "ML-DSA-65" then ML_DSA_65
+    when "ML-DSA-87" then ML_DSA_87
+    else                  raise "x509: unknown ML-DSA parameter set #{params.name}"
+    end
+  end
 end
 
 # What a chain is checked for: a TLS server's certificate or a client's
@@ -1038,7 +1078,7 @@ end
 
 # Keys from a SubjectPublicKeyInfo, and RSASSA-PSS's parameters.
 struct X509Keys
-  def self.read(spki : DerValue) : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | X509Error
+  def self.read(spki : DerValue) : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaCertKey | X509Error
     fields = X509Asn1.values(spki.sequence)!
     return X509Error.new("a SubjectPublicKeyInfo of #{fields.size} values, not 2") unless fields.size == 2
     algorithm = X509Asn1.values(fields[0].sequence)!
@@ -1059,6 +1099,13 @@ struct X509Keys
       key = Ed25519PublicKey.from_bytes(X509Asn1.bytes(fields[1].bit_string)!)
       return X509Error.new(key.message) if key.is_a?(CurveError)
       key
+    when X509Oids::ML_DSA_44, X509Oids::ML_DSA_65, X509Oids::ML_DSA_87
+      return X509Error.new("an ML-DSA key with parameters, which RFC 9881 says are absent") unless algorithm.size == 1
+      params = X509Oids.mldsa_params(oid)
+      raise "x509: unknown ML-DSA OID #{oid}" unless params
+      key = MlDsaPublicKey.from_bytes(params, X509Asn1.bytes(fields[1].bit_string)!)
+      return X509Error.new(key.message) if key.is_a?(MlDsaError)
+      MlDsaCertKey.new(key)
     else
       X509Error.new("a key for #{oid}, which this does not read")
     end
@@ -1081,10 +1128,11 @@ struct X509Keys
   end
 
   # A key's kind, for a sentence.
-  def self.kind(key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey) : String
+  def self.kind(key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaCertKey) : String
     case key
     when RsaPublicKey   then "RSA"
     when EcdsaPublicKey then "ECDSA"
+    when MlDsaCertKey   then key.key.params.name
     else                     "Ed25519"
     end
   end
@@ -1477,20 +1525,19 @@ pub struct X509Extension
   end
 end
 
-# A private key that signs what this module writes - a certificate for
-# itself, a certificate request - and, through std/acme, an ACME account's
-# requests: P-256 or P-384 (std/p256, std/p384), RSA (std/rsa, 2048 bits
-# or more) or Ed25519 (std/curve25519), each signing in constant time.
-# The signature is the one X.509 carries: ECDSA's the DER of
-# Ecdsa-Sig-Value under SHA-256 on P-256 and SHA-384 on P-384, RSA's PKCS
-# #1 v1.5 under SHA-256, Ed25519's its 64 bytes.
+# A private key that signs what this module writes: a self-signed
+# certificate or a request. P-256, P-384, RSA and Ed25519 also sign
+# std/acme requests; ML-DSA is not an ACME key. ML-DSA's signature uses
+# empty context and fresh randomness. Its rejection sampling and timing
+# limitations are documented in std/mldsa.
 pub struct SigningKey
   getter p256 : P256PrivateKey?
   getter p384 : P384PrivateKey?
   getter rsa : RsaPrivateKey?
+  getter mldsa : MlDsaPrivateKey?
   @seed : Array(UInt8)?
 
-  def initialize(@p256 : P256PrivateKey?, @p384 : P384PrivateKey?, @rsa : RsaPrivateKey?, @seed : Array(UInt8)?)
+  def initialize(@p256 : P256PrivateKey?, @p384 : P384PrivateKey?, @rsa : RsaPrivateKey?, @seed : Array(UInt8)?, @mldsa : MlDsaPrivateKey? = nil)
   end
 
   def self.new(key : P256PrivateKey) : SigningKey
@@ -1503,6 +1550,10 @@ pub struct SigningKey
 
   def self.new(key : RsaPrivateKey) : SigningKey
     SigningKey.new(nil, nil, key, nil)
+  end
+
+  def self.new(key : MlDsaPrivateKey) : SigningKey
+    SigningKey.new(nil, nil, nil, nil, key)
   end
 
   # The Ed25519 key whose 32-byte seed (RFC 8032's private key) is *seed*.
@@ -1531,9 +1582,9 @@ pub struct SigningKey
     raise "unreachable"
   end
 
-  # The key in *text*'s one PRIVATE KEY block (PKCS #8: P-256, P-384, RSA
-  # or Ed25519), EC PRIVATE KEY block (SEC 1, P-256 or P-384) or RSA
-  # PRIVATE KEY block (PKCS #1).
+  # The key in *text*'s one PRIVATE KEY block (PKCS #8: P-256, P-384, RSA,
+  # Ed25519 or ML-DSA), EC PRIVATE KEY block (SEC 1, P-256 or P-384) or
+  # RSA PRIVATE KEY block (PKCS #1).
   def self.from_pem(text : String) : SigningKey | X509Error
     pkcs8 = X509Pem.blocks(text, "PRIVATE KEY")!
     sec1 = X509Pem.blocks(text, "EC PRIVATE KEY")!
@@ -1552,7 +1603,11 @@ pub struct SigningKey
       return X509Error.new(rsa.message) if rsa.is_a?(RsaError)
       return SigningKey.new(rsa)
     end
-    der = pkcs8[0]
+    from_pkcs8(pkcs8[0])
+  end
+
+  # A PKCS #8 PrivateKeyInfo, including RFC 9881's three ML-DSA forms.
+  def self.from_pkcs8(der : Array(UInt8)) : SigningKey | X509Error
     fields = X509Asn1.values(X509Asn1.value(Der.parse(der))!.sequence)!
     return X509Error.new("a PrivateKeyInfo of #{fields.size} values, under 3") if fields.size < 3
     algorithm = X509Asn1.values(fields[1].sequence)!
@@ -1579,12 +1634,54 @@ pub struct SigningKey
       inner = X509Asn1.bytes(fields[2].octet_string)!
       seed = X509Asn1.bytes(X509Asn1.value(Der.parse(inner))!.octet_string)!
       SigningKey.ed25519(seed)
+    when X509Oids::ML_DSA_44, X509Oids::ML_DSA_65, X509Oids::ML_DSA_87
+      version = X509Asn1.int(fields[0].integer)!
+      return X509Error.new("an ML-DSA private key of version #{version}, not 0 or 1") unless version == 0_i64 || version == 1_i64
+      return X509Error.new("an ML-DSA private key with parameters, which RFC 9881 says are absent") unless algorithm.size == 1
+      params = X509Oids.mldsa_params(oid)
+      raise "x509: unknown ML-DSA OID #{oid}" unless params
+      encoded = X509Asn1.bytes(fields[2].octet_string)!
+      choice = X509Asn1.value(Der.parse(encoded))!
+      if choice.context?(0) && !choice.constructed?
+        key = MlDsaPrivateKey.from_seed(params, choice.content)
+      elsif choice.universal?(DerTag::OCTET_STRING)
+        key = MlDsaPrivateKey.from_bytes(params, X509Asn1.bytes(choice.octet_string)!)
+      elsif choice.universal?(DerTag::SEQUENCE)
+        both = X509Asn1.values(choice.sequence)!
+        return X509Error.new("an ML-DSA both-form private key of #{both.size} values, not 2") unless both.size == 2
+        seed = X509Asn1.bytes(both[0].octet_string)!
+        expanded = X509Asn1.bytes(both[1].octet_string)!
+        key = MlDsaPrivateKey.from_seed(params, seed)
+        return X509Error.new(key.message) if key.is_a?(MlDsaError)
+        return X509Error.new("an ML-DSA private key whose seed and expanded key disagree") unless key.bytes == expanded
+      else
+        return X509Error.new("an ML-DSA private key in an unknown RFC 9881 form")
+      end
+      return X509Error.new(key.message) if key.is_a?(MlDsaError)
+      last = 0
+      i = 3
+      while i < fields.size
+        field = fields[i]
+        if field.context?(0) && field.constructed? && last == 0
+          last = 1
+        elsif field.context?(1) && !field.constructed? && last < 2
+          return X509Error.new("an ML-DSA public key in version 0") unless version == 1_i64
+          bits = field.content
+          return X509Error.new("the ML-DSA public key is not the private key's") unless bits == [0_u8] + key.public_key.bytes
+          last = 2
+        else
+          return X509Error.new("invalid or repeated ML-DSA private key attributes or public key")
+        end
+        i = i + 1
+      end
+      return X509Error.new("an ML-DSA version 1 private key without its public key") if version == 1_i64 && last != 2
+      SigningKey.new(key)
     else
-      X509Error.new("a private key for #{oid}, not P-256, P-384, RSA or Ed25519")
+      X509Error.new("a private key for #{oid}, not P-256, P-384, RSA, Ed25519 or ML-DSA")
     end
   end
 
-  def public_key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey
+  def public_key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaCertKey
     if key = @p256
       return key.public_key
     end
@@ -1593,6 +1690,9 @@ pub struct SigningKey
     end
     if key = @rsa
       return key.public_key
+    end
+    if key = @mldsa
+      return MlDsaCertKey.new(key.public_key)
     end
     Ed25519PublicKey.new(X509Der.bytes(Ed25519.public_key(ed25519_seed)))
   end
@@ -1611,12 +1711,15 @@ pub struct SigningKey
     if key = @rsa
       return "RSA-#{key.bits}"
     end
+    if key = @mldsa
+      return key.params.name
+    end
     "Ed25519"
   end
 
   # The key's SubjectPublicKeyInfo (RFC 5280 section 4.1.2.7): RFC 5480's
   # for P-256 and P-384, RFC 8017's rsaEncryption with its NULL, RFC 8410's
-  # for Ed25519.
+  # for Ed25519, or RFC 9881's for ML-DSA.
   def public_key_info : Array(UInt8)
     key = public_key
     case key
@@ -1630,23 +1733,29 @@ pub struct SigningKey
       numbers = X509Der.sequence([X509Der.integer(X509Der.unsigned(key.modulus)), X509Der.integer(X509Der.unsigned(key.exponent))])
       algorithm = X509Der.sequence([X509Der.oid(X509Oids::RSA_ENCRYPTION), X509Der.null])
       X509Der.sequence([algorithm, X509Der.bit_string(numbers)])
+    when MlDsaCertKey
+      algorithm = X509Der.sequence([X509Der.oid(X509Oids.mldsa_oid(key.key.params))])
+      X509Der.sequence([algorithm, X509Der.bit_string(key.key.bytes)])
     else
       X509Der.sequence([X509Der.sequence([X509Der.oid(X509Oids::ED25519)]), X509Der.bit_string(key.bytes)])
     end
   end
 
   # The AlgorithmIdentifier of what `sign` makes: ecdsa-with-SHA256 or
-  # -SHA384 without parameters (RFC 5758), sha256WithRSAEncryption with
-  # its NULL (RFC 4055), id-Ed25519 without parameters (RFC 8410).
+  # -SHA384, sha256WithRSAEncryption, id-Ed25519 or an id-ML-DSA OID.
+  # Only sha256WithRSAEncryption has parameters (NULL).
   def algorithm_identifier : Array(UInt8)
     return X509Der.sequence([X509Der.oid(X509Oids::ECDSA_SHA256)]) if @p256
     return X509Der.sequence([X509Der.oid(X509Oids::ECDSA_SHA384)]) if @p384
     return X509Der.sequence([X509Der.oid(X509Oids::SHA256_RSA), X509Der.null]) if @rsa
+    if key = @mldsa
+      return X509Der.sequence([X509Der.oid(X509Oids.mldsa_oid(key.params))])
+    end
     X509Der.sequence([X509Der.oid(X509Oids::ED25519)])
   end
 
-  # *data* signed as `algorithm_identifier` says, or an error where an RSA
-  # key's signature did not check against the key (std/rsa says when).
+  # *data* signed as `algorithm_identifier` says, or an error when the
+  # signing operation fails.
   def sign(data : Array(UInt8)) : Array(UInt8) | X509Error
     if key = @p256
       return key.sign(EcdsaHash::SHA256, data)
@@ -1657,6 +1766,10 @@ pub struct SigningKey
     if key = @rsa
       signed = key.sign_pkcs1v15(RsaHash::SHA256, data)
       return signed.is_a?(RsaError) ? X509Error.new(signed.message) : signed
+    end
+    if key = @mldsa
+      signed = key.sign(data, "", Random::Secure.random_bytes(32))
+      return signed.is_a?(MlDsaError) ? X509Error.new(signed.message) : signed
     end
     X509Der.bytes(Ed25519.sign(ed25519_seed, data))
   end

@@ -1,0 +1,53 @@
+# A program that calls C from parallel tasks and from a thread it starts (bench/selfhost_samples_exercise.sh, 3c).
+# The hosted compiler sees a C call outside the prelude and starts every thread through libc (`pthread_create`,
+# IyiThread.program_calls_c?). An x86_64 Linux program the iyi-written compiler builds links no libc: these functions
+# come from its C subset (src/compiler/native/rt/libc_linux_x86_64.ir), which keeps no per-thread state, and its
+# threads are raw clones. Both builds must print the same line.
+@[Unsafe("declares getpid, abs, malloc, memset, memcmp and free, which the compiler does not check")]
+lib LibSubset
+  fun getpid : Int32
+  fun abs(value : Int32) : Int32
+  fun malloc(size : UInt64) : Void*
+  fun memset(target : Void*, byte : Int32, size : UInt64) : Void*
+  fun memcmp(left : Void*, right : Void*, size : UInt64) : Int32
+  fun free(pointer : Void*) : Void
+end
+
+# How many answers from C were wrong over 40 rounds on the calling thread.
+def wrong_answers(part : Int32, pid : Int32) : Int64
+  wrong = 0_i64
+  40.times do |i|
+    wrong += 1 if LibSubset.getpid != pid
+    wrong += 1 if LibSubset.abs(-i) != i
+    left = LibSubset.malloc(64_u64)
+    right = LibSubset.malloc(64_u64)
+    LibSubset.memset(left, part + 1, 64_u64)
+    LibSubset.memset(right, part + 1, 64_u64)
+    wrong += 1 if LibSubset.memcmp(left, right, 64_u64) != 0
+    LibSubset.memset(right, part + 2, 64_u64)
+    wrong += 1 if LibSubset.memcmp(left, right, 64_u64) >= 0
+    LibSubset.free(left)
+    LibSubset.free(right)
+  end
+  wrong
+end
+
+pid = LibSubset.getpid
+tasks = 0_i64
+group do |g|
+  handles = [] of IyiTask(Int64)
+  4.times do |part|
+    handles << g.spawn(unit: :new) { wrong_answers(part, pid) }
+  end
+  handles.each do |handle|
+    answer = handle.value
+    tasks += answer.is_a?(Int64) ? answer : 1000_i64
+  end
+end
+started = Atomic(Int64).new(-1_i64)
+thread = IyiThread.start do
+  started.add(wrong_answers(9, pid) + 1_i64)
+  nil
+end
+thread.join
+puts "tasks: #{tasks} wrong, thread: #{started.get} wrong"

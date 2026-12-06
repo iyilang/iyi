@@ -1,0 +1,9 @@
+# A def whose name is near `x` is the name hosted finds first, so its sentence says "local variable or method".
+def f : Int32
+  67
+end
+
+{% begin %}
+  x = 68
+{% end %}
+puts x

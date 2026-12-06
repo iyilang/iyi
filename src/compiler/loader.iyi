@@ -10,7 +10,8 @@
 module compiler/loader
 
 import compiler/syntax/parser::{Parser}
-import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Require, Call, StringLiteral, MacroIf, MacroFor, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
+import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Require, Call, StringLiteral, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
+import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger}
 import compiler/macros/engine::{MacroEngine}
 
 lib LibC
@@ -139,12 +140,14 @@ pub class IyiPath
   end
 end
 
-# One path a file's top-level `import` or `require` names, and which of the two it is: one text can be both.
+# One path a file's top-level `import` or `require` names, and which of the two it is: one text can be both. *in_body*:
+# written inside a class, module, trait or impl body (a macro's expansion there included), no place for a file's code.
 pub class ImportEntry
   property path : String
   property is_import : Bool
+  property in_body : Bool
 
-  def initialize(@path : String, @is_import : Bool)
+  def initialize(@path : String, @is_import : Bool, @in_body : Bool = false)
   end
 end
 
@@ -160,6 +163,13 @@ pub class ModuleInfo
   # and a file only the first time (semantic_visitor.cr visit(Require)), so a file's top-level code runs at the require
   # that loads it first (Loader.run_order).
   property loads : Hash(String, String)
+  # The texts of *loads* whose loading require is written in a body (ImportEntry#in_body). Hosted runs the file's code
+  # there and nothing at a later require of it, so a later top-level require is no place for it either.
+  property body_loads : Hash(String, Bool)
+  # Loader.header_entries of the tree as written, all entries and requires only: hosted's header block ends at a
+  # macro site, and the typed pipeline splices the sites into `ast` before Loader.run_order reads it.
+  property header : Int32
+  property header_requires : Int32
 
   def initialize(
     @name : String,
@@ -170,6 +180,9 @@ pub class ModuleInfo
     @user_imports : Array(String) = [] of String,
   )
     @loads = {} of String => String
+    @body_loads = {} of String => Bool
+    @header = Loader.header_entries(@ast)
+    @header_requires = Loader.header_entries(@ast, true)
   end
 end
 
@@ -265,32 +278,53 @@ pub class Loader
   # `require` in a branch the target's flags do not pick is never loaded, and one in an `{% else %}` is. Taking
   # every `{% if %}`'s first branch instead loaded `iyi/chaos` and `iyi/chaos_points` into every program
   # (src/iyi/prelude.iyi, under `flag?(:iyi_chaos)`), and with them a second `Atomic#get` that no build without
-  # `-Diyi_chaos` has.
-  def self.collect_import_paths(node : ASTNode, into : Array(ImportEntry), engine : MacroEngine, filename : String, user_imports : Array(String)) : Nil
+  # `-Diyi_chaos` has. An expansion is parsed knowing `locals`, the locals declared above it in its body, as the
+  # hosted parser reads it in that body's scope (expand_inline_macro): `x = x &- 1` there assigns the local `x`.
+  # *in_body*: *node* is in a class, module, trait or impl body (ImportEntry#in_body).
+  # Returns whether a `skip_file` ended *node*'s body: hosted drops the site and everything after it in the body
+  # (top_level_visitor.cr visit(Expressions)), so the requires there load nothing.
+  def self.collect_import_paths(node : ASTNode, into : Array(ImportEntry), engine : MacroEngine, filename : String, user_imports : Array(String), locals : Array(String) = [] of String, in_body : Bool = false) : Bool
     if node.is_a?(ImportDecl)
       path = node.as(ImportDecl).path.join("/")
-      into << ImportEntry.new(path, true)
+      into << ImportEntry.new(path, true, in_body)
       user_imports << path
     elsif node.is_a?(Require)
-      into << ImportEntry.new(node.as(Require).string, false)
+      into << ImportEntry.new(node.as(Require).string, false, in_body)
     elsif node.is_a?(Call)
       call_node = node.as(Call)
       if call_node.name == "require" && call_node.args.size == 1
         if call_node.args[0].is_a?(StringLiteral)
-          into << ImportEntry.new(call_node.args[0].as(StringLiteral).value, false)
+          into << ImportEntry.new(call_node.args[0].as(StringLiteral).value, false, in_body)
         end
       end
-    elsif node.is_a?(MacroIf) || node.is_a?(MacroFor)
+    elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
+      # A statement `{{ }}` is expanded as a branch is: what it writes (`{{ "import m".id }}`) is read, as hosted
+      # reads the expansion of every top-level site.
       report = engine.site_report(node)
       if report.failure.nil? && !report.skipped
         text = report.output
         if text.bytesize > 0
-          collect_import_paths(Parser.new(text, filename).parse, into, engine, filename, user_imports)
+          scopes = [Set(String).new] of Set(String)
+          locals.each { |name| scopes[0].add(name) }
+          parsed = Parser.new(text, filename, nil, scopes).parse
+          collect_import_paths(parsed, into, engine, filename, user_imports, locals, in_body)
+          # A one-statement expansion is no Expressions: its locals are added here, an Expressions' below.
+          collect_local_names(parsed, locals) unless parsed.is_a?(Expressions)
         end
-      elsif node.is_a?(MacroIf)
-        # The engine refused the site (a macro method it has not ported): what the loader did before, the
-        # first branch's text, so a file loaded until now is not dropped.
-        collect_import_paths(node.as(MacroIf).then, into, engine, filename, user_imports)
+      elsif report.skipped
+        return true
+      else
+        # The engine could not expand the site (it reads what only the declarations pass knows, a constant, or calls a
+        # macro method not ported): the loader goes on loading, and the declarations pass refuses the site by name if
+        # it then ends the body there (InlineMacroLedger.loader_guess).
+        if failed = report.failure
+          InlineMacroLedger.loader_guess(node, failed.message)
+        end
+        if node.is_a?(MacroIf)
+          # The engine refused the site (a macro method it has not ported): what the loader did before, the
+          # first branch's text, so a file loaded until now is not dropped.
+          collect_import_paths(node.as(MacroIf).then, into, engine, filename, user_imports, [] of String, in_body)
+        end
       end
     elsif node.is_a?(MacroLiteral)
       ml = node.as(MacroLiteral)
@@ -299,24 +333,37 @@ pub class Loader
         trimmed = line.strip
         if trimmed.starts_with?("require \"") && trimmed.ends_with?("\"") && trimmed.size > 10
           req_path = trimmed[9, trimmed.size - 10]
-          into << ImportEntry.new(req_path, false)
+          into << ImportEntry.new(req_path, false, in_body)
         end
       end
     elsif node.is_a?(Expressions)
-      node.as(Expressions).expressions.each do |e|
-        collect_import_paths(e, into, engine, filename, user_imports)
+      body = node.as(Expressions).expressions
+      # Sites above whose expansion the loader could not decide: what the rest of the body loads is marked on them.
+      guesses = [] of ASTNode
+      i = 0
+      while i < body.size
+        loaded = into.size
+        stop = collect_import_paths(body[i], into, engine, filename, user_imports, locals, in_body)
+        if into.size > loaded
+          guesses.each { |site| InlineMacroLedger.loaded_past(site) }
+        end
+        return false if stop
+        guesses << body[i] if InlineMacroLedger.loader_guess?(body[i])
+        collect_local_names(body[i], locals)
+        i = i + 1
       end
     elsif node.is_a?(ClassDef)
-      collect_import_paths(node.as(ClassDef).body, into, engine, filename, user_imports)
+      collect_import_paths(node.as(ClassDef).body, into, engine, filename, user_imports, [] of String, true)
     elsif node.is_a?(ModuleDef)
-      collect_import_paths(node.as(ModuleDef).body, into, engine, filename, user_imports)
+      collect_import_paths(node.as(ModuleDef).body, into, engine, filename, user_imports, [] of String, true)
     elsif node.is_a?(TraitDef)
-      collect_import_paths(node.as(TraitDef).body, into, engine, filename, user_imports)
+      collect_import_paths(node.as(TraitDef).body, into, engine, filename, user_imports, [] of String, true)
     elsif node.is_a?(ImplDef)
-      collect_import_paths(node.as(ImplDef).body, into, engine, filename, user_imports)
+      collect_import_paths(node.as(ImplDef).body, into, engine, filename, user_imports, [] of String, true)
     elsif node.is_a?(VisibilityModifier)
-      collect_import_paths(node.as(VisibilityModifier).exp, into, engine, filename, user_imports)
+      collect_import_paths(node.as(VisibilityModifier).exp, into, engine, filename, user_imports, [] of String, in_body)
     end
+    false
   end
 
   # Computes a display name for diagnostics by stripping project root and extension.
@@ -382,6 +429,7 @@ pub class Loader
 
     imported_filenames = [] of String
     loads = {} of String => String
+    body_loads = {} of String => Bool
     user_imported_filenames = [] of String
     relative_dir = Loader.dirname(clean_fn)
 
@@ -396,7 +444,10 @@ pub class Loader
       user_imported_filenames << clean_res if entry.is_import
       imported_filenames << clean_res
       # A require reaching a file for the first time is the one that runs its code.
-      loads[mod_path] = clean_res unless entry.is_import || @modules.has_key?(clean_res)
+      unless entry.is_import || @modules.has_key?(clean_res)
+        loads[mod_path] = clean_res
+        body_loads[mod_path] = true if entry.in_body
+      end
       resolve_file(clean_res, clean_fn)
     end
 
@@ -404,6 +455,7 @@ pub class Loader
     mod_name = module_display_name(clean_fn)
     info = ModuleInfo.new(mod_name, clean_fn, source, ast, imported_filenames, user_imported_filenames)
     info.loads = loads
+    info.body_loads = body_loads
     @modules[clean_fn] = info
     @order << clean_fn
   end
@@ -587,7 +639,7 @@ pub class Loader
     end
     # The entry's dependencies its header block writes, then the rest: the files those require go after the
     # imported modules. "" names that group, as no file is called that.
-    header = Loader.header_entries(entry.ast)
+    header = entry.header
     header = entry.imports.size if header > entry.imports.size
     Loader.group_requires(entry.imports[0, header], all, imported, groups, visited, entry.filename)
     Loader.group_requires(entry.imports[header, entry.imports.size - header], all, imported, groups, visited, "")
@@ -664,8 +716,8 @@ pub class Loader
   # last require of its header block, every imported module in initialiser_order's order, and the rest of the entry's
   # code; and a required file's code runs at the require that loads it first (ModuleInfo#loads), wherever that is
   # written. Answers why the program cannot run as hosted runs it, or nil: a required file with code of its own whose
-  # first require has no place here (written inside a class or module body, a `{% for %}`, or a top-level macro branch
-  # that also holds other code: Compiler.extract_declarations).
+  # first require has no place here (written inside a class or module body, or a `{% for %}` or another macro construct
+  # Compiler.extract_declarations does not expand; a top-level `{% if %}` branch is expanded in place, code and all).
   def self.run_order(modules : Array(ModuleInfo), runtime : Hash(String, Array(ASTNode)), into : Array(ASTNode)) : String?
     return nil if modules.empty?
     entry = modules[modules.size - 1]
@@ -682,7 +734,7 @@ pub class Loader
       Loader.splice(info, 0, -1, all, imported, runtime, placed, into)
     end
     nodes = runtime[entry.filename]? || [] of ASTNode
-    header = Loader.header_entries(entry.ast, true)
+    header = entry.header_requires
     cut = 0
     while header > 0 && cut < nodes.size
       header = header - 1 if nodes[cut].is_a?(Require)
@@ -699,7 +751,7 @@ pub class Loader
         next if placed.has_key?(fn) || imported.has_key?(fn)
         if code = runtime[fn]?
           if code.any? { |node| !node.is_a?(Require) }
-            return "can't run #{fn}'s top-level code where hosted runs it: #{info.filename} requires \"#{text}\" inside a class or module body (below a file's `module` line, every line after its leading requires and imports is the module's body), a `{% for %}`, or a top-level `{% if %}`/`{% begin %}` branch that also holds other code, and the port runs a required file's code only at a require written at the top level or in a branch of requires alone"
+            return "can't run #{fn}'s top-level code where hosted runs it: #{info.filename} requires \"#{text}\" inside a class or module body (below a file's `module` line, every line after its leading requires and imports is the module's body), or a `{% for %}` or another macro construct other than a top-level `{% if %}` branch, and the port runs a required file's code only at a require written at the top level or in a top-level `{% if %}` branch, and only at the one that loads it first (hosted runs nothing at a later require of the same file)"
           end
         end
       end
@@ -709,6 +761,8 @@ pub class Loader
 
   # Appends *info*'s top-level code from index *from* up to *to* (-1: its end) to *into*, a require that loads a file
   # first replaced by that file's code. An imported module's code runs as an initialiser instead, and a file runs once.
+  # A file whose loading require is written in a body (ModuleInfo#body_loads) has no place here: a later top-level
+  # require of it runs nothing in hosted, so run_order refuses the file by name.
   def self.splice(info : ModuleInfo, from : Int32, to : Int32, all : Hash(String, ModuleInfo), imported : Hash(String, Bool), runtime : Hash(String, Array(ASTNode)), placed : Hash(String, Bool), into : Array(ASTNode)) : Nil
     nodes = runtime[info.filename]? || [] of ASTNode
     last = to < 0 ? nodes.size : to
@@ -717,7 +771,7 @@ pub class Loader
       node = nodes[i]
       if node.is_a?(Require)
         if fn = info.loads[node.as(Require).string]?
-          unless placed.has_key?(fn) || imported.has_key?(fn)
+          unless placed.has_key?(fn) || imported.has_key?(fn) || info.body_loads.has_key?(node.as(Require).string)
             placed[fn] = true
             if dep = all[fn]?
               Loader.splice(dep, 0, -1, all, imported, runtime, placed, into)

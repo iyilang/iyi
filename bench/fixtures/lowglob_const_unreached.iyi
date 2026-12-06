@@ -1,0 +1,48 @@
+# Hosted initialises a used constant at its declaration only when code that runs reads it (codegen.cr
+# codegen_assign(Path), Program#iyi_mark_reached_constants). The definition probes type `never`, so every constant
+# it reads is used, but nothing that runs calls it: hosted writes no initialiser for those and never runs `make`
+# for them. The program prints "RF\n" and exits 152.
+lib LibC
+  fun putchar(c : Int32) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+def make(c : Int32) : Int32
+  LibC.putchar(c)
+  c
+end
+
+def each(&)
+  yield 1
+end
+
+# Read only by `never`, directly, through a def only `never` calls, and in a block written in it.
+UNREAD = make(85)
+DEEP   = make(68)
+BLOCK  = make(66)
+# Read only by the initialiser of OUTER, which only `never` reads.
+INNER = make(73)
+OUTER = INNER &+ 1
+# Read by code that runs, so initialised here.
+READ = make(82)
+# Read by a default value of `defaulted`, which `never` and the top level call: code that runs reads it.
+DEFAULT = make(70)
+
+def deep : Int32
+  DEEP
+end
+
+def defaulted(x : Int32 = DEFAULT) : Int32
+  x
+end
+
+def never : Int32
+  r = UNREAD &+ deep &+ defaulted
+  each { |x| r = r &+ BLOCK &+ x }
+  r &+ OUTER
+end
+
+seen = 0
+each { |x| seen = x }
+LibC.putchar(10)
+LibC.exit(READ &+ defaulted &+ seen &- 1)

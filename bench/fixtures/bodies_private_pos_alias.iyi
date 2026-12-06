@@ -1,0 +1,13 @@
+# A private type reached through its namespace's path is refused in every type position, as
+# hosted lookup_path skips a private item after the first (path_lookup.cr:118-126): here an
+# alias's target, with nothing naming the alias.
+class TcPos
+  private class Inn
+    def inner : Int32
+      1
+    end
+  end
+end
+
+alias TcPosAlias = TcPos::Inn
+puts 1

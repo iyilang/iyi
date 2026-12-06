@@ -1,0 +1,11 @@
+module app/selftype
+
+class Inner
+  def v : Int32
+    41
+  end
+end
+
+pub def open_qualified : Int32
+  App::Selftype::Inner.new.v + 1
+end

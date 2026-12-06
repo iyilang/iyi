@@ -1,0 +1,36 @@
+lib LibC
+  @[Raises]
+  fun putchar(c : Int32) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_1_exercise.sh, section 2w): a fun body written
+# before any def reads LATE has the read in a branch the cleanup drops (`if false`, cleanup_transformer.cr:2481-2515),
+# so the hosted cleanup does not settle LATE's raising initialiser there, and which def takes its mark depends on the
+# order its cleanup visited the defs in. The call to reads_dead inside the handler's body is refused rather than guessed.
+fun __crystal_once(flag : Bool*, initializer : Void*) : Nil
+end
+
+def make : Int32
+  LibC.putchar(65)
+end
+
+fun early_reader : Int32
+  if false
+    LATE
+  end
+  0
+end
+
+def reads_dead : Int32
+  LATE
+end
+
+def work(x : Int32) : Int32
+  defer LibC.putchar(100)
+  reads_dead &+ x
+end
+
+r = work(1)
+LATE = make
+LibC.exit(r)

@@ -39,7 +39,7 @@ def lower_bare(fixture : String, oracle_path : String) : Nil
   oracle = attach_attrs(normalised_lines(print(parsed.as(Module)), builds), oracle_attr_map(oracle_text))
   triple = triple_of(oracle_text)
 
-  analysis = analyse(File.read(fixture), fixture, true)
+  analysis = analyse(File.read(fixture), fixture, true, triple)
   m = ir_module(triple)
   codegen_program(analysis.root, analysis.visitor, typer_for(m, analysis.iyi), m)
   port_text = print(m)
@@ -52,7 +52,7 @@ end
 
 def emit_bare(fixture : String, oracle_path : String) : Nil
   triple = triple_of(File.read(oracle_path))
-  analysis = analyse(File.read(fixture), fixture, true)
+  analysis = analyse(File.read(fixture), fixture, true, triple)
   m = ir_module(triple)
   codegen_program(analysis.root, analysis.visitor, typer_for(m, analysis.iyi), m)
   puts print(m)

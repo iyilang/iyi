@@ -1,0 +1,13 @@
+# previous_def with a named argument the previous def has no parameter for: hosted refuses it
+# (call.cr:1128-1130), and the port refuses it by name.
+class TcPrevNamed
+  def p(a : Int32) : Int32
+    a
+  end
+
+  def p(a : Int32) : Int32
+    previous_def(z: a)
+  end
+end
+
+puts TcPrevNamed.new.p(1)

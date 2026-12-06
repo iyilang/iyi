@@ -1,0 +1,5 @@
+# A file that is one top-level `{% for %}` is expanded in place, as hosted's top-level pass expands it, and what
+# each iteration writes runs.
+{% for word in ["for's", "end"] %}
+  puts {{ word }}
+{% end %}

@@ -1,0 +1,9 @@
+# A top-level `{% raise %}`: hosted refuses the program with its message. The declarations pass cannot expand the
+# site, and the pipeline refuses it by name (compiler.iyi) rather than drop it and build the rest (aZ).
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(97)
+{% raise "boom" %}
+LibC.putchar(90)

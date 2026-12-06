@@ -1,0 +1,7 @@
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+def g
+  LibC.putchar(114)
+end

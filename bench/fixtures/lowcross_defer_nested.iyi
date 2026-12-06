@@ -1,0 +1,56 @@
+lib LibC
+  fun malloc(size : UInt64) : Void*
+  fun free(ptr : Void*) : Nil
+  fun exit(status : Int32) : NoReturn
+end
+
+macro exception_runtime
+  fun {{ ("__cry" + "stal_personality").id }}(version : Int32, actions : Int32, exception_class : UInt64, exception_object : Void*, context : Void*) : Int32
+    0
+  end
+  fun {{ ("__cry" + "stal_get_exception").id }}(exception : Void*) : UInt64
+    0_u64
+  end
+  fun {{ ("__cry" + "stal_raise").id }}(exception : Void*) : NoReturn
+    LibC.exit(99)
+  end
+end
+
+exception_runtime
+
+# Compared for x86_64-pc-windows-msvc only (bench/selfhost_lower_core_1_exercise.sh, section 2w). A darwin or Linux
+# module of these defs numbers its blocks past the landing pads the port does not write (`exit3` and `then5` where
+# the port has `exit1` and `then`), so it is not compared for those targets.
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(98)
+end
+
+# Two nested defers: the inner handler's catchswitch unwinds to the outer's `rescue:` block, and the inner rethrow and
+# the checked add's overflow raise are invoked into the handlers' `rescue:` blocks.
+def nested(x : Int32) : Int32
+  outer = LibC.malloc(8_u64)
+  defer LibC.free(outer)
+  inner = LibC.malloc(8_u64)
+  defer LibC.free(inner)
+  x + 1
+end
+
+def release(ptr : Void*) : Int32
+  defer LibC.free(ptr)
+  1
+end
+
+# A handler inside another's cleanup, with a checked add in the inner handler's body.
+def in_cleanup(x : Int32) : Int32
+  ptr = LibC.malloc(8_u64)
+  defer begin
+    other = LibC.malloc(8_u64)
+    defer LibC.free(other)
+    y = x + 1
+    LibC.free(ptr) if y > 0
+  end
+  x
+end
+
+LibC.exit(nested(1) &+ release(LibC.malloc(8_u64)) &+ in_cleanup(2) &- 5)

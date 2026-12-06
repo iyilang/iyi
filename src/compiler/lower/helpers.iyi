@@ -9,12 +9,16 @@ module compiler/lower/helpers
 # Helpers the core does not call yet (the call and cast families, the string and
 # symbol constants) are not here: each is ported by the slice that reads it.
 
-import compiler/ir/inst::{Attribute, Block, CallConv, Inst}
+import compiler/ir/inst::{Attribute, Block, CallAux, CallConv, Inst}
 import compiler/ir/values::{Value}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/lower/pending::{refuse_port}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{Lowerer}
+import compiler/syntax/ast::{ASTNode, Call, Cast, ClassDef, Def, FunDef, ModuleDef, NilableCast, Primitive, ProcLiteral}
+import compiler/syntax/visitor::{Visitor}
+import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/semantic/top_level::{LibFun, NoReturnType}
 
 # The hosted `Iyi.symbol_text` (util.cr:59): a text someone else chose, written into a symbol with `%`, `@` and
 # `^` escaped, so that the join `^` is never the text's.
@@ -205,6 +209,231 @@ pub def build_string_constant(low : Lowerer, str : String, global_name : String?
   end
   low.strings[str] = pointer
   pointer
+end
+
+# Hosted codegen_call_or_invoke (call.cr:651-657): inside an MSVC handler's body (`rescue_block`, ensure.iyi) a call
+# whose target raises is an invoke into the handler's `rescue:` block, and the code goes on in a new `invoke_out`
+# block; any other call is a call.
+pub def call_or_invoke(low : Lowerer, aux : CallAux, callee : Value, args : Array(Value), raises : Bool) : Inst
+  if raises
+    if rescue_at = low.rescue_block
+      out_block = low.new_block("invoke_out")
+      inst = low.builder.invoke_aux(aux, callee, args, out_block, rescue_at)
+      low.builder.position_at_end(out_block)
+      return inst
+    end
+  end
+  low.builder.call_aux(aux, callee, args, "")
+end
+
+# The `CallAux` of a call to a function: its type and calling convention (Builder#call).
+pub def function_aux(fn : Function) : CallAux
+  CallAux.new(fn.fn_type, fn.call_convention)
+end
+
+# Whether a call to a target whose raise mark is *mark* (`fun_raises`) is invoked: only inside an MSVC handler's body,
+# and only when the mark is 1. A mark the lowering cannot settle (2) is refused there by name, because the hosted
+# answer depends on the order its cleanup visited the defs in. A def still being emitted (*name*, a recursive call)
+# is the exception: hosted codegen reads its `Def#raises` after the cleanup, once its whole body marked it, so a call
+# its body has not marked raising yet is invoked now and the def's body is held to raising when it ends
+# (settle_pending_invokes).
+pub def invoke_target?(low : Lowerer, mark : Int32, what : String, name : String? = nil) : Bool
+  return false if low.rescue_block.nil?
+  if mark != 1 && name && low.emitting[name]? && !low.stub_defs[name]?
+    low.pending_invokes[name] = what
+    return true
+  end
+  if mark == 2
+    refuse_port("lower: a call to #{what} inside an MSVC handler's body, whose @[Raises] mark (an invoke or a call, hosted call.cr:651) the hosted cleanup settles in an order this lowering does not follow: a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)")
+  end
+  mark == 1
+end
+
+# The end of the body of *name*: a call to it already invoked inside an MSVC handler's body (invoke_target?) holds
+# only when the body met a target that raises; otherwise hosted's answer depends on its cleanup's order, refused.
+pub def settle_pending_invokes(low : Lowerer, name : String) : Nil
+  what = low.pending_invokes.delete(name)
+  return if what.nil? || low.raise_calls[name]? == 1
+  refuse_port("lower: a call to #{what} inside an MSVC handler's body, whose @[Raises] mark (an invoke or a call, hosted call.cr:651) the hosted cleanup settles in an order this lowering does not follow: a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)")
+end
+
+# The union of two raise marks: one that raises (1) wins, then one not settled (2).
+pub def raise_union(a : Int32, b : Int32) : Int32
+  return 1 if a == 1 || b == 1
+  return 2 if a == 2 || b == 2
+  0
+end
+
+# Hosted cleanup_transformer.cr:782-784: a call whose target raises makes the def it is written in raise. The mark
+# goes to the function being lowered: an inlined block or yielding body belongs to it, as the block and the yielding
+# def's own mark do in the hosted cleanup.
+pub def note_raises(low : Lowerer, mark : Int32) : Nil
+  return if mark == 0
+  name = low.current_context.fun.name
+  low.raise_calls[name] = raise_union(low.raise_calls[name]? || 0, mark)
+end
+
+# Whether the hosted cleanup keeps this call (cleanup_transformer.cr:722-737): a receiver or an argument that never
+# returns turns the call into its operands, and its target marks nothing.
+pub def call_kept?(low : Lowerer, node : Call) : Bool
+  if obj = node.obj
+    return false if low.analysed.type_of?(obj).is_a?(NoReturnType)
+  end
+  i = 0
+  while i < node.args.size
+    return false if low.analysed.type_of?(node.args[i]).is_a?(NoReturnType)
+    i += 1
+  end
+  true
+end
+
+# A def's own raise mark: `@[Raises]`, or a cast in its body (hosted main_visitor.cr:2345-2350 marks the def being
+# typed at each `as` and `as?`, the ones in its blocks too; a proc literal's are its own def's).
+pub def def_raises?(low : Lowerer, target : Def) : Bool
+  target.raises || body_casts?(low, target.body)
+end
+
+pub def body_casts?(low : Lowerer, body : ASTNode) : Bool
+  if known = low.body_casts[body.object_id]?
+    return known
+  end
+  scan = CastScan.new(low.analysed)
+  body.accept(scan)
+  low.body_casts[body.object_id] = scan.found
+  scan.found
+end
+
+# The raise mark of a call to the def *target* lowered as the function *name*: 1 when it raises, 0 when not, 2 when the
+# mark is not settled: the function is a refused stub or is not lowered. A function still being emitted (a recursive
+# call) gives the mark its body has so far: the hosted cleanup marks the caller with the callee's `Def#raises` when
+# it meets the call (cleanup_transformer.cr:767-784), and a callee it is still transforming up its walk has only the
+# marks of the calls it met before, a walk this lowering follows by lowering each body where the cleanup transforms
+# it. Whether such a call is invoked reads the callee's final mark instead (invoke_target?).
+pub def fun_raises(low : Lowerer, target : Def, name : String) : Int32
+  return 1 if def_raises?(low, target)
+  return 2 if low.stub_defs[name]?
+  if low.emitting[name]?
+    return low.raise_calls[name]? || 0
+  end
+  low.raise_calls[name]? || 2
+end
+
+# The raise mark of a call to a lib fun (hosted External#raises?): `@[Raises]`; a fun with a body also raises when its
+# body casts or calls a target that raises. A body already lowered has its mark; one lowered later (an unused fun's,
+# emit_unused_fun_defs) is read from its calls: a lib fun's mark, and a def's own mark when the def is a primitive or
+# raises by itself. Any other def, or a fun reached again through the funs it calls, leaves the mark unsettled.
+pub def lib_fun_raises(low : Lowerer, lib_fun : LibFun, seen : Array(String) = [] of String) : Int32
+  return 1 if lib_fun.raises
+  node = lib_fun.node
+  return 0 if node.nil?
+  body = node.as(FunDef).body
+  return 0 if body.nil?
+  return 1 if body_casts?(low, body.as(ASTNode))
+  real = lib_fun.real_name
+  return 2 if low.emitting[real]? || seen.includes?(real)
+  if lowered = low.raise_calls[real]?
+    return lowered
+  end
+  seen << real
+  scan = CallScan.new(low.analysed)
+  body.as(ASTNode).accept(scan)
+  mark = 0
+  scan.calls.each do |call|
+    mark = raise_union(mark, call_target_raises(low, call, seen)) if call_kept?(low, call)
+  end
+  seen.pop
+  mark
+end
+
+# The mark the calls in a folded constant's value give the def current where the hosted cleanup cleans it
+# (cleanup_transformer.cr:594-596, 782-784): `1 + 2` raises through `Int32#+`, `1 &+ 2` marks nothing.
+pub def value_calls_mark(low : Lowerer, value : ASTNode) : Int32
+  scan = CallScan.new(low.analysed)
+  value.accept(scan)
+  mark = 0
+  scan.calls.each do |call|
+    mark = raise_union(mark, call_target_raises(low, call, [] of String)) if call_kept?(low, call)
+  end
+  mark
+end
+
+# The mark a call in a fun's body not lowered yet gives that fun (lib_fun_raises).
+def call_target_raises(low : Lowerer, call : Call, seen : Array(String)) : Int32
+  if record = low.analysed.lib_call_target(call)
+    if lib_fun = record.lib_fun
+      return lib_fun_raises(low, lib_fun, seen)
+    end
+    return 0
+  end
+  dispatch = low.analysed.dispatch_targets?(call)
+  return 2 if dispatch && dispatch.size > 1
+  target = low.analysed.target_def?(call)
+  return 0 if target.nil?
+  return 1 if def_raises?(low, target.as(Def))
+  target.as(Def).body.is_a?(Primitive) ? 0 : 2
+end
+
+# The calls in a fun's body, through its blocks, proc literals and macro expansions (hosted cleanup marks the fun for
+# a call in a proc literal too), not into a nested def.
+private class CallScan < Visitor
+  getter calls : Array(Call)
+
+  def initialize(@analysed : MainVisitor)
+    @calls = [] of Call
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if node.is_a?(Def) || node.is_a?(ClassDef) || node.is_a?(ModuleDef)
+    if node.is_a?(ProcLiteral)
+      node.as(ProcLiteral).def.body.accept(self)
+      return false
+    end
+    if expanded = @analysed.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    if node.is_a?(Call)
+      if expanded = node.as(Call).expanded
+        expanded.accept(self)
+        return false
+      end
+      @calls << node.as(Call)
+    end
+    true
+  end
+end
+
+# Finds a cast in a body, through its blocks and macro expansions, not into a nested def or proc literal (or a block
+# the call captures, which is one): those cast for their own def.
+private class CastScan < Visitor
+  getter found : Bool
+
+  def initialize(@analysed : MainVisitor)
+    @found = false
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if @found
+    return false if node.is_a?(Def) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(ProcLiteral)
+    if node.is_a?(Compiler::Syntax::Ast::Block)
+      return false unless node.as(Compiler::Syntax::Ast::Block).fun_literal.nil?
+    end
+    if node.is_a?(Cast) || node.is_a?(NilableCast)
+      @found = true
+      return false
+    end
+    if expanded = @analysed.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    if node.is_a?(Call)
+      if expanded = node.as(Call).expanded
+        expanded.accept(self)
+        return false
+      end
+    end
+    true
+  end
 end
 
 # The hosted `declare_thread_local_fun` (codegen.cr:1784-1798): the main module's accessor `*Owner::name`, void, taking the

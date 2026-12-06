@@ -4,7 +4,7 @@ macro emit_forward_guard
     CLASSES         =       67
     PARTITION_BYTES = 2048_u64
 
-    \{% if TAKEN * 8 < REC_HEAP || (TAKEN + CLASSES) * 8 > PARTITION_BYTES %}
+    \{% if REC_HEAP > TAKEN * 8 || (TAKEN + CLASSES) * 8 > PARTITION_BYTES %}
       \{% raise "escaped forward guard unexpectedly taken" %}
     \{% end %}
 

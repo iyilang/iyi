@@ -34,7 +34,7 @@ import compiler/lower/locals::{preallocate_locals}
 import compiler/lower/closure::{allocate_closure, closure_self_type, setup_closure_vars}
 import compiler/semantic/closures::{ClosureFacts, ClosureFrame}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/lower/helpers::{load_aligned, store_aligned, symbol_text, unique_global_name}
+import compiler/lower/helpers::{load_aligned, settle_pending_invokes, store_aligned, symbol_text, unique_global_name}
 import compiler/lower/instance_var::{self_by_pointer?}
 import compiler/lower/typer::{passed_by_value?}
 import compiler/lower/preempt::{preempt_fun, preempt_on?, preemptible?, runtime_copy?, runtime_def?}
@@ -63,7 +63,9 @@ end
 # A private top-level def's owner is its file's scope (hosted FileModule, a metaclass of itself): *file_scope*, the
 # file's expanded name as `private_scope_name` gives it, is written as that owner, `*file::name`, so two files' private
 # defs of one name are two functions.
-pub def mangled_name(name : String, self_type : Type?, arg_types : Array(Type), ret : Type, class_owner : Type? = nil, block_type : Type? = nil, defining : Type? = nil, file_scope : String? = nil) : String
+# A def that a later one redefined and reached through `previous_def` is typed with that later one as its next, and
+# writes one `'` after its name per def on that chain (codegen/ast.cr:36-40): *next_depth* counts them.
+pub def mangled_name(name : String, self_type : Type?, arg_types : Array(Type), ret : Type, class_owner : Type? = nil, block_type : Type? = nil, defining : Type? = nil, file_scope : String? = nil, next_depth : Int32 = 0) : String
   named_self = self_type
   named_class = class_owner
   if named_class.nil?
@@ -85,6 +87,7 @@ pub def mangled_name(name : String, self_type : Type?, arg_types : Array(Type), 
       text << owner_segment(st, name, false, defining) << "#"
     end
     text << name
+    next_depth.times { text << "'" }
     if arg_types.size > 0 || block_type
       text << "<"
       arg_types.each_with_index do |t, i|
@@ -99,6 +102,17 @@ pub def mangled_name(name : String, self_type : Type?, arg_types : Array(Type), 
     end
     text << ":" << symbol_type(ret)
   end
+end
+
+# The number of defs on *d*'s next chain (hosted Def#next, set on a def typed through `previous_def`, call.cr:1137-1139).
+pub def next_depth(d : Def) : Int32
+  depth = 0
+  later = d.next
+  while defined = later
+    depth += 1
+    later = defined.next
+  end
+  depth
 end
 
 # The receiver's name in a symbol, then `^` and the defining owner when the hosted compiler writes
@@ -188,10 +202,12 @@ def walk_reaches?(start : Type, target : Type, seen : Array(UInt64)) : Bool
   false
 end
 
-# A superclass written as a generic instance (`Cell(T)` of `Kid(T) < Cell(T)`) declares its defs on its generic type,
-# which is the hosted original_owner (`*Kid(Int32)^Cell(T)#initialize`).
+# A parent written as a generic instance declares its defs on its generic type, which is the hosted
+# original_owner: a superclass (`Cell(T)` of `Kid(T) < Cell(T)`, `*Kid(Int32)^Cell(T)#initialize`), an
+# included module, or a trait an impl stands for (`impl Enumerable for Array(T)`, whose associated type
+# makes it the instance `Enumerable(T)`: `*Array(Int32)^Enumerable#max`).
 def declaring_parent(parent : Type) : Type
-  return parent.as(GenericClassInstanceType).generic_type if parent.is_a?(GenericClassInstanceType)
+  return parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericInstanceType)
   parent
 end
 
@@ -211,7 +227,7 @@ def defining_type(start : Type, name : String, seen : Array(UInt64)) : Type?
   parents = mod.parents
   pi = 0
   while pi < parents.size
-    found = defining_type(parents[pi], name, seen)
+    found = defining_type(declaring_parent(parents[pi]), name, seen)
     return found if found
     pi += 1
   end
@@ -276,7 +292,7 @@ pub def target_def_fun(low : Lowerer, target : Def, self_type : Type?, arg_types
     block_type = low.analysed.type_of?(block_arg.as(ASTNode))
     raise "BUG: captured block parameter has no type" if block_type.nil?
   end
-  name = safe_mangling(low.module.target, mangled_name(target.name, self_type, arg_types, ret, name_owner || class_owner, block_type, low.analysed.program.def_owner(target), private_scope_name(low.analysed.program, target)))
+  name = safe_mangling(low.module.target, mangled_name(target.name, self_type, arg_types, ret, name_owner || class_owner, block_type, low.analysed.program.def_owner(target), private_scope_name(low.analysed.program, target), next_depth(target)))
   # Hosted target_def_fun (fun.cr:24-29): a library def the runtime calls is compiled a second time for it, under a name
   # of its own and with no check in it; a program's own calls reach the checked one.
   runtime_copy = runtime_copy?(low, target)
@@ -404,6 +420,8 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
     mark_fun_emission_done(low.module, name)
     return fn
   end
+  # The calls of this body mark it afresh (helpers.iyi note_raises); a probe that died left nothing to keep.
+  low.raise_calls[name] = 0
 
   # Hosted codegen_fun_signature names parameters before any block, local
   # alloca or captured-variable GEP can claim the same name. A result passed
@@ -525,6 +543,7 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   low.finish_main_function
   low.leave_main(saved)
   low.emitting.delete(name)
+  settle_pending_invokes(low, name)
   mark_fun_emission_done(low.module, name)
   fn
 end
@@ -543,9 +562,19 @@ def emit_refused_stub(low : Lowerer, fn : Function, name : String, reason : Stri
   data.initializer = b.const_string(text, false)
   entry = fn.append_basic_block("entry")
   b.position_at_end(entry)
-  write_type = m.types.func([m.types.int32, m.types.ptr(0), m.types.int64] of IrType, m.types.int64)
-  write_fn = m.get_function?("write") || m.add_function("write", write_type, CallConv::C)
-  b.call(write_type, write_fn, [b.const_int(m.types.int32, 2), data.as(Value), b.const_int(m.types.int64, text.bytesize.to_i64)] of Value, "")
+  # The C runtime of an MSVC target, ucrtbase.dll, has no POSIX `write`: its `_write` takes the count as an unsigned
+  # int and gives an int (link/pe_imports lists it).
+  if m.target.msvc?
+    count_type = m.types.int32
+    write_type = m.types.func([m.types.int32, m.types.ptr(0), count_type] of IrType, m.types.int32)
+    write_name = "_write"
+  else
+    count_type = m.types.int64
+    write_type = m.types.func([m.types.int32, m.types.ptr(0), count_type] of IrType, m.types.int64)
+    write_name = "write"
+  end
+  write_fn = m.get_function?(write_name) || m.add_function(write_name, write_type, CallConv::C)
+  b.call(write_type, write_fn, [b.const_int(m.types.int32, 2), data.as(Value), b.const_int(count_type, text.bytesize.to_i64)] of Value, "")
   exit_type = m.types.func([m.types.int32] of IrType, m.types.void)
   exit_fn = m.get_function?("exit") || m.add_function("exit", exit_type, CallConv::C)
   b.call(exit_type, exit_fn, [b.const_int(m.types.int32, 70)] of Value, "")

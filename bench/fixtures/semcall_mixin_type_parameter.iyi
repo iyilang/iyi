@@ -1,0 +1,42 @@
+# A restriction's name is read where the def is written, not in the receiver: `T`
+# in a module or parent class of Box(T) is not Box's type parameter.
+class T
+end
+
+module MixinNoParameter
+  def mixed(value : T) : Int32
+    1
+  end
+
+  def mixed_pointer(value : Pointer(T)) : Int32
+    2
+  end
+end
+
+class MixinHost(T)
+  include MixinNoParameter
+end
+
+class MixinBase
+  def based(value : Pointer(T)) : Int32
+    3
+  end
+end
+
+class MixinChild(T) < MixinBase
+end
+
+def mixin_host : MixinHost(Int32)
+  nil
+end
+
+def mixin_child : MixinChild(Int32)
+  nil
+end
+
+# call mixin_host.mixed(1)
+# call mixin_host.mixed(instance(T))
+# call mixin_host.mixed_pointer(instance(Pointer(Int32)))
+# call mixin_host.mixed_pointer(instance(Pointer(T)))
+# call mixin_child.based(instance(Pointer(Int32)))
+# call mixin_child.based(instance(Pointer(T)))

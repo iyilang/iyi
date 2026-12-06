@@ -1,0 +1,51 @@
+# Mixed checked multiplication at equal widths and with either operand wider.
+# Each correct product adds one to the exit status, for a total of 10.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+def u32_i32(a : UInt32, b : Int32) : UInt32
+  a * b
+end
+
+def i32_u32(a : Int32, b : UInt32) : Int32
+  a * b
+end
+
+def u32_i64(a : UInt32, b : Int64) : UInt32
+  a * b
+end
+
+def i32_u64(a : Int32, b : UInt64) : Int32
+  a * b
+end
+
+def u64_i32(a : UInt64, b : Int32) : UInt64
+  a * b
+end
+
+def i64_u32(a : Int64, b : UInt32) : Int64
+  a * b
+end
+
+def u8_i8(a : UInt8, b : Int8) : UInt8
+  a * b
+end
+
+def i16_u8(a : Int16, b : UInt8) : Int16
+  a * b
+end
+
+def score(ok : Bool) : Int32
+  if ok
+    1
+  else
+    0
+  end
+end
+
+LibC.exit(score(u32_i32(3_u32, 4) == 12_u32) &+ score(i32_u32(-3, 4_u32) == -12) &+ score(u32_i64(3_u32, 4_i64) == 12_u32) &+ score(i32_u64(-3, 4_u64) == -12) &+ score(u64_i32(3_u64, 4) == 12_u64) &+ score(i64_u32(-3_i64, 4_u32) == -12_i64) &+ score(u8_i8(3_u8, 4_i8) == 12_u8) &+ score(i16_u8(-3_i16, 4_u8) == -12_i16) &+ score(u32_i32(0_u32, -1) == 0_u32) &+ score(i32_u32(0, 5_u32) == 0))

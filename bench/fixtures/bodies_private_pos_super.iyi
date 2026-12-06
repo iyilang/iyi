@@ -1,0 +1,15 @@
+# A private type reached through its namespace's path is refused in every type position, as
+# hosted lookup_path skips a private item after the first (path_lookup.cr:118-126): here a
+# superclass.
+class TcPos
+  private class Inn
+    def inner : Int32
+      1
+    end
+  end
+end
+
+class TcPosKid < TcPos::Inn
+end
+
+puts TcPosKid.new.inner

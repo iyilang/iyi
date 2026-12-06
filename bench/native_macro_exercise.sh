@@ -2,31 +2,28 @@
 # Macro sites in def bodies, and the target's flags (self-compile items A and B).
 #
 # A: `{{ @type.name.stringify }}` in a def body is expanded by the macro engine with the enclosing type as @type, as the
-#    hosted compiler expands it. The hosted build, the port with LLVM and the native back end must run cg_macro_site equal.
-# B: the code generator and the declaration pass evaluate `flag?` against the TARGET's flags. The same source built for
-#    aarch64-apple-darwin and x86_64-linux-gnu takes each target's branch: the object for x86_64-linux-gnu holds
-#    "linux-branch" and the object for aarch64-apple-darwin holds "other-branch".
+#    hosted compiler expands it. The native tool (the typed pipeline, no prelude, the host's own target) must run
+#    typename_site equal to the hosted build: it exits with the size of the stringified name, so a wrong @type
+#    moves the exit, and it calls no String method, so the builtin stand-ins build it. Gadget is a class, so the program
+#    allocates through C's malloc, which every host's native link provides (on Windows from ucrtbase.dll).
+# B: the declaration pass and the typed pipeline evaluate `flag?` against the TARGET's flags. The same source,
+#    macro_target_flag, built to IR with no prelude for aarch64-apple-darwin and x86_64-unknown-linux-gnu takes each
+#    target's branch: the linux IR holds "linux-branch" and the darwin IR holds "other-branch". With no prelude the
+#    mutation below is decisive on every host: given the host's flags, one of the two targets takes the other's branch.
 #
-# Mutations are made to the SOURCE with bench/lib/mutation.sh; each must be caught: A replaces the enclosing type's name
-# with "<Program>" (the exit status moves), B takes the host's flags for the target (the linux object loses its branch).
+# Mutations are made to the SOURCE with bench/lib/mutation.sh; each must be caught: B takes the host's flags for the
+# target (one target's IR takes the other's branch).
 set -u
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$REPO/bench/lib/host.sh" || exit 1
 require_test_host || exit 1
-# The LLVM bridge takes its version, targets and link flags as build arguments (src/compiler/llvm/lib_llvm.iyi): read
-# them for this host once, and pass them to every build of a program that imports the bridge.
-LLVM_BRIDGE_ARGS=()
-llvm_bridge_text=$(llvm_bridge_build_args) || { echo "FAILED: no LLVM build arguments for this host, see the sentence above"; exit 1; }
-while IFS= read -r llvm_arg; do LLVM_BRIDGE_ARGS+=("$llvm_arg"); done <<< "$llvm_bridge_text"
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
 IYI="$REPO/bin/iyi"
-PORT_SRC="$REPO/src/compiler/tools/compile.iyi"
 NATIVE_SRC="$REPO/src/compiler/tools/compile_native.iyi"
-SITE="$REPO/bench/fixtures/cg_macro_site.iyi"
-TARGET_FIX="$REPO/bench/fixtures/cg_macro_target.iyi"
-CODEGEN_SRC="$REPO/src/compiler/codegen/codegen.iyi"
+COMPILER_SRC="$REPO/src/compiler/compiler.iyi"
+TARGET_FIX="$REPO/bench/fixtures/macro_target_flag.iyi"
 . "$REPO/bench/lib/mutation.sh"
 . "$REPO/bench/lib/native_signature.sh"
 
@@ -36,10 +33,13 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/bin"
 status=0
 
-# build_port EXE: the port's own pipeline with the LLVM backend, built by ./bin/iyi from the source as it stands.
-build_port() {
-  "$IYI" build "${LLVM_BRIDGE_ARGS[@]}" -o "$(native_path "$1")" "$REPO_NATIVE/src/compiler/tools/compile.iyi" >"$1.build.log" 2>&1
-}
+# The native back end builds for the host's own target, so the executable it writes runs here.
+case "$HOST_ID" in
+  darwin-arm64) NATIVE_TARGET=aarch64-apple-darwin ;;
+  linux-x86_64) NATIVE_TARGET=x86_64-unknown-linux-gnu ;;
+  windows-x86_64) NATIVE_TARGET=x86_64-pc-windows-msvc ;;
+  *) echo "FAIL: the native back end has no target for $HOST_ID"; exit 1 ;;
+esac
 
 # site_exit EXE: retain normal exits 0..255 and distinguish signals and timeouts.
 site_exit() {
@@ -54,13 +54,7 @@ except (OSError, subprocess.TimeoutExpired) as error:
 PY
 }
 
-echo "== 1. build the port with LLVM (tools/compile.iyi) and the native tool (compile_native.iyi), with ./bin/iyi"
-if ! build_port "$WORK/bin/port$EXE"; then
-  echo "FAIL: ./bin/iyi could not build $PORT_SRC; the build said:"
-  cat "$WORK/bin/port$EXE.build.log"
-  exit 1
-fi
-echo "   built the port with LLVM from $PORT_SRC"
+echo "== 1. build the native tool (compile_native.iyi) with ./bin/iyi"
 if ! "$IYI" build -o "$WORK_NATIVE/bin/native$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" >"$WORK/bin/native.build.log" 2>&1; then
   echo "FAIL: ./bin/iyi could not build $NATIVE_SRC; the build said:"
   cat "$WORK/bin/native.build.log"
@@ -68,12 +62,13 @@ if ! "$IYI" build -o "$WORK_NATIVE/bin/native$EXE" "$REPO_NATIVE/src/compiler/to
 fi
 echo "   built the native tool from $NATIVE_SRC"
 
-echo "== 2. A: {{ @type.name.stringify }} in a def body: hosted build, port with LLVM, native back end"
+echo "== 2. A: {{ @type.name.stringify }} in a def body: hosted build and the native tool"
+SITE_FIX="$REPO_NATIVE/bench/fixtures/typename_site.iyi"
 # The fixture carries its own @[Unsafe] header (the hosted checker requires it for a C fun), so the reference is built as written.
 # Its fun main replaces the runtime's start, so the owned collector's heap is never set up and the first
 # allocation faults; the reference takes -Dgc_none, whose bump allocator needs no start.
 hosted_rc="missing"
-if "$IYI" build -Dgc_none -o "$WORK_NATIVE/site_hosted$EXE" "$REPO_NATIVE/bench/fixtures/cg_macro_site.iyi" >"$WORK/site_hosted.log" 2>&1; then
+if "$IYI" build -Dgc_none -o "$WORK_NATIVE/site_hosted$EXE" "$SITE_FIX" >"$WORK/site_hosted.log" 2>&1; then
   hosted_rc=$(site_exit "$WORK/site_hosted$EXE")
 else
   echo "FAIL: the hosted compiler could not build the fixture: $(awk '/^Error/ { print; exit }' "$WORK/site_hosted.log")"
@@ -86,65 +81,59 @@ case "$hosted_rc" in
     status=1
     ;;
 esac
-port_rc="missing"
-if "$WORK/bin/port$EXE" "$REPO_NATIVE/bench/fixtures/cg_macro_site.iyi" -o "$WORK_NATIVE/site_port$EXE" >"$WORK/site_port.log" 2>&1; then
-  port_rc=$(site_exit "$WORK/site_port$EXE")
-fi
 native_rc="missing"
-if [ "$HOST_ID" = darwin-arm64 ]; then
-  if (cd "$WORK" && "$WORK/bin/native$EXE" "$REPO_NATIVE/bench/fixtures/cg_macro_site.iyi" -o "$WORK_NATIVE/site_native" >"$WORK/site_native.log" 2>&1); then
-    if native_signature_ok "$WORK/site_native"; then
-      native_rc=$(site_exit "$WORK/site_native")
-    else
-      status=1
-    fi
+site_rc=0
+(cd "$WORK" && "$WORK/bin/native$EXE" "$SITE_FIX" -o "$WORK_NATIVE/site_native$EXE" --target "$NATIVE_TARGET" >"$WORK/site_native.log" 2>&1) || site_rc=$?
+if [ "$site_rc" -eq 0 ]; then
+  if [ "$HOST_OS" = darwin ] && ! native_signature_ok "$WORK/site_native"; then
+    status=1
+  else
+    native_rc=$(site_exit "$WORK/site_native$EXE")
   fi
-else
-  if ! "$WORK/bin/native$EXE" "$REPO_NATIVE/bench/fixtures/cg_macro_site.iyi" -o "$WORK_NATIVE/site_native.ir" --emit ir >"$WORK/site_native.log" 2>&1 || [ ! -s "$WORK/site_native.ir" ]; then
-    cat "$WORK/site_native.log"
-    echo "FAIL: native pipeline did not emit verified IR for cg_macro_site"
+  echo "   hosted exit $hosted_rc, native exit $native_rc"
+  if [ "$hosted_rc" = 6 ] && [ "$native_rc" = "$hosted_rc" ]; then
+    echo "   native run equal to the hosted build: typename_site (exit 6, the size of \"Gadget\")"
+  else
+    echo "FAIL: native run differs from the hosted build's exit 6: typename_site"
     status=1
   fi
-  host_limited "macro site: native Mach-O signature and execution require macOS arm64"
-fi
-echo "   hosted exit $hosted_rc, port with LLVM exit $port_rc, native exit $native_rc"
-if [ "$hosted_rc" != "missing" ] && [ "$port_rc" = "$hosted_rc" ]; then
-  echo "   port with LLVM run equal to the hosted build: cg_macro_site"
 else
-  echo "FAIL: port with LLVM run differs from the hosted build: cg_macro_site"
+  echo "FAIL: the native tool did not build typename_site (exit $site_rc)"
+  cat "$WORK/site_native.log"
   status=1
 fi
-if [ "$HOST_ID" = darwin-arm64 ]; then
-  if [ "$hosted_rc" != "missing" ] && [ "$native_rc" = "$hosted_rc" ]; then
-    echo "   native run equal to the hosted build: cg_macro_site"
-  else
-    echo "FAIL: native run differs from the hosted build: cg_macro_site ($(awk '/Error/ { print; exit }' "$WORK/site_native.log"))"
-    status=1
+
+# target_branches TOOL: builds macro_target_flag to IR for each target with TOOL. Prints decisive when a target takes
+# the other target's branch. Returns 0 when each takes its own, 1 when one takes the other's, 2 when an IR is missing.
+target_branches() {
+  local tool="$1" triple ir
+  for triple in aarch64-apple-darwin x86_64-unknown-linux-gnu; do
+    ir="$WORK/target_$triple.ir"
+    rm -f "$ir"
+    "$tool" "$(native_path "$TARGET_FIX")" -o "$(native_path "$ir")" --emit ir --target "$triple" >"$ir.log" 2>&1
+    if [ ! -s "$ir" ]; then
+      echo "no IR for $triple: $(awk '/fail:|Error|iyi-compile-native/ { print; exit }' "$ir.log")"
+      return 2
+    fi
+    echo "   $triple: linux-branch in IR $(grep -c 'linux-branch' "$ir"), other-branch in IR $(grep -c 'other-branch' "$ir")"
+  done
+  local linux_ir="$WORK/target_x86_64-unknown-linux-gnu.ir" darwin_ir="$WORK/target_aarch64-apple-darwin.ir"
+  if grep -q 'linux-branch' "$linux_ir" && ! grep -q 'other-branch' "$linux_ir" \
+     && grep -q 'other-branch' "$darwin_ir" && ! grep -q 'linux-branch' "$darwin_ir"; then
+    return 0
   fi
-fi
+  echo "decisive: a target took the other target's branch"
+  return 1
+}
 
 echo "== 3. B: flag?(:linux) takes the target's branch"
-for triple in aarch64-apple-darwin x86_64-linux-gnu; do
-  obj="$WORK/target_$triple.o"
-  "$WORK/bin/port$EXE" --target "$triple" --emit-obj "$(native_path "$obj")" "$REPO_NATIVE/bench/fixtures/cg_macro_target.iyi" >"$obj.log" 2>&1
-  if [ ! -s "$obj" ]; then
-    echo "FAIL: no object for $triple: $(awk '/Error/ { print; exit }' "$obj.log")"
-    status=1
-    continue
-  fi
-  echo "   $triple: linux-branch in object $(grep -ac 'linux-branch' "$obj"), other-branch in object $(grep -ac 'other-branch' "$obj")"
-done
-linux_obj="$WORK/target_x86_64-linux-gnu.o"
-darwin_obj="$WORK/target_aarch64-apple-darwin.o"
-if [ -s "$linux_obj" ] && [ -s "$darwin_obj" ]; then
-  if grep -aq 'linux-branch' "$linux_obj" && ! grep -aq 'other-branch' "$linux_obj" \
-     && grep -aq 'other-branch' "$darwin_obj" && ! grep -aq 'linux-branch' "$darwin_obj"; then
-    echo "   each target takes its own branch"
-  else
-    echo "FAIL: a target took the other target's branch"
-    status=1
-  fi
+if target_branches "$WORK/bin/native$EXE"; then
+  echo "   each target takes its own branch"
+else
+  echo "FAIL: a target did not take its own branch"
+  status=1
 fi
+
 
 typed_fixtures_ok=1
 echo "== Native typed macro fixtures"
@@ -204,9 +193,9 @@ check_typed_macro_fixture() {
   if [ "$rc" -ne 0 ]; then
     if [ "$name" = macro_typeof_prelude ] &&
        expected_refusal "$rc" "$WORK/native_mut_result.err" src/compiler/semantic/main_visitor.iyi \
-         "^undefined local variable or method 'items' for top-level$" &&
+         "^read before assignment to local variable 'items'$" &&
        grep -Eq '^bodies: refused at .*/macro_typeof_prelude\.iyi:8:6$' "$WORK/native_mut_result.out" &&
-       grep -Fxq "bodies: fail: undefined local variable or method 'items' for top-level" "$WORK/native_mut_result.out" &&
+       grep -Fxq "bodies: fail: read before assignment to local variable 'items'" "$WORK/native_mut_result.out" &&
        grep -Fxq 'reached: declarations' "$WORK/native_mut_result.out"; then
       echo "decisive: $name refused the fixture's local after the baseline passed"
       return 1
@@ -273,63 +262,18 @@ typeof fails to restore local types
 LIMITED
 fi
 
-# The check fails (is caught) when the mutated port's run differs from the hosted build.
-check_site_scope() {
-  if ! build_port "$WORK/bin/port_mut_site$EXE"; then cat "$WORK/bin/port_mut_site$EXE.build.log"; return 2; fi
-  local build_rc=0
-  "$WORK/bin/port_mut_site$EXE" "$REPO_NATIVE/bench/fixtures/cg_macro_site.iyi" \
-    -o "$WORK_NATIVE/site_mut$EXE" >"$WORK/site_mut.out" 2>"$WORK/site_mut.err" || build_rc=$?
-  if [ "$build_rc" -ne 0 ]; then
-    if [ "$hosted_rc" != "missing" ] && [ "$port_rc" = "$hosted_rc" ] &&
-       expected_refusal "$build_rc" "$WORK/site_mut.err" refuse_port \
-         "^port limitation: the macro site in 'Gadget#label' fails to expand: undefined macro method 'MacroId#name' \\(no IR is written\\)$"; then
-      echo "decisive: cg_macro_site refused Gadget#label after its baseline passed"
-      return 1
-    fi
-    cat "$WORK/site_mut.out" "$WORK/site_mut.err"
-    return 2
-  fi
-  local rc
-  rc=$(site_exit "$WORK/site_mut$EXE")
-  case "$rc" in ""|*[!0-9]*) echo "INVALID: macro-site fixture did not exit normally: $rc"; return 2 ;; esac
-  if [ "$rc" = "$hosted_rc" ]; then return 0; fi
-  echo "decisive: macro-site exit $rc differs from hosted exit $hosted_rc"
-  return 1
-}
-mut_run=$((mut_run + 1))
-if prove_mutation "the macro site expands with <Program> as @type" "$CODEGEN_SRC" \
-    '(@current_self_type || "<Program>").split("(")[0]' '"<Program>"' -- check_site_scope; then
-  mut_caught=$((mut_caught + 1))
-else
-  status=1
-fi
-
-# Choose a target whose linux flag differs from the host's flags.
+# The check fails (is caught) when one target's IR takes the other target's branch.
 check_target_flags() {
-  local triple expected other obj
-  if [ "$HOST_OS" = linux ]; then
-    triple=aarch64-apple-darwin; expected=other-branch; other=linux-branch
-  else
-    triple=x86_64-linux-gnu; expected=linux-branch; other=other-branch
-  fi
-  obj="$WORK/mut_target.o"
-  if ! build_port "$WORK/bin/port_mut_flags$EXE"; then cat "$WORK/bin/port_mut_flags$EXE.build.log"; return 2; fi
-  if ! "$WORK/bin/port_mut_flags$EXE" --target "$triple" --emit-obj "$WORK_NATIVE/mut_target.o" "$REPO_NATIVE/bench/fixtures/cg_macro_target.iyi" >"$WORK/mut_target.log" 2>&1 || [ ! -s "$obj" ]; then
-    cat "$WORK/mut_target.log"
+  if ! "$IYI" build -o "$WORK_NATIVE/bin/native_mut_flags$EXE" "$(native_path "$NATIVE_SRC")" >"$WORK/bin/native_mut_flags.build.log" 2>&1; then
+    cat "$WORK/bin/native_mut_flags.build.log"
     return 2
   fi
-  if grep -aq "$expected" "$obj" && ! grep -aq "$other" "$obj"; then return 0; fi
-  if grep -aq "$other" "$obj" && ! grep -aq "$expected" "$obj"; then
-    echo "decisive: $triple took the host's $other"
-    return 1
-  fi
-  echo "unexpected target object contents"
-  return 2
+  target_branches "$WORK/bin/native_mut_flags$EXE"
 }
 mut_run=$((mut_run + 1))
-if prove_mutation "codegen takes the host's flags for the target" "$CODEGEN_SRC" \
-    '@macro_flags = MacroTargetFlags.for_triple(@mod.triple, [] of String)' \
-    '@macro_flags = MacroTargetFlags.host([] of String)' -- check_target_flags; then
+if prove_mutation "the typed pipeline takes the host's flags for the target" "$COMPILER_SRC" \
+    '    flags = MacroTargetFlags.for_triple(triple, [] of String)' \
+    '    flags = MacroTargetFlags.host([] of String)' -- check_target_flags; then
   mut_caught=$((mut_caught + 1))
 else
   status=1

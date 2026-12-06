@@ -198,9 +198,6 @@ iyi-daemon: $(O)\iyi-daemon.exe ## iyi: build iyi's own single-threaded build da
 .PHONY: iyi-fetch
 iyi-fetch: $(O)\iyi-fetch.exe ## Build the HTTPS fetch helper
 
-.PHONY: iyi-compile
-iyi-compile: $(O)\iyi-compile.exe ## iyi: build the self-hosted end-to-end compiler tool
-
 .PHONY: iyi-zip
 iyi-zip: ## iyi: build a relocatable zip at .build
 # bake-format off: Mbake bug with Duplicate target rule https://github.com/EbodShojaei/bake/issues/106
@@ -408,12 +405,6 @@ $(O)\iyi.exe: $(DEPS) $(SOURCES)
 	.\bin\crystal build $(FLAGS) $(COMPILER_FLAGS) $(IYI_COMPILER_FLAGS) -o "$(O)\iyi-next.exe" src\compiler\iyi.cr --link-flags=/PDBALTPATH:iyi.pdb
 	$(call REPLACE,$(O)\iyi-next.exe,$@)
 	$(call REPLACE,$(O)\iyi-next.pdb,$(O)\iyi.pdb)
-	@echo built $@
-
-# Match the POSIX tool's source dependencies and native executable name.
-$(O)\iyi-compile.exe: $(O)\iyi.exe $(call GLOB,src\\*.iyi) $(call GLOB,src\\*.ir) scripts\build-llvm-tool.sh bench\lib\host.sh
-	@$(call MKDIR,"$(O)")
-	bash scripts/build-llvm-tool.sh "$(O)/iyi.exe" "$@" src/compiler/tools/compile.iyi
 	@echo built $@
 
 $(O)\iyi-fetch.exe: $(O)\iyi.exe tools\iyi-fetch\fetch.iyi $(call GLOB,src\\*.iyi)

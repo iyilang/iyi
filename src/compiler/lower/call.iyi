@@ -32,7 +32,7 @@ module compiler/lower/call
 # analysed program instantiates a def (main_visitor.iyi, type_method_body). A restriction
 # is honoured only when it names the argument's own type.
 #
-# Refused by name, at the call that reaches them (pending.iyi): previous_def, a call with no receiver inside a class
+# Refused by name, at the call that reaches them (pending.iyi): previous_def dispatched over a union, a call with no receiver inside a class
 # method, a call to a method inherited by an implicit self (hosted target_def.owner), nil or metaclass cases
 # not handled below, a method inherited from a superclass (the hosted owner is the
 # defining type, and the port does not record it), a getter whose body reads an instance variable
@@ -44,10 +44,10 @@ module compiler/lower/call
 # The AST node is named `Compiler::Syntax::Ast::Call` because this module is itself
 # `compiler/lower/call`, and inside it the name `Call` means this module.
 
-import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, Def, Expressions, Generic, InstanceVar, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, StringLiteral, SymbolLiteral, Var, SizeOf, TypeOf}
+import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, Def, Expressions, FunDef, Generic, InstanceVar, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, StringLiteral, SymbolLiteral, Var, SizeOf, TypeOf}
 import compiler/foundation/location::{Location}
 import compiler/ir/function::{Function, Global, TlsModel}
-import compiler/ir/inst::{CallConv, Inst}
+import compiler/ir/inst::{CallAux, CallConv, Inst}
 import compiler/ir/intrinsics::{IntrinsicId, IntrinsicMatch, intrinsic_match, intrinsic_signature}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
@@ -59,7 +59,8 @@ import compiler/lower/cast::{assign, clear_value_holes, copy_value, to_rhs, type
 import compiler/lower/ensure::{set_ensure_exception_handler}
 import compiler/semantic/closures::{ClosureFacts}
 import compiler/lower/fun::{block_ended?, def_context_type, target_def_fun, visit_node}
-import compiler/lower/helpers::{llvm_nil, load_aligned, store_aligned}
+import compiler/lower/helpers::{call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, llvm_nil, load_aligned, note_raises, raise_union, store_aligned}
+import compiler/lower/const::{fun_const_mark, unsettle_fun_consts}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/proc::{make_fun}
@@ -303,13 +304,12 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       end
       return
     end
+    # The receiver and arguments are lowered first: the hosted cleanup transforms them before it marks the caller.
     lower_primitive_call(low, node, def_node)
+    note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)
     return
   end
 
-  if node.previous_def?
-    pending_visit_node("previous_def (hosted call.cr: lookup_previous_def_matches)")
-  end
   if node.obj.nil? && node.super? && low.current_context.vars["self"]?.nil?
     pending_visit_node("super with no instance self (hosted call.cr:30: a super call's owner is the scope)")
   end
@@ -468,7 +468,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       raise "BUG: captured block literal produced no value" if value.nil?
       values << value.as(Value)
       func = target_def_fun(low, def_node, self_type, arg_types, ret, class_owner)
-      emit_def_call(low, node, func, self_value, values, ret)
+      emit_def_call(low, node, def_node, func, self_value, values, ret)
     else
       codegen_call_with_block(low, node, block.as(Block), def_node, ret, self_type, self_value, arg_types, values, class_owner)
     end
@@ -487,8 +487,12 @@ end
 # receiver whose callee takes its address, so an inlined getter or `self` body answers with that address
 # (hosted `try_inline_call` leaves `call_args.first` or `read_instance_var`'s field address), not a loaded copy.
 def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node : Def, ret : Type, self_type : Type?, self_value : Value?, class_owner : Type?, arg_types : Array(Type), values : Array(Value), address : Bool, name_owner : Type? = nil) : Nil
+  # Hosted cleanup_transformer.cr:767-784 marks the caller with a target's mark once the target's body is transformed:
+  # an inlined target, whose body is not lowered as a function, marks it here; any other in emit_def_call, after the
+  # target's body is lowered, so a def the target's body reaches back to still has only the marks it met before.
   body = inline_body(low, def_node)
   if literal_body?(low, body)
+    note_raises(low, 1) if def_raises?(low, def_node)
     # Hosted try_inline_call: with a value wanted, the literal is visited (a string literal makes its global) and
     # inline_call_return_value makes it the call's type: nil for a Nil def, otherwise the literal upcast.
     if low.needs_value
@@ -504,6 +508,7 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
     return
   end
   if body.is_a?(Var) && body.as(Var).name == "self" && (!self_type.nil? || !class_owner.nil?)
+    note_raises(low, 1) if def_raises?(low, def_node)
     if st = self_type
       if ret.full_name != st.full_name
         pending_visit_node("a call to #{node.name} whose body is self and whose type is #{ret.full_name} (hosted upcast of self)")
@@ -530,6 +535,7 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
     return
   end
   if body.is_a?(InstanceVar)
+    note_raises(low, 1) if def_raises?(low, def_node)
     st = self_type
     sv = self_value
     if st.nil? || sv.nil?
@@ -549,7 +555,7 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
     return
   end
   func = target_def_fun(low, def_node, self_type, arg_types, ret, class_owner, name_owner)
-  emit_def_call(low, node, func, self_value, values, ret)
+  emit_def_call(low, node, def_node, func, self_value, values, ret)
 end
 
 # A call through a trait-typed value dispatches over every implementer the value's layout holds (the
@@ -927,8 +933,11 @@ def dispatch_receiver_storage(low : Lowerer, obj : ASTNode, runtime_type : Type)
   lv.pointer
 end
 
-# Emit the call after its receiver, arguments and optional captured block are evaluated.
-pub def emit_def_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, func : Function, self_value : Value?, values : Array(Value), ret : Type) : Nil
+# Emit the call after its receiver, arguments and optional captured block are evaluated. A target that raises marks the
+# caller, and inside an MSVC handler's body it is invoked (hosted codegen_call_or_invoke with `target_def.raises?`).
+pub def emit_def_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, target : Def, func : Function, self_value : Value?, values : Array(Value), ret : Type) : Nil
+  mark = fun_raises(low, target, func.name)
+  note_raises(low, mark)
   args = call_arguments(self_value, values)
   # Hosted codegen_call_or_invoke (call.cr:641-648, 699-700): a result passed indirectly is written by the callee
   # into a slot of this frame, passed last; the call's value is that slot.
@@ -938,7 +947,7 @@ pub def emit_def_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, func : 
     args << slot
     return_slot = slot
   end
-  inst = low.builder.call(func.fn_type, func, args, "")
+  inst = call_or_invoke(low, function_aux(func), func, args, invoke_target?(low, mark, "the def #{target.name}", func.name))
   if slot = return_slot
     # As a by-value result's spill below: the slot is the call's value only when it is wanted.
     if low.needs_value
@@ -1229,6 +1238,8 @@ end
 # A call whose type is NoReturn merges nothing: its body ends in `unreachable` (`NoReturnPhi`).
 pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Call, block : Block, def_node : Def, ret : Type, self_type : Type?, self_value : Value?, arg_types : Array(Type), values : Array(Value), class_owner : Type?) : Nil
   set_ensure_exception_handler(low, node)
+  # The yielding def's own mark goes to the caller once its body is lowered inline (as the hosted cleanup marks the
+  # caller after transforming the def); its body's calls mark the caller as they are lowered.
   if def_node.uses_block_arg?
     pending_visit_node("a call to a def with a &block parameter (hosted call.cr: codegen_call_with_block_as_fun_literal, closures)")
   end
@@ -1337,6 +1348,7 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
   visit_node(low, def_node.body)
   finish_block_call_body(low, phi, body_t.as(Type), ret)
   low.context = caller
+  note_raises(low, 1) if def_raises?(low, def_node)
   low.needs_value = wants
   if noreturn
     low.last = llvm_nil(low)
@@ -1656,6 +1668,14 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
   end
 
   real = lib_fun.real_name
+  # Hosted transform(Call) cleans a fun's body at the first call it meets, with the fun current: one met before the main
+  # code reaches the fun's definition is cleaned in an order this lowering does not follow (const.iyi
+  # unsettle_fun_consts). A body not lowered yet takes its mark from its calls and its constant reads.
+  if fun_node = lib_fun.node
+    unsettle_fun_consts(low, fun_node.as(FunDef)) unless low.fun_defs_done[real]?
+  end
+  mark = raise_union(lib_fun_raises(low, lib_fun), fun_const_mark(low, lib_fun, [] of String))
+  note_raises(low, mark)
   if real.starts_with?("llvm.")
     inst = codegen_lib_intrinsic(low, lib_fun, params, values, ret)
   else
@@ -1668,7 +1688,7 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
       made.import_library = import_from
       func = made
     end
-    inst = low.builder.call(fn_type, func.as(Function), values, "")
+    inst = call_or_invoke(low, CallAux.new(fn_type, func.as(Function).call_convention), func.as(Function), values, invoke_target?(low, mark, "the fun #{lib_fun.name}"))
   end
   if ret.is_a?(NoReturnType)
     low.builder.unreachable

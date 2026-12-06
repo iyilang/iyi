@@ -173,6 +173,11 @@ pub class Builder
     Inst.new(Op::ConstExpr, dest, [value] of Value, op.value.to_i64, nil, nil, nil)
   end
 
+  # `add`, `sub` or `mul` over two constants of one type: `sub (i64 ptrtoint (...), i64 ptrtoint (...))`.
+  def const_binop(op : Op, lhs : Value, rhs : Value) : Inst
+    Inst.new(Op::ConstExpr, lhs.type, [lhs, rhs] of Value, op.value.to_i64, nil, nil, nil)
+  end
+
   # ---- terminators --------------------------------------------------------------------
 
   def ret(value : Value) : Inst
@@ -207,10 +212,15 @@ pub class Builder
   end
 
   def invoke(fn_type : IrType, callee : Value, args : Array(Value), normal : Block, unwind : Block, name : String = "") : Inst
+    invoke_aux(CallAux.new(fn_type), callee, args, normal, unwind, name)
+  end
+
+  # An invoke with explicit attributes and calling convention, as `call_aux` is for a call.
+  def invoke_aux(aux : CallAux, callee : Value, args : Array(Value), normal : Block, unwind : Block, name : String = "") : Inst
     call_args = Array(Value).new(args.size + 1)
     call_args << callee
     args.each { |a| call_args << a }
-    emit(Op::Invoke, fn_type.return_type, call_args, 0_i64, CallAux.new(fn_type), [normal, unwind], nil, name)
+    emit(Op::Invoke, aux.fn_type.return_type, call_args, 0_i64, aux, [normal, unwind], nil, name)
   end
 
   def resume(value : Value) : Inst
@@ -327,7 +337,7 @@ pub class Builder
   end
 
   # Match the hosted IRBuilder's folding of unflagged integer arithmetic.
-  # Poison-producing and wide operations stay instructions.
+  # Poison-producing operations stay instructions, as do the wide multiplications, divisions and shifts.
   private def fold_binop(op : Op, lhs : Value, rhs : Value, flags : Int64) : Inst?
     return nil unless flags == 0_i64 && lhs.type.int? && lhs.type == rhs.type
     return nil unless lhs.is_a?(Inst) && rhs.is_a?(Inst)
@@ -335,7 +345,8 @@ pub class Builder
     right = rhs.as(Inst)
     return nil unless left.op == Op::ConstInt && right.op == Op::ConstInt
     bits = lhs.type.bits
-    return nil unless bits >= 1 && bits <= 64
+    return fold_wide_binop(op, lhs.type, left, right) if bits > 64
+    return nil unless bits >= 1
     a = left.aux_int
     b = right.aux_int
     value = case op
@@ -369,6 +380,93 @@ pub class Builder
       value = value.unsafe_shl(padding).unsafe_shr(padding)
     end
     const_int(lhs.type, value)
+  end
+
+  # The wide (more than 64 bits) arithmetic the hosted IRBuilder folds: add, sub and the bitwise operations,
+  # word by word, least significant first.
+  private def fold_wide_binop(op : Op, type : IrType, left : Inst, right : Inst) : Inst?
+    a = signed_words(left, type.bits)
+    b = signed_words(right, type.bits)
+    words = [] of Int64
+    carry = 0_u64
+    i = 0
+    while i < a.size
+      ua = a[i].unsafe_to_u64
+      ub = b[i].unsafe_to_u64
+      case op
+      when Op::Add
+        sum = ua &+ ub
+        next_carry = sum < ua ? 1_u64 : 0_u64
+        sum2 = sum &+ carry
+        next_carry = 1_u64 if sum2 < sum
+        words << u64_as_i64(sum2)
+        carry = next_carry
+      when Op::Sub
+        diff = ua &- ub
+        next_borrow = ua < ub ? 1_u64 : 0_u64
+        diff2 = diff &- carry
+        next_borrow = 1_u64 if diff < carry
+        words << u64_as_i64(diff2)
+        carry = next_borrow
+      when Op::And then words << (a[i] & b[i])
+      when Op::Or  then words << (a[i] | b[i])
+      when Op::Xor then words << (a[i] ^ b[i])
+      else
+        return nil
+      end
+      i = i + 1
+    end
+    const_words(type, words)
+  end
+
+  # The words of an integer constant of `bits` bits, least significant first, sign-extended from its top bit: one
+  # word up to 64 bits (i1 stored as 0/1 becomes 0/-1).
+  private def signed_words(inst : Inst, bits : Int32) : Array(Int64)
+    if bits <= 64
+      value = inst.aux_int
+      if bits < 64
+        padding = 64 - bits
+        value = value.unsafe_shl(padding).unsafe_shr(padding)
+      end
+      return [value] of Int64
+    end
+    canonical_words(inst.int_words(bits), bits)
+  end
+
+  # The constant of an integer type from words that hold at least its width: truncated and stored canonically
+  # (sign-extended up to 64 bits, i1 as 0/1).
+  private def int_from_words(type : IrType, words : Array(Int64)) : Inst
+    bits = type.bits
+    if bits > 64
+      return const_words(type, words[0, (bits + 63) // 64])
+    end
+    value = words[0]
+    if bits == 1
+      value &= 1_i64
+    elsif bits < 64
+      padding = 64 - bits
+      value = value.unsafe_shl(padding).unsafe_shr(padding)
+    end
+    const_int(type, value)
+  end
+
+  # Match the hosted IRBuilder's folding of an integer truncation or extension of a constant.
+  private def fold_int_cast(op : Op, value : Value, dest : IrType) : Inst?
+    return nil unless op == Op::Trunc || op == Op::ZExt || op == Op::SExt
+    return nil unless value.type.int? && dest.int? && value.is_a?(Inst)
+    inst = value.as(Inst)
+    return nil unless inst.op == Op::ConstInt
+    from = value.type.bits
+    words = signed_words(inst, from)
+    if op == Op::ZExt && from % 64 != 0
+      top = words.size - 1
+      words[top] = words[top] & u64_as_i64(0xFFFFFFFFFFFFFFFF_u64.unsafe_shr(64 - from % 64))
+    end
+    fill = op == Op::SExt && words[words.size - 1] < 0_i64 ? -1_i64 : 0_i64
+    while words.size * 64 < dest.bits
+      words << fill
+    end
+    int_from_words(dest, words)
   end
 
   def add(lhs : Value, rhs : Value, name : String = "") : Inst
@@ -493,7 +591,8 @@ pub class Builder
     right = rhs.as(Inst)
     return nil unless left.op == Op::ConstInt && right.op == Op::ConstInt
     bits = lhs.type.bits
-    return nil unless bits >= 1 && bits <= 64
+    return fold_wide_icmp(predicate, signed_words(left, bits), signed_words(right, bits)) if bits > 64
+    return nil unless bits >= 1
     a = left.aux_int
     b = right.aux_int
     if bits < 64
@@ -519,6 +618,30 @@ pub class Builder
              when IntPredicate::SGE then a >= b
              when IntPredicate::SLT then a < b
              else                        a <= b
+             end
+    const_int(types.int1, result ? 1_i64 : 0_i64)
+  end
+
+  # A comparison of two wide constants: the most significant differing word decides, signed in the top word for a
+  # signed predicate and unsigned everywhere else.
+  private def fold_wide_icmp(predicate : IntPredicate, a : Array(Int64), b : Array(Int64)) : Inst
+    order = 0
+    i = a.size - 1
+    while i >= 0 && order == 0
+      if a[i] != b[i]
+        signed = i == a.size - 1 && (predicate == IntPredicate::SGT || predicate == IntPredicate::SGE || predicate == IntPredicate::SLT || predicate == IntPredicate::SLE)
+        less = signed ? a[i] < b[i] : a[i].unsafe_to_u64 < b[i].unsafe_to_u64
+        order = less ? -1 : 1
+      end
+      i = i - 1
+    end
+    result = case predicate
+             when IntPredicate::EQ                     then order == 0
+             when IntPredicate::NE                     then order != 0
+             when IntPredicate::UGT, IntPredicate::SGT then order > 0
+             when IntPredicate::UGE, IntPredicate::SGE then order >= 0
+             when IntPredicate::ULT, IntPredicate::SLT then order < 0
+             else                                           order <= 0
              end
     const_int(types.int1, result ? 1_i64 : 0_i64)
   end
@@ -583,7 +706,11 @@ pub class Builder
 
   # ---- values -------------------------------------------------------------------------
 
+  # Match the hosted IRBuilder's folding of a select whose condition and values are all constants.
   def select(cond : Value, then_value : Value, else_value : Value, name : String = "") : Inst
+    if cond.is_a?(Inst) && cond.as(Inst).op == Op::ConstInt && then_value.is_a?(Inst) && then_value.as(Inst).op == Op::ConstInt && else_value.is_a?(Inst) && else_value.as(Inst).op == Op::ConstInt
+      return (cond.as(Inst).aux_int & 1_i64) == 1_i64 ? then_value.as(Inst) : else_value.as(Inst)
+    end
     emit(Op::Select, then_value.type, [cond, then_value, else_value] of Value, 0_i64, nil, nil, nil, name)
   end
 
@@ -709,6 +836,9 @@ pub class Builder
   end
 
   private def cast(op : Op, value : Value, dest : IrType, name : String) : Inst
+    if folded = fold_int_cast(op, value, dest)
+      return folded
+    end
     emit(op, dest, [value] of Value, 0_i64, nil, nil, nil, name)
   end
 

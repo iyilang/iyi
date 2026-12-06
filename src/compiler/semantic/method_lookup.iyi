@@ -63,6 +63,24 @@ pub class MethodLookup
     instance.as(ModuleType)
   end
 
+  # The types a lookup of *name* on *type* walks after it. A `new` on a class's metaclass walks the metaclasses of
+  # the instance's parents (hosted method_lookup.cr lookup_matches: "in case a `new` is defined in a module type"):
+  # a module the class includes is searched, one it extends is not.
+  def self.lookup_parents(type : ModuleType, name : String) : Array(Type)
+    return parents_of(type) if name != "new"
+    instance = instance_module(type)
+    return parents_of(type) if instance.nil?
+    metas = [] of Type
+    instance.as(ModuleType).parents.each do |parent|
+      if parent.is_a?(ModuleType)
+        metas << parent.as(ModuleType).metaclass
+      elsif parent.is_a?(GenericClassInstanceType)
+        metas << parent.as(GenericClassInstanceType).metaclass
+      end
+    end
+    metas
+  end
+
   # True when a lookup of *name* on *type* searches its parents: a `new` on a
   # metaclass whose instance declares its own initialize does not, and every
   # other lookup does.
@@ -110,7 +128,7 @@ pub class MethodLookup
   def self.defines?(type : ModuleType, name : String) : Bool
     return true if own_defs(type, name)
     return false if !walks_parents?(type, name)
-    parents_of(type).each do |parent|
+    lookup_parents(type, name).each do |parent|
       next unless parent.is_a?(ModuleType)
       return true if defines?(parent.as(ModuleType), name)
     end
@@ -128,7 +146,7 @@ pub class MethodLookup
       end
     end
     return into if !walks_parents?(type, name)
-    parents_of(type).each do |parent|
+    lookup_parents(type, name).each do |parent|
       next unless parent.is_a?(ModuleType)
       all_defs(parent.as(ModuleType), name, into)
     end
@@ -144,7 +162,7 @@ pub class MethodLookup
     cover = own.cover_all?
     return Matches.new(all, cover) if !walks_parents?(type, signature.name)
 
-    parents_of(type).each do |parent|
+    lookup_parents(type, signature.name).each do |parent|
       next unless parent.is_a?(ModuleType)
       found = lookup_matches(parent.as(ModuleType), ts, signature, owner, parent.as(ModuleType), all)
       return found if found.cover_all? || found.error

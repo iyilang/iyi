@@ -115,6 +115,9 @@ pub class Parser < Lexer
   property calls_initialize : Bool
   property calls_previous_def : Bool
   property uses_block_arg : Bool
+  # A def whose body reads `@type` inside a macro expression (hosted parser.cr 1838-1839); the def is
+  # then copied onto each subtype a virtual call reaches (method_lookup.iyi lookup_virtual).
+  property is_macro_def : Bool
   property block_arg_name : String?
   property unclosed_stack : Array(Unclosed)
   @heredocs : Array(PendingHeredoc)
@@ -154,6 +157,7 @@ pub class Parser < Lexer
     @calls_initialize = false
     @calls_previous_def = false
     @uses_block_arg = false
+    @is_macro_def = false
     @block_arg_name = nil
     @unclosed_stack = [] of Unclosed
     @heredocs = [] of PendingHeredoc
@@ -1236,6 +1240,7 @@ pub class Parser < Lexer
     when TokenKind::OP_AT_LSQUARE
       parse_annotation
     when TokenKind::INSTANCE_VAR
+      @is_macro_def = true if @in_macro_expression && @token.value == "@type"
       parse_instance_var_or_type_decl
     when TokenKind::CLASS_VAR
       parse_class_var_or_type_decl
@@ -1288,6 +1293,8 @@ pub class Parser < Lexer
           parse_next
         when Keyword::YIELD
           parse_yield
+        when Keyword::WITH
+          parse_yield_with_scope
         when Keyword::SELF
           node_and_next_token(Var.new("self").at(location))
         when Keyword::ABSTRACT
@@ -1694,6 +1701,9 @@ pub class Parser < Lexer
       case kw
       when Keyword::IF, Keyword::UNLESS, Keyword::WHILE, Keyword::UNTIL, Keyword::RESCUE, Keyword::ENSURE
         return nil unless next_comes_colon_space?
+      when Keyword::YIELD
+        # Hosted parse_call_args_space_consumed (parser.cr:6785-6786): `with foo yield` ends `foo` at `yield`.
+        return nil if @stop_on_yield > 0 && !next_comes_colon_space?
       end
     end
 
@@ -2621,8 +2631,7 @@ pub class Parser < Lexer
     TupleLiteral.new(a).at(first).at_end(a.last)
   end
 
-  def parse_yield : ASTNode
-    location = @token.location
+  def parse_yield(scope : ASTNode? = nil, location : Location = @token.location) : ASTNode
     next_token
     call_args = preserve_stop_on_do { parse_call_args(allow_curly: true, control: true) }
     exps = [] of ASTNode
@@ -2631,7 +2640,19 @@ pub class Parser < Lexer
         exps = a
       end
     end
-    Yield.new(exps).at(location)
+    Yield.new(exps, scope).at(location)
+  end
+
+  # Hosted parse_yield_with_scope (parser.cr:7686-7696): `with <scope> yield`, the scope ended by `yield`.
+  def parse_yield_with_scope : ASTNode
+    location = @token.location
+    next_token_skip_space
+    @stop_on_yield += 1
+    scope = parse_op_assign
+    @stop_on_yield -= 1
+    skip_space
+    check_keyword(Keyword::YIELD)
+    parse_yield(scope, location)
   end
 
   def parse_parenthesized_expression : ASTNode
@@ -3553,7 +3574,7 @@ pub class Parser < Lexer
   end
 
   def make_pointer_type(type : ASTNode) : ASTNode
-    Generic.new(Path.new(["Pointer"], true).at(type), [type] of ASTNode).at(type)
+    Generic.new(Path.new(["Pointer"], true).at(type), [type] of ASTNode, nil, Generic::Suffix::Asterisk).at(type)
   end
 
   def make_static_array_type(type : ASTNode, size : ASTNode) : ASTNode
@@ -4818,6 +4839,7 @@ pub class Parser < Lexer
     @calls_previous_def = false
     @uses_block_arg = false
     @block_arg_name = nil
+    @is_macro_def = false
   end
 
   # A read of the def's block parameter by its name: the def keeps the parameter and a block passed to it
@@ -4981,7 +5003,7 @@ pub class Parser < Lexer
 
     @def_nest = @def_nest - 1
 
-    node = Def.new(name, params, body, receiver, block_param, return_type, false, is_abstract, splat_index, double_splat, free_vars)
+    node = Def.new(name, params, body, receiver, block_param, return_type, @is_macro_def, is_abstract, splat_index, double_splat, free_vars)
     node.at(location).at_end(end_location)
     set_visibility(node)
     node

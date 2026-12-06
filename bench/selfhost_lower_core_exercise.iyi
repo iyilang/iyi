@@ -1,6 +1,6 @@
 module bench/selfhost_lower_core_exercise
 
-# The port's side of the lowering-core gate (bench/selfhost_lower_core_exercise.sh).
+# The port's side of the lowering-core gates (bench/selfhost_lower_core_{1,2}_exercise.sh).
 #
 #   port oracle <oracle.ll>                 the oracle module, normalised, one line each
 #   port lower <fixture.iyi> <oracle.ll>    lowers the fixture and compares it with the oracle
@@ -23,6 +23,7 @@ import compiler/semantic/main_visitor::{MainVisitor, TypedInstance}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/semantic/recursive_struct_checker::{RecursiveStructChecker}
 import compiler/semantic/normalizer::{NormalizerProgram}
+import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{LayoutError}
 import compiler/ir/parser::{parse, IrParseError}
@@ -53,8 +54,11 @@ end
 # The semantic passes the typed-dump tool runs, in the same order: a fixture analysed
 # alone, with no prelude, or after a PRELUDE file parsed apart from it and placed first, as a
 # compile loads it: the fixture stays its own file, so its module `@[Unsafe("why")]` is the
-# first statement of that file (the parser's iyi_file_mark), as hosted's build sees it.
-def analyse(source : String, filename : String, prelude : String? = nil) : Analysis
+# first statement of that file (the parser's iyi_file_mark), as hosted's build sees it. With `triple` (the oracle's),
+# `flag?` reads that target's flags, as the hosted build that wrote the oracle read them; without it, the host's. With
+# the triple, host detection (MacroTargetFlags.host_triple) is not exercised here; the macro gate holds it
+# (bench/lib/lower_gate.iyi, analyse).
+def analyse(source : String, filename : String, triple : String? = nil, prelude : String? = nil) : Analysis
   root = Parser.new(source, filename).parse
   files = Set(String).new
   files.add(normalize_path(filename))
@@ -64,15 +68,25 @@ def analyse(source : String, filename : String, prelude : String? = nil) : Analy
   end
   normalizer = NormalizerProgram.new
   normalizer.iyi_prelude = false
+  flags = triple.nil? ? nil : MacroTargetFlags.for_triple(triple.as(String), [] of String)
+  normalizer.macro_flags = flags
   root = normalizer.normalize(root)
   prog = SemanticProgram.new
+  prog.normalizer.macro_flags = flags
   ts = TypeSystem.new(prog)
   tl = TopLevelVisitor.new(prog)
+  # The fixture and its prelude share one scope; each file names it as its import table, as the pipeline's
+  # declare_unit does, so a diagnostic that reads a def's restriction in its own file finds the table.
+  files.each do |file|
+    prog.file_imports[file] = prog.current_imports
+    prog.file_import_defs[file] = prog.current_import_defs
+  end
   root.accept(tl)
   tl.finish
   prog.resolve_declared_types
   mv = MainVisitor.new(prog)
   stand_in_primitive_types(root, prog)
+  prog.user_files = files
   append_definition_probes(prog, root, files)
   root.accept(mv)
   RecursiveStructChecker.new(prog).run
@@ -242,7 +256,7 @@ def run_lower(fixture : String, oracle_path : String) : Nil
   oracle = attach_attrs(normalise_hidden_uniques(oracle_lines, builds), oracle_attr_map(oracle_text))
   triple = triple_of(oracle_text)
 
-  analysis = analyse(File.read(fixture), fixture)
+  analysis = analyse(File.read(fixture), fixture, triple)
   m = ir_module(triple)
   typer = LowerTyper.new(m.types, m.layout, analysis.iyi)
   codegen_program(analysis.root, analysis.visitor, typer, m)
@@ -342,7 +356,7 @@ end
 
 def run_emit(fixture : String, oracle_path : String, prelude : String?) : Nil
   triple = triple_of(File.read(oracle_path))
-  analysis = analyse(File.read(fixture), fixture, prelude)
+  analysis = analyse(File.read(fixture), fixture, triple, prelude)
   m = ir_module(triple)
   typer = LowerTyper.new(m.types, m.layout, analysis.iyi)
   codegen_program(analysis.root, analysis.visitor, typer, m)

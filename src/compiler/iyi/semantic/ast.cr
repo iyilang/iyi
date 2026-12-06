@@ -623,7 +623,21 @@ module Iyi
 
     # Is this variable thread local? Only applicable
     # to global and class variables.
-    property? thread_local = false
+    setter thread_local = false
+
+    # iyi: the class variable this one is a copy of, for a subclass's or a
+    # generic instance's copy of an inherited class variable
+    # (`lookup_class_var?`). The copy is thread-local exactly when its origin
+    # is. It used to take the origin's flag when it was made, but the typer
+    # sets the flag when it reaches the declaration, and a fully typed def
+    # naming `Sub.inh` is typed before the class body: `Sub::inh` came out a
+    # plain global shared by every thread or a thread-local by where that def
+    # stood.
+    property iyi_copy_of : MetaTypeVar? = nil
+
+    def thread_local? : Bool
+      @thread_local || !!@iyi_copy_of.try(&.thread_local?)
+    end
 
     # iyi: the reason a class variable's `@[SafeReach("...")]` gives: the
     # program says every thread may reach it through a call, and the walk

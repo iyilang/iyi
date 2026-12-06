@@ -1,0 +1,16 @@
+# A private type reached through its namespace's path is refused, as hosted
+# lookup_path skips a private item after the first (path_lookup.cr:118-126).
+class TcHidden
+  private class Inn
+    def inner : Int32
+      1
+    end
+  end
+
+  def self.run : Int32
+    Inn.new.inner
+  end
+end
+
+puts TcHidden.run
+puts TcHidden::Inn.new.inner

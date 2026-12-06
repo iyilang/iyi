@@ -1,65 +1,92 @@
 #!/usr/bin/env bash
-# Proves that the pure iyi self-host compiler tool (iyi-compile) compiles whole
-# programs end-to-end using ONLY the ported compiler stages:
-#   1. Parser (compiler/syntax/parser)
-#   2. Semantic Analysis (compiler/semantic/top_level, compiler/semantic/main_visitor)
-#   3. LLVM Code Generation (compiler/codegen/codegen, compiler/llvm)
-#   4. Target & Linker (compiler/platform/target, compiler/platform/linker)
+# Proves that the self-host compiler (iyi-compile-native, src/compiler/tools/compile_native.iyi) compiles whole
+# programs end to end through its typed pipeline, with no prelude, and that each runs as the shipped compiler's build
+# with --prelude=empty runs:
+#   1. Loader and parser (compiler/loader, compiler/syntax)
+#   2. Declarations and body typing (compiler/compiler typed_declare, compiler/semantic)
+#   3. Typed lowering and the IR verifier (compiler/lower, compiler/ir)
+#   4. The native back end and linker for the host's own target (compiler/native)
 #
-# Compares execution exit codes, output, and dependency floors against the
-# shipped compiler across all compile fixtures.
+# Compares execution exit codes and stdout, the executables' dependency floor and the refusals against the shipped
+# compiler across the compile fixtures.
 #
 #   bash bench/selfhost_compile_exercise.sh
 #
 set -u
 status=0
-diverged=0
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/bench/lib/host.sh" || exit 1
 require_test_host || exit 1
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
-COMPILE_TOOL_SRC="$REPO/src/compiler/tools/compile.iyi"
+TOOL_SRC="$REPO/src/compiler/tools/compile_native.iyi"
 COMPILER_SRC="$REPO/src/compiler/compiler.iyi"
-LLVM_BACKEND_SRC="$REPO/src/compiler/backend/llvm/llvm_backend.iyi"
 LOADER_SRC="$REPO/src/compiler/loader.iyi"
-CODEGEN_SRC="$REPO/src/compiler/codegen/codegen.iyi"
+HANDLERS_SRC="$REPO/src/compiler/exception_handlers.iyi"
 WORK="$(mktemp -d)"
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
-COMPILE="$REPO/.build/iyi-compile$EXE"
-MAKE_ARGS=()
-if [ "$HOST_OS" = windows ]; then MAKE_ARGS=(-f Makefile.win); fi
+COMPILE="$WORK/compile_native$EXE"
 trap 'rm -rf "$WORK"' EXIT
 . "$REPO/bench/lib/mutation.sh"
 exec 9>&1
 
-if command -v brew >/dev/null 2>&1; then
-  LIBRARY_PATH="$(brew --prefix bdw-gc 2>/dev/null)/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
-  export LIBRARY_PATH
-fi
-export CRYSTAL_CACHE_DIR="$WORK_NATIVE/cache"
+# The native back end builds for the host's own target, so every executable runs here.
+case "$HOST_ID" in
+  darwin-arm64) PORT_TARGET=aarch64-apple-darwin ;;
+  linux-x86_64) PORT_TARGET=x86_64-unknown-linux-gnu ;;
+  windows-x86_64) PORT_TARGET=x86_64-pc-windows-msvc ;;
+  *) echo "FAIL: the native back end has no target for $HOST_ID"; exit 1 ;;
+esac
 
-echo "== 1. Building self-host compile tool"
+# port_compile OUT SOURCE: the self-host compiler builds SOURCE into OUT for the host's target.
+port_compile() {
+  "$COMPILE" "$2" -o "$1" --target "$PORT_TARGET"
+}
+
+# The message of the port's refusal in a build log: the tool's last line names the phase, and a refusal made before
+# the phases (rescue, ensure) is the hosted form's Error line.
+port_message() {
+  local line
+  line=$(grep '^iyi-compile-native: ' "$1" | tail -n 1)
+  if [ -n "$line" ]; then
+    line="${line#iyi-compile-native: }"
+    printf '%s\n' "${line#*: }"
+    return
+  fi
+  line=$(grep -m1 '^Error: ' "$1" || true)
+  printf '%s\n' "${line#Error: }"
+}
+
+# The message of the shipped compiler's refusal: its first Error line.
+hosted_message() {
+  local line
+  line=$(grep -m1 '^Error: ' "$1" || true)
+  printf '%s\n' "${line#Error: }"
+}
+
+build_tool() {
+  "$IYI" build -o "$WORK_NATIVE/compile_native$EXE" "$(native_path "$TOOL_SRC")" > "$WORK/$1.build.log" 2>&1
+}
+
+echo "== 1. Building the self-host compiler"
 cd "$REPO" || exit 1
-rm -f "$COMPILE"
-if ! make "${MAKE_ARGS[@]}" iyi-compile > "$WORK/compile_tool.build.log" 2>&1; then
+if ! build_tool compile_tool || [ ! -x "$COMPILE" ]; then
   cat "$WORK/compile_tool.build.log"
+  echo "  ERROR: iyi-compile-native was not built"
   exit 1
 fi
-if [ ! -x "$COMPILE" ]; then
-  echo "  ERROR: .build/iyi-compile$EXE was not built"
-  exit 1
-fi
-echo "  built .build/iyi-compile$EXE successfully"
+echo "  built iyi-compile-native from $TOOL_SRC, for $PORT_TARGET"
 
 echo
 echo "== 2. Whole program execution parity: pure iyi compiler vs shipped compiler"
 # compile_raise.iyi is not a parity fixture. It tests exception lowering (rescue,
 # ensure, the raise runtime) under an empty prelude, a mode the port no longer has;
 # exception lowering is retired in the port, which refuses rescue and ensure by name
-# (section 7). Under the default prelude the oracle refuses it for another reason:
+# (section 5). Under the default prelude the oracle refuses it for another reason:
 # it redefines Pointer(T)#[], a prelude method.
+# compile_pointers.iyi is refused by name with no prelude (section 5): the typed
+# pipeline's builtin stand-ins have no Pointer#value.
 FIXTURES=(
   "bench/fixtures/compile_exit.iyi"
   "bench/fixtures/compile_arith.iyi"
@@ -67,7 +94,6 @@ FIXTURES=(
   "bench/fixtures/compile_loop.iyi"
   "bench/fixtures/compile_struct.iyi"
   "bench/fixtures/compile_class.iyi"
-  "bench/fixtures/compile_pointers.iyi"
   "bench/fixtures/compile_multi_import.iyi"
   "bench/fixtures/compile_diamond.iyi"
   "bench/fixtures/compile_order.iyi"
@@ -76,6 +102,7 @@ FIXTURES=(
   "bench/fixtures/compile_require_late.iyi"
   "bench/fixtures/compile_require_late_mark.iyi"
   "bench/fixtures/compile_require_macro_if.iyi"
+  "bench/fixtures/compile_require_macro_mixed.iyi"
   "bench/fixtures/compile_top_level.iyi"
   "bench/fixtures/compile_no_top_level.iyi"
   "bench/fixtures/compile_cross_const.iyi"
@@ -93,7 +120,7 @@ for fixture in "${FIXTURES[@]}"; do
   iyi_bin="$WORK/iyi_${base}$EXE"
   cr_bin="$WORK/cr_${base}$EXE"
 
-  if ! "$COMPILE" -o "$WORK_NATIVE/iyi_${base}$EXE" "$REPO_NATIVE/$fixture" > "$WORK/compile_iyi_${base}.log" 2>&1; then
+  if ! port_compile "$WORK_NATIVE/iyi_${base}$EXE" "$REPO_NATIVE/$fixture" > "$WORK/compile_iyi_${base}.log" 2>&1; then
     echo "  FAIL: pure iyi compiler failed to compile $fixture"
     cat "$WORK/compile_iyi_${base}.log"
     status=1
@@ -140,7 +167,7 @@ SEARCH_PATH="$REPO_NATIVE/bench/fixtures/compile_search_roots/a${path_separator}
 set +e
 IYI_PATH="$SEARCH_PATH" "$IYI" build --prelude=empty -o "$WORK_NATIVE/shipped_search$EXE" "$REPO_NATIVE/bench/fixtures/compile_search.iyi" > "$WORK/shipped_search.log" 2>&1
 shipped_search_build=$?
-IYI_PATH="$SEARCH_PATH" "$COMPILE" -o "$WORK_NATIVE/selfhost_search$EXE" "$REPO_NATIVE/bench/fixtures/compile_search.iyi" > "$WORK/selfhost_search.log" 2>&1
+IYI_PATH="$SEARCH_PATH" port_compile "$WORK_NATIVE/selfhost_search$EXE" "$REPO_NATIVE/bench/fixtures/compile_search.iyi" > "$WORK/selfhost_search.log" 2>&1
 selfhost_search_build=$?
 "$WORK/shipped_search$EXE" > /dev/null 2>&1
 shipped_search_rc=$?
@@ -166,7 +193,7 @@ CWD_SPELLING_PATH="$REPO_NATIVE/bench/fixtures/compile_cwd_spelling${path_separa
 check_cwd_spelling_run() {
   local run_rc=0
   rm -f "$WORK/iyi_cwd_spelling$EXE"
-  if ! (cd "$REPO" && IYI_PATH="$CWD_SPELLING_PATH" "$COMPILE" -o "$WORK_NATIVE/iyi_cwd_spelling$EXE" bench/fixtures/compile_cwd_spelling.iyi) > "$WORK/iyi_cwd_spelling.log" 2>&1; then
+  if ! (cd "$REPO" && IYI_PATH="$CWD_SPELLING_PATH" port_compile "$WORK_NATIVE/iyi_cwd_spelling$EXE" bench/fixtures/compile_cwd_spelling.iyi) > "$WORK/iyi_cwd_spelling.log" 2>&1; then
     echo "INVALID: compile_cwd_spelling did not compile" >&2
     cat "$WORK/iyi_cwd_spelling.log" >&2
     return 2
@@ -193,14 +220,13 @@ fi
 rm -f "$WORK/why"
 
 echo
-echo "== 3. Dependency floor verification: pure iyi compiler produces dependency-floor binaries"
+echo "== 3. Dependency floor verification: the native linker's executables link no libgc and nothing beyond the floor"
 floor_matched=0
 for fixture in "${FIXTURES[@]}"; do
   base="$(basename "$fixture" .iyi)"
   iyi_bin="$WORK/iyi_${base}$EXE"
   [ -x "$iyi_bin" ] || continue
 
-  # Verify binary does not link libgc, and links the platform C library.
   case "$HOST_OS" in
     darwin)
       if ! command -v otool >/dev/null 2>&1; then
@@ -208,14 +234,9 @@ for fixture in "${FIXTURES[@]}"; do
         status=1
         continue
       fi
-      libs="$(otool -L "$iyi_bin" | grep -v ":" | awk '{print $1}' | tr '\n' ' ')"
-      if echo "$libs" | grep -qF "libgc"; then
-        echo "  FAIL: $base links libgc: $libs"
-        status=1
-        continue
-      fi
-      if ! echo "$libs" | grep -qF "libSystem.B.dylib"; then
-        echo "  FAIL: $base does not link libSystem: $libs"
+      libs="$(otool -L "$iyi_bin" | awk 'NR > 1 { print $1 }' | tr '\n' ' ')"
+      if [ "$libs" != "/usr/lib/libSystem.B.dylib " ]; then
+        echo "  FAIL: $base links more than libSystem: $libs"
         status=1
         continue
       fi
@@ -226,25 +247,20 @@ for fixture in "${FIXTURES[@]}"; do
         status=1
         continue
       fi
-      needed="$(readelf -d "$iyi_bin" | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' | tr '\n' ' ')"
-      if echo "$needed" | grep -qF "libgc"; then
-        echo "  FAIL: $base links libgc: $needed"
-        status=1
-        continue
-      fi
-      if ! echo "$needed" | grep -qF "libc.so.6"; then
-        echo "  FAIL: $base does not link libc.so.6: $needed"
+      # A static ELF: no interpreter and no library.
+      if readelf -l "$iyi_bin" | grep -q 'INTERP' || readelf -d "$iyi_bin" | grep -q '(NEEDED)'; then
+        echo "  FAIL: $base is not a static executable: $(readelf -d "$iyi_bin" | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' | tr '\n' ' ')"
         status=1
         continue
       fi
       ;;
     windows)
       if command -v llvm-readobj >/dev/null 2>&1; then
-        needed="$(llvm-readobj --coff-imports "$(native_path "$iyi_bin")" 2>"$WORK/imports.err")" || {
+        needed="$(llvm-readobj --coff-imports "$(native_path "$iyi_bin")" 2>"$WORK/imports.err" | sed -n 's/^ *Name: *\([^ ]*\.dll\).*/\1/Ip')" || {
           cat "$WORK/imports.err"; status=1; continue;
         }
       elif command -v objdump >/dev/null 2>&1; then
-        needed="$(objdump -p "$(native_path "$iyi_bin")" 2>"$WORK/imports.err")" || {
+        needed="$(objdump -p "$(native_path "$iyi_bin")" 2>"$WORK/imports.err" | sed -n 's/^.*DLL Name: *\([^ ]*\).*/\1/Ip')" || {
           cat "$WORK/imports.err"; status=1; continue;
         }
       else
@@ -252,36 +268,18 @@ for fixture in "${FIXTURES[@]}"; do
         status=1
         continue
       fi
-      if printf '%s\n' "$needed" | grep -iE '(^|[/\\[:space:]])(lib)?gc([-.]|\.dll)' >/dev/null; then
-        echo "  FAIL: $base links libgc: $needed"
+      # The floor's DLLs (src/compiler/native/link/pe_imports.iyi), and no other.
+      outside="$(printf '%s\n' "$needed" | awk 'NF { n = tolower($1); if (n != "kernel32.dll" && n != "ucrtbase.dll" && n != "advapi32.dll" && n != "crypt32.dll" && n != "ws2_32.dll") print n }')"
+      if [ -n "$outside" ]; then
+        echo "  FAIL: $base imports a DLL outside the floor: $outside"
         status=1
         continue
       fi
-      if ! printf '%s\n' "$needed" | grep -iE '(msvcrt|ucrtbase|api-ms-win-crt-runtime)[^[:space:]]*\.dll' >/dev/null; then
-        echo "  FAIL: $base does not import the Windows C runtime: $needed"
-        status=1
-        continue
-      fi
-      ;;
-    *)
-      echo "  FAIL: the dependency floor is measured on Darwin and Linux only, not on $(uname -s)"
-      status=1
-      continue
       ;;
   esac
   floor_matched=$((floor_matched + 1))
 done
-echo "  Dependency floor summary: $floor_matched/$total binaries link only platform libc (no libgc)"
-
-echo
-echo "== 4. Object emission without linking (--emit-obj)"
-"$COMPILE" --emit-obj "$WORK_NATIVE/test_emit.o" "$REPO_NATIVE/bench/fixtures/compile_exit.iyi" > "$WORK/emit_obj.log" 2>&1 || { cat "$WORK/emit_obj.log"; status=1; }
-if [ -f "$WORK/test_emit.o" ] && [ -s "$WORK/test_emit.o" ]; then
-  echo "  --emit-obj successfully wrote object file: $WORK/test_emit.o"
-else
-  echo "  FAIL: --emit-obj did not produce object file"
-  status=1
-fi
+echo "  Dependency floor summary: $floor_matched/$total binaries link no libgc and nothing beyond the platform floor"
 
 echo
 echo "== 5. Malformed input and error refusal checks"
@@ -289,10 +287,10 @@ refusals=0
 # 1. Syntax error properly refused
 set +e
 printf '%s\n' "fun main : Int32; (1 + ; end" > "$WORK/bad_syntax.iyi"
-"$COMPILE" -o "$WORK_NATIVE/bad1$EXE" "$WORK_NATIVE/bad_syntax.iyi" > "$WORK/err1.log" 2>&1
+port_compile "$WORK_NATIVE/bad1$EXE" "$WORK_NATIVE/bad_syntax.iyi" > "$WORK/err1.log" 2>&1
 rc1=$?
 set -e
-if [ "$rc1" -ne 0 ]; then
+if [ "$rc1" -ne 0 ] && [ ! -e "$WORK/bad1$EXE" ]; then
   echo "  properly refused: malformed syntax rejected (rc=$rc1)"
   refusals=$((refusals + 1))
 else
@@ -302,7 +300,7 @@ fi
 
 # 2. Missing input file properly refused
 set +e
-"$COMPILE" -o "$WORK_NATIVE/bad2$EXE" "$WORK_NATIVE/non_existent_file_12345.iyi" > "$WORK/err2.log" 2>&1
+port_compile "$WORK_NATIVE/bad2$EXE" "$WORK_NATIVE/non_existent_file_12345.iyi" > "$WORK/err2.log" 2>&1
 rc2=$?
 set -e
 if [ "$rc2" -ne 0 ]; then
@@ -313,119 +311,41 @@ else
   status=1
 fi
 
-# 3. Missing import properly refused with identical message and exit code to shipped compiler
-set +e
-"$IYI" build --prelude=empty -o "$WORK_NATIVE/shipped_bad3$EXE" "$REPO_NATIVE/bench/fixtures/compile_missing_import.iyi" > "$WORK/shipped_missing.log" 2>&1
-shipped_rc=$?
-"$COMPILE" -o "$WORK_NATIVE/bad3$EXE" "$REPO_NATIVE/bench/fixtures/compile_missing_import.iyi" > "$WORK/selfhost_missing.log" 2>&1
-selfhost_rc=$?
-set -e
-if [ "$selfhost_rc" -eq "$shipped_rc" ] && [ "$selfhost_rc" -ne 0 ] && \
-   grep -q "can't find module 'nonexistent/missing_mod'" "$WORK/selfhost_missing.log" && \
-   grep -q "can't find module 'nonexistent/missing_mod'" "$WORK/shipped_missing.log"; then
-  echo "  properly refused: missing import rejected with identical exit code (rc=$selfhost_rc) and message"
-  refusals=$((refusals + 1))
-else
-  echo "  FAIL: missing import was not properly refused"
-  status=1
-fi
+# refusal_parity LABEL FIXTURE [HOSTED ARGS...]: the shipped compiler and the pure compiler both refuse FIXTURE, exit 1,
+# with the same message.
+refusal_parity() {
+  local label="$1" fixture="$2" shipped_rc=0 selfhost_rc=0 shipped_msg selfhost_msg
+  shift 2
+  rm -f "$WORK/refused$EXE"
+  "$IYI" build "$@" -o "$WORK_NATIVE/shipped_refused$EXE" "$REPO_NATIVE/$fixture" > "$WORK/shipped_refused.log" 2>&1 || shipped_rc=$?
+  port_compile "$WORK_NATIVE/refused$EXE" "$REPO_NATIVE/$fixture" > "$WORK/selfhost_refused.log" 2>&1 || selfhost_rc=$?
+  shipped_msg=$(hosted_message "$WORK/shipped_refused.log")
+  selfhost_msg=$(port_message "$WORK/selfhost_refused.log")
+  if [ "$selfhost_rc" -eq 1 ] && [ "$shipped_rc" -eq 1 ] && [ ! -e "$WORK/refused$EXE" ] && \
+     [ -n "$shipped_msg" ] && [ "$selfhost_msg" = "$shipped_msg" ]; then
+    echo "  properly refused: $label, same message and exit (rc=$selfhost_rc)"
+    refusals=$((refusals + 1))
+  else
+    echo "  FAIL: $label: pure iyi rc=$selfhost_rc, shipped rc=$shipped_rc"
+    echo "    pure iyi: $selfhost_msg"
+    echo "    shipped:  $shipped_msg"
+    status=1
+  fi
+}
 
-# 4. Undefined type inside a generic class refused, as the shipped compiler does.
-# A pass that skipped generic classes made this compile cleanly while the shipped
-# compiler rejected it, so the refusal is compared rather than assumed.
-set +e
-"$IYI" build --no-codegen "$REPO_NATIVE/bench/fixtures/compile_undefined_type.iyi" > "$WORK/shipped_undef.log" 2>&1
-shipped_undef_rc=$?
-"$COMPILE" -o "$WORK_NATIVE/bad4$EXE" "$REPO_NATIVE/bench/fixtures/compile_undefined_type.iyi" > "$WORK/selfhost_undef.log" 2>&1
-selfhost_undef_rc=$?
-set -e
-if [ "$selfhost_undef_rc" -ne 0 ] && [ "$shipped_undef_rc" -ne 0 ] && \
-   grep -q "UndefinedTypeInGeneric" "$WORK/selfhost_undef.log"; then
-  echo "  properly refused: undefined type in a generic class rejected (rc=$selfhost_undef_rc), as the shipped compiler does (rc=$shipped_undef_rc)"
-  refusals=$((refusals + 1))
-else
-  echo "  FAIL: undefined type in a generic class was not refused (iyi rc=$selfhost_undef_rc, shipped rc=$shipped_undef_rc)"
-  status=1
-fi
-
-# 5. An explicit raise with no rescue and no raise defined. The shipped compiler
-# refuses it with the message compared here; the pure compiler must say the same
-# and exit the same way.
-set +e
-"$IYI" build --prelude=empty -o "$WORK_NATIVE/shipped_raise$EXE" "$REPO_NATIVE/bench/fixtures/compile_raise_norescue.iyi" > "$WORK/shipped_raise.log" 2>&1
-shipped_raise_rc=$?
-"$COMPILE" -o "$WORK_NATIVE/bad5$EXE" "$REPO_NATIVE/bench/fixtures/compile_raise_norescue.iyi" > "$WORK/selfhost_raise.log" 2>&1
-selfhost_raise_rc=$?
-set -e
-if [ "$selfhost_raise_rc" -eq "$shipped_raise_rc" ] && [ "$selfhost_raise_rc" -ne 0 ] && \
-   grep -q "undefined method 'raise' for top-level" "$WORK/selfhost_raise.log" && \
-   grep -q "undefined method 'raise' for top-level" "$WORK/shipped_raise.log"; then
-  echo "  properly refused: explicit raise with no rescue, same message and exit (rc=$selfhost_raise_rc)"
-  refusals=$((refusals + 1))
-else
-  echo "  FAIL: explicit raise with no rescue: pure iyi rc=$selfhost_raise_rc, shipped rc=$shipped_raise_rc"
-  echo "    pure iyi: $(grep -m1 -v 'ld: warning' "$WORK/selfhost_raise.log" || true)"
-  echo "    shipped:  $(grep -m1 'Error' "$WORK/shipped_raise.log" || true)"
-  status=1
-fi
-
-# 6. An implicit raise: compile_implicit_raise calls __crystal_raise, which the
-# pipeline no longer supplies. The shipped compiler refuses the undefined call;
-# the pure compiler must refuse it with the same message and exit status.
-set +e
-"$IYI" build --prelude=empty -o "$WORK_NATIVE/shipped_implicit$EXE" "$REPO_NATIVE/bench/fixtures/compile_implicit_raise.iyi" > "$WORK/shipped_implicit.log" 2>&1
-shipped_implicit_rc=$?
-"$COMPILE" -o "$WORK_NATIVE/bad6$EXE" "$REPO_NATIVE/bench/fixtures/compile_implicit_raise.iyi" > "$WORK/selfhost_implicit.log" 2>&1
-selfhost_implicit_rc=$?
-set -e
-if [ "$selfhost_implicit_rc" -eq "$shipped_implicit_rc" ] && [ "$selfhost_implicit_rc" -ne 0 ] && \
-   grep -q "undefined method '__crystal_raise' for top-level" "$WORK/selfhost_implicit.log" && \
-   grep -q "undefined method '__crystal_raise' for top-level" "$WORK/shipped_implicit.log"; then
-  echo "  properly refused: implicit raise with no runtime, same message and exit (rc=$selfhost_implicit_rc)"
-  refusals=$((refusals + 1))
-else
-  echo "  FAIL: implicit raise: pure iyi rc=$selfhost_implicit_rc, shipped rc=$shipped_implicit_rc"
-  echo "    pure iyi: $(grep -m1 -v 'ld: warning' "$WORK/selfhost_implicit.log" || true)"
-  echo "    shipped:  $(grep -m1 'Error' "$WORK/shipped_implicit.log" || true)"
-  status=1
-fi
-
-# 7. A rescue under the default prelude, with no prelude method redefined. The
-# shipped compiler refuses it; the pure compiler must refuse it with the same first
-# error line and exit the same way.
-set +e
-"$IYI" build -o "$WORK_NATIVE/shipped_rescue$EXE" "$REPO_NATIVE/bench/fixtures/compile_rescue_refused.iyi" > "$WORK/shipped_rescue.log" 2>&1
-shipped_rescue_rc=$?
-"$COMPILE" -o "$WORK_NATIVE/bad7$EXE" "$REPO_NATIVE/bench/fixtures/compile_rescue_refused.iyi" > "$WORK/selfhost_rescue.log" 2>&1
-selfhost_rescue_rc=$?
-set -e
-shipped_rescue_msg=$(grep -m1 '^Error: ' "$WORK/shipped_rescue.log" || true)
-selfhost_rescue_msg=$(grep -m1 '^Error: ' "$WORK/selfhost_rescue.log" || true)
-if [ "$selfhost_rescue_rc" -eq "$shipped_rescue_rc" ] && [ "$selfhost_rescue_rc" -ne 0 ] && \
-   [ -n "$shipped_rescue_msg" ] && [ "$selfhost_rescue_msg" = "$shipped_rescue_msg" ]; then
-  echo "  properly refused: rescue, same message and exit (rc=$selfhost_rescue_rc)"
-  refusals=$((refusals + 1))
-else
-  echo "  FAIL: rescue: pure iyi rc=$selfhost_rescue_rc, shipped rc=$shipped_rescue_rc"
-  echo "    pure iyi: $selfhost_rescue_msg"
-  echo "    shipped:  $shipped_rescue_msg"
-  status=1
-fi
-
-# 8. An instance variable that no declaration names and no typed assignment gives a
-# type to. The oracle infers it from the call site, which the port does not do, so the
-# port refuses the store by name rather than dropping it. Not compared with the shipped
-# compiler (it accepts this program), and not counted in the refusal summary.
-set +e
-"$COMPILE" -o "$WORK_NATIVE/bad8$EXE" "$REPO_NATIVE/bench/fixtures/compile_ivar_untyped_refused.iyi" > "$WORK/selfhost_ivar.log" 2>&1
-selfhost_ivar_rc=$?
-set -e
-if [ "$selfhost_ivar_rc" -ne 0 ] && grep -q "instance variable @v has no type the port can read" "$WORK/selfhost_ivar.log"; then
-  echo "  properly refused: untyped instance variable store, by name (rc=$selfhost_ivar_rc)"
-else
-  echo "  FAIL: untyped instance variable store: pure iyi rc=$selfhost_ivar_rc"
-  status=1
-fi
+# 3. A missing import.
+refusal_parity "missing import" bench/fixtures/compile_missing_import.iyi --prelude=empty
+# 4. An undefined type inside a generic class. A pass that skipped generic classes made this compile cleanly while the
+# shipped compiler rejected it, so the refusal is compared rather than assumed.
+refusal_parity "undefined type in a generic class" bench/fixtures/compile_undefined_type.iyi --prelude=empty
+# 5. An explicit raise with no rescue and no raise defined.
+refusal_parity "explicit raise with no rescue" bench/fixtures/compile_raise_norescue.iyi --prelude=empty
+# 6. An implicit raise: compile_implicit_raise calls __crystal_raise, which the pipeline does not supply.
+refusal_parity "implicit raise with no runtime" bench/fixtures/compile_implicit_raise.iyi --prelude=empty
+# 7. A rescue under the default prelude, with no prelude method redefined.
+refusal_parity "rescue" bench/fixtures/compile_rescue_refused.iyi
+# 8. An instance variable that no declaration names and no typed assignment gives a type to.
+refusal_parity "untyped instance variable store" bench/fixtures/compile_ivar_untyped_refused.iyi --prelude=empty
 
 # 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
 # runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
@@ -433,7 +353,7 @@ fi
 require_body_refused() {
   local rc=0
   rm -f "$WORK/body$EXE"
-  "$COMPILE" -o "$WORK_NATIVE/body$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_body_refused.iyi" > "$WORK/body.log" 2>&1 || rc=$?
+  port_compile "$WORK_NATIVE/body$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_body_refused.iyi" > "$WORK/body.log" 2>&1 || rc=$?
   [ "$rc" -ne 0 ] && [ ! -e "$WORK/body$EXE" ] &&
     grep -q "can't run .*compile_require_body/r\.iyi's top-level code where hosted runs it: .*compile_require_body/m\.iyi requires \"\./r\" inside a class or module body" "$WORK/body.log"
 }
@@ -445,24 +365,39 @@ else
   status=1
 fi
 
-# 10. A require in a top-level `{% if %}` whose branch also holds other code. Hosted prints a1r2Z; the port runs no
-# code of a macro branch's own, so it places no require of that branch either (placing it printed arZ) and refuses r
-# by name. Not compared with the shipped compiler (it accepts this program), and not counted in the refusal summary.
-require_macro_mixed_refused() {
-  local rc=0
-  rm -f "$WORK/mixed$EXE"
-  "$COMPILE" -o "$WORK_NATIVE/mixed$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_macro_mixed_refused.iyi" > "$WORK/mixed.log" 2>&1 || rc=$?
-  [ "$rc" -ne 0 ] && [ ! -e "$WORK/mixed$EXE" ] &&
-    grep -q "can't run .*compile_require_macro_mixed/r\.iyi's top-level code where hosted runs it: .*compile_require_macro_mixed_refused\.iyi requires \"\./compile_require_macro_mixed/r\" inside" "$WORK/mixed.log"
-}
-if require_macro_mixed_refused; then
-  echo "  properly refused: a require in a top-level {% if %} branch that also holds code, by name"
+# 10. A program the pure compiler cannot build with no prelude yet: compile_pointers reads and writes through
+# Pointer#value, which the builtin stand-ins do not define. It must be refused by that name, with no executable; the
+# shipped compiler builds it (exit 42), so this is a gap, not parity.
+pointers_rc=0
+port_compile "$WORK_NATIVE/pointers$EXE" "$REPO_NATIVE/bench/fixtures/compile_pointers.iyi" > "$WORK/pointers.log" 2>&1 || pointers_rc=$?
+if [ "$pointers_rc" -eq 1 ] && [ ! -e "$WORK/pointers$EXE" ] && [ "$(port_message "$WORK/pointers.log")" = "undefined method 'value' for Pointer(Int32)" ]; then
+  echo "  gap refused by name: compile_pointers (undefined method 'value' for Pointer(Int32))"
 else
-  echo "  FAIL: a require in a top-level {% if %} branch that also holds code was not refused by name"
-  cat "$WORK/mixed.log"
+  echo "  FAIL: compile_pointers was neither refused by name nor added to the parity fixtures: rc=$pointers_rc"
+  cat "$WORK/pointers.log"
   status=1
 fi
-  echo "  Refusal summary: $refusals/7 malformed scenarios refused properly"
+
+# 11. A file first required by a macro in a class or module body and required again at the top level. Hosted refuses
+# the program (can't require inside type declarations); the port has no place for a require in a body, and placing r
+# at the second require compiled it to abrZ, so it refuses r by name. Not counted in the refusal summary.
+require_again_refused() {
+  local rc=0
+  rm -f "$WORK/again_$1$EXE"
+  port_compile "$WORK_NATIVE/again_$1$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_again_$1_refused.iyi" > "$WORK/again_$1.log" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -e "$WORK/again_$1$EXE" ] &&
+    grep -q "can't run .*compile_require_again/r\.iyi's top-level code where hosted runs it: .*compile_require_again_$1_refused\.iyi requires \"\./compile_require_again/r\" inside a class or module body" "$WORK/again_$1.log"
+}
+for body in class module; do
+  if require_again_refused "$body"; then
+    echo "  properly refused: a file first required in a $body body and again at the top level, by name"
+  else
+    echo "  FAIL: a file first required in a $body body and again at the top level was not refused by name"
+    cat "$WORK/again_$body.log"
+    status=1
+  fi
+done
+echo "  Refusal summary: $refusals/8 malformed scenarios refused properly"
 
 echo
 echo "== 6. Guarded mutation proofs"
@@ -474,7 +409,7 @@ set_why() { printf '%s\n' "$*" > "$WORK/why"; }
 # Rebuilds the pure compiler from the sources as they are now.
 rebuild_mutated_compile() {
   rm -f "$COMPILE"
-  if ! make -C "$REPO" "${MAKE_ARGS[@]}" iyi-compile > "$WORK/mut_compiler.build.log" 2>&1; then
+  if ! build_tool mut_compiler; then
     cat "$WORK/mut_compiler.build.log" >&9
     return 2
   fi
@@ -490,24 +425,18 @@ check_compile_rc() {
     return 2
   fi
   local build_rc=0
-  "$COMPILE" -o "$WORK_NATIVE/mut_bin$EXE" "$(native_path "$fixture")" > "$WORK/mut_compile.log" 2>&1 || build_rc=$?
-  if [ "$build_rc" -ne 0 ] && [ "${_PM_ARMED:-0}" = 1 ] &&
-     [ "$(basename "$fixture")" = compile_ivar_infer.iyi ]; then
-    grep '^Error: ' "$WORK/mut_compile.log" | tail -n 1 > "$WORK/mut_compile.message"
-    if grep -Eq 'compile_ivar_infer\.iyi:(3|13|23):' "$WORK/mut_compile.log" &&
-       expected_refusal "$build_rc" "$WORK/mut_compile.message" refuse_port '^instance variable @(v|n|svc) has no type the port can read:'; then
-      set_why "ivar inference refusal identified at the expected store"
-      return 1
-    fi
-  fi
-  if [ "$build_rc" -ne 0 ] && [ "${_PM_ARMED:-0}" = 1 ] &&
-     [ "$(basename "$fixture")" = compile_diamond.iyi ]; then
-    grep '^Error: ' "$WORK/mut_compile.log" | tail -n 1 > "$WORK/mut_compile.message"
-    if grep -Eq 'compile_diamond\.iyi:5:' "$WORK/mut_compile.log" &&
-       expected_refusal "$build_rc" "$WORK/mut_compile.message" refuse_port "^undefined method 'diamond_a_val' for top-level$"; then
-      set_why "missing diamond import was refused at its call site"
-      return 1
-    fi
+  port_compile "$WORK_NATIVE/mut_bin$EXE" "$(native_path "$fixture")" > "$WORK/mut_compile.log" 2>&1 || build_rc=$?
+  # Without the import the declarations pass still reads diamond_a.iyi (top_level.iyi load_file), but the loader never
+  # resolved it, so its code is never built: the link refuses the call by name where the shipped compiler builds the
+  # program (each native linker words the rest of the line its own way).
+  if [ "$build_rc" -eq 1 ] && [ "${_PM_ARMED:-0}" = 1 ] &&
+     [ "$(basename "$fixture")" = compile_diamond.iyi ] && [ ! -e "$WORK/mut_bin$EXE" ]; then
+    case "$(port_message "$WORK/mut_compile.log")" in
+      "undefined symbol diamond_a_val, "* | "undefined symbol diamond_a_val: "*)
+        set_why "missing diamond import was refused at link: $(port_message "$WORK/mut_compile.log")"
+        return 1
+        ;;
+    esac
   fi
   if [ "$build_rc" -ne 0 ]; then
     echo "INVALID MUTANT: fixture compilation exited $build_rc" >&2
@@ -533,7 +462,7 @@ check_fixture_rc() {
   local fixture="$1" expected="$2" mut_rc=0
   rm -f "$WORK/mut_bin_fx$EXE"
   local build_rc=0
-  "$COMPILE" -o "$WORK_NATIVE/mut_bin_fx$EXE" "$(native_path "$fixture")" > "$WORK/mut_fx_compile.log" 2>&1 || build_rc=$?
+  port_compile "$WORK_NATIVE/mut_bin_fx$EXE" "$(native_path "$fixture")" > "$WORK/mut_fx_compile.log" 2>&1 || build_rc=$?
   if [ "$build_rc" -ne 0 ]; then
     echo "INVALID MUTANT: fixture compilation exited $build_rc" >&2
     cat "$WORK/mut_fx_compile.log" >&2
@@ -562,7 +491,7 @@ check_search_rc() {
     return 2
   fi
   local build_rc=0
-  IYI_PATH="$SEARCH_PATH" "$COMPILE" -o "$WORK_NATIVE/mut_bin_search$EXE" "$(native_path "$fixture")" > "$WORK/mut_search_compile.log" 2>&1 || build_rc=$?
+  IYI_PATH="$SEARCH_PATH" port_compile "$WORK_NATIVE/mut_bin_search$EXE" "$(native_path "$fixture")" > "$WORK/mut_search_compile.log" 2>&1 || build_rc=$?
   if [ "$build_rc" -ne 0 ]; then
     echo "INVALID MUTANT: search fixture compilation exited $build_rc" >&2
     cat "$WORK/mut_search_compile.log" >&2
@@ -591,7 +520,7 @@ check_compiler_stdout() {
     set_why "the mutated compiler did not build"
     return 2
   fi
-  if ! "$COMPILE" -o "$WORK_NATIVE/mut_bin_cout$EXE" "$(native_path "$fixture")" > "$WORK/mut_cout_compile.log" 2>&1; then
+  if ! port_compile "$WORK_NATIVE/mut_bin_cout$EXE" "$(native_path "$fixture")" > "$WORK/mut_cout_compile.log" 2>&1; then
     echo "INVALID MUTANT: fixture compilation failed" >&2
     cat "$WORK/mut_cout_compile.log" >&2
     return 2
@@ -615,7 +544,7 @@ check_stdout_parity() {
   local fixture="$1" oracle="$2"
   local mut_rc=0
   rm -f "$WORK/mut_bin_out$EXE"
-  if ! "$COMPILE" -o "$WORK_NATIVE/mut_bin_out$EXE" "$(native_path "$fixture")" > "$WORK/mut_out_compile.log" 2>&1; then
+  if ! port_compile "$WORK_NATIVE/mut_bin_out$EXE" "$(native_path "$fixture")" > "$WORK/mut_out_compile.log" 2>&1; then
     echo "INVALID MUTANT: fixture compilation failed" >&2
     cat "$WORK/mut_out_compile.log" >&2
     return 2
@@ -630,31 +559,12 @@ check_stdout_parity() {
   return 1
 }
 
-# --emit-obj must honor the caller's output path. A mutant that writes a
-# different object is a semantic difference, not a failed compiler build.
-check_object_path() {
-  rm -f "$WORK/requested.o" "$WORK/a.out.o"
-  if ! rebuild_mutated_compile; then return 2; fi
-  if ! (cd "$WORK" && "$COMPILE" --emit-obj "$WORK_NATIVE/requested.o" "$REPO_NATIVE/bench/fixtures/compile_exit.iyi") > "$WORK/mut_object.log" 2>&1; then
-    echo "INVALID MUTANT: object emission failed" >&2
-    cat "$WORK/mut_object.log" >&2
-    return 2
-  fi
-  [ -s "$WORK/requested.o" ] && return 0
-  if [ -s "$WORK/a.out.o" ]; then
-    set_why "the object was emitted at a.out.o instead of the requested path"
-    return 1
-  fi
-  echo "INVALID MUTANT: no object was emitted" >&2
-  return 2
-}
-
-# The fixture must be refused with the given message; the check passes (not caught)
-# when the message is there.
+# The fixture must be refused with its expected message (exit 1, no executable); the check passes (not caught) when
+# it is. The rescue and ensure refusals are located: their source line is named too.
 check_refusal() {
-  local fixture="$1" phrase="$2" rc=0 alternate="" expected="" site=""
+  local fixture="$1" rc=0 alternate="" expected="" site="" message
   rm -f "$WORK/mut_refusal$EXE"
-  "$COMPILE" -o "$WORK_NATIVE/mut_refusal$EXE" "$(native_path "$fixture")" > "$WORK/mut_refusal.log" 2>&1 || rc=$?
+  port_compile "$WORK_NATIVE/mut_refusal$EXE" "$(native_path "$fixture")" > "$WORK/mut_refusal.log" 2>&1 || rc=$?
   if [ "$rc" -eq 0 ] && [ -x "$WORK/mut_refusal$EXE" ]; then
     set_why "the compiler accepts the fixture"
     return 1
@@ -665,25 +575,29 @@ check_refusal() {
       expected="iyi has no exceptions to rescue: an error is a value the caller handles (SPEC.md III.1), and a panic is caught at a task boundary (III.1.4), never here - this \`rescue\` would not run. Return the error, or read the task's \`value\`"
       alternate='iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic'
       ;;
+    cg_raise.iyi)
+      site='cg_raise\.iyi:7:'
+      expected='iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic'
+      ;;
     compile_raise_norescue.iyi)
-      site='compile_raise_norescue\.iyi:8:'
       expected="undefined method 'raise' for top-level"
       alternate="undefined method 'raisx' for top-level"
       ;;
-    compile_ivar_untyped_refused.iyi)
-      site='compile_ivar_untyped_refused\.iyi:3:'
-      expected='instance variable @v has no type the port can read: declare it in the class body (`@v : Type`)'
-      ;;
     *) echo "INVALID PROOF: unknown refusal fixture" >&2; return 2 ;;
   esac
-  grep '^Error: ' "$WORK/mut_refusal.log" | tail -n 1 > "$WORK/mut_refusal.message"
-  if grep -Eq "$site" "$WORK/mut_refusal.log" &&
-     grep -Fxq "Error: $expected" "$WORK/mut_refusal.message" &&
-     expected_refusal "$rc" "$WORK/mut_refusal.message" refuse_port "^$phrase"; then return 0; fi
-  if [ -n "$alternate" ] && grep -Eq "$site" "$WORK/mut_refusal.log" &&
-     grep -Fxq "Error: $alternate" "$WORK/mut_refusal.message" &&
-     expected_refusal "$rc" "$WORK/mut_refusal.message" refuse_port '^'; then
+  message=$(port_message "$WORK/mut_refusal.log")
+  if [ "$rc" -ne 1 ] || [ -e "$WORK/mut_refusal$EXE" ] || { [ -n "$site" ] && ! grep -Eq "$site" "$WORK/mut_refusal.log"; }; then
+    echo "INVALID MUTANT: unexpected refusal or crash" >&2
+    cat "$WORK/mut_refusal.log" >&2
+    return 2
+  fi
+  [ "$message" = "$expected" ] && return 0
+  if [ -n "$alternate" ] && [ "$message" = "$alternate" ]; then
     set_why "the fixture is refused with the expected changed diagnostic"
+    return 1
+  fi
+  if [ "${_PM_ARMED:-0}" = 1 ] && [ -n "$message" ]; then
+    set_why "the fixture is refused with another message: $message"
     return 1
   fi
   echo "INVALID MUTANT: unexpected refusal or crash" >&2
@@ -691,23 +605,22 @@ check_refusal() {
   return 2
 }
 
-# Rebuilds the pure compiler from the sources as they are now, then requires it to refuse
-# the fixture with a message containing the phrase. A mutation of compiler source must be
-# built before a refusal check, or the check runs the clean binary and proves nothing.
+# Rebuilds the pure compiler from the sources as they are now, then requires it to refuse the fixture with its
+# expected message. A mutation of compiler source must be built before a refusal check, or the check runs the clean
+# binary and proves nothing.
 check_refusal_rebuilt() {
-  local fixture="$1" phrase="$2"
   if ! rebuild_mutated_compile; then
     set_why "the mutated compiler did not build"
     return 2
   fi
-  check_refusal "$fixture" "$phrase"
+  check_refusal "$1"
 }
 
-# A mutation of a compiler source leaves .build/iyi-compile built from the mutated
-# source, so rebuild it from the restored source before any later check uses it.
+# A mutation of a compiler source leaves the tool built from the mutated source, so rebuild it from the restored
+# source before any later check uses it.
 rebuild_clean_compile() {
   rm -f "$COMPILE"
-  if ! make -C "$REPO" "${MAKE_ARGS[@]}" iyi-compile > "$WORK/clean_compiler.build.log" 2>&1; then
+  if ! build_tool clean_compiler; then
     echo "  ERROR: could not rebuild the clean compiler after a mutation"
     cat "$WORK/clean_compiler.build.log"
     status=1
@@ -727,7 +640,6 @@ mutate_compiler_source() {
 # The clean compiler must pass every check a mutation below relies on, or a
 # failure under mutation would be caught for the wrong reason.
 clean_must_pass() {
-  :
   local label="$1"
   shift
   rm -f "$WORK/why"
@@ -741,49 +653,20 @@ clean_must_pass() {
 }
 
 baseline_ok=1
-if ! "$COMPILE" --emit-obj "$WORK_NATIVE/mut_other.o" "$REPO_NATIVE/bench/fixtures/compile_exit.iyi" > "$WORK/mut_other.log" 2>&1 || [ ! -s "$WORK/mut_other.o" ]; then
-  echo "  ERROR: could not prepare the alternate linker object"
-  cat "$WORK/mut_other.log"
-  baseline_ok=0
-  status=1
-fi
 clean_must_pass "compile_arith expects 26" check_compile_rc "$REPO/bench/fixtures/compile_arith.iyi" 26
 clean_must_pass "compile_top_level expects 42" check_compile_rc "$REPO/bench/fixtures/compile_top_level.iyi" 42
-clean_must_pass "compile_no_top_level expects 0" check_compile_rc "$REPO/bench/fixtures/compile_no_top_level.iyi" 0
 clean_must_pass "compile_search expects 11 under the search roots" check_search_rc "$REPO/bench/fixtures/compile_search.iyi" 11
 clean_must_pass "compile_order prints the shipped order" check_compiler_stdout "$REPO/bench/fixtures/compile_order.iyi" "$WORK/out_cr_compile_order.txt"
 clean_must_pass "compile_resolve_order expects 20 under the load order" check_compile_rc "$REPO/bench/fixtures/compile_resolve_order.iyi" 20
-clean_must_pass "compile_ivar_infer expects 12" check_compile_rc "$REPO/bench/fixtures/compile_ivar_infer.iyi" 12
 clean_must_pass "compile_diamond expects 52" check_compile_rc "$REPO/bench/fixtures/compile_diamond.iyi" 52
 clean_must_pass "fixture arithmetic expects 26" check_fixture_rc "$REPO/bench/fixtures/compile_arith.iyi" 26
 clean_must_pass "stdout fixture matches hosted" check_stdout_parity "$REPO/bench/fixtures/compile_stdout.iyi" "$WORK/oracle_stdout.txt"
-clean_must_pass "object emission honors its path" check_object_path
-clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_rescue_refused.iyi" "iyi has no exceptions to rescue"
-clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi" "undefined method 'raise' for top-level"
-clean_must_pass "untyped ivar refusal" check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_untyped_refused.iyi" "instance variable @v has no type the port can read"
+clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_rescue_refused.iyi"
+clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iyi"
+clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi"
+clean_must_pass "a require in a macro branch that also holds code runs where hosted runs it" check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_mixed.iyi" "$WORK/out_cr_compile_require_macro_mixed.txt"
 
 if [ "$baseline_ok" -eq 1 ]; then
-
-if [ "$HOST_OS" = windows ]; then
-  # Windows embeds the object directly instead of using a shell placeholder.
-  mutate_compiler_source "linker is given the wrong object" \
-    "$LLVM_BACKEND_SRC" \
-    'link_result = Linker.linker_command(plat_target, [obj_path], request.output_filename, lib_flags: runtime_libs)' \
-    'link_result = Linker.linker_command(plat_target, ["'"$WORK_NATIVE"'/mut_other.o"], request.output_filename, lib_flags: runtime_libs)' \
-    -- check_compile_rc "$REPO/bench/fixtures/compile_arith.iyi" 26
-else
-  mutate_compiler_source "corrupt linker placeholder substitution" \
-    "$LLVM_BACKEND_SRC" \
-    'final_cmd = Compiler.substitute_placeholder(cmd_template, "\"${@}\"", quoted_objs)' \
-    'final_cmd = Compiler.substitute_placeholder(cmd_template, "\"${@}\"", Linker.quote_posix("'"$WORK_NATIVE"'/mut_other.o"))' \
-    -- check_compile_rc "$REPO/bench/fixtures/compile_arith.iyi" 26
-fi
-
-mutate_compiler_source "corrupt object file output path" \
-  "$COMPILER_SRC" \
-  'obj_path = @config.obj_output_filename || (@config.output_filename + ".o")' \
-  'obj_path = @config.output_filename + ".o"' \
-  -- check_object_path
 
 prove_mutation "corrupt arithmetic operation in test fixture" \
   "$REPO/bench/fixtures/compile_arith.iyi" \
@@ -842,12 +725,15 @@ mutate_compiler_source "the imported modules run after the entry's code" \
   '    while cut < nodes.size' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_late.iyi" "$WORK/out_cr_compile_require_late.txt"
 
-# A require inside a top-level `{% if %}` or `{% else %}` runs where it is written: compile_require_macro_if prints
-# arbsZ. Putting the expanded branch's requires first runs s and r before a.
+# A require inside a top-level `{% if %}` or `{% else %}` runs where it is written (compile_require_macro_if prints
+# arbsZ, as hosted). The typed pipeline's declarations pass splices the branch in place before the units are sorted, so
+# the branch's requires are placed as written ones are (the codegen-era placement of a branch's requires in
+# Compiler.extract_declarations was dead under the typed pipeline and went with it). Putting them first runs s and r
+# before a.
 mutate_compiler_source "a require in a top-level {% if %} runs before the code written above it" \
   "$COMPILER_SRC" \
-  '            written.each { |e| top_level << e if e.is_a?(Require) }' \
-  '            written.each { |e| top_level.unshift(e) if e.is_a?(Require) }' \
+  '      top_level << node if marks' \
+  '      top_level.unshift(node) if marks' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_if.iyi" "$WORK/out_cr_compile_require_macro_if.txt"
 
 # Hosted keys a loaded file by its expanded path: keying it by its collapsed spelling alone loads compile_cwd_spelling's
@@ -882,33 +768,35 @@ mutate_compiler_source "a required file with no place for its code is not refuse
   '          if false' \
   -- check_require_body_refused
 
-
-# A macro branch's requires are placed only when the branch holds nothing else: placing compile_require_macro_mixed's
-# compiles it to arZ, its branch's 1 and 2 dropped, instead of refusing r by name.
-check_require_macro_mixed_refused() {
+# A file first required in a body has no place, a later top-level require of it included: placing compile_require_again's
+# r at its second require compiles both fixtures to abrZ instead of refusing r by name. Caught only when both see it.
+check_require_again_refused() {
   if ! rebuild_mutated_compile; then
     set_why "the mutated compiler did not build"
     return 2
   fi
-  require_macro_mixed_refused && return 0
-  set_why "compile_require_macro_mixed_refused is not refused by name"
+  require_again_refused class && { set_why "compile_require_again_class_refused is still refused by name"; return 0; }
+  require_again_refused module && { set_why "compile_require_again_module_refused is still refused by name"; return 0; }
+  set_why "compile_require_again_class_refused and compile_require_again_module_refused are not refused by name"
   return 1
 }
-mutate_compiler_source "a require in a macro branch that also holds code is placed" \
-  "$COMPILER_SRC" \
-  '          if written.all? { |e| e.is_a?(Require) || e.is_a?(Nop) }' \
-  '          if true' \
-  -- check_require_macro_mixed_refused
-
-# The load order decides which of two reopened definitions of one method runs: the later
-# import wins. Reversing the load order (@order) makes the earlier import win, so the
-# program exits 10 instead of 20. This fixture is what sees the order: a loader that
-# reverses the load order is caught here. Before the initialiser-order change, the
-# mutation was caught by compile_diamond; no fixture there depends on declaration order.
-mutate_compiler_source "wrong resolver resolution order" \
+mutate_compiler_source "a file first required in a body runs at a later top-level require" \
   "$LOADER_SRC" \
-  '@order << clean_fn' \
-  '@order = [clean_fn] + @order' \
+  '          unless placed.has_key?(fn) || imported.has_key?(fn) || info.body_loads.has_key?(node.as(Require).string)' \
+  '          unless placed.has_key?(fn) || imported.has_key?(fn)' \
+  -- check_require_again_refused
+
+# The later of two reopened definitions of one method runs (compile_resolve_order exits 20, as hosted): the
+# declarations pass loads the imports where they are written and the later def replaces the earlier. Keeping the
+# earlier one runs 10. (The loader's @order does not decide this in the typed pipeline: it only lists the units. The
+# old "wrong resolver resolution order" mutation, loader.iyi `@order << clean_fn` to `@order = [clean_fn] + @order`,
+# was measured at fdb115908 on Linux: compile_resolve_order still exits 20, compile_order, compile_diamond,
+# compile_arith and compile_top_level run as before, and compile_require_order is refused at load, which a check
+# counts as an invalid mutant; it is not decisive, so it is not kept.)
+mutate_compiler_source "a reopened method keeps its earlier definition" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          l[i] = a_def' \
+  '          l[i] = old' \
   -- check_compile_rc "$REPO/bench/fixtures/compile_resolve_order.iyi" 20
 
 mutate_compiler_source "missed import in resolver" \
@@ -917,25 +805,12 @@ mutate_compiler_source "missed import in resolver" \
   '# resolve_file(clean_res, clean_fn)' \
   -- check_compile_rc "$REPO/bench/fixtures/compile_diamond.iyi" 52
 
-mutate_compiler_source "entry point wrapper drops top-level side effects" \
-  "$CODEGEN_SRC" \
-  'init_stmts = top_level_stmts.empty? ? [Nop.new] of ASTNode : top_level_stmts' \
-  'init_stmts = [Nop.new] of ASTNode' \
-  -- check_compile_rc "$REPO/bench/fixtures/compile_top_level.iyi" 42
-
-mutate_compiler_source "pipeline drops top-level statements" \
+# Each unit's top-level code is what the program runs: dropping it leaves compile_top_level's exit status at 0.
+mutate_compiler_source "the declarations phase drops a unit's top-level code" \
   "$COMPILER_SRC" \
-  'append_entry_point(funs, top_level)' \
-  'append_entry_point(funs, [Nop.new] of ASTNode)' \
+  '      runtime_by_unit[mod_info.filename] = runtime' \
+  '      runtime_by_unit[mod_info.filename] = [] of ASTNode' \
   -- check_compile_rc "$REPO/bench/fixtures/compile_top_level.iyi" 42
-
-mutate_compiler_source "default entry point returns the wrong exit status" \
-  "$CODEGEN_SRC" \
-  'NumberLiteral.new("0", NumberKind::I32),
-      ] of ASTNode)' \
-  'NumberLiteral.new("1", NumberKind::I32),
-      ] of ASTNode)' \
-  -- check_compile_rc "$REPO/bench/fixtures/compile_no_top_level.iyi" 0
 
 # compile_raise.iyi left the parity set (see the note at the fixture list), so its
 # runtime mutations no longer have a run to be caught by. The rescue refusal is
@@ -944,24 +819,20 @@ prove_mutation "rescue refusal names ensure instead" \
   "$REPO/bench/fixtures/compile_rescue_refused.iyi" \
   'rescue' \
   'ensure' \
-  -- check_refusal "$REPO/bench/fixtures/compile_rescue_refused.iyi" "iyi has no exceptions to rescue" || status=1
+  -- check_refusal "$REPO/bench/fixtures/compile_rescue_refused.iyi" || status=1
 
-# A store to an undeclared instance variable is refused by name. Replacing the refusal
-# with nothing drops the store; the refusal check must notice the compiler now accepts
-# the program.
-mutate_compiler_source "undeclared instance variable store dropped" \
-  "$CODEGEN_SRC" \
-  '            refuse_undeclared_ivar(node.target.as(InstanceVar))' \
-  '            nil' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_untyped_refused.iyi" "instance variable @v has no type the port can read" || status=1
+# The rescue and ensure refusals are the oracle's sentences: a changed word must fail the refusal check.
+mutate_compiler_source "corrupt the rescue refusal message" \
+  "$HANDLERS_SRC" \
+  '"iyi has no exceptions to rescue: an error' \
+  '"iyi has no exceptions to catch: an error' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_rescue_refused.iyi"
 
-# Inference declares nothing: the typed fixture then has undeclared stores and is refused,
-# so its exit code (12) is never reached.
-mutate_compiler_source "ivar inference declares nothing" \
-  "$CODEGEN_SRC" \
-  '    info.add_field(name, guesses[name]) unless unresolved.includes?(name)' \
-  '    nil' \
-  -- check_compile_rc "$REPO/bench/fixtures/compile_ivar_infer.iyi" 12 || status=1
+mutate_compiler_source "corrupt the ensure refusal message" \
+  "$HANDLERS_SRC" \
+  '"iyi has no `ensure`: a panic' \
+  '"iyi has no ensure: a panic' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/cg_raise.iyi"
 
 # The refusal of an explicit raise: renaming the raise makes the refused message
 # change, so the refusal check must notice.
@@ -969,7 +840,7 @@ prove_mutation "explicit raise refusal names the wrong method" \
   "$REPO/bench/fixtures/compile_raise_norescue.iyi" \
   'raise E.new' \
   'raisx E.new' \
-  -- check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi" "undefined method 'raise' for top-level" || status=1
+  -- check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi" || status=1
 
 # A stdout difference must fail the stdout parity. The shipped compiler's stdout
 # for the unmutated fixture is the oracle; the mutation prints a different letter.

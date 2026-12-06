@@ -1,0 +1,23 @@
+# A heredoc in macro text is read as a string (hosted lexer.cr 2059-2066, 2133-2137): its body's words are not
+# keywords and its quotes open nothing, so `it's` and `end` below are text. A heredoc ending a def in a `macro`
+# body, and one in a top-level `{% if %}`, both expand and run as hosted runs them.
+macro make_note
+  def note : String
+    <<-TXT
+    it's the end
+    TXT
+  end
+end
+
+make_note
+
+{% if true %}
+  def other_note : String
+    <<-TXT
+    don't stop at the end
+    TXT
+  end
+{% end %}
+
+puts note
+puts other_note

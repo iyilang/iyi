@@ -1,0 +1,17 @@
+# A class method declared above a `Foo.mac` statement and a macro of its name in a reopening of the class below it:
+# the top-level pass finds the def and no macro there (hosted types.cr:650-655, `DefInMacroLookup`), so it expands
+# nothing, and the main pass finds the macro. Outside a def and a block that is a macro defined after the call
+# (hosted semantic_visitor.cr:2117-2122): "macro 'mac' must be defined before this point but is defined later".
+class Foo
+  def self.mac
+    2
+  end
+end
+
+Foo.mac
+
+class Foo
+  macro mac
+    1
+  end
+end

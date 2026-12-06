@@ -1,0 +1,56 @@
+# A String-returning class method of Base reading `@type` in a macro, called on a Base+.class value an `if` picks. Hosted
+# copies the def onto Kid's and Own's metaclasses (method_lookup.cr 526-569), so the names are "Base", "Kid" and "Own" (the
+# default prelude prints `Base Kid Own`). Each name gives its bytesize, or 5 when it starts with 'O': 4, 3, 5, so the marks
+# are 435 & 255 = 179. Without the copy every name is "Base": 444 & 255 = 188 (bench/selfhost_pipeline_exercise.sh, 4k).
+@[Unsafe("reads the name's object fields and calls C exit to report them")]
+class String
+  def bytesize : Int32
+    value = @bytesize
+    value
+  end
+
+  def to_unsafe : UInt8*
+    pointerof(@c)
+  end
+end
+
+struct Pointer(T)
+  # The `pointer_get` primitive, under a name the library does not have.
+  @[Primitive(:pointer_get)]
+  def get : T
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Base
+  def self.make : String
+    {{ @type.name.stringify }}
+  end
+end
+
+class Kid < Base
+end
+
+class Own < Base
+end
+
+marks = 0
+i = 0
+while i < 3
+  klass = if i == 0
+            Base
+          elsif i == 1
+            Kid
+          else
+            Own
+          end
+  name = klass.make
+  code = name.bytesize
+  code = 5 if name.to_unsafe.get == 79_u8
+  marks = marks &* 10 &+ code
+  i = i &+ 1
+end
+LibC.exit(marks & 255)

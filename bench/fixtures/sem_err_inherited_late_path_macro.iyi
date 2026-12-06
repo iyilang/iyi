@@ -1,0 +1,20 @@
+# A `Sub.mac` statement whose macro is its parent's, declared in a reopening of the parent below the statement: Sub's
+# metaclass has no def of the name to stop the climb (hosted types.cr:641-667), so the main pass finds Base's macro,
+# which the top-level pass did not expand there, and refuses the statement (hosted semantic_visitor.cr:2117-2122)
+# with "macro 'mac' must be defined before this point but is defined later".
+class Base
+  def self.mac
+    2
+  end
+end
+
+class Sub < Base
+end
+
+Sub.mac
+
+class Base
+  macro mac
+    1
+  end
+end

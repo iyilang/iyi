@@ -3,6 +3,7 @@ module compiler/macros/interpreter
 
 import compiler/syntax/ast::{ASTNode, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
 import compiler/syntax/token::{NumberKind}
+import compiler/semantic/math_interpreter::{MathInterpreter}
 import compiler/foundation/location::{Location, LocMark}
 import compiler/macros/ast::{MacroId, TypeNode}
 import compiler/macros/type_facts::{MacroTypeFacts}
@@ -39,6 +40,9 @@ pub class MacroFreeBinding
   property kind : String
   property members : Array(String)
   property splat : Bool
+  # Per member of a tuple or union binding: the facts that let `<=` ask the member type
+  # (macro_bindings.iyi keyed_binding). Empty when the caller keyed none.
+  property member_facts : Array(MacroTypeFacts) = [] of MacroTypeFacts
 
   def initialize(@name : String, @printed : String, @kind : String, @members : Array(String), @splat : Bool)
   end
@@ -118,7 +122,9 @@ pub class MacroInterpreter
       elems = [] of ASTNode
       i = 0
       while i < binding.members.size
-        elems << TypeNode.new(binding.members[i])
+        member = TypeNode.new(binding.members[i])
+        member.facts = binding.member_facts[i]?
+        elems << member
         i = i + 1
       end
       return TupleLiteral.new(elems)
@@ -138,7 +144,9 @@ pub class MacroInterpreter
       return NamedTupleLiteral.new(entries)
     end
     sized = binding.kind == "tuple" || binding.kind == "named_tuple"
-    TypeNode.new(binding.printed, binding.members, sized)
+    node = TypeNode.new(binding.printed, binding.members, sized)
+    node.member_facts = binding.member_facts
+    node
   end
 
   # ArrayLiteral#find, hosted methods.cr:3357-3369. The block runs here because
@@ -222,13 +230,14 @@ pub class MacroInterpreter
       end
       first = range.from
       last = range.to
-      if first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral)
+      if first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral) && (float = range_float_message(first.as(NumberLiteral)))
+        fail_at(call, float)
+      elsif first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral)
         current = MacroMethods.eval_int(first)
-        finish = MacroMethods.eval_int(last)
-        kind = first.as(NumberLiteral).kind
-        while current < finish || (current == finish && !range.exclusive)
+        kind = range_walk_kind(first.as(NumberLiteral), last.as(NumberLiteral))
+        limit = range_walk_limit(last.as(NumberLiteral), range.exclusive)
+        while current < limit
           elements << NumberLiteral.new(current.to_s, kind)
-          break if current == finish
           current = current + 1
         end
       elsif first.is_a?(CharLiteral) && last.is_a?(CharLiteral)
@@ -718,6 +727,12 @@ pub class MacroInterpreter
       if val = @vars[v.name]?
         return val
       end
+      # The parser reads a bare `skip_file` (`{% skip_file %}`, `{% skip_file unless ... %}`) as a variable; hosted
+      # calls the macro method (macros.cr `def skip_file`).
+      if v.name == "skip_file"
+        @skipped = true
+        return Nop.new
+      end
       fail_at(v, "undefined macro variable '#{v.name}'")
       return Nop.new
     end
@@ -1027,6 +1042,44 @@ pub class MacroInterpreter
     "range begin and end must be both NumberLiteral or both CharLiteral, not #{MacroMethods.node_class_name(first)}..#{MacroMethods.node_class_name(last)}"
   end
 
+  # Hosted interpret_to_range(from : NumberLiteral, to : NumberLiteral), methods.cr:1710-1715: the walk steps from
+  # the begin, and a float has no next value, so a float begin is refused (a float end only bounds the walk). The
+  # ends' kinds are matched first, and that never turns a float begin into an integer.
+  def range_float_message(first : NumberLiteral) : String?
+    kind = first.kind
+    return nil unless kind == NumberKind::F32 || kind == NumberKind::F64
+    "a macro range steps from an integer, and #{first} is a float"
+  end
+
+  # Hosted interpret_to_range (methods.cr:1703-1709) matches the ends' kinds before the walk: an integer end that fits
+  # the begin's kind is read in it, or else a begin that fits the end's kind is read in the end's, which the walk then
+  # yields (`250_u8..257` walks Int32s).
+  def range_walk_kind(first : NumberLiteral, last : NumberLiteral) : NumberKind
+    return first.kind if first.kind == last.kind || integer_in?(last, first.kind)
+    integer_in?(first, last.kind) ? last.kind : first.kind
+  end
+
+  # Hosted NumberLiteral#integer_in? (methods.cr:867-883): whether an integer literal's value fits *kind*; never for a
+  # float literal or a float kind.
+  def integer_in?(literal : NumberLiteral, kind : NumberKind) : Bool
+    return false if literal.kind.float? || kind.float?
+    text = literal.value
+    negative = text.starts_with?("-")
+    magnitude = (negative ? text[1, text.size - 1] : text).to_u64?
+    return false unless magnitude
+    MathInterpreter.literal_fits(kind, negative, magnitude.to_u128)
+  end
+
+  # The first integer the walk of an integer-begun range stops at. Hosted steps the begin by `succ` while it is below
+  # the end (`<=>` by to_number), then yields it once more when inclusive and it `==` the end, which compares kinds
+  # too. A float end is never `==` an integer, so it bounds the walk alike either way: `1..2.5` is 1, 2; `1..2.0` and
+  # `1...2.0` are 1; `0..0.0` is nothing.
+  def range_walk_limit(last : NumberLiteral, exclusive : Bool) : Int64
+    return last.value.to_f.ceil.to_i64 if last.kind.float?
+    finish = MacroMethods.eval_int(last)
+    exclusive ? finish : finish + 1
+  end
+
   # The node kinds hosted MacroInterpreter has a visit for (interpreter.cr: every `def visit(node : ...)`
   # but the ASTNode fallback).
   EXECUTABLE_CODE_KINDS    = ["Expressions", "MacroExpression", "MacroLiteral", "MacroVerbatim", "Var", "StringInterpolation"]
@@ -1177,16 +1230,32 @@ pub class MacroInterpreter
         fail_at(Nop.new, range_kinds_message(first, last))
         return Nop.new
       end
-      from_v = MacroMethods.eval_int(rng.from)
-      to_v = MacroMethods.eval_int(rng.to)
-      limit = rng.exclusive ? to_v : to_v + 1
-      curr = from_v
+      if first.is_a?(NumberLiteral) && (float = range_float_message(first.as(NumberLiteral)))
+        fail_at(Nop.new, float)
+        return Nop.new
+      end
+      # Hosted's walk (Range#each) yields the begin and its successors: numbers of the begin's kind, or chars.
       idx = 0
-      while curr < limit
-        firsts << NumberLiteral.new(curr.to_s, NumberKind::I32)
-        seconds << NumberLiteral.new(idx.to_s, NumberKind::I32)
-        curr = curr + 1
-        idx = idx + 1
+      if first.is_a?(CharLiteral)
+        curr = first.as(CharLiteral).value.ord
+        stop = last.as(CharLiteral).value.ord
+        stop = stop + 1 unless rng.exclusive
+        while curr < stop
+          firsts << CharLiteral.new(curr.chr)
+          seconds << NumberLiteral.new(idx.to_s, NumberKind::I32)
+          curr = curr + 1
+          idx = idx + 1
+        end
+      else
+        current = MacroMethods.eval_int(first)
+        kind = range_walk_kind(first.as(NumberLiteral), last.as(NumberLiteral))
+        limit = range_walk_limit(last.as(NumberLiteral), rng.exclusive)
+        while current < limit
+          firsts << NumberLiteral.new(current.to_s, kind)
+          seconds << NumberLiteral.new(idx.to_s, NumberKind::I32)
+          current = current + 1
+          idx = idx + 1
+        end
       end
       run_for_body(mf, firsts, seconds, thirds)
     else

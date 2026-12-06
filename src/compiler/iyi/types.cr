@@ -1271,7 +1271,7 @@ module Iyi
         if class_var
           var = MetaTypeVar.new(name, class_var.type)
           var.owner = self
-          var.thread_local = class_var.thread_local?
+          var.iyi_copy_of = class_var
           var.initializer = class_var.initializer
           # iyi: and the value as it was written, for the same reason the line
           # above carries the node. A subclass's copy of an inherited class
@@ -3895,7 +3895,7 @@ module Iyi
       if class_var
         var = MetaTypeVar.new(name, class_var.type)
         var.owner = self
-        var.thread_local = class_var.thread_local?
+        var.iyi_copy_of = class_var
         var.initializer = class_var.initializer
         var.bind_to(class_var)
         self.class_vars[name] = var
@@ -3973,7 +3973,7 @@ module Iyi
       if class_var
         var = MetaTypeVar.new(name, class_var.type)
         var.owner = self
-        var.thread_local = class_var.thread_local?
+        var.iyi_copy_of = class_var
         var.initializer = class_var.initializer
         var.bind_to(class_var)
         self.class_vars[name] = var

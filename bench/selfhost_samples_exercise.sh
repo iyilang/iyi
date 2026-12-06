@@ -312,6 +312,101 @@ else
   status=1
 fi
 
+# x86_64 Linux: bench/fixtures/calls_c_threads.iyi calls C from parallel tasks and from a thread it starts. The hosted
+# build sees a C call outside the prelude, so its threads are libc's (`pthread_create`, IyiThread.program_calls_c?).
+# Stage one's executable links no libc: its C is the C subset (native/rt/libc_linux_x86_64.ir), which keeps no
+# per-thread state, and its threads are raw clones (lower.iyi codegen_branch). The two must run the same.
+# check_calls_c_threads STAGE TAG returns 0 when they do, and 1 with a `decisive:` line when they do not.
+check_calls_c_threads() {
+  local stage="$1" tag="$2" hosted="$WORK/bin/$2-hosted$EXE" built="$WORK/bin/$2-stage1$EXE" outcome
+  local fixture="$REPO_NATIVE/bench/fixtures/calls_c_threads.iyi"
+  rm -f "$hosted" "$built"
+  if ! "$IYI" build -o "$(native_path "$hosted")" "$fixture" > "$WORK/$tag-hosted.build" 2>&1 || [ ! -f "$hosted" ]; then
+    echo "the hosted compiler did not build the fixture: $(first_diagnostic "$WORK/$tag-hosted.build")"
+    return 2
+  fi
+  if ! LC_ALL=C grep -aq pthread_create "$hosted"; then
+    echo "the hosted build does not start its threads through libc, so the fixture proves nothing"
+    return 2
+  fi
+  if ! "$stage" build -o "$(native_path "$built")" "$fixture" > "$WORK/$tag-stage1.build" 2>&1 || [ ! -f "$built" ]; then
+    echo "decisive: stage one did not build the fixture: $(first_diagnostic "$WORK/$tag-stage1.build")"
+    return 1
+  fi
+  outcome="$(run_pair "$hosted" "$built" "$tag")" || outcome=$'error\truntime comparison failed'
+  case "$outcome" in
+    same*) return 0 ;;
+    different*)
+      echo "decisive: stage one's build prints [$("$built" 2>&1 | head -n 1)], the hosted build [$("$hosted" 2>&1 | head -n 1)]: ${outcome#*$'\t'}"
+      return 1 ;;
+    *) echo "the comparison did not run: ${outcome#*$'\t'}"; return 2 ;;
+  esac
+}
+echo
+echo '== 3c. A program that calls C from threads'
+if [ "$HOST_ID" != linux-x86_64 ]; then
+  host_limited 'calls_c_threads: the C subset and its raw-clone threads exist on x86_64 Linux only'
+elif check_calls_c_threads "$STAGE1" calls-c-threads > "$WORK/calls-c-threads.log"; then
+  echo "  same: stage one's raw-clone threads run the C subset as the hosted build's libc threads run glibc"
+else
+  echo '  FAIL: a program that calls C from threads'
+  sed 's/^/    /' "$WORK/calls-c-threads.log"
+  status=1
+fi
+
+# bench/fixtures/tls_inherited_threads.iyi: a subclass's copy of a @[ThreadLocal] class variable, made by a fully typed
+# def before the typer reaches the annotation, is thread-local as its origin is, and a subclass's own redeclaration
+# without the annotation is shared: the hosted build prints the thread-local reading (a started thread sees the copy's
+# initial 5). bench/fixtures/tls_lazy_threads.iyi: a lazily initialised thread-local class variable (a subclass's copy,
+# a class's own variable read before its declaration in the class body, and one a def reads before a reopened class
+# body at the end of the file declares it) is initialised again on a started thread, its flag being thread-local too:
+# the hosted build prints the thread's own values (45, 46, 47), not 0. Stage one's build must print the same lines.
+check_tls_threads() {
+  local stage="$1" tag="$2" hosted="$WORK/bin/$2-hosted$EXE" built="$WORK/bin/$2-stage1$EXE" outcome
+  local fixture="$REPO_NATIVE/bench/fixtures/$3.iyi" expected="$4"
+  rm -f "$hosted" "$built"
+  if ! "$IYI" build -o "$(native_path "$hosted")" "$fixture" > "$WORK/$tag-hosted.build" 2>&1 || [ ! -f "$hosted" ]; then
+    echo "the hosted compiler did not build the fixture: $(first_diagnostic "$WORK/$tag-hosted.build")"
+    return 2
+  fi
+  if ! "$hosted" 2>&1 | tr -d '\r' | grep -Fxq "$expected"; then
+    echo "the hosted build does not print [$expected], so the fixture proves nothing: [$("$hosted" 2>&1 | sed -n 2p)]"
+    return 2
+  fi
+  if ! "$stage" build -o "$(native_path "$built")" "$fixture" > "$WORK/$tag-stage1.build" 2>&1 || [ ! -f "$built" ]; then
+    echo "decisive: stage one did not build the fixture: $(first_diagnostic "$WORK/$tag-stage1.build")"
+    return 1
+  fi
+  outcome="$(run_pair "$hosted" "$built" "$tag")" || outcome=$'error\truntime comparison failed'
+  case "$outcome" in
+    same*) return 0 ;;
+    different*)
+      echo "decisive: stage one's build prints [$("$built" 2>&1 | tr '\n' '|')], the hosted build [$("$hosted" 2>&1 | tr '\n' '|')]: ${outcome#*$'\t'}"
+      return 1 ;;
+    *) echo "the comparison did not run: ${outcome#*$'\t'}"; return 2 ;;
+  esac
+}
+echo
+echo '== 3d. Thread-local class variables, inherited and lazily initialised, on a started thread'
+if [ "$HOST_ID" != linux-x86_64 ]; then
+  host_limited 'tls_inherited_threads, tls_lazy_threads: stage one builds a threaded prelude program on x86_64 Linux only here; lower_globals compares the IR on every host'
+else
+  if check_tls_threads "$STAGE1" tls-inherited tls_inherited_threads 'thread: base=5 sub=5 own=80' > "$WORK/tls-inherited.log"; then
+    echo "  same: a subclass's copy of a thread-local class variable is thread-local in both builds"
+  else
+    echo '  FAIL: an inherited thread-local class variable'
+    sed 's/^/    /' "$WORK/tls-inherited.log"
+    status=1
+  fi
+  if check_tls_threads "$STAGE1" tls-lazy tls_lazy_threads 'thread: sub=45 early=46 late=47' > "$WORK/tls-lazy.log"; then
+    echo "  same: a lazily initialised thread-local class variable is initialised again on a started thread in both builds"
+  else
+    echo '  FAIL: a lazily initialised thread-local class variable'
+    sed 's/^/    /' "$WORK/tls-lazy.log"
+    status=1
+  fi
+fi
+
 # Exercise the real floor comparison on temporary floors and measured rows.
 echo
 echo '== 4. Temporary floor controls'
@@ -462,22 +557,64 @@ mutation_refuses_hello() {
   cat "$WORK/target-check.log"
   return 2
 }
+# The answer yes for every program, as hosted gives it to a program that calls C: hello is refused, and so is the
+# program that calls C from threads (3c), each by a C name of the libc thread start, which an x86_64 Linux program
+# built here cannot link. Run against the mutant mutation_refuses_hello built.
+mutation_refuses_hello_and_calls_c() {
+  local rc=0
+  mutation_refuses_hello 'Error: link: undefined symbol pthread_attr_init, referenced from object 1' || rc=$?
+  [ "$rc" -eq 1 ] || return "$rc"
+  rc=0
+  check_calls_c_threads "$WORK/target-stage1$EXE" target-calls-c > "$WORK/target-calls-c.log" || rc=$?
+  if [ "$rc" -eq 1 ] && grep -q '^decisive: stage one did not build the fixture: Error: link: undefined symbol pthread_' "$WORK/target-calls-c.log"; then
+    cat "$WORK/target-calls-c.log"
+    return 1
+  fi
+  echo "the program that calls C from threads was not refused by a libc thread function (exit $rc)"
+  cat "$WORK/target-calls-c.log"
+  [ "$rc" -eq 0 ] && return 0
+  return 2
+}
+# A thread-local class variable's initialised flag declared as a plain global: the started thread finds the flag set
+# by the main thread, skips its own initialiser and reads its zero slot (3d, tls_lazy_threads).
+mutation_tls_flag_shared() {
+  local mutant="$WORK/tls-flag-stage1$EXE" rc=0
+  if ! "$IYI" build -o "$(native_path "$mutant")" "$REPO_NATIVE/src/compiler/stage1.iyi" > "$WORK/tls-flag-build.log" 2>&1; then
+    echo 'mutant did not compile; this proves nothing'
+    cat "$WORK/tls-flag-build.log"
+    return 2
+  fi
+  check_tls_threads "$mutant" tls-flag tls_lazy_threads 'thread: sub=45 early=46 late=47' > "$WORK/tls-flag.log" || rc=$?
+  cat "$WORK/tls-flag.log"
+  if [ "$rc" -eq 1 ] && grep -Fq '|thread: sub=0 early=0 late=0|' "$WORK/tls-flag.log"; then
+    return 1
+  fi
+  [ "$rc" -eq 0 ] && return 0
+  return 2
+}
 if [ "$HOST_ID" != linux-x86_64 ]; then
   host_limited 'mutation: IyiThread.program_calls_c? answers yes: its detector builds an x86_64 Linux program'
   host_limited 'mutation: a thread-local class variable on x86_64 Linux is refused as on other Linux targets: its detector builds an x86_64 Linux program'
+  host_limited "mutation: a thread-local class variable's initialised flag is a plain global: its detector builds an x86_64 Linux program"
 else
   if ! prove_mutation 'IyiThread.program_calls_c? answers yes, so the runtime calls libc for its threads' "$REPO/src/compiler/lower/lower.iyi" \
-    '    # count of C calls outside the prelude (Program#iyi_calls_c?) is not ported, and nothing here needs it.
+    '    # could not link (bench/fixtures/calls_c_threads.iyi, lower/NEEDS.md). Darwin and Windows never ask.
     codegen_folded_branch(low, node, else_node)' \
-    '    # count of C calls outside the prelude (Program#iyi_calls_c?) is not ported, and nothing here needs it.
+    '    # could not link (bench/fixtures/calls_c_threads.iyi, lower/NEEDS.md). Darwin and Windows never ask.
     codegen_folded_branch(low, node, then_node)' \
-    -- mutation_refuses_hello 'Error: link: undefined symbol pthread_attr_init, referenced from object 1'; then
+    -- mutation_refuses_hello_and_calls_c; then
     status=1
   fi
   if ! prove_mutation 'a thread-local class variable on x86_64 Linux is refused as on other Linux targets' "$REPO/src/compiler/lower/class_var.iyi" \
     '  if low.module.target.linux? && low.module.target.architecture != "x86_64"' \
     '  if low.module.target.linux?' \
     -- mutation_refuses_hello 'iyi: panic: lower: thread-local class variable @@cache on Linux reads the thread pointer (hosted get_global, codegen.cr:1648), not ported yet'; then
+    status=1
+  fi
+  if ! prove_mutation "a thread-local class variable's initialised flag is a plain global" "$REPO/src/compiler/lower/class_var.iyi" \
+    '  f.tls = cvar_tls_model(low) if cvar.thread_local' \
+    '  f.tls = TlsModel::None' \
+    -- mutation_tls_flag_shared; then
     status=1
   fi
 fi

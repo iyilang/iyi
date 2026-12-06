@@ -2,7 +2,84 @@
 
 ## Unreleased
 
+### Removed
+
+- **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`
+  builds a source program through the typed pipeline by default, the
+  pipeline `iyi build` in the self-hosted compiler already used; the
+  prelude stays opt-in with `--prelude`. `--pipeline typed` is still
+  accepted, and `--pipeline codegen` is refused by name. The LLVM-backed
+  `iyi-compile` tool (`make iyi-compile`) is gone with it. The codegen
+  pipeline ran no prelude program and miscompiled some empty-prelude ones
+  (unsigned comparisons, `case`, checked arithmetic).
+
 ### Added
+
+- **The self-hosted compiler lowers checked multiplication of signed and
+  unsigned integers.** It follows the hosted compiler's overflow checks and
+  allows a negative result at the signed minimum; constant operands fold as
+  the hosted IR builder folds them, including 128-bit ones. The primitives
+  gate compares the emitted instructions with the hosted module and runs
+  mixed-sign products and overflow cases to fixed exit statuses (#300, with
+  jwaldrip's fixtures).
+
+- **An x86_64 Windows program the native backend builds may call the x86_64
+  Linux C subset's functions from ucrtbase.dll** (decided by the owner, 2026-12-05). The
+  own PE linker's import table (`src/compiler/native/link/pe_imports.iyi`)
+  lists `exit`, `malloc`, `calloc`, `realloc`, `free`, `putchar`, `puts`,
+  `strchr`, `memset`, `memcmp`, `abs` and `labs` under ucrtbase.dll, the C
+  runtime Windows ships, each measured as code in that DLL and not a
+  forwarder, so a program with no prelude that allocates, prints or exits
+  through C links and runs on Windows as on Linux, except that `labs` is
+  32-bit there (C `long` is 32 bits on Windows): a program that declares it
+  over `Int64` gets another answer for a value of 2³¹ or more, as its hosted
+  build does. `getpid` and `time`,
+  which ucrtbase exports only as `_getpid` and `_time64`, are still refused
+  at the link by name. With it 327 `@windows-x86_64` rows of
+  `bench/selfhost_pipeline.floor` rose from native to run-equal (409 of the
+  typed pipeline's 478 fixtures run equal on Windows), and every compile
+  fixture of `bench/selfhost_compile_exercise.sh` runs equal to the hosted
+  build there. A `--stub-refused` build's stub writes its message with
+  ucrtbase's `_write` on Windows, where there is no `write`.
+
+- **The self-hosted compiler runs its optimizer when a build asks for it.**
+  The passes of `src/compiler/ir/opt` were reached only by the `iyi-opt`
+  tool; `Compiler#compile` now runs a tier between the verifier and the back
+  end as a phase of its own, `opt`. `--release` and `-O3` name the release
+  tier, for `iyi-compile-native` and for `iyi build` (`-O 3` there), and
+  the `release` compile-time flag follows the hosted compiler's rule: it is
+  set at `-O 3` in a single module, which `--release` asks for, so `-O3`
+  alone leaves it unset and a later `-O0` clears it. On an IR input the tool
+  refuses both flags by name. A build
+  with no `-O` flag, and `-O0`, runs no pass and has no `opt` phase: the two
+  are byte-identical, and `bench/selfhost_fixed_point_exercise.sh` holds as
+  it was. `-O1`, `-O2`,
+  `-Os` and `-Oz` are refused by name in both. Measured
+  on macOS arm64, compiling the compiler's own source at `-O0`: the tool
+  built at the release tier takes 347 to 359 billion instructions, built
+  with no tier 752 billion, built by LLVM with `--release` 155 to 161
+  billion and by LLVM plain 854 billion. Three gates come with it. They
+  measure on macOS arm64, and the first measures everything but the
+  compiler's own release build on Linux x86_64 as well.
+  `bench/native_opt_pipeline_exercise.sh` holds the flags and the tool's
+  refusals, the IR at each flag (the compiler's release IR equals `iyi-opt
+  run release` on its unoptimized IR), the `release` flag, every sample
+  built plain and at `--release` (all 28 build at both and run the
+  same), and the release tier compiling the compiler twice to the same
+  bytes. `bench/native_release_exercise.sh` builds
+  ten programs with `--release` by LLVM and by the native back end under
+  each register allocator, and they print and exit the same; a wrong fold,
+  a store that leaves earlier loads valid and a wrong inverse of a signed
+  `<` in the optimizer each change what one prints. On every host stage one
+  builds for, `bench/selfhost_stage_one_exercise.sh` requires a tier's hello
+  not to be the plain one, and the `release` flag to follow the hosted rule.
+  `bench/native_speed_exercise.sh` times thirteen workloads against LLVM's
+  builds in the matched mode and holds fifteen instruction ratios in
+  `bench/native_speed.ceiling`, which may only fall, to within one percent.
+  With no optimizer pass the native build takes 0.68 to 0.94 times LLVM
+  `-O0`'s instructions; at `--release` 1.45 to 5.39 times LLVM `-O3`'s, and
+  77 times on `copy256`, a loop of pointer copies. The default tier stays
+  at none: making a tier the default is a later change.
 
 - **An x86_64 Linux program the native backend builds may call a small C
   subset, still with no libc** (decided by the owner, 2026-12-01).
@@ -839,7 +916,7 @@
   never takes is not lowered and the module is the hosted one. Fixture:
   `lower_case_exhaustive_dead`; a transitive dead-branch probe; broken
   copies in `bench/selfhost_semantic_exercise.sh` and
-  `bench/selfhost_lower_core_exercise.sh`.
+  `bench/selfhost_lower_core_1_exercise.sh` and `bench/selfhost_lower_core_2_exercise.sh`.
 
 - **A port pass that runs after the files are visited reads each name with
   the imports of the file that wrote it.** A `&.` block took no location, so
@@ -853,6 +930,12 @@
   (pipeline section 4h).
 
 ### Changed
+
+- **The body-typing checks run as three independently runnable gates.**
+  The second gate's checks and mutation proofs are split between parts 2
+  and 3, with the same shared setup and only part 1 writing the fixture
+  floors. The shard dealer also spreads gates that cannot fit alongside the
+  largest gate under its default memory budget.
 
 - **The AArch64 native backend folds addressing and drops the frame of a
   plain leaf (PR 283).** A load or store at a scaled register index is one
@@ -904,6 +987,30 @@
   call (`hazards.ir` run on x86_64 Linux, `native_regalloc/live_out_call.ir`
   on macOS arm64, both allocators).
 
+- **The shared linear register allocator builds its intervals from the set
+  bits of each liveness row.** `build_intervals` asked `bit?` of every
+  virtual register against every block's live-in and live-out, and in a
+  large function few of those bits are set. `extend_row` walks a row a word
+  at a time, skips a zero word and leaves a word at its highest set bit, and
+  `bool_row`, `bit_row` and `int_row` make their row at its size in one
+  allocation instead of growing it an element at a time. The allocator
+  decides nothing differently: the compiler's own source and every sample
+  compile to the same bytes as before, for x86_64 Linux and macOS arm64.
+  On macOS arm64 that compile takes 19.7 %
+  fewer instructions on the compile thread when the LLVM-built compiler does
+  it (108.23 to 86.94 billion) and 24.1 % fewer when the self-built one does
+  (566.45 to 429.82 billion); on x86_64 Linux it took about 7 to 11 % less
+  wall time. Broken copies hold the walk in
+  `bench/native_regalloc_exercise.sh`: one that numbers a later word's
+  registers wrongly is rejected by the spill table on every host, and one
+  that ends a value before the end of a block it is live out of runs a
+  fixture wrong on macOS arm64. A value live into a block laid out before
+  its definition, which the block never reads, now holds the live-in walk
+  and a word's highest bit: `native_regalloc/live_row_bits.iyi` (every
+  host) catches a copy that skips the live-in rows and one that drops bit
+  63, and `native_regalloc/live_in_backward.ir` runs wrong on macOS arm64
+  without the live-in rows.
+
 - **Whether a type holds a `Pointer` no longer depends on which type the
   unsafe check asks about first, and a spawn's reach of unsafe code is
   settled once per call-graph cycle.** `alias R = Array(R) |
@@ -915,21 +1022,21 @@
   whole reach for every spawn.
 
 - **The self-host gates run as nine shards on each host, the body-typing
-  gate is two, and the Windows shards start from one Linux job (#293,
+  gate is three, and the Windows shards start from one Linux job (#293,
   without its longer Linux limit).** `bench/selfhost_bodies_exercise.sh`
   took 2,810 s on GitHub's ubuntu-24.04 and about 85 minutes on its slower
   runners, which cancelled a Linux shard at its 90 minutes in three runs.
-  It is now `bench/selfhost_bodies_1_exercise.sh` (every fixture against
-  its floor, then the checks and mutation proofs before "a refused body
-  with declared return is cached") and `bench/selfhost_bodies_2_exercise.sh`
-  (the rest), which share `bench/lib/selfhost_bodies.sh`. Each of the old
-  gate's 109 mutation proofs, its 108 fixture floors and its 50 other checks
-  is made by exactly one half, and only the first writes
+  The original gate became `bench/selfhost_bodies_1_exercise.sh` (every
+  fixture against its floor, then the earlier checks and mutation proofs)
+  and `bench/selfhost_bodies_2_exercise.sh`. The latter's work is now split
+  between parts 2 and 3. They use `bench/lib/selfhost_bodies.sh`; each check
+  and proof runs in one part, and only part 1 writes
   `bench/selfhost_bodies.floor`.
   `bench/selfhost_gates.sh` deals nine shards, and the Linux, darwin and
-  Windows self-host jobs run nine each: by the weights the heaviest shard
-  holds 44 minutes of gates on Linux, 33 on darwin and 84 on Windows,
-  where eight held 48, 36 and 95. The Linux limit stays 90 minutes. The
+  Windows self-host jobs run nine each. The original nine-shard deal's
+  heaviest shards held 44 minutes of gates on Linux, 33 on darwin and 84 on
+  Windows by the weights then, where eight held 48, 36 and 95. The Linux
+  limit stays 90 minutes. Current weights are in `bench/selfhost_gates.weights`.
   Windows shards need a new `selfhost-ir-oracle` job, which builds the
   compiler and exports the Linux LLVM references `native_ir_exercise`
   reads, instead of all the Linux shards. The nine darwin jobs that build
@@ -937,6 +1044,43 @@
   and the siblings shards) run on GitHub's macos-15 unless the repository
   variable `DARWIN_DEBUG_JOBS_ON_MACS` is `true`. Each gate's verdict line
   carries its `seconds=`.
+
+- **The lowering core's gate runs as two gates.** A train3 Linux job was
+  canceled at its limit while `bench/selfhost_lower_core_exercise.sh` was
+  the only gate assigned to its second lane (run 47292162549, job
+  144903896586). The first part,
+  `bench/selfhost_lower_core_1_exercise.sh`, holds the fixture comparison,
+  the module floor and the earlier mutation checks. The second part,
+  `bench/selfhost_lower_core_2_exercise.sh`, holds the rest. They share
+  `bench/lib/selfhost_lower_core.sh`. The original 274 mutation call sites
+  remain in order, 121 in the first part and 153 in the second. Only the
+  first writes `bench/selfhost_lower_core_module.floor`. Each part's
+  scheduling weight is its seconds in a Linux job that ran it alone, 1,730
+  and 2,177 (jwaldrip/iyi run 47480333836); the one gate took 4,050 s at
+  train4's tip (run 47406214944). Run on Linux, the two parts report 122
+  and 155 caught mutations, the 277 the one gate reported there.
+
+- **The calls gate runs as two gates, and part 4 of the body-typing gate is
+  cut from part 1.** In #302's run 47488069430 two Linux shards each held
+  one gate on a lane, on runners 1.5 to 1.7 times slower than the medians:
+  `bench/selfhost_lower_calls_exercise.sh` took 4,645 s and
+  `bench/selfhost_bodies_1_exercise.sh` 4,317 s, and their jobs ended 553 s
+  and 887 s inside the 5,400 s limit. The calls gate is now
+  `bench/selfhost_lower_calls_1_exercise.sh` (every check before the
+  mutation proofs, then the proofs before "a class method through the bare
+  generic name names its scope without type variables") and
+  `bench/selfhost_lower_calls_2_exercise.sh` (the rest), which share
+  `bench/lib/selfhost_lower_calls.sh`; each builds the port driver and
+  compares every fixture with the hosted module, whose files its proofs
+  read. `bench/selfhost_bodies_4_exercise.sh` makes the checks and proofs
+  from "a recursive call targets the instance still being typed" on, which
+  were the end of part 1. Each of the calls gate's 171 proof call sites and
+  part 1's 71 is in exactly one part (86 and 85, 36 and 35); run on Linux
+  the parts report 87 and 85 caught mutations, the one gate's 172, and 36
+  and 35, part 1's 71. Dealt by the new
+  weights, that run's seconds would hold the slowest shard to 64 of 90
+  minutes on Linux (it was 81) and 89 of 150 on Windows (94); master
+  0977f4780's darwin seconds would hold it to 50 of 120.
 
 - **The Linux and Windows self-host shards run two gates at a time, within a
   memory limit (#296).** `SELFHOST_LANES=N` runs a shard's gates N at a time
@@ -1946,6 +2090,88 @@
 
 ### Fixed
 
+- **An inherited class variable's copy is thread-local exactly when its
+  origin is, and a lazily initialised thread-local is initialised on each
+  thread.** A subclass's copy of a `@[ThreadLocal]` class variable took the
+  annotation only if the hosted compiler reached the declaration before
+  anything named the copy: a fully typed def calling `Sub.value` earlier
+  in the file made `Sub`'s copy a plain global every thread shared. The
+  copy now follows its origin wherever it is named. In the self-hosted
+  compiler, the flag that records whether a thread-local class variable
+  with a computed initialiser has run was one global for every thread, so
+  a second thread skipped its own initialiser and read 0; the flag is now
+  thread-local, as the hosted compiler declares it.
+
+- **The self-hosted compiler reads the working directory as the hosted
+  one does.** Hosted joins a relative file name to `Dir.current`, which is
+  `PWD` when `PWD` is absolute and names the working directory; the port
+  read `getcwd`, which resolves a symbolic link. Built from a linked
+  directory, a file imported through an `IYI_PATH` entry spelled through
+  the link and required by a relative path was two files to the port, and
+  its top-level code ran twice. The loader's file keys, R-3's file names,
+  the file names in proc symbols and unsafe-code refusals, `doc`'s and
+  `build`'s file names and the daemon request's directory now read the
+  directory hosted reads (`compiler/foundation/working_dir.iyi`), and a
+  file is named relative to it as written, so a `PWD` with a trailing `/`
+  names the file by its full path, as hosted does;
+  `bench/fixtures/loader_cwd_link.iyi` holds the program
+
+- **The self-hosted compiler reads every import's path from the entry
+  file's directory.** Hosted resolves `import a/b` from the directory of
+  the file being built, whichever file writes it; the port's loader read
+  it from the importing file's own directory, so a required or imported
+  file in a subdirectory loaded a different file of that path, or none,
+  while the declarations pass read hosted's.
+  `bench/fixtures/loader_late_import.iyi` holds the program
+
+- **A float converted to a 128-bit integer links under MSVC.** LLVM lowers
+  `fptosi`/`fptoui` to i128, and the saturating form it expands around
+  them, to compiler-rt's `__fixsfti`, `__fixdfti`, `__fixunssfti` and
+  `__fixunsdfti`, which an MSVC link does not have: an empty-prelude
+  program that converted one ended on `LNK2019`. For an MSVC target the
+  hosted compiler and the port (`lower/primitives.iyi`) now call the
+  module's own `__iyi_fix*ti` instead, compiler-rt's algorithm written as
+  straight-line IR; every other target keeps the instruction, byte for
+  byte. `bench/fixtures/fixint128/values.iyi` holds 50 conversions,
+  checked and saturating, to compiler-rt's answers on every host
+  (`selfhost_pipeline_exercise`, section 2b), among them a saturating
+  value between −2^128 and −2^127 and the subnormals of each form.
+
+- **The port lowers an MSVC handler's exceptional exit.** For an MSVC
+  target `lower/ensure.iyi` writes what the hosted compiler writes: the
+  `rescue:` block's catchswitch, a catchpad on `void*`'s type descriptor
+  into a catch slot, the catchret, the ensure, and the rethrow through
+  `_CxxThrowException` (invoked into an enclosing handler), with the C++
+  type descriptors and throw info. An overflow or cast-failure raise in a
+  handler's body is invoked into its `rescue:` block, as hosted does.
+  `lower_defer_closure` now agrees with the hosted module on Windows, and
+  the lower_core gate compares `lowcross_defer_overflow` and
+  `lowcross_defer_nested` whole for MSVC on every host, with LLVM's two-line
+  `invoke` joined. The IR parser reads LLVM's `\HH` escape in a quoted name
+  (`@"\01??_R0PEAX@8"`, `@"*caf\C3\A9…"`) as one byte, held for x86_64
+  Linux and darwin by `lowcross_utf8_name`; `lower_string_nonascii` now
+  agrees too. A call whose target `raises?` is still not
+  invoked: the port does not track that mark.
+
+- **The empty-prelude fixtures that call `getpid` link on Windows.** Six
+  fixtures take the process id from kernel32's `GetCurrentProcessId` on
+  Windows, as the hosted runtime's `Process.pid` does, and the lowering
+  gates' tools expand a fixture's `flag?` for the oracle's target rather
+  than the host, so a Windows host still compares them with the darwin
+  module that calls `getpid`.
+
+- **A program's own `fun main` is the entry in the typed pipeline, as it
+  is in hosted.** With `--pipeline typed --prelude`, a program that
+  defined `fun main` silently ran the prelude's `main` instead (its
+  top-level code, exit 0). A fun now takes the place of the one declared
+  before it under its real name, in a lib or at the top level, as hosted's
+  `add_external` has it: the earlier one emits no body, a call finds the
+  later one, and one with another signature (another argument count, a
+  `UInt8*` argv, another return type) is refused with hosted's "fun
+  redefinition with different signature" sentence. The pipeline gate runs
+  three such programs as hosted runs them and refuses three, with 8
+  mutations caught.
+
 - **The self-hosted compiler gives enum members, path macros, macro
   constants and bare generic `new` calls the hosted compiler's meaning.**
   An enum member written as an expression (`Mix = Green | Blue`) is folded
@@ -1966,6 +2192,46 @@
   through a type's path, or a module unit's unexported one, is refused
   with the hosted error.
 
+- **Stage one runs a class's or module's initialisers where the type is
+  written, as hosted does.** Unit assembly hoisted every class to the top
+  of the program, so a class body's constants, class variables and calls
+  ran before the code written above the class. An imported unit declaring
+  `HA` and `HE` at its top level and `HF` in a class written after them
+  printed `faeA` where hosted prints `aefA`, and a class constant reading
+  a constant written above it was refused (`__iyi_once is not declared`)
+  where hosted runs it. A class body is now split as a module's already
+  was: its declarations stay hoisted, and its constants, class variables
+  and calls no macro expanded stay at the class's place, in classes and
+  modules nested in others too, and so does what a macro call in a class
+  body writes that runs. `lowglob_const_class_order` (one file, prints
+  `abc-idefghj`) and `lowunit_init_order` (two imported units, prints
+  `bdrslaefoA`; stage one refused it before) run the same as hosted on
+  macOS arm64 and x86_64 Linux; the pipeline gate reads `lowunit_*`
+  fixtures, programs of more than one unit, and catches a class body, a
+  class in a module, a class at a file's top level and a macro-written
+  constant hoisted again.
+- **Stage one no longer runs the initialiser of a constant that only a
+  def nothing calls reads.** The definition probes type every declared
+  def, so such a constant is used, and stage one called its `~NAME:const_init`
+  from main: `UNREAD = make` with `UNREAD` read only in an uncalled def ran
+  `make` where hosted does not. Hosted initialises a used constant at its
+  declaration only when code that runs reads it
+  (`Program#iyi_mark_reached_constants`): the body typer now notes each
+  constant read and call under the def, constant initialiser or top-level
+  code that makes it, and the lowering walks them from the top level, the
+  fun bodies and the variable initialisers before it writes the
+  declarations. A constant outside the build's own files, or one a macro
+  wrote, is initialised as before. `lowglob_const_unreached` (prints `RF`,
+  exits 152; master printed `UDBIRF`) and `lowglob_const_unreached_proc`
+  lower to the hosted module, and the first runs the same as hosted on
+  x86_64 Linux. Four of the samples and pipeline programs lose extra
+  initialisers of `std` constants the same way (`Std::Time::DayOfWeek::Monday`
+  and others): stage one's main now calls exactly hosted's initialisers in
+  all 62 programs of `samples/iyi` and `bench/fixtures/pipeline_*` it
+  compiles, where master called extra ones in those four.
+  The lower-globals gate catches the declaration initialising an
+  unreached constant, a probe's call counted as code that runs, and a proc
+  literal's body counted as the top level.
 - **Stage one lowers `sizeof(T)` and a class method called through a
   generic's bare name, so Channel's `send`, `receive` and `close` lower.**
   `IyiScheduler.forget(slot)` measures `sizeof(T)`, and `Channel(T)#send`

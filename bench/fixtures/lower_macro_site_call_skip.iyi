@@ -1,0 +1,16 @@
+# A `skip_file` in a macro's expansion ends the body that holds the call in hosted (top_level_visitor.cr
+# visit(Expressions)): it prints a1. The port does not end a body at a macro call, so it refuses the call by name
+# rather than run the rest of the file (a12Z).
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+macro sk
+  {% skip_file %}
+end
+
+LibC.putchar(97)
+LibC.putchar(49)
+sk
+LibC.putchar(50)
+LibC.putchar(90)

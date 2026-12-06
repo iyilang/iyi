@@ -1,0 +1,16 @@
+module SemGpMake
+  def self.new(a : Int32, b : Int32)
+    SemGpMakeBase.new(a &+ b)
+  end
+end
+
+class SemGpMakeBase
+  def initialize(@a : Int32)
+  end
+end
+
+class SemGpMakeKid < SemGpMakeBase
+  include SemGpMake
+end
+
+SemGpMakeKid.new(3)

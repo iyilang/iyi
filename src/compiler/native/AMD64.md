@@ -385,7 +385,7 @@ can reach it, because a narrower one divides canonical 64-bit values.
 ## Programs
 
 This section is x86_64 Linux's; "Win64" below has its own "Programs" for
-x86_64 Windows. `backend/native.iyi`,
+x86_64 Windows. The native runtime of `native/driver.iyi`,
 `iyi-compile-native --target x86_64-unknown-linux-gnu` and stage one's
 `build` and `run` on a Linux x86_64 host take this target. darwin stays
 `iyi-compile-native`'s default, and IR for another target is refused by its
@@ -453,9 +453,14 @@ What the hosted IR of a real program needed from the back end:
 - an undefined symbol that no relocation names is left out of an x86_64
   object, so an unused `declare printf` asks the link for nothing.
 
-And from the typed front end (`lower/`): a thread-local class variable takes
-the accessor path darwin takes, and `IyiThread.program_calls_c?` folds to no,
-since a program that calls C does not link.
+And from the typed front end (`lower/`): under the iyi prelude a thread-local
+class variable is read as the hosted front end reads it, the thread pointer
+plus the `@TPOFF` statement above at each access (`class_var.iyi`
+`thread_pointer_address`). `IyiThread.program_calls_c?` folds to no, also for
+a program that calls C, where hosted answers yes and starts its threads
+through libc: the executable has no libc, the C subset keeps no per-thread
+state and has no `pthread_create`, so a raw clone runs that C as libc's thread
+runs glibc's (`bench/fixtures/calls_c_threads.iyi`, lower/NEEDS.md).
 
 ## Win64
 
@@ -763,7 +768,7 @@ Windows x86_64:
 
 ### Programs
 
-`backend/native.iyi`, `iyi-compile-native --target x86_64-pc-windows-msvc`
+The native runtime of `native/driver.iyi`, `iyi-compile-native --target x86_64-pc-windows-msvc`
 and stage one's `build` and `run` on a Windows x86_64 host take this target.
 `iyi-compile-native` takes it on every host, and `x86_64-windows-msvc` with
 it: the PE linker reads no library and nothing of the host, so the same
@@ -785,6 +790,24 @@ DLL of the dependency floor: hello imports 51 names from kernel32.dll and
 `fflush` from ucrtbase.dll, and nothing from vcruntime140.dll or any other
 C runtime DLL. The prelude's Windows runtime needed no name the table did
 not already list.
+
+A program may call the C functions of the x86_64 Linux C subset that
+ucrtbase.dll exports under the same name (`exit`, `malloc`, `calloc`,
+`realloc`, `free`, `putchar`, `puts`, `strchr`, `memset`, `memcmp`, `abs`,
+`labs`): the table lists them under ucrtbase.dll, which implements each, so
+a program with no prelude that allocates, prints or exits through C links and
+runs as on Linux, and one that calls none of them imports nothing more. The
+one exception is `labs`: C `long` is 32 bits on Windows, so ucrtbase's `labs`
+is its `abs`, and a program that declares it over `Int64` (as the Linux
+subset defines it) gets another answer than on Linux for a value of 2³¹ or
+more; the hosted build links the same function there and answers the same.
+They are ucrtbase's own: `putchar` and `puts` buffer stdout when it is not a
+console, and the buffer is written when the program calls `exit`, or, when
+main returns to `ExitProcess`, when ucrtbase is detached from the ending
+process (it flushes its streams then). `getpid` and `time` are not exported
+under those names and stay refused by name. The table also lists `_write`,
+with which a `--stub-refused` build's stub of a refused def writes its
+message, since ucrtbase has no POSIX `write`.
 
 What is refused, by name and with nothing written:
 

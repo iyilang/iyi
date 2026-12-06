@@ -95,10 +95,20 @@ PROOF_BAK="$REPO/$PROOF_FILE.fixed-point-proof"
 
 setup_fail() { echo "selfhost_fixed_point: SETUP FAILURE: $*"; exit 2; }
 
-# A backup left by a run that was killed before it could restore the source.
+# The proof's patch: the source line it replaces and the line it writes (SELF_SIZE: the running compiler's size).
+PROOF_OLD='  File.write(temp, String.new(image.executable))'
+PROOF_NEW="  File.write(temp, String.new(image.executable) + $SELF_SIZE.to_s)"
+
+# A backup left by a run that was killed before it could restore the source. It is untracked, so it survives a
+# checkout or reset: restore it only while the source still carries the proof's patch, else it is stale.
 if [ -f "$PROOF_BAK" ]; then
-  cp "$PROOF_BAK" "$REPO/$PROOF_FILE" && rm -f "$PROOF_BAK" || setup_fail "cannot restore $PROOF_FILE from $PROOF_BAK"
-  echo "restored $PROOF_FILE from $PROOF_BAK, left by an interrupted run"
+  if grep -qF "$PROOF_NEW" "$REPO/$PROOF_FILE"; then
+    cp "$PROOF_BAK" "$REPO/$PROOF_FILE" && rm -f "$PROOF_BAK" || setup_fail "cannot restore $PROOF_FILE from $PROOF_BAK"
+    echo "restored $PROOF_FILE from $PROOF_BAK, left by an interrupted run"
+  else
+    rm -f "$PROOF_BAK" || setup_fail "cannot remove the stale $PROOF_BAK"
+    echo "removed the stale $PROOF_BAK: $PROOF_FILE does not carry the proof's patch"
+  fi
 fi
 
 # The running stage (a background job in its own process group) and the proof's patch, both undone at exit whatever
@@ -256,8 +266,8 @@ compare "$WORK/s2/$NAME" "$WORK/s3/$NAME" || verdict=1
 
 if [ "$verdict" = 0 ] && [ -n "$SELF_SIZE" ] && [ "${IYI_FP_PROOF:-1}" != 0 ]; then
   echo "== mutation proof: every executable the compiler writes ends with the running compiler's size"
-  old='  File.write(temp, String.new(image.executable))'
-  new="  File.write(temp, String.new(image.executable) + $SELF_SIZE.to_s)"
+  old=$PROOF_OLD
+  new=$PROOF_NEW
   cp "$REPO/$PROOF_FILE" "$PROOF_BAK" || setup_fail "cannot back up $PROOF_FILE"
   PROOF_ARMED=1
   text="$(cat "$PROOF_BAK")"
@@ -268,12 +278,15 @@ if [ "$verdict" = 0 ] && [ -n "$SELF_SIZE" ] && [ "${IYI_FP_PROOF:-1}" != 0 ]; t
   stage 2 "$WORK/m1/$NAME" m
   stage 3 "$WORK/m2/$NAME" m
   cp "$PROOF_BAK" "$REPO/$PROOF_FILE" && rm -f "$PROOF_BAK" && PROOF_ARMED=0 || setup_fail "cannot restore $PROOF_FILE from $PROOF_BAK"
-  echo "-- the gate's verdict on the patched source's stages two and three:"
-  if compare "$WORK/m2/$NAME" "$WORK/m3/$NAME"; then
+  echo "-- the gate's verdict on the patched source's stages two and three (lines prefixed 'proof: '):"
+  proof_rc=0
+  compare "$WORK/m2/$NAME" "$WORK/m3/$NAME" >"$WORK/proof-compare.txt" || proof_rc=1
+  sed 's/^/proof: /' "$WORK/proof-compare.txt"
+  if [ "$proof_rc" = 0 ]; then
     verdict=1
     echo "MUTATION NOT CAUGHT: with the patched source the gate reports a fixed point"
   else
-    echo "mutation caught: with the patched source the gate reports NO FIXED POINT"
+    echo "mutation caught: with the patched source the gate's verdict is no fixed point (expected)"
   fi
 fi
 

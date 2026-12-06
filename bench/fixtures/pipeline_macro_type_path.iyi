@@ -1,0 +1,55 @@
+# A macro reads a declared type's path as a TypeNode and a constant's as its value (hosted interpreter.cr resolve?),
+# wherever the macro is: a top-level `{% if A::Inn %}`, `{% if Foo %}` and `{% unless A::Inn %}`, a macro's body
+# expanded at the top level and in a def, a constant's value, a def body's sites (statement-level, a value, inside a
+# call: `puts {{ Foo }}`) and a def body that is one site.
+class Foo
+end
+
+module A
+  class Inn
+  end
+end
+
+X = 3
+
+macro m
+  {% if Foo %}
+    puts 5
+  {% end %}
+end
+
+{% if A::Inn %}
+  puts 1
+{% end %}
+{% if Foo %}
+  puts 2
+{% end %}
+{% unless A::Inn %}
+  puts 3
+{% end %}
+m
+
+V = {% if Foo %} 6 {% else %} 0 {% end %}
+
+def f
+  {% if A::Inn %}
+    puts 4
+  {% end %}
+  m
+  puts {{ Foo }}
+  {% if X == 3 %}
+    puts 7
+  {% end %}
+  x = {% if Foo %} 8 {% else %} 0 {% end %}
+  puts x
+end
+
+def g
+  {% if Foo %}
+    puts 9
+  {% end %}
+end
+
+f
+g
+puts V

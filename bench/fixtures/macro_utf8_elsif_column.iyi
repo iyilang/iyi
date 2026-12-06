@@ -1,0 +1,6 @@
+# An `{% elsif %}` condition is read where it is written too: hosted refuses the undefined `nope` at 3:32.
+macro utf8_elsif_column
+  "é"; {% if false %}1{% elsif nope %}2{% end %}
+end
+
+utf8_elsif_column

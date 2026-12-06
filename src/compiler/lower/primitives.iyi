@@ -32,7 +32,7 @@ module compiler/lower/primitives
 # The lowering of the receiver and the arguments is the hosted prepare_call_args order:
 # the receiver first, then each argument, each requested as a value.
 
-import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, MacroLiteral, Primitive, RangeLiteral, SymbolLiteral, Var}
+import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, MacroLiteral, Path, Primitive, RangeLiteral, SymbolLiteral, Var}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/inst::{IntPredicate, RealPredicate, Attribute, Inst, Op, CallAux, CallConv, Ordering, Block}
 import compiler/types/unification::{TypeUnification}
@@ -208,9 +208,13 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
     return
   end
   if name == "object_crystal_type_id"
-    # The hosted type-id primitive returns the static metaclass id or the value's runtime id.
-    if t1.is_a?(MetaclassType) || t1.is_a?(VirtualMetaclassType)
+    # Hosted codegen_primitive_object_crystal_type_id: a metaclass's id is read as type_id(type). A path receiver
+    # was not evaluated (its read is that id); any other receiver (a generic instance like `Box(Int32)`, a
+    # computed one) was, and the id is read again. A virtual metaclass value is the runtime id itself.
+    if t1.is_a?(VirtualMetaclassType)
       low.last = recv
+    elsif t1.is_a?(MetaclassType)
+      low.last = obj.is_a?(Path) ? recv : type_id_value(low, t1)
     else
       low.last = type_id_of_value(low, obj || node, values[0], t1)
     end

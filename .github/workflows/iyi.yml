@@ -167,6 +167,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Put crystal-upstream files in place
+        run: sh scripts/crystal-upstream.sh
+
+      - name: Check crystal-upstream lock
+        run: if [ -f crystal-upstream.lock ]; then sh scripts/crystal-upstream.sh check; fi
+
+      - name: Exercise crystal-upstream
+        run: bash bench/crystal_upstream_exercise.sh
+
       # iyi is a permanent fork, so Crystal's name standing in for iyi's is a
       # defect and not a detail. Both layers: a tree that should have been
       # renamed, and a name left inside a file that was otherwise cut over.
@@ -3215,6 +3224,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Put crystal-upstream files in place
+        run: sh scripts/crystal-upstream.sh
+
       # Crystal's compiler to bootstrap, coreutils for the gates' `timeout`,
       # pkgconf so `-Dgc_boehm` finds brew's bdw-gc (which already arrives
       # beside Crystal's compiler). brew's llvm is not asked for: the
@@ -6090,6 +6102,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Put crystal-upstream files in place
+        run: sh scripts/crystal-upstream.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
@@ -6161,6 +6175,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Put crystal-upstream files in place
+        run: sh scripts/crystal-upstream.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal

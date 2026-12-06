@@ -47,6 +47,13 @@ SHELL := cmd.exe
 CXX   := cl.exe
 RC    := rc.exe
 
+# Git for Windows supplies the shell before parse-time source and version reads.
+ifneq ($(strip $(if $(MAKECMDGOALS),$(filter-out clean clean_crystal clean_cache help,$(MAKECMDGOALS)),all)),)
+ifneq ($(shell git -c "alias.crystal-upstream=!sh" crystal-upstream "$(subst \,/,$(CURDIR))/scripts/crystal-upstream.sh" ensure),ok)
+$(error the files iyi takes unchanged from Crystal are not in place: the lines above say why and what to do)
+endif
+endif
+
 GLOB       = $(shell dir $1 /B /S)
 MKDIR      = if not exist $1 mkdir $1
 CP         = copy /B /Y $1 $2
@@ -453,7 +460,7 @@ clean_crystal: ## Clean up crystal built files
 
 .PHONY: clean_cache
 clean_cache: ## Clean up CRYSTAL_CACHE_DIR files
-	$(call RMDIR,"$(shell .\bin\crystal env CRYSTAL_CACHE_DIR)")
+	$(call RMDIR,"$(shell set "IYI_CRYSTAL_UPSTREAM=off" && .\bin\crystal env CRYSTAL_CACHE_DIR)")
 
 .PHONY: rc
 rc: ## Write compiler resource script to standard output

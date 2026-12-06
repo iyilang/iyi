@@ -188,11 +188,21 @@ def census(pin, locked, control=None):
     return rows, compiler, library, named
 
 
-def read_ceiling():
+def read_ceiling(allow_conflicts=False):
     text = CEILING.read_text(encoding="utf-8")
     header = []
     rows = {}
+    in_conflict = False
+    had_conflict = False
     for line in text.splitlines():
+        if line.startswith("<<<<<<< ") and allow_conflicts and not in_conflict:
+            in_conflict = True
+            had_conflict = True
+            continue
+        if in_conflict:
+            if line.startswith(">>>>>>> "):
+                in_conflict = False
+            continue
         if line.startswith("#") and not rows:
             header.append(line)
             continue
@@ -205,9 +215,11 @@ def read_ceiling():
         if path in rows:
             raise ValueError(f"duplicate ceiling row: {path}")
         rows[path] = int(count)
+    if in_conflict:
+        raise ValueError("unfinished conflict in the ceiling")
     if not header:
         raise ValueError("the ceiling needs a comment header")
-    return header, rows, text
+    return header, rows, text, had_conflict
 
 
 def compiler_rows(rows):
@@ -243,7 +255,7 @@ def main():
         if args.pin:
             print(pin)
             return 0
-        header, ceiling, original = read_ceiling()
+        header, ceiling, original, had_conflict = read_ceiling(allow_conflicts=write)
         rows, compiler, library, named = census(pin, locked)
         measured = compiler_rows(rows)
         if args.prove:
@@ -282,6 +294,8 @@ def main():
                                 for path in sorted(measured, key=os.fsencode)]) + "\n"
             if updated != original:
                 CEILING.write_text(updated, encoding="utf-8")
+                if had_conflict:
+                    print("Removed conflict markers from bench/spec_census.ceiling.")
                 print("Wrote bench/spec_census.ceiling.")
             else:
                 print("Ceiling unchanged.")

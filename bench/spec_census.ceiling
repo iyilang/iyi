@@ -1,5 +1,5 @@
 # Compiler-side spec examples still attributed to iyi, by file.
-# After review, rewrite with SPEC_CENSUS_WRITE=1 python3 bench/spec_census.py.
+# Resolve conflicts with SPEC_CENSUS_WRITE=1 python3 bench/spec_census.py, then stage this file.
 spec/compiler-cli/bind-pipeline_spec.cr	1
 spec/compiler-cli/crystal-build_spec.cr	1
 spec/compiler-cli/crystal-daemon_spec.cr	21

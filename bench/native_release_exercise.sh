@@ -5,14 +5,16 @@
 #   2. every bench/fixtures/native_release/*.iyi program is built three times with --release: by the hosted compiler
 #      (LLVM), and by stage one under each register allocator (IYI_NATIVE_REGALLOC=linear, the default, and pin, the
 #      reference). The three executables must give the same stdout and exit status.
-#   3. mutation proof: a wrong fold in the optimizer (`x ^ x` folded to one, compiler/ir/opt/simplify) changes what
-#      a twin prints. The proof counts when both programs exit by themselves: a twin killed by a signal is an
-#      invalid proof, not a caught one.
+#   3. mutation proofs: three wrong optimizations change what a twin prints: a wrong fold (`x ^ x` folded to one,
+#      compiler/ir/opt/simplify), a store that no longer invalidates earlier loads (compiler/ir/opt/cse), and the
+#      false edge of a signed `<` read as `>` instead of `>=` (compiler/ir/opt/prove). A proof counts when both
+#      programs exit by themselves: a twin killed by a signal is an invalid proof, not a caught one.
 #
 # The fixtures: calls dispatched over many subclasses, a `case` over constant arms chosen at run time, array, hash
-# and field loads around stores (one store made through a closure), arithmetic identities at the 64-bit boundaries,
-# a count over a tree of nilable nodes, signed 32-bit comparisons at their boundaries, and a def that reads the
-# `release` compile-time flag, which `--release` sets in both compilers.
+# and field loads around stores (one store made through a closure), a field read again after a store through a
+# second reference to its object, arithmetic identities at the 64-bit boundaries, a count over a tree of nilable
+# nodes, signed 32-bit comparisons at their boundaries, an equality tested on the false edge of a signed `<`, and a
+# def that reads the `release` compile-time flag, which `--release` sets in both compilers.
 #
 # It builds and runs darwin arm64 executables, so it measures on macOS arm64 only; every other host reports itself
 # host-limited and exits 0.
@@ -122,11 +124,19 @@ for source in "$FIX"/*.iyi; do
 done
 echo "  checked $checked release twins"
 
-echo '== 3. wrong-fold mutation'
+echo '== 3. wrong-optimization mutations'
 prove_mutation 'S1: x ^ x folded to one changes what a release twin prints' "$REPO/src/compiler/ir/opt/simplify.iyi" \
   $'      return a if zero_b\n      return @builder.const_int(inst.type, 0_i64) if same && !pointer_derived?(a)\n    when Op::Shl, Op::LShr, Op::AShr' \
   $'      return a if zero_b\n      return @builder.const_int(inst.type, 1_i64) if same && !pointer_derived?(a)\n    when Op::Shl, Op::LShr, Op::AShr' \
   -- check_wrong_code || fail 'release twin wrong-fold mutation was not caught'
+prove_mutation 'C1: a store that leaves earlier loads valid changes what a release twin prints' "$REPO/src/compiler/ir/opt/cse.iyi" \
+  '        version = @boundaries[inst] # mutation CSE-store: invalidate loads at each store' \
+  '        version = @entry_version[block] # mutation CSE-store: invalidate loads at each store' \
+  -- check_wrong_code || fail 'release twin CSE-store mutation was not caught'
+prove_mutation 'P1: the false edge of a signed < read as > changes what a release twin prints' "$REPO/src/compiler/ir/opt/prove.iyi" \
+  '  return IntPredicate::SGE.value.to_i64 if pred == IntPredicate::SLT.value.to_i64' \
+  '  return IntPredicate::SGT.value.to_i64 if pred == IntPredicate::SLT.value.to_i64' \
+  -- check_wrong_code || fail 'release twin prove-inverse mutation was not caught'
 
 if [ "$failed" -eq 0 ]; then
   echo 'ALL NATIVE RELEASE CHECKS PASSED!'

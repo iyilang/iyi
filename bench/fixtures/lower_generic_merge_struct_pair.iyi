@@ -1,0 +1,39 @@
+# Two instances under `abstract struct PS` merge into `PS+`, as hosted: `SA(Int32) | SC(Int32)` (two generic
+# structs) and `SA(Int32) | SA(Int8)` (two instances of one). The virtual struct is the union of its concrete
+# types (hosted VirtualType#remove_indirection), here SA(Int32), SA(Int8) and SC(Int32). Exit 41 + 7 * 10 + 4 * 2
+# + 10 * 3 = 149 (bench/selfhost_pipeline_exercise.sh).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+abstract struct PS
+  abstract def tag : Int32
+end
+
+struct SA(T) < PS
+  def initialize(@v : Int32)
+  end
+
+  def tag : Int32
+    @v &+ 1
+  end
+end
+
+struct SC(T) < PS
+  def initialize(@v : Int32)
+  end
+
+  def tag : Int32
+    @v &+ 5
+  end
+end
+
+def pick(n : Int32)
+  n == 1 ? SA(Int32).new(40) : SC(Int32).new(2)
+end
+
+def pick2(n : Int32)
+  n == 1 ? SA(Int32).new(3) : SA(Int8).new(9)
+end
+
+LibC.exit(pick(1).tag &+ pick(2).tag &* 10 &+ pick2(1).tag &* 2 &+ pick2(2).tag &* 3)

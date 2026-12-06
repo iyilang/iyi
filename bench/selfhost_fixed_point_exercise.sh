@@ -261,7 +261,7 @@ compare() {
   fi
   if [ -n "$nm" ]; then
     echo "  llvm-nm -n diff (stage two < > stage three):"
-    diff <("$nm" -n "$two") <("$nm" -n "$three") | sed 's/^/    /' | head -60
+    diff <("$nm" -n "$two" 2>&1) <("$nm" -n "$three" 2>&1) | sed 's/^/    /' | head -60
     [ "${PIPESTATUS[0]}" = 0 ] && echo "    (identical)"
   else
     echo "  llvm-nm not found: no symbol diff"

@@ -665,7 +665,7 @@ pub class FreeBindings
     if node.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)
       generic_node = node.as(Generic)
       inst = arg_type.as(GenericInstanceType)
-      if generic_node.type_vars.any?(&.is_a?(Splat))
+      if generic_node.type_vars.any? { |tv| tv.is_a?(Splat) }
         return true if ts.nil?
         return FreeBindings.bind_splat_generic(generic_node, inst, free, bound, ts.as(TypeSystem))
       end

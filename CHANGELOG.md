@@ -2000,6 +2000,18 @@
 
 ### Fixed
 
+- **An inherited class variable's copy is thread-local exactly when its
+  origin is, and a lazily initialised thread-local is initialised on each
+  thread.** A subclass's copy of a `@[ThreadLocal]` class variable took the
+  annotation only if the hosted compiler reached the declaration before
+  anything named the copy: a fully typed def calling `Sub.value` earlier
+  in the file made `Sub`'s copy a plain global every thread shared. The
+  copy now follows its origin wherever it is named. In the self-hosted
+  compiler, the flag that records whether a thread-local class variable
+  with a computed initialiser has run was one global for every thread, so
+  a second thread skipped its own initialiser and read 0; the flag is now
+  thread-local, as the hosted compiler declares it.
+
 - **A float converted to a 128-bit integer links under MSVC.** LLVM lowers
   `fptosi`/`fptoui` to i128, and the saturating form it expands around
   them, to compiler-rt's `__fixsfti`, `__fixdfti`, `__fixunssfti` and

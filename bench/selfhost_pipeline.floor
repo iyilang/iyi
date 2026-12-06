@@ -1187,6 +1187,7 @@ bench/fixtures/lowglob_cvar_lazy_aggregate.iyi@windows-x86_64 native
 bench/fixtures/lowglob_cvar_lazy_inherited.iyi run-equal
 bench/fixtures/lowglob_cvar_lazy_inherited.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_lazy_inherited.iyi@windows-x86_64 native
+bench/fixtures/lowglob_cvar_lazy_tls.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_literal.iyi run-equal
 bench/fixtures/lowglob_cvar_literal.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_literal.iyi@windows-x86_64 native
@@ -1262,6 +1263,7 @@ bench/fixtures/lowglob_cvar_symbol.iyi@windows-x86_64 native
 bench/fixtures/lowglob_cvar_tls.iyi bodies
 bench/fixtures/lowglob_cvar_tls.iyi@linux-x86_64 bodies
 bench/fixtures/lowglob_cvar_tls.iyi@windows-x86_64 bodies
+bench/fixtures/lowglob_cvar_tls_inherited.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_tls_typed.iyi run-equal
 bench/fixtures/lowglob_cvar_tls_typed.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_tls_typed.iyi@windows-x86_64 native

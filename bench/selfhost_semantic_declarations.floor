@@ -94,7 +94,7 @@ src/compiler/lower/block.iyi 11
 src/compiler/lower/call.iyi 59
 src/compiler/lower/cast.iyi 49
 # file shrank: the file holds 32 declarations and every one agrees; this row was 36 while the file held more
-src/compiler/lower/class_var.iyi 34
+src/compiler/lower/class_var.iyi 35
 src/compiler/lower/closure.iyi 5
 src/compiler/lower/cond.iyi 3
 src/compiler/lower/const.iyi 63

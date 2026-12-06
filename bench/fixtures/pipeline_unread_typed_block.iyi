@@ -53,3 +53,21 @@ puts typed { |a, b| z = nil; true }
 puts nilable_only(z)
 pr = ->(a : Int32) { a + 1 }
 puts aliased(&pr)
+
+# A lone tuple input unpacks across several block parameters, a splat parameter takes the inputs the others leave
+# as one tuple, and a parameter past the inputs takes no value (hosted call.cr 1276-1282, 1308-1326). The _unpack,
+# _splat and _splat_arity broken copies are refused as hosted refuses them; pipeline_unread_typed_block_unbound_refused
+# reads a parameter past the inputs, which hosted leaves untyped and the port refuses by name.
+def pair(&block : {Int32, String} -> Int32) : Int32
+  10
+end
+
+def spread(&block : Int32, String -> Int32) : Int32
+  11
+end
+
+puts pair { |a, b| a + b.size }
+puts pair { |t| t[0] }
+puts spread { |*r| r[0] }
+puts spread { |a, *r| a + r[0].size }
+puts defaulted { |a, b, c| a }

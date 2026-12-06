@@ -1306,13 +1306,20 @@ echo "== 4i-c. Blocks never yielded, typed block parameters never read, captured
 # block parameter never read still types the block's body, its writes and a forwarded `&proc`; a call without a
 # block to a def that needs one; a block given to a def whose `_by` sibling is the block form, named in the
 # refusal; a captured block naming more parameters than its inputs; a generated `new` whose initialize never reads
-# its typed block parameter, given a block of the wrong result. Each mutation below undoes one part: the port then
-# refuses a program hosted builds, builds one hosted refuses, or refuses the broken copy in other words than
-# hosted's.
+# its typed block parameter, given a block of the wrong result or no block; a typed block parameter never read whose
+# lone tuple input unpacks across the block's parameters, whose inputs a splat parameter takes as one tuple, whose
+# inputs are fewer than the parameters besides a splat, and whose output is a free variable the arguments bound.
+# Each mutation below undoes one part: the port then refuses a program hosted builds, builds one hosted refuses,
+# or refuses the broken copy in other words than hosted's.
 for pair in "unread_typed_block_body:undefined method 'zork' for Int32" \
             "unread_typed_block_write:expected argument #1 to 'only' to be Int32, not (Int32 | String)" \
             "unread_typed_block_proc:no overload matches 'Proc(String, String)#call' with type Int32" \
+            "unread_typed_block_unpack:expected block to return Int32, not String" \
+            "unread_typed_block_splat:expected block to return Int32, not String" \
+            "unread_typed_block_splat_arity:too many block parameters (given 2+, expected maximum 1)" \
+            "unread_typed_block_free:expected block to return Int32, not String" \
             "unyielded_block_missing:'need' is expected to be invoked with a block, but no block was given" \
+            "unyielded_block_new:'Needs.new' is expected to be invoked with a block, but no block was given" \
             "unyielded_block_by:\`rank_by\` is the block form" \
             "block_forward_arity:wrong number of block parameters (given 2, expected 1)" \
             "block_forward_new:expected block to return Int32, not String"; do
@@ -1357,11 +1364,11 @@ prove_mutation "a block the def never yields is read as typed" "$REPO/src/compil
   builds_mutation_check pipeline_unyielded_block "BUG: node has no type" || status=1
 prove_mutation "a block given to a def that takes none is refused as no overload" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if !candidates.empty? && candidates.all? { |d| CallMatch.yields?(d) != given_block }' '    if false' -- \
+  '    mismatch = !candidates.empty? && candidates.all? { |d| CallMatch.yields?(d) != given_block }' '    mismatch = false' -- \
   refuses_with_mutation_check pipeline_unyielded_block_broken "'plain' is not expected to be invoked with a block" || status=1
 prove_mutation "a block given to a def that needs one is refused as no overload" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if !candidates.empty? && candidates.all? { |d| CallMatch.yields?(d) != given_block }' '    if false' -- \
+  '    mismatch = !candidates.empty? && candidates.all? { |d| CallMatch.yields?(d) != given_block }' '    mismatch = false' -- \
   refuses_with_mutation_check pipeline_unyielded_block_missing_broken "'need' is expected to be invoked with a block, but no block was given" || status=1
 prove_mutation "a block given to a def that takes none never names the def's _by sibling" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -1398,6 +1405,43 @@ prove_mutation "a generic class's new made from its parent's initialize forwards
   "$REPO/src/compiler/semantic/new.iyi" \
   '    made.block_arg = init.block_arg if init.uses_block_arg?' '    made.block_arg = init.block_arg' -- \
   builds_mutation_check pipeline_block_forward "$FORWARD_REFUSED" || status=1
+prove_mutation "a generated new made when called never takes its initialize's block" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if name == "new" && rec_type.is_a?(ModuleType)' '    if false' -- \
+  refuses_with_mutation_check pipeline_unyielded_block_new_broken "'Needs.new' is expected to be invoked with a block" || status=1
+prove_mutation "a lone tuple input is not unpacked across an unread block's parameters" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if inputs.size == 1 && blk.args.size > 1 && blk.splat_index.nil?' '    if false' -- \
+  refuses_with_mutation_check pipeline_unread_typed_block_unpack_broken "expected block to return Int32, not String" || status=1
+prove_mutation "an unread block's splat parameter takes one input, not a tuple of them" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          spread.insert(splat_index, tuple_type_of(@program, packed))' '          spread.insert(splat_index, packed[0])' -- \
+  refuses_with_mutation_check pipeline_unread_typed_block_splat_broken "expected block to return Int32, not String" || status=1
+UNBOUND_REFUSED="not ported: block parameter 'b' takes no value"
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_unread_typed_block_unbound_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_unread_typed_block_unbound_refused.iyi" > "$WORK/unbound_refused.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_unread_typed_block_unbound_refused"
+  cat "$WORK/unbound_refused.hosted"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_unread_typed_block_unbound_refused "$UNBOUND_REFUSED"; then
+  echo "  pipeline_unread_typed_block_unbound_refused built by hosted, refused by native: $UNBOUND_REFUSED"
+else
+  echo "  FAIL: the port did not refuse pipeline_unread_typed_block_unbound_refused"
+  status=1
+fi
+prove_mutation "an unread block's parameter past the inputs is read before assignment" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    type_yielded_block(blk, blk, given, unbound)' '    type_yielded_block(blk, blk, given, nil)' -- \
+  refuses_with_mutation_check pipeline_unread_typed_block_unbound_refused "$UNBOUND_REFUSED" || status=1
+prove_mutation "a generated new's free variable only its initialize's block output names is undefined" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '          if signature.block && definition.block_arg.nil? && ts.program.generated_new?(definition)' '          if false' -- \
+  builds_mutation_check pipeline_block_forward "undefined constant T" || status=1
+prove_mutation "a yielded block's output is named as written, not by the free variable's binding" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'return refuse(node, "expected block to return #{block_output_name(out_node, bound)}, not #{bt.full_name}")' \
+  'return refuse(node, "expected block to return #{out_node}, not #{bt.full_name}")' -- \
+  refuses_with_mutation_check pipeline_unread_typed_block_free_broken "expected block to return Int32, not String" || status=1
 
 echo "== 4i-d. Variables a proc literal or captured block captures and assigns again"
 # Hosted types every read of such a variable as the union of all its assignments (main_visitor.cr

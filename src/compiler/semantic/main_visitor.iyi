@@ -18,6 +18,7 @@ import compiler/semantic/top_level::{LibFun, LibType}
 import compiler/semantic/top_level::{FileModule, VoidType}
 import compiler/semantic/top_level::{TypeParameterType}
 import compiler/semantic/top_level::{normalize_path, module_metaclass_label, private_path_macro_error?}
+import compiler/semantic/top_level::{DeclarationOrder}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
@@ -4040,8 +4041,9 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Types the call's block `blk` as one yield `node` invokes it with values of the types `yielded` (a value not
-  # typed is nil), and checks its result against the block parameter's output (hosted call.cr 1466-1509).
-  def type_yielded_block(node : ASTNode, blk : Block, yielded : Array(Type?)) : Bool
+  # typed is nil), and checks its result against the block parameter's output (hosted call.cr 1466-1509). The
+  # block parameters named in `unbound` take no value: hosted binds none to them, so a read of one has no type.
+  def type_yielded_block(node : ASTNode, blk : Block, yielded : Array(Type?), unbound : Array(String)? = nil) : Bool
     old_vars = @vars
     old_scope = @scope
     blk_vars = if ctx = @current_block_context_vars
@@ -4129,6 +4131,15 @@ pub class MainVisitor < TypeNodeHost
       @current_call_block = nil
       @current_block_context_vars = nil
       @current_yield_nodes = nil
+    end
+    if names = unbound
+      @untyped_locals = @untyped_locals.dup
+      names.each do |name|
+        @vars.delete(name)
+        # Hosted binds no value to it (call.cr 1320-1325), so what reads it is left untyped and never refused;
+        # the port cannot leave a read untyped outside dead code, so a read of it is refused by name.
+        @untyped_locals[name] = "not ported: block parameter '#{name}' takes no value (its block parameter's restriction has fewer inputs), and hosted leaves what reads it untyped"
+      end
     end
 
     callee_imports = @program.current_imports
@@ -4250,7 +4261,7 @@ pub class MainVisitor < TypeNodeHost
                     if FreeBindings.mentions?(out_node, free_names)
                       bound = @def_free_types[cd]? || Hash(String, Type).new
                       unless FreeBindings.bind(out_node, bt, free_names, bound)
-                        return refuse(node, "expected block to return #{out_node}, not #{bt.full_name}")
+                        return refuse(node, "expected block to return #{block_output_name(out_node, bound)}, not #{bt.full_name}")
                       end
                       @def_free_types[cd] = bound
                     end
@@ -4270,6 +4281,20 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # Hosted call.cr 1491-1500 names a block's expected output by the type a free variable or type parameter is
+  # bound to (`T` that the call's arguments made Int32), and any other output as written.
+  def block_output_name(output : ASTNode, bound : Hash(String, Type)) : String
+    if output.is_a?(Path)
+      names = output.as(Path).names
+      if names.size == 1
+        if found = bound[names[0]]?
+          return found.full_name
+        end
+      end
+    end
+    output.to_s
+  end
+
   # Hosted match_block_arg (call.cr 1242-1324, 1466-1509) for a block parameter the body never reads: the block is
   # typed once, its parameters taking the restriction's inputs, and its result must fit the output. A restriction
   # naming a proc type (an alias) gives both from that type (call.cr 1287-1304).
@@ -4284,8 +4309,27 @@ pub class MainVisitor < TypeNodeHost
           end
           inputs << lookup_def_return(input, rec_type, target_def)
         end
+        # Hosted call.cr 1276-1282: a block's splat parameter takes the inputs the others leave, as one tuple.
+        if splat_index = blk.splat_index
+          if inputs.size < blk.args.size - 1
+            refuse(blk, "too many block parameters (given #{blk.args.size - 1}+, expected maximum #{inputs.size})")
+            return nil
+          end
+          packed_size = inputs.size - (blk.args.size - 1)
+          packed = [] of Type
+          spread = [] of Type?
+          inputs.each_with_index do |input, k|
+            if k < splat_index || k >= splat_index + packed_size
+              spread << input
+            else
+              packed << input.as(Type)
+            end
+          end
+          spread.insert(splat_index, tuple_type_of(@program, packed))
+          inputs = spread
+        end
       end
-      type_yielded_block(blk, blk, inputs)
+      type_block_inputs(blk, inputs)
       return nil
     end
     named = @program.remove_alias(lookup_def_return(restriction, rec_type, target_def))
@@ -4295,13 +4339,34 @@ pub class MainVisitor < TypeNodeHost
     end
     proc_type = named.as(ProcInstanceType)
     proc_type.arg_types.each { |input| inputs << input }
-    type_yielded_block(blk, blk, inputs)
+    type_block_inputs(blk, inputs)
     if bt = type_of?(blk)
       output = proc_type.return_type
       unless output.nil_type? || output.is_a?(VoidType) || bt.subtype_of?(output)
         refuse(blk, "expected block to return #{output.full_name}, not #{bt.full_name}")
       end
     end
+    nil
+  end
+
+  # Hosted call.cr 1308-1326: a lone tuple input unpacks across a block's several parameters (none a splat);
+  # otherwise the inputs go to the parameters one for one. A parameter past them takes no value.
+  def type_block_inputs(blk : Block, inputs : Array(Type?)) : Nil
+    given = inputs
+    if inputs.size == 1 && blk.args.size > 1 && blk.splat_index.nil?
+      if (lone = inputs[0]) && lone.is_a?(TupleInstanceType)
+        given = [] of Type?
+        lone.as(TupleInstanceType).tuple_types.each { |element| given << element }
+      end
+    end
+    unbound : Array(String)? = nil
+    blk.args.each_with_index do |arg, index|
+      next if index < given.size
+      names = unbound || [] of String
+      names << arg.name
+      unbound = names
+    end
+    type_yielded_block(blk, blk, given, unbound)
     nil
   end
 
@@ -5223,7 +5288,18 @@ pub class MainVisitor < TypeNodeHost
     # call gives none, or none takes one and the call gives one, that is the error, and a block given to a name
     # whose `_by` sibling exists names that sibling.
     given_block = !call_node.block.nil?
-    if !candidates.empty? && candidates.all? { |d| CallMatch.yields?(d) != given_block }
+    mismatch = !candidates.empty? && candidates.all? { |d| CallMatch.yields?(d) != given_block }
+    # The `new`s of a type with its own initializes are made from them (hosted new.cr 130-148, and a lookup of
+    # `new` there walks no parent); the port's made news carry no yield, so each takes a block exactly when its
+    # initialize has a block arity (hosted new.cr 138 copies it).
+    if name == "new" && rec_type.is_a?(ModuleType)
+      if instance = MethodLookup.instance_module(rec_type.as(ModuleType))
+        if inits = instance.defs["initialize"]?
+          mismatch = !inits.empty? && inits.all? { |d| DeclarationOrder.block_arity(d).nil? == given_block }
+        end
+      end
+    end
+    if mismatch
       method_name = format_method_display_name(diagnostic_type, name)
       if given_block
         message = "'#{method_name}' is not expected to be invoked with a block, but a block was given"
@@ -5783,7 +5859,7 @@ pub class MainVisitor < TypeNodeHost
                     if free_names = target_def.free_vars
                       bound = @def_free_types[target_def]? || Hash(String, Type).new
                       unless FreeBindings.bind(output, captured_block_type.as(ProcInstanceType).return_type, free_names, bound)
-                        refuse(blk, "expected block to return #{output}, not #{captured_block_type.as(ProcInstanceType).return_type.full_name}")
+                        refuse(blk, "expected block to return #{block_output_name(output, bound)}, not #{captured_block_type.as(ProcInstanceType).return_type.full_name}")
                         return nil
                       end
                       @def_free_types[target_def] = bound unless bound.empty?
@@ -5820,6 +5896,10 @@ pub class MainVisitor < TypeNodeHost
               else
                 # Hosted call.cr 1394-1408: a block may not name more parameters than the block parameter's inputs
                 # (a lone tuple input unpacks into several, which this path does not port).
+                if blk.splat_index
+                  refuse(blk, "not ported: a splat parameter of a captured block (hosted call.cr 1276-1282 packs the inputs it takes into one tuple)")
+                  return nil
+                end
                 unpacks = input_types.size == 1 && input_types[0].is_a?(TupleInstanceType)
                 if blk.args.size > input_types.size && !unpacks
                   refuse(blk, "wrong number of block parameters (given #{blk.args.size}, expected #{input_types.size})")
@@ -6500,7 +6580,7 @@ pub class MainVisitor < TypeNodeHost
       anchor = c
     end
     unless FreeBindings.bind(output, block_type, free, output_bound)
-      refuse(anchor, "expected block to return #{output}, not #{block_type.full_name}")
+      refuse(anchor, "expected block to return #{block_output_name(output, output_bound)}, not #{block_type.full_name}")
       return false
     end
     @def_free_types[target_def] = output_bound unless output_bound.empty?

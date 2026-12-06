@@ -751,6 +751,50 @@ body_prove prove_mutation "the types outside the declared one are listed with co
   'extra.map(&.full_name).join(" and ")' \
   'extra.map(&.full_name).join(", ")' -- return_mismatch_mutant_at_expected \
   bodies_return_virtual 'method ::bodies_virtual_pick must return BodiesVirtualBase but it is returning (BodiesVirtualChild | String)' 'BodiesVirtualChild and String are not in the declared type' || status=1
+# A call refused for an argument's type, as hosted words it. Hosted prints a type with `to_s`, which drops the `+`
+# of a union's virtual members (types.cr UnionType#to_s_with_options), and names the expected and actual types of an
+# argument-type mismatch devirtualized, the expected ones sorted (call_error.cr:647, 718, 971). A `Ty+` argument a
+# union restriction takes only in part is such a mismatch (check_argument_type_mismatch: `A | B` restricts it per
+# alternative to `(A+ | B+)`).
+call_refusal_at_expected() {
+  if "$1" "$(native_path "$REPO/bench/fixtures/$2.iyi")" -o "$WORK_NATIVE/$2.native" --pipeline typed --prelude --probe-phase > "$WORK/$2.port.log" 2>&1; then
+    echo "decisive: the port built $2, which hosted refuses"
+    return 1
+  fi
+  grep -Fxq "iyi: panic: $3" "$WORK/$2.port.log" && return 0
+  echo "decisive: the port refused $2 otherwise: $(awk 'NR == 1' "$WORK/$2.port.log")"
+  return 1
+}
+CALL_PARTIAL_LINE="expected argument #1 to 'partial_only' to be PartialTy, not PartialTy"
+for call_case in \
+  "bodies_call_partial_union;$CALL_PARTIAL_LINE" \
+  "bodies_call_partial_nilable;expected argument #1 to 'nilable_take' to be (NilableTy | Nil) or NilableC, not (NilableTy | Nil)" \
+  "bodies_call_union_receiver;undefined method 'only_ty' for Int32 (compile-time type is (Int32 | ReceiverTy))"; do
+  IFS=';' read -r call_fixture call_line <<< "$call_case"
+  if "$IYI" build --no-codegen "$REPO_NATIVE/bench/fixtures/$call_fixture.iyi" > "$WORK/$call_fixture.hosted.log" 2>&1 ||
+     ! grep -Fxq "Error: $call_line" "$WORK/$call_fixture.hosted.log"; then
+    echo "  FAIL: hosted did not refuse $call_fixture with its message"
+    cat "$WORK/$call_fixture.hosted.log"
+    status=1
+  fi
+  if ! call_refusal_at_expected "$WORK/leaf_bad.compiler$EXE" "$call_fixture" "$call_line" > "$WORK/$call_fixture.check.log"; then
+    echo "  FAIL: port did not refuse $call_fixture with hosted's message"
+    cat "$WORK/$call_fixture.check.log" "$WORK/$call_fixture.port.log"
+    status=1
+  fi
+done
+call_refusal_mutant_at_expected() {
+  "$IYI" build -o "$WORK_NATIVE/call_mut$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/call_mut.build.log" 2>&1 || { body_build_failed "$WORK/call_mut.build.log"; return $?; }
+  call_refusal_at_expected "$WORK/call_mut$EXE" "$@"
+}
+prove_mutation "a Ty+ argument a union restriction takes in part is no argument-type mismatch" "$MAIN_VISITOR" \
+  '          unless arg_t.subtype_of?(exp_t) && (!r.is_a?(Union) || union_takes_whole?(r.as(Union), arg_t, rec_type, d))' \
+  '          unless arg_t.subtype_of?(exp_t)' -- call_refusal_mutant_at_expected \
+  bodies_call_partial_union "$CALL_PARTIAL_LINE" || status=1
+prove_mutation "an argument-type mismatch names the argument's virtual type" "$MAIN_VISITOR" \
+  '      actual_type_str = type_of(args[mismatch_idx]).devirtualize.to_s' \
+  '      actual_type_str = type_of(args[mismatch_idx]).full_name' -- call_refusal_mutant_at_expected \
+  bodies_call_partial_union "$CALL_PARTIAL_LINE" || status=1
 class_self_return_at_expected() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
   fixture="$REPO/bench/fixtures/sem_bodies_class_self_return.iyi"

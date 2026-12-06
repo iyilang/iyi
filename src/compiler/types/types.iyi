@@ -769,10 +769,6 @@ pub class NilableType < UnionType
   def full_name : String
     "(#{arg_full_name})"
   end
-
-  def to_s : String
-    full_name
-  end
 end
 
 pub class NilableReferenceUnionType < UnionType

@@ -1,0 +1,24 @@
+# A `PartialTy+` argument that the union restriction `PartialA | PartialB` takes only in part: hosted restricts it per
+# alternative to (PartialA | PartialB), less than the argument, so the call is an argument-type mismatch, and the
+# message names both types devirtualized (call_error.cr check_argument_type_mismatch, 718, 971).
+abstract class PartialTy
+end
+
+class PartialA < PartialTy
+end
+
+class PartialB < PartialTy
+end
+
+class PartialC < PartialTy
+end
+
+def partial_pick(n : Int32) : PartialTy
+  n > 5 ? PartialA.new : (n > 2 ? PartialB.new : PartialC.new)
+end
+
+def partial_only(t : PartialA | PartialB) : Int32
+  1
+end
+
+puts partial_only(partial_pick(7))

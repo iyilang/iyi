@@ -4965,7 +4965,7 @@ pub class MainVisitor < TypeNodeHost
       if obj_node = call_node.obj
         obj_t = type_of(obj_node)
         if obj_t.is_a?(UnionType)
-          return refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)} (compile-time type is #{obj_t.full_name})")
+          return refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)} (compile-time type is #{obj_t.to_s})")
         else
           return refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)}")
         end
@@ -5124,7 +5124,7 @@ pub class MainVisitor < TypeNodeHost
       # `undefined method`, not `no overload matches` (the same text lookup_method_matching_impl gives).
       obj_t = type_of?(obj_node)
       if obj_t.is_a?(UnionType)
-        refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)} (compile-time type is #{obj_t.full_name})")
+        refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)} (compile-time type is #{obj_t.to_s})")
       else
         refuse_call(call_node, "undefined method '#{name}' for #{undefined_owner_name(rec_type)}")
       end
@@ -5164,7 +5164,7 @@ pub class MainVisitor < TypeNodeHost
       arg_types_strs = [] of String
       args.each do |arg|
         if arg_type = type_of?(arg)
-          arg_types_strs << arg_type.full_name
+          arg_types_strs << arg_type.to_s
         else
           arg_types_strs << arg.to_s
         end
@@ -5189,7 +5189,7 @@ pub class MainVisitor < TypeNodeHost
         param = d.args[i]
         if r = param.restriction
           exp_t = lookup_restriction_in_file(r, rec_type, d)
-          unless arg_t.subtype_of?(exp_t)
+          unless arg_t.subtype_of?(exp_t) && (!r.is_a?(Union) || union_takes_whole?(r.as(Union), arg_t, rec_type, d))
             first_mismatch = i
             break
           end
@@ -5203,6 +5203,9 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
+    # Hosted prints each type with `to_s` (types.cr UnionType#to_s_with_options devirtualizes a union's members), and
+    # an argument-type mismatch names the expected and actual types devirtualized, the expected ones sorted
+    # (call_error.cr:647, 718, 971).
     method_disp = format_method_display_name(rec_type, name)
     overload_lines = count_matches.map { |d| " - #{format_overload_signature(rec_type, d)}" }
     overloads_str = "Overloads are:\n#{overload_lines.join("\n")}"
@@ -5214,21 +5217,38 @@ pub class MainVisitor < TypeNodeHost
         param = d.args[mismatch_idx]
         if r = param.restriction
           exp_t = lookup_restriction_in_file(r, rec_type, d)
-          expected_types_list << exp_t.full_name
+          expected_types_list << exp_t.devirtualize.to_s
         end
       end
       uniq_exp = [] of String
       expected_types_list.each do |en|
         uniq_exp << en unless uniq_exp.includes?(en)
       end
-      expected_types_str = uniq_exp.join(" or ")
-      actual_type_str = type_of(args[mismatch_idx]).full_name
+      expected_types_str = uniq_exp.sorted.join(" or ")
+      actual_type_str = type_of(args[mismatch_idx]).devirtualize.to_s
       refuse_call(call_node, "expected argument ##{mismatch_idx + 1} to '#{method_disp}' to be #{expected_types_str}, not #{actual_type_str}\n\n#{overloads_str}")
     else
-      arg_types_strs = args.map { |a| type_of(a).full_name }
+      arg_types_strs = args.map { |a| type_of(a).to_s }
       plural = (args.size > 1) ? "s" : ""
       refuse_call(call_node, "no overload matches '#{method_disp}' with type#{plural} #{arg_types_strs.join(", ")}\n\n#{overloads_str}")
     end
+  end
+
+  # Hosted call_error.cr check_argument_type_mismatch: an argument its parameter restricts to less than its own type
+  # is a partial match, a mismatch the error names. A union restriction restricts per alternative
+  # (ArgRestriction.restrict_alternatives), so `Ty+` against `A | B` keeps only `(A+ | B+)`, although the union looked
+  # up as one type is `Ty+` again. A union that names a free variable is left to the merged lookup.
+  def union_takes_whole?(node : Union, arg_t : Type, receiver : Type, definition : Def) : Bool
+    old_imports = @program.current_imports
+    old_import_defs = @program.current_import_defs
+    enter_file_scope(definition, true)
+    scope = @program.def_owner(definition) || @current_type
+    taken = ArgRestriction.restrict_alternatives(type_node_system(@program), scope, node, arg_t, receiver, Hash(String, Type).new)
+    @program.current_imports = old_imports
+    @program.current_import_defs = old_import_defs
+    return true if taken.error
+    found = taken.type
+    !found.nil? && found.as(Type) == arg_t
   end
 
   # Overload diagnostics resolve restrictions in the same file and owner as

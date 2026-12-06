@@ -259,7 +259,7 @@ block_parameter_shadow_at_expected() {
 }
 block_parameter_shadow_at_expected || status=1
 body_prove prove_mutation "block parameter overwrites the caller's flow type" "$MAIN_VISITOR" \
-  '          next if shadowed' '          nil' -- block_parameter_shadow_at_expected || status=1
+  '        next if shadowed' '        nil' -- block_parameter_shadow_at_expected || status=1
 block_generic_inference_matches() {
   if ! "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/block_generic_mut_build.log" 2>&1; then
     body_build_failed "$WORK/block_generic_mut_build.log"
@@ -543,8 +543,8 @@ body_prove prove_mutation "a def in a module file is named as an instance method
   '                  "#{owner.full_name}##{definition.name}"' -- return_mismatch_mutant_at_expected \
   bodies_return_unit 'method BodiesReturnUnit.pick must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "a return in a block names the yielding method's receiver" "$MAIN_VISITOR" \
-  '        @return_owner = owner.return_owner' \
-  '        nil' -- return_mismatch_mutant_at_expected \
+  '      @return_owner = owner.return_owner' \
+  '      nil' -- return_mismatch_mutant_at_expected \
   bodies_return_block 'method BodiesBlockOwner#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "a private top-level def is named as a public one" "$MAIN_VISITOR" \
   '                  "#{File.expand_path(loc.filename)}.#{definition.name}"' \

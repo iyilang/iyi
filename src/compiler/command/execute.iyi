@@ -3,7 +3,6 @@ module compiler/command/execute
 import compiler/command/driver::{CommandDriver, CommandResult, CompilerOptions}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/loader::{Loader, IyiPath}
-import compiler/backend/native::{NativeBackend}
 import compiler/ir/opt/pipeline::{OptTier}
 import compiler/platform/target::{Target}
 import std/process::{Process, ProcessResult, ProcessError}
@@ -164,10 +163,10 @@ pub class CommandExecutor
     origin = File.dirname(File.real_path(executable))
     loader = Loader.new(IyiPath.new(nil, origin, config_path))
     loader.load_prelude = opts.prelude == "iyi/prelude"
-    config = CompilerConfig.new(output, false, nil, false, host_target, false, false, false, true)
+    config = CompilerConfig.new(output, host_target)
     config.opt_tier = OptTier::Release if opts.optimization_mode == "3"
     config.release = opts.release
-    compiler = Compiler.new(config, loader, NativeBackend.new)
+    compiler = Compiler.new(config, loader)
     previous = File.info?(output)
     compiler.compile(opts.filenames[0])
     if refusal = compiler.refusal

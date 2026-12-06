@@ -128,7 +128,7 @@ check("a change to CI whose base workflow cannot be read runs everything",
 
 # Each compiler component change selects macOS, Linux and Windows.
 for files, what in [
-    (["src/compiler/codegen/codegen.iyi"], "a self-host compiler source"),
+    (["src/compiler/compiler.iyi"], "a self-host compiler source"),
     (["bench/selfhost_lexer_exercise.sh"], "a self-host gate"),
     (["bench/native_elf_run.sh"], "the native Linux ELF execution gate"),
     (["bench/native_pe_exercise.sh"], "the native PE linker gate"),

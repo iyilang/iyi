@@ -1,0 +1,15 @@
+# A require a macro writes in a def body, and the same file required at the top level. Hosted refuses the program
+# (can't require inside def), and the typed pipeline refuses it with hosted's sentence instead of failing in lower
+# (bench/selfhost_pipeline_exercise.sh).
+def ff
+  {% begin %}
+    require "./pipeline_require_again/r"
+  {% end %}
+  1
+end
+
+print "a"
+ff
+print "b"
+require "./pipeline_require_again/r"
+print "Z"

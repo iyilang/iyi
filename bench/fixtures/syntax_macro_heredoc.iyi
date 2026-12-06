@@ -1,0 +1,37 @@
+# Heredocs in macro text (hosted lexer.cr 2059-2066, 2133-2137, 2336-2389): an opener queues its heredoc, whose
+# body starts on the next line and ends at its terminator's own line, so a quote or a keyword in the body opens or
+# closes nothing. Two openers on one line read their bodies one after the other; a quoted opener and one followed
+# by a call are openers too, and `<` or `<<` that open no heredoc are text.
+macro notes
+  def note : String
+    <<-TXT
+    it's the end
+    TXT
+  end
+
+  def pair : String
+    <<-A + <<-'B'
+    don't
+    A
+    if "open
+    B
+  end
+
+  def shout : String
+    <<-LOUD.upcase
+    while
+    LOUD
+  end
+
+  def less(a : Int32, b : Int32) : Bool
+    a < b || (a << 1) < b
+  end
+end
+
+{% if true %}
+  def other_note : String
+    <<-TXT
+    can't end here
+    TXT
+  end
+{% end %}

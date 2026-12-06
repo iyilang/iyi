@@ -1,0 +1,8 @@
+# Broken: the def body's statement-level `{{ foo }}` reads a macro variable no one defined. Hosted refuses the
+# program when it types the def ("undefined macro variable 'foo'"), though nothing reads the statement's value.
+def show(x)
+  {{ foo }}
+  puts x
+end
+
+show 7

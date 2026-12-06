@@ -1,0 +1,43 @@
+# A macro's expansion reads the locals of the code that calls it: a top-level local, a block's parameter, the targets
+# of a multiple assignment, a def's local, a local an earlier macro branch assigned, and, in a def's macro text, the
+# def's parameter as the value of a class variable assignment (the text is parsed as the def's body).
+macro rd(n)
+  {{n.id}}
+end
+
+macro q_of
+  q
+end
+
+def each_one(&)
+  yield 75
+end
+
+def run : Int32
+  q = 74
+  q_of
+end
+
+class Box
+  @@last = 0
+
+  def self.keep(v : Int32) : Int32
+    {% begin %}
+      @@last = v
+    {% end %}
+    @@last
+  end
+end
+
+q = 72
+puts q_of
+each_one { |i| puts rd(i) }
+a, b = 77, 78
+puts rd(a)
+puts rd(b)
+puts run
+{% begin %}
+  c = 81
+{% end %}
+puts rd(c)
+puts Box.keep(82)

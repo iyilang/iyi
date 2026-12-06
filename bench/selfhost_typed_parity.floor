@@ -29,18 +29,19 @@ samples/iyi/visited.iyi 77
 samples/iyi/webapp.iyi 75
 samples/iyi/workers.iyi 94
 src/compiler/artifact/iyimod.iyi 424
-src/compiler/backend/backend.iyi 22
+# file shrank: the file holds 8 nodes and every one matches; this row was 22 while the file held more
+src/compiler/backend/backend.iyi 8
 src/compiler/backend/llvm/emit.iyi 18
 src/compiler/backend/llvm/import.iyi 168
-src/compiler/backend/llvm/llvm_backend.iyi 24
 src/compiler/backend/llvm/translate.iyi 66
-# file shrank: the file holds 22 nodes and every one matches; this row was 24 while the file held more
-src/compiler/backend/native.iyi 22
-src/compiler/codegen/codegen.iyi 291
+# file shrank: the file holds 13 nodes and every one matches; this row was 22 while the file held more
+src/compiler/backend/native.iyi 13
 src/compiler/command/daemon.iyi 85
 src/compiler/command/driver.iyi 266
-src/compiler/command/execute.iyi 31
-src/compiler/compiler.iyi 109
+# file shrank: the file holds 27 nodes and every one matches; this row was 29 while the file held more
+src/compiler/command/execute.iyi 27
+src/compiler/compiler.iyi 81
+src/compiler/exception_handlers.iyi 24
 src/compiler/foundation/enums.iyi 9
 src/compiler/foundation/errors.iyi 16
 src/compiler/foundation/location.iyi 33
@@ -86,21 +87,21 @@ src/compiler/llvm/module.iyi 45
 src/compiler/llvm/pass_manager.iyi 27
 src/compiler/llvm/target.iyi 58
 src/compiler/llvm/values.iyi 109
-src/compiler/loader.iyi 71
+src/compiler/loader.iyi 77
 src/compiler/lower/abi/aarch64.iyi 11
 src/compiler/lower/asm.iyi 28
 src/compiler/lower/block.iyi 46
 src/compiler/lower/call.iyi 135
 src/compiler/lower/cast.iyi 86
 # file shrank: the file holds 66 nodes and every one matches; this row was 70 while the file held more
-src/compiler/lower/class_var.iyi 67
+src/compiler/lower/class_var.iyi 70
 src/compiler/lower/closure.iyi 31
 src/compiler/lower/cond.iyi 25
 src/compiler/lower/const.iyi 101
 # file shrank: the file holds 150 nodes and every one matches; this row was 151 while the file held more
 src/compiler/lower/context.iyi 155
 src/compiler/lower/ensure.iyi 43
-src/compiler/lower/fun.iyi 89
+src/compiler/lower/fun.iyi 90
 src/compiler/lower/gc_table.iyi 24
 src/compiler/lower/globals.iyi 49
 src/compiler/lower/headed.iyi 16
@@ -126,8 +127,8 @@ src/compiler/macros/answers.iyi 18
 src/compiler/macros/ast.iyi 37
 src/compiler/macros/confinement.iyi 31
 src/compiler/macros/engine.iyi 59
-src/compiler/macros/interpreter.iyi 100
-src/compiler/macros/macro_parser.iyi 34
+src/compiler/macros/interpreter.iyi 106
+src/compiler/macros/macro_parser.iyi 38
 src/compiler/macros/methods.iyi 45
 src/compiler/macros/site_scan.iyi 46
 src/compiler/macros/target_flags.iyi 37
@@ -204,12 +205,12 @@ src/compiler/semantic/cover.iyi 15
 src/compiler/semantic/default_arguments.iyi 24
 src/compiler/semantic/definition_typing.iyi 50
 src/compiler/semantic/exhaustiveness.iyi 90
-src/compiler/semantic/inline_macros.iyi 57
+src/compiler/semantic/inline_macros.iyi 70
 src/compiler/semantic/instance_vars.iyi 111
 src/compiler/semantic/lib_call.iyi 54
 src/compiler/semantic/literal_expander.iyi 77
 src/compiler/semantic/macro_bindings.iyi 22
-src/compiler/semantic/main_visitor.iyi 626
+src/compiler/semantic/main_visitor.iyi 639
 src/compiler/semantic/match.iyi 73
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 44
@@ -220,23 +221,24 @@ src/compiler/semantic/restrictions.iyi 58
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 205
-src/compiler/semantic/top_level.iyi 894
+src/compiler/semantic/top_level.iyi 911
 src/compiler/semantic/type_node_host.iyi 23
 src/compiler/semantic/type_nodes.iyi 42
 src/compiler/semantic/typed.iyi 198
 src/compiler/semantic/unsafe_check.iyi 78
 src/compiler/stage1.iyi 8
-src/compiler/syntax/ast.iyi 1293
-src/compiler/syntax/lexer.iyi 203
-src/compiler/syntax/parser.iyi 345
+src/compiler/syntax/ast.iyi 1294
+src/compiler/syntax/lexer.iyi 204
+src/compiler/syntax/parser.iyi 346
 src/compiler/syntax/token.iyi 79
 src/compiler/syntax/transformer.iyi 119
 src/compiler/syntax/visitor.iyi 342
 src/compiler/tools/bind.iyi 76
-src/compiler/tools/compile.iyi 15
-src/compiler/tools/compile_native.iyi 53
+# file shrank: 2 nodes went with the codegen arguments (NativeBackend.new, the CompilerConfig flags; matched); the 2 unmatched nodes (Path, FunDef) are the same as at c202c79c4; this row was 51 while the file held 53
+src/compiler/tools/compile_native.iyi 49
 src/compiler/tools/format.iyi 8
-src/compiler/tools/formatter.iyi 311
+# file shrank: the duplicate visit(Metaclass) the train5 merge kept went (oracle 354 -> 353, one matched node); the 41 unmatched nodes are unchanged; this row was 313 while the file held more
+src/compiler/tools/formatter.iyi 312
 src/compiler/tools/ir.iyi 66
 src/compiler/tools/ir_core.iyi 48
 src/compiler/tools/ir_opt.iyi 29

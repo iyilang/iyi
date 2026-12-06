@@ -379,7 +379,11 @@ src/std/png.iyi 117
 src/std/process.iyi 98
 src/std/qpack.iyi 149
 # file shrank: the file holds 80 nodes and every one matches; this row was 341 while the file held more
-src/std/quic.iyi 80
+src/std/quic.iyi 105
+src/std/quic_packet.iyi 24
+src/std/quic_params.iyi 42
+src/std/quic_recovery.iyi 149
+src/std/quic_stream.iyi 111
 src/std/random.iyi 79
 src/std/reference_storage.iyi 15
 src/std/regex.iyi 241
@@ -407,7 +411,7 @@ src/std/tar.iyi 134
 src/std/term.iyi 34
 src/std/text.iyi 121
 src/std/time.iyi 434
-src/std/tls.iyi 954
+src/std/tls.iyi 961
 src/std/toml.iyi 262
 src/std/traits.iyi 64
 src/std/tuple.iyi 38

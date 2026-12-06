@@ -552,7 +552,7 @@ if recursive_flow_check; then
   echo "  lower_recursive_declared_flow: every function as hosted (first:Mod, maybe:(Mod | Nil), ping/pong/via_proc:Mod+, late:Mod, pass and walk per instance, Leaf#depth:Mod2, Node+#depth:Mod+)"
   prove_mutation "a recursive call reads the declared type although the body has returned" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      if rts = frame.returns' \
-    '      if false' -- recursive_flow_check || status=1
+    '      if (rts = frame.returns) && false' -- recursive_flow_check || status=1
 else
   echo "FAIL: recursive declared flow fixture's functions differ from hosted"
   awk 'NR<=12' "$WORK/recursive-flow.err" "$WORK/recursive-flow.out" "$WORK/recursive-flow.build.log"

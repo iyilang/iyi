@@ -25,14 +25,14 @@
   refuses both flags by name. A build
   with no `-O` flag, and `-O0`, runs no pass and has no `opt` phase: the two
   are byte-identical, and `bench/selfhost_fixed_point_exercise.sh` holds as
-  it was (14,879,551 bytes for the tool compiling itself). `-O1`, `-O2`,
+  it was (15,026,127 bytes for the tool compiling itself). `-O1`, `-O2`,
   `-Os` and `-Oz` are refused by name in both. Measured
   on macOS arm64, compiling the compiler's own source at `-O0`: the tool
-  built at the release tier takes 366 to 371 billion instructions, built
-  with no tier 765 billion, built by LLVM with `--release` 160 billion and
-  by LLVM plain 857 billion. Three gates come with it. They measure on
-  macOS arm64, and the first measures everything but the compiler's own
-  release build on Linux x86_64 as well.
+  built at the release tier takes 347 to 359 billion instructions, built
+  with no tier 752 billion, built by LLVM with `--release` 155 to 161
+  billion and by LLVM plain 854 billion. Three gates come with it. They
+  measure on macOS arm64, and the first measures everything but the
+  compiler's own release build on Linux x86_64 as well.
   `bench/native_opt_pipeline_exercise.sh` holds the flags and the tool's
   refusals, the IR at each flag (the compiler's release IR equals `iyi-opt
   run release` on its unoptimized IR), the `release` flag, every sample

@@ -592,10 +592,10 @@ class ProcessChild
 
   def self.mode(redirect : Redirect) : Int32
     case redirect
-    when Redirect::Pipe then PIPE
-    when Redirect::Null then NULL_DEVICE
+    when Redirect::Pipe   then PIPE
+    when Redirect::Null   then NULL_DEVICE
     when Redirect::Output then OUTPUT
-    else                     INHERIT
+    else                       INHERIT
     end
   end
 

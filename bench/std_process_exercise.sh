@@ -395,7 +395,7 @@ else
   # leaves the child's input open under a child reading to its end, a
   # cancelled read that leaves its child running.
   prove unpiped "Redirect::Pipe taken for Inherit" "to a running child was refused" \
-    "    when Redirect::Pipe then PIPE" "    when Redirect::Pipe then INHERIT"
+    "    when Redirect::Pipe   then PIPE" "    when Redirect::Pipe   then INHERIT"
   prove openwait "a wait that leaves the input open" "did not finish within" \
     "    @child.close_input
     @child.await_end" "    @child.await_end"

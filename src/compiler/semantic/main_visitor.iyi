@@ -514,6 +514,14 @@ pub class MainVisitor < TypeNodeHost
   # variable to nothing). The hosted pass types them too, with what depends on the narrowed variable left without a
   # type, and never reports that: an untyped node there is no error. So nothing in them raises or is recorded.
   property dead_depth : Int32 = 0
+  # The refusals an unreachable branch met (node and message), in order. A block written in a narrowed-out branch
+  # and the callee flow after it are typed as unreachable, but hosted types them all the same: a refusal met there
+  # (`i.nope` on a typed `i`) is still the program's, so the code that marked them dead surfaces what they met.
+  @dead_refusal_nodes = [] of ASTNode
+  @dead_refusal_messages = [] of String
+  # The count of `@dead_refusal_nodes` when the def body being typed went dead after a yield or call that bound
+  # nothing (-1 while it has not): what it meets from there on is surfaced when the body ends.
+  @flow_dead_mark : Int32 = -1
   # Raised by visit(If) when nothing after it can run: the typing narrowed the variable of one branch away, and the
   # other ends the flow. The list the `if` stands in types the rest of its statements as an unreachable branch.
   property flow_dead : Bool = false
@@ -746,12 +754,38 @@ pub class MainVisitor < TypeNodeHost
   def refuse(node : ASTNode, message : String) : Bool
     if @dead_depth > 0
       @untyped_reasons[node] = message
+      # A speculative pass's refusals are its own to drop.
+      if @speculation.depth == 0
+        @dead_refusal_nodes << node
+        @dead_refusal_messages << message
+      end
       return false
     end
     record_refusal(node, message)
     raise(message) unless @total || @speculation.depth > 0
     @untyped_reasons[node] = message
     false
+  end
+
+  # Refuses, as live code would, what unreachable typing met since `mark` (a count of `@dead_refusal_nodes`), and
+  # forgets it so an outer mark does not refuse it again.
+  def surface_dead_refusals(mark : Int32) : Nil
+    return if @dead_refusal_nodes.size <= mark
+    nodes = @dead_refusal_nodes[mark, @dead_refusal_nodes.size - mark]
+    messages = @dead_refusal_messages[mark, @dead_refusal_messages.size - mark]
+    drop_dead_refusals(mark)
+    saved_dead_depth = @dead_depth
+    @dead_depth = 0
+    nodes.each_with_index { |refused, index| refuse(refused, messages[index]) }
+    @dead_depth = saved_dead_depth
+  end
+
+  # Forgets the unreachable refusals met since `mark`.
+  def drop_dead_refusals(mark : Int32) : Nil
+    while @dead_refusal_nodes.size > mark
+      @dead_refusal_nodes.pop
+      @dead_refusal_messages.pop
+    end
   end
 
   # Appends one Refusal for `node`: the reason, the node's file, line and column
@@ -4028,6 +4062,7 @@ pub class MainVisitor < TypeNodeHost
       @type_filters = nil
       @needs_type_filters = 0
       @unreachable = false
+      blk_refusal_mark = @dead_refusal_nodes.size
       if owner = @block_owners[blk]?
         @dead_depth = @dead_depth + owner.dead_depth
       end
@@ -4091,6 +4126,8 @@ pub class MainVisitor < TypeNodeHost
       @unreachable = old_yield_unreachable
       blk_dead_extra = @dead_depth - old_yield_dead_depth
       @dead_depth = old_yield_dead_depth
+      # A block from a narrowed-out branch is typed all the same in hosted: what it refused is the program's.
+      surface_dead_refusals(blk_refusal_mark) if blk_dead_extra > 0
       @program.current_imports = callee_imports
       @program.current_import_defs = callee_import_defs
       @current_call_block = callee_block
@@ -4101,10 +4138,13 @@ pub class MainVisitor < TypeNodeHost
       # A block written in a narrowed-out branch may leave its body untyped (hosted: no type, so the
       # yield binds nothing, and the callee's flow that needs the yield's value stays untyped too).
       body_type = @node_types[blk.body]?
-      # A refusal its body recorded is still the program's (hosted: `i.nope` on a typed `i` is an error there).
-      body_type = child_type(blk.body) unless body_type || (blk_dead_extra > 0 && !@untyped_reasons.has_key?(blk.body))
+      # What its body refused was surfaced above (hosted: `i.nope` on a typed `i` is an error there).
+      body_type = child_type(blk.body) unless body_type || blk_dead_extra > 0
       blk_type = merge_jump_values(body_type, @next_types)
-      @dead_depth = blk_dead_extra if @dead_depth == 0 && blk_type.nil?
+      if @dead_depth == 0 && blk_type.nil?
+        @dead_depth = blk_dead_extra
+        @flow_dead_mark = @dead_refusal_nodes.size if blk_dead_extra > 0 && @flow_dead_mark < 0
+      end
       if bt = blk_type
         set_type(blk, bt)
         set_type(node, bt)
@@ -5612,6 +5652,7 @@ pub class MainVisitor < TypeNodeHost
                 @handler_direct_exit = false
                 @handler_inside_ensure = false
                 @handler_inside_defer = false
+                captured_refusal_mark = @dead_refusal_nodes.size
                 blk.body.accept(self)
                 @super_barrier = saved_super_barrier
                 @fun_literal_context = saved_fun_literal_context
@@ -5647,6 +5688,19 @@ pub class MainVisitor < TypeNodeHost
                     end
                   end
                 end
+                # Hosted call.cr 1423-1434: a typed body its declared, non-free output does not fit is an error.
+                if (bt = block_type) && (output = notation.output) && !output.is_a?(Underscore) && !bt.is_a?(NoReturnType)
+                  free_names = target_def.free_vars
+                  unless output.is_a?(Path) && free_names && output.as(Path).names.size == 1 && free_names.includes?(output.as(Path).names[0])
+                    expected = lookup_def_return(output, rec_type, target_def)
+                    unless expected.is_a?(VoidType) || return_fits?(bt, expected)
+                      refuse(blk, "expected block to return #{output}, not #{bt.full_name}")
+                      block_type = nil
+                    end
+                  end
+                end
+                # Its writer's narrowed-out branch does not excuse what the block refused (hosted types it).
+                surface_dead_refusals(captured_refusal_mark) if @dead_depth > 0
                 if bt = block_type
                   resolved_output : Type? = nil
                   if (output = notation.output) && !output.is_a?(Underscore)
@@ -5798,6 +5852,9 @@ pub class MainVisitor < TypeNodeHost
     # Hosted types a callee's body on its own, apart from the caller's narrowed-out branch: the
     # callee's dead state starts afresh, so its live returns and refusals stay recorded.
     @dead_depth = 0
+    old_flow_dead_mark = @flow_dead_mark
+    callee_refusal_base = @dead_refusal_nodes.size
+    @flow_dead_mark = -1
     old_while_break_vars = @while_break_vars
     old_while_next_vars = @while_next_vars
     @while_break_vars = [] of Array(Hash(String, Type))
@@ -6110,6 +6167,11 @@ pub class MainVisitor < TypeNodeHost
     # The callee's body starts live; what is still dead at its end came from a narrowed-out block it yielded.
     callee_dead_extra = @dead_depth
     @dead_depth = old_dead_depth
+    # The flow after a yield or call that bound nothing is typed in hosted all the same: what it refused is the program's.
+    surface_dead_refusals(@flow_dead_mark) if @flow_dead_mark >= 0
+    # Its other unreachable branches are its own (hosted narrows them away too): no caller's mark surfaces them.
+    drop_dead_refusals(callee_refusal_base)
+    @flow_dead_mark = old_flow_dead_mark
     @while_break_vars = old_while_break_vars
     @while_next_vars = old_while_next_vars
     @jump_block = saved_jump_block
@@ -6141,7 +6203,10 @@ pub class MainVisitor < TypeNodeHost
       end
       # A body left untyped by a narrowed-out block leaves the call untyped the same way (hosted: no type, so
       # nothing binds from it): the caller's flow that needs it is dead too.
-      @dead_depth = callee_dead_extra if @dead_depth == 0
+      if @dead_depth == 0 && callee_dead_extra > 0
+        @dead_depth = callee_dead_extra
+        @flow_dead_mark = @dead_refusal_nodes.size if @flow_dead_mark < 0
+      end
       return nil
     end
 
@@ -6960,8 +7025,10 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     # Total analysis must not pass an untyped child to overload matching or
-    # its diagnostics, both of which require types for every argument.
-    if @total
+    # its diagnostics, both of which require types for every argument. Nor
+    # must an unreachable branch: hosted leaves a call with an untyped argument
+    # untyped there, and reports nothing.
+    if @total || @dead_depth > 0
       node.args.each do |arg|
         return untyped(node, "an argument was not typed: #{arg}") if child_type(arg).nil?
       end

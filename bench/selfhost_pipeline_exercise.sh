@@ -2978,7 +2978,7 @@ else
   status=1
 fi
 
-# A relative name is joined to the working directory as hosted's Dir.current reads it (Loader.working_dir): PWD when
+# A relative name is joined to the working directory as hosted's Dir.current reads it (hosted_working_dir): PWD when
 # it is absolute and is the same file as `.`, else getcwd. loader_cwd_link imports loader_cwd_mod through an IYI_PATH
 # entry and requires it by a relative path; hosted and the tool build it in one directory with one PWD, and the tool's
 # program must print what hosted's prints, M E (the module's code once). Through a link to bench/fixtures with PWD

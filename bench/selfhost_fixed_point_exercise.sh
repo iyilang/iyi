@@ -26,8 +26,8 @@
 # (16 GB) at 4c919926f the stages peaked at 2.93, 3.54 and 3.58 GiB and the gate took 176 s, the samples included;
 # the project's Macs run it, and GitHub's 7 GB macos-15 skips it. On tasus (Linux x86_64, 13 GB) at c202c79c4 the
 # stages peaked at 3.14, 3.37 and 3.48 GiB in 14, 80 and 84 s, and the gate took 436 s, the proof and samples included.
-# On tssh (Windows x86_64, 10.9 GB) at 044299aa9 stage one peaked at 3.29 GiB in 22 s; stage two is refused in lower
-# (an MSVC handler's call to the recursive TypeSplat#full_name in AliasType#process_value), so no fixed point yet.
+# On tssh (Windows x86_64, 10.9 GB, run with SELFHOST_PIPELINE_ROOT_MIN_GB=10) at 79c032852 the stages peaked at 2,522,
+# 3,678 and 4,717 MB working set in 15, 76 and 79 s, and the gate took 436 s, the proof and samples included.
 #
 # The mutation proof (Linux and Windows x86_64, after a fixed point): the typed pipeline's link
 # (src/compiler/lower/program.iyi) is patched to append the size of the running compiler (Linux: /proc/self/exe;

@@ -1,14 +1,10 @@
-# What bench/selfhost_bodies_1_exercise.sh and bench/selfhost_bodies_2_exercise.sh
-# share. They are one gate cut in two for time: bench/selfhost_bodies_exercise.sh took
-# 2,810 s on GitHub's ubuntu-24.04, more than half of the Linux self-host job's 90
-# minutes on its own, and about 85 minutes on a slower runner. Each half runs on its own
-# shard; every check and mutation proof the one gate made is made by exactly one half.
+# Shared setup for bench/selfhost_bodies_{1,2,3}_exercise.sh. The body gate
+# was split so its checks can run on separate shards. Each check and mutation
+# proof belongs to one part; only part 1 writes bench/selfhost_bodies.floor.
 #
-# Sourced by a half after `set -u`, `set -o pipefail` and REPO. It builds the hosted
-# compiler's oracle and the port's typed dump (section 1), and defines the mutation
-# helpers, bodies_at_floor (the corpus check most proofs in both halves use: it only
-# reads bench/selfhost_bodies.floor, which only the first half writes) and
-# bodies_verdict, the last line and the exit status.
+# Sourced by each part after `set -u`, `set -o pipefail` and REPO. It builds
+# the hosted oracle and the port's typed dump, and defines mutation helpers,
+# the shared type-lookup probe, bodies_at_floor and bodies_verdict.
 . "$REPO/bench/lib/host.sh" || exit 1
 require_test_host || exit 1
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
@@ -118,6 +114,14 @@ body_assertion_probe() {
   echo "INVALID MUTANT: probe failed outside its assertion" >&9
   cat "$WORK/body_assertion.log" >&9
   return 2
+}
+type_lookup_at_expected() {
+  if ! "$IYI" build -o "$WORK_NATIVE/type_lookup_probe$EXE" "$REPO_NATIVE/bench/selfhost_type_lookup_probe.iyi" > "$WORK/type_lookup_probe.build.log" 2>&1; then
+    body_build_failed "$WORK/type_lookup_probe.build.log"
+    return $?
+  fi
+  body_assertion_probe 'selfhost_type_lookup_probe\.iyi:(17|20)' \
+    'written class must be virtual|static array lookup lost element or size' "$WORK/type_lookup_probe$EXE"
 }
 # Rebuilds the typed dump from the patched source and checks the lib-call and jump fixtures
 # still reach their floors. Returns non-zero when a fixture falls below its floor.

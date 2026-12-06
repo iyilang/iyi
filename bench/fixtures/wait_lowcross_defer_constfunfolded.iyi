@@ -4,7 +4,7 @@ lib LibC
   fun exit(status : Int32) : NoReturn
 end
 
-# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_exercise.sh, section 2w): the handler's body
+# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_1_exercise.sh, section 2w): the handler's body
 # calls late before the fun is written, so its body is not lowered yet; the hosted cleanup cleans it at that call
 # (cleanup_transformer.cr:767-784), and inner through it, and the folded constant SUM's value is cleaned at inner's
 # read: `Int32#+` (`@[Raises]`) marks inner, and inner marks late. Though SUM is inlined, whether that read is the

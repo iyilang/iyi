@@ -1,0 +1,14 @@
+# A negative magnitude beyond the absolute value of Int32::MIN must raise.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+def product(a : Int32, b : UInt32) : Int32
+  a * b
+end
+
+LibC.exit(product(-1073741825, 2_u32))

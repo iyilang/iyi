@@ -518,7 +518,7 @@ else
   status=1
 fi
 
-# The four shapes below came from comparing the compile_native module with hosted's, function name by function name.
+# The shapes below came from comparing the compile_native module with hosted's, function name by function name.
 # Each fixture's module must be hosted's, function by function: a wrong return type or spelling is a missing function.
 hosted_names_check() { # hosted_names_check TAG FIXTURE
   "$IYI" build -o "$WORK_NATIVE/port-$1$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/$1.build.log" 2>&1 || { cat "$WORK/$1.build.log"; return 2; }
@@ -526,21 +526,32 @@ hosted_names_check() { # hosted_names_check TAG FIXTURE
   awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/$1.out"
 }
 recursive_declared_check() { hosted_names_check recursive-declared lower_recursive_declared_return; }
+recursive_flow_check() { hosted_names_check recursive-flow lower_recursive_declared_flow; }
 proc_union_name_check() { hosted_names_check proc-union-name lower_proc_union_name; }
 match_generic_arg_check() { hosted_names_check match-generic-arg lower_match_generic_virtual_arg; }
 inline_decided_check() { hosted_names_check inline-decided lower_inline_decided_is_a; }
-echo "== 2c2b. Hosted's return types and names: a recursive declared def, a proc literal, a ~match, a decided type test"
+echo "== 2c2b. Hosted's return types and names: recursive declared defs, a proc literal, a ~match, a decided type test"
 if recursive_declared_check; then
   echo "  lower_recursive_declared_return: parse_if and parse_after are :If, depth stays at the declared Node+"
   prove_mutation "a recursive call keeps the declared type after the body is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '          if answered.full_name != contract.full_name' \
+    '          if recursive_frame.answers.any? { |read| read.full_name != answered.full_name }' \
     '          if false' -- recursive_declared_check || status=1
-  prove_mutation "a cached declared instance reached again is not marked" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '              frame.reentered = true' \
-    '              frame.reentered = false' -- recursive_declared_check || status=1
+  prove_mutation "a declared def reached again reads its cached declared type and is not retyped" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '              answer = recursive_answer(frame, k, instance)' \
+    '              answer = nil' -- recursive_declared_check || status=1
 else
   echo "FAIL: recursive declared return fixture differs from hosted"
   awk 'NR<=12' "$WORK/recursive-declared.err" "$WORK/recursive-declared.out" "$WORK/recursive-declared.build.log"
+  status=1
+fi
+if recursive_flow_check; then
+  echo "  lower_recursive_declared_flow: first:Mod, maybe:(Mod | Nil), ping/pong/via_proc:Mod+, late:Mod, pass and walk per instance, Leaf#depth:Mod2, Node+#depth:Mod+"
+  prove_mutation "a recursive call reads the declared type although the body has returned" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      if rts = frame.returns' \
+    '      if false' -- recursive_flow_check || status=1
+else
+  echo "FAIL: recursive declared flow fixture differs from hosted"
+  awk 'NR<=12' "$WORK/recursive-flow.err" "$WORK/recursive-flow.out" "$WORK/recursive-flow.build.log"
   status=1
 fi
 if proc_union_name_check; then

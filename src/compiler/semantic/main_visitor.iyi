@@ -191,8 +191,10 @@ pub class RecursiveFrame
   property cyclic : Bool = false
   property estimating : Bool = false
   property estimate : Type? = nil
-  # A def with a declared return type whose body reached it again (it answered the declared type there).
-  property reentered : Bool = false
+  # A def with a declared return type: the types its own body's recursive calls read while it was
+  # typed (hosted Def#type? at the call), and the list its `return`s have bound so far.
+  getter answers : Array(Type) = [] of Type
+  property returns : Array(Type?)? = nil
 
   def initialize(@key : String?, @definition : Def, @stack_key : String)
   end
@@ -283,6 +285,9 @@ pub class SpeculationLedger
   getter dirty_keys : Hash(String, Bool) = Hash(String, Bool).new
   getter recursive_frames : Array(RecursiveFrame) = [] of RecursiveFrame
   getter recursive_cache_writes : Array(String) = [] of String
+  # The type a declared def settled at when an enclosing recursive frame's pass typed it; that frame's
+  # next pass instantiates it again and its recursive calls read this (see recursive_answer).
+  getter recursive_seeds : Hash(String, Type) = Hash(String, Type).new
 end
 
 # The def a block is written in, and the return values of its body (hosted: a `return` in a
@@ -5266,6 +5271,7 @@ pub class MainVisitor < TypeNodeHost
   def cached_instance(key : String?) : DefInstance?
     if k = key
       if instance = @def_instances[k]?
+        answer : Type? = nil
         @speculation.recursive_frames.each do |frame|
           if frame.key == k
             if frame.definition.return_type.nil?
@@ -5274,10 +5280,8 @@ pub class MainVisitor < TypeNodeHost
                 @speculation.depth = @speculation.depth + 1
               end
               return DefInstance.new(instance.definition, nil) unless frame.estimating
-            else
-              # The cached instance answers the declared type until the body is typed (hosted
-              # `type?` is `@type || freeze_type`), then the frame's estimate.
-              frame.reentered = true
+            elsif !frame.estimating
+              answer = recursive_answer(frame, k, instance)
             end
             break
           end
@@ -5292,10 +5296,41 @@ pub class MainVisitor < TypeNodeHost
           replay_block_flow(flow)
         end
         reach_instance(instance.definition)
+        if a = answer
+          return DefInstance.new(instance.definition, a, instance.block_flow)
+        end
         return instance
       end
     end
     nil
+  end
+
+  # What a recursive call reads from a declared def whose body is still being typed. Hosted binds the
+  # call to the def, and the def to each `return` value as its body reaches it, so the call reads the
+  # values returned so far, or the declared type (`type?` is `@type || freeze_type`) before any.
+  # Bindings then carry the body's type to the call; type_method_body_in_file retypes the body when
+  # it differs from what was read here. A def an enclosing frame's earlier pass settled reads that
+  # type again, as hosted's single instance would after propagation.
+  def recursive_answer(frame : RecursiveFrame, key : String, instance : DefInstance) : Type?
+    contract = instance.return_type
+    answer = @speculation.recursive_seeds[key]?
+    if answer.nil?
+      if rts = frame.returns
+        rts.each do |value|
+          if v = value
+            answer = (so_far = answer) ? merge_flow(so_far, v) : v
+          end
+        end
+      end
+      if (so_far = answer) && (c = contract)
+        answer = return_fits?(so_far, c) ? retained_return(so_far, c) : nil
+      end
+    end
+    answer = contract if answer.nil?
+    if a = answer
+      frame.answers << a unless frame.answers.any? { |seen| seen.full_name == a.full_name }
+    end
+    answer
   end
 
   def block_flow_holds?(flow : BlockFlow) : Bool
@@ -5951,6 +5986,7 @@ pub class MainVisitor < TypeNodeHost
     body = splice_def_body(body.as(ASTNode))
     target_def.body = body.as(ASTNode)
     recursive_frame = RecursiveFrame.new(cache_key, target_def, key)
+    recursive_frame.returns = @return_types
     @speculation.recursive_frames << recursive_frame
     recursive_cache_mark = @speculation.recursive_cache_writes.size
     recursive_instance_mark = @typed_instances.size
@@ -5972,18 +6008,19 @@ pub class MainVisitor < TypeNodeHost
     @fun_literal_context = saved_fun_literal_context
     body_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)
     recursive_error : String? = nil
-    # A def with a declared return type that its own body reached again read that type while the body
-    # was typed. Hosted binds the recursive call to the def, so once the body is typed the call reads the
-    # body's type (bindings.cr `type_from_dependencies`): `def parse_if : ASTNode` whose body answers an
-    # `If` is `parse_if:If` and so is every call in the cycle. A body that answers the declared type is
-    # already that fixpoint; a narrower one settles below, from the body's type, as an undeclared cycle does.
+    # A def with a declared return type that its own body reached again: those calls read what
+    # recursive_answer gave them. Hosted's bindings then carry the def's type, its body's merged with
+    # its returns (bindings.cr `type_from_dependencies`), to them: `def parse_if : ASTNode` whose body
+    # answers an `If` is `parse_if:If` and so is every call in the cycle. When every call read that
+    # type the body is already the fixpoint; otherwise it settles below, from the body's type, as an
+    # undeclared cycle does.
     declared_contract : Type? = nil
-    if recursive_frame.reentered && !recursive_frame.cyclic
+    if !recursive_frame.answers.empty? && !recursive_frame.cyclic
       if (rt = target_def.return_type) && (first = body_type)
         contract = return_contract(rt, contract_owner, target_def)
         if return_fits?(first, contract)
           answered = retained_return(first, contract)
-          if answered.full_name != contract.full_name
+          if recursive_frame.answers.any? { |read| read.full_name != answered.full_name }
             declared_contract = contract
             body_type = answered
             recursive_frame.cyclic = true
@@ -6023,6 +6060,7 @@ pub class MainVisitor < TypeNodeHost
         @var_owners = Hash(String, LocalStorage).new
         @untyped_locals = Hash(String, String).new
         @return_types = [] of Type?
+        recursive_frame.returns = @return_types
         @type_filters = nil
         @needs_type_filters = 0
         @unreachable = false
@@ -6088,6 +6126,15 @@ pub class MainVisitor < TypeNodeHost
     @speculation.recursive_frames.pop
     if @speculation.recursive_frames.empty?
       @speculation.recursive_cache_writes.truncate(0, 0)
+      @speculation.recursive_seeds.clear
+    elsif !recursive_frame.answers.empty? && recursive_error.nil?
+      # An enclosing frame's next pass drops this instance from the cache and types it again.
+      if (k = cache_key) && (rt = target_def.return_type) && (settled_type = body_type)
+        seed_contract = return_contract(rt, contract_owner, target_def)
+        if return_fits?(settled_type, seed_contract)
+          @speculation.recursive_seeds[k] = retained_return(settled_type, seed_contract)
+        end
+      end
     end
 
     block_flow : BlockFlow? = nil

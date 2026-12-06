@@ -1306,7 +1306,8 @@ echo "== 4i-c. Blocks never yielded, typed block parameters never read, captured
 # block parameter never read still types the block's body, its writes and a forwarded `&proc`; a call without a
 # block to a def that needs one; a block given to a def whose `_by` sibling is the block form, named in the
 # refusal; a captured block naming more parameters than its inputs; a generated `new` whose initialize never reads
-# its typed block parameter, given a block of the wrong result or no block; a typed block parameter never read whose
+# its typed block parameter, given a block of the wrong result or no block, a generic class's on its instance too; a
+# typed block parameter never read whose
 # lone tuple input unpacks across the block's parameters, whose inputs a splat parameter takes as one tuple, whose
 # inputs are fewer than the parameters besides a splat, and whose output is a free variable the arguments bound.
 # Each mutation below undoes one part: the port then refuses a program hosted builds, builds one hosted refuses,
@@ -1320,6 +1321,7 @@ for pair in "unread_typed_block_body:undefined method 'zork' for Int32" \
             "unread_typed_block_free:expected block to return Int32, not String" \
             "unyielded_block_missing:'need' is expected to be invoked with a block, but no block was given" \
             "unyielded_block_new:'Needs.new' is expected to be invoked with a block, but no block was given" \
+            "unyielded_block_new_generic:'Holds(Int32).new' is expected to be invoked with a block, but no block was given" \
             "unyielded_block_by:\`rank_by\` is the block form" \
             "block_forward_arity:wrong number of block parameters (given 2, expected 1)" \
             "block_forward_new:expected block to return Int32, not String"; do
@@ -1407,8 +1409,12 @@ prove_mutation "a generic class's new made from its parent's initialize forwards
   builds_mutation_check pipeline_block_forward "$FORWARD_REFUSED" || status=1
 prove_mutation "a generated new made when called never takes its initialize's block" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if name == "new" && rec_type.is_a?(ModuleType)' '    if false' -- \
+  '    if name == "new" && rec_type.is_a?(MetaclassType)' '    if false' -- \
   refuses_with_mutation_check pipeline_unyielded_block_new_broken "'Needs.new' is expected to be invoked with a block" || status=1
+prove_mutation "a generic instance's new is not made from its generic type's initialize" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      own = own.as(GenericClassInstanceType).generic_type if own.is_a?(GenericClassInstanceType)' '      own = own' -- \
+  refuses_with_mutation_check pipeline_unyielded_block_new_generic_broken "'Holds(Int32).new' is expected to be invoked with a block" || status=1
 prove_mutation "a lone tuple input is not unpacked across an unread block's parameters" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if inputs.size == 1 && blk.args.size > 1 && blk.splat_index.nil?' '    if false' -- \

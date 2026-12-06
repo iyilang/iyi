@@ -5291,10 +5291,13 @@ pub class MainVisitor < TypeNodeHost
     mismatch = !candidates.empty? && candidates.all? { |d| CallMatch.yields?(d) != given_block }
     # The `new`s of a type with its own initializes are made from them (hosted new.cr 130-148, and a lookup of
     # `new` there walks no parent); the port's made news carry no yield, so each takes a block exactly when its
-    # initialize has a block arity (hosted new.cr 138 copies it).
-    if name == "new" && rec_type.is_a?(ModuleType)
-      if instance = MethodLookup.instance_module(rec_type.as(ModuleType))
-        if inits = instance.defs["initialize"]?
+    # initialize has a block arity (hosted new.cr 138 copies it). A generic instance's news are made from its
+    # generic type's initializes.
+    if name == "new" && rec_type.is_a?(MetaclassType)
+      own = rec_type.as(MetaclassType).instance_type
+      own = own.as(GenericClassInstanceType).generic_type if own.is_a?(GenericClassInstanceType)
+      if own.is_a?(ModuleType)
+        if inits = own.as(ModuleType).defs["initialize"]?
           mismatch = !inits.empty? && inits.all? { |d| DeclarationOrder.block_arity(d).nil? == given_block }
         end
       end

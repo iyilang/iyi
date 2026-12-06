@@ -22,7 +22,10 @@
   `strchr`, `memset`, `memcmp`, `abs` and `labs` under ucrtbase.dll, the C
   runtime Windows ships, each measured as code in that DLL and not a
   forwarder, so a program with no prelude that allocates, prints or exits
-  through C links and runs on Windows as on Linux. `getpid` and `time`,
+  through C links and runs on Windows as on Linux, except that `labs` is
+  32-bit there (C `long` is 32 bits on Windows): a program that declares it
+  over `Int64` gets another answer for a value of 2³¹ or more, as its hosted
+  build does. `getpid` and `time`,
   which ucrtbase exports only as `_getpid` and `_time64`, are still refused
   at the link by name. With it 311 `@windows-x86_64` rows of
   `bench/selfhost_pipeline.floor` rose from native to run-equal (391 of the

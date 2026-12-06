@@ -123,10 +123,10 @@ src/compiler/lower/type_id.iyi 31
 src/compiler/lower/typer.iyi 62
 src/compiler/lower/unions.iyi 7
 src/compiler/macros/answers.iyi 18
-src/compiler/macros/ast.iyi 37
+src/compiler/macros/ast.iyi 38
 src/compiler/macros/confinement.iyi 31
 src/compiler/macros/engine.iyi 59
-src/compiler/macros/interpreter.iyi 100
+src/compiler/macros/interpreter.iyi 101
 src/compiler/macros/macro_parser.iyi 34
 src/compiler/macros/methods.iyi 45
 src/compiler/macros/site_scan.iyi 46
@@ -208,7 +208,7 @@ src/compiler/semantic/inline_macros.iyi 57
 src/compiler/semantic/instance_vars.iyi 111
 src/compiler/semantic/lib_call.iyi 54
 src/compiler/semantic/literal_expander.iyi 77
-src/compiler/semantic/macro_bindings.iyi 22
+src/compiler/semantic/macro_bindings.iyi 23
 src/compiler/semantic/main_visitor.iyi 628
 src/compiler/semantic/match.iyi 73
 src/compiler/semantic/math_interpreter.iyi 69
@@ -260,7 +260,7 @@ src/compiler/types/instances.iyi 21
 src/compiler/types/intersect.iyi 30
 src/compiler/types/lookup.iyi 50
 src/compiler/types/merge.iyi 38
-src/compiler/types/rendering.iyi 21
+src/compiler/types/rendering.iyi 22
 src/compiler/types/restrictions.iyi 22
 src/compiler/types/to_restriction.iyi 27
 src/compiler/types/type_system.iyi 58

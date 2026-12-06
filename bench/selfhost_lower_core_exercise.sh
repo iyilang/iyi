@@ -136,7 +136,10 @@ passed=0
 # lower_string_nonascii left the list when the IR parser read a quoted name's `\HH` as one byte.
 # lower_macro_type_generic: the port types a class's family with a generic instance below it as a union, not as the
 # hosted virtual type (NEEDS.md, lowering core).
-KNOWN_DIVERGED="lower_name_pointer_union lower_abstract_def_implemented lower_macro_type_generic"
+# lower_name_splat_owner differs in one metaclass type id only: hosted binds a splat type parameter
+# to a Tuple instance (`T` of `Pack(Int32, Bool)` is `Tuple(Int32, Bool)`), which takes ids the port's
+# instance does not have. Its functions are checked in section 2c5.
+KNOWN_DIVERGED="lower_name_pointer_union lower_abstract_def_implemented lower_macro_type_generic lower_name_splat_owner"
 
 # A failed compiler or missing oracle module must count as a divergence. Keep
 # the same counter path in this direct negative control and the fixture loop.
@@ -1241,10 +1244,11 @@ prove_mutation "an enum member's literal is made without the base type's kind" "
 
 # A generic subclass with no initialize (lower_new_inherited_generic) takes its `new` from the superclass written as an
 # instance (proved by the pipeline gate, where compile_native gives hosted's overload words), and the inherited
-# initialize is named after the generic type that declares it.
+# initialize is named after the generic type that declares it. The mutant leaves a superclass instance as it is on both
+# walks (the recorded owner's and the name's), as the port did before it stepped to the generic type.
 prove_mutation "a def inherited through a generic superclass is named without its declaring type" "$REPO/src/compiler/lower/fun.iyi" \
-  '    return true if walk_reaches?(declaring_parent(parent), target, seen)' \
-  '    return true if walk_reaches?(parent, target, seen)' -- fixture_mutant_check lower_new_inherited_generic || status=1
+  '  return parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericInstanceType)' \
+  '  return parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericInstanceType) && !parent.is_a?(GenericClassInstanceType)' -- fixture_mutant_check lower_new_inherited_generic || status=1
 # A written yielding `new` beside the one an initialize made (lower_new_block_overload): neither replaces the other.
 # Under the mutant the made `new(x)` is gone, so the written one's `new(x)` finds only itself (the lookup stops at the
 # class whose initialize made a `new`) and the call without a block is refused.
@@ -1437,6 +1441,39 @@ if "$WORK/port$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_trait.iyi" "$WORK_N
     $'    return false if paren_t && paren_t.nil_type?\n    return nil' '    return static_condition(low, node.as(Expressions).expressions.first)' -- lower_core_check context-assert "CONTEXT FAILED: a parenthesized expression carried its child's truthiness" || status=1
 else
   echo "FAIL: trait fixture does not match the hosted module"
+  status=1
+fi
+# Owner names (hosted Def#mangled_name, GenericClassType and GenericTraitType#to_s_with_options): a splat type
+# parameter is `*T` (`^Pack(*T)#count`), a trait an impl stands for is named without its associated type
+# (`^Measured#measure`), and a generic module or trait instance a class includes declares its defs on its
+# generic type. Every function of each fixture must be the hosted one; the function names decide (the
+# module-level type ids of lower_name_splat_owner wait in KNOWN_DIVERGED).
+name_owner_check() {
+  local n
+  "$IYI" build -o "$WORK_NATIVE/port-owner$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/owner.build.log" 2>&1 || { cat "$WORK/owner.build.log"; return 2; }
+  for n in "$@"; do
+    "$WORK/port-owner$EXE" lower "$REPO_NATIVE/bench/fixtures/$n.iyi" "$WORK_NATIVE/$n.oracle.ll" > "$WORK/owner-$n.out" 2> "$WORK/owner-$n.err" || { cat "$WORK/owner-$n.err"; return 2; }
+    awk '/^  @/ { n++; if ($0 !~ /: identical \(/) bad = 1 } END { exit !(n > 0 && !bad) }' "$WORK/owner-$n.out" || return 1
+  done
+}
+echo "== 2c5. Owner names and splat restrictions: a splat parameter, a trait's associated type, a generic parent, Tuple(*U)"
+if name_owner_check lower_name_splat_owner lower_name_impl_trait lower_tuple_splat_restriction; then
+  echo "  lower_name_splat_owner, lower_name_impl_trait, lower_tuple_splat_restriction: every function identical to hosted"
+  prove_mutation "a splat type parameter is spelled without its star" "$REPO/src/compiler/types/rendering.iyi" \
+    "        io << '*' if i == splat_index" "        io << '*' if false" -- name_owner_check lower_name_splat_owner || status=1
+  prove_mutation "a trait is named with its associated type" "$REPO/src/compiler/types/rendering.iyi" \
+    '      params = gt.trait_params' '      params = gt.type_vars' -- name_owner_check lower_name_impl_trait || status=1
+  prove_mutation "a generic trait instance parent stops the owner walk" "$REPO/src/compiler/lower/fun.iyi" \
+    '  return parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericInstanceType)' \
+    '  return parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericClassInstanceType)' -- name_owner_check lower_name_impl_trait || status=1
+  prove_mutation "a splatted restriction argument matches nothing" "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '    if node.type_vars.any?(&.is_a?(Splat))' '    if false && node.type_vars.any?(&.is_a?(Splat))' -- name_owner_check lower_tuple_splat_restriction || status=1
+  prove_mutation "a splatted free name binds one argument, not the ones it takes" "$REPO/src/compiler/semantic/restrictions.iyi" \
+    'ts.tuple_of(types[i, count]), free, bound, ts)' 'ts.tuple_of(types[i, 1]), free, bound, ts)' -- name_owner_check lower_tuple_splat_restriction || status=1
+  prove_mutation "a tuple member type implements every other" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '{ member.implements?(keyed[other.to_i32 - 1]) }' '{ true }' -- name_owner_check lower_tuple_splat_restriction || status=1
+else
+  echo "FAIL: an owner-name fixture does not match the hosted module"
   status=1
 fi
 # Values above 128 bytes travel through memory (hosted LLVMTyper#passed_indirectly?, the same rule on every target):

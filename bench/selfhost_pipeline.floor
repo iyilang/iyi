@@ -819,6 +819,8 @@ bench/fixtures/lower_multi_assign.iyi@windows-x86_64 native
 bench/fixtures/lower_name_generic.iyi run-equal
 bench/fixtures/lower_name_generic.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_name_generic.iyi@windows-x86_64 native
+bench/fixtures/lower_name_impl_trait.iyi run-equal
+bench/fixtures/lower_name_impl_trait.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_name_metaclass.iyi run-equal
 bench/fixtures/lower_name_metaclass.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_name_metaclass.iyi@windows-x86_64 run-equal
@@ -831,6 +833,8 @@ bench/fixtures/lower_name_pointer_union.iyi@windows-x86_64 declarations
 bench/fixtures/lower_name_return.iyi run-equal
 bench/fixtures/lower_name_return.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_name_return.iyi@windows-x86_64 run-equal
+bench/fixtures/lower_name_splat_owner.iyi run-equal
+bench/fixtures/lower_name_splat_owner.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_named_tuple.iyi run-equal
 bench/fixtures/lower_named_tuple.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_named_tuple.iyi@windows-x86_64 native
@@ -1006,6 +1010,8 @@ bench/fixtures/lower_tuple_literal.iyi@windows-x86_64 native
 bench/fixtures/lower_tuple_local.iyi run-equal
 bench/fixtures/lower_tuple_local.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_tuple_local.iyi@windows-x86_64 native
+bench/fixtures/lower_tuple_splat_restriction.iyi run-equal
+bench/fixtures/lower_tuple_splat_restriction.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_tuple_storage.iyi run-equal
 bench/fixtures/lower_tuple_storage.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_tuple_storage.iyi@windows-x86_64 native

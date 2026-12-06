@@ -7,6 +7,17 @@ import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, Gen
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, GenericTraitInstanceType, MixedUnionType, NamedArgumentType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, StaticArrayInstanceType, TupleInstanceType, TypeParameter, TypeSplat, VirtualMetaclassType, VirtualType}
 
 pub class TypeRenderer
+  # An unbound generic's parameters; the splat one is `*T` (hosted GenericClassType#to_s_with_options).
+  def self.spell_type_vars(type_vars : Array(String), splat_index : Int32?) : String
+    String.build do |io|
+      type_vars.each_with_index do |type_var, i|
+        io << ", " if i > 0
+        io << '*' if i == splat_index
+        io << type_var
+      end
+    end
+  end
+
   def self.render(type : Type, skip_union_parens : Bool = false, generic_args : Bool = true, codegen : Bool = false) : String
     if type.is_a?(UnionType)
       return render_union(type.as(UnionType), skip_union_parens, generic_args, codegen)
@@ -100,7 +111,7 @@ pub class TypeRenderer
     if type.is_a?(GenericClassType)
       gc = type.as(GenericClassType)
       if generic_args && !gc.type_vars.empty?
-        return "#{gc.full_name}(#{gc.type_vars.join(", ")})"
+        return "#{gc.full_name}(#{spell_type_vars(gc.type_vars, gc.splat_index)})"
       else
         return gc.full_name
       end
@@ -109,16 +120,18 @@ pub class TypeRenderer
     if type.is_a?(GenericModuleType)
       gm = type.as(GenericModuleType)
       if generic_args && !gm.type_vars.empty?
-        return "#{gm.full_name}(#{gm.type_vars.join(", ")})"
+        return "#{gm.full_name}(#{spell_type_vars(gm.type_vars, gm.splat_index)})"
       else
         return gm.full_name
       end
     end
 
+    # Hosted GenericTraitType#to_s_with_options: only the parameters; an associated type is not written.
     if type.is_a?(GenericTraitType)
       gt = type.as(GenericTraitType)
-      if generic_args && !gt.type_vars.empty?
-        return "#{gt.full_name}(#{gt.type_vars.join(", ")})"
+      params = gt.trait_params
+      if generic_args && !params.empty?
+        return "#{gt.full_name}(#{params.join(", ")})"
       else
         return gt.full_name
       end

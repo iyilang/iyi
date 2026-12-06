@@ -9,16 +9,21 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/iyi-mtc.XXXXXX")"
 SERVER_PID=""
 cleanup() {
   if [ -n "$SERVER_PID" ]; then
-    kill "$SERVER_PID" 2>/dev/null || true
+    end_process "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
   fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
 case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*|Windows_NT) PSEP=';' ;;
+  MINGW*|MSYS*|CYGWIN*|Windows_NT)
+    PSEP=';'
+    REPO="$(cygpath -m "$REPO")"
+    WORK="$(cygpath -m "$WORK")"
+    ;;
   *) PSEP=':' ;;
 esac
+. "$REPO/bench/end_process.sh"
 export IYI_PATH="$REPO/src${PSEP}$REPO/samples/iyi"
 cd "$REPO"
 
@@ -79,7 +84,7 @@ peer() {
   fi
   port="$(cat "$server_dir/port")"
   "$IYI" run bench/std_mtc_exercise.iyi -- "$WORK" peer "$port" "$expected"
-  kill "$SERVER_PID" 2>/dev/null || true
+  end_process "$SERVER_PID" 2>/dev/null || true
   wait "$SERVER_PID" 2>/dev/null || true
   SERVER_PID=""
 }

@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,9 +19,9 @@ DEF = re.compile(r"^\s*(private\s+)?(def|macro)\s+([a-z_][A-Za-z0-9_?!]*)")
 EX = re.compile(r"^\s*(it|pending)[ (]")
 
 
-def git(*args):
+def git(*args, env=None, input=None):
     return subprocess.run(["git", "-C", str(ROOT), *args], check=True,
-                          stdout=subprocess.PIPE).stdout
+                          env=env, input=input, stdout=subprocess.PIPE).stdout
 
 
 def lock_inputs():
@@ -41,10 +42,9 @@ def lock_inputs():
             if not match:
                 raise ValueError(f"invalid entry in {LOCK.name}: {line}")
             mode, oid, path = match.groups()
-            if path.startswith("spec/") and path.endswith(".cr"):
-                if path in paths:
-                    raise ValueError(f"duplicate path in {LOCK.name}: {path}")
-                paths[path] = (mode, oid)
+            if path in paths:
+                raise ValueError(f"duplicate path in {LOCK.name}: {path}")
+            paths[path] = (mode, oid)
     if pin is None:
         raise ValueError(f"missing commit in {LOCK.name}")
     return pin, paths
@@ -62,9 +62,18 @@ def pin_tree(pin):
     return tree
 
 
-def renamed_paths(pin):
-    entries = git("diff", "-M50%", "--name-status", "--diff-filter=R",
-                  "-z", pin, "HEAD", "--", "spec").split(b"\0")
+def renamed_paths(pin, locked):
+    with tempfile.TemporaryDirectory(prefix="spec-census-") as temp:
+        env = os.environ.copy()
+        env["GIT_INDEX_FILE"] = str(Path(temp) / "index")
+        git("read-tree", "HEAD", env=env)
+        index_entries = b"".join(
+            f"{mode} {oid}\t".encode("ascii") + os.fsencode(path) + b"\0"
+            for path, (mode, oid) in locked.items()
+        )
+        git("update-index", "-z", "--index-info", env=env, input=index_entries)
+        entries = git("diff", "--cached", "-M50%", "--name-status", "--diff-filter=R",
+                      "-z", pin, "--", "spec", env=env).split(b"\0")
     return {os.fsdecode(entries[i + 2]): os.fsdecode(entries[i + 1])
             for i in range(0, len(entries) - 1, 3)}
 
@@ -122,20 +131,22 @@ def examples(text, private, public):
 
 def census(pin, locked, prove=False):
     upstream = pin_tree(pin)
-    for path, entry in locked.items():
+    locked_specs = {path: entry for path, entry in locked.items()
+                    if path.startswith("spec/") and path.endswith(".cr")}
+    for path, entry in locked_specs.items():
         if upstream.get(path) != entry:
             raise ValueError(f"{LOCK.name} entry differs from pin: {path}")
     tracked = {os.fsdecode(path) for path in git("ls-files", "-z", "--", "spec").split(b"\0")
                if path.endswith(b".cr")}
-    overlap = tracked & locked.keys()
+    overlap = tracked & locked_specs.keys()
     if overlap:
         raise ValueError(f"tracked path also in {LOCK.name}: {sorted(overlap)[0]}")
-    paths = sorted(tracked | locked.keys())
-    renames = renamed_paths(pin)
+    paths = sorted(tracked | locked_specs.keys())
+    renames = renamed_paths(pin, locked)
     source = {path: upstream.get(renames.get(path, path)) for path in paths}
     pinned = blobs({entry[1] for entry in source.values() if entry} |
-                   {entry[1] for entry in locked.values()})
-    texts = {path: (pinned[locked[path][1]] if path in locked else
+                   {entry[1] for entry in locked_specs.values()})
+    texts = {path: (pinned[locked_specs[path][1]] if path in locked_specs else
                     (ROOT / path).read_text(encoding="utf-8", errors="replace"))
              for path in paths}
     if prove:

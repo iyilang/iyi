@@ -11,7 +11,7 @@ def takes(&block) : Int32
   1
 end
 
-def yields_one
+def yields_one(&)
   yield
 end
 

@@ -1,0 +1,294 @@
+module compiler/command/test_runner
+
+import compiler/command/driver::{CommandDriver}
+import std/process::{Process, ChildProcess, ProcessError, ProcessStatus, Redirect}
+import std/file::{File}
+import std/text
+
+# One test's verdict as the report prints it: its status, the evidence under it, and whether it reported any
+# named case.
+class TestVerdict
+  getter file : String
+  getter status : String
+  getter output : String
+  getter cases : Bool
+
+  def initialize(@file : String, @status : String, @output : String, @cases : Bool)
+  end
+end
+
+# What one child wrote, in the order it wrote it, and how it ended. `hung` is set when the deadline came first.
+class TestCapture
+  property output : String = ""
+  property status : ProcessStatus = ProcessStatus.new(1, 0)
+  property hung : Bool = false
+end
+
+# test.cr:685-833: each test is built and then run, one at a time, and the report is printed after every test has
+# run. Nothing is printed to stderr except a failure of the runner itself.
+pub class TestRunner
+  def self.run(files : Array(String), build_flags : Array(String), only : String?, timeout : Float64) : Int32
+    executable = Process.executable
+    unless executable
+      STDERR.puts "Error: cannot resolve the compiler executable's path to build the tests"
+      STDERR.flush
+      return 1
+    end
+    verdicts = [] of TestVerdict
+    index = 0
+    while index < files.size
+      result = run_one(executable, files[index], build_flags, only, timeout)
+      index = index + 1
+      if result.is_a?(ProcessError)
+        STDERR.puts "Error: #{result.message}"
+        STDERR.flush
+        return 1
+      end
+      verdicts << result.as(TestVerdict)
+    end
+
+    failed = 0
+    cases = false
+    verdicts.each do |verdict|
+      cases = true if verdict.cases
+      next if verdict.status == "pass"
+      failed = failed + 1
+      STDOUT.puts "#{verdict.file}: #{verdict.status}"
+      verdict.output.each_line { |line| STDOUT.puts "  #{line}" }
+    end
+    unmatched = false
+    if only
+      unmatched = !cases
+    end
+    if unmatched
+      STDOUT.puts "no named case's name holds '#{only}', so --run ran none of them"
+    end
+    suffix = failed == 0 ? "" : " \u{2014} a failing test prints above"
+    STDOUT.puts "#{verdicts.size - failed} passed, #{failed} failed#{suffix}"
+    STDOUT.flush
+    STDERR.flush
+    return 1 if failed > 0 || unmatched
+    0
+  end
+
+  # The files a test leaves beside its program, removed once it has run: the program, its report, and the debug
+  # information the link wrote beside it.
+  def self.cleanup(binary : String, report : String) : Nil
+    File.delete(binary) if File.exists?(binary)
+    File.delete(report) if File.exists?(report)
+    dwarf = "#{binary}.dwarf"
+    File.delete(dwarf) if File.exists?(dwarf)
+    {% if flag?(:win32) %}
+      pdb = binary[0, binary.bytesize - 4] + ".pdb"
+      File.delete(pdb) if File.exists?(pdb)
+    {% end %}
+  end
+
+  def self.run_one(executable : String, file : String, build_flags : Array(String), only : String?, timeout : Float64) : TestVerdict | ProcessError
+    suffix = ""
+    {% if flag?(:win32) %}
+      suffix = ".exe"
+    {% end %}
+    binary = File.tempfile("iyi-test", suffix)
+    report = File.tempfile("iyi-test-report", ".txt")
+    defer cleanup(binary, report)
+    # test.cr:695 uses tempname, so the report is absent until the first case writes it.
+    File.delete(report)
+
+    arguments = ["build", file, "-o", binary] + build_flags
+    built = Process.spawn(executable, arguments, input: Redirect::Null, output: Redirect::Pipe, error: Redirect::Output)
+    return built if built.is_a?(ProcessError)
+    build = capture(built, nil)
+    unless build.status.success?
+      return TestVerdict.new(file, "does not build", build.output, false)
+    end
+
+    environment = {"IYI_TEST_REPORT" => report}
+    environment["IYI_TEST_RUN"] = only if only
+    spawned = Process.spawn(binary, input: Redirect::Null, output: Redirect::Pipe, error: Redirect::Output, env: environment)
+    return spawned if spawned.is_a?(ProcessError)
+    ran = capture(spawned, timeout)
+    evidence = build.output + ran.output
+    cases = reported_cases?(report)
+    return TestVerdict.new(file, "hung: killed at #{timeout}s", evidence, cases) if ran.hung
+    return TestVerdict.new(file, "pass", "", cases) if ran.status.success?
+    sentence = death_sentence(ran.status)
+    if sentence
+      evidence += "\n" unless evidence.empty? || evidence.ends_with?("\n")
+      evidence += sentence + "\n"
+    end
+    TestVerdict.new(file, "fail", evidence, cases)
+  end
+
+  # test.cr:755-770: a report counts its named cases from its first record, and a record cut short counts for none.
+  def self.reported_cases?(report : String) : Bool
+    return false unless File.exists?(report)
+    text = File.read(report)
+    newline = text.index('\n')
+    return false unless newline
+    fields = text[0, newline].split(' ')
+    return false unless fields.size == 3
+    name_size = fields[1].to_i?
+    detail_size = fields[2].to_i?
+    return false unless name_size && detail_size && name_size >= 0 && detail_size >= 0
+    (text.bytesize - newline - 1).to_i64 >= name_size.to_i64 + detail_size.to_i64
+  end
+
+  # test.cr:780-833. The child's output is appended as it is read, so everything read before a deadline is kept.
+  # The wait for the child's end runs beside that read. The deadline covers both; when it passes, the child is
+  # killed and the read stops.
+  def self.capture(child : ChildProcess, seconds : Float64?) : TestCapture
+    answer = TestCapture.new
+    output = String::Builder.new(1024)
+    ended = Channel(ProcessStatus).new(1)
+    deadline = seconds ? __iyi_monotonic_ns + (seconds * 1000000000.0).to_i64 : 0_i64
+    group do |g|
+      g.spawn(unit: :same) do
+        reading = true
+        cancelled = false
+        while reading
+          part = child.stdout.read
+          if part.is_a?(String)
+            output << part
+          else
+            reading = false
+            cancelled = part.is_a?(Cancelled)
+          end
+        end
+        unless cancelled
+          status = child.wait
+          ended.send(status) if status.is_a?(ProcessStatus)
+        end
+        0
+      end
+
+      if seconds
+        left = deadline - __iyi_monotonic_ns
+        if left <= 0_i64
+          answer.hung = true
+        else
+          ms = ((left + 999999_i64) // 1000000_i64).to_i32
+          select
+          when received = ended.receive
+            answer.status = received.as(ProcessStatus) if received.is_a?(ProcessStatus)
+          when timeout(ms)
+            answer.hung = true
+          end
+        end
+      else
+        received = ended.receive
+        answer.status = received.as(ProcessStatus) if received.is_a?(ProcessStatus)
+      end
+      if answer.hung
+        child.kill
+        g.cancel_children
+      end
+    end
+    answer.output = output.to_s
+    answer
+  end
+
+  def self.memory_fault : String
+    "the program died of a memory fault. Outside a module marked `@[Unsafe]`, an iyi program cannot reach memory it does not own: this program marks none of its own; on a target without iyi's runtime it can also be the stack running out. If neither, it is a bug in #{CommandDriver.program_name}'s own runtime or std, and ours to fix: https://github.com/iyilang/iyi/issues"
+  end
+
+  # command.cr:633-653 and status.cr:100-130, 186-235, 427-437: the sentence for an ending that was not a normal
+  # exit, or nil for one that was.
+  def self.death_sentence(status : ProcessStatus) : String?
+    {% if flag?(:win32) %}
+      code = status.exit_code.to_u32
+      case code
+      when 0xC0000005_u32, 0xC00000FD_u32, 0x80000002_u32
+        memory_fault
+      when 0x40000015_u32
+        "Process terminated abnormally"
+      when 0xC000013A_u32
+        "Process was interrupted"
+      when 0x80000003_u32
+        "Process hit a breakpoint and no debugger was attached"
+      when 0xC000001D_u32, 0xC0000096_u32
+        "Process terminated because of an invalid instruction"
+      when 0xC000008E_u32, 0xC000008F_u32, 0xC0000090_u32, 0xC0000091_u32, 0xC0000093_u32
+        "Process terminated because of a floating-point system exception"
+      else
+        (code & 0xC0000000_u32) != 0_u32 ? "Process terminated abnormally, the cause is unknown (status 0x#{code.to_s(16)})" : nil
+      end
+    {% else %}
+      number = status.signal
+      return nil if number == 0
+      {% if flag?(:darwin) %}
+        return memory_fault if number == 11 || number == 10
+      {% else %}
+        return memory_fault if number == 11 || number == 7
+      {% end %}
+      name = signal_name(number)
+      reason = case name
+               when "ABRT", "KILL", "QUIT", "HUP", "TERM" then "terminated abnormally"
+               when "INT"                                    then "was interrupted"
+               when "TRAP"                                   then "hit a breakpoint and no debugger was attached"
+               when "ILL"                                    then "terminated because of an invalid instruction"
+               when "FPE"                                    then "terminated because of a floating-point system exception"
+               else                                               "received and didn't handle signal #{name}"
+               end
+      "the program was killed by signal #{name} (#{reason})"
+    {% end %}
+  end
+
+  # The hosted `Signal` enum's first member for a number, or the number when it has no member.
+  def self.signal_name(number : Int32) : String
+    case number
+    when  1 then "HUP"
+    when  2 then "INT"
+    when  3 then "QUIT"
+    when  4 then "ILL"
+    when  5 then "TRAP"
+    when  6 then "ABRT"
+    when  8 then "FPE"
+    when  9 then "KILL"
+    when 11 then "SEGV"
+    when 13 then "PIPE"
+    when 14 then "ALRM"
+    when 15 then "TERM"
+    when 21 then "TTIN"
+    when 22 then "TTOU"
+    when 24 then "XCPU"
+    when 25 then "XFSZ"
+    when 26 then "VTALRM"
+    when 28 then "WINCH"
+    else
+      {% if flag?(:darwin) %}
+        case number
+        when 10 then "BUS"
+        when 12 then "SYS"
+        when 16 then "URG"
+        when 17 then "STOP"
+        when 18 then "TSTP"
+        when 19 then "CONT"
+        when 20 then "CHLD"
+        when 23 then "IO"
+        when 30 then "USR1"
+        when 31 then "USR2"
+        else         number.to_s
+        end
+      {% elsif flag?(:linux) %}
+        case number
+        when  7 then "BUS"
+        when 10 then "USR1"
+        when 12 then "USR2"
+        when 16 then "STKFLT"
+        when 17 then "CHLD"
+        when 18 then "CONT"
+        when 19 then "STOP"
+        when 20 then "TSTP"
+        when 23 then "URG"
+        when 29 then "IO"
+        when 30 then "PWR"
+        when 31 then "SYS"
+        else         number.to_s
+        end
+      {% else %}
+        number.to_s
+      {% end %}
+    end
+  end
+end

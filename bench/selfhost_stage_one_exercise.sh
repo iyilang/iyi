@@ -44,7 +44,7 @@ run_stage1() {
     esac
     native_args+=("$arg")
   done
-  env -u IYI_PATH -u CRYSTAL_PATH -u IYI_OPTS \
+  env -u IYI_PATH -u CRYSTAL_PATH -u IYI_OPTS -u CRYSTAL_OPTS \
     TMPDIR="$WORK_NATIVE/tmp" PATH="$TRIPWIRE_PATH:$ORIGINAL_PATH" "$STAGE1" "${native_args[@]}"
 }
 
@@ -418,7 +418,6 @@ check_unsupported_options() {
   refuse_build --ll --ll || failed=1
   refuse_build --x86-asm-syntax --x86-asm-syntax intel || failed=1
   refuse_build --debug --debug || failed=1
-  refuse_build --release --release || failed=1
   local flag flag_file
   for flag in stale-key stale-accept stale-block stale-dump-elements stale-inputs; do
     flag_file="$WORK/out/$flag"
@@ -434,8 +433,11 @@ check_unsupported_options() {
       failed=1
     fi
   done
-  refuse_build -O -O 2 || failed=1
-  refuse_build -D -D CUSTOM || failed=1
+  local level
+  for level in 1 2 s z; do
+    refuse_build "-O $level is not in the self-hosted compiler yet" -O "$level" || failed=1
+  done
+  refuse_build '-D custom=1 is not in the self-hosted compiler yet' -D custom=1 || failed=1
   refuse_build --mcpu --mcpu generic || failed=1
   refuse_build --mattr --mattr +test || failed=1
   refuse_build --mcmodel --mcmodel small || failed=1
@@ -469,6 +471,12 @@ check_unsupported_options() {
   RC=$?
   [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/refused" ] && grep -Fq IYI_OPTS "$WORK/stderr" ||
     { show_failure 'IYI_OPTS'; failed=1; }
+  env -u IYI_PATH -u CRYSTAL_PATH -u IYI_OPTS TMPDIR="$WORK/tmp" PATH="$TRIPWIRE_PATH:$ORIGINAL_PATH" \
+    CRYSTAL_OPTS=--release "$STAGE1" build -o "$WORK/out/refused" "$REPO/samples/iyi/hello.iyi" \
+    >"$WORK/stdout" 2>"$WORK/stderr"
+  RC=$?
+  [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/refused" ] && grep -Fq CRYSTAL_OPTS "$WORK/stderr" ||
+    { show_failure 'CRYSTAL_OPTS'; failed=1; }
   [ "$failed" -eq 0 ]
 }
 
@@ -482,6 +490,29 @@ check_accepted_options() {
     { show_failure "accepted options exited $RC"; return 1; }
   execute_native "$WORK/out/accepted$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout" || return 1
+  # The release tier. The plain hello, the --release hello and the -O 3 hello are each written under one name in a
+  # directory of its own: the darwin linker signs an executable under its name, so another name alone changes the
+  # bytes. A tier's hello runs as the plain one does and is not the plain one, on every host stage one builds for.
+  local tier
+  local -a tier_flags
+  mkdir -p "$WORK/tier/plain" "$WORK/tier/release" "$WORK/tier/o3" || return 1
+  for tier in plain release o3; do
+    tier_flags=()
+    [ "$tier" = release ] && tier_flags=(--release)
+    [ "$tier" = o3 ] && tier_flags=(-O 3)
+    invoke_stage1 build -o "$WORK/tier/$tier/hello$EXE" ${tier_flags[@]+"${tier_flags[@]}"} ${static_option[@]+"${static_option[@]}"} "$REPO/samples/iyi/hello.iyi"
+    [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
+      { show_failure "the $tier hello build exited $RC"; return 1; }
+    execute_native "$WORK/tier/$tier/hello$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
+      cmp -s "$WORK/hello.expected" "$WORK/native.stdout" ||
+      { show_failure "the $tier hello differs from the hosted output or status"; return 1; }
+  done
+  if cmp -s "$WORK/tier/plain/hello$EXE" "$WORK/tier/release/hello$EXE"; then
+    echo "  FAIL: --release built the plain hello"; return 1
+  fi
+  if cmp -s "$WORK/tier/plain/hello$EXE" "$WORK/tier/o3/hello$EXE"; then
+    echo "  FAIL: -O 3 built the plain hello"; return 1
+  fi
   # An empty-prelude program. darwin's calls libSystem's getpid; an x86_64 Linux program links no libc but its
   # C subset, and the PE linker's import table lists no getpid (check_calls_c holds both refusals), so Linux and
   # Windows build one that calls nothing.
@@ -496,6 +527,28 @@ check_accepted_options() {
     { show_failure "empty-prelude fixture exited $RC"; return 1; }
   execute_native "$WORK/out/empty$EXE" && [ "$NATIVE_RC" -eq "$expected_rc" ] &&
     cmp -s "$WORK/empty.expected" "$WORK/native.stdout"
+}
+
+# `--release` sets the `release` compile-time flag, as the hosted compiler's does, and a tier named by -O 3 alone
+# leaves it unset, as the hosted compiler leaves it. The program is bench/native_release_exercise.sh's twin, which
+# holds the hosted compiler's answer on macOS arm64; this holds stage one's on every host it builds for.
+check_release_flag() {
+  local fixture="$REPO/bench/fixtures/native_release/f1_release_flag.iyi" spec want printed
+  local -a flag_args
+  for spec in 'plain:false' 'o3:false' 'release:true'; do
+    want="${spec##*:}"
+    flag_args=()
+    [ "${spec%%:*}" = release ] && flag_args=(--release)
+    [ "${spec%%:*}" = o3 ] && flag_args=(-O 3)
+    rm -f "$WORK/out/flag$EXE"
+    invoke_stage1 build -o "$WORK/out/flag$EXE" ${flag_args[@]+"${flag_args[@]}"} "$fixture"
+    [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
+      { show_failure "the release flag program (${spec%%:*}) exited $RC"; return 1; }
+    execute_native "$WORK/out/flag$EXE" && [ "$NATIVE_RC" -eq 0 ] || return 1
+    printed="$(tr -d '\r' <"$WORK/native.stdout")"
+    [ "$printed" = "release flag: $want" ] ||
+      { echo "  FAIL: built ${spec%%:*}, the program printed '$printed'; expected 'release flag: $want'"; return 1; }
+  done
 }
 
 # x86_64 Linux links no libc: a program that calls a C function outside the C subset (rt/libc_linux_x86_64.ir,
@@ -597,11 +650,371 @@ check_other_host() {
       grep -Fq 'this host is not one' "$WORK/stderr" ||
       { show_failure "$verb did not refuse on this host"; return 1; }
   done
+  invoke_stage1 test "$REPO/bench/std_bool_test.iyi"
+  [ "$RC" -eq 1 ] && grep -Fq 'this host is not one' "$WORK/stderr" ||
+    { show_failure "test did not refuse on this host"; return 1; }
+}
+
+# The test runner is compared with the hosted command from the same directory.
+# Its compiler diagnostics and platform backtrace addresses are not shared.
+run_stage_at() {
+  local directory="$1" tmp="$2" arg
+  shift 2
+  local -a native_args=()
+  for arg in "$@"; do
+    case "$arg" in "$REPO"/*|"$WORK"/*) arg="$(native_path "$arg")" || return 2 ;; esac
+    native_args+=("$arg")
+  done
+  (cd "$directory" && env -u IYI_PATH -u CRYSTAL_PATH -u IYI_OPTS -u CRYSTAL_OPTS \
+    TMPDIR="$(native_path "$tmp")" PATH="$TRIPWIRE_PATH:$ORIGINAL_PATH" "$STAGE1" "${native_args[@]}")
+}
+
+run_hosted_test() {
+  local directory="$1" out="$2" err="$3" arg
+  shift 3
+  local -a native_args=()
+  for arg in "$@"; do
+    case "$arg" in "$REPO"/*|"$WORK"/*) arg="$(native_path "$arg")" || return 2 ;; esac
+    native_args+=("$arg")
+  done
+  (cd "$directory" && env -u IYI_DAEMON_SOCKET -u CRYSTAL_DAEMON_SOCKET -u IYI_OPTS -u CRYSTAL_OPTS \
+    TMPDIR="$WORK_NATIVE/htmp" PATH="$ORIGINAL_PATH" "$BOOTSTRAP" test "${native_args[@]}") >"$out" 2>"$err"
+}
+
+normalize_test_report() {
+  awk '
+    function finish() { if (nobuild && !evidence) bad=1; nobuild=0; evidence=0 }
+    /^  / {
+      if (nobuild) { evidence=1; next }
+      if ($0 ~ /^  [0-9]+ +[^ ]+ +0x[0-9a-f]+ .* \+ [0-9]+$/) next
+      sub("^    at .*[/\\\\]", "    at ")
+      print
+      next
+    }
+    { finish(); print; if ($0 ~ /: does not build$/) nobuild=1 }
+    END { finish(); if (bad) exit 1 }
+  ' "$1" >"$2"
+}
+
+compare_test_output() {
+  local name="$1" rc="$2"
+  [ -f "$WORK/base/$name.rc" ] || return 2
+  normalize_test_report "$WORK/base/$name.out" "$WORK/base/$name.normal" || return 2
+  normalize_test_report "$WORK/port.out" "$WORK/port.normal" || return 1
+  if [ "$rc" = "$(cat "$WORK/base/$name.rc")" ] &&
+     cmp -s "$WORK/base/$name.normal" "$WORK/port.normal" &&
+     cmp -s "$WORK/base/$name.err" "$WORK/port.err" && empty_tmp; then
+    return 0
+  fi
+  echo "decisive: $name differs from the hosted command or left a temporary file"
+  diff -u "$WORK/base/$name.normal" "$WORK/port.normal" || true
+  diff -u "$WORK/base/$name.err" "$WORK/port.err" || true
+  echo "  hosted exit $(cat "$WORK/base/$name.rc"), port exit $rc"
+  return 1
+}
+
+same_as_hosted() {
+  local name="$1" directory="$2" rc
+  shift 2
+  run_hosted_test "$directory" "$WORK/base/$name.out" "$WORK/base/$name.err" "$@"
+  rc=$?
+  printf '%s\n' "$rc" >"$WORK/base/$name.rc"
+  [ -z "$(ls -A "$WORK/htmp")" ] || { echo "  hosted left temporary files"; ls -A "$WORK/htmp"; return 1; }
+  run_stage_at "$directory" "$WORK/tmp" test "$@" >"$WORK/port.out" 2>"$WORK/port.err"
+  rc=$?
+  compare_test_output "$name" "$rc" || return 1
+  touch "$WORK/base/$name.ok"
+}
+
+port_same_as_base() {
+  local name="$1" directory="$2" rc
+  shift 2
+  [ -f "$WORK/base/$name.rc" ] || return 2
+  run_stage_at "$directory" "$WORK/tmp" test "$@" >"$WORK/port.out" 2>"$WORK/port.err"
+  rc=$?
+  PORT_RC=$rc
+  compare_test_output "$name" "$rc"
+}
+
+make_test_fixtures() {
+  mkdir -p "$WORK/base" "$WORK/htmp" "$WORK/tests/mixed/sub" "$WORK/tests/mixed/lib" \
+    "$WORK/tests/mixed/.hidden" "$WORK/tests/mixed/mod" "$WORK/tests/runs" "$WORK/tests/flags" \
+    "$WORK/tests/dups" "$WORK/tests/stored" "$WORK/tests/miscased" "$WORK/tests/empty" \
+    "$WORK/tests/hung" "$WORK/tests/sig" "$WORK/tests/reports" "$WORK/tests/plain/sub"
+  cat >"$WORK/tests/mixed/a_pass_test.iyi" <<'IYI'
+test "first" do
+  assert_eq 1, 1
+end
+test "second" do
+  assert_eq 2, 2
+end
+IYI
+  cat >"$WORK/tests/mixed/b_fail_test.iyi" <<'IYI'
+puts "before"
+test "good" do
+  assert_eq 1, 1
+end
+test "bad" do
+  assert_eq 1, 2, "one is two"
+end
+test "later" do
+  assert_eq 3, 3
+end
+IYI
+  cat >"$WORK/tests/mixed/c_plain_test.iyi" <<'IYI'
+STDOUT.write("out one\n")
+STDOUT.flush
+STDERR.write("err two\n")
+STDERR.flush
+STDOUT.write("\n")
+STDOUT.flush
+STDOUT.write("crlf line\r\n")
+STDOUT.flush
+STDOUT.write("out three\n")
+STDOUT.flush
+STDOUT.write("no newline")
+STDOUT.flush
+exit 3
+IYI
+  printf 'this_name_is_not_defined\n' >"$WORK/tests/mixed/d_nobuild_test.iyi"
+  cat >"$WORK/tests/mixed/e_skip_test.iyi" <<'IYI'
+test "one" do
+  assert_eq 1, 1
+end
+test "later", skip: "not today" do
+  assert_eq 1, 2
+end
+IYI
+  cat >"$WORK/tests/mixed/f_segv_test.iyi" <<'IYI'
+@[Unsafe("this test exercises a memory fault")]
+module mixed/f_segv_test
+Pointer(Int32).new(8_u64).value = 1
+IYI
+  printf 'exit 0\n' >"$WORK/tests/mixed/sub/g_pass_test.iyi"
+  printf 'exit 1\n' >"$WORK/tests/mixed/lib/z_test.iyi"
+  printf 'exit 1\n' >"$WORK/tests/mixed/.hidden/z_test.iyi"
+  printf 'exit 1\n' >"$WORK/tests/mixed/mod/z_test.iyi"
+  printf 'name = "nested"\n' >"$WORK/tests/mixed/mod/iyi.mod"
+  printf 'exit 1\n' >"$WORK/tests/mixed/not_a_spec.iyi"
+  if [ "$HOST_OS" != windows ]; then
+    ln -s a_pass_test.iyi "$WORK/tests/mixed/alias_test.iyi"
+    ln -s sub "$WORK/tests/mixed/sub_alias"
+  fi
+  # The same walk with no named test in it: programs that only print and exit, which stage one builds on every host.
+  cp "$WORK/tests/mixed/c_plain_test.iyi" "$WORK/tests/mixed/d_nobuild_test.iyi" "$WORK/tests/plain/"
+  cat >"$WORK/tests/plain/f_segv_test.iyi" <<'IYI'
+@[Unsafe("this test exercises a memory fault")]
+module plain/f_segv_test
+Pointer(Int32).new(8_u64).value = 1
+IYI
+  printf 'exit 0\n' >"$WORK/tests/plain/sub/g_pass_test.iyi"
+  cat >"$WORK/tests/runs/r_cases_test.iyi" <<'IYI'
+test "good" do
+  assert_eq 1, 1
+end
+test "bad" do
+  assert_eq 1, 2
+end
+IYI
+  printf 'exit 0\n' >"$WORK/tests/runs/r_plain_test.iyi"
+  cat >"$WORK/tests/reports/report_test.iyi" <<'IYI'
+import std/file::{File}
+report = Program.env("IYI_TEST_REPORT") || ""
+puts "report exists: #{File.exists?(report)}"
+exit 1
+IYI
+  cat >"$WORK/tests/flags/flag_test.iyi" <<'IYI'
+def release_flag : Bool
+  {{ flag?(:release) }}
+end
+def custom_flag : Bool
+  {{ flag?(:custom_test_flag) }}
+end
+puts release_flag
+puts custom_flag
+exit 1 unless release_flag && custom_flag
+IYI
+  cat >"$WORK/tests/flags/define.iyi" <<'IYI'
+def custom_flag : Bool
+  {{ flag?(:custom_test_flag) }}
+end
+puts custom_flag
+IYI
+  printf 'exit 0\n' >"$WORK/tests/dups/d_test.iyi"
+  if [ "$HOST_OS" != windows ]; then ln -s d_test.iyi "$WORK/tests/dups/alias.iyi"; fi
+  printf 'puts "stored"\nexit 1\n' >"$WORK/tests/stored/x_test.iyi"
+  printf 'puts "stored unicode"\nexit 1\n' >"$WORK/tests/stored/Ä_test.iyi"
+  printf 'exit 0\n' >"$WORK/tests/miscased/y_test.IYI"
+  cat >"$WORK/tests/hung/h_test.iyi" <<'IYI'
+puts "started"
+STDOUT.flush
+loop do
+  sleep(1000)
+end
+IYI
+  cat >"$WORK/tests/sig/abort_test.iyi" <<'IYI'
+@[Unsafe("this test calls abort")]
+module sig/abort_test
+lib LibC
+  fun abort : NoReturn
+end
+LibC.abort
+IYI
+}
+
+check_test_bench() {
+  same_as_hosted bench "$WORK/tests" "$REPO/bench/std_bool_test.iyi" "$REPO/bench/std_box_test.iyi" \
+    "$REPO/bench/std_heap_test.iyi" "$REPO/bench/std_string_pool_test.iyi"
+}
+
+check_test_walk() {
+  same_as_hosted walk_abs "$WORK/tests" "$WORK/tests/mixed" || return 1
+  grep -q '^3 passed, 4 failed' "$WORK/base/walk_abs.out" &&
+    grep -q 'f_segv_test.iyi: fail' "$WORK/base/walk_abs.out" &&
+    grep -q 'the program died of a memory fault' "$WORK/base/walk_abs.out" &&
+    grep -q 'd_nobuild_test.iyi: does not build' "$WORK/base/walk_abs.out" &&
+    grep -q 'err two' "$WORK/base/walk_abs.out" || return 1
+  same_as_hosted walk_dot "$WORK/tests/mixed"
+}
+
+# The walk and the report on programs with no named test.
+check_test_walk_plain() {
+  same_as_hosted walk_plain "$WORK/tests" "$WORK/tests/plain" || return 1
+  grep -q '^1 passed, 3 failed' "$WORK/base/walk_plain.out" &&
+    grep -q 'c_plain_test.iyi: fail' "$WORK/base/walk_plain.out" &&
+    grep -q 'err two' "$WORK/base/walk_plain.out" &&
+    grep -q 'd_nobuild_test.iyi: does not build' "$WORK/base/walk_plain.out"
+}
+
+check_test_run_text() {
+  same_as_hosted run_good "$WORK/tests" --run good runs/r_cases_test.iyi &&
+    same_as_hosted run_none "$WORK/tests" --run nomatch runs/ &&
+    IYI_TEST_RUN=good same_as_hosted run_inherited "$WORK/tests" runs/r_cases_test.iyi &&
+    IYI_TEST_RUN=good same_as_hosted run_override "$WORK/tests" --run bad runs/r_cases_test.iyi
+}
+
+check_test_report() {
+  same_as_hosted report_absent "$WORK/tests" reports/report_test.iyi &&
+    grep -q 'report exists: false' "$WORK/base/report_absent.out"
+}
+
+check_test_build_flags() {
+  same_as_hosted flags_none "$WORK/tests" flags/flag_test.iyi &&
+    same_as_hosted flags_both "$WORK/tests" --release -D custom_test_flag flags/flag_test.iyi &&
+    same_as_hosted flags_define "$WORK/tests" --define custom_test_flag flags/flag_test.iyi &&
+    same_as_hosted flags_joined "$WORK/tests" -Dcustom_test_flag --release flags/flag_test.iyi
+}
+
+check_test_discovery() {
+  local third=dups/../dups/d_test.iyi
+  [ "$HOST_OS" = windows ] || third=dups/alias.iyi
+  same_as_hosted dups "$WORK/tests" dups/d_test.iyi dups/../dups/d_test.iyi "$third" &&
+    same_as_hosted stored "$WORK/tests" stored/X_TEST.iyi &&
+    same_as_hosted miscased "$WORK/tests" miscased/ &&
+    same_as_hosted empty "$WORK/tests" empty/ &&
+    same_as_hosted list_path "$WORK/tests" --list-imports empty/ &&
+    same_as_hosted list_both "$WORK/tests" --list-imports --clear-imports || return 1
+  if [ -f "$WORK/tests/stored/ä_TEST.iyi" ]; then
+    same_as_hosted stored_unicode "$WORK/tests" stored/ä_TEST.iyi &&
+      grep -q 'stored/Ä_test.iyi: fail' "$WORK/base/stored_unicode.out" || return 1
+  else
+    host_limited "Unicode stored-name comparison requires a case-insensitive filesystem"
+  fi
+}
+
+check_test_signal() {
+  same_as_hosted signal "$WORK/tests" sig/abort_test.iyi
+}
+
+check_test_refusal() {
+  local token="$1" expected rc
+  shift
+  run_stage_at "$WORK/tests" "$WORK/tmp" test "$@" runs/r_plain_test.iyi >"$WORK/port.out" 2>"$WORK/port.err"
+  rc=$?
+  printf 'Error: the self-hosted compiler does not run `test %s` yet\n' "$token" >"$WORK/refusal.expected"
+  [ "$rc" -eq 1 ] && [ ! -s "$WORK/port.out" ] && cmp -s "$WORK/refusal.expected" "$WORK/port.err" && empty_tmp ||
+    { echo "decisive: refusal for $token differed"; cat "$WORK/port.err"; return 1; }
+}
+
+check_test_json_refusal() { check_test_refusal --json --json; }
+
+check_test_refusals() {
+  check_test_json_refusal &&
+  check_test_refusal --timeout --timeout 1 &&
+  check_test_refusal --affected --affected changed.iyi &&
+  check_test_refusal --cached --cached &&
+  check_test_refusal --fresh --fresh &&
+  check_test_refusal --explain --explain &&
+  check_test_refusal --shard --shard 1/2 &&
+  check_test_refusal --import-index --import-index ns=file &&
+  check_test_refusal --export-index --export-index ns=file &&
+  check_test_refusal --chaos --chaos &&
+  check_test_refusal --chaos=123 --chaos=123 &&
+  check_test_refusal --chaos-runs --chaos-runs 2 &&
+  check_test_refusal -p -p 1 &&
+  check_test_refusal --parallel --parallel 1 &&
+  check_test_refusal -v -v &&
+  check_test_refusal --verbose --verbose || return 1
+  local action rc
+  for action in --list-imports --clear-imports; do
+    run_stage_at "$WORK/tests" "$WORK/tmp" test "$action" >"$WORK/port.out" 2>"$WORK/port.err"
+    rc=$?
+    printf 'Error: the self-hosted compiler does not run `test %s` yet\n' "$action" >"$WORK/refusal.expected"
+    [ "$rc" -eq 1 ] && [ ! -s "$WORK/port.out" ] && cmp -s "$WORK/refusal.expected" "$WORK/port.err" && empty_tmp || return 1
+  done
+  run_stage_at "$WORK/tests" "$WORK/tmp" test -D custom=1 runs/r_plain_test.iyi >"$WORK/port.out" 2>"$WORK/port.err"
+  rc=$?
+  printf 'Error: -D custom=1 is not in the self-hosted compiler yet\n' >"$WORK/refusal.expected"
+  [ "$rc" -eq 1 ] && [ ! -s "$WORK/port.out" ] && cmp -s "$WORK/refusal.expected" "$WORK/port.err" && empty_tmp || return 1
+  local variable
+  for variable in IYI_OPTS CRYSTAL_OPTS; do
+    (cd "$WORK/tests" && env -u IYI_PATH -u CRYSTAL_PATH -u IYI_OPTS -u CRYSTAL_OPTS \
+      "$variable=--release" TMPDIR="$WORK_NATIVE/tmp" PATH="$TRIPWIRE_PATH:$ORIGINAL_PATH" \
+      "$STAGE1" test runs/r_plain_test.iyi) >"$WORK/port.out" 2>"$WORK/port.err"
+    rc=$?
+    printf 'Error: %s is not in the self-hosted compiler yet\n' "$variable" >"$WORK/refusal.expected"
+    [ "$rc" -eq 1 ] && [ ! -s "$WORK/port.out" ] && cmp -s "$WORK/refusal.expected" "$WORK/port.err" && empty_tmp || return 1
+  done
+}
+
+check_define_flag() {
+  invoke_stage1 build -D custom_test_flag -o "$WORK/out/define$EXE" "$WORK/tests/flags/define.iyi"
+  [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] || return 1
+  "$WORK/out/define$EXE" >"$WORK/define.out" 2>"$WORK/define.err"
+  [ "$?" -eq 0 ] && [ "$(tr -d '\r' <"$WORK/define.out")" = true ] && [ ! -s "$WORK/define.err" ]
+}
+
+check_test_hung() {
+  local hp sp watcher hrc prc
+  rm -f "$WORK/hung-watchdog"
+  run_hosted_test "$WORK/tests" "$WORK/base/hung.out" "$WORK/base/hung.err" hung/h_test.iyi &
+  hp=$!
+  run_stage_at "$WORK/tests" "$WORK/tmp" test hung/h_test.iyi >"$WORK/port.out" 2>"$WORK/port.err" &
+  sp=$!
+  (
+    sleep 180 &
+    sleeper=$!
+    trap 'kill "$sleeper" 2>/dev/null || true' EXIT
+    wait "$sleeper" || exit 0
+    touch "$WORK/hung-watchdog"
+    kill "$hp" "$sp" 2>/dev/null || true
+  ) &
+  watcher=$!
+  wait "$hp"; hrc=$?
+  wait "$sp"; prc=$?
+  kill "$watcher" 2>/dev/null || true
+  wait "$watcher" 2>/dev/null || true
+  [ ! -e "$WORK/hung-watchdog" ] || { echo "  hung test watchdog fired"; return 1; }
+  printf '%s\n' "$hrc" >"$WORK/base/hung.rc"
+  compare_test_output hung "$prc" || return 1
+  touch "$WORK/base/hung.ok"
 }
 
 measured_phase="$(probe_stage1)"
 primary_ok=0
 run_ok=0
+# Whether stage one builds a program with a named test on this host: every host but x86_64 Windows, for now.
+NAMED_TESTS=1
 if [ "$STAGE1_FLOOR" = run ]; then
   if check_hello_build; then
     echo "  PASS: stage-one builds and runs hello"
@@ -622,6 +1035,49 @@ if [ "$STAGE1_FLOOR" = run ]; then
   if [ "$primary_ok" -eq 1 ]; then
     case_run "output directories and new-inode rebuild" check_hello_paths
     case_run "accepted options and empty prelude" check_accepted_options
+    case_run "--release sets the release flag and -O 3 does not" check_release_flag
+    make_test_fixtures
+    # A named test starts a task. For an x86_64 Windows target the lowering still refuses a function every task
+    # reaches (a checked multiplication of mixed signedness, lower/primitives.iyi), so there stage one builds no
+    # program with a named test, and the checks that need one are measured on the other hosts. A Windows host that
+    # builds one runs them all; one that refuses for any other reason fails here.
+    if [ "$HOST_OS" = windows ]; then
+      rm -f "$WORK/out/named$EXE"
+      invoke_stage1 build -o "$WORK/out/named$EXE" "$WORK/tests/mixed/a_pass_test.iyi"
+      if [ "$RC" -eq 0 ] && [ -e "$WORK/out/named$EXE" ]; then
+        echo "  stage one builds a named test on this host: every test check runs"
+      elif grep -Fq 'checked * of mixed signedness' "$WORK/stderr" "$WORK/stdout"; then
+        NAMED_TESTS=0
+        host_limited 'stage one builds no program with a named test for x86_64 Windows yet: the lowering refuses a checked * of mixed signedness that every task reaches. The test checks that need a named test are measured on macOS arm64 and Linux x86_64'
+      else
+        NAMED_TESTS=0
+        show_failure "a named test neither built nor was refused for the known reason (exit $RC)" || true
+        status=1
+      fi
+    fi
+    case_run "test walks and reports programs with no named test" check_test_walk_plain
+    if [ "$NAMED_TESTS" -eq 1 ]; then
+      case_run "test runs the four standard-library tests" check_test_bench
+      case_run "test walks and reports mixed results" check_test_walk
+      case_run "test selects named cases" check_test_run_text
+    fi
+    case_run "test creates the report only for a named case" check_test_report
+    case_run "test passes build flags" check_test_build_flags
+    case_run "test discovers and deduplicates paths" check_test_discovery
+    if [ "$HOST_OS" = darwin ]; then
+      case_run "test reports an abort" check_test_signal
+    else
+      host_limited "test abort fixture requires the darwin native linker"
+    fi
+    case_run "test refuses unsupported options and environments" check_test_refusals
+    if check_define_flag; then
+      touch "$WORK/base/define.ok"
+      echo "  PASS: build passes -D to flag?"
+    else
+      echo "  FAIL: build passes -D to flag?"
+      status=1
+    fi
+    case_run "test kills a hung program at the hosted deadline" check_test_hung
   else
     echo "  NOT PROVEN: output paths, rebuild and accepted-options execution need a working hello build"
   fi
@@ -707,6 +1163,32 @@ check_run_regresses() {
   return 0
 }
 
+# A stage one that gives --release no tier builds the plain hello for it.
+check_tier_regresses() {
+  build_mutant || return 2
+  [ "$primary_ok" -eq 1 ] || { echo "  hello baseline failed; mutation detection is unproven"; return 2; }
+  mkdir -p "$WORK/mut-tier/plain" "$WORK/mut-tier/release" || return 2
+  rm -f "$WORK/mut-tier/plain/hello$EXE" "$WORK/mut-tier/release/hello$EXE"
+  invoke_stage1 build -o "$WORK/mut-tier/plain/hello$EXE" "$REPO/samples/iyi/hello.iyi"
+  [ "$RC" -eq 0 ] && [ -e "$WORK/mut-tier/plain/hello$EXE" ] || return 2
+  invoke_stage1 build --release -o "$WORK/mut-tier/release/hello$EXE" "$REPO/samples/iyi/hello.iyi"
+  [ "$RC" -eq 0 ] && [ -e "$WORK/mut-tier/release/hello$EXE" ] || return 2
+  if cmp -s "$WORK/mut-tier/plain/hello$EXE" "$WORK/mut-tier/release/hello$EXE"; then return 1; fi
+  return 0
+}
+
+# A stage one that does not pass --release on as the flag compiles the program with `release` unset.
+check_release_flag_regresses() {
+  build_mutant || return 2
+  [ "$primary_ok" -eq 1 ] || { echo "  hello baseline failed; mutation detection is unproven"; return 2; }
+  rm -f "$WORK/out/mut-flag$EXE"
+  invoke_stage1 build --release -o "$WORK/out/mut-flag$EXE" "$REPO/bench/fixtures/native_release/f1_release_flag.iyi"
+  [ "$RC" -eq 0 ] && [ -e "$WORK/out/mut-flag$EXE" ] || return 2
+  "$WORK/out/mut-flag$EXE" >"$WORK/mut-flag.stdout" 2>/dev/null || return 2
+  if [ "$(tr -d '\r' <"$WORK/mut-flag.stdout")" = 'release flag: false' ]; then return 1; fi
+  return 0
+}
+
 # Windows: `--target` with another Windows triple must be refused. A stage one that takes it builds this host's
 # MSVC program under the other triple's name.
 check_windows_triple_regresses() {
@@ -716,6 +1198,45 @@ check_windows_triple_regresses() {
   invoke_stage1 build -o "$WORK/out/mut-gnu$EXE" --target x86_64-pc-windows-gnu "$REPO/samples/iyi/hello.iyi"
   if [ "$RC" -eq 0 ] && [ -e "$WORK/out/mut-gnu$EXE" ]; then return 1; fi
   return 0
+}
+
+check_test_mutant() {
+  local name="$1" directory="$2" rc
+  shift 2
+  [ -f "$WORK/base/$name.ok" ] || { echo "  $name baseline did not pass"; return 2; }
+  build_mutant || return 2
+  port_same_as_base "$name" "$directory" "$@"
+  rc=$?
+  rm -f "$WORK/tmp"/*
+  # A crash, or a test that no longer builds, also differs from the base; neither is the wrong behaviour the proof
+  # names, so neither counts as caught.
+  case "$PORT_RC" in 0 | 1) ;; *) echo "  INVALID MUTANT: the test command ended with status $PORT_RC"; return 2 ;; esac
+  if [ "$rc" -eq 1 ] && grep -q ': does not build$' "$WORK/port.out" && ! grep -q ': does not build$' "$WORK/base/$name.out"; then
+    echo "  INVALID MUTANT: $name no longer builds its tests"
+    return 2
+  fi
+  return "$rc"
+}
+
+check_refusal_mutant() {
+  [ -f "$WORK/base/walk_plain.ok" ] || return 2
+  build_mutant || return 2
+  check_test_json_refusal
+}
+
+check_define_mutant() {
+  [ -f "$WORK/base/define.ok" ] || return 2
+  build_mutant || return 2
+  check_define_flag
+}
+
+prove_test_mutation() {
+  mutations_run=$((mutations_run + 1))
+  if prove_mutation "$@"; then
+    mutations_caught=$((mutations_caught + 1))
+  else
+    status=1
+  fi
 }
 
 mutations_run=$((mutations_run + 1))
@@ -743,6 +1264,73 @@ if [ "$STAGE1_FLOOR" = run ]; then
   else
     status=1
   fi
+  mutations_run=$((mutations_run + 1))
+  if prove_mutation "--release is given no tier" "$REPO/src/compiler/command/execute.iyi" \
+    '    config.opt_tier = OptTier::Release if opts.optimization_mode == "3"' \
+    '    config.opt_tier = OptTier::None if opts.optimization_mode == "3"' \
+    -- check_tier_regresses; then
+    mutations_caught=$((mutations_caught + 1))
+  else
+    status=1
+  fi
+  mutations_run=$((mutations_run + 1))
+  if prove_mutation "--release does not set the release flag" "$REPO/src/compiler/command/execute.iyi" \
+    '    config.release = opts.release' '    config.release = false' \
+    -- check_release_flag_regresses; then
+    mutations_caught=$((mutations_caught + 1))
+  else
+    status=1
+  fi
+  RUNNER="$REPO/src/compiler/command/test_runner.iyi"
+  DRIVER="$REPO/src/compiler/command/driver.iyi"
+  prove_test_mutation "nonzero test exit reported as pass" "$RUNNER" \
+    '    TestVerdict.new(file, "fail", evidence, cases)' '    TestVerdict.new(file, "pass", evidence, cases)' \
+    -- check_test_mutant walk_plain "$WORK/tests" "$WORK/tests/plain"
+  prove_test_mutation "test stderr discarded" "$RUNNER" \
+    'error: Redirect::Output, env: environment' 'error: Redirect::Null, env: environment' \
+    -- check_test_mutant walk_plain "$WORK/tests" "$WORK/tests/plain"
+  if [ "$NAMED_TESTS" -eq 1 ]; then
+    prove_test_mutation "test selection omitted" "$RUNNER" \
+      '    environment["IYI_TEST_RUN"] = only if only' '    nil' \
+      -- check_test_mutant run_good "$WORK/tests" --run good runs/r_cases_test.iyi
+    prove_test_mutation "test death sentence omitted" "$RUNNER" \
+      '      evidence += sentence + "\n"' '      evidence += ""' \
+      -- check_test_mutant walk_abs "$WORK/tests" "$WORK/tests/mixed"
+    prove_test_mutation "nilable type answered false" "$REPO/src/compiler/macros/methods.iyi" \
+      '          return BoolLiteral.new(answer) unless answer.nil?' '          return BoolLiteral.new(false) unless answer.nil?' \
+      -- check_test_mutant bench "$WORK/tests" "$REPO/bench/std_bool_test.iyi" "$REPO/bench/std_box_test.iyi" \
+        "$REPO/bench/std_heap_test.iyi" "$REPO/bench/std_string_pool_test.iyi"
+  else
+    host_limited "mutations: test selection omitted, test death sentence omitted, nilable type answered false: each detector runs a named test"
+  fi
+  prove_test_mutation "test build flags omitted" "$RUNNER" \
+    '    arguments = ["build", file, "-o", binary] + build_flags' '    arguments = ["build", file, "-o", binary]' \
+    -- check_test_mutant flags_both "$WORK/tests" --release -D custom_test_flag flags/flag_test.iyi
+  prove_test_mutation "test executable left in temp" "$RUNNER" \
+    '    File.delete(binary) if File.exists?(binary)' '    nil' \
+    -- check_test_mutant walk_plain "$WORK/tests" "$WORK/tests/plain"
+  prove_test_mutation "default test deadline changed" "$DRIVER" \
+    '    timeout = 60.0' '    timeout = 1.0' \
+    -- check_test_mutant hung "$WORK/tests" hung/h_test.iyi
+  prove_test_mutation "test json refusal omitted" "$DRIVER" \
+    '      if option.in?("--json", "--timeout"' '      if option.in?("--not-json", "--timeout"' \
+    -- check_refusal_mutant
+  third=dups/../dups/d_test.iyi
+  [ "$HOST_OS" = windows ] || third=dups/alias.iyi
+  prove_test_mutation "test path deduplication omitted" "$DRIVER" \
+    '    files = files.uniq { |file| test_file_key(file) }.sorted' '    files = files.sorted' \
+    -- check_test_mutant dups "$WORK/tests" dups/d_test.iyi dups/../dups/d_test.iyi "$third"
+  if [ "$HOST_OS" != linux ]; then
+    prove_test_mutation "test stored filename ignored" "$DRIVER" \
+      '        files << stored_test_name(path)' '        files << path' \
+      -- check_test_mutant stored "$WORK/tests" stored/X_TEST.iyi
+  else
+    host_limited "stored filename mutation needs darwin or Windows"
+  fi
+  # "nilable type answered false" is proven above, beside the other proofs that run a named test.
+  prove_test_mutation "build does not pass its defines" "$REPO/src/compiler/command/execute.iyi" \
+    '    config.flags = opts.flags' '    config.flags = [] of String' \
+    -- check_define_mutant
   if [ "$HOST_OS" = windows ]; then
     mutations_run=$((mutations_run + 1))
     if prove_mutation "another Windows triple is taken for this host's target" "$REPO/src/compiler/command/execute.iyi" \

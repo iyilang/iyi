@@ -40,6 +40,7 @@ pub class MacroFreeBinding
   property kind : String
   property members : Array(String)
   property splat : Bool
+  property nilable : Bool? = nil
 
   def initialize(@name : String, @printed : String, @kind : String, @members : Array(String), @splat : Bool)
   end
@@ -139,7 +140,13 @@ pub class MacroInterpreter
       return NamedTupleLiteral.new(entries)
     end
     sized = binding.kind == "tuple" || binding.kind == "named_tuple"
-    TypeNode.new(binding.printed, binding.members, sized)
+    node = TypeNode.new(binding.printed, binding.members, sized)
+    unless binding.nilable.nil?
+      facts = MacroTypeFacts.new
+      facts.nilable = binding.nilable
+      node.facts = facts
+    end
+    node
   end
 
   # ArrayLiteral#find, hosted methods.cr:3357-3369. The block runs here because

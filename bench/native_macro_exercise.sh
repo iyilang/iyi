@@ -272,8 +272,8 @@ check_target_flags() {
 }
 mut_run=$((mut_run + 1))
 if prove_mutation "the typed pipeline takes the host's flags for the target" "$COMPILER_SRC" \
-    '    flags = MacroTargetFlags.for_triple(triple, [] of String)' \
-    '    flags = MacroTargetFlags.host([] of String)' -- check_target_flags; then
+    '    flags = MacroTargetFlags.for_triple(triple, defines)' \
+    '    flags = MacroTargetFlags.host(defines)' -- check_target_flags; then
   mut_caught=$((mut_caught + 1))
 else
   status=1

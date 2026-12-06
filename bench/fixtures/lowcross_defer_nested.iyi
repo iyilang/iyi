@@ -18,7 +18,7 @@ end
 
 exception_runtime
 
-# Compared for x86_64-pc-windows-msvc only (bench/selfhost_lower_core_exercise.sh, section 2w). A darwin or Linux
+# Compared for x86_64-pc-windows-msvc only (bench/selfhost_lower_core_1_exercise.sh, section 2w). A darwin or Linux
 # module of these defs numbers its blocks past the landing pads the port does not write (`exit3` and `then5` where
 # the port has `exit1` and `then`), so it is not compared for those targets.
 

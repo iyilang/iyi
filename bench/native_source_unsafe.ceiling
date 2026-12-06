@@ -20,7 +20,7 @@ compile_reopen_class
 compile_require_body_refused
 compile_require_late_mark
 compile_require_macro_if
-compile_require_macro_mixed_refused
+compile_require_macro_mixed
 compile_require_order_mark
 compile_stdout
 compile_struct

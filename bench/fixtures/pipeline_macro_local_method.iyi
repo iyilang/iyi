@@ -1,0 +1,11 @@
+# Inside a method of a class: the sentence names the class.
+class Kk
+  def hh : Int32
+    {% if true %}
+      z = 71
+    {% end %}
+    z
+  end
+end
+
+puts Kk.new.hh

@@ -1,0 +1,4 @@
+# A top-level `{{ }}` written as a statement is expanded where hosted's top-level pass reads it, and what it writes
+# runs there.
+{{ "puts 7".id }}
+puts 8

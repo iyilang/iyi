@@ -1,0 +1,14 @@
+# previous_def inside a proc literal is typed through the enclosing def in hosted (call.cr
+# enclosing_def); the port refuses it by name.
+class TcPrevProc
+  def p(a : Int32) : Int32
+    a
+  end
+
+  def p(a : Int32) : Int32
+    f = -> { previous_def(a) }
+    f.call
+  end
+end
+
+puts TcPrevProc.new.p(1)

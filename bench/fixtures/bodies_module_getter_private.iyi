@@ -1,0 +1,17 @@
+# Object's accessor macros expand in a module's body (hosted Call#in_macro_target,
+# call.cr:1226-1230), so a private getter a module writes is refused from outside.
+module TcGetMod
+  private getter mv : Int32 = 4
+
+  def mo : Int32
+    mv
+  end
+end
+
+class TcGetHolder
+  include TcGetMod
+end
+
+k = TcGetHolder.new
+puts k.mo
+puts k.mv

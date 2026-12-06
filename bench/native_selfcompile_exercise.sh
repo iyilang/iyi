@@ -1,20 +1,21 @@
 #!/bin/bash
 # Self-compile scoreboard (SPEC 2.2, slice B3 step 2): how far the compiler written in iyi gets on its own source with the
-# native back end. iyi-compile-native is built by ./bin/iyi from its own source. Every src/iyi/*.iyi and src/compiler/**/*.iyi
-# is probed alone as the root of its own require closure, as bench/selfhost_prelude_exercise.sh probes the prelude, with
-# --probe-phase. The whole programs compile_native.iyi and stage1.iyi are then built, not probed. No LLVM and no host tool
-# take part: the probe reaches link through the native linker only.
+# typed pipeline and the native back end. iyi-compile-native is built by ./bin/iyi from its own source. Every src/iyi/*.iyi
+# and src/compiler/**/*.iyi is probed alone, with the prelude, as the root of its own require closure, with --probe-phase.
+# The whole programs compile_native.iyi and stage1.iyi are then built, not probed. No LLVM and no host tool take part: on
+# darwin the probe reaches link through the native linker only; elsewhere it stops at the verified IR (--emit ir).
 #
-# Phases, in order: none, parse, semantic, codegen, link. "reached" is the last phase that passed. A refusal the probe prints
-# as "<phase>: fail: ..." is in that phase. A refusal printed as "Error: ..." after a pass is in the next phase, since the
-# probe prints no fail line for it.
+# Phases, in order: none, parse, declarations, bodies, lower, verify, native, link. "reached" is the last phase that
+# passed. A refusal the probe prints as "<phase>: fail: ..." is in that phase. A refusal printed as "Error: ..." after a
+# pass is in the next phase, since the probe prints no fail line for it.
 #
 # Floor: bench/native_selfcompile.floor, one "<repo file> <reached phase>" per file. A phase may only rise: a file below its
-# floor fails the gate, and a file missing from the floor fails it too. NATIVE_SELFCOMPILE_RAISE=1 writes the floor from this
-# run, keeping the higher of the old and the new phase. NATIVE_SELFCOMPILE_TABLE=<path> also writes the report there.
+# floor fails the gate, and a file missing from the floor fails it too. verify, native and link rank the same, since only
+# darwin goes past verify. NATIVE_SELFCOMPILE_RAISE=1 writes the floor from this run, keeping the higher of the old and
+# the new phase. NATIVE_SELFCOMPILE_TABLE=<path> also writes the report there.
 #
-# Mutations: a source file that reaches codegen gets an instance variable of an undefined type, and must fall below its floor.
-# A patch that changes nothing is refused by name, with exit 3, and does not count.
+# Mutations: a source file that reaches declarations gets an instance variable of an undefined type, and must fall below
+# its floor. A patch that changes nothing is refused by name, with exit 3, and does not count.
 set -u
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -38,9 +39,10 @@ rank_of() {
   case "$1" in
     none) echo 0 ;;
     parse) echo 1 ;;
-    semantic) echo 2 ;;
-    codegen) echo 3 ;;
-    link) echo 4 ;;
+    declarations) echo 2 ;;
+    bodies) echo 3 ;;
+    lower) echo 4 ;;
+    verify | native | link) echo 5 ;;
     *) echo -1 ;;
   esac
 }
@@ -48,9 +50,12 @@ rank_of() {
 next_phase() {
   case "$1" in
     none) echo parse ;;
-    parse) echo semantic ;;
-    semantic) echo codegen ;;
-    codegen) echo link ;;
+    parse) echo declarations ;;
+    declarations) echo bodies ;;
+    bodies) echo lower ;;
+    lower) echo verify ;;
+    verify) echo native ;;
+    native) echo link ;;
     *) echo "" ;;
   esac
 }
@@ -69,10 +74,10 @@ probe_one() {
   rc=$?
   cat "$log.out" "$log.err" >"$log"
   PROBE_RC=$rc
-  REACHED=$(awk '/^\[phase\] (parse|semantic|codegen|link): pass/ { r = $2; sub(":", "", r) } END { print (r == "" ? "none" : r) }' "$log")
+  REACHED=$(awk '/^\[phase\] [a-z]+: pass/ { r = $2; sub(":", "", r) } END { print (r == "" ? "none" : r) }' "$log")
   REFUSED_IN=""
   REFUSAL=""
-  fail_line=$(awk '/^(parse|semantic|codegen|link): fail: / { print; exit }' "$log")
+  fail_line=$(awk '/^[a-z]+: fail: / { print; exit }' "$log")
   if [ -n "$fail_line" ]; then
     REFUSED_IN=$(printf '%s\n' "$fail_line" | awk -F: '{ print $1 }')
     REFUSAL="$fail_line"
@@ -130,7 +135,7 @@ for rel in src/compiler/tools/compile_native.iyi src/compiler/stage1.iyi; do
   if (cd "$WORK" && "$tool" "$REPO_NATIVE/$rel" -o "$WORK_NATIVE/exe/whole_$base$EXE" --prelude ${args[@]+"${args[@]}"} >"$WORK/whole_$base.log" 2>&1); then
     if [ "$HOST_ID" = darwin-arm64 ]; then outcome="built"; else outcome="verified IR emitted"; fi
   else
-    outcome="refused: $(awk '/^((parse|semantic|codegen|link): fail: |Error:|iyi-compile-native:|iyi: panic:)/ { print; exit }' "$WORK/whole_$base.log" | normalise)"
+    outcome="refused: $(awk '/^([a-z]+: fail: |Error:|iyi-compile-native:|iyi: panic:)/ { print; exit }' "$WORK/whole_$base.log" | normalise)"
   fi
   printf '%s\t%s\n' "$rel" "$outcome" >>"$WORK/whole.tsv"
   echo "   $rel: $outcome"
@@ -147,22 +152,22 @@ report() {
   echo
   echo "## Files per directory"
   echo
-  echo "| Directory | Files | none | parse | semantic | codegen | link |"
-  echo "|---|---:|---:|---:|---:|---:|---:|"
+  echo "| Directory | Files | none | parse | declarations | bodies | lower | verify | native | link |"
+  echo "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
   awk -F'\t' '
     { d = $1; sub(/\/[^\/]*$/, "", d); files[d]++; at[d SUBSEP $2]++ }
     END {
-      split("none parse semantic codegen link", order, " ")
+      split("none parse declarations bodies lower verify native link", order, " ")
       for (d in files) {
         line = d " " files[d]
-        for (i = 1; i <= 5; i++) line = line " " (at[d SUBSEP order[i]] + 0)
+        for (i = 1; i <= 8; i++) line = line " " (at[d SUBSEP order[i]] + 0)
         print line
       }
-    }' "$results" | sort | awk '{ printf "| %s | %s | %s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5, $6, $7 }'
+    }' "$results" | sort | awk '{ printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5, $6, $7, $8, $9, $10 }'
   awk -F'\t' '
     { files++; at[$2]++ }
     END {
-      printf "| **all** | %d | %d | %d | %d | %d | %d |\n", files, at["none"] + 0, at["parse"] + 0, at["semantic"] + 0, at["codegen"] + 0, at["link"] + 0
+      printf "| **all** | %d | %d | %d | %d | %d | %d | %d | %d | %d |\n", files, at["none"] + 0, at["parse"] + 0, at["declarations"] + 0, at["bodies"] + 0, at["lower"] + 0, at["verify"] + 0, at["native"] + 0, at["link"] + 0
     }' "$results"
   echo
   echo "## Whole programs"
@@ -188,7 +193,7 @@ fi
 echo "== 5. floor: a file's reached phase may only rise"
 if [ -n "${NATIVE_SELFCOMPILE_RAISE:-}" ]; then
   awk -F'[ \t]+' '
-    BEGIN { rank["none"] = 0; rank["parse"] = 1; rank["semantic"] = 2; rank["codegen"] = 3; rank["link"] = 4 }
+    BEGIN { rank["none"] = 0; rank["parse"] = 1; rank["declarations"] = 2; rank["bodies"] = 3; rank["lower"] = 4; rank["verify"] = 5; rank["native"] = 5; rank["link"] = 5 }
     NR == FNR { if ($0 !~ /^#/ && NF) old[$1] = $2; next }
     { keep[$1] = ($1 in old && rank[old[$1]] > rank[$2]) ? old[$1] : $2 }
     END { for (f in keep) print f " " keep[f] }' "${FLOOR}" "$results" 2>/dev/null | sort >"$WORK/floor.new" || true
@@ -207,7 +212,7 @@ else
     status=1
   else
     floor_out=$(awk -F'[ \t]+' '
-      BEGIN { rank["none"] = 0; rank["parse"] = 1; rank["semantic"] = 2; rank["codegen"] = 3; rank["link"] = 4 }
+      BEGIN { rank["none"] = 0; rank["parse"] = 1; rank["declarations"] = 2; rank["bodies"] = 3; rank["lower"] = 4; rank["verify"] = 5; rank["native"] = 5; rank["link"] = 5 }
       NR == FNR { if ($0 !~ /^#/ && NF) floor[$1] = $2; next }
       {
         if (!($1 in floor)) { print "  NEW " $1 " reached " $2 ", not in the floor"; bad = 1; next }
@@ -223,19 +228,19 @@ else
   fi
 fi
 
-echo "== 6. mutation proofs: the gate must go red when a file that reaches semantic or codegen regresses"
+echo "== 6. mutation proofs: the gate must go red when a file that reaches declarations or later regresses"
 mut_caught=0
 mut_run=0
 mut_rel=""
 while IFS=$'\t' read -r rel reached; do
-  case "$reached" in codegen|link|semantic) ;; *) continue ;; esac
+  case "$reached" in declarations|bodies|lower|verify|native|link) ;; *) continue ;; esac
   if awk '/^(pub )?(class|struct) / { found = 1 } END { exit !found }' "$REPO/$rel"; then
     mut_rel="$rel"
     break
   fi
 done < <(awk -F'\t' '{ print $1 "\t" $2 }' "$results")
 if [ -z "$mut_rel" ]; then
-  echo "  FAIL: no file that reaches codegen has a class or struct to mutate"
+  echo "  FAIL: no file that reaches declarations has a class or struct to mutate"
   status=1
 else
   mut_line=$(awk '/^(pub )?(class|struct) / { print; exit }' "$REPO/$mut_rel")
@@ -243,7 +248,7 @@ else
   echo "  mutating $mut_rel (floor $mut_floor): $mut_line"
   mutant_check() {
     probe_one "$REPO/$mut_rel" mutant_probe
-    if [ "$PROBE_RC" -ne 1 ] || [ "$REACHED" != parse ] || [ "$REFUSED_IN" != semantic ] ||
+    if [ "$PROBE_RC" -ne 1 ] || [ "$REACHED" != parse ] || [ "$REFUSED_IN" != declarations ] ||
        [ "$REFUSAL" != "Error: undefined constant UndefinedMutantType12345" ] ||
        ! grep -Fxq "Error: undefined constant UndefinedMutantType12345" "$WORK/probe/mutant_probe.log.err"; then
       cat "$WORK/probe/mutant_probe.log"

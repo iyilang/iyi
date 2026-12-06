@@ -1,0 +1,14 @@
+# A float range end bounds the walk from an integer begin (hosted interpret_to_range and Range#each, which compares
+# the numbers): `1..2.5` and `1...3.0` are 1, 2. A float end is never `==` an integer, so an inclusive whole-number
+# float end is not reached: `1..2.0` is 1 and `0..0.0` nothing. The walk yields numbers of the begin's kind (`1_u8`),
+# and a char range yields its chars with their index.
+macro for_range_float_end
+  [{% for i in 1..2.5 %} {{ i }}, {% end %}
+   {% for i in 1...3.0 %} {{ i }}, {% end %}
+   {% for i in 1..2.0 %} {{ i }}, {% end %}
+   {% for i in 0..0.0 %} {{ i }}, {% end %}
+   {% for i in 1_u8..2 %} {{ i }}, {% end %}
+   {% for c, k in 'a'..'c' %} {{ c }}, {{ k }}, {% end %}]
+end
+
+for_range_float_end

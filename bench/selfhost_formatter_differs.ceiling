@@ -54,7 +54,6 @@ bench/selfhost_parser_exercise.iyi
 bench/selfhost_platform_exercise.iyi
 bench/selfhost_types_exercise.iyi
 src/compiler/backend/llvm/import.iyi
-src/compiler/codegen/codegen.iyi
 src/compiler/command/driver.iyi
 src/compiler/ir/inst.iyi
 src/compiler/ir/intrinsics.iyi

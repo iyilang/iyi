@@ -1,0 +1,13 @@
+# macro-sites
+# The branch a target takes is the one its flags select, not the host's: the IR for x86_64-unknown-linux-gnu holds
+# "linux-branch" and the IR for aarch64-apple-darwin holds "other-branch" (bench/native_macro_exercise.sh, B). It is
+# built with no prelude, so only this file's `flag?` decides a branch: with the prelude, a target given the host's
+# flags would also take the prelude's branches for the host, and on Windows those declare libraries the port refuses
+# to lower for another target.
+class Branch
+  def tag : String
+    {% if flag?(:linux) %} "linux-branch" {% else %} "other-branch" {% end %}
+  end
+end
+
+Branch.new.tag

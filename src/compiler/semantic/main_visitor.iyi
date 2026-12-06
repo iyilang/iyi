@@ -5035,6 +5035,28 @@ pub class MainVisitor < TypeNodeHost
       diagnostic_type = @program if candidates.empty?
       privates.each { |d| candidates << d }
     end
+    # Hosted call_error.cr check_block_mismatch (435, 498-520): when every def of the name takes a block and the
+    # call gives none, or none takes one and the call gives one, that is the error, and a block given to a name
+    # whose `_by` sibling exists names that sibling.
+    given_block = !call_node.block.nil?
+    if !candidates.empty? && candidates.all? { |d| CallMatch.yields?(d) != given_block }
+      method_name = format_method_display_name(diagnostic_type, name)
+      if given_block
+        message = "'#{method_name}' is not expected to be invoked with a block, but a block was given"
+        unless name.ends_with?("_by")
+          paired = "#{name}_by"
+          paired_defs = [] of Def
+          collect_candidate_defs(diagnostic_type, paired, paired_defs, Set(String).new)
+          unless paired_defs.empty?
+            message = message + "\n\n`#{paired}` is the block form: this library spells \"the same question, answered per element\" with `_by` rather than with an overload (SPEC.md III.1.7a)"
+          end
+        end
+        refuse_call(call_node, message)
+      else
+        refuse_call(call_node, "'#{method_name}' is expected to be invoked with a block, but no block was given")
+      end
+      return nil
+    end
     # Preserve the unfiltered overloads for arity diagnostics. An empty
     # count_matches means the arguments have the wrong count, not that their
     # types failed to match. The hosted error excludes overloads with a
@@ -6110,11 +6132,15 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
-    if block
-      if final_blk_t = child_type(block)
-        if y_nodes = @current_yield_nodes
-          y_nodes.each do |ynode|
-            set_type(ynode, final_blk_t)
+    # A block the def never yields to is never typed (hosted types a yielded block only at a `yield`), and
+    # there are no yields to give its type; one that was typed or refused answers here.
+    if blk = block
+      if type_of?(blk) || untyped_reason?(blk)
+        if final_blk_t = child_type(blk)
+          if y_nodes = @current_yield_nodes
+            y_nodes.each do |ynode|
+              set_type(ynode, final_blk_t)
+            end
           end
         end
       end

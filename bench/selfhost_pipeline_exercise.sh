@@ -1123,7 +1123,7 @@ else
   host_limited "selfhost_pipeline: the class-order fixtures run on macOS arm64 and x86_64 Linux only"
 fi
 
-echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables"
+echo "== 4i. Sample gaps: self as the receiver, proc restrictions, aliases, @top_level, traits, uninitialized ivars, forall in a generated new, proc aliases, captured blocks in a generated new, inherited constants, defaulted free variables, blocks never yielded"
 # Each fixture runs as hosted runs it; its broken copy is refused by both compilers, with a message both
 # contain (hosted's sentence where the port writes the same one), so a fix that accepts too much is caught.
 for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
@@ -1138,7 +1138,8 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
               "pipeline_proc_alias:proc_alias:no overload matches 'Proc(Ctx, String)#call' with type Int32" \
               "pipeline_block_new:block_new:undefined method 'upcase' for Int32" \
               "pipeline_inherited_constant:inherited_constant:undefined constant Kid::DEPTH" \
-              "pipeline_default_free_var:default_free_var:undefined method 'size' for Nil"; do
+              "pipeline_default_free_var:default_free_var:undefined method 'size' for Nil" \
+              "pipeline_unyielded_block:unyielded_block:'plain' is not expected to be invoked with a block, but a block was given"; do
   fixture="${triple%%:*}"
   rest="${triple#*:}"
   stem="${rest%%:*}"
@@ -1278,6 +1279,45 @@ prove_mutation "a type body's class variable initializer is checked as an assign
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && @current_def.nil?' '    return false if false' -- \
   builds_mutation_check pipeline_self_assign_type_body "expression has no effect" || status=1
+
+echo "== 4i-c. Blocks never yielded, a block given to a def that takes none"
+# Section 4i runs pipeline_unyielded_block and refuses its broken copy. Each
+# mutation below undoes one part: the port then refuses a program hosted builds, or refuses the broken copy in
+# other words than hosted's.
+# port_refuses_with TOOL FIXTURE TEXT: 0 when TOOL refuses bench/fixtures/FIXTURE.iyi with TEXT, 1 when it builds
+# it or refuses it without TEXT, 2 when it could not be run.
+port_refuses_with() {
+  local rc=0
+  rm -f "$WORK/$2.with$EXE"
+  "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$WORK_NATIVE/$2.with$EXE" --pipeline typed --prelude --probe-phase \
+    > "$WORK/$2.with.log" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] && [ ! -e "$WORK/$2.with$EXE" ] && grep -Fq -- "$3" "$WORK/$2.with.log" && return 0
+  if [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; then
+    echo "decisive: $2 is not refused with: $3"
+    return 1
+  fi
+  cat "$WORK/$2.with.log"
+  return 2
+}
+refuses_with_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/refuses_with_tool" || return 2
+  port_refuses_with "$WORK/refuses_with_tool$EXE" "$@"
+}
+prove_mutation_all "a block parameter the normalizer drops leaves its def taking no block" \
+  "$REPO/src/compiler/semantic/normalizer.iyi" \
+  '        res.macro_yields = true' '        res.macro_yields = false' -- \
+  builds_mutation_check pipeline_unyielded_block "'anonymous' is not expected to be invoked with a block" || status=1
+prove_mutation "a default argument's expansion of a def that takes a block takes none" \
+  "$REPO/src/compiler/semantic/default_arguments.iyi" \
+  '    wrapper.macro_yields = rec_def.macro_yields' '    wrapper.macro_yields = false' -- \
+  builds_mutation_check pipeline_unyielded_block "defaulted" || status=1
+prove_mutation "a block the def never yields is read as typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if type_of?(blk) || untyped_reason?(blk)' '      if true' -- \
+  builds_mutation_check pipeline_unyielded_block "BUG: node has no type" || status=1
+prove_mutation "a block given to a def that takes none is refused as no overload" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if !candidates.empty? && candidates.all? { |d| CallMatch.yields?(d) != given_block }' '    if false' -- \
+  refuses_with_mutation_check pipeline_unyielded_block_broken "'plain' is not expected to be invoked with a block" || status=1
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,

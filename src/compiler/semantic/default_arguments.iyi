@@ -123,6 +123,9 @@ pub class DefaultArguments
     wrapper.raises = rec_def.raises
     # Hosted default_arguments.cr:155 copies the annotations, so `@[NoPreempt]` keeps the expansion's loops unchecked.
     wrapper.no_preempt = rec_def.no_preempt
+    # Hosted default_arguments.cr:152 copies block_arity: an expansion of a def whose unread block parameter the
+    # normalizer dropped still takes a block.
+    wrapper.macro_yields = rec_def.macro_yields
     wrapper
   end
 

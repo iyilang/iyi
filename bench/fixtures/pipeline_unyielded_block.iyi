@@ -1,0 +1,42 @@
+# A block given to a def that never yields it is never typed: hosted types a block only at a `yield`, and drops a
+# block parameter the body never reads (normalizer.cr 500-507) while the def still takes a block. So the block's
+# body may call what its parameters lack, and its assignments change nothing. An anonymous `&`, a typed block
+# parameter the body never reads, a named `&block` never read, a default argument and a generated `new`.
+# pipeline_unyielded_block_broken gives a block to a def that takes none; the port built none of these
+# ("no overload matches", or a panic: "BUG: node has no type").
+def anonymous(&) : Int32
+  1
+end
+
+def typed(&block : Int32 -> Int32) : Int32
+  2
+end
+
+def named(&block)
+  3
+end
+
+def defaulted(x = 4, &)
+  x
+end
+
+class Holder
+  def initialize(&)
+    @v = 5
+  end
+
+  def v
+    @v
+  end
+end
+
+x = 6
+puts anonymous { 1 }
+puts anonymous { |a, b| a.nothing(b) }
+puts typed { |a| a + 1 }
+puts named { |a| a }
+puts anonymous { x = "s"; 0 }
+puts defaulted { 1 }
+puts defaulted(7) { 1 }
+puts Holder.new { 1 }.v
+puts x

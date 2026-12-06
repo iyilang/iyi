@@ -865,6 +865,18 @@
   `pipeline_abstract_new`, `pipeline_self_assign` and their broken copies
   (pipeline sections 4i, 4i-b).
 
+- **A block given to a def that never yields it builds, as on hosted.**
+  `def f(&) : Int32; 1; end; f { 1 }` was "no overload matches" and a typed
+  block parameter the body never reads (`&block : Int32 -> Int32`) was a
+  port panic ("BUG: node has no type"). The block is never typed, as hosted
+  types a block only at a `yield`, so its body may call what its
+  parameters lack and its assignments change nothing. A block given to a
+  def that takes none, or none given to a def that needs one, is refused
+  with hosted's sentence ("'f' is not expected to be invoked with a block,
+  but a block was given"), with the `_by` hint where the sibling exists.
+  Fixtures: `pipeline_unyielded_block` and its broken copy (pipeline
+  sections 4i, 4i-c).
+
 ### Changed
 
 - **The AArch64 native backend folds addressing and drops the frame of a

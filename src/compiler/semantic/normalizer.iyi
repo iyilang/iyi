@@ -442,13 +442,18 @@ pub class Normalizer < Transformer
     res = super.as(Def)
     @current_def = nil
 
+    # Hosted normalizer.cr 500-507 drops a block parameter the body never reads and whose restriction gives no
+    # types; the def still takes a block (the parser's block_arity stays 0, parser.cr 5720-5724), so a call
+    # with a block matches it and one without does not. macro_yields carries that, as for a generated new.
     block_arg = res.block_arg
     if !res.uses_block_arg? && block_arg
       block_arg_restriction = block_arg.restriction
       if block_arg_restriction.is_a?(ProcNotation) && block_arg_restriction.inputs.nil? && block_arg_restriction.output.nil?
         res.block_arg = nil
+        res.macro_yields = true
       elsif block_arg_restriction.nil?
         res.block_arg = nil
+        res.macro_yields = true
       end
     end
 

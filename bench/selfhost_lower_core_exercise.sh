@@ -1241,12 +1241,13 @@ prove_mutation "a virtual struct is not the union of its concrete types" "$REPO/
   '    if type.is_a?(VirtualType) && type.struct?' '    if false && type.is_a?(VirtualType)' \
   -- fixture_mutant_check lower_generic_merge_struct src/compiler/lower/pending.iyi \
   '^lower: visit\(assign PG\(Int32\) to PS\+ \(virtual target, hosted assign_distinct\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
-# BoxKid (`BoxKid < Box(Int32)`, lower_generic_merge_box_pair) is met twice under Base, under the generic Box before
-# Box(Int32) and under Box(Int32); its dispatch arm comes from the last meeting, so it is tested before Box(Int32)'s.
-prove_mutation "a subclass met twice makes its arm at the first meeting" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    subtypes.each_with_index { |subtype, at| last[subtype.object_id] = at }' \
-  '    subtypes.each_with_index { |subtype, at| last[subtype.object_id] = at unless last.has_key?(subtype.object_id) }' \
-  -- fixture_mutant_check lower_generic_merge_box_pair || status=1
+# BoxKid (`BoxKid < Box(Int32)`, lower_generic_merge_box_pair) is met twice under Base, under the generic Box and
+# under Box(Int32), so the dispatch over Base+ has BoxKid's arm twice, as hosted's. When Box(Int8) is made after
+# the call was typed, the second arm of the same def is no argument dispatch.
+prove_mutation "a subclass met twice reads as an argument dispatch" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        next if known.object_id == arm.definition.object_id' '        nil' \
+  -- fixture_mutant_check lower_generic_merge_box_pair src/compiler/semantic/main_visitor.iyi \
+  '^not ported: the call tag dispatched on an argument on Base\+' || status=1
 # Gen(Int32).class and GKid(Int32).class (lower_generic_merge_metaclass) merge into Gen(Int32)+.class: the merge takes
 # the instance's own metaclass. Without it they stay a union, whose dispatch on a metaclass member is not ported.
 prove_mutation "two generic instance metaclasses stay a union" "$REPO/src/compiler/types/merge.iyi" \

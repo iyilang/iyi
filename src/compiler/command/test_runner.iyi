@@ -237,14 +237,14 @@ pub class TestRunner
   # The hosted `Signal` enum's first member for a number, or the number when it has no member.
   def self.signal_name(number : Int32) : String
     case number
-    when 1 then "HUP"
-    when 2 then "INT"
-    when 3 then "QUIT"
-    when 4 then "ILL"
-    when 5 then "TRAP"
-    when 6 then "ABRT"
-    when 8 then "FPE"
-    when 9 then "KILL"
+    when  1 then "HUP"
+    when  2 then "INT"
+    when  3 then "QUIT"
+    when  4 then "ILL"
+    when  5 then "TRAP"
+    when  6 then "ABRT"
+    when  8 then "FPE"
+    when  9 then "KILL"
     when 11 then "SEGV"
     when 13 then "PIPE"
     when 14 then "ALRM"
@@ -272,7 +272,7 @@ pub class TestRunner
         end
       {% elsif flag?(:linux) %}
         case number
-        when 7 then "BUS"
+        when  7 then "BUS"
         when 10 then "USR1"
         when 12 then "USR2"
         when 16 then "STKFLT"

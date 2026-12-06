@@ -1515,7 +1515,7 @@ echo "== 4k. Declarations in the order hosted reads the program, and R-3"
 # other file, and replacing none. Each fixture below exits with a status only that order gives (its header says why);
 # sections 2 and 3b hold them as rows. Here each is held to that status on this host's own target, so the mutations
 # below are caught on Linux as on darwin.
-DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125 lower_macro_type_subclass:118 lower_macro_type_generic:236 lower_subclass_order:8 lower_virtual_metaclass_macro:70 lower_virtual_metaclass_name:179"
+DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125 lower_macro_type_subclass:118 lower_macro_type_generic:236 lower_subclass_order:8 lower_virtual_metaclass_macro:70 lower_virtual_metaclass_name:179 lower_virtual_metaclass_generic:148 lower_metaclass_is_a:117 lower_restrict_splat_self:43 lower_generic_subclass_order:71"
 DECL_TARGET=()
 [ "$CAN_RUN_ELF" -eq 1 ] && DECL_TARGET=(--target "$LINUX_TARGET")
 # decl_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE for this host and it exits STATUS; 1 when the tool refuses
@@ -1781,6 +1781,29 @@ if [ "$decl_baseline" -eq 1 ]; then
   prove_mutation "a macro def returning its type's name is not copied onto a subclass's metaclass" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    copies_macro_defs = base_matches.matches.any?' '    copies_macro_defs = !metaclass && base_matches.matches.any?' \
     -- decl_mutation lower_virtual_metaclass_name 179 || status=1
+  # `is_a?` with a metaclass restriction filters the value's type by the metaclass (codegen.cr codegen_type_filter);
+  # restricted by its instance type instead, Own.class leaves no common descendent with Base+.class and the test is
+  # false, both where an `if` folds it (static_is_a) and where it is lowered (codegen_is_a).
+  prove_mutation "an if folds is_a? with a metaclass restriction as its instance type" "$REPO/src/compiler/lower/lower.iyi" \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, ct)' \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, ct.is_a?(MetaclassType) ? ct.as(MetaclassType).instance_type : ct)' \
+    -- decl_mutation lower_metaclass_is_a 117 || status=1
+  prove_mutation "is_a? with a metaclass restriction is lowered as its instance type" "$REPO/src/compiler/lower/lower.iyi" \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, restriction)' \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, restriction.is_a?(MetaclassType) ? restriction.as(MetaclassType).instance_type : restriction)' \
+    -- decl_mutation lower_metaclass_is_a 117 || status=1
+  # `self` in a splatted restriction of a macro def copied onto Kid is Base, as outside a splat; read as the copy's
+  # owner, the tuple does not match on Kid and the other overload answers (49).
+  prove_mutation "a splatted restriction reads self as the copy's owner" "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '        inner = ArgRestriction.restrict_argument(ts, scope, type_var, types[i], owner, free, bound, self_type)' \
+    '        inner = ArgRestriction.restrict_argument(ts, scope, type_var, types[i], owner, free, bound)' \
+    -- decl_mutation lower_restrict_splat_self 43 || status=1
+  # A class written under a generic instance joins the instance's subclasses when its superclass is resolved; left
+  # out, it is numbered after the generic family.
+  prove_mutation "a class written under a generic instance does not join the instance's subclasses" "$TOP_LEVEL_SRC" \
+    '      owner.set_superclass(resolved, owner.superclass_display) unless old == resolved' \
+    '      owner.set_superclass(resolved, owner.superclass_display, false) unless old == resolved' \
+    -- decl_mutation lower_generic_subclass_order 71 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2
   status=1

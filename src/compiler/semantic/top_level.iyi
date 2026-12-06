@@ -2179,6 +2179,8 @@ pub class SemanticProgram < NonGenericModuleType
   getter pending_ivars : Array(PendingIvar) = [] of PendingIvar
   getter declared_cvars : Array(DeclaredIvar)
   getter deferred_cvars : Array(DeferredClassVar) = [] of DeferredClassVar
+  # The written types hosted's TypeDeclarationVisitor reads, in source order, for `resolve_declared_types`.
+  getter type_declaration_sites : Array(TypeDeclarationSite) = [] of TypeDeclarationSite
   # iyi: the `@[SafeReach]`/`@[UnsafeReach]` reasons written on class variables, by name, each with the type
   # whose body declares it (hosted MetaTypeVar#iyi_safe_reach, set by iyi_mark_class_var_reach).
   getter class_var_claims : Hash(String, Array(ClassVarClaim)) = Hash(String, Array(ClassVarClaim)).new
@@ -2826,6 +2828,12 @@ pub class SemanticProgram < NonGenericModuleType
     resolved_vars
   end
 
+  # Records a declaration's written types where the declarations pass reads them (see TypeDeclarationSite).
+  def record_type_declaration(owner : ModuleType, types : Array(ASTNode), result : ASTNode? = nil) : Nil
+    @type_declaration_sites << TypeDeclarationSite.new(owner, @current_imports, types, result)
+    nil
+  end
+
   # iyi: the declaration pass resolves a generic type node to its base only, since no type system is
   # installed while the program is declared. Installing one (TypeSystem.new) calls this to resolve the
   # lib funs again through it, in the scope and imports of the file that declared each one, so
@@ -2833,6 +2841,25 @@ pub class SemanticProgram < NonGenericModuleType
   def resolve_declared_types : Nil
     resolve_impl_traits
     saved = @current_imports
+    # Hosted resolves every written type of the declarations in one source-order walk (TypeDeclarationVisitor:
+    # funs, external variables, C struct fields, instance and class variables together), and the generic
+    # instances it names are made, and numbered by the type-id walk, in that order: hash.iyi's
+    # `@index : Pointer(Int32)` before the concurrency lib's `Void*`. The loops below go kind by kind, so the
+    # instances are made here first, in the recorded order; the loops find them made. A fun's result is looked
+    # up only when each of its parameters resolved, as the fun loop does.
+    @type_declaration_sites.each do |site|
+      @current_imports = site.imports
+      resolved = true
+      site.types.each do |written|
+        resolved = false if lookup_type_node?(written, site.owner).nil?
+      end
+      if resolved
+        if result = site.result
+          lookup_type_node?(result, site.owner)
+        end
+      end
+    end
+    @current_imports = saved
     @lib_funs_by_node.each_value do |f|
       if owner = f.owner
         if node = f.node
@@ -3824,6 +3851,20 @@ pub class InstanceVarInitializer
   getter value : ASTNode
 
   def initialize(@owner : ModuleType, @name : String, @value : ASTNode)
+  end
+end
+
+# A declaration whose written types hosted's TypeDeclarationVisitor resolves (type_declaration_visitor.cr): a fun's
+# parameter types then its result, an external variable's, a C struct field's, an explicit instance variable's or a
+# class variable's. The declarations pass records each where it reads it, in source order, with the imports of its
+# file, so `resolve_declared_types` makes the generic instances they name in hosted's order.
+pub class TypeDeclarationSite
+  getter owner : ModuleType
+  getter imports : Hash(String, Type)
+  getter types : Array(ASTNode)
+  getter result : ASTNode?
+
+  def initialize(@owner : ModuleType, @imports : Hash(String, Type), @types : Array(ASTNode), @result : ASTNode?)
   end
 end
 
@@ -6680,6 +6721,7 @@ pub class TopLevelVisitor < Visitor
         record.resolved_return = @program.nil_type
       end
       @program.record_lib_fun(node, record)
+      @program.record_type_declaration(@current_type, node.args.map { |arg| arg.restriction.as(ASTNode) }, node.return_type)
       @program.add_external(record)
       # Hosted add_def (types.cr:1138), into the lib or the program: a fun of the same name and number of arguments
       # takes the earlier one's place, so a call finds the later one. The earlier one is also dead (add_external): a
@@ -6741,6 +6783,7 @@ pub class TopLevelVisitor < Visitor
         raise("#{type.type_desc} #{type.full_name} already defines a field named '#{field_name}'")
       end
       @pending_ivars << PendingIvar.new(type, var_name, decl.declared_type)
+      @program.record_type_declaration(type, [decl.declared_type] of ASTNode)
 
       # Hosted type_declaration_visitor.cr:220: the setter is the struct_or_union_set primitive.
       setter = Def.new("#{field_name}=", [Arg.new("value")], Primitive.new("struct_or_union_set"))
@@ -6821,6 +6864,7 @@ pub class TopLevelVisitor < Visitor
     setter_fun.primitive = "external_var_set"
     setter_fun.resolved_return = var_type
     setter_fun.arg_types << var_type
+    @program.record_type_declaration(lib_type, [node.type_spec] of ASTNode)
 
     lib_type.funs << getter_fun
     lib_type.funs << setter_fun
@@ -7045,12 +7089,14 @@ pub class TopLevelVisitor < Visitor
       end
       ivar_name = node.var.as(InstanceVar).name
       @pending_ivars << PendingIvar.new(@current_type, ivar_name, node.declared_type, node.value, true, true)
+      @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)
     elsif node.var.is_a?(ClassVar)
       if @current_type.is_a?(SemanticProgram)
         raise("can't use class variables at the top level")
       end
       unsafe_reach_site(annotations, node.var.as(ClassVar).name)
       @program.note_class_var_claim(@current_type, node.var.as(ClassVar).name, reach_claim(annotations))
+      @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)
       if @imported_unit || @defer_class_vars
         thread_local = annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
         @program.deferred_cvars << DeferredClassVar.new(@current_type, node.var.as(ClassVar).name, node.declared_type, node.value, @program.current_imports, thread_local)

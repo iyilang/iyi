@@ -1585,16 +1585,23 @@ else
   host_limited "selfhost_pipeline: the declaration-order programs run on macOS arm64 and Linux x86_64 only"
 fi
 # The type ids under the iyi prelude (llvm_id.cr): pipeline_prelude_type_ids prints the ids of a named tuple, a static
-# array, a proc, classes, structs, generic instances and metaclasses (a virtual one too) and the metaclass tests, which
-# the prelude's own named tuples, static arrays and procs decide with the program's. Its output must be hosted's.
-# prelude_ids_run TOOL: 0 when TOOL's executable prints what hosted's prints ($WORK/prelude_ids.hosted.out); 1 when it
-# prints otherwise; 2 when either fails another way.
+# array, a proc, classes, structs, generic instances and metaclasses (a virtual one too), the prelude's pointer
+# instances and a named tuple's metaclass, and the metaclass tests, which the prelude's own named tuples, static arrays,
+# procs and pointers decide with the program's. Its output must be hosted's.
+# prelude_ids_run TOOL: 0 when TOOL's executable prints what hosted's prints ($WORK/prelude_ids.hosted.out); 1 when
+# TOOL refuses the program by name or its executable prints otherwise; 2 when either fails another way.
 prelude_ids_run() {
   local tool="$1" rc=0
   rm -f "$WORK/prelude_ids$EXE"
   (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi" -o "$WORK_NATIVE/prelude_ids$EXE" \
     ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/prelude_ids.log" 2>&1 || rc=$?
-  [ "$rc" -eq 0 ] || return 2
+  if [ "$rc" -ne 0 ]; then
+    if [ "$rc" -eq 1 ] && [ ! -e "$WORK/prelude_ids$EXE" ] && grep -q '^iyi-compile-native: ' "$WORK/prelude_ids.log"; then
+      echo "decisive: pipeline_prelude_type_ids refused: $(grep '^iyi-compile-native: ' "$WORK/prelude_ids.log" | head -1 | cut -c1-160)"
+      return 1
+    fi
+    return 2
+  fi
   run_fixture "$WORK/prelude_ids$EXE" prelude_ids || return 2
   [ "$RUN_KIND" = exit ] || return 2
   pipeline_outputs_equal "$RUN_STATUS" 0 "$WORK/prelude_ids.out" "$WORK/prelude_ids.hosted.out" && return 0
@@ -1881,6 +1888,13 @@ if [ "$prelude_ids_baseline" -eq 1 ]; then
   prove_mutation "a built-in instance is not recorded among its generic's instances" "$REPO/src/compiler/types/types.iyi" \
     '    generic.instantiated_types << inst' \
     '    generic.builtin_instances[key] = inst' \
+    -- prelude_ids_mutation || status=1
+  # Hosted's declarations walk makes the pointer instances the prelude's written types name in source order; made
+  # kind by kind (every fun, then every instance variable), the concurrency lib's Void* comes before hash.iyi's
+  # Pointer(Int32), and every later pointer id and Pointer(Int32).class move.
+  prove_mutation "the declarations' written types are not resolved in source order" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    @type_declaration_sites << TypeDeclarationSite.new(owner, @current_imports, types, result)' \
+    '    nil' \
     -- prelude_ids_mutation || status=1
 fi
 if [ "$pointer_baseline" -eq 1 ]; then

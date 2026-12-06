@@ -1348,7 +1348,7 @@ fi
 # must lower to the hosted module, every function and the module, for darwin arm64, x86_64 SysV and Win64 (the
 # handler of lower_indirect_defer as MSVC funclets there); a broken copy of any of those steps makes a function
 # differ, and its first differing line decides.
-INDIRECT_FIXTURES="lower_indirect_calls lower_indirect_argument lower_indirect_result lower_indirect_block lower_indirect_widen lower_indirect_defer lower_indirect_holes64 lower_indirect_extern lower_extern_field_set"
+INDIRECT_FIXTURES="lower_indirect_calls lower_indirect_argument lower_indirect_result lower_indirect_block lower_indirect_widen lower_indirect_defer lower_indirect_holes64 lower_indirect_extern lower_extern_field_set lowcross_extern_named_new"
 INDIRECT_TARGETS="darwin:aarch64-apple-darwin sysv:x86_64-unknown-linux-gnu win64:x86_64-pc-windows-msvc"
 indirect_oracles() {
   local name spec tag
@@ -1486,6 +1486,27 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
     '  index = TypeQueries.extern_union?(owner) ? 0 : instance_var_index_in(owner, name, vars)' '  index = instance_var_index_in(owner, name, vars)' -- indirect_mutant_check || status=1
   prove_mutation "a C union is laid out as a struct of its fields" "$REPO/src/compiler/lower/typer.iyi" \
     '    if type.is_a?(NonGenericClassType) && TypeQueries.extern_union?(type)' '    if type.is_a?(NonGenericClassType) && false' -- indirect_mutant_check || status=1
+  # lowcross_extern_named_new: `new` with named arguments on a lib's struct or union is a new and one field setter
+  # per argument (hosted check_special_new_call). Without the rule the call looks for a `new` taking those
+  # arguments, and the port refuses it as std/socket's Windows code was refused; without the setters every field
+  # is left as the bare `new` made it.
+  named_new_refusal_check() {
+    local result=0
+    "$IYI" build -o "$WORK_NATIVE/port-named-new$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/named-new.build.log" 2>&1 || { cat "$WORK/named-new.build.log"; return 2; }
+    "$WORK/port-named-new$EXE" lower "$REPO_NATIVE/bench/fixtures/lowcross_extern_named_new.iyi" "$WORK_NATIVE/lowcross_extern_named_new_win64.oracle.ll" > "$WORK/named-new.out" 2> "$WORK/named-new.err" || result=$?
+    [ "$result" -eq 0 ] && return 0
+    if expected_refusal "$result" "$WORK/named-new.err" src/compiler/semantic/main_visitor.iyi "^no overload matches 'LibNet::Buf\\.new' with type"; then
+      echo "decisive: lowcross_extern_named_new: $(refusal_note "$result" "$WORK/named-new.err")"
+      return 1
+    fi
+    echo "INVALID: lowcross_extern_named_new stopped outside its expected refusal"
+    cat "$WORK/named-new.out" "$WORK/named-new.err"
+    return 2
+  }
+  prove_mutation "a lib struct's new with named arguments is looked up as a method" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    if !node.obj.nil? && lib_struct_named_new?(node, rec_type)' '    if false' -- named_new_refusal_check || status=1
+  prove_mutation "a lib struct's new with named arguments sets no field" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        exps << assign_call' '        nil' -- indirect_mutant_check || status=1
 else
   echo "    FAIL: values passed through memory do not lower to the hosted module (see above)"
   status=1

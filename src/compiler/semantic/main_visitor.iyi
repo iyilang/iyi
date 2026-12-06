@@ -6937,6 +6937,46 @@ pub class MainVisitor < TypeNodeHost
     type_node_metaclass(ts.instantiate_type(generic.as(GenericClassType), ordered))
   end
 
+  # Hosted check_special_new_call (main_visitor.cr:1859-1875): `new` with named arguments on the metaclass of a
+  # lib's struct or union.
+  def lib_struct_named_new?(node : Call, rec_type : Type) : Bool
+    return false unless node.name == "new" && rec_type.is_a?(MetaclassType) && !node.named_args.nil?
+    instance = rec_type.as(MetaclassType).instance_type.remove_typedef
+    TypeQueries.extern?(instance) && instance.as(NonGenericClassType).namespace.is_a?(LibType)
+  end
+
+  # Hosted special_c_struct_or_union_new_with_named_args (main_visitor.cr:1949-1985), visited in place of the
+  # call, which takes its type from the expansion:
+  #
+  #     temp = LibFoo::Struct.new
+  #     temp.arg0 = value0
+  #     temp.argN = valueN
+  #     temp
+  def lib_struct_named_new(node : Call) : Bool
+    expanded = @expansions[node]?
+    if expanded.nil?
+      temp_name = @program.normalizer.new_temp_var_name
+      exps = [] of ASTNode
+      exps << Assign.new(Var.new(temp_name).at(node), Call.new(node.obj, "new").at(node)).at(node)
+      node.named_args.as(Array(NamedArgument)).each do |named_arg|
+        assign_call = Call.new(Var.new(temp_name).at(named_arg), "#{named_arg.name}=", named_arg.value).at(named_arg)
+        if loc = named_arg.location
+          assign_call.location = loc
+          assign_call.name_location = loc
+        end
+        exps << assign_call
+      end
+      exps << Var.new(temp_name).at(node)
+      expanded = Expressions.new(exps).at(node)
+      @expansions[node] = expanded
+    end
+    expanded.accept(self)
+    if et = child_type(expanded)
+      set_type(node, et)
+    end
+    false
+  end
+
   # Hosted call.cr:78-80,94-114: no method lookup follows an operand that never returns.
   def receives_no_return?(node : Call, rec_type : Type) : Bool
     return true if !node.obj.nil? && rec_type.is_a?(NoReturnType)
@@ -7043,6 +7083,11 @@ pub class MainVisitor < TypeNodeHost
       end
     else
       rec_type = @scope || @current_type
+    end
+    if !node.obj.nil? && lib_struct_named_new?(node, rec_type)
+      @needs_type_filters = saved_call_ntf
+      @type_filters = nil
+      return lib_struct_named_new(node)
     end
     return false unless expand_call_splats(node)
     node.args.each do |arg|

@@ -35,4 +35,18 @@ def work(x : Int32) : Int32
   name_of(x)
 end
 
-LibC.exit(name_of(3) &- 1)
+# The same with the raise after the call back (name_after -> work_after -> name_after): when the handler's body is
+# lowered name_after has met nothing that raises yet, but hosted codegen reads its mark after the cleanup marked the
+# whole body, so the call is invoked too.
+def name_after(n : Int32) : Int32
+  n == 0 ? 0 : work_after(n &- 1) + 1
+end
+
+def work_after(x : Int32) : Int32
+  ptr = LibC.malloc(8_u64)
+  defer LibC.free(ptr)
+  name_after(x)
+end
+
+first = name_of(3)
+LibC.exit(first &+ name_after(3) &- 4)

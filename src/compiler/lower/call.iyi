@@ -942,7 +942,7 @@ pub def emit_def_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, target 
     args << slot
     return_slot = slot
   end
-  inst = call_or_invoke(low, function_aux(func), func, args, invoke_target?(low, mark, "the def #{target.name}"))
+  inst = call_or_invoke(low, function_aux(func), func, args, invoke_target?(low, mark, "the def #{target.name}", func.name))
   if slot = return_slot
     # As a by-value result's spill below: the slot is the call's value only when it is wanted.
     if low.needs_value

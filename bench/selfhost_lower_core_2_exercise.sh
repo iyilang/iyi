@@ -76,7 +76,7 @@ msvc_handlers="lower_defer_closure lower_proc_yielded_blocks lower_indirect_defe
 cross_target_fixtures "$WORK/port$EXE" cross_core_text 0 lower_proc_same_line lower_defer_closure lower_proc_yielded_blocks lower_indirect_defer || exit 1
 cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_defer_invoke lowcross_defer_marks lowcross_defer_cycle lowcross_defer_rethrow_end lowens_invoke lowprim_float_to_int_checked lowprim_float_to_int_sat || exit 1
 CROSS_TARGET=x86_64-unknown-linux-gnu cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_utf8_name || exit 1
-for unsettled in wait_lowcross_defer_recursive:def:count wait_lowcross_defer_constdead:def:reads_dead wait_lowcross_defer_constexit:def:reads_dead wait_lowcross_defer_consthelper:def:reads_dead wait_lowcross_defer_constfunreach:def:helper wait_lowcross_defer_constfunassign:def:helper wait_lowcross_defer_constfunafter:def:reads_dead wait_lowcross_defer_constfunfun:fun:late_reader wait_lowcross_defer_constfunearly:fun:early wait_lowcross_defer_constfunlater:fun:late wait_lowcross_defer_constfunnested:fun:late wait_lowcross_defer_constwellknown:def:reads_dead wait_lowcross_defer_constfunfolded:fun:late; do
+for unsettled in wait_lowcross_defer_recursive:def:count wait_lowcross_defer_cycleplain:def:plain_of wait_lowcross_defer_constdead:def:reads_dead wait_lowcross_defer_constexit:def:reads_dead wait_lowcross_defer_consthelper:def:reads_dead wait_lowcross_defer_constfunreach:def:helper wait_lowcross_defer_constfunassign:def:helper wait_lowcross_defer_constfunafter:def:reads_dead wait_lowcross_defer_constfunfun:fun:late_reader wait_lowcross_defer_constfunearly:fun:early wait_lowcross_defer_constfunlater:fun:late wait_lowcross_defer_constfunnested:fun:late wait_lowcross_defer_constwellknown:def:reads_dead wait_lowcross_defer_constfunfolded:fun:late; do
   what="${unsettled#*:}"
   what="${what/:/ }"
   if ! unsettled_raises_check "$WORK/port$EXE" "${unsettled%%:*}" "$what"; then
@@ -324,6 +324,10 @@ prove_mutation "a fun's @[Raises] is dropped" "$REPO/src/compiler/semantic/top_l
 # A def still being emitted whose body already met a raising target is invoked inside a handler (lowcross_defer_cycle).
 prove_mutation "a def still being emitted that already raises is called, not invoked, in a handler" "$REPO/src/compiler/lower/helpers.iyi" \
   '    return low.raise_calls[name]? == 1 ? 1 : 2' '    return low.raise_calls[name]? == 1 ? 0 : 2' -- cross_core_check lowcross_defer_cycle || status=1
+prove_mutation "a call to a def still being emitted, its mark unsettled, is a call, not an invoke, in a handler" "$REPO/src/compiler/lower/helpers.iyi" \
+  '      low.pending_invokes[name] = what
+      return true' '      low.pending_invokes[name] = what
+      return false' -- cross_core_check lowcross_defer_cycle || status=1
 # Each mark site of the hosted cleanup a call in a handler's body reads (lowcross_defer_marks).
 prove_mutation "a raising primitive does not mark its caller" "$REPO/src/compiler/lower/call.iyi" \
   'note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)' 'nil' -- cross_core_check lowcross_defer_marks || status=1
@@ -438,6 +442,8 @@ prove_mutation "a well-known fun lowered on entry settles the reads it reaches" 
 # A folded constant whose value raises, read in a fun body not lowered yet, leaves the fun's mark unsettled.
 prove_mutation "a folded constant a fun body not lowered yet reads marks nothing, as a bare literal does" "$REPO/src/compiler/lower/const.iyi" \
   '    return folded_value_raises?(low, c) ? 2 : 0' '    return 0' -- const_order_mutant wait_lowcross_defer_constfunfolded "fun late" || status=1
+prove_mutation "a call invoked into a def still being emitted holds when the def's body ends without raising" "$REPO/src/compiler/lower/helpers.iyi" \
+  '  return if what.nil? || low.raise_calls[name]? == 1' '  return' -- const_order_mutant wait_lowcross_defer_cycleplain "def plain_of" || status=1
 linux_core_check() {
   CROSS_TARGET=x86_64-unknown-linux-gnu cross_core_check "$@"
 }

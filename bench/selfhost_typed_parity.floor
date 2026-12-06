@@ -108,7 +108,7 @@ src/compiler/lower/helpers.iyi 64
 src/compiler/lower/instance_var.iyi 42
 src/compiler/lower/layouts.iyi 30
 src/compiler/lower/locals.iyi 31
-src/compiler/lower/lower.iyi 194
+src/compiler/lower/lower.iyi 197
 src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 31
 src/compiler/lower/preempt.iyi 75
@@ -202,14 +202,14 @@ src/compiler/semantic/cleanup.iyi 12
 src/compiler/semantic/closures.iyi 79
 src/compiler/semantic/cover.iyi 15
 src/compiler/semantic/default_arguments.iyi 24
-src/compiler/semantic/definition_typing.iyi 50
+src/compiler/semantic/definition_typing.iyi 51
 src/compiler/semantic/exhaustiveness.iyi 90
 src/compiler/semantic/inline_macros.iyi 57
 src/compiler/semantic/instance_vars.iyi 111
 src/compiler/semantic/lib_call.iyi 54
 src/compiler/semantic/literal_expander.iyi 77
 src/compiler/semantic/macro_bindings.iyi 22
-src/compiler/semantic/main_visitor.iyi 635
+src/compiler/semantic/main_visitor.iyi 644
 src/compiler/semantic/match.iyi 73
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 44
@@ -220,7 +220,7 @@ src/compiler/semantic/restrictions.iyi 61
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 205
-src/compiler/semantic/top_level.iyi 894
+src/compiler/semantic/top_level.iyi 904
 src/compiler/semantic/type_node_host.iyi 23
 src/compiler/semantic/type_nodes.iyi 42
 src/compiler/semantic/typed.iyi 198
@@ -253,7 +253,7 @@ src/compiler/tools/obj_macho.iyi 23
 src/compiler/tools/parse.iyi 10
 src/compiler/tools/typed_dump.iyi 47
 src/compiler/types.iyi 8
-src/compiler/types/filtering.iyi 18
+src/compiler/types/filtering.iyi 21
 src/compiler/types/filters.iyi 30
 src/compiler/types/indirection.iyi 13
 src/compiler/types/instances.iyi 21
@@ -264,7 +264,7 @@ src/compiler/types/rendering.iyi 21
 src/compiler/types/restrictions.iyi 22
 src/compiler/types/to_restriction.iyi 27
 src/compiler/types/type_system.iyi 58
-src/compiler/types/types.iyi 255
+src/compiler/types/types.iyi 254
 src/compiler/types/unification.iyi 19
 src/iyi/array.iyi 118
 src/iyi/atomic.iyi 10

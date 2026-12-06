@@ -992,6 +992,20 @@
   minutes on Linux (it was 81) and 89 of 150 on Windows (94); master
   0977f4780's darwin seconds would hold it to 50 of 120.
 
+- **The self-host shards are dealt by each gate's largest share of a host's
+  limit.** One deal serves Linux, darwin and Windows, and a gate's cost
+  differs by host, so a deal by Linux seconds balanced Linux and left
+  Windows uneven. A weight in `bench/selfhost_gates.weights` is now
+  `max(linux, darwin * 5400 / 7200, windows * 5400 / 9000)`: each host's
+  median-runner seconds, scaled by the Linux limit over that host's. The
+  rows are measured again from upstream runs 47544491229 and 47614234822;
+  `native_selfcompile_exercise` was weighed 198 and takes 1,484 s on Linux,
+  and `selfhost_bodies_3_exercise` 1,308 and 2,447. Modeled with setup and
+  each host's lanes, the largest shard takes 56 of 90 minutes on Linux (it
+  was 69), 85 of 150 on Windows (110) and 60 of 120 on darwin (63), so a
+  runner 1.6 times slower than the median finishes on every host, where 1.3
+  was the margin on Linux.
+
 - **The Linux and Windows self-host shards run two gates at a time, within a
   memory limit (#296).** `SELFHOST_LANES=N` runs a shard's gates N at a time
   in `bench/selfhost_gates.sh`: lane 1 in the checkout, and every other lane

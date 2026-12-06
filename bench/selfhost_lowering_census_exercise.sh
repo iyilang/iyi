@@ -28,7 +28,7 @@ for name in preempt_pool preempt_group; do
   [ -e "$WORK/$name.strict" ] || { echo "FAIL: $name: no executable"; exit 1; }
   "$WORK/stage1$EXE" "$fixture" -o "$WORK_NATIVE/$name.census" --pipeline typed ${prelude[@]+"${prelude[@]}"} --probe-phase --keep-going >"$WORK/$name.census.log" 2>&1 ||
     { echo "FAIL: $name: the census failed"; cat "$WORK/$name.census.log"; exit 1; }
-  grep -Eq "^table: $name defs-lowered-clean=[1-9][0-9]* lowering-refusal-sites=0\$" "$WORK/$name.census.log" ||
+  grep -Eq "^table: $name defs-lowered-clean=[1-9][0-9]* defs-probed=[1-9][0-9]* lowering-refusal-sites=0\$" "$WORK/$name.census.log" ||
     { echo "FAIL: $name: the census records a refusal"; cat "$WORK/$name.census.log"; exit 1; }
   if grep -Fq 'lower: fail:' "$WORK/$name.census.log"; then echo "FAIL: $name: the census refused"; exit 1; fi
 done

@@ -377,6 +377,26 @@ else
   cat "$WORK/pointers.log"
   status=1
 fi
+
+# 11. A file first required by a macro in a class or module body and required again at the top level. Hosted refuses
+# the program (can't require inside type declarations); the port has no place for a require in a body, and placing r
+# at the second require compiled it to abrZ, so it refuses r by name. Not counted in the refusal summary.
+require_again_refused() {
+  local rc=0
+  rm -f "$WORK/again_$1$EXE"
+  port_compile "$WORK_NATIVE/again_$1$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_again_$1_refused.iyi" > "$WORK/again_$1.log" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -e "$WORK/again_$1$EXE" ] &&
+    grep -q "can't run .*compile_require_again/r\.iyi's top-level code where hosted runs it: .*compile_require_again_$1_refused\.iyi requires \"\./compile_require_again/r\" inside a class or module body" "$WORK/again_$1.log"
+}
+for body in class module; do
+  if require_again_refused "$body"; then
+    echo "  properly refused: a file first required in a $body body and again at the top level, by name"
+  else
+    echo "  FAIL: a file first required in a $body body and again at the top level was not refused by name"
+    cat "$WORK/again_$body.log"
+    status=1
+  fi
+done
 echo "  Refusal summary: $refusals/8 malformed scenarios refused properly"
 
 echo
@@ -747,6 +767,24 @@ mutate_compiler_source "a required file with no place for its code is not refuse
   '          if code.any? { |node| !node.is_a?(Require) }' \
   '          if false' \
   -- check_require_body_refused
+
+# A file first required in a body has no place, a later top-level require of it included: placing compile_require_again's
+# r at its second require compiles both fixtures to abrZ instead of refusing r by name. Caught only when both see it.
+check_require_again_refused() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  require_again_refused class && { set_why "compile_require_again_class_refused is still refused by name"; return 0; }
+  require_again_refused module && { set_why "compile_require_again_module_refused is still refused by name"; return 0; }
+  set_why "compile_require_again_class_refused and compile_require_again_module_refused are not refused by name"
+  return 1
+}
+mutate_compiler_source "a file first required in a body runs at a later top-level require" \
+  "$LOADER_SRC" \
+  '          unless placed.has_key?(fn) || imported.has_key?(fn) || info.body_loads.has_key?(node.as(Require).string)' \
+  '          unless placed.has_key?(fn) || imported.has_key?(fn)' \
+  -- check_require_again_refused
 
 # The later of two reopened definitions of one method runs (compile_resolve_order exits 20, as hosted): the
 # declarations pass loads the imports where they are written and the later def replaces the earlier. Keeping the

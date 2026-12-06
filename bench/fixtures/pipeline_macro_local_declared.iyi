@@ -1,0 +1,70 @@
+# The locals the declarations pass reads in top-level code with no inline macro site, which a macro call's expansion
+# reads as variables: an assignment's target, a typed declaration's, a multiple assignment's (with a splat), an
+# uninitialized variable, a lib call's `out` argument, a block's parameter while its body is read (and no local of
+# that body after it), and a proc literal's parameter while its body is read (and not after it). In a def, a macro
+# call's expansion is parsed as the def's body, so the value of the instance variable assignment it writes reads the
+# def's parameter.
+@[Unsafe("declares the C library's time")]
+lib LibC
+  fun time(t : Int64*) : Int64
+end
+
+macro rd(n)
+  {{n.id}}
+end
+
+macro fill(v)
+  pointerof({{v}}).value = 86
+end
+
+macro bl_of
+  bl
+end
+
+macro pa_of
+  pa
+end
+
+def each_one(&)
+  yield 75
+end
+
+def bl : Int32
+  5
+end
+
+def pa : Int32
+  9
+end
+
+class Bx
+  @v = 0
+
+  macro setv(e)
+    @v = {{e}}
+  end
+
+  def k2(q : Int32) : Int32
+    setv(q * 2)
+    @v
+  end
+end
+
+x = 81
+puts rd(x)
+y : Int32 = 82
+puts rd(y)
+a, *b = 83, 84, 85
+puts rd(a)
+puts rd(b).size
+u = uninitialized Int32
+fill(u)
+puts u
+LibC.time(out now)
+puts rd(now) > 0
+each_one { |i| bl = i }
+puts bl_of
+pr = ->(pa : Int32) { pa_of + 1 }
+puts pr.call(3)
+puts pa_of
+puts Bx.new.k2(44)

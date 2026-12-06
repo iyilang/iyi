@@ -1,0 +1,7 @@
+# A local a macro's expansion assigns is not a local of the code that calls the macro.
+macro set
+  r = 73
+end
+
+set
+puts r

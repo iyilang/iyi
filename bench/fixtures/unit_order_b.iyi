@@ -1,0 +1,41 @@
+module unit_order_b
+
+# The unit lowunit_init_order.iyi imports first (unit_order_a imports it too). Its code runs in the order written:
+# "b" (BASE), "d" (Holder::DERIVED), "r" and "s" (a module and a class in it), then "l" (LATE).
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+def mkb(c : Int32) : Int32
+  LibC.putchar(c)
+  c
+end
+
+pub BASE = mkb(98)
+
+pub class Holder
+  DERIVED = mkb(100)
+
+  def self.d : Int32
+    DERIVED
+  end
+end
+
+module Box
+  R = mkb(114)
+
+  class Deep
+    S = mkb(115)
+  end
+
+  def self.rs : Int32
+    R &+ Deep::S
+  end
+end
+
+LATE = mkb(108)
+
+pub def late : Int32
+  LATE &+ Box.rs
+end

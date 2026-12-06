@@ -1,0 +1,14 @@
+# A fun takes the place of every fun declared before it under its real name, a lib's among them, and must have its
+# signature: hosted refuses `pick`, whose return type differs from LibPick's `pick_c = pick`, and so does the port.
+@[Unsafe("declares a C function and defines another under its real name")]
+lib LibPick
+  fun pick_c = pick(x : Int32) : Int64
+end
+
+fun pick(x : Int32) : Int32
+  x
+end
+
+fun main(argc : Int32, argv : UInt8**) : Int32
+  pick(9)
+end

@@ -1,3 +1,4 @@
+# macro-sites
 # The branch a target takes is the one its flags select, not the host's: the IR for x86_64-unknown-linux-gnu holds
 # "linux-branch" and the IR for aarch64-apple-darwin holds "other-branch" (bench/native_macro_exercise.sh, B). It is
 # built with no prelude, so only this file's `flag?` decides a branch: with the prelude, a target given the host's
@@ -9,4 +10,4 @@ class Branch
   end
 end
 
-tag = Branch.new.tag
+Branch.new.tag

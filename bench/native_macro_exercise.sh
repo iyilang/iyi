@@ -193,9 +193,9 @@ check_typed_macro_fixture() {
   if [ "$rc" -ne 0 ]; then
     if [ "$name" = macro_typeof_prelude ] &&
        expected_refusal "$rc" "$WORK/native_mut_result.err" src/compiler/semantic/main_visitor.iyi \
-         "^undefined local variable or method 'items' for top-level$" &&
+         "^read before assignment to local variable 'items'$" &&
        grep -Eq '^bodies: refused at .*/macro_typeof_prelude\.iyi:8:6$' "$WORK/native_mut_result.out" &&
-       grep -Fxq "bodies: fail: undefined local variable or method 'items' for top-level" "$WORK/native_mut_result.out" &&
+       grep -Fxq "bodies: fail: read before assignment to local variable 'items'" "$WORK/native_mut_result.out" &&
        grep -Fxq 'reached: declarations' "$WORK/native_mut_result.out"; then
       echo "decisive: $name refused the fixture's local after the baseline passed"
       return 1

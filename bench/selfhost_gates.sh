@@ -30,18 +30,14 @@
 # rows are measured.
 #
 # CI runs one job per shard on each host, so no job holds every gate. The deal is
-# by weight, the way bench/std_siblings.sh deals its shards: every gate, heaviest
-# first, goes to the shard with the least weight so far (the first such shard on a
-# tie, and gates of one weight by name), so the same gates land together everywhere.
-# It is two rounds of that. The large gates go first, each to the shard with the
-# least weight of large gates so far, and then the rest by all the weight so far.
-# A large gate is one whose largest process, by bench/selfhost_gates.memory, is
-# over half the lanes' memory limit: two of them never run at one moment, so
-# with lanes a shard takes at least as long as its large gates one after another,
-# and the deal gives every shard its share of them. By weight alone one Windows
-# shard of eight held six of them, 100 minutes one after another while its
-# other lane was done in 8 (run 46396609552 of jwaldrip/iyi), and another shard
-# held none.
+# by weight in two rounds, with ties settled by name and shard number. Gates
+# whose measured peak cannot fit beside the largest measured peak within
+# DEFAULT_LANE_MEMORY go first, each to the shard with the least weight of
+# such gates so far. The rest go to the lightest shard by total weight. This
+# spreads gates that may otherwise have to share one lane with a large gate.
+# By weight alone one Windows shard of eight held six such gates, 100 minutes
+# one after another while its other lane was done in 8 (run 46396609552 of
+# jwaldrip/iyi), and another shard held none.
 # The weights are in bench/selfhost_gates.weights, with where each number came from.
 # A gate with no weight is dealt at DEFAULT_WEIGHT and printed as unweighted, so a
 # run measures it. A weight for a gate that does not exist is ignored.
@@ -134,10 +130,9 @@ fi
 # "NAME WEIGHT [unweighted]" for every gate, heaviest first, by name on a tie.
 # Then "SHARD WEIGHT NAME [unweighted]" in that order: the large gates first,
 # each to the shard with the least weight of large gates so far, then the rest,
-# each to the lightest shard so far. A gate is large when two of its largest
-# process, by bench/selfhost_gates.memory, are over DEFAULT_LANE_MEMORY, and
-# one with no row there is taken at the largest row. With no memory file no
-# gate is large.
+# each to the lightest shard so far. A gate is large when its peak plus the
+# largest measured peak exceeds DEFAULT_LANE_MEMORY. A gate with no row is
+# taken at that largest peak. With no memory file no gate is large.
 deal() {
   local table memory
   table="$(awk '$1 ~ /^(selfhost|native)_/ && $2 ~ /^[0-9]+$/ { printf "%s %s ", $1, $2 }' "$WEIGHTS")"
@@ -153,7 +148,7 @@ deal() {
       BEGIN { m = split(memory, t, " "); for (i = 1; i < m; i += 2) { mb[t[i]] = t[i + 1] + 0; if (mb[t[i]] > most) most = mb[t[i]] } }
       {
         name[NR] = $1; weight[NR] = $2; note[NR] = $3
-        large[NR] = 2 * (($1 in mb) ? mb[$1] : most) > limit
+        large[NR] = (($1 in mb) ? mb[$1] : most) + most > limit
       }
       END {
         for (i = 1; i <= NR; i++) if (large[i]) {
@@ -225,7 +220,7 @@ if [ "$mode" != all ]; then
 fi
 
 if [ "$mode" = list ]; then
-  echo "# the self-host gates dealt into $shards shards by $(basename "$WEIGHTS") (SHARD WEIGHT NAME; seconds on Linux, GitHub's ubuntu-24.04)"
+  echo "# the self-host gates dealt into $shards shards by $(basename "$WEIGHTS") (SHARD WEIGHT NAME; scheduling weights in seconds)"
   printf '%s\n' "$dealt" | LC_ALL=C sort -s -k1,1n
   large_rows=""
   [ -f "$MEMORY" ] && large_rows="$(awk '$1 ~ /^(selfhost|native)_/ && $2 ~ /^[0-9]+$/ { printf "%s %s ", $1, $2 }' "$MEMORY")"
@@ -233,7 +228,7 @@ if [ "$mode" = list ]; then
     BEGIN { m = split(memory, t, " "); for (i = 1; i < m; i += 2) { mb[t[i]] = t[i + 1] + 0; if (mb[t[i]] > most) most = mb[t[i]] } }
     {
       c[$1]++; s[$1] += $2
-      if (2 * (($3 in mb) ? mb[$3] : most) > limit) large[$1] += $2
+      if ((($3 in mb) ? mb[$3] : most) + most > limit) large[$1] += $2
     }
     END { for (k = 1; k <= n; k++) printf "# shard %d of %d: %d of %d gates, %d s by the weights, %d s of it large gates\n", k, n, c[k], NR, s[k], large[k] }'
   if [ "$LANES" -gt 1 ]; then

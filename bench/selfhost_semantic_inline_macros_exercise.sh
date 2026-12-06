@@ -733,7 +733,7 @@ prove_mutation "the expansion is parsed with no file, so its declarations are no
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation_all "no spliced inline macro expansion is ever declared (top-level and type-body sites)" "$MUT_INL" \
-  "out.concat(splice_inline_sites(inner, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup, declarations))" \
+  "out.concat(splice_inline_sites(inner, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup, declarations, in_def))" \
   "out.concat([] of ASTNode)" \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1260,10 +1260,11 @@ check_type_const_mutation() {
     elif [ "$rc" -eq 0 ] && [ -s "$WORK/mut_guard_${style}.ir" ] &&
          grep -Fxq '[phase] verify: pass' "$WORK/mut_guard_${style}.out"; then
       caught=$((caught + 1))
+    # A forgotten declaration-time failure is expanded again by the main pass, which has no constant lookup:
+    # the guard's first constant, REC_HEAP, is then undefined instead of the forward TAKEN.
     elif [ "$mutation" = forward ] &&
-         expected_refusal "$rc" "$WORK/mut_guard_${style}.err" src/compiler/lower/pending.iyi \
-           '^lower: visit\(an unexpanded MacroIf after body typing\)' &&
-         grep -Fxq 'reached: bodies' "$WORK/mut_guard_${style}.out"; then
+         expected_refusal "$rc" "$WORK/mut_guard_${style}.err" src/compiler/semantic/main_visitor.iyi \
+           '^macro control expansion: undefined constant REC_HEAP$'; then
       caught=$((caught + 1))
     elif expected_refusal "$rc" "$WORK/mut_guard_${style}.err" src/compiler/semantic/main_visitor.iyi \
            "^macro control expansion: $([ "$mutation" = forward ] && echo 'undefined constant TAKEN' || echo "$style type guard caught invalid layout")$"; then
@@ -1291,8 +1292,8 @@ else
 fi
 
 prove_mutation "type-body macro paths ignore the enclosing type's constants" "$MUT_TOP" \
-  "found = @program.lookup_type_path?(path, scope)" \
-  "found = @program.lookup_type_path?(path, @program)" -- check_type_const_mutation lookup || status=1
+  "      found = lookup_type_path?(path, scope)" \
+  "      found = lookup_type_path?(path, self)" -- check_type_const_mutation lookup || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a raise in a taken type-body macro branch is dropped" "$REPO/src/compiler/macros/interpreter.iyi" \
@@ -1312,7 +1313,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # Not "wrapped but not spliced": visit(Expressions) splices the wrapper again, so that mutant is equivalent.
 prove_mutation "a single macro node body loses its expansion: the wrapper is empty" "$MUT_INL" \
-  "Expressions.new(splice_inline_sites([body] of ASTNode, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup))" \
+  "Expressions.new(splice_inline_sites([body] of ASTNode, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup, nil, in_def))" \
   "Expressions.new([] of ASTNode)" -- check_splice_probe --spliced-body splice_body.iyi expanded:42 empty || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1332,8 +1333,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # The recursive splice must return names an expansion declared to later sites.
 prove_mutation "a recursive splice drops names an earlier expansion declared" "$MUT_INL" \
-  "out.concat(splice_inline_sites(inner, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup, declarations))" \
-  "out.concat(splice_inline_sites(inner, scope_name, filename, in_lib, normalizer, locals.dup, bindings, facts, keep_empty, path_lookup, declarations))" -- check_splice_probe --spliced-local splice_expanded_local.iyi var:s3_local call:s3_local || status=1
+  "out.concat(splice_inline_sites(inner, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup, declarations, in_def))" \
+  "out.concat(splice_inline_sites(inner, scope_name, filename, in_lib, normalizer, locals.dup, bindings, facts, keep_empty, path_lookup, declarations, in_def))" -- check_splice_probe --spliced-local splice_expanded_local.iyi var:s3_local call:s3_local || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 echo "  $MUTATIONS_RUN mutation proofs run"

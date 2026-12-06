@@ -1,6 +1,6 @@
 module bench/selfhost_lower_calls_exercise
 
-# The port's side of the calls gate (bench/selfhost_lower_calls_exercise.sh): the same
+# The port's side of the calls gate (bench/selfhost_lower_calls_{1,2}_exercise.sh): the same
 # modes as the lowering-core driver, for the fixtures that call a def or a lib fun. The
 # analysis is run with the lib stand-in (bench/lib/lower_gate.iyi, stand_in_lib_types): a
 # lib's funs are not typed by the semantic pass yet.

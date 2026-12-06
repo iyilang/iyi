@@ -20,152 +20,17 @@
 # Mutation proofs patch the ported code, rebuild the driver, and require the check to
 # fail. A patch that changes nothing is refused by prove_mutation.
 #
-#   bash bench/selfhost_lower_calls_exercise.sh
+# This is the first part of the gate. bench/selfhost_lower_calls_2_exercise.sh makes the mutation proofs from "a
+# class method through the bare generic name names its scope without type variables" on. The two share the setup,
+# the fixture comparison and the mutation check in bench/lib/selfhost_lower_calls.sh.
+#
+#   bash bench/selfhost_lower_calls_1_exercise.sh
 set -u
-status=0
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-. "$REPO/bench/lib/host.sh" || exit 1
-require_test_host || exit 1
-REPO_NATIVE="$(native_path "$REPO")" || exit 1
-export IYI_PATH="$REPO_NATIVE/src"
-if [ "$HOST_OS" = windows ]; then PROBE_IYI_PATH="$REPO_NATIVE;$REPO_NATIVE/src"; else PROBE_IYI_PATH="$REPO_NATIVE:$REPO_NATIVE/src"; fi
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
-. "$REPO/bench/lib/mutation.sh"
-. "$REPO/bench/lib/lower_oracle.sh"
-WORK="$(mktemp -d)"
-WORK_NATIVE="$(native_path "$WORK")" || exit 1
-
-run_fixture_status() {
-  [ -n "$PY" ] || { echo 'INVALID: Python is required to distinguish exits from signals'; return 2; }
-  "$PY" - "$(native_path "$1")" "$(native_path "$2")" "$(native_path "$3")" <<'PY'
-import subprocess
-import sys
-try:
-    with open(sys.argv[2], "wb") as output:
-        result = subprocess.run([sys.argv[1]], stdout=output, stderr=subprocess.STDOUT, timeout=30)
-except (OSError, subprocess.TimeoutExpired) as error:
-    print("INVALID: fixture did not complete:", error)
-    sys.exit(2)
-if result.returncode < 0 or result.returncode > 255:
-    print("INVALID: fixture terminated abnormally:", result.returncode)
-    sys.exit(2)
-with open(sys.argv[3], "w") as status:
-    status.write(str(result.returncode))
-PY
-}
-
-summary_check() {
-  local rc=0
-  if [ ! -f "$1" ] || [ ! -r "$1" ]; then
-    echo "INVALID: missing or unreadable comparison: $1"
-    return 2
-  fi
-  awk '/^SUMMARY identical=[0-9]+ total=[0-9]+ module=[01]$/ {
-    split($2,a,"="); split($3,b,"="); split($4,c,"=")
-    if (b[2] == 0) invalid=1
-    if (a[2] != b[2] || c[2] != 1) bad=1
-    n++
-  } END { if (n != 1 || invalid) exit 43; if (bad) exit 42 }' "$1" || rc=$?
-  case "$rc" in
-    0) return 0 ;;
-    42) echo "decisive: comparison differs in $1"; return 1 ;;
-    *) echo "INVALID: comparison summary unavailable (awk exit $rc): $1"; return 2 ;;
-  esac
-}
-
-calls_run_lower() {
-  local driver="$1" fixture="$2" out="$3" err="$4" site="${5:-}" message="${6:-}" result=0
-  "$driver" lower "$REPO_NATIVE/bench/fixtures/$fixture.iyi" "$WORK_NATIVE/$fixture.oracle.ll" > "$out" 2>"$err" || result=$?
-  if [ "$result" -eq 0 ]; then return 0; fi
-  if [ -n "$message" ] && summary_check "$WORK/$fixture.port.out" >/dev/null &&
-     expected_refusal "$result" "$err" "$site" "$message"; then
-    echo "decisive: $fixture: $(refusal_note "$result" "$err")"
-    return 1
-  fi
-  echo "INVALID: $fixture failed outside its expected refusal"
-  cat "$out" "$err"
-  return 2
-}
-
-normalize_switches() {
-  awk '
-    in_switch {
-      if ($0 ~ /^[[:space:]]*][[:space:]]*$/) { print line " ]"; in_switch=0; next }
-      if ($0 !~ /^[[:space:]]*i[0-9]+ -?[0-9]+, label %[^[:space:]]+[[:space:]]*$/) { bad=1; exit 1 }
-      sub(/^[[:space:]]*/, "")
-      line=line (count++ ? ", " : " ") $0
-      next
-    }
-    /switch .*\[$/ { line=$0; in_switch=1; count=0; next }
-    { print }
-    END { if (in_switch || bad) exit 1 }
-  '
-}
-
-# Hosted in? splat formals use file-hashed temporary names; the port names
-# them $splat_N. Rename only those formal SSA names and their uses, separately
-# for each in? function, before comparing every instruction.
-normalize_splat_formals() {
-  awk '
-    function replace_name(line, from, to,   result, tail, at, following) {
-      result = ""; tail = line
-      while ((at = index(tail, from)) > 0) {
-        following = substr(tail, at + length(from), 1)
-        if (following != "" && following ~ /[[:alnum:]$_.-]/) {
-          result = result substr(tail, 1, at + length(from) - 1)
-        } else {
-          result = result substr(tail, 1, at - 1) to
-        }
-        tail = substr(tail, at + length(from))
-      }
-      return result tail
-    }
-    /^define / {
-      for (key in names) delete names[key]
-      count = 0; rest = $0
-      if (index($0, "#in?<") > 0 || index($0, ".23.in.3F..3C.") > 0) {
-        while (match(rest, /%__temp_[0-9a-f]+_[0-9]+/)) {
-          name = substr(rest, RSTART, RLENGTH)
-          following = substr(rest, RSTART + RLENGTH, 1)
-          if ((following == "" || following !~ /[[:alnum:]$_.-]/) && !(name in names))
-            names[name] = "%$splat_" ++count
-          rest = substr(rest, RSTART + RLENGTH)
-        }
-      }
-    }
-    {
-      for (key in names) $0 = replace_name($0, key, names[key])
-      print
-    }
-    /^}$/ { for (key in names) delete names[key] }
-  '
-}
-switch_result="$(printf '  switch i32 %%x, label %%else [\n    i32 1, label %%a\n    i32 2, label %%b\n  ]\n' | normalize_switches)"
-if [ "$switch_result" != '  switch i32 %x, label %else [ i32 1, label %a, i32 2, label %b ]' ] ||
-   printf 'switch i32 %%x, label %%else [\n i32 1, label %%a\n' | normalize_switches >/dev/null ||
-   printf 'switch i32 %%x, label %%else [\n nonsense\n]\n' | normalize_switches >/dev/null; then
-  echo "switch normalization regression"
-  exit 1
-fi
-
-# Fixtures with a named, intentionally unsupported refusal belong here until
-# their hosted and port modules agree.
-WAITING_FIXTURES=""
-waiting_reason() {
-  case "$1" in
-    *) printf "%s" "" ;;
-  esac
-}
-
-trap 'rm -rf "$WORK"' EXIT
+. "$REPO/bench/lib/selfhost_lower_calls.sh" || exit 1
 
 echo "== 1. Building the port driver"
-if ! "$IYI" build -o "$WORK_NATIVE/port$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/port.build.log" 2>&1; then
-  echo "the port driver failed to build:"
-  awk '!/^ld: warning/ && NR<=20' "$WORK/port.build.log"
-  exit 1
-fi
-echo "  driver built"
+calls_build_port
 if ! "$WORK/port$EXE" triple; then
   echo "  FAIL: target triple frame-pointer classification"
   status=1
@@ -177,73 +42,7 @@ fi
 
 echo
 echo "== 2. Each fixture: the hosted module against the port's lowering"
-passed=0
-waiting=0
-e2e=""
-diverged=0
-for fixture in "$REPO"/bench/fixtures/lowcall_*.iyi "$REPO"/bench/fixtures/lowdecl_*.iyi; do
-  name="$(basename "$fixture" .iyi)"
-  oracle_target=()
-  oracle_output="$WORK_NATIVE/$name$EXE"
-  if [ "$HOST_ID" != darwin-arm64 ]; then
-    oracle_target=(--cross-compile --target aarch64-apple-darwin)
-    oracle_output="$WORK_NATIVE/$name.o"
-  fi
-  if ! "$IYI" build ${oracle_target[@]+"${oracle_target[@]}"} --prelude empty --emit llvm-ir --no-debug -o "$oracle_output" "$(native_path "$fixture")" > "$WORK/$name.oracle.log" 2>&1 || [ ! -s "$WORK/$name.ll" ]; then
-    echo "  $name: the hosted compiler did not emit its module (see $WORK/$name.oracle.log)"
-    diverged=$((diverged + 1))
-    continue
-  fi
-  if ! awk "$CALL_TYPES" "$WORK/$name.ll" | normalize_switches > "$WORK/$name.oracle.pre-splat.ll" ||
-     ! normalize_splat_formals < "$WORK/$name.oracle.pre-splat.ll" > "$WORK/$name.oracle.ll"; then
-    echo "  $name: malformed hosted module normalization"
-    diverged=$((diverged + 1))
-    continue
-  fi
-
-  if ! "$WORK/port$EXE" lower "$(native_path "$fixture")" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/$name.port.out" 2> "$WORK/$name.port.err"; then
-    reason="$(awk 'NR==1' "$WORK/$name.port.err")"
-    expected="$(waiting_reason "$name")"
-    if [ -n "$expected" ]; then
-      case "$reason" in
-        *"$expected"*)
-          echo "  $name: WAITING, $expected (S1wDefaults3 expansion, S2d13Primitives Proc primitive): $reason"
-          waiting=$((waiting + 1))
-          ;;
-        *)
-          echo "  $name: unexpected refusal: $reason"
-          diverged=$((diverged + 1))
-          ;;
-      esac
-    else
-      echo "  $name: REFUSED: $reason"
-      diverged=$((diverged + 1))
-    fi
-    continue
-  fi
-  echo "  $name:"
-  awk '!/^SUMMARY/ { print "    " $0 }' "$WORK/$name.port.out"
-  summary="$(awk '/^SUMMARY/ { print }' "$WORK/$name.port.out")"
-  identical="$(echo "$summary" | awk '{ split($2, a, "="); print a[2] }')"
-  total="$(echo "$summary" | awk '{ split($3, a, "="); print a[2] }')"
-  module="$(echo "$summary" | awk '{ split($4, a, "="); print a[2] }')"
-  if [ -n "$total" ] && [ "$total" -gt 0 ] && [ "$identical" = "$total" ] && [ "$module" = 1 ]; then
-    if [ -n "$(waiting_reason "$name")" ]; then
-      echo "    $name: now identical to the hosted module: remove it from WAITING_FIXTURES"
-      diverged=$((diverged + 1))
-    fi
-    echo "    $name: PASSED, $identical of $total functions identical"
-    passed=$((passed + 1))
-    e2e="$e2e $name"
-  else
-    echo "    $name: DIVERGED, $identical of $total functions identical"
-    diverged=$((diverged + 1))
-  fi
-done
-echo "  fixtures: $passed passed, $waiting waiting (named), $diverged diverged or refused"
-if [ "$diverged" -gt 0 ] || [ "$passed" -eq 0 ]; then
-  status=1
-fi
+calls_fixture_comparison
 
 echo
 echo "== 2w. The fixtures that passed, lowered for $CROSS_TARGET (held on every host)"
@@ -295,12 +94,14 @@ super_refusal_checks() {
   "$driver" lower "$(native_path "$fixture")" "$WORK_NATIVE/super_default.oracle.ll" > "$WORK/super_default.out" 2> "$WORK/super_default.err" || return 1
   summary_check "$WORK/super_default.out" || return $?
 
+  # previous_def is typed (main_visitor visit_previous_def) and lowered as a call; one in a def that redefined
+  # nothing is refused at typing with hosted's text (call.cr:1117-1119).
   fixture="$REPO/bench/fixtures/lowcallwait_previous_def_refused.iyi"
   if "$driver" emit "$(native_path "$fixture")" "$WORK_NATIVE/lowcall_super.oracle.ll" > "$WORK/previous_def.out" 2> "$WORK/previous_def.err"; then
     echo "  previous_def: port unexpectedly accepted"
     return 1
   fi
-  grep -Fq "previous_def" "$WORK/previous_def.err" || return 1
+  grep -Fq "there is no previous definition of 'size'" "$WORK/previous_def.err" || return 1
 
   fixture="$REPO/bench/fixtures/lowcallwait_super_argument_dispatch.iyi"
   if "$driver" emit "$(native_path "$fixture")" "$WORK_NATIVE/lowcall_super.oracle.ll" > "$WORK/super_args.out" 2> "$WORK/super_args.err"; then
@@ -314,27 +115,6 @@ if ! super_refusal_checks "$WORK/port$EXE"; then
   status=1
 fi
 
-# LLVM bindings must lower to instructions, with malformed bindings refused before linking.
-intrinsic_refusal_checks() {
-  local driver="$1" pair name expected
-  for pair in \
-    "unknown|the lib fun vzeroall binds llvm.x86.avx.vzeroall, which is not an intrinsic the IR accepts" \
-    "varargs|the lib fun ceil binds the LLVM intrinsic llvm.ceil.f64 with variadic arguments" \
-    "argument|the lib fun ceil declares the LLVM intrinsic llvm.ceil.f64 as double (float), and the intrinsic is double (double)" \
-    "result|the lib fun ceil declares the LLVM intrinsic llvm.ceil.f64 as float (double), and the intrinsic is double (double)" \
-    "aggregate|the lib fun sadd binds the LLVM intrinsic llvm.sadd.with.overflow.i32 with the aggregate result"; do
-    name="lowcallwait_intrinsic_${pair%%|*}"
-    expected="${pair#*|}"
-    if "$driver" emit "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/lowcall_clib_intrinsics.oracle.ll" > "$WORK/$name.out" 2> "$WORK/$name.err"; then
-      echo "  $name: port unexpectedly accepted"
-      return 1
-    fi
-    if ! grep -Fq -- "$expected" "$WORK/$name.err"; then
-      echo "  $name: expected refusal missing: $(awk 'NR==1' "$WORK/$name.err")"
-      return 1
-    fi
-  done
-}
 if intrinsic_refusal_checks "$WORK/port$EXE"; then
   echo "  LLVM intrinsic bindings: five malformed or unsupported bindings refused by name"
 else
@@ -973,85 +753,6 @@ fi
 
 echo
 echo "== 4. Mutation proofs: the gate must catch each patch to the ported code"
-# The check rebuilds the driver from the patched source and requires every call fixture
-# to match the hosted module exactly. It returns 0 only on the unmutated behaviour.
-# Keep diagnostics past WORK cleanup. An invalid mutant must fail the proof,
-# while a failed baseline must still return nonzero to its caller.
-invalid_mutation() {
-  { echo "INVALID MUTANT: $1"; cat "$1"; } | tee -a "$WORK/general-mutation.invalid" >&2
-  return 2
-}
-driver_assertion_result() {
-  local file="$1" result="$2" message="$3" line="$4"
-  if [ "$result" -eq 0 ]; then return 0; fi
-  if [ "$result" -eq 1 ] &&
-     grep -Fxq "iyi: panic: $message" "$file" &&
-     tr '\\' '/' < "$file" | grep -Fq "bench/selfhost_lower_calls_exercise.iyi:$line"; then
-    return 1
-  fi
-  echo "INVALID: driver did not reach its expected assertion"
-  cat "$file"
-  return 2
-}
-
-lower_calls_check() {
-  local expected_mutant_refusal="${1:-}" expected_fixture="${2:-}" expected_site="${3:-src/compiler/lower/pending.iyi}" expected_source_line="${4:-}" expected_stack="${5:-}" result
-  if ! "$IYI" build -o "$WORK_NATIVE/mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/mut.build.log" 2>&1; then
-    invalid_mutation "$WORK/mut.build.log"
-    return $?
-  fi
-  for fixture in "$REPO"/bench/fixtures/lowcall_*.iyi; do
-    name="$(basename "$fixture" .iyi)"
-    if [ -n "$(waiting_reason "$name")" ]; then
-      "$WORK/mut$EXE" lower "$(native_path "$fixture")" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/mut.out" 2> "$WORK/mut.err" && return 1
-      expected="$(waiting_reason "$name")"
-      awk -v expected="$expected" 'index($0, expected) { found = 1 } END { exit !found }' "$WORK/mut.err" || return 1
-      continue
-    fi
-    "$WORK/mut$EXE" lower "$(native_path "$fixture")" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/mut.out" 2>"$WORK/mut.err"
-    result=$?
-    if [ "$result" -ne 0 ]; then
-      if [ -n "$expected_mutant_refusal" ] &&
-         { [ -z "$expected_fixture" ] || [ "$name" = "$expected_fixture" ]; } &&
-         summary_check "$WORK/$name.port.out" >/dev/null &&
-         expected_refusal "$result" "$WORK/mut.err" "$expected_site" "$expected_mutant_refusal"; then
-        if [ "$expected_site" = refuse_port ]; then
-          if [ -z "$expected_source_line" ] ||
-             ! awk -v prefix="  source: $(native_path "$fixture"):$expected_source_line:" 'index($0, prefix) == 1 && substr($0, length(prefix) + 1) ~ /^[0-9]+$/ { found=1 } END { exit !found }' "$WORK/mut.err"; then
-            echo "INVALID: $name lacks the required localized source diagnostic"
-            cat "$WORK/mut.err"
-            return 2
-          fi
-        fi
-        if [ -n "$expected_stack" ]; then
-          # A host listed for this frame prints a panic with no stack frames at all, so the frame cannot be named
-          # there (bench/selfhost_lower_calls_provenance.known, an exact list: the frame appearing, or any frame,
-          # fails until the row is removed).
-          stack_known="$(awk -v host="$HOST_ID" -v frame="$expected_stack" '$1 == host && $2 == frame { print; exit }' "$REPO/bench/selfhost_lower_calls_provenance.known")"
-          if [ -n "$stack_known" ]; then
-            if grep -Eq '0x[0-9a-fA-F]{6,}' "$WORK/mut.err" || grep -Fq "$expected_stack" "$WORK/mut.err"; then
-              echo "INVALID: $name now prints stack frames on $HOST_ID: remove its row from bench/selfhost_lower_calls_provenance.known"
-              cat "$WORK/mut.err"
-              return 2
-            fi
-            host_limited "lower_calls: the panic on $HOST_ID prints no stack frames, so $expected_stack is not checked as its provenance"
-          elif ! grep -Fq "$expected_stack" "$WORK/mut.err"; then
-            echo "INVALID: $name lacks the expected diagnostic provenance"
-            cat "$WORK/mut.err"
-            return 2
-          fi
-        fi
-        echo "decisive: $name: $(refusal_note "$result" "$WORK/mut.err")"
-        return 1
-      fi
-      echo "INVALID: calls mutant failed outside its expected comparison ($name)"
-      cat "$WORK/mut.err"
-      return 2
-    fi
-    summary_check "$WORK/mut.out" || return $?
-  done
-  return 0
-}
 
 prove_mutation "a generated new evaluates defaults before allocating" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if new_expansion?(node, definition)' \
@@ -1447,12 +1148,6 @@ if [ -e "$WORK/uncovered.invalid" ]; then
   status=1
 fi
 
-triple_check() {
-  "$IYI" build -o "$WORK_NATIVE/triple-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/triple-mut.build.log" 2>&1 || { invalid_mutation "$WORK/triple-mut.build.log"; return 2; }
-  "$WORK/triple-mut$EXE" triple > "$WORK/triple-mut.out" 2>&1
-  driver_assertion_result "$WORK/triple-mut.out" "$?" 'macOS target lacks frame pointers' 39
-}
-
 free_dispatch_check() {
   local label="${1:-baseline}"
   if ! "$IYI" build -o "$WORK_NATIVE/free-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/free-mut-$label.build.log" 2>&1; then
@@ -1507,16 +1202,20 @@ else
     '    found = recorded if start.as(Type).object_id == recorded.object_id || walk_reaches?(start.as(Type), recorded, [] of UInt64)' '    found = start if start.as(Type).object_id == recorded.object_id || walk_reaches?(start.as(Type), recorded, [] of UInt64)' -- super_check || status=1
   prove_mutation "bare super stops forwarding arguments" "$REPO/src/compiler/semantic/normalizer.iyi" \
     '                node.args << Var.new(arg.name)' '                node.args.size' -- super_check src/compiler/semantic/main_visitor.iyi "^wrong number of arguments for 'Child#pick' \\(given 0, expected 1\\)$" || status=1
-  prove_mutation "missing super loses its method diagnostic" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      unless pinned.nil?' '      unless true' -- super_check || status=1
+  # A super that names no method is refused by the receiverless sentence, which is hosted's "undefined method" because
+  # the normalizer writes a bare super's forwarded call with parentheses (a super is never a bare call).
+  prove_mutation "missing super loses its method diagnostic" "$REPO/src/compiler/semantic/normalizer.iyi" \
+    '          node.has_parentheses = true' '          nil' -- super_check || status=1
   prove_mutation "super types its body with static self" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    instantiate_call_target(node, scope, scope, target_def, false)' '    instantiate_call_target(node, @program.def_owner(target_def).as(Type), @program.def_owner(target_def).as(Type), target_def, false)' -- super_check || status=1
   prove_mutation "super permits argument dispatch" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      if arms.matches.size > 1' '      if false' -- super_check || status=1
   prove_mutation "an expansion call dispatches on self" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    if node.expansion && node.obj.nil?' '    if false' -- super_check || status=1
-  prove_mutation "lowering refuses super as previous_def" "$REPO/src/compiler/lower/call.iyi" \
-    '  if node.previous_def?' '  if node.previous_def? || node.super?' -- super_check src/compiler/lower/pending.iyi '^lower: visit\(previous_def \(hosted call\.cr: lookup_previous_def_matches\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+  # The lowering no longer refuses previous_def (it is typed and lowered as a call); a super refused at lowering is
+  # proved through the refusal that remains for super there.
+  prove_mutation "lowering refuses super with no instance self" "$REPO/src/compiler/lower/call.iyi" \
+    '  if node.obj.nil? && node.super? && low.current_context.vars["self"]?.nil?' '  if node.obj.nil? && node.super?' -- super_check src/compiler/lower/pending.iyi "^lower: visit\\(super with no instance self \\(hosted call\\.cr:30: a super call's owner is the scope\\)\\) \\(hosted codegen\\.cr\\) is not ported yet\$" || status=1
 fi
 if [ -e "$WORK/super.invalid" ]; then
   echo "  FAIL: a super mutation did not compile; no behavioral detection was proved"
@@ -1764,7 +1463,7 @@ prove_mutation "a self.new the generic class writes is refused through the bare 
 prove_mutation "a yield to a captured block is typed as a yielded block" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return nil if blk.nil? || blk.fun_literal.nil?' '    return nil' -- lower_calls_check '^lower: visit\(yield with no block in scope \(hosted codegen\.cr: visit\(Yield\), a block of an enclosing block body\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_captured_yield || status=1
 prove_mutation "a yield in a def a &block is forwarded to calls the block" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return nil unless owner.uses_block_arg?' '    nil' -- lower_calls_check "^undefined local variable or method 'block' for main$" lowcall_captured_yield src/compiler/semantic/main_visitor.iyi || status=1
+  '    return nil unless owner.uses_block_arg?' '    nil' -- lower_calls_check "^read before assignment to local variable 'block'$" lowcall_captured_yield src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "the lowering of a yield to a captured block ignores its block.call" "$REPO/src/compiler/lower/lower.iyi" \
   '      codegen_node(low, block_call)' '      lower_yield(low, node.as(Yield))' -- lower_calls_check '^lower: visit\(yield with no block in scope \(hosted codegen\.cr: visit\(Yield\), a block of an enclosing block body\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_captured_yield || status=1
 # Each yield makes the block's closure anew, its parent the call's context (lowcall_yield_closure).
@@ -1773,437 +1472,5 @@ prove_mutation "only the first yield makes the block's closure" "$REPO/src/compi
     caller.block_closure = nil' -- lower_calls_check || status=1
 prove_mutation "the block's closure has no parent pointer" "$REPO/src/compiler/lower/block.iyi" \
   '    allocate_closure(low, own, caller.closure_parent_context)' '    allocate_closure(low, own)' -- lower_calls_check '^BUG: variable base is read before it is assigned \(hosted codegen\.cr: visit\(Var\)\)$' lowcall_yield_closure src/compiler/lower/lower.iyi || status=1
-prove_mutation "a class method through the bare generic name names its scope without type variables" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    "#{full_name}(#{printed.join(", ")})"' '    full_name' -- lower_calls_check || status=1
-prove_mutation "TypeNode#name(generic_args: false) keeps the generic arguments" "$REPO/src/compiler/macros/methods.iyi" \
-  '              return MacroId.new(bare)' '              return MacroId.new(name)' -- lower_calls_check || status=1
-prove_mutation "a lib call omits the unreachable after NoReturn" "$REPO/src/compiler/lower/call.iyi" \
-  "    low.builder.unreachable" "    low.last = llvm_nil(low)" -- lower_calls_check || status=1
-prove_mutation "the return after a terminated block is not skipped" "$REPO/src/compiler/lower/fun.iyi" \
-  "  return if block_ended?(low)" "  low.last = low.last" -- lower_calls_check || status=1
-prove_mutation "a def's unwind table is async on aarch64" "$REPO/src/compiler/lower/fun.iyi" \
-  'return "sync"' 'return "async"' -- lower_calls_check || status=1
-prove_mutation "a def loses its darwin frame pointers" "$REPO/src/compiler/lower/fun.iyi" \
-  "  if darwin_triple?(triple)" "  if false" -- lower_calls_check || status=1
-prove_mutation "a macOS triple loses its frame pointers" "$REPO/src/compiler/lower/fun.iyi" \
-  '  triple.includes?("darwin") || triple.includes?("macosx")' '  triple.includes?("darwin")' -- triple_check || status=1
-prove_mutation "the printer writes uwtable as an attribute, not uwtable(sync)" "$REPO/src/compiler/ir/printer.iyi" \
-  '        return s == "async" ? "uwtable" : "uwtable(" + s + ")"' '        return "uwtable=" + ir_quote(s)' -- lower_calls_check || status=1
-prove_mutation "a NoReturn def carries no noreturn attribute" "$REPO/src/compiler/lower/fun.iyi" \
-  'Attribute.new("noreturn", 0_u64, nil, nil)' 'Attribute.new("nounwind", 0_u64, nil, nil)' -- lower_calls_check || status=1
-prove_mutation "a call to a def passes no arguments" "$REPO/src/compiler/lower/call.iyi" \
-  'inst = low.builder.call(func.fn_type, func, args, "")' 'inst = low.builder.call(func.fn_type, func, [] of Value, "")' -- lower_calls_check || status=1
-prove_mutation "a NoReturn def call is not followed by unreachable" "$REPO/src/compiler/lower/call.iyi" \
-  "  if ret.is_a?(NoReturnType)
-    low.builder.unreachable" "  if ret.is_a?(NilType)
-    low.builder.unreachable" -- lower_calls_check || status=1
-prove_mutation "a block argument is never stored at a yield" "$REPO/src/compiler/lower/block.iyi" \
-  "        store_local(low, var.as(LowerVar), exp_types[i], exp_values[i])" "        low.last = low.last" -- lower_calls_check || status=1
-prove_mutation "a block call's value is merged as a non-final branch" "$REPO/src/compiler/lower/call.iyi" \
-  "  phi.add(low, low.last, true)" "  phi.add(low, low.last, false)" -- lower_calls_check || status=1
-prove_mutation "a block call allocates an extra variable" "$REPO/src/compiler/lower/call.iyi" \
-  '  allocate_block_vars(low, block, block_ctx.vars, captured)' '  allocate_block_vars(low, block, block_ctx.vars, captured)
-  alloca_local(low, block_ctx.vars, "__extra_mutant", low.analysed.program.int32_type)' -- lower_calls_check || status=1
-prove_mutation "an inlined def's argument is allocated with the nil type" "$REPO/src/compiler/lower/call.iyi" \
-  "      alloca_local(low, vars, arg.name, storage)" "      alloca_local(low, vars, arg.name, low.analysed.program.nil_type)" -- lower_calls_check '^lower: visit\(assign Int32 to Nil \(hosted assign_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_block_args || status=1
-prove_mutation "a block branch's value is merged as the last branch" "$REPO/src/compiler/lower/block.iyi" \
-  "  phi.add_branch(low, value, false)" "  phi.add_branch(low, value, true)" -- lower_calls_check || status=1
-prove_mutation "a block branch's value is dropped" "$REPO/src/compiler/lower/block.iyi" \
-  "      value = v.as(Value)" "      value = nil" -- lower_calls_check || status=1
-prove_mutation "a block break skips its by-value join conversion" "$REPO/src/compiler/lower/block.iyi" \
-  '        value = join_pointer(low, branch, got, join_t)' '        value = branch' -- lower_calls_check || status=1
-prove_mutation "a break from a block drops its value" "$REPO/src/compiler/lower/lower.iyi" \
-  "    branch_to_phi(low, block_phi.as(BranchPhi), node.exp, jump_target(node, low.current_context.break_target))" "    branch_to_phi(low, block_phi.as(BranchPhi), nil, jump_target(node, low.current_context.break_target))" -- lower_calls_check '^lower: visit\(upcast Nil to Int32 \(hosted cast\.cr: upcast_distinct\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_block_break || status=1
-prove_mutation "a return from an inlined def drops its value" "$REPO/src/compiler/lower/lower.iyi" \
-  "    branch_to_phi(low, rp.as(BranchPhi), node.exp, jump_target(node, low.current_context.return_target))" "    branch_to_phi(low, rp.as(BranchPhi), nil, jump_target(node, low.current_context.return_target))" -- lower_calls_check '^lower: visit\(upcast Nil to Int32 \(hosted cast\.cr: upcast_distinct\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_block_return_def || status=1
-prove_mutation "a method's receiver is not passed to the call" "$REPO/src/compiler/lower/call.iyi" \
-  "    out << sv.as(Value)" "    out.size" -- lower_calls_check || status=1
-prove_mutation "a method's mangled name has no owner" "$REPO/src/compiler/lower/fun.iyi" \
-  '      text << owner_segment(st, name, false, defining) << "#"' '      text << "#"' -- lower_calls_check || status=1
-prove_mutation "a block call does not bind self in the inlined def" "$REPO/src/compiler/lower/call.iyi" \
-  '      frame.vars["self"] = LowerVar.new(sv.as(Value), st, !self_by_pointer?(st))' '      frame.vars.size' -- lower_calls_check || status=1
-prove_mutation "a method's self is not the first parameter" "$REPO/src/compiler/lower/fun.iyi" \
-  '    first = 1' '    first = 0' -- lower_calls_check || status=1
-prove_mutation "a lib call passes no arguments" "$REPO/src/compiler/lower/call.iyi" \
-  'inst = low.builder.call(fn_type, func.as(Function), values, "")' 'inst = low.builder.call(fn_type, func.as(Function), [] of Value, "")' -- lower_calls_check || status=1
-prove_mutation "a lib fun is declared with the iyi calling convention" "$REPO/src/compiler/lower/call.iyi" \
-  'made = low.module.add_function(real, fn_type, CallConv::C)' 'made = low.module.add_function(real, fn_type, CallConv::Iyi)' -- lower_calls_check || status=1
-prove_mutation "a lib call's function type returns nil" "$REPO/src/compiler/lower/call.iyi" \
-  'fn_type = low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?)' 'fn_type = low.module.types.func(params, low.typer.llvm_return_type(low.analysed.program.nil_type), lib_fun.varargs?)' -- lower_calls_check '^lower: visit\(binary &\+ with operand IR types i32 and void inconsistent with Int32 and Int32 \(hosted codegen_binary_op\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_block_lexical_locals || status=1
-prove_mutation "a lib call's result is declared as an integer (a pointer result is caught)" "$REPO/src/compiler/lower/call.iyi" \
-  'fn_type = low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?)' 'fn_type = low.module.types.func(params, low.module.types.int32, lib_fun.varargs?)' -- lower_calls_check || status=1
 
-intrinsic_check() {
-  if ! "$IYI" build -o "$WORK_NATIVE/intrinsic_mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/intrinsic_mut.build.log" 2>&1; then
-    cat "$WORK/intrinsic_mut.build.log" | tee "$WORK/intrinsic.invalid"
-    return 2
-  fi
-  local result=0
-  "$WORK/intrinsic_mut$EXE" lower "$REPO_NATIVE/bench/fixtures/lowcall_clib_intrinsics.iyi" "$WORK_NATIVE/lowcall_clib_intrinsics.oracle.ll" > "$WORK/intrinsic_mut.out" 2> "$WORK/intrinsic_mut.err" || result=$?
-  if [ "$result" -ne 0 ]; then
-    if [ "${1:-}" = ordinary ] && [ -f "$WORK/intrinsic.baseline" ] &&
-       expected_refusal "$result" "$WORK/intrinsic_mut.err" src/compiler/lower/pending.iyi '^lower: the lib fun exit binds exit, which is not an intrinsic the IR accepts \(ir/intrinsics\.iyi intrinsic_match; hosted codegen/ast\.cr llvm_intrinsic\?\)$'; then
-      echo "decisive: $(refusal_note "$result" "$WORK/intrinsic_mut.err")"
-      return 1
-    fi
-    echo 'INVALID: intrinsic fixture failed outside its expected refusal'
-    cat "$WORK/intrinsic_mut.out" "$WORK/intrinsic_mut.err"
-    return 2
-  fi
-  summary_check "$WORK/intrinsic_mut.out" || return $?
-  intrinsic_refusal_checks "$WORK/intrinsic_mut$EXE" > /dev/null
-}
-if ! intrinsic_check; then
-  echo "  LLVM intrinsic baseline failed; mutations cannot prove coverage"
-  status=1
-else
-  : > "$WORK/intrinsic.baseline"
-  prove_mutation "an LLVM-named lib fun is called as a C function" "$REPO/src/compiler/lower/call.iyi" \
-    '  if real.starts_with?("llvm.")' '  if false' -- intrinsic_check || status=1
-  prove_mutation "an ordinary C fun is taken for an LLVM intrinsic" "$REPO/src/compiler/lower/call.iyi" \
-    '  if real.starts_with?("llvm.")' '  if true' -- intrinsic_check ordinary || status=1
-  prove_mutation "an LLVM binding's declared signature is not checked" "$REPO/src/compiler/lower/call.iyi" \
-    '  unless params == signature[1] && result == signature[0]' '  unless true' -- intrinsic_check || status=1
-  prove_mutation "a variadic LLVM binding is accepted" "$REPO/src/compiler/lower/call.iyi" \
-    '  if lib_fun.varargs?' '  if false' -- intrinsic_check || status=1
-fi
-if [ -e "$WORK/intrinsic.invalid" ]; then
-  echo "  FAIL: an LLVM intrinsic mutation did not compile; no behavioral detection was proved"
-  cat "$WORK/intrinsic.invalid"
-  status=1
-fi
-
-prove_mutation "a class method is named with the instance separator (# not ::)" "$REPO/src/compiler/lower/fun.iyi" \
-  '      text << owner_segment(co, name, true, defining) << "::"' '      text << owner_segment(co, name, true, defining) << "#"' -- lower_calls_check || status=1
-prove_mutation "a stored struct receiver is passed by value instead of address" "$REPO/src/compiler/lower/instance_var.iyi" \
-  '  passed_by_value?(s)' '  false' -- lower_calls_check || status=1
-prove_mutation "an empty (Nop) body is not inlined" "$REPO/src/compiler/lower/call.iyi" \
-  'body.is_a?(Nop) || body.is_a?(NilLiteral)' 'body.is_a?(NilLiteral)' -- lower_calls_check || status=1
-prove_mutation "a def is emitted with the C calling convention (a struct result is then refused)" "$REPO/src/compiler/lower/fun.iyi" \
-  'return CallConv::Iyi if name.starts_with?(safe_mangling(target, "*"))' 'return CallConv::C if name.starts_with?(safe_mangling(target, "*"))' -- lower_calls_check || status=1
-prove_mutation "a struct call result is returned as the aggregate, not its spill address (hosted call.cr:707-713)" "$REPO/src/compiler/lower/call.iyi" \
-  '        low.last = temp' '        low.last = inst' -- lower_calls_check || status=1
-cat > "$WORK/build-filter-probe.iyi" <<'IYI'
-import bench/lib/lower_gate::{build_names, normalised_lines}
-build = %(@"Crystal::BUILD_COMMIT" = internal global ptr null)
-program = %(@"User::VALUE" = internal global ptr null)
-text = %(  store ptr @"'compiler'", ptr @"Crystal::BUILD_COMMIT", align 8\n) + build + "\n" + program + "\n"
-lines = normalised_lines(text, build_names(text, "::"))
-puts "BUILD-GLOBAL=#{lines.includes?(build) ? "present" : "filtered"}"
-puts "PROGRAM-GLOBAL=#{lines.includes?(program) ? "kept" : "missing"}"
-IYI
-build_filter_check() {
-  if ! IYI_PATH="$PROBE_IYI_PATH" "$IYI" build -o "$WORK_NATIVE/build-filter-probe$EXE" "$WORK_NATIVE/build-filter-probe.iyi" > "$WORK/build-filter.build.log" 2>&1; then
-    echo 'INVALID: build-constant filter probe did not build'
-    cat "$WORK/build-filter.build.log"
-    return 2
-  fi
-  if ! "$WORK/build-filter-probe$EXE" > "$WORK/build-filter.out" 2>"$WORK/build-filter.err"; then
-    echo 'INVALID: build-constant filter probe failed'
-    cat "$WORK/build-filter.out" "$WORK/build-filter.err"
-    return 2
-  fi
-  if ! grep -Fxq 'PROGRAM-GLOBAL=kept' "$WORK/build-filter.out"; then
-    echo 'INVALID: ordinary program global was not preserved'
-    cat "$WORK/build-filter.out"
-    return 2
-  fi
-  if grep -Fxq 'BUILD-GLOBAL=filtered' "$WORK/build-filter.out"; then return 0; fi
-  if [ -f "$WORK/build-filter.baseline" ] && grep -Fxq 'BUILD-GLOBAL=present' "$WORK/build-filter.out"; then
-    echo 'decisive: hosted BUILD_COMMIT global was retained by the module filter'
-    return 1
-  fi
-  echo 'INVALID: build-constant filter probe returned an unexpected result'
-  cat "$WORK/build-filter.out"
-  return 2
-}
-if build_filter_check; then
-  : > "$WORK/build-filter.baseline"
-  prove_mutation "a build identity global is kept by the module filter" "$REPO/bench/lib/lower_gate.iyi" \
-    'next if stripped.starts_with?("@") && build_constant?(stripped, builds) || stripped.starts_with?("%Nil = type")' 'next if stripped.starts_with?("%Nil = type")' -- build_filter_check || status=1
-else
-  echo 'FAIL: build-constant filter baseline did not pass'
-  status=1
-fi
-noreturn_phi_check() {
-  if ! "$IYI" build -o "$WORK_NATIVE/noreturn_phi$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/noreturn_phi.build.log" 2>&1; then
-    invalid_mutation "$WORK/noreturn_phi.build.log"
-    return $?
-  fi
-  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/noreturn_phi$EXE" > "$WORK/noreturn_phi.signature.log" 2>&1; then
-    invalid_mutation "$WORK/noreturn_phi.signature.log"
-    return $?
-  fi
-  "$WORK/noreturn_phi$EXE" noreturn-phi > "$WORK/noreturn_phi.out" 2>&1
-  driver_assertion_result "$WORK/noreturn_phi.out" "$?" 'NoReturn body left an open block' 99
-}
-if noreturn_phi_check; then
-  prove_mutation "a NoReturn body leaves an open block" "$REPO/src/compiler/lower/call.iyi" \
-    '  if ret.is_a?(NoReturnType) || body_t.is_a?(NoReturnType)' '  if ret.is_a?(NoReturnType)' -- noreturn_phi_check || status=1
-else
-  echo "  FAIL: NoReturn phi baseline did not pass"
-  status=1
-fi
-prove_mutation "a top-level fun with a body is emitted with the iyi calling convention" "$REPO/src/compiler/lower/fun.iyi" \
-  "  CallConv::C
-end" "  CallConv::Iyi
-end" -- lower_calls_check || status=1
-prove_mutation "an instantiated generic parameter is resolved in program scope" "$REPO/src/compiler/lower/call.iyi" \
-  '    param_type = low.analysed.type_of?(def_node.args[i])' '    param_type = def_node.args[i].restriction ? low.analysed.program.lookup_type_node(def_node.args[i].restriction.as(ASTNode), low.analysed.program) : low.analysed.type_of?(def_node.args[i])' -- lower_calls_check || status=1
-prove_mutation "generic allocation skips preparing its metaclass receiver" "$REPO/src/compiler/lower/call.iyi" \
-  '      type_id_value(low, inst) if inst.is_a?(GenericClassInstanceMetaclassType) && node.generic_receiver' '      type_id_value(low, inst) if false' -- lower_calls_check || status=1
-prove_mutation "a computed metaclass receiver is not evaluated" "$REPO/src/compiler/lower/call.iyi" \
-  '      unless node.obj.as(ASTNode).is_a?(Path)' '      if false' -- lower_calls_check || status=1
-prove_mutation "an inherited call loses its defining owner" "$REPO/src/compiler/lower/call.iyi" \
-  '    if defining = low.analysed.program.def_owner(target)' '    if defining = nil' -- lower_calls_check '^lower: visit\(a call to identity inherited from a superclass of Child \(hosted call\.cr: target_def\.owner is the defining type\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_inherited_owner || status=1
-prove_mutation "an inherited dispatch arm loses its defining owner" "$REPO/src/compiler/lower/call.iyi" \
-  '        return owner if low.analysed.program.def_owner(target)' '        return owner if false' -- lower_calls_check '^lower: visit\(a call to in\? inherited from a superclass of String \(hosted call\.cr: target_def\.owner is the defining type\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_free_vars || status=1
-prove_mutation "a recursive named call targets an untyped clone" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '@call_target_defs[call] = frame.definition' '@call_target_defs[call] = target_def' -- lower_calls_check '^lower: visit\(an untyped instantiated parameter 0 of recursive_named_mixed \(hosted call\.cr: prepare_call_args\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_recursive_named_mixed || status=1
-prove_mutation "a named argument key drops its name" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        entries << "#{arg_name.bytesize}:#{arg_name}=#{text.bytesize}:#{text}"' \
-  '        entries << "#{text.bytesize}:#{text}"' -- lower_calls_check || status=1
-prove_mutation "a yielded block loses its writer's narrowed-out locals" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '@untyped_locals = writer_untyped.dup' '@untyped_locals = Hash(String, String).new' -- lower_calls_check "^undefined local variable or method 'other' for main$" lowcall_narrowed_block_capture src/compiler/semantic/main_visitor.iyi || status=1
-prove_mutation "a repeated block loses its narrowed-out entry locals" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '@untyped_locals = entry_untyped_locals.dup' '@untyped_locals = Hash(String, String).new' -- lower_calls_check "^undefined local variable or method 'other' for main$" lowcall_narrowed_block_capture src/compiler/semantic/main_visitor.iyi || status=1
-prove_mutation "a nil receiver is not accepted" "$REPO/src/compiler/lower/call.iyi" \
-  '  return owner if owner.is_a?(NilType)' '  pending_visit_node("nil receiver") if owner.is_a?(NilType)' -- lower_calls_check '^lower: visit\(nil receiver\) \(hosted codegen\.cr\) is not ported yet$' || status=1
-prove_mutation "an aggregate dispatch argument remains a pointer" "$REPO/src/compiler/lower/call.iyi" \
-  '        passed = to_rhs(low, passed, params[i])' '        passed = values[i]' -- lower_calls_check || status=1
-nil_phi_check() {
-  if ! "$IYI" build -o "$WORK_NATIVE/nil_phi$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/nil_phi.build.log" 2>&1; then
-    invalid_mutation "$WORK/nil_phi.build.log"
-    return $?
-  fi
-  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/nil_phi$EXE" > "$WORK/nil_phi.signature.log" 2>&1; then
-    invalid_mutation "$WORK/nil_phi.signature.log"
-    return $?
-  fi
-  "$WORK/nil_phi$EXE" nil-phi > "$WORK/nil_phi.out" 2>&1
-  driver_assertion_result "$WORK/nil_phi.out" "$?" 'nil phi collected a value' 82
-}
-if nil_phi_check; then
-  prove_mutation "a nil block call collects its body value" "$REPO/src/compiler/lower/phi.iyi" \
-    '    if @needs_value && !@node_type.is_a?(NilType) && !@node_type.is_a?(VoidType)' '    if @needs_value' -- nil_phi_check || status=1
-else
-  echo "  FAIL: nil phi baseline did not pass"
-  status=1
-fi
-prove_mutation "an aggregate dispatch result uses a value phi" "$REPO/src/compiler/lower/call.iyi" \
-  '  phi_type = passed_by_value?(ret) ? low.module.types.ptr(0) : low.typer.llvm_type(ret) if phi_wants' '  phi_type = low.typer.llvm_type(ret) if phi_wants' -- lower_calls_check || status=1
-prove_mutation "a typed block declaration is refused" "$REPO/src/compiler/lower/call.iyi" \
-  '  block.body.accept(collector)' '  block.body.accept(collector)
-  if collector.declared
-    pending_visit_node("typed block declaration")
-  end' -- lower_calls_check '^lower: visit\(typed block declaration\) \(hosted codegen\.cr\) is not ported yet$' || status=1
-prove_mutation "primitive dispatch loses its receiver" "$REPO/src/compiler/lower/call.iyi" \
-  '      prim_values = [self_value.as(Value)] of Value' '      prim_values = [] of Value' -- lower_calls_check '^lower: visit\(binary primitive with 0 arguments \(hosted codegen_primitive_binary\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_primitive || status=1
-prove_mutation "enum dispatch receivers are refused" "$REPO/src/compiler/lower/call.iyi" \
-  '  if owner.is_a?(MetaclassType) || (owner.is_a?(ModuleType) && !owner.is_a?(ClassType) && !owner.is_a?(EnumType))' \
-  '  if owner.is_a?(MetaclassType) || (owner.is_a?(ModuleType) && !owner.is_a?(ClassType))' -- lower_calls_check '^lower: visit\(a dispatched call on unsupported receiver Kind\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_enum || status=1
-prove_mutation "global dispatch arms are repeated for virtual subtypes" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      return base_matches.matches if global_only' '      return base_matches.matches if false' -- lower_calls_check || status=1
-prove_mutation "global dispatch arms are treated as runtime receivers" "$REPO/src/compiler/lower/call.iyi" \
-  '    checked_dispatch_receiver(low, node, arm.receiver, arm.definition) if receiver_dynamic && !arm.receiver.is_a?(VirtualType) && !global_arm' \
-  '    checked_dispatch_receiver(low, node, arm.receiver, arm.definition) if receiver_dynamic && !arm.receiver.is_a?(VirtualType)' -- lower_calls_check '^lower: visit\(a dispatched call on unsupported receiver main\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_virtual_global || status=1
-prove_mutation "dispatch drops the argument type test" "$REPO/src/compiler/lower/call.iyi" \
-  '        matches = low.builder.bitwise_and(matches, match_type_id(low, arg_types[i], params[i], arg_tids[i]))' \
-  '        matches = int1(low, 1_i64)' -- lower_calls_check || status=1
-prove_mutation "dispatch drops the argument downcast" "$REPO/src/compiler/lower/call.iyi" \
-  '          passed = downcast(low, passed, params[i], arg_types[i], true)' \
-  '          passed = values[i]' -- lower_calls_check || status=1
-prove_mutation "dispatch evaluates an argument in every arm" "$REPO/src/compiler/lower/call.iyi" \
-  '      passed = values[i]' '      visit_node(low, arguments[i])
-      passed = values[i]' -- lower_calls_check || status=1
-prove_mutation "named arguments lose written order" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      named.each { |arg| arguments << arg.value }' '      named.reverse_each { |arg| arguments << arg.value }' -- lower_calls_check '^lower: visit\(downcast Int32 to Bool \(hosted cast\.cr downcast_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_named_arg || status=1
-prove_mutation "generic bindings ignore matched argument types" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          call_arg_type = matched[index] if index < matched.size' '          call_arg_type = matched[index] if false' -- lower_calls_check '^undefined constant T$' lowcall_named_generic_widen refuse_port 5 || status=1
-prove_mutation "numeric arguments ignore their matched type" "$REPO/src/compiler/lower/call.iyi" \
-  '      converted = lib_number_value(low, arg_node.as(NumberLiteral), target_type)' \
-  '      converted = downcast(low, passed, target_type, at, true)' -- lower_calls_check || status=1
-prove_mutation "dispatched numeric arguments ignore their matched type" "$REPO/src/compiler/lower/call.iyi" \
-  '          passed = lib_number_value(low, arguments[i].as(NumberLiteral), params[i])' \
-  '          passed = downcast(low, passed, params[i], arg_types[i], true)' -- lower_calls_check || status=1
-# With call-site splats expanded during typing, a typing pass that writes its argument list back over the written one
-# is first seen at the splat fixture: lowering gets the expansion where the splat was written.
-prove_mutation "typing mutates the written argument list" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    CallExpansion.new(target, arguments)' '    node.args = arguments
-    CallExpansion.new(target, arguments)' -- lower_calls_check '^lower: visit\(a primitive called with named arguments or an omitted magic default \(hosted cleanup_transformer\.cr:776-783\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_bare_splat_new || status=1
-prove_mutation "named argument match types are dropped" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      result << arg.type' '      result << arg.type if false' -- lower_calls_check || status=1
-prove_mutation "magic arguments precede named arguments" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      arguments << materialized_magic(node, value.as(MagicConstant))' \
-  '      arguments.unshift(materialized_magic(node, value.as(MagicConstant)))' -- lower_calls_check || status=1
-prove_mutation "lowering ignores recorded argument order" "$REPO/src/compiler/lower/call.iyi" \
-  '  low.analysed.call_arguments[node]? || node.args' '  node.args' -- lower_calls_check '^lower: visit\(a call with default arguments or a splat \(hosted call\.cr\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_bare_splat_new || status=1
-prove_mutation "recursion keys omit the written overload signature" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    key = key + "|signature(" + restrictions.join(",") + ")"' '    key = key + ""' -- lower_calls_check '^lower: visit\(downcast B to A \(hosted cast\.cr downcast_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_nested_overload || status=1
-prove_mutation "virtual field reads lose their base scope" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)' \
-  '    target_type = target_type.as(VirtualType).base_type if false' -- lower_calls_check "^can't infer the type of instance variable '@value' of Base\\+$" lowcall_dispatch_virtual_self_fields src/compiler/semantic/main_visitor.iyi || status=1
-prove_mutation "virtual field writes lose their base scope" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)' \
-  '      target_type = target_type.as(VirtualType).base_type if false' -- lower_calls_check "^can't use instance variables in Base\\+$" lowcall_dispatch_virtual_self_fields src/compiler/semantic/main_visitor.iyi || status=1
-prove_mutation "virtual class primitive loses its metaclass" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        if sc.is_a?(VirtualType)' '        if false' -- lower_calls_check '^primitive class without a declared return type$' lowcall_dispatch_virtual_class src/compiler/semantic/main_visitor.iyi || status=1
-prove_mutation "virtual methods lose priority over global functions" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if rec_type.is_a?(VirtualType)
-      collect_candidate_defs(rec_type.as(VirtualType).base_type, name, result, visited)' \
-  '    if false
-      collect_candidate_defs(rec_type.as(VirtualType).base_type, name, result, visited)' -- lower_calls_check || status=1
-prove_mutation "subtype groups use the base match" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      groups[i].each { |match| result << match }' \
-  '      base_matches.matches.each { |match| result << match }' -- lower_calls_check "^no overload matches 'Answer\\+#code' with type $" lowcall_block_cached_writes src/compiler/semantic/main_visitor.iyi || status=1
-prove_mutation "a nil argument is passed as the visit left it, not as the nil value (hosted zeroinitializer)" "$REPO/src/compiler/lower/call.iyi" \
-  'passed = at.is_a?(NilType) ? low.builder.const_zero(low.typer.nil_type).as(Value) : value.as(Value)' 'passed = value.as(Value)' -- lower_calls_check || status=1
-prove_mutation "an unqualified class-method call loses its class owner" "$REPO/src/compiler/lower/call.iyi" \
-  '          class_owner = ct' '          class_owner = nil' -- lower_calls_check '^lower: visit\(a class method native inherited from a superclass of Choice::Kind \(hosted call\.cr: target_def\.owner is the defining type\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_enum_class_methods || status=1
-prove_mutation "a generic metaclass call passes no self type id" "$REPO/src/compiler/lower/call.iyi" \
-  '      self_value = type_id_value(low, recv_type)' '      self_value = nil' -- lower_calls_check || status=1
-prove_mutation "a builtin metaclass receiver is refused" "$REPO/src/compiler/lower/call.iyi" \
-  '    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)' '    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType) && primitive_kind(inst) == ""' -- lower_calls_check '^lower: visit\(a class method call on Int32\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
-prove_mutation "an implicit builtin class call is refused" "$REPO/src/compiler/lower/call.iyi" \
-  '      if (ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType)' '      if (ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType) && primitive_kind(ct) == ""' -- lower_calls_check '^lower: visit\(a call to identity with no receiver inside a generic or builtin class method \(hosted call\.cr: prepare_call_args, the metaclass owner\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_meta_builtin_implicit || status=1
-prove_mutation "a computed metaclass receiver is not evaluated" "$REPO/src/compiler/lower/call.iyi" \
-  '      unless node.obj.as(ASTNode).is_a?(Path)' '      if false' -- lower_calls_check || status=1
-prove_mutation "a captured block precedes self in the call" "$REPO/src/compiler/lower/call.iyi" \
-  '      emit_def_call(low, node, func, self_value, values, ret)' '      emit_def_call(low, node, func, nil, call_arguments(self_value, values).reversed, ret)' -- lower_calls_check || status=1
-recursion_owner_check() {
-  if ! "$IYI" build -o "$WORK_NATIVE/recursion_mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/recursion_mut.build.log" 2>&1; then
-    echo "INVALID MUTANT: recursion driver failed to build" >&2
-    cat "$WORK/recursion_mut.build.log" >&2
-    return 2
-  fi
-  local fixture name result
-  for fixture in "$REPO"/bench/fixtures/lowcall_recursion_*.iyi; do
-    name="$(basename "$fixture" .iyi)"
-    result=0
-    "$WORK/recursion_mut$EXE" lower "$(native_path "$fixture")" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/recursion_mut.out" 2> "$WORK/recursion_mut.err" || result=$?
-    if [ "$result" -ne 0 ]; then
-      if [ -f "$WORK/recursion.baseline" ] && [ "$name" = lowcall_recursion_mutual ] &&
-         expected_refusal "$result" "$WORK/recursion_mut.err" src/compiler/lower/pending.iyi '^lower: visit\(an untyped instantiated parameter 0 of a \(hosted call\.cr: prepare_call_args\)\) \(hosted codegen\.cr\) is not ported yet$'; then
-        echo "decisive: $name: $(refusal_note "$result" "$WORK/recursion_mut.err")"
-        return 1
-      fi
-      echo "INVALID: recursive fixture $name failed outside the expected refusal"
-      cat "$WORK/recursion_mut.out" "$WORK/recursion_mut.err"
-      return 2
-    fi
-    summary_check "$WORK/recursion_mut.out" || return $?
-  done
-  if ! "$IYI" build -o "$WORK_NATIVE/recursion_target_mut$EXE" "$REPO_NATIVE/bench/selfhost_recursion_target_probe.iyi" > "$WORK/recursion_target_mut.build.log" 2>&1; then
-    echo "INVALID MUTANT: recursion target probe failed to build" >&2
-    cat "$WORK/recursion_target_mut.build.log" >&2
-    return 2
-  fi
-  if ! "$WORK/recursion_target_mut$EXE" "$REPO_NATIVE/bench/fixtures/lowcall_recursion_top.iyi" "$REPO_NATIVE/src" > "$WORK/recursion_target_mut.out" 2>"$WORK/recursion_target_mut.err"; then
-    echo "INVALID MUTANT: recursion target probe failed to run" >&2
-    cat "$WORK/recursion_target_mut.err" >&2
-    return 2
-  fi
-  if grep -q '^cycle_a target=.* untyped-params' "$WORK/recursion_target_mut.out"; then return 1; fi
-  return 0
-}
-# The clean comparison must succeed before its failure can count as a catch.
-if recursion_owner_check; then
-  : > "$WORK/recursion.baseline"
-  prove_mutation "a recursive call targets a fresh clone" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      instantiated_def = hit.definition
-      @call_target_defs[node] = instantiated_def' \
-    '      instantiated_def = target_def.clone
-      @call_target_defs[node] = instantiated_def' -- recursion_owner_check || status=1
-else
-  echo 'FAIL: recursion owner baseline did not pass'
-  status=1
-fi
-
-generic_frame_owner_check() {
-  if ! "$IYI" build -o "$WORK_NATIVE/frame_owner$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/frame_owner.build.log" 2>&1; then
-    invalid_mutation "$WORK/frame_owner.build.log"
-    return $?
-  fi
-  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/frame_owner$EXE" > "$WORK/frame_owner.signature.log" 2>&1; then
-    invalid_mutation "$WORK/frame_owner.signature.log"
-    return $?
-  fi
-  "$WORK/frame_owner$EXE" generic-frame "$REPO_NATIVE/bench/fixtures/lowcall_generic_self_new.iyi" > "$WORK/frame_owner.out" 2>&1
-  driver_assertion_result "$WORK/frame_owner.out" "$?" 'generic owner lost its metaclass context' 124
-}
-if ! generic_frame_owner_check; then
-  echo "  baseline: generic owner lost its metaclass context"
-  status=1
-else
-  prove_mutation "a generic class method drops its metaclass context" "$REPO/src/compiler/lower/fun.iyi" \
-    '      return owner.as(GenericClassInstanceType).metaclass' \
-    '      return owner' -- generic_frame_owner_check || status=1
-fi
-
-# A generic class method compiled without a runtime self (the typed probe drops
-# it) must still lower a receiverless new. Hosted fun.cr:289 keeps the metaclass
-# as context; call.cr:95 passes that type id as self.
-generic_frame_check() {
-  if ! "$IYI" build -o "$WORK_NATIVE/frame_lower$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/frame_lower.build.log" 2>&1; then
-    invalid_mutation "$WORK/frame_lower.build.log"
-    return $?
-  fi
-  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/frame_lower$EXE" > "$WORK/frame_lower.signature.log" 2>&1; then
-    invalid_mutation "$WORK/frame_lower.signature.log"
-    return $?
-  fi
-  local result=0
-  "$WORK/frame_lower$EXE" generic-frame-lower "$REPO_NATIVE/bench/fixtures/lowcall_generic_self_new.iyi" > "$WORK/frame_lower.out" 2>"$WORK/frame_lower.err" || result=$?
-  if [ "$result" -ne 0 ]; then
-    if [ -f "$WORK/frame.baseline" ] &&
-       expected_refusal "$result" "$WORK/frame_lower.err" src/compiler/lower/pending.iyi '^lower: visit\(a call to new with no receiver inside a generic or builtin class method \(hosted call\.cr: prepare_call_args, the metaclass owner\)\) \(hosted codegen\.cr\) is not ported yet$'; then
-      echo "decisive: generic self new: $(refusal_note "$result" "$WORK/frame_lower.err")"
-      return 1
-    fi
-    echo 'INVALID: generic frame failed outside its expected refusal'
-    cat "$WORK/frame_lower.out" "$WORK/frame_lower.err"
-    return 2
-  fi
-  if ! "$IYI" build -o "$WORK_NATIVE/frame_native$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/frame_native.build.log" 2>&1; then
-    invalid_mutation "$WORK/frame_native.build.log"
-    return $?
-  fi
-  "$WORK/frame_native$EXE" "$REPO_NATIVE/bench/fixtures/lowcall_generic_self_new.iyi" -o "$WORK_NATIVE/frame.probe.exe$EXE" --pipeline typed --probe-phase --keep-going > "$WORK/frame.probe" 2>&1
-  result=$?
-  if [ "$result" -gt 1 ]; then echo "INVALID: generic frame probe exited $result"; cat "$WORK/frame.probe"; return 2; fi
-  if grep -E 'no receiver inside a generic or builtin class method|no receiver inside a class method' "$WORK/frame.probe"; then
-    echo 'INVALID: generic frame probe reported an unpinned refusal'
-    cat "$WORK/frame.probe"
-    return 2
-  fi
-  if ! awk '/^table: .* defs-lowered-clean=/ { found = 1 } END { exit !found }' "$WORK/frame.probe"; then
-    echo 'INVALID: generic frame probe did not produce a lowering table'
-    cat "$WORK/frame.probe"
-    return 2
-  fi
-  return 0
-}
-if ! generic_frame_check; then
-  echo "  baseline: generic class-method context did not lower a receiverless new"
-  exit 1
-fi
-: > "$WORK/frame.baseline"
-echo "  generic class-method context lowers a receiverless new"
-prove_mutation "a receiverless call in a generic class method is treated as builtin" "$REPO/src/compiler/lower/call.iyi" \
-  '      elsif class_meta = receiverless_class_metaclass(ct)' \
-  '      elsif class_meta = nil' -- generic_frame_check || status=1
-
-
-if [ -e "$WORK/general-mutation.invalid" ]; then
-  echo "  FAIL: a mutation driver could not be built or verified; behavioral detection is unproven"
-  cat "$WORK/general-mutation.invalid"
-  status=1
-fi
-
-echo
-if [ "$status" -eq 0 ]; then
-  echo "lowering of calls and functions: all checks hold"
-else
-  echo "lowering of calls and functions: FAILED (see above)"
-fi
-exit "$status"
+calls_verdict 1

@@ -4550,7 +4550,7 @@ jobs:
           # stdin_park.iyi reads the pipe bench/concurrency_exercise.sh feeds
           # it - a line two seconds in - and an empty stdin is its failure.
           # These CLI probes need the fixtures and search paths supplied by
-          # selfhost_arg_arms_exercise.sh and selfhost_bodies_1/2_exercise.sh.
+          # selfhost_arg_arms_exercise.sh and selfhost_bodies_{1,2,3,4}_exercise.sh.
           $skip = @(
             "std_http_server.iyi", "arena_large_probe.iyi", "wasm32_exercise.iyi",
             "wasm_freestanding_exercise.iyi", "wasm_tasks_exercise.iyi", "uint64x2_exercise.iyi",
@@ -6133,23 +6133,16 @@ jobs:
   # --shard K/9): one job per shard, so no job holds every gate. PR #217's
   # Linux job ran 17 of its 22 gates in 86 minutes and was cancelled at its
   # 90-minute limit. semantic_calls alone took 2,151.5 s of that: its mutation
-  # proofs each rebuild the port driver. The shards are dealt by weight,
-  # heaviest first into the lightest shard. The weights are each gate's
-  # seconds on Linux, GitHub's ubuntu-24.04, the host with the least room
-  # under its limit, measured on master's runs of 2026-11-30
-  # (bench/selfhost_gates.weights says which job). #219's pipeline gates more than
-  # tripled the set, and its own CI dealt them eight ways on Linux and Windows.
-  # Every host takes nine now, so a Linux shard fits its 90 minutes on a slower
-  # ubuntu-24.04 runner, where the gates run up to 1.75 times as long
-  # (bench/selfhost_gates.weights names the jobs). Eight shards held 48
-  # minutes each by the weights (84 on such a runner), and runs 46293139696,
-  # 46293157948 and 46347826920 each lost a Linux shard at 90 minutes, the last
-  # after 5,135 s inside selfhost_bodies, which took 2,810 s on its own and is
-  # two gates now (selfhost_bodies_1 and _2). Nine hold 44 minutes on Linux,
-  # 33 on darwin and 84 on Windows by the weights, about 77 on a slower Linux
-  # runner before 2 to 3.5 minutes of setup. ci_plan_exercise holds each host
-  # to the driver's one count. The limits stay until a run dealt this way has
-  # been measured.
+  # proofs each rebuild the port driver. The shard dealer first spreads gates
+  # that cannot fit beside the largest measured peak under the default memory
+  # budget, then places the other gates by weight. The weights and their
+  # measurement limits are in bench/selfhost_gates.weights.
+  # The body-typing gate is split into four and the calls gate into two. Dealt
+  # by bench/selfhost_gates.weights, the gates' seconds in #302's run
+  # 47488069430, three of whose Linux jobs ran 1.5 to 1.7 times slower than
+  # the medians, would hold the slowest shard to 64 of 90 minutes on Linux and
+  # 89 of 150 on Windows, and master 0977f4780's darwin seconds to 50 of 120.
+  # ci_plan_exercise holds each host to the driver's one shard count.
   selfhost:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost') }}

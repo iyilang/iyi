@@ -1,0 +1,20 @@
+lib LibC
+  fun malloc(size : UInt64) : Void*
+  fun free(ptr : Void*) : Nil
+  fun exit(status : Int32) : NoReturn
+end
+
+# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_1_exercise.sh, section 2w): `count` calls itself,
+# so its raise mark is not settled when its own body reads it, and the hosted answer (here a call) depends on the order
+# its cleanup visited the defs in. The call to it inside the handler's body is refused rather than guessed.
+def count(n : Int32) : Int32
+  n == 0 ? 0 : count(n &- 1)
+end
+
+def work(x : Int32) : Int32
+  ptr = LibC.malloc(8_u64)
+  defer LibC.free(ptr)
+  count(x)
+end
+
+LibC.exit(work(3))

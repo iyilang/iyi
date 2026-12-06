@@ -1,0 +1,7 @@
+# Hosted counts a macro body's columns in characters and copies its text as written: after the two-byte "é" the
+# undefined `nope` is refused at 4:12, not at its byte offset, and the text before it keeps its "é".
+macro utf8_splice_column
+  "é" + {{ nope }}
+end
+
+utf8_splice_column

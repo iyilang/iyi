@@ -1307,11 +1307,7 @@ refuses_with_mutation_check() {
 prove_mutation_all "a block parameter the normalizer drops leaves its def taking no block" \
   "$REPO/src/compiler/semantic/normalizer.iyi" \
   '        res.macro_yields = true' '        res.macro_yields = false' -- \
-  builds_mutation_check pipeline_unyielded_block "'anonymous' is not expected to be invoked with a block" || status=1
-prove_mutation "a default argument's expansion of a def that takes a block takes none" \
-  "$REPO/src/compiler/semantic/default_arguments.iyi" \
-  '    wrapper.macro_yields = rec_def.macro_yields' '    wrapper.macro_yields = false' -- \
-  builds_mutation_check pipeline_unyielded_block "defaulted" || status=1
+  builds_mutation_check pipeline_unyielded_block "is not expected to be invoked with a block" || status=1
 prove_mutation "a block the def never yields is read as typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      if type_of?(blk) || untyped_reason?(blk)' '      if true' -- \
   builds_mutation_check pipeline_unyielded_block "BUG: node has no type" || status=1

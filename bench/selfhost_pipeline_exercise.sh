@@ -1369,7 +1369,7 @@ prove_mutation "a block given to a def that takes none never names the def's _by
   refuses_with_mutation_check pipeline_unyielded_block_by_broken "\`rank_by\` is the block form" || status=1
 prove_mutation "a typed block parameter the body never reads leaves its block untyped" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if (ba = target_def.block_arg) && (restriction = ba.restriction) && (y_nodes = @current_yield_nodes) && y_nodes.empty?' '      if false' -- \
+  '(y_nodes = @current_yield_nodes) && y_nodes.empty?' '(y_nodes = @current_yield_nodes) && y_nodes.empty? && false' -- \
   refuses_with_mutation_check pipeline_unread_typed_block_broken "expected block to return Bool, not String" || status=1
 prove_mutation "a block made from a forwarded proc is not typed against an unread block parameter" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -1379,7 +1379,7 @@ prove_mutation "a block made from a forwarded proc is not typed against an unrea
 prove_mutation "a typeof in a local's declared type is looked up as a constant" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if node.var.is_a?(Var) && TypeOfFinder.within?(node.declared_type)' '    if false' -- \
   builds_mutation_check pipeline_typeof_declaration "undefined constant typeof(x)" || status=1
-FORWARD_REFUSED="undefined local variable or method 'block'"
+FORWARD_REFUSED="read before assignment to local variable 'block'"
 prove_mutation "an untyped captured block parameter is not typed as a proc" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          if restriction = ba.restriction || ProcNotation.new' '          if restriction = ba.restriction' -- \
   builds_mutation_check pipeline_block_forward "$FORWARD_REFUSED" || status=1
@@ -1394,13 +1394,9 @@ prove_mutation "a captured block may name more parameters than its inputs" \
 prove_mutation "a generated new forwards an unread typed block parameter" "$REPO/src/compiler/semantic/top_level.iyi" \
   '      new_def.block_arg = node.block_arg if node.uses_block_arg?' '      new_def.block_arg = node.block_arg' -- \
   builds_mutation_check pipeline_block_forward "$FORWARD_REFUSED" || status=1
-prove_mutation "a generic class's generated new forwards an unread typed block parameter" \
+prove_mutation "a generic class's new made from its parent's initialize forwards an unread typed block parameter" \
   "$REPO/src/compiler/semantic/new.iyi" \
   '    made.block_arg = init.block_arg if init.uses_block_arg?' '    made.block_arg = init.block_arg' -- \
-  builds_mutation_check pipeline_block_forward "$FORWARD_REFUSED" || status=1
-prove_mutation "a new that leaves a default out forwards an unread typed block parameter" \
-  "$REPO/src/compiler/semantic/new.iyi" \
-  '  if (ba = definition.block_arg) && definition.uses_block_arg' '  if ba = definition.block_arg' -- \
   builds_mutation_check pipeline_block_forward "$FORWARD_REFUSED" || status=1
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"

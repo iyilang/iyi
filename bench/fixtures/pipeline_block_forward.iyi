@@ -2,10 +2,11 @@
 # 1330-1420), and an untyped `&block` makes one of no arguments returning nil, as `&block : ->` does; a written
 # input with no output also returns nil (force_nil). Such a proc forwarded as `&block` reaches a def that drops
 # its block, one that yields and one that calls it. The `new` of an initialize whose typed block parameter is
-# never read yields to the block (hosted new.cr 144-148, 325-329) rather than forwarding a parameter it never
-# bound: a plain class, a generic one and a call that leaves a default out. pipeline_block_forward_broken gives an
-# untyped captured block a parameter. The port refused each of these with "undefined local variable or method
-# 'block'", and returned the block's value from a proc of no output.
+# never read yields to the block (hosted new.cr 144-148) rather than forwarding a parameter it never bound: a
+# plain class, a generic one, a generic class whose `new` comes from its parent's initialize, and a call that
+# leaves a default out. pipeline_block_forward_broken gives an untyped captured block a parameter. The port
+# refused each of these with "read before assignment to local variable 'block'", and returned the block's value
+# from a proc of no output.
 def takes(&block) : Int32
   1
 end
@@ -58,6 +59,9 @@ class Box(T)
   end
 end
 
+class Kid(T) < Counter
+end
+
 class Defaulted
   def initialize(x = 3, &block : Int32 -> Int32)
     @n = x
@@ -75,5 +79,6 @@ pr = no_output { |a| a + 1 }
 puts only_nil(pr.call(2))
 puts Counter.new { |a| a * 2 }.n
 puts Box(Int32).new { |a| a }.n
+puts Kid(Int32).new { |a| a }.n
 puts Defaulted.new { |a| a }.n
 puts Defaulted.new(5) { |a| a }.n

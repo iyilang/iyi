@@ -1,0 +1,10 @@
+# A virtual receiver's undefined method names the base type and the receiver's
+# compile-time type, as hosted raise_undefined_method (call_error.cr:1611-1626).
+class TcBase
+end
+
+class TcKid < TcBase
+end
+
+arr = [TcBase.new, TcKid.new] of TcBase
+puts arr[0].zzz

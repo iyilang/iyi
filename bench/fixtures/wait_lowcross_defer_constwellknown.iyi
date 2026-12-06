@@ -4,7 +4,7 @@ lib LibC
   fun exit(status : Int32) : NoReturn
 end
 
-# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_exercise.sh, section 2w): the overflow fun is
+# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_1_exercise.sh, section 2w): the overflow fun is
 # lowered on entry, before the main code, but the hosted cleanup cleans it where it is written, after the main code
 # reads LATE through reads_dead (cleanup_transformer.cr:2643-2652): LATE's raising initialiser marks reads_dead there.
 # The fun's reach is unsettled, and the call to reads_dead inside the handler's body is refused rather than guessed.

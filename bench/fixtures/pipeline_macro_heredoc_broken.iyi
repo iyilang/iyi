@@ -1,0 +1,12 @@
+# Broken: the heredoc's def returns a String, and String has no `nope`.
+macro make_note
+  def note : String
+    <<-TXT
+    it's the end
+    TXT
+  end
+end
+
+make_note
+
+puts note.nope

@@ -63,7 +63,9 @@ end
 # A private top-level def's owner is its file's scope (hosted FileModule, a metaclass of itself): *file_scope*, the
 # file's expanded name as `private_scope_name` gives it, is written as that owner, `*file::name`, so two files' private
 # defs of one name are two functions.
-pub def mangled_name(name : String, self_type : Type?, arg_types : Array(Type), ret : Type, class_owner : Type? = nil, block_type : Type? = nil, defining : Type? = nil, file_scope : String? = nil) : String
+# A def that a later one redefined and reached through `previous_def` is typed with that later one as its next, and
+# writes one `'` after its name per def on that chain (codegen/ast.cr:36-40): *next_depth* counts them.
+pub def mangled_name(name : String, self_type : Type?, arg_types : Array(Type), ret : Type, class_owner : Type? = nil, block_type : Type? = nil, defining : Type? = nil, file_scope : String? = nil, next_depth : Int32 = 0) : String
   named_self = self_type
   named_class = class_owner
   if named_class.nil?
@@ -85,6 +87,7 @@ pub def mangled_name(name : String, self_type : Type?, arg_types : Array(Type), 
       text << owner_segment(st, name, false, defining) << "#"
     end
     text << name
+    next_depth.times { text << "'" }
     if arg_types.size > 0 || block_type
       text << "<"
       arg_types.each_with_index do |t, i|
@@ -99,6 +102,17 @@ pub def mangled_name(name : String, self_type : Type?, arg_types : Array(Type), 
     end
     text << ":" << symbol_type(ret)
   end
+end
+
+# The number of defs on *d*'s next chain (hosted Def#next, set on a def typed through `previous_def`, call.cr:1137-1139).
+pub def next_depth(d : Def) : Int32
+  depth = 0
+  later = d.next
+  while defined = later
+    depth += 1
+    later = defined.next
+  end
+  depth
 end
 
 # The receiver's name in a symbol, then `^` and the defining owner when the hosted compiler writes
@@ -278,7 +292,7 @@ pub def target_def_fun(low : Lowerer, target : Def, self_type : Type?, arg_types
     block_type = low.analysed.type_of?(block_arg.as(ASTNode))
     raise "BUG: captured block parameter has no type" if block_type.nil?
   end
-  name = safe_mangling(low.module.target, mangled_name(target.name, self_type, arg_types, ret, name_owner || class_owner, block_type, low.analysed.program.def_owner(target), private_scope_name(low.analysed.program, target)))
+  name = safe_mangling(low.module.target, mangled_name(target.name, self_type, arg_types, ret, name_owner || class_owner, block_type, low.analysed.program.def_owner(target), private_scope_name(low.analysed.program, target), next_depth(target)))
   # Hosted target_def_fun (fun.cr:24-29): a library def the runtime calls is compiled a second time for it, under a name
   # of its own and with no check in it; a program's own calls reach the checked one.
   runtime_copy = runtime_copy?(low, target)

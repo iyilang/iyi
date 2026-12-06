@@ -1,0 +1,24 @@
+# `with <scope> yield` parses as hosted (parser.cr:7686-7696). Its block's lookup in the
+# scope is not ported, and the port refuses it by name.
+class TcWith
+  private def p : Int32
+    1
+  end
+
+  def go(&) : Int32
+    with self yield
+  end
+end
+
+puts TcWith.new.go { p }
+
+# Not called: `with` takes a call as its scope, which `yield` ends (parser.cr:6785-6786).
+class TcWithCall
+  def scope_of : TcWithCall
+    self
+  end
+
+  def go_call(&) : Int32
+    with scope_of yield
+  end
+end

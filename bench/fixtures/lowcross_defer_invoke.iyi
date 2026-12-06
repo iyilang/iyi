@@ -4,7 +4,7 @@ lib LibC
   fun exit(status : Int32) : NoReturn
 end
 
-# Compared for x86_64-pc-windows-msvc only (bench/selfhost_lower_core_exercise.sh, section 2w): inside a handler's body
+# Compared for x86_64-pc-windows-msvc only (bench/selfhost_lower_core_1_exercise.sh, section 2w): inside a handler's body
 # an MSVC target invokes a call whose target raises (hosted codegen_call_or_invoke, `target_def.raises?`), and a
 # darwin or Linux module numbers its blocks past landing pads the port does not write.
 

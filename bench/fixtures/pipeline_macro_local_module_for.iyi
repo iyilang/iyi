@@ -1,0 +1,6 @@
+module app
+
+# A file whose module body is one inline macro site runs the code the site writes.
+{% for i in [1, 2] %}
+  puts {{i}}
+{% end %}

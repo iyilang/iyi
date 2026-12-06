@@ -1,10 +1,11 @@
 # The typed pipeline: status and refusal table
 
 The typed pipeline takes one program from source to a native executable through the typed analysis
-and the typed lowering, with no LLVM and no host tool. It is `compile_typed` in `compiler/compiler.iyi`
+and the typed lowering, with no LLVM and no host tool. It is `Compiler#compile` in `compiler/compiler.iyi`
 and the program assembly in `compiler/lower/program.iyi`, reached from `iyi-compile-native <program.iyi>
--o <exe> --pipeline typed [--prelude] [--probe-phase] [--keep-going] [--emit ir]`. The default pipeline is
-still the codegen path; the integrator flips it.
+-o <exe> [--prelude] [--probe-phase] [--keep-going] [--emit ir]`. It is the only pipeline: the integrator
+flipped the default to it and retired the codegen pipeline (`compiler/codegen/codegen.iyi`) on 2026-12-04.
+`--pipeline typed` is still accepted and names it; any other pipeline is refused by name.
 
 Phases, in order: `parse`, `declarations`, `bodies`, `lower`, `verify`, `native`, `link`. With
 `--probe-phase` each phase prints `[phase] X: start`, then `[phase] X: pass` when it passes. A refusal
@@ -28,8 +29,8 @@ POSIX loading preserves literal backslashes.
 
 The argument-arm, abstract-requirement, procedure-scope, program-owner and
 recursion-target probes require fixture and search-path arguments.
-`selfhost_arg_arms_exercise.sh` and the two halves of the body-typing gate,
-`selfhost_bodies_1_exercise.sh` and `selfhost_bodies_2_exercise.sh`, supply those
+`selfhost_arg_arms_exercise.sh` and the four parts of the body-typing gate,
+`selfhost_bodies_1_exercise.sh` to `selfhost_bodies_4_exercise.sh`, supply those
 arguments and check their semantic results on each selected native host.
 The no-argument Windows runtime sweep leaves these probes to those gates.
 
@@ -144,20 +145,26 @@ strict whole-program checks.
 Lowering per instantiation runs `lower_def_probe` (lower/lower.iyi) on each reached clone, alone, into one
  module. Its refusals are ranked as the body rows are, with the lowering's owner. An instantiation is lowered
  clean when every probe of that label succeeds. `defs-lowered-clean` counts those labels, not clones and not
- the lines of `.names`. A lowering refusal names its def, not a node, since the lowering carries no location
- yet. `.names` lists each clean function name once (`names.uniq` at the write). It used to repeat a name once
- per clean instance; the coverage comparison is on the set of names either way.
+ the lines of `.names`. `defs-probed` counts the labels the lowering probes: the reached instantiations less
+ Primitive-bodied defs (lowered at the call, hosted codegen/primitives.cr) and yielding defs with no captured
+ block (inlined at the call, hosted codegen/call.cr), for which hosted emits no function. The lowering ratio is
+ `defs-lowered-clean` / `defs-probed`, not / `defs-reached`. A lowering refusal names its def, not a node,
+ since the lowering carries no location yet. `.names` lists each clean function name once (`names.uniq` at the
+ write). It used to repeat a name once per clean instance; the coverage comparison is on the set of names
+ either way.
 
 ## Gate
 
 `bench/selfhost_pipeline_exercise.sh` runs the tool with `--keep-going` on the three prelude roots and the
 compiler's own tools, regenerates the block below (`SELFHOST_PIPELINE_RAISE=1`), fails when it is stale, and
-holds `defs-reached`, `defs-typed-clean` and `defs-lowered-clean` per root against `bench/selfhost_pipeline_table.floor`.
-All three may only rise, and the gate fails when one falls below its floor. The variation the earlier floors allowed for (identical builds gave reached 5218/5219/5218) came from the typer's node keys and is gone: `NodeMap` holds the nodes it is keyed by (integration `5e633ea4d`), and three runs of one build give byte-identical output. The phase floor is `bench/selfhost_pipeline.floor`.
+holds `defs-reached`, `defs-typed-clean`, `defs-lowered-clean` and `defs-probed` per root against `bench/selfhost_pipeline_table.floor`.
+All four may only rise, and the gate fails when one falls below its floor or when more defs are lowered clean than probed. The variation the earlier floors allowed for (identical builds gave reached 5218/5219/5218) came from the typer's node keys and is gone: `NodeMap` holds the nodes it is keyed by (integration `5e633ea4d`), and three runs of one build give byte-identical output. The phase floor is `bench/selfhost_pipeline.floor`.
 
 The floor on 6fc731844 counts distinct instantiations, not clones. The rows it replaced (hello 601 375 194, parse 913 505 272, compile_native 2905 1839 1492) counted one instantiation once per call site. They are not a higher value of this measure. Of 62 labels a bodies merge no longer reaches under the lane's receiver, 50 moved off a bogus metaclass receiver (`Array(Some.class)#meth` and the same shape on `Pointer`). That move is a correction, not a loss, and it is not a reason to read the old number as ahead. 12 name and argument pairs are absent entirely; that remainder is a bodies regression (a splat restriction refused before the autocast retry), not a floor.
 
 Merging inline macros a0a16fc2b drops 11 compile_native reached labels. They are not hosted functions (hosted-filtered reached stayed 348, 0 labels unmapped). The 11 are Array or Pointer of a metaclass (`Module.class`, `ObjectFile.class`) plus `Array(Int32)#count`. Hosted has 0 of those names and 12 methods on `Array(Compiler::Ir::Module::Module)`, the instance type. That drop is a correction. `Array(Compiler::Ir::Module::Module)#<<`, `#empty?`, and `#first` were already unreached before the merge.
+
+Retiring the codegen pipeline lowers the compile_native row from 41770 reached (37799 lowered) to 37708 (33846), measured the same on Linux and darwin. The tool no longer holds the code: 4,399 labels left and 337 came. 4,144 of those that left name a deleted type (`Compiler::Codegen::*`, `LlvmBackend`, `BuildRequest`). The other 255 were reached only through the deleted codegen branch of `Compiler#compile`: its `TopLevelVisitor` per class, its `MainVisitor` task, `Normalizer.new`, `register_primitive_operators` into `SemanticProgram#add_def`, and `NativeBackend#build` into `link_native_program`. Some were instances only that code made, or signatures the retirement changed (`CompilerConfig`, `Compiler#initialize`). Of the 337 that came, 329 are the rescue/ensure refuser under its new module `Compiler::ExceptionHandlers`. The rest are the new signatures and `MainVisitor#unbound_in`/`#unbound_type_parameter?`.
 
 ## Headline: coverage against the hosted compiler
 
@@ -217,10 +224,10 @@ can show it.
 <!-- table:begin: generated by bench/selfhost_pipeline_exercise.sh; do not edit by hand -->
 ```text
 table: hello defs-reached=994 defs-typed-clean=994 root-refusals=0 refusal-sites=0
-table: hello defs-lowered-clean=811 lowering-refusal-sites=0
-table: parse defs-reached=5256 defs-typed-clean=5256 root-refusals=0 refusal-sites=0
-table: parse defs-lowered-clean=4542 lowering-refusal-sites=0
-table: compile_native defs-reached=43205 defs-typed-clean=43205 root-refusals=0 refusal-sites=0
-table: compile_native defs-lowered-clean=39145 lowering-refusal-sites=0
+table: hello defs-lowered-clean=811 defs-probed=811 lowering-refusal-sites=0
+table: parse defs-reached=5270 defs-typed-clean=5270 root-refusals=0 refusal-sites=0
+table: parse defs-lowered-clean=4556 defs-probed=4556 lowering-refusal-sites=0
+table: compile_native defs-reached=39038 defs-typed-clean=39038 root-refusals=0 refusal-sites=0
+table: compile_native defs-lowered-clean=35146 defs-probed=35146 lowering-refusal-sites=0
 ```
 <!-- table:end -->

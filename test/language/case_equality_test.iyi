@@ -7,11 +7,10 @@ test "matches a range arm by inclusion" do
   [5, 1].each do |x|
     case x
     when 0...1 then seen << "zero"
-    when 1..4 then seen << "low"
-    when 5..9 then seen << "high"
+    when 1..4  then seen << "low"
+    when 5..9  then seen << "high"
     else            seen << "none"
     end
   end
   assert_eq ["high", "low"], seen
 end
-

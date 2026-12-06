@@ -34,12 +34,12 @@ test "dispatches a case over a recursive union once the value arms narrow it to 
   seen = [] of String
   [TypeIdAny.new([TypeIdAny.new(1_i64)] of TypeIdAny), TypeIdAny.new({} of TypeIdAny => TypeIdAny), TypeIdAny.new(nil)].each do |any|
     case any.raw
-    when Nil                  then seen << "nil"
-    when Bool                 then seen << "bool"
-    when Int64                then seen << "int"
-    when Float64              then seen << "float"
-    when String               then seen << "string"
-    when Array(TypeIdAny)     then seen << "array"
+    when Nil                        then seen << "nil"
+    when Bool                       then seen << "bool"
+    when Int64                      then seen << "int"
+    when Float64                    then seen << "float"
+    when String                     then seen << "string"
+    when Array(TypeIdAny)           then seen << "array"
     when Hash(TypeIdAny, TypeIdAny) then seen << "hash"
     end
   end

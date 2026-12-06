@@ -20,7 +20,6 @@ private def run_iyi(name : String, code : String) : String
 end
 
 describe "Codegen: iyi case equality" do
-
   it "matches a class against an instance" do
     with_tempdir("iyi-case-class") do
       run_iyi("klass", <<-'IYI').should eq("true\nfalse\ntrue\ntrue\n")
@@ -91,5 +90,4 @@ describe "Codegen: iyi case equality" do
         IYI
     end
   end
-
 end

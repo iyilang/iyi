@@ -138,6 +138,26 @@ with_mirror = MtcCertificate.parse(fixture("standalone-mirror.der")).or_panic
 mirror_policy = MtcPolicy.new(ca, [mirror], [MtcQuorum.new(1, [mirror_id])], empty_subtrees, empty_revoked, minimum, maximum)
 check mirror_policy.verify(with_mirror).nil?, "reference CA and mirror cosignatures"
 check mirror_policy.verify(certificate).is_a?(MtcError), "missing mirror cosignature"
+members = [mirror_id]
+requirements = [MtcQuorum.new(1, members)]
+bound = MtcPolicy.from_authority(authority, [mirror], requirements, empty_subtrees, empty_revoked).or_panic
+check bound.bound? && bound.issued_by?(fixture("ca.der")), "policy bound to CA DER"
+check !ca_policy.bound? && !ca_policy.issued_by?(fixture("ca.der")), "manual policy is unbound"
+changed_ca = fixture("ca.der")
+changed_ca[changed_ca.size - 1] = changed_ca[changed_ca.size - 1] ^ 1_u8
+check !bound.issued_by?(changed_ca), "different CA DER is not bound"
+members.clear
+requirements.clear
+check bound.verify(certificate).is_a?(MtcError), "bound policy snapshots quorum"
+check bound.verify(with_mirror).nil?, "bound policy accepts required mirror"
+id_copy = mirror_id.bytes
+id_copy[0] = 0_u8
+check mirror_id.bytes[0] == 0x81_u8, "trust anchor ID bytes copied on access"
+landmark_hash = root.dup
+bound_landmark = MtcPolicy.from_authority(authority, [mirror], empty_requirements,
+  [MtcTrustedSubtree.new(1_u64, 0_u64, 32_u64, landmark_hash)], empty_revoked).or_panic
+landmark_hash[0] = landmark_hash[0] ^ 1_u8
+check bound_landmark.verify(landmark).nil?, "bound policy snapshots landmark hash"
 bad_der = fixture("standalone.der")
 bad_der[bad_der.size - 1] = bad_der[bad_der.size - 1] ^ 1_u8
 bad_certificate = MtcCertificate.parse(bad_der).or_panic

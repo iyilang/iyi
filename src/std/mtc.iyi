@@ -50,8 +50,12 @@ end
 # A trust anchor ID in its binary and dotted-decimal forms. Each component
 # is bounded to UInt64 and the entire binary representation to 32 bytes.
 pub class MtcId
-  getter bytes : Array(UInt8)
+  @bytes : Array(UInt8)
   getter text : String
+
+  def bytes : Array(UInt8)
+    @bytes.dup
+  end
 
   private def initialize(@bytes : Array(UInt8), @text : String)
   end
@@ -97,7 +101,7 @@ pub class MtcId
   end
 
   def ==(other : MtcId) : Bool
-    @bytes == other.bytes
+    @text == other.text
   end
 end
 
@@ -516,9 +520,52 @@ end
 # only the MTC signature procedure: an X.509 path validator must still
 # check certificate validity, names, constraints, usage and trust.
 pub class MtcPolicy
-  def initialize(@ca : MtcCosigner, @cosigners : Array(MtcCosigner), @requirements : Array(MtcQuorum),
-                 @subtrees : Array(MtcTrustedSubtree), @revoked : Array(MtcRevokedRange),
+  @authority_der : Array(UInt8)?
+  @cosigners : Array(MtcCosigner)
+  @requirements : Array(MtcQuorum)
+  @subtrees : Array(MtcTrustedSubtree)
+  @revoked : Array(MtcRevokedRange)
+
+  def initialize(@ca : MtcCosigner, cosigners : Array(MtcCosigner), requirements : Array(MtcQuorum),
+                 subtrees : Array(MtcTrustedSubtree), revoked : Array(MtcRevokedRange),
                  @min_serial : UInt64, @max_serial : UInt64)
+    @cosigners = cosigners.dup
+    @requirements = requirements.map { |q| MtcQuorum.new(q.threshold, q.members.dup) }
+    @subtrees = subtrees.map { |s| MtcTrustedSubtree.new(s.log_number, s.start, s.end_index, s.hash.dup) }
+    @revoked = revoked.dup
+    @authority_der = nil
+  end
+
+  private def initialize(@ca : MtcCosigner, cosigners : Array(MtcCosigner), requirements : Array(MtcQuorum),
+                         subtrees : Array(MtcTrustedSubtree), revoked : Array(MtcRevokedRange),
+                         @min_serial : UInt64, @max_serial : UInt64, @authority_der : Array(UInt8))
+    @cosigners = cosigners.dup
+    @requirements = requirements.map { |q| MtcQuorum.new(q.threshold, q.members.dup) }
+    @subtrees = subtrees.map { |s| MtcTrustedSubtree.new(s.log_number, s.start, s.end_index, s.hash.dup) }
+    @revoked = revoked.dup
+  end
+
+  # A policy used by X.509 must be bound to this exact CA certificate.
+  # Re-read its private copy so no modified public key can change the
+  # certificate-to-key binding after the authority was parsed.
+  def self.from_authority(authority : MtcAuthority, cosigners : Array(MtcCosigner), requirements : Array(MtcQuorum),
+                          subtrees : Array(MtcTrustedSubtree), revoked : Array(MtcRevokedRange)) : MtcPolicy | MtcError
+    source = authority.der
+    parsed = MtcAuthority.parse(source)!
+    new(parsed.ca, cosigners, requirements, subtrees, revoked, parsed.min_serial, parsed.max_serial, source)
+  end
+
+  def bound? : Bool
+    !@authority_der.nil?
+  end
+
+  def issued_by?(der : Array(UInt8)) : Bool
+    held = @authority_der
+    !held.nil? && held == der
+  end
+
+  def ca_id : MtcId
+    @ca.id
   end
 
   def verify(certificate : MtcCertificate) : Nil | MtcError
@@ -589,7 +636,11 @@ pub class MtcAuthority
   getter min_serial : UInt64
   getter max_serial : UInt64
 
-  private def initialize(@ca : MtcCosigner, @min_serial : UInt64, @max_serial : UInt64)
+  private def initialize(@ca : MtcCosigner, @min_serial : UInt64, @max_serial : UInt64, @der : Array(UInt8))
+  end
+
+  def der : Array(UInt8)
+    @der.dup
   end
 
   def self.parse(der : Array(UInt8)) : MtcAuthority | MtcError
@@ -662,7 +713,7 @@ pub class MtcAuthority
     max_serial = serial(parameters[2])!
     return MtcError.new("mtc: invalid CA serial bounds") if min_serial < (1_u64 << 48) || min_serial > max_serial
     public_key = public_key(spki, algorithm)!
-    new(MtcCosigner.new(ca_id, algorithm, public_key), min_serial, max_serial)
+    new(MtcCosigner.new(ca_id, algorithm, public_key), min_serial, max_serial, der.dup)
   end
 
   private def self.serial(value : DerValue) : UInt64 | MtcError

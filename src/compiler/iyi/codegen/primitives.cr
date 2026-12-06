@@ -859,6 +859,7 @@ class Iyi::CodeGenVisitor
     if checked
       overflow = codegen_out_of_range(to_type, from_type, arg)
       codegen_raise_overflow_cond(overflow)
+      return iyi_msvc_fixint(from_type, to_type, arg) if iyi_msvc_fixint?(to_type)
       return float_to_int from_type, to_type, arg
     end
 
@@ -871,6 +872,7 @@ class Iyi::CodeGenVisitor
     # 18446744073709551615 in debug and 0 in release). Saturating is the one
     # defined answer, the same in every build mode and on every target, and
     # what aarch64's own conversion does.
+    return iyi_msvc_fixint_sat(from_type, to_type, arg) if iyi_msvc_fixint?(to_type)
     signed = to_type.signed? ? "si" : "ui"
     int_type = llvm_type(to_type)
     float_type = llvm_type(from_type)
@@ -879,6 +881,104 @@ class Iyi::CodeGenVisitor
       LLVM::Type.function([float_type], int_type)
     end
     builder.call(llvm_fun.type, llvm_fun.func, [arg])
+  end
+
+  # iyi: a float to a 128-bit integer for an MSVC target. LLVM has no
+  # instruction for it on x86_64: `fptosi` and `fptoui` to i128, and the
+  # saturating intrinsics it expands around them, become calls of
+  # compiler-rt's `__fixsfti`, `__fixdfti`, `__fixunssfti` and
+  # `__fixunsdfti`. Linux and darwin link compiler-rt or libgcc anyway; an
+  # MSVC link has neither, and adding `clang_rt.builtins` would move the
+  # dependency floor (SPEC.md "Windows": kernel32, ucrtbase, advapi32,
+  # ws2_32, crypt32). An empty-prelude program that converted a float to
+  # an Int128 ended on `LNK2019: unresolved external symbol __fixsfti`.
+  # So the conversion is a call of the module's own copy of compiler-rt's
+  # function (`iyi_fixint_fun`), and every other target keeps the
+  # instruction.
+  private def iyi_msvc_fixint?(to_type : IntegerType) : Bool
+    to_type.bytes == 16 && @program.has_flag?("msvc")
+  end
+
+  # The checked form: the range is already refused, so this is compiler-rt's
+  # conversion as `fptosi`/`fptoui` would have called it.
+  private def iyi_msvc_fixint(from_type : FloatType, to_type : IntegerType, arg)
+    func = iyi_fixint_fun(from_type, to_type)
+    builder.call(func.type, func.func, [arg])
+  end
+
+  # The saturating form, as LLVM expands `llvm.fpto[su]i.sat.i128` around
+  # the same call: NaN is 0 and a value past the range is the nearest bound.
+  # compiler-rt saturates only at 2^128, and a NaN with its sign bit clear
+  # is the maximum there, so both are chosen here before its answer is.
+  private def iyi_msvc_fixint_sat(from_type : FloatType, to_type : IntegerType, arg)
+    func = iyi_fixint_fun(from_type, to_type)
+    converted = builder.call(func.type, func.func, [arg])
+    wide = llvm_type(to_type)
+    nan = builder.fcmp(LLVM::RealPredicate::UNO, arg, arg)
+    if to_type.signed?
+      min = wide.const_int(Int128::MIN)
+      max = wide.const_int(Int128::MAX)
+      below = builder.fcmp(LLVM::RealPredicate::OLT, arg, float(-(2.0 ** 127), from_type))
+      above = builder.fcmp(LLVM::RealPredicate::OGE, arg, float(2.0 ** 127, from_type))
+      converted = builder.select(above, max, converted)
+      converted = builder.select(below, min, converted)
+    end
+    builder.select(nan, wide.const_int(0), converted)
+  end
+
+  # `__iyi_fixdfti`, `__iyi_fixsfti`, `__iyi_fixunsdfti` or
+  # `__iyi_fixunssfti`: compiler-rt's fp_fixint_impl.inc and
+  # fp_fixuint_impl.inc (llvm-project 82b74363a, as
+  # src/crystal/compiler_rt/fixint.cr ports them), written into the module
+  # where it is first asked for, internal to it. The fraction rounds toward
+  # zero; a negative exponent is 0; an exponent of 128 or more (the
+  # infinities and NaN too) is the bound of the value's sign, and for the
+  # unsigned forms any negative value is 0. Between 2^127 and 2^128 the
+  # signed forms wrap, as compiler-rt's do. Straight-line code: each shift
+  # amount is masked below 128, and a select drops the shift whose case
+  # does not hold.
+  private def iyi_fixint_fun(from_type : FloatType, to_type : IntegerType) : LLVMTypedFunction
+    signed = to_type.signed?
+    name = "__iyi_fix#{signed ? "" : "uns"}#{from_type.bytes == 4 ? "s" : "d"}fti"
+    if existing = typed_fun?(@llvm_mod, name)
+      return existing
+    end
+
+    bits = from_type.bytes * 8
+    rep = llvm_context.int(bits)
+    wide = llvm_type(to_type)
+    significand_bits = bits == 32 ? 23 : 52
+    bias = bits == 32 ? 127 : 1023
+    func = add_typed_fun(@llvm_mod, name, LLVM::Type.function([llvm_type(from_type)], wide))
+    func.func.linkage = LLVM::Linkage::Internal
+
+    b = llvm_context.new_builder
+    b.position_at_end func.func.basic_blocks.append("entry")
+    a_rep = b.bit_cast(func.func.params[0], rep)
+    a_abs = b.and(a_rep, rep.const_int(UInt64::MAX >> (65 - bits)))
+    negative = b.icmp(LLVM::IntPredicate::SLT, a_rep, rep.const_int(0))
+    exponent = b.sub(b.lshr(a_abs, rep.const_int(significand_bits)), rep.const_int(bias))
+    implicit_bit = 1_u64 << significand_bits
+    significand = b.or(b.and(a_abs, rep.const_int(implicit_bit - 1)), rep.const_int(implicit_bit))
+    significand = b.zext(significand, wide)
+    right = b.and(b.sub(rep.const_int(significand_bits), exponent), rep.const_int(127))
+    left = b.and(b.sub(exponent, rep.const_int(significand_bits)), rep.const_int(127))
+    magnitude = b.select(
+      b.icmp(LLVM::IntPredicate::SLT, exponent, rep.const_int(significand_bits)),
+      b.lshr(significand, b.zext(right, wide)),
+      b.shl(significand, b.zext(left, wide)))
+    past = b.icmp(LLVM::IntPredicate::SGE, exponent, rep.const_int(128))
+    if signed
+      value = b.select(negative, b.sub(wide.const_int(0), magnitude), magnitude)
+      bound = b.select(negative, wide.const_int(Int128::MIN), wide.const_int(Int128::MAX))
+      value = b.select(past, bound, value)
+      zero = b.icmp(LLVM::IntPredicate::SLT, exponent, rep.const_int(0))
+    else
+      value = b.select(past, wide.const_int(UInt128::MAX), magnitude)
+      zero = b.or(negative, b.icmp(LLVM::IntPredicate::SLT, exponent, rep.const_int(0)))
+    end
+    b.ret b.select(zero, wide.const_int(0), value)
+    func
   end
 
   def codegen_convert(from_type : FloatType, to_type : FloatType, arg, *, checked : Bool)

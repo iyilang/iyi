@@ -1,0 +1,7 @@
+# A file that is one top-level `{% if %}` is expanded in place, as hosted's top-level pass expands it, and what the
+# branch writes runs: here a heredoc whose body has a quote.
+{% if true %}
+  puts <<-C
+    cond's
+    C
+{% end %}

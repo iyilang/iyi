@@ -1,0 +1,34 @@
+lib LibC
+  @[Raises]
+  fun putchar(c : Int32) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_1_exercise.sh, section 2w): both funs are written
+# before the main code; the hosted cleanup cleans late_reader through early_reader's body (cleanup_transformer.cr:
+# 767-784), with late_reader current, so LATE's raising initialiser marks late_reader, and the call to it inside the
+# handler's body is an invoke. The lowering cannot follow that order: LATE is unsettled, and the call is refused
+# rather than guessed.
+fun __crystal_once(flag : Bool*, initializer : Void*) : Nil
+end
+
+def make : Int32
+  LibC.putchar(65)
+end
+
+fun early_reader : Int32
+  late_reader
+end
+
+fun late_reader : Int32
+  LATE
+end
+
+def work(x : Int32) : Int32
+  defer LibC.putchar(100)
+  late_reader &+ x
+end
+
+r = work(1)
+LATE = make
+LibC.exit(r)

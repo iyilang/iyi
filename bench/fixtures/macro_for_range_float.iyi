@@ -1,0 +1,7 @@
+# A macro range steps from an integer (hosted interpreter.cr visit(For) on a RangeLiteral): `1.5..3` is refused
+# with "a macro range steps from an integer, and 1.5 is a float", at the `for`, before any iteration.
+macro for_range_float
+  {% for i in 1.5..3 %}{{ i }}{% end %}
+end
+
+for_range_float

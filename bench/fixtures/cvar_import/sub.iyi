@@ -1,0 +1,13 @@
+module cvar_import/sub
+
+pub class Base
+  @@v : Int32 = 1
+
+  def self.v
+    @@v
+  end
+end
+
+pub class Sub < Base
+  @@v : Bool = true
+end

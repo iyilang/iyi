@@ -42,9 +42,6 @@ bench/fixtures/lowty_class_layout.iyi
 bench/fixtures/lowty_enums.iyi
 bench/fixtures/lowty_unions.iyi
 bench/fixtures/lowtyid_generic.iyi
-bench/fixtures/native_release/d1_dispatch.iyi
-bench/fixtures/native_release/d2_dispatch.iyi
-bench/fixtures/native_speed/workloads/dispatch.iyi
 bench/fixtures/spawnshare_corpus.iyi
 bench/selfhost_ast_exercise.iyi
 bench/selfhost_ir_fold_exercise.iyi
@@ -55,6 +52,7 @@ bench/selfhost_normalizer_exercise.iyi
 bench/selfhost_parser_exercise.iyi
 bench/selfhost_platform_exercise.iyi
 bench/selfhost_types_exercise.iyi
+src/compiler/backend/llvm/import.iyi
 src/compiler/command/driver.iyi
 src/compiler/ir/inst.iyi
 src/compiler/ir/intrinsics.iyi

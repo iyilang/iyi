@@ -1,0 +1,5 @@
+# Broken: the statement-level `{{ foo }}` reads a macro variable no one defined. Hosted refuses the program
+# ("undefined macro variable 'foo'"), though nothing reads the statement's value.
+x = 1
+{{ foo }}
+puts x

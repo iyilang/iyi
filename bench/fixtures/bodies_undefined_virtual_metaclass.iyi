@@ -1,0 +1,16 @@
+# A virtual metaclass receiver's undefined method names the base metaclass and the
+# receiver's compile-time type, as hosted.
+class TcMetaBase
+  def self.c : Int32
+    1
+  end
+end
+
+class TcMetaKid < TcMetaBase
+end
+
+def tc_pick(f : Bool) : TcMetaBase.class
+  f ? TcMetaBase : TcMetaKid
+end
+
+puts tc_pick(true).zzz

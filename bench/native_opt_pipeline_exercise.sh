@@ -13,8 +13,8 @@
 #   1. the hosted compiler builds the tool, the optimizer tool (tools/ir_opt.iyi) and stage one
 #   2. the tool's IR for two fixtures at each flag: no flag and -O0 are byte-identical and run no opt phase;
 #      --release and -O3 are byte-identical, run the opt phase after verify, and equal `iyi-opt run --verify-each
-#      release` applied to the unoptimized IR; the four other levels are refused. Outside the typed pipeline (the
-#      codegen pipeline, an IR input) the tool refuses --release and -O3 by name. A program that reads the `release`
+#      release` applied to the unoptimized IR; the four other levels are refused. With no --pipeline typed the tool
+#      takes --release and -O3 the same way; on an IR input it refuses them by name. A program that reads the `release`
 #      compile-time flag prints true built with --release, and false built with no flag, -O0 or -O3
 #   3. stage one builds the same fixtures: no flag and -O 0 are one executable, --release and -O 3 are one
 #      executable and a different one, and each exits as the fixture computes
@@ -22,7 +22,7 @@
 #      IR after every pass (IYI_VERIFY_PASSES=1). The two builds refuse with the same first diagnostic, or both build
 #      and the two executables give the same exit status, stdout and stderr. Which samples build is the samples
 #      gate's floor (bench/selfhost_samples.floor), not this gate's.
-#   5. mutation proofs, one for each place a tier is chosen or run, one for the refusal outside the typed pipeline
+#   5. mutation proofs, one for each place a tier is chosen or run, one for the refusal on an IR input
 #      and one for the release flag
 #   6. the release tier compiles the compiler: the tool builds its own source at --release, that compiler builds it
 #      again, and the two are byte-identical
@@ -192,21 +192,28 @@ for level in 1 2 s z; do
     echo "  -O$level: refused by name, nothing written"
   fi
 done
-# A tier flag names a tier of the typed pipeline. The codegen pipeline and an IR input run no optimizer pass, so the
-# tool refuses the flag there by name and writes nothing, as it refuses --stub-refused.
+# A tier flag names a tier of the source pipeline, with or without --pipeline typed, which names the only pipeline.
+# An IR input runs no optimizer pass, so the tool refuses the flag there by name and writes nothing.
 for flag in --release -O3; do
-  for input in "$FIX/tier.iyi" "$WORK/ir/tier.plain.ir"; do
-    rm -f "$WORK/untyped.out"
-    rc=0
-    "$TOOL" "$input" -o "$WORK/untyped.out" "$flag" >"$WORK/untyped.stdout" 2>"$WORK/untyped.err" || rc=$?
-    if [ "$rc" -ne 1 ] || [ -e "$WORK/untyped.out" ] ||
-       ! grep -Fxq "iyi-compile-native: $flag requires --pipeline typed" "$WORK/untyped.err"; then
-      fail "the tool did not refuse $flag outside the typed pipeline for $(basename "$input") (exit $rc)"
-      cat "$WORK/untyped.err"
-    else
-      echo "  $flag on $(basename "$input") with no --pipeline typed: refused by name, nothing written"
-    fi
-  done
+  rm -f "$WORK/unnamed.ir"
+  if ! "$TOOL" "$FIX/tier.iyi" -o "$WORK/unnamed.ir" --probe-phase --emit ir "$flag" >"$WORK/unnamed.trace" 2>&1; then
+    fail "the tool did not take $flag with no --pipeline typed"
+    cat "$WORK/unnamed.trace"
+  elif ! cmp -s "$WORK/unnamed.ir" "$WORK/ir/tier.release.ir"; then
+    fail "$flag with no --pipeline typed emitted IR that differs from the release IR"
+  else
+    echo "  $flag with no --pipeline typed: the same release IR"
+  fi
+  rm -f "$WORK/untyped.out"
+  rc=0
+  "$TOOL" "$WORK/ir/tier.plain.ir" -o "$WORK/untyped.out" "$flag" >"$WORK/untyped.stdout" 2>"$WORK/untyped.err" || rc=$?
+  if [ "$rc" -ne 1 ] || [ -e "$WORK/untyped.out" ] ||
+     ! grep -Fxq "iyi-compile-native: $flag optimizes a source program, and $WORK/ir/tier.plain.ir is already IR" "$WORK/untyped.err"; then
+    fail "the tool did not refuse $flag on an IR input (exit $rc)"
+    cat "$WORK/untyped.err"
+  else
+    echo "  $flag on tier.plain.ir: refused by name, nothing written"
+  fi
 done
 # --release also sets the `release` compile-time flag, as the hosted compiler's does, and a tier named by -O3 alone
 # leaves it unset. The program is bench/native_release_exercise.sh's twin; the tool builds it for this host.
@@ -409,17 +416,17 @@ prove_mutation 'the command runs the release tier with no flag' "$EXECUTE_SRC" \
 prove_mutation 'a configuration that names no tier gets the release tier' "$COMPILER_SRC" \
   '    @opt_tier : OptTier = OptTier::None,' \
   '    @opt_tier : OptTier = OptTier::Release,' -- check_plain_exe_optimized || fail 'mutation: a configuration that names no tier gets the release tier'
-check_untyped_tier_taken() {
+check_ir_tier_taken() {
   hosted_build "$WORK/mutant/tool" tools/compile_native.iyi "$WORK/mutant/tool.build.log" || { cat "$WORK/mutant/tool.build.log"; return 2; }
   rm -f "$WORK/mutant/untyped.out"
   local rc=0
-  "$WORK/mutant/tool" "$FIX/tier.iyi" -o "$WORK/mutant/untyped.out" --release >"$WORK/mutant/untyped.stdout" 2>"$WORK/mutant/untyped.err" || rc=$?
+  "$WORK/mutant/tool" "$WORK/ir/tier.plain.ir" -o "$WORK/mutant/untyped.out" --release >"$WORK/mutant/untyped.stdout" 2>"$WORK/mutant/untyped.err" || rc=$?
   if [ "$rc" -eq 0 ] && [ -e "$WORK/mutant/untyped.out" ]; then
-    echo 'decisive: the codegen pipeline took --release and built'
+    echo 'decisive: an IR input took --release and built'
     return 1
   fi
   [ "$rc" -eq 1 ] && [ ! -e "$WORK/mutant/untyped.out" ] &&
-    grep -Fxq 'iyi-compile-native: --release requires --pipeline typed' "$WORK/mutant/untyped.err" && return 0
+    grep -Fxq "iyi-compile-native: --release optimizes a source program, and $WORK/ir/tier.plain.ir is already IR" "$WORK/mutant/untyped.err" && return 0
   echo "INVALID: the mutant neither built nor refused by name (exit $rc)"
   cat "$WORK/mutant/untyped.err"
   return 2
@@ -436,9 +443,9 @@ check_release_flag_unset() {
   echo "INVALID: the program printed '$printed'"
   return 2
 }
-prove_mutation 'the tool takes a tier flag outside the typed pipeline' "$TOOL_SRC" \
-  '    fail("#{tier_flag} requires --pipeline typed") if !tier_flag.empty? && !typed' \
-  '    fail("#{tier_flag} requires --pipeline typed") if false' -- check_untyped_tier_taken || fail 'mutation: the tool takes a tier flag outside the typed pipeline'
+prove_mutation 'the tool takes a tier flag on an IR input' "$TOOL_SRC" \
+  '    fail("#{tier_flag} optimizes a source program, and #{input} is already IR") if !tier_flag.empty? && !input.ends_with?(".iyi")' \
+  '    fail("#{tier_flag} optimizes a source program, and #{input} is already IR") if false' -- check_ir_tier_taken || fail 'mutation: the tool takes a tier flag on an IR input'
 prove_mutation 'the tool does not pass --release on as the flag' "$TOOL_SRC" \
   '      config.release = release' \
   '      config.release = false' -- check_release_flag_unset || fail 'mutation: the tool does not pass --release on as the flag'

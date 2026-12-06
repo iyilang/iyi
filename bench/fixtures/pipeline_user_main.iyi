@@ -1,0 +1,19 @@
+# A program's own `fun main` takes the place of the prelude's (hosted TypeDeclarationVisitor#add_external): the C
+# entry is this one, so the prelude's runtime never starts and the top-level `puts` below never runs. Run with two
+# arguments, argc is 3 and argv[3] is null: the program exits with 3 * 3 + 7 + 30 = 46 and prints nothing. With the
+# prelude's `main` it printed the line and exited 0.
+@[Unsafe("defines the C entry `main`, which takes the prelude's place, and reads argv")]
+def triple(x : Int32) : Int32
+  x &* 3
+end
+
+fun seven : Int32
+  7
+end
+
+puts "the top-level code ran"
+
+fun main(argc : Int32, argv : UInt8**) : Int32
+  last = argv[argc].address == 0_u64 ? 30 : 60
+  triple(argc) &+ seven &+ last
+end

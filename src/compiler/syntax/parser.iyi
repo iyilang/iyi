@@ -1288,6 +1288,8 @@ pub class Parser < Lexer
           parse_next
         when Keyword::YIELD
           parse_yield
+        when Keyword::WITH
+          parse_yield_with_scope
         when Keyword::SELF
           node_and_next_token(Var.new("self").at(location))
         when Keyword::ABSTRACT
@@ -1694,6 +1696,9 @@ pub class Parser < Lexer
       case kw
       when Keyword::IF, Keyword::UNLESS, Keyword::WHILE, Keyword::UNTIL, Keyword::RESCUE, Keyword::ENSURE
         return nil unless next_comes_colon_space?
+      when Keyword::YIELD
+        # Hosted parse_call_args_space_consumed (parser.cr:6785-6786): `with foo yield` ends `foo` at `yield`.
+        return nil if @stop_on_yield > 0 && !next_comes_colon_space?
       end
     end
 
@@ -2621,8 +2626,7 @@ pub class Parser < Lexer
     TupleLiteral.new(a).at(first).at_end(a.last)
   end
 
-  def parse_yield : ASTNode
-    location = @token.location
+  def parse_yield(scope : ASTNode? = nil, location : Location = @token.location) : ASTNode
     next_token
     call_args = preserve_stop_on_do { parse_call_args(allow_curly: true, control: true) }
     exps = [] of ASTNode
@@ -2631,7 +2635,19 @@ pub class Parser < Lexer
         exps = a
       end
     end
-    Yield.new(exps).at(location)
+    Yield.new(exps, scope).at(location)
+  end
+
+  # Hosted parse_yield_with_scope (parser.cr:7686-7696): `with <scope> yield`, the scope ended by `yield`.
+  def parse_yield_with_scope : ASTNode
+    location = @token.location
+    next_token_skip_space
+    @stop_on_yield += 1
+    scope = parse_op_assign
+    @stop_on_yield -= 1
+    skip_space
+    check_keyword(Keyword::YIELD)
+    parse_yield(scope, location)
   end
 
   def parse_parenthesized_expression : ASTNode
@@ -3553,7 +3569,7 @@ pub class Parser < Lexer
   end
 
   def make_pointer_type(type : ASTNode) : ASTNode
-    Generic.new(Path.new(["Pointer"], true).at(type), [type] of ASTNode).at(type)
+    Generic.new(Path.new(["Pointer"], true).at(type), [type] of ASTNode, nil, Generic::Suffix::Asterisk).at(type)
   end
 
   def make_static_array_type(type : ASTNode, size : ASTNode) : ASTNode

@@ -130,6 +130,8 @@ check("a change to CI whose base workflow cannot be read runs everything",
 for files, what in [
     (["src/compiler/compiler.iyi"], "a self-host compiler source"),
     (["bench/selfhost_lexer_exercise.sh"], "a self-host gate"),
+    (["bench/std_base32_exercise.iyi"], "a standard library exercise run by stage one"),
+    (["bench/selfhost_std_programs.floor"], "the stage-one standard library program floor"),
     (["bench/native_elf_run.sh"], "the native Linux ELF execution gate"),
     (["bench/native_pe_exercise.sh"], "the native PE linker gate"),
     (["bench/native_win64_codegen_exercise.sh"], "the x86_64 Windows codegen gate"),

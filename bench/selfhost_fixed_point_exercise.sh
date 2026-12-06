@@ -28,8 +28,12 @@
 # The mutation proof (Linux x86_64 only, after a fixed point): the typed pipeline's link
 # (src/compiler/lower/program.iyi) is patched to append the size of the running compiler (/proc/self/exe) to every
 # executable it writes, so a compiler's output depends on which compiler built it, and the three stages are built
-# again from the patched source; stage two and stage three must now differ (stage one is 23 MB, stage two 17 MB).
-# The source is restored afterwards, also on an interrupt. darwin has no /proc and runs no proof.
+# again from the patched source; the gate's own comparison of stage two and stage three must then report NO FIXED
+# POINT (stage one is 23 MB, stage two 17 MB). darwin has no /proc and runs no proof.
+# While the proof runs, the patched file's backup sits next to it (<file>.fixed-point-proof) and every stage runs as a
+# background job in its own process group, so an interrupt (INT, TERM) stops the stage and restores the source at
+# once. A run that could not restore it (SIGKILL, an out-of-memory kill) leaves the backup, and the next run restores
+# the source from it before anything else.
 #
 #   bash bench/selfhost_fixed_point_exercise.sh
 #
@@ -75,14 +79,34 @@ fi
 ROOT=src/compiler/tools/compile_native.iyi
 PROOF_FILE=src/compiler/lower/program.iyi
 NAME=iyi-compile-native
+PROOF_BAK="$REPO/$PROOF_FILE.fixed-point-proof"
 
 setup_fail() { echo "selfhost_fixed_point: SETUP FAILURE: $*"; exit 2; }
 
-# The mutation proof's backup of the patched file, restored at exit whatever the exit.
-PROOF_BAK=""
+# The proof's patch: the source line it replaces and the line it writes.
+PROOF_OLD='  File.write(temp, String.new(image.executable))'
+PROOF_NEW='  File.write(temp, String.new(image.executable) + File.size("/proc/self/exe").to_s)'
+
+# A backup left by a run that was killed before it could restore the source. It is untracked, so it survives a
+# checkout or reset: restore it only while the source still carries the proof's patch, else it is stale.
+if [ -f "$PROOF_BAK" ]; then
+  if grep -qF "$PROOF_NEW" "$REPO/$PROOF_FILE"; then
+    cp "$PROOF_BAK" "$REPO/$PROOF_FILE" && rm -f "$PROOF_BAK" || setup_fail "cannot restore $PROOF_FILE from $PROOF_BAK"
+    echo "restored $PROOF_FILE from $PROOF_BAK, left by an interrupted run"
+  else
+    rm -f "$PROOF_BAK" || setup_fail "cannot remove the stale $PROOF_BAK"
+    echo "removed the stale $PROOF_BAK: $PROOF_FILE does not carry the proof's patch"
+  fi
+fi
+
+# The running stage (a background job in its own process group) and the proof's patch, both undone at exit whatever
+# the exit.
+STAGE_PID=""
+PROOF_ARMED=0
 TEMP_WORK=""
 cleanup() {
-  if [ -n "$PROOF_BAK" ]; then cp "$PROOF_BAK" "$REPO/$PROOF_FILE" && rm -f "$PROOF_BAK"; fi
+  if [ -n "$STAGE_PID" ]; then kill -TERM -- "-$STAGE_PID" 2>/dev/null; wait "$STAGE_PID" 2>/dev/null; fi
+  if [ "$PROOF_ARMED" = 1 ]; then cp "$PROOF_BAK" "$REPO/$PROOF_FILE" && rm -f "$PROOF_BAK"; fi
   if [ -n "$TEMP_WORK" ]; then rm -rf "$TEMP_WORK"; fi
 }
 trap cleanup EXIT
@@ -123,18 +147,25 @@ echo "== selfhost fixed point: $(git -C "$REPO" rev-parse --short HEAD 2>/dev/nu
 echo "   IYI_PATH=$IYI_PATH, work $WORK"
 
 # stage N TOOL [P]: build stage N of the compiler with TOOL (the hosted compiler for stage one) into <work>/<P>N, P
-# being s (the default) for the stages and m for the mutation proof's.
+# being s (the default) for the stages and m for the mutation proof's. The build runs as a background job in its own
+# process group, so a signal reaches the traps at once and the cleanup stops the whole build.
 stage() {
-  local n=$1 tool=$2 p=${3:-s} rc phase
+  local n=$1 tool=$2 p=${3:-s} rc=0 phase
   local out="$WORK/$p$n/$NAME" log="$WORK/$p$n.log"
+  set -m
   if [ "$n" = 1 ]; then
-    "${TIME[@]}" "$tool" build -o "$out" "$ROOT" >"$log" 2>&1
-    rc=$?
+    { "${TIME[@]}" "$tool" build -o "$out" "$ROOT" >"$log" 2>&1 & } 2>/dev/null
+  else
+    { "${TIME[@]}" "$tool" "$ROOT" -o "$out" ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} --pipeline typed --prelude --probe-phase \
+      >"$WORK/$p$n.probe" 2>"$log" & } 2>/dev/null
+  fi
+  STAGE_PID=$!
+  set +m
+  wait "$STAGE_PID" || rc=$?
+  STAGE_PID=""
+  if [ "$n" = 1 ]; then
     phase=$([ "$rc" = 0 ] && [ -x "$out" ] && echo "built (hosted)" || echo "failed (hosted)")
   else
-    "${TIME[@]}" "$tool" "$ROOT" -o "$out" ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} --pipeline typed --prelude --probe-phase \
-      >"$WORK/$p$n.probe" 2>"$log"
-    rc=$?
     phase=$(phase_of "$WORK/$p$n.probe")
   fi
   printf "%s %s: rc=%s phase=%s peak_rss=%s MB time=%s s md5=%s\n" "$([ "$p" = s ] && echo stage || echo "proof stage")" \
@@ -145,19 +176,17 @@ stage() {
   fi
 }
 
-stage 1 "$REPO/bin/iyi"
-stage 2 "$WORK/s1/$NAME"
-stage 3 "$WORK/s2/$NAME"
-
-S2="$WORK/s2/$NAME"; S3="$WORK/s3/$NAME"
-verdict=0
-if cmp -s "$S2" "$S3"; then
-  echo "FIXED POINT: stage two and stage three are byte-identical ($(wc -c <"$S2" | tr -d ' ') bytes, md5 $(md5_of "$S2"))"
-else
-  verdict=1
+# compare TWO THREE: the gate's verdict on two stages: 0 and FIXED POINT when they are byte-identical, else 1 and NO
+# FIXED POINT with the first differing offsets and the section and symbol diffs.
+compare() {
+  local two=$1 three=$2 objdump nm
+  if cmp -s "$two" "$three"; then
+    echo "FIXED POINT: stage two and stage three are byte-identical ($(wc -c <"$two" | tr -d ' ') bytes, md5 $(md5_of "$two"))"
+    return 0
+  fi
   echo "NO FIXED POINT: stage two and stage three differ"
-  echo "  sizes: stage two $(wc -c <"$S2" | tr -d ' '), stage three $(wc -c <"$S3" | tr -d ' ') bytes"
-  cmp -l "$S2" "$S3" 2>/dev/null >"$WORK/cmp.txt"
+  echo "  sizes: stage two $(wc -c <"$two" | tr -d ' '), stage three $(wc -c <"$three" | tr -d ' ') bytes"
+  cmp -l "$two" "$three" 2>/dev/null >"$WORK/cmp.txt"
   echo "  differing bytes: $(wc -l <"$WORK/cmp.txt" | tr -d ' ') (cmp -l; a size difference counts only the common prefix)"
   echo "  first differing offsets (0-based, hex: stage two byte, stage three byte):"
   head -16 "$WORK/cmp.txt" | awk 'function oct(s,  v, i) { v = 0; for (i = 1; i <= length(s); i++) v = v * 8 + substr(s, i, 1); return v }
@@ -172,26 +201,34 @@ else
   objdump=$(tool_path llvm-objdump); nm=$(tool_path llvm-nm)
   if [ -n "$objdump" ]; then
     echo "  llvm-objdump -h diff (stage two < > stage three):"
-    diff <("$objdump" -h "$S2" | sed 1,2d) <("$objdump" -h "$S3" | sed 1,2d) | sed 's/^/    /' | head -60
+    diff <("$objdump" -h "$two" | sed 1,2d) <("$objdump" -h "$three" | sed 1,2d) | sed 's/^/    /' | head -60
     [ "${PIPESTATUS[0]}" = 0 ] && echo "    (identical)"
   else
     echo "  llvm-objdump not found: no section diff"
   fi
   if [ -n "$nm" ]; then
     echo "  llvm-nm -n diff (stage two < > stage three):"
-    diff <("$nm" -n "$S2") <("$nm" -n "$S3") | sed 's/^/    /' | head -60
+    diff <("$nm" -n "$two") <("$nm" -n "$three") | sed 's/^/    /' | head -60
     [ "${PIPESTATUS[0]}" = 0 ] && echo "    (identical)"
   else
     echo "  llvm-nm not found: no symbol diff"
   fi
-fi
+  return 1
+}
+
+stage 1 "$REPO/bin/iyi"
+stage 2 "$WORK/s1/$NAME"
+stage 3 "$WORK/s2/$NAME"
+
+verdict=0
+compare "$WORK/s2/$NAME" "$WORK/s3/$NAME" || verdict=1
 
 if [ "$verdict" = 0 ] && [ "$HOST_ID" = linux-x86_64 ] && [ "${IYI_FP_PROOF:-1}" != 0 ]; then
   echo "== mutation proof: every executable the compiler writes ends with the running compiler's size"
-  old='  File.write(temp, String.new(image.executable))'
-  new='  File.write(temp, String.new(image.executable) + File.size("/proc/self/exe").to_s)'
-  PROOF_BAK="$WORK/proof.bak"
+  old=$PROOF_OLD
+  new=$PROOF_NEW
   cp "$REPO/$PROOF_FILE" "$PROOF_BAK" || setup_fail "cannot back up $PROOF_FILE"
+  PROOF_ARMED=1
   text="$(cat "$PROOF_BAK")"
   patched="${text/"$old"/"$new"}"
   [ "$patched" != "$text" ] || setup_fail "PATCH CHANGED NOTHING: the proof's line is not in $PROOF_FILE"
@@ -199,12 +236,16 @@ if [ "$verdict" = 0 ] && [ "$HOST_ID" = linux-x86_64 ] && [ "${IYI_FP_PROOF:-1}"
   stage 1 "$REPO/bin/iyi" m
   stage 2 "$WORK/m1/$NAME" m
   stage 3 "$WORK/m2/$NAME" m
-  cp "$PROOF_BAK" "$REPO/$PROOF_FILE" && rm -f "$PROOF_BAK" && PROOF_BAK="" || setup_fail "cannot restore $PROOF_FILE from $PROOF_BAK"
-  if cmp -s "$WORK/m2/$NAME" "$WORK/m3/$NAME"; then
+  cp "$PROOF_BAK" "$REPO/$PROOF_FILE" && rm -f "$PROOF_BAK" && PROOF_ARMED=0 || setup_fail "cannot restore $PROOF_FILE from $PROOF_BAK"
+  echo "-- the gate's verdict on the patched source's stages two and three (lines prefixed 'proof: '):"
+  proof_rc=0
+  compare "$WORK/m2/$NAME" "$WORK/m3/$NAME" >"$WORK/proof-compare.txt" || proof_rc=1
+  sed 's/^/proof: /' "$WORK/proof-compare.txt"
+  if [ "$proof_rc" = 0 ]; then
     verdict=1
-    echo "MUTATION NOT CAUGHT: with the patched source stage two and stage three are still byte-identical"
+    echo "MUTATION NOT CAUGHT: with the patched source the gate reports a fixed point"
   else
-    echo "mutation caught: with the patched source stage two and stage three differ"
+    echo "mutation caught: with the patched source the gate's verdict is no fixed point (expected)"
   fi
 fi
 

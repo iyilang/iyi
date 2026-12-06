@@ -31,7 +31,8 @@
 #
 # The mutation proof (Linux and Windows x86_64, after a fixed point): the typed pipeline's link
 # (src/compiler/lower/program.iyi) is patched to append the size of the running compiler (Linux: /proc/self/exe;
-# Windows: PROGRAM_NAME, the path the stage was started with) to every executable it writes, so a compiler's output
+# Windows: the file IYI_FP_SELF names, which each stage sets to its compiler's path, as iyi's prelude has no
+# executable path and Program.args drops the program's name) to every executable it writes, so a compiler's output
 # depends on which compiler built it, and the three stages are built again from the patched source; the gate's own
 # comparison of stage two and stage three must then report NO FIXED POINT (stage one and stage two differ in size:
 # 23 and 17 MB on Linux, 12.6 and 14.3 MB on Windows). darwin runs no proof.
@@ -73,7 +74,7 @@ case "$HOST_ID" in
   windows-x86_64)
     TARGET_ARGS=(--target x86_64-pc-windows-msvc)
     TIME=()
-    SELF_SIZE='File.size(PROGRAM_NAME)'
+    SELF_SIZE='File.size(Program.env("IYI_FP_SELF") || "")'
     HOST_BYTES="$(powershell.exe -NoProfile -NonInteractive -Command '(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory' | tr -d '\r\n')" ;;
   *)
     host_limited "selfhost_fixed_point: stages two and three are darwin arm64, Linux x86_64 or Windows x86_64 executables; they build and run on those hosts only"
@@ -195,11 +196,14 @@ echo "== selfhost fixed point: $(git -C "$REPO" rev-parse --short HEAD 2>/dev/nu
 echo "   IYI_PATH=$IYI_PATH, work $WORK"
 
 # stage N TOOL [P]: build stage N of the compiler with TOOL (the hosted compiler for stage one) into <work>/<P>N, P
-# being s (the default) for the stages and m for the mutation proof's. The build runs as a background job in its own
-# process group, so a signal reaches the traps at once and the cleanup stops the build.
+# being s (the default) for the stages and m for the mutation proof's, with IYI_FP_SELF naming TOOL (the Windows
+# proof's patch reads it). The build runs as a background job in its own process group, so a signal reaches the traps
+# at once and the cleanup stops the build.
 stage() {
   local n=$1 tool=$2 p=${3:-s} rc=0 phase
   local out="$WORK/$p$n/$NAME" log="$WORK/$p$n.log"
+  IYI_FP_SELF="$(native "$tool")"
+  export IYI_FP_SELF
   set -m
   if [ "$n" = 1 ]; then
     { timed "$WORK/$p$n.out" "$log" "$tool" build -o "$(native "$out")" "$ROOT" & } 2>/dev/null

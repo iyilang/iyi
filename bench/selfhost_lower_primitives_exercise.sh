@@ -399,6 +399,30 @@ prove_mutation "a by-value pointer_set copies the destination" "$REPO/src/compil
   pending_visit_node("primitive #{name} (hosted codegen_primitive, primitives.cr)")' -- lower_primitives_check || status=1
 prove_mutation "checked addition returns its overflow bit" "$REPO/src/compiler/lower/primitives.iyi" \
   "  pair[0]" "  pair[1]" -- lower_primitives_check || status=1
+prove_mutation "a mixed-sign checked * multiplies as one signedness" "$REPO/src/compiler/lower/primitives.iyi" \
+  "    return mul_signed_unsigned_with_overflow(low, t1, t2, p1, p2)" "    return mul_same_signedness_with_overflow(low, t1, t2, p1, p2)" -- lower_primitives_check || status=1
+prove_mutation "an unsigned-by-signed checked * ignores a zero left operand" "$REPO/src/compiler/lower/primitives.iyi" \
+  "  raise_overflow_cond(low, low.builder.build_and(nonzero, negative))" "  raise_overflow_cond(low, negative)" -- lower_primitives_check || status=1
+prove_mutation "a signed-by-unsigned checked * drops the negative bound" "$REPO/src/compiler/lower/primitives.iyi" \
+  "  max_result = low.builder.add(signed_max_const(low, t1), low.builder.zext(negative, t1.ir))" "  max_result = signed_max_const(low, t1)" -- lower_primitives_check || status=1
+prove_mutation "a signed-by-unsigned checked * does not negate back" "$REPO/src/compiler/lower/primitives.iyi" \
+  "  low.builder.select(negative, minus_tmp, tmp)" "  low.builder.select(negative, tmp, minus_tmp)" -- lower_primitives_check || status=1
+prove_mutation "the 128-bit signed maximum is the unsigned one" "$REPO/src/compiler/lower/primitives.iyi" \
+  "    return low.builder.const_wide(t.ir, 9223372036854775807_i64, 0_i64 &- 1_i64)" "    return low.builder.const_wide(t.ir, 0_i64 &- 1_i64, 0_i64 &- 1_i64)" -- lower_primitives_check || status=1
+prove_mutation "an unsigned-by-signed checked * multiplies as one signedness" "$REPO/src/compiler/lower/primitives.iyi" \
+  "    return mul_unsigned_signed_with_overflow(low, t1, t2, p1, p2)" "    return mul_same_signedness_with_overflow(low, t1, t2, p1, p2)" -- lower_primitives_check || status=1
+prove_mutation "a signed-by-unsigned checked * multiplies the negated operand" "$REPO/src/compiler/lower/primitives.iyi" \
+  "  abs = low.builder.select(negative, minus_p1, p1)" "  abs = low.builder.select(negative, p1, minus_p1)" -- lower_primitives_check || status=1
+prove_mutation "a narrow signed maximum is one more than the maximum" "$REPO/src/compiler/lower/primitives.iyi" \
+  "  int_const(low, 0_i64 &- 1_i64 &- sign_bit_value(t.bytes), t)" "  int_const(low, 0_i64 &- sign_bit_value(t.bytes), t)" -- lower_primitives_check || status=1
+prove_mutation "a select on constants is not folded" "$REPO/src/compiler/ir/builder.iyi" \
+  "      return (cond.as(Inst).aux_int & 1_i64) == 1_i64 ? then_value.as(Inst) : else_value.as(Inst)" "      return emit(Op::Select, then_value.type, [cond, then_value, else_value] of Value, 0_i64, nil, nil, nil, name)" -- lower_primitives_check || status=1
+prove_mutation "an extension of a constant is not folded" "$REPO/src/compiler/ir/builder.iyi" \
+  "    if folded = fold_int_cast(op, value, dest)" "    if folded = fold_int_cast(Op::BitCast, value, dest)" -- lower_primitives_check || status=1
+prove_mutation "a wide comparison of constants is not folded" "$REPO/src/compiler/ir/builder.iyi" \
+  "    return fold_wide_icmp(predicate, signed_words(left, bits), signed_words(right, bits)) if bits > 64" "    return nil if bits > 64" -- lower_primitives_check || status=1
+prove_mutation "wide arithmetic on constants is not folded" "$REPO/src/compiler/ir/builder.iyi" \
+  "    return fold_wide_binop(op, lhs.type, left, right) if bits > 64" "    return nil if bits > 64" -- lower_primitives_check || status=1
 prove_mutation "an acquire atomic load is sequentially consistent" "$REPO/src/compiler/lower/primitives.iyi" \
   '  when "acquire"                 then Ordering::Acquire' '  when "acquire"                 then Ordering::SeqCst' -- lower_primitives_check || status=1
 prove_mutation "a release atomic store is sequentially consistent" "$REPO/src/compiler/lower/primitives.iyi" \

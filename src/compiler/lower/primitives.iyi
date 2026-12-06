@@ -12,8 +12,10 @@ module compiler/lower/primitives
 # Ported:
 #   - `binary` on two integers: the checked `+`, `-`, `*` (the overflow intrinsic and the
 #     raise, hosted codegen_addsub_with_overflow, codegen_mul_with_overflow), for operands of
-#     one signedness at any widths and of mixed signedness for `+` and `-` (the bias of
-#     hosted codegen_addsub_with_overflow). A checked `+` of an unsigned operand wider than
+#     one signedness at any widths and of mixed signedness (the bias of hosted
+#     codegen_addsub_with_overflow for `+` and `-`; the sign checks of hosted
+#     codegen_mul_unsigned_signed_with_overflow and codegen_mul_signed_unsigned_with_overflow
+#     for `*`). A checked `+` of an unsigned operand wider than
 #     the other needs the range check of the hosted codegen (refused by name).
 #   - `binary` on two integers of any widths and signedness: the wrapping `&+`, `&-`,
 #     `&*`, the bitwise `|`, `&`, `^`, the unchecked shifts and divisions (`/`, `%`,
@@ -26,8 +28,8 @@ module compiler/lower/primitives
 #   - Integer and Char conversions, integer-to-float and float-to-float conversions;
 #     floating arithmetic and comparisons, including mixed integer operands.
 #   - Runtime class lookup through the program's type-to-metaclass mapping.
-# Refused by name: float-to-integer, checked float narrowing, checked UInt128-to-Float32,
-# mixed-signed multiplication and primitives without a lowering.
+# Refused by name: float-to-integer, checked float narrowing, checked UInt128-to-Float32
+# and primitives without a lowering.
 #
 # The lowering of the receiver and the arguments is the hosted prepare_call_args order:
 # the receiver first, then each argument, each requested as a value.
@@ -1047,20 +1049,6 @@ pub def extend_int(low : Lowerer, from : IntShape, to : IntShape, value : Value)
   if from.bytes == to.bytes
     return value
   end
-  # LLVM folds extensions of constants before emitting IR.
-  if value.is_a?(Inst) && value.as(Inst).op == Op::ConstInt && from.bytes < 8
-    bits = from.bytes * 8
-    mask = unsigned_max_value(from.bytes)
-    n = value.as(Inst).aux_int & mask
-    if from.signed && (n & 1_i64.unsafe_shl((bits - 1).to_i64)) != 0_i64
-      n = n | (mask ^ -1_i64)
-    end
-    return low.builder.const_int(to.ir, n)
-  end
-  if value.is_a?(Inst) && value.as(Inst).op == Op::ConstInt && from.bytes == 8 && to.bytes == 16
-    n = value.as(Inst).aux_int
-    return low.builder.const_wide(to.ir, from.signed && n < 0_i64 ? -1_i64 : 0_i64, n)
-  end
   if from.signed
     return low.builder.sext(value, to.ir)
   end
@@ -1468,14 +1456,50 @@ pub def same_signedness_addsub(low : Lowerer, op : String, t1 : IntShape, t2 : I
   pair[0]
 end
 
-# The hosted `codegen_mul_with_overflow`. A multiplication of mixed signedness is refused by
-# name (its hosted overloads read the sign of each operand and raise on the mixed case).
+# The hosted `codegen_mul_with_overflow` (primitives.cr 240-248): the mixed-signedness
+# overloads check the operands' signs and multiply in one signedness.
 pub def mul_with_overflow(low : Lowerer, t1 : IntShape, t2 : IntShape, p1 : Value, p2 : Value) : Value
-  if t1.signed != t2.signed
-    pending_visit_node("checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)")
-    return p1
+  if !t1.signed && t2.signed
+    return mul_unsigned_signed_with_overflow(low, t1, t2, p1, p2)
+  end
+  if t1.signed && !t2.signed
+    return mul_signed_unsigned_with_overflow(low, t1, t2, p1, p2)
   end
   mul_same_signedness_with_overflow(low, t1, t2, p1, p2)
+end
+
+# The hosted `codegen_mul_unsigned_signed_with_overflow` (primitives.cr 250-258): a nonzero
+# unsigned operand times a negative one overflows; otherwise the signed operand is read as
+# unsigned.
+pub def mul_unsigned_signed_with_overflow(low : Lowerer, t1 : IntShape, t2 : IntShape, p1 : Value, p2 : Value) : Value
+  nonzero = codegen_binary_op_ne(low, t1, t1, p1, int_const(low, 0_i64, t1))
+  negative = codegen_binary_op_lt(low, t2, t2, p2, int_const(low, 0_i64, t2))
+  raise_overflow_cond(low, low.builder.build_and(nonzero, negative))
+  mul_same_signedness_with_overflow(low, t1, IntShape.new(t2.bytes, false, t2.ir), p1, p2)
+end
+
+# The hosted `codegen_mul_signed_unsigned_with_overflow` (primitives.cr 260-277): the absolute
+# value of the signed operand is multiplied unsigned, checked against the signed maximum (one
+# more when negative), and negated back.
+pub def mul_signed_unsigned_with_overflow(low : Lowerer, t1 : IntShape, t2 : IntShape, p1 : Value, p2 : Value) : Value
+  negative = codegen_binary_op_lt(low, t1, t1, p1, int_const(low, 0_i64, t1))
+  minus_p1 = low.builder.sub(int_const(low, 0_i64, t1), p1)
+  abs = low.builder.select(negative, minus_p1, p1)
+  u1 = IntShape.new(t1.bytes, false, t1.ir)
+  tmp = mul_same_signedness_with_overflow(low, u1, t2, abs, p2)
+  max_result = low.builder.add(signed_max_const(low, t1), low.builder.zext(negative, t1.ir))
+  overflow = codegen_binary_op_gt(low, u1, u1, tmp, max_result)
+  raise_overflow_cond(low, overflow)
+  minus_tmp = low.builder.sub(int_const(low, 0_i64, t1), tmp)
+  low.builder.select(negative, minus_tmp, tmp)
+end
+
+# The signed maximum of a width (hosted `int(max, t1)` of `t1.range`).
+pub def signed_max_const(low : Lowerer, t : IntShape) : Value
+  if t.bytes == 16
+    return low.builder.const_wide(t.ir, 9223372036854775807_i64, 0_i64 &- 1_i64)
+  end
+  int_const(low, 0_i64 &- 1_i64 &- sign_bit_value(t.bytes), t)
 end
 
 # The hosted `codegen_mul_same_signedness_with_overflow`: the operands are widened to the

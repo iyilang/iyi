@@ -85,4 +85,4 @@ samples/iyi/std_text.iyi@windows-x86_64	same
 samples/iyi/std_time.iyi@windows-x86_64	same
 samples/iyi/visited.iyi@windows-x86_64	same
 samples/iyi/webapp.iyi@windows-x86_64	same
-samples/iyi/workers.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet
+samples/iyi/workers.iyi@windows-x86_64	same

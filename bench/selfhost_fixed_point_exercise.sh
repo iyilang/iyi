@@ -74,7 +74,7 @@ case "$HOST_ID" in
   windows-x86_64)
     TARGET_ARGS=(--target x86_64-pc-windows-msvc)
     TIME=()
-    SELF_SIZE='File.size(Program.env("IYI_FP_SELF") || "")'
+    SELF_SIZE='File.size(::Program.env("IYI_FP_SELF") || "")'
     HOST_BYTES="$(powershell.exe -NoProfile -NonInteractive -Command '(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory' | tr -d '\r\n')" ;;
   *)
     host_limited "selfhost_fixed_point: stages two and three are darwin arm64, Linux x86_64 or Windows x86_64 executables; they build and run on those hosts only"

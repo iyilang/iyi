@@ -358,9 +358,9 @@ fi
 # def before the typer reaches the annotation, is thread-local as its origin is, and a subclass's own redeclaration
 # without the annotation is shared: the hosted build prints the thread-local reading (a started thread sees the copy's
 # initial 5). bench/fixtures/tls_lazy_threads.iyi: a lazily initialised thread-local class variable (a subclass's copy,
-# and a class's own variable read before its declaration) is initialised again on a started thread, its flag being
-# thread-local too: the hosted build prints the thread's own values (44, 45), not 0. Stage one's build must print the
-# same lines.
+# a class's own variable read before its declaration in the class body, and one a def reads before a reopened class
+# body at the end of the file declares it) is initialised again on a started thread, its flag being thread-local too:
+# the hosted build prints the thread's own values (45, 46, 47), not 0. Stage one's build must print the same lines.
 check_tls_threads() {
   local stage="$1" tag="$2" hosted="$WORK/bin/$2-hosted$EXE" built="$WORK/bin/$2-stage1$EXE" outcome
   local fixture="$REPO_NATIVE/bench/fixtures/$3.iyi" expected="$4"
@@ -398,7 +398,7 @@ else
     sed 's/^/    /' "$WORK/tls-inherited.log"
     status=1
   fi
-  if check_tls_threads "$STAGE1" tls-lazy tls_lazy_threads 'thread: sub=44 early=45' > "$WORK/tls-lazy.log"; then
+  if check_tls_threads "$STAGE1" tls-lazy tls_lazy_threads 'thread: sub=45 early=46 late=47' > "$WORK/tls-lazy.log"; then
     echo "  same: a lazily initialised thread-local class variable is initialised again on a started thread in both builds"
   else
     echo '  FAIL: a lazily initialised thread-local class variable'
@@ -584,9 +584,9 @@ mutation_tls_flag_shared() {
     cat "$WORK/tls-flag-build.log"
     return 2
   fi
-  check_tls_threads "$mutant" tls-flag tls_lazy_threads 'thread: sub=44 early=45' > "$WORK/tls-flag.log" || rc=$?
+  check_tls_threads "$mutant" tls-flag tls_lazy_threads 'thread: sub=45 early=46 late=47' > "$WORK/tls-flag.log" || rc=$?
   cat "$WORK/tls-flag.log"
-  if [ "$rc" -eq 1 ] && grep -Fq '|thread: sub=0 early=0|' "$WORK/tls-flag.log"; then
+  if [ "$rc" -eq 1 ] && grep -Fq '|thread: sub=0 early=0 late=0|' "$WORK/tls-flag.log"; then
     return 1
   fi
   [ "$rc" -eq 0 ] && return 0

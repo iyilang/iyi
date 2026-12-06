@@ -1,9 +1,9 @@
 # A lazily initialised @[ThreadLocal] class variable on a started thread (bench/selfhost_samples_exercise.sh, 3d):
-# Sub's copy of `@@lazy`, and Early's own `@@v`, which `@@pre`'s value reads before the class body reaches `@@v`'s
-# declaration, are initialised on first read by their `~...:read` functions, each guarded by an initialised flag. The
-# flag is thread-local as the variable is (hosted class_var.cr declare_class_var_initialized_flag), so the started
-# thread runs the initialiser again for its own slot: a shared flag would tell it the slot is already set and it would
-# read 0.
+# Sub's copy of `@@lazy`; Early's own `@@v`, which `@@pre`'s value reads before the class body reaches `@@v`'s
+# declaration; and Late's `@@v`, which `report` reads before a reopened class body at the end of the file declares
+# it. Each is initialised on first read by its `~...:read` function, guarded by an initialised flag. The flag is
+# thread-local as the variable is (hosted class_var.cr declare_class_var_initialized_flag), so the started thread runs
+# the initialiser again for its own slot: a shared flag would tell it the slot is already set and it would read 0.
 class Base
   @@seed : Int32 = 40
 
@@ -38,8 +38,14 @@ class Early
   end
 end
 
+class Late
+  def self.v : Int32
+    @@v
+  end
+end
+
 def report(tag : String) : String
-  "#{tag}: sub=#{Sub.lazy} early=#{Early.v}"
+  "#{tag}: sub=#{Sub.lazy} early=#{Early.v} late=#{Late.v}"
 end
 
 puts "pre=#{Early.pre}"
@@ -49,3 +55,10 @@ thread = IyiThread.start do
   nil
 end
 thread.join
+
+class Late
+  @[ThreadLocal]
+  @@v : Int32 = Base.mk
+end
+
+puts report("end")

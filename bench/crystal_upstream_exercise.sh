@@ -39,6 +39,22 @@ fail() {
   printf 'FAIL %s %s: %s (exit %s; %s)\n' "$number" "$name" "$1" "$status" "$observed"
   exit 1
 }
+# revert <current file> <output> <text a fix wrote> <text it replaced>: the current file with that
+# one fix undone, for a control that must fail. The text has to be on exactly one line: a control
+# that reverts nothing would pass for the wrong reason.
+revert() {
+  REVERT_FROM=$3 REVERT_TO=$4 awk '
+    {
+      at = index($0, ENVIRON["REVERT_FROM"])
+      if (at) {
+        $0 = substr($0, 1, at - 1) ENVIRON["REVERT_TO"] substr($0, at + length(ENVIRON["REVERT_FROM"]))
+        found++
+      }
+      print
+    }
+    END { if (found != 1) exit 1 }
+  ' "$1" > "$2" || fail "$1 does not hold the text a control reverts on exactly one line"
+}
 run() (
   cd "$repo"
   IYI_CRYSTAL_UPSTREAM_SOURCE=${IYI_CRYSTAL_UPSTREAM_SOURCE-$source_repo}
@@ -613,7 +629,9 @@ wrapper_revalidates() {
 cat "$EXERCISE_REPO/src/a.cr"
 CONSUMER
   chmod +x "$repo/.build/crystal"
-  git -C "$root" show 16d2d8f749:bin/crystal > "$repo/bin/crystal"
+  revert "$root/bin/crystal" "$repo/bin/crystal" \
+    '[ -f "$CRYSTAL_ROOT/crystal-upstream.lock" ]; then' \
+    '[ -f "$CRYSTAL_ROOT/crystal-upstream.lock" ] && [ ! -f "$CRYSTAL_DIR/crystal-upstream/lock" ]; then'
   chmod +x "$repo/bin/crystal"
   cp "$repo/crystal-upstream.lock" "$tmp/wrapper-lock"
   new_pin_lock
@@ -644,7 +662,9 @@ windows_nested_alias() {
   printf '#!/bin/sh\nprintf "outer\\n" >> "%s"\nprintf "ok\\n"\n' "$tmp/alias-marker" > "$outer/scripts/crystal-upstream.sh"
   printf '#!/bin/sh\nprintf "archive\\n" >> "%s"\nprintf "ok\\n"\n' "$tmp/alias-marker" > "$archive/scripts/crystal-upstream.sh"
   printf 'probe: ; @:\n' > "$tmp/probe.mk"
-  git -C "$root" show 16d2d8f749:Makefile.win > "$archive/Makefile.win"
+  revert "$root/Makefile.win" "$archive/Makefile.win" \
+    'alias.crystal-upstream=!sh" crystal-upstream "$(subst \,/,$(CURDIR))/scripts/crystal-upstream.sh" ensure)' \
+    'alias.crystal-upstream=!sh scripts/crystal-upstream.sh" crystal-upstream)'
   status=0
   (cd "$archive" && make -s -f Makefile.win -f "$tmp/probe.mk" SHELL=/bin/sh probe) > "$tmp/out" 2> "$tmp/err" || status=$?
   [ "$status" -eq 0 ] && [ "$(cat "$tmp/alias-marker")" = outer ] || fail 'old Windows make alias did not reproduce the enclosing-repo error'
@@ -673,7 +693,9 @@ clean_cache_off() {
   chmod +x "$tmp/fake-crystal"
   for version in old current; do
     if [ "$version" = old ]; then
-      git -C "$root" show 16d2d8f749:Makefile > "$repo/Makefile"
+      revert "$root/Makefile" "$repo/Makefile" \
+        'IYI_CRYSTAL_UPSTREAM=off ./bin/crystal env IYI_CACHE_DIR' \
+        './bin/crystal env IYI_CACHE_DIR'
     else
       cp "$root/Makefile" "$repo/Makefile"
     fi

@@ -786,12 +786,20 @@ call_refusal_at_expected() {
   return 1
 }
 CALL_ALIAS_LINE="expected argument #1 to 'redef_take' to be RedefC, not RedefTy"
+CALL_CHAIN_LINE="expected argument #1 to 'chain_take' to be ChainC, not ChainTy"
 CALL_PARTIAL_LINE="expected argument #1 to 'partial_only' to be PartialTy, not PartialTy"
+CALL_SENTENCE_LINE="expected argument #1 to 'sentence_take' to be Array(SentenceTy), Int32, SentenceC or String, not Float64"
+CALL_OVERLOAD_LINE="expected argument #1 to 'partial_ov' to be PartialOvC, not PartialOvTy"
+CALL_SECOND_LINE="expected argument #2 to 'partial_sec' to be PartialSecTy, not PartialSecTy"
 for call_case in \
   "bodies_call_partial_union;$CALL_PARTIAL_LINE" \
   "bodies_call_partial_nilable;expected argument #1 to 'nilable_take' to be (NilableTy | Nil) or NilableC, not (NilableTy | Nil)" \
   "bodies_call_union_receiver;undefined method 'only_ty' for Int32 (compile-time type is (Int32 | ReceiverTy))" \
-  "bodies_call_alias_redefine;$CALL_ALIAS_LINE"; do
+  "bodies_call_alias_redefine;$CALL_ALIAS_LINE" \
+  "bodies_call_alias_chain;$CALL_CHAIN_LINE" \
+  "bodies_call_expected_sentence;$CALL_SENTENCE_LINE" \
+  "bodies_call_partial_overload;$CALL_OVERLOAD_LINE" \
+  "bodies_call_partial_second;$CALL_SECOND_LINE"; do
   IFS=';' read -r call_fixture call_line <<< "$call_case"
   if "$IYI" build --no-codegen "$REPO_NATIVE/bench/fixtures/$call_fixture.iyi" > "$WORK/$call_fixture.hosted.log" 2>&1 ||
      ! grep -Fxq "Error: $call_line" "$WORK/$call_fixture.hosted.log"; then
@@ -810,13 +818,29 @@ call_refusal_mutant_at_expected() {
   call_refusal_at_expected "$WORK/call_mut$EXE" "$@"
 }
 prove_mutation "a Ty+ argument a union restriction takes in part is no argument-type mismatch" "$MAIN_VISITOR" \
-  '          unless arg_t.subtype_of?(exp_t) && (!r.is_a?(Union) || union_takes_whole?(r.as(Union), arg_t, rec_type, d))' \
-  '          unless arg_t.subtype_of?(exp_t)' -- call_refusal_mutant_at_expected \
+  '          whole = r.is_a?(Union) ? union_takes_whole?(r.as(Union), arg_t, rec_type, d) : true' \
+  '          whole = true' -- call_refusal_mutant_at_expected \
   bodies_call_partial_union "$CALL_PARTIAL_LINE" || status=1
 prove_mutation "an argument-type mismatch names the argument's virtual type" "$MAIN_VISITOR" \
-  '      actual_type_str = type_of(args[mismatch_idx]).devirtualize.to_s' \
-  '      actual_type_str = type_of(args[mismatch_idx]).full_name' -- call_refusal_mutant_at_expected \
+  '      actual_type_str = type_of(args[chosen]).devirtualize.to_s' \
+  '      actual_type_str = type_of(args[chosen]).full_name' -- call_refusal_mutant_at_expected \
   bodies_call_partial_union "$CALL_PARTIAL_LINE" || status=1
+prove_mutation "several expected types are joined with or alone" "$MAIN_VISITOR" \
+  '      expected_types_str = CallError.to_sentence(uniq_exp.sorted)' \
+  '      expected_types_str = uniq_exp.sorted.join(" or ")' -- call_refusal_mutant_at_expected \
+  bodies_call_expected_sentence "$CALL_SENTENCE_LINE" || status=1
+prove_mutation "a partial mismatch also names the overloads that take none of the argument" "$MAIN_VISITOR" \
+  '        expected_list << e_expected[k] if e_extra[k] && e_index[k] == chosen && !expected_list.includes?(e_expected[k])' \
+  '        expected_list << e_expected[k] if e_index[k] == chosen && !expected_list.includes?(e_expected[k])' -- call_refusal_mutant_at_expected \
+  bodies_call_partial_overload "$CALL_OVERLOAD_LINE" || status=1
+prove_mutation "a partial mismatch is not named before a whole one" "$MAIN_VISITOR" \
+  '    first_extra = e_extra.index { |extra| extra }' \
+  '    first_extra = nil.as(Int32?)' -- call_refusal_mutant_at_expected \
+  bodies_call_partial_second "$CALL_SECOND_LINE" || status=1
+prove_mutation "an alias of an alias of a union is not followed to the union" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      while found.is_a?(AliasType) && seen < 64' \
+  '      while false && found.is_a?(AliasType)' -- call_refusal_mutant_at_expected \
+  bodies_call_alias_chain "$CALL_CHAIN_LINE" || status=1
 prove_mutation "an alias of a hierarchy union is compared as its members' union" "$REPO/src/compiler/semantic/top_level.iyi" \
   '        if first_found.virtual?' \
   '        if false' -- call_refusal_mutant_at_expected \

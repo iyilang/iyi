@@ -5346,32 +5346,35 @@ pub class MainVisitor < TypeNodeHost
       refuse_call(call_node, "no overload matches '#{method_disp}' with type#{plural} #{arg_types_strs.join(", ")}\n\nOverloads are:\n#{overload_lines.join("\n")}")
       return nil
     end
-    all_same_mismatch = true
-    mismatch_idx = -1
-    count_matches.each do |d|
-      # Hosted compute_call_error_reason leaves splat restrictions out of
-      # argument-type diagnostics and falls back to no-overload when none of
-      # the non-splat overloads supplies a mismatch.
+    # Hosted compute_call_error_reason records every argument a def's restriction refuses, in def and argument
+    # order, and marks the partial ones (the restriction keeps part of the argument's type: extra types). Splat
+    # restrictions stay out of argument-type diagnostics. An overload that refuses no argument adds nothing.
+    e_def = [] of Int32
+    e_index = [] of Int32
+    e_expected = [] of Type
+    e_extra = [] of Bool
+    failing_defs = [] of Int32
+    ts = type_node_system(@program)
+    count_matches.each_with_index do |d, di|
       next if d.splat_index
-      first_mismatch = -1
+      before = e_def.size
       i = 0
       while i < args.size
         arg_t = type_of(args[i])
         param = d.args[i]
         if r = param.restriction
           exp_t = lookup_restriction_in_file(r, rec_type, d)
-          unless arg_t.subtype_of?(exp_t) && (!r.is_a?(Union) || union_takes_whole?(r.as(Union), arg_t, rec_type, d))
-            first_mismatch = i
-            break
+          whole = r.is_a?(Union) ? union_takes_whole?(r.as(Union), arg_t, rec_type, d) : true
+          unless arg_t.subtype_of?(exp_t) && whole
+            e_def << di
+            e_index << i
+            e_expected << exp_t
+            e_extra << (r.is_a?(Union) ? !union_keeps_none?(r.as(Union), arg_t, rec_type, d) : !ts.restrict(arg_t, exp_t).nil?)
           end
         end
         i = i + 1
       end
-      if mismatch_idx == -1
-        mismatch_idx = first_mismatch
-      elsif mismatch_idx != first_mismatch
-        all_same_mismatch = false
-      end
+      failing_defs << di if e_def.size > before
     end
 
     # Hosted prints each type with `to_s` (types.cr UnionType#to_s_with_options devirtualizes a union's members), and
@@ -5381,28 +5384,75 @@ pub class MainVisitor < TypeNodeHost
     overload_lines = count_matches.map { |d| " - #{format_overload_signature(rec_type, d)}" }
     overloads_str = "Overloads are:\n#{overload_lines.join("\n")}"
 
-    if all_same_mismatch && mismatch_idx != -1
-      expected_types_list = [] of String
-      count_matches.each do |d|
-        next if d.splat_index
-        param = d.args[mismatch_idx]
-        if r = param.restriction
-          exp_t = lookup_restriction_in_file(r, rec_type, d)
-          expected_types_list << exp_t.devirtualize.to_s
+    # Hosted check_extra_types_arguments_mismatch, then check_arguments_type_mismatch (call_error.cr:597-649).
+    chosen = -1
+    expected_list = [] of Type
+    first_extra = e_extra.index { |extra| extra }
+    if fe = first_extra
+      chosen = e_index[fe]
+      k = 0
+      while k < e_def.size
+        expected_list << e_expected[k] if e_extra[k] && e_index[k] == chosen && !expected_list.includes?(e_expected[k])
+        k += 1
+      end
+      # A type one overload misses that another covers: when the expected types are exactly the argument's union
+      # members, only the first partial overload's expected type is named.
+      actual = type_of(args[chosen])
+      members = actual.is_a?(UnionType) ? actual.as(UnionType).union_types : [actual]
+      if expected_list.size == members.size && expected_list.all? { |t| members.includes?(t) }
+        expected_list = [e_expected[fe]]
+      end
+    else
+      k = 0
+      while k < e_def.size && chosen < 0
+        candidate = e_index[k]
+        every = failing_defs.all? do |fd|
+          found = false
+          j = 0
+          while j < e_def.size
+            found = true if e_def[j] == fd && e_index[j] == candidate
+            j += 1
+          end
+          found
+        end
+        chosen = candidate if every
+        k += 1
+      end
+      if chosen >= 0
+        k = 0
+        while k < e_def.size
+          expected_list << e_expected[k] if e_index[k] == chosen && !expected_list.includes?(e_expected[k])
+          k += 1
         end
       end
+    end
+
+    if chosen >= 0
       uniq_exp = [] of String
-      expected_types_list.each do |en|
-        uniq_exp << en unless uniq_exp.includes?(en)
+      expected_list.each do |t|
+        text = t.devirtualize.to_s
+        uniq_exp << text unless uniq_exp.includes?(text)
       end
-      expected_types_str = uniq_exp.sorted.join(" or ")
-      actual_type_str = type_of(args[mismatch_idx]).devirtualize.to_s
-      refuse_call(call_node, "expected argument ##{mismatch_idx + 1} to '#{method_disp}' to be #{expected_types_str}, not #{actual_type_str}\n\n#{overloads_str}")
+      expected_types_str = CallError.to_sentence(uniq_exp.sorted)
+      actual_type_str = type_of(args[chosen]).devirtualize.to_s
+      refuse_call(call_node, "expected argument ##{chosen + 1} to '#{method_disp}' to be #{expected_types_str}, not #{actual_type_str}\n\n#{overloads_str}")
     else
       arg_types_strs = args.map { |a| type_of(a).to_s }
       plural = (args.size > 1) ? "s" : ""
       refuse_call(call_node, "no overload matches '#{method_disp}' with type#{plural} #{arg_types_strs.join(", ")}\n\n#{overloads_str}")
     end
+  end
+
+  # True when a union restriction keeps none of the argument's type (a whole mismatch, not a partial one).
+  def union_keeps_none?(node : Union, arg_t : Type, receiver : Type, definition : Def) : Bool
+    old_imports = @program.current_imports
+    old_import_defs = @program.current_import_defs
+    enter_file_scope(definition, true)
+    scope = @program.def_owner(definition) || @current_type
+    taken = ArgRestriction.restrict_alternatives(type_node_system(@program), scope, node, arg_t, receiver, Hash(String, Type).new)
+    @program.current_imports = old_imports
+    @program.current_import_defs = old_import_defs
+    taken.error.nil? && taken.type.nil?
   end
 
   # Hosted call_error.cr check_argument_type_mismatch: an argument its parameter restricts to less than its own type

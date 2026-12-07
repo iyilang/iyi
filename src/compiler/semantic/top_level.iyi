@@ -601,13 +601,23 @@ pub abstract class ModuleType < NamedType
     l.insert(at, a_def)
   end
 
-  # A parameter restricted by an alias of a union (`alias AB = A | B`). Hosted resolves the alias merged, `A | B`
-  # under one parent being that parent's virtual type (type_lookup.cr:222-234); before the type system is installed
-  # the declaration pass can only join the members, so the def is placed again once it is (place_again).
+  # A parameter restricted by an alias of a union (`alias AB = A | B`), directly or through aliases of it
+  # (`alias AB2 = AB`). Hosted resolves the alias merged, `A | B` under one parent being that parent's virtual type
+  # (type_lookup.cr:222-234); before the type system is installed the declaration pass can only join the members,
+  # so the def is placed again once it is (place_again).
   def names_union_alias?(a_def : Def) : Bool
     a_def.args.any? do |arg|
       written = arg.restriction
       found = written.is_a?(Path) ? @program.lookup_type_path?(written.as(Path), self) : nil
+      seen = 0
+      while found.is_a?(AliasType) && seen < 64
+        alias_type = found.as(AliasType)
+        value = alias_type.value
+        break if value.is_a?(Union)
+        scope = alias_type.namespace || @program
+        found = value.is_a?(Path) ? @program.lookup_type_path?(value.as(Path), scope.as(ModuleType)) : nil
+        seen += 1
+      end
       found.is_a?(AliasType) && found.as(AliasType).value.is_a?(Union)
     end
   end

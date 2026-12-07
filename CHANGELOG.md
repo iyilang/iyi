@@ -1781,7 +1781,19 @@
   Linux the gate also proves itself: the typed pipeline's link is patched
   to append the running compiler's size to every executable it writes,
   the three stages are built again, and stage two and stage three must
-  then differ. The gate took 436 s there; Windows stays host-limited.
+  then differ. The gate took 436 s there.
+
+- **The fixed-point gate measures Windows x86_64 too.** On Windows hosts
+  with 12 GB it builds PE32+ executables (`--target
+  x86_64-pc-windows-msvc`), and stage two and stage three are
+  byte-identical: on tssh at e469cad44, 14,354,432 bytes (md5
+  30cc26717fb436581cc68abd3fc84e1f). The stages peaked at 2,774, 3,485
+  and 4,797 MB working set in 29, 75 and 87 s; stage two builds each of
+  the 28 samples byte-identically to stage one, and the gate took 459 s.
+  The mutation proof runs there too: the running compiler's path comes
+  from `IYI_FP_SELF`, which each stage sets, since iyi's prelude has no
+  executable path. An interrupt stops the running stage's compiler, which
+  Windows does not stop with its parent, and restores the source.
 
 - **The inline-macros gate's port dump declares the instance variables
   only an assignment types.** The hosted oracle dumps after

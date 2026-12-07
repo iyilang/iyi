@@ -6,39 +6,45 @@
 #   stage three  stage two builds the same source again
 #
 # Stage two and stage three must be byte-identical. Every stage runs with the same source path (a symlink to this
-# checkout at a fixed path, IYI_FP_SRC, default <work>/src), the same working directory and the same IYI_PATH, and
-# stages two and three write the same output basename (in different directories): the darwin linker embeds the
-# output's basename as the ad-hoc signature's identifier, and the UUID hashes the header that holds the signature's
-# size, so a different name alone changes the bytes.
+# checkout at a fixed path, IYI_FP_SRC, default <work>/src; on Windows the checkout itself, as Git Bash's `ln -s`
+# copies), the same working directory and the same IYI_PATH, and stages two and three write the same output basename
+# (in different directories): the darwin linker embeds the output's basename as the ad-hoc signature's identifier,
+# and the UUID hashes the header that holds the signature's size, so a different name alone changes the bytes.
 #
-# For each stage it prints the phase reached, the peak RSS and the wall time. Afterwards, informational and not part
-# of the verdict: stage one and stage two each build every samples/iyi/*.iyi (the same basename per sample), and the
-# script reports which samples stage one builds and whether stage two's executable is byte-identical to stage one's
-# (IYI_FP_SAMPLES=0 skips this).
+# For each stage it prints the phase reached, the peak memory (RSS; on Windows the peak working set, from
+# bench/lib/peak_working_set.ps1) and the wall time. Afterwards, informational and not part of the verdict: stage one
+# and stage two each build every samples/iyi/*.iyi (the same basename per sample), and the script reports which
+# samples stage one builds and whether stage two's executable is byte-identical to stage one's (IYI_FP_SAMPLES=0 skips
+# this).
 #
 # A self-host gate (bench/selfhost_gates.sh runs it in one shard on each host). It builds and runs executables for the
 # host it runs on: darwin arm64 executables on macOS arm64, static x86_64 ELF executables (--target
-# x86_64-unknown-linux-gnu) on Linux x86_64; every other host reports itself host-limited and exits 0.
+# x86_64-unknown-linux-gnu) on Linux x86_64, PE32+ executables (--target x86_64-pc-windows-msvc) on Windows x86_64;
+# every other host reports itself host-limited and exits 0.
 # Stages two and three are the build of the compile_native root that bench/selfhost_pipeline_exercise.sh makes, and
 # take its memory rule: a host with less than SELFHOST_PIPELINE_ROOT_MIN_GB (12) GB skips them and exits 0. On tmac
 # (16 GB) at 4c919926f the stages peaked at 2.93, 3.54 and 3.58 GiB and the gate took 176 s, the samples included;
 # the project's Macs run it, and GitHub's 7 GB macos-15 skips it. On tasus (Linux x86_64, 13 GB) at c202c79c4 the
 # stages peaked at 3.14, 3.37 and 3.48 GiB in 14, 80 and 84 s, and the gate took 436 s, the proof and samples included.
+# On tssh (Windows x86_64, 10.9 GB, run with SELFHOST_PIPELINE_ROOT_MIN_GB=10) at e469cad44 the stages peaked at 2,774,
+# 3,485 and 4,797 MB working set in 29, 75 and 87 s, and the gate took 459 s, the proof and samples included.
 #
-# The mutation proof (Linux x86_64 only, after a fixed point): the typed pipeline's link
-# (src/compiler/lower/program.iyi) is patched to append the size of the running compiler (/proc/self/exe) to every
-# executable it writes, so a compiler's output depends on which compiler built it, and the three stages are built
-# again from the patched source; the gate's own comparison of stage two and stage three must then report NO FIXED
-# POINT (stage one is 23 MB, stage two 17 MB). darwin has no /proc and runs no proof.
-# While the proof runs, the patched file's backup sits next to it (<file>.fixed-point-proof) and every stage runs as a
-# background job in its own process group, so an interrupt (INT, TERM) stops the stage and restores the source at
-# once. A run that could not restore it (SIGKILL, an out-of-memory kill) leaves the backup, and the next run restores
-# the source from it before anything else.
+# The mutation proof (Linux and Windows x86_64, after a fixed point): the typed pipeline's link
+# (src/compiler/lower/program.iyi) is patched to append the size of the running compiler (Linux: /proc/self/exe;
+# Windows: the file IYI_FP_SELF names, which each stage sets to its compiler's path, as iyi's prelude has no
+# executable path and Program.args drops the program's name) to every executable it writes, so a compiler's output
+# depends on which compiler built it, and the three stages are built again from the patched source; the gate's own
+# comparison of stage two and stage three must then report NO FIXED POINT (stage one and stage two differ in size:
+# 23 and 17 MB on Linux, 12.6 and 14.3 MB on Windows). darwin runs no proof.
+# The patched file's backup is kept next to it (<file>.fixed-point-proof) while the proof runs, and the proof's stages
+# run in the background, so an interrupt (INT, TERM) stops the stage and restores the source at once; a run that
+# could not restore it (SIGKILL, an out-of-memory kill) leaves the backup, and the next run restores it before
+# anything else.
 #
 #   bash bench/selfhost_fixed_point_exercise.sh
 #
 # Environment:
-#   IYI_FP_SRC=<path>    the fixed source path, a symlink to this checkout (default <work>/src)
+#   IYI_FP_SRC=<path>    the fixed source path, a symlink to this checkout (default <work>/src; not on Windows)
 #   IYI_FP_WORK=<dir>    where the stages and samples are written, emptied first and kept (default: a fresh temporary
 #                        directory, removed at exit)
 #   IYI_FP_SAMPLES=0     skip the samples comparison
@@ -54,6 +60,7 @@ export LC_ALL=C
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
 . "$REPO/bench/lib/host.sh" || exit 2
 require_test_host || exit 2
+SELF_SIZE=""
 case "$HOST_ID" in
   darwin-arm64)
     TARGET_ARGS=()
@@ -62,9 +69,15 @@ case "$HOST_ID" in
   linux-x86_64)
     TARGET_ARGS=(--target x86_64-unknown-linux-gnu)
     TIME=(/usr/bin/time -v)
+    SELF_SIZE='File.size("/proc/self/exe")'
     HOST_BYTES="$(awk '/^MemTotal:/ { print $2 * 1024 }' /proc/meminfo)" ;;
+  windows-x86_64)
+    TARGET_ARGS=(--target x86_64-pc-windows-msvc)
+    TIME=()
+    SELF_SIZE='File.size(::Program.env("IYI_FP_SELF") || "")'
+    HOST_BYTES="$(powershell.exe -NoProfile -NonInteractive -Command '(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory' | tr -d '\r\n')" ;;
   *)
-    host_limited "selfhost_fixed_point: stages two and three are darwin arm64 or Linux x86_64 executables; they build and run on those hosts only"
+    host_limited "selfhost_fixed_point: stages two and three are darwin arm64, Linux x86_64 or Windows x86_64 executables; they build and run on those hosts only"
     exit 0 ;;
 esac
 ROOT_MIN_GB="${SELFHOST_PIPELINE_ROOT_MIN_GB:-12}"
@@ -78,14 +91,14 @@ if [ "$HOST_GB" -lt "$ROOT_MIN_GB" ]; then
 fi
 ROOT=src/compiler/tools/compile_native.iyi
 PROOF_FILE=src/compiler/lower/program.iyi
-NAME=iyi-compile-native
+NAME=iyi-compile-native$EXE
 PROOF_BAK="$REPO/$PROOF_FILE.fixed-point-proof"
 
 setup_fail() { echo "selfhost_fixed_point: SETUP FAILURE: $*"; exit 2; }
 
-# The proof's patch: the source line it replaces and the line it writes.
+# The proof's patch: the source line it replaces and the line it writes (SELF_SIZE: the running compiler's size).
 PROOF_OLD='  File.write(temp, String.new(image.executable))'
-PROOF_NEW='  File.write(temp, String.new(image.executable) + File.size("/proc/self/exe").to_s)'
+PROOF_NEW="  File.write(temp, String.new(image.executable) + $SELF_SIZE.to_s)"
 
 # A backup left by a run that was killed before it could restore the source. It is untracked, so it survives a
 # checkout or reset: restore it only while the source still carries the proof's patch, else it is stale.
@@ -100,12 +113,20 @@ if [ -f "$PROOF_BAK" ]; then
 fi
 
 # The running stage (a background job in its own process group) and the proof's patch, both undone at exit whatever
-# the exit.
+# the exit. On Windows the stage's compiler is a grandchild that stopping the job leaves running
+# (bench/lib/peak_working_set.ps1 starts it), so it is stopped by the process id the script records in <log>.pid.
 STAGE_PID=""
+STAGE_LOG=""
 PROOF_ARMED=0
 TEMP_WORK=""
 cleanup() {
-  if [ -n "$STAGE_PID" ]; then kill -TERM -- "-$STAGE_PID" 2>/dev/null; wait "$STAGE_PID" 2>/dev/null; fi
+  if [ -n "$STAGE_PID" ]; then
+    kill -TERM -- "-$STAGE_PID" 2>/dev/null || kill -TERM "$STAGE_PID" 2>/dev/null
+    if [ "$HOST_OS" = windows ] && [ -f "$STAGE_LOG.pid" ]; then
+      taskkill //F //T //PID "$(tr -d '\r\n' <"$STAGE_LOG.pid")" >/dev/null 2>&1
+    fi
+    wait "$STAGE_PID" 2>/dev/null
+  fi
   if [ "$PROOF_ARMED" = 1 ]; then cp "$PROOF_BAK" "$REPO/$PROOF_FILE" && rm -f "$PROOF_BAK"; fi
   if [ -n "$TEMP_WORK" ]; then rm -rf "$TEMP_WORK"; fi
 }
@@ -118,28 +139,56 @@ else
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/iyi-fp.XXXXXX")" || setup_fail "cannot create a temporary directory"
   TEMP_WORK="$WORK"
 fi
-SRC="${IYI_FP_SRC:-$WORK/src}"
-[ -x "$REPO/bin/iyi" ] || setup_fail "$REPO/bin/iyi is not built (make iyi)"
+# The hosted compiler: bin/iyi, or on Windows the binary it runs (bench/lib/peak_working_set.ps1 starts an executable,
+# not a shell script).
+HOSTED="$REPO/bin/iyi"
+[ "$HOST_OS" = windows ] && HOSTED="$REPO/.build/iyi.exe"
+[ -x "$HOSTED" ] || setup_fail "$HOSTED is not built (make iyi)"
 [ -f "$REPO/$ROOT" ] || setup_fail "$REPO/$ROOT is missing"
-if [ -e "$SRC" ] && [ ! -L "$SRC" ]; then
-  setup_fail "$SRC exists and is not a symlink"
+if [ "$HOST_OS" = windows ]; then
+  SRC="$REPO"
+  cd "$SRC" || setup_fail "cannot enter $SRC"
+  export IYI_PATH="$(cygpath -m "$SRC/src")"
+else
+  SRC="${IYI_FP_SRC:-$WORK/src}"
+  if [ -e "$SRC" ] && [ ! -L "$SRC" ]; then
+    setup_fail "$SRC exists and is not a symlink"
+  fi
+  ln -sfn "$REPO" "$SRC" || setup_fail "cannot link $SRC to $REPO"
+  cd "$SRC" || setup_fail "cannot enter $SRC"
+  export IYI_PATH="$SRC/src"
 fi
-ln -sfn "$REPO" "$SRC" || setup_fail "cannot link $SRC to $REPO"
-cd "$SRC" || setup_fail "cannot enter $SRC"
-export IYI_PATH="$SRC/src"
 mkdir -p "$WORK/s1" "$WORK/s2" "$WORK/s3" "$WORK/m1" "$WORK/m2" "$WORK/m3" || setup_fail "cannot create $WORK"
 
 md5_of() { if command -v md5 >/dev/null 2>&1; then md5 -q "$1"; else md5sum "$1" | awk '{print $1}'; fi; }
-# rss_mb TIMELOG / wall_s TIMELOG: from the /usr/bin/time lines at the end of TIMELOG: macOS's `-l` reports bytes and
-# `real` seconds, GNU's `-v` kbytes and an elapsed [h:]m:ss.ss.
+# native PATH: PATH as the compilers take it (a mixed C:/... path on Windows).
+native() { if [ "$HOST_OS" = windows ]; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
+# timed OUT ERR CMD...: runs CMD with its output in OUT and its errors in ERR, and its peak memory and wall time in
+# ERR.time: from /usr/bin/time (written to ERR, copied) or, on Windows, bench/lib/peak_working_set.ps1.
+timed() {
+  local out=$1 err=$2 rc=0
+  shift 2
+  if [ "$HOST_OS" = windows ]; then
+    local exe
+    exe="$(cygpath -w "$1")"; shift
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$REPO/bench/lib/peak_working_set.ps1")" \
+      "$(cygpath -w "$out")" "$(cygpath -w "$err")" "$exe" "$@" >"$err.time" 2>&1 || rc=$?
+  else
+    "${TIME[@]}" "$@" >"$out" 2>"$err" || rc=$?
+    cp "$err" "$err.time"
+  fi
+  return $rc
+}
+# rss_mb TIMELOG / wall_s TIMELOG: from the lines at the end of TIMELOG: macOS's `-l` reports bytes and `real`
+# seconds, GNU's `-v` kbytes and an elapsed [h:]m:ss.ss, bench/lib/peak_working_set.ps1 MB and seconds.
 rss_mb() {
   awk '/maximum resident set size/ { r = int($1 / 1048576) } /Maximum resident set size \(kbytes\):/ { r = int($NF / 1024) }
-    END { print (r == "" ? "?" : r) }' "$1"
+    /^peak working set: / { r = $4 } END { print (r == "" ? "?" : r) }' "$1"
 }
 wall_s() {
   awk '$2 == "real" && $4 == "user" { w = $1 }
     /Elapsed \(wall clock\) time/ { n = split($NF, t, ":"); w = 0; for (i = 1; i <= n; i++) w = w * 60 + t[i] }
-    END { print (w == "" ? "?" : w) }' "$1"
+    /^wall time: / { w = $3 } END { print (w == "" ? "?" : w) }' "$1"
 }
 phase_of() { awk '/^reached:/ { r = $2 } END { print (r == "" ? "none" : r) }' "$1"; }
 
@@ -147,19 +196,22 @@ echo "== selfhost fixed point: $(git -C "$REPO" rev-parse --short HEAD 2>/dev/nu
 echo "   IYI_PATH=$IYI_PATH, work $WORK"
 
 # stage N TOOL [P]: build stage N of the compiler with TOOL (the hosted compiler for stage one) into <work>/<P>N, P
-# being s (the default) for the stages and m for the mutation proof's. The build runs as a background job in its own
-# process group, so a signal reaches the traps at once and the cleanup stops the whole build.
+# being s (the default) for the stages and m for the mutation proof's, with IYI_FP_SELF naming TOOL (the Windows
+# proof's patch reads it). The build runs as a background job in its own process group, so a signal reaches the traps
+# at once and the cleanup stops the build.
 stage() {
   local n=$1 tool=$2 p=${3:-s} rc=0 phase
   local out="$WORK/$p$n/$NAME" log="$WORK/$p$n.log"
+  IYI_FP_SELF="$(native "$tool")"
+  export IYI_FP_SELF
   set -m
   if [ "$n" = 1 ]; then
-    { "${TIME[@]}" "$tool" build -o "$out" "$ROOT" >"$log" 2>&1 & } 2>/dev/null
+    { timed "$WORK/$p$n.out" "$log" "$tool" build -o "$(native "$out")" "$ROOT" & } 2>/dev/null
   else
-    { "${TIME[@]}" "$tool" "$ROOT" -o "$out" ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} --pipeline typed --prelude --probe-phase \
-      >"$WORK/$p$n.probe" 2>"$log" & } 2>/dev/null
+    { timed "$WORK/$p$n.probe" "$log" "$tool" "$ROOT" -o "$(native "$out")" ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} \
+      --pipeline typed --prelude --probe-phase & } 2>/dev/null
   fi
-  STAGE_PID=$!
+  STAGE_PID=$! STAGE_LOG=$log
   set +m
   wait "$STAGE_PID" || rc=$?
   STAGE_PID=""
@@ -169,17 +221,17 @@ stage() {
     phase=$(phase_of "$WORK/$p$n.probe")
   fi
   printf "%s %s: rc=%s phase=%s peak_rss=%s MB time=%s s md5=%s\n" "$([ "$p" = s ] && echo stage || echo "proof stage")" \
-    "$n" "$rc" "$phase" "$(rss_mb "$log")" "$(wall_s "$log")" "$([ -f "$out" ] && md5_of "$out" || echo none)"
+    "$n" "$rc" "$phase" "$(rss_mb "$log.time")" "$(wall_s "$log.time")" "$([ -f "$out" ] && md5_of "$out" || echo none)"
   if [ "$rc" != 0 ] || [ ! -x "$out" ]; then
-    tail -20 "$log"
+    tail -20 "$log" "$WORK/$p$n.out" 2>/dev/null
     setup_fail "$([ "$p" = s ] || echo "proof ")stage $n did not build (log $log)"
   fi
 }
 
-# compare TWO THREE: the gate's verdict on two stages: 0 and FIXED POINT when they are byte-identical, else 1 and NO
-# FIXED POINT with the first differing offsets and the section and symbol diffs.
+# compare TWO THREE: the verdict on two stages: 0 and FIXED POINT when they are byte-identical, else 1 and NO FIXED
+# POINT with the first differing offsets and the section and symbol diffs.
 compare() {
-  local two=$1 three=$2 objdump nm
+  local two=$1 three=$2
   if cmp -s "$two" "$three"; then
     echo "FIXED POINT: stage two and stage three are byte-identical ($(wc -c <"$two" | tr -d ' ') bytes, md5 $(md5_of "$two"))"
     return 0
@@ -198,6 +250,7 @@ compare() {
     [ -x "/opt/homebrew/opt/llvm/bin/$1" ] && { echo "/opt/homebrew/opt/llvm/bin/$1"; return; }
     xcrun -f "$1" 2>/dev/null
   }
+  local objdump nm
   objdump=$(tool_path llvm-objdump); nm=$(tool_path llvm-nm)
   if [ -n "$objdump" ]; then
     echo "  llvm-objdump -h diff (stage two < > stage three):"
@@ -208,7 +261,8 @@ compare() {
   fi
   if [ -n "$nm" ]; then
     echo "  llvm-nm -n diff (stage two < > stage three):"
-    diff <("$nm" -n "$two") <("$nm" -n "$three") | sed 's/^/    /' | head -60
+    diff <("$nm" -n "$two" 2>&1 | sed 's/^.*: no symbols$/no symbols/') \
+      <("$nm" -n "$three" 2>&1 | sed 's/^.*: no symbols$/no symbols/') | sed 's/^/    /' | head -60
     [ "${PIPESTATUS[0]}" = 0 ] && echo "    (identical)"
   else
     echo "  llvm-nm not found: no symbol diff"
@@ -216,14 +270,14 @@ compare() {
   return 1
 }
 
-stage 1 "$REPO/bin/iyi"
+stage 1 "$HOSTED"
 stage 2 "$WORK/s1/$NAME"
 stage 3 "$WORK/s2/$NAME"
 
 verdict=0
 compare "$WORK/s2/$NAME" "$WORK/s3/$NAME" || verdict=1
 
-if [ "$verdict" = 0 ] && [ "$HOST_ID" = linux-x86_64 ] && [ "${IYI_FP_PROOF:-1}" != 0 ]; then
+if [ "$verdict" = 0 ] && [ -n "$SELF_SIZE" ] && [ "${IYI_FP_PROOF:-1}" != 0 ]; then
   echo "== mutation proof: every executable the compiler writes ends with the running compiler's size"
   old=$PROOF_OLD
   new=$PROOF_NEW
@@ -233,7 +287,7 @@ if [ "$verdict" = 0 ] && [ "$HOST_ID" = linux-x86_64 ] && [ "${IYI_FP_PROOF:-1}"
   patched="${text/"$old"/"$new"}"
   [ "$patched" != "$text" ] || setup_fail "PATCH CHANGED NOTHING: the proof's line is not in $PROOF_FILE"
   printf '%s\n' "$patched" >"$REPO/$PROOF_FILE" || setup_fail "cannot patch $PROOF_FILE"
-  stage 1 "$REPO/bin/iyi" m
+  stage 1 "$HOSTED" m
   stage 2 "$WORK/m1/$NAME" m
   stage 3 "$WORK/m2/$NAME" m
   cp "$PROOF_BAK" "$REPO/$PROOF_FILE" && rm -f "$PROOF_BAK" && PROOF_ARMED=0 || setup_fail "cannot restore $PROOF_FILE from $PROOF_BAK"
@@ -256,14 +310,14 @@ if [ "${IYI_FP_SAMPLES:-1}" != 0 ]; then
     n=$(basename "$f" .iyi)
     for s in 1 2; do
       mkdir -p "$WORK/samples/s$s"
-      "$WORK/s$s/$NAME" "$f" -o "$WORK/samples/s$s/$n" ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} --pipeline typed --prelude \
-        --probe-phase \
+      "$WORK/s$s/$NAME" "$f" -o "$(native "$WORK/samples/s$s/$n$EXE")" ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} --pipeline typed \
+        --prelude --probe-phase \
         >"$WORK/samples/s$s/$n.probe" 2>"$WORK/samples/s$s/$n.err"
     done
     p1=$(phase_of "$WORK/samples/s1/$n.probe") p2=$(phase_of "$WORK/samples/s2/$n.probe")
-    if [ -f "$WORK/samples/s1/$n" ]; then
+    if [ -f "$WORK/samples/s1/$n$EXE" ]; then
       built=$((built + 1))
-      if cmp -s "$WORK/samples/s1/$n" "$WORK/samples/s2/$n"; then
+      if cmp -s "$WORK/samples/s1/$n$EXE" "$WORK/samples/s2/$n$EXE"; then
         same=$((same + 1)); echo "  $n: byte-identical (phase $p1)"
       else
         differ="$differ $n"; echo "  $n: DIFFERS (stage one phase $p1, stage two phase $p2)"

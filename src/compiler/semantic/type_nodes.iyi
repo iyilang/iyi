@@ -545,7 +545,10 @@ pub def visit_type_of(visitor : TypeNodeHost, node : TypeOf) : Bool
   saved.each do |name, t|
     visitor.vars[name] = t
   end
-  return false unless complete
+  # Hosted binds the typeof to its expressions, so in a branch the type filters left unreachable one that depends
+  # on the narrowed-out variable adds nothing and the typeof has the others' type: `[t.v, i]` expands to
+  # `Array(typeof(t.v, i))`, an Array(Int32). With none typed it has no type.
+  return false if types.empty? || !(complete || visitor.dead?)
   merged = visitor.program.type_merge(types)
   # Inside type arguments typeof denotes the merged type, not its metaclass
   # (hosted TypeOf#map_type in semantic/bindings.cr).

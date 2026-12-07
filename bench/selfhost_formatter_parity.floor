@@ -7,6 +7,7 @@ bench/fixtures/bodies_capture_wildcard.iyi
 bench/fixtures/bodies_const_owner_lib.iyi
 bench/fixtures/bodies_cycle_helper.iyi
 bench/fixtures/bodies_dead_block.iyi
+bench/fixtures/bodies_dead_first_case.iyi
 bench/fixtures/bodies_dead_first_error.iyi
 bench/fixtures/bodies_dead_first_widen.iyi
 bench/fixtures/bodies_dead_isa_jump.iyi
@@ -15,9 +16,15 @@ bench/fixtures/bodies_dead_refuse_after_call.iyi
 bench/fixtures/bodies_dead_refuse_after_yield.iyi
 bench/fixtures/bodies_dead_refuse_block.iyi
 bench/fixtures/bodies_dead_refuse_captured.iyi
+bench/fixtures/bodies_dead_refuse_else.iyi
+bench/fixtures/bodies_dead_refuse_if.iyi
+bench/fixtures/bodies_dead_refuse_infer.iyi
+bench/fixtures/bodies_dead_refuse_literal.iyi
 bench/fixtures/bodies_dead_refuse_output.iyi
 bench/fixtures/bodies_dead_refuse_proc.iyi
+bench/fixtures/bodies_dead_refuse_tail.iyi
 bench/fixtures/bodies_dead_return_tail.iyi
+bench/fixtures/bodies_dead_typed_literals.iyi
 bench/fixtures/bodies_dead_untyped_literals.iyi
 bench/fixtures/bodies_digest_leaf_bad.iyi
 bench/fixtures/bodies_digest_reach_helper.iyi

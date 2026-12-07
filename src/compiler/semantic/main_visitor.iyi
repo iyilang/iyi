@@ -676,11 +676,12 @@ pub class MainVisitor < TypeNodeHost
   property in_type_args : Int32 = 0
   # The depth of branches being typed that the type filters left unreachable (a branch whose condition narrowed a
   # variable to nothing). The hosted pass types them too, with what depends on the narrowed variable left without a
-  # type, and never reports that: an untyped node there is no error. So nothing in them raises or is recorded.
+  # type, and never reports that: an untyped node there is no error.
   property dead_depth : Int32 = 0
-  # The refusals an unreachable branch met (node and message), in order. A block written in a narrowed-out branch
-  # and the callee flow after it are typed as unreachable, but hosted types them all the same: a refusal met there
-  # (`i.nope` on a typed `i`) is still the program's, so the code that marked them dead surfaces what they met.
+  # The refusals an unreachable branch met (node and message), in order. Hosted types that branch all the same: a
+  # refusal met there on typed values (`1.nope`, `i.nope` on a typed `i`) is still the program's, so the code that
+  # marked the branch dead (an `if`, the tail after it, a block, a proc literal, the callee flow after a yield or
+  # call that bound nothing) surfaces what it met when the branch ends.
   @dead_refusal_nodes = [] of ASTNode
   @dead_refusal_messages = [] of String
   # The count of `@dead_refusal_nodes` when the def body being typed went dead after a yield or call that bound
@@ -975,6 +976,11 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Whether the branch being typed is one the type filters left unreachable.
+  def dead? : Bool
+    @dead_depth > 0
+  end
+
   # The reason a node could not be typed. Total mode records it and returns
   # false, so a visit can end with `return untyped(node, "...")`. An unreachable
   # branch records nothing: what it cannot type is not a refusal.
@@ -986,7 +992,7 @@ pub class MainVisitor < TypeNodeHost
 
   # A construct the port refuses. Strict mode raises the message (the program's
   # error, as before); total mode records it on the node. An unreachable branch
-  # answers false and records nothing.
+  # answers false and keeps it for the code that marked the branch dead to surface.
   def refuse(node : ASTNode, message : String) : Bool
     if @dead_depth > 0
       @untyped_reasons[node] = message
@@ -3644,6 +3650,7 @@ pub class MainVisitor < TypeNodeHost
       # this list is typed as an unreachable branch is.
       @flow_dead = false
       dead_here = false
+      dead_mark = 0
       # Hosted flatten_collect (cleanup_transformer.cr 308-321): the cleanup stops at a
       # `break`, `next`, `return` or NoReturn expression, and never walks what follows.
       cut_here = false
@@ -3654,6 +3661,7 @@ pub class MainVisitor < TypeNodeHost
       settle_from = declared_settle_index(node)
       log_mark = @declared_log.size
       settle : DeclaredSettle? = nil
+      settle_dead_mark = 0
       while true
         while i < node.expressions.size
           if i == settle_from && settle.nil?
@@ -3664,10 +3672,12 @@ pub class MainVisitor < TypeNodeHost
             @speculation.depth = @speculation.depth + 1
             @settle_depth = @settle_depth + 1
             @own_settle_depth = @own_settle_depth + 1
+            settle_dead_mark = @dead_refusal_nodes.size
           end
           if @flow_dead && !dead_here
             @dead_depth = @dead_depth + 1
             dead_here = true
+            dead_mark = @dead_refusal_nodes.size
           end
           if i > 0 && !cut_here
             ended = node.expressions[i - 1]
@@ -3718,6 +3728,10 @@ pub class MainVisitor < TypeNodeHost
           # flow holds, and makes its writes again (DefInstance#redo), or types its clone again (reusable_clone).
           discard_loop_pass(pass.entry_mark, pass.refusal_mark)
           undo_settle_writes(pass.undo_mark)
+          # What the thrown-away pass met while unreachable is met again by the next pass.
+          while @dead_refusal_nodes.size > settle_dead_mark
+            @dead_refusal_nodes.pop
+          end
           @vars = pass.vars.dup
           @untyped_locals = pass.untyped.dup
           @unreachable = pass.unreachable
@@ -3771,7 +3785,11 @@ pub class MainVisitor < TypeNodeHost
       if unforeseen = declared_widened(log_mark, unforeseen_to)
         refuse(unforeseen.node, "local '#{unforeseen.node.as(TypeDeclaration).var.as(Var).name}' is read as #{unforeseen.flow.as(Type).full_name} before a write the port met only while typing widens it to #{unforeseen.assigned.as(Type).full_name} (hosted types the reads its declaration reaches with every value written to it), not ported")
       end
-      @dead_depth = @dead_depth - 1 if dead_here
+      if dead_here
+        @dead_depth = @dead_depth - 1
+        # Hosted types the dead tail all the same: what it refused on typed values (`1.nope`) is the program's.
+        surface_dead_refusals(dead_mark)
+      end
       @inert_depth = @inert_depth - 1 if cut_here
       @flow_dead = false
       # A dead tail may contain an intentionally untyped narrowed-out read.
@@ -4120,11 +4138,15 @@ pub class MainVisitor < TypeNodeHost
     if truth == 0 && (cond_type = type_of?(node.cond)) && cond_type.nil_type?
       truth = -1
     end
+    then_mark = @dead_refusal_nodes.size
     @dead_depth = @dead_depth + 1 if then_dead
     @inert_depth = @inert_depth + 1 if truth < 0
     node.then.accept(self)
     @inert_depth = @inert_depth - 1 if truth < 0
     @dead_depth = @dead_depth - 1 if then_dead
+    # Hosted types a narrowed-out branch all the same: what it refused on typed values (`1.nope`, a typed
+    # `f.call("s")`) is the program's; what depends on the narrowed-out variable has no type and refused nothing.
+    surface_dead_refusals(then_mark) if then_dead
     then_vars = @vars
     then_untyped = @untyped_locals
     then_type_filters = @type_filters
@@ -4138,11 +4160,13 @@ pub class MainVisitor < TypeNodeHost
     filter_vars(TypeFilters.invert(cond_type_filters))
     else_dead = @narrowed_out
     node.else = splice_def_body(node.else)
+    else_mark = @dead_refusal_nodes.size
     @dead_depth = @dead_depth + 1 if else_dead
     @inert_depth = @inert_depth + 1 if truth > 0
     node.else.accept(self)
     @inert_depth = @inert_depth - 1 if truth > 0
     @dead_depth = @dead_depth - 1 if else_dead
+    surface_dead_refusals(else_mark) if else_dead
     else_vars = @vars
     else_untyped = @untyped_locals
     else_type_filters = @type_filters
@@ -6896,7 +6920,6 @@ pub class MainVisitor < TypeNodeHost
     # callee's dead state starts afresh, so its live returns and refusals stay recorded.
     @dead_depth = 0
     old_flow_dead_mark = @flow_dead_mark
-    callee_refusal_base = @dead_refusal_nodes.size
     @flow_dead_mark = -1
     old_while_break_vars = @while_break_vars
     old_while_next_vars = @while_next_vars
@@ -7236,8 +7259,14 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
-    if block
-      if final_blk_t = child_type(block)
+    if blk = block
+      # A block a narrowed-out branch writes may have no type: its yields bind nothing, also where the callee yields
+      # it from a block of its own (`each { |v| return true if yield v }`), whose flow is not this body's.
+      written_dead = false
+      if owner = @block_owners[blk]?
+        written_dead = owner.dead_depth > 0
+      end
+      if final_blk_t = (written_dead ? type_of?(blk) : child_type(blk))
         if y_nodes = @current_yield_nodes
           y_nodes.each do |ynode|
             set_type(ynode, final_blk_t)
@@ -7280,8 +7309,6 @@ pub class MainVisitor < TypeNodeHost
     @dead_depth = old_dead_depth
     # The flow after a yield or call that bound nothing is typed in hosted all the same: what it refused is the program's.
     surface_dead_refusals(@flow_dead_mark) if @flow_dead_mark >= 0
-    # Its other unreachable branches are its own (hosted narrows them away too): no caller's mark surfaces them.
-    drop_dead_refusals(callee_refusal_base)
     @flow_dead_mark = old_flow_dead_mark
     @while_break_vars = old_while_break_vars
     @while_next_vars = old_while_next_vars
@@ -7390,12 +7417,20 @@ pub class MainVisitor < TypeNodeHost
       i += 1
     end
     block_type = type_block_before_body(blk, input_types, writer_type)
-    return true if block_type.nil?
     anchor : ASTNode = blk
     if s = site
       anchor = s
     elsif c = call_node
       anchor = c
+    end
+    if block_type.nil?
+      # Hosted call.cr 1472-1481: a block a narrowed-out branch left without a type gives its free output nothing
+      # to bind (`[1, 2].map { |i| t.v + i }`), and hosted refuses the call. Elsewhere the body's own refusal stands.
+      if @dead_depth > 0 && @speculation.depth == 0
+        refuse(anchor, "can't infer block return type, try to cast the block body with `as`: `{ value.as(Int32) }` writes down the type the block returns, which nothing else here says")
+        return false
+      end
+      return true
     end
     unless FreeBindings.bind(output, block_type, free, output_bound)
       refuse(anchor, "expected block to return #{output}, not #{block_type.full_name}")
@@ -7475,7 +7510,8 @@ pub class MainVisitor < TypeNodeHost
     @nil_resets = Set(String).new
     @var_declared = Hash(String, DeclaredLocal).new
     @var_owners = Hash(String, LocalStorage).new
-    @untyped_locals = Hash(String, String).new
+    # A block a narrowed-out branch writes reads that branch's narrowed-out and untyped locals as no type, as hosted.
+    @untyped_locals = @dead_depth > 0 ? saved_untyped_locals.dup : Hash(String, String).new
     @while_break_vars = [] of Array(Hash(String, Type))
     @while_next_vars = [] of Array(Hash(String, Type))
     saved_super_barrier = @super_barrier
@@ -9369,7 +9405,12 @@ pub class MainVisitor < TypeNodeHost
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
     ret = declared
-    if bt = inner.merge_jump_values(inner.child_type(body), inner.return_types)
+    body_type = inner.child_type(body)
+    # Hosted binds the literal's def to its body and returns. In a narrowed-out branch a part with no type adds
+    # nothing, and a def left with none is NoReturn (fix_missing_types.cr visit(ProcLiteral)): `->(a : Int32) {
+    # a + t.v }` is a Proc(Int32, NoReturn), which every use of the literal then sees.
+    body_type = @program.no_return_type if body_type.nil? && @dead_depth > 0
+    if bt = inner.merge_jump_values(body_type, inner.return_types)
       if rt = declared
         merged = @program.type_merge(bt, rt)
         if merged != rt
@@ -9385,8 +9426,6 @@ pub class MainVisitor < TypeNodeHost
       note_settle_type(node)
       set_type(node, ProcInstanceType.new(@program, arg_types, final))
     else
-      # A body that depends on an unreachable branch's narrowed-out locals has no type, and nor has the literal.
-      return untyped(node, "the body of the Proc literal was not typed") if @dead_depth > 0
       return refuse(node, "the body of the Proc literal was not typed")
     end
     false

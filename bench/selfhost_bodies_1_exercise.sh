@@ -665,9 +665,6 @@ body_prove prove_mutation "a narrowed-out else branch still refuses what it refu
 body_prove prove_mutation "a narrowed-out branch's typeof has the type of its typed expressions" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   "  return false if types.empty? || !(complete || visitor.dead?)" \
   "  return false if types.empty? || !complete" -- dead_typed_literals_at_expected || status=1
-body_prove prove_mutation "a narrowed-out branch's NoReturn proc body fits its declared return type" "$MAIN_VISITOR" \
-  "        merged = bt.is_a?(NoReturnType) ? rt : @program.type_merge(bt, rt)" \
-  "        merged = @program.type_merge(bt, rt)" -- dead_typed_literals_at_expected || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
   "      if @dead_depth > 0 && @speculation.depth == 0" \
   "      if false" -- dead_refusal_at_expected || status=1

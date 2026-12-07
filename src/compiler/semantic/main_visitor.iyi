@@ -8358,8 +8358,7 @@ pub class MainVisitor < TypeNodeHost
     body_type = @program.no_return_type if body_type.nil? && @dead_depth > 0
     if bt = inner.merge_jump_values(body_type, inner.return_types)
       if rt = declared
-        # NoReturn fits any declared type (hosted ProcLiteral#update: `implements?`).
-        merged = bt.is_a?(NoReturnType) ? rt : @program.type_merge(bt, rt)
+        merged = @program.type_merge(bt, rt)
         if merged != rt
           return refuse(node, "expected Proc to return #{rt.full_name} but it returned #{merged.full_name}")
         end

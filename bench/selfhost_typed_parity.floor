@@ -93,21 +93,21 @@ src/compiler/loader.iyi 79
 src/compiler/lower/abi/aarch64.iyi 11
 src/compiler/lower/asm.iyi 28
 src/compiler/lower/block.iyi 46
-src/compiler/lower/call.iyi 139
+src/compiler/lower/call.iyi 160
 src/compiler/lower/cast.iyi 88
 # file shrank: the file holds 66 nodes and every one matches; this row was 70 while the file held more
 src/compiler/lower/class_var.iyi 71
 src/compiler/lower/closure.iyi 31
 src/compiler/lower/cond.iyi 25
-src/compiler/lower/const.iyi 101
+src/compiler/lower/const.iyi 102
 # file shrank: the file holds 150 nodes and every one matches; this row was 151 while the file held more
-src/compiler/lower/context.iyi 155
+src/compiler/lower/context.iyi 196
 src/compiler/lower/ensure.iyi 43
 src/compiler/lower/fun.iyi 90
 src/compiler/lower/gc_table.iyi 24
 src/compiler/lower/globals.iyi 49
 src/compiler/lower/headed.iyi 16
-src/compiler/lower/helpers.iyi 64
+src/compiler/lower/helpers.iyi 79
 src/compiler/lower/instance_var.iyi 42
 src/compiler/lower/layouts.iyi 30
 src/compiler/lower/locals.iyi 31
@@ -119,7 +119,7 @@ src/compiler/lower/preempt.iyi 75
 # file shrank: the file holds 154 nodes and every one matches; this row was 155 while the file held more
 src/compiler/lower/primitives.iyi 157
 # file shrank: the file holds 47 nodes and every one matches; this row was 48 while the file held more
-src/compiler/lower/proc.iyi 49
+src/compiler/lower/proc.iyi 50
 src/compiler/lower/program.iyi 115
 # file shrank: the file holds 18 nodes and every one matches; this row was 25 while the file held more
 src/compiler/lower/symbols.iyi 18
@@ -213,7 +213,7 @@ src/compiler/semantic/instance_vars.iyi 111
 src/compiler/semantic/lib_call.iyi 54
 src/compiler/semantic/literal_expander.iyi 77
 src/compiler/semantic/macro_bindings.iyi 23
-src/compiler/semantic/main_visitor.iyi 726
+src/compiler/semantic/main_visitor.iyi 741
 src/compiler/semantic/match.iyi 73
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 45

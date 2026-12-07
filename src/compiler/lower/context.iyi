@@ -26,7 +26,7 @@ import compiler/ir/builder::{Builder}
 import compiler/ir/types::{IrType}
 import compiler/lower/typer::{LowerTyper}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/semantic/top_level::{Type}
+import compiler/semantic/top_level::{Const, Type}
 import compiler/lower/type_id::{LowerTypeIds}
 import compiler/semantic/closures::{ClosureFacts, ClosureFrame}
 import compiler/lower/globals::{ConstState, LowerGlobals}
@@ -198,7 +198,7 @@ pub class MarkEvent
   getter mark : Int32
   property window : MarkWindow? = nil
   property const_state : ConstState? = nil
-  property folded : Compiler::Semantic::TopLevel::Const? = nil
+  property folded : Const? = nil
   # A folded constant's read (true) or assignment (false).
   property note : Bool = false
 

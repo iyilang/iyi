@@ -129,7 +129,7 @@ def examples(text, private, public):
     return [line.strip() for line in text.splitlines() if pattern.match(line)]
 
 
-def census(pin, locked, control=None):
+def census(pin, locked, control=None, drop=None):
     upstream = pin_tree(pin)
     locked_specs = {path: entry for path, entry in locked.items()
                     if path.startswith("spec/") and path.endswith(".cr")}
@@ -154,6 +154,10 @@ def census(pin, locked, control=None):
         while marker in texts[control]:
             marker = marker.replace('" do', '_" do')
         texts[control] += "\n" + marker + "\nend\n"
+    if drop is not None:
+        lines = texts[drop].splitlines(keepends=True)
+        first = next(i for i, line in enumerate(lines) if EX.match(line))
+        texts[drop] = "".join(lines[:first] + lines[first + 1:])
     public = {name for text in texts.values() for name, private in helpers(text).items() if not private}
     rows = []
     for path in paths:
@@ -266,13 +270,30 @@ def main():
             control_rows, _, _, _ = census(pin, locked, control=target)
             differences = judgment(compiler_rows(control_rows), ceiling)
             expected = f"ABOVE CEILING: {target}: {ceiling[target]} -> {ceiling[target] + 1}"
-            if differences == [expected]:
-                print("caught: " + expected)
-                return 0
-            print("NOT CAUGHT: the control did not produce exactly its ABOVE CEILING line")
-            for line in differences:
-                print(line)
-            return 1
+            if differences != [expected]:
+                print("NOT CAUGHT: the control did not produce exactly its ABOVE CEILING line")
+                for line in differences:
+                    print(line)
+                return 1
+            print("caught: " + expected)
+            # A removed example has to be reported too, or a ceiling never
+            # comes down: drop one example from a file iyi wrote whole that
+            # holds more than one, so its row stays and has to fall.
+            target = next((path for path, kind, _ in rows
+                           if kind == "iyi-only" and ceiling.get(path, 0) > 1), None)
+            if target is None:
+                print("NOT CAUGHT: no iyi-only compiler-side file has a ceiling above 1")
+                return 1
+            control_rows, _, _, _ = census(pin, locked, drop=target)
+            differences = judgment(compiler_rows(control_rows), ceiling)
+            expected = f"LOWER THE CEILING: {target}: {ceiling[target]} -> {ceiling[target] - 1}"
+            if differences != [expected]:
+                print("NOT CAUGHT: the dropped example did not produce exactly its line")
+                for line in differences:
+                    print(line)
+                return 1
+            print("caught: " + expected)
+            return 0
         for path, kind, count in rows:
             print(f"{path}\t{kind}\t{count}")
         totals = (f"Compiler-side examples: {compiler}\n"

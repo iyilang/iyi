@@ -106,7 +106,7 @@ src/compiler/lower/gc_table.iyi 24
 src/compiler/lower/globals.iyi 49
 src/compiler/lower/headed.iyi 16
 src/compiler/lower/helpers.iyi 64
-src/compiler/lower/instance_var.iyi 42
+src/compiler/lower/instance_var.iyi 44
 src/compiler/lower/layouts.iyi 31
 src/compiler/lower/locals.iyi 31
 src/compiler/lower/lower.iyi 197

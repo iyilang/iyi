@@ -34,9 +34,11 @@ src/compiler/artifact/iyimod.iyi 608
 src/compiler/backend/backend.iyi 7
 src/compiler/backend/llvm/emit.iyi 0
 src/compiler/backend/llvm/import.iyi 0
+src/compiler/backend/llvm/llvm_backend.iyi 0
 src/compiler/backend/llvm/translate.iyi 0
 # file shrank: the file holds 4 declarations and every one agrees; this row was 6 while the file held more
 src/compiler/backend/native.iyi 4
+src/compiler/codegen/codegen.iyi 309
 src/compiler/command/daemon.iyi 133
 src/compiler/command/daemon.iyi@darwin 141
 src/compiler/command/driver.iyi 249
@@ -92,7 +94,7 @@ src/compiler/loader.iyi 93
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
-src/compiler/lower/call.iyi 59
+src/compiler/lower/call.iyi 61
 src/compiler/lower/cast.iyi 49
 # file shrank: the file holds 32 declarations and every one agrees; this row was 36 while the file held more
 src/compiler/lower/class_var.iyi 35
@@ -109,8 +111,8 @@ src/compiler/lower/helpers.iyi 40
 src/compiler/lower/instance_var.iyi 18
 src/compiler/lower/layouts.iyi 18
 src/compiler/lower/locals.iyi 13
-# file shrank: the file holds 62 declarations and every one agrees; this row was 65 while the file held more
-src/compiler/lower/lower.iyi 62
+# file shrank: the file holds 61 declarations and every one agrees; this row was 62 while the file held more
+src/compiler/lower/lower.iyi 61
 src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 15
 src/compiler/lower/preempt.iyi 49
@@ -238,6 +240,7 @@ src/compiler/syntax/token.iyi 285
 src/compiler/syntax/transformer.iyi 112
 src/compiler/syntax/visitor.iyi 335
 src/compiler/tools/bind.iyi 133
+src/compiler/tools/compile.iyi 0
 src/compiler/tools/compile_native.iyi 14
 src/compiler/tools/format.iyi 3
 src/compiler/tools/formatter.iyi 263

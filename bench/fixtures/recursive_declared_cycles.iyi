@@ -1,0 +1,434 @@
+# Defs with a declared return type that reach each other before any of them returns: ten that
+# each call the other nine (c_*), and a ladder of thirty where each calls itself, the next one and
+# the first (l_*). Every recursive call reads the declared Ty+ while the bodies are typed and each
+# body answers Mod, so the port retypes the bodies until the calls read Mod (hosted's bindings carry
+# it to them). Typing them must stay about linear: a retyped def that types its callees from the
+# declared type again, rather than from the type their last pass settled at, takes exponential time
+# (minutes and gigabytes at ladder 30). bench/selfhost_semantic_exercise.sh section 3b bounds it.
+abstract class Ty
+end
+
+class Mod < Ty
+end
+
+def c_0(go : Bool) : Ty
+  if go
+    x1 = c_1(false)
+    x2 = c_2(false)
+    x3 = c_3(false)
+    x4 = c_4(false)
+    x5 = c_5(false)
+    x6 = c_6(false)
+    x7 = c_7(false)
+    x8 = c_8(false)
+    x9 = c_9(false)
+  end
+  Mod.new
+end
+
+def c_1(go : Bool) : Ty
+  if go
+    x0 = c_0(false)
+    x2 = c_2(false)
+    x3 = c_3(false)
+    x4 = c_4(false)
+    x5 = c_5(false)
+    x6 = c_6(false)
+    x7 = c_7(false)
+    x8 = c_8(false)
+    x9 = c_9(false)
+  end
+  Mod.new
+end
+
+def c_2(go : Bool) : Ty
+  if go
+    x0 = c_0(false)
+    x1 = c_1(false)
+    x3 = c_3(false)
+    x4 = c_4(false)
+    x5 = c_5(false)
+    x6 = c_6(false)
+    x7 = c_7(false)
+    x8 = c_8(false)
+    x9 = c_9(false)
+  end
+  Mod.new
+end
+
+def c_3(go : Bool) : Ty
+  if go
+    x0 = c_0(false)
+    x1 = c_1(false)
+    x2 = c_2(false)
+    x4 = c_4(false)
+    x5 = c_5(false)
+    x6 = c_6(false)
+    x7 = c_7(false)
+    x8 = c_8(false)
+    x9 = c_9(false)
+  end
+  Mod.new
+end
+
+def c_4(go : Bool) : Ty
+  if go
+    x0 = c_0(false)
+    x1 = c_1(false)
+    x2 = c_2(false)
+    x3 = c_3(false)
+    x5 = c_5(false)
+    x6 = c_6(false)
+    x7 = c_7(false)
+    x8 = c_8(false)
+    x9 = c_9(false)
+  end
+  Mod.new
+end
+
+def c_5(go : Bool) : Ty
+  if go
+    x0 = c_0(false)
+    x1 = c_1(false)
+    x2 = c_2(false)
+    x3 = c_3(false)
+    x4 = c_4(false)
+    x6 = c_6(false)
+    x7 = c_7(false)
+    x8 = c_8(false)
+    x9 = c_9(false)
+  end
+  Mod.new
+end
+
+def c_6(go : Bool) : Ty
+  if go
+    x0 = c_0(false)
+    x1 = c_1(false)
+    x2 = c_2(false)
+    x3 = c_3(false)
+    x4 = c_4(false)
+    x5 = c_5(false)
+    x7 = c_7(false)
+    x8 = c_8(false)
+    x9 = c_9(false)
+  end
+  Mod.new
+end
+
+def c_7(go : Bool) : Ty
+  if go
+    x0 = c_0(false)
+    x1 = c_1(false)
+    x2 = c_2(false)
+    x3 = c_3(false)
+    x4 = c_4(false)
+    x5 = c_5(false)
+    x6 = c_6(false)
+    x8 = c_8(false)
+    x9 = c_9(false)
+  end
+  Mod.new
+end
+
+def c_8(go : Bool) : Ty
+  if go
+    x0 = c_0(false)
+    x1 = c_1(false)
+    x2 = c_2(false)
+    x3 = c_3(false)
+    x4 = c_4(false)
+    x5 = c_5(false)
+    x6 = c_6(false)
+    x7 = c_7(false)
+    x9 = c_9(false)
+  end
+  Mod.new
+end
+
+def c_9(go : Bool) : Ty
+  if go
+    x0 = c_0(false)
+    x1 = c_1(false)
+    x2 = c_2(false)
+    x3 = c_3(false)
+    x4 = c_4(false)
+    x5 = c_5(false)
+    x6 = c_6(false)
+    x7 = c_7(false)
+    x8 = c_8(false)
+  end
+  Mod.new
+end
+
+def l_0(go : Bool) : Ty
+  if go
+    x = l_0(false)
+    y = l_1(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_1(go : Bool) : Ty
+  if go
+    x = l_1(false)
+    y = l_2(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_2(go : Bool) : Ty
+  if go
+    x = l_2(false)
+    y = l_3(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_3(go : Bool) : Ty
+  if go
+    x = l_3(false)
+    y = l_4(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_4(go : Bool) : Ty
+  if go
+    x = l_4(false)
+    y = l_5(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_5(go : Bool) : Ty
+  if go
+    x = l_5(false)
+    y = l_6(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_6(go : Bool) : Ty
+  if go
+    x = l_6(false)
+    y = l_7(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_7(go : Bool) : Ty
+  if go
+    x = l_7(false)
+    y = l_8(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_8(go : Bool) : Ty
+  if go
+    x = l_8(false)
+    y = l_9(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_9(go : Bool) : Ty
+  if go
+    x = l_9(false)
+    y = l_10(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_10(go : Bool) : Ty
+  if go
+    x = l_10(false)
+    y = l_11(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_11(go : Bool) : Ty
+  if go
+    x = l_11(false)
+    y = l_12(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_12(go : Bool) : Ty
+  if go
+    x = l_12(false)
+    y = l_13(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_13(go : Bool) : Ty
+  if go
+    x = l_13(false)
+    y = l_14(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_14(go : Bool) : Ty
+  if go
+    x = l_14(false)
+    y = l_15(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_15(go : Bool) : Ty
+  if go
+    x = l_15(false)
+    y = l_16(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_16(go : Bool) : Ty
+  if go
+    x = l_16(false)
+    y = l_17(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_17(go : Bool) : Ty
+  if go
+    x = l_17(false)
+    y = l_18(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_18(go : Bool) : Ty
+  if go
+    x = l_18(false)
+    y = l_19(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_19(go : Bool) : Ty
+  if go
+    x = l_19(false)
+    y = l_20(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_20(go : Bool) : Ty
+  if go
+    x = l_20(false)
+    y = l_21(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_21(go : Bool) : Ty
+  if go
+    x = l_21(false)
+    y = l_22(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_22(go : Bool) : Ty
+  if go
+    x = l_22(false)
+    y = l_23(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_23(go : Bool) : Ty
+  if go
+    x = l_23(false)
+    y = l_24(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_24(go : Bool) : Ty
+  if go
+    x = l_24(false)
+    y = l_25(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_25(go : Bool) : Ty
+  if go
+    x = l_25(false)
+    y = l_26(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_26(go : Bool) : Ty
+  if go
+    x = l_26(false)
+    y = l_27(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_27(go : Bool) : Ty
+  if go
+    x = l_27(false)
+    y = l_28(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_28(go : Bool) : Ty
+  if go
+    x = l_28(false)
+    y = l_29(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+def l_29(go : Bool) : Ty
+  if go
+    x = l_29(false)
+    z = l_0(false)
+  end
+  Mod.new
+end
+
+c_0(true)
+l_0(true)

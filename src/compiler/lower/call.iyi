@@ -44,7 +44,8 @@ module compiler/lower/call
 # The AST node is named `Compiler::Syntax::Ast::Call` because this module is itself
 # `compiler/lower/call`, and inside it the name `Call` means this module.
 
-import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, Def, Expressions, FunDef, Generic, InstanceVar, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, StringLiteral, SymbolLiteral, Var, SizeOf, TypeOf}
+import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, ClassVar, Def, Expressions, FunDef, Generic, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, StringLiteral, SymbolLiteral, Var, SizeOf, TypeOf}
+import compiler/types/intersect::{TypeIntersect}
 import compiler/foundation/location::{Location}
 import compiler/ir/function::{Function, Global, TlsModel}
 import compiler/ir/inst::{CallAux, CallConv, Inst}
@@ -107,10 +108,31 @@ pub def folded_size_of?(low : Lowerer, node : SizeOf) : Bool
   !(node.exp.is_a?(TypeOf) || hosted_module || (type.abstract? && type.struct?))
 end
 
+# Whether the analysed types decide a type test: true when the object's type is what the test narrows it to,
+# false when nothing of it is, nil when the value decides (a union, or a virtual type with other subclasses). The
+# object and the tested type must both be typed.
+pub def static_is_a(low : Lowerer, node : IsA) : Bool?
+  obj_t = low.analysed.type_of?(node.obj)
+  const_t = low.analysed.type_of?(node.const)
+  return nil if obj_t.nil? || const_t.nil?
+  ot = TypeIndirection.remove_indirection(obj_t.as(Type))
+  ct = TypeIndirection.remove_indirection(const_t.as(Type))
+  if ct.is_a?(MetaclassType)
+    ct = ct.as(MetaclassType).instance_type
+  end
+  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, ct)
+  return false if filtered.nil?
+  return true if filtered.as(Type).full_name == ot.full_name
+  nil
+end
+
 # A def's body as hosted codegen sees it after cleanup: a macro site or a macro call is its expansion
 # (`transform(ExpandableNode)`, cleanup_transformer.cr:459-464) and a lone expression in a
 # sequence is that expression (`transform(Expressions)`, :311-314). So a def whose
 # `{% if %}` or macro call expands to a literal is inlined at the call (`try_inline_call`, call.cr:559).
+# A type test of a variable that this instance's types decide is the literal it answers
+# (`transform_is_a_or_responds_to`, :2558-2588): `def ==(other : ASTNode); other.is_a?(Nop); end` called with a
+# Path is `false`, inlined, and defines no function.
 pub def inline_body(low : Lowerer, def_node : Def) : ASTNode
   body = def_node.body
   while true
@@ -122,11 +144,19 @@ pub def inline_body(low : Lowerer, def_node : Def) : ASTNode
       body = body.as(Expressions).expressions.first
     elsif body.is_a?(Compiler::Syntax::Ast::Call) && (expanded_call = low.analysed.expansions[body]? || body.as(Compiler::Syntax::Ast::Call).expanded)
       body = expanded_call.as(ASTNode)
+    elsif body.is_a?(IsA) && low.analysed.expansions[body]?.nil? && cleanup_var?(body.as(IsA).obj)
+      decided = static_is_a(low, body.as(IsA))
+      return decided.nil? ? body : BoolLiteral.new(decided.as(Bool))
     else
       return body
     end
   end
   body
+end
+
+# Hosted cleanup `var?`: the objects whose decided type test folds to a bare literal.
+def cleanup_var?(node : ASTNode) : Bool
+  node.is_a?(Var) || node.is_a?(InstanceVar) || node.is_a?(ClassVar) || node.is_a?(Compiler::Syntax::Ast::Global)
 end
 
 def call_args(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Array(ASTNode)

@@ -989,7 +989,9 @@ pub def match_any_type_id(low : Lowerer, type : Type, tid : Value) : Value
 end
 
 private def match_any_type_id_with_function(low : Lowerer, type : Type, tid : Value) : Value
-  name = "~match<#{type.full_name}>"
+  # Hosted `"~match<#{type.llvm_name}>"`: the codegen spelling keeps a generic argument's `+`
+  # (`(Array(ASTNode+) | Nil)`), which `full_name` drops.
+  name = "~match<#{TypeRenderer.render(type, codegen: true)}>"
   existing = low.module.get_function?(name)
   fn : Function? = existing
   if fn.nil?

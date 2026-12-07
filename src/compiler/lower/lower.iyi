@@ -47,7 +47,7 @@ import compiler/lower/helpers::{abi_name, int1, llvm_nil, load_aligned, store_al
 import compiler/lower/cond::{cond_bool, nil_condition?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/pending::{refuse_port, pending_visit_node}
-import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?}
+import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, static_is_a}
 import compiler/lower/block::{branch_to_phi, lower_yield}
 import compiler/lower/ensure::{lower_exception_handler, execute_ensures_until, set_ensure_exception_handler}
 import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done}
@@ -1433,24 +1433,6 @@ def codegen_folded_branch(low : Lowerer, node : ASTNode, branch : ASTNode) : Nil
   else
     low.last = upcast(low, value, b, m)
   end
-end
-
-# Whether the analysed types decide a type test: true when the object's type is what the test narrows it to,
-# false when nothing of it is, nil when the value decides (a union, or a virtual type with other subclasses). The
-# object and the tested type must both be typed.
-pub def static_is_a(low : Lowerer, node : IsA) : Bool?
-  obj_t = low.analysed.type_of?(node.obj)
-  const_t = low.analysed.type_of?(node.const)
-  return nil if obj_t.nil? || const_t.nil?
-  ot = TypeIndirection.remove_indirection(obj_t.as(Type))
-  ct = TypeIndirection.remove_indirection(const_t.as(Type))
-  if ct.is_a?(MetaclassType)
-    ct = ct.as(MetaclassType).instance_type
-  end
-  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, ct)
-  return false if filtered.nil?
-  return true if filtered.as(Type).full_name == ot.full_name
-  nil
 end
 
 # An `if`'s condition as hosted transform(If) reads it (cleanup_transformer.cr:2481-2505): a lone parenthesized

@@ -86,7 +86,9 @@ passed=0
 # instance does not have. Its functions are checked in section 2c5.
 # lower_macro_type_generic: the port types a class's family with a generic instance below it as a union, not as the
 # hosted virtual type (NEEDS.md, lowering core).
-KNOWN_DIVERGED="lower_name_pointer_union lower_abstract_def_implemented lower_name_splat_owner lower_macro_type_generic"
+# lower_recursive_declared_flow differs in one metaclass type id only (NEEDS.md, lowering core: a proc's instance
+# shifts `Holder(Bool).class`, fixed on class-order-generic); 2c2b still holds its 21 functions.
+KNOWN_DIVERGED="lower_name_pointer_union lower_abstract_def_implemented lower_name_splat_owner lower_macro_type_generic lower_recursive_declared_flow"
 
 # A failed compiler or missing oracle module must count as a divergence. Keep
 # the same counter path in this direct negative control and the fixture loop.
@@ -452,6 +454,85 @@ if and_effect_check; then
 else
   echo "FAIL: and effect fixture differs from hosted"
   awk 'NR<=12' "$WORK/and-effect.err" "$WORK/and-effect.out" "$WORK/and-effect.build.log"
+  status=1
+fi
+
+# The shapes below came from comparing the compile_native module with hosted's, function name by function name.
+# Each fixture's module must be hosted's, function by function: a wrong return type or spelling is a missing function.
+# With a third word `functions`, only the functions are held: section 2 holds that fixture's module by KNOWN_DIVERGED.
+hosted_names_check() { # hosted_names_check TAG FIXTURE [functions]
+  "$IYI" build -o "$WORK_NATIVE/port-$1$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/$1.build.log" 2>&1 || { cat "$WORK/$1.build.log"; return 2; }
+  "$WORK/port-$1$EXE" lower "$REPO_NATIVE/bench/fixtures/$2.iyi" "$WORK_NATIVE/$2.oracle.ll" > "$WORK/$1.out" 2> "$WORK/$1.err" || { cat "$WORK/$1.err"; return 2; }
+  awk -v only="${3:-}" '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] - c[2] == b[2] - 1 && a[2] - c[2] > 0 && (only == "functions" || c[2] == 1)) }' "$WORK/$1.out"
+}
+recursive_declared_check() { hosted_names_check recursive-declared lower_recursive_declared_return; }
+recursive_flow_check() { hosted_names_check recursive-flow lower_recursive_declared_flow functions; }
+recursive_untyped_check() { hosted_names_check recursive-untyped lower_recursive_untyped_return; }
+proc_union_name_check() { hosted_names_check proc-union-name lower_proc_union_name; }
+match_generic_arg_check() { hosted_names_check match-generic-arg lower_match_generic_virtual_arg; }
+inline_decided_check() { hosted_names_check inline-decided lower_inline_decided_is_a; }
+echo "== 2c2b. Hosted's return types and names: recursive declared defs, a proc literal, a ~match, a decided type test"
+if recursive_declared_check; then
+  echo "  lower_recursive_declared_return: parse_if and parse_after are :If, depth stays at the declared Node+"
+  prove_mutation "a recursive call keeps the declared type after the body is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '            if recursive_frame.answers.any? { |read| read.full_name != answered.full_name }' \
+    '            if false' -- recursive_declared_check || status=1
+  prove_mutation "a declared def reached again reads its cached declared type and is not retyped" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '              answer = recursive_answer(frame, k, instance)' \
+    '              answer = nil' -- recursive_declared_check || status=1
+else
+  echo "FAIL: recursive declared return fixture differs from hosted"
+  awk 'NR<=12' "$WORK/recursive-declared.err" "$WORK/recursive-declared.out" "$WORK/recursive-declared.build.log"
+  status=1
+fi
+if recursive_flow_check; then
+  echo "  lower_recursive_declared_flow: every function as hosted (first:Mod, maybe:(Mod | Nil), ping/pong/via_proc:Mod+, late:Mod, pass and walk per instance, Leaf#depth:Mod2, Node+#depth:Mod+)"
+  prove_mutation "a recursive call reads the declared type although the body has returned" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      if rts = frame.returns' \
+    '      if (rts = frame.returns) && false' -- recursive_flow_check || status=1
+else
+  echo "FAIL: recursive declared flow fixture's functions differ from hosted"
+  awk 'NR<=12' "$WORK/recursive-flow.err" "$WORK/recursive-flow.out" "$WORK/recursive-flow.build.log"
+  status=1
+fi
+if recursive_untyped_check; then
+  echo "  lower_recursive_untyped_return: bound:(Err | Ty+), union:(A | Err), from the declared type of an untypeable body"
+  prove_mutation "a call that read the values returned so far keeps them although the body settles at its declared type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        elsif recursive_frame.answers.any? { |read| read.full_name != contract.full_name }' \
+    '        elsif false' -- recursive_untyped_check || status=1
+else
+  echo "FAIL: recursive untyped return fixture differs from hosted"
+  awk 'NR<=12' "$WORK/recursive-untyped.err" "$WORK/recursive-untyped.out" "$WORK/recursive-untyped.build.log"
+  status=1
+fi
+if proc_union_name_check; then
+  echo "  lower_proc_union_name: ~procProc(Path, (Node | Nil)), as hosted Type#to_s spells it"
+  prove_mutation "a proc literal is named by its IR spelling" "$REPO/src/compiler/lower/proc.iyi" \
+    '  rest = symbol_text(TypeRenderer.render(proc_type)) + "^" + symbol_text(relative_filename(loc.filename)) + ":" + loc.expanded_line.to_s' \
+    '  rest = symbol_text(proc_type.full_name) + "^" + symbol_text(relative_filename(loc.filename)) + ":" + loc.expanded_line.to_s' -- proc_union_name_check || status=1
+else
+  echo "FAIL: proc union name fixture differs from hosted"
+  awk 'NR<=12' "$WORK/proc-union-name.err" "$WORK/proc-union-name.out" "$WORK/proc-union-name.build.log"
+  status=1
+fi
+if match_generic_arg_check; then
+  echo "  lower_match_generic_virtual_arg: ~match<(Box(Node+) | Nil)>, as hosted llvm_name spells it"
+  prove_mutation "a ~match name drops a generic argument's +" "$REPO/src/compiler/lower/cast.iyi" \
+    '  name = "~match<#{TypeRenderer.render(type, codegen: true)}>"' \
+    '  name = "~match<#{type.full_name}>"' -- match_generic_arg_check || status=1
+else
+  echo "FAIL: ~match generic argument fixture differs from hosted"
+  awk 'NR<=12' "$WORK/match-generic-arg.err" "$WORK/match-generic-arg.out" "$WORK/match-generic-arg.build.log"
+  status=1
+fi
+if inline_decided_check; then
+  echo "  lower_inline_decided_is_a: same?<Path> and same?<Nop> are inlined, same?<Node+> is a function"
+  prove_mutation "a decided type test body is not inlined" "$REPO/src/compiler/lower/call.iyi" \
+    '    elsif body.is_a?(IsA) && low.analysed.expansions[body]?.nil? && cleanup_var?(body.as(IsA).obj)' \
+    '    elsif false' -- inline_decided_check || status=1
+else
+  echo "FAIL: decided type test fixture differs from hosted"
+  awk 'NR<=12' "$WORK/inline-decided.err" "$WORK/inline-decided.out" "$WORK/inline-decided.build.log"
   status=1
 fi
 

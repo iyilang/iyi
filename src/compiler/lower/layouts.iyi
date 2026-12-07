@@ -71,9 +71,9 @@ pub def has_inner_pointers?(type : Type) : Bool
     return has_inner_pointers?(type.as(TypeDefType).typedef)
   end
   if type.is_a?(VirtualType)
-    # A virtual struct (`SB+` from `SG(Int32) | SA`) holds a pointer when one of its subtypes does.
-    return true unless type.struct?
-    return type.as(VirtualType).hosted_subtypes.any? { |t| has_inner_pointers?(t) }
+    # A virtual class is a reference; a virtual struct (`SB+` from `SG(Int32) | SA`) holds a pointer when one of its
+    # subtypes does.
+    return !type.struct? || type.as(VirtualType).hosted_subtypes.any? { |t| has_inner_pointers?(t) }
   end
   if type.is_a?(NonGenericClassType)
     return true unless type.struct?
@@ -81,8 +81,7 @@ pub def has_inner_pointers?(type : Type) : Bool
   end
   if type.is_a?(GenericClassInstanceType)
     # Hosted InstanceVarContainer: a generic struct instance (`SG(Int32)`) is searched by its instance variables.
-    return true unless type.struct?
-    return instance_vars_have_inner_pointers?(type.as(GenericClassInstanceType).all_instance_vars)
+    return !type.struct? || instance_vars_have_inner_pointers?(type.as(GenericClassInstanceType).all_instance_vars)
   end
   true
 end

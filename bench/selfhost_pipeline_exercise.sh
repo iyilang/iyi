@@ -2129,8 +2129,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     -- prelude_mutation pipeline_generic_merge_narrow || status=1
   # SB+'s layout asks each subtype whether it holds a pointer; refused, the virtual struct cannot be laid out.
   prove_mutation "has_inner_pointers? of a virtual struct is refused" "$REPO/src/compiler/lower/layouts.iyi" \
-    '    return type.as(VirtualType).hosted_subtypes.any? { |t| has_inner_pointers?(t) }' \
-    '    raise "BUG: has_inner_pointers? of a virtual struct is not ported"' \
+    '    return !type.struct? || type.as(VirtualType).hosted_subtypes.any? { |t| has_inner_pointers?(t) }' \
+    $'    raise "BUG: has_inner_pointers? of a virtual struct is not ported" if type.struct?\n    return true' \
     -- prelude_mutation pipeline_virtual_generic_struct || status=1
   # SB+ stands for the union of its concrete types (hosted VirtualType#remove_indirection), which stores SG(Int32) and
   # SA and matches their ids; left virtual, a struct value has no virtual slot to go to.

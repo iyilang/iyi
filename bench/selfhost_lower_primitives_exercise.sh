@@ -358,15 +358,15 @@ if [ ! -f "$WORK/alloc_mut_built" ]; then echo "  NOT PROVEN: fallback-to-other-
 # which answers pointerful, and a generic struct instance answers by its instance variables, not pointerful as a class.
 rm -f "$WORK/alloc_mut_built"
 prove_mutation "has_inner_pointers? of a virtual struct asks the generic class too" "$REPO/src/compiler/lower/layouts.iyi" \
-  '    return type.as(VirtualType).hosted_subtypes.any? { |t| has_inner_pointers?(t) }' '    return type.as(VirtualType).subtypes.any? { |t| has_inner_pointers?(t) }' -- program_allocator_check || status=1
+  'type.as(VirtualType).hosted_subtypes.any? { |t| has_inner_pointers?(t) }' 'type.as(VirtualType).subtypes.any? { |t| has_inner_pointers?(t) }' -- program_allocator_check || status=1
 if [ ! -f "$WORK/alloc_mut_built" ]; then echo "  NOT PROVEN: virtual struct subtypes mutant failed to build"; status=1; fi
 rm -f "$WORK/alloc_mut_built"
 prove_mutation "a generic struct instance is pointerful whatever its instance variables" "$REPO/src/compiler/lower/layouts.iyi" \
-  '    return instance_vars_have_inner_pointers?(type.as(GenericClassInstanceType).all_instance_vars)' '    return true' -- program_allocator_check || status=1
+  'instance_vars_have_inner_pointers?(type.as(GenericClassInstanceType).all_instance_vars)' 'true' -- program_allocator_check || status=1
 if [ ! -f "$WORK/alloc_mut_built" ]; then echo "  NOT PROVEN: generic struct instance mutant failed to build"; status=1; fi
 rm -f "$WORK/alloc_mut_built"
 prove_mutation "a virtual struct holds a pointer only when every subtype does" "$REPO/src/compiler/lower/layouts.iyi" \
-  '    return type.as(VirtualType).hosted_subtypes.any? { |t| has_inner_pointers?(t) }' '    return type.as(VirtualType).hosted_subtypes.all? { |t| has_inner_pointers?(t) }' -- program_allocator_check || status=1
+  'type.as(VirtualType).hosted_subtypes.any? { |t| has_inner_pointers?(t) }' 'type.as(VirtualType).hosted_subtypes.all? { |t| has_inner_pointers?(t) }' -- program_allocator_check || status=1
 if [ ! -f "$WORK/alloc_mut_built" ]; then echo "  NOT PROVEN: virtual struct all-subtypes mutant failed to build"; status=1; fi
 # The baseline: the unmutated port must pass the check, or every mutation below is caught for the wrong reason.
 lower_primitives_check || { echo "  baseline: the unmutated primitives do not pass the check"; status=1; }

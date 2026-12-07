@@ -93,7 +93,7 @@ cmp -s "$WORK/expected" "$WORK/hosted.out" && [ ! -s "$WORK/hosted.err" ] || fai
 echo '== 2. Host check'
 case "$HOST_ID" in
   darwin-arm64|linux-x86_64|windows-x86_64) echo "  supported: $HOST_ID" ;;
-  *) host_limited 'stage one cannot build programs on this host; sections 3 to 8 skipped'; exit 0 ;;
+  *) host_limited 'stage one cannot build programs on this host; sections 3 to 7 skipped'; exit 0 ;;
 esac
 
 echo '== 3. Build stage one'
@@ -113,57 +113,32 @@ run_port test --cached test/ > "$WORK/refusal.out" 2>&1 || rc=$?
 cat "$WORK/refusal.out"
 [ "$rc" -eq 1 ] && grep -Fq 'the self-hosted compiler does not run `test --cached` yet' "$WORK/refusal.out" || fail 'stage-one identity'
 
-echo '== 5. Named-test host probe'
-port_runs=1
-if [ "$HOST_ID" = windows-x86_64 ]; then
-  mkdir -p "$WORK/probe"
-  cat > "$WORK/probe/probe.iyi" <<'IYI'
-module probe
-
-test "probe" do
-  assert_eq true, true
-end
-IYI
-  rc=0
-  run_port build "$WORK/probe/probe.iyi" -o "$WORK/probe/probe$EXE" > "$WORK/probe.log" 2>&1 || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    if grep -Fq 'checked * of mixed signedness' "$WORK/probe.log"; then
-      host_limited 'named tests hit the checked multiply refusal; sections 6 and 7 skipped'
-      port_runs=0
-    else
-      cat "$WORK/probe.log"
-      fail 'named-test host probe'
-    fi
-  fi
+echo '== 5. Port run'
+if ! run_port test test/ > "$WORK/port.out" 2> "$WORK/port.err"; then
+  cat "$WORK/port.out" "$WORK/port.err"
+  fail 'port test command'
 fi
-if [ "$port_runs" -eq 1 ]; then
-  echo '  named tests supported'
-  echo '== 6. Port run'
-  if ! run_port test test/ > "$WORK/port.out" 2> "$WORK/port.err"; then
-    cat "$WORK/port.out" "$WORK/port.err"
-    fail 'port test command'
-  fi
-  cat "$WORK/port.out"
-  cmp -s "$WORK/hosted.out" "$WORK/port.out" && [ ! -s "$WORK/port.err" ] || fail 'port summary differs'
+cat "$WORK/port.out"
+cmp -s "$WORK/hosted.out" "$WORK/port.out" && [ ! -s "$WORK/port.err" ] || fail 'port summary differs'
 
-  echo '== 7. Every named case'
-  while IFS= read -r file; do
-    for compiler in hosted port; do
-      if [ "$compiler" = hosted ]; then
-        run_hosted build "$file" -o "$WORK/$compiler$EXE" > "$WORK/$compiler.build" 2>&1
-      else
-        run_port build "$file" -o "$WORK/$compiler$EXE" > "$WORK/$compiler.build" 2>&1
-      fi
-      rc=$?
-      if [ "$rc" -ne 0 ]; then cat "$WORK/$compiler.build"; fail "$compiler could not build $file"; fi
-      env -u IYI_TEST_REPORT -u IYI_TEST_RUN -u TYPE_ID_STREAMS_CHILD \
-        "$WORK/$compiler$EXE" > "$WORK/$compiler.cases" 2> "$WORK/$compiler.err"
-      rc=$?
-      if [ "$rc" -ne 0 ]; then cat "$WORK/$compiler.cases" "$WORK/$compiler.err"; fail "$compiler could not run $file"; fi
-      [ ! -s "$WORK/$compiler.err" ] || { cat "$WORK/$compiler.err"; fail "$compiler wrote to stderr for $file"; }
-    done
-    cmp -s "$WORK/hosted.cases" "$WORK/port.cases" || { diff -u "$WORK/hosted.cases" "$WORK/port.cases"; fail "output differs for $file"; }
-    "$PY" - "$file" "$WORK/hosted.cases" <<'PY' || exit 1
+echo '== 6. Every named case'
+while IFS= read -r file; do
+  for compiler in hosted port; do
+    if [ "$compiler" = hosted ]; then
+      run_hosted build "$file" -o "$WORK/$compiler$EXE" > "$WORK/$compiler.build" 2>&1
+    else
+      run_port build "$file" -o "$WORK/$compiler$EXE" > "$WORK/$compiler.build" 2>&1
+    fi
+    rc=$?
+    if [ "$rc" -ne 0 ]; then cat "$WORK/$compiler.build"; fail "$compiler could not build $file"; fi
+    env -u IYI_TEST_REPORT -u IYI_TEST_RUN -u TYPE_ID_STREAMS_CHILD \
+      "$WORK/$compiler$EXE" > "$WORK/$compiler.cases" 2> "$WORK/$compiler.err"
+    rc=$?
+    if [ "$rc" -ne 0 ]; then cat "$WORK/$compiler.cases" "$WORK/$compiler.err"; fail "$compiler could not run $file"; fi
+    [ ! -s "$WORK/$compiler.err" ] || { cat "$WORK/$compiler.err"; fail "$compiler wrote to stderr for $file"; }
+  done
+  cmp -s "$WORK/hosted.cases" "$WORK/port.cases" || { diff -u "$WORK/hosted.cases" "$WORK/port.cases"; fail "output differs for $file"; }
+  "$PY" - "$file" "$WORK/hosted.cases" <<'PY' || exit 1
 import re
 import sys
 from pathlib import Path
@@ -177,22 +152,17 @@ expected = f"{len(names)} named tests: {len(names)} passed, 0 failed"
 if not lines or lines[-1] != expected:
     sys.exit(f"wrong named-test summary in {sys.argv[1]}")
 PY
-    echo "  $file: identical output"
-    cat "$WORK/hosted.cases"
-  done < "$WORK/files"
-  if tripwire_fired "$WORK/tripwire.log"; then cat "$WORK/tripwire.log"; fail 'port called an external build tool'; fi
-  echo '  port builds did not call external build tools'
-else
-  echo '== 6. Port run skipped on this host'
-  echo '== 7. Per-case parity skipped on this host'
-fi
+  echo "  $file: identical output"
+  cat "$WORK/hosted.cases"
+done < "$WORK/files"
+if tripwire_fired "$WORK/tripwire.log"; then cat "$WORK/tripwire.log"; fail 'port called an external build tool'; fi
+echo '  port builds did not call external build tools'
 
-echo '== 8. Negative controls'
+echo '== 7. Negative controls'
 check_range_mutation() {
   local compiler rc ok_count expected_ok
   expected_ok=$("$PY" -c 'from pathlib import Path; print(sum(line.startswith("test ") for line in Path("test/language/case_equality_test.iyi").read_text(encoding="utf-8").splitlines()) - 1)') || return 2
   for compiler in hosted port; do
-    [ "$compiler" != port ] || [ "$port_runs" -eq 1 ] || continue
     rc=0
     if [ "$compiler" = hosted ]; then
       run_hosted test test/language/case_equality_test.iyi > "$WORK/mutant.out" 2> "$WORK/mutant.err" || rc=$?

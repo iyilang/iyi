@@ -1991,7 +1991,7 @@ if [ "$prelude_ids_baseline" -eq 1 ]; then
   # kind by kind (every fun, then every instance variable), the concurrency lib's Void* comes before hash.iyi's
   # Pointer(Int32), and every later pointer id and Pointer(Int32).class move.
   prove_mutation "the declarations' written types are not resolved in source order" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    @type_declaration_sites << TypeDeclarationSite.new(owner, @current_imports, types, result)' \
+    '    @type_declaration_sites << site' \
     '    nil' \
     -- prelude_ids_mutation || status=1
   # `.class` on a named tuple is the metaclass of its instance (hosted scope.metaclass): typed as a module type's only,

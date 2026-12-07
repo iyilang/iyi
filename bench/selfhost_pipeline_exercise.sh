@@ -1676,10 +1676,11 @@ if [ "$prelude_ids_baseline" -eq 1 ]; then
   fi
 fi
 # Class and the metaclasses of generic instances (pipeline_class_metaclass: `==`, is_a? of a metaclass and of an
-# uninstantiated generic, method calls on Class itself) and the ids of generic instances made in hosted's declaration
-# order (pipeline_generic_ids: aliases, `uninitialized`, prelude instances the program alone names). Each prints what
-# hosted's prints; its header says why.
-PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids"
+# uninstantiated generic, Class and virtual metaclasses as Object and Value, method calls on Class itself, Class's id),
+# the ids of generic instances made in hosted's declaration order (pipeline_generic_ids: aliases, `uninitialized`,
+# prelude instances the program alone names), and matches against an uninstantiated generic class (pipeline_generic_match:
+# `as?`, `when`, a restricted def; the ids they number). Each prints what hosted's prints; its header says why.
+PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -1953,8 +1954,8 @@ if [ "$decl_baseline" -eq 1 ]; then
     '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, ct.is_a?(MetaclassType) ? ct.as(MetaclassType).instance_type : ct)' \
     -- decl_mutation lower_metaclass_is_a 117 || status=1
   prove_mutation "is_a? with a metaclass restriction is lowered as its instance type" "$REPO/src/compiler/lower/lower.iyi" \
-    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, restriction)' \
-    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, restriction.is_a?(MetaclassType) ? restriction.as(MetaclassType).instance_type : restriction)' \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, const_t.as(Type))' \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, const_t.is_a?(MetaclassType) ? const_t.as(MetaclassType).instance_type : const_t.as(Type))' \
     -- decl_mutation lower_metaclass_is_a 117 || status=1
   # `self` in a splatted restriction of a macro def copied onto Kid is Base, as outside a splat; read as the copy's
   # owner, the tuple does not match on Kid and the other overload answers (49).
@@ -2062,9 +2063,48 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "an alias a top-level path call names is not made ahead of the declarations" "$TOP_LEVEL_SRC" \
     '        @program.record_top_level_alias(macro_scope.as(AliasType))' '        nil' \
     -- prelude_mutation pipeline_generic_ids || status=1
+  # Anchored on its guard: the same record line also stands in visit(TypeDeclaration) for instance and class variables.
   prove_mutation "an instance variable's uninitialized type is not a declaration site" "$TOP_LEVEL_SRC" \
-    '      @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)' '      nil' \
+    $'    if (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && !@current_type.is_a?(SemanticProgram)\n      @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)' \
+    $'    if (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && !@current_type.is_a?(SemanticProgram)\n      nil' \
     -- prelude_mutation pipeline_generic_ids || status=1
+  # Class is among Value's subclasses: without it Object+.class and Value+.class leave Class out, and
+  # `Class.is_a?(Object.class)` is false.
+  prove_mutation "Class is not among Value's subclasses" "$TOP_LEVEL_SRC" \
+    '    val.register_subclass(klass)' '    nil' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  # A virtual metaclass's parent is its base's superclass's metaclass: without it `Base+.class` is no Object and no
+  # Value, and `Object === k` is false.
+  prove_mutation "a virtual metaclass has no parents" "$REPO/src/compiler/types/intersect.iyi" \
+    '      return [meta.nil? ? t.program.types["Class"] : meta.as(Type)] of Type' '      return [] of Type' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  # A generic class's including types keep its unbound instances: the match numbers GB(T) before Class.
+  prove_mutation "a generic class's including types leave its unbound instances out" "$REPO/src/compiler/types/indirection.iyi" \
+    '    generic.instantiated_types.each { |instance| members << instance }' \
+    '    generic.instantiated_types.each { |instance| members << instance unless TypeQueries.unbound?(instance) }' \
+    -- prelude_mutation pipeline_generic_match || status=1
+  # is_a? and as? filter by the written type; filtered by its including types, GB(T) becomes GB(T)+, which has no ids.
+  prove_mutation "is_a? filters by the restriction's including types" "$REPO/src/compiler/lower/lower.iyi" \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, const_t.as(Type))' \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, TypeIndirection.remove_indirection(const_t.as(Type)))' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  prove_mutation "as? filters by the target's including types" "$REPO/src/compiler/lower/lower.iyi" \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, obj_type, to_raw.as(Type))' \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, obj_type, to_type)' \
+    -- prelude_mutation pipeline_generic_match || status=1
+  # `o.as?(GB)` is a nilable GB laid out and identified as GB's including union: the id numbers that union before
+  # Class; as a nilable reference union it numbers nothing, and laid out as GB itself it is an i1.
+  prove_mutation "a generic class with Nil is a nilable reference union" "$REPO/src/compiler/types/unification.iyi" \
+    ' && !not_nil_t.is_a?(GenericClassType) && ' ' && ' \
+    -- prelude_mutation pipeline_generic_match || status=1
+  prove_mutation "a nilable generic class's id is its generic's" "$REPO/src/compiler/lower/cast.iyi" \
+    'type_id_value(low, TypeIndirection.remove_indirection(rt.as(NilableType).not_nil_type))' \
+    'type_id_value(low, rt.as(NilableType).not_nil_type)' \
+    -- prelude_mutation pipeline_generic_match || status=1
+  prove_mutation "a nilable generic class is laid out as the generic" "$REPO/src/compiler/lower/typer.iyi" \
+    'llvm_type(TypeIndirection.remove_indirection(type.as(NilableType).not_nil_type), wants_size)' \
+    'llvm_type(type.as(NilableType).not_nil_type, wants_size)' \
+    -- prelude_mutation pipeline_generic_match || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the prelude fixture mutations have no passing baseline" >&2
   status=1

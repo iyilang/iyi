@@ -3221,6 +3221,20 @@ pub class SemanticProgram < NonGenericModuleType
 
     @types["String"] = NonGenericClassType.new(self, self, "String", ref)
 
+    # iyi: Class is a metaclass of Object whose superclass is Value, as the hosted program makes it
+    # (program.cr 1551, `MetaclassType.new(self, object, value, "Class")`): the hosted chain prints Object.class
+    # under Class under Value (bench oracle --chain), and a generic instance's metaclass meets Class through
+    # its instance type, Object (type_intersect.cr), so `Box(Int32) == Box(Int32)` takes Class#==. Hosted ClassType
+    # adds it to Value's subclasses, between StaticArray and Struct (force_add_subclass), so Object+.class and
+    # Value+.class hold Class (VirtualMetaclassType#each_concrete_type): `Class.is_a?(Object.class)` is true.
+    klass = MetaclassType.new(self, self, "Class", obj)
+    @types["Class"] = klass
+    klass.superclass = val
+    klass.superclass_display = val.full_name
+    klass.abstract = true
+    klass.parents << val
+    val.register_subclass(klass)
+
     @types["Void"] = VoidType.new(self, self, "Void")
 
     @types["NoReturn"] = NoReturnType.new(self, self, "NoReturn")
@@ -3237,16 +3251,6 @@ pub class SemanticProgram < NonGenericModuleType
     @enum_type = en
     @types["Enum"] = en
 
-    # iyi: Class is a metaclass of Object whose superclass is Value, as the hosted program makes it
-    # (program.cr 1551, `MetaclassType.new(self, object, value, "Class")`): the hosted chain prints Object.class
-    # under Class under Value (bench oracle --chain), and a generic instance's metaclass meets Class through
-    # its instance type, Object (type_intersect.cr), so `Box(Int32) == Box(Int32)` takes Class#==.
-    klass = MetaclassType.new(self, self, "Class", obj)
-    @types["Class"] = klass
-    klass.superclass = val
-    klass.superclass_display = val.full_name
-    klass.abstract = true
-    klass.parents << val
     @types["Array"] = GenericClassType.new(self, self, "Array", ["T"], nil, ref)
     @types["Hash"] = GenericClassType.new(self, self, "Hash", ["K", "V"], nil, ref)
     proc_t = GenericClassType.new(self, self, "Proc", ["T", "R"], 0, val)

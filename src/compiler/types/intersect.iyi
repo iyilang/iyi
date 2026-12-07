@@ -331,6 +331,19 @@ pub class TypeIntersect
       # extends, as the metaclass records them.
       return t.as(MetaclassType).parents
     end
+    if t.is_a?(VirtualMetaclassType)
+      # Hosted VirtualMetaclassType#parents (types.cr 3945-3947): the metaclass of the base's superclass, or Class,
+      # so `Base+.class` meets Object and Value through Reference.class, Class and Value (`c.is_a?(Object)`).
+      base = t.as(VirtualMetaclassType).instance_type.base_type
+      vsc : Type? = nil
+      if base.is_a?(ClassType)
+        vsc = base.as(ClassType).superclass
+      elsif base.is_a?(GenericClassInstanceType)
+        vsc = base.as(GenericClassInstanceType).superclass
+      end
+      meta = metaclass_or_nil(vsc)
+      return [meta.nil? ? t.program.types["Class"] : meta.as(Type)] of Type
+    end
     if t.is_a?(ModuleType)
       return t.as(ModuleType).parents
     end

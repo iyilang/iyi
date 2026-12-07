@@ -16,7 +16,7 @@ module compiler/lower/type_id
 # `type.subclasses` does; the id walk leaves generic instance subclasses out
 # (`subclasses_of`), as the hosted `subclasses_of` does.
 
-import compiler/semantic/top_level::{Type, ClassType, NilType, NonGenericClassType, GenericClassType, TypeDefType}
+import compiler/semantic/top_level::{Type, ClassType, MetaclassType, NilType, NonGenericClassType, GenericClassType, TypeDefType}
 import compiler/types/types::{GenericInstanceType, GenericClassInstanceType, TypeQueries, VirtualType, VirtualMetaclassType}
 import compiler/lower/typer::{primitive_kind}
 
@@ -114,6 +114,9 @@ pub class LowerTypeIds
       put(type, 0, 0)
       return 0
     end
+    # Class, the one metaclass among the subclasses (Value's), is skipped (hosted assign_id_impl(MetaclassType)):
+    # it takes its id when first asked.
+    return 0 if type.is_a?(MetaclassType)
     if primitive_kind(type) != ""
       id = next_id
       put(type, id, id)

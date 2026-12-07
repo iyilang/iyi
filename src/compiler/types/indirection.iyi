@@ -55,9 +55,10 @@ pub class TypeIndirection
 
   # Hosted GenericClassType#including_types (types.cr 2317-2328): the generic's instances, then each subclass, a
   # generic subclass by its own instances and subclasses. An unbound instance (`GB(T)`, a generic subclass's
-  # superclass) holds no value, so it is left out: hosted's match over it compares an id no object has.
+  # superclass) is kept: no object has its id, but hosted's match over the union asks for it, which numbers it then
+  # (`x.is_a?(GB)` numbers GB(T) before Class).
   def self.add_generic_class_including_types(generic : GenericClassType, members : Array(Type)) : Nil
-    generic.instantiated_types.each { |instance| members << instance unless TypeQueries.unbound?(instance) }
+    generic.instantiated_types.each { |instance| members << instance }
     generic.subclasses.each do |subclass|
       if subclass.is_a?(GenericClassType)
         add_generic_class_including_types(subclass.as(GenericClassType), members)

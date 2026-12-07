@@ -6,7 +6,12 @@
 # `is_a?(GB)` stands for GB's instances and subclasses (GenericClassType#including_types); an `if` narrows `o` to the
 # K1 instances (`K1(Int32)+`). A method called on Class itself is named `*Object::` with Class as its self
 # (`Class == Object` is false, `Object == Object` true, `same_as?` calls `own_id` with no receiver), and its `@type` is
-# Class (interpreter.cr 736: `puts Int32.class` prints "Class").
+# Class (interpreter.cr 736: `puts Int32.class` prints "Class"). Class is among Value's subclasses (ClassType adds it), so
+# a value typed Class is an Object.class and a Value.class; a virtual metaclass's parent is its base's superclass's
+# metaclass (VirtualMetaclassType#parents), so `Base+.class` is an Object and a Value, and `Class ===`, `Object ===` on
+# it are true. `o.is_a?(GB)` and `when GB` match GB's including union, unbound GB(T) kept; `o.as?(GB)` is a nilable
+# GB whose id is that union's. Each match numbers what it names on demand, GB(T) and the union before Class, so
+# Class's id and hash print hosted's.
 class Class
   def own_id : Int32
     crystal_type_id
@@ -115,8 +120,58 @@ puts Class.same_as?(Class)
 puts Int32.same_as?(Int32)
 puts Class === Int32
 
-# A metaclass's metaclass is Class. (Class's own id is not printed here: hosted's match for `o.is_a?(GB)` numbers the
-# unbound GB(T), which the port's leaves out; pipeline_generic_ids prints it.)
+# A value typed Class (`Class`, `Int32.class`, a metaclass in a generic def) is an Object.class and a Value.class.
+def object_class?(x) : String
+  x.is_a?(Object.class) ? "oc" : "no"
+end
+
+cls = Class
+puts cls.is_a?(Object.class)
+puts Class.is_a?(Value.class)
+puts Class.is_a?(Reference.class)
+puts Int32.class.is_a?(Object.class)
+puts Object.class.is_a?(Object.class)
+puts object_class?(Int32.class)
+puts object_class?(Class)
+puts object_class?(Box(Int32).class)
+
+# A virtual metaclass (Base+.class) is an Object and a Value, and `===` tests it so.
+k = base(0).class
+puts k.is_a?(Object)
+puts k.is_a?(Value)
+puts k.is_a?(Reference)
+puts Class === k
+puts Object === k
+puts Value === k
+puts Base.class === k
+puts Class === base(1).class
+
+# GB's including union: a def restricted to GB, a `when GB` and `as?(GB)`.
+def gb_or_base(x : GB) : Int32
+  1
+end
+
+def gb_or_base(x : Base) : Int32
+  2
+end
+
+i = 0
+while i < 4
+  o = base(i)
+  puts o.as?(GB).nil?
+  puts gb_or_base(o)
+  case o
+  when GB
+    puts "gb"
+  else
+    puts "else"
+  end
+  i += 1
+end
+
+# A metaclass's metaclass is Class; Class's id and hash are hosted's.
 puts Int32.class.crystal_type_id == Class.crystal_type_id
 puts Box(Int32).class.crystal_type_id == Class.crystal_type_id
 puts Class.crystal_type_id == Object.crystal_type_id
+puts Class.crystal_type_id
+puts Class.hash

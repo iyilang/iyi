@@ -42,9 +42,6 @@
   build there. A `--stub-refused` build's stub writes its message with
   ucrtbase's `_write` on Windows, where there is no `write`.
 
-- **iyi's tests live in `test/`.** The language's own named tests run with
-  `iyi test test/`, including on the self-hosted compiler where supported.
-
 - **The self-hosted compiler runs `iyi test`.** `iyi test [--release]
   [-D NAME]... [--run TEXT] [paths]` finds the test files as the hosted
   command does, builds each with this compiler, runs it, and prints the
@@ -69,20 +66,28 @@
   `bench/selfhost_stage_one_exercise.sh` runs the hosted command and this
   one on the same test files from the same directory and requires the same
   output, errors and exit status, setting aside only the compilers' own
-  diagnostics, backtrace frames and the directory of a panic's site; 12
-  more broken copies are caught there, 17 in all on macOS arm64, and
+  diagnostics, backtrace frames and the directory of a panic's site; 13
+  more broken copies are caught there, and
   `bench/std_process_exercise.sh` holds the joined stream with one more.
   Two differences from the hosted command are kept. It runs several tests
   at once and this runs one. It puts each test in a process group of its
   own, so on Linux and macOS a hung test's own children outlive the kill
-  here, and a signal sent to `iyi test` alone does not reach the test.
-  One limit is Windows's alone. On x86_64 Windows this compiler builds no
-  program that starts a task yet: its lowering refuses a checked `*` of
-  mixed signedness that every task reaches, and a test with a named case
-  starts one. Such a test file does not build there, so the gate runs its
-  walk, report, flag, refusal and deadline checks on Windows with test
-  files that have no named case, and measures the named-case checks on
-  macOS arm64 and Linux x86_64 only.
+  here, and a signal sent to `iyi test` alone does not reach the test
+  (#308, jwaldrip).
+
+- **iyi's own tests start moving from `spec/` into iyi: `test/`.** Five
+  codegen examples (a range arm, pointer equality, two dispatches over
+  generic instances' type ids, and a program that names both streams) are
+  named cases in `test/language/*_test.iyi`, run by `iyi test test/` in
+  the `iyi` job and by `make iyi_test`, which `make test` includes.
+  `test/MOVED.tsv` records each moved example, and `bench/test_ledger.py`
+  fails when a moved case is deleted, renamed or skipped, or when its
+  example is found again anywhere under `spec/`.
+  `bench/selfhost_tests_exercise.sh` runs the tests with the hosted
+  compiler and with stage one on every host and requires each test's
+  output to be the same under both. Four examples of
+  `iyi_case_equality_spec.cr` stay in `spec/`, because stage one refuses
+  them (#309, jwaldrip).
 
 - **The self-hosted compiler runs its optimizer when a build asks for it.**
   The passes of `src/compiler/ir/opt` were reached only by the `iyi-opt`

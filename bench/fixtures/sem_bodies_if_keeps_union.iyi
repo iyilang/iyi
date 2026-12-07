@@ -1,0 +1,111 @@
+# A variable neither branch of an `if` rebinds keeps its type from before the `if` (hosted merge_if_var), so a union
+# of a virtual type and its own subclass, which a negated `&&` filter makes, stays whole after the `if`. A branch that
+# rebinds it (an assignment, a loop, a call with a block, an inner `if` that leaves it otherwise) merges the branches'
+# types, which folds the subclass into the virtual type. Each def answers its parameter as the `if`s left it.
+abstract class Ty
+  def tag : Int32
+    0
+  end
+end
+
+class Meta < Ty
+  def tag : Int32
+    1
+  end
+end
+
+class GMeta < Meta
+  def tag : Int32
+    2
+  end
+end
+
+class Plain < Ty
+  def tag : Int32
+    3
+  end
+end
+
+def ucol_pick(k : Int32) : Ty?
+  if k == 1
+    Meta.new
+  elsif k == 2
+    GMeta.new
+  elsif k == 3
+    Plain.new
+  else
+    nil
+  end
+end
+
+def ucol_fail : NoReturn
+  ucol_fail
+end
+
+def ucol_twice(&)
+  yield 1
+  yield 2
+end
+
+# Only filters touch `t`: it stays the union.
+def ucol_keep(t : Ty?)
+  n = 0
+  n = n + 1 unless t.nil?
+  if st = t
+    n = n + st.tag
+  end
+  t
+end
+
+# The branch assigns `t` a value of the type its filter gave it: a new binding all the same.
+def ucol_assign(t : Ty?)
+  if t.nil?
+    t = nil
+  end
+  t
+end
+
+def ucol_loop(t : Ty?)
+  n = 0
+  unless t.nil?
+    while n < 2
+      n = n + 1
+    end
+  end
+  t
+end
+
+def ucol_block(t : Ty?)
+  n = 0
+  unless t.nil?
+    ucol_twice { |i| n = n + i }
+  end
+  t
+end
+
+# The inner `unless` cannot reach its else branch, so hosted binds `t` anew there, and the outer `if` merges.
+def ucol_early(t : Ty?)
+  unless t.nil?
+    ucol_fail unless t
+  end
+  t
+end
+
+def ucol_and(t : Ty?, k : Int32)
+  if t.is_a?(Meta) && k > 100
+    ucol_fail
+  end
+  t
+end
+
+v = ucol_pick(2)
+if v.is_a?(Meta) && !v.is_a?(GMeta)
+  w = 0
+else
+  keep = ucol_keep(v)
+  assign = ucol_assign(v)
+  loop = ucol_loop(v)
+  block = ucol_block(v)
+  early = ucol_early(v)
+  both = ucol_and(v, 2)
+end

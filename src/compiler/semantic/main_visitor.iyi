@@ -486,6 +486,34 @@ pub class SettleRedo
   end
 end
 
+# One branch of an `if` as hosted's merge_if_var sees it (main_visitor.cr 2491-2510): which variables the branch bound
+# anew. Hosted keeps a MetaVar per binding, and a variable neither branch rebound keeps the one from before the `if`,
+# whatever the branches' filters made of its type, so `x : (A+ | B | Nil)` (B < A, the union an `||` filter or a
+# negated `&&` makes) stays that union where merging the branches' types would fold it into `(A+ | Nil)`. A binding is
+# an assignment, a declaration, an `out`, a merge that does not keep the variable (a nested `if` or loop), and every
+# variable at a loop or at a call with a block (hosted wraps each in a fresh MetaVar there). `start` holds the types the
+# branch's own filter gave its variables.
+pub class RebindFrame
+  getter names : Set(String) = Set(String).new
+  getter start : Hash(String, Type) = Hash(String, Type).new
+  property all : Bool = false
+
+  def rebound?(name : String) : Bool
+    @all || @names.includes?(name)
+  end
+
+  # Whether the branch left *name* bound as its filter bound it: hosted `then_var.same?(before_then_vars[name]?)`.
+  def kept?(name : String, var : Type, cond_var : Type) : Bool
+    return false if rebound?(name)
+    var == (@start[name]? || cond_var)
+  end
+
+  # Whether the branch neither filtered nor rebound *name*: the variable is the one from before the `if`.
+  def untouched?(name : String) : Bool
+    !rebound?(name) && !@start.has_key?(name)
+  end
+end
+
 # Port of src/compiler/iyi/semantic/filters.cr: TypeFilters maps each variable
 # name to its positive (then) and negative (else) TypeFilterSpec.
 pub class TypeFilters
@@ -775,6 +803,8 @@ pub class MainVisitor < TypeNodeHost
   # Assignment types visible from each enclosing handler's ensure.
   property handler_vars : Array(Hash(String, Type)) = [] of Hash(String, Type)
   property handler_writes : Array(Set(String)) = [] of Set(String)
+  # The branches of the `if`s being typed in this def, innermost last (RebindFrame).
+  property rebind_frames : Array(RebindFrame) = [] of RebindFrame
   property handler_inside_ensure : Bool = false
   property handler_inside_defer : Bool = false
   property handler_direct_exit : Bool = false
@@ -795,6 +825,33 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     nil
+  end
+
+  # A new binding of *name*: no enclosing `if` branch keeps the variable it had before.
+  def note_rebind(name : String) : Nil
+    @rebind_frames.each { |frame| frame.names.add(name) }
+    nil
+  end
+
+  # Hosted rebinds every variable at a `while` and at a call with a block (main_visitor.cr 1641-1656, 2570-2576).
+  def note_rebind_all : Nil
+    @rebind_frames.each { |frame| frame.all = true }
+    nil
+  end
+
+  # Opens the rebind frame of a branch, after its filter ran: the variables the condition's filters narrowed there (its
+  # negative filters for the else branch) start at their filtered types.
+  def open_branch_frame(filters : TypeFilters?, negative : Bool) : RebindFrame
+    frame = RebindFrame.new
+    if f = filters
+      (negative ? f.neg : f.pos).each_key do |name|
+        if t = @vars[name]?
+          frame.start[name] = t
+        end
+      end
+    end
+    @rebind_frames << frame
+    frame
   end
 
   def needs_type_filters? : Bool
@@ -2630,11 +2687,14 @@ pub class MainVisitor < TypeNodeHost
   def type_instance_var_initializer(value : ASTNode, owner : ModuleType) : Nil
     old_scope = @scope
     old_vars = @vars
+    old_rebind_frames = @rebind_frames
     @scope = owner.metaclass
     @vars = Hash(String, Type).new
+    @rebind_frames = [] of RebindFrame
     value.accept(self) unless @program.pretyped_initializers.has_key?(value.object_id)
     @scope = old_scope
     @vars = old_vars
+    @rebind_frames = old_rebind_frames
     nil
   end
 
@@ -2806,6 +2866,7 @@ pub class MainVisitor < TypeNodeHost
       # variable's storage type is the union over the body's assignments, kept
       # apart in `def_var_unions` for the lowering.
       @vars[v.name] = val_type
+      note_rebind(v.name)
       handler_assign(v.name, val_type)
       set_type(v, val_type)
       set_type(node, val_type)
@@ -3250,6 +3311,7 @@ pub class MainVisitor < TypeNodeHost
           end
         end
         @vars[v.name] = flow
+        note_rebind(v.name)
         # The declaration node keeps its written type; storage starts at the initializer's type.
         set_type(v, decl_type)
         merge_var_union(v.name, stored) unless stored.is_a?(NoReturnType)
@@ -4039,8 +4101,10 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
-  # Merges @vars after an `if`'s two branches (hosted MainVisitor#merge_if_vars).
-  def merge_if_vars(cond_vars : Hash(String, Type), then_vars : Hash(String, Type), else_vars : Hash(String, Type), then_untyped : Hash(String, String), else_untyped : Hash(String, String), then_unreachable : Bool, else_unreachable : Bool) : Nil
+  # Merges @vars after an `if`'s two branches (hosted MainVisitor#merge_if_vars). A variable both branches kept as
+  # their filters bound it is the one from before the `if` (hosted merge_if_var 2502-2510, RebindFrame); any other
+  # merge is a new binding for the branches around this `if`.
+  def merge_if_vars(cond_vars : Hash(String, Type), then_vars : Hash(String, Type), else_vars : Hash(String, Type), then_untyped : Hash(String, String), else_untyped : Hash(String, String), then_unreachable : Bool, else_unreachable : Bool, then_frame : RebindFrame, else_frame : RebindFrame) : Nil
     merged_vars = Hash(String, Type).new
     merged_untyped = Hash(String, String).new
     keys = [] of String
@@ -4051,6 +4115,7 @@ pub class MainVisitor < TypeNodeHost
       then_var = then_vars[name]?
       else_var = else_vars[name]?
       cond_var = cond_vars[name]?
+      restored = false
       if then_var && else_var
         if then_unreachable && else_unreachable
           merged_vars[name] = merge_flow(then_var, else_var)
@@ -4058,6 +4123,9 @@ pub class MainVisitor < TypeNodeHost
           merged_vars[name] = else_var
         elsif else_unreachable
           merged_vars[name] = then_var
+        elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)
+          merged_vars[name] = cond_var
+          restored = true
         elsif then_var == else_var
           merged_vars[name] = then_var
         else
@@ -4099,6 +4167,9 @@ pub class MainVisitor < TypeNodeHost
             merge_nil_if_read(name)
           end
         end
+      end
+      unless restored || (then_var && else_var && then_frame.untouched?(name) && else_frame.untouched?(name))
+        note_rebind(name)
       end
       unless merged_vars.has_key?(name)
         if reason = (else_unreachable ? then_untyped[name]? : (then_unreachable ? else_untyped[name]? : (then_untyped[name]? || else_untyped[name]?)))
@@ -4218,6 +4289,7 @@ pub class MainVisitor < TypeNodeHost
     @narrowed_out = false
     filter_vars(cond_type_filters)
     then_dead = @narrowed_out
+    then_frame = open_branch_frame(cond_type_filters, false)
     node.then = splice_def_body(node.then)
     # Hosted cleanup_transformer.cr:2481-2537: the branch a condition the cleanup knows never takes is not walked.
     truth = cleanup_truth(node.cond)
@@ -4233,6 +4305,7 @@ pub class MainVisitor < TypeNodeHost
     # Hosted types a narrowed-out branch all the same: what it refused on typed values (`1.nope`, a typed
     # `f.call("s")`) is the program's; what depends on the narrowed-out variable has no type and refused nothing.
     surface_dead_refusals(then_mark) if then_dead
+    @rebind_frames.pop
     then_vars = @vars
     then_untyped = @untyped_locals
     then_type_filters = @type_filters
@@ -4245,6 +4318,7 @@ pub class MainVisitor < TypeNodeHost
     @narrowed_out = false
     filter_vars(TypeFilters.invert(cond_type_filters))
     else_dead = @narrowed_out
+    else_frame = open_branch_frame(cond_type_filters, true)
     node.else = splice_def_body(node.else)
     else_mark = @dead_refusal_nodes.size
     @dead_depth = @dead_depth + 1 if else_dead
@@ -4253,12 +4327,13 @@ pub class MainVisitor < TypeNodeHost
     @inert_depth = @inert_depth - 1 if truth > 0
     @dead_depth = @dead_depth - 1 if else_dead
     surface_dead_refusals(else_mark) if else_dead
+    @rebind_frames.pop
     else_vars = @vars
     else_untyped = @untyped_locals
     else_type_filters = @type_filters
     else_unreachable = @unreachable
 
-    merge_if_vars(cond_vars, then_vars, else_vars, then_untyped, else_untyped, then_unreachable, else_unreachable)
+    merge_if_vars(cond_vars, then_vars, else_vars, then_untyped, else_untyped, then_unreachable, else_unreachable, then_frame, else_frame)
 
     @type_filters = nil
     if needs_type_filters?
@@ -4418,6 +4493,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : While) : Bool
+    note_rebind_all
     before_cond_vars_copy = @vars.dup
     before_cond_untyped = @untyped_locals.dup
     old_break_types = @break_types
@@ -7101,8 +7177,10 @@ pub class MainVisitor < TypeNodeHost
     old_vars = @vars
     old_handler_vars = @handler_vars
     old_handler_writes = @handler_writes
+    old_rebind_frames = @rebind_frames
     @handler_vars = [] of Hash(String, Type)
     @handler_writes = [] of Set(String)
+    @rebind_frames = [] of RebindFrame
     old_handler_inside_ensure = @handler_inside_ensure
     old_handler_inside_defer = @handler_inside_defer
     old_handler_direct_exit = @handler_direct_exit
@@ -7525,6 +7603,7 @@ pub class MainVisitor < TypeNodeHost
     @vars = old_vars
     @handler_vars = old_handler_vars
     @handler_writes = old_handler_writes
+    @rebind_frames = old_rebind_frames
     @handler_inside_ensure = old_handler_inside_ensure
     @handler_inside_defer = old_handler_inside_defer
     @handler_direct_exit = old_handler_direct_exit
@@ -7721,6 +7800,7 @@ pub class MainVisitor < TypeNodeHost
     saved_direct_exit = @handler_direct_exit
     saved_handler_vars = @handler_vars
     saved_handler_writes = @handler_writes
+    saved_rebind_frames = @rebind_frames
     saved_inside_ensure = @handler_inside_ensure
     saved_inside_defer = @handler_inside_defer
     saved_var_unions = @var_unions
@@ -7747,6 +7827,7 @@ pub class MainVisitor < TypeNodeHost
     @handler_direct_exit = false
     @handler_vars = [] of Hash(String, Type)
     @handler_writes = [] of Set(String)
+    @rebind_frames = [] of RebindFrame
     @handler_inside_ensure = false
     @handler_inside_defer = false
     @var_unions = Hash(String, Type).new
@@ -7779,6 +7860,7 @@ pub class MainVisitor < TypeNodeHost
     @handler_direct_exit = saved_direct_exit
     @handler_vars = saved_handler_vars
     @handler_writes = saved_handler_writes
+    @rebind_frames = saved_rebind_frames
     @handler_inside_ensure = saved_inside_ensure
     @handler_inside_defer = saved_inside_defer
     @var_unions = saved_var_unions
@@ -7878,6 +7960,7 @@ pub class MainVisitor < TypeNodeHost
       return nil
     end
     @vars[name] = pointee
+    note_rebind(name)
     merge_var_union(name, pointee)
     set_type(exp, pointee)
     set_type(out_node, pointee)
@@ -8298,6 +8381,7 @@ pub class MainVisitor < TypeNodeHost
     if expand_macro(node)
       return false
     end
+    note_rebind_all if node.block || node.block_arg
 
     saved_call_ntf = @needs_type_filters
     @needs_type_filters = 0

@@ -253,4 +253,28 @@ body_prove prove_mutation "early exit in then branch narrows the rest of the bod
           merged_vars[name] = else_var" \
   "        elsif false
           merged_vars[name] = else_var" -- bodies_at_floor || status=1
+# A variable no branch of an `if` rebinds keeps its type from before the `if` (hosted merge_if_var): the union
+# `(GMeta | Ty+ | Nil)` a negated `&&` makes reaches ucol_sink_keep and ucol_sink_and whole, where merging the
+# branches' types folds it into `(Ty+ | Nil)`. An assignment, a loop, a call with a block and an inner `if` that
+# cannot reach one branch each rebind it, so ucol_sink_assign/loop/block/early get the merged `(Ty+ | Nil)`.
+union_fixture="$REPO/bench/fixtures/sem_bodies_if_keeps_union.iyi"
+body_prove prove_mutation "a variable no branch rebinds keeps its type from before the if" "$MAIN_VISITOR" \
+  "        elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)" \
+  "        elsif false" -- typed_fixture_at_floor "$union_fixture" || status=1
+body_prove prove_mutation "an assignment in a branch rebinds its variable" "$MAIN_VISITOR" \
+  "      note_rebind(v.name)
+      handler_assign(v.name, val_type)" \
+  "      nil
+      handler_assign(v.name, val_type)" -- typed_fixture_at_floor "$union_fixture" || status=1
+body_prove prove_mutation "a loop in a branch rebinds every variable" "$MAIN_VISITOR" \
+  "    note_rebind_all
+    before_cond_vars_copy = @vars.dup" \
+  "    nil
+    before_cond_vars_copy = @vars.dup" -- typed_fixture_at_floor "$union_fixture" || status=1
+body_prove prove_mutation "a call with a block in a branch rebinds every variable" "$MAIN_VISITOR" \
+  "    note_rebind_all if node.block || node.block_arg" \
+  "    nil" -- typed_fixture_at_floor "$union_fixture" || status=1
+body_prove prove_mutation "an inner if that does not keep a variable rebinds it for the outer branch" "$MAIN_VISITOR" \
+  "      unless restored || (then_var && else_var && then_frame.untouched?(name) && else_frame.untouched?(name))" \
+  "      if false" -- typed_fixture_at_floor "$union_fixture" || status=1
 bodies_verdict

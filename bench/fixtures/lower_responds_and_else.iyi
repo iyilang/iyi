@@ -33,7 +33,7 @@ def run(o : Base | Plain) : Int32
 end
 
 code = 0
-code += 1 unless run(Answers.new) == 1
-code += 2 unless run(Silent.new) == 8
-code += 4 unless run(Plain.new) == 7
+code &+= 1 unless run(Answers.new) == 1
+code &+= 2 unless run(Silent.new) == 8
+code &+= 4 unless run(Plain.new) == 7
 LibC.exit(code)

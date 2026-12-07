@@ -7,24 +7,29 @@ abstract class Base
     "?"
   end
 end
+
 class GA(T) < Base
   def m : Int32
     5
   end
+
   def tag : String
     "GA"
   end
 end
+
 class GB(T) < GA(T)
   def tag : String
     "GB"
   end
 end
+
 class Plain < Base
   def tag : String
     "P"
   end
 end
+
 xs = [GA(Int32).new, GB(Int32).new, Plain.new, GB(String).new] of Base
 xs.each do |x|
   puts(x.responds_to?(:m) ? "#{x.tag} #{x.m}" : "#{x.tag} no")

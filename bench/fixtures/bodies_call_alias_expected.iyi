@@ -2,16 +2,22 @@
 # restriction with lookup_type? (call_error.cr:967), so `t : AliasAB2` is `AliasTy` in the sentence (bodies_1).
 abstract class AliasTy
 end
+
 class AliasA < AliasTy
 end
+
 class AliasB < AliasTy
 end
+
 alias AliasAB = AliasA | AliasB
 alias AliasAB2 = AliasAB
+
 def alias_take(t : AliasAB2) : Int32
   1
 end
+
 def alias_take(t : String) : Int32
   2
 end
+
 puts alias_take(1)

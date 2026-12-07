@@ -6,16 +6,19 @@ abstract class OwnerBase
     "?"
   end
 end
+
 class OwnerGen(T) < OwnerBase
   def tag : String
     "gen"
   end
 end
+
 class OwnerA < OwnerBase
   def tag : String
     "a"
   end
 end
+
 3.times do |n|
   x = n == 0 ? OwnerGen(Int32).new : (n == 1 ? OwnerA.new : nil)
   if x

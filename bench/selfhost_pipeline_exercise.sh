@@ -1524,7 +1524,15 @@ prove_mutation "a closured variable's type is its last assignment, not the merge
 prove_mutation "a declared local's closured type is its declared type, not the union of its values" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '      bind_local(variable.name, value_type, value_type || declared)' '      bind_local(variable.name, value_type, declared)' -- \
-  builds_mutation_check pipeline_closure_widen "not ported: variable 'wide' is captured" || status=1
+  builds_mutation_check pipeline_closure_declared "not ported: variable 'wide' is captured" || status=1
+# The port read a declared local a proc or a `defer` cleanup writes at its declared type; hosted's meta var holds the
+# values it is assigned, so `wide` and `three` of pipeline_closure_declared (and pipeline_closure_defer's
+# wide_declared and wide_three) read without the Nil (and Bool) their declarations allow.
+READ_AT_DECLARED=$'        stored = decl_type if uses && uses.mutably\n        flow = stored'
+prove_mutation "a declared local a later proc literal writes is read at its declared type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        flow = stored' "$READ_AT_DECLARED" -- \
+  builds_mutation_check pipeline_closure_declared "not ported: variable 'wide' is captured" || status=1
 prove_mutation "a proc literal's body is not normalized" "$REPO/src/compiler/semantic/normalizer.iyi" \
   '    node.def.body = node.def.body.transform(self)' '    node.def.body = node.def.body' -- \
   builds_mutation_check pipeline_closure_widen "unsupported node: OpAssign" || status=1
@@ -1593,13 +1601,19 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_closure_widen does not run as hosted's"
     status=1
   fi
+  if closure_run_check "$WORK/tool$EXE" pipeline_closure_declared; then
+    echo "  pipeline_closure_declared runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_declared.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_closure_declared does not run as hosted's"
+    status=1
+  fi
   prove_mutation "a declared local is no binding of its frame, so a proc's write to it makes a local of the proc's own" \
     "$REPO/src/compiler/semantic/closures.iyi" \
     $'    return true unless var_node.is_a?(Var)\n    variable = var_node.as(Var)' \
     $'    return true unless var_node.is_a?(Var) && false\n    variable = var_node.as(Var)' -- \
     closure_run_mutation_check pipeline_closure_widen || status=1
 else
-  host_limited "selfhost_pipeline: pipeline_closure_widen's run check needs a host that runs the program it builds"
+  host_limited "selfhost_pipeline: pipeline_closure_widen's and pipeline_closure_declared's run checks need a host that runs the programs they build"
 fi
 
 # A `defer` whose cleanup writes a local the scope reads (hosted MetaVar#iyi_defer_only?, main_visitor.cr 4183): a
@@ -1663,6 +1677,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_closure_defer does not run as hosted's"
     status=1
   fi
+  prove_mutation "a declared local a later defer cleanup writes is read at its declared type" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        flow = stored' "$READ_AT_DECLARED" -- \
+    closure_run_mutation_check pipeline_closure_defer || status=1
   if closure_panic_check "$WORK/tool$EXE"; then
     echo "  pipeline_closure_defer_panic exits as hosted's: $CLOSURE_PANIC"
   else

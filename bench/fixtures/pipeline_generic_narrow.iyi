@@ -5,6 +5,9 @@
 # A `when GB` without an else keeps the subject in a temporary typed GB, which `it` reads, laid out as GB's including
 # union (llvm_typer.cr 143), not as the i1 of a generic class without implementors. `.class` over the including types
 # numbers the unbound GB(T)'s metaclass apart from GB's own (both print `GB(T).class`), so Class's id prints hosted's.
+# `show` is typed by its first call, before any GN instance exists: hosted's call observes GN, and GN(Int32) and
+# GM(String), made later, add their arms (the port recalculates the call once the program is typed). A union holding
+# a generic class (`o.is_a?(GN) || o.is_a?(GL)`) dispatches over GN's including types too.
 class Base
   def name : String
     "base"
@@ -80,5 +83,40 @@ while i < 5
   end
   i += 1
 end
+
+class GN(T) < Base
+  def name : String
+    "gn"
+  end
+end
+
+class GM(T) < GN(T)
+  def name : String
+    "gm"
+  end
+end
+
+class Kid < Base
+  def name : String
+    "kid"
+  end
+end
+
+def show(o : Base) : Nil
+  if o.is_a?(GN)
+    puts o.name
+  end
+  if o.is_a?(GN) || o.is_a?(Kid)
+    puts "or #{o.name}"
+  end
+end
+
+arr = [] of Base
+arr << Base.new
+arr.each { |x| show(x) }
+arr << GN(Int32).new
+arr << GM(String).new
+arr << Kid.new
+arr.each { |x| show(x) }
 puts Class.crystal_type_id
 puts Class.hash

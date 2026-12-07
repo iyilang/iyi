@@ -2106,10 +2106,13 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     'llvm_type(TypeIndirection.remove_indirection(type.as(NilableType).not_nil_type), wants_size)' \
     'llvm_type(type.as(NilableType).not_nil_type, wants_size)' \
     -- prelude_mutation pipeline_generic_match || status=1
-  # A value narrowed to GB is typed GB; its calls are looked up over GB's including types, so they print the
-  # object's own `name` and `.class`, not GB(T)'s.
-  prove_mutation "a call on a generic class value takes the generic's own defs" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        rec_type = including unless including.object_id == rec_type.object_id' '        nil' \
+  # A value narrowed to GB, alone or in a union, is looked up over GB's including types, and the call observes GB:
+  # an instance made after `show` is typed adds its arm, so GM(String) prints its own `name`, not GN(T)'s.
+  prove_mutation "a call on a generic class value is not recalculated for a later instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver)' '        nil' \
+    -- prelude_mutation pipeline_generic_narrow || status=1
+  prove_mutation "a generic class in a union receiver takes the generic's own defs" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      members << (member.is_a?(GenericClassType) ? TypeIndirection.remove_indirection(member) : member)' '      members << member' \
     -- prelude_mutation pipeline_generic_narrow || status=1
   # `when GB`'s subject, read by `it`, is a temporary typed GB: laid out as an i1 it is no pointer.
   prove_mutation "a generic class with implementors is laid out as an i1" "$REPO/src/compiler/lower/typer.iyi" \

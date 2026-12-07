@@ -1,7 +1,7 @@
 module compiler/semantic/restrictions
 
 import compiler/syntax/ast::{ASTNode, Arg, Def, Generic, Metaclass, Path, ProcNotation, Self, Splat, Union, Visibility}
-import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, MetaclassType, ModuleType, NamedType, Type, TypeParameterType, UnionType}
+import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, MetaclassType, ModuleType, NamedType, SemanticProgram, Type, TypeParameterType, UnionType}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/type_system::{TypeSystem}
@@ -116,6 +116,21 @@ pub class ArgRestriction
       # 394-441, defining_type the instance).
       if node.is_a?(ProcNotation)
         return ArgRestriction.lookup_proc_bound(ts, scope, node.as(ProcNotation), owner, self_type)
+      end
+    end
+    # A single name read for a generic instance is first the instance's own parameter when nothing else defines the
+    # name's scope: in the generic type's own scope or its metaclass's (`def self.make(x : T)`, the generated `new`),
+    # as hosted's `defining_type.lookup_path` finds a generic type's type variables before constants (restrictions.cr
+    # 946), and from the top level, where the name is read in the instance itself (hosted `instance.lookup_type`). A
+    # class method's receiver is the instance's metaclass (`MakeBox(Int32).make(1)`).
+    own_instance = binding.nil? ? nil : TypeQueries.instance_type(binding.as(Type))
+    if own_instance.is_a?(GenericInstanceType) && node.is_a?(Path) && node.as(Path).names.size == 1
+      instance = own_instance.as(GenericInstanceType)
+      declared = TypeQueries.instance_type(scope)
+      if scope.is_a?(SemanticProgram) || declared == instance || declared == instance.generic_type
+        if own = instance.type_vars[node.as(Path).names[0]]?
+          return own
+        end
       end
     end
     # Anything else is read in the scope, with `self` the receiver (hosted call.cr

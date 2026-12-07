@@ -1792,9 +1792,9 @@
   program and host: `passes` (built, exit 0, its success line; such a row
   never falls), `fails` (stage one builds it and the program fails its own
   checks while the hosted build passes them) or `refused` (its first
-  diagnostic). Linux passes 56 of 113, macOS 55 and Windows 39. Four
-  programs are built wrong by the port: `std_big`, `std_indexable`,
-  `std_kernel` and `std_time`. A program with no row is printed as
+  diagnostic). Linux passes 59 of 113, macOS 58 and Windows 57; the port
+  builds one program wrong, `std_indexable`. A program with no row is
+  printed as
   `UNLISTED` and does not fail the gate.
 
 - **CI counts the examples iyi still writes as Crystal specs, per file

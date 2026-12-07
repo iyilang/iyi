@@ -11,7 +11,7 @@ bench/std_autocert_exercise.iyi	refused	iyi: panic: wrong number of arguments fo
 bench/std_base32_exercise.iyi	passes
 bench/std_base64_exercise.iyi	passes
 bench/std_benchmark_exercise.iyi	refused	iyi: panic: expected argument #1 to 'Array(Tuple(String, Proc(Nil)))#<<' to be Tuple(String, Proc(Nil)), not Tuple(String, Proc(Int32))
-bench/std_big_exercise.iyi	fails	iyi: panic: div: a one-limb quotient, 1612 bits over 1597, signs 1 and 1
+bench/std_big_exercise.iyi	passes
 bench/std_bit_array_exercise.iyi	passes
 bench/std_bzip2_exercise.iyi	passes	without generated compression fixtures
 bench/std_capsule_exercise.iyi	passes
@@ -49,7 +49,7 @@ bench/std_int_exercise.iyi	refused	iyi: panic: lower: visit(checked UInt128 to F
 bench/std_io_exercise.iyi	passes
 bench/std_iterator_exercise.iyi	refused	Error: undefined constant U
 bench/std_json_exercise.iyi	refused	Error: derive serializable: its macro did not expand in this front end: macro method 'TypeNode#nilable?' is not ported
-bench/std_kernel_exercise.iyi	fails	iyi: panic: ASSERTION FAILED: p returns tuple of arguments
+bench/std_kernel_exercise.iyi	passes
 bench/std_lazy_exercise.iyi	passes
 bench/std_levenshtein_exercise.iyi	passes
 bench/std_log_exercise.iyi	refused	Error: undefined constant R
@@ -97,7 +97,7 @@ bench/std_tar_exercise.iyi	refused	iyi: panic: undefined constant File::Info
 bench/std_term_exercise.iyi	passes
 bench/std_text_exercise.iyi	passes
 bench/std_text_scale_exercise.iyi	passes
-bench/std_time_exercise.iyi	fails	iyi: panic: ASSERTION FAILED: civil dates before year 0 must round-trip (expected 0, got 94848)
+bench/std_time_exercise.iyi	passes
 bench/std_tls_exercise.iyi	refused	iyi: panic: unsupported node: Recover
 bench/std_toml_exercise.iyi	refused	Error: derive serializable: its macro did not expand in this front end: macro method 'TypeNode#nilable?' is not ported
 bench/std_tuple_exercise.iyi	refused	iyi: panic: macro control expansion: macro method 'ArrayLiteral#sort_by' is not ported
@@ -124,7 +124,7 @@ bench/std_autocert_exercise.iyi@linux-x86_64	refused	iyi: panic: wrong number of
 bench/std_base32_exercise.iyi@linux-x86_64	passes
 bench/std_base64_exercise.iyi@linux-x86_64	passes
 bench/std_benchmark_exercise.iyi@linux-x86_64	refused	iyi: panic: expected argument #1 to 'Array(Tuple(String, Proc(Nil)))#<<' to be Tuple(String, Proc(Nil)), not Tuple(String, Proc(Int32))
-bench/std_big_exercise.iyi@linux-x86_64	fails	iyi: panic: div: a one-limb quotient, 1612 bits over 1597, signs 1 and 1
+bench/std_big_exercise.iyi@linux-x86_64	passes
 bench/std_bit_array_exercise.iyi@linux-x86_64	passes
 bench/std_bzip2_exercise.iyi@linux-x86_64	passes	without generated compression fixtures
 bench/std_capsule_exercise.iyi@linux-x86_64	passes
@@ -162,7 +162,7 @@ bench/std_int_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(checked
 bench/std_io_exercise.iyi@linux-x86_64	passes
 bench/std_iterator_exercise.iyi@linux-x86_64	refused	Error: undefined constant U
 bench/std_json_exercise.iyi@linux-x86_64	refused	Error: derive serializable: its macro did not expand in this front end: macro method 'TypeNode#nilable?' is not ported
-bench/std_kernel_exercise.iyi@linux-x86_64	fails	iyi: panic: ASSERTION FAILED: p returns tuple of arguments
+bench/std_kernel_exercise.iyi@linux-x86_64	passes
 bench/std_lazy_exercise.iyi@linux-x86_64	passes
 bench/std_levenshtein_exercise.iyi@linux-x86_64	passes
 bench/std_log_exercise.iyi@linux-x86_64	refused	Error: undefined constant R
@@ -210,7 +210,7 @@ bench/std_tar_exercise.iyi@linux-x86_64	refused	iyi: panic: undefined constant F
 bench/std_term_exercise.iyi@linux-x86_64	passes
 bench/std_text_exercise.iyi@linux-x86_64	passes
 bench/std_text_scale_exercise.iyi@linux-x86_64	passes
-bench/std_time_exercise.iyi@linux-x86_64	fails	iyi: panic: ASSERTION FAILED: civil dates before year 0 must round-trip (expected 0, got 94848)
+bench/std_time_exercise.iyi@linux-x86_64	passes
 bench/std_tls_exercise.iyi@linux-x86_64	refused	iyi: panic: unsupported node: Recover
 bench/std_toml_exercise.iyi@linux-x86_64	refused	Error: derive serializable: its macro did not expand in this front end: macro method 'TypeNode#nilable?' is not ported
 bench/std_tuple_exercise.iyi@linux-x86_64	refused	iyi: panic: macro control expansion: macro method 'ArrayLiteral#sort_by' is not ported
@@ -228,55 +228,55 @@ bench/std_xz_exercise.iyi@linux-x86_64	passes	without generated compression fixt
 bench/std_yaml_exercise.iyi@linux-x86_64	refused	Error: derive serializable: its macro did not expand in this front end: macro method 'TypeNode#nilable?' is not ported
 bench/std_zip_exercise.iyi@linux-x86_64	refused	iyi: panic: undefined constant File::Info
 bench/std_zstd_exercise.iyi@linux-x86_64	passes	without generated compression fixtures
-bench/std_acme_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::WSABuf.new' with type
+bench/std_acme_exercise.iyi@windows-x86_64	refused	iyi: panic: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
 bench/std_aead_exercise.iyi@windows-x86_64	passes
 bench/std_annotations_exercise.iyi@windows-x86_64	refused	iyi: panic: Flags is not an annotation
 bench/std_asn1_exercise.iyi@windows-x86_64	passes
 bench/std_atomic_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(primitive fence (hosted codegen_primitive, primitives.cr)) (hosted codegen.cr) is not ported yet
-bench/std_autocert_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::WSABuf.new' with type
+bench/std_autocert_exercise.iyi@windows-x86_64	refused	iyi: panic: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
 bench/std_base32_exercise.iyi@windows-x86_64	passes
 bench/std_base64_exercise.iyi@windows-x86_64	passes
 bench/std_benchmark_exercise.iyi@windows-x86_64	refused	iyi: panic: expected argument #1 to 'Array(Tuple(String, Proc(Nil)))#<<' to be Tuple(String, Proc(Nil)), not Tuple(String, Proc(Int32))
-bench/std_big_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet
+bench/std_big_exercise.iyi@windows-x86_64	passes
 bench/std_bit_array_exercise.iyi@windows-x86_64	passes
 bench/std_bzip2_exercise.iyi@windows-x86_64	passes	without generated compression fixtures
 bench/std_capsule_exercise.iyi@windows-x86_64	passes
 bench/std_colorize_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(primitive symbol_to_s (hosted codegen_primitive, primitives.cr)) (hosted codegen.cr) is not ported yet
 bench/std_complex_exercise.iyi@windows-x86_64	passes
 bench/std_compress_exercise.iyi@windows-x86_64	passes	without generated compression fixtures
-bench/std_cookie_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::WSABuf.new' with type
+bench/std_cookie_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path conditionally retained expansion) (hosted codegen.cr) is not ported yet
 bench/std_crypto_exercise.iyi@windows-x86_64	passes
-bench/std_csv_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet
+bench/std_csv_exercise.iyi@windows-x86_64	passes
 bench/std_curve25519_exercise.iyi@windows-x86_64	refused	iyi: panic: variable 'k' already declared
 bench/std_deque_exercise.iyi@windows-x86_64	refused	iyi: panic: macro control expansion: macro method 'TypeNode#<=' is not ported
 bench/std_digest_exercise.iyi@windows-x86_64	passes
 bench/std_dir_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: a call to the def glob_step inside an MSVC handler's body, whose @[Raises] mark (an invoke or a call, hosted call.cr:651) the hosted cleanup settles in an order this lowering does not follow: a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)
-bench/std_dns_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Udp::UdpSocket::LibWs2_32::WSABuf.new' with type
+bench/std_dns_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(assign (Cancelled | Std::Dns::DnsError | Std::Dns::SvcbAnswer) to Std::Dns::DnsError (union into a non-mixed target, hosted assign_distinct)) (hosted codegen.cr) is not ported yet
 bench/std_ecdsa_exercise.iyi@windows-x86_64	passes
 bench/std_eiy_exercise.iyi@windows-x86_64	refused	iyi: panic: macro method 'run' is refused: it runs another program
 bench/std_enum_exercise.iyi@windows-x86_64	passes
-bench/std_env_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet
+bench/std_env_exercise.iyi@windows-x86_64	passes
 bench/std_errno_exercise.iyi@windows-x86_64	passes
-bench/std_file_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet
+bench/std_file_exercise.iyi@windows-x86_64	refused	Error: link: undefined symbol FlushFileBuffers, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor
 bench/std_file_utils_exercise.iyi@windows-x86_64	refused	iyi: panic: undefined constant File::Info
-bench/std_fileserver_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::WSABuf.new' with type
+bench/std_fileserver_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path Generic) (hosted codegen.cr) is not ported yet
 bench/std_float_exercise.iyi@windows-x86_64	refused	Error: native: .2A.Int32.23..2F..3C.Int128.3E..3A.Float64: SIToFP on an i128 is not lowered for x86_64
 bench/std_fuzz_exercise.iyi@windows-x86_64	refused	iyi: panic: variable 'k' already declared
 bench/std_gc_exercise.iyi@windows-x86_64	passes
 bench/std_hpack_exercise.iyi@windows-x86_64	passes
 bench/std_hpke_exercise.iyi@windows-x86_64	refused	iyi: panic: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
 bench/std_html_exercise.iyi@windows-x86_64	passes
-bench/std_http_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::WSABuf.new' with type
-bench/std_http_proxy_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::WSABuf.new' with type
+bench/std_http_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path conditionally retained expansion) (hosted codegen.cr) is not ported yet
+bench/std_http_proxy_exercise.iyi@windows-x86_64	passes
 bench/std_idna_exercise.iyi@windows-x86_64	passes
 bench/std_indexable_exercise.iyi@windows-x86_64	fails	iyi: panic: assertion failed: compact_in_place
-bench/std_ini_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet
+bench/std_ini_exercise.iyi@windows-x86_64	passes
 bench/std_int_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked UInt128 to Float32 (hosted codegen_out_of_range)) (hosted codegen.cr) is not ported yet
-bench/std_io_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet
+bench/std_io_exercise.iyi@windows-x86_64	passes
 bench/std_iterator_exercise.iyi@windows-x86_64	refused	Error: undefined constant U
 bench/std_json_exercise.iyi@windows-x86_64	refused	Error: derive serializable: its macro did not expand in this front end: macro method 'TypeNode#nilable?' is not ported
-bench/std_kernel_exercise.iyi@windows-x86_64	fails	iyi: panic: ASSERTION FAILED: p returns tuple of arguments
-bench/std_lazy_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet
+bench/std_kernel_exercise.iyi@windows-x86_64	passes
+bench/std_lazy_exercise.iyi@windows-x86_64	passes
 bench/std_levenshtein_exercise.iyi@windows-x86_64	passes
 bench/std_log_exercise.iyi@windows-x86_64	refused	Error: undefined constant R
 bench/std_mail_exercise.iyi@windows-x86_64	refused	iyi: panic: index 1 out of range for 0 elements
@@ -287,32 +287,32 @@ bench/std_mutex_exercise.iyi@windows-x86_64	refused	Error: undefined constant R
 bench/std_named_tuple_exercise.iyi@windows-x86_64	refused	iyi: panic: a restricted double splat parameter is not ported
 bench/std_netip_exercise.iyi@windows-x86_64	refused	iyi: panic: undefined method 'blocks' for Std::Netip::NetipBits
 bench/std_number_exercise.iyi@windows-x86_64	refused	iyi: panic: macro control expansion: macro method 'StringLiteral#split' is not ported
-bench/std_number_format_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet
+bench/std_number_format_exercise.iyi@windows-x86_64	passes
 bench/std_observe_exercise.iyi@windows-x86_64	refused	Error: -D is not in the self-hosted compiler yet
 bench/std_ocsp_exercise.iyi@windows-x86_64	passes
-bench/std_option_parser_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet
+bench/std_option_parser_exercise.iyi@windows-x86_64	passes
 bench/std_otp_exercise.iyi@windows-x86_64	passes
 bench/std_p256_exercise.iyi@windows-x86_64	passes
 bench/std_p384_exercise.iyi@windows-x86_64	passes
-bench/std_parallel_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet
+bench/std_parallel_exercise.iyi@windows-x86_64	passes
 bench/std_password_exercise.iyi@windows-x86_64	passes
 bench/std_path_exercise.iyi@windows-x86_64	passes
 bench/std_png_exercise.iyi@windows-x86_64	passes	without generated image fixtures
-bench/std_process_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet
+bench/std_process_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the block captures `done`, which is assigned again; hosted check_thread_capture_assigned_once is not ported) (hosted codegen.cr) is not ported yet
 bench/std_random_exercise.iyi@windows-x86_64	refused	iyi: panic: undefined method '-' for N
 bench/std_reference_storage_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: double splat arguments
 bench/std_regex_exercise.iyi@windows-x86_64	refused	iyi: panic: unsupported node: RegexLiteral
-bench/std_router_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::WSABuf.new' with type
+bench/std_router_exercise.iyi@windows-x86_64	passes
 bench/std_rsa_exercise.iyi@windows-x86_64	passes
-bench/std_secure_dns_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::PollFd.new' with type
+bench/std_secure_dns_exercise.iyi@windows-x86_64	refused	iyi: panic: variable 'k' already declared
 bench/std_semantic_version_exercise.iyi@windows-x86_64	passes
 bench/std_set_exercise.iyi@windows-x86_64	refused	iyi: panic: macro control expansion: macro method 'TypeNode#<=' is not ported
-bench/std_shared_proc_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet
+bench/std_shared_proc_exercise.iyi@windows-x86_64	passes
 bench/std_shlex_exercise.iyi@windows-x86_64	passes	without the generated shell splitting corpus
-bench/std_signal_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::PollFd.new' with type
+bench/std_signal_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the block captures `got`, which is assigned again; hosted check_thread_capture_assigned_once is not ported) (hosted codegen.cr) is not ported yet
 bench/std_slice_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Slice::Slice.new' with types Int32, Int32
-bench/std_smtp_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::PollFd.new' with type
-bench/std_sse_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::WSABuf.new' with type
+bench/std_smtp_exercise.iyi@windows-x86_64	refused	iyi: panic: index 1 out of range for 0 elements
+bench/std_sse_exercise.iyi@windows-x86_64	passes
 bench/std_static_array_exercise.iyi@windows-x86_64	refused	iyi: panic: expected argument #1 to 'Int32#<' to be Int32 or Int64 or UInt8 or UInt64 or Float64 or UInt16 or Int8 or Int16 or Int128 or UInt32 or UInt128 or Float32, not N
 bench/std_steppable_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Bench::StdSteppableExercise::StepInt#step' with type
 bench/std_string_scanner_exercise.iyi@windows-x86_64	refused	iyi: panic: unsupported node: RegexLiteral
@@ -320,22 +320,22 @@ bench/std_symbol_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(pr
 bench/std_system_exercise.iyi@windows-x86_64	passes
 bench/std_system_roots_exercise.iyi@windows-x86_64	passes
 bench/std_tar_exercise.iyi@windows-x86_64	refused	iyi: panic: undefined constant File::Info
-bench/std_term_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet
+bench/std_term_exercise.iyi@windows-x86_64	passes
 bench/std_text_exercise.iyi@windows-x86_64	passes
-bench/std_text_scale_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::WSABuf.new' with type
-bench/std_time_exercise.iyi@windows-x86_64	fails	iyi: panic: ASSERTION FAILED: civil dates before year 0 must round-trip (expected 0, got 94848)
-bench/std_tls_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::WSABuf.new' with type
+bench/std_text_scale_exercise.iyi@windows-x86_64	passes
+bench/std_time_exercise.iyi@windows-x86_64	passes
+bench/std_tls_exercise.iyi@windows-x86_64	refused	iyi: panic: unsupported node: Recover
 bench/std_toml_exercise.iyi@windows-x86_64	refused	Error: derive serializable: its macro did not expand in this front end: macro method 'TypeNode#nilable?' is not ported
 bench/std_tuple_exercise.iyi@windows-x86_64	refused	iyi: panic: macro control expansion: macro method 'ArrayLiteral#sort_by' is not ported
-bench/std_udp_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Udp::UdpSocket::LibWs2_32::WSABuf.new' with type
+bench/std_udp_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of <path>/bench/std_udp_exercise.iyi:147:5 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
 bench/std_unicode_exercise.iyi@windows-x86_64	passes
 bench/std_unit_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: super in a method of Std::Unit::Unit (hosted call.cr lookup_super_matches: only a non-generic class owner is ported)
 bench/std_uri_exercise.iyi@windows-x86_64	passes
 bench/std_user_exercise.iyi@windows-x86_64	passes
 bench/std_uuid_exercise.iyi@windows-x86_64	passes
 bench/std_weak_ref_exercise.iyi@windows-x86_64	refused	iyi: panic: macro control expansion: macro method 'TypeNode#<' is not ported
-bench/std_websocket_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Socket::IyiSocket::LibWs2_32::PollFd.new' with type
-bench/std_x509_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked * of mixed signedness (hosted codegen_mul_*_signed_with_overflow)) (hosted codegen.cr) is not ported yet
+bench/std_websocket_exercise.iyi@windows-x86_64	refused	iyi: panic: index 1 out of range for 0 elements
+bench/std_x509_exercise.iyi@windows-x86_64	passes
 bench/std_xml_exercise.iyi@windows-x86_64	refused	iyi: panic: undefined method 'initialize:encoding' for Object
 bench/std_xz_exercise.iyi@windows-x86_64	passes	without generated compression fixtures
 bench/std_yaml_exercise.iyi@windows-x86_64	refused	Error: derive serializable: its macro did not expand in this front end: macro method 'TypeNode#nilable?' is not ported

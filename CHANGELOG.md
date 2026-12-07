@@ -2469,7 +2469,11 @@
   the variable, so `x.only_a` under `if x.responds_to?(:only_a)` builds
   (`bench/fixtures/lower_responds_runtime_union.iyi`,
   `lower_responds_runtime_virtual.iyi`); the lowering-core gate holds
-  broken copies of the fold, the run-time match and the narrowing.
+  broken copies of the fold, the run-time match and the narrowing. A method
+  an included module gives, or a generic instance's generic defines, now
+  answers as it does for a call (`lower_responds_runtime_module.iyi`), and
+  an `&&` that a `responds_to?` decides no longer lowers the branch it never
+  takes (`lower_responds_and_else.iyi`).
 - **A yield in a def that also captures or forwards its block calls the
   captured proc** (#282, @jwaldrip). The port refused such a yield ("yield
   with no block in scope"). As in the hosted `visit(Yield)`, the yield is

@@ -36,7 +36,7 @@ fi
 PART2_ORACLE_FIXTURES="lower_atomic_return lower_case lower_case_actual_types lower_case_enum_value lower_case_nilable_struct lower_exit lower_expanded_array
 lower_folded_effects lower_folded_logic lower_folded_paths lower_folded_shapes lower_generic_ivar lower_interpolation lower_interpolation_constant
 lower_macro_expansions lower_name_generic lower_name_metaclass lower_name_owner lower_name_pointer_union lower_name_return lower_named_tuple
-lower_pointer_malloc lower_pointerof_ivar lower_responds_receiver lower_responds_runtime_union lower_responds_runtime_virtual lower_responds_union
+lower_pointer_malloc lower_pointerof_ivar lower_responds_and_else lower_responds_receiver lower_responds_runtime_module lower_responds_runtime_union lower_responds_runtime_virtual lower_responds_union
 lower_same_struct_cast
 lower_string_collide lower_string_long lower_string_nonascii lower_struct_class_var lower_struct_if_join lower_struct_receiver
 lower_symbol lower_tuple lower_tuple_literal lower_tuple_storage lower_union_read lower_virtual_ivar_read lower_visibility lower_visibility_macro"
@@ -817,12 +817,17 @@ fi
 responds_runtime_check() {
   "$IYI" build -o "$WORK_NATIVE/port-responds$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/responds.build.log" 2>&1 || { cat "$WORK/responds.build.log"; return 2; }
   local name result
-  for name in lower_responds_runtime_union lower_responds_runtime_virtual; do
+  for name in lower_responds_runtime_union lower_responds_runtime_virtual lower_responds_runtime_module lower_responds_and_else; do
     "$WORK/port-responds$EXE" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/responds.out" 2> "$WORK/responds.err"
     result=$?
     if [ "$result" -ne 0 ]; then
       if expected_refusal "$result" "$WORK/responds.err" src/compiler/semantic/main_visitor.iyi "^undefined method 'available' for "; then
         echo "decisive: $name: the call in the narrowed branch is refused: $(awk 'NR == 1' "$WORK/responds.err")"
+        return 1
+      fi
+      # The branch a decided `&&` never takes is lowered, and its responds_to? receiver has no type there.
+      if expected_refusal "$result" "$WORK/responds.err" src/compiler/lower/call.iyi "^BUG: the analysed program has no type for the receiver of responds_to"; then
+        echo "decisive: $name: an untaken branch is lowered: $(awk 'NR == 1' "$WORK/responds.err")"
         return 1
       fi
       echo "INVALID: $name failed outside the narrowed call"
@@ -834,16 +839,25 @@ responds_runtime_check() {
   done
 }
 if folded_branch_check lower_responds_union && responds_runtime_check; then
-  echo "  lower_responds_union: IR identical to hosted; lower_responds_runtime_union, lower_responds_runtime_virtual: matched at run time, IR identical to hosted"
+  echo "  lower_responds_union: IR identical to hosted; lower_responds_runtime_union, lower_responds_runtime_virtual, lower_responds_runtime_module, lower_responds_and_else: matched at run time, IR identical to hosted"
+  prove_mutation "an && decided by responds_to? still lowers the branch it never takes" "$REPO/src/compiler/lower/lower.iyi" \
+    '    return responds_to_value(low, node.as(RespondsTo))' \
+    '    return nil' -- responds_runtime_check || status=1
   prove_mutation "responds_to? of a union or virtual receiver is answered from the static type alone" "$REPO/src/compiler/lower/call.iyi" \
     '  static_responds_to(TypeIndirection.remove_indirection(t.as(Type)), node.name)' \
-    '  responds_to_name?(t.as(Type), node.name).as(Bool?)' -- folded_branch_check lower_responds_union || status=1
+    '  TypeFiltering.has_def?(t.as(Type), node.name).as(Bool?)' -- folded_branch_check lower_responds_union || status=1
   prove_mutation "responds_to? of a receiver whose types answer differently is folded to false" "$REPO/src/compiler/lower/call.iyi" \
     $'    return false if answering == 0\n    return nil' \
     $'    return false if answering == 0\n    return false' -- responds_runtime_check || status=1
   prove_mutation "responds_to? of a virtual receiver ignores its subclasses" "$REPO/src/compiler/lower/call.iyi" \
-    '    return subclass_responds_to?(base, name) ? nil : false' \
+    '    return answering.empty? ? false : nil' \
     '    return false' -- responds_runtime_check || status=1
+  prove_mutation "responds_to? does not find a method an included module gives" "$REPO/src/compiler/types/filtering.iyi" \
+    '    mt.parents.any? { |parent| has_def?(parent, name) }' \
+    '    mt.parents.any? { |parent| parent.is_a?(ClassType) && has_def?(parent, name) }' -- responds_runtime_check || status=1
+  prove_mutation "responds_to? does not find a method a generic instance's generic defines" "$REPO/src/compiler/types/filtering.iyi" \
+    '    if type.is_a?(GenericInstanceType)' \
+    '    if false && type.is_a?(GenericInstanceType)' -- responds_runtime_check || status=1
   prove_mutation "responds_to? at run time matches every type of the receiver" "$REPO/src/compiler/lower/lower.iyi" \
     '  low.last = match_type_id(low, ot, answering.as(Type), tid)' \
     '  low.last = match_type_id(low, ot, ot, tid)' -- responds_runtime_check || status=1

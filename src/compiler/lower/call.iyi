@@ -79,6 +79,7 @@ import compiler/semantic/main_visitor::{DispatchTarget}
 import compiler/semantic/method_lookup::{ArmWalk}
 import compiler/semantic/type_nodes::{type_node_metaclass}
 import compiler/types/indirection::{TypeIndirection}
+import compiler/types/filtering::{TypeFiltering}
 import compiler/types/types::{TypeQueries}
 import compiler/types/types::{GenericModuleInstanceType}
 
@@ -1853,30 +1854,12 @@ def static_responds_to(t : Type, name : String) : Bool?
   end
   if t.is_a?(VirtualType)
     base = t.as(VirtualType).base_type
-    return true if responds_to_name?(base, name)
-    return subclass_responds_to?(base, name) ? nil : false
+    return true if TypeFiltering.has_def?(base, name)
+    answering = [] of Type
+    TypeFiltering.collect_answering(base, name, answering)
+    return answering.empty? ? false : nil
   end
-  responds_to_name?(t, name)
-end
-
-# Whether any subclass of `t`, at any depth, defines a method of this name.
-def subclass_responds_to?(t : Type, name : String) : Bool
-  return false unless t.is_a?(ClassType)
-  t.as(ClassType).subclasses.any? { |sub| responds_to_name?(sub, name) || subclass_responds_to?(sub, name) }
-end
-
-# Whether a type, or a superclass of it, defines a method of this name (the hosted lookup for responds_to?).
-pub def responds_to_name?(t : Type, name : String) : Bool
-  if t.is_a?(ModuleType)
-    return true unless t.as(ModuleType).defs[name]?.nil?
-  end
-  if t.is_a?(ClassType)
-    sup = t.as(ClassType).superclass
-    if s = sup
-      return responds_to_name?(s.as(Type), name)
-    end
-  end
-  false
+  TypeFiltering.has_def?(t, name)
 end
 
 # The address of a receiver that is a stored struct variable, which a method takes as its self without a load

@@ -1292,11 +1292,7 @@ def codegen_responds_to_at_run_time(low : Lowerer, node : RespondsTo) : Nil
   return if val_opt.nil?
   return unless low.needs_value
   answering = TypeFiltering.filter_by_responds_to(low.analysed.program, ot, node.name)
-  if answering.nil?
-    # Only a generic subclass answers, which the hosted filter skips: the hosted cleanup folds the test to false.
-    low.last = int1(low, 0_i64)
-    return
-  end
+  raise "BUG: responds_to? is decided at run time but no type of #{ot.full_name} answers #{node.name}" if answering.nil?
   tid = type_id_of_value(low, node.obj, val_opt.as(Value), ot)
   low.last = match_type_id(low, ot, answering.as(Type), tid)
 end
@@ -1522,6 +1518,11 @@ pub def static_condition(low : Lowerer, node : ASTNode) : Bool?
   end
   if node.is_a?(IsA) && low.analysed.expansions[node]?.nil?
     return static_is_a(low, node.as(IsA))
+  end
+  # Hosted transform_is_a_or_responds_to marks a responds_to? truthy or falsey too, so an `&&` whose right side the
+  # receiver's type always (or never) answers is decided, and the branch it never takes is not lowered.
+  if node.is_a?(RespondsTo) && low.analysed.expansions[node]?.nil? && !low.analysed.type_of?(node.as(RespondsTo).obj).nil?
+    return responds_to_value(low, node.as(RespondsTo))
   end
   if node.is_a?(Assign)
     return static_condition(low, node.as(Assign).value)

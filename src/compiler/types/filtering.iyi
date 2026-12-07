@@ -38,8 +38,16 @@ pub class TypeFiltering
     nil
   end
 
-  # Hosted ModuleType#has_def?: the type or one of its ancestors defines a method of this name.
+  # Hosted Type#has_def? (types.cr:622): the type's own defs or one of its parents' (superclasses and included
+  # modules), as call lookup walks them. A generic instance answers with its generic's defs (hosted delegates
+  # `defs` to @generic_type) and its own resolved parents.
   def self.has_def?(type : Type, name : String) : Bool
+    if type.is_a?(GenericInstanceType)
+      gi = type.as(GenericInstanceType)
+      generic = gi.generic_type
+      return true if generic.is_a?(ModuleType) && generic.as(ModuleType).defs[name]?
+      return gi.parents.any? { |parent| has_def?(parent, name) }
+    end
     return false unless type.is_a?(ModuleType)
     mt = type.as(ModuleType)
     return true if mt.defs[name]?
@@ -47,15 +55,21 @@ pub class TypeFiltering
   end
 
   # Hosted collect_filtered_by_responds_to: below a base that does not answer, each subclass that answers is kept
-  # virtual and its own subclasses are not visited; one that does not answer is searched below.
+  # virtual and its own subclasses are not visited; one that does not answer, or is a generic type (whose
+  # instances are subclasses too), is searched below.
   def self.collect_answering(type : Type, name : String, answering : Array(Type)) : Nil
-    return unless type.is_a?(ClassType)
-    type.as(ClassType).subclasses.each do |sub|
+    subclasses_of(type).each do |sub|
       if !sub.is_a?(GenericClassType) && has_def?(sub, name)
         answering << TypeQueries.virtual_type(sub)
         next
       end
       collect_answering(sub, name, answering)
     end
+  end
+
+  def self.subclasses_of(type : Type) : Array(Type)
+    return type.as(ClassType).subclasses if type.is_a?(ClassType)
+    return type.as(GenericClassInstanceType).subclasses if type.is_a?(GenericClassInstanceType)
+    [] of Type
   end
 end

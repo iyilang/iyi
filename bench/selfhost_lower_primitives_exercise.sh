@@ -482,9 +482,8 @@ prove_mutation "pointer difference divides without exact" "$REPO/src/compiler/lo
 prove_mutation "pointer difference omits inbounds" "$REPO/src/compiler/lower/primitives.iyi" \
   '    offset = low.builder.const_gep(low.typer.llvm_embedded_type(elem), zero, [one] of Value, true)' '    offset = low.builder.const_gep(low.typer.llvm_embedded_type(elem), zero, [one] of Value, false)' -- lower_primitives_check || status=1
 prove_mutation "static class returns the receiver type id" "$REPO/src/compiler/lower/primitives.iyi" \
-  '      raise "BUG: no metaclass for #{t1.full_name}" if meta.nil?
-      low.last = type_id_value(low, meta.as(Type))' '      raise "BUG: no metaclass for #{t1.full_name}" if meta.nil?
-      low.last = type_id_value(low, t1)' -- lower_primitives_check || status=1
+  $'      raise "BUG: no metaclass for #{t1.full_name}" if meta.nil?\n      low.last = type_id_value(low, meta.as(Type))' \
+  $'      raise "BUG: no metaclass for #{t1.full_name}" if meta.nil?\n      low.last = type_id_value(low, t1)' -- lower_primitives_check || status=1
 prove_mutation "virtual class returns the runtime type id" "$REPO/src/compiler/lower/primitives.iyi" \
   '      low.last = primitive_metaclass_id(low, tid)' '      low.last = tid' -- lower_primitives_check || status=1
 prove_mutation "metaclass switch returns the type id" "$REPO/src/compiler/lower/primitives.iyi" \

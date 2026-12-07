@@ -1,7 +1,9 @@
 # A generic struct merged with a sibling struct under an abstract struct is the virtual struct `SB+` (a generic instance
 # is as deep as its generic class), in an array literal and in a conditional (bench/selfhost_pipeline_exercise.sh, 4k).
-# Its layout asks whether SB+ holds a pointer: hosted has_inner_pointers? of a virtual struct asks each of its subtypes
-# (codegen/types.cr), and a generic struct instance by its instance variables.
+# A virtual struct stands for the union of its concrete types (hosted VirtualType#remove_indirection), so it is laid
+# out, stored and dispatched as that union; its layout asks whether SB+ holds a pointer: hosted has_inner_pointers? of
+# a virtual struct asks each of its subtypes (codegen/types.cr), and a generic struct instance by its instance
+# variables. PB+ is the same with plain structs.
 abstract struct SB
   def tag : String
     "?"
@@ -27,3 +29,26 @@ x = n == 0 ? SG(Int32).new : SA.new
 puts x.tag
 y = n == 1 ? SG(Int32).new : SA.new
 puts y.tag
+
+abstract struct PB
+  def tag : String
+    "?"
+  end
+end
+
+struct PC < PB
+  def tag : String
+    "pc"
+  end
+end
+
+struct PA < PB
+  def tag : String
+    "pa"
+  end
+end
+
+ps = [PC.new, PA.new]
+ps.each { |e| puts e.tag }
+z = n == 0 ? PA.new : PC.new
+puts z.tag

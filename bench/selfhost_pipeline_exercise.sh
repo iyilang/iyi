@@ -2132,6 +2132,11 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '    return type.as(VirtualType).hosted_subtypes.any? { |t| has_inner_pointers?(t) }' \
     '    raise "BUG: has_inner_pointers? of a virtual struct is not ported"' \
     -- prelude_mutation pipeline_virtual_generic_struct || status=1
+  # SB+ stands for the union of its concrete types (hosted VirtualType#remove_indirection), which stores SG(Int32) and
+  # SA and matches their ids; left virtual, a struct value has no virtual slot to go to.
+  prove_mutation "a virtual struct stands for itself" "$REPO/src/compiler/types/indirection.iyi" \
+    '      return TypeIntersect.union_or_nil(type.program, concrete) || virtual.base_type' '      return type' \
+    -- prelude_mutation pipeline_virtual_generic_struct || status=1
   # GB(T) < GA(T) makes the unbound GA(T), which answers `m`: kept, the filter is GA(T)+, which has no type ids.
   prove_mutation "responds_to? keeps an unbound generic instance that answers" "$REPO/src/compiler/types/filtering.iyi" \
     '      if !sub.is_a?(GenericClassType) && !TypeQueries.unbound?(sub) && has_def?(sub, name)' \

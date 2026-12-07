@@ -337,6 +337,12 @@ pub class LowerTyper
       return llvm_type(type.as(TypeDefType).typedef, wants_size)
     end
     if type.is_a?(VirtualType)
+      # Hosted llvm_type removes the indirection first (llvm_typer.cr 143): a virtual struct is laid out as the
+      # union of its concrete types, a virtual class as a pointer.
+      if type.struct?
+        layout = TypeIndirection.remove_indirection(type)
+        return llvm_type(layout, wants_size) unless layout.object_id == type.object_id
+      end
       return @table.ptr
     end
     if type.is_a?(AliasType)

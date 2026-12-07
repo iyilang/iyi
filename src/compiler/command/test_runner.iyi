@@ -196,22 +196,24 @@ pub class TestRunner
   # exit, or nil for one that was.
   def self.death_sentence(status : ProcessStatus) : String?
     {% if flag?(:win32) %}
-      code = status.exit_code.to_u32
+      # The exit code is the NTSTATUS's 32 bits read as an Int32, so every error status (0x8..., 0xC...) is
+      # negative and a checked `to_u32` would panic on it; its low 32 bits are the hosted `system_exit_status`.
+      code = status.exit_code.to_i64 & 0xFFFFFFFF_i64
       case code
-      when 0xC0000005_u32, 0xC00000FD_u32, 0x80000002_u32
+      when 0xC0000005_i64, 0xC00000FD_i64, 0x80000002_i64
         memory_fault
-      when 0x40000015_u32
+      when 0x40000015_i64
         "Process terminated abnormally"
-      when 0xC000013A_u32
+      when 0xC000013A_i64
         "Process was interrupted"
-      when 0x80000003_u32
+      when 0x80000003_i64
         "Process hit a breakpoint and no debugger was attached"
-      when 0xC000001D_u32, 0xC0000096_u32
+      when 0xC000001D_i64, 0xC0000096_i64
         "Process terminated because of an invalid instruction"
-      when 0xC000008E_u32, 0xC000008F_u32, 0xC0000090_u32, 0xC0000091_u32, 0xC0000093_u32
+      when 0xC000008E_i64, 0xC000008F_i64, 0xC0000090_i64, 0xC0000091_i64, 0xC0000093_i64
         "Process terminated because of a floating-point system exception"
       else
-        (code & 0xC0000000_u32) != 0_u32 ? "Process terminated abnormally, the cause is unknown (status 0x#{code.to_s(16)})" : nil
+        (code & 0xC0000000_i64) != 0_i64 ? "Process terminated abnormally, the cause is unknown (status 0x#{code.to_s(16)})" : nil
       end
     {% else %}
       number = status.signal

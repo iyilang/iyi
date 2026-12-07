@@ -1,0 +1,14 @@
+# A class method a generic class gets from a generic module it extends: `Box(UInt64).make` reads `T` of `x : T` in
+# the receiver metaclass's instance, Box(UInt64). The restrictions' own-parameter rule binds a class method's `T`
+# written in the class itself through the metaclass too, but not one written in the module.
+module Maker(T)
+  def make(x : T) : Int32
+    1
+  end
+end
+
+class Box(T)
+  extend Maker(T)
+end
+
+puts Box(UInt64).make(1_u64)

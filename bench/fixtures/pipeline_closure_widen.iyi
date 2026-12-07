@@ -61,6 +61,11 @@ pwide = -> { wide = "s" }
 puts [wide].class
 pwide.call
 puts wide
+three : Int32 | String | Float64 | Bool | Nil = 1
+pthree = -> { three = "s"; three = 2.5 }
+puts [three].class
+pthree.call
+puts three
 n = 0
 pn = -> { n += 2 }
 pn.call

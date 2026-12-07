@@ -1525,6 +1525,13 @@ prove_mutation "a declared local's closured type is its declared type, not the u
   "$REPO/src/compiler/semantic/closures.iyi" \
   '      bind_local(variable.name, value_type, value_type || declared)' '      bind_local(variable.name, value_type, declared)' -- \
   builds_mutation_check pipeline_closure_widen "not ported: variable 'wide' is captured" || status=1
+# The port read a declared local a proc or a `defer` cleanup writes at its declared type; hosted's meta var holds the
+# values it is assigned, so `wide` and `three` of both fixtures read without the Nil (and Bool) they allow.
+READ_AT_DECLARED=$'        stored = decl_type if uses && uses.mutably\n        flow = stored'
+prove_mutation "a declared local a later proc literal writes is read at its declared type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        flow = stored' "$READ_AT_DECLARED" -- \
+  builds_mutation_check pipeline_closure_widen "not ported: variable 'wide' is captured" || status=1
 prove_mutation "a proc literal's body is not normalized" "$REPO/src/compiler/semantic/normalizer.iyi" \
   '    node.def.body = node.def.body.transform(self)' '    node.def.body = node.def.body' -- \
   builds_mutation_check pipeline_closure_widen "unsupported node: OpAssign" || status=1
@@ -1663,6 +1670,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_closure_defer does not run as hosted's"
     status=1
   fi
+  prove_mutation "a declared local a later defer cleanup writes is read at its declared type" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        flow = stored' "$READ_AT_DECLARED" -- \
+    closure_run_mutation_check pipeline_closure_defer || status=1
   if closure_panic_check "$WORK/tool$EXE"; then
     echo "  pipeline_closure_defer_panic exits as hosted's: $CLOSURE_PANIC"
   else

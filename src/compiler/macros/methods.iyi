@@ -542,7 +542,9 @@ pub class MacroMethods
             idx = tn.type_args.size + idx
           end
           if idx >= 0 && idx < tn.type_args.size
-            return TypeNode.new(tn.type_args[idx])
+            member = TypeNode.new(tn.type_args[idx])
+            member.facts = tn.member_facts[idx]?
+            return member
           end
           return NilLiteral.new
         end

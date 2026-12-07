@@ -1,7 +1,7 @@
 module compiler/types/indirection
 
 import compiler/semantic/top_level::{AliasType, GenericClassType, GenericTraitType, NonGenericModuleType, TraitType, Type, UnionType}
-import compiler/types/types::{GenericModuleInstanceType, VirtualType}
+import compiler/types/types::{GenericModuleInstanceType, TypeQueries, VirtualType}
 import compiler/types/intersect::{TypeIntersect}
 
 # Port of the hosted remove_indirection (src/compiler/iyi/types.cr). Each class
@@ -10,10 +10,12 @@ import compiler/types/intersect::{TypeIntersect}
 # receiver first, here, because the rule needs the includers that
 # compiler/types/intersect already computes.
 #
-# The rule. A module, generic class or generic module instance that is included
-# somewhere stands for the union of its includers, which is what the hosted
+# The rule. A module or generic module instance that is included somewhere
+# stands for the union of its includers, which is what the hosted
 # `including_types.remove_indirection` returns: a union's own
-# remove_indirection is the union itself. An alias stands for its aliased type.
+# remove_indirection is the union itself. A generic class stands for the union
+# of its instances and subclasses (hosted GenericClassType#including_types), so
+# `x.is_a?(GB)` matches GB(Int32)'s id. An alias stands for its aliased type.
 # A typedef stands for itself. A virtual type over a struct union stands for
 # that union; the hosted method returns the member array there, which the port
 # returns as the union those members form. Everything else stands for itself.
@@ -26,7 +28,15 @@ pub class TypeIndirection
     if type.is_a?(AliasType)
       return remove_indirection(type.as(AliasType).process_value)
     end
-    if type.is_a?(NonGenericModuleType) || type.is_a?(GenericClassType) || type.is_a?(GenericModuleInstanceType) || (type.is_a?(TraitType) && !type.is_a?(GenericTraitType))
+    if type.is_a?(GenericClassType)
+      members = [] of Type
+      add_generic_class_including_types(type.as(GenericClassType), members)
+      if including = TypeIntersect.union_or_nil(type.program, members)
+        return including
+      end
+      return type
+    end
+    if type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleInstanceType) || (type.is_a?(TraitType) && !type.is_a?(GenericTraitType))
       if including = TypeIntersect.including_union(type.program, type)
         return including
       end
@@ -41,6 +51,22 @@ pub class TypeIndirection
       end
     end
     type
+  end
+
+  # Hosted GenericClassType#including_types (types.cr 2317-2328): the generic's instances, then each subclass, a
+  # generic subclass by its own instances and subclasses. An unbound instance (`GB(T)`, a generic subclass's
+  # superclass) is kept: no object has its id, but hosted's match over the union asks for it, which numbers it then
+  # (`x.is_a?(GB)` numbers GB(T) before Class).
+  def self.add_generic_class_including_types(generic : GenericClassType, members : Array(Type)) : Nil
+    generic.instantiated_types.each { |instance| members << instance }
+    generic.subclasses.each do |subclass|
+      if subclass.is_a?(GenericClassType)
+        add_generic_class_including_types(subclass.as(GenericClassType), members)
+      else
+        members << subclass
+      end
+    end
+    nil
   end
 
   def self.trait_value_type(type : Type) : Type

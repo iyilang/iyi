@@ -58,7 +58,7 @@ import compiler/lower/context::{Lowerer, LowerContext, LowerVar}
 import compiler/lower/cast::{assign, clear_value_holes, copy_value, to_rhs, type_id_value, upcast, downcast, pointer_of_value, type_id_of_value, mixed_type_id_of_pointer, match_type_id}
 import compiler/lower/ensure::{set_ensure_exception_handler}
 import compiler/semantic/closures::{ClosureFacts}
-import compiler/lower/fun::{block_ended?, def_context_type, target_def_fun, visit_node}
+import compiler/lower/fun::{block_ended?, def_context_type, metaclass_class_owner, target_def_fun, visit_node}
 import compiler/lower/helpers::{call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, llvm_nil, load_aligned, note_raises, raise_union, store_aligned}
 import compiler/lower/const::{fun_const_mark, unsettle_fun_consts}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
@@ -360,7 +360,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
         return if block_ended?(low)
       end
     elsif recv_type.is_a?(MetaclassType)
-      class_owner = recv_type.as(MetaclassType).instance_type
+      class_owner = metaclass_class_owner(recv_type.as(MetaclassType))
       # A computed metaclass receiver is evaluated even when its value is not
       # passed as self (hosted prepare_call_args, call.cr:69-82).
       unless node.obj.as(ASTNode).is_a?(Path)
@@ -400,7 +400,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       # A non-generic class method has no self argument, nor does one called through the bare generic name
       # (`Mutex.holder_may_run?` inside `Mutex(T)`: its owner is the generic class's plain metaclass, which hosted
       # passed_as_self? never passes). An unqualified call to another method on its own metaclass uses the same class owner.
-      if (ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType)
+      if ((ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType)) || TypeQueries.class_itself?(ct)
         # A receiverless generated `new` there: typing infers the instance from the arguments (hosted new.cr
         # fill_body_from_initialize binds `T`) and records its metaclass as the call's receiver. Hosted passes no self
         # (the caller's owner is the plain metaclass), names the def after the bare class and allocates the instance.
@@ -712,7 +712,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
   class_owner : Type? = nil
   if receiver_node = obj
     if runtime_type.is_a?(MetaclassType) && !runtime_type.is_a?(GenericClassInstanceMetaclassType)
-      class_owner = runtime_type.as(MetaclassType).instance_type
+      class_owner = metaclass_class_owner(runtime_type.as(MetaclassType))
       unless receiver_node.is_a?(Path)
         lower_receiver(low, node)
         return if block_ended?(low)

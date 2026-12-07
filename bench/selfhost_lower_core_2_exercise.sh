@@ -865,8 +865,8 @@ if folded_branch_check lower_responds_union && responds_runtime_check; then
     '        @type_filters = TypeFilters.single(vname, TypeFilterSpec.new("responds_to", nil, node.name))' \
     '        @type_filters = nil' -- responds_runtime_check || status=1
   prove_mutation "a generic class instance below a class merges as if at depth 0, outside its base's virtual type" "$REPO/src/compiler/types/merge.iyi" \
-    '    return class_depth(t.as(GenericClassInstanceType).generic_type) if t.is_a?(GenericClassInstanceType)' \
-    '    return 0 if t.is_a?(GenericClassInstanceType)' -- responds_runtime_check || status=1
+    '      return class_depth(t.as(GenericClassInstanceType).generic_type)' \
+    '      return 0' -- responds_runtime_check || status=1
 else
   echo "FAIL: responds_to? of a union or virtual receiver does not match the hosted module"
   awk 'NR<=12' "$WORK/folded.err" "$WORK/folded.out" "$WORK/responds.err" "$WORK/folded.build.log"

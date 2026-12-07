@@ -1,0 +1,19 @@
+# A splat type parameter is spelled `*T` in an owner's name (hosted
+# GenericClassType#to_s_with_options): `*Pack(Int32, Bool)^Pack(*T)#count`.
+# A struct keeps type ids out of the module: hosted numbers the splat's tuple
+# before the metaclasses, which the port does not yet.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+struct Pack(*T)
+  def initialize(@n : Int32)
+  end
+
+  def count(k : Int32) : Int32
+    x = k
+    x
+  end
+end
+
+LibC.exit(Pack(Int32, Bool).new(2).count(1))

@@ -16,9 +16,11 @@ import compiler/types/unification::{TypeUnification}
 #   a hash of virtual roots and visits the same first member, so the answer is
 #   the same; the search is linear here because a hash keyed by Type would rely
 #   on a hash method the port does not define.
-# - A generic class instance's depth is its generic class's (hosted
-#   GenericClassInstanceType delegates depth to @generic_type), so an instance
-#   below a non-generic base merges with that base's other subclasses.
+# - class_depth is the hosted Type#depth: a class is one deeper than its
+#   superclass, and a generic class instance has its generic class's depth
+#   (GenericClassInstanceType delegates depth to @generic_type, types.cr), so
+#   `GKid(Int32)` under `Gen(Int32)` is one deeper than it and the two merge
+#   into `Gen(Int32)+`.
 pub class TypeMerge
   # Program#type_merge(first, second): the merge of two types.
   def self.merge(program : SemanticProgram, first : Type, second : Type) : Type
@@ -201,7 +203,7 @@ pub class TypeMerge
         merged << merge(t1.program, tup1.tuple_types[i], tup2.tuple_types[i])
         i += 1
       end
-      return TupleInstanceType.new(t1.program, merged)
+      return TypeQueries.tuple_of(t1.program, merged)
     end
 
     if t1.is_a?(NamedTupleInstanceType) && t2.is_a?(NamedTupleInstanceType)
@@ -217,7 +219,7 @@ pub class TypeMerge
         merged_entries << NamedArgumentType.new(entry.name, merge(t1.program, entry.type, other))
         i += 1
       end
-      return NamedTupleInstanceType.new(t1.program, merged_entries)
+      return TypeQueries.named_tuple_of(t1.program, merged_entries)
     end
 
     if class_like?(t1) && class_like?(t2)
@@ -283,9 +285,12 @@ pub class TypeMerge
   end
 
   # Type#depth for the classes the merge walks: a class is one deeper than its
-  # superclass, and a generic class instance has its generic class's depth.
+  # superclass, and a generic class instance is as deep as its generic class
+  # (hosted GenericClassInstanceType delegates depth to its generic type).
   def self.class_depth(t : Type) : Int32
-    return class_depth(t.as(GenericClassInstanceType).generic_type) if t.is_a?(GenericClassInstanceType)
+    if t.is_a?(GenericClassInstanceType)
+      return class_depth(t.as(GenericClassInstanceType).generic_type)
+    end
     if t.is_a?(ClassType)
       if sc = t.as(ClassType).superclass
         return 1 + class_depth(sc)

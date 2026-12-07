@@ -216,8 +216,8 @@ prove_mutation "a generic receiver does not bind its type parameters in a lookup
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a generic receiver does not bind its type parameters in a restriction" "$MATCH_FILE" \
-  "restriction = ArgRestriction.of_bound(ts, defining, arg, owner, bound)" \
-  "restriction = ArgRestriction.of_bound(ts, defining, arg, nil, bound)" \
+  "restriction = ArgRestriction.of_bound(ts, defining, arg, owner, bound, self_type)" \
+  "restriction = ArgRestriction.of_bound(ts, defining, arg, nil, bound, self_type)" \
   -- check_new_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

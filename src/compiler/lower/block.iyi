@@ -28,7 +28,7 @@ import compiler/ir/types::{IrType}
 import compiler/lower/cast::{assign, union_temp, upcast}
 import compiler/lower/context::{BranchPhi, Lowerer, LowerContext, LowerVar}
 import compiler/lower/fun::{block_ended?, visit_node}
-import compiler/lower/helpers::{llvm_nil}
+import compiler/lower/helpers::{enter_block_marks, llvm_nil}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/ensure::{execute_ensures_until, set_ensure_exception_handler}
@@ -200,7 +200,10 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   low.needs_value = wants
   set_ensure_exception_handler(low, block)
   reset_nilable_locals(low)
+  # Inside a call's inline on an MSVC target, the block's body is a step of the walk at its first `yield` only.
+  entered = enter_block_marks(low, block.object_id)
   visit_node(low, block.body)
+  low.mark_steps.pop if entered
   if noreturn
     unless block_ended?(low)
       low.builder.unreachable

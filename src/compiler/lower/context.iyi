@@ -29,7 +29,7 @@ import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{Type}
 import compiler/lower/type_id::{LowerTypeIds}
 import compiler/semantic/closures::{ClosureFacts, ClosureFrame}
-import compiler/lower/globals::{LowerGlobals}
+import compiler/lower/globals::{ConstState, LowerGlobals}
 import compiler/semantic/spawn_placement::{SpawnAnalysis}
 
 # A phi a branch of a block call adds its value to: the `break`, `next` and `return` of an inlined
@@ -172,6 +172,83 @@ pub class LowerSavedState
   end
 end
 
+# The kinds of a step of the hosted cleanup's walk (MarkEvent).
+pub enum MarkStep
+  # A mark the step gives the function or block walked (helpers.iyi note_raises).
+  Note
+  # The cleanup transforms a function's body here (Lowerer#enter_marks).
+  Enter
+  # A call reads a function's `Def#raises` (helpers.iyi note_read).
+  Read
+  # A call with a block (call.iyi codegen_call_with_block).
+  Window
+  # A read of a constant with an initialiser function (const.iyi note_const_read).
+  ConstRead
+  # A read or assignment of a folded constant (const.iyi note_folded_read).
+  FoldedRead
+end
+
+# A step of the hosted cleanup's walk (cleanup_transformer.cr:631-784) met while a call with a block is lowered inline,
+# kept to be replayed in the cleanup's order (call.iyi replay_block_marks).
+pub class MarkEvent
+  getter kind : MarkStep
+  # The function entered or read, or the initialiser function of the constant read.
+  getter name : String
+  # The mark noted, or the one the read found when it was lowered.
+  getter mark : Int32
+  property window : MarkWindow? = nil
+  property const_state : ConstState? = nil
+  property folded : Compiler::Semantic::TopLevel::Const? = nil
+  # A folded constant's read (true) or assignment (false).
+  property note : Bool = false
+
+  def initialize(@kind : MarkStep, @name : String, @mark : Int32)
+  end
+end
+
+# A call with a block lowered inline (call.iyi codegen_call_with_block). The hosted cleanup transforms the block first,
+# with the caller's def current, then the def's body as a def of its own, and marks the caller with that def's mark
+# (cleanup_transformer.cr:656-660, 767-784); this lowering meets the def's body first and the block at each `yield`.
+pub class MarkWindow
+  getter block_id : UInt64
+  # The steps of the block's body (lowered at its first `yield`) and of the def's body.
+  property block_steps : Array(MarkEvent) = [] of MarkEvent
+  property body_steps : Array(MarkEvent) = [] of MarkEvent
+  property block_seen : Bool = false
+
+  def initialize(@block_id : UInt64)
+  end
+end
+
+# A call inside an MSVC handler's body to a function first lowered inside a block's inline: whether it was invoked,
+# and what to name if the replayed mark does not agree.
+pub class MarkDecision
+  getter name : String
+  getter invoked : Bool
+  getter what : String
+
+  def initialize(@name : String, @invoked : Bool, @what : String)
+  end
+end
+
+# The walk from the start of an outermost block inline to its end: the function lowering it (*owner*) and the mark it
+# had then, the inline, and each function first lowered inside, with its steps (call.iyi replay_block_marks).
+pub class MarkRecord
+  getter owner : String
+  getter owner_mark : Int32
+  getter window : MarkWindow
+  property steps : Hash(String, Array(MarkEvent)) = Hash(String, Array(MarkEvent)).new
+  property decided : Array(MarkDecision) = [] of MarkDecision
+  # A constant first read inside, by its initialiser function: whether that first read marks its reader (const.iyi
+  # note_const_read `first`).
+  property const_first : Hash(String, Bool) = Hash(String, Bool).new
+  # The folded constants first cleaned inside, by name (const.iyi note_folded_read).
+  property folded_cleaned : Hash(String, Bool) = Hash(String, Bool).new
+
+  def initialize(@owner : String, @owner_mark : Int32, @window : MarkWindow)
+  end
+end
+
 # The visitor's state while it lowers one unit: the IR module it writes, the builder
 # positioned in it, the analysed program it reads, and the function being lowered.
 pub class Lowerer
@@ -217,8 +294,21 @@ pub class Lowerer
   property stubbed_defs : Hash(String, String)
   # The hosted `Def#raises?` that the cleanup propagates from callee to caller (cleanup_transformer.cr:782-784), per
   # function name: 1 when a call in its body (or in a proc literal in it) targets a def or fun that raises, 2 when such
-  # a target's mark was not final yet (a recursive def, a fun lowered later), 0 otherwise (helpers.iyi note_raises).
+  # a target's mark was not settled (a refused stub, a fun lowered later, a constant read out of the cleanup's order),
+  # 0 otherwise (helpers.iyi note_raises). A function still being emitted holds the marks its body met so far.
   property raise_calls : Hash(String, Int32) = Hash(String, Int32).new
+  # Calls inside an MSVC handler's body invoked into a def still being emitted whose body had not met a target that
+  # raises yet: by the callee's function name, what to name in the refusal when its body ends without raising
+  # (helpers.iyi invoke_target?).
+  property pending_invokes : Hash(String, String) = Hash(String, String).new
+  # The hosted cleanup's walk inside a block's inline on an MSVC target, recorded to be replayed in the cleanup's order
+  # (call.iyi replay_block_marks): the record of the outermost inline open, the inlines open, innermost last, and the
+  # steps each function or block being lowered appends to, innermost last. Whether each function being lowered
+  # appended its steps (enter_marks), innermost last.
+  property mark_record : MarkRecord? = nil
+  property mark_windows : Array(MarkWindow) = [] of MarkWindow
+  property mark_steps : Array(Array(MarkEvent)) = [] of Array(MarkEvent)
+  property mark_entered : Array(Bool) = [] of Bool
   # Whether a def's body holds a cast (hosted main_visitor.cr:2345-2350), by the body's object_id (helpers.iyi).
   property body_casts : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
   # The defs and funs whose bodies a constant scan walked already, every read in them unsettled (const.iyi
@@ -401,6 +491,7 @@ pub class Lowerer
     # it is made from (the program's own main starts with both off: codegen.cr:410, outside `-Diyi_chaos`).
     ctx.inherit_preempt(@context)
     @context = ctx
+    enter_marks(name)
     @alloca_block = nil
     @entry_block = nil
     if needs_alloca
@@ -414,10 +505,31 @@ pub class Lowerer
   # The end of the hosted `define_main_function`: the alloca block branches to the
   # entry block, or is removed when it is empty.
   def finish_main_function : Nil
+    leave_marks
     if @alloca_block.nil?
       return
     end
     br_from_alloca_to_entry
+  end
+
+  # A function this lowering enters (codegen_fun, begin_main_function) inside a block's inline: the step that enters
+  # it, where the hosted cleanup transforms its body, and the steps of its body, kept by its name (MarkRecord).
+  def enter_marks(name : String) : Nil
+    rec = @mark_record
+    if rec.nil?
+      @mark_entered << false
+      return
+    end
+    @mark_steps.last << MarkEvent.new(MarkStep::Enter, name, 0)
+    steps = [] of MarkEvent
+    rec.as(MarkRecord).steps[name] = steps
+    @mark_steps << steps
+    @mark_entered << true
+  end
+
+  # The end of the function entered last (enter_marks).
+  def leave_marks : Nil
+    @mark_steps.pop if @mark_entered.pop
   end
 
   # Save and clear the handler stack when code generation enters another function.

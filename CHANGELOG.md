@@ -929,6 +929,55 @@
   type". Fixtures: `pipeline_import_shorthand`, `pipeline_import_return`
   (pipeline section 4h).
 
+- **The port refuses `new` on an abstract type and an assignment with no
+  effect, as hosted refuses them.** `Ab.new` on an `abstract class Ab` and
+  `Sh(Int32).new` on an abstract generic class built and ran; both are
+  now "can't instantiate abstract class Ab" / "can't instantiate abstract
+  generic class Sh(Int32)". A
+  local, parameter, block parameter, instance or class variable assigned to
+  itself (`x = x`, `x = (x)`, `x ||= x`, `@a = @a` in a def) is now
+  "expression has no effect" wherever hosted's cleanup reaches it, also in a
+  def first called from a literal-false branch; code that branch holds, code
+  after a `return` and a class variable's initializer still build. Fixtures:
+  `pipeline_abstract_new`, `pipeline_self_assign` and their broken copies
+  (pipeline sections 4i, 4i-b).
+
+- **A block given to a def that never yields it builds, as on hosted.**
+  `def f(&) : Int32; 1; end; f { 1 }` was "no overload matches" and a typed
+  block parameter the body never reads (`&block : Int32 -> Int32`) was a
+  port panic ("BUG: node has no type"). Behind an untyped block parameter
+  the block is never typed, as hosted types it only at a `yield`, so its
+  body may call what its parameters lack and its assignments change
+  nothing. Behind a typed one it is typed against the parameter, as hosted
+  does at the call: its parameters take the inputs, its writes reach the
+  caller, and a body that does not type or a result that does not fit the
+  output (`expected block to return Bool, not String`) is refused, also
+  for a forwarded `&proc`. A block given to a def that takes none, or none
+  given to a def that needs one, is refused with hosted's sentence ("'f' is
+  not expected to be invoked with a block, but a block was given"), with
+  the `_by` hint where the sibling exists. Fixtures:
+  `pipeline_unyielded_block`, `pipeline_unread_typed_block` and their
+  broken copies (pipeline sections 4i, 4i-c).
+
+- **A captured `&block` can be forwarded, and an initialize may leave its
+  typed block parameter unread.** `def outer(&block); f(&block); end` and
+  `initialize(&block : Int32 -> Int32)` with a body that never reads it
+  were refused with "undefined local variable or method 'block'". An
+  untyped captured block is now a proc of no arguments returning nil, as
+  on hosted, and the generated `new` yields to a block its initialize never
+  reads instead of forwarding it. A captured block parameter written with
+  inputs and no output (`&block : Int32 ->`) returns nil where the port
+  returned the block's value, and a block naming more parameters than the
+  inputs is refused ("wrong number of block parameters (given 2, expected
+  1)") where the port built it. Fixtures: `pipeline_block_forward` and its
+  broken copies (pipeline sections 4i, 4i-c).
+
+- **A local's declared type may hold `typeof`.** `y : typeof(x) = 2` and
+  `z : Array(typeof(u)) = ...` were "undefined constant typeof(x)"; the
+  declared type is now typed where the declaration stands, as hosted types
+  it. Fixtures: `pipeline_typeof_declaration` and its broken copy (pipeline
+  sections 4i, 4i-c).
+
 ### Changed
 
 - **The body-typing checks run as three independently runnable gates.**

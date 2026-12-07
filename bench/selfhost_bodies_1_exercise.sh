@@ -259,7 +259,7 @@ block_parameter_shadow_at_expected() {
 }
 block_parameter_shadow_at_expected || status=1
 body_prove prove_mutation "block parameter overwrites the caller's flow type" "$MAIN_VISITOR" \
-  '          next if shadowed' '          nil' -- block_parameter_shadow_at_expected || status=1
+  '        next if shadowed' '        nil' -- block_parameter_shadow_at_expected || status=1
 block_generic_inference_matches() {
   if ! "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/block_generic_mut_build.log" 2>&1; then
     body_build_failed "$WORK/block_generic_mut_build.log"
@@ -632,8 +632,8 @@ body_prove prove_mutation "a callee first typed from a narrowed-out branch is ty
   "    @dead_depth = 0" \
   "    @dead_depth = old_dead_depth" -- dead_first_callee_at_expected || status=1
 body_prove prove_mutation "a block a narrowed-out branch writes may leave its yield untyped" "$MAIN_VISITOR" \
-  "      body_type = child_type(blk.body) unless body_type || blk_dead_extra > 0" \
-  "      body_type = child_type(blk.body) unless body_type" -- dead_block_at_expected || status=1
+  "    body_type = child_type(blk.body) unless body_type || blk_dead_extra > 0" \
+  "    body_type = child_type(blk.body) unless body_type" -- dead_block_at_expected || status=1
 body_prove prove_mutation "a captured block a narrowed-out branch writes keeps its declared output" "$MAIN_VISITOR" \
   "                if block_type.nil? && @dead_depth > 0" \
   "                if false" -- dead_block_at_expected || status=1
@@ -665,8 +665,8 @@ body_prove prove_mutation "a local untyped past an if whose then branch returns 
 # literals (`->{ t }`) would read the narrowed-out `t` as never assigned. (sem_bodies_narrowed_block_capture's `other`
 # no longer tells: a local narrowed out on the path past its `if`s now reads as no type there too.)
 body_prove prove_mutation "a yielded block keeps its writer's narrowed-out branch" "$MAIN_VISITOR" \
-  "        @dead_depth = @dead_depth + owner.dead_depth" \
-  "        @dead_depth = old_yield_dead_depth" -- dead_untyped_literals_at_expected || status=1
+  "      @dead_depth = @dead_depth + owner.dead_depth" \
+  "      @dead_depth = old_yield_dead_depth" -- dead_untyped_literals_at_expected || status=1
 body_prove prove_mutation "a narrowed-out if branch still refuses what it refused on typed values" "$MAIN_VISITOR" \
   "    surface_dead_refusals(then_mark) if then_dead" \
   "    nil" -- dead_refusal_at_expected || status=1
@@ -848,8 +848,8 @@ body_prove prove_mutation "a def in a module file is named as an instance method
   '                  "#{owner.full_name}##{definition.name}"' -- return_mismatch_mutant_at_expected \
   bodies_return_unit 'method BodiesReturnUnit.pick must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "a return in a block names the yielding method's receiver" "$MAIN_VISITOR" \
-  '        @return_owner = owner.return_owner' \
-  '        nil' -- return_mismatch_mutant_at_expected \
+  '      @return_owner = owner.return_owner' \
+  '      nil' -- return_mismatch_mutant_at_expected \
   bodies_return_block 'method BodiesBlockOwner#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "a private top-level def is named as a public one" "$MAIN_VISITOR" \
   '                  "#{File.expand_path(loc.filename)}.#{definition.name}"' \

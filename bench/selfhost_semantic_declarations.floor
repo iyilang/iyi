@@ -201,7 +201,7 @@ src/compiler/semantic/call.iyi 25
 src/compiler/semantic/call_error.iyi 18
 src/compiler/semantic/call_nodes.iyi 4
 src/compiler/semantic/cleanup.iyi 7
-src/compiler/semantic/closures.iyi 83
+src/compiler/semantic/closures.iyi 95
 src/compiler/semantic/cover.iyi 6
 src/compiler/semantic/default_arguments.iyi 17
 src/compiler/semantic/definition_typing.iyi 35
@@ -217,7 +217,7 @@ src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 74
 src/compiler/semantic/method_lookup.iyi 33
 src/compiler/semantic/new.iyi 17
-src/compiler/semantic/normalizer.iyi 68
+src/compiler/semantic/normalizer.iyi 69
 src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 49
 src/compiler/semantic/share.iyi 72

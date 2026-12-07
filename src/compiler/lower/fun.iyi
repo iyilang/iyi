@@ -33,6 +33,7 @@ import compiler/lower/context::{BodyVisit, Lowerer, LowerContext, LowerSavedStat
 import compiler/lower/locals::{preallocate_locals}
 import compiler/lower/closure::{allocate_closure, closure_self_type, setup_closure_vars}
 import compiler/semantic/closures::{ClosureFacts, ClosureFrame}
+import compiler/lower/pending::{refuse_port}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/lower/helpers::{load_aligned, settle_pending_invokes, store_aligned, symbol_text, unique_global_name}
 import compiler/lower/instance_var::{self_by_pointer?}
@@ -487,6 +488,9 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   # A closure literal keeps the frame recorded by its enclosing walk.
   found = closure_source.nil? ? facts.analyse_def(target, self_type) : facts.frame?(target)
   raise "BUG: a closure literal has no closure frame (closures.iyi visit(ProcLiteral))" if found.nil?
+  if reason = facts.refusal
+    refuse_port(reason)
+  end
   own = found.as(ClosureFrame)
   low.current_context.closure_facts = facts
   if source = closure_source

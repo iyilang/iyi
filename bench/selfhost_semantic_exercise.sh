@@ -1726,8 +1726,8 @@ prove_mutation "a number literal declared to a float type keeps its own type" "$
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a local declared over an existing one is accepted" "$SEM_MAIN" \
-  "    if node.var.is_a?(Var) && local_already_declared?(node.var.as(Var).name, node)" \
-  "    if false && node.var.is_a?(Var) && local_already_declared?(node.var.as(Var).name, node)" \
+  "       (local_already_declared?(target.as(Var).name, node) || ((outside = @declared_outside) && outside.includes?(target.as(Var).name)))" \
+  "       (false || ((outside = @declared_outside) && outside.includes?(target.as(Var).name)))" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1854,16 +1854,16 @@ prove_mutation "a pass thrown away leaves its writes in block parameters, storag
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a yield in a pass thrown away keeps its argument in the block's parameter" "$SEM_MAIN" \
-  "            note_settle_type(b_arg) if @own_settle_depth > 0" \
-  "            nil" \
+  "          note_settle_type(b_arg) if @own_settle_depth > 0" \
+  "          nil" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # A yield in an instance typed with the local's earlier type is hosted's earlier instantiation: the block parameter
 # keeps its type (sem_expr_declared_block_param: (Box(Int32 | String) | Box(Int32))).
 prove_mutation "a pass thrown away takes back what a callee's yield gave a block parameter" "$SEM_MAIN" \
-  "            note_settle_type(b_arg) if @own_settle_depth > 0" \
-  "            note_settle_type(b_arg) if @settle_depth > 0" \
+  "          note_settle_type(b_arg) if @own_settle_depth > 0" \
+  "          note_settle_type(b_arg) if @settle_depth > 0" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

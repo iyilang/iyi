@@ -1,0 +1,11 @@
+# Broken: `again` is called from a literal-false branch, which the hosted cleanup never walks, and then from live
+# code, which makes its self-assignment refused.
+def again(x)
+  x = x
+  x
+end
+
+if false
+  again(1)
+end
+puts again(2)

@@ -283,6 +283,12 @@ pub class GenericClassInstanceType < GenericInstanceType
     @generic_type.struct?
   end
 
+  # Hosted GenericClassInstanceType delegates abstract? to its generic type (types.cr 2571): `Sh(Int32)` of an
+  # `abstract class Sh(T)` is abstract.
+  def abstract? : Bool
+    @generic_type.abstract?
+  end
+
   def type_desc : String
     struct? ? "struct" : "class"
   end

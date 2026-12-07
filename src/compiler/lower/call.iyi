@@ -1367,6 +1367,9 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
   end
   def_facts = ClosureFacts.new(low.analysed)
   def_closure = def_facts.analyse_def(def_node, self_type)
+  if reason = def_facts.refusal
+    refuse_port(reason)
+  end
   frame.closure_facts = def_facts
   def_captured = [] of String
   def_closure.closured.each { |var| def_captured << var.name }
